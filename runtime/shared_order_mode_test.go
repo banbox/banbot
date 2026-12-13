@@ -4,17 +4,18 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/strat"
 )
 
 type sharedModeTraceAdapter struct {
-	execution.ExecutionAdapter
+	ledger.ExecutionAdapter
 	cancels, queries int
 }
 
@@ -23,18 +24,18 @@ func (a *sharedModeTraceAdapter) Cancel(ctx context.Context, id string) (bool, e
 	return a.ExecutionAdapter.Cancel(ctx, id)
 }
 
-func (a *sharedModeTraceAdapter) Query(ctx context.Context, client, id string) (execution.QueryResult, error) {
+func (a *sharedModeTraceAdapter) Query(ctx context.Context, client, id string) (ledger.QueryResult, error) {
 	a.queries++
 	return a.ExecutionAdapter.Query(ctx, client, id)
 }
 
 func TestSharedIndependentPendingLotRevokesExchangeLimit(t *testing.T) {
 	var trace *sharedModeTraceAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(adapter *runner.PaperAdapter) execution.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(adapter *runner.PaperAdapter) ledger.ExecutionAdapter {
 		trace = &sharedModeTraceAdapter{ExecutionAdapter: adapter}
 		return trace
 	})
-	f.bridge.OrderPolicy.Mode = execution.ExchangeFirst
+	f.bridge.OrderPolicy.Mode = ledger.ExchangeFirst
 	first := f.entry(t, &strat.EnterReq{Tag: "first-limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 	second := f.entry(t, &strat.EnterReq{Tag: "independent-limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 80})
 	if trace.cancels != 1 || trace.queries < 1 {
@@ -50,7 +51,7 @@ func TestSharedIndependentPendingLotRevokesExchangeLimit(t *testing.T) {
 }
 
 func TestSharedOrdinaryLimitSubmissionModes(t *testing.T) {
-	for _, mode := range []execution.OrderMode{"", execution.ExchangeFirst} {
+	for _, mode := range []ledger.OrderMode{"", ledger.ExchangeFirst} {
 		name := string(mode)
 		if name == "" {
 			name = "default-local"
@@ -64,7 +65,7 @@ func TestSharedOrdinaryLimitSubmissionModes(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantOrders := 0
-			if mode == execution.ExchangeFirst {
+			if mode == ledger.ExchangeFirst {
 				wantOrders = 1
 			}
 			if len(snapshot.Orders) != wantOrders || od.Enter.Filled != 0 || f.adapter.Metrics().Fills != 0 {
@@ -102,9 +103,9 @@ func TestSharedConfiguredLimitPriceCallbackIsOptional(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			calls := 0
 			if enabled {
-				f.bridge.DefaultLimitPrice = func(ctx context.Context, symbol string, side execution.OrderSide, seconds int) (float64, error) {
+				f.bridge.DefaultLimitPrice = func(ctx context.Context, symbol string, side ledger.OrderSide, seconds int) (float64, error) {
 					calls++
-					if ctx.Err() != nil || symbol != "BTC" || side != execution.Buy || seconds != 17 {
+					if ctx.Err() != nil || symbol != "BTC" || side != ledger.Buy || seconds != 17 {
 						t.Fatalf("volume price callback arguments: %s %s %d %v", symbol, side, seconds, ctx.Err())
 					}
 					return 90, nil
@@ -112,7 +113,7 @@ func TestSharedConfiguredLimitPriceCallbackIsOptional(t *testing.T) {
 			}
 			deps := f.rt.BizDeps()
 			deps.Config = config.NewSpec(&config.Config{OrderType: "limit", LimitVolSecs: 17})
-			manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			manager, err := ords.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

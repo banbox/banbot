@@ -13,6 +13,8 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/rtenv"
 
@@ -141,9 +143,9 @@ func TestAPIHandlersRemoteSwitchUsesOwnedCore(t *testing.T) {
 		t.Fatal(stateErr)
 	}
 	const untilMS = int64(123456)
-	_, err := handler.Remote.Run(biz.RemoteCommand{
+	_, err := handler.Remote.Run(control.RemoteCommand{
 		Source: "test", Actor: "test", Account: "acc",
-		Action: biz.RemoteActionTradingSwitch, UntilMS: untilMS,
+		Action: control.RemoteActionTradingSwitch, UntilMS: untilMS,
 	})
 	if err != nil {
 		t.Fatal(err)

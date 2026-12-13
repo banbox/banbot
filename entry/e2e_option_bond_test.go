@@ -2,7 +2,7 @@ package entry
 
 // Scenario (f): a listed equity option and a cash bond end to end on both databases (profiles us_stock and bond).
 //
-// Options (rule/profiles/us_stock.yml, class `option`): contract multiplier 100 (ContractSize), premium quoted per
+// Options (rule/profile/profiles/us_stock.yml, class `option`): contract multiplier 100 (ContractSize), premium quoted per
 // share, commission USD 0.65 per contract with a USD 1.00 minimum per order, SEC fee on sales (USD 27.80 per
 // million from 2024-05-22, rounded UP to the cent), no FINRA TAF on contracts, cash settlement at expiry at the
 // intrinsic value of the underlying's close. The underlying AAPL is a spot stock of the venue alpaca, the options are
@@ -18,7 +18,7 @@ package entry
 //	     500.00. profit 600 - 500 - 1.03 = 98.97
 //	Report: profit 1,298.70 - 101.00 + 98.97 = 1,296.67, fees 1.30 + 1.00 + 1.03 = 3.33, USD 100,000 -> 101,296.67.
 //
-// Bond (rule/profiles/bond.yml): a US Treasury note, quantity in units of face value, price per 100 of face
+// Bond (rule/profile/profiles/bond.yml): a US Treasury note, quantity in units of face value, price per 100 of face
 // (multiplier 0.01), commission 0.2 basis points of the trade value with a USD 5.00 minimum, cash settlement T+1, the
 // buyer pays the accrued interest on top of the clean price. 4% semi-annual on 15 February and 15 August, ACT/ACT,
 // maturity 2024-08-15; its terms are stored through the production bond_info series writer. USD 100,000 face bought

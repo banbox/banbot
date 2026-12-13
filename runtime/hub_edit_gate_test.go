@@ -5,11 +5,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -78,21 +80,21 @@ func TestHubEditUnfilledOrderThroughSettersReachesOwner(t *testing.T) {
 	if err := f.manager.LastError(); err != nil {
 		t.Fatal(err)
 	}
-	sl := hubSpec(hubPendingOf(t, f, od), execution.StopLossProtection)
+	sl := hubSpec(hubPendingOf(t, f, od), ledger.StopLossProtection)
 	if !sl.Level.Equal(dnum.NewFromInt(85)) || !sl.Limit.Equal(dnum.NewFromInt(84)) {
 		t.Fatalf("stop-loss edit not applied on the unfilled lot: %+v", sl)
 	}
 	if err := od.SetTakeProfit(&ormo.ExitTrigger{Price: 120, Limit: 119.6}); err != nil {
 		t.Fatal(err)
 	}
-	tp := hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection)
+	tp := hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection)
 	if !tp.Level.Equal(dnum.NewFromInt(120)) || !tp.Limit.Equal(dnum.NewFromInt(120)) {
 		t.Fatalf("take-profit edit not applied on the unfilled lot: %+v", tp)
 	}
 	if err := od.SetTrailingStop(1, 0); err != nil {
 		t.Fatal(err)
 	}
-	if tr := hubSpec(hubPendingOf(t, f, od), execution.TrailingProtection); !tr.TrailingPercent.Equal(dnum.NewFromInt(1)) {
+	if tr := hubSpec(hubPendingOf(t, f, od), ledger.TrailingProtection); !tr.TrailingPercent.Equal(dnum.NewFromInt(1)) {
 		t.Fatalf("trailing edit not applied on the unfilled lot: %+v", tr)
 	}
 	// The resting limit moves to 95: the next quote at 94 fills it.
@@ -147,7 +149,7 @@ func TestHubEditRefusedByOwnerIsDroppedNotFatal(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Another writer takes the strategy: every command of this robot now fails.
-	if _, err = f.client.ClaimStrategyWriter(context.Background(), f.owner.key, execution.StrategyWriterClaim{Strategy: "ts", WriterID: "usurper", ExpectedEpoch: lease.Epoch}); err != nil {
+	if _, err = f.client.ClaimStrategyWriter(context.Background(), f.owner.key, account.StrategyWriterClaim{Strategy: "ts", WriterID: "usurper", ExpectedEpoch: lease.Epoch}); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
@@ -167,7 +169,7 @@ func TestHubStopEntryKeepsNoLimitAndLeverageRejected(t *testing.T) {
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{OrderType: "limit"})
 	f.manager.CleanUp()
-	manager, err := biz.NewHubOrderMgr(deps, f.bridge, nil)
+	manager, err := orders.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +223,7 @@ func TestHubAdmissionConfigChangeIsAdopted(t *testing.T) {
 	}
 	deps := r.f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{MaxSimulOpen: 3, Policies: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 3}}})
-	restarted, err := biz.NewHubOrderMgr(deps, r.f.bridge, nil)
+	restarted, err := orders.NewHubOrderMgr(deps, r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

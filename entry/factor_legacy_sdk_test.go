@@ -2,43 +2,48 @@ package entry
 
 import (
 	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
 	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"path/filepath"
-	"testing"
-	"time"
 )
 
 func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
-	i := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
+	i := ledger.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
 	ex := &legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{}, orders: map[string]*banexg.Order{}, prices: map[string]float64{i.ID: 100}, books: map[string]int{}, cash: 1000, quoteDelay: 3 * time.Millisecond}
-	adapter, err := execution.NewBanexgAdapter(ctx, ex, execution.BanexgAdapterConfig{Account: key, Instruments: []execution.BanexgInstrument{{Symbol: i.ID, Instrument: i}}, Transport: &liveEntryTransport{key: key}})
+	adapter, err := venue.NewBanexgAdapter(ctx, ex, venue.BanexgAdapterConfig{Account: key, Instruments: []venue.BanexgInstrument{{Symbol: i.ID, Instrument: i}}, Transport: &liveEntryTransport{key: key}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	risk := execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, IntentTTLMS: 1000, QuoteContext: func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	risk := ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{i.ID: i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, IntentTTLMS: 1000, QuoteContext: func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return adapter.Observe(ctx, id)
 	}}
 	p := runtime.NewProcess()
 	defer p.Close()
 	// Live composition: HubOrderMgr over an in-process Hub port onto the account.
-	options := execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}
+	options := account.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}
 	borrow, err := p.BorrowAccount(key, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer borrow.Release()
-	embedded, err := execution.NewEmbeddedHub(ctx, borrow.Service(), 20*time.Millisecond)
+	embedded, err := hub.NewEmbeddedHub(ctx, borrow.Service(), 20*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +59,7 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 	}
 	account := rt.SharedExecution()
 	now := time.Now().UnixMilli()
-	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: now}, {ID: "capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: now}} {
+	for _, event := range []ledger.CashEvent{{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: now}, {ID: "capital", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: now}} {
 		if err := account.CashEvent(event); err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +67,7 @@ func TestFactorLegacySDKDelayedQuotesAllowFreshEntryAndExplicitExit(t *testing.T
 	if err := account.Reconcile("sdk-startup", now); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	manager := biz.GetOdMgr(rt.Trading, "default")
 	// The Hub order manager polls and journals into dir/robot until it is cleaned up; stop it before the
 	// deferred hub and account shutdown and long before t.TempDir is removed.

@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 )
 
 const hubHostManifestName = "host-declaration-v1.json"
@@ -23,18 +25,18 @@ const hubHostManifestName = "host-declaration-v1.json"
 // when that initial robot is offline.
 type hubHostDeclaration struct {
 	Version                            int
-	Account                            execution.AccountKey
+	Account                            ledger.AccountKey
 	Env                                string
 	Exchange                           string
-	Instruments                        []execution.BanexgInstrument
+	Instruments                        []venue.BanexgInstrument
 	Markets                            map[string]HubInstrumentMarket `json:",omitempty"`
-	Capital                            map[execution.StrategyID]dnum.Dec
-	Risk                               execution.PortfolioRisk
-	Takeover                           execution.StrategyID
+	Capital                            map[ledger.StrategyID]dnum.Dec
+	Risk                               ledger.PortfolioRisk
+	Takeover                           ledger.StrategyID
 	PaperCash, PaperFee, PaperSlippage dnum.Dec
 }
 
-func hubAccountDirectory(root string, key execution.AccountKey) string {
+func hubAccountDirectory(root string, key ledger.AccountKey) string {
 	body, _ := json.Marshal(key)
 	return filepath.Join(root, fmt.Sprintf("%x", sha256.Sum256(body)))
 }
@@ -43,7 +45,7 @@ func (d hubHostDeclaration) config() HubAccountConfig {
 	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Markets: d.Markets, Capital: d.Capital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage}
 }
 
-func readHubHostDeclaration(root string, request execution.HubAccountRegistration) (HubAccountConfig, error) {
+func readHubHostDeclaration(root string, request hub.HubAccountRegistration) (HubAccountConfig, error) {
 	path := filepath.Join(hubAccountDirectory(root, request.Account), hubHostManifestName)
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -75,7 +77,7 @@ func readHubHostDeclaration(root string, request execution.HubAccountRegistratio
 // a contributor. Strategy additions remain an atomic ledger admission afterward.
 func validateHubHostRegistration(initial, incoming HubAccountConfig) error {
 	for _, unit := range incoming.Instruments {
-		if !slices.ContainsFunc(initial.Instruments, func(host execution.BanexgInstrument) bool {
+		if !slices.ContainsFunc(initial.Instruments, func(host venue.BanexgInstrument) bool {
 			return host.Symbol == unit.Symbol && sameFactorInstrument(host.Instrument, unit.Instrument)
 		}) {
 			return errors.New("hub: additional robot requires host instrument expansion")
@@ -110,7 +112,7 @@ func validateHubHostRegistration(initial, incoming HubAccountConfig) error {
 // loadOrCreateHubHostConfig commits the initial public declaration before any
 // venue/account creation. Link publishes a fsynced private temp file without
 // replacing a declaration created by a competing host.
-func loadOrCreateHubHostConfig(ctx context.Context, root string, request execution.HubAccountRegistration, incoming HubAccountConfig) (HubAccountConfig, error) {
+func loadOrCreateHubHostConfig(ctx context.Context, root string, request hub.HubAccountRegistration, incoming HubAccountConfig) (HubAccountConfig, error) {
 	if err := ctx.Err(); err != nil {
 		return HubAccountConfig{}, err
 	}

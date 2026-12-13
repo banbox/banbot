@@ -1,6 +1,8 @@
 package entry
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -16,19 +18,23 @@ import (
 	"testing"
 	"time"
 
+	ords "github.com/banbox/banbot/biz/orders"
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -75,7 +81,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if unitErr != nil {
 		t.Fatal(unitErr)
 	}
-	c := runner.Config{AccountID: "default", AccountInitialNAV: 1000, InitialNAV: 500, ExpiryMS: 60000, Manifest: research.ManifestSpec{Currency: "USD"}, Execution: runner.ExecutionConfig{Instruments: map[int32]execution.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)}}
+	c := runner.Config{AccountID: "default", AccountInitialNAV: 1000, InitialNAV: 500, ExpiryMS: 60000, Manifest: research.ManifestSpec{Currency: "USD"}, Execution: runner.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)}}
 	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "mixedfixture", Kind: orm.KindPerp}
 	binding := FactorLiveBinding{Symbols: map[int32]*orm.Instrument{1: symbol}}
 	session := &explicitEntrySession{runSpec: spec, live: fakeSoleVenue(ex), hooks: LaunchHooks{Verify: skipAccountVerify}}
@@ -91,8 +97,8 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if _, err := session.prepareMixedLiveBinding(snapshot, c, &custom); err == nil {
 		t.Fatal("custom live binding silently omitted configured TS jobs")
 	}
-	binding.Legacy.Bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
+	binding.Legacy.Bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
 	}
 	p := runtimepkg.NewProcess()
 	t.Cleanup(p.Close)
@@ -100,16 +106,16 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if adapterErr != nil {
 		t.Fatal(adapterErr)
 	}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
 	// Live composition of a mixed account: the TS part trades through
-	// biz.HubOrderMgr over an in-process Hub port onto the borrowed account.
-	options := execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}
+	// ords.HubOrderMgr over an in-process Hub port onto the borrowed account.
+	options := exacct.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}
 	borrow, borrowErr := p.BorrowAccount(key, options)
 	if borrowErr != nil {
 		t.Fatal(borrowErr)
 	}
 	t.Cleanup(borrow.Release)
-	embedded, embeddedErr := execution.NewEmbeddedHub(context.Background(), borrow.Service(), time.Second)
+	embedded, embeddedErr := hub.NewEmbeddedHub(context.Background(), borrow.Service(), time.Second)
 	if embeddedErr != nil {
 		t.Fatal(embeddedErr)
 	}
@@ -127,9 +133,9 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 		t.Fatal(rtErr)
 	}
 	t.Cleanup(func() { rt.Close(); rt.Join() })
-	for _, event := range []execution.CashEvent{
-		{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 1},
-		{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "mixed-live-ts", Amount: dnum.NewFromInt(500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 1},
+	for _, event := range []ledger.CashEvent{
+		{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 1},
+		{ID: "allocate", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "mixed-live-ts", Amount: dnum.NewFromInt(500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 1},
 	} {
 		if err := rt.SharedExecution().CashEvent(event); err != nil {
 			t.Fatal(err)
@@ -147,12 +153,12 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if len(binding.Legacy.Jobs) != 1 || len(rt.FactorLegacySubscriptions()) == 0 {
 		t.Fatal("real TS jobs not bound")
 	}
-	manager, ok := biz.GetOdMgr(rt.Trading, "default").(*biz.HubOrderMgr)
+	manager, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.HubOrderMgr)
 	if !ok {
 		t.Fatalf("a mixed live account must build HubOrderMgr for its TS part, got %T", biz.GetOdMgr(rt.Trading, "default"))
 	}
 	t.Cleanup(func() { manager.CleanUp() })
-	trader, traderErr := biz.NewTrader(rt.BizDeps())
+	trader, traderErr := trd.NewTrader(rt.BizDeps())
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
@@ -194,9 +200,9 @@ func TestMixedLiveUnknownTSFailsBeforeSessionIO(t *testing.T) {
 	c := configs[0]
 	c.Mode = runner.Trade
 	c.Chunks = nil
-	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]execution.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
+	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
 	for sid, symbol := range c.Snapshot.SIDMap {
-		c.Execution.Instruments[sid] = execution.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
+		c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
 	}
 	body := "config_version: 2\ntime_start: '20240101'\ntime_end: '20240102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\naccounts: {default: {}}\nrun_policy:\n  - name: definitely-unregistered-mixed-live-ts\n    run_timeframes: [1m]\n"
 	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}, false)
@@ -317,7 +323,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"signal"}, Weights: map[string]float64{"signal": 1}}
 	c.Execution.StorePath = filepath.Join(dir, "ledger.db")
 	c.Execution.SenderLeaseDir = filepath.Join(dir, "leases")
-	c.Execution.Instruments = map[int32]execution.Instrument{}
+	c.Execution.Instruments = map[int32]ledger.Instrument{}
 	exchange := &automaticMixedLiveExchange{legacyEntryExchange: legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{}, orders: map[string]*banexg.Order{}, prices: map[string]float64{"ASSET1/USD:USD": 100, "ASSET2/USD:USD": 100, "ASSET3/USD:USD": 100}, books: map[string]int{}, cash: 1000}}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		unit, e := mixedReplayInstrument(exchange, symbol, "USD")
@@ -326,7 +332,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 		}
 		c.Execution.Instruments[sid] = unit
 	}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
 	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, BootstrapCapital: true, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "flat-no-funding-fixture", nil }, Record: func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 		return factor.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}}
@@ -355,7 +361,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 						if err := job.OpenOrder(&strat.EnterReq{Tag: "automatic-live", Amount: 1}); err != nil {
 							t.Error(err)
 						}
-						if _, _, err := biz.ProcessJobOrders(job); err != nil {
+						if _, _, err := ords.ProcessJobOrders(job); err != nil {
 							t.Error(err)
 						}
 					}
@@ -436,7 +442,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 		if len(trader.RuntimeDependencies().Strategies.CollectJobs()) != 1 {
 			return fmt.Errorf("startup lacks actual TS job")
 		}
-		if _, ok := biz.GetOdMgr(trader.RuntimeDependencies().Trading, "default").(*biz.HubOrderMgr); !ok {
+		if _, ok := biz.GetOdMgr(trader.RuntimeDependencies().Trading, "default").(*ords.HubOrderMgr); !ok {
 			return fmt.Errorf("the TS part of a mixed live account must use HubOrderMgr, got %T", biz.GetOdMgr(trader.RuntimeDependencies().Trading, "default"))
 		}
 		return nil
@@ -503,17 +509,17 @@ func TestLiveRunPrecancelledOpensNoResources(t *testing.T) {
 // A mixed account shares one account quote source between the TS Hub manager and
 // the factor runner. The factor runner requires a quote observed after its
 // executable time (factor/runner/account_sink.go), so the mixed path must never
-// install execution.ReuseRecentQuotes as that source: the runtime registers the
+// install account.ReuseRecentQuotes as that source: the runtime registers the
 // bridge's QuoteContext first and the first registration wins.
 func TestMixedLiveQuoteSourceIsFresh(t *testing.T) {
 	// Mixed accounts reuse account quotes (ReuseRecentQuotes); the factor runner
 	// must mark its reads with its executable time so a reused quote observed
-	// earlier is refetched (execution.WithQuoteNotBefore).
+	// earlier is refetched (account.WithQuoteNotBefore).
 	src, err := os.ReadFile("../factor/runner/account_sink.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), "execution.WithQuoteNotBefore(ctx, sp.ExecutableAt)") {
+	if !strings.Contains(string(src), "account.WithQuoteNotBefore(ctx, sp.ExecutableAt)") {
 		t.Fatal("factor runner quote reads must carry their executable time")
 	}
 }
@@ -526,12 +532,12 @@ func TestMixedLiveRejectsSharedOrderBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unit := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{unit.ID: unit}, Strategies: map[string]biz.SharedStrategyBinding{"ts": {ID: "ts", MaxNotional: dnum.NewFromInt(1)}}, Risk: execution.PortfolioRisk{StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1)}}, IntentTTLMS: 1000, Quote: func(string, int64) (execution.VisibleQuote, error) { return execution.VisibleQuote{}, nil }}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
+	unit := ledger.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{unit.ID: unit}, Strategies: map[string]biz.SharedStrategyBinding{"ts": {ID: "ts", MaxNotional: dnum.NewFromInt(1)}}, Risk: ledger.PortfolioRisk{StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1)}}, IntentTTLMS: 1000, Quote: func(string, int64) (ledger.VisibleQuote, error) { return ledger.VisibleQuote{}, nil }}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
 	p := runtimepkg.NewProcess()
 	t.Cleanup(p.Close)
-	_, err = p.NewRuntime(runtimepkg.Options{Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedMarketData: true, SharedExecution: &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
+	_, err = p.NewRuntime(runtimepkg.Options{Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedMarketData: true, SharedExecution: &exacct.SharedExecutionOptions{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
 	if err == nil || !strings.Contains(err.Error(), "backtest-only") {
 		t.Fatalf("live SharedOrderBridge accepted: %v", err)
 	}

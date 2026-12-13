@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"encoding/json"
 	"os"
@@ -9,10 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/hub"
+
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -23,25 +30,25 @@ import (
 type hubTSFixture struct {
 	owner   *sharedTriggerFixture
 	rt      *Runtime
-	client  *execution.HubClient
+	client  *hubpkg.HubClient
 	bridge  *biz.HubOrderBridgeConfig
-	manager *biz.HubOrderMgr
-	hub     *execution.Hub
-	server  *execution.HubServer
+	manager *ords.HubOrderMgr
+	hub     *hub.Hub
+	server  *hub.HubServer
 }
 
-func newHubTSFixture(t *testing.T, callback biz.FnOdCb) *hubTSFixture {
+func newHubTSFixture(t *testing.T, callback ords.FnOdCb) *hubTSFixture {
 	t.Helper()
 	return newHubTSFixtureWithLogger(t, callback, nil)
 }
 
-func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Logger) *hubTSFixture {
+func newHubTSFixtureWithLogger(t *testing.T, callback ords.FnOdCb, logger *zap.Logger) *hubTSFixture {
 	t.Helper()
 	owner := newSharedTriggerFixtureWithAdapter(t, nil, true)
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-		var service *execution.SharedAccount
-		err := owner.rt.SharedExecution().WithState(func(s *execution.SharedAccount) error { service = s; return nil })
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, err
+	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+		var service *exacct.SharedAccount
+		err := owner.rt.SharedExecution().WithState(func(s *exacct.SharedAccount) error { service = s; return nil })
+		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, err
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -51,14 +58,14 @@ func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Lo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	server, err := execution.ListenHubUnix(filepath.Join(dir, "s"), hub)
+	server, err := hubpkg.ListenHubUnix(filepath.Join(dir, "s"), hub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { server.Close() })
-	client := execution.NewHubClient(filepath.Join(dir, "s"))
+	client := hubpkg.NewHubClient(filepath.Join(dir, "s"))
 	t.Cleanup(func() { client.Close() })
-	if err = client.Register(context.Background(), execution.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err = client.Register(context.Background(), hubpkg.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	bridge := &biz.HubOrderBridgeConfig{Client: client, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json"), SyncSend: true}
@@ -66,7 +73,7 @@ func newHubTSFixtureWithLogger(t *testing.T, callback biz.FnOdCb, logger *zap.Lo
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := biz.NewHubOrderMgr(rt.BizDeps(), bridge, callback)
+	manager, err := ords.NewHubOrderMgr(rt.BizDeps(), bridge, callback)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +86,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 	if f.rt.SharedExecution() != nil || f.rt.AccountOwner() != nil || f.rt.BizDeps().SharedOrderBridge != nil {
 		t.Fatal("remote robot acquired local execution state")
 	}
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 	if got := biz.GetOdMgr(f.rt.Trading, "default"); got != f.manager {
 		t.Fatalf("job loader replaced remote facade with %T", got)
 	}
@@ -108,7 +115,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 	if e := f.manager.CleanUp(); e != nil {
 		t.Fatal(e)
 	}
-	restarted, e2 := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, e2 := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if e2 != nil {
 		t.Fatal(e2)
 	}
@@ -124,7 +131,7 @@ func TestHubOrderBridgeRemoteEntryExitRestartAndNoLocalOwner(t *testing.T) {
 }
 func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 	var mu sync.Mutex
-	var manager *biz.HubOrderMgr
+	var manager *ords.HubOrderMgr
 	var reentered *ormo.InOutOrder
 	var reenterErr error
 	var seen int
@@ -144,7 +151,7 @@ func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 		mu.Unlock()
 	})
 	manager = f.manager
-	if duplicate, e := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil); e == nil {
+	if duplicate, e := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil); e == nil {
 		duplicate.CleanUp()
 		t.Fatal("two robots acquired same journal")
 	}
@@ -200,10 +207,10 @@ func hubTSObserve(t *testing.T, f *hubTSFixture, price int64) {
 	t.Helper()
 	now := time.Now().UnixMilli()
 	p := dnum.NewFromInt(price)
-	if err := f.owner.rt.SharedExecution().WithState(func(*execution.SharedAccount) error { f.owner.price = p; return nil }); err != nil {
+	if err := f.owner.rt.SharedExecution().WithState(func(*exacct.SharedAccount) error { f.owner.price = p; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	q := execution.VisibleQuote{Bid: p, Ask: p, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}
+	q := ledger.VisibleQuote{Bid: p, Ask: p, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}
 	if err := f.owner.rt.SharedExecution().AdvancePaperQuote(context.Background(), "BTC", q, now); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +220,7 @@ func hubTSObserve(t *testing.T, f *hubTSFixture, price int64) {
 }
 func TestHubOrderBridgeLimitProtectionEditsAndFeedExpiry(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hubpkg.HubPendingFeed) error { return nil })
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "limit", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2, StopLoss: 80})
 	if e != nil || od == nil {
@@ -249,7 +256,7 @@ func TestHubOrderBridgeLimitProtectionEditsAndFeedExpiry(t *testing.T) {
 		t.Fatal(e)
 	}
 	for i := int64(1); i <= 2; i++ {
-		if _, err := f.owner.rt.SharedExecution().ObservePendingFeed(context.Background(), execution.PendingFeedObservation{Feed: "1/1m", EndMS: time.Now().UnixMilli() + i*60000, Closed: true}); err != nil {
+		if _, err := f.owner.rt.SharedExecution().ObservePendingFeed(context.Background(), exacct.PendingFeedObservation{Feed: "1/1m", EndMS: time.Now().UnixMilli() + i*60000, Closed: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.owner.rt.SharedExecution().AdvancePendingExecution(context.Background(), time.Now().UnixMilli()); err != nil {
@@ -291,7 +298,7 @@ func TestHubOrderBridgeLostOutboxAckRestartsWithoutDuplicateFill(t *testing.T) {
 	if err = os.WriteFile(f.bridge.StatePath, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +337,7 @@ func TestHubOrderBridgeRetriesDisconnect(t *testing.T) {
 				if err := f.rt.Context().Err(); err != nil {
 					t.Fatalf("robot stopped after Hub disconnect: %v (Hub error: %v)", err, f.manager.LastError())
 				}
-				return logs.FilterMessage(tc.warning).FilterField(zap.Error(execution.ErrHubRequestFailed)).Len() >= 2
+				return logs.FilterMessage(tc.warning).FilterField(zap.Error(hubpkg.ErrHubRequestFailed)).Len() >= 2
 			})
 			if err := f.manager.LastError(); err != nil {
 				t.Fatalf("Hub disconnect recorded as a fatal error: %v", err)
@@ -350,7 +357,7 @@ func TestHubOrderBridgeRestartDefersOfflineFillUntilJobsBound(t *testing.T) {
 	hubTSObserve(t, f, 85)
 	var mu sync.Mutex
 	fills, jobFills := 0, 0
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, func(_ *ormo.InOutOrder, enter bool) {
+	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, func(_ *ormo.InOutOrder, enter bool) {
 		if enter {
 			mu.Lock()
 			fills++
@@ -420,7 +427,7 @@ func TestHubOrderBridgeRestartDefersDurableCallbackOutboxUntilJobsBound(t *testi
 	}
 	var mu sync.Mutex
 	calls := 0
-	restarted, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

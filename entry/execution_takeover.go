@@ -5,10 +5,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
-func executionTakeoverOwner(cfg *config.Config, bridge *biz.SharedOrderBridgeConfig) (execution.StrategyID, error) {
+func executionTakeoverOwner(cfg *config.Config, bridge *biz.SharedOrderBridgeConfig) (ledger.StrategyID, error) {
 	if cfg == nil || cfg.TakeOverStrat == "" {
 		return "", nil
 	}

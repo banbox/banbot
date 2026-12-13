@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 )
@@ -85,7 +86,7 @@ func TestAccountAllocationBaseUnitsRestoreAndStateOnly(t *testing.T) {
 	// A fresh sink borrows the same authoritative owner and restores accepted
 	// target scope, sequence and first-fill facts without another fill.
 	restored := &AccountSink{Account: sink.Account, AccountID: sink.AccountID, StrategyID: sink.StrategyID, Currency: sink.Currency, Instruments: sink.Instruments, Paper: sink.Paper}
-	raw, version, seq, err := restored.RestorePolicy(ctx, execution.PolicyCheckpointName)
+	raw, version, seq, err := restored.RestorePolicy(ctx, account.PolicyCheckpointName)
 	if err != nil || string(raw) != `{"step":1}` || version != 2 || seq != 2 {
 		t.Fatal("restore", string(raw), version, seq, err)
 	}
@@ -126,7 +127,7 @@ func TestAccountPolicyCacheBoundAndHistoricalRetry(t *testing.T) {
 		proposal.NextState = json.RawMessage(fmt.Sprintf(`{"step":%d}`, n))
 		proposal.PlanSequence = uint64(n + 1)
 		receipt, err := sink.AcceptProposal(ctx, proposal, uint64(n), e.LedgerCursor, nil, 11)
-		if err != nil || !receipt.Accepted || receipt.Versions[execution.StrategyID(c.StrategyID)] != uint64(n+1) {
+		if err != nil || !receipt.Accepted || receipt.Versions[ledger.StrategyID(c.StrategyID)] != uint64(n+1) {
 			t.Fatal(n, receipt, err)
 		}
 	}
@@ -136,12 +137,12 @@ func TestAccountPolicyCacheBoundAndHistoricalRetry(t *testing.T) {
 	if _, cached := sink.acceptedPolicy[first.AcceptanceID]; cached {
 		t.Fatal("oldest acceptance was not evicted")
 	}
-	before, err := sink.Account.PolicyEvidenceContext(ctx, execution.StrategyID(c.StrategyID))
+	before, err := sink.Account.PolicyEvidenceContext(ctx, ledger.StrategyID(c.StrategyID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	receipt, err := sink.AcceptProposal(ctx, first, 0, e.LedgerCursor, nil, 1000)
-	if err != nil || !receipt.Accepted || receipt.Versions[execution.StrategyID(c.StrategyID)] != 1 {
+	if err != nil || !receipt.Accepted || receipt.Versions[ledger.StrategyID(c.StrategyID)] != 1 {
 		t.Fatal("evicted expired retry lost original receipt", receipt, err)
 	}
 	for _, mutate := range []func(*factor.PortfolioProposal, *uint64, *uint64){
@@ -155,7 +156,7 @@ func TestAccountPolicyCacheBoundAndHistoricalRetry(t *testing.T) {
 			t.Fatal("evicted identity accepted changed proposal evidence")
 		}
 	}
-	after, err := sink.Account.PolicyEvidenceContext(ctx, execution.StrategyID(c.StrategyID))
+	after, err := sink.Account.PolicyEvidenceContext(ctx, ledger.StrategyID(c.StrategyID))
 	if err != nil || after.State.Version != before.State.Version || string(after.State.Payload) != string(before.State.Payload) || after.Snapshot.Checkpoint != before.Snapshot.Checkpoint {
 		t.Fatal("historical retry changed current state", after, err)
 	}
@@ -198,7 +199,7 @@ func TestAccountPolicyFreshWrapperResumesFrozenPlan(t *testing.T) {
 	if _, err := sink.AcceptProposal(ctx, advance, current.StateVersion, current.LedgerCursor, nil, 11); err != nil {
 		t.Fatal(err)
 	}
-	before, err := sink.Account.PolicyEvidenceContext(ctx, execution.StrategyID(c.StrategyID))
+	before, err := sink.Account.PolicyEvidenceContext(ctx, ledger.StrategyID(c.StrategyID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,14 +207,14 @@ func TestAccountPolicyFreshWrapperResumesFrozenPlan(t *testing.T) {
 	// A cold wrapper has neither old execution metadata, quotes nor a cache.
 	fresh := &AccountSink{Account: sink.Account, AccountID: sink.AccountID, StrategyID: sink.StrategyID, Currency: sink.Currency}
 	receipt, err = fresh.AcceptProposal(ctx, proposal, e.StateVersion, e.LedgerCursor, nil, sp.ExpireAt+1)
-	if err != nil || !receipt.Accepted || receipt.SendError != nil || receipt.Versions[execution.StrategyID(c.StrategyID)] != 1 || sink.Paper.Metrics().Fills != fills {
+	if err != nil || !receipt.Accepted || receipt.SendError != nil || receipt.Versions[ledger.StrategyID(c.StrategyID)] != 1 || sink.Paper.Metrics().Fills != fills {
 		t.Fatal("cold retry rebuilt expired allocation", receipt, err)
 	}
 	proposal.NextState = json.RawMessage(`{"step":3}`)
 	if _, err := fresh.AcceptProposal(ctx, proposal, e.StateVersion, e.LedgerCursor, nil, sp.ExpireAt+1); err == nil {
 		t.Fatal("cold retry ignored changed content")
 	}
-	after, err := sink.Account.PolicyEvidenceContext(ctx, execution.StrategyID(c.StrategyID))
+	after, err := sink.Account.PolicyEvidenceContext(ctx, ledger.StrategyID(c.StrategyID))
 	if err != nil || after.State.Version != before.State.Version || string(after.State.Payload) != string(before.State.Payload) || after.Snapshot.Checkpoint != before.Snapshot.Checkpoint {
 		t.Fatal("cold retry rewrote latest checkpoint", after, err)
 	}
@@ -256,7 +257,7 @@ func TestAccountFullReleasesSettledSyntheticZeroWithoutOldQuote(t *testing.T) {
 		}
 	}
 	fresh := *sink
-	fresh.Instruments = map[int32]execution.Instrument{2: sink.Instruments[2]}
+	fresh.Instruments = map[int32]ledger.Instrument{2: sink.Instruments[2]}
 	fresh.PolicySIDMap = map[int32]string{2: c.Snapshot.SIDMap[2]}
 	fresh.acceptedPolicy = nil
 	q := backtest.Quote{AtMS: 13, AvailableAt: 13, Price: 100}

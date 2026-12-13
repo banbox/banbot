@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/log"
 	ta "github.com/banbox/banta"
+	"github.com/dop251/goja"
 	"go.uber.org/zap"
 )
 
@@ -351,11 +353,104 @@ type scriptParamCache struct {
 	vals map[string]any
 }
 
+// scriptJobState is the per-job adapter state. All fields are guarded by mu,
+// which also serializes the job's script calls, so the hot-path scratch below
+// is reused across bars without allocation.
 type scriptJobState struct {
 	mu       sync.Mutex
 	state    map[string]any
 	stateVer int
 	started  bool
+
+	// hot-path scratch: Input maps with Lazy entries bound once per job; only the
+	// fields below change per call.
+	job       *strat.StratJob
+	taHost    *taHost
+	taMod     *script.Module
+	hot       [2]hotInput      // indexed by hotData/hotBar
+	env       *ta.BarEnv       // env of the current call
+	ev        *strat.DataEvent // event of the current onData call
+	evSource  string
+	evTimeMS  int64
+	evDoneMS  int64
+	role      string
+	intent    scriptIntentSink
+	notify    scriptNotifySink
+	seedName  string
+	seedTF    string
+	seedAsOf  int64
+	seedEntry string
+	seedFn    func() int64 // st.seed bound once; script.CallInput.SeedFunc
+}
+
+type hotInput struct {
+	m  map[string]any
+	tf string
+}
+
+const (
+	hotData = iota
+	hotBar
+)
+
+// seed is the deterministic Math.random seed of the current call.
+func (st *scriptJobState) seed() int64 {
+	return scriptSeed(st.seedName, jobSymbol(st.job), st.seedTF, st.seedAsOf, st.seedEntry)
+}
+
+// roleName is the ctx.role string of a data event.
+func roleName(r strat.DataRole) string {
+	switch r {
+	case strat.DataRoleMain:
+		return "main"
+	case strat.DataRoleInfo:
+		return "info"
+	case strat.DataRoleCustom:
+		return "custom"
+	case strat.DataRoleDerived:
+		return "derived"
+	}
+	return ""
+}
+
+// roleAny returns the role as an interface value without allocating (constant strings).
+func roleAny(r string) any {
+	switch r {
+	case "main":
+		return "main"
+	case "info":
+		return "info"
+	case "custom":
+		return "custom"
+	case "derived":
+		return "derived"
+	}
+	return ""
+}
+
+// evKey identifies the source event of a script call (idempotent command ids).
+// It is only formatted when an intent is actually submitted.
+type evKey struct {
+	sym, tf, kind, extra string
+	ms, id               int64
+	chg                  int
+	lit                  string
+}
+
+func rawKey(s string) evKey { return evKey{lit: s} }
+
+func (k evKey) String() string {
+	switch {
+	case k.lit != "":
+		return k.lit
+	case k.kind == "order":
+		return fmt.Sprintf("%s:order:%d:%d:%d", k.sym, k.id, k.chg, k.ms)
+	case k.kind == "checkexit":
+		return fmt.Sprintf("%s:%s:%d:checkexit:%d", k.sym, k.tf, k.ms, k.id)
+	case k.extra != "":
+		return fmt.Sprintf("%s:%s:%d:%s:%s", k.sym, k.tf, k.ms, k.kind, k.extra)
+	}
+	return fmt.Sprintf("%s:%s:%d:%s", k.sym, k.tf, k.ms, k.kind)
 }
 
 // scriptIncompatible reports why next cannot replace pinned in a running
@@ -499,7 +594,8 @@ func (h *scriptStrat) jobState(job *strat.StratJob) *scriptJobState {
 	defer h.mu.Unlock()
 	st := h.jobs[job]
 	if st == nil {
-		st = &scriptJobState{state: map[string]any{}}
+		st = &scriptJobState{state: map[string]any{}, job: job}
+		st.seedFn = st.seed
 		h.jobs[job] = st
 	}
 	return st
@@ -511,10 +607,21 @@ func (h *scriptStrat) onShutDown(job *strat.StratJob) {
 	h.mu.Unlock()
 }
 
+// scriptSeed hashes the call identity; it feeds the same bytes as
+// fmt.Fprint(h, part, "|") per part without the reflection.
 func scriptSeed(parts ...any) int64 {
 	hh := fnv.New64a()
+	var buf [24]byte
 	for _, p := range parts {
-		fmt.Fprint(hh, p, "|")
+		switch x := p.(type) {
+		case string:
+			_, _ = hh.Write([]byte(x))
+		case int64:
+			_, _ = hh.Write(strconv.AppendInt(buf[:0], x, 10))
+		default:
+			fmt.Fprint(hh, p)
+		}
+		_, _ = hh.Write([]byte{'|'})
 	}
 	return int64(hh.Sum64() >> 1)
 }
@@ -526,8 +633,10 @@ func jobSymbol(job *strat.StratJob) string {
 	return ""
 }
 
+// baseInput builds a fresh Input map (cold entries: info bars, orders, exit
+// checks, migrate); hot entries reuse the per-job map from hotInput.
 func (h *scriptStrat) baseInput(job *strat.StratJob, env *ta.BarEnv, tf string) map[string]any {
-	in := map[string]any{
+	return map[string]any{
 		"symbol":    jobSymbol(job),
 		"tf":        tf,
 		"timeframe": tf,
@@ -535,13 +644,82 @@ func (h *scriptStrat) baseInput(job *strat.StratJob, env *ta.BarEnv, tf string) 
 		"warmup":    job.IsWarmUpState(),
 		"backtest":  job.IsBacktest(),
 		"live":      job.IsLive(),
-		"position": map[string]any{
-			"long":  job.GetOrderNum(1),
-			"short": job.GetOrderNum(-1),
-		},
-		"ta": buildScriptTA(env),
+		"position":  script.Lazy(func() any { return positionMap(job) }),
+		"ta":        scriptTAInput(&taHost{env: env}),
 	}
-	return in
+}
+
+func positionMap(job *strat.StratJob) map[string]any {
+	return map[string]any{"long": job.GetOrderNum(1), "short": job.GetOrderNum(-1)}
+}
+
+var emptyTA = script.Lazy(func() any { return map[string]any{} })
+
+// scriptTAInput exposes the job's indicators as ctx.ta (one shared native
+// object per runtime; host is the per-call receiver).
+func scriptTAInput(host *taHost) any {
+	if host.env == nil {
+		return emptyTA
+	}
+	return &script.Module{Spec: scriptTASpec(), Host: host}
+}
+
+// hotInput returns the job's reusable Input map of the given kind, refreshed
+// for this call. Object-valued fields are Lazy: they are built from the call
+// fields on st only when the script reads them.
+func (st *scriptJobState) hotInput(kind int, env *ta.BarEnv, tf string) map[string]any {
+	job := st.job
+	hi := &st.hot[kind]
+	if hi.m == nil {
+		if st.taHost == nil {
+			st.taHost = &taHost{}
+		}
+		hi.m = map[string]any{
+			"symbol":   jobSymbol(job),
+			"account":  job.Account,
+			"backtest": job.IsBacktest(),
+			"live":     job.IsLive(),
+			"position": script.Lazy(func() any { return positionMap(job) }),
+			"orders":   script.Lazy(func() any { return scriptOrders(job) }),
+		}
+		if kind == hotData {
+			hi.m["bar"] = script.Lazy(func() any {
+				if st.ev != nil && st.ev.DataFields != nil {
+					if v := st.ev.RawValues(); v != nil {
+						return v
+					}
+				}
+				return map[string]any{}
+			})
+			hi.m["event"] = script.Lazy(func() any {
+				return map[string]any{"role": st.role, "source": st.evSource, "timeMS": st.evTimeMS, "doneMS": st.evDoneMS}
+			})
+		} else {
+			hi.m["bar"] = script.Lazy(func() any { return scriptBarValues(st.env) })
+		}
+	}
+	m := hi.m
+	if hi.tf != tf || m["tf"] == nil {
+		hi.tf = tf
+		m["tf"], m["timeframe"] = tf, tf
+	}
+	m["warmup"] = job.IsWarmUpState()
+	st.taHost.env = env
+	if env == nil {
+		m["ta"] = emptyTA
+	} else {
+		if st.taMod == nil {
+			st.taMod = &script.Module{Spec: scriptTASpec(), Host: st.taHost}
+		} else if st.taMod.Spec != scriptTASpec() {
+			st.taMod.Spec = scriptTASpec()
+		}
+		m["ta"] = st.taMod
+	}
+	st.env = env
+	if kind == hotData {
+		m["role"] = roleAny(st.role)
+	}
+	return m
 }
 
 func (h *scriptStrat) onData(job *strat.StratJob, ev *strat.DataEvent) {
@@ -550,33 +728,26 @@ func (h *scriptStrat) onData(job *strat.StratJob, ev *strat.DataEvent) {
 		env = job.Env
 	}
 	tf := job.TimeFrame
-	var values map[string]any
 	var asOf, barMS int64
+	src := ""
 	if ev.DataFields != nil {
 		if ev.TimeFrame != "" {
 			tf = ev.TimeFrame
 		}
-		values = ev.RawValues()
 		asOf, barMS = ev.DoneMS, ev.TimeMS
-	}
-	if values == nil {
-		values = map[string]any{}
+		src = ev.Source
 	}
 	if asOf <= 0 {
 		asOf = barMS
 	}
-	in := h.baseInput(job, env, tf)
-	in["bar"] = values
-	role := map[strat.DataRole]string{strat.DataRoleMain: "main", strat.DataRoleInfo: "info", strat.DataRoleCustom: "custom", strat.DataRoleDerived: "derived"}[ev.Role]
-	src := ""
-	if ev.DataFields != nil {
-		src = ev.Source
-	}
-	in["event"] = map[string]any{"role": role, "source": src, "timeMS": barMS, "doneMS": asOf}
-	in["role"] = role
-	in["orders"] = scriptOrders(job)
-	evKey := fmt.Sprintf("%s:%s:%d:%s", jobSymbol(job), tf, barMS, role)
-	h.invoke(job, "onData", in, evKey, asOf, nil)
+	st := h.jobState(job)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	role := roleName(ev.Role)
+	st.ev, st.role, st.evSource, st.evTimeMS, st.evDoneMS = ev, role, src, barMS, asOf
+	in := st.hotInput(hotData, env, tf)
+	h.invokeLocked(job, st, "onData", in, evKey{sym: jobSymbol(job), tf: tf, ms: barMS, kind: role}, asOf, nil)
+	st.ev = nil // do not pin the event between bars
 }
 
 func scriptBarValues(env *ta.BarEnv) map[string]any {
@@ -590,15 +761,16 @@ func scriptBarValues(env *ta.BarEnv) map[string]any {
 }
 
 func (h *scriptStrat) onBar(job *strat.StratJob) {
-	in := h.baseInput(job, job.Env, job.TimeFrame)
-	in["bar"] = scriptBarValues(job.Env)
-	in["orders"] = scriptOrders(job)
 	var asOf int64
 	if job.Env != nil {
 		asOf = job.Env.TimeStop
 	}
-	evKey := fmt.Sprintf("%s:%s:%d:main", jobSymbol(job), job.TimeFrame, asOf)
-	h.invoke(job, "onBar", in, evKey, asOf, nil)
+	st := h.jobState(job)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	in := st.hotInput(hotBar, job.Env, job.TimeFrame)
+	h.invokeLocked(job, st, "onBar", in, evKey{sym: jobSymbol(job), tf: job.TimeFrame, ms: asOf, kind: "main"}, asOf, nil)
+	st.env = nil
 }
 
 // onInfoData routes the auxiliary K-line events of an onBar script to its onInfoBar entry.
@@ -617,13 +789,12 @@ func (h *scriptStrat) onInfoBar(job *strat.StratJob, e *ta.BarEnv, pair, tf stri
 	in := h.baseInput(job, e, tf)
 	in["bar"] = scriptBarValues(e)
 	in["pair"] = pair
-	in["orders"] = scriptOrders(job)
+	in["orders"] = script.Lazy(func() any { return scriptOrders(job) })
 	var asOf int64
 	if e != nil {
 		asOf = e.TimeStop
 	}
-	evKey := fmt.Sprintf("%s:%s:%d:info:%s", jobSymbol(job), tf, asOf, pair)
-	h.invoke(job, "onInfoBar", in, evKey, asOf, nil)
+	h.invoke(job, "onInfoBar", in, evKey{sym: jobSymbol(job), tf: tf, ms: asOf, kind: "info", extra: pair}, asOf, nil)
 }
 
 func scriptOrderMap(od *ormo.InOutOrder) map[string]any {
@@ -664,11 +835,7 @@ func (h *scriptStrat) onOrderChange(job *strat.StratJob, od *ormo.InOutOrder, ch
 	in["order"] = scriptOrderMap(od)
 	in["change"] = odChgNames[chgType]
 	asOf := job.NowMS()
-	var id int64
-	if od != nil && od.IOrder != nil {
-		id = od.ID
-	}
-	h.invoke(job, "onOrder", in, fmt.Sprintf("%s:order:%d:%d:%d", jobSymbol(job), id, chgType, asOf), asOf, nil)
+	h.invoke(job, "onOrder", in, evKey{sym: jobSymbol(job), kind: "order", id: odID(od), chg: chgType, ms: asOf}, asOf, nil)
 }
 
 // onCheckExit asks the script whether an open order should exit. Any script
@@ -682,9 +849,8 @@ func (h *scriptStrat) onCheckExit(job *strat.StratJob, od *ormo.InOutOrder) *str
 	if job.Env != nil {
 		asOf = job.Env.TimeStop
 	}
-	evKey := fmt.Sprintf("%s:%s:%d:checkexit:%d", jobSymbol(job), job.TimeFrame, asOf, odID(od))
 	var out any
-	if !h.invoke(job, "onCheckExit", in, evKey, asOf, func(r *script.Result) { out = r.Output }) {
+	if !h.invoke(job, "onCheckExit", in, evKey{sym: jobSymbol(job), tf: job.TimeFrame, ms: asOf, kind: "checkexit", id: odID(od)}, asOf, func(r *script.Result) { out = r.Output }) {
 		return nil
 	}
 	return exitReqFromOutput(out, od)
@@ -732,17 +898,22 @@ func exitReqFromOutput(out any, od *ormo.InOutOrder) *strat.ExitReq {
 }
 
 // invoke runs one script entry for job. It reports whether the call succeeded.
-func (h *scriptStrat) invoke(job *strat.StratJob, entry string, input map[string]any, evKey string, asOf int64, onOK func(*script.Result)) (ok bool) {
+func (h *scriptStrat) invoke(job *strat.StratJob, entry string, input map[string]any, key evKey, asOf int64, onOK func(*script.Result)) (ok bool) {
+	st := h.jobState(job)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return h.invokeLocked(job, st, entry, input, key, asOf, onOK)
+}
+
+// invokeLocked is invoke with st.mu already held.
+func (h *scriptStrat) invokeLocked(job *strat.StratJob, st *scriptJobState, entry string, input map[string]any, key evKey, asOf int64, onOK func(*script.Result)) (ok bool) {
 	v := h.resolve()
 	if v == nil || v.Call == nil {
 		return false
 	}
-	st := h.jobState(job)
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	if !st.started || st.stateVer != v.Meta.StateVersion {
 		if st.started && v.has("migrate") {
-			if _, err := h.call(job, v, "migrate", map[string]any{"fromVersion": st.stateVer, "toVersion": v.Meta.StateVersion}, st, asOf, "", false); err != nil {
+			if _, err := h.call(job, v, "migrate", map[string]any{"fromVersion": st.stateVer, "toVersion": v.Meta.StateVersion}, st, asOf, evKey{}, false); err != nil {
 				st.state = map[string]any{}
 			}
 		} else if st.started {
@@ -750,7 +921,7 @@ func (h *scriptStrat) invoke(job *strat.StratJob, entry string, input map[string
 		}
 		st.started, st.stateVer = true, v.Meta.StateVersion
 	}
-	res, err := h.call(job, v, entry, input, st, asOf, evKey, true)
+	res, err := h.call(job, v, entry, input, st, asOf, key, true)
 	if err != nil {
 		return false
 	}
@@ -760,18 +931,21 @@ func (h *scriptStrat) invoke(job *strat.StratJob, entry string, input map[string
 	return true
 }
 
+var scriptGranted = []script.Capability{script.CapTrade, script.CapNotify}
+
 func (h *scriptStrat) call(job *strat.StratJob, v *Version, entry string, input map[string]any, st *scriptJobState,
-	asOf int64, evKey string, effects bool) (res *script.Result, err error) {
+	asOf int64, key evKey, effects bool) (res *script.Result, err error) {
+	st.seedName, st.seedTF, st.seedAsOf, st.seedEntry = h.name, job.TimeFrame, asOf, entry
 	in := script.CallInput{
 		Slot: script.SlotStrategy, Entry: entry, Input: input, State: st.state, Params: h.paramsFor(v),
-		AsOfMS: asOf, Seed: scriptSeed(h.name, jobSymbol(job), job.TimeFrame, asOf, entry),
-		Backtest: job.IsBacktest(), Granted: []script.Capability{script.CapTrade, script.CapNotify},
+		AsOfMS: asOf, SeedFunc: st.seedFn,
+		Backtest: job.IsBacktest(), Granted: scriptGranted,
 	}
 	if effects {
-		in.Providers = script.Providers{
-			Intents: &scriptIntentSink{h: h, job: job, hash: v.Hash, evKey: evKey, warmup: job.IsWarmUpState()},
-			Notify:  &scriptNotifySink{state: h.state, job: job, name: h.name, warmup: job.IsWarmUpState()},
-		}
+		warm := job.IsWarmUpState()
+		st.intent = scriptIntentSink{h: h, job: job, hash: v.Hash, evKey: key, warmup: warm}
+		st.notify = scriptNotifySink{state: h.state, job: job, name: h.name, warmup: warm}
+		in.Providers = script.Providers{Intents: &st.intent, Notify: &st.notify}
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -824,7 +998,7 @@ type scriptIntentSink struct {
 	h      *scriptStrat
 	job    *strat.StratJob
 	hash   string
-	evKey  string
+	evKey  evKey
 	warmup bool
 	seq    int
 }
@@ -857,7 +1031,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 		return reject("script trade on a real-money live account needs a pre-authorization rule (SetScriptTradeAuthorizer)")
 	}
 	k.seq++
-	cmdID := scriptCommandID(k.h.name, k.hash, k.evKey, k.seq)
+	cmdID := scriptCommandID(k.h.name, k.hash, k.evKey.String(), k.seq)
 	// failed releases the reserved quota: the order never reached the manager.
 	failed := func(reason string) error {
 		if release != nil {
@@ -994,37 +1168,76 @@ func scriptExitReq(in script.Intent) (*strat.ExitReq, error) {
 // TAFunc computes one indicator on env. Return float64/bool/string/map/slice.
 type TAFunc func(env *ta.BarEnv, args []any) (any, error)
 
-var (
-	scriptTAMu    sync.RWMutex
-	scriptTAFuncs = map[string]TAFunc{}
-)
+// scriptTA is the RegisterTA registry plus the ctx.ta method set derived from it.
+var scriptTA = struct {
+	mu    sync.RWMutex
+	funcs map[string]TAFunc
+	spec  atomic.Pointer[script.ModuleSpec]
+}{funcs: map[string]TAFunc{}}
 
 // RegisterTA exposes an indicator to scripts as ctx.ta.<name>(...args).
 // Indicator state lives in the job's ta.BarEnv, so the same call each bar is
 // incremental. Extend by registering more banta wrappers; names are global.
 func RegisterTA(name string, fn TAFunc) {
-	scriptTAMu.Lock()
-	scriptTAFuncs[name] = fn
-	scriptTAMu.Unlock()
+	scriptTA.mu.Lock()
+	scriptTA.funcs[name] = fn
+	scriptTA.mu.Unlock()
+	scriptTA.spec.Store(nil)
 }
 
-func buildScriptTA(env *ta.BarEnv) map[string]any {
-	if env == nil {
-		return map[string]any{}
+// exportArg converts a script value to Go; arrays take a direct path that
+// avoids goja's generic export (cycle-tracking map and all) for the small spec
+// arrays like ['sma', 20].
+func exportArg(v goja.Value) any {
+	o, ok := v.(*goja.Object)
+	if !ok || o.ClassName() != "Array" {
+		return v.Export()
 	}
-	scriptTAMu.RLock()
-	defer scriptTAMu.RUnlock()
-	res := make(map[string]any, len(scriptTAFuncs))
-	for name, fn := range scriptTAFuncs {
-		res[name] = func(args ...any) any {
-			v, err := fn(env, args)
-			if err != nil {
-				panic(fmt.Sprintf("ctx.ta.%s: %v", name, err))
+	n := int(o.Get("length").ToInteger())
+	out := make([]any, n)
+	for i := range out {
+		out[i] = exportArg(o.Get(strconv.Itoa(i)))
+	}
+	return out
+}
+
+// taHost is the per-job receiver of the ctx.ta methods: the job's indicator
+// environment plus an argument scratch buffer (calls of a job are serialized).
+type taHost struct {
+	env  *ta.BarEnv
+	args []any
+}
+
+// scriptTASpec returns the shared ctx.ta method set built from the RegisterTA
+// registry (rebuilt after a registration).
+func scriptTASpec() *script.ModuleSpec {
+	if sp := scriptTA.spec.Load(); sp != nil {
+		return sp
+	}
+	scriptTA.mu.RLock()
+	sp := &script.ModuleSpec{Methods: make(map[string]script.ModuleFunc, len(scriptTA.funcs))}
+	for name, fn := range scriptTA.funcs {
+		sp.Methods[name] = func(host any, call goja.FunctionCall, rt *goja.Runtime) goja.Value {
+			th, _ := host.(*taHost)
+			if th == nil || th.env == nil {
+				panic(rt.NewTypeError("ctx.ta." + name + ": no indicator environment"))
 			}
-			return v
+			args := th.args[:0]
+			for _, a := range call.Arguments {
+				args = append(args, exportArg(a))
+			}
+			v, err := fn(th.env, args)
+			clear(args)
+			th.args = args[:0]
+			if err != nil {
+				panic(rt.NewTypeError("ctx.ta." + name + ": " + err.Error()))
+			}
+			return rt.ToValue(v)
 		}
 	}
-	return res
+	scriptTA.mu.RUnlock()
+	scriptTA.spec.CompareAndSwap(nil, sp)
+	return scriptTA.spec.Load()
 }
 
 func taField(env *ta.BarEnv, name string) (*ta.Series, error) {
@@ -1095,9 +1308,9 @@ func taSeriesSpec(env *ta.BarEnv, spec any) (any, error) {
 			return nil, fmt.Errorf("empty series spec")
 		}
 		name, _ := x[0].(string)
-		scriptTAMu.RLock()
-		fn := scriptTAFuncs[name]
-		scriptTAMu.RUnlock()
+		scriptTA.mu.RLock()
+		fn := scriptTA.funcs[name]
+		scriptTA.mu.RUnlock()
 		if fn == nil || name == "cross" {
 			return nil, fmt.Errorf("unknown series spec %q", name)
 		}

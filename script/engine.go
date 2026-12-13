@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +44,8 @@ type programImpl struct {
 	spec       SlotSpec
 	srcName    string
 	entries    []string // entry names defined by the script
-	capSet     map[Capability]bool
+	capMask    capMask  // meta.capabilities as a bit set
+	defEntry   string   // entry used when CallInput.Entry is empty
 	params     map[string]any
 	maxPool    int
 	sem        chan struct{}
@@ -85,13 +87,6 @@ func findLine(src, pat string) int {
 
 func metaErr(src, msg, hint string) *ScriptError {
 	return &ScriptError{Kind: "meta", Message: msg, Hint: hint, Line: findLine(src, `\bmeta\b`)}
-}
-
-func entryCandidates(spec SlotSpec) []string {
-	if spec.Slot == SlotStrategy {
-		return StrategyEntries()
-	}
-	return []string{spec.Entry}
 }
 
 // HasEntry reports whether the script defines the named top-level entry
@@ -174,7 +169,7 @@ func Compile(name, source string, slotHint Slot) (*Program, error) {
 		return nil, metaErr(source, fmt.Sprintf("meta.slot=%q does not match expected slot %q", meta.Slot, slotHint),
 			fmt.Sprintf("把 meta.slot 改为 '%s'，或改用对应 slot 的入口", slotHint))
 	}
-	var seen = map[Capability]bool{}
+	var seen capMask
 	for _, c := range meta.Capabilities {
 		if !validCap(c) {
 			return nil, &ScriptError{Kind: "capability", Message: fmt.Sprintf("unknown capability %q", c),
@@ -186,12 +181,12 @@ func Compile(name, source string, slotHint Slot) (*Program, error) {
 				Hint:    fmt.Sprintf("slot %s 的能力上限是 %v；从 meta.capabilities 删除 '%s' 或换用允许该能力的 slot", meta.Slot, spec.Allowed, c),
 				Line:    findLine(source, `\bcapabilities\b`)}
 		}
-		seen[c] = true
+		seen |= capBit(c)
 	}
 	// entry functions
 	defined := map[string]bool{}
 	var entries []string
-	for _, n := range entryCandidates(spec) {
+	for _, n := range spec.Entries() {
 		if _, ok := inst.fns[n]; ok {
 			defined[n] = true
 			entries = append(entries, n)
@@ -218,7 +213,16 @@ func Compile(name, source string, slotHint Slot) (*Program, error) {
 
 	impl.spec = spec
 	impl.entries = entries
-	impl.capSet = seen
+	impl.capMask = seen
+	impl.defEntry = spec.Entry
+	if spec.Slot == SlotStrategy {
+		impl.defEntry = entries[0]
+		for _, n := range entries {
+			if n == "onBar" || n == "onData" {
+				impl.defEntry = n
+			}
+		}
+	}
 	impl.params = meta.Params
 	impl.maxPool = min(runtime.GOMAXPROCS(0), maxPoolInstances)
 	if impl.maxPool < 1 {
@@ -232,16 +236,7 @@ func Compile(name, source string, slotHint Slot) (*Program, error) {
 }
 
 func buildTrailerAll() string {
-	names := map[string]bool{}
-	var list []string
-	for _, sp := range Specs() {
-		for _, n := range entryCandidates(sp) {
-			if !names[n] {
-				names[n] = true
-				list = append(list, n)
-			}
-		}
-	}
+	list := allEntries
 	var b strings.Builder
 	b.WriteString("\n;globalThis.__meta = (typeof meta === 'undefined') ? undefined : meta;\n")
 	b.WriteString("globalThis.__fns = {")
@@ -317,14 +312,14 @@ type kvVal struct {
 }
 
 type callState struct {
-	in       *CallInput
+	in       CallInput
 	prog     *Program
 	parent   context.Context
 	deadline time.Time
 	cctxv    context.Context
 	cancel   context.CancelFunc
 	dry      bool
-	eff      map[Capability]bool
+	eff      capMask
 	rng      *rand.Rand
 	asof     int64
 	logs     []LogLine
@@ -336,6 +331,13 @@ type callState struct {
 	kvOver   map[string]kvVal
 	rows     int
 	fatal    *ScriptError
+	hosts    []modHost // Module receivers of this call
+}
+
+// modHost is the per-call receiver of one Module input.
+type modHost struct {
+	spec *ModuleSpec
+	host any
 }
 
 // cctx is the context handed to host providers: parent bounded by the call
@@ -355,6 +357,18 @@ type instance struct {
 	mod     *modSet
 	defRng  *rand.Rand
 	metaVal goja.Value
+
+	csv  callState // reused per call; the instance is owned by one call at a time
+	view *ctxView  // the reusable ctx object
+
+	modObjs map[*ModuleSpec]*goja.Object // runtime-wide objects of Module inputs
+
+	// call timer, reused across calls (see armTimer)
+	tmMu       sync.Mutex
+	tm         *time.Timer
+	tmDeadline time.Time
+	tmFinished bool
+	tmTimedOut bool
 }
 
 func (p *programImpl) newInstance() (*instance, error) {
@@ -374,7 +388,11 @@ func (p *programImpl) newInstance() (*instance, error) {
 	rt.SetRandSource(func() float64 {
 		if c := inst.cur; c != nil {
 			if c.rng == nil { // seeding is costly: only when the script uses Math.random
-				c.rng = rand.New(rand.NewSource(c.in.Seed))
+				seed := c.in.Seed
+				if c.in.SeedFunc != nil {
+					seed = c.in.SeedFunc()
+				}
+				c.rng = rand.New(rand.NewSource(seed))
 			}
 			return c.rng.Float64()
 		}
@@ -534,14 +552,61 @@ func canon(v any) any {
 }
 
 // effectiveCaps = Granted ∩ Slot.Allowed ∩ Meta.Capabilities.
-func (p *Program) effectiveCaps(granted []Capability) map[Capability]bool {
-	eff := map[Capability]bool{}
+func (p *Program) effectiveCaps(granted []Capability) capMask {
+	var eff capMask
 	for _, c := range granted {
-		if p.impl.spec.allows(c) && p.impl.capSet[c] {
-			eff[c] = true
+		if b := capBit(c); p.impl.spec.allowMask&b != 0 && p.impl.capMask&b != 0 {
+			eff |= b
 		}
 	}
 	return eff
+}
+
+// armTimer starts the per-call time budget on the instance's reusable timer.
+func (inst *instance) armTimer(d time.Duration, now time.Time) {
+	inst.tmMu.Lock()
+	inst.tmFinished, inst.tmTimedOut = false, false
+	inst.tmDeadline = now.Add(d)
+	inst.tmMu.Unlock()
+	if inst.tm == nil {
+		inst.tm = time.AfterFunc(d, inst.onTimer)
+	} else {
+		inst.tm.Reset(d)
+	}
+}
+
+// onTimer fires on budget expiry. A stale firing from an earlier call (the
+// timer was re-armed meanwhile) sees a later deadline and does nothing.
+func (inst *instance) onTimer() {
+	inst.tmMu.Lock()
+	if !inst.tmFinished && !time.Now().Before(inst.tmDeadline) {
+		inst.tmTimedOut = true
+		inst.rt.Interrupt("timeout")
+	}
+	inst.tmMu.Unlock()
+}
+
+// cancelCall interrupts the running call because its context ended.
+func (inst *instance) cancelCall() {
+	inst.tmMu.Lock()
+	if !inst.tmFinished {
+		inst.rt.Interrupt("canceled")
+	}
+	inst.tmMu.Unlock()
+}
+
+// finishTimer ends the budget window; the result of timedOut says whether it expired.
+func (inst *instance) finishTimer() {
+	inst.tmMu.Lock()
+	inst.tmFinished = true
+	inst.tmMu.Unlock()
+	inst.tm.Stop()
+}
+
+func (inst *instance) timedOut(deadline time.Time) bool {
+	inst.tmMu.Lock()
+	defer inst.tmMu.Unlock()
+	return inst.tmTimedOut || time.Now().After(deadline)
 }
 
 // Call runs one entry of the program. dryRun=true captures effects into the
@@ -559,33 +624,12 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 	}
 	entry := in.Entry
 	if entry == "" {
-		entry = impl.spec.Entry
-		if p.Meta.Slot == SlotStrategy {
-			entry = impl.entries[0]
-			for _, n := range impl.entries {
-				if n == "onBar" || n == "onData" {
-					entry = n
-				}
-			}
-		}
-	}
-	valid := false
-	for _, n := range entryCandidates(impl.spec) {
-		if n == entry {
-			valid = true
-		}
-	}
-	if !valid {
+		entry = impl.defEntry
+	} else if !impl.spec.IsEntry(entry) {
 		return nil, &ScriptError{Kind: "meta", Message: fmt.Sprintf("entry %q is not valid for slot %s", entry, p.Meta.Slot),
-			Hint: fmt.Sprintf("可用入口：%v", entryCandidates(impl.spec))}
+			Hint: fmt.Sprintf("可用入口：%v", impl.spec.Entries())}
 	}
-	defined := false
-	for _, n := range impl.entries {
-		if n == entry {
-			defined = true
-		}
-	}
-	if !defined { // optional callbacks (onOrder) may be absent
+	if !slices.Contains(impl.entries, entry) { // optional callbacks (onOrder) may be absent
 		return &Result{Hash: p.Hash, DryRun: dryRun, Duration: time.Since(start)}, nil
 	}
 	timeout := in.Timeout
@@ -603,7 +647,8 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 		return nil, convertErr(aerr, impl, nil)
 	}
 	discard := false
-	cs := &callState{in: &in, prog: p, parent: ctx, deadline: start.Add(timeout), dry: dryRun, asof: in.AsOfMS,
+	cs := &inst.csv
+	*cs = callState{in: in, prog: p, parent: ctx, deadline: start.Add(timeout), dry: dryRun, asof: in.AsOfMS,
 		eff: p.effectiveCaps(in.Granted)}
 	inst.cur = cs
 	defer func() {
@@ -611,6 +656,7 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 		if cs.cancel != nil {
 			cs.cancel()
 		}
+		*cs = callState{} // drop references to host inputs while the instance idles in the pool
 		if r := recover(); r != nil {
 			discard = true
 			res = nil
@@ -626,32 +672,17 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 		return nil, &ScriptError{Kind: "meta", Message: "entry function not found: " + entry}
 	}
 
-	// interrupt on timeout / cancellation (timer is far cheaper than a context per call)
+	// interrupt on timeout / cancellation (one reusable timer is far cheaper than a context per call)
 	rt := inst.rt
-	var mu sync.Mutex
-	finished, timedOut := false, false
-	intr := func(reason string) {
-		mu.Lock()
-		if !finished {
-			timedOut = timedOut || reason == "timeout"
-			rt.Interrupt(reason)
-		}
-		mu.Unlock()
-	}
-	timer := time.AfterFunc(timeout, func() { intr("timeout") })
+	inst.armTimer(timeout, start)
 	var stopCtx func() bool
 	if ctx.Done() != nil {
-		stopCtx = context.AfterFunc(ctx, func() { intr("canceled") })
+		stopCtx = context.AfterFunc(ctx, inst.cancelCall)
 	}
 
-	ctxObj := inst.buildCtx(cs, p)
-	val, jerr := callable(goja.Undefined(), ctxObj)
+	val, jerr := callable(goja.Undefined(), inst.bindCtx(cs))
 
-	mu.Lock()
-	finished = true
-	to := timedOut || time.Now().After(cs.deadline)
-	mu.Unlock()
-	timer.Stop()
+	inst.finishTimer()
 	if stopCtx != nil {
 		stopCtx()
 	}
@@ -661,6 +692,7 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 		return nil, cs.fatal
 	}
 	if jerr != nil {
+		to := inst.timedOut(cs.deadline)
 		se := convertErr(jerr, impl, cs)
 		if to && ctx.Err() == nil && se.Kind != "timeout" {
 			se = &ScriptError{Kind: "timeout", Message: "script exceeded its time budget", Retry: true, Line: se.Line, Col: se.Col,
@@ -695,7 +727,7 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 		}
 	}
 	res = &Result{Output: out, Logs: cs.logs, Notices: cs.notes, Intents: cs.ints, UI: cs.uis,
-		Hash: p.Hash, DryRun: dryRun, Duration: time.Since(start)}
+		Hash: p.Hash, DryRun: dryRun}
 	if !dryRun {
 		if derr := dispatch(ctx, cs, p); derr != nil {
 			res.Duration = time.Since(start)

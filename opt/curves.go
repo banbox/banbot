@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/calendar/ohlcv"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/opt/metrics"
@@ -276,7 +277,7 @@ func fillReportOHLCVLacks(bars []*banexg.Kline, err *errs.Error, startMS, endMS,
 	}
 	var closes []float64
 	if len(bars) > 0 {
-		bars, _ = calendar.FillOHLCVLacks(bars, startMS, endMS, tfMSecs)
+		bars, _ = ohlcv.FillOHLCVLacks(bars, startMS, endMS, tfMSecs)
 		closes = make([]float64, len(bars))
 		for i, b := range bars {
 			closes[i] = b.Close

@@ -8,11 +8,13 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
@@ -136,8 +138,8 @@ func TestSharedLimitExitEditReevaluatesOwnRemainingQuantity(t *testing.T) {
 		t.Fatal("pending limit exit projection missing")
 	}
 	od.Exit.Price = 90
-	f.manager.(*biz.SharedOrderMgr).EditOrder(od, ormo.OdActionLimitExit)
-	if err := f.manager.(*biz.SharedOrderMgr).LastError(); err != nil {
+	f.manager.(*orders.SharedOrderMgr).EditOrder(od, ormo.OdActionLimitExit)
+	if err := f.manager.(*orders.SharedOrderMgr).LastError(); err != nil {
 		t.Fatal(err)
 	}
 	if f.steps(t) != 5 {
@@ -148,17 +150,17 @@ func TestSharedLimitExitEditReevaluatesOwnRemainingQuantity(t *testing.T) {
 func TestSharedRelayReopensRemainingAmountWithFreshIdentity(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	source := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 99, Symbol: "BTC", Sid: 1, Timeframe: "ws", Strategy: "legacy", EnterTag: "relay", Leverage: 2}, Enter: &ormo.ExOrder{Amount: 1, Filled: 1, Price: 80}, Exit: &ormo.ExOrder{Filled: .4}, Info: map[string]any{"source": "kept"}}
-	if err := f.manager.(biz.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err != nil {
+	if err := f.manager.(account.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err != nil {
 		t.Fatal(err)
 	}
 	if f.steps(t) != 6 || f.adapter.Metrics().Fills != 1 {
 		t.Fatal("relay did not reopen remaining .6 at current venue")
 	}
-	if err := f.manager.(biz.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err != nil || f.adapter.Metrics().Fills != 1 {
+	if err := f.manager.(account.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err != nil || f.adapter.Metrics().Fills != 1 {
 		t.Fatal("relay replay traded twice", err)
 	}
 	source.Info["source"] = "changed"
-	if err := f.manager.(biz.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err == nil {
+	if err := f.manager.(account.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err == nil {
 		t.Fatal("relay identity accepted altered source metadata")
 	}
 	rows, lock := f.rt.Orders.GetOpenODs("default")
@@ -176,10 +178,10 @@ func TestSharedRelayPreservesLimitStyleAtCurrentSidePrice(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
+					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
-				manager, err := biz.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, nil)
+				manager, err := orders.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -226,7 +228,7 @@ func TestSharedRelayPreservesLimitStyleAtCurrentSidePrice(t *testing.T) {
 func TestSharedRelayRejectsUnsupportedStyle(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	source := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 99, Symbol: "BTC", Sid: 1, Timeframe: "ws", Strategy: "legacy"}, Enter: &ormo.ExOrder{OrderType: "unknown", Amount: 1, Filled: 1}}
-	if err := f.manager.(biz.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err == nil || f.adapter.Metrics().Fills != 0 {
+	if err := f.manager.(account.OrderRelayer).RelayOrders([]*ormo.InOutOrder{source}); err == nil || f.adapter.Metrics().Fills != 0 {
 		t.Fatal("unsupported relay style traded instead of being rejected", err)
 	}
 }
@@ -237,7 +239,7 @@ func TestSharedEntryPreservesConfiguredDefaultsWithoutMutatingRequest(t *testing
 			f := newSharedTriggerFixture(t)
 			deps := f.rt.BizDeps()
 			deps.Config = config.NewSpec(&config.Config{StopEnterBars: 2, Leverage: 5, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 7}}})
-			manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -274,12 +276,12 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
+					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSpec(&config.Config{OrderType: style, StopEnterBars: 2})
-				manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+				manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -327,12 +329,12 @@ func TestSharedExitResolvesConfiguredStyleWithoutForceDowngrade(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
+					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSpec(&config.Config{OrderType: style})
-				manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+				manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -247,7 +247,7 @@ func (e *BarEnricher) Enrich(rows []*DataSeries) *errs.Error {
 	}
 	if e.settBy != nil && e.settErr == nil {
 		// The previous day's settlement feeds the bars of the first day.
-		e.settErr = ensureBarDayRecords(e, &e.setts, e.cal.PrevBar(dayMS, first), last, e.settBy.FetchSettlements,
+		e.settErr = ensureBarDayRecords(e, &e.setts, e.cal.Bind(dayMS).Prev(first), last, e.settBy.FetchSettlements,
 			barSettleTime)
 	}
 	fillLimits, fillSettle := e.limitBy != nil && e.limitErr == nil, e.settBy != nil && e.settErr == nil
@@ -273,7 +273,7 @@ func (e *BarEnricher) Enrich(rows []*DataSeries) *errs.Error {
 		}
 		if fillSettle {
 			if label != prevDay {
-				prevDay, prevLabel = label, e.cal.PrevBar(dayMS, label)
+				prevDay, prevLabel = label, e.cal.Bind(dayMS).Prev(label)
 			}
 			cur, prev := e.setts.byDay[label], e.setts.byDay[prevLabel]
 			for _, field := range e.fam.settle {

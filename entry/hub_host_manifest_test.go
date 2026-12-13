@@ -11,11 +11,14 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 )
 
-func hostManifestRequest(request execution.HubAccountRegistration, c HubAccountConfig) execution.HubAccountRegistration {
+func hostManifestRequest(request hub.HubAccountRegistration, c HubAccountConfig) hub.HubAccountRegistration {
 	request.Configuration, _ = json.Marshal(c)
 	return request
 }
@@ -60,7 +63,7 @@ func TestHubHostManifestCredentialFreeImmutableAndPrivate(t *testing.T) {
 				changed.Instruments = slicesCloneHubUnits(c.Instruments)
 				changed.Instruments[0].Symbol = "ETH/USDT:USDT"
 			case "bootstrap-capital":
-				changed.Capital = map[execution.StrategyID]dnum.Dec{"s": dnum.NewFromInt(101)}
+				changed.Capital = map[ledger.StrategyID]dnum.Dec{"s": dnum.NewFromInt(101)}
 			}
 			if _, err := loadOrCreateHubHostConfig(ctx, root, hostManifestRequest(request, changed), changed); err == nil {
 				t.Fatal("manifest baseline changed")
@@ -135,37 +138,37 @@ func TestHubHostManifestDryRunBaselineAndSymlinkFailClosed(t *testing.T) {
 
 // Use the actual declaration/account/callback helpers while replacing only the
 // network market stream with deterministic quotes.
-func mockDeclaredHubFactory(t *testing.T, root string, prices map[string]dnum.Dec) execution.HubAccountFactory {
+func mockDeclaredHubFactory(t *testing.T, root string, prices map[string]dnum.Dec) hub.HubAccountFactory {
 	t.Helper()
-	return func(ctx context.Context, request execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
+	return func(ctx context.Context, request hub.HubAccountRegistration) (hub.HubAccountBinding, error) {
 		incoming, err := decodeHubAccountConfig(request)
 		if err != nil {
-			return execution.HubAccountBinding{}, err
+			return hub.HubAccountBinding{}, err
 		}
 		initial, err := loadOrCreateHubHostConfig(ctx, root, request, incoming)
 		if err != nil {
-			return execution.HubAccountBinding{}, err
+			return hub.HubAccountBinding{}, err
 		}
-		var registry execution.AccountRegistry
+		var registry account.AccountRegistry
 		owner, err := registry.Acquire(request.Account)
 		if err != nil {
-			return execution.HubAccountBinding{}, err
+			return hub.HubAccountBinding{}, err
 		}
-		paper, err := execution.NewDurablePaperAdapter(initial.PaperCash, initial.PaperFee, initial.PaperSlippage, execution.PaperBidAsk)
+		paper, err := venue.NewDurablePaperAdapter(initial.PaperCash, initial.PaperFee, initial.PaperSlippage, venue.PaperBidAsk)
 		if err != nil {
-			return execution.HubAccountBinding{}, err
+			return hub.HubAccountBinding{}, err
 		}
-		service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{StorePath: filepath.Join(hubAccountDirectory(root, request.Account), "ledger.db"), SenderLeaseDir: filepath.Join(root, "leases"), Adapter: paper, AuthoritativeSnapshot: true})
+		service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{StorePath: filepath.Join(hubAccountDirectory(root, request.Account), "ledger.db"), SenderLeaseDir: filepath.Join(root, "leases"), Adapter: paper, AuthoritativeSnapshot: true})
 		if err != nil {
 			registry.Close()
-			return execution.HubAccountBinding{}, err
+			return hub.HubAccountBinding{}, err
 		}
 		shutdown := func() error { registry.Close(); return service.Close() }
 		borrow := service.Borrow()
 		defer borrow.Release()
-		failed := func(err error) (execution.HubAccountBinding, error) {
+		failed := func(err error) (hub.HubAccountBinding, error) {
 			shutdown()
-			return execution.HubAccountBinding{}, err
+			return hub.HubAccountBinding{}, err
 		}
 		if err := borrow.RegisterRiskPolicy("hub-v1", initial.Risk); err != nil {
 			return failed(err)
@@ -179,17 +182,17 @@ func mockDeclaredHubFactory(t *testing.T, root string, prices map[string]dnum.De
 		if err := borrow.Reconcile("startup", 2); err != nil {
 			return failed(err)
 		}
-		var instruments []execution.Instrument
+		var instruments []ledger.Instrument
 		for _, unit := range initial.Instruments {
 			instruments = append(instruments, unit.Instrument)
 		}
-		if err := borrow.RegisterAccountQuotes(instruments, func(_ context.Context, id string, now int64) (execution.VisibleQuote, error) {
+		if err := borrow.RegisterAccountQuotes(instruments, func(_ context.Context, id string, now int64) (ledger.VisibleQuote, error) {
 			price := prices[id]
-			return execution.VisibleQuote{Bid: price, Ask: price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000, Bar: now}, nil
+			return ledger.VisibleQuote{Bid: price, Ask: price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000, Bar: now}, nil
 		}, nil); err != nil {
 			return failed(err)
 		}
-		strategies := map[execution.StrategyID]bool{}
+		strategies := map[ledger.StrategyID]bool{}
 		for id := range initial.Capital {
 			strategies[id] = true
 		}
@@ -200,7 +203,7 @@ func mockDeclaredHubFactory(t *testing.T, root string, prices map[string]dnum.De
 		if err := additional(ctx, request); err != nil {
 			return failed(err)
 		}
-		return execution.HubAccountBinding{Account: service, Shutdown: shutdown, RegisterAdditional: additional}, nil
+		return hub.HubAccountBinding{Account: service, Shutdown: shutdown, RegisterAdditional: additional}, nil
 	}
 }
 
@@ -219,7 +222,7 @@ func TestHubHostManifestRestartSecondRobotRetainsOfflineInitialProtection(t *tes
 		t.Fatal(err)
 	}
 	borrow := first.Account.Borrow()
-	command := execution.PendingCommand{ID: "initial-entry", Strategy: "s", Lot: "offline-initial", Action: execution.PendingCreate, Create: &execution.PendingCreateSpec{Instrument: "ETH", Side: execution.Buy, QuantitySteps: 10, Protections: []execution.PositionProtection{{Kind: execution.StopLossProtection, Level: dnum.NewFromInt(90)}}}}
+	command := account.PendingCommand{ID: "initial-entry", Strategy: "s", Lot: "offline-initial", Action: account.PendingCreate, Create: &account.PendingCreateSpec{Instrument: "ETH", Side: ledger.Buy, QuantitySteps: 10, Protections: []ledger.PositionProtection{{Kind: ledger.StopLossProtection, Level: dnum.NewFromInt(90)}}}}
 	if _, err := borrow.ApplyPendingCommand(ctx, command, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -229,8 +232,8 @@ func TestHubHostManifestRestartSecondRobotRetainsOfflineInitialProtection(t *tes
 	}
 	second := initial
 	second.Instruments = initial.Instruments[:1]
-	second.Capital = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(200)}
-	second.Risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"second": dnum.NewFromInt(500)}
+	second.Capital = map[ledger.StrategyID]dnum.Dec{"second": dnum.NewFromInt(200)}
+	second.Risk.StrategyGrossLimits = map[ledger.StrategyID]dnum.Dec{"second": dnum.NewFromInt(500)}
 	secondRequest := hostManifestRequest(request, second)
 	if err := first.RegisterAdditional(ctx, secondRequest); err != nil {
 		t.Fatal(err)
@@ -330,8 +333,8 @@ func TestHubHostManifestNewContributorFirstRequestAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	newcomer := initial
-	newcomer.Capital = map[execution.StrategyID]dnum.Dec{"new-robot": dnum.NewFromInt(200)}
-	newcomer.Risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"new-robot": dnum.NewFromInt(500)}
+	newcomer.Capital = map[ledger.StrategyID]dnum.Dec{"new-robot": dnum.NewFromInt(200)}
+	newcomer.Risk.StrategyGrossLimits = map[ledger.StrategyID]dnum.Dec{"new-robot": dnum.NewFromInt(500)}
 	incoming := hostManifestRequest(request, newcomer)
 	restored, err := factory(ctx, incoming)
 	if err != nil {

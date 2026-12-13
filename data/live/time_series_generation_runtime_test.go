@@ -4,14 +4,15 @@ import (
 	"context"
 	"testing"
 
+	ords "github.com/banbox/banbot/biz/orders"
 	datalive "github.com/banbox/banbot/data/live"
 
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -20,7 +21,7 @@ import (
 func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T) {
 	rt, _, symbols := generationRuntimeFixture(t)
 	account := rt.SharedExecution()
-	if err := account.CashEvent(execution.CashEvent{ID: "ts-capital", Kind: execution.CapitalTransfer, AtMS: rt.Clock.TimeMS(), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}}); err != nil {
+	if err := account.CashEvent(ledger.CashEvent{ID: "ts-capital", Kind: ledger.CapitalTransfer, AtMS: rt.Clock.TimeMS(), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}}); err != nil {
 		t.Fatal(err)
 	}
 	warm, live := 0, 0
@@ -42,7 +43,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 			if err := job.OpenOrder(&strat.EnterReq{Amount: 1, Tag: "managed-ts"}); err != nil {
 				t.Error(err)
 			}
-			orders, _, err := biz.ProcessJobOrders(job)
+			orders, _, err := ords.ProcessJobOrders(job)
 			if err != nil {
 				t.Error(err)
 			}
@@ -99,7 +100,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	if err := harness.Emit(0, row); err == nil || live != 1 {
 		t.Fatal("stopped generation delivered a strategy callback")
 	}
-	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*biz.SharedOrderMgr); !ok {
+	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.SharedOrderMgr); !ok {
 		t.Fatal("managed generation installed legacy sender")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/internal/registry"
 	"slices"
 	"strings"
@@ -144,11 +145,25 @@ func (rg *Registry) portfolioBuilderIdentity(name string) string {
 }
 
 func (rg *Registry) RegisterDefinition(name string, builder DefinitionBuilder) error {
-	if name == "" || builder == nil {
+	return rg.RegisterDefinitionSpec(defs.Definition[DefinitionBuilder]{Name: name, Build: builder})
+}
+
+// RegisterDefinitionSpec registers a definition together with its version and ParamSchema. Version and Schema
+// may be left empty and attached later with RegisterDefinitionMetadata.
+func (rg *Registry) RegisterDefinitionSpec(def defs.Definition[DefinitionBuilder]) error {
+	if def.Name == "" || def.Build == nil {
 		return errors.New("runner: definition needs name and builder")
 	}
-	if err := rg.builders.Register(name, builder); err != nil {
-		return errors.New("runner: definition already registered")
+	if len(def.Schema) > 0 || def.Version != "" {
+		if err := checkDefinitionSchema(def.Name, def.Version, def.Schema); err != nil {
+			return err
+		}
+	}
+	if err := rg.definitions.Register(def); err != nil {
+		if _, exists := rg.definitions.Lookup(def.Name); exists {
+			return errors.New("runner: definition already registered")
+		}
+		return err
 	}
 	return nil
 }
@@ -172,7 +187,8 @@ func (rg *Registry) definitionBuilder(name string) (DefinitionBuilder, bool) {
 	if name == "" {
 		name = "momentum-vol"
 	}
-	return rg.builders.Lookup(name)
+	def, ok := rg.definitions.Lookup(name)
+	return def.Build, ok
 }
 
 // CompileDefinition exposes the same definition resolution used by both drivers.
@@ -181,7 +197,7 @@ func CompileDefinition(c Config) (*factor.Plan, research.ComboSpec, error) { ret
 // DefinitionCatalog returns names from this registry's actual registrations.
 // Copies keep clients from mutating the registry and sorting stabilizes the UI.
 func (rg *Registry) DefinitionCatalog() (builders, portfolios []string) {
-	builders = registry.Names(rg.builders)
+	builders = rg.definitions.Names()
 	portfolios = append(portfolios, "top-bottom-k-v1")
 	portfolios = append(portfolios, registry.Names(rg.portfolios)...)
 	portfolios = append(portfolios, registry.Names(rg.factories)...)

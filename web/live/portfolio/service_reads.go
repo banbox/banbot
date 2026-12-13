@@ -1,6 +1,9 @@
 package portfolio
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
+
 	"context"
 	"errors"
 	"slices"
@@ -8,12 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/strat/engine"
-
-	"github.com/banbox/banbot/execution"
+	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/fsx"
 
-	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormo"
@@ -257,7 +258,7 @@ func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string
 		if ledger.Mode != "" {
 			data, err := executionBalanceData(ledger.Currency, h.GatewayExecutionMetrics(ledger.Snapshot))
 			if err == nil && ledger.Snapshot != nil {
-				data["items"] = executionCashItems(data, execution.SnapshotAccountView(*ledger.Snapshot, nil), h.GatewayExecutionMetrics(ledger.Snapshot))
+				data["items"] = executionCashItems(data, exacct.SnapshotAccountView(*ledger.Snapshot, nil), h.GatewayExecutionMetrics(ledger.Snapshot))
 			}
 			return data, err
 		}
@@ -296,7 +297,7 @@ func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string
 
 // executionCashItems are the balance items of an execution account: one per currency of its ledger, or the
 // settlement row of data when the ledger holds no cash.
-func executionCashItems(data map[string]any, view execution.AccountView, metrics strat.AccountMetrics) any {
+func executionCashItems(data map[string]any, view ledger.AccountView, metrics strat.AccountMetrics) any {
 	if metrics.Valid {
 		impliedBaseMargin(&view, metrics.Available)
 	}
@@ -306,7 +307,7 @@ func executionCashItems(data map[string]any, view execution.AccountView, metrics
 	return data["items"]
 }
 
-func (h *Portfolio) WalletBalance(wallet *biz.VenueBalances) map[string]any {
+func (h *Portfolio) WalletBalance(wallet *acct.VenueBalances) map[string]any {
 	if view := wallet.AccountView(); view != nil {
 		// a simulated account: per-currency cash straight from its ledger
 		total := wallet.FiatValue(true)

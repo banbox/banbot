@@ -21,6 +21,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/opt/search"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
@@ -433,7 +434,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, f
 	if err := engine.CheckPolicy(pol); err != nil {
 		return 0, err
 	}
-	params := pol.HyperParams()
+	params := defs.SchemaFromHyper(pol.HyperParams())
 	workbench := o.set.workbench
 	if workbench == nil && method == "grid" {
 		return 0, errs.NewMsg(errs.CodeParamInvalid, "grid requires optimization workbench options")
@@ -463,7 +464,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, f
 	flog.seq++
 	flog.section = title
 	flog.WriteString(fmt.Sprintf("\n============== %s =============\n", title))
-	sampler, samplerErr := search.New(method, search.Spec{Params: params, Rounds: rounds, Seed: o.set.seed, Points: points})
+	sampler, samplerErr := search.New(method, search.Spec{Schema: params, Rounds: rounds, Seed: o.set.seed, Points: points})
 	if samplerErr != nil {
 		return 0, errs.New(errs.CodeParamInvalid, samplerErr)
 	}

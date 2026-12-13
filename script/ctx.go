@@ -41,7 +41,7 @@ func (inst *instance) capErr(c Capability, noProvider bool) *ScriptError {
 		se.Hint = "不要把 ctx 或其模块保存到顶层变量供以后使用；状态请写入 ctx.state"
 	case !inst.impl.spec.allows(c):
 		se.Hint = fmt.Sprintf("slot %s 不允许能力 %s（上限 %v），无法使用", inst.impl.spec.Slot, c, inst.impl.spec.Allowed)
-	case !inst.impl.capSet[c]:
+	case inst.impl.capMask&capBit(c) == 0:
 		se.Hint = fmt.Sprintf("在 meta.capabilities 中声明 '%s'", c)
 	case noProvider:
 		se.Message += " (no provider configured in this environment)"
@@ -54,7 +54,7 @@ func (inst *instance) capErr(c Capability, noProvider bool) *ScriptError {
 
 func (inst *instance) need(c Capability) *callState {
 	cs := inst.cur
-	if cs == nil || !cs.eff[c] {
+	if cs == nil || cs.eff&capBit(c) == 0 {
 		inst.throw(inst.capErr(c, false))
 	}
 	return cs
@@ -191,57 +191,294 @@ func (inst *instance) accountArg(c goja.FunctionCall) string {
 	return inst.inputStr("account")
 }
 
-func (inst *instance) buildCtx(cs *callState, p *Program) *goja.Object {
-	rt := inst.rt
+// ctxView is the script-visible ctx object: ONE goja dynamic object per
+// runtime instance, re-pointed at each call's state instead of building a fresh
+// object (and converting every input field) per call. Fields are materialized
+// lazily on first access and cached for the rest of the call; script writes go
+// to an overlay that is dropped when the next call starts. Fixed fields
+// (params, state, asof, ..., granted modules) win over same-named Input keys.
+type ctxView struct {
+	inst    *instance
+	obj     *goja.Object
+	cache   map[string]goja.Value // converted object-valued fields of this call
+	over    map[string]goja.Value // script writes (nil value = deleted)
+	params  goja.Value
+	state   goja.Value
+	script  goja.Value
+	slotV   goja.Value
+	noopLog goja.Value
+}
+
+var fixedKeys = []string{"params", "state", "asof", "backtest", "slot", "script", "log"}
+
+func (inst *instance) bindCtx(cs *callState) *goja.Object {
 	if inst.mod == nil {
 		inst.mod = inst.buildMods()
 	}
-	m := inst.mod
-	ctx := rt.NewObject()
-	for k, v := range cs.in.Input {
-		_ = ctx.Set(k, v)
+	v := inst.view
+	if v == nil {
+		v = &ctxView{inst: inst, cache: map[string]goja.Value{}}
+		v.obj = inst.rt.NewDynamicObject(v)
+		v.slotV = inst.rt.ToValue(string(inst.impl.spec.Slot))
+		v.noopLog = inst.rt.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() })
+		inst.view = v
 	}
-	params := map[string]any{}
-	for k, v := range p.Meta.Params {
-		params[k] = cloneAny(v)
-	}
-	for k, v := range cs.in.Params {
-		params[k] = cloneAny(v)
-	}
-	state := cs.in.State
-	if state == nil {
-		state = map[string]any{}
-	}
-	_ = ctx.Set("params", params)
-	_ = ctx.Set("state", state)
-	_ = ctx.Set("asof", cs.asof)
-	_ = ctx.Set("backtest", cs.in.Backtest)
-	_ = ctx.Set("slot", string(p.Meta.Slot))
-	_ = ctx.Set("script", map[string]any{"name": p.Meta.Name, "version": p.Meta.Version, "hash": p.Hash})
-	if inst.impl.spec.Pure {
-		_ = ctx.Set("log", rt.ToValue(func(goja.FunctionCall) goja.Value { return goja.Undefined() }))
-	} else {
-		_ = ctx.Set("log", m.log)
-	}
-	bind := func(name string, v goja.Value) {
-		if cs.eff[capByName[name]] {
-			_ = ctx.Set(name, v)
-			return
+	clear(v.cache)
+	clear(v.over)
+	v.params, v.state, v.script = nil, nil, nil
+	return v.obj
+}
+
+func isModuleKey(k string) bool { _, ok := capByName[k]; return ok }
+
+func (v *ctxView) moduleVal(key string) goja.Value {
+	inst := v.inst
+	cp := capByName[key]
+	if inst.cur.eff&capBit(cp) == 0 {
+		if key == "notify" || key == "enter" || key == "exit" {
+			return inst.mod.denied[key] // a function that throws when called
 		}
-		if name == "notify" || name == "enter" || name == "exit" {
-			_ = ctx.Set(name, m.denied[name])
-			return
-		}
-		_ = ctx.DefineAccessorProperty(name, m.denied[name], nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		inst.throw(inst.capErr(cp, false)) // module getters throw on access
 	}
-	bind("data", m.data)
-	bind("query", m.query)
-	bind("notify", m.notify)
-	bind("enter", m.enter)
-	bind("exit", m.exit)
-	bind("ui", m.ui)
-	bind("kv", m.kv)
-	return ctx
+	switch key {
+	case "data":
+		return inst.mod.data
+	case "query":
+		return inst.mod.query
+	case "notify":
+		return inst.mod.notify
+	case "enter":
+		return inst.mod.enter
+	case "exit":
+		return inst.mod.exit
+	case "ui":
+		return inst.mod.ui
+	}
+	return inst.mod.kv
+}
+
+func (v *ctxView) Get(key string) goja.Value {
+	inst := v.inst
+	cs := inst.cur
+	if cs == nil {
+		return nil
+	}
+	if v.over != nil {
+		if x, ok := v.over[key]; ok {
+			return x
+		}
+	}
+	rt := inst.rt
+	switch key {
+	case "params":
+		if v.params == nil {
+			p := cs.prog
+			params := make(map[string]any, len(p.Meta.Params)+len(cs.in.Params))
+			for k, x := range cs.in.Params { // call params win: clone each value once
+				params[k] = cloneAny(x)
+			}
+			for k, x := range p.Meta.Params {
+				if _, over := params[k]; !over {
+					params[k] = cloneAny(x)
+				}
+			}
+			v.params = rt.ToValue(params)
+		}
+		return v.params
+	case "state":
+		if v.state == nil {
+			st := cs.in.State
+			if st == nil {
+				st = map[string]any{}
+			}
+			v.state = rt.ToValue(st)
+		}
+		return v.state
+	case "asof":
+		return rt.ToValue(cs.asof)
+	case "backtest":
+		return rt.ToValue(cs.in.Backtest)
+	case "slot":
+		return v.slotV
+	case "script":
+		if v.script == nil {
+			p := cs.prog
+			v.script = rt.ToValue(map[string]any{"name": p.Meta.Name, "version": p.Meta.Version, "hash": p.Hash})
+		}
+		return v.script
+	case "log":
+		if inst.impl.spec.Pure {
+			return v.noopLog
+		}
+		return inst.mod.log
+	case "data", "query", "notify", "enter", "exit", "ui", "kv":
+		return v.moduleVal(key)
+	}
+	raw, ok := cs.in.Input[key]
+	if !ok {
+		return nil
+	}
+	switch x := raw.(type) {
+	case nil:
+		return goja.Null()
+	case string, bool, float64, int64, int:
+		return rt.ToValue(x)
+	}
+	if c, ok := v.cache[key]; ok {
+		return c
+	}
+	var val goja.Value
+	switch x := raw.(type) {
+	case Lazy:
+		r := x()
+		if r == nil {
+			return goja.Null()
+		}
+		val = rt.ToValue(r)
+	case *Module:
+		val = inst.moduleObj(x)
+	default:
+		val = rt.ToValue(raw)
+	}
+	v.cache[key] = val
+	return val
+}
+
+// moduleObj returns the runtime-wide object of m.Spec and records m.Host as
+// the receiver of this call.
+func (inst *instance) moduleObj(m *Module) goja.Value {
+	cs := inst.cur
+	found := false
+	for i := range cs.hosts {
+		if cs.hosts[i].spec == m.Spec {
+			cs.hosts[i].host, found = m.Host, true
+		}
+	}
+	if !found {
+		cs.hosts = append(cs.hosts, modHost{m.Spec, m.Host})
+	}
+	if o, ok := inst.modObjs[m.Spec]; ok {
+		return o
+	}
+	if inst.modObjs == nil {
+		inst.modObjs = map[*ModuleSpec]*goja.Object{}
+	}
+	if len(inst.modObjs) >= 8 { // specs are process-wide singletons; drop rebuilt generations
+		clear(inst.modObjs)
+	}
+	rt := inst.rt
+	o := rt.NewObject()
+	spec := m.Spec
+	for name, fn := range spec.Methods {
+		_ = o.Set(name, func(call goja.FunctionCall) goja.Value {
+			cs := inst.cur
+			if cs == nil {
+				panic(rt.NewTypeError("ctx modules are only valid while the call is running"))
+			}
+			var host any
+			for i := range cs.hosts {
+				if cs.hosts[i].spec == spec {
+					host = cs.hosts[i].host
+				}
+			}
+			return fn(host, call, rt)
+		})
+	}
+	inst.modObjs[spec] = o
+	return o
+}
+
+func (v *ctxView) Has(key string) bool {
+	cs := v.inst.cur
+	if cs == nil {
+		return false
+	}
+	if v.over != nil {
+		if x, ok := v.over[key]; ok {
+			return x != nil
+		}
+	}
+	for _, k := range fixedKeys {
+		if k == key {
+			return true
+		}
+	}
+	if isModuleKey(key) {
+		return true
+	}
+	_, ok := cs.in.Input[key]
+	return ok
+}
+
+func (v *ctxView) Set(key string, val goja.Value) bool {
+	if v.inst.cur == nil || isModuleKey(key) && !v.inst.moduleWritable(key) {
+		return false
+	}
+	if v.over == nil {
+		v.over = map[string]goja.Value{}
+	}
+	v.over[key] = val
+	return true
+}
+
+// moduleWritable: granted modules and the effect functions were plain data
+// properties (assignable); denied accessor modules had no setter.
+func (inst *instance) moduleWritable(key string) bool {
+	if key == "notify" || key == "enter" || key == "exit" {
+		return true
+	}
+	return inst.cur.eff&capBit(capByName[key]) != 0
+}
+
+func (v *ctxView) Delete(key string) bool {
+	if v.inst.cur == nil {
+		return false
+	}
+	if v.over == nil {
+		v.over = map[string]goja.Value{}
+	}
+	v.over[key] = nil
+	return true
+}
+
+func (v *ctxView) Keys() []string {
+	cs := v.inst.cur
+	if cs == nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(cs.in.Input)+16)
+	var keys []string
+	add := func(k string) {
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	for k := range cs.in.Input {
+		add(k)
+	}
+	for _, k := range fixedKeys {
+		add(k)
+	}
+	for k, cp := range capByName {
+		// denied data/query/ui/kv accessors were non-enumerable
+		if cs.eff&capBit(cp) != 0 || k == "notify" || k == "enter" || k == "exit" {
+			add(k)
+		}
+	}
+	for k, x := range v.over {
+		if x != nil {
+			add(k)
+		}
+	}
+	out := keys[:0]
+	for _, k := range keys {
+		if x, ok := v.over[k]; ok && x == nil {
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
 }
 
 // ---------------------------------------------------------------- data

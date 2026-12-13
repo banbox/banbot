@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -26,7 +28,7 @@ func TestSharedConcurrentEntryReturnsWhileProjectionCallbackBlocked(t *testing.T
 			close(releaseCallback)
 		}
 	}()
-	manager, err := biz.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, func(od *ormo.InOutOrder, _ bool) {
+	manager, err := ords.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, func(od *ormo.InOutOrder, _ bool) {
 		if od.EnterTag == "outer" {
 			close(callbackEntered)
 			<-releaseCallback
@@ -72,16 +74,16 @@ func TestSharedConcurrentEntryReturnsWhileProjectionCallbackBlocked(t *testing.T
 
 type sharedReviewAckLossAdapter struct{ *partialRuntimeAdapter }
 
-func (a *sharedReviewAckLossAdapter) Submit(ctx context.Context, order execution.OrderIntent, client string) (execution.SubmitReceipt, error) {
+func (a *sharedReviewAckLossAdapter) Submit(ctx context.Context, order ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
 	if _, err := a.partialRuntimeAdapter.Submit(ctx, order, client); err != nil {
-		return execution.SubmitReceipt{}, err
+		return ledger.SubmitReceipt{}, err
 	}
-	return execution.SubmitReceipt{}, errors.New("review: venue accepted but acknowledgement lost")
+	return ledger.SubmitReceipt{}, errors.New("review: venue accepted but acknowledgement lost")
 }
 
 func TestSharedUnknownEntryRetainsCheckpointForRecovery(t *testing.T) {
 	var adapter *sharedReviewAckLossAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(paper *runner.PaperAdapter) execution.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(paper *runner.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &sharedReviewAckLossAdapter{&partialRuntimeAdapter{paper: paper, orders: map[string]*partialRuntimeOrder{}}}
 		return adapter
 	})
@@ -90,7 +92,7 @@ func TestSharedUnknownEntryRetainsCheckpointForRecovery(t *testing.T) {
 		t.Fatal("expected unknown result after exactly one submission", row, err, len(adapter.trace))
 	}
 	snapshot, snapErr := f.rt.SharedExecution().Snapshot(context.Background())
-	if snapErr != nil || len(snapshot.Orders) != 1 || snapshot.Orders[0].State != execution.OrderUnknown {
+	if snapErr != nil || len(snapshot.Orders) != 1 || snapshot.Orders[0].State != ledger.OrderUnknown {
 		t.Fatal("unknown order recovery evidence missing", snapshot, snapErr)
 	}
 	f.process.Close()
@@ -107,7 +109,7 @@ func TestSharedUnknownEntryRetainsCheckpointForRecovery(t *testing.T) {
 	if err := f.rt.SharedExecution().Reconcile("review-ack-recovery", 101); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	orders, lock := f.rt.Orders.GetOpenODs("default")
 	lock.Lock()
@@ -137,7 +139,7 @@ func restartSharedReviewFixture(t *testing.T, f *sharedTriggerFixture) {
 	if err := rt.SharedExecution().Reconcile("restart-review", 101); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgr(rt.Trading, "default")
 }
 
@@ -202,7 +204,7 @@ func TestSharedCanceledProtectionDoesNotRevive(t *testing.T) {
 								t.Fatal("take profit cancellation did not preserve stop loss")
 							}
 						}
-						if err := f.manager.(*biz.SharedOrderMgr).LastError(); err != nil {
+						if err := f.manager.(*ords.SharedOrderMgr).LastError(); err != nil {
 							t.Fatal(err)
 						}
 						if restart {

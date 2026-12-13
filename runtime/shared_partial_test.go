@@ -4,38 +4,40 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"testing"
+
 	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"testing"
 )
 
 type partialRuntimeOrder struct {
-	intent   execution.OrderIntent
+	intent   ledger.OrderIntent
 	client   string
-	fill     execution.FillReport
+	fill     ledger.FillReport
 	canceled bool
 }
 type partialRuntimeAdapter struct {
 	paper                                               *runner.PaperAdapter
 	orders                                              map[string]*partialRuntimeOrder
-	trace                                               []execution.OrderIntent
+	trace                                               []ledger.OrderIntent
 	partialEntry, partialDecrease, complete, cancelLoss bool
 	cancelFillSteps                                     int64
 }
 
-func (a *partialRuntimeAdapter) Capabilities() execution.AdapterCapabilities {
-	return execution.AdapterCapabilities{QueryClientID: true, CumulativeReports: true, StableTradeID: true}
+func (a *partialRuntimeAdapter) Capabilities() ledger.AdapterCapabilities {
+	return ledger.AdapterCapabilities{QueryClientID: true, CumulativeReports: true, StableTradeID: true}
 }
-func (a *partialRuntimeAdapter) Submit(ctx context.Context, o execution.OrderIntent, client string) (execution.SubmitReceipt, error) {
+func (a *partialRuntimeAdapter) Submit(ctx context.Context, o ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
 	a.trace = append(a.trace, o)
 	part := o
-	if a.partialEntry && o.Side == execution.Buy || a.partialDecrease && o.ReduceOnly {
+	if a.partialEntry && o.Side == ledger.Buy || a.partialDecrease && o.ReduceOnly {
 		part.Steps = max(int64(1), o.Steps/2)
 	}
 	receipt, err := a.paper.Submit(ctx, part, client)
@@ -45,16 +47,16 @@ func (a *partialRuntimeAdapter) Submit(ctx context.Context, o execution.OrderInt
 	fill := receipt.Fills[0]
 	fill.EventID += "/partial"
 	a.orders[receipt.ExchangeID] = &partialRuntimeOrder{intent: o, client: client, fill: fill}
-	receipt.Fills = []execution.FillReport{fill}
+	receipt.Fills = []ledger.FillReport{fill}
 	return receipt, nil
 }
-func (a *partialRuntimeAdapter) query(stored *partialRuntimeOrder) execution.QueryResult {
+func (a *partialRuntimeAdapter) query(stored *partialRuntimeOrder) ledger.QueryResult {
 	fill := stored.fill
 	fill.EventID = stored.intent.ID + "/cumulative"
 	fill.Cumulative = true
-	return execution.QueryResult{Found: true, Authoritative: true, Complete: true, Canceled: stored.canceled, Receipt: execution.SubmitReceipt{ExchangeID: "paper:" + stored.intent.ID, Fills: []execution.FillReport{fill}}}
+	return ledger.QueryResult{Found: true, Authoritative: true, Complete: true, Canceled: stored.canceled, Receipt: ledger.SubmitReceipt{ExchangeID: "paper:" + stored.intent.ID, Fills: []ledger.FillReport{fill}}}
 }
-func (a *partialRuntimeAdapter) Query(ctx context.Context, client, id string) (execution.QueryResult, error) {
+func (a *partialRuntimeAdapter) Query(ctx context.Context, client, id string) (ledger.QueryResult, error) {
 	stored := a.orders[id]
 	if stored == nil {
 		for _, o := range a.orders {
@@ -65,7 +67,7 @@ func (a *partialRuntimeAdapter) Query(ctx context.Context, client, id string) (e
 		}
 	}
 	if stored == nil {
-		return execution.QueryResult{}, errors.New("unresolved")
+		return ledger.QueryResult{}, errors.New("unresolved")
 	}
 	if a.complete && !stored.canceled && stored.fill.Steps < stored.intent.Steps {
 		rest := stored.intent
@@ -73,7 +75,7 @@ func (a *partialRuntimeAdapter) Query(ctx context.Context, client, id string) (e
 		rest.ID += "/completion"
 		receipt, err := a.paper.Submit(ctx, rest, client+"/completion")
 		if err != nil {
-			return execution.QueryResult{}, err
+			return ledger.QueryResult{}, err
 		}
 		fill := receipt.Fills[0]
 		stored.fill.Steps += fill.Steps
@@ -114,7 +116,7 @@ func TestSharedCancelConcurrentFillRefreshesFacade(t *testing.T) {
 	for _, mode := range []string{"filled-only", "unfilled-only", "protection", "expiry"} {
 		t.Run(mode, func(t *testing.T) {
 			var adapter *partialRuntimeAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 				return adapter
 			})
@@ -155,7 +157,7 @@ func TestSharedCancelConcurrentFillRefreshesFacade(t *testing.T) {
 		})
 	}
 }
-func (a *partialRuntimeAdapter) Snapshot(ctx context.Context) (execution.VenueSnapshot, error) {
+func (a *partialRuntimeAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
 	snap, err := a.paper.Snapshot(ctx)
 	for _, o := range a.orders {
 		if !o.canceled && o.fill.Steps < o.intent.Steps {
@@ -173,7 +175,7 @@ func TestSharedPartialEntrySelectorsAndCancelRecovery(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			var adapter *partialRuntimeAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 				return adapter
 			})
@@ -190,7 +192,7 @@ func TestSharedPartialEntrySelectorsAndCancelRecovery(t *testing.T) {
 				t.Fatal("unconfirmed cancel created reduction", adapter.trace)
 			}
 			snap, _ := f.rt.SharedExecution().Snapshot(context.Background())
-			if len(snap.Orders) != 1 || snap.Orders[0].State != execution.OrderCancelPending {
+			if len(snap.Orders) != 1 || snap.Orders[0].State != ledger.OrderCancelPending {
 				t.Fatal("cancel uncertainty not persisted", snap.Orders)
 			}
 			orderID := snap.Orders[0].Intent.ID
@@ -210,7 +212,7 @@ func TestSharedPartialEntrySelectorsAndCancelRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			replay := 0
-			biz.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { replay++ })
+			ords.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { replay++ })
 			f.manager = biz.GetOdMgr(rt.Trading, "default")
 			adapter.cancelLoss = false
 			adapter.partialEntry = false
@@ -246,12 +248,12 @@ func TestSharedPartialEntrySelectorsAndCancelRecovery(t *testing.T) {
 
 func TestSharedPartialDecreaseGatesFactorReversal(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}}
 		return adapter
 	})
 	od := f.entry(t, &strat.EnterReq{Tag: "stop", Amount: 1, StopLoss: 95})
-	if err := f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "cs-allocation", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
+	if err := f.rt.SharedExecution().CashEvent(ledger.CashEvent{ID: "cs-allocation", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
 		t.Fatal(err)
 	}
 	i := f.bridge.Instruments["BTC"]
@@ -262,7 +264,7 @@ func TestSharedPartialDecreaseGatesFactorReversal(t *testing.T) {
 	q, _ := f.bridge.Quote("BTC", 101)
 	risk := f.bridge.Risk
 	risk.Marks = map[string]dnum.Dec{"BTC": dnum.NewFromInt(100)}
-	if err := f.rt.SharedExecution().Rebalance(execution.CombinedRebalance{PlanID: "factor-short", DecisionMS: 101, ExpiresMS: 1000, Requests: []execution.InstrumentRebalance{{Instrument: i, Quote: q, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: execution.VirtualLotID(od.Info["shared_lot"].(string)), SignedSteps: 10}, {Strategy: "cs", Lot: "factor", SignedSteps: -6}}}}, Risk: risk}, 101); err != nil {
+	if err := f.rt.SharedExecution().Rebalance(ledger.CombinedRebalance{PlanID: "factor-short", DecisionMS: 101, ExpiresMS: 1000, Requests: []ledger.InstrumentRebalance{{Instrument: i, Quote: q, Targets: []ledger.ExecutableTarget{{Strategy: "ts", Lot: ledger.VirtualLotID(od.Info["shared_lot"].(string)), SignedSteps: 10}, {Strategy: "cs", Lot: "factor", SignedSteps: -6}}}}, Risk: risk}, 101); err != nil {
 		t.Fatal(err)
 	}
 	adapter.partialDecrease = true
@@ -301,7 +303,7 @@ func TestSharedPartialDecreaseGatesFactorReversal(t *testing.T) {
 
 func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return adapter
 	})
@@ -314,7 +316,7 @@ func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for n := 0; n < 600; n++ {
-		if err := borrower.SharedExecution().CashEvent(execution.CashEvent{ID: fmt.Sprintf("historical/%d", n), Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-1)}, {Amount: dnum.NewFromInt(1)}}, AtMS: 101}); err != nil {
+		if err := borrower.SharedExecution().CashEvent(ledger.CashEvent{ID: fmt.Sprintf("historical/%d", n), Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-1)}, {Amount: dnum.NewFromInt(1)}}, AtMS: 101}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -331,7 +333,7 @@ func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 	}
 	rt.Clock.SetTimeMS(103)
 	callbacks := 0
-	biz.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { callbacks++ })
+	ords.InitBridgeOrderMgr(rt.BizDeps(), func(*ormo.InOutOrder, bool) { callbacks++ })
 	manager := biz.GetOdMgr(rt.Trading, "default")
 	if err := manager.UpdateByDataSeries(nil, &orm.DataSeries{Sid: 1, Closed: true, EndMS: 103}); err != nil {
 		t.Fatal(err)

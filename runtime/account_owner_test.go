@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banexg"
 )
 
 func TestRuntimeBorrowsSameAccountOwner(t *testing.T) {
 	p := NewProcess()
 	defer p.Close()
-	key := execution.AccountKey{VenueSessionIdentity: "paper-session", Account: "default", SettlementDomain: "USDT"}
+	key := ledger.AccountKey{VenueSessionIdentity: "paper-session", Account: "default", SettlementDomain: "USDT"}
 	first, err := p.NewRuntime(Options{AccountOwnerKey: &key})
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +41,7 @@ func TestRuntimeBorrowsSameAccountOwner(t *testing.T) {
 	if err := second.AccountOwner().DoLocal(second.AccountOwner().Token(), func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.AccountOwner().DoLocal(first.AccountOwner().Token(), func(context.Context) error { return nil }); !errors.Is(err, execution.ErrReleased) {
+	if err := first.AccountOwner().DoLocal(first.AccountOwner().Token(), func(context.Context) error { return nil }); !errors.Is(err, account.ErrReleased) {
 		t.Fatalf("closed borrower: %v", err)
 	}
 	second.Close()
@@ -64,7 +65,7 @@ func TestRuntimeBorrowsSameAccountOwner(t *testing.T) {
 func TestProcessAccountOwnerStopJoinsSlowCallback(t *testing.T) {
 	p := NewProcess()
 	defer p.Close()
-	key := execution.AccountKey{VenueSessionIdentity: "paper-session", Account: "default", SettlementDomain: "USDT"}
+	key := ledger.AccountKey{VenueSessionIdentity: "paper-session", Account: "default", SettlementDomain: "USDT"}
 	rt, err := p.NewRuntime(Options{AccountOwnerKey: &key})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +108,7 @@ func TestProcessAccountOwnerStopJoinsSlowCallback(t *testing.T) {
 func TestRuntimeAccountOwnerFoundationRejectsTrading(t *testing.T) {
 	p := NewProcess()
 	defer p.Close()
-	key := execution.AccountKey{VenueSessionIdentity: "paper-session", Account: "default", SettlementDomain: "USDT"}
+	key := ledger.AccountKey{VenueSessionIdentity: "paper-session", Account: "default", SettlementDomain: "USDT"}
 	for _, opts := range []Options{
 		{Mode: core.RunModeLive}, {Mode: core.RunModeBackTest}, {Env: core.RunEnvProd}, {Markets: bareMarkets("test", banexg.MarketSpot)},
 	} {

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/tools"
 	"github.com/banbox/banbot/web"
@@ -40,7 +41,7 @@ var (
 		{name: "tool", help: "run maintenance and analysis tools"},
 		{name: "live", help: "manage live orders"},
 	}
-	extraGroups       []commandGroup
+	extraGroups       = registry.New[string, commandGroup]("entry.command-group")
 	extraCommands     []registeredCommand
 	commandRegistryMu sync.RWMutex
 	rootCommandMu     sync.Mutex
@@ -56,7 +57,7 @@ func AddGroup(name, help string) {
 	if hasGroupLocked(name) {
 		return
 	}
-	extraGroups = append(extraGroups, commandGroup{name: name, help: help})
+	extraGroups.MustRegister(name, commandGroup{name: name, help: help})
 }
 
 // AddCommand registers a Cobra command in the process-wide command registry.
@@ -105,18 +106,18 @@ func hasGroupLocked(name string) bool {
 			return true
 		}
 	}
-	for _, group := range extraGroups {
-		if group.name == name {
-			return true
-		}
-	}
-	return false
+	_, ok := extraGroups.Lookup(name)
+	return ok
 }
 
 func commandRegistrySnapshot() ([]commandGroup, []registeredCommand) {
 	commandRegistryMu.RLock()
 	defer commandRegistryMu.RUnlock()
-	return append([]commandGroup(nil), extraGroups...), append([]registeredCommand(nil), extraCommands...)
+	groups := make([]commandGroup, 0, extraGroups.Len())
+	for _, name := range extraGroups.Keys() {
+		groups = append(groups, extraGroups.Get(name))
+	}
+	return groups, append([]registeredCommand(nil), extraCommands...)
 }
 
 func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Command) {
@@ -195,7 +196,8 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 	add("tool", withAliases(newRuntimeConfigCommand("test-pickers", "test pickers in rolling backtests", func(args *config.CmdArgs) *errs.Error { return runExplicitOptimization(args, opt.RunRollBTPicker) }, true,
 		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindEachPairs, bindConcur, bindParallel, bindPicker, bindPairPicker,
 		bindBTStrict, bindOptInternal), "test_pickers"))
-	add("tool", withAliases(newRuntimeConfigCommand("data-server", "serve a gRPC data feeder", runExplicitDataServer, true), "data_server"))
+	add("tool", withAliases(newRuntimeConfigCommand("data-server", "serve a gRPC data feeder", runExplicitDataServer, true,
+		bindListen, bindMaxMsgMB), "data_server"))
 	add("tool", withAliases(newRuntimeConfigCommand("calc-perfs", "calculate Sharpe, Sortino, Ulcer Index and UPI for input data", tools.CalcFilePerfs, true,
 		bindIn, bindInType, bindOut), "calc_perfs"))
 	add("tool", newRuntimeConfigCommand("corr", "calculate a symbol correlation matrix", runExplicitCorrelation, true,
@@ -367,6 +369,14 @@ func bindReviewPeriod(args *config.CmdArgs, flags *pflag.FlagSet) {
 
 func bindRunPeriod(args *config.CmdArgs, flags *pflag.FlagSet) {
 	flags.StringVar(&args.RunPeriod, "run-period", "6M", "effective run period after optimization")
+}
+
+func bindListen(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.StringVar(&args.Listen, "listen", "", "gRPC listen address of the data server (default :6789)")
+}
+
+func bindMaxMsgMB(args *config.CmdArgs, flags *pflag.FlagSet) {
+	flags.IntVar(&args.MaxMsgMB, "max-msg-mb", 0, "gRPC message size limit of the data server in MiB (default 100)")
 }
 
 func bindBatchSize(args *config.CmdArgs, flags *pflag.FlagSet) {

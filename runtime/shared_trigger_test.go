@@ -1,16 +1,20 @@
 package runtime
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
+
 	"context"
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/strat/engine"
+	"github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/biz/orders"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -19,11 +23,11 @@ import (
 
 type sharedTriggerFixture struct {
 	process    *Process
-	key        execution.AccountKey
-	opts       *execution.SharedExecutionOptions
+	key        ledger.AccountKey
+	opts       *exacct.SharedExecutionOptions
 	bridge     *biz.SharedOrderBridgeConfig
 	rt         *Runtime
-	manager    biz.IOrderMgr
+	manager    account.IOrderMgr
 	job        *strat.StratJob
 	adapter    *runner.PaperAdapter
 	price      dnum.Dec
@@ -34,26 +38,26 @@ type sharedTriggerFixture struct {
 func newSharedTriggerFixture(t *testing.T) *sharedTriggerFixture {
 	return newSharedTriggerFixtureWithAdapter(t, nil)
 }
-func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAdapter) execution.ExecutionAdapter, manualProjection ...bool) *sharedTriggerFixture {
+func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAdapter) ledger.ExecutionAdapter, manualProjection ...bool) *sharedTriggerFixture {
 	t.Helper()
 	f := &sharedTriggerFixture{price: dnum.NewFromInt(100), bar: 1}
 	dir := t.TempDir()
 	p := NewProcess()
 	f.process = p
 	t.Cleanup(p.Close)
-	i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	i := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	var err error
 	f.adapter, err = runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
-	opts := &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
+	opts := &exacct.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
 	if wrap != nil {
 		opts.Adapter = wrap(f.adapter)
 	}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{"BTC": i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, now int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 	}, IntentTTLMS: 1000}
 	f.key, f.opts, f.bridge = key, opts, bridge
 	f.rt, err = p.NewRuntime(Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: opts, SharedOrderBridge: bridge})
@@ -61,7 +65,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 		t.Fatal(err)
 	}
 	f.rt.Clock.SetTimeMS(100)
-	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100}, {ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: 100}} {
+	for _, event := range []ledger.CashEvent{{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100}, {ID: "allocate", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: 100}} {
 		if err := f.rt.SharedExecution().CashEvent(event); err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +74,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 		t.Fatal(err)
 	}
 	if len(manualProjection) == 0 || !manualProjection[0] {
-		biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
+		orders.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 		f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	}
 	f.job = &strat.StratJob{Strat: &strat.TradeStrat{
@@ -185,7 +189,7 @@ func TestSharedLegacyProtectionAndCallbackMatrix(t *testing.T) {
 		if err := od.SetStopLoss(&ormo.ExitTrigger{Price: 95, Tag: "edited"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.manager.(*biz.SharedOrderMgr).LastError(); err != nil {
+		if err := f.manager.(*orders.SharedOrderMgr).LastError(); err != nil {
 			t.Fatal(err)
 		}
 		f.observe(t, 94, 2)
@@ -212,7 +216,7 @@ func TestSharedTrailingRestoresActualAnchor(t *testing.T) {
 	if err := rt.SharedExecution().Reconcile("restart-trailing", 104); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	orders.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgr(rt.Trading, "default")
 	f.observe(t, 109, 4)
 	if f.steps(t) != 10 {

@@ -2,8 +2,8 @@ package runtime
 
 import (
 	"context"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/runner"
@@ -16,15 +16,15 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	f.entry(t, &strat.EnterReq{Tag: "outside-factor", Amount: 1})
 	ctx := context.Background()
-	if err := f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "factor-capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
+	if err := f.rt.SharedExecution().CashEvent(ledger.CashEvent{ID: "factor-capital", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
 		t.Fatal(err)
 	}
 	eth := f.bridge.Instruments["BTC"]
 	eth.ID = "ETH"
 	risk := f.bridge.Risk
-	risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"cs": dnum.NewFromInt(1000)}
+	risk.StrategyGrossLimits = map[ledger.StrategyID]dnum.Dec{"cs": dnum.NewFromInt(1000)}
 	sinkFor := func(rt *Runtime) *runner.AccountSink {
-		return &runner.AccountSink{Account: rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]execution.Instrument{2: eth}, Paper: f.adapter, Risk: risk, QuoteTTLMS: 1000, Clock: func() int64 { return 102 }}
+		return &runner.AccountSink{Account: rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]ledger.Instrument{2: eth}, Paper: f.adapter, Risk: risk, QuoteTTLMS: 1000, Clock: func() int64 { return 102 }}
 	}
 	portfolio := func(sequence uint64) *factor.TargetPortfolio {
 		p, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: "cs", AccountID: "default", DecisionTime: 101, ExecutableAt: 102, ExpireAt: 500, PlanSequence: sequence, SnapshotID: "snapshot", PlanHash: "plan", FactorPlanHash: "factor", UniverseVersion: "ETH-only", Budget: factor.FrozenBudget{Version: "capital", Currency: "USDT", NAV: 500}, Mode: factor.Full}, map[int32]float64{2: .2})
@@ -66,7 +66,7 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 		t.Fatal("mixed composition lost TS or factor", snap)
 	}
 	bad := risk
-	bad.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{"cs": dnum.NewFromInt(2000)}
+	bad.StrategyGrossLimits = map[ledger.StrategyID]dnum.Dec{"cs": dnum.NewFromInt(2000)}
 	if err := sink.Account.RegisterRiskPolicy("shared-risk-v1", bad); err == nil {
 		t.Fatal("registered cap was mutable")
 	}
@@ -93,12 +93,12 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 	}
 	btc := f.bridge.Instruments["BTC"]
 	stale := true
-	if err := restarted.Account.RegisterAccountQuotes([]execution.Instrument{btc}, func(_ context.Context, _ string, now int64) (execution.VisibleQuote, error) {
+	if err := restarted.Account.RegisterAccountQuotes([]ledger.Instrument{btc}, func(_ context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
 		valid := now + 1000
 		if stale {
 			valid = now
 		}
-		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: valid}, nil
+		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: valid}, nil
 	}, nil); err != nil {
 		t.Fatal(err)
 	}

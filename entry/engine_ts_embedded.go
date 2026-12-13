@@ -1,6 +1,8 @@
 package entry
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"errors"
 	"fmt"
@@ -10,12 +12,17 @@ import (
 	"slices"
 	"time"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datalive "github.com/banbox/banbot/data/live"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
+	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
@@ -112,7 +119,7 @@ func buildTimeSeriesLiveConfigs(spec *config.Spec) (map[string]runner.Config, er
 
 // declaredSettlement is the settlement currency a declaration fixes before any venue is asked: the one currency
 // its explicit units share, the base currency when nothing is declared, else "" (derived units, mixed currencies).
-func declaredSettlement(units map[int32]execution.Instrument, base string) string {
+func declaredSettlement(units map[int32]ledger.Instrument, base string) string {
 	if len(units) == 0 {
 		return base
 	}
@@ -131,7 +138,7 @@ func declaredSettlement(units map[int32]execution.Instrument, base string) strin
 
 // declaresFunding reports whether an explicit unit is a perpetual: such an account must state how funding is
 // settled.
-func declaresFunding(units map[int32]execution.Instrument) bool {
+func declaresFunding(units map[int32]ledger.Instrument) bool {
 	for _, unit := range units {
 		if !derivedUnit(unit) && unit.HasPerpetualFunding() {
 			return true
@@ -210,7 +217,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 // timeSeriesExecutionPlan is the validated account facts of an embedded time-series robot.
 type timeSeriesExecutionPlan struct {
 	venue *accountVenue
-	units []execution.BanexgInstrument
+	units []venue.BanexgInstrument
 }
 
 // planTimeSeriesExecution validates the account binding and resolves its instrument units. It creates no
@@ -231,7 +238,7 @@ func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snap
 	plan.units = slices.Clone(binding.AccountInstruments)
 	if len(plan.units) == 0 {
 		for sid, unit := range c.Execution.Instruments {
-			plan.units = append(plan.units, execution.BanexgInstrument{Symbol: c.Snapshot.SIDMap[sid], Instrument: unit})
+			plan.units = append(plan.units, venuepkg.BanexgInstrument{Symbol: c.Snapshot.SIDMap[sid], Instrument: unit})
 		}
 	}
 	for symbol, instrument := range binding.Legacy.Bridge.Instruments {
@@ -252,10 +259,10 @@ func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snap
 // timeSeriesExecutionAssembly is the wired (not yet started) account owner of an embedded robot.
 type timeSeriesExecutionAssembly struct {
 	options runtimepkg.Options
-	adapter *execution.BanexgAdapter
+	adapter *venue.BanexgAdapter
 	bridge  biz.SharedOrderBridgeConfig
-	units   []execution.BanexgInstrument
-	observe func(context.Context, string) (execution.VisibleQuote, error)
+	units   []venue.BanexgInstrument
+	observe func(context.Context, string) (ledger.VisibleQuote, error)
 	release func() error
 }
 
@@ -264,19 +271,19 @@ type timeSeriesExecutionAssembly struct {
 // release closes the Hub port and the borrowed account after the runtime has shut down.
 func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, plan timeSeriesExecutionPlan) (asm *timeSeriesExecutionAssembly, err error) {
 	asm = &timeSeriesExecutionAssembly{units: plan.units, release: func() error { return nil }}
-	asm.adapter, err = execution.NewBanexgAdapter(ctx, plan.venue.Exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: plan.units, Transport: binding.Transport, Absence: binding.Absence})
+	asm.adapter, err = venue.NewBanexgAdapter(ctx, plan.venue.Exchange, venue.BanexgAdapterConfig{Account: binding.Account, Instruments: plan.units, Transport: binding.Transport, Absence: binding.Absence})
 	if err != nil {
 		return nil, err
 	}
 	asm.bridge = *binding.Legacy.Bridge
 	// One shared reuse window for the bridge and the account's pending
 	// execution: time-series consumers need a valid quote, not a fresh REST
-	// book per read (see execution.EmbeddedQuoteReuse).
-	asm.observe = execution.ReuseRecentQuotes(asm.adapter.Observe, execution.EmbeddedQuoteReuse)
-	asm.bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	// book per read (see exacct.EmbeddedQuoteReuse).
+	asm.observe = exacct.ReuseRecentQuotes(asm.adapter.Observe, exacct.EmbeddedQuoteReuse)
+	asm.bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return asm.observe(ctx, id)
 	}
-	asm.bridge.OrderPolicy = execution.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
+	asm.bridge.OrderPolicy = ledger.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
 	asm.bridge.DefaultLimitPrice = asm.adapter.DefaultLimitPrice
 	if err = asm.bridge.Validate(); err != nil {
 		return nil, err
@@ -295,20 +302,20 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	options := execution.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: biz.SubmitGuardOf(cfg)}
+	options := exacct.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(cfg)}
 	if options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &asm.bridge); err != nil {
 		return nil, err
 	}
 	asm.options = s.liveRuntimeOptions(ctx, snapshot, cfg, plan.venue, catalog, sourceOptions)
 	asm.options.AccountOwnerKey, asm.options.SharedExecution, asm.options.SharedMarketData = &binding.Account, &options, true
-	// The order facade is always biz.HubOrderMgr over an in-process Hub port.
+	// The order facade is always orders.HubOrderMgr over an in-process Hub port.
 	// The runtime borrows the account (via BorrowAccount below) and neither it
 	// nor the Hub ever closes it twice.
 	borrow, err := s.process.BorrowAccount(binding.Account, options)
 	if err != nil {
 		return nil, err
 	}
-	embedded, err := execution.NewEmbeddedHub(ctx, borrow.Service(), time.Second)
+	embedded, err := hub.NewEmbeddedHub(ctx, borrow.Service(), time.Second)
 	if err != nil {
 		borrow.Release()
 		return nil, err
@@ -325,8 +332,8 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 }
 
 // timeSeriesStrategies lists the strategy IDs the account's bridge and legacy jobs bind.
-func timeSeriesStrategies(bridge *biz.SharedOrderBridgeConfig, legacy *FactorLegacyLiveBinding, scope string) (map[execution.StrategyID]bool, error) {
-	strategies := map[execution.StrategyID]bool{}
+func timeSeriesStrategies(bridge *biz.SharedOrderBridgeConfig, legacy *FactorLegacyLiveBinding, scope string) (map[ledger.StrategyID]bool, error) {
+	strategies := map[ledger.StrategyID]bool{}
 	if legacy.automatic {
 		for _, configured := range bridge.Strategies {
 			strategies[configured.ID] = true
@@ -350,11 +357,11 @@ func timeSeriesStrategies(bridge *biz.SharedOrderBridgeConfig, legacy *FactorLeg
 // capital, startup order recovery, cash recovery, reconciliation and the observed report workers.
 func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepkg.Runtime, c runner.Config, binding *FactorLiveBinding, journal *lifecycle.Journal) error {
 	account := rt.SharedExecution()
-	instruments := make([]execution.Instrument, 0, len(a.units))
+	instruments := make([]ledger.Instrument, 0, len(a.units))
 	for _, unit := range a.units {
 		instruments = append(instruments, unit.Instrument)
 	}
-	if err := account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	if err := account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return a.observe(ctx, id)
 	}, rt.Clock.TimeMS); err != nil {
 		return err
@@ -390,14 +397,14 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 // Funding is recovered by the account's private report worker (on demand after a cash mismatch and at least
 // every few minutes, tolerating transient venue errors). A separate 5s poll here exhausted the venue's income
 // rate limit and froze the account on the first transient failure.
-func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *execution.SharedAccountBorrow, installation *datalive.SubscriptionInstallation, reports <-chan error, accountID string) error {
+func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, installation *datalive.SubscriptionInstallation, reports <-chan error, accountID string) error {
 	runtimeDone := rt.Context().Done()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-runtimeDone:
 		err := hubRobotRuntimeError(rt, accountID)
-		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*biz.HubOrderMgr); ok && manager.LastError() != nil {
+		if manager, ok := biz.GetOdMgr(rt.Trading, accountID).(*orders.HubOrderMgr); ok && manager.LastError() != nil {
 			err = errors.Join(err, account.FreezeFailure("time-series-hub-facade-error", rt.Clock.TimeMS()))
 		}
 		return err

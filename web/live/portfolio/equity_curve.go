@@ -5,7 +5,8 @@ import (
 	"math"
 	"sort"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -56,8 +57,8 @@ func (h *Portfolio) EnvReal() bool {
 }
 
 func (h *Portfolio) ReadEquityCurve(ctx context.Context, account string, args EquityCurveArgs) (*EquityCurveResp, error) {
-	resp := &EquityCurveResp{Kind: args.Kind, IntervalMS: biz.EquityIntervalMS}
-	in, err := biz.CollectEquityInputs(ctx, h.Deps, account, true)
+	resp := &EquityCurveResp{Kind: args.Kind, IntervalMS: trader.EquityIntervalMS}
+	in, err := trader.CollectEquityInputs(ctx, h.Deps, account, true)
 	if err != nil {
 		// The stored history is still readable without a live reading.
 		log.Warn("equity curve: live reading fail", zap.String("acc", account), zap.Error(err))

@@ -5,10 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 )
@@ -19,7 +22,7 @@ import (
 // the first robot's own journal never sees its orders.
 type hubAdmissionRig struct {
 	f        *hubTSFixture
-	manager  *biz.HubOrderMgr
+	manager  *ords.HubOrderMgr
 	refusals func() int32
 	symbol   *orm.Instrument
 	nextID   int64
@@ -42,13 +45,13 @@ func newHubAdmissionRig(t *testing.T, cfg *config.Config) *hubAdmissionRig {
 	f := newHubTSFixture(t, nil)
 	ctx := context.Background()
 	// Release capital for the second robot (unassigned cash), then declare it.
-	if err := f.owner.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "release", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-300)}, {Amount: dnum.NewFromInt(300)}}, AtMS: 101}); err != nil {
+	if err := f.owner.rt.SharedExecution().CashEvent(ledger.CashEvent{ID: "release", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-300)}, {Amount: dnum.NewFromInt(300)}}, AtMS: 101}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.client.RegisterContributor(ctx, f.owner.key, execution.HubContributorRegistration{Strategy: "other", PolicyVersion: "shared-risk-v1", Capital: dnum.NewFromInt(300), GrossLimit: dnum.NewFromInt(300), Instruments: []string{"BTC"}}); err != nil {
+	if err := f.client.RegisterContributor(ctx, f.owner.key, account.HubContributorRegistration{Strategy: "other", PolicyVersion: "shared-risk-v1", Capital: dnum.NewFromInt(300), GrossLimit: dnum.NewFromInt(300), Instruments: []string{"BTC"}}); err != nil {
 		t.Fatal(err)
 	}
-	lease, err := f.client.ClaimStrategyWriter(ctx, f.owner.key, execution.StrategyWriterClaim{Strategy: "other", WriterID: "peer-robot", ExpectedEpoch: 0})
+	lease, err := f.client.ClaimStrategyWriter(ctx, f.owner.key, account.StrategyWriterClaim{Strategy: "other", WriterID: "peer-robot", ExpectedEpoch: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +61,7 @@ func newHubAdmissionRig(t *testing.T, cfg *config.Config) *hubAdmissionRig {
 	}
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSpec(cfg)
-	manager, err := biz.NewHubOrderMgr(deps, f.bridge, nil)
+	manager, err := ords.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,16 +74,16 @@ func (r *hubAdmissionRig) peerEnter(t *testing.T, lot, tf string, createdMS int6
 	t.Helper()
 	r.nextID++
 	r.sequence++
-	_, err := r.f.client.ApplyPendingCommand(context.Background(), r.f.owner.key, execution.PendingCommand{ID: "peer-" + lot, Strategy: "other", StrategyEpoch: r.epoch, StrategySequence: r.sequence, Lot: execution.VirtualLotID(lot), Action: execution.PendingCreate,
-		Create:   &execution.PendingCreateSpec{Instrument: "BTC", Side: execution.Buy, QuantitySteps: 10, Conditions: execution.IntentConditions{Limit: dnum.NewFromInt(50)}},
-		Metadata: &execution.TimeSeriesMetadata{OrderID: 900 + r.nextID, StrategyName: "other", Symbol: "BTC", TimeFrame: tf, CreatedMS: createdMS}})
+	_, err := r.f.client.ApplyPendingCommand(context.Background(), r.f.owner.key, account.PendingCommand{ID: "peer-" + lot, Strategy: "other", StrategyEpoch: r.epoch, StrategySequence: r.sequence, Lot: ledger.VirtualLotID(lot), Action: account.PendingCreate,
+		Create:   &account.PendingCreateSpec{Instrument: "BTC", Side: ledger.Buy, QuantitySteps: 10, Conditions: ledger.IntentConditions{Limit: dnum.NewFromInt(50)}},
+		Metadata: &store.TimeSeriesMetadata{OrderID: 900 + r.nextID, StrategyName: "other", Symbol: "BTC", TimeFrame: tf, CreatedMS: createdMS}})
 	return err
 }
 
 func (r *hubAdmissionRig) peerCancel(t *testing.T, lot string) {
 	t.Helper()
 	r.sequence++
-	if _, err := r.f.client.ApplyPendingCommand(context.Background(), r.f.owner.key, execution.PendingCommand{ID: "peer-cancel-" + lot, Strategy: "other", StrategyEpoch: r.epoch, StrategySequence: r.sequence, Lot: execution.VirtualLotID(lot), Action: execution.PendingCancelEntry, ExpectedRevision: 1}); err != nil {
+	if _, err := r.f.client.ApplyPendingCommand(context.Background(), r.f.owner.key, account.PendingCommand{ID: "peer-cancel-" + lot, Strategy: "other", StrategyEpoch: r.epoch, StrategySequence: r.sequence, Lot: ledger.VirtualLotID(lot), Action: account.PendingCancelEntry, ExpectedRevision: 1}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -136,7 +139,7 @@ func TestHubAdmissionAccountMaxOpenOrdersAcrossRobots(t *testing.T) {
 	}
 	deps := r.f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{MaxOpenOrders: 2})
-	restarted, err := biz.NewHubOrderMgr(deps, r.f.bridge, nil)
+	restarted, err := ords.NewHubOrderMgr(deps, r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

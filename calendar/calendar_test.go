@@ -80,23 +80,23 @@ func TestWeekMonthAcrossHolidays(t *testing.T) {
 		{2 * d1, "2024-01-04 10:00", "2024-01-04 00:00", "2024-01-05 15:00"},
 		{3 * d1, "2024-01-08 10:00", "2024-01-05 00:00", "2024-01-09 15:00"}, // spans a weekend
 	})
-	s, e, ok := c.NextBucket(w1, at(tzSH, "2024-02-05 00:00"))
+	s, e, ok := c.Bind(secMS(w1)).NextBucket(at(tzSH, "2024-02-05 00:00"))
 	if !ok || s != at(tzSH, "2024-02-19 00:00") || e != at(tzSH, "2024-02-23 15:00") {
 		t.Errorf("NextBucket(1w) skipped-week = %s..%s %v", show(tzSH, s), show(tzSH, e), ok)
 	}
-	s, e, ok = c.PrevBucket(w1, at(tzSH, "2024-02-19 00:00"))
+	s, e, ok = c.Bind(secMS(w1)).PrevBucket(at(tzSH, "2024-02-19 00:00"))
 	if !ok || s != at(tzSH, "2024-02-05 00:00") || e != at(tzSH, "2024-02-08 15:00") {
 		t.Errorf("PrevBucket(1w) = %s..%s %v", show(tzSH, s), show(tzSH, e), ok)
 	}
-	n, ok := c.BarsBetween(d1, at(tzSH, "2024-02-05 00:00"), at(tzSH, "2024-02-20 00:00"))
+	n, ok := c.Bind(secMS(d1)).Between(at(tzSH, "2024-02-05 00:00"), at(tzSH, "2024-02-20 00:00"))
 	if !ok || n != 5 { // Feb 5-8 and Feb 19
 		t.Errorf("BarsBetween(1d) = %d %v, want 5", n, ok)
 	}
-	n, ok = c.BarsBetween(w1, at(tzSH, "2024-02-01 00:00"), at(tzSH, "2024-03-01 00:00"))
+	n, ok = c.Bind(secMS(w1)).Between(at(tzSH, "2024-02-01 00:00"), at(tzSH, "2024-03-01 00:00"))
 	if !ok || n != 2 { // the weeks of Feb 5 and Feb 19; the week of Feb 26 ends after the range
 		t.Errorf("BarsBetween(1w) = %d %v, want 2", n, ok)
 	}
-	n, ok = c.BarsBetween(mo1, at(tzSH, "2024-01-01 00:00"), at(tzSH, "2024-12-31 15:00"))
+	n, ok = c.Bind(secMS(mo1)).Between(at(tzSH, "2024-01-01 00:00"), at(tzSH, "2024-12-31 15:00"))
 	if !ok || n != 12 {
 		t.Errorf("BarsBetween(1M) = %d %v, want 12", n, ok)
 	}
@@ -191,10 +191,10 @@ func TestHalfDay(t *testing.T) {
 	if d, ok := c.Day(20241224); !ok || !d.HalfDay || len(d.Sessions) != 1 {
 		t.Errorf("half day = %+v %v", d, ok)
 	}
-	if n, ok := c.ExpectedBars(h1, at(tzHK, "2024-12-23 00:00"), at(tzHK, "2024-12-28 00:00")); !ok || n != 6+3+6 {
+	if n, ok := c.Bind(secMS(h1)).Expected(at(tzHK, "2024-12-23 00:00"), at(tzHK, "2024-12-28 00:00")); !ok || n != 6+3+6 {
 		t.Errorf("ExpectedBars(1h) = %d %v, want 15", n, ok)
 	}
-	if n, ok := c.ExpectedBars(d1, at(tzHK, "2024-12-23 00:00"), at(tzHK, "2024-12-28 00:00")); !ok || n != 3 {
+	if n, ok := c.Bind(secMS(d1)).Expected(at(tzHK, "2024-12-23 00:00"), at(tzHK, "2024-12-28 00:00")); !ok || n != 3 {
 		t.Errorf("ExpectedBars(1d) = %d %v, want 3", n, ok)
 	}
 }
@@ -229,7 +229,7 @@ func TestDaylightSaving(t *testing.T) {
 		{h1, "2024-11-29 17:45", "2024-11-29 17:30", "2024-11-29 18:00"},
 		{h1, "2024-11-29 18:00", "", ""},
 	} {
-		s, e, ok := c.Bucket(tc.tf, utc(tc.ts))
+		s, e, ok := c.Bind(secMS(tc.tf)).Bucket(utc(tc.ts))
 		if tc.start == "" {
 			if ok {
 				t.Errorf("Bucket(%d, %s) ok, want closed", tc.tf, tc.ts)
@@ -243,7 +243,7 @@ func TestDaylightSaving(t *testing.T) {
 	// 7 one-hour bars a day whatever the UTC offset
 	for _, day := range []string{"2024-03-08", "2024-03-11", "2024-11-01", "2024-11-04"} {
 		a := at(tzNY, day+" 00:00")
-		if n, ok := c.BarsBetween(h1, a, a+msDay); !ok || n != 7 {
+		if n, ok := c.Bind(secMS(h1)).Between(a, a+msDay); !ok || n != 7 {
 			t.Errorf("BarsBetween(1h, %s) = %d %v", day, n, ok)
 		}
 	}
@@ -329,21 +329,21 @@ func TestNightSession(t *testing.T) {
 	// 345 trading minutes a day. The daily bar counts too: its label (Monday 00:00) and its end are in range.
 	a, b := at(tzSH, "2024-02-02 20:00"), at(tzSH, "2024-02-05 16:00")
 	for tf, want := range map[int]int{m1: 345, m5: 69, h1: 6, d1: 1, 15 * m1: 23} {
-		if n, ok := c.BarsBetween(tf, a, b); !ok || n != want {
+		if n, ok := c.Bind(secMS(tf)).Between(a, b); !ok || n != want {
 			t.Errorf("BarsBetween(%d) = %d %v, want %d", tf, n, ok, want)
 		}
 	}
 	// by bucket start the Monday daily bar is in [Mon 00:00, Tue 00:00), not where its night session is
-	if n, ok := c.ExpectedBars(d1, at(tzSH, "2024-02-05 00:00"), at(tzSH, "2024-02-06 00:00")); !ok || n != 1 {
+	if n, ok := c.Bind(secMS(d1)).Expected(at(tzSH, "2024-02-05 00:00"), at(tzSH, "2024-02-06 00:00")); !ok || n != 1 {
 		t.Errorf("ExpectedBars(1d) = %d %v", n, ok)
 	}
-	if n, ok := c.ExpectedBars(d1, a, at(tzSH, "2024-02-05 00:00")); !ok || n != 0 {
+	if n, ok := c.Bind(secMS(d1)).Expected(a, at(tzSH, "2024-02-05 00:00")); !ok || n != 0 {
 		t.Errorf("ExpectedBars(1d) before the label = %d %v", n, ok)
 	}
-	if s, ok := c.StartOfBars(h1, at(tzSH, "2024-02-05 10:00"), 3); !ok || s != at(tzSH, "2024-02-02 21:00") {
+	if s, ok := c.Bind(secMS(h1)).StartOf(at(tzSH, "2024-02-05 10:00"), 3); !ok || s != at(tzSH, "2024-02-02 21:00") {
 		t.Errorf("StartOfBars = %s %v", show(tzSH, s), ok)
 	}
-	if s, ok := c.StartOfBars(d1, at(tzSH, "2024-02-05 15:00"), 2); !ok || s != at(tzSH, "2024-02-02 00:00") {
+	if s, ok := c.Bind(secMS(d1)).StartOf(at(tzSH, "2024-02-05 15:00"), 2); !ok || s != at(tzSH, "2024-02-02 00:00") {
 		t.Errorf("StartOfBars(1d) = %s %v", show(tzSH, s), ok)
 	}
 }
@@ -371,7 +371,7 @@ func TestNightAcrossMidnight(t *testing.T) {
 			t.Errorf("TradingDay(%s) = %d %v", tc.ts, d, ok)
 		}
 	}
-	if n, ok := c.BarsBetween(h1, at(tzSH, "2024-02-05 20:00"), at(tzSH, "2024-02-06 16:00")); !ok || n != 10 {
+	if n, ok := c.Bind(secMS(h1)).Between(at(tzSH, "2024-02-05 20:00"), at(tzSH, "2024-02-06 16:00")); !ok || n != 10 {
 		t.Errorf("BarsBetween(1h) = %d %v, want 10", n, ok)
 	}
 }
@@ -510,35 +510,35 @@ func TestRangeAndCoverage(t *testing.T) {
 	before, after := at(tzSH, "2023-12-29 10:00"), at(tzSH, "2025-01-02 10:00")
 	for _, tf := range []int{m1, h1, d1, w1, mo1, 2 * d1} {
 		for _, ts := range []int64{before, after, rs - 1, re} {
-			if _, _, ok := c.Bucket(tf, ts); ok {
+			if _, _, ok := c.Bind(secMS(tf)).Bucket(ts); ok {
 				t.Errorf("Bucket(%d, %s) ok outside the range", tf, show(tzSH, ts))
 			}
 		}
-		if _, ok := c.BarsBetween(tf, before, rs+msDay); ok {
+		if _, ok := c.Bind(secMS(tf)).Between(before, rs+msDay); ok {
 			t.Errorf("BarsBetween(%d) ok with a start before the range", tf)
 		}
-		if _, ok := c.BarsBetween(tf, rs, after); ok {
+		if _, ok := c.Bind(secMS(tf)).Between(rs, after); ok {
 			t.Errorf("BarsBetween(%d) ok with an end after the range", tf)
 		}
-		if _, ok := c.ExpectedBars(tf, before, rs+msDay); ok {
+		if _, ok := c.Bind(secMS(tf)).Expected(before, rs+msDay); ok {
 			t.Errorf("ExpectedBars(%d) ok outside the range", tf)
 		}
-		if _, ok := c.StartOfBars(tf, after, 1); ok {
+		if _, ok := c.Bind(secMS(tf)).StartOf(after, 1); ok {
 			t.Errorf("StartOfBars(%d) ok outside the range", tf)
 		}
-		if _, ok := c.StartOfBars(tf, at(tzSH, "2024-01-10 15:00"), 100000); ok {
+		if _, ok := c.Bind(secMS(tf)).StartOf(at(tzSH, "2024-01-10 15:00"), 100000); ok {
 			t.Errorf("StartOfBars(%d) ok reaching before the range", tf)
 		}
-		if _, _, ok := c.NextBucket(tf, before); ok {
+		if _, _, ok := c.Bind(secMS(tf)).NextBucket(before); ok {
 			t.Errorf("NextBucket(%d) ok from before the range", tf)
 		}
-		if _, _, ok := c.PrevBucket(tf, after); ok {
+		if _, _, ok := c.Bind(secMS(tf)).PrevBucket(after); ok {
 			t.Errorf("PrevBucket(%d) ok from after the range", tf)
 		}
-		if _, _, ok := c.NextBucket(tf, re-1); ok {
+		if _, _, ok := c.Bind(secMS(tf)).NextBucket(re - 1); ok {
 			t.Errorf("NextBucket(%d) ok at the end of the range", tf)
 		}
-		if _, _, ok := c.PrevBucket(tf, rs); ok {
+		if _, _, ok := c.Bind(secMS(tf)).PrevBucket(rs); ok {
 			t.Errorf("PrevBucket(%d) ok at the start of the range", tf)
 		}
 	}
@@ -586,7 +586,7 @@ func TestRangeAndCoverage(t *testing.T) {
 	})
 	ok := func(tf int, a, b string, want int, wantOK bool) {
 		t.Helper()
-		n, ok := part.BarsBetween(tf, at(tzSH, a), at(tzSH, b))
+		n, ok := part.Bind(secMS(tf)).Between(at(tzSH, a), at(tzSH, b))
 		if ok != wantOK || (ok && n != want) {
 			t.Errorf("BarsBetween(%d, %s, %s) = %d %v, want %d %v", tf, a, b, n, ok, want, wantOK)
 		}
@@ -599,14 +599,14 @@ func TestRangeAndCoverage(t *testing.T) {
 	ok(mo1, "2024-01-31 00:00", "2024-03-01 00:00", 0, false)
 	ok(d1, "2024-01-10 00:00", "2024-03-20 15:00", 51, true)
 	ok(2*d1, "2024-02-01 00:00", "2024-03-01 00:00", 0, false)
-	if _, ok := part.StartOfBars(w1, at(tzSH, "2024-02-01 00:00"), 3); ok {
+	if _, ok := part.Bind(secMS(w1)).StartOf(at(tzSH, "2024-02-01 00:00"), 3); ok {
 		t.Error("StartOfBars into an uncovered week")
 	}
-	if s, ok := part.StartOfBars(w1, at(tzSH, "2024-02-01 00:00"), 2); !ok || s != at(tzSH, "2024-01-15 00:00") {
+	if s, ok := part.Bind(secMS(w1)).StartOf(at(tzSH, "2024-02-01 00:00"), 2); !ok || s != at(tzSH, "2024-01-15 00:00") {
 		t.Errorf("StartOfBars(1w) = %s %v", show(tzSH, s), ok)
 	}
 	// a full year covered: multi-day buckets work and the last one of the year may be short
-	if s, e, ok := aShare(t).Bucket(5*d1, at(tzSH, "2024-12-31 10:00")); !ok || e != at(tzSH, "2024-12-31 15:00") || s > e {
+	if s, e, ok := aShare(t).Bind(secMS(5 * d1)).Bucket(at(tzSH, "2024-12-31 10:00")); !ok || e != at(tzSH, "2024-12-31 15:00") || s > e {
 		t.Errorf("last 5d bucket = %s..%s %v", show(tzSH, s), show(tzSH, e), ok)
 	}
 }
@@ -643,12 +643,12 @@ func TestFullDayMatchesEpochAlignment(t *testing.T) {
 			if i%10 == 0 {
 				ts = refAlign(ts, tf) // exact boundaries
 			}
-			s, e, ok := c.Bucket(tf, ts)
+			s, e, ok := c.Bind(secMS(tf)).Bucket(ts)
 			if want := refAlign(ts, tf); !ok || s != want || e != want+tfMS {
 				t.Fatalf("Bucket(%d, %d) = %d..%d %v, want %d", tf, ts, s, e, ok, want)
 			}
-			ns, ne, _ := c.NextBucket(tf, ts)
-			ps, pe, _ := c.PrevBucket(tf, ts)
+			ns, ne, _ := c.Bind(secMS(tf)).NextBucket(ts)
+			ps, pe, _ := c.Bind(secMS(tf)).PrevBucket(ts)
 			if ns != e || ne != e+tfMS || pe != s || ps != s-tfMS {
 				t.Fatalf("Next/PrevBucket(%d, %d)", tf, ts)
 			}
@@ -657,28 +657,28 @@ func TestFullDayMatchesEpochAlignment(t *testing.T) {
 			for b := refAlign(ts+tfMS-1, tf); b+tfMS <= end; b += tfMS {
 				want++
 			}
-			if n, ok := c.BarsBetween(tf, ts, end); !ok || n != want {
+			if n, ok := c.Bind(secMS(tf)).Between(ts, end); !ok || n != want {
 				t.Fatalf("BarsBetween(%d, %d, %d) = %d, want %d", tf, ts, end, n, want)
 			}
 			want = 0
 			for b := refAlign(ts+tfMS-1, tf); b < end; b += tfMS {
 				want++
 			}
-			if n, ok := c.ExpectedBars(tf, ts, end); !ok || n != want {
+			if n, ok := c.Bind(secMS(tf)).Expected(ts, end); !ok || n != want {
 				t.Fatalf("ExpectedBars(%d, %d, %d) = %d, want %d", tf, ts, end, n, want)
 			}
 			k := rnd.Intn(500)
-			st, ok := c.StartOfBars(tf, end, k)
-			if n, _ := c.BarsBetween(tf, st, end); !ok || n != k || st != refAlign(end, tf)-int64(k)*tfMS {
+			st, ok := c.Bind(secMS(tf)).StartOf(end, k)
+			if n, _ := c.Bind(secMS(tf)).Between(st, end); !ok || n != k || st != refAlign(end, tf)-int64(k)*tfMS {
 				t.Fatalf("StartOfBars(%d, %d, %d) = %d", tf, end, k, st)
 			}
 		}
 	}
 	// weekly buckets start on Monday
-	if s, _, _ := c.Bucket(w1, utc("2024-02-07 12:00")); s != utc("2024-02-05 00:00") {
+	if s, _, _ := c.Bind(secMS(w1)).Bucket(utc("2024-02-07 12:00")); s != utc("2024-02-05 00:00") {
 		t.Errorf("1w start = %s", show("UTC", s))
 	}
-	if s, e, _ := c.Bucket(d1, utc("2024-02-07 12:00")); s != utc("2024-02-07 00:00") || e != utc("2024-02-08 00:00") {
+	if s, e, _ := c.Bind(secMS(d1)).Bucket(utc("2024-02-07 12:00")); s != utc("2024-02-07 00:00") || e != utc("2024-02-08 00:00") {
 		t.Errorf("1d = %s..%s", show("UTC", s), show("UTC", e))
 	}
 	ts := utc("2024-02-07 12:00")
@@ -704,10 +704,10 @@ func TestFullDayMatchesEpochAlignment(t *testing.T) {
 		t.Error("FullDay PrevClose")
 	}
 	for _, tf := range []int{0, -1} {
-		if _, _, ok := c.Bucket(tf, ts); ok {
+		if _, _, ok := c.Bind(secMS(tf)).Bucket(ts); ok {
 			t.Error("Bucket with a non-positive timeframe")
 		}
-		if _, ok := c.BarsBetween(tf, ts, ts); ok {
+		if _, ok := c.Bind(secMS(tf)).Between(ts, ts); ok {
 			t.Error("BarsBetween with a non-positive timeframe")
 		}
 	}
@@ -737,7 +737,7 @@ func TestBucketInvariants(t *testing.T) {
 			var s, e int64
 			ok := false
 			for _, sg := range c.segs {
-				if s, e, ok = c.Bucket(tf, sg.start); ok {
+				if s, e, ok = c.Bind(secMS(tf)).Bucket(sg.start); ok {
 					break
 				}
 			}
@@ -751,12 +751,12 @@ func TestBucketInvariants(t *testing.T) {
 				all = append(all, bk{s, e})
 				// the start and the last ms map back to the bucket
 				for _, ts := range []int64{s, e - 1} {
-					if s2, e2, ok2 := c.Bucket(tf, ts); !ok2 || s2 != s || e2 != e {
+					if s2, e2, ok2 := c.Bind(secMS(tf)).Bucket(ts); !ok2 || s2 != s || e2 != e {
 						t.Fatalf("%s tf=%d: Bucket(%s) = %s..%s %v, want %s..%s", f.name, tf, show(c.Zone(), ts),
 							show(c.Zone(), s2), show(c.Zone(), e2), ok2, show(c.Zone(), s), show(c.Zone(), e))
 					}
 				}
-				s, e, ok = c.NextBucket(tf, s)
+				s, e, ok = c.Bind(secMS(tf)).NextBucket(s)
 			}
 			if len(all) < 3 && f.name == "halfday" && tf > d1 {
 				continue // a one-month calendar has too few complete week/month/multi-day periods
@@ -781,7 +781,7 @@ func TestBucketInvariants(t *testing.T) {
 				}
 			}
 			for i := 1; i < len(all); i++ {
-				if ps, pe, ok := c.PrevBucket(tf, all[i].s); !ok || ps != all[i-1].s || pe != all[i-1].e {
+				if ps, pe, ok := c.Bind(secMS(tf)).PrevBucket(all[i].s); !ok || ps != all[i-1].s || pe != all[i-1].e {
 					t.Fatalf("%s tf=%d: PrevBucket of bucket %d", f.name, tf, i)
 				}
 			}
@@ -801,35 +801,35 @@ func TestBucketInvariants(t *testing.T) {
 						starts++
 					}
 				}
-				n, ok := c.BarsBetween(tf, a, b)
+				n, ok := c.Bind(secMS(tf)).Between(a, b)
 				if ok && n != complete {
 					t.Fatalf("%s tf=%d: BarsBetween(%s, %s) = %d, want %d", f.name, tf, show(c.Zone(), a), show(c.Zone(), b), n, complete)
 				}
 				if !ok && tf <= d1 {
 					t.Fatalf("%s tf=%d: BarsBetween not ok inside the range", f.name, tf)
 				}
-				if n, ok := c.ExpectedBars(tf, a, b); ok && n != starts {
+				if n, ok := c.Bind(secMS(tf)).Expected(a, b); ok && n != starts {
 					t.Fatalf("%s tf=%d: ExpectedBars(%s, %s) = %d, want %d", f.name, tf, show(c.Zone(), a), show(c.Zone(), b), n, starts)
 				}
 				if !ok || a > b {
 					continue
 				}
 				k := rnd.Intn(complete + 1)
-				st, ok := c.StartOfBars(tf, b, k)
+				st, ok := c.Bind(secMS(tf)).StartOf(b, k)
 				if !ok && k == 0 {
 					continue // the bucket after the last complete one may lie beyond the calendar
 				}
 				if !ok {
 					t.Fatalf("%s tf=%d: StartOfBars(%s, %d) not ok", f.name, tf, show(c.Zone(), b), k)
 				}
-				if n, ok := c.BarsBetween(tf, st, b); !ok || n != k {
+				if n, ok := c.Bind(secMS(tf)).Between(st, b); !ok || n != k {
 					t.Fatalf("%s tf=%d: BarsBetween(StartOfBars(%s, %d)) = %d %v", f.name, tf, show(c.Zone(), b), k, n, ok)
 				}
 			}
 			// every probe is either in exactly the enumerated bucket or in none
 			for i := 0; i < 2000; i++ {
 				ts := lo + rnd.Int63n(hi-lo)
-				s, e, ok := c.Bucket(tf, ts)
+				s, e, ok := c.Bind(secMS(tf)).Bucket(ts)
 				if !ok {
 					if tf < d1 && c.IsOpen(ts) {
 						t.Fatalf("%s tf=%d: open at %s but no bucket", f.name, tf, show(c.Zone(), ts))
@@ -904,10 +904,10 @@ func TestRegistry(t *testing.T) {
 				r.Set("x", a)
 				if c, ok := r.Get("x"); ok {
 					tf := (i%20 + 1) * m1
-					if n, ok := c.BarsBetween(tf, ts, ts+msDay); !ok || n == 0 {
+					if n, ok := c.Bind(secMS(tf)).Between(ts, ts+msDay); !ok || n == 0 {
 						t.Errorf("BarsBetween(%d) = %d %v", tf, n, ok)
 					}
-					c.Bucket((i%5+2)*d1, ts)
+					c.Bind(secMS((i%5 + 2) * d1)).Bucket(ts)
 				}
 				if g == 0 {
 					r.Delete("x")
@@ -923,24 +923,24 @@ func TestNoAllocs(t *testing.T) {
 	ts := at(tzSH, "2024-06-12 10:40")
 	// warm the lazily built indexes
 	for _, tf := range []int{m5, h1, 3 * d1} {
-		c.BarsBetween(tf, ts, ts)
-		c.Bucket(tf, ts)
+		c.Bind(secMS(tf)).Between(ts, ts)
+		c.Bind(secMS(tf)).Bucket(ts)
 	}
 	var sink int64
 	for name, fn := range map[string]func(){
-		"FullDay.Bucket":   func() { s, _, _ := FullDay.Bucket(h1, ts); sink += s },
-		"FullDay.Bars":     func() { n, _ := FullDay.BarsBetween(w1, ts, ts+msDay*100); sink += int64(n) },
-		"Bucket.5m":        func() { s, _, _ := c.Bucket(m5, ts); sink += s },
-		"Bucket.1h":        func() { s, _, _ := c.Bucket(h1, ts); sink += s },
-		"Bucket.1d":        func() { s, _, _ := c.Bucket(d1, ts); sink += s },
-		"Bucket.1w":        func() { s, _, _ := c.Bucket(w1, ts); sink += s },
-		"Bucket.1M":        func() { s, _, _ := c.Bucket(mo1, ts); sink += s },
-		"Bucket.3d":        func() { s, _, _ := c.Bucket(3*d1, ts); sink += s },
-		"NextBucket":       func() { s, _, _ := c.NextBucket(h1, ts); sink += s },
-		"PrevBucket":       func() { s, _, _ := c.PrevBucket(h1, ts); sink += s },
-		"BarsBetween":      func() { n, _ := c.BarsBetween(m5, ts, ts+30*msDay); sink += int64(n) },
-		"ExpectedBars":     func() { n, _ := c.ExpectedBars(d1, ts, ts+30*msDay); sink += int64(n) },
-		"StartOfBars":      func() { s, _ := c.StartOfBars(h1, ts, 300); sink += s },
+		"FullDay.Bucket":   func() { s, _, _ := FullDay.Bind(secMS(h1)).Bucket(ts); sink += s },
+		"FullDay.Bars":     func() { n, _ := FullDay.Bind(secMS(w1)).Between(ts, ts+msDay*100); sink += int64(n) },
+		"Bucket.5m":        func() { s, _, _ := c.Bind(secMS(m5)).Bucket(ts); sink += s },
+		"Bucket.1h":        func() { s, _, _ := c.Bind(secMS(h1)).Bucket(ts); sink += s },
+		"Bucket.1d":        func() { s, _, _ := c.Bind(secMS(d1)).Bucket(ts); sink += s },
+		"Bucket.1w":        func() { s, _, _ := c.Bind(secMS(w1)).Bucket(ts); sink += s },
+		"Bucket.1M":        func() { s, _, _ := c.Bind(secMS(mo1)).Bucket(ts); sink += s },
+		"Bucket.3d":        func() { s, _, _ := c.Bind(secMS(3 * d1)).Bucket(ts); sink += s },
+		"NextBucket":       func() { s, _, _ := c.Bind(secMS(h1)).NextBucket(ts); sink += s },
+		"PrevBucket":       func() { s, _, _ := c.Bind(secMS(h1)).PrevBucket(ts); sink += s },
+		"BarsBetween":      func() { n, _ := c.Bind(secMS(m5)).Between(ts, ts+30*msDay); sink += int64(n) },
+		"ExpectedBars":     func() { n, _ := c.Bind(secMS(d1)).Expected(ts, ts+30*msDay); sink += int64(n) },
+		"StartOfBars":      func() { s, _ := c.Bind(secMS(h1)).StartOf(ts, 300); sink += s },
 		"TradingDay":       func() { d, _ := c.TradingDay(ts); sink += int64(d) },
 		"SessionAt":        func() { s, _ := c.SessionAt(ts); sink += s.Start },
 		"IsOpen":           func() { c.IsOpen(ts) },

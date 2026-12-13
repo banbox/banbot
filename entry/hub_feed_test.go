@@ -8,13 +8,17 @@ import (
 	"time"
 
 	dataspider "github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 )
 
 func TestHubFeedClockRequiresContiguousCompleteBuckets(t *testing.T) {
 	for _, frame := range []string{"1m", "5m", "1h"} {
 		t.Run(frame, func(t *testing.T) {
-			clock, err := parseHubFeed(execution.PendingFeedID("17/" + frame))
+			clock, err := parseHubFeed(ledger.PendingFeedID("17/" + frame))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -63,7 +67,7 @@ func TestHubFeedClockDoesNotInventPartialOrForeignBars(t *testing.T) {
 	if clock.observe(dataspider.ClosedSeriesFact{SID: 17, TimeFrame: "5m", TimeMS: base + 300000, EndMS: base + 600000}) {
 		t.Fatal("non-base stream counted")
 	}
-	for _, feed := range []execution.PendingFeedID{"bad", "0/1m", "1/30s", "1/invalid"} {
+	for _, feed := range []ledger.PendingFeedID{"bad", "0/1m", "1/30s", "1/invalid"} {
 		if _, err := parseHubFeed(feed); err == nil {
 			t.Fatal("unsupported feed accepted", feed)
 		}
@@ -80,7 +84,7 @@ func TestHubFeedBlockedAccountDoesNotBlockPublicSaveCallback(t *testing.T) {
 	started, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	var calls int
 	go func() {
-		done <- host.drain(context.Background(), func(context.Context, execution.PendingFeedObservation) error {
+		done <- host.drain(context.Background(), func(context.Context, account.PendingFeedObservation) error {
 			calls++
 			if calls == 1 {
 				close(started)
@@ -94,7 +98,7 @@ func TestHubFeedBlockedAccountDoesNotBlockPublicSaveCallback(t *testing.T) {
 	go func() {
 		host.observeClosed(context.Background(), dataspider.ClosedSeriesFact{SID: 17, TimeFrame: "1m", TimeMS: 120000, EndMS: 180000})
 		host.mu.Lock()
-		host.registrations[execution.AccountKey{Account: "new"}] = HubAccountConfig{}
+		host.registrations[ledger.AccountKey{Account: "new"}] = HubAccountConfig{}
 		host.mu.Unlock()
 		close(callback)
 	}()
@@ -115,13 +119,13 @@ func TestHubFeedBlockedAccountDoesNotBlockPublicSaveCallback(t *testing.T) {
 
 func TestHubFeedDeliveryRetriesHeadBeforeLaterFacts(t *testing.T) {
 	host := newHubFeedHost()
-	host.pending["17/1m"] = []execution.PendingFeedObservation{{Feed: "17/1m", EndMS: 120000, Closed: true}, {Feed: "17/1m", EndMS: 180000, Closed: true}}
+	host.pending["17/1m"] = []account.PendingFeedObservation{{Feed: "17/1m", EndMS: 120000, Closed: true}, {Feed: "17/1m", EndMS: 180000, Closed: true}}
 	failed := errors.New("account temporarily unavailable")
-	if err := host.drain(context.Background(), func(context.Context, execution.PendingFeedObservation) error { return failed }); !errors.Is(err, failed) {
+	if err := host.drain(context.Background(), func(context.Context, account.PendingFeedObservation) error { return failed }); !errors.Is(err, failed) {
 		t.Fatal(err)
 	}
 	var ends []int64
-	if err := host.drain(context.Background(), func(_ context.Context, fact execution.PendingFeedObservation) error {
+	if err := host.drain(context.Background(), func(_ context.Context, fact account.PendingFeedObservation) error {
 		ends = append(ends, fact.EndMS)
 		return nil
 	}); err != nil {
@@ -136,12 +140,12 @@ func TestHubFeedAdmissionRejectsUnsupportedOrUnreadyFeed(t *testing.T) {
 	host := newHubFeedHost()
 	request, cfg := hubConfigFixture()
 	host.registrations[request.Account] = cfg
-	for _, feed := range []execution.PendingFeedID{"abc", "17/30s", "17/invalid", "0/1m"} {
-		if err := host.admit(context.Background(), nil, execution.HubPendingFeed{Account: request.Account, Instrument: "BTC", Feed: feed}); err == nil {
+	for _, feed := range []ledger.PendingFeedID{"abc", "17/30s", "17/invalid", "0/1m"} {
+		if err := host.admit(context.Background(), nil, hub.HubPendingFeed{Account: request.Account, Instrument: "BTC", Feed: feed}); err == nil {
 			t.Fatal("unobservable feed passed admission", feed)
 		}
 	}
-	if err := host.admit(context.Background(), nil, execution.HubPendingFeed{Account: request.Account, Instrument: "BTC", Feed: "17/1m"}); err == nil {
+	if err := host.admit(context.Background(), nil, hub.HubPendingFeed{Account: request.Account, Instrument: "BTC", Feed: "17/1m"}); err == nil {
 		t.Fatal("public source was not ready but deadline was accepted")
 	}
 }
@@ -149,21 +153,21 @@ func TestHubFeedAdmissionRejectsUnsupportedOrUnreadyFeed(t *testing.T) {
 func TestHubFeedAdmissionValidatesEveryBindingEvenForExistingClock(t *testing.T) {
 	ctx := context.Background()
 	request, cfg := hubConfigFixture()
-	registry := &execution.AccountRegistry{}
+	registry := &account.AccountRegistry{}
 	owner, err := registry.Acquire(request.Account)
 	if err != nil {
 		t.Fatal(err)
 	}
-	paper, err := execution.NewPaperAdapter(cfg.PaperCash, cfg.PaperFee, cfg.PaperSlippage)
+	paper, err := venue.NewPaperAdapter(cfg.PaperCash, cfg.PaperFee, cfg.PaperSlippage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{Memory: true, Adapter: paper, AuthoritativeSnapshot: true})
+	service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{Memory: true, Adapter: paper, AuthoritativeSnapshot: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+	hub, err := hub.NewHub(func(context.Context, hub.HubAccountRegistration) (hub.HubAccountBinding, error) {
+		return hub.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -181,11 +185,11 @@ func TestHubFeedAdmissionValidatesEveryBindingEvenForExistingClock(t *testing.T)
 		}
 		return nil
 	}
-	binding := execution.HubPendingFeed{Account: request.Account, Instrument: "BTC", Feed: "17/1m"}
+	binding := hubpkg.HubPendingFeed{Account: request.Account, Instrument: "BTC", Feed: "17/1m"}
 	if err := host.admit(ctx, hub, binding); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Instruments = append(cfg.Instruments, execution.BanexgInstrument{Symbol: "ETH/USDT:USDT", Instrument: cfg.Instruments[0].Instrument.Clone()})
+	cfg.Instruments = append(cfg.Instruments, venue.BanexgInstrument{Symbol: "ETH/USDT:USDT", Instrument: cfg.Instruments[0].Instrument.Clone()})
 	cfg.Instruments[1].Instrument.ID = "ETH"
 	host.registrations[request.Account] = cfg
 	binding.Instrument = "ETH"

@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -21,7 +24,7 @@ func TestSharedConstructorMigratesLegacyFeedCountdownWithoutRestartReset(t *test
 			ctx := context.Background()
 			f := newSharedTriggerFixture(t)
 			quote := f.bridge.Quote
-			f.bridge.Quote = func(id string, now int64) (execution.VisibleQuote, error) {
+			f.bridge.Quote = func(id string, now int64) (ledger.VisibleQuote, error) {
 				q, err := quote(id, now)
 				q.Bar = 0
 				return q, err
@@ -49,11 +52,11 @@ func TestSharedConstructorMigratesLegacyFeedCountdownWithoutRestartReset(t *test
 			patch(`UPDATE exec_checkpoint SET payload=json_set(payload,'$.Feeds',json('{"1/1m":{"EndMS":101,"Bars":1}}')) WHERE kind='strategy' AND strategy='__legacy_bridge' AND name='legacy-ts'`)
 			patch(`UPDATE exec_checkpoint SET payload=json_set(payload,'$.FeedExpiry',json('true'),'$.CreatedFeedBar',0,'$.EntryFeedExpiry',NULL,'$.Entry.Conditions.StopBars',2) WHERE kind='strategy' AND strategy='__legacy_bridge' AND name LIKE 'legacy-ts/order:id:%'`)
 			if existingBook {
-				patch(`UPDATE exec_checkpoint SET payload=json_set(payload,'$[0].Order.EntryFeedExpiry',NULL,'$[0].Order.Entry.Conditions.StopBars',2) WHERE kind='strategy' AND strategy=? AND name=?`, execution.PendingBookStrategy, execution.PendingBookName)
+				patch(`UPDATE exec_checkpoint SET payload=json_set(payload,'$[0].Order.EntryFeedExpiry',NULL,'$[0].Order.Entry.Conditions.StopBars',2) WHERE kind='strategy' AND strategy=? AND name=?`, store.PendingBookStrategy, store.PendingBookName)
 			} else {
-				patch(`DELETE FROM exec_checkpoint WHERE kind='strategy' AND strategy=? AND name=?`, execution.PendingBookStrategy, execution.PendingBookName)
+				patch(`DELETE FROM exec_checkpoint WHERE kind='strategy' AND strategy=? AND name=?`, store.PendingBookStrategy, store.PendingBookName)
 			}
-			if _, err := db.Exec(`DELETE FROM exec_checkpoint WHERE kind='strategy' AND strategy=? AND name=?`, execution.PendingBookStrategy, execution.PendingFeedsName); err != nil {
+			if _, err := db.Exec(`DELETE FROM exec_checkpoint WHERE kind='strategy' AND strategy=? AND name=?`, store.PendingBookStrategy, store.PendingFeedsName); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Close(); err != nil {
@@ -72,14 +75,14 @@ func TestSharedConstructorMigratesLegacyFeedCountdownWithoutRestartReset(t *test
 				if err := rt.SharedExecution().Reconcile("feed-upgrade-restart", at); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := biz.NewSharedOrderMgr(rt.BizDeps(), rt.SharedExecution(), f.bridge, nil); err != nil {
+				if _, err := orders.NewSharedOrderMgr(rt.BizDeps(), rt.SharedExecution(), f.bridge, nil); err != nil {
 					t.Fatal("legacy feed constructor upgrade failed", err)
 				}
 				return p
 			}
 			check := func(bars int64, canceled bool) {
 				t.Helper()
-				if err := f.rt.SharedExecution().WithState(func(account *execution.SharedAccount) error {
+				if err := f.rt.SharedExecution().WithState(func(account *account.SharedAccount) error {
 					feeds, err := account.Store().LoadPendingFeeds(ctx)
 					if err != nil {
 						return err
@@ -101,13 +104,13 @@ func TestSharedConstructorMigratesLegacyFeedCountdownWithoutRestartReset(t *test
 			if f.adapter.Metrics().Fills != 0 {
 				t.Fatal("constructor migration traded")
 			}
-			if accepted, err := f.rt.SharedExecution().ObservePendingFeed(ctx, execution.PendingFeedObservation{Feed: "1/1m", EndMS: 102, Closed: true}); err != nil || !accepted {
+			if accepted, err := f.rt.SharedExecution().ObservePendingFeed(ctx, account.PendingFeedObservation{Feed: "1/1m", EndMS: 102, Closed: true}); err != nil || !accepted {
 				t.Fatal(accepted, err)
 			}
 			first.Close()
 			restart(103)
 			check(2, false)
-			if accepted, err := f.rt.SharedExecution().ObservePendingFeed(ctx, execution.PendingFeedObservation{Feed: "1/1m", EndMS: 102, Closed: true}); err != nil || accepted {
+			if accepted, err := f.rt.SharedExecution().ObservePendingFeed(ctx, account.PendingFeedObservation{Feed: "1/1m", EndMS: 102, Closed: true}); err != nil || accepted {
 				t.Fatal("restart replay consumed another feed bar", accepted, err)
 			}
 			if err := f.rt.SharedExecution().AdvancePendingExecution(ctx, 103); err != nil {

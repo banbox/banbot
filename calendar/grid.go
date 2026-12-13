@@ -1,247 +1,284 @@
 package calendar
 
-// Bar-grid helpers for callers that work with timeframes in milliseconds and cannot propagate "unknown": the
-// data paths that used to floor timestamps to an epoch grid. They are total functions. On FullDay, and on a nil
-// calendar, which stands for FullDay, they are exactly the epoch arithmetic they replace. On a session calendar
-// they follow Bucket, and where the calendar cannot answer (a timestamp outside Range, a timeframe that is not
-// a whole number of seconds, a week or month that is not completely covered) they fall back to the fixed-length
-// epoch grid instead of failing, so a missing calendar extension degrades to the old behaviour. Code that must
-// know whether an answer is exact uses Bucket, ExpectedBars and StartOfBars, which report ok.
+// Grid is a calendar bound to one timeframe: the single API for mapping timestamps onto bars. Bind it once
+// where the timeframe is known (a feeder, a series loader) and call it per bar; the bound index is resolved at
+// Bind, so calls do no map or lock lookup. A Grid is a small value, safe to copy and to use concurrently.
+//
+// All timestamps and the timeframe are UTC milliseconds. A bar is named by its label: the start of its first
+// trading time, or for a daily or longer bar on a session calendar the local midnight of its first trading
+// day.
+//
+// On FullDay, and on a nil calendar, which stands for FullDay, every method is inlined epoch arithmetic. On a
+// session calendar the methods follow the trading sessions inside Range. Where the calendar cannot answer (a
+// timestamp outside Range, a timeframe that is not a whole number of seconds, a week or month that is not
+// completely covered) the label methods (Align, BarEnd, Next, Prev, Count, Back, Ahead, Slot) fall back to the
+// fixed-length epoch grid instead of failing, so a missing calendar extension degrades to the plain behaviour.
+// Code that must know whether an answer is exact uses Bucket, NextBucket, PrevBucket, Between, Expected and
+// StartOf, which report ok.
+type Grid struct {
+	c    *Calendar // nil on the around-the-clock path
+	x    *tfIndex  // bucket numbering; nil without a session calendar or for an unsupported timeframe
+	ms   int64
+	off  int64 // epoch alignment origin
+	secs int   // ms/1000 when the session path applies, else 0
+}
 
-// epochAlign floors ts to the fixed-length epoch grid of tfMS (the FullDay grid).
-func epochAlign(tfMS, ts int64) int64 {
-	if tfMS <= 0 {
-		return ts
+// Bind returns the grid of c for a timeframe of tfMS milliseconds, building the timeframe's bucket numbering
+// on first use. A nil calendar is FullDay.
+func (c *Calendar) Bind(tfMS int64) Grid {
+	g := Grid{ms: tfMS, off: epochOrigin(tfMS)}
+	if c == nil || c.full {
+		return g
 	}
-	off := int64(0)
+	g.c = c
+	if tfMS >= 1000 && tfMS%1000 == 0 {
+		g.secs = int(tfMS / 1000)
+		g.x = c.index(g.secs)
+	}
+	return g
+}
+
+// TF returns the bound timeframe in milliseconds.
+func (g Grid) TF() int64 { return g.ms }
+
+// Calendar returns the bound calendar; FullDay when the grid was bound to a nil calendar.
+func (g Grid) Calendar() *Calendar {
+	if g.c == nil {
+		return FullDay
+	}
+	return g.c
+}
+
+// epochOrigin returns the alignment origin (ms) of a timeframe on the 24x7 calendar: 1970-01-01, except that
+// a multiple of 3 days starts at 1970-01-02 and, failing that, a multiple of 7 days at Monday 1970-01-05.
+func epochOrigin(tfMS int64) int64 {
 	if tfMS >= 3*msDay {
 		if tfMS%(3*msDay) == 0 {
-			off = msDay
-		} else if tfMS%(7*msDay) == 0 {
-			off = 4 * msDay
+			return msDay
+		}
+		if tfMS%(7*msDay) == 0 {
+			return 4 * msDay
 		}
 	}
-	r := (ts - off) % tfMS
+	return 0
+}
+
+// epochAlign floors ts to the fixed-length epoch grid of the timeframe.
+func (g Grid) epochAlign(ts int64) int64 {
+	if g.ms <= 0 {
+		return ts
+	}
+	r := (ts - g.off) % g.ms
 	if r < 0 {
-		r += tfMS
+		r += g.ms
 	}
 	return ts - r
 }
 
-// session reports whether c answers from session data for tfMS, and the timeframe in seconds.
-func (c *Calendar) session(tfMS int64) (int, bool) {
-	if c == nil || c.full || tfMS < 1000 || tfMS%1000 != 0 {
-		return 0, false
-	}
-	return int(tfMS / 1000), true
-}
-
-// HolidaysKnown reports whether the listed trading days are authoritative. It is false for a calendar expanded
-// from recurring session templates (Options.HolidaysUnknown): some listed days did not trade, so a whole day
-// without bars is not a hole there.
-func (c *Calendar) HolidaysKnown() bool {
-	return c == nil || !c.guess
-}
-
-// Align returns the start of the first bar of tfMS that is not closed at ts: the bar holding ts, or the next one
-// when ts is outside trading time. Every bar that starts before the result has ended at or before ts, so it is
-// the exclusive upper bound, by bar start, of the bars that are complete at ts, and the label of the bar that is
+// Align returns the start of the first bar that is not closed at ts: the bar holding ts, or the next one when
+// ts is outside trading time. Every bar that starts before the result has ended at or before ts, so it is the
+// exclusive upper bound, by bar start, of the bars that are complete at ts, and the label of the bar that is
 // forming. The label of a daily or longer bar is the local midnight of its first trading day, which can be
 // later than ts during a night session.
-func (c *Calendar) Align(tfMS, ts int64) int64 {
-	tf, ok := c.session(tfMS)
-	if !ok {
-		return epochAlign(tfMS, ts)
+func (g Grid) Align(ts int64) int64 {
+	if g.secs == 0 {
+		return g.epochAlign(ts)
 	}
-	if start, _, ok := c.bucket(tf, ts); ok {
+	if start, _, ok := g.bucket(ts); ok {
 		return start
 	}
-	if ts >= c.rangeStart && ts < c.rangeEnd {
-		if x := c.index(tf); x != nil {
-			ord, _ := c.locate(x, ts)
-			if start, _, ok := c.byOrd(x, ord); ok {
-				return start
-			}
+	c := g.c
+	if g.x != nil && ts >= c.rangeStart && ts < c.rangeEnd {
+		ord, _ := c.locate(g.x, ts)
+		if start, _, ok := c.byOrd(g.x, ord); ok {
+			return start
 		}
 	}
-	return epochAlign(tfMS, ts)
+	return g.epochAlign(ts)
 }
 
-// BarEnd returns the end of the bar of tfMS labelled start: the real end of its last trading time. A label the
-// calendar does not know ends one fixed timeframe later.
-func (c *Calendar) BarEnd(tfMS, start int64) int64 {
-	if tf, ok := c.session(tfMS); ok {
-		if s, end, ok := c.bucket(tf, start); ok && s == start {
-			return end
-		}
+// BarEnd returns the end of the bar labelled start: the real end of its last trading time. A label the calendar
+// does not know ends one fixed timeframe later.
+func (g Grid) BarEnd(start int64) int64 {
+	if g.secs != 0 {
+		return g.barEndSess(start)
 	}
-	return start + tfMS
+	return start + g.ms
 }
 
-// NextBar returns the label of the bar of tfMS that follows the one labelled start.
-func (c *Calendar) NextBar(tfMS, start int64) int64 {
-	if tf, ok := c.session(tfMS); ok {
-		if next, _, ok := c.NextBucket(tf, start); ok && next > start {
-			return next
-		}
+func (g Grid) barEndSess(start int64) int64 {
+	if s, end, ok := g.bucket(start); ok && s == start {
+		return end
 	}
-	return start + tfMS
+	return start + g.ms
 }
 
-// PrevBar returns the label of the bar of tfMS that precedes the one labelled start.
-func (c *Calendar) PrevBar(tfMS, start int64) int64 {
-	if tf, ok := c.session(tfMS); ok {
-		if s, ok := c.StartOfBars(tf, c.BarEnd(tfMS, start), 2); ok && s < start {
+// Next returns the label of the bar that follows the one labelled start.
+func (g Grid) Next(start int64) int64 {
+	if g.secs != 0 {
+		return g.nextSess(start)
+	}
+	return start + g.ms
+}
+
+func (g Grid) nextSess(start int64) int64 {
+	if next, _, ok := g.NextBucket(start); ok && next > start {
+		return next
+	}
+	return start + g.ms
+}
+
+// Prev returns the label of the bar that precedes the one labelled start.
+func (g Grid) Prev(start int64) int64 {
+	if g.secs != 0 {
+		if s, ok := g.startOf(g.BarEnd(start), 2); ok && s < start {
 			return s
 		}
 	}
-	return start - tfMS
+	return start - g.ms
 }
 
-// BarCount returns the number of bars of tfMS whose start is in [startMS, endMS): ExpectedBars, with the
-// fixed-length count as the fallback.
-func (c *Calendar) BarCount(tfMS, startMS, endMS int64) int {
-	if endMS <= startMS || tfMS <= 0 {
+// Count returns the number of bars whose label is in [startMS, endMS): Expected, with the fixed-length count
+// as the fallback.
+func (g Grid) Count(startMS, endMS int64) int {
+	if endMS <= startMS || g.ms <= 0 {
 		return 0
 	}
-	if tf, ok := c.session(tfMS); ok {
-		if n, ok := c.ExpectedBars(tf, startMS, endMS); ok {
+	if g.secs != 0 {
+		if n, ok := g.expected(startMS, endMS); ok {
 			return n
 		}
 	}
-	first := epochAlign(tfMS, startMS)
+	first := g.epochAlign(startMS)
 	if first < startMS {
-		first += tfMS
+		first += g.ms
 	}
 	if first >= endMS {
 		return 0
 	}
-	return int((endMS-first-1)/tfMS) + 1
+	return int((endMS-first-1)/g.ms) + 1
 }
 
-// BarsBack returns the label of the bar n bars before the bar that is open at endMS, so that n complete bars
-// lie between the result and endMS: StartOfBars, the warm-up back-calculation, with n fixed-length timeframes
-// before the aligned end as the fallback.
-func (c *Calendar) BarsBack(tfMS, endMS int64, n int) int64 {
+// Back returns the label of the bar n bars before the bar that is open at endMS, so that n complete bars lie
+// between the result and endMS: StartOf, the warm-up back-calculation, with n fixed-length timeframes before
+// the aligned end as the fallback.
+func (g Grid) Back(endMS int64, n int) int64 {
 	if n < 0 {
 		n = 0
 	}
-	if tf, ok := c.session(tfMS); ok {
-		if start, ok := c.StartOfBars(tf, endMS, n); ok {
+	if g.secs != 0 {
+		if start, ok := g.startOf(endMS, n); ok {
 			return start
 		}
 	}
-	return epochAlign(tfMS, endMS) - int64(n)*tfMS
+	return g.epochAlign(endMS) - int64(n)*g.ms
 }
 
-// IsOpenAt is IsOpen for callers that may hold a nil calendar (always open).
-func (c *Calendar) IsOpenAt(ts int64) bool {
-	return c == nil || c.full || c.IsOpen(ts)
-}
-
-// Full reports whether c trades around the clock: FullDay, or nil which stands for it. It is the only switch
-// between the epoch fast path and the session path.
-func (c *Calendar) Full() bool {
-	return c == nil || c.full
-}
-
-// Slot returns the bar of tfMS that a source row starting at ts is aggregated into. shiftMS moves the row
-// forward first (pre-fire: a bar is closed that much before its real end); it is ignored on a session calendar
-// when the shifted instant falls outside trading time. A row outside trading time joins the bar that closes at
-// that very instant when there is one (a closing print stamped with the session end), otherwise the first bar
-// that is not closed yet (an opening auction stamped before the open).
-func (c *Calendar) Slot(tfMS, shiftMS, ts int64) (start, end int64) {
-	tf, ok := c.session(tfMS)
-	if !ok {
-		start = epochAlign(tfMS, ts+shiftMS)
-		return start, start + tfMS
-	}
-	if shiftMS != 0 {
-		if start, end, ok = c.bucket(tf, ts+shiftMS); ok {
-			return start, end
-		}
-	}
-	if start, end, ok = c.bucket(tf, ts); ok {
-		return start, end
-	}
-	if ts >= c.rangeStart && ts < c.rangeEnd {
-		if x := c.index(tf); x != nil {
-			ord, _ := c.locate(x, ts)
-			if start, end, ok = c.byOrd(x, ord-1); ok && end == ts {
-				return start, end
-			}
-			if start, end, ok = c.byOrd(x, ord); ok {
-				return start, end
-			}
-		}
-	}
-	start = epochAlign(tfMS, ts)
-	return start, start + tfMS
-}
-
-// SlotDone reports whether the source row of fromMS that starts at subStart completes the bar of tfMS labelled
-// start: the row ends, after the pre-fire shift, at or past the end of the bar.
-func (c *Calendar) SlotDone(tfMS, fromMS, shiftMS, subStart, start int64) bool {
-	if _, ok := c.session(tfMS); !ok {
-		return epochAlign(tfMS, subStart+fromMS+shiftMS) > start
-	}
-	return c.BarEnd(fromMS, subStart)+shiftMS >= c.BarEnd(tfMS, start)
-}
-
-// NextClose returns the first time after ts at which bar-forming trading stops (the close of a day or the start
-// of a break). ok is false when there is none inside Range; FullDay never closes.
-func (c *Calendar) NextClose(ts int64) (int64, bool) {
-	if c == nil || c.full || ts < c.rangeStart {
-		return 0, false
-	}
-	i := c.segAfter(ts)
-	if i >= len(c.segs) {
-		return 0, false
-	}
-	return c.segs[i].end, true
-}
-
-// FirstBar returns the label of the first bar of tfMS that starts at or after ts.
-func (c *Calendar) FirstBar(tfMS, ts int64) int64 {
-	start := c.Align(tfMS, ts)
+// First returns the label of the first bar that starts at or after ts.
+func (g Grid) First(ts int64) int64 {
+	start := g.Align(ts)
 	if start < ts {
 		// The bar holding ts began before it. (A daily or longer bar is labelled by a midnight that can be later
 		// than its first trading time, so an earlier label always means an earlier beginning.)
-		return c.NextBar(tfMS, start)
+		return g.Next(start)
 	}
 	return start
 }
 
-// ClosedRanges returns the stretches of [startMS, endMS) without bar-forming trading, in order: breaks, nights,
-// weekends and holidays. It is nil on an always-open calendar. Time outside Range counts as closed.
-func (c *Calendar) ClosedRanges(startMS, endMS int64) [][2]int64 {
-	if c == nil || c.full || endMS <= startMS {
-		return nil
+// Ahead returns the label of the bar n bars after the first bar that starts at or after startMS: the
+// exclusive end, by label, of n bars beginning there. The fallback is n fixed-length timeframes.
+func (g Grid) Ahead(startMS int64, n int) int64 {
+	if n < 0 {
+		n = 0
 	}
-	var res [][2]int64
-	cur := startMS
-	for cur < endMS {
-		i := c.segAfter(cur)
-		if i >= len(c.segs) {
-			res = append(res, [2]int64{cur, endMS})
-			break
+	if c := g.c; g.secs != 0 && g.x != nil && startMS >= c.rangeStart && startMS < c.rangeEnd && c.headKnown(g.x, startMS) {
+		if start, _, ok := c.byOrd(g.x, c.startsBefore(g.x, startMS)+n); ok {
+			return start
 		}
-		s := &c.segs[i]
-		if s.start > cur {
-			res = append(res, [2]int64{cur, min(s.start, endMS)})
-		}
-		cur = s.end
 	}
-	return res
+	return g.First(startMS) + int64(n)*g.ms
 }
 
-// DayOf returns the trading day a bar of tfMS labelled start belongs to as the time span of its bar-forming
-// trading: the first open and the last close of that day. ok is false when the calendar does not know the bar
-// or the timeframe is a day or longer.
-func (c *Calendar) DayOf(tfMS, start int64) (open, close int64, ok bool) {
-	if _, sess := c.session(tfMS); !sess || tfMS >= msDay {
+// Open returns the time the bar labelled start begins to trade. It is the label itself for intraday bars and
+// around the clock. A daily or longer bar on a session calendar is labelled with a local midnight, and it opens
+// with the first bar-forming session of its first trading day, which is the evening before when that day has a
+// night session. Source rows of the bar start at or after the result.
+func (g Grid) Open(start int64) int64 {
+	if g.secs == 0 || g.ms < msDay {
+		return start
+	}
+	end := g.BarEnd(start)
+	prevEnd := g.BarEnd(g.Prev(start))
+	if prevEnd >= end {
+		return start
+	}
+	if open, ok := g.c.NextOpen(prevEnd - 1); ok && open < end {
+		return min(open, start)
+	}
+	return start
+}
+
+// ClosesAt reports whether a bar ends exactly at ts. Around the clock that is every multiple of the timeframe
+// on its epoch grid. On a session calendar it is the real end of a bar: a session end for a bar cut short by a
+// break or a close, the last close of the day for a daily bar.
+func (g Grid) ClosesAt(ts int64) bool {
+	if g.secs == 0 {
+		return g.epochAlign(ts) == ts
+	}
+	return g.BarEnd(g.Prev(g.Align(ts))) == ts
+}
+
+// Slot returns the bar that a source row starting at ts is aggregated into. shiftMS moves the row forward first
+// (pre-fire: a bar is closed that much before its real end); it is ignored on a session calendar when the
+// shifted instant falls outside trading time. A row outside trading time joins the bar that closes at that very
+// instant when there is one (a closing print stamped with the session end), otherwise the first bar that is not
+// closed yet (an opening auction stamped before the open).
+func (g Grid) Slot(shiftMS, ts int64) (start, end int64) {
+	if g.secs == 0 {
+		start = g.epochAlign(ts + shiftMS)
+		return start, start + g.ms
+	}
+	var ok bool
+	if shiftMS != 0 {
+		if start, end, ok = g.bucket(ts + shiftMS); ok {
+			return start, end
+		}
+	}
+	if start, end, ok = g.bucket(ts); ok {
+		return start, end
+	}
+	c := g.c
+	if g.x != nil && ts >= c.rangeStart && ts < c.rangeEnd {
+		ord, _ := c.locate(g.x, ts)
+		if start, end, ok = c.byOrd(g.x, ord-1); ok && end == ts {
+			return start, end
+		}
+		if start, end, ok = c.byOrd(g.x, ord); ok {
+			return start, end
+		}
+	}
+	start = g.epochAlign(ts)
+	return start, start + g.ms
+}
+
+// SlotDone reports whether the source row of the from grid that starts at subStart completes the bar labelled
+// start: the row ends, after the pre-fire shift, at or past the end of the bar. from is bound to the same
+// calendar.
+func (g Grid) SlotDone(from Grid, shiftMS, subStart, start int64) bool {
+	if g.secs == 0 {
+		return g.epochAlign(subStart+from.ms+shiftMS) > start
+	}
+	return from.BarEnd(subStart)+shiftMS >= g.BarEnd(start)
+}
+
+// DayOf returns the trading day a bar labelled start belongs to as the time span of its bar-forming trading:
+// the first open and the last close of that day. ok is false when the calendar does not know the bar or the
+// timeframe is a day or longer.
+func (g Grid) DayOf(start int64) (open, close int64, ok bool) {
+	if g.secs == 0 || g.ms >= msDay {
 		return 0, 0, false
 	}
+	c := g.c
 	i := c.segAfter(start)
 	if i >= len(c.segs) || start < c.segs[i].start {
 		return 0, 0, false
@@ -250,119 +287,196 @@ func (c *Calendar) DayOf(tfMS, start int64) (open, close int64, ok bool) {
 	return c.segs[c.daySeg[d]].start, c.dayEnd[d], true
 }
 
-// DayLabel maps the timestamp a data vendor keys a daily bar with onto the label of that trading day: its
-// local midnight. Vendors key daily bars by date, expressed as the UTC midnight of the date, the exchange's
-// local midnight or the session open. A timestamp inside a trading day (from its local midnight or first
-// bar-forming session to its close) belongs to that day; otherwise the UTC date of the timestamp names the
-// trading day (the UTC midnight of a date falls on the previous local evening west of Greenwich). ok is false
-// when neither names a trading day; ts is returned unchanged on an always-open calendar.
-func (c *Calendar) DayLabel(ts int64) (label int64, ok bool) {
-	if c == nil || c.full {
-		return ts, true
+// Bucket returns the bar that ts belongs to. ok is false when ts is in no bucket (the market is closed), when
+// ts is outside Range, when the bucket's calendar period is not fully covered, or when the timeframe is not
+// supported (not a whole number of seconds, or a day or more that is not a multiple of a day).
+//
+// Intraday (below a day): buckets are anchored at the first bar-forming session open of the trading day and
+// are one timeframe of trading time long, so breaks and the gap between a night session and the day session are
+// skipped. The last bucket of a trading day is cut at the day's end. start is the instant its first trading
+// millisecond begins and end the instant its last one ends. ok is false outside bar-forming sessions.
+//
+// One day or more: start is the local midnight of the bucket's first trading day and end is the end of the
+// last bar-forming session of its last trading day. A bucket holds ts from its first bar-forming session (or
+// its start, if earlier) up to end, so start can be later than ts when the trading day begins with a night
+// session on an earlier calendar day. Trading days are grouped per tfUnit: N weeks are Monday-based calendar
+// weeks, N months are calendar months (3 = quarters, 12 = years), N days are runs of N trading days counted
+// from the first trading day of each year.
+//
+// FullDay: fixed-length epoch-aligned buckets for every timeframe.
+func (g Grid) Bucket(ts int64) (start, end int64, ok bool) {
+	if g.secs != 0 {
+		return g.bucket(ts)
 	}
-	if start, _, ok := c.bucket(secsDay, ts); ok {
-		return start, true
-	}
-	date := dateOfEpochDay(int(floorDiv(ts, msDay)))
-	lo, hi := 0, len(c.days)
-	for lo < hi {
-		m := int(uint(lo+hi) >> 1)
-		if c.days[m].Date < date {
-			lo = m + 1
-		} else {
-			hi = m
-		}
-	}
-	if lo < len(c.days) && c.days[lo].Date == date {
-		return c.dayMid[lo], true
-	}
-	return ts, false
-}
-
-// BarsAhead returns the label of the bar n bars after the first bar that starts at or after startMS: the
-// exclusive end, by label, of n bars beginning there. The fallback is n fixed-length timeframes.
-func (c *Calendar) BarsAhead(tfMS, startMS int64, n int) int64 {
-	if n < 0 {
-		n = 0
-	}
-	if tf, ok := c.session(tfMS); ok && startMS >= c.rangeStart && startMS < c.rangeEnd {
-		if x := c.index(tf); x != nil && c.headKnown(x, startMS) {
-			if start, _, ok := c.byOrd(x, c.startsBefore(x, startMS)+n); ok {
-				return start
-			}
-		}
-	}
-	return c.FirstBar(tfMS, startMS) + int64(n)*tfMS
-}
-
-// BarOpen returns the time the bar of tfMS labelled start begins to trade. It is the label itself for intraday
-// bars and around the clock. A daily or longer bar on a session calendar is labelled with a local midnight, and
-// it opens with the first bar-forming session of its first trading day, which is the evening before when that
-// day has a night session. Source rows of the bar start at or after the result.
-func (c *Calendar) BarOpen(tfMS, start int64) int64 {
-	if _, ok := c.session(tfMS); !ok || tfMS < msDay {
-		return start
-	}
-	end := c.BarEnd(tfMS, start)
-	prevEnd := c.BarEnd(tfMS, c.PrevBar(tfMS, start))
-	if prevEnd >= end {
-		return start
-	}
-	if open, ok := c.NextOpen(prevEnd - 1); ok && open < end {
-		return min(open, start)
-	}
-	return start
-}
-
-// ClosesAt reports whether a bar of tfMS ends exactly at ts. Around the clock that is every multiple of the
-// timeframe on its epoch grid. On a session calendar it is the real end of a bar: a session end for a bar cut
-// short by a break or a close, the last close of the day for a daily bar.
-func (c *Calendar) ClosesAt(tfMS, ts int64) bool {
-	if _, ok := c.session(tfMS); !ok {
-		return epochAlign(tfMS, ts) == ts
-	}
-	next := c.Align(tfMS, ts)
-	return c.BarEnd(tfMS, c.PrevBar(tfMS, next)) == ts
-}
-
-// TradingDayAt returns the first open and the last close of bar-forming trading of the trading day ts falls
-// in: any instant from that open to that close, breaks included (the close itself belongs to the day). ok is
-// false outside trading days, outside the loaded range and on an always-open calendar, which has no open or
-// close.
-func (c *Calendar) TradingDayAt(ts int64) (open, close int64, ok bool) {
-	if c == nil || c.full || ts < c.rangeStart {
+	if g.c != nil || g.ms <= 0 {
 		return 0, 0, false
 	}
-	// The first segment ending at or after ts: ts-1 keeps the close inside its day.
-	i := c.segAfter(ts - 1)
+	start = g.epochAlign(ts)
+	return start, start + g.ms, true
+}
+
+func (g Grid) bucket(ts int64) (start, end int64, ok bool) {
+	c := g.c
+	i := c.segAfter(ts)
 	if i >= len(c.segs) {
 		return 0, 0, false
 	}
-	d := c.segs[i].day
-	open, close = c.segs[c.daySeg[d]].start, c.dayEnd[d]
-	if ts < open || ts > close {
+	s := &c.segs[i]
+	if g.secs < secsDay {
+		if ts < s.start {
+			return 0, 0, false
+		}
+		tf := g.ms
+		off := int64(s.cum) + ts - s.start
+		bs := off - off%tf
+		be := min(bs+tf, int64(s.total))
+		j := i
+		for int64(c.segs[j].cum) > bs {
+			j--
+		}
+		start = c.segs[j].start + bs - int64(c.segs[j].cum)
+		j = i
+		for int64(c.segs[j].cum)+c.segs[j].end-c.segs[j].start < be {
+			j++
+		}
+		return start, c.segs[j].start + be - int64(c.segs[j].cum), true
+	}
+	if g.secs == secsDay {
+		if !c.inDay(i, ts) {
+			return 0, 0, false
+		}
+		return c.dayMid[s.day], c.dayEnd[s.day], true
+	}
+	x := g.x
+	if x == nil {
 		return 0, 0, false
 	}
-	return open, close, true
+	d := s.day
+	ord := x.ord[d]
+	if !c.inDay(i, ts) && (d == 0 || x.ord[d-1] != ord) {
+		return 0, 0, false
+	}
+	return c.byOrd(x, int(ord))
 }
 
-// SinceOpen returns the wall-clock time in ms from the open of the trading day of ts to ts ("N minutes after
-// the open" is SinceOpen >= N*60000). ok is false when ts is not inside a trading day, see TradingDayAt.
-func (c *Calendar) SinceOpen(ts int64) (int64, bool) {
-	open, _, ok := c.TradingDayAt(ts)
-	if !ok {
-		return 0, false
+// NextBucket returns the first bucket that begins after ts: the one after the bucket holding ts, or the first
+// one ahead when ts is in none. Feeding a bucket's start back in walks the buckets forward.
+func (g Grid) NextBucket(ts int64) (start, end int64, ok bool) {
+	if g.c == nil {
+		if g.ms <= 0 {
+			return 0, 0, false
+		}
+		return g.byOrd(floorDiv(ts-g.off, g.ms) + 1)
 	}
-	return ts - open, true
+	c := g.c
+	if g.x == nil || ts < c.rangeStart {
+		return 0, 0, false
+	}
+	ord, inside := c.locate(g.x, ts)
+	if inside {
+		ord++
+	}
+	return c.byOrd(g.x, ord)
 }
 
-// ToClose returns the wall-clock time in ms from ts to the last close of the trading day of ts, which is the
-// early close on a half day ("N minutes before the close" is ToClose <= N*60000). ok is false when ts is not
-// inside a trading day, see TradingDayAt.
-func (c *Calendar) ToClose(ts int64) (int64, bool) {
-	_, closeMS, ok := c.TradingDayAt(ts)
-	if !ok {
+// PrevBucket returns the last bucket that ended at or before ts.
+func (g Grid) PrevBucket(ts int64) (start, end int64, ok bool) {
+	if g.c == nil {
+		if g.ms <= 0 {
+			return 0, 0, false
+		}
+		return g.byOrd(floorDiv(ts-g.off, g.ms) - 1)
+	}
+	c := g.c
+	if g.x == nil || ts > c.rangeEnd {
+		return 0, 0, false
+	}
+	ord, _ := c.locate(g.x, ts)
+	return c.byOrd(g.x, ord-1)
+}
+
+// byOrd returns bucket number ord on the epoch grid.
+func (g Grid) byOrd(ord int64) (start, end int64, ok bool) {
+	start = ord*g.ms + g.off
+	return start, start + g.ms, true
+}
+
+// Between returns the number of complete buckets inside [startMS, endMS]: those with start >= startMS and
+// end <= endMS. ok is false when the timeframe is unsupported or the answer depends on time outside Range (or,
+// for week/month/multi-day timeframes, on a calendar period that is not fully covered).
+func (g Grid) Between(startMS, endMS int64) (n int, ok bool) {
+	if g.c == nil {
+		if g.ms <= 0 {
+			return 0, false
+		}
+		s := ceilDiv(startMS-g.off, g.ms)
+		e := floorDiv(endMS-g.off, g.ms)
+		return int(max(e-s, 0)), true
+	}
+	c, x := g.c, g.x
+	if x == nil || startMS < c.rangeStart || endMS > c.rangeEnd {
 		return 0, false
 	}
-	return closeMS - ts, true
+	if startMS > endMS {
+		return 0, true
+	}
+	if !c.headKnown(x, startMS) || !c.tailKnown(x, endMS) {
+		return 0, false
+	}
+	e, _ := c.locate(x, endMS)
+	return max(e-c.startsBefore(x, startMS), 0), true
+}
+
+// Expected returns the number of buckets whose start is in [startMS, endMS): the bars a gap-free series stored
+// by bucket start has in that range. Time outside bar-forming sessions contributes nothing, so comparing it
+// with the stored count detects holes without flagging breaks, nights, weekends or holidays. ok is as for
+// Between.
+func (g Grid) Expected(startMS, endMS int64) (n int, ok bool) {
+	if g.c == nil {
+		if g.ms <= 0 {
+			return 0, false
+		}
+		s := ceilDiv(startMS-g.off, g.ms)
+		e := ceilDiv(endMS-g.off, g.ms)
+		return int(max(e-s, 0)), true
+	}
+	return g.expected(startMS, endMS)
+}
+
+func (g Grid) expected(startMS, endMS int64) (n int, ok bool) {
+	c, x := g.c, g.x
+	if x == nil || startMS < c.rangeStart || endMS > c.rangeEnd {
+		return 0, false
+	}
+	if startMS >= endMS {
+		return 0, true
+	}
+	if !c.headKnown(x, startMS) {
+		return 0, false
+	}
+	return c.startsBefore(x, endMS) - c.startsBefore(x, startMS), true
+}
+
+// StartOf returns the start of the bucket n complete bars before endMS, so that Between(start, endMS) == n. It
+// is the back-calculation for warm-up. ok is false when n < 0, when the calendar does not reach back that far,
+// or as for Between.
+func (g Grid) StartOf(endMS int64, n int) (start int64, ok bool) {
+	if n < 0 || g.ms <= 0 {
+		return 0, false
+	}
+	if g.c == nil {
+		start, _, _ = g.byOrd(floorDiv(endMS-g.off, g.ms) - int64(n))
+		return start, true
+	}
+	return g.startOf(endMS, n)
+}
+
+func (g Grid) startOf(endMS int64, n int) (start int64, ok bool) {
+	c, x := g.c, g.x
+	if n < 0 || x == nil || endMS < c.rangeStart || endMS > c.rangeEnd || !c.tailKnown(x, endMS) {
+		return 0, false
+	}
+	e, _ := c.locate(x, endMS)
+	start, _, ok = c.byOrd(x, e-n)
+	return start, ok
 }

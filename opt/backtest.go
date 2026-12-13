@@ -15,6 +15,9 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+	ords "github.com/banbox/banbot/biz/orders"
+	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
@@ -46,7 +49,7 @@ type liquidationInfo struct {
 }
 
 type BackTestLite struct {
-	biz.Trader
+	trd.Trader
 	*BTResult
 	dp           *datareplay.HistProvider
 	symbols      *orm.Catalog
@@ -180,10 +183,10 @@ Create a temporary internal backtest, solely for the purpose of finding backtest
 // runtime-owned state, including the symbol catalog and data-provider
 // projection, comes from deps.
 func NewBackTestLite(deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *cliui.StagedPrg) (*BackTestLite, *errs.Error) {
-	if err := biz.BindRuntimeDeps(deps); err != nil {
+	if err := trd.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
-	trader, err := biz.NewTrader(deps)
+	trader, err := trd.NewTrader(deps)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +202,7 @@ func NewBackTestLite(deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnData
 	return lite, nil
 }
 
-func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *cliui.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
+func newBackTestLite(trader trd.Trader, symbols *orm.Catalog, mode BacktestMode, onBar data.FnDataSeries, getEnd data.FnGetInt64, pBar *cliui.StagedPrg, dataDeps *data.RuntimeDeps) *BackTestLite {
 	b := &BackTestLite{
 		Trader:   trader,
 		BTResult: NewBTResult(),
@@ -262,7 +265,7 @@ func newBackTestLite(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode,
 	if mode == ModeTrial {
 		stopBacktest = b.dp.Terminate
 	}
-	biz.InitSimOrderMgr(deps, b.orderCB, mode == ModeFull, stopBacktest)
+	ords.InitSimOrderMgr(deps, b.orderCB, mode == ModeFull, stopBacktest)
 	return b
 }
 
@@ -351,7 +354,7 @@ func (b *BackTestLite) fireReadyBatchesAt(readyMS, decisionMS int64, warmup bool
 	current := b.TimeMS()
 	b.SetTimeMS(decisionMS)
 	defer b.SetTimeMS(current)
-	waitNum := biz.TryFireBatches(b.RuntimeDependencies(), b.batchStateForRun(), readyMS, warmup)
+	waitNum := trd.TryFireBatches(b.RuntimeDependencies(), b.batchStateForRun(), readyMS, warmup)
 	if waitNum > 0 {
 		b.Logger().Warn(fmt.Sprintf("batch job exec fail, wait: %v", waitNum))
 	}
@@ -505,7 +508,7 @@ func (b *BackTestLite) checkEquityDepleted(symbol string) bool {
 // checkFinalBalance: the positions are closed now (end of the run window or early stop). A balance <= 0 left after that
 // closing (the last marks were still positive: exit slippage, fees, funding, the delist penalty ate the rest) is a
 // bankruptcy at the end of the run, same as equity_depleted during it.
-func (b *BackTestLite) checkFinalBalance(wallets *biz.VenueBalances) {
+func (b *BackTestLite) checkFinalBalance(wallets *acct.VenueBalances) {
 	if b.liquidation != nil || wallets == nil {
 		return
 	}
@@ -560,10 +563,10 @@ func (b *BackTestLite) orderCB(order *ormo.InOutOrder, isEnter bool) {
 // NewBackTest constructs a backtest over one explicit runtime.
 // Its symbol state and data-provider dependencies are projected from deps.
 func NewBackTest(deps *biz.RuntimeDeps, opts BacktestOptions) (*BackTest, *errs.Error) {
-	if err := biz.BindRuntimeDeps(deps); err != nil {
+	if err := trd.BindRuntimeDeps(deps); err != nil {
 		return nil, err
 	}
-	trader, err := biz.NewTrader(deps)
+	trader, err := trd.NewTrader(deps)
 	if err != nil {
 		return nil, err
 	}
@@ -575,7 +578,7 @@ func NewBackTest(deps *biz.RuntimeDeps, opts BacktestOptions) (*BackTest, *errs.
 	return newBackTest(trader, bound.Symbols, opts.Mode, opts.OutDir, dataDeps)
 }
 
-func newBackTest(trader biz.Trader, symbols *orm.Catalog, mode BacktestMode, outDir string, dataDeps *data.RuntimeDeps) (*BackTest, *errs.Error) {
+func newBackTest(trader trd.Trader, symbols *orm.Catalog, mode BacktestMode, outDir string, dataDeps *data.RuntimeDeps) (*BackTest, *errs.Error) {
 	deps := trader.RuntimeDependencies()
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "explicit runtime dependencies are required for backtest")
@@ -944,7 +947,7 @@ func (b *BackTest) closeHistoricalBoundaries(eventMS int64) *errs.Error {
 			// preceding segment before closing its orders.
 			b.fireReadyBatchesAt(cutoff+core.DelayBatchMS, lastClose, false)
 		}
-		if err := biz.CloseBacktestOrdersAt(deps.Trading, account, cutoff); err != nil {
+		if err := ords.CloseBacktestOrdersAt(deps.Trading, account, cutoff); err != nil {
 			return err
 		}
 		b.historicalCloseIndex++
@@ -1290,7 +1293,7 @@ func refreshPairJobs(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeD
 	var pairs []*orm.Instrument
 	var pairTfScores map[int32]map[string]float64
 	var err *errs.Error
-	pairs, pairTfScores, err = biz.RefreshPairs(deps, showLog, curTime, pBar)
+	pairs, pairTfScores, err = trd.RefreshPairs(deps, showLog, curTime, pBar)
 	if err != nil {
 		return err
 	}
@@ -1301,13 +1304,13 @@ func refreshPairJobs(dp data.IProvider, symbols *orm.Catalog, deps *biz.RuntimeD
 	// 获取旧的已运行一段时间的任务（在刷新任务前运行），标记为禁止运行
 	forbidJobs := deps.Strategies.JobKeysAll()
 	// 刷新交易任务
-	warms, err := biz.RefreshJobs(deps, symbols, pairs, pairTfScores, showLog, pBar)
+	warms, err := trd.RefreshJobs(deps, symbols, pairs, pairTfScores, showLog, pBar)
 	if err != nil {
 		return err
 	}
 	if isFirst {
 		// 监听订单状态变化，触发策略的OnOrderChange
-		biz.InitOdSubs(deps)
+		trd.InitOdSubs(deps)
 	}
 	// relay the simulate open position orders for new symbols at this time
 	// 接力入场新品种的截止此时模拟持仓订单
@@ -1453,7 +1456,7 @@ func newRelayRuntime(parent *biz.RuntimeDeps, symbols *orm.Catalog, group *engin
 	if err != nil {
 		return nil, nil, func() {}, errs.New(core.ErrRunTime, err)
 	}
-	trader, traderErr := biz.NewTrader(forked)
+	trader, traderErr := trd.NewTrader(forked)
 	if traderErr != nil {
 		shutdown()
 		return nil, nil, func() {}, traderErr
@@ -1580,7 +1583,7 @@ func syncSimOrdersWithDeps(deps *biz.RuntimeDeps, isFirst bool, relayOpens, rela
 			}
 		}
 		if len(allowed) > 0 {
-			simMgr, ok := manager.(biz.SimOrderMgr)
+			simMgr, ok := manager.(acct.SimOrderMgr)
 			if !ok {
 				return errs.NewMsg(core.ErrRunTime, "relaying orders requires the simulation order manager")
 			}

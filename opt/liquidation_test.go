@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/opt/metrics"
@@ -51,7 +53,7 @@ func TestApplyLiquidationZeroEquityMetrics(t *testing.T) {
 	deps.Clock.SetTimeMS(start)
 	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
 	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
-	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 1000}}
+	wallet.Items = map[string]*account.ItemWallet{"USDT": {Coin: "USDT", Available: 1000}}
 	r := NewBTResult()
 	r.reportDeps = deps
 	r.TotalInvest = 1000
@@ -118,7 +120,7 @@ func TestApplyLiquidationClampsNonPositiveDailyCloses(t *testing.T) {
 	deps.Clock.SetTimeMS(start)
 	deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
 	wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
-	wallet.Items = map[string]*biz.ItemWallet{"USDT": {Coin: "USDT", Available: 1000}}
+	wallet.Items = map[string]*account.ItemWallet{"USDT": {Coin: "USDT", Available: 1000}}
 	r := NewBTResult()
 	r.reportDeps = deps
 	r.TotalInvest = 1000

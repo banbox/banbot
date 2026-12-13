@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/orm"
@@ -271,7 +271,7 @@ func TestOrdinaryRunnerDelayedFundingRejectsBeforeMutation(t *testing.T) {
 				}
 				if w.base != nil {
 					after, err := w.base.Account.Snapshot(context.Background())
-					cash := after.SyntheticStrategyCash[execution.StrategyID(c.StrategyID)].InexactFloat64()
+					cash := after.SyntheticStrategyCash[ledger.StrategyID(c.StrategyID)].InexactFloat64()
 					if err != nil || cash != before.Cash {
 						t.Fatal("late funding mutated account cash", before, after, err)
 					}

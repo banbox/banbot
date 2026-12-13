@@ -4,13 +4,15 @@ import (
 	"context"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banbot/strat/engine"
 )
 
 func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.T) {
@@ -39,7 +41,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 		return build("1m"), build("5m")
 	}
 	fast, slow := jobs()
-	manager := f.manager.(*biz.SharedOrderMgr)
+	manager := f.manager.(*orders.SharedOrderMgr)
 	if err := manager.BindJobs([]*strat.StratJob{fast, slow}); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +77,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 	}
 	// SDK-style zero bars exercise persisted per-job countdown independently.
 	original := f.bridge.Quote
-	f.bridge.Quote = func(id string, now int64) (q execution.VisibleQuote, err error) {
+	f.bridge.Quote = func(id string, now int64) (q ledger.VisibleQuote, err error) {
 		q, err = original(id, now)
 		q.Bar = 0
 		return
@@ -104,8 +106,8 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 		t.Fatal(err)
 	}
 	before := len(callbacks)
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	manager = biz.GetOdMgr(rt.Trading, "default").(*biz.SharedOrderMgr)
+	orders.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	manager = biz.GetOdMgr(rt.Trading, "default").(*orders.SharedOrderMgr)
 	fast, slow = jobs()
 	if err := manager.BindJobs([]*strat.StratJob{fast, slow}); err != nil {
 		t.Fatal(err)

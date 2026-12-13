@@ -7,10 +7,12 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -19,19 +21,19 @@ import (
 
 func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return adapter
 	}, true)
 	f.price = dnum.NewFromInt(1)
 	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 1)
-	var manager *biz.SharedOrderMgr
+	var manager *ords.SharedOrderMgr
 	var managerEvents []*ormo.InOutOrder
 	jobEvents := map[string][]*ormo.InOutOrder{}
 	var inject bool
 	deps := f.rt.BizDeps()
 	var err error
-	manager, err = biz.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, _ bool) {
+	manager, err = ords.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, _ bool) {
 		managerEvents = append(managerEvents, od.Clone())
 		if inject {
 			inject = false
@@ -90,7 +92,7 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 			stored.fill.Cost = stored.fill.Cost.Add(dnum.RequireFromString("0.1"))
 			stored.fill.Fee = stored.fill.Fee.Add(dnum.RequireFromString("0.001"))
 			adapter.paper.ApplyCash(dnum.RequireFromString("-0.001"))
-			report := execution.FillReport{EventID: fmt.Sprintf("page-fill/%d/%d", orderIndex, n), OrderID: order.ID, Steps: stored.fill.Steps, Price: dnum.NewFromInt(1), Cost: stored.fill.Cost, Fee: stored.fill.Fee, Cumulative: true, AuthoritativeSnapshot: true, AtMS: 103}
+			report := ledger.FillReport{EventID: fmt.Sprintf("page-fill/%d/%d", orderIndex, n), OrderID: order.ID, Steps: stored.fill.Steps, Price: dnum.NewFromInt(1), Cost: stored.fill.Cost, Fee: stored.fill.Fee, Cumulative: true, AuthoritativeSnapshot: true, AtMS: 103}
 			if err := f.rt.SharedExecution().ApplyTrade(report); err != nil {
 				t.Fatal(err)
 			}
@@ -100,7 +102,7 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 			stored := adapter.orders["paper:"+order.ID]
 			stored.fill.Fee = stored.fill.Fee.Add(dnum.RequireFromString("0.01"))
 			adapter.paper.ApplyCash(dnum.RequireFromString("-0.01"))
-			report := execution.FillReport{EventID: "page-boundary-fee-correction", OrderID: order.ID, Steps: stored.fill.Steps, Price: dnum.NewFromInt(1), Cost: stored.fill.Cost, Fee: stored.fill.Fee, Cumulative: true, AtMS: 103}
+			report := ledger.FillReport{EventID: "page-boundary-fee-correction", OrderID: order.ID, Steps: stored.fill.Steps, Price: dnum.NewFromInt(1), Cost: stored.fill.Cost, Fee: stored.fill.Fee, Cumulative: true, AtMS: 103}
 			for k := 0; k < 2; k++ {
 				if err := f.rt.SharedExecution().ApplyTrade(report); err != nil {
 					t.Fatal(err)
@@ -166,8 +168,8 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	if err := f.rt.SharedExecution().Reconcile("page-restart", 106); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
-	manager = biz.GetOdMgr(f.rt.Trading, "default").(*biz.SharedOrderMgr)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
+	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.SharedOrderMgr)
 	for _, job := range jobs {
 		engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 		engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)

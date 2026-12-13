@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
+	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg/errs"
 
 	"github.com/banbox/banbot/biz"
@@ -87,10 +89,10 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 // constructor.
 func newLiveShellForTest(deps *biz.RuntimeDeps) *LiveShell {
 	deps = completeLiveShellDepsForTest(deps)
-	if err := biz.BindRuntimeDeps(deps); err != nil {
+	if err := trd.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
-	traderState, err := biz.NewTrader(deps)
+	traderState, err := trd.NewTrader(deps)
 	if err != nil {
 		panic(err)
 	}
@@ -101,7 +103,7 @@ func newLiveShellForTest(deps *biz.RuntimeDeps) *LiveShell {
 }
 
 func newBareLiveShellForTest() *LiveShell {
-	return &LiveShell{Trader: biz.Trader{}}
+	return &LiveShell{Trader: trd.Trader{}}
 }
 
 func newBoundLiveShellForTest(lifecycle RuntimeLifecycle) *LiveShell {

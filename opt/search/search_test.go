@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/defs"
 )
 
 func space() []*core.Param {
@@ -16,7 +17,7 @@ func space() []*core.Param {
 // drive runs a sampler to completion with the given batch size; the loss is a smooth function of the parameters.
 func drive(t *testing.T, name string, seed int64, rounds, batch int) []map[string]float64 {
 	t.Helper()
-	sampler, err := New(name, Spec{Params: space(), Rounds: rounds, Seed: seed})
+	sampler, err := New(name, Spec{Schema: defs.SchemaFromHyper(space()), Rounds: rounds, Seed: seed})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func drive(t *testing.T, name string, seed int64, rounds, batch int) []map[strin
 }
 
 func TestUnknownSamplerListsRegisteredNames(t *testing.T) {
-	_, err := New("nope", Spec{Params: space(), Rounds: 1})
+	_, err := New("nope", Spec{Schema: defs.SchemaFromHyper(space()), Rounds: 1})
 	if err == nil || !strings.Contains(err.Error(), "invalid sampler") || !strings.Contains(err.Error(), "bayes") {
 		t.Fatalf("unknown sampler error = %v", err)
 	}
@@ -88,7 +89,7 @@ func TestSamplersStayInsideTheSpace(t *testing.T) {
 
 // the model phase of bayes needs every earlier result: it never asks ahead of the told trials
 func TestBayesModelPhaseIsSequential(t *testing.T) {
-	sampler, err := New("bayes", Spec{Params: space(), Rounds: 8, Seed: 1})
+	sampler, err := New("bayes", Spec{Schema: defs.SchemaFromHyper(space()), Rounds: 8, Seed: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

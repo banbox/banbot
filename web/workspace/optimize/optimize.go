@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/strat"
@@ -117,11 +118,11 @@ func PrepareLaunch(req Request, cfg *config.Config) (sched.OptimizeLaunch, error
 		if err := engine.CheckPolicy(probe); err != nil {
 			return launch, err
 		}
-		defs := probe.HyperParams()
-		if len(defs) == 0 {
+		space := defs.SchemaFromHyper(probe.HyperParams())
+		if len(space) == 0 {
 			return launch, fmt.Errorf("strategy %q has no hyperparameters", probe.Name)
 		}
-		_, count, err := opt.WorkbenchSpace(req.Sampler, defs, req.Parameters)
+		_, count, err := opt.WorkbenchSpace(req.Sampler, space, req.Parameters)
 		if err != nil {
 			return launch, fmt.Errorf("%s: %w", probe.Name, err)
 		}

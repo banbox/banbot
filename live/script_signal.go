@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/live/scriptsignal"
@@ -42,14 +44,14 @@ type ScriptSignalOptions struct {
 }
 
 // ScriptSignal wires the signal runner into one live runtime. It implements
-// biz.RemoteScriptController and rpc.ScriptCommandProvider.
+// control.RemoteScriptController and rpc.ScriptCommandProvider.
 type ScriptSignal struct {
 	deps    *biz.RuntimeDeps
 	reg     *script.Registry
 	store   script.Store
 	runner  *scriptsignal.Runner
 	acts    *scriptsignal.ActivationStore
-	svc     *biz.RemoteCommandService
+	svc     *control.RemoteCommandService
 	account string
 
 	mu     sync.Mutex
@@ -109,7 +111,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	}
 	s := &ScriptSignal{
 		deps: deps, reg: opts.Registry, store: opts.Store, acts: acts, gen: map[string]int64{},
-		svc: biz.NewRemoteCommandService(deps), account: deps.DefaultAccount,
+		svc: control.NewRemoteCommandService(deps), account: deps.DefaultAccount,
 	}
 	s.send = opts.Send
 	if s.send == nil && deps.Notifications != nil {
@@ -131,7 +133,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 		ropt.PreAuth = s.preAuthorized
 	}
 	if ropt.Paused == nil {
-		ropt.Paused = func() string { return deps.Trading.ScriptPreAuth().KillSwitchPaused() }
+		ropt.Paused = func() string { return control.ScriptPreAuthOf(deps.Trading).KillSwitchPaused() }
 	}
 	ropt.OnRollback = s.syncAll
 	runner, err := scriptsignal.New(ropt)
@@ -140,7 +142,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	}
 	s.runner = runner
 	s.unsub = opts.Registry.Subscribe(s.onSwap)
-	s.unbind = biz.BindScriptController(deps.Trading, s)
+	s.unbind = control.BindScriptController(deps.Trading, s)
 	if deps.ScriptCommands != nil {
 		deps.ScriptCommands.SetScripts(s)
 	}
@@ -198,7 +200,7 @@ func (s *ScriptSignal) envFor(a scriptsignal.Activation) scriptsignal.Env {
 // remote command service, so this only decides whether the intents may leave
 // the runner at all.
 func (s *ScriptSignal) preAuthorized(spec scriptsignal.Spec) (bool, string) {
-	g := s.deps.Trading.ScriptPreAuth()
+	g := control.ScriptPreAuthOf(s.deps.Trading)
 	if g == nil || g.Paused() != "" {
 		return false, ""
 	}
@@ -264,7 +266,7 @@ func (s *ScriptSignal) bump(id string) {
 	s.mu.Unlock()
 }
 
-// --- biz.RemoteScriptController -------------------------------------------
+// --- control.RemoteScriptController -------------------------------------------
 
 func (s *ScriptSignal) Generation(id string) int64 {
 	s.mu.Lock()
@@ -272,8 +274,8 @@ func (s *ScriptSignal) Generation(id string) int64 {
 	return s.gen[id]
 }
 
-func (s *ScriptSignal) infoOf(st scriptsignal.Status, act scriptsignal.Activation) biz.RemoteScriptInfo {
-	return biz.RemoteScriptInfo{
+func (s *ScriptSignal) infoOf(st scriptsignal.Status, act scriptsignal.Activation) control.RemoteScriptInfo {
+	return control.RemoteScriptInfo{
 		ID: st.ID, Hash: st.Hash, Version: st.Version, Account: s.accountOf(act), Pairs: st.Pairs, TimeFrames: st.TimeFrames,
 		Cron: st.Cron, Capabilities: slices.Clone(act.Capabilities), Confirmed: act.Confirmed, CanTrade: st.CanTrade,
 		TradeNote: st.TradeNote, Runs: st.Runs, Failures: st.Failures, Notices: st.Notices, Intents: st.Intents,
@@ -281,22 +283,22 @@ func (s *ScriptSignal) infoOf(st scriptsignal.Status, act scriptsignal.Activatio
 	}
 }
 
-func (s *ScriptSignal) List() []biz.RemoteScriptInfo {
+func (s *ScriptSignal) List() []control.RemoteScriptInfo {
 	all := s.acts.All()
-	var out []biz.RemoteScriptInfo
+	var out []control.RemoteScriptInfo
 	for _, st := range s.runner.Status() {
 		out = append(out, s.infoOf(st, all[st.ID]))
 	}
 	return out
 }
 
-func (s *ScriptSignal) Info(id string) (biz.RemoteScriptInfo, bool) {
+func (s *ScriptSignal) Info(id string) (control.RemoteScriptInfo, bool) {
 	for _, it := range s.List() {
 		if it.ID == id {
 			return it, true
 		}
 	}
-	return biz.RemoteScriptInfo{}, false
+	return control.RemoteScriptInfo{}, false
 }
 
 // resolveVersion maps the hash a reviewer saw to a stored version. It accepts
@@ -331,25 +333,25 @@ func (s *ScriptSignal) resolveVersion(id, hash string) (int, error) {
 	return 0, fmt.Errorf("version hash %s not found for script %s", hash, id)
 }
 
-func (s *ScriptSignal) Activate(req biz.RemoteScript, account, actor string, confirmed bool) (biz.RemoteScriptInfo, error) {
+func (s *ScriptSignal) Activate(req control.RemoteScript, account, actor string, confirmed bool) (control.RemoteScriptInfo, error) {
 	ver, err := s.resolveVersion(req.ID, req.Hash)
 	if err != nil {
-		return biz.RemoteScriptInfo{}, err
+		return control.RemoteScriptInfo{}, err
 	}
 	// Validate with the signal slot before the registry swaps anything.
 	var prog *script.Program
 	if s.store != nil {
 		src, _, gerr := s.store.Get(req.ID, ver)
 		if gerr != nil {
-			return biz.RemoteScriptInfo{}, gerr
+			return control.RemoteScriptInfo{}, gerr
 		}
 		if prog, err = script.Compile(req.ID, src, script.SlotSignal); err != nil {
-			return biz.RemoteScriptInfo{}, err
+			return control.RemoteScriptInfo{}, err
 		}
 	}
 	caps, err := grantable(prog, req.Capabilities)
 	if err != nil {
-		return biz.RemoteScriptInfo{}, err
+		return control.RemoteScriptInfo{}, err
 	}
 	act := scriptsignal.Activation{
 		Account: account, Pairs: req.Pairs, TimeFrames: req.TimeFrames, Cron: req.Cron, Capabilities: caps,
@@ -358,26 +360,26 @@ func (s *ScriptSignal) Activate(req biz.RemoteScript, account, actor string, con
 	}
 	if prog != nil {
 		if err = scriptsignal.Validate(scriptsignal.SpecFromProgram(prog, act)); err != nil {
-			return biz.RemoteScriptInfo{}, err
+			return control.RemoteScriptInfo{}, err
 		}
 	}
 	prev, hadPrev := s.acts.Get(req.ID)
 	if err = s.acts.Put(req.ID, act); err != nil {
-		return biz.RemoteScriptInfo{}, err
+		return control.RemoteScriptInfo{}, err
 	}
 	live, aerr := s.reg.Activate(req.ID, ver)
 	if aerr != nil {
 		s.restoreAct(req.ID, prev, hadPrev)
-		return biz.RemoteScriptInfo{}, aerr
+		return control.RemoteScriptInfo{}, aerr
 	}
 	if live.Meta.Slot != script.SlotSignal {
 		s.restoreAct(req.ID, prev, hadPrev)
-		return biz.RemoteScriptInfo{}, fmt.Errorf("script %s is a %s script, not signal", req.ID, live.Meta.Slot)
+		return control.RemoteScriptInfo{}, fmt.Errorf("script %s is a %s script, not signal", req.ID, live.Meta.Slot)
 	}
 	if err = s.runner.Apply(scriptsignal.SpecFromProgram(live, act)); err != nil {
 		s.restoreAct(req.ID, prev, hadPrev)
 		s.syncAll()
-		return biz.RemoteScriptInfo{}, err
+		return control.RemoteScriptInfo{}, err
 	}
 	s.bump(req.ID)
 	info, _ := s.Info(req.ID)
@@ -433,12 +435,12 @@ func (s *ScriptSignal) Disable(id string) error {
 	return nil
 }
 
-func (s *ScriptSignal) Rollback(id string) (biz.RemoteScriptInfo, error) {
+func (s *ScriptSignal) Rollback(id string) (control.RemoteScriptInfo, error) {
 	if _, ok := s.acts.Get(id); !ok {
-		return biz.RemoteScriptInfo{}, fmt.Errorf("script is not enabled: %s", id)
+		return control.RemoteScriptInfo{}, fmt.Errorf("script is not enabled: %s", id)
 	}
 	if _, err := s.reg.Rollback(id); err != nil {
-		return biz.RemoteScriptInfo{}, err
+		return control.RemoteScriptInfo{}, err
 	}
 	s.bump(id)
 	info, _ := s.Info(id)
@@ -469,9 +471,9 @@ func (s *ScriptSignal) DisableScript(account, id, actor string) error {
 	if _, ok := s.Info(id); !ok {
 		return fmt.Errorf("script is not enabled: %s", id)
 	}
-	_, err := s.svc.Run(biz.RemoteCommand{
-		Source: biz.RemoteSourceTelegram, Actor: actor, Principal: actor, Account: s.accountForCommand(account),
-		Action: biz.RemoteActionScriptDisable, Script: &biz.RemoteScript{ID: id},
+	_, err := s.svc.Run(control.RemoteCommand{
+		Source: control.RemoteSourceTelegram, Actor: actor, Principal: actor, Account: s.accountForCommand(account),
+		Action: control.RemoteActionScriptDisable, Script: &control.RemoteScript{ID: id},
 	})
 	return errToError(err)
 }
@@ -525,9 +527,9 @@ type scriptIntentSink struct{ s *ScriptSignal }
 // SubmitIntent turns an authorized intent into a remote command; the command
 // service applies idempotency, audit and the final account checks.
 func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentCall) error {
-	action := biz.RemoteActionScriptEnter
+	action := control.RemoteActionScriptEnter
 	if c.Intent.Action == "exit" {
-		action = biz.RemoteActionScriptExit
+		action = control.RemoteActionScriptExit
 	}
 	cost := c.Act.MaxCost
 	if v, ok := numArg(c.Intent.Args, "cost"); ok && v > 0 {
@@ -535,12 +537,12 @@ func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentC
 	}
 	limit, _ := numArg(c.Intent.Args, "limit")
 	stop, _ := numArg(c.Intent.Args, "stopLoss")
-	sc := &biz.RemoteScript{
+	sc := &control.RemoteScript{
 		ID: c.Script, Hash: c.Hash, Carrier: c.Act.Carrier, MaxCost: c.Act.MaxCost, Event: c.Event, Seq: c.Seq,
 		Symbol: c.Symbol, Side: c.Intent.Side, Cost: cost, Limit: limit, StopLoss: stop, CommandID: c.CommandID(),
 	}
-	_, err := k.s.svc.Run(biz.RemoteCommand{
-		Source: biz.RemoteSourceScript, Actor: "script:" + c.Script, Principal: "script:" + c.Script,
+	_, err := k.s.svc.Run(control.RemoteCommand{
+		Source: control.RemoteSourceScript, Actor: "script:" + c.Script, Principal: "script:" + c.Script,
 		Account: k.s.accountForCommand(c.Act.Account), Action: action, Idempotency: c.CommandID(),
 		Confirmed: c.Act.Confirmed, Script: sc,
 	})
@@ -577,5 +579,5 @@ func (f registryFailures) ReportSuccess(id, hash string) {
 	}
 }
 
-var _ biz.RemoteScriptController = (*ScriptSignal)(nil)
+var _ control.RemoteScriptController = (*ScriptSignal)(nil)
 var _ rpc.ScriptCommandProvider = (*ScriptSignal)(nil)

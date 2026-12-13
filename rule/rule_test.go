@@ -1,6 +1,8 @@
-package rule
+package rule_test
 
 import (
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"math"
 	"testing"
 	"time"
@@ -8,7 +10,7 @@ import (
 
 func newResolver(t testing.TB) *Resolver {
 	t.Helper()
-	r, err := NewResolver()
+	r, err := profile.NewResolver()
 	if err != nil {
 		t.Fatalf("NewResolver: %v", err)
 	}
@@ -132,7 +134,7 @@ func TestRoundQty(t *testing.T) {
 
 func TestOddLotModes(t *testing.T) {
 	r := NewEmptyResolver()
-	if err := r.Load([]byte(`
+	if err := profile.Load(r, []byte(`
 name: p
 default: {sizing: {lot: 100, qty_step: 1, min_qty: 100, odd_lot: none}}
 rules:
@@ -305,7 +307,7 @@ func TestValuation(t *testing.T) {
 
 func TestMarginTiers(t *testing.T) {
 	r := NewEmptyResolver()
-	if err := r.Load([]byte(`
+	if err := profile.Load(r, []byte(`
 name: p
 default:
   margin:
@@ -470,7 +472,7 @@ func TestSplitClose(t *testing.T) {
 	shfe, cffex, plain := resolve(t, "cn_future", rbFut), resolve(t, "cn_future", fifo), resolve(t, "cn_future", ifFut)
 	perp, stock := resolve(t, "crypto", btcPerp), resolve(t, "cn_stock", aShare)
 	r := NewEmptyResolver()
-	if err := r.Load([]byte("name: p\ndefault: {position: {mode: hedge, cover: today_first}}\nrules:\n  - {match: {asset: h}, set: {position: {cover: none}}}")); err != nil {
+	if err := profile.Load(r, []byte("name: p\ndefault: {position: {mode: hedge, cover: today_first}}\nrules:\n  - {match: {asset: h}, set: {position: {cover: none}}}")); err != nil {
 		t.Fatal(err)
 	}
 	todayFirst, _ := r.Resolve("p", &Spec{Symbol: "T"})
@@ -558,7 +560,7 @@ func TestOffsetAndReasonStrings(t *testing.T) {
 		t.Error("ParseOffset accepted bogus")
 	}
 	seen := map[string]bool{}
-	for r := OK; r < reasonCount; r++ {
+	for r := OK; r < ReasonCount; r++ {
 		if s := r.String(); seen[s] || (s == "") != (r == OK) {
 			t.Errorf("Reason(%d).String() = %q is empty or duplicated", r, s)
 		} else {

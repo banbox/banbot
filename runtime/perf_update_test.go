@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/rtenv"
 
 	"path/filepath"
@@ -245,7 +246,7 @@ func TestPerfUpdateDisabledIsInert(t *testing.T) {
 				enablePerf(t, f.rt, cfg)
 			}
 			f.rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-			biz.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
+			ords.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
 			hubPerfClose(t, f, "a", 110)
 			hubPerfClose(t, f, "b", 90)
 			if len(rec.snapshot()) != 2 {
@@ -267,7 +268,7 @@ func TestPerfUpdateDisabledIsInert(t *testing.T) {
 func TestPerfUpdateHubRestartSeedsFromArchive(t *testing.T) {
 	f, rec := hubPerfFixture(t, true)
 	f.rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	biz.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
+	ords.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
 	if f.rt.Orders.GetTaskID("default") < 0 {
 		t.Fatal("no trades task")
 	}
@@ -299,7 +300,7 @@ func sharedPerfFixture(t *testing.T, enable bool) (*sharedTriggerFixture, *close
 	rec := &closeRecorder{}
 	f := newSharedTriggerFixtureWithAdapter(t, nil, true)
 	rec.rt = f.rt
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), rec.callback)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), rec.callback)
 	f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	if enable {
 		enablePerf(t, f.rt, perfTestConfig(true))

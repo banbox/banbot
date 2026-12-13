@@ -3,12 +3,13 @@ package runtime
 import (
 	"testing"
 
+	"github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -20,7 +21,7 @@ func hubCloseDeps(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 	return deps
 }
 
-func checkHubCliClose(t *testing.T, deps *biz.RuntimeDeps, manager *biz.HubOrderMgr, rt *Runtime, symbol *orm.Instrument, tf string) {
+func checkHubCliClose(t *testing.T, deps *biz.RuntimeDeps, manager *orders.HubOrderMgr, rt *Runtime, symbol *orm.Instrument, tf string) {
 	t.Helper()
 	deps = hubCloseDeps(deps)
 	od, e := manager.EnterOrder(symbol, tf, &strat.EnterReq{CommandID: "cli-open", Tag: "cli"})
@@ -28,17 +29,17 @@ func checkHubCliClose(t *testing.T, deps *biz.RuntimeDeps, manager *biz.HubOrder
 		t.Fatal(od, e)
 	}
 	// Raw venue closing stays refused and nothing is closed by the refusal.
-	if _, err := live.CloseOrders(deps, live.TradeCloseRequest{Exchange: true, Confirmed: true}); err == nil {
+	if _, err := control.CloseOrders(deps, control.TradeCloseRequest{Exchange: true, Confirmed: true}); err == nil {
 		t.Fatal("raw exchange close accepted for an execution-backed account")
 	}
-	if _, err := live.CloseOrders(deps, live.TradeCloseRequest{Accounts: []string{"other"}, Confirmed: true}); err == nil {
+	if _, err := control.CloseOrders(deps, control.TradeCloseRequest{Accounts: []string{"other"}, Confirmed: true}); err == nil {
 		t.Fatal("close accepted for an unknown account")
 	}
 	// A strategy filter that matches nothing closes nothing.
-	if result, err := live.CloseOrders(deps, live.TradeCloseRequest{Strategies: []string{"nobody"}, Confirmed: true}); err != nil || result.Closed != 0 {
+	if result, err := control.CloseOrders(deps, control.TradeCloseRequest{Strategies: []string{"nobody"}, Confirmed: true}); err != nil || result.Closed != 0 {
 		t.Fatalf("filtered close: %+v %v", result, err)
 	}
-	result, err := live.CloseOrders(deps, live.TradeCloseRequest{Pairs: []string{"BTC"}, Strategies: []string{"legacy"}, Confirmed: true})
+	result, err := control.CloseOrders(deps, control.TradeCloseRequest{Pairs: []string{"BTC"}, Strategies: []string{"legacy"}, Confirmed: true})
 	if err != nil || result.Closed != 1 || result.Failed != 0 {
 		t.Fatalf("cli close: %+v %v", result, err)
 	}
@@ -75,7 +76,7 @@ func TestCliCloseHubWithoutManagerFailsClosed(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	deps := hubCloseDeps(f.rt.BizDeps())
 	deps.Trading = biz.NewTradingState()
-	if _, err := live.CloseOrders(deps, live.TradeCloseRequest{Confirmed: true}); err == nil {
+	if _, err := control.CloseOrders(deps, control.TradeCloseRequest{Confirmed: true}); err == nil {
 		t.Fatal("close without an execution order manager succeeded")
 	}
 }

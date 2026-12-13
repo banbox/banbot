@@ -5,6 +5,8 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 
@@ -78,7 +80,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 					if err := job.OpenOrder(&strat.EnterReq{Tag: tag, Amount: 1, OrderType: core.OrderTypeMarket}); err != nil {
 						t.Fatal(err)
 					}
-					entered, exited, err := biz.ProcessJobOrders(job)
+					entered, exited, err := ords.ProcessJobOrders(job)
 					if err != nil || len(entered) != 1 || len(exited) != 0 {
 						t.Fatalf("processing derived entry returned %d entries, %d exits, %v", len(entered), len(exited), err)
 					}

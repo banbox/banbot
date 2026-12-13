@@ -4,10 +4,10 @@ import (
 	"errors"
 	"runtime"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -19,10 +19,7 @@ type FuncMakeStrat = func(pol *config.RunPolicyConfig) *TradeStrat
 // stratFactories is the process-wide static strategy registration table
 // (code registration, not runtime state). Every State snapshots it at
 // construction and owns its own strategy instances and caches.
-var (
-	stratFactories = make(map[string]FuncMakeStrat)
-	stratMakeMu    sync.RWMutex
-)
+var stratFactories = registry.New[string, FuncMakeStrat]("strat.factory")
 
 func isRuntimePanic(recovered any) bool {
 	if _, ok := recovered.(runtime.Error); ok {
@@ -435,19 +432,20 @@ func OrderEventTime(od *ormo.InOutOrder, evt int) int64 {
 	return 0
 }
 
+// AddStratGroup registers the strategies of a group as "<group>:<name>"; a duplicate name panics (init-time call).
 func AddStratGroup(group string, items map[string]FuncMakeStrat) {
-	stratMakeMu.Lock()
-	defer stratMakeMu.Unlock()
 	for k, v := range items {
 		if v == nil {
 			panic("strategy factory must not be nil")
 		}
-		stratFactories[group+":"+k] = v
+		stratFactories.MustRegister(group+":"+k, v)
 	}
 }
 
 // RegisterStrategy registers one process-wide strategy definition. Strategy
 // definitions are immutable during a Runtime; each State snapshots them.
+// Registering a name again replaces the definition (tests and embedding
+// applications re-register per run); AddStratGroup panics on duplicates.
 func RegisterStrategy(name string, factory FuncMakeStrat) {
 	if name == "" {
 		panic("strategy name must not be empty")
@@ -455,17 +453,16 @@ func RegisterStrategy(name string, factory FuncMakeStrat) {
 	if factory == nil {
 		panic("strategy factory must not be nil")
 	}
-	stratMakeMu.Lock()
-	stratFactories[name] = factory
-	stratMakeMu.Unlock()
+	_ = stratFactories.Unregister(name)
+	stratFactories.MustRegister(name, factory)
 }
 
 // GetStrategyFactory returns a registered process-wide strategy definition.
 func GetStrategyFactory(name string) (FuncMakeStrat, bool) {
-	stratMakeMu.RLock()
-	factory, ok := lookupStratFactoryLocked(nil, stratFactories, name)
-	stratMakeMu.RUnlock()
-	return factory, ok
+	if fn, ok := stratFactories.Lookup(name); ok {
+		return fn, true
+	}
+	return LookupFactory(nil, nil, name)
 }
 
 // StrategyResolver provides strategy factories for a dynamic name prefix such as
@@ -479,26 +476,29 @@ type StrategyResolver struct {
 	Prepare func(host Host, pol *config.RunPolicyConfig)
 }
 
-var stratResolvers = make(map[string]StrategyResolver)
+var stratResolvers = registry.New[string, StrategyResolver]("strat.resolver")
 
 // RegisterStrategyResolver registers (or replaces) the resolver of a name prefix.
 func RegisterStrategyResolver(prefix string, r StrategyResolver) {
 	if prefix == "" || r.Resolve == nil {
 		panic("strategy resolver requires prefix and Resolve")
 	}
-	stratMakeMu.Lock()
-	stratResolvers[prefix] = r
-	stratMakeMu.Unlock()
+	_ = stratResolvers.Unregister(prefix)
+	stratResolvers.MustRegister(prefix, r)
 }
 
-// lookupStratFactoryLocked requires stratMakeMu to be held (read or write). host is the engine asking: a
-// dynamic resolver reads its own wiring from it.
-func lookupStratFactoryLocked(host Host, table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
+// LookupFactory finds a strategy factory in table (a snapshot of the registrations), then asks the resolver whose
+// prefix matches. host is the engine asking: a dynamic resolver reads its own wiring from it; nil for the
+// process-wide table.
+func LookupFactory(host Host, table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
 	if fn, ok := table[name]; ok {
 		return fn, true
 	}
-	for prefix, r := range stratResolvers {
-		if strings.HasPrefix(name, prefix) {
+	for _, prefix := range stratResolvers.Keys() {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if r, ok := stratResolvers.Lookup(prefix); ok {
 			if fn, ok := r.Resolve(host, name); ok && fn != nil {
 				return fn, true
 			}
@@ -507,28 +507,18 @@ func lookupStratFactoryLocked(host Host, table map[string]FuncMakeStrat, name st
 	return nil, false
 }
 
-// LookupFactory finds a strategy factory in table (a snapshot of the registrations), then in the dynamic
-// resolvers. host is the engine asking, nil for the process-wide table.
-func LookupFactory(host Host, table map[string]FuncMakeStrat, name string) (FuncMakeStrat, bool) {
-	stratMakeMu.RLock()
-	defer stratMakeMu.RUnlock()
-	return lookupStratFactoryLocked(host, table, name)
-}
-
 // PrepareStratPolicy lets the dynamic resolver of the policy's name prefix stamp fingerprints into pol.
 func PrepareStratPolicy(host Host, pol *config.RunPolicyConfig) {
 	if pol == nil {
 		return
 	}
-	stratMakeMu.RLock()
 	var prepare func(Host, *config.RunPolicyConfig)
-	for prefix, r := range stratResolvers {
-		if r.Prepare != nil && strings.HasPrefix(pol.Name, prefix) {
+	for _, prefix := range stratResolvers.Keys() {
+		if r, ok := stratResolvers.Lookup(prefix); ok && r.Prepare != nil && strings.HasPrefix(pol.Name, prefix) {
 			prepare = r.Prepare
 			break
 		}
 	}
-	stratMakeMu.RUnlock()
 	if prepare != nil {
 		prepare(host, pol)
 	}
@@ -540,21 +530,9 @@ func UnregisterStrategy(name string) {
 	deleteStratFactory(name)
 }
 
-func deleteStratFactory(name string) {
-	stratMakeMu.Lock()
-	delete(stratFactories, name)
-	stratMakeMu.Unlock()
-}
+func deleteStratFactory(name string) { _ = stratFactories.Unregister(name) }
 
-func snapshotStratFactories() map[string]FuncMakeStrat {
-	stratMakeMu.RLock()
-	defer stratMakeMu.RUnlock()
-	factories := make(map[string]FuncMakeStrat, len(stratFactories))
-	for name, makeFn := range stratFactories {
-		factories[name] = makeFn
-	}
-	return factories
-}
+func snapshotStratFactories() map[string]FuncMakeStrat { return stratFactories.Snapshot() }
 
 // SnapshotStrategyFactories returns a detached view of registered strategy
 // definitions.

@@ -4,7 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -16,7 +17,7 @@ import (
 func TestHubClosedOrdersAreArchivedOnceToTradesDatabase(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	biz.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
+	ords.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
 	taskID := f.rt.Orders.GetTaskID("default")
 	if taskID < 0 {
 		t.Fatal("live runtime did not get a trades database task")
@@ -70,7 +71,7 @@ func TestHubClosedOrdersAreArchivedOnceToTradesDatabase(t *testing.T) {
 	if e := f.manager.CleanUp(); e != nil {
 		t.Fatal(e)
 	}
-	restarted, e2 := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, e2 := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if e2 != nil {
 		t.Fatal(e2)
 	}

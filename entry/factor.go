@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
+
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/spf13/cobra"
-	"io"
-	"os"
 )
 
 // FactorSinkFactory lets embedded runtime owners attach reconciled account

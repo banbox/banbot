@@ -5,9 +5,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -53,7 +54,7 @@ func assertSurvivesAndRestarts(t *testing.T, f *hubTSFixture, symbol *orm.Instru
 	if e := f.manager.CleanUp(); e != nil {
 		t.Fatal(e)
 	}
-	restarted, rerr := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+	restarted, rerr := orders.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 	if rerr != nil {
 		t.Fatalf("restart with a rejected command in the journal failed: %v", rerr)
 	}
@@ -129,7 +130,7 @@ func TestHubRobotUnclassifiedOwnerRefusalStillFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.client.ClaimStrategyWriter(context.Background(), f.owner.key, execution.StrategyWriterClaim{Strategy: "ts", WriterID: "usurper", ExpectedEpoch: lease.Epoch}); err != nil {
+	if _, err = f.client.ClaimStrategyWriter(context.Background(), f.owner.key, account.StrategyWriterClaim{Strategy: "ts", WriterID: "usurper", ExpectedEpoch: lease.Epoch}); err != nil {
 		t.Fatal(err)
 	}
 	fills := f.owner.adapter.Metrics().Fills

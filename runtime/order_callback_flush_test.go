@@ -9,9 +9,10 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
-	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -64,7 +65,7 @@ func hubExitLimit(t *testing.T, f *hubTSFixture, od *ormo.InOutOrder) (float64, 
 
 func TestHubCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 	probe := &flushProbe{}
 	job := hubFlushJob(f, &strat.TradeStrat{
 		Spec: strat.Spec{
@@ -129,7 +130,7 @@ func hubInjectDelivery(t *testing.T, path string, od *ormo.InOutOrder, id string
 // event-derived command ID, so the account sees exactly one exit.
 func TestHubRedeliveredEventFlushesExitOnce(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "redeliver", Amount: 1})
 	if e != nil || od == nil {
@@ -141,7 +142,7 @@ func TestHubRedeliveredEventFlushesExitOnce(t *testing.T) {
 	var rev int64
 	for round := 1; round <= 2; round++ {
 		hubInjectDelivery(t, f.bridge.StatePath, view, "event-1/1")
-		m, err := biz.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
+		m, err := ords.NewHubOrderMgr(f.rt.BizDeps(), f.bridge, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +177,7 @@ func TestHubRedeliveredEventFlushesExitOnce(t *testing.T) {
 // History replayed while hydrating a fresh journal must not submit orders.
 func TestHubRestoreReplayDoesNotFlushFollowups(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	od, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "history", Amount: 1})
 	if e != nil || od == nil {
@@ -186,7 +187,7 @@ func TestHubRestoreReplayDoesNotFlushFollowups(t *testing.T) {
 	f.manager.CleanUp()
 	fresh := *f.bridge
 	fresh.StatePath = f.bridge.StatePath + ".fresh"
-	m, err := biz.NewHubOrderMgr(f.rt.BizDeps(), &fresh, nil)
+	m, err := ords.NewHubOrderMgr(f.rt.BizDeps(), &fresh, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +289,7 @@ func TestSharedHedgeOffClosesOppositeSideOnEntryFill(t *testing.T) {
 func TestHubHedgeOffClosesOppositeSideOnEntryFill(t *testing.T) {
 	for _, hedgeOff := range []bool{false, true} {
 		f := newHubTSFixture(t, nil)
-		f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+		f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 		job := hubFlushJob(f, &strat.TradeStrat{
 			Spec: strat.Spec{
 				Name:     "legacy",

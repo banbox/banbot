@@ -70,7 +70,7 @@ func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.LiveShell, pr
 			// clock, the next open across a break or a close (so that the delay monitor stays quiet then).
 			tfMS, nextMS := int64(msg.TFSecs)*1000, last.EndMS
 			if cal := last.Ins.Calendar(); !cal.Full() {
-				nextMS = cal.NextBar(tfMS, last.TimeMS)
+				nextMS = cal.Bind(tfMS).Next(last.TimeMS)
 			}
 			sid := msg.Sid
 			if sid == 0 {

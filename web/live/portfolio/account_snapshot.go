@@ -1,14 +1,18 @@
 package portfolio
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banexg/errs"
@@ -27,7 +31,7 @@ const (
 )
 
 // accountSnapshotPayload is the response of GET /account_snapshot (and the MCP tool get_account_snapshot): the
-// per-currency cash and per-instrument positions of the account's ledger (execution.AccountView, flattened).
+// per-currency cash and per-instrument positions of the account's ledger (ledger.AccountView, flattened).
 //
 // Source says which ledger answered. PositionsAvailable is false when the source holds no positions (the venue
 // balance of a real account). BucketsKnown is false when Today / Yesterday / Sellable of the positions are not
@@ -39,10 +43,10 @@ type AccountSnapshotPayload struct {
 	BucketsKnown       bool   `json:"buckets_known"`
 	// Instruments holds the catalog facts (asset, kind, market label, venue) of the held symbols by instrument id.
 	Instruments map[string]*base.SymbolView `json:"instruments,omitempty"`
-	execution.AccountView
+	ledger.AccountView
 }
 
-// markFunc adapts a price lookup by ledger instrument id to execution.Marks.
+// markFunc adapts a price lookup by ledger instrument id to ledger.Marks.
 type markFunc func(id string) (dnum.Dec, bool)
 
 func (f markFunc) Mark(id string) (dnum.Dec, bool) { return f(id) }
@@ -54,7 +58,7 @@ func (h *Portfolio) readAccountSnapshot(ctx context.Context, account string) (*A
 	payload := &AccountSnapshotPayload{Account: account}
 	symbols := h.DashboardInstrumentSymbols()
 	localMarks := markFunc(func(id string) (dnum.Dec, bool) {
-		mark := h.DashboardLocalMark(symbols, execution.Instrument{ID: id})
+		mark := h.DashboardLocalMark(symbols, ledger.Instrument{ID: id})
 		return mark, mark.IsPositive()
 	})
 	owner := h.DashboardLedgerBinding(false)
@@ -73,7 +77,7 @@ func (h *Portfolio) readAccountSnapshot(ctx context.Context, account string) (*A
 			}
 			return nil, errs.NewMsg(core.ErrRunTime, "execution account snapshot is unavailable")
 		}
-		marks := execution.MarkTable{}
+		marks := ledgerpkg.MarkTable{}
 		for _, pos := range ledger.Snapshot.ActualPositions {
 			if pos.SignedSteps == 0 {
 				continue
@@ -93,7 +97,7 @@ func (h *Portfolio) readAccountSnapshot(ctx context.Context, account string) (*A
 		if ledger.HasOwner() {
 			payload.Source = accountSourceExecution
 		}
-		payload.AccountView = execution.SnapshotAccountView(*ledger.Snapshot, marks)
+		payload.AccountView = exacct.SnapshotAccountView(*ledger.Snapshot, marks)
 		if metrics := h.DashboardMetrics(account, ledger.Snapshot); metrics.Valid {
 			equity := metrics.Equity
 			payload.Equity = &equity
@@ -131,18 +135,18 @@ func (h *Portfolio) executionBacked() bool {
 
 // walletCashView is the cash of a real account's venue balance report, one row per coin. The report has no
 // frozen / unsettled split besides the venue's "used" figure, and no positions.
-func (h *Portfolio) walletCashView(wallet *biz.VenueBalances) execution.AccountView {
-	view := execution.AccountView{Base: wallet.Base(), Cash: []execution.CashView{}, Positions: []execution.PositionView{}}
+func (h *Portfolio) walletCashView(wallet *acct.VenueBalances) ledger.AccountView {
+	view := ledger.AccountView{Base: wallet.Base(), Cash: []ledger.CashView{}, Positions: []ledger.PositionView{}}
 	for coin, item := range wallet.Items {
 		total := item.Total(false)
-		row := execution.CashView{Currency: coin, Total: total, Free: item.Available, Frozen: item.Used()}
+		row := ledger.CashView{Currency: coin, Total: total, Free: item.Available, Frozen: item.Used()}
 		if rate, ok := wallet.RateToBase(coin); ok {
 			totalBase, freeBase := total*rate, item.Available*rate
 			row.Rate, row.TotalBase, row.FreeBase = &rate, &totalBase, &freeBase
 		}
 		view.Cash = append(view.Cash, row)
 	}
-	slices.SortFunc(view.Cash, func(a, b execution.CashView) int { return strings.Compare(a.Currency, b.Currency) })
+	slices.SortFunc(view.Cash, func(a, b ledger.CashView) int { return strings.Compare(a.Currency, b.Currency) })
 	return view
 }
 
@@ -151,7 +155,7 @@ func (h *Portfolio) walletCashView(wallet *biz.VenueBalances) execution.AccountV
 // unsettled, receivable and rate. total includes the open profit of margined positions (upol); free is settled
 // cash less order reservations and margin; total_fiat is the total in the base currency (0 while the currency
 // has no rate).
-func balanceItems(view execution.AccountView) []map[string]any {
+func balanceItems(view ledger.AccountView) []map[string]any {
 	items := make([]map[string]any, 0, len(view.Cash))
 	for _, c := range view.Cash {
 		upol, margin := 0.0, 0.0
@@ -179,7 +183,7 @@ func balanceItems(view execution.AccountView) []map[string]any {
 // impliedBaseMargin fills the unknown margin of the base-currency cash row from the account's available
 // funds (equity less margin, in the base currency): the margin of a snapshot that carries no positions' margin
 // is what keeps the base cash from being free. Other currencies must be valued, else nothing is inferred.
-func impliedBaseMargin(view *execution.AccountView, available float64) {
+func impliedBaseMargin(view *ledger.AccountView, available float64) {
 	var others float64
 	base := -1
 	for i, c := range view.Cash {

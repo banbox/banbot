@@ -1,13 +1,15 @@
 package runtime
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"fmt"
 	"maps"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 // Exec is the execution composition of a Runtime. Exactly one implementation is installed per Runtime, so the
@@ -22,9 +24,9 @@ type Exec interface {
 	// bridge is the strategy/instrument bridge the runtime binds jobs against (nil: none).
 	bridge() *biz.SharedOrderBridgeConfig
 	// borrow is the borrowed shared account (nil: none).
-	borrow() *execution.SharedAccountBorrow
+	borrow() *exacct.SharedAccountBorrow
 	// owner is the account-owner handle held by this runtime (nil: none).
-	owner() *execution.AccountHandle
+	owner() *exacct.AccountHandle
 	// liveData reports that the runtime ingests realtime market data itself under this composition.
 	liveData() bool
 	// holdsAccounts reports that the runtime keeps process-level account state (owner, borrow, fenced senders)
@@ -36,9 +38,9 @@ type Exec interface {
 
 // sharedExec holds an account-owner handle and, when SharedExecution was requested, the borrowed account.
 type sharedExec struct {
-	handle     *execution.AccountHandle
-	account    *execution.SharedAccountBorrow // nil: owner-only composition
-	orderBr    *biz.SharedOrderBridgeConfig   // SharedOrderMgr bridge (backtest)
+	handle     *exacct.AccountHandle
+	account    *exacct.SharedAccountBorrow  // nil: owner-only composition
+	orderBr    *biz.SharedOrderBridgeConfig // SharedOrderMgr bridge (backtest)
 	marketData bool
 }
 
@@ -48,11 +50,11 @@ func (e *sharedExec) binding() biz.ExecBinding {
 	}
 	return biz.SharedExec(e.account, e.orderBr)
 }
-func (e *sharedExec) bridge() *biz.SharedOrderBridgeConfig   { return e.orderBr }
-func (e *sharedExec) borrow() *execution.SharedAccountBorrow { return e.account }
-func (e *sharedExec) owner() *execution.AccountHandle        { return e.handle }
-func (e *sharedExec) liveData() bool                         { return e.marketData && e.account != nil }
-func (e *sharedExec) holdsAccounts() bool                    { return e.handle != nil }
+func (e *sharedExec) bridge() *biz.SharedOrderBridgeConfig { return e.orderBr }
+func (e *sharedExec) borrow() *exacct.SharedAccountBorrow  { return e.account }
+func (e *sharedExec) owner() *exacct.AccountHandle         { return e.handle }
+func (e *sharedExec) liveData() bool                       { return e.marketData && e.account != nil }
+func (e *sharedExec) holdsAccounts() bool                  { return e.handle != nil }
 func (e *sharedExec) stop() {
 	if e.account != nil {
 		e.account.Stop()
@@ -81,11 +83,11 @@ func (e *hubExec) bridge() *biz.SharedOrderBridgeConfig {
 	}
 	return &e.shared
 }
-func (e *hubExec) borrow() *execution.SharedAccountBorrow { return e.embedded.account }
-func (e *hubExec) owner() *execution.AccountHandle        { return e.embedded.handle }
-func (e *hubExec) liveData() bool                         { return e.marketData || e.embedded.liveData() }
-func (e *hubExec) holdsAccounts() bool                    { return e.embedded.holdsAccounts() }
-func (e *hubExec) stop()                                  { e.embedded.stop() }
+func (e *hubExec) borrow() *exacct.SharedAccountBorrow { return e.embedded.account }
+func (e *hubExec) owner() *exacct.AccountHandle        { return e.embedded.handle }
+func (e *hubExec) liveData() bool                      { return e.marketData || e.embedded.liveData() }
+func (e *hubExec) holdsAccounts() bool                 { return e.embedded.holdsAccounts() }
+func (e *hubExec) stop()                               { e.embedded.stop() }
 
 var (
 	_ Exec = (*localExec)(nil)
@@ -98,7 +100,7 @@ func validateExecOptions(opts *Options, hasMarkets bool) error {
 	if opts.HubOrderBridge != nil && opts.HubOrderBridge.LocalAccount {
 		// The only SharedExecution + HubOrderBridge composition: an embedded
 		// production robot whose Hub is an in-process port onto the very account
-		// this runtime borrows (biz.HubOrderMgr over execution.EmbeddedHub). Nothing else may differ.
+		// this runtime borrows (ords.HubOrderMgr over hub.EmbeddedHub). Nothing else may differ.
 		bridge := opts.HubOrderBridge
 		if opts.SharedExecution == nil || opts.AccountOwnerKey == nil || *opts.AccountOwnerKey != bridge.Account || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.HubMarketData || !opts.SharedMarketData || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive {
 			return fmt.Errorf("runtime: local-account Hub bridge requires one production runtime borrowing the bridged account")
@@ -140,8 +142,8 @@ func validateExecOptions(opts *Options, hasMarkets bool) error {
 		if opts.SharedExecution == nil {
 			return fmt.Errorf("runtime: shared legacy bridge requires shared execution")
 		}
-		// biz.SharedOrderMgr is the backtest order manager. Live and dry-run
-		// accounts trade through biz.HubOrderMgr (HubOrderBridge).
+		// ords.SharedOrderMgr is the backtest order manager. Live and dry-run
+		// accounts trade through ords.HubOrderMgr (HubOrderBridge).
 		if opts.Mode != core.RunModeBackTest {
 			return fmt.Errorf("runtime: shared legacy bridge (SharedOrderMgr) is backtest-only; live accounts use a Hub order bridge")
 		}
@@ -220,10 +222,10 @@ func (p *Process) acquireOwnedAccount(runtime *Runtime, opts *Options, bridge *b
 
 // registerBridgeOnAccount registers the bridge's risk policy (limited to its known strategies) and its quote
 // source on the borrowed account.
-func registerBridgeOnAccount(runtime *Runtime, account *execution.SharedAccountBorrow, bridge *biz.SharedOrderBridgeConfig) error {
+func registerBridgeOnAccount(runtime *Runtime, account *exacct.SharedAccountBorrow, bridge *biz.SharedOrderBridgeConfig) error {
 	risk := bridge.Risk
 	risk.StrategyGrossLimits = maps.Clone(bridge.Risk.StrategyGrossLimits)
-	known := map[execution.StrategyID]bool{}
+	known := map[ledger.StrategyID]bool{}
 	for _, binding := range bridge.Strategies {
 		known[binding.ID] = true
 	}
@@ -235,11 +237,11 @@ func registerBridgeOnAccount(runtime *Runtime, account *execution.SharedAccountB
 	if err := account.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
 		return err
 	}
-	instruments := make([]execution.Instrument, 0, len(bridge.Instruments))
+	instruments := make([]ledger.Instrument, 0, len(bridge.Instruments))
 	for _, instrument := range bridge.Instruments {
 		instruments = append(instruments, instrument)
 	}
-	return account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, now int64) (execution.VisibleQuote, error) {
+	return account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, now int64) (ledger.VisibleQuote, error) {
 		if bridge.QuoteContext != nil {
 			return bridge.QuoteContext(ctx, id, now)
 		}

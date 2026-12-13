@@ -8,6 +8,8 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
+	trd "github.com/banbox/banbot/biz/trader"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
@@ -70,15 +72,15 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 	if deps.Data == nil {
 		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 	}
-	if err := biz.BindRuntimeDeps(deps); err != nil {
+	if err := trd.BindRuntimeDeps(deps); err != nil {
 		panic(err)
 	}
 	return deps
 }
 
-func newBacktestTraderForTest(t *testing.T, deps *biz.RuntimeDeps) biz.Trader {
+func newBacktestTraderForTest(t *testing.T, deps *biz.RuntimeDeps) trd.Trader {
 	t.Helper()
-	trader, err := biz.NewTrader(completeBacktestDepsForTest(deps))
+	trader, err := trd.NewTrader(completeBacktestDepsForTest(deps))
 	if err != nil {
 		t.Fatal(err)
 	}

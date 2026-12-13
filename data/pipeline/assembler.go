@@ -69,6 +69,24 @@ type BarAssembler struct {
 	oldBuf [1]*orm.DataSeries
 	// mergeBuf backs the merged run of held and current source bars handed to Env.Resample, which does not keep it.
 	mergeBuf []*orm.DataSeries
+	// tgt and src cache the bound grids of the target and the source timeframe: the calendar does not change
+	// between calls, so each is bound once.
+	tgt, src gridCache
+}
+
+// gridCache keeps the Grid of one (calendar, timeframe) pair.
+type gridCache struct {
+	cal *calendar.Calendar
+	ms  int64
+	g   calendar.Grid
+	ok  bool
+}
+
+func (c *gridCache) get(cal *calendar.Calendar, ms int64) calendar.Grid {
+	if !c.ok || c.cal != cal || c.ms != ms {
+		c.cal, c.ms, c.g, c.ok = cal, ms, cal.Bind(ms), true
+	}
+	return c.g
 }
 
 // New returns the assembler of timeframe tf.
@@ -128,7 +146,7 @@ func (a *BarAssembler) Close(rows []*orm.DataSeries, lastOk bool, cal *calendar.
 		finish = finish[1:]
 	}
 	if len(finish) > 0 {
-		a.NextMS = max(a.NextMS, cal.NextBar(tfMS, finish[len(finish)-1].TimeMS))
+		a.NextMS = max(a.NextMS, a.tgt.get(cal, tfMS).Next(finish[len(finish)-1].TimeMS))
 	}
 	return finish
 }
@@ -163,7 +181,8 @@ func (a *BarAssembler) FillLacks(env Env, srcSecs int, startMS, endMS int64) ([]
 	// Read the sub-bars of the bucket the first missing bar belongs to from where that bucket opens (before its
 	// label when a daily bar starts with a night session).
 	cal := env.Calendar()
-	openMS := cal.BarOpen(tfMS, cal.Align(tfMS, a.SubNextMS))
+	grid := a.tgt.get(cal, tfMS)
+	openMS := grid.Open(grid.Align(a.SubNextMS))
 	oldBars, err := env.ReadGap(utils2.SecsToTF(srcSecs), a.TimeFrame, tfMS, openMS, startMS)
 	if err != nil {
 		return nil, err
@@ -185,7 +204,7 @@ func (a *BarAssembler) FillLacks(env Env, srcSecs int, startMS, endMS int64) ([]
 // runs Close on the result.
 func (a *BarAssembler) Feed(env Env, src []*orm.DataSeries, srcMS int64, preFire float64, warm bool, pol Policy) (agg []*orm.DataSeries, lastDone, deferred bool, err *errs.Error) {
 	cal := env.Calendar()
-	subEndMS := cal.NextBar(srcMS, src[len(src)-1].TimeMS)
+	subEndMS := a.src.get(cal, srcMS).Next(src[len(src)-1].TimeMS)
 	waitBefore := a.WaitBar
 	olds, err := a.FillLacks(env, int(srcMS/1000), src[0].TimeMS, subEndMS)
 	if err != nil {
@@ -243,6 +262,6 @@ func (a *BarAssembler) extendsOpenBucket(rows []*orm.DataSeries, toMS int64, fro
 	if a.WaitBar == nil || len(rows) != 1 {
 		return false
 	}
-	start, finishes, ok := orm.OHLCVBucketStep(rows[0], toMS, preFire, fromMS, cal)
+	start, finishes, ok := orm.OHLCVBucketStep(rows[0], preFire, a.tgt.get(cal, toMS), a.src.get(cal, fromMS))
 	return ok && !finishes && start == a.WaitBar.TimeMS
 }

@@ -9,11 +9,16 @@ import (
 
 	"github.com/banbox/banbot/strat/engine"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -25,7 +30,7 @@ type hubTakeoverFixture struct {
 	owner  *sharedTriggerFixture
 	ownerR *Runtime
 	proc   *Process
-	client *execution.HubClient
+	client *hubpkg.HubClient
 	bridge *biz.HubOrderBridgeConfig
 }
 
@@ -34,10 +39,10 @@ func newHubTakeoverFixture(t *testing.T) *hubTakeoverFixture {
 	owner := newSharedTriggerFixtureWithAdapter(t, nil, true)
 	i := owner.bridge.Instruments["BTC"]
 	ctx := context.Background()
-	if _, err := owner.adapter.Submit(ctx, execution.OrderIntent{ID: "external", Instrument: i, Side: execution.Buy, Steps: 3, Observation: execution.ExecutionObservation{Price: dnum.NewFromInt(100), AtMS: 100}, SubmitAtMS: 100}, "external-client"); err != nil {
+	if _, err := owner.adapter.Submit(ctx, ledger.OrderIntent{ID: "external", Instrument: i, Side: ledger.Buy, Steps: 3, Observation: ledger.ExecutionObservation{Price: dnum.NewFromInt(100), AtMS: 100}, SubmitAtMS: 100}, "external-client"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.rt.SharedExecution().ApplyExternalPosition(execution.ExternalPositionEvent{ID: "external-trade", Kind: execution.ExternalCashChange, Instrument: i, Side: execution.Buy, Steps: 3, Price: dnum.NewFromInt(100), AtMS: 100}); err != nil {
+	if _, err := owner.rt.SharedExecution().ApplyExternalPosition(store.ExternalPositionEvent{ID: "external-trade", Kind: ledger.ExternalCashChange, Instrument: i, Side: ledger.Buy, Steps: 3, Price: dnum.NewFromInt(100), AtMS: 100}); err != nil {
 		t.Fatal(err)
 	}
 	owner.process.Close()
@@ -52,10 +57,10 @@ func newHubTakeoverFixture(t *testing.T) *hubTakeoverFixture {
 	if err := ownerRt.SharedExecution().Reconcile("external-restart", 101); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-		var service *execution.SharedAccount
-		err := ownerRt.SharedExecution().WithState(func(s *execution.SharedAccount) error { service = s; return nil })
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, err
+	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+		var service *account.SharedAccount
+		err := ownerRt.SharedExecution().WithState(func(s *account.SharedAccount) error { service = s; return nil })
+		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, err
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -65,14 +70,14 @@ func newHubTakeoverFixture(t *testing.T) *hubTakeoverFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	server, err := execution.ListenHubUnix(filepath.Join(dir, "s"), hub)
+	server, err := hubpkg.ListenHubUnix(filepath.Join(dir, "s"), hub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { server.Close() })
-	client := execution.NewHubClient(filepath.Join(dir, "s"))
+	client := hubpkg.NewHubClient(filepath.Join(dir, "s"))
 	t.Cleanup(func() { client.Close() })
-	if err = client.Register(ctx, execution.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err = client.Register(ctx, hubpkg.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	bridge := &biz.HubOrderBridgeConfig{Client: client, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json"), SyncSend: true}
@@ -81,15 +86,15 @@ func newHubTakeoverFixture(t *testing.T) *hubTakeoverFixture {
 
 // robot starts a Hub robot runtime + manager + bound job; takeover is the
 // robot's take_over_strat and strategy the strategy name of its job.
-func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Runtime, *biz.HubOrderMgr, *strat.StratJob) {
+func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Runtime, *ords.HubOrderMgr, *strat.StratJob) {
 	t.Helper()
 	rt, err := f.proc.NewRuntime(Options{Config: &config.Config{TakeOverStrat: takeover}, Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: f.bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	biz.EnsureTimeSeriesOrderTask(rt.BizDeps())
-	manager, err := biz.NewHubOrderMgr(rt.BizDeps(), f.bridge, nil)
+	ords.EnsureTimeSeriesOrderTask(rt.BizDeps())
+	manager, err := ords.NewHubOrderMgr(rt.BizDeps(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,9 +205,9 @@ func TestHubTakeoverIgnoredByRobotWithOtherStrategy(t *testing.T) {
 func TestHubTakeoverOwnerExposureScopeAndBinding(t *testing.T) {
 	f := newHubTakeoverFixture(t)
 	ctx := context.Background()
-	page := func(strategies ...execution.StrategyID) execution.TimeSeriesProjectionPage {
+	page := func(strategies ...ledger.StrategyID) account.TimeSeriesProjectionPage {
 		t.Helper()
-		p, err := f.client.TimeSeriesProjection(ctx, f.bridge.Account, execution.TimeSeriesProjectionRequest{Name: "probe", Limit: 512, Takeovers: strategies})
+		p, err := f.client.TimeSeriesProjection(ctx, f.bridge.Account, account.TimeSeriesProjectionRequest{Name: "probe", Limit: 512, Takeovers: strategies})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,9 +224,9 @@ func TestHubTakeoverOwnerExposureScopeAndBinding(t *testing.T) {
 		t.Fatalf("takeover record missing: %+v", got.Takeovers)
 	}
 	adopted := got.Takeovers[0].Attribution
-	meta := execution.TimeSeriesMetadata{OrderID: 77, StrategyName: "legacy", Symbol: "BTC", TimeFrame: "ws", EnterTag: core.EnterTagThird, CreatedMS: adopted.AtMS, InitPrice: dnum.NewFromInt(100)}
-	bind := func(strategy execution.StrategyID, lot execution.VirtualLotID, m execution.TimeSeriesMetadata) error {
-		return f.client.BindTimeSeriesTakeover(ctx, f.bridge.Account, execution.TimeSeriesTakeoverBinding{Strategy: strategy, Lot: lot, Metadata: m})
+	meta := store.TimeSeriesMetadata{OrderID: 77, StrategyName: "legacy", Symbol: "BTC", TimeFrame: "ws", EnterTag: core.EnterTagThird, CreatedMS: adopted.AtMS, InitPrice: dnum.NewFromInt(100)}
+	bind := func(strategy ledger.StrategyID, lot ledger.VirtualLotID, m store.TimeSeriesMetadata) error {
+		return f.client.BindTimeSeriesTakeover(ctx, f.bridge.Account, account.TimeSeriesTakeoverBinding{Strategy: strategy, Lot: lot, Metadata: m})
 	}
 	if bind("ts", "external/unknown", meta) == nil || bind("other", adopted.Lot, meta) == nil {
 		t.Fatal("binding accepted a lot that is not an adoption of the strategy")
