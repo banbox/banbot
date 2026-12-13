@@ -158,6 +158,9 @@ func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callbac
 	}
 	var commit tsCommitter
 	if replay {
+		if err := deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error { s.SetPendingPruning(true); return nil }); err != nil {
+			return nil, err
+		}
 		c.SyncSend = true
 		commit = replayCommitter{clock: deps.Clock.TimeMS}
 	} else {
