@@ -370,7 +370,11 @@ func TestTraderWithoutStrategyStateDispatchesNoJobs(t *testing.T) {
 	called := 0
 	other := strat.NewState()
 	other.SetInfoJobMap(config.DefAcc, series.DataSubKey("macro", 1, "1d"), &strat.StratJob{
-		Strat: &strat.TradeStrat{OnData: func(*strat.StratJob, strat.DataEvent) { called++ }},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnData: func(*strat.StratJob, *strat.DataEvent) { called++ },
+			},
+		},
 	})
 
 	trader := Trader{runtime: &RuntimeDeps{

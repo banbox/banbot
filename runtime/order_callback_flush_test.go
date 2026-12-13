@@ -64,7 +64,14 @@ func TestHubCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
 	probe := &flushProbe{}
-	job := hubFlushJob(f, &strat.TradeStrat{Name: "legacy", OnOrderChange: probe.hook(t, 120)})
+	job := hubFlushJob(f, &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+		Handlers: strat.Handlers{
+			OnOrderChange: probe.hook(t, 120),
+		},
+	})
 	if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +143,14 @@ func TestHubRedeliveredEventFlushesExitOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		job := hubFlushJob(f, &strat.TradeStrat{Name: "legacy", OnOrderChange: probe.hook(t, 120)})
+		job := hubFlushJob(f, &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "legacy",
+			},
+			Handlers: strat.Handlers{
+				OnOrderChange: probe.hook(t, 120),
+			},
+		})
 		if err = m.BindJobs([]*strat.StratJob{job}); err != nil {
 			m.CleanUp()
 			t.Fatal(err)
@@ -176,7 +190,14 @@ func TestHubRestoreReplayDoesNotFlushFollowups(t *testing.T) {
 	}
 	defer m.CleanUp()
 	probe := &flushProbe{}
-	job := hubFlushJob(f, &strat.TradeStrat{Name: "legacy", OnOrderChange: probe.hook(t, 120)})
+	job := hubFlushJob(f, &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+		Handlers: strat.Handlers{
+			OnOrderChange: probe.hook(t, 120),
+		},
+	})
 	if err = m.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +287,12 @@ func TestHubHedgeOffClosesOppositeSideOnEntryFill(t *testing.T) {
 	for _, hedgeOff := range []bool{false, true} {
 		f := newHubTSFixture(t, nil)
 		f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
-		job := hubFlushJob(f, &strat.TradeStrat{Name: "legacy", HedgeOff: hedgeOff})
+		job := hubFlushJob(f, &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name:     "legacy",
+				HedgeOff: hedgeOff,
+			},
+		})
 		if err := f.manager.BindJobs([]*strat.StratJob{job}); err != nil {
 			t.Fatal(err)
 		}

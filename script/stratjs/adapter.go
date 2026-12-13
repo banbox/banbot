@@ -403,10 +403,14 @@ func newScriptStratFactory(state *strat.State, sname string) strat.FuncMakeStrat
 			}
 		}
 		ts := &strat.TradeStrat{
-			Version:    v.Meta.Version,
-			WarmupNum:  v.Meta.Warmup,
-			TimeFrames: strings.Join(v.Meta.TimeFrames, ","),
-			OnShutDown: h.onShutDown,
+			Spec: strat.Spec{
+				Version:    v.Meta.Version,
+				WarmupNum:  v.Meta.Warmup,
+				TimeFrames: strings.Join(v.Meta.TimeFrames, ","),
+			},
+			Handlers: strat.Handlers{
+				OnShutDown: h.onShutDown,
+			},
 		}
 		if len(v.Meta.Subs) > 0 {
 			subs := make([]*strat.PairSub, 0, len(v.Meta.Subs))
@@ -420,7 +424,7 @@ func newScriptStratFactory(state *strat.State, sname string) strat.FuncMakeStrat
 		} else {
 			ts.OnBar = h.onBar
 			if len(v.Meta.Subs) > 0 && v.has("onInfoBar") {
-				ts.OnInfoBar = h.onInfoBar
+				ts.OnData = h.onInfoData
 			}
 		}
 		if v.has("onCheckExit") {
@@ -532,7 +536,7 @@ func (h *scriptStrat) baseInput(job *strat.StratJob, env *ta.BarEnv, tf string) 
 	return in
 }
 
-func (h *scriptStrat) onData(job *strat.StratJob, ev strat.DataEvent) {
+func (h *scriptStrat) onData(job *strat.StratJob, ev *strat.DataEvent) {
 	env := ev.BarEnv()
 	if env == nil {
 		env = job.Env
@@ -587,6 +591,18 @@ func (h *scriptStrat) onBar(job *strat.StratJob) {
 	}
 	evKey := fmt.Sprintf("%s:%s:%d:main", jobSymbol(job), job.TimeFrame, asOf)
 	h.invoke(job, "onBar", in, evKey, asOf, nil)
+}
+
+// onInfoData routes the auxiliary K-line events of an onBar script to its onInfoBar entry.
+func (h *scriptStrat) onInfoData(job *strat.StratJob, ev *strat.DataEvent) {
+	if ev.Role != strat.DataRoleInfo || ev.Env == nil || ev.Symbol == nil {
+		return
+	}
+	tf := ev.Env.TimeFrame
+	if ev.DataFields != nil && ev.DataFields.TimeFrame != "" {
+		tf = ev.DataFields.TimeFrame
+	}
+	h.onInfoBar(job, ev.Env, ev.Symbol.Symbol, tf)
 }
 
 func (h *scriptStrat) onInfoBar(job *strat.StratJob, e *ta.BarEnv, pair, tf string) {

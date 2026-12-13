@@ -12,8 +12,10 @@ import (
 func TestCollectDataSubsNormalizesThirdPartySource(t *testing.T) {
 	job := &StratJob{
 		Strat: &TradeStrat{
-			OnDataSubs: func(s *StratJob) []*DataSub {
-				return []*DataSub{{Source: "", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
+			Handlers: Handlers{
+				OnDataSubs: func(s *StratJob) []*DataSub {
+					return []*DataSub{{Source: "", Ins: s.Ins, TimeFrame: "1d", WarmupNum: 5}}
+				},
 			},
 		},
 		Ins: &orm.Instrument{ID: 7, Scope: "macro", Asset: "index", Symbol: "CPI_US"},
@@ -34,9 +36,13 @@ func TestCollectDataSubsNormalizesThirdPartySource(t *testing.T) {
 func TestCollectDataSubsPreservesRequestedFields(t *testing.T) {
 	job := &StratJob{
 		Ins: &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
-		Strat: &TradeStrat{OnDataSubs: func(s *StratJob) []*DataSub {
-			return []*DataSub{{Source: "kline", Ins: s.Ins, TimeFrame: "1h", Fields: []string{"close"}, SeriesFields: []string{"signal", "signal"}}}
-		}},
+		Strat: &TradeStrat{
+			Handlers: Handlers{
+				OnDataSubs: func(s *StratJob) []*DataSub {
+					return []*DataSub{{Source: "kline", Ins: s.Ins, TimeFrame: "1h", Fields: []string{"close"}, SeriesFields: []string{"signal", "signal"}}}
+				},
+			},
+		},
 	}
 	subs := CollectDataSubs(job)
 	want := []string{"close", "signal"}
@@ -52,9 +58,11 @@ func TestStratJobSetDataConfiguresSubscriptionsOnce(t *testing.T) {
 	calls := 0
 	job := &StratJob{
 		Strat: &TradeStrat{
-			OnDataSubs: func(s *StratJob) []*DataSub {
-				calls++
-				return []*DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d"}}
+			Handlers: Handlers{
+				OnDataSubs: func(s *StratJob) []*DataSub {
+					calls++
+					return []*DataSub{{Source: "macro", Ins: s.Ins, TimeFrame: "1d"}}
+				},
 			},
 		},
 		Ins:       &orm.Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
@@ -223,11 +231,13 @@ func TestDataHubAllReadyOnlyChecksClosingTimeframes(t *testing.T) {
 func TestCollectDataSubsBridgesLegacyPairInfos(t *testing.T) {
 	job := &StratJob{
 		Strat: &TradeStrat{
-			OnPairInfos: func(s *StratJob) []*PairSub {
-				return []*PairSub{{Pair: "_cur_", TimeFrame: "5m", WarmupNum: 20}}
-			},
-			OnDataSubs: func(s *StratJob) []*DataSub {
-				return []*DataSub{{Source: "kline", Ins: s.Ins, TimeFrame: "1h", WarmupNum: 5}}
+			Handlers: Handlers{
+				OnPairInfos: func(s *StratJob) []*PairSub {
+					return []*PairSub{{Pair: "_cur_", TimeFrame: "5m", WarmupNum: 20}}
+				},
+				OnDataSubs: func(s *StratJob) []*DataSub {
+					return []*DataSub{{Source: "kline", Ins: s.Ins, TimeFrame: "1h", WarmupNum: 5}}
+				},
 			},
 		},
 		Ins: &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},

@@ -889,7 +889,7 @@ func TestLiveSubscriptionFixedLegacyCanonicalIngressSurvivesUpdateAndRollback(t 
 			legacySub.Fields = []string{"value"}
 			warm, live := 0, 0
 			f.job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{legacySub} }
-			f.job.Strat.OnData = func(job *strat.StratJob, event strat.DataEvent) {
+			f.job.Strat.OnData = func(job *strat.StratJob, event *strat.DataEvent) {
 				if event.Raw("custom") != int64(9007199254740993) || event.Raw("null") != nil {
 					t.Error("legacy raw type/NULL changed")
 				}

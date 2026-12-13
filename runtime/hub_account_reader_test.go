@@ -44,7 +44,11 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 		t.Fatalf("balance: %s %+v backed=%v remote=%v", currency, m, backed, remote)
 	}
 	// Strategy-facing metrics see the same ledger.
-	job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{Name: "factor"}}
+	job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "factor",
+		},
+	}}
 	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	if eq, av := job.AccountEquity(), job.AvailableBalance(); eq != 1000 || av != 1000 {
 		t.Fatalf("strategy-facing metrics: equity=%v available=%v", eq, av)

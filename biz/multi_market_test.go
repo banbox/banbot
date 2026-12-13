@@ -58,7 +58,15 @@ func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exg.Markets, *orm.Cat
 func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 	const stratKey = "test_multi_market:jobs"
 	strat.RegisterStrategy(stratKey, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{WarmupNum: 1, RunTimeFrames: []string{"1h"}, OnData: func(*strat.StratJob, strat.DataEvent) {}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				WarmupNum:     1,
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnData: func(*strat.StratJob, *strat.DataEvent) {},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(stratKey) })
 	pairs := []string{"AAA/USDT", "BBB/USDT"}
@@ -222,7 +230,15 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	const stratKey = "test_multi_market:same_symbol"
 	const symbol = "AAA/USDT"
 	strat.RegisterStrategy(stratKey, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{WarmupNum: 1, RunTimeFrames: []string{"1h"}, OnData: func(*strat.StratJob, strat.DataEvent) {}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				WarmupNum:     1,
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnData: func(*strat.StratJob, *strat.DataEvent) {},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(stratKey) })
 

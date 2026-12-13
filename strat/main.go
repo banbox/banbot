@@ -20,7 +20,6 @@ import (
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
 	ta "github.com/banbox/banta"
-	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
 
@@ -753,14 +752,14 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog,
 	}
 	publish = func() {
 		logWarm(exs.ID, tf, stgy.WarmupNum)
-		if stgy.Policy != nil && stgy.Policy.RefineTF == nil && stgy.RefineTF != nil {
-			stgy.Policy.RefineTF = stgy.RefineTF
+		if stgy.Policy != nil && stgy.Policy.RefineTF == nil && !stgy.RefineTF.IsZero() {
+			stgy.Policy.RefineTF = stgy.RefineTF.Selector()
 		}
 		if stgy != nil {
 			if stgy.Policy != nil && stgy.Policy.RefineTF != nil {
 				strategyState.setStrategyRefineDefault(stgy.Name, stgy.Policy.RefineTF)
-			} else if stgy.RefineTF != nil {
-				strategyState.setStrategyRefineDefault(stgy.Name, stgy.RefineTF)
+			} else if !stgy.RefineTF.IsZero() {
+				strategyState.setStrategyRefineDefault(stgy.Name, stgy.RefineTF.Selector())
 			}
 		}
 		matchTf := strategyState.refineTimeFrame(stgy.Name, tf)
@@ -799,11 +798,11 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog,
 						}
 					}
 				}
-				hasSideInputHandler := stgy.OnData != nil || stgy.OnInfoBar != nil ||
+				hasSideInputHandler := stgy.OnData != nil ||
 					stgy.BatchInfo && stgy.OnBatchInfos != nil ||
 					(!hasCustomInfoSubs && (stgy.OnBar != nil || stgy.BatchInOut && stgy.OnBatchJobs != nil))
 				if hasInfoSubs && !hasSideInputHandler {
-					panic(fmt.Sprintf("%s: side-input subscriptions require `OnData`, `OnInfoBar`, or `BatchInfo` + `OnBatchInfos`", stgy.Name))
+					panic(fmt.Sprintf("%s: side-input subscriptions require `OnData` or `BatchInfo` + `OnBatchInfos`", stgy.Name))
 				}
 				func() {
 					lockInfoJobsWrite(strategyState)
@@ -1082,25 +1081,20 @@ func regWsJobLocked(strategyState *State, j *StratJob) *errs.Error {
 		return errs.NewMsg(core.ErrRunTime, "strategy state is required to register websocket jobs")
 	}
 	strategyState.ensureMaps()
-	for msgType, subPairs := range j.Strat.WsSubs {
+	if j.Strat.OnData == nil {
+		return nil
+	}
+	for _, sub := range j.Strat.WsSubs {
+		msgType := sub.Kind
 		if _, ok := core.WsSubMap[msgType]; !ok {
 			return errs.NewMsg(errs.CodeRunTime, "WsSubs.%s for %s is invalid", msgType, j.Strat.Name)
-		}
-		if msgType == core.WsSubDepth && j.Strat.OnWsDepth == nil {
-			continue
-		}
-		if msgType == core.WsSubTrade && j.Strat.OnWsTrades == nil {
-			continue
-		}
-		if msgType == core.WsSubKLine && j.Strat.OnWsKline == nil {
-			continue
 		}
 		pairMap, ok := strategyState.wsSubJobs[msgType]
 		if !ok {
 			pairMap = make(map[int32]map[*StratJob]bool)
 			strategyState.wsSubJobs[msgType] = pairMap
 		}
-		sids, err := strategyState.wsSubSids(j, subPairs)
+		sids, err := strategyState.wsSubSids(j, sub.Pairs)
 		if err != nil {
 			return err
 		}
@@ -1116,11 +1110,14 @@ func regWsJobLocked(strategyState *State, j *StratJob) *errs.Error {
 	return nil
 }
 
-// wsSubSids resolves the comma separated pair names of one WsSubs entry for a job: `_cur_` or empty is the job's
+// wsSubSids resolves the pair names of one WsSubs entry for a job: no names, `_cur_` or empty is the job's
 // own instrument; any other name is read in the job's market first (see State.refInstrument).
-func (s *State) wsSubSids(j *StratJob, subPairs string) ([]int32, *errs.Error) {
+func (s *State) wsSubSids(j *StratJob, subPairs []string) ([]int32, *errs.Error) {
 	var sids []int32
-	for _, name := range strings.Split(subPairs, ",") {
+	if len(subPairs) == 0 {
+		subPairs = []string{"_cur_"}
+	}
+	for _, name := range subPairs {
 		name = strings.TrimSpace(name)
 		if name == "_cur_" || name == "" {
 			if j.Ins != nil {
@@ -1157,12 +1154,13 @@ func unRegWsJobLocked(strategyState *State, j *StratJob) map[string][]int32 {
 	}
 	strategyState.ensureMaps()
 	unwatches := make(map[string][]int32)
-	for msgType, subPairs := range j.Strat.WsSubs {
+	for _, sub := range j.Strat.WsSubs {
+		msgType := sub.Kind
 		pairMap, ok := strategyState.wsSubJobs[msgType]
 		if !ok {
 			continue
 		}
-		sids, err := strategyState.wsSubSids(j, subPairs)
+		sids, err := strategyState.wsSubSids(j, sub.Pairs)
 		if err != nil {
 			continue
 		}
@@ -1327,43 +1325,6 @@ func policyMarketPairs(state *State, symbols *orm.Catalog, pol *config.RunPolicy
 		}
 	}
 	return res
-}
-
-func ListStrats(args []string) error {
-	command := NewListStratsCommand()
-	command.SetArgs(args)
-	return command.Execute()
-}
-
-func NewListStratsCommand() *cobra.Command {
-	var prefix string
-	command := &cobra.Command{
-		Use:     "list-strats",
-		Aliases: []string{"list_strats"},
-		Short:   "list registered strategies",
-		Args:    cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			return listStrats(prefix)
-		},
-	}
-	command.Flags().StringVar(&prefix, "prefix", "", "strategy name prefix")
-	return command
-}
-
-func listStrats(prefix string) error {
-	arr := colls.KeysOfMap(snapshotStratFactories())
-	if prefix != "" {
-		filtered := make([]string, 0, len(arr))
-		for _, code := range arr {
-			if strings.HasPrefix(code, prefix) {
-				filtered = append(filtered, code)
-			}
-		}
-		arr = filtered
-	}
-	sort.Strings(arr)
-	fmt.Println(strings.Join(arr, "\n"))
-	return nil
 }
 
 // ensureSubTfSecs records the seconds of a data subscription's timeframe. A custom source has no kline period (tf may

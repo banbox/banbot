@@ -11,7 +11,9 @@ import (
 func TestTradeStratDatedOutputUsesRuntimeClockLocation(t *testing.T) {
 	clock := btime.NewClockState(true, time.FixedZone("test", -8*60*60))
 	clock.SetTimeMS(time.Date(2024, 1, 1, 0, 30, 0, 0, time.UTC).UnixMilli())
-	stgy := &TradeStrat{runtimeClock: clock}
+	stgy := &TradeStrat{
+		runtimeClock: clock,
+	}
 	stgy.WriteOutput("filled", true)
 	rows := stgy.DrainOutputs()
 	if len(rows) != 1 || rows[0] != "2023-12-31 16:30:00 filled" {

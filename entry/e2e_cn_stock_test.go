@@ -190,19 +190,28 @@ run_policy:
     params: {skip_open: 90}
 `, strings.Join([]string{t1.Symbol, lu.Symbol}, ", "), qs.Symbol)
 		return &e2eSetup{Config: cfg, TimeStart: "2024-03-03T16:00:00Z", TimeEnd: "2024-03-13T16:00:00Z",
-			Script: &strat.TradeStrat{WarmupNum: 4, EachMaxLong: 3, EachMaxShort: 3, OnBar: func(s *strat.StratJob) {
-				if s.Ins.Symbol == lu.Symbol {
-					obs = append(obs, cnObs{endMS: s.Env.TimeStop, close: s.Env.Close.Get(0), warm: s.IsWarmUp})
-				}
-				if s.IsWarmUp {
-					return
-				}
-				for _, st := range steps {
-					if st.sym == s.Ins.Symbol && st.at == key(s.Env.TimeStop) {
-						st.do(s)
-					}
-				}
-			}},
+			Script: &strat.TradeStrat{
+				Spec: strat.Spec{
+					WarmupNum:    4,
+					EachMaxLong:  3,
+					EachMaxShort: 3,
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						if s.Ins.Symbol == lu.Symbol {
+							obs = append(obs, cnObs{endMS: s.Env.TimeStop, close: s.Env.Close.Get(0), warm: s.IsWarmUp})
+						}
+						if s.IsWarmUp {
+							return
+						}
+						for _, st := range steps {
+							if st.sym == s.Ins.Symbol && st.at == key(s.Env.TimeStop) {
+								st.do(s)
+							}
+						}
+					},
+				},
+			},
 			Checks: func(t *testing.T, res *e2eResult) { checkAShares(t, env, res, obs) },
 		}
 	})

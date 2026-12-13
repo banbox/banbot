@@ -164,17 +164,26 @@ run_policy:
     roll: auto
 `, cont.Symbol)
 		return &e2eSetup{Config: cfg, TimeStart: "2024-03-04T16:00:00Z", TimeEnd: "2024-03-07T16:00:00Z",
-			Script: &strat.TradeStrat{WarmupNum: 3, EachMaxLong: 3, EachMaxShort: 3, OnBar: func(s *strat.StratJob) {
-				if s.IsWarmUp {
-					return
-				}
-				switch key(s.Env.TimeStop) {
-				case "2024-03-05 10:00":
-					_ = s.OpenOrder(&strat.EnterReq{Tag: "long", Amount: 2})
-				case "2024-03-07 10:00":
-					_ = s.CloseOrders(&strat.ExitReq{Tag: "exit"})
-				}
-			}},
+			Script: &strat.TradeStrat{
+				Spec: strat.Spec{
+					WarmupNum:    3,
+					EachMaxLong:  3,
+					EachMaxShort: 3,
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						if s.IsWarmUp {
+							return
+						}
+						switch key(s.Env.TimeStop) {
+						case "2024-03-05 10:00":
+							_ = s.OpenOrder(&strat.EnterReq{Tag: "long", Amount: 2})
+						case "2024-03-07 10:00":
+							_ = s.CloseOrders(&strat.ExitReq{Tag: "exit"})
+						}
+					},
+				},
+			},
 			Checks: func(t *testing.T, res *e2eResult) { checkCNFutureRoll(t, env, res) },
 		}
 	})

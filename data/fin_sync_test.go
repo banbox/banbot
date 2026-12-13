@@ -402,7 +402,14 @@ func TestFinSubsNeedNoDataSource(t *testing.T) {
 	}
 	// through jobs: the fin view is neither collected nor ensured as a third-party series
 	sub := strat.FinSub(orm.FinValuation, "", "pe")
-	stgy := &strat.TradeStrat{Name: "fin_plan", OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }}
+	stgy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "fin_plan",
+		},
+		Handlers: strat.Handlers{
+			OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} },
+		},
+	}
 	job := strat.NewInspectionJob(stgy, nil, ins, "1d", "", nil)
 	subs, err := catalog.CollectRuntimeDataSubs(strat.DataJobs([]*strat.StratJob{job}))
 	if err != nil || len(subs) != 0 {
@@ -509,10 +516,17 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			dataMargin                     any
 		}
 		got := make(map[int64]seen)
-		stgy := &strat.TradeStrat{Name: "fin_realdb", OnDataSubs: func(*strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{income, valuation}
-		}}
-		stgy.OnData = func(s *strat.StratJob, evt strat.DataEvent) {
+		stgy := &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "fin_realdb",
+			},
+			Handlers: strat.Handlers{
+				OnDataSubs: func(*strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{income, valuation}
+				},
+			},
+		}
+		stgy.OnData = func(s *strat.StratJob, evt *strat.DataEvent) {
 			view := s.Fin(income)
 			got[evt.TimeMS] = seen{revenue: view.Float("revenue"), margin: view.Float("vendor_gross_margin"),
 				yoyGrowth: view.YoYGrowth("revenue"), pe: s.Fin(valuation).Float("pe"), pubMS: view.PubMS(),
@@ -547,7 +561,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 				fields := job.Eng().SetData(evt)
 				job.Eng().SetWarmUp(evt.IsWarmUp)
 				if job.Ins == ins {
-					job.Strat.OnData(job, strat.DataEvent{DataFields: fields, Role: strat.DataRoleMain, Symbol: evt.Ins})
+					job.Strat.OnData(job, &strat.DataEvent{DataFields: fields, Role: strat.DataRoleMain, Symbol: evt.Ins})
 				}
 			}
 		}
@@ -670,7 +684,14 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		ins2 := &orm.Instrument{ID: sid2, Scope: "XFINT", Symbol: fmt.Sprintf("FS%d", sid2)}
 		InstallFundamentals(deps)
 		sub := strat.FinSub(orm.FinIncome, "", "revenue", "vendor_gross_margin")
-		stgy := &strat.TradeStrat{Name: "fin_sync", OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }}
+		stgy := &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "fin_sync",
+			},
+			Handlers: strat.Handlers{
+				OnDataSubs: func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} },
+			},
+		}
 		job := strat.NewInspectionJob(stgy, nil, ins2, "1d", "", nil)
 		job.Eng().BindRuntimeState(state, state.Core, nil)
 		calls = fake.callCount()

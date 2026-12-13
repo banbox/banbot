@@ -130,7 +130,7 @@ func feedBar(t testing.TB, job *strat.StratJob, bar int) {
 		t.Fatal(err)
 	}
 	fields := job.Eng().SetData(event)
-	job.Strat.OnData(job, strat.DataEvent{DataFields: fields, Role: strat.DataRoleMain, Symbol: job.Ins})
+	job.Strat.OnData(job, &strat.DataEvent{DataFields: fields, Role: strat.DataRoleMain, Symbol: job.Ins})
 }
 
 func TestScriptDualMAMatchesGoVersion(t *testing.T) {

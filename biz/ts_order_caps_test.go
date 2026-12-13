@@ -149,7 +149,11 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		}
 	}
 
-	stgy := &strat.TradeStrat{Name: "test:caps"}
+	stgy := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "test:caps",
+		},
+	}
 	job := &strat.StratJob{
 		Strat:         stgy,
 		Env:           env,

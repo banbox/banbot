@@ -45,21 +45,25 @@ func hoRegisterStrategy() {
 			fastN := pol.DefInt("fast", 7, core.PUniform(3, 12))
 			slowN := pol.DefInt("slow", 25, core.PUniform(15, 40))
 			return &strat.TradeStrat{
-				WarmupNum:     glWarmBars,
-				RunTimeFrames: []string{glTF},
-				OnBar: func(s *strat.StratJob) {
-					e := s.Env
-					fast, slow := ta.SMA(e.Close, fastN), ta.SMA(e.Close, slowN)
-					c := e.Close.Get(0)
-					up := fast.Get(0) > slow.Get(0) && fast.Get(1) <= slow.Get(1)
-					down := fast.Get(0) < slow.Get(0) && fast.Get(1) >= slow.Get(1)
-					if up {
-						_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
-						_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
-					} else if down {
-						_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
-						_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
-					}
+				Spec: strat.Spec{
+					WarmupNum:     glWarmBars,
+					RunTimeFrames: []string{glTF},
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						e := s.Env
+						fast, slow := ta.SMA(e.Close, fastN), ta.SMA(e.Close, slowN)
+						c := e.Close.Get(0)
+						up := fast.Get(0) > slow.Get(0) && fast.Get(1) <= slow.Get(1)
+						down := fast.Get(0) < slow.Get(0) && fast.Get(1) >= slow.Get(1)
+						if up {
+							_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
+							_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+						} else if down {
+							_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
+							_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+						}
+					},
 				},
 			}
 		})

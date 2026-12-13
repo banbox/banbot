@@ -106,7 +106,14 @@ func TestJobDispatchConcurrentReadWrite(t *testing.T) {
 
 func TestSetDataBindsOnceAndKeepsHubFloor(t *testing.T) {
 	ins := &orm.Instrument{ID: 1, Symbol: "AAA/USDT"}
-	job := &StratJob{Ins: ins, TimeFrame: "1h", Strat: &TradeStrat{WarmupNum: 3000, OnEvent: func(*StratJob, *Event) {}}}
+	job := &StratJob{Ins: ins, TimeFrame: "1h", Strat: &TradeStrat{
+		Spec: Spec{
+			WarmupNum: 3000,
+		},
+		Handlers: Handlers{
+			OnEvent: func(*StratJob, *Event) {},
+		},
+	}}
 	evt := &orm.DataSeries{Source: "kline", Sid: 1, Ins: ins, TimeFrame: "1h", TimeMS: 3600000, EndMS: 7200000,
 		Values: map[string]any{"close": 1.0}}
 	if f := job.flags.Load(); f != 0 {

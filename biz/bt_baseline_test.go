@@ -268,106 +268,122 @@ func blRegisterStrategies() {
 		// Market entries with fixed stop-loss/take-profit, closed on the reverse cross.
 		strat.RegisterStrategy("bl:ma_cross", func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 			return &strat.TradeStrat{
-				WarmupNum:     blWarmBars,
-				RunTimeFrames: []string{blTF},
-				OnBar: func(s *strat.StratJob) {
-					e := s.Env
-					fast, slow := ta.SMA(e.Close, 7), ta.SMA(e.Close, 25)
-					c := e.Close.Get(0)
-					up := fast.Get(0) > slow.Get(0) && fast.Get(1) <= slow.Get(1)
-					down := fast.Get(0) < slow.Get(0) && fast.Get(1) >= slow.Get(1)
-					if up {
-						_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
-						_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
-					} else if down {
-						_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
-						_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
-					}
+				Spec: strat.Spec{
+					WarmupNum:     blWarmBars,
+					RunTimeFrames: []string{blTF},
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						e := s.Env
+						fast, slow := ta.SMA(e.Close, 7), ta.SMA(e.Close, 25)
+						c := e.Close.Get(0)
+						up := fast.Get(0) > slow.Get(0) && fast.Get(1) <= slow.Get(1)
+						down := fast.Get(0) < slow.Get(0) && fast.Get(1) >= slow.Get(1)
+						if up {
+							_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
+							_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+						} else if down {
+							_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
+							_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+						}
+					},
 				},
 			}
 		})
 		// Limit entries that expire, with a two-rung take-profit ladder and breakeven stop.
 		strat.RegisterStrategy("bl:pullback", func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 			return &strat.TradeStrat{
-				WarmupNum:     blWarmBars,
-				RunTimeFrames: []string{blTF},
-				EachMaxLong:   2,
-				EachMaxShort:  2,
-				OnBar: func(s *strat.StratJob) {
-					e := s.Env
-					if e.BarNum%6 != 0 {
-						return
-					}
-					c := e.Close.Get(0)
-					ma := ta.SMA(e.Close, 20).Get(0)
-					short := c < ma
-					limit, sl := c*0.994, c*0.975
-					if short {
-						limit, sl = c*1.006, c*1.025
-					}
-					_ = s.OpenOrder(&strat.EnterReq{
-						Tag: "pull", Short: short, Limit: limit, StopBars: 4, StopLoss: sl,
-						TakeProfits: []strat.TakeProfitTarget{
-							{Rate: 0.012, ExitRate: 0.5, MoveSLToBreakeven: true, Tag: "tp1"},
-							{Rate: 0.03, ExitRate: 0.5, Tag: "tp2"},
-						},
-					})
+				Spec: strat.Spec{
+					WarmupNum:     blWarmBars,
+					RunTimeFrames: []string{blTF},
+					EachMaxLong:   2,
+					EachMaxShort:  2,
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						e := s.Env
+						if e.BarNum%6 != 0 {
+							return
+						}
+						c := e.Close.Get(0)
+						ma := ta.SMA(e.Close, 20).Get(0)
+						short := c < ma
+						limit, sl := c*0.994, c*0.975
+						if short {
+							limit, sl = c*1.006, c*1.025
+						}
+						_ = s.OpenOrder(&strat.EnterReq{
+							Tag: "pull", Short: short, Limit: limit, StopBars: 4, StopLoss: sl,
+							TakeProfits: []strat.TakeProfitTarget{
+								{Rate: 0.012, ExitRate: 0.5, MoveSLToBreakeven: true, Tag: "tp1"},
+								{Rate: 0.03, ExitRate: 0.5, Tag: "tp2"},
+							},
+						})
+					},
 				},
 			}
 		})
 		// OCO stop entries on both sides of the recent range with a trailing stop.
 		strat.RegisterStrategy("bl:breakout", func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 			return &strat.TradeStrat{
-				WarmupNum:     blWarmBars,
-				RunTimeFrames: []string{blTF},
-				EachMaxLong:   1,
-				EachMaxShort:  1,
-				OnBar: func(s *strat.StratJob) {
-					e := s.Env
-					if e.BarNum%10 != 0 || s.GetOrderNum(0) > 0 {
-						return
-					}
-					hi := ta.Highest(e.High, 20).Get(0)
-					lo := ta.Lowest(e.Low, 20).Get(0)
-					group := "brk" + strconv.Itoa(e.BarNum)
-					_ = s.OpenOrder(&strat.EnterReq{
-						Tag: "brk_up", Stop: hi * 1.001, OCOGroup: group, StopBars: 8,
-						StopLoss: hi * 0.98, ActivationPrice: hi * 1.012, CallbackPct: 0.8,
-					})
-					_ = s.OpenOrder(&strat.EnterReq{
-						Tag: "brk_dn", Short: true, Stop: lo * 0.999, OCOGroup: group, StopBars: 8,
-						StopLoss: lo * 1.02, ActivationPrice: lo * 0.988, CallbackPct: 0.8,
-					})
+				Spec: strat.Spec{
+					WarmupNum:     blWarmBars,
+					RunTimeFrames: []string{blTF},
+					EachMaxLong:   1,
+					EachMaxShort:  1,
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						e := s.Env
+						if e.BarNum%10 != 0 || s.GetOrderNum(0) > 0 {
+							return
+						}
+						hi := ta.Highest(e.High, 20).Get(0)
+						lo := ta.Lowest(e.Low, 20).Get(0)
+						group := "brk" + strconv.Itoa(e.BarNum)
+						_ = s.OpenOrder(&strat.EnterReq{
+							Tag: "brk_up", Stop: hi * 1.001, OCOGroup: group, StopBars: 8,
+							StopLoss: hi * 0.98, ActivationPrice: hi * 1.012, CallbackPct: 0.8,
+						})
+						_ = s.OpenOrder(&strat.EnterReq{
+							Tag: "brk_dn", Short: true, Stop: lo * 0.999, OCOGroup: group, StopBars: 8,
+							StopLoss: lo * 1.02, ActivationPrice: lo * 0.988, CallbackPct: 0.8,
+						})
+					},
 				},
 			}
 		})
 		// Order-change driven limit exits plus timed partial and custom exits.
 		strat.RegisterStrategy("bl:scalp", func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 			return &strat.TradeStrat{
-				WarmupNum:     blWarmBars,
-				RunTimeFrames: []string{blTF},
-				EachMaxLong:   3,
-				OnBar: func(s *strat.StratJob) {
-					e := s.Env
-					if e.BarNum%4 == 0 && e.Close.Get(0) < e.Close.Get(3) {
-						_ = s.OpenOrder(&strat.EnterReq{Tag: "dip", LegalCost: 150})
-					}
-					if e.BarNum%16 == 8 {
-						_ = s.CloseOrders(&strat.ExitReq{Tag: "half", Dirt: core.OdDirtLong, ExitRate: 0.5, FilledOnly: true})
-					}
+				Spec: strat.Spec{
+					WarmupNum:     blWarmBars,
+					RunTimeFrames: []string{blTF},
+					EachMaxLong:   3,
 				},
-				OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
-					if chgType == strat.OdChgEnterFill && od.EnterTag == "dip" {
-						_ = s.CloseOrders(&strat.ExitReq{
-							Tag: "scalp_tp", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: od.Enter.Average * 1.008,
-						})
-					}
-				},
-				OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq {
-					if od.Status == ormo.InOutStatusFullEnter && s.Env.TimeStop-od.EnterAt > 40*blTFMS {
-						return &strat.ExitReq{Tag: "timeout", OrderID: od.ID}
-					}
-					return nil
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						e := s.Env
+						if e.BarNum%4 == 0 && e.Close.Get(0) < e.Close.Get(3) {
+							_ = s.OpenOrder(&strat.EnterReq{Tag: "dip", LegalCost: 150})
+						}
+						if e.BarNum%16 == 8 {
+							_ = s.CloseOrders(&strat.ExitReq{Tag: "half", Dirt: core.OdDirtLong, ExitRate: 0.5, FilledOnly: true})
+						}
+					},
+					OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
+						if chgType == strat.OdChgEnterFill && od.EnterTag == "dip" {
+							_ = s.CloseOrders(&strat.ExitReq{
+								Tag: "scalp_tp", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: od.Enter.Average * 1.008,
+							})
+						}
+					},
+					OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq {
+						if od.Status == ormo.InOutStatusFullEnter && s.Env.TimeStop-od.EnterAt > 40*blTFMS {
+							return &strat.ExitReq{Tag: "timeout", OrderID: od.ID}
+						}
+						return nil
+					},
 				},
 			}
 		})

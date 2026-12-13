@@ -71,7 +71,11 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*runner.PaperAda
 		biz.InitBridgeOrderMgr(f.rt.BizDeps(), nil)
 		f.manager = biz.GetOdMgr(f.rt.Trading, "default")
 	}
-	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
+	f.job = &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
 	f.job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	f.job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 100)

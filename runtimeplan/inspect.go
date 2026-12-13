@@ -283,8 +283,8 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Ca
 			continue
 		}
 		baseAllowed := allowedTimeframes(base, cfg.RunTimeframes)
-		if policy.RefineTF == nil && base.RefineTF != nil {
-			policy.RefineTF = base.RefineTF
+		if policy.RefineTF == nil && !base.RefineTF.IsZero() {
+			policy.RefineTF = base.RefineTF.Selector()
 		}
 		if len(policy.Filters) > 0 {
 			plan.Unsupported = append(plan.Unsupported, unsupported("policy_filters_require_runtime_data", policyID, "", "", "run_policy filters cannot be evaluated without runtime market data"))
@@ -472,8 +472,8 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 		Source: orm.SeriesSourceKline, TargetExchange: symbol.Scope, TargetMarket: universe.label(symbol), TargetSymbol: symbol.Symbol,
 		Timeframe: tf, WarmupBars: max(0, strategy.WarmupNum), Fields: orm.DefaultKlineFields(), SeriesFields: []string{}, Reason: "primary",
 	})
-	if strategy.Policy.RefineTF == nil && strategy.RefineTF != nil {
-		strategy.Policy.RefineTF = strategy.RefineTF
+	if strategy.Policy.RefineTF == nil && !strategy.RefineTF.IsZero() {
+		strategy.Policy.RefineTF = strategy.RefineTF.Selector()
 	}
 	matchTF, panicText := refineTimeframe(strategyState, strategy.Name, tf)
 	if panicText != "" {

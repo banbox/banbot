@@ -95,8 +95,15 @@ func newFinHarness(t *testing.T, coreState *core.State, store *finFakeStore, ins
 	h.state.Core = coreState
 	h.state.SetFinLoader(store.load)
 	h.sub = FinSub(orm.FinIncome, "", "revenue", "net_income")
-	stgy := &TradeStrat{Name: "fin_demo", OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{h.sub} }}
-	stgy.OnData = func(s *StratJob, evt DataEvent) {
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "fin_demo",
+		},
+		Handlers: Handlers{
+			OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{h.sub} },
+		},
+	}
+	stgy.OnData = func(s *StratJob, evt *DataEvent) {
 		view := s.Fin(h.sub)
 		fields := s.Data(h.sub)
 		h.obs[evt.DoneMS] = finObs{endMS: evt.DoneMS, ok: view.OK(), warm: fields.IsWarmUp, periodEnd: view.PeriodEnd(),
@@ -121,7 +128,7 @@ func (h *finHarness) feed(from, to int64, warm bool) {
 		evt := finBar(h.job.Ins, ts, warm)
 		fields := h.job.Eng().SetData(evt)
 		h.job.Eng().SetWarmUp(evt.IsWarmUp)
-		h.job.Strat.OnData(h.job, DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: evt.Ins})
+		h.job.Strat.OnData(h.job, &DataEvent{DataFields: fields, Role: DataRoleMain, Symbol: evt.Ins})
 	}
 }
 
@@ -340,9 +347,16 @@ func TestFinViewTTMCrossInstrumentAndValuation(t *testing.T) {
 	subPeer.Ins = peer
 	subVal := FinSub(orm.FinValuation, "", "pe", "float_shares")
 	subRep := FinSub(orm.FinIncome, "")
-	stgy := &TradeStrat{Name: "fin_multi", OnDataSubs: func(*StratJob) []*DataSub {
-		return []*DataSub{subTTM, subPeer, subVal, subRep}
-	}}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "fin_multi",
+		},
+		Handlers: Handlers{
+			OnDataSubs: func(*StratJob) []*DataSub {
+				return []*DataSub{subTTM, subPeer, subVal, subRep}
+			},
+		},
+	}
 	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: own, TimeFrame: "1d"}
 	job.DataHub = newJobDataHub(job)
 	step := func(day int64) { job.Eng().SetData(finBar(own, day, false)) }
@@ -408,7 +422,15 @@ func TestFinViewAdvancesOnInitBar(t *testing.T) {
 	state := NewState()
 	state.SetFinLoader(store.load)
 	sub := FinSub(orm.FinIncome, "", "revenue")
-	stgy := &TradeStrat{Name: "fin_onbar", OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} }, OnBar: func(*StratJob) {}}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "fin_onbar",
+		},
+		Handlers: Handlers{
+			OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} },
+			OnBar:      func(*StratJob) {},
+		},
+	}
 	job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: ins, TimeFrame: "1d", Env: &ta.BarEnv{}}
 	job.DataHub = newJobDataHub(job)
 	bar := func(day int64, warm bool) float64 {
@@ -435,7 +457,14 @@ func TestFinSubsAreNotFeedSubscriptions(t *testing.T) {
 	ref := FinSub(orm.FinValuation, "")
 	ref.Ins = other
 	funding := &DataSub{Source: "funding_rate", TimeFrame: "8h"}
-	stgy := &TradeStrat{Name: "fin_subs", OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{fin, funding, ref} }}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "fin_subs",
+		},
+		Handlers: Handlers{
+			OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{fin, funding, ref} },
+		},
+	}
 	job := &StratJob{Strat: stgy, Ins: ins, TimeFrame: "1d"}
 	feed := CollectDataSubs(job)
 	if len(feed) != 1 || feed[0].Source != "funding_rate" {
@@ -496,7 +525,15 @@ func TestFinStoreSharingAndLoads(t *testing.T) {
 	}
 	newJob := func(ins *orm.Instrument, account string, fields ...string) (*StratJob, *DataSub) {
 		sub := FinSub(orm.FinIncome, "", fields...)
-		stgy := &TradeStrat{Name: "fin_share", WarmupNum: 10, OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} }}
+		stgy := &TradeStrat{
+			Spec: Spec{
+				Name:      "fin_share",
+				WarmupNum: 10,
+			},
+			Handlers: Handlers{
+				OnDataSubs: func(*StratJob) []*DataSub { return []*DataSub{sub} },
+			},
+		}
 		job := &StratJob{rt: &jobRuntime{state: state}, Strat: stgy, Ins: ins, TimeFrame: "1d", Account: account}
 		job.DataHub = newJobDataHub(job)
 		return job, sub
@@ -594,7 +631,11 @@ func finBenchJob(tb testing.TB, withFin bool) (*StratJob, int64) {
 		Period: orm.FinPeriodDaily, Items: map[string]float64{"pe": 10}})
 	state := NewState()
 	state.SetFinLoader(store.load)
-	stgy := &TradeStrat{Name: "fin_bench"}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "fin_bench",
+		},
+	}
 	if withFin {
 		subs := []*DataSub{FinSub(orm.FinIncome, "", "revenue"), FinSub(orm.FinValuation, "", "pe")}
 		stgy.OnDataSubs = func(*StratJob) []*DataSub { return subs }

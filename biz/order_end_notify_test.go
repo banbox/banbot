@@ -25,38 +25,42 @@ func TestBacktestRejectedEntryNotifiesOnOrderChange(t *testing.T) {
 	strat.RegisterStrategy("bl:pending_flag", func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		pending := false
 		return &strat.TradeStrat{
-			WarmupNum:     blWarmBars,
-			RunTimeFrames: []string{blTF},
-			EachMaxLong:   0,
-			EachMaxShort:  -1,
-			OnBar: func(s *strat.StratJob) {
-				if s.Ins.Symbol != blSymbols[0] || s.Env.BarNum%10 != 0 || pending || s.IsWarmUp {
-					return
-				}
-				cost := 20.0
-				if opens == 0 {
-					cost = 1e7 // far beyond the wallet: refused at fill with insufficient_funds
-				}
-				err := s.OpenOrder(&strat.EnterReq{Tag: "dca", LegalCost: cost})
-				if err == nil {
-					pending = true
-					opens++
-				}
+			Spec: strat.Spec{
+				WarmupNum:     blWarmBars,
+				RunTimeFrames: []string{blTF},
+				EachMaxLong:   0,
+				EachMaxShort:  -1,
 			},
-			OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chg int) {
-				events = append(events, seen{chg, od.Enter.Filled, od.ExitTag, od.Reject()})
-				switch chg {
-				case strat.OdChgEnterFill:
-					pending = false
-					fills++
-				case strat.OdChgExitFill:
-					if od.Enter.Filled == 0 {
+			Handlers: strat.Handlers{
+				OnBar: func(s *strat.StratJob) {
+					if s.Ins.Symbol != blSymbols[0] || s.Env.BarNum%10 != 0 || pending || s.IsWarmUp {
+						return
+					}
+					cost := 20.0
+					if opens == 0 {
+						cost = 1e7 // far beyond the wallet: refused at fill with insufficient_funds
+					}
+					err := s.OpenOrder(&strat.EnterReq{Tag: "dca", LegalCost: cost})
+					if err == nil {
+						pending = true
+						opens++
+					}
+				},
+				OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chg int) {
+					events = append(events, seen{chg, od.Enter.Filled, od.ExitTag, od.Reject()})
+					switch chg {
+					case strat.OdChgEnterFill:
 						pending = false
-						if od.Reject() == "insufficient_funds" {
-							rejects++
+						fills++
+					case strat.OdChgExitFill:
+						if od.Enter.Filled == 0 {
+							pending = false
+							if od.Reject() == "insufficient_funds" {
+								rejects++
+							}
 						}
 					}
-				}
+				},
 			},
 		}
 	})
@@ -91,17 +95,21 @@ func runEndStrategy(t *testing.T, name string, onBar func(s *strat.StratJob, n *
 	opened := 0
 	strat.RegisterStrategy(name, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			WarmupNum:     blWarmBars,
-			RunTimeFrames: []string{blTF},
-			EachMaxLong:   0,
-			EachMaxShort:  0,
-			OnBar: func(s *strat.StratJob) {
-				if s.Ins.Symbol == blSymbols[0] && !s.IsWarmUp {
-					onBar(s, &opened)
-				}
+			Spec: strat.Spec{
+				WarmupNum:     blWarmBars,
+				RunTimeFrames: []string{blTF},
+				EachMaxLong:   0,
+				EachMaxShort:  0,
 			},
-			OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chg int) {
-				events = append(events, endEvt{chg, od.ExitTag, od.Enter.Filled, int(od.Status)})
+			Handlers: strat.Handlers{
+				OnBar: func(s *strat.StratJob) {
+					if s.Ins.Symbol == blSymbols[0] && !s.IsWarmUp {
+						onBar(s, &opened)
+					}
+				},
+				OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chg int) {
+					events = append(events, endEvt{chg, od.ExitTag, od.Enter.Filled, int(od.Status)})
+				},
 			},
 		}
 	})

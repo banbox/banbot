@@ -1,4 +1,4 @@
-package strat
+package perf
 
 import (
 	"testing"

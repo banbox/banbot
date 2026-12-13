@@ -74,7 +74,11 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	if err := account.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
 		t.Fatal(err)
 	}
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: instrument.ID}, TimeFrame: "1m", Account: "default"}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}, Ins: &orm.Instrument{ID: 1, Symbol: instrument.ID}, TimeFrame: "1m", Account: "default"}
 	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	job.ExgStopLoss = true

@@ -126,7 +126,11 @@ func newAdjRun(t *testing.T, live bool) *adjRun {
 }
 
 func (r *adjRun) add(ins *orm.Instrument, raw []*orm.DataSeries, line *orm.FactorLine, mode int) *SeriesFeeder {
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "s"}, Ins: ins, TimeFrame: "1m", Account: "acc",
+	job := &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "s",
+		},
+	}, Ins: ins, TimeFrame: "1m", Account: "acc",
 		LongSLPrice: 90, LongTPPrice: 120, DataHub: strat.NewDataHub()}
 	r.jobs[ins.ID] = job
 	r.state.SetJobMap("acc", strat.Key(ins, "1m"), map[string]*strat.StratJob{"s": job})

@@ -108,7 +108,12 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	emptyCore.SetMode(core.ModeBacktest)
 	emptyClock := btime.NewClockState(true, nil)
 	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(&config.Config{}, ""), Symbols: orm.NewCatalog()})
-	zeroJob := &StratJob{Strat: &TradeStrat{Name: "zero", runtimeExplicit: true}, Account: "default"}
+	zeroJob := &StratJob{Strat: &TradeStrat{
+		runtimeExplicit: true,
+		Spec: Spec{
+			Name: "zero",
+		},
+	}, Account: "default"}
 	zeroJob.Eng().BindRuntimeState(emptyState, emptyCore, emptyClock)
 	if got := zeroJob.AccountEquity(); got != core.AmtDust {
 		t.Fatalf("zero-config AccountEquity() = %v, want %v", got, core.AmtDust)
@@ -129,7 +134,13 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	}
 	stateWithWallet := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(cfgWithWallet, ""), Symbols: orm.NewCatalog()})
 	job := &StratJob{
-		Strat:   &TradeStrat{Name: "wallet_fb", runtimeConfig: cfgWithWallet, runtimeExplicit: true},
+		Strat: &TradeStrat{
+			runtimeConfig:   cfgWithWallet,
+			runtimeExplicit: true,
+			Spec: Spec{
+				Name: "wallet_fb",
+			},
+		},
 		Account: "default",
 	}
 	job.Eng().BindRuntimeState(stateWithWallet, emptyCore, emptyClock)
@@ -147,7 +158,13 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	}
 	stateStake := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(cfgStakeOnly, ""), Symbols: orm.NewCatalog()})
 	stakeJob := &StratJob{
-		Strat:   &TradeStrat{Name: "stake_fb", runtimeConfig: cfgStakeOnly, runtimeExplicit: true},
+		Strat: &TradeStrat{
+			runtimeConfig:   cfgStakeOnly,
+			runtimeExplicit: true,
+			Spec: Spec{
+				Name: "stake_fb",
+			},
+		},
 		Account: "default",
 	}
 	stakeJob.Eng().BindRuntimeState(stateStake, emptyCore, emptyClock)
@@ -190,7 +207,13 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 
 	// Another job on the same runtime & account shares the same High-Water Mark.
 	peerJob := &StratJob{
-		Strat:   &TradeStrat{Name: "peer", runtimeConfig: cfgWithWallet, runtimeExplicit: true},
+		Strat: &TradeStrat{
+			runtimeConfig:   cfgWithWallet,
+			runtimeExplicit: true,
+			Spec: Spec{
+				Name: "peer",
+			},
+		},
 		Account: "default",
 	}
 	peerJob.Eng().BindRuntimeState(stateWithWallet, emptyCore, emptyClock)
@@ -260,11 +283,13 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 	}
 
 	stgy := &TradeStrat{
-		Name:            "test:risk",
 		runtimeConfig:   cfg,
 		runtimeCore:     coreState,
 		runtimeClock:    clock,
 		runtimeExplicit: true,
+		Spec: Spec{
+			Name: "test:risk",
+		},
 	}
 	job := &StratJob{rt: &jobRuntime{symbols: symbols},
 		Strat:         stgy,

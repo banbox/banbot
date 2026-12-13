@@ -94,28 +94,51 @@ func (f stateFundamentals) LoadFundamentals(ctx context.Context, jobs []series.D
 
 // OnWsTrades delivers pushed trades to the strategy.
 func (j *StratJob) OnWsTrades(symbol string, trades []*banexg.Trade) {
+	if j.Strat.OnData == nil {
+		return
+	}
 	num1, num2 := GetJobInOutNum(j)
-	j.Strat.OnWsTrades(j, symbol, trades)
+	ev := j.event(DataRoleTrades, nil, j.wsInstrument(symbol), nil)
+	ev.Trades = trades
+	j.Strat.OnData(j, ev)
 	CheckJobInOutNum(j, "OnWsTrades", num1, num2)
+}
+
+// wsInstrument resolves the pushed symbol of a trade batch: the job's own instrument unless it names another.
+func (j *StratJob) wsInstrument(symbol string) *orm.Instrument {
+	if j.Ins != nil && (symbol == "" || j.Ins.Symbol == symbol) {
+		return j.Ins
+	}
+	if st := j.jobState(); st != nil {
+		if ins, err := st.refInstrument(j.Ins, symbol, ""); err == nil {
+			return ins
+		}
+	}
+	return j.Ins
 }
 
 // OnWsDepth delivers a pushed order book to the strategy.
 func (j *StratJob) OnWsDepth(dep *banexg.OrderBook) {
+	if j.Strat.OnData == nil {
+		return
+	}
 	num1, num2 := GetJobInOutNum(j)
-	j.Strat.OnWsDepth(j, dep)
+	ev := j.event(DataRoleDepth, nil, j.Ins, nil)
+	ev.Depth = dep
+	j.Strat.OnData(j, ev)
 	CheckJobInOutNum(j, "OnWsDepth", num1, num2)
 }
 
 // OnWsSeries delivers a pushed kline row to the strategy.
 func (j *StratJob) OnWsSeries(exs *orm.Instrument, row *orm.DataSeries, view *orm.SeriesOHLCV) {
-	num1, num2 := GetJobInOutNum(j)
-	if j.Strat.OnWsData != nil {
-		j.Strat.OnWsData(j, row)
-		CheckJobInOutNum(j, "OnWsData", num1, num2)
-	} else {
-		j.Strat.OnWsKline(j, exs.Symbol, view.Bar())
-		CheckJobInOutNum(j, "OnWsKline", num1, num2)
+	if j.Strat.OnData == nil {
+		return
 	}
+	num1, num2 := GetJobInOutNum(j)
+	ev := j.event(DataRoleLive, nil, exs, nil)
+	ev.Row, ev.View = row, view
+	j.Strat.OnData(j, ev)
+	CheckJobInOutNum(j, "OnWsSeries", num1, num2)
 }
 
 // DataJobs views jobs as the data layer's series.DataJob list.

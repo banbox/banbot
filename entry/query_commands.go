@@ -5,12 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +16,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/strat"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -102,17 +99,10 @@ func newValidateConfigCommand() *cobra.Command {
 }
 
 func newQueryListStratsCommand() *cobra.Command {
-	cmd := strat.NewListStratsCommand()
+	cmd := newListStratsCommand()
 	addJSONQuery(cmd, func(cmd *cobra.Command, _ []string) (any, error) {
 		prefix, _ := cmd.Flags().GetString("prefix")
-		names := slices.Sorted(maps.Keys(strat.SnapshotStrategyFactories()))
-		matches := make([]string, 0, len(names))
-		for _, name := range names {
-			if strings.HasPrefix(name, prefix) {
-				matches = append(matches, name)
-			}
-		}
-		return matches, nil
+		return registeredStrategyNames(prefix), nil
 	})
 	return cmd
 }

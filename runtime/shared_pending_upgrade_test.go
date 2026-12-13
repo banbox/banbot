@@ -48,7 +48,11 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	before := f.adapter.Metrics().Fills
 	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	manager := biz.GetOdMgr(rt.Trading, "default").(*biz.SharedOrderMgr)
-	f.job = &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
+	f.job = &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
 	f.job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	f.job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {

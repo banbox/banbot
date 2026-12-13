@@ -36,41 +36,45 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	stake := pol.Def("stake", 0, nil)
 	pol.Require(fast >= 1 && fast < slow, "fast must be at least 1 and smaller than slow")
 	return &strat.TradeStrat{
-		WarmupNum:    slow + 2,
-		EachMaxLong:  1,
-		EachMaxShort: 1,
-		OnBar: func(s *strat.StratJob) {
-			closes := s.Env.Close
-			fastMA, slowMA := ta.SMA(closes, fast), ta.SMA(closes, slow)
-			f, sl := fastMA.Get(0), slowMA.Get(0)
-			if f != f || sl != sl { // NaN: not enough bars yet
-				return
-			}
-			if f < sl && len(s.LongOrders) > 0 {
-				_ = s.CloseOrders(&strat.ExitReq{Tag: "ma_down", Dirt: core.OdDirtLong})
-			}
-			if f > sl && len(s.ShortOrders) > 0 {
-				_ = s.CloseOrders(&strat.ExitReq{Tag: "ma_up", Dirt: core.OdDirtShort})
-			}
-			switch ta.Cross(fastMA, slowMA) {
-			case 1:
-				if len(s.LongOrders) == 0 {
-					_ = s.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: stake})
-				}
-			case -1:
-				if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
-					_ = s.OpenOrder(&strat.EnterReq{Tag: "ma_down", Short: true, LegalCost: stake})
-				}
-			}
+		Spec: strat.Spec{
+			WarmupNum:    slow + 2,
+			EachMaxLong:  1,
+			EachMaxShort: 1,
 		},
-		OnEvent: func(s *strat.StratJob, evt *strat.Event) {
-			if evt.Kind != strat.EvtOrderRejected {
-				return
-			}
-			r := evt.Reject
-			log.Warn("order rejected", zap.String("strat", "ma_cross"), zap.String("pair", s.Ins.Symbol),
-				zap.String("reason", r.Reason), zap.Bool("enter", r.Enter), zap.Bool("short", r.Short),
-				zap.String("tag", r.Tag), zap.Float64("cost", r.Cost), zap.Float64("qty", r.Qty))
+		Handlers: strat.Handlers{
+			OnBar: func(s *strat.StratJob) {
+				closes := s.Env.Close
+				fastMA, slowMA := ta.SMA(closes, fast), ta.SMA(closes, slow)
+				f, sl := fastMA.Get(0), slowMA.Get(0)
+				if f != f || sl != sl { // NaN: not enough bars yet
+					return
+				}
+				if f < sl && len(s.LongOrders) > 0 {
+					_ = s.CloseOrders(&strat.ExitReq{Tag: "ma_down", Dirt: core.OdDirtLong})
+				}
+				if f > sl && len(s.ShortOrders) > 0 {
+					_ = s.CloseOrders(&strat.ExitReq{Tag: "ma_up", Dirt: core.OdDirtShort})
+				}
+				switch ta.Cross(fastMA, slowMA) {
+				case 1:
+					if len(s.LongOrders) == 0 {
+						_ = s.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: stake})
+					}
+				case -1:
+					if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
+						_ = s.OpenOrder(&strat.EnterReq{Tag: "ma_down", Short: true, LegalCost: stake})
+					}
+				}
+			},
+			OnEvent: func(s *strat.StratJob, evt *strat.Event) {
+				if evt.Kind != strat.EvtOrderRejected {
+					return
+				}
+				r := evt.Reject
+				log.Warn("order rejected", zap.String("strat", "ma_cross"), zap.String("pair", s.Ins.Symbol),
+					zap.String("reason", r.Reason), zap.Bool("enter", r.Enter), zap.Bool("short", r.Short),
+					zap.String("tag", r.Tag), zap.Float64("cost", r.Cost), zap.Float64("qty", r.Qty))
+			},
 		},
 	}
 }

@@ -58,52 +58,56 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 
 	strat.RegisterStrategy(stratID, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			WarmupNum:    5,
-			EachMaxLong:  1,
-			EachMaxShort: 0,
-			OnStartUp: func(s *strat.StratJob) {
-				seenJobs = append(seenJobs, s.Ins.Symbol)
+			Spec: strat.Spec{
+				WarmupNum:    5,
+				EachMaxLong:  1,
+				EachMaxShort: 0,
 			},
-			OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{s.RefKlineSub(refSym, refTF, 5)}
-			},
-			OnData: strat.RouteData(strat.DataHandlers{
-				Info: func(s *strat.StratJob, d strat.DataEvent) {
-					if !d.Closed {
-						return
-					}
-					if btcEnv := s.RefEnv(refSym, refTF); btcEnv != nil {
-						_ = ta.SMA(btcEnv.Close, 3)
-						_ = ta.ATR(btcEnv.High, btcEnv.Low, btcEnv.Close, 3)
-					}
+			Handlers: strat.Handlers{
+				OnStartUp: func(s *strat.StratJob) {
+					seenJobs = append(seenJobs, s.Ins.Symbol)
 				},
-				Main: func(s *strat.StratJob, d strat.DataEvent) {
-					btcEnv := s.RefEnv(refSym, refTF)
-					if btcEnv == nil {
-						return
-					}
-					btcSMA := ta.SMA(btcEnv.Close, 3).Get(0)
-					btcATR := ta.ATR(btcEnv.High, btcEnv.Low, btcEnv.Close, 3).Get(0)
-					if s.IsWarmUp || !d.Closed || math.IsNaN(btcSMA) || math.IsNaN(btcATR) {
-						return
-					}
-					if btcEnv.Close.Get(0) > btcSMA {
-						bullChecks++
-						if s.GetOrderNum(0) == 0 && len(s.Entrys) == 0 {
-							if oErr := s.OpenOrder(&strat.EnterReq{Tag: "btc_bull_eth_long", LegalCost: 200}); oErr != nil {
-								t.Errorf("ETH OpenOrder failed: %v", oErr)
+				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{s.RefKlineSub(refSym, refTF, 5)}
+				},
+				OnData: strat.RouteData(strat.DataHandlers{
+					Info: func(s *strat.StratJob, d *strat.DataEvent) {
+						if !d.Closed {
+							return
+						}
+						if btcEnv := s.RefEnv(refSym, refTF); btcEnv != nil {
+							_ = ta.SMA(btcEnv.Close, 3)
+							_ = ta.ATR(btcEnv.High, btcEnv.Low, btcEnv.Close, 3)
+						}
+					},
+					Main: func(s *strat.StratJob, d *strat.DataEvent) {
+						btcEnv := s.RefEnv(refSym, refTF)
+						if btcEnv == nil {
+							return
+						}
+						btcSMA := ta.SMA(btcEnv.Close, 3).Get(0)
+						btcATR := ta.ATR(btcEnv.High, btcEnv.Low, btcEnv.Close, 3).Get(0)
+						if s.IsWarmUp || !d.Closed || math.IsNaN(btcSMA) || math.IsNaN(btcATR) {
+							return
+						}
+						if btcEnv.Close.Get(0) > btcSMA {
+							bullChecks++
+							if s.GetOrderNum(0) == 0 && len(s.Entrys) == 0 {
+								if oErr := s.OpenOrder(&strat.EnterReq{Tag: "btc_bull_eth_long", LegalCost: 200}); oErr != nil {
+									t.Errorf("ETH OpenOrder failed: %v", oErr)
+								}
+							}
+						} else {
+							bearChecks++
+							if s.GetOrderNum(1) > 0 {
+								if cErr := s.CloseOrders(&strat.ExitReq{Tag: "btc_bear_exit", Dirt: core.OdDirtLong}); cErr != nil {
+									t.Errorf("ETH CloseOrders failed: %v", cErr)
+								}
 							}
 						}
-					} else {
-						bearChecks++
-						if s.GetOrderNum(1) > 0 {
-							if cErr := s.CloseOrders(&strat.ExitReq{Tag: "btc_bear_exit", Dirt: core.OdDirtLong}); cErr != nil {
-								t.Errorf("ETH CloseOrders failed: %v", cErr)
-							}
-						}
-					}
-				},
-			}),
+					},
+				}),
+			},
 		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(stratID) })

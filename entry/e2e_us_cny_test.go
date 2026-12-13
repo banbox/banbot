@@ -131,14 +131,23 @@ run_policy:
     pairs: [%s]
 `, strings.Join([]string{aapl.Symbol, frac.Symbol, shrt.Symbol}, ", "))
 		return &e2eSetup{Config: cfg, TimeStart: "2024-06-17T04:00:00Z", TimeEnd: "2024-06-22T04:00:00Z",
-			Script: &strat.TradeStrat{WarmupNum: 1, EachMaxLong: 3, EachMaxShort: 3, OnBar: func(s *strat.StratJob) {
-				key := time.UnixMilli(s.Env.TimeStop).In(ny).Format("2006-01-02 15:04")
-				for _, st := range steps {
-					if st.sym == s.Ins.Symbol && st.at == key {
-						st.do(s)
-					}
-				}
-			}},
+			Script: &strat.TradeStrat{
+				Spec: strat.Spec{
+					WarmupNum:    1,
+					EachMaxLong:  3,
+					EachMaxShort: 3,
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						key := time.UnixMilli(s.Env.TimeStop).In(ny).Format("2006-01-02 15:04")
+						for _, st := range steps {
+							if st.sym == s.Ins.Symbol && st.at == key {
+								st.do(s)
+							}
+						}
+					},
+				},
+			},
 			Checks: func(t *testing.T, res *e2eResult) { checkUSCNY(t, env, res) },
 		}
 	})

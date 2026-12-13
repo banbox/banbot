@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banexg"
 )
 
 func TestExplicitStrategyStateUsesOwnSelectionClockAndStrictMode(t *testing.T) {
@@ -139,7 +138,9 @@ func TestExplicitStrategyReadsRuntimeStakeAmount(t *testing.T) {
 	book := rtenv.NewAccountBook(accounts)
 	state.BindRuntimeAccounts(book)
 	job := &StratJob{rt: &jobRuntime{state: state},
-		Strat:   &TradeStrat{runtimeConfig: cfg},
+		Strat: &TradeStrat{
+			runtimeConfig: cfg,
+		},
 		Account: "live",
 	}
 	if got := job.Strat.GetStakeAmount(job); got != 42 {
@@ -215,9 +216,16 @@ func TestExplicitStrategyStateProjectsOnlyItsKlineFields(t *testing.T) {
 		state := NewState()
 		job := &StratJob{
 			Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
-			Strat: &TradeStrat{Name: "job", OnDataSubs: func(*StratJob) []*DataSub {
-				return []*DataSub{{Source: orm.SeriesSourceKline, Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: tf, Fields: []string{field}}}
-			}},
+			Strat: &TradeStrat{
+				Spec: Spec{
+					Name: "job",
+				},
+				Handlers: Handlers{
+					OnDataSubs: func(*StratJob) []*DataSub {
+						return []*DataSub{{Source: orm.SeriesSourceKline, Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: tf, Fields: []string{field}}}
+					},
+				},
+			},
 		}
 		state.SetInfoJobMap("default", series.DataSubKey(orm.SeriesSourceKline, sid, tf), job)
 		return state
@@ -253,7 +261,11 @@ func TestStateRegistriesAreIndependent(t *testing.T) {
 	first.wsSubJobs["first"] = nil
 	first.AccOdSubs["first"] = []FnOdChange{nil}
 	first.AccFailOpens["first"] = map[string]int{"reason": 1}
-	first.SetCachedStrategy("first", &TradeStrat{Name: "first"})
+	first.SetCachedStrategy("first", &TradeStrat{
+		Spec: Spec{
+			Name: "first",
+		},
+	})
 
 	if len(second.versions) != 0 || len(second.envs) != 0 || len(second.tmpEnvs) != 0 ||
 		len(second.accJobs) != 0 || len(second.accInfoJobs) != 0 || len(second.pairStrats) != 0 ||
@@ -284,8 +296,16 @@ func TestStateResetIsLocal(t *testing.T) {
 	second.AddOdSub("second", nil)
 	first.AddAccFailOpen("first", "reason")
 	second.AddAccFailOpen("second", "reason")
-	first.SetCachedStrategy("first", &TradeStrat{Name: "first"})
-	second.SetCachedStrategy("second", &TradeStrat{Name: "second"})
+	first.SetCachedStrategy("first", &TradeStrat{
+		Spec: Spec{
+			Name: "first",
+		},
+	})
+	second.SetCachedStrategy("second", &TradeStrat{
+		Spec: Spec{
+			Name: "second",
+		},
+	})
 	first.WsSubUnWatch = func(map[string][]int32) {}
 
 	first.Reset()
@@ -309,10 +329,14 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 	exits := 0
 	RegisterStrategy(name, func(*config.RunPolicyConfig) *TradeStrat {
 		return &TradeStrat{
-			WsSubs:     map[string]string{core.WsSubTrade: "_cur_"},
-			OnWsTrades: func(*StratJob, string, []*banexg.Trade) {},
-			OnStratExit: func() {
-				exits++
+			Spec: Spec{
+				WsSubs: []WsSub{{Kind: WsTrade, Pairs: []string{"_cur_"}}},
+			},
+			Handlers: Handlers{
+				OnData: func(*StratJob, *DataEvent) {},
+				OnStratExit: func() {
+					exits++
+				},
 			},
 		}
 	})
@@ -334,11 +358,11 @@ func TestExplicitStrategyStatesUseIndependentCacheAndCleanup(t *testing.T) {
 	if first.NewStrategy(policy) != firstStgy {
 		t.Fatal("state-local strategy cache missed an equivalent policy")
 	}
-	firstStgy.WsSubs[core.WsSubTrade] = "FIRST"
-	if secondStgy.WsSubs[core.WsSubTrade] != "_cur_" {
-		t.Fatal("explicit strategy websocket maps are shared")
+	firstStgy.WsSubs[0].Pairs[0] = "FIRST"
+	if secondStgy.WsSubs[0].Pairs[0] != "_cur_" {
+		t.Fatal("explicit strategy websocket subscriptions are shared")
 	}
-	firstStgy.WsSubs[core.WsSubTrade] = "_cur_"
+	firstStgy.WsSubs[0].Pairs[0] = "_cur_"
 
 	var firstUnwatch, secondUnwatch, legacyUnwatch int
 	first.WsSubUnWatch = func(map[string][]int32) { firstUnwatch++ }

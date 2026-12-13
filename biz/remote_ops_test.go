@@ -56,7 +56,12 @@ func remoteOpsFixture(t *testing.T) (*RemoteCommandService, *strat.StratJob, *re
 	policy := &config.RunPolicyConfig{}
 	policy.DefInt("period", 5, &core.Param{Min: 1, Max: 20})
 	job := &strat.StratJob{
-		Strat: &strat.TradeStrat{Name: jobID.Strategy, Policy: policy}, TimeFrame: jobID.TF, Env: env,
+		Strat: &strat.TradeStrat{
+			Policy: policy,
+			Spec: strat.Spec{
+				Name: jobID.Strategy,
+			},
+		}, TimeFrame: jobID.TF, Env: env,
 		Ins: &orm.Instrument{ID: jobID.Sid, Symbol: jobID.Pair, Kind: orm.KindPerp}, Account: "acc",
 	}
 	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)

@@ -93,7 +93,11 @@ func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
 
 	// Verify WarmupNum > 1500 automatically raises job DataHub capacity to WarmupNum + 100.
 	job := &StratJob{
-		Strat:     &TradeStrat{WarmupNum: 1800},
+		Strat: &TradeStrat{
+			Spec: Spec{
+				WarmupNum: 1800,
+			},
+		},
 		Ins:       exs,
 		TimeFrame: "15m",
 	}
@@ -265,7 +269,11 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 	symbols.BindMarkets(state.Markets)
 
 	job := &StratJob{rt: &jobRuntime{symbols: symbols, state: state, exchange: ex},
-		Strat:     &TradeStrat{WarmupNum: 120},
+		Strat: &TradeStrat{
+			Spec: Spec{
+				WarmupNum: 120,
+			},
+		},
 		Ins:       eth,
 		TimeFrame: "15m",
 	}

@@ -150,48 +150,52 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 
 	strat.RegisterStrategy(stratName, func(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			WarmupNum:    0,
-			EachMaxLong:  2,
-			EachMaxShort: 2,
-			OnData: strat.RouteData(strat.DataHandlers{
-				Main: func(s *strat.StratJob, d strat.DataEvent) {
-					barIdx := (d.TimeMS - baseMS) / 3600_000
-					rec := obs{
-						eq:  s.AccountEquity(),
-						ava: s.AvailableBalance(),
-						dd:  s.AccountDrawdown(),
-					}
-					if s.Ins.Symbol == symA {
-						if barIdx == 0 {
-							// Open BTC long with RiskRate=0.02 (2% of 10000 = $200 risk), SL distance = 10% (100 on 1000) => LegalCost = 2000, TakeProfit = 2000 (+100%, +$2000 profit).
-							req := &strat.EnterReq{Tag: "btc_long", RiskRate: 0.02, StopLossVal: 100, TakeProfit: 2000}
-							if oErr := s.OpenOrder(req); oErr != nil {
-								t.Errorf("BTC OpenOrder bar 0 fail: %v", oErr)
-							}
-							rec.cost = req.LegalCost
+			Spec: strat.Spec{
+				WarmupNum:    0,
+				EachMaxLong:  2,
+				EachMaxShort: 2,
+			},
+			Handlers: strat.Handlers{
+				OnData: strat.RouteData(strat.DataHandlers{
+					Main: func(s *strat.StratJob, d *strat.DataEvent) {
+						barIdx := (d.TimeMS - baseMS) / 3600_000
+						rec := obs{
+							eq:  s.AccountEquity(),
+							ava: s.AvailableBalance(),
+							dd:  s.AccountDrawdown(),
 						}
-						observedA[barIdx] = rec
-					} else if s.Ins.Symbol == symB {
-						if barIdx == 0 {
-							// Also open a small ETH long on bar 0 so multi-symbol open PnL coexists with BTC!
-							req := &strat.EnterReq{Tag: "eth_hold", LegalCost: 1000, StopLossVal: 20}
-							if oErr := s.OpenOrder(req); oErr != nil {
-								t.Errorf("ETH OpenOrder bar 0 fail: %v", oErr)
+						if s.Ins.Symbol == symA {
+							if barIdx == 0 {
+								// Open BTC long with RiskRate=0.02 (2% of 10000 = $200 risk), SL distance = 10% (100 on 1000) => LegalCost = 2000, TakeProfit = 2000 (+100%, +$2000 profit).
+								req := &strat.EnterReq{Tag: "btc_long", RiskRate: 0.02, StopLossVal: 100, TakeProfit: 2000}
+								if oErr := s.OpenOrder(req); oErr != nil {
+									t.Errorf("BTC OpenOrder bar 0 fail: %v", oErr)
+								}
+								rec.cost = req.LegalCost
 							}
-							rec.cost = req.LegalCost
-						} else if barIdx == 3 {
-							// At bar 3, BTC just hit TakeProfit (+2000 realized into wallet) in the SAME timestep!
-							// ETH sizes a new order with RiskRate=0.02, SL distance=10% => LegalCost must reflect compounded equity without double-counting BTC's old cached UnrealizedPOL!
-							req := &strat.EnterReq{Tag: "eth_compound", RiskRate: 0.02, StopLossVal: 10}
-							if oErr := s.OpenOrder(req); oErr != nil {
-								t.Errorf("ETH OpenOrder bar 3 fail: %v", oErr)
+							observedA[barIdx] = rec
+						} else if s.Ins.Symbol == symB {
+							if barIdx == 0 {
+								// Also open a small ETH long on bar 0 so multi-symbol open PnL coexists with BTC!
+								req := &strat.EnterReq{Tag: "eth_hold", LegalCost: 1000, StopLossVal: 20}
+								if oErr := s.OpenOrder(req); oErr != nil {
+									t.Errorf("ETH OpenOrder bar 0 fail: %v", oErr)
+								}
+								rec.cost = req.LegalCost
+							} else if barIdx == 3 {
+								// At bar 3, BTC just hit TakeProfit (+2000 realized into wallet) in the SAME timestep!
+								// ETH sizes a new order with RiskRate=0.02, SL distance=10% => LegalCost must reflect compounded equity without double-counting BTC's old cached UnrealizedPOL!
+								req := &strat.EnterReq{Tag: "eth_compound", RiskRate: 0.02, StopLossVal: 10}
+								if oErr := s.OpenOrder(req); oErr != nil {
+									t.Errorf("ETH OpenOrder bar 3 fail: %v", oErr)
+								}
+								rec.cost = req.LegalCost
 							}
-							rec.cost = req.LegalCost
+							observedB[barIdx] = rec
 						}
-						observedB[barIdx] = rec
-					}
-				},
-			}),
+					},
+				}),
+			},
 		}
 	})
 
@@ -348,7 +352,11 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			},
 		})
 
-		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{Name: "live"}}
+		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "live",
+			},
+		}}
 		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-10500) > 1e-9 || math.Abs(ava-7000) > 1e-9 || dd != 0 {
@@ -424,7 +432,11 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			t.Fatal(sErr)
 		}
 
-		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{Name: "spot"}}
+		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "spot",
+			},
+		}}
 		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		// Equity = 4000 USDT + 1 BTC * 7000 = 11000 (order Profit=+1000 is NOT double-counted).
@@ -486,7 +498,11 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 
 			ExecBinding: SharedExec(borrow, nil),
 		})
-		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{Name: "shared"}}
+		job := &strat.StratJob{Account: "default", Strat: &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "shared",
+			},
+		}}
 		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-20000) > 1e-9 || math.Abs(ava-20000) > 1e-9 || dd != 0 {

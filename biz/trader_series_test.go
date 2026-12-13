@@ -50,18 +50,19 @@ func TestOHLCVSeriesUsesOnDataWithMainRole(t *testing.T) {
 	dataCalls := 0
 	job := &strat.StratJob{
 		Strat: &strat.TradeStrat{
-			OnBar: func(s *strat.StratJob) { t.Fatal("OnBar must not run when OnData is set") },
-			OnData: func(s *strat.StratJob, data strat.DataEvent) {
-				dataCalls++
-				if !data.IsMain() || !data.IsKline() || data.Role != strat.DataRoleMain {
-					t.Fatalf("unexpected main data role: %v", data.Role)
-				}
-				if data.Symbol == nil || data.Symbol.ID != 11 {
-					t.Fatalf("unexpected main data symbol: %+v", data.Symbol)
-				}
-				if data.Float64("signal") != 2.5 {
-					t.Fatalf("OnData did not receive the processed field: %+v", data.Raw("signal"))
-				}
+			Handlers: strat.Handlers{
+				OnData: func(s *strat.StratJob, data *strat.DataEvent) {
+					dataCalls++
+					if !data.IsMain() || !data.IsKline() || data.Role != strat.DataRoleMain {
+						t.Fatalf("unexpected main data role: %v", data.Role)
+					}
+					if data.Symbol == nil || data.Symbol.ID != 11 {
+						t.Fatalf("unexpected main data symbol: %+v", data.Symbol)
+					}
+					if data.Float64("signal") != 2.5 {
+						t.Fatalf("OnData did not receive the processed field: %+v", data.Raw("signal"))
+					}
+				},
 			},
 		},
 		Env:       env,
@@ -104,13 +105,15 @@ func TestNonKlineOHLCVShapeTriggersOnlyOnData(t *testing.T) {
 	dataCalls := 0
 	job := &strat.StratJob{
 		Strat: &strat.TradeStrat{
-			OnData: func(_ *strat.StratJob, data strat.DataEvent) {
-				dataCalls++
-				if data.Role != strat.DataRoleCustom || data.IsKline() {
-					t.Fatalf("unexpected custom data role: %v", data.Role)
-				}
+			Handlers: strat.Handlers{
+				OnData: func(_ *strat.StratJob, data *strat.DataEvent) {
+					dataCalls++
+					if data.Role != strat.DataRoleCustom || data.IsKline() {
+						t.Fatalf("unexpected custom data role: %v", data.Role)
+					}
+				},
+				OnBar: func(_ *strat.StratJob) { t.Fatal("custom source must not enter OnBar") },
 			},
-			OnBar: func(_ *strat.StratJob) { t.Fatal("custom source must not enter OnBar") },
 		},
 		DataHub: strat.NewDataHub(),
 		Ins:     &orm.Instrument{ID: 11, Symbol: "CPI_US"},
@@ -128,7 +131,7 @@ func TestNonKlineOHLCVShapeTriggersOnlyOnData(t *testing.T) {
 	}
 }
 
-func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
+func TestPrimaryAndSideSubscriptionDoesNotDuplicateMainDelivery(t *testing.T) {
 	trader, deps := explicitTraderForTest(t)
 
 	exs := &orm.Instrument{ID: 11, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
@@ -140,13 +143,13 @@ func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
 	barCalls := 0
 	job := &strat.StratJob{
 		Strat: &strat.TradeStrat{
-			OnData: func(_ *strat.StratJob, data strat.DataEvent) {
-				dataCalls++
-				if data.Role != strat.DataRoleMain {
-					t.Fatalf("unexpected duplicate subscription role: %v", data.Role)
-				}
+			Handlers: strat.Handlers{
+				OnData: func(_ *strat.StratJob, data *strat.DataEvent) {
+					dataCalls++
+					t.Fatalf("the main bar must reach OnBar only, got role %v", data.Role)
+				},
+				OnBar: func(_ *strat.StratJob) { barCalls++ },
 			},
-			OnBar: func(_ *strat.StratJob) { barCalls++ },
 		},
 		Env: env, DataHub: strat.NewDataHub(), Ins: exs, TimeFrame: "1m", Account: config.DefAcc,
 	}
@@ -156,8 +159,8 @@ func TestPrimaryAndSideSubscriptionDoesNotDuplicateOnData(t *testing.T) {
 	if err := trader.onAccountDataSeries(&accountRun{key: config.DefAcc, name: config.DefAcc, mgr: trader.orderManager(config.DefAcc)}, env, evt, nil, false); err != nil {
 		t.Fatalf("onAccountDataSeries returned error: %v", err)
 	}
-	if dataCalls != 1 || barCalls != 0 {
-		t.Fatalf("expected one OnData dispatch, got data=%d bar=%d", dataCalls, barCalls)
+	if dataCalls != 0 || barCalls != 1 {
+		t.Fatalf("expected one OnBar dispatch and no OnData, got data=%d bar=%d", dataCalls, barCalls)
 	}
 }
 
@@ -167,12 +170,16 @@ func TestTraderRuntimeUsesOwnedSymbolStateForSIDOnlySeries(t *testing.T) {
 	var got []string
 	newJob := func() *strat.StratJob {
 		return &strat.StratJob{
-			Strat: &strat.TradeStrat{OnData: func(_ *strat.StratJob, data strat.DataEvent) {
-				if data.Symbol == nil {
-					t.Fatal("OnData received no resolved symbol")
-				}
-				got = append(got, data.Symbol.Symbol)
-			}},
+			Strat: &strat.TradeStrat{
+				Handlers: strat.Handlers{
+					OnData: func(_ *strat.StratJob, data *strat.DataEvent) {
+						if data.Symbol == nil {
+							t.Fatal("OnData received no resolved symbol")
+						}
+						got = append(got, data.Symbol.Symbol)
+					},
+				},
+			},
 			DataHub: strat.NewDataHub(),
 		}
 	}
@@ -219,7 +226,11 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 	strategies := strat.NewState()
 	calls := 0
 	strategies.SetInfoJobMap(account, subKey, &strat.StratJob{
-		Strat:   &strat.TradeStrat{OnData: func(*strat.StratJob, strat.DataEvent) { calls++ }},
+		Strat: &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnData: func(*strat.StratJob, *strat.DataEvent) { calls++ },
+			},
+		},
 		DataHub: strat.NewDataHub(),
 	})
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
@@ -288,12 +299,16 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 	strategies.SetInfoJobMap(account, series.DataSubKey(orm.SeriesSourceKline, spot.ID, timeframe),
 		&strat.StratJob{
 			Ins: spot,
-			Strat: &strat.TradeStrat{OnData: func(_ *strat.StratJob, event strat.DataEvent) {
-				if event.Symbol == nil || event.Symbol.Kind != spot.Kind {
-					t.Fatalf("reference delivered with wrong symbol: %+v", event.Symbol)
-				}
-				roles = append(roles, event.Role)
-			}},
+			Strat: &strat.TradeStrat{
+				Handlers: strat.Handlers{
+					OnData: func(_ *strat.StratJob, event *strat.DataEvent) {
+						if event.Symbol == nil || event.Symbol.Kind != spot.Kind {
+							t.Fatalf("reference delivered with wrong symbol: %+v", event.Symbol)
+						}
+						roles = append(roles, event.Role)
+					},
+				},
+			},
 			DataHub: strat.NewDataHub(),
 		},
 	)

@@ -82,7 +82,11 @@ func newSalvageRig(t *testing.T) *salvageRig {
 	}
 	t.Cleanup(func() { mgr.CleanUp() })
 	f.manager = mgr
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
 	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err = mgr.BindJobs([]*strat.StratJob{job}); err != nil {

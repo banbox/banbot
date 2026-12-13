@@ -45,7 +45,11 @@ func newLiveHooksFixture(t *testing.T, setup func(*strat.TradeStrat), mods ...fu
 		t.Fatal(err)
 	}
 	sub := &series.DataSub{Source: orm.SeriesSourceKline, Ins: symbol, TimeFrame: "1m"}
-	stg := &strat.TradeStrat{Name: "legacy"}
+	stg := &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}
 	setup(stg)
 	job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: "1m", Strat: stg, Env: &ta.BarEnv{Exchange: "observer", MarketType: "linear", Symbol: "BTC", TimeFrame: "1m", TFMSecs: 60000}}
 	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
@@ -73,7 +77,7 @@ func TestLiveDerivedTimeoutWithoutAnotherBar(t *testing.T) {
 		sub = strat.NewDeriveSub(&derive.Spec{TimeFrame: "1m", MaxWaitMS: 100,
 			Outputs: []derive.Output{{Name: "value", Expr: `"_cur_" - "ETH"`}}})
 		stg.OnData = strat.RouteData(strat.DataHandlers{
-			Derived: func(job *strat.StratJob, evt strat.DataEvent) {
+			Derived: func(job *strat.StratJob, evt *strat.DataEvent) {
 				if !evt.IsWarmUp && evt.Int64("stale") == 1 && evt.Float64("value") == 22 && job.Data(sub) == evt.DataFields {
 					got.Store(evt.DoneMS)
 				}
@@ -200,7 +204,7 @@ func TestExecutionPathBatchTimerIsStoppedOnClose(t *testing.T) {
 }
 
 func TestExecutionPathWithoutBatchStrategiesArmsNoTimers(t *testing.T) {
-	x := newLiveHooksFixture(t, func(s *strat.TradeStrat) { s.OnData = func(*strat.StratJob, strat.DataEvent) {} })
+	x := newLiveHooksFixture(t, func(s *strat.TradeStrat) { s.OnData = func(*strat.StratJob, *strat.DataEvent) {} })
 	x.feed(t, x.bar(0, false))
 	h := lookupLiveHooks(x.f.rt)
 	h.mu.Lock()
@@ -242,7 +246,7 @@ func TestExecutionPathShutdownHooksWaitForRunningFeedAndSurvivePanic(t *testing.
 }
 
 func TestSeriesObserverReceivesLiveRowsSkipsWarmupAndIsolatesFailures(t *testing.T) {
-	x := newLiveHooksFixture(t, func(s *strat.TradeStrat) { s.OnData = func(*strat.StratJob, strat.DataEvent) {} })
+	x := newLiveHooksFixture(t, func(s *strat.TradeStrat) { s.OnData = func(*strat.StratJob, *strat.DataEvent) {} })
 	var mu sync.Mutex
 	var got []*data.SeriesMsg
 	release := make(chan struct{})
@@ -302,7 +306,7 @@ func TestExecutionPathLoadsStrategyPerformanceOnlyWhenEnabled(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "strat_perfs.yml"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		x := newLiveHooksFixture(t, func(s *strat.TradeStrat) { s.OnData = func(*strat.StratJob, strat.DataEvent) {} }, func(o *Options) {
+		x := newLiveHooksFixture(t, func(s *strat.TradeStrat) { s.OnData = func(*strat.StratJob, *strat.DataEvent) {} }, func(o *Options) {
 			o.DataDir = dir
 			o.Config.StratPerf = &config.StratPerfConfig{Enable: enabled}
 		})

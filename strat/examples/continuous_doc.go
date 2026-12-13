@@ -10,21 +10,25 @@ import (
 // so that the documented snippet is compiled (TestContinuousDemoSnippet).
 func ContinuousDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 	return &strat.TradeStrat{
-		WarmupNum: 30,
-		OnBar: func(job *strat.StratJob) {
-			if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
-				job.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: 20000})
-			}
+		Spec: strat.Spec{
+			WarmupNum: 30,
 		},
-		OnEvent: func(job *strat.StratJob, evt *strat.Event) {
-			switch evt.Kind {
-			case strat.EvtContractRoll:
-				_ = evt.Corp.PrevSubIns
-				_ = evt.Corp.SubIns
-				_ = job.Mapped()
-			case strat.EvtOrderRejected:
-				_ = evt.Reject
-			}
+		Handlers: strat.Handlers{
+			OnBar: func(job *strat.StratJob) {
+				if job.Env.Close.Get(0) > ta.SMA(job.Env.Close, 20).Get(0) && len(job.LongOrders) == 0 {
+					job.OpenOrder(&strat.EnterReq{Tag: "ma_up", LegalCost: 20000})
+				}
+			},
+			OnEvent: func(job *strat.StratJob, evt *strat.Event) {
+				switch evt.Kind {
+				case strat.EvtContractRoll:
+					_ = evt.Corp.PrevSubIns
+					_ = evt.Corp.SubIns
+					_ = job.Mapped()
+				case strat.EvtOrderRejected:
+					_ = evt.Reject
+				}
+			},
 		},
 	}
 }

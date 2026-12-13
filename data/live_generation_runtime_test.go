@@ -120,10 +120,14 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				mapped++
 				return generationRuntimeMapper(series, received)
 			}
-			job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "ws", Strat: &strat.TradeStrat{Name: "legacy"}}
+			job := &strat.StratJob{Account: "default", Ins: symbols[1], TimeFrame: "ws", Strat: &strat.TradeStrat{
+				Spec: strat.Spec{
+					Name: "legacy",
+				},
+			}}
 			sub := &series.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbols[1], WarmupNum: 2, Fields: []string{"close", "integer", "nullable"}}
 			job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
-			job.Strat.OnData = func(_ *strat.StratJob, event strat.DataEvent) {
+			job.Strat.OnData = func(_ *strat.StratJob, event *strat.DataEvent) {
 				if event.IsWarmUp {
 					warm++
 				} else {
@@ -269,10 +273,14 @@ func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T
 	}
 	symbols[3] = symbol
 	live := 0
-	job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: "ws", Strat: &strat.TradeStrat{Name: "legacy"}}
+	job := &strat.StratJob{Account: "default", Ins: symbol, TimeFrame: "ws", Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: "legacy",
+		},
+	}}
 	sub := &series.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbol, Fields: []string{"close"}}
 	job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
-	job.Strat.OnData = func(*strat.StratJob, strat.DataEvent) { live++ }
+	job.Strat.OnData = func(*strat.StratJob, *strat.DataEvent) { live++ }
 	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}

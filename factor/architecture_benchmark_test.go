@@ -101,13 +101,17 @@ func BenchmarkArchitectureHotPath(b *testing.B) {
 							for i := range jobs {
 								for j := 0; j < consumers; j++ {
 									job := &strat.StratJob{Ins: &orm.Instrument{ID: int32(i + 1)}, DataHub: strat.NewDataHub(32)}
-									job.Strat = &strat.TradeStrat{OnBar: func(job *strat.StratJob) {
-										fields := job.Data(&series.DataSub{Source: "prices", TimeFrame: "1h"})
-										if fields == nil || fields.Float64("close") <= 0 {
-											b.Fatal("TS callback lost feed")
-										}
-										callbacks++
-									}}
+									job.Strat = &strat.TradeStrat{
+										Handlers: strat.Handlers{
+											OnBar: func(job *strat.StratJob) {
+												fields := job.Data(&series.DataSub{Source: "prices", TimeFrame: "1h"})
+												if fields == nil || fields.Float64("close") <= 0 {
+													b.Fatal("TS callback lost feed")
+												}
+												callbacks++
+											},
+										},
+									}
 									jobs[i] = append(jobs[i], job)
 								}
 							}

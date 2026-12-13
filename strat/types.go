@@ -23,32 +23,12 @@ type FnOnPostApi func(client *core.ApiClient, msg map[string]interface{}, jobs m
 // Warms lists the timeframes to warm per instrument: sid -> timeframe -> bars.
 type Warms map[int32]map[string]int
 
+// TradeStrat is one strategy definition: a declarative Spec plus the Handlers it runs. A definition is shared by
+// every job of the strategy, so handlers must keep per-job state on the StratJob (More) and never on the definition.
 type TradeStrat struct {
-	Name            string
-	Version         int
-	WarmupNum       int
-	OdBarMax        int     // default: 500. Estimated maximum bar hold number for orders (used to find unfinished positions for backtesting) 预计订单持仓最大bar数量（用于查找回测未完成持仓）
-	MinTfScore      float64 // Minimum time cycle quality, default 0.75 最小时间周期质量，默认0.75
-	WsSubs          map[string]string
-	DrawDownExit    bool
-	HedgeOff        bool    // turn off future hedge mode 关闭合约双向持仓
-	BatchInOut      bool    // Whether to batch execute entry/exit after the main OnData/OnBar 是否在主周期OnData/OnBar后批量执行入场/出场
-	BatchInfo       bool    // Whether to batch process after auxiliary OnData/OnInfoBar 是否在辅助周期OnData/OnInfoBar后执行批量处理
-	StakeRate       float64 // Relative basic amount billing rate 相对基础金额开单倍率
-	StopLoss        float64 // Default stoploss without leverage 此策略默认止损比率，不带杠杆
-	StopEnterBars   int
-	OrderOnRotation string      // close/hold/open 品种切换时旧的job：立刻平仓，允许持有不许开单，允许开单和持有
-	EachMaxLong     int         // max number of long open orders for one pair, -1 for disable, 0 for no limit
-	EachMaxShort    int         // max number of short open orders for one pair, -1 for disable, 0 for no limit
-	TimeFrames      string      // Comma separated time period 逗号分割的时间周期
-	RunTimeFrames   []string    // Allow running time period, use global configuration when not provided 允许运行的时间周期，不提供时使用全局配置
-	RefineTF        interface{} // specific the matching timeframe 指定撮合周期，如"5m", "3-6", 5
-	Outputs         []string    // The content of the text file output by the strategy, where each string is one line 策略输出的文本文件内容，每个字符串是一行
-	Policy          *config.RunPolicyConfig
-
-	// SignalMaxDelaySecs is the max follow delay (seconds) of this strategy's pushed signals; 0 uses signal_push.max_delay_secs. One order overrides it via EnterReq.Infos["max_delay_secs"].
-	// 信号推送：此策略信号的最大跟单延迟秒数，0用配置默认值；单个订单可通过EnterReq.Infos["max_delay_secs"]覆盖
-	SignalMaxDelaySecs int32
+	Spec
+	Handlers
+	Policy *config.RunPolicyConfig
 
 	// A State binds these concrete dependencies once while building a
 	// strategy. A strategy literal built outside a State leaves them nil and
@@ -59,20 +39,51 @@ type TradeStrat struct {
 	runtimeClock    *btime.ClockState
 	runtimeExplicit bool
 	outputState     *tradeStratOutputState
+}
 
-	OnPairInfos         func(s *StratJob) []*PairSub
-	OnDataSubs          func(s *StratJob) []*DataSub
-	OnSymbols           func(items []string) []string // return modified pairs
-	OnStartUp           func(s *StratJob)
-	OnBar               func(s *StratJob)
+// Spec is the declarative, serializable part of a strategy: identity, warmup, order limits, timeframes,
+// subscriptions and output. It holds no function and no interface{} value, so tools can validate, diff and
+// display it without running the strategy.
+type Spec struct {
+	Name            string      `json:"name"`
+	Version         int         `json:"version,omitempty"`
+	WarmupNum       int         `json:"warmup_num,omitempty"`
+	OdBarMax        int         `json:"od_bar_max,omitempty"`   // default: 500. Estimated maximum bar hold number for orders (used to find unfinished positions for backtesting) 预计订单持仓最大bar数量（用于查找回测未完成持仓）
+	MinTfScore      float64     `json:"min_tf_score,omitempty"` // Minimum time cycle quality, default 0.75 最小时间周期质量，默认0.75
+	WsSubs          []WsSub     `json:"ws_subs,omitempty"`      // websocket pushes the job subscribes to, delivered to OnData as DataRoleTrades/Depth/Live
+	DrawDownExit    bool        `json:"draw_down_exit,omitempty"`
+	HedgeOff        bool        `json:"hedge_off,omitempty"`    // turn off future hedge mode 关闭合约双向持仓
+	BatchInOut      bool        `json:"batch_in_out,omitempty"` // Whether to batch execute entry/exit after the main OnData/OnBar 是否在主周期OnData/OnBar后批量执行入场/出场
+	BatchInfo       bool        `json:"batch_info,omitempty"`   // Whether to batch process after auxiliary OnData 是否在辅助周期OnData后执行批量处理
+	StakeRate       float64     `json:"stake_rate,omitempty"`   // Relative basic amount billing rate 相对基础金额开单倍率
+	StopLoss        float64     `json:"stop_loss,omitempty"`    // Default stoploss without leverage 此策略默认止损比率，不带杠杆
+	StopEnterBars   int         `json:"stop_enter_bars,omitempty"`
+	OrderOnRotation string      `json:"order_on_rotation,omitempty"` // close/hold/open 品种切换时旧的job：立刻平仓，允许持有不许开单，允许开单和持有
+	EachMaxLong     int         `json:"each_max_long,omitempty"`     // max number of long open orders for one pair, -1 for disable, 0 for no limit
+	EachMaxShort    int         `json:"each_max_short,omitempty"`    // max number of short open orders for one pair, -1 for disable, 0 for no limit
+	TimeFrames      string      `json:"time_frames,omitempty"`       // Comma separated time period 逗号分割的时间周期
+	RunTimeFrames   []Timeframe `json:"run_time_frames,omitempty"`   // Allow running time period, use global configuration when not provided 允许运行的时间周期，不提供时使用全局配置
+	RefineTF        Refine      `json:"refine_tf,omitempty"`         // the matching timeframe selector, see Refine 指定撮合周期
+	Outputs         []string    `json:"outputs,omitempty"`           // The content of the text file output by the strategy, where each string is one line 策略输出的文本文件内容，每个字符串是一行
+	// SignalMaxDelaySecs is the max follow delay (seconds) of this strategy's pushed signals; 0 uses signal_push.max_delay_secs. One order overrides it via the max_delay_secs order option.
+	// 信号推送：此策略信号的最大跟单延迟秒数，0用配置默认值；单个订单可通过选项max_delay_secs覆盖
+	SignalMaxDelaySecs int32 `json:"signal_max_delay_secs,omitempty"`
+}
+
+// Handlers are the callbacks of a strategy. All are optional. Every callback of one job runs on one goroutine at a
+// time (see StratJob); different jobs may run concurrently under ParallelOnBar.
+type Handlers struct {
+	OnPairInfos func(s *StratJob) []*PairSub
+	OnDataSubs  func(s *StratJob) []*DataSub
+	OnSymbols   func(items []string) []string // return modified pairs
+	OnStartUp   func(s *StratJob)
+	// OnBar is sugar for the closed main-timeframe K-line: when set, main events go to it instead of OnData.
+	OnBar func(s *StratJob)
+	// OnData receives every other data event, or every event when OnBar is not set: side-input K-lines, custom and
+	// derived series, pushed trades, order books and live K-lines (see DataEvent.Role).
 	OnData              FnOnData
-	OnInfoBar           func(s *StratJob, e *ta.BarEnv, pair, tf string)       // Other dependent bar data 其他依赖的bar数据
-	OnWsTrades          func(s *StratJob, pair string, trades []*banexg.Trade) // Transaction by transaction data 逐笔交易数据
-	OnWsDepth           func(s *StratJob, dep *banexg.OrderBook)               // Websocket order book websocket推送深度信息
-	OnWsKline           func(s *StratJob, pair string, k *banexg.Kline)        // websocket real-time kline(may unfinish) Websocket推送的实时K线
-	OnWsData            func(s *StratJob, evt *orm.DataSeries)
-	OnBatchJobs         func(jobs []*StratJob)                              // Main-timeframe jobs after OnData(RoleMain)/OnBar, used for bulk opening/closing 主周期OnData(RoleMain)/OnBar后的job，用于批量开单/平仓
-	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // Auxiliary-timeframe jobs after OnData(RoleInfo)/OnInfoBar 辅助周期OnData(RoleInfo)/OnInfoBar后的job，用于批量处理
+	OnBatchJobs         func(jobs []*StratJob)                              // Main-timeframe jobs after the main bar event, used for bulk opening/closing 主周期事件后的job，用于批量开单/平仓
+	OnBatchInfos        func(tf string, jobs map[int32]*JobEnv)             // Auxiliary-timeframe jobs after OnData(RoleInfo), used for bulk processing 辅助周期OnData(RoleInfo)后的job，用于批量处理
 	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) *ExitReq     // Custom order exit logic 自定义订单退出逻辑
 	OnOrderChange       func(s *StratJob, od *ormo.InOutOrder, chgType int) // Order update callback 订单更新回调
 	OnEvent             func(s *StratJob, evt *Event)                       // Session, day, corporate action, contract roll, suspension and rejection events (see Event) 交易日/时段/除权/换月/停复牌/拒单事件
@@ -166,6 +177,7 @@ type StratJob struct {
 	pairRemovalPending bool
 	executionStateMu   atomic.Pointer[executionStateMu]
 	ev                 jobEvents // queued events and the session tracker of OnEvent
+	evt                DataEvent // reusable payload of OnData (one goroutine owns a job)
 	facts              jobFacts  // cached rule view (see Rules)
 }
 
@@ -267,8 +279,8 @@ func (e JobEngine) BindRuntimeState(state *State, coreState *core.State, clock *
 		if s.Strat != nil && s.Strat.Name != "" {
 			if s.Strat.Policy != nil && s.Strat.Policy.RefineTF != nil {
 				state.setStrategyRefineDefault(s.Strat.Name, s.Strat.Policy.RefineTF)
-			} else if s.Strat.RefineTF != nil {
-				state.setStrategyRefineDefault(s.Strat.Name, s.Strat.RefineTF)
+			} else if !s.Strat.RefineTF.IsZero() {
+				state.setStrategyRefineDefault(s.Strat.Name, s.Strat.RefineTF.Selector())
 			}
 		}
 	}

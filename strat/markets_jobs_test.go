@@ -138,7 +138,11 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 	const onlyA, everywhere = "markets_jobs_only_a", "markets_jobs_everywhere"
 	for _, name := range []string{onlyA, everywhere} {
 		RegisterStrategy(name, func(*config.RunPolicyConfig) *TradeStrat {
-			return &TradeStrat{RunTimeFrames: []string{"1h"}}
+			return &TradeStrat{
+				Spec: Spec{
+					RunTimeFrames: []string{"1h"},
+				},
+			}
 		})
 		t.Cleanup(func() { UnregisterStrategy(name) })
 	}
@@ -209,7 +213,12 @@ func TestEnsureStratJobSkipsAccountsOfOtherVenues(t *testing.T) {
 	for _, account := range []string{"accA", "accB"} {
 		state.accJobs[account] = map[EnvKey]map[string]*StratJob{}
 	}
-	stgy := &TradeStrat{Name: "markets_jobs_direct", Policy: &config.RunPolicyConfig{Name: "markets_jobs_direct"}}
+	stgy := &TradeStrat{
+		Policy: &config.RunPolicyConfig{Name: "markets_jobs_direct"},
+		Spec: Spec{
+			Name: "markets_jobs_direct",
+		},
+	}
 	exsB, err := f.symbols.Resolve(marketsJobsPairB)
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +277,11 @@ func TestResolvePairNamesUsesTheCatalog(t *testing.T) {
 func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 	const name, symbol = "markets_jobs_same_symbol", "AAA/USDT"
 	RegisterStrategy(name, func(*config.RunPolicyConfig) *TradeStrat {
-		return &TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &TradeStrat{
+			Spec: Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { UnregisterStrategy(name) })
 

@@ -93,7 +93,11 @@ func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Ru
 	}
 	t.Cleanup(func() { manager.CleanUp() })
 	rt.Trading.SetOrderManager("default", manager)
-	job := &strat.StratJob{Strat: &strat.TradeStrat{Name: strategy}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true}
+	job := &strat.StratJob{Strat: &strat.TradeStrat{
+		Spec: strat.Spec{
+			Name: strategy,
+		},
+	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true}
 	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{job}); err != nil {

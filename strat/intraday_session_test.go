@@ -45,7 +45,11 @@ func feedJobBar(job *StratJob, startMS, tfMS int64, o, h, l, c, v float64, warmu
 }
 
 func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
-	stgy := &TradeStrat{Name: "test:orb"}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "test:orb",
+		},
+	}
 
 	// 1) 5m bars with 13:30 UTC (810m) anchor, 30m ORB (6 bars: 13:30..14:00)
 	t.Run("5m_NY_1330_30m", func(t *testing.T) {
@@ -187,7 +191,11 @@ func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {
 }
 
 func TestOpeningRangeIncompatibleTimeframeProtection(t *testing.T) {
-	stgy := &TradeStrat{Name: "test:orb_guard"}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "test:orb_guard",
+		},
+	}
 
 	// 1d timeframe -> always Applicable=false, Ready=false (even with AllowSingleBarFallback=true)
 	job1d := makeTestJob(t, stgy, "BTC/USDT:USDT", "1d", 1)
@@ -224,7 +232,11 @@ func TestOpeningRangeIncompatibleTimeframeProtection(t *testing.T) {
 }
 
 func TestSessionRangeAsianSweepAndCrossMidnight(t *testing.T) {
-	stgy := &TradeStrat{Name: "test:asian_sweep"}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "test:asian_sweep",
+		},
+	}
 	job := makeTestJob(t, stgy, "ETH/USDT:USDT", "1h", 2)
 	dayStart := testUTCMS(2025, 5, 1, 0, 0)
 
@@ -273,7 +285,11 @@ func TestSessionRangeAsianSweepAndCrossMidnight(t *testing.T) {
 }
 
 func TestPrevDayOHLCDualThrustAndRBreakerExactTruth(t *testing.T) {
-	stgy := &TradeStrat{Name: "test:dt_rb"}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "test:dt_rb",
+		},
+	}
 	job := makeTestJob(t, stgy, "BTC/USDT:USDT", "1h", 1)
 
 	// Construct 3 complete days (24x1h bars each) with known exact daily (O, H, L, C, V):
@@ -414,7 +430,11 @@ func TestPartialInitialDayFragmentRejectedForNonZeroAnchor(t *testing.T) {
 	// Stream starts at 00:00 UTC, anchor = 08:00 UTC (480m).
 	// Hours 00:00..08:00 are only an 8-hour tail of yesterday's 08:00 session and
 	// MUST NOT be treated as a full completed day at 08:00 UTC!
-	stgy := &TradeStrat{Name: "test:partial_init"}
+	stgy := &TradeStrat{
+		Spec: Spec{
+			Name: "test:partial_init",
+		},
+	}
 	job := makeTestJob(t, stgy, "BTC/USDT:USDT", "1h", 1)
 	day0 := testUTCMS(2025, 6, 1, 0, 0)
 
@@ -437,7 +457,11 @@ func TestPartialInitialDayFragmentRejectedForNonZeroAnchor(t *testing.T) {
 
 func TestMultiSymbolJobIsolationConcurrentAndInterleaved(t *testing.T) {
 	// Shared TradeStrat between BTC (~60000) and ETH (~2500) jobs!
-	sharedStrat := &TradeStrat{Name: "shared:intraday"}
+	sharedStrat := &TradeStrat{
+		Spec: Spec{
+			Name: "shared:intraday",
+		},
+	}
 	jobBTC := makeTestJob(t, sharedStrat, "BTC/USDT:USDT", "15m", 1)
 	jobETH := makeTestJob(t, sharedStrat, "ETH/USDT:USDT", "15m", 2)
 

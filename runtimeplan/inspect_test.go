@@ -27,8 +27,12 @@ func TestInspectUsesCallerDataDirWithoutChangingWorkingDirectory(t *testing.T) {
 	t.Setenv("TMPDIR", "/nonexistent")
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"1h"},
-			OnStartUp:     func(*strat.StratJob) {},
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnStartUp: func(*strat.StratJob) {},
+			},
 		}
 	})
 
@@ -46,7 +50,11 @@ func TestInspectUsesCallerDataDirWithoutChangingWorkingDirectory(t *testing.T) {
 func TestInspectDerivesBaseCurrencyFromTheMarketQuote(t *testing.T) {
 	const strategyName = "runtime_plan_no_stake_fixture"
 	strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
@@ -86,11 +94,18 @@ func TestInspectLeavesLegacyRuntimeGlobalsUntouched(t *testing.T) {
 	config.DataDir = "legacy-data-dir"
 
 	strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}, OnStartUp: func(job *strat.StratJob) {
-			if got := job.Strat.GetStakeAmount(job); got != 17 {
-				t.Fatalf("callback stake amount = %v, want explicit runtime value 17", got)
-			}
-		}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnStartUp: func(job *strat.StratJob) {
+					if got := job.Strat.GetStakeAmount(job); got != 17 {
+						t.Fatalf("callback stake amount = %v, want explicit runtime value 17", got)
+					}
+				},
+			},
+		}
 	})
 	req := validRequest(t, strategyName)
 	req.ConfigYAML = strings.Replace(req.ConfigYAML, "base_currency: USDT\n", "base_currency: USDT\nstake_amount: 17\naccounts:\n  default:\n    max_pair: 1\n  alpha:\n    max_pair: 2\n", 1)
@@ -118,18 +133,26 @@ func TestInspectRunsWithoutLegacyGlobalState(t *testing.T) {
 
 	strat.RegisterStrategy(firstStrategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"1h"},
-			OnStartUp: func(*strat.StratJob) {
-				firstOnce.Do(func() { close(firstEntered) })
-				<-releaseFirst
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnStartUp: func(*strat.StratJob) {
+					firstOnce.Do(func() { close(firstEntered) })
+					<-releaseFirst
+				},
 			},
 		}
 	})
 	strat.RegisterStrategy(secondStrategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"1h"},
-			OnStartUp: func(*strat.StratJob) {
-				secondOnce.Do(func() { close(secondEntered) })
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnStartUp: func(*strat.StratJob) {
+					secondOnce.Do(func() { close(secondEntered) })
+				},
 			},
 		}
 	})
@@ -199,39 +222,43 @@ func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
 			return sid
 		}
 		return &strat.TradeStrat{
-			WarmupNum:     12,
-			RunTimeFrames: []string{"5m", "1h", "5m"},
-			RefineTF:      "15m",
-			OnSymbols: func(_ []string) []string {
-				return []string{"ETH/USDT:USDT", "BTC/USDT:USDT", "BTC/USDT:USDT"}
+			Spec: strat.Spec{
+				WarmupNum:     12,
+				RunTimeFrames: []string{"5m", "1h", "5m"},
+				RefineTF:      strat.RefineTo("15m"),
 			},
-			OnStartUp: func(job *strat.StratJob) {
-				if job.IsWarmUp || job.MaxOpenLong != 0 || job.MaxOpenShort != 0 || job.OrderNum != 0 {
-					t.Fatalf("inspection job did not match real OnStartUp initial state: %+v", job)
-				}
-				startupCalls++
-				job.TPMaxs[readSID(job)] = 1
-			},
-			OnPairInfos: func(job *strat.StratJob) []*strat.PairSub {
-				sid := readSID(job)
-				if job.TPMaxs[sid] != 1 {
-					t.Fatalf("OnPairInfos ran before OnStartUp")
-				}
-				if sid == 1 {
-					return []*strat.PairSub{{Pair: "ETH/USDT:USDT", TimeFrame: "15m", WarmupNum: 20}}
-				}
-				return []*strat.PairSub{{Pair: "BTC/USDT:USDT", TimeFrame: "30m", WarmupNum: 21}}
-			},
-			OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
-				sid := readSID(job)
-				if job.TPMaxs[sid] != 1 {
-					t.Fatalf("OnDataSubs ran before OnStartUp")
-				}
-				tf := "1d"
-				if sid == 2 {
-					tf = "4h"
-				}
-				return []*series.DataSub{{Source: "", TimeFrame: tf, WarmupNum: 3, Fields: []string{"close", "close"}, SeriesFields: []string{"close"}}}
+			Handlers: strat.Handlers{
+				OnSymbols: func(_ []string) []string {
+					return []string{"ETH/USDT:USDT", "BTC/USDT:USDT", "BTC/USDT:USDT"}
+				},
+				OnStartUp: func(job *strat.StratJob) {
+					if job.IsWarmUp || job.MaxOpenLong != 0 || job.MaxOpenShort != 0 || job.OrderNum != 0 {
+						t.Fatalf("inspection job did not match real OnStartUp initial state: %+v", job)
+					}
+					startupCalls++
+					job.TPMaxs[readSID(job)] = 1
+				},
+				OnPairInfos: func(job *strat.StratJob) []*strat.PairSub {
+					sid := readSID(job)
+					if job.TPMaxs[sid] != 1 {
+						t.Fatalf("OnPairInfos ran before OnStartUp")
+					}
+					if sid == 1 {
+						return []*strat.PairSub{{Pair: "ETH/USDT:USDT", TimeFrame: "15m", WarmupNum: 20}}
+					}
+					return []*strat.PairSub{{Pair: "BTC/USDT:USDT", TimeFrame: "30m", WarmupNum: 21}}
+				},
+				OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
+					sid := readSID(job)
+					if job.TPMaxs[sid] != 1 {
+						t.Fatalf("OnDataSubs ran before OnStartUp")
+					}
+					tf := "1d"
+					if sid == 2 {
+						tf = "4h"
+					}
+					return []*series.DataSub{{Source: "", TimeFrame: tf, WarmupNum: 3, Fields: []string{"close", "close"}, SeriesFields: []string{"close"}}}
+				},
 			},
 		}
 	})
@@ -287,7 +314,12 @@ func TestInspectCollectsCanonicalRuntimePlanWithoutDataAccess(t *testing.T) {
 func TestInspectIncludesFrameworkPairListAndScoreKlines(t *testing.T) {
 	const strategyName = "runtime_plan_framework_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"3d"}, WarmupNum: 300}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"3d"},
+				WarmupNum:     300,
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
@@ -318,7 +350,12 @@ func TestInspectIncludesFrameworkPairListAndScoreKlines(t *testing.T) {
 func TestInspectIncludesFrameworkScoresForStrictFrozenPairs(t *testing.T) {
 	const strategyName = "runtime_plan_frozen_pairs_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"8h"}, WarmupNum: 20}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"8h"},
+				WarmupNum:     20,
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
@@ -356,7 +393,11 @@ func TestInspectIncludesFrameworkScoresForStrictFrozenPairs(t *testing.T) {
 func TestInspectAllowsForcedPairFiltersWithoutConfiguredFilters(t *testing.T) {
 	const strategyName = "runtime_plan_forced_filters_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
@@ -371,7 +412,11 @@ func TestInspectAllowsForcedPairFiltersWithoutConfiguredFilters(t *testing.T) {
 func TestInspectRejectsConfiguredForcedPairFiltersWithoutRuntimeData(t *testing.T) {
 	const strategyName = "runtime_plan_configured_forced_filters_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
@@ -388,9 +433,13 @@ func TestInspectFrameworkRequirementsCoverPolicyAndPreMaxPairSymbols(t *testing.
 	const strategyName = "runtime_plan_framework_symbols_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"1h"},
-			OnSymbols: func([]string) []string {
-				return []string{"SOL/USDT:USDT", "ETH/USDT:USDT", "BTC/USDT:USDT"}
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnSymbols: func([]string) []string {
+					return []string{"SOL/USDT:USDT", "ETH/USDT:USDT", "BTC/USDT:USDT"}
+				},
 			},
 		}
 	})
@@ -438,7 +487,11 @@ func TestInspectFrameworkRequirementsCoverPolicyAndPreMaxPairSymbols(t *testing.
 func TestInspectFrameworkPairScoresMirrorSubMinuteShortCircuit(t *testing.T) {
 	const strategyName = "runtime_plan_framework_subminute_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"30s", "1h"}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"30s", "1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	output, err := Inspect(validRequest(t, strategyName), t.TempDir())
@@ -481,17 +534,21 @@ func TestInspectFailsClosedAndPersistsCanonicalUnsupportedItems(t *testing.T) {
 	const strategyName = "runtime_plan_unsupported_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"1h"},
-			OnSymbols: func(_ []string) []string {
-				return []string{"BTC/USDT:USDT", "XRP/USDT:USDT"}
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
 			},
-			OnDataSubs: func(_ *strat.StratJob) []*series.DataSub {
-				return []*series.DataSub{
-					{Source: "macro", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d"},
-					{Source: "kline", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d", Fields: []string{"signal"}},
-					{Source: "kline", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "DOGE/USDT:USDT", Base: "DOGE", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d"},
-					{Source: "kline", Ins: &orm.Instrument{ID: 999, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "4h"},
-				}
+			Handlers: strat.Handlers{
+				OnSymbols: func(_ []string) []string {
+					return []string{"BTC/USDT:USDT", "XRP/USDT:USDT"}
+				},
+				OnDataSubs: func(_ *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{
+						{Source: "macro", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d"},
+						{Source: "kline", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d", Fields: []string{"signal"}},
+						{Source: "kline", Ins: &orm.Instrument{Scope: "binance", Kind: orm.KindPerp, Symbol: "DOGE/USDT:USDT", Base: "DOGE", Quote: "USDT", Settle: "USDT"}, TimeFrame: "1d"},
+						{Source: "kline", Ins: &orm.Instrument{ID: 999, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}, TimeFrame: "4h"},
+					}
+				},
 			},
 		}
 	})
@@ -516,14 +573,18 @@ func TestInspectCanonicalizesNondeterministicCallbackOrder(t *testing.T) {
 	const strategyName = "runtime_plan_map_order_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"1h"},
-			OnDataSubs: func(_ *strat.StratJob) []*series.DataSub {
-				byTimeframe := map[string]int{"1d": 4, "15m": 9, "5m": 2, "4h": 7}
-				items := make([]*series.DataSub, 0, len(byTimeframe))
-				for tf, warmup := range byTimeframe {
-					items = append(items, &series.DataSub{Source: "kline", TimeFrame: tf, WarmupNum: warmup})
-				}
-				return items
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnDataSubs: func(_ *strat.StratJob) []*series.DataSub {
+					byTimeframe := map[string]int{"1d": 4, "15m": 9, "5m": 2, "4h": 7}
+					items := make([]*series.DataSub, 0, len(byTimeframe))
+					for tf, warmup := range byTimeframe {
+						items = append(items, &series.DataSub{Source: "kline", TimeFrame: tf, WarmupNum: warmup})
+					}
+					return items
+				},
 			},
 		}
 	})
@@ -559,14 +620,25 @@ func TestInspectFailsClosedWithoutTimeframeScoresOrPolicyFilterData(t *testing.T
 		{
 			name: "pick timeframe", strategy: "runtime_plan_pick_tf_fixture",
 			make: func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-				return &strat.TradeStrat{RunTimeFrames: []string{"1h"}, PickTimeFrame: func(string, []*core.TfScore) string { return "1h" }}
+				return &strat.TradeStrat{
+					Spec: strat.Spec{
+						RunTimeFrames: []string{"1h"},
+					},
+					Handlers: strat.Handlers{
+						PickTimeFrame: func(string, []*core.TfScore) string { return "1h" },
+					},
+				}
 			},
 			wantCode: "pick_timeframe_requires_scores",
 		},
 		{
 			name: "policy filters", strategy: "runtime_plan_filter_fixture",
 			make: func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-				return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+				return &strat.TradeStrat{
+					Spec: strat.Spec{
+						RunTimeFrames: []string{"1h"},
+					},
+				}
 			},
 			configTail: "    filters:\n      - name: VolumeFilter\n",
 			wantCode:   "policy_filters_require_runtime_data",
@@ -594,9 +666,13 @@ func TestInspectPreservesSelectionOrderAndAppliesMaxPairBeforeCoverage(t *testin
 	selectedOrder := []string{"ETH/USDT:USDT", "BTC/USDT:USDT", "ETH/USDT:USDT"}
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"1h"},
-			OnSymbols: func([]string) []string {
-				return slices.Clone(selectedOrder)
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnSymbols: func([]string) []string {
+					return slices.Clone(selectedOrder)
+				},
 			},
 		}
 	})
@@ -638,7 +714,11 @@ func TestInspectPreservesSelectionOrderAndAppliesMaxPairBeforeCoverage(t *testin
 func TestInspectPreservesInitialSymbolOrderBeforeMaxPair(t *testing.T) {
 	const strategyName = "runtime_plan_initial_order_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 	req := validRequest(t, strategyName)
@@ -662,12 +742,16 @@ func TestInspectRecordsOrderAPICallsWithRealStartupState(t *testing.T) {
 	const strategyName = "runtime_plan_order_effect_fixture"
 	strat.RegisterStrategy(strategyName, func(_ *config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
-			RunTimeFrames: []string{"1h"},
-			OnStartUp: func(job *strat.StratJob) {
-				if job.IsWarmUp || job.MaxOpenLong != 0 || job.MaxOpenShort != 0 {
-					t.Fatalf("unexpected inspection startup state")
-				}
-				_ = job.OpenOrder(&strat.EnterReq{Tag: "forbidden"})
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+			Handlers: strat.Handlers{
+				OnStartUp: func(job *strat.StratJob) {
+					if job.IsWarmUp || job.MaxOpenLong != 0 || job.MaxOpenShort != 0 {
+						t.Fatalf("unexpected inspection startup state")
+					}
+					_ = job.OpenOrder(&strat.EnterReq{Tag: "forbidden"})
+				},
 			},
 		}
 	})

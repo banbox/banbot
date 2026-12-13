@@ -31,7 +31,11 @@ func TestCallStratSymbolsUsesOnlyGivenSymbolState(t *testing.T) {
 	bindSpotMarket(other, exgName, "BTC/USDT")
 
 	for wantID, symbols := range map[int32]*orm.Catalog{2: explicit, 7: other} {
-		stgy := &TradeStrat{OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") }}
+		stgy := &TradeStrat{
+			Handlers: Handlers{
+				OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") },
+			},
+		}
 		got, callErr := callSymbols(nil, nil, symbols, stgy, nil, map[int32]map[string]float64{wantID: {}})
 		if callErr != nil {
 			t.Fatalf("explicit lookup failed: %v", callErr)
@@ -42,7 +46,11 @@ func TestCallStratSymbolsUsesOnlyGivenSymbolState(t *testing.T) {
 	}
 
 	// Without a symbol state there is nothing to resolve against: the process-local catalog (sid 1) is not consulted.
-	stgy := &TradeStrat{OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") }}
+	stgy := &TradeStrat{
+		Handlers: Handlers{
+			OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") },
+		},
+	}
 	missing, missingErr := callSymbols(nil, nil, nil, stgy, nil, map[int32]map[string]float64{})
 	if missingErr == nil || len(missing) != 0 {
 		t.Fatalf("lookup without a symbol state returned %+v, %v; want an error", missing, missingErr)
@@ -64,8 +72,10 @@ func TestCollectDataSubsResolvesOnlyThroughGivenSymbolState(t *testing.T) {
 	job := &StratJob{
 		Ins: &orm.Instrument{ID: 5, Scope: exgName, Kind: orm.KindSpot, Symbol: "MAIN/USDT", Base: "MAIN", Quote: "USDT"},
 		Strat: &TradeStrat{
-			OnPairInfos: func(*StratJob) []*PairSub {
-				return []*PairSub{{Pair: "SIDE/USDT", TimeFrame: "1h"}}
+			Handlers: Handlers{
+				OnPairInfos: func(*StratJob) []*PairSub {
+					return []*PairSub{{Pair: "SIDE/USDT", TimeFrame: "1h"}}
+				},
 			},
 		},
 	}
@@ -96,8 +106,10 @@ func TestBoundStratJobUsesExplicitSymbolStateForSubsAndSetData(t *testing.T) {
 		Ins:       &orm.Instrument{ID: 5, Scope: exgName, Kind: orm.KindSpot, Symbol: "MAIN/USDT", Base: "MAIN", Quote: "USDT"},
 		TimeFrame: "1m",
 		Strat: &TradeStrat{
-			OnPairInfos: func(*StratJob) []*PairSub {
-				return []*PairSub{{Pair: "SIDE/USDT", TimeFrame: "1h"}}
+			Handlers: Handlers{
+				OnPairInfos: func(*StratJob) []*PairSub {
+					return []*PairSub{{Pair: "SIDE/USDT", TimeFrame: "1h"}}
+				},
 			},
 		},
 	}

@@ -15,7 +15,11 @@ func TestInspectDistinguishesBadConfigFromRuntimeErrorInConstructor(t *testing.T
 			fast := pol.DefInt("fast", 30, nil)
 			slow := pol.DefInt("slow", 10, nil)
 			pol.Require(fast < slow, "fast must be less than slow")
-			return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+			return &strat.TradeStrat{
+				Spec: strat.Spec{
+					RunTimeFrames: []string{"1h"},
+				},
+			}
 		})
 		t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 
@@ -37,7 +41,11 @@ func TestInspectDistinguishesBadConfigFromRuntimeErrorInConstructor(t *testing.T
 		strat.RegisterStrategy(strategyName, func(*config.RunPolicyConfig) *strat.TradeStrat {
 			var p *int
 			_ = *p
-			return &strat.TradeStrat{RunTimeFrames: []string{"1h"}}
+			return &strat.TradeStrat{
+				Spec: strat.Spec{
+					RunTimeFrames: []string{"1h"},
+				},
+			}
 		})
 		t.Cleanup(func() { strat.UnregisterStrategy(strategyName) })
 

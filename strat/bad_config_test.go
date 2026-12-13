@@ -20,7 +20,11 @@ func TestNewStrategyRequireReturnsBadConfigAndDoesNotPolluteCache(t *testing.T) 
 		fast := pol.DefInt("fast", 10, nil)
 		slow := pol.DefInt("slow", 30, nil)
 		pol.Require(fast < slow, "fast must be less than slow")
-		return &TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &TradeStrat{
+			Spec: Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { UnregisterStrategy(name) })
 
@@ -56,7 +60,11 @@ func TestNewStrategyExplicitConstructorPanicBecomesBadConfig(t *testing.T) {
 		if fast >= slow {
 			panic("require fast < slow")
 		}
-		return &TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &TradeStrat{
+			Spec: Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { UnregisterStrategy(name) })
 
@@ -97,7 +105,11 @@ func TestRuntimeErrorsInConstructorAreNeverClassifiedAsBadConfig(t *testing.T) {
 			fn: func(*config.RunPolicyConfig) *TradeStrat {
 				var ptr *int
 				_ = *ptr
-				return &TradeStrat{RunTimeFrames: []string{"1h"}}
+				return &TradeStrat{
+					Spec: Spec{
+						RunTimeFrames: []string{"1h"},
+					},
+				}
 			},
 		},
 		{
@@ -105,7 +117,11 @@ func TestRuntimeErrorsInConstructorAreNeverClassifiedAsBadConfig(t *testing.T) {
 			fn: func(*config.RunPolicyConfig) *TradeStrat {
 				items := []int{1}
 				_ = items[3]
-				return &TradeStrat{RunTimeFrames: []string{"1h"}}
+				return &TradeStrat{
+					Spec: Spec{
+						RunTimeFrames: []string{"1h"},
+					},
+				}
 			},
 		},
 		{
@@ -113,7 +129,11 @@ func TestRuntimeErrorsInConstructorAreNeverClassifiedAsBadConfig(t *testing.T) {
 			fn: func(pol *config.RunPolicyConfig) *TradeStrat {
 				zero := pol.DefInt("z", 0, nil)
 				_ = 100 / zero
-				return &TradeStrat{RunTimeFrames: []string{"1h"}}
+				return &TradeStrat{
+					Spec: Spec{
+						RunTimeFrames: []string{"1h"},
+					},
+				}
 			},
 		},
 		{
@@ -121,7 +141,11 @@ func TestRuntimeErrorsInConstructorAreNeverClassifiedAsBadConfig(t *testing.T) {
 			fn: func(*config.RunPolicyConfig) *TradeStrat {
 				var v any = 42
 				_ = v.(string)
-				return &TradeStrat{RunTimeFrames: []string{"1h"}}
+				return &TradeStrat{
+					Spec: Spec{
+						RunTimeFrames: []string{"1h"},
+					},
+				}
 			},
 		},
 	}
@@ -165,7 +189,11 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 		fast := pol.DefInt("fast", 10, nil)
 		slow := pol.DefInt("slow", 30, nil)
 		pol.Requiref(fast < slow, "require fast < slow (got %d >= %d)", fast, slow)
-		return &TradeStrat{RunTimeFrames: []string{"1h"}}
+		return &TradeStrat{
+			Spec: Spec{
+				RunTimeFrames: []string{"1h"},
+			},
+		}
 	})
 	t.Cleanup(func() { UnregisterStrategy(name) })
 

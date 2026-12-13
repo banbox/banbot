@@ -133,16 +133,25 @@ run_policy:
     pairs: [%s]
 `, strings.Join([]string{aapl.Symbol, c100.Symbol, c115.Symbol, c105.Symbol}, ", "))
 		return &e2eSetup{Config: cfg, TimeStart: "2024-06-11T04:00:00Z", TimeEnd: "2024-06-19T04:00:00Z",
-			Script: &strat.TradeStrat{WarmupNum: 1, EachMaxLong: 3, EachMaxShort: 3, OnBar: func(s *strat.StratJob) {
-				if s.IsWarmUp {
-					return
-				}
-				for _, st := range steps {
-					if st.sym == s.Ins.Symbol && st.at == nyKey(s.Env.TimeStop) {
-						st.do(s)
-					}
-				}
-			}},
+			Script: &strat.TradeStrat{
+				Spec: strat.Spec{
+					WarmupNum:    1,
+					EachMaxLong:  3,
+					EachMaxShort: 3,
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						if s.IsWarmUp {
+							return
+						}
+						for _, st := range steps {
+							if st.sym == s.Ins.Symbol && st.at == nyKey(s.Env.TimeStop) {
+								st.do(s)
+							}
+						}
+					},
+				},
+			},
 			Checks: func(t *testing.T, res *e2eResult) { checkOptions(t, env, res) },
 		}
 	})
@@ -256,11 +265,20 @@ run_policy:
     pairs: [%s]
 `, bond.Symbol)
 		return &e2eSetup{Config: cfg, TimeStart: "2024-03-01T05:00:00Z", TimeEnd: "2024-08-17T04:00:00Z",
-			Script: &strat.TradeStrat{WarmupNum: 1, EachMaxLong: 3, EachMaxShort: 3, OnBar: func(s *strat.StratJob) {
-				if !s.IsWarmUp && nyKey(s.Env.TimeStop) == "2024-03-01 10:30" {
-					_ = s.OpenOrder(&strat.EnterReq{Tag: "carry", Amount: 100_000})
-				}
-			}},
+			Script: &strat.TradeStrat{
+				Spec: strat.Spec{
+					WarmupNum:    1,
+					EachMaxLong:  3,
+					EachMaxShort: 3,
+				},
+				Handlers: strat.Handlers{
+					OnBar: func(s *strat.StratJob) {
+						if !s.IsWarmUp && nyKey(s.Env.TimeStop) == "2024-03-01 10:30" {
+							_ = s.OpenOrder(&strat.EnterReq{Tag: "carry", Amount: 100_000})
+						}
+					},
+				},
+			},
 			Checks: func(t *testing.T, res *e2eResult) { checkBond(t, env, res) },
 		}
 	})

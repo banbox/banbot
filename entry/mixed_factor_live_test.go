@@ -58,12 +58,16 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	}
 	callbacks := 0
 	strat.RegisterStrategy("mixed-live-ts", func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{OnBar: func(job *strat.StratJob) {
-			callbacks++
-			if err := job.OpenOrder(&strat.EnterReq{Tag: "mixed-live", Amount: 1}); err != nil {
-				t.Error(err)
-			}
-		}}
+		return &strat.TradeStrat{
+			Handlers: strat.Handlers{
+				OnBar: func(job *strat.StratJob) {
+					callbacks++
+					if err := job.OpenOrder(&strat.EnterReq{Tag: "mixed-live", Amount: 1}); err != nil {
+						t.Error(err)
+					}
+				},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy("mixed-live-ts") })
 	ex := &mixedReplayExchange{}
@@ -331,24 +335,33 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	}
 	var callbacks atomic.Int32
 	strat.RegisterStrategy("automatic-live-ts", func(*config.RunPolicyConfig) *strat.TradeStrat {
-		return &strat.TradeStrat{RunTimeFrames: []string{"1m"}, WarmupNum: 1, OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
-			return []*series.DataSub{{Source: name, TimeFrame: "event", Ins: job.Ins, Fields: []string{"close", "integer", "nullable"}}}
-		}, OnData: func(job *strat.StratJob, event strat.DataEvent) {
-			if event.IsWarmUp {
-				return
-			}
-			if _, ok := event.Raw("integer").(int64); !ok || event.Raw("nullable") != nil {
-				t.Error("custom type/NULL changed")
-			}
-			if callbacks.Add(1) == 1 {
-				if err := job.OpenOrder(&strat.EnterReq{Tag: "automatic-live", Amount: 1}); err != nil {
-					t.Error(err)
-				}
-				if _, _, err := biz.ProcessJobOrders(job); err != nil {
-					t.Error(err)
-				}
-			}
-		}}
+		return &strat.TradeStrat{
+			Spec: strat.Spec{
+				RunTimeFrames: []string{"1m"},
+				WarmupNum:     1,
+			},
+			Handlers: strat.Handlers{
+				OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
+					return []*series.DataSub{{Source: name, TimeFrame: "event", Ins: job.Ins, Fields: []string{"close", "integer", "nullable"}}}
+				},
+				OnData: func(job *strat.StratJob, event *strat.DataEvent) {
+					if event.IsWarmUp {
+						return
+					}
+					if _, ok := event.Raw("integer").(int64); !ok || event.Raw("nullable") != nil {
+						t.Error("custom type/NULL changed")
+					}
+					if callbacks.Add(1) == 1 {
+						if err := job.OpenOrder(&strat.EnterReq{Tag: "automatic-live", Amount: 1}); err != nil {
+							t.Error(err)
+						}
+						if _, _, err := biz.ProcessJobOrders(job); err != nil {
+							t.Error(err)
+						}
+					}
+				},
+			},
+		}
 	})
 	t.Cleanup(func() { strat.UnregisterStrategy("automatic-live-ts") })
 	sourceJoined := make(chan struct{})

@@ -46,7 +46,11 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	f.manager = manager
 	var jobs []*strat.StratJob
 	for _, tf := range []string{"1m", "5m"} {
-		job := &strat.StratJob{Strat: &strat.TradeStrat{Name: "legacy"}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default"}
+		job := &strat.StratJob{Strat: &strat.TradeStrat{
+			Spec: strat.Spec{
+				Name: "legacy",
+			},
+		}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default"}
 		job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 		job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 		job.Strat.OnOrderChange = func(job *strat.StratJob, od *ormo.InOutOrder, kind int) {
