@@ -1,5 +1,18 @@
 package entry
 
+import (
+	"fmt"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
+)
+
 // Scenario (d): China futures with a night session and a continuous contract that rolls automatically, end to end
 // on both databases (profile rule/profiles/cn_future.yml).
 //
@@ -24,18 +37,6 @@ package entry
 //	ag2404 leg: (5,002 - 5,000) x 10 x 2 = 40.00 - 6 - 6 = 28.00; ag2405 leg: (5,120 - 5,100) x 10 x 2 = 400.00 -
 //	6 - 12 = 382.00. Total profit 410.00, fees 30.00, the CNY 1,000,000 wallet ends at 1,000,410.00. (The daily
 //	settlement prices of the bars only move cash between the days; the total is unchanged.)
-
-import (
-	"fmt"
-	"math"
-	"testing"
-	"time"
-
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg"
-)
 
 func e2eCNFuture(env *e2eEnv, symbol string, expiry int64, combined bool) *banexg.Market {
 	one := 6.0
@@ -135,7 +136,7 @@ func TestE2EChinaFuturesContinuousRoll(t *testing.T) {
 		// the roll table through the production derivation
 		q, release := env.QueriesOn(venue)
 		defer release()
-		res, serr := q.SyncRollTable(env.Ctx, cont, orm.RollRule{Kind: orm.RollKindLead, LeadDays: 1})
+		res, serr := download.On(q).SyncRollTable(env.Ctx, cont, orm.RollRule{Kind: orm.RollKindLead, LeadDays: 1})
 		if serr != nil {
 			t.Fatalf("SyncRollTable: %v", serr)
 		}

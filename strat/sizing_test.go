@@ -7,6 +7,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 )
@@ -203,7 +204,7 @@ func TestJobRulesFollowTheBarTimeOfRuleHistory(t *testing.T) {
 	old := cur.Clone()
 	old.Ver, old.Rules.MinNotional = time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro(), 5
 	symbols := job.effectiveSymbols()
-	if _, err := symbols.SetRuleVersions([]*orm.Instrument{old, cur}, orm.RuleHistoryPolicy{}); err != nil {
+	if _, err := symbols.SetRuleVersions([]*orm.Instrument{old, cur}, catalog.RuleHistoryPolicy{}); err != nil {
 		t.Fatal(err)
 	}
 	for at, want := range map[time.Time]float64{

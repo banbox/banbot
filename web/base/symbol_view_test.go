@@ -2,8 +2,6 @@ package base
 
 import (
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/web/op"
 	"io"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +9,9 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -18,9 +19,9 @@ import (
 
 // twoMarketCatalog binds two fake venues: a spot market on venue "alpha" and a perpetual market on venue "beta".
 // BTC/USDT:USDT of venue "gamma" belongs to neither.
-func twoMarketCatalog(t *testing.T) (*orm.Catalog, *exg.Markets) {
+func twoMarketCatalog(t *testing.T) (*ormCatalog.Catalog, *exg.Markets) {
 	t.Helper()
-	catalog := orm.NewCatalog()
+	catalog := ormCatalog.NewCatalog()
 	if err := catalog.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Asset: banexg.AssetCrypto, Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 2, Scope: "beta", Asset: banexg.AssetCrypto, Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"},
@@ -165,7 +166,7 @@ func TestKlineHandlersUseTheVenueOfTheInstrumentMarket(t *testing.T) {
 		t.Fatalf("instrument outside the markets got venue %v", exchange)
 	}
 	noMarkets := data.RuntimeDeps{
-		Env:     &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Symbols: orm.NewCatalog(), Storage: deps.Storage, Config: deps.Config},
+		Env:     &rtenv.Env{Core: deps.Core, Clock: deps.Clock, Symbols: ormCatalog.NewCatalog(), Storage: deps.Storage, Config: deps.Config},
 		Catalog: deps.Catalog}
 	if err := (klineHandlers{deps: &noMarkets}).validate(); err == nil {
 		t.Fatal("handlers without a venue or market were accepted")

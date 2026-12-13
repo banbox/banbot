@@ -11,8 +11,10 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -146,7 +148,7 @@ func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, 
 	var warmJobs []*WarmJob
 	var oldSince = make(map[int32]int64)
 	var err *errs.Error
-	var symbols *orm.Catalog
+	var symbols *catalog.Catalog
 	if p.deps != nil {
 		symbols = p.deps.Symbols
 	}

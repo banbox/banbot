@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/banbox/banbot/rtenv"
 	"os"
 	"os/exec"
 	"runtime"
@@ -15,7 +14,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
@@ -68,7 +69,7 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 		runtimeCore.SetMode(core.ModeBacktest)
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(1_700_000_000_000)
-		symbols := orm.NewCatalogForVenue("binance")
+		symbols := catalog.NewCatalogForVenue("binance")
 		if setErr := symbols.SetInstruments([]*orm.Instrument{
 			{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 1_600_000_000_000},
 		}); setErr != nil {

@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/opt/report"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/stats"
-
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -165,8 +165,8 @@ func TestExplicitReportDepsDoNotUseLegacyStorageOrOrders(t *testing.T) {
 		t.Fatalf("explicit report history orders = %v, want nil without OrderState", got)
 	}
 
-	deps := &ReportDeps{Symbols: orm.NewCatalogWithAllocator(
-		orm.NewSIDAllocatorForStorage("explicit:"+t.Name(), t.TempDir()),
+	deps := &ReportDeps{Symbols: catalog.NewCatalogWithAllocator(
+		catalog.NewSIDAllocatorForStorage("explicit:"+t.Name(), t.TempDir()),
 	)}
 	_, _, err := deps.queries(nil)
 	if err == nil || !strings.Contains(err.Error(), "report storage is required") {

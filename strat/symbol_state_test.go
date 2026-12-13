@@ -5,11 +5,12 @@ import (
 
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 )
 
 // bindSpotMarket gives the catalog one spot market on the venue of its instruments, so names resolve through it.
-func bindSpotMarket(symbols *orm.Catalog, venueID string, symbolNames ...string) {
+func bindSpotMarket(symbols *catalog.Catalog, venueID string, symbolNames ...string) {
 	venue := marketsJobsVenue(venueID, banexg.MarketSpot, symbolNames...)
 	markets := &exg.Markets{}
 	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"default"}}, venue, venue)
@@ -19,18 +20,18 @@ func bindSpotMarket(symbols *orm.Catalog, venueID string, symbolNames ...string)
 func TestCallStratSymbolsUsesOnlyGivenSymbolState(t *testing.T) {
 	const exgName, market = "state-test", "spot"
 
-	explicit := orm.NewCatalogForVenue(exgName)
+	explicit := catalog.NewCatalogForVenue(exgName)
 	explicit.Cache(&orm.Instrument{
 		ID: 2, Scope: exgName, Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	})
-	other := orm.NewCatalogForVenue(exgName)
+	other := catalog.NewCatalogForVenue(exgName)
 	other.Cache(&orm.Instrument{
 		ID: 7, Scope: exgName, Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	})
 	bindSpotMarket(explicit, exgName, "BTC/USDT")
 	bindSpotMarket(other, exgName, "BTC/USDT")
 
-	for wantID, symbols := range map[int32]*orm.Catalog{2: explicit, 7: other} {
+	for wantID, symbols := range map[int32]*catalog.Catalog{2: explicit, 7: other} {
 		stgy := &TradeStrat{
 			Handlers: Handlers{
 				OnSymbols: func(names []string) []string { return append(names, "BTC/USDT") },
@@ -60,12 +61,12 @@ func TestCallStratSymbolsUsesOnlyGivenSymbolState(t *testing.T) {
 func TestCollectDataSubsResolvesOnlyThroughGivenSymbolState(t *testing.T) {
 	const exgName, market = "state-test", "spot"
 
-	other := orm.NewCatalog()
+	other := catalog.NewCatalog()
 	other.Cache(&orm.Instrument{
 		ID: 3, Scope: exgName, Kind: orm.KindSpot, Symbol: "SIDE/USDT", Base: "SIDE", Quote: "USDT",
 	})
 
-	explicit := orm.NewCatalog()
+	explicit := catalog.NewCatalog()
 	explicit.Cache(&orm.Instrument{
 		ID: 4, Scope: exgName, Kind: orm.KindSpot, Symbol: "SIDE/USDT", Base: "SIDE", Quote: "USDT",
 	})
@@ -97,7 +98,7 @@ func TestCollectDataSubsResolvesOnlyThroughGivenSymbolState(t *testing.T) {
 func TestBoundStratJobUsesExplicitSymbolStateForSubsAndSetData(t *testing.T) {
 	const exgName, market = "state-bound-test", "spot"
 
-	explicit := orm.NewCatalog()
+	explicit := catalog.NewCatalog()
 	explicit.Cache(&orm.Instrument{
 		ID: 4, Scope: exgName, Kind: orm.KindSpot, Symbol: "SIDE/USDT", Base: "SIDE", Quote: "USDT",
 	})

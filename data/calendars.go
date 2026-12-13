@@ -2,6 +2,7 @@ package data
 
 import (
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -47,7 +48,7 @@ func EnsureCalendars(deps *RuntimeDeps, instruments []*orm.Instrument) *errs.Err
 			venue := exchange
 			need.Venue = venue
 			need.MarketOf = func(ins *orm.Instrument) *banexg.Market {
-				market, err := orm.LookupVenueMarket(venue, ins.Symbol)
+				market, err := download.LookupVenueMarket(venue, ins.Symbol)
 				if err != nil {
 					return nil
 				}

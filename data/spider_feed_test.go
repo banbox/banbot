@@ -2,10 +2,12 @@ package data
 
 import (
 	"context"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 )
 
 func TestSpiderClosedSeriesObserverPreservesUserValuesAndFilters(t *testing.T) {
@@ -43,7 +45,7 @@ func TestSpiderExecutionPinSurvivesRobotUnwatch(t *testing.T) {
 }
 
 func TestSpiderPinnedFeedRejectsMismatchedSIDBeforeSubscription(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 17, Scope: "test", Kind: orm.KindPerp, Symbol: "BTC"}, {ID: 18, Scope: "test", Kind: orm.KindPerp, Symbol: "ETH"}}); err != nil {
 		t.Fatal(err)
 	}

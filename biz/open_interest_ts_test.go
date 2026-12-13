@@ -2,10 +2,6 @@ package biz
 
 import (
 	"context"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
@@ -13,8 +9,13 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -109,7 +110,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	coreState, _ := core.NewState(context.Background())
 	t.Cleanup(coreState.Close)
 	coreState.SetMode(core.ModeBacktest)
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	btc := &orm.Instrument{ID: 301, Symbol: symbol, Scope: "binance", Kind: orm.KindPerp}
 	if err := symbols.CacheChecked(btc); err != nil {
 		t.Fatal(err)

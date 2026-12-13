@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -55,7 +56,7 @@ func legacySubscriptions(subs []Subscription) []*orm.Subscription {
 }
 
 // EnsureSubscriptionsRange reuses the existing source/coverage path.
-func (c *DataSourceCatalog) EnsureSubscriptionsRange(ctx context.Context, repo orm.SeriesRepo, subs []Subscription, startMS, endMS int64) *errs.Error {
+func (c *DataSourceCatalog) EnsureSubscriptionsRange(ctx context.Context, repo series.SeriesRepo, subs []Subscription, startMS, endMS int64) *errs.Error {
 	items, err := c.NormalizeSubscriptions(subs)
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)

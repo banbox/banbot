@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -23,7 +24,7 @@ type FinDownOptions struct {
 	// NowMS is the wall-clock time of the download.
 	NowMS int64
 	// Sync replaces orm.SyncFinReports.
-	Sync func(ctx context.Context, exchange banexg.BanExchange, ins *orm.Instrument, opts orm.FinSyncOptions) (*orm.FinSyncResult, *errs.Error)
+	Sync func(ctx context.Context, exchange banexg.BanExchange, ins *orm.Instrument, opts fin.FinSyncOptions) (*fin.FinSyncResult, *errs.Error)
 }
 
 // FinDownStat is what a download did for one statement, summed over the instruments.
@@ -84,11 +85,11 @@ func DownFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*orm
 	}
 	statements := opts.Statements
 	if len(statements) == 0 {
-		statements = orm.FinStatements()
+		statements = fin.FinStatements()
 	}
 	for _, statement := range statements {
-		if !orm.IsFinStatement(statement) {
-			return nil, errs.NewMsg(errs.CodeParamInvalid, "unknown fundamentals statement %q, use %v", statement, orm.FinStatements())
+		if !fin.IsFinStatement(statement) {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "unknown fundamentals statement %q, use %v", statement, fin.FinStatements())
 		}
 	}
 	if ctx == nil {
@@ -111,7 +112,7 @@ func DownFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*orm
 	if len(targets) == 0 {
 		return report, nil
 	}
-	base := orm.FinSyncOptions{NowMS: opts.NowMS, SinceMS: opts.SinceMS}
+	base := fin.FinSyncOptions{NowMS: opts.NowMS, SinceMS: opts.SinceMS}
 	if opts.Force {
 		base.MinIntervalMS = -1
 	}
@@ -143,8 +144,8 @@ func DownFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*orm
 					return
 				}
 				defer conn.Release()
-				syncOne = func(ctx context.Context, exchange banexg.BanExchange, ins *orm.Instrument, o orm.FinSyncOptions) (*orm.FinSyncResult, *errs.Error) {
-					return orm.SyncFinReports(ctx, sess, exchange, ins, o)
+				syncOne = func(ctx context.Context, exchange banexg.BanExchange, ins *orm.Instrument, o fin.FinSyncOptions) (*fin.FinSyncResult, *errs.Error) {
+					return fin.SyncFinReports(ctx, sess, exchange, ins, o)
 				}
 			}
 			for target := range jobs {

@@ -1,17 +1,18 @@
 package data
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 )
 
 // A pair that is unwatched and watched again starts its assembly from the cursor of the new registration, and a
 // message of a stream that is not the spider's source bars passes through untouched.
 func TestLiveIngressRestartsAssemblyWithTheRegistration(t *testing.T) {
 	const startMS = int64(1_700_000_040_000)
-	symbols := orm.NewCatalogForVenue("china")
+	symbols := catalog.NewCatalogForVenue("china")
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 2, Scope: "china", Kind: orm.KindSpot, Symbol: "RATE_US", AggRules: `{"rate":"avg"}`}}); err != nil {
 		t.Fatal(err)
 	}

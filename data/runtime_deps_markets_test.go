@@ -2,16 +2,18 @@ package data
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/banio"
-	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
+
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -37,8 +39,8 @@ func testVenue(id, marketType string) *marketTestVenue {
 }
 
 // testMarketCatalog returns a catalog that holds the instruments and is bound to the markets.
-func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *orm.Catalog {
-	symbols := orm.NewCatalog()
+func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *catalog.Catalog {
+	symbols := catalog.NewCatalog()
 	if len(instruments) > 0 {
 		if err := symbols.SetInstruments(instruments); err != nil {
 			panic(err)
@@ -51,7 +53,7 @@ func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *or
 type twoMarketFixture struct {
 	alpha, beta                *marketTestVenue
 	markets                    *exg.Markets
-	symbols                    *orm.Catalog
+	symbols                    *catalog.Catalog
 	deps                       *RuntimeDeps
 	alphaIns, betaIns, outside *orm.Instrument
 }
@@ -158,7 +160,7 @@ func TestRuntimeDepsIsReference(t *testing.T) {
 	}
 	// a runtime without markets has no reference instruments
 	bare := &RuntimeDeps{
-		Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("alpha")},
+		Env: &rtenv.Env{Symbols: catalog.NewCatalogForVenue("alpha")},
 	}
 	if bare.IsReference(f.outside) {
 		t.Fatal("a runtime without markets reported reference data")

@@ -1,7 +1,6 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"runtime"
 	"strings"
 	"testing"
@@ -11,7 +10,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 )
 
 func TestNewStrategyRequireReturnsBadConfigAndDoesNotPolluteCache(t *testing.T) {
@@ -206,7 +207,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := catalog.NewCatalogForVenue("binance")
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT", ListMs: 1_600_000_000_000},
 		{ID: 2, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT", ListMs: 1_600_000_000_000},
@@ -281,7 +282,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 }
 
 // pairsOf resolves symbol names to the catalog's instruments.
-func pairsOf(symbols *orm.Catalog, names []string) []*orm.Instrument {
+func pairsOf(symbols *catalog.Catalog, names []string) []*orm.Instrument {
 	items := make([]*orm.Instrument, 0, len(names))
 	for _, name := range names {
 		ins, err := symbols.Lookup(name)

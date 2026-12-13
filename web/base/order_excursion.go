@@ -7,6 +7,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 )
@@ -63,7 +64,7 @@ func (h klineHandlers) getOrderExcursion(c *fiber.Ctx) error {
 	defer release()
 	ctx, cancel := context.WithTimeout(c.UserContext(), 3*time.Second)
 	defer cancel()
-	rows, readErr := query.WithReadContext(ctx).Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: args.TimeFrame, Fields: []string{"high", "low"}, StartMS: start, EndMS: end, Limit: maxExcursionBars, WithUnfinished: false})
+	rows, readErr := series.On(query.WithReadContext(ctx)).Read(context.Background(), series.ReadRequest{Ins: exs, TimeFrame: args.TimeFrame, Fields: []string{"high", "low"}, StartMS: start, EndMS: end, Limit: maxExcursionBars, WithUnfinished: false})
 	if readErr != nil {
 		return readErr
 	}

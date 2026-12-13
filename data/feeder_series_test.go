@@ -1,17 +1,17 @@
 package data
 
 import (
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
@@ -298,7 +298,7 @@ func TestSeriesFeederBlocksCallbackOnKlineEnrichmentError(t *testing.T) {
 }
 
 func TestBuildAggSeriesWithSymbolStateDoesNotUseLegacySIDCatalog(t *testing.T) {
-	state := orm.NewCatalogForVenue("runtime")
+	state := catalog.NewCatalogForVenue("runtime")
 	explicit := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}
 	state.Cache(explicit)
 	rows := []*orm.DataSeries{{

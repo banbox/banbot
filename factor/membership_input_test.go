@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
 )
 
 func gridAt(i int) int64 { return finTestBase + int64(i)*finTestHour }
@@ -26,17 +26,17 @@ func priceSnapshots(t testing.TB, n int, closeOf func(grid int, sid int32) float
 }
 
 func TestMemberLeafAndSectorNeutralAcrossMembershipChange(t *testing.T) {
-	index := orm.IndexGroup("TEST300")
-	flag := orm.FlagGroup("risk_warning")
-	members := orm.NewMembershipIndex([]*orm.Membership{
+	index := refdata.IndexGroup("TEST300")
+	flag := refdata.FlagGroup("risk_warning")
+	members := refdata.NewMembershipIndex([]*refdata.Membership{
 		{Group: index, Sid: 1, StartMS: gridAt(3), EndMS: gridAt(6)}, // joins at grid 3, leaves at grid 6
 		{Group: index, Sid: 2, StartMS: 0, EndMS: 0},
 		{Group: flag, Sid: 2, StartMS: gridAt(2), EndMS: gridAt(4)},
-		{Group: orm.SectorGroup("SW", "A"), Sid: 1},
-		{Group: orm.SectorGroup("SW", "A"), Sid: 2, EndMS: gridAt(5)}, // reclassified A -> B at grid 5
-		{Group: orm.SectorGroup("SW", "B"), Sid: 2, StartMS: gridAt(5)},
-		{Group: orm.SectorGroup("SW", "B"), Sid: 3},
-		{Group: orm.SectorGroup("SW", "B"), Sid: 4},
+		{Group: refdata.SectorGroup("SW", "A"), Sid: 1},
+		{Group: refdata.SectorGroup("SW", "A"), Sid: 2, EndMS: gridAt(5)}, // reclassified A -> B at grid 5
+		{Group: refdata.SectorGroup("SW", "B"), Sid: 2, StartMS: gridAt(5)},
+		{Group: refdata.SectorGroup("SW", "B"), Sid: 3},
+		{Group: refdata.SectorGroup("SW", "B"), Sid: 4},
 		// sid 5 has no classification
 	})
 	price := Field("prices", "close", "1h")
@@ -138,9 +138,9 @@ func TestMemberLeafAndSectorNeutralAcrossMembershipChange(t *testing.T) {
 }
 
 func TestMembershipUniversePointInTime(t *testing.T) {
-	index := orm.IndexGroup("TEST300")
-	risk := orm.FlagGroup("risk_warning")
-	members := orm.NewMembershipIndex([]*orm.Membership{
+	index := refdata.IndexGroup("TEST300")
+	risk := refdata.FlagGroup("risk_warning")
+	members := refdata.NewMembershipIndex([]*refdata.Membership{
 		{Group: index, Sid: 1},
 		{Group: index, Sid: 2, StartMS: gridAt(3)},                   // added at grid 3
 		{Group: index, Sid: 3, EndMS: gridAt(4)},                     // removed at grid 4

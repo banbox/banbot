@@ -1,7 +1,6 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"sync/atomic"
 
 	"github.com/banbox/banbot/btime"
@@ -9,9 +8,12 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -199,7 +201,7 @@ type jobRuntime struct {
 	core     *core.State
 	clock    *btime.ClockState
 	prices   *marketstate.PriceState
-	symbols  *orm.Catalog
+	symbols  *catalog.Catalog
 	exchange banexg.BanExchange
 }
 
@@ -231,7 +233,7 @@ func (s *StratJob) rtPrices() *marketstate.PriceState {
 	return s.rt.prices
 }
 
-func (s *StratJob) rtSymbols() *orm.Catalog {
+func (s *StratJob) rtSymbols() *catalog.Catalog {
 	if s == nil || s.rt == nil {
 		return nil
 	}

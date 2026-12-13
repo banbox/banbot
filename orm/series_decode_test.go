@@ -1,7 +1,6 @@
 package orm
 
 import (
-	"encoding/binary"
 	"math"
 	"reflect"
 	"testing"
@@ -18,13 +17,8 @@ type fakeRawRows struct {
 }
 
 func (f *fakeRawRows) FieldDescriptions() []pgconn.FieldDescription { return f.fds }
-func (f *fakeRawRows) RawValues() [][]byte                          { return f.raw }
 
-func be(v uint64) []byte {
-	b := make([]byte, 8)
-	binary.BigEndian.PutUint64(b, v)
-	return b
-}
+func (f *fakeRawRows) RawValues() [][]byte { return f.raw }
 
 func TestRawDecoderMatchesGenericTypes(t *testing.T) {
 	fds := []pgconn.FieldDescription{
@@ -34,7 +28,7 @@ func TestRawDecoderMatchesGenericTypes(t *testing.T) {
 		{DataTypeOID: pgtype.Int8OID, Format: pgtype.BinaryFormatCode},
 	}
 	rows := &fakeRawRows{fds: fds}
-	dec := newRawDecoder(rows, 3)
+	dec := NewRawDecoder(rows, 3)
 	if dec == nil {
 		t.Fatal("expected decoder")
 	}
@@ -42,7 +36,7 @@ func TestRawDecoderMatchesGenericTypes(t *testing.T) {
 	var seen []any
 	for n := 0; n < 3*decodeChunk; n++ {
 		rows.raw = [][]byte{be(uint64(1700000000000 + n)), be(math.Float64bits(float64(n) + 0.25)), nil, be(uint64(n))}
-		ts, ok := dec.decode(rows, values)
+		ts, ok := dec.Decode(rows, values)
 		if !ok || ts != int64(1700000000000+n) {
 			t.Fatalf("row %d ts=%d ok=%v", n, ts, ok)
 		}
@@ -63,7 +57,7 @@ func TestRawDecoderMatchesGenericTypes(t *testing.T) {
 			t.Fatalf("boxed value %d was overwritten", n)
 		}
 	}
-	if _, ok := dec.decode(&fakeRawRows{raw: [][]byte{be(1), be(1), be(1)}}, values); ok {
+	if _, ok := dec.Decode(&fakeRawRows{raw: [][]byte{be(1), be(1), be(1)}}, values); ok {
 		t.Fatal("shape mismatch must not decode")
 	}
 }
@@ -73,14 +67,14 @@ func TestRawDecoderRejectsOtherTypes(t *testing.T) {
 		{DataTypeOID: pgtype.Int8OID, Format: pgtype.BinaryFormatCode},
 		{DataTypeOID: pgtype.Float8OID, Format: pgtype.TextFormatCode},
 	}
-	if newRawDecoder(&fakeRawRows{fds: text}, 1) != nil {
+	if NewRawDecoder(&fakeRawRows{fds: text}, 1) != nil {
 		t.Fatal("text format must fall back")
 	}
 	numeric := []pgconn.FieldDescription{
 		{DataTypeOID: pgtype.Int8OID, Format: pgtype.BinaryFormatCode},
 		{DataTypeOID: pgtype.NumericOID, Format: pgtype.BinaryFormatCode},
 	}
-	if newRawDecoder(&fakeRawRows{fds: numeric}, 1) != nil {
+	if NewRawDecoder(&fakeRawRows{fds: numeric}, 1) != nil {
 		t.Fatal("numeric must fall back")
 	}
 }
@@ -112,7 +106,7 @@ func TestRawDecoderMatchesPgxScanForAllKinds(t *testing.T) {
 		fds = append(fds, pgconn.FieldDescription{DataTypeOID: c.oid, Format: c.format})
 	}
 	rows := &fakeRawRows{fds: fds}
-	dec := newRawDecoder(rows, len(cols))
+	dec := NewRawDecoder(rows, len(cols))
 	if dec == nil {
 		t.Fatal("expected decoder")
 	}
@@ -122,7 +116,7 @@ func TestRawDecoderMatchesPgxScanForAllKinds(t *testing.T) {
 		for _, c := range cols {
 			rows.raw = append(rows.raw, c.cells[r])
 		}
-		if _, ok := dec.decode(rows, values); !ok {
+		if _, ok := dec.Decode(rows, values); !ok {
 			t.Fatalf("row %d not decoded", r)
 		}
 		for i, c := range cols {
@@ -150,7 +144,7 @@ func TestRawDecoderMatchesPgxScanForAllKinds(t *testing.T) {
 	// A wrong fixed width must route the row to the generic Scan path.
 	rows.raw = [][]byte{be(1), be(0), be(0), be32(0), be32(0), be16(0), {1}, nil, nil}
 	rows.raw[4] = []byte{1, 2, 3} // float4 with 3 bytes
-	if _, ok := dec.decode(rows, values); ok {
+	if _, ok := dec.Decode(rows, values); ok {
 		t.Fatal("malformed fixed-width cell decoded")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -30,7 +31,7 @@ func (s *State) HasDerivedSubscriptions() bool {
 }
 
 // SymbolCatalog is the instrument catalog the state was bound to.
-func (s *State) SymbolCatalog() *orm.Catalog {
+func (s *State) SymbolCatalog() *catalog.Catalog {
 	if s == nil {
 		return nil
 	}
@@ -43,7 +44,7 @@ func (s *State) NewIsolated() series.StrategyState {
 }
 
 // WsJobs creates the websocket subscription view of the jobs of s bound to symbols.
-func (s *State) WsJobs(symbols *orm.Catalog) series.WsJobs {
+func (s *State) WsJobs(symbols *catalog.Catalog) series.WsJobs {
 	return wsJobsView{s.NewWsSubJobRegistry(symbols)}
 }
 

@@ -8,23 +8,23 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 // valuationRows are daily valuation snapshots of one instrument: published at pub, describing the day before.
-func valuationRow(sid int32, pubMS int64, items map[string]float64) *orm.FinRow {
-	return &orm.FinRow{Sid: sid, PubMS: pubMS, PeriodEnd: pubMS - refDay, Period: orm.FinPeriodDaily, Currency: "CNY", Items: items}
+func valuationRow(sid int32, pubMS int64, items map[string]float64) *fin.FinRow {
+	return &fin.FinRow{Sid: sid, PubMS: pubMS, PeriodEnd: pubMS - refDay, Period: fin.FinPeriodDaily, Currency: "CNY", Items: items}
 }
 
-func pinFin(t *testing.T, refs *RefData, statement, period string, fields []string, rows ...*orm.FinRow) {
+func pinFin(t *testing.T, refs *RefData, statement, period string, fields []string, rows ...*fin.FinRow) {
 	t.Helper()
-	bySid := make(map[int32][]*orm.FinRow)
+	bySid := make(map[int32][]*fin.FinRow)
 	for _, row := range rows {
 		bySid[row.Sid] = append(bySid[row.Sid], row)
 	}
-	lines := make(map[int32]*orm.FinTimeline, len(bySid))
+	lines := make(map[int32]*fin.FinTimeline, len(bySid))
 	for sid, list := range bySid {
-		line, err := orm.BuildFinTimeline(sid, statement, period, fields, list)
+		line, err := fin.BuildFinTimeline(sid, statement, period, fields, list)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +35,7 @@ func pinFin(t *testing.T, refs *RefData, statement, period string, fields []stri
 
 func capRefs(t *testing.T) *RefData {
 	refs := NewRefData()
-	pinFin(t, refs, orm.FinValuation, "", []string{"market_cap", "pe_ttm"},
+	pinFin(t, refs, fin.FinValuation, "", []string{"market_cap", "pe_ttm"},
 		valuationRow(101, 90*refDay, map[string]float64{"market_cap": 1e9, "pe_ttm": 12}),
 		valuationRow(101, 100*refDay, map[string]float64{"market_cap": 10e9, "pe_ttm": 15}), // crosses 5e9 at day 100
 		valuationRow(102, 90*refDay, map[string]float64{"market_cap": 8e9, "pe_ttm": -3}),
@@ -130,7 +130,7 @@ func TestFundamentalFilterStaleAndMissing(t *testing.T) {
 func TestFundamentalFilterTopNIsDeterministic(t *testing.T) {
 	refs := NewRefData()
 	sids := make(map[string]int32)
-	var rows []*orm.FinRow
+	var rows []*fin.FinRow
 	var all []string
 	for i := 0; i < 40; i++ {
 		symbol := string(rune('A'+i/10)) + string(rune('0'+i%10)) + ".SH"
@@ -142,7 +142,7 @@ func TestFundamentalFilterTopNIsDeterministic(t *testing.T) {
 		}
 		rows = append(rows, valuationRow(sid, 90*refDay, map[string]float64{"market_cap": float64(i/4) * 1e9})) // ties of four
 	}
-	pinFin(t, refs, orm.FinValuation, "", []string{"market_cap"}, rows...)
+	pinFin(t, refs, fin.FinValuation, "", []string{"market_cap"}, rows...)
 	deps := refDeps(refCatalog(t, sids), refs)
 	top := newTestFilter[*FundamentalFilter](t, FundamentalFilterName, map[string]interface{}{
 		"statement": "valuation", "field": "market_cap", "sort": "desc", "limit": 6})
@@ -170,11 +170,11 @@ func TestFundamentalFilterTopNIsDeterministic(t *testing.T) {
 func TestFundamentalFilterGrowthView(t *testing.T) {
 	refs := NewRefData()
 	year := 365 * refDay
-	ttm := func(sid int32, pubMS, endMS int64, profit float64) *orm.FinRow {
-		return &orm.FinRow{Sid: sid, PubMS: pubMS, PeriodEnd: endMS, Period: orm.FinPeriodTTM, Currency: "CNY",
+	ttm := func(sid int32, pubMS, endMS int64, profit float64) *fin.FinRow {
+		return &fin.FinRow{Sid: sid, PubMS: pubMS, PeriodEnd: endMS, Period: fin.FinPeriodTTM, Currency: "CNY",
 			Items: map[string]float64{"net_income": profit}}
 	}
-	pinFin(t, refs, orm.FinIncome, orm.FinPeriodTTM, []string{"net_income"},
+	pinFin(t, refs, fin.FinIncome, fin.FinPeriodTTM, []string{"net_income"},
 		ttm(101, 400*refDay, 370*refDay, 100), ttm(101, 400*refDay+year, 370*refDay+year, 130), // +30%
 		ttm(102, 400*refDay, 370*refDay, 100), ttm(102, 400*refDay+year, 370*refDay+year, 105), // +5%
 		ttm(103, 400*refDay+year, 370*refDay+year, 500), // no year-ago period

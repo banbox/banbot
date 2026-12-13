@@ -2,16 +2,17 @@ package live
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
+
 	ta "github.com/banbox/banta"
 	"github.com/gofiber/fiber/v2"
 	"github.com/valyala/fasthttp"
@@ -21,7 +22,7 @@ const strategyStatusTestClose = int64(1_800_000_000_000)
 
 func strategyStatusTestHandlers(fullDay, noHoliday bool) *apiHandlers {
 	markets := exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "status", FullDay: fullDay, NoHoliday: noHoliday}}))
-	symbols := orm.NewCatalogForVenue("status")
+	symbols := catalog.NewCatalogForVenue("status")
 	symbols.BindMarkets(markets)
 	return &apiHandlers{deps: &biz.RuntimeDeps{
 		Env:        &rtenv.Env{Markets: markets, Symbols: symbols},
@@ -32,7 +33,7 @@ func strategyStatusTestHandlers(fullDay, noHoliday bool) *apiHandlers {
 // registry without a catalog).
 func (h *apiHandlers) testKey(pair, tf string) strat.EnvKey {
 	if h.deps.Symbols == nil {
-		h.deps.Symbols = orm.NewCatalogForVenue("status")
+		h.deps.Symbols = catalog.NewCatalogForVenue("status")
 	}
 	return testJobKey(h.deps.Symbols, "status", pair, tf)
 }

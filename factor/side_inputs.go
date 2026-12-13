@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 var nan = math.NaN()
@@ -66,7 +66,7 @@ func compileSideMeta(p *Plan) (*planSideMeta, error) {
 			continue
 		}
 		meta.needFin = true
-		statement, period, _ := orm.ParseFinSource(node.spec.Source)
+		statement, period, _ := fin.ParseFinSource(node.spec.Source)
 		slot, exists := slots[node.spec.Source]
 		if !exists {
 			slot = len(meta.finSlots)
@@ -74,7 +74,7 @@ func compileSideMeta(p *Plan) (*planSideMeta, error) {
 			meta.finSlots = append(meta.finSlots, finSlotMeta{source: node.spec.Source, statement: statement, period: period})
 			fields[node.spec.Source] = make(map[string]bool)
 		}
-		ref, _ := orm.ParseFinFieldRef(node.spec.Field)
+		ref, _ := fin.ParseFinFieldRef(node.spec.Field)
 		nm := &finNodeMeta{slot: slot, col: -1, view: ref.View, meta: finMetaOf(ref.Name), maxAge: node.spec.MaxAge}
 		if nm.meta == finMetaNone {
 			fields[node.spec.Source][ref.Name] = true
@@ -116,7 +116,7 @@ func compileSideMeta(p *Plan) (*planSideMeta, error) {
 		}
 		nm.slot = remap[nm.slot]
 		if nm.meta == finMetaNone {
-			ref, _ := orm.ParseFinFieldRef(p.nodes[i].spec.Field)
+			ref, _ := fin.ParseFinFieldRef(p.nodes[i].spec.Field)
 			nm.col, _ = slices.BinarySearch(meta.finSlots[nm.slot].fields, ref.Name)
 		}
 	}

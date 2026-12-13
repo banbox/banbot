@@ -2,8 +2,10 @@ package dev
 
 import (
 	"fmt"
+
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/web/base"
-	wdata "github.com/banbox/banbot/web/workspace/data"
+
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,12 +16,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/rtenv"
-
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/rtenv"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"
 )
 
@@ -53,7 +55,7 @@ func TestPaletteSourcesAndLiteralSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if err := symbols.CacheChecked(&orm.Instrument{ID: 307, Symbol: "SIGNAL/USDT", Base: "SIGNAL", Quote: "USDT", Scope: "binance", Kind: orm.KindSpot}); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +128,7 @@ func TestPalettePartialAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog()},
+		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: catalog.NewCatalog()},
 	}})
 	t.Cleanup(s.Stop)
 	var got base.PaletteOut

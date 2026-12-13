@@ -2,19 +2,8 @@ package orm
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
-
-// Roll table of a continuous futures instrument.
-//
-// A continuous instrument is a catalog instrument with Combined=true, Kind=future and Product=<root>. It has no
-// bars of its own: its adj_factors rows are the roll table, one AdjPoint per period (sub_id = the contract
-// traded in the period, factor = cumulative backward price factor, share = 1), and reads stitch the bars of the
-// named contracts (see getSeriesFieldsRawMode). Only ratio adjustment fits the factor model: at a roll from
-// contract A to B decided with the closes cA and cB of the decision day, Factor_new = Factor_old * cA / cB.
-//
-// roll_rule.go: the rule and the catalog side. roll_derive.go: the pure derivation. roll_sync.go: the stored table.
 
 // Kinds of roll rules.
 const (
@@ -55,7 +44,7 @@ func ParseRollKind(s string) (string, error) {
 }
 
 // normalized returns the rule with defaults filled in, or an error for an invalid kind or negative numbers.
-func (r RollRule) normalized() (RollRule, error) {
+func (r RollRule) Normalized() (RollRule, error) {
 	kind, err := ParseRollKind(r.Kind)
 	if err != nil {
 		return r, err
@@ -73,68 +62,8 @@ func (r RollRule) normalized() (RollRule, error) {
 	return r, nil
 }
 
-// SetRollRules installs the function that tells the roll rule of a continuous instrument (the hook after a
-// download reads it). nil removes it; without it every instrument uses RollRule{}.
-func (c *Catalog) SetRollRules(fn func(ins *Instrument) RollRule) {
-	if c == nil {
-		return
-	}
-	if fn == nil {
-		c.rollRules.Store(nil)
-		return
-	}
-	c.rollRules.Store(&fn)
-}
-
-// RollRuleOf returns the roll rule of a continuous instrument: the installed function's answer, else the default.
-func (c *Catalog) RollRuleOf(ins *Instrument) RollRule {
-	if c == nil {
-		return RollRule{}
-	}
-	if fn := c.rollRules.Load(); fn != nil && *fn != nil {
-		return (*fn)(ins)
-	}
-	return RollRule{}
-}
-
-// ContractsOf returns the dated contracts of a continuous instrument: same Scope, Kind future, not combined, the
-// same Product, ascending by Expiry (unknown expiry last) then Symbol. Contracts the catalog does not hold (deleted)
-// are not listed.
-func (c *Catalog) ContractsOf(cont *Instrument) []*Instrument {
-	if c == nil || cont == nil || cont.Product == "" {
-		return nil
-	}
-	var out []*Instrument
-	c.mu.RLock()
-	for _, ins := range c.idSymbols {
-		if ins != nil && ins.Scope == cont.Scope && ins.Kind == KindFuture && !ins.Combined && ins.Product == cont.Product {
-			out = append(out, ins)
-		}
-	}
-	c.mu.RUnlock()
-	sort.Slice(out, func(i, j int) bool { return rollInsLess(out[i], out[j]) })
-	return out
-}
-
-// continuousOf returns the continuous futures instruments a contract belongs to.
-func (c *Catalog) continuousOf(contract *Instrument) []*Instrument {
-	if c == nil || contract == nil || contract.Combined || contract.Kind != KindFuture || contract.Product == "" {
-		return nil
-	}
-	var out []*Instrument
-	c.mu.RLock()
-	for _, ins := range c.idSymbols {
-		if ins != nil && ins.Scope == contract.Scope && ins.Kind == KindFuture && ins.Combined && ins.Product == contract.Product {
-			out = append(out, ins)
-		}
-	}
-	c.mu.RUnlock()
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
-}
-
 // rollInsLess orders contracts by Expiry ascending (0 = unknown, last), then Symbol, then ID.
-func rollInsLess(a, b *Instrument) bool {
+func RollInsLess(a, b *Instrument) bool {
 	if a.Expiry != b.Expiry {
 		if a.Expiry == 0 || b.Expiry == 0 {
 			return b.Expiry == 0

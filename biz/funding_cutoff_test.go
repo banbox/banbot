@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 )
 
 // Stored funding is bounded by the backtest window: a settlement after TimeRange.EndMS was not observable.
@@ -18,7 +19,7 @@ func TestStoredFundingStopsAtBacktestCutoff(t *testing.T) {
 		TimeRange: &config.TimeTuple{StartMS: endMS - 2*stepMS, EndMS: endMS},
 	}, t.TempDir(), "")
 	mgr.runtimeCore.SetMode(core.ModeBacktest)
-	mgr.symbols = orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	mgr.symbols = catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	if err := mgr.symbols.CacheChecked(&orm.Instrument{
 		ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbol,
 	}); err != nil {

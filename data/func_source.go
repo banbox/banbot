@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/series"
 )
 
 type FetchHistoryFunc func(ctx context.Context, sub *series.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)
@@ -23,7 +23,7 @@ func NewFuncDataSource(info *orm.SeriesInfo, fetch FetchHistoryFunc, subscribe S
 	if fetch == nil {
 		return nil, fmt.Errorf("data source fetch function is required")
 	}
-	if err := orm.ValidateSeriesInfo(info); err != nil {
+	if err := ormSeries.ValidateSeriesInfo(info); err != nil {
 		return nil, err
 	}
 	return &FuncDataSource{

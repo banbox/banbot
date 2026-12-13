@@ -1,13 +1,5 @@
 package entry
 
-// The kline data tools (--market) on the real databases (TimescaleDB and QuestDB): two markets of one runtime list
-// the SAME symbol on different venues (two instruments with different sids and different bars). A tool that is
-// given one market must read, aggregate, correct and delete exactly the rows of that market's instrument and leave
-// the other market's rows of the same symbol intact; with several markets and no --market it fails with the typed
-// error before touching anything. Switch and URLs: see e2e_realdb_harness_test.go (BANBOT_TEST_INTEGRATION=1,
-// BANBOT_TEST_PG_URL, BANBOT_TEST_QDB_URL). QuestDB tables are WAL tables: every read that depends on a write or
-// a delete first waits until the expected rows are visible (AGENTS.md).
-
 import (
 	"archive/zip"
 	"context"
@@ -22,9 +14,20 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
+
+// The kline data tools (--market) on the real databases (TimescaleDB and QuestDB): two markets of one runtime list
+// the SAME symbol on different venues (two instruments with different sids and different bars). A tool that is
+// given one market must read, aggregate, correct and delete exactly the rows of that market's instrument and leave
+// the other market's rows of the same symbol intact; with several markets and no --market it fails with the typed
+// error before touching anything. Switch and URLs: see e2e_realdb_harness_test.go (BANBOT_TEST_INTEGRATION=1,
+// BANBOT_TEST_PG_URL, BANBOT_TEST_QDB_URL). QuestDB tables are WAL tables: every read that depends on a write or
+// a delete first waits until the expected rows are visible (AGENTS.md).
 
 const toolMarketBars = 360 // six hours of 1m bars
 
@@ -44,7 +47,7 @@ func newToolMarketEnv(t *testing.T, b e2eBackend) *toolMarketEnv {
 	t.Cleanup(cancel)
 	dir := e2eDataDir(t)
 	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, MaxPoolSize: 30}
-	storage, err := orm.OpenStorage(ctx, dbCfg, dir)
+	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dir)
 	if err != nil {
 		t.Fatalf("open %s: %v", b.Name, err)
 	}
@@ -54,10 +57,10 @@ func newToolMarketEnv(t *testing.T, b e2eBackend) *toolMarketEnv {
 	}
 	tag := "TM" + strings.ToUpper(strconv.FormatInt(time.Now().UnixNano()/1000, 36))
 	env := &e2eEnv{T: t, Backend: b, Tag: tag, DataDir: dir, Ctx: ctx, Storage: storage, DB: dbCfg,
-		Catalog:   orm.NewCatalogWithStorage(storage, orm.NewSIDAllocatorForStorage(storage.Identity(), dir), ""),
+		Catalog:   catalog.NewCatalogWithStorage(storage, catalog.NewSIDAllocatorForStorage(storage.Identity(), dir), ""),
 		venues:    map[string]*e2eVenue{},
 		snapshots: map[string]map[string]any{}}
-	if err := orm.BindExSymbolRecoveryDir(env.Catalog, dir); err != nil {
+	if err := catalog.BindExSymbolRecoveryDir(env.Catalog, dir); err != nil {
 		t.Fatal(err)
 	}
 	te := &toolMarketEnv{e2eEnv: env, symbol: "BTC" + tag + "/USDT", fromMS: time.Date(2024, 3, 4, 0, 0, 0, 0, time.UTC).UnixMilli()}
@@ -105,7 +108,7 @@ func (te *toolMarketEnv) waitCount(ins *orm.Instrument, tf string, want int) {
 	deadline := time.Now().Add(60 * time.Second)
 	got := -1
 	for {
-		rows, err := q.Read(context.Background(), orm.ReadRequest{Ins: ins, TimeFrame: tf, StartMS: te.fromMS - 3_600_000, EndMS: te.fromMS + 24*3_600_000, Limit: 0, WithUnfinished: false})
+		rows, err := series.On(q).Read(context.Background(), series.ReadRequest{Ins: ins, TimeFrame: tf, StartMS: te.fromMS - 3_600_000, EndMS: te.fromMS + 24*3_600_000, Limit: 0, WithUnfinished: false})
 		if err == nil {
 			got = len(rows)
 			if got == want {
@@ -128,7 +131,7 @@ func (te *toolMarketEnv) waitGone(ins *orm.Instrument, tf string) {
 	defer release()
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		start, stop := q.GetKlineRange(ins.ID, tf)
+		start, stop := series.On(q).GetKlineRange(ins.ID, tf)
 		if start == 0 && stop == 0 {
 			return
 		}

@@ -3,19 +3,20 @@ package opt
 import (
 	"testing"
 
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -238,7 +239,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
 	// one linear market: the spot instrument of the same venue is outside it, a reference instrument
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	spot := &orm.Instrument{ID: 71, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{spot}); err != nil {
 		t.Fatal(err)

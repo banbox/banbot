@@ -5,7 +5,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
 )
 
 // DataSourceCatalog owns the data sources available to one runtime.
@@ -140,7 +140,7 @@ func (c *DataSourceCatalog) RegisterDataSource(src DataSource) error {
 		return fmt.Errorf("data source is nil")
 	}
 	info := src.Info()
-	if err := orm.ValidateSeriesInfo(info); err != nil {
+	if err := series.ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	if info.Name == "" {

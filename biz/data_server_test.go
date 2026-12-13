@@ -2,12 +2,19 @@ package biz
 
 import (
 	"context"
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -16,15 +23,10 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
-	"io"
-	"os"
-	"strings"
-	"testing"
-	"time"
 )
 
 func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
-	state := orm.NewCatalogForVenue("test-exchange")
+	state := catalog.NewCatalogForVenue("test-exchange")
 	if err := state.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "test-exchange", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +67,7 @@ func TestDataServerReleasesRuntimeWhenTaskIsUnknown(t *testing.T) {
 	cleaned := 0
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return &data.RuntimeDeps{
-			Env:      &rtenv.Env{Symbols: orm.NewCatalog()},
+			Env:      &rtenv.Env{Symbols: catalog.NewCatalog()},
 			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}, func() { cleaned++ }, nil
 	}, zap.NewNop())
 	if err != nil {
@@ -102,7 +104,7 @@ func TestDataServerRejectsMismatchedRuntimeIdentity(t *testing.T) {
 	cleaned := false
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return &data.RuntimeDeps{
-			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("other")},
+			Env: &rtenv.Env{Symbols: catalog.NewCatalogForVenue("other")},
 
 			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "other", MarketType: banexg.MarketSpot}}),
 		}, func() { cleaned = true }, nil
@@ -122,7 +124,7 @@ func TestDataServerRejectsMismatchedRuntimeIdentity(t *testing.T) {
 }
 
 func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
-	state := orm.NewCatalogForVenue("serve-exchange")
+	state := catalog.NewCatalogForVenue("serve-exchange")
 	if err := state.SetInstruments([]*orm.Instrument{{ID: 8, Scope: "serve-exchange", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +181,7 @@ func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
 }
 
 func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
-	state := orm.NewCatalogForVenue("stop-exchange")
+	state := catalog.NewCatalogForVenue("stop-exchange")
 	if err := state.SetInstruments([]*orm.Instrument{{ID: 9, Scope: "stop-exchange", Kind: orm.KindSpot, Symbol: "SOL/USDT", Base: "SOL", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}

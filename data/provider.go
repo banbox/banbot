@@ -10,14 +10,16 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -38,7 +40,7 @@ func (p *LiveProvider) msgInstrument(msg *SeriesMsg) *orm.Instrument {
 }
 
 // marketLabelOf is the label of the market an instrument belongs to ("" outside every market).
-func marketLabelOf(symbols *orm.Catalog, ins *orm.Instrument) string {
+func marketLabelOf(symbols *ormCatalog.Catalog, ins *orm.Instrument) string {
 	if market := symbols.MarketOf(ins); market != nil {
 		return market.Label
 	}
@@ -51,7 +53,7 @@ func (p *LiveProvider) marketLabel(ins *orm.Instrument) string {
 }
 
 // sidSymbol is the display symbol of an instrument id ("" when the catalog does not know it).
-func sidSymbol(state *orm.Catalog, sid int32) string {
+func sidSymbol(state *ormCatalog.Catalog, sid int32) string {
 	if state != nil {
 		if ins := state.BySID(sid); ins != nil {
 			return ins.Symbol
@@ -62,7 +64,7 @@ func sidSymbol(state *orm.Catalog, sid int32) string {
 
 // sortedSids orders instrument ids by symbol then id: the legacy iteration order of the symbol-keyed
 // registries (a symbol is unique inside one market), with the id as the tie-break between markets.
-func sortedSids[V any](state *orm.Catalog, items map[int32]V) []int32 {
+func sortedSids[V any](state *ormCatalog.Catalog, items map[int32]V) []int32 {
 	sids := slices.Collect(maps.Keys(items))
 	names := make(map[int32]string, len(sids))
 	for _, sid := range sids {
@@ -81,14 +83,14 @@ type HistProvider struct {
 	FeederSet
 	deps                      *RuntimeDeps
 	catalog                   *DataSourceCatalog
-	symbols                   *orm.Catalog
+	symbols                   *ormCatalog.Catalog
 	getEnd                    FnGetInt64
 	maxTfSecs                 int
 	pBar                      *cliui.StagedPrg
 	allowDownload             bool
 	series                    map[string]*HistSeriesFeeder
 	seriesCB                  FnDataSeries
-	seriesRepo                orm.SeriesRepo
+	seriesRepo                ormSeries.SeriesRepo
 	seriesBatchRows           int
 	seriesPageBytes           int64
 	seriesPrefetchBudget      int
@@ -144,7 +146,7 @@ func NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd
 	symbols, catalog := deps.Symbols, deps.Catalog
 	InstallFundamentals(deps)
 	wsSubs := deps.wsJobs(symbols)
-	seriesRepo := orm.NewSeriesRepo(deps.storage())
+	seriesRepo := ormSeries.NewSeriesRepo(deps.storage())
 	var p *HistProvider
 	p = &HistProvider{
 		FeederSet: FeederSet{
@@ -524,7 +526,7 @@ type LiveProvider struct {
 	FeederSet
 	deps    *RuntimeDeps
 	catalog *DataSourceCatalog
-	symbols *orm.Catalog
+	symbols *ormCatalog.Catalog
 	*SeriesWatcher
 	OnDataSeries          func(msg *SeriesMsg, rows []*orm.DataSeries) *errs.Error
 	handlerLock           sync.Mutex
@@ -980,7 +982,7 @@ type klineFieldReader func(exs *orm.Instrument, tf string, fields []string, star
 func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
-	var symbols *orm.Catalog
+	var symbols *ormCatalog.Catalog
 	var strategies series.StrategyState
 	if deps != nil {
 		symbols = deps.Symbols
@@ -997,9 +999,9 @@ func enrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 			}
 			defer conn.Release()
 			if symbols != nil {
-				sess = sess.WithSeriesCatalog(symbols)
+				sess = ormCatalog.On(sess).WithSeriesCatalog(symbols)
 			}
-			return sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: tf, Fields: fields, StartMS: startMS, EndMS: endMS, Limit: 0, WithUnfinished: false})
+			return ormSeries.On(sess).Read(context.Background(), ormSeries.ReadRequest{Ins: exs, TimeFrame: tf, Fields: fields, StartMS: startMS, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		}
 	}
 	return enrichStoredKlineFields(strategies, symbols, exs, tf, rows, reader, extraFields...)
@@ -1011,7 +1013,7 @@ func klineFieldsNeedEnrich(deps *RuntimeDeps, exs *orm.Instrument, tf string, ex
 	if exs == nil {
 		return false
 	}
-	var symbols *orm.Catalog
+	var symbols *ormCatalog.Catalog
 	var strategies series.StrategyState
 	if deps != nil {
 		symbols = deps.Symbols
@@ -1029,7 +1031,7 @@ func klineFieldsNeedEnrich(deps *RuntimeDeps, exs *orm.Instrument, tf string, ex
 	return false
 }
 
-func klineRequestFields(strategies series.StrategyState, symbols *orm.Catalog, exs *orm.Instrument, tf string, extraFields ...[]string) []string {
+func klineRequestFields(strategies series.StrategyState, symbols *ormCatalog.Catalog, exs *orm.Instrument, tf string, extraFields ...[]string) []string {
 	var fields []string
 	if strategies != nil {
 		fields = strategies.KlineSubFieldsShared(symbols, exs.ID, tf)
@@ -1045,7 +1047,7 @@ func klineRequestFields(strategies series.StrategyState, symbols *orm.Catalog, e
 	return fields
 }
 
-func enrichStoredKlineFields(strategies series.StrategyState, symbols *orm.Catalog, exs *orm.Instrument, tf string,
+func enrichStoredKlineFields(strategies series.StrategyState, symbols *ormCatalog.Catalog, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
 	if exs == nil || len(rows) == 0 {

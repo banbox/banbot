@@ -2,12 +2,13 @@ package data
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -37,7 +38,7 @@ func TestSyncRollTableDispatchesVenueRule(t *testing.T) {
 	plain := &RuntimeDeps{
 		Env:      &rtenv.Env{},
 		Exchange: base}
-	if _, err := syncRollTable(context.Background(), plain, &orm.Queries{}, cont, venueRule); err == nil || !strings.Contains(err.Message(), "roll rule venue") {
+	if _, err := syncRollTable(context.Background(), plain, &storage.Queries{}, cont, venueRule); err == nil || !strings.Contains(err.Message(), "roll rule venue") {
 		t.Fatalf("a venue without a contract chain: err=%v", err)
 	}
 
@@ -46,11 +47,11 @@ func TestSyncRollTableDispatchesVenueRule(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env:      &rtenv.Env{},
 		Exchange: &chainExchange{BanExchange: base, main: "ag2404"}}
-	_, err := syncRollTable(context.Background(), deps, &orm.Queries{}, cont, venueRule)
+	_, err := syncRollTable(context.Background(), deps, &storage.Queries{}, cont, venueRule)
 	if err == nil || !strings.Contains(err.Message(), "a catalog is required") {
 		t.Fatalf("the venue sync was not reached: err=%v", err)
 	}
-	if _, err = syncRollTable(context.Background(), deps, &orm.Queries{}, cont, orm.RollRule{}); err == nil || strings.Contains(err.Message(), "SyncRollTableFromVenue") {
+	if _, err = syncRollTable(context.Background(), deps, &storage.Queries{}, cont, orm.RollRule{}); err == nil || strings.Contains(err.Message(), "SyncRollTableFromVenue") {
 		t.Fatalf("a local rule must use the local derivation: err=%v", err)
 	}
 }

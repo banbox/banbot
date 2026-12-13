@@ -2,7 +2,10 @@ package dev
 
 import (
 	"context"
-	wresearch "github.com/banbox/banbot/web/workspace/research"
+
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
+
 	"maps"
 	"path/filepath"
 	"slices"
@@ -20,6 +23,8 @@ import (
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
+
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/banbox/banbot/web/workspace/editor"
@@ -176,14 +181,14 @@ func (s *DevServer) logger() *zap.Logger {
 	return s.Data.Core.Log()
 }
 
-func (s *DevServer) symbols() *orm.Catalog {
+func (s *DevServer) symbols() *catalog.Catalog {
 	if s != nil && s.Data != nil {
 		return s.Data.Symbols
 	}
 	return nil
 }
 
-func dataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func dataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*storage.Queries, *pgxpool.Conn, *errs.Error) {
 	return symbols.Connect(ctx, deps)
 }
 

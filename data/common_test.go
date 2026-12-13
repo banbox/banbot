@@ -2,12 +2,13 @@ package data
 
 import (
 	"context"
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -17,7 +18,7 @@ func fillLacksTest(a *pipeline.BarAssembler, deps *RuntimeDeps, exs *orm.Instrum
 }
 
 func TestFillLacksExplicitStateRejectsInvalidSymbolWithoutGap(t *testing.T) {
-	state := orm.NewCatalogForVenue("binance")
+	state := catalog.NewCatalogForVenue("binance")
 	if err := state.SetInstruments([]*orm.Instrument{{
 		ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}}); err != nil {
@@ -79,7 +80,7 @@ func TestTrySaveSeriesRuntimeDoesNotFallbackWithoutSymbolState(t *testing.T) {
 }
 
 func TestResolveSaveSeriesSymbolUsesExplicitRuntimeState(t *testing.T) {
-	runtimeSymbols := orm.NewCatalogForVenue("runtime")
+	runtimeSymbols := catalog.NewCatalogForVenue("runtime")
 	explicit := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}
 	if err := runtimeSymbols.SetInstruments([]*orm.Instrument{explicit}); err != nil {
 		t.Fatal(err)
@@ -98,7 +99,7 @@ func TestResolveSaveSeriesSymbolUsesExplicitRuntimeState(t *testing.T) {
 }
 
 func TestTrySaveSeriesRejectsNilRowsBeforeRuntimeLookup(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := catalog.NewCatalogForVenue("runtime")
 	explicit := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{explicit}); err != nil {
 		t.Fatal(err)
@@ -124,7 +125,7 @@ func TestTrySaveSeriesStopsBeforeIOWhenRuntimeCanceled(t *testing.T) {
 		t.Fatal(err)
 	}
 	state.Stop()
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := catalog.NewCatalogForVenue("runtime")
 	explicit := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{explicit}); err != nil {
 		t.Fatal(err)
@@ -160,7 +161,7 @@ func TestCanceledRuntimeSkipsDataRepairIO(t *testing.T) {
 	}
 	state.Stop()
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Symbols: orm.NewCatalogForVenue("runtime")},
+		Env: &rtenv.Env{Core: state, Symbols: catalog.NewCatalogForVenue("runtime")},
 	}
 	cache := &pipeline.BarAssembler{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}
 	if _, got := fillLacksTest(cache, deps, &orm.Instrument{ID: 7, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}, 60, 2, 3); got == nil || got.Code != errs.CodeCancel {

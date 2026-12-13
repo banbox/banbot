@@ -6,7 +6,10 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/adjust"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -182,9 +185,9 @@ func (p *LiveProvider) loadRollLine(cont *orm.Instrument) (*orm.FactorLine, *err
 	}
 	defer conn.Release()
 	if p.symbols != nil {
-		sess = sess.WithSeriesCatalog(p.symbols)
+		sess = catalog.On(sess).WithSeriesCatalog(p.symbols)
 	}
-	return sess.GetFactorLine(p.deps.context(), cont.ID)
+	return adjust.On(sess).GetFactorLine(p.deps.context(), cont.ID)
 }
 
 // continuousJobs installs the route of the continuous instrument ins (a new holder whose feeder watches tf) and

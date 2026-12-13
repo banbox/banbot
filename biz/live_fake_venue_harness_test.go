@@ -1,20 +1,9 @@
 package biz
 
-// Harness of the live / dry-run end-to-end tests over a FAKE VENUE (live_fake_venue_*_test.go).
-//
-// Real: HubOrderMgr, the embedded Hub port, the execution Store (sqlite file), the SharedAccount owner/executor,
-// execution.BanexgAdapter, the data layer's SourceSeriesFeeder (rolls, ex-date events), the Trader, strat jobs,
-// exg.Markets and the instrument catalog. Fake: the broker sessions (fvVenue, a banexg.BanExchange: create / fetch
-// / cancel order, balances, positions, open orders) and the market-data venues (they only name themselves).
-// Nothing touches the network. A "restart" tears the whole runtime (hub, account, manager, strategy state) down and
-// builds it again over the same store, journal and venue.
-
 import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"path/filepath"
@@ -30,8 +19,11 @@ import (
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -40,6 +32,15 @@ import (
 	"go.uber.org/zap/zaptest"
 	"go.uber.org/zap/zaptest/observer"
 )
+
+// Harness of the live / dry-run end-to-end tests over a FAKE VENUE (live_fake_venue_*_test.go).
+//
+// Real: HubOrderMgr, the embedded Hub port, the execution Store (sqlite file), the SharedAccount owner/executor,
+// execution.BanexgAdapter, the data layer's SourceSeriesFeeder (rolls, ex-date events), the Trader, strat jobs,
+// exg.Markets and the instrument catalog. Fake: the broker sessions (fvVenue, a banexg.BanExchange: create / fetch
+// / cancel order, balances, positions, open orders) and the market-data venues (they only name themselves).
+// Nothing touches the network. A "restart" tears the whole runtime (hub, account, manager, strategy state) down and
+// builds it again over the same store, journal and venue.
 
 // fvMode is what the fake venue does with the next CreateOrder.
 type fvMode int
@@ -631,7 +632,7 @@ type fvAccountRT struct {
 type fvRuntime struct {
 	w        *fvWorld
 	env      *scnEnv
-	symbols  *orm.Catalog
+	symbols  *catalog.Catalog
 	markets  *exg.Markets
 	accounts map[string]*fvAccountRT
 	byIns    map[string]*orm.Instrument
@@ -769,7 +770,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	w.clockMu.Lock()
 	w.clock = clock.TimeMS
 	w.clockMu.Unlock()
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), dataVenue)
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), dataVenue)
 	symbols.Calendars().Set("SHFE", shfe)
 	symbols.Calendars().Set("XSHG", xshg)
 	inss := fvInstruments(t)

@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -29,7 +30,7 @@ import (
 //
 // A runtime on a catalog that is already synced (Runtime.Fork, the session sync cache) skips step 1 and the rule
 // history load: those are properties of the shared catalog, not of the run.
-func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *errs.Error) {
+func (r *Runtime) SyncMarkets(ctx context.Context) ([]*catalog.MarketSyncReport, *errs.Error) {
 	if r == nil || r.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime is required to sync markets")
 	}
@@ -37,10 +38,10 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 		return nil, nil
 	}
 	cfg := r.Config.View()
-	var reports []*orm.MarketSyncReport
+	var reports []*catalog.MarketSyncReport
 	if !r.symbolsSynced {
 		var err *errs.Error
-		reports, err = r.Symbols.SyncMarkets(ctx, r.Markets, orm.MarketSyncOptions{
+		reports, err = r.Symbols.SyncMarkets(ctx, r.Markets, catalog.MarketSyncOptions{
 			Config: cfg, DataDir: r.Config.DataDir, Core: r.Core, NowMS: r.Clock.TimeMS(),
 		})
 		if err != nil {
@@ -89,12 +90,12 @@ func (r *Runtime) loadRuleHistory(ctx context.Context, cfg *config.Config) *errs
 	}
 	for _, market := range r.Markets.List() {
 		for _, venue := range []string{market.DataVenueID(), market.TradeVenueID()} {
-			if venue != "" && orm.HasMarketSnapshot(cfg, venue, r.Core) {
+			if venue != "" && catalog.HasMarketSnapshot(cfg, venue, r.Core) {
 				return nil
 			}
 		}
 	}
-	policy := orm.RuleHistoryPolicy{BeforeFirst: cfg.RulesBeforeFirst(),
+	policy := catalog.RuleHistoryPolicy{BeforeFirst: cfg.RulesBeforeFirst(),
 		FloorNotional: cfg.BTRulesFloorNotional, FloorQty: cfg.BTRulesFloorQty}
 	report, err := r.Symbols.LoadRuleHistory(ctx, policy)
 	if err != nil {

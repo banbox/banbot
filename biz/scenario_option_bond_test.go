@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -169,8 +170,8 @@ func scnBond(t *testing.T) *scnEnv {
 		TZ:        "America/New_York", TF: "1h", Base: "USD", Wallet: map[string]float64{"USD": 200_000},
 	})
 	ny := mustLoc(t, "America/New_York")
-	env.ledger().SetBondInfo(func(*orm.Instrument) (orm.BondFacts, bool, error) {
-		return orm.BondFacts{Face: 1000, Coupon: 0.04, Freq: 2, IssueMS: mustTime(t, ny, "2023-02-15 00:00").UnixMilli(),
+	env.ledger().SetBondInfo(func(*orm.Instrument) (refdata.BondFacts, bool, error) {
+		return refdata.BondFacts{Face: 1000, Coupon: 0.04, Freq: 2, IssueMS: mustTime(t, ny, "2023-02-15 00:00").UnixMilli(),
 			MaturityMS: mustTime(t, ny, "2024-08-15 00:00").UnixMilli(), DayCount: "ACT/ACT", QtyUnit: banexg.BondQtyFace,
 			QuoteMode: banexg.BondQuoteClean}, true, nil
 	})

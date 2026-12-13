@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/rtenv"
-
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -24,7 +22,11 @@ import (
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -37,7 +39,7 @@ type explicitEntrySession struct {
 	runSpec     *config.RunSpec
 	ctx         context.Context
 	cancel      context.CancelFunc
-	storage     *orm.Storage
+	storage     *ormStorage.Storage
 	netDisable  bool
 	cpuProfile  bool
 	memProfile  bool
@@ -53,7 +55,7 @@ type explicitEntrySession struct {
 	markets   map[string]*exg.Markets
 	// symbols caches the synced instrument catalog of back-test and data runtimes by symbolsKey, so the runtimes
 	// of one session after the first (trials, report and tool runs) do not sync the same markets again.
-	symbols map[string]*orm.Catalog
+	symbols map[string]*ormCatalog.Catalog
 	// brackets records the venue sessions whose leverage brackets are installed (once per session).
 	brackets map[banexg.BanExchange]bool
 	// live are the venue sessions of the execution compositions of the session (ensureVenues).
@@ -117,7 +119,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 		}
 	}()
 	ctx, cancel := context.WithCancel(parent)
-	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	storage, err := ormStorage.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
 	if err != nil {
 		cancel()
 		return nil, nil, err
@@ -402,7 +404,7 @@ func symbolsKey(snapshot *config.Snapshot, mode string, netDisable bool) string 
 		cfg.RulesBeforeFirst(), cfg.BTRulesFloorNotional, cfg.BTRulesFloorQty)
 }
 
-func (s *explicitEntrySession) cachedSymbols(key string) (*orm.Catalog, bool) {
+func (s *explicitEntrySession) cachedSymbols(key string) (*ormCatalog.Catalog, bool) {
 	if key == "" {
 		return nil, false
 	}
@@ -412,11 +414,11 @@ func (s *explicitEntrySession) cachedSymbols(key string) (*orm.Catalog, bool) {
 	return catalog, catalog != nil
 }
 
-func (s *explicitEntrySession) storeSymbols(key string, catalog *orm.Catalog) {
+func (s *explicitEntrySession) storeSymbols(key string, catalog *ormCatalog.Catalog) {
 	s.marketsMu.Lock()
 	defer s.marketsMu.Unlock()
 	if s.symbols == nil {
-		s.symbols = make(map[string]*orm.Catalog)
+		s.symbols = make(map[string]*ormCatalog.Catalog)
 	}
 	if s.symbols[key] == nil {
 		s.symbols[key] = catalog
@@ -739,7 +741,7 @@ func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Snapshot, logger *za
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	options := orm.NewKlineRuntimeOptions(rt.Core, cfg, rt.Clock.TimeMS(), rt.Storage)
+	options := ormStorage.NewKlineRuntimeOptions(rt.Core, cfg, rt.Clock.TimeMS(), rt.Storage)
 	// every instrument is downloaded from the data venue of its own market
 	groups, venues, err := instrumentsByDataVenue(rt.Symbols, exsMap)
 	if err != nil {
@@ -747,7 +749,7 @@ func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Snapshot, logger *za
 	}
 	for _, tf := range timeframes {
 		for _, exchange := range venues {
-			if err := orm.BulkDownOHLCVWithOptions(exchange, groups[exchange], tf, startMS, endMS, 0, nil, options); err != nil {
+			if err := download.BulkDownOHLCVWithOptions(exchange, groups[exchange], tf, startMS, endMS, 0, nil, options); err != nil {
 				return err
 			}
 		}

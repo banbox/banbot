@@ -7,8 +7,10 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/errs"
+
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -39,7 +41,7 @@ type PairUpdateHooks struct {
 	ExitOrders    func(acc string, orders []*ormo.InOutOrder, req *ExitReq) *errs.Error
 	Core          *core.State
 	StrategyState *State
-	SymbolState   *orm.Catalog
+	SymbolState   *catalog.Catalog
 }
 
 // pairRemoval keeps a disabled job routable while its outstanding orders are
@@ -65,14 +67,14 @@ func (s *TradeStrat) UpdatePairs(req PairUpdateReq) (*PairUpdateResult, *errs.Er
 
 // calcPairTfScoresForRuntime scores instruments added to a running runtime. Every instrument must have a venue,
 // whatever the timeframes are: one no market serves cannot be rotated in.
-func calcPairTfScoresForRuntime(strategyState *State, symbols *orm.Catalog, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+func calcPairTfScoresForRuntime(strategyState *State, symbols *catalog.Catalog, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
 	if err := requirePairVenues(strategyState, symbols, pairs); err != nil {
 		return nil, err
 	}
 	return strategyState.CalcPairTfScores(pairs)
 }
 
-func requirePairVenues(strategyState *State, symbols *orm.Catalog, pairs []*orm.Instrument) *errs.Error {
+func requirePairVenues(strategyState *State, symbols *catalog.Catalog, pairs []*orm.Instrument) *errs.Error {
 	if symbols == nil && strategyState != nil {
 		symbols = strategyState.Symbols
 	}

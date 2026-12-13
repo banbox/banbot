@@ -4,10 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"io"
-
-	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -15,7 +12,11 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/spf13/cobra"
 )
@@ -109,7 +110,7 @@ func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	return ensureSeriesRanges(rt.Context(), rt.Catalog, orm.NewSeriesRepo(rt.Storage), sources, targets,
+	return ensureSeriesRanges(rt.Context(), rt.Catalog, ormSeries.NewSeriesRepo(rt.Storage), sources, targets,
 		startMS, endMS, rt.Clock.TimeMS())
 }
 
@@ -160,7 +161,7 @@ func registeredSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog) []data.
 	return sources
 }
 
-func ensureSeriesRanges(ctx context.Context, catalog *data.DataSourceCatalog, repo orm.SeriesRepo, sources []data.DataSource, targets []*orm.Instrument,
+func ensureSeriesRanges(ctx context.Context, catalog *data.DataSourceCatalog, repo ormSeries.SeriesRepo, sources []data.DataSource, targets []*orm.Instrument,
 	startMS, endMS, nowMS int64) *errs.Error {
 	for _, source := range sources {
 		info := source.Info()
@@ -176,7 +177,7 @@ func ensureSeriesRanges(ctx context.Context, catalog *data.DataSourceCatalog, re
 			if err := catalog.EnsureSeriesRange(ctx, repo, source, sub, startMS, closedEnd); err != nil {
 				return errs.NewMsg(err.Code, "download custom series source=%s pair=%s: %s", info.Name, target.Symbol, err.Short())
 			}
-			if err := orm.WaitForSeriesCoverageVisible(ctx, repo, info, target.ID, startMS, closedEnd); err != nil {
+			if err := ormSeries.WaitForSeriesCoverageVisible(ctx, repo, info, target.ID, startMS, closedEnd); err != nil {
 				return errs.NewMsg(err.Code, "verify custom series source=%s pair=%s: %s", info.Name, target.Symbol, err.Short())
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 )
 
@@ -52,7 +53,7 @@ func TestLegacyWalletLegalValuesUseStableCoinOrder(t *testing.T) {
 		"DET_C": {Coin: "DET_C", Available: 1},
 	}}
 	deps := explicitDepsForTest(t, banexg.MarketSpot)
-	deps.Symbols = orm.NewCatalogForVenue("binance")
+	deps.Symbols = catalog.NewCatalogForVenue("binance")
 	for i, coin := range []string{"DET_A", "DET_B", "DET_C"} {
 		if err := deps.Symbols.CacheChecked(ledgerInsForTest(int32(i+1), coin+"/USDT", orm.KindSpot)); err != nil {
 			t.Fatal(err)
@@ -143,7 +144,7 @@ func TestLedgerFXFindsPairInstrument(t *testing.T) {
 	testCfg.BaseCurrency = "USDT"
 	testCfg.FxRates = map[string]float64{"EUR/USDT": 1.25}
 	deps := explicitDepsForTest(t, banexg.MarketSpot)
-	deps.Symbols = orm.NewCatalogForVenue("binance")
+	deps.Symbols = catalog.NewCatalogForVenue("binance")
 	for i, c := range []struct {
 		symbol, kind string
 		price        float64

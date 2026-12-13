@@ -1,18 +1,20 @@
 package data
 
 import (
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -116,7 +118,7 @@ func newAdjRun(t *testing.T, live bool) *adjRun {
 	coreState := core.NewStateWith(core.WithMode(core.ModeBy(!live, live)))
 	r := &adjRun{t: t, state: state, jobs: map[int32]*strat.StratJob{}, feeders: map[int32]*SeriesFeeder{},
 		recs: map[int32][]adjRec{}, orders: map[int32][]int64{}, slAtReplay: map[int32]float64{}}
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	symbols.Cache(adjInsA)
 	symbols.Cache(adjInsB)
 	r.deps = &RuntimeDeps{
@@ -528,7 +530,7 @@ func TestFeederWithoutFactorsIsUntouched(t *testing.T) {
 
 func benchmarkFeed(b *testing.B, line *orm.FactorLine) {
 	raw := adjRawBars(7, 1, 1, 1)
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	symbols.Cache(adjInsA)
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {

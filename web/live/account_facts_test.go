@@ -5,12 +5,13 @@ import (
 
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 )
 
 // A position's catalog facts come from its symbol; a symbol the catalog does not know is left out.
 func TestInstrumentFactsByPosition(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Symbols = orm.NewCatalogForVenue("facts-test")
+	deps.Symbols = catalog.NewCatalogForVenue("facts-test")
 	deps.Symbols.Cache(&orm.Instrument{ID: 7, Scope: deps.Symbols.Venue(), Kind: orm.KindSpot, Asset: "crypto",
 		Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"})
 	h := &apiHandlers{deps: deps}

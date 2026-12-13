@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/approval"
@@ -50,7 +51,7 @@ func liveApprovalTestConfig() config.LiveMCPConfig {
 func seedLiveApprovalOrders(h *apiHandlers, manager *liveMCPOrderManager, ids ...int64) {
 	h.deps.Trading.SetOrderManager("acc", manager)
 	if h.deps.Symbols == nil {
-		h.deps.Symbols = orm.NewCatalogForVenue("approval-test")
+		h.deps.Symbols = catalog.NewCatalogForVenue("approval-test")
 	}
 	eth := &orm.Instrument{ID: 7, Scope: h.deps.Symbols.Venue(), Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
 	h.deps.Symbols.Cache(eth)

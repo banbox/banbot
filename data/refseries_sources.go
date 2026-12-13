@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -48,15 +49,15 @@ type RefSeriesSource struct {
 }
 
 func newYieldCurveSource() *RefSeriesSource {
-	return &RefSeriesSource{info: orm.NewYieldCurveSeriesInfo(), fetch: fetchYieldCurveHistory}
+	return &RefSeriesSource{info: refdata.NewYieldCurveSeriesInfo(), fetch: fetchYieldCurveHistory}
 }
 
 func newSwapRateSource() *RefSeriesSource {
-	return &RefSeriesSource{info: orm.NewSwapRateSeriesInfo(), fetch: fetchSwapRateHistory}
+	return &RefSeriesSource{info: refdata.NewSwapRateSeriesInfo(), fetch: fetchSwapRateHistory}
 }
 
 func newFXRateSource() *RefSeriesSource {
-	return &RefSeriesSource{info: orm.NewFXRateSeriesInfo(), fetch: fetchFXRateHistory}
+	return &RefSeriesSource{info: refdata.NewFXRateSeriesInfo(), fetch: fetchFXRateHistory}
 }
 
 func (s *RefSeriesSource) Info() *orm.SeriesInfo { return s.info }
@@ -210,7 +211,7 @@ func fetchYieldCurveHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, en
 			break // the curve names its venue: another venue's curve of the same name is a different curve
 		}
 		if exg.Supports[banexg.YieldCurveFetcher](exchange) {
-			return orm.FetchYieldCurveRecords(exchange, ins, startMS, endMS)
+			return refdata.FetchYieldCurveRecords(exchange, ins, startMS, endMS)
 		}
 	}
 	return nil, notSupported("yield curve " + ins.Symbol)
@@ -225,7 +226,7 @@ func fetchSwapRateHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, endM
 	if exchange == nil {
 		return nil, notSupported("swap rates of " + ins.Symbol)
 	}
-	rows, err := orm.FetchSwapRateRecords(exchange, []*orm.Instrument{ins}, nowMS)
+	rows, err := refdata.FetchSwapRateRecords(exchange, []*orm.Instrument{ins}, nowMS)
 	if err != nil || rows[ins.ID] == nil {
 		return nil, err
 	}
@@ -250,5 +251,5 @@ func fetchFXRateHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, endMS 
 	if exchange == nil {
 		return nil, notSupported("fx pair " + ins.Symbol)
 	}
-	return orm.FetchFXRateRecords(exchange, symbol, ins, startMS, min(endMS, s.nowMS()))
+	return refdata.FetchFXRateRecords(exchange, symbol, ins, startMS, min(endMS, s.nowMS()))
 }

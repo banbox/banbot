@@ -11,13 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/rtenv"
-
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -148,7 +147,7 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 		}
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Storage: orm.NewStorage(pool, false, "")},
+		Env: &rtenv.Env{Storage: storage.NewStorage(pool, false, "")},
 	}})
 	t.Cleanup(s.Stop)
 	for _, test := range []struct {

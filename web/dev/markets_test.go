@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
@@ -53,7 +54,7 @@ func bindLabelledMarket(s *DevServer, label string, exchange banexg.BanExchange)
 // "beta", each listing one instrument.
 func twoMarketServer(t *testing.T) (*DevServer, banexg.BanExchange, banexg.BanExchange) {
 	t.Helper()
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 2, Scope: "beta", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"},
@@ -105,7 +106,7 @@ func TestDevServerDataForRejectsUnknownAndAmbiguousMarket(t *testing.T) {
 	}
 	single := newTestDevServer(t.TempDir())
 	t.Cleanup(func() { single.Stop(); single.Join() })
-	single.Data.Symbols = orm.NewCatalog()
+	single.Data.Symbols = catalog.NewCatalog()
 	only := fakeVenue("alpha", banexg.MarketSpot)
 	bindTestMarkets(single, only)
 	if deps, sole, _, soleErr := single.dataFor(context.Background(), "", "test"); soleErr != nil || sole.Label != "alpha_spot" || deps.Exchange != only {

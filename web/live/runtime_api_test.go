@@ -17,6 +17,8 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -49,11 +51,11 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 		Enable: true, BindIPAddr: "127.0.0.1", Port: port, JWTSecretKey: wp12Secret,
 		Users: []*config.UserConfig{{Username: "reader"}},
 	}}, dataDir, "")
-	deps.Symbols = orm.NewCatalogForVenue("runtime-api")
+	deps.Symbols = catalog.NewCatalogForVenue("runtime-api")
 	if err := deps.Symbols.SetInstruments([]*orm.Instrument{{ID: 10, Scope: "runtime-api", Kind: orm.KindSpot, Symbol: "OWNED/USDT", Base: "OWNED", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	deps.Storage = orm.NewStorage(nil, false, "runtime-api-test")
+	deps.Storage = storage.NewStorage(nil, false, "runtime-api-test")
 	deps.Catalog = data.NewDataSourceCatalog()
 	exchange := &apiExchangeStub{}
 	bindTestMarket(deps, exchange, "acc")

@@ -7,9 +7,10 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -60,7 +61,7 @@ func init() {
 
 // finFilterPlan is the validated form of the configuration.
 type finFilterPlan struct {
-	ref      orm.FinFieldRef
+	ref      fin.FinFieldRef
 	maxAgeMS int64
 	keep     bool // keep instruments without a usable figure
 }
@@ -69,16 +70,16 @@ func (f *FundamentalFilter) plan() (*finFilterPlan, *errs.Error) {
 	bad := func(format string, args ...any) (*finFilterPlan, *errs.Error) {
 		return nil, errs.NewMsg(core.ErrBadConfig, "%s: %s", f.Name, fmt.Sprintf(format, args...))
 	}
-	if !orm.IsFinStatement(f.Statement) {
-		return bad("unknown statement %q, use one of %v", f.Statement, orm.FinStatements())
+	if !fin.IsFinStatement(f.Statement) {
+		return bad("unknown statement %q, use one of %v", f.Statement, fin.FinStatements())
 	}
 	if f.Period != "" {
-		report := f.Period == orm.FinPeriodReport && orm.FinDefaultPeriod(f.Statement) == orm.FinPeriodReport
-		if !report && !slices.Contains(orm.FinPeriods(f.Statement), f.Period) {
-			return bad("statement %q has no period %q, use one of %v or leave it empty", f.Statement, f.Period, orm.FinPeriods(f.Statement))
+		report := f.Period == fin.FinPeriodReport && fin.FinDefaultPeriod(f.Statement) == fin.FinPeriodReport
+		if !report && !slices.Contains(fin.FinPeriods(f.Statement), f.Period) {
+			return bad("statement %q has no period %q, use one of %v or leave it empty", f.Statement, f.Period, fin.FinPeriods(f.Statement))
 		}
 	}
-	ref, err := orm.ParseFinFieldRef(f.Field)
+	ref, err := fin.ParseFinFieldRef(f.Field)
 	if err != nil {
 		return bad("%v", err)
 	}
@@ -110,7 +111,7 @@ func (f *FundamentalFilter) plan() (*finFilterPlan, *errs.Error) {
 			return bad("max_age %q is not a duration like 10d", f.MaxAge)
 		}
 		plan.maxAgeMS = int64(secs) * 1000
-	} else if finKey(f.Statement, f.Period) == finKey(f.Statement, orm.FinPeriodDaily) {
+	} else if finKey(f.Statement, f.Period) == finKey(f.Statement, fin.FinPeriodDaily) {
 		// daily snapshots are read from a bounded window before the evaluation time: the same bound is the
 		// staleness limit, so the answer does not depend on which window happens to be loaded
 		plan.maxAgeMS = finDailyLookbackMS
@@ -130,7 +131,7 @@ func (f *FundamentalFilter) Filter(pairs []string, timeMS int64) ([]string, *err
 
 // finValue is the figure of one instrument at tMS: NaN when no report is visible yet, the visible one is older
 // than maxAgeMS, the timeline does not carry the field, or the figure is not stated or not finite.
-func finValue(line *orm.FinTimeline, ref orm.FinFieldRef, tMS, maxAgeMS int64) float64 {
+func finValue(line *fin.FinTimeline, ref fin.FinFieldRef, tMS, maxAgeMS int64) float64 {
 	if line == nil {
 		return math.NaN()
 	}

@@ -1,20 +1,21 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 )
 
 // scoringStateForTest binds a backtest strategy state whose clock is valid, so
 // K-line scoring options come only from this runtime's config.
-func scoringStateForTest(cfg *config.Config, symbols *orm.Catalog, exchange banexg.BanExchange) *State {
+func scoringStateForTest(cfg *config.Config, symbols *catalog.Catalog, exchange banexg.BanExchange) *State {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 	return NewStateWithEnv(&rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols, Markets: exg.MarketsOf(exchange)})
@@ -34,7 +35,7 @@ func TestCalcPairTfScoresDoesNotSkipDiscoveryForFrozenStaticPairs(t *testing.T) 
 }
 
 func TestCalcPairTfScoresWithStateRequiresExplicitExchange(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := catalog.NewCatalogForVenue("runtime")
 	state := scoringStateForTest(&config.Config{BTNoKlineDownload: true, RunTimeframes: []string{"15m"}}, symbols, nil)
 
 	_, err := state.CalcPairTfScores([]*orm.Instrument{{ID: 1, Scope: "binance", Symbol: "BTC/USDT:USDT"}})

@@ -4,6 +4,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -184,10 +185,10 @@ func keepRetiredStaticPairs(deps *RuntimeDeps, vols []*SymbolVol, kept []string)
 			out = append(out, item.Symbol)
 			continue
 		}
-		if _, err := orm.LookupVenueMarket(deps.Exchange, item.Symbol); err == nil {
+		if _, err := download.LookupVenueMarket(deps.Exchange, item.Symbol); err == nil {
 			continue // listed, dropped by the cost filter
 		}
-		if orm.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.ConfigView()) {
+		if download.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.ConfigView()) {
 			out = append(out, item.Symbol)
 		}
 	}

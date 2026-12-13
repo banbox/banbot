@@ -3,10 +3,10 @@ package data
 import (
 	"math"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -17,7 +17,7 @@ type HistSeriesFeeder struct {
 	info       *orm.SeriesInfo
 	target     *orm.Instrument
 	callback   FnDataSeries
-	store      *orm.SeriesStore
+	store      *ormSeries.SeriesStore
 	source     DataSource
 	deps       *RuntimeDeps
 	warmEndMS  int64
@@ -37,7 +37,7 @@ func (b *seriesLoadErrorBatch) TimeMS() int64 { return 0 }
 
 // NewHistSeriesFeeder binds reads and callback time to one
 // runtime.
-func NewHistSeriesFeeder(deps *RuntimeDeps, repo orm.SeriesRepo, info *orm.SeriesInfo,
+func NewHistSeriesFeeder(deps *RuntimeDeps, repo ormSeries.SeriesRepo, info *orm.SeriesInfo,
 	sub *series.DataSub, callback FnDataSeries, warmEndMS int64) (*HistSeriesFeeder, error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical series feeder requires explicit runtime dependencies")
@@ -49,7 +49,7 @@ func NewHistSeriesFeeder(deps *RuntimeDeps, repo orm.SeriesRepo, info *orm.Serie
 		return nil, errs.NewMsg(core.ErrBadConfig, "data sub exsymbol is required")
 	}
 	if repo == nil {
-		repo = orm.NewSeriesRepo(deps.Storage)
+		repo = ormSeries.NewSeriesRepo(deps.Storage)
 	}
 	projected, err := projectSeriesInfo(info, sub.Fields)
 	if err != nil {
@@ -58,7 +58,7 @@ func NewHistSeriesFeeder(deps *RuntimeDeps, repo orm.SeriesRepo, info *orm.Serie
 	src := deps.Catalog.GetDataSource(info.Name)
 	return &HistSeriesFeeder{
 		info: projected, target: sub.Ins, callback: callback,
-		store: orm.NewSeriesStore(repo), source: src, deps: deps, warmEndMS: warmEndMS,
+		store: ormSeries.NewSeriesStore(repo), source: src, deps: deps, warmEndMS: warmEndMS,
 	}, nil
 }
 

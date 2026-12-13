@@ -1,27 +1,10 @@
 package biz
 
-// Backtest engine baseline.
-//
-// One hermetic, deterministic time-series backtest driven through the full
-// Trader -> strategy -> order manager -> wallet path on synthetic bars. It is
-// the regression reference for any change to backtest matching or accounting:
-//
-//   - TestBacktestBaselineGolden compares every order and the equity curve
-//     with testdata/bt_baseline (BANBOT_UPDATE_BASELINE=1 rewrites; the order
-//     dump is gzipped text).
-//   - BenchmarkBacktestBaseline measures the same workload.
-//
-// The file uses only exported biz/strat API so that it keeps compiling while
-// internals move.
-
 import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
 	"os"
@@ -35,11 +18,30 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+
+	// Backtest engine baseline.
+	//
+	// One hermetic, deterministic time-series backtest driven through the full
+	// Trader -> strategy -> order manager -> wallet path on synthetic bars. It is
+	// the regression reference for any change to backtest matching or accounting:
+	//
+	//   - TestBacktestBaselineGolden compares every order and the equity curve
+	//     with testdata/bt_baseline (BANBOT_UPDATE_BASELINE=1 rewrites; the order
+	//     dump is gzipped text).
+	//   - BenchmarkBacktestBaseline measures the same workload.
+	//
+	// The file uses only exported biz/strat API so that it keeps compiling while
+	// internals move.
+
 	ta "github.com/banbox/banta"
 	"github.com/sasha-s/go-deadlock"
 )
@@ -420,7 +422,7 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(bars[0].ms)
 
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	exsList := make([]*orm.Instrument, len(blSymbols))
 	for i, sym := range blSymbols {
 		kind := orm.KindPerp

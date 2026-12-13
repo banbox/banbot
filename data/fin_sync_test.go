@@ -3,7 +3,6 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"os"
@@ -14,13 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -162,17 +163,17 @@ func TestDownFundamentalsSummary(t *testing.T) {
 		Env:      &rtenv.Env{Core: &core.State{}},
 		Exchange: fake}
 	var mu sync.Mutex
-	var seen []orm.FinSyncOptions
-	opts := FinDownOptions{Statements: []string{orm.FinIncome, orm.FinValuation}, SinceMS: 5, Force: true, NowMS: 1000,
-		Sync: func(_ context.Context, exchange banexg.BanExchange, ins *orm.Instrument, o orm.FinSyncOptions) (*orm.FinSyncResult, *errs.Error) {
+	var seen []ormFin.FinSyncOptions
+	opts := FinDownOptions{Statements: []string{ormFin.FinIncome, ormFin.FinValuation}, SinceMS: 5, Force: true, NowMS: 1000,
+		Sync: func(_ context.Context, exchange banexg.BanExchange, ins *orm.Instrument, o ormFin.FinSyncOptions) (*ormFin.FinSyncResult, *errs.Error) {
 			mu.Lock()
 			seen = append(seen, o)
 			mu.Unlock()
-			res := &orm.FinSyncResult{}
+			res := &ormFin.FinSyncResult{}
 			fetcher := exchange.(banexg.FundamentalsFetcher)
-			for _, period := range orm.FinPeriods(o.Statements[0]) {
+			for _, period := range ormFin.FinPeriods(o.Statements[0]) {
 				req := period
-				if period == orm.FinPeriodDaily {
+				if period == ormFin.FinPeriodDaily {
 					req = ""
 				}
 				res.Requests++
@@ -184,7 +185,7 @@ func TestDownFundamentalsSummary(t *testing.T) {
 				res.Fetched += len(reports)
 				res.Written += len(reports)
 			}
-			if ins == b && o.Statements[0] == orm.FinValuation {
+			if ins == b && o.Statements[0] == ormFin.FinValuation {
 				return res, errs.NewMsg(core.ErrDbExecFail, "disk full")
 			}
 			return res, nil
@@ -197,7 +198,7 @@ func TestDownFundamentalsSummary(t *testing.T) {
 		t.Fatalf("report: %+v", report)
 	}
 	income, valuation := report.Statements[0], report.Statements[1]
-	if income.Statement != orm.FinIncome || income.Instruments != 2 || income.Requests != 6 || income.Fetched != 6 ||
+	if income.Statement != ormFin.FinIncome || income.Instruments != 2 || income.Requests != 6 || income.Fetched != 6 ||
 		income.Written != 6 || income.Unsupported != 4 || income.Failed != 0 {
 		t.Fatalf("income: %+v", income)
 	}
@@ -295,9 +296,9 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 		t.Fatalf("test calendars are not bound")
 	}
 	demands := []series.FinDemand{
-		{Ins: stock, Statements: []string{orm.FinIncome, orm.FinValuation}},
-		{Ins: stock2, Statements: []string{orm.FinIncome, orm.FinValuation}},
-		{Ins: coin, Statements: []string{orm.FinValuation}},
+		{Ins: stock, Statements: []string{ormFin.FinIncome, ormFin.FinValuation}},
+		{Ins: stock2, Statements: []string{ormFin.FinIncome, ormFin.FinValuation}},
+		{Ins: coin, Statements: []string{ormFin.FinValuation}},
 	}
 	type run struct {
 		symbols    []string
@@ -333,7 +334,7 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 	}
 	// delay after the session close: the stock market fires once, with both instruments
 	if n := sched.RunDue(ctx, closeMS+delay); n != 1 || len(runs) != 1 || !slices.Equal(runs[0].symbols, []string{"FCA", "FCB"}) ||
-		!slices.Equal(runs[0].statements, []string{orm.FinIncome, orm.FinValuation}) || runs[0].nowMS != closeMS+delay || refreshes != 1 {
+		!slices.Equal(runs[0].statements, []string{ormFin.FinIncome, ormFin.FinValuation}) || runs[0].nowMS != closeMS+delay || refreshes != 1 {
 		t.Fatalf("after the close: n=%d runs=%+v refreshes=%d", n, runs, refreshes)
 	}
 	for _, now := range []int64{closeMS + delay + 60000, day + 20*3600000} {
@@ -387,7 +388,7 @@ func TestInstallFundamentalsOncePerState(t *testing.T) {
 func TestFinSubsNeedNoDataSource(t *testing.T) {
 	ins := &orm.Instrument{ID: 41, Scope: "XF", Symbol: "FDA"}
 	catalog := NewDataSourceCatalog()
-	fin := *strat.FinSub(orm.FinIncome, orm.FinPeriodTTM, "revenue")
+	fin := *strat.FinSub(ormFin.FinIncome, ormFin.FinPeriodTTM, "revenue")
 	fin.Ins = ins
 	kline := Subscription{Source: orm.SeriesSourceKline, Ins: ins, TimeFrame: "1d", WarmupNum: 3}
 	plan, err := catalog.CompileSubscriptionPlan(context.Background(), []SubscriptionRequest{
@@ -401,7 +402,7 @@ func TestFinSubsNeedNoDataSource(t *testing.T) {
 		t.Fatalf("plan streams = %+v", streams)
 	}
 	// through jobs: the fin view is neither collected nor ensured as a third-party series
-	sub := strat.FinSub(orm.FinValuation, "", "pe")
+	sub := strat.FinSub(ormFin.FinValuation, "", "pe")
 	stgy := &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "fin_plan",
@@ -427,7 +428,7 @@ func TestFinSubsNeedNoDataSource(t *testing.T) {
 
 // ---- real databases ----
 
-func finRealDBOpen(t *testing.T, env, dbType string) *orm.Storage {
+func finRealDBOpen(t *testing.T, env, dbType string) *ormStorage.Storage {
 	t.Helper()
 	testutil.RequireIntegration(t)
 	url := os.Getenv(env)
@@ -444,7 +445,7 @@ func finRealDBOpen(t *testing.T, env, dbType string) *orm.Storage {
 		dir = resolved
 	}
 	dbCfg := &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, MaxPoolSize: 30}
-	storage, err := orm.OpenStorage(ctx, dbCfg, dir)
+	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dir)
 	if err != nil {
 		t.Fatalf("open %s: %v", dbType, err)
 	}
@@ -455,7 +456,7 @@ func finRealDBOpen(t *testing.T, env, dbType string) *orm.Storage {
 	return storage
 }
 
-func finRealDBBackends(t *testing.T, run func(t *testing.T, storage *orm.Storage)) {
+func finRealDBBackends(t *testing.T, run func(t *testing.T, storage *ormStorage.Storage)) {
 	for _, backend := range [][2]string{{"BANBOT_TEST_PG_URL", "timescaledb"}, {"BANBOT_TEST_QDB_URL", "questdb"}} {
 		t.Run(backend[1], func(t *testing.T) { run(t, finRealDBOpen(t, backend[0], backend[1])) })
 	}
@@ -473,13 +474,13 @@ func finRealBar(ins *orm.Instrument, startMS int64, warm bool) *orm.DataSeries {
 
 // Rows stored with SaveFinReports are loaded through the data layer's loader and read by a job, point-in-time.
 func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
-	finRealDBBackends(t, func(t *testing.T, storage *orm.Storage) {
+	finRealDBBackends(t, func(t *testing.T, storage *ormStorage.Storage) {
 		ctx := context.Background()
 		ins := &orm.Instrument{ID: finRealDBSid(), Scope: "XFINT", Symbol: "FRA"}
 		blank := &orm.Instrument{ID: ins.ID + 1, Scope: "XFINT", Symbol: "FRB"}
 		q1, q1y := finTestDate(2023, 3, 31), finTestDate(2022, 3, 31)
-		quarter := func(end, pub int64, revenue, margin float64) *orm.FinRow {
-			return &orm.FinRow{PubMS: pub, PeriodEnd: end, Period: orm.FinPeriodQuarter, Currency: "CNY",
+		quarter := func(end, pub int64, revenue, margin float64) *ormFin.FinRow {
+			return &ormFin.FinRow{PubMS: pub, PeriodEnd: end, Period: ormFin.FinPeriodQuarter, Currency: "CNY",
 				Items: map[string]float64{"revenue": revenue, "net_income": revenue / 10, "vendor_gross_margin": margin}}
 		}
 		sess, conn, err := storage.Conn(ctx)
@@ -487,16 +488,16 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.Now().UnixMilli()
-		if _, err := sess.SaveFinReports(ctx, orm.FinIncome, ins.ID, []*orm.FinRow{
+		if _, err := ormFin.On(sess).SaveFinReports(ctx, ormFin.FinIncome, ins.ID, []*ormFin.FinRow{
 			quarter(q1y, finTestDate(2022, 4, 20), 100, 0.31),
 			quarter(q1, finTestDate(2023, 4, 20)+1, 150, 0.35), // 1 ms after the end of the 04-19 bar
 			quarter(q1, finTestDate(2023, 5, 10), 160, 0.36),   // restatement
 		}, now); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := sess.SaveFinReports(ctx, orm.FinValuation, ins.ID, []*orm.FinRow{
-			{PubMS: finTestDate(2023, 4, 19), PeriodEnd: finTestDate(2023, 4, 18), Period: orm.FinPeriodDaily, Currency: "CNY", Items: map[string]float64{"pe": 11}},
-			{PubMS: finTestDate(2023, 4, 20), PeriodEnd: finTestDate(2023, 4, 19), Period: orm.FinPeriodDaily, Currency: "CNY", Items: map[string]float64{"pe": 12}},
+		if _, err := ormFin.On(sess).SaveFinReports(ctx, ormFin.FinValuation, ins.ID, []*ormFin.FinRow{
+			{PubMS: finTestDate(2023, 4, 19), PeriodEnd: finTestDate(2023, 4, 18), Period: ormFin.FinPeriodDaily, Currency: "CNY", Items: map[string]float64{"pe": 11}},
+			{PubMS: finTestDate(2023, 4, 20), PeriodEnd: finTestDate(2023, 4, 19), Period: ormFin.FinPeriodDaily, Currency: "CNY", Items: map[string]float64{"pe": 12}},
 		}, now); err != nil {
 			t.Fatal(err)
 		}
@@ -508,8 +509,8 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			Env:        &rtenv.Env{Core: state.Core, Storage: storage},
 			Strategies: state, Exchange: &finBareVenue{}}
 		InstallFundamentals(deps)
-		income := strat.FinSub(orm.FinIncome, "", "revenue", "vendor_gross_margin")
-		valuation := strat.FinSub(orm.FinValuation, "", "pe")
+		income := strat.FinSub(ormFin.FinIncome, "", "revenue", "vendor_gross_margin")
+		valuation := strat.FinSub(ormFin.FinValuation, "", "pe")
 		type seen struct {
 			revenue, margin, yoyGrowth, pe float64
 			pubMS                          int64
@@ -596,7 +597,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 // EnsureFundamentals downloads through a venue with the capability, honours the watermark and the switches;
 // a job's first event syncs, loads and reads what was just downloaded.
 func TestRealDBEnsureFundamentals(t *testing.T) {
-	finRealDBBackends(t, func(t *testing.T, storage *orm.Storage) {
+	finRealDBBackends(t, func(t *testing.T, storage *ormStorage.Storage) {
 		ctx := context.Background()
 		sid := finRealDBSid()
 		ins := &orm.Instrument{ID: sid, Scope: "XFINT", Symbol: fmt.Sprintf("FS%d", sid)}
@@ -632,7 +633,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		fake.offline = false
 
 		// the first sync requests every (statement, period kind) and stores what the venue serves
-		statements := []string{orm.FinIncome, orm.FinValuation}
+		statements := []string{ormFin.FinIncome, ormFin.FinValuation}
 		if n := EnsureFundamentals(ctx, deps, []*orm.Instrument{ins}, statements, now); n != 1 {
 			t.Fatalf("first sync extended %d instruments", n)
 		}
@@ -651,11 +652,11 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		defer conn.Release()
 		// the stored watermark alone (another process) also prevents the fetch of what the venue serves; the
 		// period kinds it does not serve have no watermark and are asked again
-		if res, err := orm.SyncFinReports(ctx, sess, fake, ins, orm.FinSyncOptions{Statements: statements, NowMS: now + 120000}); err != nil ||
+		if res, err := ormFin.SyncFinReports(ctx, sess, fake, ins, ormFin.FinSyncOptions{Statements: statements, NowMS: now + 120000}); err != nil ||
 			res.Skipped != 2 || res.Fetched != 0 || len(res.Unsupported) != 2 || fake.callCount() != first+2 {
 			t.Fatalf("watermark: %+v %v", res, err)
 		}
-		rows, err := sess.ListFinRows(ctx, orm.FinIncome, orm.FinListOptions{Sids: []int32{sid}})
+		rows, err := ormFin.On(sess).ListFinRows(ctx, ormFin.FinIncome, ormFin.FinListOptions{Sids: []int32{sid}})
 		if err != nil || len(rows) != 3 {
 			t.Fatalf("stored income rows: %d %v", len(rows), err)
 		}
@@ -683,7 +684,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		sid2 := sid + 7
 		ins2 := &orm.Instrument{ID: sid2, Scope: "XFINT", Symbol: fmt.Sprintf("FS%d", sid2)}
 		InstallFundamentals(deps)
-		sub := strat.FinSub(orm.FinIncome, "", "revenue", "vendor_gross_margin")
+		sub := strat.FinSub(ormFin.FinIncome, "", "revenue", "vendor_gross_margin")
 		stgy := &strat.TradeStrat{
 			Spec: strat.Spec{
 				Name: "fin_sync",

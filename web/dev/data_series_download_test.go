@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/op"
-	wdata "github.com/banbox/banbot/web/workspace/data"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
@@ -22,6 +24,7 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -37,9 +40,9 @@ func newSeriesDownloadTestServer(t *testing.T) (*DevServer, *fiber.App) {
 	t.Cleanup(func() { s.Stop(); s.Join() })
 	s.Data.Clock = btime.NewClockState(false, time.UTC)
 	s.Data.Core = &core.State{}
-	s.Data.Storage = orm.NewStorage(nil, false, "download-test")
+	s.Data.Storage = ormStorage.NewStorage(nil, false, "download-test")
 	s.Data.Catalog = data.NewDataSourceCatalog()
-	s.Data.Symbols = orm.NewCatalog()
+	s.Data.Symbols = catalog.NewCatalog()
 	if err := s.Data.Symbols.SetInstruments([]*orm.Instrument{
 		{ID: 7, Scope: "fixture", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 8, Scope: "fixture", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
@@ -233,7 +236,7 @@ func TestSeriesDownloadQueuesCatalogTask(t *testing.T) {
 	}
 	callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, sidBody, 409)
 	callSeriesDownload(t, app, http.MethodGet, fmt.Sprintf("/api/dev/download_task?id=%d", id), "", 200)
-	rows, readErr := orm.NewSeriesRepo(s.Data.Storage).QuerySeriesRange(ctx, info, sid, 1704067200000, 1704067320000, 10)
+	rows, readErr := series.NewSeriesRepo(s.Data.Storage).QuerySeriesRange(ctx, info, sid, 1704067200000, 1704067320000, 10)
 	if readErr != nil || len(rows) != 1 || rows[0].Values["label"] != "downloaded" {
 		t.Fatalf("stored rows = %+v, error = %v", rows, readErr)
 	}

@@ -1,16 +1,17 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strconv"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -266,7 +267,7 @@ func deterministicInstrument() *orm.Instrument {
 func deterministicAdmission(t testing.TB, costs map[int64]float64) (admit func(id int64) bool, available func() float64) {
 	t.Helper()
 	exs := deterministicInstrument()
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := catalog.NewCatalogForVenue("binance")
 	if err := symbols.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +313,7 @@ func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *ma
 	cfg := testCfg
 	cfg.BaseCurrency = "USDT"
 	deps.Config = config.NewSnapshot(&cfg)
-	deps.Symbols = orm.NewCatalogForVenue("binance")
+	deps.Symbols = catalog.NewCatalogForVenue("binance")
 	if err := deps.Symbols.CacheChecked(deterministicInstrument()); err != nil {
 		t.Fatal(err)
 	}

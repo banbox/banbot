@@ -1,5 +1,38 @@
 package entry
 
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/calendarstore"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
+	"gopkg.in/yaml.v3"
+)
+
 // End-to-end back-test harness on real databases (TimescaleDB and QuestDB), driven through the production CLI
 // entry (runExplicitBackTest): config text -> `markets` -> venue sessions (the real banexg adapters, offline: NetDisable
 // plus `venues.<id>.market_snapshot`) -> instrument master and calendars read from the database -> bars read from
@@ -40,35 +73,6 @@ package entry
 // e2eResult carries the parsed detail.json (Detail), the orders (Orders, from orders.gob), the raw output dir and a
 // normalized text dump (Dump) in which run-specific values (the run tag in symbols, sids, output paths,
 // wall-clock times) are removed; the dumps of both backends must be identical.
-
-import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
-	"math"
-	"os"
-	"path/filepath"
-	"regexp"
-	"sort"
-	"strconv"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
-	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/internal/testutil"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
-	"gopkg.in/yaml.v3"
-)
 
 const (
 	e2eEnvPG  = "BANBOT_TEST_PG_URL"
@@ -119,8 +123,8 @@ type e2eEnv struct {
 	Tag     string // run tag: unique per test run, part of every seeded symbol ("E2" + base36 time)
 	DataDir string
 	Ctx     context.Context
-	Storage *orm.Storage
-	Catalog *orm.Catalog
+	Storage *ormStorage.Storage
+	Catalog *catalog.Catalog
 	DB      *config.DatabaseConfig
 
 	venues    map[string]*e2eVenue // by venue id
@@ -198,7 +202,7 @@ func newOfflineVenue(id, marketType string) (banexg.BanExchange, *errs.Error) {
 // instruments by symbol.
 func (e *e2eEnv) Seed(v *e2eVenue) map[string]*orm.Instrument {
 	e.T.Helper()
-	if _, err := e.Catalog.SyncVenue(e.Ctx, v.Exchange, orm.SyncOptions{Markets: v.Markets}); err != nil {
+	if _, err := e.Catalog.SyncVenue(e.Ctx, v.Exchange, catalog.SyncOptions{Markets: v.Markets}); err != nil {
 		e.T.Fatalf("seed %s instruments: %v", v.ID, err)
 	}
 	out := map[string]*orm.Instrument{}
@@ -230,7 +234,7 @@ func (e *e2eEnv) SeedCalendar(v *e2eVenue, m *banexg.Market, from, to int32, hol
 		e.T.Fatal(err)
 	}
 	up := &exg.CalendarUpdate{ID: ref.ID, TZ: ref.TZ, Source: exg.CalendarSourceProvider, Template: ref.Template, From: from, To: to, Days: days}
-	if _, serr := orm.NewCalendarStore(e.Storage).SaveCalendar(e.Ctx, up); serr != nil {
+	if _, serr := calendarstore.NewCalendarStore(e.Storage).SaveCalendar(e.Ctx, up); serr != nil {
 		e.T.Fatalf("save calendar %s: %v", ref.ID, serr)
 	}
 	return ref.ID
@@ -286,13 +290,13 @@ func (e *e2eEnv) InsertBars(ins *orm.Instrument, tf string, bars []e2eBar) {
 	}
 	defer conn.Release()
 	last := bars[len(bars)-1].MS
-	options := orm.NewKlineRuntimeOptions(nil, nil, last+tfMS, e.Storage)
+	options := ormStorage.NewKlineRuntimeOptions(nil, nil, last+tfMS, e.Storage)
 	options.Live = true
-	sess := q.WithSeriesCatalog(e.Catalog).WithKlineRuntimeOptions(options)
+	sess := catalog.On(q).WithSeriesCatalog(e.Catalog).WithKlineRuntimeOptions(options)
 	if v := e.venueOf(ins); v != nil {
 		sess = sess.WithExchange(v.Exchange)
 	}
-	n, ierr := sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: tf, Ins: ins, Rows: rows, AggBig: false})
+	n, ierr := series.On(sess).Insert(context.Background(), series.InsertRequest{TimeFrame: tf, Ins: ins, Rows: rows, AggBig: false})
 	if ierr != nil || n != int64(len(rows)) {
 		e.T.Fatalf("insert %s %s bars: n=%d err=%v", ins.Symbol, tf, n, ierr)
 	}
@@ -309,12 +313,12 @@ func (e *e2eEnv) venueOf(ins *orm.Instrument) *e2eVenue {
 }
 
 // waitBars polls until the stored bars of [from, to) number want (the WAL table is write-then-read-async).
-func (e *e2eEnv) waitBars(q *orm.Queries, ins *orm.Instrument, tf string, from, to int64, want int) {
+func (e *e2eEnv) waitBars(q *ormStorage.Queries, ins *orm.Instrument, tf string, from, to int64, want int) {
 	e.T.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	got := -1
 	for {
-		rows, err := q.Read(context.Background(), orm.ReadRequest{Ins: ins, TimeFrame: tf, StartMS: from, EndMS: to, Limit: 0, WithUnfinished: false})
+		rows, err := series.On(q).Read(context.Background(), series.ReadRequest{Ins: ins, TimeFrame: tf, StartMS: from, EndMS: to, Limit: 0, WithUnfinished: false})
 		if err == nil {
 			got = len(rows)
 			if got >= want {
@@ -329,20 +333,20 @@ func (e *e2eEnv) waitBars(q *orm.Queries, ins *orm.Instrument, tf string, from, 
 }
 
 // Queries opens a query session bound to the seeding catalog.
-func (e *e2eEnv) Queries() (*orm.Queries, func()) {
+func (e *e2eEnv) Queries() (*ormStorage.Queries, func()) {
 	e.T.Helper()
 	q, conn, err := e.Storage.Conn(e.Ctx)
 	if err != nil {
 		e.T.Fatal(err)
 	}
-	options := orm.NewKlineRuntimeOptions(nil, nil, time.Now().UnixMilli(), e.Storage)
+	options := ormStorage.NewKlineRuntimeOptions(nil, nil, time.Now().UnixMilli(), e.Storage)
 	options.Live = true
-	return q.WithSeriesCatalog(e.Catalog).WithKlineRuntimeOptions(options), conn.Release
+	return catalog.On(q).WithSeriesCatalog(e.Catalog).WithKlineRuntimeOptions(options), conn.Release
 }
 
 // QueriesOn is Queries bound to the venue's (offline) exchange adapter, as the writers that resolve calendars and
 // bar schemas through the exchange need it (SyncRollTable ...).
-func (e *e2eEnv) QueriesOn(v *e2eVenue) (*orm.Queries, func()) {
+func (e *e2eEnv) QueriesOn(v *e2eVenue) (*ormStorage.Queries, func()) {
 	e.T.Helper()
 	q, release := e.Queries()
 	return q.WithExchange(v.Exchange), release
@@ -470,7 +474,7 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 	t.Cleanup(cancel)
 	dir := e2eDataDir(t)
 	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, MaxPoolSize: 30}
-	storage, err := orm.OpenStorage(ctx, dbCfg, dir)
+	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dir)
 	if err != nil {
 		t.Fatalf("open %s: %v", b.Name, err)
 	}
@@ -479,10 +483,10 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 		t.Fatalf("ensure schema: %v", err)
 	}
 	env := &e2eEnv{T: t, Backend: b, Tag: tag, DataDir: dir, Ctx: ctx, Storage: storage, DB: dbCfg,
-		Catalog:   orm.NewCatalogWithStorage(storage, orm.NewSIDAllocatorForStorage(storage.Identity(), dir), ""),
+		Catalog:   catalog.NewCatalogWithStorage(storage, catalog.NewSIDAllocatorForStorage(storage.Identity(), dir), ""),
 		venues:    map[string]*e2eVenue{},
 		snapshots: map[string]map[string]any{}}
-	if err := orm.BindExSymbolRecoveryDir(env.Catalog, dir); err != nil {
+	if err := catalog.BindExSymbolRecoveryDir(env.Catalog, dir); err != nil {
 		t.Fatal(err)
 	}
 	setup := scenario(env)

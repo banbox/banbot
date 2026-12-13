@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
 )
 
 const opMember = "member"
@@ -17,7 +17,7 @@ type MembershipSource interface {
 	MembersAt(group string, tMS int64) []int32
 }
 
-var _ MembershipSource = (*orm.MembershipIndex)(nil)
+var _ MembershipSource = (*refdata.MembershipIndex)(nil)
 
 // Member is a boolean leaf: 1 when the instrument is a member of the group (an orm group id such as
 // orm.IndexGroup("000300.SH") or orm.FlagGroup("risk_warning")) at the grid time, 0 otherwise.
@@ -29,10 +29,10 @@ func Member(group, timeframe string) *Node {
 }
 
 // IndexMember is Member for the constituents of an index.
-func IndexMember(index, timeframe string) *Node { return Member(orm.IndexGroup(index), timeframe) }
+func IndexMember(index, timeframe string) *Node { return Member(refdata.IndexGroup(index), timeframe) }
 
 // FlagMember is Member for a flag such as risk_warning or suspended.
-func FlagMember(flag, timeframe string) *Node { return Member(orm.FlagGroup(flag), timeframe) }
+func FlagMember(flag, timeframe string) *Node { return Member(refdata.FlagGroup(flag), timeframe) }
 
 func memberValue(src MembershipSource, group string, sid int32, gridMS int64) Numeric {
 	if src.Contains(group, sid, gridMS) {
@@ -85,7 +85,7 @@ func sectorKeyFunc(spec NodeSpec, snapshot *Snapshot, side *sideEval) func(sid i
 		return func(sid int32) (string, bool) { return CryptoSector(snapshot.spec.SIDMap[sid]), true }
 	}
 	src := side.members()
-	prefix := orm.SectorPrefix(scheme)
+	prefix := refdata.SectorPrefix(scheme)
 	grid := snapshot.spec.GridTime
 	return func(sid int32) (string, bool) {
 		if src == nil {

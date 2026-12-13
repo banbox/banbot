@@ -2,7 +2,6 @@ package biz
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"math"
 	"slices"
@@ -12,18 +11,21 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/sasha-s/go-deadlock"
-
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/refdata"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 )
 
@@ -64,7 +66,7 @@ type VenueBalances struct {
 	ledger          *AccountLedger
 	fx              *ledgerFX
 	base            string
-	runtimeSymbols  *orm.Catalog
+	runtimeSymbols  *catalog.Catalog
 	runtimeMarkets  *exg.Markets
 	runtimeContract bool
 	runtimeCore     *core.State
@@ -181,8 +183,8 @@ func (w *VenueBalances) bindRuntimeDeps(deps *RuntimeDeps) {
 	if deps.Storage != nil && deps.Symbols != nil {
 		// Pairs no instrument of the run prices fall back to the stored fx_rate series (or the data venue's
 		// BASE/QUOTE daily close), as of the runtime clock.
-		rates := orm.NewFXRates(orm.FXOptions{Base: w.base, Loader: orm.NewFXStoreLoader(
-			orm.NewSeriesStore(orm.NewSeriesRepo(deps.Storage)), deps.Symbols, orm.FXStoreOptions{})})
+		rates := refdata.NewFXRates(refdata.FXOptions{Base: w.base, Loader: refdata.NewFXStoreLoader(
+			series.NewSeriesStore(series.NewSeriesRepo(deps.Storage)), deps.Symbols, refdata.FXStoreOptions{})})
 		w.fx.Series = func(from, to string) (float64, bool) {
 			return rates.Rate(from, to, w.nowMS())
 		}

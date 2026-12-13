@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
 )
 
 func TestNewDataSubDerivesIdentity(t *testing.T) {
@@ -20,7 +22,7 @@ func TestNewDataSubDerivesIdentity(t *testing.T) {
 		t.Fatalf("NewDataSub(nil) = %#v", got)
 	}
 	// Source identity comes from the definition, never a physical-table guess.
-	extension := orm.NewKLineSeriesInfo("open_interest", "1h", nil)
+	extension := series.NewKLineSeriesInfo("open_interest", "1h", nil)
 	if got := NewDataSub(extension); got.Source != "open_interest" {
 		t.Fatalf("unexpected implicit source rewriting: %+v", got)
 	}
@@ -47,7 +49,7 @@ func TestStratJobDataUsesCanonicalIdentityAndPreservesValues(t *testing.T) {
 }
 
 func TestStratJobDataIdentityIsolation(t *testing.T) {
-	state := orm.NewCatalogForVenue("binance")
+	state := catalog.NewCatalogForVenue("binance")
 	if err := state.SetInstruments([]*orm.Instrument{
 		{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 9, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
@@ -111,7 +113,7 @@ func BenchmarkDataHubConsumeCrossSymbol(b *testing.B) {
 func benchmarkDataHubConsume(b *testing.B, crossSymbol bool) {
 	for _, width := range []int{8, 32} {
 		b.Run(fmt.Sprintf("explicit-%d-fields", width), func(b *testing.B) {
-			state := orm.NewCatalogForVenue("binance")
+			state := catalog.NewCatalogForVenue("binance")
 			if err := state.SetInstruments([]*orm.Instrument{
 				{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 				{ID: 8, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
@@ -171,7 +173,7 @@ func BenchmarkDataAccessGet(b *testing.B) {
 }
 
 func BenchmarkDataAccessExplicitRuntime(b *testing.B) {
-	state := orm.NewCatalogForVenue("binance")
+	state := catalog.NewCatalogForVenue("binance")
 	if err := state.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		b.Fatal(err)
 	}

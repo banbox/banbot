@@ -11,9 +11,11 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -21,7 +23,7 @@ import (
 type SeriesWatcher struct {
 	*banio.ClientIO
 	deps    *RuntimeDeps
-	symbols *orm.Catalog
+	symbols *catalog.Catalog
 	jobs    map[string]map[int32]*WatchJob
 	jobLock sync.RWMutex
 	// idents is the spider identity (data venue id, venue market type) of every watched pair: the identity of
@@ -162,7 +164,7 @@ func (w *SeriesWatcher) wireInstrument(exgName, market, pair string) *orm.Instru
 	return wireInstrument(w.symbols, exgName, pair)
 }
 
-func wireInstrument(symbols *orm.Catalog, exgName, pair string) *orm.Instrument {
+func wireInstrument(symbols *catalog.Catalog, exgName, pair string) *orm.Instrument {
 	if symbols == nil {
 		return nil
 	}

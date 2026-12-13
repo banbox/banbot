@@ -1,8 +1,6 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
@@ -10,7 +8,10 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -36,7 +37,7 @@ func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *conf
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeLive)
 	state.SetEnv(core.EnvDryRun)
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := catalog.NewCatalogForVenue("binance")
 	for _, ins := range instruments {
 		if cErr := symbols.CacheChecked(ins); cErr != nil {
 			t.Fatal(cErr)

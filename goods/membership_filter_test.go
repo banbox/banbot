@@ -1,7 +1,6 @@
 package goods
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +10,9 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/refdata"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -18,9 +20,9 @@ import (
 const refDay = int64(86_400_000)
 
 // refCatalog is a storage-less catalog of one venue with the given symbols at the given sids.
-func refCatalog(t *testing.T, sids map[string]int32) *orm.Catalog {
+func refCatalog(t *testing.T, sids map[string]int32) *ormCatalog.Catalog {
 	t.Helper()
-	catalog := orm.NewCatalogForVenue("univ")
+	catalog := ormCatalog.NewCatalogForVenue("univ")
 	for symbol, sid := range sids {
 		if err := catalog.CacheChecked(&orm.Instrument{ID: sid, Scope: "univ", Symbol: symbol, Asset: banexg.AssetStock,
 			Kind: orm.KindSpot, Quote: "CNY", Settle: "CNY"}); err != nil {
@@ -31,7 +33,7 @@ func refCatalog(t *testing.T, sids map[string]int32) *orm.Catalog {
 }
 
 // refDeps are back-test dependencies whose reference data is pinned in memory.
-func refDeps(catalog *orm.Catalog, refs *RefData) *RuntimeDeps {
+func refDeps(catalog *ormCatalog.Catalog, refs *RefData) *RuntimeDeps {
 	return &RuntimeDeps{
 		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Config: config.WrapSnapshot(&config.Config{}, "")},
 		Refs: refs}
@@ -66,18 +68,18 @@ func wantPairs(t *testing.T, what string, got []string, err *errs.Error, want ..
 }
 
 var (
-	testIndex = orm.IndexGroup("000300.SH")
-	testBank  = orm.SectorGroup("SW2021", "801780.SI")
-	testFood  = orm.SectorGroup("SW2021", "801120.SI")
+	testIndex = refdata.IndexGroup("000300.SH")
+	testBank  = refdata.SectorGroup("SW2021", "801780.SI")
+	testFood  = refdata.SectorGroup("SW2021", "801120.SI")
 )
 
-func testMemberships() *orm.MembershipIndex {
-	return orm.NewMembershipIndex([]*orm.Membership{
+func testMemberships() *refdata.MembershipIndex {
+	return refdata.NewMembershipIndex([]*refdata.Membership{
 		{Group: testIndex, Sid: 101, StartMS: 10 * refDay},
 		{Group: testIndex, Sid: 102, StartMS: 50 * refDay},                     // added at day 50
 		{Group: testIndex, Sid: 103, StartMS: 10 * refDay, EndMS: 50 * refDay}, // removed at day 50
-		{Group: orm.GroupRiskWarning, Sid: 101, StartMS: 30 * refDay, EndMS: 60 * refDay},
-		{Group: orm.GroupSuspended, Sid: 102, StartMS: 70 * refDay, EndMS: 72 * refDay},
+		{Group: refdata.GroupRiskWarning, Sid: 101, StartMS: 30 * refDay, EndMS: 60 * refDay},
+		{Group: refdata.GroupSuspended, Sid: 102, StartMS: 70 * refDay, EndMS: 72 * refDay},
 		{Group: testBank, Sid: 101, StartMS: 0},
 		{Group: testFood, Sid: 102, StartMS: 0, EndMS: 40 * refDay},
 		{Group: testBank, Sid: 102, StartMS: 40 * refDay}, // reclassified at day 40
@@ -112,7 +114,7 @@ func TestMembershipFilterExcludesFlagsAsOf(t *testing.T) {
 	deps := refDeps(refCatalog(t, testSids), refs)
 	all := []string{"A.SH", "B.SH", "C.SH", "D.SH"}
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
-		"exclude": []string{orm.GroupRiskWarning, orm.GroupSuspended}})
+		"exclude": []string{refdata.GroupRiskWarning, refdata.GroupSuspended}})
 
 	got, err := flt.FilterRuntime(deps, all, 30*refDay-1)
 	wantPairs(t, "before the risk warning", got, err, "A.SH", "B.SH", "C.SH", "D.SH")
@@ -125,7 +127,7 @@ func TestMembershipFilterExcludesFlagsAsOf(t *testing.T) {
 
 	// include and exclude together: index members that are not under risk warning
 	both := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
-		"include": []string{testIndex}, "exclude": []string{orm.GroupRiskWarning}})
+		"include": []string{testIndex}, "exclude": []string{refdata.GroupRiskWarning}})
 	got, err = both.FilterRuntime(deps, all, 45*refDay)
 	wantPairs(t, "index without risk warning", got, err, "C.SH")
 }
@@ -135,7 +137,7 @@ func TestMembershipFilterSectorPrefixAndGroups(t *testing.T) {
 	refs.SetMembership(testMemberships())
 	deps := refDeps(refCatalog(t, testSids), refs)
 	all := []string{"A.SH", "B.SH", "C.SH", "D.SH"}
-	prefix := orm.SectorPrefix("SW2021")
+	prefix := refdata.SectorPrefix("SW2021")
 
 	classified := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"include": []string{prefix}})
 	got, err := classified.FilterRuntime(deps, all, 20*refDay)
@@ -153,7 +155,7 @@ func TestMembershipFilterUnknownGroup(t *testing.T) {
 	refs.SetMembership(testMemberships())
 	deps := refDeps(refCatalog(t, testSids), refs)
 	all := []string{"A.SH", "B.SH"}
-	ghost := orm.FlagGroup("ghost")
+	ghost := refdata.FlagGroup("ghost")
 
 	strict := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"exclude": []string{ghost}})
 	if _, err := strict.FilterRuntime(deps, all, 20*refDay); err == nil || err.Code != core.ErrBadConfig ||
@@ -251,22 +253,22 @@ func TestMembershipFilterProducesTheUniverse(t *testing.T) {
 		}
 		return ins.ID
 	}
-	group := orm.IndexGroup("NDX")
+	group := refdata.IndexGroup("NDX")
 	refs := NewRefData()
-	refs.SetMembership(orm.NewMembershipIndex([]*orm.Membership{
+	refs.SetMembership(refdata.NewMembershipIndex([]*refdata.Membership{
 		{Group: group, Sid: sid("NVDA"), StartMS: 10 * refDay},
 		{Group: group, Sid: sid("AAPL"), StartMS: 10 * refDay},
 		{Group: group, Sid: sid("TSLA"), StartMS: 50 * refDay},
 		{Group: group, Sid: sid("MSFT"), StartMS: 10 * refDay, EndMS: 50 * refDay},
 		{Group: group, Sid: sid("BTC/USDT:USDT"), StartMS: 10 * refDay}, // an instrument of another market
 		{Group: group, Sid: 999_999, StartMS: 10 * refDay},              // unknown to this runtime
-		{Group: orm.GroupRiskWarning, Sid: sid("AAPL"), StartMS: 60 * refDay},
+		{Group: refdata.GroupRiskWarning, Sid: sid("AAPL"), StartMS: 60 * refDay},
 	}))
 	deps := &RuntimeDeps{
 		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(&config.Config{}, "")},
 		Refs: refs}
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
-		"include": []string{group}, "exclude": []string{orm.GroupRiskWarning}})
+		"include": []string{group}, "exclude": []string{refdata.GroupRiskWarning}})
 	var _ IProducer = flt
 
 	scoped := deps.forMarket(stocks)

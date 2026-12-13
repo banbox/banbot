@@ -11,7 +11,9 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -32,7 +34,7 @@ type AccountLedger struct {
 	account string
 	base    string
 	book    *execution.Book
-	symbols *orm.Catalog
+	symbols *catalog.Catalog
 	prices  *marketstate.PriceState
 	insts   map[int32]*ledgerInst
 	byID    map[string]*ledgerInst
@@ -75,7 +77,7 @@ type AccountLedger struct {
 	clockMS int64
 	// bondFacts supplies the stored terms of a bond instrument (the bond_info series); nil reads them from the
 	// default series store. bonds counts registered bonds: they get the valuation time on every clock step.
-	bondFacts func(ins *orm.Instrument) (orm.BondFacts, bool, error)
+	bondFacts func(ins *orm.Instrument) (refdata.BondFacts, bool, error)
 	bonds     int
 }
 
@@ -158,7 +160,7 @@ func newAccountLedger(account, base string) (*AccountLedger, error) {
 
 // bind attaches the runtime the ledger reads: the instrument catalog, the prices its FX provider uses and
 // the logger of its warnings.
-func (l *AccountLedger) bind(symbols *orm.Catalog, prices *marketstate.PriceState, fx *ledgerFX, logf func(string, ...any)) {
+func (l *AccountLedger) bind(symbols *catalog.Catalog, prices *marketstate.PriceState, fx *ledgerFX, logf func(string, ...any)) {
 	l.symbols, l.prices, l.logf = symbols, prices, logf
 	if fx != nil {
 		l.fx = fx
@@ -608,7 +610,7 @@ func (l *AccountLedger) Balances() map[string]LedgerBalance {
 // preferred over a contract). A pair without a known rate is unavailable; nothing is assumed about any
 // currency.
 type ledgerFX struct {
-	symbols *orm.Catalog
+	symbols *catalog.Catalog
 	prices  *marketstate.PriceState
 	fixed   map[string]float64
 	// pairs caches the instrument that prices a currency pair ("" = none found yet).
@@ -626,7 +628,7 @@ type fxSource struct {
 	inverse bool
 }
 
-func (f *ledgerFX) bind(symbols *orm.Catalog, prices *marketstate.PriceState, fixed map[string]float64) {
+func (f *ledgerFX) bind(symbols *catalog.Catalog, prices *marketstate.PriceState, fixed map[string]float64) {
 	f.symbols, f.prices, f.fixed, f.pairs = symbols, prices, fixed, nil
 }
 

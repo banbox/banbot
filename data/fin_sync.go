@@ -7,11 +7,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"go.uber.org/zap"
 )
@@ -70,10 +70,10 @@ func finSyncTargets(deps *RuntimeDeps, instruments []*orm.Instrument) []finSyncT
 // next call. It runs where fundamentals are needed (the first load of a run, the live schedule of
 // FinScheduler, the fin-down tool), never on the bar download path.
 func EnsureFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*orm.Instrument, statements []string, nowMS int64) int {
-	return ensureFundamentals(ctx, deps, instruments, orm.FinSyncOptions{Statements: statements, NowMS: nowMS})
+	return ensureFundamentals(ctx, deps, instruments, fin.FinSyncOptions{Statements: statements, NowMS: nowMS})
 }
 
-func ensureFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*orm.Instrument, opts orm.FinSyncOptions) int {
+func ensureFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*orm.Instrument, opts fin.FinSyncOptions) int {
 	if len(instruments) == 0 || !FundamentalsDownloadAllowed(deps) {
 		return 0
 	}
@@ -108,7 +108,7 @@ func ensureFundamentals(ctx context.Context, deps *RuntimeDeps, instruments []*o
 				if ctx.Err() != nil {
 					continue
 				}
-				if orm.SyncFundamentalsDue(ctx, sess, target.exchange, target.ins, opts) {
+				if fin.SyncFundamentalsDue(ctx, sess, target.exchange, target.ins, opts) {
 					mu.Lock()
 					extended++
 					mu.Unlock()

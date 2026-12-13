@@ -2,22 +2,27 @@ package biz
 
 import (
 	"embed"
+
+	"github.com/banbox/banbot/orm/catalog"
+
 	_ "embed"
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/orm"
 	"os"
 	"path"
 	"path/filepath"
 
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/goods"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	utils2 "github.com/banbox/banexg/utils"
+
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap"
 )
@@ -36,7 +41,7 @@ var enUSData embed.FS
 
 // RefreshJobs loads strategy jobs for one runtime. Every
 // mutable registry used by job loading and pair-rotation exits comes from deps.
-func RefreshJobs(deps *RuntimeDeps, symbols *orm.Catalog, pairs []*orm.Instrument,
+func RefreshJobs(deps *RuntimeDeps, symbols *catalog.Catalog, pairs []*orm.Instrument,
 	pairTfScores map[int32]map[string]float64, showLog bool, pBar *cliui.StagedPrg) (strat.Warms, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required to refresh jobs")

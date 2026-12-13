@@ -1,8 +1,6 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"maps"
 	"math"
 	"math/rand"
@@ -16,9 +14,13 @@ import (
 	"github.com/banbox/banbot/derive"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -35,7 +37,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 	run := func(t *testing.T, live bool) []received {
 		const tf = "1m"
 		const step = 60_000
-		symbols := orm.NewCatalogForVenue("test")
+		symbols := catalog.NewCatalogForVenue("test")
 		legs := []*orm.Instrument{
 			{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 			{ID: 2, Scope: "test", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
@@ -205,7 +207,7 @@ const derivedTestStep int64 = 60_000
 
 func newDerivedTraderFixture(t *testing.T, live bool) (*Trader, [3]*orm.Instrument, func(int, int64, float64)) {
 	t.Helper()
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	legs := [3]*orm.Instrument{
 		{ID: 1, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 2, Scope: "test", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},

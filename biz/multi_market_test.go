@@ -1,8 +1,6 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -10,8 +8,11 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -31,7 +32,7 @@ func venueForTest(id string, symbols ...string) banexg.BanExchange {
 
 // twoMarketRuntimeForTest builds two markets on two venues: market "a" (venue-a, AAA/USDT, traded by acc-a) and
 // market "b" (venue-b, BBB/USDT, traded by acc-b unless it is data-only), with a catalog bound to them.
-func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exg.Markets, *orm.Catalog) {
+func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exg.Markets, *catalog.Catalog) {
 	t.Helper()
 	venueA, venueB := venueForTest("venue-a", "AAA/USDT"), venueForTest("venue-b", "BBB/USDT")
 	markets := &exg.Markets{}
@@ -41,7 +42,7 @@ func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exg.Markets, *orm.Cat
 	} else {
 		markets.AddMarket(&exg.MarketCtx{Label: "b", Type: banexg.MarketSpot}, venueB, nil)
 	}
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "venue-a", Kind: orm.KindSpot, Symbol: "AAA/USDT", Base: "AAA", Quote: "USDT"},
 		{ID: 2, Scope: "venue-b", Kind: orm.KindSpot, Symbol: "BBB/USDT", Base: "BBB", Quote: "USDT"},
@@ -247,7 +248,7 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	accounts := map[string]*config.AccountConfig{"acc-a": {Venue: "venue-a"}, "acc-b": {Venue: "venue-b"}}
 	markets.AddMarket(&exg.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"acc-a"}}, venueA, venueA)
 	markets.AddMarket(&exg.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"acc-b"}}, venueB, venueB)
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	insA := &orm.Instrument{ID: 1, Scope: "venue-a", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT"}
 	insB := &orm.Instrument{ID: 2, Scope: "venue-b", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{insA, insB}); err != nil {

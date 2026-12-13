@@ -19,8 +19,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sasha-s/go-deadlock"
-
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
@@ -31,10 +29,17 @@ import (
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/adjust"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/stats/corr"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+	"github.com/sasha-s/go-deadlock"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -46,8 +51,8 @@ import (
 // works on one market: Market, else the runtime's only market.
 type KlineLoadRuntimeDeps struct {
 	Context context.Context
-	Queries *orm.Queries
-	Symbols *orm.Catalog
+	Queries *storage.Queries
+	Symbols *catalog.Catalog
 	Markets *exg.Markets
 	// Market is the market the archive belongs to; nil = the runtime's only market (typed error with several).
 	Market *exg.MarketCtx
@@ -142,7 +147,7 @@ func loadZipSeries(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeD
 	}
 	startMS, endMS := klines[0].Time, klines[len(klines)-1].Time
 	timeFrame := utils2.SecsToTF(int(tfMSecs / 1000))
-	timeFrame, err = orm.GetDownTF(timeFrame)
+	timeFrame, err = series.GetDownTF(timeFrame)
 	if err != nil {
 		log.Warn("get down tf fail", zap.Int64("ms", tfMSecs), zap.String("id", exs.Symbol),
 			zap.String("path", inPath), zap.String("err", err.Short()))
@@ -241,7 +246,7 @@ func loadZipSeries(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeD
 		}
 		klines = newKlines
 	}
-	oldStart, oldEnd := sess.GetKlineRange(exs.ID, timeFrame)
+	oldStart, oldEnd := series.On(sess).GetKlineRange(exs.ID, timeFrame)
 	if oldStart <= startMS && endMS <= oldEnd {
 		// 都已存在，无需写入
 		return nil
@@ -262,8 +267,8 @@ func loadZipSeries(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeD
 	log.Info("insert", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
 		zap.Int("num", len(klines)), zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)))
 	// K-line aggregation must preserve the zero-volume and sparse-bucket rules.
-	seriesRows := orm.KLinesToSeries(exs, timeFrame, klines, nil, false, true)
-	num, err := sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: timeFrame, Ins: exs, Rows: seriesRows, AggBig: false})
+	seriesRows := series.KLinesToSeries(exs, timeFrame, klines, nil, false, true)
+	num, err := series.On(sess).Insert(context.Background(), series.InsertRequest{TimeFrame: timeFrame, Ins: exs, Rows: seriesRows, AggBig: false})
 	if err == nil && num > 0 {
 		// insert data for big timeframes 插入更大周期
 		return aggBigSeriesWithSymbolState(deps.Symbols, sess, seriesRows, tfMSecs, exs, exchange)
@@ -271,13 +276,13 @@ func loadZipSeries(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeD
 	return err
 }
 
-func aggBigSeriesWithSymbolState(symbols *orm.Catalog, sess *orm.Queries, rows []*orm.DataSeries, tfMSecs int64, exs *orm.Instrument,
+func aggBigSeriesWithSymbolState(symbols *catalog.Catalog, sess *storage.Queries, rows []*orm.DataSeries, tfMSecs int64, exs *orm.Instrument,
 	exchange banexg.BanExchange,
 ) *errs.Error {
 	if len(rows) == 0 {
 		return nil
 	}
-	aggList := orm.GetKlineAggs()
+	aggList := series.GetKlineAggs()
 	var err *errs.Error
 	var num int64
 	for _, agg := range aggList[1:] {
@@ -291,7 +296,7 @@ func aggBigSeriesWithSymbolState(symbols *orm.Catalog, sess *orm.Queries, rows [
 		if len(aggRows) == 0 {
 			continue
 		}
-		num, err = sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: agg.TimeFrame, Ins: exs, Rows: aggRows, AggBig: false})
+		num, err = series.On(sess).Insert(context.Background(), series.InsertRequest{TimeFrame: agg.TimeFrame, Ins: exs, Rows: aggRows, AggBig: false})
 		if err != nil {
 			return err
 		}
@@ -306,8 +311,8 @@ func aggBigSeriesWithSymbolState(symbols *orm.Catalog, sess *orm.Queries, rows [
 // kept injectable so the command retains its destructive-operation prompt.
 type KlineAggRuntimeDeps struct {
 	Context context.Context
-	Queries *orm.Queries
-	Symbols *orm.Catalog
+	Queries *storage.Queries
+	Symbols *catalog.Catalog
 	Markets *exg.Markets
 	// Market is the market to aggregate: only its instruments are touched. nil = the runtime's only market
 	// (typed error with several).
@@ -336,7 +341,7 @@ func scopeMarkets(markets *exg.Markets, selected *exg.MarketCtx, operation strin
 
 // marketInstruments lists the instruments of the markets, by symbol. Symbols are unique within one market; a
 // duplicate across several markets keeps the first market in label order, as Catalog.Resolve does.
-func marketInstruments(symbols *orm.Catalog, markets []*exg.MarketCtx) map[string]*orm.Instrument {
+func marketInstruments(symbols *catalog.Catalog, markets []*exg.MarketCtx) map[string]*orm.Instrument {
 	res := make(map[string]*orm.Instrument)
 	for _, market := range markets {
 		for symbol, exs := range symbols.MarketSymbols(market) {
@@ -358,7 +363,7 @@ func marketNames(markets []*exg.MarketCtx) string {
 }
 
 // resolveInMarkets looks a canonical symbol up in the markets, in label order.
-func resolveInMarkets(symbols *orm.Catalog, markets []*exg.MarketCtx, symbol string) (*orm.Instrument, *exg.MarketCtx, *errs.Error) {
+func resolveInMarkets(symbols *catalog.Catalog, markets []*exg.MarketCtx, symbol string) (*orm.Instrument, *exg.MarketCtx, *errs.Error) {
 	labels := make([]string, 0, len(markets))
 	for _, market := range markets {
 		if exs, err := symbols.ResolveIn(market, symbol); err == nil {
@@ -416,7 +421,7 @@ func AggBigKlines(args *config.CmdArgs, deps *KlineAggRuntimeDeps) *errs.Error {
 		pBar.Add(1)
 		curStartMS, curEndMS := startMS, firstEndMS
 		for curStartMS < endMS {
-			rows, err := sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: minTF, StartMS: curStartMS, EndMS: curEndMS, Limit: 0, WithUnfinished: false})
+			rows, err := series.On(sess).Read(context.Background(), series.ReadRequest{Ins: exs, TimeFrame: minTF, StartMS: curStartMS, EndMS: curEndMS, Limit: 0, WithUnfinished: false})
 			if err != nil {
 				return err
 			}
@@ -444,8 +449,8 @@ var adjMap = map[string]int{
 
 type KlineMaintenanceDeps struct {
 	Context context.Context
-	Queries *orm.Queries
-	Symbols *orm.Catalog
+	Queries *storage.Queries
+	Symbols *catalog.Catalog
 	Config  *config.Config
 	Markets *exg.Markets
 	// Market is the market the tool works on: only its instruments are exported, purged or listed. nil = the
@@ -528,11 +533,11 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg cliui.Pr
 			continue
 		}
 		for _, tf := range args.TimeFrames {
-			adjs, klines, err := sess.GetOHLCV(exs, tf, start, stop, 0, false)
+			adjs, klines, err := download.On(sess).GetOHLCV(exs, tf, start, stop, 0, false)
 			if err != nil {
 				return err
 			}
-			klines = orm.ApplyAdj(adjs, klines, adjVal, 0, 0)
+			klines = download.ApplyAdj(adjs, klines, adjVal, 0, 0)
 			csvRows := fsx.KlineToStr(klines, deps.Location)
 			path := filepath.Join(args.OutPath, fmt.Sprintf("%s_%s.csv", clean, tf))
 			err = fsx.WriteCsvFile(path, csvRows, true)
@@ -591,7 +596,7 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	}
 	tfList := args.TimeFrames
 	if len(tfList) == 0 {
-		aggs := orm.GetKlineAggs()
+		aggs := series.GetKlineAggs()
 		for _, a := range aggs {
 			tfList = append(tfList, a.TimeFrame)
 		}
@@ -612,7 +617,7 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	}
 	// 删除符合要求的数据
 	// Delete the data that meets the requirements
-	err := sess.DelKData(exsList, tfList, 0, 0)
+	err := download.On(sess).DelKData(exsList, tfList, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -645,9 +650,9 @@ func ExportAdjFactors(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Er
 		if err != nil {
 			return err
 		}
-		facs, err_ := sess.GetAdjFactors(deps.Context, exs.ID)
+		facs, err_ := adjust.On(sess).GetAdjFactors(deps.Context, exs.ID)
 		if err_ != nil {
-			return orm.NewDbErr(core.ErrDbReadFail, err_)
+			return storage.NewDbErr(core.ErrDbReadFail, err_)
 		}
 		sort.Slice(facs, func(i, j int) bool {
 			return facs[i].StartMs < facs[j].StartMs
@@ -683,7 +688,7 @@ func ExportAdjFactors(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Er
 CalcCorrelation calculate correlation for pairs; generate csv or images
 */
 type CorrelationRuntimeDeps struct {
-	Queries *orm.Queries
+	Queries *storage.Queries
 	Runtime *RuntimeDeps
 	// Market is the market whose instruments are correlated; nil = the runtime's only market (typed error with
 	// several).
@@ -794,7 +799,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 		var lacks []string
 		for i, exs := range exsList {
 			var rows []*orm.DataSeries
-			_, rows, err = deps.Queries.GetSeries(exs, tf, startMs, startMs+gapTFMSecs, klineNum, false)
+			_, rows, err = series.On(deps.Queries).GetSeries(exs, tf, startMs, startMs+gapTFMSecs, klineNum, false)
 			if err != nil {
 				deps.Logger.Warn("get kline fail, skip", zap.String("code", exs.Symbol), zap.Error(err))
 				continue
@@ -1345,8 +1350,8 @@ func (s *ExgOrderSet) Get(startMS, endMS int64, pairs []string, botName string) 
 // 2. The interval between consecutive K-lines matches the timeframe
 // 3. Reports any missing K-lines
 type KlineConsistencyDeps struct {
-	Queries *orm.Queries
-	Symbols *orm.Catalog
+	Queries *storage.Queries
+	Symbols *catalog.Catalog
 	// Market is the market the dump was recorded on: its symbols resolve inside it only. nil = look the symbol
 	// up in every market of the catalog (Catalog.Resolve).
 	Market   *exg.MarketCtx
@@ -1413,7 +1418,7 @@ func TestKLineConsistency(path string, deps KlineConsistencyDeps) error {
 				return symbolErr
 			}
 			startMS := arr[0].Time
-			_, localBars, err2 := deps.Queries.GetOHLCV(exs, tf, startMS, endMS, 0, false)
+			_, localBars, err2 := download.On(deps.Queries).GetOHLCV(exs, tf, startMS, endMS, 0, false)
 			if err2 != nil {
 				return err2
 			}

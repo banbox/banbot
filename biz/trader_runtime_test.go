@@ -1,10 +1,6 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,8 +9,14 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -61,7 +63,7 @@ func completeTraderDepsForTest(overrides *RuntimeDeps) *RuntimeDeps {
 		overrides.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if overrides.Symbols == nil {
-		overrides.Symbols = orm.NewCatalog()
+		overrides.Symbols = ormCatalog.NewCatalog()
 	}
 	if overrides.DefaultAccount == "" {
 		overrides.DefaultAccount = "default"
@@ -126,8 +128,8 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	clock := btime.NewClockState(false, nil)
 	snapshot := config.NewSnapshot(&config.Config{})
 	market := marketstate.NewMarketState()
-	symbols := orm.NewCatalog()
-	storage := &orm.Storage{}
+	symbols := ormCatalog.NewCatalog()
+	storage := &ormStorage.Storage{}
 	strategies := strat.NewState()
 	catalog := data.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
@@ -276,7 +278,7 @@ func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
 }
 
 func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := ormCatalog.NewCatalogForVenue("runtime")
 	state, stateErr := core.NewState(nil)
 	if stateErr != nil {
 		t.Fatal(stateErr)
@@ -305,7 +307,7 @@ func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
 func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.T) {
 	exchange := nonComparableRuntimeExchange{values: []string{"runtime"}}
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(exchange)},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exg.MarketsOf(exchange)},
 
 		Market:     marketstate.NewMarketState(),
 		Batch:      strat.NewBatchState(),
@@ -332,7 +334,7 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 	orders := ormo.NewOrderState()
 	makeDeps := func(exchange banexg.BanExchange) *RuntimeDeps {
 		return &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(exchange)},
+			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exg.MarketsOf(exchange)},
 
 			Market:     marketstate.NewMarketState(),
 			Batch:      strat.NewBatchState(),

@@ -6,9 +6,12 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap"
 )
@@ -154,7 +157,7 @@ func (s *StratJob) Data(sub *DataSub) *DataFields {
 	return s.DataHub.Get(sub.TimeFrame, sub.Source, exs.ID)
 }
 
-func (s *StratJob) effectiveSymbols() *orm.Catalog {
+func (s *StratJob) effectiveSymbols() *catalog.Catalog {
 	if s == nil {
 		return nil
 	}
@@ -252,7 +255,7 @@ func (s *StratJob) refMarketContext() (exgName, label string) {
 // lookupRef finds a reference symbol: in the job's market first (a short name such as a base currency is expanded
 // by that market's quote preference), then in any market of the runtime (`label@symbol` names one), then among the
 // instruments of the job's venue (reference data no market lists). A symbol that several markets list is an error.
-func lookupRef(symbols *orm.Catalog, cur *orm.Instrument, exgName, label, symbol string) (*orm.Instrument, *errs.Error) {
+func lookupRef(symbols *catalog.Catalog, cur *orm.Instrument, exgName, label, symbol string) (*orm.Instrument, *errs.Error) {
 	if symbols == nil || symbol == "" {
 		return nil, nil
 	}
@@ -287,7 +290,7 @@ func lookupRef(symbols *orm.Catalog, cur *orm.Instrument, exgName, label, symbol
 // refByBase reads a short name as a base currency / root: the one instrument of the venue that has that base and
 // the contract form and currencies (asset, kind, inverse, quote, settle) of the job's own instrument. It serves
 // catalogs without bound markets; the fields come from the instruments, nothing is parsed from the names.
-func refByBase(symbols *orm.Catalog, cur *orm.Instrument, exgName, base string) *orm.Instrument {
+func refByBase(symbols *catalog.Catalog, cur *orm.Instrument, exgName, base string) *orm.Instrument {
 	if cur == nil || base == "" {
 		return nil
 	}
@@ -358,9 +361,9 @@ func (s *StratJob) resolveRefExSymbol(symbol string, ensure bool) *orm.Instrumen
 		if symbols.Storage() != nil {
 			if exgObj != nil {
 				if cfg != nil {
-					_ = orm.EnsureCurSymbolsWithRuntimeConfigRetired(symbols, exgObj, []string{cand}, cfg, "", coreState, true)
+					_ = download.EnsureCurSymbolsWithRuntimeConfigRetired(symbols, exgObj, []string{cand}, cfg, "", coreState, true)
 				} else {
-					_ = orm.EnsureCurSymbolsWithRuntimeConfig(symbols, exgObj, []string{cand}, nil, "", coreState)
+					_ = download.EnsureCurSymbolsWithRuntimeConfig(symbols, exgObj, []string{cand}, nil, "", coreState)
 				}
 			}
 			if it, _ := lookupRef(symbols, s.refSymbol(), exgName, label, cand); it == nil && exgName != "" && label != "" {

@@ -2,14 +2,15 @@ package data
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -72,7 +73,7 @@ func BenchmarkHistHeap200Symbols(b *testing.B) { benchmarkHistHeap(b, 200, 50) }
 // 1m bars with a 5m consumer: stamping of the source bar, aggregation and exit cloning.
 func BenchmarkDBFeederRunBatch(b *testing.B) {
 	raw := adjRawBars(7, 1, 1, 1)
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	symbols.Cache(adjInsA)
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Symbols: symbols},

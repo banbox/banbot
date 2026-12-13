@@ -4,14 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/banbox/banbot/orm/ormu"
 	"time"
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banexg/errs"
@@ -130,7 +132,7 @@ func (s *DevServer) submitCatalogSeriesDownload(ctx context.Context, deps *data.
 		defer lease.Close()
 		defer cancel()
 		run.Stage(MaintenanceDownloading)
-		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, orm.NewSeriesRepo(deps.Storage),
+		runErr := deps.Catalog.EnsureSeriesSubsRange(runCtx, series.NewSeriesRepo(deps.Storage),
 			[]*orm.Subscription{sub}, args.StartMS, args.EndMS)
 		if runCtx.Err() == context.DeadlineExceeded {
 			runErr = errs.NewMsg(errs.CodeTimeout, "series download timed out")

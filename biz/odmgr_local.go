@@ -15,7 +15,9 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -34,7 +36,7 @@ type SimBroker struct {
 	prices          *marketstate.PriceState
 	markets         *exg.Markets
 	dump            *orm.DumpSink
-	symbols         *orm.Catalog
+	symbols         *catalog.Catalog
 	wallet          *VenueBalances
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[observedSeriesKey]int64
@@ -43,7 +45,7 @@ type SimBroker struct {
 	sortedOpens []*ormo.InOutOrder
 
 	fundingMu       sync.Mutex
-	fundingRepo     orm.SeriesRepo
+	fundingRepo     series.SeriesRepo
 	fundingLoaded   map[int32]bool
 	fundingStored   map[int32][]fundingRatePoint
 	fundingStreamed map[int32][]fundingRatePoint

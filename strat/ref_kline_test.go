@@ -1,14 +1,16 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/exg"
 	"math"
 	"testing"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -257,7 +259,7 @@ func TestDataFieldsFullBarEnvIndicatorsAndCustomNullSemantics(t *testing.T) {
 }
 
 func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := catalog.NewCatalogForVenue("binance")
 	eth := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{eth}); err != nil {
 		t.Fatal(err)
@@ -324,7 +326,7 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 // References are resolved through the catalog, never by editing symbol text: a symbol of the catalog is found as
 // typed, symbols of other asset classes are never rewritten, and an unknown one keeps the typed text.
 func TestRefSymbolLookupUsesCatalogOnly(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("venue")
+	symbols := catalog.NewCatalogForVenue("venue")
 	perp := &orm.Instrument{ID: 1, Scope: "venue", Kind: orm.KindPerp, Symbol: "ETH-PERP", Base: "ETH", Quote: "USDC", Settle: "USDC"}
 	spot := &orm.Instrument{ID: 3, Scope: "venue", Kind: orm.KindSpot, Symbol: "ETH-USDC", Base: "ETH", Quote: "USDC"}
 	stock := &orm.Instrument{ID: 4, Scope: "XNAS", Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: "AAPL", Quote: "USD"}

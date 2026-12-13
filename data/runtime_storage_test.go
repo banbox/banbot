@@ -1,13 +1,13 @@
 package data
 
 import (
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 )
 
@@ -36,7 +36,7 @@ func TestExplicitRuntimeRequiresStorage(t *testing.T) {
 
 func TestExplicitRuntimeRequiresClockBeforeStorageConnection(t *testing.T) {
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Storage: orm.NewStorage(nil, true, "runtime:no-clock")},
+		Env: &rtenv.Env{Storage: storage.NewStorage(nil, true, "runtime:no-clock")},
 	}
 	queries, conn, err := deps.conn()
 	if err == nil || queries != nil || conn != nil || !strings.Contains(err.Error(), "clock") {

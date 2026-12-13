@@ -6,15 +6,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
 )
 
 func TestReportDepsProjectionCompleteness(t *testing.T) {
@@ -32,7 +33,7 @@ func TestReportDepsProjectionCompleteness(t *testing.T) {
 	}
 
 	source := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Storage: orm.NewStorage(nil, false, "projection-test")},
+		Env: &rtenv.Env{Storage: ormStorage.NewStorage(nil, false, "projection-test")},
 	})
 	projected := NewReportDeps(source)
 	if projected.Config != source.Config || projected.Core != source.Core || projected.Clock != source.Clock ||
@@ -71,9 +72,9 @@ func replayReportDepsForTest(cfg *config.Config) *ReportDeps {
 	if cfg.Accounts == nil {
 		cfg.Accounts = map[string]*config.AccountConfig{"default": {}}
 	}
-	storage := orm.NewStorage(nil, false, "report-replay-test")
+	storage := ormStorage.NewStorage(nil, false, "report-replay-test")
 	return NewReportDeps(completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: config.NewSnapshot(cfg), Storage: storage, Symbols: orm.NewCatalogWithStorage(storage, nil, "test")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: config.NewSnapshot(cfg), Storage: storage, Symbols: catalog.NewCatalogWithStorage(storage, nil, "test")},
 	}))
 }
 
@@ -143,7 +144,7 @@ func TestReplayReportWalletUsesItsOwnDefaultAccount(t *testing.T) {
 }
 
 func TestReportDepsRequiresExplicitStorageForSeriesQueries(t *testing.T) {
-	deps := &ReportDeps{Symbols: orm.NewCatalogForVenue("binance")}
+	deps := &ReportDeps{Symbols: catalog.NewCatalogForVenue("binance")}
 	if _, _, err := deps.queries(nil); err == nil || !strings.Contains(err.Error(), "storage") {
 		t.Fatalf("missing explicit storage error = %v, want storage error", err)
 	}
@@ -153,9 +154,9 @@ func TestReportDepsRequiresExplicitStorageForSeriesQueries(t *testing.T) {
 }
 
 func TestReportDepsRejectsUnboundSymbolsWithExplicitStorage(t *testing.T) {
-	storage := orm.NewStorage(nil, false, "runtime-report")
+	storage := ormStorage.NewStorage(nil, false, "runtime-report")
 	deps := &ReportDeps{
-		Symbols: orm.NewCatalogForVenue("binance"),
+		Symbols: catalog.NewCatalogForVenue("binance"),
 		Storage: storage,
 	}
 	if err := deps.validateSeries(); err == nil || !strings.Contains(err.Error(), "share an owner") {
@@ -168,8 +169,8 @@ func TestRuntimeReportRejectsMissingOwnedDependencies(t *testing.T) {
 	base := &ReportDeps{
 		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
 		Market:   marketstate.NewMarketState(),
-		Symbols:  orm.NewCatalogForVenue("binance"),
-		Storage:  orm.NewStorage(nil, false, "runtime-report"),
+		Symbols:  catalog.NewCatalogForVenue("binance"),
+		Storage:  ormStorage.NewStorage(nil, false, "runtime-report"),
 		Trading:  biz.NewTradingState(),
 		Orders:   ormo.NewOrderState(),
 		Accounts: rtenv.NewAccountBook(accounts),

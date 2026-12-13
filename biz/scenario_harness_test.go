@@ -1,18 +1,6 @@
 package biz
 
-// Harness of the back-test scenario tests (scenario_*_test.go).
-//
-// Every scenario runs through the real back-test path: a registered strategy issues EnterReq / ExitReq from
-// its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), SimBroker matches the working
-// orders against the next bar and books every fill, fee and settlement event in the account ledger
-// (AccountLedger over execution.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
-// are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
-
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
@@ -23,12 +11,25 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
+
+// Harness of the back-test scenario tests (scenario_*_test.go).
+//
+// Every scenario runs through the real back-test path: a registered strategy issues EnterReq / ExitReq from
+// its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), SimBroker matches the working
+// orders against the next bar and books every fill, fee and settlement event in the account ledger
+// (AccountLedger over execution.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
+// are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 const (
 	scnVenue = "simvenue"
@@ -216,7 +217,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 
 	clock := btime.NewClockState(true, nil)
 
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), scnVenue)
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), scnVenue)
 	for id, cal := range setup.Calendars {
 		symbols.Calendars().Set(id, cal)
 	}

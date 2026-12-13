@@ -1,0 +1,124 @@
+package series
+
+import (
+	"context"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+)
+
+func TestUpdateSRangesPgMergesOverhangsWithWindow(t *testing.T) {
+	testutil.RequireIntegration(t)
+	catalog.OpenIntegrationPg(t)
+
+	const (
+		tbl = "bar_crypto_1h"
+		tf  = "1h"
+	)
+	sid := int32(time.Now().UnixNano()%1_000_000 + 1_000_000)
+	ctx := context.Background()
+	q, conn, err := catalog.IntegrationConn(ctx)
+	if err != nil {
+		t.Fatalf("Conn fail: %v", err)
+	}
+	defer conn.Release()
+
+	if _, err_ := q.DB.Exec(ctx, `DELETE FROM sranges WHERE sid = $1 AND tbl = $2 AND timeframe = $3`, sid, tbl, tf); err_ != nil {
+		t.Fatalf("cleanup fail: %v", err_)
+	}
+
+	mustUpdate := func(startMs, stopMs int64) {
+		t.Helper()
+		if err_ := On(q).UpdateSRanges(ctx, sid, tbl, tf, startMs, stopMs, true); err_ != nil {
+			t.Fatalf("UpdateSRanges(%d,%d) fail: %v", startMs, stopMs, err_)
+		}
+	}
+	listRanges := func() []orm.SrangeSnapshot {
+		t.Helper()
+		rows, err_ := On(q).ListSRanges(ctx, sid, tbl, tf, 0, 1<<62)
+		if err_ != nil {
+			t.Fatalf("ListSRanges fail: %v", err_)
+		}
+		out := make([]orm.SrangeSnapshot, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, orm.SrangeSnapshot{StartMs: row.StartMs, StopMs: row.StopMs, HasData: row.HasData})
+		}
+		return out
+	}
+
+	mustUpdate(100, 200)
+	mustUpdate(150, 200)
+	if got, want := listRanges(), []orm.SrangeSnapshot{{StartMs: 100, StopMs: 200, HasData: true}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected nested-update ranges\nwant=%+v\ngot =%+v", want, got)
+	}
+	if start, stop := On(q).getKlineRangePg(ctx, sid, tbl, tf); start != 100 || stop != 200 {
+		t.Fatalf("unexpected first kline range: start=%d stop=%d", start, stop)
+	}
+
+	mustUpdate(200, 320)
+	if got, want := listRanges(), []orm.SrangeSnapshot{{StartMs: 100, StopMs: 320, HasData: true}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected adjacent-extension ranges\nwant=%+v\ngot =%+v", want, got)
+	}
+	if start, stop := On(q).getKlineRangePg(ctx, sid, tbl, tf); start != 100 || stop != 320 {
+		t.Fatalf("unexpected extended kline range: start=%d stop=%d", start, stop)
+	}
+}
+
+func TestRefreshAggPgRemovesIncompleteStaleBucket(t *testing.T) {
+	testutil.RequireIntegration(t)
+	catalog.OpenIntegrationPg(t)
+
+	const base = int64(1_700_000_100_000)
+	sid := int32(time.Now().UnixNano()%1_000_000 + 2_000_000)
+	ctx := context.Background()
+	q, conn, err := catalog.IntegrationConn(ctx)
+	if err != nil {
+		t.Fatalf("Conn fail: %v", err)
+	}
+	defer conn.Release()
+	defer q.DB.Exec(ctx, `DELETE FROM bar_crypto_1m WHERE sid = $1; DELETE FROM bar_crypto_5m WHERE sid = $1`, sid)
+
+	// The query handle has no bound exchange adapter, so the alignment offset is 0.
+
+	if _, execErr := q.DB.Exec(ctx, `
+INSERT INTO bar_crypto_5m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
+VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base); execErr != nil {
+		t.Fatal(execErr)
+	}
+	for index := int64(0); index < 4; index++ {
+		if _, execErr := q.DB.Exec(ctx, `
+INSERT INTO bar_crypto_1m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
+VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+index*60_000); execErr != nil {
+			t.Fatal(execErr)
+		}
+	}
+	agg := orm.NewKlineAgg("5m", "1m", "", "", "", "", "")
+	if _, _, err = On(q).refreshAggPg(orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if scanErr := q.DB.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if count != 0 {
+		t.Fatal("stale aggregate survived an incomplete source bucket")
+	}
+	if _, execErr := q.DB.Exec(ctx, `
+INSERT INTO bar_crypto_1m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
+VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+240_000); execErr != nil {
+		t.Fatal(execErr)
+	}
+	if _, _, err = On(q).refreshAggPg(orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if scanErr := q.DB.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if count != 1 {
+		t.Fatal("complete source bucket was not rebuilt")
+	}
+}

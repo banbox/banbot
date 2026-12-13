@@ -7,11 +7,13 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
+
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -29,7 +31,7 @@ type FinKey struct {
 // swap it in; jobs notice the new generation at their next event and re-seek their views.
 type finStore struct {
 	gen  atomic.Uint64
-	snap atomic.Pointer[map[FinKey]*orm.FinTimeline]
+	snap atomic.Pointer[map[FinKey]*fin.FinTimeline]
 
 	mu     sync.Mutex // serializes loads and swaps
 	groups map[string]*finGroup
@@ -45,8 +47,8 @@ type finGroup struct {
 	ins               map[int32]*orm.Instrument
 }
 
-func (g *finGroup) options(sids []int32) orm.FinLoadOptions {
-	return orm.FinLoadOptions{Statement: g.statement, Period: g.period, Sids: sids, Fields: g.fields,
+func (g *finGroup) options(sids []int32) fin.FinLoadOptions {
+	return fin.FinLoadOptions{Statement: g.statement, Period: g.period, Sids: sids, Fields: g.fields,
 		FromMS: g.fromMS, ToMS: g.toMS}
 }
 
@@ -55,10 +57,10 @@ func finSubFields(statement string, sub *DataSub) []string {
 	if len(sub.Fields) > 0 {
 		return sub.Fields
 	}
-	return orm.FinStdFields(statement)
+	return fin.FinStdFields(statement)
 }
 
-func (st *finStore) timeline(key FinKey) *orm.FinTimeline {
+func (st *finStore) timeline(key FinKey) *fin.FinTimeline {
 	if snap := st.snap.Load(); snap != nil {
 		return (*snap)[key]
 	}
@@ -74,15 +76,15 @@ func (st *finStore) reset() {
 }
 
 // swapLocked publishes a new snapshot: the current one with updates applied.
-func (st *finStore) swapLocked(updates map[FinKey]*orm.FinTimeline) {
+func (st *finStore) swapLocked(updates map[FinKey]*fin.FinTimeline) {
 	if len(updates) == 0 {
 		return
 	}
-	var cur map[FinKey]*orm.FinTimeline
+	var cur map[FinKey]*fin.FinTimeline
 	if snap := st.snap.Load(); snap != nil {
 		cur = *snap
 	}
-	next := make(map[FinKey]*orm.FinTimeline, len(cur)+len(updates))
+	next := make(map[FinKey]*fin.FinTimeline, len(cur)+len(updates))
 	for key, tl := range cur {
 		next[key] = tl
 	}
@@ -93,11 +95,11 @@ func (st *finStore) swapLocked(updates map[FinKey]*orm.FinTimeline) {
 	st.gen.Add(1)
 }
 
-func emptyFinTimeline(sid int32, statement, period string, fields []string) *orm.FinTimeline {
-	tl, err := orm.BuildFinTimeline(sid, statement, period, slices.Clone(fields), []*orm.FinRow{})
+func emptyFinTimeline(sid int32, statement, period string, fields []string) *fin.FinTimeline {
+	tl, err := fin.BuildFinTimeline(sid, statement, period, slices.Clone(fields), []*fin.FinRow{})
 	if err != nil {
 		// duplicate names: an empty timeline of the distinct ones
-		tl, _ = orm.BuildFinTimeline(sid, statement, period, orm.MergeSeriesFields(fields), []*orm.FinRow{})
+		tl, _ = fin.BuildFinTimeline(sid, statement, period, orm.MergeSeriesFields(fields), []*fin.FinRow{})
 	}
 	return tl
 }
@@ -123,11 +125,11 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 		if sub == nil || sub.Ins == nil || sub.Ins.ID <= 0 {
 			continue
 		}
-		statement, period, ok := orm.ParseFinSource(sub.Source)
+		statement, period, ok := fin.ParseFinSource(sub.Source)
 		if !ok {
 			continue
 		}
-		source := orm.FinSource(statement, period)
+		source := fin.FinSource(statement, period)
 		p := plans[source]
 		if p == nil {
 			next := &finGroup{statement: statement, period: period, fromMS: fromMS, toMS: toMS,
@@ -150,7 +152,7 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 		}
 		if grow && st.groups[source] != nil {
 			// the window of a loaded view only grows; fiscal statements are read whole whatever its start
-			if period == orm.FinPeriodDaily && g.fromMS > 0 && fromMS < g.fromMS {
+			if period == fin.FinPeriodDaily && g.fromMS > 0 && fromMS < g.fromMS {
 				g.fromMS = fromMS
 			}
 			if g.toMS > 0 && (toMS == 0 || toMS > g.toMS) {
@@ -201,7 +203,7 @@ func (st *finStore) ensure(ctx context.Context, state *State, subs []*DataSub, f
 		st.sync(ctx, sortedFinDemands(demands))
 	}
 	load := st.loader(state)
-	updates := make(map[FinKey]*orm.FinTimeline)
+	updates := make(map[FinKey]*fin.FinTimeline)
 	for _, source := range sources {
 		p := plans[source]
 		g := p.group
@@ -231,7 +233,7 @@ func (st *finStore) loader(state *State) series.FinLoadFunc {
 	if st.load != nil {
 		return st.load
 	}
-	var storage *orm.Storage
+	var storage *ormStorage.Storage
 	if state != nil && state.Symbols != nil {
 		storage = state.Symbols.Storage()
 	}
@@ -358,7 +360,7 @@ func (s *State) RefreshFundamentals(ctx context.Context) (int, *errs.Error) {
 	}
 	sort.Strings(sources)
 	load := st.loader(s)
-	updates := make(map[FinKey]*orm.FinTimeline)
+	updates := make(map[FinKey]*fin.FinTimeline)
 	for _, source := range sources {
 		g := st.groups[source]
 		sids := make([]int32, 0, len(g.ins))
@@ -388,7 +390,7 @@ func (s *State) RefreshFundamentals(ctx context.Context) (int, *errs.Error) {
 }
 
 // FinTimeline returns the loaded timeline of a statement view of an instrument, nil when it is not loaded.
-func (s *State) FinTimeline(source string, sid int32) *orm.FinTimeline {
+func (s *State) FinTimeline(source string, sid int32) *fin.FinTimeline {
 	if s == nil {
 		return nil
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -28,7 +29,7 @@ func TestHubOrderRoutesByInstrumentMarket(t *testing.T) {
 	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Accounts: []string{"perp"}}, routeVenue("a"), routeVenue("a"))
 	markets.AddMarket(&exg.MarketCtx{Label: "us_stock"}, routeVenue("feed"), routeVenue("brk"))
 	markets.AddMarket(&exg.MarketCtx{Label: "cn_index"}, routeVenue("idx"), nil)
-	catalog := orm.NewCatalog()
+	catalog := ormCatalog.NewCatalog()
 	catalog.BindMarkets(markets)
 	m.deps.Symbols, m.deps.Markets = catalog, markets
 	m.config.Account = execution.AccountKey{VenueSessionIdentity: "a/dry_run", Account: "perp", SettlementDomain: "USDT"}

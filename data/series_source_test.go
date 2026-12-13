@@ -3,7 +3,6 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,14 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
@@ -1239,7 +1240,7 @@ func mustFindSeriesSourceConfig(t *testing.T, name string) string {
 	return ""
 }
 
-func runEnsureSeriesRangeTest(t *testing.T, backend string, storage *orm.Storage) {
+func runEnsureSeriesRangeTest(t *testing.T, backend string, storage *ormStorage.Storage) {
 	t.Helper()
 	now := time.Now().UnixNano()
 	info := &orm.SeriesInfo{
@@ -1276,7 +1277,7 @@ func runEnsureSeriesRangeTest(t *testing.T, backend string, storage *orm.Storage
 		TimeFrame: info.TimeFrame,
 	}
 	ctx := context.Background()
-	catalog, repo := NewDataSourceCatalog(), orm.NewSeriesRepo(storage)
+	catalog, repo := NewDataSourceCatalog(), ormSeries.NewSeriesRepo(storage)
 	if err := catalog.EnsureSeriesRange(ctx, repo, src, sub, startMS, startMS+172_800_000); err != nil {
 		t.Fatalf("EnsureSeriesRange failed: %v", err)
 	}
@@ -1316,7 +1317,7 @@ func runEnsureSeriesRangeTest(t *testing.T, backend string, storage *orm.Storage
 	})
 }
 
-func initSeriesSourceTestApp(t *testing.T, cfgPath string) *orm.Storage {
+func initSeriesSourceTestApp(t *testing.T, cfgPath string) *ormStorage.Storage {
 	t.Helper()
 	var args config.CmdArgs
 	args.NoDefault = true
@@ -1332,7 +1333,7 @@ func initSeriesSourceTestApp(t *testing.T, cfgPath string) *orm.Storage {
 	t.Cleanup(markets.Close)
 	cfg := snapshot.View()
 	ctx := context.Background()
-	storage, openErr := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	storage, openErr := ormStorage.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
 	if openErr != nil {
 		t.Fatalf("OpenStorage failed: %v", openErr)
 	}

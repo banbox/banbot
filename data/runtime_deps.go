@@ -3,15 +3,17 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -70,7 +72,7 @@ type RuntimeDeps struct {
 }
 
 // wsJobs is the websocket subscription view of the strategy state (nil without a state).
-func (d *RuntimeDeps) wsJobs(symbols *orm.Catalog) series.WsJobs {
+func (d *RuntimeDeps) wsJobs(symbols *ormCatalog.Catalog) series.WsJobs {
 	if d == nil || d.Strategies == nil {
 		return nil
 	}
@@ -203,7 +205,7 @@ func (d *RuntimeDeps) IsReference(ins *orm.Instrument) bool {
 	return d.Symbols.MarketOf(ins) == nil
 }
 
-func (d *RuntimeDeps) storage() *orm.Storage {
+func (d *RuntimeDeps) storage() *ormStorage.Storage {
 	if d == nil {
 		return nil
 	}
@@ -216,7 +218,7 @@ func (d *RuntimeDeps) storage() *orm.Storage {
 	return nil
 }
 
-func (d *RuntimeDeps) conn() (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func (d *RuntimeDeps) conn() (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
 	if d == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "explicit runtime data dependencies are required")
 	}
@@ -232,7 +234,7 @@ func (d *RuntimeDeps) conn() (*orm.Queries, *pgxpool.Conn, *errs.Error) {
 		sess = sess.WithExchange(exchange)
 	}
 	if err == nil && d.Symbols != nil {
-		sess = sess.WithSeriesCatalog(d.Symbols)
+		sess = ormCatalog.On(sess).WithSeriesCatalog(d.Symbols)
 	}
 	if err == nil {
 		sess = sess.WithKlineRuntimeOptions(d.KlineOptions())
@@ -243,7 +245,7 @@ func (d *RuntimeDeps) conn() (*orm.Queries, *pgxpool.Conn, *errs.Error) {
 // ConnFor opens a query session bound to the runtime's storage, catalog and clock and to the exchange of the market
 // that serves ins (the data adapter a read of its bars resolves calendars and bar schemas through). The caller
 // releases the connection.
-func (d *RuntimeDeps) ConnFor(ins *orm.Instrument) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func (d *RuntimeDeps) ConnFor(ins *orm.Instrument) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
 	return d.For(ins).conn()
 }
 
@@ -405,11 +407,11 @@ func (d *RuntimeDeps) sleep(delay time.Duration) bool {
 // KlineOptions snapshots the low-frequency K-line policy for ORM download
 // helpers. The returned value is concrete and can be passed through hot
 // callback setup without a dynamic lookup or context.Value access.
-func (d *RuntimeDeps) KlineOptions() orm.KlineRuntimeOptions {
+func (d *RuntimeDeps) KlineOptions() ormStorage.KlineRuntimeOptions {
 	if d == nil {
-		return orm.NewKlineRuntimeOptions(nil, nil, 0, nil)
+		return ormStorage.NewKlineRuntimeOptions(nil, nil, 0, nil)
 	}
-	return orm.NewKlineRuntimeOptions(d.Core, d.configView(), d.timeMS(), d.storage())
+	return ormStorage.NewKlineRuntimeOptions(d.Core, d.configView(), d.timeMS(), d.storage())
 }
 
 func (d *RuntimeDeps) context() context.Context {

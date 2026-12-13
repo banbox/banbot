@@ -1,17 +1,18 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 )
 
 // The simulated account resolves instruments through the catalog its runtime bound, by sid: the ledger
 // registration carries that catalog's instrument and its rule set, and an unknown sid is an error.
 func TestRuntimeWalletUsesExplicitSymbolState(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("runtime-exchange")
+	symbols := catalog.NewCatalogForVenue("runtime-exchange")
 	expected := ledgerInsForTest(77, "SQD/USDT:USDT", orm.KindPerp)
 	expected.Scope = "runtime-exchange"
 	if err := symbols.CacheChecked(expected); err != nil {

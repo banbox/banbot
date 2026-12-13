@@ -4,6 +4,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 )
 
@@ -18,7 +19,7 @@ func (d *RuntimeDeps) DataDeps() *data.RuntimeDeps {
 // symbolMarket returns the market that serves a canonical symbol: the market of its instrument, else the
 // runtime's only market (a symbol no catalog knows, a runtime without a catalog). nil with several markets and
 // no match: nothing guesses a venue. The nil result is usable: its DataExchange/PaperExchange are nil.
-func symbolMarket(symbols *orm.Catalog, markets *exg.Markets, symbol string) *exg.MarketCtx {
+func symbolMarket(symbols *catalog.Catalog, markets *exg.Markets, symbol string) *exg.MarketCtx {
 	if symbols != nil && symbols.Markets().Len() > 0 {
 		return symbols.MarketForSymbol(symbol)
 	}
@@ -26,7 +27,7 @@ func symbolMarket(symbols *orm.Catalog, markets *exg.Markets, symbol string) *ex
 }
 
 // instrumentMarket is symbolMarket for an instrument at hand.
-func instrumentMarket(symbols *orm.Catalog, markets *exg.Markets, ins *orm.Instrument) *exg.MarketCtx {
+func instrumentMarket(symbols *catalog.Catalog, markets *exg.Markets, ins *orm.Instrument) *exg.MarketCtx {
 	if symbols != nil && symbols.Markets().Len() > 0 {
 		return symbols.MarketFor(ins)
 	}

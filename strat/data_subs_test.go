@@ -8,10 +8,11 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 )
 
 func TestCollectDataSubsExplicitStateCanonicalizesSymbols(t *testing.T) {
-	state := orm.NewCatalogForVenue("binance")
+	state := catalog.NewCatalogForVenue("binance")
 	if err := state.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 2, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},
@@ -52,7 +53,7 @@ func TestCollectDataSubsExplicitStateCanonicalizesSymbols(t *testing.T) {
 }
 
 func TestCollectDataSubsExplicitStateSkipsMismatchedSymbols(t *testing.T) {
-	state := orm.NewCatalogForVenue("binance")
+	state := catalog.NewCatalogForVenue("binance")
 	if err := state.SetInstruments([]*orm.Instrument{{
 		ID: 1, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 	}}); err != nil {
@@ -161,8 +162,8 @@ func TestWsSubJobViewsSerializeWithRotation(t *testing.T) {
 func TestWsSubJobRegistriesIsolateRuntimeStates(t *testing.T) {
 	state := NewState()
 
-	stateA := orm.NewCatalog()
-	stateB := orm.NewCatalog()
+	stateA := catalog.NewCatalog()
+	stateB := catalog.NewCatalog()
 	jobA := &StratJob{rt: &jobRuntime{symbols: stateA}}
 	jobB := &StratJob{rt: &jobRuntime{symbols: stateB}}
 	legacyJob := &StratJob{}

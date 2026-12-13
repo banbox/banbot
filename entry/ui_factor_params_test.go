@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +17,9 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/gofiber/fiber/v2"
@@ -37,7 +38,7 @@ func TestFactorFormSubmissionMatchesCLI(t *testing.T) {
 	t.Cleanup(state.Stop)
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &orm.Storage{}, Symbols: &orm.Catalog{}, Markets: exg.MarketsOf(&mixedReplayExchange{})},
+			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &storage.Storage{}, Symbols: &catalog.Catalog{}, Markets: exg.MarketsOf(&mixedReplayExchange{})},
 
 			Catalog: &data.DataSourceCatalog{},
 		},

@@ -5,7 +5,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -95,7 +96,7 @@ func groupNames(stored []string, group string) []string {
 }
 
 // load returns the index of the configured groups for tMS, after checking that every group has stored rows.
-func (f *MembershipFilter) load(deps *RuntimeDeps, tMS int64) (*orm.MembershipIndex, *errs.Error) {
+func (f *MembershipFilter) load(deps *RuntimeDeps, tMS int64) (*refdata.MembershipIndex, *errs.Error) {
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
@@ -116,7 +117,7 @@ func (f *MembershipFilter) load(deps *RuntimeDeps, tMS int64) (*orm.MembershipIn
 }
 
 // memberOfAny reports whether sid is a member of one of groups at tMS.
-func memberOfAny(idx *orm.MembershipIndex, groups []string, sid int32, tMS int64) bool {
+func memberOfAny(idx *refdata.MembershipIndex, groups []string, sid int32, tMS int64) bool {
 	for _, group := range groups {
 		if isGroupPrefix(group) {
 			if _, ok := idx.GroupCode(group, sid, tMS); ok {
@@ -204,7 +205,7 @@ func (f *MembershipFilter) Produce(deps *RuntimeDeps, timeMS int64) (*Production
 				if ins == nil || (deps.Market != nil && !deps.Symbols.InMarket(ins, deps.Market)) {
 					continue // an instrument of another market, or one this runtime does not know
 				}
-				if _, lookErr := orm.LookupVenueMarket(deps.Exchange, ins.Symbol); lookErr != nil {
+				if _, lookErr := download.LookupVenueMarket(deps.Exchange, ins.Symbol); lookErr != nil {
 					unlisted++
 					continue
 				}

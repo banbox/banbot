@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 )
@@ -17,11 +18,11 @@ import (
 // (orm.DefaultRuleProfile). The trading calendar id is left to the caller.
 func banexgRules(venue string, market *banexg.Market) execution.BanexgRules {
 	return execution.BanexgRules{Venue: venue, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
-		resolver, err := orm.EmbeddedRuleResolver()
+		resolver, err := catalog.EmbeddedRuleResolver()
 		if err != nil {
 			return nil, err
 		}
-		profile := orm.DefaultRuleProfile(&orm.Instrument{Symbol: spec.Symbol, Scope: spec.Scope, Asset: spec.Asset, Quote: spec.Quote, Settle: spec.Settle})
+		profile := catalog.DefaultRuleProfile(&orm.Instrument{Symbol: spec.Symbol, Scope: spec.Scope, Asset: spec.Asset, Quote: spec.Quote, Settle: spec.Settle})
 		if profile == "" {
 			return nil, fmt.Errorf("execution: no rule profile is known for %s (asset %q)", spec.Symbol, spec.Asset)
 		}
@@ -34,13 +35,13 @@ func banexgRules(venue string, market *banexg.Market) execution.BanexgRules {
 // the default of its asset class. override is the layer above everything else (marketRuleOverride).
 func profileRules(venue, profile, calendar string, override *rule.Patch) execution.BanexgRules {
 	return execution.BanexgRules{Venue: venue, Calendar: calendar, Override: override, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
-		resolver, err := orm.EmbeddedRuleResolver()
+		resolver, err := catalog.EmbeddedRuleResolver()
 		if err != nil {
 			return nil, err
 		}
 		name := profile
 		if name == "" || !config.IsRuleProfile(name) {
-			name = orm.DefaultRuleProfile(&orm.Instrument{Symbol: spec.Symbol, Scope: spec.Scope, Asset: spec.Asset, Quote: spec.Quote, Settle: spec.Settle})
+			name = catalog.DefaultRuleProfile(&orm.Instrument{Symbol: spec.Symbol, Scope: spec.Scope, Asset: spec.Asset, Quote: spec.Quote, Settle: spec.Settle})
 		}
 		if name == "" {
 			return nil, fmt.Errorf("execution: no rule profile is known for %s (asset %q)", spec.Symbol, spec.Asset)

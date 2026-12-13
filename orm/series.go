@@ -550,7 +550,7 @@ func (evt *DataSeries) readOHLCVFields() (seriesOHLCVFields, error) {
 	}, nil
 }
 
-func (evt *DataSeries) resolveOHLCV(extras ...*Instrument) (*Instrument, seriesOHLCVFields, error) {
+func (evt *DataSeries) ResolveOHLCV(extras ...*Instrument) (*Instrument, seriesOHLCVFields, error) {
 	if evt == nil {
 		return nil, seriesOHLCVFields{}, fmt.Errorf("series event is nil")
 	}
@@ -565,7 +565,7 @@ func (evt *DataSeries) resolveOHLCV(extras ...*Instrument) (*Instrument, seriesO
 	return exs, fields, nil
 }
 
-func (fields seriesOHLCVFields) klineValue(timeMS int64) banexg.Kline {
+func (fields seriesOHLCVFields) KlineValue(timeMS int64) banexg.Kline {
 	return banexg.Kline{
 		Time:      timeMS,
 		Open:      fields.open,
@@ -580,7 +580,7 @@ func (fields seriesOHLCVFields) klineValue(timeMS int64) banexg.Kline {
 }
 
 func (evt *DataSeries) OHLCV(extras ...*Instrument) (*SeriesOHLCV, error) {
-	exs, fields, err := evt.resolveOHLCV(extras...)
+	exs, fields, err := evt.ResolveOHLCV(extras...)
 	if err != nil {
 		return nil, err
 	}
@@ -636,7 +636,7 @@ func ResampleSeriesRecords(info *SeriesInfo, exs *Instrument, rows []*DataRecord
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	fields := normalizedSeriesBinding(info.Binding).Fields
+	fields := NormalizedSeriesBinding(info.Binding).Fields
 	var out []*DataRecord
 	var bucket []*DataRecord
 	var bucketTime, bucketEnd int64
@@ -781,7 +781,7 @@ func resampleSeriesWithSources(info *SeriesInfo, exs *Instrument, rows []*DataSe
 	if len(rows) == 0 {
 		return nil, nil, nil
 	}
-	fields := normalizedSeriesBinding(info.Binding).Fields
+	fields := NormalizedSeriesBinding(info.Binding).Fields
 	var records []*DataRecord
 	var sources [][]*DataSeries
 	var bucket []*DataRecord

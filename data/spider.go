@@ -3,20 +3,24 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/banio"
-	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/colls"
 	"maps"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -177,7 +181,7 @@ type Miner struct {
 	lockBarState sync.Mutex
 	lockBarLasts sync.Mutex
 	// syncMarkets replaces the catalog's SyncMarkets in tests
-	syncMarkets func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
+	syncMarkets func(context.Context, *exg.Markets, catalog.MarketSyncOptions) ([]*catalog.MarketSyncReport, *errs.Error)
 }
 
 type PairSubs struct {
@@ -408,7 +412,7 @@ type spiderStorage interface {
 type runtimeSpiderStorage struct{}
 
 func (runtimeSpiderStorage) Prepare(ctx context.Context, deps *RuntimeDeps) *errs.Error {
-	if err := orm.EnsureTimescaleCompressionWithStorage(ctx, deps.Storage); err != nil {
+	if err := series.EnsureTimescaleCompressionWithStorage(ctx, deps.Storage); err != nil {
 		return err
 	}
 	return purgeSpiderKlineUn(deps)
@@ -540,7 +544,7 @@ func (m *Miner) syncInstruments() {
 	if m.spider != nil && m.spider.ctx != nil {
 		ctx = m.spider.ctx
 	}
-	reports, err := syncMarkets(ctx, m.minerMarkets(), orm.MarketSyncOptions{
+	reports, err := syncMarkets(ctx, m.minerMarkets(), catalog.MarketSyncOptions{
 		Config: m.deps.configView(), DataDir: m.deps.dataDir(), Core: m.deps.Core,
 	})
 	if err != nil {
@@ -575,7 +579,7 @@ func (m *Miner) SubPairs(jobType string, pairs ...string) *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "spider miner requires a runtime symbol state")
 	}
 	// register the venue's markets as instruments (facts and the venue's aliases included)
-	if err := orm.EnsureCurSymbolsWithRuntimeConfig(m.deps.Symbols, m.exchange, valids, m.deps.configView(), m.deps.dataDir(), m.deps.Core); err != nil {
+	if err := download.EnsureCurSymbolsWithRuntimeConfig(m.deps.Symbols, m.exchange, valids, m.deps.configView(), m.deps.dataDir(), m.deps.Core); err != nil {
 		return err
 	}
 	if jobType == core.WsSubDepth {
@@ -872,7 +876,7 @@ func (m *Miner) watchKLines(pairs []string) {
 			log.Warn("kline symbol not found", zap.String("pair", pair), zap.Error(symbolErr))
 			return
 		}
-		rows := orm.KLinesToSeries(exs, "1m", arr, nil, false, false)
+		rows := series.KLinesToSeries(exs, "1m", arr, nil, false, false)
 		err_ := m.spider.Broadcast(&banio.IOMsg{
 			Action: unPrefix + pair,
 			Data: NotifySeries{
@@ -1166,7 +1170,7 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF, prefix strin
 					if exs == nil {
 						return errs.NewMsg(core.ErrInvalidSymbol, "symbol id %d is not owned by spider miner", sta.Sid)
 					}
-					rows := orm.KLinesToSeries(exs, curTF, bars, nil, false, true)
+					rows := series.KLinesToSeries(exs, curTF, bars, nil, false, true)
 					// There are completed k-lines, written to the database, and only then the message is broadcast
 					// 有已完成的k线，写入到数据库，然后才广播消息
 					m.spider.sidMu.Lock()
@@ -1282,7 +1286,7 @@ func purgeSpiderKlineUn(deps *RuntimeDeps) *errs.Error {
 		return err
 	}
 	defer conn.Release()
-	return sess.PurgeKlineUn()
+	return series.On(sess).PurgeKlineUn()
 }
 
 func (s *LiveSpider) getMiner(exgName, market string) *Miner {

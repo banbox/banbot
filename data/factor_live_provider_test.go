@@ -3,6 +3,10 @@ package data_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -13,11 +17,9 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
-	"path/filepath"
-	"testing"
-	"time"
 )
 
 type providerFactorOutput struct {
@@ -60,7 +62,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 	sids := []int32{1, 2, 3}
 	sidMap := map[int32]string{}
 	symbols := []*orm.Instrument{}
-	state := orm.NewCatalogForVenue("fixture")
+	state := catalog.NewCatalogForVenue("fixture")
 	instruments := map[int32]execution.Instrument{}
 	for _, sid := range sids {
 		name := fmt.Sprintf("asset%d", sid)

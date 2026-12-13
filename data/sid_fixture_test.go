@@ -1,6 +1,9 @@
 package data
 
-import "github.com/banbox/banbot/orm"
+import (
+	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+)
 
 // testBTC is the spot instrument "BTC/USDT" of the venue "test" under sid 1.
 func testBTC() *orm.Instrument {
@@ -8,8 +11,8 @@ func testBTC() *orm.Instrument {
 }
 
 // testSymbols is a catalog of the venue "test" holding ins (BTC/USDT when none is given).
-func testSymbols(ins ...*orm.Instrument) *orm.Catalog {
-	catalog := orm.NewCatalogForVenue("test")
+func testSymbols(ins ...*orm.Instrument) *ormCatalog.Catalog {
+	catalog := ormCatalog.NewCatalogForVenue("test")
 	if len(ins) == 0 {
 		ins = []*orm.Instrument{testBTC()}
 	}
@@ -20,8 +23,8 @@ func testSymbols(ins ...*orm.Instrument) *orm.Catalog {
 }
 
 // testPairs caches the spot instruments of symbols in the venue "test", with ids 1..n in the order given.
-func testPairs(symbols ...string) (*orm.Catalog, []*orm.Instrument) {
-	catalog := orm.NewCatalogForVenue("test")
+func testPairs(symbols ...string) (*ormCatalog.Catalog, []*orm.Instrument) {
+	catalog := ormCatalog.NewCatalogForVenue("test")
 	items := make([]*orm.Instrument, 0, len(symbols))
 	for i, symbol := range symbols {
 		ins := &orm.Instrument{ID: int32(i + 1), Scope: "test", Kind: orm.KindSpot, Symbol: symbol, Base: symbol[:3], Quote: "USDT"}

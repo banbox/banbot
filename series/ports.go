@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -20,17 +21,17 @@ type StrategyState interface {
 	// InfoJobsVersion changes whenever the registry of side-input jobs is written.
 	InfoJobsVersion() uint64
 	// KlineSubFieldsShared are the extra kline fields the jobs subscribe for (sid, tf), shared view.
-	KlineSubFieldsShared(symbols *orm.Catalog, sid int32, tf string) []string
+	KlineSubFieldsShared(symbols *catalog.Catalog, sid int32, tf string) []string
 	// CollectKlineSubFields is the freshly collected form of KlineSubFieldsShared.
-	CollectKlineSubFields(symbols *orm.Catalog, sid int32, tf string) []string
+	CollectKlineSubFields(symbols *catalog.Catalog, sid int32, tf string) []string
 	// HasDerivedSubscriptions reports whether any job subscribes a derived series.
 	HasDerivedSubscriptions() bool
 	// SymbolCatalog is the instrument catalog the state was bound to (nil when unbound).
-	SymbolCatalog() *orm.Catalog
+	SymbolCatalog() *catalog.Catalog
 	// NewIsolated returns an empty state for an isolated subscription generation.
 	NewIsolated() StrategyState
 	// WsJobs creates the websocket subscription view of the jobs of this state bound to symbols.
-	WsJobs(symbols *orm.Catalog) WsJobs
+	WsJobs(symbols *catalog.Catalog) WsJobs
 
 	// Fundamentals (point-in-time reference data).
 	FinDemands() []FinDemand

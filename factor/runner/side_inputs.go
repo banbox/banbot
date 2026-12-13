@@ -6,7 +6,9 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/orm/refdata"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -61,12 +63,12 @@ func (l *Live) RefreshFundamentals(ctx context.Context) error {
 
 // FinQueries is the part of *orm.Queries the fundamentals paths of the factor engine read.
 type FinQueries interface {
-	LoadFinTimelines(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error)
-	GetFinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (orm.FinFingerprint, *errs.Error)
+	LoadFinTimelines(ctx context.Context, opts ormFin.FinLoadOptions) (map[int32]*ormFin.FinTimeline, *errs.Error)
+	GetFinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (ormFin.FinFingerprint, *errs.Error)
 	FinPublishedBetween(ctx context.Context, statement string, fromMS, toMS int64) ([]int32, *errs.Error)
 }
 
-var _ FinQueries = (*orm.Queries)(nil)
+var _ FinQueries = ormFin.Store{}
 
 // OrmFin is the production fundamentals access of the factor engine: it implements factor.FinLoader (timelines
 // for leaves and panels) and factor.FinChangeFeed (panel cache invalidation) over the stored statements.
@@ -80,7 +82,7 @@ var (
 	_ factor.FinChangeFeed = (*OrmFin)(nil)
 )
 
-func (o *OrmFin) LoadFin(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error) {
+func (o *OrmFin) LoadFin(ctx context.Context, opts ormFin.FinLoadOptions) (map[int32]*ormFin.FinTimeline, error) {
 	timelines, err := o.q.LoadFinTimelines(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -88,7 +90,7 @@ func (o *OrmFin) LoadFin(ctx context.Context, opts orm.FinLoadOptions) (map[int3
 	return timelines, nil
 }
 
-func (o *OrmFin) FinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (orm.FinFingerprint, error) {
+func (o *OrmFin) FinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (ormFin.FinFingerprint, error) {
 	fp, err := o.q.GetFinFingerprint(ctx, statement, fromMS, toMS)
 	if err != nil {
 		return fp, err
@@ -105,28 +107,30 @@ func (o *OrmFin) FinPublishedBetween(ctx context.Context, statement string, from
 }
 
 // storageFin answers FinQueries from a storage, taking a pooled connection for each call.
-type storageFin struct{ storage *orm.Storage }
+type storageFin struct{ storage *ormStorage.Storage }
 
 // NewStorageFin is NewOrmFin over a storage: every load takes its own pooled connection, so the value can live
 // as long as the run (replay window load, live reloads, panel refreshes).
-func NewStorageFin(storage *orm.Storage) *OrmFin { return &OrmFin{q: storageFin{storage: storage}} }
+func NewStorageFin(storage *ormStorage.Storage) *OrmFin {
+	return &OrmFin{q: storageFin{storage: storage}}
+}
 
-func (s storageFin) LoadFinTimelines(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error) {
+func (s storageFin) LoadFinTimelines(ctx context.Context, opts ormFin.FinLoadOptions) (map[int32]*ormFin.FinTimeline, *errs.Error) {
 	q, conn, err := s.storage.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Release()
-	return q.LoadFinTimelines(ctx, opts)
+	return ormFin.On(q).LoadFinTimelines(ctx, opts)
 }
 
-func (s storageFin) GetFinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (orm.FinFingerprint, *errs.Error) {
+func (s storageFin) GetFinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (ormFin.FinFingerprint, *errs.Error) {
 	q, conn, err := s.storage.Conn(ctx)
 	if err != nil {
-		return orm.FinFingerprint{}, err
+		return ormFin.FinFingerprint{}, err
 	}
 	defer conn.Release()
-	return q.GetFinFingerprint(ctx, statement, fromMS, toMS)
+	return ormFin.On(q).GetFinFingerprint(ctx, statement, fromMS, toMS)
 }
 
 func (s storageFin) FinPublishedBetween(ctx context.Context, statement string, fromMS, toMS int64) ([]int32, *errs.Error) {
@@ -135,17 +139,17 @@ func (s storageFin) FinPublishedBetween(ctx context.Context, statement string, f
 		return nil, err
 	}
 	defer conn.Release()
-	return q.FinPublishedBetween(ctx, statement, fromMS, toMS)
+	return ormFin.On(q).FinPublishedBetween(ctx, statement, fromMS, toMS)
 }
 
 // LoadStorageMembership loads the whole stored membership history as the as-of index of a run.
-func LoadStorageMembership(ctx context.Context, storage *orm.Storage) (*orm.MembershipIndex, error) {
+func LoadStorageMembership(ctx context.Context, storage *ormStorage.Storage) (*refdata.MembershipIndex, error) {
 	q, conn, err := storage.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Release()
-	index, err := orm.LoadMembershipIndex(ctx, q)
+	index, err := refdata.LoadMembershipIndex(ctx, q)
 	if err != nil {
 		return nil, err
 	}

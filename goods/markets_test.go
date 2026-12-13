@@ -2,14 +2,15 @@ package goods
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -81,11 +82,11 @@ func sharePair(symbol, mic string, tick float64) *banexg.Market {
 }
 
 // syncedCatalog is a storage-less catalog bound to markets with every venue's instruments registered.
-func syncedCatalog(t *testing.T, markets *exg.Markets) *orm.Catalog {
+func syncedCatalog(t *testing.T, markets *exg.Markets) *ormCatalog.Catalog {
 	t.Helper()
-	catalog := orm.NewCatalogWithAllocator(nil)
+	catalog := ormCatalog.NewCatalogWithAllocator(nil)
 	catalog.BindMarkets(markets)
-	if _, err := catalog.SyncMarkets(context.Background(), markets, orm.MarketSyncOptions{}); err != nil {
+	if _, err := catalog.SyncMarkets(context.Background(), markets, ormCatalog.MarketSyncOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	return catalog
@@ -120,7 +121,7 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: markets},
 
-		SkippedPairs: []orm.SkippedPair{{Symbol: "OLD"}}}
+		SkippedPairs: []download.SkippedPair{{Symbol: "OLD"}}}
 
 	if deps.scoped() {
 		t.Fatal("dependencies with markets only are not scoped to a venue")
@@ -205,7 +206,7 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	}
 	// no markets anywhere
 	if _, err = (&RuntimeDeps{
-		Env: &rtenv.Env{Symbols: orm.NewCatalogWithAllocator(nil)},
+		Env: &rtenv.Env{Symbols: ormCatalog.NewCatalogWithAllocator(nil)},
 	}).splitByMarket(nil); err == nil || err.Code != core.ErrExgNotInit {
 		t.Fatalf("split without markets = %v, want ErrExgNotInit", err)
 	}

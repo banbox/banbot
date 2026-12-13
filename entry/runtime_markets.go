@@ -11,6 +11,8 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -171,7 +173,7 @@ const marketFlagHint = "--market <label>"
 // runtime's only market or the market named by label (--market): with several markets and no label it fails
 // with the typed error of Markets.Pick, which lists the labels. The instrument master of the venues is already
 // loaded (Runtime.SyncMarkets).
-func runtimeToolQueries(rt *runtime.Runtime, cfg *config.Config, operation, label string) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func runtimeToolQueries(rt *runtime.Runtime, cfg *config.Config, operation, label string) (*storage.Queries, *pgxpool.Conn, *errs.Error) {
 	market, err := rt.Markets.Pick(operation, label, marketFlagHint)
 	if err != nil {
 		return nil, nil, err
@@ -180,8 +182,8 @@ func runtimeToolQueries(rt *runtime.Runtime, cfg *config.Config, operation, labe
 	if err != nil {
 		return nil, nil, err
 	}
-	return q.WithSeriesCatalog(rt.Symbols).WithExchange(market.DataExchange()).
-		WithKlineRuntimeOptions(orm.NewKlineRuntimeOptions(rt.Core, cfg, rt.Clock.TimeMS(), rt.Storage)), conn, nil
+	return catalog.On(q).WithSeriesCatalog(rt.Symbols).WithExchange(market.DataExchange()).
+		WithKlineRuntimeOptions(storage.NewKlineRuntimeOptions(rt.Core, cfg, rt.Clock.TimeMS(), rt.Storage)), conn, nil
 }
 
 // ensureVenues creates the venue sessions of the configuration for the execution compositions of the session
@@ -243,9 +245,9 @@ func (s *explicitEntrySession) accountMarkets(venue *accountVenue) *exg.Markets 
 
 // loadMarketVenues loads what the instrument master knows of every venue of the markets into the query's
 // catalog.
-func loadMarketVenues(q *orm.Queries, markets *exg.Markets) *errs.Error {
+func loadMarketVenues(q *storage.Queries, markets *exg.Markets) *errs.Error {
 	for _, venue := range marketVenueIDs(markets) {
-		if err := q.LoadVenue(venue); err != nil {
+		if err := catalog.On(q).LoadVenue(venue); err != nil {
 			return err
 		}
 	}
@@ -288,7 +290,7 @@ func configVenueIDs(cfg *config.Config) []string {
 
 // instrumentsByDataVenue groups instruments by the data venue session of their market. An instrument no market
 // of the runtime serves is an error: nothing can be downloaded for it.
-func instrumentsByDataVenue(symbols *orm.Catalog, items map[int32]*orm.Instrument) (map[banexg.BanExchange]map[int32]*orm.Instrument, []banexg.BanExchange, *errs.Error) {
+func instrumentsByDataVenue(symbols *catalog.Catalog, items map[int32]*orm.Instrument) (map[banexg.BanExchange]map[int32]*orm.Instrument, []banexg.BanExchange, *errs.Error) {
 	groups := make(map[banexg.BanExchange]map[int32]*orm.Instrument)
 	var order []banexg.BanExchange
 	sids := make([]int32, 0, len(items))

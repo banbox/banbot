@@ -2,12 +2,13 @@ package data
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -66,19 +67,19 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 	state := &core.State{}
 	type call struct {
 		markets *exg.Markets
-		opts    orm.MarketSyncOptions
+		opts    catalog.MarketSyncOptions
 	}
 	var got []call
 	miner := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
 		deps: &RuntimeDeps{
-			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("venue"), Core: state},
+			Env: &rtenv.Env{Symbols: catalog.NewCatalogForVenue("venue"), Core: state},
 		},
-		syncMarkets: func(ctx context.Context, markets *exg.Markets, opts orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
+		syncMarkets: func(ctx context.Context, markets *exg.Markets, opts catalog.MarketSyncOptions) ([]*catalog.MarketSyncReport, *errs.Error) {
 			if ctx == nil {
 				t.Fatal("sync called without a context")
 			}
 			got = append(got, call{markets, opts})
-			return []*orm.MarketSyncReport{{Persisted: true}}, nil
+			return []*catalog.MarketSyncReport{{Persisted: true}}, nil
 		}}
 	miner.syncInstruments()
 	if len(got) != 1 {
@@ -97,9 +98,9 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 	// a failing sync is logged, the miner keeps working
 	failing := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
 		deps: &RuntimeDeps{
-			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("venue"), Core: &core.State{}},
+			Env: &rtenv.Env{Symbols: catalog.NewCatalogForVenue("venue"), Core: &core.State{}},
 		},
-		syncMarkets: func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
+		syncMarkets: func(context.Context, *exg.Markets, catalog.MarketSyncOptions) ([]*catalog.MarketSyncReport, *errs.Error) {
 			return nil, errs.NewMsg(core.ErrDbExecFail, "storage down")
 		}}
 	failing.syncInstruments()
@@ -111,7 +112,7 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 // type in memory (the venue's alias included) and leaves the other market types of the venue alone.
 func TestMinerSyncInstrumentsRegistersTheMarketTypeOfTheVenue(t *testing.T) {
 	exchange := newSyncTestExchange()
-	symbols := orm.NewCatalogForVenue("venue")
+	symbols := catalog.NewCatalogForVenue("venue")
 	miner := &Miner{ExgName: "venue", Market: banexg.MarketLinear, exchange: exchange,
 		deps: &RuntimeDeps{
 			Env: &rtenv.Env{Symbols: symbols, Core: &core.State{}},
@@ -129,7 +130,7 @@ func TestMinerSyncInstrumentsRegistersTheMarketTypeOfTheVenue(t *testing.T) {
 // judge (delist / relist) only instruments that market table is authoritative for.
 func TestLiveSyncOptionsScopeTheVenueSync(t *testing.T) {
 	exchange := newSyncTestExchange()
-	opts, ok := orm.LiveSyncOptions(exchange, &core.State{}, exchange.all)
+	opts, ok := catalog.LiveSyncOptions(exchange, &core.State{}, exchange.all)
 	if !ok {
 		t.Fatal("live table: no sync")
 	}
@@ -161,7 +162,7 @@ func TestLiveSyncOptionsScopeTheVenueSync(t *testing.T) {
 // A market table that is not the venue's live, complete table must never delist anything: no write at all.
 func TestLiveSyncOptionsSkipNonAuthoritativeTables(t *testing.T) {
 	live := func(exchange banexg.BanExchange, state *core.State, all banexg.MarketMap) bool {
-		_, ok := orm.LiveSyncOptions(exchange, state, all)
+		_, ok := catalog.LiveSyncOptions(exchange, state, all)
 		return ok
 	}
 	exchange := newSyncTestExchange()

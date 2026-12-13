@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 )
@@ -59,7 +59,7 @@ func NewFinScheduler(deps *RuntimeDeps) *FinScheduler {
 		s.Refresh = deps.Strategies.RefreshFundamentals
 	}
 	s.Ensure = func(ctx context.Context, instruments []*orm.Instrument, statements []string, nowMS int64) {
-		ensureFundamentals(ctx, deps, instruments, orm.FinSyncOptions{Statements: statements, NowMS: nowMS,
+		ensureFundamentals(ctx, deps, instruments, fin.FinSyncOptions{Statements: statements, NowMS: nowMS,
 			MinIntervalMS: finScheduledIntervalMS})
 	}
 	return s

@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -60,12 +63,12 @@ func validateSeriesRuntime(d *RuntimeDeps) error {
 
 // seriesQueries returns a session whose venue is the data venue of the instrument's market (none for an
 // instrument outside every market: such a session only reads what is stored).
-func (d *RuntimeDeps) seriesQueries(ctx context.Context, ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
+func (d *RuntimeDeps) seriesQueries(ctx context.Context, ins *orm.Instrument) (*storage.Queries, func(), *errs.Error) {
 	q, conn, err := d.Storage.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	q = q.WithSeriesCatalog(d.Symbols).WithExchange(d.For(ins).Exchange).WithKlineRuntimeOptions(d.KlineOptions())
+	q = ormCatalog.On(q).WithSeriesCatalog(d.Symbols).WithExchange(d.For(ins).Exchange).WithKlineRuntimeOptions(d.KlineOptions())
 	return q, conn.Release, nil
 }
 
@@ -102,13 +105,13 @@ func querySeries(ctx context.Context, deps *RuntimeDeps, args SeriesArgs) (*Seri
 			return nil, err
 		}
 		defer release()
-		rows, err = sess.WithReadContext(ctx).Read(ctx, orm.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: queryFields, StartMS: args.StartMS, EndMS: args.EndMS, Limit: args.Limit, WithUnfinished: false})
+		rows, err = series.On(sess.WithReadContext(ctx)).Read(ctx, series.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: queryFields, StartMS: args.StartMS, EndMS: args.EndMS, Limit: args.Limit, WithUnfinished: false})
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		var readErr *errs.Error
-		rows, readErr = orm.NewSeriesStore(orm.NewSeriesRepo(deps.Storage)).Read(ctx, info, target, args.StartMS, args.EndMS, args.Limit)
+		rows, readErr = series.NewSeriesStore(series.NewSeriesRepo(deps.Storage)).Read(ctx, info, target, args.StartMS, args.EndMS, args.Limit)
 		if readErr != nil {
 			return nil, readErr
 		}

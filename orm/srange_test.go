@@ -9,7 +9,7 @@ func TestMergeMSRanges(t *testing.T) {
 		{Start: 30, Stop: 40},
 		{Start: 20, Stop: 30}, // touching
 	}
-	out := mergeMSRanges(in)
+	out := MergeMSRanges(in)
 	if len(out) != 1 || out[0].Start != 0 || out[0].Stop != 40 {
 		t.Fatalf("mergeMSRanges got %#v", out)
 	}
@@ -22,7 +22,7 @@ func TestSubtractMSRanges(t *testing.T) {
 		{Start: 0, Stop: 5},
 		{Start: 20, Stop: 30},
 	}
-	out := subtractMSRanges(target, covered)
+	out := SubtractMSRanges(target, covered)
 	if len(out) != 2 {
 		t.Fatalf("subtractMSRanges got %#v", out)
 	}

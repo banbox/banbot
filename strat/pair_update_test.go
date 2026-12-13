@@ -1,9 +1,6 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"slices"
 	"strings"
 	"sync"
@@ -11,10 +8,15 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -43,8 +45,8 @@ func pairIns(symbol string) *orm.Instrument {
 }
 
 // newPairUpdateCatalog lists every fixture instrument.
-func newPairUpdateCatalog() *orm.Catalog {
-	symbols := orm.NewCatalogForVenue("runtime")
+func newPairUpdateCatalog() *catalog.Catalog {
+	symbols := catalog.NewCatalogForVenue("runtime")
 	items := make([]*orm.Instrument, 0, len(pairUpdateSids))
 	for symbol := range pairUpdateSids {
 		items = append(items, pairIns(symbol))
@@ -367,7 +369,7 @@ func TestCallStratSymbolsExplicitRuntimeUsesGivenExchange(t *testing.T) {
 	}
 	t.Cleanup(otherState.Close)
 	runtimeState.SetPairs([]int32{1}, nil)
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := catalog.NewCatalogForVenue("runtime")
 	symbols.Cache(&orm.Instrument{ID: 1, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BASE/USDT", Base: "BASE", Quote: "USDT"})
 	symbols.Cache(&orm.Instrument{ID: 2, Scope: "runtime", Kind: orm.KindSpot, Symbol: "ADDED/USDT", Base: "ADDED", Quote: "USDT"})
 	stg := &TradeStrat{
@@ -420,7 +422,7 @@ func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
 	const exchange, primary, valid, invalid, tf = "runtime", "spot", "ADA/USDT", "ETH/USDT", "1s"
-	symbols := orm.NewCatalogForVenue(exchange)
+	symbols := catalog.NewCatalogForVenue(exchange)
 	// the same symbol in another scope: the historical feed could not tell it from the venue's own BTC/USDT
 	ref := &orm.Instrument{ID: 13, Scope: "other", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{

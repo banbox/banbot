@@ -2,21 +2,21 @@ package biz
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/internal/testutil"
-
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/orm/catalog"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -39,7 +39,7 @@ func TestPairRankings(t *testing.T) {
 		t.Fatalf("setup markets failed: %v", err)
 	}
 	defer markets.Close()
-	storage, err := orm.OpenStorage(context.Background(), cfg.Database, snapshot.DataDir)
+	storage, err := ormStorage.OpenStorage(context.Background(), cfg.Database, snapshot.DataDir)
 	if err != nil {
 		t.Fatalf("open storage failed: %v", err)
 	}
@@ -53,9 +53,9 @@ func TestPairRankings(t *testing.T) {
 	}
 	state.SetMode(core.ModeBacktest)
 	clock := btime.NewClockState(true, nil)
-	symbols := orm.NewCatalogWithStorage(storage, nil, "")
+	symbols := catalog.NewCatalogWithStorage(storage, nil, "")
 	symbols.BindMarkets(markets)
-	if _, err = symbols.SyncMarkets(context.Background(), markets, orm.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir, Core: state}); err != nil {
+	if _, err = symbols.SyncMarkets(context.Background(), markets, catalog.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir, Core: state}); err != nil {
 		if err.Code == errs.CodeNetFail || strings.Contains(err.Message(), "exchange request failed") {
 			t.Skipf("live exchange is not reachable from this host: %v", err)
 		}

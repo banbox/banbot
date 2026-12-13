@@ -7,6 +7,9 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -30,7 +33,7 @@ type DiagnosticSeriesSchema struct {
 // Only the catalog can supply table names for custom sources.
 func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame string, target *orm.Instrument) (*orm.SeriesInfo, string, error) {
 	if source == orm.SeriesSourceKline {
-		stored, err := orm.PhysicalKlineStorageTimeframe(frame)
+		stored, err := series.PhysicalKlineStorageTimeframe(frame)
 		if err != nil {
 			return nil, "", err
 		}
@@ -54,7 +57,7 @@ func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame stri
 			return nil, "", fmt.Errorf("timeframe is not available for this source")
 		}
 	}
-	if err := orm.ValidateSeriesInfo(info); err != nil {
+	if err := series.ValidateSeriesInfo(info); err != nil {
 		return nil, "", err
 	}
 	return info, info.TimeFrame, nil
@@ -62,7 +65,7 @@ func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame stri
 
 // ReadDiagnosticSeriesSchema describes the stored projection of a source. For K-lines it is the physical bar
 // table of target's family (nil: the default family), extension columns included.
-func ReadDiagnosticSeriesSchema(ctx context.Context, storage *orm.Storage, info *orm.SeriesInfo, stored string, target *orm.Instrument) (*DiagnosticSeriesSchema, error) {
+func ReadDiagnosticSeriesSchema(ctx context.Context, storage *ormStorage.Storage, info *orm.SeriesInfo, stored string, target *orm.Instrument) (*DiagnosticSeriesSchema, error) {
 	schema := &DiagnosticSeriesSchema{
 		Source: info.Name, Timeframe: info.TimeFrame, StoredTimeframe: stored, Table: info.Binding.Table,
 		Fields: []DiagnosticSeriesField{},
@@ -101,7 +104,7 @@ func ReadDiagnosticSeriesSchema(ctx context.Context, storage *orm.Storage, info 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	physical, err := q.ReadBarProjectionSchema(ctx, target, stored, fields)
+	physical, err := series.On(q).ReadBarProjectionSchema(ctx, target, stored, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -130,9 +133,9 @@ func ReadDiagnosticSeriesValues(ctx context.Context, deps *data.RuntimeDeps, inf
 		if scoped.Exchange == nil && deps.Symbols != nil {
 			scoped = deps.ForMarket(deps.Symbols.MarketOf(target))
 		}
-		q = q.WithSeriesCatalog(deps.Symbols).WithExchange(scoped.Exchange).
+		q = ormCatalog.On(q).WithSeriesCatalog(deps.Symbols).WithExchange(scoped.Exchange).
 			WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
-		rows, readErr := q.Read(ctx, orm.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: fields, StartMS: start, EndMS: end, Limit: limit, WithUnfinished: false})
+		rows, readErr := series.On(q).Read(ctx, series.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: fields, StartMS: start, EndMS: end, Limit: limit, WithUnfinished: false})
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -155,7 +158,7 @@ func ReadDiagnosticSeriesValues(ctx context.Context, deps *data.RuntimeDeps, inf
 	if len(fields) == 0 {
 		projection.Binding.Fields = info.Binding.Fields
 	}
-	rows, err := orm.NewSeriesStore(orm.NewSeriesRepo(deps.Storage)).Read(ctx, &projection, target, start, end, limit)
+	rows, err := series.NewSeriesStore(series.NewSeriesRepo(deps.Storage)).Read(ctx, &projection, target, start, end, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +181,7 @@ const maxDiagnosticSegments = 200
 
 // ReadDiagnosticCoverage reads the persisted snapshot. It only runs SELECTs
 // and leaves pending WAL changes outside the current snapshot.
-func ReadDiagnosticCoverage(ctx context.Context, storage *orm.Storage, info *orm.SeriesInfo, stored string, sid int32, start, end int64) (*DiagnosticCoverage, error) {
+func ReadDiagnosticCoverage(ctx context.Context, storage *ormStorage.Storage, info *orm.SeriesInfo, stored string, sid int32, start, end int64) (*DiagnosticCoverage, error) {
 	result := &DiagnosticCoverage{Spans: []DiagnosticCoverageSpan{}, Sparse: info.TimeFrame == "event"}
 	if result.Sparse {
 		return result, nil

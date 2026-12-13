@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,28 +11,46 @@ import (
 )
 
 // backendBranchAllowance is the number of engine branches (isQuestDB(), IsQuestDB(), Kind() comparisons,
-// BackendQuest/BackendPg references) each non-backend file may still contain. Dialect differences belong to the
-// Backend implementations (backend*.go); the budget only shrinks. Lower a number when a branch is removed, and
-// delete the entry at zero.
+// BackendQuest/BackendPg references) each non-backend file of the orm packages may still contain, keyed by its
+// path relative to this directory. Dialect differences belong to the Backend implementations (backend*.go); the
+// budget only shrinks. Lower a number when a branch is removed, and delete the entry at zero.
 var backendBranchAllowance = map[string]int{}
 
 var backendBranchRe = regexp.MustCompile(`isQuestDB\(\)|IsQuestDB\(\)|Kind\(\) *[!=]=|\bBackendQuest\b|\bBackendPg\b`)
 
 func isBackendFile(name string) bool {
-	return strings.HasPrefix(name, "backend") || name == "storage.go"
+	return strings.HasPrefix(filepath.Base(name), "backend") || name == filepath.Join("storage", "storage.go")
 }
 
+// ormSubtrees holds SQLite stores and the QuestDB toolbox: they have their own engine and are not scanned.
+var ormSubtrees = map[string]bool{"ormo": true, "ormu": true, "sqlitex": true, "qdbx": true}
+
 // TestEngineBranchesLiveInBackends keeps engine branches inside the Backend implementations: every other file
-// stays within its (shrinking) allowance.
+// of the orm packages stays within its (shrinking) allowance. Test doubles (_kit.go) are exempt.
 func TestEngineBranchesLiveInBackends(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+	var files []string
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if ormSubtrees[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".go") {
+			files = append(files, path)
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sort.Strings(files)
 	seen := map[string]bool{}
 	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") || isBackendFile(name) {
+		if strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, "_kit.go") || isBackendFile(name) {
 			continue
 		}
 		src, err := os.ReadFile(name)

@@ -3,26 +3,29 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/banio"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/textx"
 	"os"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/series"
-
+	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -54,7 +57,7 @@ func TestWatchOhlcv(t *testing.T) {
 		panic(err_)
 	}
 	state.SetMode(core.ModeLive)
-	symbols := orm.NewCatalogWithStorage(storage, nil, only.DataVenueID())
+	symbols := ormCatalog.NewCatalogWithStorage(storage, nil, only.DataVenueID())
 	symbols.BindMarkets(markets)
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: snapshot, Symbols: symbols, Markets: markets},
@@ -110,7 +113,7 @@ func TestWatchOhlcv(t *testing.T) {
 }
 
 // initApp loads the configuration of an integration test, creates its markets and opens its storage.
-func initApp() (*config.Snapshot, *exg.Markets, *orm.Storage, *errs.Error) {
+func initApp() (*config.Snapshot, *exg.Markets, *ormStorage.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	errs.PrintErr = textx.PrintErr
@@ -130,7 +133,7 @@ func initApp() (*config.Snapshot, *exg.Markets, *orm.Storage, *errs.Error) {
 		return nil, nil, nil, err
 	}
 	cfg := snapshot.View()
-	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	storage, err := ormStorage.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
 	if err != nil {
 		markets.Close()
 		return nil, nil, nil, err
@@ -159,7 +162,7 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal notify series: %v", err)
 	}
-	symbols := orm.NewCatalogForVenue("custom")
+	symbols := ormCatalog.NewCatalogForVenue("custom")
 	if err := symbols.SetInstruments([]*orm.Instrument{exs}); err != nil {
 		t.Fatalf("set runtime symbols: %v", err)
 	}
@@ -228,7 +231,7 @@ func (s *spiderTradeWatchExchange) WatchTrades([]string, map[string]interface{})
 
 func TestGapRecoverySymbolUsesExplicitStateWithoutLegacyFacade(t *testing.T) {
 	const pair = "RATE_US"
-	symbols := orm.NewCatalogForVenue("china")
+	symbols := ormCatalog.NewCatalogForVenue("china")
 	if err := symbols.SetInstruments([]*orm.Instrument{{
 		ID: 2, Scope: "china", Kind: orm.KindSpot, Symbol: pair,
 	}}); err != nil {
@@ -280,7 +283,7 @@ func TestAutoFetchOhlcvUsesExplicitRuntimeExchange(t *testing.T) {
 func TestLiveIngressAssemblyUsesExplicitSymbolState(t *testing.T) {
 	const pair = "RATE_US"
 	const startMS = int64(1_700_000_040_000)
-	symbols := orm.NewCatalogForVenue("china")
+	symbols := ormCatalog.NewCatalogForVenue("china")
 	if err := symbols.SetInstruments([]*orm.Instrument{{
 		ID: 2, Scope: "china", Kind: orm.KindSpot, Symbol: pair, AggRules: `{"rate":"avg"}`,
 	}}); err != nil {
@@ -346,22 +349,22 @@ func TestSaveKlines(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		_ = sess.DelKLineUn(sid, timeFrame)
-		_ = sess.DelKInfo(sid, timeFrame)
+		_ = ormSeries.On(sess).DelKLineUn(sid, timeFrame)
+		_ = ormSeries.On(sess).DelKInfo(sid, timeFrame)
 		conn.Release()
 	}
-	symbols := orm.NewCatalogWithStorage(storage, nil, "")
+	symbols := ormCatalog.NewCatalogWithStorage(storage, nil, "")
 	{
 		sess, conn, err = storage.Conn(context.Background())
 		if err != nil {
 			panic(err)
 		}
-		exchanges, listErr := sess.ListScopes(context.Background())
+		exchanges, listErr := ormCatalog.On(sess).ListScopes(context.Background())
 		if listErr != nil {
 			panic(listErr)
 		}
 		for _, exgID := range exchanges {
-			if err = sess.WithCatalog(symbols).LoadVenue(exgID); err != nil {
+			if err = ormCatalog.On(sess).WithCatalog(symbols).LoadVenue(exgID); err != nil {
 				panic(err)
 			}
 		}
@@ -376,7 +379,7 @@ func TestSaveKlines(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		_, err = sess.InsertKLinesAuto(timeFrame, exs, []*banexg.Kline{bar}, true)
+		_, err = ormSeries.On(sess).InsertKLinesAuto(timeFrame, exs, []*banexg.Kline{bar}, true)
 		conn.Release()
 		if i == 8 {
 			break
@@ -420,7 +423,7 @@ func (s *fakeSpiderStorage) Prepare(context.Context, *RuntimeDeps) *errs.Error {
 
 func testSpiderDeps() *RuntimeDeps {
 	return &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshot(&config.Config{}), Symbols: orm.NewCatalog(), Storage: orm.NewStorage(nil, true, "spider:test")},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshot(&config.Config{}), Symbols: ormCatalog.NewCatalog(), Storage: ormStorage.NewStorage(nil, true, "spider:test")},
 	}
 }
 

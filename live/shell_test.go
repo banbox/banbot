@@ -2,9 +2,6 @@ package live
 
 import (
 	"context"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banexg/errs"
 	"strings"
 	"testing"
 
@@ -14,8 +11,12 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/marketstate"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banexg/errs"
+
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -66,7 +67,7 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewCatalog()
+		deps.Symbols = ormCatalog.NewCatalog()
 	}
 	if deps.Markets.Len() == 0 {
 		deps.Markets = exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))
@@ -245,7 +246,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 }
 
 func TestLiveShellRuntimeDepsRetainOneSymbolState(t *testing.T) {
-	symbols := orm.NewCatalog()
+	symbols := ormCatalog.NewCatalog()
 	catalog := data.NewDataSourceCatalog()
 	callbacks := runtimeDepsCallbackTracker{}
 	trader := newLiveShellForTest(&biz.RuntimeDeps{

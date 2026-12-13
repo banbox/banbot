@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/core"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +14,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/mcp"
@@ -162,7 +162,7 @@ func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	deps.Trading.Wallet("acc").Items["USDT"] = &biz.ItemWallet{Coin: "USDT", Available: 17}
 	deps.Strategies = strat.NewState()
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewCatalogForVenue("test")
+		deps.Symbols = catalog.NewCatalogForVenue("test")
 	}
 	deps.Strategies.SetVersion("account-strategy", 1)
 	deps.Strategies.SetVersion("other-account-strategy", 2)

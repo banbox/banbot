@@ -5,11 +5,13 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 )
 
 // FinLoadFunc reads the timelines of one statement view (orm.Queries.LoadFinTimelines).
-type FinLoadFunc func(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error)
+type FinLoadFunc func(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, *errs.Error)
 
 // FinDemand is the fundamentals a runtime reads for one instrument.
 type FinDemand struct {
@@ -22,8 +24,8 @@ type FinDemand struct {
 type FinSyncFunc func(ctx context.Context, demands []FinDemand)
 
 // FinStorageLoader returns the loader that reads timelines from a storage.
-func FinStorageLoader(storage *orm.Storage) FinLoadFunc {
-	return func(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, *errs.Error) {
+func FinStorageLoader(storage *ormStorage.Storage) FinLoadFunc {
+	return func(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, *errs.Error) {
 		if storage == nil {
 			return nil, errs.NewMsg(core.ErrDbConnFail, "fundamentals need a storage")
 		}
@@ -35,6 +37,6 @@ func FinStorageLoader(storage *orm.Storage) FinLoadFunc {
 			return nil, err
 		}
 		defer conn.Release()
-		return sess.LoadFinTimelines(ctx, opts)
+		return fin.On(sess).LoadFinTimelines(ctx, opts)
 	}
 }

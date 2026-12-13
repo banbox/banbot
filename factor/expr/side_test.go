@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/orm/refdata"
 )
 
 func goHash(t *testing.T, n *factor.Node) string {
@@ -26,27 +27,27 @@ func TestSideSyntaxLowersToTheGoNodes(t *testing.T) {
 		return factor.Fin(statement, period, field, "1h", maxAge)
 	}
 	cases := map[string]*factor.Node{
-		`fin_income.net_income`:                          fin(orm.FinIncome, "", "net_income", 0),
-		`fin_income.report.net_income`:                   fin(orm.FinIncome, orm.FinPeriodReport, "net_income", 0),
-		`fin_income.ttm.revenue`:                         fin(orm.FinIncome, orm.FinPeriodTTM, "revenue", 0),
-		`fin_cashflow.annual.net_operate_cash_flow`:      fin(orm.FinCashflow, orm.FinPeriodAnnual, "net_operate_cash_flow", 0),
-		`fin_income.quarter.revenue`:                     fin(orm.FinIncome, orm.FinPeriodQuarter, "revenue", 0),
-		`fin_balance.total_assets`:                       fin(orm.FinBalance, "", "total_assets", 0),
-		`fin_valuation.pe_ttm`:                           fin(orm.FinValuation, "", "pe_ttm", 0),
-		`fin_valuation.daily.market_cap`:                 fin(orm.FinValuation, orm.FinPeriodDaily, "market_cap", 0),
-		`fin_income.period_end`:                          fin(orm.FinIncome, "", factor.FinFieldPeriodEnd, 0),
-		`fin_income.ttm.pub_ms`:                          fin(orm.FinIncome, orm.FinPeriodTTM, factor.FinFieldPubMS, 0),
-		`fin_income.age_ms`:                              fin(orm.FinIncome, "", factor.FinFieldAgeMS, 0),
-		`fin.prev(fin_income.net_income)`:                fin(orm.FinIncome, "", "net_income@prev", 0),
-		`fin.yoy(fin_income.quarter.revenue)`:            fin(orm.FinIncome, orm.FinPeriodQuarter, "revenue@yoy", 0),
-		`fin.growth(fin_income.ttm.revenue)`:             fin(orm.FinIncome, orm.FinPeriodTTM, "revenue@growth", 0),
-		`fin.yoy_growth(fin_income.net_income, "180d")`:  fin(orm.FinIncome, "", "net_income@yoy_growth", 180*day),
-		`fin.asof(fin_valuation.pe_ttm, "5d")`:           fin(orm.FinValuation, "", "pe_ttm", 5*day),
-		`fin.asof(fin_valuation.pe_ttm, 7200000)`:        fin(orm.FinValuation, "", "pe_ttm", 7_200_000),
-		`fin.asof(fin_valuation.pe_ttm, "2w")`:           fin(orm.FinValuation, "", "pe_ttm", 14*day),
-		`fin.field("fin_income.ttm", "R&D cost")`:        fin(orm.FinIncome, orm.FinPeriodTTM, "R&D cost", 0),
-		`fin.field("fin_income", "net_income", "36h")`:   fin(orm.FinIncome, "", "net_income", 36*3_600_000),
-		`fin.yoy(fin.field("fin_income", "net_income"))`: fin(orm.FinIncome, "", "net_income@yoy", 0),
+		`fin_income.net_income`:                          fin(ormFin.FinIncome, "", "net_income", 0),
+		`fin_income.report.net_income`:                   fin(ormFin.FinIncome, ormFin.FinPeriodReport, "net_income", 0),
+		`fin_income.ttm.revenue`:                         fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "revenue", 0),
+		`fin_cashflow.annual.net_operate_cash_flow`:      fin(ormFin.FinCashflow, ormFin.FinPeriodAnnual, "net_operate_cash_flow", 0),
+		`fin_income.quarter.revenue`:                     fin(ormFin.FinIncome, ormFin.FinPeriodQuarter, "revenue", 0),
+		`fin_balance.total_assets`:                       fin(ormFin.FinBalance, "", "total_assets", 0),
+		`fin_valuation.pe_ttm`:                           fin(ormFin.FinValuation, "", "pe_ttm", 0),
+		`fin_valuation.daily.market_cap`:                 fin(ormFin.FinValuation, ormFin.FinPeriodDaily, "market_cap", 0),
+		`fin_income.period_end`:                          fin(ormFin.FinIncome, "", factor.FinFieldPeriodEnd, 0),
+		`fin_income.ttm.pub_ms`:                          fin(ormFin.FinIncome, ormFin.FinPeriodTTM, factor.FinFieldPubMS, 0),
+		`fin_income.age_ms`:                              fin(ormFin.FinIncome, "", factor.FinFieldAgeMS, 0),
+		`fin.prev(fin_income.net_income)`:                fin(ormFin.FinIncome, "", "net_income@prev", 0),
+		`fin.yoy(fin_income.quarter.revenue)`:            fin(ormFin.FinIncome, ormFin.FinPeriodQuarter, "revenue@yoy", 0),
+		`fin.growth(fin_income.ttm.revenue)`:             fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "revenue@growth", 0),
+		`fin.yoy_growth(fin_income.net_income, "180d")`:  fin(ormFin.FinIncome, "", "net_income@yoy_growth", 180*day),
+		`fin.asof(fin_valuation.pe_ttm, "5d")`:           fin(ormFin.FinValuation, "", "pe_ttm", 5*day),
+		`fin.asof(fin_valuation.pe_ttm, 7200000)`:        fin(ormFin.FinValuation, "", "pe_ttm", 7_200_000),
+		`fin.asof(fin_valuation.pe_ttm, "2w")`:           fin(ormFin.FinValuation, "", "pe_ttm", 14*day),
+		`fin.field("fin_income.ttm", "R&D cost")`:        fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "R&D cost", 0),
+		`fin.field("fin_income", "net_income", "36h")`:   fin(ormFin.FinIncome, "", "net_income", 36*3_600_000),
+		`fin.yoy(fin.field("fin_income", "net_income"))`: fin(ormFin.FinIncome, "", "net_income@yoy", 0),
 		`member("index:000300.SH")`:                      factor.Member("index:000300.SH", "1h"),
 		`in_index("000300.SH")`:                          factor.IndexMember("000300.SH", "1h"),
 		`has_flag("risk_warning")`:                       factor.FlagMember("risk_warning", "1h"),
@@ -57,7 +58,7 @@ func TestSideSyntaxLowersToTheGoNodes(t *testing.T) {
 		`group.rank(kline.close, sector)`:                factor.SectorRankBy(price, ""),
 		`group.zscore(kline.close, sector)`:              factor.SectorZScore(price),
 		`fin_income.ttm.net_income / fin_valuation.market_cap`: factor.Div(
-			fin(orm.FinIncome, orm.FinPeriodTTM, "net_income", 0), fin(orm.FinValuation, "", "market_cap", 0)),
+			fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "net_income", 0), fin(ormFin.FinValuation, "", "market_cap", 0)),
 	}
 	seen := map[string]string{}
 	for source, want := range cases {
@@ -147,29 +148,29 @@ func TestEarningsYieldSectorNeutralOverIndexMembers(t *testing.T) {
 	const hour = int64(3_600_000)
 	base := time.Date(2024, 5, 6, 0, 0, 0, 0, time.UTC).UnixMilli()
 	quarter := time.Date(2024, 3, 31, 0, 0, 0, 0, time.UTC).UnixMilli()
-	income, valuation := map[int32]*orm.FinTimeline{}, map[int32]*orm.FinTimeline{}
+	income, valuation := map[int32]*ormFin.FinTimeline{}, map[int32]*ormFin.FinTimeline{}
 	profit := map[int32]float64{1: 10, 2: 30, 3: 20, 4: 80, 5: 50}
 	for sid, value := range profit {
 		pub := base - 24*hour
 		if sid == 3 {
 			pub = base + 2*hour + hour/2 // reported between the second and third bar
 		}
-		tl, err := orm.BuildFinTimeline(sid, orm.FinIncome, orm.FinPeriodTTM, []string{"net_income"}, []*orm.FinRow{{PubMS: pub, PeriodEnd: quarter, Period: orm.FinPeriodTTM, Items: map[string]float64{"net_income": value}}})
+		tl, err := ormFin.BuildFinTimeline(sid, ormFin.FinIncome, ormFin.FinPeriodTTM, []string{"net_income"}, []*ormFin.FinRow{{PubMS: pub, PeriodEnd: quarter, Period: ormFin.FinPeriodTTM, Items: map[string]float64{"net_income": value}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		income[sid] = tl
-		if valuation[sid], err = orm.BuildFinTimeline(sid, orm.FinValuation, "", []string{"market_cap"}, []*orm.FinRow{{PubMS: base - hour, PeriodEnd: base - 24*hour, Period: orm.FinPeriodDaily, Items: map[string]float64{"market_cap": 1000}}}); err != nil {
+		if valuation[sid], err = ormFin.BuildFinTimeline(sid, ormFin.FinValuation, "", []string{"market_cap"}, []*ormFin.FinRow{{PubMS: base - hour, PeriodEnd: base - 24*hour, Period: ormFin.FinPeriodDaily, Items: map[string]float64{"market_cap": 1000}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	side := factor.SideInputs{
-		Fin: factor.NewFinSet(map[string]map[int32]*orm.FinTimeline{orm.FinSource(orm.FinIncome, orm.FinPeriodTTM): income, orm.FinSource(orm.FinValuation, ""): valuation}),
-		Membership: orm.NewMembershipIndex([]*orm.Membership{
-			{Group: orm.IndexGroup("TEST300"), Sid: 1}, {Group: orm.IndexGroup("TEST300"), Sid: 2}, {Group: orm.IndexGroup("TEST300"), Sid: 3},
-			{Group: orm.IndexGroup("TEST300"), Sid: 4, StartMS: base + 4*hour}, // joins at the fourth bar
-			{Group: orm.SectorGroup("SW", "bank"), Sid: 1}, {Group: orm.SectorGroup("SW", "bank"), Sid: 2},
-			{Group: orm.SectorGroup("SW", "tech"), Sid: 3}, {Group: orm.SectorGroup("SW", "tech"), Sid: 4}, {Group: orm.SectorGroup("SW", "tech"), Sid: 5},
+		Fin: factor.NewFinSet(map[string]map[int32]*ormFin.FinTimeline{ormFin.FinSource(ormFin.FinIncome, ormFin.FinPeriodTTM): income, ormFin.FinSource(ormFin.FinValuation, ""): valuation}),
+		Membership: refdata.NewMembershipIndex([]*refdata.Membership{
+			{Group: refdata.IndexGroup("TEST300"), Sid: 1}, {Group: refdata.IndexGroup("TEST300"), Sid: 2}, {Group: refdata.IndexGroup("TEST300"), Sid: 3},
+			{Group: refdata.IndexGroup("TEST300"), Sid: 4, StartMS: base + 4*hour}, // joins at the fourth bar
+			{Group: refdata.SectorGroup("SW", "bank"), Sid: 1}, {Group: refdata.SectorGroup("SW", "bank"), Sid: 2},
+			{Group: refdata.SectorGroup("SW", "tech"), Sid: 3}, {Group: refdata.SectorGroup("SW", "tech"), Sid: 4}, {Group: refdata.SectorGroup("SW", "tech"), Sid: 5},
 		}),
 	}
 	session, err := factor.NewSession(plan)

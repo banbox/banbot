@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"io"
 	"path/filepath"
 	"slices"
@@ -18,8 +16,13 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
+
 	utils2 "github.com/banbox/banexg/utils"
+
 	ta "github.com/banbox/banta"
 	"gopkg.in/yaml.v3"
 )
@@ -91,7 +94,7 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 	// label) below (configKey). Bare symbols resolve on the data venue the markets share; markets on several
 	// venues leave the catalog without a default venue, so a bare symbol is ambiguous instead of silently taken
 	// from whichever market sorts first
-	symbolState := orm.NewCatalogForVenue(sharedDataVenue(cfg))
+	symbolState := catalog.NewCatalogForVenue(sharedDataVenue(cfg))
 	if err := symbolState.SetInstruments(symbols); err != nil {
 		return nil, fmt.Errorf("install frozen market universe: %w", err)
 	}
@@ -223,7 +226,7 @@ func validateRequest(req *RequestV1) (string, *config.Config, error) {
 	return requestHash, &cfg, nil
 }
 
-func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Catalog,
+func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *catalog.Catalog,
 	strategyState *strat.State, runtimeCore *core.State, defaultAccount string,
 ) SemanticPlanV1 {
 	plan := SemanticPlanV1{

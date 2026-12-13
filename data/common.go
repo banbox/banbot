@@ -6,12 +6,16 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/calendar"
-
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 )
@@ -42,7 +46,7 @@ func coarseStoredTimeframe(cal *calendar.Calendar) (string, int64) {
 // 返回指定周期对齐时间戳，此周期已入库的最新bar时间戳
 // Both are bar labels on the instrument's calendar (cal): the label of the first bar of tf that is not complete
 // at curMS, and the label the stored bars reach.
-func (p *periodSta) alignAndLast(sess *orm.Queries, sid int32, tf string, curMS int64, cal *calendar.Calendar) (int64, int64) {
+func (p *periodSta) alignAndLast(sess *storage.Queries, sid int32, tf string, curMS int64, cal *calendar.Calendar) (int64, int64) {
 	msecs := p.msecs
 	if tfMS := int64(utils2.TFToSecs(tf) * 1000); tfMS > 0 {
 		msecs = tfMS
@@ -51,7 +55,7 @@ func (p *periodSta) alignAndLast(sess *orm.Queries, sid int32, tf string, curMS 
 	// 上一个小时对齐时间戳
 	lastMS, _ := p.stamps[sid]
 	if lastMS == 0 {
-		_, kinfoEnd := sess.GetKlineRange(sid, tf)
+		_, kinfoEnd := series.On(sess).GetKlineRange(sid, tf)
 		if kinfoEnd > 0 {
 			lastMS = cal.PrevBar(msecs, kinfoEnd)
 		}
@@ -165,7 +169,7 @@ func trySaveSeries(deps *RuntimeDeps, job *SaveSeries, tfSecs int,
 			addRows = addRows[cutIdx:]
 		}
 		if err == nil && len(addRows) > 0 {
-			_, err = sess.Insert(context.Background(), orm.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
+			_, err = series.On(sess).Insert(context.Background(), series.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
 			if err == nil {
 				savedNewBars = true
 				storedEnd := endMS
@@ -207,7 +211,7 @@ func resolveSaveSeriesSymbolWithDeps(deps *RuntimeDeps, sid int32) *orm.Instrume
 	return deps.Symbols.BySID(sid)
 }
 
-func ensureSeriesTo(deps *RuntimeDeps, sess *orm.Queries, sid int32, tf string,
+func ensureSeriesTo(deps *RuntimeDeps, sess *storage.Queries, sid int32, tf string,
 	oldEndMS, toEndMS int64) (int64, *orm.DataSeries, *errs.Error) {
 	if deps == nil {
 		return oldEndMS, nil, errs.NewMsg(core.ErrBadConfig, "series repair requires explicit runtime dependencies")
@@ -224,7 +228,7 @@ func ensureSeriesTo(deps *RuntimeDeps, sess *orm.Queries, sid int32, tf string,
 		return oldEndMS, nil, errs.NewMsg(core.ErrInvalidSymbol, "symbol id %d not found", sid)
 	}
 	if oldEndMS == 0 {
-		_, oldEndMS = sess.GetKlineRange(sid, tf)
+		_, oldEndMS = series.On(sess).GetKlineRange(sid, tf)
 	}
 
 	var err *errs.Error
@@ -248,14 +252,14 @@ func ensureSeriesTo(deps *RuntimeDeps, sess *orm.Queries, sid int32, tf string,
 			return newEndMS, last, errs.New(errs.CodeCancel, err)
 		}
 		tryCount += 1
-		saveNum, err = sess.DownOHLCV2DB(exchange, exs, tf, oldEndMS, toEndMS, nil)
+		saveNum, err = download.On(sess).DownOHLCV2DB(exchange, exs, tf, oldEndMS, toEndMS, nil)
 		if err != nil {
-			_, oldEndMS = sess.GetKlineRange(sid, tf)
+			_, oldEndMS = series.On(sess).GetKlineRange(sid, tf)
 			return oldEndMS, nil, err
 		}
-		saveRows, err := sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
+		saveRows, err := series.On(sess).Read(context.Background(), series.ReadRequest{Ins: exs, TimeFrame: tf, StartMS: 0, EndMS: 0, Limit: 1, WithUnfinished: false})
 		if err != nil {
-			_, oldEndMS = sess.GetKlineRange(sid, tf)
+			_, oldEndMS = series.On(sess).GetKlineRange(sid, tf)
 			return oldEndMS, nil, err
 		}
 		var lastMS = int64(0)
@@ -339,7 +343,7 @@ func DownEmitHourKlines(deps *RuntimeDeps, dp *LiveProvider, endsMap map[int32]i
 	}
 }
 
-func gapRecoverySymbol(symbols *orm.Catalog, exs *orm.Instrument) (*orm.Instrument, *errs.Error) {
+func gapRecoverySymbol(symbols *catalog.Catalog, exs *orm.Instrument) (*orm.Instrument, *errs.Error) {
 	if exs == nil {
 		return nil, errs.NewMsg(core.ErrInvalidSymbol, "symbol is required for gap recovery")
 	}
@@ -378,5 +382,5 @@ func autoFetchOhlcv(deps *RuntimeDeps, exs *orm.Instrument, tf string, startMS, 
 		return nil, nil, err
 	}
 	defer conn.Release()
-	return sess.AutoFetchSeriesWithOptions(exchange, exs, tf, startMS, endMS, 0, false, nil, deps.KlineOptions())
+	return download.On(sess).AutoFetchSeriesWithOptions(exchange, exs, tf, startMS, endMS, 0, false, nil, deps.KlineOptions())
 }

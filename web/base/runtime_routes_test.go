@@ -3,17 +3,17 @@ package base
 import (
 	"bytes"
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"net"
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/fasthttp/websocket"
 	"github.com/gofiber/fiber/v2"
-
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/orm"
 )
 
 func TestRuntimeSeriesCatalogDoesNotReadLegacyCatalog(t *testing.T) {
@@ -38,7 +38,7 @@ func TestRuntimeSeriesCatalogDoesNotReadLegacyCatalog(t *testing.T) {
 }
 
 func TestRuntimeWsHubPreservesFieldsAndJoinsConcurrentClose(t *testing.T) {
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "owned", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}

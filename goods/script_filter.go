@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -89,7 +89,7 @@ func (f *ScriptFilter) Filter(pairs []string, timeMS int64) ([]string, *errs.Err
 	return f.FilterRuntime(nil, pairs, timeMS)
 }
 
-func (f *ScriptFilter) FilterWithSymbolState(state *orm.Catalog, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *ScriptFilter) FilterWithSymbolState(state *catalog.Catalog, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if state == nil {
 		return f.FilterRuntime(nil, pairs, timeMS)
 	}

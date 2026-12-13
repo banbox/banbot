@@ -2,11 +2,6 @@ package live
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,13 +9,19 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rpc"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -96,7 +97,7 @@ func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *data.LiveProv
 
 // cronLoadMarketsWithRuntime reloads the market table of every venue session of the runtime's markets. A venue
 // that fails is logged and does not stop the others.
-func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets, symbols *orm.Catalog,
+func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets, symbols *ormCatalog.Catalog,
 	snapshot *config.Snapshot, runtimeCore *core.State,
 ) {
 	if scheduler == nil || markets.Len() == 0 {
@@ -106,7 +107,7 @@ func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets,
 	_, err := scheduler.AddFunc("30 3 */2 * * *", func() {
 		gate.run(func() {
 			for _, venue := range markets.Venues() {
-				if _, loadErr := orm.LoadMarkets(symbols, venue.Exchange(), true, orm.MarketLoadOf(snapshot, runtimeCore)); loadErr != nil {
+				if _, loadErr := ormCatalog.LoadMarkets(symbols, venue.Exchange(), true, ormCatalog.MarketLoadOf(snapshot, runtimeCore)); loadErr != nil {
 					runtimeCore.Log().Error("runtime LoadMarkets fail", zap.String("venue", venue.ID), zap.Error(loadErr))
 				}
 			}
@@ -208,7 +209,7 @@ func cronKlineDelaysWithRuntime(scheduler sched.Scheduler, dp *data.LiveProvider
 	}
 }
 
-func cronKlineSummaryWithRuntime(scheduler sched.Scheduler, state *core.State, symbols *orm.Catalog) {
+func cronKlineSummaryWithRuntime(scheduler sched.Scheduler, state *core.State, symbols *ormCatalog.Catalog) {
 	if scheduler == nil || state == nil {
 		return
 	}
@@ -308,7 +309,7 @@ func cronEquityCurve(scheduler sched.Scheduler, rec *biz.EquityRecorder, deps *b
 
 // pairLabel names an instrument id for the log: its configured pair name (`label@symbol` when several markets list
 // the symbol), "sid N" for one the catalog does not know.
-func pairLabel(symbols *orm.Catalog, sid int32) string {
+func pairLabel(symbols *ormCatalog.Catalog, sid int32) string {
 	if symbols != nil {
 		if ins := symbols.BySID(sid); ins != nil {
 			return symbols.PairName(ins)

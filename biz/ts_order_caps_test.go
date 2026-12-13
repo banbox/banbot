@@ -2,9 +2,6 @@ package biz
 
 import (
 	"context"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
@@ -13,11 +10,16 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -96,7 +98,7 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 	clock.SetTimeMS(startMS)
 
 	exs := ledgerInsForTest(1, symbol, orm.KindPerp)
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if setErr := symbols.SetInstruments([]*orm.Instrument{exs}); setErr != nil {
 		t.Fatal(setErr)
 	}
@@ -558,7 +560,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(curNow)
 	exs := &orm.Instrument{ID: 1, Scope: "binance", Kind: orm.KindPerp, Symbol: symbol}
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	_ = symbols.SetInstruments([]*orm.Instrument{exs})
 	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}, t.TempDir(), "")
 	deps := &RuntimeDeps{

@@ -5,6 +5,9 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/adjust"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 )
@@ -49,9 +52,9 @@ type feederAdjust struct {
 
 const adjustRefreshMS = int64(60_000)
 
-func newFeederAdjust(deps *RuntimeDeps, sess *orm.Queries, exs *orm.Instrument) (feederAdjust, *errs.Error) {
+func newFeederAdjust(deps *RuntimeDeps, sess *storage.Queries, exs *orm.Instrument) (feederAdjust, *errs.Error) {
 	res := feederAdjust{mode: deps.adjMode(exs), appliedMS: math.MinInt64, live: deps.isLive()}
-	line, err := sess.GetFactorLine(deps.context(), exs.ID)
+	line, err := adjust.On(sess).GetFactorLine(deps.context(), exs.ID)
 	if err != nil {
 		return res, err
 	}
@@ -145,9 +148,9 @@ func (f *SeriesFeeder) refreshLine() {
 	}
 	defer conn.Release()
 	if f.symbols != nil {
-		sess = sess.WithSeriesCatalog(f.symbols)
+		sess = catalog.On(sess).WithSeriesCatalog(f.symbols)
 	}
-	line, err := sess.GetFactorLine(f.deps.context(), f.ID)
+	line, err := adjust.On(sess).GetFactorLine(f.deps.context(), f.ID)
 	if err != nil {
 		f.deps.logger().Warn("reload adjust factors fail", zap.String("pair", f.Symbol), zap.Error(err))
 		return
@@ -330,7 +333,7 @@ func (f *SeriesFeeder) eventActions(evt *orm.AdjEvent) []*orm.CorpAction {
 		return nil
 	}
 	defer conn.Release()
-	actions, err := sess.ListCorpActions(f.deps.context(), evt.Sid, evt.TimeMS, evt.TimeMS+1)
+	actions, err := adjust.On(sess).ListCorpActions(f.deps.context(), evt.Sid, evt.TimeMS, evt.TimeMS+1)
 	if err != nil {
 		f.deps.logger().Warn("load corp actions fail", zap.String("pair", f.Symbol), zap.Error(err))
 		return nil

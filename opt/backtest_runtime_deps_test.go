@@ -6,17 +6,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -61,7 +61,7 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewCatalogForVenue(venue)
+		deps.Symbols = catalog.NewCatalogForVenue(venue)
 	}
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
@@ -119,7 +119,7 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 		TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200},
 		Accounts:  map[string]*config.AccountConfig{config.DefAcc: {}},
 	}, t.TempDir(), "")
-	symbols := orm.NewCatalogForVenue("runtime-exchange")
+	symbols := catalog.NewCatalogForVenue("runtime-exchange")
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{})},
 	}, ModeTrial, nil, nil, nil)
@@ -170,7 +170,7 @@ func TestSyncRuntimePairsUpdatesAdmissionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(state.Close)
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	symbols.BindMarkets(exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")))
 	newIns := func(id int32, symbol, base string) *orm.Instrument {
 		ins := &orm.Instrument{ID: id, Scope: "test", Kind: orm.KindSpot, Symbol: symbol, Base: base, Quote: "USDT"}

@@ -2,17 +2,17 @@ package data
 
 import (
 	"context"
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/series"
-
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -36,7 +36,7 @@ func (f *subscriptionKlineStub) SetSeek(since int64) {
 	f.nextMS = since
 	f.caches = make([]*orm.DataSeries, f.BatchRows)
 }
-func (f *subscriptionKlineStub) DownIfNeed(*orm.Queries, banexg.BanExchange, *cliui.PrgBar) *errs.Error {
+func (f *subscriptionKlineStub) DownIfNeed(*storage.Queries, banexg.BanExchange, *cliui.PrgBar) *errs.Error {
 	return nil
 }
 

@@ -9,9 +9,10 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
+
 	wsymbols "github.com/banbox/banbot/web/workspace/symbols"
 	"github.com/banbox/banexg/errs"
 )
@@ -92,7 +93,7 @@ func (s *DevServer) dataCoverage(ctx context.Context, args *dataCoverageArgs) ([
 	if s == nil || s.Data == nil {
 		return nil, 0, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}
-	ranges, total, err := wsymbols.Coverage(ctx, s.Data, orm.ListSeriesRangeSummariesArgs{Source: args.Source, Table: args.Table,
+	ranges, total, err := wsymbols.Coverage(ctx, s.Data, series.ListSeriesRangeSummariesArgs{Source: args.Source, Table: args.Table,
 		TimeFrame: args.TimeFrame, Sid: args.Sid, HasData: hasData, Offset: args.Offset, Limit: args.Limit})
 	if err != nil {
 		return nil, 0, err

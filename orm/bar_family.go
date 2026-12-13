@@ -8,11 +8,6 @@ import (
 	"github.com/banbox/banexg"
 )
 
-// Bar table families. Bars of every instrument are stored raw (unadjusted) in the family of its asset mode:
-// table bar_<family>_<tf>, one per stored timeframe. Everything a family differs in is data in this file: its
-// columns, how they aggregate, how they scale under price adjustment, which banexg.Kline member feeds them, and
-// how its tables are partitioned. Runtime rows stay DataSeries.Values keyed by the column names.
-
 // Adjustment scaling classes of a bar field (see ScaleOfField).
 const (
 	AdjScaleNone   = 0 // unchanged by adjustment (amounts, counts, open interest, ratios)
@@ -25,10 +20,10 @@ const (
 	klineOpen      = "open"
 	klineHigh      = "high"
 	klineLow       = "low"
-	klineClose     = "close"
-	klineVolume    = "volume"
+	KlineClose     = "close"
+	KlineVolume    = "volume"
 	klineQuote     = "quote"
-	klineBuyVolume = "buy_volume"
+	KlineBuyVolume = "buy_volume"
 	klineTradeNum  = "trade_num"
 )
 
@@ -84,20 +79,20 @@ type BarField struct {
 	// bar of that day only, never on intraday bars (that would be look-ahead).
 	DayEnd bool
 
-	agg int // barAgg* code of Agg, resolved at init
+	AggRuleOf int // barAgg* code of Agg, resolved at init
 }
 
 // Aggregation codes of the rules a family column can declare (BarField.Agg).
 const (
 	barAggOther = iota
-	barAggFirst
-	barAggLast
-	barAggSum
-	barAggMax
-	barAggMin
+	BarAggFirst
+	BarAggLast
+	BarAggSum
+	BarAggMax
+	BarAggMin
 )
 
-var barAggCodes = map[string]int{"first": barAggFirst, "last": barAggLast, "sum": barAggSum, "max": barAggMax, "min": barAggMin}
+var barAggCodes = map[string]int{"first": BarAggFirst, "last": BarAggLast, "sum": BarAggSum, "max": BarAggMax, "min": BarAggMin}
 
 // BarPartition is the physical layout of one family table.
 type BarPartition struct {
@@ -114,25 +109,25 @@ type BarFamily struct {
 	Parts map[string]BarPartition
 
 	byName map[string]*BarField
-	names  []string
-	extra  []*BarField // the columns after the OHLCV core, in declaration order
-	limits []*BarField // the columns fed by the daily price limits (Feed limit.*)
-	settle []*BarField // the columns fed by the daily settlements (Feed settle.*)
+	Names  []string
+	Extra  []*BarField // the columns after the OHLCV core, in declaration order
+	Limits []*BarField // the columns fed by the daily price limits (Feed limit.*)
+	Settle []*BarField // the columns fed by the daily settlements (Feed settle.*)
 	quote  string      // the column fed by Kline.Quote, "" when the family has none
 }
 
-const dayMS = int64(24 * 60 * 60 * 1000)
+const DayMS = int64(24 * 60 * 60 * 1000)
 
-var ohlcvBarFields = []BarField{
+var OhlcvBarFields = []BarField{
 	{Name: "open", Type: "float", Agg: "first", Adj: AdjScalePrice, Kline: klineOpen},
 	{Name: "high", Type: "float", Agg: "max", Adj: AdjScalePrice, Kline: klineHigh},
 	{Name: "low", Type: "float", Agg: "min", Adj: AdjScalePrice, Kline: klineLow},
-	{Name: "close", Type: "float", Agg: "last", Adj: AdjScalePrice, Kline: klineClose},
-	{Name: "volume", Type: "float", Agg: "sum", Adj: AdjScaleVolume, Kline: klineVolume},
+	{Name: "close", Type: "float", Agg: "last", Adj: AdjScalePrice, Kline: KlineClose},
+	{Name: "volume", Type: "float", Agg: "sum", Adj: AdjScaleVolume, Kline: KlineVolume},
 }
 
 func barFields(extra ...BarField) []BarField {
-	return append(append([]BarField(nil), ohlcvBarFields...), extra...)
+	return append(append([]BarField(nil), OhlcvBarFields...), extra...)
 }
 
 // barFamilies is the family table. Partitioning follows row density (rows per partition/chunk in the low tens of
@@ -146,20 +141,20 @@ func barFields(extra ...BarField) []BarField {
 //
 // TimescaleDB chunks hold a comparable number of rows; chunks older than CompressMS are compressed (segment by
 // sid), the delay covering late corrections and extension-column backfills of each timeframe.
-var barFamilies = []*BarFamily{
+var BarFamilyList = []*BarFamily{
 	{
 		Name: BarFamilyCrypto,
 		Fields: barFields(
 			BarField{Name: "quote", Type: "float", Agg: "sum", Adj: AdjScaleNone, Kline: klineQuote, ZeroFill: true},
-			BarField{Name: "buy_volume", Type: "float", Agg: "sum", Adj: AdjScaleVolume, Kline: klineBuyVolume, ZeroFill: true},
+			BarField{Name: "buy_volume", Type: "float", Agg: "sum", Adj: AdjScaleVolume, Kline: KlineBuyVolume, ZeroFill: true},
 			BarField{Name: "trade_num", Type: "int", Agg: "sum", Adj: AdjScaleNone, Kline: klineTradeNum, ZeroFill: true},
 		),
 		Parts: map[string]BarPartition{
-			"1m":  {Quest: "WEEK", ChunkMS: 60 * dayMS, CompressMS: 60 * dayMS},
-			"5m":  {Quest: "MONTH", ChunkMS: 90 * dayMS, CompressMS: 60 * dayMS},
-			"15m": {Quest: "MONTH", ChunkMS: 365 * dayMS, CompressMS: 90 * dayMS},
-			"1h":  {Quest: "YEAR", ChunkMS: 730 * dayMS, CompressMS: 180 * dayMS},
-			"1d":  {Quest: "YEAR", ChunkMS: 1095 * dayMS, CompressMS: 1095 * dayMS},
+			"1m":  {Quest: "WEEK", ChunkMS: 60 * DayMS, CompressMS: 60 * DayMS},
+			"5m":  {Quest: "MONTH", ChunkMS: 90 * DayMS, CompressMS: 60 * DayMS},
+			"15m": {Quest: "MONTH", ChunkMS: 365 * DayMS, CompressMS: 90 * DayMS},
+			"1h":  {Quest: "YEAR", ChunkMS: 730 * DayMS, CompressMS: 180 * DayMS},
+			"1d":  {Quest: "YEAR", ChunkMS: 1095 * DayMS, CompressMS: 1095 * DayMS},
 		},
 	},
 	{
@@ -171,11 +166,11 @@ var barFamilies = []*BarFamily{
 			BarField{Name: FieldLimitDown, Type: "float", Agg: "last", Adj: AdjScalePrice, Feed: BarFeedLimitLower},
 		),
 		Parts: map[string]BarPartition{
-			"1m":  {Quest: "WEEK", ChunkMS: 30 * dayMS, CompressMS: 60 * dayMS},
-			"5m":  {Quest: "MONTH", ChunkMS: 90 * dayMS, CompressMS: 60 * dayMS},
-			"15m": {Quest: "MONTH", ChunkMS: 365 * dayMS, CompressMS: 90 * dayMS},
-			"1h":  {Quest: "YEAR", ChunkMS: 730 * dayMS, CompressMS: 180 * dayMS},
-			"1d":  {Quest: "YEAR", ChunkMS: 1095 * dayMS, CompressMS: 1095 * dayMS},
+			"1m":  {Quest: "WEEK", ChunkMS: 30 * DayMS, CompressMS: 60 * DayMS},
+			"5m":  {Quest: "MONTH", ChunkMS: 90 * DayMS, CompressMS: 60 * DayMS},
+			"15m": {Quest: "MONTH", ChunkMS: 365 * DayMS, CompressMS: 90 * DayMS},
+			"1h":  {Quest: "YEAR", ChunkMS: 730 * DayMS, CompressMS: 180 * DayMS},
+			"1d":  {Quest: "YEAR", ChunkMS: 1095 * DayMS, CompressMS: 1095 * DayMS},
 		},
 	},
 	{
@@ -187,11 +182,11 @@ var barFamilies = []*BarFamily{
 			BarField{Name: FieldPreSettle, Type: "float", Agg: "first", Adj: AdjScalePrice, Feed: BarFeedPrevSettle},
 		),
 		Parts: map[string]BarPartition{
-			"1m":  {Quest: "MONTH", ChunkMS: 90 * dayMS, CompressMS: 60 * dayMS},
-			"5m":  {Quest: "MONTH", ChunkMS: 365 * dayMS, CompressMS: 60 * dayMS},
-			"15m": {Quest: "YEAR", ChunkMS: 730 * dayMS, CompressMS: 90 * dayMS},
-			"1h":  {Quest: "YEAR", ChunkMS: 1095 * dayMS, CompressMS: 180 * dayMS},
-			"1d":  {Quest: "YEAR", ChunkMS: 3650 * dayMS, CompressMS: 1095 * dayMS},
+			"1m":  {Quest: "MONTH", ChunkMS: 90 * DayMS, CompressMS: 60 * DayMS},
+			"5m":  {Quest: "MONTH", ChunkMS: 365 * DayMS, CompressMS: 60 * DayMS},
+			"15m": {Quest: "YEAR", ChunkMS: 730 * DayMS, CompressMS: 90 * DayMS},
+			"1h":  {Quest: "YEAR", ChunkMS: 1095 * DayMS, CompressMS: 180 * DayMS},
+			"1d":  {Quest: "YEAR", ChunkMS: 3650 * DayMS, CompressMS: 1095 * DayMS},
 		},
 	},
 	{
@@ -208,22 +203,22 @@ var barFamilies = []*BarFamily{
 			BarField{Name: FieldAccrued, Type: "float", Agg: "last", Adj: AdjScaleNone},
 		),
 		Parts: map[string]BarPartition{
-			"1m":  {Quest: "MONTH", ChunkMS: 90 * dayMS, CompressMS: 60 * dayMS},
-			"5m":  {Quest: "YEAR", ChunkMS: 365 * dayMS, CompressMS: 60 * dayMS},
-			"15m": {Quest: "YEAR", ChunkMS: 730 * dayMS, CompressMS: 90 * dayMS},
-			"1h":  {Quest: "YEAR", ChunkMS: 1095 * dayMS, CompressMS: 180 * dayMS},
-			"1d":  {Quest: "YEAR", ChunkMS: 3650 * dayMS, CompressMS: 1095 * dayMS},
+			"1m":  {Quest: "MONTH", ChunkMS: 90 * DayMS, CompressMS: 60 * DayMS},
+			"5m":  {Quest: "YEAR", ChunkMS: 365 * DayMS, CompressMS: 60 * DayMS},
+			"15m": {Quest: "YEAR", ChunkMS: 730 * DayMS, CompressMS: 90 * DayMS},
+			"1h":  {Quest: "YEAR", ChunkMS: 1095 * DayMS, CompressMS: 180 * DayMS},
+			"1d":  {Quest: "YEAR", ChunkMS: 3650 * DayMS, CompressMS: 1095 * DayMS},
 		},
 	},
 	{
 		Name:   BarFamilyFX,
 		Fields: barFields(),
 		Parts: map[string]BarPartition{
-			"1m":  {Quest: "MONTH", ChunkMS: 90 * dayMS, CompressMS: 60 * dayMS},
-			"5m":  {Quest: "YEAR", ChunkMS: 365 * dayMS, CompressMS: 60 * dayMS},
-			"15m": {Quest: "YEAR", ChunkMS: 730 * dayMS, CompressMS: 90 * dayMS},
-			"1h":  {Quest: "YEAR", ChunkMS: 1095 * dayMS, CompressMS: 180 * dayMS},
-			"1d":  {Quest: "YEAR", ChunkMS: 3650 * dayMS, CompressMS: 1095 * dayMS},
+			"1m":  {Quest: "MONTH", ChunkMS: 90 * DayMS, CompressMS: 60 * DayMS},
+			"5m":  {Quest: "YEAR", ChunkMS: 365 * DayMS, CompressMS: 60 * DayMS},
+			"15m": {Quest: "YEAR", ChunkMS: 730 * DayMS, CompressMS: 90 * DayMS},
+			"1h":  {Quest: "YEAR", ChunkMS: 1095 * DayMS, CompressMS: 180 * DayMS},
+			"1d":  {Quest: "YEAR", ChunkMS: 3650 * DayMS, CompressMS: 1095 * DayMS},
 		},
 	},
 }
@@ -262,21 +257,21 @@ var (
 )
 
 func init() {
-	for _, fam := range barFamilies {
+	for _, fam := range BarFamilyList {
 		fam.byName = make(map[string]*BarField, len(fam.Fields))
-		fam.names = make([]string, 0, len(fam.Fields))
+		fam.Names = make([]string, 0, len(fam.Fields))
 		for i := range fam.Fields {
 			field := &fam.Fields[i]
-			field.agg = barAggCodes[field.Agg]
+			field.AggRuleOf = barAggCodes[field.Agg]
 			fam.byName[field.Name] = field
-			fam.names = append(fam.names, field.Name)
-			if i >= len(ohlcvBarFields) {
-				fam.extra = append(fam.extra, field)
+			fam.Names = append(fam.Names, field.Name)
+			if i >= len(OhlcvBarFields) {
+				fam.Extra = append(fam.Extra, field)
 			}
 			if strings.HasPrefix(field.Feed, barFeedLimitPrefix) {
-				fam.limits = append(fam.limits, field)
+				fam.Limits = append(fam.Limits, field)
 			} else if field.Feed != "" {
-				fam.settle = append(fam.settle, field)
+				fam.Settle = append(fam.Settle, field)
 			}
 			if field.Kline == klineQuote && fam.quote == "" {
 				fam.quote = field.Name
@@ -295,7 +290,7 @@ var barFamilyCrypto *BarFamily
 
 // BarFamilies returns the table families in declaration order.
 func BarFamilies() []*BarFamily {
-	return append([]*BarFamily(nil), barFamilies...)
+	return append([]*BarFamily(nil), BarFamilyList...)
 }
 
 // BarFamilyByName returns the family called name, nil when there is none.
@@ -371,8 +366,8 @@ func ParseBarTable(table string) (*BarFamily, string, bool) {
 
 // BarTables lists every bar table of the stored timeframe tf across the families.
 func BarTables(timeFrame string) []string {
-	out := make([]string, 0, len(barFamilies))
-	for _, fam := range barFamilies {
+	out := make([]string, 0, len(BarFamilyList))
+	for _, fam := range BarFamilyList {
 		out = append(out, fam.Table(timeFrame))
 	}
 	return out
@@ -380,7 +375,7 @@ func BarTables(timeFrame string) []string {
 
 // FieldNames returns the stored columns of the family in declaration order.
 func (f *BarFamily) FieldNames() []string {
-	return append([]string(nil), f.names...)
+	return append([]string(nil), f.Names...)
 }
 
 // Field returns the family column called name.
@@ -428,13 +423,13 @@ func (f *BarFamily) KlineValues(bar *banexg.Kline) map[string]any {
 			values[field.Name] = bar.High
 		case klineLow:
 			values[field.Name] = bar.Low
-		case klineClose:
+		case KlineClose:
 			values[field.Name] = bar.Close
-		case klineVolume:
+		case KlineVolume:
 			values[field.Name] = bar.Volume
 		case klineQuote:
 			values[field.Name] = bar.Quote
-		case klineBuyVolume:
+		case KlineBuyVolume:
 			values[field.Name] = bar.BuyVolume
 		case klineTradeNum:
 			values[field.Name] = bar.TradeNum
@@ -444,7 +439,7 @@ func (f *BarFamily) KlineValues(bar *banexg.Kline) map[string]any {
 }
 
 // quoteField is the column of the family fed by Kline.Quote ("" when it has none).
-func (f *BarFamily) quoteField() string {
+func (f *BarFamily) QuoteField() string {
 	return f.quote
 }
 
@@ -462,7 +457,7 @@ func (f *BarFamily) Kline(timeMS int64, values map[string]any) (banexg.Kline, er
 			continue
 		}
 		var val float64
-		if i < len(ohlcvBarFields) {
+		if i < len(OhlcvBarFields) {
 			var err error
 			if val, err = seriesFloatValue(values, field.Name); err != nil {
 				return bar, err
@@ -477,13 +472,13 @@ func (f *BarFamily) Kline(timeMS int64, values map[string]any) (banexg.Kline, er
 			bar.High = val
 		case klineLow:
 			bar.Low = val
-		case klineClose:
+		case KlineClose:
 			bar.Close = val
-		case klineVolume:
+		case KlineVolume:
 			bar.Volume = val
 		case klineQuote:
 			bar.Quote = val
-		case klineBuyVolume:
+		case KlineBuyVolume:
 			bar.BuyVolume = val
 		}
 	}
@@ -507,7 +502,7 @@ func (f *BarFamily) Has(name string) bool {
 
 // reserved reports whether field is a structural or family column, i.e. not an extension column of the family's
 // tables.
-func (f *BarFamily) reserved(field string) bool {
+func (f *BarFamily) Reserved(field string) bool {
 	if isBarKeyColumn(field) {
 		return true
 	}
@@ -556,7 +551,7 @@ func (f *BarFamily) ResolveFields(fields []string) []string {
 
 // writeValue is the value stored for a column of a row: the row's value (nil is NULL) when the key is present;
 // a missing ZeroFill column is written as zero and every other missing column as NULL.
-func (f *BarFamily) writeValue(values map[string]any, field string) any {
+func (f *BarFamily) WriteValue(values map[string]any, field string) any {
 	if value, ok := values[field]; ok {
 		return value
 	}
@@ -571,48 +566,21 @@ func (f *BarFamily) writeValue(values map[string]any, field string) any {
 
 // insertColumns is the column list of a bulk write: sid, the time column, the family columns, then the
 // extension columns of the batch.
-func (f *BarFamily) insertColumns(timeColumn string, extra []string) []string {
-	cols := make([]string, 0, 2+len(f.names)+len(extra))
+func (f *BarFamily) InsertColumns(timeColumn string, extra []string) []string {
+	cols := make([]string, 0, 2+len(f.Names)+len(extra))
 	cols = append(cols, "sid", timeColumn)
-	cols = append(cols, f.names...)
+	cols = append(cols, f.Names...)
 	return append(cols, extra...)
 }
 
 // StoredBarTables lists every bar table: each family for each stored timeframe.
 func StoredBarTables() []string {
 	tfs := StoredKlineTimeframes()
-	out := make([]string, 0, len(barFamilies)*len(tfs))
-	for _, fam := range barFamilies {
+	out := make([]string, 0, len(BarFamilyList)*len(tfs))
+	for _, fam := range BarFamilyList {
 		for _, tf := range tfs {
 			out = append(out, fam.Table(tf))
 		}
-	}
-	return out
-}
-
-// barFamilyOf returns the family of a stored instrument id through the query's catalog; an instrument the
-// catalog does not know is stored in the default family.
-func (q *Queries) barFamilyOf(sid int32) *BarFamily {
-	return q.symbolByID(sid).BarFamily()
-}
-
-// barTable is the bar table of a stored instrument id for a stored timeframe (see barFamilyOf).
-func (q *Queries) barTable(sid int32, timeFrame string) string {
-	return q.barFamilyOf(sid).Table(timeFrame)
-}
-
-// groupSidsByFamily splits a sid set by bar family (cross-instrument operations run once per family table).
-func (q *Queries) groupSidsByFamily(sids map[int32]bool) map[*BarFamily]map[int32]bool {
-	out := make(map[*BarFamily]map[int32]bool)
-	for sid, ok := range sids {
-		if !ok {
-			continue
-		}
-		fam := q.barFamilyOf(sid)
-		if out[fam] == nil {
-			out[fam] = make(map[int32]bool)
-		}
-		out[fam][sid] = true
 	}
 	return out
 }
@@ -656,11 +624,11 @@ func ScaleOfField(field string) int {
 
 // resolveBarTable returns the family table a timeframe is read from: its own table for a stored timeframe,
 // otherwise the table of the largest stored timeframe that divides it (subTF, with rate source bars per bar).
-func resolveBarTable(fam *BarFamily, timeframe string) (table, subTF string, rate int) {
-	if _, ok := aggMap[timeframe]; ok {
+func ResolveBarTable(fam *BarFamily, timeframe string) (table, subTF string, rate int) {
+	if _, ok := AggMap[timeframe]; ok {
 		return fam.Table(timeframe), "", 0
 	}
-	subTF, rate = getSubTf(timeframe)
+	subTF, rate = GetSubTf(timeframe)
 	if subTF == "" {
 		return "", "", 0
 	}

@@ -5,7 +5,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func seriesCoverageHoles(sid int32, startMS, endMS int64, rows []*DataRecord) ([]MSRange, *errs.Error) {
+func SeriesCoverageHoles(sid int32, startMS, endMS int64, rows []*DataRecord) ([]MSRange, *errs.Error) {
 	covered := make([]MSRange, 0, len(rows))
 	for _, row := range rows {
 		if row == nil {
@@ -23,5 +23,5 @@ func seriesCoverageHoles(sid int32, startMS, endMS int64, rows []*DataRecord) ([
 			covered = append(covered, MSRange{Start: curStart, Stop: curEnd})
 		}
 	}
-	return subtractMSRanges(MSRange{Start: startMS, Stop: endMS}, mergeMSRanges(covered)), nil
+	return SubtractMSRanges(MSRange{Start: startMS, Stop: endMS}, MergeMSRanges(covered)), nil
 }

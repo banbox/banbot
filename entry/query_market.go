@@ -9,6 +9,9 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 )
@@ -29,8 +32,8 @@ func newQuerySymbolsCommand() *cobra.Command {
 		if strings.TrimSpace(exchange) == "" || after < 0 || limit < 1 || limit > 500 {
 			return nil, &queryError{"invalid_arguments", "Specify --exchange, a non-negative cursor and a limit from 1 to 500."}
 		}
-		return queryMarket(cmd.Context(), &args, func(ctx context.Context, q *orm.Queries) (any, error) {
-			rows, err := q.ListInstruments(ctx, exchange)
+		return queryMarket(cmd.Context(), &args, func(ctx context.Context, q *storage.Queries) (any, error) {
+			rows, err := catalog.On(q).ListInstruments(ctx, exchange)
 			if err != nil {
 				return nil, err
 			}
@@ -67,8 +70,8 @@ func newQueryRangesCommand() *cobra.Command {
 		if sid <= 0 || offset < 0 || limit < 1 || limit > 500 {
 			return nil, &queryError{"invalid_arguments", "Specify a positive --sid, a non-negative offset and a limit from 1 to 500."}
 		}
-		return queryMarket(cmd.Context(), &args, func(ctx context.Context, q *orm.Queries) (any, error) {
-			rows, err := q.ListSRangesBySid(ctx, sid)
+		return queryMarket(cmd.Context(), &args, func(ctx context.Context, q *storage.Queries) (any, error) {
+			rows, err := series.On(q).ListSRangesBySid(ctx, sid)
 			if err != nil {
 				return nil, err
 			}
@@ -81,7 +84,7 @@ func newQueryRangesCommand() *cobra.Command {
 	return cmd
 }
 
-func queryMarket(ctx context.Context, args *config.CmdArgs, read func(context.Context, *orm.Queries) (any, error)) (any, error) {
+func queryMarket(ctx context.Context, args *config.CmdArgs, read func(context.Context, *storage.Queries) (any, error)) (any, error) {
 	dataDir := config.ResolveDataDir(args.DataDir)
 	paths, pathErr := marketConfigPaths(args, dataDir)
 	if pathErr != nil {
@@ -130,8 +133,8 @@ func queryMarket(ctx context.Context, args *config.CmdArgs, read func(context.Co
 		return nil, &queryError{"database_unavailable", "Could not connect to the configured database."}
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
-	identity := orm.CanonicalStorageIdentityForType("", db.Url, dataDir, db.DbType)
-	result, readErr := read(ctx, orm.NewWithStorage(conn, orm.NewStorage(nil, quest, identity)))
+	identity := storage.CanonicalStorageIdentityForType("", db.Url, dataDir, db.DbType)
+	result, readErr := read(ctx, storage.NewWithStorage(conn, storage.NewStorage(nil, quest, identity)))
 	if readErr != nil {
 		return nil, &queryError{"database_read_failed", "Could not read the database metadata."}
 	}

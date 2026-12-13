@@ -9,7 +9,9 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
+
 	ta "github.com/banbox/banta"
 )
 
@@ -186,7 +188,7 @@ func (s *State) quotePrefs() []string {
 
 // resolveNames turns configured pair names into instruments (orm.Catalog.ResolveNames); a catalog without
 // markets looks each name up on its default venue.
-func (s *State) resolveNames(symbols *orm.Catalog, names, labels []string) ([]*orm.Instrument, *errs.Error) {
+func (s *State) resolveNames(symbols *catalog.Catalog, names, labels []string) ([]*orm.Instrument, *errs.Error) {
 	if symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "symbol catalog is required to resolve pairs")
 	}

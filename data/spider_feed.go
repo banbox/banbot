@@ -3,9 +3,11 @@ package data
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg/log"
 	"time"
+
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banexg/log"
 )
 
 // ClosedSeriesFact contains immutable clock metadata, not mutable user values.
@@ -61,7 +63,7 @@ func (s *LiveSpider) PinClosedFeed(exchange, market, symbol string, expectedSID 
 	}
 	identity := miner.deps.Symbols.ResolveVenue(exchange, symbol)
 	if identity == nil {
-		if err := orm.EnsureCurSymbolsWithRuntimeConfig(miner.deps.Symbols, miner.exchange, []string{symbol},
+		if err := download.EnsureCurSymbolsWithRuntimeConfig(miner.deps.Symbols, miner.exchange, []string{symbol},
 			miner.deps.configView(), miner.deps.dataDir(), miner.deps.Core); err != nil {
 			return err
 		}

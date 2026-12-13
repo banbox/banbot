@@ -12,7 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 // Fundamentals reach the engine as a side input, not as a versioned snapshot stream.
@@ -32,8 +32,8 @@ const (
 	opFinField = "fin-field"
 
 	// Leaf fields describing the report a value is read from instead of one of its figures.
-	FinFieldPeriodEnd = orm.FinColPeriodEnd // fiscal period end, ms
-	FinFieldPubMS     = orm.FinColPubMS     // publication time, ms
+	FinFieldPeriodEnd = fin.FinColPeriodEnd // fiscal period end, ms
+	FinFieldPubMS     = fin.FinColPubMS     // publication time, ms
 	FinFieldAgeMS     = "age_ms"            // grid time - publication time, ms
 )
 
@@ -51,11 +51,11 @@ const (
 func Fin(statement, period, field, timeframe string, maxAgeMS int64) *Node {
 	n := node(opFinField, TS)
 	n.Spec.TimeFrame = timeframe
-	n.Spec.Source = orm.FinSource(statement, period)
+	n.Spec.Source = fin.FinSource(statement, period)
 	if n.Spec.Source == "" {
 		n.Spec.Source = statement // rejected by Compile with the statement named
 	}
-	n.Spec.SourceTimeFrame = orm.FinTimeFrame
+	n.Spec.SourceTimeFrame = fin.FinTimeFrame
 	n.Spec.Field = canonicalFinField(field)
 	n.Spec.AvailabilityPolicy = "asof-latest"
 	n.Spec.SamplingPolicy = "decision-grid"
@@ -65,7 +65,7 @@ func Fin(statement, period, field, timeframe string, maxAgeMS int64) *Node {
 
 // FinSourceField is Fin for a subscription source string built by orm.FinSource ("fin_income.ttm").
 func FinSourceField(source, field, timeframe string, maxAgeMS int64) *Node {
-	statement, period, ok := orm.ParseFinSource(source)
+	statement, period, ok := fin.ParseFinSource(source)
 	if !ok {
 		n := Fin("", "", field, timeframe, maxAgeMS)
 		n.Spec.Source = source
@@ -75,22 +75,22 @@ func FinSourceField(source, field, timeframe string, maxAgeMS int64) *Node {
 }
 
 func canonicalFinField(field string) string {
-	ref, err := orm.ParseFinFieldRef(field)
+	ref, err := fin.ParseFinFieldRef(field)
 	if err != nil {
 		return field
 	}
 	return finRefText(ref.Name, ref.View)
 }
 
-func finRefText(name string, view orm.FinView) string {
+func finRefText(name string, view fin.FinView) string {
 	switch view {
-	case orm.FinViewPrev:
+	case fin.FinViewPrev:
 		return name + "@prev"
-	case orm.FinViewYoY:
+	case fin.FinViewYoY:
 		return name + "@yoy"
-	case orm.FinViewGrowth:
+	case fin.FinViewGrowth:
 		return name + "@growth"
-	case orm.FinViewYoYGrowth:
+	case fin.FinViewYoYGrowth:
 		return name + "@yoy_growth"
 	}
 	return name
@@ -122,23 +122,23 @@ func validateFinNode(spec NodeSpec, count int) error {
 	if len(spec.Parameters) != 0 {
 		return errors.New("factor: fin-field does not accept scalar parameters")
 	}
-	if _, _, ok := orm.ParseFinSource(spec.Source); !ok {
+	if _, _, ok := fin.ParseFinSource(spec.Source); !ok {
 		return fmt.Errorf("factor: unknown fundamentals view %q", spec.Source)
 	}
-	if spec.SourceTimeFrame != orm.FinTimeFrame || spec.AvailabilityPolicy != "asof-latest" || spec.SamplingPolicy != "decision-grid" {
+	if spec.SourceTimeFrame != fin.FinTimeFrame || spec.AvailabilityPolicy != "asof-latest" || spec.SamplingPolicy != "decision-grid" {
 		return errors.New("factor: fin-field is an as-of event leaf on the decision grid")
 	}
 	if spec.MaxAge < 0 {
 		return errors.New("factor: fin-field max age must be nonnegative")
 	}
-	ref, err := orm.ParseFinFieldRef(spec.Field)
+	ref, err := fin.ParseFinFieldRef(spec.Field)
 	if err != nil {
 		return fmt.Errorf("factor: %w", err)
 	}
 	if finRefText(ref.Name, ref.View) != spec.Field {
 		return fmt.Errorf("factor: fundamentals field %q is not in canonical form", spec.Field)
 	}
-	if finMetaOf(ref.Name) != finMetaNone && ref.View != orm.FinViewCur {
+	if finMetaOf(ref.Name) != finMetaNone && ref.View != fin.FinViewCur {
 		return fmt.Errorf("factor: %s has no derived view", ref.Name)
 	}
 	return nil
@@ -171,16 +171,16 @@ func (p *Plan) FinInputs() []FinInputSpec {
 // they were given; new data is published as a new set (see FinStore).
 type FinSet struct {
 	identity string
-	views    map[string]map[int32]*orm.FinTimeline
+	views    map[string]map[int32]*fin.FinTimeline
 }
 
 // NewFinSet builds a set from timelines keyed by view source (orm.FinSource) and instrument. The maps are
 // copied; the timelines are shared (they are immutable).
-func NewFinSet(views map[string]map[int32]*orm.FinTimeline) *FinSet {
-	set := &FinSet{views: make(map[string]map[int32]*orm.FinTimeline, len(views))}
+func NewFinSet(views map[string]map[int32]*fin.FinTimeline) *FinSet {
+	set := &FinSet{views: make(map[string]map[int32]*fin.FinTimeline, len(views))}
 	sources := make([]string, 0, len(views))
 	for source, timelines := range views {
-		copied := make(map[int32]*orm.FinTimeline, len(timelines))
+		copied := make(map[int32]*fin.FinTimeline, len(timelines))
 		for sid, tl := range timelines {
 			if tl != nil {
 				copied[sid] = tl
@@ -214,7 +214,7 @@ func NewFinSet(views map[string]map[int32]*orm.FinTimeline) *FinSet {
 }
 
 // Timeline returns the timeline of an instrument in a view, nil when it has none.
-func (s *FinSet) Timeline(source string, sid int32) *orm.FinTimeline {
+func (s *FinSet) Timeline(source string, sid int32) *fin.FinTimeline {
 	if s == nil {
 		return nil
 	}
@@ -259,13 +259,13 @@ type FinSource interface {
 // FinLoader reads timelines from storage. It is the only database access of the fundamentals paths: the
 // production implementation wraps (*orm.Queries).LoadFinTimelines.
 type FinLoader interface {
-	LoadFin(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error)
+	LoadFin(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error)
 }
 
 // FinLoaderFunc adapts a function to FinLoader.
-type FinLoaderFunc func(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error)
+type FinLoaderFunc func(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error)
 
-func (f FinLoaderFunc) LoadFin(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error) {
+func (f FinLoaderFunc) LoadFin(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error) {
 	return f(ctx, opts)
 }
 
@@ -279,9 +279,9 @@ func LoadFinSet(ctx context.Context, loader FinLoader, specs []FinInputSpec, sid
 		return nil, errors.New("factor: fundamentals loader required")
 	}
 	sids = sortedSIDs(sids)
-	views := make(map[string]map[int32]*orm.FinTimeline, len(specs))
+	views := make(map[string]map[int32]*fin.FinTimeline, len(specs))
 	for _, spec := range specs {
-		timelines, err := loader.LoadFin(ctx, orm.FinLoadOptions{Statement: spec.Statement, Period: spec.Period, Sids: sids,
+		timelines, err := loader.LoadFin(ctx, fin.FinLoadOptions{Statement: spec.Statement, Period: spec.Period, Sids: sids,
 			Fields: slices.Clone(spec.Fields), FromMS: window.FromMS, ToMS: window.ToMS, LookbackMS: spec.MaxAge})
 		if err != nil {
 			return nil, fmt.Errorf("factor: load %s: %w", spec.Source, err)
@@ -357,19 +357,19 @@ type finSlotMeta struct {
 type finNodeMeta struct {
 	slot   int
 	col    int // index into the slot's fields, -1 for report metadata
-	view   orm.FinView
+	view   fin.FinView
 	meta   uint8
 	maxAge int64
 }
 
 // finAssetState is one instrument's position in every view the plan reads.
 type finAssetState struct {
-	cur  []orm.FinCursor
+	cur  []fin.FinCursor
 	cols [][]int // [slot][slot field] -> timeline column, -1 = not carried
 }
 
 func newFinAssetState(meta *planSideMeta, set *FinSet, sid int32, gridMS int64) *finAssetState {
-	st := &finAssetState{cur: make([]orm.FinCursor, len(meta.finSlots)), cols: make([][]int, len(meta.finSlots))}
+	st := &finAssetState{cur: make([]fin.FinCursor, len(meta.finSlots)), cols: make([][]int, len(meta.finSlots))}
 	for i, slot := range meta.finSlots {
 		tl := set.Timeline(slot.source, sid)
 		st.cur[i] = tl.At(gridMS)
@@ -414,14 +414,14 @@ func finValue(m *finNodeMeta, st *finAssetState, gridMS int64) Numeric {
 	if col < 0 {
 		return Numeric{nan, Missing}
 	}
-	if m.view == orm.FinViewCur {
+	if m.view == fin.FinViewCur {
 		return finCell(cur.Float(col))
 	}
 	base := cur.PrevRow()
-	if m.view == orm.FinViewYoY || m.view == orm.FinViewYoYGrowth {
+	if m.view == fin.FinViewYoY || m.view == fin.FinViewYoYGrowth {
 		base = cur.YoYRow()
 	}
-	if m.view == orm.FinViewPrev || m.view == orm.FinViewYoY {
+	if m.view == fin.FinViewPrev || m.view == fin.FinViewYoY {
 		if base < 0 {
 			return Numeric{nan, Missing}
 		}
@@ -439,7 +439,7 @@ func finValue(m *finNodeMeta, st *finAssetState, gridMS int64) Numeric {
 		return baseValue
 	}
 	// Same arithmetic as orm.FinCursor.Growth, with the zero base reported as NonFinite.
-	return numeric(cur.Get(orm.FinFieldRef{View: m.view, Index: col}))
+	return numeric(cur.Get(fin.FinFieldRef{View: m.view, Index: col}))
 }
 
 func finCell(v float64) Numeric {

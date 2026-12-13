@@ -1,12 +1,13 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/strat"
 )
@@ -38,7 +39,7 @@ func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
 			applied = append(applied, ev)
 			return execution.ErrNotApplicable
 		})
-	symbols := orm.NewCatalogForVenue("v")
+	symbols := catalog.NewCatalogForVenue("v")
 	ins := &orm.Instrument{ID: 7, Scope: "v", Symbol: "600000", Kind: orm.KindSpot}
 	if err := symbols.SetInstruments([]*orm.Instrument{ins}); err != nil {
 		t.Fatal(err)

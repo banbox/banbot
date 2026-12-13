@@ -17,9 +17,14 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
@@ -49,7 +54,7 @@ LiveFeeder requires preheating for both new trading pairs and new cycles; HistFe
 */
 type Feeder struct {
 	*orm.Instrument
-	symbols    *orm.Catalog
+	symbols    *catalog.Catalog
 	deps       *RuntimeDeps
 	States     []*pipeline.BarAssembler
 	hour       *TfSeriesLoader
@@ -329,7 +334,7 @@ func (f *Feeder) onStateOhlcvsWithErr(state *pipeline.BarAssembler, rows []*orm.
 		}
 	}
 	if !state.PhysicalOnly && !lastOk && len(rows) > 0 && f.coverage != nil &&
-		!orm.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, state.TimeFrame,
+		!series.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, state.TimeFrame,
 			rows[len(rows)-1].TimeMS, f.klineOptions()) {
 		lastOk = true
 	}
@@ -380,10 +385,10 @@ func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgB
 	}
 	defer conn.Release()
 	if f.symbols != nil {
-		sess = sess.WithSeriesCatalog(f.symbols)
+		sess = catalog.On(sess).WithSeriesCatalog(f.symbols)
 	}
 	fetch := func() ([]*orm.DataSeries, *errs.Error) {
-		_, rows, fetchErr := sess.AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
+		_, rows, fetchErr := download.On(sess).AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
 			f.deps.KlineOptions())
 		return rows, fetchErr
 	}
@@ -490,12 +495,12 @@ func (f *Feeder) filterHistoricalCoverageRows(timeframe string, rows []*orm.Data
 		}
 	}
 	for index, row := range rows {
-		if orm.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, timeframe, row.TimeMS, f.klineOptions()) {
+		if series.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, timeframe, row.TimeMS, f.klineOptions()) {
 			continue
 		}
 		filtered := append([]*orm.DataSeries(nil), rows[:index]...)
 		for _, remaining := range rows[index+1:] {
-			if orm.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, timeframe, remaining.TimeMS, f.klineOptions()) {
+			if series.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, timeframe, remaining.TimeMS, f.klineOptions()) {
 				filtered = append(filtered, remaining)
 			}
 		}
@@ -504,7 +509,7 @@ func (f *Feeder) filterHistoricalCoverageRows(timeframe string, rows []*orm.Data
 	return rows
 }
 
-func (f *Feeder) klineOptions() orm.KlineRuntimeOptions {
+func (f *Feeder) klineOptions() storage.KlineRuntimeOptions {
 	if f == nil {
 		return (*RuntimeDeps)(nil).KlineOptions()
 	}
@@ -524,7 +529,7 @@ func trimSeriesEnd(rows []*orm.DataSeries, cutEnd int64) []*orm.DataSeries {
 	return nil
 }
 
-func buildAggSeriesWithSymbolState(symbols *orm.Catalog, exs *orm.Instrument, tf string,
+func buildAggSeriesWithSymbolState(symbols *catalog.Catalog, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, toTFMSecs int64, preFire float64, prev []*orm.DataSeries, fromTFMS int64,
 	opts ...bool,
 ) ([]*orm.DataSeries, bool, *errs.Error) {
@@ -632,7 +637,7 @@ func validateFeederRuntimeIdentity(deps *RuntimeDeps, exs *orm.Instrument) *errs
 	return nil
 }
 
-func newSeriesFeeder(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
+func newSeriesFeeder(deps *RuntimeDeps, symbols *catalog.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series feeder requires explicit runtime dependencies")
 	}
@@ -644,7 +649,7 @@ func newSeriesFeeder(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrumen
 	}
 	defer conn.Release()
 	if symbols != nil {
-		sess = sess.WithSeriesCatalog(symbols)
+		sess = catalog.On(sess).WithSeriesCatalog(symbols)
 	}
 	adjust, err := newFeederAdjust(deps, sess, exs)
 	if err != nil {
@@ -1009,7 +1014,7 @@ type IHistDataFeeder interface {
 	IDataFeeder
 	IHistFeeder
 	// DownIfNeed Download the entire range of K lines, which needs to be called before SetSeek  下载整个范围的K线，需在SetSeek前调用
-	DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error
+	DownIfNeed(sess *storage.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error
 }
 
 /*
@@ -1024,7 +1029,7 @@ Backtest mode: Read 3K bars each time, and backtest triggers in sequence accordi
 type DBSeriesFeeder struct {
 	SeriesFeeder
 	*TfSeriesLoader
-	symbols *orm.Catalog
+	symbols *catalog.Catalog
 	// coarseTurn is set between GetBatch and RunBatch of a batch that carries a bar of the coarse loader
 	coarseTurn bool
 	// rowBuf carries the single source bar through onNewData without a per-bar slice allocation.
@@ -1207,7 +1212,7 @@ func NewDBSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSe
 	return newDBSeriesFeeder(deps, deps.Symbols, exs, callBack, showLog)
 }
 
-func newDBSeriesFeeder(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
+func newDBSeriesFeeder(deps *RuntimeDeps, symbols *catalog.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit runtime dependencies")
 	}
@@ -1238,7 +1243,7 @@ type TfSeriesLoader struct {
 	BatchBytes         int64
 	subscriptionFields map[string][]string
 	*orm.Instrument
-	symbols                   *orm.Catalog
+	symbols                   *catalog.Catalog
 	deps                      *RuntimeDeps
 	Timeframe                 string
 	TFMSecs                   int64
@@ -1262,7 +1267,7 @@ func (f *TfSeriesLoader) questDB() bool {
 	return f != nil && f.deps.isQuestDB()
 }
 
-func newTfSeriesLoader(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, tf string) *TfSeriesLoader {
+func newTfSeriesLoader(deps *RuntimeDeps, symbols *catalog.Catalog, exs *orm.Instrument, tf string) *TfSeriesLoader {
 	tfMSecs := int64(0)
 	if tf != "" {
 		tfMSecs = int64(utils2.TFToSecs(tf) * 1000)
@@ -1368,11 +1373,11 @@ pBar is used for progress update, the total is 1000, and the amount is updated e
 下载指定区间的数据
 pBar 用于进度更新，总和为1000，每次更新此次的量
 */
-func (f *TfSeriesLoader) DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error {
+func (f *TfSeriesLoader) DownIfNeed(sess *storage.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error {
 	if f.Timeframe == "" || f.DelistMs > 0 {
 		return nil
 	}
-	downTf, err := orm.GetDownTFFor(f.Instrument, f.Timeframe)
+	downTf, err := series.GetDownTFFor(f.Instrument, f.Timeframe)
 	if err != nil {
 		if pBar != nil {
 			pBar.Add(core.StepTotal)
@@ -1390,7 +1395,7 @@ func (f *TfSeriesLoader) DownIfNeed(sess *orm.Queries, exchange banexg.BanExchan
 		}
 		defer conn.Release()
 	}
-	_, err = sess.DownOHLCV2DBForRequestedTFWithOptions(exchange, f.Instrument, downTf, f.Timeframe,
+	_, err = download.On(sess).DownOHLCV2DBForRequestedTFWithOptions(exchange, f.Instrument, downTf, f.Timeframe,
 		f.deps.timeMS(), f.EndMS, pBar, f.deps.KlineOptions())
 	return err
 }
@@ -1433,7 +1438,7 @@ func (f *TfSeriesLoader) readPage(fields []string, endMS int64, batchSize int, w
 	for retry := 0; retry < maxSeriesLoadRetries; retry++ {
 		rows = nil
 		err = nil
-		var sess *orm.Queries
+		var sess *storage.Queries
 		var conn *pgxpool.Conn
 		var connErr *errs.Error
 		sess, conn, connErr = f.deps.conn()
@@ -1442,15 +1447,15 @@ func (f *TfSeriesLoader) readPage(fields []string, endMS int64, batchSize int, w
 		} else {
 			sess = sess.WithReadContext(f.context())
 			if f.symbols != nil {
-				sess = sess.WithSeriesCatalog(f.symbols)
+				sess = catalog.On(sess).WithSeriesCatalog(f.symbols)
 			}
 			sess = sess.WithKlineRuntimeOptions(f.deps.KlineOptions())
 			if f.allowPhysicalRead {
-				_, rows, err = sess.GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
+				_, rows, err = series.On(sess).GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
 					f.physicalConsumerTimeframe,
 					f.offsetMS, endMS, batchSize, withUnFinish)
 			} else {
-				_, rows, err = sess.GetSeriesFields(f.Instrument, f.Timeframe, fields,
+				_, rows, err = series.On(sess).GetSeriesFields(f.Instrument, f.Timeframe, fields,
 					f.offsetMS, endMS, batchSize, withUnFinish)
 			}
 			conn.Release()

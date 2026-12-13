@@ -3,18 +3,23 @@ package entry
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sysx"
 	"os"
 	"path/filepath"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/archive"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -182,7 +187,7 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 						pb.SetProgress("downKline", (float64(i)+fraction)/float64(len(args.Periods)))
 					}
 				}
-				if err := orm.BulkDownOHLCVWithOptions(args.Exg, exs, tf, args.StartMs, args.EndMs, 0, update, options); err != nil {
+				if err := download.BulkDownOHLCVWithOptions(args.Exg, exs, tf, args.StartMs, args.EndMs, 0, update, options); err != nil {
 					return err
 				}
 				update(1, 1)
@@ -201,19 +206,19 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 			if fileErr = file.Close(); fileErr != nil {
 				return errs.New(errs.CodeIOWriteFail, fileErr)
 			}
-			return orm.ExportKDataWithDeps(file.Name(), args.Folder, args.Concurrency, transferDepsFor(ctx, deps), pb)
+			return archive.ExportKDataWithDeps(file.Name(), args.Folder, args.Concurrency, transferDepsFor(ctx, deps), pb)
 		case "import":
 			transfer := transferDepsFor(ctx, deps)
 			transfer.KlineOptions.OnWriteRecords = args.AddMaintenanceRecords
 			transfer.OnImportStage = func(stage string) {
 				switch stage {
-				case orm.ImportStageKline:
+				case archive.ImportStageKline:
 					args.ReportMaintenanceStage(dev.MaintenanceImporting)
-				case orm.ImportStageRange:
+				case archive.ImportStageRange:
 					args.ReportMaintenanceStage(dev.MaintenanceUpdatingRanges)
 				}
 			}
-			return orm.ImportDataWithDeps(args.Folder, args.Concurrency, transfer, pb)
+			return archive.ImportDataWithDeps(args.Folder, args.Concurrency, transfer, pb)
 		case "purge":
 			exs := make([]*orm.Instrument, 0, len(args.Pairs))
 			for _, pair := range args.Pairs {
@@ -223,15 +228,15 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 				}
 				exs = append(exs, item)
 			}
-			return q.DelKData(exs, args.Periods, args.StartMs, args.EndMs)
+			return download.On(q).DelKData(exs, args.Periods, args.StartMs, args.EndMs)
 		case "correct":
 			all := make([]*orm.Instrument, 0)
-			exchanges, listErr := q.ListScopes(ctx)
+			exchanges, listErr := catalog.On(q).ListScopes(ctx)
 			if listErr != nil {
 				return errs.New(errs.CodeRunTime, listErr)
 			}
 			for _, name := range exchanges {
-				items, listErr := q.ListInstruments(ctx, name)
+				items, listErr := catalog.On(q).ListInstruments(ctx, name)
 				if listErr != nil {
 					return errs.New(errs.CodeRunTime, listErr)
 				}
@@ -243,7 +248,7 @@ func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsR
 			if scoped {
 				all = marketInstrumentsOf(deps.Symbols, market, all)
 			}
-			return orm.SyncKlineTFsWithDeps(cmd, orm.KlineSyncDeps{Context: ctx, Queries: q, Symbols: all, Scoped: scoped, Logger: deps.Core.Log(), ConfirmAll: func(context.Context) (bool, error) { return true, nil }, ExchangeFactory: func(_ context.Context, name, market string) (banexg.BanExchange, *errs.Error) {
+			return series.SyncKlineTFsWithDeps(cmd, series.KlineSyncDeps{Context: ctx, Queries: q, Symbols: all, Scoped: scoped, Logger: deps.Core.Log(), ConfirmAll: func(context.Context) (bool, error) { return true, nil }, ExchangeFactory: func(_ context.Context, name, market string) (banexg.BanExchange, *errs.Error) {
 				return exchangeFor(name, market)
 			}}, pb)
 		}
@@ -271,7 +276,7 @@ func scopedMarketOf(deps *data.RuntimeDeps) *exg.MarketCtx {
 }
 
 // marketInstrumentsOf keeps the instruments of items that belong to the market.
-func marketInstrumentsOf(symbols *orm.Catalog, market *exg.MarketCtx, items []*orm.Instrument) []*orm.Instrument {
+func marketInstrumentsOf(symbols *catalog.Catalog, market *exg.MarketCtx, items []*orm.Instrument) []*orm.Instrument {
 	res := make([]*orm.Instrument, 0, len(items))
 	for _, item := range items {
 		if symbols.InMarket(item, market) {
@@ -281,7 +286,7 @@ func marketInstrumentsOf(symbols *orm.Catalog, market *exg.MarketCtx, items []*o
 	return res
 }
 
-func runtimeWebQueriesFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func runtimeWebQueriesFor(ctx context.Context, deps *data.RuntimeDeps) (*storage.Queries, *pgxpool.Conn, *errs.Error) {
 	if deps == nil || deps.Storage == nil || deps.Symbols == nil || deps.Core == nil || deps.Clock == nil || deps.Config == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "complete web maintenance dependencies are required")
 	}
@@ -295,16 +300,16 @@ func runtimeWebQueriesFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Que
 	if exchange == nil && deps.Markets.Len() == 1 {
 		exchange = deps.Markets.First().DataExchange()
 	}
-	return q.WithSeriesCatalog(deps.Symbols).WithExchange(exchange).WithKlineRuntimeOptions(klineOptionsFor(deps)), conn, nil
+	return catalog.On(q).WithSeriesCatalog(deps.Symbols).WithExchange(exchange).WithKlineRuntimeOptions(klineOptionsFor(deps)), conn, nil
 }
 
-func klineOptionsFor(deps *data.RuntimeDeps) orm.KlineRuntimeOptions {
-	return orm.NewKlineRuntimeOptions(deps.Core, deps.Config.View(), deps.Clock.TimeMS(), deps.Storage)
+func klineOptionsFor(deps *data.RuntimeDeps) storage.KlineRuntimeOptions {
+	return storage.NewKlineRuntimeOptions(deps.Core, deps.Config.View(), deps.Clock.TimeMS(), deps.Storage)
 }
 
-func transferDepsFor(ctx context.Context, deps *data.RuntimeDeps) orm.KDataTransferDeps {
+func transferDepsFor(ctx context.Context, deps *data.RuntimeDeps) archive.KDataTransferDeps {
 	options := klineOptionsFor(deps)
-	return orm.KDataTransferDeps{
+	return archive.KDataTransferDeps{
 		Context:      ctx,
 		Storage:      deps.Storage,
 		Symbols:      deps.Symbols,

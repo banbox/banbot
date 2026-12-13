@@ -9,6 +9,8 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
+
 	wdata "github.com/banbox/banbot/web/workspace/data"
 )
 
@@ -96,7 +98,7 @@ func BacktestCoverage(ctx context.Context, deps *data.RuntimeDeps, dataDir strin
 					}
 				}
 				if data.symbol != nil {
-					data.ranges, data.err = sess.ListSRangesBySid(ctx, data.symbol.ID)
+					data.ranges, data.err = series.On(sess).ListSRangesBySid(ctx, data.symbol.ID)
 				}
 				byPair[policyKey+"|"+pair] = data
 			}
@@ -111,7 +113,7 @@ func BacktestCoverage(ctx context.Context, deps *data.RuntimeDeps, dataDir strin
 				}
 				storageFrame, cached := storageFrames[frame]
 				if !cached {
-					if tf, err := orm.PhysicalKlineStorageTimeframe(frame); err == nil {
+					if tf, err := series.PhysicalKlineStorageTimeframe(frame); err == nil {
 						storageFrame = tf
 					}
 					storageFrames[frame] = storageFrame

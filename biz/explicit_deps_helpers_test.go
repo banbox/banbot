@@ -1,9 +1,6 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"strings"
 	"sync"
@@ -12,9 +9,13 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -82,7 +83,7 @@ func explicitDepsForTest(t testing.TB, market string) *RuntimeDeps {
 func bindWalletSymbolsForTest(t testing.TB, wallets *VenueBalances, symbols ...*orm.Instrument) *RuntimeDeps {
 	t.Helper()
 	deps := explicitDepsForTest(t, exg.MarketTypeOf(symbols[0].Kind, symbols[0].Inverse))
-	deps.Symbols = orm.NewCatalogForVenue(symbols[0].Scope)
+	deps.Symbols = catalog.NewCatalogForVenue(symbols[0].Scope)
 	if err := deps.Symbols.SetInstruments(symbols); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func explicitTraderForTest(t testing.TB, symbols ...*orm.Instrument) (*Trader, *
 	deps.Strategies = strat.NewState()
 	deps.Orders = ormo.NewOrderState()
 	deps.Trading = NewTradingState()
-	deps.Symbols = orm.NewCatalog()
+	deps.Symbols = catalog.NewCatalog()
 	for _, exs := range symbols {
 		if err := deps.Symbols.CacheChecked(exs); err != nil {
 			t.Fatal(err)
@@ -202,7 +203,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 	coreState.SetEnv(core.EnvDryRun)
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_704_067_200_000)
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	markets := make(map[string]*banexg.Market, len(instruments))
 	for _, ins := range instruments {
 		if cErr := symbols.CacheChecked(ins); cErr != nil {
@@ -294,7 +295,7 @@ func (r *ledgerRig) cash(currency string) float64 {
 
 // insForTest returns the instrument of a symbol in the catalog, caching a ledger-ready one (a perpetual for
 // "BASE/QUOTE:SETTLE", else spot; wantID when free) when the catalog has none.
-func insForTest(t testing.TB, symbols *orm.Catalog, symbol string, wantID int32) *orm.Instrument {
+func insForTest(t testing.TB, symbols *catalog.Catalog, symbol string, wantID int32) *orm.Instrument {
 	t.Helper()
 	ins, _ := symbols.Resolve(symbol)
 	if ins != nil {
@@ -323,7 +324,7 @@ func insForTest(t testing.TB, symbols *orm.Catalog, symbol string, wantID int32)
 }
 
 type insCacheKey struct {
-	symbols *orm.Catalog
+	symbols *catalog.Catalog
 	symbol  string
 }
 

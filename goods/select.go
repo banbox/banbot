@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 )
@@ -43,8 +44,8 @@ func (e *SelectionEntry) Pairs() []string {
 // Selection is the result of one refresh: for every (policy, market) the instruments chosen at AsOfMS.
 type Selection struct {
 	AsOfMS  int64
-	Entries []*SelectionEntry // policy order, then market label order
-	Skipped []orm.SkippedPair // AllowRetiredPairs: pool members without stored data inside the back-test window
+	Entries []*SelectionEntry      // policy order, then market label order
+	Skipped []download.SkippedPair // AllowRetiredPairs: pool members without stored data inside the back-test window
 
 	labels []string // markets in label order
 }
@@ -148,7 +149,7 @@ func (s *Selection) union(keep func(*SelectionEntry) bool) []*orm.Instrument {
 type part struct {
 	pairs     []string
 	contracts []*ContractSet
-	skipped   []orm.SkippedPair
+	skipped   []download.SkippedPair
 }
 
 // RefreshSelection chooses the instruments of every (policy, market) at timeMS. For each pair of a policy and a
@@ -429,7 +430,7 @@ func applyPairMgr(cfg *config.Config, pairs []string) []string {
 // selectExplicit registers the named instruments of one market (deps is scoped to it) and drops those whose
 // minimum order cost exceeds the stake. skipped lists the pool members left out for lack of stored data
 // (AllowRetiredPairs); deps.SkippedPairs carries the same list.
-func selectExplicit(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, []orm.SkippedPair, *errs.Error) {
+func selectExplicit(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, []download.SkippedPair, *errs.Error) {
 	cfg := deps.ConfigView()
 	if len(pairs) == 0 {
 		return nil, nil, nil
@@ -439,7 +440,7 @@ func selectExplicit(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, 
 	if deps.AllowRetiredPairs {
 		// factor Weights backtest (PIT rule): a pool member without any stored data in this window is unavailable for it,
 		// not a reason to fail the run; the rest of the pool goes on
-		skipped, skipErr := orm.EnsureCurSymbolsSkippingUnavailable(deps.Symbols, deps.Exchange, pairs, deps.ConfigView(), deps.DataDir(), deps.Core)
+		skipped, skipErr := download.EnsureCurSymbolsSkippingUnavailable(deps.Symbols, deps.Exchange, pairs, deps.ConfigView(), deps.DataDir(), deps.Core)
 		if skipErr != nil {
 			return nil, nil, skipErr
 		}
@@ -458,7 +459,7 @@ func selectExplicit(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, 
 			pairs, deps.SkippedPairs = kept, skipped
 			log.Warn(fmt.Sprintf("pool members without stored data inside the backtest window skipped: %s", strings.Join(names, ",")))
 		}
-	} else if err := orm.EnsureCurSymbolsWithRuntimeConfigRetired(deps.Symbols, deps.Exchange, pairs,
+	} else if err := download.EnsureCurSymbolsWithRuntimeConfigRetired(deps.Symbols, deps.Exchange, pairs,
 		deps.ConfigView(), deps.DataDir(), deps.Core, false); err != nil {
 		return nil, nil, err
 	}

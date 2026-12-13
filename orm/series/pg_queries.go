@@ -1,0 +1,389 @@
+package series
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+
+	// pg_queries.go implements TimescaleDB-specific query operations.
+	// All functions here are only called when IsQuestDB == false.
+
+	utils2 "github.com/banbox/banexg/utils"
+	"github.com/jackc/pgx/v5"
+	"go.uber.org/zap"
+)
+
+// delKLinesPg deletes kline rows for a given sid in [startMs, endMs) in TimescaleDB.
+func delKLinesPg(q *storage.Queries, timeFrame string, sid int32, startMs, endMs int64) *errs.Error {
+	tblName := On(q).BarTable(sid, timeFrame)
+	sql := fmt.Sprintf("DELETE FROM %s WHERE sid = $1 AND time >= $2 AND time < $3", tblName)
+	_, err := q.DB.Exec(context.Background(), sql, sid, startMs, endMs)
+	if err != nil {
+		return storage.NewDbErr(core.ErrDbExecFail, err)
+	}
+	return nil
+}
+
+// buildPgTimeFilter builds a WHERE clause fragment for time range filtering in TimescaleDB.
+func buildPgTimeFilter(startMs, endMs int64) string {
+	return fmt.Sprintf("time >= %d AND time < %d", startMs, endMs)
+}
+
+// queryOHLCVPg queries the bars of a sid from its family table on TimescaleDB (time column = int8 ms) in the
+// legacy Kline shape (see BarFamily.Kline).
+func (q Store) queryOHLCVPg(sid int32, timeframe string, startMs, endMs int64, limit int, revRead bool) ([]*banexg.Kline, error) {
+	fam := q.BarFamilyOf(sid)
+	tblName, subTF, rate := orm.ResolveBarTable(fam, timeframe)
+	projection := klineSelectProjection(fam.Names, false)
+	rawLimit := limit
+	if limit > 0 && subTF != "" && rate > 1 {
+		limit = rate * (limit + 1)
+	}
+
+	var sqlText string
+	if revRead {
+		sqlText = fmt.Sprintf(`SELECT time,%s FROM %s
+WHERE sid=%d AND time < %d
+ORDER BY time DESC`, projection, tblName, sid, endMs)
+	} else {
+		sqlText = fmt.Sprintf(`SELECT time,%s FROM %s
+WHERE sid=%d AND %s
+ORDER BY time`, projection, tblName, sid, buildPgTimeFilter(startMs, endMs))
+	}
+	if limit > 0 {
+		sqlText += fmt.Sprintf(" LIMIT %d", limit)
+	}
+	rows, err := q.DB.Query(context.Background(), sqlText)
+	items, err := mapToKlines(fam, rows, err)
+	if q.KlineRuntimeOptions().Backtest && log.Level().Level() == zap.DebugLevel {
+		var firstMS, lastMS int64
+		if len(items) > 0 {
+			firstMS = items[0].Time
+			lastMS = items[len(items)-1].Time
+		}
+		log.Debug("timescale query ohlcv",
+			zap.Int32("sid", sid),
+			zap.String("timeframe", timeframe),
+			zap.String("table", tblName),
+			zap.String("sub_tf", subTF),
+			zap.Int("agg_rate", rate),
+			zap.Int64("start_ms", startMs),
+			zap.Int64("end_ms", endMs),
+			zap.Int("raw_limit", rawLimit),
+			zap.Int("sql_limit", limit),
+			zap.Bool("rev_read", revRead),
+			zap.Int("rows", len(items)),
+			zap.Int64("first_bar_ms", firstMS),
+			zap.Int64("last_bar_ms", lastMS))
+	}
+	return items, err
+}
+
+// getKLineTimesPg queries K-line timestamps in TimescaleDB (time = int8 ms).
+func (q Store) getKLineTimesPg(sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
+	tblName := q.BarTable(sid, timeframe)
+	sqlText := fmt.Sprintf(`SELECT time FROM %s WHERE sid=%d AND %s ORDER BY time`,
+		tblName, sid, buildPgTimeFilter(startMs, endMs))
+	rows, err_ := q.DB.Query(context.Background(), sqlText)
+	res, err_ := mapToItems(rows, err_, func() (*int64, []any) {
+		var t int64
+		return &t, []any{&t}
+	})
+	if err_ != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err_)
+	}
+	out := make([]int64, len(res))
+	for i, v := range res {
+		out[i] = *v
+	}
+	return out, nil
+}
+
+// getKLineTimeRangePg returns (minTime, maxTime) from a kline table in TimescaleDB.
+func (q Store) getKLineTimeRangePg(sid int32, timeframe string) (int64, int64, *errs.Error) {
+	tblName := q.BarTable(sid, timeframe)
+	sqlText := fmt.Sprintf("SELECT min(time), max(time) FROM %s WHERE sid=%d", tblName, sid)
+	row := q.DB.QueryRow(context.Background(), sqlText)
+	var minT, maxT *int64
+	if err := row.Scan(&minT, &maxT); err != nil {
+		return 0, 0, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	if minT == nil || maxT == nil {
+		return 0, 0, nil
+	}
+	return *minT, *maxT, nil
+}
+
+// getKLineNumPg counts rows in a kline table for TimescaleDB.
+func (q Store) getKLineNumPg(sid int32, timeFrame string, start, end int64) int {
+	sqlText := fmt.Sprintf("SELECT COUNT(0) FROM %s WHERE sid=%d AND %s",
+		q.BarTable(sid, timeFrame), sid, buildPgTimeFilter(start, end))
+	row := q.DB.QueryRow(context.Background(), sqlText)
+	var n int
+	_ = row.Scan(&n)
+	return n
+}
+
+// pgBarAggExpr is the SQL aggregate of one family column by its rule (BarField.Agg) over the source bars of a
+// bucket ordered by time. NULL source values are skipped, so first/last are the first/last known value and a
+// bucket without any value stays NULL.
+func pgBarAggExpr(field *orm.BarField, core bool) (string, error) {
+	col := storage.QuoteIdent(field.Name)
+	filter := ""
+	if !core {
+		filter = fmt.Sprintf(" FILTER (WHERE %s IS NOT NULL)", col)
+	}
+	switch field.AggRuleOf {
+	case orm.BarAggFirst:
+		return fmt.Sprintf("(array_agg(%s ORDER BY time)%s)[1]", col, filter), nil
+	case orm.BarAggLast:
+		return fmt.Sprintf("(array_agg(%s ORDER BY time DESC)%s)[1]", col, filter), nil
+	case orm.BarAggMax:
+		return fmt.Sprintf("MAX(%s)", col), nil
+	case orm.BarAggMin:
+		return fmt.Sprintf("MIN(%s)", col), nil
+	case orm.BarAggSum:
+		return fmt.Sprintf("SUM(%s)", col), nil
+	}
+	return "", fmt.Errorf("bar column %s has no SQL aggregate for rule %q", field.Name, field.Agg)
+}
+
+// buildRefreshAggPgSQL is the in-database aggregation of one family table into a larger timeframe of the same
+// family on the fixed epoch grid: every family column is aggregated by its rule. Parameters: $1 sid, $2 start,
+// $3 end, $4 delist time.
+func buildRefreshAggPgSQL(fam *orm.BarFamily, fromTF, toTF string, tfMSecs, fromTfMSecs int64) (string, error) {
+	groupExpr := buildAggGroupExpr(tfMSecs, 0)
+	aggs := make([]string, 0, len(fam.Fields))
+	cols := make([]string, 0, len(fam.Fields))
+	sets := make([]string, 0, len(fam.Fields))
+	for i := range fam.Fields {
+		field := &fam.Fields[i]
+		expr, err := pgBarAggExpr(field, i < len(orm.OhlcvBarFields))
+		if err != nil {
+			return "", err
+		}
+		col := storage.QuoteIdent(field.Name)
+		aggs = append(aggs, fmt.Sprintf("       %s AS %s", expr, col))
+		cols = append(cols, col)
+		sets = append(sets, fmt.Sprintf("%s = EXCLUDED.%s", col, col))
+	}
+	fromTbl, toTbl := storage.QuoteIdent(fam.Table(fromTF)), storage.QuoteIdent(fam.Table(toTF))
+	colList := strings.Join(cols, ", ")
+	return fmt.Sprintf(`WITH complete AS MATERIALIZED (
+SELECT $1::integer AS sid,
+       %s AS bar_time,
+%s
+FROM %s
+WHERE sid = $1 AND time >= $2 AND time < $3
+GROUP BY bar_time
+HAVING COUNT(*) = %d OR ($4::bigint > %s AND $4::bigint < %s + %d)
+), deleted AS (
+  DELETE FROM %s target
+  WHERE target.sid = $1 AND target.time >= $2 AND target.time < $3
+    AND NOT EXISTS (SELECT 1 FROM complete WHERE complete.bar_time = target.time)
+  RETURNING target.time
+)
+INSERT INTO %s (sid, time, %s)
+SELECT sid, bar_time, %s
+FROM complete
+ON CONFLICT (sid, time) DO UPDATE SET
+  %s`,
+		groupExpr, strings.Join(aggs, ",\n"), fromTbl, tfMSecs/fromTfMSecs, groupExpr, groupExpr, tfMSecs,
+		toTbl, toTbl, colList, colList, strings.Join(sets, ", ")), nil
+}
+
+// refreshAggPg uses an in-DB INSERT … SELECT … GROUP BY for efficient aggregation in TimescaleDB.
+func (q Store) refreshAggPg(fam *orm.BarFamily, item *orm.KlineAgg, sid int32, aggStart, endMS int64, aggFrom string, delistMS int64) (int64, int64, *errs.Error) {
+	if aggFrom == "" {
+		aggFrom = item.AggFrom
+	}
+	if aggFrom == "" {
+		return 0, 0, nil
+	}
+	tfMSecs := item.MSecs
+	fromTfMSecs := int64(utils2.TFToSecs(aggFrom) * 1000)
+	if fromTfMSecs <= 0 || tfMSecs%fromTfMSecs != 0 {
+		return 0, 0, errs.NewMsg(core.ErrBadConfig, "invalid aggregate source %s for %s", aggFrom, item.TimeFrame)
+	}
+	// SQL bucketing is the fixed-length epoch grid: only round-the-clock instruments come here (refreshAgg sends
+	// session calendars to refreshAggSessionPg).
+	alignedStart := calendar.FullDay.Align(tfMSecs, aggStart)
+	alignedEnd := calendar.FullDay.Align(tfMSecs, endMS)
+	if alignedStart >= alignedEnd {
+		return 0, 0, nil
+	}
+	insertSQL, buildErr := buildRefreshAggPgSQL(fam, aggFrom, item.TimeFrame, tfMSecs, fromTfMSecs)
+	if buildErr != nil {
+		return 0, 0, errs.New(core.ErrBadConfig, buildErr)
+	}
+	_, err := q.DB.Exec(context.Background(), insertSQL, sid, alignedStart, alignedEnd, delistMS)
+	if err != nil {
+		return 0, 0, storage.NewDbErr(core.ErrDbExecFail, err)
+	}
+	return alignedStart, alignedEnd, nil
+}
+
+func (q Store) getDelistMSPg(sid int32) (int64, *errs.Error) {
+	var delistMS int64
+	err := q.DB.QueryRow(context.Background(),
+		"SELECT COALESCE((SELECT delist_ms FROM instrument WHERE sid = $1), 0)", sid,
+	).Scan(&delistMS)
+	if err != nil {
+		return 0, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	return delistMS, nil
+}
+
+// allowPartialTerminalAggregate returns true only for a market that ended in
+// the middle of this aggregate candle. Its lower-timeframe bars are real
+// market data, while an active market's unfinished candle must remain absent.
+func allowPartialTerminalAggregate(delistMS, barStartMS, timeframeMS int64) bool {
+	return delistMS > barStartMS && delistMS < barStartMS+timeframeMS
+}
+
+func (q Store) tryAddInsKlinePg(ctx context.Context, arg AddInsKlineParams) (bool, error) {
+	tag, err := q.DB.Exec(ctx, `INSERT INTO ins_kline (sid, timeframe, start_ms, stop_ms)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (sid, timeframe) DO NOTHING`,
+		arg.Sid, arg.Timeframe, arg.StartMs, arg.StopMs)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (q Store) getAllInsKlinesPg(ctx context.Context) ([]*orm.InsKline, error) {
+	rows, err := q.DB.Query(ctx, `SELECT sid, timeframe, start_ms, stop_ms FROM ins_kline`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*orm.InsKline
+	for rows.Next() {
+		var i orm.InsKline
+		if err := rows.Scan(&i.Sid, &i.Timeframe, &i.StartMs, &i.StopMs); err != nil {
+			return nil, err
+		}
+		out = append(out, &i)
+	}
+	return out, rows.Err()
+}
+
+func (q Store) getInsKlinePg(ctx context.Context, sid int32, timeframe string) (*orm.InsKline, error) {
+	row := q.DB.QueryRow(ctx, `SELECT sid, timeframe, start_ms, stop_ms FROM ins_kline WHERE sid = $1 AND timeframe = $2`, sid, timeframe)
+	var i orm.InsKline
+	if err := row.Scan(&i.Sid, &i.Timeframe, &i.StartMs, &i.StopMs); err != nil {
+		if err == pgx.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &i, nil
+}
+
+func (q Store) delInsKlinePg(ctx context.Context, sid int32, timeframe string) error {
+	_, err := q.DB.Exec(ctx, `DELETE FROM ins_kline WHERE sid = $1 AND timeframe = $2`, sid, timeframe)
+	return err
+}
+
+func (q Store) queryUnfinishPg(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
+	ctx := context.Background()
+	row := q.DB.QueryRow(ctx, `SELECT start_ms, open, high, low, close, volume, quote, buy_volume, trade_num, stop_ms, expire_ms
+FROM kline_un
+WHERE sid = $1 AND timeframe = $2 AND start_ms >= $3`,
+		sid, timeFrame, barStartMS,
+	)
+	var (
+		startMs                    int64
+		open, high, low            float64
+		closeP, vol, quote, buyVol float64
+		tradeNum                   int64
+		stopMs                     int64
+		expireMsVal                int64
+	)
+	if err := row.Scan(&startMs, &open, &high, &low, &closeP, &vol, &quote, &buyVol, &tradeNum, &stopMs, &expireMsVal); err != nil {
+		return nil, 0, nil, err
+	}
+	bar := &banexg.Kline{
+		Time: startMs, Open: open, High: high, Low: low, Close: closeP,
+		Volume: vol, Quote: quote, BuyVolume: buyVol, TradeNum: tradeNum,
+	}
+	return bar, stopMs, &expireMsVal, nil
+}
+
+func (q Store) setUnfinishPg(sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
+	// The cache entry expires at the next wall-clock minute: unrelated to any market's sessions.
+	expireMS := calendar.FullDay.Align(60000, options.Now()) + 60000
+	ctx := context.Background()
+	_, err := q.DB.Exec(ctx, `INSERT INTO kline_un (sid, timeframe, start_ms, stop_ms, expire_ms,
+open, high, low, close, volume, quote, buy_volume, trade_num)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT (sid, timeframe) DO UPDATE SET
+  start_ms = EXCLUDED.start_ms, stop_ms = EXCLUDED.stop_ms, expire_ms = EXCLUDED.expire_ms,
+  open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close,
+  volume = EXCLUDED.volume, quote = EXCLUDED.quote, buy_volume = EXCLUDED.buy_volume, trade_num = EXCLUDED.trade_num`,
+		sid, tf, bar.Time, endMS, expireMS,
+		bar.Open, bar.High, bar.Low, bar.Close, bar.Volume, bar.Quote, bar.BuyVolume, bar.TradeNum,
+	)
+	if err != nil {
+		return storage.NewDbErr(core.ErrDbExecFail, err)
+	}
+	return nil
+}
+
+func (q Store) delKLineUnPg(ctx context.Context, sid int32, timeFrame string) *errs.Error {
+	_, err := q.DB.Exec(ctx, `DELETE FROM kline_un WHERE sid = $1 AND timeframe = $2`, sid, timeFrame)
+	if err != nil {
+		return storage.NewDbErr(core.ErrDbExecFail, err)
+	}
+	return nil
+}
+
+func (q Store) purgeKlineUnPg() *errs.Error {
+	ctx := context.Background()
+	_, err := q.DB.Exec(ctx, `TRUNCATE TABLE kline_un`)
+	if err != nil {
+		return storage.NewDbErr(core.ErrDbExecFail, err)
+	}
+	return nil
+}
+
+// delKLinesPgBySid deletes rows for the given sid set from one bar table.
+// delSids contains the sids whose data must be removed; other sids are kept.
+func (q Store) delKLinesPgBySid(tblName string, delSids map[int32]bool) *errs.Error {
+	ctx := context.Background()
+
+	if len(delSids) == 0 {
+		return nil
+	}
+
+	delList := make([]string, 0, len(delSids))
+	for sid := range delSids {
+		delList = append(delList, storage.Itoa(int64(sid)))
+	}
+	sidIn := strings.Join(delList, ",")
+	_, err_ := q.DB.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE sid IN (%s)", tblName, sidIn))
+	if err_ != nil {
+		return storage.NewDbErr(core.ErrDbExecFail, err_)
+	}
+	return nil
+}
+
+// buildAggGroupExpr returns a SQL expression that computes the bar open time
+// from the `time` column (int8 ms), accounting for exchange-specific UTC offset.
+// For UTC-aligned exchanges (offMS=0): (time / tfMSecs) * tfMSecs
+// For offset exchanges: ((time - offMS) / tfMSecs) * tfMSecs + offMS
+func buildAggGroupExpr(tfMSecs, offMS int64) string {
+	if offMS == 0 {
+		return fmt.Sprintf("(time / %d) * %d", tfMSecs, tfMSecs)
+	}
+	return fmt.Sprintf("((time - %d) / %d) * %d + %d", offMS, tfMSecs, tfMSecs, offMS)
+}

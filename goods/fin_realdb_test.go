@@ -2,7 +2,6 @@ package goods
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,7 +11,10 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/orm/refdata"
+	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/rtenv"
 )
 
 // The TestRealDB* tests run the reference-data filters against real servers through the production schema path
@@ -22,7 +24,7 @@ import (
 //
 // They write memberships under groups and fundamentals under sids unique to the run and never drop or truncate.
 
-func realDBStorage(t *testing.T, env, dbType string) *orm.Storage {
+func realDBStorage(t *testing.T, env, dbType string) *ormStorage.Storage {
 	t.Helper()
 	testutil.RequireIntegration(t)
 	url := os.Getenv(env)
@@ -39,7 +41,7 @@ func realDBStorage(t *testing.T, env, dbType string) *orm.Storage {
 		dataDir = resolved
 	}
 	dbCfg := &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, MaxPoolSize: 10}
-	storage, err := orm.OpenStorage(ctx, dbCfg, dataDir)
+	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dataDir)
 	if err != nil {
 		t.Fatalf("open %s: %v", dbType, err)
 	}
@@ -58,7 +60,7 @@ func TestRealDBTimescaleReferenceFilters(t *testing.T) {
 	realDBReferenceFilters(t, realDBStorage(t, "BANBOT_TEST_PG_URL", "timescale"))
 }
 
-func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
+func realDBReferenceFilters(t *testing.T, storage *ormStorage.Storage) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	q, conn, connErr := storage.Conn(ctx)
@@ -76,8 +78,8 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	day0 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	at := func(day int) int64 { return day0 + int64(day)*refDay }
 
-	index, risk := orm.IndexGroup("GDS"+run+".SH"), orm.FlagGroup("st"+run)
-	if err := q.SaveMemberships(ctx, []*orm.Membership{
+	index, risk := refdata.IndexGroup("GDS"+run+".SH"), refdata.FlagGroup("st"+run)
+	if err := refdata.On(q).SaveMemberships(ctx, []*refdata.Membership{
 		{Group: index, Sid: sidA, StartMS: at(10)},
 		{Group: index, Sid: sidB, StartMS: at(50)},                // added at day 50
 		{Group: index, Sid: sidC, StartMS: at(10), EndMS: at(50)}, // removed at day 50
@@ -86,31 +88,31 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	save := func(statement string, sid int32, rows ...*orm.FinRow) {
+	save := func(statement string, sid int32, rows ...*fin.FinRow) {
 		t.Helper()
 		for _, row := range rows {
 			row.Sid = sid
 		}
-		if _, err := q.SaveFinReports(ctx, statement, sid, rows, time.Now().UnixMilli()); err != nil {
+		if _, err := fin.On(q).SaveFinReports(ctx, statement, sid, rows, time.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	val := func(day int, items map[string]float64) *orm.FinRow {
-		return &orm.FinRow{PubMS: at(day), PeriodEnd: at(day - 1), Period: orm.FinPeriodDaily, Currency: "CNY", Items: items}
+	val := func(day int, items map[string]float64) *fin.FinRow {
+		return &fin.FinRow{PubMS: at(day), PeriodEnd: at(day - 1), Period: fin.FinPeriodDaily, Currency: "CNY", Items: items}
 	}
-	save(orm.FinValuation, sidA, val(40, map[string]float64{"market_cap": 1e9, "pe_ttm": 12}),
+	save(fin.FinValuation, sidA, val(40, map[string]float64{"market_cap": 1e9, "pe_ttm": 12}),
 		val(45, map[string]float64{"market_cap": 10e9, "pe_ttm": 15}))
-	save(orm.FinValuation, sidB, val(40, map[string]float64{"market_cap": 8e9, "pe_ttm": -3}),
+	save(fin.FinValuation, sidB, val(40, map[string]float64{"market_cap": 8e9, "pe_ttm": -3}),
 		val(52, map[string]float64{"market_cap": 8e9, "pe_ttm": 55}))
-	save(orm.FinValuation, sidC, val(20, map[string]float64{"market_cap": 6e9, "pe_ttm": 9}))
+	save(fin.FinValuation, sidC, val(20, map[string]float64{"market_cap": 6e9, "pe_ttm": 9}))
 	// D has no valuation at all
 	year := 365
-	ttm := func(pubDay, endDay int, profit float64) *orm.FinRow {
-		return &orm.FinRow{PubMS: at(pubDay), PeriodEnd: at(endDay), Period: orm.FinPeriodTTM, Currency: "CNY",
+	ttm := func(pubDay, endDay int, profit float64) *fin.FinRow {
+		return &fin.FinRow{PubMS: at(pubDay), PeriodEnd: at(endDay), Period: fin.FinPeriodTTM, Currency: "CNY",
 			Items: map[string]float64{"net_income": profit}}
 	}
-	save(orm.FinIncome, sidA, ttm(30-year, -year, 100), ttm(30, 0, 130))
-	save(orm.FinIncome, sidB, ttm(30-year, -year, 100), ttm(48, 0, 150))
+	save(fin.FinIncome, sidA, ttm(30-year, -year, 100), ttm(30, 0, 130))
+	save(fin.FinIncome, sidB, ttm(30-year, -year, 100), ttm(48, 0, 150))
 
 	catalog := refCatalog(t, sids)
 	member := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
@@ -144,7 +146,7 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 
 	got, err = bigCap.FilterRuntime(deps, all, at(45)-1)
 	wantPairs(t, "market cap before A's publication", got, err, "B.SH", "C.SH")
-	first := refs.fins[finKey(orm.FinValuation, "")]
+	first := refs.fins[finKey(fin.FinValuation, "")]
 	if first == nil || first.toMS != at(45)-1+finLoadAheadMS {
 		t.Fatalf("valuation window = %+v", first)
 	}
@@ -153,7 +155,7 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	// with max_age 10d C's snapshot of day 20 is stale at day 45
 	got, err = freshCap.FilterRuntime(deps, all, at(45))
 	wantPairs(t, "fresh market cap", got, err, "A.SH", "B.SH")
-	if refs.fins[finKey(orm.FinValuation, "")] != first {
+	if refs.fins[finKey(fin.FinValuation, "")] != first {
 		t.Fatal("refreshes inside the loaded window must not read the store again")
 	}
 	// another field of the same view is one reload that carries both fields
@@ -161,13 +163,13 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	wantPairs(t, "P/E range, unknown kept", got, err, "A.SH", "C.SH", "D.SH")
 	got, err = pe.FilterRuntime(deps, all, at(52))
 	wantPairs(t, "P/E range after B's snapshot", got, err, "A.SH", "C.SH", "D.SH")
-	second := refs.fins[finKey(orm.FinValuation, "")]
+	second := refs.fins[finKey(fin.FinValuation, "")]
 	if second == first || len(second.fields) != 2 || len(second.sids) != 4 {
 		t.Fatalf("reload for a new field = %+v", second)
 	}
 	got, err = bigCap.FilterRuntime(deps, all, at(52))
 	wantPairs(t, "market cap from the joint load", got, err, "A.SH", "B.SH", "C.SH")
-	if refs.fins[finKey(orm.FinValuation, "")] != second {
+	if refs.fins[finKey(fin.FinValuation, "")] != second {
 		t.Fatal("a field already loaded must not read the store again")
 	}
 
@@ -198,8 +200,8 @@ func realDBReferenceFilters(t *testing.T, storage *orm.Storage) {
 	got, err = member.FilterRuntime(live, all, t1)
 	wantPairs(t, "live members", got, err, "A.SH", "B.SH", "D.SH")
 
-	save(orm.FinValuation, sidD, val(70, map[string]float64{"market_cap": 7e9, "pe_ttm": 11}))
-	if err := q.SaveMemberships(ctx, []*orm.Membership{{Group: risk, Sid: sidB, StartMS: at(69)}}); err != nil {
+	save(fin.FinValuation, sidD, val(70, map[string]float64{"market_cap": 7e9, "pe_ttm": 11}))
+	if err := refdata.On(q).SaveMemberships(ctx, []*refdata.Membership{{Group: risk, Sid: sidB, StartMS: at(69)}}); err != nil {
 		t.Fatal(err)
 	}
 	got, err = bigCap.FilterRuntime(live, all, t1+refRecheckMS)

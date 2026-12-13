@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/base"
 )
@@ -33,7 +34,7 @@ type Palette struct {
 	// TaskDB opens the task database; the caller closes it.
 	TaskDB func() (*sqlitex.TrackedDB, error)
 	// Symbols is the runtime symbol catalog.
-	Symbols *orm.Catalog
+	Symbols *catalog.Catalog
 	// TaskKinds lists the task modes whose tasks the palette finds.
 	TaskKinds []PaletteTaskKind
 }

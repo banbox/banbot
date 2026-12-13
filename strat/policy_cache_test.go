@@ -1,7 +1,6 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"testing"
 
@@ -9,6 +8,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 )
 
@@ -84,7 +85,7 @@ func TestNewCacheIsConcurrentSafe(t *testing.T) {
 func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
 	// pair filters run on the runtime's core state, catalog and markets
 	venue := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "venue", MarketType: banexg.MarketSpot}})
-	markets, symbols := exg.MarketsOf(venue), orm.NewCatalogForVenue("venue")
+	markets, symbols := exg.MarketsOf(venue), catalog.NewCatalogForVenue("venue")
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "venue", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 2, Scope: "venue", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},

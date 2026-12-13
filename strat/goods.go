@@ -3,18 +3,24 @@ package strat
 import (
 	"cmp"
 	"fmt"
+
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
+
+	"math"
+	"slices"
+
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 	"gonum.org/v1/gonum/floats"
-	"math"
-	"slices"
 )
 
 type PolicyGroup struct {
@@ -45,7 +51,7 @@ func (state *State) RelayPolicyGroups() []*PolicyGroup {
 	return relayPolicyGroupsWithConfig(state, state.ConfigView(), state.Symbols, runtimeTimeMSFor(state))
 }
 
-func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbols *orm.Catalog, currentMS int64) []*PolicyGroup {
+func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbols *catalog.Catalog, currentMS int64) []*PolicyGroup {
 	tfScores := make(map[string]float64)
 	allowTfs := allAllowTFsForState(strategyState, cfg)
 	for _, tf := range allowTfs {
@@ -147,7 +153,7 @@ func (state *State) CalcPairTfScores(pairs []*orm.Instrument) (map[int32]map[str
 
 // pairScoreVenue returns the venue an instrument is scored on: the data venue of the market of the instrument
 // (the runtime's only market for an instrument no market lists).
-func pairScoreVenue(strategyState *State, symbols *orm.Catalog, pair *orm.Instrument) (banexg.BanExchange, *errs.Error) {
+func pairScoreVenue(strategyState *State, symbols *catalog.Catalog, pair *orm.Instrument) (banexg.BanExchange, *errs.Error) {
 	var venue banexg.BanExchange
 	if symbols != nil {
 		venue = symbols.SIDExchange(pair.ID)
@@ -162,7 +168,7 @@ func pairScoreVenue(strategyState *State, symbols *orm.Catalog, pair *orm.Instru
 	return venue, nil
 }
 
-func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbols *orm.Catalog, endMS int64, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbols *catalog.Catalog, endMS int64, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
 	pairTfScores := make(map[int32]map[string]float64)
 	allowTfs, allowErr := allAllowTFsForStateChecked(strategyState, cfg)
 	if allowErr != nil {
@@ -227,7 +233,7 @@ func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbol
 		}
 		score := float64(1)
 		if len(arr) > 0 && pipChg > 0 {
-			arr = orm.ApplyAdj(adjs, arr, core.AdjFront, 0, 0)
+			arr = download.ApplyAdj(adjs, arr, core.AdjFront, 0, 0)
 			calcScore := calcKlineScore(arr, pipChg, 3)
 			if !math.IsNaN(calcScore) {
 				score = calcScore
@@ -236,11 +242,11 @@ func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbol
 		tfScores[timeFrame] = score
 	}
 	backNum := 600
-	options := orm.NewKlineRuntimeOptions(strategyState.Core, cfg, endMS, strategyStorage(symbols))
+	options := storage.NewKlineRuntimeOptions(strategyState.Core, cfg, endMS, strategyStorage(symbols))
 	for _, tf := range allowTfs {
 		for _, venue := range venues {
 			curVenue = venue
-			err := orm.FastBulkOHLCVWithSymbolStateAndOptions(symbols, venue, groups[venue].symbols, tf, 0, endMS, backNum, handle, options)
+			err := download.FastBulkOHLCVWithSymbolStateAndOptions(symbols, venue, groups[venue].symbols, tf, 0, endMS, backNum, handle, options)
 			if err != nil {
 				return pairTfScores, err
 			}
