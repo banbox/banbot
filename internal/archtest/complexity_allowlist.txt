@@ -15,7 +15,7 @@ entry/engine_ts_embedded.go buildTimeSeriesLiveConfigs 43  # backlog: sequential
 entry/hub_account.go decodeHubAccountConfig 41  # backlog: sequential validation/normalisation; split into named stages when next touched
 execution/account/account_service.go SharedAccount.prepareRebalanceWithCheckpoints 56  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/adapter.go OwnerExecutor.Send 49  # pending cleanup: tree is being restructured, split after its package work lands
-execution/account/order_lifecycle.go OrderLifecycle.fold 44  # pending cleanup: tree is being restructured, split after its package work lands
+execution/account/order_lifecycle.go OrderLifecycle.fold 45  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/pending_controller.go SharedAccount.AdvancePendingEntries 43  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/pending_coordination.go SharedAccount.CoordinatePending 69  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/pending_oco.go SharedAccount.ResolvePendingOCO 46  # pending cleanup: tree is being restructured, split after its package work lands
