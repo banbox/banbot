@@ -1,0 +1,15 @@
+# 来源: biz/workflow_refresh_evidence_test.go:253 (Go 测试里的 YAML 字面量)
+markets:
+  crypto:
+    venue: binance
+    type: linear
+    kind: perp
+    quote: [USDT]
+base_currency: USDT
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+run_policy:
+  - name: demo
+    run_timeframes: [1h]
+    pairs: ['SOL/USDT:USDT']
+time_start: "20220101"
+time_end: "20230101"

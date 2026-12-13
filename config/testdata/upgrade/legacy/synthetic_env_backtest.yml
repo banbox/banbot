@@ -1,0 +1,12 @@
+# `env: backtest` was never a valid run environment
+env: backtest
+markets:
+  crypto: {venue: binance, type: linear, kind: perp, quote: USDT}
+base_currency: USDT
+stake_amount: 100
+wallet_amounts: {USDT: 10000}
+run_timeframes: [1h]
+run_policy:
+  - name: Demo
+    params: {atr: 14}
+pairs: ['BTC/USDT:USDT']

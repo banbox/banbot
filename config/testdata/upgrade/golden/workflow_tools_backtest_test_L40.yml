@@ -1,0 +1,7 @@
+# 来源: workflow/tools/backtest_test.go:40 (Go 测试里的 YAML 字面量)
+pairs: [BTC, ETH, BNB, SOL, XRP, DOGE, ADA, TRX, LINK, AVAX, DOT, LTC, BCH, ATOM, UNI, ETC, FIL, NEAR, APT, ARB]
+run_policy:
+  - name: demo
+    run_timeframes: [5m]
+time_start: "20231101"
+time_end: "20241101"

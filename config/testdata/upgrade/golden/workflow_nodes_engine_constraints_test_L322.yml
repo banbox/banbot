@@ -1,0 +1,5 @@
+# 来源: workflow/nodes/engine_constraints_test.go:322 (Go 测试里的 YAML 字面量)
+run_policy:
+  - name: demo
+    engine: factor
+    params: {entry: 2.5, exit: 0.2, stop: 0, window: 20}

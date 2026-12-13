@@ -1,0 +1,30 @@
+# 合成夹具(非仓库真实配置;凭据均为占位值):旧版实盘配置,账户凭据嵌套在场所名下
+name: live1
+env: prod
+markets:
+  crypto:
+    venue: binance
+    type: linear
+    kind: perp
+    quote: [USDT]
+venues:
+  binance:
+    proxy: http://127.0.0.1:10808
+base_currency: USDT
+stake_amount: 50
+leverage: 3
+accounts:
+  user1:
+    stake_rate: 1
+    max_pair: 10
+    venue: binance
+    prod:
+      api_key: FAKE_KEY
+      api_secret: FAKE_SECRET
+    test:
+      api_key: FAKE_TEST_KEY
+      api_secret: FAKE_TEST_SECRET
+pairs: ['BTC/USDT:USDT']
+run_policy:
+  - name: demo
+    run_timeframes: [1h]

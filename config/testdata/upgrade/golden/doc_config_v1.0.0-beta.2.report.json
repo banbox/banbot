@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "changed": true,
+  "valid": true,
+  "applied": [],
+  "removed": [
+    {
+      "key": "api_server.enforce_legacy_write_roles",
+      "reason": "write roles are always enforced"
+    }
+  ],
+  "review": []
+}

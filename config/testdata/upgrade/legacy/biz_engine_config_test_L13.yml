@@ -1,0 +1,13 @@
+# 来源: biz/engine_config_test.go:13 (Go 测试里的 YAML 字面量)
+exchange: {name: binance}
+market_type: linear
+time_start: "20250101"
+time_end: "20251001"
+stake_amount: 1000
+wallet_amounts: {USDT: 10000}
+pairs: [BTC, ETH, SOL, BNB]
+run_policy:
+  - name: demo
+    run_timeframes: [1d]
+    params: {window: 20, k: 2}
+    portfolio: {long_notional: 0.5, short_notional: 0.5}
