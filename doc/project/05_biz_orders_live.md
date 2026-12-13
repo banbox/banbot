@@ -478,7 +478,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **依赖方**：`execution/account` 的能力接口与记录词汇（`HubPort`、`SettlePort`、`RecordStore`、`SettleHost`、`ValueSnapshot`、`CommittedEvent` 等；biz 不导入 `execution/store|hub|venue`，由 archtest 守卫）与 `execution/ledger`/`dnum`（EligibleIntent、PendingCommand、ExitSelection、OHLCProfile、SharedAccountBorrow）、`strat`（StratJob 的 DrainOrderRequests / FinishOrderProcessing、FireOdChange、CalcJobScores）、`orm` / `orm/ormo`（订单与钱包快照）、`data`（DataDeps、DataSeries）、`goods`、`exg`、`com`（PriceState）、`btime`（ClockState）、`core`（State、常量、ExitTag）、`banexg`。
 - **runtime(live 外壳) → biz**：`LiveShell` 只做装配与编排，不含订单状态机。通过 `trader.Trader`/`RuntimeDeps`、`biz.CloseAccOrders`、`control.NewRemoteCommandService` 调用；启动前体检在 `preflight`。
 - **live → strat/data**：`strat.DrainOutputs`；`data/live.DownEmitHourKlines`（小时线补齐）、`dp.GetJobs("ohlcv")`。
-- **entry → web / live → rpc**：`entry/launcher.go:startDashboardAPI` 调用 `web.StartApi` 启动 API，`LiveShell` 只持有 `SeriesPublisher`（`PublishSeries`）；消息经 `sendRuntimeMessage`（`runtime_cron.go`）发往 `deps.Notifications`。
+- **entry → web / live → rpc**：`entry/launcher.go:startDashboardAPI` 调用 `web.StartApi` 启动 API，`LiveShell` 只持有 `SeriesPublisher`（`PublishSeries`）；消息经 `sendRuntimeMessage`（`runtime/live_crons.go`）发往 `deps.Notifications`。
 - **依赖 runtime 的契约**：`RuntimeLifecycle`（Context、OnClose、OnCloseWait）与 `data.CallbackTracker`（EnterCallback/LeaveCallback）。这两者由 `runtime.Runtime` 提供；
 - **交易所差异**：生产代码中未发现按交易所名的 `switch` 分支（已对 biz/ 与 runtime/live_* 检索 binance/okx/bybit 等）。
 
