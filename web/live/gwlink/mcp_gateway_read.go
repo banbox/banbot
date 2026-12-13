@@ -66,133 +66,200 @@ func RegisterGatewayRead(router fiber.Router, deps *biz.RuntimeDeps, cfg config.
 		return errors.New("gateway reads require a separate credential")
 	}
 	boundAccount := deps.DefaultAccount
+	subjects, err := gatewayGrantSubjects(cfg.Grants, boundAccount)
+	if err != nil {
+		return err
+	}
+	h := NewLink(deps)
+	h.GatewayRead = true
+	g := &gatewayReader{
+		link:         h,
+		registry:     h.LiveMCPRegistry(market),
+		options:      options,
+		secret:       secret,
+		expected:     sha256.Sum256([]byte(secret)),
+		boundAccount: boundAccount,
+		subjects:     subjects,
+		slots:        make(chan struct{}, 4),
+	}
+	router.Post(gateway.NodeReadPath, g.handle)
+	return nil
+}
+
+// gatewayGrantSubjects validates the grant table and reports, per subject, whether it may read the bound account.
+func gatewayGrantSubjects(grants map[string][]string, boundAccount string) (map[string]bool, error) {
 	subjects := make(map[string]bool)
-	for subject, accounts := range cfg.Grants {
+	for subject, accounts := range grants {
 		if !gateway.ValidIdentity(subject) {
-			return errors.New("invalid gateway grant subject")
+			return nil, errors.New("invalid gateway grant subject")
 		}
 		for _, account := range accounts {
 			if !gateway.ValidIdentity(account) {
-				return errors.New("invalid gateway grant account")
+				return nil, errors.New("invalid gateway grant account")
 			}
 		}
 		subjects[subject] = slices.Contains(accounts, boundAccount)
 	}
-	expected := sha256.Sum256([]byte(secret))
-	h := NewLink(deps)
-	h.GatewayRead = true
-	registry := h.LiveMCPRegistry(market)
-	slots := make(chan struct{}, 4)
+	return subjects, nil
+}
 
-	router.Post(gateway.NodeReadPath, func(c *fiber.Ctx) (err error) {
-		defer func() {
-			if recover() != nil {
-				err = gatewayReadError(c, fiber.StatusInternalServerError, "execution", "operation failed")
-			}
-		}()
-		c.Set(fiber.HeaderCacheControl, "no-store")
-		headers := &c.Request().Header
-		if len(headers.PeekAll(fiber.HeaderOrigin)) != 0 {
-			return gatewayReadError(c, fiber.StatusForbidden, "authorization", "origin is not allowed")
+// gatewayReader serves the node read endpoint for one bound account.
+type gatewayReader struct {
+	link         *Link
+	registry     *mcp.Registry
+	options      gatewayReadOptions
+	secret       string
+	expected     [sha256.Size]byte
+	boundAccount string
+	subjects     map[string]bool
+	slots        chan struct{}
+}
+
+func (g *gatewayReader) handle(c *fiber.Ctx) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = gatewayReadError(c, fiber.StatusInternalServerError, "execution", "operation failed")
 		}
-		auth := headers.PeekAll(fiber.HeaderAuthorization)
-		if len(auth) != 1 || !matchesGatewayCredential(auth[0], expected) {
-			return gatewayReadError(c, fiber.StatusUnauthorized, "authorization", "unauthorized")
-		}
-		subject := c.Get(gateway.SubjectHeader)
-		if len(headers.PeekAll(gateway.SubjectHeader)) != 1 || len(headers.PeekAll(gateway.AccountHeader)) != 1 ||
-			!subjects[subject] || c.Get(gateway.AccountHeader) != boundAccount {
-			return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
-		}
-		// The gateway credential, subject and bound account were verified above.
-		c.Locals("accounts", map[string]string{boundAccount: "read"})
-		err = h.WithStatusAccount(c, func(account string) error {
-			if ledger := h.DashboardLedgerBinding(true); ledger.Mode != "" && ledger.Account.Account != account {
-				return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
-			}
-			var request gateway.ReadRequest
-			body := c.BodyRaw()
-			if len(body) > 64<<10 {
-				return gatewayReadError(c, fiber.StatusRequestEntityTooLarge, "validation", "request is too large")
-			}
-			decoder := json.NewDecoder(bytes.NewReader(body))
-			decoder.DisallowUnknownFields()
-			if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF ||
-				len(request.Arguments) == 0 || request.Arguments[0] != '{' {
-				return gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid request")
-			}
-			if !registry.IsExposed(request.Name, mcp.ExposeGateway) {
-				return gatewayReadError(c, fiber.StatusForbidden, "authorization", "tool is unavailable")
-			}
-			if values := headers.PeekAll(gateway.AuthorizeOnlyHeader); len(values) != 0 {
-				if len(values) != 1 || string(values[0]) != "1" {
-					return gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid authorization check")
-				}
-				c.Set(gateway.AuthorizeOnlyHeader, "1")
-				return c.Status(fiber.StatusNoContent).Send(nil)
-			}
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			default:
-				return gatewayReadError(c, fiber.StatusTooManyRequests, "rate_limit", "node is busy")
-			}
-			dataAt := time.Now().UTC()
-			deadline := dataAt.Add(options.timeout)
-			if values := headers.PeekAll(gateway.DeadlineHeader); len(values) != 0 {
-				upstream, parseErr := time.Parse(time.RFC3339Nano, string(values[0]))
-				if len(values) != 1 || parseErr != nil {
-					return gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid read deadline")
-				}
-				if upstream.Before(deadline) {
-					deadline = upstream
-				}
-			}
-			ctx, cancel := context.WithDeadline(c.UserContext(), deadline)
-			defer cancel()
-			ctx = context.WithValue(ctx, op.PrincipalKey{}, op.Principal{Account: account, Actor: subject, User: subject, Level: mcp.Read})
-			var result mcp.Result
-			if ctx.Err() == nil {
-				result = registry.Call(ctx, mcp.Read, request.Name, request.Arguments)
-			}
-			if ctx.Err() != nil {
-				result.Data = nil
-				result.Error = &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "timeout", Reason: "node read was interrupted", Retryable: true, RetryAfterMS: 1000}
-				return c.JSON(result)
-			}
-			if result.Error != nil {
-				failure := &mcp.ToolError{
-					Code: result.Error.Code, Stage: "execution", Reason: "operation failed",
-				}
-				if failure.Code == mcp.CodeInvalidArgument {
-					failure.Stage, failure.Field, failure.Reason = "validation", "arguments", "invalid arguments"
-				}
-				if request.Name == "get_performance" && failure.Code == mcp.CodeInvalidArgument && result.Error.Stage == "read_limit" {
-					failure = gateway.PerformanceRowLimitError()
-				}
-				result.Error = failure
-				return c.JSON(result)
-			}
-			data, err := json.Marshal(struct {
-				mcp.Result
-				DataAt time.Time `json:"data_at"`
-			}{Result: result, DataAt: dataAt})
-			if err != nil || bytes.Contains(data, []byte(secret)) {
-				return gatewayReadError(c, fiber.StatusOK, "execution", "operation failed")
-			}
-			c.Type("json")
-			return c.Send(data)
-		})
-		if err == nil {
-			return nil
-		}
-		var httpErr *fiber.Error
-		if errors.As(err, &httpErr) && httpErr.Code == fiber.StatusForbidden {
-			return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
-		}
-		return gatewayReadError(c, fiber.StatusInternalServerError, "execution", "operation failed")
+	}()
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	subject, err := g.authenticate(c)
+	if err != nil {
+		return err
+	}
+	// The gateway credential, subject and bound account were verified above.
+	c.Locals("accounts", map[string]string{g.boundAccount: "read"})
+	err = g.link.WithStatusAccount(c, func(account string) error {
+		return g.serve(c, account, subject)
 	})
-	return nil
+	if err == nil {
+		return nil
+	}
+	var httpErr *fiber.Error
+	if errors.As(err, &httpErr) && httpErr.Code == fiber.StatusForbidden {
+		return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
+	}
+	return gatewayReadError(c, fiber.StatusInternalServerError, "execution", "operation failed")
+}
+
+// authenticate checks origin, credential, subject and account headers and returns the verified subject.
+func (g *gatewayReader) authenticate(c *fiber.Ctx) (string, error) {
+	headers := &c.Request().Header
+	if len(headers.PeekAll(fiber.HeaderOrigin)) != 0 {
+		return "", gatewayReadError(c, fiber.StatusForbidden, "authorization", "origin is not allowed")
+	}
+	auth := headers.PeekAll(fiber.HeaderAuthorization)
+	if len(auth) != 1 || !matchesGatewayCredential(auth[0], g.expected) {
+		return "", gatewayReadError(c, fiber.StatusUnauthorized, "authorization", "unauthorized")
+	}
+	subject := c.Get(gateway.SubjectHeader)
+	if len(headers.PeekAll(gateway.SubjectHeader)) != 1 || len(headers.PeekAll(gateway.AccountHeader)) != 1 ||
+		!g.subjects[subject] || c.Get(gateway.AccountHeader) != g.boundAccount {
+		return "", gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
+	}
+	return subject, nil
+}
+
+// serve runs one authenticated read: request validation, deadline, tool call and result sanitising.
+func (g *gatewayReader) serve(c *fiber.Ctx, account, subject string) error {
+	if ledger := g.link.DashboardLedgerBinding(true); ledger.Mode != "" && ledger.Account.Account != account {
+		return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
+	}
+	headers := &c.Request().Header
+	request, err := g.parseRequest(c)
+	if err != nil {
+		return err
+	}
+	if values := headers.PeekAll(gateway.AuthorizeOnlyHeader); len(values) != 0 {
+		if len(values) != 1 || string(values[0]) != "1" {
+			return gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid authorization check")
+		}
+		c.Set(gateway.AuthorizeOnlyHeader, "1")
+		return c.Status(fiber.StatusNoContent).Send(nil)
+	}
+	select {
+	case g.slots <- struct{}{}:
+		defer func() { <-g.slots }()
+	default:
+		return gatewayReadError(c, fiber.StatusTooManyRequests, "rate_limit", "node is busy")
+	}
+	dataAt := time.Now().UTC()
+	deadline, err := g.readDeadline(c, dataAt)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithDeadline(c.UserContext(), deadline)
+	defer cancel()
+	ctx = context.WithValue(ctx, op.PrincipalKey{}, op.Principal{Account: account, Actor: subject, User: subject, Level: mcp.Read})
+	var result mcp.Result
+	if ctx.Err() == nil {
+		result = g.registry.Call(ctx, mcp.Read, request.Name, request.Arguments)
+	}
+	if ctx.Err() != nil {
+		result.Data = nil
+		result.Error = &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "timeout", Reason: "node read was interrupted", Retryable: true, RetryAfterMS: 1000}
+		return c.JSON(result)
+	}
+	if result.Error != nil {
+		result.Error = sanitizeGatewayToolError(request.Name, result.Error)
+		return c.JSON(result)
+	}
+	data, err := json.Marshal(struct {
+		mcp.Result
+		DataAt time.Time `json:"data_at"`
+	}{Result: result, DataAt: dataAt})
+	if err != nil || bytes.Contains(data, []byte(g.secret)) {
+		return gatewayReadError(c, fiber.StatusOK, "execution", "operation failed")
+	}
+	c.Type("json")
+	return c.Send(data)
+}
+
+// parseRequest decodes the strict JSON body and checks that the tool is exposed on the gateway.
+func (g *gatewayReader) parseRequest(c *fiber.Ctx) (gateway.ReadRequest, error) {
+	var request gateway.ReadRequest
+	body := c.BodyRaw()
+	if len(body) > 64<<10 {
+		return request, gatewayReadError(c, fiber.StatusRequestEntityTooLarge, "validation", "request is too large")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF ||
+		len(request.Arguments) == 0 || request.Arguments[0] != '{' {
+		return request, gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid request")
+	}
+	if !g.registry.IsExposed(request.Name, mcp.ExposeGateway) {
+		return request, gatewayReadError(c, fiber.StatusForbidden, "authorization", "tool is unavailable")
+	}
+	return request, nil
+}
+
+// readDeadline is the node-side timeout, shortened to the upstream deadline header when that is earlier.
+func (g *gatewayReader) readDeadline(c *fiber.Ctx, dataAt time.Time) (time.Time, error) {
+	deadline := dataAt.Add(g.options.timeout)
+	if values := c.Request().Header.PeekAll(gateway.DeadlineHeader); len(values) != 0 {
+		upstream, parseErr := time.Parse(time.RFC3339Nano, string(values[0]))
+		if len(values) != 1 || parseErr != nil {
+			return deadline, gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid read deadline")
+		}
+		if upstream.Before(deadline) {
+			deadline = upstream
+		}
+	}
+	return deadline, nil
+}
+
+// sanitizeGatewayToolError hides tool error details from gateway callers, keeping only the code.
+func sanitizeGatewayToolError(toolName string, toolErr *mcp.ToolError) *mcp.ToolError {
+	failure := &mcp.ToolError{
+		Code: toolErr.Code, Stage: "execution", Reason: "operation failed",
+	}
+	if failure.Code == mcp.CodeInvalidArgument {
+		failure.Stage, failure.Field, failure.Reason = "validation", "arguments", "invalid arguments"
+	}
+	if toolName == "get_performance" && failure.Code == mcp.CodeInvalidArgument && toolErr.Stage == "read_limit" {
+		failure = gateway.PerformanceRowLimitError()
+	}
+	return failure
 }
 
 func matchesGatewayCredential(header []byte, expected [sha256.Size]byte) bool {

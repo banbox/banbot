@@ -9,101 +9,175 @@ import (
 
 func positive(v *float64) bool { return v != nil && *v > 0 }
 
+// gradeState carries the inputs and intermediate verdicts shared by the grade phases.
+type gradeState struct {
+	r          Rating
+	p          Protocol
+	e          Experiment
+	m          Assessment
+	a          Audit
+	d          EngineMetrics
+	settings   RatingRules
+	records    map[string]TrialRecord
+	scan       trialScan
+	obj        *float64
+	profitable bool
+	train      span
+	trainErr   error
+	hasHoldout bool
+	// verdicts produced by the phases
+	neighbors         string
+	allStressPositive bool
+	adequateStress    bool
+	validation        []float64
+	nonpositive       bool
+	insufficient      bool
+	adequateWindows   int
+	prefixMatch       bool
+	mismatch          bool
+}
+
+func (s *gradeState) flag(name string, present, risk bool) {
+	if present {
+		s.r.Flags = append(s.r.Flags, name)
+		if risk {
+			s.r.Risks = append(s.r.Risks, name)
+		}
+	}
+}
+
+func (s *gradeState) low(msg string, present bool) {
+	if present {
+		s.r.Reasons = append(s.r.Reasons, msg)
+	}
+}
+
 func grade(p Protocol, e Experiment, m Assessment, a Audit, main auditedTrial, records map[string]TrialRecord) Rating {
-	r := Rating{2, m.RunID, m.Primary, "B", "常规", []string{}, []string{}, []string{}}
-	flag := func(name string, present, risk bool) {
-		if present {
-			r.Flags = append(r.Flags, name)
-			if risk {
-				r.Risks = append(r.Risks, name)
-			}
-		}
-	}
-	low := func(msg string, present bool) {
-		if present {
-			r.Reasons = append(r.Reasons, msg)
-		}
-	}
-	settings := p.Rating
 	d := main.detail
 	obj := metric(d, p.Objective)
-	profitable := positive(obj) && d.Return > 0
-	scan := scanTrials(p, e, m)
-	frozen, stress, objectives := scan.frozen, scan.stress, scan.objectives
-	noPositiveDefaults, activeDefaults, groupCount := scan.noPositiveDefaults, scan.activeDefaults, scan.groupCount
-	train, trainErr := window(e.TrainStart, e.TrainEnd)
-	hasHoldout := records[m.Primary].Phase == "holdout"
-	flag("short_holdout", hasHoldout && d.End-d.Start < int64(settings.ShortHoldoutDays)*dayMS, false)
-	flag("short_training", trainErr == nil && train.end-train.start < int64(settings.ShortTrainingDays)*dayMS, false)
-	flag("high_upi", d.UPI != nil && *d.UPI > settings.HighUPI, false)
+	s := &gradeState{
+		r:          Rating{2, m.RunID, m.Primary, "B", "常规", []string{}, []string{}, []string{}},
+		p:          p,
+		e:          e,
+		m:          m,
+		a:          a,
+		d:          d,
+		settings:   p.Rating,
+		records:    records,
+		scan:       scanTrials(p, e, m),
+		obj:        obj,
+		profitable: positive(obj) && d.Return > 0,
+		hasHoldout: records[m.Primary].Phase == "holdout",
+	}
+	s.train, s.trainErr = window(e.TrainStart, e.TrainEnd)
+	s.flagWindowsAndConcentration()
+	s.flagTuningAndNeighborhood()
+	s.flagCostStress()
+	s.flagWalkForward()
+	s.flagAuditEvidence()
+	s.collectLowConfidenceReasons()
+	r := s.r
+	if len(r.Reasons) > 0 {
+		r.Confidence = "低"
+	}
+	r.Grade = gradeLetter(r, s.settings.DeviationMaxGrade, len(m.Deviations) > 0, s.profitable && len(s.validation) > 0 && !s.nonpositive && s.allStressPositive && s.neighbors != "unstable")
+	return r
+}
+
+// flagWindowsAndConcentration flags short windows, trade count and single-trade concentration.
+func (s *gradeState) flagWindowsAndConcentration() {
+	d, settings := s.d, s.settings
+	s.flag("short_holdout", s.hasHoldout && d.End-d.Start < int64(settings.ShortHoldoutDays)*dayMS, false)
+	s.flag("short_training", s.trainErr == nil && s.train.end-s.train.start < int64(settings.ShortTrainingDays)*dayMS, false)
+	s.flag("high_upi", d.UPI != nil && *d.UPI > settings.HighUPI, false)
 	concentrated := false
-	for _, id := range []string{m.Primary, e.FrozenTrial} {
-		if v := a.Trials[id].WinnerShare; v != nil && *v > settings.WinnerShare {
+	for _, id := range []string{s.m.Primary, s.e.FrozenTrial} {
+		if v := s.a.Trials[id].WinnerShare; v != nil && *v > settings.WinnerShare {
 			concentrated = true
 		}
 	}
-	flag("single_trade_concentration", concentrated, profitable)
-	flag("low_trade_count", d.Orders < settings.MinTrades, false)
-	flag("no_trade", m.Outcome == "no_trade_holdout", false)
-	frozenPositive := positive(objectives[e.FrozenTrial])
-	tuningDependent := activeDefaults > 0 && noPositiveDefaults && frozenPositive
-	flag("tuning_dependent", tuningDependent, profitable && frozenPositive)
-	neighbors := neighborhoodStatus(e, records, objectives, settings.NeighborSteps)
-	flag("unstable_neighborhood", neighbors == "unstable", profitable && frozenPositive)
-	costFlip, allStressPositive, adequateStress := false, len(stress) > 0, true
-	for _, t := range stress {
-		v := objectives[t.ID]
-		costFlip = costFlip || (v != nil && ((*v < 0 && positive(obj)) || (t.Return < 0 && d.Return > 0)))
+	s.flag("single_trade_concentration", concentrated, s.profitable)
+	s.flag("low_trade_count", d.Orders < settings.MinTrades, false)
+	s.flag("no_trade", s.m.Outcome == "no_trade_holdout", false)
+}
+
+// flagTuningAndNeighborhood flags results that depend on tuning or sit on an unstable parameter neighborhood.
+func (s *gradeState) flagTuningAndNeighborhood() {
+	frozenPositive := positive(s.scan.objectives[s.e.FrozenTrial])
+	tuningDependent := s.scan.activeDefaults > 0 && s.scan.noPositiveDefaults && frozenPositive
+	s.flag("tuning_dependent", tuningDependent, s.profitable && frozenPositive)
+	s.neighbors = neighborhoodStatus(s.e, s.records, s.scan.objectives, s.settings.NeighborSteps)
+	s.flag("unstable_neighborhood", s.neighbors == "unstable", s.profitable && frozenPositive)
+}
+
+// flagCostStress evaluates the stress trials against the primary result.
+func (s *gradeState) flagCostStress() {
+	costFlip, allStressPositive, adequateStress := false, len(s.scan.stress) > 0, true
+	for _, t := range s.scan.stress {
+		v := s.scan.objectives[t.ID]
+		costFlip = costFlip || (v != nil && ((*v < 0 && positive(s.obj)) || (t.Return < 0 && s.d.Return > 0)))
 		allStressPositive = allStressPositive && positive(v) && t.Return > 0
 		adequateStress = adequateStress && v != nil
 	}
-	flag("negative_after_cost_stress", costFlip, profitable)
-	validation, adequateWindows := walkForwardSamples(p, m.Revalidation)
+	s.allStressPositive, s.adequateStress = allStressPositive, adequateStress
+	s.flag("negative_after_cost_stress", costFlip, s.profitable)
+}
+
+// flagWalkForward evaluates the revalidation windows.
+func (s *gradeState) flagWalkForward() {
+	validation, adequateWindows := walkForwardSamples(s.p, s.m.Revalidation)
 	slices.Sort(validation)
 	nonpositive := len(validation) > 0 && validation[0] <= 0
 	medianNonpositive := len(validation) > 0 && (validation[(len(validation)-1)/2]+validation[len(validation)/2])/2 <= 0
-	insufficient := adequateWindows < p.RevalidationMin
-	flag("walk_forward_nonpositive", nonpositive, profitable && !insufficient && medianNonpositive)
-	flag("insufficient_walk_forward", insufficient, false)
+	insufficient := adequateWindows < s.p.RevalidationMin
+	s.validation, s.nonpositive, s.insufficient, s.adequateWindows = validation, nonpositive, insufficient, adequateWindows
+	s.flag("walk_forward_nonpositive", nonpositive, s.profitable && !insufficient && medianNonpositive)
+	s.flag("insufficient_walk_forward", insufficient, false)
+}
+
+// flagAuditEvidence flags lookahead, fill and slippage audit findings.
+func (s *gradeState) flagAuditEvidence() {
+	a := s.a
 	prefixMatch := len(a.Prefixes) > 0
 	for _, row := range a.Prefixes {
 		prefixMatch = prefixMatch && row.Status == "match"
 	}
 	mismatch := slices.ContainsFunc(a.Prefixes, func(a PrefixAudit) bool { return a.Status == "mismatch" })
-	flag("lookahead_mismatch", mismatch, true)
+	s.prefixMatch, s.mismatch = prefixMatch, mismatch
+	s.flag("lookahead_mismatch", mismatch, true)
 	if exec := a.Execution; exec != nil {
-		flag("fill_outside_physical_range", exec.OutsideRange > 0, true)
-		flag("fill_time_mismatch", exec.OutsideWindow+exec.BeforeSignal > 0, true)
+		s.flag("fill_outside_physical_range", exec.OutsideRange > 0, true)
+		s.flag("fill_time_mismatch", exec.OutsideWindow+exec.BeforeSignal > 0, true)
 		sparse := exec.MissingBar+exec.WithoutSignal+exec.Coarse > 0
-		flag("insufficient_fill_evidence", sparse, false)
-		low("insufficient_fill_evidence", sparse)
+		s.flag("insufficient_fill_evidence", sparse, false)
+		s.low("insufficient_fill_evidence", sparse)
 	}
-	for _, bps := range p.StressBPS {
-		found := slices.ContainsFunc(a.Slippage, func(s SlippageAudit) bool {
-			return s.BPS[1] == bps || (s.BPS[0] >= bps && s.BPS[1] > s.BPS[0])
+	for _, bps := range s.p.StressBPS {
+		found := slices.ContainsFunc(a.Slippage, func(sl SlippageAudit) bool {
+			return sl.BPS[1] == bps || (sl.BPS[0] >= bps && sl.BPS[1] > sl.BPS[0])
 		})
-		if profitable && !found {
-			flag("insufficient_cost_stress", true, false)
-			low("insufficient_cost_stress", true)
+		if s.profitable && !found {
+			s.flag("insufficient_cost_stress", true, false)
+			s.low("insufficient_cost_stress", true)
 			break
 		}
 	}
-	low("protocol_deviations", len(m.Deviations) > 0)
-	low("training_window_below_minimum", trainErr == nil && !hasMonths(train.start, train.end, p.TrainMonths))
-	low("holdout_window_below_minimum", hasHoldout && !hasMonths(d.Start, d.End, p.HoldoutMonths))
-	low("primary_or_frozen_trades_below_minimum", d.Orders < settings.MinTrades || (frozen.ID != "" && frozen.Orders < settings.MinTrades))
-	low("revalidation_samples_below_minimum", insufficient || adequateWindows < len(m.Revalidation))
-	low("too_many_parameter_groups", groupCount > max(1, frozen.Orders/settings.TradesPerGroup))
-	low("objective_undefined", obj == nil)
-	low("zero_trade_holdout", m.Outcome == "no_trade_holdout")
-	low("prefix_unverified", !prefixMatch && !mismatch)
-	low("cost_stress_unverified", len(stress) == 0 || !adequateStress)
-	low("neighborhood_unverified", neighbors == "unverified")
-	if len(r.Reasons) > 0 {
-		r.Confidence = "低"
-	}
-	r.Grade = gradeLetter(r, settings.DeviationMaxGrade, len(m.Deviations) > 0, profitable && len(validation) > 0 && !nonpositive && allStressPositive && neighbors != "unstable")
-	return r
+}
+
+// collectLowConfidenceReasons records why the rating confidence is low.
+func (s *gradeState) collectLowConfidenceReasons() {
+	p, m, d, settings, frozen := s.p, s.m, s.d, s.settings, s.scan.frozen
+	s.low("protocol_deviations", len(m.Deviations) > 0)
+	s.low("training_window_below_minimum", s.trainErr == nil && !hasMonths(s.train.start, s.train.end, p.TrainMonths))
+	s.low("holdout_window_below_minimum", s.hasHoldout && !hasMonths(d.Start, d.End, p.HoldoutMonths))
+	s.low("primary_or_frozen_trades_below_minimum", d.Orders < settings.MinTrades || (frozen.ID != "" && frozen.Orders < settings.MinTrades))
+	s.low("revalidation_samples_below_minimum", s.insufficient || s.adequateWindows < len(m.Revalidation))
+	s.low("too_many_parameter_groups", s.scan.groupCount > max(1, frozen.Orders/settings.TradesPerGroup))
+	s.low("objective_undefined", s.obj == nil)
+	s.low("zero_trade_holdout", m.Outcome == "no_trade_holdout")
+	s.low("prefix_unverified", !s.prefixMatch && !s.mismatch)
+	s.low("cost_stress_unverified", len(s.scan.stress) == 0 || !s.adequateStress)
+	s.low("neighborhood_unverified", s.neighbors == "unverified")
 }
 
 // gradeLetter maps the collected risks/reasons to the final letter; the default is B.

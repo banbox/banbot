@@ -114,22 +114,9 @@ func TrainSequentialBaggedClassifier(ctx context.Context, features [][]float64, 
 		return nil, errors.New("afml: invalid sequential classifier configuration")
 	}
 	columns := len(features[0])
-	spanVisits := 0.
-	for i, row := range features {
-		if len(row) != columns || labels[i] < -1 || labels[i] > 1 {
-			return nil, errors.New("afml: classifier requires rectangular finite features and labels -1,0,1")
-		}
-		for _, value := range row {
-			if !stats.IsFinite(value) {
-				return nil, errors.New("afml: nonfinite sequential classifier feature")
-			}
-		}
-		spanVisits += float64(spans[i].End - spans[i].Start + 1)
-	}
-	for _, price := range close {
-		if !stats.IsFinite(price) || price <= 0 {
-			return nil, errors.New("afml: sequential classifier requires positive finite prices")
-		}
+	spanVisits, err := validateClassifierInputs(features, labels, close, spans, columns)
+	if err != nil {
+		return nil, err
 	}
 	drawCount := int(math.Ceil(float64(len(labels)) * config.SampleFraction))
 	work := float64(config.Trees) * (float64(drawCount)*spanVisits + float64(drawCount*columns*config.MaxDepth)*math.Ceil(math.Log2(float64(drawCount)+1)) + float64(4*len(close)+drawCount))
@@ -157,77 +144,124 @@ func TrainSequentialBaggedClassifier(ctx context.Context, features [][]float64, 
 		if len(rows) == 0 {
 			return nil, errors.New("afml: sampled bag has no positive attribution after decay")
 		}
-		var nodes []afmlClassNode
-		var build func([]int, int) int
-		build = func(rows []int, depth int) int {
-			mass := [3]float64{}
-			for _, at := range rows {
-				mass[labels[draws[at]]+1] += weights[at]
-			}
-			total := mass[0] + mass[1] + mass[2]
-			node := afmlClassNode{Feature: -1, Left: -1, Right: -1}
-			for i := range mass {
-				node.Probability[i] = mass[i] / total
-			}
-			index := len(nodes)
-			nodes = append(nodes, node)
-			parent := entropy3(mass)
-			if depth >= config.MaxDepth || len(rows)/2 < config.MinSamplesLeaf || parent == 0 {
-				return index
-			}
-			bestGain, bestFeature, threshold := 0., -1, 0.
-			for feature := 0; feature < columns; feature++ {
-				ordered := append([]int(nil), rows...)
-				sort.SliceStable(ordered, func(i, j int) bool {
-					return features[draws[ordered[i]]][feature] < features[draws[ordered[j]]][feature]
-				})
-				left := [3]float64{}
-				for pos := 0; pos < len(ordered)-1; pos++ {
-					at := ordered[pos]
-					left[labels[draws[at]]+1] += weights[at]
-					if pos+1 < config.MinSamplesLeaf || len(ordered)-pos-1 < config.MinSamplesLeaf {
-						continue
-					}
-					a, b := features[draws[at]][feature], features[draws[ordered[pos+1]]][feature]
-					if a == b {
-						continue
-					}
-					right := [3]float64{}
-					for i := range right {
-						right[i] = math.Max(0, mass[i]-left[i])
-					}
-					lm, rm := left[0]+left[1]+left[2], right[0]+right[1]+right[2]
-					if lm <= 0 || rm <= 0 {
-						continue
-					}
-					gain := parent - lm/total*entropy3(left) - rm/total*entropy3(right)
-					if gain > bestGain {
-						bestGain, bestFeature, threshold = gain, feature, a/2+b/2
-						if threshold >= b {
-							threshold = a
-						}
-					}
-				}
-			}
-			if bestFeature < 0 {
-				return index
-			}
-			var left, right []int
-			for _, at := range rows {
-				if features[draws[at]][bestFeature] <= threshold {
-					left = append(left, at)
-				} else {
-					right = append(right, at)
-				}
-			}
-			li, ri := build(left, depth+1), build(right, depth+1)
-			nodes[index].Feature, nodes[index].Threshold, nodes[index].Left, nodes[index].Right = bestFeature, threshold, li, ri
-			return index
-		}
-		build(rows, 0)
-		model.trees = append(model.trees, nodes)
+		builder := &afmlTreeBuilder{features: features, labels: labels, draws: draws, weights: weights, columns: columns, maxDepth: config.MaxDepth, minLeaf: config.MinSamplesLeaf}
+		builder.build(rows, 0)
+		model.trees = append(model.trees, builder.nodes)
 	}
 	return model, nil
+}
+
+// validateClassifierInputs checks feature/label/price validity and returns the
+// total span visits used by the work budget.
+func validateClassifierInputs(features [][]float64, labels []int, close []float64, spans []stat.EventSpan, columns int) (float64, error) {
+	spanVisits := 0.
+	for i, row := range features {
+		if len(row) != columns || labels[i] < -1 || labels[i] > 1 {
+			return 0, errors.New("afml: classifier requires rectangular finite features and labels -1,0,1")
+		}
+		for _, value := range row {
+			if !stats.IsFinite(value) {
+				return 0, errors.New("afml: nonfinite sequential classifier feature")
+			}
+		}
+		spanVisits += float64(spans[i].End - spans[i].Start + 1)
+	}
+	for _, price := range close {
+		if !stats.IsFinite(price) || price <= 0 {
+			return 0, errors.New("afml: sequential classifier requires positive finite prices")
+		}
+	}
+	return spanVisits, nil
+}
+
+// afmlTreeBuilder grows one entropy-split classification tree over a bag.
+type afmlTreeBuilder struct {
+	features          [][]float64
+	labels            []int
+	draws             []int
+	weights           []float64
+	columns           int
+	maxDepth, minLeaf int
+	nodes             []afmlClassNode
+}
+
+// build appends the node for rows (indices into the bag) and returns its index.
+func (b *afmlTreeBuilder) build(rows []int, depth int) int {
+	mass := [3]float64{}
+	for _, at := range rows {
+		mass[b.labels[b.draws[at]]+1] += b.weights[at]
+	}
+	total := mass[0] + mass[1] + mass[2]
+	node := afmlClassNode{Feature: -1, Left: -1, Right: -1}
+	for i := range mass {
+		node.Probability[i] = mass[i] / total
+	}
+	index := len(b.nodes)
+	b.nodes = append(b.nodes, node)
+	parent := entropy3(mass)
+	if depth >= b.maxDepth || len(rows)/2 < b.minLeaf || parent == 0 {
+		return index
+	}
+	bestGain, bestFeature, threshold := 0., -1, 0.
+	for feature := 0; feature < b.columns; feature++ {
+		gain, thr := b.bestSplitOnFeature(rows, feature, mass, parent, total, bestGain)
+		if gain > bestGain {
+			bestGain, bestFeature, threshold = gain, feature, thr
+		}
+	}
+	if bestFeature < 0 {
+		return index
+	}
+	var left, right []int
+	for _, at := range rows {
+		if b.features[b.draws[at]][bestFeature] <= threshold {
+			left = append(left, at)
+		} else {
+			right = append(right, at)
+		}
+	}
+	li, ri := b.build(left, depth+1), b.build(right, depth+1)
+	b.nodes[index].Feature, b.nodes[index].Threshold, b.nodes[index].Left, b.nodes[index].Right = bestFeature, threshold, li, ri
+	return index
+}
+
+// bestSplitOnFeature scans candidate thresholds of one feature and returns the
+// best entropy gain strictly above bestGain (else bestGain with threshold 0)
+// together with its threshold.
+func (b *afmlTreeBuilder) bestSplitOnFeature(rows []int, feature int, mass [3]float64, parent, total, bestGain float64) (float64, float64) {
+	threshold := 0.
+	ordered := append([]int(nil), rows...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return b.features[b.draws[ordered[i]]][feature] < b.features[b.draws[ordered[j]]][feature]
+	})
+	left := [3]float64{}
+	for pos := 0; pos < len(ordered)-1; pos++ {
+		at := ordered[pos]
+		left[b.labels[b.draws[at]]+1] += b.weights[at]
+		if pos+1 < b.minLeaf || len(ordered)-pos-1 < b.minLeaf {
+			continue
+		}
+		lo, hi := b.features[b.draws[at]][feature], b.features[b.draws[ordered[pos+1]]][feature]
+		if lo == hi {
+			continue
+		}
+		right := [3]float64{}
+		for i := range right {
+			right[i] = math.Max(0, mass[i]-left[i])
+		}
+		lm, rm := left[0]+left[1]+left[2], right[0]+right[1]+right[2]
+		if lm <= 0 || rm <= 0 {
+			continue
+		}
+		gain := parent - lm/total*entropy3(left) - rm/total*entropy3(right)
+		if gain > bestGain {
+			bestGain, threshold = gain, lo/2+hi/2
+			if threshold >= hi {
+				threshold = lo
+			}
+		}
+	}
+	return bestGain, threshold
 }
 
 func (m *SequentialBaggedClassifier) PredictProbabilities(features []float64) ([3]float64, error) {

@@ -113,91 +113,11 @@ func (st *FinStore) Ensure(ctx context.Context, symbols *ormCatalog.Catalog, sub
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	type plan struct {
-		group  *finGroup // the group after the load
-		sids   []int32   // timelines to read
-		added  []*orm.Instrument
-		source string
-	}
-	plans := make(map[string]*plan)
-	for _, sub := range subs {
-		if sub == nil || sub.Ins == nil || sub.Ins.ID <= 0 {
-			continue
-		}
-		statement, period, ok := fin.ParseFinSource(sub.Source)
-		if !ok {
-			continue
-		}
-		source := fin.FinSource(statement, period)
-		p := plans[source]
-		if p == nil {
-			next := &finGroup{statement: statement, period: period, fromMS: fromMS, toMS: toMS,
-				ins: make(map[int32]*orm.Instrument)}
-			if old := st.groups[source]; old != nil {
-				next.fields = slices.Clone(old.fields)
-				next.fromMS, next.toMS = old.fromMS, old.toMS
-				for sid, ins := range old.ins {
-					next.ins[sid] = ins
-				}
-			}
-			p = &plan{group: next, source: source}
-			plans[source] = p
-		}
-		g := p.group
-		for _, name := range finSubFields(statement, sub) {
-			if !slices.Contains(g.fields, name) {
-				g.fields = append(g.fields, name)
-			}
-		}
-		if grow && st.groups[source] != nil {
-			// the window of a loaded view only grows; fiscal statements are read whole whatever its start
-			if period == fin.FinPeriodDaily && g.fromMS > 0 && fromMS < g.fromMS {
-				g.fromMS = fromMS
-			}
-			if g.toMS > 0 && (toMS == 0 || toMS > g.toMS) {
-				g.toMS = toMS
-			}
-		}
-		if _, known := g.ins[sub.Ins.ID]; !known {
-			g.ins[sub.Ins.ID] = sub.Ins
-			p.added = append(p.added, sub.Ins)
-		}
-	}
-	demands := make(map[int32]*series.FinDemand)
-	var sources []string
-	for source, p := range plans {
-		old := st.groups[source]
-		g := p.group
-		if old != nil && len(old.fields) == len(g.fields) && old.fromMS == g.fromMS && old.toMS == g.toMS {
-			for _, ins := range p.added {
-				p.sids = append(p.sids, ins.ID)
-			}
-		} else {
-			// the fields or the window grew: every timeline of the view is read again
-			for sid := range g.ins {
-				p.sids = append(p.sids, sid)
-			}
-		}
-		if len(p.sids) == 0 {
-			continue
-		}
-		slices.Sort(p.sids)
-		sources = append(sources, source)
-		for _, ins := range p.added {
-			d := demands[ins.ID]
-			if d == nil {
-				d = &series.FinDemand{Ins: ins}
-				demands[ins.ID] = d
-			}
-			if !slices.Contains(d.Statements, g.statement) {
-				d.Statements = append(d.Statements, g.statement)
-			}
-		}
-	}
+	plans := st.planFinGroups(subs, fromMS, toMS, grow)
+	demands, sources := st.planFinReads(plans)
 	if len(sources) == 0 {
 		return nil
 	}
-	sort.Strings(sources)
 	if st.sync != nil && len(demands) > 0 {
 		st.sync(ctx, sortedFinDemands(demands))
 	}
@@ -338,4 +258,100 @@ func (st *FinStore) Demands() []series.FinDemand {
 		}
 	}
 	return sortedFinDemands(demands)
+}
+
+// finLoadPlan is the group of one financial source after a load and the timelines to read for it.
+type finLoadPlan struct {
+	group  *finGroup // the group after the load
+	sids   []int32   // timelines to read
+	added  []*orm.Instrument
+	source string
+}
+
+// planFinGroups builds, per financial source, the group that results from adding subs to the loaded one:
+// its fields and instruments, and a window that only grows with grow.
+func (st *FinStore) planFinGroups(subs []*DataSub, fromMS, toMS int64, grow bool) map[string]*finLoadPlan {
+	plans := make(map[string]*finLoadPlan)
+	for _, sub := range subs {
+		if sub == nil || sub.Ins == nil || sub.Ins.ID <= 0 {
+			continue
+		}
+		statement, period, ok := fin.ParseFinSource(sub.Source)
+		if !ok {
+			continue
+		}
+		source := fin.FinSource(statement, period)
+		p := plans[source]
+		if p == nil {
+			next := &finGroup{statement: statement, period: period, fromMS: fromMS, toMS: toMS,
+				ins: make(map[int32]*orm.Instrument)}
+			if old := st.groups[source]; old != nil {
+				next.fields = slices.Clone(old.fields)
+				next.fromMS, next.toMS = old.fromMS, old.toMS
+				for sid, ins := range old.ins {
+					next.ins[sid] = ins
+				}
+			}
+			p = &finLoadPlan{group: next, source: source}
+			plans[source] = p
+		}
+		g := p.group
+		for _, name := range finSubFields(statement, sub) {
+			if !slices.Contains(g.fields, name) {
+				g.fields = append(g.fields, name)
+			}
+		}
+		if grow && st.groups[source] != nil {
+			// the window of a loaded view only grows; fiscal statements are read whole whatever its start
+			if period == fin.FinPeriodDaily && g.fromMS > 0 && fromMS < g.fromMS {
+				g.fromMS = fromMS
+			}
+			if g.toMS > 0 && (toMS == 0 || toMS > g.toMS) {
+				g.toMS = toMS
+			}
+		}
+		if _, known := g.ins[sub.Ins.ID]; !known {
+			g.ins[sub.Ins.ID] = sub.Ins
+			p.added = append(p.added, sub.Ins)
+		}
+	}
+	return plans
+}
+
+// planFinReads picks the timelines each plan must read (only the new instruments when the fields and window
+// are unchanged, else all of them) and the sync demands of the new instruments. sources is sorted.
+func (st *FinStore) planFinReads(plans map[string]*finLoadPlan) (map[int32]*series.FinDemand, []string) {
+	demands := make(map[int32]*series.FinDemand)
+	var sources []string
+	for source, p := range plans {
+		old := st.groups[source]
+		g := p.group
+		if old != nil && len(old.fields) == len(g.fields) && old.fromMS == g.fromMS && old.toMS == g.toMS {
+			for _, ins := range p.added {
+				p.sids = append(p.sids, ins.ID)
+			}
+		} else {
+			// the fields or the window grew: every timeline of the view is read again
+			for sid := range g.ins {
+				p.sids = append(p.sids, sid)
+			}
+		}
+		if len(p.sids) == 0 {
+			continue
+		}
+		slices.Sort(p.sids)
+		sources = append(sources, source)
+		for _, ins := range p.added {
+			d := demands[ins.ID]
+			if d == nil {
+				d = &series.FinDemand{Ins: ins}
+				demands[ins.ID] = d
+			}
+			if !slices.Contains(d.Statements, g.statement) {
+				d.Statements = append(d.Statements, g.statement)
+			}
+		}
+	}
+	sort.Strings(sources)
+	return demands, sources
 }

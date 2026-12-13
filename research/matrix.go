@@ -486,146 +486,204 @@ func (r *Run) Advance(ctx context.Context, backend BacktestBackend, revalidation
 	return progress, err
 }
 
+// advanceInputs is the validated state a single advance step works from.
+type advanceInputs struct {
+	state     ProtocolState
+	stage     StageState
+	exp       Experiment
+	rows      []Trial
+	base      []byte
+	binary    string
+	market    string
+	dir       string
+	frozenSHA string
+	records   map[string]TrialRecord
+	archived  map[string]TrialRecord
+}
+
+// newRecord builds the expected record for a row from the pinned inputs.
+func (in *advanceInputs) newRecord(row Trial) TrialRecord {
+	return newTrialRecord(row, in.exp.snapshot(row.Phase), in.binary, in.market, digestBytes(in.base), in.frozenSHA)
+}
+
+// loadAdvanceInputs reads the protocol, stages, matrix, pinned digests and existing trial records.
+func (r *Run) loadAdvanceInputs(revalidation bool) (*advanceInputs, error) {
+	in := &advanceInputs{}
+	var err error
+	if in.state, err = r.Protocol(); err != nil {
+		return nil, err
+	}
+	if in.stage, err = r.Stages(); err != nil {
+		return nil, err
+	}
+	if in.exp, in.rows, err = r.matrix(); err != nil {
+		return nil, err
+	}
+	if in.base, err = r.root.ReadFile("workspace/data/config.yml"); err != nil {
+		return nil, err
+	}
+	if in.binary, err = r.digest("workspace/" + BinaryName()); err != nil {
+		return nil, err
+	}
+	in.market, err = r.digest("workspace/data/markets.json")
+	if err != nil || in.market != r.Manifest.MarketSHA {
+		return nil, fmt.Errorf("workspace market snapshot differs from manifest")
+	}
+	in.dir = "trials"
+	if revalidation {
+		in.dir = "revalidation/trials"
+		in.rows, in.frozenSHA, err = r.revalidationRows(in.exp, in.binary, in.market, digestBytes(in.base))
+		if err != nil {
+			return nil, err
+		}
+		in.records, err = r.records(in.dir)
+	} else {
+		in.records, in.archived, err = r.matrixRecords(in.rows)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return in, nil
+}
+
+// checkRecordsMatchRows verifies row IDs are unique, recorded inputs are unchanged and no record is orphaned.
+func (in *advanceInputs) checkRecordsMatchRows() error {
+	keys := make(map[string]bool)
+	for _, row := range in.rows {
+		if !identifier.MatchString(row.ID) || keys[row.ID] {
+			return fmt.Errorf("invalid or duplicate trial ID %q", row.ID)
+		}
+		keys[row.ID] = true
+		if rec, ok := in.records[row.ID]; ok {
+			if !sameTrialInputs(rec, in.newRecord(row)) {
+				return fmt.Errorf("%s: frozen trial inputs changed", row.ID)
+			}
+		}
+	}
+	for id := range in.records {
+		if !keys[id] {
+			return fmt.Errorf("plan omits submitted trial %s", id)
+		}
+	}
+	return nil
+}
+
+// checkTrialBudget rejects a matrix that exceeds the protocol trial budget.
+func (in *advanceInputs) checkTrialBudget() error {
+	trialMax := in.state.Protocol.TrialMax
+	if len(in.rows)+len(in.archived) <= trialMax {
+		return nil
+	}
+	for _, row := range slices.Backward(in.rows) {
+		if _, exists := in.records[row.ID]; !exists {
+			return fmt.Errorf("matrix exceeds current trial budget %d: use research_plan or banbot research plan with withdraw to remove planned rows such as %q, or raise the budget", trialMax, row.ID)
+		}
+	}
+	return fmt.Errorf("matrix exceeds current trial budget %d with existing trial records", trialMax)
+}
+
 func (r *Run) advance(ctx context.Context, backend BacktestBackend, revalidation bool) (Progress, error) {
 	var progress Progress
-	state, err := r.Protocol()
+	in, err := r.loadAdvanceInputs(revalidation)
 	if err != nil {
 		return progress, err
 	}
-	stage, err := r.Stages()
-	if err != nil {
+	progress.Total = len(in.rows)
+	if err := in.checkRecordsMatchRows(); err != nil {
 		return progress, err
 	}
-	e, rows, err := r.matrix()
-	if err != nil {
-		return progress, err
-	}
-	base, err := r.root.ReadFile("workspace/data/config.yml")
-	if err != nil {
-		return progress, err
-	}
-	binary, err := r.digest("workspace/" + BinaryName())
-	if err != nil {
-		return progress, err
-	}
-	market, err := r.digest("workspace/data/markets.json")
-	if err != nil || market != r.Manifest.MarketSHA {
-		return progress, fmt.Errorf("workspace market snapshot differs from manifest")
-	}
-	dir := "trials"
-	frozenSHA := ""
-	if revalidation {
-		dir = "revalidation/trials"
-		rows, frozenSHA, err = r.revalidationRows(e, binary, market, digestBytes(base))
-		if err != nil {
+	if !revalidation {
+		if err := in.checkTrialBudget(); err != nil {
 			return progress, err
 		}
 	}
-	var records, archived map[string]TrialRecord
-	if revalidation {
-		records, err = r.records(dir)
-	} else {
-		records, archived, err = r.matrixRecords(rows)
-	}
-	if err != nil {
-		return progress, err
-	}
-	keys := make(map[string]bool)
-	progress.Total = len(rows)
-	for _, row := range rows {
-		if !identifier.MatchString(row.ID) || keys[row.ID] {
-			return progress, fmt.Errorf("invalid or duplicate trial ID %q", row.ID)
-		}
-		keys[row.ID] = true
-		if rec, ok := records[row.ID]; ok {
-			expected := newTrialRecord(row, e.snapshot(row.Phase), binary, market, digestBytes(base), frozenSHA)
-			if !sameTrialInputs(rec, expected) {
-				return progress, fmt.Errorf("%s: frozen trial inputs changed", row.ID)
-			}
-		}
-	}
-	for id := range records {
-		if !keys[id] {
-			return progress, fmt.Errorf("plan omits submitted trial %s", id)
-		}
-	}
-	if !revalidation && len(rows)+len(archived) > state.Protocol.TrialMax {
-		for _, row := range slices.Backward(rows) {
-			if _, exists := records[row.ID]; !exists {
-				return progress, fmt.Errorf("matrix exceeds current trial budget %d: use research_plan or banbot research plan with withdraw to remove planned rows such as %q, or raise the budget", state.Protocol.TrialMax, row.ID)
-			}
-		}
-		return progress, fmt.Errorf("matrix exceeds current trial budget %d with existing trial records", state.Protocol.TrialMax)
-	}
-	for i, row := range rows {
-		record, exists := records[row.ID]
+	for i, row := range in.rows {
+		record, exists := in.records[row.ID]
 		if exists && len(record.Summary) != 0 {
 			progress.Completed++
 			continue
 		}
 		progress.TrialID, progress.TaskID = row.ID, record.TaskID
-		if !revalidation && record.TaskID == 0 {
-			if err := validateTrial(state.Protocol, e, row, rows[:i]); err != nil {
-				if exists {
-					return progress, fmt.Errorf("%s conflicts with the current protocol and has a preflight record: restore a compatible protocol to resume submission: %w", row.ID, err)
-				}
-				return progress, fmt.Errorf("%s conflicts with the current protocol: use research_plan or banbot research plan with withdraw: %w", row.ID, err)
-			}
-		}
-		required := "optimize"
-		if row.Phase == "probe" {
-			required = "backtest"
-		}
-		if state.Protocol.stageEnabled(required) && stage.Stages[required].Status != "running" {
-			return progress, fmt.Errorf("start stage %s first", required)
-		}
-		if !exists || record.TaskID == 0 {
-			if err := r.root.MkdirAll(dir, 0700); err != nil {
-				return progress, err
-			}
-			record = newTrialRecord(row, e.snapshot(row.Phase), binary, market, digestBytes(base), frozenSHA)
-			raw, err := json.Marshal(row.Config)
-			if err != nil {
-				return progress, err
-			}
-			input := BacktestInput{map[string]string{"base.yml": string(base), "trial.yml": string(raw)}, []string{"base.yml", "trial.yml"}}
-			record.Preflight, err = backend.Preflight(ctx, input, revalidation)
-			if err != nil {
-				return progress, err
-			}
-			if err := r.saveJSON(dir+"/"+row.ID+".json", record); err != nil {
-				return progress, err
-			}
-			record.TaskID, err = backend.Submit(ctx, input, record.Key)
-			if err != nil {
-				return progress, err
-			}
-			progress.TaskID, progress.Status = record.TaskID, "submitted"
-			return progress, r.saveJSON(dir+"/"+row.ID+".json", record)
-		}
-		record.Task, err = backend.Task(ctx, record.TaskID)
-		if err != nil {
-			return progress, err
-		}
-		if record.Task.ID != record.TaskID {
-			return progress, fmt.Errorf("%s: unexpected task identity", row.ID)
-		}
-		progress.Status = "running"
-		if record.Task.Terminal {
-			progress.Status = "failed"
-			if record.Task.Status == taskDone {
-				record.Summary, err = backend.Summary(ctx, record.TaskID)
-				if err != nil {
-					return progress, err
-				}
-				progress.Completed++
-				progress.Status = "completed"
-			}
-		}
-		return progress, r.saveJSON(dir+"/"+row.ID+".json", record)
+		err := r.advanceRow(ctx, backend, revalidation, in, i, record, exists, &progress)
+		return progress, err
 	}
 	progress.Status = "done"
 	return progress, nil
+}
+
+// advanceRow progresses the first unfinished trial: preflight and submit it, or poll and collect its task.
+func (r *Run) advanceRow(ctx context.Context, backend BacktestBackend, revalidation bool, in *advanceInputs, i int, record TrialRecord, exists bool, progress *Progress) error {
+	row := in.rows[i]
+	if !revalidation && record.TaskID == 0 {
+		if err := validateTrial(in.state.Protocol, in.exp, row, in.rows[:i]); err != nil {
+			if exists {
+				return fmt.Errorf("%s conflicts with the current protocol and has a preflight record: restore a compatible protocol to resume submission: %w", row.ID, err)
+			}
+			return fmt.Errorf("%s conflicts with the current protocol: use research_plan or banbot research plan with withdraw: %w", row.ID, err)
+		}
+	}
+	required := "optimize"
+	if row.Phase == "probe" {
+		required = "backtest"
+	}
+	if in.state.Protocol.stageEnabled(required) && in.stage.Stages[required].Status != "running" {
+		return fmt.Errorf("start stage %s first", required)
+	}
+	if !exists || record.TaskID == 0 {
+		return r.submitTrial(ctx, backend, revalidation, in, row, progress)
+	}
+	return r.pollTrial(ctx, backend, in.dir, row, record, progress)
+}
+
+// submitTrial writes the preflight record then submits the trial to the backend.
+func (r *Run) submitTrial(ctx context.Context, backend BacktestBackend, revalidation bool, in *advanceInputs, row Trial, progress *Progress) error {
+	if err := r.root.MkdirAll(in.dir, 0700); err != nil {
+		return err
+	}
+	record := in.newRecord(row)
+	raw, err := json.Marshal(row.Config)
+	if err != nil {
+		return err
+	}
+	input := BacktestInput{map[string]string{"base.yml": string(in.base), "trial.yml": string(raw)}, []string{"base.yml", "trial.yml"}}
+	record.Preflight, err = backend.Preflight(ctx, input, revalidation)
+	if err != nil {
+		return err
+	}
+	if err := r.saveJSON(in.dir+"/"+row.ID+".json", record); err != nil {
+		return err
+	}
+	record.TaskID, err = backend.Submit(ctx, input, record.Key)
+	if err != nil {
+		return err
+	}
+	progress.TaskID, progress.Status = record.TaskID, "submitted"
+	return r.saveJSON(in.dir+"/"+row.ID+".json", record)
+}
+
+// pollTrial refreshes a submitted trial's task and stores its summary once done.
+func (r *Run) pollTrial(ctx context.Context, backend BacktestBackend, dir string, row Trial, record TrialRecord, progress *Progress) error {
+	var err error
+	record.Task, err = backend.Task(ctx, record.TaskID)
+	if err != nil {
+		return err
+	}
+	if record.Task.ID != record.TaskID {
+		return fmt.Errorf("%s: unexpected task identity", row.ID)
+	}
+	progress.Status = "running"
+	if record.Task.Terminal {
+		progress.Status = "failed"
+		if record.Task.Status == taskDone {
+			record.Summary, err = backend.Summary(ctx, record.TaskID)
+			if err != nil {
+				return err
+			}
+			progress.Completed++
+			progress.Status = "completed"
+		}
+	}
+	return r.saveJSON(dir+"/"+row.ID+".json", record)
 }
 
 func newTrialRecord(row Trial, p TrialProtocol, binary, market, base, frozen string) TrialRecord {

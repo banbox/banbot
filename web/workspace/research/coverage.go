@@ -45,106 +45,158 @@ func BacktestCoverage(ctx context.Context, deps *data.RuntimeDeps, dataDir strin
 	}
 	defer conn.Release()
 
-	complete := !slices.Contains(engines, config.EngineFactor) && cfg.HistoricalCoverage == nil && len(cfg.PairFilters) == 0 &&
-		(cfg.PairMgr == nil || !cfg.PairMgr.ForceFilters)
-	start, end := cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
-	var rows []Coverage
-	type coverageKey struct{ pair, frame string }
-	seen := make(map[coverageKey]bool)
-	storageFrames := make(map[string]string)
-	type symbolRanges struct {
-		symbol *orm.Instrument
-		market *exgmarket.MarketCtx
-		ranges []*orm.SRange
-		err    error
+	sc := &coverageScan{
+		ctx: ctx, deps: deps, cfg: cfg,
+		complete: !slices.Contains(engines, config.EngineFactor) && cfg.HistoricalCoverage == nil && len(cfg.PairFilters) == 0 &&
+			(cfg.PairMgr == nil || !cfg.PairMgr.ForceFilters),
+		start: cfg.TimeRange.StartMS, end: cfg.TimeRange.EndMS,
+		seen:           make(map[coverageKey]bool),
+		storageFrames:  make(map[string]string),
+		byPair:         make(map[string]symbolRanges),
+		runtimeMarkets: wdata.Markets(deps),
+		listRanges: func(sid int32) ([]*orm.SRange, error) {
+			return series.On(sess).ListSRangesBySid(ctx, sid)
+		},
 	}
-	byPair := make(map[string]symbolRanges)
-	runtimeMarkets := wdata.Markets(deps)
 	for _, policy := range policies {
 		if policy.Engine != config.EngineTimeSeries {
 			continue
 		}
-		pairs, frames := policy.Pairs, policy.RunTimeframes
-		if len(pairs) == 0 {
-			pairs = cfg.Pairs
-		}
-		if len(frames) == 0 {
-			frames = cfg.RunTimeframes
-		}
-		if len(pairs) == 0 || len(frames) == 0 {
-			complete = false
-		}
-		var labels []string
-		for _, label := range cfg.PolicyMarkets(policy) {
-			if runtimeMarkets.Get(label) != nil {
-				labels = append(labels, label)
-			}
-		}
-		policyKey := strings.Join(labels, ",")
-		for _, pair := range pairs {
-			if strings.ContainsAny(pair, "*?") {
-				complete = false
-				continue
-			}
-			if ctx.Err() != nil {
-				return rows, false
-			}
-			data, cached := byPair[policyKey+"|"+pair]
-			if !cached {
-				if len(labels) > 0 {
-					if market, symbol, findErr := deps.Symbols.FindMarket(pair, labels, cfg.BaseCurrency); findErr == nil {
-						data.market = market
-						data.symbol, _ = deps.Symbols.ResolveIn(market, symbol)
-					}
-				}
-				if data.symbol != nil {
-					data.ranges, data.err = series.On(sess).ListSRangesBySid(ctx, data.symbol.ID)
-				}
-				byPair[policyKey+"|"+pair] = data
-			}
-			for _, frame := range frames {
-				key := coverageKey{pair, frame}
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
-				if len(rows) == 200 || ctx.Err() != nil {
-					return rows, false
-				}
-				storageFrame, cached := storageFrames[frame]
-				if !cached {
-					if tf, err := series.PhysicalKlineStorageTimeframe(frame); err == nil {
-						storageFrame = tf
-					}
-					storageFrames[frame] = storageFrame
-				}
-				// the bar table of the instrument's own family (bar_<family>_<tf>)
-				table := ""
-				if data.symbol != nil && storageFrame != "" {
-					table = data.symbol.BarTable(storageFrame)
-				}
-				row := Coverage{Pair: pair, Venue: data.market.DataVenueID(),
-					Timeframe: frame, StartMS: start, EndMS: end, Unchecked: data.symbol == nil || data.err != nil || table == ""}
-				if data.market != nil {
-					row.Market = data.market.Label
-				} else if len(labels) == 1 {
-					// an unresolved pair of a one-market policy still names the market it was looked up in
-					row.Market = labels[0]
-					row.Venue = runtimeMarkets.Get(labels[0]).DataVenueID()
-				}
-				if data.symbol != nil {
-					row.SID = data.symbol.ID
-				}
-				if row.Unchecked {
-					complete = false
-				} else {
-					row.Gaps = CoverageGaps(data.ranges, table, start, end)
-				}
-				rows = append(rows, row)
-			}
+		if !sc.scanPolicy(policy) {
+			return sc.rows, false
 		}
 	}
-	return rows, complete && len(rows) > 0
+	return sc.rows, sc.complete && len(sc.rows) > 0
+}
+
+type coverageKey struct{ pair, frame string }
+
+// symbolRanges is the resolved instrument of a pair with its stored ranges.
+type symbolRanges struct {
+	symbol *orm.Instrument
+	market *exgmarket.MarketCtx
+	ranges []*orm.SRange
+	err    error
+}
+
+// coverageScan is the state of one BacktestCoverage run.
+type coverageScan struct {
+	ctx            context.Context
+	deps           *data.RuntimeDeps
+	cfg            *config.Config
+	complete       bool
+	start, end     int64
+	rows           []Coverage
+	seen           map[coverageKey]bool
+	storageFrames  map[string]string
+	byPair         map[string]symbolRanges
+	runtimeMarkets *exgmarket.Markets
+	listRanges     func(sid int32) ([]*orm.SRange, error)
+}
+
+// scanPolicy appends the coverage rows of one policy's pairs and timeframes. It reports false when the scan
+// must stop early (cancelled context or row cap), in which case the result is incomplete.
+func (sc *coverageScan) scanPolicy(policy *config.RunPolicyConfig) bool {
+	cfg := sc.cfg
+	pairs, frames := policy.Pairs, policy.RunTimeframes
+	if len(pairs) == 0 {
+		pairs = cfg.Pairs
+	}
+	if len(frames) == 0 {
+		frames = cfg.RunTimeframes
+	}
+	if len(pairs) == 0 || len(frames) == 0 {
+		sc.complete = false
+	}
+	var labels []string
+	for _, label := range cfg.PolicyMarkets(policy) {
+		if sc.runtimeMarkets.Get(label) != nil {
+			labels = append(labels, label)
+		}
+	}
+	policyKey := strings.Join(labels, ",")
+	for _, pair := range pairs {
+		if strings.ContainsAny(pair, "*?") {
+			sc.complete = false
+			continue
+		}
+		if sc.ctx.Err() != nil {
+			return false
+		}
+		pd := sc.pairData(policyKey, labels, pair)
+		for _, frame := range frames {
+			key := coverageKey{pair, frame}
+			if sc.seen[key] {
+				continue
+			}
+			sc.seen[key] = true
+			if len(sc.rows) == 200 || sc.ctx.Err() != nil {
+				return false
+			}
+			sc.rows = append(sc.rows, sc.coverageRow(pair, frame, labels, pd))
+		}
+	}
+	return true
+}
+
+// pairData resolves a pair in the policy's markets and loads its stored ranges once per policy markets and pair.
+func (sc *coverageScan) pairData(policyKey string, labels []string, pair string) symbolRanges {
+	cacheKey := policyKey + "|" + pair
+	pd, cached := sc.byPair[cacheKey]
+	if cached {
+		return pd
+	}
+	if len(labels) > 0 {
+		if market, symbol, findErr := sc.deps.Symbols.FindMarket(pair, labels, sc.cfg.BaseCurrency); findErr == nil {
+			pd.market = market
+			pd.symbol, _ = sc.deps.Symbols.ResolveIn(market, symbol)
+		}
+	}
+	if pd.symbol != nil {
+		pd.ranges, pd.err = sc.listRanges(pd.symbol.ID)
+	}
+	sc.byPair[cacheKey] = pd
+	return pd
+}
+
+// storageFrame is the physical storage timeframe of a run timeframe ("" when it has none).
+func (sc *coverageScan) storageFrame(frame string) string {
+	storageFrame, cached := sc.storageFrames[frame]
+	if !cached {
+		if tf, err := series.PhysicalKlineStorageTimeframe(frame); err == nil {
+			storageFrame = tf
+		}
+		sc.storageFrames[frame] = storageFrame
+	}
+	return storageFrame
+}
+
+// coverageRow builds the coverage row of one pair and timeframe, marking the scan incomplete when unchecked.
+func (sc *coverageScan) coverageRow(pair, frame string, labels []string, pd symbolRanges) Coverage {
+	storageFrame := sc.storageFrame(frame)
+	// the bar table of the instrument's own family (bar_<family>_<tf>)
+	table := ""
+	if pd.symbol != nil && storageFrame != "" {
+		table = pd.symbol.BarTable(storageFrame)
+	}
+	row := Coverage{Pair: pair, Venue: pd.market.DataVenueID(),
+		Timeframe: frame, StartMS: sc.start, EndMS: sc.end, Unchecked: pd.symbol == nil || pd.err != nil || table == ""}
+	if pd.market != nil {
+		row.Market = pd.market.Label
+	} else if len(labels) == 1 {
+		// an unresolved pair of a one-market policy still names the market it was looked up in
+		row.Market = labels[0]
+		row.Venue = sc.runtimeMarkets.Get(labels[0]).DataVenueID()
+	}
+	if pd.symbol != nil {
+		row.SID = pd.symbol.ID
+	}
+	if row.Unchecked {
+		sc.complete = false
+	} else {
+		row.Gaps = CoverageGaps(pd.ranges, table, sc.start, sc.end)
+	}
+	return row
 }
 
 // CoverageGaps lists the parts of [start, end) that no stored range of table covers.

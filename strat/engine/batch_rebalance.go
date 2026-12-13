@@ -114,263 +114,251 @@ type pendingBatchOpen struct {
 //     in descending LegalCost order (tie-broken by neutral BarPriority then symbol), silently
 //     leaving dust orders to the rule set (below_lot / below_min_notional rejections).
 func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float64, opts BatchRebalanceOpts) BatchRebalanceResult {
-	tag := opts.Tag
-	if tag == "" {
-		tag = DefaultBatchRebalanceTag
+	rb := rebalancer{opts: opts, tag: opts.Tag, drift: normalizeRebalanceDrift(opts.DriftThreshold)}
+	if rb.tag == "" {
+		rb.tag = DefaultBatchRebalanceTag
 	}
-	drift := opts.DriftThreshold
-	if math.IsNaN(drift) || math.IsInf(drift, 0) || drift == 0 {
-		drift = DefaultBatchDriftThreshold
-	} else if drift < 0 {
-		drift = 0
+	rawGross := rebalanceRawGross(targetWeights)
+	rb.scale = 1.0
+	if isFinitePositive(opts.MaxGrossExposure) && rawGross > opts.MaxGrossExposure {
+		rb.scale = opts.MaxGrossExposure / rawGross
 	}
+	rb.res = BatchRebalanceResult{
+		RawGrossExposure:       rawGross,
+		EffectiveGrossExposure: rawGross * rb.scale,
+		ScaleFactor:            rb.scale,
+	}
+	if len(jobs) == 0 {
+		return rb.res
+	}
+	equity, warm := rebalanceEquity(jobs)
+	if warm {
+		return rb.res
+	}
+	rb.res.Equity = equity
+	if !isFinitePositive(equity) {
+		return rb.res
+	}
+	rb.equity = equity
+	rb.barMS, rb.seed = batchJobsBarMSAndSeed(jobs)
 
+	// Pass 1: full closes, opposite-side reversal closes, and same-side partial reductions.
+	seen := make(map[int32]struct{}, len(jobs))
+	for _, job := range jobs {
+		if job == nil || job.Ins == nil || job.Ins.Symbol == "" || Of(job).IsWarmUpState() {
+			continue
+		}
+		if _, dup := seen[job.Ins.ID]; dup {
+			continue
+		}
+		seen[job.Ins.ID] = struct{}{}
+		rb.pass1(job, rb.targetWeight(targetWeights, job.Ins.ID))
+	}
+	rb.pass2()
+	return rb.res
+}
+
+// rebalancer carries the state shared by the two RebalanceBatchWeights passes.
+type rebalancer struct {
+	opts    BatchRebalanceOpts
+	tag     string
+	drift   float64
+	scale   float64
+	equity  float64
+	barMS   int64
+	seed    uint64
+	res     BatchRebalanceResult
+	pending []pendingBatchOpen
+}
+
+func normalizeRebalanceDrift(drift float64) float64 {
+	if math.IsNaN(drift) || math.IsInf(drift, 0) || drift == 0 {
+		return DefaultBatchDriftThreshold
+	} else if drift < 0 {
+		return 0
+	}
+	return drift
+}
+
+func rebalanceRawGross(targetWeights map[int32]float64) float64 {
 	rawGross := 0.0
 	for _, w := range targetWeights {
 		if !math.IsNaN(w) && !math.IsInf(w, 0) && math.Abs(w) > rebalanceWeightZeroEps {
 			rawGross += math.Abs(w)
 		}
 	}
-	scale := 1.0
-	if isFinitePositive(opts.MaxGrossExposure) && rawGross > opts.MaxGrossExposure {
-		scale = opts.MaxGrossExposure / rawGross
-	}
-	res := BatchRebalanceResult{
-		RawGrossExposure:       rawGross,
-		EffectiveGrossExposure: rawGross * scale,
-		ScaleFactor:            scale,
-	}
-	if len(jobs) == 0 {
-		return res
-	}
+	return rawGross
+}
 
-	var equity float64
+// rebalanceEquity returns the equity of the first valid job; warm reports a warm-up job that stops the rebalance.
+func rebalanceEquity(jobs []*strat.StratJob) (equity float64, warm bool) {
 	for _, job := range jobs {
 		if job != nil && job.Ins != nil && job.Ins.Symbol != "" {
 			if Of(job).IsWarmUpState() {
-				return res
+				return 0, true
 			}
-			equity = job.Wallet().Equity()
-			break
+			return job.Wallet().Equity(), false
 		}
 	}
-	res.Equity = equity
-	if !isFinitePositive(equity) {
-		return res
+	return 0, false
+}
+
+// targetWeight is the scaled target weight of one instrument, 0 when absent, non-finite or negligible.
+func (rb *rebalancer) targetWeight(targetWeights map[int32]float64, sid int32) float64 {
+	targetW := 0.0
+	if w, ok := targetWeights[sid]; ok && !math.IsNaN(w) && !math.IsInf(w, 0) {
+		targetW = w * rb.scale
 	}
+	if math.Abs(targetW) <= rebalanceWeightZeroEps {
+		targetW = 0
+	}
+	return targetW
+}
 
-	barMS, seed := batchJobsBarMSAndSeed(jobs)
-	seen := make(map[int32]struct{}, len(jobs))
-	var pendingOpens []pendingBatchOpen
+// pass1 reconciles one job: flat targets close everything, otherwise the opposite leg is closed and the
+// same-side leg is reduced, queued for scale-in, or opened in pass 2.
+func (rb *rebalancer) pass1(job *strat.StratJob, targetW float64) {
+	sym := job.Ins.Symbol
+	longOrders := job.Orders().List(core.OdDirtLong)
+	shortOrders := job.Orders().List(core.OdDirtShort)
+	hasLong := len(longOrders) > 0
+	hasShort := len(shortOrders) > 0
+	longWeight := calcJobOrdersNotional(job, longOrders, false) / rb.equity
+	shortWeight := calcJobOrdersNotional(job, shortOrders, true) / rb.equity
+	netPrevWeight := longWeight - shortWeight
 
-	// Pass 1: full closes, opposite-side reversal closes, and same-side partial reductions.
-	for _, job := range jobs {
-		if job == nil || job.Ins == nil || job.Ins.Symbol == "" || Of(job).IsWarmUpState() {
-			continue
+	if targetW == 0 {
+		if hasLong || hasShort {
+			rb.closeAll(job, shortWeight > longWeight, netPrevWeight)
 		}
-		sym, sid := job.Ins.Symbol, job.Ins.ID
-		if _, dup := seen[sid]; dup {
-			continue
-		}
-		seen[sid] = struct{}{}
-
-		targetW := 0.0
-		if w, ok := targetWeights[sid]; ok && !math.IsNaN(w) && !math.IsInf(w, 0) {
-			targetW = w * scale
-		}
-		if math.Abs(targetW) <= rebalanceWeightZeroEps {
-			targetW = 0
-		}
-
-		longOrders := job.Orders().List(core.OdDirtLong)
-		shortOrders := job.Orders().List(core.OdDirtShort)
-		hasLong := len(longOrders) > 0
-		hasShort := len(shortOrders) > 0
-		longWeight := calcJobOrdersNotional(job, longOrders, false) / equity
-		shortWeight := calcJobOrdersNotional(job, shortOrders, true) / equity
-		netPrevWeight := longWeight - shortWeight
-
-		if targetW == 0 {
-			if hasLong || hasShort {
-				err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtBoth})
-				if err != nil {
-					res.ErrorCount++
-				} else {
-					res.ClosedCount++
-				}
-				res.Actions = append(res.Actions, BatchRebalanceAction{
-					Symbol:       sym,
-					Kind:         RebalanceActionClose,
-					Short:        shortWeight > longWeight,
-					PrevWeight:   netPrevWeight,
-					TargetWeight: 0,
-					DeltaWeight:  -netPrevWeight,
-					ExitRate:     1,
-					Err:          err,
-				})
-			}
-			continue
-		}
-
-		wantShort := targetW < 0
-		absTarget := math.Abs(targetW)
-		var prio uint64
-		if barMS > 0 {
-			prio = BarPriority(barMS, sym, seed)
-		}
-
-		if !wantShort {
-			// Target is LONG: close any opposite SHORT orders first.
-			if hasShort {
-				err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtShort})
-				if err != nil {
-					res.ErrorCount++
-				} else {
-					res.ClosedCount++
-					if !hasLong {
-						res.ReversedCount++
-					}
-				}
-				res.Actions = append(res.Actions, BatchRebalanceAction{
-					Symbol:       sym,
-					Kind:         RebalanceActionClose,
-					Short:        true,
-					PrevWeight:   -shortWeight,
-					TargetWeight: targetW,
-					DeltaWeight:  shortWeight,
-					ExitRate:     1,
-					Err:          err,
-				})
-			}
-			if !hasLong || longWeight <= rebalanceWeightZeroEps {
-				pendingOpens = append(pendingOpens, pendingBatchOpen{
-					job:          job,
-					symbol:       sym,
-					short:        false,
-					scaleIn:      false,
-					prevWeight:   netPrevWeight,
-					targetWeight: targetW,
-					deltaWeight:  absTarget,
-					legalCost:    equity * absTarget,
-					priority:     prio,
-				})
-				continue
-			}
-			diff := absTarget - longWeight
-			if math.Abs(diff) < drift || math.Abs(diff) <= rebalanceWeightZeroEps {
-				res.SkippedDriftCount++
-				continue
-			}
-			if diff < 0 {
-				exitRate := clampExitRate((-diff) / longWeight)
-				err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtLong, ExitRate: exitRate})
-				if err != nil {
-					res.ErrorCount++
-				} else {
-					res.ReducedCount++
-				}
-				res.Actions = append(res.Actions, BatchRebalanceAction{
-					Symbol:       sym,
-					Kind:         RebalanceActionReduce,
-					Short:        false,
-					PrevWeight:   longWeight,
-					TargetWeight: targetW,
-					DeltaWeight:  diff,
-					ExitRate:     exitRate,
-					Err:          err,
-				})
-				continue
-			}
-			pendingOpens = append(pendingOpens, pendingBatchOpen{
-				job:          job,
-				symbol:       sym,
-				short:        false,
-				scaleIn:      true,
-				prevWeight:   longWeight,
-				targetWeight: targetW,
-				deltaWeight:  diff,
-				legalCost:    equity * diff,
-				priority:     prio,
-			})
-			continue
-		}
-
-		// Target is SHORT: close any opposite LONG orders first.
-		if hasLong {
-			err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtLong})
-			if err != nil {
-				res.ErrorCount++
-			} else {
-				res.ClosedCount++
-				if !hasShort {
-					res.ReversedCount++
-				}
-			}
-			res.Actions = append(res.Actions, BatchRebalanceAction{
-				Symbol:       sym,
-				Kind:         RebalanceActionClose,
-				Short:        false,
-				PrevWeight:   longWeight,
-				TargetWeight: targetW,
-				DeltaWeight:  -longWeight,
-				ExitRate:     1,
-				Err:          err,
-			})
-		}
-		if !hasShort || shortWeight <= rebalanceWeightZeroEps {
-			pendingOpens = append(pendingOpens, pendingBatchOpen{
-				job:          job,
-				symbol:       sym,
-				short:        true,
-				scaleIn:      false,
-				prevWeight:   netPrevWeight,
-				targetWeight: targetW,
-				deltaWeight:  absTarget,
-				legalCost:    equity * absTarget,
-				priority:     prio,
-			})
-			continue
-		}
-		diff := absTarget - shortWeight
-		if math.Abs(diff) < drift || math.Abs(diff) <= rebalanceWeightZeroEps {
-			res.SkippedDriftCount++
-			continue
-		}
-		if diff < 0 {
-			exitRate := clampExitRate((-diff) / shortWeight)
-			err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtShort, ExitRate: exitRate})
-			if err != nil {
-				res.ErrorCount++
-			} else {
-				res.ReducedCount++
-			}
-			res.Actions = append(res.Actions, BatchRebalanceAction{
-				Symbol:       sym,
-				Kind:         RebalanceActionReduce,
-				Short:        true,
-				PrevWeight:   -shortWeight,
-				TargetWeight: targetW,
-				DeltaWeight:  -diff,
-				ExitRate:     exitRate,
-				Err:          err,
-			})
-			continue
-		}
-		pendingOpens = append(pendingOpens, pendingBatchOpen{
+		return
+	}
+	wantShort := targetW < 0
+	var prio uint64
+	if rb.barMS > 0 {
+		prio = BarPriority(rb.barMS, sym, rb.seed)
+	}
+	// signed weights of the target-side and opposite legs: long > 0, short < 0
+	side, sameWeight, oppWeight, hasSame, hasOpp := 1.0, longWeight, shortWeight, hasLong, hasShort
+	if wantShort {
+		side, sameWeight, oppWeight, hasSame, hasOpp = -1.0, shortWeight, longWeight, hasShort, hasLong
+	}
+	if hasOpp {
+		rb.closeOpposite(job, wantShort, side, oppWeight, targetW, !hasSame)
+	}
+	absTarget := math.Abs(targetW)
+	if !hasSame || sameWeight <= rebalanceWeightZeroEps {
+		rb.pending = append(rb.pending, pendingBatchOpen{
 			job:          job,
 			symbol:       sym,
-			short:        true,
-			scaleIn:      true,
-			prevWeight:   -shortWeight,
+			short:        wantShort,
+			prevWeight:   netPrevWeight,
 			targetWeight: targetW,
-			deltaWeight:  diff,
-			legalCost:    equity * diff,
+			deltaWeight:  absTarget,
+			legalCost:    rb.equity * absTarget,
 			priority:     prio,
 		})
+		return
 	}
+	diff := absTarget - sameWeight
+	if math.Abs(diff) < rb.drift || math.Abs(diff) <= rebalanceWeightZeroEps {
+		rb.res.SkippedDriftCount++
+		return
+	}
+	if diff < 0 {
+		rb.reduce(job, wantShort, side, sameWeight, targetW, diff)
+		return
+	}
+	rb.pending = append(rb.pending, pendingBatchOpen{
+		job:          job,
+		symbol:       sym,
+		short:        wantShort,
+		scaleIn:      true,
+		prevWeight:   side * sameWeight,
+		targetWeight: targetW,
+		deltaWeight:  diff,
+		legalCost:    rb.equity * diff,
+		priority:     prio,
+	})
+}
 
-	// Pass 2: sort pending entries by LegalCost descending, tie-broken by neutral BarPriority then symbol.
-	slices.SortFunc(pendingOpens, func(a, b pendingBatchOpen) int {
+// closeAll closes both legs of a job whose target is flat.
+func (rb *rebalancer) closeAll(job *strat.StratJob, short bool, netPrevWeight float64) {
+	err := job.Orders().Close(&strat.ExitReq{Tag: rb.tag, Dirt: core.OdDirtBoth})
+	if err != nil {
+		rb.res.ErrorCount++
+	} else {
+		rb.res.ClosedCount++
+	}
+	rb.res.Actions = append(rb.res.Actions, BatchRebalanceAction{
+		Symbol:       job.Ins.Symbol,
+		Kind:         RebalanceActionClose,
+		Short:        short,
+		PrevWeight:   netPrevWeight,
+		TargetWeight: 0,
+		DeltaWeight:  -netPrevWeight,
+		ExitRate:     1,
+		Err:          err,
+	})
+}
+
+// closeOpposite closes the leg opposite to the target side (a reversal when no same-side leg exists).
+// side is the target side sign (+1 long, -1 short); the closed leg carries the opposite sign.
+func (rb *rebalancer) closeOpposite(job *strat.StratJob, wantShort bool, side, oppWeight, targetW float64, reversal bool) {
+	dirt := core.OdDirtShort
+	if wantShort {
+		dirt = core.OdDirtLong
+	}
+	err := job.Orders().Close(&strat.ExitReq{Tag: rb.tag, Dirt: dirt})
+	if err != nil {
+		rb.res.ErrorCount++
+	} else {
+		rb.res.ClosedCount++
+		if reversal {
+			rb.res.ReversedCount++
+		}
+	}
+	rb.res.Actions = append(rb.res.Actions, BatchRebalanceAction{
+		Symbol:       job.Ins.Symbol,
+		Kind:         RebalanceActionClose,
+		Short:        !wantShort,
+		PrevWeight:   -side * oppWeight,
+		TargetWeight: targetW,
+		DeltaWeight:  side * oppWeight,
+		ExitRate:     1,
+		Err:          err,
+	})
+}
+
+// reduce partially closes an overweight same-side leg; diff is the negative |target| - |cur| distance.
+func (rb *rebalancer) reduce(job *strat.StratJob, wantShort bool, side, sameWeight, targetW, diff float64) {
+	dirt := core.OdDirtLong
+	if wantShort {
+		dirt = core.OdDirtShort
+	}
+	exitRate := clampExitRate((-diff) / sameWeight)
+	err := job.Orders().Close(&strat.ExitReq{Tag: rb.tag, Dirt: dirt, ExitRate: exitRate})
+	if err != nil {
+		rb.res.ErrorCount++
+	} else {
+		rb.res.ReducedCount++
+	}
+	rb.res.Actions = append(rb.res.Actions, BatchRebalanceAction{
+		Symbol:       job.Ins.Symbol,
+		Kind:         RebalanceActionReduce,
+		Short:        wantShort,
+		PrevWeight:   side * sameWeight,
+		TargetWeight: targetW,
+		DeltaWeight:  side * diff,
+		ExitRate:     exitRate,
+		Err:          err,
+	})
+}
+
+// pass2 sorts pending entries by LegalCost descending (ties: neutral BarPriority, then symbol) and opens them.
+func (rb *rebalancer) pass2() {
+	barMS := rb.barMS
+	slices.SortFunc(rb.pending, func(a, b pendingBatchOpen) int {
 		if math.Abs(a.legalCost-b.legalCost) > rebalanceCostTieEps {
 			return cmp.Compare(b.legalCost, a.legalCost)
 		}
@@ -382,42 +370,43 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 		}
 		return cmp.Compare(a.job.Ins.ID, b.job.Ins.ID)
 	})
-
-	for _, item := range pendingOpens {
-		if !isFinitePositive(item.legalCost) || item.legalCost < opts.MinCost {
-			res.SkippedDustCount++
+	for _, item := range rb.pending {
+		if !isFinitePositive(item.legalCost) || item.legalCost < rb.opts.MinCost {
+			rb.res.SkippedDustCount++
 			continue
 		}
-		req := buildRebalanceEnterReq(item.job, tag, item.short, item.legalCost, opts)
-		err := item.job.Orders().Open(req)
-		kind := RebalanceActionOpen
-		if item.scaleIn {
-			kind = RebalanceActionScaleIn
-		}
-		if err != nil {
-			res.ErrorCount++
-		} else if item.scaleIn {
-			res.ScaledInCount++
-		} else {
-			res.OpenedCount++
-		}
-		signedDelta := item.deltaWeight
-		if item.short {
-			signedDelta = -item.deltaWeight
-		}
-		res.Actions = append(res.Actions, BatchRebalanceAction{
-			Symbol:       item.symbol,
-			Kind:         kind,
-			Short:        item.short,
-			PrevWeight:   item.prevWeight,
-			TargetWeight: item.targetWeight,
-			DeltaWeight:  signedDelta,
-			LegalCost:    item.legalCost,
-			Err:          err,
-		})
+		rb.open(item)
 	}
+}
 
-	return res
+func (rb *rebalancer) open(item pendingBatchOpen) {
+	req := buildRebalanceEnterReq(item.job, rb.tag, item.short, item.legalCost, rb.opts)
+	err := item.job.Orders().Open(req)
+	kind := RebalanceActionOpen
+	if item.scaleIn {
+		kind = RebalanceActionScaleIn
+	}
+	if err != nil {
+		rb.res.ErrorCount++
+	} else if item.scaleIn {
+		rb.res.ScaledInCount++
+	} else {
+		rb.res.OpenedCount++
+	}
+	signedDelta := item.deltaWeight
+	if item.short {
+		signedDelta = -item.deltaWeight
+	}
+	rb.res.Actions = append(rb.res.Actions, BatchRebalanceAction{
+		Symbol:       item.symbol,
+		Kind:         kind,
+		Short:        item.short,
+		PrevWeight:   item.prevWeight,
+		TargetWeight: item.targetWeight,
+		DeltaWeight:  signedDelta,
+		LegalCost:    item.legalCost,
+		Err:          err,
+	})
 }
 
 // InverseVolWeights computes cross-sectional risk-parity target weights from directional/strength

@@ -25,7 +25,7 @@ func CrossVenueArbitrage(quotes []CrossVenueQuote, nowMS, maxAgeMS int64, units,
 		return CrossVenueOpportunity{}, false, fmt.Errorf("chan: invalid cross-venue limits")
 	}
 	for _, q := range quotes {
-		if q.Venue == "" || q.Asset == "" || q.Currency == "" || q.ObservedAtMS <= 0 || q.ObservedAtMS > nowMS || !stats.IsFinite(q.Bid) || !stats.IsFinite(q.Ask) || q.Bid <= 0 || q.Ask < q.Bid || !stats.IsFinite(q.BidSize) || q.BidSize < 0 || !stats.IsFinite(q.AskSize) || q.AskSize < 0 || !stats.IsFinite(q.FeeRate) || q.FeeRate < 0 || q.FeeRate >= 1 || !stats.IsFinite(q.AvailableCash) || q.AvailableCash < 0 || !stats.IsFinite(q.AvailableInventory) || q.AvailableInventory < 0 {
+		if !validCrossVenueQuote(q, nowMS) {
 			return CrossVenueOpportunity{}, false, fmt.Errorf("chan: invalid cross-venue quote")
 		}
 	}
@@ -33,10 +33,7 @@ func CrossVenueArbitrage(quotes []CrossVenueQuote, nowMS, maxAgeMS int64, units,
 	found := false
 	for _, buy := range quotes {
 		for _, sell := range quotes {
-			if buy.Venue == sell.Venue || buy.Asset != sell.Asset || buy.Currency != sell.Currency || nowMS-buy.ObservedAtMS > maxAgeMS || nowMS-sell.ObservedAtMS > maxAgeMS {
-				continue
-			}
-			if buy.AskSize < units || sell.BidSize < units || sell.AvailableInventory < units || buy.AvailableCash < units*buy.Ask*(1+buy.FeeRate) {
+			if !crossVenuePairEligible(buy, sell, nowMS, maxAgeMS, units) {
 				continue
 			}
 			gross := units * (sell.Bid - buy.Ask)
@@ -53,4 +50,17 @@ func CrossVenueArbitrage(quotes []CrossVenueQuote, nowMS, maxAgeMS int64, units,
 		}
 	}
 	return best, found, nil
+}
+
+func validCrossVenueQuote(q CrossVenueQuote, nowMS int64) bool {
+	return !(q.Venue == "" || q.Asset == "" || q.Currency == "" || q.ObservedAtMS <= 0 || q.ObservedAtMS > nowMS || !stats.IsFinite(q.Bid) || !stats.IsFinite(q.Ask) || q.Bid <= 0 || q.Ask < q.Bid || !stats.IsFinite(q.BidSize) || q.BidSize < 0 || !stats.IsFinite(q.AskSize) || q.AskSize < 0 || !stats.IsFinite(q.FeeRate) || q.FeeRate < 0 || q.FeeRate >= 1 || !stats.IsFinite(q.AvailableCash) || q.AvailableCash < 0 || !stats.IsFinite(q.AvailableInventory) || q.AvailableInventory < 0)
+}
+
+// crossVenuePairEligible reports whether buying at buy's ask and selling at sell's bid is possible: distinct
+// venues, same asset/currency, fresh quotes, enough displayed size, inventory and pre-funded cash for units.
+func crossVenuePairEligible(buy, sell CrossVenueQuote, nowMS, maxAgeMS int64, units float64) bool {
+	if buy.Venue == sell.Venue || buy.Asset != sell.Asset || buy.Currency != sell.Currency || nowMS-buy.ObservedAtMS > maxAgeMS || nowMS-sell.ObservedAtMS > maxAgeMS {
+		return false
+	}
+	return !(buy.AskSize < units || sell.BidSize < units || sell.AvailableInventory < units || buy.AvailableCash < units*buy.Ask*(1+buy.FeeRate))
 }

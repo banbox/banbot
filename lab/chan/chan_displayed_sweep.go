@@ -67,51 +67,81 @@ func PlanDisplayedSweep(books []DisplayedDepth, r DisplayedSweepRequest) (Displa
 	if len(books) == 0 || len(books) > 10000 || r.LocalVenue == "" || r.Instrument == "" || (r.Side != 1 && r.Side != -1) || !stats.IsFinite(r.Quantity) || r.Quantity <= 0 || r.SubmitMS < 0 || r.MaxAgeMS < 0 || (r.Kind != ISOLimitIOC && r.Kind != LocalMarketIOC) || (r.Kind == ISOLimitIOC && !stats.IsFinite(r.LimitPrice)) || (r.Kind == LocalMarketIOC && r.LimitPrice != 0) {
 		return out, errors.New("chan: invalid displayed sweep request")
 	}
-	seen := make(map[string]bool, len(books))
-	local := -1
-	var nbbo float64
-	hasNBBO := false
-	totalLevels := 0
 	out.SubmitMS = r.SubmitMS
+	scan, err := scanDisplayedBooks(books, r)
+	if err != nil {
+		return DisplayedSweepPlan{}, err
+	}
+	out.AvailableMS, out.ReceivedMS = scan.availableMS, scan.receivedMS
+	if scan.local < 0 || !scan.hasNBBO {
+		return DisplayedSweepPlan{}, errors.New("chan: local venue or protected NBBO missing")
+	}
+	if r.Kind == ISOLimitIOC {
+		planProtectedObligations(&out, books, r)
+	}
+	fillLocalLevels(&out, books[scan.local].Levels, scan.nbbo, r)
+	if !stats.IsFinite(out.LocalNotional) || !stats.IsFinite(out.LocalAveragePrice) || !stats.IsFinite(out.AdditionalProtectedQuantity) || !stats.IsFinite(out.AdditionalProtectedNotional) {
+		return DisplayedSweepPlan{}, errors.New("chan: displayed sweep arithmetic overflow")
+	}
+	return out, nil
+}
+
+// displayedBookScan is the validated summary of the supplied books.
+type displayedBookScan struct {
+	local                   int // index of the local venue book, -1 if absent
+	nbbo                    float64
+	hasNBBO                 bool
+	availableMS, receivedMS int64
+}
+
+// scanDisplayedBooks validates every book against the request and locates the local venue and protected NBBO.
+func scanDisplayedBooks(books []DisplayedDepth, r DisplayedSweepRequest) (displayedBookScan, error) {
+	scan := displayedBookScan{local: -1}
+	seen := make(map[string]bool, len(books))
+	totalLevels := 0
 	for i, b := range books {
 		if b.Venue == "" || seen[b.Venue] || b.Instrument != r.Instrument || b.EventMS < 0 || b.AvailableMS < b.EventMS || b.ReceivedMS < b.AvailableMS || b.ReceivedMS > r.SubmitMS || b.EventMS > r.SubmitMS || r.SubmitMS-b.EventMS > r.MaxAgeMS || len(b.Levels) == 0 {
-			return DisplayedSweepPlan{}, errors.New("chan: missing, stale or unavailable displayed book")
+			return scan, errors.New("chan: missing, stale or unavailable displayed book")
 		}
 		seen[b.Venue] = true
 		totalLevels += len(b.Levels)
 		if totalLevels > 100000 {
-			return DisplayedSweepPlan{}, errors.New("chan: displayed depth budget exceeded")
+			return scan, errors.New("chan: displayed depth budget exceeded")
 		}
 		for j, l := range b.Levels {
 			if !stats.IsFinite(l.Price) || !stats.IsFinite(l.Quantity) || l.Quantity <= 0 || (j > 0 && float64(r.Side)*(l.Price-b.Levels[j-1].Price) <= 0) {
-				return DisplayedSweepPlan{}, errors.New("chan: invalid or unordered displayed depth")
+				return scan, errors.New("chan: invalid or unordered displayed depth")
 			}
 		}
-		out.AvailableMS = max(out.AvailableMS, b.AvailableMS)
-		out.ReceivedMS = max(out.ReceivedMS, b.ReceivedMS)
+		scan.availableMS = max(scan.availableMS, b.AvailableMS)
+		scan.receivedMS = max(scan.receivedMS, b.ReceivedMS)
 		if b.Venue == r.LocalVenue {
-			local = i
+			scan.local = i
 		}
-		if b.Protected && (!hasNBBO || float64(r.Side)*(b.Levels[0].Price-nbbo) < 0) {
-			nbbo = b.Levels[0].Price
-			hasNBBO = true
-		}
-	}
-	if local < 0 || !hasNBBO {
-		return DisplayedSweepPlan{}, errors.New("chan: local venue or protected NBBO missing")
-	}
-	if r.Kind == ISOLimitIOC {
-		for _, b := range books {
-			l := b.Levels[0]
-			if b.Venue != r.LocalVenue && b.Protected && float64(r.Side)*(l.Price-r.LimitPrice) < 0 {
-				out.ProtectedOrders = append(out.ProtectedOrders, ProtectedSweepObligation{b.Venue, l.Price, l.Quantity, r.LimitPrice})
-				out.AdditionalProtectedQuantity += l.Quantity
-				out.AdditionalProtectedNotional += l.Price * l.Quantity
-			}
+		if b.Protected && (!scan.hasNBBO || float64(r.Side)*(b.Levels[0].Price-scan.nbbo) < 0) {
+			scan.nbbo = b.Levels[0].Price
+			scan.hasNBBO = true
 		}
 	}
+	return scan, nil
+}
+
+// planProtectedObligations adds the full top quotes of other protected venues that are superior to the ISO limit.
+func planProtectedObligations(out *DisplayedSweepPlan, books []DisplayedDepth, r DisplayedSweepRequest) {
+	for _, b := range books {
+		l := b.Levels[0]
+		if b.Venue != r.LocalVenue && b.Protected && float64(r.Side)*(l.Price-r.LimitPrice) < 0 {
+			out.ProtectedOrders = append(out.ProtectedOrders, ProtectedSweepObligation{b.Venue, l.Price, l.Quantity, r.LimitPrice})
+			out.AdditionalProtectedQuantity += l.Quantity
+			out.AdditionalProtectedNotional += l.Price * l.Quantity
+		}
+	}
+}
+
+// fillLocalLevels walks the local venue's levels up to the ISO limit (or the frozen NBBO for market IOC).
+func fillLocalLevels(out *DisplayedSweepPlan, levels []DisplayedLevel, nbbo float64, r DisplayedSweepRequest) {
 	remaining := r.Quantity
-	for _, l := range books[local].Levels {
+	for _, l := range levels {
 		if r.Kind == ISOLimitIOC && float64(r.Side)*(l.Price-r.LimitPrice) > 0 {
 			break
 		}
@@ -132,10 +162,6 @@ func PlanDisplayedSweep(books []DisplayedDepth, r DisplayedSweepRequest) (Displa
 		out.LocalAveragePrice = out.LocalNotional / out.LocalFilled
 		out.AveragePriceValid = true
 	}
-	if !stats.IsFinite(out.LocalNotional) || !stats.IsFinite(out.LocalAveragePrice) || !stats.IsFinite(out.AdditionalProtectedQuantity) || !stats.IsFinite(out.AdditionalProtectedNotional) {
-		return DisplayedSweepPlan{}, errors.New("chan: displayed sweep arithmetic overflow")
-	}
-	return out, nil
 }
 
 type DarkPoolAllocation struct {

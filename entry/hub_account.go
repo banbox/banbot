@@ -100,42 +100,17 @@ func decodeHubAccountConfig(request hub.HubAccountRegistration) (HubAccountConfi
 	if _, ok := sessionMarketType(request.Account.VenueSessionIdentity, c.Exchange, request.Env); !ok || len(c.Instruments) == 0 || len(c.Capital) == 0 {
 		return c, errors.New("hub: explicit venue session identity, instruments and strategy capital required")
 	}
-	if request.Env == core.RunEnvProd {
-		if c.Credential == nil || c.Credential.NoTrade || !c.PaperCash.IsZero() || !c.PaperFee.IsZero() || !c.PaperSlippage.IsZero() {
-			return c, errors.New("hub: production requires trading credentials and no paper settings")
-		}
-		secret := c.Credential.Secret(c.Exchange, core.RunEnvProd)
-		if secret.Empty() {
-			return c, errors.New("hub: missing production credentials")
-		}
-	} else if c.Credential != nil || c.Takeover != "" || !c.PaperCash.IsPositive() {
-		return c, errors.New("hub: dry_run requires positive simulated cash and forbids credentials or external takeover")
+	if err := checkHubAccountCredentials(c, request.Env); err != nil {
+		return c, err
 	}
-	symbols, ids := map[string]bool{}, map[string]bool{}
-	for _, unit := range c.Instruments {
-		if err := unit.Instrument.Validate(); err != nil {
-			return c, err
-		}
-		if unit.Symbol == "" || symbols[unit.Symbol] || ids[unit.Instrument.ID] {
-			return c, errors.New("hub: unique instruments required")
-		}
-		// every valuation the ledger knows is accepted; what it cannot carry live is refused by type
-		if err := ledgerSupports(unit.Instrument, nil, request.Account.SettlementDomain, request.Env != core.RunEnvProd); err != nil {
-			return c, err
-		}
-		symbols[unit.Symbol], ids[unit.Instrument.ID] = true, true
+	if err := checkHubAccountInstruments(c, request); err != nil {
+		return c, err
 	}
 	if !c.Risk.MarginRate.IsPositive() || c.Risk.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !c.Risk.MaxAccountMargin.IsPositive() || !c.Risk.MaxVirtualGross.IsPositive() || len(c.Risk.StrategyGrossLimits) != len(c.Capital) {
 		return c, errors.New("hub: explicit positive account and strategy risk limits required")
 	}
-	for _, unit := range c.Instruments {
-		if unit.Leverage < 0 || unit.Leverage > 125 || unit.Leverage > 0 && unit.Instrument.IsSpot() {
-			return c, errors.New("hub: declared instrument leverage must be between 1 and 125 and only for margined instruments")
-		}
-		// Account margin accounting must be at least as conservative as the venue.
-		if unit.Leverage > 0 && c.Risk.MarginRate.Mul(dnum.NewFromInt(int64(unit.Leverage))).LessThan(dnum.NewFromInt(1)) {
-			return c, fmt.Errorf("hub: instrument %s leverage %d requires margin_rate >= 1/%d", unit.Instrument.ID, unit.Leverage, unit.Leverage)
-		}
+	if err := checkHubAccountLeverage(c); err != nil {
+		return c, err
 	}
 	for id, capital := range c.Capital {
 		if id == "" || !capital.IsPositive() || !c.Risk.StrategyGrossLimits[id].IsPositive() {
@@ -143,6 +118,56 @@ func decodeHubAccountConfig(request hub.HubAccountRegistration) (HubAccountConfi
 		}
 	}
 	return c, nil
+}
+
+// checkHubAccountCredentials requires trading credentials without paper settings in prod, and simulated cash
+// without credentials or takeover in dry_run.
+func checkHubAccountCredentials(c HubAccountConfig, env string) error {
+	if env == core.RunEnvProd {
+		if c.Credential == nil || c.Credential.NoTrade || !c.PaperCash.IsZero() || !c.PaperFee.IsZero() || !c.PaperSlippage.IsZero() {
+			return errors.New("hub: production requires trading credentials and no paper settings")
+		}
+		secret := c.Credential.Secret(c.Exchange, core.RunEnvProd)
+		if secret.Empty() {
+			return errors.New("hub: missing production credentials")
+		}
+	} else if c.Credential != nil || c.Takeover != "" || !c.PaperCash.IsPositive() {
+		return errors.New("hub: dry_run requires positive simulated cash and forbids credentials or external takeover")
+	}
+	return nil
+}
+
+// checkHubAccountInstruments validates every declared instrument unit and that symbols and IDs are unique.
+func checkHubAccountInstruments(c HubAccountConfig, request hub.HubAccountRegistration) error {
+	symbols, ids := map[string]bool{}, map[string]bool{}
+	for _, unit := range c.Instruments {
+		if err := unit.Instrument.Validate(); err != nil {
+			return err
+		}
+		if unit.Symbol == "" || symbols[unit.Symbol] || ids[unit.Instrument.ID] {
+			return errors.New("hub: unique instruments required")
+		}
+		// every valuation the ledger knows is accepted; what it cannot carry live is refused by type
+		if err := ledgerSupports(unit.Instrument, nil, request.Account.SettlementDomain, request.Env != core.RunEnvProd); err != nil {
+			return err
+		}
+		symbols[unit.Symbol], ids[unit.Instrument.ID] = true, true
+	}
+	return nil
+}
+
+// checkHubAccountLeverage validates the declared instrument leverage against the account margin rate.
+func checkHubAccountLeverage(c HubAccountConfig) error {
+	for _, unit := range c.Instruments {
+		if unit.Leverage < 0 || unit.Leverage > 125 || unit.Leverage > 0 && unit.Instrument.IsSpot() {
+			return errors.New("hub: declared instrument leverage must be between 1 and 125 and only for margined instruments")
+		}
+		// Account margin accounting must be at least as conservative as the venue.
+		if unit.Leverage > 0 && c.Risk.MarginRate.Mul(dnum.NewFromInt(int64(unit.Leverage))).LessThan(dnum.NewFromInt(1)) {
+			return fmt.Errorf("hub: instrument %s leverage %d requires margin_rate >= 1/%d", unit.Instrument.ID, unit.Leverage, unit.Leverage)
+		}
+	}
+	return nil
 }
 
 // newHubAccountFactory creates no private clients until the first registration.

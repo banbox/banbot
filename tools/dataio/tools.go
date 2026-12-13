@@ -110,6 +110,69 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 	if len(rows) <= 1 {
 		return nil
 	}
+	klines, tfMSecs := parseKlineCSVRows(rows)
+	sort.Slice(klines, func(i, j int) bool {
+		return klines[i].Time < klines[j].Time
+	})
+	if len(klines) == 0 {
+		log.Warn("no valid kline rows in csv, skip", zap.String("id", exs.Symbol), zap.String("path", inPath))
+		return nil
+	}
+	startMS, endMS := klines[0].Time, klines[len(klines)-1].Time
+	timeFrame := utils2.SecsToTF(int(tfMSecs / 1000))
+	timeFrame, err = ormSeries.GetDownTF(timeFrame)
+	if err != nil {
+		log.Warn("get down tf fail", zap.Int64("ms", tfMSecs), zap.String("id", exs.Symbol),
+			zap.String("path", inPath), zap.String("error", err.Short()))
+		return nil
+	}
+	tfMSecs = int64(utils2.TFToSecs(timeFrame) * 1000)
+	// Filter non-trading time periods and trading volumes of 0
+	// 过滤非交易时间段，成交量为0的
+	// The non-trading stretches come from the instrument's calendar (none for one that trades around the
+	// clock). Load it for the imported range first; without a calendar nothing is filtered.
+	if calErr := deps.Symbols.Calendars().Ensure(deps.Context, orm.CalendarNeed{
+		Instruments: []*orm.Instrument{exs}, StartMS: startMS, EndMS: endMS + tfMSecs,
+	}); calErr != nil {
+		log.Warn("trading calendar does not cover the imported klines, non-trading time is not filtered",
+			zap.String("id", exs.Symbol), zap.String("error", calErr.Short()))
+	}
+	holes := orm.ClosedRanges(exs, startMS, endMS)
+	if len(holes) > 0 {
+		newKlines := filterKlinesByClosedRanges(klines, holes, tfMSecs, exs)
+		if len(newKlines) == 0 {
+			return nil
+		}
+		klines = newKlines
+	}
+	oldStart, oldEnd := ormSeries.On(sess).GetKlineRange(deps.Context, exs.ID, timeFrame)
+	if oldStart <= startMS && endMS <= oldEnd {
+		// 都已存在，无需写入
+		return nil
+	}
+	if oldStart > 0 {
+		newKlines := dropKlinesInRange(klines, oldStart, oldEnd)
+		if len(newKlines) == 0 {
+			return nil
+		}
+		klines = newKlines
+	}
+	startMS, endMS = klines[0].Time, klines[len(klines)-1].Time
+	log.Info("insert", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
+		zap.Int("num", len(klines)), zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)))
+	// K-line aggregation must preserve the zero-volume and sparse-bucket rules.
+	seriesRows := ormSeries.KLinesToSeries(exs, timeFrame, klines, nil, false, true)
+	num, err := ormSeries.On(sess).Insert(context.Background(), ormSeries.InsertRequest{TimeFrame: timeFrame, Ins: exs, Rows: seriesRows, AggBig: false})
+	if err == nil && num > 0 {
+		// insert data for big timeframes 插入更大周期
+		return aggBigSeriesWithSymbolState(deps.Symbols, sess, seriesRows, tfMSecs, exs, exchange)
+	}
+	return err
+}
+
+// parseKlineCSVRows converts csv rows into klines (rows with a zero time are skipped) and returns the smallest
+// positive gap between consecutive rows in milliseconds as the raw timeframe estimate.
+func parseKlineCSVRows(rows [][]string) ([]*banexg.Kline, int64) {
 	klines := make([]*banexg.Kline, 0, len(rows))
 	lastMS := int64(0)
 	tfMSecs := int64(math.MaxInt64)
@@ -142,142 +205,110 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 			BuyVolume: d,
 		})
 	}
-	sort.Slice(klines, func(i, j int) bool {
-		return klines[i].Time < klines[j].Time
-	})
-	if len(klines) == 0 {
-		log.Warn("no valid kline rows in csv, skip", zap.String("id", exs.Symbol), zap.String("path", inPath))
-		return nil
-	}
-	startMS, endMS := klines[0].Time, klines[len(klines)-1].Time
-	timeFrame := utils2.SecsToTF(int(tfMSecs / 1000))
-	timeFrame, err = ormSeries.GetDownTF(timeFrame)
-	if err != nil {
-		log.Warn("get down tf fail", zap.Int64("ms", tfMSecs), zap.String("id", exs.Symbol),
-			zap.String("path", inPath), zap.String("error", err.Short()))
-		return nil
-	}
-	tfMSecs = int64(utils2.TFToSecs(timeFrame) * 1000)
-	// Filter non-trading time periods and trading volumes of 0
-	// 过滤非交易时间段，成交量为0的
-	// The non-trading stretches come from the instrument's calendar (none for one that trades around the
-	// clock). Load it for the imported range first; without a calendar nothing is filtered.
-	if calErr := deps.Symbols.Calendars().Ensure(deps.Context, orm.CalendarNeed{
-		Instruments: []*orm.Instrument{exs}, StartMS: startMS, EndMS: endMS + tfMSecs,
-	}); calErr != nil {
-		log.Warn("trading calendar does not cover the imported klines, non-trading time is not filtered",
-			zap.String("id", exs.Symbol), zap.String("error", calErr.Short()))
-	}
-	holes := orm.ClosedRanges(exs, startMS, endMS)
+	return klines, tfMSecs
+}
+
+// filterKlinesByClosedRanges drops klines inside the closed (non-trading) ranges. Klines with volume inside a
+// closed range are merged into the nearest valid bar (within 10 bars).
+func filterKlinesByClosedRanges(klines []*banexg.Kline, holes [][2]int64, tfMSecs int64, exs *orm.Instrument) []*banexg.Kline {
 	holeNum := len(holes)
-	if holeNum > 0 {
-		newKlines := make([]*banexg.Kline, 0, len(klines))
-		hi := 0
-		var half *banexg.Kline
-		unExpNum := 0
-		dayMSecs := int64(utils2.TFToSecs("1d") * 1000)
-		for i, k := range klines {
-			for hi < holeNum && holes[hi][1] <= k.Time {
-				if unExpNum > 0 {
-					h := holes[hi]
-					if h[1]-h[0] >= dayMSecs {
-						// Non-trading period exceeds 1 day
-						// 非交易时间段超过1天
-						expNum := int((h[1] - h[0]) / tfMSecs)
-						if unExpNum*20 > expNum {
-							// During non-trading hours, if the number of valid bars is at least 5%, a warning will be output
-							// 非交易时间内，有效bar数量至少5%，则输出警告
-							log.Warn("find klines in non-trade time", zap.Int32("sid", exs.ID),
-								zap.Int("num", unExpNum), zap.Time("start", time.UnixMilli(h[0])),
-								zap.Time("end", time.UnixMilli(h[1])))
-						} else if unExpNum > 20 {
-							half = nil
-						}
-					}
-					unExpNum = 0
-				}
-				hi += 1
+	newKlines := make([]*banexg.Kline, 0, len(klines))
+	hi := 0
+	var half *banexg.Kline
+	unExpNum := 0
+	dayMSecs := int64(utils2.TFToSecs("1d") * 1000)
+	for i, k := range klines {
+		for hi < holeNum && holes[hi][1] <= k.Time {
+			if unExpNum > 0 {
+				half = settleClosedRange(holes[hi], unExpNum, tfMSecs, dayMSecs, exs, half)
+				unExpNum = 0
 			}
-			if hi >= holeNum {
-				newKlines = append(newKlines, klines[i:]...)
-				break
+			hi += 1
+		}
+		if hi >= holeNum {
+			newKlines = append(newKlines, klines[i:]...)
+			break
+		}
+		if half != nil {
+			// There are extra ones in front, merge them together.
+			// 有前面额外的，合并到一起
+			if k.High < half.High {
+				k.High = half.High
 			}
-			if half != nil {
-				// There are extra ones in front, merge them together.
-				// 有前面额外的，合并到一起
-				if k.High < half.High {
-					k.High = half.High
-				}
-				if k.Low > half.Low {
-					k.Low = half.Low
-				}
-				k.Open = half.Open
-				k.Volume += half.Volume
-				half = nil
+			if k.Low > half.Low {
+				k.Low = half.Low
 			}
-			h := holes[hi]
-			if k.Time < h[0] {
-				// 有效时间内
-				newKlines = append(newKlines, k)
-			} else if k.Volume > 0 {
-				// During non-trading hours, but there is trading volume, it will be merged into the most recent valid bar.
-				// 非交易时间段内，但有成交量，合并到最近有效bar
-				unExpNum += 1
-				if h[1]-k.Time < k.Time-h[0] {
-					//离后面更近，合并到下一个
-					if h[1]-k.Time < tfMSecs*10 {
-						half = k
-					}
-				} else if len(newKlines) > 0 {
-					// 离前面更近，合并到上一个（最多10个）
-					p := newKlines[len(newKlines)-1]
-					if k.Time-p.Time < tfMSecs*10 {
-						if p.High < k.High {
-							p.High = k.High
-						}
-						if p.Low > k.Low {
-							p.Low = k.Low
-						}
-						p.Close = k.Close
-						p.Volume += k.Volume
-						p.BuyVolume = k.BuyVolume
-					}
+			k.Open = half.Open
+			k.Volume += half.Volume
+			half = nil
+		}
+		h := holes[hi]
+		if k.Time < h[0] {
+			// 有效时间内
+			newKlines = append(newKlines, k)
+		} else if k.Volume > 0 {
+			// During non-trading hours, but there is trading volume, it will be merged into the most recent valid bar.
+			// 非交易时间段内，但有成交量，合并到最近有效bar
+			unExpNum += 1
+			if h[1]-k.Time < k.Time-h[0] {
+				//离后面更近，合并到下一个
+				if h[1]-k.Time < tfMSecs*10 {
+					half = k
 				}
+			} else if len(newKlines) > 0 {
+				// 离前面更近，合并到上一个（最多10个）
+				mergeKlineIntoPrev(newKlines[len(newKlines)-1], k, tfMSecs)
 			}
 		}
-		if len(newKlines) == 0 {
-			return nil
+	}
+	return newKlines
+}
+
+// settleClosedRange reports (or discards the pending half bar) once a closed range that received
+// unExpNum off-hours bars has been passed, and returns the updated pending half bar.
+func settleClosedRange(h [2]int64, unExpNum int, tfMSecs, dayMSecs int64, exs *orm.Instrument, half *banexg.Kline) *banexg.Kline {
+	if h[1]-h[0] >= dayMSecs {
+		// Non-trading period exceeds 1 day
+		// 非交易时间段超过1天
+		expNum := int((h[1] - h[0]) / tfMSecs)
+		if unExpNum*20 > expNum {
+			// During non-trading hours, if the number of valid bars is at least 5%, a warning will be output
+			// 非交易时间内，有效bar数量至少5%，则输出警告
+			log.Warn("find klines in non-trade time", zap.Int32("sid", exs.ID),
+				zap.Int("num", unExpNum), zap.Time("start", time.UnixMilli(h[0])),
+				zap.Time("end", time.UnixMilli(h[1])))
+		} else if unExpNum > 20 {
+			half = nil
 		}
-		klines = newKlines
 	}
-	oldStart, oldEnd := ormSeries.On(sess).GetKlineRange(deps.Context, exs.ID, timeFrame)
-	if oldStart <= startMS && endMS <= oldEnd {
-		// 都已存在，无需写入
-		return nil
+	return half
+}
+
+// mergeKlineIntoPrev folds an off-hours kline into the previous valid bar when it is within 10 bars of it.
+func mergeKlineIntoPrev(p, k *banexg.Kline, tfMSecs int64) {
+	if k.Time-p.Time >= tfMSecs*10 {
+		return
 	}
-	if oldStart > 0 {
-		newKlines := make([]*banexg.Kline, 0, len(klines))
-		for _, k := range klines {
-			if k.Time < oldStart || k.Time >= oldEnd {
-				newKlines = append(newKlines, k)
-			}
+	if p.High < k.High {
+		p.High = k.High
+	}
+	if p.Low > k.Low {
+		p.Low = k.Low
+	}
+	p.Close = k.Close
+	p.Volume += k.Volume
+	p.BuyVolume = k.BuyVolume
+}
+
+// dropKlinesInRange keeps only klines outside [oldStart, oldEnd).
+func dropKlinesInRange(klines []*banexg.Kline, oldStart, oldEnd int64) []*banexg.Kline {
+	newKlines := make([]*banexg.Kline, 0, len(klines))
+	for _, k := range klines {
+		if k.Time < oldStart || k.Time >= oldEnd {
+			newKlines = append(newKlines, k)
 		}
-		if len(newKlines) == 0 {
-			return nil
-		}
-		klines = newKlines
 	}
-	startMS, endMS = klines[0].Time, klines[len(klines)-1].Time
-	log.Info("insert", zap.String("symbol", exs.Symbol), zap.Int32("sid", exs.ID),
-		zap.Int("num", len(klines)), zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)))
-	// K-line aggregation must preserve the zero-volume and sparse-bucket rules.
-	seriesRows := ormSeries.KLinesToSeries(exs, timeFrame, klines, nil, false, true)
-	num, err := ormSeries.On(sess).Insert(context.Background(), ormSeries.InsertRequest{TimeFrame: timeFrame, Ins: exs, Rows: seriesRows, AggBig: false})
-	if err == nil && num > 0 {
-		// insert data for big timeframes 插入更大周期
-		return aggBigSeriesWithSymbolState(deps.Symbols, sess, seriesRows, tfMSecs, exs, exchange)
-	}
-	return err
+	return newKlines
 }
 
 func aggBigSeriesWithSymbolState(symbols *ormCatalog.Catalog, sess *ormStorage.Queries, rows []*orm.DataSeries, tfMSecs int64, exs *orm.Instrument,
@@ -1436,9 +1467,6 @@ func TestKLineConsistency(path string, deps KlineConsistencyDeps) error {
 	if deps.Location == nil {
 		deps.Location = btime.HostLocation()
 	}
-	formatTime := func(ms int64, layout string) string {
-		return time.UnixMilli(ms).In(deps.Location).Format(layout)
-	}
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -1447,114 +1475,7 @@ func TestKLineConsistency(path string, deps KlineConsistencyDeps) error {
 
 	registerConsistencyGobTypes()
 	dec := gob.NewDecoder(file)
-	gpKlines := make(map[string][]*banexg.Kline) // map[pair_tf]klines
-	endMS := int64(0)
-	totalNum := 0
-	printStat := func() error {
-		for key, arr := range gpKlines {
-			envKeyArr := strings.Split(key, "_")
-			if len(envKeyArr) != 2 || len(arr) == 0 || endMS == 0 {
-				continue
-			}
-			symbol, tf := envKeyArr[0], envKeyArr[1]
-			tfMSecs := int64(utils2.TFToSecs(tf)) * 1000
-			if tfMSecs <= 0 {
-				return fmt.Errorf("invalid timeframe %q", tf)
-			}
-			var exs *orm.Instrument
-			var symbolErr *errs.Error
-			if deps.Market != nil {
-				exs, symbolErr = deps.Symbols.ResolveIn(deps.Market, symbol)
-			} else {
-				exs, symbolErr = deps.Symbols.Resolve(symbol)
-			}
-			if symbolErr != nil {
-				return symbolErr
-			}
-			startMS := arr[0].Time
-			_, localBars, err2 := download.On(deps.Queries).GetOHLCV(exs, tf, startMS, endMS, 0, false)
-			if err2 != nil {
-				return err2
-			}
-			ida := 0
-			ka := arr[0]
-			for _, view := range localBars {
-				if view.Time < ka.Time {
-					continue
-				}
-				for view.Time > ka.Time && ida+1 < len(arr) {
-					// 本地有K线，实盘无K线；
-					ida += 1
-					ka = arr[ida]
-				}
-				if view.Time > ka.Time {
-					// 没有更多实盘K线
-					break
-				}
-				// 时间相同，比较K线是否相同
-				openDiff := math.Abs(view.Open-ka.Open) / max(view.Open, ka.Open)
-				highDiff := math.Abs(view.High-ka.High) / max(view.High, ka.High)
-				lowDiff := math.Abs(view.Low-ka.Low) / max(view.Low, ka.Low)
-				closeDiff := math.Abs(view.Close-ka.Close) / max(view.Close, ka.Close)
-				volDiff := math.Abs(view.Volume-ka.Volume) / max(view.Volume, ka.Volume)
-				infoDiff := math.Abs(view.BuyVolume-ka.BuyVolume) / max(view.BuyVolume, ka.BuyVolume)
-				var fields []string
-				if openDiff > 0.01 {
-					fields = append(fields, fmt.Sprintf("open: %f - %f", view.Open, ka.Open))
-				}
-				if highDiff > 0.01 {
-					fields = append(fields, fmt.Sprintf("high: %f - %f", view.High, ka.High))
-				}
-				if lowDiff > 0.01 {
-					fields = append(fields, fmt.Sprintf("low: %f - %f", view.Low, ka.Low))
-				}
-				if closeDiff > 0.01 {
-					fields = append(fields, fmt.Sprintf("close: %f - %f", view.Close, ka.Close))
-				}
-				if volDiff > 0.01 {
-					fields = append(fields, fmt.Sprintf("vol: %f - %f", view.Volume, ka.Volume))
-				}
-				if infoDiff > 0.01 {
-					fields = append(fields, fmt.Sprintf("info: %f - %f", view.BuyVolume, ka.BuyVolume))
-				}
-				if len(fields) > 0 {
-					curDateStr := formatTime(ka.Time, core.DefaultDateFmt)
-					fmt.Printf("%s[%d] kline diff %s: %s\n", key, ida, curDateStr, strings.Join(fields, ", "))
-				}
-				ida += 1
-				if ida < len(arr) {
-					ka = arr[ida]
-				} else {
-					break
-				}
-			}
-			num := (endMS - startMS) / tfMSecs
-			checkLacks := func(bars []*banexg.Kline) []int {
-				var flags = make([]int, num)
-				for _, b := range bars {
-					idx := int((b.Time - startMS) / tfMSecs)
-					if idx >= 0 && idx < len(flags) {
-						flags[idx] = 1
-					}
-				}
-				var res = make([]int, 0, num)
-				for i, f := range flags {
-					if f == 0 {
-						res = append(res, i)
-					}
-				}
-				return res
-			}
-			endDateStr := formatTime(endMS, core.DefaultDateFmt)
-			startDateStr := formatTime(startMS, core.DefaultDateFmt)
-			liveLacks := checkLacks(arr)
-			localLacks := checkLacks(localBars)
-			fmt.Printf("%s %s - %s, live: %v, local: %v\n",
-				key, startDateStr, endDateStr, liveLacks, localLacks)
-		}
-		fmt.Printf("total: %v, pairs: %d \n\n", totalNum, len(gpKlines))
-		return nil
-	}
+	cc := &klineConsistencyCheck{deps: deps, gpKlines: make(map[string][]*banexg.Kline)}
 	for {
 		var rows []*orm.DumpRow
 		err = dec.Decode(&rows)
@@ -1568,60 +1489,211 @@ func TestKLineConsistency(path string, deps KlineConsistencyDeps) error {
 			if row == nil {
 				continue
 			}
-			if row.Type == orm.DumpStartUp {
-				err = printStat()
-				if err != nil {
-					return err
-				}
-				dateStr := formatTime(row.Time, core.DefaultDateFmt)
-				deps.Logger.Info("bot start up", zap.String("date", dateStr))
-				gpKlines = make(map[string][]*banexg.Kline)
-				endMS = int64(0)
-				totalNum = 0
-				continue
-			} else if row.Type != orm.DumpKline {
-				dateStr := formatTime(row.Time, core.DefaultDateFmt+".000")
-				valStr := "nil"
-				if row.Val != nil {
-					valStr, err = utils2.MarshalString(row.Val)
-				}
-				if err != nil {
-					fmt.Printf("%s %s Err:%v\n", dateStr, row.Type, err)
-				} else {
-					fmt.Printf("%s %s %v\n", dateStr, row.Type, valStr)
-				}
-				continue
+			if err = cc.handleRow(row); err != nil {
+				return err
 			}
-			var kline *banexg.Kline
-			switch v := row.Val.(type) {
-			case banexg.Kline:
-				kline = &v
-			case *banexg.Kline:
-				kline = v
-			default:
-				fmt.Printf("Invalid K-line value type %T for row: %+v\n", row.Val, row)
-				continue
-			}
-			totalNum += 1
-			endMS = row.Time
-
-			envKeyArr := strings.Split(row.Key, "_")
-			if len(envKeyArr) != 2 {
-				fmt.Printf("Invalid K-line key %q\n", row.Key)
-				continue
-			}
-			symbol, tf := envKeyArr[0], envKeyArr[1]
-
-			tfMSecs := int64(utils2.TFToSecs(tf)) * 1000
-			timeDiff := float64(row.Time-kline.Time-tfMSecs) / 60000
-			if timeDiff > 1 {
-				fmt.Printf("K-line time (%d) differs from row time (%d) by more than 1 minute for symbol %s timeframe %s\n",
-					kline.Time, row.Time, symbol, envKeyArr[1])
-			}
-
-			arr, _ := gpKlines[row.Key]
-			gpKlines[row.Key] = append(arr, kline)
 		}
 	}
-	return printStat()
+	return cc.printStat()
+}
+
+// klineConsistencyCheck accumulates the dump's klines of one bot run until the next start-up row (or the end of
+// the dump), then compares them with the stored bars.
+type klineConsistencyCheck struct {
+	deps     KlineConsistencyDeps
+	gpKlines map[string][]*banexg.Kline // map[pair_tf]klines
+	endMS    int64
+	totalNum int
+}
+
+func (c *klineConsistencyCheck) formatTime(ms int64, layout string) string {
+	return time.UnixMilli(ms).In(c.deps.Location).Format(layout)
+}
+
+// handleRow processes one dump row: a start-up row flushes and resets the run, other non-kline rows are
+// printed, kline rows are collected per pair_tf key.
+func (c *klineConsistencyCheck) handleRow(row *orm.DumpRow) error {
+	if row.Type == orm.DumpStartUp {
+		if err := c.printStat(); err != nil {
+			return err
+		}
+		dateStr := c.formatTime(row.Time, core.DefaultDateFmt)
+		c.deps.Logger.Info("bot start up", zap.String("date", dateStr))
+		c.gpKlines = make(map[string][]*banexg.Kline)
+		c.endMS = int64(0)
+		c.totalNum = 0
+		return nil
+	} else if row.Type != orm.DumpKline {
+		var err error
+		dateStr := c.formatTime(row.Time, core.DefaultDateFmt+".000")
+		valStr := "nil"
+		if row.Val != nil {
+			valStr, err = utils2.MarshalString(row.Val)
+		}
+		if err != nil {
+			fmt.Printf("%s %s Err:%v\n", dateStr, row.Type, err)
+		} else {
+			fmt.Printf("%s %s %v\n", dateStr, row.Type, valStr)
+		}
+		return nil
+	}
+	var kline *banexg.Kline
+	switch v := row.Val.(type) {
+	case banexg.Kline:
+		kline = &v
+	case *banexg.Kline:
+		kline = v
+	default:
+		fmt.Printf("Invalid K-line value type %T for row: %+v\n", row.Val, row)
+		return nil
+	}
+	c.totalNum += 1
+	c.endMS = row.Time
+
+	envKeyArr := strings.Split(row.Key, "_")
+	if len(envKeyArr) != 2 {
+		fmt.Printf("Invalid K-line key %q\n", row.Key)
+		return nil
+	}
+	symbol, tf := envKeyArr[0], envKeyArr[1]
+
+	tfMSecs := int64(utils2.TFToSecs(tf)) * 1000
+	timeDiff := float64(row.Time-kline.Time-tfMSecs) / 60000
+	if timeDiff > 1 {
+		fmt.Printf("K-line time (%d) differs from row time (%d) by more than 1 minute for symbol %s timeframe %s\n",
+			kline.Time, row.Time, symbol, envKeyArr[1])
+	}
+
+	arr, _ := c.gpKlines[row.Key]
+	c.gpKlines[row.Key] = append(arr, kline)
+	return nil
+}
+
+func (c *klineConsistencyCheck) printStat() error {
+	for key, arr := range c.gpKlines {
+		if err := c.checkPair(key, arr); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("total: %v, pairs: %d \n\n", c.totalNum, len(c.gpKlines))
+	return nil
+}
+
+// checkPair compares the dump klines of one pair_tf key with the stored bars and prints the differences and
+// the missing bar indexes on both sides.
+func (c *klineConsistencyCheck) checkPair(key string, arr []*banexg.Kline) error {
+	envKeyArr := strings.Split(key, "_")
+	if len(envKeyArr) != 2 || len(arr) == 0 || c.endMS == 0 {
+		return nil
+	}
+	endMS := c.endMS
+	symbol, tf := envKeyArr[0], envKeyArr[1]
+	tfMSecs := int64(utils2.TFToSecs(tf)) * 1000
+	if tfMSecs <= 0 {
+		return fmt.Errorf("invalid timeframe %q", tf)
+	}
+	var exs *orm.Instrument
+	var symbolErr *errs.Error
+	if c.deps.Market != nil {
+		exs, symbolErr = c.deps.Symbols.ResolveIn(c.deps.Market, symbol)
+	} else {
+		exs, symbolErr = c.deps.Symbols.Resolve(symbol)
+	}
+	if symbolErr != nil {
+		return symbolErr
+	}
+	startMS := arr[0].Time
+	_, localBars, err2 := download.On(c.deps.Queries).GetOHLCV(exs, tf, startMS, endMS, 0, false)
+	if err2 != nil {
+		return err2
+	}
+	c.printKlineDiffs(key, arr, localBars)
+	num := (endMS - startMS) / tfMSecs
+	endDateStr := c.formatTime(endMS, core.DefaultDateFmt)
+	startDateStr := c.formatTime(startMS, core.DefaultDateFmt)
+	liveLacks := lackedBarIndexes(arr, startMS, tfMSecs, num)
+	localLacks := lackedBarIndexes(localBars, startMS, tfMSecs, num)
+	fmt.Printf("%s %s - %s, live: %v, local: %v\n",
+		key, startDateStr, endDateStr, liveLacks, localLacks)
+	return nil
+}
+
+// printKlineDiffs walks the stored bars against the dump klines and prints every bar whose fields differ by
+// more than 1%.
+func (c *klineConsistencyCheck) printKlineDiffs(key string, arr []*banexg.Kline, localBars []*banexg.Kline) {
+	ida := 0
+	ka := arr[0]
+	for _, view := range localBars {
+		if view.Time < ka.Time {
+			continue
+		}
+		for view.Time > ka.Time && ida+1 < len(arr) {
+			// 本地有K线，实盘无K线；
+			ida += 1
+			ka = arr[ida]
+		}
+		if view.Time > ka.Time {
+			// 没有更多实盘K线
+			break
+		}
+		// 时间相同，比较K线是否相同
+		if fields := klineDiffFields(view, ka); len(fields) > 0 {
+			curDateStr := c.formatTime(ka.Time, core.DefaultDateFmt)
+			fmt.Printf("%s[%d] kline diff %s: %s\n", key, ida, curDateStr, strings.Join(fields, ", "))
+		}
+		ida += 1
+		if ida < len(arr) {
+			ka = arr[ida]
+		} else {
+			break
+		}
+	}
+}
+
+// klineDiffFields lists the fields whose relative difference between the stored bar and the dump kline exceeds 1%.
+func klineDiffFields(view, ka *banexg.Kline) []string {
+	openDiff := math.Abs(view.Open-ka.Open) / max(view.Open, ka.Open)
+	highDiff := math.Abs(view.High-ka.High) / max(view.High, ka.High)
+	lowDiff := math.Abs(view.Low-ka.Low) / max(view.Low, ka.Low)
+	closeDiff := math.Abs(view.Close-ka.Close) / max(view.Close, ka.Close)
+	volDiff := math.Abs(view.Volume-ka.Volume) / max(view.Volume, ka.Volume)
+	infoDiff := math.Abs(view.BuyVolume-ka.BuyVolume) / max(view.BuyVolume, ka.BuyVolume)
+	var fields []string
+	if openDiff > 0.01 {
+		fields = append(fields, fmt.Sprintf("open: %f - %f", view.Open, ka.Open))
+	}
+	if highDiff > 0.01 {
+		fields = append(fields, fmt.Sprintf("high: %f - %f", view.High, ka.High))
+	}
+	if lowDiff > 0.01 {
+		fields = append(fields, fmt.Sprintf("low: %f - %f", view.Low, ka.Low))
+	}
+	if closeDiff > 0.01 {
+		fields = append(fields, fmt.Sprintf("close: %f - %f", view.Close, ka.Close))
+	}
+	if volDiff > 0.01 {
+		fields = append(fields, fmt.Sprintf("vol: %f - %f", view.Volume, ka.Volume))
+	}
+	if infoDiff > 0.01 {
+		fields = append(fields, fmt.Sprintf("info: %f - %f", view.BuyVolume, ka.BuyVolume))
+	}
+	return fields
+}
+
+// lackedBarIndexes returns the indexes in [0, num) that no bar covers.
+func lackedBarIndexes(bars []*banexg.Kline, startMS, tfMSecs, num int64) []int {
+	var flags = make([]int, num)
+	for _, b := range bars {
+		idx := int((b.Time - startMS) / tfMSecs)
+		if idx >= 0 && idx < len(flags) {
+			flags[idx] = 1
+		}
+	}
+	var res = make([]int, 0, num)
+	for i, f := range flags {
+		if f == 0 {
+			res = append(res, i)
+		}
+	}
+	return res
 }
