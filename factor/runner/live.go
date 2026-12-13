@@ -54,7 +54,7 @@ type Live struct {
 	liveStarted             bool
 }
 
-func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error) {
+func NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out Output) (*Live, error) {
 	var err error
 	c, err = CloneConfig(c)
 	if err != nil {
@@ -79,7 +79,7 @@ func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)
 	if c.Observers == nil {
 		c.Observers = &RunObservers{}
 	}
-	if c.Fin, err = resolveFinSource(context.Background(), c, plan, true); err != nil {
+	if c.Fin, err = resolveFinSource(ctx, c, plan, true); err != nil {
 		return nil, err
 	}
 	engine, err := newDecisionEngine(c, plan, combo)
@@ -104,7 +104,7 @@ func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)
 			return nil, errors.New("runner: live policy requires allocation-capable account sink")
 		}
 	}
-	life, cancel := context.WithCancel(context.Background())
+	life, cancel := context.WithCancel(ctx)
 	return &Live{c: c, sink: sink, out: out, clock: clock, engine: engine, policy: policy, rows: map[fcore.StreamKey]fstore.VersionRecord{}, quotes: map[int32]backtest.Quote{}, ctx: life, cancel: cancel, joined: make(chan struct{})}, nil
 }
 func (l *Live) Inputs() []fcore.InputSpec             { return l.engine.plan.Inputs() }
@@ -661,7 +661,7 @@ func (l *Live) prepareRound(decision, cutoff int64) (fcore.SnapshotSpec, fcore.R
 	if err != nil {
 		return spec, token, err
 	}
-	token, err = l.barrier.Begin(l.engine.plan.Hash(), spec, needs, decision+l.c.ExpiryMS)
+	token, err = l.barrier.Begin(l.ctx, l.engine.plan.Hash(), spec, needs, decision+l.c.ExpiryMS)
 	if err != nil {
 		return spec, token, err
 	}

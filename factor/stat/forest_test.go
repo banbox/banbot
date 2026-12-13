@@ -2,6 +2,7 @@ package stat
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"math"
 	"testing"
@@ -154,11 +155,11 @@ func TestAFMLForestBalancedSubsampleAndSequentialSampling(t *testing.T) {
 	}
 	p, _ = balanced.PredictProbability([]float64{1})
 	afmlNear(t, p, .5)
-	sequential, err := TrainSequentialBootstrapForest(x, y, nil, c, 102, spans)
+	sequential, err := TrainSequentialBootstrapForest(context.Background(), x, y, nil, c, 102, spans)
 	if err != nil {
 		t.Fatal(err)
 	}
-	copy, err := TrainSequentialBootstrapForest(x, y, nil, c, 102, spans)
+	copy, err := TrainSequentialBootstrapForest(context.Background(), x, y, nil, c, 102, spans)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestAFMLForestBalancedSubsampleAndSequentialSampling(t *testing.T) {
 	}
 	p, _ = sequential.PredictProbability([]float64{1})
 	afmlNear(t, p, .5)
-	if _, err = TrainSequentialBootstrapForest(x, y, nil, c, 101, spans); err == nil {
+	if _, err = TrainSequentialBootstrapForest(context.Background(), x, y, nil, c, 101, spans); err == nil {
 		t.Fatal("invalid event lifespan accepted")
 	}
 }

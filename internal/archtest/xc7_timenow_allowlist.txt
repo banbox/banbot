@@ -49,7 +49,6 @@ execution/venue/banexg_funding.go 1  # wall-clock: live account hub/venue (not o
 execution/venue/banexg_limit_price.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/market_stream.go 4  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/settle_host.go 2  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-factor/account/hub_account_application.go 1  # pending cleanup
 fsx/file_util.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 internal/lifecycle/journal.go 4  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 lab/afml/afml_pin.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
@@ -88,7 +87,7 @@ rpc/telegram_runtime.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (
 script/engine.go 4  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 script/events.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 script/store.go 2  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-strat/base.go 1  # pending cleanup: strat is being restructured, clean up after its split lands
+strat/base.go 1  # wall-clock: output date stamp of a strategy with no bound runtime clock (a bound job always stamps with the runtime clock)
 web/approval/dispatch.go 4  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
 web/approval/flow.go 5  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)
 web/approval/policy.go 1  # wall-clock: HTTP/WS deadlines, audit and approval stamps (live web layer)

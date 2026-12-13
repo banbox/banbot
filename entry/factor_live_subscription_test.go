@@ -49,7 +49,7 @@ func TestFactorLiveKlinePlanRetainsFieldsTimeFramesAndAllPools(t *testing.T) {
 	for _, priceTF := range []string{"1m", "1h"} {
 		t.Run(priceTF, func(t *testing.T) {
 			c.Prices = runner.PriceStream{Source: "kline", TimeFrame: priceTF, Field: "mark"}
-			engine, err := runner.NewLive(c, subscriptionPlanSink{}, func() int64 { return 3600002 }, nil)
+			engine, err := runner.NewLive(context.Background(), c, subscriptionPlanSink{}, func() int64 { return 3600002 }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,6 +1,7 @@
 package afml
 
 import (
+	"context"
 	"errors"
 	"math"
 	"math/rand"
@@ -100,7 +101,7 @@ func BootstrapReturnWeights(close []float64, spans []stat.EventSpan, draws []int
 // visible at fit time. MaxWork bounds conservative sampling/span visits and
 // split comparisons before fitting. No class substitution or global fixed
 // sample weights is applied; each bag re-estimates the attribution itself.
-func TrainSequentialBaggedClassifier(features [][]float64, labels []int, close []float64, spans []stat.EventSpan, config SequentialBaggingConfig) (*SequentialBaggedClassifier, error) {
+func TrainSequentialBaggedClassifier(ctx context.Context, features [][]float64, labels []int, close []float64, spans []stat.EventSpan, config SequentialBaggingConfig) (*SequentialBaggedClassifier, error) {
 	if len(features) == 0 || len(features) != len(labels) || len(spans) != len(labels) || len(features[0]) == 0 {
 		return nil, errors.New("afml: invalid sequential classifier dimensions")
 	}
@@ -136,7 +137,7 @@ func TrainSequentialBaggedClassifier(features [][]float64, labels []int, close [
 	model := &SequentialBaggedClassifier{columns: columns}
 	rng := rand.New(rand.NewSource(config.Seed))
 	for tree := 0; tree < config.Trees; tree++ {
-		draws, err := stat.SequentialBootstrap(len(close), spans, drawCount, rng.Int63())
+		draws, err := stat.SequentialBootstrap(ctx, len(close), spans, drawCount, rng.Int63())
 		if err != nil {
 			return nil, err
 		}

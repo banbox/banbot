@@ -65,7 +65,7 @@
 | `fin_input.go` | 基本面叶子 `Fin(statement, period, field, tf, maxAgeMS)` / `FinSourceField`（算子 `fin-field`，`Field` 为 `name[@prev\|yoy\|growth\|yoy_growth]`，元字段 `period_end`/`pub_ms`/`age_ms`）；`Plan.FinInputs()` 汇总每个报表视图需要的字段；`FinSet`（不可变时间线集合）、`FinSource` 接口（`FinStore`、`FinLoader`/`LoadFinSet` 在 `factor/inputs`）；逐标的游标状态 `finAssetState` 与取值 `finValue` |
 | `membership_input.go` | 成分输入 `MembershipSource`（`*orm.MembershipIndex` 满足）；布尔叶子 `Member`/`IndexMember`/`FlagMember`；按分类体系的行业组算子 `SectorDemeanBy`/`SectorZScoreBy`/`SectorRankBy`/`SectorPctRankBy` |
 | `stale.go` | 混合日历的陈旧标记：`StaleFlag`（as-of 流在当前决策区间内没有新 bar 时为 1）与 `Fresh`（被标记时输出 `Stale`） |
-| `barrier.go` | `RoundBarrier`：一个决策轮的 Begin/Observe/Freeze/Compute/Cancel/Stop |
+| `barrier.go` | `RoundBarrier`：一个决策轮的 Begin(parent ctx，轮次 ctx 派生自它)/Observe/Freeze/Compute/Cancel/Stop |
 
 ### factor/inputs（finputs，外部输入）
 
@@ -149,7 +149,7 @@
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换）、`FullZeroOmissions` |
 | `registry.go` | 显式 `Registry` 值：definition（`internal/defs.Registry`：名称、版本、`ParamSchema`、构造函数）、portfolio builder/factory、默认数据要求、组合策略、配对腿解析器（均为 `internal/registry` 值）与绑定/身份/脚本名映射、`Models`（`research.Models`）。`NewRegistry(DefaultBuiltins())` 以内置 `momentum-vol`、`lifecycle-v1` 与内置模型播种；`Config.Registry` 指定解析所用注册表，为 nil 时用进程级 `Default()`（仅供 CLI 入口）。互不共享状态，同进程多引擎/测试互相隔离，无需清理钩子 |
 | `registry_default.go` | 包级 `RegisterXxx`/`DefinitionCatalog`/`DescribeDefinition`/`NewPortfolioPolicy` 对 `Default()` 的薄封装 |
-| `sinks.go` | 账户 sink 构造包装：`NewPaperSink`/`NewPaperSinks`/`NewPaperSinkWithAccount(s)`/`NewHubAccountSink` 接受 `Config` 后委托 `factor/account` |
+| `sinks.go` | 账户 sink 构造包装：`NewPaperSink`/`NewPaperSinks`/`NewPaperSinkWithAccount(s)`/`NewHubAccountSink`（带运行时完成时钟 `clock`）接受 `Config` 后委托 `factor/account` |
 | `script_hooks.go` | 脚本钩子运行时：`ScriptRef`/`ScriptHookOptions`/`CallPure`/`ScriptHookAudit` |
 | `runnertest/` | 引擎测试夹具（只被测试 import） |
 | `policy_registry.go` | `Registry` 的组合策略注册（`RegisterPortfolioPolicy`/`NewPortfolioPolicy`/`PortfolioPolicyCatalog`），内置 `lifecycle-v1` → `NewLifecyclePolicy` |
@@ -184,7 +184,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `account_sink.go` | `AccountSink`：`RegisterExecution`、`ObserveQuote`、`StrategyState`（NAV）、`ProcessSnapshot`、资金费观测 |
+| `account_sink.go` | `AccountSink`：`RegisterExecution(ctx)`、`ObserveQuote`、`StrategyState`（NAV）、`ProcessSnapshot`、资金费观测 |
 | `account_policy_sink.go` | `PolicyEvidence` 重建持仓、`RestorePolicy`、`AcceptProposal`（checkpoint 提交）、`CancelIncreasingPending` |
 | `account_application.go` | `AccountQueries`/`AccountCommands`/`AccountApplication` 接口与校验 |
 | `hub_account_application.go` | 远程 hub 版 application：writer lease、命令序号、`NewHubAccountSink` |

@@ -56,7 +56,7 @@ func TestFactorLiveEvaluationOnlyHistoryCannotBlockInstallation(t *testing.T) {
 				}
 			}
 			f.rt.Clock.SetTimeMS(24*3600000 + 2)
-			engine, err := runner.NewLive(c, &closedGridSink{}, f.rt.Clock.TimeMS, nil)
+			engine, err := runner.NewLive(context.Background(), c, &closedGridSink{}, f.rt.Clock.TimeMS, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

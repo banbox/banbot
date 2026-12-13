@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"testing"
@@ -22,7 +23,7 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 			oldCfg.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "linear-exit", ExitSteps: 8, Basis: "quantity"}
 			oldCfg.Manifest.Costs.FundingPolicy = "required-stream"
 			oldSink := &faccount.AccountSink{Account: f.rt.SharedExecution(), AccountID: oldCfg.AccountID, StrategyID: oldCfg.StrategyID, Currency: oldCfg.Manifest.Currency, Instruments: oldCfg.Execution.Instruments}
-			old, err := runner.NewLive(oldCfg, oldSink, f.rt.Clock.TimeMS, nil)
+			old, err := runner.NewLive(context.Background(), oldCfg, oldSink, f.rt.Clock.TimeMS, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -36,7 +37,7 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 			delete(nextCfg.Execution.Instruments, 1)
 			nextSink := *oldSink
 			nextSink.Instruments = nextCfg.Execution.Instruments
-			next, err := runner.NewLive(nextCfg, &nextSink, f.rt.Clock.TimeMS, nil)
+			next, err := runner.NewLive(context.Background(), nextCfg, &nextSink, f.rt.Clock.TimeMS, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +85,7 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 			}
 			// Once holdings and inflight settle, a fresh replacement may release SID1.
 			settledSink := nextSink
-			settled, err := runner.NewLive(nextCfg, &settledSink, f.rt.Clock.TimeMS, nil)
+			settled, err := runner.NewLive(context.Background(), nextCfg, &settledSink, f.rt.Clock.TimeMS, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -81,7 +81,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 	const hour int64 = 3600000
 	f.rt.Clock.SetTimeMS(24*hour + 2)
 	targets := &closedGridSink{}
-	engine, err := runner.NewLive(c, targets, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, targets, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestFactorLiveSideObservationCountCannotSubstituteForReadyGrids(t *testing.
 	}
 	f.rt.Clock.SetTimeMS(3*3600000 + 2)
 	targets := &closedGridSink{}
-	engine, err := runner.NewLive(c, targets, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, targets, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -66,7 +66,7 @@ func TestLiveFundingSourceAlsoFeedsFactorFields(t *testing.T) {
 	}
 	defer done()
 	sink.AuthoritativeFunding = true
-	live, err := NewLive(c, sink, func() int64 { return 12 }, nil)
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return 12 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

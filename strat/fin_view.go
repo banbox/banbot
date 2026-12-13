@@ -1,7 +1,6 @@
 package strat
 
 import (
-	"context"
 	"math"
 
 	"github.com/banbox/banbot/orm"
@@ -104,18 +103,14 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 		if fromMS <= 0 {
 			fromMS = s.NowMS()
 		}
-		var ctx context.Context
 		rtCore := s.effectiveCore()
-		if rtCore != nil {
-			ctx = rtCore.Context()
-		}
-		if err := st.store.Ensure(ctx, s.rtSymbols(), subs, fromMS, host.FinRunEndMS(), false); err != nil {
+		if err := st.store.Ensure(s.jobContext(), s.rtSymbols(), subs, fromMS, host.FinRunEndMS(), false); err != nil {
 			if rtCore != nil && rtCore.IsBacktest() {
 				// a back-test that declared fundamentals must not run without them
 				panic(err)
 			}
-			log.Error("load fundamentals fail, retry on the next event", zap.String("strat", s.Strat.Name),
-				zap.String("err", err.Short()))
+			log.Error("load fundamentals fail, retry on the next event", zap.String("strategy", s.Strat.Name),
+				zap.String("error", err.Short()))
 			return finNone
 		}
 		st.gen = st.store.gen.Load()

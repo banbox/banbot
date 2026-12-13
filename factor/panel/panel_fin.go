@@ -479,9 +479,9 @@ func (ps *PanelStore) readDisk(key string, sp panelSpan, cols int) *panelEntry {
 }
 
 // BuildFinPanel builds a fundamentals panel from timelines the caller already holds, without a cache.
-func BuildFinPanel(spec FinPanelSpec, grid *PanelGrid, sids []int32, timelines map[int32]*orm.FinTimeline) (*Panel, error) {
+func BuildFinPanel(ctx context.Context, spec FinPanelSpec, grid *PanelGrid, sids []int32, timelines map[int32]*orm.FinTimeline) (*Panel, error) {
 	loader := finputs.FinLoaderFunc(func(context.Context, orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error) { return timelines, nil })
 	ps := &PanelStore{loader: loader}
-	panel, _, err := ps.FinPanel(context.Background(), spec, grid, sids)
+	panel, _, err := ps.FinPanel(ctx, spec, grid, sids)
 	return panel, err
 }

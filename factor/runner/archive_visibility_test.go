@@ -205,7 +205,7 @@ func TestArchiveLatestPreservesBarrierReceptionInPublicationReplay(t *testing.T)
 		t.Helper()
 		var barrier fcore.RoundBarrier
 		defer func() { barrier.Stop(); barrier.Join() }()
-		token, err := barrier.Begin("plan", spec, needs, 100)
+		token, err := barrier.Begin(context.Background(), "plan", spec, needs, 100)
 		if err != nil {
 			t.Fatal(err)
 		}

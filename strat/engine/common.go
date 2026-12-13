@@ -320,10 +320,10 @@ func (strategyState *State) PrintStratGroups() {
 			}
 		}
 		if len(allows) > 0 {
-			log.Info("group jobs by strat_tf", zap.String("acc", acc), zap.String("res", "\n"+groupPairsForLog(allows, true)))
+			log.Info("group jobs by strat_tf", zap.String("account", acc), zap.String("res", "\n"+groupPairsForLog(allows, true)))
 		}
 		if len(disables) > 0 {
-			log.Info("group disable jobs by strat_tf", zap.String("acc", acc), zap.String("res", "\n"+groupPairsForLog(disables, true)))
+			log.Info("group disable jobs by strat_tf", zap.String("account", acc), zap.String("res", "\n"+groupPairsForLog(disables, true)))
 		}
 	}
 }

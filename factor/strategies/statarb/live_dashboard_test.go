@@ -46,7 +46,7 @@ func TestLiveDashboardPairs(t *testing.T) {
 				}
 			}
 			var now int64
-			live, err := runner.NewLive(c, &runnertest.LiveSink{}, func() int64 { return now }, nil)
+			live, err := runner.NewLive(context.Background(), c, &runnertest.LiveSink{}, func() int64 { return now }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

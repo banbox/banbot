@@ -90,7 +90,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 	}
 	clock := int64(3600002)
 	sink := &LiveSink{}
-	live, err := NewLive(c, sink, func() int64 { return clock }, nil)
+	live, err := NewLive(context.Background(), c, sink, func() int64 { return clock }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

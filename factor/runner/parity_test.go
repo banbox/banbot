@@ -2,15 +2,16 @@ package runner
 
 import (
 	"context"
+	"path/filepath"
+	"reflect"
+	"testing"
+
 	fcore "github.com/banbox/banbot/factor/core"
 	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"path/filepath"
-	"reflect"
-	"testing"
 )
 
 type parityOutput struct {
@@ -74,7 +75,7 @@ func TestArchiveDecisionDelayMatchesLiveVisibilityAndRejectsFutureRevision(t *te
 	}
 	clock := grid + 2
 	lo := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
-	live, err := NewLive(c, &LiveSink{}, func() int64 { return clock }, lo)
+	live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return clock }, lo)
 	if err != nil {
 		t.Fatal(err)
 	}

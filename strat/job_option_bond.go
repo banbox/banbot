@@ -1,7 +1,6 @@
 package strat
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"time"
@@ -204,7 +203,7 @@ func (s *StratJob) seriesStore() *orm.SeriesStore {
 }
 
 func (s *StratJob) loadBondFacts() (BondFacts, bool, error) {
-	facts, ok, err := orm.LoadBondFacts(context.Background(), s.seriesStore(), s.Ins)
+	facts, ok, err := orm.LoadBondFacts(s.jobContext(), s.seriesStore(), s.Ins)
 	if err != nil {
 		return facts, false, err
 	}
@@ -217,6 +216,6 @@ func (s *StratJob) YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, 
 	if atMS == 0 {
 		atMS = s.NowMS()
 	}
-	curve, _, err := orm.LoadYieldCurve(context.Background(), s.seriesStore(), ins, atMS)
+	curve, _, err := orm.LoadYieldCurve(s.jobContext(), s.seriesStore(), ins, atMS)
 	return curve, err
 }

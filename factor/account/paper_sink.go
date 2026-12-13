@@ -133,7 +133,7 @@ func NewPaperSinkWithAccount(ctx context.Context, c Spec, factory PaperAccountFa
 	// strictly later quote; older valuation observations fail closed.
 	sink.QuoteTTLMS = c.DecisionInterval + c.ExpiryMS
 	sink.PolicySIDMap = maps.Clone(c.SIDMap)
-	if err := sink.RegisterExecution(); err != nil {
+	if err := sink.RegisterExecution(ctx); err != nil {
 		return nil, nil, errors.Join(err, cleanup())
 	}
 	return sink, cleanup, nil
