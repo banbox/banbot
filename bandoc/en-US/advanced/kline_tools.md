@@ -129,6 +129,10 @@ This requires an explicit static symbol list and rebuilds coverage from stored r
 All parameters are optional. `--pairs` limits symbols, `--tables` limits data tables, and `--batch-size` controls the number of rows checked per batch. When an inconsistency is found, back up the data first, then use `bot kline correct` or download the data again.
 
 
+## Inspecting Coverage
+
+`bot kline ranges --sid 42 --json` reads the stored coverage ranges of one instrument without writing; page with `--offset`/`--limit` (1 to 500). Look up the `sid` with `bot tool symbols`.
+
 ## Custom Series Commands
 
 ```shell
@@ -137,3 +141,5 @@ bot series down --tables funding_rate --pairs BTC --timestart 20240101 --timeend
 ```
 
 `list` emits JSON definitions of the sources registered in the executable (including the built-in `funding_rate`, `open_interest`, `mark_kline`, `index_kline` and `premium_kline`), rather than listing database tables. For `down`, `--tables` selects registered source names, not physical tables; omitting it selects all registered sources, custom and built-in. Downloads fill coverage gaps and stop at closed regular periods no later than the current time. The command currently does not support `event` timeframes. See [Custom Time-Series Data](../guide/custom_data.md) for the built-in sources and integration.
+
+Fundamentals and reference data use `series fin-down` (statements, valuation) and `series ref-sync` (constituents, FX rates, yield curves, bond terms); see [Universe](../guide/universe.md) and [Options and Bonds](../guide/options_bonds.md).
