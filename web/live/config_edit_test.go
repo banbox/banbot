@@ -143,7 +143,7 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 	if err := os.WriteFile(basePath, []byte(base), 0600); err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := config.LoadSpec(&config.CmdArgs{
+	spec, loadErr := config.LoadSpec(&config.LoadOptions{
 		DataDir: dir, Configs: []string{"@" + filepath.Base(path)},
 	}, false)
 	if loadErr != nil {

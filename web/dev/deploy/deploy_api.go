@@ -90,7 +90,7 @@ func (s *Handlers) deployResearchInput(ctx context.Context, request deploy.Reque
 	if len(raw) == 0 || len(raw) > report.SnapshotLimit {
 		return nil, fmt.Errorf("invalid source snapshot size")
 	}
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, ConfigData: raw, DataDir: s.DataDir()}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, ConfigData: raw, DataDir: s.DataDir()}, false)
 	if err != nil {
 		return nil, err
 	}

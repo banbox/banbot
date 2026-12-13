@@ -53,7 +53,7 @@ func newServer(deps *data.RuntimeDeps) *Handlers { return newDevServer(testDeps{
 type testDeps struct {
 	Data             *data.RuntimeDeps
 	SetupOnly        bool
-	SetupArgs        *config.CmdArgs
+	SetupArgs        *config.LoadOptions
 	DeploymentConfig *config.Spec
 	InspectPaper     func(context.Context, *config.Spec, string) []wdeploy.Check
 }

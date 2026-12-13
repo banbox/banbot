@@ -68,9 +68,9 @@ func (p EnginePlan) Part(name string) (EnginePlan, bool) {
 
 // BacktestEnv is the input of Engine.Backtest.
 type BacktestEnv struct {
-	Args *config.CmdArgs
-	Spec *config.Spec
-	Plan EnginePlan
+	Options RunOptions
+	Spec    *config.Spec
+	Plan    EnginePlan
 	// Out receives the engine's result stream (factor decision events and results); nil = none.
 	Out io.Writer
 	// Factory replaces the paper account owner of a factor replay (embedders); nil = the paper sinks.
@@ -84,9 +84,9 @@ type BacktestEnv struct {
 // LiveEnv is the shared state of one live run: the plan, the session the driver opened and the per-account
 // bindings the engines prepare. Engines keep their own per-run state with SetState/liveState.
 type LiveEnv struct {
-	Args *config.CmdArgs
-	Spec *config.Spec
-	Plan EnginePlan
+	Options RunOptions
+	Spec    *config.Spec
+	Plan    EnginePlan
 	// Provider is the CLI --live-provider override ("" = the configured providers).
 	Provider string
 	// Out receives factor decision events.
@@ -294,7 +294,7 @@ func (c *Composite) Backtest(ctx context.Context, env *BacktestEnv) error {
 	if host == nil {
 		return errs.NewMsg(errs.CodeNotSupport, "engines %s have no replay host", c.Name())
 	}
-	if env.Args != nil && env.Args.Separate {
+	if env.Options.Separate {
 		return errs.New(core.ErrBadConfig, errSeparateTimeSeriesOnly)
 	}
 	if env.Factory != nil {

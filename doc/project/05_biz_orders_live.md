@@ -142,7 +142,8 @@
 
 | 文件 | 作用 |
 |---|---|
-| `biz/trader/trader.go` | `Trader`、`NewTrader`/`BindRuntimeDeps`；`FeedDataSeries` 分发；串行/并行的账户策略回调 |
+| `biz/trader/trader.go` | `Trader`、`NewTrader`/`BindRuntimeDeps`；`FeedDataSeries` 分发与 `feedClosedSeries` 流水线；`barCtx.feedAccounts/runAccount` 账户策略回调 |
+| `biz/trader/bar_policy.go` | `BarPolicy`：运行模式差异的唯一出口（`backtestPolicy`/`livePolicy`/`plainPolicy`）与并行调度器 `fanOut` |
 | `biz/trader/derived.go` | Trader 的派生序列 hub，按流索引闭合腿，按规格共享求值和对齐，向已注册的账户任务分发 |
 | `biz/trader/jobs.go` | 选币 `RefreshPairs`、任务刷新 `RefreshJobs`；订单事件订阅 `InitOdSubs`；批量任务 `AddBatchJob`/`TryFireBatches` |
 | `biz/trader/account_run.go` | 每 bar 的账户快照 `accountRunSet`：按名称排序的 `[]accountRun`（账户键、实际账户名、配置、`*Account`、订单管理器、`BarObserver`、未平订单 map 与锁）加全部已登记管理器 `[]managerRun`；`runtimeAccountRuns` 只比较版本（`TradingState.Version`、`OrderState.OpenGeneration`、账户数、`AccountsRenamed`、默认账户，且快照属于同一 Runtime 的任一 `RuntimeDeps` 视图）并在变化时重建，经 `TradingState.SetSnapshot` 缓存；账户名取自 `AccountBook` |
@@ -176,7 +177,7 @@
 
 ## 核心类型与接口
 
-- **`Trader`**（`biz/trader/trader.go`）：持有 batchState、按需构建的派生序列 hub 与 `runtime *RuntimeDeps`。构造 `NewTrader` 校验绑定，`BindRuntimeDeps` 由组合根一次性绑定。
+- **`Trader`**（`biz/trader/trader.go`）：持有 batchState、按需构建的派生序列 hub 与 `runtime *RuntimeDeps`。构造 `NewTrader` 校验绑定并按运行模式选定 `BarPolicy`（直接构造的 `Trader` 由 `policy()` 按运行时现推，零大小值无分配），`BindRuntimeDeps` 由组合根一次性绑定。
 - **`RuntimeDeps`**（`biz/deps.go`）：内嵌共享的 `*rtenv.Env`（Core、Clock、Config、Symbols、Storage、Markets），加 `Data`（Runtime 用同一 Env 构造的 `*data.RuntimeDeps`）、Market、Batch、Strategies、Orders、Trading、Accounts、Catalog、Callbacks、Notifications、DefaultAccount 等 biz 独有句柄。全程以指针传递；`SimBroker` 绑定时在派生的 Env 上保留自己的副本（补齐缺省的 Core/Clock/Market 不回写调用方）。
 - **`TradingState`**（`biz/runtime_state.go`）：`orderManagers` / `wallets` 两张按账户注册表（`Wallet` 懒创建，`LookupWallet` 只读不分配）。`Reset` 不关闭管理器，调用方须先等回调结束；上层包的服务经 `SlotOf[T]` 挂在其上，`Reset` 一并清空。
 - **`IOrderMgr`**（`biz/account/order_mgr.go`）：`OrderSubmitter`（`EnterOrder`、`ExitOpenOrders`、`ExitOrder`）+ `BarProcessor`（`ProcessOrders`、`UpdateByDataSeries`、`OnEnvEnd`）+ `OrderCloser`（`ExitAndFill`、`CleanUp`）。`RelayOrders` 不在其中：回测驱动经 `SimOrderMgr` 类型断言调用（`SharedOrderMgr`/`HubOrderMgr` 也实现 `OrderRelayer`）。
@@ -220,7 +221,7 @@
 
 ### 2. 数据系列到策略
 
-- `biz/trader/trader.go:FeedDataSeries`→ `ResolveDataSeriesSymbol` → `feedClosedSeries`（取一次 `accountRuns()` 快照，依次 `preBar` 空洞/退市守卫、`registerBarPrices`、`rollStage` 换月与到期保护、`matchStage` 各账户 `UpdateByDataSeries`、`observeAccountsEquity`、`OnEnvSeries`、`barExpired`）→ 串行 `feedClosedSeriesSerial` 或并行 `feedClosedSeriesParallel`→ `onAccountDataSeries`→ `onAccountDataSeriesJob`（OnData/OnBar → 批量任务 → CheckCustomExits → ProcessOrders）。
+- `biz/trader/trader.go:FeedDataSeries`→ `ResolveDataSeriesSymbol` → `feedClosedSeries`（取一次 `accountRuns()` 快照，依次 `BarPolicy.BeforeBar` 空洞/退市守卫、`registerBarPrices`、`rollStage` 换月与到期保护、`matchStage` 各账户 `UpdateByDataSeries`、`observeAccountsEquity`、`onEnvSeries`、`Expired`）→ `barCtx.feedAccounts`（每个账户一次 `runAccount`）→ `onAccountDataSeriesJob`（OnData/OnBar → 批量任务 → CheckCustomExits → ProcessOrders）。
 - 不属于任何已配置市场的品种是参考数据，只在回测中作为 K 线参考订阅。序列符号须归当前运行时所有（`ResolveDataSeriesSymbol`：带 scope 的品种须在运行时目录中，且被运行时某个市场的场所列出（`onRuntimeVenue`）；品种在所有市场之外（`outsideMarkets`）时只放行回测中的 K 线；无 scope 的自定义来源序列只按 SID 归属校验）；历史回放按品种 sid 登记，参考标的可与某个市场的品种同名，二者是两个 sid，各自一份 feeder，不再互相拒绝。参考 K 线更新参考环境和信息订阅，同一收盘时刻的批量信息回调一起处理，不进入回测记账（`Trader.IsAuxiliaryMarketSeries`）。订单撮合与账户价格由各品种所属市场的行情驱动。
 - 非 K 线系列：`feedDataOnlySeries`→ `deliverDataOnlySeries`。
 - 批量：`biz/trader/jobs.go:AddBatchJob`（延迟 `core.DelayBatchMS`）→ `TryFireBatches`；warmup 时不下单。
@@ -263,7 +264,7 @@
 - 账本事件：每根 bar 先 `advanceLedger`（把 `SettleEmitter` 到期的事件写入账本：换日、期货逐日盯市、资金费、隔夜利息、分红除权/派息、拆股、配股、到期/退市现金了结、付息，见 `06_execution.md`），撮合后 `observeClose` 记录原始收盘价与结算价。账户无任何未平订单时 `Trader.feedClosedSeries` 仍对 `SimBroker` 调 `UpdateByDataSeries(nil, evt)`，账本照常随时钟推进（换日、T+N 资金交收、派息）。品种由首笔订单懒注册，注册时立即按当前 bar 起点（`AccountLedger.clockMS`，由 `Due` 记录）推进发射器，使其日历的当前交易日在首笔成交之前确立（否则首次换日会把当日开的仓误记为昨仓并提前解除 T+N 卖出锁）。公司行动来自 `engine.State.AddAdjEventSub` 的 `orm.AdjEvent`（`ObserveAdjEvent`）。拆股按 `ShareRatio` 重述订单数量与均价；到期/退市以结算价无手续费平掉订单记录（tag `expiry`/`delist`）。
 - 强平：`checkLiquidation` 在账户权益（按各持仓杠杆计）跌到维持保证金时触发（`AccountLedger.LiquidationDue`）；账户无法估值（缺标记价或汇率）时不强平并告警。
 
-- **每根 bar 的固定开销规则**（回测热路径，基线 `BenchmarkBacktestBaseline` 与 `BenchmarkSessionMarket*` 守护）：账户解析一次放进 `accountRunSet`（`feedClosedSeries`、串/并行分发、`observeAccountsEquity`、`feedReferenceKline`、空洞守卫、换月路径都遍历它，每 bar 零 map 查询、零 `registryMu`，换月路径也不再复制管理器 map；注册表、钱包、`Orders.Reset`、账户数或账户名映射变化才重建；实盘动态加入账户时 `SetOrderManager`/`Wallet` 创建会提升 `TradingState.ver`）；`Trader.feedClosedSeries` 的各账户未平订单是栈上小切片（`accountOrders`，按快照下标索引），没有订单结束时直接复用有序快照而不是复制；`feedClosedSeriesSerial/Parallel` 只在实盘日志里统计本品种订单数；`fillPendingOrdersPass` 的动作表、OCO 去重键与候选集用栈缓冲，排序用 `slices.SortStableFunc`；策略作业名排序用栈缓冲；订单变更订阅回调经 `cachedOpenOrders` 复用上次排序；`VenueBalances.accountMetrics(…, wantAvailable=false)` 让每根 bar 的权益高水位观察不再计算可用资金（`FreeFunds`）；账本标记价经 `ledgerInst.closeRef` 直接读发射器的收盘价单元，不再按 id 查表。期望的拒绝（`open order disabled`/`close order disabled` 与 `OpenOrder/CloseOrders` 的参数校验）返回不带调用栈的 `*errs.Error`（`errs.NewMsgNoStack`，banexg 新增；哨兵错误在包内共享，调用方不得包装或修改），否则每根 bar 一次的栈捕获曾占约 6% CPU。`orm.BarFamilyFor` 对加密/无资产类别直接返回加密族，`resolveOHLCV` 逐字段读取不再扫规则表。账本权益仍随持仓数线性：每根 bar 若有持仓的标记价变化就重估全部持仓（`Book.Value`），50 个同时持仓的会话市场里这是单根 bar 成本的主要部分。
+- **每根 bar 的固定开销规则**（回测热路径，基线 `BenchmarkBacktestBaseline` 与 `BenchmarkSessionMarket*` 守护）：账户解析一次放进 `accountRunSet`（`feedClosedSeries`、串/并行分发、`observeAccountsEquity`、`feedReferenceKline`、空洞守卫、换月路径都遍历它，每 bar 零 map 查询、零 `registryMu`，换月路径也不再复制管理器 map；注册表、钱包、`Orders.Reset`、账户数或账户名映射变化才重建；实盘动态加入账户时 `SetOrderManager`/`Wallet` 创建会提升 `TradingState.ver`）；`Trader.feedClosedSeries` 的各账户未平订单是栈上小切片（`accountOrders`，按快照下标索引），没有订单结束时直接复用有序快照而不是复制；`feedAccounts` 只在实盘日志里统计本品种订单数；`barCtx` 按值传递且不持有调用方栈指针，串行路径无分配，`fanOut` 仅在并行策略下创建；`fillPendingOrdersPass` 的动作表、OCO 去重键与候选集用栈缓冲，排序用 `slices.SortStableFunc`；策略作业名排序用栈缓冲；订单变更订阅回调经 `cachedOpenOrders` 复用上次排序；`VenueBalances.accountMetrics(…, wantAvailable=false)` 让每根 bar 的权益高水位观察不再计算可用资金（`FreeFunds`）；账本标记价经 `ledgerInst.closeRef` 直接读发射器的收盘价单元，不再按 id 查表。期望的拒绝（`open order disabled`/`close order disabled` 与 `OpenOrder/CloseOrders` 的参数校验）返回不带调用栈的 `*errs.Error`（`errs.NewMsgNoStack`，banexg 新增；哨兵错误在包内共享，调用方不得包装或修改），否则每根 bar 一次的栈捕获曾占约 6% CPU。`orm.BarFamilyFor` 对加密/无资产类别直接返回加密族，`resolveOHLCV` 逐字段读取不再扫规则表。账本权益仍随持仓数线性：每根 bar 若有持仓的标记价变化就重估全部持仓（`Book.Value`），50 个同时持仓的会话市场里这是单根 bar 成本的主要部分。
 
 ### 5a. 多市场与下单场所路由
 
@@ -468,7 +469,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **交易所（banexg）**：execution 适配器（`execution/account/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchAccountPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。exg 适配层仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。`venue.PutOrderRes` 类型仅为旧 dump 的 gob 解码保留。
 - **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save()` 返回错误）；钱包快照表（`ormo.SaveWalletSnapshot` 存储层保留，当前无写入方）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`tools/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
 - **通知/远控**：Telegram（`rpc/telegram.go`，secret 需为 UUID4；`config/biz.go` 公开配置剔除 token）；i18n：`entry/datadir` 嵌入并合并文案，`rpc/telegram_runtime.go` 的 `langMsg` 取用。
-- **gRPC**：`data/feaserver/server.go`，`Options{Address, MaxMsgBytes}`，默认 `:6789`、收发上限 100MB；`data-server` 命令的 `--listen`、`--max-msg-mb` 覆盖（CmdArgs `Listen`/`MaxMsgMB`）。
+- **gRPC**：`data/feaserver/server.go`，`Options{Address, MaxMsgBytes}`，默认 `:6789`、收发上限 100MB；`data-server` 命令的 `--listen`、`--max-msg-mb` 覆盖（`cli/tool` 的 `data-server` 选项 `Listen`/`MaxMsgMB`）。
 - **配置文件中的敏感示例**：`entry/datadir/config.yml` 中的数据库 URL 与 `corp_secret` 为示例值，不是真实凭据。
 
 ## 与其他模块的交互边界
@@ -493,7 +494,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **改实盘/dry-run 下单与换月重启**：`live_fake_venue_test.go`（harness 在 `live_fake_venue_harness_test.go`）经真实 `HubOrderMgr`、内嵌 Hub、sqlite 执行库和确定性假券商（无网络）端到端覆盖：两个市场分属不同券商且数据场所不等于券商、连续合约信号落在映射合约并在换月时发出两腿（命令 ID 由旧腿派生）、换月中途重启只补缺失的腿、分红/拆股只重述账本一次（含重复投递与重启）、执行结果未知（`CodeExecutionUnknown`）不自动重发且按客户端 ID 对账。已知限制：除权日与派息日之间重启，派息事件不会重新排程。
 - **改检查点格式**：同时改 `loadSharedCheckpoint` 与 `splitSharedCheckpoint`，并处理 `StorageVersion` 校验（版本不符直接报错，需显式迁移）。键前缀（`legacy-ts/order:id:`、`legacy-ts/order:lot:`、`legacy-ts/command:`）是持久格式，不可随意改。
 - **Hub journal 结构变更**：必须 bump `Bridge.Version`，否则旧 journal 被静默接受（`hub_order_mgr.go` 只比较 Version）。
-- **改 K 线/数据系列处理**：串行与并行两条路径（`feedClosedSeriesSerial/Parallel`、`onAccountDataSeriesSerial/Parallel`）都要同步。所有回测（不仅 strict）强制串行且按 key 排序（`orderedBacktestFor`，issue 111：此前非 strict 回测按 Go map 随机序处理同一 bar 的多品种，资金不足时先到先得 -> 同参数重跑订单数/UPI 不一致）。
+- **改 K 线/数据系列处理**：只有一条流水线（`feedClosedSeries` → `feedAccounts` → `runAccount`）；模式差异改 `BarPolicy`（`bar_policy.go`），不要在流水线里加 `IsLive/IsBacktest` 判断。串行与并行的区别只在调度（账户与作业层的 `for` 对 `fanOut`）。所有回测（不仅 strict）强制串行且按 key 排序（`orderedBacktestFor`，issue 111：此前非 strict 回测按 Go map 随机序处理同一 bar 的多品种，资金不足时先到先得 -> 同参数重跑订单数/UPI 不一致）。
 - **易踩坑**：
   - 不要新增包级状态或无依赖入口：订单管理器用 `GetOdMgr(deps.Trading, account)`，任务用 `deps.Strategies`，活动订单用 `deps.Orders`，品种的场所用 `deps.Symbols.MarketOf(ins)`（行情 `DataExchange()`、下单 `TradeExchange()`、模拟成交 `PaperExchange()`），账户的场所用 `deps.Markets.AccountExchange(account)`，市场身份用 `deps.Core.Markets`。
   - 订单管理器与钱包按品种取场所，不持有“运行时的交易所”：`SimBroker.exchangeFor` 取品种所属市场的规则场所（精度、杠杆档位）；回测的手续费、保证金与维持保证金来自品种的 `rule.RuleSet`，`marketTypeOf(ins)` / `isContractOf(ins)` 按品种及其市场回答现货/合约/反向；多市场下无市场收录的标的得到 `nil` 场所并报 `ErrExgNotInit`，不猜测。真实账户余额快照的合约口径（`contractMarket`：场所把保证金报为已用余额）取自账户所交易的市场（`accountTradesContracts`；未绑定任何市场的模拟/测试账户按全部市场判断），余额同步走 `Markets.AccountExchange(account)`，仅数据市场（无 broker）返回 typed not-supported 错误。
