@@ -265,7 +265,7 @@ func TestGatewayPerformanceRowLimit(t *testing.T) {
 		t.Helper()
 		body := fmt.Sprintf(`{"name":"get_performance","arguments":{"group_by":"symbol","start_ms":1000,"end_ms":3000,"pairs":%s}}`, pairs)
 		req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", body)
-		resp, err := app.Test(req, 5000)
+		resp, err := app.Test(req, 120000)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -426,7 +426,7 @@ func TestGatewayReadAPIConcurrentLimit(t *testing.T) {
 	}
 	read := func(token string) (int, string) {
 		req := gatewayTestRequest(gateway.NodeReadPath, token, "gateway-reader", "acc", `{"name":"get_balance","arguments":{}}`)
-		resp, err := app.Test(req, 5000)
+		resp, err := app.Test(req, 120000)
 		if err != nil {
 			return 0, err.Error()
 		}

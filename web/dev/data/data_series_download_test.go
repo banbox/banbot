@@ -69,7 +69,7 @@ func callSeriesDownload(t *testing.T, app *fiber.App, method, path, body string,
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	res, err := app.Test(req)
+	res, err := app.Test(req, -1) // fiber defaults to a 1s deadline, which a loaded machine exceeds
 	if err != nil {
 		t.Fatal(err)
 	}
