@@ -6,11 +6,13 @@ package sched
 
 import (
 	"context"
+
 	"os/exec"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banexg/errs"
@@ -122,7 +124,7 @@ func (s *Scheduler) Acquire(id int64) (*Lease, error) { return Acquire(s.deps.Da
 // Start dispatches queued backtests until the context ends, at most MaxBacktests at a time.
 func (s *Scheduler) Start() {
 	s.deps.Wg.Add(1)
-	go func() {
+	goroutine.Detached("sched.Scheduler.Start", func() {
 		defer s.deps.Wg.Done()
 		for {
 			var task *ormu.Task
@@ -148,9 +150,9 @@ func (s *Scheduler) Start() {
 				continue
 			}
 			s.deps.Wg.Add(1)
-			go s.execute(task)
+			goroutine.Detached("sched.Scheduler.Start#2", func() { s.execute(task) })
 		}
-	}()
+	})
 }
 
 // waitSlot blocks until a slot is free; false means the context ended. The retry stays inside the

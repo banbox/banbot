@@ -1083,6 +1083,9 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 			b.Logger().Warn("publish order lifecycle sidecar", zap.Error(err))
 		}
 	}
+	if fault := b.goroutineFault(); fault != nil {
+		return fault
+	}
 	completed = true
 	return nil
 }
@@ -1125,7 +1128,19 @@ func (b *BackTest) resolveLoopError(err *errs.Error) *errs.Error {
 	return nil
 }
 
+// goroutineFault is the panic of a background goroutine of the run (lifecycle.Go reports it to the runtime's
+// core state); the run returns it instead of a result computed after the worker died.
+func (b *BackTest) goroutineFault() *errs.Error {
+	if fault := b.BackTestLite.runtimeCore().Fault(); fault != nil {
+		return errs.New(core.ErrRunTime, fault)
+	}
+	return nil
+}
+
 func (b *BackTest) resolveLoopErrorContext(ctx context.Context, err *errs.Error) *errs.Error {
+	if fault := b.goroutineFault(); fault != nil {
+		return fault
+	}
 	if err := b.resolveLoopError(err); err != nil {
 		return err
 	}

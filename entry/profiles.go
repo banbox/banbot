@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -18,12 +19,12 @@ func startProfilesFor(cpuProfile, memProfile bool) (func(), *errs.Error) {
 	var cleanups []func()
 	if memProfile && !cpuProfile {
 		server := &http.Server{Addr: ":6060", Handler: sysx.ProfileHandler()}
-		go func() {
+		goroutine.Detached("entry.startProfilesFor", func() {
 			log.Info("memory profile server listening", zap.String("address", ":6060"))
 			if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				log.Error("memory profile server failed", zap.Error(err))
 			}
-		}()
+		})
 		cleanups = append(cleanups, func() { _ = server.Close() })
 	}
 	if cpuProfile {

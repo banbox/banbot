@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -349,7 +350,7 @@ func (p *LiveProvider) startContinuousLoop() {
 		routes.mu.Lock()
 		routes.stop, routes.done = stop, done
 		routes.mu.Unlock()
-		go func() {
+		goroutine.Go(p.Deps.Context(), "live.LiveProvider.startContinuousLoop", func() {
 			defer close(done)
 			ticker := time.NewTicker(contTickEvery)
 			defer ticker.Stop()
@@ -363,7 +364,7 @@ func (p *LiveProvider) startContinuousLoop() {
 					p.contTick()
 				}
 			}
-		}()
+		})
 	})
 }
 

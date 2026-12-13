@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"sync"
 	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -199,9 +201,9 @@ func (r *marketRun) start(instruments []ledger.Instrument, validate, activate fu
 	}
 	for _, symbol := range r.symbols {
 		r.workers.Add(1)
-		go r.refreshLoop(symbol)
+		goroutine.Go(r.ctx, "venue.marketRun.start", func() { r.refreshLoop(symbol) })
 	}
-	go r.supervise(updates)
+	goroutine.Go(r.ctx, "venue.marketRun.start#2", func() { r.supervise(updates) })
 	return r.stream, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -51,14 +53,9 @@ func NotifyApproval(n notify.Notifier, event, account, text string, extra map[st
 		}
 	}
 	msg := notify.Message{Type: notify.MsgTypeApprovalNotify, Account: account, Fields: fields}
-	go func() {
-		defer func() {
-			if recover() != nil {
-				log.Warn("approval notification failed")
-			}
-		}()
+	goroutine.Detached("control.NotifyApproval", func() {
 		_ = n.Notify(context.Background(), msg)
-	}()
+	})
 }
 
 // killSwitchGuard persists one kill switch to one state file and reports its changes through notifier.

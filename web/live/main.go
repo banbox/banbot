@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"net"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	dataspider "github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
@@ -67,12 +69,12 @@ func (s *apiServer) Stop() {
 		}
 		s.shutdownStart = true
 		s.stateMu.Unlock()
-		go func() {
+		goroutine.Detached("live.apiServer.Stop", func() {
 			defer s.finishShutdown()
 			if s.app != nil {
 				_ = s.app.Shutdown()
 			}
-		}()
+		})
 	})
 }
 
@@ -94,7 +96,7 @@ func newAPIServerWithHub(app *fiber.App, listen func() error, hub *base.WsHub) *
 		done:         make(chan struct{}),
 		shutdownDone: make(chan struct{}),
 	}
-	go func() {
+	goroutine.Detached("live.newAPIServerWithHub", func() {
 		defer close(server.done)
 		if err := listen(); err != nil && !isShutdownError(err) {
 			log.Error("run api fail", zap.Error(err))
@@ -109,7 +111,7 @@ func newAPIServerWithHub(app *fiber.App, listen func() error, hub *base.WsHub) *
 			}
 			server.finishShutdown()
 		}
-	}()
+	})
 	return server
 }
 

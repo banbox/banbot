@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"maps"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -38,12 +40,12 @@ func ListenMCP(parent context.Context, port int, handler http.Handler, log *zap.
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	done := make(chan struct{})
-	go func() {
+	goroutine.Go(parent, "devapi.ListenMCP", func() {
 		defer close(done)
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("MCP HTTP listener stopped", zap.Error(err))
 		}
-	}()
+	})
 	url := listener.Addr().String() + mcp.HTTPPath
 	log.Info("MCP HTTP listening", zap.String("address", url))
 	return "http://" + url, func() {
@@ -91,11 +93,11 @@ func MountMarket(app *fiber.App, deps *data.RuntimeDeps, dataDir string) func() 
 // OpenOnListen opens url with open once the listener is up: a failed bind must not leave a dead tab behind.
 func OpenOnListen(app *fiber.App, url string, open func(string) error, log *zap.Logger) {
 	app.Hooks().OnListen(func(fiber.ListenData) error {
-		go func() {
+		goroutine.Detached("devapi.OpenOnListen", func() {
 			if err := open(url); err != nil {
 				log.Warn("open browser fail", zap.String("url", url), zap.Error(err))
 			}
-		}()
+		})
 		return nil
 	})
 }

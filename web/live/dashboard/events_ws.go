@@ -10,6 +10,7 @@ import (
 
 	dash "github.com/banbox/banbot/biz/dashboard"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/gofiber/contrib/websocket"
@@ -148,14 +149,14 @@ func (h *Dashboard) runDashboardEvents(conn *websocket.Conn, client *wshub.Clien
 	conn.SetReadLimit(1024)
 	_ = conn.SetReadDeadline(time.Now().Add(pongTimeout))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(pongTimeout)) })
-	go func() {
+	goroutine.Detached("dashboard.Dashboard.runDashboardEvents", func() {
 		defer close(readDone)
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
 				return
 			}
 		}
-	}()
+	})
 	defer func() {
 		// Fiber's hijacked connection closes when the handler returns.
 		// Unblock the reader first so it cannot outlive the pooled wrapper.

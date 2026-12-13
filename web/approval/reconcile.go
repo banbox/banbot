@@ -2,12 +2,14 @@ package approval
 
 import (
 	"errors"
+
 	"os"
 	"path/filepath"
 	"time"
 
 	acct "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/internal/goroutine"
 )
 
 type Reconciliation struct {
@@ -53,7 +55,7 @@ func (a *Service) StartReconciliation(interval time.Duration) {
 	}
 	a.stopReconcile = make(chan struct{})
 	a.workers.Add(1)
-	go func() {
+	goroutine.Detached("approval.Service.StartReconciliation", func() {
 		defer a.workers.Done()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -67,7 +69,7 @@ func (a *Service) StartReconciliation(interval time.Duration) {
 				cursor = a.ReconcileAll(time.Now(), cursor)
 			}
 		}
-	}()
+	})
 }
 
 func (a *Service) ReconcileAll(now time.Time, cursor int64) int64 {

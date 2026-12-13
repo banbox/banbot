@@ -3,6 +3,7 @@ package spider
 import (
 	"context"
 	"fmt"
+
 	"maps"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/download"
@@ -94,7 +96,8 @@ func (s *LiveSpider) consumeSeriesWriteQ(workNum int) {
 		completed := make(chan struct{})
 		predecessors[save.Sid] = completed
 		saves.Add(1)
-		go func(job *SaveSeries, previous <-chan struct{}, completed chan struct{}) {
+		job := save
+		goroutine.Go(s.ctx, "spider.LiveSpider.consumeSeriesWriteQ.save", func() {
 			defer saves.Done()
 			defer close(completed)
 			if !acquireSeriesWriteSlot(s.ctx, previous, guard) {
@@ -144,7 +147,7 @@ func (s *LiveSpider) consumeSeriesWriteQ(workNum int) {
 			if err != nil {
 				log.Error("broadCast kline fail", zap.String("topic", job.Topic.Symbol), zap.Error(err))
 			}
-		}(save, previous, completed)
+		})
 	}
 }
 
@@ -692,7 +695,7 @@ func (m *Miner) startLoopKLines() {
 	mntMSecs := int64(60000)
 	curTF := "1m"
 	m.spider.workers.Add(1)
-	go func() {
+	goroutine.Go(m.spider.ctx, "spider.Miner.startLoopKLines", func() {
 		defer m.spider.workers.Done()
 		// Run once for newly subscribed pairs, then keep the schedule instance-local.
 		// A process-wide cron entry would survive this Spider and leak callbacks into
@@ -718,7 +721,7 @@ func (m *Miner) startLoopKLines() {
 			case <-timer.C:
 			}
 		}
-	}()
+	})
 }
 
 // extendCalendars extends the live calendar horizon of the instruments the kline loop polls.
@@ -971,8 +974,8 @@ func prepareLiveSpider(ctx context.Context, server *banio.ServerIO, deps *data.R
 		}
 	}
 	spider.workers.Add(2)
-	go spider.consumeSeriesWriteQ(5)
-	go spider.monitorSubscriptions()
+	goroutine.Go(ctx, "spider.prepareLiveSpider", func() { spider.consumeSeriesWriteQ(5) })
+	goroutine.Go(ctx, "spider.prepareLiveSpider#2", func() { spider.monitorSubscriptions() })
 	return spider, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/goods"
+
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -24,6 +25,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/shutdown"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -962,7 +964,7 @@ func (r *Runtime) finishStop() {
 		// Stop may be running from a scheduler/provider callback. Its join
 		// context can include that callback, so the callback cannot own the
 		// continuation or wait for closeOwned itself.
-		go r.closeOwned()
+		goroutine.Go(r.Context(), "runtime.Runtime.finishStop", func() { r.closeOwned() })
 	}
 }
 
@@ -982,7 +984,7 @@ func (r *Runtime) Close() {
 		// Publish cancellation before returning to a callback. The callback
 		// lease keeps reset in closeOwned until the callback has unwound.
 		r.Stop()
-		go r.closeOwned()
+		goroutine.Go(r.Context(), "runtime.Runtime.Close", func() { r.closeOwned() })
 	case closeAwait:
 		if done != nil {
 			<-done

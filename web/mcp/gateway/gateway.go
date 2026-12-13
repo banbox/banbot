@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+
 	"net"
 	"net/http"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
 	"github.com/banbox/banbot/web/op"
@@ -100,7 +102,7 @@ func (g *Gateway) Serve(ctx context.Context) error {
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
+	goroutine.Go(ctx, "gateway.Gateway.Serve", func() { done <- server.Serve(listener) })
 	defer func() {
 		for _, n := range g.nodes {
 			n.client.CloseIdleConnections()

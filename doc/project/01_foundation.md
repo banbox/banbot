@@ -97,6 +97,7 @@
 | `audit/market.go` | `StageRefresh`（候选行与基线行比对，写入 staged 版本记录）、`DetectFlatMarket`（同周期多标的 OHLC 相同且零量的告警） |
 | `audit/README.md` | 审计命令的使用说明与边界（只读，不 apply） |
 | `cmd/orderinspect/main.go` | 一次性排查工具（读取 gob 订单，打印固定下标的订单） |
+| `internal/goroutine/` | 后台 goroutine 唯一启动器（`Go`/`Detached`/`Capture`、`Sink`），见 §7.1 |
 | `internal/lifecycle/` | 机器人生命周期事件日志（`journal.go`，各平台文件锁 `lock_*.go`），见 [05](05_biz_orders_live.md)「实盘停机记录」 |
 | `internal/testenv/klinefx/all.go` | 测试共享的 K 线样本数据（包名 `klinefx`，带键字面量，L8 测试专用，无生产引用） |
 | `internal/testutil/integration.go` | `RequireIntegration(t)` 集成测试跳过门槛 |
@@ -280,6 +281,14 @@ run_policy:
 - `(*State).Stop()`：幂等。取消私有 ctx → 置 `botRunning=false` → 调用 `SetStopAll` 注册的回调 → `internal/shutdown.Stack.Run`：按注册**逆序**执行 `OnExit/OnExitCtx` 钩子，钩子 panic/报错被记录并合并为一个 error（记日志），不跳过后续钩子，只执行一次。`OnExit` 在 Stop 之后注册会立即执行。
 - `(*State).Close()`：等价于 `Stop()`，不清空 map。
 - 唯一的关停机制是 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等、panic 隔离、Run 之后注册立即执行；第二阶段 join 钩子：`TryAddJoin/AddJoin` 注册、`Join(ctx, drained)` 在 `Run` 之后按 LIFO 执行等待 goroutine 的钩子，期间新注册的钩子并入同一轮排空，`drained`（调度器停止信号）关闭且队列为空才结束，ctx 到期则不再等待 `drained`，错误合并、只执行一次，结束后注册的钩子由调用方决定何时执行；`core.State.TryOnExitWait/JoinExit` 暴露该阶段），由 `core.State` 持有；`Runtime.OnClose`、各组件的停止钩子与进程退出共用它（进程退出走 `runtime.StopAndWaitProcesses` → `Runtime.Close`）。没有进程级的 `ExitCalls`/`StopAll` 全局；`internal/lifecycle` 只是进程转换日志（journal），不是钩子注册表。`sysx.StartCpuProfileScoped` 返回清理函数，由调用方注册到 `OnExit`。
+
+### 7.1 后台 goroutine 启动策略（`internal/goroutine`）
+
+- 非测试代码的 goroutine 一律经 `goroutine.Go(ctx, name, fn)`（受所属运行管辖）或 `goroutine.Detached(name, fn)`（尽力而为/无属主：通知、web 辅助、CLI 小工具）启动；裸 `go` 仅限 `xc7_goroutine_allowlist.txt` 中写明原因的存量（只许减少），由 `TestGoroutineLauncher` 守卫。
+- 启动器 recover panic，用 `banexg/log` 记录 goroutine 名称、panic 值与堆栈，再交给 ctx 上绑定的 `Sink`（`WithSink`/`SinkOf`）；没有 Sink 时只记日志，不吞没也不杀进程。稳态只有 goroutine 自带的一次闭包分配（基准 `BenchmarkGo` 1 alloc/op，裸 `go func` 同为 1），不用于逐 bar 派生。
+- `core.NewState` 把 `State.Fail` 绑成其 ctx 的 Sink：panic 记为 `State.Fault()`（首个错误胜出）并取消运行时 ctx。实盘/模拟盘由持有该 ctx 的机器人循环（`entry.hubRobotRuntimeError`）走既有有序停止并返回该错误，状态落盘后进程非零退出（先持久化再发送，重启安全）；回测的 `BackTest.RunContext` 在循环后与收尾前检查 `Fault`，以 `ErrRunTime` 返回。`entry.runLive` 另在 run 级 ctx 上绑定 Sink（`bindRunFault`），覆盖不属于任何 Runtime 的 goroutine（行情、Hub、spider），取消 run 并把 panic 并入结果。
+- 汇合型 fork-join 工作者用 `goroutine.Capture(name, &err)` 把 panic 变成汇合方返回的错误（`colls.ParallelRun`、`factor/runner.RunMany`、`lab/afml.DispatchReduce`）；逐 bar 账户扇出（`biz/trader.fanOut.recoverFail`）同理，保持裸 `go` 以免每 bar 多一次闭包分配。
+- 回调租约里恢复策略 panic 的 recover（策略/脚本回调、通知逐条保护）语义不同，保留。
 
 ### 8. 审计（只读）
 

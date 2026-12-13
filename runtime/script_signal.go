@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"maps"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/sched"
@@ -176,10 +178,10 @@ func (s *ScriptSignal) spawn(fn func()) {
 	}
 	s.wg.Add(1)
 	s.mu.Unlock()
-	go func() {
+	goroutine.Go(s.deps.Context(), "runtime.ScriptSignal.spawn", func() {
 		defer s.wg.Done()
 		fn()
-	}()
+	})
 }
 
 func (s *ScriptSignal) accountOf(a scriptsignal.Activation) string {

@@ -9,6 +9,8 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	orderspkg "github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -203,6 +205,14 @@ func (f *fanOut) fail(key string, err *errs.Error) {
 		f.key, f.err = key, err
 	}
 	f.mu.Unlock()
+}
+
+// recoverFail is deferred by a fanned-out account goroutine: a panic fails the bar with its error (logged with the
+// stack), so the joiner returns it instead of the process dying with the other accounts' work half done.
+func (f *fanOut) recoverFail(key string) {
+	if value := recover(); value != nil {
+		f.fail(key, errs.New(core.ErrRunTime, goroutine.Panicked("trader.fanOut", value)))
+	}
 }
 
 // wait joins the goroutines and returns the winning failure.

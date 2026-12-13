@@ -301,3 +301,4 @@
 | 任务 | 内容 | 请求编号 | 状态 | 备注 |
 |---|---|---|---|---|
 | W15-DASH | Dashboard/统计载荷版本化与文档；单因子分析结构化输出；模拟盘能力矩阵 | #12 #18 #20 | 完成 | 登录与 9 个账户/统计接口改类型化结构体并带 `schema_version`（常量 `web/live/common/schema.go`，golden 固定，`api.gen.ts` 重新生成，`UIVersion` 不变）；`tool factor-analysis --json`（`research.Analysis`，复用 `Accumulator`，`evaluation` 事件加 `StrategyID`）；能力矩阵核对出纸面不执行时段/涨跌停守卫、永续资金费为 0 等差异并改正 `06_execution.md`/`trading_rules.md` 的过期描述 |
+| W15-GOROUTINE | 后台 goroutine 统一启动器与 panic 策略：`internal/goroutine`（`Go`/`Detached`/`Capture`/`Sink`），约 115 处非测试 `go` 全部转换；`core.State.Fail/Fault`、`entry.bindRunFault`、回测 `goroutineFault` 把 panic 变成运行错误；archtest `TestGoroutineLauncher`（白名单 4 个文件，均写明原因） | 复审 F8 | 完成（分支 refactor/w15-goroutine） | 实盘/模拟盘：panic 取消运行，有序停止后返回错误、进程非零退出；回测：返回 `ErrRunTime`；通知/web/CLI 辅助 goroutine 用 `Detached`（只记录堆栈，不停运行）；`BenchmarkGo` 1 alloc/op 与裸 `go func` 持平；逐 bar 扇出保持裸 `go` + `recoverFail`，热路径无新增分配 |

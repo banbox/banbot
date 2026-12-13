@@ -21,6 +21,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
+
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
@@ -442,7 +444,7 @@ func (s *hubSession) runHubAccount(ctx context.Context, request hub.HubAccountRe
 		host.SetLag(hubClockLag.Milliseconds())
 		hostCtx, stopHost := context.WithCancel(context.WithoutCancel(ctx))
 		hostDone := make(chan struct{})
-		go func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) }()
+		goroutine.Go(hostCtx, "entry.hubSession.runHubAccount", func() { defer close(hostDone); host.Run(hostCtx, 30*time.Second) })
 		s.stopLedger = func() { stopHost(); <-hostDone }
 	}
 	return additional, nil

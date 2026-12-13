@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -265,7 +266,7 @@ func (p *LiveProvider) StartSubscriptionLoop(installation *SubscriptionInstallat
 		return
 	}
 	installation.producers.Add(1)
-	go func() {
+	goroutine.Go(installation.ctx, "live.LiveProvider.StartSubscriptionLoop", func() {
 		defer installation.producers.Done()
 		err := p.LoopMain()
 		if installation.ctx.Err() == nil {
@@ -275,7 +276,7 @@ func (p *LiveProvider) StartSubscriptionLoop(installation *SubscriptionInstallat
 				installation.report(fmt.Errorf("kline source reader exited before subscription shutdown"))
 			}
 		}
-	}()
+	})
 }
 
 // PrepareSubscriptionPlan includes kline warmup and retains all live emissions

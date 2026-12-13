@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/storage"
@@ -178,10 +180,10 @@ func exchangeRest(venueOf func(pair string) banexg.Venue, options func() storage
 		}
 		out := make(chan []*banexg.Kline, 8)
 		done := make(chan *errs.Error, 1)
-		go func() {
+		goroutine.Go(ctx, "runtime.exchangeRest", func() {
 			done <- download.FetchApiOHLCVWithOptions(ctx, ex, pair, tf, start, end, out, options())
 			close(out)
-		}()
+		})
 		var all []*banexg.Kline
 		for batch := range out {
 			all = append(all, batch...)
