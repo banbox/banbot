@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 // fvOBOpenShortCall writes 1 call at 2.00 (underlying 100): premium 200.00, commission 1.00 + SEC fee 0.01.
@@ -149,11 +149,11 @@ func TestLiveFakeVenueOptionBondScenarioShortCallNeedsAMarginModel(t *testing.T)
 		rt.account(fvUSAccount).mgr.FlushSends(5 * time.Second)
 		fvBar(rt, fvUSCall, time.Date(2030, 3, 4, 10+next, 0, 0, 0, time.UTC).Format("2006-01-02 15:04"), 2, nil)
 		for _, r := range fvRejections(rt) {
-			rejected = rejected || r.Reason == execution.RejectNoMarginModel
+			rejected = rejected || r.Reason == ledger.RejectNoMarginModel
 		}
 	}
 	if !rejected {
-		t.Fatalf("the short call was not rejected with %s: %+v", execution.RejectNoMarginModel, fvRejections(rt))
+		t.Fatalf("the short call was not rejected with %s: %+v", ledger.RejectNoMarginModel, fvRejections(rt))
 	}
 	if n := len(v.createsOf(fvUSCall)); n != 0 {
 		t.Fatalf("%d orders reached the venue", n)
@@ -162,5 +162,5 @@ func TestLiveFakeVenueOptionBondScenarioShortCallNeedsAMarginModel(t *testing.T)
 	later := 10 + next + 2
 	fvOpenSide(t, rt, fvUSCall, time.Date(2030, 3, 4, later, 0, 0, 0, time.UTC).Format("2006-01-02 15:04"), time.Date(2030, 3, 4, later+1, 0, 0, 0, time.UTC).Format("2006-01-02 15:04"), 3.5, false, 2)
 	fvEventually(t, "the long call order", func() bool { return len(v.createsOf(fvUSCall)) == 1 })
-	fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, fvUSCall) == 2 })
+	fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, fvUSCall) == 2 })
 }

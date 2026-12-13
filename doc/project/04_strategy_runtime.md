@@ -24,7 +24,7 @@
 | `script/stratjs/` | JS 策略适配（`js:<name>`），见下文“脚本策略” |
 | `strat/state.go` | `State`（策略域 typed 状态）、`NewState`/`NewStateWithEnv`/`BindEnv`/`BindRuntimeOnce` 等绑定、`Reset`、`NewStrategy`/`NewStrategyChecked`；策略实例、Job、订阅注册表只存在于 `State` 实例 |
 | `strat/state_accessors.go` | `State` 的 job 注册表读写、快照（`CollectJobs`、`LookupJob`、`SetJobMap`）、env/version 访问 |
-| `strat/common.go` | 进程级静态策略注册表（`RegisterStrategy`/`GetStrategyFactory`，`State` 创建时快照工厂）、`CheckPolicy`（无 Runtime 的 policy 校验）、工厂参数错误包装、`UpdateOrders`/`InitBar`、`CheckCustomExits`、订单事件 `State.FireOdChange`、历史订单与 Job 评分（`State.CalcJobScores`）、fail-open 计数 |
+| `strat/common.go` | 进程级静态策略注册表（`internal/registry` 值：`RegisterStrategy` 同名替换、`AddStratGroup` 重名 panic，`UnregisterStrategy` 移除，`GetStrategyFactory`，`State` 创建时快照工厂；前缀解析器 `RegisterStrategyResolver` 同前缀替换）、`CheckPolicy`（无 Runtime 的 policy 校验）、工厂参数错误包装、`UpdateOrders`/`InitBar`、`CheckCustomExits`、订单事件 `State.FireOdChange`、历史订单与 Job 评分（`State.CalcJobScores`）、fail-open 计数 |
 | `strat/base.go` | `StratJob` 开单/平仓校验与入队（`OpenOrder`/`openOrder`、`CloseOrders`/`closeOrders`）、仓位查询、`SetAllStopLoss`、回撤平仓 `drawDownExit`、自定义退出 `customExit` |
 | `strat/account_state.go` | `StratJob` 只读账户状态（`AccountEquity`、`AvailableBalance`、`AccountDrawdown`、`MarginMode`：`margin_mode` 的解析结果，全额支付品种为空）、`FuncAccountMetrics` 绑定与峰值净值（HWM）跟踪 |
 | `strat/execution_state.go` | Job 执行状态（`executionStateMu`）、请求队列（`enqueueEntry/Exit`、`DrainOrderRequests`）、订单处理互斥（`Begin/FinishOrderProcessing`）、`ProcessRuntimeOrders`、`WithOrderEvent`（CommandID 派生） |

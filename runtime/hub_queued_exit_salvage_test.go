@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,10 +12,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/banbox/banbot/execution/hub"
+
 	"github.com/banbox/banbot/biz/orders"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -25,22 +29,22 @@ import (
 // salvagePort fails ApplyTimeSeriesExit and/or the projection with a hard
 // (non-rejection) error while the flags are set.
 type salvagePort struct {
-	execution.HubPort
+	hub.HubPort
 	failExit, failProj atomic.Bool
 }
 
-func (p *salvagePort) ApplyTimeSeriesExit(ctx context.Context, a execution.AccountKey, c execution.TimeSeriesExitCommand) ([]execution.TimeSeriesExitResult, error) {
+func (p *salvagePort) ApplyTimeSeriesExit(ctx context.Context, a ledger.AccountKey, c exacct.TimeSeriesExitCommand) ([]exacct.TimeSeriesExitResult, error) {
 	if p.failExit.Load() {
 		return nil, errors.New("test: owner unreachable")
 	}
 	return p.HubPort.ApplyTimeSeriesExit(ctx, a, c)
 }
 
-func (p *salvagePort) TimeSeriesProjection(ctx context.Context, a execution.AccountKey, r execution.TimeSeriesProjectionRequest) (execution.TimeSeriesProjectionPage, error) {
+func (p *salvagePort) TimeSeriesProjection(ctx context.Context, a ledger.AccountKey, r exacct.TimeSeriesProjectionRequest) (exacct.TimeSeriesProjectionPage, error) {
 	// Only the poll made from ProcessOrders fails: the 100ms background poll
 	// failing would stop the robot (Core.Stop) and cancel the shared runtime.
 	if p.failProj.Load() && inProcessOrders() {
-		return execution.TimeSeriesProjectionPage{}, errors.New("test: projection unreachable")
+		return exacct.TimeSeriesProjectionPage{}, errors.New("test: projection unreachable")
 	}
 	return p.HubPort.TimeSeriesProjection(ctx, a, r)
 }
@@ -63,7 +67,7 @@ type salvageRig struct {
 type journalProbe struct {
 	Commands map[string]struct {
 		Done bool
-		Exit *execution.TimeSeriesExitCommand
+		Exit *exacct.TimeSeriesExitCommand
 	}
 }
 
@@ -130,7 +134,7 @@ func (r *salvageRig) exits(t *testing.T) map[string]bool {
 	return out
 }
 
-func (r *salvageRig) restart(t *testing.T, port execution.HubPort) *orders.HubOrderMgr {
+func (r *salvageRig) restart(t *testing.T, port hub.HubPort) *orders.HubOrderMgr {
 	t.Helper()
 	r.mgr.CleanUp()
 	bridge := *r.f.bridge

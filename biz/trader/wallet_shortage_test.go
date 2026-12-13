@@ -4,9 +4,10 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -31,10 +32,10 @@ func TestWalletRecordsFundShortage(t *testing.T) {
 		t.Fatalf("free funds after the reduced entry = %v (known %v), want 0", free, ok)
 	}
 	rejected := rig.Open(t, ins, 10, &strat.EnterReq{Tag: "rejected", Amount: 15})
-	if rejected.Status < ormo.InOutStatusFullExit || rejected.Enter.Filled != 0 || rejected.Reject() != execution.RejectInsufficientFunds {
+	if rejected.Status < ormo.InOutStatusFullExit || rejected.Enter.Filled != 0 || rejected.Reject() != ledger.RejectInsufficientFunds {
 		t.Fatalf("entry without funds: status=%d filled=%v reject=%q", rejected.Status, rejected.Enter.Filled, rejected.Reject())
 	}
-	if counts := rig.mgr.RejectCounts(); len(counts) != 1 || counts[ins.Symbol+" "+execution.RejectInsufficientFunds] != 1 {
+	if counts := rig.mgr.RejectCounts(); len(counts) != 1 || counts[ins.Symbol+" "+ledger.RejectInsufficientFunds] != 1 {
 		t.Fatalf("reject counts = %v", counts)
 	}
 	if pos := wallets.Ledger().Exposure(ins.ID); pos.Long != 10 {

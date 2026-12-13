@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/internal/registry"
 )
 
@@ -43,7 +43,8 @@ type Sampler interface {
 
 // Spec is the search request handed to a sampler factory.
 type Spec struct {
-	Params []*core.Param
+	// Schema is the declared search space: every parameter must be a bounded number.
+	Schema defs.Schema
 	// Rounds is the number of trials of the run.
 	Rounds int
 	// Seed seeds the sampler's random source; the same seed and batch size reproduce the same trials.

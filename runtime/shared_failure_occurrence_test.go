@@ -11,7 +11,8 @@ import (
 	"github.com/banbox/banbot/biz/orders"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/strat"
 )
@@ -22,30 +23,30 @@ type unmatchedReportSnapshotAdapter struct {
 	orderID   string
 }
 
-func (a *unmatchedReportSnapshotAdapter) Submit(ctx context.Context, order execution.OrderIntent, client string) (execution.SubmitReceipt, error) {
+func (a *unmatchedReportSnapshotAdapter) Submit(ctx context.Context, order ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
 	a.orderID = order.ID
 	return a.PaperAdapter.Submit(ctx, order, client)
 }
 
-func (a *unmatchedReportSnapshotAdapter) Snapshot(ctx context.Context) (execution.VenueSnapshot, error) {
+func (a *unmatchedReportSnapshotAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
 	snapshot, err := a.PaperAdapter.Snapshot(ctx)
 	if a.unmatched.Load() {
-		snapshot.OpenOrders = append(snapshot.OpenOrders, execution.QueryResult{Found: true, Authoritative: true, Complete: true, Receipt: execution.SubmitReceipt{ExchangeID: "unmatched-native"}})
+		snapshot.OpenOrders = append(snapshot.OpenOrders, ledger.QueryResult{Found: true, Authoritative: true, Complete: true, Receipt: ledger.SubmitReceipt{ExchangeID: "unmatched-native"}})
 	}
 	return snapshot, err
 }
 
 type closedOccurrenceReportAdapter struct {
 	*runner.PaperAdapter
-	source chan execution.BanexgStreamReport
+	source chan accountpkg.BanexgStreamReport
 }
 
-func (a *closedOccurrenceReportAdapter) Reports(context.Context) (<-chan execution.BanexgStreamReport, error) {
+func (a *closedOccurrenceReportAdapter) Reports(context.Context) (<-chan accountpkg.BanexgStreamReport, error) {
 	return a.source, nil
 }
 func (a *closedOccurrenceReportAdapter) Close() error { return nil }
 
-func requireOccurrenceFrozen(t *testing.T, account *execution.SharedAccountBorrow, err error) {
+func requireOccurrenceFrozen(t *testing.T, account *accountpkg.SharedAccountBorrow, err error) {
 	t.Helper()
 	if err == nil || strings.Contains(err.Error(), "different content") {
 		t.Fatal("failure evidence missing or immutable event conflict", err)
@@ -57,15 +58,15 @@ func requireOccurrenceFrozen(t *testing.T, account *execution.SharedAccountBorro
 }
 
 func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
-	for _, report := range []execution.BanexgStreamReport{{UnassignedExchangeID: "unknown"}, {Err: errors.New("source transport error")}, {OrderID: "missing-order"}} {
+	for _, report := range []accountpkg.BanexgStreamReport{{UnassignedExchangeID: "unknown"}, {Err: errors.New("source transport error")}, {OrderID: "missing-order"}} {
 		name := report.UnassignedExchangeID + report.OrderID
 		if name == "" {
 			name = "report-error"
 		}
 		t.Run(name, func(t *testing.T) {
 			var adapter *reportRuntimeAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
-				adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan execution.BanexgStreamReport, 4), joined: make(chan struct{})}
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+				adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan accountpkg.BanexgStreamReport, 4), joined: make(chan struct{})}
 				return adapter
 			})
 			account := f.rt.SharedExecution()
@@ -102,8 +103,8 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 	}
 	t.Run("report-reconcile-error", func(t *testing.T) {
 		var adapter *unmatchedReportSnapshotAdapter
-		f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
-			adapter = &unmatchedReportSnapshotAdapter{reportRuntimeAdapter: &reportRuntimeAdapter{PaperAdapter: p, input: make(chan execution.BanexgStreamReport, 4), joined: make(chan struct{})}}
+		f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+			adapter = &unmatchedReportSnapshotAdapter{reportRuntimeAdapter: &reportRuntimeAdapter{PaperAdapter: p, input: make(chan accountpkg.BanexgStreamReport, 4), joined: make(chan struct{})}}
 			return adapter
 		})
 		f.entry(t, &strat.EnterReq{Tag: "stream-reconcile", Amount: 1})
@@ -117,7 +118,7 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 		}
 		for cycle := 0; cycle < 2; cycle++ {
 			adapter.unmatched.Store(true)
-			adapter.input <- execution.BanexgStreamReport{OrderID: adapter.orderID}
+			adapter.input <- accountpkg.BanexgStreamReport{OrderID: adapter.orderID}
 			select {
 			case failure := <-failures:
 				requireOccurrenceFrozen(t, account, failure)
@@ -134,8 +135,8 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 	})
 	t.Run("closed-stream-lifecycles", func(t *testing.T) {
 		var adapter *closedOccurrenceReportAdapter
-		f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
-			adapter = &closedOccurrenceReportAdapter{PaperAdapter: p, source: make(chan execution.BanexgStreamReport)}
+		f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+			adapter = &closedOccurrenceReportAdapter{PaperAdapter: p, source: make(chan accountpkg.BanexgStreamReport)}
 			return adapter
 		})
 		for cycle := 0; cycle < 2; cycle++ {
@@ -157,7 +158,7 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 			f.process.Close()
 			f.process = NewProcess()
 			t.Cleanup(f.process.Close)
-			adapter.source = make(chan execution.BanexgStreamReport)
+			adapter.source = make(chan accountpkg.BanexgStreamReport)
 			f.rt, err = f.process.NewRuntime(Options{AccountOwnerKey: &f.key, SharedExecution: f.opts})
 			if err != nil {
 				t.Fatal(err)

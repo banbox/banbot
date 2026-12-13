@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/execution/dnum"
 )
 
 type SharedStrategyBinding struct {
-	ID               execution.StrategyID
+	ID               ledger.StrategyID
 	StakeNAVFraction dnum.Dec
 	MaxNotional      dnum.Dec
 }
@@ -17,14 +18,14 @@ type SharedStrategyBinding struct {
 // SharedOrderBridgeConfig fixes strategy attribution and instrument units.
 // Quote must return an actually visible bid/ask, not an OHLC future range.
 type SharedOrderBridgeConfig struct {
-	OrderPolicy       execution.OrderPolicy
-	DefaultLimitPrice func(context.Context, string, execution.OrderSide, int) (float64, error)
+	OrderPolicy       ledger.OrderPolicy
+	DefaultLimitPrice func(context.Context, string, ledger.OrderSide, int) (float64, error)
 	Version           string
-	Instruments       map[string]execution.Instrument
+	Instruments       map[string]ledger.Instrument
 	Strategies        map[string]SharedStrategyBinding
-	Risk              execution.PortfolioRisk
-	Quote             func(string, int64) (execution.VisibleQuote, error)
-	QuoteContext      func(context.Context, string, int64) (execution.VisibleQuote, error)
+	Risk              ledger.PortfolioRisk
+	Quote             func(string, int64) (ledger.VisibleQuote, error)
+	QuoteContext      func(context.Context, string, int64) (ledger.VisibleQuote, error)
 	IntentTTLMS       int64
 }
 
@@ -35,7 +36,7 @@ func (c *SharedOrderBridgeConfig) Validate() error {
 	if err := c.OrderPolicy.Validate(); err != nil {
 		return err
 	}
-	seen := map[execution.StrategyID]bool{}
+	seen := map[ledger.StrategyID]bool{}
 	for name, b := range c.Strategies {
 		if name == "" || b.ID == "" || seen[b.ID] || !b.MaxNotional.IsPositive() || b.StakeNAVFraction.IsNegative() || b.StakeNAVFraction.GreaterThan(dnum.NewFromInt(1)) {
 			return errors.New("biz: invalid shared strategy attribution/budget")

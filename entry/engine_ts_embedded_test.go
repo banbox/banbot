@@ -19,8 +19,13 @@ import (
 	"github.com/banbox/banbot/config"
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
@@ -124,13 +129,13 @@ func TestTimeSeriesExecutionDoesNotGuessCapital(t *testing.T) {
 func TestTimeSeriesExecutionOrderModeAndDefaultProtection(t *testing.T) {
 	for _, tc := range []struct {
 		name, fields string
-		mode         execution.OrderMode
+		mode         ledger.OrderMode
 		invalid      bool
 	}{
 		{name: "default"},
-		{name: "local", fields: "  order_mode: local\n", mode: execution.LocalFirst},
-		{name: "exchange-first", fields: "  order_mode: exchange_first\n  near_limit_bps: '25'\n", mode: execution.ExchangeFirst},
-		{name: "native-preferred", fields: "  order_mode: local\n  protection_mode: native_preferred\n", mode: execution.LocalFirst},
+		{name: "local", fields: "  order_mode: local\n", mode: ledger.LocalFirst},
+		{name: "exchange-first", fields: "  order_mode: exchange_first\n  near_limit_bps: '25'\n", mode: ledger.ExchangeFirst},
+		{name: "native-preferred", fields: "  order_mode: local\n  protection_mode: native_preferred\n", mode: ledger.LocalFirst},
 		{name: "invalid-mode", fields: "  order_mode: unknown\n", invalid: true},
 		{name: "invalid-distance", fields: "  near_limit_bps: '-1'\n", invalid: true},
 	} {
@@ -153,12 +158,12 @@ func TestTimeSeriesExecutionOrderModeAndDefaultProtection(t *testing.T) {
 			if err != nil {
 				t.Fatalf("omitted protection_mode rejected: %v", err)
 			}
-			if tc.name == "native-preferred" && configs["default"].Execution.ProtectionMode != execution.NativePreferredProtection {
+			if tc.name == "native-preferred" && configs["default"].Execution.ProtectionMode != ledger.NativePreferredProtection {
 				t.Fatal("native protection policy lost during configuration decoding")
 			}
 			mode := configs["default"].Execution.OrderMode
 			if tc.name == "default" {
-				if mode != "" && mode != execution.LocalFirst {
+				if mode != "" && mode != ledger.LocalFirst {
 					t.Fatalf("default is not local-first: %q", mode)
 				}
 			} else if mode != tc.mode {
@@ -249,7 +254,7 @@ func TestMixedSharedAccountRejectsUnmigratedTSChoicesBeforeBinding(t *testing.T)
 			// must fail before those resources or a custom binding are touched.
 			// Declared leverage is applied by the Hub owner only: an embedded
 			// provider (one that brings its own transport) must still refuse it.
-			_, prepareErr := session.prepareMixedLiveBinding(nil, runner.Config{AccountID: "default"}, &FactorLiveBinding{Transport: execution.NewBanexgTransport(), Legacy: &FactorLegacyLiveBinding{}})
+			_, prepareErr := session.prepareMixedLiveBinding(nil, runner.Config{AccountID: "default"}, &FactorLiveBinding{Transport: venue.NewBanexgTransport(), Legacy: &FactorLegacyLiveBinding{}})
 			if prepareErr == nil || !strings.Contains(prepareErr.Error(), change.reason) {
 				t.Fatalf("unsafe mixed TS configuration reached binding: %v", prepareErr)
 			}
@@ -276,7 +281,7 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
 	exchange := &liveEntryExchange{trades: make(chan *banexg.MyTrade), cash: 1000}
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &explicitEntrySession{process: runtimepkg.NewProcess(), runSpec: spec, ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}, netDisable: true}
@@ -285,15 +290,15 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "entrytest", Kind: orm.KindPerp}
 	bridge := &biz.SharedOrderBridgeConfig{
 		Version: "v1", IntentTTLMS: 60000,
-		Instruments: map[string]execution.Instrument{unit.ID: unit},
+		Instruments: map[string]ledger.Instrument{unit.ID: unit},
 		Strategies:  map[string]biz.SharedStrategyBinding{"ts-fixture": {ID: "current", MaxNotional: dnum.NewFromInt(100)}},
-		Risk:        execution.PortfolioRisk{MarginRate: c.Execution.MarginRate, MaxAccountMargin: c.Execution.MaxAccountMargin, MaxVirtualGross: c.Execution.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"current": c.Execution.StrategyGrossLimit}},
+		Risk:        ledger.PortfolioRisk{MarginRate: c.Execution.MarginRate, MaxAccountMargin: c.Execution.MaxAccountMargin, MaxVirtualGross: c.Execution.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"current": c.Execution.StrategyGrossLimit}},
 	}
 	binding := FactorLiveBinding{
 		Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.Instrument{1: symbol}, BootstrapCapital: true,
 		VerifyFunding: func(context.Context, string) (string, error) { return "verified-required-stream", nil },
 		Legacy: &FactorLegacyLiveBinding{
-			Bridge: bridge, capital: map[execution.StrategyID]dnum.Dec{"current": dnum.NewFromInt(1000)},
+			Bridge: bridge, capital: map[ledger.StrategyID]dnum.Dec{"current": dnum.NewFromInt(1000)},
 			Jobs: []*strat.StratJob{{Account: c.AccountID, Ins: symbol, TimeFrame: "event", Strat: &strat.TradeStrat{
 				Spec: strat.Spec{
 					Name: "ts-fixture",
@@ -359,17 +364,17 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 	session, snapshot, c, binding, exchange := timeSeriesAccountStartupFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	registry := &execution.AccountRegistry{}
+	registry := &account.AccountRegistry{}
 	owner, err := registry.Acquire(binding.Account)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	paper, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{Memory: true, Adapter: paper, AuthoritativeSnapshot: true})
+	service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{Memory: true, Adapter: paper, AuthoritativeSnapshot: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,16 +388,16 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 		t.Fatal(err)
 	}
 	unit := c.Execution.Instruments[1]
-	if err := borrow.RegisterAccountQuotes([]execution.Instrument{unit}, func(_ context.Context, _ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
+	if err := borrow.RegisterAccountQuotes([]ledger.Instrument{unit}, func(_ context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
 	}, func() int64 { return time.Now().UnixMilli() }); err != nil {
 		t.Fatal(err)
 	}
 	if err := borrow.Reconcile("ready", time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+	hub, err := hub.NewHub(func(context.Context, hub.HubAccountRegistration) (hub.HubAccountBinding, error) {
+		return hub.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -404,14 +409,14 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 	}
 	defer os.RemoveAll(dir)
 	socket := filepath.Join(dir, "s")
-	server, err := execution.ListenHubUnix(socket, hub)
+	server, err := hubpkg.ListenHubUnix(socket, hub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	client := execution.NewHubClient(socket)
+	client := hubpkg.NewHubClient(socket)
 	defer client.Close()
-	if err := client.Register(ctx, execution.HubAccountRegistration{Account: binding.Account, Env: "prod", Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err := client.Register(ctx, hubpkg.HubAccountRegistration{Account: binding.Account, Env: "prod", Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	want := errors.New("remote startup reached")
@@ -482,7 +487,7 @@ func TestTimeSeriesExecutionAccountValidatesRestoredBindingsBeforeRecovery(t *te
 		t.Run(scenario, func(t *testing.T) {
 			session, snapshot, c, binding, exchange := timeSeriesAccountStartupFixture(t)
 			unit := c.Execution.Instruments[1]
-			strategy := execution.StrategyID("current")
+			strategy := ledger.StrategyID("current")
 			reason := "restored contributor has no configured live job"
 			switch scenario {
 			case "removed-strategy":
@@ -498,11 +503,11 @@ func TestTimeSeriesExecutionAccountValidatesRestoredBindingsBeforeRecovery(t *te
 			if err := os.MkdirAll(filepath.Dir(c.Execution.StorePath), 0755); err != nil {
 				t.Fatal(err)
 			}
-			store, err := execution.OpenStoreWithLeaseDir(c.Execution.StorePath, binding.Account, c.Execution.SenderLeaseDir)
+			store, err := store.OpenStoreWithLeaseDir(c.Execution.StorePath, binding.Account, c.Execution.SenderLeaseDir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			plan := execution.Plan{ID: "persisted-plan", Sequence: 1, DecisionMS: 1, ExpiresMS: 2, Instruments: []execution.Instrument{unit}, Targets: []execution.ExecutableTarget{{Strategy: strategy, Lot: "old-lot", Instrument: unit.ID, SignedSteps: 1}}}
+			plan := ledger.Plan{ID: "persisted-plan", Sequence: 1, DecisionMS: 1, ExpiresMS: 2, Instruments: []ledger.Instrument{unit}, Targets: []ledger.ExecutableTarget{{Strategy: strategy, Lot: "old-lot", Instrument: unit.ID, SignedSteps: 1}}}
 			if err := store.SavePlan(context.Background(), plan); err != nil {
 				store.Close()
 				t.Fatal(err)

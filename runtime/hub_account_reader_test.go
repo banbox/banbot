@@ -8,12 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/biz/trader"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -37,7 +38,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 	if _, m, backed, _ := trader.ExecutionAccountBalance(deps, "default"); backed || m.Valid {
 		t.Fatal("unbound runtime reported a backed account")
 	}
-	release, err := orders.BindHubAccountReader(deps, f.client, f.owner.key, execution.PortfolioRisk{MarginRate: dnum.NewFromInt(1)})
+	release, err := orders.BindHubAccountReader(deps, f.client, f.owner.key, ledger.PortfolioRisk{MarginRate: dnum.NewFromInt(1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 	}
 	defer func() { rt2.Close(); rt2.Join() }()
 	deps2 := rt2.BizDeps()
-	release2, err := orders.BindHubAccountReader(deps2, f.client, f.owner.key, execution.PortfolioRisk{MarginRate: dnum.NewFromInt(1)})
+	release2, err := orders.BindHubAccountReader(deps2, f.client, f.owner.key, ledger.PortfolioRisk{MarginRate: dnum.NewFromInt(1)})
 	if err != nil {
 		t.Fatal(err)
 	}

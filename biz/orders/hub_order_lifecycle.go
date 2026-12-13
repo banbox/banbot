@@ -1,6 +1,8 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -8,37 +10,37 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
 // ReadOrderLifecycle takes an already account-scoped order view. The manager
 // supplies the immutable account and strategy bindings for that view.
-func (m *HubOrderMgr) ReadOrderLifecycle(ctx context.Context, order ormo.IOrder, lot, archiveKey string) (execution.OrderLifecycle, error) {
+func (m *HubOrderMgr) ReadOrderLifecycle(ctx context.Context, order ormo.IOrder, lot, archiveKey string) (exacct.OrderLifecycle, error) {
 	account := m.Config.Account
 	binding, ok := m.Config.Bridge.Strategies[order.Strategy]
 	if !ok {
-		return execution.OrderLifecycle{}, execution.ErrOrderLifecycleUnavailable
+		return exacct.OrderLifecycle{}, exacct.ErrOrderLifecycleUnavailable
 	}
-	key := execution.OrderLifecycleKey{
+	key := exacct.OrderLifecycleKey{
 		Strategy: binding.ID, StrategyName: order.Strategy, Symbol: order.Symbol,
 		TimeFrame: order.Timeframe, Short: order.Short, OrderID: order.ID,
-		Lot: execution.VirtualLotID(lot),
+		Lot: ledger.VirtualLotID(lot),
 	}
 	if order.Status == ormo.InOutStatusFullExit {
 		prefix := timeSeriesArchiveKey(account, binding.ID, "")
 		archiveLot, ok := strings.CutPrefix(archiveKey, prefix)
 		if !ok || archiveLot == "" || (lot != "" && lot != archiveLot) {
-			return execution.OrderLifecycle{}, execution.ErrOrderLifecycleUnavailable
+			return exacct.OrderLifecycle{}, exacct.ErrOrderLifecycleUnavailable
 		}
-		key.Lot, key.OrderID = execution.VirtualLotID(archiveLot), 0
+		key.Lot, key.OrderID = ledger.VirtualLotID(archiveLot), 0
 	}
-	result, err := execution.ReadOrderLifecycle(ctx, m.lifecycleLedgerPath(), account, key)
+	result, err := exacct.ReadOrderLifecycle(ctx, m.lifecycleLedgerPath(), account, key)
 	if err != nil {
 		return result, err
 	}
 	if order.Status == ormo.InOutStatusFullExit && order.ExitTag != "" {
-		result.Events = append(result.Events, execution.OrderLifecycleEvent{Stage: "closeReason", Side: "exit", Tag: order.ExitTag})
+		result.Events = append(result.Events, exacct.OrderLifecycleEvent{Stage: "closeReason", Side: "exit", Tag: order.ExitTag})
 	}
 	return result, nil
 }

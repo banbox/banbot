@@ -1,12 +1,18 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"errors"
 	"time"
 
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"go.uber.org/zap"
 )
@@ -16,46 +22,46 @@ const settleRetryEvery = 5 * time.Second
 
 // settleHost builds the settlement host once. nil for an account without rule-bound instruments, and for a remote
 // Hub port without the settle transport (a test double: warned about once).
-func (m *HubOrderMgr) SettleHost() *execution.SettleHost {
+func (m *HubOrderMgr) SettleHost() *venue.SettleHost {
 	remote := !m.Config.LocalAccount
 	if !remote && m.Deps.SharedExecution == nil {
 		return nil
 	}
 	m.settleOnce.Do(func() {
 		var (
-			apply  func(execution.BookEvent) error
-			source execution.SettleSource
+			apply  func(ledger.BookEvent) error
+			source exacct.SettleSource
 			ctx    = m.Ctx
 		)
 		if remote {
-			port, ok := m.Config.Client.(execution.SettlePort)
+			port, ok := m.Config.Client.(hub.SettlePort)
 			if !ok {
 				if len(m.Config.Bridge.Instruments) > 0 {
 					m.Deps.Logger().Warn("hub: the Hub port has no settle-event transport: ledger settlement events are not delivered",
-						zap.Error(&execution.UnsupportedError{Feature: "settle events through a Hub port without the settle transport"}))
+						zap.Error(&ledger.UnsupportedError{Feature: "settle events through a Hub port without the settle transport"}))
 				}
 				return
 			}
-			rs := &execution.RemoteSettle{Port: port, Account: m.Config.Account, Sender: m.Config.WriterID}
+			rs := &hub.RemoteSettle{Port: port, Account: m.Config.Account, Sender: m.Config.WriterID}
 			m.settleRemote = rs
 			apply, source = rs.Apply, rs.Source()
 		} else {
 			ctx = m.Deps.SharedExecution.Context()
-			apply = func(event execution.BookEvent) error {
-				return m.Deps.SharedExecution.WithState(func(s *execution.SharedAccount) error {
+			apply = func(event ledger.BookEvent) error {
+				return m.Deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error {
 					_, err := s.Store().ApplyBookEvent(ctx, event)
 					return err
 				})
 			}
-			source = execution.StoreSettleSource(ctx, func(fn func(*execution.Store) error) error {
-				return m.Deps.SharedExecution.WithState(func(s *execution.SharedAccount) error { return fn(s.Store()) })
+			source = venue.StoreSettleSource(ctx, func(fn func(*store.Store) error) error {
+				return m.Deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error { return fn(s.Store()) })
 			})
 		}
-		units := make([]execution.BanexgInstrument, 0, len(m.Config.Bridge.Instruments))
+		units := make([]venue.BanexgInstrument, 0, len(m.Config.Bridge.Instruments))
 		cals := map[string]*calendar.Calendar{}
 		delists := map[string]int64{} // venue symbol -> delisting time
 		for symbol, inst := range m.Config.Bridge.Instruments {
-			units = append(units, execution.BanexgInstrument{Symbol: symbol, Instrument: inst})
+			units = append(units, venue.BanexgInstrument{Symbol: symbol, Instrument: inst})
 			if ins, err := m.Deps.Symbols.Resolve(symbol); err == nil {
 				if inst.Calendar != "" {
 					cals[inst.Calendar] = m.Deps.Symbols.Calendar(ins)
@@ -65,7 +71,7 @@ func (m *HubOrderMgr) SettleHost() *execution.SettleHost {
 				}
 			}
 		}
-		host := execution.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
+		host := venue.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
 			cal, ok := cals[id]
 			return cal, ok
 		}, nil, apply)
@@ -98,7 +104,7 @@ func (m *HubOrderMgr) SettleHost() *execution.SettleHost {
 
 // checkSettleTransport is the start check of a remote account that has rule-bound instruments: the Hub must
 // serve this protocol version. A Hub that does not (older, or newer) is a typed start error
-// (execution.ErrSettleUnsupported, execution.ErrSettleProtocol): the account's ledger would otherwise silently
+// (hub.ErrSettleUnsupported, hub.ErrSettleProtocol): the account's ledger would otherwise silently
 // miss every day roll and corporate action. A Hub that cannot be reached right now is not an error here: the
 // delivery degrades visibly and retries (SettleHealth).
 func (m *HubOrderMgr) checkSettleTransport() error {
@@ -106,7 +112,7 @@ func (m *HubOrderMgr) checkSettleTransport() error {
 		return nil
 	}
 	err := m.settleRemote.Probe(m.Ctx)
-	if errors.Is(err, execution.ErrSettleUnsupported) || errors.Is(err, execution.ErrSettleProtocol) {
+	if errors.Is(err, hub.ErrSettleUnsupported) || errors.Is(err, hub.ErrSettleProtocol) {
 		return err
 	}
 	if err != nil && m.Ctx.Err() == nil {
@@ -130,7 +136,7 @@ func (m *HubOrderMgr) warnSettlementUnsupported(ins *orm.Instrument, evt *orm.Ad
 		return
 	}
 	m.Deps.Logger().Warn("hub: an ex-date is not applied to the account ledger",
-		zap.String("symbol", ins.Symbol), zap.Int64("ex_ms", evt.TimeMS), zap.Error(&execution.UnsupportedError{
+		zap.String("symbol", ins.Symbol), zap.Int64("ex_ms", evt.TimeMS), zap.Error(&ledger.UnsupportedError{
 			Feature:    "corporate-action settlement of an instrument the account tracks no rules for (the ledger restates only rule-bound instruments)",
 			Instrument: ins.Symbol}))
 }
@@ -159,21 +165,21 @@ func (m *HubOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
 }
 
 // SettleHealth is the delivery state of this account's settlement events (zero value: healthy or untracked).
-func (m *HubOrderMgr) SettleHealth() execution.SettleHealth {
+func (m *HubOrderMgr) SettleHealth() exacct.SettleHealth {
 	if host := m.SettleHost(); host != nil {
 		return host.Health()
 	}
-	return execution.SettleHealth{}
+	return exacct.SettleHealth{}
 }
 
 // BoundSettleHealth returns the settlement delivery state of the runtime's Hub account manager, if it has one.
-func BoundSettleHealth(deps *biz.RuntimeDeps) (execution.SettleHealth, bool) {
+func BoundSettleHealth(deps *biz.RuntimeDeps) (exacct.SettleHealth, bool) {
 	if deps.Trading == nil {
-		return execution.SettleHealth{}, false
+		return exacct.SettleHealth{}, false
 	}
 	m := biz.SlotOf[HubOrderMgr](deps.Trading).Load()
 	if m == nil {
-		return execution.SettleHealth{}, false
+		return exacct.SettleHealth{}, false
 	}
 	return m.SettleHealth(), true
 }

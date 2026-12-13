@@ -11,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -113,12 +114,12 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 	const hour int64 = 3600000
 	sids := make([]int32, assets)
 	symbols := map[int32]string{}
-	instruments := map[int32]execution.Instrument{}
+	instruments := map[int32]ledger.Instrument{}
 	for i := range sids {
 		sid := int32(i + 1)
 		sids[i] = sid
 		symbols[sid] = fmt.Sprintf("asset-%d", sid)
-		instruments[sid] = execution.Instrument{ID: symbols[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.001"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.000001"), MoneyScale: 8}
+		instruments[sid] = ledger.Instrument{ID: symbols[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.001"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.000001"), MoneyScale: 8}
 	}
 	chunks := []Chunk{}
 	for start := 1; start <= hours; start += chunkBars {
@@ -161,13 +162,13 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
 		started := time.Now()
-		registry := &execution.AccountRegistry{}
+		registry := &accountpkg.AccountRegistry{}
 		fan := &benchFanout{budgets: make([]float64, consumers*2)}
-		services := []*execution.SharedAccount{}
+		services := []*accountpkg.SharedAccount{}
 		adapters := []*PaperAdapter{}
-		limits := map[execution.StrategyID]dnum.Dec{}
+		limits := map[ledger.StrategyID]dnum.Dec{}
 		for i := 0; i < consumers; i++ {
-			limits[execution.StrategyID(fmt.Sprintf("strategy-%d", i))] = dnum.NewFromInt(1000000000)
+			limits[ledger.StrategyID(fmt.Sprintf("strategy-%d", i))] = dnum.NewFromInt(1000000000)
 		}
 		for account := 0; account < 2; account++ {
 			nav := dnum.NewFromInt(int64(consumers * 10000))
@@ -176,27 +177,27 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 				b.Fatal(err)
 			}
 			adapters = append(adapters, adapter)
-			key := execution.AccountKey{VenueSessionIdentity: "bench", Account: fmt.Sprintf("account-%d", account), SettlementDomain: "USD"}
+			key := ledger.AccountKey{VenueSessionIdentity: "bench", Account: fmt.Sprintf("account-%d", account), SettlementDomain: "USD"}
 			handle, err := registry.Acquire(key)
 			if err != nil {
 				b.Fatal(err)
 			}
-			service, err := execution.NewSharedAccount(handle, execution.SharedExecutionOptions{StorePath: filepath.Join(root, fmt.Sprintf("ledger-%d-%d.db", iteration, account)), SenderLeaseDir: filepath.Join(root, "leases"), Adapter: adapter, AuthoritativeSnapshot: true})
+			service, err := accountpkg.NewSharedAccount(handle, accountpkg.SharedExecutionOptions{StorePath: filepath.Join(root, fmt.Sprintf("ledger-%d-%d.db", iteration, account)), SenderLeaseDir: filepath.Join(root, "leases"), Adapter: adapter, AuthoritativeSnapshot: true})
 			if err != nil {
 				b.Fatal(err)
 			}
 			services = append(services, service)
 			borrow := service.Borrow()
-			if err = borrow.CashEvent(execution.CashEvent{ID: "initial", Kind: execution.ExternalCashChange, AccountDelta: nav, Postings: []execution.CashPosting{{Amount: nav}}}); err != nil {
+			if err = borrow.CashEvent(ledger.CashEvent{ID: "initial", Kind: ledger.ExternalCashChange, AccountDelta: nav, Postings: []ledger.CashPosting{{Amount: nav}}}); err != nil {
 				b.Fatal(err)
 			}
 			for i := 0; i < consumers; i++ {
-				id := execution.StrategyID(fmt.Sprintf("strategy-%d", i))
+				id := ledger.StrategyID(fmt.Sprintf("strategy-%d", i))
 				capital := dnum.NewFromInt(10000)
-				if err = borrow.CashEvent(execution.CashEvent{ID: string(id) + "/capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: capital.Neg()}, {Strategy: id, Amount: capital}}}); err != nil {
+				if err = borrow.CashEvent(ledger.CashEvent{ID: string(id) + "/capital", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: capital.Neg()}, {Strategy: id, Amount: capital}}}); err != nil {
 					b.Fatal(err)
 				}
-				sink := &AccountSink{Account: service.Borrow(), AccountID: key.Account, StrategyID: string(id), Currency: "USD", Instruments: instruments, Paper: adapter, QuoteTTLMS: cfg.DecisionInterval + cfg.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: dnum.NewFromInt(1000000000), StrategyGrossLimits: limits}}
+				sink := &AccountSink{Account: service.Borrow(), AccountID: key.Account, StrategyID: string(id), Currency: "USD", Instruments: instruments, Paper: adapter, QuoteTTLMS: cfg.DecisionInterval + cfg.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: dnum.NewFromInt(1000000000), StrategyGrossLimits: limits}}
 				if err := sink.RegisterExecution(); err != nil {
 					b.Fatal(err)
 				}

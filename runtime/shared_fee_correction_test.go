@@ -8,8 +8,9 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -17,7 +18,7 @@ import (
 
 func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return adapter
 	}, true)
@@ -54,7 +55,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	for _, o := range adapter.orders {
 		stored = o
 	}
-	correction := execution.FillReport{EventID: "entry-fee-correction", OrderID: order.ID, Steps: 5, Price: dnum.NewFromInt(100), Cost: dnum.NewFromInt(50), Fee: dnum.RequireFromString("0.01"), Cumulative: true, AuthoritativeSnapshot: true, AtMS: 102}
+	correction := ledger.FillReport{EventID: "entry-fee-correction", OrderID: order.ID, Steps: 5, Price: dnum.NewFromInt(100), Cost: dnum.NewFromInt(50), Fee: dnum.RequireFromString("0.01"), Cumulative: true, AuthoritativeSnapshot: true, AtMS: 102}
 	for n := 0; n < 2; n++ {
 		if err := f.rt.SharedExecution().ApplyTrade(correction); err != nil {
 			t.Fatal(err)
@@ -64,12 +65,12 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	stored.fill.Fee = correction.Fee
 	// These cash/funding rows carry no order allocation and must not be
 	// attributed as another entry or exit fee correction.
-	fee := execution.CashEvent{ID: "strategy-cash-fee", Kind: execution.Fee, AccountDelta: dnum.RequireFromString("-0.04"), Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.RequireFromString("-0.04")}}, AtMS: 102}
+	fee := ledger.CashEvent{ID: "strategy-cash-fee", Kind: ledger.Fee, AccountDelta: dnum.RequireFromString("-0.04"), Postings: []ledger.CashPosting{{Strategy: "ts", Amount: dnum.RequireFromString("-0.04")}}, AtMS: 102}
 	if err := f.rt.SharedExecution().CashEvent(fee); err != nil {
 		t.Fatal(err)
 	}
 	adapter.paper.ApplyCash(fee.AccountDelta)
-	funding := execution.FundingSettlement{ID: "entry-funding", Instrument: f.bridge.Instruments["BTC"], Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.001"), AccountAmount: dnum.RequireFromString("-0.05"), AtMS: 102}
+	funding := store.FundingSettlement{ID: "entry-funding", Instrument: f.bridge.Instruments["BTC"], Mark: dnum.NewFromInt(100), Rate: dnum.RequireFromString("0.001"), AccountAmount: dnum.RequireFromString("-0.05"), AtMS: 102}
 	if _, err := f.rt.SharedExecution().ApplyFunding(funding); err != nil {
 		t.Fatal(err)
 	}

@@ -1,14 +1,20 @@
 package trader
 
 import (
+	"github.com/banbox/banbot/execution/account"
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/hub"
+
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -16,17 +22,17 @@ import (
 
 // staleOwnerPort is a Hub that refuses every create as stale and counts sends.
 type staleOwnerPort struct {
-	execution.HubPort
+	hub.HubPort
 	sends int
 	err   error
 }
 
-func (p *staleOwnerPort) ApplyPendingCommand(context.Context, execution.AccountKey, execution.PendingCommand) (int64, error) {
+func (p *staleOwnerPort) ApplyPendingCommand(context.Context, ledger.AccountKey, exacct.PendingCommand) (int64, error) {
 	p.sends++
 	return 0, p.err
 }
 
-func resumeMgr(t *testing.T, port execution.HubPort) (*orders.HubOrderMgr, *observer.ObservedLogs) {
+func resumeMgr(t *testing.T, port hub.HubPort) (*orders.HubOrderMgr, *observer.ObservedLogs) {
 	t.Helper()
 	m := reviewMgr(t)
 	m.Config.Client = port
@@ -38,8 +44,8 @@ func resumeMgr(t *testing.T, port execution.HubPort) (*orders.HubOrderMgr, *obse
 func frozenCreate(created int64) *orders.HubFrozenCommand {
 	return &orders.HubFrozenCommand{
 		OrderID: 42,
-		Pending: &execution.PendingCommand{ID: "ts/s/1/1", Lot: "lot-x", Action: execution.PendingCreate,
-			Metadata: &execution.TimeSeriesMetadata{OrderID: 42, TimeFrame: "1m", CreatedMS: created}},
+		Pending: &exacct.PendingCommand{ID: "ts/s/1/1", Lot: "lot-x", Action: exacct.PendingCreate,
+			Metadata: &store.TimeSeriesMetadata{OrderID: 42, TimeFrame: "1m", CreatedMS: created}},
 	}
 }
 
@@ -47,7 +53,7 @@ func frozenCreate(created int64) *orders.HubFrozenCommand {
 // dropped with the existing warning, the robot keeps running, and the resend
 // itself is logged once per command with its age.
 func TestHubResumeStaleCreateIsDroppedAndResendLogged(t *testing.T) {
-	port := &staleOwnerPort{err: &execution.RejectedError{Code: execution.RejectStaleEntry, Err: errors.New("stale")}}
+	port := &staleOwnerPort{err: &ledger.RejectedError{Code: account.RejectStaleEntry, Err: errors.New("stale")}}
 	m, logs := resumeMgr(t, port)
 	cmd := frozenCreate(time.Now().Add(-10 * time.Minute).UnixMilli())
 	m.Journal.Commands = map[string]*orders.HubFrozenCommand{"c1": cmd}
@@ -73,7 +79,7 @@ func TestHubResumeStaleCreateIsDroppedAndResendLogged(t *testing.T) {
 		t.Fatalf("resend line age: %v", f["age"])
 	}
 	warn := logs.FilterMessage("hub rejected an entry; it is dropped, not retried").All()
-	if len(warn) != 1 || warn[0].Level != zapcore.WarnLevel || warn[0].ContextMap()["reason"] != execution.RejectStaleEntry {
+	if len(warn) != 1 || warn[0].Level != zapcore.WarnLevel || warn[0].ContextMap()["reason"] != account.RejectStaleEntry {
 		t.Fatalf("dropped-entry warning missing: %v", warn)
 	}
 	// A later resume neither resends nor logs again.
@@ -87,9 +93,9 @@ func TestHubResumeStaleCreateIsDroppedAndResendLogged(t *testing.T) {
 func TestHubResumeLogsOnlyResentCommands(t *testing.T) {
 	port := &staleOwnerPort{}
 	m, logs := resumeMgr(t, port)
-	noMeta := &orders.HubFrozenCommand{OrderID: 5, Pending: &execution.PendingCommand{ID: "c2", Lot: "lot-y", Action: execution.PendingSetProtections}}
+	noMeta := &orders.HubFrozenCommand{OrderID: 5, Pending: &exacct.PendingCommand{ID: "c2", Lot: "lot-y", Action: exacct.PendingSetProtections}}
 	m.Journal.Commands = map[string]*orders.HubFrozenCommand{"c2": noMeta,
-		"c3": {OrderID: 6, Done: true, Pending: &execution.PendingCommand{ID: "c3"}}}
+		"c3": {OrderID: 6, Done: true, Pending: &exacct.PendingCommand{ID: "c3"}}}
 	if err := m.ResumeCommands(); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +104,7 @@ func TestHubResumeLogsOnlyResentCommands(t *testing.T) {
 		t.Fatalf("lines=%d sends=%d", len(lines), port.sends)
 	}
 	f := lines[0].ContextMap()
-	if _, has := f["age"]; has || f["kind"] != string(execution.PendingSetProtections) || f["order_id"] != int64(5) {
+	if _, has := f["age"]; has || f["kind"] != string(exacct.PendingSetProtections) || f["order_id"] != int64(5) {
 		t.Fatalf("fields: %v", f)
 	}
 }

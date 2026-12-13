@@ -1,13 +1,16 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -30,13 +33,13 @@ type hubEntry struct {
 
 	name       string
 	binding    biz.SharedStrategyBinding
-	instrument execution.Instrument
+	instrument ledger.Instrument
 	hash, key  string
 	defaults   runtimeOrderConfig
 	req2       strat.EnterReq // normalized copy that is sent
-	quote      execution.VisibleQuote
+	quote      ledger.VisibleQuote
 	mid        dnum.Dec
-	snapshot   execution.AccountSnapshot
+	snapshot   ledger.AccountSnapshot
 	state      sharedTSCheckpoint // admission scratch state
 	plan       *HubLotPlan
 	nav        dnum.Dec
@@ -45,8 +48,8 @@ type hubEntry struct {
 	epoch     uint64
 	sequence  uint64
 	orderID   int64
-	lot       execution.VirtualLotID
-	command   execution.PendingCommand
+	lot       ledger.VirtualLotID
+	command   exacct.PendingCommand
 }
 
 func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (int64, error) {
@@ -142,9 +145,9 @@ func (m *HubOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 	}
 	e.mid = e.quote.Bid.Add(e.quote.Ask).Div(dnum.NewFromInt(2))
 	if defaultStyle && core.IsLimitOrder(req.OrderType) && req.Limit == 0 {
-		side := execution.Buy
+		side := ledger.Buy
 		if req.Short {
-			side = execution.Sell
+			side = ledger.Sell
 		}
 		if req.Limit, err = m.Config.Bridge.DefaultLimitPrice(m.Ctx, e.instrument.ID, side, e.defaults.limitVolSecs); err != nil {
 			return err
@@ -169,7 +172,7 @@ func (m *HubOrderMgr) admitEntryLocked(e *hubEntry) error {
 		return err
 	}
 	e.state = sharedTSCheckpoint{Orders: map[string]*sharedTSOrder{}, Admission: m.Journal.Admission}
-	names := map[execution.StrategyID]string{}
+	names := map[ledger.StrategyID]string{}
 	for n, b := range m.Config.Bridge.Strategies {
 		names[b.ID] = n
 	}
@@ -250,8 +253,8 @@ func (m *HubOrderMgr) buildEntryLocked(e *hubEntry) error {
 	if e.orderID, err = hubFacadeOrderID(); err != nil {
 		return err
 	}
-	e.lot = execution.VirtualLotID("ts/" + m.Journal.Session + "/" + fmt.Sprint(m.Journal.Serial))
-	c := IntentBridgeContext{Account: m.Config.Account, Strategy: e.binding.ID, StrategyName: e.name, Lot: e.lot, Intent: execution.VirtualIntentID(e.commandID), Instrument: e.instrument.ID, QuantityStep: e.instrument.QuantityStep, ContractSize: e.instrument.ContractSize, ReferencePrice: e.mid, StrategyNAV: e.nav, StakeNAVFraction: e.binding.StakeNAVFraction, MaxNotional: e.binding.MaxNotional, NowMS: m.Deps.Clock.TimeMS()}
+	e.lot = ledger.VirtualLotID("ts/" + m.Journal.Session + "/" + fmt.Sprint(m.Journal.Serial))
+	c := IntentBridgeContext{Account: m.Config.Account, Strategy: e.binding.ID, StrategyName: e.name, Lot: e.lot, Intent: ledger.VirtualIntentID(e.commandID), Instrument: e.instrument.ID, QuantityStep: e.instrument.QuantityStep, ContractSize: e.instrument.ContractSize, ReferencePrice: e.mid, StrategyNAV: e.nav, StakeNAVFraction: e.binding.StakeNAVFraction, MaxNotional: e.binding.MaxNotional, NowMS: m.Deps.Clock.TimeMS()}
 	info := map[string]any{}
 	for k, v := range e.req.Infos {
 		info[k] = v

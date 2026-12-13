@@ -1,6 +1,8 @@
 package trader
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"math"
 	"testing"
@@ -15,8 +17,9 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -460,17 +463,17 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 
 	// 3) SharedAccount execution ledger.
 	t.Run("SharedAccountLedger", func(t *testing.T) {
-		key := execution.AccountKey{VenueSessionIdentity: "ts02-shared", Account: "default", SettlementDomain: "USDT"}
-		registry := &execution.AccountRegistry{}
+		key := ledger.AccountKey{VenueSessionIdentity: "ts02-shared", Account: "default", SettlementDomain: "USDT"}
+		registry := &exacct.AccountRegistry{}
 		owner, err := registry.Acquire(key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		adapter, err := execution.NewPaperAdapter(dnum.NewFromInt(20000), dnum.Zero, dnum.Zero)
+		adapter, err := venue.NewPaperAdapter(dnum.NewFromInt(20000), dnum.Zero, dnum.Zero)
 		if err != nil {
 			t.Fatal(err)
 		}
-		service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{
+		service, err := exacct.NewSharedAccount(owner, exacct.SharedExecutionOptions{
 			Memory:                true,
 			Adapter:               adapter,
 			AuthoritativeSnapshot: true,
@@ -485,7 +488,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			registry.Close()
 		})
 
-		if err := borrow.BootstrapCapital(context.Background(), map[execution.StrategyID]dnum.Dec{
+		if err := borrow.BootstrapCapital(context.Background(), map[ledger.StrategyID]dnum.Dec{
 			"s1": dnum.NewFromInt(20000),
 		}, 1000); err != nil {
 			t.Fatal(err)
@@ -511,21 +514,21 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-20000) > 1e-9 || math.Abs(ava-20000) > 1e-9 || dd != 0 {
-			t.Fatalf("execution.SharedAccount initial metrics = (%v, %v, %v), want (20000, 20000, 0)", eq, ava, dd)
+			t.Fatalf("exacct.SharedAccount initial metrics = (%v, %v, %v), want (20000, 20000, 0)", eq, ava, dd)
 		}
 
 		// Apply a fee/funding debit of -2000 to verify real-time equity & HWM drawdown on SharedAccount.
-		if err := borrow.CashEvent(execution.CashEvent{
+		if err := borrow.CashEvent(ledger.CashEvent{
 			ID:           "funding-debit-1",
-			Kind:         execution.Funding,
+			Kind:         ledger.Funding,
 			AccountDelta: dnum.NewFromInt(-2000),
-			Postings:     []execution.CashPosting{{Strategy: "s1", Amount: dnum.NewFromInt(-2000)}},
+			Postings:     []ledger.CashPosting{{Strategy: "s1", Amount: dnum.NewFromInt(-2000)}},
 			AtMS:         2000,
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if eq, dd := job.AccountEquity(), job.AccountDrawdown(); math.Abs(eq-18000) > 1e-9 || math.Abs(dd-0.10) > 1e-9 {
-			t.Fatalf("execution.SharedAccount post-debit metrics = (%v, %v), want (18000, 0.10)", eq, dd)
+			t.Fatalf("exacct.SharedAccount post-debit metrics = (%v, %v), want (18000, 0.10)", eq, dd)
 		}
 	})
 }

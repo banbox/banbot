@@ -48,7 +48,7 @@
 | | `engine_factor_backtest.go` | 因子回测统一入口（`unifiedFactorBacktestOutputContext`，可带 `ReplayGuest`），输出 `config.yml`、`resolved.json`、`events.jsonl`、`run.json`；`ValidateBacktestRunSpec`（`Engine.Plan` + 策略名检查）。 |
 | | `engine_factor_live.go` | 因子实盘：`FactorLiveBinding`、绑定工厂注册表、`planFactorLiveRun`、账户配置合并。 |
 | | `engine_factor_embedded.go` | 内嵌因子账户机器人 `runFactorsLiveWithStartup`（组装 SharedAccount、AccountSink、runner.Live）。 |
-| | `engine_factor_banexg.go` | 基于 banexg 的默认因子实盘绑定与 funding 能力探测；因子 funding 数据源每分钟按账户整体轮询一次（一次 `FetchFundingCash` 覆盖全部订阅品种），瞬时场所读错误（`execution.TransientVenueReadError`）保留游标、下次轮询重试而不终止数据源。 |
+| | `engine_factor_banexg.go` | 基于 banexg 的默认因子实盘绑定与 funding 能力探测；因子 funding 数据源每分钟按账户整体轮询一次（一次 `FetchFundingCash` 覆盖全部订阅品种），瞬时场所读错误（`account.TransientVenueReadError`）保留游标、下次轮询重试而不终止数据源。 |
 | | `embedded_banexg_binding.go` | 导出 `NewBanexgLiveBinding`：stock banexg 账户绑定。 |
 | | `factor_storage.go`、`factor_history.go`、`factor_resolved.go`、`factor_archive_types.go` | 存储输入装配（K 线/内置多周期时序源/归档输入、`ScopedInputs`/`RefSymbols` 参考标的预加载、`AsOfField` 与同网格 `Field` 起始边界对齐，以及启用滚动品种池重排时自动为候选超集订阅决策 K 线的 `close`/`volume`/`quote` 及重排回看预热根数）、历史路径校验、解析后配置输出（含 `rolling_universe`）、归档字段类型恢复。 |
 | | `engine_factor_hub.go`（Hub 因子机器人）、`factor.go`、`factor.go`、`factor_expression_commands.go`、`source_plan.go`、`execution_config.go`、`execution_takeover.go` | Hub 账户分组执行、归档命令、表达式子命令、数据源计划选项、账户执行字段、执行接管所有者。 |
@@ -195,7 +195,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `explicitEntrySession` | `entry/runtime_entry.go` | 一次 CLI 执行的会话：`process`、`runSpec`、`markets`（按配置指纹缓存的场所会话集）、`live`（实盘/dry_run 装配经 `ensureVenues` 建立的全部市场会话；各账户经 `accountVenue` 取自己 broker 的会话，见 `account_venue.go`）、`storage`、日志、profile。所有配置型命令的装配入口。 |
 | `FactorLiveBinding` | `entry/engine_factor_live.go` | 账户绑定：`Account`、`Transport`、`Legacy`（Bridge）、`Absence`、`VerifyFunding`。`FactorLiveBindingFactory`按名称注册于 `factorLiveBindings`（`RegisterFactorLiveBinding` 注册）。 |
 | `FactorSinkFactory` | `entry/factor.go` | 自定义因子输出 sink 的工厂，`runFactorReplayCommand` 使用。 |
-| `HubAccountConfig` | `entry/hub_account.go` | Hub 内账户的声明配置，由 `execution.HubAccountRegistration` 解码。 |
+| `HubAccountConfig` | `entry/hub_account.go` | Hub 内账户的声明配置，由 `hub.HubAccountRegistration` 解码。 |
 | `hubFeedHost` | `entry/hub_feed.go` | 管理待处理 feed 的准入、时钟观测、关闭与排空。 |
 | `BackTest` | `opt/backtest.go` | 回测主体：`Init`、`FeedDataSeries`、`RunContext`。`isOpt` 标识优化内部运行。 |
 | `BackTestLite` | `opt/backtest.go` | 轻量回测（优化/滚动场景复用的精简版本）。 |
@@ -203,8 +203,9 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `OptInfo` / `OptGroup` | `opt/common.go` | 一次优化试验的参数、得分、`BTResult`；一组（策略、方向、标的）的结果集。 |
 | `BTResult` | `opt/result.go` | 回测结果汇总（收益、回撤、订单、图表数据）。 |
 | `ReportDeps` | `opt/report_deps.go` | 报告所需依赖（配置、钱包、数据库、时钟、`Markets`），由 `NewReportDeps(biz.RuntimeDeps)` 构造。品种按运行时市场解析（`symbol` → `Catalog.Resolve`），行情查询会话 `queries(ins)` 绑定品种所属市场的数据场所。 |
-| `PairPicker` | `opt/pairpicker.go` | 交易对选择器函数类型；`RegisterPairPicker`/`GetPairPicker` 管理注册表。 |
-| `FactorFunc` / `FacArgs` | `opt/tool_btfactors.go` | `bt-factor` 工具的因子注册。 |
+| `PairPicker` | `opt/pairpicker.go` | 交易对选择器函数类型；`internal/registry` 注册表，`RegisterPairPicker`（重复名/空名/nil 返回错误）、`MustRegisterPairPicker`（init 用）、`GetPairPicker`、`UnregisterPairPicker`（脚本选择器重载）、`SnapshotPairPickers`。 |
+| `FactorFunc` / `FacArgs` | `opt/tool_btfactors.go` | `bt-factor` 工具的因子注册表，API 与 `PairPicker` 一致（`RegisterFactor`/`MustRegisterFactor`/`GetFactor`/`UnregisterFactor`/`SnapshotFactors`）。 |
+| `WorkbenchSpace` | `opt/web_trials.go` | 超参空间即 `defs.Schema`（`defs.SchemaFromHyper(pol.HyperParams())`）：按 schema 校验网格值/区间覆盖并 `Narrow`，`opt/search` 的采样器从同一 schema 的搜索轴（`Axes`）取值。 |
 | `DevServer` | `web/dev/runtime.go` | 开发 Web 组装根：内嵌共享 `common.Core`（状态、`WsHub`、数据工具闸门 `Tools`）并持有六个领域 `Handlers`（`data`/`editor`/`backtest`/`research`/`tasks`/`deploy`）。 |
 | `DevDeps` | `web/dev/runtime.go` | 构造 `DevServer` 的依赖集合。 |
 | `WsHub` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*spider.SeriesMsg)` 按首行 `Sid` 广播，帧为一次性拼接的 `{topic:"series",data:{series,secs,upd}}` JSON；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
@@ -352,7 +353,7 @@ zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.y
 ### 4.4 Hub 守护进程 `hub`（别名 `spider`）
 1. `runHubWith`（`hub.go`）→ `openExplicitEntrySession` → `publicHubSnapshot`：仅允许 prod/dry_run，要求配置了 `markets`，清空 `accounts`、`venues`、各市场的 `options` 与 `run_policy`。
 2. 以 Data 模式创建公共 Runtime，`identityRuntime` 把“场所 id + 市场类型”映射到该 Runtime 的市场视图或派生的子数据 Runtime。
-3. `execution.NewHubWithRecovery` 恢复账户状态（`accounts.json`），`ListenHubUnix` 监听私有 socket（默认 `<datadir>/execution/hub.sock`），`feeds.start` 接入 spider 的闭合 K 线事件。
+3. `hub.NewHubWithRecovery` 恢复账户状态（`accounts.json`），`ListenHubUnix` 监听私有 socket（默认 `<datadir>/execution/hub.sock`），`feeds.start` 接入 spider 的闭合 K 线事件。
 4. `spider.RunLiveSpider` 对外提供行情（默认 `127.0.0.1:6789`）。`RunForever` 阻塞在 Accept，运行时 context 取消（`entry/main.go:installSignalHandler` 捕获 SIGINT/SIGTERM）时由 `context.AfterFunc` 调用 `spider.Stop`，进程才会退出；退出时 `HubServer.Close` 删除私有 socket。`trade` 经同一信号处理器取消 context。
 
 ### 4.5 超参优化 `optimize` / `bt-opt`
@@ -361,7 +362,7 @@ zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.y
 3. `optAndPrint` → `optForGroup` → `optForPol`：采样器由 `opt/search` 注册表按 `--sampler` 名构造（未知名称返回参数错误）。每轮 `Ask(parallel)` 一批试验，在槽位上并行评估，再**按 ask 顺序**写日志与 `trials.jsonl`，最后按同一顺序 `Tell`；因此给定种子与 `--parallel` 的运行可复现，同参数的单个试验结果与并行度无关，也与同参数的普通回测一致。`--sampler-seed`（默认 0）种子化所有采样器（bayes 的随机阶段与模型探索也使用由它派生的随机源）；策略超参按名字排序后交给采样器。bayes 的模型阶段只在上一批全部 `Tell` 后才 `Ask`（一次一个）。
 4. 结束后 `calcBestBy` 选出最优，写回 `pol.Params`，最终 `collectOptLogWithHints` 汇总。
 
-**试验记录**：每个优化日志 `<log>` 旁有结构化的 `<log>.trials.jsonl`（`createOptLog` 在新一轮开始时清空），它是 collect-opt 与滚动优化缓存（`pickFromExists`）读取的唯一数据源，文本日志只是人读渲染。每个 trial 一行 `WorkbenchTrial`：`id`、`status`（ok/insufficient/failed）、`params`（整型参数已取整）、`score`、`metrics`（含 ulcer/upi）、`detail`（相对日志目录的 `detail/<id>.json`），并带定位字段 `batch`（每个源 run_policy 一次 `optAndPrint`）、`seq`（日志内的段序号：每次 `optForPol` 或 union 评估）、`section`（`name[:l|:s]/tfs/pairs`）、`phase`（`union` 表示多空同时运行的评估，参数为空）与 `source`（`policySourceKey`）。collect-opt 按 batch/seq 重建多空/both/union/main 分段，复用同一选择逻辑；缺 `.trials.jsonl` 的日志视为无缓存（滚动优化重跑）或报错（collect-opt）。开发 Web 读取同一批文件的试验行，union 行也会出现在其中（`group` 为 `N · union`）。
+**试验记录**：每个优化日志 `<log>` 旁有结构化的 `<log>.trials.jsonl`（`createOptLog` 在新一轮开始时清空），它是 collect-opt 与滚动优化缓存（`pickFromExists`）读取的唯一数据源，文本日志只是人读渲染。每个 trial 一行 `trial.Record`（`internal/trial`，`opt.WorkbenchTrial` 是其别名；因子研究的 `TrialLedger.Records()` 输出同一形状，字段 `metrics.extra`/`out_of_sample` 仅研究账本使用，缺省不落盘，旧文件按宽松读取）：`id`、`status`（ok/insufficient/failed）、`params`（整型参数已取整）、`score`、`metrics`（含 ulcer/upi）、`detail`（相对日志目录的 `detail/<id>.json`），并带定位字段 `batch`（每个源 run_policy 一次 `optAndPrint`）、`seq`（日志内的段序号：每次 `optForPol` 或 union 评估）、`section`（`name[:l|:s]/tfs/pairs`）、`phase`（`union` 表示多空同时运行的评估，参数为空）与 `source`（`policySourceKey`）。collect-opt 按 batch/seq 重建多空/both/union/main 分段，复用同一选择逻辑；缺 `.trials.jsonl` 的日志视为无缓存（滚动优化重跑）或报错（collect-opt）。开发 Web 读取同一批文件的试验行，union 行也会出现在其中（`group` 为 `N · union`）。
 
 `/optimize` 以开发端配置或请求中的 YAML 快照提交时序策略任务，返回 `ormu.Task` ID。任务类型为 `optimize`，相同 `Idempotency-Key` 返回同一任务。工作台以独立队列启动 `optimize` 或 `bt-opt`，两类队列共用回测进程名额。优化调度保留一个名额给回测调度。策略并发指同时优化的策略组数量，试验并行度由 `--parallel` 控制。取消与回测共用任务状态校验、所有权检查及持久化状态转换。优化保留进程树终止，以覆盖策略评估子进程。
 
@@ -740,7 +741,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `run_policy[].engine`：`time_series` 或 `factor`（`config/unified.go`）。
 - `execution.mode`：`weights` 或 `events`，因子回测默认 `events`（`engine_factor_backtest.go`）。
 - `execution.live_provider`：`banexg` / `hub` / 空值走 Hub；其他值走注册的内嵌绑定（`engine_factor_live.go`）。
-- `execution.ts_facade` 已移除：键仍在 `config/shallow.go` 的 `accountExecutionKeys` 白名单中，仅为让 `config/advanced.go:validateAdvanced` 在 `execution` 或 `accounts.<名>` 下出现时（任何取值）报错 `... was removed: the shared order facade no longer exists ... delete this key`，而不是通用的未知字段错误。`runTimeSeriesExecutionAccount`（`engine_ts_embedded.go`）对内嵌生产时序机器人（`env: prod` 且 `live_provider` 为注册的自定义内嵌名，非空、非 `banexg`/`hub`；混合机器人的时序账户经 `runMixedLiveTSAccount` 同样走此函数）恒走 Hub 门面：`BorrowAccount` 取得账户 → `execution.NewEmbeddedHub(ctx, 账户, 1s)` → `tsHubLocalBridge` → 以 `HubOrderBridge`（`LocalAccount`）构造 runtime（不传 `SharedOrderBridge`）；`EmbeddedHub` 在 runtime 关闭之后关闭，账户仍由原借用者/构建者关闭。`SharedOrderMgr` 只用于回测（`engine_mixed_support.go`），实盘不再构造（`runtime.Options.SharedOrderBridge` 仅 `Mode=backtest` 被接受）。同账户混合因子+时序的内嵌机器人（`runFactorsLiveWithStartup`，`engine_factor_live.go`）对时序部分走同一 Hub 门面：先 `BorrowAccount` + `NewEmbeddedHub` + `tsHubLocalBridge`，runtime 以 `SharedExecution` + `HubOrderBridge` 构造；因子 runner 仍直接使用 runtime 借用的同一账户（策略 ID 与 TS 桥不同）。账户报价源保持新鲜：桥的 `QuoteContext` 是 `adapter.Observe`，runtime 以它注册账户报价（首次注册生效），**不**套 `execution.ReuseRecentQuotes`，因为因子 runner 经 `account.VisibleQuote` 要求报价观测时间不早于其可执行时间（`factor/runner/account_sink.go`）；只有纯时序账户（`runTimeSeriesExecutionAccount`）使用复用包装。默认 socket Hub 下的混合账户（`runFactorHubAccount`）经 `robotTSHubBridge` 让时序部分走 Hub 机器人桥，与纯时序 Hub 机器人一致。从旧共享门面升级的账户在 journal 不存在且 `__legacy_bridge` 检查点有活动订单时，`NewHubOrderMgr` 自动一次性导入（`biz/hub_order_legacy_import.go`，混合账户同样适用，旧数据保持不动，不可回滚到旧门面）；导入被拒绝时构造器 panic，由 `bindTimeSeriesJobs`（纯时序与混合账户都经它绑定 job）转为该账户的启动错误。runtime 自行停止（`rt.Context().Done()`）即结束账户循环，管理器有错误时同时冻结账户。
+- `execution.ts_facade` 已移除：键仍在 `config/shallow.go` 的 `accountExecutionKeys` 白名单中，仅为让 `config/advanced.go:validateAdvanced` 在 `execution` 或 `accounts.<名>` 下出现时（任何取值）报错 `... was removed: the shared order facade no longer exists ... delete this key`，而不是通用的未知字段错误。`runTimeSeriesExecutionAccount`（`engine_ts_embedded.go`）对内嵌生产时序机器人（`env: prod` 且 `live_provider` 为注册的自定义内嵌名，非空、非 `banexg`/`hub`；混合机器人的时序账户经 `runMixedLiveTSAccount` 同样走此函数）恒走 Hub 门面：`BorrowAccount` 取得账户 → `hub.NewEmbeddedHub(ctx, 账户, 1s)` → `tsHubLocalBridge` → 以 `HubOrderBridge`（`LocalAccount`）构造 runtime（不传 `SharedOrderBridge`）；`EmbeddedHub` 在 runtime 关闭之后关闭，账户仍由原借用者/构建者关闭。`SharedOrderMgr` 只用于回测（`engine_mixed_support.go`），实盘不再构造（`runtime.Options.SharedOrderBridge` 仅 `Mode=backtest` 被接受）。同账户混合因子+时序的内嵌机器人（`runFactorsLiveWithStartup`，`engine_factor_live.go`）对时序部分走同一 Hub 门面：先 `BorrowAccount` + `NewEmbeddedHub` + `tsHubLocalBridge`，runtime 以 `SharedExecution` + `HubOrderBridge` 构造；因子 runner 仍直接使用 runtime 借用的同一账户（策略 ID 与 TS 桥不同）。账户报价源保持新鲜：桥的 `QuoteContext` 是 `adapter.Observe`，runtime 以它注册账户报价（首次注册生效），**不**套 `account.ReuseRecentQuotes`，因为因子 runner 经 `account.VisibleQuote` 要求报价观测时间不早于其可执行时间（`factor/runner/account_sink.go`）；只有纯时序账户（`runTimeSeriesExecutionAccount`）使用复用包装。默认 socket Hub 下的混合账户（`runFactorHubAccount`）经 `robotTSHubBridge` 让时序部分走 Hub 机器人桥，与纯时序 Hub 机器人一致。从旧共享门面升级的账户在 journal 不存在且 `__legacy_bridge` 检查点有活动订单时，`NewHubOrderMgr` 自动一次性导入（`biz/hub_order_legacy_import.go`，混合账户同样适用，旧数据保持不动，不可回滚到旧门面）；导入被拒绝时构造器 panic，由 `bindTimeSeriesJobs`（纯时序与混合账户都经它绑定 job）转为该账户的启动错误。runtime 自行停止（`rt.Context().Done()`）即结束账户循环，管理器有错误时同时冻结账户。
 - `execution.sender_lease_dir`、`execution.store`（`engine_ts_embedded.go` 预检使用；`env: dry_run` 同样要求二者，缺失即报 `requires a durable live ledger`）。相对路径相对于声明该键的配置文件所在目录解析（`Spec.ResolvePath`；`$`/`@` 前缀相对数据目录）。
 - `data.pit_policy`：归档的可见性策略（`factor_config.go`，默认 `available-at`）。
 - `api_server` 包含 `bind_ip`、`port`、`jwt_secret_key`、`trusted_proxy_header`、`login_guard.{max_failures,window_seconds,lock_seconds,max_lock_seconds,global_per_minute}`、`turnstile.{enable,site_key,secret_key,secret_env}`、`pow_captcha.{enable,max_number,ttl_seconds,challenge_per_minute}`、`CORS_origins`、`enforce_legacy_write_roles`、`allow_unauthenticated_chart_api` 和 `users[].{user,pwd,pwd_hash,allow_ips,acc_roles,exp_hours}`。账户下的 `api_server` 支持 `{pwd,pwd_hash,role}`。
@@ -777,7 +778,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
 - `rpc` → `config`、`notify`、`banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
 - `llm` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `entry/inspect.go` 使用，`config` 不依赖 `llm`。
-- 进程级状态与静态注册表：`rpc` 的渠道注册表（`RegisterChannel`）、`opt` 的 `RegisterPairPicker/`RegisterFactor` 注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
+- 进程级状态与静态注册表（均为 `internal/registry`，重复注册报错、`MustRegister` 用于 init、需要时 `Unregister`）：`rpc` 的渠道注册表（`RegisterChannel`）与 webhook 客户端/企业微信凭据缓存（`GetOrCreate`）、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表与 `opt/search` 采样器/选择器、`entry` 的命令组（`extraGroups`）与 `factorLiveBindings`（`extraCommands` 是无键列表，仍由 `commandRegistryMu` 保护）。`entry` 的脚本主机状态（运行时依赖 `deps`、`allow_real_account`、预授权守卫及其锁）归 `scriptShared`，不再是包级变量；`scriptShared` 本身按数据目录进程内单例。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。
 
 ## 7. 扩展与修改指南
@@ -791,7 +792,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 7.2 新增或替换因子实盘 provider
 - 用 `RegisterFactorLiveBinding(name, factory)`（`engine_factor_live.go`）注册，factory 必须返回完整的 `FactorLiveBinding`（账户、传输、Bridge、Absence、funding 校验）。
-- 只需 stock SDK 能力时，用自定义名注册 `entry.NewBanexgLiveBinding`（`embedded_banexg_binding.go`）并设 `execution.live_provider: <名>`，账户即走内嵌执行路径。内嵌入口（`engine_ts_embedded.go`）：拒绝已声明的 `leverage`（须在交易所侧设置）；Bridge `QuoteContext` 与账户注册的报价源均经 `execution.ReuseRecentQuotes(adapter.Observe, EmbeddedQuoteReuse)` 包装（1 秒内同品种复用），因子路径仍抓取新报价；入口自身不再轮询资金费，由账户私有报告 worker 恢复（见 `06_execution.md`）。
+- 只需 stock SDK 能力时，用自定义名注册 `entry.NewBanexgLiveBinding`（`embedded_banexg_binding.go`）并设 `execution.live_provider: <名>`，账户即走内嵌执行路径。内嵌入口（`engine_ts_embedded.go`）：拒绝已声明的 `leverage`（须在交易所侧设置）；Bridge `QuoteContext` 与账户注册的报价源均经 `account.ReuseRecentQuotes(adapter.Observe, EmbeddedQuoteReuse)` 包装（1 秒内同品种复用），因子路径仍抓取新报价；入口自身不再轮询资金费，由账户私有报告 worker 恢复（见 `06_execution.md`）。
 - 时序账户复用同一绑定结构（`prepareMixedLiveBinding`），新增字段需同时考虑 `runTimeSeriesExecutionAccount` 的校验（`engine_ts_embedded.go` 起）。
 
 ### 7.3 新增优化采样器
@@ -930,7 +931,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 - 工作台与回测任务仍以子进程运行 `banbot optimize|backtest`；优化进程内部不再起子进程。
 - Web 回测任务通过 `strings.Split(task.Args, " ")` 构造子进程参数（`workspace/task/sched/backtest.go`），路径中不能含空格。
 - QuestDB WAL 为写后读模型。`entry/series.go` 已使用 `orm.WaitForSeriesCoverageVisible` 等待可见性，新增“写入后立即判断/删除/重命名”的逻辑必须同样等待。
-- 实盘路径不应绕过订单管理器与 `execution.SharedAccount`，否则会破坏账户归属与对账。
+- 实盘路径不应绕过订单管理器与 `account.SharedAccount`，否则会破坏账户归属与对账。
 - **`*errs.Error` 与 `error` 不可混用**（仓库级门禁 `scripts/typednil_test.go` 见 `01_foundation.md`「常见易踩坑」；新增违规必须修复或登记白名单）：`rt.NewFactorLiveProvider`、`live.NewShell`、`shell.StartWebAPI` 返回 `*errs.Error`。把它的结果赋给 `error` 类型变量（例如函数里已有的 `err`）会把 nil 指针变成非 nil 的 `error` 接口，机器人在启动后立即以空错误退出。必须用专用变量（如 `providerErr`、`traderErr`、`apiErr`）接收；`entry/typed_nil_error_test.go` 对 `time_series_hub.go`、`engine_ts_embedded.go` 中 `NewFactorLiveProvider` 的赋值做了静态检查。
 - 时序机器人的运行循环（`runTimeSeriesHubAccount`）返回前会记录原因告警 `time-series robot stopping: ...`：`entry context ended`（入口 context 取消）、`runtime ended`（runtime 结束，带 `hubRobotRuntimeError`）或 `market data subscription ended`（行情订阅出错）。取消会被上游当作正常停止，排查退出原因看这条日志。
 
@@ -942,12 +943,12 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 - `/api/kline`、`/api/csv/upload`、`/api/ws` 位于 JWT 鉴权分组之外（内置 UI 不携带认证头）。部署时应绑定 `127.0.0.1` 或在反向代理处认证；不要把需要登录的接口挂到这些分组下。
 - Telegram 授权依赖上游通道，没有 banbot 内部白名单。
-- 进程级状态：`rpc` 的渠道注册表、`opt` 的注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`。
+- 进程级状态：`rpc` 的渠道注册表、`opt` 的注册表、`entry` 的 `commandGroups`/`extraCommands`/`factorLiveBindings`（命令组与绑定为 `internal/registry`）。
 - 在 macOS 上临时目录经 `/var`→`/private/var` 符号链接，路径比较类测试需先做 `EvalSymlinks`。
 - 因子-only 的 Hub 机器人（没有时序任务，`HubOrderBridge` 未设置）在 `entry/engine_factor_hub.go` 绑定只读的 `orders.HubAccountReader`（`05_biz_orders_live.md`），`ExecutionAccountBalance` 因此判定为 execution 账本支持：`/balance`、`/refresh_wallet` 返回账本每币种现金与账户权益。`web/live/gwlink/regapi.go:unboundAccount` 仅在 data 模式运行时既无订单管理器、也无 execution 绑定（含读取器）时为真，余额、订单、交易所数据类接口才返回 `errNoAccountBinding`。读取器只读、不提供订单管理器；运行时没有订单管理器时 `/exit_order` 返回 `errNoOrderManager`。
 - **仪表盘在 execution 路径上的行为**（`web/live/gwlink/regapi.go`，`trader.ExecutionAccountBalance` 判定）：
   - 余额（`/balance`、`/refresh_wallet`）与统计的账户总值取自 execution 账本：`items` 每个币种一行（`symbol`、`total`、`upol`、`free`、`used`、`total_fiat`、`frozen`、`unsettled`、`receivable`、`rate`，`total_fiat` 按账户基准币折算，无汇率为 0，`rate` 为 null），`free` 为现金扣除订单冻结与保证金（Hub 快照无保证金明细时，由账户可用额 `Available` 反推基准币行的保证金），`total` 为账户权益（结算现金 + 持仓估值）；账本不可读时退回结算币种一行。没有按币种的钱包可刷新。模拟账户（`VenueBalances.Ledger()` 非空）的 `/balance` 同样直接取账本现金；只有真实账户且无 execution 账本时才是场所余额的逐币种快照（`walletItems`）。
-  - `GET /account_snapshot`（MCP `get_account_snapshot`）返回账户的账本视图 `execution.AccountView`（`execution/account_view.go`）：`account`、`source`（`ledger` 模拟账本、`execution` 内嵌 execution 账户、`hub` 远端 Hub 快照、`wallet` 真实账户场所余额）、`positions_available`、`buckets_known`（今/昨/可卖是否已知）、`base`、`equity`（无法估值时为 null，缺失项见 `missing_rates`/`missing_marks`）、`cash[]`（`currency`、`total`、`free`、`frozen`、`unsettled`、`receivable`、`margin`、`unrealized`、`rate`、`total_base`、`free_base`）、`positions[]`（`instrument`、`symbol`、`currency`、`long`/`short`：`qty`、`sellable`、`today`、`yesterday`、`frozen`、`locked`、`cost`、`avg_price`；`mark`、`value`、`value_base`、`unrealized`、`unrealized_base`、`buckets_assumed`）。内嵌账户由 `SharedAccountBorrow.AccountView` 读 `Store.BookView`，`margin` 由规则集按默认杠杆计（全额现金品种为 0，缺标记价为 null），模拟账本由 `AccountLedger.AccountView`（`margin` 含各持仓杠杆），Hub 只有账户快照（`execution.SnapshotAccountView`：按方向的有符号数量，无今/昨/可卖，无汇率时外币 `rate` 为 null）。缺少标记价或汇率的金额为 null，不按 0 计。
+  - `GET /account_snapshot`（MCP `get_account_snapshot`）返回账户的账本视图 `ledger.AccountView`（`execution/ledger/account_view.go`）：`account`、`source`（`ledger` 模拟账本、`execution` 内嵌 execution 账户、`hub` 远端 Hub 快照、`wallet` 真实账户场所余额）、`positions_available`、`buckets_known`（今/昨/可卖是否已知）、`base`、`equity`（无法估值时为 null，缺失项见 `missing_rates`/`missing_marks`）、`cash[]`（`currency`、`total`、`free`、`frozen`、`unsettled`、`receivable`、`margin`、`unrealized`、`rate`、`total_base`、`free_base`）、`positions[]`（`instrument`、`symbol`、`currency`、`long`/`short`：`qty`、`sellable`、`today`、`yesterday`、`frozen`、`locked`、`cost`、`avg_price`；`mark`、`value`、`value_base`、`unrealized`、`unrealized_base`、`buckets_assumed`）。内嵌账户由 `SharedAccountBorrow.AccountView` 读 `Store.BookView`，`margin` 由规则集按默认杠杆计（全额现金品种为 0，缺标记价为 null），模拟账本由 `AccountLedger.AccountView`（`margin` 含各持仓杠杆），Hub 只有账户快照（`account.SnapshotAccountView`：按方向的有符号数量，无今/昨/可卖，无汇率时外币 `rate` 为 null）。缺少标记价或汇率的金额为 null，不按 0 计。
   - `/orders`：历史取订单库（Hub 归档行），未平仓订单取内存投影的副本（它们不在订单库中）。
   - `/exit_order` 经 `RemoteCommandService` 走时序订单管理器。
   - `/close_exg_pos` 一律拒绝（仓位归 execution 账户，不允许绕过账本直接下单）。

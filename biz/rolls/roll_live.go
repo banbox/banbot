@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"time"
 
+	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -28,20 +30,20 @@ type LiveRoll struct {
 	Mgr        func() account.IOrderMgr
 	IsWorking  func(od *ormo.InOutOrder) bool
 	Settle     func(wait time.Duration)
-	Instrument func(symbol string) (execution.Instrument, bool)
+	Instrument func(symbol string) (ledger.Instrument, bool)
 	// quote overrides the default market view of an old contract (tests, custom sources).
-	Quote func(old *orm.Instrument, atMS int64) execution.LiveQuote
+	Quote func(old *orm.Instrument, atMS int64) ledger.LiveQuote
 }
 
 func (x *LiveRoll) Begin(*RollBook, *strat.StratJob, []*ormo.InOutOrder, *orm.AdjEvent) {}
 
 func (x *LiveRoll) Opened(*RollBook, []*ormo.InOutOrder, *orm.DataSeries) {}
 
-func closingSide(od *ormo.InOutOrder) execution.OrderSide {
+func closingSide(od *ormo.InOutOrder) ledger.OrderSide {
 	if od.Short {
-		return execution.Buy
+		return ledger.Buy
 	}
-	return execution.Sell
+	return ledger.Sell
 }
 
 // exitCommand is the command identity of the attempt-th close of an old leg.
@@ -59,7 +61,7 @@ func (x *LiveRoll) Try(b *RollBook, leg *RollLeg, od *ormo.InOutOrder, job *stra
 	}
 	old := b.OldInstrument(leg)
 	now := b.now()
-	var q execution.LiveQuote
+	var q ledger.LiveQuote
 	if old != nil {
 		q = b.QuoteOf(x, old, now)
 	}
@@ -67,15 +69,15 @@ func (x *LiveRoll) Try(b *RollBook, leg *RollLeg, od *ormo.InOutOrder, job *stra
 	side := closingSide(od)
 	if hasInst && old != nil {
 		switch verdict, code := inst.PreCheck(side, false, q, b.env.Deps.Symbols.Calendar(old), now); verdict {
-		case execution.FillDeferred, execution.FillRefused:
-			return RollTry{Kind: TryDeferred, Reason: code, NoCount: code == execution.GuardOutOfSession}
+		case ledger.FillDeferred, ledger.FillRefused:
+			return RollTry{Kind: TryDeferred, Reason: code, NoCount: code == ledger.GuardOutOfSession}
 		}
 	}
 	attempt := leg.Sends
 	b.mutate(leg.Key, func(l *RollLeg) { l.Sends++; l.Sent = true })
 	req := &strat.ExitReq{Tag: core.ExitTagRoll, StratName: job.Strat.Name, Force: true, OrderID: od.ID, CommandID: RollExitCommand(od.ID, attempt)}
 	if hasInst {
-		if price, ok := execution.MarketableLimit(side, firstPositive(q.Last), inst.PriceTick, rollMarketableTicks, q.LimitUp, q.LimitDown); ok && (q.LimitUp > 0 || q.LimitDown > 0) {
+		if price, ok := ledger.MarketableLimit(side, firstPositive(q.Last), inst.PriceTick, rollMarketableTicks, q.LimitUp, q.LimitDown); ok && (q.LimitUp > 0 || q.LimitDown > 0) {
 			req.Limit = price
 		}
 	}
@@ -103,7 +105,7 @@ func (x *LiveRoll) await(b *RollBook, leg *RollLeg) RollTry {
 		}
 		if !x.Working(od) {
 			if code := b.takeRefusal(leg.From); code != "" {
-				if !execution.RollCloseRetryable(code) {
+				if !exacct.RollCloseRetryable(code) {
 					return RollTry{Kind: TryFatal, Reason: code}
 				}
 				return RollTry{Kind: TryDeferred, Reason: code}
@@ -125,13 +127,13 @@ func (x *LiveRoll) CanOpen(b *RollBook, leg *RollLeg, job *strat.StratJob, bar *
 	if !ok {
 		return true, ""
 	}
-	side := execution.Buy
+	side := ledger.Buy
 	if leg.Short {
-		side = execution.Sell
+		side = ledger.Sell
 	}
 	now := b.now()
 	q := b.QuoteOf(x, mapped, now)
-	if verdict, code := inst.PreCheck(side, true, q, b.env.Deps.Symbols.Calendar(mapped), now); verdict != execution.FillAllowed {
+	if verdict, code := inst.PreCheck(side, true, q, b.env.Deps.Symbols.Calendar(mapped), now); verdict != ledger.FillAllowed {
 		return false, code
 	}
 	return true, ""
@@ -146,11 +148,11 @@ func firstPositive(v float64) float64 {
 
 // quoteOf is the market view of a contract for a pre-check: the last raw bar the process saw of it, completed with
 // the venue's snapshot where the bar says nothing about the band.
-func (b *RollBook) QuoteOf(x *LiveRoll, ins *orm.Instrument, atMS int64) execution.LiveQuote {
+func (b *RollBook) QuoteOf(x *LiveRoll, ins *orm.Instrument, atMS int64) ledger.LiveQuote {
 	if x != nil && x.Quote != nil {
 		return x.Quote(ins, atMS)
 	}
-	var q execution.LiveQuote
+	var q ledger.LiveQuote
 	day := b.dayOf(ins, atMS)
 	if st := b.strategies(); st != nil {
 		if cq, ok := st.ContractQuoteOf(ins.Symbol); ok {

@@ -4,19 +4,19 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 )
 
 // DefaultUnknownDeadline is how long an order may stay unknown before the strategy hears a typed failure.
 const DefaultUnknownDeadline = 15 * time.Minute
 
 // SubmitGuardOf converts the order_guard config into the submit policy of an execution account.
-func SubmitGuardOf(cfg *config.Config) execution.SubmitGuardConfig {
+func SubmitGuardOf(cfg *config.Config) account.SubmitGuardConfig {
 	if cfg == nil || cfg.OrderGuard == nil {
-		return execution.SubmitGuardConfig{}
+		return account.SubmitGuardConfig{}
 	}
 	g := cfg.OrderGuard
-	return execution.SubmitGuardConfig{
+	return account.SubmitGuardConfig{
 		MaxOrders: g.MaxOrders, Window: time.Duration(g.WindowSecs) * time.Second, ThrottleAttempts: g.ThrottleAttempts,
 		ThrottleBase: time.Duration(g.ThrottleBaseMS) * time.Millisecond, ThrottleCap: time.Duration(g.ThrottleCapMS) * time.Millisecond,
 		ThrottleTotal:   time.Duration(g.ThrottleTotalMS) * time.Millisecond,

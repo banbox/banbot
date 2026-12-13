@@ -1,12 +1,15 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
 	"go.uber.org/zap"
@@ -28,7 +31,7 @@ type HubLotPlan struct {
 }
 
 type HubFollowup struct {
-	Pending  *execution.PendingCommand
+	Pending  *exacct.PendingCommand
 	Kind     string
 	BE       bool `json:",omitempty"` // the command carried the break-even stop tightening
 	Attempts int  `json:",omitempty"`
@@ -62,9 +65,9 @@ func (m *HubOrderMgr) lotAverage(lot *HubProjectedLot) dnum.Dec {
 // ladderStep advances a copy of the ladder from owner facts. It reports whether
 // the owner's take-profit differs from what the ladder wants (or a break-even
 // tightening is outstanding), i.e. whether a set_protections is needed.
-func (m *HubOrderMgr) LadderStep(l TpLadder, lot *HubProjectedLot, p execution.PendingDefinition, held int64) (TpLadder, bool) {
-	owner := protectionSpec(p.Specs, execution.TakeProfitProtection)
-	done := p.Order.ProtectionDone[string(execution.TakeProfitProtection)] && held != 0 && p.Order.Exit != nil && p.Order.Exit.State == execution.Filled
+func (m *HubOrderMgr) LadderStep(l TpLadder, lot *HubProjectedLot, p ledger.PendingDefinition, held int64) (TpLadder, bool) {
+	owner := protectionSpec(p.Specs, ledger.TakeProfitProtection)
+	done := p.Order.ProtectionDone[string(ledger.TakeProfitProtection)] && held != 0 && p.Order.Exit != nil && p.Order.Exit.State == ledger.Filled
 	switch {
 	case l.Index < len(l.Rungs) && done && sameTPSpec(owner, l.TpSpec()):
 		// The rung we installed has executed. Without the equality check an
@@ -89,7 +92,7 @@ func (m *HubOrderMgr) LadderStep(l TpLadder, lot *HubProjectedLot, p execution.P
 	if l.BEPending {
 		// Reconcile against the owner's actual stop, never against what was sent:
 		// a refused or dropped command leaves the flag set until the stop is tight.
-		if avg := m.lotAverage(lot); avg.IsPositive() && stopTightened(protectionSpec(p.Specs, execution.StopLossProtection), p.Order.ProtectionLevels[string(execution.StopLossProtection)], avg, l.Short) {
+		if avg := m.lotAverage(lot); avg.IsPositive() && stopTightened(protectionSpec(p.Specs, ledger.StopLossProtection), p.Order.ProtectionLevels[string(ledger.StopLossProtection)], avg, l.Short) {
 			l.BEPending = false
 		}
 	}
@@ -100,16 +103,16 @@ func (m *HubOrderMgr) LadderStep(l TpLadder, lot *HubProjectedLot, p execution.P
 // ladderSpecs rebuilds the COMPLETE protection set (set_protections replaces
 // it): stop-loss and trailing are carried over from base, take-profit comes
 // from the ladder and the stop-loss is tightened when a break-even is pending.
-func (m *HubOrderMgr) ladderSpecs(l TpLadder, base []execution.PositionProtection, prepared map[string]dnum.Dec, avg dnum.Dec) []execution.PositionProtection {
-	var out []execution.PositionProtection
-	seen := map[execution.ProtectionKind]bool{}
+func (m *HubOrderMgr) ladderSpecs(l TpLadder, base []ledger.PositionProtection, prepared map[string]dnum.Dec, avg dnum.Dec) []ledger.PositionProtection {
+	var out []ledger.PositionProtection
+	seen := map[ledger.ProtectionKind]bool{}
 	for _, s := range base {
 		seen[s.Kind] = true
 		switch s.Kind {
-		case execution.TakeProfitProtection:
+		case ledger.TakeProfitProtection:
 			s = l.TpSpec()
-		case execution.StopLossProtection:
-			level := prepared[string(execution.StopLossProtection)]
+		case ledger.StopLossProtection:
+			level := prepared[string(ledger.StopLossProtection)]
 			if l.BEPending && avg.IsPositive() {
 				s = tightenStop(s, level, avg, l.Short)
 			} else if level.IsPositive() {
@@ -118,11 +121,11 @@ func (m *HubOrderMgr) ladderSpecs(l TpLadder, base []execution.PositionProtectio
 		}
 		out = append(out, s)
 	}
-	if !seen[execution.TakeProfitProtection] {
+	if !seen[ledger.TakeProfitProtection] {
 		out = append(out, l.TpSpec())
 	}
-	if !seen[execution.StopLossProtection] && l.BEPending && avg.IsPositive() {
-		out = append(out, tightenStop(execution.PositionProtection{Kind: execution.StopLossProtection}, dnum.Zero, avg, l.Short))
+	if !seen[ledger.StopLossProtection] && l.BEPending && avg.IsPositive() {
+		out = append(out, tightenStop(ledger.PositionProtection{Kind: ledger.StopLossProtection}, dnum.Zero, avg, l.Short))
 	}
 	return out
 }
@@ -133,16 +136,16 @@ func hubFollowupID(commandID string) bool {
 
 type hubOCOKey struct{ strategy, symbol, group string }
 
-func ocoOpen(p execution.PendingDefinition) bool {
+func ocoOpen(p ledger.PendingDefinition) bool {
 	e := p.Order.Entry
-	return !p.Order.Canceled && e.State != execution.Canceled && e.State != execution.Expired && e.State != execution.Filled
+	return !p.Order.Canceled && e.State != ledger.Canceled && e.State != ledger.Expired && e.State != ledger.Filled
 }
 
 // orchestrateLocked runs the ladder / OCO reconciliation after a fully replayed
 // projection page. snap is that page's account snapshot. It returns only
 // errors that must stop the robot (journal persistence, writer sequence); an
 // owner refusal or a failed send is logged, retried and eventually recomputed.
-func (m *HubOrderMgr) orchestrateLocked(snap execution.AccountSnapshot) error {
+func (m *HubOrderMgr) orchestrateLocked(snap ledger.AccountSnapshot) error {
 	if len(m.Journal.Plans) == 0 {
 		return nil
 	}
@@ -222,14 +225,14 @@ func (m *HubOrderMgr) orchestrateLocked(snap execution.AccountSnapshot) error {
 
 // freshLocked re-reads the authoritative definition and holdings. Follow-ups are
 // frozen from it, never from the possibly older projection page.
-func (m *HubOrderMgr) freshLocked(k string, lot *HubProjectedLot) (execution.PendingDefinition, int64, bool, error) {
+func (m *HubOrderMgr) freshLocked(k string, lot *HubProjectedLot) (ledger.PendingDefinition, int64, bool, error) {
 	definitions, err := m.Config.Client.PendingOrders(m.Ctx, m.Config.Account)
 	if err != nil {
-		return execution.PendingDefinition{}, 0, false, err
+		return ledger.PendingDefinition{}, 0, false, err
 	}
 	snap, err := m.Config.Client.Snapshot(m.Ctx, m.Config.Account)
 	if err != nil {
-		return execution.PendingDefinition{}, 0, false, err
+		return ledger.PendingDefinition{}, 0, false, err
 	}
 	var held int64
 	for _, l := range snap.Lots {
@@ -242,7 +245,7 @@ func (m *HubOrderMgr) freshLocked(k string, lot *HubProjectedLot) (execution.Pen
 			return d, held, true, nil
 		}
 	}
-	return execution.PendingDefinition{}, held, false, nil
+	return ledger.PendingDefinition{}, held, false, nil
 }
 
 func (m *HubOrderMgr) FailFollowupLocked(k string) {
@@ -261,13 +264,13 @@ func (m *HubOrderMgr) FailFollowupLocked(k string) {
 
 // freezeFollowupLocked assigns identity/sequence, journals the command, and
 // sends it. The journal is saved before the send.
-func (m *HubOrderMgr) freezeFollowupLocked(k string, plan *HubLotPlan, lot *HubProjectedLot, p execution.PendingDefinition, kind string, build func(*execution.PendingCommand), commit func()) error {
+func (m *HubOrderMgr) freezeFollowupLocked(k string, plan *HubLotPlan, lot *HubProjectedLot, p ledger.PendingDefinition, kind string, build func(*exacct.PendingCommand), commit func()) error {
 	strategy := lot.Record.Strategy
 	id, epoch, seq, err := m.nextLocked(strategy)
 	if err != nil {
 		return err
 	}
-	command := &execution.PendingCommand{ID: id + kind, Strategy: strategy, StrategyEpoch: epoch, StrategySequence: seq, Lot: lot.Record.Lot, ExpectedRevision: p.CommandRevision}
+	command := &exacct.PendingCommand{ID: id + kind, Strategy: strategy, StrategyEpoch: epoch, StrategySequence: seq, Lot: lot.Record.Lot, ExpectedRevision: p.CommandRevision}
 	build(command)
 	if m.Journal.Followups == nil {
 		m.Journal.Followups = map[string]*HubFollowup{}
@@ -309,8 +312,8 @@ func (m *HubOrderMgr) sendLadderLocked(k string, plan *HubLotPlan, lot *HubProje
 	specs := m.ladderSpecs(next, p.Specs, p.Order.ProtectionLevels, avg)
 	progress := next.Index != plan.Ladder.Index
 	m.Deps.Logger().Info("hub take-profit ladder update", zap.String("lot", string(lot.Record.Lot)), zap.Int("rung", next.Index), zap.Bool("advanced", progress), zap.Float64("remaining_share", next.Remaining))
-	return m.freezeFollowupLocked(k, plan, lot, p, HubFollowupLadder, func(c *execution.PendingCommand) {
-		c.Action, c.Protections = execution.PendingSetProtections, specs
+	return m.freezeFollowupLocked(k, plan, lot, p, HubFollowupLadder, func(c *exacct.PendingCommand) {
+		c.Action, c.Protections = exacct.PendingSetProtections, specs
 	}, func() { *plan.Ladder = next })
 }
 
@@ -325,8 +328,8 @@ func (m *HubOrderMgr) sendOCOCancelLocked(k string, plan *HubLotPlan, lot *HubPr
 	md := lot.Record.Metadata
 	md.ExitTag = ExitTagOCOCancel
 	m.Deps.Logger().Info("hub OCO sibling cancelled", zap.String("symbol", md.Symbol), zap.String("group", plan.OCOGroup), zap.Int64("order_id", md.OrderID))
-	return m.freezeFollowupLocked(k, plan, lot, p, hubFollowupOCO, func(c *execution.PendingCommand) {
-		c.Action, c.Metadata = execution.PendingCancelEntry, &md
+	return m.freezeFollowupLocked(k, plan, lot, p, hubFollowupOCO, func(c *exacct.PendingCommand) {
+		c.Action, c.Metadata = exacct.PendingCancelEntry, &md
 	}, func() {})
 }
 
@@ -374,7 +377,7 @@ func (m *HubOrderMgr) SendFollowupLocked(k string, plan *HubLotPlan, f *HubFollo
 	return m.saveLocked()
 }
 
-func (m *HubOrderMgr) RetryFollowupLocked(k string, plan *HubLotPlan, p execution.PendingDefinition, now time.Time) error {
+func (m *HubOrderMgr) RetryFollowupLocked(k string, plan *HubLotPlan, p ledger.PendingDefinition, now time.Time) error {
 	f := m.Journal.Followups[plan.Cmd]
 	if f == nil || f.Pending == nil {
 		plan.Cmd = ""
@@ -436,7 +439,7 @@ func hubRejectLadderPlan(m *HubOrderMgr, name, symbol, tag string, err error) er
 }
 
 // ladderSpecsFromBase replaces the take-profit of a creation spec set by the first rung.
-func ladderSpecsFromBase(l TpLadder, base []execution.PositionProtection) []execution.PositionProtection {
+func ladderSpecsFromBase(l TpLadder, base []ledger.PositionProtection) []ledger.PositionProtection {
 	var m HubOrderMgr
 	return m.ladderSpecs(l, base, nil, dnum.Zero)
 }

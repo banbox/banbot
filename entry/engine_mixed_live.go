@@ -12,8 +12,9 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -102,8 +103,8 @@ func mixedLivePolicyAccount(u *config.Config, policy *config.RunPolicyConfig, ac
 	accounts, err := u.PolicyAccounts(policy)
 	return err == nil && slices.Contains(accounts, account)
 }
-func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding) (map[execution.StrategyID]dnum.Dec, error) {
-	capital := map[execution.StrategyID]dnum.Dec{}
+func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding) (map[ledger.StrategyID]dnum.Dec, error) {
+	capital := map[ledger.StrategyID]dnum.Dec{}
 	binding.Symbols = maps.Clone(binding.Symbols)
 	policies := mixedLivePolicies(s.runSpec, c.AccountID)
 	if len(policies) == 0 {
@@ -118,7 +119,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 	}
 	if binding.Legacy != nil {
 		if binding.Legacy.Bridge != nil {
-			binding.Legacy.Bridge.OrderPolicy = execution.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
+			binding.Legacy.Bridge.OrderPolicy = ledger.OrderPolicy{Mode: c.Execution.OrderMode, NearLimitBPS: c.Execution.NearLimitBPS, ProtectionMode: c.Execution.ProtectionMode}
 		}
 		if binding.Legacy.automatic {
 			return binding.Legacy.capital, nil
@@ -142,7 +143,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 					found = true
 				}
 			}
-			if !ok || bound.ID != execution.StrategyID(id) || !found {
+			if !ok || bound.ID != ledger.StrategyID(id) || !found {
 				return nil, fmt.Errorf("mixed live: custom legacy binding omits configured TS policy %s", id)
 			}
 			nav := c.AccountInitialNAV
@@ -154,8 +155,8 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 		return capital, nil
 	}
 	e := c.Execution
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, IntentTTLMS: c.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{}}}
-	bridge.OrderPolicy = execution.OrderPolicy{Mode: e.OrderMode, NearLimitBPS: e.NearLimitBPS, ProtectionMode: e.ProtectionMode}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, IntentTTLMS: c.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}}
+	bridge.OrderPolicy = ledger.OrderPolicy{Mode: e.OrderMode, NearLimitBPS: e.NearLimitBPS, ProtectionMode: e.ProtectionMode}
 	for _, unit := range e.Instruments {
 		bridge.Instruments[unit.ID] = unit
 	}
@@ -208,7 +209,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 			}
 		}
 		if !found {
-			binding.AccountInstruments = append(binding.AccountInstruments, execution.BanexgInstrument{Symbol: pair, Instrument: unit})
+			binding.AccountInstruments = append(binding.AccountInstruments, venue.BanexgInstrument{Symbol: pair, Instrument: unit})
 		}
 	}
 	for _, p := range u.Policies {
@@ -234,7 +235,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 		if stake.IsZero() && cfg.StakeAmount > 0 {
 			stake = dnum.NewFromFloat(cfg.StakeAmount).Div(amount)
 		}
-		sid := execution.StrategyID(id)
+		sid := ledger.StrategyID(id)
 		bridge.Strategies[p.ID()] = biz.SharedStrategyBinding{ID: sid, StakeNAVFraction: stake, MaxNotional: e.StrategyGrossLimit}
 		bridge.Risk.StrategyGrossLimits[sid] = e.StrategyGrossLimit
 		capital[sid] = amount

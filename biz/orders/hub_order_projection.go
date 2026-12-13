@@ -9,12 +9,15 @@ import (
 	"sort"
 	"strconv"
 
+	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
 	dashboardpkg "github.com/banbox/banbot/biz/dashboard"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -28,7 +31,7 @@ type HubProjectedLot struct {
 	// the lot; that is not an ended entry. The first replayed event of the lot clears the mark.
 	Provisional                            bool `json:",omitempty"`
 	Terminal                               bool
-	Record                                 execution.TimeSeriesProjectionRecord
+	Record                                 exacct.TimeSeriesProjectionRecord
 	LotTotals                              // Entered, Exited, Fees, ExitFees
 	EntryCost, ExitCost, Realized, Funding dnum.Dec
 	EntryMS, ExitMS                        int64
@@ -83,14 +86,14 @@ func (m *HubOrderMgr) protectionExitTagLocked(k string, lot *HubProjectedLot) st
 	}
 	req := payload.Request
 	switch kind {
-	case execution.StopLossProtection:
+	case ledger.StopLossProtection:
 		if req.StopLossTag != "" {
 			return req.StopLossTag
 		}
 		return core.ExitTagStopLoss
-	case execution.TrailingProtection:
+	case ledger.TrailingProtection:
 		return core.ExitTagTrailingStop
-	case execution.TakeProfitProtection:
+	case ledger.TakeProfitProtection:
 		// The ladder keeps its active rung until the owner's execution of it was
 		// observed, so at replay time Index is the rung that just fired.
 		if plan := m.Journal.Plans[k]; plan != nil && plan.Ladder != nil && plan.Ladder.Index >= 0 && plan.Ladder.Index < len(plan.Ladder.Rungs) {
@@ -108,7 +111,7 @@ func (m *HubOrderMgr) protectionExitTagLocked(k string, lot *HubProjectedLot) st
 
 func (m *HubOrderMgr) projectionName() string { return "hub-ts/" + m.Journal.Session }
 
-func hubLotKey(strategy execution.StrategyID, lot execution.VirtualLotID) string {
+func hubLotKey(strategy ledger.StrategyID, lot ledger.VirtualLotID) string {
 	return string(strategy) + "\x00" + string(lot)
 }
 
@@ -297,28 +300,28 @@ func (m *HubOrderMgr) Poll(restore bool) error {
 // hubPage is one fetched projection page with the account's records indexed by lot.
 type hubPage struct {
 	name    string
-	page    execution.TimeSeriesProjectionPage
-	records map[string]execution.TimeSeriesProjectionRecord
+	page    exacct.TimeSeriesProjectionPage
+	records map[string]exacct.TimeSeriesProjectionRecord
 }
 
 // fetchPage reads the next page of committed events from the owner and validates its sequence.
 func (m *HubOrderMgr) fetchPage() (*hubPage, error) {
 	m.Mu.Lock()
-	keys := make([]execution.TimeSeriesLotKey, 0, len(m.Journal.Lots))
+	keys := make([]exacct.TimeSeriesLotKey, 0, len(m.Journal.Lots))
 	for _, l := range m.Journal.Lots {
 		if !l.Terminal {
 			keys = append(keys, l.Record.TimeSeriesLotKey)
 		}
 	}
 	name := m.projectionName()
-	var takeovers []execution.StrategyID
+	var takeovers []ledger.StrategyID
 	if _, id := m.hubTakeoverScope(); id != "" {
-		takeovers = []execution.StrategyID{id}
+		takeovers = []ledger.StrategyID{id}
 	}
 	m.Mu.Unlock()
-	var page execution.TimeSeriesProjectionPage
+	var page exacct.TimeSeriesProjectionPage
 	err := m.retryHub("projection", false, func() (e error) {
-		page, e = m.Config.Client.TimeSeriesProjection(m.Ctx, m.Config.Account, execution.TimeSeriesProjectionRequest{Name: name, Limit: 512, Lots: keys, Takeovers: takeovers})
+		page, e = m.Config.Client.TimeSeriesProjection(m.Ctx, m.Config.Account, exacct.TimeSeriesProjectionRequest{Name: name, Limit: 512, Lots: keys, Takeovers: takeovers})
 		return
 	})
 	if err != nil {
@@ -329,11 +332,11 @@ func (m *HubOrderMgr) fetchPage() (*hubPage, error) {
 	if page.Cursor > m.Journal.Cursor {
 		return nil, errors.New("biz: Hub projection cursor ahead of durable robot state")
 	}
-	m.Pending = map[string]execution.PendingDefinition{}
+	m.Pending = map[string]ledger.PendingDefinition{}
 	for _, p := range page.Pending {
 		m.Pending[hubLotKey(p.Order.Strategy, p.Order.Lot)] = p
 	}
-	records := map[string]execution.TimeSeriesProjectionRecord{}
+	records := map[string]exacct.TimeSeriesProjectionRecord{}
 	for _, r := range page.Records {
 		if b, ok := m.Config.Bridge.Strategies[r.Metadata.StrategyName]; ok && b.ID == r.Strategy {
 			records[hubLotKey(r.Strategy, r.Lot)] = r
@@ -354,9 +357,9 @@ func (m *HubOrderMgr) fetchPage() (*hubPage, error) {
 
 // foldEventLocked applies one committed event to the journal's lots (page events -> fold lots -> allocate fees ->
 // build views) and returns the callbacks it produces, in order. The caller holds m.mu and saves the journal.
-func (m *HubOrderMgr) foldEventLocked(event execution.CommittedEvent, records map[string]execution.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
+func (m *HubOrderMgr) foldEventLocked(event store.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
 	var err error
-	var accepted execution.StrategyAcceptedEvent
+	var accepted store.StrategyAcceptedEvent
 	if event.Kind == "StrategyAccepted" {
 		if err = json.Unmarshal(event.Payload, &accepted); err != nil {
 			return nil, err
@@ -368,18 +371,18 @@ func (m *HubOrderMgr) foldEventLocked(event execution.CommittedEvent, records ma
 	}
 	var fillOrderID string
 	if event.Kind == "OrderState" {
-		var changed execution.OrderStateEvent
+		var changed store.OrderStateEvent
 		if err = json.Unmarshal(event.Payload, &changed); err != nil {
 			return nil, err
 		}
-		kinds := map[string]execution.IntentKind{}
+		kinds := map[string]ledger.IntentKind{}
 		for _, a := range changed.Allocations {
 			kinds[hubLotKey(a.Strategy, a.Lot)] = a.Kind
 		}
 		m.Journal.OrderKinds[changed.OrderID] = kinds
 	}
 	if event.Kind == "ExchangeFill" {
-		var fill execution.FillReport
+		var fill ledger.FillReport
 		if err = json.Unmarshal(event.Payload, &fill); err != nil {
 			return nil, err
 		}
@@ -389,7 +392,7 @@ func (m *HubOrderMgr) foldEventLocked(event execution.CommittedEvent, records ma
 	if err != nil {
 		return nil, err
 	}
-	orderedKeys := make([]execution.TimeSeriesLotKey, 0, len(affected))
+	orderedKeys := make([]exacct.TimeSeriesLotKey, 0, len(affected))
 	for key := range affected {
 		orderedKeys = append(orderedKeys, key)
 	}
@@ -415,7 +418,7 @@ func (m *HubOrderMgr) foldEventLocked(event execution.CommittedEvent, records ma
 }
 
 // foldLotLocked applies one committed event to one lot of the journal and returns the callbacks it produces.
-func (m *HubOrderMgr) foldLotLocked(event execution.CommittedEvent, key execution.TimeSeriesLotKey, record execution.TimeSeriesProjectionRecord, accepted execution.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
+func (m *HubOrderMgr) foldLotLocked(event store.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted store.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
 	var out []hubOrderDelivery
 	k := hubLotKey(key.Strategy, key.Lot)
 	if accepted.Metadata != nil && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
@@ -474,7 +477,7 @@ func (m *HubOrderMgr) foldLotLocked(event execution.CommittedEvent, key executio
 		}
 		out = append(out, hubOrderDelivery{visible, kind, fmt.Sprintf("%s/%d", event.ID, entry.ID), true, isEnter})
 	}
-	if event.Kind == "StrategyAccepted" && accepted.Rejected != "" && accepted.Kind == execution.ExitIntent && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
+	if event.Kind == "StrategyAccepted" && accepted.Rejected != "" && accepted.Kind == ledger.ExitIntent && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
 		// The venue refused the lot's exit: the position stays open, the strategy hears of it once as a
 		// typed rejection (no exit callback: nothing was exited).
 		if !restore && m.Deps.Strategies != nil {
@@ -488,7 +491,7 @@ func (m *HubOrderMgr) foldLotLocked(event execution.CommittedEvent, key executio
 			return nil, e
 		}
 		kind := strat.OdChgEnter
-		if accepted.Kind == execution.ExitIntent {
+		if accepted.Kind == ledger.ExitIntent {
 			kind = strat.OdChgExit
 		}
 		visible.Info["shared_event_id"] = event.ID
@@ -510,7 +513,7 @@ func (m *HubOrderMgr) foldLotLocked(event execution.CommittedEvent, key executio
 
 // settlePageLocked runs once the page's events were folded: it installs the owner's latest definitions, reconciles
 // ladders/OCO groups, rebuilds every lot's latest view and reports the entries that ended. The caller holds m.mu.
-func (m *HubOrderMgr) settlePageLocked(page execution.TimeSeriesProjectionPage, records map[string]execution.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
+func (m *HubOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
 	// Latest metadata/protection definitions are presentation only, installed
 	// after event replay so later exits cannot leak into earlier entry callbacks.
 	for k, r := range records {
@@ -550,7 +553,7 @@ func (m *HubOrderMgr) settlePageLocked(page execution.TimeSeriesProjectionPage, 
 		// not the trigger.
 		if !lot.Archived && od.Status == ormo.InOutStatusFullExit && held[key] == 0 && m.Journal.Cursor >= page.Snapshot.Checkpoint {
 			entry := m.Pending[key].Order
-			entryOpen := active && !entry.Canceled && entry.Entry.State != execution.Expired && entry.Entry.State != execution.Canceled && entry.Entry.QuantitySteps > entry.Entry.FilledSteps
+			entryOpen := active && !entry.Canceled && entry.Entry.State != ledger.Expired && entry.Entry.State != ledger.Canceled && entry.Entry.QuantitySteps > entry.Entry.FilledSteps
 			if !entryOpen {
 				lot.Archived = m.archiver.archive(m.Deps, od, timeSeriesArchiveKey(m.Config.Account, lot.Record.Strategy, lot.Record.Lot))
 			}
@@ -563,7 +566,7 @@ func (m *HubOrderMgr) settlePageLocked(page execution.TimeSeriesProjectionPage, 
 		// that were announced differently: they are marked, not announced.
 		if newEnd && !restore && m.Journal.EndNotifyInit {
 			endDeliveries = append(endDeliveries, hubOrderDelivery{Order: od, Kind: strat.OdChgExitFill, ID: hubEndDeliveryID(lot), Fill: lot.EndCancel})
-			if execution.IsRejectionCode(lot.EndReason) && m.Deps.Strategies != nil {
+			if exacct.IsRejectionCode(lot.EndReason) && m.Deps.Strategies != nil {
 				// the owner ended the entry for a typed reason (risk, venue refusal...): one EvtOrderRejected
 				od.Info["reject_code"] = lot.EndReason
 				m.Deps.Strategies.NotifyOrderRejected(m.Deps.DefaultAccount, od, lot.EndReason, true)
@@ -592,9 +595,9 @@ type hubFillTotal struct {
 // Reconstruct the same exact notional allocation used by the account ledger.
 // Cumulative reports are differences of frozen venue highwaters, not a new
 // execution at the lifetime average price.
-func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records map[string]execution.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
+func (m *HubOrderMgr) eventCostsLocked(event store.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
 	costs := map[int64]dnum.Dec{}
-	var instrument execution.Instrument
+	var instrument ledger.Instrument
 	for _, e := range event.Ledger {
 		if e.Strategy == "" || e.Lot == "" {
 			continue
@@ -608,7 +611,7 @@ func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records m
 		return costs, nil
 	}
 	if event.Kind == "InternalFill" {
-		var match execution.InternalMatch
+		var match ledger.InternalMatch
 		if err := json.Unmarshal(event.Payload, &match); err != nil {
 			return nil, err
 		}
@@ -629,13 +632,13 @@ func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records m
 	if event.Kind == "TerminalSettlement" || event.Kind == "OptionExpiry" {
 		var price dnum.Dec
 		if event.Kind == "TerminalSettlement" {
-			var e execution.TerminalSettlement
+			var e store.TerminalSettlement
 			if err := json.Unmarshal(event.Payload, &e); err != nil {
 				return nil, err
 			}
 			price = e.CashValue
 		} else {
-			var e execution.OptionExpiry
+			var e store.OptionExpiry
 			if err := json.Unmarshal(event.Payload, &e); err != nil {
 				return nil, err
 			}
@@ -655,7 +658,7 @@ func (m *HubOrderMgr) eventCostsLocked(event execution.CommittedEvent, records m
 	if event.Kind != "ExchangeFill" {
 		return costs, nil
 	}
-	var fill execution.FillReport
+	var fill ledger.FillReport
 	if err := json.Unmarshal(event.Payload, &fill); err != nil {
 		return nil, err
 	}
@@ -813,7 +816,7 @@ func (m *HubOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOut
 	}
 	// An entry whose remainder was cancelled/expired will never fill further:
 	// what was entered is the order's size (the payload keeps the original size).
-	if latest && lot.Entered > 0 && (p.Order.Canceled || p.Order.Entry.State == execution.Canceled || p.Order.Entry.State == execution.Expired || p.Order.Entry.State == execution.Filled) {
+	if latest && lot.Entered > 0 && (p.Order.Canceled || p.Order.Entry.State == ledger.Canceled || p.Order.Entry.State == ledger.Expired || p.Order.Entry.State == ledger.Filled) {
 		amount = dnum.NewFromInt(lot.Entered).Mul(instrument.QuantityStep).InexactFloat64()
 	}
 	if amount == 0 {
@@ -878,7 +881,7 @@ func (m *HubOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOut
 	if latest && (p.Order.Canceled || lot.Terminal) && lot.Entered == 0 {
 		od.Status = ormo.InOutStatusDelete
 	}
-	var owner *execution.PendingOrder
+	var owner *ledger.PendingOrder
 	if latest {
 		owner = &p.Order
 	}
@@ -1004,13 +1007,13 @@ func (m *HubOrderMgr) restoreViewsLocked() error {
 }
 
 // timeSeriesEventLots lists the lots a committed event touches.
-func timeSeriesEventLots(event execution.CommittedEvent) (map[execution.TimeSeriesLotKey]bool, error) {
-	keys := map[execution.TimeSeriesLotKey]bool{}
-	add := func(strategy execution.StrategyID, lot execution.VirtualLotID) {
+func timeSeriesEventLots(event store.CommittedEvent) (map[exacct.TimeSeriesLotKey]bool, error) {
+	keys := map[exacct.TimeSeriesLotKey]bool{}
+	add := func(strategy ledger.StrategyID, lot ledger.VirtualLotID) {
 		// Capital and account cash postings can name a strategy without a lot.
 		// They change the account snapshot, not an individual order callback.
 		if strategy != "" && lot != "" {
-			keys[execution.TimeSeriesLotKey{Strategy: strategy, Lot: lot}] = true
+			keys[exacct.TimeSeriesLotKey{Strategy: strategy, Lot: lot}] = true
 		}
 	}
 	for _, entry := range event.Ledger {
@@ -1018,13 +1021,13 @@ func timeSeriesEventLots(event execution.CommittedEvent) (map[execution.TimeSeri
 	}
 	switch event.Kind {
 	case "StrategyAccepted":
-		var accepted execution.StrategyAcceptedEvent
+		var accepted store.StrategyAcceptedEvent
 		if err := json.Unmarshal(event.Payload, &accepted); err != nil {
 			return nil, err
 		}
 		add(accepted.Strategy, accepted.Lot)
 	case "OrderState":
-		var changed execution.OrderStateEvent
+		var changed store.OrderStateEvent
 		if err := json.Unmarshal(event.Payload, &changed); err != nil {
 			return nil, err
 		}

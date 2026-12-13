@@ -6,9 +6,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
 )
@@ -25,8 +27,8 @@ const (
 // no time-series order manager (a factor-only Hub robot). It never sends
 // commands, claims writers or keeps a journal. Metrics reads use a short TTL.
 type HubAccountReader struct {
-	client  execution.HubPort
-	account execution.AccountKey
+	client  hub.HubPort
+	account ledger.AccountKey
 	bridge  *biz.SharedOrderBridgeConfig // only Risk is used (margin rate, marks)
 
 	mu     sync.Mutex
@@ -45,7 +47,7 @@ type HubAccountReader struct {
 // (keyed by its trading state, the same owner used for strategy account
 // metrics). The returned release function removes it. It changes nothing about
 // how orders flow.
-func BindHubAccountReader(deps *biz.RuntimeDeps, client execution.HubPort, account execution.AccountKey, risk execution.PortfolioRisk) (func(), error) {
+func BindHubAccountReader(deps *biz.RuntimeDeps, client hub.HubPort, account ledger.AccountKey, risk ledger.PortfolioRisk) (func(), error) {
 	release, _, err := bindHubAccountReader(deps, client, account, risk)
 	return release, err
 }
@@ -60,7 +62,7 @@ func BoundHubAccountReader(deps *biz.RuntimeDeps) *HubAccountReader {
 	return HubTSAccountReader(deps)
 }
 
-func bindHubAccountReader(deps *biz.RuntimeDeps, client execution.HubPort, account execution.AccountKey, risk execution.PortfolioRisk) (func(), *HubAccountReader, error) {
+func bindHubAccountReader(deps *biz.RuntimeDeps, client hub.HubPort, account ledger.AccountKey, risk ledger.PortfolioRisk) (func(), *HubAccountReader, error) {
 	if deps.Trading == nil || biz.HubPortNil(client) {
 		return nil, nil, errors.New("biz: hub account reader requires a trading state and Hub client")
 	}

@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/preflight"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
@@ -26,7 +26,7 @@ import (
 // hedged venue positions). Settled cash versus declared strategy capital is
 // enforced by BootstrapCapital on first registration, so it is not repeated.
 // Dry-run accounts have no credentials and are never checked.
-func verifyHubProductionAccount(exchange banexg.BanExchange, request execution.HubAccountRegistration, credential *config.AccountConfig, exchangeName string) error {
+func verifyHubProductionAccount(exchange banexg.BanExchange, request hub.HubAccountRegistration, credential *config.AccountConfig, exchangeName string) error {
 	if request.Env != core.RunEnvProd {
 		return nil
 	}

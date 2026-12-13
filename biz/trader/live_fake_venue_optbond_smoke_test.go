@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -61,7 +61,7 @@ func TestLiveFakeVenueOptionBondLongCall(t *testing.T) {
 	if len(rows) != 1 || rows[0].Symbol != fvUSCall || rows[0].Contracts != 2 {
 		t.Fatalf("venue positions: %+v", rows)
 	}
-	snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, fvUSCall) == 2 })
+	snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, fvUSCall) == 2 })
 	fvCashNear(t, "ledger cash", snap.AccountSettledCash.InexactFloat64(), 100_000-701.30)
 }
 
@@ -85,7 +85,7 @@ func TestLiveFakeVenueOptionBondShortCall(t *testing.T) {
 	fvCashNear(t, "venue margin", v.optionMargin(), 2_200)
 	bal, _ := v.FetchBalance(nil)
 	fvCashNear(t, "venue used", bal.Used["USD"], 2_200)
-	snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, fvUSCall) == -1 })
+	snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, fvUSCall) == -1 })
 	fvCashNear(t, "ledger cash", snap.AccountSettledCash.InexactFloat64(), 100_000+200-1.01)
 }
 
@@ -103,6 +103,6 @@ func TestLiveFakeVenueOptionBondBuyBond(t *testing.T) {
 	if v.position(fvUSBond) != 100_000 {
 		t.Fatalf("venue position = %v", v.position(fvUSBond))
 	}
-	snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, fvUSBond) == 100_000 })
+	snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, fvUSBond) == 100_000 })
 	fvCashNear(t, "ledger cash", snap.AccountSettledCash.InexactFloat64(), 100_000-99_500-per*100_000-5)
 }

@@ -9,7 +9,7 @@ import (
 	"maps"
 	"strconv"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 )
@@ -18,7 +18,7 @@ import (
 // A receipt remains accepted even when sending the admitted plan fails.
 type PolicySink interface {
 	PolicyEvidence(context.Context, int64) (factor.PortfolioEvidence, error)
-	AcceptProposal(context.Context, factor.PortfolioProposal, uint64, uint64, map[int32]backtest.Quote, int64) (execution.PolicyReceipt, error)
+	AcceptProposal(context.Context, factor.PortfolioProposal, uint64, uint64, map[int32]backtest.Quote, int64) (account.PolicyReceipt, error)
 }
 
 type AllocationOutput interface {

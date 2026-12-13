@@ -1,7 +1,7 @@
 package account
 
 import (
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -18,7 +18,7 @@ func (l *AccountLedger) StratExposure(sid int32) strat.Exposure {
 	out.BaseKnown = known
 	pos := l.book.Position(li.Id)
 	q := li.Inst.Quantity
-	side := func(sp execution.SidePosition, dir float64) strat.PositionSide {
+	side := func(sp ledger.SidePosition, dir float64) strat.PositionSide {
 		qty := q(sp.Total())
 		res := strat.PositionSide{Qty: qty, Sellable: q(sp.Sellable()), Today: q(sp.Today), Yesterday: q(sp.Yesterday)}
 		if !(qty > 0) {

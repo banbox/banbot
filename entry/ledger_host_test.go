@@ -7,7 +7,8 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+	venuepkg "github.com/banbox/banbot/execution/venue"
 )
 
 // The ledger host emits the day rolls of an account's rule-bound instruments through the account's sink, in
@@ -23,24 +24,24 @@ func TestLedgerHostAppliesDayRollsThroughTheAccountSink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, _, unitErr := accountUnits(venue, markets, map[int32]execution.Instrument{1: {ID: f.usdtPerp}}, map[int32]string{1: f.usdtPerp}, "USDT")
+	resolved, _, unitErr := accountUnits(venue, markets, map[int32]ledger.Instrument{1: {ID: f.usdtPerp}}, map[int32]string{1: f.usdtPerp}, "USDT")
 	if unitErr != nil || len(resolved) != 1 {
 		t.Fatalf("units = %+v, %v", resolved, unitErr)
 	}
-	units := []execution.BanexgInstrument{resolved[0].Unit, {Symbol: "PLAIN", Instrument: resolved[0].Unit.Instrument.Plain()}}
+	units := []venuepkg.BanexgInstrument{resolved[0].Unit, {Symbol: "PLAIN", Instrument: resolved[0].Unit.Instrument.Plain()}}
 	if bound := ruleBoundUnits(units); len(bound) != 1 || bound[0].ID != f.usdtPerp {
 		t.Fatalf("rule-bound units = %+v", bound)
 	}
-	var events []execution.BookEvent
+	var events []ledger.BookEvent
 	fail := errors.New("store busy")
 	failing := true
-	host := newLedgerHost(units, func(string) (*calendar.Calendar, bool) { return calendar.FullDay, true }, nil, func(event execution.BookEvent) error {
+	host := newLedgerHost(units, func(string) (*calendar.Calendar, bool) { return calendar.FullDay, true }, nil, func(event ledger.BookEvent) error {
 		if failing {
 			return fail
 		}
 		events = append(events, event)
-		if event.Kind != execution.EventRollDay {
-			return execution.ErrNotApplicable
+		if event.Kind != ledger.EventRollDay {
+			return ledger.ErrNotApplicable
 		}
 		return nil
 	})
@@ -68,7 +69,7 @@ func TestLedgerHostAppliesDayRollsThroughTheAccountSink(t *testing.T) {
 			t.Fatalf("event identity missing or repeated: %+v", event)
 		}
 		seen[event.ID] = true
-		if event.Kind == execution.EventRollDay {
+		if event.Kind == ledger.EventRollDay {
 			rolls++
 		}
 	}

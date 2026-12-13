@@ -3,8 +3,9 @@ package orders
 import (
 	"slices"
 
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"github.com/banbox/banbot/biz/account"
-	"github.com/banbox/banbot/execution"
 )
 
 func (hub *HubOrderMgr) McpApprovalEvidence(strategy, commandID string, orderID int64) (account.RemoteApprovalEvidence, bool) {
@@ -27,7 +28,7 @@ func (hub *HubOrderMgr) McpApprovalEvidence(strategy, commandID string, orderID 
 	switch {
 	case orderID == 0:
 		entry := command.Pending
-		if entry == nil || entry.Action != execution.PendingCreate || entry.ID != commandID ||
+		if entry == nil || entry.Action != exacct.PendingCreate || entry.ID != commandID ||
 			entry.Strategy != binding.ID || command.OrderID <= 0 {
 			return account.RemoteApprovalEvidence{}, false
 		}
@@ -37,7 +38,7 @@ func (hub *HubOrderMgr) McpApprovalEvidence(strategy, commandID string, orderID 
 		if exit == nil || exit.ID != commandID || exit.Strategy != binding.ID || exit.OrderID != orderID {
 			return account.RemoteApprovalEvidence{}, false
 		}
-		if command.Done && !command.Rejected && !slices.ContainsFunc(command.Results, func(result execution.TimeSeriesExitResult) bool {
+		if command.Done && !command.Rejected && !slices.ContainsFunc(command.Results, func(result exacct.TimeSeriesExitResult) bool {
 			return result.OrderID == orderID
 		}) {
 			return account.RemoteApprovalEvidence{}, false

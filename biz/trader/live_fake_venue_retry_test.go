@@ -1,14 +1,18 @@
 package trader
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
@@ -28,7 +32,7 @@ func TestLiveFakeVenueRefusedEntryIsNotRetried(t *testing.T) {
 	// "no open order" is also true before the order exists, so wait for the typed refusal itself: the projection
 	// counts it just before it queues EvtOrderRejected for the next bar.
 	fvEventually(t, "the refusal to reach the strategy state", func() bool {
-		return len(v.createLog()) >= 1 && rt.env.deps.Strategies.RejectCounts()[execution.RejectVenueRefused] >= 1
+		return len(v.createLog()) >= 1 && rt.env.deps.Strategies.RejectCounts()[store.RejectVenueRefused] >= 1
 	})
 	fvEventually(t, "the refused entry to end", func() bool {
 		return len(fvOpenOrders(rt, fvAccCrypt)) == 0 || fvOpenOrders(rt, fvAccCrypt)[0].Status >= ormo.InOutStatusFullExit
@@ -39,7 +43,7 @@ func TestLiveFakeVenueRefusedEntryIsNotRetried(t *testing.T) {
 	}
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 10:00", 100, nil)
 	rejected := fvRejections(rt)
-	if len(rejected) != 1 || rejected[0].Reason != execution.RejectVenueRefused || !rejected[0].Enter {
+	if len(rejected) != 1 || rejected[0].Reason != store.RejectVenueRefused || !rejected[0].Enter {
 		t.Fatalf("typed rejections: %+v", rejected)
 	}
 	if n := len(v.createLog()); n != 1 {
@@ -64,7 +68,7 @@ func fvRejections(rt *fvRuntime) []strat.Rejection {
 func TestLiveFakeVenueThrottledEntryIsBoundedThenTyped(t *testing.T) {
 	w := newFVWorld(t, fvSpecs())
 	w.setPrice("BTC/USDT:USDT", 100)
-	w.guard = execution.SubmitGuardConfig{ThrottleBase: 5 * time.Millisecond, ThrottleCap: 20 * time.Millisecond, ThrottleTotal: time.Second, ThrottleAttempts: 4}
+	w.guard = exacct.SubmitGuardConfig{ThrottleBase: 5 * time.Millisecond, ThrottleCap: 20 * time.Millisecond, ThrottleTotal: time.Second, ThrottleAttempts: 4}
 	rt := w.start()
 	defer rt.Stop()
 	v := w.venues["fv-crypto"]
@@ -85,7 +89,7 @@ func TestLiveFakeVenueThrottledEntryIsBoundedThenTyped(t *testing.T) {
 		}
 	}
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 10:00", 100, nil)
-	if got := fvRejections(rt); len(got) != 1 || got[0].Reason != execution.RejectVenueThrottled {
+	if got := fvRejections(rt); len(got) != 1 || got[0].Reason != exacct.RejectVenueThrottled {
 		t.Fatalf("typed rejections: %+v", got)
 	}
 }
@@ -95,7 +99,7 @@ func TestLiveFakeVenueThrottledEntryIsBoundedThenTyped(t *testing.T) {
 func TestLiveFakeVenueOrderRateGuardHaltsTheAccount(t *testing.T) {
 	w := newFVWorld(t, fvSpecs())
 	w.setPrice("BTC/USDT:USDT", 100)
-	w.guard = execution.SubmitGuardConfig{MaxOrders: 2, Window: time.Minute}
+	w.guard = exacct.SubmitGuardConfig{MaxOrders: 2, Window: time.Minute}
 	rt := w.start()
 	defer rt.Stop()
 	v := w.venues["fv-crypto"]
@@ -149,7 +153,7 @@ func TestLiveFakeVenueRefusedExitIsNotRetried(t *testing.T) {
 	}
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 11:00", 100, nil)
 	got := fvRejections(rt)
-	if len(got) != 1 || got[0].Enter || got[0].Reason != execution.RejectVenueRefused {
+	if len(got) != 1 || got[0].Enter || got[0].Reason != store.RejectVenueRefused {
 		t.Fatalf("typed rejections: %+v", got)
 	}
 	if v.position("BTC/USDT:USDT") != 1 {
@@ -195,7 +199,7 @@ func TestLiveFakeVenueRollOldLegRefusedIsNotResentInALoop(t *testing.T) {
 // before the submission can still be applied after it. Such a page shows no pending definition for the lot, which
 // must not read as an ended entry (it would end the order with a generic cause and hide the typed refusal).
 func TestHubProvisionalLotIsNotAnEndedEntry(t *testing.T) {
-	m := &orders.HubOrderMgr{Pending: map[string]execution.PendingDefinition{}}
+	m := &orders.HubOrderMgr{Pending: map[string]ledger.PendingDefinition{}}
 	lot := &orders.HubProjectedLot{Provisional: true}
 	if m.EntryEndedLocked("k", lot, 0) || m.MarkEntryEndLocked("k", lot, 0) || lot.EndNotified {
 		t.Fatalf("a provisional lot was reported ended: %+v", lot)

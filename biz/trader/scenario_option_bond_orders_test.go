@@ -4,8 +4,9 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -79,9 +80,9 @@ func TestScenarioOptionPhysicalAutoCloseClosesTheOrder(t *testing.T) {
 func TestScenarioOptionExerciseClosesTheOrder(t *testing.T) {
 	env, od := scnLongCall(t, "physical", 1)
 	li := env.Ledger().Insts[int32(od.Sid)]
-	ev := execution.BookEvent{ID: "exercise:" + li.Id, Kind: execution.EventExercise, Instrument: li.Id, AtMS: env.ms("2024-06-14 16:00"),
+	ev := ledger.BookEvent{ID: "exercise:" + li.Id, Kind: ledger.EventExercise, Instrument: li.Id, AtMS: env.ms("2024-06-14 16:00"),
 		Price: dnum.NewFromFloat(110)}
-	env.mgr.OnLedgerEvent(ev, execution.EventResult{})
+	env.mgr.OnLedgerEvent(ev, ledger.EventResult{})
 	wantClosed(t, env, od, core.ExitTagExercise, 10)
 }
 

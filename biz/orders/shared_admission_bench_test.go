@@ -10,8 +10,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -66,7 +66,7 @@ func BenchmarkSharedAdmission(b *testing.B) {
 	}
 }
 
-func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, *sharedTSCheckpoint, execution.AccountSnapshot, *orm.Instrument, *strat.EnterReq) {
+func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, *sharedTSCheckpoint, ledger.AccountSnapshot, *orm.Instrument, *strat.EnterReq) {
 	b.Helper()
 	const strategyName, accountName = "BenchTS", "bench-account"
 	const barMS int64 = 1700000040000 // Aligned to the fixed one-minute clock.
@@ -98,26 +98,26 @@ func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, 
 			PolicyLimits:  map[string]sharedEntryLimits{strategyName: {MaxOpen: 16, MaxSimul: 4}},
 		},
 	}
-	account := execution.AccountKey{VenueSessionIdentity: "benchmark-paper", Account: accountName, SettlementDomain: "USDT"}
-	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
-	snapshot := execution.AccountSnapshot{AccountSettledCash: dnum.NewFromInt(100000), Checkpoint: int64(ended + 4)}
+	account := ledger.AccountKey{VenueSessionIdentity: "benchmark-paper", Account: accountName, SettlementDomain: "USDT"}
+	instrument := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
+	snapshot := ledger.AccountSnapshot{AccountSettledCash: dnum.NewFromInt(100000), Checkpoint: int64(ended + 4)}
 	for i := 0; i < ended+4; i++ {
 		id := int64(i + 1)
-		lot := execution.VirtualLotID(fmt.Sprintf("lot-%d", id))
-		entry := execution.EligibleIntent{
-			ID: execution.VirtualIntentID(fmt.Sprintf("entry-%d", id)), Account: account,
-			Strategy: strategyName, Lot: lot, Instrument: instrument.ID, Kind: execution.EntryIntent,
-			Side: execution.Buy, QuantitySteps: 1, FilledSteps: 1, State: execution.Filled,
+		lot := ledger.VirtualLotID(fmt.Sprintf("lot-%d", id))
+		entry := ledger.EligibleIntent{
+			ID: ledger.VirtualIntentID(fmt.Sprintf("entry-%d", id)), Account: account,
+			Strategy: strategyName, Lot: lot, Instrument: instrument.ID, Kind: ledger.EntryIntent,
+			Side: ledger.Buy, QuantitySteps: 1, FilledSteps: 1, State: ledger.Filled,
 		}
-		order := &sharedTSOrder{ID: id, StrategyName: strategyName, PendingOrder: execution.PendingOrder{Strategy: strategyName, Lot: lot, Entry: entry}, Symbol: "BTC/USDT:USDT", SID: 1, TimeFrame: "1m", CreatedMS: barMS - 60000, Request: strat.EnterReq{StratName: strategyName, Amount: 1}}
+		order := &sharedTSOrder{ID: id, StrategyName: strategyName, PendingOrder: ledger.PendingOrder{Strategy: strategyName, Lot: lot, Entry: entry}, Symbol: "BTC/USDT:USDT", SID: 1, TimeFrame: "1m", CreatedMS: barMS - 60000, Request: strat.EnterReq{StratName: strategyName, Amount: 1}}
 		if i < 2 {
 			order.Desired = 1
-			snapshot.Lots = append(snapshot.Lots, execution.VirtualLot{Strategy: strategyName, ID: lot, Instrument: instrument, SignedSteps: 1})
+			snapshot.Lots = append(snapshot.Lots, ledger.VirtualLot{Strategy: strategyName, ID: lot, Instrument: instrument, SignedSteps: 1})
 		} else if i < 4 {
-			order.Entry.FilledSteps, order.Entry.State = 0, execution.PendingCondition
+			order.Entry.FilledSteps, order.Entry.State = 0, ledger.PendingCondition
 		} else {
 			exit := entry
-			exit.ID, exit.Kind, exit.Side = execution.VirtualIntentID(fmt.Sprintf("exit-%d", id)), execution.ExitIntent, execution.Sell
+			exit.ID, exit.Kind, exit.Side = ledger.VirtualIntentID(fmt.Sprintf("exit-%d", id)), ledger.ExitIntent, ledger.Sell
 			order.Exit = &exit
 		}
 		checkpoint.Orders[sharedOrderKey(strategyName, id)] = order

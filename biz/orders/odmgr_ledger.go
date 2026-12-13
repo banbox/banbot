@@ -6,10 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rule"
@@ -91,8 +92,8 @@ func (o *SimBroker) settleFunding(l *account.AccountLedger, li *account.LedgerIn
 }
 
 // rejectionOf extracts the typed rejection of a ledger error.
-func rejectionOf(err error) *execution.OrderRejection {
-	var rej *execution.OrderRejection
+func rejectionOf(err error) *ledger.OrderRejection {
+	var rej *ledger.OrderRejection
 	if errors.As(err, &rej) {
 		return rej
 	}
@@ -171,7 +172,7 @@ func feeInSettle(l *account.AccountLedger, li *account.LedgerInst, fill account.
 
 // bookEntry sizes, checks and books the entry of od at the raw price. It returns a typed rejection when the
 // ledger refuses the order (the order is then untouched).
-func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*execution.OrderRejection, *errs.Error) {
+func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*ledger.OrderRejection, *errs.Error) {
 	l, li, err := o.LedgerInst(od)
 	if err != nil {
 		return nil, err
@@ -185,7 +186,7 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 	maker := isMakerType(sub.OrderType)
 	qty := sub.Amount
 	if qty == 0 {
-		var rej *execution.OrderRejection
+		var rej *ledger.OrderRejection
 		if qty, rej = l.QtyFromCost(li, buy, od.GetInfoFloat64(ormo.OdInfoLegalCost), price, od.Leverage); rej != nil {
 			return rej, nil
 		}
@@ -197,7 +198,7 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 		if rej == nil {
 			return nil, errs.New(core.ErrRunTime, cErr)
 		}
-		if rej.Code == execution.RejectInsufficientFunds {
+		if rej.Code == ledger.RejectInsufficientFunds {
 			wallets.RecordFundShortage(account.FundShortageEvent{Kind: account.FundShortEntryReject, Order: od.Key(), Coin: check.Currency,
 				Required: check.Need, Available: check.Funds})
 		}
@@ -241,13 +242,13 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 
 // bookExit books the exit of the order's filled quantity at the raw price and fills the exit leg from the
 // ledger's result. A typed rejection (not sellable under T+N, suspended) leaves the order untouched.
-func (o *SimBroker) bookExit(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*execution.OrderRejection, *errs.Error) {
+func (o *SimBroker) bookExit(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*ledger.OrderRejection, *errs.Error) {
 	return o.bookExitWith(od, price, fillMS, status, o.forceClose)
 }
 
 // bookExitWith is bookExit; force books the close as a fact when the rules would refuse it now (the final
 // close of a run sells positions still locked by T+N).
-func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64, status string, force bool) (*execution.OrderRejection, *errs.Error) {
+func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int64, status string, force bool) (*ledger.OrderRejection, *errs.Error) {
 	l, li, err := o.LedgerInst(od)
 	if err != nil {
 		return nil, err
@@ -270,7 +271,7 @@ func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int6
 		reserved, held = l.IsolatedReserved(li, od.Short)
 	}
 	fill, fErr := l.FillExit(li, orderID, od.Short, qty, price, isMakerType(sub.OrderType), fillMS, status)
-	if fErr != nil && force && (rejectionOf(fErr) != nil || errors.Is(fErr, execution.ErrNotSellable)) {
+	if fErr != nil && force && (rejectionOf(fErr) != nil || errors.Is(fErr, ledger.ErrNotSellable)) {
 		code := rule.NotSellable.String()
 		if rej := rejectionOf(fErr); rej != nil {
 			code = rej.Code
@@ -282,7 +283,7 @@ func (o *SimBroker) bookExitWith(od *ormo.InOutOrder, price float64, fillMS int6
 		if rej := rejectionOf(fErr); rej != nil {
 			return rej, nil
 		}
-		if errors.Is(fErr, execution.ErrNotSellable) {
+		if errors.Is(fErr, ledger.ErrNotSellable) {
 			return account.Reject(li, rule.NotSellable), nil
 		}
 		return nil, errs.New(core.ErrRunTime, fErr)
@@ -347,7 +348,7 @@ func (o *SimBroker) settleApproxFunding(l *account.AccountLedger, li *account.Le
 	if cost == 0 {
 		return
 	}
-	if err := l.ApplyCash(li, execution.EventFunding, -cost, exitMS); err != nil {
+	if err := l.ApplyCash(li, ledger.EventFunding, -cost, exitMS); err != nil {
 		o.Logger().Error("book approximate funding fail", zap.String("od", od.Key()), zap.Error(err))
 		return
 	}
@@ -357,7 +358,7 @@ func (o *SimBroker) settleApproxFunding(l *account.AccountLedger, li *account.Le
 
 // exitRejection tells whether the ledger would refuse closing the order now (the quantity bought today on
 // a T+1 market, a suspended instrument). nil when it can be closed or was never filled.
-func (o *SimBroker) exitRejection(od *ormo.InOutOrder, status string) *execution.OrderRejection {
+func (o *SimBroker) exitRejection(od *ormo.InOutOrder, status string) *ledger.OrderRejection {
 	if od == nil || od.Enter == nil || !(od.Enter.Filled > 0) {
 		return nil
 	}
@@ -380,8 +381,8 @@ func (o *SimBroker) exitRejection(od *ormo.InOutOrder, status string) *execution
 // marketState is what the matcher is told about the bar's instrument: the status column of the row and the
 // calendar session the bar trades in. A bar that overlaps no session of the instrument's calendar is out of
 // session; calendars that trade around the clock have no session state.
-func marketState(li *account.LedgerInst, evt *orm.DataSeries) execution.MarketState {
-	var state execution.MarketState
+func marketState(li *account.LedgerInst, evt *orm.DataSeries) ledger.MarketState {
+	var state ledger.MarketState
 	if evt == nil {
 		return state
 	}
@@ -391,7 +392,7 @@ func marketState(li *account.LedgerInst, evt *orm.DataSeries) execution.MarketSt
 	return sessionState(state, li.Cal, evt.TimeMS, evt.EndMS)
 }
 
-func sessionState(state execution.MarketState, cal *calendar.Calendar, startMS, endMS int64) execution.MarketState {
+func sessionState(state ledger.MarketState, cal *calendar.Calendar, startMS, endMS int64) ledger.MarketState {
 	if cal == nil || cal.Is24x7() {
 		return state
 	}
@@ -477,16 +478,16 @@ func (o *SimBroker) OpenOrdersOf(sid int32) []*ormo.InOutOrder {
 // dividends and coupons are attributed to the open orders of the instrument by quantity, a split restates
 // their quantities and entry prices; an expiry, delisting, exercise, expiry close or bond redemption ends the
 // position in the ledger and closes them at the price it settled at (see settleExit).
-func (o *SimBroker) OnLedgerEvent(ev execution.BookEvent, res execution.EventResult) {
+func (o *SimBroker) OnLedgerEvent(ev ledger.BookEvent, res ledger.EventResult) {
 	l := o.Wallet.Ledger()
 	li := l.ByID[ev.Instrument]
 	if li == nil {
 		return
 	}
 	switch ev.Kind {
-	case execution.EventFunding, execution.EventSwap, execution.EventDividend, execution.EventCoupon,
-		execution.EventSplit, execution.EventExpiry, execution.EventDelist, execution.EventExpiryClose, execution.EventExercise,
-		execution.EventRedeem:
+	case ledger.EventFunding, ledger.EventSwap, ledger.EventDividend, ledger.EventCoupon,
+		ledger.EventSplit, ledger.EventExpiry, ledger.EventDelist, ledger.EventExpiryClose, ledger.EventExercise,
+		ledger.EventRedeem:
 	default:
 		return
 	}
@@ -496,7 +497,7 @@ func (o *SimBroker) OnLedgerEvent(ev execution.BookEvent, res execution.EventRes
 	}
 	price := ev.Price.InexactFloat64()
 	switch ev.Kind {
-	case execution.EventFunding:
+	case ledger.EventFunding:
 		if ev.Amount.IsZero() && price > 0 {
 			rate := ev.Rate.InexactFloat64()
 			for _, od := range orders {
@@ -508,7 +509,7 @@ func (o *SimBroker) OnLedgerEvent(ev execution.BookEvent, res execution.EventRes
 				od.SetInfo("funding_mode", "real")
 			}
 		}
-	case execution.EventSwap:
+	case ledger.EventSwap:
 		long, short := ev.PerUnit.InexactFloat64(), ev.PerUnitShort.InexactFloat64()
 		for _, od := range orders {
 			per := long
@@ -517,7 +518,7 @@ func (o *SimBroker) OnLedgerEvent(ev execution.BookEvent, res execution.EventRes
 			}
 			o.attribute(od, li, od.Enter.Filled*per, 0)
 		}
-	case execution.EventDividend, execution.EventCoupon:
+	case ledger.EventDividend, ledger.EventCoupon:
 		per := ev.PerUnit.InexactFloat64() * (1 - ev.TaxRate.InexactFloat64())
 		if ev.Currency != "" && ev.Currency != li.Settle {
 			rate, ok := l.Rate(ev.Currency, li.Settle)
@@ -533,7 +534,7 @@ func (o *SimBroker) OnLedgerEvent(ev execution.BookEvent, res execution.EventRes
 			}
 			o.attribute(od, li, 0, cash)
 		}
-	case execution.EventSplit:
+	case ledger.EventSplit:
 		ratio := ev.Ratio.InexactFloat64()
 		if !(ratio > 0) || ratio == 1 {
 			return
@@ -549,7 +550,7 @@ func (o *SimBroker) OnLedgerEvent(ev execution.BookEvent, res execution.EventRes
 			od.DirtyEnter, od.DirtyMain = true, true
 			o.fireOdChange(od, strat.OdChgEnterFill)
 		}
-	case execution.EventExpiry, execution.EventDelist, execution.EventExpiryClose, execution.EventExercise, execution.EventRedeem:
+	case ledger.EventExpiry, ledger.EventDelist, ledger.EventExpiryClose, ledger.EventExercise, ledger.EventRedeem:
 		tag, price, ok := settleExit(li, ev)
 		if !ok {
 			return
@@ -576,17 +577,17 @@ func (o *SimBroker) OnLedgerEvent(ev execution.BookEvent, res execution.EventRes
 // closes the option at its intrinsic value while the underlying leg is a ledger position of its own, an expiry
 // close is at the option's last price and a redemption at the bond's redemption price (per 100 of face). ok is
 // false for an early partial exercise, which leaves the records open.
-func settleExit(li *account.LedgerInst, ev execution.BookEvent) (tag string, price float64, ok bool) {
+func settleExit(li *account.LedgerInst, ev ledger.BookEvent) (tag string, price float64, ok bool) {
 	price = ev.Price.InexactFloat64()
 	opt := li.Inst.Option
 	switch ev.Kind {
-	case execution.EventDelist:
+	case ledger.EventDelist:
 		return ExitTagDelist, price, true
-	case execution.EventRedeem:
+	case ledger.EventRedeem:
 		return core.ExitTagRedeem, price, true
-	case execution.EventExpiryClose:
+	case ledger.EventExpiryClose:
 		return core.ExitTagExpiry, price, true
-	case execution.EventExercise:
+	case ledger.EventExercise:
 		if opt == nil || ev.Steps > 0 && ev.AtMS < opt.ExpiryMS {
 			return "", 0, false
 		}

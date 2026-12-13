@@ -1,13 +1,15 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 	"go.uber.org/zap"
 )
@@ -76,7 +78,7 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	if !ok {
 		return hubEditSkip(errors.New("biz: Hub edit missing lot"))
 	}
-	key := hubLotKey(b.ID, execution.VirtualLotID(lotID))
+	key := hubLotKey(b.ID, ledger.VirtualLotID(lotID))
 	lot := m.Journal.Lots[key]
 	if lot == nil {
 		return hubEditSkip(errors.New("biz: Hub edit lot is unmapped"))
@@ -86,7 +88,7 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	if err != nil {
 		return hubEditSkip(err)
 	}
-	var p *execution.PendingDefinition
+	var p *ledger.PendingDefinition
 	for i := range definitions {
 		if definitions[i].Order.Strategy == b.ID && string(definitions[i].Order.Lot) == lotID {
 			p = &definitions[i]
@@ -103,7 +105,7 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 		m.Deps.Logger().Warn("take-profit edit rejected: the lot has a take-profit ladder", zap.Int64("order_id", od.ID))
 		return errSharedEntryRejected
 	}
-	command := execution.PendingCommand{Strategy: b.ID, Lot: execution.VirtualLotID(lotID), ExpectedRevision: p.CommandRevision}
+	command := exacct.PendingCommand{Strategy: b.ID, Lot: ledger.VirtualLotID(lotID), ExpectedRevision: p.CommandRevision}
 	var payload TimeSeriesEntryPayload
 	if err = json.Unmarshal(lot.Record.Metadata.Payload, &payload); err != nil {
 		return hubEditSkip(err)
@@ -114,14 +116,14 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 		if od.Enter == nil || od.Enter.Price <= 0 {
 			return hubEditSkip(errors.New("biz: missing edited Hub entry price"))
 		}
-		command.Action = execution.PendingEditLimit
+		command.Action = exacct.PendingEditLimit
 		command.Limit = dnum.NewFromFloat(roundToTick(od.Enter.Price, tick))
 		payload.Request.Limit = od.Enter.Price
 	case ormo.OdActionLimitExit:
 		if od.Exit == nil || od.Exit.Price <= 0 {
 			return hubEditSkip(errors.New("biz: missing edited Hub exit price"))
 		}
-		command.Action = execution.PendingEditExitLimit
+		command.Action = exacct.PendingEditExitLimit
 		command.Limit = dnum.NewFromFloat(roundToTick(od.Exit.Price, tick))
 	case ormo.OdInfoStopLoss:
 		payload.Request.StopLossVal = 0
@@ -129,25 +131,25 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 		if t := od.GetStopLoss(); t != nil && t.ExitTrigger != nil {
 			payload.Request.StopLoss, payload.Request.StopLossLimit, payload.Request.StopLossRate, payload.Request.StopLossTag = t.Price, t.Limit, t.Rate, t.Tag
 		}
-		command.Action = execution.PendingSetProtections
+		command.Action = exacct.PendingSetProtections
 	case ormo.OdInfoTakeProfit:
 		payload.Request.TakeProfitVal = 0
 		payload.Request.TakeProfit, payload.Request.TakeProfitLimit, payload.Request.TakeProfitRate, payload.Request.TakeProfitTag = 0, 0, 0, ""
 		if t := od.GetTakeProfit(); t != nil && t.ExitTrigger != nil {
 			payload.Request.TakeProfit, payload.Request.TakeProfitLimit, payload.Request.TakeProfitRate, payload.Request.TakeProfitTag = t.Price, t.Limit, t.Rate, t.Tag
 		}
-		command.Action = execution.PendingSetProtections
+		command.Action = exacct.PendingSetProtections
 	case ormo.OdActionTrailing:
 		payload.Request.CallbackPct = od.GetInfoFloat64(ormo.OdInfoCallbackPct)
 		payload.Request.ActivationPrice = od.GetInfoFloat64(ormo.OdInfoActivePrice)
-		command.Action = execution.PendingSetProtections
+		command.Action = exacct.PendingSetProtections
 	default:
 		return hubEditSkip(fmt.Errorf("biz: unsupported Hub edit %s", action))
 	}
 	if err = validateLegacyNumbers(&payload.Request); err != nil {
 		return hubEditSkip(err)
 	}
-	if command.Action == execution.PendingSetProtections {
+	if command.Action == exacct.PendingSetProtections {
 		// Order prices (protection limits) sit on the tick like the entry path's;
 		// trigger levels are thresholds and stay as given.
 		payload.Request.StopLossLimit = roundToTick(payload.Request.StopLossLimit, tick)

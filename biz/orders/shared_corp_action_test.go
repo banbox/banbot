@@ -3,10 +3,12 @@ package orders
 import (
 	"testing"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule"
@@ -25,7 +27,7 @@ func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inst, err := execution.NewInstrument(execution.InstrumentSpec{ID: "sh", Rules: rs, MoneyScale: 2, Calendar: "XSHG"})
+	inst, err := ledger.NewInstrument(ledger.InstrumentSpec{ID: "sh", Rules: rs, MoneyScale: 2, Calendar: "XSHG"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,11 +36,11 @@ func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var applied []execution.BookEvent
-	host := execution.NewSettleHost([]execution.BanexgInstrument{{Symbol: "600000", Instrument: inst}},
-		func(string) (*calendar.Calendar, bool) { return cal, true }, nil, func(ev execution.BookEvent) error {
+	var applied []ledger.BookEvent
+	host := venue.NewSettleHost([]venue.BanexgInstrument{{Symbol: "600000", Instrument: inst}},
+		func(string) (*calendar.Calendar, bool) { return cal, true }, nil, func(ev ledger.BookEvent) error {
 			applied = append(applied, ev)
-			return execution.ErrNotApplicable
+			return ledger.ErrNotApplicable
 		})
 	symbols := orm.NewCatalogForVenue("v")
 	ins := &orm.Instrument{ID: 7, Scope: "v", Symbol: "600000", Kind: orm.KindSpot}
@@ -63,16 +65,16 @@ func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
 	if err := host.Tick(pay + 86_400_000); err != nil {
 		t.Fatal(err)
 	}
-	got := map[execution.EventKind]int{}
+	got := map[ledger.EventKind]int{}
 	for _, ev := range applied {
 		got[ev.Kind]++
 	}
-	if got[execution.EventDividend] != 1 || got[execution.EventDividendPay] != 1 || got[execution.EventSplit] != 1 {
+	if got[ledger.EventDividend] != 1 || got[ledger.EventDividendPay] != 1 || got[ledger.EventSplit] != 1 {
 		t.Fatalf("events at the account = %v, want one dividend, one pay, one split", got)
 	}
 	// only a factor: the cash and the split the factor implies from the last close 11.00: 11 x (1 - 0.45 x 2) = 1.10
 	acts := account.CorpActionsOf("sh", &orm.AdjEvent{Kind: orm.AdjEventCorpAction, TimeMS: ex, PriceRatio: 0.45, ShareRatio: 2}, 11)
-	if len(acts) != 2 || acts[0].Type != execution.CorpDividend || acts[1].Type != execution.CorpSplit || acts[1].Ratio != 2 {
+	if len(acts) != 2 || acts[0].Type != ledger.CorpDividend || acts[1].Type != ledger.CorpSplit || acts[1].Ratio != 2 {
 		t.Fatalf("implied actions = %+v", acts)
 	}
 	if d := acts[0].Cash - 1.1; d > 1e-9 || d < -1e-9 {

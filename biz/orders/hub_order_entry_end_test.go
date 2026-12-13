@@ -1,10 +1,14 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"testing"
 
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -12,18 +16,18 @@ import (
 
 func TestHubEntryEndCauseMapping(t *testing.T) {
 	m := hubProjectionTestManager(t)
-	m.Journal.Commands = map[string]*HubFrozenCommand{"a/exit/c1": {Exit: &execution.TimeSeriesExitCommand{ID: "c1", ExitTag: "my_cancel"}}}
+	m.Journal.Commands = map[string]*HubFrozenCommand{"a/exit/c1": {Exit: &exacct.TimeSeriesExitCommand{ID: "c1", ExitTag: "my_cancel"}}}
 	cases := []struct {
 		name     string
-		ev       execution.StrategyAcceptedEvent
+		ev       store.StrategyAcceptedEvent
 		tag, why string
 		cancel   bool
 	}{
-		{"owner OCO loser", execution.StrategyAcceptedEvent{Kind: execution.EntryIntent, CommandID: "oco-oco_filled_sibling-9", Rejected: "oco_filled_sibling"}, ExitTagOCOCancel, "oco_filled_sibling", false},
-		{"owner isolation", execution.StrategyAcceptedEvent{Kind: execution.EntryIntent, CommandID: "isolated-risk_limit-9", Rejected: "risk_limit"}, core.ExitTagForceExit, "risk_limit", false},
-		{"robot OCO cancel_entry", execution.StrategyAcceptedEvent{Kind: execution.EntryIntent, CommandID: "ts/s/3" + hubFollowupOCO}, ExitTagOCOCancel, "", false},
-		{"strategy exit request", execution.StrategyAcceptedEvent{Kind: execution.ExitIntent, CommandID: "c1"}, "my_cancel", "", true},
-		{"strategy exit without a journaled command", execution.StrategyAcceptedEvent{Kind: execution.ExitIntent, CommandID: "other"}, core.ExitTagForceExit, "", true},
+		{"owner OCO loser", store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "oco-oco_filled_sibling-9", Rejected: "oco_filled_sibling"}, ExitTagOCOCancel, "oco_filled_sibling", false},
+		{"owner isolation", store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "isolated-risk_limit-9", Rejected: "risk_limit"}, core.ExitTagForceExit, "risk_limit", false},
+		{"robot OCO cancel_entry", store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "ts/s/3" + hubFollowupOCO}, ExitTagOCOCancel, "", false},
+		{"strategy exit request", store.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "c1"}, "my_cancel", "", true},
+		{"strategy exit without a journaled command", store.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "other"}, core.ExitTagForceExit, "", true},
 	}
 	for _, c := range cases {
 		lot := &HubProjectedLot{}
@@ -34,10 +38,10 @@ func TestHubEntryEndCauseMapping(t *testing.T) {
 	}
 	// Edits and ladder follow-ups never end an entry; a lot with fills is not an unfilled end.
 	lot := &HubProjectedLot{}
-	m.captureEntryEndLocked(lot, execution.StrategyAcceptedEvent{Kind: execution.ExitIntent, CommandID: "x" + hubFollowupEdit})
-	m.captureEntryEndLocked(lot, execution.StrategyAcceptedEvent{Kind: execution.EntryIntent, CommandID: "x" + HubFollowupLadder})
+	m.captureEntryEndLocked(lot, store.StrategyAcceptedEvent{Kind: ledger.ExitIntent, CommandID: "x" + hubFollowupEdit})
+	m.captureEntryEndLocked(lot, store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "x" + HubFollowupLadder})
 	filled := &HubProjectedLot{LotTotals: LotTotals{Entered: 1}}
-	m.captureEntryEndLocked(filled, execution.StrategyAcceptedEvent{Kind: execution.EntryIntent, CommandID: "oco-x-1", Rejected: "x"})
+	m.captureEntryEndLocked(filled, store.StrategyAcceptedEvent{Kind: ledger.EntryIntent, CommandID: "oco-x-1", Rejected: "x"})
 	if lot.EndTag != "" || filled.EndTag != "" {
 		t.Fatal("edit/ladder/filled lots must not capture an end", lot.EndTag, filled.EndTag)
 	}
@@ -61,9 +65,9 @@ func TestHubEntryEndMarkedOnceAndFallbackTags(t *testing.T) {
 	// A pending Expired+Canceled definition is expiry.
 	lot2 := hubViewTestLot(t, m, nil)
 	lot2.Entered = 0
-	p := execution.PendingDefinition{}
+	p := ledger.PendingDefinition{}
 	p.Order.Strategy, p.Order.Lot, p.Order.Canceled = "a", "lot", true
-	p.Order.Entry.State = execution.Expired
+	p.Order.Entry.State = ledger.Expired
 	m.Pending[k] = p
 	if !m.MarkEntryEndLocked(k, lot2, 0) || lot2.EndTag != core.ExitTagEntExp || lot2.EndReason == "" {
 		t.Fatal("expired definition", lot2.EndTag, lot2.EndReason)
@@ -71,7 +75,7 @@ func TestHubEntryEndMarkedOnceAndFallbackTags(t *testing.T) {
 	// An active, uncancelled entry or a held position is not an end.
 	lot3 := hubViewTestLot(t, m, nil)
 	lot3.Entered = 0
-	p.Order.Canceled, p.Order.Entry.State = false, execution.PendingCondition
+	p.Order.Canceled, p.Order.Entry.State = false, ledger.PendingCondition
 	m.Pending[k] = p
 	if m.MarkEntryEndLocked(k, lot3, 0) || m.MarkEntryEndLocked(k, lot3, 5) {
 		t.Fatal("live entry reported as ended")

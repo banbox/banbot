@@ -1,12 +1,16 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
 	"go.uber.org/zap"
@@ -16,7 +20,7 @@ import (
 // robot renders: only the configured take_over_strat, and only when this robot
 // declares it. Everything else (including no configuration) requests nothing,
 // so the default projection request is unchanged.
-func (m *HubOrderMgr) hubTakeoverScope() (string, execution.StrategyID) {
+func (m *HubOrderMgr) hubTakeoverScope() (string, ledger.StrategyID) {
 	cfg := m.Deps.ConfigView()
 	if cfg == nil || cfg.TakeOverStrat == "" {
 		return "", ""
@@ -31,7 +35,7 @@ func (m *HubOrderMgr) hubTakeoverScope() (string, execution.StrategyID) {
 // hubTakeoverOrderID is stable across restarts and journal loss: the same
 // adopted lot always presents as the same order. 52 bits stay exact in JSON
 // number consumers, like the random IDs of ordinary entries.
-func hubTakeoverOrderID(strategy execution.StrategyID, lot execution.VirtualLotID) int64 {
+func hubTakeoverOrderID(strategy ledger.StrategyID, lot ledger.VirtualLotID) int64 {
 	sum := sha256.Sum256([]byte("hub-takeover\x00" + string(strategy) + "\x00" + string(lot)))
 	var id int64
 	for _, c := range []byte(hex.EncodeToString(sum[:])[:13]) {
@@ -56,7 +60,7 @@ func hubHexDigit(c byte) int {
 // record, since the adoption event itself was replayed without metadata.
 // Callers hold m.mu and have fully replayed the page. A lot with no matching
 // job yet is retried on the next poll, when jobs are bound.
-func (m *HubOrderMgr) adoptTakeoversLocked(page execution.TimeSeriesProjectionPage, records map[string]execution.TimeSeriesProjectionRecord) error {
+func (m *HubOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage, records map[string]exacct.TimeSeriesProjectionRecord) error {
 	name, id := m.hubTakeoverScope()
 	if id == "" || len(page.Takeovers) == 0 {
 		return nil
@@ -119,15 +123,15 @@ func (m *HubOrderMgr) adoptTakeoversLocked(page execution.TimeSeriesProjectionPa
 			if err != nil {
 				return err
 			}
-			metadata := execution.TimeSeriesMetadata{OrderID: hubTakeoverOrderID(request.Strategy, request.Lot), StrategyName: name, Symbol: symbol, TimeFrame: job.TimeFrame, EnterTag: core.EnterTagThird, Short: short, CreatedMS: request.AtMS, InitPrice: price, Payload: payload}
-			if err = m.Config.Client.BindTimeSeriesTakeover(m.Ctx, m.Config.Account, execution.TimeSeriesTakeoverBinding{Strategy: request.Strategy, Lot: request.Lot, Metadata: metadata}); err != nil {
+			metadata := store.TimeSeriesMetadata{OrderID: hubTakeoverOrderID(request.Strategy, request.Lot), StrategyName: name, Symbol: symbol, TimeFrame: job.TimeFrame, EnterTag: core.EnterTagThird, Short: short, CreatedMS: request.AtMS, InitPrice: price, Payload: payload}
+			if err = m.Config.Client.BindTimeSeriesTakeover(m.Ctx, m.Config.Account, exacct.TimeSeriesTakeoverBinding{Strategy: request.Strategy, Lot: request.Lot, Metadata: metadata}); err != nil {
 				if m.Ctx.Err() != nil {
 					return m.Ctx.Err()
 				}
 				m.warnTakeoverOnce(k, "owner refused the takeover binding", err)
 				continue
 			}
-			record = execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: request.Strategy, Lot: request.Lot}, Metadata: metadata}
+			record = exacct.TimeSeriesProjectionRecord{TimeSeriesLotKey: exacct.TimeSeriesLotKey{Strategy: request.Strategy, Lot: request.Lot}, Metadata: metadata}
 		}
 		entered := absSharedSteps(request.ExpectedSignedSteps)
 		m.Journal.Lots[k] = &HubProjectedLot{Record: record, LotTotals: LotTotals{Entered: entered, Fees: adopted.Position.Fees}, EntryCost: adopted.Position.CostBasis, EntryMS: request.AtMS}

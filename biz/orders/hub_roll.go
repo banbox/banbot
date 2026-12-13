@@ -6,10 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	accountpkg "github.com/banbox/banbot/biz/account"
 	rollspkg "github.com/banbox/banbot/biz/rolls"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -178,7 +179,7 @@ func (m *HubOrderMgr) ObserveAdjEvent(evt *orm.AdjEvent) {
 		m.warnSettlementUnsupported(ins, evt)
 		return
 	}
-	host.ScheduleCorpActions(ins.Symbol, func(id string, last float64) []execution.CorpAction {
+	host.ScheduleCorpActions(ins.Symbol, func(id string, last float64) []ledger.CorpAction {
 		return accountpkg.CorpActionsOf(id, evt, last)
 	})
 }
@@ -265,7 +266,7 @@ func (m *HubOrderMgr) RollBook() *rollspkg.RollBook {
 				m.FlushSends(wait)
 				_ = m.Poll(false)
 			},
-			Instrument: func(symbol string) (execution.Instrument, bool) {
+			Instrument: func(symbol string) (ledger.Instrument, bool) {
 				inst, ok := m.Config.Bridge.Instruments[symbol]
 				return inst, ok
 			},
@@ -287,7 +288,7 @@ func (m *HubOrderMgr) rollExitWorking(od *ormo.InOutOrder) bool {
 		}
 		if p, ok := m.Pending[hubLotKey(lot.Record.Strategy, lot.Record.Lot)]; ok && p.Order.Exit != nil {
 			switch p.Order.Exit.State {
-			case execution.Filled, execution.Canceled, execution.Expired:
+			case ledger.Filled, ledger.Canceled, ledger.Expired:
 			default:
 				return true
 			}

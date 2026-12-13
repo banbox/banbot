@@ -9,18 +9,19 @@ import (
 	"github.com/banbox/banbot/biz"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/web/live/common"
 )
 
 type factorPosition struct {
-	Strategy    execution.StrategyID `json:"strategy"`
-	Instrument  string               `json:"instrument"`
-	SID         int32                `json:"sid"`
-	TargetSteps *string              `json:"target_steps"`
-	ActualSteps *string              `json:"actual_steps"`
-	DeltaSteps  *string              `json:"delta_steps"`
+	Strategy    ledger.StrategyID `json:"strategy"`
+	Instrument  string            `json:"instrument"`
+	SID         int32             `json:"sid"`
+	TargetSteps *string           `json:"target_steps"`
+	ActualSteps *string           `json:"actual_steps"`
+	DeltaSteps  *string           `json:"delta_steps"`
 }
 
 type FactorDashboardState struct {
@@ -54,14 +55,14 @@ func (h *Portfolio) readFactorState(ctx context.Context) FactorDashboardState {
 	return state
 }
 
-func (h *Portfolio) ReadDashboardTargets(ctx context.Context, ledger common.DashboardLedger) *execution.DashboardTargetPlan {
+func (h *Portfolio) ReadDashboardTargets(ctx context.Context, ledger common.DashboardLedger) *hub.DashboardTargetPlan {
 	return ledger.Targets(ctx)
 }
 
-func FactorStateFromLedger(configured bool, plan *execution.DashboardTargetPlan, snapshot *execution.AccountSnapshot) FactorDashboardState {
+func FactorStateFromLedger(configured bool, plan *hub.DashboardTargetPlan, snapshot *ledger.AccountSnapshot) FactorDashboardState {
 	state := FactorDashboardState{Enabled: configured, LedgerReady: snapshot != nil, Positions: []factorPosition{}}
 	type lotKey struct {
-		strategy   execution.StrategyID
+		strategy   ledger.StrategyID
 		instrument string
 		sid        int32
 	}
@@ -83,7 +84,7 @@ func FactorStateFromLedger(configured bool, plan *execution.DashboardTargetPlan,
 		}
 	}
 	if plan != nil {
-		carried := make(map[execution.ExecutableTarget]bool, len(plan.CarriedTargets))
+		carried := make(map[ledger.ExecutableTarget]bool, len(plan.CarriedTargets))
 		for _, target := range plan.CarriedTargets {
 			carried[target] = true
 		}
@@ -122,7 +123,7 @@ func FactorStateFromLedger(configured bool, plan *execution.DashboardTargetPlan,
 }
 
 // Factor execution names virtual lots by SID, scoped by the strategy and instrument.
-func factorLotSID(lot execution.VirtualLotID) (int32, bool) {
+func factorLotSID(lot ledger.VirtualLotID) (int32, bool) {
 	value, ok := strings.CutPrefix(string(lot), "factor:")
 	if !ok {
 		return 0, false

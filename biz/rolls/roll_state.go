@@ -5,12 +5,15 @@ import (
 	"sync"
 	"time"
 
+	exacct "github.com/banbox/banbot/execution/account"
+
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -480,7 +483,7 @@ func (b *RollBook) advanceClose(leg RollLeg, job *strat.StratJob, bar *orm.DataS
 		}
 		code := b.takeRefusal(leg.From)
 		leg = b.mutate(leg.Key, func(l *RollLeg) { l.Sent = false })
-		if code != "" && !execution.RollCloseRetryable(code) {
+		if code != "" && !exacct.RollCloseRetryable(code) {
 			b.fail(leg, job, od, code)
 			return
 		}
@@ -607,7 +610,7 @@ func (b *RollBook) release(leg RollLeg, job *strat.StratJob, bar *orm.DataSeries
 	}
 	if bar != nil {
 		if ok, why := b.Exec.CanOpen(b, &leg, job, bar); !ok {
-			if why != execution.GuardOutOfSession {
+			if why != ledger.GuardOutOfSession {
 				retries, _ := b.closeBounds(b.OldInstrument(&leg))
 				l := b.mutate(leg.Key, func(l *RollLeg) { l.OpenTries++ })
 				b.logger().Warn("roll: the new contract cannot take the entry now, deferred", zap.String("to", job.Mapped().Symbol), zap.String("why", why), zap.Int("tries", l.OpenTries))

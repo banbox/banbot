@@ -11,12 +11,13 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
 func TestWorkbenchGridEnumeratesExactly(t *testing.T) {
-	defs := []*core.Param{{Name: "fast", Min: 1, Max: 8, IsInt: true}, {Name: "slow", Min: 10, Max: 30}}
+	defs := defsOf(&core.Param{Name: "fast", Min: 1, Max: 8, IsInt: true}, &core.Param{Name: "slow", Min: 10, Max: 30})
 	overrides := map[string]TrialParameter{"slow": {Values: []float64{10, 20}}, "fast": {Values: []float64{1, 2}}}
 	_, count, err := WorkbenchSpace("grid", defs, overrides)
 	if err != nil || count != 4 {
@@ -163,3 +164,5 @@ func TestTrialRowsRoundTripThroughOptLog(t *testing.T) {
 		t.Fatal("stale trial rows survived a new optimize run")
 	}
 }
+
+func defsOf(params ...*core.Param) defs.Schema { return defs.SchemaFromHyper(params) }

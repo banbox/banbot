@@ -652,7 +652,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 ### 新增一个自定义时序数据源
 
 1. 用 `orm.NewSeriesInfo(name, tf, fields)` 定义结构（字段类型限 float/int/string/bool/json）。
-2. 实现 `DataSource`（复杂源）或用 `source.NewFuncDataSource` / `RegisterFuncDataSource`（简单源）。包级 `RegisterDataSourceFactory` / `RegisterFuncDataSource` 只登记定义，对之后创建的 Runtime 生效；也可直接在某个 Runtime 的 `DataSourceCatalog` 上注册（source_catalog.go）。
+2. 实现 `DataSource`（复杂源）或用 `source.NewFuncDataSource` / `RegisterFuncDataSource`（简单源）。包级 `RegisterDataSourceFactory` / `RegisterFuncDataSource` 只登记定义（进程级 `internal/registry` 值，重名报错），对之后创建的 Runtime 生效；也可直接在某个 Runtime 的 `DataSourceCatalog` 上注册（source_catalog.go）。
 3. 历史抓取必须区分“真实空结果”与“抓取失败”，不能把失败写成确认无数据（参见 doc/series_usage.md）。
 4. 策略侧在 `OnDataSubs` 声明 `DataSub`；没有场所上市的自定义/抽象品种经 Runtime 的 `(*orm.Catalog).Register` 登记获得 sid（scope 默认 `custom`），目录接受任意 scope 的品种。
 

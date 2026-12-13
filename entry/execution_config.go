@@ -2,7 +2,7 @@ package entry
 
 import (
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 )
 
@@ -35,7 +35,7 @@ func applyAccountExecutionConfig(spec *config.Spec, account string, settingsConf
 	if err := decodeFactorFields(settings, settingsConfig); err != nil {
 		return err
 	}
-	if err := (execution.OrderPolicy{Mode: settingsConfig.OrderMode, NearLimitBPS: settingsConfig.NearLimitBPS, ProtectionMode: settingsConfig.ProtectionMode}).Validate(); err != nil {
+	if err := (ledger.OrderPolicy{Mode: settingsConfig.OrderMode, NearLimitBPS: settingsConfig.NearLimitBPS, ProtectionMode: settingsConfig.ProtectionMode}).Validate(); err != nil {
 		return err
 	}
 	for key, destination := range map[string]*string{"store": &settingsConfig.StorePath, "history": &settingsConfig.HistoryPath, "sender_lease_dir": &settingsConfig.SenderLeaseDir} {

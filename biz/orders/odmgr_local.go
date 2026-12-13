@@ -9,11 +9,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	rollspkg "github.com/banbox/banbot/biz/rolls"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/sim"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
@@ -672,7 +673,7 @@ func (o *SimBroker) matchPending(od *ormo.InOutOrder, evt *orm.DataSeries, bar *
 		return fill, matched, ""
 	}
 	fill, matched, verdict, code := profile.MatchPendingGuarded(li.Inst, bar, evt.Values, order, tfSecs, o.backtestNetCost(), marketState(li, evt))
-	if verdict == execution.FillRefused {
+	if verdict == ledger.FillRefused {
 		refused = code
 	}
 	return fill, matched, refused
@@ -687,16 +688,16 @@ func (o *SimBroker) exitFillAllowed(od *ormo.InOutOrder, price float64) bool {
 	if err != nil || li == nil {
 		return true
 	}
-	state := execution.MarketState{}
+	state := ledger.MarketState{}
 	if evt != nil {
 		state = marketState(li, evt)
-		state.LimitUp, state.LimitDown = execution.BarLimits(evt.Values)
+		state.LimitUp, state.LimitDown = ledger.BarLimits(evt.Values)
 	}
-	side := execution.Sell
+	side := ledger.Sell
 	if od.Short {
-		side = execution.Buy
+		side = ledger.Buy
 	}
-	if verdict, _ := li.Inst.GuardFill(side, false, price, state); verdict != execution.FillAllowed {
+	if verdict, _ := li.Inst.GuardFill(side, false, price, state); verdict != ledger.FillAllowed {
 		return false
 	}
 	if rej := o.exitRejection(od, state.Status); rej != nil {
@@ -722,7 +723,7 @@ func (o *SimBroker) curStatus(od *ormo.InOutOrder) string {
 // (Info[OdInfoReject]), to the strategy (OnOrderChange with the closed order) and in the log.
 func (o *SimBroker) rejectEntry(od *ormo.InOutOrder, code string, atMS int64) *errs.Error {
 	tag := core.ExitTagFatalErr
-	if code == execution.RejectInsufficientFunds {
+	if code == ledger.RejectInsufficientFunds {
 		tag = core.ExitTagForceExit
 	} else {
 		o.ZeroAmts[od.Symbol+" "+code]++
@@ -730,7 +731,7 @@ func (o *SimBroker) rejectEntry(od *ormo.InOutOrder, code string, atMS int64) *e
 	o.surfaceReject(od, code, true)
 	err := o.LocalExit(od, atMS, tag, od.InitPrice, "rejected: "+code, "")
 	o.fireOdChange(od, strat.OdChgExitFill)
-	if code == execution.RejectInsufficientFunds {
+	if code == ledger.RejectInsufficientFunds {
 		o.onLowFunds()
 	}
 	return err

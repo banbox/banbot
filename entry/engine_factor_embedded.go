@@ -1,6 +1,8 @@
 package entry
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,8 +20,10 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
@@ -94,9 +98,9 @@ type factorLivePlan struct {
 	configs    []runner.Config
 	venue      *accountVenue
 	policy     string
-	tsCapital  map[execution.StrategyID]dnum.Dec
+	tsCapital  map[ledger.StrategyID]dnum.Dec
 	autoLegacy bool
-	units      []execution.BanexgInstrument
+	units      []venue.BanexgInstrument
 }
 
 // planFactorLive prepares the strategy configs, the mixed time-series binding, the funding evidence and the
@@ -134,9 +138,9 @@ func (s *explicitEntrySession) planFactorLive(ctx context.Context, snapshot *con
 
 // factorLiveUnits merges the account's SDK units with the explicit execution units of the strategy and checks
 // that every required SID has units and every unit identity is valid and unique.
-func factorLiveUnits(c runner.Config, binding *FactorLiveBinding) ([]execution.BanexgInstrument, error) {
+func factorLiveUnits(c runner.Config, binding *FactorLiveBinding) ([]venue.BanexgInstrument, error) {
 	e := c.Execution
-	units := make([]execution.BanexgInstrument, 0, len(e.Instruments))
+	units := make([]venue.BanexgInstrument, 0, len(e.Instruments))
 	units = append(units, binding.AccountInstruments...)
 	for sid, unit := range e.Instruments {
 		symbol := binding.Symbols[sid]
@@ -155,7 +159,7 @@ func factorLiveUnits(c runner.Config, binding *FactorLiveBinding) ([]execution.B
 			}
 		}
 		if !found {
-			units = append(units, execution.BanexgInstrument{Symbol: symbol.Symbol, Instrument: unit})
+			units = append(units, venue.BanexgInstrument{Symbol: symbol.Symbol, Instrument: unit})
 		}
 	}
 	required := append([]int32(nil), c.Snapshot.Universe.Tracked...)
@@ -186,8 +190,8 @@ func factorLiveUnits(c runner.Config, binding *FactorLiveBinding) ([]execution.B
 type factorLiveAssembly struct {
 	options   runtimepkg.Options
 	cfg       *config.Config
-	adapter   *execution.BanexgAdapter
-	observe   func(context.Context, string) (execution.VisibleQuote, error)
+	adapter   *venue.BanexgAdapter
+	observe   func(context.Context, string) (ledger.VisibleQuote, error)
 	bridge    *biz.SharedOrderBridgeConfig
 	hubBridge *biz.HubOrderBridgeConfig
 	release   func() error
@@ -203,18 +207,18 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 			return nil, err
 		}
 	}
-	asm.adapter, err = execution.NewBanexgAdapter(ctx, plan.venue.Exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: plan.units, Transport: binding.Transport, Absence: binding.Absence})
+	asm.adapter, err = venue.NewBanexgAdapter(ctx, plan.venue.Exchange, venue.BanexgAdapterConfig{Account: binding.Account, Instruments: plan.units, Transport: binding.Transport, Absence: binding.Absence})
 	if err != nil {
 		return nil, err
 	}
 	// One reuse window shared by the bridge quote and the account quote source.
-	asm.observe = execution.ReuseRecentQuotes(asm.adapter.Observe, execution.EmbeddedQuoteReuse)
+	asm.observe = exacct.ReuseRecentQuotes(asm.adapter.Observe, exacct.EmbeddedQuoteReuse)
 	catalog, err := bindingCatalog(binding)
 	if err != nil {
 		return nil, err
 	}
 	asm.cfg = s.liveAccountConfig(snapshot, plan.c.AccountID)
-	opts := execution.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg)}
+	opts := exacct.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg)}
 	if binding.Legacy != nil {
 		if asm.bridge, err = asm.legacyBridge(binding, plan); err != nil {
 			return nil, err
@@ -236,7 +240,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 	if err != nil {
 		return nil, err
 	}
-	embedded, err := execution.NewEmbeddedHub(ctx, borrow.Service(), time.Second)
+	embedded, err := hub.NewEmbeddedHub(ctx, borrow.Service(), time.Second)
 	if err != nil {
 		borrow.Release()
 		return nil, err
@@ -272,7 +276,7 @@ func (a *factorLiveAssembly) legacyBridge(binding *FactorLiveBinding, plan *fact
 	// first registration wins). Reads within EmbeddedQuoteReuse share one REST
 	// book; the factor runner marks its reads with WithQuoteNotBefore (its
 	// executable time), so it never receives a quote observed earlier.
-	bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return a.observe(ctx, id)
 	}
 	bridge.DefaultLimitPrice = a.adapter.DefaultLimitPrice
@@ -286,11 +290,11 @@ func (a *factorLiveAssembly) legacyBridge(binding *FactorLiveBinding, plan *fact
 // order recovery, cash recovery, reconciliation and the observed report workers.
 func (a *factorLiveAssembly) bringUp(ctx context.Context, rt *runtimepkg.Runtime, plan *factorLivePlan, binding *FactorLiveBinding, journal *lifecycle.Journal) error {
 	account := rt.SharedExecution()
-	instruments := make([]execution.Instrument, 0, len(plan.units))
+	instruments := make([]ledger.Instrument, 0, len(plan.units))
 	for _, i := range plan.units {
 		instruments = append(instruments, i.Instrument)
 	}
-	if err := account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	if err := account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return a.observe(ctx, id)
 	}, rt.Clock.TimeMS); err != nil {
 		return err
@@ -324,10 +328,10 @@ func (a *factorLiveAssembly) bringUp(ctx context.Context, rt *runtimepkg.Runtime
 }
 
 // strategies lists every strategy ID the account binds: the factor strategies and the bridge's time-series ones.
-func (p *factorLivePlan) strategies(bridge *biz.SharedOrderBridgeConfig, binding *FactorLiveBinding) (map[execution.StrategyID]bool, error) {
-	strategies := map[execution.StrategyID]bool{}
+func (p *factorLivePlan) strategies(bridge *biz.SharedOrderBridgeConfig, binding *FactorLiveBinding) (map[ledger.StrategyID]bool, error) {
+	strategies := map[ledger.StrategyID]bool{}
 	for _, cfg := range p.configs {
-		strategies[execution.StrategyID(cfg.StrategyID)] = true
+		strategies[ledger.StrategyID(cfg.StrategyID)] = true
 	}
 	if binding.Legacy == nil {
 		return strategies, nil
@@ -343,8 +347,8 @@ func (p *factorLivePlan) strategies(bridge *biz.SharedOrderBridgeConfig, binding
 }
 
 // capital is the initial capital of every strategy of the account.
-func (p *factorLivePlan) capital() (map[execution.StrategyID]dnum.Dec, error) {
-	capital := map[execution.StrategyID]dnum.Dec{}
+func (p *factorLivePlan) capital() (map[ledger.StrategyID]dnum.Dec, error) {
+	capital := map[ledger.StrategyID]dnum.Dec{}
 	for id, value := range p.tsCapital {
 		capital[id] = value
 	}
@@ -352,13 +356,13 @@ func (p *factorLivePlan) capital() (map[execution.StrategyID]dnum.Dec, error) {
 		if cfg.InitialNAV <= 0 || math.IsNaN(cfg.InitialNAV) || math.IsInf(cfg.InitialNAV, 0) {
 			return nil, errors.New("factor: explicit positive initial_nav required for live capital allocation")
 		}
-		capital[execution.StrategyID(cfg.StrategyID)] = dnum.NewFromFloat(cfg.InitialNAV)
+		capital[ledger.StrategyID(cfg.StrategyID)] = dnum.NewFromFloat(cfg.InitialNAV)
 	}
 	return capital, nil
 }
 
 // newEmbeddedFactorEngines builds one live engine per strategy over the account's shared execution.
-func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *execution.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, out io.Writer) (*factorEngines, error) {
+func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, out io.Writer) (*factorEngines, error) {
 	group := runner.NewComputationGroup()
 	f := &factorEngines{configs: slices.Clone(plan.configs)}
 	writer := &factorLiveWriter{Writer: out}
@@ -382,15 +386,15 @@ func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *execution.SharedA
 }
 
 // newEmbeddedFactorSink is the account sink of one strategy.
-func newEmbeddedFactorSink(rt *runtimepkg.Runtime, account *execution.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, cfg runner.Config) (*runner.AccountSink, error) {
+func newEmbeddedFactorSink(rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, cfg runner.Config) (*runner.AccountSink, error) {
 	e := cfg.Execution
 	sink := &runner.AccountSink{Account: account, AccountID: cfg.AccountID, StrategyID: cfg.StrategyID, Currency: cfg.Manifest.Currency, Instruments: e.Instruments, Clock: rt.Clock.TimeMS, AuthoritativeFunding: true,
-		VisibleQuote: func(ctx context.Context, instrument string, _ int64) (execution.VisibleQuote, error) {
+		VisibleQuote: func(ctx context.Context, instrument string, _ int64) (ledger.VisibleQuote, error) {
 			return account.VisibleQuote(ctx, instrument, rt.Clock.TimeMS())
 		},
-		Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{execution.StrategyID(cfg.StrategyID): e.StrategyGrossLimit}}}
+		Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(cfg.StrategyID): e.StrategyGrossLimit}}}
 	if plan.policy == "required-stream" {
-		sink.FundingInstruments = map[int32]execution.Instrument{}
+		sink.FundingInstruments = map[int32]ledger.Instrument{}
 		for _, unit := range plan.units {
 			found := false
 			for sid, symbol := range binding.Symbols {

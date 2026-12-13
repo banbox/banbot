@@ -5,7 +5,8 @@ import (
 	"math"
 	"sort"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/strat"
 )
@@ -84,8 +85,8 @@ func (l *TpLadder) resolve(ref float64) bool {
 // tpSpec is the take-profit protection for the active rung. Its Rate is the
 // fraction of the REMAINING position, exactly as sharedProtectionSpecsForOrder
 // computes cutFrac. A finished ladder yields an empty (unconfigured) spec.
-func (l *TpLadder) TpSpec() execution.PositionProtection {
-	spec := execution.PositionProtection{Kind: execution.TakeProfitProtection}
+func (l *TpLadder) TpSpec() ledger.PositionProtection {
+	spec := ledger.PositionProtection{Kind: ledger.TakeProfitProtection}
 	if l.Index < 0 || l.Index >= len(l.Rungs) || l.Remaining <= 1e-9 {
 		return spec
 	}
@@ -108,22 +109,22 @@ func (l *TpLadder) Advance() {
 	l.Index++
 }
 
-func protectionSpec(specs []execution.PositionProtection, kind execution.ProtectionKind) execution.PositionProtection {
+func protectionSpec(specs []ledger.PositionProtection, kind ledger.ProtectionKind) ledger.PositionProtection {
 	for _, s := range specs {
 		if s.Kind == kind {
 			return s
 		}
 	}
-	return execution.PositionProtection{Kind: kind}
+	return ledger.PositionProtection{Kind: kind}
 }
 
-func sameTPSpec(a, b execution.PositionProtection) bool {
+func sameTPSpec(a, b ledger.PositionProtection) bool {
 	return a.Level.Equal(b.Level) && a.Limit.Equal(b.Limit) && a.Rate.Equal(b.Rate)
 }
 
 // tightenStop returns spec with its level moved to at least the entry average
 // in the protective direction. A tighter existing stop is kept (as a level).
-func tightenStop(spec execution.PositionProtection, prepared, avg dnum.Dec, short bool) execution.PositionProtection {
+func tightenStop(spec ledger.PositionProtection, prepared, avg dnum.Dec, short bool) ledger.PositionProtection {
 	cur := spec.Level
 	if prepared.IsPositive() {
 		cur = prepared
@@ -157,7 +158,7 @@ func (l *TpLadder) SkipTinyRungs(held int64) {
 	}
 	for l.Index < len(l.Rungs)-1 && l.Remaining > 1e-9 {
 		rate := l.TpSpec().Rate
-		steps, err := execution.QuantitySteps(dnum.NewFromInt(held).Mul(rate), dnum.NewFromInt(1))
+		steps, err := ledger.QuantitySteps(dnum.NewFromInt(held).Mul(rate), dnum.NewFromInt(1))
 		if err != nil || steps > 0 {
 			return
 		}
@@ -179,7 +180,7 @@ func LadderBEBlocked(l TpLadder, avg dnum.Dec) bool {
 
 // stopTightened reports whether the owner's stop is already at or beyond the
 // entry average in the protective direction.
-func stopTightened(spec execution.PositionProtection, prepared, avg dnum.Dec, short bool) bool {
+func stopTightened(spec ledger.PositionProtection, prepared, avg dnum.Dec, short bool) bool {
 	cur := spec.Level
 	if prepared.IsPositive() {
 		cur = prepared
@@ -205,10 +206,10 @@ func tpTotalRate(tps []strat.TakeProfitTarget) float64 {
 	return total
 }
 
-func protectionSpecs(req strat.EnterReq) []execution.PositionProtection {
-	return []execution.PositionProtection{
-		{Kind: execution.StopLossProtection, Level: dnum.NewFromFloat(req.StopLoss), Distance: dnum.NewFromFloat(req.StopLossVal), Limit: dnum.NewFromFloat(req.StopLossLimit), Rate: dnum.NewFromFloat(req.StopLossRate)},
-		{Kind: execution.TakeProfitProtection, Level: dnum.NewFromFloat(req.TakeProfit), Distance: dnum.NewFromFloat(req.TakeProfitVal), Limit: dnum.NewFromFloat(req.TakeProfitLimit), Rate: dnum.NewFromFloat(req.TakeProfitRate)},
-		{Kind: execution.TrailingProtection, TrailingPercent: dnum.NewFromFloat(req.CallbackPct), ActivationPrice: dnum.NewFromFloat(req.ActivationPrice)},
+func protectionSpecs(req strat.EnterReq) []ledger.PositionProtection {
+	return []ledger.PositionProtection{
+		{Kind: ledger.StopLossProtection, Level: dnum.NewFromFloat(req.StopLoss), Distance: dnum.NewFromFloat(req.StopLossVal), Limit: dnum.NewFromFloat(req.StopLossLimit), Rate: dnum.NewFromFloat(req.StopLossRate)},
+		{Kind: ledger.TakeProfitProtection, Level: dnum.NewFromFloat(req.TakeProfit), Distance: dnum.NewFromFloat(req.TakeProfitVal), Limit: dnum.NewFromFloat(req.TakeProfitLimit), Rate: dnum.NewFromFloat(req.TakeProfitRate)},
+		{Kind: ledger.TrailingProtection, TrailingPercent: dnum.NewFromFloat(req.CallbackPct), ActivationPrice: dnum.NewFromFloat(req.ActivationPrice)},
 	}
 }

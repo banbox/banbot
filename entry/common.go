@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/tools"
 	"github.com/banbox/banbot/web"
@@ -40,7 +41,7 @@ var (
 		{name: "tool", help: "run maintenance and analysis tools"},
 		{name: "live", help: "manage live orders"},
 	}
-	extraGroups       []commandGroup
+	extraGroups       = registry.New[string, commandGroup]("entry.command-group")
 	extraCommands     []registeredCommand
 	commandRegistryMu sync.RWMutex
 	rootCommandMu     sync.Mutex
@@ -56,7 +57,7 @@ func AddGroup(name, help string) {
 	if hasGroupLocked(name) {
 		return
 	}
-	extraGroups = append(extraGroups, commandGroup{name: name, help: help})
+	extraGroups.MustRegister(name, commandGroup{name: name, help: help})
 }
 
 // AddCommand registers a Cobra command in the process-wide command registry.
@@ -105,18 +106,18 @@ func hasGroupLocked(name string) bool {
 			return true
 		}
 	}
-	for _, group := range extraGroups {
-		if group.name == name {
-			return true
-		}
-	}
-	return false
+	_, ok := extraGroups.Lookup(name)
+	return ok
 }
 
 func commandRegistrySnapshot() ([]commandGroup, []registeredCommand) {
 	commandRegistryMu.RLock()
 	defer commandRegistryMu.RUnlock()
-	return append([]commandGroup(nil), extraGroups...), append([]registeredCommand(nil), extraCommands...)
+	groups := make([]commandGroup, 0, extraGroups.Len())
+	for _, name := range extraGroups.Keys() {
+		groups = append(groups, extraGroups.Get(name))
+	}
+	return groups, append([]registeredCommand(nil), extraCommands...)
 }
 
 func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Command) {

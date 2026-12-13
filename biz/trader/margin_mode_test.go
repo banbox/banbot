@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -100,7 +100,7 @@ func TestIsolatedEntryAdmission(t *testing.T) {
 				t.Fatalf("cross: second entry filled=%v reject=%q", second.Enter.Filled, second.Reject())
 			}
 		default: // free = 100 - 50 = 50: 50/120 is below min_open_rate
-			if second.Enter.Filled != 0 || second.Reject() != execution.RejectInsufficientFunds {
+			if second.Enter.Filled != 0 || second.Reject() != ledger.RejectInsufficientFunds {
 				t.Fatalf("isolated: second entry filled=%v reject=%q, want insufficient_funds", second.Enter.Filled, second.Reject())
 			}
 		}
@@ -190,7 +190,7 @@ func TestIsolatedFundingSettlesAgainstCash(t *testing.T) {
 	li := l.Lookup(ins.ID)
 	before, _ := l.FreeFunds()
 	cash := l.Book().Cash("USDT").Available.InexactFloat64()
-	if err := l.ApplyCash(li, execution.EventFunding, -3, rig.deps.Clock.TimeMS()); err != nil {
+	if err := l.ApplyCash(li, ledger.EventFunding, -3, rig.deps.Clock.TimeMS()); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := l.FreeFunds()

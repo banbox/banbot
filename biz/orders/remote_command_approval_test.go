@@ -1,6 +1,8 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,7 +14,6 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -63,7 +64,7 @@ func TestMCPApprovalOutcome(t *testing.T) {
 
 func TestMCPApprovalHubEvidence(t *testing.T) {
 	const id = "approval/exit/42"
-	exit := &HubFrozenCommand{Exit: &execution.TimeSeriesExitCommand{Strategy: "binding", ID: id, OrderID: 42}}
+	exit := &HubFrozenCommand{Exit: &exacct.TimeSeriesExitCommand{Strategy: "binding", ID: id, OrderID: 42}}
 	manager := &HubOrderMgr{
 		Config:  biz.HubOrderBridgeConfig{Bridge: biz.SharedOrderBridgeConfig{Strategies: map[string]biz.SharedStrategyBinding{"name": {ID: "binding"}}}},
 		Journal: HubOrderJournal{Commands: map[string]*HubFrozenCommand{"binding/exit/" + id: exit}},
@@ -82,7 +83,7 @@ func TestMCPApprovalHubEvidence(t *testing.T) {
 	exit.Rejected = true
 	check(42, "hub_rejected")
 	exit.Rejected = false
-	exit.Results = []execution.TimeSeriesExitResult{{OrderID: 42}}
+	exit.Results = []exacct.TimeSeriesExitResult{{OrderID: 42}}
 	check(42, "hub_acknowledged")
 }
 

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -29,7 +29,7 @@ type fvOption struct {
 // fvExt is an option or a bond of the venue.
 type fvExt struct {
 	opt  *fvOption
-	bond *execution.BondTerms
+	bond *ledger.BondTerms
 	// accrued overrides the accrued interest per unit of quantity a bond buyer pays (0 = computed from the terms to
 	// the settlement date, the next business day)
 	accrued float64
@@ -57,7 +57,7 @@ func (v *fvVenue) declareOption(symbol string, o fvOption) {
 }
 
 // declareBond lists a bond at the venue.
-func (v *fvVenue) declareBond(symbol string, terms execution.BondTerms) {
+func (v *fvVenue) declareBond(symbol string, terms ledger.BondTerms) {
 	v.mu.Lock()
 	v.extLocked(symbol).bond = &terms
 	v.mu.Unlock()
@@ -322,8 +322,8 @@ func fvUSMS(t testing.TB, at string) int64 {
 
 // fvUSBondTerms are the terms of the Treasury note: face 1000, 4% semi-annual ACT/ACT, maturity 2030-11-15, quantity
 // in face units, clean quotes.
-func fvUSBondTerms(t testing.TB) execution.BondTerms {
-	return execution.BondTerms{Face: 1000, Coupon: 0.04, Freq: 2, IssueMS: fvUSMS(t, "2023-02-15 00:00"), MaturityMS: fvUSMS(t, "2030-11-15 00:00"),
+func fvUSBondTerms(t testing.TB) ledger.BondTerms {
+	return ledger.BondTerms{Face: 1000, Coupon: 0.04, Freq: 2, IssueMS: fvUSMS(t, "2023-02-15 00:00"), MaturityMS: fvUSMS(t, "2030-11-15 00:00"),
 		DayCount: "ACT/ACT", QtyUnit: banexg.BondQtyFace, QuoteMode: banexg.BondQuoteClean, Zone: fvUSTz}
 }
 
@@ -426,17 +426,17 @@ func (p *fvUSProfile) addMarket(markets *exg.Markets, data banexg.BanExchange, b
 
 // patchSpec adds the option / bond terms to the execution unit of an instrument, as the real account construction
 // does from the market metadata (BanexgRules.UnderlyingID = the ledger id of the underlying = its symbol).
-func (p *fvUSProfile) patchSpec(ins *orm.Instrument, spec *execution.InstrumentSpec) {
+func (p *fvUSProfile) patchSpec(ins *orm.Instrument, spec *ledger.InstrumentSpec) {
 	switch {
 	case ins.Kind == orm.KindOption:
 		exercise := banexg.ExerciseEuropean
 		if p.american {
 			exercise = banexg.ExerciseAmerican
 		}
-		spec.Option = &execution.EuropeanOption{UnderlyingID: fvUSStock, Right: ins.OptType, Strike: dnum.NewFromFloat(ins.Strike),
+		spec.Option = &ledger.EuropeanOption{UnderlyingID: fvUSStock, Right: ins.OptType, Strike: dnum.NewFromFloat(ins.Strike),
 			ExpiryMS: ins.Expiry, Exercise: exercise}
 	case ins.Asset == banexg.AssetBond:
-		terms := execution.BondTerms{Face: 1000, Coupon: 0.04, Freq: 2, IssueMS: fvUSMSRaw(fvUSTz, "2023-02-15 00:00"),
+		terms := ledger.BondTerms{Face: 1000, Coupon: 0.04, Freq: 2, IssueMS: fvUSMSRaw(fvUSTz, "2023-02-15 00:00"),
 			MaturityMS: fvUSMSRaw(fvUSTz, "2030-11-15 00:00"), DayCount: "ACT/ACT", QtyUnit: banexg.BondQtyFace,
 			QuoteMode: banexg.BondQuoteClean, Zone: fvUSTz}
 		spec.Bond = &terms
@@ -457,9 +457,9 @@ func (w *fvWorld) fvUSDeclare() {
 	v.declareBond(fvUSBond, fvUSBondTerms(w.t))
 }
 
-// calendarSource is the trading calendar lookup of the world (execution.CalendarSource) for the account store of
+// calendarSource is the trading calendar lookup of the world (ledger.CalendarSource) for the account store of
 // a bond that settles on T+N; the host wires it with LedgerEnv.SetCalendars.
-func (rt *fvRuntime) calendarSource() execution.CalendarSource {
+func (rt *fvRuntime) calendarSource() ledger.CalendarSource {
 	return func(id string) (*calendar.Calendar, bool) {
 		return rt.symbols.Calendars().ByID(id)
 	}

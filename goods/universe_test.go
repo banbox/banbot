@@ -531,7 +531,8 @@ func TestUniverseFutureBacktestUsesTheMasterAndBars(t *testing.T) {
 // the market's data venue.
 func TestUniverseCustomProducerRegistry(t *testing.T) {
 	var got []string
-	RegisterProducer("test-pick-by-day", func(args map[string]any) (Producer, *errs.Error) {
+	t.Cleanup(func() { UnregisterProducer("test-pick-by-day") })
+	MustRegisterProducer("test-pick-by-day", func(args map[string]any) (Producer, *errs.Error) {
 		return producerFunc(func(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
 			got = append(got, deps.Market.Label+"@"+exg.VenueID(deps.Exchange))
 			symbols := []string{"AAPL", "MSFT"}

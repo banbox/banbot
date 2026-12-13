@@ -8,35 +8,36 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 type sharedTestAdapter struct {
-	snapshot                   execution.VenueSnapshot
+	snapshot                   ledger.VenueSnapshot
 	closed                     atomic.Int32
 	started, canceled, release chan struct{}
 	closeFailure               error
 }
 
-func (a *sharedTestAdapter) Capabilities() execution.AdapterCapabilities {
-	return execution.AdapterCapabilities{QueryClientID: true, StableTradeID: true}
+func (a *sharedTestAdapter) Capabilities() ledger.AdapterCapabilities {
+	return ledger.AdapterCapabilities{QueryClientID: true, StableTradeID: true}
 }
-func (a *sharedTestAdapter) Submit(context.Context, execution.OrderIntent, string) (execution.SubmitReceipt, error) {
-	return execution.SubmitReceipt{}, errors.New("unused")
+func (a *sharedTestAdapter) Submit(context.Context, ledger.OrderIntent, string) (ledger.SubmitReceipt, error) {
+	return ledger.SubmitReceipt{}, errors.New("unused")
 }
 func (a *sharedTestAdapter) Cancel(context.Context, string) (bool, error) {
 	return false, errors.New("unused")
 }
-func (a *sharedTestAdapter) Query(context.Context, string, string) (execution.QueryResult, error) {
-	return execution.QueryResult{}, errors.New("unused")
+func (a *sharedTestAdapter) Query(context.Context, string, string) (ledger.QueryResult, error) {
+	return ledger.QueryResult{}, errors.New("unused")
 }
-func (a *sharedTestAdapter) Snapshot(ctx context.Context) (execution.VenueSnapshot, error) {
+func (a *sharedTestAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
 	if a.started != nil {
 		close(a.started)
 		<-ctx.Done()
 		close(a.canceled)
 		<-a.release
-		return execution.VenueSnapshot{}, ctx.Err()
+		return ledger.VenueSnapshot{}, ctx.Err()
 	}
 	return a.snapshot, nil
 }
@@ -59,16 +60,16 @@ func TestProcessRetainsSharedCloseError(t *testing.T) {
 		t.Fatal("repeated close lost error or closed twice")
 	}
 }
-func sharedTestOptions(t *testing.T, a *sharedTestAdapter) (execution.AccountKey, *execution.SharedExecutionOptions) {
+func sharedTestOptions(t *testing.T, a *sharedTestAdapter) (ledger.AccountKey, *account.SharedExecutionOptions) {
 	t.Helper()
 	dir := t.TempDir()
-	return execution.AccountKey{VenueSessionIdentity: dir, Account: "paper", SettlementDomain: "USDT"}, &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: a, AuthoritativeSnapshot: true}
+	return ledger.AccountKey{VenueSessionIdentity: dir, Account: "paper", SettlementDomain: "USDT"}, &account.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: a, AuthoritativeSnapshot: true}
 }
 
 func TestRuntimeSharedAccountRetainsOneServiceAndRejectsRebinding(t *testing.T) {
 	p := NewProcess()
 	defer p.Close()
-	a := &sharedTestAdapter{snapshot: execution.VenueSnapshot{Cash: "0"}}
+	a := &sharedTestAdapter{snapshot: ledger.VenueSnapshot{Cash: "0"}}
 	key, opts := sharedTestOptions(t, a)
 	one, err := p.NewRuntime(Options{AccountOwnerKey: &key, SharedExecution: opts})
 	if err != nil {
@@ -88,7 +89,7 @@ func TestRuntimeSharedAccountRetainsOneServiceAndRejectsRebinding(t *testing.T) 
 	}
 	one.Close()
 	one.Join()
-	if _, err := one.SharedExecution().Snapshot(context.Background()); !errors.Is(err, execution.ErrReleased) {
+	if _, err := one.SharedExecution().Snapshot(context.Background()); !errors.Is(err, account.ErrReleased) {
 		t.Fatalf("released borrow: %v", err)
 	}
 	if err := two.SharedExecution().Reconcile("startup", 1); err != nil {
@@ -115,7 +116,7 @@ func TestRuntimeSharedAccountRetainsOneServiceAndRejectsRebinding(t *testing.T) 
 func TestRuntimeSharedAccountUnknownOpenOrderPersistsFreeze(t *testing.T) {
 	p := NewProcess()
 	defer p.Close()
-	a := &sharedTestAdapter{snapshot: execution.VenueSnapshot{Cash: "0", OpenOrders: []execution.QueryResult{{Found: true, Authoritative: true, Complete: true, Receipt: execution.SubmitReceipt{ExchangeID: "manual"}}}}}
+	a := &sharedTestAdapter{snapshot: ledger.VenueSnapshot{Cash: "0", OpenOrders: []ledger.QueryResult{{Found: true, Authoritative: true, Complete: true, Receipt: ledger.SubmitReceipt{ExchangeID: "manual"}}}}}
 	key, opts := sharedTestOptions(t, a)
 	rt, err := p.NewRuntime(Options{AccountOwnerKey: &key, SharedExecution: opts})
 	if err != nil {
@@ -131,7 +132,7 @@ func TestRuntimeSharedAccountUnknownOpenOrderPersistsFreeze(t *testing.T) {
 	if !snapshot.RiskFrozen {
 		t.Fatal("unknown open order did not persist risk freeze")
 	}
-	if err := rt.SharedExecution().Submit(execution.Plan{}, execution.OrderIntent{}, 1); err == nil {
+	if err := rt.SharedExecution().Submit(ledger.Plan{}, ledger.OrderIntent{}, 1); err == nil {
 		t.Fatal("unready service submitted")
 	}
 }

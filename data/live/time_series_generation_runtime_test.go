@@ -11,8 +11,8 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -21,7 +21,7 @@ import (
 func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T) {
 	rt, _, symbols := generationRuntimeFixture(t)
 	account := rt.SharedExecution()
-	if err := account.CashEvent(execution.CashEvent{ID: "ts-capital", Kind: execution.CapitalTransfer, AtMS: rt.Clock.TimeMS(), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}}); err != nil {
+	if err := account.CashEvent(ledger.CashEvent{ID: "ts-capital", Kind: ledger.CapitalTransfer, AtMS: rt.Clock.TimeMS(), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}}); err != nil {
 		t.Fatal(err)
 	}
 	warm, live := 0, 0

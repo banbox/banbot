@@ -9,8 +9,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 )
@@ -23,7 +25,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := db.Exec(`DELETE FROM exec_checkpoint WHERE kind='strategy' AND strategy=? AND name=?`, execution.PendingBookStrategy, execution.PendingBookName)
+	result, err := db.Exec(`DELETE FROM exec_checkpoint WHERE kind='strategy' AND strategy=? AND name=?`, store.PendingBookStrategy, store.PendingBookName)
 	if err != nil {
 		db.Close()
 		t.Fatal(err)
@@ -60,7 +62,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.SharedExecution().WithState(func(account *execution.SharedAccount) error {
+	if err := rt.SharedExecution().WithState(func(account *account.SharedAccount) error {
 		book, err := account.Store().LoadPendingBook(context.Background())
 		if err == nil && len(book) != 1 {
 			t.Fatalf("prior protected lot was not seeded: %+v", book)
@@ -68,7 +70,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 		if err == nil {
 			found := false
 			for _, spec := range book[0].Specs {
-				found = found || spec.Kind == execution.StopLossProtection && spec.Level.Equal(dnum.NewFromInt(95))
+				found = found || spec.Kind == ledger.StopLossProtection && spec.Level.Equal(dnum.NewFromInt(95))
 			}
 			if !found {
 				t.Fatalf("seeded pending book lost stop protection: %+v", book[0].Specs)

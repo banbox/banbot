@@ -14,8 +14,14 @@ function filter(ctx){ return ctx.pairs.filter(p=>p.profitSum>0).map(p=>({symbol:
 	if err != nil {
 		t.Fatal(err)
 	}
-	unregister := RegisterScriptPairPicker("pick", func(string) (*script.Program, bool) { return prog, true }, nil)
+	unregister, err := RegisterScriptPairPicker("pick", func(string) (*script.Program, bool) { return prog, true }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer unregister()
+	if _, err := RegisterScriptPairPicker("pick", func(string) (*script.Program, bool) { return prog, true }, nil); err == nil {
+		t.Fatal("duplicate picker registered")
+	}
 	pick, ok := GetPairPicker(PairPickerPrefix + "pick")
 	if !ok {
 		t.Fatal("picker not registered")
@@ -30,7 +36,10 @@ function filter(ctx){ return ctx.pairs.filter(p=>p.profitSum>0).map(p=>({symbol:
 	}
 	// A missing script selects nothing instead of everything.
 	unregister()
-	missing := RegisterScriptPairPicker("pick", func(string) (*script.Program, bool) { return nil, false }, nil)
+	missing, err := RegisterScriptPairPicker("pick", func(string) (*script.Program, bool) { return nil, false }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer missing()
 	pick, _ = GetPairPicker(PairPickerPrefix + "pick")
 	if got := pick(res); len(got) != 0 {

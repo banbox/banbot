@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -56,6 +56,6 @@ func TestHubJournalPlansAreAdditive(t *testing.T) {
 	}
 }
 
-func protectionStop(level, dist int64) execution.PositionProtection {
-	return execution.PositionProtection{Kind: execution.StopLossProtection, Level: dnum.NewFromInt(level), Distance: dnum.NewFromInt(dist)}
+func protectionStop(level, dist int64) ledger.PositionProtection {
+	return ledger.PositionProtection{Kind: ledger.StopLossProtection, Level: dnum.NewFromInt(level), Distance: dnum.NewFromInt(dist)}
 }

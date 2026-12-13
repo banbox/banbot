@@ -1,14 +1,18 @@
 package trader
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/orders"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -20,8 +24,8 @@ func reviewMgr(t *testing.T) *orders.HubOrderMgr {
 	t.Cleanup(cancel)
 	m := &orders.HubOrderMgr{Ctx: ctx, Deps: &biz.RuntimeDeps{Env: &rtenv.Env{}}, Journal: orders.HubOrderJournal{Lots: map[string]*orders.HubProjectedLot{}, Plans: map[string]*orders.HubLotPlan{}}}
 	m.Config.StatePath = filepath.Join(t.TempDir(), "robot.json")
-	m.Config.Client = execution.NewHubClient(filepath.Join(t.TempDir(), "absent.sock"))
-	m.Config.Bridge.Instruments = map[string]execution.Instrument{"BTC": {QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}}
+	m.Config.Client = hub.NewHubClient(filepath.Join(t.TempDir(), "absent.sock"))
+	m.Config.Bridge.Instruments = map[string]ledger.Instrument{"BTC": {QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}}
 	return m
 }
 
@@ -31,13 +35,13 @@ func reviewLot() *orders.HubProjectedLot {
 	return lot
 }
 
-func reviewPending(stop int64) execution.PendingDefinition {
-	var p execution.PendingDefinition
+func reviewPending(stop int64) ledger.PendingDefinition {
+	var p ledger.PendingDefinition
 	p.Order.ProtectionLevels = map[string]dnum.Dec{}
 	p.Order.ProtectionDone = map[string]bool{}
 	if stop > 0 {
-		p.Specs = []execution.PositionProtection{{Kind: execution.StopLossProtection, Level: dnum.NewFromInt(stop)}}
-		p.Order.ProtectionLevels[string(execution.StopLossProtection)] = dnum.NewFromInt(stop)
+		p.Specs = []ledger.PositionProtection{{Kind: ledger.StopLossProtection, Level: dnum.NewFromInt(stop)}}
+		p.Order.ProtectionLevels[string(ledger.StopLossProtection)] = dnum.NewFromInt(stop)
 	}
 	return p
 }
@@ -49,7 +53,7 @@ func TestHubLadderTinyRungMergedIntoNextRung(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := reviewPending(0)
-	p.Specs = []execution.PositionProtection{l.TpSpec()}
+	p.Specs = []ledger.PositionProtection{l.TpSpec()}
 	// 3 steps held: 0.3 -> floor(0.9)=0 steps, 0.4/1 -> floor(1.2)=1 step, so only rung 0 is skipped.
 	got, need := m.LadderStep(*l, reviewLot(), p, 3)
 	if !need || got.Index != 1 || got.Skipped != 1 || got.Remaining != 1 {
@@ -144,7 +148,7 @@ func TestHubPruneDropsCancelledOCOLoser(t *testing.T) {
 // reconciliation builds a fresh one once the back-off elapsed.
 func TestHubFollowupRetryAbandonBackoff(t *testing.T) {
 	m := reviewMgr(t)
-	cmd := &execution.PendingCommand{ID: "ts/s/1/lad", Action: execution.PendingSetProtections}
+	cmd := &exacct.PendingCommand{ID: "ts/s/1/lad", Action: exacct.PendingSetProtections}
 	plan := &orders.HubLotPlan{Cmd: cmd.ID, Ladder: &orders.TpLadder{BEPending: true}}
 	f := &orders.HubFollowup{Pending: cmd, Kind: orders.HubFollowupLadder, BE: true}
 	m.Journal.Plans["k"] = plan
@@ -159,7 +163,7 @@ func TestHubFollowupRetryAbandonBackoff(t *testing.T) {
 		}
 	}
 	// Inside the back-off window a retry does nothing.
-	pd := execution.PendingDefinition{}
+	pd := ledger.PendingDefinition{}
 	if err := m.RetryFollowupLocked("k", plan, pd, now); err != nil || f.Attempts != orders.HubFollowupAttempts-1 {
 		t.Fatal("retry ignored the back-off", f.Attempts, err)
 	}

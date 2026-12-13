@@ -7,8 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/execution/store"
+
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"go.uber.org/zap"
 )
@@ -17,7 +18,7 @@ import (
 // loss circuit breaker owned by execution. active is false for backtests, which
 // never applied fatal_stop. An empty fatal_stop yields an empty policy, which
 // disables the breaker.
-func timeSeriesLossStop(deps *biz.RuntimeDeps) (policy execution.LossStopPolicy, active bool, err error) {
+func timeSeriesLossStop(deps *biz.RuntimeDeps) (policy store.LossStopPolicy, active bool, err error) {
 	if deps.Core == nil || deps.Core.IsBacktest() || deps.Config == nil || deps.Config.View() == nil {
 		return policy, false, nil
 	}
@@ -27,7 +28,7 @@ func timeSeriesLossStop(deps *biz.RuntimeDeps) (policy execution.LossStopPolicy,
 		if convErr != nil || minutes <= 0 || rate <= 0 || rate > 1 {
 			return policy, false, fmt.Errorf("biz: invalid fatal_stop entry %q: %v", text, rate)
 		}
-		policy.Windows = append(policy.Windows, execution.LossStopWindow{
+		policy.Windows = append(policy.Windows, store.LossStopWindow{
 			WindowMS: int64(minutes) * 60_000, MaxLossRate: dnum.NewFromFloat(rate),
 		})
 	}
@@ -46,7 +47,7 @@ func timeSeriesLossStop(deps *biz.RuntimeDeps) (policy execution.LossStopPolicy,
 // applyLossStopPause mirrors the owner's durable pause into this runtime's
 // entry switch, so admission rejects new entries without sending a command the
 // owner would have to refuse. It never shortens an existing switch.
-func applyLossStopPause(deps *biz.RuntimeDeps, status execution.LossStopStatus) error {
+func applyLossStopPause(deps *biz.RuntimeDeps, status store.LossStopStatus) error {
 	if status.PausedUntilMS == 0 {
 		return nil
 	}

@@ -6,26 +6,26 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
 func bridgeContext() IntentBridgeContext {
-	return IntentBridgeContext{Account: execution.AccountKey{VenueSessionIdentity: "paper", Account: "account", SettlementDomain: "USDT"}, Strategy: "strategy-id", StrategyName: "strategy-name", Lot: "lot-id", Intent: "intent-id", Instrument: "BTC", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), ReferencePrice: dnum.NewFromInt(100), StrategyNAV: dnum.NewFromInt(1000), StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000), NowMS: 10, Bar: 5}
+	return IntentBridgeContext{Account: ledger.AccountKey{VenueSessionIdentity: "paper", Account: "account", SettlementDomain: "USDT"}, Strategy: "strategy-id", StrategyName: "strategy-name", Lot: "lot-id", Intent: "intent-id", Instrument: "BTC", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), ReferencePrice: dnum.NewFromInt(100), StrategyNAV: dnum.NewFromInt(1000), StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000), NowMS: 10, Bar: 5}
 }
 
 func TestIntentBridgeEntryEligibility(t *testing.T) {
 	c := bridgeContext()
 	for _, tc := range []struct {
 		req   strat.EnterReq
-		state execution.IntentState
+		state ledger.IntentState
 	}{
-		{strat.EnterReq{Amount: 1}, execution.Eligible},
-		{strat.EnterReq{Amount: 1, Limit: 90, StopBars: 2}, execution.PendingCondition},
-		{strat.EnterReq{Amount: 1, Stop: 110}, execution.PendingCondition},
-		{strat.EnterReq{Amount: 1, Short: true, Limit: 110}, execution.PendingCondition},
-		{strat.EnterReq{Amount: 1, Short: true, Stop: 90}, execution.PendingCondition},
+		{strat.EnterReq{Amount: 1}, ledger.Eligible},
+		{strat.EnterReq{Amount: 1, Limit: 90, StopBars: 2}, ledger.PendingCondition},
+		{strat.EnterReq{Amount: 1, Stop: 110}, ledger.PendingCondition},
+		{strat.EnterReq{Amount: 1, Short: true, Limit: 110}, ledger.PendingCondition},
+		{strat.EnterReq{Amount: 1, Short: true, Stop: 90}, ledger.PendingCondition},
 	} {
 		got, err := BridgeEntryReq(c, &tc.req)
 		if err != nil {
@@ -42,7 +42,7 @@ func TestIntentBridgeEntryEligibility(t *testing.T) {
 	if n, err := got.Intent.Evaluate(dnum.NewFromInt(90), 11, 6); err != nil || n != 10 {
 		t.Fatal(n, err)
 	}
-	if n, err := got.Intent.Evaluate(dnum.NewFromInt(90), 12, 7); err != nil || n != 0 || got.Intent.State != execution.Expired {
+	if n, err := got.Intent.Evaluate(dnum.NewFromInt(90), 12, 7); err != nil || n != 0 || got.Intent.State != ledger.Expired {
 		t.Fatal(n, err)
 	}
 }
@@ -102,7 +102,7 @@ func TestIntentBridgeEntrySizingAndBudget(t *testing.T) {
 
 func TestIntentBridgeExitOwnershipFiltersAndQuantity(t *testing.T) {
 	c := bridgeContext()
-	lot := LegacyIntentLot{Selection: execution.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: 4, PendingEntrySteps: 6}, OrderID: 42, EnterTag: "entry"}
+	lot := LegacyIntentLot{Selection: ledger.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: 4, PendingEntrySteps: 6}, OrderID: 42, EnterTag: "entry"}
 	for _, tc := range []struct {
 		req            strat.ExitReq
 		reduce, cancel int64
@@ -121,7 +121,7 @@ func TestIntentBridgeExitOwnershipFiltersAndQuantity(t *testing.T) {
 	}
 	req := strat.ExitReq{Tag: "exit", StratName: c.StrategyName, EnterTag: "entry", OrderID: 42, Dirt: core.OdDirtLong, OrderType: core.OrderTypeLimit, Limit: 110, FilledOnly: true, Log: true}
 	got, err := BridgeExitReq(c, &req, lot)
-	if err != nil || !reflect.DeepEqual(req, got.Original) || got.Reduction.State != execution.PendingCondition {
+	if err != nil || !reflect.DeepEqual(req, got.Original) || got.Reduction.State != ledger.PendingCondition {
 		t.Fatal(got, err)
 	}
 	for _, req := range []strat.ExitReq{{OrderID: 43}, {EnterTag: "other"}, {Dirt: core.OdDirtShort}} {

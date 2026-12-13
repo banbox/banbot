@@ -4,23 +4,25 @@ import (
 	"context"
 	"testing"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	storepkg "github.com/banbox/banbot/execution/store"
 )
 
 func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 	ctx := context.Background()
-	account := execution.AccountKey{VenueSessionIdentity: "takeover-book", Account: "default", SettlementDomain: "USD"}
-	store, err := execution.NewMemoryStore(account)
+	account := ledger.AccountKey{VenueSessionIdentity: "takeover-book", Account: "default", SettlementDomain: "USD"}
+	store, err := storepkg.NewMemoryStore(account)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
-	definition := execution.PendingDefinition{Instrument: instrument, Order: execution.PendingOrder{Strategy: "ts", Lot: "external/fresh", Desired: 3,
-		Entry: execution.EligibleIntent{ID: "adopted-entry", Account: account, Strategy: "ts", Lot: "external/fresh", Instrument: "BTC", Side: execution.Buy, Kind: execution.EntryIntent, QuantitySteps: 3, FilledSteps: 3, State: execution.Filled}}}
-	checkpoint, err := execution.PendingBookCheckpoint([]execution.PendingDefinition{definition})
+	instrument := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
+	definition := ledger.PendingDefinition{Instrument: instrument, Order: ledger.PendingOrder{Strategy: "ts", Lot: "external/fresh", Desired: 3,
+		Entry: ledger.EligibleIntent{ID: "adopted-entry", Account: account, Strategy: "ts", Lot: "external/fresh", Instrument: "BTC", Side: ledger.Buy, Kind: ledger.EntryIntent, QuantitySteps: 3, FilledSteps: 3, State: ledger.Filled}}}
+	checkpoint, err := storepkg.PendingBookCheckpoint([]ledger.PendingDefinition{definition})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +30,7 @@ func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := sharedTSCheckpoint{store: store, ctx: ctx, Orders: map[string]*sharedTSOrder{}}
-	manager := &SharedOrderMgr{config: &biz.SharedOrderBridgeConfig{Instruments: map[string]execution.Instrument{"BTC": instrument}}}
+	manager := &SharedOrderMgr{config: &biz.SharedOrderBridgeConfig{Instruments: map[string]ledger.Instrument{"BTC": instrument}}}
 	definitions, err := manager.pendingDefinitions(&state)
 	if err != nil || len(definitions) != 1 || definitions[0].Order.Desired != 3 {
 		t.Fatal("missing facade discarded an authoritative account lot", definitions, err)
@@ -50,7 +52,7 @@ func TestSharedPendingDefinitionsPreserveUnprojectedAccountLots(t *testing.T) {
 		t.Fatal("projected account lot duplicated or lost facade state", definitions, err)
 	}
 	definition.Order.Desired = 0
-	checkpoint, err = execution.PendingBookCheckpoint([]execution.PendingDefinition{definition})
+	checkpoint, err = storepkg.PendingBookCheckpoint([]ledger.PendingDefinition{definition})
 	if err != nil {
 		t.Fatal(err)
 	}
