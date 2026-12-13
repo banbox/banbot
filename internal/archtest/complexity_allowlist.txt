@@ -2,10 +2,9 @@
 # Format: <file> <Func> <ceiling>  # reason
 biz/orders/intent_bridge.go BridgeEntryReq 53  # pending cleanup: tree is being restructured, split after its package work lands
 biz/orders/odmgr.go SimBroker.ExitOpenOrders 56  # pending cleanup: tree is being restructured, split after its package work lands
-biz/orders/odmgr.go SimBroker.enterOrder 45  # pending cleanup: tree is being restructured, split after its package work lands
+biz/orders/odmgr.go SimBroker.enterOrder 44  # pending cleanup: tree is being restructured, split after its package work lands
 biz/orders/odmgr_local.go SimBroker.FillPendingOrdersPass 57  # pending cleanup: tree is being restructured, split after its package work lands
-biz/orders/odmgr_local.go SimBroker.TryFillTriggers 60  # pending cleanup: tree is being restructured, split after its package work lands
+biz/orders/odmgr_local.go SimBroker.TryFillTriggers 58  # pending cleanup: tree is being restructured, split after its package work lands
 biz/orders/ts_order_projection.go TSOrderMgr.eventCostsLocked 41  # pending cleanup: tree is being restructured, split after its package work lands
 execution/ledger/book.go Book.Trade 77  # per-fill hot path: splitting it into stages made Trade/TradeResult escape to the heap (BookTrade 0 -> 3 allocs, +177%); keep it in one function
-execution/sim/ohlc_profile.go OHLCProfile.MatchPending 45  # per-bar match kernel (~18ns, 0 allocs): splitting into stage helpers measured +13..39% ns/op in BenchmarkMatchKernelBars (12 interleaved rounds); keep it in one function
 goods/filter_stat.go CorrelationFilter.filter 44  # backlog: sequential validation/normalisation; split into named stages when next touched

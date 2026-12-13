@@ -35,7 +35,6 @@ func TestOHLCProfilePendingOrderAfterBarGap(t *testing.T) {
 func TestOHLCProfileStopAndProtectionFixedFacts(t *testing.T) {
 	const startMS = int64(1_700_000_040_000)
 	bar := &orm.SeriesOHLCV{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}
-	legacy := OHLCProfile{LegacyIntrabar: true}
 	for _, test := range []struct {
 		name             string
 		profile          OHLCProfile
@@ -44,13 +43,12 @@ func TestOHLCProfileStopAndProtectionFixedFacts(t *testing.T) {
 		price            float64
 		offset           int64
 	}{
-		{"stop long", legacy, OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, Enter: true, Stop: 105, CreateAt: startMS}, true, true, 105, 42_000},
-		{"stop short", legacy, OHLCOrder{OrderType: banexg.OdTypeMarket, Short: true, Enter: true, Stop: 95, CreateAt: startMS}, true, true, 95, 8_000},
-		{"legacy gap stop", legacy, OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, Enter: true, Stop: 85, CreateAt: startMS}, true, true, 85, 0},
+		{"stop long", OHLCProfile{}, OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, Enter: true, Stop: 105, CreateAt: startMS}, true, true, 105, 43_000},
+		{"stop short", OHLCProfile{}, OHLCOrder{OrderType: banexg.OdTypeMarket, Short: true, Enter: true, Stop: 95, CreateAt: startMS}, true, true, 95, 15_000},
 		{"current gap stop", OHLCProfile{}, OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, Enter: true, Stop: 85, CreateAt: startMS}, false, false, 0, 0},
-		{"unreached stop", legacy, OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, Enter: true, Stop: 115, CreateAt: startMS}, false, false, 0, 0},
-		{"triggered long stop limit", legacy, OHLCOrder{OrderType: banexg.OdTypeLimit, IsBuy: true, Enter: true, Stop: 105, Price: 95, CreateAt: startMS}, true, true, 95, 25_000},
-		{"stop clears while limit pending", legacy, OHLCOrder{OrderType: banexg.OdTypeLimit, IsBuy: true, Enter: true, Stop: 105, Price: 85, CreateAt: startMS}, false, true, 85, 0},
+		{"unreached stop", OHLCProfile{}, OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, Enter: true, Stop: 115, CreateAt: startMS}, false, false, 0, 0},
+		{"triggered long stop limit", OHLCProfile{}, OHLCOrder{OrderType: banexg.OdTypeLimit, IsBuy: true, Enter: true, Stop: 105, Price: 95, CreateAt: startMS}, false, true, 0, 0},
+		{"stop clears while limit pending", OHLCProfile{}, OHLCOrder{OrderType: banexg.OdTypeLimit, IsBuy: true, Enter: true, Stop: 105, Price: 85, CreateAt: startMS}, false, true, 85, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fill, matched := test.profile.MatchPending(bar, test.order, 60, 15)
@@ -68,18 +66,18 @@ func TestOHLCProfileStopAndProtectionFixedFacts(t *testing.T) {
 		offset              int64
 		orderType           string
 	}{
-		{"dual hit favors SL", false, &OHLCProtection{Price: 95}, &OHLCProtection{Price: 105}, true, true, true, 95, 8_572, banexg.OdTypeMarket},
-		{"TP only", false, nil, &OHLCProtection{Price: 105}, true, false, true, 105, 42_858, banexg.OdTypeMarket},
-		{"short SL", true, &OHLCProtection{Price: 105}, nil, true, true, false, 105, 42_858, banexg.OdTypeMarket},
-		{"short TP", true, nil, &OHLCProtection{Price: 95}, true, false, true, 95, 8_572, banexg.OdTypeMarket},
-		{"SL limit", false, &OHLCProtection{Price: 95, Limit: 100}, nil, true, true, false, 100, 34_286, banexg.OdTypeLimit},
-		{"TP limit override", false, nil, &OHLCProtection{Price: 105, Limit: 100}, true, false, true, 100, 34_286, banexg.OdTypeLimit},
+		{"dual hit favors SL", false, &OHLCProtection{Price: 95}, &OHLCProtection{Price: 105}, true, true, true, 95, 15_530, banexg.OdTypeMarket},
+		{"TP only", false, nil, &OHLCProtection{Price: 105}, true, false, true, 105, 43_765, banexg.OdTypeMarket},
+		{"short SL", true, &OHLCProtection{Price: 105}, nil, true, true, false, 105, 43_765, banexg.OdTypeMarket},
+		{"short TP", true, nil, &OHLCProtection{Price: 95}, true, false, true, 95, 15_530, banexg.OdTypeMarket},
+		{"SL limit", false, &OHLCProtection{Price: 95, Limit: 100}, nil, true, true, false, 100, 0, banexg.OdTypeLimit},
+		{"TP limit override", false, nil, &OHLCProtection{Price: 105, Limit: 100}, true, false, true, 100, 0, banexg.OdTypeLimit},
 		{"SL blocked despite TP", false, &OHLCProtection{Price: 95, Limit: 115}, &OHLCProtection{Price: 105}, false, true, true, 0, 0, ""},
 		{"sticky SL gap", false, &OHLCProtection{Price: 85, Hit: true}, nil, true, true, false, 100, 0, banexg.OdTypeMarket},
 		{"unhit protection", false, &OHLCProtection{Price: 85}, &OHLCProtection{Price: 115}, false, false, false, 0, 0, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			fill := legacy.MatchProtection(bar, test.short, test.sl, test.tp, 0, 60, startMS+60_000)
+			fill := (OHLCProfile{}).MatchProtection(bar, test.short, test.sl, test.tp, 0, 60, startMS+60_000)
 			if fill.Ready != test.ready || fill.HitSL != test.hitSL || fill.HitTP != test.hitTP || fill.Ready && (math.Abs(fill.Price-test.price) > 1e-12 || fill.TimeMS != bar.Time+test.offset || fill.OrderType != test.orderType) {
 				t.Fatalf("protection fill=%+v", fill)
 			}
@@ -162,8 +160,8 @@ func TestOHLCProfilePreservesSDKMarketsPrecisionAndFees(t *testing.T) {
 func TestOHLCProfileSlippage053(t *testing.T) {
 	const startMS = int64(1_700_000_040_000)
 	approx := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
-	p0 := OHLCProfile{LegacyIntrabar: true}
-	p := OHLCProfile{LegacyIntrabar: true, SlippageBps: 10}
+	p0 := OHLCProfile{}
+	p := OHLCProfile{SlippageBps: 10}
 	bar := &orm.SeriesOHLCV{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}
 	// market buy/sell: adverse by 10bp from the unslipped fill, limit orders untouched
 	for _, buy := range []bool{true, false} {

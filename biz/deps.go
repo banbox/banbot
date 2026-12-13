@@ -87,16 +87,6 @@ func (d *RuntimeDeps) OrderedBacktest() bool {
 	return d.Core != nil && d.Core.IsBacktest()
 }
 
-// StrictHistoricalReplay reports the legacy order-metric compatibility mode
-// using only this runtime's configuration snapshot.
-func (d *RuntimeDeps) StrictHistoricalReplay() bool {
-	if d == nil {
-		return false
-	}
-	cfg := d.ConfigView()
-	return d.StrictBacktest() && cfg != nil && cfg.BTNoKlineDownload && cfg.HistoricalCoverage != nil
-}
-
 // AccountConfigs returns the execution accounts owned by this runtime.
 func (d *RuntimeDeps) AccountConfigs() map[string]*config.AccountConfig {
 	if d == nil {

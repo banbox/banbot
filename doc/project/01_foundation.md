@@ -31,7 +31,7 @@
 | `main.go` | 进程入口，调用 `cli.RunCmd()` |
 | `core/core.go` | `Sleep`（基于进程级 `Ctx`） |
 | `core/mode.go` | `Mode`（`ModeOther/Live/Backtest/Data`）、`EnvKind`（`EnvDryRun/Test/Prod`）与 `ParseMode/ParseEnv`、`String()`（线协议名仍是 `RunMode*`/`RunEnv*` 常量）、`ModeBy(backtest, live)` |
-| `core/bt_features.go` | `BtFeatureLevel`（当前 18）：本构建的回测能力级别，必须单行 `const BtFeatureLevel = N`；bansite 编译前从源码解析它，拒绝无法满足配置中 `bt_*` 键的构建。每一级引入的行为（滑点/资金费/空洞与退市成交规则、有序回测与中性同 bar 优先级、`bt_no_kline_download`、因子 PIT 宇宙、爆仓/破产的统一结束与 `bt_fresh_equity`、统计套利缺腿跳过、聚合决策周期、双边近似资金费与 `refine_tf`、`btime.BarInUTCWindow` 等策略辅助、回放边界与 `min_tf_score`）逐级写在该文件的声明注释里，以注释为准 |
+| `core/bt_features.go` | `BtFeatureLevel`（当前 18）：本构建的回测能力级别，必须单行 `const BtFeatureLevel = N`；bansite 编译前从源码解析它。各级含义见下文「回测能力级别」 |
 | `core/killswitch.go` | 熔断开关实例 `KillSwitch`（`NewKillSwitch`、`Tripped`、`State`、`Trip`、`Reset`、`Subscribe`；nil 开关永不触发）：由进程根 `entry.Root` 创建，经 `rtenv.Env.Kill` 交给其名下的全部 Runtime；只阻止新的代理式真实账户写入，不平仓 |
 | `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx`、`SysLang`；不含交易所、市场、品种或策略状态 |
 | `core/runtime_state.go` | `State` 及其类型安全访问器（pairs 准入快照、ban、no_enter、timeframe、JobPerf/PerfSta、OdBook、订单撮合开关、tf hits、exit 回调、Stop/Close）；这些状态只能经 `*State` 方法访问 |
@@ -302,7 +302,7 @@ run_policy:
 - 交易环境：`env`（prod/test/dry_run，默认 dry_run；实盘只支持 prod/dry_run，`test` 在实盘启动时被拒绝）、`markets`（必填）、`venues`、`base_currency`、`pairs`、`pairlists`、`pairmgr`。完整键说明与示例见 [`doc/config.yml`](../config.yml)。
 - 资金：`stake_amount`、`stake_pct`、`max_stake_amt`、`wallet_amounts`、`fx_rates`（固定汇率 `FROM/TO: 率`，供回测账本估值与定量；无行情也无固定汇率的货币对视为不可用）、`draw_balance_over`、`leverage`、`margin_mode`（`cross`/`isolated`，另有 `accounts.<名>.margin_mode`、`markets.<标签>.margin_mode`，见 05「资金检查」）、`margin_add_rate`。
 - 执行：`order_type`、`limit_vol_secs`、`put_limit_secs`（execution 路径忽略）、`stop_enter_bars`、`close_on_stuck`、`order_bar_max`、`max_open_orders`、`max_simul_open`、`fatal_stop`、`fatal_stop_hours`、`relay_sim_unfinish`、`take_over_strat`。
-- 回测：`timerange` 或 `time_start/time_end`、`bt_net_cost`、`bt_strict`、`bt_bar_order_seed`（uint64 盐，默认 0；回测中同一 bar 时间多品种处理顺序的哈希盐，改变它即换一种确定性的"抽签"）、`bt_no_kline_download`（回测不下载 K 线写回共享库，缺数据时静默使用库内已有数据；单独开启可用，`bt_strict` 才要求 `historical_coverage`）、`bt_record_signals`、`bt_legacy_*`（历史兼容开关：`bt_legacy_intrabar`、`bt_legacy_order_metrics`、`bt_legacy_wallet_price`、`bt_legacy_approx_funding` 单边近似资金费）、`bt_slippage_bps`（市价/止损成交的单边不利滑点，bp，0=关）、`bt_funding_apr`（回测中线性永续合约持仓的双边对称近似资金费，年化百分比，正向时多头支付、空头收取，0=关）、`bt_gap_bars` / `bt_gap_min_hours`（K 线空洞守卫与退市判定，见 05）、`bt_rules_before_first`（`relaxed`〔默认〕/`earliest`，最早规则版本之前的时点如何取规则，见 02 §10）、`bt_rules_floor_notional` / `bt_rules_floor_qty`（`relaxed` 下的最小成交额/最小数量下限，0=不设，缺省即去掉该项最小值）、`bt_delist_penalty_bps`（退市强平在 `bt_slippage_bps` 之外额外的不利 bp，0=关）、`bt_fresh_equity`（默认开；权益曲线〔plots、日权益、回撤、Ulcer〕按未平仓订单当下求和而不是钱包缓存的 `UnrealizedPOL`，见 `opt/result_state.go` 的 `BTResult.equityNow`、`config.Config.FreshEquity`；`false` 仅用于与旧结果对照）、`historical_coverage`。
+- 回测：`timerange` 或 `time_start/time_end`、`bt_net_cost`、`bt_strict`、`bt_bar_order_seed`（uint64 盐，默认 0；回测中同一 bar 时间多品种处理顺序的哈希盐，改变它即换一种确定性的"抽签"）、`bt_no_kline_download`（回测不下载 K 线写回共享库，缺数据时静默使用库内已有数据；单独开启可用，`bt_strict` 才要求 `historical_coverage`）、`bt_record_signals`、`bt_slippage_bps`（市价/止损成交的单边不利滑点，bp，0=关）、`bt_funding_apr`（回测中线性永续合约持仓的双边对称近似资金费，年化百分比，正向时多头支付、空头收取，0=关）、`bt_gap_bars` / `bt_gap_min_hours`（K 线空洞守卫与退市判定，见 05）、`bt_rules_before_first`（`relaxed`〔默认〕/`earliest`，最早规则版本之前的时点如何取规则，见 02 §10）、`bt_rules_floor_notional` / `bt_rules_floor_qty`（`relaxed` 下的最小成交额/最小数量下限，0=不设，缺省即去掉该项最小值）、`bt_delist_penalty_bps`（退市强平在 `bt_slippage_bps` 之外额外的不利 bp，0=关）、`bt_fresh_equity`（默认开；权益曲线〔plots、日权益、回撤、Ulcer〕按未平仓订单当下求和而不是钱包缓存的 `UnrealizedPOL`，见 `opt/result_state.go` 的 `BTResult.equityNow`、`config.Config.FreshEquity`；`false` 仅用于与旧结果对照）、`historical_coverage`。
 - 时间与 K 线：`timeframes`、`run_timeframes`、`kline_source`、`concur_num`、`odbook_ttl`（execution 路径忽略）、`ntp_lang_code`、`show_lang_code`。
 - 服务：`database`（url、auto_create、db_type、sid_registry_url、max_pool_size、qdb_mem_pct、qdb_max_mem_mb、ilp_addr）、`api_server`（bind_ip、port、jwt_secret_key、users、CORS_origins）、`spider_addr`（默认 127.0.0.1:6789）、`mail`、`webhook`、`rpc_channels`、`signal_push`（enable、addr、secret、accounts、strategies、max_delay_secs；`Desensitize` 清空 secret）、`bt_in_live`、`llm_models`、`strat_perf`。
 - 实盘 API 用户和账户的登录配置支持 bcrypt `pwd_hash`，并兼容原有 `pwd`。脱敏配置隐藏这两个字段。旧写路由角色及图表鉴权开关见 [实盘 API](08_entry_opt_web_rpc.md#47-实盘-api)。
@@ -316,6 +316,31 @@ run_policy:
 - 策略：`run_policy[]`（见 `RunPolicyConfig`）。v2 额外支持 `engine`（time_series/factor）、`id`、`account`、`capital_weight`、`factor{...}`（展开为扁平键）。
 - 实盘（execution 路径）忽略或拒绝的键与能力：见 `05_biz_orders_live.md`「支持矩阵」。
 - 高级覆盖：`data`（namespace、page_rows、prefetch_rows、prefetch_concurrency、page_bytes、archive、max_records、pit_policy）、`execution`（mode、store、history、sender_lease_dir、hub_socket、live_provider、funding_policy、order_mode、paper_fill_model、instruments、margin_rate…）、`accounts.<name>.<exec key>`。白名单见 `config/advanced.go` 的 `validateAdvanced`。
+
+### 回测能力级别（`core.BtFeatureLevel`）
+
+`core/bt_features.go` 的 `const BtFeatureLevel = N`（当前 18，必须单行）标识本构建的回测能力。bansite 编译前从源码解析该常量，拒绝无法满足配置中 `bt_*` 键的构建；新增会改变回测结果或策略 API 的能力时递增。各级含义：
+
+| 级别 | 能力 |
+|---|---|
+| 1 | `bt_slippage_bps`、`bt_funding_apr`、`bt_gap_bars`/`bt_gap_min_hours`、回测结束时的退市退出 |
+| 2 | 退市/数据空洞按该品种最后有效 bar 成交（资金费、持仓跨度、保证金与席位释放随之）；回测内退市扫描；因子 PIT 宇宙（缺失品种按决策剔除）；未知 `bt_*` 键告警 |
+| 3 | 退出策略：`data_gap` 退出按最后收盘价与空洞后首个开盘价中较差者、在 min(最后 bar + 确认延迟, 恢复) 成交；退市退出支付 `bt_delist_penalty_bps`；`BTResult` 增加 `gapExitPnlShare`/`delistExitPnlShare`；因子/统计套利 PIT 退出遵循同一规则，统计套利按配对暂停并记录 `pausedPeriods` |
+| 4 | 因子/统计套利 `manifest.costs.funding_apr`；生命周期策略下未上市品种从 PIT 宇宙剔除 |
+| 5 | 有序回测（issue 111）：所有影响成交的 map/集合遍历（同 bar 内按品种的 job 顺序、账户、未平订单、批次、轮换、钱包结算与视图）在每次回测中使用稳定键序，不再仅限 `bt_strict`；相同输入逐位可复现 |
+| 6 | 中性同 bar 优先级（issue 112）：同一 bar 时间到期的品种按 hash(bar 时间, 品种, `bt_bar_order_seed`) 排序，而非品种升序；bansite 要求 >= 6 |
+| 7 | `bt_no_kline_download` 不依赖 `bt_strict`（issue 134）：不下载，`orm.FastBulkOHLCV` 读库；`bt_strict` 仍需 `historical_coverage`；上市时间未知的品种按库内数据读取并告警 |
+| 8 | 因子 PIT 修复：生产静态池（Reference == Investable == Tradable == Evaluation == Tracked）也支持 PIT 缩减，统计套利按配对生效；生命周期策略下持仓中退市/空洞的品种按最后标价平仓并从策略检查点遗忘；`pit_min_universe_ratio` 使用滚动分母；当前市场表缺失的静态品种仅在因子 Weights 存储回放且已存 K 线范围与回测窗口重叠时从目录解析；因子策略键 `pit_min_universe_ratio`/`pit_delist_penalty_bps`；`Result.Pairs`、`Result.Attribution` 与面板输出开关 |
+| 9 | 因子 Weights 回测：交易所不再列出、目录身份已知但回测窗口内无 K 线的静态池成员从该窗口的池中剔除（告警，`goods.FilterContext.SkippedPairs`），而非 `InvalidSymbol` 失败；全部不可用仍失败；统计套利腿不变 |
+| 10 | 账户爆仓（钱包 BOMB 且 `charge_on_bomb` 关闭）使所有回测（普通、优化试验、holdout/全程）以退出码 0 正常结束：在爆仓 bar 以 `liquidation` 标签平仓，此后权益为 0（总收益 -100%、最大回撤 100%、权益曲线为零、夏普/ulcer/UPI 有限）；`detail.json` 含 `liquidated`、`liquidated_at_ms`、`liquidated_symbol`、`liquidated_reason` |
+| 11 | 统计套利中窗口内无存储数据的腿（已退市/未上市）不再使整次运行失败：用到它们的配对整次跳过（`PairResult.Unavailable`，`run.json` 的 `skipped_pairs` 含 `leg_unavailable` 与配对，各配对 Gross 占比不变），其余配对照常交易；全部跳过时运行正常结束（无交易、权益平坦、`all_pairs_unavailable`）；其他原因缺腿仍报错 |
+| 12 | 账户破产（issue 162）：任一 bar 账户价值（钱包余额 + 未平订单未实现盈亏）<= 0 即爆仓，原因 `equity_depleted`（`detail.json` 的 `liquidated_cause`；钱包保证金检查保持 `margin_liquidation`）：权益 0 至窗口末、总收益 -100%、最大回撤 100%、不再开仓；账户价值仅在合约市场从未平订单读取，现货持仓是已按市价估值的钱包币种。权益曲线（图表、日权益、回撤、夏普、Ulcer/UPI）默认使用同一新鲜账户价值（`bt_fresh_equity`，默认开；`false` 回到缓存 UnrealizedPOL 曲线，破产检查始终新鲜）；因子/统计套利决策 NAV <= 0 时按标价平仓，`run.json` 记录 `liquidated`/`liquidated_cause` |
+| 13 | 因子/统计套利资金费近似（`manifest.costs.funding_apr`）按账本净多头名义额 max(0, 多 - 空) 计费（此前对每条多头腿计费）：纯多头不变，完全对冲为 0，净空头为 0；订单与成交不变；时序引擎 `bt_funding_apr` 不受影响 |
+| 14 | 因子/统计套利决策周期可用任何被已存周期（1m/5m/15m/1h/1d）整除的周期（30m、2h、4h、8h、12h、3d、1w 等），读取时按与时序引擎相同的规则聚合（UTC 桶，3d/1w 锚定同引擎，丢弃未完成的尾桶，桶收盘可见）；不支持的周期提前拒绝并列出支持集 |
+| 15 | 时序引擎 `bt_funding_apr` 双边对称：线性永续空头收取多头所付的同一基准费率（等名义额多空对冲的净资金费为 0）；`TradeStrat.RefineTF` 默认值与因果 `refine_tf` 子 bar `OnOrderChange` 补单 |
+| 16 | 策略 API：`btime.BarInUTCWindow`、`btime.BarTouchesUTCWeekdays`（bar 重叠的时段与星期过滤）；回测行为同 15 |
+| 17 | 回放边界与记账：已存资金费止于 `TimeRange.EndMS`，报告 K 线曲线不读窗口之后；入场同 bar 的保护触发按整根 bar 计时；订单拆分不再留下带未实现盈亏的零成交余量；`run_policy[].min_tf_score` 覆盖 `TradeStrat.MinTfScore`（0 保持固定宇宙完整）；`detail.json` 的 `fundShortage` 记录被拒/缩减的入场与失败的保证金追加 |
+| 18 | 带日期的交易规则：回测按 bar 时间所处的规则版本检查与定量（库内品种版本）；早于最早版本的时间遵循 `bt_rules_before_first`（默认 relaxed：保留 tick/step 取整，`min_qty`/`min_notional` 去除或降至 `bt_rules_floor_qty`/`_notional`） |
 
 ### 外部依赖
 

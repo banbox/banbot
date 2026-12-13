@@ -42,7 +42,7 @@ market_stream (banexg 实时 bid/ask) -> PaperAdapter.AdvanceQuote(paper.go:647)
 | 维度 | 回测（LocalOrderMgr + OHLCProfile） | dry_run（PaperAdapter） |
 |---|---|---|
 | 输入 | `SeriesOHLCV` bar（可含会话日历/EndMS） | `VisibleQuote`（bid/ask/AtMS/ReceivedMS/ValidUntil） |
-| 日内路径 | 假设 O→H→L→C 或 O→L→H→C（`LegacyIntrabar` 开关），按 rate 0..1 推时间 | 无；成交只发生在“后一个可见 quote”触及时 |
+| 日内路径 | 假设 O→H→L→C 或 O→L→H→C，按 rate 0..1 推时间 | 无；成交只发生在“后一个可见 quote”触及时 |
 | 触发 | 限价：low/high 触及并有开盘改善；止损入场：`StopEntryTriggered`；止损限价：触发后再检查限价能否成交；中途 bar 激活（matchMidBarPending，只用因果剩余部分） | 限价：`ask<=limit`/`bid>=limit`；无止损/OCO（上层 pending 实现） |
 | 成交价 | 限价改善到开盘；市价=路径价（rate 对应）；止损=不优于缺口开盘；滑点 `SlippageBps` 单边只作用于市价类 | 市价=ask/bid×(1±slip) 并向不利方向取整到 tick；限价=限价取整 |
 | 成交量 | 一次全成（无部分成交），数量由账本按 stake/规则定 | 全成，或 `SetLiquidity` 部分成交（每单手续费最低/封顶跨部分计一次） |

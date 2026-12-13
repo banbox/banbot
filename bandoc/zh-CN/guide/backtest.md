@@ -155,7 +155,7 @@ run_policy:
 
 ## 严格回放与历史覆盖
 
-普通回测（包括优化试验）已采用稳定执行顺序，同一 bar 内多品种使用由时间、品种和 `bt_bar_order_seed`（默认 0）决定的哈希顺序。修改 seed 可检查资金竞争下的顺序敏感性；`bt_legacy_intrabar`、`bt_legacy_wallet_price`、`bt_legacy_order_metrics` 仅用于复现旧版回测结果；稳定顺序本身不证明无偏或无未来信息。`bt_strict: true` 用于严格历史覆盖校验，不是开启确定性顺序的必要条件，也不会冻结数据库内容。回测任务同时配置 `bt_no_kline_download: true` 和有效的 `historical_coverage`，才启用带覆盖合同的严格历史回放。缺失数据应在运行前准备，不能依赖回放时隐式下载。
+普通回测（包括优化试验）已采用稳定执行顺序，同一 bar 内多品种使用由时间、品种和 `bt_bar_order_seed`（默认 0）决定的哈希顺序。修改 seed 可检查资金竞争下的顺序敏感性；稳定顺序本身不证明无偏或无未来信息。`bt_strict: true` 用于严格历史覆盖校验，不是开启确定性顺序的必要条件，也不会冻结数据库内容。回测任务同时配置 `bt_no_kline_download: true` 和有效的 `historical_coverage`，才启用带覆盖合同的严格历史回放。缺失数据应在运行前准备，不能依赖回放时隐式下载。
 
 `historical_coverage` 记录 `baseline_end_ms`、可选 `historical_result_end_ms`，以及按标的/周期分组的 `bars`、`physical_bars`、`listing_prefixes`。区间使用 `[start_ms, stop_ms)`；baseline 必须晚于回测起点且不晚于终点，result end 位于 baseline 与回测终点之间。不能把当前物理表所有数据直接视为历史时点已授权的覆盖。
 

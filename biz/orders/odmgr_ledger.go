@@ -334,9 +334,6 @@ func (o *SimBroker) settleApproxFunding(l *account.AccountLedger, li *account.Le
 	if _, hasReal := o.SymbolFundingPoints(int32(od.Sid)); hasReal {
 		return
 	}
-	if o.RuntimeCfg.legacyApproxFunding && (apr < 0 || od.Short) {
-		return
-	}
 	enterMS := od.EnterAt
 	if exitMS <= enterMS {
 		exitMS = o.priceNow()

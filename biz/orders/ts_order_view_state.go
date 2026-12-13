@@ -199,12 +199,6 @@ func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrde
 	}
 	if od.ProfitRate > lot.MaxPftRate {
 		lot.MaxPftRate = od.ProfitRate
-	} else if m.Deps.Orders.LegacyOrderMetrics() {
-		if lot.MaxPftRate > 0 {
-			lot.MaxDrawDown = (lot.MaxPftRate - od.ProfitRate) / lot.MaxPftRate
-		} else {
-			lot.MaxDrawDown = -od.ProfitRate
-		}
 	} else {
 		lot.MaxDrawDown = min(lot.MaxDrawDown, od.Profit, 0)
 	}

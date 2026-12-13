@@ -3,7 +3,6 @@ package ormo
 import (
 	"context"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -343,37 +342,8 @@ func TestTriggerStateClientIDSurvivesDecodeAndClone(t *testing.T) {
 	}
 }
 
-func TestUpdateProfitsPreservesLegacyDrawdownRate(t *testing.T) {
-	legacyState := NewOrderState()
-	legacyState.BindExecutionOptions(ExecutionOptions{StrictBacktest: true, LegacyOrderMetrics: true})
-
-	legacy := newFilledTestOrder()
-	legacy.BindState(legacyState)
-	legacy.UpdateProfits(110)
-	legacy.UpdateProfits(95)
-	if math.Abs(legacy.MaxDrawDown-1.5) > 1e-12 {
-		t.Fatalf("legacy max drawdown = %v, want 1.5", legacy.MaxDrawDown)
-	}
-
-	continuousLoss := newFilledTestOrder()
-	continuousLoss.BindState(legacyState)
-	continuousLoss.UpdateProfits(95)
-	if math.Abs(continuousLoss.MaxDrawDown-0.05) > 1e-12 {
-		t.Fatalf("legacy loss drawdown = %v, want 0.05", continuousLoss.MaxDrawDown)
-	}
-
-	current := newFilledTestOrder()
-	current.BindState(NewOrderState())
-	current.UpdateProfits(110)
-	current.UpdateProfits(95)
-	if current.MaxDrawDown != -5 {
-		t.Fatalf("current max drawdown = %v, want -5", current.MaxDrawDown)
-	}
-}
-
-// The legacy drawdown metric is selected only by the execution options bound
-// to the order's state.
-func TestUpdateProfitsUsesLegacyMetricsOnlyWhenBoundOptionsSelectThem(t *testing.T) {
+// The drawdown metric is the same whatever execution options the order's state carries.
+func TestUpdateProfitsDrawdownIndependentOfBoundOptions(t *testing.T) {
 	strictOnly := NewOrderState()
 	strictOnly.BindExecutionOptions(ExecutionOptions{StrictBacktest: true})
 	for _, test := range []struct {
@@ -382,7 +352,7 @@ func TestUpdateProfitsUsesLegacyMetricsOnlyWhenBoundOptionsSelectThem(t *testing
 	}{
 		{name: "unbound order"},
 		{name: "state without options", state: NewOrderState()},
-		{name: "strict state without legacy metrics", state: strictOnly},
+		{name: "strict state", state: strictOnly},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			order := newFilledTestOrder()

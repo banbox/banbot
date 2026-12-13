@@ -24,11 +24,11 @@ func TestFundingApproxCost055(t *testing.T) {
 
 // approxFundingRoundTrip holds 10 units entered at 100 for ten days on a flat price and closes them. The
 // instrument charges a 0.1% taker fee, so that funding and fees can be told apart.
-func approxFundingRoundTrip(t *testing.T, ins *orm.Instrument, short bool, apr float64, legacy bool) (*ormo.InOutOrder, *ledgerRig) {
+func approxFundingRoundTrip(t *testing.T, ins *orm.Instrument, short bool, apr float64) (*ormo.InOutOrder, *ledgerRig) {
 	t.Helper()
 	const day = int64(86400000)
 	ins.Taker, ins.Maker = 0.001, 0.001
-	rig := newLedgerRigForTest(t, &config.Config{BTFundingApr: apr, BTLegacyApproxFunding: legacy, Leverage: 2}, ins)
+	rig := newLedgerRigForTest(t, &config.Config{BTFundingApr: apr, Leverage: 2}, ins)
 	enterMS := rig.deps.Clock.TimeMS()
 	od := rig.Open(t, ins, 100, &strat.EnterReq{Tag: "hold", Short: short, Amount: 10})
 	od.EnterAt = enterMS
@@ -70,23 +70,18 @@ func TestAddApproxFunding055(t *testing.T) {
 	perp := func() *orm.Instrument { return ledgerInsForTest(1, "APX/USDT:USDT", orm.KindPerp) }
 
 	// 1000 * 36.5% * 10/365 = 10: the long pays it, the short receives it
-	long, rig := approxFundingRoundTrip(t, perp(), false, 36.5, false)
+	long, rig := approxFundingRoundTrip(t, perp(), false, 36.5)
 	check("long", long, rig, -10, "approx")
-	sh, rig := approxFundingRoundTrip(t, perp(), true, 36.5, false)
+	sh, rig := approxFundingRoundTrip(t, perp(), true, 36.5)
 	check("short", sh, rig, 10, "approx")
 	// a negative rate reverses the direction
-	neg, rig := approxFundingRoundTrip(t, perp(), false, -36.5, false)
+	neg, rig := approxFundingRoundTrip(t, perp(), false, -36.5)
 	check("long negative apr", neg, rig, 10, "approx")
 
-	// bt_legacy_approx_funding charges longs under a positive rate only
-	legacyLong, rig := approxFundingRoundTrip(t, perp(), false, 36.5, true)
-	check("legacy long", legacyLong, rig, -10, "approx")
-	legacyShort, rig := approxFundingRoundTrip(t, perp(), true, 36.5, true)
-	check("legacy short", legacyShort, rig, 0, "")
 	// no rate, or an instrument without funding (fully paid): nothing is charged
-	off, rig := approxFundingRoundTrip(t, perp(), false, 0, false)
+	off, rig := approxFundingRoundTrip(t, perp(), false, 0)
 	check("apr off", off, rig, 0, "")
-	spot, rig := approxFundingRoundTrip(t, ledgerInsForTest(2, "APX/USDT", orm.KindSpot), false, 36.5, false)
+	spot, rig := approxFundingRoundTrip(t, ledgerInsForTest(2, "APX/USDT", orm.KindSpot), false, 36.5)
 	check("spot", spot, rig, 0, "")
 }
 

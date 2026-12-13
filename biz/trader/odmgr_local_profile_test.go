@@ -5,48 +5,44 @@ import (
 	"strings"
 	"testing"
 
-	orderspkg "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/sim"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 )
 
 // These constants come from the existing TS profile, rather than another
-// implementation of its algorithm. Keep the two historical paths distinct.
+// implementation of its algorithm.
 func TestOHLCProfileFixedNumericalBehavior(t *testing.T) {
+	var profile sim.OHLCProfile
 	for _, test := range []struct {
 		name                      string
-		legacy                    bool
 		close, price, triggerRate float64
 	}{
-		{"legacy rising", true, 105, 96.5, 5.0 / 35},
-		{"current rising", false, 105, 101.75, 11.0 / 42.5},
-		{"legacy falling", true, 95, 103.5, 25.0 / 35},
-		{"current falling", false, 95, 98.25, 31.0 / 42.5},
+		{"rising", 105, 101.75, 11.0 / 42.5},
+		{"falling", 95, 98.25, 31.0 / 42.5},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			bar := &orm.SeriesOHLCV{Time: 1000, Open: 100, High: 110, Low: 90, Close: test.close, Volume: 10, Quote: 1000, TradeNum: 7}
-			if got := orderspkg.SimMarketPriceWithLegacy(bar, .1, test.legacy); math.Abs(got-test.price) > 1e-12 {
+			if got := profile.MarketPrice(bar, .1); math.Abs(got-test.price) > 1e-12 {
 				t.Fatalf("market price %.17g, want %.17g", got, test.price)
 			}
-			if got := orderspkg.SimMarketRateWithLegacy(bar, 95, true, true, 0, test.legacy); math.Abs(got-test.triggerRate) > 1e-12 {
+			if got := profile.MarketRate(bar, 95, true, true, 0); math.Abs(got-test.triggerRate) > 1e-12 {
 				t.Fatalf("trigger rate %.17g, want %.17g", got, test.triggerRate)
 			}
-			cut := orderspkg.CutSeriesFromRateWithLegacy(bar, 60_000, .1, test.legacy)
+			cut := profile.CutBar(bar, 60_000, .1)
 			if cut.Time != 7000 || cut.Volume != 9 || cut.Quote != 1000 || cut.TradeNum != 7 || cut.Close != test.close || math.Abs(cut.Open-test.price) > 1e-12 {
 				t.Fatalf("cut metadata or price changed: %+v", cut)
 			}
 		})
 	}
 	flat := &orm.SeriesOHLCV{Open: 100, High: 100, Low: 100, Close: 100}
-	for _, legacy := range []bool{true, false} {
-		if orderspkg.SimMarketPriceWithLegacy(flat, .5, legacy) != 100 || orderspkg.SimMarketRateWithLegacy(flat, 100, true, true, 0, legacy) != .5 {
-			t.Fatal("flat-bar historical behavior changed")
-		}
-		if orderspkg.SimMarketRateWithLegacy(nil, 100, true, true, .7, legacy) != .7 || orderspkg.SimMarketRateWithLegacy(flat, 110, true, true, .7, legacy) != .7 {
-			t.Fatal("missing-bar/gap trigger behavior changed")
-		}
+	if profile.MarketPrice(flat, .5) != 100 || profile.MarketRate(flat, 100, true, true, 0) != .5 {
+		t.Fatal("flat-bar historical behavior changed")
+	}
+	if profile.MarketRate(nil, 100, true, true, .7) != .7 || profile.MarketRate(flat, 110, true, true, .7) != .7 {
+		t.Fatal("missing-bar/gap trigger behavior changed")
 	}
 }
 
@@ -54,25 +50,20 @@ func TestOHLCProfilePendingExitFixedReplay(t *testing.T) {
 	const startMS = int64(1_700_000_040_000)
 	for _, test := range []struct {
 		name, orderType, side string
-		legacy                bool
 		limit, wantPrice      float64
 		wantOffset            int64
 		wantCount             int
 	}{
-		{"legacy market", banexg.OdTypeMarket, banexg.OdSideSell, true, 0, 91.25, 15_000, 1},
-		{"current market", banexg.OdTypeMarket, banexg.OdSideSell, false, 0, 95.375, 15_000, 1},
-		{"legacy buy limit", banexg.OdTypeLimit, banexg.OdSideBuy, true, 95, 95, 8_000, 1},
-		{"current buy limit", banexg.OdTypeLimit, banexg.OdSideBuy, false, 95, 95, 15_000, 1},
-		{"legacy sell limit", banexg.OdTypeLimit, banexg.OdSideSell, true, 105, 105, 42_000, 1},
-		{"current sell limit", banexg.OdTypeLimit, banexg.OdSideSell, false, 105, 105, 43_000, 1},
-		{"buy price improvement", banexg.OdTypeLimit, banexg.OdSideBuy, true, 105, 100, 0, 1},
-		{"sell price improvement", banexg.OdTypeLimit, banexg.OdSideSell, false, 95, 100, 0, 1},
-		{"unfilled buy", banexg.OdTypeLimit, banexg.OdSideBuy, true, 85, 0, 0, 0},
-		{"unfilled sell", banexg.OdTypeLimit, banexg.OdSideSell, false, 115, 0, 0, 0},
+		{"current market", banexg.OdTypeMarket, banexg.OdSideSell, 0, 95.375, 15_000, 1},
+		{"current buy limit", banexg.OdTypeLimit, banexg.OdSideBuy, 95, 95, 15_000, 1},
+		{"current sell limit", banexg.OdTypeLimit, banexg.OdSideSell, 105, 105, 43_000, 1},
+		{"buy price improvement", banexg.OdTypeLimit, banexg.OdSideBuy, 105, 100, 0, 1},
+		{"sell price improvement", banexg.OdTypeLimit, banexg.OdSideSell, 95, 100, 0, 1},
+		{"unfilled buy", banexg.OdTypeLimit, banexg.OdSideBuy, 85, 0, 0, 0},
+		{"unfilled sell", banexg.OdTypeLimit, banexg.OdSideSell, 115, 0, 0, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mgr := setupLocalCleanupTest(t, true, false)
-			mgr.RuntimeCfg.LegacyIntrabar = test.legacy
 			mgr.Clock.SetTimeMS(startMS + 60_000)
 			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
 			od.Exit.CreateAt, od.Exit.OrderType, od.Exit.Side, od.Exit.Price = startMS, test.orderType, test.side, test.limit
@@ -232,13 +223,12 @@ func TestOHLCProfileProtectiveExitPreservesTSCallbacks(t *testing.T) {
 		wantTag          string
 		callbacks        int
 	}{
-		{"SL wins both hits", 0, 0, 95, 8_572, "fixed_sl", 1},
-		{"SL limit retains maker", 100, 0, 100, 34_286, "fixed_sl", 1},
+		{"SL wins both hits", 0, 0, 95, 15_530, "fixed_sl", 1},
+		{"SL limit retains maker", 100, 0, 100, 0, "fixed_sl", 1},
 		{"blocked SL suppresses TP", 115, 0, 0, 0, "", 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mgr := setupLocalCleanupTest(t, true, false)
-			mgr.RuntimeCfg.LegacyIntrabar = true
 			mgr.Clock.SetTimeMS(startMS + 60_000)
 			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
 			od.Exit, od.ExitTag, od.Leverage = nil, "", 1
@@ -280,12 +270,13 @@ func TestOHLCProfileProtectiveExitPreservesTSCallbacks(t *testing.T) {
 }
 
 func BenchmarkTSOHLCProfile(b *testing.B) {
+	var profile sim.OHLCProfile
 	bar := &orm.SeriesOHLCV{Open: 100, High: 110, Low: 90, Close: 105}
 	var result float64
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		rate := orderspkg.SimMarketRateWithLegacy(bar, 95, true, true, .1, i&1 == 0)
-		result += orderspkg.SimMarketPriceWithLegacy(bar, rate, i&1 == 0)
+		rate := profile.MarketRate(bar, 95, true, true, .1)
+		result += profile.MarketPrice(bar, rate)
 	}
 	if result == 0 {
 		b.Fatal("profile not evaluated")
@@ -309,7 +300,6 @@ func TestStopExitTagIgnoresFunding(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mgr := setupLocalCleanupTest(t, true, false)
-			mgr.RuntimeCfg.LegacyIntrabar = true
 			mgr.Clock.SetTimeMS(startMS + 60_000)
 			od := cleanupPendingExit(1, "OHLC/USDT:USDT")
 			od.Exit, od.ExitTag, od.Leverage = nil, "", 1
