@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -39,21 +40,21 @@ base_currency: USDT
 	}
 	deps := rt.BizDeps()
 	handlers := newAPIHandlers(deps)
-	location, locationErr := handlers.displayLocation("")
+	location, locationErr := handlers.DisplayLocation("")
 	if locationErr != nil {
 		t.Fatal(locationErr)
 	}
 	timestamp := time.Date(2026, 9, 30, 23, 0, 0, 0, time.UTC).UnixMilli()
 	for period, expected := range map[string]string{"month": "2026-10", "day": "2026-10-01", "week": "2026-09-28"} {
-		if got := performanceDate(timestamp, period, location); got != expected {
+		if got := portfolio.PerformanceDate(timestamp, period, location); got != expected {
 			t.Fatalf("period %q = %q, want %q", period, got, expected)
 		}
 	}
-	location, locationErr = handlers.displayLocation("America/New_York")
+	location, locationErr = handlers.DisplayLocation("America/New_York")
 	if locationErr != nil {
 		t.Fatal(locationErr)
 	}
-	if got := performanceDate(timestamp, "month", location); got != "2026-09" {
+	if got := portfolio.PerformanceDate(timestamp, "month", location); got != "2026-09" {
 		t.Fatalf("browser override month = %q", got)
 	}
 }
@@ -61,7 +62,7 @@ base_currency: USDT
 func TestDashboardTimeInputsRejectAmbiguousLocalTime(t *testing.T) {
 	h := newAPIHandlers(testHandlerDeps(t))
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	h.mountDashboardOps(app.Group("", func(c *fiber.Ctx) error {
+	h.MountDashboardOps(app.Group("", func(c *fiber.Ctx) error {
 		c.Locals("accounts", map[string]string{"acc": "admin"})
 		c.Request().Header.Set("X-Account", "acc")
 		return c.Next()

@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/access"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -31,12 +32,12 @@ func TestLiveOpsAuthenticationAndAccountRoles(t *testing.T) {
 	}, t.TempDir(), "")
 	h := newAPIHandlers(deps)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
-	admin, err := CreateAuthToken("operator", secret, 1)
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
+	admin, err := access.CreateAuthToken("operator", secret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	guest, err := CreateAuthToken("observer", secret, 1)
+	guest, err := access.CreateAuthToken("observer", secret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

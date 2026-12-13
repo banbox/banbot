@@ -3,18 +3,21 @@ package live
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/web/base"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/web/base"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -34,7 +37,7 @@ func paletteTestAPI(t *testing.T, deps *biz.RuntimeDeps) *fiber.App {
 	})
 	app := fiber.New()
 	h := newAPIHandlers(deps)
-	h.regApiBiz(app.Group("/api/bot", h.authMiddleware(paletteTestSecret)))
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(paletteTestSecret)))
 	return app
 }
 
@@ -57,7 +60,7 @@ func paletteTestRequest(t *testing.T, app *fiber.App, token, account, query stri
 
 func paletteTestToken(t *testing.T, user string) string {
 	t.Helper()
-	token, err := CreateAuthToken(user, paletteTestSecret, 1)
+	token, err := access.CreateAuthToken(user, paletteTestSecret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,27 +117,27 @@ func TestPaletteScopedLiteralSearch(t *testing.T) {
 
 	for _, tc := range []struct {
 		query string
-		want  []paletteItem
+		want  []dashboard.PaletteItem
 	}{
-		{" \t ", []paletteItem{{Kind: "account", Label: "acc"}}},
-		{" AcC ", []paletteItem{{Kind: "account", Label: "acc"}}},
-		{" bTc/Usd ", []paletteItem{
+		{" \t ", []dashboard.PaletteItem{{Kind: "account", Label: "acc"}}},
+		{" AcC ", []dashboard.PaletteItem{{Kind: "account", Label: "acc"}}},
+		{" bTc/Usd ", []dashboard.PaletteItem{
 			{Kind: "job", Label: "Signal BTC/USD:USD 5m", Pair: "BTC/USD:USD", Timeframe: "5m", Strategy: "Signal"},
 			{Kind: "job", Label: "Trend BTC/USD:USD 1m", Pair: "BTC/USD:USD", Timeframe: "1m", Strategy: "Trend"},
 			{Kind: "symbol", Label: "BTC/USD:USD", Pair: "BTC/USD:USD"},
 		}},
-		{"1M", []paletteItem{
+		{"1M", []dashboard.PaletteItem{
 			{Kind: "job", Label: "Trend BTC/USD:USD 1m", Pair: "BTC/USD:USD", Timeframe: "1m", Strategy: "Trend"},
 		}},
-		{"other", []paletteItem{}},
-		{"secret", []paletteItem{}},
-		{"side", []paletteItem{}},
-		{"empty", []paletteItem{}},
-		{"../../etc/passwd", []paletteItem{}},
-		{"%2e%2e%2f", []paletteItem{}},
-		{"$(id); cat /etc/passwd", []paletteItem{}},
-		{"' OR 1=1 --", []paletteItem{}},
-		{".*", []paletteItem{}},
+		{"other", []dashboard.PaletteItem{}},
+		{"secret", []dashboard.PaletteItem{}},
+		{"side", []dashboard.PaletteItem{}},
+		{"empty", []dashboard.PaletteItem{}},
+		{"../../etc/passwd", []dashboard.PaletteItem{}},
+		{"%2e%2e%2f", []dashboard.PaletteItem{}},
+		{"$(id); cat /etc/passwd", []dashboard.PaletteItem{}},
+		{"' OR 1=1 --", []dashboard.PaletteItem{}},
+		{".*", []dashboard.PaletteItem{}},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			res := paletteTestRequest(t, app, token, "acc", tc.query, http.StatusOK)
@@ -160,7 +163,7 @@ func TestPaletteLimitAndPrivatePageCapabilities(t *testing.T) {
 	deps.Strategies = strat.NewState()
 	deps.Symbols = orm.NewCatalogForVenue("test")
 	members := make(map[string]*strat.StratJob)
-	for i := paletteLimit + 2; i >= 0; i-- {
+	for i := dashboard.PaletteLimit + 2; i >= 0; i-- {
 		members[fmt.Sprintf("job%02d", i)] = &strat.StratJob{}
 	}
 	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC/USD", "1m"), members)
@@ -191,8 +194,8 @@ func TestPaletteLimitAndPrivatePageCapabilities(t *testing.T) {
 			if payload.Capabilities == nil || *payload.Capabilities != (base.PaletteCapabilities{Logs: true, Config: true}) {
 				t.Fatalf("capabilities = %+v", payload.Capabilities)
 			}
-			if len(payload.Data) != paletteLimit {
-				t.Fatalf("got %d items, want %d", len(payload.Data), paletteLimit)
+			if len(payload.Data) != dashboard.PaletteLimit {
+				t.Fatalf("got %d items, want %d", len(payload.Data), dashboard.PaletteLimit)
 			}
 			for i, item := range payload.Data {
 				if want := fmt.Sprintf("job%02d", i); item.Strategy != want {

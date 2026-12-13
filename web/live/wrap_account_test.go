@@ -1,11 +1,13 @@
 package live
 
 import (
-	"github.com/banbox/banbot/web/base"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/banbox/banbot/web/base"
+
+	"github.com/banbox/banbot/web/live/common"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -29,7 +31,7 @@ func TestWrapAccountDeniesWithoutGrants(t *testing.T) {
 				if tc.set {
 					c.Locals("accounts", tc.locals)
 				}
-				return wrapAccount(c, func(string) error { return c.SendStatus(http.StatusNoContent) })
+				return common.WrapAccount(c, func(string) error { return c.SendStatus(http.StatusNoContent) })
 			})
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tc.header != "" {
@@ -54,7 +56,7 @@ func TestLiveListEndpointsRejectExcessiveLimit(t *testing.T) {
 		c.Locals("accounts", map[string]string{"acc": "admin"})
 		return c.Next()
 	})
-	h.mountDashboardOps(app)
+	h.MountDashboardOps(app)
 	for _, path := range []string{"/orders?limit=201", "/incomes?type=REALIZED_PNL&limit=1001", "/log?limit=1048577"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("X-Account", "acc")

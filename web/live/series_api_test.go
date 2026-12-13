@@ -38,7 +38,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 		h := newAPIHandlers(deps)
 		app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-		h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
+		h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
 		for _, test := range []struct {
 			name, path, account, bearer string
 			status                      int

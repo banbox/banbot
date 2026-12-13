@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/agent"
+	"github.com/banbox/banbot/web/live/common"
 )
 
 func TestLiveAgentSettingsAndModelTest(t *testing.T) {
@@ -24,7 +25,7 @@ func TestLiveAgentSettingsAndModelTest(t *testing.T) {
 		t.Run(tc.maxLevel+"/"+tc.user, func(t *testing.T) {
 			enabled := tc.maxLevel != ""
 			app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: enabled, Level: tc.maxLevel})
-			h.deps.DefaultAccount = "acc"
+			h.Deps.DefaultAccount = "acc"
 			token := liveMCPToken(t, tc.user)
 			for _, check := range []struct {
 				method, route, account, jwt, body string
@@ -111,7 +112,7 @@ func TestLiveAgentSettingsAndModelTest(t *testing.T) {
 				}
 				visible := map[string]string{}
 				for _, tool := range result.Tools {
-					if liveMCPLevel(tool.Level) > liveMCPLevel(tc.level) {
+					if common.LiveMCPLevel(tool.Level) > common.LiveMCPLevel(tc.level) {
 						t.Fatalf("tool exceeds %q: %+v", tc.level, tool)
 					}
 					visible[tool.Name] = tool.Level

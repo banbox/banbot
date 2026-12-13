@@ -8,6 +8,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/orders"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
@@ -49,15 +51,15 @@ func TestOrderClosePreviewAccountScopeAndTargets(t *testing.T) {
 	open[19] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 19, Symbol: "A/USDT", Status: ormo.InOutStatusFullExit}}
 	lock.Unlock()
 	const secret = "close-preview-test"
-	token, err := CreateAuthToken("operator", secret, 1)
+	token, err := access.CreateAuthToken("operator", secret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := newAPIHandlers(deps)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
 
-	request := func(query, account, token string, wantCode int) []closeImpact {
+	request := func(query, account, token string, wantCode int) []orders.CloseImpact {
 		t.Helper()
 		req := httptest.NewRequest("GET", "/api/bot/close_preview?"+query, nil)
 		req.Header.Set("X-Account", account)
@@ -76,8 +78,8 @@ func TestOrderClosePreviewAccountScopeAndTargets(t *testing.T) {
 			return nil
 		}
 		var body struct {
-			Account string        `json:"account"`
-			Items   []closeImpact `json:"items"`
+			Account string               `json:"account"`
+			Items   []orders.CloseImpact `json:"items"`
 		}
 		if err := json.NewDecoder(res.Body).Decode(&body); err != nil || body.Account != account {
 			t.Fatalf("preview response: %+v, %v", body, err)
@@ -116,16 +118,16 @@ func TestOrderClosePreviewUsesRemainingShortQuantityAtMark(t *testing.T) {
 		IOrder: &ormo.IOrder{ID: 7, Short: true, Profit: 500},
 		Enter:  &ormo.ExOrder{Filled: 3, Average: 100}, Exit: &ormo.ExOrder{Filled: 1},
 	}
-	snapshot, ok := snapshotCloseOrder(order, 7)
+	snapshot, ok := orders.SnapshotCloseOrder(order, 7)
 	if !ok {
 		t.Fatal("no close snapshot")
 	}
-	impact := snapshot.atMark(95, 10)
+	impact := snapshot.AtMark(95, 10)
 	if impact.Quantity == nil || *impact.Quantity != 2 || impact.Notional == nil ||
 		*impact.Notional != 1900 || impact.PnL == nil || *impact.PnL != 100 {
 		t.Fatalf("unexpected short close impact: %+v", impact)
 	}
-	impact = snapshot.atMark(100, 1)
+	impact = snapshot.AtMark(100, 1)
 	if impact.PnL == nil || *impact.PnL != 0 {
 		t.Fatalf("known zero P&L was lost: %+v", impact)
 	}
