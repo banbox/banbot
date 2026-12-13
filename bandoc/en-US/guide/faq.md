@@ -10,7 +10,7 @@ go mod tidy
 go build -o bot
 ```
 
-Replace `VERSION` with the version you intend to use. Editing `go.mod` or running `go mod tidy` does not replace an already deployed executable. Preserve configuration, databases and execution ledgers, and check [Configuration](./configuration.md) and strategy API compatibility; see [Upgrading to 0.4](./upgrade_0_4.md) when upgrading from an older version. The current source requires Go 1.26.0 and declares toolchain Go 1.26.8.
+Replace `VERSION` with the version you intend to use. Editing `go.mod` or running `go mod tidy` does not replace an already deployed executable. Preserve configuration, databases and execution ledgers, and check [Configuration](./configuration.md) and strategy API compatibility; see [Upgrading from v0.9.x](./upgrade_0_4.md) when upgrading from an older version. The current source requires Go 1.26.0 and declares toolchain Go 1.26.8.
 
 For Docker, update containers using your selected image version while retaining data volumes. Follow that deployment project's build and startup instructions.
 
@@ -65,6 +65,20 @@ For ordinary time-series strategies, `env: dry_run` consumes real-time data and 
 ## Why do live and backtest orders differ?
 
 Check logs, effective configuration, universe, timezone, timeframes, leverage and stake. Then compare market data, fees, slippage, funding and fill conditions. OHLCV matching cannot reproduce every order-book detail, network delay or real fill sequence. For external data, also check historical availability times and revisions.
+
+## How do I check that live and backtest results agree?
+
+Run the same configuration live (or in live simulation) until it has several hundred orders, then stop. Set the backtest `time_start`/`time_end` to the live start and end, fix `pairs` to the live instruments and keep every other parameter equal to the live run. The backtest writes `orders.gob` into its output directory. Then pull the exchange orders with the account API key and compare them with the backtest orders:
+
+```shell
+bot tool cmp-orders --datadir /path/to/data --config live.yml --bot-name bot1 --account user1 --bt-path /path/to/backtest/orders.gob
+```
+
+`--bt-path` is `orders.gob` or the directory holding it. `--amt-rate` (default 0.1) is the largest relative difference at which two order amounts still match; `--skip-unhit` (default on) skips backtest instruments that have no exchange order. The result is written to `exgOrders/cmp_orders.csv` under the data directory.
+
+## How do I simulate slippage and order latency in a backtest?
+
+`bt_slippage_bps` adds one-sided adverse slippage (bp) to market orders, stop-loss/take-profit exits and forced liquidations; limit orders get none. `bt_net_cost` is the order latency in seconds (default 15) and does not replace slippage. Values and matching rules are in [Backtest](./backtest.md).
 
 ## Why is downloaded or written data not immediately visible?
 

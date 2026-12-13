@@ -1,7 +1,7 @@
 # Durable cross-venue spot paper execution
 
-`OpenCrossVenuePaper` models venue-owned cash and actual spot asset units in one
-settlement currency. It is a bounded research/paper API, separate from `Store`
+`OpenCrossVenuePaper` (`execution/venue/crossvenue.go`) models venue-owned cash and actual spot asset units in one
+settlement currency. It is a bounded research/paper API, separate from `store.Store`
 perpetual/option lots and the factor runner's single-account adapter. No exchange
 adapter, live submission or distributed execution guarantee is provided.
 
@@ -47,10 +47,5 @@ trade/transfer identities. Journal state is retained for audit. Source credit
 risk, latency-sensitive fills, exchange defaults and historical profitability
 remain outside this deterministic paper model.
 
-The strategy example in `banstrats` is runnable with
-`go run ./cmd/statarb-crossvenue -output .omx/ultragoal/crossvenue`.
-Chan's source BBO gives gross cash edge `5.644`, commissions `.945472` and
-trade cash profit `4.698528`. Charging `.01 BTC` withdrawal at explicit mark
-`233.546` gives aggregate PnL `2.363068`; the source's approximately `$2.6`
-uses rounded fees/withdrawal cost. The example's depth and transfer latency are
-explicit synthetic assumptions, not recovered historical observations.
+Depth, transfer latency and fees are explicit caller inputs (synthetic in experiments, not recovered historical
+observations). Usage is shown in `execution/venue/crossvenue_test.go`.

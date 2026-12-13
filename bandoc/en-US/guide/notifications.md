@@ -40,7 +40,7 @@ webhook:
 | Field | Meaning |
 | --- | --- |
 | `disable` | Disable the channel |
-| `msg_types` | Allowed message types; empty allows all, including `status`, `exception`, `startup`, `entry`, `exit`, `market` |
+| `msg_types` | Allowed message types; empty allows all, including `status`, `exception`, `startup`, `entry`, `exit`, `market`, `script_notify`, `approval_notify` |
 | `accounts` | Allowed account names; empty allows all |
 | `keywords` | Message keyword filtering |
 | `min_intv_secs` | Minimum send interval, seconds |

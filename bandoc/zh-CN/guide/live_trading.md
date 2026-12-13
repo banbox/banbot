@@ -164,11 +164,11 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 | 测试网（`env: test`） | 拒绝 | 启动报 `testnet live trading is not supported by the execution path; use env: dry_run or prod` |
 | 单笔订单杠杆、分档杠杆自动缩量 | 拒绝 | 杠杆只能按账户声明，由 Hub 账户 owner 设置；逐单杠杆被拒绝，超出交易所档位的下单由交易所拒绝 |
 | 动态 `UpdatePairs`、选币轮动（`pairlists`、`pairmgr.cron`） | 拒绝 / 忽略 | 品种在启动时固定；`UpdatePairs` 返回错误，选币键告警后忽略 |
-| 追加保证金 `margin_add_rate`、`charge_on_bomb` | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
+| 追加保证金 `margin_add_rate`、`charge_on_bomb`，最小开单比率 `min_open_rate`（非 0.5 时） | 忽略 | 告警；风险由 owner 的准入与亏损熔断承担 |
 | 限价摆放 `put_limit_secs`、`odbook_ttl` | 忽略 | 告警；限价由 `order_mode`、`limit_vol_secs`、`near_limit_bps` 决定 |
 | 账户轮询 `account_pull_secs` | 忽略 | 告警；余额与权益来自账户 owner |
 | 实盘回测对比 `bt_in_live` | 忽略 | 告警；该功能不存在 |
-| 钱包快照落库 | 拒绝（不写入） | 不写入 `wallet_snapshot` |
+| 钱包快照落库 | 拒绝（不写入） | 没有钱包快照表；权益曲线记录在 `equity_snapshot` |
 | 止损/止盈/追踪止损、多级止盈、OCO、改单 | 支持 | 见上节；`execution.protection_mode` 选择引擎监控或优先原生条件单 |
 | `fatal_stop` | 支持（语义变化） | 由账户 owner 按权益回落执行并持久化暂停 |
 | `take_over_strat` | 支持（部分） | 外部接管记录恢复为策略订单；不会自动把交易所用户持仓生成跟踪单 |
@@ -189,7 +189,7 @@ Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘
 
 - 只含 `notify` 的脚本可直接启用；含 `trade` 的脚本只能在 dry_run/paper 账户启用，必须在 Web 或 MCP 确认，且需指定承载策略（`carrier`）与单笔上限（`max_cost`）。**真实账户（prod/test）上交易能力一律被拒绝**，接管、只读和禁止交易的账户同样如此。
 - `ctx.enter/ctx.exit` 只产生意图，由远程命令服务执行（幂等、审计、再次检查账户）；每次调用最多接受 3 个意图。
-- 通知类型与 Telegram 命令见[消息通知](./notifications.md)。入口需由机器人启动流程调用 `live.StartScriptSignal`。
+- 通知类型与 Telegram 命令见[消息通知](./notifications.md)。入口需由机器人启动流程调用 `runtime.StartScriptSignal`。
 
 ### DashBoard UI
 您可在yml中配置`api_server`，这将会在启动机器人时同时启动一个web服务，然后您可在机器人启动后通过配置的账号密码访问机器人的DashBoard，查看交易概况并管理机器人。

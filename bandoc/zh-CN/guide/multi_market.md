@@ -305,7 +305,7 @@ database:
 | 没有 `markets` | `` `markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}` `` |
 | 仍写 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency` | `` `exchange` is no longer a configuration key: ... ``，并给出替代写法 |
 | 标签不合法 | `markets.<标签>: a market label must match ^[a-z][a-z0-9_]*$` |
-| 键拼错（如 `brokr`） | `markets.<标签>.brokr is not a market key (known: ...)` |
+| 键拼错（如 `brokr`） | `markets.<标签>.brokr is not a configuration key (did you mean "broker"?)` |
 | `venue` 与 `data`/`broker` 同时写 | ``markets.<标签>: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both`` |
 | 没有行情场所 | ``markets.<标签>: a data venue is required (`venue` or `data`)`` |
 | 场所 id 未注册 | `markets.<标签>.data: unknown venue "x", registered venues: ...` |

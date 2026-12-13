@@ -1,6 +1,6 @@
-# 从 0.3.x 升级到 0.4.x
+# 从 v0.9.x 升级到 v1.0
 
-0.4 把 banbot 从“一个交易所、一种市场”改为同时运行多个市场（加密货币、股票、期货、外汇等）。配置、策略 API、数据库表和接口载荷都有不兼容的变化。本页按升级时会遇到的顺序列出这些变化，并在最后给出检查清单。
+v1.0 把 banbot 从“一个交易所、一种市场”改为同时运行多个市场（加密货币、股票、期货、外汇等）。配置、策略 API、数据库表和接口载荷都有不兼容的变化。本页按升级时会遇到的顺序列出这些变化，并在最后给出检查清单。
 
 新模型的完整说明见[多市场配置](./multi_market.md)、[配置指南](./configuration.md)、[数据库](./database.md)和[复权](./adjustment.md)。
 
@@ -102,6 +102,8 @@ pairs: ['perp@BTC/USDT:USDT']
 其余配置键（`stake_amount`、`wallet_amounts`、`run_policy`、`pairs`、`pairlists`、`database`、`api_server`、`rpc_channels` 等）保持原位。`stake_amount` 等金额现在是 `base_currency` 的金额。
 
 ## 策略 API {#strategy}
+
+本节只列品种对象、sid 键、全局函数与下单语义的变化。`TradeStrat` 的 `Spec`/`Handlers` 拆分、`OnData` 入口、选项式 `Enter/Exit` 等逐行改写见[策略 API 迁移](./strat_api_migration.md)。
 
 ### 品种对象
 

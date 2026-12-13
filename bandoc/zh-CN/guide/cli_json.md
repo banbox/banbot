@@ -87,7 +87,7 @@
   "schema_version":1, "version":"v1.0.0-beta.2", "ui_version":"v1.0.0-beta.2",
   "bt_feature_level":18, "wire_version":1, "exec_schema":6,
   "migrations":{"postgres":{"latest":15,"versions":[1,2,"…"]},"questdb":{"latest":9,"versions":[1,3,"…"]}},
-  "go_version":"go1.27.3", "os":"darwin", "arch":"arm64",
+  "go_version":"go1.26.8", "os":"darwin", "arch":"arm64",
   "build":{"module":"github.com/banbox/banbot","vcs_revision":"…","vcs_time":"…","vcs_modified":false}}}
 ```
 
@@ -124,6 +124,7 @@
 | `series[]` | 逐决策时点的截面：`decision_time`、`as_of`（标签成熟可见的时刻）、`pairs`（因子与标签都有效的标的数）、`ic`、`rank_ic`、`quantile_returns`（长度 5）、`monotonicity`（分位收益与分位序号的相关） |
 
 不可得的数值（样本不足、列为常数）是 `null`，不会写成 0。标签成熟前的决策没有截面。重叠标签（期限大于决策间隔）的截面不是独立样本，`ic_ir` 不代表统计显著性。组合层面的换手与成本在 `evaluation` 事件的 `Performance` 里，不在本输出内。
+
 ## 目录与覆盖查询
 
 `bot tool symbols`、`markets`、`calendar`、`ranges`、`sid export`、`sid verify` 的 `--json` 输出（实现为 `orm/readmodel`，兼容承诺见[数据库](./database.md#只读目录与覆盖)）。`data` 都带 `schema_version`（1）与 `backend`（`questdb`/`timescale`），列表永远是数组；顺序与游标（取上一页的 `next`，空串为末页）属于契约。查询错误码：`invalid_arguments`（含非法 `--cursor`、未配置的 `--market`、超范围的 `--limit`）、`invalid_config`、`database_unavailable`、`database_read_failed`、`not_found`、`output_failed`，均不含连接串。

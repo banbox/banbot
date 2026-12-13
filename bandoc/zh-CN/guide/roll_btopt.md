@@ -15,7 +15,7 @@ bot bt-opt --datadir /path/to/data --config experiment.yml --review-period 12M -
 
 例如总区间为三年、回顾一年、运行两个月时，第一年仅用于训练，之后每隔两个月使用之前一年的数据重新优化。每次挑选参数只看该窗口之前的数据；策略本身和品种筛选仍需避免未来信息。
 
-`--sampler`、`--opt-rounds`、`--each-pairs`、`--concur` 和 `--picker` 与[超参优化](./hyperopt.md)相同。`bt-opt` 另有 `--alpha`（默认 1）平滑相邻窗口选中参数，以及 `--pair-picker` 做已注册的标的选择。时间范围和标的使用 YAML 设置；此命令不接受 `--timerange`、`--pairs` 或 `--out`。
+`--sampler`、`--sampler-seed`、`--opt-rounds`、`--each-pairs`、`--concur`、`--parallel`、`--bt-strict` 和 `--picker` 与[超参优化](./hyperopt.md)相同。`bt-opt` 另有 `--alpha`（默认 1）平滑相邻窗口选中参数，以及 `--pair-picker` 做已注册的标的选择。时间范围和标的使用 YAML 设置；此命令不接受 `--timerange`、`--pairs` 或 `--out`。
 
 ## 输出和重复运行
 

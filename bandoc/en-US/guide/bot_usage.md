@@ -20,6 +20,8 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | `bot version --json`, `bot tool doctor --json` | Versions and schema levels compiled into the binary, platform, and local directory status |
 | `bot tool validate-config --no-default --config config.yml --json [--skip-strategy-names]` | Static backtest configuration checks as a list of problems with stable codes and field paths |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
+| `bot tool db-migrate --plan --json` (`--apply` executes) | The schema steps a start would run and their row counts; writes nothing, see [Database](./database.md#schema-protection) |
+| `bot tool factor-analysis RUN_DIR --json` | Single-factor analysis (IC, rank IC, quantile returns, turnover) of a factor backtest run directory; no database, see [CLI JSON contract](./cli_json.md#bot-tool-factor-analysis-json) |
 | `bot tool list-strats --json`, `bot series list --json` | Registered strategies and series sources |
 | `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | Instrument search: `--scope` (`--exchange`), `--market`, `--asset`, `--kind`, `--q` keyword (also matches display names), `--cursor` paging (use `next` of the previous page); `--sid 42` shows one instrument |
 | `bot tool markets --tables --json` | Configured markets with their instrument counts, instrument counts per scope in the database, and with `--tables` the stable table and column list |

@@ -87,7 +87,7 @@ Compiled-in constants only; no database, file or network is touched.
   "schema_version":1, "version":"v1.0.0-beta.2", "ui_version":"v1.0.0-beta.2",
   "bt_feature_level":18, "wire_version":1, "exec_schema":6,
   "migrations":{"postgres":{"latest":15,"versions":[1,2,"…"]},"questdb":{"latest":9,"versions":[1,3,"…"]}},
-  "go_version":"go1.27.3", "os":"darwin", "arch":"arm64",
+  "go_version":"go1.26.8", "os":"darwin", "arch":"arm64",
   "build":{"module":"github.com/banbox/banbot","vcs_revision":"…","vcs_time":"…","vcs_modified":false}}}
 ```
 
@@ -124,6 +124,7 @@ Compiled-in constants only; no database, file or network is touched.
 | `series[]` | Per decision time: `decision_time`, `as_of` (when the label matured and became visible), `pairs` (instruments with both a valid factor value and label), `ic`, `rank_ic`, `quantile_returns` (length 5), `monotonicity` (correlation of the quantile returns with the quantile index) |
 
 Unavailable numbers (too few samples, a constant column) are `null`, never 0. A decision whose label has not matured has no section. Sections of overlapping labels (horizon longer than the decision interval) are not independent samples, so `ic_ir` is not a significance claim. Portfolio-level turnover and costs are in `Performance` of the `evaluation` event and not part of this output.
+
 ## Catalog and coverage queries
 
 The `--json` output of `bot tool symbols`, `markets`, `calendar`, `ranges`, `sid export` and `sid verify` (implemented by `orm/readmodel`; the compatibility promise is in [Database](./database.md#read-only-catalog-and-coverage)). Every `data` carries `schema_version` (1) and `backend` (`questdb`/`timescale`), and lists are always arrays; ordering and cursors (pass the previous page's `next`, an empty string is the last page) are part of the contract. Query error codes: `invalid_arguments` (including a bad `--cursor`, an unconfigured `--market` and an out-of-range `--limit`), `invalid_config`, `database_unavailable`, `database_read_failed`, `not_found`, `output_failed`; none contains a connection string.

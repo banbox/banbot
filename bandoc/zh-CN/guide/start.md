@@ -18,7 +18,7 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 | 安装并完成第一次回测 | [快速开始](./quick_local.md)、[配置](./configuration.md)、[回测](./backtest.md) |
 | 编写 Go 时序策略或接入自定义数据 | [初始化项目](./init_project.md)、[自定义策略](./strat_custom.md)、[自定义时序数据](./custom_data.md) |
 | 同时研究多个市场（股票、期货、外汇、债券等） | [多市场配置](./multi_market.md)、[交易日历与时段](./calendar_sessions.md)、[交易规则](./trading_rules.md)、[复权](./adjustment.md)、[公司行为](./corp_actions.md)、[基本面](./fundamentals.md)、[品种池](./universe.md)、[连续合约](./continuous_futures.md)、[期权与债券](./options_bonds.md)、[回测报告](./reports.md) |
-| 从旧版本升级到 0.4 | [升级到 0.4](./upgrade_0_4.md) |
+| 从 v0.9.x 升级到 v1.0 | [从 v0.9.x 升级](./upgrade_0_4.md) |
 | 研究截面因子、配对与组合 | [多因子与截面](./factor.md) |
 | 运行模拟盘、实盘与共享账户 | [实时交易](./live_trading.md) |
 | 管理数据库与历史行情 | [数据库](./database.md)、[数据工具](../advanced/kline_tools.md) |
@@ -31,7 +31,7 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 * 事件驱动：按数据可见时间执行；自定义数据仍需正确提供发布时间和修订信息，避免未来数据泄漏
 * 规模化：可将一批策略同时应用到多个交易所账户
 * 超参数调优：支持bayes/tpe/random/cmaes/ipop-cmaes/bipop-cmaes
-* 动态品种：策略运行过程中可即时增删交易品种，无需重启
+* 品种池：过滤器与定时刷新（回测按回测时钟刷新；默认 Hub 实盘/模拟盘的品种在启动时固定），见[品种管理器](./pair_filters.md)
 * websocket：交易所逐笔交易+订单簿数据
 * 指标库：内置[banta](https://github.com/banbox/banta)高性能指标库，您可基于其快速开发自定义指标
 * 任意时序数据：K 线扩展列、第三方序列及类型/NULL 语义统一传递，见[自定义数据](./custom_data.md)

@@ -50,7 +50,7 @@ export default defineConfig({
                         { text: 'Continuous futures and roll', link: '/en-US/guide/continuous_futures' },
                         { text: 'Options and bonds', link: '/en-US/guide/options_bonds' },
                         { text: 'Report conventions', link: '/en-US/guide/reports' },
-                        { text: 'Upgrading from 0.3 to 0.4', link: '/en-US/guide/upgrade_0_4' },
+                        { text: 'Upgrading from v0.9.x to v1.0', link: '/en-US/guide/upgrade_0_4' },
                         { text: 'Strategy API migration', link: '/en-US/guide/strat_api_migration' }
                     ]
                 },{
