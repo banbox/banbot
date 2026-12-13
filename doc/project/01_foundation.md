@@ -20,7 +20,7 @@
 - **internal/archtest**：架构护栏测试。`TestLayerRules` 用 `go list` 读取包导入图，按 `layerOf` 层级表断言只能向下或同层依赖（L0 基础 < L1 市场事实 < L2 数据底座 < L3 数据/执行 < L4 因子 < L5 交易业务 < L6 runtime < L7 入口/web），并禁止 `sidewaysForbidden` 中的同层边；`allowedViolations` 当前为空（`audit` 属 L5，`marketstate` 属 L2，`config` 经 `RuleCatalog` 端口使用 `rule`，周期辅助在 `calendar`）；新增违规都会使测试失败，日后登记的项一旦消失也会失败。`internal/testenv`（L8）仅供测试 import。`TestGlobals` 用 AST 扫描非测试、非生成文件中的包级可变状态（map、`sync.*`、`atomic.*` 类型，或在函数体内被赋值/变更的 `var`，忽略 `Err*`），与 `globals_allowlist.txt` 比对；新增条目或遗留的已删除条目均失败，有意调整后用 `UPDATE_GLOBALS_ALLOWLIST=1 go test ./internal/archtest/ -run TestGlobals` 重新生成。`TestNoEnvMutationThroughValueCopies` 禁止在非测试代码中对值拷贝的依赖结构（内嵌共享 `*rtenv.Env` 指针）直接改写 `Core/Clock/Config/Symbols/Storage/Markets`：拷贝须先 `c.Env = deps.Env.With(nil)` 派生自己的 Env。
 - **internal/registry**：泛型 `Registry[K, V]`：`Register`（重复键报错）、`MustRegister`、`Lookup/Get`、`Snapshot`、`Keys`（注册序）、`Names`（有序键排序）、`Clone`；`Freeze()` 后读取走不可变快照（无锁）且 `Register` 返回 `ErrFrozen`。每个实例相互独立。
 - **internal/lock**：`Mutex`/`RWMutex` 默认是 `sync` 的类型别名；加构建标签 `-tags deadlock` 时切换为 `github.com/sasha-s/go-deadlock` 的类型。
-- **cmd/ 与 main.go**：`main.go` 只调用 `entry.RunCmd()`。`cmd/orderinspect` 是一次性排查工具。
+- **cmd/ 与 main.go**：`main.go` 只调用 `cli.RunCmd()`。`cmd/orderinspect` 是一次性排查工具。
 - **scripts/、docker/**：验收/性能脚本、镜像构建与 compose 样例。[`scripts/perf/`](../../scripts/perf/README.md) 对每项离线回测和实盘工作负载紧邻运行基线与候选，按中位数执行 5% 门禁。`--core-features` 增加配置化因子回放、时序信号与订单诊断的独立和联合采集校验，以及因子目录、Hub 查询、订单账本读取、停机记录和显式确定性比对。独有操作报告绝对成本及可用的候选对照差值，时序采集各模式要求订单、权益和统计逐字节一致。
   时序探针沿用 CLI 默认设置，关闭仅用于调试的死锁检测。采集对照两侧使用相同的 `opt` 测试包。配置化因子回放使用 280 根 bar 的归档。
 
@@ -28,7 +28,7 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `main.go` | 进程入口，调用 `entry.RunCmd()` |
+| `main.go` | 进程入口，调用 `cli.RunCmd()` |
 | `core/core.go` | `Sleep`（基于进程级 `Ctx`） |
 | `core/mode.go` | `Mode`（`ModeOther/Live/Backtest/Data`）、`EnvKind`（`EnvDryRun/Test/Prod`）与 `ParseMode/ParseEnv`、`String()`（线协议名仍是 `RunMode*`/`RunEnv*` 常量）、`ModeBy(backtest, live)` |
 | `core/bt_features.go` | `BtFeatureLevel`（当前 18）：本构建的回测能力级别，必须单行 `const BtFeatureLevel = N`；bansite 编译前从源码解析它，拒绝无法满足配置中 `bt_*` 键的构建。每一级引入的行为（滑点/资金费/空洞与退市成交规则、有序回测与中性同 bar 优先级、`bt_no_kline_download`、因子 PIT 宇宙、爆仓/破产的统一结束与 `bt_fresh_equity`、统计套利缺腿跳过、聚合决策周期、双边近似资金费与 `refine_tf`、`btime.BarInUTCWindow` 等策略辅助、回放边界与 `min_tf_score`）逐级写在该文件的声明注释里，以注释为准 |
@@ -72,8 +72,8 @@
 | `config/historical_coverage.go` | `HistoricalCoverageConfig`（回测历史覆盖声明的归一化与查询） |
 | `config/common.go` | 代理解析 `ExchangeProxyOption(params)`（取场所参数中的 `proxy`，否则探测系统代理，进程内只探测一次；macOS 读 `scutil --proxy`；无代理时返回显式 `"no"`） |
 | `config/output_dir.go` | `AllocateOutputDir`：用 `Mkdir` 作为原子占位，冲突时加 `_N` 后缀 |
-| `config/cmd_types.go` | `CmdArgs`（CLI 参数集合；下游 data/orm/biz/opt 也消费它，因此留在 config 而不放 entry）、`ArrString` |
-| `config/cmd_biz.go` | `CmdArgs.Init`（`DataDir` 非空时写包级 `config.DataDir`）、`(*Config).ResolveDisplayLocation`、`SetLog`（安装 banexg 全局 logger） |
+| `config/load_options.go` | `LoadOptions`（加载器覆盖项：`ExplicitFlags`、`Configs`、`ConfigData`、`DataDir`、`NoDefault`、`TimeRange/TimeStart/TimeEnd`、`Pairs/TimeFrames`、`StakeAmount/StakePct`、`BTStrict`、`TimeZone`、`MaxPoolSize`），`ArrString`；`config.CmdArgs` 已删除，各命令的专属参数在 `cli/<group>` 的 `Options` 与对应包的 `*Options` 里 |
+| `config/log_options.go` | `LoadOptions.Init`（`DataDir` 非空时写包级 `config.DataDir`；拆分 `Pairs/TimeFrames`）、`LogOptions`（`File/Level/TimeZone/Buffered`，`Install` 安装 banexg 全局 logger）、`(*Config).ResolveDisplayLocation`、`NewDisplayLogEncoder` |
 | `config/*_test.go` | 配置行为回归测试（含 `testdata/v0.5.7.yml` 旧版样例） |
 | `btime/state.go` | `ClockState`：每 Runtime 时钟（回测为原子递增的模拟时间，实盘为 NTP 校正时间） |
 | `btime/main.go` | 真实时间函数（`UTCStamp/UTCTime/MSToTime`，不依赖运行模式）、`ParseTimeMS`、`ToDateStr*`、`ToTime`、`Setup()`（把 `time.Local` 设为 UTC，由入口显式调用，包本身没有 `init()`） |
@@ -138,7 +138,7 @@
 - **`RunPolicyConfig`**（`config/types.go`）：`Name`、`Markets`（运行的市场标签，空 = 全部）、`Filters`、`Universe`、`Roll`（`auto`/`manual`/`close_only`，默认 auto）、`MinTfScore`、`TimeFrames/RunTimeframes`、`Pairs`、`Params`、`PairParams`、`StakeRate`、`MaxPair/MaxOpen/MaxSimulOpen/OrderBarMax`、`Dirt`（long/short/any）、`RefineTF`、`StopLoss`、`More`（`,remain` 收集未知键）、`defs`（超参定义缓存）。方法：`ID()`、`Key()`、`Param/Def/DefInt`（超参取值与定义）、`Require/Requiref`（策略构造期参数约束断言）、`PairDup`、`Clone()`、`ToYaml()`、`HyperParams()`。；引擎字段：`Engine`（`time_series` 默认 / `factor`；`EngineKind()`、`IsEngine()`）、`StrategyID`（YAML `id`）、`Account`、`CapitalWeight`、`ExplicitEngine`、`Factor`（因子引擎键，YAML 中直接写在策略下）。只有显式 `engine` 才启用身份/预算语义，无 `engine` 的策略保持开放的 `More`。`Config.TimeSeriesPolicies()`/`PoliciesOf(engine)` 按引擎过滤，没有独立的 TS 投影
   - `config/policy_params.go:RunPolicyConfig.Def/DefInt` 的参数定义为 nil 时只取 `Params` 中的配置值或默认值，不登记或修改 `defs`；`DefInt` 使用 `math.Round` 取整（半整数远离零）。非 nil 时登记超参定义，`DefInt` 标记整数并将舍入后的搜索边界分别扩展 `-0.49/+0.49`。
   - `config/policy_params.go:RunPolicyConfig.Require/Requiref` 与 `BadParamError`（`config/types.go`）：当断言条件为假时抛出携带 `core.ErrBadConfig`（`[BadConfig]`）的 `*BadParamError`（实现 `Error()`/`Unwrap()`/`BanError()`），供策略工厂声明跨参数合法性约束并由上层转换为标准 `Error: [BadConfig] <msg>` 退出。
-- **`CmdArgs`**（`config/cmd_types.go`）：CLI 参数集合。关键：`ExplicitFlags`（只有显式指定的 flag 才覆盖 YAML 中的零值）、`Configs`、`ConfigData`、`DataDir`、`NoDefault`、`TimeRange/TimeStart/TimeEnd`、`Pairs/TimeFrames`（Raw 形式需 `Init()` 解析）、`StakeAmount/StakePct`、`LogLevel/Logfile`、`TimeZone`、`Inited`。
+- **`LoadOptions`**（`config/load_options.go`）：命令行对配置的覆盖项。关键：`ExplicitFlags`（只有显式指定的 flag 才覆盖 YAML 中的零值）、`Configs`、`ConfigData`、`DataDir`、`NoDefault`、`TimeRange/TimeStart/TimeEnd`、`Pairs/TimeFrames`（Raw 形式需 `Init()` 解析）、`StakeAmount/StakePct`、`TimeZone`、`Inited`；日志参数在独立的 `LogOptions`。
 - **`AccountConfig`**：`Venue`（下单场所）、`Prod`/`Test *ApiSecretConfig`（`api_key`/`api_secret`/`password`/`uid`/`token`/`extra`；`extra` 是场所专有的账户选项；`Empty()` 判空，`Options()` 生成 banexg 账户选项：`ApiKey`/`ApiSecret`/`Password` 总是输出，`UID`/`Token` 非空时输出，`extra` 的键经 `utils.SnakeToCamel` 后原样输出且不能覆盖凭据字段；`SecretValues()` 列出除 `uid` 外的全部密钥字符串，供日志/报错清洗）、`NoTrade`、`StakeRate`、`MaxStakeAmt`、`Leverage`、`MaxPair`、`MaxOpenOrders`、`RPCChannels`、`APIServer *AccPwdRole`。`Secret(venue, env)` 按环境取凭据（账户绑定到其他场所时返回空凭据，永不为 nil）；`TradesOn(venue)` 在账户绑定该场所或未绑定（纸面账户）时为真；`HasCredentials()`。
 - **`DatabaseConfig`**：`Url`、`AutoCreate`、`DbType`（questdb/timescale，空则自动探测）、`SIDRegistryURL`、`MaxPoolSize`、`QdbMemPct`、`QdbMaxMemMB`、`Retention`。
 - **类型链**：`Raw`（原样合并 + 来源）→ `Spec`（校验、冻结、含来源与哈希）。没有第二份视图或第二次手写深拷贝；`AccountConfig` 是不可变的，按百分比开单的实时金额 `StakePctAmt` 属于 `rtenv.AccountBook`（`StakePctAmt/SetStakePctAmt/UpdateStakePctAmt`，book 自带锁）。
@@ -333,7 +333,7 @@ run_policy:
 
 ## 与其他模块的交互边界
 
-- **entry**：唯一的命令入口。`entry/runtime_entry.go` 使用 `config.LoadSpec`，`entry/common.go` 注册命令，`entry/audit.go` 调用 `audit`。`main.go` 仅转发给 `entry.RunCmd()`。
+- **entry**：唯一的命令入口。`entry/runtime_entry.go` 使用 `config.LoadSpec`，命令定义在 `cli/<group>`，`cli/cli.go` 注册，`cli/tool/audit.go` 调用 `audit`；`main.go` 仅转发给 `cli.RunCmd()`。
 - **biz**：`datadir.InitDataDirAt(dir)` 在显式目录初始化数据目录与语言包；`biz.RuntimeDeps` 内嵌共享的 `*rtenv.Env`（`Core`/`Clock`/`Config`/`Symbols`/`Storage`/`Markets`），再加 `Market`/`Strategies`/`Orders`/`Trading` 等 biz 独有句柄。
 - **runtime / strat / orm / data / opt / live / web**：只通过显式传入的 `core.State`、`btime.ClockState`、`marketstate.MarketState`、`config.Spec` 获取 Runtime 资源；缺依赖时返回错误或中性值，不读包级状态。
 - **web**：`web/live/access/auth.go` 从 Runtime 的配置快照（`Accounts` 与 `APIServer.Users`）构造登录用户；`web/dev` 调 `config.WriteConfigAtomic`、`config.MergeConfigPaths`、`config.LoadSpec`/`GetConfig`（只解析，不安装）。
@@ -356,9 +356,9 @@ run_policy:
 
 ### 新增 CLI 参数
 
-1. 在 `config/cmd_types.go` 的 `CmdArgs` 加字段。
-2. 若需要覆盖 YAML，在 `config/args.go` 的 `applyCLIOrigins` 中加分支（记录为 `Kind="cli"`），并在同文件的 `applyArguments` 中同步。
-3. 若参数需要 `Raw` 字符串拆分，在 `CmdArgs.Init()`（`config/cmd_biz.go`）中处理。
+1. 在 `cli/<group>` 里对应命令的 `Options` 加字段并在 `Bind` 绑定（可复用 `cli/cmdkit` 的 flag 组）；要覆盖 YAML 的，字段加到 `config.LoadOptions`。
+2. 若需要覆盖 YAML，在 `config/overrides.go` 的 `applyCLIOrigins` 中加分支（记录为 `Kind="cli"`），并在同文件的 `applyArguments` 中同步。
+3. 若参数需要字符串拆分（`--pairs`/`--timeframes`），在 `LoadOptions.Init()`（`config/log_options.go`）中处理。
 4. 注意 `ExplicitFlags`：只有显式指定才覆盖 YAML 的零值。
 
 ### 新增引擎或策略字段

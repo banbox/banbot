@@ -23,10 +23,10 @@ const modPath = "github.com/banbox/banbot"
 // unless listed explicitly.
 //
 //	L0 foundation  L1 market facts  L2 data base  L3 data/execution
-//	L4 factor      L5 trading biz   L6 runtime    L7 entry/web
+//	L4 factor      L5 trading biz   L6 runtime    L7 cli/entry/web
 //	L8 lab (research toolbox, never imported by production packages)
 var layerOf = map[string]int{
-	"": 7, "cmd": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
+	"": 7, "cmd": 7, "cli": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
 	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools/dataio": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
 	"script": 5, "script/stratjs": 5, "strat": 5, "strat/engine": 5, "strat/kit": 5, "strat/perf": 5,
@@ -45,6 +45,8 @@ var layerOf = map[string]int{
 // sidewaysForbidden lists same-layer edges that must not exist (plan §4).
 var sidewaysForbidden = map[edge]bool{
 	{"config", "llm"}:           true, // config types must not depend on the LLM package
+	{"entry", "cli"}:            true, // the command line sits above the composition root: cli imports entry, never the reverse
+	{"web", "cli"}:              true, // the Web server is started by the command line, it never reaches back into it
 	{"biz", "rpc"}:              true, // business layer goes through a notify port
 	{"script/hosts", "opt"}:     true,
 	{"script/hosts", "web"}:     true, // prefix: script/hosts must not import web/*

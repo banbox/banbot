@@ -26,11 +26,11 @@ type BacktestFactory func(
     snapshot *config.Spec, isOpt bool, outDir string,
 ) (*BackTest, func(), *errs.Error)
 
-func RunOptimize(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
-func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
-func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
-func CollectOptLog(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
-func RunSimBT(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
+func RunOptimize(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error
+func RunBTOverOpt(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error
+func RunRollBTPicker(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error
+func CollectOptLog(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error
+func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error
 ```
 
 这些入口均需注入 Snapshot 和隔离工厂。工厂为每轮创建独立 Runtime，返回 cleanup；运行器完成后调用 cleanup，失败也必须释放资源。派生 Snapshot 复制时间范围、pairs 和 policies，不能让不同试验共享可变账户/钱包状态。

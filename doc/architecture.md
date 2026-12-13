@@ -13,7 +13,7 @@
 | 层 | 包 |
 |---|---|
 | L8 | `lab`（研究工具箱，生产包不得 import）、`internal/testenv` |
-| L7 | 根包（`main.go`）、`cmd`、`entry`、`web`、`research`、`packaging`、`scripts` |
+| L7 | 根包（`main.go`）、`cmd`、`cli`（在 `entry` 之上）、`entry`、`web`、`research`、`packaging`、`scripts` |
 | L6 | `runtime` |
 | L5 | `audit`、`biz`、`preflight`、`control`、`tools/dataio`、`goods`、`live`、`opt`、`rpc`、`runtimeplan`、`script`、`script/stratjs`、`strat`、`strat/engine`、`strat/kit`、`strat/perf` |
 | L4 | `factor` |
@@ -42,7 +42,7 @@
 ### 目录总览
 
 ```
-main.go, cmd/          入口；entry/ 是组合根（RunPlan、Launcher、Engine 注册），entry/datadir
+main.go, cmd/, cli/   入口；cli/<group> 是命令与 flag；entry/ 是组合根（RunPlan、Launcher、Engine 注册），entry/datadir
 runtime/, rtenv/       Process→Runtime 所有权；不可变 rtenv.Env；runtime.Exec(local|shared|hub)
 strat/                 策略 SDK（Spec+Handlers、OnData、选项式 Enter/Exit）；strat/engine 状态与派发；strat/kit 会话算法
 biz/{dashboard,account,rolls,orders,trader}, control/   订单门面、账户抽象、换月、远程命令与审批
@@ -106,7 +106,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | 执行模式类型化 | 已完成（W4-EXEC）。`runtime.Exec`(local/shared/hub)、`lifecycle`、`rtenv.AccountBook`、`biz.Account`+可选钩子；legacy 文件因仍承载独有行为，折叠重命名而非删除 |
 | 清除包级可变状态 | **部分完成**。评审时 188 个在函数内被写的包级变量，现登记 144 项且只许减少；`runtime` 中 `liveHooks/notifiers/perfTrackers/signalPush` 仍是以 Runtime 为键的进程级 map，`entry` 脚本全局归入 `scriptShared`。未引入自定义 analyzer，改用 AST 白名单测试 |
 | 横切统一（XC-7） | **部分完成**。规则已有测试，strat/factor/exg/execution(ledger,hub,venue) 与非 orm 树已清理；orm/biz 树余下的白名单项由 W9-ORMKIT 与后续清理 |
-| `CmdArgs` | 留在 `config`，没有拆成每命令 `Options`：data/orm/biz/opt 也消费它，拆分收益小于改动面（ENT-6 未做） |
+| `CmdArgs` | 已完成（W10-CLI）。删除；`config` 只留 `LoadOptions`（加载器覆盖项）与 `LogOptions`，每个命令在 `cli/<group>` 有自己的 `Options`（`Bind/Validate`） |
 | 配置 | 已完成（W6-CONFIG）。`Raw → Spec` 两层，结构体 tag 驱动校验、默认值、JSON Schema 与键参考；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除 |
 
 ### C. 包边界重划
@@ -121,7 +121,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | `data` | 已完成（W7-DATAPKG）。根包保留 `RuntimeDeps` 与 feeder 核心（与 `DBSeriesFeeder`/`BarWindowCache` 白盒耦合）；`tools` 移出库包 |
 | `biz` + `control` | 已完成（W7-BIZPKG）；`live` 包保留外壳/cron/`scriptsignal`，未并入 runtime |
 | `web/dev` → 适配层 + `web/workspace` | **部分完成**。业务进入 `web/workspace/*` 15 个子包，各适配包 ≤3k 行；`web/dev` 合计仍约 8k 行（目标 ≤5k） |
-| `entry` → `cli/<group>` | **未做**（见 B） |
+| `entry` → `cli/<group>` | 已完成（W10-CLI）。命令、flag、JSON 查询与 MCP 客户端工具在 `cli/*`；`entry` 只留组合根与类型化入口，`cli` 在 `entry` 之上 |
 | `utils` 解散 | 已完成（W4-EDGES） |
 | `exg` 拆 4 包 | **部分完成**（W8-EXG）。banbot 侧已拆；`VenueExchange` 兼容层由 `banexg.BanExchange` 全接口强制，须 banexg 联动，见 §6 |
 | `llm` 并入 `web/agent/model` | **未做**：`llm` 仍是独立根包，但 `config→llm` 反向边已消除 |
@@ -208,7 +208,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
    - `LastPriceFetcher` 的 tickers 回退；
    - `RuleSource`（场所直接给出 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则。
 2. **BIZ-8 运行模式分叉**：是否引入 `BarPolicy`（把 `biz/trader` 的 `backtestMode()/liveMode()` 与串行/并行两条分发收成一条流水线）。收益是消重复，风险在回测热路径；当前未排期。
-3. **ENT-6 CLI 结构**：是否把命令拆成 `cli/<group>` 并把 MCP 安装工具移出 `entry`（15 个 `mcp_*` 文件）。纯机械迁移但改动面大；`CmdArgs` 是否从 `config` 拆出取决于此。
+3. **ENT-6 CLI 结构**：已由 W10-CLI 完成，不再待决。
 4. **`TSOrderMgr` 统一（BIZ-1）**：目前保留 Shared 与 Hub 两种提交语义；若要统一，需要先决定混合回放中 TP 触发时机允许改变，以及回放热路径是否接受 journal 写。
 5. **进程级状态的最后一批**：`runtime` 中以 Runtime 为键的 map（`liveHooks/notifiers/perfTrackers/signalPush`）是否改为 Runtime 字段，以及 `globals_allowlist.txt` 其余 144 项的清理节奏。
 6. **进行中、完成后需回填的项**：W8-STORE（EXE-11）、W8-LONGFN（复杂度门禁 + 长函数）、W9-SDKFACET（StratJob 作者面 facet 重组）、W9-BOUNDARY2（剩余直接依赖 execution 内部类型的调用方）、W9-ORMKIT（orm 测试夹具移出生产包、WAL 敏感长函数、orm 树 XC-7 清理）。完成后更新 [progress.md](arch_review/progress.md) 与对应模块的状态表。
@@ -232,7 +232,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | [web](arch_review/web.md)（WEB，12 条） | 9 | 3 | 0 | 0 |
 | [横切](arch_review/xcut.md)（XC，12 条） | 7 | 5 | 0 | 0 |
 
-“有意不做”的决策没有单独占一行：它们体现在“部分完成”的说明里（撮合分离、`TSOrderMgr` 未合并、保留内存存储后端、`CmdArgs` 留在 config、因子 `Run`/`Live` 步进核未合并）。
+“有意不做”的决策没有单独占一行：它们体现在“部分完成”的说明里（撮合分离、`TSOrderMgr` 未合并、保留内存存储后端、因子 `Run`/`Live` 步进核未合并）。
 
 ---
 

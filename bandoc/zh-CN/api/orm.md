@@ -611,21 +611,21 @@ target := items[0] // target.ID 即 sid
 - `*KlineAgg` - K线聚合配置
 
 ### SyncKlineTFsWithDeps
-`SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *utils.StagedPrg) *errs.Error` 同步不同时间周期的K线数据，只使用 `deps` 提供的查询句柄、品种和交易所工厂。
+`SyncKlineTFsWithDeps(opts KlineSyncOptions, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error` 同步不同时间周期的K线数据，只使用 `deps` 提供的查询句柄、品种和交易所工厂。
 
 参数：
-- `args *config.CmdArgs` - 命令行参数
+- `opts` - 选项（`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`）
 - `deps KlineSyncDeps` - `Context`、`Queries`、`Symbols []*Instrument`、`ExchangeFactory`、`ConfirmAll`、`Logger`
-- `pb *utils.StagedPrg` - 进度条
+- `pb *cliui.StagedPrg` - 进度条
 
 返回：
 - `*errs.Error` - 错误信息
 
 ### CalcAdjFactorsWithExchange
-`CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` 用指定交易所计算价格调整因子。
+`CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` 用指定交易所计算价格调整因子。
 
 参数：
-- `args *config.CmdArgs` - 命令行参数
+- `opts` - 选项（`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`）
 - `exchange banexg.BanExchange` - 交易所接口
 - `calculators ...AdjFactorCalculator` - 可选复权因子计算器
 
@@ -644,7 +644,7 @@ target := items[0] // target.ID 即 sid
 - `outputDir string` - 输出目录
 - `numWorkers int` - 工作线程数
 - `deps KDataTransferDeps` - 存储与品种目录
-- `pb *utils.StagedPrg` - 进度条
+- `pb *cliui.StagedPrg` - 进度条
 
 返回：
 - `*errs.Error` - 错误信息
@@ -656,7 +656,7 @@ target := items[0] // target.ID 即 sid
 - `dataDir string` - 数据目录
 - `numWorkers int` - 工作线程数
 - `deps KDataTransferDeps` - 存储与品种目录
-- `pb *utils.StagedPrg` - 进度条
+- `pb *cliui.StagedPrg` - 进度条
 
 返回：
 - `*errs.Error` - 错误信息
