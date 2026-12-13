@@ -138,7 +138,7 @@ func runWebWithFactory(ag *common.CmdArgs, factory ServerFactory) error {
 	app := base.NewGuardedApp(ag.Password)
 	if !server.SetupOnly {
 		base.RegApiKline(app.Group("/api/kline"), *server.Data, op.FiberOptions{})
-		base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
+		base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir(), op.FiberOptions{})
 		hub := base.NewWsHub(server.Data)
 		defer func() { hub.Close(); hub.Join() }()
 		base.RegApiWebsocketWithHub(app.Group("/api/ws"), hub)

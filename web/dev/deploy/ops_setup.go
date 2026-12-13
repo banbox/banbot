@@ -87,7 +87,7 @@ func (s *Handlers) SetupOps() []op.Op {
 
 // RegSetupAPI mounts the setup operations behind the same-origin guard.
 func (s *Handlers) RegSetupAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{base.SameOriginGuard}}, s.SetupOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{base.SameOriginGuard}}, s.SetupOps()...)
 }
 
 // RegisterMCPSetup exposes the setup operations that have an MCP form.
@@ -106,7 +106,7 @@ func (s *Handlers) ConnectService() *connect.Service {
 }
 
 func (s *Handlers) RegConnectAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.CheckAgentLocalRequest}}, s.ConnectOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{s.CheckAgentLocalRequest}}, s.ConnectOps()...)
 }
 
 // ConnectOps are the Web UI routes of the research API keys. Only a person using the Web UI reaches

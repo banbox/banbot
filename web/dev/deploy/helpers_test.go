@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/base"
 	"os"
 	"slices"
 	"sync"
@@ -74,11 +75,11 @@ func regAPI(s *Handlers, api fiber.Router) {
 	p := peersOf(s)
 	s.RegSetupAPI(api)
 	s.RegConnectAPI(api)
-	op.Fiber(api, op.FiberOptions{}, slices.Concat(p.data.SymbolOps(), p.data.DataOps(), p.editor.EditorOps())...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, slices.Concat(p.data.SymbolOps(), p.data.DataOps(), p.editor.EditorOps())...)
 	p.research.RegFactorResearchAPI(api)
 	common.MountOps(api, slices.Concat(p.tasks.TaskOps(), p.bt.BtReportOps(), p.bt.BtExtOps(p.data.DownloadTaskOp()), p.bt.ReportFileOps(), p.research.OptimizeOps()))
 	p.research.RegOptimizeAPI(api)
-	op.Fiber(api, op.FiberOptions{}, p.editor.ScriptOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, p.editor.ScriptOps()...)
 	p.tasks.RegTaskCenterAPI(api)
 	s.RegDeployAPI(api)
 	s.RegPackageAPI(api)

@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"github.com/banbox/banbot/web/base"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
@@ -59,7 +60,7 @@ func (s *Handlers) DeployOps() []op.Op {
 
 // RegDeployAPI mounts the deploy operations behind the local-only guard.
 func (s *Handlers) RegDeployAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.deployment.Guard}}, s.DeployOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{s.deployment.Guard}}, s.DeployOps()...)
 }
 
 // deployResearchInput loads the research configuration of a completed backtest or a successful optimization

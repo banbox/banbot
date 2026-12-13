@@ -2,8 +2,6 @@ package deploy
 
 import (
 	"context"
-	"mime"
-	"net/http"
 	"os"
 
 	"github.com/banbox/banbot/web/base"
@@ -66,26 +64,29 @@ func (s *Handlers) packageOps() []op.Op {
 // RegPackageAPI mounts the package operations and the zip download behind the same-origin guard.
 func (s *Handlers) RegPackageAPI(api fiber.Router) {
 	s.packages.Clean()
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{base.SameOriginGuard}}, s.packageOps()...)
-	api.Get("/deploy_package_file", base.SameOriginGuard, s.getDeployPackageFile)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{base.SameOriginGuard}}, append(s.packageOps(), s.packageFileOp())...)
 }
 
-// getDeployPackageFile streams a finished package zip.
-func (s *Handlers) getDeployPackageFile(c *fiber.Ctx) error {
-	path, status, size, err := s.packages.File(c.Query("id"))
-	if _, ok := err.(*fail.Error); ok {
-		return fiber.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return fiber.ErrNotFound
-	}
-	c.Set(fiber.HeaderContentDisposition, mime.FormatMediaType("attachment", map[string]string{"filename": status.FileName}))
-	c.Set(fiber.HeaderContentType, "application/zip")
-	c.Set("X-Content-Type-Options", "nosniff")
-	return c.Status(http.StatusOK).SendStream(file, int(size))
+type packageFileIn struct {
+	ID string `json:"id" query:"id" validate:"required"`
+}
+
+// packageFileOp streams a finished package zip.
+func (s *Handlers) packageFileOp() op.Op {
+	return common.Bind(s, common.ReadMeta("get_deploy_package_file", "/deploy_package_file", "Download a finished server deployment package"),
+		func(_ context.Context, in packageFileIn) (op.Reply, error) {
+			path, status, size, err := s.packages.File(in.ID)
+			if _, ok := err.(*fail.Error); ok {
+				return nil, fiber.ErrNotFound
+			} else if err != nil {
+				return nil, err
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				return nil, fiber.ErrNotFound
+			}
+			return op.Stream{ContentType: "application/zip", Filename: status.FileName, NoSniff: true, Size: int(size), Body: file}, nil
+		})
 }
 
 // RegisterMCPPackageStatus exposes the package status read as a tool.

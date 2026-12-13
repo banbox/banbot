@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/basicauth"
@@ -206,4 +207,11 @@ func HasDesktopSession() bool {
 		return true
 	}
 	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+}
+
+// OwnerPrincipal is the caller of a developer Web route: the owner of the machine, at the highest level, with the
+// same-origin verdict of the request. The guarded app has already authenticated the request, so every dev route
+// mounts its operations with this resolver; nothing is granted by omitting one.
+func OwnerPrincipal(c *fiber.Ctx) (op.Principal, error) {
+	return op.Principal{Level: op.Edit, IP: c.IP(), SameOrigin: SameOrigin(c)}, nil
 }

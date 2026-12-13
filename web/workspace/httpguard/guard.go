@@ -53,7 +53,7 @@ func strictQuery(allowed []string) fiber.Handler {
 func MountStrict(api fiber.Router, ops []StrictOp, guards ...fiber.Handler) {
 	for _, item := range ops {
 		before := append(append([]fiber.Handler(nil), guards...), strictQuery(item.Allowed))
-		op.Fiber(api, op.FiberOptions{Before: before}, item.Op)
+		op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: before}, item.Op)
 	}
 }
 

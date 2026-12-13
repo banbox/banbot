@@ -34,12 +34,7 @@ func MountOps(api fiber.Router, ops []op.Op) {
 			plain = append(plain, o)
 		}
 	}
-	op.Fiber(api, op.FiberOptions{Principal: devPrincipal}, plain...)
-	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{base.SameOriginGuard}}, guarded...)
-	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{base.SameOriginGuard, base.JSONOnly}}, jsonOnly...)
-}
-
-// devPrincipal is the caller of a dev route: the dashboard owner, with the same-origin verdict of the request.
-func devPrincipal(c *fiber.Ctx) (op.Principal, error) {
-	return op.Principal{Level: op.Edit, IP: c.IP(), SameOrigin: base.SameOrigin(c)}, nil
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, plain...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{base.SameOriginGuard}}, guarded...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{base.SameOriginGuard, base.JSONOnly}}, jsonOnly...)
 }

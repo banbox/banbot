@@ -1,10 +1,13 @@
 package dev
 
 import (
+	"github.com/banbox/banbot/web/base"
 	"time"
 
+	"github.com/banbox/banbot/web/dev/common"
 	ddata "github.com/banbox/banbot/web/dev/data"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/httpguard"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 )
@@ -17,21 +20,19 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	if s.SetupOnly {
 		return
 	}
-	op.Fiber(api, op.FiberOptions{}, s.readOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, s.readOps()...)
 	api.Get("/ws", websocket.New(s.onWsDev))
 	s.research.RegFactorResearchAPI(api)
-	api.Get("/bt_html", s.backtest.GetBtHtml)
-	api.Get("/download", s.backtest.HandleDownload)
-	api.Get("/compare_assets", s.backtest.GetCompareAssets)
+	common.MountOps(api, s.backtest.ReportFileOps())
 	s.regBtOps(api)
 	s.research.RegOptimizeAPI(api)
 	s.regAgentAPI(api)
-	op.Fiber(api, op.FiberOptions{}, s.editor.ScriptOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, s.editor.ScriptOps()...)
 	s.tasks.RegTaskCenterAPI(api)
 	s.deploy.RegDeployAPI(api)
 	s.deploy.RegPackageAPI(api)
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{ddata.DiagnosticGuard(), ddata.LimitBody(ddata.SeriesDownloadBodyLimit)}}, s.data.DiagnosticOps()...)
-	ddata.MountStrictWith(api, s.data.AuditOps(), ddata.DiagnosticGuard())
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{httpguard.Guard(), httpguard.LimitBody(ddata.SeriesDownloadBodyLimit)}}, s.data.DiagnosticOps()...)
+	httpguard.MountStrict(api, s.data.AuditOps(), httpguard.Guard())
 }
 
 func (s *DevServer) onWsDev(c *websocket.Conn) {

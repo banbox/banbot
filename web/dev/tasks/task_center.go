@@ -5,6 +5,7 @@ import (
 	"github.com/banbox/banbot/web/dev/common"
 	ddata "github.com/banbox/banbot/web/dev/data"
 	dedit "github.com/banbox/banbot/web/dev/editor"
+	"github.com/banbox/banbot/web/op"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/gofiber/fiber/v2"
 )
@@ -23,7 +24,7 @@ type taskCenterDetail struct {
 }
 
 func (s *Handlers) RegTaskCenterAPI(api fiber.Router) {
-	api.Get("/task_artifact", s.editor.GetBuildArtifact)
+	common.MountOps(api, []op.Op{s.editor.BuildArtifactOp()})
 }
 
 func (s *Handlers) researchTaskLog(task *ormu.Task) (string, bool) {

@@ -61,3 +61,24 @@ func TestReplyRoutesAreCheckedByTheAdapter(t *testing.T) {
 		})
 	}
 }
+
+// Mounting an operation above Read without a Principal resolver fails at startup instead of granting the
+// level to every caller.
+func TestFiberRefusesWriteOperationWithoutPrincipal(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("mount without a Principal resolver did not panic")
+		}
+	}()
+	Fiber(fiber.New(), FiberOptions{}, replyOp(Edit))
+}
+
+func TestFiberServesReadOperationWithoutPrincipal(t *testing.T) {
+	app := fiber.New()
+	Fiber(app, FiberOptions{}, replyOp(Read))
+	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, "/file?name=a.txt", nil))
+	if err != nil || rsp.StatusCode != http.StatusOK {
+		t.Fatalf("status %v err %v", rsp, err)
+	}
+	rsp.Body.Close()
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/workspace/httpguard"
 	"io"
 	"net/http"
@@ -59,7 +60,7 @@ func newSeriesDownloadTestServer(t *testing.T) (*Handlers, *fiber.App) {
 		Has: map[string]map[string]int{banexg.MarketSpot: {banexg.ApiFetchOHLCV: banexg.HasOk}},
 	}))
 	app := fiber.New()
-	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Before: []fiber.Handler{httpguard.LimitBody(SeriesDownloadBodyLimit)}}, s.seriesDownloadOp())
+	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{httpguard.LimitBody(SeriesDownloadBodyLimit)}}, s.seriesDownloadOp())
 	common.MountOps(app.Group("/api/dev"), []op.Op{s.DownloadTaskOp()})
 	return s, app
 }

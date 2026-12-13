@@ -15,7 +15,9 @@ import (
 // FiberOptions configures the routes Fiber registers.
 type FiberOptions struct {
 	// Principal resolves the caller of a request, after the route's own
-	// authentication middleware ran. Nil grants the highest level without an account.
+	// authentication middleware ran. It may be nil only for Read operations: mounting an
+	// operation that needs a higher level without a resolver panics at startup, so a
+	// forgotten Principal can never grant a write.
 	Principal func(c *fiber.Ctx) (Principal, error)
 	// Before runs ahead of the adapter for every route (same-origin and similar guards).
 	Before []fiber.Handler
@@ -32,6 +34,9 @@ func Fiber(router fiber.Router, opts FiberOptions, ops ...Op) {
 		if meta.Path == "" {
 			continue
 		}
+		if opts.Principal == nil && meta.Level > Read {
+			panic("op.Fiber: operation " + meta.Name + " needs a Principal resolver for its permission level")
+		}
 		handlers := append(append([]fiber.Handler(nil), opts.Before...), fiberHandler(o, opts))
 		router.Add(meta.Method, meta.Path, handlers...)
 	}
@@ -44,7 +49,7 @@ func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
 			// replies that carry secrets must not be cached, failures included
 			c.Set(fiber.HeaderCacheControl, "no-store")
 		}
-		p := Principal{Level: mcp.Trade}
+		p := Principal{Level: Read}
 		if opts.Principal != nil {
 			var err error
 			if p, err = opts.Principal(c); err != nil {
