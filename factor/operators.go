@@ -205,7 +205,7 @@ func crossSection(node compiledNode, index int, snapshot *Snapshot, rc *roundCol
 				result[p.pos] = Numeric{math.NaN(), Null}
 				continue
 			}
-			key, err := contentHash(raw)
+			key, err := ContentHash(raw)
 			if err != nil {
 				result[p.pos] = Numeric{math.NaN(), NotNumeric}
 				continue

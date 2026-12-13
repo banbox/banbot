@@ -37,8 +37,8 @@ func TestSectorCodeOnlyClassifiesCrypto(t *testing.T) {
 	// the asset classes derive from identity: they are not part of the snapshot content hash
 	a, b := spec, spec
 	b.Assets = nil
-	ha, err1 := contentHash(a)
-	hb, err2 := contentHash(b)
+	ha, err1 := ContentHash(a)
+	hb, err2 := ContentHash(b)
 	if err1 != nil || err2 != nil || ha != hb {
 		t.Errorf("Assets must not change the content hash: %v %v %s %s", err1, err2, ha, hb)
 	}

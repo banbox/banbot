@@ -40,7 +40,7 @@ func (f MembershipFilter) Filter(src MembershipSource, sids []int32, tMS int64) 
 // continue. The version changes with the eligible set.
 func MembershipUniverse(base Universe, src MembershipSource, filter MembershipFilter, tMS int64) Universe {
 	if src == nil || !filter.Enabled() {
-		return cloneUniverse(base)
+		return CloneUniverse(base)
 	}
 	out := Universe{Static: false}
 	out.Investable = filter.Filter(src, sortedSIDs(base.Investable), tMS)
@@ -53,6 +53,6 @@ func MembershipUniverse(base Universe, src MembershipSource, filter MembershipFi
 }
 
 func membershipVersion(base string, investable, reference []int32) string {
-	hash, _ := contentHash(struct{ Investable, Reference []int32 }{investable, reference})
+	hash, _ := ContentHash(struct{ Investable, Reference []int32 }{investable, reference})
 	return base + "#members-" + hash[:12]
 }

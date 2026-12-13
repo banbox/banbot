@@ -71,7 +71,7 @@ func TestHashAdversarialTypes(t *testing.T) {
 	cases["shared"] = map[string]any{"a": shared, "b": shared}
 	for name, v := range cases {
 		w, we := legacyContentHash(v)
-		g, ge := contentHash(v)
+		g, ge := ContentHash(v)
 		if (we == nil) != (ge == nil) || w != g {
 			t.Errorf("%s: legacy=%q/%v new=%q/%v", name, w, we, g, ge)
 		}
@@ -141,7 +141,7 @@ func TestHashConcurrentCalls(t *testing.T) {
 	for i := 0; i < 16; i++ {
 		go func() {
 			for j := 0; j < 2000; j++ {
-				g, _ := contentHash(rec)
+				g, _ := ContentHash(rec)
 				if g != want {
 					t.Error("concurrent mismatch")
 					break

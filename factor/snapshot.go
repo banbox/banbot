@@ -166,11 +166,11 @@ func Freeze(spec SnapshotSpec, records []VersionRecord, requirements []Requireme
 			return nil, err
 		}
 		if exists && previous.EventTime == row.EventTime && previous.Revision == row.Revision {
-			a, err := contentHash(previous)
+			a, err := ContentHash(previous)
 			if err != nil {
 				return nil, err
 			}
-			b, err := contentHash(copy)
+			b, err := ContentHash(copy)
 			if err != nil {
 				return nil, err
 			}
@@ -216,7 +216,7 @@ func Freeze(spec SnapshotSpec, records []VersionRecord, requirements []Requireme
 	sortStreams(snapshot.status.Arrived)
 	sortStreams(snapshot.status.Invalid)
 	snapshot.status.Ready = len(requirements) > 0 && len(snapshot.status.Expected) == len(snapshot.status.Arrived) && len(snapshot.status.Invalid) == 0
-	snapshot.id, err = contentHash(struct {
+	snapshot.id, err = ContentHash(struct {
 		Spec         SnapshotSpec
 		Rows         map[StreamKey]VersionRecord
 		Requirements []Requirement

@@ -151,7 +151,7 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 	if s.contextHash != "" && s.contextHash != contextHash {
 		return Frame{}, errors.New("factor: computation source/schema identity changed; new session required")
 	}
-	universeHash, err := contentHash(snapshot.spec.Universe)
+	universeHash, err := ContentHash(snapshot.spec.Universe)
 	if err != nil {
 		return Frame{}, err
 	}
@@ -368,14 +368,14 @@ func (p *Plan) snapshotIdentity(snapshot *Snapshot) (string, error) {
 				refSIDs[sym] = sid
 			}
 		}
-		contextHash, err = contentHash(struct {
+		contextHash, err = ContentHash(struct {
 			Schemas, SourceVersions map[string]string
 			Adjustment, Visibility  string
 			TrackedQuotesOnly       bool
 			ReferenceSIDs           map[string]int32
 		}{snapshot.spec.Schemas, snapshot.spec.SourceVersions, snapshot.spec.AdjustmentVersion, snapshot.spec.VisibilityPolicy, snapshot.spec.TrackedQuotesOnly, refSIDs})
 	} else {
-		contextHash, err = contentHash(struct {
+		contextHash, err = ContentHash(struct {
 			Schemas, SourceVersions map[string]string
 			Adjustment, Visibility  string
 			TrackedQuotesOnly       bool

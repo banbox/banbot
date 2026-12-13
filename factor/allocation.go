@@ -84,7 +84,7 @@ func NewPortfolioTarget(spec PortfolioSpec, allocations map[int32]Allocation) (*
 		owned[sid] = a
 	}
 	p := &PortfolioTarget{spec: spec, allocations: owned}
-	p.id, err = contentHash(struct {
+	p.id, err = ContentHash(struct {
 		Version     int
 		Spec        PortfolioSpec
 		Allocations map[int32]Allocation

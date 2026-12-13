@@ -172,7 +172,7 @@ func TestContentHashMatchesLegacy(t *testing.T) {
 	for i := 0; i < 20000; i++ {
 		v := randomValues(r)
 		want, werr := legacyContentHash(v)
-		got, gerr := contentHash(v)
+		got, gerr := ContentHash(v)
 		if (werr == nil) != (gerr == nil) || want != got {
 			t.Fatalf("map %d hash mismatch %v/%v %v", i, want, got, v)
 		}
@@ -180,14 +180,14 @@ func TestContentHashMatchesLegacy(t *testing.T) {
 		rec.Series.Values = v
 		rec.Series.Source = "kline"
 		w2, _ := legacyContentHash(rec)
-		g2, _ := contentHash(rec)
+		g2, _ := ContentHash(rec)
 		if w2 != g2 {
 			t.Fatalf("record %d hash mismatch", i)
 		}
 	}
 	probe := hashProbe{A: 3, b: map[string]any{"x": 1.0}, C: []any{1, "a"}}
 	w, _ := legacyContentHash(probe)
-	g, _ := contentHash(probe)
+	g, _ := ContentHash(probe)
 	if w != g {
 		t.Fatal("unexported map field hash mismatch")
 	}
@@ -238,7 +238,7 @@ func BenchmarkContentHashRecord(b *testing.B) {
 	rec.Series.Values = map[string]any{"close": 100.25, "open": 100.0, "high": 101.0, "low": 99.5, "volume": 12345.5}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if _, err := contentHash(rec); err != nil {
+		if _, err := ContentHash(rec); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -294,8 +294,8 @@ func TestRecordHasherMatchesLegacy(t *testing.T) {
 		if (werr == nil) != (gerr == nil) || string(got[:]) != want {
 			t.Fatalf("record %d digest mismatch\nwant %s\ngot  %s\n%+v", i, want, got[:], rec)
 		}
-		if via, _ := contentHash(rec); via != want {
-			t.Fatalf("record %d contentHash mismatch", i)
+		if via, _ := ContentHash(rec); via != want {
+			t.Fatalf("record %d ContentHash mismatch", i)
 		}
 	}
 	if !recordLayout.ok {

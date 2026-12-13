@@ -298,7 +298,7 @@ func (h *RecordHasher) Digest(r *VersionRecord) ([sha256.Size * 2]byte, error) {
 		hex.Encode(out[:], sum[:])
 		return out, nil
 	}
-	s, err := contentHash(*r)
+	s, err := ContentHash(*r)
 	if err != nil {
 		return out, err
 	}
@@ -319,7 +319,7 @@ func canonicalRecord(buffer *bytes.Buffer, r *VersionRecord) bool {
 	return true
 }
 
-// contentHashRecord is contentHash for a VersionRecord value.
+// contentHashRecord is ContentHash for a VersionRecord value.
 func contentHashRecord(r VersionRecord) (string, bool) {
 	h := recordHasherPool.Get().(*RecordHasher)
 	defer recordHasherPool.Put(h)

@@ -594,7 +594,7 @@ func TestPanelFromFramesMatchesFinPanel(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))
 	timelines := map[int32]*orm.FinTimeline{}
 	for _, sid := range sids[:2] {
-		timelines[sid] = mustTimeline(t, sid, orm.FinIncome, orm.FinPeriodQuarter, []string{"net_income"}, randomFinRows(rng, snapshots[0].spec.GridTime-5*finTestHour, snapshots[29].spec.GridTime, 6))
+		timelines[sid] = mustTimeline(t, sid, orm.FinIncome, orm.FinPeriodQuarter, []string{"net_income"}, randomFinRows(rng, snapshots[0].Spec().GridTime-5*finTestHour, snapshots[29].Spec().GridTime, 6))
 	}
 	plan, _ := New().Add("price", Field("prices", "close", "1h")).Add("g", Fin(orm.FinIncome, orm.FinPeriodQuarter, "net_income@growth", "1h", 0)).Compile()
 	source := orm.FinSource(orm.FinIncome, orm.FinPeriodQuarter)
@@ -605,7 +605,7 @@ func TestPanelFromFramesMatchesFinPanel(t *testing.T) {
 	times := make([]int64, len(snapshots))
 	dates := make([]int32, len(snapshots))
 	for i, snapshot := range snapshots {
-		times[i], dates[i] = snapshot.spec.GridTime, int32(20240101+i)
+		times[i], dates[i] = snapshot.Spec().GridTime, int32(20240101+i)
 	}
 	grid, err := NewPanelGridFromTimes("hourly", dates, times)
 	if err != nil {

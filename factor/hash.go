@@ -134,7 +134,7 @@ func cloneValues(values map[string]any) (map[string]any, error) {
 		return copied, nil
 	}
 	// Hash validates acyclic supported contents before recursive cloning.
-	if _, err := contentHash(values); err != nil {
+	if _, err := ContentHash(values); err != nil {
 		return nil, err
 	}
 	v, err := cloneValue(reflect.ValueOf(values))
@@ -183,7 +183,7 @@ var hashBufPool = sync.Pool{New: func() any { return bytes.NewBuffer(make([]byte
 
 // ContentHash fingerprints concrete types and values, including missing versus
 // NULL fields, using the same canonical encoding as immutable version stores.
-func contentHash(value any) (string, error) {
+func ContentHash(value any) (string, error) {
 	if r, ok := value.(VersionRecord); ok {
 		if digest, ok := contentHashRecord(r); ok {
 			return digest, nil

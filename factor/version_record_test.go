@@ -52,11 +52,11 @@ func TestCloneVersionRecordValidationAndOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copyHash, err := contentHash(copy)
+	copyHash, err := ContentHash(copy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	storeHash, err := contentHash(rows[0])
+	storeHash, err := ContentHash(rows[0])
 	if err != nil {
 		t.Fatal(err)
 	}

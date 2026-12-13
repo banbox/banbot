@@ -65,7 +65,7 @@ func (p *Plan) BatchWith(snapshots []*Snapshot, maxRows int, inputs SideInputs) 
 		if snapshot.spec.DecisionTime <= lastTime || snapshot.spec.GridTime <= lastGrid {
 			return nil, errors.New("factor: batch times must strictly increase")
 		}
-		currentUniverse, err := contentHash(snapshot.spec.Universe)
+		currentUniverse, err := ContentHash(snapshot.spec.Universe)
 		if err != nil {
 			return nil, err
 		}

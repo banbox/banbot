@@ -410,7 +410,7 @@ func Compile(outputs map[string]*Node) (*Plan, error) {
 			spec.WarmupLength = max(spec.WarmupLength, dependencyWarmup)
 			spec.StateRetention = max(spec.StateRetention, 1)
 		}
-		id, err := contentHash(struct {
+		id, err := ContentHash(struct {
 			Spec         NodeSpec
 			Dependencies []string
 		}{spec, dependencyIDs})
@@ -474,7 +474,7 @@ func Compile(outputs map[string]*Node) (*Plan, error) {
 		stageNodes[i] = s.nodes
 	}
 	var err error
-	plan.hash, err = contentHash(struct {
+	plan.hash, err = ContentHash(struct {
 		Nodes   []string
 		Stages  [][]int
 		Outputs map[string]int
@@ -563,7 +563,7 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 	if spec.UniverseTransitionPolicy != "continue-per-asset" {
 		return errors.New("factor: unsupported universe transition policy")
 	}
-	if _, err := contentHash(spec.Parameters); err != nil {
+	if _, err := ContentHash(spec.Parameters); err != nil {
 		return err
 	}
 	for _, value := range spec.Parameters {

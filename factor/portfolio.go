@@ -73,7 +73,7 @@ func NewTargetPortfolio(spec PortfolioSpec, targets map[int32]float64) (*TargetP
 	spec.Diagnostics = slices.Clone(spec.Diagnostics)
 	p := &TargetPortfolio{spec: spec, targets: maps.Clone(targets)}
 	var err error
-	p.id, err = contentHash(struct {
+	p.id, err = ContentHash(struct {
 		Spec    PortfolioSpec
 		Targets map[int32]float64
 	}{spec, p.targets})

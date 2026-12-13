@@ -27,7 +27,7 @@ func NewLifecyclePolicy(config PortfolioPolicyConfig) (PortfolioPolicy, error) {
 	if c.Policy != "lifecycle-v1" {
 		return nil, errors.New("factor: lifecycle factory requires lifecycle-v1")
 	}
-	hash, err := contentHash(c)
+	hash, err := ContentHash(c)
 	return &LifecyclePolicy{c, hash}, err
 }
 

@@ -251,7 +251,7 @@ func (p *LifecyclePolicy) finish(c PortfolioContext, s LifecycleState, target ma
 			return result, err
 		}
 	}
-	result.AcceptanceID, err = contentHash(struct {
+	result.AcceptanceID, err = ContentHash(struct {
 		Spec  PortfolioSpec
 		State json.RawMessage
 	}{c.Spec, raw})
@@ -319,7 +319,7 @@ func (p *LifecyclePolicy) openState(c *PortfolioContext, raw json.RawMessage) (L
 			return s, nil, errors.New("factor: incompatible lifecycle checkpoint; explicit migration required")
 		}
 		if !c.RiskOnly && c.GridTime <= s.LastGrid || c.RiskOnly && c.GridTime <= s.LastRiskGrid && c.LedgerCursor <= s.LedgerCursor {
-			id, err := contentHash(struct {
+			id, err := ContentHash(struct {
 				Spec  PortfolioSpec
 				State json.RawMessage
 			}{c.Spec, raw})

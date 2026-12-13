@@ -118,11 +118,11 @@ func (s *VersionStore) Put(record VersionRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old, exists := s.rows[record.key()]; exists {
-		oldHash, err := contentHash(old)
+		oldHash, err := ContentHash(old)
 		if err != nil {
 			return err
 		}
-		newHash, err := contentHash(copy)
+		newHash, err := ContentHash(copy)
 		if err != nil {
 			return err
 		}
@@ -222,7 +222,7 @@ func (s *VersionStore) Export(path string) (string, error) {
 	}
 	s.mu.RUnlock()
 	sortRecords(rows)
-	hash, err := contentHash(rows)
+	hash, err := ContentHash(rows)
 	if err != nil {
 		return "", err
 	}
@@ -259,7 +259,7 @@ func (s *VersionStore) Export(path string) (string, error) {
 				existingRows = append(existingRows, row)
 			}
 			sortRecords(existingRows)
-			existingHash, hashErr := contentHash(existingRows)
+			existingHash, hashErr := ContentHash(existingRows)
 			if hashErr != nil {
 				return "", hashErr
 			}
@@ -305,7 +305,7 @@ func OpenVersionStore(path string, maxRecords int) (*VersionStore, error) {
 		rows = append(rows, row)
 	}
 	sortRecords(rows)
-	hash, err := contentHash(rows)
+	hash, err := ContentHash(rows)
 	if err != nil {
 		return nil, err
 	}

@@ -132,11 +132,11 @@ func (b *RoundBarrier) Observe(token RoundToken, record VersionRecord, nowMS int
 		return ErrRoundFrozen
 	}
 	if _, exists := round.rows[copy.key()]; exists {
-		oldHash, err := contentHash(round.rows[copy.key()])
+		oldHash, err := ContentHash(round.rows[copy.key()])
 		if err != nil {
 			return err
 		}
-		newHash, err := contentHash(copy)
+		newHash, err := ContentHash(copy)
 		if err != nil {
 			return err
 		}
