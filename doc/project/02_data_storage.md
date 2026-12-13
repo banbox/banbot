@@ -211,7 +211,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | source_catalog.go | `DataSourceCatalog`：数据源注册、工厂、状态；按 Runtime 生成独立实例并经 `BindEnv(Env)` 绑定运行时（`EnvBinder`、`HistoryDownloadController`）；`IsolateDefinitions`（测试隔离静态定义表） |
 | funding_rate_source.go | 内置永续合约资金费率数据源 `FundingRateDataSource`（`funding_rate`，默认 `8h`，表 `funding_rate_8h`，字段 `rate`）：优先通过 `venue.FetchFundingRateArchive` 拉取月度归档、近月回退 `FetchFundingRateHistory`，以 `EndMS=结算时刻` 落库避免前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | refseries_sources.go | 内置数据源 `yield_curve`/`swap_rate`/`fx_rate`（`RefSeriesSource`）：按能力在运行时的数据场所中选源，走通用补齐 |
-| refseries_runner.go | 参考数据的定时同步：`SyncReferenceData`（成分、收益率曲线、汇率、隔夜利息）与 `StartReferenceSync` |
+| refseries_runner.go | 参考数据的定时同步：`SyncReferenceData`（成分、收益率曲线、汇率、隔夜利息）与 `StartReferenceSync`；“近期已同步”记忆是调用方持有的 `RefSyncMemo`（`RefSyncOptions.Memo`，缺省则只在单次运行内记忆，`StartReferenceSync` 为其循环持有一个） |
 | open_interest_source.go | 内置合约持仓量与多空比数据源 `OpenInterestDataSource`（`open_interest`，默认 `5m`，支持 `5m/15m/30m/1h/2h/4h/6h/12h/1d`，表 `open_interest_<tf>`，字段 `oi`/`oi_value`/`top_ls_pos_ratio`/`top_ls_acc_ratio`/`global_ls_ratio`/`taker_ls_vol_ratio`）：经 `venue.FetchDerivativesMetrics` 衔接归档与近端 REST，缺失列存显式 `NULL`，区间 `[T-tfMS, T)`、`EndMS=T` 无前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | price_kline_source.go | 内置合约价格指数 OHLC 数据源 `PriceKlineDataSource`（`mark_kline` / `index_kline` / `premium_kline`，默认 `1m`，支持 `1m..1M` 多周期，表 `<source>_<tf>`，字段 `open`/`high`/`low`/`close`）：优先经 `venue.FetchPriceOHLCVArchive` 拉取归档、近端衔接 `FetchOHLCV(params["price"])`，保留零成交量与负溢价率极值，区间 `[TimeMS, TimeMS+tfMS)`、`EndMS=TimeMS+tfMS` 无前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | func_source.go | 用函数回调注册数据源（`FuncDataSource`，`RegisterFuncDataSource`） |

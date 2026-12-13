@@ -64,7 +64,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 				return err
 			}
 		}
-		if !job.Eng().HasDerivedSubscriptions() {
+		if !engine.Of(job).Eng().HasDerivedSubscriptions() {
 			if err := r.Strategies.ConfigureDerivedJob(r.defaultAccount, job, jobSubs); err != nil {
 				return err
 			}
@@ -112,11 +112,11 @@ func expandLegacyJobSubs(job *strat.StratJob, subs *[]*series.DataSub) ([]*serie
 			expanded = append(expanded, sub)
 			continue
 		}
-		bound, legs, err := job.Eng().ExpandDerivedSub(sub)
+		bound, legs, err := engine.Of(job).Eng().ExpandDerivedSub(sub)
 		if err != nil {
 			return nil, err
 		}
-		if !job.Eng().HasDerivedSubscriptions() {
+		if !engine.Of(job).Eng().HasDerivedSubscriptions() {
 			*subs = append(*subs, legs...)
 		}
 		expanded = append(expanded, bound)

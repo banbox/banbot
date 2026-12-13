@@ -58,8 +58,8 @@ func runArchitectureDualMA(t testing.TB, assets, hours, consumers int) (uint64, 
 				t.Fatal(err)
 			}
 			for _, job := range consumers {
-				fields := job.Eng().SetData(event)
-				job.Eng().DeliverMain(fields)
+				fields := Of(job).Eng().SetData(event)
+				Of(job).Eng().DeliverMain(fields)
 				if bar == hours {
 					big, ok := fields.RawValue("integer")
 					if !ok || big != int64(9007199254740993) || !fields.Has("nullable") || fields.Has("missing") {

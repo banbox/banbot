@@ -21,7 +21,7 @@ func DerivedSpread(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		Spec: strat.Spec{WarmupNum: 1, EachMaxLong: 1, EachMaxShort: -1},
 		Handlers: strat.Handlers{
 			OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-				return []*strat.DataSub{s.DeriveSub(s.TimeFrame, "BTC-ETH")}
+				return []*strat.DataSub{s.Feeds().Derive(s.TimeFrame, "BTC-ETH")}
 			},
 			OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
 				if ev.Role != strat.DataRoleDerived {

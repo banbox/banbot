@@ -1,12 +1,12 @@
 # Factor and cross-sectional API
 
-This page covers `factor`, `factor/expr`, `factor/research` and `factor/runner`. See [Multi-factor strategies](../guide/factor.md) for configuration and workflows.
+This page covers `factor/core` (alias `fcore`), `factor/portfolio` (alias `fportfolio`), `factor/expr`, `factor/research` and `factor/runner`. See [Multi-factor strategies](../guide/factor.md) for configuration and workflows.
 
 Root `backtest` / `trade` dispatch factor, time-series or mixed policies from one YAML `Spec`. Root `research`, `validate --spec`, `explain --spec` and `data archive` provide research, standalone expression compilation and archive conversion. The APIs below embed the factor engine in your own Go program.
 
 | Package | Components | Responsibility |
 | --- | --- | --- |
-| factor | Plan, Session, Batch, VersionStore, Snapshot, Universe, RoundBarrier, TargetPortfolio, PortfolioTarget, PortfolioPolicy | Visibility snapshots, computation and lifecycle proposals |
+| factor/core, factor/portfolio | Plan, Session, Batch, VersionStore, Snapshot, Universe, RoundBarrier, TargetPortfolio, PortfolioTarget, PortfolioPolicy | Visibility snapshots, computation and lifecycle proposals |
 | factor/expr | Spec, Compile, CloneSpec | Startup compilation and complete declaration validation |
 | factor/research | ComboSpec, ICHistory, LabelQueue, ManifestSpec, model/risk/experiment APIs | Matured research and artifacts separated from current inference |
 | factor/backtest | Book | Approximate quantity accounting with allocation support |

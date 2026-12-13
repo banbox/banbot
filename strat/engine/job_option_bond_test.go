@@ -22,7 +22,7 @@ func TestJobBondViewCarryAndYield(t *testing.T) {
 	state := &State{}
 	state.SetBondLoader(func(*orm.Instrument) (strat.BondFacts, bool, error) { return facts, true, nil })
 	job := jobWith(&strat.StratJob{Ins: &orm.Instrument{ID: 1, Symbol: "N", Asset: banexg.AssetBond, Kind: orm.KindSpot}}, strat.Runtime{Host: state})
-	view, ok, err := job.Bond()
+	view, ok, err := job.Facts().Bond()
 	if err != nil || !ok {
 		t.Fatalf("bond: %v %v", ok, err)
 	}
@@ -51,7 +51,7 @@ func TestJobBondViewCarryAndYield(t *testing.T) {
 	if d := view.ModifiedDuration(y, at); d < 3 || d > 4 {
 		t.Fatalf("modified duration %v", d)
 	}
-	if _, ok, _ := (&strat.StratJob{Ins: &orm.Instrument{Asset: banexg.AssetStock}}).Bond(); ok {
+	if _, ok, _ := (&strat.StratJob{Ins: &orm.Instrument{Asset: banexg.AssetStock}}).Facts().Bond(); ok {
 		t.Fatal("a stock is no bond")
 	}
 }
@@ -60,7 +60,7 @@ func TestJobOptionFactsAndAnalytics(t *testing.T) {
 	expiry := utc(2025, 1, 1)
 	job := &strat.StratJob{Ins: &orm.Instrument{ID: 2, Symbol: "C", Asset: banexg.AssetStock, Kind: orm.KindOption, Strike: 100, OptType: banexg.OptionCall,
 		Expiry: expiry, Multiplier: 100, Rules: orm.InsRules{Exercise: "european", Delivery: "cash"}}}
-	o, ok := job.Option()
+	o, ok := job.Facts().Option()
 	if !ok || o.Strike != 100 || o.Multiplier != 100 {
 		t.Fatalf("%+v %v", o, ok)
 	}
@@ -78,7 +78,7 @@ func TestJobOptionFactsAndAnalytics(t *testing.T) {
 	if o.Intrinsic(110) != 10 || o.Intrinsic(90) != 0 || o.Years(expiry+1) != 0 {
 		t.Fatal("intrinsic or years")
 	}
-	if _, ok := (&strat.StratJob{Ins: &orm.Instrument{Kind: orm.KindSpot}}).Option(); ok {
+	if _, ok := (&strat.StratJob{Ins: &orm.Instrument{Kind: orm.KindSpot}}).Facts().Option(); ok {
 		t.Fatal("a spot is no option")
 	}
 }

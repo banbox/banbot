@@ -70,7 +70,7 @@ func TestCorpActionsEndToEndThroughFeeder(t *testing.T) {
 	feed.feedWith(at("2024-03-04 10:00"), func(e *scnEnv) {
 		job := e.deps.Strategies.CollectJobs()[0]
 		job.LongSLPrice = 9
-		if err := job.OpenOrder(&strat.EnterReq{Tag: "buy", LegalCost: 6_000, StopLoss: 9}); err != nil {
+		if err := job.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 6_000, StopLoss: 9}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})

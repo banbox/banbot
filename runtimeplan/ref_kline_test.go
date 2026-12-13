@@ -21,8 +21,8 @@ func TestInspectResolvesRefKlineSubOutsideInitialTradingPairs(t *testing.T) {
 			Handlers: strat.Handlers{
 				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
 					return []*series.DataSub{
-						s.RefKlineSub("BTC", "1d"),
-						s.RefKlineSub("", "4h", 30),
+						s.Feeds().Ref("BTC", "1d"),
+						s.Feeds().Ref("", "4h", 30),
 					}
 				},
 			},
@@ -71,7 +71,7 @@ func TestInspectReportsRefKlineSubOutsideMarketUniverse(t *testing.T) {
 			},
 			Handlers: strat.Handlers{
 				OnDataSubs: func(s *strat.StratJob) []*series.DataSub {
-					return []*series.DataSub{s.RefKlineSub("SOL", "1d")}
+					return []*series.DataSub{s.Feeds().Ref("SOL", "1d")}
 				},
 			},
 		}

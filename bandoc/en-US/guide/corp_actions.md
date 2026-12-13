@@ -75,7 +75,7 @@ OnEvent: func(job *strat.StratJob, evt *strat.Event) {
         }
     }
     // the ledger is the source of the quantity held after the ex-date
-    if exp, ok := job.Exposure(); ok {
+    if exp, ok := job.Facts().Exposure(); ok {
         _ = exp.Long.Qty
     }
 },

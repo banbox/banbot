@@ -147,10 +147,10 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 	var equity float64
 	for _, job := range jobs {
 		if job != nil && job.Ins != nil && job.Ins.Symbol != "" {
-			if job.IsWarmUpState() {
+			if Of(job).IsWarmUpState() {
 				return res
 			}
-			equity = job.AccountEquity()
+			equity = job.Wallet().Equity()
 			break
 		}
 	}
@@ -165,7 +165,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 
 	// Pass 1: full closes, opposite-side reversal closes, and same-side partial reductions.
 	for _, job := range jobs {
-		if job == nil || job.Ins == nil || job.Ins.Symbol == "" || job.IsWarmUpState() {
+		if job == nil || job.Ins == nil || job.Ins.Symbol == "" || Of(job).IsWarmUpState() {
 			continue
 		}
 		sym, sid := job.Ins.Symbol, job.Ins.ID
@@ -182,8 +182,8 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 			targetW = 0
 		}
 
-		longOrders := job.GetOrders(core.OdDirtLong)
-		shortOrders := job.GetOrders(core.OdDirtShort)
+		longOrders := job.Orders().List(core.OdDirtLong)
+		shortOrders := job.Orders().List(core.OdDirtShort)
 		hasLong := len(longOrders) > 0
 		hasShort := len(shortOrders) > 0
 		longWeight := calcJobOrdersNotional(job, longOrders, false) / equity
@@ -192,7 +192,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 
 		if targetW == 0 {
 			if hasLong || hasShort {
-				err := job.CloseOrders(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtBoth})
+				err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtBoth})
 				if err != nil {
 					res.ErrorCount++
 				} else {
@@ -222,7 +222,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 		if !wantShort {
 			// Target is LONG: close any opposite SHORT orders first.
 			if hasShort {
-				err := job.CloseOrders(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtShort})
+				err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtShort})
 				if err != nil {
 					res.ErrorCount++
 				} else {
@@ -263,7 +263,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 			}
 			if diff < 0 {
 				exitRate := clampExitRate((-diff) / longWeight)
-				err := job.CloseOrders(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtLong, ExitRate: exitRate})
+				err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtLong, ExitRate: exitRate})
 				if err != nil {
 					res.ErrorCount++
 				} else {
@@ -297,7 +297,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 
 		// Target is SHORT: close any opposite LONG orders first.
 		if hasLong {
-			err := job.CloseOrders(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtLong})
+			err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtLong})
 			if err != nil {
 				res.ErrorCount++
 			} else {
@@ -338,7 +338,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 		}
 		if diff < 0 {
 			exitRate := clampExitRate((-diff) / shortWeight)
-			err := job.CloseOrders(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtShort, ExitRate: exitRate})
+			err := job.Orders().Close(&strat.ExitReq{Tag: tag, Dirt: core.OdDirtShort, ExitRate: exitRate})
 			if err != nil {
 				res.ErrorCount++
 			} else {
@@ -389,7 +389,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 			continue
 		}
 		req := buildRebalanceEnterReq(item.job, tag, item.short, item.legalCost, opts)
-		err := item.job.OpenOrder(req)
+		err := item.job.Orders().Open(req)
 		kind := RebalanceActionOpen
 		if item.scaleIn {
 			kind = RebalanceActionScaleIn
@@ -559,9 +559,9 @@ func jobMarkPrice(job *strat.StratJob) float64 {
 	if job == nil {
 		return 0
 	}
-	if !job.IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
-		if job.Eng().Runtime().Prices != nil {
-			if px := job.Eng().CurrentPrice(""); isFinitePositive(px) {
+	if !Of(job).IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
+		if Of(job).Eng().Runtime().Prices != nil {
+			if px := Of(job).Eng().CurrentPrice(""); isFinitePositive(px) {
 				return px
 			}
 		}
@@ -582,9 +582,9 @@ func jobEntryRefPrice(job *strat.StratJob, short bool) float64 {
 	if short {
 		odSide = banexg.OdSideSell
 	}
-	if !job.IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
-		if job.Eng().Runtime().Core != nil {
-			if px := job.Eng().CurrentPrice(odSide); isFinitePositive(px) {
+	if !Of(job).IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
+		if Of(job).Eng().Runtime().Core != nil {
+			if px := Of(job).Eng().CurrentPrice(odSide); isFinitePositive(px) {
 				return px
 			}
 		}

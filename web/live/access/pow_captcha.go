@@ -244,20 +244,13 @@ func PowDifficulty(base, penalty int) int {
 	return n
 }
 
-var (
-	powMu     sync.Mutex
-	powStates = map[*Access]*powState{}
-)
-
 func (h *Access) PowState() *powState {
-	powMu.Lock()
-	defer powMu.Unlock()
-	s := powStates[h]
-	if s == nil {
-		s = NewPowState()
-		powStates[h] = s
+	h.powMu.Lock()
+	defer h.powMu.Unlock()
+	if h.pow == nil {
+		h.pow = NewPowState()
 	}
-	return s
+	return h.pow
 }
 
 // captchaChallenge issues a stateless signed proof-of-work challenge.

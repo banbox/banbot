@@ -178,9 +178,9 @@ run_policy:
 						}
 						switch key(s.Env.TimeStop) {
 						case "2024-03-05 10:00":
-							_ = s.OpenOrder(&strat.EnterReq{Tag: "long", Amount: 2})
+							_ = s.Orders().Open(&strat.EnterReq{Tag: "long", Amount: 2})
 						case "2024-03-07 10:00":
-							_ = s.CloseOrders(&strat.ExitReq{Tag: "exit"})
+							_ = s.Orders().Close(&strat.ExitReq{Tag: "exit"})
 						}
 					},
 				},

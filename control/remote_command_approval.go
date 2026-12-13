@@ -217,7 +217,7 @@ func (s *RemoteCommandService) MCPApprovalJobState(account string, id RemoteJobI
 
 func (s *RemoteCommandService) mcpApprovalJobStateLocked(account string, id RemoteJobID, state *remoteJobState) (RemoteJobControl, bool) {
 	job := state.job
-	if job.Env == nil || job.IsWarmUpState() || engine.Of(job).PairRemovalPending() || s.remoteJob(account, id) != job {
+	if job.Env == nil || engine.Of(job).IsWarmUpState() || engine.Of(job).PairRemovalPending() || s.remoteJob(account, id) != job {
 		return RemoteJobControl{}, false
 	}
 	snap := engine.Of(job).ExecutionSnapshot()

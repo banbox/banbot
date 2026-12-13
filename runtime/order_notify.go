@@ -141,41 +141,36 @@ func (n *Notifier) Stop() {
 	}
 }
 
-var (
-	notifiersMu sync.Mutex
-	notifiers   = map[*Runtime]*Notifier{}
-	// notifierSink overrides the session send function; tests only.
-	notifierSink = map[*Runtime]func(map[string]interface{}){}
-)
-
 // Notifier returns the runtime's asynchronous notification front, creating it
 // (and starting the rpc session in the background) on first use.
 func (r *Runtime) Notifier() *Notifier {
 	if r == nil || r.Notifications == nil {
 		return nil
 	}
-	notifiersMu.Lock()
-	if n := notifiers[r]; n != nil {
-		notifiersMu.Unlock()
+	r.svc.mu.Lock()
+	if n := r.svc.notifier; n != nil {
+		r.svc.mu.Unlock()
 		return n
 	}
 	session := r.Notifications
 	send := session.SendMsg
 	prepare := func() error { return session.Start(context.Background()) }
-	if sink := notifierSink[r]; sink != nil {
+	if sink := r.svc.notifierSink; sink != nil {
 		send, prepare = sink, nil
 	}
 	n := newNotifier(prepare, send, func() *zap.Logger { return r.Core.Log() })
-	notifiers[r] = n
-	notifiersMu.Unlock()
+	r.svc.notifier = n
+	r.svc.mu.Unlock()
 	// Registered outside the lock: OnClose runs the callback at once when the
 	// runtime is already stopped, and the callback takes the lock itself.
 	r.OnClose(func() {
 		n.Stop()
-		notifiersMu.Lock()
-		delete(notifiers, r)
-		delete(notifierSink, r)
-		notifiersMu.Unlock()
+		r.svc.mu.Lock()
+		if r.svc.notifier == n {
+			r.svc.notifier = nil
+		}
+		r.svc.notifierSink = nil
+		r.svc.mu.Unlock()
 	})
 	return n
 }

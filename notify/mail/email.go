@@ -12,9 +12,6 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/textx"
-
-	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 // Attachment 表示邮件附件
@@ -27,112 +24,6 @@ type Attachment struct {
 	FilePath string
 	// ContentType MIME类型，如果为空则自动检测
 	ContentType string
-}
-
-// EmailTask 表示一个邮件发送任务
-type EmailTask struct {
-	From    string
-	To      []string // 支持多个收件人
-	Subject string
-	Body    string
-	// Attachments 附件列表（可选）
-	Attachments []Attachment
-	// IsHTML 是否为HTML格式邮件（默认false为纯文本）
-	IsHTML bool
-}
-
-var (
-	emailQueue     chan *EmailTask
-	emailQueueOnce sync.Once
-	// 默认队列大小
-	defaultQueueSize = 1000
-	mailSender       *MailSender
-)
-
-// StartEmailWorker 启动邮件发送worker
-func StartEmailWorker(queueSize int) {
-	emailQueueOnce.Do(func() {
-		if queueSize <= 0 {
-			queueSize = defaultQueueSize
-		}
-		emailQueue = make(chan *EmailTask, queueSize)
-
-		go func() {
-			log.Info("Email worker started")
-			for task := range emailQueue {
-				err := mailSender.SendMail(task.From, task.To, task.Subject, task.Body, task.Attachments, task.IsHTML)
-				if err != nil {
-					log.Error("Failed to send email from queue",
-						zap.Error(err),
-						zap.Strings("to", task.To),
-						zap.String("subject", task.Subject))
-				} else {
-					log.Info("send email ok", zap.Strings("to", task.To),
-						zap.String("subject", task.Subject))
-				}
-			}
-		}()
-	})
-}
-
-func SetMailSender(host string, port int, username, password string) {
-	mailSender = NewMailSender(host, port, username, password)
-}
-
-// SendEmailTo sends an email to a single recipient
-func SendEmailTo(subject, body string, toList ...string) error {
-	if len(toList) == 0 {
-		return fmt.Errorf("email recipient is required")
-	}
-	return SendEmail(&EmailTask{
-		To:      toList,
-		Subject: subject,
-		Body:    body,
-	})
-}
-
-// SendEmail sends an email with attachments
-func SendEmail(task *EmailTask) error {
-	if task == nil {
-		return nil
-	}
-	// 确保邮件工作线程已经启动
-	if emailQueue == nil {
-		if mailSender == nil {
-			return nil
-		}
-		StartEmailWorker(defaultQueueSize)
-	}
-	select {
-	case emailQueue <- task:
-		return nil
-	default:
-		log.Warn("Email queue is full, task dropped", zap.Strings("to", task.To), zap.String("subject", task.Subject))
-		return fmt.Errorf("email queue is full")
-	}
-}
-
-func (t *EmailTask) AttachFile(filePath string) error {
-	_, err := os.Stat(filePath)
-	if err != nil {
-		return err
-	}
-	t.Attachments = append(t.Attachments, Attachment{
-		Filename: filepath.Base(filePath),
-		FilePath: filePath,
-	})
-	return nil
-}
-
-func (t *EmailTask) AttachFileBy(filename string, content []byte, contentType string) {
-	if len(content) == 0 {
-		return
-	}
-	t.Attachments = append(t.Attachments, Attachment{
-		Filename:    filename,
-		Content:     content,
-		ContentType: contentType,
-	})
 }
 
 type MailSender struct {

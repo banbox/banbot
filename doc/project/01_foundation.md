@@ -83,7 +83,7 @@
 | `marketstate/market_state.go` | `PairCopiedState`（爬虫进度，键为 sid，原子 max）、`MarketState`（Prices + PairCopied，Runtime 所有）；构造 `NewMarketState` |
 | `sched/cron.go` `sched/cron_expr.go` | `Scheduler` 接口与 `NewScheduler*`（每个 Runtime 一个隔离 cron 实例；没有进程级单例）；`NewCronScheduler*`、`CronAlign` |
 | `banio/banio.go` | BanIO：`BanConn`、`ServerIO`、`ClientIO`，消息编解码、压缩、可选 AES、重连、心跳（详见 banio.md） |
-| `notify/mail/email.go` | 邮件队列 worker、`MailSender`（SMTP、附件、multipart） |
+| `notify/mail/email.go` | `MailSender`（SMTP、附件、multipart）；没有进程级发件人或队列，rpc `Session` 按配置 `mail` 创建 |
 | `fsx/yaml_merge.go` `fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `tools/xlsx.go`） |
 | `cliui/progress.go` `cliui/term.go` | `PrgBar`、`StagedPrg`（分阶段进度）；`ReadInput/ReadConfirm`、`OpenBrowser` |
 | `calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
@@ -163,7 +163,7 @@
 ### 工具包（精选）
 
 - **BanIO**（`banio`）：`IBanConn` 接口；`BanConn`（单连接的读写、订阅标签、等待结果、ping、Stop/Join）；`ServerIO`（`RunForever`、`Broadcast`、`SetVal/GetVal`、`WrapConn`）；`ClientIO`（`NewClientIOWithState` 绑定 State 生命周期；`NewClientIOWithContext` 使用传入的 ctx；两者都不读进程级运行模式：`ClientIO.RunMode` 非 live 时 `RunForever` 拒绝运行，`BanConn.RunForever` 只服务 live）。
-- **邮件**（`notify/mail`）：`EmailTask`、`MailSender`（`SendMail`、`buildMessage`）；`StartEmailWorker` 启动一次性队列 worker；`SendEmail` 在未设置发件人时返回错误。
+- **邮件**（`notify/mail`）：`Attachment`、`MailSender`（`SendMail`、`buildMessage`）；发件人由 rpc `Session` 持有（`Deps.Mailer`），未配置 `mail` 时发送返回“未配置 SMTP”错误。
 - **进度**（`cliui`）：`PrgBar`（终端进度）、`StagedPrg`（多阶段加权进度 + 触发回调）。
 - **并发**（`colls`）：`ParallelRun[T](items, concurNum, handle)`，返回出错下标最小的错误，出错后不再启动新任务。
 - **YAML**（`fsx`）：`MergeYamlStr(paths, skips...)`（文本规则合并）。

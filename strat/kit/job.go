@@ -24,7 +24,7 @@ type sessionState struct {
 }
 
 func sessionOf(job *strat.StratJob) *sessionState {
-	return job.Eng().Local(sessionKey{}, func() any { return &sessionState{} }).(*sessionState)
+	return strat.Local(job, sessionKey{}, func() any { return &sessionState{} }).(*sessionState)
 }
 
 func (st *sessionState) trackers() int {
@@ -75,7 +75,7 @@ func with(job *strat.StratJob, fn func(h *strat.BarHistory, st *sessionState)) b
 	if job == nil || job.Env == nil {
 		return false
 	}
-	h := job.Eng().BarHistory()
+	h := strat.Bars(job)
 	h.Lock()
 	defer h.Unlock()
 	st := sessionOf(job)
@@ -227,7 +227,7 @@ func MinutesSinceOpen(job *strat.StratJob) (float64, bool) {
 	if job == nil || job.Env == nil {
 		return 0, false
 	}
-	ms, ok := job.Cal().SinceOpen(job.Env.TimeStop)
+	ms, ok := job.Facts().Cal().SinceOpen(job.Env.TimeStop)
 	return float64(ms) / 60000, ok
 }
 
@@ -238,6 +238,6 @@ func MinutesToClose(job *strat.StratJob) (float64, bool) {
 	if job == nil || job.Env == nil {
 		return 0, false
 	}
-	ms, ok := job.Cal().ToClose(job.Env.TimeStop)
+	ms, ok := job.Facts().Cal().ToClose(job.Env.TimeStop)
 	return float64(ms) / 60000, ok
 }

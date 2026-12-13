@@ -750,7 +750,7 @@ func TestInspectRecordsOrderAPICallsWithRealStartupState(t *testing.T) {
 					if job.IsWarmUp || job.MaxOpenLong != 0 || job.MaxOpenShort != 0 {
 						t.Fatalf("unexpected inspection startup state")
 					}
-					_ = job.OpenOrder(&strat.EnterReq{Tag: "forbidden"})
+					_ = job.Orders().Open(&strat.EnterReq{Tag: "forbidden"})
 				},
 			},
 		}

@@ -541,7 +541,7 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 						plan.Unsupported = append(plan.Unsupported, unsupported("invalid_subscription", policyID, symbol.Symbol, tf, "derived subscriptions require OnData"))
 						continue
 					}
-					_, legs, err := job.Eng().ExpandDerivedSub(sub)
+					_, legs, err := engine.Of(job).Eng().ExpandDerivedSub(sub)
 					if err != nil {
 						plan.Unsupported = append(plan.Unsupported, unsupported("invalid_subscription", policyID, symbol.Symbol, tf, err.Error()))
 						continue

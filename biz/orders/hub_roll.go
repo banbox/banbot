@@ -31,17 +31,17 @@ const hubRollIntentKeepMS = int64(7 * 24 * 3600 * 1000)
 // hubJobTarget is what the orders of a job are placed on: the instrument, the source info that marks the order
 // as the continuous job's, and the symbols the job's exits search.
 func hubJobTarget(job *strat.StratJob) (exs *orm.Instrument, source map[string]any, pairs string) {
-	if !job.Continuous() {
+	if !job.Facts().Continuous() {
 		return job.Ins, nil, job.Ins.Symbol
 	}
 	source = map[string]any{ormo.OdInfoSignalSid: int64(job.Ins.ID), ormo.OdInfoSignalSymbol: job.Ins.Symbol}
-	return job.Mapped(), source, strings.Join(job.ContractSymbols(), ",")
+	return job.Facts().Mapped(), source, strings.Join(job.Facts().ContractSymbols(), ",")
 }
 
 // hubOwnsOrder reports whether the order belongs to the job: the order of its own instrument, or one the
 // continuous instrument signalled.
 func hubOwnsOrder(job *strat.StratJob, od *ormo.InOutOrder) bool {
-	if job.Continuous() {
+	if job.Facts().Continuous() {
 		return od.SignalSid() == job.Ins.ID
 	}
 	return od.Symbol == job.Ins.Symbol
@@ -70,7 +70,7 @@ func (m *HubOrderMgr) NoteRollExits(ods []*ormo.InOutOrder) error {
 		}
 		job := m.jobOfOrderLocked(od)
 		qty := od.HoldAmount()
-		if job == nil || !job.Continuous() || job.RollPolicy() != config.RollPolicyAuto || !(qty > 0) {
+		if job == nil || !job.Facts().Continuous() || job.Facts().RollPolicy() != config.RollPolicyAuto || !(qty > 0) {
 			continue
 		}
 		key := strat.RollEntryCommandID(od.ID)
@@ -126,7 +126,7 @@ func (m *HubOrderMgr) MarkRollDoneLocked(req *strat.EnterReq, err error) {
 // PendingRollEntries returns the entry legs of rolled orders of the job that were recorded and never placed,
 // converted to the contract in effect (see rollIntentStore, roll_reconcile.go).
 func (m *HubOrderMgr) PendingRollEntries(job *strat.StratJob, state *engine.State) []*strat.EnterReq {
-	if job == nil || !job.Continuous() || state == nil {
+	if job == nil || !job.Facts().Continuous() || state == nil {
 		return nil
 	}
 	m.Mu.Lock()
@@ -200,7 +200,7 @@ func (m *HubOrderMgr) CheckContinuous(jobs []*strat.StratJob) error {
 		if job == nil || job.Ins == nil {
 			continue
 		}
-		if job.Continuous() {
+		if job.Facts().Continuous() {
 			named := map[int32]bool{}
 			if line := m.Deps.Strategies.RollLineOf(job.Ins.ID); !line.Empty() {
 				for _, p := range line.Points {

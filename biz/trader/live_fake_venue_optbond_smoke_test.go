@@ -37,7 +37,7 @@ func fvCashNear(t *testing.T, name string, got, want float64) {
 func fvOpenSide(t *testing.T, rt *fvRuntime, symbol, at, next string, price float64, short bool, amount float64) {
 	t.Helper()
 	fvBar(rt, symbol, at, price, func(job *strat.StratJob) {
-		if err := job.OpenOrder(&strat.EnterReq{Tag: "optbond", Amount: amount, Short: short}); err != nil {
+		if err := job.Orders().Open(&strat.EnterReq{Tag: "optbond", Amount: amount, Short: short}); err != nil {
 			t.Fatalf("open %s: %v", symbol, err.Short())
 		}
 	})

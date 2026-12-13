@@ -35,7 +35,7 @@ type Mailer func(subject, body, recipient string) error
 type Deps struct {
 	// Session is the owning notification session (bot commands read runtime state from it).
 	Session *Session
-	// Mailer overrides the SMTP sender of email channels; nil uses the process mail sender.
+	// Mailer overrides the SMTP sender of email channels; nil fails every send.
 	Mailer Mailer
 }
 

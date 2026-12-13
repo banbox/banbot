@@ -47,7 +47,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 	}
 	enter := func(j *strat.StratJob, req *strat.EnterReq) *ormo.InOutOrder {
 		t.Helper()
-		if err := j.OpenOrder(req); err != nil {
+		if err := j.Orders().Open(req); err != nil {
 			t.Fatal(err)
 		}
 		rows, _, err := manager.ProcessOrders(j)

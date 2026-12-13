@@ -544,9 +544,9 @@ func deliverDataOnlyJob(job *strat.StratJob, evt *orm.DataSeries, exs *orm.Instr
 	if job.Strat.OnData == nil {
 		return nil
 	}
-	fields := job.Eng().SetData(evt)
+	fields := engine.Of(job).Eng().SetData(evt)
 	engine.Of(job).SetWarmUp(evt.IsWarmUp)
-	job.Eng().DeliverData(role, fields, exs, nil)
+	engine.Of(job).Eng().DeliverData(role, fields, exs, nil)
 	return fields
 }
 
@@ -961,10 +961,10 @@ func (t *Trader) onAccountDataSeriesSerial(run *accountRun, env *ta.BarEnv, evt 
 		}
 		var fields *strat.DataFields
 		if job.Strat.OnData != nil {
-			fields = job.Eng().SetData(evt)
+			fields = engine.Of(job).Eng().SetData(evt)
 		}
 		engine.Of(job).SetWarmUp(isWarmup)
-		job.Eng().InitBar(curOrders)
+		engine.Of(job).Eng().InitBar(curOrders)
 		if err := t.onAccountDataSeriesJob(odMgr, job, evt, fields, barExpired); err != nil {
 			return err
 		}
@@ -978,12 +978,12 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 	key := series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
 	for job := range orderspkg.ExecutionInfoJobs(infoJobs, t.runtime) {
 		t.bindJobRuntime(job)
-		if handledJobs[job] || job.Eng().HiddenDataSub(key) {
+		if handledJobs[job] || engine.Of(job).Eng().HiddenDataSub(key) {
 			continue
 		}
-		fields := job.Eng().SetData(evt)
+		fields := engine.Of(job).Eng().SetData(evt)
 		engine.Of(job).SetWarmUp(isWarmup)
-		job.Eng().DeliverData(strat.DataRoleInfo, fields, evt.Ins, env)
+		engine.Of(job).Eng().DeliverData(strat.DataRoleInfo, fields, evt.Ins, env)
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
 			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, env)
 		}
@@ -1058,10 +1058,10 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 		}
 		var fields *strat.DataFields
 		if job.Strat.OnData != nil {
-			fields = job.Eng().SetData(evt)
+			fields = engine.Of(job).Eng().SetData(evt)
 		}
 		engine.Of(job).SetWarmUp(isWarmup)
-		job.Eng().InitBar(curOrders)
+		engine.Of(job).Eng().InitBar(curOrders)
 		if !parallelOnBar {
 			if err := t.onAccountDataSeriesJob(odMgr, job, evt, fields, barExpired); err != nil {
 				return err
@@ -1084,13 +1084,13 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 		}
 	}
 	for job := range orderspkg.ExecutionInfoJobs(infoJobs, t.runtime) {
-		if handledJobs[job] || job.Eng().HiddenDataSub(subKey) {
+		if handledJobs[job] || engine.Of(job).Eng().HiddenDataSub(subKey) {
 			continue
 		}
 		t.bindJobRuntime(job)
-		fields := job.Eng().SetData(evt)
+		fields := engine.Of(job).Eng().SetData(evt)
 		engine.Of(job).SetWarmUp(isWarmup)
-		job.Eng().DeliverData(strat.DataRoleInfo, fields, evt.Ins, env)
+		engine.Of(job).Eng().DeliverData(strat.DataRoleInfo, fields, evt.Ins, env)
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
 			AddBatchJob(t.runtime, t.BatchState(), run.key, evt.TimeFrame, job, env)
 		}
@@ -1122,10 +1122,10 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.StratJob, evt *orm.DataSeries, fields *strat.DataFields, barExpired bool) *errs.Error {
 	t.bindJobRuntime(job)
 	account := job.Account
-	job.Eng().BeforeBar(evt) // day roll, session open, suspension, queued rejections (OnEvent); warm-up bars only advance the tracker
-	job.Eng().DeliverMain(fields)
-	job.Eng().AfterBar(evt) // session close
-	isWarmup := job.IsWarmUpState()
+	engine.Of(job).Eng().BeforeBar(evt) // day roll, session open, suspension, queued rejections (OnEvent); warm-up bars only advance the tracker
+	engine.Of(job).Eng().DeliverMain(fields)
+	engine.Of(job).Eng().AfterBar(evt) // session close
+	isWarmup := engine.Of(job).IsWarmUpState()
 	isBatch := job.Strat.BatchInOut && job.Strat.OnBatchJobs != nil
 	if !barExpired {
 		if isBatch {
