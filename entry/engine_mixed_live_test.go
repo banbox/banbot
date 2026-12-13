@@ -509,17 +509,17 @@ func TestLiveRunPrecancelledOpensNoResources(t *testing.T) {
 // A mixed account shares one account quote source between the TS Hub manager and
 // the factor runner. The factor runner requires a quote observed after its
 // executable time (factor/runner/account_sink.go), so the mixed path must never
-// install exacct.ReuseRecentQuotes as that source: the runtime registers the
+// install account.ReuseRecentQuotes as that source: the runtime registers the
 // bridge's QuoteContext first and the first registration wins.
 func TestMixedLiveQuoteSourceIsFresh(t *testing.T) {
 	// Mixed accounts reuse account quotes (ReuseRecentQuotes); the factor runner
 	// must mark its reads with its executable time so a reused quote observed
-	// earlier is refetched (exacct.WithQuoteNotBefore).
+	// earlier is refetched (account.WithQuoteNotBefore).
 	src, err := os.ReadFile("../factor/runner/account_sink.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), "exacct.WithQuoteNotBefore(ctx, sp.ExecutableAt)") {
+	if !strings.Contains(string(src), "account.WithQuoteNotBefore(ctx, sp.ExecutableAt)") {
 		t.Fatal("factor runner quote reads must carry their executable time")
 	}
 }
