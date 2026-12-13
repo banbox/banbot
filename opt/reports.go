@@ -8,6 +8,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -1244,11 +1245,12 @@ func makeEnterExits(orders []*ormo.InOutOrder) []string {
 	}
 	entList := make([]string, 0, len(enters))
 	exitList := make([]string, 0, len(enters))
-	for k, v := range enters {
-		entList = append(entList, fmt.Sprintf("%s/%v", k, v))
+	// sorted keys: the report text is reproducible run to run
+	for _, k := range slices.Sorted(maps.Keys(enters)) {
+		entList = append(entList, fmt.Sprintf("%s/%v", k, enters[k]))
 	}
-	for k, v := range exits {
-		exitList = append(exitList, fmt.Sprintf("%s/%v", k, v))
+	for _, k := range slices.Sorted(maps.Keys(exits)) {
+		exitList = append(exitList, fmt.Sprintf("%s/%v", k, exits[k]))
 	}
 	return []string{
 		strings.Join(entList, " "),
