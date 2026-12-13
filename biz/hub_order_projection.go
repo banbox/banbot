@@ -217,207 +217,22 @@ func (m *HubOrderMgr) poll(restore bool) error {
 	// Flush observed changes on that path too, since retry skips that cursor.
 	defer flushDashboardChanges()
 	for {
-		m.mu.Lock()
-		keys := make([]execution.TimeSeriesLotKey, 0, len(m.journal.Lots))
-		for _, l := range m.journal.Lots {
-			if !l.Terminal {
-				keys = append(keys, l.Record.TimeSeriesLotKey)
-			}
-		}
-		name := m.projectionName()
-		var takeovers []execution.StrategyID
-		if _, id := m.hubTakeoverScope(); id != "" {
-			takeovers = []execution.StrategyID{id}
-		}
-		m.mu.Unlock()
-		var page execution.TimeSeriesProjectionPage
-		err := m.retryHub("projection", false, func() (e error) {
-			page, e = m.config.Client.TimeSeriesProjection(m.ctx, m.config.Account, execution.TimeSeriesProjectionRequest{Name: name, Limit: 512, Lots: keys, Takeovers: takeovers})
-			return
-		})
+		pg, err := m.fetchPage()
 		if err != nil {
 			return err
 		}
+		page, name := pg.page, pg.name
 		dashboard = m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount)
-		m.mu.Lock()
-		if page.Cursor > m.journal.Cursor {
-			m.mu.Unlock()
-			return errors.New("biz: Hub projection cursor ahead of durable robot state")
-		}
-		m.pending = map[string]execution.PendingDefinition{}
-		for _, p := range page.Pending {
-			m.pending[hubLotKey(p.Order.Strategy, p.Order.Lot)] = p
-		}
-		records := map[string]execution.TimeSeriesProjectionRecord{}
-		for _, r := range page.Records {
-			if b, ok := m.config.Bridge.Strategies[r.Metadata.StrategyName]; ok && b.ID == r.Strategy {
-				records[hubLotKey(r.Strategy, r.Lot)] = r
-			}
-		}
-		previous := page.Cursor
-		for _, event := range page.Events {
-			if event.ID == "" || event.Checkpoint <= previous || event.Checkpoint > page.Snapshot.Checkpoint {
-				m.mu.Unlock()
-				return errors.New("biz: invalid Hub projection event sequence")
-			}
-			previous = event.Checkpoint
-		}
-		if len(page.Events) == 0 && m.journal.Cursor < page.Snapshot.Checkpoint {
-			m.mu.Unlock()
-			return errors.New("biz: Hub projection event gap")
-		}
-		m.mu.Unlock()
 		for _, event := range page.Events {
 			m.mu.Lock()
 			if event.Checkpoint <= m.journal.Cursor {
 				m.mu.Unlock()
 				continue
 			}
-			var accepted execution.StrategyAcceptedEvent
-			if event.Kind == "StrategyAccepted" {
-				if err = json.Unmarshal(event.Payload, &accepted); err != nil {
-					m.mu.Unlock()
-					return err
-				}
-			}
-			affected, err := timeSeriesEventLots(event)
+			deliveries, err := m.foldEventLocked(event, pg.records, restore)
 			if err != nil {
 				m.mu.Unlock()
 				return err
-			}
-			var fillOrderID string
-			if event.Kind == "OrderState" {
-				var changed execution.OrderStateEvent
-				if err = json.Unmarshal(event.Payload, &changed); err != nil {
-					m.mu.Unlock()
-					return err
-				}
-				kinds := map[string]execution.IntentKind{}
-				for _, a := range changed.Allocations {
-					kinds[hubLotKey(a.Strategy, a.Lot)] = a.Kind
-				}
-				m.journal.OrderKinds[changed.OrderID] = kinds
-			}
-			if event.Kind == "ExchangeFill" {
-				var fill execution.FillReport
-				if err = json.Unmarshal(event.Payload, &fill); err != nil {
-					m.mu.Unlock()
-					return err
-				}
-				fillOrderID = fill.OrderID
-			}
-			costs, err := m.eventCostsLocked(event, records)
-			if err != nil {
-				m.mu.Unlock()
-				return err
-			}
-			var deliveries []hubOrderDelivery
-			orderedKeys := make([]execution.TimeSeriesLotKey, 0, len(affected))
-			for key := range affected {
-				orderedKeys = append(orderedKeys, key)
-			}
-			sort.Slice(orderedKeys, func(i, j int) bool {
-				if orderedKeys[i].Strategy != orderedKeys[j].Strategy {
-					return orderedKeys[i].Strategy < orderedKeys[j].Strategy
-				}
-				return orderedKeys[i].Lot < orderedKeys[j].Lot
-			})
-			for _, key := range orderedKeys {
-				k := hubLotKey(key.Strategy, key.Lot)
-				record, ok := records[k]
-				if !ok {
-					continue
-				}
-				if accepted.Metadata != nil && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
-					record.Metadata = *accepted.Metadata
-				}
-				lot := m.journal.Lots[k]
-				if lot == nil {
-					lot = &hubProjectedLot{Record: record}
-					m.journal.Lots[k] = lot
-				} else if lot.Provisional {
-					lot.Provisional = false
-					lot.Record = record
-				} else if event.Kind == "StrategyAccepted" {
-					lot.Record = record
-				}
-				if event.Kind == "StrategyAccepted" && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
-					m.captureEntryEndLocked(lot, accepted)
-				}
-				for _, entry := range event.Ledger {
-					if entry.Strategy != key.Strategy || entry.Lot != key.Lot {
-						continue
-					}
-					leg := lot.fold(entry, lot.Record.Metadata.Short, m.journal.OrderKinds[fillOrderID][k])
-					lot.Realized = lot.Realized.Add(entry.RealizedPnL)
-					if entry.Kind == "Funding" {
-						lot.Funding = lot.Funding.Add(entry.CashDelta)
-					}
-					if leg.Steps == 0 {
-						continue
-					}
-					isEnter := leg.Entry
-					notional := costs[entry.ID]
-					if isEnter {
-						lot.EntryCost = lot.EntryCost.Add(notional)
-						lot.EntryMS = entry.AtMS
-					} else {
-						lot.ExitCost = lot.ExitCost.Add(notional)
-						lot.ExitMS = entry.AtMS
-						if event.Kind == "ExchangeFill" || event.Kind == "InternalFill" {
-							// Last reduction wins; an explicit exit resets it to "".
-							lot.AutoExitTag = m.protectionExitTagLocked(k, lot)
-							if lot.AutoExitTag != "" {
-								lot.AutoExitTags = append(lot.AutoExitTags, lot.AutoExitTag)
-							}
-						}
-					}
-					visible, e := m.viewLocked(lot, false)
-					if e != nil {
-						m.mu.Unlock()
-						return e
-					}
-					visible.Info["shared_event_id"] = event.ID
-					visible.Info["shared_event_fee"] = entry.Fee.String()
-					kind := strat.OdChgEnterFill
-					if !isEnter {
-						kind = strat.OdChgExitFill
-					}
-					deliveries = append(deliveries, hubOrderDelivery{visible, kind, fmt.Sprintf("%s/%d", event.ID, entry.ID), true, isEnter})
-				}
-				if event.Kind == "StrategyAccepted" && accepted.Rejected != "" && accepted.Kind == execution.ExitIntent && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
-					// The venue refused the lot's exit: the position stays open, the strategy hears of it once as a
-					// typed rejection (no exit callback: nothing was exited).
-					if !restore && m.deps.Strategies != nil {
-						if visible, e := m.viewLocked(lot, false); e == nil {
-							m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, visible, accepted.Rejected, false)
-						}
-					}
-				} else if event.Kind == "StrategyAccepted" && !hubFollowupID(accepted.CommandID) && !hubEditID(accepted.CommandID) {
-					visible, e := m.viewLocked(lot, false)
-					if e != nil {
-						m.mu.Unlock()
-						return e
-					}
-					kind := strat.OdChgEnter
-					if accepted.Kind == execution.ExitIntent {
-						kind = strat.OdChgExit
-					}
-					visible.Info["shared_event_id"] = event.ID
-					deliveries = append(deliveries, hubOrderDelivery{Order: visible, Kind: kind, ID: event.ID})
-				}
-				// An unfilled entry that ended is reported once, by its OdChgExitFill at
-				// the end of the page (as LocalOrderMgr does); its order-state events
-				// would only show a dead order.
-				if event.Kind == "OrderState" && !m.entryEndedLocked(k, lot, 0) {
-					visible, e := m.viewLocked(lot, false)
-					if e != nil {
-						m.mu.Unlock()
-						return e
-					}
-					visible.Info["shared_event_id"] = event.ID
-					deliveries = append(deliveries, hubOrderDelivery{Order: visible, Kind: strat.OdChgOrderChanged, ID: event.ID + "/" + string(key.Lot)})
-				}
 			}
 			m.journal.Cursor = event.Checkpoint
 			if !restore {
@@ -444,78 +259,10 @@ func (m *HubOrderMgr) poll(restore bool) error {
 			}
 		}
 		m.mu.Lock()
-		// Latest metadata/protection definitions are presentation only, installed
-		// after event replay so later exits cannot leak into earlier entry callbacks.
-		for k, r := range records {
-			if l := m.journal.Lots[k]; l != nil && m.journal.Cursor >= page.Snapshot.Checkpoint {
-				l.Record = r
-			}
-		}
-		if m.journal.Cursor >= page.Snapshot.Checkpoint {
-			if e := m.adoptTakeoversLocked(page, records); e != nil {
-				m.mu.Unlock()
-				return e
-			}
-		}
-		held := map[string]int64{}
-		for _, l := range page.Snapshot.Lots {
-			held[hubLotKey(l.Strategy, l.ID)] = l.SignedSteps
-		}
-		if m.journal.Cursor >= page.Snapshot.Checkpoint {
-			// Ladder rungs / OCO siblings: owner facts are fully replayed here.
-			if e := m.orchestrateLocked(page.Snapshot); e != nil {
-				m.mu.Unlock()
-				return e
-			}
-		}
-		m.trackUnknownLocked(page.Snapshot)
-		complete := m.journal.Cursor >= page.Snapshot.Checkpoint
-		var endDeliveries []hubOrderDelivery
-		for key, lot := range m.journal.Lots {
-			_, active := m.pending[key]
-			lot.Terminal = !active && held[key] == 0
-			newEnd := complete && m.markEntryEndLocked(key, lot, held[key])
-			od, e := m.viewLocked(lot, true)
-			if e != nil {
-				m.mu.Unlock()
-				return e
-			}
-			// A lot is history once it is flat, its entry can no longer fill and
-			// the page was fully replayed (earlier pages lack the final fills). The
-			// owner may keep the pending definition of such a lot, so Terminal is
-			// not the trigger.
-			if !lot.Archived && od.Status == ormo.InOutStatusFullExit && held[key] == 0 && m.journal.Cursor >= page.Snapshot.Checkpoint {
-				entry := m.pending[key].Order
-				entryOpen := active && !entry.Canceled && entry.Entry.State != execution.Expired && entry.Entry.State != execution.Canceled && entry.Entry.QuantitySteps > entry.Entry.FilledSteps
-				if !entryOpen {
-					lot.Archived = m.archiver.archive(m.deps, od, timeSeriesArchiveKey(m.config.Account, lot.Record.Strategy, lot.Record.Lot))
-				}
-			}
-			ods, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
-			lock.Lock()
-			ods[od.ID] = od
-			lock.Unlock()
-			// Journals written before entry-end callbacks existed hold ended lots
-			// that were announced differently: they are marked, not announced.
-			if newEnd && !restore && m.journal.EndNotifyInit {
-				endDeliveries = append(endDeliveries, hubOrderDelivery{Order: od, Kind: strat.OdChgExitFill, ID: hubEndDeliveryID(lot), Fill: lot.EndCancel})
-				if execution.IsRejectionCode(lot.EndReason) && m.deps.Strategies != nil {
-					// the owner ended the entry for a typed reason (risk, venue refusal...): one EvtOrderRejected
-					od.Info["reject_code"] = lot.EndReason
-					m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, od, lot.EndReason, true)
-				}
-			}
-		}
-		if complete {
-			m.journal.EndNotifyInit = true
-		}
-		if len(endDeliveries) > 0 {
-			sort.Slice(endDeliveries, func(i, j int) bool { return endDeliveries[i].ID < endDeliveries[j].ID })
-			m.journal.PendingDeliveries = append(m.journal.PendingDeliveries, endDeliveries...)
-		}
-		m.publishJobsLocked()
-		if page.Reconciled {
-			m.deps.Orders.SetSyncStamp(m.deps.DefaultAccount, max(int64(1), m.deps.Clock.TimeMS()))
+		endDeliveries, err := m.settlePageLocked(page, pg.records, restore)
+		if err != nil {
+			m.mu.Unlock()
+			return err
 		}
 		err = m.saveLocked()
 		cursor := m.journal.Cursor
@@ -541,6 +288,296 @@ func (m *HubOrderMgr) poll(restore bool) error {
 			return nil
 		}
 	}
+}
+
+// hubPage is one fetched projection page with the account's records indexed by lot.
+type hubPage struct {
+	name    string
+	page    execution.TimeSeriesProjectionPage
+	records map[string]execution.TimeSeriesProjectionRecord
+}
+
+// fetchPage reads the next page of committed events from the owner and validates its sequence.
+func (m *HubOrderMgr) fetchPage() (*hubPage, error) {
+	m.mu.Lock()
+	keys := make([]execution.TimeSeriesLotKey, 0, len(m.journal.Lots))
+	for _, l := range m.journal.Lots {
+		if !l.Terminal {
+			keys = append(keys, l.Record.TimeSeriesLotKey)
+		}
+	}
+	name := m.projectionName()
+	var takeovers []execution.StrategyID
+	if _, id := m.hubTakeoverScope(); id != "" {
+		takeovers = []execution.StrategyID{id}
+	}
+	m.mu.Unlock()
+	var page execution.TimeSeriesProjectionPage
+	err := m.retryHub("projection", false, func() (e error) {
+		page, e = m.config.Client.TimeSeriesProjection(m.ctx, m.config.Account, execution.TimeSeriesProjectionRequest{Name: name, Limit: 512, Lots: keys, Takeovers: takeovers})
+		return
+	})
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if page.Cursor > m.journal.Cursor {
+		return nil, errors.New("biz: Hub projection cursor ahead of durable robot state")
+	}
+	m.pending = map[string]execution.PendingDefinition{}
+	for _, p := range page.Pending {
+		m.pending[hubLotKey(p.Order.Strategy, p.Order.Lot)] = p
+	}
+	records := map[string]execution.TimeSeriesProjectionRecord{}
+	for _, r := range page.Records {
+		if b, ok := m.config.Bridge.Strategies[r.Metadata.StrategyName]; ok && b.ID == r.Strategy {
+			records[hubLotKey(r.Strategy, r.Lot)] = r
+		}
+	}
+	previous := page.Cursor
+	for _, event := range page.Events {
+		if event.ID == "" || event.Checkpoint <= previous || event.Checkpoint > page.Snapshot.Checkpoint {
+			return nil, errors.New("biz: invalid Hub projection event sequence")
+		}
+		previous = event.Checkpoint
+	}
+	if len(page.Events) == 0 && m.journal.Cursor < page.Snapshot.Checkpoint {
+		return nil, errors.New("biz: Hub projection event gap")
+	}
+	return &hubPage{name: name, page: page, records: records}, nil
+}
+
+// foldEventLocked applies one committed event to the journal's lots (page events -> fold lots -> allocate fees ->
+// build views) and returns the callbacks it produces, in order. The caller holds m.mu and saves the journal.
+func (m *HubOrderMgr) foldEventLocked(event execution.CommittedEvent, records map[string]execution.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
+	var err error
+	var accepted execution.StrategyAcceptedEvent
+	if event.Kind == "StrategyAccepted" {
+		if err = json.Unmarshal(event.Payload, &accepted); err != nil {
+			return nil, err
+		}
+	}
+	affected, err := timeSeriesEventLots(event)
+	if err != nil {
+		return nil, err
+	}
+	var fillOrderID string
+	if event.Kind == "OrderState" {
+		var changed execution.OrderStateEvent
+		if err = json.Unmarshal(event.Payload, &changed); err != nil {
+			return nil, err
+		}
+		kinds := map[string]execution.IntentKind{}
+		for _, a := range changed.Allocations {
+			kinds[hubLotKey(a.Strategy, a.Lot)] = a.Kind
+		}
+		m.journal.OrderKinds[changed.OrderID] = kinds
+	}
+	if event.Kind == "ExchangeFill" {
+		var fill execution.FillReport
+		if err = json.Unmarshal(event.Payload, &fill); err != nil {
+			return nil, err
+		}
+		fillOrderID = fill.OrderID
+	}
+	costs, err := m.eventCostsLocked(event, records)
+	if err != nil {
+		return nil, err
+	}
+	orderedKeys := make([]execution.TimeSeriesLotKey, 0, len(affected))
+	for key := range affected {
+		orderedKeys = append(orderedKeys, key)
+	}
+	sort.Slice(orderedKeys, func(i, j int) bool {
+		if orderedKeys[i].Strategy != orderedKeys[j].Strategy {
+			return orderedKeys[i].Strategy < orderedKeys[j].Strategy
+		}
+		return orderedKeys[i].Lot < orderedKeys[j].Lot
+	})
+	var deliveries []hubOrderDelivery
+	for _, key := range orderedKeys {
+		record, ok := records[hubLotKey(key.Strategy, key.Lot)]
+		if !ok {
+			continue
+		}
+		out, err := m.foldLotLocked(event, key, record, accepted, fillOrderID, costs, restore)
+		if err != nil {
+			return nil, err
+		}
+		deliveries = append(deliveries, out...)
+	}
+	return deliveries, nil
+}
+
+// foldLotLocked applies one committed event to one lot of the journal and returns the callbacks it produces.
+func (m *HubOrderMgr) foldLotLocked(event execution.CommittedEvent, key execution.TimeSeriesLotKey, record execution.TimeSeriesProjectionRecord, accepted execution.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
+	var out []hubOrderDelivery
+	k := hubLotKey(key.Strategy, key.Lot)
+	if accepted.Metadata != nil && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
+		record.Metadata = *accepted.Metadata
+	}
+	lot := m.journal.Lots[k]
+	if lot == nil {
+		lot = &hubProjectedLot{Record: record}
+		m.journal.Lots[k] = lot
+	} else if lot.Provisional {
+		lot.Provisional = false
+		lot.Record = record
+	} else if event.Kind == "StrategyAccepted" {
+		lot.Record = record
+	}
+	if event.Kind == "StrategyAccepted" && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
+		m.captureEntryEndLocked(lot, accepted)
+	}
+	for _, entry := range event.Ledger {
+		if entry.Strategy != key.Strategy || entry.Lot != key.Lot {
+			continue
+		}
+		leg := lot.fold(entry, lot.Record.Metadata.Short, m.journal.OrderKinds[fillOrderID][k])
+		lot.Realized = lot.Realized.Add(entry.RealizedPnL)
+		if entry.Kind == "Funding" {
+			lot.Funding = lot.Funding.Add(entry.CashDelta)
+		}
+		if leg.Steps == 0 {
+			continue
+		}
+		isEnter := leg.Entry
+		notional := costs[entry.ID]
+		if isEnter {
+			lot.EntryCost = lot.EntryCost.Add(notional)
+			lot.EntryMS = entry.AtMS
+		} else {
+			lot.ExitCost = lot.ExitCost.Add(notional)
+			lot.ExitMS = entry.AtMS
+			if event.Kind == "ExchangeFill" || event.Kind == "InternalFill" {
+				// Last reduction wins; an explicit exit resets it to "".
+				lot.AutoExitTag = m.protectionExitTagLocked(k, lot)
+				if lot.AutoExitTag != "" {
+					lot.AutoExitTags = append(lot.AutoExitTags, lot.AutoExitTag)
+				}
+			}
+		}
+		visible, e := m.viewLocked(lot, false)
+		if e != nil {
+			return nil, e
+		}
+		visible.Info["shared_event_id"] = event.ID
+		visible.Info["shared_event_fee"] = entry.Fee.String()
+		kind := strat.OdChgEnterFill
+		if !isEnter {
+			kind = strat.OdChgExitFill
+		}
+		out = append(out, hubOrderDelivery{visible, kind, fmt.Sprintf("%s/%d", event.ID, entry.ID), true, isEnter})
+	}
+	if event.Kind == "StrategyAccepted" && accepted.Rejected != "" && accepted.Kind == execution.ExitIntent && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
+		// The venue refused the lot's exit: the position stays open, the strategy hears of it once as a
+		// typed rejection (no exit callback: nothing was exited).
+		if !restore && m.deps.Strategies != nil {
+			if visible, e := m.viewLocked(lot, false); e == nil {
+				m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, visible, accepted.Rejected, false)
+			}
+		}
+	} else if event.Kind == "StrategyAccepted" && !hubFollowupID(accepted.CommandID) && !hubEditID(accepted.CommandID) {
+		visible, e := m.viewLocked(lot, false)
+		if e != nil {
+			return nil, e
+		}
+		kind := strat.OdChgEnter
+		if accepted.Kind == execution.ExitIntent {
+			kind = strat.OdChgExit
+		}
+		visible.Info["shared_event_id"] = event.ID
+		out = append(out, hubOrderDelivery{Order: visible, Kind: kind, ID: event.ID})
+	}
+	// An unfilled entry that ended is reported once, by its OdChgExitFill at
+	// the end of the page (as LocalOrderMgr does); its order-state events
+	// would only show a dead order.
+	if event.Kind == "OrderState" && !m.entryEndedLocked(k, lot, 0) {
+		visible, e := m.viewLocked(lot, false)
+		if e != nil {
+			return nil, e
+		}
+		visible.Info["shared_event_id"] = event.ID
+		out = append(out, hubOrderDelivery{Order: visible, Kind: strat.OdChgOrderChanged, ID: event.ID + "/" + string(key.Lot)})
+	}
+	return out, nil
+}
+
+// settlePageLocked runs once the page's events were folded: it installs the owner's latest definitions, reconciles
+// ladders/OCO groups, rebuilds every lot's latest view and reports the entries that ended. The caller holds m.mu.
+func (m *HubOrderMgr) settlePageLocked(page execution.TimeSeriesProjectionPage, records map[string]execution.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
+	// Latest metadata/protection definitions are presentation only, installed
+	// after event replay so later exits cannot leak into earlier entry callbacks.
+	for k, r := range records {
+		if l := m.journal.Lots[k]; l != nil && m.journal.Cursor >= page.Snapshot.Checkpoint {
+			l.Record = r
+		}
+	}
+	if m.journal.Cursor >= page.Snapshot.Checkpoint {
+		if e := m.adoptTakeoversLocked(page, records); e != nil {
+			return nil, e
+		}
+	}
+	held := map[string]int64{}
+	for _, l := range page.Snapshot.Lots {
+		held[hubLotKey(l.Strategy, l.ID)] = l.SignedSteps
+	}
+	if m.journal.Cursor >= page.Snapshot.Checkpoint {
+		// Ladder rungs / OCO siblings: owner facts are fully replayed here.
+		if e := m.orchestrateLocked(page.Snapshot); e != nil {
+			return nil, e
+		}
+	}
+	m.trackUnknownLocked(page.Snapshot)
+	complete := m.journal.Cursor >= page.Snapshot.Checkpoint
+	var endDeliveries []hubOrderDelivery
+	for key, lot := range m.journal.Lots {
+		_, active := m.pending[key]
+		lot.Terminal = !active && held[key] == 0
+		newEnd := complete && m.markEntryEndLocked(key, lot, held[key])
+		od, e := m.viewLocked(lot, true)
+		if e != nil {
+			return nil, e
+		}
+		// A lot is history once it is flat, its entry can no longer fill and
+		// the page was fully replayed (earlier pages lack the final fills). The
+		// owner may keep the pending definition of such a lot, so Terminal is
+		// not the trigger.
+		if !lot.Archived && od.Status == ormo.InOutStatusFullExit && held[key] == 0 && m.journal.Cursor >= page.Snapshot.Checkpoint {
+			entry := m.pending[key].Order
+			entryOpen := active && !entry.Canceled && entry.Entry.State != execution.Expired && entry.Entry.State != execution.Canceled && entry.Entry.QuantitySteps > entry.Entry.FilledSteps
+			if !entryOpen {
+				lot.Archived = m.archiver.archive(m.deps, od, timeSeriesArchiveKey(m.config.Account, lot.Record.Strategy, lot.Record.Lot))
+			}
+		}
+		ods, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
+		lock.Lock()
+		ods[od.ID] = od
+		lock.Unlock()
+		// Journals written before entry-end callbacks existed hold ended lots
+		// that were announced differently: they are marked, not announced.
+		if newEnd && !restore && m.journal.EndNotifyInit {
+			endDeliveries = append(endDeliveries, hubOrderDelivery{Order: od, Kind: strat.OdChgExitFill, ID: hubEndDeliveryID(lot), Fill: lot.EndCancel})
+			if execution.IsRejectionCode(lot.EndReason) && m.deps.Strategies != nil {
+				// the owner ended the entry for a typed reason (risk, venue refusal...): one EvtOrderRejected
+				od.Info["reject_code"] = lot.EndReason
+				m.deps.Strategies.NotifyOrderRejected(m.deps.DefaultAccount, od, lot.EndReason, true)
+			}
+		}
+	}
+	if complete {
+		m.journal.EndNotifyInit = true
+	}
+	if len(endDeliveries) > 0 {
+		sort.Slice(endDeliveries, func(i, j int) bool { return endDeliveries[i].ID < endDeliveries[j].ID })
+		m.journal.PendingDeliveries = append(m.journal.PendingDeliveries, endDeliveries...)
+	}
+	m.publishJobsLocked()
+	if page.Reconciled {
+		m.deps.Orders.SetSyncStamp(m.deps.DefaultAccount, max(int64(1), m.deps.Clock.TimeMS()))
+	}
+	return endDeliveries, nil
 }
 
 type hubFillTotal struct {
