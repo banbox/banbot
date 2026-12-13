@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -132,7 +133,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	symbols := orm.NewCatalog()
 	storage := &orm.Storage{}
 	strategies := strat.NewState()
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	callbacks := runtimeDepsCallbackStub{}
 	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "runtime-exchange", MarketType: banexg.MarketSpot}})

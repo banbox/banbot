@@ -3,12 +3,13 @@ package strat
 import (
 	"cmp"
 	"fmt"
-	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -1236,7 +1237,7 @@ func getPolicyPairs(strategyState *State, state *core.State, symbols *orm.Catalo
 	}
 	strategyState.policyMu.Unlock()
 	curMS := runtimeTimeMSFor(strategyState)
-	filterDeps := &goods.RuntimeDeps{
+	filterDeps := &goods.FilterContext{
 		Env: &rtenv.Env{Core: state, Clock: strategyState.Clock, Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Config: config.WrapSpec(cfg, "")},
 	}
 	// The filters work on the symbols of one market (one venue); the same symbol of two markets is two

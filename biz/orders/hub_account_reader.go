@@ -74,9 +74,12 @@ func bindHubAccountReader(deps *biz.RuntimeDeps, client execution.HubPort, accou
 	if !biz.SlotOf[HubAccountReader](deps.Trading).CompareAndSwap(nil, reader) {
 		return nil, nil, errors.New("biz: hub account reader already bound")
 	}
+	binding := &biz.HubReaderBinding{Currency: reader.Currency(), Account: account, Client: client}
+	biz.SlotOf[biz.HubReaderBinding](deps.Trading).Store(binding)
 	deps.Trading.Touch() // the account-run snapshot reads equity from the reader from now on
 	return func() {
 		if biz.SlotOf[HubAccountReader](deps.Trading).CompareAndSwap(reader, nil) {
+			biz.SlotOf[biz.HubReaderBinding](deps.Trading).CompareAndSwap(binding, nil)
 			deps.Trading.Touch()
 		}
 	}, reader, nil
@@ -98,18 +101,6 @@ func (r *HubAccountReader) RPCRounds() int64 {
 
 // Currency returns the settlement currency of the bound account.
 func (r *HubAccountReader) Currency() string { return r.account.SettlementDomain }
-
-// HubDashboardReader exposes ledger and mark reads. Newer ports can also
-// implement the optional DashboardStatus, DashboardTargets and recovery reads.
-type HubDashboardReader interface {
-	Snapshot(context.Context, execution.AccountKey) (execution.AccountSnapshot, error)
-	VisibleQuote(context.Context, execution.AccountKey, string) (execution.VisibleQuote, error)
-}
-
-// DashboardAccount returns the account and its read-only dashboard transport.
-func (r *HubAccountReader) DashboardAccount() (execution.AccountKey, HubDashboardReader) {
-	return r.account, r.client
-}
 
 func (r *HubAccountReader) Read(deps *biz.RuntimeDeps) strat.AccountMetrics {
 	r.mu.Lock()

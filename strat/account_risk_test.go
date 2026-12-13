@@ -1,11 +1,12 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"reflect"
 	"testing"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"

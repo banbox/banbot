@@ -84,7 +84,7 @@
 | `sched/cron.go` `sched/cron_expr.go` | `Scheduler` 接口与 `NewScheduler*`（每个 Runtime 一个隔离 cron 实例；没有进程级单例）；`NewCronScheduler*`、`CronAlign` |
 | `banio/banio.go` | BanIO：`BanConn`、`ServerIO`、`ClientIO`，消息编解码、压缩、可选 AES、重连、心跳（详见 banio.md） |
 | `notify/mail/email.go` | 邮件队列 worker、`MailSender`（SMTP、附件、multipart） |
-| `fsx/yaml_merge.go` `fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `data/xlsx.go`） |
+| `fsx/yaml_merge.go` `fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `tools/xlsx.go`） |
 | `cliui/progress.go` `cliui/term.go` | `PrgBar`、`StagedPrg`（分阶段进度）；`ReadInput/ReadConfirm`、`OpenBrowser` |
 | `calendar/tf.go` `calendar/fill.go` | `BuildOHLCV`（子周期合成粗周期）、`RoundSecsTF`、`SecsToTfNum`、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用） |
 | `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession`/`SessionNames` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
@@ -326,7 +326,7 @@ run_policy:
 - **entry**：唯一的命令入口。`entry/runtime_entry.go` 使用 `config.LoadSpec`，`entry/common.go` 注册命令，`entry/audit.go` 调用 `audit`。`main.go` 仅转发给 `entry.RunCmd()`。
 - **biz**：`datadir.InitDataDirAt(dir)` 在显式目录初始化数据目录与语言包；`biz.RuntimeDeps` 内嵌共享的 `*rtenv.Env`（`Core`/`Clock`/`Config`/`Symbols`/`Storage`/`Markets`），再加 `Market`/`Strategies`/`Orders`/`Trading` 等 biz 独有句柄。
 - **runtime / strat / orm / data / opt / live / web**：只通过显式传入的 `core.State`、`btime.ClockState`、`marketstate.MarketState`、`config.Spec` 获取 Runtime 资源；缺依赖时返回错误或中性值，不读包级状态。
-- **web**：`web/live/auth.go` 从 Runtime 的配置快照（`Accounts` 与 `APIServer.Users`）构造登录用户；`web/dev` 调 `config.WriteConfigAtomic`、`config.MergeConfigPaths`、`config.LoadSpec`/`GetConfig`（只解析，不安装）。
+- **web**：`web/live/access/auth.go` 从 Runtime 的配置快照（`Accounts` 与 `APIServer.Users`）构造登录用户；`web/dev` 调 `config.WriteConfigAtomic`、`config.MergeConfigPaths`、`config.LoadSpec`/`GetConfig`（只解析，不安装）。
 - **banexg / banta / banstrats**：通过 `exg`（`exg.NewMarkets`）和 banexg 能力接口接入；策略仓库使用 `core.Param`（`PNorm` 等）和 `RunPolicyConfig.Def/DefInt`。
 - **execution / factor**：`audit` 依赖 `execution.AccountKey`、`execution.CommittedEvent` 与 `factor.VersionStore`；`config` 的 factor 段由 `config/advanced.go` 校验，编译在 `entry/factor_*`。
 - **llm**：`config/llm_models.go` 持有 `LLMModelConfig`、继承解析 `ResolveLLMModels` 与环境变量替换；`config` 不依赖 `llm`（`llm` 反向依赖 `config`）。

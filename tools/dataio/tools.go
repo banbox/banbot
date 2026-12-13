@@ -26,6 +26,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datareplay "github.com/banbox/banbot/data/replay"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/goods"
@@ -54,7 +55,7 @@ type KlineLoadRuntimeDeps struct {
 	Market *exg.MarketCtx
 }
 
-func LoadZipSeries(deps *KlineLoadRuntimeDeps) data.FuncReadZipItem {
+func LoadZipSeries(deps *KlineLoadRuntimeDeps) fsx.FuncReadZipItem {
 	return func(inPath string, fid int, file *zip.File, _ interface{}) *errs.Error {
 		return LoadZipFile(inPath, fid, file, deps)
 	}
@@ -499,7 +500,7 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg cliui.Pr
 	endStr := time.UnixMilli(stop).In(deps.Location).Format(core.DefaultDateFmt)
 	deps.Logger.Info("export kline", zap.Strings("tf", args.TimeFrames), zap.String("dt", startStr+" - "+endStr),
 		zap.String("adj", args.AdjType), zap.Int("num", len(args.Pairs)))
-	names, err := data.FindPathNames(args.OutPath, ".zip")
+	names, err := fsx.FindPathNames(args.OutPath, ".zip")
 	if err != nil {
 		return err
 	}
@@ -721,7 +722,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	}
 	var pairs []*orm.Instrument
 	var err *errs.Error
-	pairs, err = goods.RefreshPairList(&goods.RuntimeDeps{
+	pairs, err = goods.RefreshPairList(&goods.FilterContext{
 		Env: deps.Runtime.Env,
 	}, deps.Runtime.Clock.TimeMS())
 	if err != nil {
@@ -1046,7 +1047,7 @@ func runHistSeries(args *RunHistSeriesArgs, runtimeDeps *biz.RuntimeDeps) *errs.
 		}
 		return feeders
 	}
-	err := data.RunHistFeeders(dataDeps, makeFeeders, args.VerCh, nil)
+	err := datareplay.RunHistFeeders(dataDeps, makeFeeders, args.VerCh, nil)
 	if args.OnEnvEnd != nil {
 		args.OnEnvEnd(nil)
 	}

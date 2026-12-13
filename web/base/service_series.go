@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -21,7 +22,7 @@ func SeriesSchema(deps *data.RuntimeDeps, source, timeframe string, fields []str
 	return data.SeriesSchema(deps, source, timeframe, fields)
 }
 
-func resolveSeriesQueryInfoWithCatalog(catalog *data.DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
+func resolveSeriesQueryInfoWithCatalog(catalog *datasource.DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
 	return data.ResolveSeriesQueryInfo(catalog, source, timeFrame, fields)
 }
 

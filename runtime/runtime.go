@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
@@ -557,7 +558,7 @@ type Options struct {
 	Config            *config.Config
 	// SourcePlanOptions supplies typed data namespace and read/queue budgets.
 	// Runtime compilation owns anchors and managed-readiness requirements.
-	SourcePlanOptions data.SubscriptionPlanOptions
+	SourcePlanOptions datasource.SubscriptionPlanOptions
 	DataDir           string
 	StrategyDir       string
 	// StorageNamespace explicitly distinguishes allocator ownership. When empty,
@@ -581,7 +582,7 @@ type Options struct {
 	// scheduler. Borrowed schedulers are never stopped by Runtime.Close; their
 	// owner is responsible for stopping them after all runtimes have joined.
 	SchedulerBorrowed bool
-	Catalog           *data.DataSourceCatalog
+	Catalog           *datasource.DataSourceCatalog
 	Dump              *orm.DumpSink
 	// SharedSymbols derives the runtime from an instrument catalog that is already synced (Runtime.Fork, the
 	// session sync cache): the runtime uses it instead of building its own, SyncMarkets skips the instrument
@@ -616,8 +617,8 @@ type Runtime struct {
 	Trading           *biz.TradingState
 	Cron              sched.Scheduler
 	Notifications     *rpc.Session
-	Catalog           *data.DataSourceCatalog
-	sourcePlanOptions data.SubscriptionPlanOptions
+	Catalog           *datasource.DataSourceCatalog
+	sourcePlanOptions datasource.SubscriptionPlanOptions
 	// pairsFromConfig: the active pairs are the configuration's `pairs` (re-published after SyncMarkets resolved
 	// them), not an explicit Options.Pairs list.
 	pairsFromConfig bool
@@ -704,7 +705,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	}
 	catalog := opts.Catalog
 	if catalog == nil {
-		catalog = data.NewDataSourceCatalog()
+		catalog = datasource.NewDataSourceCatalog()
 	}
 	if snapshotConfig != nil && snapshotConfig.Database != nil {
 		dbCfg := snapshotConfig.Database
@@ -920,7 +921,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		return nil, fmt.Errorf("runtime: bind dependencies: %w", bindErr)
 	}
 	if runtime.Catalog != nil {
-		runtime.Catalog.BindRuntimeDeps(runtime.DataDeps())
+		runtime.Catalog.BindEnv(runtime.DataDeps())
 	}
 	runtime.Notifications = newNotificationSession(runtime.BizDeps())
 	runtime.OnClose(runtime.Notifications.Stop)

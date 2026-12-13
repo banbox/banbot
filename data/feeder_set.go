@@ -24,8 +24,8 @@ type Driver interface {
 	Drive() *errs.Error
 }
 
-// seriesFeederOf returns the kline feeder behind a holder, nil for other holders.
-func seriesFeederOf(h IDataFeeder) *SeriesFeeder {
+// SeriesFeederOf returns the kline feeder behind a holder, nil for other holders.
+func SeriesFeederOf(h IDataFeeder) *SeriesFeeder {
 	switch feeder := h.(type) {
 	case *DBSeriesFeeder:
 		return &feeder.SeriesFeeder
@@ -40,67 +40,67 @@ func seriesFeederOf(h IDataFeeder) *SeriesFeeder {
 // warm-up of the feeders that follows them. A Driver advances the set; a provider is a FeederSet and its Driver.
 // An isolated subscription is simply another FeederSet with feeders of its own.
 type FeederSet struct {
-	holders     map[int32]IDataFeeder
+	Holders     map[int32]IDataFeeder
 	holdersMu   sync.RWMutex
-	opMu        sync.Mutex
-	newFeeder   func(ins *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error)
-	dirtyVers   chan int
+	OpMu        sync.Mutex
+	NewFeeder   func(ins *orm.Instrument, tfs []string) (IDataFeeder, *errs.Error)
+	DirtyVers   chan int
 	dirtyLast   int
-	showLog     bool
-	deps        *RuntimeDeps
-	wsSubs      series.WsJobs
-	alignWarmup bool
+	ShowLog     bool
+	Deps        *RuntimeDeps
+	WsSubs      series.WsJobs
+	AlignWarmup bool
 }
 
-func (p *FeederSet) wsRegistry() series.WsJobs {
+func (p *FeederSet) WsRegistry() series.WsJobs {
 	if p == nil {
 		return nil
 	}
-	return p.wsSubs
+	return p.WsSubs
 }
 
-func (p *FeederSet) getHolder(pair int32) (IDataFeeder, bool) {
+func (p *FeederSet) GetHolder(pair int32) (IDataFeeder, bool) {
 	p.holdersMu.RLock()
-	hold, ok := p.holders[pair]
+	hold, ok := p.Holders[pair]
 	p.holdersMu.RUnlock()
 	return hold, ok
 }
 
-func (p *FeederSet) holderSnapshot() map[int32]IDataFeeder {
+func (p *FeederSet) HolderSnapshot() map[int32]IDataFeeder {
 	p.holdersMu.RLock()
-	holders := maps.Clone(p.holders)
+	holders := maps.Clone(p.Holders)
 	p.holdersMu.RUnlock()
 	return holders
 }
 
-func (p *FeederSet) setHolder(pair int32, hold IDataFeeder) {
+func (p *FeederSet) SetHolder(pair int32, hold IDataFeeder) {
 	p.holdersMu.Lock()
-	p.holders[pair] = hold
+	p.Holders[pair] = hold
 	p.holdersMu.Unlock()
 }
 
 func (p *FeederSet) deleteHolder(pair int32) {
 	p.holdersMu.Lock()
-	delete(p.holders, pair)
+	delete(p.Holders, pair)
 	p.holdersMu.Unlock()
 }
 
-func (p *FeederSet) replaceHolders(holders map[int32]IDataFeeder) {
+func (p *FeederSet) ReplaceHolders(holders map[int32]IDataFeeder) {
 	p.holdersMu.Lock()
-	p.holders = holders
+	p.Holders = holders
 	p.holdersMu.Unlock()
 }
 
 func (p *FeederSet) UnSubPairs(pairs ...int32) []int32 {
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
-	return p.unSubPairs(pairs...)
+	p.OpMu.Lock()
+	defer p.OpMu.Unlock()
+	return p.UnSubPairsLocked(pairs...)
 }
 
-func (p *FeederSet) unSubPairs(pairs ...int32) []int32 {
+func (p *FeederSet) UnSubPairsLocked(pairs ...int32) []int32 {
 	var removed []int32
 	for _, pair := range pairs {
-		if _, ok := p.getHolder(pair); ok {
+		if _, ok := p.GetHolder(pair); ok {
 			p.deleteHolder(pair)
 			removed = append(removed, pair)
 		}
@@ -110,11 +110,11 @@ func (p *FeederSet) unSubPairs(pairs ...int32) []int32 {
 
 func (p *FeederSet) SetDirty() {
 	p.dirtyLast += 1
-	p.dirtyVers <- p.dirtyLast
+	p.DirtyVers <- p.dirtyLast
 }
 
 type WarmJob struct {
-	hold    IDataFeeder
+	Hold    IDataFeeder
 	timeMS  int64
 	tfWarms map[string]int
 }
@@ -131,13 +131,13 @@ Return the trading pairs with the smallest period change (new/old pairs new peri
 	返回最小周期变化的交易对(新增/旧对新周期)、预热任务
 */
 func (p *FeederSet) SubWarmPairs(items map[int32]map[string]int, delOther bool, pBar *cliui.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
-	return p.subWarmPairs(items, delOther, pBar)
+	p.OpMu.Lock()
+	defer p.OpMu.Unlock()
+	return p.SubWarmPairsLocked(items, delOther, pBar)
 }
 
-func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, pBar *cliui.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
-	registry := p.wsRegistry()
+func (p *FeederSet) SubWarmPairsLocked(items map[int32]map[string]int, delOther bool, pBar *cliui.StagedPrg) ([]IDataFeeder, map[int32]int64, []int32, *errs.Error) {
+	registry := p.WsRegistry()
 	if registry == nil {
 		return nil, nil, nil, errs.NewMsg(core.ErrBadConfig, "explicit data provider websocket registry is required")
 	}
@@ -147,12 +147,12 @@ func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, 
 	var oldSince = make(map[int32]int64)
 	var err *errs.Error
 	var symbols *orm.Catalog
-	if p.deps != nil {
-		symbols = p.deps.Symbols
+	if p.Deps != nil {
+		symbols = p.Deps.Symbols
 	}
-	for _, pair := range sortedSids(symbols, items) {
+	for _, pair := range SortedSids(symbols, items) {
 		tfWarms := items[pair]
-		hold, ok := p.getHolder(pair)
+		hold, ok := p.GetHolder(pair)
 		if !ok {
 			var ins *orm.Instrument
 			if symbols != nil {
@@ -161,26 +161,26 @@ func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, 
 			if ins == nil {
 				return nil, nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "instrument %d not found in runtime symbol state", pair)
 			}
-			hold, err = p.newFeeder(ins, sortedTimeframes(tfWarms))
+			hold, err = p.NewFeeder(ins, SortedTimeframes(tfWarms))
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			p.setHolder(pair, hold)
+			p.SetHolder(pair, hold)
 			newHolds = append(newHolds, hold)
-			warmJobs = append(warmJobs, &WarmJob{hold: hold, tfWarms: tfWarms})
+			warmJobs = append(warmJobs, &WarmJob{Hold: hold, tfWarms: tfWarms})
 		} else {
-			oldMinTf := hold.getStates()[0].TimeFrame
-			newTfs := hold.SubTfs(sortedTimeframes(tfWarms), delOther)
-			curMinTf := hold.getStates()[0].TimeFrame
+			oldMinTf := hold.GetStates()[0].TimeFrame
+			newTfs := hold.SubTfs(SortedTimeframes(tfWarms), delOther)
+			curMinTf := hold.GetStates()[0].TimeFrame
 			if oldMinTf != curMinTf {
 				newHolds = append(newHolds, hold)
 			} else {
 				since, _ := oldSince[pair]
-				oldSince[pair] = max(since, hold.getStates()[0].SubNextMS)
+				oldSince[pair] = max(since, hold.GetStates()[0].SubNextMS)
 			}
 			if len(newTfs) > 0 {
 				warmJobs = append(warmJobs, &WarmJob{
-					hold:    hold,
+					Hold:    hold,
 					tfWarms: colls.CutMap(tfWarms, newTfs...),
 				})
 			}
@@ -188,7 +188,7 @@ func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, 
 	}
 	var delPairs []int32
 	if delOther {
-		for _, pair := range sortedSids(symbols, p.holderSnapshot()) {
+		for _, pair := range SortedSids(symbols, p.HolderSnapshot()) {
 			if _, ok := items[pair]; !ok {
 				p.deleteHolder(pair)
 				delPairs = append(delPairs, pair)
@@ -203,7 +203,7 @@ func (p *FeederSet) subWarmPairs(items map[int32]map[string]int, delOther bool, 
 	return newHolds, sinceMap, delPairs, err
 }
 
-func sortedTimeframes(items map[string]int) []string {
+func SortedTimeframes(items map[string]int) []string {
 	timeframes := slices.Sorted(maps.Keys(items))
 	slices.SortFunc(timeframes, func(a, b string) int {
 		if order := cmp.Compare(utils2.TFToSecs(a), utils2.TFToSecs(b)); order != 0 {
@@ -223,8 +223,8 @@ func (p *FeederSet) warmJobs(warmJobs []*WarmJob, pb *cliui.StagedPrg) (map[int3
 		jobNum += len(job.tfWarms)
 	}
 	var pBar *cliui.PrgBar
-	if p.showLog {
-		p.deps.logger().Info(fmt.Sprintf("warmup for %d pairs, %v jobs", len(warmJobs), jobNum))
+	if p.ShowLog {
+		p.Deps.Logger().Info(fmt.Sprintf("warmup for %d pairs, %v jobs", len(warmJobs), jobNum))
 		pBar = cliui.NewPrgBar(jobNum*core.StepTotal, "warmup")
 		defer pBar.Close()
 		if pb != nil {
@@ -234,17 +234,17 @@ func (p *FeederSet) warmJobs(warmJobs []*WarmJob, pb *cliui.StagedPrg) (map[int3
 		}
 	}
 	skipWarms := make(map[string][2]int)
-	startTime := p.deps.timeMS()
-	replay := p.collectMarketWarmupCallbacks(warmJobs, startTime)
+	startTime := p.Deps.TimeMS()
+	replay := p.CollectMarketWarmupCallbacks(warmJobs, startTime)
 	// 这里不可使用并行预热，因预热过程会读写btime等全局变量，可能导致指标计算时repeat append on Series panic
 	for _, job := range warmJobs {
-		hold := job.hold
+		hold := job.Hold
 		if job.timeMS == 0 {
 			job.timeMS = startTime
 		}
 		since, skips, err := hold.WarmTfs(job.timeMS, job.tfWarms, pBar)
 		lockMap.Lock()
-		sinceMap[hold.getSid()] = since
+		sinceMap[hold.GetSid()] = since
 		for k, v := range skips {
 			skipWarms[k] = v
 		}
@@ -256,21 +256,21 @@ func (p *FeederSet) warmJobs(warmJobs []*WarmJob, pb *cliui.StagedPrg) (map[int3
 	}
 	replay(true)
 	if len(skipWarms) > 0 {
-		p.deps.logger().Warn("warm lacks", zap.String("items", StrWarmLacks(skipWarms)))
+		p.Deps.Logger().Warn("warm lacks", zap.String("items", StrWarmLacks(skipWarms)))
 	}
 	return sinceMap, nil
 }
 
 // Replay separately fetched histories in close order for derived series
 // and historical mixed-market references.
-func (p *FeederSet) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
-	deps := p.deps
-	align := p.alignWarmup || (deps != nil && deps.hasDerivedSubscriptions())
-	if !align && (deps == nil || !deps.isBacktest() || deps.Symbols == nil || deps.Symbols.Markets().Len() == 0) {
+func (p *FeederSet) CollectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime int64) func(bool) {
+	deps := p.Deps
+	align := p.AlignWarmup || (deps != nil && deps.HasDerivedSubscriptions())
+	if !align && (deps == nil || !deps.IsBacktest() || deps.Symbols == nil || deps.Symbols.Markets().Len() == 0) {
 		return func(bool) {}
 	}
 	hasReference := align || slices.ContainsFunc(warmJobs, func(job *WarmJob) bool {
-		hold := seriesFeederOf(job.hold)
+		hold := SeriesFeederOf(job.Hold)
 		return hold != nil && hold.Instrument != nil && hold.Kind != "" && deps.IsReference(hold.Instrument)
 	})
 	if !hasReference {
@@ -283,7 +283,7 @@ func (p *FeederSet) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime 
 	var events []callbackEvent
 	callbacks := make(map[*SeriesFeeder]FnDataSeries)
 	for _, job := range warmJobs {
-		hold := seriesFeederOf(job.hold)
+		hold := SeriesFeederOf(job.Hold)
 		if hold == nil || hold.CallBack == nil {
 			continue
 		}
@@ -300,7 +300,7 @@ func (p *FeederSet) collectMarketWarmupCallbacks(warmJobs []*WarmJob, startTime 
 		for hold, call := range callbacks {
 			hold.CallBack = call
 		}
-		deps.setTimeMS(startTime)
+		deps.SetTimeMS(startTime)
 		if !deliver {
 			return
 		}

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -64,7 +64,7 @@ func TestFactorLiveKlinePlanRetainsFieldsTimeFramesAndAllPools(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			subs, err = data.NewDataSourceCatalog().NormalizeSubscriptions(subs)
+			subs, err = datasource.NewDataSourceCatalog().NormalizeSubscriptions(subs)
 			if err != nil {
 				t.Fatal(err)
 			}

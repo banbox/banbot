@@ -3,18 +3,17 @@ package opt
 import (
 	"testing"
 
-	trd "github.com/banbox/banbot/biz/trader"
-
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/biz"
+	trd "github.com/banbox/banbot/biz/trader"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datareplay "github.com/banbox/banbot/data/replay"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -195,12 +194,12 @@ func TestBackTestLiteOptimizationLiquidationDoesNotStopLiveRuntime(t *testing.T)
 	}
 }
 
-func newHistProviderForTest(t *testing.T) *data.HistProvider {
+func newHistProviderForTest(t *testing.T) *datareplay.HistProvider {
 	t.Helper()
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	})
-	provider, err := data.NewHistProvider(deps.DataDeps(), nil, nil, nil, false, nil)
+	provider, err := datareplay.NewHistProvider(deps.DataDeps(), nil, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("build historical provider: %v", err)
 	}

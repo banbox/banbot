@@ -5,6 +5,10 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
@@ -13,11 +17,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"

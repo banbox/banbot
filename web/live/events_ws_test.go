@@ -13,6 +13,8 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/banbox/banexg"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gorilla/websocket"
@@ -27,8 +29,8 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 	}})
 	h := newAPIHandlers(deps)
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
-	registerDashboardCredentials(app)
-	h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
+	dashboard.RegisterDashboardCredentials(app)
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -41,12 +43,12 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 		<-done
 	})
 	url := "ws://" + listener.Addr().String() + "/api/bot/ws"
-	token, err := CreateAuthToken("viewer", secret, 1)
+	token, err := access.CreateAuthToken("viewer", secret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dial := func(token, account, topics string) (*websocket.Conn, *http.Response, error) {
-		dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second, Subprotocols: []string{dashboardProtocol}}
+		dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second, Subprotocols: []string{dashboard.DashboardProtocol}}
 		if token != "" {
 			dialer.Subprotocols = append(dialer.Subprotocols, "bearer."+token)
 		}
@@ -87,15 +89,15 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if conn.Subprotocol() != dashboardProtocol {
+	if conn.Subprotocol() != dashboard.DashboardProtocol {
 		t.Fatalf("negotiated %q", conn.Subprotocol())
 	}
-	var event dashboardEvent
+	var event dashboard.DashboardEvent
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if err := readDashboardEvent(conn, &event); err != nil || !event.Snapshot || len(event.Topics) != 1 || event.Topics[0] != "orders" {
 		t.Fatalf("snapshot=%+v error=%v", event, err)
 	}
-	event = dashboardEvent{}
+	event = dashboard.DashboardEvent{}
 	if err := readDashboardEvent(conn, &event); err != nil || event.Snapshot || event.Seq != 0 || len(event.Topics) != 1 || event.Topics[0] != "orders" {
 		t.Fatalf("periodic event=%+v error=%v", event, err)
 	}
@@ -108,7 +110,7 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 	}
 	read := func(c *websocket.Conn, seq uint64, snapshot bool) {
 		t.Helper()
-		var frame dashboardEvent
+		var frame dashboard.DashboardEvent
 		_ = c.SetReadDeadline(time.Now().Add(time.Second))
 		if err := readDashboardEvent(c, &frame); err != nil || frame.Seq != seq || frame.Snapshot != snapshot ||
 			len(frame.Topics) != 1 || frame.Topics[0] != "balance" || frame.Change != nil {
@@ -148,7 +150,7 @@ func TestDashboardWebSocketAuthenticationSubscriptionAndShutdown(t *testing.T) {
 }
 
 // readDashboardEvent reads one events-topic frame and decodes its payload.
-func readDashboardEvent(c *websocket.Conn, out *dashboardEvent) error {
+func readDashboardEvent(c *websocket.Conn, out *dashboard.DashboardEvent) error {
 	var frame struct {
 		Topic string          `json:"topic"`
 		Data  json.RawMessage `json:"data"`
@@ -156,7 +158,7 @@ func readDashboardEvent(c *websocket.Conn, out *dashboardEvent) error {
 	if err := c.ReadJSON(&frame); err != nil {
 		return err
 	}
-	if frame.Topic != topicEvents.Name {
+	if frame.Topic != dashboard.TopicEvents.Name {
 		return fmt.Errorf("unexpected topic %q", frame.Topic)
 	}
 	return json.Unmarshal(frame.Data, out)

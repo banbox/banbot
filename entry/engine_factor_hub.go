@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
@@ -22,7 +22,7 @@ import (
 )
 
 // runFactorHubAccount runs one Hub-owned factor robot: assemble the launch, start it, run the engines.
-func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding, client *execution.HubClient, out io.Writer, startup live.ShellStartupFunc, sourceOptions data.SubscriptionPlanOptions) (result error) {
+func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding, client *execution.HubClient, out io.Writer, startup live.ShellStartupFunc, sourceOptions datasource.SubscriptionPlanOptions) (result error) {
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	c, err := factorLiveAccountConfig(configs)
@@ -44,7 +44,7 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 
 // factorHubRobot assembles the launch of a Hub factor robot. Robot runtimes own public inputs and computation
 // only: even dry_run account execution and authoritative funding settlement belong to the Hub.
-func (s *explicitEntrySession) factorHubRobot(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, client *execution.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc, sourceOptions data.SubscriptionPlanOptions) (LiveRobot, error) {
+func (s *explicitEntrySession) factorHubRobot(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, client *execution.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc, sourceOptions datasource.SubscriptionPlanOptions) (LiveRobot, error) {
 	catalog, err := bindingCatalog(binding)
 	if err != nil {
 		return LiveRobot{}, err

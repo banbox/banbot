@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/dev"
@@ -84,7 +85,7 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 		return setup(snapshot, session)
 	}
 	// the instrument master of the venues is loaded by the runtime's start-up sync (newRuntime)
-	exchangeFor := data.SpiderExchangeFactory(func(name, market string) (banexg.BanExchange, *errs.Error) {
+	exchangeFor := dataspider.SpiderExchangeFactory(func(name, market string) (banexg.BanExchange, *errs.Error) {
 		return session.identityExchange(rt.Markets, snapshot, name, market)
 	})
 	executor, closeExecutor := newBacktestExecutor(snapshot, session.logger)
@@ -151,7 +152,7 @@ func configPathsForSnapshot(snapshot *config.Spec, paths []string) []string {
 	return result
 }
 
-func devMaintenanceRunner(exchangeFor data.SpiderExchangeFactory) dev.DataToolsRunner {
+func devMaintenanceRunner(exchangeFor dataspider.SpiderExchangeFactory) dev.DataToolsRunner {
 	return func(ctx context.Context, deps *data.RuntimeDeps, args *dev.DataToolsArgs, pb *cliui.StagedPrg) *errs.Error {
 		q, conn, err := runtimeWebQueriesFor(ctx, deps)
 		if err != nil {

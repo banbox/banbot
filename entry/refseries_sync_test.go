@@ -3,7 +3,7 @@ package entry
 import (
 	"testing"
 
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 )
 
 func TestRefSyncOptions(t *testing.T) {
@@ -18,10 +18,10 @@ func TestRefSyncOptions(t *testing.T) {
 	if len(opts.Groups) != 1 || opts.Groups[0] != "index:000300.SH" || len(opts.GroupKinds) != 1 || opts.GroupParams["scheme"] != "SW2021" {
 		t.Fatalf("groups: %+v", opts)
 	}
-	if len(opts.FXPairs) != 2 || opts.FXPairs[0] != (data.RefFXPair{Base: "USD", Quote: "CNY"}) || opts.FXPairs[1] != (data.RefFXPair{Base: "EUR", Quote: "USD", Source: "venue"}) {
+	if len(opts.FXPairs) != 2 || opts.FXPairs[0] != (datasource.RefFXPair{Base: "USD", Quote: "CNY"}) || opts.FXPairs[1] != (datasource.RefFXPair{Base: "EUR", Quote: "USD", Source: "venue"}) {
 		t.Fatalf("fx: %+v", opts.FXPairs)
 	}
-	if len(opts.Curves) != 1 || opts.Curves[0] != (data.RefCurve{Source: "venue", Curve: "gov", Currency: "CNY"}) {
+	if len(opts.Curves) != 1 || opts.Curves[0] != (datasource.RefCurve{Source: "venue", Curve: "gov", Currency: "CNY"}) {
 		t.Fatalf("curves: %+v", opts.Curves)
 	}
 	if !opts.SwapRates || opts.MaxAgeMS != 1 || opts.NowMS != 1000 {

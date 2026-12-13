@@ -1,13 +1,14 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

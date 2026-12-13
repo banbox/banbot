@@ -34,7 +34,7 @@ var legacyResearchProfileTools = []string{"submit_backtest", "submit_optimize", 
 // The read-only set is the Read-level tools of the registry. It must equal the former whitelist except where the
 // whitelist was behind the declarations.
 func TestReadOnlyToolsFollowDeclaredLevels(t *testing.T) {
-	registry := (&dev.DevServer{}).MCPRegistry()
+	registry := dev.NewEmptyServer().MCPRegistry()
 	readOnly := map[string]bool{}
 	for _, tool := range registry.ReadOnly().List(mcp.Read) {
 		readOnly[tool.Name] = true
@@ -80,7 +80,7 @@ func TestReadOnlyToolsFollowDeclaredLevels(t *testing.T) {
 
 // The research profile is every research tool below the edit level.
 func TestResearchProfileFollowsDeclaredLevels(t *testing.T) {
-	registry := (&dev.DevServer{}).MCPRegistry()
+	registry := dev.NewEmptyServer().MCPRegistry()
 	for _, name := range legacyResearchProfileTools {
 		if !mcpResearchProfileTool(registry, name) {
 			t.Errorf("%s was in the research profile and no longer is", name)

@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/web/inspect"
+	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/banbox/banbot/web/mcp"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestLiveMCPInspectorSnapshot(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv(inspectResultsEnv, dir)
+	t.Setenv(dashboard.InspectResultsEnv, dir)
 	app, _ := liveMCPTestApp(t, liveApprovalTestConfig())
 	session, ctx := liveMCPSession(t, app, "reader", "acc")
 	_, failed, raw := callLiveMCP(t, ctx, session, "get_inspect_result", nil)
@@ -48,7 +49,7 @@ func TestLiveMCPInspectorSnapshot(t *testing.T) {
 		!strings.Contains(raw, `"unavailable":[{"code":"disk_low","count":1}]`) {
 		t.Fatalf("inspector tool = %s", raw)
 	}
-	resource, err := session.ReadResource(ctx, &protocol.ReadResourceParams{URI: mcpInspectResource})
+	resource, err := session.ReadResource(ctx, &protocol.ReadResourceParams{URI: dashboard.McpInspectResource})
 	var actual any
 	if err != nil || len(resource.Contents) != 1 || json.Unmarshal([]byte(resource.Contents[0].Text), &actual) != nil {
 		t.Fatalf("inspector resource = %+v, %v", resource, err)
@@ -64,7 +65,7 @@ func TestLiveMCPInspectorSnapshot(t *testing.T) {
 	if !failed || result.Error == nil || result.Error.Code != mcp.CodeUnavailable || strings.Contains(raw, dir) {
 		t.Fatalf("account mismatch = %s", raw)
 	}
-	if _, err := session.ReadResource(ctx, &protocol.ReadResourceParams{URI: mcpInspectResource}); err == nil {
+	if _, err := session.ReadResource(ctx, &protocol.ReadResourceParams{URI: dashboard.McpInspectResource}); err == nil {
 		t.Fatal("resource accepted a report for another account")
 	}
 }

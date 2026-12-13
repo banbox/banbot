@@ -27,7 +27,7 @@ const modPath = "github.com/banbox/banbot"
 var layerOf = map[string]int{
 	"": 7, "cmd": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
-	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
+	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools/dataio": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
 	"script": 5, "script/stratjs": 5, "strat": 5, "strat/kit": 5, "strat/perf": 5,
 	"factor": 4,
 	"quant":  1,
@@ -38,7 +38,7 @@ var layerOf = map[string]int{
 	"calendar": 1, "exg": 1, "pricing": 1, "rule": 1,
 	"marketstate": 2,
 	"banio":       0, "btime": 0, "cliui": 0, "colls": 0, "config": 0, "core": 0, "fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
-	"kb": 0, "llm": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0,
+	"kb": 0, "llm": 0, "sched": 0, "stats": 0, "sysx": 0, "textx": 0, "tools": 0,
 }
 
 // sidewaysForbidden lists same-layer edges that must not exist (plan §4).
@@ -218,6 +218,50 @@ func TestLayerRules(t *testing.T) {
 	sort.Strings(stale)
 	for _, s := range stale {
 		t.Errorf("allowlisted edge no longer exists, delete it from allowedViolations: %s", s)
+	}
+}
+
+// dataAllowed is the import DAG inside the data tree (the compiler enforces the split of `data`):
+//
+//	source        the data source catalog and built-in sources: the extension point, imports no other data package
+//	pipeline      the bar assembler shared by replay and live, imports no other data package
+//	data          the shared runtime deps and feeder core, imports source and pipeline only
+//	fundamentals  fin_* sync, on the deps
+//	spider        the collector process (LiveSpider, Miner) and its wire types, on the deps; never on live
+//	replay        back-test provider, heap driver and series/trade feeders
+//	live          live provider, watcher, ingress, subscription install; reads the spider wire types
+var dataAllowed = map[string][]string{
+	"data":              {"data/source", "data/pipeline"},
+	"data/source":       {},
+	"data/pipeline":     {},
+	"data/fundamentals": {"data"},
+	"data/spider":       {"data"},
+	"data/replay":       {"data", "data/source", "data/fundamentals", "data/pipeline"},
+	"data/live":         {"data", "data/source", "data/fundamentals", "data/pipeline", "data/spider"},
+}
+
+// TestDataSubpackageDependencies keeps the data sub-packages layered: source/spider never import replay or live,
+// replay and live never import each other.
+func TestDataSubpackageDependencies(t *testing.T) {
+	edges := loadEdges(t)
+	for e := range edges {
+		if !hasPrefixPkg(e.from, "data") || !hasPrefixPkg(e.to, "data") || e.from == e.to {
+			continue
+		}
+		allowed, ok := dataAllowed[e.from]
+		if !ok {
+			t.Errorf("data package %s has no entry in dataAllowed; add it", e.from)
+			continue
+		}
+		found := false
+		for _, a := range allowed {
+			if a == e.to {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("data package %s must not import %s (allowed: %v)", e.from, e.to, allowed)
+		}
 	}
 }
 

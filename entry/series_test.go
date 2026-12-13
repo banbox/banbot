@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/series"
-
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -26,7 +25,7 @@ func (s *entrySeriesSource) FetchHistory(_ context.Context, _ *series.DataSub, s
 	return nil, nil
 }
 
-func (s *entrySeriesSource) SubscribeLive(context.Context, []*series.DataSub, data.DataSink) error {
+func (s *entrySeriesSource) SubscribeLive(context.Context, []*series.DataSub, datasource.DataSink) error {
 	return nil
 }
 
@@ -89,7 +88,7 @@ func TestWriteSeriesDefinitionsUsesStableJSONSchema(t *testing.T) {
 		{Name: "rate", Type: "float", Role: "value"},
 	})}
 	var output bytes.Buffer
-	if err := writeSeriesDefinitions(&output, []data.DataSource{source}); err != nil {
+	if err := writeSeriesDefinitions(&output, []datasource.DataSource{source}); err != nil {
 		t.Fatal(err)
 	}
 	var got []map[string]any
@@ -114,7 +113,7 @@ func TestEnsureSeriesRangesClampsToLastClosedIntervalForEveryPair(t *testing.T) 
 	repo := &entrySeriesRepo{}
 	targets := []*orm.Instrument{{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, {ID: 2, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}}
 
-	if err := ensureSeriesRanges(context.Background(), data.NewDataSourceCatalog(), repo, []data.DataSource{source}, targets, startMS, nowMS+hour, nowMS); err != nil {
+	if err := ensureSeriesRanges(context.Background(), datasource.NewDataSourceCatalog(), repo, []datasource.DataSource{source}, targets, startMS, nowMS+hour, nowMS); err != nil {
 		t.Fatal(err)
 	}
 	if len(source.fetches) != 2 || len(repo.coverage) != 2 {

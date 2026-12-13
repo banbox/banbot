@@ -1,10 +1,11 @@
 package strat
 
 import (
+	"testing"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rtenv"
-	"testing"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

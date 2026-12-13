@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -59,7 +59,7 @@ const execCronTestDir = "/tmp/execution-crons-test"
 func TestExecutionRobotCronsRegisterExactlyApplicableJobsThenStart(t *testing.T) {
 	scheduler := &recordingScheduler{}
 	deps := executionCronDeps()
-	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
+	runExecutionRobotCrons(scheduler, deps, &datalive.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
 	want := []string{
 		"0 0 * * * *",        // hourly kline repair
 		"30 3 */2 * * *",     // market reload
@@ -87,7 +87,7 @@ func TestExecutionRobotCronsSkipLegacyWalletJobs(t *testing.T) {
 		FatalStop: map[string]float64{"1": 0.5},
 	}, execCronTestDir, execCronTestDir)
 	deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"a": {}})
-	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
+	runExecutionRobotCrons(scheduler, deps, &datalive.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
 	if len(scheduler.specs) != 5 {
 		t.Fatalf("expected the 5 applicable jobs only, got %v", scheduler.specs)
 	}
@@ -102,7 +102,7 @@ func TestExecutionRobotCronsUseSuppliedHourOnlySet(t *testing.T) {
 	scheduler := &recordingScheduler{}
 	deps := executionCronDeps()
 	called := false
-	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{
+	runExecutionRobotCrons(scheduler, deps, &datalive.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{
 		HourOnlySymbols: func() map[int32]*orm.Instrument { called = true; return nil },
 	})
 	if called {
@@ -114,10 +114,10 @@ func TestExecutionRobotCronsUseSuppliedHourOnlySet(t *testing.T) {
 }
 
 func TestStartExecutionRobotCronsRejectsMissingInputs(t *testing.T) {
-	if err := StartExecutionRobotCrons(nil, &data.LiveProvider{}, ExecutionRobotCronOptions{}); err == nil {
+	if err := StartExecutionRobotCrons(nil, &datalive.LiveProvider{}, ExecutionRobotCronOptions{}); err == nil {
 		t.Fatal("nil trader must be rejected")
 	}
-	if err := StartExecutionRobotCrons(&LiveShell{}, &data.LiveProvider{}, ExecutionRobotCronOptions{}); err == nil {
+	if err := StartExecutionRobotCrons(&LiveShell{}, &datalive.LiveProvider{}, ExecutionRobotCronOptions{}); err == nil {
 		t.Fatal("trader without runtime dependencies must be rejected")
 	}
 	if err := StartExecutionRobotCrons(&LiveShell{}, nil, ExecutionRobotCronOptions{}); err == nil {
@@ -129,7 +129,7 @@ func TestExecutionRobotCronsRegisterEquityCurveOnlyWithRecorder(t *testing.T) {
 	scheduler := &recordingScheduler{}
 	deps := executionCronDeps()
 	opts := ExecutionRobotCronOptions{equity: trd.NewEquityRecorder(deps, deps.Clock.TimeMS)}
-	runExecutionRobotCrons(scheduler, deps, &data.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, opts)
+	runExecutionRobotCrons(scheduler, deps, &datalive.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, opts)
 	found := 0
 	for _, spec := range scheduler.specs {
 		if spec == "20 */5 * * * *" {

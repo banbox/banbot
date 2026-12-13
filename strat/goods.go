@@ -3,6 +3,9 @@ package strat
 import (
 	"cmp"
 	"fmt"
+	"math"
+	"slices"
+
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -13,8 +16,6 @@ import (
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 	"gonum.org/v1/gonum/floats"
-	"math"
-	"slices"
 )
 
 type PolicyGroup struct {

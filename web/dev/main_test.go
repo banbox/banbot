@@ -17,6 +17,7 @@ import (
 
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/dev/common"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -36,7 +37,7 @@ func TestDevSetupModeMatchesWebSocketRegistration(t *testing.T) {
 		app := newDevHTTPApp("")
 		server := newTestDevServer(t.TempDir())
 		t.Cleanup(server.Stop)
-		server.setupOnly = setupOnly
+		server.SetupOnly = setupOnly
 		server.RegAPI(app.Group("/api/dev"))
 		req := httptest.NewRequest(http.MethodGet, "/api/dev/setup/mode", nil)
 		req.Host = "localhost"
@@ -87,15 +88,15 @@ func TestListenWithContextStopsFiber(t *testing.T) {
 
 func TestValidateWebAuthRequiresPasswordOnPublicBind(t *testing.T) {
 	for _, host := range []string{"0.0.0.0", "::", "", "192.0.2.1", "dev.example"} {
-		if err := validateWebAuth(host, ""); err == nil {
+		if err := common.ValidateWebAuth(host, ""); err == nil {
 			t.Errorf("expected password requirement for %q", host)
 		}
-		if err := validateWebAuth(host, "secret"); err != nil {
+		if err := common.ValidateWebAuth(host, "secret"); err != nil {
 			t.Error(err)
 		}
 	}
 	for _, host := range []string{"localhost", "127.0.0.1", "::1", "[::1]"} {
-		if err := validateWebAuth(host, ""); err != nil {
+		if err := common.ValidateWebAuth(host, ""); err != nil {
 			t.Error(err)
 		}
 	}
@@ -113,7 +114,9 @@ func TestDevHTTPPasswordlessAuthority(t *testing.T) {
 		{"workspace.example", "secret", http.StatusOK},
 	} {
 		app := newDevHTTPApp(tc.password)
-		new(DevServer).RegAPI(app.Group("/api/dev"))
+		empty := NewEmptyServer()
+		t.Cleanup(func() { empty.Stop() })
+		empty.RegAPI(app.Group("/api/dev"))
 		req := httptest.NewRequest(http.MethodGet, "/api/dev/openapi.json", nil)
 		req.Host = tc.host
 		if tc.password != "" {
@@ -210,7 +213,7 @@ func TestMakeNewStratGeneratesCompilableProject(t *testing.T) {
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, "", "")},
 	}})
-	if err := server.project().NewStrategy("scratch", "Demo", false); err != nil {
+	if err := server.Project().NewStrategy("scratch", "Demo", false); err != nil {
 		t.Fatal(err)
 	}
 	generatedTest := `package scratch

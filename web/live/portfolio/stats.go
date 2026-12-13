@@ -1,0 +1,511 @@
+package portfolio
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	acct "github.com/banbox/banbot/biz/account"
+
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/stats"
+
+	"github.com/banbox/banbot/opt/metrics"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/web/live/common"
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banexg/errs"
+	utils2 "github.com/banbox/banexg/utils"
+)
+
+func (h *Portfolio) LastProcessMS() int64 {
+	if h.Deps.Market != nil && h.Deps.Market.PairCopied != nil {
+		return h.Deps.Market.PairCopied.LastCopiedMs()
+	}
+	return 0
+}
+
+func (h *Portfolio) StrategyVersions() map[string]int {
+	if h.Deps.Strategies == nil {
+		return nil
+	}
+	return h.Deps.Strategies.VersionsSnapshot()
+}
+
+// syncWallet fetches the latest exchange balances into wallet. Unless force is set,
+// it only fetches when the last fetch is older than acct.WalletStaleMS.
+func (h *Portfolio) SyncWallet(wallet *acct.VenueBalances, force bool) error {
+	if h.Deps.Core == nil {
+		return errs.NewMsg(core.ErrBadConfig, "runtime core is required")
+	}
+	if !h.Deps.Core.IsReal() {
+		return nil
+	}
+	exchange, exgErr := h.AccountExchange(wallet.Account)
+	if exgErr != nil {
+		return exgErr
+	}
+	if !force {
+		if err := wallet.RefreshIfStaleWith(exchange, acct.WalletStaleMS); err != nil {
+			return err
+		}
+		return nil
+	}
+	rsp, err := wallet.SyncBalancesWith(exchange)
+	if err != nil {
+		return err
+	}
+	rsp.Info = nil
+	log.Info("RefreshWallet", zap.String("acc", wallet.Account), zap.Any("rsp", rsp))
+	return nil
+}
+
+// walletItems are the balance items of a real account: the venue's per-coin balance report (a simulated
+// account answers from its ledger instead, see walletBalance).
+func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []map[string]interface{} {
+	items := make([]map[string]interface{}, 0)
+	for coin, item := range wallet.Items {
+		total := item.Total(true)
+		totalFiat := float64(0)
+		if total > 0 {
+			price := h.CcyPrice(coin)
+			if price > 0 {
+				totalFiat = total * price
+			}
+		}
+		items = append(items, map[string]interface{}{
+			"symbol":     coin,
+			"total":      total,
+			"upol":       item.UnrealizedPOL,
+			"free":       item.Available,
+			"used":       item.Used(),
+			"total_fiat": totalFiat,
+		})
+	}
+	return items
+}
+
+// todayStats are the counts and base-currency profit of today's open and closed bot orders.
+type todayStats struct {
+	Running    bool    `json:"running"`
+	DayDoneNum int     `json:"dayDoneNum"`
+	DayDonePft float64 `json:"dayDonePft"`
+	DayOpenNum int     `json:"dayOpenNum"`
+	DayOpenPft float64 `json:"dayOpenPft"`
+	// FxUnavailable lists currencies without a rate; their profit is not in the sums.
+	FxUnavailable []string `json:"fxUnavailable,omitempty"`
+}
+
+func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats, error) {
+	openOds, lock := h.OpenOrders(acc)
+	if lock == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
+	}
+	lock.Lock()
+	dayOpenNum := len(openOds)
+	openList := make([]*ormo.InOutOrder, 0, len(openOds))
+	for _, od := range openOds {
+		openList = append(openList, od)
+	}
+	lock.Unlock()
+	nowMS := h.NowMS()
+	conv := h.Deps.BaseConv(acc, openList)
+	dayOpenPft, fxMissing := common.DayPnL(openList, conv, func(*ormo.InOutOrder) int64 { return nowMS })
+
+	// Orders finished on the current trading day of their instrument (not the UTC day)
+	taskId := h.TaskID(acc)
+	dayDoneNum := 0
+	dayDonePft := float64(0)
+	if taskId > 0 {
+		sess, conn, err := h.OrderConn(false)
+		if err != nil {
+			return nil, err
+		}
+		defer conn.Close()
+		orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+			TaskID:      taskId,
+			Status:      2, // 已完成状态
+			CloseAfter:  nowMS - common.TradingDayLookbackMS,
+			CloseBefore: nowMS,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var today []*ormo.InOutOrder
+		for _, od := range orders {
+			if common.OnCurrentTradingDay(h.OrderCalendar(od), od.RealExitMS(), nowMS) {
+				today = append(today, od)
+			}
+		}
+		var doneMissing []string
+		dayDonePft, doneMissing = common.DayPnL(today, h.Deps.BaseConv(acc, today), func(od *ormo.InOutOrder) int64 { return od.RealExitMS() })
+		fxMissing = common.AddMissingCurrencies(fxMissing, doneMissing...)
+		dayDoneNum = len(today)
+	}
+	res := &todayStats{Running: taskId > 0, DayDoneNum: dayDoneNum, DayDonePft: dayDonePft, DayOpenNum: dayOpenNum, DayOpenPft: dayOpenPft}
+	// profits are in the base currency; these currencies have no rate and are not in the sums
+	res.FxUnavailable = fxMissing
+	return res, nil
+}
+
+// accountStatistics is the whole-history statistics of the bot orders of an account.
+type accountStatistics struct {
+	FxUnavailable     []string         `json:"fxUnavailable,omitempty"`
+	DoneProfitMean    float64          `json:"doneProfitMean"`
+	DoneProfitPctMean float64          `json:"doneProfitPctMean"`
+	DoneProfitSum     float64          `json:"doneProfitSum"`
+	DoneProfitPctSum  float64          `json:"doneProfitPctSum"`
+	AllProfitMean     float64          `json:"allProfitMean"`
+	AllProfitPctMean  float64          `json:"allProfitPctMean"`
+	AllProfitSum      float64          `json:"allProfitSum"`
+	AllProfitPctSum   float64          `json:"allProfitPctSum"`
+	OrderNum          int              `json:"orderNum"`
+	DoneOrderNum      int              `json:"doneOrderNum"`
+	FirstOdTs         int64            `json:"firstOdTs"`
+	LastOdTs          int64            `json:"lastOdTs"`
+	AvgDuration       int64            `json:"avgDuration"`
+	BestPair          string           `json:"bestPair"`
+	BestProfitPct     float64          `json:"bestProfitPct"`
+	WinNum            int              `json:"winNum"`
+	LossNum           int              `json:"lossNum"`
+	ProfitFactor      float64          `json:"profitFactor"`
+	WinRate           float64          `json:"winRate"`
+	Expectancy        float64          `json:"expectancy"`
+	ExpectancyRatio   float64          `json:"expectancyRatio"`
+	MaxDrawdownPct    float64          `json:"maxDrawdownPct"`
+	MaxDrawdownVal    float64          `json:"maxDrawdownVal"`
+	TotalCost         float64          `json:"totalCost"`
+	BotStartMs        int64            `json:"botStartMs"`
+	RunTfs            []string         `json:"runTfs"`
+	Markets           []core.MarketRef `json:"markets"`
+	Pairs             []string         `json:"pairs"`
+}
+
+func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountStatistics, error) {
+	sess, conn, err := h.OrderConn(false)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	taskId := h.TaskID(acc)
+	orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+		TaskID: taskId,
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, _, backed, _ := h.ExecutionAccount(acc)
+	var wallets *acct.VenueBalances
+	if !backed {
+		if h.UnboundAccount(acc) {
+			return nil, errs.NewMsg(core.ErrBadConfig, common.ErrNoAccountBinding)
+		}
+		if wallets = h.Wallet(acc); wallets == nil {
+			return nil, errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
+		}
+	}
+	var totalDuration int64 // All order holding seconds 所有订单持仓秒数
+	var profitSum, profitRateSum, totalCost float64
+	var doneProfitSum, doneProfitRateSum, doneTotalCost float64
+	var curMS = h.NowMS()
+	var odNum, winNum, lossNum, doneNum int
+	var winValue, lossValue float64
+	var bestPair string
+	var bestRate float64
+	// profits are base currency amounts; a day is the trading day of the order's instrument
+	conv := h.Deps.BaseConv(acc, orders)
+	var fxMissing []string
+	dayPft := make(map[int32]float64) // trading date (YYYYMMDD) -> profit, 每日利润
+	for _, od := range orders {
+		if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
+			continue
+		}
+		odNum += 1
+		durat := od.RealExitMS() - od.RealEnterMS()
+		if durat < 0 {
+			durat = curMS - od.RealEnterMS()
+		}
+		totalDuration += durat / 1000
+		rateAt := od.RealExitMS()
+		if rateAt <= 0 {
+			rateAt = curMS
+		}
+		pft, pftOK := conv.Convert(od.Profit, od.Currency(), rateAt)
+		if !pftOK {
+			fxMissing = append(fxMissing, od.Currency())
+			continue
+		}
+		profitSum += pft
+		profitRateSum += od.ProfitRate
+		totalCost += od.EnterCost()
+		if od.Status == ormo.InOutStatusFullExit {
+			doneNum += 1
+			if od.ProfitRate > bestRate {
+				bestRate = od.ProfitRate
+				bestPair = od.Symbol
+			}
+			if pft > 0 {
+				winNum += 1
+				winValue += pft
+			} else {
+				lossNum += 1
+				lossValue -= pft
+			}
+			doneProfitSum += pft
+			doneProfitRateSum += od.ProfitRate
+			doneTotalCost += od.EnterCost()
+			dayPft[ormo.TradingDate(h.OrderCalendar(od), od.RealEnterMS(), false)] += pft
+		}
+	}
+	dayKeys := colls.KeysOfMap(dayPft)
+	slices.Sort(dayKeys)
+	dayProfits := make([]float64, 0, len(dayKeys)) // Daily Profit 每日利润
+	for _, key := range dayKeys {
+		dayProfits = append(dayProfits, dayPft[key])
+	}
+	doneProfitMean := doneProfitSum / float64(max(1, doneNum))
+	profitMean := profitSum / float64(max(1, odNum))
+	profitFactor := winValue / max(1e-6, math.Abs(lossValue))
+	winRate := float64(winNum) / float64(max(1, doneNum))
+
+	firstEntMs, lastEntMs := int64(0), int64(0)
+	if odNum > 0 {
+		firstEntMs = orders[0].RealEnterMS()
+		lastEntMs = orders[len(orders)-1].RealEnterMS()
+	}
+
+	expProfit, expRatio := stats.CalcExpectancy(dayProfits)
+	var totalLegal float64
+	if _, metrics, _, _ := h.ExecutionAccount(acc); backed {
+		totalLegal = metrics.Equity
+	} else {
+		if err := h.SyncWallet(wallets, false); err != nil {
+			log.Warn("refresh stale wallet fail", zap.String("acc", acc), zap.Error(err))
+		}
+		totalLegal = wallets.TotalLegal(nil, true)
+	}
+	initBalance := totalLegal - profitSum
+	ddPct, ddVal, _, _, _, _ := stats.CalcMaxDrawDown(dayProfits, initBalance)
+
+	jobs := h.Jobs(acc)
+	pairs := make(map[string]bool)
+	tfMap := make(map[string]bool)
+	for key := range jobs {
+		arr := strings.Split(key, "_")
+		if len(arr) < 2 {
+			continue
+		}
+		pairs[arr[0]] = true
+		tfMap[arr[1]] = true
+	}
+	fxUnavailable := common.AddMissingCurrencies(nil, fxMissing...)
+	return &accountStatistics{
+		FxUnavailable:     fxUnavailable,
+		DoneProfitMean:    doneProfitMean,
+		DoneProfitPctMean: doneProfitRateSum / float64(max(1, doneNum)) * 100,
+		DoneProfitSum:     doneProfitSum,
+		DoneProfitPctSum:  doneProfitSum / max(1e-6, doneTotalCost) * 100,
+		AllProfitMean:     profitMean,
+		AllProfitPctMean:  profitRateSum / float64(max(1, odNum)) * 100,
+		AllProfitSum:      profitSum,
+		AllProfitPctSum:   profitSum / max(1e-6, totalCost) * 100,
+		OrderNum:          odNum,
+		DoneOrderNum:      doneNum,
+		FirstOdTs:         firstEntMs / 1000,
+		LastOdTs:          lastEntMs / 1000,
+		AvgDuration:       totalDuration / int64(max(1, odNum)),
+		BestPair:          bestPair,
+		BestProfitPct:     bestRate,
+		WinNum:            winNum,
+		LossNum:           lossNum,
+		ProfitFactor:      profitFactor,
+		WinRate:           winRate,
+		Expectancy:        expProfit,
+		ExpectancyRatio:   expRatio,
+		MaxDrawdownPct:    ddPct * 100,
+		MaxDrawdownVal:    ddVal,
+		TotalCost:         totalCost,
+		BotStartMs:        h.StartAt(),
+		RunTfs:            colls.KeysOfMap(tfMap),
+		Markets:           h.MarketRefs(),
+		Pairs:             colls.KeysOfMap(pairs),
+	}, nil
+}
+
+// taskPairsArgs is a time range, in milliseconds, of pair statistics.
+type taskPairsArgs struct {
+	Start int64 `json:"start" query:"start"`
+	Stop  int64 `json:"stop" query:"stop"`
+}
+
+type taskPairsOut struct {
+	Pairs any `json:"pairs"`
+}
+
+func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPairsArgs) (*taskPairsOut, error) {
+	sess, conn, err := h.OrderConn(false)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	taskId := h.TaskID(acc)
+	if data.Stop == 0 {
+		data.Stop = math.MaxInt64
+	}
+	pairs, pairsErr := sess.GetTaskPairs(ctx, ormo.GetTaskPairsParams{
+		TaskID:    taskId,
+		EnterAt:   data.Start,
+		EnterAt_2: data.Stop,
+	})
+	if pairsErr != nil {
+		return nil, pairsErr
+	}
+	return &taskPairsOut{Pairs: pairs}, nil
+}
+
+type GroupItem struct {
+	Key       string             `json:"key"`
+	HoldHours float64            `json:"holdHours"`
+	TotalCost float64            `json:"totalCost"`
+	ProfitSum float64            `json:"profitSum"`
+	ProfitPct float64            `json:"profitPct"`
+	CloseNum  int                `json:"closeNum"`
+	WinNum    int                `json:"winNum"`
+	Orders    []*ormo.InOutOrder `json:"-"`
+}
+
+func PerformanceDate(timestamp int64, period string, location *time.Location) string {
+	date := time.UnixMilli(timestamp).In(location)
+	switch period {
+	case "month":
+		return date.Format("2006-01")
+	case "week":
+		y, m, d := date.Date()
+		daysFromMonday := (int(date.Weekday()) + 6) % 7
+		date = time.Date(y, m, d-daysFromMonday, 0, 0, 0, 0, time.UTC)
+	}
+	return date.Format(time.DateOnly)
+}
+
+func groupOrders(orders []*ormo.InOutOrder, odKey func(od *ormo.InOutOrder) string) []*GroupItem {
+	var itemMap = map[string]*GroupItem{}
+	hourMSecs := float64(utils2.TFToSecs("1h") * 1000)
+	for _, od := range orders {
+		key := odKey(od)
+		gp, ok := itemMap[key]
+		if !ok {
+			gp = &GroupItem{Key: key}
+			itemMap[key] = gp
+		}
+		holdHours := float64(od.RealExitMS()-od.RealEnterMS()) / hourMSecs
+		gp.CloseNum += 1
+		gp.ProfitSum += od.Profit
+		gp.TotalCost += od.EnterCost()
+		gp.HoldHours += holdHours
+		gp.Orders = append(gp.Orders, od)
+		if od.Profit > 0 {
+			gp.WinNum += 1
+		}
+	}
+	for _, gp := range itemMap {
+		if gp.TotalCost > 0 {
+			gp.ProfitPct = gp.ProfitSum / gp.TotalCost
+		}
+		gp.HoldHours /= float64(gp.CloseNum)
+	}
+	var res = make([]*GroupItem, 0, len(itemMap))
+	for _, v := range itemMap {
+		res = append(res, v)
+	}
+	slices.SortFunc(res, func(a, b *GroupItem) int {
+		if a.Key <= b.Key {
+			return -1
+		}
+		return 1
+	})
+	return res
+}
+
+type GroupSta struct {
+	*GroupItem
+	Nums    []int `json:"nums"`
+	MinTime int64 `json:"minTime"`
+	MaxTime int64 `json:"maxTime"`
+}
+
+// groupStaWindow parses the time window of a group statistics request in its display timezone.
+func (h *Portfolio) groupStaWindow(data groupStatsIn) (startMS, endMS int64, err error) {
+	location, locationErr := h.DisplayLocation(data.Timezone)
+	if locationErr != nil {
+		return 0, 0, errs.New(errs.CodeParamInvalid, locationErr)
+	}
+	if data.StartTime != "" {
+		if startMS, err = btime.ParseTimeMSInLocation(data.StartTime, location); err != nil {
+			return 0, 0, errs.New(errs.CodeParamInvalid, err)
+		}
+	}
+	if data.EndTime != "" {
+		if endMS, err = btime.ParseTimeMSInLocation(data.EndTime, location); err != nil {
+			return 0, 0, errs.New(errs.CodeParamInvalid, err)
+		}
+	}
+	return startMS, endMS, nil
+}
+
+func (h *Portfolio) groupStaCore(_ context.Context, acc string, data groupStatsIn) (op.Page[*GroupSta], error) {
+	startMS, endMS, windowErr := h.groupStaWindow(data)
+	if windowErr != nil {
+		return op.Page[*GroupSta]{}, windowErr
+	}
+	sess, conn, err := h.OrderConn(false)
+	if err != nil {
+		return op.Page[*GroupSta]{}, err
+	}
+	defer conn.Close()
+	taskId := h.TaskID(acc)
+	var symbols []string
+	if data.Symbol != "" {
+		symbols = strings.Split(data.Symbol, ",")
+	}
+	orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+		TaskID:      taskId,
+		Strategy:    data.Strategy,
+		Pairs:       symbols,
+		CloseAfter:  startMS,
+		CloseBefore: endMS,
+		EnterTag:    data.EnterTag,
+		ExitTag:     data.ExitTag,
+	})
+	if err != nil {
+		return op.Page[*GroupSta]{}, err
+	}
+	groups := groupOrders(orders, func(od *ormo.InOutOrder) string {
+		if data.GroupBy == "strategy" {
+			return od.Strategy
+		} else if data.GroupBy == "enter_tag" {
+			return fmt.Sprintf("%v:%v", od.Strategy, od.EnterTag)
+		} else if data.GroupBy == "exit_tag" {
+			return fmt.Sprintf("%v:%v", od.Strategy, od.ExitTag)
+		}
+		return od.Symbol
+	})
+	staList := make([]*GroupSta, 0, len(groups))
+	for _, g := range groups {
+		odNums, minTime, maxTime := metrics.SampleOdNums(g.Orders, 300)
+		staList = append(staList, &GroupSta{
+			GroupItem: g,
+			Nums:      odNums,
+			MinTime:   minTime,
+			MaxTime:   maxTime,
+		})
+	}
+	return op.Page[*GroupSta]{Items: staList}, nil
+}

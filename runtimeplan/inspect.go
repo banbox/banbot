@@ -7,12 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"io"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"

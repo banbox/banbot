@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
@@ -392,7 +392,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 // Funding is recovered by the account's private report worker (on demand after a cash mismatch and at least
 // every few minutes, tolerating transient venue errors). A separate 5s poll here exhausted the venue's income
 // rate limit and froze the account on the first transient failure.
-func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *execution.SharedAccountBorrow, installation *data.SubscriptionInstallation, reports <-chan error, accountID string) error {
+func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *execution.SharedAccountBorrow, installation *datalive.SubscriptionInstallation, reports <-chan error, accountID string) error {
 	runtimeDone := rt.Context().Done()
 	select {
 	case <-ctx.Done():

@@ -23,7 +23,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
@@ -369,8 +369,8 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	t.Cleanup(func() { strat.UnregisterStrategy("automatic-live-ts") })
 	sourceJoined := make(chan struct{})
 	var output lockedBuffer
-	err = data.RegisterDataSourceFactory(name, func() data.DataSource {
-		return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*series.DataSub, sink data.DataSink) error {
+	err = datasource.RegisterDataSourceFactory(name, func() datasource.DataSource {
+		return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*series.DataSub, sink datasource.DataSink) error {
 			defer close(sourceJoined)
 			bySID := map[int32]*series.DataSub{}
 			for _, sub := range subs {

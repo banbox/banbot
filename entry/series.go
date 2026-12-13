@@ -6,16 +6,14 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/banbox/banbot/rtenv"
-
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 	"github.com/spf13/cobra"
@@ -57,11 +55,11 @@ func newSeriesListCommand() *cobra.Command {
 	return cmd
 }
 
-func writeSeriesDefinitions(out io.Writer, sources []data.DataSource) error {
+func writeSeriesDefinitions(out io.Writer, sources []datasource.DataSource) error {
 	return json.NewEncoder(out).Encode(seriesDefinitions(sources))
 }
 
-func seriesDefinitions(sources []data.DataSource) []seriesDefinition {
+func seriesDefinitions(sources []datasource.DataSource) []seriesDefinition {
 	items := make([]seriesDefinition, 0, len(sources))
 	for _, source := range sources {
 		info := source.Info()
@@ -99,7 +97,7 @@ func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
 	if len(sources) == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "no custom series sources are registered")
 	}
-	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
+	pairs, err := goods.RefreshPairList(&goods.FilterContext{
 		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSpec(cfg, snapshot.DataDir())},
 	}, rt.Clock.TimeMS())
 	if err != nil {
@@ -114,14 +112,14 @@ func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
 		startMS, endMS, rt.Clock.TimeMS())
 }
 
-func resolveSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog, names []string) ([]data.DataSource, *errs.Error) {
+func resolveSeriesSourcesWithCatalog(catalog *datasource.DataSourceCatalog, names []string) ([]datasource.DataSource, *errs.Error) {
 	if catalog == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "custom series catalog is not configured")
 	}
 	if len(names) == 0 {
 		return registeredSeriesSourcesWithCatalog(catalog), nil
 	}
-	sources := make([]data.DataSource, 0, len(names))
+	sources := make([]datasource.DataSource, 0, len(names))
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {
 		if seen[name] {
@@ -139,20 +137,20 @@ func resolveSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog, names []st
 
 // registeredSeriesSources lists the statically registered source definitions
 // through a throwaway catalog; no Runtime is involved.
-func registeredSeriesSources() ([]data.DataSource, error) {
-	catalog, err := data.RuntimeCatalogFromRegisteredSources()
+func registeredSeriesSources() ([]datasource.DataSource, error) {
+	catalog, err := datasource.RuntimeCatalogFromRegisteredSources()
 	if err != nil {
 		return nil, err
 	}
 	return registeredSeriesSourcesWithCatalog(catalog), nil
 }
 
-func registeredSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog) []data.DataSource {
+func registeredSeriesSourcesWithCatalog(catalog *datasource.DataSourceCatalog) []datasource.DataSource {
 	if catalog == nil {
 		return nil
 	}
 	names := catalog.ListDataSources()
-	sources := make([]data.DataSource, 0, len(names))
+	sources := make([]datasource.DataSource, 0, len(names))
 	for _, name := range names {
 		if source := catalog.GetDataSource(name); source != nil {
 			sources = append(sources, source)
@@ -161,7 +159,7 @@ func registeredSeriesSourcesWithCatalog(catalog *data.DataSourceCatalog) []data.
 	return sources
 }
 
-func ensureSeriesRanges(ctx context.Context, catalog *data.DataSourceCatalog, repo orm.SeriesRepo, sources []data.DataSource, targets []*orm.Instrument,
+func ensureSeriesRanges(ctx context.Context, catalog *datasource.DataSourceCatalog, repo orm.SeriesRepo, sources []datasource.DataSource, targets []*orm.Instrument,
 	startMS, endMS, nowMS int64) *errs.Error {
 	for _, source := range sources {
 		info := source.Info()

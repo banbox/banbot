@@ -2,8 +2,6 @@ package live
 
 import (
 	"context"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,7 +10,9 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/cron/v3"
 )
 
@@ -73,7 +73,7 @@ func (s *runtimeFatalSchedulerProbe) Stop() context.Context { return context.Bac
 
 func TestCronKlineDelaysRequiresRuntimeClock(t *testing.T) {
 	scheduler := &runtimeFatalSchedulerProbe{}
-	cronKlineDelaysWithRuntime(scheduler, &data.LiveProvider{}, marketstate.NewPairCopiedState(), nil, &biz.RuntimeDeps{
+	cronKlineDelaysWithRuntime(scheduler, &datalive.LiveProvider{}, marketstate.NewPairCopiedState(), nil, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}},
 	})
 	if got := scheduler.addCalls.Load(); got != 0 {
@@ -81,7 +81,7 @@ func TestCronKlineDelaysRequiresRuntimeClock(t *testing.T) {
 	}
 
 	clock := btime.NewClockState(false, nil)
-	cronKlineDelaysWithRuntime(scheduler, &data.LiveProvider{}, marketstate.NewPairCopiedState(), nil, &biz.RuntimeDeps{
+	cronKlineDelaysWithRuntime(scheduler, &datalive.LiveProvider{}, marketstate.NewPairCopiedState(), nil, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Clock: clock},
 	})
 	if got := scheduler.addCalls.Load(); got != 1 {

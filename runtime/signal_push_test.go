@@ -6,9 +6,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz/orders"
-	"github.com/banbox/banbot/core"
-
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"

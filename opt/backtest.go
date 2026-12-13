@@ -12,21 +12,21 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	acct "github.com/banbox/banbot/biz/account"
 	ords "github.com/banbox/banbot/biz/orders"
 	trd "github.com/banbox/banbot/biz/trader"
-
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/sched"
-
-	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datareplay "github.com/banbox/banbot/data/replay"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	banutils "github.com/banbox/banexg/utils"
@@ -49,7 +49,7 @@ type liquidationInfo struct {
 type BackTestLite struct {
 	trd.Trader
 	*BTResult
-	dp           *data.HistProvider
+	dp           *datareplay.HistProvider
 	symbols      *orm.Catalog
 	mode         BacktestMode // Full (reported run) or Trial (hyper optimization evaluation)
 	runErr       *errs.Error
@@ -67,7 +67,7 @@ type BackTest struct {
 	OrderLifecycle       bool
 	nextRefresh          int64 // The time of the next refresh of the trading pair 下一次刷新交易对的时间
 	schedule             cron.Schedule
-	seriesRuntime        *data.SeriesRuntime
+	seriesRuntime        *datasource.SeriesRuntime
 	loopMainFn           func() *errs.Error
 	historicalCloseMS    []int64
 	historicalCloseIndex int
@@ -232,7 +232,7 @@ func newBackTestLite(trader trd.Trader, symbols *orm.Catalog, mode BacktestMode,
 			b.FeedDataSeries(evt)
 		}
 	}
-	provider, providerErr := data.NewHistProvider(dataDeps, onBar, b.OnEnvEnd, getEnd, mode == ModeFull, pBar)
+	provider, providerErr := datareplay.NewHistProvider(dataDeps, onBar, b.OnEnvEnd, getEnd, mode == ModeFull, pBar)
 	if providerErr != nil {
 		b.runErr = providerErr
 		return b
@@ -735,13 +735,13 @@ func (b *BackTest) Init() *errs.Error {
 	return nil
 }
 
-func (b *BackTest) syncThirdPartySeriesRange() (*data.SeriesPlan, *errs.Error) {
+func (b *BackTest) syncThirdPartySeriesRange() (*datasource.SeriesPlan, *errs.Error) {
 	jobs, collectErr := collectBacktestJobsForBacktest(b)
 	if collectErr != nil {
 		return nil, collectErr
 	}
 	seriesRuntime := b.thirdPartyRuntime()
-	var plan *data.SeriesPlan
+	var plan *datasource.SeriesPlan
 	var err error
 	plan, err = backtestBootstrapPlanWithCatalog(seriesRuntime.Catalog, jobs, b.runTimeRange())
 	if err != nil {
@@ -758,17 +758,17 @@ func (b *BackTest) syncThirdPartySeriesRange() (*data.SeriesPlan, *errs.Error) {
 	return plan, nil
 }
 
-func (b *BackTest) ensureThirdPartySeriesRange() (*data.SeriesPlan, *errs.Error) {
+func (b *BackTest) ensureThirdPartySeriesRange() (*datasource.SeriesPlan, *errs.Error) {
 	return b.syncThirdPartySeriesRange()
 }
 
-func (b *BackTest) thirdPartyRuntime() *data.SeriesRuntime {
+func (b *BackTest) thirdPartyRuntime() *datasource.SeriesRuntime {
 	if b.seriesRuntime == nil {
-		var catalog *data.DataSourceCatalog
+		var catalog *datasource.DataSourceCatalog
 		if b.dp != nil {
 			catalog = b.dp.DataSourceCatalog()
 		}
-		b.seriesRuntime = data.NewSeriesRuntimeWithCatalog(catalog, nil)
+		b.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(catalog, nil)
 		if deps := b.RuntimeDependencies(); deps != nil {
 			b.seriesRuntime.Repo = orm.NewSeriesRepo(deps.Storage)
 		}
@@ -840,7 +840,7 @@ func collectBacktestJobsFromMap(state *strat.State, jobsByEnv map[strat.EnvKey]m
 	return jobs
 }
 
-func backtestBootstrapPlanWithCatalog(catalog *data.DataSourceCatalog, jobs []*strat.StratJob, tr *config.TimeTuple) (*data.SeriesPlan, error) {
+func backtestBootstrapPlanWithCatalog(catalog *datasource.DataSourceCatalog, jobs []*strat.StratJob, tr *config.TimeTuple) (*datasource.SeriesPlan, error) {
 	if tr == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: time range is required")
 	}
@@ -850,7 +850,7 @@ func backtestBootstrapPlanWithCatalog(catalog *data.DataSourceCatalog, jobs []*s
 	if catalog == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: explicit data source catalog is required")
 	}
-	return data.NewSeriesPlanWithCatalog(catalog, strat.DataJobs(jobs), tr.StartMS, tr.EndMS)
+	return datasource.NewSeriesPlanWithCatalog(catalog, strat.DataJobs(jobs), tr.StartMS, tr.EndMS)
 }
 
 func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {

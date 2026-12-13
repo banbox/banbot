@@ -14,6 +14,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gorilla/websocket"
 )
@@ -45,11 +47,11 @@ func lifecycleDashboardApp(t *testing.T, readOwner func(context.Context) *lifecy
 		Users: []*config.UserConfig{{Username: "viewer", AccRoles: map[string]string{"acc": "read", "other": "read"}}},
 	}})
 	h := newAPIHandlers(deps)
-	h.lifecycle = dashboardLifecycleFixture{journal: journal, readOwner: readOwner}
+	h.Lifecycle = dashboardLifecycleFixture{journal: journal, readOwner: readOwner}
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
-	registerDashboardCredentials(app)
-	h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
-	token, err := CreateAuthToken("viewer", secret, 1)
+	dashboard.RegisterDashboardCredentials(app)
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
+	token, err := access.CreateAuthToken("viewer", secret, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +123,7 @@ func TestLifecycleWebSocketPushesJournalChanges(t *testing.T) {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 3 * time.Second,
 		Subprotocols: []string{
-			dashboardProtocol, "bearer." + token,
+			dashboard.DashboardProtocol, "bearer." + token,
 			"account." + base64.RawURLEncoding.EncodeToString([]byte("acc")),
 		},
 	}
@@ -135,7 +137,7 @@ func TestLifecycleWebSocketPushesJournalChanges(t *testing.T) {
 	defer conn.Close()
 	read := func(snapshot bool) {
 		t.Helper()
-		var frame dashboardEvent
+		var frame dashboard.DashboardEvent
 		if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
 			t.Fatal(err)
 		}

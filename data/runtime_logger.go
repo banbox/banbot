@@ -5,7 +5,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func (d *RuntimeDeps) logger() *zap.Logger {
+func (d *RuntimeDeps) Logger() *zap.Logger {
 	if d == nil || d.Core == nil {
 		return log.L()
 	}

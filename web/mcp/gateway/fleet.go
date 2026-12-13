@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 )
 
 const fleetFanout = 8
@@ -40,55 +41,63 @@ type fleetResult struct {
 }
 
 func registerFleetTools(g *Gateway, r *mcp.Registry) {
-	mcp.Register(r, "get_fleet_overview", "Read online state, balance and risk of every authorized robot at once. Failed or offline nodes appear with an error and partial=true. Node IDs come from list_nodes.",
-		mcp.Read, func(ctx context.Context, a fleetArgs, _ *mcp.Source) (any, error) {
-			return g.fanOut(ctx, a.Nodes, func(ctx context.Context, n *node, token tokenRecord, account string, item *fleetItem) error {
-				balance, err := n.read(ctx, token, account, "get_balance", json.RawMessage("{}"))
-				if err != nil {
-					return err
+	ops := []op.Op{
+		fleetOp[fleetArgs](g, "get_fleet_overview", "Read online state, balance and risk of every authorized robot at once. Failed or offline nodes appear with an error and partial=true. Node IDs come from list_nodes.",
+			func(ctx context.Context, g *Gateway, a fleetArgs) (any, error) {
+				return g.fanOut(ctx, a.Nodes, func(ctx context.Context, n *node, token tokenRecord, account string, item *fleetItem) error {
+					balance, err := n.read(ctx, token, account, "get_balance", json.RawMessage("{}"))
+					if err != nil {
+						return err
+					}
+					risk, err := n.read(ctx, token, account, "get_risk_summary", json.RawMessage("{}"))
+					if err != nil {
+						return err
+					}
+					item.DataAt = balance.DataAt
+					item.Data = map[string]any{"balance": balance.Data, "risk": risk.Data}
+					return nil
+				})
+			}),
+		fleetOp[fleetArgs](g, "get_fleet_risk", "Read the risk and exposure summary of every authorized robot. Failed or offline nodes appear with an error and partial=true.",
+			func(ctx context.Context, g *Gateway, a fleetArgs) (any, error) {
+				return g.fanOut(ctx, a.Nodes, func(ctx context.Context, n *node, token tokenRecord, account string, item *fleetItem) error {
+					risk, err := n.read(ctx, token, account, "get_risk_summary", json.RawMessage("{}"))
+					if err != nil {
+						return err
+					}
+					item.DataAt, item.Data = risk.DataAt, risk.Data
+					return nil
+				})
+			}),
+		fleetOp[fleetOrderArgs](g, "list_fleet_orders", "List the most recent orders of every authorized robot, newest first, without cursors. Use list_orders with a node for paging.",
+			func(ctx context.Context, g *Gateway, a fleetOrderArgs) (any, error) {
+				if a.Limit < 0 || a.Limit > 50 {
+					return nil, toolError("validation", "limit", "limit must be 1 to 50")
 				}
-				risk, err := n.read(ctx, token, account, "get_risk_summary", json.RawMessage("{}"))
-				if err != nil {
-					return err
-				}
-				item.DataAt = balance.DataAt
-				item.Data = map[string]any{"balance": balance.Data, "risk": risk.Data}
-				return nil
-			})
-		})
-	mcp.Register(r, "get_fleet_risk", "Read the risk and exposure summary of every authorized robot. Failed or offline nodes appear with an error and partial=true.",
-		mcp.Read, func(ctx context.Context, a fleetArgs, _ *mcp.Source) (any, error) {
-			return g.fanOut(ctx, a.Nodes, func(ctx context.Context, n *node, token tokenRecord, account string, item *fleetItem) error {
-				risk, err := n.read(ctx, token, account, "get_risk_summary", json.RawMessage("{}"))
-				if err != nil {
-					return err
-				}
-				item.DataAt, item.Data = risk.DataAt, risk.Data
-				return nil
-			})
-		})
-	mcp.Register(r, "list_fleet_orders", "List the most recent orders of every authorized robot, newest first, without cursors. Use list_orders with a node for paging.",
-		mcp.Read, func(ctx context.Context, a fleetOrderArgs, _ *mcp.Source) (any, error) {
-			if a.Limit < 0 || a.Limit > 50 {
-				return nil, toolError("validation", "limit", "limit must be 1 to 50")
-			}
-			return g.fanOut(ctx, a.Nodes, func(ctx context.Context, n *node, token tokenRecord, account string, item *fleetItem) error {
-				limit := a.Limit
-				if limit == 0 {
-					limit = min(20, n.pageSize)
-				}
-				raw, err := json.Marshal(orderFilters{Status: a.Status, Limit: min(limit, n.pageSize)})
-				if err != nil {
-					return toolError("validation", "arguments", "invalid order filters")
-				}
-				orders, err := n.read(ctx, token, account, listOrders, raw)
-				if err != nil {
-					return err
-				}
-				item.DataAt, item.Data = orders.DataAt, orders.Data
-				return nil
-			})
-		})
+				return g.fanOut(ctx, a.Nodes, func(ctx context.Context, n *node, token tokenRecord, account string, item *fleetItem) error {
+					limit := a.Limit
+					if limit == 0 {
+						limit = min(20, n.pageSize)
+					}
+					raw, err := json.Marshal(orderFilters{Status: a.Status, Limit: min(limit, n.pageSize)})
+					if err != nil {
+						return toolError("validation", "arguments", "invalid order filters")
+					}
+					orders, err := n.read(ctx, token, account, listOrders, raw)
+					if err != nil {
+						return err
+					}
+					item.DataAt, item.Data = orders.DataAt, orders.Data
+					return nil
+				})
+			}),
+	}
+	op.MCP(r, ops...)
+}
+
+// fleetOp is a read-only fleet operation over the gateway.
+func fleetOp[In any](g *Gateway, name, summary string, handle func(context.Context, *Gateway, In) (any, error)) op.Op {
+	return op.Operation[*Gateway, In, any]{Meta: op.Meta{Name: name, Level: mcp.Read, Summary: summary}, Handle: handle}.Bind(g)
 }
 
 // fanOut runs fn for every authorized (node, account) in parallel. Each call still takes the

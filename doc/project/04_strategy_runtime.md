@@ -40,9 +40,9 @@
 | `strat/fin_sub.go` | 基本面时点视图的订阅声明：`FinSub(statement, period, fields...)`、`StratJob.RefFinSub`、`IsFinSub`、`CollectFinSubs` |
 | `strat/fin_view.go` | `FinView`（Job 对一个报表视图的时点游标与类型化读取）、`StratJob.Fin(sub)`、推进点 `advanceFin`、向 `DataHub` 发布当前报告 |
 | `strat/fin_store.go` | `State` 的基本面时间线缓存（`finStore`；`FinDemand`/`FinLoadFunc`/`FinSyncFunc`/`FinStorageLoader` 定义在 `series`）：按需装载、批量装载 `LoadFundamentals`/`LoadJobFundamentals`、`RefreshFundamentals`、`FinDemands`，钩子 `SetFinLoader`/`SetFinSync` |
-| `data/fin_sync.go` | `EnsureFundamentals`（按能力同步，受下载开关约束）、`FundamentalsDownloadAllowed`、`InstallFundamentals`（把 `State` 接到存储与同步） |
-| `data/fin_sched.go` | `FinScheduler`：实盘按市场收盘后的每日同步与时间线刷新 |
-| `data/fin_down.go` | `DownFundamentals`/`FinDownReport`：`series fin-down` 工具的下载与按报表汇总 |
+| `data/fundamentals/fin_sync.go` | `EnsureFundamentals`（按能力同步，受下载开关约束）、`FundamentalsDownloadAllowed`、`InstallFundamentals`（把 `State` 接到存储与同步） |
+| `data/fundamentals/fin_sched.go` | `FinScheduler`：实盘按市场收盘后的每日同步与时间线刷新 |
+| `data/fundamentals/fin_down.go` | `DownFundamentals`/`FinDownReport`：`series fin-down` 工具的下载与按报表汇总 |
 | `strat/batch_state.go` | `BatchState`：同一时间戳的主/辅 Job 批量池，`TakeReady` 决定何时批量执行并在确定性回测下按 `BarPriority(barMS, symbol, seed)` 中性哈希序排列 `MainJobs` |
 | `strat/batch_rebalance.go` | `RebalanceBatchWeights`、`InverseVolWeights`：`OnBatchJobs` 跨品种目标名义权重两阶段调仓器（先平/减释放保证金、后按金额降序开/补仓并附带个币止损止盈）与 `NATR` 波动率倒数风险平价配权 |
 | `strat/goods.go` | 品种周期评分（`State.CalcPairTfScores`、`calcKlineScore`）与 policy 品种组（`State.RelayPolicyGroups`） |
@@ -99,7 +99,7 @@
 | 期权 / 债券 | `job.Option()`、`job.OptionChain(q)`、`job.Bond()`、`job.YieldCurve(ins, atMS)` | 见 6c |
 | 状态与生命周期 | `job.More`、`OnStartUp/OnBar/OnData/OnOrderChange/OnCheckExit/OnShutDown` | 每 job 的自定义状态与回调 |
 - **`State`**（`state.go:29`）：策略域 typed 状态。内嵌共享的 `*rtenv.Env`（`Core/Clock/Config 快照/Symbols/Markets/Storage` 字段经提升可用，嵌入名为 `runtimeEnv`，因为 `State.Env(key)` 是 BarEnv 查找；`BindEnv`/`CanBindRuntime`/`RuntimeBindingsMatch`/`BindRuntimeOnce`/`NewStateWithEnv` 都以 `*rtenv.Env` 为入参，`RuntimeEnv()` 取回；Env 永不为 nil；品种的场所由 `exchangeOf(ins)` 取其市场的 `PaperExchange`，品种不属于任何市场时由唯一的市场服务，多市场下为 nil）、账户与订单状态（`runtimeAccounts`、`runtimeOrders`、`orderProcessor`、`accountMetrics` 及按账户维护的净值峰值 `accountPeakEquities`）；注册表均以品种 sid 为键而非代码字符串：`accJobs`（账户 → `EnvKey{Sid, TF}` → 策略名 → Job）、`accInfoJobs`（账户 → `JobKey{Strat, Sid, TF}` → 辅助 Job）、`pairStrats`（sid → 策略名 → 策略）、`envs`（`EnvKey` → `BarEnv`，`BarEnv.Data["sid"]` 保存 sid，`strat.EnvSid(env)` 读取，`MarketType` 为 `Instrument.Kind`）、`versions`、`forbidJobs`（`EnvKey` → 策略名）、`wsSubJobs`（消息类型 → sid → Job）；`Warms` 为 sid → 周期 → 预热数，`OnBatchInfos`/`BatchReady.InfoJobs` 的 `JobEnv` 按 sid，批量任务键为 `BatchTaskKey(sid, info)`。遍历这些表时按旧的字符串标签序（`代码_周期`，辅助 Job 为 `策略_代码`）再按 sid 排序（`orderedEnvKeys/orderedJobKeys/sortedSids`），回测结果与旧实现一致；同一代码在两个市场是两个 sid、两个 Job。展示名用 `State.pairName(ins)`（多市场且同名时为 `label@symbol`）；并维护不可变快照与 dirty bit：`registrySnapshot`/`infoRegistrySnapshot` 的读取路径无锁（先读 dirty 再读 `atomic.Pointer`），重建在写锁内完成；主 Job 快照同时携带稠密派发表 `jobDispatch`（账户 → 按 `sid-minSid` 数组下标 → 少量周期扫描，sid 分散时退化为 sid 哈希），`JobMapView`/`LookupJob` 的 bar 路径经它取得 `EnvKey` 对应的 Job 表而不做三层 map 哈希；每次注册表写入后下一次读取重建整张表（copy-on-write）。`State` 持有 `scriptHost`（见「脚本策略」）。`NewState()` 创建时快照进程级策略工厂表；`NewStateWithEnv` 同时绑定一个 Runtime 的 Env。没有包级注册表或默认 `State`，nil `State` 的入口返回错误（`NewStrategy` 为 panic）。
-- **`BatchState` / `JobEnv` / `BatchMap` / `BarPriority`**（`batch_state.go`、`types.go:89,100`）：批量执行池，键为时间戳+市场组；`TakeReady(currMS, deterministic)` 返回就绪组（确定性模式下等待所有有效任务后按组 key 排序输出）。存在有效 K 线时间戳时，组内任务按与 `data.BarPriority` 一致的 64 位 FNV-1a+avalanche 中性哈希优先级 `(BarPriority(barMS, symbol, bt_bar_order_seed), taskKey)` 排列交给 `OnBatchJobs`（可通过 `BatchState.SetBarOrderSeed` 或运行时配置 `BTBarOrderSeed` 指定种子，无 K 线时间戳的纯合成桩回退字典序），消除字母靠前品种在资金受限时的系统性优先偏差。
+- **`BatchState` / `JobEnv` / `BatchMap` / `BarPriority`**（`batch_state.go`、`types.go:89,100`）：批量执行池，键为时间戳+市场组；`TakeReady(currMS, deterministic)` 返回就绪组（确定性模式下等待所有有效任务后按组 key 排序输出）。存在有效 K 线时间戳时，组内任务按与 `replay.BarPriority` 一致的 64 位 FNV-1a+avalanche 中性哈希优先级 `(BarPriority(barMS, symbol, bt_bar_order_seed), taskKey)` 排列交给 `OnBatchJobs`（可通过 `BatchState.SetBarOrderSeed` 或运行时配置 `BTBarOrderSeed` 指定种子，无 K 线时间戳的纯合成桩回退字典序），消除字母靠前品种在资金受限时的系统性优先偏差。
 - **`RebalanceBatchWeights` / `BatchRebalanceOpts` / `BatchRebalanceResult` / `InverseVolWeights`**（`batch_rebalance.go`）：`OnBatchJobs` 跨品种组合调仓与风险平价工具。`RebalanceBatchWeights` 以 `AccountEquity()` 为分母按市价名义敞口对比 `targetWeights`（支持 `MaxGrossExposure` 超限等比缩放与同号 `DriftThreshold` 免调仓缓冲带，默认 `0.02`），严格分两阶段执行：第一遍全平清零项、全平反手旧仓并按 `ExitRate` 部分减仓超配项以先行释放保证金；第二遍按待开 `LegalCost` 降序（同额以 `BarPriority` 及品种名决胜）调用 `OpenOrder` 开新仓或同向补仓，碎单按 `MinCost`（基础货币，计入 `SkippedDustCount`）跳过，其余由规则集拒绝（`below_lot`/`below_min_notional`），并可挂载 `StopLossRate`/`TakeProfitRate`/`CallbackPct`/`Leverage` 个币保护单。`InverseVolWeights` 每根 bar 无条件推进各品种 `ta.NATR` 缓存并以 `signal / NATR` 归一化至 `targetGross`。
 - **`PairUpdateReq` / `PairUpdateResult` / `PairUpdateHooks`**（`pair_update.go:19,31,39`）：动态品种更新的入参、结果与外部钩子（`SubWarmPairs` 必需；`ExitOrders` 在 `CloseOnRemove` 时必需；`Core`、`StrategyState`、`SymbolState`（`*orm.Catalog`）、`Exchange` 为可选覆盖）。
 - **`FuncProcessOrders` / `BindOrderProcessor`、`FuncAccountMetrics` / `BindAccountMetrics`**（`execution_state.go`、`account_state.go`）：订单处理器与账户资金读取器由 `biz/orders/job_orders.go` 在组装阶段一次性绑定（owner 必须是同一 `Trading` 指针）。
@@ -207,7 +207,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 **时间线缓存（`State.fin`）**：键为 `FinKey{Source, Sid}`，同一视图同一品种的时间线被所有 Job、所有账户共享，跨品种刷新保留，`State.Reset` 清空。读路径无锁：比较代际计数并读快照 map；装载与刷新构造新 map 后原子替换。每个视图记录已装载的字段并集、品种与窗口：
 - 新品种只读该品种；新字段或更大的窗口重读该视图的全部品种；没有任何行的品种得到空时间线（`FinView.OK()==false`），不是错误。
-- 批量装载：`strat.LoadJobFundamentals(ctx, jobs, startMS, endMS)`（每个视图一次查询）。`data.SeriesRuntime.Ensure` 在补齐第三方序列之前调用它（回测在首根 bar 之前经 `opt` 的 `syncThirdPartySeriesRange` 到达），窗口为 `[startMS - 各 Job 主周期预热, endMS]`；实盘 `State` 不设上界。
+- 批量装载：`strat.LoadJobFundamentals(ctx, jobs, startMS, endMS)`（每个视图一次查询）。`source.SeriesRuntime.Ensure` 在补齐第三方序列之前调用它（回测在首根 bar 之前经 `opt` 的 `syncThirdPartySeriesRange` 到达），窗口为 `[startMS - 各 Job 主周期预热, endMS]`；实盘 `State` 不设上界。
 - 按需装载：Job 的第一个事件（或第一次 `job.Fin`）发现视图未装载时装载自己的视图，窗口起点为该事件的结束时间，回测上界为配置的 `TimeRange.EndMS`。回测中装载失败 panic（声明了基本面的回测不能在没有它的情况下运行）；实盘记录错误并在下一个事件重试。
 - 财报视图总是读入全部历史（上期、同比需要）；日度视图（估值）从窗口起点前 45 天读起。
 
@@ -219,9 +219,9 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 **读取**：`job.Fin(sub) *FinView`（指针在 Job 生命周期内稳定，nil 安全）与 `job.Data(sub) *DataFields`（当前报告的字段，加 `period_end`、`period`、`currency`、`pub_ms`；各字段的序列为历次当前报告）。`FinView`：`OK`、`Field(name) int`、`At(idx)`、`Float(name)`、`Prev`/`YoY`/`Growth`/`YoYGrowth`（及 `*At(idx)` 形式）、`Lag(k, name)`、`PeriodEnd`、`PubMS`、`Period`、`Currency`、`NowMS`、`AgeMS(nowMS)`、`Fresh(maxAgeMS)`、`Fields`、`Data`、`Instrument`。`Field` 的下标是视图自己的字段序（声明顺序），在 Job 生命周期内不变，与时间线的列序无关；视图只暴露自己声明的字段。时点语义全部来自 `orm.FinCursor`：当前报告是已发布的期末最新的报告期的最新版本；旧报告期的重述不会成为当前报告，但自其发布时刻起改变 `Prev`/`YoY`。TTM 是 `ttm` 视图（存储行，发布时间为四个季度中最晚者）。
 
-**同步**（`data/fin_sync.go`）：`EnsureFundamentals(ctx, deps, instruments, statements, nowMS)` 对每个品种取其市场的数据 venue（`deps.For(ins)`），仅当该 venue 具备 `banexg.FundamentalsFetcher` 能力且未 `NetDisable` 时调用 `orm.SyncFundamentalsDue`（按水位节流），最多 4 个品种并行，返回有新增行的品种数。`FundamentalsDownloadAllowed` 为假时不下载：Runtime 的 `NetDisable`，或回测中的 `bt_no_kline_download`。它尽力而为，从不使运行失败。`InstallFundamentals(deps)` 由 `NewHistProvider`/`NewLiveProvider` 调用（隔离的订阅代际不安装，每个 `State` 只装一次）：把 `State` 的装载器指向 Runtime 的存储，并安装同步钩子——`State` 装载此前未读过的品种之前先同步它们。所以一次运行的首次装载（回测在装载时间线之前，实盘在启动时）会先同步；同步从不挂在 K 线下载路径上。
+**同步**（`data/fundamentals/fin_sync.go`）：`EnsureFundamentals(ctx, deps, instruments, statements, nowMS)` 对每个品种取其市场的数据 venue（`deps.For(ins)`），仅当该 venue 具备 `banexg.FundamentalsFetcher` 能力且未 `NetDisable` 时调用 `orm.SyncFundamentalsDue`（按水位节流），最多 4 个品种并行，返回有新增行的品种数。`FundamentalsDownloadAllowed` 为假时不下载：Runtime 的 `NetDisable`，或回测中的 `bt_no_kline_download`。它尽力而为，从不使运行失败。`InstallFundamentals(deps)` 由 `NewHistProvider`/`NewLiveProvider` 调用（隔离的订阅代际不安装，每个 `State` 只装一次）：把 `State` 的装载器指向 Runtime 的存储，并安装同步钩子——`State` 装载此前未读过的品种之前先同步它们。所以一次运行的首次装载（回测在装载时间线之前，实盘在启动时）会先同步；同步从不挂在 K 线下载路径上。
 
-**实盘调度**（`data/fin_sched.go`）：实盘 Runtime 的同步钩子第一次被调用时启动一个 `FinScheduler`（随 `deps.context()` 结束）。它每分钟检查一次 `State.FinDemands()`，按（品种日历，报表集合）分组；每组在该市场当日最后一个时段收盘后 `FinSyncDelayMS`（30 分钟）到期一次（午间休市不算收盘；全天候市场或日历未覆盖时为 00:00 UTC 后 30 分钟）。到期时以 4 小时的最小间隔同步该组，然后调用 `State.RefreshFundamentals`：重读已装载的视图，仅替换行数或最新发布时间变化的时间线（行只追加），因此其它进程写入的行也会被读到。一组首次出现时只登记不同步（装载它的那次已同步过）。
+**实盘调度**（`data/fundamentals/fin_sched.go`）：实盘 Runtime 的同步钩子第一次被调用时启动一个 `FinScheduler`（随 `deps.context()` 结束）。它每分钟检查一次 `State.FinDemands()`，按（品种日历，报表集合）分组；每组在该市场当日最后一个时段收盘后 `FinSyncDelayMS`（30 分钟）到期一次（午间休市不算收盘；全天候市场或日历未覆盖时为 00:00 UTC 后 30 分钟）。到期时以 4 小时的最小间隔同步该组，然后调用 `State.RefreshFundamentals`：重读已装载的视图，仅替换行数或最新发布时间变化的时间线（行只追加），因此其它进程写入的行也会被读到。一组首次出现时只登记不同步（装载它的那次已同步过）。
 
 ### 6c. 期权与债券的策略接口（`strat/job_option_bond.go`）
 
@@ -317,7 +317,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 - **execution 路径的实盘钩子**（`runtime/live_hooks.go`，由 `BindFactorLegacyJobs` 末尾的 `bindLiveHooks` 和 `feedFactorLegacy` 触发；`feedFactorLegacy` 先调 `publishSeries`、`batchFeed`，再 `UpdateByDataSeries` 与 `Trader.FeedDataSeries`）：
   - 批量回调：绑定时若有策略同时设置 `BatchInOut && OnBatchJobs` 或 `BatchInfo && OnBatchInfos`，才启用。预热行在新 bar 结束时同步 `TryFireBatches(…, warmup=true)`（预热不下单，并推进 `LastBatchMS`）；实盘行布置延迟 `core.DelayBatchMS` 的定时器，到点后以当前时钟触发，仍有未完成周期则同样延迟重试；定时器在 runtime 停止时取消，回调受回调租约保护并回收 panic。
-  - `SetSeriesObserver(fn)`：每条非预热行（`Values` 为拷贝）以 `data.SeriesMsg` 形态经容量 256 的有界队列交给单个 worker，队列满则丢行，慢观察者不拖慢行情，panic 被回收。入口层把它接到 `(*LiveShell).PublishSeries`（仪表盘实时图表）与 K 线延迟监控的收数进度（`entry/execution_robot.go:startExecutionRobotCrons`）。
+  - `SetSeriesObserver(fn)`：每条非预热行（`Values` 为拷贝）以 `spider.SeriesMsg` 形态经容量 256 的有界队列交给单个 worker，队列满则丢行，慢观察者不拖慢行情，panic 被回收。入口层把它接到 `(*LiveShell).PublishSeries`（仪表盘实时图表）与 K 线延迟监控的收数进度（`entry/execution_robot.go:startExecutionRobotCrons`）。
   - `strat_perf`：绑定时调用 `config.LoadPerfsWithCoreState`（未启用或文件不存在时无效）；逐单得分更新由 `runtime/perf_update.go` 完成（见上表与 `05_biz_orders_live.md`）。`strat_perfs.yml` 的 job 键为 `策略_sid_周期`（`core.KeyStratSidTf`，sid 为品种 sid，不再是品种名）；旧格式文件的条目不会匹配任何 job，被忽略。
 - **动态品种（`UpdatePairs`）在 execution 路径不可用**：`PairUpdateHooks` 只在回测安装（`opt/backtest.go` 调 `Strategies.SetPairUpdateHooks`），`applyPairUpdate` 在 `SubWarmPairs` 缺失时返回 `pair updates are not available in this runtime: …`，品种在启动时固定、须写入配置。
 

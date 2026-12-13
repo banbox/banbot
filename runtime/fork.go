@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"go.uber.org/zap"
 )
 
@@ -55,7 +55,7 @@ func (r *Runtime) Fork(opts ForkOptions) (*Runtime, error) {
 	}
 	// the catalog now outlives any single runtime: neither the base nor the fork may reset it on close
 	r.symbolsShared.Store(true)
-	catalog, err := data.RuntimeCatalogFromRegisteredSources()
+	catalog, err := datasource.RuntimeCatalogFromRegisteredSources()
 	if err != nil {
 		return nil, err
 	}

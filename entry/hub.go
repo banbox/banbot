@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -54,7 +55,7 @@ func publicHubSnapshot(snapshot *config.Spec) (*config.Spec, error) {
 	}), nil
 }
 
-func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupFunc) (result *errs.Error) {
+func runHubWith(args *config.CmdArgs, socket string, startup dataspider.SpiderStartupFunc) (result *errs.Error) {
 	session, original, err := openExplicitEntrySession(args, "hub")
 	if err != nil {
 		return err
@@ -70,7 +71,7 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 		return err
 	}
 	defer func() { rt.Shutdown() }()
-	runtimeFactory := data.SpiderRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
+	runtimeFactory := dataspider.SpiderRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return session.identityRuntime(ctx, rt, snapshot, name, market)
 	})
 	root := filepath.Join(snapshot.DataDir(), "execution")
@@ -133,7 +134,7 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 	if addr == "" {
 		addr = "127.0.0.1:6789"
 	}
-	hubStartup := func(ctx context.Context, spider *data.LiveSpider) error {
+	hubStartup := func(ctx context.Context, spider *dataspider.LiveSpider) error {
 		if startup != nil {
 			if err := startup(ctx, spider); err != nil {
 				return err
@@ -141,5 +142,5 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 		}
 		return feeds.start(ctx, spider, private)
 	}
-	return data.RunLiveSpider(rt.Context(), addr, rt.DataDeps(), runtimeFactory, hubStartup)
+	return dataspider.RunLiveSpider(rt.Context(), addr, rt.DataDeps(), runtimeFactory, hubStartup)
 }

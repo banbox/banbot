@@ -18,7 +18,7 @@ import (
 
 func TestLiveMCPDiagnostics(t *testing.T) {
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true})
-	open, lock := h.openOrders("acc")
+	open, lock := h.OpenOrders("acc")
 	lock.Lock()
 	open[17] = &ormo.InOutOrder{
 		IOrder: &ormo.IOrder{ID: 17, Symbol: "ETH/USDT", Status: ormo.InOutStatusFullEnter, Info: "sensitive-json"},
@@ -32,14 +32,14 @@ func TestLiveMCPDiagnostics(t *testing.T) {
 	}
 	t.Cleanup(func() { journal.Finish(nil) })
 	journal.BeginStop()
-	h.lifecycle = dashboardLifecycleFixture{journal: journal, readOwner: func(context.Context) *lifecycle.Snapshot {
+	h.Lifecycle = dashboardLifecycleFixture{journal: journal, readOwner: func(context.Context) *lifecycle.Snapshot {
 		return &lifecycle.Snapshot{Current: &lifecycle.Run{StartedMS: 123}}
 	}}
 	for _, item := range []struct{ account, action string }{
 		{"acc", "first-audit"}, {"foreign", "foreign-audit"}, {"acc", "second-audit"},
 	} {
 		// Unknown actions still audit the attempt, without invoking trading.
-		_, err := h.remote.Run(control.RemoteCommand{Source: control.RemoteSourceWeb, Actor: "sensitive-actor", Account: item.account, Action: item.action})
+		_, err := h.Remote.Run(control.RemoteCommand{Source: control.RemoteSourceWeb, Actor: "sensitive-actor", Account: item.account, Action: item.action})
 		if err == nil {
 			t.Fatal("unknown audit fixture action succeeded")
 		}
@@ -116,13 +116,13 @@ func TestLiveMCPDiagnostics(t *testing.T) {
 
 func TestLiveMCPFactorPairPages(t *testing.T) {
 	app, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true})
-	h.deps.DefaultAccount = "acc"
-	h.deps.Config = config.NewSpecWithDirs(&config.Config{
-		Accounts:  h.deps.AccountConfigs(),
-		APIServer: h.configView().APIServer,
+	h.Deps.DefaultAccount = "acc"
+	h.Deps.Config = config.NewSpecWithDirs(&config.Config{
+		Accounts:  h.Deps.AccountConfigs(),
+		APIServer: h.ConfigView().APIServer,
 		Policies:  []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
 	}, t.TempDir(), "")
-	h.deps.Callbacks = &dashboardPairSource{}
+	h.Deps.Callbacks = &dashboardPairSource{}
 	session, ctx := liveMCPSession(t, app, "reader", "acc")
 	for offset, expected := range []string{`"symbols":["A","B"]`, `"strategy":"busy"`} {
 		result, failed, raw := callLiveMCP(t, ctx, session, "get_factor_state", map[string]any{"limit": 1, "cursor": op.IntCursor(int64(offset))})
