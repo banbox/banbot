@@ -74,7 +74,7 @@ func TestSettleHostTracksBondAndOptionTerms(t *testing.T) {
 	cal := emitterStockCalendar(t)
 	host := NewSettleHost([]BanexgInstrument{{Symbol: "600000", Instrument: inst}}, func(string) (*calendar.Calendar, bool) { return cal, true }, nil,
 		func(ledger.BookEvent) error { return nil })
-	si := host.emitter.Insts["bd"]
+	si := host.Emitter().Insts["bd"]
 	if si == nil || si.Bond != inst.Bond || si.Option != inst.Option {
 		t.Fatalf("tracked terms = %+v", si)
 	}

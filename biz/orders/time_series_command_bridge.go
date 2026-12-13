@@ -1,6 +1,8 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"encoding/json"
 	"errors"
 	"strings"
@@ -9,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 )
@@ -61,7 +62,7 @@ func BridgeTimeSeriesEntryCommand(c IntentBridgeContext, exs *orm.Instrument, ti
 	}
 	command = account.PendingCommand{
 		ID: req.CommandID, Strategy: c.Strategy, Lot: c.Lot, Action: account.PendingCreate, Create: create,
-		Metadata: &store.TimeSeriesMetadata{OrderID: orderID, StrategyName: c.StrategyName, Symbol: exs.Symbol, TimeFrame: timeframe, EnterTag: req.Tag, Short: req.Short, CreatedMS: c.NowMS, InitPrice: c.ReferencePrice, Payload: payload},
+		Metadata: &exacct.TimeSeriesMetadata{OrderID: orderID, StrategyName: c.StrategyName, Symbol: exs.Symbol, TimeFrame: timeframe, EnterTag: req.Tag, Short: req.Short, CreatedMS: c.NowMS, InitPrice: c.ReferencePrice, Payload: payload},
 	}
 	command.Metadata.RoundMS = timeSeriesRoundMS(exs, timeframe, c.NowMS)
 	return command, nil

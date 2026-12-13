@@ -6,10 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/execution/venue"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/calendar"
@@ -22,7 +19,7 @@ const settleRetryEvery = 5 * time.Second
 
 // settleHost builds the settlement host once. nil for an account without rule-bound instruments, and for a remote
 // Hub port without the settle transport (a test double: warned about once).
-func (m *HubOrderMgr) SettleHost() *venue.SettleHost {
+func (m *HubOrderMgr) SettleHost() *exacct.SettleHost {
 	remote := !m.Config.LocalAccount
 	if !remote && m.Deps.SharedExecution == nil {
 		return nil
@@ -34,7 +31,7 @@ func (m *HubOrderMgr) SettleHost() *venue.SettleHost {
 			ctx    = m.Ctx
 		)
 		if remote {
-			port, ok := m.Config.Client.(hub.SettlePort)
+			port, ok := m.Config.Client.(exacct.SettlePort)
 			if !ok {
 				if len(m.Config.Bridge.Instruments) > 0 {
 					m.Deps.Logger().Warn("hub: the Hub port has no settle-event transport: ledger settlement events are not delivered",
@@ -42,26 +39,26 @@ func (m *HubOrderMgr) SettleHost() *venue.SettleHost {
 				}
 				return
 			}
-			rs := &hub.RemoteSettle{Port: port, Account: m.Config.Account, Sender: m.Config.WriterID}
+			rs := &exacct.RemoteSettle{Port: port, Account: m.Config.Account, Sender: m.Config.WriterID}
 			m.settleRemote = rs
 			apply, source = rs.Apply, rs.Source()
 		} else {
 			ctx = m.Deps.SharedExecution.Context()
 			apply = func(event ledger.BookEvent) error {
 				return m.Deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error {
-					_, err := s.Store().ApplyBookEvent(ctx, event)
+					_, err := s.Records().ApplyBookEvent(ctx, event)
 					return err
 				})
 			}
-			source = venue.StoreSettleSource(ctx, func(fn func(*store.Store) error) error {
-				return m.Deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error { return fn(s.Store()) })
+			source = exacct.RecordSettleSource(ctx, func(fn func(exacct.RecordStore) error) error {
+				return m.Deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error { return fn(s.Records()) })
 			})
 		}
-		units := make([]venue.BanexgInstrument, 0, len(m.Config.Bridge.Instruments))
+		units := make([]exacct.SettleUnit, 0, len(m.Config.Bridge.Instruments))
 		cals := map[string]*calendar.Calendar{}
 		delists := map[string]int64{} // venue symbol -> delisting time
 		for symbol, inst := range m.Config.Bridge.Instruments {
-			units = append(units, venue.BanexgInstrument{Symbol: symbol, Instrument: inst})
+			units = append(units, exacct.SettleUnit{Symbol: symbol, Instrument: inst})
 			if ins, err := m.Deps.Symbols.Resolve(symbol); err == nil {
 				if inst.Calendar != "" {
 					cals[inst.Calendar] = m.Deps.Symbols.Calendar(ins)
@@ -71,7 +68,7 @@ func (m *HubOrderMgr) SettleHost() *venue.SettleHost {
 				}
 			}
 		}
-		host := venue.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
+		host := exacct.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
 			cal, ok := cals[id]
 			return cal, ok
 		}, nil, apply)
@@ -104,7 +101,7 @@ func (m *HubOrderMgr) SettleHost() *venue.SettleHost {
 
 // checkSettleTransport is the start check of a remote account that has rule-bound instruments: the Hub must
 // serve this protocol version. A Hub that does not (older, or newer) is a typed start error
-// (hub.ErrSettleUnsupported, hub.ErrSettleProtocol): the account's ledger would otherwise silently
+// (exacct.ErrSettleUnsupported, exacct.ErrSettleProtocol): the account's ledger would otherwise silently
 // miss every day roll and corporate action. A Hub that cannot be reached right now is not an error here: the
 // delivery degrades visibly and retries (SettleHealth).
 func (m *HubOrderMgr) checkSettleTransport() error {
@@ -112,7 +109,7 @@ func (m *HubOrderMgr) checkSettleTransport() error {
 		return nil
 	}
 	err := m.settleRemote.Probe(m.Ctx)
-	if errors.Is(err, hub.ErrSettleUnsupported) || errors.Is(err, hub.ErrSettleProtocol) {
+	if errors.Is(err, exacct.ErrSettleUnsupported) || errors.Is(err, exacct.ErrSettleProtocol) {
 		return err
 	}
 	if err != nil && m.Ctx.Err() == nil {

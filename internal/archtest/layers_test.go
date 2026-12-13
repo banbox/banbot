@@ -489,3 +489,22 @@ func allowedHint(allowed []string) string {
 	}
 	return " and " + strings.Join(allowed, ", ")
 }
+
+// bizForbiddenExecution are the execution packages the business layer (biz/**) must not import: the persistence
+// types (store), the Hub transport and the venue adapters are reached through the capability interfaces and the
+// record vocabulary of execution/account (ports.go, records.go, settle_host.go). The composition roots (runtime,
+// entry) wire the concrete types.
+var bizForbiddenExecution = []string{"execution/store", "execution/hub", "execution/venue"}
+
+func TestBizDoesNotImportExecutionInternals(t *testing.T) {
+	for e := range loadEdges(t) {
+		if !hasPrefixPkg(e.from, "biz") {
+			continue
+		}
+		for _, banned := range bizForbiddenExecution {
+			if hasPrefixPkg(e.to, banned) {
+				t.Errorf("%s imports %s; biz depends on the capability interfaces of execution/account only", e.from, e.to)
+			}
+		}
+	}
+}
