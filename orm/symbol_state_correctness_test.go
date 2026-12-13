@@ -690,7 +690,7 @@ func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 	}
 	query := testQueriesOn(t, storage, &setAggRulesDBStub{item: input}).WithCatalog(state)
 	inputs := map[int32]*Instrument{input.ID: input}
-	if err := query.EnsureListDates(exchange, inputs, nil); err != nil {
+	if err := EnsureListDates(query, exchange, inputs, nil); err != nil {
 		t.Fatal(err)
 	}
 	if input.ListMs != 0 {

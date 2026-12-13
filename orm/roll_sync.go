@@ -81,7 +81,7 @@ func (q *Queries) rollCheck(cont *Instrument) *errs.Error {
 }
 
 func (q *Queries) rollLoad(ctx context.Context, cont *Instrument) (*rollInput, *errs.Error) {
-	in := &rollInput{contracts: q.symbols.ContractsOf(cont)}
+	in := &rollInput{contracts: q.catalogState().ContractsOf(cont)}
 	endMS := syncNowMS(q, 0)
 	if endMS <= 0 {
 		endMS = time.Now().UnixMilli()
@@ -429,7 +429,7 @@ func syncRollsAfterDownload(ctx context.Context, sess *Queries, ins *Instrument,
 	}
 	conts := []*Instrument{ins}
 	if !ins.Combined {
-		conts = sess.symbols.continuousOf(ins)
+		conts = sess.catalogState().continuousOf(ins)
 	}
 	for _, cont := range conts {
 		if last, ok := Attached[rollSeen](sess.storage).Last(cont.ID); ok && nowMS-last < adjSyncEveryMS && nowMS >= last {
@@ -439,7 +439,7 @@ func syncRollsAfterDownload(ctx context.Context, sess *Queries, ins *Instrument,
 		if err != nil || !(line.Empty() || line.Continuous()) {
 			continue
 		}
-		rule := sess.symbols.RollRuleOf(cont)
+		rule := sess.catalogState().RollRuleOf(cont)
 		if kind, _ := ParseRollKind(rule.Kind); kind == RollKindVenue {
 			// the venue knows only its current main contract: offline, an empty table is seeded from the local
 			// bars with the lead rule (what SyncRollTableFromVenue does first); later points come from the live sync

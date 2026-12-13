@@ -373,14 +373,14 @@ type factorCache struct {
 }
 
 // lookup returns the cached answer for sid. due tells that the table must be probed before the cache is used.
-func (c *factorCache) lookup(sid int32, options KlineRuntimeOptions, ttl time.Duration) (line *FactorLine, hit, due bool) {
+func (c *factorCache) lookup(sid int32, backtest bool, nowMS int64, ttl time.Duration) (line *FactorLine, hit, due bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.loaded {
 		return nil, false, true
 	}
-	if !options.Backtest {
-		if age := options.nowMS() - c.checkedMS; age >= ttl.Milliseconds() || age < 0 {
+	if !backtest {
+		if age := nowMS - c.checkedMS; age >= ttl.Milliseconds() || age < 0 {
 			return nil, false, true
 		}
 	}
@@ -412,14 +412,14 @@ func (c *factorCache) noteWrite(sids ...int32) {
 }
 
 func (q *Queries) noteFactorWrite(sids ...int32) {
-	if q != nil && q.symbols != nil {
-		q.symbols.factors.noteWrite(sids...)
+	if c := q.catalogState(); c != nil {
+		c.factors.noteWrite(sids...)
 	}
 }
 
 func (q *Queries) resetFactorCache() {
-	if q != nil && q.symbols != nil {
-		q.symbols.factors.reset()
+	if c := q.catalogState(); c != nil {
+		c.factors.reset()
 	}
 }
 
@@ -468,8 +468,8 @@ func (q *Queries) connected(ctx context.Context) (*Queries, func(), *errs.Error)
 	if err != nil {
 		return nil, nil, err
 	}
-	if q.symbols != nil {
-		sess = sess.WithSeriesCatalog(q.symbols)
+	if c := q.catalogState(); c != nil {
+		sess = sess.WithSeriesCatalog(c)
 	}
 	if q.options != nil {
 		sess = sess.WithKlineRuntimeOptions(*q.options)
@@ -493,13 +493,13 @@ func (q *Queries) GetFactorLine(ctx context.Context, sid int32) (*FactorLine, *e
 	if err != nil {
 		return nil, err
 	}
-	if q.symbols == nil {
+	if q.catalogState() == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "explicit storage requires an explicit symbol state")
 	}
-	catalog := q.symbols
+	catalog := q.catalogState()
 	due := false
 	if catalog != nil {
-		line, hit, probe := catalog.factors.lookup(sid, options, q.storage.factorLineTTL())
+		line, hit, probe := catalog.factors.lookup(sid, options.Backtest, options.nowMS(), q.storage.factorLineTTL())
 		if hit {
 			return line, nil
 		}

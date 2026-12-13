@@ -43,7 +43,7 @@ func (s *SeriesStore) WriteBatch(ctx context.Context, info *SeriesInfo, target *
 	if target == nil || target.ID <= 0 {
 		return errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	items, err := NormalizeDataRecords(target.ID, rows)
@@ -94,7 +94,7 @@ func (s *SeriesStore) Read(ctx context.Context, info *SeriesInfo, target *Instru
 	if target == nil || target.ID <= 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return nil, err
 	}
 	rows, err := s.repoOrDefault().QuerySeriesRange(ctx, info, target.ID, startMS, endMS, limit)
@@ -139,7 +139,7 @@ func (s *SeriesStore) Missing(ctx context.Context, info *SeriesInfo, target *Ins
 	if target == nil || target.ID <= 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return nil, err
 	}
 	repo := s.repoOrDefault()
@@ -180,7 +180,7 @@ func (s *SeriesStore) UpdateCoverage(ctx context.Context, info *SeriesInfo, targ
 	if target == nil || target.ID <= 0 {
 		return errs.NewMsg(core.ErrBadConfig, "series target exsymbol is required")
 	}
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	return s.repoOrDefault().UpdateSeriesCoverage(ctx, info, target.ID, startMS, endMS, rows)

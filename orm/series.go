@@ -292,11 +292,11 @@ func ResolveSeriesExSymbol(evt *DataSeries, extras ...*Instrument) *Instrument {
 
 // ResolveSeriesExSymbolWithSymbolState resolves SID-only series against the
 // supplied runtime catalog; a nil state resolves only from extras.
-func ResolveSeriesExSymbolWithSymbolState(state *Catalog, evt *DataSeries, extras ...*Instrument) *Instrument {
+func ResolveSeriesExSymbolWithSymbolState(state SymbolSource, evt *DataSeries, extras ...*Instrument) *Instrument {
 	return resolveSeriesExSymbol(state, evt, extras...)
 }
 
-func resolveSeriesExSymbol(state *Catalog, evt *DataSeries, extras ...*Instrument) *Instrument {
+func resolveSeriesExSymbol(state SymbolSource, evt *DataSeries, extras ...*Instrument) *Instrument {
 	if evt == nil {
 		return nil
 	}
@@ -308,7 +308,7 @@ func resolveSeriesExSymbol(state *Catalog, evt *DataSeries, extras ...*Instrumen
 			return exs
 		}
 	}
-	if evt.Sid > 0 {
+	if evt.Sid > 0 && state != nil {
 		return state.BySID(evt.Sid)
 	}
 	return nil
@@ -696,7 +696,7 @@ func ResampleDataSeries(exs *Instrument, tf string, rows, prev []*DataSeries, to
 
 // ResampleDataSeriesWithSymbolState keeps SID-only rows on the supplied
 // runtime symbol catalog.
-func ResampleDataSeriesWithSymbolState(state *Catalog, exs *Instrument, tf string,
+func ResampleDataSeriesWithSymbolState(state SymbolSource, exs *Instrument, tf string,
 	rows, prev []*DataSeries, toTFMS int64, preFire float64, fromTFMS int64, cal *calendar.Calendar, isWarmUp bool,
 ) ([]*DataSeries, bool, error) {
 	if len(rows) == 0 {

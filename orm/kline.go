@@ -1495,7 +1495,7 @@ func SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *cliui.St
 	}
 	logger.Info("run kline data sync")
 
-	exchanges, err := prepareKlineSyncExchanges(ctx, deps.Queries.symbols, symbols, deps.ExchangeFactory)
+	exchanges, err := prepareKlineSyncExchanges(ctx, deps.Queries.catalogState(), symbols, deps.ExchangeFactory)
 	if err != nil {
 		return err
 	}
@@ -1623,8 +1623,8 @@ func syncKlineInfosWithExchanges(ctx context.Context, sess *Queries, sids map[in
 		} else if sess.exchange != nil {
 			sess2 = sess2.WithExchange(sess.exchange)
 		}
-		if sess.symbols != nil {
-			sess2 = sess2.WithSeriesCatalog(sess.symbols)
+		if sess.catalogState() != nil {
+			sess2 = sess2.WithSeriesCatalog(sess.catalogState())
 		}
 		if sess.options != nil {
 			sess2 = sess2.WithKlineRuntimeOptions(*sess.options)

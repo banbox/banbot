@@ -120,7 +120,7 @@ func textConcat(cols []string) string {
 func (s *Storage) sameEngine(o *Storage) bool { return s.Kind() == o.Kind() }
 
 // catalogBackend is the instrument-master side of the storage's backend.
-func (s *Storage) catalogBackend() CatalogBackend {
+func catalogBackendOf(s *Storage) CatalogBackend {
 	switch b := s.Backend().(type) {
 	case *pgBackend:
 		return pgCatalog{b}
@@ -130,4 +130,4 @@ func (s *Storage) catalogBackend() CatalogBackend {
 	return nil
 }
 
-func (q *Queries) catalogBackend() CatalogBackend { return q.storage.catalogBackend() }
+func (q *Queries) catalogBackend() CatalogBackend { return catalogBackendOf(q.storage) }

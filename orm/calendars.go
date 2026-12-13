@@ -490,8 +490,8 @@ func (q *Queries) calendarOf(ins *Instrument) *calendar.Calendar {
 	if ins == nil || is24x7ID(ins.CalendarID) {
 		return calendar.FullDay
 	}
-	if ins.cal != nil || q == nil || q.symbols == nil {
+	if ins.cal != nil || q.catalogState() == nil {
 		return ins.Calendar()
 	}
-	return q.symbols.Calendar(ins)
+	return q.catalogState().Calendar(ins)
 }

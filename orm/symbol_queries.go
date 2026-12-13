@@ -37,7 +37,7 @@ func (q *CatalogQueries) symbolState() *Catalog {
 		return nil
 	}
 	if q.symbols == nil && q.Queries != nil {
-		return q.Queries.symbols
+		return q.Queries.catalogState()
 	}
 	return q.symbols
 }
@@ -52,8 +52,8 @@ func resolveQuerySymbolState(q *Queries, state *Catalog) (*Catalog, error) {
 		return state, nil
 	}
 	if q != nil {
-		if q.symbols != nil {
-			return q.symbols, nil
+		if q.catalogState() != nil {
+			return q.catalogState(), nil
 		}
 	}
 	return nil, fmt.Errorf("symbol operation requires an explicit symbol state")
@@ -61,7 +61,7 @@ func resolveQuerySymbolState(q *Queries, state *Catalog) (*Catalog, error) {
 
 // EnsureListDates keeps listing-date discovery on the state bound to this
 // adapter, with the K-line runtime options bound to the query handle.
-func (q *CatalogQueries) EnsureListDates(exchange banexg.BanExchange, exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
+func EnsureListDates(q *CatalogQueries, exchange banexg.BanExchange, exsMap map[int32]*Instrument, exsList []*Instrument) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
 	}

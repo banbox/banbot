@@ -57,7 +57,7 @@ func (evt *DataSeries) BatchTimeMS() int64 {
 
 // resampleOHLCVSeries preserves the K-line-specific aggregation contract while
 // keeping the query and feeder paths in DataSeries form.
-func resampleOHLCVSeries(state *Catalog, exs *Instrument, tf string, rows, prev []*DataSeries, toTFMS int64,
+func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, prev []*DataSeries, toTFMS int64,
 	preFire float64, fromTFMS int64, cal *calendar.Calendar, isWarmUp bool) ([]*DataSeries, bool, error) {
 	if len(rows) == 0 {
 		return nil, false, nil
@@ -161,7 +161,7 @@ func OHLCVBucketStep(row *DataSeries, toTFMS int64, preFire float64, fromTFMS in
 	return bucketStart, cal.SlotDone(toTFMS, fromTFMS, shiftMS, row.TimeMS, bucketStart), true
 }
 
-func cloneOHLCVSeries(state *Catalog, row *DataSeries, exs *Instrument, tf string, toTFMS int64, isWarmUp bool) (*DataSeries, error) {
+func cloneOHLCVSeries(state SymbolSource, row *DataSeries, exs *Instrument, tf string, toTFMS int64, isWarmUp bool) (*DataSeries, error) {
 	if row == nil {
 		return nil, fmt.Errorf("series event is nil")
 	}

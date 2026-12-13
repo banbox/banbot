@@ -19,7 +19,7 @@ func both(t *testing.T, fn func(t *testing.T, be SeriesBackend, quest bool)) {
 		if quest {
 			name = "questdb"
 		}
-		t.Run(name, func(t *testing.T) { fn(t, testStorage(t, quest).seriesBackend(), quest) })
+		t.Run(name, func(t *testing.T) { fn(t, seriesBackendOf(testStorage(t, quest)), quest) })
 	}
 }
 

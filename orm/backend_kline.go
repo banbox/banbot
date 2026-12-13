@@ -236,7 +236,7 @@ type SeriesBackend interface {
 
 // seriesBackend is the series side of the storage's backend. It is resolved by type, not by branching on the
 // engine: each backend file supplies its own.
-func (s *Storage) seriesBackend() SeriesBackend {
+func seriesBackendOf(s *Storage) SeriesBackend {
 	switch b := s.Backend().(type) {
 	case *pgBackend:
 		return pgSeries{b}
@@ -246,7 +246,7 @@ func (s *Storage) seriesBackend() SeriesBackend {
 	return nil
 }
 
-func (q *Queries) seriesBackend() SeriesBackend { return q.storage.seriesBackend() }
+func (q *Queries) seriesBackend() SeriesBackend { return seriesBackendOf(q.storage) }
 
 // transferColumnType maps an archive column type of the engine from onto the engine to: the physical type is kept
 // within one engine, and goes through the generic field type across engines.

@@ -90,7 +90,7 @@ func (q *Queries) RollInputGaps(ctx context.Context, cont *Instrument, dayMS int
 		return nil, err
 	}
 	var gaps []*Instrument
-	for _, ins := range q.symbols.ContractsOf(cont) {
+	for _, ins := range q.catalogState().ContractsOf(cont) {
 		if ins.ListMs > 0 && ins.ListMs > dayMS+86400000 || ins.Expiry > 0 && ins.Expiry < dayMS {
 			continue
 		}

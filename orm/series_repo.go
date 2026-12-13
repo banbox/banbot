@@ -77,7 +77,7 @@ type rowScanner interface {
 }
 
 func (r *dbSeriesRepo) EnsureSeriesTable(ctx context.Context, info *SeriesInfo) *errs.Error {
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	q, conn, err := r.conn(ctx)
@@ -106,7 +106,7 @@ func (r *dbSeriesRepo) InsertSeriesBatch(ctx context.Context, info *SeriesInfo, 
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	q, conn, err := r.conn(ctx)
@@ -230,7 +230,7 @@ func (r *dbSeriesRepo) WriteSeriesBatch(ctx context.Context, info *SeriesInfo, s
 	if len(rows) == 0 {
 		return nil
 	}
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	q, conn, err := r.conn(ctx)
@@ -310,7 +310,7 @@ func seriesRowEnds(ctx context.Context, q *Queries, info *SeriesInfo, sid int32,
 }
 
 func (r *dbSeriesRepo) QuerySeriesRange(ctx context.Context, info *SeriesInfo, sid int32, startMS, endMS int64, limit int) ([]*DataRecord, *errs.Error) {
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return nil, err
 	}
 	q, conn, err := r.conn(ctx)
@@ -372,7 +372,7 @@ func (r *dbSeriesRepo) DeleteSeriesRange(ctx context.Context, info *SeriesInfo, 
 	if startMS >= endMS {
 		return nil
 	}
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	q, conn, err := r.conn(ctx)
@@ -438,7 +438,7 @@ func (r *dbSeriesRepo) MissingSeriesRanges(ctx context.Context, info *SeriesInfo
 	if startMS >= endMS {
 		return nil, nil
 	}
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return nil, err
 	}
 	q, conn, err := r.conn(ctx)
@@ -594,7 +594,7 @@ func questSeriesRewritePredicate(binding SeriesBinding, sid int32, covered []MSR
 }
 
 func (r *dbSeriesRepo) UpdateSeriesRange(ctx context.Context, info *SeriesInfo, sid int32, startMS, endMS int64) *errs.Error {
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	q, conn, err := r.conn(ctx)
@@ -615,7 +615,7 @@ func (r *dbSeriesRepo) UpdateSeriesRange(ctx context.Context, info *SeriesInfo, 
 }
 
 func (r *dbSeriesRepo) UpdateSeriesCoverage(ctx context.Context, info *SeriesInfo, sid int32, startMS, endMS int64, rows []*DataRecord) *errs.Error {
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	q, conn, err := r.conn(ctx)
@@ -645,7 +645,7 @@ func (q *Queries) updateSeriesCoverage(ctx context.Context, info *SeriesInfo, si
 }
 
 func (r *dbSeriesRepo) GetSeriesRange(ctx context.Context, info *SeriesInfo, sid int32) (int64, int64, *errs.Error) {
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return 0, 0, err
 	}
 	q, conn, err := r.conn(ctx)
@@ -1029,7 +1029,7 @@ func scanSeriesRecord(rows rowScanner, fields []SeriesField) (*DataRecord, error
 	return rec, nil
 }
 
-func validateSeriesInfo(info *SeriesInfo) *errs.Error {
+func ValidateSeriesInfo(info *SeriesInfo) *errs.Error {
 	if info == nil {
 		return errs.NewMsg(core.ErrBadConfig, "series info is required")
 	}

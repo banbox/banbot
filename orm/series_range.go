@@ -5,10 +5,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func ValidateSeriesInfo(info *SeriesInfo) *errs.Error {
-	return validateSeriesInfo(info)
-}
-
 func seriesCoverageHoles(sid int32, startMS, endMS int64, rows []*DataRecord) ([]MSRange, *errs.Error) {
 	covered := make([]MSRange, 0, len(rows))
 	for _, row := range rows {

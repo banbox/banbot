@@ -231,12 +231,12 @@ func WaitForSeriesCoverageVisible(ctx context.Context, repo SeriesRepo, info *Se
 	if !ok || db == nil || db.storage == nil || startMS >= endMS {
 		return nil
 	}
-	return db.storage.seriesBackend().AwaitSeriesCoverage(ctx, db, info, sid, startMS, endMS)
+	return seriesBackendOf(db.storage).AwaitSeriesCoverage(ctx, db, info, sid, startMS, endMS)
 }
 
 // awaitSeriesCoverageQuest is WaitForSeriesCoverageVisible of a QuestDB repository.
 func awaitSeriesCoverageQuest(ctx context.Context, db *dbSeriesRepo, info *SeriesInfo, sid int32, startMS, endMS int64) *errs.Error {
-	if err := validateSeriesInfo(info); err != nil {
+	if err := ValidateSeriesInfo(info); err != nil {
 		return err
 	}
 	q, conn, err := db.conn(ctx)

@@ -47,7 +47,7 @@ func EnsureTimescaleCompressionWithStorage(ctx context.Context, storage *Storage
 	if storage == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "storage is not configured")
 	}
-	return storage.seriesBackend().EnsureCompression(ctx)
+	return seriesBackendOf(storage).EnsureCompression(ctx)
 }
 
 func ensureTimescaleCompressionWithPool(ctx context.Context, db *pgxpool.Pool) *errs.Error {

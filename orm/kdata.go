@@ -166,10 +166,10 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 // downloadMarketType is the venue market type a download request of an instrument names: the type of the market
 // the catalog binds it to, "" (the venue's default) when no market is bound or the market does not set one.
 func (q *Queries) downloadMarketType(exs *Instrument) string {
-	if q == nil || q.symbols == nil {
+	if q.catalogState() == nil {
 		return ""
 	}
-	if market := q.symbols.MarketOf(exs); market != nil {
+	if market := q.catalogState().MarketOf(exs); market != nil {
 		return market.Type
 	}
 	return ""
@@ -359,7 +359,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 	var releaseConn func()
 	var symbols *Catalog
 	if sess != nil {
-		symbols = sess.symbols
+		symbols = sess.catalogState()
 		if exchange == nil {
 			exchange = sess.exchange
 		}
@@ -369,7 +369,7 @@ func downOHLCV2DBRangeWithOptions(sess *Queries, exchange banexg.BanExchange, ex
 		if options.Storage == nil {
 			return 0, errs.NewMsg(core.ErrDbConnFail, "K-line download requires a storage")
 		}
-		downBackend = options.Storage.seriesBackend()
+		downBackend = seriesBackendOf(options.Storage)
 	} else {
 		downBackend = sess.seriesBackend()
 	}

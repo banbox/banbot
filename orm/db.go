@@ -28,9 +28,23 @@ func NewWithStorage(db DBTX, storage *Storage) *Queries {
 type Queries struct {
 	db       DBTX
 	storage  *Storage
-	symbols  *Catalog
+	symbols  SymbolSource
 	options  *KlineRuntimeOptions
 	exchange banexg.BanExchange
+}
+
+// SymbolSource is the runtime instrument master a query handle resolves sids from; *Catalog implements it.
+type SymbolSource interface {
+	BySID(sid int32) *Instrument
+}
+
+// catalogState is the Catalog bound to this handle, nil when none is.
+func (q *Queries) catalogState() *Catalog {
+	if q == nil {
+		return nil
+	}
+	c, _ := q.symbols.(*Catalog)
+	return c
 }
 
 // Storage is the owner of this handle.
@@ -41,7 +55,7 @@ func (q *Queries) Storage() *Storage { return q.storage }
 func (q *Queries) processLockRoot() string { return q.storage.ProcessLockRoot() }
 
 func (q *Queries) symbolByID(id int32) *Instrument {
-	if q == nil {
+	if q == nil || q.symbols == nil {
 		return nil
 	}
 	return q.symbols.BySID(id)
@@ -53,8 +67,8 @@ func (q *Queries) requireSymbolState() (*Catalog, error) {
 	if q == nil {
 		return nil, fmt.Errorf("symbol query is required")
 	}
-	if q.symbols != nil {
-		return q.symbols, nil
+	if c := q.catalogState(); c != nil {
+		return c, nil
 	}
 	return nil, fmt.Errorf("symbol query requires an explicit symbol state")
 }
@@ -89,7 +103,10 @@ func (q *Queries) WithTx(tx pgx.Tx) *Queries {
 // constituent SIDs from the supplied runtime catalog.
 func (q *Queries) WithSeriesCatalog(symbols *Catalog) *Queries {
 	copy := *q
-	copy.symbols = symbols
+	copy.symbols = nil
+	if symbols != nil {
+		copy.symbols = symbols
+	}
 	return &copy
 }
 

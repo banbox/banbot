@@ -423,7 +423,7 @@ func TestFinSourceAndFieldRefNames(t *testing.T) {
 		}
 	}
 	info := FinSeriesInfo(FinIncome)
-	if err := validateSeriesInfo(info); err != nil || info.Binding.Table != "fin_income" || info.TimeFrame != FinTimeFrame {
+	if err := ValidateSeriesInfo(info); err != nil || info.Binding.Table != "fin_income" || info.TimeFrame != FinTimeFrame {
 		t.Fatalf("series info %+v err=%v", info.Binding, err)
 	}
 	for _, statement := range FinStatements() {
