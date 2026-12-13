@@ -11,7 +11,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func TestSQLiteCanceledTransactionCloseReleasesFile(t *testing.T) {
 	for range 100 {
 		path := filepath.Join(t.TempDir(), "canceled.db")
@@ -45,7 +44,6 @@ func TestSQLiteCanceledTransactionCloseReleasesFile(t *testing.T) {
 		}
 	}
 }
-
 
 func TestSQLiteCanceledReadsFinalizeBeforeClose(t *testing.T) {
 	for _, kind := range []string{"rows", "row"} {

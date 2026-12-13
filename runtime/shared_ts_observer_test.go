@@ -1,6 +1,8 @@
 package runtime
 
 import (
+	"testing"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
@@ -9,7 +11,6 @@ import (
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-	"testing"
 )
 
 type observerRuntimeExchange struct{ banexg.BanExchange }

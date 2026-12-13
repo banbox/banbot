@@ -9,11 +9,9 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func paperBenchQuote(bid, ask string, at int64) ledger.VisibleQuote {
 	return ledger.VisibleQuote{Bid: intentPrice(bid), Ask: intentPrice(ask), AtMS: at, ReceivedMS: at, ValidUntilMS: 1 << 60}
 }
-
 
 func paperBenchAdapter(b *testing.B, backend string) *PaperAdapter {
 	b.Helper()
@@ -41,13 +39,11 @@ func paperBenchAdapter(b *testing.B, backend string) *PaperAdapter {
 	return p
 }
 
-
 func paperBenchOrder(id string, limit string, at int64) ledger.OrderIntent {
 	return ledger.OrderIntent{ID: id, Instrument: ledgerInstrument(), Side: ledger.Buy, Steps: 10, PostOnly: true, Limit: intentPrice(limit), SubmitAtMS: at + 1,
 		Observation: ledger.ExecutionObservation{Price: intentPrice("100"), Bid: intentPrice("99"), Ask: intentPrice("100"), AtMS: at, ValidUntilMS: 1 << 60},
 		Allocations: []ledger.FillAllocation{{Strategy: "a", Steps: 10}}}
 }
-
 
 // BenchmarkPaperQuoteScan is the dry_run venue's cost of one non-filling quote against N resting limits
 // (the counterpart of BenchmarkLocalMatchResting): scan only, nothing fills.
@@ -76,7 +72,6 @@ func BenchmarkPaperQuoteScan(b *testing.B) {
 		}
 	}
 }
-
 
 // BenchmarkPaperQuoteFill is the dry_run venue's cost of one resting limit that fills on the next quote:
 // submit (resting) plus the filling AdvanceQuote, on the in-memory book (rule-less instrument).

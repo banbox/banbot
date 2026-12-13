@@ -33,6 +33,7 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -634,7 +635,7 @@ type fvAccountRT struct {
 type fvRuntime struct {
 	w        *fvWorld
 	env      *scnEnv
-	symbols  *orm.Catalog
+	symbols  *ormCatalog.Catalog
 	markets  *exgmarket.Markets
 	accounts map[string]*fvAccountRT
 	byIns    map[string]*orm.Instrument
@@ -772,7 +773,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	w.clockMu.Lock()
 	w.clock = clock.TimeMS
 	w.clockMu.Unlock()
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), dataVenue)
+	symbols := ormCatalog.NewCatalogWithAllocatorForVenue(ormCatalog.NewSIDAllocator(), dataVenue)
 	symbols.Calendars().Set("SHFE", shfe)
 	symbols.Calendars().Set("XSHG", xshg)
 	inss := fvInstruments(t)

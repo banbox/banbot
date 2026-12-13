@@ -12,14 +12,12 @@ import (
 	"go.uber.org/zap"
 )
 
-
 // isolationBudget bounds the extra preparations one autonomous tick may spend
 // excluding entries. Every preparation rolls back atomically on refusal (the
 // whole plan, pending book and acceptance records are one local transaction),
 // so a retry has no side effect beyond the idempotent reservation revocation
 // that sequenceOpposite retries already accept.
 const isolationBudget = 8
-
 
 // isolatedCode returns the code of a deterministic pre-commit refusal and its
 // attribution. Only a single Unwrap chain counts: a joined error is an
@@ -46,7 +44,6 @@ func IsolatedCode(err error) (string, ledger.RejectionScope, bool) {
 	return "", ledger.RejectionScope{}, false
 }
 
-
 type isolationCandidate struct {
 	ref        LotRef
 	instrument string
@@ -56,7 +53,6 @@ type isolationCandidate struct {
 	held       int64
 	excluded   bool
 }
-
 
 // isolationCandidates lists the lots whose delta only INCREASES their position
 // (new entry or add) and whose pending entry is open with nothing resting at
@@ -122,7 +118,6 @@ func isolationCandidates(snapshot ledger.AccountSnapshot, requests []ledger.Inst
 	return out
 }
 
-
 // pickIsolation chooses the next entry to exclude for a refusal. A refusal
 // attributed to a lot excludes exactly that lot (or none when it is not an
 // open increasing entry). Otherwise the candidates are narrowed by the
@@ -162,13 +157,11 @@ func pickIsolation(candidates []isolationCandidate, scope ledger.RejectionScope,
 	return -1
 }
 
-
 type IsolationRecord struct {
 	Code       string
 	Instrument string
 	AtMS       int64
 }
-
 
 // isolateRejections handles a refused autonomous plan. Entries are excluded one
 // at a time (terminal in the same commit as the plan that excludes them) until

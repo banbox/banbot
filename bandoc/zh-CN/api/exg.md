@@ -55,7 +55,7 @@ exchange := market.DataExchange()
 bar 对齐由品种的交易日历给出：`orm.Instrument.Calendar().Bind(tfMS)` 的 `Align` / `BarEnd` / `Next`。exg 负责从场所取得并保存日历：
 
 - `CalendarRefOf(info *banexg.ExgInfo, market *banexg.Market) (CalendarRef, error)`：市场使用哪个日历（`ID`、`TZ`、`Sessions`、`Exchange`、`ExchangeWide` 等）；始终开市的市场为 `calendar.FullDayID`。`CalendarID(info, market)` 只返回 id
-- `CalendarStore`：日历持久化接口（`GetCalendarCoverage`、`ListCalendarCoverage`、`GetCalendarDays`、`SaveCalendar`），数据库实现为 `orm.CalendarStore`
+- `CalendarStore`：日历持久化接口（`GetCalendarCoverage`、`ListCalendarCoverage`、`GetCalendarDays`、`SaveCalendar`），数据库实现为 `calendarstore.CalendarStore`
 - `CalendarCoverage{ID, TZ, From, To, Source, Template, UpdatedMS}`：已保存日历完整覆盖的日期区间（YYYYMMDD，含两端）；`Source` 为 `CalendarSourceProvider`（场所 `banexg.CalendarProvider` 给出的带节假日的日期）或 `CalendarSourceTemplate`（由交易时段模板按工作日展开，节假日未知）
 - `CalendarSyncer{Store, MaxClosedDays}`：`Sync(ctx, venue, markets, from, to)` 只补取已保存覆盖范围缺少的日期，返回按日历 id 索引的 `*calendar.Calendar`
 - `NewCalendarLoader(store, registry) *CalendarLoader`：每个运行实例一个；`Ensure(ctx, venue, markets, startMS, endMS)` 让注册表持有覆盖 `[startMS, endMS)` 的日历并返回每个品种的日历 id，覆盖范围按整年扩展

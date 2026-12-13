@@ -3,9 +3,13 @@ package live
 import (
 	"context"
 
+	"github.com/banbox/banbot/orm/catalog"
+
 	"github.com/banbox/banbot/data"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormDownload "github.com/banbox/banbot/orm/download"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -33,7 +37,7 @@ func catchUpRollTable(deps *data.RuntimeDeps, cont *orm.Instrument) {
 func syncRoute(deps *data.RuntimeDeps, route *contRoute, nowMS int64) {
 	cont := route.cont
 	rule := deps.Symbols.RollRuleOf(cont)
-	day, ok := orm.LastClosedRollDay(cont.Calendar(), nowMS, rollSyncDelayMS)
+	day, ok := ormDownload.LastClosedRollDay(cont.Calendar(), nowMS, rollSyncDelayMS)
 	if !ok || day.Date == route.syncedDay {
 		return
 	}
@@ -43,9 +47,9 @@ func syncRoute(deps *data.RuntimeDeps, route *contRoute, nowMS int64) {
 		return
 	}
 	defer conn.Release()
-	sess = sess.WithSeriesCatalog(deps.Symbols)
+	sess = catalog.On(sess).WithSeriesCatalog(deps.Symbols)
 	ctx := deps.Context()
-	gaps, gapErr := sess.RollInputGaps(ctx, cont, day.LabelMS)
+	gaps, gapErr := ormDownload.On(sess).RollInputGaps(ctx, cont, day.LabelMS)
 	if gapErr != nil {
 		deps.Logger().Warn("roll sync: check the daily bars fail", zap.String("pair", cont.Symbol), zap.Error(gapErr))
 		return
@@ -85,27 +89,27 @@ func syncRoute(deps *data.RuntimeDeps, route *contRoute, nowMS int64) {
 
 // syncRollTable runs the sync the rule of cont names: the local derivation, or for the venue rule the main
 // contract of the market's data venue (a venue that cannot list a contract chain is an error, the sync is retried).
-func syncRollTable(ctx context.Context, deps *data.RuntimeDeps, sess *orm.Queries, cont *orm.Instrument, rule orm.RollRule) (*orm.RollSyncResult, *errs.Error) {
+func syncRollTable(ctx context.Context, deps *data.RuntimeDeps, sess *ormStorage.Queries, cont *orm.Instrument, rule orm.RollRule) (*ormDownload.RollSyncResult, *errs.Error) {
 	if kind, _ := orm.ParseRollKind(rule.Kind); kind != orm.RollKindVenue {
-		return sess.SyncRollTable(ctx, cont, rule)
+		return ormDownload.On(sess).SyncRollTable(ctx, cont, rule)
 	}
 	scoped := deps.For(cont)
 	fetcher, err := exgvenue.Require[banexg.ContractChainFetcher](scoped.Venue())
 	if err != nil {
 		return nil, errs.NewMsg(err.Code, "roll rule venue of %s: %s", cont.Symbol, err.Message())
 	}
-	return sess.SyncRollTableFromVenue(ctx, cont, fetcher, deps.ServingMarket(cont).Params(nil))
+	return ormDownload.On(sess).SyncRollTableFromVenue(ctx, cont, fetcher, deps.ServingMarket(cont).Params(nil))
 }
 
 // downloadRollDay fetches the daily bar of the trading day for a contract the provider does not have it for, and
 // reports whether the contract is settled for that day: its bar is stored, or the venue answered and has none (the
 // contract did not trade).
-func downloadRollDay(deps *data.RuntimeDeps, sess *orm.Queries, ins *orm.Instrument, day orm.RollDay) bool {
+func downloadRollDay(deps *data.RuntimeDeps, sess *ormStorage.Queries, ins *orm.Instrument, day ormDownload.RollDay) bool {
 	exchange := deps.For(ins).Venue()
 	if exchange == nil {
 		return false
 	}
-	if _, err := sess.DownOHLCV2DB(exchange, ins, "1d", day.LabelMS, day.CloseMS, nil); err != nil {
+	if _, err := ormDownload.On(sess).DownOHLCV2DB(exchange, ins, "1d", day.LabelMS, day.CloseMS, nil); err != nil {
 		deps.Logger().Warn("roll sync: download the daily bar fail", zap.String("pair", ins.Symbol), zap.Int32("day", day.Date), zap.Error(err))
 		return false
 	}

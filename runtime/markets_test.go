@@ -13,6 +13,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -203,7 +204,7 @@ func newMultiMarketFixture(t *testing.T, mod func(*config.Config, *Options)) *mu
 	return f
 }
 
-func (f *multiMarketFixture) sync(t *testing.T) []*orm.MarketSyncReport {
+func (f *multiMarketFixture) sync(t *testing.T) []*catalog.MarketSyncReport {
 	t.Helper()
 	reports, err := f.rt.SyncMarkets(context.Background())
 	if err != nil {

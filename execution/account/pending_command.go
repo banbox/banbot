@@ -16,9 +16,7 @@ import (
 	"github.com/banbox/banexg/utils"
 )
 
-
 type PendingCommandAction string
-
 
 const (
 	PendingCreate         PendingCommandAction = "create"
@@ -30,7 +28,6 @@ const (
 	PendingCancelExit     PendingCommandAction = "cancel_exit"
 )
 
-
 // PendingExitSpec requests a reduction, never a reversal. Zero means close all
 // inventory remaining after cancellation final fills; positive sizes are capped
 // at that inventory. Explicit exits also cancel the remaining entry.
@@ -38,7 +35,6 @@ type PendingExitSpec struct {
 	QuantitySteps int64
 	Conditions    ledger.IntentConditions
 }
-
 
 // PendingCreateSpec deliberately excludes runtime trigger/fill state and venue
 // identities. Only the account owner may construct those fields.
@@ -55,7 +51,6 @@ type PendingCreateSpec struct {
 	// the same strategy and instrument (see pending_oco.go).
 	OCOGroup string `json:",omitempty"`
 }
-
 
 // PendingCommand is a strategy-scoped optimistic revision, not a replacement of
 // the account book. Retrying an accepted ID returns its original revision even
@@ -75,13 +70,11 @@ type PendingCommand struct {
 	Metadata         *store.TimeSeriesMetadata `json:",omitempty"`
 }
 
-
 type pendingCommandReceipt struct {
 	Hash     [32]byte
 	Revision int64
 	PlanID   string
 }
-
 
 func (b *SharedAccountBorrow) PendingOrders(caller context.Context) ([]ledger.PendingDefinition, error) {
 	var book []ledger.PendingDefinition
@@ -94,7 +87,6 @@ func (b *SharedAccountBorrow) PendingOrders(caller context.Context) ([]ledger.Pe
 	})
 	return book, err
 }
-
 
 func (b *SharedAccountBorrow) ApplyPendingCommand(caller context.Context, command PendingCommand, now int64) (int64, error) {
 	// Isolate caller-owned slices/pointers before passing through serialization.
@@ -119,7 +111,6 @@ func (b *SharedAccountBorrow) ApplyPendingCommand(caller context.Context, comman
 	return revision, err
 }
 
-
 func validateCommandProtections(specs []ledger.PositionProtection) error {
 	seen := map[ledger.ProtectionKind]bool{}
 	for _, spec := range specs {
@@ -134,7 +125,6 @@ func validateCommandProtections(specs []ledger.PositionProtection) error {
 	}
 	return nil
 }
-
 
 // checkOrderPriceTick refuses an order price (a limit that can become a real
 // or venue order price) off the instrument tick at admission. Accepting it
@@ -154,7 +144,6 @@ func checkOrderPriceTick(instrument ledger.Instrument, prices ...dnum.Dec) error
 	return nil
 }
 
-
 func protectionLimits(specs []ledger.PositionProtection) []dnum.Dec {
 	limits := make([]dnum.Dec, 0, len(specs))
 	for _, spec := range specs {
@@ -162,7 +151,6 @@ func protectionLimits(specs []ledger.PositionProtection) []dnum.Dec {
 	}
 	return limits
 }
-
 
 func (c PendingCommand) Validate() error {
 	if !ledger.CanonicalID(c.ID) || len(c.ID) > 512 || !ledger.CanonicalID(string(c.Strategy)) || !ledger.CanonicalID(string(c.Lot)) || len(c.Lot) > 512 || c.ExpectedRevision < 0 || c.ExpectedRevision == math.MaxInt64 {
@@ -211,10 +199,8 @@ func (c PendingCommand) Validate() error {
 	return nil
 }
 
-
 // staleEntryMinAge is the floor of the entry freshness window.
 const staleEntryMinAge = 2 * time.Minute
-
 
 // staleEntry reports whether the signal time of a time-series create is older
 // than max(2 x timeframe, 2 minutes) at owner time now. A ws or unparsable
@@ -228,7 +214,6 @@ func StaleEntry(m *store.TimeSeriesMetadata, now int64) bool {
 	}
 	return m.CreatedMS > 0 && now-m.CreatedMS > window.Milliseconds()
 }
-
 
 // applyPendingCommand is validate -> plan -> commit. Validation and admission read the stored receipt, the
 // policy and the book; the revision of the lot is planned by the pure functions of pending_command_plan.go
@@ -316,7 +301,6 @@ func (s *SharedAccount) ApplyPendingCommand(ctx context.Context, c PendingComman
 	return revision, nil
 }
 
-
 // replayPendingCommand answers a retry of an accepted command: only the latest immutable plan may resume
 // sends; a newer autonomous tick or revision has already carried or replaced the old allocation.
 func (s *SharedAccount) replayPendingCommand(ctx context.Context, c PendingCommand, receiptName string, hash [32]byte, now int64) (int64, bool, error) {
@@ -351,7 +335,6 @@ func (s *SharedAccount) replayPendingCommand(ctx context.Context, c PendingComma
 	return receipt.Revision, true, s.SendPrepared(prepared, s.SendTime(now), ctx)
 }
 
-
 // admitPendingCommand gates a new command: the strategy must be declared and the account reconciled, and a
 // time-series create must not be stale. It returns the ordering checkpoints of the command.
 func (s *SharedAccount) admitPendingCommand(ctx context.Context, c PendingCommand, now int64) ([]store.StrategyCheckpoint, error) {
@@ -365,7 +348,6 @@ func (s *SharedAccount) admitPendingCommand(ctx context.Context, c PendingComman
 	}
 	return ordering, AdmitPendingGate(c, policy.StrategyGrossLimits[c.Strategy].IsPositive(), s.Ready, now)
 }
-
 
 // checkCommandMetadata validates the time-series metadata of a command against the entry it belongs to.
 func (s *SharedAccount) checkCommandMetadata(ctx context.Context, c PendingCommand, definitions []ledger.PendingDefinition, index int) error {
@@ -396,7 +378,6 @@ func (s *SharedAccount) checkCommandMetadata(ctx context.Context, c PendingComma
 	}
 	return nil
 }
-
 
 // createPendingDefinition admits a new lot: instrument, tick, free lot identity, risk admission, then the pure
 // definition and the feed expiry binding.
@@ -438,7 +419,6 @@ func (s *SharedAccount) createPendingDefinition(ctx context.Context, c PendingCo
 	return definition, admission, nil
 }
 
-
 // reviseDefinition applies an edit, cancel, exit or protection command to an existing definition: prices first,
 // then the exchange cancellations the revision needs, then the pure revision.
 func (s *SharedAccount) reviseDefinition(ctx context.Context, d *ledger.PendingDefinition, c PendingCommand, hash [32]byte, now int64) error {
@@ -471,7 +451,6 @@ func (s *SharedAccount) reviseDefinition(ctx context.Context, d *ledger.PendingD
 	return nil
 }
 
-
 // cancelForEntry cancels the lot's pending entry reservations and returns the lot's authoritative holding.
 func (s *SharedAccount) cancelForEntry(ctx context.Context, d *ledger.PendingDefinition, now int64) (int64, error) {
 	snapshot, err := s.AccountStore.Snapshot(ctx)
@@ -486,7 +465,6 @@ func (s *SharedAccount) cancelForEntry(ctx context.Context, d *ledger.PendingDef
 	}
 	return pendingLot(snapshot, &d.Order, d.Instrument.ID).SignedSteps, nil
 }
-
 
 // applyPendingExit revises the exit of one lot: the command must fit the exit's state, every venue order of the
 // lot is cancelled (authoritative before sizing), then the pure revision runs on the resulting holding.

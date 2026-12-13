@@ -5,7 +5,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // repository is the typed, account-scoped record access of one execution transaction. It is the only
 // storage boundary of the Store: every domain read and write is a named method with typed arguments and
 // results, so no caller builds SQL, positional argument lists or dynamically typed rows.
@@ -30,7 +29,6 @@ type repository interface {
 	migrationRepo
 }
 
-
 type accountRepo interface {
 	// AccountRow reads cash, unassigned cash, PnL reclassification, the risk freeze and the checkpoint.
 	AccountRow() (accountRow, error)
@@ -49,7 +47,6 @@ type accountRepo interface {
 	SetAccountGenesis(cash, unassigned, reclassification dnum.Dec) error
 }
 
-
 type strategyRepo interface {
 	StrategyCash(strategy ledger.StrategyID) (dnum.Dec, error)
 	PutStrategyCash(strategy ledger.StrategyID, cash dnum.Dec) error
@@ -60,7 +57,6 @@ type strategyRepo interface {
 	StrategyTotals(strategy ledger.StrategyID) (fees, funding dnum.Dec, err error)
 	SetStrategyTotals(strategy ledger.StrategyID, fees, funding dnum.Dec) error
 }
-
 
 type orderRepo interface {
 	Order(id string) (orderRow, error)
@@ -86,7 +82,6 @@ type orderRepo interface {
 	RecoveryOrderIDs(after string, limit int) ([]string, error)
 }
 
-
 type allocationRepo interface {
 	AllocationFilled(orderID, id string) (int64, error)
 	AddAllocationFilled(orderID, id string, units int64) error
@@ -99,7 +94,6 @@ type allocationRepo interface {
 	AllocatedSteps(intentID string) (int64, error)
 }
 
-
 type lotRepo interface {
 	Lot(strategy ledger.StrategyID, id ledger.VirtualLotID) (string, error)
 	PutLot(strategy ledger.StrategyID, id ledger.VirtualLotID, quantity int64, payload string) error
@@ -111,7 +105,6 @@ type lotRepo interface {
 	// LotEntrySteps is the committed entry quantity of the lot in that direction.
 	LotEntrySteps(strategy ledger.StrategyID, lot ledger.VirtualLotID, buy bool) (int64, error)
 }
-
 
 type positionRepo interface {
 	ActualPosition(instrument string) (string, error)
@@ -126,7 +119,6 @@ type positionRepo interface {
 	CountExternalPositions() (int64, error)
 }
 
-
 type eventRepo interface {
 	Event(id string) (kind, payload string, err error)
 	InsertEvent(id, kind, payload string) error
@@ -139,7 +131,6 @@ type eventRepo interface {
 	EventPostings(eventID string) ([]PostingRow, error)
 }
 
-
 type checkpointRepo interface {
 	StrategyCheckpoint(strategy ledger.StrategyID, name string) (string, error)
 	PutStrategyCheckpoint(strategy ledger.StrategyID, name, payload string) error
@@ -148,7 +139,6 @@ type checkpointRepo interface {
 	Projection(name string) (int64, error)
 	PutProjection(name string, checkpoint int64) error
 }
-
 
 type planRepo interface {
 	Plan(id string) (string, error)
@@ -167,7 +157,6 @@ type planRepo interface {
 	InsertPlanMembership(planID, intentID string) error
 }
 
-
 type migrationRepo interface {
 	// TableExists reports whether an optional legacy-migration table is present.
 	TableExists(name string) (bool, error)
@@ -182,19 +171,16 @@ type migrationRepo interface {
 	InsertLegacySource(migrationID string, strategy ledger.StrategyID, lot ledger.VirtualLotID, payload string) error
 }
 
-
 type accountRow struct {
 	Cash, Unassigned, PnLReclassification dnum.Dec
 	Frozen                                bool
 	Checkpoint                            int64
 }
 
-
 type strategyCashRow struct {
 	Strategy ledger.StrategyID
 	Cash     dnum.Dec
 }
-
 
 type orderRow struct {
 	Payload, ClientID, ExchangeID string
@@ -205,7 +191,6 @@ type orderRow struct {
 	Generation                    uint64
 }
 
-
 type importedOrderRow struct {
 	ID, PlanID, Payload, ClientID, ExchangeID string
 	State                                     ledger.RealOrderState
@@ -215,7 +200,6 @@ type importedOrderRow struct {
 	Generation                                uint64
 }
 
-
 type AllocationRow struct {
 	OrderID, ID, IntentID string
 	Strategy              ledger.StrategyID
@@ -223,12 +207,10 @@ type AllocationRow struct {
 	Steps, Filled         int64
 }
 
-
 type eventRow struct {
 	ID, Kind, Payload string
 	Checkpoint        int64
 }
-
 
 type PostingRow struct {
 	ID                  int64 // assigned on insert
@@ -240,16 +222,13 @@ type PostingRow struct {
 	AtMS                int64
 }
 
-
 type checkpointRow struct{ Name, Payload string }
-
 
 type migrationRow struct {
 	ID, SourceHash, SourceVersion string
 	SchemaVersion                 int64
 	State                         string
 }
-
 
 // paperArchive is the memory repository's cold archive of settled paper orders (paper_history.go).
 type PaperArchive interface {

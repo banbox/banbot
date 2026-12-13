@@ -11,14 +11,12 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func attributionPolicy(t *testing.T, s *store.Store) {
 	t.Helper()
 	if err := s.RegisterAccountPolicy(context.Background(), store.AccountPolicy{Version: "v1", Currency: s.Account().SettlementDomain, MarginRate: intentPrice("0.1"), MaxAccountMargin: intentPrice("10000"), MaxVirtualGross: intentPrice("10000"), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"a": intentPrice("10000")}}); err != nil {
 		t.Fatal(err)
 	}
 }
-
 
 func assertAdoptionEntry(t *testing.T, s *store.Store, request store.ExternalAttribution, side ledger.OrderSide) {
 	t.Helper()
@@ -33,7 +31,6 @@ func assertAdoptionEntry(t *testing.T, s *store.Store, request store.ExternalAtt
 		t.Fatal("incorrect adopted entry quantity", steps, err)
 	}
 }
-
 
 func TestExternalAttributionConservation(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -134,7 +131,6 @@ func TestExternalAttributionConservation(t *testing.T) {
 	}
 }
 
-
 func TestExternalAttributionRollback(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {
@@ -174,7 +170,6 @@ func TestExternalAttributionRollback(t *testing.T) {
 		})
 	}
 }
-
 
 func TestExternalAttributionConflicts(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
@@ -220,7 +215,6 @@ func TestExternalAttributionConflicts(t *testing.T) {
 	}
 }
 
-
 func TestExternalAttributionDurableRetry(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, path := testStore(t)
@@ -264,7 +258,6 @@ func TestExternalAttributionDurableRetry(t *testing.T) {
 		t.Fatal("restart lost identity conflict")
 	}
 }
-
 
 func TestExternalFundingAttribution(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {

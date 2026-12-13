@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 type CommittedEvent struct {
 	ID         string
 	Kind       string
@@ -17,7 +16,6 @@ type CommittedEvent struct {
 	Payload    json.RawMessage
 	Ledger     []ledger.LedgerEntry
 }
-
 
 type OrderStateEvent struct {
 	OrderID          string
@@ -30,7 +28,6 @@ type OrderStateEvent struct {
 	Attempt          int64
 	Generation       uint64
 }
-
 
 // EventsAfter reads committed source events in their persisted account order.
 // Projection consumers resume from their cursor and deduplicate by event ID;
@@ -61,7 +58,6 @@ func (s *Store) EventsAfter(ctx context.Context, checkpoint int64, limit int) ([
 	})
 	return events, err
 }
-
 
 func (s *Store) ProjectionCursor(ctx context.Context, name string) (int64, error) {
 	if !ledger.CanonicalID(name) {

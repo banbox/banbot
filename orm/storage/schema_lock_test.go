@@ -1,0 +1,142 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/qdbx"
+)
+
+func runSchemaLockSession(s *orm.SchemaLockSession, fn func() error) error {
+	return withPgSchemaLockSession(context.Background(), func(context.Context) (pgLockSession, error) { return s, nil }, fn)
+}
+
+func TestPgSchemaLockWrapsSetup(t *testing.T) {
+	// free lock: taken, setup runs inside, unlocked, session returned to the pool
+	s := &orm.SchemaLockSession{TryLocked: true, Unlocked: true}
+	setupErr := errors.New("setup failed")
+	err := runSchemaLockSession(s, func() error {
+		s.Calls = append(s.Calls, "setup")
+		return setupErr
+	})
+	want := []string{"SELECT pg_try_advisory_lock($1)", "setup", "SELECT pg_advisory_unlock($1)", "release"}
+	if !errors.Is(err, setupErr) || strings.Join(s.Calls, "|") != strings.Join(want, "|") || *s.Destroyed {
+		t.Fatalf("err=%v destroyed=%v calls=%v", err, *s.Destroyed, s.Calls)
+	}
+
+	// lock held by another process: this one waits for it before the setup
+	s = &orm.SchemaLockSession{TryLocked: false, Unlocked: true}
+	if err := runSchemaLockSession(s, func() error { s.Calls = append(s.Calls, "setup"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"SELECT pg_try_advisory_lock($1)", "SELECT pg_advisory_lock($1)", "setup", "SELECT pg_advisory_unlock($1)", "release"}
+	if strings.Join(s.Calls, "|") != strings.Join(want, "|") {
+		t.Fatalf("calls=%v", s.Calls)
+	}
+}
+
+func TestPgSchemaLockNeverLeaksTheLock(t *testing.T) {
+	// a failed (cancelled) wait: the setup does not run and the session is closed, a late grant dies with it
+	s := &orm.SchemaLockSession{LockErr: context.Canceled}
+	ran := false
+	err := runSchemaLockSession(s, func() error { ran = true; return nil })
+	if !errors.Is(err, context.Canceled) || ran || s.Destroyed == nil || !*s.Destroyed {
+		t.Fatalf("err=%v ran=%v destroyed=%v", err, ran, s.Destroyed)
+	}
+	// an unlock that fails or reports "not held": the session is closed instead of going back to the pool
+	for _, s := range []*orm.SchemaLockSession{
+		{TryLocked: true, UnlockErr: errors.New("connection lost")},
+		{TryLocked: true, Unlocked: false},
+	} {
+		if err := runSchemaLockSession(s, func() error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if s.Destroyed == nil || !*s.Destroyed {
+			t.Fatalf("session kept after a failed unlock: %v", s.Calls)
+		}
+	}
+}
+
+func TestQuestSchemaSetupLeaseIsExclusive(t *testing.T) {
+	storage := TestStorage(t, true)
+	root := t.TempDir()
+	unlock, err := lockQuestSchemaSetup(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a second setup on the same storage waits; here it gives up with its context
+	ctx, cancel := context.WithTimeout(context.Background(), 5*qdbx.LockPollInterval)
+	_, err = lockQuestSchemaSetup(ctx, root)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second setup lease: %v, want a wait that ends with the context", err)
+	}
+	// and gets the lease as soon as the first setup is done
+	got := make(chan error, 1)
+	go func() {
+		second, err := lockQuestSchemaSetup(context.Background(), root)
+		if err == nil {
+			second()
+		}
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("second setup did not wait for the first: %v", err)
+	case <-time.After(5 * qdbx.LockPollInterval):
+	}
+	unlock()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second setup never got the released lease")
+	}
+	// the schema lease does not exclude the table leases the setup takes next
+	unlock, err = lockQuestSchemaSetup(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	unlockTables, err := storage.lockAllCompactTablesRead(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlockTables()
+	// a storage without identity has no lease to take
+	if noop, err := lockQuestSchemaSetup(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	} else {
+		noop()
+	}
+}
+
+// The version markers of a QuestDB setup are WAL rows. The setup returns (and frees its lease for the next
+// process) only once they can be read; a timeout or a read failure is an error, never "nothing to wait for".
+func TestQuestSchemaVersionVisibilityWait(t *testing.T) {
+	v := func(n int64) *int64 { return &n }
+	storage := TestStorage(t, true, CompactWaitScript(4))
+
+	// empty table, then an older version, then the written one
+	db := &orm.SchemaVersionDB{Reads: []*int64{nil, v(7), v(9)}}
+	if err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9); err != nil || db.Calls != 3 {
+		t.Fatalf("visible on the third read: err=%v reads=%d", err, db.Calls)
+	}
+	// never visible within the timeout
+	db = &orm.SchemaVersionDB{Reads: []*int64{v(7)}}
+	err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9)
+	if err == nil || !strings.Contains(err.Error(), "schema version 9 is not visible") || db.Calls != 4 {
+		t.Fatalf("timeout: err=%v reads=%d", err, db.Calls)
+	}
+	// a failing probe is reported, not treated as visible
+	db = &orm.SchemaVersionDB{Reads: []*int64{nil}, Err: errors.New("table is suspended")}
+	if err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9); err == nil || !strings.Contains(err.Error(), "suspended") {
+		t.Fatalf("probe failure: %v", err)
+	}
+}

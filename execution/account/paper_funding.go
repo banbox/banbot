@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // PaperFundingObservation identifies the source fact, independent of the lots
 // held by whichever strategy happens to observe it next.
 type PaperFundingObservation struct {
@@ -19,7 +18,6 @@ type PaperFundingObservation struct {
 	Mark, Rate        dnum.Dec
 	AtMS, AvailableAt int64
 }
-
 
 // ApplyPaperFunding freezes attribution and changes simulated venue cash once,
 // under the same account gate used for fills. The durable source payload keeps

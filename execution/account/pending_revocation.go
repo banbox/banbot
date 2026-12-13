@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // revokeConflictingReservations is shared by factor and pending revisions.
 // A new contributor cannot inherit a sole lot's permission to rest a limit.
 // Returned targets replace only canceled inherited reservations, not incoming

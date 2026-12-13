@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 type fakeBanexgSession struct {
 	banexg.BanExchange
 	create         func(string, string, string, float64, float64, map[string]any) (*banexg.Order, *errs.Error)
@@ -33,7 +32,6 @@ type fakeBanexgSession struct {
 	watchPositions func(map[string]any) (chan []*banexg.Position, *errs.Error)
 }
 
-
 func (e *fakeBanexgSession) HasApi(api, _ string) bool {
 	switch api {
 	case banexg.ApiWatchBalance:
@@ -44,7 +42,6 @@ func (e *fakeBanexgSession) HasApi(api, _ string) bool {
 		return true
 	}
 }
-
 
 func (e *fakeBanexgSession) WatchPositions(params map[string]any) (chan []*banexg.Position, *errs.Error) {
 	if e.watchPositions != nil {
@@ -95,13 +92,11 @@ func (e *fakeBanexgSession) FetchOrderBook(string, int, map[string]any) (*banexg
 	return e.book, nil
 }
 
-
 type verifiedTestTransport struct {
 	proof  BanexgExecutionProof
 	invoke func(context.Context, func() error) error
 	verify func(context.Context) error
 }
-
 
 func (p *verifiedTestTransport) Verify(ctx context.Context, _ banexg.BanExchange, _ ledger.AccountKey) (BanexgExecutionProof, error) {
 	if p.verify != nil {
@@ -120,7 +115,6 @@ func (p *verifiedTestTransport) Invoke(ctx context.Context, call func() error) e
 	return call()
 }
 
-
 func banexgFixture(t *testing.T) (*store.Store, *account.AccountHandle, *fakeBanexgSession, *verifiedTestTransport, BanexgAdapterConfig) {
 	s, _, h, _ := testStore(t)
 	exchange := &fakeBanexgSession{balances: &banexg.Balances{Total: map[string]float64{"USDT": 1000}}}
@@ -128,7 +122,6 @@ func banexgFixture(t *testing.T) (*store.Store, *account.AccountHandle, *fakeBan
 	config := BanexgAdapterConfig{Account: s.Key, Store: s, Transport: transport, Instruments: []BanexgInstrument{{Symbol: "BTC/USDT:USDT", Instrument: ledgerInstrument()}}}
 	return s, h, exchange, transport, config
 }
-
 
 func TestBanexgStartupFailsClosedWithoutTransportAndCapabilityProof(t *testing.T) {
 	_, _, exchange, transport, config := banexgFixture(t)
@@ -163,7 +156,6 @@ func TestBanexgStartupFailsClosedWithoutTransportAndCapabilityProof(t *testing.T
 	}
 }
 
-
 func TestBanexgStartupRejectsCanceledAndTypedNilBindings(t *testing.T) {
 	_, _, exchange, transport, config := banexgFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -187,7 +179,6 @@ func TestBanexgStartupRejectsCanceledAndTypedNilBindings(t *testing.T) {
 		t.Fatal("typed nil transport admitted startup", adapter, err)
 	}
 }
-
 
 func TestBanexgStableSubmitCompleteQueryAndCancel(t *testing.T) {
 	s, h, exchange, _, config := banexgFixture(t)
@@ -241,7 +232,6 @@ func TestBanexgStableSubmitCompleteQueryAndCancel(t *testing.T) {
 	}
 }
 
-
 func TestBanexgIncompleteQueryAndTransientNotFoundKeepUnknown(t *testing.T) {
 	for _, scenario := range []string{"nil-order", "missing-fee", "foreign-fee", "transient"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -286,7 +276,6 @@ func TestBanexgIncompleteQueryAndTransientNotFoundKeepUnknown(t *testing.T) {
 	}
 }
 
-
 func TestBanexgBoundedInvocationJoinsAndRejectsCanceledCalls(t *testing.T) {
 	s, h, exchange, transport, config := banexgFixture(t)
 	var active context.Context
@@ -321,7 +310,6 @@ func TestBanexgBoundedInvocationJoinsAndRejectsCanceledCalls(t *testing.T) {
 	}
 }
 
-
 func TestBanexgCompleteSnapshotAndVisibleBidAsk(t *testing.T) {
 	_, _, exchange, _, config := banexgFixture(t)
 	adapter, err := NewBanexgAdapter(context.Background(), exchange, config)
@@ -348,7 +336,6 @@ func TestBanexgCompleteSnapshotAndVisibleBidAsk(t *testing.T) {
 		t.Fatal("hedged snapshot accepted")
 	}
 }
-
 
 func TestBanexgZeroFillAbsenceProofAndPrivateRecoveryHints(t *testing.T) {
 	s, _, exchange, transport, config := banexgFixture(t)
@@ -413,7 +400,6 @@ func TestBanexgZeroFillAbsenceProofAndPrivateRecoveryHints(t *testing.T) {
 	}
 }
 
-
 func TestBanexgMigrationSnapshotExactBasisAndNoFloatTruncation(t *testing.T) {
 	_, _, exchange, _, config := banexgFixture(t)
 	adapter, err := NewBanexgAdapter(context.Background(), exchange, config)
@@ -437,7 +423,6 @@ func TestBanexgMigrationSnapshotExactBasisAndNoFloatTruncation(t *testing.T) {
 		t.Fatal("wrong actual position units accepted")
 	}
 }
-
 
 func TestBanexgOwnerStoreBindingAndFrozenLimitMetadata(t *testing.T) {
 	s, _, exchange, _, config := banexgFixture(t)
@@ -470,7 +455,6 @@ func TestBanexgOwnerStoreBindingAndFrozenLimitMetadata(t *testing.T) {
 	}
 }
 
-
 func TestBanexgConditionalCannotDegradeIntoMarketOrder(t *testing.T) {
 	_, _, exchange, _, config := banexgFixture(t)
 	adapter, err := NewBanexgAdapter(context.Background(), exchange, config)
@@ -482,7 +466,6 @@ func TestBanexgConditionalCannotDegradeIntoMarketOrder(t *testing.T) {
 		t.Fatal("unproven conditional reached ordinary SDK submission", err, exchange.creates)
 	}
 }
-
 
 // banexg reports Cost as Filled x Average without the contract multiplier; the ledger books the notional.
 func TestVenueNotionalAppliesContractSize(t *testing.T) {

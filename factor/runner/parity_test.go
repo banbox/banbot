@@ -2,15 +2,16 @@ package runner
 
 import (
 	"context"
+	"path/filepath"
+	"reflect"
+	"testing"
+
 	fcore "github.com/banbox/banbot/factor/core"
 	finput "github.com/banbox/banbot/factor/input"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"path/filepath"
-	"reflect"
-	"testing"
 )
 
 type parityOutput struct {

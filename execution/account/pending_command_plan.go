@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // The pure part of applyPendingCommand: every function here computes a revision of the pending book from the
 // command and facts already read; none touches storage, the adapter or the clock, so each is table-testable.
 
@@ -34,7 +33,6 @@ func AdmitPendingGate(c PendingCommand, declared, ready bool, now int64) error {
 	return nil
 }
 
-
 // checkLotFree refuses a create whose lot already holds inventory or a target.
 func CheckLotFree(c PendingCommand, snapshot ledger.AccountSnapshot, latest *ledger.Plan) error {
 	for _, lot := range snapshot.Lots {
@@ -52,7 +50,6 @@ func CheckLotFree(c PendingCommand, snapshot ledger.AccountSnapshot, latest *led
 	return nil
 }
 
-
 // planPendingCreate builds the definition of a new lot.
 func PlanPendingCreate(c PendingCommand, hash [32]byte, account ledger.AccountKey, instrument ledger.Instrument, definitions []ledger.PendingDefinition) (ledger.PendingDefinition, error) {
 	definition := ledger.PendingDefinition{Instrument: instrument, Policy: c.Create.Policy, Specs: c.Create.Protections, Order: ledger.PendingOrder{Strategy: c.Strategy, Lot: c.Lot}}
@@ -66,7 +63,6 @@ func PlanPendingCreate(c PendingCommand, hash [32]byte, account ledger.AccountKe
 	return definition, nil
 }
 
-
 // reviseProtections replaces the protection specs; the owner re-derives the levels on its next tick.
 func reviseProtections(d *ledger.PendingDefinition, c PendingCommand) {
 	d.Specs = c.Protections
@@ -74,7 +70,6 @@ func reviseProtections(d *ledger.PendingDefinition, c PendingCommand) {
 	d.Order.ProtectionLevels = nil
 	d.Order.ProtectionDone = nil
 }
-
 
 // checkEntryCommand checks that an entry edit or cancel fits the lot's state.
 func CheckEntryCommand(d *ledger.PendingDefinition, c PendingCommand) error {
@@ -87,7 +82,6 @@ func CheckEntryCommand(d *ledger.PendingDefinition, c PendingCommand) error {
 	}
 	return nil
 }
-
 
 // reviseEntry applies an entry edit or cancel on the lot's holding after the pending reservations were cancelled.
 func ReviseEntry(d *ledger.PendingDefinition, c PendingCommand, held int64, hash [32]byte) {
@@ -108,7 +102,6 @@ func ReviseEntry(d *ledger.PendingDefinition, c PendingCommand, held int64, hash
 	}
 }
 
-
 // checkExitCommand checks that an exit command fits the lot's exit state.
 func CheckExitCommand(o *ledger.PendingOrder, c PendingCommand) error {
 	if c.Action != PendingSetExit && (o.Exit == nil || o.Exit.State == ledger.Filled || o.Exit.State == ledger.Canceled || o.Exit.State == ledger.Expired) {
@@ -119,7 +112,6 @@ func CheckExitCommand(o *ledger.PendingOrder, c PendingCommand) error {
 	}
 	return nil
 }
-
 
 // reviseExit applies a set / edit / cancel of the exit on the lot's holding after every venue order of the lot
 // was cancelled. Editing keeps the original absolute goal: final fills can satisfy it, but must never turn an
@@ -173,7 +165,6 @@ func ReviseExit(d *ledger.PendingDefinition, c PendingCommand, account ledger.Ac
 		o.Exit.FilledSteps = o.Exit.QuantitySteps
 	}
 }
-
 
 // pendingCommandCheckpoints are the records that commit with the revised book: the receipt (with the accepted
 // event), the revision, the ordering and admission records, and the time-series metadata of the revised lot.

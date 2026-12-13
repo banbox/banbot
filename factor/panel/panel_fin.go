@@ -19,7 +19,7 @@ import (
 
 	fcore "github.com/banbox/banbot/factor/core"
 	finputs "github.com/banbox/banbot/factor/inputs"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 // FinPanelSpec names one fundamentals field as a panel: at every grid time the figure of the latest report
@@ -31,21 +31,21 @@ type FinPanelSpec struct {
 	MaxAgeMS  int64  // staleness limit: a report published more than this before the grid time yields NaN; 0 = none
 }
 
-func (s FinPanelSpec) normalize() (FinPanelSpec, orm.FinFieldRef, error) {
-	if !orm.IsFinStatement(s.Statement) {
-		return s, orm.FinFieldRef{}, fmt.Errorf("factor: unknown fundamentals statement %q", s.Statement)
+func (s FinPanelSpec) normalize() (FinPanelSpec, fin.FinFieldRef, error) {
+	if !fin.IsFinStatement(s.Statement) {
+		return s, fin.FinFieldRef{}, fmt.Errorf("factor: unknown fundamentals statement %q", s.Statement)
 	}
-	source := orm.FinSource(s.Statement, s.Period)
-	statement, period, ok := orm.ParseFinSource(source)
+	source := fin.FinSource(s.Statement, s.Period)
+	statement, period, ok := fin.ParseFinSource(source)
 	if !ok {
-		return s, orm.FinFieldRef{}, fmt.Errorf("factor: statement %q has no view %q", s.Statement, s.Period)
+		return s, fin.FinFieldRef{}, fmt.Errorf("factor: statement %q has no view %q", s.Statement, s.Period)
 	}
 	s.Statement, s.Period = statement, period
-	ref, err := orm.ParseFinFieldRef(s.Field)
+	ref, err := fin.ParseFinFieldRef(s.Field)
 	if err != nil {
 		return s, ref, fmt.Errorf("factor: %w", err)
 	}
-	if fcore.FinIsMeta(ref.Name) && ref.View != orm.FinViewCur {
+	if fcore.FinIsMeta(ref.Name) && ref.View != fin.FinViewCur {
 		return s, ref, fmt.Errorf("factor: %s has no derived view", ref.Name)
 	}
 	if s.MaxAgeMS < 0 {
@@ -55,21 +55,21 @@ func (s FinPanelSpec) normalize() (FinPanelSpec, orm.FinFieldRef, error) {
 	return s, ref, nil
 }
 
-// Source is the fundamentals view the panel reads (orm.FinSource).
-func (s FinPanelSpec) Source() string { return orm.FinSource(s.Statement, s.Period) }
+// Source is the fundamentals view the panel reads (fin.FinSource).
+func (s FinPanelSpec) Source() string { return fin.FinSource(s.Statement, s.Period) }
 
 // FinChangeFeed tells a panel cache what was published in a time window. Rows are append-only, so an unchanged
 // fingerprint of a publication window means the window is unchanged. The production implementation wraps
-// (*orm.Queries).GetFinFingerprint and FinPublishedBetween; windows are [fromMS, toMS).
+// (*storage.Queries).GetFinFingerprint and FinPublishedBetween; windows are [fromMS, toMS).
 type FinChangeFeed interface {
-	FinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (orm.FinFingerprint, error)
+	FinFingerprint(ctx context.Context, statement string, fromMS, toMS int64) (fin.FinFingerprint, error)
 	FinPublishedBetween(ctx context.Context, statement string, fromMS, toMS int64) ([]int32, error)
 }
 
 // finWindow is a publication window and the fingerprint a cached chunk was built against.
 type finWindow struct {
 	From, To int64
-	FP       orm.FinFingerprint
+	FP       fin.FinFingerprint
 }
 
 // panelEntry is one cached chunk. The chunk and windows are replaced as a whole when it is refreshed, so panels
@@ -199,15 +199,15 @@ type finPanelRun struct {
 	ps    *PanelStore
 	ctx   context.Context
 	spec  FinPanelSpec
-	ref   orm.FinFieldRef
+	ref   fin.FinFieldRef
 	grid  *PanelGrid
 	sids  []int32
 	stats *PanelBuildStats
-	fps   map[[2]int64]orm.FinFingerprint
-	all   map[int32]*orm.FinTimeline // every instrument, loaded at most once per call
+	fps   map[[2]int64]fin.FinFingerprint
+	all   map[int32]*fin.FinTimeline // every instrument, loaded at most once per call
 }
 
-func (r *finPanelRun) fingerprint(from, to int64) (orm.FinFingerprint, error) {
+func (r *finPanelRun) fingerprint(from, to int64) (fin.FinFingerprint, error) {
 	key := [2]int64{from, to}
 	if fp, ok := r.fps[key]; ok {
 		return fp, nil
@@ -220,7 +220,7 @@ func (r *finPanelRun) fingerprint(from, to int64) (orm.FinFingerprint, error) {
 	return fp, nil
 }
 
-func (r *finPanelRun) load(sids []int32) (map[int32]*orm.FinTimeline, error) {
+func (r *finPanelRun) load(sids []int32) (map[int32]*fin.FinTimeline, error) {
 	var fields []string
 	if !fcore.FinIsMeta(r.ref.Name) {
 		fields = []string{r.ref.Name}
@@ -228,11 +228,11 @@ func (r *finPanelRun) load(sids []int32) (map[int32]*orm.FinTimeline, error) {
 		fields = []string{}
 	}
 	r.stats.LoaderCalls++
-	return r.ps.loader.LoadFin(r.ctx, orm.FinLoadOptions{Statement: r.spec.Statement, Period: r.spec.Period, Sids: sids, Fields: fields,
+	return r.ps.loader.LoadFin(r.ctx, fin.FinLoadOptions{Statement: r.spec.Statement, Period: r.spec.Period, Sids: sids, Fields: fields,
 		FromMS: r.grid.Times[0], ToMS: r.grid.Times[len(r.grid.Times)-1], LookbackMS: r.spec.MaxAgeMS})
 }
 
-func (r *finPanelRun) loadAll() (map[int32]*orm.FinTimeline, error) {
+func (r *finPanelRun) loadAll() (map[int32]*fin.FinTimeline, error) {
 	if r.all != nil {
 		return r.all, nil
 	}
@@ -241,14 +241,14 @@ func (r *finPanelRun) loadAll() (map[int32]*orm.FinTimeline, error) {
 		return nil, err
 	}
 	if all == nil {
-		all = map[int32]*orm.FinTimeline{}
+		all = map[int32]*fin.FinTimeline{}
 	}
 	r.all = all
 	return all, nil
 }
 
 // fillColumn sweeps one instrument's cursor over the rows of a chunk.
-func (r *finPanelRun) fillColumn(data []float64, sp panelSpan, s int, tl *orm.FinTimeline) {
+func (r *finPanelRun) fillColumn(data []float64, sp panelSpan, s int, tl *fin.FinTimeline) {
 	n := len(r.sids)
 	sweep := fcore.NewFinSweep(tl, r.ref.View, r.ref.Name, r.spec.MaxAgeMS, r.grid.Times[sp.lo])
 	for t := sp.lo; t < sp.hi; t++ {
@@ -290,7 +290,7 @@ func (ps *PanelStore) FinPanel(ctx context.Context, spec FinPanelSpec, grid *Pan
 	if !slices.IsSorted(sids) || len(slices.Compact(slices.Clone(sids))) != len(sids) {
 		return nil, stats, errors.New("factor: panel instruments must be ascending and distinct")
 	}
-	run := &finPanelRun{ps: ps, ctx: ctx, spec: spec, ref: ref, grid: grid, sids: sids, stats: &stats, fps: map[[2]int64]orm.FinFingerprint{}}
+	run := &finPanelRun{ps: ps, ctx: ctx, spec: spec, ref: ref, grid: grid, sids: sids, stats: &stats, fps: map[[2]int64]fin.FinFingerprint{}}
 	spans := grid.spans()
 	stats.Chunks = len(spans)
 	chunks := make([]*PanelChunk, len(spans))
@@ -479,8 +479,8 @@ func (ps *PanelStore) readDisk(key string, sp panelSpan, cols int) *panelEntry {
 }
 
 // BuildFinPanel builds a fundamentals panel from timelines the caller already holds, without a cache.
-func BuildFinPanel(spec FinPanelSpec, grid *PanelGrid, sids []int32, timelines map[int32]*orm.FinTimeline) (*Panel, error) {
-	loader := finputs.FinLoaderFunc(func(context.Context, orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error) { return timelines, nil })
+func BuildFinPanel(spec FinPanelSpec, grid *PanelGrid, sids []int32, timelines map[int32]*fin.FinTimeline) (*Panel, error) {
+	loader := finputs.FinLoaderFunc(func(context.Context, fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error) { return timelines, nil })
 	ps := &PanelStore{loader: loader}
 	panel, _, err := ps.FinPanel(context.Background(), spec, grid, sids)
 	return panel, err

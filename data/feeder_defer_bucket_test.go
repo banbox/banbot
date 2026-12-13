@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 )
 
 type deferBucketEvent struct {
@@ -27,7 +28,7 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 	t.Helper()
 	exs := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	state := core.NewStateWith(core.WithMode(core.ModeBacktest))
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := catalog.NewCatalogForVenue("runtime")
 	symbols.Cache(exs)
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Symbols: symbols},

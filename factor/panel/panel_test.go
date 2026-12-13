@@ -16,7 +16,8 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/orm/refdata"
 )
 
 func utc(y, m, d, hh, mm int) int64 {
@@ -197,13 +198,13 @@ func TestAlignBarsAcrossCalendarsStaleAndNoLeak(t *testing.T) {
 func TestPanelGroupNeutralizeWithMembershipLabels(t *testing.T) {
 	grid, _ := NewPanelGrid("", nil, utc(2024, 1, 1, 0, 0), utc(2024, 1, 5, 0, 0)) // closes at midnight of Jan 2..5
 	change := grid.Times[2]
-	members := orm.NewMembershipIndex([]*orm.Membership{
-		{Group: orm.SectorGroup("SW", "A"), Sid: 1},
-		{Group: orm.SectorGroup("SW", "A"), Sid: 2, EndMS: change},
-		{Group: orm.SectorGroup("SW", "B"), Sid: 2, StartMS: change},
-		{Group: orm.SectorGroup("SW", "B"), Sid: 3},
-		{Group: orm.IndexGroup("IDX"), Sid: 1},
-		{Group: orm.IndexGroup("IDX"), Sid: 3, StartMS: change},
+	members := refdata.NewMembershipIndex([]*refdata.Membership{
+		{Group: refdata.SectorGroup("SW", "A"), Sid: 1},
+		{Group: refdata.SectorGroup("SW", "A"), Sid: 2, EndMS: change},
+		{Group: refdata.SectorGroup("SW", "B"), Sid: 2, StartMS: change},
+		{Group: refdata.SectorGroup("SW", "B"), Sid: 3},
+		{Group: refdata.IndexGroup("IDX"), Sid: 1},
+		{Group: refdata.IndexGroup("IDX"), Sid: 3, StartMS: change},
 	})
 	sids := []int32{1, 2, 3, 4}
 	panel := NewPanel("x", grid, sids)
@@ -232,7 +233,7 @@ func TestPanelGroupNeutralizeWithMembershipLabels(t *testing.T) {
 	if got := rank.Row(0); got[0] != 0 || got[1] != 1 || got[2] != 0.5 {
 		t.Fatalf("group pct rank: %v", got)
 	}
-	mask, err := MembershipPanel(members, orm.IndexGroup("IDX"), grid, sids)
+	mask, err := MembershipPanel(members, refdata.IndexGroup("IDX"), grid, sids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,21 +256,21 @@ func TestPanelGroupNeutralizeWithMembershipLabels(t *testing.T) {
 // fakeFinDB stands in for the stored statements: a loader and a change feed over in-memory rows.
 type fakeFinDB struct {
 	t        testing.TB
-	rows     map[string][]*orm.FinRow
+	rows     map[string][]*fin.FinRow
 	loads    [][]int32
 	fpCalls  int
 	pubCalls int
 }
 
 func (db *fakeFinDB) add(statement string, sid int32, pub, end int64, period string, items map[string]float64) {
-	db.rows[statement] = append(db.rows[statement], &orm.FinRow{Sid: sid, PubMS: pub, PeriodEnd: end, Period: period, Currency: "CNY", Items: items})
+	db.rows[statement] = append(db.rows[statement], &fin.FinRow{Sid: sid, PubMS: pub, PeriodEnd: end, Period: period, Currency: "CNY", Items: items})
 }
 
-func (db *fakeFinDB) LoadFin(_ context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error) {
+func (db *fakeFinDB) LoadFin(_ context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error) {
 	db.loads = append(db.loads, slices.Clone(opts.Sids))
-	out := map[int32]*orm.FinTimeline{}
+	out := map[int32]*fin.FinTimeline{}
 	for _, sid := range opts.Sids {
-		var own []*orm.FinRow
+		var own []*fin.FinRow
 		for _, row := range db.rows[opts.Statement] {
 			if row.Sid == sid && (opts.ToMS == 0 || row.PubMS <= opts.ToMS) {
 				own = append(own, row)
@@ -282,9 +283,9 @@ func (db *fakeFinDB) LoadFin(_ context.Context, opts orm.FinLoadOptions) (map[in
 	return out, nil
 }
 
-func (db *fakeFinDB) FinFingerprint(_ context.Context, statement string, fromMS, toMS int64) (orm.FinFingerprint, error) {
+func (db *fakeFinDB) FinFingerprint(_ context.Context, statement string, fromMS, toMS int64) (fin.FinFingerprint, error) {
 	db.fpCalls++
-	var fp orm.FinFingerprint
+	var fp fin.FinFingerprint
 	for _, row := range db.rows[statement] {
 		if row.PubMS >= fromMS && (toMS == 0 || row.PubMS < toMS) {
 			fp.Rows++
@@ -310,8 +311,8 @@ func (db *fakeFinDB) FinPublishedBetween(_ context.Context, statement string, fr
 	return out, nil
 }
 
-func (db *fakeFinDB) rowsOf(statement string, sid int32) []*orm.FinRow {
-	var own []*orm.FinRow
+func (db *fakeFinDB) rowsOf(statement string, sid int32) []*fin.FinRow {
+	var own []*fin.FinRow
 	for _, row := range db.rows[statement] {
 		if row.Sid == sid {
 			own = append(own, row)
@@ -321,10 +322,10 @@ func (db *fakeFinDB) rowsOf(statement string, sid int32) []*orm.FinRow {
 }
 
 // requirePanelMatchesBruteForce checks every cell against an as-of over the raw rows visible at its grid time.
-func requirePanelMatchesBruteForce(t *testing.T, db *fakeFinDB, panel *Panel, field string, view orm.FinView, where string) {
+func requirePanelMatchesBruteForce(t *testing.T, db *fakeFinDB, panel *Panel, field string, view fin.FinView, where string) {
 	t.Helper()
 	for s, sid := range panel.Sids {
-		rows := db.rowsOf(orm.FinIncome, sid)
+		rows := db.rowsOf(fin.FinIncome, sid)
 		for r, gridMS := range panel.Grid.Times {
 			want := coretest.BruteFinAsOf(rows, field, view, gridMS)
 			got := panel.At(r, s)
@@ -351,7 +352,7 @@ func samePanelData(a, b *Panel) bool {
 }
 
 func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
-	db := &fakeFinDB{t: t, rows: map[string][]*orm.FinRow{}}
+	db := &fakeFinDB{t: t, rows: map[string][]*fin.FinRow{}}
 	sids := []int32{1, 2, 3, 4, 5, 6}
 	rng := rand.New(rand.NewSource(11))
 	quarterEnd := func(q int) int64 { return time.Date(2020, time.Month(3*(q+1)+1), 0, 0, 0, 0, 0, time.UTC).UnixMilli() }
@@ -360,7 +361,7 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	for _, sid := range sids[:5] {
 		for q := 0; q < 11; q++ {
 			pub := quarterEnd(q) + int64(25+rng.Intn(30))*panelDayMS + int64(rng.Intn(1000))
-			db.add(orm.FinIncome, sid, pub, quarterEnd(q), orm.FinPeriodQuarter, map[string]float64{"net_income": float64(100*int(sid) + q)})
+			db.add(fin.FinIncome, sid, pub, quarterEnd(q), fin.FinPeriodQuarter, map[string]float64{"net_income": float64(100*int(sid) + q)})
 		}
 	}
 	grid, err := NewPanelGrid("", nil, utc(2021, 1, 1, 0, 0), utc(2024, 1, 1, 0, 0))
@@ -375,11 +376,11 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := FinPanelSpec{Statement: orm.FinIncome, Period: orm.FinPeriodQuarter, Field: "net_income@yoy_growth"}
+	spec := FinPanelSpec{Statement: fin.FinIncome, Period: fin.FinPeriodQuarter, Field: "net_income@yoy_growth"}
 	ctx := context.Background()
 	scratch := func() *Panel {
 		t.Helper()
-		timelines, _ := (&fakeFinDB{t: t, rows: db.rows}).LoadFin(ctx, orm.FinLoadOptions{Statement: orm.FinIncome, Period: orm.FinPeriodQuarter, Sids: sids, Fields: []string{"net_income"}})
+		timelines, _ := (&fakeFinDB{t: t, rows: db.rows}).LoadFin(ctx, fin.FinLoadOptions{Statement: fin.FinIncome, Period: fin.FinPeriodQuarter, Sids: sids, Fields: []string{"net_income"}})
 		panel, err := BuildFinPanel(spec, grid, sids, timelines)
 		if err != nil {
 			t.Fatal(err)
@@ -394,7 +395,7 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	if stats.Chunks != 3 || stats.Rebuilt != 3 || stats.Hits != 0 || stats.LoaderCalls != 1 || len(db.loads[0]) != len(sids) {
 		t.Fatalf("first build: %+v loads %v", stats, db.loads)
 	}
-	requirePanelMatchesBruteForce(t, db, first, "net_income", orm.FinViewYoYGrowth, "first build")
+	requirePanelMatchesBruteForce(t, db, first, "net_income", fin.FinViewYoYGrowth, "first build")
 	if !samePanelData(first, scratch()) {
 		t.Fatal("cached build differs from a from-scratch build")
 	}
@@ -412,7 +413,7 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	}
 
 	// A new report published inside 2023: only the 2023 chunk is affected, and only that instrument's column.
-	db.add(orm.FinIncome, 3, utc(2023, 5, 10, 9, 0), quarterEnd(12), orm.FinPeriodQuarter, map[string]float64{"net_income": 999})
+	db.add(fin.FinIncome, 3, utc(2023, 5, 10, 9, 0), quarterEnd(12), fin.FinPeriodQuarter, map[string]float64{"net_income": 999})
 	third, stats, err := store.FinPanel(ctx, spec, grid, sids)
 	if err != nil {
 		t.Fatal(err)
@@ -426,7 +427,7 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	if !samePanelData(third, scratch()) {
 		t.Fatal("refreshed panel differs from a from-scratch build")
 	}
-	requirePanelMatchesBruteForce(t, db, third, "net_income", orm.FinViewYoYGrowth, "after a new report")
+	requirePanelMatchesBruteForce(t, db, third, "net_income", fin.FinViewYoYGrowth, "after a new report")
 	if samePanelData(second, third) || !samePanelData(second, first) {
 		t.Fatal("a panel handed out earlier must keep its data; the refreshed one must differ")
 	}
@@ -445,7 +446,7 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	// A restatement of an old period published in mid 2022: 2021 is untouched, 2022 (its own year) and 2023 (the
 	// year after) recompute that instrument's column.
 	db.loads = nil
-	db.add(orm.FinIncome, 2, utc(2022, 6, 15, 0, 0), quarterEnd(4), orm.FinPeriodQuarter, map[string]float64{"net_income": -5})
+	db.add(fin.FinIncome, 2, utc(2022, 6, 15, 0, 0), quarterEnd(4), fin.FinPeriodQuarter, map[string]float64{"net_income": -5})
 	fourth, stats, err := store.FinPanel(ctx, spec, grid, sids)
 	if err != nil {
 		t.Fatal(err)
@@ -460,10 +461,10 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	if !samePanelData(fourth, scratch()) {
 		t.Fatal("panel after a restatement differs from a from-scratch build")
 	}
-	requirePanelMatchesBruteForce(t, db, fourth, "net_income", orm.FinViewYoYGrowth, "after a restatement")
+	requirePanelMatchesBruteForce(t, db, fourth, "net_income", fin.FinViewYoYGrowth, "after a restatement")
 
 	// A backfill older than the previous year rebuilds the chunk whose oldest window it falls in.
-	db.add(orm.FinIncome, 1, utc(2021, 2, 1, 0, 0), quarterEnd(2), orm.FinPeriodQuarter, map[string]float64{"net_income": 7})
+	db.add(fin.FinIncome, 1, utc(2021, 2, 1, 0, 0), quarterEnd(2), fin.FinPeriodQuarter, map[string]float64{"net_income": 7})
 	fifth, stats, err := store.FinPanel(ctx, spec, grid, sids)
 	if err != nil {
 		t.Fatal(err)
@@ -504,7 +505,7 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	// Identity: another field, staleness limit, instrument list or grid never reuses a chunk.
 	for name, call := range map[string]func() (*Panel, PanelBuildStats, error){
 		"field": func() (*Panel, PanelBuildStats, error) {
-			return store.FinPanel(ctx, FinPanelSpec{Statement: orm.FinIncome, Period: orm.FinPeriodQuarter, Field: "net_income"}, grid, sids)
+			return store.FinPanel(ctx, FinPanelSpec{Statement: fin.FinIncome, Period: fin.FinPeriodQuarter, Field: "net_income"}, grid, sids)
 		},
 		"staleness": func() (*Panel, PanelBuildStats, error) {
 			s := spec
@@ -531,7 +532,7 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 			t.Fatalf("%s must not share chunks: %+v", name, stats)
 		}
 	}
-	limited, _, err := store.FinPanel(ctx, FinPanelSpec{Statement: orm.FinIncome, Period: orm.FinPeriodQuarter, Field: "net_income", MaxAgeMS: 100 * panelDayMS}, grid, sids)
+	limited, _, err := store.FinPanel(ctx, FinPanelSpec{Statement: fin.FinIncome, Period: fin.FinPeriodQuarter, Field: "net_income", MaxAgeMS: 100 * panelDayMS}, grid, sids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,17 +559,17 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 }
 
 func TestFinPanelDailyValuation(t *testing.T) {
-	db := &fakeFinDB{t: t, rows: map[string][]*orm.FinRow{}}
+	db := &fakeFinDB{t: t, rows: map[string][]*fin.FinRow{}}
 	grid, _ := NewPanelGrid("", nil, utc(2024, 3, 1, 0, 0), utc(2024, 3, 11, 0, 0)) // closes Mar 2 .. Mar 11
 	// A dense daily series published at 08:00 UTC, missing on Mar 5-7.
 	for day := 1; day <= 10; day++ {
 		if day >= 5 && day <= 7 {
 			continue
 		}
-		db.add(orm.FinValuation, 1, utc(2024, 3, day, 8, 0), utc(2024, 3, day, 0, 0), orm.FinPeriodDaily, map[string]float64{"pe_ttm": float64(day)})
+		db.add(fin.FinValuation, 1, utc(2024, 3, day, 8, 0), utc(2024, 3, day, 0, 0), fin.FinPeriodDaily, map[string]float64{"pe_ttm": float64(day)})
 	}
 	store, _ := NewPanelStore(db, db, 1<<20, "")
-	panel, _, err := store.FinPanel(context.Background(), FinPanelSpec{Statement: orm.FinValuation, Field: "pe_ttm", MaxAgeMS: 2 * panelDayMS}, grid, []int32{1, 2})
+	panel, _, err := store.FinPanel(context.Background(), FinPanelSpec{Statement: fin.FinValuation, Field: "pe_ttm", MaxAgeMS: 2 * panelDayMS}, grid, []int32{1, 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,10 +583,10 @@ func TestFinPanelDailyValuation(t *testing.T) {
 			t.Fatal("an instrument without snapshots is invalid")
 		}
 	}
-	if _, _, err = store.FinPanel(context.Background(), FinPanelSpec{Statement: orm.FinValuation, Period: orm.FinPeriodReport, Field: "pe_ttm"}, grid, []int32{1}); err == nil {
+	if _, _, err = store.FinPanel(context.Background(), FinPanelSpec{Statement: fin.FinValuation, Period: fin.FinPeriodReport, Field: "pe_ttm"}, grid, []int32{1}); err == nil {
 		t.Fatal("valuation has no report view")
 	}
-	if _, _, err = store.FinPanel(context.Background(), FinPanelSpec{Statement: orm.FinValuation, Field: "pe_ttm"}, grid, []int32{2, 1}); err == nil {
+	if _, _, err = store.FinPanel(context.Background(), FinPanelSpec{Statement: fin.FinValuation, Field: "pe_ttm"}, grid, []int32{2, 1}); err == nil {
 		t.Fatal("instruments must be ascending")
 	}
 }
@@ -595,13 +596,13 @@ func TestPanelFromFramesMatchesFinPanel(t *testing.T) {
 	sids := []int32{1, 2, 3}
 	snapshots := coretest.FinSnapshots(t, sids, 30)
 	rng := rand.New(rand.NewSource(3))
-	timelines := map[int32]*orm.FinTimeline{}
+	timelines := map[int32]*fin.FinTimeline{}
 	for _, sid := range sids[:2] {
-		timelines[sid] = coretest.MustTimeline(t, sid, orm.FinIncome, orm.FinPeriodQuarter, []string{"net_income"}, coretest.RandomFinRows(rng, snapshots[0].Spec().GridTime-5*coretest.FinHour, snapshots[29].Spec().GridTime, 6))
+		timelines[sid] = coretest.MustTimeline(t, sid, fin.FinIncome, fin.FinPeriodQuarter, []string{"net_income"}, coretest.RandomFinRows(rng, snapshots[0].Spec().GridTime-5*coretest.FinHour, snapshots[29].Spec().GridTime, 6))
 	}
-	plan, _ := fcore.New().Add("price", fcore.Field("prices", "close", "1h")).Add("g", fcore.Fin(orm.FinIncome, orm.FinPeriodQuarter, "net_income@growth", "1h", 0)).Compile()
-	source := orm.FinSource(orm.FinIncome, orm.FinPeriodQuarter)
-	frames, err := plan.BatchWith(snapshots, 30, fcore.SideInputs{Fin: fcore.NewFinSet(map[string]map[int32]*orm.FinTimeline{source: timelines})})
+	plan, _ := fcore.New().Add("price", fcore.Field("prices", "close", "1h")).Add("g", fcore.Fin(fin.FinIncome, fin.FinPeriodQuarter, "net_income@growth", "1h", 0)).Compile()
+	source := fin.FinSource(fin.FinIncome, fin.FinPeriodQuarter)
+	frames, err := plan.BatchWith(snapshots, 30, fcore.SideInputs{Fin: fcore.NewFinSet(map[string]map[int32]*fin.FinTimeline{source: timelines})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +619,7 @@ func TestPanelFromFramesMatchesFinPanel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct, err := BuildFinPanel(FinPanelSpec{Statement: orm.FinIncome, Period: orm.FinPeriodQuarter, Field: "net_income@growth"}, grid, sids, timelines)
+	direct, err := BuildFinPanel(FinPanelSpec{Statement: fin.FinIncome, Period: fin.FinPeriodQuarter, Field: "net_income@growth"}, grid, sids, timelines)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,11 +629,11 @@ func TestPanelFromFramesMatchesFinPanel(t *testing.T) {
 }
 
 // syntheticTimelines gives every instrument ten years of quarterly reports with occasional restatements.
-func syntheticTimelines(tb testing.TB, sids []int32, firstYear, years int) map[int32]*orm.FinTimeline {
+func syntheticTimelines(tb testing.TB, sids []int32, firstYear, years int) map[int32]*fin.FinTimeline {
 	rng := rand.New(rand.NewSource(5))
-	out := make(map[int32]*orm.FinTimeline, len(sids))
-	builder := func(sid int32) *orm.FinTimelineBuilder {
-		b, err := orm.NewFinTimelineBuilder(sid, orm.FinIncome, "", []string{"net_income"})
+	out := make(map[int32]*fin.FinTimeline, len(sids))
+	builder := func(sid int32) *fin.FinTimelineBuilder {
+		b, err := fin.NewFinTimelineBuilder(sid, fin.FinIncome, "", []string{"net_income"})
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -643,9 +644,9 @@ func syntheticTimelines(tb testing.TB, sids []int32, firstYear, years int) map[i
 		for q := 0; q < (years+1)*4; q++ {
 			end := time.Date(firstYear-1, time.Month(3*(q+1)+1), 0, 0, 0, 0, 0, time.UTC).UnixMilli()
 			pub := end + int64(20+rng.Intn(60))*panelDayMS
-			b.AddValues(pub, end, orm.FinPeriodQuarter, "CNY", []float64{rng.NormFloat64() * 100})
+			b.AddValues(pub, end, fin.FinPeriodQuarter, "CNY", []float64{rng.NormFloat64() * 100})
 			if rng.Intn(10) == 0 {
-				b.AddValues(pub+int64(30+rng.Intn(200))*panelDayMS, end, orm.FinPeriodQuarter, "CNY", []float64{rng.NormFloat64() * 100})
+				b.AddValues(pub+int64(30+rng.Intn(200))*panelDayMS, end, fin.FinPeriodQuarter, "CNY", []float64{rng.NormFloat64() * 100})
 			}
 		}
 		out[sid] = b.Build()
@@ -684,7 +685,7 @@ func BenchmarkFinPanelBuild5000x2500(b *testing.B) {
 	sids := benchSIDs(5000)
 	timelines := syntheticTimelines(b, sids, 2014, 10)
 	grid := weekdayGrid(b, 2014, 10)
-	spec := FinPanelSpec{Statement: orm.FinIncome, Field: "net_income@yoy_growth"}
+	spec := FinPanelSpec{Statement: fin.FinIncome, Field: "net_income@yoy_growth"}
 	b.ReportAllocs()
 	b.ResetTimer()
 	var panel *Panel

@@ -18,7 +18,11 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/refdata"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -64,7 +68,7 @@ type VenueBalances struct {
 	ledger          *AccountLedger
 	fx              *ledgerFX
 	base            string
-	runtimeSymbols  *orm.Catalog
+	runtimeSymbols  *ormCatalog.Catalog
 	RuntimeMarkets  *exgmarket.Markets
 	runtimeContract bool
 	RuntimeCore     *core.State
@@ -113,7 +117,7 @@ func (w *VenueBalances) nowMS() int64 {
 // walletEnv is what a wallet reads of its runtime: the catalog, markets, clock, prices, configuration and the
 // dashboard it publishes balance changes to. The runtime builds it (see bindWalletOf).
 type WalletEnv struct {
-	Symbols  *orm.Catalog
+	Symbols  *ormCatalog.Catalog
 	Markets  *exgmarket.Markets
 	Contract bool // the account's wallet follows the contract model (see accountTradesContracts)
 	Core     *core.State
@@ -122,7 +126,7 @@ type WalletEnv struct {
 	Prices   *marketstate.PriceState
 	Config   *config.Spec
 	Accounts *rtenv.AccountBook
-	Storage  *orm.Storage
+	Storage  *storage.Storage
 }
 
 // bind binds the typed state the view reads. A simulated account gets its ledger here; a real account has none
@@ -158,8 +162,8 @@ func (w *VenueBalances) Bind(env WalletEnv) {
 	if env.Storage != nil && env.Symbols != nil {
 		// Pairs no instrument of the run prices fall back to the stored fx_rate series (or the data venue's
 		// BASE/QUOTE daily close), as of the runtime clock.
-		rates := orm.NewFXRates(orm.FXOptions{Base: w.base, Loader: orm.NewFXStoreLoader(
-			orm.NewSeriesStore(orm.NewSeriesRepo(env.Storage)), env.Symbols, orm.FXStoreOptions{})})
+		rates := refdata.NewFXRates(refdata.FXOptions{Base: w.base, Loader: refdata.NewFXStoreLoader(
+			ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(env.Storage)), env.Symbols, refdata.FXStoreOptions{})})
 		w.fx.Series = func(from, to string) (float64, bool) {
 			return rates.Rate(from, to, w.nowMS())
 		}

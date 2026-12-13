@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 // LegacySender preserves the established TS settlement/recovery implementation
 // while fencing its SDK writes with the physical account's owner and OS lease.
 // Invoke joins the actual synchronous SDK call. It does not promise transport
@@ -27,7 +26,6 @@ type LegacySender struct {
 	err     error
 }
 
-
 func NewLegacySender(owner *account.AccountHandle, domains []string, leaseDir string) (*LegacySender, error) {
 	if owner == nil || len(domains) == 0 {
 		return nil, errors.New("execution: legacy sender requires owner and declared settlement domains")
@@ -41,7 +39,6 @@ func NewLegacySender(owner *account.AccountHandle, domains []string, leaseDir st
 	}
 	return &LegacySender{owner: owner, release: release}, nil
 }
-
 
 func (s *LegacySender) Invoke(ctx context.Context, call func() error) error {
 	if s == nil || call == nil {
@@ -69,7 +66,6 @@ func (s *LegacySender) Invoke(ctx context.Context, call func() error) error {
 	})
 }
 
-
 func (s *LegacySender) Close() error {
 	s.once.Do(func() {
 		s.mu.Lock()
@@ -81,7 +77,6 @@ func (s *LegacySender) Close() error {
 	})
 	return s.err
 }
-
 
 // LegacyExchange gates every SDK operation (written against v0.2.64) that can write venue state.
 // Call is gated too because dynamically named APIs may change account state.
@@ -96,7 +91,6 @@ type LegacyExchange struct {
 	work           sync.WaitGroup
 }
 
-
 // Stop seals this runtime's admission. It leaves sibling runtimes and the
 // process-owned sender alive. Join waits for this facade's actual SDK calls.
 func (e *LegacyExchange) Stop() {
@@ -105,9 +99,7 @@ func (e *LegacyExchange) Stop() {
 	e.mu.Unlock()
 }
 
-
 func (e *LegacyExchange) Join() { e.work.Wait() }
-
 
 func NewLegacyExchange(ctx context.Context, exchange banexg.BanExchange, defaultAccount string, senders map[string]*LegacySender) (*LegacyExchange, error) {
 	// defaultAccount "" = no default: every write on this venue must name its account (a venue session of a
@@ -125,9 +117,7 @@ func NewLegacyExchange(ctx context.Context, exchange banexg.BanExchange, default
 	return &LegacyExchange{BanExchange: exchange, ctx: ctx, defaultAccount: defaultAccount, senders: owned}, nil
 }
 
-
 func (e *LegacyExchange) UnderlyingExchange() banexg.BanExchange { return e.BanExchange }
-
 
 func (e *LegacyExchange) FetchOHLCVArchive(ctx context.Context, symbol, timeframe string, startMS, endMS int64) ([]*banexg.Kline, bool, *errs.Error) {
 	fetcher, ok := e.BanExchange.(banexg.OHLCVArchiveFetcher)
@@ -137,7 +127,6 @@ func (e *LegacyExchange) FetchOHLCVArchive(ctx context.Context, symbol, timefram
 	return fetcher.FetchOHLCVArchive(ctx, symbol, timeframe, startMS, endMS)
 }
 
-
 func (e *LegacyExchange) FetchFundingRateArchive(ctx context.Context, symbol string, startMS, endMS int64) ([]*banexg.FundingRate, bool, *errs.Error) {
 	fetcher, ok := e.BanExchange.(banexg.FundingRateArchiveFetcher)
 	if !ok {
@@ -146,12 +135,10 @@ func (e *LegacyExchange) FetchFundingRateArchive(ctx context.Context, symbol str
 	return fetcher.FetchFundingRateArchive(ctx, symbol, startMS, endMS)
 }
 
-
 func IsLegacyExchange(exchange banexg.BanExchange) bool {
 	_, ok := exchange.(*LegacyExchange)
 	return ok
 }
-
 
 func (e *LegacyExchange) invoke(params map[string]any, call func(map[string]any) error) *errs.Error {
 	e.mu.Lock()
@@ -193,7 +180,6 @@ func (e *LegacyExchange) invoke(params map[string]any, call func(map[string]any)
 	return nil
 }
 
-
 func (e *LegacyExchange) CreateOrder(symbol, kind, side string, amount, price float64, params map[string]any) (*banexg.Order, *errs.Error) {
 	var result *banexg.Order
 	err := e.invoke(params, func(args map[string]any) error {
@@ -210,7 +196,6 @@ func (e *LegacyExchange) CreateOrder(symbol, kind, side string, amount, price fl
 	return result, err
 }
 
-
 func (e *LegacyExchange) CancelOrder(id, symbol string, params map[string]any) (*banexg.Order, *errs.Error) {
 	var result *banexg.Order
 	err := e.invoke(params, func(args map[string]any) error {
@@ -223,7 +208,6 @@ func (e *LegacyExchange) CancelOrder(id, symbol string, params map[string]any) (
 	})
 	return result, err
 }
-
 
 func (e *LegacyExchange) EditOrder(symbol, id, side string, amount, price float64, params map[string]any) (*banexg.Order, *errs.Error) {
 	var result *banexg.Order
@@ -241,7 +225,6 @@ func (e *LegacyExchange) EditOrder(symbol, id, side string, amount, price float6
 	return result, err
 }
 
-
 func (e *LegacyExchange) SetLeverage(leverage float64, symbol string, params map[string]any) (map[string]any, *errs.Error) {
 	var result map[string]any
 	err := e.invoke(params, func(args map[string]any) error {
@@ -255,7 +238,6 @@ func (e *LegacyExchange) SetLeverage(leverage float64, symbol string, params map
 	return result, err
 }
 
-
 func (e *LegacyExchange) Call(method string, params map[string]any) (*banexg.HttpRes, *errs.Error) {
 	var result *banexg.HttpRes
 	err := e.invoke(params, func(args map[string]any) error {
@@ -268,7 +250,6 @@ func (e *LegacyExchange) Call(method string, params map[string]any) (*banexg.Htt
 	})
 	return result, err
 }
-
 
 func legacyVenueID(exchange banexg.BanExchange) (id string) {
 	defer func() { _ = recover() }()

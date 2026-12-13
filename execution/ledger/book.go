@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // Book is the multi-asset ledger of one account: a cash book with one bucket set per currency, positions with
 // today / yesterday / frozen / sellable quantities per side, the fee state of working orders, and a journal.
 //
@@ -21,16 +20,16 @@ import (
 // A Book has a single writer. It is used directly by simulations (in memory, see NewBook) and through a
 // Store, which loads and saves its records inside the account's commit boundary (see Store.Book).
 type Book struct {
-	base   string
-	Insts  map[string]*BookInst `json:"-"`
-	CashByCurrency   map[string]*CashAccount `json:"-"`
-	Pos    map[string]*Position `json:"-"`
-	Orders map[string]*BookOrder `json:"-"`
-	Recv   map[string]*Receivable `json:"-"`
-	Days   map[string]int32 `json:"-"`
-	seen   map[string]uint64 // nil: the caller deduplicates events
-	scales map[string]int32
-	vals   map[string]*positionValue // Value's per-instrument results, see positionValue
+	base           string
+	Insts          map[string]*BookInst    `json:"-"`
+	CashByCurrency map[string]*CashAccount `json:"-"`
+	Pos            map[string]*Position    `json:"-"`
+	Orders         map[string]*BookOrder   `json:"-"`
+	Recv           map[string]*Receivable  `json:"-"`
+	Days           map[string]int32        `json:"-"`
+	seen           map[string]uint64       // nil: the caller deduplicates events
+	scales         map[string]int32
+	vals           map[string]*positionValue // Value's per-instrument results, see positionValue
 	// valuedAtMS is the time Value accrues bond interest to (SetValuationTime).
 	valuedAtMS int64
 	// track and agg are the incremental valuation (TrackMarks); agg is nil until the first Value builds it.
@@ -50,7 +49,6 @@ type Book struct {
 	undo    bookUndo
 	Dirty   bookDirty `json:"-"`
 }
-
 
 // bookInst caches what the hot path needs of a registered instrument.
 type BookInst struct {
@@ -73,17 +71,15 @@ type BookInst struct {
 	lifeChecked  bool
 }
 
-
 func (bi *BookInst) IsCashSettled() bool { return bi.CashSettled }
 
-func (bi *BookInst) IsSpot() bool        { return bi.Spot }
+func (bi *BookInst) IsSpot() bool { return bi.Spot }
 
-func (bi *BookInst) IsInverse() bool     { return bi.inverse }
+func (bi *BookInst) IsInverse() bool { return bi.inverse }
 
-func (bi *BookInst) IsOption() bool      { return bi.option }
+func (bi *BookInst) IsOption() bool { return bi.option }
 
-func (bi *BookInst) IsDated() bool       { return bi.dated }
-
+func (bi *BookInst) IsDated() bool { return bi.dated }
 
 // pnl, ValidMark, ShortAllowed and CheckExecutionTime are the Valuation / Settlement / Lifecycle strategies
 // of the instrument, specialised on the cached flags for the Book's hot loops (same results as the model).
@@ -110,7 +106,6 @@ func (bi *BookInst) CheckExecutionTime(atMS int64) error {
 	return bi.Instrument.CheckExecutionTime(atMS)
 }
 
-
 // BookOptions configures NewBook.
 type BookOptions struct {
 	// Base is the account's base currency: the currency equity and margin are reported in.
@@ -125,7 +120,6 @@ type BookOptions struct {
 	// NoDedup turns the in-memory event-identity check off for callers that guarantee unique events.
 	NoDedup bool
 }
-
 
 // NewBook creates an empty in-memory ledger.
 func NewBook(opt BookOptions) (*Book, error) {
@@ -144,10 +138,8 @@ func NewBook(opt BookOptions) (*Book, error) {
 	return b, nil
 }
 
-
 // Base is the account's base currency.
 func (b *Book) Base() string { return b.base }
-
 
 // Register binds an instrument to the ledger. Re-registering the same version is a no-op; a different
 // version replaces the descriptor only while the ledger holds no position in it.
@@ -177,7 +169,6 @@ func (b *Book) Register(instruments ...Instrument) error {
 	return nil
 }
 
-
 // Instrument returns a registered descriptor.
 func (b *Book) Instrument(id string) (Instrument, bool) {
 	bi, ok := b.Insts[id]
@@ -187,7 +178,6 @@ func (b *Book) Instrument(id string) (Instrument, bool) {
 	return bi.Instrument, true
 }
 
-
 func (b *Book) inst(id string) (*BookInst, error) {
 	bi, ok := b.Insts[id]
 	if !ok {
@@ -196,14 +186,12 @@ func (b *Book) inst(id string) (*BookInst, error) {
 	return bi, nil
 }
 
-
 func (b *Book) scale(currency string) int32 {
 	if s, ok := b.scales[currency]; ok {
 		return s
 	}
 	return 8
 }
-
 
 // ---- record access with undo and dirty tracking ----
 
@@ -215,7 +203,6 @@ type bookBackend interface {
 	LoadDays() (map[string]int32, error)
 	LoadAll(b *Book) error
 }
-
 
 type posUndo struct {
 	id  string
@@ -250,16 +237,14 @@ type bookUndo struct {
 	hasDs bool
 }
 
-
 type bookDirty struct {
 	Pos                   map[string]bool `json:"-"`
 	Cash                  map[string]bool `json:"-"`
 	Order                 map[string]bool `json:"-"`
 	Recv                  map[string]bool `json:"-"`
-	Days                  bool `json:"-"`
+	Days                  bool            `json:"-"`
 	loadedDays, loadedAll bool
 }
-
 
 func (d *bookDirty) mark(set *map[string]bool, id string) {
 	if *set == nil {
@@ -267,7 +252,6 @@ func (d *bookDirty) mark(set *map[string]bool, id string) {
 	}
 	(*set)[id] = true
 }
-
 
 func (b *Book) PositionPtr(bi *BookInst) (*Position, error) {
 	id := bi.ID
@@ -300,7 +284,6 @@ func (b *Book) PositionPtr(bi *BookInst) (*Position, error) {
 	return p, nil
 }
 
-
 // heldPosition prepares an existing position for a change that needs no instrument descriptor.
 func (b *Book) heldPosition(id string) *Position {
 	p := b.Pos[id]
@@ -315,7 +298,6 @@ func (b *Book) heldPosition(id string) *Position {
 	}
 	return p
 }
-
 
 func (b *Book) cashOf(currency string) (*CashAccount, error) {
 	if !CanonicalID(currency) {
@@ -349,7 +331,6 @@ func (b *Book) cashOf(currency string) (*CashAccount, error) {
 	}
 	return c, nil
 }
-
 
 // orderOf returns the working order, creating its state when create is set.
 func (b *Book) orderOf(id string, create bool) (*BookOrder, error) {
@@ -385,7 +366,6 @@ func (b *Book) orderOf(id string, create bool) (*BookOrder, error) {
 	return o, nil
 }
 
-
 func (b *Book) receivable(id string, create bool) (*Receivable, error) {
 	r, ok := b.Recv[id]
 	if !ok && b.Backend != nil {
@@ -419,7 +399,6 @@ func (b *Book) receivable(id string, create bool) (*Receivable, error) {
 	return r, nil
 }
 
-
 func (b *Book) TouchDays() error {
 	if b.Backend != nil && !b.Dirty.loadedDays {
 		days, err := b.Backend.LoadDays()
@@ -442,7 +421,6 @@ func (b *Book) TouchDays() error {
 	return nil
 }
 
-
 // loadAll makes every stored record resident (needed by events and views that span the account).
 func (b *Book) LoadAll() error {
 	if b.Backend == nil || b.Dirty.loadedAll {
@@ -455,12 +433,10 @@ func (b *Book) LoadAll() error {
 	return nil
 }
 
-
 func (b *Book) Begin(id, kind string, atMS int64) {
 	b.event, b.kind, b.atMS = id, kind, atMS
 	b.Pending = b.Pending[:0]
 }
-
 
 func (b *Book) Rollback() {
 	for n := len(b.undo.pos) - 1; n >= 0; n-- {
@@ -498,13 +474,11 @@ func (b *Book) Rollback() {
 	b.Pending = b.Pending[:0]
 }
 
-
 func (b *Book) ClearUndo() {
 	b.touchUndone()
 	b.undo.pos, b.undo.cash, b.undo.order, b.undo.recv = b.undo.pos[:0], b.undo.cash[:0], b.undo.order[:0], b.undo.recv[:0]
 	b.undo.days, b.undo.hasDs = nil, false
 }
-
 
 func (b *Book) Commit() {
 	b.ClearUndo()
@@ -521,7 +495,6 @@ func (b *Book) Commit() {
 	}
 	b.Pending = b.Pending[:0]
 }
-
 
 // run applies one event atomically and idempotently.
 func (b *Book) run(id, kind string, atMS int64, print uint64, fn func() error) (bool, error) {
@@ -548,11 +521,9 @@ func (b *Book) run(id, kind string, atMS int64, print uint64, fn func() error) (
 	return true, nil
 }
 
-
 // journaling reports whether anything consumes journal entries: a sink, the in-memory journal or a store.
 // Without a consumer the entries are not built (a back-test books fills without paying for a journal).
 func (b *Book) journaling() bool { return b.sink != nil || b.keep || b.Backend != nil }
-
 
 // eventName is the identity of an internal event; it only appears in journal entries, so it is not built
 // when nothing consumes the journal.
@@ -563,7 +534,6 @@ func (b *Book) eventName(prefix, id string) string {
 	return prefix + id
 }
 
-
 func (b *Book) Emit(e BookEntry) {
 	if !b.journaling() {
 		return
@@ -572,10 +542,8 @@ func (b *Book) Emit(e BookEntry) {
 	b.Pending = append(b.Pending, e)
 }
 
-
 // Journal returns the entries kept in memory (BookOptions.KeepJournal).
 func (b *Book) Journal() []BookEntry { return b.entries }
-
 
 // ---- cash postings ----
 
@@ -600,7 +568,6 @@ func (b *Book) Credit(currency string, amount dnum.Dec, days int, calendar strin
 	c.Available = c.Available.Add(amount)
 	return amount, dnum.Zero, nil
 }
-
 
 // ---- trades ----
 
@@ -635,7 +602,6 @@ func tradePrint(t *Trade) uint64 {
 	return h.Sum64()
 }
 
-
 // ApplyTrade books one fill: position buckets, cost basis, realised profit, fees and cash.
 //
 // Net (one-way) instruments reduce the opposite side first and open the rest. Reductions consume the
@@ -655,7 +621,6 @@ func (b *Book) ApplyTrade(t Trade) (TradeResult, error) {
 	res.Applied = applied
 	return res, err
 }
-
 
 func (b *Book) Trade(t *Trade, res *TradeResult) error {
 	bi, err := b.inst(t.Instrument)
@@ -901,14 +866,12 @@ func (b *Book) Trade(t *Trade, res *TradeResult) error {
 	return nil
 }
 
-
 func Signed(positive bool, v dnum.Dec) dnum.Dec {
 	if positive {
 		return v
 	}
 	return v.Neg()
 }
-
 
 // partOf is total × n / d truncated at scale; the whole when n == d.
 func PartOf(total dnum.Dec, n, d int64, scale int32) dnum.Dec {
@@ -920,7 +883,6 @@ func PartOf(total dnum.Dec, n, d int64, scale int32) dnum.Dec {
 	}
 	return total.MulDivInt(n, d, scale)
 }
-
 
 func trimLocks(p *SidePosition, excess int64) {
 	for excess > 0 && len(p.Locks) > 0 {
@@ -937,14 +899,12 @@ func trimLocks(p *SidePosition, excess int64) {
 	}
 }
 
-
 type closePart struct {
 	offset           rule.Offset
 	steps            int64
 	today, yesterday int64
 	fee              FeeBreakdown
 }
-
 
 // closeParts decides which buckets a reduction of steps consumes and charges each part's fee.
 func (b *Book) closeParts(bi *BookInst, t *Trade, cp *SidePosition, steps int64, state *rule.FeeState) (parts [2]closePart, n int, assumed bool, alt dnum.Dec, err error) {
@@ -1047,7 +1007,6 @@ func (b *Book) closeParts(bi *BookInst, t *Trade, cp *SidePosition, steps int64,
 	return parts, n, assumed, alt, nil
 }
 
-
 // ruleFee charges one fill part through the rule set, itemised and rounded to the fee currency's scale.
 func (b *Book) ruleFee(bi *BookInst, side OrderSide, offset rule.Offset, maker bool, price float64, steps int64, atMS int64, state *rule.FeeState) FeeBreakdown {
 	var out FeeBreakdown
@@ -1069,7 +1028,6 @@ func (b *Book) ruleFee(bi *BookInst, side OrderSide, offset rule.Offset, maker b
 	return out
 }
 
-
 // instrumentFee is the rule set's itemised fee of one fill at the instrument's own money scale, for
 // matchers that work without a Book.
 func InstrumentFee(inst Instrument, side OrderSide, offset rule.Offset, maker bool, price float64, steps, atMS int64, state *rule.FeeState) FeeBreakdown {
@@ -1088,7 +1046,6 @@ func InstrumentFee(inst Instrument, side OrderSide, offset rule.Offset, maker bo
 	return out
 }
 
-
 func (b *Book) unfreezeCash(order *BookOrder, amount dnum.Dec) error {
 	amount = dnum.Min(amount, order.FrozenCash)
 	if !amount.IsPositive() {
@@ -1103,7 +1060,6 @@ func (b *Book) unfreezeCash(order *BookOrder, amount dnum.Dec) error {
 	return nil
 }
 
-
 // ---- read access ----
 
 // Position returns a copy of the holding of an instrument (zero value when there is none).
@@ -1114,7 +1070,6 @@ func (b *Book) Position(instrument string) Position {
 	return Position{Instrument: instrument}
 }
 
-
 // Sides returns the long and short holding of an instrument (zero values when there is none) without cloning
 // the position: the Locks slices alias the book's and must not be modified or retained. Per-bar readers use it.
 func (b *Book) Sides(instrument string) (long, short SidePosition) {
@@ -1124,13 +1079,11 @@ func (b *Book) Sides(instrument string) (long, short SidePosition) {
 	return SidePosition{}, SidePosition{}
 }
 
-
 // Holds reports whether the instrument has a non-flat position on either side. It copies nothing.
 func (b *Book) Holds(instrument string) bool {
 	p, ok := b.Pos[instrument]
 	return ok && (p.Long.Total() != 0 || p.Short.Total() != 0)
 }
-
 
 // Cash returns a copy of the cash of a currency.
 func (b *Book) Cash(currency string) CashAccount {
@@ -1140,7 +1093,6 @@ func (b *Book) Cash(currency string) CashAccount {
 	return CashAccount{Currency: currency}
 }
 
-
 // Order returns the ledger state of a working order.
 func (b *Book) Order(id string) (BookOrder, bool) {
 	if o, ok := b.Orders[id]; ok {
@@ -1149,10 +1101,8 @@ func (b *Book) Order(id string) (BookOrder, bool) {
 	return BookOrder{}, false
 }
 
-
 // TradingDay is the last trading day rolled for a calendar (0 before the first roll).
 func (b *Book) TradingDay(calendar string) int32 { return b.Days[calendar] }
-
 
 // Snapshot returns the complete state in a deterministic order.
 func (b *Book) Snapshot() BookSnapshot {
@@ -1180,7 +1130,6 @@ func (b *Book) Snapshot() BookSnapshot {
 	}
 	return s
 }
-
 
 // RestoreBook rebuilds an in-memory ledger from a snapshot. Instruments are re-bound by identity and
 // version: every position must find its descriptor among instruments.

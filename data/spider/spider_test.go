@@ -12,6 +12,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
@@ -45,7 +47,7 @@ func (s *spiderTradeWatchExchange) WatchTrades([]string, map[string]interface{})
 
 func TestGapRecoverySymbolUsesExplicitStateWithoutLegacyFacade(t *testing.T) {
 	const pair = "RATE_US"
-	symbols := orm.NewCatalogForVenue("china")
+	symbols := ormCatalog.NewCatalogForVenue("china")
 	if err := symbols.SetInstruments([]*orm.Instrument{{
 		ID: 2, Scope: "china", Kind: orm.KindSpot, Symbol: pair,
 	}}); err != nil {
@@ -99,7 +101,7 @@ func (s *fakeSpiderStorage) Prepare(context.Context, *data.RuntimeDeps) *errs.Er
 
 func testSpiderDeps() *data.RuntimeDeps {
 	return &data.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpec(&config.Config{}), Symbols: orm.NewCatalog(), Storage: orm.NewStorage(nil, true, "spider:test")},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpec(&config.Config{}), Symbols: ormCatalog.NewCatalog(), Storage: ormStorage.NewStorage(nil, true, "spider:test")},
 	}
 }
 

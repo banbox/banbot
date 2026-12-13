@@ -11,18 +11,15 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // ErrUnsupported marks a market feature the ledger does not implement. errors.Is matches every
 // *UnsupportedError; Feature says which one.
 var ErrUnsupported = errors.New("execution: not supported")
-
 
 // UnsupportedError names a feature that is not implemented, for an instrument when one is involved.
 type UnsupportedError struct {
 	Feature    string
 	Instrument string
 }
-
 
 func (e *UnsupportedError) Error() string {
 	if e.Instrument == "" {
@@ -33,11 +30,9 @@ func (e *UnsupportedError) Error() string {
 
 func (e *UnsupportedError) Is(target error) bool { return target == ErrUnsupported }
 
-
 func Unsupported(feature, instrument string) error {
 	return &UnsupportedError{Feature: feature, Instrument: instrument}
 }
-
 
 // InstrumentSpec is what NewInstrument needs besides the rule set: the ledger identity and the facts a rule
 // set does not carry.
@@ -63,7 +58,6 @@ type InstrumentSpec struct {
 	History []*rule.RuleSet
 }
 
-
 // finestTick is the smallest price step of a sizing rule: its tick, or the finest band of its ladder.
 func finestTick(sizing rule.Sizing) float64 {
 	tick := sizing.Tick
@@ -77,7 +71,6 @@ func finestTick(sizing rule.Sizing) float64 {
 	}
 	return tick
 }
-
 
 // NewInstrument derives a ledger instrument from a rule set. The valuation model follows the rules:
 //
@@ -212,31 +205,25 @@ func NewInstrument(spec InstrumentSpec) (Instrument, error) {
 	return out, out.validateBook()
 }
 
-
 // ruleVersionPrefix marks the version of a descriptor derived from a rule set. Such a descriptor must be
 // re-bound to its rules after decoding; it never silently degrades to a plain one.
 const ruleVersionPrefix = "rule-"
-
 
 // RuleBound reports whether the descriptor was derived from a rule set (whether or not Rules is attached).
 func (i Instrument) RuleBound() bool {
 	return len(i.Version) > len(ruleVersionPrefix) && i.Version[:len(ruleVersionPrefix)] == ruleVersionPrefix
 }
 
-
 // ErrRulesUnbound is returned when a rule-derived descriptor reaches the ledger without its rule set.
 var ErrRulesUnbound = errors.New("execution: instrument rules are not bound")
 
-
 // Hedged reports two-sided positions (long and short kept separately).
 func (i Instrument) Hedged() bool { return i.Rules != nil && i.Rules.Hedged() }
-
 
 // UsesOffsets reports whether orders and fills of the instrument carry an open/close flag.
 func (i Instrument) UsesOffsets() bool {
 	return i.Rules != nil && (i.Rules.Hedged() || i.Rules.Position().Cover != "none")
 }
-
 
 // SellLockDays is N of the T+N sell lock.
 func (i Instrument) SellLockDays() int {
@@ -246,7 +233,6 @@ func (i Instrument) SellLockDays() int {
 	return i.Rules.SellLockDays()
 }
 
-
 func (i Instrument) Settlement() rule.Settlement {
 	if i.Rules == nil {
 		return rule.Settlement{CashReuse: true, Funding: i.HasPerpetualFunding()}
@@ -254,12 +240,10 @@ func (i Instrument) Settlement() rule.Settlement {
 	return i.Rules.Settlement()
 }
 
-
 // Quantity converts steps to the float quantity the rule set works in.
 func (i Instrument) Quantity(steps int64) float64 {
 	return float64(steps) * i.QuantityStep.InexactFloat64()
 }
-
 
 // StepsOf converts a rule-set quantity to steps; ok is false when it is not on the step lattice.
 func (i Instrument) StepsOf(qty float64) (int64, bool) {
@@ -274,13 +258,11 @@ func (i Instrument) StepsOf(qty float64) (int64, bool) {
 	return int64(n), true
 }
 
-
 // pnl is the profit of closing a position on side whose basis is the open notional, against the notional
 // at the closing or marking price.
 func (i Instrument) Pnl(long bool, basis, value dnum.Dec) dnum.Dec {
 	return i.Model().PnL(long, basis, value)
 }
-
 
 // MarginLiquidates reports whether positions of the instrument can be force-closed for margin: never when
 // the rule set says they are fully paid. Plain descriptors keep the contract assumption (everything but spot).
@@ -290,7 +272,6 @@ func (i Instrument) MarginLiquidates() bool {
 	}
 	return i.Model().Margin.Liquidates()
 }
-
 
 // Plain returns the same units as a plain descriptor: no rule set, and a version outside the rule-derived
 // namespace. A plain instrument is matched and charged by the simulator's flat model and passes no rule

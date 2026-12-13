@@ -5,7 +5,6 @@ import (
 	"fmt"
 )
 
-
 // The real-order state machine. Every write of exec_order.state goes through orderStep: Send, Ack, Fill,
 // Cancel and Recover name an OrderEvent and receive the next state plus its effects, or a typed
 // *IllegalTransitionError. The table below is the only place that decides which event is legal in which
@@ -35,7 +34,6 @@ import (
 //	                                                                   rejection, the venue state is unproven)
 type OrderEvent uint8
 
-
 const (
 	EventSend OrderEvent = iota
 	EventUncertain
@@ -50,7 +48,6 @@ const (
 	orderEventCount
 )
 
-
 func (e OrderEvent) String() string {
 	names := [...]string{"Send", "Uncertain", "Ack", "Fill", "CancelLocal", "CancelAsk", "Canceled", "Repending", "Absent", "Reopen"}
 	if int(e) < len(names) {
@@ -59,10 +56,8 @@ func (e OrderEvent) String() string {
 	return fmt.Sprintf("OrderEvent(%d)", e)
 }
 
-
 // orderStates lists every state in table order.
 var orderStates = [...]RealOrderState{OrderPrepared, OrderSending, OrderAcknowledged, OrderPartial, OrderFilled, OrderUnknown, OrderCancelPending, OrderCanceled, OrderRejected}
-
 
 // OrderFacts are the inputs of the guards of a transition.
 type OrderFacts struct {
@@ -70,7 +65,6 @@ type OrderFacts struct {
 	Total    int64 // frozen order steps
 	Rejected bool  // the venue refused the submit (Ack)
 }
-
 
 // OrderEffects are the persistence obligations of a transition.
 type OrderEffects struct {
@@ -80,10 +74,8 @@ type OrderEffects struct {
 	BumpAttempt bool
 }
 
-
 // ErrIllegalTransition matches every *IllegalTransitionError.
 var ErrIllegalTransition = errors.New("execution: illegal order transition")
-
 
 // IllegalTransitionError reports an event that the state machine does not accept in the order's state.
 type IllegalTransitionError struct {
@@ -91,7 +83,6 @@ type IllegalTransitionError struct {
 	Event  OrderEvent
 	Reason string
 }
-
 
 func (e *IllegalTransitionError) Error() string {
 	msg := fmt.Sprintf("execution: illegal order transition: %s in state %s", e.Event, e.From)
@@ -103,11 +94,9 @@ func (e *IllegalTransitionError) Error() string {
 
 func (e *IllegalTransitionError) Is(target error) bool { return target == ErrIllegalTransition }
 
-
 func isTerminalState(s RealOrderState) bool {
 	return s == OrderFilled || s == OrderCanceled || s == OrderRejected
 }
-
 
 // orderStep is the transition function: (state, event, facts) -> (next state, effects).
 func OrderStep(from RealOrderState, ev OrderEvent, f OrderFacts) (RealOrderState, OrderEffects, error) {

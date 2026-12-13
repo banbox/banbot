@@ -14,21 +14,20 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // memoryHistory is optional cold storage for a simulated account. It stores
 // domain records, not SQL operations, and never claims a sender lease or real
 // trading durability. Domain validation and undo still run in MemoryStore;
 // changed records reach this archive in one transaction before hot eviction.
 // Keeping the full indexed history makes delayed funding, repeated reports and
 // lagging consumers safe without inventing producer finality or pruning facts.
-type memoryHistory struct{ Db *sql.DB `json:"-"` }
-
+type memoryHistory struct {
+	Db *sql.DB `json:"-"`
+}
 
 // HasMemoryHistory reports this store's immutable simulated output choice.
 func (s *Store) HasMemoryHistory() bool {
 	return s != nil && s.Memory != nil && s.Memory.History != nil
 }
-
 
 const memoryHistorySchema = `
 CREATE TABLE history_schema(version INTEGER NOT NULL,account TEXT NOT NULL);
@@ -48,7 +47,6 @@ CREATE INDEX history_plan ON history_record(kind,plan);
 CREATE INDEX history_type ON history_record(kind,event_type,order_id,checkpoint);
 CREATE INDEX history_exchange ON history_record(kind,exchange);
 `
-
 
 // NewMemoryStoreWithHistory keeps execution's domain memory commit path and
 // spills committed history into a fresh indexed file. Empty paths select the
@@ -90,12 +88,10 @@ func NewMemoryStoreWithHistory(key ledger.AccountKey, path string) (*Store, erro
 	return s, nil
 }
 
-
 type historyRecordKey struct {
 	kind recordKind
 	key  MemoryKey
 }
-
 
 func (tx *memRepo) memoryRecord(kind recordKind, key MemoryKey) (memoryRecord, bool) {
 	if r, ok := tx.memory.Records[kind][key]; ok {
@@ -122,7 +118,6 @@ func (tx *memRepo) memoryRecord(kind recordKind, key MemoryKey) (memoryRecord, b
 	}
 	return r, true
 }
-
 
 // visitHistory streams one decoded record at a time. Hot staged changes shadow
 // archived values, so every domain read sees the current account transaction.
@@ -162,7 +157,6 @@ func (tx *memRepo) visitHistory(kind recordKind, where string, args []any, visit
 	tx.recordErr = rows.Err()
 }
 
-
 func (tx *memRepo) historyIndex(kind recordKind, column string, value any) string {
 	if tx.memory.History == nil || tx.recordErr != nil {
 		return ""
@@ -175,7 +169,6 @@ func (tx *memRepo) historyIndex(kind recordKind, column string, value any) strin
 	}
 	return id
 }
-
 
 func (tx *memRepo) saveHistory() error {
 	if tx.recordErr != nil {
@@ -210,7 +203,6 @@ plan=excluded.plan,posting=excluded.posting,event_type=excluded.event_type,excha
 	}
 	return cold.Commit()
 }
-
 
 func (m *memoryState) evictHistory() {
 	if m.History == nil {
@@ -250,12 +242,10 @@ func (m *memoryState) evictHistory() {
 	clear(m.internalByIntent)
 }
 
-
 type MemoryHistoryStats struct {
 	HotRecords  int
 	ColdRecords int64
 }
-
 
 // MemoryHistoryStats reports retained domain records, not total process RSS or
 // a bound on strategy-owned state, active requests, or one unusually wide row.

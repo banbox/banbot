@@ -2,11 +2,12 @@ package research
 
 import (
 	"errors"
-	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"sort"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/stats"
 )
 
 type LabelKind string

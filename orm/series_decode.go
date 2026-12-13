@@ -9,15 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Decoding K-line pages straight from the wire.
-//
-// pgx's generic Scan into *any boxes every float64 / int64 value separately
-// (one allocation per cell). For binary-format float8/int8 columns the wire
-// bytes are decoded here and the boxed values are carved out of shared
-// chunks, so a page costs a few allocations per thousand cells instead of one
-// per cell. The produced Values maps hold the same dynamic types (float64,
-// int64, nil for NULL) as the generic path.
-
 const decodeChunk = 1024
 
 func efaceType(v any) unsafe.Pointer {
@@ -76,7 +67,8 @@ func newCellBoxer() cellBoxer {
 }
 
 func (b *cellBoxer) float(v float64) any { return b.f.box(v) }
-func (b *cellBoxer) int(v int64) any     { return b.i.box(v) }
+
+func (b *cellBoxer) int(v int64) any { return b.i.box(v) }
 
 // Column kinds the raw decoder understands, with the dynamic type pgx's
 // Scan into *any would produce.
@@ -114,7 +106,7 @@ type rawDecoder struct {
 
 // newRawDecoder returns nil when the result set is not a binary bigint time
 // followed by supported value columns (the caller then uses pgx Scan).
-func newRawDecoder(rows pgx.Rows, nVals int) *rawDecoder {
+func NewRawDecoder(rows pgx.Rows, nVals int) *rawDecoder {
 	fds := rows.FieldDescriptions()
 	if len(fds) != nVals+1 {
 		return nil
@@ -147,7 +139,7 @@ func newRawDecoder(rows pgx.Rows, nVals int) *rawDecoder {
 
 // decode reads the current row. ok=false means the row did not have the
 // expected shape and the caller must fall back to Scan for this row.
-func (d *rawDecoder) decode(rows pgx.Rows, values []any) (timeMS int64, ok bool) {
+func (d *rawDecoder) Decode(rows pgx.Rows, values []any) (timeMS int64, ok bool) {
 	raw := rows.RawValues()
 	if len(raw) != len(d.kinds)+1 || len(raw[0]) != 8 {
 		return 0, false

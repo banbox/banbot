@@ -14,7 +14,9 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -144,7 +146,7 @@ func (s *Service) InspectMarkets(ctx context.Context, markets []core.MarketRef) 
 		return OnboardingReady, OnboardingBlocked
 	}
 	for _, market := range markets {
-		symbols, listErr := q.ListInstruments(ctx, market.DataVenue)
+		symbols, listErr := catalog.On(q).ListInstruments(ctx, market.DataVenue)
 		if listErr != nil {
 			return OnboardingReady, OnboardingError
 		}
@@ -152,7 +154,7 @@ func (s *Service) InspectMarkets(ctx context.Context, markets []core.MarketRef) 
 			if market.Type != "" && exgmarket.MarketTypeOf(symbol.Kind, symbol.Inverse) != market.Type {
 				continue
 			}
-			ranges, rangeErr := q.ListSRangesBySid(ctx, symbol.ID)
+			ranges, rangeErr := series.On(q).ListSRangesBySid(ctx, symbol.ID)
 			if rangeErr != nil {
 				return OnboardingReady, OnboardingError
 			}

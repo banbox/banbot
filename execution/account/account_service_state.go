@@ -8,25 +8,24 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // WithState is the serialized extension boundary for strategy checkpoint and
 // projection adapters. Callers must not reenter the borrow from its callback.
 // Networking remains behind OwnerExecutor and its durable-attempt gate.
 func (b *SharedAccountBorrow) WithState(call func(*SharedAccount) error) error { return b.Use(call) }
 
-func (b *SharedAccountBorrow) Context() context.Context                        { return b.Ctx }
+func (b *SharedAccountBorrow) Context() context.Context { return b.Ctx }
 
-func (b *SharedAccountBorrow) AccountKey() ledger.AccountKey                          { return b.service.Owner.Token().Key }
+func (b *SharedAccountBorrow) AccountKey() ledger.AccountKey { return b.service.Owner.Token().Key }
 
-func (s *SharedAccount) Store() *store.Store                                         { return s.AccountStore }
+func (s *SharedAccount) Store() *store.Store { return s.AccountStore }
 
-func (s *SharedAccount) AccountKey() ledger.AccountKey                                { return s.Owner.Token().Key }
+func (s *SharedAccount) AccountKey() ledger.AccountKey { return s.Owner.Token().Key }
 
-func (s *SharedAccount) Reconciled() bool                                      { return s.Ready }
+func (s *SharedAccount) Reconciled() bool { return s.Ready }
 
-func (s *SharedAccount) SendTime(now int64) int64                              { return s.sendTime(now) }
+func (s *SharedAccount) SendTime(now int64) int64 { return s.sendTime(now) }
 
-func (s *SharedAccount) ExecutorFor(ctx context.Context) *OwnerExecutor        { return s.executorFor(ctx) }
+func (s *SharedAccount) ExecutorFor(ctx context.Context) *OwnerExecutor { return s.executorFor(ctx) }
 
 func (s *SharedAccount) PrepareWithCheckpoint(request ledger.CombinedRebalance, ctx context.Context, checkpoint *store.StrategyCheckpoint) (PreparedRebalance, error) {
 	return s.prepareRebalance(request, ctx, checkpoint)
@@ -52,7 +51,6 @@ func (s *SharedAccount) ReadQuote(callerCtx context.Context, id string, now int6
 	return quote, err
 }
 
-
 // ReadLimitPrice keeps read-only liquidity transport under the same owner
 // admission and bounded context as quote collection.
 func (s *SharedAccount) ReadLimitPrice(callerCtx context.Context, provider func(context.Context, string, ledger.OrderSide, int) (float64, error), id string, side ledger.OrderSide, seconds int) (float64, error) {
@@ -70,7 +68,6 @@ func (s *SharedAccount) ReadLimitPrice(callerCtx context.Context, provider func(
 	return price, err
 }
 
-
 // AdvancePaperQuote settles resting maker orders before processing this quote's
 // strategy decisions. Recovery also picks up a prior simulated fill whose local
 // persistence was interrupted; observing the same quote cannot lose that fill.
@@ -81,7 +78,6 @@ func (b *SharedAccountBorrow) AdvancePaperQuote(callerCtx context.Context, id st
 		return s.AdvancePaperQuote(ctx, id, quote, nowMS)
 	})
 }
-
 
 func (s *SharedAccount) AdvancePaperQuote(ctx context.Context, id string, quote ledger.VisibleQuote, nowMS int64) error {
 	paper, ok := AsSimulated(s.Opts.Adapter)

@@ -5,7 +5,6 @@ import (
 	"slices"
 )
 
-
 // fundingAccrual is the funding approximation of a strategy sleeve (081, net basis): percent per year charged on
 // the NET LONG notional of the whole sleeve, max(0, long notional - short notional), for the time between marks.
 // A pure long sleeve pays on its long notional; a fully hedged one pays 0; a net short one pays 0 and receives
@@ -31,11 +30,9 @@ type fundingAccrual struct {
 	billed  map[int32]int64 // instrument -> time its funding is already billed up to (no mark of its own)
 }
 
-
 func newFundingAccrual() fundingAccrual {
 	return fundingAccrual{marked: map[int32]int64{}, billed: map[int32]int64{}}
 }
-
 
 // SetApr enables the approximation.
 func (f *fundingAccrual) SetApr(apr float64) {
@@ -44,10 +41,8 @@ func (f *fundingAccrual) SetApr(apr float64) {
 	}
 }
 
-
 // NextStep starts the billing step now (the previous one is settled by the caller first).
 func (f *fundingAccrual) NextStep(now int64) { f.step, f.net = now, 0 }
-
 
 // Accrue is the cash delta to book for marking sid at atMS, the previous mark being old and qty the held
 // quantity.
@@ -67,7 +62,6 @@ func (f *fundingAccrual) Accrue(exempt bool, sid int32, qty float64, old Quote, 
 	return f.add(qty * old.Price * f.apr / 100 * float64(dt) / FundingYearMS)
 }
 
-
 // add adds one signed term to the step's sum and returns the change of max(0, sum).
 func (f *fundingAccrual) add(c float64) float64 {
 	if c == 0 {
@@ -80,7 +74,6 @@ func (f *fundingAccrual) add(c float64) float64 {
 	}
 	return math.Max(f.net, 0) - math.Max(prev, 0)
 }
-
 
 // Settle completes the pending step and returns the cash deltas to book, in order.
 func (f *fundingAccrual) Settle(quantities map[int32]float64, spot func(int32) bool, mark func(int32) (Quote, bool)) []float64 {

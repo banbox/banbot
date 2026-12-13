@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // ExecutableTarget is an absolute virtual position whose conditions have
 // already been evaluated. Pending stop/limit intents are not targets; carry
 // them unchanged in the account-combined Plan until they become executable.
@@ -52,7 +51,6 @@ type Coordination struct {
 	Deltas         []VirtualDelta
 	Legs           []ExecutionLeg // decrease precedes increase across a net reversal
 }
-
 
 // Coordinate computes against actual net plus confirmed remaining real orders
 // and separately against strategy lots plus their frozen allocations. Unknown,

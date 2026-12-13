@@ -1,9 +1,10 @@
 package sim
 
 import (
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"math"
 	"testing"
+
+	exgvenue "github.com/banbox/banbot/exg/venue"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"

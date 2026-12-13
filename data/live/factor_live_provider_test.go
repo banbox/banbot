@@ -25,6 +25,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 )
 
@@ -70,7 +71,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 	sids := []int32{1, 2, 3}
 	sidMap := map[int32]string{}
 	symbols := []*orm.Instrument{}
-	state := orm.NewCatalogForVenue("fixture")
+	state := catalog.NewCatalogForVenue("fixture")
 	instruments := map[int32]ledger.Instrument{}
 	for _, sid := range sids {
 		name := fmt.Sprintf("asset%d", sid)

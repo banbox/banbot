@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // StrategyCheckpointsAfter reads a bounded lexical page within one strategy
 // and exact prefix. Callers requiring a fixed snapshot hold account ownership
 // while choosing their output boundary; each page reads only committed state.

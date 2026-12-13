@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/data"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"go.uber.org/zap"
@@ -62,7 +63,7 @@ func finSyncTargets(deps *data.RuntimeDeps, instruments []*orm.Instrument) []fin
 
 // EnsureFundamentals brings the stored fundamentals of instruments up to date: each instrument is synced
 // through the data venue of its market when that venue serves fundamentals and its statements are due
-// (orm.SyncFundamentalsDue: at most once per orm.FinSyncIntervalMS per instrument, by the stored watermark).
+// (ormFin.SyncFundamentalsDue: at most once per ormFin.FinSyncIntervalMS per instrument, by the stored watermark).
 // statements nil = all. nowMS is the wall-clock time of the sync. It returns how many instruments gained rows.
 //
 // It is best effort and never fails a run: nothing is downloaded when downloads are disabled
@@ -70,10 +71,10 @@ func finSyncTargets(deps *data.RuntimeDeps, instruments []*orm.Instrument) []fin
 // next call. It runs where fundamentals are needed (the first load of a run, the live schedule of
 // FinScheduler, the fin-down tool), never on the bar download path.
 func EnsureFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments []*orm.Instrument, statements []string, nowMS int64) int {
-	return ensureFundamentals(ctx, deps, instruments, orm.FinSyncOptions{Statements: statements, NowMS: nowMS})
+	return ensureFundamentals(ctx, deps, instruments, ormFin.FinSyncOptions{Statements: statements, NowMS: nowMS})
 }
 
-func ensureFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments []*orm.Instrument, opts orm.FinSyncOptions) int {
+func ensureFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments []*orm.Instrument, opts ormFin.FinSyncOptions) int {
 	if len(instruments) == 0 || !FundamentalsDownloadAllowed(deps) {
 		return 0
 	}
@@ -108,7 +109,7 @@ func ensureFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments
 				if ctx.Err() != nil {
 					continue
 				}
-				if orm.SyncFundamentalsDue(ctx, sess, target.exchange, target.ins, opts) {
+				if ormFin.SyncFundamentalsDue(ctx, sess, target.exchange, target.ins, opts) {
 					mu.Lock()
 					extended++
 					mu.Unlock()

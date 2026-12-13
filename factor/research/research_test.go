@@ -2,11 +2,12 @@ package research
 
 import (
 	"bytes"
-	fcore "github.com/banbox/banbot/factor/core"
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"math"
 	"reflect"
 	"testing"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func number(v float64) fcore.Numeric { return fcore.Numeric{Value: v, Validity: fcore.Valid} }

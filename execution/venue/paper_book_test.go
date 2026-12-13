@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // durableRuleService opens (or reopens) a CNY account on SQLite with a durable paper venue. bind lists the
 // rule-derived descriptors handed to the account before its venue is bound.
 func durableRuleService(t *testing.T, root string, first bool, bind, instruments []ledger.Instrument) (*ruleAccount, func(), error) {
@@ -57,7 +56,6 @@ func durableRuleService(t *testing.T, root string, first bool, bind, instruments
 	}
 	return a, closeAll, nil
 }
-
 
 // A durable paper venue replays rule-bound orders after a restart: the rule sets are bound before the
 // venue, and an order filled in parts pays its per-order minimum commission once, before and after replay.
@@ -172,7 +170,6 @@ func TestDurablePaperReplaysRuleBoundOrders(t *testing.T) {
 	wantDec(t, "dividend paid to the ex-date holder", a.snapshot().SyntheticStrategyCash["a"].Sub(before), "150")
 	a.settled("1001368.19")
 }
-
 
 // The simulated venue fills each open/close flag against its own bucket and charges the close-today rate.
 func TestPaperVenueBuckets(t *testing.T) {

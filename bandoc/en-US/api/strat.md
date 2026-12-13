@@ -74,7 +74,7 @@ Public methods (see the [strategy guide](../guide/strat_custom.md) for usage of 
 - `GetOrderNum(dirt float64) int`, `GetOrders(dirt float64) []*ormo.InOutOrder`, `Position(dirt float64, enterTag string) float64`, `PositionAvgPrice(dirt float64, enterTag string) float64`, `GetAvgCostPrice(odList ...*ormo.InOutOrder) float64`
 - `SetAllStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error`, `SetAllTakeProfit(...)`: nil `args` cancels; panics when `dirt` is 0 (both) and long and short orders exist at once
 - `Rules() Rules`, `Cal() *calendar.Calendar`, `TradingDay() (int32, bool)`, `IsOpen() bool`, `MinutesSinceOpen() (float64, bool)`, `MinutesToClose() (float64, bool)`, `Exposure() (Exposure, bool)`: instrument rules, trading calendar and position facts, see [Generic facts](#facts) below
-- `Option() (OptionFacts, bool)`, `OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, error)`, `Bond() (*BondView, bool, error)`, `YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error)`: contract facts and analytics of options and bonds (`OptionFacts.Price/Greeks/ImpliedVol/Intrinsic`, `BondView.AccruedPct/Yield/CleanPrice/ModifiedDuration/Convexity/CarryPct`, backed by the pure functions of package `pricing`); see [Option and bond strategies](../guide/strat_custom.md)
+- `Option() (OptionFacts, bool)`, `OptionChain(q catalog.OptionChainQuery) ([]catalog.OptionContract, error)`, `Bond() (*BondView, bool, error)`, `YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error)`: contract facts and analytics of options and bonds (`OptionFacts.Price/Greeks/ImpliedVol/Intrinsic`, `BondView.AccruedPct/Yield/CleanPrice/ModifiedDuration/Convexity/CarryPct`, backed by the pure functions of package `pricing`); see [Option and bond strategies](../guide/strat_custom.md)
 - `Fin(sub *DataSub) *FinView`, `RefFinSub(symbol, statement, period string, fields ...string) *DataSub`: point-in-time fundamentals views, declared with the package function `FinSub(statement, period string, fields ...string) *DataSub` (see [Custom Time-Series Data](../guide/custom_data.md))
 - `AccountEquity() float64`: account equity (balance + unrealized PnL, in the account base currency); during warmup or before an account reading is available it falls back to the initial capital / default stake amount and is never 0 or NaN
 - `AvailableBalance() float64`: available balance / margin, 0 when unavailable
@@ -353,7 +353,7 @@ Returns:
 ## System Management Methods
 
 ### LoadStratJobs
-`LoadStratJobs(strategyState *State, runtimeState *core.State, symbols *orm.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` loads strategy jobs into the owning task's strategy state; the strategy state and its order state are required.
+`LoadStratJobs(strategyState *State, runtimeState *core.State, symbols *catalog.Catalog, pairs []*orm.Instrument, tfScores map[int32]map[string]float64, orderStates ...*ormo.OrderState) (Warms, map[string][]*ormo.InOutOrder, *errs.Error)` loads strategy jobs into the owning task's strategy state; the strategy state and its order state are required.
 
 Parameters:
 - `pairs []*orm.Instrument` - Instrument list

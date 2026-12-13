@@ -4,23 +4,23 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/data/sector"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
 )
 
 const opMember = "member"
 
 // MembershipSource answers as-of group membership: intervals are [start, end), so an instrument added at T is
-// a member from T on and one removed at T is not a member at T. *orm.MembershipIndex implements it.
+// a member from T on and one removed at T is not a member at T. *refdata.MembershipIndex implements it.
 type MembershipSource interface {
 	Contains(group string, sid int32, tMS int64) bool
 	GroupCode(prefix string, sid int32, tMS int64) (string, bool)
 	MembersAt(group string, tMS int64) []int32
 }
 
-var _ MembershipSource = (*orm.MembershipIndex)(nil)
+var _ MembershipSource = (*refdata.MembershipIndex)(nil)
 
 // Member is a boolean leaf: 1 when the instrument is a member of the group (an orm group id such as
-// orm.IndexGroup("000300.SH") or orm.FlagGroup("risk_warning")) at the grid time, 0 otherwise.
+// refdata.IndexGroup("000300.SH") or refdata.FlagGroup("risk_warning")) at the grid time, 0 otherwise.
 func Member(group, timeframe string) *Node {
 	n := node(opMember, TS)
 	n.Spec.TimeFrame = timeframe
@@ -29,10 +29,10 @@ func Member(group, timeframe string) *Node {
 }
 
 // IndexMember is Member for the constituents of an index.
-func IndexMember(index, timeframe string) *Node { return Member(orm.IndexGroup(index), timeframe) }
+func IndexMember(index, timeframe string) *Node { return Member(refdata.IndexGroup(index), timeframe) }
 
 // FlagMember is Member for a flag such as risk_warning or suspended.
-func FlagMember(flag, timeframe string) *Node { return Member(orm.FlagGroup(flag), timeframe) }
+func FlagMember(flag, timeframe string) *Node { return Member(refdata.FlagGroup(flag), timeframe) }
 
 func memberValue(src MembershipSource, group string, sid int32, gridMS int64) Numeric {
 	if src.Contains(group, sid, gridMS) {
@@ -42,7 +42,7 @@ func memberValue(src MembershipSource, group string, sid int32, gridMS int64) Nu
 }
 
 // SectorDemeanBy demeans input within each sector of a classification scheme stored as membership groups
-// (orm.SectorGroup(scheme, code)), read as of each grid time. An instrument without a classification at that
+// (refdata.SectorGroup(scheme, code)), read as of each grid time. An instrument without a classification at that
 // time yields Missing and is left out of every group.
 func SectorDemeanBy(input *Node, scheme string) *Node {
 	return sectorBy("sector-demean", input, scheme)
@@ -85,7 +85,7 @@ func sectorKeyFunc(spec NodeSpec, snapshot *Snapshot, side *sideEval) func(sid i
 		return func(sid int32) (string, bool) { return sector.Crypto(snapshot.spec.SIDMap[sid]), true }
 	}
 	src := side.members()
-	prefix := orm.SectorPrefix(scheme)
+	prefix := refdata.SectorPrefix(scheme)
 	grid := snapshot.spec.GridTime
 	return func(sid int32) (string, bool) {
 		if src == nil {

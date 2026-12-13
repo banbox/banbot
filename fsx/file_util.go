@@ -5,13 +5,14 @@ import (
 	"encoding/csv"
 	"encoding/gob"
 	"fmt"
-	"github.com/banbox/banbot/textx"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/banbox/banbot/textx"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"

@@ -1,6 +1,9 @@
 package live
 
-import "github.com/banbox/banbot/orm"
+import (
+	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+)
 
 // testBTC is the spot instrument "BTC/USDT" of the venue "test" under sid 1.
 func testBTC() *orm.Instrument {
@@ -8,8 +11,8 @@ func testBTC() *orm.Instrument {
 }
 
 // testSymbols is a catalog of the venue "test" holding ins (BTC/USDT when none is given).
-func testSymbols(ins ...*orm.Instrument) *orm.Catalog {
-	catalog := orm.NewCatalogForVenue("test")
+func testSymbols(ins ...*orm.Instrument) *ormCatalog.Catalog {
+	catalog := ormCatalog.NewCatalogForVenue("test")
 	if len(ins) == 0 {
 		ins = []*orm.Instrument{testBTC()}
 	}

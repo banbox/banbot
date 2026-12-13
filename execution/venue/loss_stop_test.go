@@ -9,11 +9,10 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 )
-
 
 func TestLossStopPolicyValidation(t *testing.T) {
 	rate := dnum.RequireFromString("0.1")
@@ -33,7 +32,6 @@ func TestLossStopPolicyValidation(t *testing.T) {
 		t.Fatalf("empty policy disables the breaker: %v", err)
 	}
 }
-
 
 func TestLossStopObserveWindows(t *testing.T) {
 	minute := int64(60_000)
@@ -103,7 +101,6 @@ func TestLossStopObserveWindows(t *testing.T) {
 	})
 }
 
-
 func lossStopService(t *testing.T, memory bool, price *dnum.Dec, quoteErr *error) *account.SharedAccountBorrow {
 	t.Helper()
 	registry := &account.AccountRegistry{}
@@ -143,7 +140,6 @@ func lossStopService(t *testing.T, memory bool, price *dnum.Dec, quoteErr *error
 	}
 	return borrow
 }
-
 
 func TestLossStopCountsFloatingLossAndPersists(t *testing.T) {
 	for _, memory := range []bool{false, true} {
@@ -221,7 +217,6 @@ func TestLossStopCountsFloatingLossAndPersists(t *testing.T) {
 		})
 	}
 }
-
 
 func TestHubLossStopRPCRoundTrip(t *testing.T) {
 	var closed atomic.Int32

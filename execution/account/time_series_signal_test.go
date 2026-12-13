@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // The signal of a lot is read from the entry's source info; a lot opened by a job of its own contract has none.
 func TestTimeSeriesSignalSID(t *testing.T) {
 	for _, c := range []struct {

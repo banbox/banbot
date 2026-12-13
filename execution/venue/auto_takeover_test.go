@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestAutoTakeoverExternalPreservesEconomicsAndFreshLots(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {
@@ -72,7 +71,6 @@ func TestAutoTakeoverExternalPreservesEconomicsAndFreshLots(t *testing.T) {
 	}
 }
 
-
 func TestAutoTakeoverExternalQuarantinesAmbiguousAndActiveBooks(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		for _, scenario := range []string{"external-reduction", "liquidation", "active-order", "owned-reduction", "missing-source"} {
@@ -130,7 +128,6 @@ func TestAutoTakeoverExternalQuarantinesAmbiguousAndActiveBooks(t *testing.T) {
 	}
 }
 
-
 func recordOnlyTakeoverTestEvent(s *store.Store, tx *store.StoreTxn) error {
 	// A raw external descriptor without its source trades is not sufficient.
 	body, err := tx.Repo.ExternalPosition("BTC")
@@ -145,7 +142,6 @@ func recordOnlyTakeoverTestEvent(s *store.Store, tx *store.StoreTxn) error {
 	updated, _ := ledger.Payload(lot)
 	return tx.Repo.PutExternalPosition("BTC", lot.SignedSteps, updated)
 }
-
 
 func TestAutoTakeoverExternalRollbackAndRestart(t *testing.T) {
 	ctx := context.Background()
@@ -185,17 +181,14 @@ func TestAutoTakeoverExternalRollbackAndRestart(t *testing.T) {
 	}
 }
 
-
 type takeoverSnapshotAdapter struct {
 	*fakeExecutionAdapter
 	snapshot ledger.VenueSnapshot
 }
 
-
 func (a *takeoverSnapshotAdapter) Snapshot(context.Context) (ledger.VenueSnapshot, error) {
 	return a.snapshot, nil
 }
-
 
 func TestAutoTakeoverAccountRequiresAuthoritativeReconciliation(t *testing.T) {
 	for _, scenario := range []string{"normal", "unknown-order", "cash-mismatch", "position-mismatch", "unexplained-position"} {

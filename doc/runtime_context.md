@@ -11,14 +11,14 @@
 - 不提供通用 typed Context key（无 `runctx.Key[T]`，btime 也没有 Context helper）：它会鼓励动态 service locator 和热路径查找。
 - 不实现 goroutine-local、`CurrentRuntime`、goroutine ID 映射或运行时 hack。
 - `context.Context` 只传递取消、deadline 和 I/O 生命周期。ORM series 的表锁由 repo 内部显式获取和释放，不通过 `Context.Value` 传递重入标记。
-- [`runtime.Process`](../runtime/runtime.go) 持有共享账户 registry/owner 服务、scheduler claims、Runtime ID 计数器、按存储身份共享的 `*orm.SIDAllocator`，以及按 URL 复用的低频 `*orm.SymbolSIDRegistry`；[`runtime.Runtime`](../runtime/runtime.go) 组合各领域包拥有的 typed state。
+- [`runtime.Process`](../runtime/runtime.go) 持有共享账户 registry/owner 服务、scheduler claims、Runtime ID 计数器、按存储身份共享的 `*catalog.SIDAllocator`，以及按 URL 复用的低频 `*catalog.SymbolSIDRegistry`；[`runtime.Runtime`](../runtime/runtime.go) 组合各领域包拥有的 typed state。
 - 没有进程级 gate 或全局状态安装步骤：Runtime 之间的隔离来自各自持有的 typed state，而不是互斥切换。
 
 ## 2. Process 与 Runtime 所有权
 
 同一 `Process` 创建的 Runtime 共享 `SIDAllocator`，避免某个 `Catalog.Reset` 后复用已分配 SID。allocator 只保存最大 SID、逻辑 identity（`scope` + `symbol`）到 SID 的 reservation，以及必要的分配串行区；它不保存品种元数据、订阅、recovery 目录、数据库连接或配置。
 
-Runtime 的 metadata lock root 与 allocator 的 storage identity 一致；没有存储身份的目录（`orm.NewCatalog()`）不能落盘。一个 allocator 在已经产生本地 SID reservation 后不能再切换到 PostgreSQL registry；同一 registry URL 的 `AutoCreate` 策略也必须一致，避免构造顺序改变 authority 行为。
+Runtime 的 metadata lock root 与 allocator 的 storage identity 一致；没有存储身份的目录（`catalog.NewCatalog()`）不能落盘。一个 allocator 在已经产生本地 SID reservation 后不能再切换到 PostgreSQL registry；同一 registry URL 的 `AutoCreate` 策略也必须一致，避免构造顺序改变 authority 行为。
 
 SID 权威按存储后端区分：Timescale/PostgreSQL 的 `instrument.sid` 取自 `instrument_sid_seq`，由 `(scope, symbol)` 唯一约束保证逻辑 identity；QuestDB 配置 `database.sid_registry_url` 时，独立 PostgreSQL registry（表 `instrument_sid_registry`、序列 `instrument_sid_registry_seq`，主键 `(scope, symbol)`，稳定 `write_ts`）是跨进程/跨主机权威，QuestDB 的 `instrument_q` 只保存物理目录。`SIDAllocator` 在这两种路径中都是进程内 reservation/fence 和 recovery 协调器，不是跨主机权威。
 
@@ -30,7 +30,7 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 
 | 字段 | 当前职责 |
 | --- | --- |
-| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Spec`：冻结的配置、来源与目录；Runtime 持有自己的一份拷贝，只有 `SyncMarkets` 经 `Spec.Resolve` 就地安装解析后的品种名）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`orm.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`orm.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
+| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Spec`：冻结的配置、来源与目录；Runtime 持有自己的一份拷贝，只有 `SyncMarkets` 经 `Spec.Resolve` 就地安装解析后的品种名）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`catalog.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`storage.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
 | `Market` | `marketstate.MarketState`：价格和复制进度 |
 | `Batch` | `strat.BatchState`：batch 队列和 `LastBatchMS` |
 | `Strategies` | `strat.State`：策略实例、jobs、订阅字段、性能状态与 pair hooks |
@@ -126,7 +126,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 ## 10. 剩余风险
 
-- 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；`orm` 已没有进程级默认配置、默认运行模式与默认存储：连接池、表租约、压缩状态、写入/同步锁、建库标记、sranges 内存缓存、K 线插入的进程内/文件锁表属于各自的 `orm.Storage`；SQLite 连接池与建库标记属于 `sqlitex.Registry`（每个 `ormo.OrderState` 默认私有一个，Web 服务器各持有一个），没有进程级 SQLite 池；测试替身与 fsync 钩子经 `StorageHooks` 注入，不再有可被测试替换的包级函数变量。运行模式标志与模拟时钟已不存在于进程级，两个并行回测（不同市场、钱包、保证金模式、时钟起点、数据目录）与一个 live 模式实例同进程运行，结果与单独运行完全一致（`biz.TestBacktestRuntimesAreIsolated`，`-race` 通过）。
+- 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；`orm` 已没有进程级默认配置、默认运行模式与默认存储：连接池、表租约、压缩状态、写入/同步锁、建库标记、sranges 内存缓存、K 线插入的进程内/文件锁表属于各自的 `storage.Storage`；SQLite 连接池与建库标记属于 `sqlitex.Registry`（每个 `ormo.OrderState` 默认私有一个，Web 服务器各持有一个），没有进程级 SQLite 池；测试替身与 fsync 钩子经 `StorageHooks` 注入，不再有可被测试替换的包级函数变量。运行模式标志与模拟时钟已不存在于进程级，两个并行回测（不同市场、钱包、保证金模式、时钟起点、数据目录）与一个 live 模式实例同进程运行，结果与单独运行完全一致（`biz.TestBacktestRuntimesAreIsolated`，`-race` 通过）。
 - 生产 typed live 的主要 cron、订单/钱包循环与 Web 已接入实例生命周期；仍应对外部组件和自定义嵌入路径验证 stop/join，不能推断任意外部 goroutine 都自动归属 Runtime。
 - 未配置 registry 时，Process 内 allocator 和本地 lease 只协调同一主机的 single-writer；配置 registry 后 PostgreSQL 的 sequence/unique key 才是跨进程 SID 协调边界。
 - QuestDB snapshot 通过 schema、每 SID 行数和样本验证，不是逐单元格全表校验；WAL timeout、rename 中断和 backup 恢复仍需运维可见性。

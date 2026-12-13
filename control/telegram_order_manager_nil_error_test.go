@@ -1,8 +1,9 @@
 package control
 
 import (
-	acct "github.com/banbox/banbot/biz/account"
 	"testing"
+
+	acct "github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"

@@ -18,6 +18,7 @@ import (
 	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 )
@@ -197,7 +198,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 		t.Fatal("TS requirements absent from union identity")
 	}
 	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
-		return plan.Bootstrap(ctx, orm.NewSeriesRepo(nil))
+		return plan.Bootstrap(ctx, series.NewSeriesRepo(nil))
 	}
 	gotTS := false
 	prepared[0].ObserveBatch = func(_ context.Context, b finput.HistoricalBatch) error {

@@ -10,23 +10,18 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 type capabilityExchange struct {
 	banexg.BanExchange
 	proof banexg.ExecutionProof
 }
 
-
 func (e *capabilityExchange) VerifyExecution(context.Context, string, string) (banexg.ExecutionProof, *errs.Error) {
 	return e.proof, nil
 }
 
-
 type capabilityWrapper struct{ banexg.BanExchange }
 
-
 func (e *capabilityWrapper) UnderlyingExchange() banexg.BanExchange { return e.BanExchange }
-
 
 func TestBanexgTransportProofIdentityAndSynchronousCancellation(t *testing.T) {
 	key := ledger.AccountKey{VenueSessionIdentity: "session", Account: "account", SettlementDomain: "USD"}

@@ -1,9 +1,10 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/execution/ledger"
 	"math"
 	"testing"
+
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 // netBook holds the given quantities (instrument 1.. in order) bought at 100, all last marked at atMS 0.

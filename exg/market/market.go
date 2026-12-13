@@ -4,12 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+
+	exgvenue "github.com/banbox/banbot/exg/venue"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

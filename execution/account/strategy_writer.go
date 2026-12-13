@@ -11,11 +11,9 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // ErrStaleStrategyWriter means the owner refused a new command because its
 // writer epoch or sequence is stale.
 var ErrStaleStrategyWriter = errors.New("execution: stale strategy writer epoch or sequence")
-
 
 type StrategyWriterClaim struct {
 	Strategy      ledger.StrategyID
@@ -23,12 +21,10 @@ type StrategyWriterClaim struct {
 	ExpectedEpoch uint64
 }
 
-
 type StrategyWriterLease struct {
 	Epoch    uint64
 	Revision uint64
 }
-
 
 // ClaimStrategyWriter fences the preceding writer using an explicit CAS. A
 // writer ID is one session's stable retry identity, never a reusable bot name.
@@ -75,7 +71,6 @@ func (b *SharedAccountBorrow) ClaimStrategyWriter(ctx context.Context, claim Str
 	})
 	return lease, err
 }
-
 
 func (s *SharedAccount) StrategyOrderingCheckpoints(ctx context.Context, updates []StrategyRebalance) ([]store.StrategyCheckpoint, error) {
 	var checkpoints []store.StrategyCheckpoint

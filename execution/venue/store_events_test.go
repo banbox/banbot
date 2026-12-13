@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 func (a *ruleAccount) snapshot() ledger.AccountSnapshot {
 	a.t.Helper()
 	snapshot, err := a.borrow.Snapshot(context.Background())
@@ -21,7 +20,6 @@ func (a *ruleAccount) snapshot() ledger.AccountSnapshot {
 	}
 	return snapshot
 }
-
 
 func (a *ruleAccount) lot(strategy ledger.StrategyID, instrument string) ledger.VirtualLot {
 	a.t.Helper()
@@ -33,7 +31,6 @@ func (a *ruleAccount) lot(strategy ledger.StrategyID, instrument string) ledger.
 	return ledger.VirtualLot{}
 }
 
-
 // wantLot checks a strategy lot's quantity and cost basis.
 func (a *ruleAccount) wantLot(strategy ledger.StrategyID, instrument string, steps int64, basis string) {
 	a.t.Helper()
@@ -43,7 +40,6 @@ func (a *ruleAccount) wantLot(strategy ledger.StrategyID, instrument string, ste
 	}
 	wantDec(a.t, fmt.Sprintf("basis of %s/%s", strategy, instrument), lot.CostBasis, basis)
 }
-
 
 // invariant: the lots add up to the account position and the attributed cash to the account cash.
 func (a *ruleAccount) invariant(instrument string) {
@@ -80,7 +76,6 @@ func (a *ruleAccount) invariant(instrument string) {
 		a.t.Fatalf("attributed cash %s, account cash %s", sum, snapshot.AccountSettledCash)
 	}
 }
-
 
 // A split through the account path: every lot restated, the whole step the account holds beyond the lots'
 // floors handed to the largest fraction, cash in lieu attributed per lot, targets of earlier plans carried
@@ -163,7 +158,6 @@ func TestStoreSplitRestatesStrategyLots(t *testing.T) {
 	})
 }
 
-
 // A corporate action is refused, with nothing changed, while an order of the instrument is working.
 func TestStoreSplitRefusedWithWorkingOrder(t *testing.T) {
 	eachBackend(t, func(t *testing.T, memory bool) {
@@ -195,7 +189,6 @@ func TestStoreSplitRefusedWithWorkingOrder(t *testing.T) {
 		}
 	})
 }
-
 
 // A US stock sold short through the account path: short opening, cover, cash, profit and fees to the cent.
 // Borrow cost is not modelled.
@@ -239,7 +232,6 @@ func TestStoreUSStockShort(t *testing.T) {
 		a.settled("1000997.81")
 	})
 }
-
 
 // Swap and coupon are attributed to the lots that hold the instrument, per side, with a deterministic
 // remainder; what the account's net position does not explain is posted to the unassigned balance.
@@ -298,7 +290,6 @@ func TestStoreSwapAndCouponAttribution(t *testing.T) {
 		a.invariant(bond.ID)
 	})
 }
-
 
 // An instrument settled in another currency than the account's base: cash and attribution stay in that
 // currency, risk and value are read in the base currency through the injected rates, and a missing rate
@@ -391,7 +382,6 @@ func TestStoreForeignCurrencyInstrument(t *testing.T) {
 		}
 	})
 }
-
 
 // Two-sided positions: the account holds long and short of a hedged instrument at once, with today /
 // yesterday buckets on each side; the venue report reconciles both sides.
@@ -504,7 +494,6 @@ func TestStoreTwoSidedPosition(t *testing.T) {
 		wantDec(t, "b: -fee +(-400 mark) +600 - fee", a.snapshot().SyntheticStrategyCash["b"], bd("500000").Sub(fill.Fee).Add(bd("200")).Sub(bd("14.02")).String())
 	})
 }
-
 
 // Physical delivery and live option expiry stay explicitly unsupported; a cash-settled dated contract
 // settles through the terminal path and closes the strategy lots.

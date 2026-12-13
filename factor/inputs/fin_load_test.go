@@ -8,18 +8,18 @@ import (
 	fcore "github.com/banbox/banbot/factor/core"
 
 	"github.com/banbox/banbot/factor/core/coretest"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
 )
 
 func TestFinStoreAtomicSwapAndLoader(t *testing.T) {
 	at := func(hours float64) int64 { return coretest.FinBase + int64(hours*float64(coretest.FinHour)) }
-	rows := []*orm.FinRow{coretest.FinRow(at(0.5), coretest.FinDate(2023, 3, 31), map[string]float64{"net_income": 1})}
+	rows := []*fin.FinRow{coretest.FinRow(at(0.5), coretest.FinDate(2023, 3, 31), map[string]float64{"net_income": 1})}
 	calls := 0
-	var seen []orm.FinLoadOptions
-	loader := FinLoaderFunc(func(_ context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error) {
+	var seen []fin.FinLoadOptions
+	loader := FinLoaderFunc(func(_ context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, error) {
 		calls++
 		seen = append(seen, opts)
-		out := map[int32]*orm.FinTimeline{}
+		out := map[int32]*fin.FinTimeline{}
 		for _, sid := range opts.Sids {
 			if sid == 1 {
 				out[sid] = coretest.MustTimeline(t, sid, opts.Statement, opts.Period, opts.Fields, rows)
@@ -29,8 +29,8 @@ func TestFinStoreAtomicSwapAndLoader(t *testing.T) {
 	})
 	plan, err := fcore.New().
 		Add("price", fcore.Field("prices", "close", "1h")).
-		Add("net", fcore.Fin(orm.FinIncome, "", "net_income", "1h", 0)).
-		Add("pe", fcore.Fin(orm.FinValuation, "", "pe_ttm", "1h", 90*86_400_000)).
+		Add("net", fcore.Fin(fin.FinIncome, "", "net_income", "1h", 0)).
+		Add("pe", fcore.Fin(fin.FinValuation, "", "pe_ttm", "1h", 90*86_400_000)).
 		Compile()
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestFinStoreAtomicSwapAndLoader(t *testing.T) {
 	}
 	store := NewFinStore(loader, specs[:1], []int32{2, 1, 1}, FinWindow{FromMS: at(0)})
 	snapshots := coretest.FinSnapshots(t, []int32{1, 2}, 6)
-	incomePlan, _ := fcore.New().Add("price", fcore.Field("prices", "close", "1h")).Add("net", fcore.Fin(orm.FinIncome, "", "net_income", "1h", 0)).Compile()
+	incomePlan, _ := fcore.New().Add("price", fcore.Field("prices", "close", "1h")).Add("net", fcore.Fin(fin.FinIncome, "", "net_income", "1h", 0)).Compile()
 	session, _ := fcore.NewSession(incomePlan)
 	session.SetSideInputs(fcore.SideInputs{Fin: store})
 	frame, err := session.Evaluate(snapshots[0])
@@ -54,7 +54,7 @@ func TestFinStoreAtomicSwapAndLoader(t *testing.T) {
 	if err = store.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 1 || fmt.Sprint(seen[0].Sids) != "[1 2]" || seen[0].Statement != orm.FinIncome || fmt.Sprint(seen[0].Fields) != "[net_income]" {
+	if calls != 1 || fmt.Sprint(seen[0].Sids) != "[1 2]" || seen[0].Statement != fin.FinIncome || fmt.Sprint(seen[0].Fields) != "[net_income]" {
 		t.Fatalf("one loader call per view with distinct sorted sids: %d %+v", calls, seen)
 	}
 	frame, _ = session.Evaluate(snapshots[1])

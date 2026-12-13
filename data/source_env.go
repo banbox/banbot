@@ -3,9 +3,12 @@ package data
 import (
 	"context"
 
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+
 	"github.com/banbox/banbot/data/source"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -71,7 +74,7 @@ func (d *RuntimeDeps) SourceCatalog() *source.DataSourceCatalog {
 // Store is the storage of the runtime (nil without one).
 // ReadSession opens a read session of the storage bound to the runtime's catalog, kline policy and the data
 // venue of the market of ins. The caller releases the connection.
-func (d *RuntimeDeps) ReadSession(ctx context.Context, ins *orm.Instrument) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func (d *RuntimeDeps) ReadSession(ctx context.Context, ins *orm.Instrument) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
 	storage := d.Store()
 	sess, conn, err := storage.Conn(ctx)
 	if err != nil {
@@ -81,7 +84,7 @@ func (d *RuntimeDeps) ReadSession(ctx context.Context, ins *orm.Instrument) (*or
 		sess = sess.WithExchange(exchange)
 	}
 	if d.Symbols != nil {
-		sess = sess.WithSeriesCatalog(d.Symbols)
+		sess = ormCatalog.On(sess).WithSeriesCatalog(d.Symbols)
 	}
 	return sess.WithKlineRuntimeOptions(d.KlineOptions()).WithReadContext(ctx), conn, nil
 }

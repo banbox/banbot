@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // The owner's max_simul_open round is the robot-supplied session bar label when there is one.
 func TestAdmissionRoundUsesSessionLabel(t *testing.T) {
 	cal, err := calendar.NewFromTemplates(calendar.TemplateSpec{TZ: "Asia/Shanghai", From: 20240101, To: 20241231, Sessions: []calendar.Template{

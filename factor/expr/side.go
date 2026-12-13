@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
 )
 
 // Fundamentals, group membership and staleness in the expression language.
@@ -30,7 +30,7 @@ func reservedSideAlias(name string) bool {
 	if name == "fin" {
 		return true
 	}
-	_, isTable := orm.FinStatementOfTable(name)
+	_, isTable := ormFin.FinStatementOfTable(name)
 	return isTable
 }
 
@@ -40,7 +40,7 @@ type finLeaf struct {
 
 // finReference resolves a dotted name whose first part is a fundamentals table.
 func finReference(parts []string) (finLeaf, bool, string) {
-	statement, isTable := orm.FinStatementOfTable(parts[0])
+	statement, isTable := ormFin.FinStatementOfTable(parts[0])
 	if !isTable {
 		return finLeaf{}, false, ""
 	}
@@ -48,7 +48,7 @@ func finReference(parts []string) (finLeaf, bool, string) {
 	case 2:
 		return finLeaf{statement: statement, field: parts[1]}, true, ""
 	case 3:
-		if _, period, ok := orm.ParseFinSource(parts[0] + "." + parts[1]); ok {
+		if _, period, ok := ormFin.ParseFinSource(parts[0] + "." + parts[1]); ok {
 			return finLeaf{statement: statement, period: period, field: parts[2]}, true, ""
 		}
 		return finLeaf{}, true, "statement " + parts[0] + " has no view \"" + parts[1] + "\""
@@ -64,7 +64,7 @@ func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string
 	if view != "" {
 		field += "@" + view
 	}
-	if _, err := orm.ParseFinFieldRef(field); err != nil || strings.Contains(leaf.field, "@") {
+	if _, err := ormFin.ParseFinFieldRef(field); err != nil || strings.Contains(leaf.field, "@") {
 		return nil, c.error(path, e, "invalid fundamentals field %q", leaf.field)
 	}
 	return fcore.Fin(leaf.statement, leaf.period, field, c.currentTF(), maxAge), nil
@@ -84,7 +84,7 @@ func (c *compiler) finArgument(path string, e *expression) (finLeaf, error) {
 		}
 	}
 	if e != nil && e.kind == 'c' && e.text == "fin.field" && (len(e.args) == 2) && e.args[0].kind == 's' && e.args[1].kind == 's' {
-		statement, period, ok := orm.ParseFinSource(strings.TrimSpace(e.args[0].text))
+		statement, period, ok := ormFin.ParseFinSource(strings.TrimSpace(e.args[0].text))
 		if !ok {
 			return finLeaf{}, c.error(path, e.args[0], "unknown fundamentals view %q", e.args[0].text)
 		}

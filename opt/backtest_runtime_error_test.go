@@ -14,6 +14,7 @@ import (
 	datareplay "github.com/banbox/banbot/data/replay"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
@@ -241,7 +242,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
 	// one linear market: the spot instrument of the same venue is outside it, a reference instrument
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	spot := &orm.Instrument{ID: 71, Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{spot}); err != nil {
 		t.Fatal(err)

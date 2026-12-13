@@ -9,16 +9,21 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/banbox/banbot/orm/download"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Connect opens a storage session of deps bound to its series catalog and exchange; release the connection after use.
-func Connect(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func Connect(ctx context.Context, deps *data.RuntimeDeps) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
 	if deps == nil || deps.Storage == nil {
 		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server storage is required")
 	}
@@ -26,7 +31,7 @@ func Connect(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pgxpoo
 	if err != nil {
 		return nil, nil, err
 	}
-	return sess.WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
+	return ormCatalog.On(sess).WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
 }
 
 // Detail is one symbol with its stored data ranges and, for a combined symbol, its adjustment factors.
@@ -50,13 +55,13 @@ func ReadDetail(ctx context.Context, deps *data.RuntimeDeps, sid int32) (Detail,
 		return Detail{}, err
 	}
 	defer conn.Release()
-	sranges, err2 := sess.ListSRangesBySid(ctx, sid)
+	sranges, err2 := ormSeries.On(sess).ListSRangesBySid(ctx, sid)
 	if err2 != nil {
 		return Detail{}, err2
 	}
 	detail := Detail{Symbol: symbol, SRanges: sranges}
 	if symbol.Combined {
-		adjs, adjErr := sess.GetAdjs(sid)
+		adjs, adjErr := download.On(sess).GetAdjs(sid)
 		if adjErr != nil {
 			return Detail{}, adjErr
 		}
@@ -85,12 +90,12 @@ func ReadGaps(ctx context.Context, deps *data.RuntimeDeps, q GapQuery) ([]*orm.S
 	if ins == nil {
 		return nil, 0, errs.NewMsg(errs.CodeParamInvalid, "unknown symbol id %d", q.Sid)
 	}
-	storageTF, err2 := orm.PhysicalKlineStorageTimeframe(q.TimeFrame)
+	storageTF, err2 := ormSeries.PhysicalKlineStorageTimeframe(q.TimeFrame)
 	if err2 != nil {
 		return nil, 0, err2
 	}
 	hasData := false
-	ranges, total, findErr := sess.FindSRanges(orm.FindSRangesArgs{
+	ranges, total, findErr := ormSeries.On(sess).FindSRanges(ormSeries.FindSRangesArgs{
 		Sid: q.Sid, Table: ins.BarTable(storageTF), TimeFrame: storageTF,
 		Start: q.StartMS, Stop: q.EndMS, Offset: q.Offset, Limit: q.Limit, HasData: &hasData,
 	})
@@ -125,7 +130,7 @@ func ReadBars(ctx context.Context, deps *data.RuntimeDeps, q BarQuery) ([][]floa
 	if deps.Symbols == nil {
 		return nil, fmt.Errorf("dev server symbol state is required")
 	}
-	rows, err2 := sess.Read(ctx, orm.ReadRequest{Ins: deps.Symbols.BySID(q.Sid), TimeFrame: q.TimeFrame,
+	rows, err2 := ormSeries.On(sess).Read(ctx, ormSeries.ReadRequest{Ins: deps.Symbols.BySID(q.Sid), TimeFrame: q.TimeFrame,
 		StartMS: start, EndMS: q.EndMS, Limit: q.Limit, WithUnfinished: false})
 	if err2 != nil {
 		return nil, err2
@@ -150,7 +155,7 @@ func ReadBars(ctx context.Context, deps *data.RuntimeDeps, q BarQuery) ([][]floa
 }
 
 // Coverage reads one page of stored series coverage with the total of all matches.
-func Coverage(ctx context.Context, deps *data.RuntimeDeps, args orm.ListSeriesRangeSummariesArgs) ([]*orm.SeriesRangeSummary, int64, error) {
+func Coverage(ctx context.Context, deps *data.RuntimeDeps, args ormSeries.ListSeriesRangeSummariesArgs) ([]*orm.SeriesRangeSummary, int64, error) {
 	if deps == nil {
 		return nil, 0, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}
@@ -159,7 +164,7 @@ func Coverage(ctx context.Context, deps *data.RuntimeDeps, args orm.ListSeriesRa
 		return nil, 0, err
 	}
 	defer conn.Release()
-	rows, total, err2 := sess.ListSeriesRangeSummaries(args)
+	rows, total, err2 := ormSeries.On(sess).ListSeriesRangeSummaries(args)
 	if err2 != nil {
 		return nil, 0, err2
 	}
@@ -170,7 +175,7 @@ func Coverage(ctx context.Context, deps *data.RuntimeDeps, args orm.ListSeriesRa
 // and whose settle currency (the quote when unset) equals settle (any when empty), in SID order. It
 // returns the page of up to limit+1 instruments after afterID and the total of all matches; the
 // extra row tells whether another page follows.
-func Search(catalog *orm.Catalog, markets []*exgmarket.MarketCtx, symbol, settle string, afterID int64, limit int) ([]*orm.Instrument, int) {
+func Search(catalog *ormCatalog.Catalog, markets []*exgmarket.MarketCtx, symbol, settle string, afterID int64, limit int) ([]*orm.Instrument, int) {
 	all := make(map[int32]*orm.Instrument)
 	for _, market := range markets {
 		for sid, ins := range catalog.ListMarket(market) {

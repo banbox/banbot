@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banexg"
 )
 
-
 // DefaultLimitPrice loads a complete closed-minute volume window and a current
 // depth snapshot through the account's context-bound transport. No quote or
 // strategy-price fallback is allowed when either input is unavailable.
@@ -114,7 +113,6 @@ func (a *BanexgAdapter) DefaultLimitPrice(ctx context.Context, id string, side l
 	}
 	return price, nil
 }
-
 
 func normalizeLimitPriceSide(side *banexg.OdBookSide) ([]ledger.LimitPriceLevel, error) {
 	if side == nil {

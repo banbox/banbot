@@ -3,8 +3,9 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"path/filepath"
+
+	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/execution/dnum"
 	finputs "github.com/banbox/banbot/factor/inputs"

@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
@@ -198,7 +199,7 @@ type Runtime struct {
 	Core     *core.State
 	Clock    *btime.ClockState
 	Prices   *marketstate.PriceState
-	Symbols  *orm.Catalog
+	Symbols  *catalog.Catalog
 	Exchange banexg.BanExchange
 }
 
@@ -264,7 +265,7 @@ func (s *StratJob) rtPrices() *marketstate.PriceState {
 	return s.rt.Prices
 }
 
-func (s *StratJob) rtSymbols() *orm.Catalog {
+func (s *StratJob) rtSymbols() *catalog.Catalog {
 	if s == nil || s.rt == nil {
 		return nil
 	}

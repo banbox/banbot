@@ -1,6 +1,8 @@
 package pipeline
 
-import "github.com/banbox/banbot/orm"
+import (
+	"github.com/banbox/banbot/orm"
+)
 
 // OpenBarGate is the live-only strategy that decides when a bar that is still open on the wire counts as
 // finished. The spider pushes updates of the current bar more often than the bar closes (Interval < TFSecs), so

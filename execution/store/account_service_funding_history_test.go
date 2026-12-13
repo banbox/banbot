@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestFundingActivityInstrumentUsesTypedHistoryAndRetainsErrors(t *testing.T) {
 	dir := t.TempDir()
 	store, err := OpenStoreWithLeaseDir(filepath.Join(dir, "ledger.db"), ledger.AccountKey{VenueSessionIdentity: dir, Account: "test", SettlementDomain: "USDT"}, filepath.Join(dir, "leases"))

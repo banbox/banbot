@@ -16,6 +16,7 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -279,7 +280,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	clock.SetTimeMS(baseHour - 2*hourMS)
 
 	exs := ledgerInsForTest(1, symbol, orm.KindPerp)
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	if setErr := symbols.CacheChecked(exs); setErr != nil {
 		t.Fatal(setErr)
 	}
@@ -533,7 +534,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
 			Policies:      []*config.RunPolicyConfig{{Name: stratKey, RefineTF: "5m"}},
 		}, t.TempDir(), "")
-		symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+		symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 		refIns := ledgerInsForTest(1, symbol, orm.KindPerp)
 		if cErr := symbols.CacheChecked(refIns); cErr != nil {
 			t.Fatal(cErr)
@@ -561,7 +562,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(baseMS)
 		exs := ledgerInsForTest(1, symbol, orm.KindPerp)
-		symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+		symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 		if cErr := symbols.CacheChecked(exs); cErr != nil {
 			t.Fatal(cErr)
 		}
@@ -639,7 +640,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		clock := btime.NewClockState(true, nil)
 		clock.SetTimeMS(baseMS)
 		exs := ledgerInsForTest(1, symbol, orm.KindPerp)
-		symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+		symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 		if cErr := symbols.CacheChecked(exs); cErr != nil {
 			t.Fatal(cErr)
 		}

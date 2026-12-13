@@ -4,7 +4,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // ShortAdmission is the input of MarginModel.AdmitShort: the order's facts and the ports the decision reads.
 // The decision itself (optionMargin.AdmitShort) touches nothing but these.
 type ShortAdmission struct {
@@ -22,7 +21,6 @@ type ShortAdmission struct {
 	// record to check against.
 	BuyingPower func() (power dnum.Dec, checked bool)
 }
-
 
 // AdmitShort gates an order that writes an option: the margin is the venue's amount, else the rule set's option
 // margin model applied to the underlying's price (the Book's shortOptionMargin, so the account and the

@@ -15,7 +15,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func nextPrivateReport(t *testing.T, reports <-chan account.BanexgStreamReport) account.BanexgStreamReport {
 	t.Helper()
 	select {
@@ -29,7 +28,6 @@ func nextPrivateReport(t *testing.T, reports <-chan account.BanexgStreamReport) 
 	}
 	return account.BanexgStreamReport{}
 }
-
 
 func TestBanexgBalanceAndZeroFillStatusAreRecoveryHints(t *testing.T) {
 	store, _, exchange, _, config := banexgFixture(t)
@@ -79,7 +77,6 @@ func TestBanexgBalanceAndZeroFillStatusAreRecoveryHints(t *testing.T) {
 	}
 }
 
-
 func TestBanexgPrivateSourceClosureCancelsSiblingSubscription(t *testing.T) {
 	for _, source := range []string{"trade", "balance"} {
 		t.Run(source, func(t *testing.T) {
@@ -125,7 +122,6 @@ func TestBanexgPrivateSourceClosureCancelsSiblingSubscription(t *testing.T) {
 	}
 }
 
-
 func TestBanexgBalanceRegistrationFailureCancelsAcceptedTradeSource(t *testing.T) {
 	for _, mode := range []string{"error", "nil"} {
 		t.Run(mode, func(t *testing.T) {
@@ -151,7 +147,6 @@ func TestBanexgBalanceRegistrationFailureCancelsAcceptedTradeSource(t *testing.T
 	}
 }
 
-
 func TestBanexgNilBalanceReportFailsClosed(t *testing.T) {
 	_, _, exchange, _, config := banexgFixture(t)
 	exchange.trades = make(chan *banexg.MyTrade)
@@ -173,14 +168,12 @@ func TestBanexgNilBalanceReportFailsClosed(t *testing.T) {
 	}
 }
 
-
 type balanceWakeAdapter struct {
 	*fakeExecutionAdapter
 	reports      chan account.BanexgStreamReport
 	snapshots    chan struct{}
 	failSnapshot bool
 }
-
 
 func (a *balanceWakeAdapter) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
 	go func() { <-ctx.Done(); close(a.reports) }()
@@ -194,7 +187,6 @@ func (a *balanceWakeAdapter) Snapshot(context.Context) (ledger.VenueSnapshot, er
 	}
 	return ledger.VenueSnapshot{Cash: "1000", Positions: map[string]int64{}}, nil
 }
-
 
 func TestPrivateBalanceWakeupReconcilesAuthoritativeAccount(t *testing.T) {
 	for _, failSnapshot := range []bool{false, true} {

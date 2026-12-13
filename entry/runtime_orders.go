@@ -16,7 +16,9 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
@@ -102,8 +104,8 @@ func snapshotForOrderIdentity(snapshot *config.Spec, name, market string) (*conf
 }
 
 // lookupStoredSymbolByID reads a stored instrument and the venue it is reached through: the venue that aliases
-// it, else its scope (orm.Catalog.VenueOf).
-func lookupStoredSymbolByID(ctx context.Context, storage *orm.Storage, sid int32) (*orm.Instrument, string, *errs.Error) {
+// it, else its scope (ormCatalog.Catalog.VenueOf).
+func lookupStoredSymbolByID(ctx context.Context, storage *ormStorage.Storage, sid int32) (*orm.Instrument, string, *errs.Error) {
 	if storage == nil || sid <= 0 {
 		return nil, "", errs.NewMsg(core.ErrBadConfig, "stored symbol SID is required")
 	}
@@ -112,18 +114,18 @@ func lookupStoredSymbolByID(ctx context.Context, storage *orm.Storage, sid int32
 		return nil, "", err
 	}
 	defer conn.Release()
-	items, listErr := q.ListInstrumentsByIDs(ctx, []int32{sid})
+	items, listErr := ormCatalog.On(q).ListInstrumentsByIDs(ctx, []int32{sid})
 	if listErr != nil {
 		return nil, "", errs.New(core.ErrDbReadFail, listErr)
 	}
 	if len(items) == 0 || items[0] == nil {
 		return nil, "", errs.NewMsg(errs.CodeParamInvalid, "stored backtest symbol SID %d was not found", sid)
 	}
-	aliases, listErr := q.ListAliases(ctx, "")
+	aliases, listErr := ormCatalog.On(q).ListAliases(ctx, "")
 	if listErr != nil {
 		return nil, "", errs.New(core.ErrDbReadFail, listErr)
 	}
-	catalog := orm.NewCatalog()
+	catalog := ormCatalog.NewCatalog()
 	if cacheErr := catalog.CacheChecked(items[0]); cacheErr != nil {
 		return nil, "", errs.New(core.ErrBadConfig, cacheErr)
 	}

@@ -8,7 +8,6 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/sysx"
 	"io"
 	"math/rand"
 	"net"
@@ -17,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/banbox/banbot/sysx"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"

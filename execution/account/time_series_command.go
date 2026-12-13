@@ -17,12 +17,10 @@ import (
 	"github.com/banbox/banexg/utils"
 )
 
-
 func TimeSeriesMetadataName(lot ledger.VirtualLotID) string {
 	hash := sha256.Sum256([]byte(lot))
 	return "time-series/lot:" + hex.EncodeToString(hash[:])
 }
-
 
 func TimeSeriesMetadataCheckpoint(strategy ledger.StrategyID, lot ledger.VirtualLotID, m store.TimeSeriesMetadata) (store.StrategyCheckpoint, error) {
 	if err := m.Validate(); err != nil {
@@ -31,7 +29,6 @@ func TimeSeriesMetadataCheckpoint(strategy ledger.StrategyID, lot ledger.Virtual
 	body, err := json.Marshal(m)
 	return store.StrategyCheckpoint{Strategy: strategy, Name: TimeSeriesMetadataName(lot), Payload: body}, err
 }
-
 
 // TimeSeriesExitCommand selects lots inside the account owner. Amount is in
 // instrument quantity units (not steps) and is consumed once across all lots.
@@ -58,7 +55,6 @@ type TimeSeriesExitCommand struct {
 	SignalSID int32 `json:",omitempty"`
 }
 
-
 // timeSeriesSignalSID is the continuous instrument whose signal opened a lot (the "SignalSid" key of the entry's
 // source info), 0 when the lot was opened by a job of its own contract.
 func timeSeriesSignalSID(m store.TimeSeriesMetadata) int32 {
@@ -72,7 +68,6 @@ func timeSeriesSignalSID(m store.TimeSeriesMetadata) int32 {
 	return 0
 }
 
-
 type TimeSeriesExitResult struct {
 	Strategy           ledger.StrategyID
 	Lot                ledger.VirtualLotID
@@ -82,13 +77,11 @@ type TimeSeriesExitResult struct {
 	CanceledEntrySteps int64
 }
 
-
 type timeSeriesExitReceipt struct {
 	Hash    [32]byte
 	PlanID  string
 	Results []TimeSeriesExitResult
 }
-
 
 func (b *SharedAccountBorrow) ApplyTimeSeriesExit(caller context.Context, command TimeSeriesExitCommand, now int64) ([]TimeSeriesExitResult, error) {
 	body, err := json.Marshal(command)
@@ -111,7 +104,6 @@ func (b *SharedAccountBorrow) ApplyTimeSeriesExit(caller context.Context, comman
 	return results, err
 }
 
-
 func (c TimeSeriesExitCommand) Validate() error {
 	if !ledger.CanonicalID(c.ID) || len(c.ID) > 512 || !ledger.CanonicalID(string(c.Strategy)) || c.OrderID < 0 || c.FilledOnly && c.UnFillOnly || c.Side != "" && c.Side != ledger.Buy && c.Side != ledger.Sell || c.Amount.IsNegative() || c.Rate.IsNegative() || c.Rate.GreaterThan(dnum.NewFromInt(1)) || c.Conditions.StopBars != 0 {
 		return errors.New("execution: invalid time-series exit command")
@@ -129,15 +121,13 @@ func (c TimeSeriesExitCommand) Validate() error {
 	return (&ledger.EligibleIntent{ID: "validate-ts-exit", Account: ledger.AccountKey{VenueSessionIdentity: "validate", Account: "validate", SettlementDomain: "validate"}, Strategy: c.Strategy, Lot: "validate", Instrument: "validate", Kind: ledger.ExitIntent, Side: ledger.Sell, QuantitySteps: 1, Conditions: c.Conditions}).Validate()
 }
 
-
 type TimeSeriesExitLot struct {
-	Index    int `json:"-"`
+	Index    int                      `json:"-"`
 	Metadata store.TimeSeriesMetadata `json:"-"`
-	Filled   int64 `json:"-"`
-	Pending  int64 `json:"-"`
-	EntryAt  int64 `json:"-"`
+	Filled   int64                    `json:"-"`
+	Pending  int64                    `json:"-"`
+	EntryAt  int64                    `json:"-"`
 }
-
 
 // applyTimeSeriesExit is validate -> select -> plan -> commit. Selection reads the book and the stored
 // metadata and picks the lots a command addresses (matchTimeSeriesExit, pure); the pure functions of this file
@@ -224,7 +214,6 @@ func (s *SharedAccount) applyTimeSeriesExit(ctx context.Context, c TimeSeriesExi
 	return results, nil
 }
 
-
 // replayTimeSeriesExit answers a retry of an accepted exit; only the latest plan resumes its sends.
 func (s *SharedAccount) replayTimeSeriesExit(ctx context.Context, c TimeSeriesExitCommand, receiptName string, hash [32]byte, now int64) ([]TimeSeriesExitResult, bool, error) {
 	body, err := s.AccountStore.StrategyCheckpoint(ctx, c.Strategy, receiptName)
@@ -260,7 +249,6 @@ func (s *SharedAccount) replayTimeSeriesExit(ctx context.Context, c TimeSeriesEx
 	}
 	return receipt.Results, true, s.SendPrepared(prepared, s.SendTime(now), ctx)
 }
-
 
 // selectTimeSeriesExitLots reads the stored metadata and entry time of the strategy's lots and returns those the
 // command addresses, with the command's initial budget in quantity units.
@@ -317,7 +305,6 @@ func (s *SharedAccount) selectTimeSeriesExitLots(ctx context.Context, c TimeSeri
 	return matches, remaining, nil
 }
 
-
 // matchTimeSeriesExit decides whether a command addresses a lot (its stored metadata m and holding held) and
 // splits the lot into filled and pending steps.
 func MatchTimeSeriesExit(c TimeSeriesExitCommand, symbols map[string]bool, d ledger.PendingDefinition, m store.TimeSeriesMetadata, held int64) (TimeSeriesExitLot, bool) {
@@ -335,7 +322,6 @@ func MatchTimeSeriesExit(c TimeSeriesExitCommand, symbols map[string]bool, d led
 	return TimeSeriesExitLot{Metadata: m, Filled: filled, Pending: pending}, true
 }
 
-
 // checkTimeSeriesExitBudget refuses a budget that is not a whole number of steps of a matched lot and a limit
 // off the tick of a matched instrument.
 func checkTimeSeriesExitBudget(c TimeSeriesExitCommand, definitions []ledger.PendingDefinition, matches []TimeSeriesExitLot, remaining dnum.Dec) error {
@@ -352,13 +338,11 @@ func checkTimeSeriesExitBudget(c TimeSeriesExitCommand, definitions []ledger.Pen
 	return nil
 }
 
-
 // limitCrossesQuote reports whether the command's limit already crosses the visible quote, so the exit would
 // execute immediately and prefers the filled lots.
 func limitCrossesQuote(c TimeSeriesExitCommand, q ledger.VisibleQuote) bool {
 	return c.Side == ledger.Buy && c.Conditions.Limit.GreaterThan(q.Bid) || c.Side == ledger.Sell && c.Conditions.Limit.LessThan(q.Ask)
 }
-
 
 // sortTimeSeriesExitLots orders the matched lots by the cost the exit frees first: filled cost first when
 // preferFilled, then pending cost, then the older lots.
@@ -390,12 +374,10 @@ func SortTimeSeriesExitLots(matches []TimeSeriesExitLot, definitions []ledger.Pe
 	})
 }
 
-
 // recentlyEntered reports a filled lot younger than 0.9 timeframe (the entry bar has not closed): an exit without Force or an order ID leaves it.
 func RecentlyEntered(c TimeSeriesExitCommand, match TimeSeriesExitLot, now int64) bool {
 	return !c.Force && c.OrderID == 0 && match.Filled > 0 && match.Metadata.TimeFrame != "ws" && float64(now-match.EntryAt) <= float64(utils.TFToSecs(match.Metadata.TimeFrame))*900
 }
-
 
 // splitTimeSeriesExit sizes a lot's share of the budget: reduce steps are sold from the holding, cancel steps
 // are removed from the pending entry; filled / pending are the lot's state after the cancellations.
@@ -417,7 +399,6 @@ func SplitTimeSeriesExit(c TimeSeriesExitCommand, o *ledger.PendingOrder, held, 
 	return reduce, cancel, filled, pending
 }
 
-
 // shrinkTimeSeriesEntry removes cancel steps from a lot's pending entry without reducing the holding.
 func ShrinkTimeSeriesEntry(o *ledger.PendingOrder, held, filled, cancel int64) {
 	remainingSteps := o.Entry.QuantitySteps - cancel
@@ -436,7 +417,6 @@ func ShrinkTimeSeriesEntry(o *ledger.PendingOrder, held, filled, cancel int64) {
 	}
 }
 
-
 // timeSeriesExitMetadata is the lot's metadata after the exit: a reduction records its tag, size and conditions.
 func timeSeriesExitMetadata(c TimeSeriesExitCommand, m store.TimeSeriesMetadata, reduce int64) store.TimeSeriesMetadata {
 	if reduce > 0 {
@@ -447,7 +427,6 @@ func timeSeriesExitMetadata(c TimeSeriesExitCommand, m store.TimeSeriesMetadata,
 	}
 	return m
 }
-
 
 // reviseTimeSeriesExitLots walks the sorted lots while budget remains: cancels the lot's venue orders (effects),
 // sizes it, revises its definition and collects the checkpoints and results.

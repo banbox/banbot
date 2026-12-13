@@ -5,11 +5,10 @@ import (
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/execution/ledger"
 	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
 )
-
 
 func TestPendingFeedUpgradePreservesExecutionStateAndRemainingLifetime(t *testing.T) {
 	for _, memory := range []bool{false, true} {
@@ -83,7 +82,6 @@ func TestPendingFeedUpgradePreservesExecutionStateAndRemainingLifetime(t *testin
 	}
 }
 
-
 func TestPendingFeedUpgradeRejectsOverflowWithoutChangingBook(t *testing.T) {
 	account, _ := strategyService(t, false)
 	store := account.Service().AccountStore
@@ -104,7 +102,6 @@ func TestPendingFeedUpgradeRejectsOverflowWithoutChangingBook(t *testing.T) {
 		t.Fatal("failed migration changed book", book, err)
 	}
 }
-
 
 func TestPendingFeedSeedPreservesAlreadyExecutionOwnedDeadline(t *testing.T) {
 	account, _ := strategyService(t, false)

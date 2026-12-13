@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap/zapcore"
@@ -109,7 +110,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	defer emptyCore.Close()
 	emptyCore.SetMode(core.ModeBacktest)
 	emptyClock := btime.NewClockState(true, nil)
-	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(&config.Config{}, ""), Symbols: orm.NewCatalog()})
+	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(&config.Config{}, ""), Symbols: catalog.NewCatalog()})
 	zeroJob := &strat.StratJob{Strat: stratWith(&strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "zero",
@@ -133,7 +134,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		WalletAmounts: map[string]float64{"USDT": 10000},
 		Accounts:      map[string]*config.AccountConfig{"default": {}},
 	}
-	stateWithWallet := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(cfgWithWallet, ""), Symbols: orm.NewCatalog()})
+	stateWithWallet := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(cfgWithWallet, ""), Symbols: catalog.NewCatalog()})
 	job := &strat.StratJob{
 		Strat: stratWith(&strat.TradeStrat{
 			Spec: strat.Spec{
@@ -155,7 +156,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		StakeAmount: 350,
 		Accounts:    map[string]*config.AccountConfig{"default": {}},
 	}
-	stateStake := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(cfgStakeOnly, ""), Symbols: orm.NewCatalog()})
+	stateStake := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(cfgStakeOnly, ""), Symbols: catalog.NewCatalog()})
 	stakeJob := &strat.StratJob{
 		Strat: stratWith(&strat.TradeStrat{
 			Spec: strat.Spec{
@@ -249,7 +250,7 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 	if market == banexg.MarketSpot {
 		exs.Kind, exs.Settle = orm.KindSpot, ""
 	}
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if setErr := symbols.SetInstruments([]*orm.Instrument{exs}); setErr != nil {
 		t.Fatal(setErr)
 	}

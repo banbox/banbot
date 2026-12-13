@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg/errs"
@@ -37,7 +38,7 @@ func (f *projectedLiveFeeder) WarmTfs(_ int64, counts map[string]int, _ *cliui.P
 }
 
 func TestLiveKlineSubscriptionsInstallDeclaredFieldsBeforeWarming(t *testing.T) {
-	state := orm.NewCatalogForVenue("fixture")
+	state := ormCatalog.NewCatalogForVenue("fixture")
 	symbol := &orm.Instrument{ID: 1, Symbol: "asset", Scope: "fixture", Kind: orm.KindPerp}
 	if err := state.CacheChecked(symbol); err != nil {
 		t.Fatal(err)

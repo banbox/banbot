@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // BenchmarkBookValueMany values an account holding 100 positions (of 200 registered instruments) in five settlement
 // currencies when one mark changes between two valuations: "full" prices every position (ValueFull), "tracked" is
 // the incremental Value the order manager uses. The FX rates are looked up on every valuation.

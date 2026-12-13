@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/core"
 	datafund "github.com/banbox/banbot/data/fundamentals"
 	"github.com/banbox/banbot/goods"
-	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
 )
@@ -43,7 +43,7 @@ func newFinDownCommand() *cobra.Command {
 	bindCommonFlags(args, options, command.Flags(), true)
 	bindPairs(args, command.Flags())
 	flags := command.Flags()
-	flags.StringVar(&statements, "statements", "", "comma-separated statements: "+strings.Join(orm.FinStatements(), ", ")+" (default all)")
+	flags.StringVar(&statements, "statements", "", "comma-separated statements: "+strings.Join(ormFin.FinStatements(), ", ")+" (default all)")
 	flags.StringVar(&since, "since", "", "earliest fiscal period end to request for symbols never synced (default: all the source has)")
 	flags.BoolVar(&force, "force", false, "request again even when the last sync is recent")
 	return command
@@ -58,8 +58,8 @@ func finDownOptions(statements, since string, force bool, location *time.Locatio
 			continue
 		}
 		name = strings.TrimPrefix(name, "fin_")
-		if !orm.IsFinStatement(name) {
-			return opts, errs.NewMsg(core.ErrBadConfig, "unknown statement %q, use %s", name, strings.Join(orm.FinStatements(), ", "))
+		if !ormFin.IsFinStatement(name) {
+			return opts, errs.NewMsg(core.ErrBadConfig, "unknown statement %q, use %s", name, strings.Join(ormFin.FinStatements(), ", "))
 		}
 		opts.Statements = append(opts.Statements, name)
 	}

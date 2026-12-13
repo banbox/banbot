@@ -13,7 +13,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func TestExecutionSQLiteOwnsFullDurabilityOnReopenedConnections(t *testing.T) {
 	store, err := storepkg.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "ledger space #.db"), testIntent(ledger.Buy).Account, t.TempDir())
 	if err != nil {
@@ -48,7 +47,6 @@ func TestExecutionSQLiteOwnsFullDurabilityOnReopenedConnections(t *testing.T) {
 	}
 }
 
-
 func TestSQLiteActiveAndTailQueriesUseHistoryIndexes(t *testing.T) {
 	store, err := storepkg.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "ledger.db"), testIntent(ledger.Buy).Account, t.TempDir())
 	if err != nil {
@@ -82,7 +80,6 @@ func TestSQLiteActiveAndTailQueriesUseHistoryIndexes(t *testing.T) {
 		}
 	}
 }
-
 
 func TestClosedLotReopenPreservesHistoryAndRollbackIndexes(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore"} {
@@ -137,7 +134,6 @@ func TestClosedLotReopenPreservesHistoryAndRollbackIndexes(t *testing.T) {
 		})
 	}
 }
-
 
 func TestStrategyBatchAcceptancePrecedesFillsAndRollsBack(t *testing.T) {
 	for _, memory := range []bool{false, true} {

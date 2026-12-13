@@ -11,13 +11,11 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 type marginModeSession struct {
 	*fakeBanexgSession
 	fail  *errs.Error
 	calls []string
 }
-
 
 func (e *marginModeSession) SetMarginMode(symbol, mode string, params map[string]any) (map[string]any, *errs.Error) {
 	if e.fail != nil {
@@ -27,12 +25,10 @@ func (e *marginModeSession) SetMarginMode(symbol, mode string, params map[string
 	return map[string]any{}, nil
 }
 
-
 func (e *marginModeSession) SetLeverage(leverage float64, symbol string, params map[string]any) (map[string]any, *errs.Error) {
 	e.calls = append(e.calls, fmt.Sprintf("%s=x%g", symbol, leverage))
 	return map[string]any{}, nil
 }
-
 
 // A declared margin mode is set through banexg before the leverage and before any order; a venue that cannot
 // switch it refuses isolated at registration, and a failing switch keeps orders blocked.

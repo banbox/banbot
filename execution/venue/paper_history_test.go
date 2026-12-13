@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestPaperHistoryPreservesReceiptsAndDelayedFundingEvidence(t *testing.T) {
 	t.Run("MemoryHistory", func(t *testing.T) {
 		ctx := context.Background()

@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // Per-instrument strategies. What differs between asset classes is not a branch in the Book or the Store but a
 // small interface, selected once per instrument from its Valuation (derived from its rule set by NewInstrument)
 // and its terms (Bond, Option): Valuation prices a trade and a position, MarginModel reserves collateral and
@@ -34,7 +33,6 @@ type Valuation interface {
 	ValidMark(p dnum.Dec) bool
 }
 
-
 // MarginModel reserves collateral and measures risk. Amounts are in the settlement currency; the Instrument
 // wrappers convert them to the base currency.
 type MarginModel interface {
@@ -48,7 +46,6 @@ type MarginModel interface {
 	AdmitShort(a ShortAdmission) error
 }
 
-
 // SettlementModel carries the class's cash timing and the defaults a plain descriptor (no rule set) takes.
 type SettlementModel interface {
 	// CashDays is the settlement cycle of a trade's cash in trading days (T+N of the rule set; contracts settle
@@ -61,7 +58,6 @@ type SettlementModel interface {
 	Accrued(i Instrument, cal *Calendars, steps, atMS int64) (dnum.Dec, error)
 }
 
-
 // Lifecycle says when an instrument can no longer trade.
 type Lifecycle interface {
 	// Dated reports a contract with an expiry (futures and options).
@@ -73,7 +69,6 @@ type Lifecycle interface {
 	Terminable() bool
 }
 
-
 // instrumentModel is the strategy set of one instrument.
 type instrumentModel struct {
 	Valuation
@@ -81,7 +76,6 @@ type instrumentModel struct {
 	Settlement SettlementModel
 	Life       Lifecycle
 }
-
 
 // model selects the strategy set from the instrument's valuation and terms. Every strategy is a zero-size
 // value, so building the set allocates nothing.
@@ -109,15 +103,13 @@ func (i Instrument) Model() instrumentModel {
 	return instrumentModel{linearValuation{}, contractMargin{}, contractSettlement{}, plainLife{}}
 }
 
-
 // ---- valuation ----
 
 type linearValuation struct{}
 
-
 func (linearValuation) CashSettled() bool { return false }
 
-func (linearValuation) Inverse() bool     { return false }
+func (linearValuation) Inverse() bool { return false }
 
 func (linearValuation) PnL(long bool, basis, value dnum.Dec) dnum.Dec {
 	if long {
@@ -132,9 +124,7 @@ func (linearValuation) TradeCash(_ OrderSide, _, realized, fee dnum.Dec) dnum.De
 
 func (linearValuation) ValidMark(p dnum.Dec) bool { return p.IsPositive() }
 
-
 type inverseValuation struct{ linearValuation }
-
 
 func (inverseValuation) Inverse() bool { return true }
 
@@ -145,9 +135,7 @@ func (inverseValuation) PnL(long bool, basis, value dnum.Dec) dnum.Dec {
 	return value.Sub(basis)
 }
 
-
 type spotValuation struct{ linearValuation }
-
 
 func (spotValuation) CashSettled() bool { return true }
 
@@ -158,18 +146,14 @@ func (spotValuation) TradeCash(side OrderSide, cost, _, fee dnum.Dec) dnum.Dec {
 	return cost.Sub(fee)
 }
 
-
 type optionValuation struct{ spotValuation }
 
-
 func (optionValuation) ValidMark(p dnum.Dec) bool { return p.IsPositive() || p.IsZero() }
-
 
 // ---- margin ----
 
 // contractMargin reserves the margin rate of the marked notional.
 type contractMargin struct{}
-
 
 func (contractMargin) Collateral(i Instrument, steps int64, mark, rate dnum.Dec) dnum.Dec {
 	return i.Notional(AbsSteps(steps), mark).Mul(rate)
@@ -179,14 +163,12 @@ func (contractMargin) RiskGross(i Instrument, steps int64, mark dnum.Dec) dnum.D
 	return i.Notional(AbsSteps(steps), mark)
 }
 
-func (contractMargin) Liquidates() bool                { return true }
+func (contractMargin) Liquidates() bool { return true }
 
 func (contractMargin) AdmitShort(ShortAdmission) error { return nil }
 
-
 // spotMargin reserves 100% notional: unleveraged inventory is never force-closed for margin.
 type spotMargin struct{ contractMargin }
-
 
 func (spotMargin) Collateral(i Instrument, steps int64, mark, _ dnum.Dec) dnum.Dec {
 	return i.Notional(AbsSteps(steps), mark)
@@ -194,12 +176,10 @@ func (spotMargin) Collateral(i Instrument, steps int64, mark, _ dnum.Dec) dnum.D
 
 func (spotMargin) Liquidates() bool { return false }
 
-
 // optionMargin reserves the premium of a long option and the stress payoff of a written one, independently of
 // the perpetual margin rate. Across option contracts no payoff netting is assumed. RiskGross reports the stress
 // exposure (at least the premium), so a low premium cannot bypass a gross cap.
 type optionMargin struct{ spotMargin }
-
 
 func (optionMargin) Collateral(i Instrument, steps int64, mark, _ dnum.Dec) dnum.Dec {
 	if steps >= 0 {
@@ -222,42 +202,34 @@ func (m optionMargin) RiskGross(i Instrument, steps int64, mark dnum.Dec) dnum.D
 	return dnum.Max(i.Notional(AbsSteps(steps), mark), m.Collateral(i, steps, mark, dnum.NewFromInt(1)))
 }
 
-
 // ---- settlement ----
 
 type contractSettlement struct{}
 
-
 func (contractSettlement) CashDays(rule.Settlement) int { return 0 }
 
-func (contractSettlement) DefaultShort() bool           { return true }
+func (contractSettlement) DefaultShort() bool { return true }
 
-func (contractSettlement) DefaultFunding() bool         { return false }
+func (contractSettlement) DefaultFunding() bool { return false }
 
 func (contractSettlement) Accrued(Instrument, *Calendars, int64, int64) (dnum.Dec, error) {
 	return dnum.Zero, nil
 }
 
-
 // perpetualSettlement pays funding.
 type perpetualSettlement struct{ contractSettlement }
 
-
 func (perpetualSettlement) DefaultFunding() bool { return true }
-
 
 // spotSettlement settles cash on the rule set's cycle and refuses short sales by default.
 type spotSettlement struct{ contractSettlement }
 
-
 func (spotSettlement) CashDays(s rule.Settlement) int { return s.CashDays }
 
-func (spotSettlement) DefaultShort() bool             { return false }
-
+func (spotSettlement) DefaultShort() bool { return false }
 
 // bondSettlement adds the interest accrued to the trade's settlement date.
 type bondSettlement struct{ spotSettlement }
-
 
 // Accrued is the interest a trade of steps at atMS pays (buy) or receives (sell), counted to the settlement date,
 // rounded to the money scale: the Book's Trade.Accrued. It is zero for an instrument whose rules do not quote
@@ -266,32 +238,26 @@ func (bondSettlement) Accrued(i Instrument, cals *Calendars, steps, atMS int64) 
 	return BondTradeAccrued(i, cals, steps, atMS)
 }
 
-
 // ---- lifecycle ----
 
 // plainLife never ends and is not dated: spot and perpetual contracts.
 type plainLife struct{}
 
-
-func (plainLife) Dated() bool                            { return false }
+func (plainLife) Dated() bool { return false }
 
 func (plainLife) CheckExecution(Instrument, int64) error { return nil }
 
-func (plainLife) Terminable() bool                       { return false }
-
+func (plainLife) Terminable() bool { return false }
 
 // datedLife is a future: dated, closed by its terminal settlement.
 type datedLife struct{ plainLife }
 
-
-func (datedLife) Dated() bool      { return true }
+func (datedLife) Dated() bool { return true }
 
 func (datedLife) Terminable() bool { return true }
 
-
 // optionLife ends at expiry.
 type optionLife struct{ datedLife }
-
 
 func (optionLife) CheckExecution(i Instrument, atMS int64) error {
 	if i.Option == nil || atMS >= i.Option.ExpiryMS {
@@ -300,10 +266,8 @@ func (optionLife) CheckExecution(i Instrument, atMS int64) error {
 	return nil
 }
 
-
 // bondLife ends at maturity.
 type bondLife struct{ plainLife }
-
 
 func (bondLife) CheckExecution(i Instrument, atMS int64) error {
 	if atMS >= i.Bond.MaturityAtMS() {

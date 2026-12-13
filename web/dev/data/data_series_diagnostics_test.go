@@ -13,10 +13,14 @@ import (
 	"testing"
 	"time"
 
-	wdata "github.com/banbox/banbot/web/workspace/data"
+	"github.com/banbox/banbot/orm/schemas"
+
+	"github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
 )
@@ -121,10 +125,10 @@ func TestDataSeriesDiagnosticsSchemaOnly(t *testing.T) {
 }
 
 // seriesTestPg opens the PostgreSQL named by BANBOT_TEST_SERIES_DOWNLOAD_PG through the production path
-// (orm.OpenStorage + Storage.EnsureSchema), so the tests run on the real banbot schema: bar tables of every
+// (ormStorage.OpenStorage + Storage.EnsureSchema), so the tests run on the real banbot schema: bar tables of every
 // family, sranges. The database is shared: tests write under sids unique to the run (the returned base and the
 // ids after it), delete their own rows and never drop or truncate a production table.
-func seriesTestPg(t *testing.T) (*orm.Storage, int32) {
+func seriesTestPg(t *testing.T) (*ormStorage.Storage, int32) {
 	t.Helper()
 	dsn := os.Getenv("BANBOT_TEST_SERIES_DOWNLOAD_PG")
 	if dsn == "" {
@@ -133,7 +137,7 @@ func seriesTestPg(t *testing.T) (*orm.Storage, int32) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cfg := &config.DatabaseConfig{Url: dsn, DbType: "timescale", AutoCreate: true, MaxPoolSize: 10}
-	storage, err := orm.OpenStorage(ctx, cfg, t.TempDir())
+	storage, err := ormStorage.OpenStorage(ctx, cfg, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +145,7 @@ func seriesTestPg(t *testing.T) (*orm.Storage, int32) {
 	if storage.IsQuestDB() {
 		t.Fatal("BANBOT_TEST_SERIES_DOWNLOAD_PG names a QuestDB server")
 	}
-	if err := storage.EnsureSchema(ctx, cfg); err != nil {
+	if err := storage.EnsureSchema(ctx, cfg, schemas.RefSteps()); err != nil {
 		t.Fatal(err)
 	}
 	return storage, int32(1_100_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(90_000_000))
@@ -180,7 +184,7 @@ func TestDataSeriesDiagnosticsPostgres(t *testing.T) {
 	// Extension columns are added to the bar table of the instrument's family only (production path), and
 	// written onto an existing bar row.
 	const startMS = int64(1704067200000)
-	ext := orm.NewKLineSeriesStoreWithStorage(orm.NewKLineSeriesInfo(orm.SeriesSourceKline, "1m", []orm.SeriesField{
+	ext := series.NewKLineSeriesStoreWithStorage(series.NewKLineSeriesInfo(orm.SeriesSourceKline, "1m", []orm.SeriesField{
 		{Name: "diag_exact_int", Type: "int"}, {Name: "diag_flag", Type: "bool"}, {Name: "diag_label", Type: "string"},
 	}), storage)
 	if err := ext.EnsureFor(ctx, crypto); err != nil {
@@ -203,7 +207,7 @@ func TestDataSeriesDiagnosticsPostgres(t *testing.T) {
 		start   int64
 		hasData bool
 	}{{startMS, true}, {startMS + 60000, false}} {
-		if err := q.UpdateSRanges(ctx, crypto.ID, crypto.BarTable("1m"), "1m", span.start, span.start+60000, span.hasData); err != nil {
+		if err := series.On(q).UpdateSRanges(ctx, crypto.ID, crypto.BarTable("1m"), "1m", span.start, span.start+60000, span.hasData); err != nil {
 			conn.Release()
 			t.Fatal(err)
 		}
@@ -273,14 +277,14 @@ func TestDataSeriesDiagnosticsPostgres(t *testing.T) {
 	}
 
 	// The MCP schema tool describes the family table of the instrument it is asked about.
-	schemaOf := func(sid int32, fields ...string) (orm.KlineProjectionSchema, error) {
+	schemaOf := func(sid int32, fields ...string) (series.KlineProjectionSchema, error) {
 		got, err := wdata.SeriesSchema(ctx, s.Data, wdata.Selector{Source: orm.SeriesSourceKline, TimeFrame: "1m", Fields: fields}, sid)
 		if err != nil {
-			return orm.KlineProjectionSchema{}, err
+			return series.KlineProjectionSchema{}, err
 		}
-		return got.(orm.KlineProjectionSchema), nil
+		return got.(series.KlineProjectionSchema), nil
 	}
-	names := func(schema orm.KlineProjectionSchema) string {
+	names := func(schema series.KlineProjectionSchema) string {
 		out := make([]string, len(schema.Fields))
 		for i, field := range schema.Fields {
 			out[i] = field.Name

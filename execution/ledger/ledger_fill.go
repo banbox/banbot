@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 // ApplyFill is validate -> apply -> commit. Validation (ApplyFill) checks the report against the stored order.
 // The apply step is pure: planFill splits one venue fill over the frozen allocations and computes every lot,
 // cash and posting effect of the strategies (fillPlan.Entries), then, after the Book has booked the fill,
@@ -27,12 +26,10 @@ type FillInput struct {
 	LoadLot func(StrategyID, VirtualLotID) (VirtualLot, error)
 }
 
-
 type lotKey struct {
 	Strategy StrategyID
 	Lot      VirtualLotID
 }
-
 
 // fillShare is the effect of a fill on one frozen allocation.
 type fillShare struct {
@@ -47,7 +44,6 @@ type fillShare struct {
 	Delta       int64    // signed steps of the posting
 }
 
-
 type FillPlan struct {
 	Shares   []fillShare
 	Realized dnum.Dec // sum over the shares
@@ -56,7 +52,6 @@ type FillPlan struct {
 	// Entries are the postings of the plan in commit order: one ExchangeFill per share, then the FeeResidual.
 	Entries []LedgerEntry
 }
-
 
 // fillDemands lists the open steps of every allocation of the order.
 func fillDemands(order StoredOrder) (map[string]int64, map[string]FillAllocation) {
@@ -70,7 +65,6 @@ func fillDemands(order StoredOrder) (map[string]int64, map[string]FillAllocation
 	}
 	return demands, allocations
 }
-
 
 func PlanFill(in FillInput) (FillPlan, error) {
 	var plan FillPlan
@@ -162,7 +156,6 @@ func PlanFill(in FillInput) (FillPlan, error) {
 	return plan, nil
 }
 
-
 // accountFillInput is everything planAccountFill reads: the order, the fill, the real account position before
 // it and, for a two-sided instrument, the Book's result of the same fill.
 type AccountFillInput struct {
@@ -181,7 +174,6 @@ type AccountFillInput struct {
 	Allocated dnum.Dec
 }
 
-
 // accountFill is the effect of a fill on the real account position: the position after it, the cash it moved,
 // the reclassification between the strategies' synthetic profit and the account's, and its posting.
 type AccountFill struct {
@@ -191,7 +183,6 @@ type AccountFill struct {
 	Reclassify dnum.Dec
 	Entry      LedgerEntry
 }
-
 
 // planAccountFill is the pure account half of the fill step. A two-sided account position is what the Book
 // booked by the fill's open/close flag (opening the opposite side realises nothing); any other is the one-sided
@@ -222,7 +213,6 @@ func PlanAccountFill(in AccountFillInput) (AccountFill, error) {
 	out.Entry = LedgerEntry{EventID: in.EventID, Kind: "RealAccountFill", QuantityDelta: delta, CashDelta: out.Cash, RealizedPnL: out.Realized, Fee: in.Fee, AtMS: in.AtMS}
 	return out, nil
 }
-
 
 // lotAccrued books the accrued interest of a fill part on a lot's one-sided position (the Book's
 // Trade accrued handling): the part of the fill that closes the lot's old quantity releases that share of the

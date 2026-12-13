@@ -7,6 +7,8 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
@@ -40,7 +42,7 @@ func (f *AgeFilter) Apply(deps *FilterContext, symbols []string, timeMS int64) (
 	} else {
 		exsMap = state.ListSession(exInfo.ID, exInfo.MarketType)
 	}
-	var sess *orm.Queries
+	var sess *storage.Queries
 	var conn *pgxpool.Conn
 	var err *errs.Error
 	if deps.Storage != nil {
@@ -64,8 +66,8 @@ func (f *AgeFilter) Apply(deps *FilterContext, symbols []string, timeMS int64) (
 			return nil, errs.NewMsg(errs.CodeSymbolInvalid, "unknown %v", p)
 		}
 	}
-	err = orm.EnsureListDatesWithStateAndOptions(sess, state, exchange, careMap, nil,
-		orm.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, timeMS), deps.Storage))
+	err = download.EnsureListDatesWithStateAndOptions(sess, state, exchange, careMap, nil,
+		storage.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, timeMS), deps.Storage))
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +104,7 @@ func (f *SpreadFilter) Apply(_ *FilterContext, symbols []string, timeMS int64) (
 }
 
 // Apply drops the blocked instruments. With a market scope the configured names resolve like every configured
-// name (orm.Catalog.MarketSymbol): a full symbol or a short name of the market; a name the market does not know
+// name (catalog.Catalog.MarketSymbol): a full symbol or a short name of the market; a name the market does not know
 // blocks nothing there. Without one only the exact names are blocked.
 func (f *BlockFilter) Apply(deps *FilterContext, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if len(f.Pairs) == 0 {

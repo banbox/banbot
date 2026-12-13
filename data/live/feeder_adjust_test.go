@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -119,7 +120,7 @@ func newAdjRun(t *testing.T, live bool) *adjRun {
 	coreState := core.NewStateWith(core.WithMode(core.ModeBy(!live, live)))
 	r := &adjRun{t: t, state: state, jobs: map[int32]*strat.StratJob{}, feeders: map[int32]*data.SeriesFeeder{},
 		recs: map[int32][]adjRec{}, orders: map[int32][]int64{}, slAtReplay: map[int32]float64{}}
-	symbols := orm.NewCatalogForVenue("test")
+	symbols := catalog.NewCatalogForVenue("test")
 	symbols.Cache(adjInsA)
 	symbols.Cache(adjInsB)
 	r.deps = &data.RuntimeDeps{

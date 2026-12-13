@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -246,7 +246,7 @@ func finishUnifiedFactorBacktest(path string, file eventsFile, cleanup func() er
 
 // finishUnifiedFactorBacktestSkipped writes run.json; skipped (pool members without stored data inside the window, BtFeatureLevel 9)
 // becomes the `skipped_pairs` field, present only when something was skipped so every other run.json stays byte-identical.
-func finishUnifiedFactorBacktestSkipped(path string, file eventsFile, cleanup func() error, results []runner.Result, resultErr *errs.Error, skipped []orm.SkippedPair) *errs.Error {
+func finishUnifiedFactorBacktestSkipped(path string, file eventsFile, cleanup func() error, results []runner.Result, resultErr *errs.Error, skipped []download.SkippedPair) *errs.Error {
 	joinError := func(cause error, code int) {
 		if cause != nil {
 			var primary error
@@ -275,7 +275,7 @@ func finishUnifiedFactorBacktestSkipped(path string, file eventsFile, cleanup fu
 	for _, result := range results {
 		for _, pair := range result.Pairs {
 			if pair.Unavailable != "" {
-				skipped = append(skipped, orm.SkippedPair{Symbol: pair.UnavailableLeg, Reason: pair.Unavailable, Pair: pair.Y + "/" + pair.X})
+				skipped = append(skipped, download.SkippedPair{Symbol: pair.UnavailableLeg, Reason: pair.Unavailable, Pair: pair.Y + "/" + pair.X})
 			}
 		}
 		allUnavailable = allUnavailable || result.AllPairsUnavailable
@@ -286,7 +286,7 @@ func finishUnifiedFactorBacktestSkipped(path string, file eventsFile, cleanup fu
 		Errors  []string `json:",omitempty"`
 		Results []runner.Result
 		// SkippedPairs: pool members the engine left out for this window (no stored klines inside it); omitted when none
-		SkippedPairs []orm.SkippedPair `json:"skipped_pairs,omitempty"`
+		SkippedPairs []download.SkippedPair `json:"skipped_pairs,omitempty"`
 		// AllPairsUnavailable: every statarb pair was skipped, no trades (BtFeatureLevel 11)
 		AllPairsUnavailable bool `json:"all_pairs_unavailable,omitempty"`
 	}{1, status, reasons, results, skipped, allUnavailable}

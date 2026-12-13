@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // The incremental Value must equal ValueFull after every kind of change: fills (also refused ones, which roll
 // back), funding, swap, split, expiry, mark moves and gaps, FX moves and gaps, valuation time, re-registration.
 
@@ -31,9 +30,7 @@ type vaWorld struct {
 	nowMS   int64
 }
 
-
 var vaCurrencies = []string{"EUR", "JPY", "GBP", "CHF", "CAD", "USDT", "BTC"}
-
 
 func vaTreasury(t testing.TB, id string) ledger.Instrument {
 	terms := &ledger.BondTerms{Face: 1000, Coupon: 0.04, Freq: 2, IssueMS: utcMS(t, "2023-07-15 00:00"), MaturityMS: utcMS(t, "2030-01-15 00:00"),
@@ -41,7 +38,6 @@ func vaTreasury(t testing.TB, id string) ledger.Instrument {
 	return bookInstrument(t, id, "bond", rule.Spec{Symbol: id, Scope: "otc", Asset: "bond", Kind: rule.KindSpot, Quote: "USD", Settle: "USD",
 		Tick: 0.001, QtyStep: 1, QtyUnit: "face", Accrued: rule.Yes}, 2, func(is *ledger.InstrumentSpec) { is.Bond, is.Calendar = terms, ledgerDay })
 }
-
 
 func newVAWorld(t *testing.T, seed int64, perps, forex, stocks int) *vaWorld {
 	w := &vaWorld{t: t, rng: rand.New(rand.NewSource(seed)), marks: ledger.MarkTable{}, fx: ledger.FXTable{}, nowMS: utcMS(t, "2024-03-01 00:00")}
@@ -105,7 +101,6 @@ func newVAWorld(t *testing.T, seed int64, perps, forex, stocks int) *vaWorld {
 	return w
 }
 
-
 func (w *vaWorld) price(id string) dnum.Dec {
 	base := 100.0
 	switch id[0] {
@@ -121,7 +116,6 @@ func (w *vaWorld) price(id string) dnum.Dec {
 	return dnum.NewFromFloat(base * (0.8 + 0.4*w.rng.Float64())).Round(5)
 }
 
-
 func (w *vaWorld) rate(c string) dnum.Dec {
 	switch c {
 	case "JPY":
@@ -132,15 +126,12 @@ func (w *vaWorld) rate(c string) dnum.Dec {
 	return dnum.NewFromFloat(1.1 * (0.9 + 0.2*w.rng.Float64())).Round(6)
 }
 
-
 func (w *vaWorld) pick(list []string) string { return list[w.rng.Intn(len(list))] }
-
 
 func (w *vaWorld) id(prefix string) string {
 	w.n++
 	return prefix + strconv.Itoa(w.n)
 }
-
 
 func (w *vaWorld) all() []string {
 	var out []string
@@ -149,7 +140,6 @@ func (w *vaWorld) all() []string {
 	}
 	return out
 }
-
 
 func (w *vaWorld) step() string {
 	r := w.rng.Intn(100)
@@ -223,7 +213,6 @@ func (w *vaWorld) step() string {
 	}
 }
 
-
 func (w *vaWorld) check(what string) {
 	w.t.Helper()
 	got, gerr := w.b.Value(w.marks, w.fx)
@@ -238,7 +227,6 @@ func (w *vaWorld) check(what string) {
 		w.t.Fatalf("%s: tracked != full: %s", what, diff)
 	}
 }
-
 
 func TestBookValueIncrementalMatchesFull(t *testing.T) {
 	for seed := int64(1); seed <= 6; seed++ {
@@ -265,7 +253,6 @@ func TestBookValueIncrementalMatchesFull(t *testing.T) {
 	}
 }
 
-
 // With every mark and rate present the value is available, and a mark move with a notification is seen.
 func TestBookValueIncrementalSeesMarkAndPositionChanges(t *testing.T) {
 	w := newVAWorld(t, 99, 4, 4, 4)
@@ -289,7 +276,6 @@ func TestBookValueIncrementalSeesMarkAndPositionChanges(t *testing.T) {
 	}
 	w.check("end")
 }
-
 
 // Never partial: an unavailable value carries no amounts and lists what is missing, like the full one.
 func TestBookValueIncrementalMissingInputs(t *testing.T) {

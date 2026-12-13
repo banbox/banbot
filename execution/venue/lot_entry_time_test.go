@@ -10,7 +10,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func TestLotEntryTimeReadsCommittedScopedTypedFills(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {
 		t.Run(backend, func(t *testing.T) {
@@ -76,7 +75,6 @@ func TestLotEntryTimeReadsCommittedScopedTypedFills(t *testing.T) {
 		})
 	}
 }
-
 
 func TestLotEntryStepsRejectsOverflow(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore", "MemoryHistory"} {

@@ -10,6 +10,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -18,19 +19,19 @@ import (
 // SyncMarkets is the start-up step every runtime with markets runs once, before pairs are selected and before
 // any consumer starts: live robots, back-tests and tools share it.
 //
-//  1. Instrument sync (orm.Catalog.SyncMarkets): every market loads its venue market tables and brings the
+//  1. Instrument sync (ormCatalog.Catalog.SyncMarkets): every market loads its venue market tables and brings the
 //     instrument master up to date from its DATA venue; the rule authority is the trading venue when the market
 //     has one. Only a live run on an authoritative market table refreshes stored facts and listing state; every
 //     run (back-test, data run, offline run included) adds the instruments the master does not know and
 //     completes the ones stored without facts, so the names below resolve on a new or a migrated database.
 //  2. The instrument names of the configuration (`pairs`, `run_policy[].pairs`, `pair_params`) are resolved to
-//     canonical symbols through the markets' venue tables and the catalog (orm.Catalog.ResolveConfigSymbols).
+//     canonical symbols through the markets' venue tables and the catalog (ormCatalog.Catalog.ResolveConfigSymbols).
 //     This is the one moment the runtime's configuration snapshot is completed; nothing reads pairs before it.
 //  3. The active pairs are re-published when they came from the configuration.
 //
 // A runtime on a catalog that is already synced (Runtime.Fork, the session sync cache) skips step 1 and the rule
 // history load: those are properties of the shared catalog, not of the run.
-func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *errs.Error) {
+func (r *Runtime) SyncMarkets(ctx context.Context) ([]*ormCatalog.MarketSyncReport, *errs.Error) {
 	if r == nil || r.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime is required to sync markets")
 	}
@@ -38,10 +39,10 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 		return nil, nil
 	}
 	cfg := r.Config.View()
-	var reports []*orm.MarketSyncReport
+	var reports []*ormCatalog.MarketSyncReport
 	if !r.symbolsSynced {
 		var err *errs.Error
-		reports, err = r.Symbols.SyncMarkets(ctx, r.Markets, orm.MarketSyncOptions{
+		reports, err = r.Symbols.SyncMarkets(ctx, r.Markets, ormCatalog.MarketSyncOptions{
 			Config: cfg, DataDir: r.Config.DataDir(), Core: r.Core, NowMS: r.Clock.TimeMS(),
 		})
 		if err != nil {
@@ -79,7 +80,7 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 	return reports, nil
 }
 
-// loadRuleHistory makes the catalog's rule lookup time-aware for a back-test (orm.Catalog.RuleSetAt): the stored
+// loadRuleHistory makes the catalog's rule lookup time-aware for a back-test (ormCatalog.Catalog.RuleSetAt): the stored
 // versions of every instrument are read once here and the order checks of the run then apply the rules that were in
 // force at each bar's time; bt_rules_before_first says what applies before an instrument's earliest version. Live
 // runs and tools keep the current rules. A venue with a configured market snapshot keeps the snapshot's facts: it
@@ -90,12 +91,12 @@ func (r *Runtime) loadRuleHistory(ctx context.Context, cfg *config.Config) *errs
 	}
 	for _, market := range r.Markets.List() {
 		for _, venue := range []string{market.DataVenueID(), market.TradeVenueID()} {
-			if venue != "" && orm.HasMarketSnapshot(cfg, venue, r.Core) {
+			if venue != "" && ormCatalog.HasMarketSnapshot(cfg, venue, r.Core) {
 				return nil
 			}
 		}
 	}
-	policy := orm.RuleHistoryPolicy{BeforeFirst: cfg.RulesBeforeFirst(),
+	policy := ormCatalog.RuleHistoryPolicy{BeforeFirst: cfg.RulesBeforeFirst(),
 		FloorNotional: cfg.BTRulesFloorNotional, FloorQty: cfg.BTRulesFloorQty}
 	report, err := r.Symbols.LoadRuleHistory(ctx, policy)
 	if err != nil {

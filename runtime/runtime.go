@@ -27,7 +27,9 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/sched"
@@ -79,9 +81,9 @@ type Process struct {
 	legacySenders       map[string]*legacySenderBinding
 
 	symbolAllocatorMu sync.Mutex
-	symbolAllocators  map[string]*orm.SIDAllocator
+	symbolAllocators  map[string]*ormCatalog.SIDAllocator
 	sidRegistryMu     sync.Mutex
-	sidRegistries     map[string]*orm.SymbolSIDRegistry
+	sidRegistries     map[string]*ormCatalog.SymbolSIDRegistry
 	schedulerMu       sync.Mutex
 	schedulerClaims   []*schedulerClaim
 }
@@ -165,8 +167,8 @@ func (p *Process) SetScriptHost(h *stratjs.Host) {
 
 func NewProcess() *Process {
 	process := &Process{
-		symbolAllocators: make(map[string]*orm.SIDAllocator),
-		sidRegistries:    make(map[string]*orm.SymbolSIDRegistry),
+		symbolAllocators: make(map[string]*ormCatalog.SIDAllocator),
+		sidRegistries:    make(map[string]*ormCatalog.SymbolSIDRegistry),
 	}
 	process.runtimeCond = sync.NewCond(&process.runtimeMu)
 	return process
@@ -281,7 +283,7 @@ func (p *Process) unregisterRuntime(target *Runtime) {
 	p.runtimeMu.Unlock()
 }
 
-func (p *Process) initSIDRegistry(url string, autoCreate bool) (*orm.SymbolSIDRegistry, error) {
+func (p *Process) initSIDRegistry(url string, autoCreate bool) (*ormCatalog.SymbolSIDRegistry, error) {
 	registry, _, err := p.initSIDRegistryOwned(url, autoCreate)
 	return registry, err
 }
@@ -290,7 +292,7 @@ func (p *Process) initSIDRegistry(url string, autoCreate bool) (*orm.SymbolSIDRe
 // initSIDRegistry. The created flag lets NewRuntime roll back a registry that
 // was allocated for a failed construction, while keeping shared registries
 // alive for sibling runtimes.
-func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*orm.SymbolSIDRegistry, bool, error) {
+func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*ormCatalog.SymbolSIDRegistry, bool, error) {
 	if p == nil || strings.TrimSpace(url) == "" {
 		return nil, false, nil
 	}
@@ -298,7 +300,7 @@ func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*orm.Symbol
 	p.sidRegistryMu.Lock()
 	defer p.sidRegistryMu.Unlock()
 	if p.sidRegistries == nil {
-		p.sidRegistries = make(map[string]*orm.SymbolSIDRegistry)
+		p.sidRegistries = make(map[string]*ormCatalog.SymbolSIDRegistry)
 	}
 	if registry := p.sidRegistries[url]; registry != nil {
 		if registry.AutoCreate() != autoCreate {
@@ -306,7 +308,7 @@ func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*orm.Symbol
 		}
 		return registry, false, nil
 	}
-	registry, err := orm.NewSymbolSIDRegistry(url, autoCreate)
+	registry, err := ormCatalog.NewSymbolSIDRegistry(url, autoCreate)
 	if err != nil {
 		return nil, false, err
 	}
@@ -314,18 +316,18 @@ func (p *Process) initSIDRegistryOwned(url string, autoCreate bool) (*orm.Symbol
 	return registry, true, nil
 }
 
-func (p *Process) initSymbolAllocator(namespace, dataDir string, registry *orm.SymbolSIDRegistry) (*orm.SIDAllocator, error) {
+func (p *Process) initSymbolAllocator(namespace, dataDir string, registry *ormCatalog.SymbolSIDRegistry) (*ormCatalog.SIDAllocator, error) {
 	if p == nil {
 		return nil, fmt.Errorf("runtime: nil Process")
 	}
 	p.symbolAllocatorMu.Lock()
 	defer p.symbolAllocatorMu.Unlock()
 	if p.symbolAllocators == nil {
-		p.symbolAllocators = make(map[string]*orm.SIDAllocator)
+		p.symbolAllocators = make(map[string]*ormCatalog.SIDAllocator)
 	}
 	allocator := p.symbolAllocators[namespace]
 	if allocator == nil {
-		allocator = orm.NewSIDAllocatorForStorageWithRegistry(namespace, dataDir, registry)
+		allocator = ormCatalog.NewSIDAllocatorForStorageWithRegistry(namespace, dataDir, registry)
 		p.symbolAllocators[namespace] = allocator
 	} else if err := allocator.BindSIDRegistry(registry); err != nil {
 		return nil, err
@@ -410,8 +412,8 @@ func (p *Process) waitForRuntimeConstructions() {
 // failed construction after all sibling constructors have quiesced. A shared
 // allocator or registry remains alive when a successfully registered Runtime
 // still references it.
-func (p *Process) releaseFailedRuntimeDependencies(namespace string, allocator *orm.SIDAllocator,
-	registryURL string, registry *orm.SymbolSIDRegistry) {
+func (p *Process) releaseFailedRuntimeDependencies(namespace string, allocator *ormCatalog.SIDAllocator,
+	registryURL string, registry *ormCatalog.SymbolSIDRegistry) {
 	if p == nil {
 		return
 	}
@@ -501,11 +503,11 @@ func (p *Process) Close() {
 	}
 
 	p.sidRegistryMu.Lock()
-	registries := make([]*orm.SymbolSIDRegistry, 0, len(p.sidRegistries))
+	registries := make([]*ormCatalog.SymbolSIDRegistry, 0, len(p.sidRegistries))
 	for _, registry := range p.sidRegistries {
 		registries = append(registries, registry)
 	}
-	p.sidRegistries = make(map[string]*orm.SymbolSIDRegistry)
+	p.sidRegistries = make(map[string]*ormCatalog.SymbolSIDRegistry)
 	p.sidRegistryMu.Unlock()
 	for _, registry := range registries {
 		registry.Close()
@@ -568,7 +570,7 @@ type Options struct {
 	// allocator ownership is derived from canonical database identity; DataDir
 	// remains a recovery root and must not split allocators for the same DB.
 	StorageNamespace string
-	Storage          *orm.Storage
+	Storage          *ormStorage.Storage
 	// Markets are the runtime's markets (exgmarket.NewMarkets, or exgmarket.MarketsOf for an existing venue session): the
 	// venue sessions are created by the caller, shared between the markets that use them, and stay owned by
 	// the caller. nil = a venue-free runtime (non-symbol capabilities only).
@@ -591,7 +593,7 @@ type Options struct {
 	// session sync cache): the runtime uses it instead of building its own, SyncMarkets skips the instrument
 	// sync, and closing the runtime leaves the catalog untouched. The catalog must be bound to the same Markets
 	// and Storage.
-	SharedSymbols *orm.Catalog
+	SharedSymbols *ormCatalog.Catalog
 	// KeepSymbols makes the runtime leave its catalog intact on close, for a catalog the caller reuses
 	// (SharedSymbols of later runtimes).
 	KeepSymbols bool
@@ -655,8 +657,8 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		return nil, err
 	}
 	var sidRegistryURL string
-	var sidRegistry *orm.SymbolSIDRegistry
-	var allocator *orm.SIDAllocator
+	var sidRegistry *ormCatalog.SymbolSIDRegistry
+	var allocator *ormCatalog.SIDAllocator
 	var allocatorNamespace string
 	var schedulerClaim *schedulerClaim
 	schedulerClaimReleased := false
@@ -814,7 +816,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	}
 	symbols := opts.SharedSymbols
 	if symbols == nil {
-		symbols = orm.NewCatalogWithAllocatorForVenue(allocator, symbolExchange)
+		symbols = ormCatalog.NewCatalogWithAllocatorForVenue(allocator, symbolExchange)
 		if hasMarkets {
 			// sid -> Instrument -> MarketCtx; the rule profile of an instrument is its market's profile
 			symbols.BindMarkets(opts.Markets)
@@ -823,7 +825,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			return closeCoreOnError(fmt.Errorf("runtime: bind storage: %w", err))
 		}
 		if opts.DataDir != "" {
-			if err := orm.BindExSymbolRecoveryDir(symbols, opts.DataDir); err != nil {
+			if err := ormCatalog.BindExSymbolRecoveryDir(symbols, opts.DataDir); err != nil {
 				return closeCoreOnError(fmt.Errorf("runtime: bind symbol recovery directory: %w", err))
 			}
 		}
@@ -1000,7 +1002,7 @@ func runtimeStorageNamespace(opts Options, snapshot *config.Spec) string {
 	if snapshot != nil {
 		cfg := snapshot.View()
 		if cfg != nil && cfg.Database != nil {
-			databaseIdentity = orm.CanonicalDatabaseIdentityForType(cfg.Database.Url, snapshot.DataDir(), cfg.Database.DbType)
+			databaseIdentity = ormStorage.CanonicalDatabaseIdentityForType(cfg.Database.Url, snapshot.DataDir(), cfg.Database.DbType)
 		}
 	}
 	if databaseIdentity != "" {

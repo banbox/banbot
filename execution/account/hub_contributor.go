@@ -13,9 +13,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 const HubContributorCheckpoint = "hub-contributor:v1"
-
 
 // HubContributorRegistration adds one strategy to an existing account session.
 // It cannot change account policy, credentials or the host's instrument universe.
@@ -28,7 +26,6 @@ type HubContributorRegistration struct {
 	GrossLimit    dnum.Dec
 	Instruments   []string
 }
-
 
 func normalizeContributor(request HubContributorRegistration) (HubContributorRegistration, error) {
 	if !ledger.CanonicalID(string(request.Strategy)) || !ledger.CanonicalID(request.PolicyVersion) || !request.Capital.IsPositive() || !request.GrossLimit.IsPositive() || len(request.Instruments) == 0 {
@@ -44,11 +41,9 @@ func normalizeContributor(request HubContributorRegistration) (HubContributorReg
 	return request, nil
 }
 
-
 func (b *SharedAccountBorrow) RegisterContributor(caller context.Context, request HubContributorRegistration, now int64) error {
 	return b.RegisterContributors(caller, []HubContributorRegistration{request}, now)
 }
-
 
 // RegisterContributors admits a robot's whole declaration atomically: a later
 // invalid contributor must not leave earlier capital allocations behind.
@@ -89,7 +84,6 @@ func (b *SharedAccountBorrow) RegisterContributors(caller context.Context, reque
 	}
 	return err
 }
-
 
 func (s *SharedAccount) registerContributor(ctx context.Context, request HubContributorRegistration, now int64) error {
 	body, err := json.Marshal(request)
@@ -140,7 +134,6 @@ func (s *SharedAccount) registerContributor(ctx context.Context, request HubCont
 	return s.AccountStore.SaveStrategyCheckpoint(ctx, request.Strategy, HubContributorCheckpoint, body)
 }
 
-
 func (s *SharedAccount) ValidateContributorInstruments(ctx context.Context, strategy ledger.StrategyID, instruments []string) error {
 	body, err := s.AccountStore.StrategyCheckpoint(ctx, strategy, HubContributorCheckpoint)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -161,7 +154,6 @@ func (s *SharedAccount) ValidateContributorInstruments(ctx context.Context, stra
 	}
 	return nil
 }
-
 
 func (s *SharedAccount) validateRestoredContributor(ctx context.Context, strategy ledger.StrategyID) error {
 	body, err := s.AccountStore.StrategyCheckpoint(ctx, strategy, HubContributorCheckpoint)

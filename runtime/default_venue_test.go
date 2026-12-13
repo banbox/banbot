@@ -1,10 +1,11 @@
 package runtime
 
 import (
+	"testing"
+
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
-	"testing"
 )
 
 func venueOf(id, marketType string) banexg.BanExchange {
