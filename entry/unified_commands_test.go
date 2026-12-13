@@ -101,7 +101,7 @@ func TestUnifiedResearchLoadsDefaultYAML(t *testing.T) {
 func factorEventsYAMLFixture(t *testing.T) (string, string) {
 	t.Helper()
 	dir, path := factorYAMLFixture(t)
-	spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: []string{path}, NoDefault: true}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{Configs: []string{path}, NoDefault: true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,12 +150,12 @@ func TestUnifiedTradeDryRunReplaysYAMLArchive(t *testing.T) {
 
 func TestExecutionModeOverrideKeepsOriginalSpecAndFlagOrigin(t *testing.T) {
 	_, path := factorYAMLFixture(t)
-	spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: []string{path}, NoDefault: true}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{Configs: []string{path}, NoDefault: true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	override := spec.WithExecutionMode(string(runner.Events), "--dry-run")
-	if spec.Config().Execution["mode"] != "weights" || override.Config().Execution["mode"] != "events" {
+	if spec.View().Execution["mode"] != "weights" || override.View().Execution["mode"] != "events" {
 		t.Fatal("mode override mutated the original spec")
 	}
 	origin, ok := override.Origin("execution.mode")

@@ -29,7 +29,7 @@ type Coverage struct {
 // configured window the stored K-lines cover. complete is false when some pair could not be checked or the
 // run selects data the stored ranges do not describe (factor engine, historical coverage, pair filters).
 // policies and engines come from the run specification.
-func BacktestCoverage(ctx context.Context, deps *data.RuntimeDeps, dataDir string, cfg *config.Config, policies []*config.PolicyV2, engines []string) ([]Coverage, bool) {
+func BacktestCoverage(ctx context.Context, deps *data.RuntimeDeps, dataDir string, cfg *config.Config, policies []*config.RunPolicyConfig, engines []string) ([]Coverage, bool) {
 	if cfg.TimeRange == nil || cfg.TimeRange.StartMS >= cfg.TimeRange.EndMS || len(cfg.Markets) == 0 || deps == nil {
 		return nil, false
 	}
@@ -73,7 +73,7 @@ func BacktestCoverage(ctx context.Context, deps *data.RuntimeDeps, dataDir strin
 			complete = false
 		}
 		var labels []string
-		for _, label := range cfg.PolicyMarkets(policy.RunPolicyConfig) {
+		for _, label := range cfg.PolicyMarkets(policy) {
 			if runtimeMarkets.Get(label) != nil {
 				labels = append(labels, label)
 			}

@@ -179,7 +179,7 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 	}
 	var cfg *config.Config
 	if fsx.Exists(configPath) {
-		spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: []string{configPath}, NoDefault: true, DataDir: layout.DataDir}, false)
+		spec, err := config.LoadSpec(&config.CmdArgs{Configs: []string{configPath}, NoDefault: true, DataDir: layout.DataDir}, false)
 		if err != nil {
 			return nil, err
 		}

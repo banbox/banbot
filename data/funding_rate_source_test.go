@@ -364,9 +364,9 @@ func TestFundingRateSourceOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 			}
 			coreState, _ := core.NewState(context.Background())
 			t.Cleanup(coreState.Close)
-			var snap *config.Snapshot
+			var snap *config.Spec
 			if mode == "bt_no_kline_download" {
-				spec, loadErr := config.LoadRunSpec(&config.CmdArgs{
+				spec, loadErr := config.LoadSpec(&config.CmdArgs{
 					NoDefault:  true,
 					DataDir:    t.TempDir(),
 					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: [%q]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),
@@ -374,7 +374,7 @@ func TestFundingRateSourceOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 				if loadErr != nil {
 					t.Fatal(loadErr)
 				}
-				snap, loadErr = spec.RuntimeSnapshot()
+				snap, loadErr = spec.ForRuntime()
 				if loadErr != nil {
 					t.Fatal(loadErr)
 				}

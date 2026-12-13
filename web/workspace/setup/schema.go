@@ -15,7 +15,7 @@ func ConfigSchema() *jsonschema.Schema {
 	root.Description = "YAML field types for a Banbot run. Use backtest_preflight for merge rules and semantic validation."
 	root.Properties["config_version"] = &jsonschema.Schema{Type: "integer"}
 	root.Properties["run_policy"] = &jsonschema.Schema{
-		Type: "array", Items: yamlShape(reflect.TypeFor[config.PolicyV2](), map[reflect.Type]bool{}),
+		Type: "array", Items: yamlShape(reflect.TypeFor[config.RunPolicyConfig](), map[reflect.Type]bool{}),
 	}
 	for _, key := range []string{"data", "execution", "account_execution"} {
 		root.Properties[key] = &jsonschema.Schema{Type: "object"}

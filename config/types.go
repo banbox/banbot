@@ -35,88 +35,93 @@ var (
 
 // Config Is the root configuration structure 是根配置结构体
 type Config struct {
-	Name                  string                            `yaml:"name,omitempty" mapstructure:"name"`
-	Env                   string                            `yaml:"env,omitempty" mapstructure:"env"`
-	Leverage              float64                           `yaml:"leverage,omitempty" mapstructure:"leverage"`
-	MarginMode            string                            `yaml:"margin_mode,omitempty" mapstructure:"margin_mode"` // cross (default) | isolated; accounts.<n>.margin_mode and markets.<m>.margin_mode override it
-	LimitVolSecs          int                               `yaml:"limit_vol_secs,omitempty" mapstructure:"limit_vol_secs"`
-	PutLimitSecs          int                               `yaml:"put_limit_secs,omitempty" mapstructure:"put_limit_secs"`
-	AccountPullSecs       int                               `yaml:"account_pull_secs,omitempty" mapstructure:"account_pull_secs"`
-	Markets               map[string]*MarketConfig          `yaml:"markets,omitempty" mapstructure:"markets"`
-	Venues                map[string]map[string]interface{} `yaml:"venues,omitempty" mapstructure:"venues"`
-	BaseCurrency          string                            `yaml:"base_currency,omitempty" mapstructure:"base_currency"`
-	PeggedCurrencies      []string                          `yaml:"pegged_currencies,omitempty" mapstructure:"pegged_currencies"` // tokens priced 1:1 with base_currency (e.g. a stablecoin); only base_currency is par otherwise
-	OdBookTtl             int64                             `yaml:"odbook_ttl,omitempty" mapstructure:"odbook_ttl"`
-	StopEnterBars         int                               `yaml:"stop_enter_bars,omitempty" mapstructure:"stop_enter_bars"`
-	ConcurNum             int                               `yaml:"concur_num,omitempty" mapstructure:"concur_num"`
-	OrderType             string                            `yaml:"order_type,omitempty" mapstructure:"order_type"`
-	PreFire               float64                           `yaml:"prefire,omitempty" mapstructure:"prefire"`
-	MarginAddRate         float64                           `yaml:"margin_add_rate,omitempty" mapstructure:"margin_add_rate"`
-	ChargeOnBomb          bool                              `yaml:"charge_on_bomb,omitempty" mapstructure:"charge_on_bomb"`
-	TakeOverStrat         string                            `yaml:"take_over_strat,omitempty" mapstructure:"take_over_strat"`
-	CloseOnStuck          int                               `yaml:"close_on_stuck,omitempty" mapstructure:"close_on_stuck"`
-	StakeAmount           float64                           `yaml:"stake_amount,omitempty" mapstructure:"stake_amount"`
-	StakePct              float64                           `yaml:"stake_pct,omitempty" mapstructure:"stake_pct"`
-	MaxStakeAmt           float64                           `yaml:"max_stake_amt,omitempty" mapstructure:"max_stake_amt"`
-	OpenVolRate           float64                           `yaml:"open_vol_rate,omitempty" mapstructure:"open_vol_rate"`
-	MinOpenRate           float64                           `yaml:"min_open_rate,omitempty" mapstructure:"min_open_rate"`
-	BTNetCost             float64                           `yaml:"bt_net_cost,omitempty" mapstructure:"bt_net_cost"`
-	BTLegacyIntrabar      bool                              `yaml:"bt_legacy_intrabar,omitempty" mapstructure:"bt_legacy_intrabar"`
-	BTLegacyOrderMetrics  bool                              `yaml:"bt_legacy_order_metrics,omitempty" mapstructure:"bt_legacy_order_metrics"`
-	BTLegacyWallet        bool                              `yaml:"bt_legacy_wallet_price,omitempty" mapstructure:"bt_legacy_wallet_price"`
-	BTNoKlineDownload     bool                              `yaml:"bt_no_kline_download,omitempty" mapstructure:"bt_no_kline_download"`
-	BTStrict              bool                              `yaml:"bt_strict,omitempty" mapstructure:"bt_strict"`
-	BTRecordSignals       bool                              `yaml:"bt_record_signals,omitempty" mapstructure:"bt_record_signals"`
-	BTSlippageBps         float64                           `yaml:"bt_slippage_bps,omitempty" mapstructure:"bt_slippage_bps"`                   // 053: one-sided adverse slippage (bp) on market/stop fills in backtests, 0=off
-	BTFundingApr          float64                           `yaml:"bt_funding_apr,omitempty" mapstructure:"bt_funding_apr"`                     // 055/level 15: bilateral symmetric approximate funding rate for linear contract positions in backtests, percent per year (10 = +10%/y: longs pay, shorts receive; inverse skipped); 0=off
-	BTLegacyApproxFunding bool                              `yaml:"bt_legacy_approx_funding,omitempty" mapstructure:"bt_legacy_approx_funding"` // level 15: true restores pre-level-15 unilateral long-only bt_funding_apr charging (shorts neither pay nor receive)
-	BTBarOrderSeed        uint64                            `yaml:"bt_bar_order_seed,omitempty" mapstructure:"bt_bar_order_seed"`               // 112: salt of the neutral per-bar symbol priority hash(bar time, symbol, seed) used by every backtest when several symbols are due on the same bar (default 0)
-	BTGapBars             int                               `yaml:"bt_gap_bars,omitempty" mapstructure:"bt_gap_bars"`                           // backtest data-gap guard: >N missing bars between two bars of a symbol force-closes its open orders at the last known price (0=off)
-	BTDelistPenaltyBps    float64                           `yaml:"bt_delist_penalty_bps,omitempty" mapstructure:"bt_delist_penalty_bps"`       // 071: extra adverse bp on a delist exit (data never resumes), on top of bt_slippage_bps; 0=off
-	BTFreshEquity         *bool                             `yaml:"bt_fresh_equity,omitempty" mapstructure:"bt_fresh_equity"`                   // 162/12: the logged equity curve (plots, daily equity, drawdown, Ulcer) and the bankruptcy check sum the open orders' profit now instead of the wallet's cached UnrealizedPOL (which keeps orders closed after its last refresh). Default on (nil=true); false only reproduces the pre-level-12 curve metrics for comparison
-	BTGapMinHours         float64                           `yaml:"bt_gap_min_hours,omitempty" mapstructure:"bt_gap_min_hours"`                 // the hole must also exceed this many hours (default 48)
-	BTRulesBeforeFirst    string                            `yaml:"bt_rules_before_first,omitempty" mapstructure:"bt_rules_before_first"`       // level 18: what a backtest applies at times before the earliest stored rule version of an instrument: relaxed (default; tick/lot rounding stay, min_qty/min_notional refusals are dropped or lowered to the floors below) or earliest (the oldest stored version as it is)
-	BTRulesFloorNotional  float64                           `yaml:"bt_rules_floor_notional,omitempty" mapstructure:"bt_rules_floor_notional"`   // level 18: relaxed only: minimum order value (quote currency) applied before the first version, never above the version's own minimum; 0 = none
-	BTRulesFloorQty       float64                           `yaml:"bt_rules_floor_qty,omitempty" mapstructure:"bt_rules_floor_qty"`             // level 18: relaxed only: minimum order quantity applied before the first version, never above the version's own minimum; 0 = none
-	HistoricalCoverage    *HistoricalCoverageConfig         `yaml:"historical_coverage,omitempty" mapstructure:"historical_coverage"`
-	RelaySimUnFinish      bool                              `yaml:"relay_sim_unfinish,omitempty" mapstructure:"relay_sim_unfinish"`
-	NTPLangCode           string                            `yaml:"ntp_lang_code,omitempty" mapstructure:"ntp_lang_code"`
-	ShowLangCode          string                            `yaml:"show_lang_code,omitempty" mapstructure:"show_lang_code"`
-	DisplayTimezone       string                            `yaml:"display_timezone,omitempty" mapstructure:"display_timezone"`
-	BTInLive              *BtInLiveConfig                   `yaml:"bt_in_live,omitempty" mapstructure:"bt_in_live"`
-	OrderBarMax           int                               `yaml:"order_bar_max,omitempty" mapstructure:"order_bar_max"`
-	MaxOpenOrders         int                               `yaml:"max_open_orders,omitempty" mapstructure:"max_open_orders"`
-	MaxSimulOpen          int                               `yaml:"max_simul_open,omitempty" mapstructure:"max_simul_open"`
-	OrderGuard            *OrderGuardConfig                 `yaml:"order_guard,omitempty" mapstructure:"order_guard"`
-	WalletAmounts         map[string]float64                `yaml:"wallet_amounts,omitempty" mapstructure:"wallet_amounts"`
+	Name                  string                            `yaml:"name,omitempty" mapstructure:"name" doc:"Robot name, used to tell robots apart in notifications." doc_zh:"机器人名称，用于在消息通知中区分不同机器人"`
+	Env                   string                            `yaml:"env,omitempty" mapstructure:"env" schema:"default=dry_run enum=prod|test|dry_run" doc:"Run environment: prod (production network), test (testnet), dry_run (simulated live trading)." doc_zh:"运行环境：prod 生产网络，test 测试网络，dry_run 模拟实盘交易"`
+	Leverage              float64                           `yaml:"leverage,omitempty" mapstructure:"leverage" schema:"min=0" doc:"Leverage multiple; only margined (contract) markets use it." doc_zh:"杠杆倍数，仅合约市场有效"`
+	MarginMode            string                            `yaml:"margin_mode,omitempty" mapstructure:"margin_mode" doc:"Contract margin mode: cross (default) or isolated; accounts.<name>.margin_mode and markets.<label>.margin_mode override it; spot ignores it." doc_zh:"合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.<名>.margin_mode、markets.<标签>.margin_mode 覆盖；现货忽略"` // cross (default) | isolated; accounts.<n>.margin_mode and markets.<m>.margin_mode override it
+	LimitVolSecs          int                               `yaml:"limit_vol_secs,omitempty" mapstructure:"limit_vol_secs" schema:"default=10 min=0" doc:"Expiry in seconds of the order-book price taken by volume." doc_zh:"按成交量取订单簿价格的过期时间，单位：秒"`
+	PutLimitSecs          int                               `yaml:"put_limit_secs,omitempty" mapstructure:"put_limit_secs" schema:"default=180 min=0" doc:"Only limit orders expected to fill within this many seconds are sent to the venue (ignored by the execution live path)." doc_zh:"在此预期时间内能成交的限价单才提交到交易所，单位：秒（execution 实盘路径忽略）"`
+	AccountPullSecs       int                               `yaml:"account_pull_secs,omitempty" mapstructure:"account_pull_secs" schema:"default=60 min=0" doc:"Interval in seconds of the periodic account balance and position refresh." doc_zh:"定期更新账户余额和持仓的间隔秒数"`
+	Markets               map[string]*MarketConfig          `yaml:"markets,omitempty" mapstructure:"markets" doc:"Markets of the run, keyed by label (^[a-z][a-z0-9_]*$): where data comes from, where orders go, which rule profile applies." doc_zh:"运行实例的市场，键为标签（^[a-z][a-z0-9_]*$）：行情来源、下单场所、规则 profile"`
+	Venues                map[string]map[string]interface{} `yaml:"venues,omitempty" mapstructure:"venues" doc:"Per-venue banexg options keyed by venue id (proxy, fees, timeouts ...); markets.<label>.options overlays them." doc_zh:"按场所 id 的 banexg 参数（代理、费用、超时等）；markets.<标签>.options 叠加其上"`
+	BaseCurrency          string                            `yaml:"base_currency,omitempty" mapstructure:"base_currency" doc:"Currency the account is denominated in; derived from the markets quote when all agree." doc_zh:"账户计价币；所有市场 quote 一致时可省略"`
+	PeggedCurrencies      []string                          `yaml:"pegged_currencies,omitempty" mapstructure:"pegged_currencies" doc:"Tokens priced 1:1 with base_currency (for example a stablecoin); only base_currency is par otherwise." doc_zh:"与 base_currency 1:1 的币种（如稳定币）；省略时只有 base_currency 视为平价"` // tokens priced 1:1 with base_currency (e.g. a stablecoin); only base_currency is par otherwise
+	OdBookTtl             int64                             `yaml:"odbook_ttl,omitempty" mapstructure:"odbook_ttl" schema:"default=500 min=0" doc:"Order-book expiry in milliseconds (ignored by the execution live path)." doc_zh:"订单簿过期时间，单位毫秒（execution 实盘路径忽略）"`
+	StopEnterBars         int                               `yaml:"stop_enter_bars,omitempty" mapstructure:"stop_enter_bars" schema:"min=0" doc:"Cancel a limit entry that is still unfilled after this many bars; 0 disables." doc_zh:"限价入场单超过多少个蜡烛未成交则取消入场，0 不启用"`
+	ConcurNum             int                               `yaml:"concur_num,omitempty" mapstructure:"concur_num" schema:"default=2 min=0" doc:"Concurrent kline downloads (symbols at once)." doc_zh:"标的K线并发下载数"`
+	OrderType             string                            `yaml:"order_type,omitempty" mapstructure:"order_type" doc:"Entry order type: market or limit." doc_zh:"下单类型：market 市价单，limit 限价单"`
+	PreFire               float64                           `yaml:"prefire,omitempty" mapstructure:"prefire" schema:"min=0" doc:"Fire the bar early, when this fraction of the bar time is left (0 = at bar close)." doc_zh:"在 bar 即将完成时提前触发的比例，0 表示收盘触发"`
+	MarginAddRate         float64                           `yaml:"margin_add_rate,omitempty" mapstructure:"margin_add_rate" schema:"default=0.66" doc:"Deprecated and ignored (no margin is added); a non-default value logs a warning." doc_zh:"已废弃，不追加保证金；非默认值会告警"`
+	ChargeOnBomb          bool                              `yaml:"charge_on_bomb,omitempty" mapstructure:"charge_on_bomb" doc:"Backtest: top the wallet up automatically after a liquidation and keep running." doc_zh:"回测爆仓时自动充值继续回测"`
+	TakeOverStrat         string                            `yaml:"take_over_strat,omitempty" mapstructure:"take_over_strat" doc:"Live: the strategy that takes over orders the user opened by hand; empty = none." doc_zh:"实盘时接管用户开单的策略，默认为空"`
+	CloseOnStuck          int                               `yaml:"close_on_stuck,omitempty" mapstructure:"close_on_stuck" schema:"default=20 min=0" doc:"Live: close every position when no kline arrived for this many minutes." doc_zh:"超时多少分钟未收到K线时自动全部平仓（仅实盘）"`
+	StakeAmount           float64                           `yaml:"stake_amount,omitempty" mapstructure:"stake_amount" schema:"min=0" doc:"Default amount per order in base currency; lower priority than stake_pct." doc_zh:"单笔订单默认本金，优先级低于 stake_pct"`
+	StakePct              float64                           `yaml:"stake_pct,omitempty" mapstructure:"stake_pct" schema:"min=0" doc:"Amount per order as a percentage of equity (notional); overrides stake_amount." doc_zh:"单笔开单金额占权益的百分比（名义价值）"`
+	MaxStakeAmt           float64                           `yaml:"max_stake_amt,omitempty" mapstructure:"max_stake_amt" schema:"min=0" doc:"Upper bound of one order amount; effective only when stake_pct is set." doc_zh:"单笔上限，仅 stake_pct 有值时有效"`
+	OpenVolRate           float64                           `yaml:"open_vol_rate,omitempty" mapstructure:"open_vol_rate" schema:"default=1 min=0" doc:"Maximum order quantity as a multiple of the average candle volume when no quantity is given." doc_zh:"未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值"`
+	MinOpenRate           float64                           `yaml:"min_open_rate,omitempty" mapstructure:"min_open_rate" schema:"default=0.5 min=0" doc:"An order is allowed when balance / stake amount is at least this ratio." doc_zh:"余额不足单笔金额时，余额/单笔金额高于此比率允许开单"`
+	BTNetCost             float64                           `yaml:"bt_net_cost,omitempty" mapstructure:"bt_net_cost" schema:"default=15 min=0" doc:"Backtest order latency in seconds, usable to simulate slippage." doc_zh:"回测时下单延迟，可用于模拟滑点，单位：秒"`
+	BTLegacyIntrabar      bool                              `yaml:"bt_legacy_intrabar,omitempty" mapstructure:"bt_legacy_intrabar" doc:"Keep the legacy intra-bar price path when comparing with historical results." doc_zh:"对比历史结果时保留旧版 bar 内价格路径"`
+	BTLegacyOrderMetrics  bool                              `yaml:"bt_legacy_order_metrics,omitempty" mapstructure:"bt_legacy_order_metrics" doc:"Keep the legacy order drawdown statistics when comparing with historical results." doc_zh:"对比历史结果时保留旧版订单回撤统计"`
+	BTLegacyWallet        bool                              `yaml:"bt_legacy_wallet_price,omitempty" mapstructure:"bt_legacy_wallet_price" doc:"Keep the legacy margin valuation time when comparing with historical results." doc_zh:"对比历史结果时保留旧版保证金估值时点"`
+	BTNoKlineDownload     bool                              `yaml:"bt_no_kline_download,omitempty" mapstructure:"bt_no_kline_download" doc:"Backtest: forbid implicit kline downloads; strict historical replay additionally needs historical_coverage." doc_zh:"回测是否禁止隐式 K 线下载；严格历史回放还需要 historical_coverage"`
+	BTStrict              bool                              `yaml:"bt_strict,omitempty" mapstructure:"bt_strict" doc:"Strict backtest mode (replay coverage / compatible wallet semantics)." doc_zh:"严格回测模式（重放覆盖/兼容钱包语义）"`
+	BTRecordSignals       bool                              `yaml:"bt_record_signals,omitempty" mapstructure:"bt_record_signals" doc:"Backtest: record every strategy signal in the report." doc_zh:"回测时记录全部策略信号"`
+	BTSlippageBps         float64                           `yaml:"bt_slippage_bps,omitempty" mapstructure:"bt_slippage_bps" schema:"min=0" doc:"Backtest: one-sided adverse slippage in basis points on market and stop fills; 0 = off." doc_zh:"回测市价/止损成交的单边不利滑点（基点），0 关闭"`                                                                                                                        // 053: one-sided adverse slippage (bp) on market/stop fills in backtests, 0=off
+	BTFundingApr          float64                           `yaml:"bt_funding_apr,omitempty" mapstructure:"bt_funding_apr" doc:"Backtest: approximate funding rate of linear contract positions in percent per year (positive: longs pay, shorts receive); 0 = off." doc_zh:"回测线性合约持仓的近似资金费率（年化百分比，正数多头付空头收），0 关闭"`                                                                                  // 055/level 15: bilateral symmetric approximate funding rate for linear contract positions in backtests, percent per year (10 = +10%/y: longs pay, shorts receive; inverse skipped); 0=off
+	BTLegacyApproxFunding bool                              `yaml:"bt_legacy_approx_funding,omitempty" mapstructure:"bt_legacy_approx_funding" doc:"Restore the unilateral long-only bt_funding_apr charging of earlier versions." doc_zh:"恢复旧版仅多头单边计费的 bt_funding_apr"`                                                                                                                             // level 15: true restores pre-level-15 unilateral long-only bt_funding_apr charging (shorts neither pay nor receive)
+	BTBarOrderSeed        uint64                            `yaml:"bt_bar_order_seed,omitempty" mapstructure:"bt_bar_order_seed" doc:"Salt of the neutral per-bar symbol priority hash used when several symbols are due on the same bar." doc_zh:"同一根 bar 多品种处理顺序 hash(bar时间, 品种, 盐) 的盐"`                                                                                                           // 112: salt of the neutral per-bar symbol priority hash(bar time, symbol, seed) used by every backtest when several symbols are due on the same bar (default 0)
+	BTGapBars             int                               `yaml:"bt_gap_bars,omitempty" mapstructure:"bt_gap_bars" schema:"min=0" doc:"Backtest data-gap guard: more than N missing bars between two bars of a symbol force-closes its open orders at the last known price; 0 = off." doc_zh:"回测数据缺口保护：同一品种两根 bar 间缺失超过 N 根时按最后已知价强平，0 关闭"`                                                        // backtest data-gap guard: >N missing bars between two bars of a symbol force-closes its open orders at the last known price (0=off)
+	BTDelistPenaltyBps    float64                           `yaml:"bt_delist_penalty_bps,omitempty" mapstructure:"bt_delist_penalty_bps" schema:"min=0" doc:"Extra adverse basis points on a delist exit, on top of bt_slippage_bps; 0 = off." doc_zh:"退市退出时在 bt_slippage_bps 之外额外的不利基点，0 关闭"`                                                                                                       // 071: extra adverse bp on a delist exit (data never resumes), on top of bt_slippage_bps; 0=off
+	BTFreshEquity         *bool                             `yaml:"bt_fresh_equity,omitempty" mapstructure:"bt_fresh_equity" doc:"Backtest equity curve and bankruptcy check use the open orders profit now (default on); false reproduces the pre-level-12 curve." doc_zh:"回测权益曲线与破产检查按持仓当前收益计算（默认开）；false 复现旧版曲线"`                                                                                 // 162/12: the logged equity curve (plots, daily equity, drawdown, Ulcer) and the bankruptcy check sum the open orders' profit now instead of the wallet's cached UnrealizedPOL (which keeps orders closed after its last refresh). Default on (nil=true); false only reproduces the pre-level-12 curve metrics for comparison
+	BTGapMinHours         float64                           `yaml:"bt_gap_min_hours,omitempty" mapstructure:"bt_gap_min_hours" schema:"min=0" doc:"The data hole must also exceed this many hours (default 48)." doc_zh:"数据缺口还须超过的小时数（默认48）"`                                                                                                                                                        // the hole must also exceed this many hours (default 48)
+	BTRulesBeforeFirst    string                            `yaml:"bt_rules_before_first,omitempty" mapstructure:"bt_rules_before_first" schema:"enum=relaxed|earliest" doc:"Rules applied before the earliest stored rule version of an instrument: relaxed (default; keep tick/lot rounding, drop minimums) or earliest." doc_zh:"早于品种最早已存规则版本的时点：relaxed(默认，保留步长，去掉最小数量与最小成交额)/earliest(沿用最早版本)"` // level 18: what a backtest applies at times before the earliest stored rule version of an instrument: relaxed (default; tick/lot rounding stay, min_qty/min_notional refusals are dropped or lowered to the floors below) or earliest (the oldest stored version as it is)
+	BTRulesFloorNotional  float64                           `yaml:"bt_rules_floor_notional,omitempty" mapstructure:"bt_rules_floor_notional" schema:"min=0" doc:"relaxed only: lower bound of the minimum order value applied before the first version; 0 = none." doc_zh:"relaxed 时最小成交额的下限，0=去掉"`                                                                                                  // level 18: relaxed only: minimum order value (quote currency) applied before the first version, never above the version's own minimum; 0 = none
+	BTRulesFloorQty       float64                           `yaml:"bt_rules_floor_qty,omitempty" mapstructure:"bt_rules_floor_qty" schema:"min=0" doc:"relaxed only: lower bound of the minimum order quantity applied before the first version; 0 = none." doc_zh:"relaxed 时最小数量的下限，0=去掉"`                                                                                                          // level 18: relaxed only: minimum order quantity applied before the first version, never above the version's own minimum; 0 = none
+	HistoricalCoverage    *HistoricalCoverageConfig         `yaml:"historical_coverage,omitempty" mapstructure:"historical_coverage" doc:"Strict historical replay coverage declaration (see historical_coverage in the reference)." doc_zh:"严格历史回放的覆盖声明"`
+	RelaySimUnFinish      bool                              `yaml:"relay_sim_unfinish,omitempty" mapstructure:"relay_sim_unfinish" doc:"When trading a new symbol, relay the orders still open at the start time." doc_zh:"交易新品种时是否从开始时间未平仓订单接力开始交易"`
+	NTPLangCode           string                            `yaml:"ntp_lang_code,omitempty" mapstructure:"ntp_lang_code" schema:"default=none" doc:"NTP real-time sync: none (default) or zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global." doc_zh:"ntp 真实时间同步，默认 none 不启用"`
+	ShowLangCode          string                            `yaml:"show_lang_code,omitempty" mapstructure:"show_lang_code" schema:"default=zh-CN enum=zh-CN|en-US" doc:"Display language: zh-CN or en-US." doc_zh:"显示语言代码：zh-CN 或 en-US"`
+	DisplayTimezone       string                            `yaml:"display_timezone,omitempty" mapstructure:"display_timezone" doc:"Timezone name used to display and parse calendar times; empty = the host timezone." doc_zh:"展示时区；省略使用服务端本地时区"`
+	BTInLive              *BtInLiveConfig                   `yaml:"bt_in_live,omitempty" mapstructure:"bt_in_live" schema:"init" doc:"Removed: setting it only logs a warning." doc_zh:"已删除：配置后仅告警"`
+	OrderBarMax           int                               `yaml:"order_bar_max,omitempty" mapstructure:"order_bar_max" schema:"default=500 min=0" doc:"Maximum number of bars simulated backward when looking for orders open at the start time." doc_zh:"查找开始时间未平仓订单向前模拟的最大 bar 数量"`
+	MaxOpenOrders         int                               `yaml:"max_open_orders,omitempty" mapstructure:"max_open_orders" schema:"min=0" doc:"Global maximum number of open orders; 0 = unlimited." doc_zh:"全局最大未平仓订单数，0 不限制"`
+	MaxSimulOpen          int                               `yaml:"max_simul_open,omitempty" mapstructure:"max_simul_open" schema:"min=0" doc:"Maximum number of orders opened on one bar at the same time." doc_zh:"在一个bar上最大同时打开订单数量"`
+	OrderGuard            *OrderGuardConfig                 `yaml:"order_guard,omitempty" mapstructure:"order_guard" doc:"Live order-submission safety policy of every execution account; zero fields take the defaults." doc_zh:"实盘下单安全策略；零值取默认"`
+	WalletAmounts         map[string]float64                `yaml:"wallet_amounts,omitempty" mapstructure:"wallet_amounts" doc:"Backtest wallet balances keyed by currency code." doc_zh:"回测钱包余额，按币种代码"`
 	// FxRates are fixed currency conversion rates, "FROM/TO": rate (1 FROM = rate TO), for pairs no stored price
 	// series covers (e.g. a peg). A pair with neither a fixed rate nor a price is unavailable, never assumed.
-	FxRates         map[string]float64                `yaml:"fx_rates,omitempty" mapstructure:"fx_rates"`
-	DrawBalanceOver float64                           `yaml:"draw_balance_over,omitempty" mapstructure:"draw_balance_over"`
-	FatalStop       map[string]float64                `yaml:"fatal_stop,omitempty" mapstructure:"fatal_stop"`
-	FatalStopHours  int                               `yaml:"fatal_stop_hours,omitempty" mapstructure:"fatal_stop_hours"`
-	TimeRangeRaw    string                            `yaml:"timerange,omitempty" mapstructure:"timerange"`
-	TimeStart       string                            `yaml:"time_start,omitempty" mapstructure:"time_start"`
-	TimeEnd         string                            `yaml:"time_end,omitempty" mapstructure:"time_end"`
-	TimeRange       *TimeTuple                        `yaml:"-" json:"-" mapstructure:"-"`
-	TimeFrames      string                            `yaml:"timeframes" mapstructure:"timeframes"`
-	RunTimeframes   []string                          `yaml:"run_timeframes,omitempty,flow" mapstructure:"run_timeframes"`
-	KlineSource     string                            `yaml:"kline_source,omitempty" mapstructure:"kline_source"`
-	WatchJobs       map[string][]string               `yaml:"watch_jobs,omitempty" mapstructure:"watch_jobs"`
-	RunPolicy       []*RunPolicyConfig                `yaml:"run_policy,omitempty" mapstructure:"run_policy"`
-	StratPerf       *StratPerfConfig                  `yaml:"strat_perf,omitempty" mapstructure:"strat_perf"`
-	Pairs           []string                          `yaml:"pairs,omitempty,flow" mapstructure:"pairs"`
-	PairMgr         *PairMgrConfig                    `yaml:"pairmgr,omitempty" mapstructure:"pairmgr"`
-	PairFilters     []*CommonPairFilter               `yaml:"pairlists,omitempty" mapstructure:"pairlists"`
-	Accounts        map[string]*AccountConfig         `yaml:"accounts,omitempty" mapstructure:"accounts,omitempty"`
-	Database        *DatabaseConfig                   `yaml:"database,omitempty" mapstructure:"database"`
-	SpiderAddr      string                            `yaml:"spider_addr,omitempty" mapstructure:"spider_addr"`
-	APIServer       *APIServerConfig                  `yaml:"api_server,omitempty" mapstructure:"api_server"`
-	RPCChannels     map[string]map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels"`
-	Mail            *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail"`
-	Webhook         map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook"`
-	SignalPush      *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push"`
-	LLMModels       map[string]*LLMModelConfig        `yaml:"llm_models" mapstructure:"llm_models"`
+	FxRates         map[string]float64  `yaml:"fx_rates,omitempty" mapstructure:"fx_rates" doc:"Fixed conversion rates \"FROM/TO\": rate (1 FROM = rate TO) for pairs no stored price series covers." doc_zh:"固定汇率 \"FROM/TO\": 数值，用于没有行情序列覆盖的币对"`
+	DrawBalanceOver float64             `yaml:"draw_balance_over,omitempty" mapstructure:"draw_balance_over" schema:"min=0" doc:"Backtest: the part of the balance above this value is withdrawn and no longer traded; 0 = off." doc_zh:"回测余额超过此值时超出部分自动提现，不再用于交易"`
+	FatalStop       map[string]float64  `yaml:"fatal_stop,omitempty" mapstructure:"fatal_stop" doc:"Global stop-loss: when the loss over a period reaches the limit, entering is forbidden (key: minutes, value: loss rate)." doc_zh:"全局止损：某周期内损失达到限制时禁止下单（键：分钟数，值：损失比例）"`
+	FatalStopHours  int                 `yaml:"fatal_stop_hours,omitempty" mapstructure:"fatal_stop_hours" schema:"default=8 min=0" doc:"Hours entering stays forbidden after the global stop fired." doc_zh:"触发全局止损时禁止开单的小时"`
+	TimeRangeRaw    string              `yaml:"timerange,omitempty" mapstructure:"timerange" doc:"Alternative to time_start/time_end: START-END; never together with them." doc_zh:"time_start/time_end 的替代写法，不能同时声明"`
+	TimeStart       string              `yaml:"time_start,omitempty" mapstructure:"time_start" doc:"Start of the data range; timestamp, date or datetime." doc_zh:"数据起始时间，支持时间戳、日期、日期时间"`
+	TimeEnd         string              `yaml:"time_end,omitempty" mapstructure:"time_end" doc:"End of the data range; defaults to now." doc_zh:"数据结束时间，省略为当前时间"`
+	TimeRange       *TimeTuple          `yaml:"-" json:"-" mapstructure:"-"`
+	TimeFrames      string              `yaml:"timeframes" mapstructure:"timeframes" doc:"Legacy comma separated timeframes; prefer run_timeframes." doc_zh:"旧版逗号分隔周期写法，优先使用 run_timeframes"`
+	RunTimeframes   []string            `yaml:"run_timeframes,omitempty,flow" mapstructure:"run_timeframes" doc:"Timeframes the robot may run; a strategy picks the smallest fitting one. Lower priority than run_policy." doc_zh:"机器人允许运行的时间周期；策略选取其中适合的最小周期，优先级低于 run_policy"`
+	KlineSource     string              `yaml:"kline_source,omitempty" mapstructure:"kline_source" doc:"Legacy reserved field; the current entries do not select a data source with it." doc_zh:"旧版保留字段，当前入口不使用"`
+	WatchJobs       map[string][]string `yaml:"watch_jobs,omitempty" mapstructure:"watch_jobs" doc:"Reserved map of extra watched jobs." doc_zh:"保留的额外观察任务映射"`
+	Policies        []*RunPolicyConfig  `yaml:"run_policy,omitempty" mapstructure:"run_policy" doc:"The strategies to run; several strategies, or several parameter versions of one, can run together. engine selects time_series (default) or factor." doc_zh:"运行的策略，可同时运行多个；engine 选择 time_series（默认）或 factor"` // every strategy of the run; Engine says which engine runs it
+	Data            map[string]any      `yaml:"data,omitempty" mapstructure:"data" doc:"Factor engine data-source overrides." doc_zh:"因子引擎数据源覆盖"`                                                                                                                                                                 // factor engine: data source overrides (see advanced.go)
+	Execution       map[string]any      `yaml:"execution,omitempty" mapstructure:"execution" doc:"Factor engine execution overrides." doc_zh:"因子引擎执行覆盖"`                                                                                                                                                          // factor engine: execution overrides
+	// AccountExecution holds the factor execution keys written under accounts.<name>, split from the account
+	// entry at load time so AccountConfig stays the trading account.
+	AccountExecution map[string]map[string]any         `yaml:"-" mapstructure:"-"`
+	StratPerf        *StratPerfConfig                  `yaml:"strat_perf,omitempty" mapstructure:"strat_perf" schema:"init" doc:"Strategy performance based position-size adjustment." doc_zh:"按策略近期表现调整仓位"`
+	Pairs            []string                          `yaml:"pairs,omitempty,flow" mapstructure:"pairs" doc:"Pairs to trade; their market no longer uses universe/pairlists (unless pairmgr.force_filters)." doc_zh:"给定交易币种；归属的市场不再使用 universe/pairlists（除非 pairmgr.force_filters）"`
+	PairMgr          *PairMgrConfig                    `yaml:"pairmgr,omitempty" mapstructure:"pairmgr" schema:"init" doc:"Pair manager: refresh schedule and rotation behavior of the selected pairs." doc_zh:"交易对管理：刷新计划与轮换行为"`
+	PairFilters      []*CommonPairFilter               `yaml:"pairlists,omitempty" mapstructure:"pairlists" doc:"Pair filters applied from top to bottom." doc_zh:"交易对过滤器，从上到下逐个应用"`
+	Accounts         map[string]*AccountConfig         `yaml:"accounts,omitempty" mapstructure:"accounts,omitempty" doc:"Trading accounts keyed by name; one account belongs to one trading venue." doc_zh:"交易账户，按名称；一个账户绑定一个交易场所"`
+	Database         *DatabaseConfig                   `yaml:"database,omitempty" mapstructure:"database" doc:"Database connection and tuning." doc_zh:"数据库配置"`
+	SpiderAddr       string                            `yaml:"spider_addr,omitempty" mapstructure:"spider_addr" schema:"default=127.0.0.1:6789" doc:"Address of the spider (data crawler) listener." doc_zh:"爬虫监听的端口和地址"`
+	APIServer        *APIServerConfig                  `yaml:"api_server,omitempty" mapstructure:"api_server" doc:"API server through which the robot is controlled externally." doc_zh:"供外部通过 api 控制机器人的服务"`
+	RPCChannels      map[string]map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels" doc:"Notification channels keyed by name (type: telegram, wework, ...)." doc_zh:"消息通知渠道，按名称"`
+	Mail             *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail" doc:"Mail sender settings." doc_zh:"发送邮件配置"`
+	Webhook          map[string]map[string]string      `yaml:"webhook,omitempty" mapstructure:"webhook" doc:"Webhook message settings keyed by message type." doc_zh:"发送消息的 webhook 配置"`
+	SignalPush       *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push" doc:"Push filled live order legs to a bansite signal (copy trading); only for live env prod/test." doc_zh:"实盘订单成交后推送到 bansite 信号，供跟单使用"`
+	LLMModels        map[string]*LLMModelConfig        `yaml:"llm_models" mapstructure:"llm_models" doc:"LLM model definitions (name, extend, api_type, api_key, base_url ...)." doc_zh:"LLM 模型定义"`
 }
 
 // OrderGuardConfig is the live order-submission safety policy of every execution account (see
@@ -155,10 +160,20 @@ type RunPolicyConfig struct {
 	Roll          string                        `yaml:"roll,omitempty" mapstructure:"roll"` // position policy at a contract roll: auto (default) / manual / close_only
 	Params        map[string]float64            `yaml:"params,omitempty" mapstructure:"params"`
 	PairParams    map[string]map[string]float64 `yaml:"pair_params,omitempty" mapstructure:"pair_params"`
-	More          map[string]interface{}        `yaml:",inline" mapstructure:",remain"`
-	defs          map[string]*core.Param
-	Score         float64 `yaml:"-" mapstructure:"-"`
-	Index         int     `yaml:"-" mapstructure:"-"` // index in run_policy array
+	// Engine selects the engine that runs the policy: time_series (default) or factor. Only an explicit
+	// engine opts into the id/account/capital_weight/factor semantics; a policy without one keeps its open More map.
+	Engine         string   `yaml:"engine,omitempty" mapstructure:"engine"`
+	StrategyID     string   `yaml:"id,omitempty" mapstructure:"id"`
+	Account        string   `yaml:"account,omitempty" mapstructure:"account"`
+	CapitalWeight  *float64 `yaml:"capital_weight,omitempty" mapstructure:"capital_weight"`
+	ExplicitEngine bool     `yaml:"-" mapstructure:"-"`
+	// Factor holds the factor-engine keys (archive, chunks, portfolio ...) of a factor policy. They are written
+	// flat in run_policy[]; the loader moves them here and MarshalYAML writes them back flat.
+	Factor map[string]any         `yaml:"-" mapstructure:"-"`
+	More   map[string]interface{} `yaml:",inline" mapstructure:",remain"`
+	defs   map[string]*core.Param
+	Score  float64 `yaml:"-" mapstructure:"-"`
+	Index  int     `yaml:"-" mapstructure:"-"` // index in run_policy array
 }
 
 // BadParamError represents a strategy parameter constraint violation raised via
@@ -384,7 +399,6 @@ type AccountConfig struct {
 	Test          *ApiSecretConfig         `yaml:"test,omitempty" mapstructure:"test"`
 	NoTrade       bool                     `yaml:"no_trade,omitempty" mapstructure:"no_trade"`
 	StakeRate     float64                  `yaml:"stake_rate,omitempty" mapstructure:"stake_rate"`       // Multiple of billing amount relative to benchmark  相对基准的开单金额倍数
-	StakePctAmt   float64                  `yaml:"-"`                                                    // The amount currently allowed when billing by percentage按百分比开单时，当前允许的金额
 	MaxStakeAmt   float64                  `yaml:"max_stake_amt,omitempty" mapstructure:"max_stake_amt"` // Maximum amount allowed for a single transaction 允许的单笔最大金额
 	Leverage      float64                  `yaml:"leverage,omitempty" mapstructure:"leverage"`
 	MarginMode    string                   `yaml:"margin_mode,omitempty" mapstructure:"margin_mode"` // overrides the root margin_mode for this account

@@ -196,7 +196,7 @@ func newRebalanceTestHarness(t *testing.T, equity float64, specs []symbolSpec) *
 	}
 
 	prices := marketstate.NewPriceState()
-	stratState := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symState})
+	stratState := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symState})
 	metrics := &AccountMetrics{Equity: equity, Available: equity, Valid: true}
 	owner := new(int)
 	if bindErr := stratState.BindAccountMetrics(owner, "default", func(string) AccountMetrics {

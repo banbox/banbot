@@ -197,7 +197,7 @@ type configEditApplyOut struct {
 }
 
 func (h *apiHandlers) configEditPath(cfg *config.Config, account string) string {
-	if h.deps.Config == nil || h.deps.Config.DataDir == "" || cfg.APIServer == nil {
+	if h.deps.Config == nil || h.deps.Config.DataDir() == "" || cfg.APIServer == nil {
 		return ""
 	}
 	if acct := h.deps.AccountConfigs()[account]; acct == nil || acct.NoTrade {
@@ -206,7 +206,7 @@ func (h *apiHandlers) configEditPath(cfg *config.Config, account string) string 
 	// Only the operator-selected restart command consumes this account's overlay.
 	identity, _ := json.Marshal([]any{cfg.Name, cfg.Env, cfg.MarketLabels(), cfg.APIServer.BindIPAddr, cfg.APIServer.Port, account})
 	digest := sha256.Sum256(identity)
-	dir, err := filepath.Abs(h.deps.Config.DataDir)
+	dir, err := filepath.Abs(h.deps.Config.DataDir())
 	if err != nil {
 		return ""
 	}

@@ -365,7 +365,7 @@ func TestRuntimeSyncMarketsJoinsDataVenueAndBrokerOnOneSID(t *testing.T) {
 func TestRuntimeSyncMarketsResolvesConfiguredPairNames(t *testing.T) {
 	f := newMultiMarketFixture(t, func(cfg *config.Config, _ *Options) {
 		cfg.Pairs = []string{"BTC", "AAPL", "600000.SH"}
-		cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "fixture", Markets: []string{"crypto"}, Pairs: []string{"ETH"}}}
+		cfg.Policies = []*config.RunPolicyConfig{{Name: "fixture", Markets: []string{"crypto"}, Pairs: []string{"ETH"}}}
 	})
 	// the catalog is empty before the sync: the names as written cannot be published yet
 	if got := f.rt.Core.AdmissionPairs(); len(got) != 0 {
@@ -391,7 +391,7 @@ func TestRuntimeSyncMarketsResolvesConfiguredPairNames(t *testing.T) {
 	if f.rt.Core.PairEnabled(f.instrument(t, "ETH/USDT:USDT").ID) {
 		t.Fatal("an instrument outside the configured pairs is enabled")
 	}
-	if got := f.rt.Config.View().RunPolicy[0].Pairs; !slices.Equal(got, []string{"ETH/USDT:USDT"}) {
+	if got := f.rt.Config.View().Policies[0].Pairs; !slices.Equal(got, []string{"ETH/USDT:USDT"}) {
 		t.Fatalf("policy pairs after the sync = %v", got)
 	}
 	// the caller's configuration is not the snapshot
@@ -412,7 +412,7 @@ func TestRuntimeSyncMarketsRejectsNameNoMarketLists(t *testing.T) {
 
 	// a policy's names resolve in the policy's markets only
 	scoped := newMultiMarketFixture(t, func(cfg *config.Config, _ *Options) {
-		cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "fixture", Markets: []string{"crypto"}, Pairs: []string{"AAPL"}}}
+		cfg.Policies = []*config.RunPolicyConfig{{Name: "fixture", Markets: []string{"crypto"}, Pairs: []string{"AAPL"}}}
 	})
 	_, err = scoped.rt.SyncMarkets(context.Background())
 	if err == nil || err.Code != core.ErrInvalidSymbol ||

@@ -41,7 +41,7 @@ func newGuardFixture(t *testing.T, mut func(*config.APIServerConfig)) *guardFixt
 		mut(api)
 	}
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: api})
+	deps.Config = config.NewSpec(&config.Config{APIServer: api})
 	f := &guardFixture{t: t, now: time.Unix(1_700_000_000, 0)}
 	f.h = newAPIHandlers(deps)
 	f.h.loginLimiter().now = func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }

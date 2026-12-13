@@ -2,7 +2,6 @@ package research
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -130,19 +129,18 @@ func legacyTrialPolicy(fields map[string]any, trial opt.WorkbenchTrial) (map[str
 // OptimizeDraft turns the configuration snapshot of a finished backtest into the draft of an optimization of
 // the same window. startAt and stopAt are the task window; hasConfig tells whether the task kept its own config.
 func OptimizeDraft(snapshot string, startAt, stopAt int64, hasConfig bool) ([]byte, int64, int64, error) {
-	cfg, err := config.ParseUnifiedYAML([]byte(snapshot), "task.yml")
+	spec, err := config.ParseSpec([]byte(snapshot), "task.yml")
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("saved backtest configuration is invalid")
 	}
-	if !slices.ContainsFunc(cfg.RunPolicy, func(policy *config.PolicyV2) bool {
-		return policy.Engine == config.EngineTimeSeries
-	}) {
+	cfg := spec.View()
+	if len(cfg.TimeSeriesPolicies()) == 0 {
 		return nil, 0, 0, fmt.Errorf("optimization requires a time-series strategy")
 	}
 	start, end := startAt, stopAt
 	// Imported legacy reports can have day-aligned task metadata.
 	if !hasConfig {
-		root := cfg.Root
+		root := cfg
 		if root.TimeStart != "" && root.TimeEnd != "" {
 			start, _ = btime.ParseTimeMS(root.TimeStart)
 			end, _ = btime.ParseTimeMS(root.TimeEnd)

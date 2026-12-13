@@ -92,7 +92,7 @@ func newResearchCommand() *cobra.Command {
 	return command
 }
 
-func runFactorReplayCommand(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config, factory FactorSinkFactory, out io.Writer) (resultErr error) {
+func runFactorReplayCommand(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config, factory FactorSinkFactory, out io.Writer) (resultErr error) {
 	stopProfiles, profileErr := startProfilesFor(args.CPUProfile, args.MemProfile)
 	if profileErr != nil {
 		return profileErr

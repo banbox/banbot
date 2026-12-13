@@ -797,7 +797,7 @@ llm_models:
 # 订单价格是真实合约的原始价；策略看到的是按 markets.<label>.adjust 复权的拼接价。
 # >>> example continuous_future
 # name: continuous_future
-# env: backtest
+# env: dry_run
 # markets:
 #   cn_future:
 #     data: tushare

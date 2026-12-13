@@ -66,7 +66,7 @@ type Draft struct {
 	request  Request
 	revision string
 	raw      []byte
-	spec     *config.RunSpec
+	spec     *config.Spec
 }
 
 // Options lists what a paper deployment can use.
@@ -88,11 +88,11 @@ type LiveReview struct {
 type Paper struct {
 	Enabled bool
 	// Base is the workspace configuration the deployments derive from.
-	Base *config.RunSpec
+	Base *config.Spec
 	// Inspect runs the data, account and process checks of a built deployment.
-	Inspect func(context.Context, *config.RunSpec, string) []Check
+	Inspect func(context.Context, *config.Spec, string) []Check
 	// Research loads the research configuration of a backtest or trial source; web/dev supplies it.
-	Research func(context.Context, Request) (*config.UnifiedConfig, error)
+	Research func(context.Context, Request) (*config.Config, error)
 	DataDir  func() string
 	// StrategyDir is the directory of the strategy project the child processes run from.
 	StrategyDir func() string
@@ -196,7 +196,7 @@ func (d *Paper) ListOptions() (Options, error) {
 	if err != nil {
 		return Options{}, err
 	}
-	base := d.Base.Config().Root
+	base := d.Base.View()
 	paper, live := []string{}, []string{}
 	for _, name := range slices.Sorted(maps.Keys(base.Accounts)) {
 		account := base.Accounts[name]
@@ -222,8 +222,8 @@ func (d *Paper) Build(ctx context.Context, request Request) (Preview, error) {
 		return Preview{}, fail.New(429, "too many requests")
 	}
 	defer d.endCheck()
-	base := d.Base.Config()
-	account := base.Root.Accounts[request.Account]
+	base := d.Base.View()
+	account := base.Accounts[request.Account]
 	if !paperAccount(request.Account, account) {
 		return Preview{}, fail.New(403, "deploy_paper_account_required")
 	}
@@ -254,7 +254,7 @@ func (d *Paper) Build(ctx context.Context, request Request) (Preview, error) {
 		draft.raw, err = marshalConfig(fields)
 	}
 	if err == nil && len(draft.raw) <= configLimit {
-		spec, loadErr := config.LoadRunSpec(&config.CmdArgs{
+		spec, loadErr := config.LoadSpec(&config.CmdArgs{
 			NoDefault: true, ConfigData: string(draft.raw), DataDir: d.DataDir(),
 		}, false)
 		if loadErr != nil {
@@ -304,34 +304,34 @@ func marshalConfig(fields map[string]any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// LoadRunSpec expands the YAML before parsing it. Preserve literal
+	// LoadSpec expands the YAML before parsing it. Preserve literal
 	// values from the already-resolved workspace, including bcrypt hashes.
 	return []byte(strings.ReplaceAll(string(raw), "$", `\u0024`)), nil
 }
 
-func selectStrategy(base *config.UnifiedConfig, name string) (*config.UnifiedConfig, error) {
+func selectStrategy(base *config.Config, name string) (*config.Config, error) {
 	if strat.SnapshotStrategyFactories()[name] == nil {
 		return nil, fmt.Errorf("strategy is unavailable")
 	}
-	source := *base
-	source.RunPolicy = nil
-	for _, policy := range base.RunPolicy {
-		if policy.Engine == config.EngineTimeSeries && policy.Name == name {
-			source.RunPolicy = append(source.RunPolicy, policy)
+	source := base.Clone()
+	source.Policies = nil
+	for _, policy := range base.TimeSeriesPolicies() {
+		if policy.Name == name {
+			source.Policies = append(source.Policies, policy)
 		}
 	}
-	if len(source.RunPolicy) == 0 {
-		source.RunPolicy = []*config.PolicyV2{{Engine: config.EngineTimeSeries, RunPolicyConfig: &config.RunPolicyConfig{Name: name}}}
+	if len(source.Policies) == 0 {
+		source.Policies = []*config.RunPolicyConfig{{Engine: config.EngineTimeSeries, Name: name}}
 	}
-	return &source, nil
+	return source, nil
 }
 
-func managedConfig(spec *config.RunSpec, base, source *config.UnifiedConfig, draft *Draft) (map[string]any, error) {
-	root := base.Root
+func managedConfig(spec *config.Spec, base, source *config.Config, draft *Draft) (map[string]any, error) {
+	root := base
 	// A managed paper robot trades one linear market through the Hub; research and deployment must agree on it.
 	label, market := SoleMarket(root)
-	if market == nil || root.Database == nil || !reflect.DeepEqual(source.Root.Markets, root.Markets) ||
-		len(source.RunPolicy) == 0 || len(source.RunPolicy) > 16 {
+	if market == nil || root.Database == nil || !reflect.DeepEqual(source.Markets, root.Markets) ||
+		len(source.Policies) == 0 || len(source.Policies) > 16 {
 		return nil, fmt.Errorf("research and deployment market must match")
 	}
 	original, err := yaml.Marshal(root)
@@ -369,8 +369,8 @@ func managedConfig(spec *config.RunSpec, base, source *config.UnifiedConfig, dra
 	// policies. Use the preview instant independently of the research window.
 	fields["time_start"] = draft.created.UTC().Format(time.RFC3339)
 	fields["config_version"] = 2
-	fields["pairs"] = source.Root.Pairs
-	fields["run_timeframes"] = source.Root.RunTimeframes
+	fields["pairs"] = source.Pairs
+	fields["run_timeframes"] = source.RunTimeframes
 	fields["execution"], err = execution(spec, base, draft.request.Account)
 	if err != nil {
 		return nil, err
@@ -383,10 +383,10 @@ func managedConfig(spec *config.RunSpec, base, source *config.UnifiedConfig, dra
 		Enable: true, BindIPAddr: "127.0.0.1", Port: draft.request.Port,
 		JWTSecretKey: rand.Text() + rand.Text(), EnforceLegacyWriteRoles: true,
 	}
-	policies := make([]*config.PolicyV2, 0, len(source.RunPolicy))
+	policies := make([]*config.RunPolicyConfig, 0, len(source.Policies))
 	factories := strat.SnapshotStrategyFactories()
-	for _, policy := range source.RunPolicy {
-		if policy.Engine != config.EngineTimeSeries || factories[policy.Name] == nil {
+	for _, policy := range source.Policies {
+		if !policy.IsEngine(config.EngineTimeSeries) || factories[policy.Name] == nil {
 			return nil, fmt.Errorf("only registered time-series policies are supported")
 		}
 		copy := *policy
@@ -397,7 +397,7 @@ func managedConfig(spec *config.RunSpec, base, source *config.UnifiedConfig, dra
 	return fields, nil
 }
 
-func execution(spec *config.RunSpec, base *config.UnifiedConfig, account string) (map[string]any, error) {
+func execution(spec *config.Spec, base *config.Config, account string) (map[string]any, error) {
 	result := make(map[string]any)
 	for _, key := range strings.Fields("funding_policy margin_rate max_account_margin max_virtual_gross strategy_gross_limit instruments order_mode near_limit_bps protection_mode store sender_lease_dir hub_socket") {
 		field := "execution." + key
@@ -442,14 +442,14 @@ func (d *Paper) ReviewLive(previewID, account, env string) (LiveReview, error) {
 	if draft == nil {
 		return LiveReview{}, fail.New(409, "deploy_preflight_required")
 	}
-	base := d.Base.Config()
-	target := base.Root.Accounts[account]
+	base := d.Base.View()
+	target := base.Accounts[account]
 	if target == nil || target.NoTrade || account == draft.request.Account || paperAccount(account, target) {
 		return LiveReview{}, fail.New(403, "deploy_live_account_required")
 	}
 	// the broker of the deployment's market; the target account must be able to trade there
 	var exchange string
-	if _, market := SoleMarket(base.Root); market != nil {
+	if _, market := SoleMarket(base); market != nil {
 		exchange = market.TradeVenue()
 	}
 	var hasCredentials bool
@@ -481,7 +481,7 @@ func (d *Paper) ReviewLive(previewID, account, env string) (LiveReview, error) {
 }
 
 func liveDiff(draft *Draft, account, env, exchange string, hasCredentials bool, targetExecution map[string]any) (string, error) {
-	paperConfig := draft.spec.Config()
+	paperConfig := draft.spec.View()
 	projection := func(live bool) ([]byte, error) {
 		selected, environment := draft.request.Account, "dry_run"
 		accountSettings := map[string]any{"api_server": map[string]string{"role": "read", "pwd_hash": "<redacted>"}}
@@ -507,8 +507,8 @@ func liveDiff(draft *Draft, account, env, exchange string, hasCredentials bool, 
 			execution["funding_policy"] = "required-stream"
 			execution["live_provider"] = "hub"
 		}
-		policies := make([]any, 0, len(paperConfig.RunPolicy))
-		for _, policy := range paperConfig.RunPolicy {
+		policies := make([]any, 0, len(paperConfig.Policies))
+		for _, policy := range paperConfig.Policies {
 			policies = append(policies, map[string]string{"name": policy.Name, "account": selected})
 		}
 		fields := map[string]any{

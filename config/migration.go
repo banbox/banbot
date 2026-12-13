@@ -13,7 +13,6 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
-	"github.com/banbox/banexg/log"
 )
 
 // Configuration loads are read-only. Explicit edits share one atomic boundary.
@@ -73,30 +72,6 @@ func configPathKey(path string) string {
 	return path
 }
 
-// LoadUnifiedConfigs loads a configuration chain without changing source files.
-func LoadUnifiedConfigs(paths []string, showLog bool) (*UnifiedConfig, *errs.Error) {
-	return ParseUnifiedConfigs(paths, showLog)
-}
-
-func loadUnifiedSources(paths []string, inline [][]byte, inlineNames []string, showLog bool, metadata ...*loadedConfigMetadata) (*UnifiedConfig, *errs.Error) {
-	raws := make([][]byte, len(paths))
-	names := make([]string, len(paths))
-	for i, path := range paths {
-		resolved, err := normalizedConfigPath(path)
-		if err != nil {
-			return nil, errs.New(core.ErrBadConfig, err)
-		}
-		raw, err := os.ReadFile(resolved)
-		if err != nil {
-			return nil, errs.NewFull(core.ErrIOReadFail, err, "Read %s Fail", path)
-		}
-		raws[i], names[i] = raw, resolved
-		if showLog {
-			log.Info("Using " + resolved)
-		}
-	}
-	return parseUnifiedLayers(append(raws, inline...), append(names, inlineNames...), metadata...)
-}
 func verifySource(path string, expected []byte) error {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) && expected == nil {

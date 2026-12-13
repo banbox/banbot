@@ -17,24 +17,21 @@ func TestUnifiedLegacyImportPreservesSizingAndOpenMore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := ParseUnifiedYAML(raw, "legacy.yml")
+	u, err := ParseSpec(raw, "legacy.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	projected, err := u.TimeSeriesConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	projected := u.View().Clone()
 	if !reflect.DeepEqual(old, projected) {
 		t.Fatalf("v1/v2 TS projection differs:\nold: %#v\nnew: %#v", old, projected)
 	}
-	for _, policy := range u.RunPolicy {
+	for _, policy := range u.View().Policies {
 		if policy.Engine != EngineTimeSeries || policy.CapitalWeight != nil {
 			t.Fatalf("import enabled a new budget: %#v", policy)
 		}
 	}
-	projected.RunPolicy[0].More["custom"].(map[string]any)["count"] = 9
-	if u.RunPolicy[0].More["custom"].(map[string]any)["count"] != 0 {
+	projected.Policies[0].More["custom"].(map[string]any)["count"] = 9
+	if u.View().Policies[0].More["custom"].(map[string]any)["count"] != 0 {
 		t.Fatal("projection shares mutable More")
 	}
 }
@@ -62,7 +59,7 @@ func TestUnifiedVersionAndReservedFieldFailures(t *testing.T) {
 		"config_version: 2\nrun_policy: [{name: One, id: same}, {name: Two, id: same}]\n",
 	} {
 		t.Run(raw, func(t *testing.T) {
-			if _, err := ParseUnifiedYAML([]byte(raw), "invalid.yml"); err == nil {
+			if _, err := ParseSpec([]byte(raw), "invalid.yml"); err == nil {
 				t.Fatal("accepted invalid v2 configuration")
 			}
 		})
@@ -86,11 +83,11 @@ func TestUnifiedBudgetRules(t *testing.T) {
 		{"[{name: One, capital_weight: 0.5000000000001}, {name: Two, capital_weight: 0.5}]", false},
 	} {
 		t.Run(tc.policies, func(t *testing.T) {
-			u, err := ParseUnifiedYAML([]byte("config_version: 2\nstake_amount: 100\nrun_policy: "+tc.policies+"\n"), "budget.yml")
+			u, err := ParseSpec([]byte("config_version: 2\nstake_amount: 100\nrun_policy: "+tc.policies+"\n"), "budget.yml")
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%v, error=%v", tc.valid, err)
 			}
-			if err == nil && u.Root.StakeAmount != 100 {
+			if err == nil && u.View().StakeAmount != 100 {
 				t.Fatal("budget changed root stake sizing")
 			}
 		})
@@ -110,12 +107,12 @@ func TestUnifiedBudgetsUseActualAccountBindings(t *testing.T) {
 		{"[{name: CS, engine: factor, account: missing}]", false},
 		{"[{name: CS, engine: factor, account: disabled}]", false},
 	} {
-		if _, err := ParseUnifiedYAML([]byte(root+tc.policies+"\n"), "accounts.yml"); (err == nil) != tc.valid {
+		if _, err := ParseSpec([]byte(root+tc.policies+"\n"), "accounts.yml"); (err == nil) != tc.valid {
 			t.Fatalf("%s: valid=%v, error=%v", tc.policies, tc.valid, err)
 		}
 	}
 	// Dry-run default selection uses the same sorted configured account as legacy initExgAccs.
-	if _, err := ParseUnifiedYAML([]byte(strings.Replace(root, "env: prod", "env: dry_run", 1)+"[{name: TS}, {name: CS, engine: factor, account: a}]\n"), "paper.yml"); err == nil {
+	if _, err := ParseSpec([]byte(strings.Replace(root, "env: prod", "env: dry_run", 1)+"[{name: TS}, {name: CS, engine: factor, account: a}]\n"), "paper.yml"); err == nil {
 		t.Fatal("synthetic default hid a shared-account mixed budget")
 	}
 }
@@ -132,21 +129,21 @@ func TestUnifiedOverlayWholeReplacementAndNoSourceWrites(t *testing.T) {
 		if err := os.WriteFile(last, overlay, 0600); err != nil {
 			t.Fatal(err)
 		}
-		u, err := ParseUnifiedConfigs([]string{first, last}, false)
+		u, err := ParseSpecFiles([]string{first, last}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(u.RunPolicy) != 0 || len(u.Root.WalletAmounts) != 0 || len(u.Root.WatchJobs) != 0 || u.Root.TimeStart != "" || u.Root.TimeEnd != "" {
+		if len(u.View().Policies) != 0 || len(u.View().WalletAmounts) != 0 || len(u.View().WatchJobs) != 0 || u.View().TimeStart != "" || u.View().TimeEnd != "" {
 			t.Fatalf("replacement semantics changed: %#v", u)
 		}
-		if (u.RunPolicy == nil) != (empty == "null") {
+		if (u.View().Policies == nil) != (empty == "null") {
 			t.Fatal("empty policy list and null collapsed")
 		}
 		legacy, err := ParseConfigs([]string{first, last}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(legacy.RunPolicy) != 0 || legacy.TimeRangeRaw != u.Root.TimeRangeRaw {
+		if len(legacy.Policies) != 0 || legacy.TimeRangeRaw != u.View().TimeRangeRaw {
 			t.Fatal("TS and unified overlay rules differ")
 		}
 		for path, expected := range map[string][]byte{first: base, last: overlay} {
@@ -160,7 +157,7 @@ func TestUnifiedOverlayWholeReplacementAndNoSourceWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, parse := range []func() bool{
-		func() bool { _, err := ParseUnifiedConfigs([]string{first, last}, false); return err != nil },
+		func() bool { _, err := ParseSpecFiles([]string{first, last}, false); return err != nil },
 		func() bool { _, err := ParseConfigs([]string{first, last}, false); return err != nil },
 	} {
 		if !parse() {
@@ -179,7 +176,7 @@ func TestUnifiedDataDirPathDoesNotInstallGlobalDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"$/config.yml", "@/config.yml"} {
-		if _, err := ParseUnifiedConfigs([]string{path}, false); err != nil {
+		if _, err := ParseSpecFiles([]string{path}, false); err != nil {
 			t.Fatal(err)
 		}
 		if DataDir != "" {
@@ -197,7 +194,7 @@ func TestLegacyEntrypointsRejectFactorBeforeMutation(t *testing.T) {
 	policy := &RunPolicyConfig{Name: "Demo", More: map[string]any{"engine": EngineFactor}}
 	runtimeConfig := &Config{
 		Name: "after", Markets: SingleMarket("crypto", "binance", "linear"), BaseCurrency: "USDT",
-		RunPolicy: []*RunPolicyConfig{policy},
+		Policies: []*RunPolicyConfig{policy},
 	}
 	if err := runtimeConfig.NormalizeRuntime(); err == nil {
 		t.Fatal("runtime normalizer accepted factor")
@@ -205,7 +202,7 @@ func TestLegacyEntrypointsRejectFactorBeforeMutation(t *testing.T) {
 	if runtimeConfig.Env != "" || runtimeConfig.Markets["crypto"].Profile != "" {
 		t.Fatal("runtime normalizer mutated the config before rejecting factor")
 	}
-	if err := (&Config{RunPolicy: []*RunPolicyConfig{policy}}).NormalizeRunPolicies(); err == nil {
+	if err := (&Config{Policies: []*RunPolicyConfig{policy}}).NormalizeRunPolicies(); err == nil {
 		t.Fatal("legacy normalizer accepted factor")
 	}
 }
@@ -213,7 +210,7 @@ func TestLegacyEntrypointsRejectFactorBeforeMutation(t *testing.T) {
 func TestUnifiedYAMLRoundTripAndProjectionGuards(t *testing.T) {
 	raw := []byte("config_version: 2\nstake_amount: 100\nrun_policy: [{name: Demo, engine: factor, capital_weight: 0, factor: {portfolio: {k: 10}}, custom: {enabled: false}}]\ndata: {archive: '../${ARCHIVE}/input'}\nexecution: {store: relative/store}\n")
 	t.Setenv("ARCHIVE", "history")
-	u, err := ParseUnifiedYAML(raw, "factor.yml")
+	u, err := ParseSpec(raw, "factor.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +218,7 @@ func TestUnifiedYAMLRoundTripAndProjectionGuards(t *testing.T) {
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
 	}
-	again, err := ParseUnifiedYAML(serialized, "roundtrip.yml")
+	again, err := ParseSpec(serialized, "roundtrip.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,16 +226,16 @@ func TestUnifiedYAMLRoundTripAndProjectionGuards(t *testing.T) {
 	if marshalErr != nil || !bytes.Equal(serialized, serializedAgain) {
 		t.Fatalf("canonical YAML round trip changed configuration:\n%s", serialized)
 	}
-	if _, err := u.TimeSeriesConfig(); err == nil {
-		t.Fatal("TS projection accepted unsupported engine/overrides")
+	if err := u.View().CheckTimeSeriesOnly(); err == nil {
+		t.Fatal("time-series check accepted unsupported engine/overrides")
 	}
 	for _, extra := range []string{"capital_weight: 0.5", "id: persistent", "account: a"} {
-		cfg, err := ParseUnifiedYAML([]byte("config_version: 2\naccounts: {a: {}}\nrun_policy: [{name: TS, "+extra+"}]\n"), "new.yml")
+		cfg, err := ParseSpec([]byte("config_version: 2\naccounts: {a: {}}\nrun_policy: [{name: TS, "+extra+"}]\n"), "new.yml")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := cfg.TimeSeriesConfig(); err == nil {
-			t.Fatalf("legacy projection ignored %s", extra)
+		if err := cfg.View().CheckTimeSeriesOnly(); err == nil {
+			t.Fatalf("time-series check ignored %s", extra)
 		}
 	}
 }

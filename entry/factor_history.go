@@ -13,9 +13,9 @@ import (
 
 // The legacy-only execution profile has no shared-account cold history reader.
 // Reject an enabled output rather than silently accepting an ineffective key.
-func validateLegacyHistory(spec *config.RunSpec) error {
-	u := spec.Config()
-	for _, policy := range u.RunPolicy {
+func validateLegacyHistory(spec *config.Spec) error {
+	u := spec.View()
+	for _, policy := range u.Policies {
 		path, err := accountHistoryPath(spec, policyAccount(u, policy))
 		if err != nil {
 			return err
@@ -27,8 +27,8 @@ func validateLegacyHistory(spec *config.RunSpec) error {
 	return nil
 }
 
-func accountHistoryPath(spec *config.RunSpec, account string) (string, error) {
-	u := spec.Config()
+func accountHistoryPath(spec *config.Spec, account string) (string, error) {
+	u := spec.View()
 	field := "execution.history"
 	_, exists := u.Execution["history"]
 	settings := u.AccountExecution[account]
@@ -41,7 +41,7 @@ func accountHistoryPath(spec *config.RunSpec, account string) (string, error) {
 	return spec.ResolvePath(field)
 }
 
-func validateAccountHistoryPaths(spec *config.RunSpec, configs []runner.Config) error {
+func validateAccountHistoryPaths(spec *config.Spec, configs []runner.Config) error {
 	paths := make(map[string]string)
 	seenAccounts := make(map[string]bool)
 	check := func(account, path string) error {
@@ -64,8 +64,8 @@ func validateAccountHistoryPaths(spec *config.RunSpec, configs []runner.Config) 
 			return err
 		}
 	}
-	u := spec.Config()
-	for _, policy := range u.RunPolicy {
+	u := spec.View()
+	for _, policy := range u.Policies {
 		account := policyAccount(u, policy)
 		if policy.Engine != config.EngineTimeSeries || seenAccounts[account] {
 			continue

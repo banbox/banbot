@@ -24,7 +24,7 @@ type Unified struct {
 }
 
 // BacktestArgs builds the command line of a web backtest run (the arguments after "backtest").
-func BacktestArgs(spec *config.RunSpec, taskPath string, separate bool) string {
+func BacktestArgs(spec *config.Spec, taskPath string, separate bool) string {
 	outPath := taskPath
 	if slices.Contains(spec.Engines(), config.EngineFactor) {
 		// The task root owns config/logs; unified entry reserves a fresh run
@@ -73,7 +73,7 @@ func CollectUnifiedTask(rootDir, relPath string) (*ormu.Task, error) {
 	if err != nil || run == nil {
 		return nil, err
 	}
-	spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: []string{filepath.Join(reportDir, "config.yml")}, NoDefault: true}, false)
+	spec, specErr := config.LoadSpec(&config.CmdArgs{Configs: []string{filepath.Join(reportDir, "config.yml")}, NoDefault: true}, false)
 	if specErr != nil {
 		return nil, specErr
 	}
@@ -109,12 +109,6 @@ func CollectUnifiedTask(rootDir, relPath string) (*ormu.Task, error) {
 
 // TaskConfig is the task-list view of a run spec: the root configuration with one policy config per
 // run policy. It supplies metadata only; the runnable config remains the complete RunSpec.
-func TaskConfig(spec *config.RunSpec) *config.Config {
-	u := spec.Config()
-	cfg := u.Root.Clone()
-	cfg.RunPolicy = nil
-	for _, policy := range u.RunPolicy {
-		cfg.RunPolicy = append(cfg.RunPolicy, policy.RunPolicyConfig.Clone())
-	}
-	return cfg
+func TaskConfig(spec *config.Spec) *config.Config {
+	return spec.View().Clone()
 }

@@ -22,7 +22,7 @@ func TestLiveOpsAuthenticationAndAccountRoles(t *testing.T) {
 	deps.Trading.SetOrderManager("blocked", &opsAPITestManager{})
 	deps.Trading.SetOrderManager("acc", &opsAPITestManager{})
 	const secret = "ops-api-test"
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name: "ops-test", Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 			{Username: "operator", AccRoles: map[string]string{"acc": "admin", "blocked": "admin", "read-only": "admin"}},

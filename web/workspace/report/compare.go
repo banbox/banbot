@@ -181,20 +181,21 @@ func (s *Service) CompareRow(task *ormu.Task) CompareRow {
 		row.Inputs["timeWindow"] = []int64{task.StartAt, task.StopAt}
 	}
 	if snapshot, err := s.Layout().Snapshot(task); err == nil {
-		if cfg, err := config.ParseUnifiedYAML([]byte(snapshot), "task.yml"); err == nil {
+		if spec, err := config.ParseSpec([]byte(snapshot), "task.yml"); err == nil {
+			cfg := spec.View()
 			row.Inputs["configFingerprint"] = ConfigFingerprint(snapshot)
-			if cfg.Root.DisplayTimezone != "" {
-				row.Inputs["displayTimezone"] = cfg.Root.DisplayTimezone
+			if cfg.DisplayTimezone != "" {
+				row.Inputs["displayTimezone"] = cfg.DisplayTimezone
 			}
-			data := s.dataSource(cfg.Root, cfg.Data["namespace"])
+			data := s.dataSource(cfg, cfg.Data["namespace"])
 			row.Inputs["dataSource"] = data
-			params := make([]map[string]any, 0, len(cfg.RunPolicy))
+			params := make([]map[string]any, 0, len(cfg.Policies))
 			fees := make(map[string]any)
-			if slices.ContainsFunc(cfg.RunPolicy, func(policy *config.PolicyV2) bool { return policy.Engine == config.EngineTimeSeries }) {
-				fees["timeSeries"] = map[string]float64{"slippageBps": cfg.Root.BTSlippageBps, "fundingAprPct": cfg.Root.BTFundingApr}
+			if slices.ContainsFunc(cfg.Policies, func(policy *config.RunPolicyConfig) bool { return policy.IsEngine(config.EngineTimeSeries) }) {
+				fees["timeSeries"] = map[string]float64{"slippageBps": cfg.BTSlippageBps, "fundingAprPct": cfg.BTFundingApr}
 			}
 			versions := make(map[string]string)
-			for i, policy := range cfg.RunPolicy {
+			for i, policy := range cfg.Policies {
 				key := fmt.Sprintf("%d:%s", i, policy.Name)
 				params = append(params, map[string]any{"name": policy.Name, "engine": policy.Engine, "params": policy.Params, "pairParams": policy.PairParams})
 				if research, ok := policy.Factor["research"].(map[string]any); ok {

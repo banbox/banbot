@@ -109,17 +109,7 @@ func (m *MarketConfig) Clone() *MarketConfig {
 	if m == nil {
 		return nil
 	}
-	res := *m
-	res.Asset, res.Kind = slices.Clone(m.Asset), slices.Clone(m.Kind)
-	res.Quote, res.Settle = slices.Clone(m.Quote), slices.Clone(m.Settle)
-	res.Options = cloneStringMap(m.Options)
-	res.Universe = m.Universe.Clone()
-	res.Rules = m.Rules.Clone()
-	if m.Roll != nil {
-		roll := *m.Roll
-		res.Roll = &roll
-	}
-	return &res
+	return cloneConfigValue(m).(*MarketConfig)
 }
 
 // SingleMarket is the markets section of a runtime with one market whose data and trading venue are the same.
@@ -394,8 +384,8 @@ func (c *Config) normalizeMarkets() error {
 	if err := c.normalizeAccountVenues(); err != nil {
 		return err
 	}
-	for i, policy := range c.RunPolicy {
-		if policy == nil {
+	for i, policy := range c.Policies {
+		if policy == nil || !policy.IsEngine(EngineTimeSeries) {
 			continue
 		}
 		if err := c.normalizePolicyMarkets(fmt.Sprintf("run_policy[%d]", i), policy); err != nil {

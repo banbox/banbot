@@ -16,16 +16,13 @@ func AppendMetadata(task *ormu.Task, values map[string]any) {
 	if task.Info != "" && !json.Valid([]byte(task.Info)) {
 		values["info"] = task.Info
 	}
-	u, err := config.ParseUnifiedYAML([]byte(task.Config), "task")
+	spec, err := config.ParseSpec([]byte(task.Config), "task")
 	if err != nil {
 		return
 	}
-	var engines []string
-	for _, policy := range u.RunPolicy {
-		engines = append(engines, policy.Engine)
-	}
-	slices.Sort(engines)
-	values["engines"] = slices.Compact(engines)
+	u := spec.View()
+	engines := u.Engines()
+	values["engines"] = engines
 	if slices.Contains(engines, config.EngineFactor) {
 		mode, _ := u.Execution["mode"].(string)
 		if mode == "" {

@@ -7,12 +7,6 @@ import (
 	"strings"
 )
 
-// Only an explicit engine opts a strategy into identity/budget semantics.
-// Versionless v0.5 policies keep their open More map, including same-name keys.
-func hasPolicyEngine(fields map[string]any) bool {
-	return fields["engine"] == EngineTimeSeries || fields["engine"] == EngineFactor
-}
-
 // ts_facade is a removed key: it stays in the allowed list only so that
 // validateAdvanced can reject it with an explicit message instead of the generic
 // unknown-field error.
@@ -159,9 +153,6 @@ var marketListKeys = []string{"asset", "kind", "quote", "settle"}
 
 // normalizeMarketLayer rejects the removed single-venue keys and lets the list-valued market and policy fields
 // be written as one scalar (`quote: USDT`, `markets: crypto`).
-// marketKeys are the keys of a `markets.<label>` entry.
-var marketKeys = []string{"adjust", "asset", "broker", "data", "kind", "margin_mode", "options", "profile", "quote", "roll", "rules", "settle", "type", "universe", "venue"}
-
 func normalizeMarketLayer(layer map[string]any) error {
 	// sorted, so a configuration with several removed keys always reports the same one
 	for _, key := range slices.Sorted(maps.Keys(removedRootKeys)) {
@@ -182,19 +173,8 @@ func normalizeMarketLayer(layer map[string]any) error {
 			if !ok {
 				return fmt.Errorf("markets.%s must be a mapping", label)
 			}
-			// a misspelt key (`brokr: x`) must not silently turn a live market into a research-only one
-			for _, key := range slices.Sorted(maps.Keys(market)) {
-				if !slices.Contains(marketKeys, key) {
-					return fmt.Errorf("markets.%s.%s is not a market key (known: %s)", label, key, strings.Join(marketKeys, ", "))
-				}
-			}
-			if rules, ok := market["rules"].(map[string]any); ok {
-				for _, key := range slices.Sorted(maps.Keys(rules)) {
-					if key != "class" && key != "symbols" {
-						return fmt.Errorf("markets.%s.rules.%s is not a rules key (known: class, symbols)", label, key)
-					}
-				}
-			}
+			// a misspelt key (`brokr: x`) must not silently turn a live market into a research-only one: the
+			// decoder rejects every key the MarketConfig / MarketRules tags do not declare
 			for _, key := range marketListKeys {
 				if text, ok := market[key].(string); ok {
 					market[key] = []any{text}

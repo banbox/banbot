@@ -65,7 +65,7 @@ pairs: [BTC]
 accounts:
   zeta: {}
 `}
-	snapshot, err := LoadRuntimeSnapshot(args)
+	snapshot, err := LoadRuntimeSpec(args)
 	if err != nil {
 		t.Fatal(err)
 	}

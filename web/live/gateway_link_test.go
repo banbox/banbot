@@ -44,7 +44,7 @@ func linkTestApp(t *testing.T) (*fiber.App, *apiHandlers) {
 	deps.Market = marketstate.NewMarketState()
 	deps.DefaultAccount = "acc"
 	roles := map[string]string{"acc": "guest"}
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name: "link-test", Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{
 			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: true,

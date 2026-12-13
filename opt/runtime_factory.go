@@ -10,30 +10,26 @@ import (
 
 // BacktestFactory creates one isolated backtest runtime from an owned config
 // snapshot. The cleanup function releases only state created for that run.
-type BacktestFactory func(snapshot *config.Snapshot, opts BacktestOptions) (*BackTest, func(), *errs.Error)
+type BacktestFactory func(snapshot *config.Spec, opts BacktestOptions) (*BackTest, func(), *errs.Error)
 
-func deriveBacktestSnapshot(source *config.Snapshot, startMS, endMS int64, pairs []string,
-	policies []*config.RunPolicyConfig) *config.Snapshot {
+func deriveBacktestSnapshot(source *config.Spec, startMS, endMS int64, pairs []string,
+	policies []*config.RunPolicyConfig) *config.Spec {
 	if source == nil {
 		return nil
 	}
-	derived := source.Clone()
-	cfg := derived.View()
-	if cfg == nil {
-		return derived
-	}
-	cfg.TimeRange = &config.TimeTuple{StartMS: startMS, EndMS: endMS}
-	cfg.Pairs = slices.Clone(pairs)
-	cfg.RunPolicy = make([]*config.RunPolicyConfig, len(policies))
-	for i, policy := range policies {
-		if policy != nil {
-			cfg.RunPolicy[i] = policy.Clone()
+	return source.Derive(func(cfg *config.Config) {
+		cfg.TimeRange = &config.TimeTuple{StartMS: startMS, EndMS: endMS}
+		cfg.Pairs = slices.Clone(pairs)
+		cfg.Policies = make([]*config.RunPolicyConfig, len(policies))
+		for i, policy := range policies {
+			if policy != nil {
+				cfg.Policies[i] = policy.Clone()
+			}
 		}
-	}
-	return derived
+	})
 }
 
-func deriveBacktestSnapshotForPolicies(source *config.Snapshot, policies []*config.RunPolicyConfig) *config.Snapshot {
+func deriveBacktestSnapshotForPolicies(source *config.Spec, policies []*config.RunPolicyConfig) *config.Spec {
 	if source == nil || source.View() == nil || source.View().TimeRange == nil {
 		return nil
 	}
