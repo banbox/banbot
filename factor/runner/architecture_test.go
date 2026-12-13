@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/testkit"
 	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	finput "github.com/banbox/banbot/factor/input"
@@ -427,7 +427,7 @@ func TestEventsDefaultMemoryMatchesExplicitLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	if sink.Account.Service().Store().Durability() != store.MemoryOnly {
+	if sink.Account.Service().Store().Durability() != testkit.MemoryOnly {
 		t.Fatal("default paper sink created durable storage")
 	}
 }

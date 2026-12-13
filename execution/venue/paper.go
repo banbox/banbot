@@ -165,28 +165,16 @@ func (a *PaperAdapter) setMarketLocked(instrument string, state ledger.MarketSta
 	a.market[instrument] = state
 }
 
-type PaperFillModel string
-
-const (
-	PaperMidpoint PaperFillModel = "midpoint"
-	PaperBidAsk   PaperFillModel = "bid-ask"
-	// PaperMidEntryMarketExit assumes midpoint entry limits fill for research.
-	// Actual live execution of midpoint limits is not guaranteed.
-	PaperMidEntryMarketExit PaperFillModel = "mid-entry-market-exit"
+type (
+	PaperFillModel = account.PaperFillModel
+	PaperMetrics   = account.PaperMetrics
 )
 
-func (m PaperFillModel) Validate() error {
-	if m != "" && m != PaperMidpoint && m != PaperBidAsk && m != PaperMidEntryMarketExit {
-		return errors.New("execution: unknown paper fill model")
-	}
-	return nil
-}
-
-type PaperMetrics struct {
-	Fills        int
-	LastFill     ledger.FillReport
-	LastSourceAt int64
-}
+const (
+	PaperMidpoint           = account.PaperMidpoint
+	PaperBidAsk             = account.PaperBidAsk
+	PaperMidEntryMarketExit = account.PaperMidEntryMarketExit
+)
 
 // FillModel is immutable after construction.
 func (a *PaperAdapter) FillModel() PaperFillModel { return a.fillModel }
@@ -194,7 +182,7 @@ func (a *PaperAdapter) FillModel() PaperFillModel { return a.fillModel }
 func (a *PaperAdapter) Metrics() PaperMetrics {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return PaperMetrics{a.fills, a.lastFill, a.lastSourceAt}
+	return PaperMetrics{Fills: a.fills, LastFill: a.lastFill, LastSourceAt: a.lastSourceAt}
 }
 
 func (a *PaperAdapter) StrategyCosts(id ledger.StrategyID) (float64, float64) {

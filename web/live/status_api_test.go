@@ -14,11 +14,8 @@ import (
 	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/hub"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/testkit"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/live/common"
@@ -91,7 +88,7 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			paper, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+			paper, err := testkit.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -111,23 +108,23 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 				registry.Close()
 				_ = service.Close()
 			})
-			if _, err := service.Store().Reconcile(ctx, store.AccountReconciliation{
+			if _, err := service.Store().Reconcile(ctx, account.AccountReconciliation{
 				ID: "dashboard-reconcile", AtMS: now - 100, AccountCash: dnum.Zero,
 			}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.mode == "hub" {
-				hub, err := hub.NewHub(func(context.Context, hub.HubAccountRegistration) (hub.HubAccountBinding, error) {
-					return hub.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+				hub, err := testkit.NewHub(func(context.Context, testkit.HubAccountRegistration) (testkit.HubAccountBinding, error) {
+					return testkit.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 				})
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = hub.Close() })
-				if err := hub.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: tc.env, Configuration: json.RawMessage(`{}`)}); err != nil {
+				if err := hub.Register(ctx, testkit.HubAccountRegistration{Account: key, Env: tc.env, Configuration: json.RawMessage(`{}`)}); err != nil {
 					t.Fatal(err)
 				}
-				deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: hubpkg.NewLocalHubPort(hub)}
+				deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: testkit.NewLocalHubPort(hub)}
 			} else {
 				deps.SharedExecution = borrow
 			}
