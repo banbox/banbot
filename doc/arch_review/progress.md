@@ -188,7 +188,7 @@
 
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
-| W6-CONFIG | 配置 `Raw → Spec` 两层（运行时持不可变 `*Spec`，删 `Config`/`Snapshot` 双视图与手写深拷贝）、结构体 tag 驱动校验/默认值/JSON Schema/文档、`biz.go` 拆分、引擎差异由 `Spec.Policies[i].Engine` 表达 | FND-8 | 进行中 | |
+| W6-CONFIG | 配置 `Raw → Spec` 两层（运行时持不可变 `*Spec`，删 `Config`/`Snapshot` 双视图与手写深拷贝）、结构体 tag 驱动校验/默认值/JSON Schema/文档、`biz.go` 拆分、引擎差异由 `Spec.Policies[i].Engine` 表达 | FND-8 | 已完成待合并 | refactor/w6-config；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除，`StakePctAmt` 移入 `rtenv.AccountBook`，未知键报错，`doc/config.schema.json` 与 bandoc 键参考由 tag 生成；`CmdArgs` 因 data/orm/biz/opt 也消费而留在 config |
 
 第 7 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）与 `strat/engine` 物理迁出。
 
