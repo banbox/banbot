@@ -195,5 +195,7 @@ func loadOrCreateHubHostConfig(ctx context.Context, root string, request hub.Hub
 			return HubAccountConfig{}, err
 		}
 	}
+	// the paper funding policy is a run setting, not part of the account's ownership: a restart may change it
+	initial.PaperFunding = incoming.PaperFunding
 	return initial, nil
 }

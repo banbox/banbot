@@ -275,6 +275,12 @@ func (e *SettleEmitter) LastPrice(id string) float64 {
 	return 0
 }
 
+// FundingEventID is the identity of the funding settlement of an instrument at atMS: every source of the same
+// settlement (the backtest emitter, the paper funding feed) uses it, so a settlement is booked once.
+func FundingEventID(id string, atMS int64) string {
+	return "fund:" + id + ":" + strconv.FormatInt(atMS, 10)
+}
+
 // ObserveFunding schedules a perpetual funding settlement at atMS with rate (longs pay a positive rate).
 // mark is the mark price of the settlement; 0 uses the last observed close when the event is emitted.
 func (e *SettleEmitter) ObserveFunding(id string, atMS int64, rate, mark float64) {
@@ -282,7 +288,7 @@ func (e *SettleEmitter) ObserveFunding(id string, atMS int64, rate, mark float64
 	if si == nil || atMS <= 0 || rate == 0 || si.Rules != nil && !si.settle.Funding {
 		return
 	}
-	ev := BookEvent{ID: "fund:" + id + ":" + strconv.FormatInt(atMS, 10), Kind: EventFunding, AtMS: atMS, Instrument: id,
+	ev := BookEvent{ID: FundingEventID(id, atMS), Kind: EventFunding, AtMS: atMS, Instrument: id,
 		Rate: dnum.NewFromFloat(rate)}
 	if mark > 0 {
 		ev.Price = dnum.NewFromFloat(mark)

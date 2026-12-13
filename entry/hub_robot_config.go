@@ -238,6 +238,7 @@ func applyHubExecutionMode(request *HubAccountConfig, cfg *config.Config, config
 			nav = first.InitialNAV
 		}
 		request.PaperCash = dnum.NewFromFloat(nav)
+		request.PaperFunding = first.Manifest.Costs.FundingPolicy
 		feeRate := first.Manifest.Costs.FeeRate
 		if feeRate == 0 && pureTimeSeriesAccount(configs) {
 			// A time-series account declares no factor cost model; without this
