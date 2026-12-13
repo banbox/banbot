@@ -140,7 +140,7 @@ QuestDB INSERT/CTAS 成功后不保证立即可读。依赖后续读取时等待
 
 ## 8. 派生序列（表达式）
 
-在 `OnDataSubs` 中返回 `s.DeriveSub("1h", "(BTC+ETH)/2-(SOL+BNB)/2")`，默认输出名为 `value`。可通过 `strat.Legs{"a": "BTC", "b": "ETH"}` 给表达式 `a-b` 声明别名。需要多个输出、OHLC、填充策略或等待时长时，使用 `strat.NewDeriveSub(&derive.Spec{...})`。
+在 `OnDataSubs` 中返回 `s.Feeds().Derive("1h", "(BTC+ETH)/2-(SOL+BNB)/2")`，默认输出名为 `value`。可通过 `strat.Legs{"a": "BTC", "b": "ETH"}` 给表达式 `a-b` 声明别名。需要多个输出、OHLC、填充策略或等待时长时，使用 `strat.NewDeriveSub(&derive.Spec{...})`。
 
 ```go
 sub := strat.NewDeriveSub(&derive.Spec{
@@ -179,7 +179,7 @@ strategy := &strat.TradeStrat{
 
 ## 9. 基本面时点视图
 
-财务报表与估值（表 `fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`）按发布时间存储。策略用 `strat.FinSub` 声明视图，用 `job.Fin(sub)` 读取：每个事件处理前，视图被推进到该事件的结束时间，只包含此前（含该时刻）已发布的报告。回测与实盘是同一段代码；不需要注册数据源、不占预热、不逐 bar 查库。
+财务报表与估值（表 `fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`）按发布时间存储。策略用 `strat.FinSub` 声明视图，用 `job.Feeds().Fin(sub)` 读取：每个事件处理前，视图被推进到该事件的结束时间，只包含此前（含该时刻）已发布的报告。回测与实盘是同一段代码；不需要注册数据源、不占预热、不逐 bar 查库。
 
 ```go
 var (
@@ -197,7 +197,7 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				return []*strat.DataSub{income, valuation}
 			},
 			OnBar: func(s *strat.StratJob) {
-				fin, val := s.Fin(income), s.Fin(valuation)
+				fin, val := s.Feeds().Fin(income), s.Feeds().Fin(valuation)
 				// 净利润同比增长超过 20%，市盈率低于 15，且估值快照不超过 10 天
 				growth, pe := fin.YoYGrowth("net_income"), val.Float("pe")
 				if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && len(s.LongOrders) == 0 {
@@ -209,7 +209,7 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 }
 ```
 
-- `FinSub(statement, period, fields...)`：`period` 为空是默认视图（财报为最新已发布的季报/年报，估值为日度快照），`fin.FinPeriodTTM`、`FinPeriodAnnual`、`FinPeriodQuarter` 选择其它视图。`fields` 可以是标准字段，也可以是数据来源的任意字段；不写则为该报表的标准字段。读其它品种用 `s.RefFinSub(symbol, statement, period, fields...)`。
+- `FinSub(statement, period, fields...)`：`period` 为空是默认视图（财报为最新已发布的季报/年报，估值为日度快照），`fin.FinPeriodTTM`、`FinPeriodAnnual`、`FinPeriodQuarter` 选择其它视图。`fields` 可以是标准字段，也可以是数据来源的任意字段；不写则为该报表的标准字段。读其它品种用 `s.Feeds().RefFin(symbol, statement, period, fields...)`。
 - `FinView`：`Float(name)` 当前报告，`Prev`/`YoY` 上一期与去年同期，`Growth`/`YoYGrowth` 环比与同比变化率，`Lag(k, name)` 往前第 k 期，`PeriodEnd()`、`PubMS()`、`Fresh(maxAgeMS)`。无可用值时返回 NaN（与任何数比较都为 false）。热路径先 `idx := fin.Field("net_income")`，再用 `fin.At(idx)`、`fin.YoYGrowthAt(idx)`。
 - 重述：当前报告期的重述自其发布时刻起替换当前值；旧报告期的重述不改变当前报告，只从其发布时刻起改变 `Prev`/`YoY`。
 - `job.Data(sub)` 返回同一份当前报告的 `DataFields`（字段加 `period_end`、`period`、`currency`、`pub_ms`），各字段的 `Series` 是历次当前报告的序列。

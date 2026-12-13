@@ -8,7 +8,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/testkit"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
@@ -165,7 +165,7 @@ func TestPaperLimitRestsAcrossSlippageAndTickCrossingWithoutMutation(t *testing.
 func TestPaperLimitRestingAndCancellationPersistWithoutLedgerFill(t *testing.T) {
 	ctx := context.Background()
 	key := ledger.AccountKey{VenueSessionIdentity: "paper-limit", Account: "a", SettlementDomain: "USD"}
-	store, err := store.OpenStore(filepath.Join(t.TempDir(), "ledger.db"), key)
+	store, err := testkit.OpenStore(filepath.Join(t.TempDir(), "ledger.db"), key)
 	if err != nil {
 		t.Fatal(err)
 	}

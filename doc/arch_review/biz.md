@@ -1,5 +1,25 @@
 # biz/ + live/ 架构评审（只读）
 
+## 状态总览
+
+状态口径：已完成 / 部分完成 / 未做（未排期或进行中，写明原因）/ 不做（有意决策）。波次与分支见 [progress.md](progress.md)，目标态与现状见 [../architecture.md](../architecture.md)。
+
+| 编号 | 状态 | 波次 / 分支 | 说明 |
+|---|---|---|---|
+| BIZ-1 | 部分完成 | W5-TSORDER / refactor/w5-tsorder | Shared/Hub 两套投影合并为共享纯投影内核 `ts_projection.go` 与单一 TP 阶梯 `tpLadder`，旧共享检查点导入已删除；未合成单一 `TSOrderMgr`：Shared 的同步检查点事务、无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
+| BIZ-2 | 已完成 | W1-MATCH + W2-SIM / refactor/w2-sim | `LocalOrderMgr` 更名 `SimBroker` 并去掉实盘分支；撮合按 [match_decision.md](match_decision.md) 保持与 Paper 分离，这是有意决策 |
+| BIZ-3 | 已完成 | W4-EXEC / refactor/w4-exec；W7-WEBPKG、W8-BOUNDARY 续 | `biz.Account` + 可选钩子；web/live 改用 `DashboardLedger` 等抽象 |
+| BIZ-4 | 已完成 | W1-BIZ / refactor/w1-biz | 账户预解析 `accountRunSet`，每 bar 零 map 查找 |
+| BIZ-5 | 已完成 | W7-BIZPKG / refactor/w7-bizpkg | 拆为 `biz/{dashboard,account,rolls,orders,trader}` 与 `control`，tools 进 `tools/dataio`，gRPC 特征服务进 `data/feaserver`；`bizDirection` 守护 |
+| BIZ-6 | 部分完成 | W1-BIZ、W2-NOTIFY、W3-ENV | 注册表与 killGuard 等已改为实例/Runtime 字段；`biz/orders`、`biz/trader`、`control` 仍各有少量进程级互斥/池（见 `globals_allowlist.txt`） |
+| BIZ-7 | 已完成 | W3-ENV / refactor/w3-env | `rtenv.Env` + 各包窄 Deps，指针传递；`TestNoEnvMutationThroughValueCopies` 守护 |
+| BIZ-8 | 已完成 | W10-BARPOLICY / refactor/w10-barpolicy | `BarPolicy`（`biz/trader/bar_policy.go`）：BeforeBar/粗周期回退/换月对账/过期/日志/并行度由 `NewTrader` 一次选定的 `backtestPolicy`/`livePolicy`/`plainPolicy` 承担；`feedClosedSeries`→`feedAccounts`→`runAccount` 只有一条流水线，串/并行只差调度（`fanOut`，失败取最小 key），回测永远串行且排序 |
+| BIZ-9 | 已完成 | W4-EXEC + W8-BOUNDARY | `BanWallets`→`VenueBalances`；`account.MetricsOf` 为唯一的 AccountMetrics 映射；估值读取路径合并 |
+| BIZ-10 | 部分完成 | W5-TSORDER；W8-LONGFN 进行中 | 远程命令改为命令表；`projectSnapshot`/`poll` 等已拆；剩余高复杂度函数由 W8-LONGFN 处理 |
+| BIZ-11 | 已完成 | W1-BIZ | 死代码与 legacy 开关已删 |
+| BIZ-12 | 部分完成 | W7-BIZPKG | 账户体检移入 `preflight`，`CryptoTrader` 改名 `live/shell.go` 外壳；`live` 包本身保留（外壳 + cron + `scriptsignal`），未并入 runtime |
+| BIZ-13 | 已完成 | W1-BIZ | 回测热路径分配与锁已清理 |
+
 范围：`biz/`（非测试约 28k 行，82 个文件）、`live/`（含 `live/scriptsignal`，约 5.4k 行）。
 评审口径按最新指示：不把历史包袱、兼容性、改动大小当约束，每条都给出理想终态。
 硬约束：`DataSeries.Values map[string]any` 不变、banbot 内不写交易所专属逻辑、状态经显式 deps 传递；性能损失 ≤10%，最好有收益。

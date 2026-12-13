@@ -185,6 +185,39 @@ func (e Experiment) eligible(p Protocol) ([]string, error) {
 	return eligible, nil
 }
 
+// priorTrials is the pure summary of the trials already recorded when a new one is submitted.
+type priorTrials struct {
+	screens                   []Trial
+	selected, frozen, holdout Trial
+	tuned                     bool
+}
+
+// summarizePrior classifies earlier trials; a repeated ID is an error.
+func summarizePrior(e Experiment, t Trial, prior []Trial) (priorTrials, error) {
+	var s priorTrials
+	for _, row := range prior {
+		if row.ID == t.ID {
+			return s, fmt.Errorf("duplicate trial ID")
+		}
+		if row.ID == e.FrozenTrial {
+			s.frozen = row
+		}
+		switch row.Phase {
+		case "screen":
+			s.screens = append(s.screens, row)
+			rowTF, _ := row.timeframe()
+			if rowTF == e.SelectedTimeframe {
+				s.selected = row
+			}
+		case "holdout":
+			s.holdout = row
+		case "tune":
+			s.tuned = true
+		}
+	}
+	return s, nil
+}
+
 func validateTrial(p Protocol, e Experiment, t Trial, prior []Trial) error {
 	if !identifier.MatchString(t.ID) || !p.permits(t.Phase) {
 		return fmt.Errorf("invalid trial ID or disabled phase: %s", t.ID)
@@ -207,28 +240,9 @@ func validateTrial(p Protocol, e Experiment, t Trial, prior []Trial) error {
 	if !slices.Contains(p.Timeframes, tf) {
 		return fmt.Errorf("timeframe %q is outside protocol candidates", tf)
 	}
-	var screens []Trial
-	var selected, frozen, holdout Trial
-	var tuned bool
-	for _, row := range prior {
-		if row.ID == t.ID {
-			return fmt.Errorf("duplicate trial ID")
-		}
-		if row.ID == e.FrozenTrial {
-			frozen = row
-		}
-		switch row.Phase {
-		case "screen":
-			screens = append(screens, row)
-			rowTF, _ := row.timeframe()
-			if rowTF == e.SelectedTimeframe {
-				selected = row
-			}
-		case "holdout":
-			holdout = row
-		case "tune":
-			tuned = true
-		}
+	state, err := summarizePrior(e, t, prior)
+	if err != nil {
+		return err
 	}
 	if t.Phase == "probe" {
 		if len(prior) != 0 {
@@ -259,65 +273,80 @@ func validateTrial(p Protocol, e Experiment, t Trial, prior []Trial) error {
 		return err
 	}
 	if t.Phase == "screen" {
-		if tuned || holdout.ID != "" || !slices.Contains(eligible, tf) || w != train ||
-			!reflect.DeepEqual(withoutPolicy(t.Config, "params", "pair_params"), t.Config) {
-			return fmt.Errorf("screen needs default parameters on the fixed training window before tuning")
-		}
-		for _, row := range screens {
-			rowTF, _ := row.timeframe()
-			if rowTF == tf || !reflect.DeepEqual(withoutPolicy(row.Config, "run_timeframes"), withoutPolicy(t.Config, "run_timeframes")) {
-				return fmt.Errorf("screens must differ only in timeframe")
-			}
-		}
-		return nil
+		return validateScreen(t, state, eligible, tf, w, train)
 	}
-	if slices.Contains(p.RequiredPhases, "screen") && (len(screens) != len(eligible) || selected.ID == "") {
+	if slices.Contains(p.RequiredPhases, "screen") && (len(state.screens) != len(eligible) || state.selected.ID == "") {
 		return fmt.Errorf("complete eligible screens before selecting the training timeframe")
 	}
 	if tf != e.SelectedTimeframe || strings.TrimSpace(e.SelectionReason) == "" {
 		return fmt.Errorf("selected timeframe and rationale required")
 	}
 	if t.Phase == "tune" {
-		if holdout.ID != "" || w != train {
-			return fmt.Errorf("tuning must stay in training and precede holdout")
-		}
-		if selected.ID != "" && (!reflect.DeepEqual(withoutPolicy(t.Config, "params"), selected.Config) ||
-			reflect.DeepEqual(t.Config, selected.Config)) {
-			return fmt.Errorf("tune must vary strategy parameters only")
-		}
-		for _, row := range prior {
-			if row.Phase == "tune" && reflect.DeepEqual(row.Config, t.Config) {
-				return fmt.Errorf("duplicate tuning configuration")
-			}
-		}
-		return nil
+		return validateTune(t, state, prior, w, train)
 	}
+	return validateConfirmation(p, e, t, state, w, train)
+}
+
+// validateScreen: default parameters on the fixed training window, differing only in timeframe.
+func validateScreen(t Trial, s priorTrials, eligible []string, tf string, w, train span) error {
+	if s.tuned || s.holdout.ID != "" || !slices.Contains(eligible, tf) || w != train ||
+		!reflect.DeepEqual(withoutPolicy(t.Config, "params", "pair_params"), t.Config) {
+		return fmt.Errorf("screen needs default parameters on the fixed training window before tuning")
+	}
+	for _, row := range s.screens {
+		rowTF, _ := row.timeframe()
+		if rowTF == tf || !reflect.DeepEqual(withoutPolicy(row.Config, "run_timeframes"), withoutPolicy(t.Config, "run_timeframes")) {
+			return fmt.Errorf("screens must differ only in timeframe")
+		}
+	}
+	return nil
+}
+
+// validateTune: strategy parameters vary inside training, before holdout, without repeats.
+func validateTune(t Trial, s priorTrials, prior []Trial, w, train span) error {
+	if s.holdout.ID != "" || w != train {
+		return fmt.Errorf("tuning must stay in training and precede holdout")
+	}
+	if s.selected.ID != "" && (!reflect.DeepEqual(withoutPolicy(t.Config, "params"), s.selected.Config) ||
+		reflect.DeepEqual(t.Config, s.selected.Config)) {
+		return fmt.Errorf("tune must vary strategy parameters only")
+	}
+	for _, row := range prior {
+		if row.Phase == "tune" && reflect.DeepEqual(row.Config, t.Config) {
+			return fmt.Errorf("duplicate tuning configuration")
+		}
+	}
+	return nil
+}
+
+// validateConfirmation covers the post-freeze phases: holdout, stress and prefix.
+func validateConfirmation(p Protocol, e Experiment, t Trial, s priorTrials, w, train span) error {
 	hold, err := window(e.HoldoutStart, e.HoldoutEnd)
 	if err != nil || train.end > hold.start {
 		return fmt.Errorf("training and holdout must be ordered and disjoint")
 	}
-	if frozen.Phase != "screen" && frozen.Phase != "tune" {
+	if s.frozen.Phase != "screen" && s.frozen.Phase != "tune" {
 		return fmt.Errorf("holdout requires a frozen training trial")
 	}
-	if slices.Contains(p.RequiredPhases, "tune") && !tuned {
+	if slices.Contains(p.RequiredPhases, "tune") && !s.tuned {
 		return fmt.Errorf("compare a different parameter group before freezing")
 	}
 	switch t.Phase {
 	case "holdout":
-		if holdout.ID != "" || w != hold ||
-			!reflect.DeepEqual(cloneConfig(t.Config, "time_start", "time_end"), cloneConfig(frozen.Config, "time_start", "time_end")) {
+		if s.holdout.ID != "" || w != hold ||
+			!reflect.DeepEqual(cloneConfig(t.Config, "time_start", "time_end"), cloneConfig(s.frozen.Config, "time_start", "time_end")) {
 			return fmt.Errorf("holdout must preserve frozen inputs on the separate holdout window")
 		}
 	case "stress":
 		bps, ok := t.Config["bt_slippage_bps"].(float64)
-		base, _ := holdout.Config["bt_slippage_bps"].(float64)
-		if holdout.ID == "" || !ok || bps <= base ||
-			!reflect.DeepEqual(cloneConfig(t.Config, "bt_slippage_bps"), cloneConfig(holdout.Config, "bt_slippage_bps")) {
+		base, _ := s.holdout.Config["bt_slippage_bps"].(float64)
+		if s.holdout.ID == "" || !ok || bps <= base ||
+			!reflect.DeepEqual(cloneConfig(t.Config, "bt_slippage_bps"), cloneConfig(s.holdout.Config, "bt_slippage_bps")) {
 			return fmt.Errorf("stress must only increase holdout slippage")
 		}
 	case "prefix":
-		if holdout.ID == "" || w.end >= hold.end ||
-			!reflect.DeepEqual(cloneConfig(t.Config, "time_end"), cloneConfig(holdout.Config, "time_end")) {
+		if s.holdout.ID == "" || w.end >= hold.end ||
+			!reflect.DeepEqual(cloneConfig(t.Config, "time_end"), cloneConfig(s.holdout.Config, "time_end")) {
 			return fmt.Errorf("prefix may only shorten the holdout")
 		}
 	}

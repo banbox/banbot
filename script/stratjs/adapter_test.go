@@ -130,7 +130,7 @@ func feedBar(t testing.TB, job *strat.StratJob, bar int) {
 	if err := job.Env.OnBar(at, price, price+1, price-1, price, 100, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	fields := job.Eng().SetData(event)
+	fields := engine.Of(job).Eng().SetData(event)
 	job.Strat.OnData(job, &strat.DataEvent{DataFields: fields, Role: strat.DataRoleMain, Symbol: job.Ins})
 }
 
@@ -739,7 +739,7 @@ function onData(ctx){
 		if err := job.Env.OnBar(at, price, price+1, price-1, price, 100, 0, 0, 0); err != nil {
 			t.Fatal(err)
 		}
-		job.Strat.OnData(job, &strat.DataEvent{DataFields: job.Eng().SetData(ev), Role: strat.DataRoleMain, Symbol: job.Ins})
+		job.Strat.OnData(job, &strat.DataEvent{DataFields: engine.Of(job).Eng().SetData(ev), Role: strat.DataRoleMain, Symbol: job.Ins})
 		got := rec.snapshot()
 		if len(got) != bar {
 			t.Fatalf("bar %d: %d intents", bar, len(got))

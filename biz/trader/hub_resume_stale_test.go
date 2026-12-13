@@ -9,12 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution/hub"
-
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -22,7 +19,7 @@ import (
 
 // staleOwnerPort is a Hub that refuses every create as stale and counts sends.
 type staleOwnerPort struct {
-	hub.HubPort
+	account.HubPort
 	sends int
 	err   error
 }
@@ -32,7 +29,7 @@ func (p *staleOwnerPort) ApplyPendingCommand(context.Context, ledger.AccountKey,
 	return 0, p.err
 }
 
-func resumeMgr(t *testing.T, port hub.HubPort) (*orders.HubOrderMgr, *observer.ObservedLogs) {
+func resumeMgr(t *testing.T, port account.HubPort) (*orders.HubOrderMgr, *observer.ObservedLogs) {
 	t.Helper()
 	m := reviewMgr(t)
 	m.Config.Client = port
@@ -45,7 +42,7 @@ func frozenCreate(created int64) *orders.HubFrozenCommand {
 	return &orders.HubFrozenCommand{
 		OrderID: 42,
 		Pending: &exacct.PendingCommand{ID: "ts/s/1/1", Lot: "lot-x", Action: exacct.PendingCreate,
-			Metadata: &store.TimeSeriesMetadata{OrderID: 42, TimeFrame: "1m", CreatedMS: created}},
+			Metadata: &account.TimeSeriesMetadata{OrderID: 42, TimeFrame: "1m", CreatedMS: created}},
 	}
 }
 

@@ -52,27 +52,32 @@ type Coordination struct {
 	Legs           []ExecutionLeg // decrease precedes increase across a net reversal
 }
 
+// coordState carries the intermediate exposure maps between Coordinate stages.
+type coordState struct {
+	snapshot    AccountSnapshot
+	instrument  Instrument
+	observation ExecutionObservation
+	risk        PortfolioRisk
+	marks       map[string]dnum.Dec
+	// projected lots include confirmed remaining real orders; original are the lots as stored.
+	projected, original map[lotKey]int64
+	strategyNAV         map[StrategyID]dnum.Dec
+	projectedLots       []VirtualLot
+	projectedPositions  []VirtualLot
+	otherGross          map[StrategyID]dnum.Dec
+	otherMargin         dnum.Dec
+}
+
 // Coordinate computes against actual net plus confirmed remaining real orders
 // and separately against strategy lots plus their frozen allocations. Unknown,
 // Sending and CancelPending block all ordinary deltas, including decreases.
+// Stages: validate -> baselines -> other-instrument exposure -> open-order projection ->
+// target deltas -> strategy/account budgets -> execution legs.
 func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument Instrument, observation ExecutionObservation, risk PortfolioRisk) (Coordination, error) {
 	var result Coordination
-	if err := instrument.Validate(); err != nil {
-		return result, err
-	}
-	// risk amounts are in the account's base currency
-	instrument, err := snapshot.Valued(instrument)
+	instrument, err := validateCoordination(snapshot, instrument, observation, risk)
 	if err != nil {
 		return result, err
-	}
-	if snapshot.RiskFrozen {
-		return result, errors.New("execution: external account state freezes coordination")
-	}
-	if err := instrument.CheckExecutionTime(observation.AtMS); err != nil {
-		return result, err
-	}
-	if !observation.Price.IsPositive() || observation.AtMS < 0 || observation.ValidUntilMS <= observation.AtMS || !risk.MarginRate.IsPositive() || risk.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !risk.MaxAccountMargin.IsPositive() || !risk.MaxVirtualGross.IsPositive() {
-		return result, errors.New("execution: invalid coordination observation/risk limits")
 	}
 	marks := make(map[string]dnum.Dec, len(risk.Marks)+1)
 	for id, mark := range risk.Marks {
@@ -83,51 +88,12 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 	if err != nil {
 		return result, err
 	}
-	type lotKey struct {
-		strategy StrategyID
-		lot      VirtualLotID
-	}
-	projected := make(map[lotKey]int64)
-	original := make(map[lotKey]int64)
-	strategyNAV := make(map[StrategyID]dnum.Dec)
-	for id, cash := range snapshot.StrategyCash() {
-		strategyNAV[id] = cash
-	}
-	for _, lot := range snapshot.Lots {
-		mark, ok := marks[lot.Instrument.ID]
-		if !ok || !lot.Instrument.ValidMark(mark) {
-			return result, errors.New("execution: strategy valuation mark missing")
-		}
-		strategyNAV[lot.Strategy] = strategyNAV[lot.Strategy].Add(lot.EquityValue(mark))
-		if lot.Instrument.ID == instrument.ID {
-			key := lotKey{lot.Strategy, lot.ID}
-			projected[key] = lot.SignedSteps
-			original[key] = lot.SignedSteps
-		}
-	}
-	projectedLots, projectedPositions, err := ConfirmedExposure(snapshot)
-	if err != nil {
+	st := &coordState{snapshot: snapshot, instrument: instrument, observation: observation, risk: risk, marks: marks}
+	if err := st.lotBaselines(); err != nil {
 		return result, err
 	}
-	otherGross := make(map[StrategyID]dnum.Dec)
-	for _, lot := range projectedLots {
-		if lot.Instrument.ID != instrument.ID {
-			mark, ok := marks[lot.Instrument.ID]
-			if !ok || !lot.Instrument.ValidMark(mark) {
-				return result, errors.New("execution: projected lot mark missing")
-			}
-			otherGross[lot.Strategy] = otherGross[lot.Strategy].Add(lot.Instrument.RiskGross(lot.SignedSteps, mark))
-		}
-	}
-	otherMargin := dnum.Zero
-	for _, position := range projectedPositions {
-		if position.Instrument.ID != instrument.ID {
-			mark, ok := marks[position.Instrument.ID]
-			if !ok || !position.Instrument.ValidMark(mark) {
-				return result, errors.New("execution: projected position mark missing")
-			}
-			otherMargin = otherMargin.Add(position.Instrument.Collateral(position.SignedSteps, mark, risk.MarginRate))
-		}
+	if err := st.otherExposure(); err != nil {
+		return result, err
 	}
 	for _, position := range snapshot.ActualPositions {
 		if position.Instrument.ID == instrument.ID {
@@ -135,128 +101,18 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 		}
 	}
 	result.ProjectedSteps = result.ActualSteps
-	for _, order := range snapshot.Orders {
-		if order.State == OrderSending || order.State == OrderUnknown || order.State == OrderCancelPending {
-			return result, errors.New("execution: unresolved real order blocks ordinary deltas")
-		}
-		if order.State != OrderAcknowledged && order.State != OrderPartial {
-			continue
-		}
-		if order.Intent.Conditional != nil {
-			continue
-		}
-		if order.Intent.Instrument.ID != instrument.ID {
-			continue
-		}
-		remaining := order.Intent.Steps - order.FilledSteps
-		if remaining < 0 {
-			return result, errors.New("execution: real order highwater exceeds quantity")
-		}
-		delta := remaining
-		if order.Intent.Side == Sell {
-			delta = -delta
-		}
-		result.ProjectedSteps, err = CheckedSteps(result.ProjectedSteps, delta)
-		if err != nil {
-			return result, err
-		}
-		// Allocation highwaters are included in the snapshot so projection never
-		// assumes a real fill was evenly distributed across its strategies.
-		for _, a := range order.Intent.Allocations {
-			remaining := a.Steps - order.AllocationFilled[a.ID]
-			if remaining < 0 {
-				return result, errors.New("execution: allocation highwater exceeds quantity")
-			}
-			delta := remaining
-			if a.Side == Sell {
-				delta = -delta
-			}
-			key := lotKey{a.Strategy, a.Lot}
-			projected[key], err = CheckedSteps(projected[key], delta)
-			if err != nil {
-				return result, err
-			}
-		}
+	if err := st.projectOpenOrders(&result); err != nil {
+		return result, err
 	}
-	seen := make(map[lotKey]bool)
-	targetGross := make(map[StrategyID]dnum.Dec)
-	strategyCollateral := make(map[StrategyID]dnum.Dec)
-	previousCollateral := make(map[StrategyID]dnum.Dec)
-	for _, lot := range snapshot.Lots {
-		previousCollateral[lot.Strategy] = previousCollateral[lot.Strategy].Add(lot.Instrument.Collateral(lot.SignedSteps, marks[lot.Instrument.ID], risk.MarginRate))
+	budget, err := st.planTargets(targets, &result)
+	if err != nil {
+		return result, err
 	}
-	for _, lot := range projectedLots {
-		if lot.Instrument.ID != instrument.ID {
-			strategyCollateral[lot.Strategy] = strategyCollateral[lot.Strategy].Add(lot.Instrument.Collateral(lot.SignedSteps, marks[lot.Instrument.ID], risk.MarginRate))
-		}
+	if err := st.checkStrategyBudgets(budget, &result); err != nil {
+		return result, err
 	}
-	for id, n := range otherGross {
-		targetGross[id] = n
-	}
-	for _, target := range targets {
-		key := lotKey{target.Strategy, target.Lot}
-		if !CanonicalID(string(target.Strategy)) || !CanonicalID(string(target.Lot)) || seen[key] || target.SignedSteps == -1<<63 || target.Instrument != "" && target.Instrument != instrument.ID {
-			return result, errors.New("execution: invalid/duplicate executable target")
-		}
-		if !instrument.ShortAllowed() && target.SignedSteps < 0 {
-			return result, RejectedAt(RejectSpotShort, "execution: short positions are not allowed on spot instrument", RejectionScope{Strategy: target.Strategy, Lot: target.Lot, Instrument: instrument.ID})
-		}
-		seen[key] = true
-		result.DesiredSteps, err = CheckedSteps(result.DesiredSteps, target.SignedSteps)
-		if err != nil {
-			return result, err
-		}
-		gross := instrument.RiskGross(target.SignedSteps, observation.Price)
-		targetGross[target.Strategy] = targetGross[target.Strategy].Add(gross)
-		strategyCollateral[target.Strategy] = strategyCollateral[target.Strategy].Add(instrument.Collateral(target.SignedSteps, observation.Price, risk.MarginRate))
-		delta, err := CheckedSteps(target.SignedSteps, -projected[key])
-		if err != nil {
-			return result, err
-		}
-		if delta == 0 {
-			continue
-		}
-		side := Buy
-		if delta < 0 {
-			side = Sell
-		}
-		reducing := int64(0)
-		if projected[key] > 0 && delta < 0 || projected[key] < 0 && delta > 0 {
-			reducing = min(AbsSteps(projected[key]), AbsSteps(delta))
-		}
-		result.Deltas = append(result.Deltas, VirtualDelta{Strategy: target.Strategy, Lot: target.Lot, Side: side, Steps: AbsSteps(delta), ReducingSteps: reducing})
-	}
-	for key, n := range projected {
-		if n != 0 && !seen[key] {
-			return result, errors.New("execution: account-combined plan omitted an active strategy lot")
-		}
-	}
-	previousTotalGross := dnum.Zero
-	for strategy, gross := range targetGross {
-		limit, ok := risk.StrategyGrossLimits[strategy]
-		if !ok || !limit.IsPositive() {
-			return result, errors.New("execution: strategy gross budget exceeded")
-		}
-		result.VirtualGross = result.VirtualGross.Add(gross)
-		previous := otherGross[strategy]
-		for key, n := range original {
-			if key.strategy == strategy {
-				previous = previous.Add(instrument.RiskGross(n, observation.Price))
-			}
-		}
-		previousTotalGross = previousTotalGross.Add(previous)
-		if gross.GreaterThan(previous) && gross.GreaterThan(limit) {
-			return result, RejectedAt(RejectRiskLimit, "execution: strategy gross budget exceeded", RejectionScope{Strategy: strategy, Instrument: instrument.ID})
-		}
-		if strategyCollateral[strategy].GreaterThan(previousCollateral[strategy]) && strategyCollateral[strategy].GreaterThan(strategyNAV[strategy]) {
-			return result, RejectedAt(RejectRiskLimit, "execution: strategy NAV margin budget exceeded", RejectionScope{Strategy: strategy, Instrument: instrument.ID})
-		}
-	}
-	if result.VirtualGross.GreaterThan(previousTotalGross) && result.VirtualGross.GreaterThan(risk.MaxVirtualGross) {
-		return result, Rejected(RejectRiskLimit, "execution: virtual gross exposure limit exceeded")
-	}
-	result.AccountMargin = instrument.Collateral(result.DesiredSteps, observation.Price, risk.MarginRate).Add(otherMargin)
-	currentMargin := instrument.Collateral(result.ProjectedSteps, observation.Price, risk.MarginRate).Add(otherMargin)
+	result.AccountMargin = instrument.Collateral(result.DesiredSteps, observation.Price, risk.MarginRate).Add(st.otherMargin)
+	currentMargin := instrument.Collateral(result.ProjectedSteps, observation.Price, risk.MarginRate).Add(st.otherMargin)
 	if result.AccountMargin.GreaterThan(currentMargin) && (result.AccountMargin.GreaterThan(risk.MaxAccountMargin) || result.AccountMargin.GreaterThan(equity)) {
 		return result, Rejected(RejectRiskLimit, "execution: actual net margin allowance exceeded")
 	}
@@ -264,21 +120,7 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 	if err != nil {
 		return result, err
 	}
-	if delta != 0 {
-		side := Buy
-		if delta < 0 {
-			side = Sell
-		}
-		remaining := AbsSteps(delta)
-		if result.ProjectedSteps > 0 && delta < 0 || result.ProjectedSteps < 0 && delta > 0 {
-			reduce := min(AbsSteps(result.ProjectedSteps), remaining)
-			result.Legs = append(result.Legs, ExecutionLeg{Side: side, Steps: reduce, ReduceOnly: true})
-			remaining -= reduce
-		}
-		if remaining > 0 {
-			result.Legs = append(result.Legs, ExecutionLeg{Side: side, Steps: remaining})
-		}
-	}
+	result.Legs = planExecutionLegs(result.ProjectedSteps, delta)
 	sort.Slice(result.Deltas, func(a, b int) bool {
 		if result.Deltas[a].Strategy != result.Deltas[b].Strategy {
 			return result.Deltas[a].Strategy < result.Deltas[b].Strategy
@@ -286,4 +128,256 @@ func Coordinate(snapshot AccountSnapshot, targets []ExecutableTarget, instrument
 		return result.Deltas[a].Lot < result.Deltas[b].Lot
 	})
 	return result, nil
+}
+
+// validateCoordination checks the account/instrument/observation/risk inputs and returns the
+// instrument valued in the account's base currency.
+func validateCoordination(snapshot AccountSnapshot, instrument Instrument, observation ExecutionObservation, risk PortfolioRisk) (Instrument, error) {
+	if err := instrument.Validate(); err != nil {
+		return instrument, err
+	}
+	// risk amounts are in the account's base currency
+	instrument, err := snapshot.Valued(instrument)
+	if err != nil {
+		return instrument, err
+	}
+	if snapshot.RiskFrozen {
+		return instrument, errors.New("execution: external account state freezes coordination")
+	}
+	if err := instrument.CheckExecutionTime(observation.AtMS); err != nil {
+		return instrument, err
+	}
+	if !observation.Price.IsPositive() || observation.AtMS < 0 || observation.ValidUntilMS <= observation.AtMS || !risk.MarginRate.IsPositive() || risk.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !risk.MaxAccountMargin.IsPositive() || !risk.MaxVirtualGross.IsPositive() {
+		return instrument, errors.New("execution: invalid coordination observation/risk limits")
+	}
+	return instrument, nil
+}
+
+// lotBaselines fills the per-lot steps of the coordinated instrument and the per-strategy NAV.
+func (st *coordState) lotBaselines() error {
+	st.projected = make(map[lotKey]int64)
+	st.original = make(map[lotKey]int64)
+	st.strategyNAV = make(map[StrategyID]dnum.Dec)
+	for id, cash := range st.snapshot.StrategyCash() {
+		st.strategyNAV[id] = cash
+	}
+	for _, lot := range st.snapshot.Lots {
+		mark, ok := st.marks[lot.Instrument.ID]
+		if !ok || !lot.Instrument.ValidMark(mark) {
+			return errors.New("execution: strategy valuation mark missing")
+		}
+		st.strategyNAV[lot.Strategy] = st.strategyNAV[lot.Strategy].Add(lot.EquityValue(mark))
+		if lot.Instrument.ID == st.instrument.ID {
+			key := lotKey{lot.Strategy, lot.ID}
+			st.projected[key] = lot.SignedSteps
+			st.original[key] = lot.SignedSteps
+		}
+	}
+	return nil
+}
+
+// otherExposure sums gross (per strategy) and margin of everything except the coordinated instrument.
+func (st *coordState) otherExposure() error {
+	var err error
+	st.projectedLots, st.projectedPositions, err = ConfirmedExposure(st.snapshot)
+	if err != nil {
+		return err
+	}
+	st.otherGross = make(map[StrategyID]dnum.Dec)
+	for _, lot := range st.projectedLots {
+		if lot.Instrument.ID != st.instrument.ID {
+			mark, ok := st.marks[lot.Instrument.ID]
+			if !ok || !lot.Instrument.ValidMark(mark) {
+				return errors.New("execution: projected lot mark missing")
+			}
+			st.otherGross[lot.Strategy] = st.otherGross[lot.Strategy].Add(lot.Instrument.RiskGross(lot.SignedSteps, mark))
+		}
+	}
+	st.otherMargin = dnum.Zero
+	for _, position := range st.projectedPositions {
+		if position.Instrument.ID != st.instrument.ID {
+			mark, ok := st.marks[position.Instrument.ID]
+			if !ok || !position.Instrument.ValidMark(mark) {
+				return errors.New("execution: projected position mark missing")
+			}
+			st.otherMargin = st.otherMargin.Add(position.Instrument.Collateral(position.SignedSteps, mark, st.risk.MarginRate))
+		}
+	}
+	return nil
+}
+
+// projectOpenOrders adds confirmed remaining real orders to the projected net and lot steps.
+func (st *coordState) projectOpenOrders(result *Coordination) error {
+	var err error
+	for _, order := range st.snapshot.Orders {
+		if order.State == OrderSending || order.State == OrderUnknown || order.State == OrderCancelPending {
+			return errors.New("execution: unresolved real order blocks ordinary deltas")
+		}
+		if order.State != OrderAcknowledged && order.State != OrderPartial {
+			continue
+		}
+		if order.Intent.Conditional != nil {
+			continue
+		}
+		if order.Intent.Instrument.ID != st.instrument.ID {
+			continue
+		}
+		remaining := order.Intent.Steps - order.FilledSteps
+		if remaining < 0 {
+			return errors.New("execution: real order highwater exceeds quantity")
+		}
+		delta := remaining
+		if order.Intent.Side == Sell {
+			delta = -delta
+		}
+		result.ProjectedSteps, err = CheckedSteps(result.ProjectedSteps, delta)
+		if err != nil {
+			return err
+		}
+		// Allocation highwaters are included in the snapshot so projection never
+		// assumes a real fill was evenly distributed across its strategies.
+		for _, a := range order.Intent.Allocations {
+			remaining := a.Steps - order.AllocationFilled[a.ID]
+			if remaining < 0 {
+				return errors.New("execution: allocation highwater exceeds quantity")
+			}
+			delta := remaining
+			if a.Side == Sell {
+				delta = -delta
+			}
+			key := lotKey{a.Strategy, a.Lot}
+			st.projected[key], err = CheckedSteps(st.projected[key], delta)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// targetBudget is the post-target gross/collateral per strategy checked against limits.
+type targetBudget struct {
+	gross, collateral, previousCollateral map[StrategyID]dnum.Dec
+}
+
+// planTargets validates the executable targets, sets DesiredSteps and the per-lot Deltas, and
+// returns the per-strategy exposure the targets imply.
+func (st *coordState) planTargets(targets []ExecutableTarget, result *Coordination) (targetBudget, error) {
+	b := targetBudget{
+		gross:              make(map[StrategyID]dnum.Dec),
+		collateral:         make(map[StrategyID]dnum.Dec),
+		previousCollateral: make(map[StrategyID]dnum.Dec),
+	}
+	instrument, price, rate := st.instrument, st.observation.Price, st.risk.MarginRate
+	seen := make(map[lotKey]bool)
+	for _, lot := range st.snapshot.Lots {
+		b.previousCollateral[lot.Strategy] = b.previousCollateral[lot.Strategy].Add(lot.Instrument.Collateral(lot.SignedSteps, st.marks[lot.Instrument.ID], rate))
+	}
+	for _, lot := range st.projectedLots {
+		if lot.Instrument.ID != instrument.ID {
+			b.collateral[lot.Strategy] = b.collateral[lot.Strategy].Add(lot.Instrument.Collateral(lot.SignedSteps, st.marks[lot.Instrument.ID], rate))
+		}
+	}
+	for id, n := range st.otherGross {
+		b.gross[id] = n
+	}
+	var err error
+	for _, target := range targets {
+		key := lotKey{target.Strategy, target.Lot}
+		if !CanonicalID(string(target.Strategy)) || !CanonicalID(string(target.Lot)) || seen[key] || target.SignedSteps == -1<<63 || target.Instrument != "" && target.Instrument != instrument.ID {
+			return b, errors.New("execution: invalid/duplicate executable target")
+		}
+		if !instrument.ShortAllowed() && target.SignedSteps < 0 {
+			return b, RejectedAt(RejectSpotShort, "execution: short positions are not allowed on spot instrument", RejectionScope{Strategy: target.Strategy, Lot: target.Lot, Instrument: instrument.ID})
+		}
+		seen[key] = true
+		result.DesiredSteps, err = CheckedSteps(result.DesiredSteps, target.SignedSteps)
+		if err != nil {
+			return b, err
+		}
+		b.gross[target.Strategy] = b.gross[target.Strategy].Add(instrument.RiskGross(target.SignedSteps, price))
+		b.collateral[target.Strategy] = b.collateral[target.Strategy].Add(instrument.Collateral(target.SignedSteps, price, rate))
+		delta, err := CheckedSteps(target.SignedSteps, -st.projected[key])
+		if err != nil {
+			return b, err
+		}
+		if d, ok := lotDelta(target, st.projected[key], delta); ok {
+			result.Deltas = append(result.Deltas, d)
+		}
+	}
+	for key, n := range st.projected {
+		if n != 0 && !seen[key] {
+			return b, errors.New("execution: account-combined plan omitted an active strategy lot")
+		}
+	}
+	return b, nil
+}
+
+// lotDelta is the virtual delta moving a lot from projected steps by delta; ok is false for no change.
+func lotDelta(target ExecutableTarget, projected, delta int64) (VirtualDelta, bool) {
+	if delta == 0 {
+		return VirtualDelta{}, false
+	}
+	side := Buy
+	if delta < 0 {
+		side = Sell
+	}
+	reducing := int64(0)
+	if projected > 0 && delta < 0 || projected < 0 && delta > 0 {
+		reducing = min(AbsSteps(projected), AbsSteps(delta))
+	}
+	return VirtualDelta{Strategy: target.Strategy, Lot: target.Lot, Side: side, Steps: AbsSteps(delta), ReducingSteps: reducing}, true
+}
+
+// checkStrategyBudgets enforces per-strategy gross/NAV-margin budgets and the virtual gross cap,
+// and records VirtualGross.
+func (st *coordState) checkStrategyBudgets(b targetBudget, result *Coordination) error {
+	previousTotalGross := dnum.Zero
+	for strategy, gross := range b.gross {
+		limit, ok := st.risk.StrategyGrossLimits[strategy]
+		if !ok || !limit.IsPositive() {
+			return errors.New("execution: strategy gross budget exceeded")
+		}
+		result.VirtualGross = result.VirtualGross.Add(gross)
+		previous := st.otherGross[strategy]
+		for key, n := range st.original {
+			if key.Strategy == strategy {
+				previous = previous.Add(st.instrument.RiskGross(n, st.observation.Price))
+			}
+		}
+		previousTotalGross = previousTotalGross.Add(previous)
+		if gross.GreaterThan(previous) && gross.GreaterThan(limit) {
+			return RejectedAt(RejectRiskLimit, "execution: strategy gross budget exceeded", RejectionScope{Strategy: strategy, Instrument: st.instrument.ID})
+		}
+		if b.collateral[strategy].GreaterThan(b.previousCollateral[strategy]) && b.collateral[strategy].GreaterThan(st.strategyNAV[strategy]) {
+			return RejectedAt(RejectRiskLimit, "execution: strategy NAV margin budget exceeded", RejectionScope{Strategy: strategy, Instrument: st.instrument.ID})
+		}
+	}
+	if result.VirtualGross.GreaterThan(previousTotalGross) && result.VirtualGross.GreaterThan(st.risk.MaxVirtualGross) {
+		return Rejected(RejectRiskLimit, "execution: virtual gross exposure limit exceeded")
+	}
+	return nil
+}
+
+// planExecutionLegs turns the net delta from the projected position into at most two legs;
+// the reducing leg precedes the increasing leg across a reversal.
+func planExecutionLegs(projected, delta int64) []ExecutionLeg {
+	if delta == 0 {
+		return nil
+	}
+	side := Buy
+	if delta < 0 {
+		side = Sell
+	}
+	var legs []ExecutionLeg
+	remaining := AbsSteps(delta)
+	if projected > 0 && delta < 0 || projected < 0 && delta > 0 {
+		reduce := min(AbsSteps(projected), remaining)
+		legs = append(legs, ExecutionLeg{Side: side, Steps: reduce, ReduceOnly: true})
+		remaining -= reduce
+	}
+	if remaining > 0 {
+		legs = append(legs, ExecutionLeg{Side: side, Steps: remaining})
+	}
+	return legs
 }

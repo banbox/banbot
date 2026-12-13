@@ -165,4 +165,4 @@ run_policy:
 - [浅层兼容边界](../config/shallow.go)、[原字段和合并集合](../config/types.go)、[标签引擎](../config/schema.go)
 - [来源和路径](../config/spec.go)、[分层读取](../config/raw.go)、[只读加载与原子编辑](../config/migration.go)
 - [统一 YAML 因子装配](../entry/factor_config.go)、[最终值来源](../entry/factor_resolved.go)、[Web 私有副本](../web/dev/api_dev.go)
-- 回归测试：[v0.5 原模板及浅层回归](../config/shallow_test.go)、[entry 回放回归](../entry/factor_unified_test.go)、[Web 编辑与回测回归](../web/dev/config_editor_test.go)
+- 回归测试：[v0.5 原模板及浅层回归](../config/shallow_test.go)、[entry 回放回归](../entry/factor_unified_test.go)、[Web 编辑与回测回归](../web/dev/editor/config_editor_test.go)

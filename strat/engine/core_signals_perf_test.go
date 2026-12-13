@@ -18,7 +18,7 @@ func BenchmarkCoreSignalsLiveRequests(b *testing.B) {
 	job.Entrys = make([]*strat.EnterReq, 0, 1)
 	job.Exits = make([]*strat.ExitReq, 0, 1)
 	for b.Loop() {
-		if !job.Eng().EnqueueEntry(entry) || !job.Eng().EnqueueExit(exit) {
+		if !Of(job).Eng().EnqueueEntry(entry) || !Of(job).Eng().EnqueueExit(exit) {
 			b.Fatal("request rejected")
 		}
 		entries, exits := Of(job).DrainOrderRequests()

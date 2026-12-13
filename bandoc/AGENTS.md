@@ -22,14 +22,14 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - core.md: 核心类型包，定义项目运行模式、环境与核心数据结构；任务级可变状态由 Runtime 持有，旧全局接口仅保留兼容用途。
 - data.md: 数据处理包，提供数据提供者、数据喂食器和爬虫等功能，为回测和实盘提供统一的数据源。
 - entry.md: 程序入口包，提供命令行接口的入口方法。
-- exg.md: 交易所接口包，封装了与交易所交互的逻辑。
+- exg.md: exg 包族（market 市场与场所会话、venue 能力访问、calendarsync 日历同步、rulemap 规则适配）。
 - goods.md: 交易对筛选包，提供了多种过滤器用于筛选和管理交易对。
 - live.md: 实盘交易包，提供了实时交易相关的功能，包括定时任务、交易器和Web API。
 - opt.md: 回测与优化包，提供了策略回测和超参数优化的功能。
 - orm.md: 数据库交互包，提供了数据库访问和数据模型定义的功能。
 - rpc.md: 远程过程调用包，用于消息通知和异常上报。
 - strat.md: 交易策略包，定义了策略的核心结构和管理逻辑。
-- utils.md: 原 utils 拆出的专职工具包总览（fsx/stats/textx/colls/sysx/cliui/banio 等），保留函数分组说明。
+- utils.md: 原 utils 拆出的专职工具包（fsx/stats/textx/colls/sysx/cliui/banio/sched/notify/calendar）的主要导出 API。
 - web.md: Web服务包，提供了启动Web UI和监控面板的功能。
 
 ### `zh-CN/guide/` (使用指南)
@@ -44,7 +44,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - options_bonds.md: 期权与债券：仅回测与因子 dry-run 回放支持，账户路径（实盘与 dry_run）类型化拒绝；规则数据与限制。
 - reports.md: 报告口径：交易日、基准货币换算与年化。
 - upgrade_0_4.md: 从 0.3.x 升级到 0.4.x：配置、策略 API、数据库表、载荷与命令行的变化。
-- strat_api_migration.md: 策略 API 迁移对照表（TradeStrat 拆为 Spec/Handlers、单一 OnData 入口、选项式 Enter/Exit、strat/kit 会话函数、引擎方法移到 job.Eng()、JS 适配器移到 script/stratjs）。
+- strat_api_migration.md: 策略 API 迁移对照表（TradeStrat 拆为 Spec/Handlers、单一 OnData 入口、选项式 Enter/Exit、strat/kit 会话函数、引擎方法移到 engine.Of(job)，作者方法按分面 Orders/Feeds/Facts/Wallet 分组、JS 适配器移到 script/stratjs）。
 - basic.md: 介绍BanBot的基本概念、术语、核心组件和执行逻辑。
 - bot_usage.md: 指导如何使用编译后的`bot`可执行文件，涵盖了WebUI、回测、实盘交易和各种子命令的用法。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。

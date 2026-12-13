@@ -72,7 +72,8 @@ func (decl *derivedDeclaration) subscription() *DataSub {
 		Ins: &orm.Instrument{ID: decl.sid, Symbol: decl.spec.Name}, Derived: decl}
 }
 
-func (s *StratJob) DeriveSub(tf, expression string, aliases ...Legs) *DataSub {
+func (v JobFeeds) Derive(tf, expression string, aliases ...Legs) *DataSub {
+	s := v.j
 	spec := &derive.Spec{TimeFrame: tf, Outputs: []derive.Output{{Name: "value", Expr: expression}}}
 	if len(aliases) > 0 {
 		spec.Legs = make(map[string]derive.Leg)

@@ -56,7 +56,7 @@ func TestFactorOnlyHubRobotReadsLedgerReadOnly(t *testing.T) {
 		},
 	}}
 	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	if eq, av := job.AccountEquity(), job.AvailableBalance(); eq != 1000 || av != 1000 {
+	if eq, av := job.Wallet().Equity(), job.Wallet().Available(); eq != 1000 || av != 1000 {
 		t.Fatalf("strategy-facing metrics: equity=%v available=%v", eq, av)
 	}
 	// No time-series order manager, writer or journal was created.

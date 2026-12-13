@@ -138,7 +138,7 @@ New strategies can use `OnData(s, event)` and route main, auxiliary and custom e
 1. Merge configuration, choose engines/symbols/timeframes and create a Runtime for the task.
 2. Subscribe and warm up. Backtests advance historical time; live tasks wait for events.
 3. Main events update indicators/data views, invoke the strategy, check custom exits and process order requests. Auxiliary/custom events follow subscriptions.
-4. `OpenOrder`/`CloseOrders` create intents; the order manager matches or submits them. Track updates with `OnOrderChange`. Shared accounts also combine strategy targets and persist the execution ledger.
+4. `Orders().Open`/`Orders().Close` create intents; the order manager matches or submits them. Track updates with `OnOrderChange`. Shared accounts also combine strategy targets and persist the execution ledger.
 5. Update wallets, reports, notifications and monitoring; release subscriptions/resources when the task stops.
 
 Batch strategies use `BatchInOut`/`BatchInfo` and batch callbacks. Open/close requests made in the main-timeframe batch callback `OnBatchJobs` are submitted automatically after the callback; those made in the auxiliary batch callback `OnBatchInfos` are not. Historical and live batch readiness differ: one arriving event does not guarantee all symbols are ready.

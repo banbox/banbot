@@ -51,14 +51,15 @@ func NewRefKlineSub(s *StratJob, symbol, timeframe string, warmupNum ...int) *Da
 			WarmupNum: warm,
 		}
 	}
-	return s.RefKlineSub(symbol, timeframe, warmupNum...)
+	return s.Feeds().Ref(symbol, timeframe, warmupNum...)
 }
 
-// RefKlineSub builds a read-only K-line subscription for an auxiliary timeframe
+// Ref builds a read-only K-line subscription for an auxiliary timeframe
 // (symbol == "" or "_cur_") or another symbol in the same exchange and market
 // (e.g. "BTC" or "BTC/USDT:USDT"). When warmupNum is omitted, WarmupNum defaults
 // to max(0, s.Strat.WarmupNum) and can be customized on the returned *DataSub.
-func (s *StratJob) RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub {
+func (v JobFeeds) Ref(symbol, timeframe string, warmupNum ...int) *DataSub {
+	s := v.j
 	warm := 0
 	if len(warmupNum) > 0 {
 		warm = max(0, warmupNum[0])
@@ -86,12 +87,13 @@ func (s *StratJob) RefKlineSub(symbol, timeframe string, warmupNum ...int) *Data
 	}
 }
 
-// RefEnv returns the synchronized *ta.BarEnv of a subscribed auxiliary timeframe
+// Env returns the synchronized *ta.BarEnv of a subscribed auxiliary timeframe
 // (symbol == "" or "_cur_") or cross-symbol reference K-line stream from s.DataHub.
 // It returns nil until at least one K-line bar of that stream has arrived; once
 // non-nil, Open, High, Low, Close, Volume, Quote, BuyVolume, and TradeNum are
 // all guaranteed non-nil.
-func (s *StratJob) RefEnv(symbol, timeframe string) *ta.BarEnv {
+func (v JobFeeds) Env(symbol, timeframe string) *ta.BarEnv {
+	s := v.j
 	if s == nil || timeframe == "" {
 		return nil
 	}

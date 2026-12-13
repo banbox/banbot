@@ -12,7 +12,7 @@ Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.
 | [factor](factor.md) | Factor graphs, expressions, portfolios, research and runners |
 | [biz](biz.md) | Order managers, wallets and trading events |
 | [goods](goods.md) | Symbol filters and refresh |
-| [exg](exg.md) | Markets and venue sessions (Markets/MarketCtx/Venue), unified banexg interfaces |
+| [exg](exg.md) | exg/market (Markets/MarketCtx/Venue), exg/venue (banexg capability access), exg/calendarsync, exg/rulemap |
 | [btime](btime.md) | Simulation/live clocks and time conversion |
 | [config](config.md) | YAML, Spec, snapshots and path resolution |
 | [runtime](runtime.md) | Process/Runtime lifecycle and dependency injection |
@@ -23,7 +23,7 @@ Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.
 | [rpc](rpc.md) | Task notification sessions, channels and templates |
 | [web](web.md) | Development server, live monitoring and authentication |
 | [entry](entry.md) | Command extensions, engine routing and resource setup |
-| [utils](utils.md) | Utility packages split out of the former `utils`: file, collection, text, system, metric, timeframe and BanIO helpers |
+| [utils](utils.md) | Packages split out of the former `utils`: fsx, stats, textx, colls, sysx, cliui, banio, sched, notify, calendar |
 
 ## Embedding and compatibility APIs
 

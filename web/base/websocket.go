@@ -12,7 +12,7 @@ import (
 // serve runs the read loop of one series client: subscribe and unsubscribe actions per instrument.
 func (h *WsHub) serve(conn *websocket.Conn) {
 	remote := conn.RemoteAddr().String()
-	h.hub.Serve(wshub.FiberConn{Conn: conn}, func(c *wshub.Client[int32]) {
+	h.hub.Serve(wshub.NewFiberConn(conn), func(c *wshub.Client[int32]) {
 		log.Debug("ws client joined", zap.String("ip", remote))
 		for {
 			mt, raw, err := conn.ReadMessage()

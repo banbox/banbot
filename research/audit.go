@@ -131,124 +131,45 @@ func (r *Run) evidenceFile(file string) ([]byte, error) {
 	return io.ReadAll(gz)
 }
 
+// asRunConfig is the effective engine config recorded beside a backtest report.
+type asRunConfig struct {
+	Timezone string           `yaml:"display_timezone"`
+	Latency  float64          `yaml:"bt_net_cost"`
+	BPS      float64          `yaml:"bt_slippage_bps"`
+	Pairs    []string         `yaml:"pairs"`
+	Policies []map[string]any `yaml:"run_policy"`
+}
+
+// orderTally is the pure aggregate of one trial's order rows.
+type orderTally struct {
+	daily          map[int64]float64
+	tags           map[string]bool
+	winners        []float64
+	gross          float64
+	feesUnverified bool
+}
+
+// auditTrial replays the submitted inputs against the engine's as-run evidence:
+// task evidence -> detail/summary -> as-run config -> orders -> concentration/flags -> signals.
 func (r *Run) auditTrial(rec TrialRecord, p Protocol) (auditedTrial, error) {
 	var result auditedTrial
-	t := rec.Task
-	if rec.TaskID <= 0 || t.ID != rec.TaskID || t.Status != taskDone || !t.Terminal ||
-		!reportPath.MatchString(t.Path) || len(rec.Summary) == 0 {
-		return result, fmt.Errorf("%s: no completed task evidence", rec.ID)
-	}
-	w, err := rec.window()
-	tf, tfErr := rec.timeframe()
-	if err != nil || tfErr != nil || w != (span{t.Start, t.End}) || t.Periods != tf {
-		return result, fmt.Errorf("%s: task window or timeframe differs from submitted inputs", rec.ID)
-	}
-	dir := "workspace/data/backtest/" + t.Path + "/"
-	raw, err := r.root.ReadFile(dir + "detail.json")
+	w, err := r.checkTaskEvidence(rec)
 	if err != nil {
 		return result, err
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return result, err
-	}
-	for _, name := range []string{"dailyEquity", "orderNum", "totProfitPct", "showDrawDownPct", "totFee", "totProfit", "sharpeRatio", "startMS", "endMS"} {
-		if len(fields[name]) == 0 || string(fields[name]) == "null" {
-			return result, fmt.Errorf("%s: missing engine detail field %s", rec.ID, name)
-		}
-	}
-	if err := json.Unmarshal(raw, &result.detail); err != nil {
+	dir := "workspace/data/backtest/" + rec.Task.Path + "/"
+	raw, err := r.loadEngineDetail(rec, dir, w, &result)
+	if err != nil {
 		return result, err
 	}
 	d := result.detail
-	if d.Start != w.start || d.End != w.end || (d.UPI != nil && d.UlcerFrom != "daily_equity") {
-		return result, fmt.Errorf("%s: report interval or UPI source differs", rec.ID)
-	}
-	var summary struct {
-		Source struct {
-			TaskID  int64  `json:"task_id"`
-			Version string `json:"version"`
-		} `json:"source"`
-		Data struct {
-			Detail EngineMetrics `json:"detail"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(rec.Summary, &summary); err != nil {
-		return result, err
-	}
-	s := summary.Data.Detail
-	if summary.Source.TaskID != rec.TaskID || summary.Source.Version != r.Manifest.Version || !reflect.DeepEqual(s, d) {
-		return result, fmt.Errorf("%s: engine summary differs from raw detail", rec.ID)
-	}
-	configRaw, err := r.root.ReadFile(dir + "config.yml")
+	cfg, configRaw, err := r.checkAsRunConfig(rec, dir)
 	if err != nil {
 		return result, err
 	}
-	var cfg struct {
-		Timezone string           `yaml:"display_timezone"`
-		Latency  float64          `yaml:"bt_net_cost"`
-		BPS      float64          `yaml:"bt_slippage_bps"`
-		Pairs    []string         `yaml:"pairs"`
-		Policies []map[string]any `yaml:"run_policy"`
-	}
-	if err := yaml.Unmarshal(configRaw, &cfg); err != nil {
-		return result, err
-	}
-	baseRaw, err := r.root.ReadFile("workspace/data/config.yml")
+	ordersRaw, err := r.loadOrderRows(rec, dir, &result)
 	if err != nil {
 		return result, err
-	}
-	var base struct {
-		BPS float64 `yaml:"bt_slippage_bps"`
-	}
-	if err := yaml.Unmarshal(baseRaw, &base); err != nil {
-		return result, err
-	}
-	bps := base.BPS
-	if override, ok := rec.Config["bt_slippage_bps"].(float64); ok {
-		bps = override
-	}
-	wantPairs := stringsIn(rec.Config["pairs"])
-	if cfg.Timezone != "UTC" || !near(cfg.BPS, bps, 1e-7) ||
-		(len(wantPairs) > 0 && !slices.Equal(sortedStrings(wantPairs), sortedStrings(cfg.Pairs))) {
-		return result, fmt.Errorf("%s: as-run timezone, slippage or pairs differ from submitted inputs", rec.ID)
-	}
-	expectedPolicies, err := policies(rec.Config)
-	if err != nil {
-		return result, err
-	}
-	if len(expectedPolicies) != len(cfg.Policies) {
-		return result, fmt.Errorf("%s: as-run policy count differs from submitted inputs", rec.ID)
-	}
-	for i, policy := range expectedPolicies {
-		for _, field := range []string{"name", "run_timeframes", "params", "pair_params"} {
-			want, found := policy[field]
-			if found && !configIncludes(cfg.Policies[i][field], want) {
-				return result, fmt.Errorf("%s: as-run policy %d field %s differs from submitted inputs", rec.ID, i+1, field)
-			}
-		}
-	}
-	ordersRaw, err := r.evidenceFile(dir + "orders.csv")
-	if err != nil {
-		return result, err
-	}
-	c := csv.NewReader(bytes.NewReader(ordersRaw))
-	c.ReuseRecord = false
-	rows, err := c.ReadAll()
-	if err != nil || len(rows) == 0 {
-		return result, fmt.Errorf("%s: invalid order CSV", rec.ID)
-	}
-	result.columns, result.orders = make(map[string]int), rows[1:]
-	for i, key := range rows[0] {
-		result.columns[key] = i
-	}
-	for _, col := range []string{"symbol", "entAt", "exitAt", "exitTag", "entPrice", "exitPrice", "entAmount", "exitAmount", "entFee", "exitFee", "funding", "profit"} {
-		if _, ok := result.columns[col]; !ok {
-			return result, fmt.Errorf("%s: missing order field %s", rec.ID, col)
-		}
-	}
-	if len(result.orders) != d.Orders {
-		return result, fmt.Errorf("%s: order count differs from engine detail", rec.ID)
 	}
 	audit := TrialAudit{Orders: len(result.orders), DetailSHA: digestBytes(raw), ConfigSHA: digestBytes(configRaw),
 		OrdersSHA: digestBytes(ordersRaw), Flags: []string{}, Slippage: cfg.BPS}
@@ -261,27 +182,179 @@ func (r *Run) auditTrial(rec TrialRecord, p Protocol) (auditedTrial, error) {
 	if err := r.readJSON("workspace/data/markets.json", &snapshot); err != nil {
 		return result, err
 	}
-	daily := make(map[int64]float64)
-	tags := make(map[string]bool)
-	var winners []float64
-	var gross float64
-	feesUnverified := false
+	tally, err := tallyOrders(rec.ID, result, w, cfg.Latency, snapshot.Markets, &audit)
+	if err != nil {
+		return result, err
+	}
+	if !near(audit.Commissions+audit.Funding, d.Fee, .001) || (d.Orders > 0 && !near(audit.NetClosed, d.Profit, .001)) {
+		return result, fmt.Errorf("%s: costs or closed profit do not reconcile", rec.ID)
+	}
+	applyConcentration(&audit, tally)
+	audit.Flags = append(audit.Flags, costFlags(audit, tally, cfg, d, len(result.orders))...)
+	if err := reconcileEquity(rec.ID, &audit, d, w); err != nil {
+		return result, err
+	}
+	audit.Flags = append(audit.Flags, qualityFlags(audit, d, p)...)
+	result.events, audit.SignalsSHA, audit.VisibilitySHA, err = r.readSignals(dir, rec, w)
+	if err != nil {
+		return result, err
+	}
+	result.audit = audit
+	result.latencyMS = int64(cfg.Latency * 1000)
+	return result, nil
+}
+
+// checkTaskEvidence validates the finished task and returns the submitted window.
+func (r *Run) checkTaskEvidence(rec TrialRecord) (span, error) {
+	t := rec.Task
+	if rec.TaskID <= 0 || t.ID != rec.TaskID || t.Status != taskDone || !t.Terminal ||
+		!reportPath.MatchString(t.Path) || len(rec.Summary) == 0 {
+		return span{}, fmt.Errorf("%s: no completed task evidence", rec.ID)
+	}
+	w, err := rec.window()
+	tf, tfErr := rec.timeframe()
+	if err != nil || tfErr != nil || w != (span{t.Start, t.End}) || t.Periods != tf {
+		return span{}, fmt.Errorf("%s: task window or timeframe differs from submitted inputs", rec.ID)
+	}
+	return w, nil
+}
+
+// loadEngineDetail reads detail.json into result.detail and checks it against the stored summary.
+func (r *Run) loadEngineDetail(rec TrialRecord, dir string, w span, result *auditedTrial) ([]byte, error) {
+	raw, err := r.root.ReadFile(dir + "detail.json")
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"dailyEquity", "orderNum", "totProfitPct", "showDrawDownPct", "totFee", "totProfit", "sharpeRatio", "startMS", "endMS"} {
+		if len(fields[name]) == 0 || string(fields[name]) == "null" {
+			return nil, fmt.Errorf("%s: missing engine detail field %s", rec.ID, name)
+		}
+	}
+	if err := json.Unmarshal(raw, &result.detail); err != nil {
+		return nil, err
+	}
+	d := result.detail
+	if d.Start != w.start || d.End != w.end || (d.UPI != nil && d.UlcerFrom != "daily_equity") {
+		return nil, fmt.Errorf("%s: report interval or UPI source differs", rec.ID)
+	}
+	var summary struct {
+		Source struct {
+			TaskID  int64  `json:"task_id"`
+			Version string `json:"version"`
+		} `json:"source"`
+		Data struct {
+			Detail EngineMetrics `json:"detail"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Summary, &summary); err != nil {
+		return nil, err
+	}
+	if summary.Source.TaskID != rec.TaskID || summary.Source.Version != r.Manifest.Version || !reflect.DeepEqual(summary.Data.Detail, d) {
+		return nil, fmt.Errorf("%s: engine summary differs from raw detail", rec.ID)
+	}
+	return raw, nil
+}
+
+// checkAsRunConfig verifies the as-run config.yml honours the submitted overrides.
+func (r *Run) checkAsRunConfig(rec TrialRecord, dir string) (asRunConfig, []byte, error) {
+	var cfg asRunConfig
+	configRaw, err := r.root.ReadFile(dir + "config.yml")
+	if err != nil {
+		return cfg, nil, err
+	}
+	if err := yaml.Unmarshal(configRaw, &cfg); err != nil {
+		return cfg, nil, err
+	}
+	baseRaw, err := r.root.ReadFile("workspace/data/config.yml")
+	if err != nil {
+		return cfg, nil, err
+	}
+	var base struct {
+		BPS float64 `yaml:"bt_slippage_bps"`
+	}
+	if err := yaml.Unmarshal(baseRaw, &base); err != nil {
+		return cfg, nil, err
+	}
+	bps := base.BPS
+	if override, ok := rec.Config["bt_slippage_bps"].(float64); ok {
+		bps = override
+	}
+	wantPairs := stringsIn(rec.Config["pairs"])
+	if cfg.Timezone != "UTC" || !near(cfg.BPS, bps, 1e-7) ||
+		(len(wantPairs) > 0 && !slices.Equal(sortedStrings(wantPairs), sortedStrings(cfg.Pairs))) {
+		return cfg, nil, fmt.Errorf("%s: as-run timezone, slippage or pairs differ from submitted inputs", rec.ID)
+	}
+	expectedPolicies, err := policies(rec.Config)
+	if err != nil {
+		return cfg, nil, err
+	}
+	if len(expectedPolicies) != len(cfg.Policies) {
+		return cfg, nil, fmt.Errorf("%s: as-run policy count differs from submitted inputs", rec.ID)
+	}
+	for i, policy := range expectedPolicies {
+		for _, field := range []string{"name", "run_timeframes", "params", "pair_params"} {
+			want, found := policy[field]
+			if found && !configIncludes(cfg.Policies[i][field], want) {
+				return cfg, nil, fmt.Errorf("%s: as-run policy %d field %s differs from submitted inputs", rec.ID, i+1, field)
+			}
+		}
+	}
+	return cfg, configRaw, nil
+}
+
+// loadOrderRows parses orders.csv into result.columns/orders and checks the count against the detail.
+func (r *Run) loadOrderRows(rec TrialRecord, dir string, result *auditedTrial) ([]byte, error) {
+	ordersRaw, err := r.evidenceFile(dir + "orders.csv")
+	if err != nil {
+		return nil, err
+	}
+	c := csv.NewReader(bytes.NewReader(ordersRaw))
+	c.ReuseRecord = false
+	rows, err := c.ReadAll()
+	if err != nil || len(rows) == 0 {
+		return nil, fmt.Errorf("%s: invalid order CSV", rec.ID)
+	}
+	result.columns, result.orders = make(map[string]int), rows[1:]
+	for i, key := range rows[0] {
+		result.columns[key] = i
+	}
+	for _, col := range []string{"symbol", "entAt", "exitAt", "exitTag", "entPrice", "exitPrice", "entAmount", "exitAmount", "entFee", "exitFee", "funding", "profit"} {
+		if _, ok := result.columns[col]; !ok {
+			return nil, fmt.Errorf("%s: missing order field %s", rec.ID, col)
+		}
+	}
+	if len(result.orders) != result.detail.Orders {
+		return nil, fmt.Errorf("%s: order count differs from engine detail", rec.ID)
+	}
+	return ordersRaw, nil
+}
+
+// tallyOrders validates every order row and accumulates costs/profit into audit and the returned tally.
+func tallyOrders(id string, result auditedTrial, w span, latency float64, markets map[string]struct {
+	Maker *float64 `json:"maker"`
+	Taker *float64 `json:"taker"`
+}, audit *TrialAudit) (*orderTally, error) {
+	tally := &orderTally{daily: make(map[int64]float64), tags: make(map[string]bool)}
 	for _, row := range result.orders {
 		cell := func(key string) string { return row[result.columns[key]] }
 		ent, err := timestamp(cell("entAt"))
 		exit, exitErr := timestamp(cell("exitAt"))
-		terminal := cell("exitTag") == "bot_stop" && exit >= w.end && exit <= w.end+int64(cfg.Latency*1000)
+		terminal := cell("exitTag") == "bot_stop" && exit >= w.end && exit <= w.end+int64(latency*1000)
 		if err != nil || exitErr != nil || ent < w.start || ent >= w.end || exit < ent || (exit > w.end && !terminal) {
-			return result, fmt.Errorf("%s: invalid order execution time", rec.ID)
+			return nil, fmt.Errorf("%s: invalid order execution time", id)
 		}
-		tags[cell("exitTag")] = true
+		tally.tags[cell("exitTag")] = true
 		if terminal {
 			audit.TerminalFills++
 		}
 		for _, key := range []string{"entPrice", "exitPrice", "entAmount", "exitAmount", "entFee", "exitFee", "funding", "profit"} {
 			n, err := strconv.ParseFloat(cell(key), 64)
 			if err != nil || !finite(n) {
-				return result, fmt.Errorf("%s: invalid %s", rec.ID, key)
+				return nil, fmt.Errorf("%s: invalid %s", id, key)
 			}
 			switch key {
 			case "entFee", "exitFee":
@@ -291,20 +364,20 @@ func (r *Run) auditTrial(rec TrialRecord, p Protocol) (auditedTrial, error) {
 			case "profit":
 				audit.NetClosed += n
 				audit.LargestWinner = max(audit.LargestWinner, n)
-				daily[time.UnixMilli(exit).UTC().Truncate(24*time.Hour).UnixMilli()] += n
+				tally.daily[time.UnixMilli(exit).UTC().Truncate(24*time.Hour).UnixMilli()] += n
 				if n > 0 {
-					winners = append(winners, n)
-					gross += n
+					tally.winners = append(tally.winners, n)
+					tally.gross += n
 				}
 			default:
 				if n <= 0 {
-					return result, fmt.Errorf("%s: nonpositive %s", rec.ID, key)
+					return nil, fmt.Errorf("%s: nonpositive %s", id, key)
 				}
 			}
 		}
-		market := snapshot.Markets[cell("symbol")]
+		market := markets[cell("symbol")]
 		if market.Maker == nil || market.Taker == nil {
-			feesUnverified = true
+			tally.feesUnverified = true
 			continue
 		}
 		for _, side := range []string{"ent", "exit"} {
@@ -315,28 +388,30 @@ func (r *Run) auditTrial(rec TrialRecord, p Protocol) (auditedTrial, error) {
 			}
 		}
 	}
-	if !near(audit.Commissions+audit.Funding, d.Fee, .001) || (d.Orders > 0 && !near(audit.NetClosed, d.Profit, .001)) {
-		return result, fmt.Errorf("%s: costs or closed profit do not reconcile", rec.ID)
-	}
+	return tally, nil
+}
+
+// applyConcentration derives the winner/day concentration shares from the tally.
+func applyConcentration(audit *TrialAudit, tally *orderTally) {
 	if audit.NetClosed > 0 {
 		share := audit.LargestWinner / audit.NetClosed
 		audit.WinnerShare = &share
 	}
 	audit.NetWithoutWinner = audit.NetClosed - audit.LargestWinner
-	audit.ClosedDays = len(daily)
-	audit.ExitTags = slices.Sorted(maps.Keys(tags))
-	if gross > 0 {
-		slices.SortFunc(winners, func(a, b float64) int { return cmp.Compare(b, a) })
+	audit.ClosedDays = len(tally.daily)
+	audit.ExitTags = slices.Sorted(maps.Keys(tally.tags))
+	if tally.gross > 0 {
+		slices.SortFunc(tally.winners, func(a, b float64) int { return cmp.Compare(b, a) })
 		var top float64
-		for _, value := range winners[:min(5, len(winners))] {
+		for _, value := range tally.winners[:min(5, len(tally.winners))] {
 			top += value
 		}
-		single, five := audit.LargestWinner/gross, top/gross
+		single, five := audit.LargestWinner/tally.gross, top/tally.gross
 		audit.GrossWinnerShare, audit.TopFiveShare = &single, &five
 	}
 	var positiveDays, bestDay float64
-	for _, day := range slices.Sorted(maps.Keys(daily)) {
-		pnl := daily[day]
+	for _, day := range slices.Sorted(maps.Keys(tally.daily)) {
+		pnl := tally.daily[day]
 		positiveDays += max(0, pnl)
 		bestDay = max(bestDay, pnl)
 	}
@@ -344,48 +419,59 @@ func (r *Run) auditTrial(rec TrialRecord, p Protocol) (auditedTrial, error) {
 		share := bestDay / positiveDays
 		audit.BestDayShare = &share
 	}
+}
+
+// costFlags lists the cost/fee/engine-state flags in their reporting order.
+func costFlags(audit TrialAudit, tally *orderTally, cfg asRunConfig, d EngineMetrics, orders int) []string {
+	var flags []string
 	for _, check := range []struct {
 		flag string
 		on   bool
 	}{
-		{"fee_snapshot_unverified", feesUnverified},
+		{"fee_snapshot_unverified", tally.feesUnverified},
 		{"fees_differ_from_frozen_maker_and_taker_rates", audit.FeeMismatches > 0},
-		{"nonpositive_total_commissions", len(result.orders) > 0 && audit.Commissions <= 0},
+		{"nonpositive_total_commissions", orders > 0 && audit.Commissions <= 0},
 		{"zero_configured_slippage", cfg.BPS <= 0},
 		{"gap_or_delist_exits", d.GapExits+d.DelistExits > 0},
 		{"account_liquidated", d.Liquidated},
 	} {
 		if check.on {
-			audit.Flags = append(audit.Flags, check.flag)
+			flags = append(flags, check.flag)
 		}
 	}
+	return flags
+}
+
+// reconcileEquity recomputes UI/UPI from the daily marks and must match the engine's numbers.
+func reconcileEquity(id string, audit *TrialAudit, d EngineMetrics, w span) error {
+	var err error
 	audit.UI, audit.UPI, err = equityMetrics(d.Marks, d.Liquidated, 0)
 	if err != nil {
-		return result, err
+		return err
 	}
 	if optionalNear(audit.UI, d.UI) && !optionalNear(audit.UPI, d.UPI) && repeatedTerminalMark(d) {
 		_, audit.UPI, err = equityMetrics(d.Marks, d.Liquidated, w.end-w.start)
 		audit.Flags = append(audit.Flags, "annualization_reconciled_to_window")
 	}
 	if err != nil || !optionalNear(audit.UI, d.UI) || !optionalNear(audit.UPI, d.UPI) {
-		return result, fmt.Errorf("%s: daily equity UI/UPI recomputation differs", rec.ID)
+		return fmt.Errorf("%s: daily equity UI/UPI recomputation differs", id)
 	}
+	return nil
+}
+
+// qualityFlags lists the protocol-threshold flags.
+func qualityFlags(audit TrialAudit, d EngineMetrics, p Protocol) []string {
+	var flags []string
 	if d.UPI == nil {
-		audit.Flags = append(audit.Flags, "upi_undefined")
+		flags = append(flags, "upi_undefined")
 	}
 	if d.Orders < p.Rating.MinTrades {
-		audit.Flags = append(audit.Flags, "low_trade_count")
+		flags = append(flags, "low_trade_count")
 	}
 	if audit.WinnerShare != nil && *audit.WinnerShare > p.Rating.WinnerShare {
-		audit.Flags = append(audit.Flags, "single_trade_concentration")
+		flags = append(flags, "single_trade_concentration")
 	}
-	result.events, audit.SignalsSHA, audit.VisibilitySHA, err = r.readSignals(dir, rec, w)
-	if err != nil {
-		return result, err
-	}
-	result.audit = audit
-	result.latencyMS = int64(cfg.Latency * 1000)
-	return result, nil
+	return flags
 }
 
 // Effective engine configs can include defaults beyond the submitted overrides.

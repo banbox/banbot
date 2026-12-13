@@ -317,8 +317,8 @@ func (h *rebalanceTestHarness) applySimFills(t *testing.T) {
 		enters, exits := Of(job).DrainOrderRequests()
 		px := job.Env.Close.Get(0)
 		var curOrders []*ormo.InOutOrder
-		curOrders = append(curOrders, job.GetOrders(core.OdDirtLong)...)
-		curOrders = append(curOrders, job.GetOrders(core.OdDirtShort)...)
+		curOrders = append(curOrders, job.Orders().List(core.OdDirtLong)...)
+		curOrders = append(curOrders, job.Orders().List(core.OdDirtShort)...)
 
 		for _, ex := range exits {
 			rate := ex.ExitRate
@@ -382,7 +382,7 @@ func (h *rebalanceTestHarness) applySimFills(t *testing.T) {
 			h.nextOdID++
 			curOrders = append(curOrders, od)
 		}
-		job.Eng().UpdateOrders(curOrders)
+		Of(job).Eng().UpdateOrders(curOrders)
 	}
 }
 
@@ -510,8 +510,8 @@ func TestRebalanceBatchWeightsFullLifecycle(t *testing.T) {
 	}
 	h.applySimFills(t)
 	for _, job := range h.jobs {
-		if job.GetOrderNum(0) != 0 {
-			t.Fatalf("%s still has %d open orders after full flatten", job.Ins.Symbol, job.GetOrderNum(0))
+		if job.Orders().Count(0) != 0 {
+			t.Fatalf("%s still has %d open orders after full flatten", job.Ins.Symbol, job.Orders().Count(0))
 		}
 	}
 }

@@ -74,7 +74,7 @@ func (r *manyRun) feed(b testing.TB, from, rounds int) int {
 				idx := i
 				e.script = func(job *strat.StratJob) {
 					if !job.IsWarmUp && job.Ins.ID == e.setup.Instruments[idx].ID {
-						_ = job.OpenOrder(&strat.EnterReq{Tag: "hold", LegalCost: 1000})
+						_ = job.Orders().Open(&strat.EnterReq{Tag: "hold", LegalCost: 1000})
 					}
 				}
 			} else {

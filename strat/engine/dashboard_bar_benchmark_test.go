@@ -15,10 +15,10 @@ func BenchmarkLiveStrategyInitBar(b *testing.B) {
 		Env: &ta.BarEnv{},
 		Ins: &orm.Instrument{Symbol: "fixture"},
 	}, strat.Runtime{Core: core.NewStateWith(core.WithMode(core.ModeLive))})
-	job.Eng().InitBar(nil)
+	Of(job).Eng().InitBar(nil)
 	b.ReportAllocs()
 	for b.Loop() {
 		job.Env.TimeStop += 60_000
-		job.Eng().InitBar(nil)
+		Of(job).Eng().InitBar(nil)
 	}
 }

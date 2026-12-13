@@ -71,7 +71,7 @@ SELECT e.kind, e.payload,
        END,
        CASE WHEN e.kind='ExchangeFill' THEN
          (SELECT sum(a.steps) FROM exec_allocation a
-          WHERE a.account=e.account AND a.order_id=json_extract(e.payload,'$.OrderID')
+          WHERE a.account=e.account AND a.order_id=e.order_id
             AND a.strategy=?2 AND a.lot=?3)
        END
 FROM exec_event e
@@ -240,7 +240,11 @@ func (result *OrderLifecycle) fold(rows *sql.Rows, key OrderLifecycleKey, instru
 			var atMS int64
 			if kind == "ExchangeFill" {
 				var fact ledger.FillReport
-				if err := json.Unmarshal(body, &fact); err != nil {
+				document, err := store.EventJSON(kind, body)
+				if err != nil {
+					return err
+				}
+				if err := json.Unmarshal(document, &fact); err != nil {
 					return err
 				}
 				event.OrderID, atMS = fact.OrderID, fact.AtMS

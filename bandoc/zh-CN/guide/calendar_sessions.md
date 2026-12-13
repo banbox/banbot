@@ -96,13 +96,13 @@
 
 | 方法 | 说明 |
 | --- | --- |
-| `s.Cal() *calendar.Calendar` | 当前品种的交易日历；全天候品种返回 `calendar.FullDay` |
-| `s.TradingDay() (int32, bool)` | 当前 bar 所属交易日（`YYYYMMDD`）；不在任何交易日内时 `ok=false` |
-| `s.IsOpen() bool` | 当前 bar 结束时市场是否在成 bar 时段内；全天候恒为 `true` |
+| `s.Facts().Cal() *calendar.Calendar` | 当前品种的交易日历；全天候品种返回 `calendar.FullDay` |
+| `s.Facts().TradingDay() (int32, bool)` | 当前 bar 所属交易日（`YYYYMMDD`）；不在任何交易日内时 `ok=false` |
+| `s.Facts().IsOpen() bool` | 当前 bar 结束时市场是否在成 bar 时段内；全天候恒为 `true` |
 | `kit.MinutesSinceOpen(s) (float64, bool)` | 当日开盘到当前 bar 结束的墙上时间分钟数；全天候与非交易日 `ok=false` |
 | `kit.MinutesToClose(s) (float64, bool)` | 当前 bar 结束到当日最后收盘的分钟数（半日市为提前收盘时刻），收盘那根 bar 为 0；全天候与非交易日 `ok=false` |
 
-`s.Cal()` 返回的日历还可以直接查询：`Is24x7()`、`Zone()`、`IsOpen(ts)`、`TradingDay(ts)`、`NextOpen(ts)`、`PrevClose(ts)`、`Day(date)`（含时段列表与 `HalfDay`）、`Covers(ts)`、`HolidaysKnown()`。时间参数与返回值都是 UTC 毫秒。
+`s.Facts().Cal()` 返回的日历还可以直接查询：`Is24x7()`、`Zone()`、`IsOpen(ts)`、`TradingDay(ts)`、`NextOpen(ts)`、`PrevClose(ts)`、`Day(date)`（含时段列表与 `HalfDay`）、`Covers(ts)`、`HolidaysKnown()`。时间参数与返回值都是 UTC 毫秒。
 
 设置 `TradeStrat.OnEvent` 可以收到交易日与时段事件：
 
@@ -152,7 +152,7 @@ func DayTrader(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 ### 持仓与交易日
 
-T+N 的可卖数量、今仓/昨仓按品种日历的交易日翻转计算：`s.Exposure()` 的 `Today` 是上次交易日翻转以来开的仓，`Yesterday` 是翻转前带过来的仓，`Sellable` 已扣除 T+N 锁定部分。规则见[交易规则](./trading_rules.md)。
+T+N 的可卖数量、今仓/昨仓按品种日历的交易日翻转计算：`s.Facts().Exposure()` 的 `Today` 是上次交易日翻转以来开的仓，`Yesterday` 是翻转前带过来的仓，`Sellable` 已扣除 T+N 锁定部分。规则见[交易规则](./trading_rules.md)。
 
 ### 报表年化
 
@@ -167,8 +167,8 @@ Sharpe、Sortino 等指标的年化因子是组合每年的观测日数：取所
 
 ## 限制
 
-- **覆盖范围之外**：日历只回答它已覆盖的日期。范围外的查询返回 `ok=false`（`IsOpen` 为 `false`），需要区分"休市"与"未知"时用 `s.Cal().Covers(ts)`。周、月与多日桶依赖的整周、整月、整年必须完全落在覆盖范围内，否则没有结果。
-- **节假日未知的日历**：由时段模板展开的日历只跳过周末，`s.Cal().HolidaysKnown()` 为 `false`。此时节假日被当作交易日：整日没有 bar 不算数据缺口，但 `EvtSessionOpen`、`MinutesToClose` 等不会反映节假日与半日市，年化因子也会偏高。需要准确结果时使用能提供交易日历的行情场所。
+- **覆盖范围之外**：日历只回答它已覆盖的日期。范围外的查询返回 `ok=false`（`IsOpen` 为 `false`），需要区分"休市"与"未知"时用 `s.Facts().Cal().Covers(ts)`。周、月与多日桶依赖的整周、整月、整年必须完全落在覆盖范围内，否则没有结果。
+- **节假日未知的日历**：由时段模板展开的日历只跳过周末，`s.Facts().Cal().HolidaysKnown()` 为 `false`。此时节假日被当作交易日：整日没有 bar 不算数据缺口，但 `EvtSessionOpen`、`MinutesToClose` 等不会反映节假日与半日市，年化因子也会偏高。需要准确结果时使用能提供交易日历的行情场所。
 - **日历缺失**：品种指向的日历既未加载也未存储时，该品种退回 24x7 日历并告警一次；回测会因覆盖检查失败而报错，而不是继续运行。
 - **成 bar 时段固定**：只有 `regular` 与 `night` 形成 K 线，盘前、盘后与集合竞价的成交不进入 K 线分桶。
-- **时间戳语义**：带时段的日线时间戳是交易日当地零点而不是 UTC 零点；跨市场比较日线时按交易日（`s.TradingDay()`）对齐，不要直接比较时间戳。
+- **时间戳语义**：带时段的日线时间戳是交易日当地零点而不是 UTC 零点；跨市场比较日线时按交易日（`s.Facts().TradingDay()`）对齐，不要直接比较时间戳。

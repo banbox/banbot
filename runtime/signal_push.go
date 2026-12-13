@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"slices"
-	"sync"
 
 	ords "github.com/banbox/banbot/biz/orders"
 
@@ -10,13 +9,6 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
 	"go.uber.org/zap"
-)
-
-var (
-	signalPushMu sync.Mutex
-	signalPush   = map[*Runtime]*rpc.SignalPusher{}
-	// signalPushSink replaces the bansite connection; tests only.
-	signalPushSink = map[*Runtime]func(*rpc.SignalOrderMsg) error{}
 )
 
 // signalPushConfig returns the active signal_push config, or nil when the
@@ -42,27 +34,29 @@ func (r *Runtime) signalPushConfig() *config.SignalPushConfig {
 // signalPusher returns the runtime's pusher, creating it on first use. The
 // connection itself is dialed by the pusher's worker, never by the caller.
 func (r *Runtime) signalPusher(cfg *config.SignalPushConfig) *rpc.SignalPusher {
-	signalPushMu.Lock()
-	if p := signalPush[r]; p != nil {
-		signalPushMu.Unlock()
+	r.svc.mu.Lock()
+	if p := r.svc.signalPusher; p != nil {
+		r.svc.mu.Unlock()
 		return p
 	}
 	logger := func() *zap.Logger { return r.Core.Log() }
 	var p *rpc.SignalPusher
-	if sink := signalPushSink[r]; sink != nil {
+	if sink := r.svc.signalSink; sink != nil {
 		p = rpc.NewSignalPusher(sink, 0, logger)
 	} else {
 		p = rpc.StartSignalPush(r.Core, cfg, r.Config.View().Name, "", logger)
 	}
-	signalPush[r] = p
-	signalPushMu.Unlock()
+	r.svc.signalPusher = p
+	r.svc.mu.Unlock()
 	// Registered outside the lock: OnClose may run the callback at once.
 	r.OnClose(func() {
 		p.Stop()
-		signalPushMu.Lock()
-		delete(signalPush, r)
-		delete(signalPushSink, r)
-		signalPushMu.Unlock()
+		r.svc.mu.Lock()
+		if r.svc.signalPusher == p {
+			r.svc.signalPusher = nil
+		}
+		r.svc.signalSink = nil
+		r.svc.mu.Unlock()
 	})
 	return p
 }

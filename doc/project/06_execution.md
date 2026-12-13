@@ -7,7 +7,7 @@
 
 - 为策略（TS / factor / 混合）提供**账户级**执行：虚拟仓位（`VirtualLot`）、可执行意图（`EligibleIntent`）、组合计划（`Plan`）、真实订单（`StoredOrder`）、成交账本、现金与风险冻结。
 - **单写入者**：同一物理账户只有一个 `AccountOwner`，所有本地写入串行（`AccountHandle.DoLocal`）。网络写入只能经 `OwnerExecutor`，并通过持久化的 `Prepared -> Sending -> ...` 状态机保证"先落库、后发送"。
-- **持久化**：生产为 SQLite（`execution/store`，表结构见 `store/storage_schema.go`，当前 `exec_schema` 版本 4）；模拟/回测为进程内 `MemoryStore`（两者实现同一个类型化 `repository`）；`PaperAdapter` 可选 durable 日志。
+- **持久化**：生产为 SQLite（`execution/store`，表结构见 `store/storage_schema.go`，当前 `exec_schema` 版本 5）；模拟/回测为进程内 `MemoryStore`（两者实现同一个类型化 `repository`）；`PaperAdapter` 可选 durable 日志。
 - **宿主形态**：`SharedAccount`（进程内共享服务）+ `SharedAccountBorrow`（借用者，每个 Runtime/机器人一个）；独立进程的 `Hub`（`execution/hub`）通过本机 Unix socket 的 RPC 对外提供账户级命令。
 - **不负责**：交易所 SDK 细节（属于 banexg，由 `execution/venue` 经 `BanexgAdapter` 适配）；策略信号与目标计算；行情拉取（只消费 `VisibleQuote`/`ExecutionObservation`）；回测 OHLC 撮合的历史假设仅在 `execution/sim`（`sim` 导入其余各包，反向不成立；其余各包不依赖 `orm`，由 `internal/archtest` 守卫）中以兼容视图消费。
 
@@ -24,11 +24,12 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 |---|---|---|
 | `execution/dnum` | 精确十进制 `Dec`（无指针，快路径 int64） | 与 shopspring/decimal 逐运算对拍 |
 | `execution/ledger` | 纯内存记账内核：零 I/O、无墙钟 | 领域类型（`AccountKey`、`Plan`、`OrderIntent`、`StoredOrder`、`FillReport`、`VirtualLot`、`EligibleIntent`、pending 订单与公共时钟 feed）；多资产 `Book` 与事件（现金、仓位、保证金、债券、现金欧式期权、增量估值）；品种策略接口 `Valuation`/`MarginModel`/`SettlementModel`/`Lifecycle` 与 `NewInstrument`；`Ledger` 接口及 `Sleeve`（float64 快实现）/`BookLedger`；`LedgerEnv`；订单状态机转移表（`ledger/orderfsm.go`）；纯规划（`planFill`、`ledger/rebalance_plan.go`）与结算事件发射 `SettleEmitter`；撮合守卫 `GuardFill` |
-| `execution/store` | 账户级持久化 | `Store`（SQLite 与内存）、类型化 `Repository`（`store/repository.go` 契约、`store/repository_sql.go`/`store/repository_memory.go` 实现、契约测试）、建表与 v1→v4 迁移、事务边界 `commit`、发送方租约 `store_lock*.go`、已提交事件归档、冷历史、策略检查点/准入/亏损熔断/熔断等持久化记录 |
+| `execution/store` | 账户级持久化 | `Store`（SQLite 与内存）、类型化 `Repository`（`store/repository.go` 契约、`store/repository_sql.go`/`store/repository_memory.go` 实现、契约测试）、建表与 v1→v5 迁移、事务边界 `commit`、发送方租约 `store_lock*.go`、已提交事件归档、冷历史、策略检查点/准入/亏损熔断/熔断等持久化记录 |
 | `execution/account` | 账户服务：单写入者与其串行边界内的一切 | `AccountOwner`/`AccountHandle`/`OwnerExecutor`、`SharedAccount`/`SharedAccountBorrow`、报告循环与对账、`ExecutionAdapter` 与 `SimulatedVenue` 契约、pending 引擎（`pending_*`）、时序命令与投影（`time_series_*`）、策略政策（接受、准入、亏损熔断、订单熔断、重开）、提交失败策略 `SubmitGuard`、结算端口 `SettlePort`/`RemoteSettle`、结算宿主 `SettleHost`（`settle_host.go`）、启动恢复、只读状态（账户视图、订单生命周期、仪表盘）、**业务层边界**（`ports.go` 能力接口、`records.go` 记录词汇与 `RecordStore`、`valuation.go` 估值） |
 | `execution/hub` | 进程外宿主：把账户经 RPC 提供给其他进程 | `Hub`、`HubServer`（Unix socket）/`HubClient`、`LocalHubPort`（同进程直通）、泛型路由 `hubRoute[Req,Resp]` 与全部命令声明、拒绝码线格式、深拷贝 `hubCloner`、远程结算传输 |
 | `execution/venue` | 执行适配器实现 | `BanexgAdapter`（能力证明、提交/撤单/查询/快照、私有报告流、资金费与现金恢复）、`StartBanexgMarketStream`、`LegacySender`、`PaperAdapter`（确定性模拟盘，可选持久日志）、`CrossVenuePaper`、`SettleHost` 构造器（类型在 `execution/account`）；另承载经模拟盘驱动整栈的跨层场景测试 |
-| `execution/sim` | 回测专用 OHLC 撮合核与回测记账规则 | `OHLCProfile`、`MatchPendingGuarded`、资金费/空洞/退市定价；不与 `PaperAdapter` 合并 |
+| `execution/sim` | 回测专用 OHLC 撮合核与回测记账规则；模拟盘门面 | `OHLCProfile`、`MatchPendingGuarded`、资金费/空洞/退市定价；`paper.go` 以别名/构造器向 factor 暴露 `PaperAdapter`（`NewPaperAdapter[WithFillModel]`）；撮合核不与 `PaperAdapter` 合并 |
+| `execution/testkit` | 仅测试用的真实执行栈夹具构造器 | `NewPaperAdapter`/`NewMemoryStore*`/`OpenStore`/`NewHub`/`NewHubClient`/`NewLocalHubPort`/`NewEmbeddedHub`/`ListenHubUnix`/`NewBanexgAdapter`/`NewSettleHost` 及对应类型别名；禁止非测试代码导入 |
 
 调用方直接导入需要的子包（`biz`、`runtime`、`entry`、`factor/runner`、`web/live`、`opt` 等）；`execution/` 根目录没有 Go 代码，也没有门面包。
 
@@ -39,7 +40,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 3. **先落库、后发送**：订单先以 `Prepared` 提交到 `store`，之后才调用适配器；`Prepared → Sending → …` 只经 `ledger` 的转移表，转移与其依据的事实同一事务提交。结果未知的提交永不重发，由 owner 按 client order id 对账。
 4. **同一事务**：一笔成交的去重、分配、lot、现金、费用、账本条目与检查点要么全部提交要么全部回滚；内存实现用撤销日志达到同一语义。
 5. **不依赖 `orm`**：实盘执行包（除 `sim` 外）不依赖 `orm`（`internal/archtest` 守卫），行情只经 `VisibleQuote`/`ExecutionObservation` 与 `LedgerEnv` 端口进入。
-6. **业务边界收敛为能力接口**（`account/ports.go`、`records.go`、`settle_host.go`、`valuation.go`）：biz 不导入 `execution/store|hub|venue`（`internal/archtest` 守卫 `TestBizDoesNotImportExecutionInternals`）。单账户能力 `Orders`/`Query`/`Policy`/`Projection` 由 `*SharedAccountBorrow` 实现；同一能力按 `AccountKey` 寻址的形态 `HubOrders`/`HubQueries`/`HubPolicies`（组合为 `HubPort`）由 `*Hub`（按键路由到借用账户的多路复用器）、`*HubClient`、`*LocalHubPort` 实现，均有编译期断言。持久化只经 `SharedAccount.Records()`（`RecordStore`：快照、事件页、投影游标、策略检查点、结算状态）与记录词汇别名（`CommittedEvent`、`StrategyCheckpoint`、`LossStopPolicy`、`AdmissionPolicy`、`OrderHalt` 等，唯一定义仍在 `store`）进入 biz；`Store`/`Book` 句柄不再返回给 biz。传输端口的 nil 判断与进程内标记经 `Nilable`/`InProcessPort`。逐 tick 行情读取（`VisibleQuote`）保持具体类型/闭包路径，不经接口分派。账户估值（快照 → 权益/可用）集中在 `account.ValueSnapshot`（`valuation.go`，返回 `Valuation`；execution 不导入 `strat`，biz 以 `account.MetricsOf` 一处转换为 `strat.AccountMetrics`）。
+6. **业务边界收敛为能力接口**（`account/ports.go`、`records.go`、`settle_host.go`、`valuation.go`）：biz 不导入 `execution/store|hub|venue`（`internal/archtest` 守卫 `TestBizDoesNotImportExecutionInternals`）；该规则扩展到所有消费方并含测试文件：只有 `runtime/`、`entry/`、`cmd/`、`execution/**` 可导入这三个包（`TestExecutionInternalsOnlyImportedByRootsAndDomain`），`factor/account`、`factor/runner`、`audit`、`web/live` 等经 `account` 能力接口（`StrategyHub`：writer lease/策略再平衡/政策接受与恢复；`RecoveryReporter`：仪表盘恢复状态）与词汇（`HubRecoveryStatus`、`HubTargetResume/Recovery`、`HubPolicyResume`、`StrategyTotals`、`FundingSettlement`、`PaperFillModel`/`PaperMetrics` 等，`hub`/`venue` 保留别名）工作；需要真实栈作夹具的测试经 `execution/testkit` 构造，`testkit` 不得被非测试代码导入。单账户能力 `Orders`/`Query`/`Policy`/`Projection` 由 `*SharedAccountBorrow` 实现；同一能力按 `AccountKey` 寻址的形态 `HubOrders`/`HubQueries`/`HubPolicies`（组合为 `HubPort`）由 `*Hub`（按键路由到借用账户的多路复用器）、`*HubClient`、`*LocalHubPort` 实现，均有编译期断言。持久化只经 `SharedAccount.Records()`（`RecordStore`：快照、事件页、投影游标、策略检查点、结算状态）与记录词汇别名（`CommittedEvent`、`StrategyCheckpoint`、`LossStopPolicy`、`AdmissionPolicy`、`OrderHalt` 等，唯一定义仍在 `store`）进入 biz；`Store`/`Book` 句柄不再返回给 biz。传输端口的 nil 判断与进程内标记经 `Nilable`/`InProcessPort`。逐 tick 行情读取（`VisibleQuote`）保持具体类型/闭包路径，不经接口分派。账户估值（快照 → 权益/可用）集中在 `account.ValueSnapshot`（`valuation.go`，返回 `Valuation`；execution 不导入 `strat`，biz 以 `account.MetricsOf` 一处转换为 `strat.AccountMetrics`）。
 7. **线格式不随导出而变**：为跨包而新导出的结构体字段一律带 `json:"-"`，`hubCloner` 与 JSON 视图的取舍保持一致。
 
 
@@ -147,7 +148,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
    失败路径：提交错误或上下文取消 → `markUncertain`（写 `Unknown`，使用 `context.Background()` 确保持久化）。`Unknown/Sending/CancelPending` 永不被本方法重发。例外：`BanexgAdapter.Submit` 在调用方上下文未取消、且 SDK 错误为 `definiteSubmitRefusal` 认定的统一码（`CodeOrderRejected`、`CodeInsufficientFunds`、`CodeInsufficientMargin`、`CodeReduceOnlyRejected`、`CodePrecisionViolation`、`CodeRiskLimit`、`CodeOrderWouldTrigger`，均只由交易所对该请求的明确错误响应映射而来）时返回 `SubmitReceipt{Rejected: true}`（无场所身份、零成交），`acknowledge` 写 `Rejected`，不留不确定订单、不阻塞后续发送。超时、网络、取消、限频、5xx、`CodeExecutionUnknown`、`CodeDuplicateRequest`、`CodeParamInvalid`、未归类的 `CodeExchangeError` 等仍为 `Unknown`。
 
 4. **成交入账（`store/ledger.go:ApplyFill`）**
-   事务内：事件 ID 去重 → 读取订单（拒绝 `Prepared`/`Rejected` 订单的成交，见 RECOVERY.md）→ 期权已结算检查 → 价格 tick 校验 → 增量/累计模式一致性 → 按分配更新 lot、现金、费用、账本与检查点。失败整体回滚，不消耗事件 ID。
+   事务内：事件 ID 去重 → 读取订单（拒绝 `Prepared`/`Rejected` 订单的成交，见 RECOVERY.md）→ 期权已结算检查 → 价格 tick 校验 → 增量/累计模式一致性 → 按分配更新 lot、现金、费用、账本与检查点。失败整体回滚，不消耗事件 ID。`Store.ApplyFills` 是同一 owner 步骤内多笔成交的组提交：全部校验后在**一个**事务（一次 WAL fsync）内按序入账，整体成败；`OwnerExecutor.ApplyTrades` 把无需查询归一的连续成交合并为一组，需要累计归一的成交先冲刷已有分组再单独处理，`acknowledge` 的回执成交也走 `ApplyFills`。组提交不跨发送边界：发送前的 `Sending` 提交、回执内成交都是各自独立的事务，分组只合并「已经在同一步骤内处理」的成交（`venue/group_commit_test.go` 用独立只读连接断言发送时命令行与此前分组均已可见）。
 
 5. **撤单（`OwnerExecutor.Cancel`）**
    持久化 `CancelPending` 与审计 → `Adapter.Cancel` → `Adapter.Query` 取得完整的最终成交快照 → `acknowledge` → `Canceled`。撤单未确认、查询不完整时保持 `CancelPending`，由恢复流程处理；带 `ExchangeID` 的 `CancelPending` 订单允许再次 `Cancel`（重发场所撤单后仍走权威查询），`Unknown`/`Sending`/无 `ExchangeID` 仍被拒绝。`BanexgAdapter.Cancel` 把统一码 `CodeOrderNotFound`/`CodeOrderNotCancelable`（场所上订单已成交/已撤/已过期）视为「场所状态已终态」，返回 `(true, nil)`，由随后的权威查询落定真实终态（已成交则入账成交）；查询不权威或不完整时仍保持 `CancelPending`。
@@ -184,7 +185,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
     `store/projection.go:EventsAfter` 按账户顺序读取已提交事件；`AdvanceProjection` 推进游标；消费者需按事件 ID 去重。`store/archive.go:ArchiveCommittedEvents` 将已提交事件导出为分块文件，不删除账本。
 
 12. **模拟盘**
-    `venue/paper.go:PaperAdapter.Submit` → `submitLocked`（市价即时成交或按可见价挂单）→ `AdvanceQuote`（仅后续的可见盘口触发挂单）；`NewDurablePaperAdapter` 额外写入账户 SQLite 的操作日志并支持回放。
+    `venue/paper.go:PaperAdapter.Submit` → `submitLocked`（`prepareSubmit` 校验 → `replaySubmit` 幂等 → `submitPassive` 或 `submitMarketable`，成交价由纯函数 `paperExecutionPrice` 计算；市价即时成交或按可见价挂单）→ `AdvanceQuote`（仅后续的可见盘口触发挂单）；`NewDurablePaperAdapter` 额外写入账户 SQLite 的操作日志并支持回放。
     dry_run 的 Hub 账户与生产账户运行同一个私有报告循环（步骤 7）：`PaperAdapter.Reports` 是永不产生事件、随上下文结束而关闭的私有流（模拟成交已由 `Submit` 与 `AdvancePaperQuote` 在同一串行段内经 `Recover` 入账，无需唤醒），`Snapshot` 提供现金、净持仓与挂单的权威快照，`PaperAdapter` 没有 `RecoverCash`（模拟资金费由 `ApplyPaperFunding` 在同一事务内入账）。因此 `RefreshWorkingOrders`、`Reconcile`、`AdvancePendingExecution`、熔断采样与失败即冻结在 dry_run 与实盘一致；回测与因子回放（内存存储、无报告循环）不变。
 
 ## 配置项与外部依赖
@@ -222,10 +223,11 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 
 - **接入新交易所能力**：先在 banexg 中实现并确认 SDK 行为；在 `BanexgAdapter` 中只做能力证明与字段映射（`Capabilities`、`NativeConditionalCapabilities`），不得在本包或 biz 中写交易所分支（AGENTS.md 规约）。能力未证明时返回明确错误而非降级。
 - **新增订单状态或状态迁移**：修改 `ledger/ledger_types.go`（`RealOrderState`）与 `ledger/orderfsm.go` 的转移表（并更新 `ledger/orderfsm_test.go` 的期望表），再检查 `store/repository_sql.go` 与 `store/repository_memory.go` 中按状态过滤的查询（活动订单、未决订单计数）和 `store/storage_memory.go:terminalOrder`；两种仓库实现必须通过 `venue/repository_contract_test.go`。
-- **修改持久化结构体**：`payload` 为 JSON。`ledger/pending_order.go` 注释明确字段名需兼容既有检查点；新增字段应使用可选默认值，并考虑旧检查点的读取路径（`store/storage_schema.go`）。结构性变更需递增 `exec_schema` 版本并提供影子校验迁移。
+- **修改持久化结构体**：除下述两类热路径载荷外 `payload` 为 JSON。durable 库中冻结订单定义（`exec_order.payload`）与 `ExchangeFill` 事件（`exec_event.payload`，另有 `order_id` 列）使用紧凑二进制编码（`store/payload_codec.go`：首字节 `0x01` 版本、类型标签、varint/规范十进制字段，稀有结构 Option/Bond/Risk/Conditional 内嵌 JSON；内存库仍存 JSON）；给 `OrderIntent`/`Instrument`/`FillReport` 加字段必须同步编解码，`payload_codec_test.go` 的反射往返测试会在漏编码时失败。读取方通过 `store.EventJSON` / `EventsAfter` 取 JSON 形式，幂等比较用 `sameEventPayload`/`sameOrderDefinition`（字节相等，旧 JSON 行按解码后规范编码比较）。v4→v5 迁移在同一 schema 事务内把旧行改写为紧凑形式并回填 `order_id`，只改写能逐字节还原 JSON 的行，其余保持 JSON（读取两种形式）。`ledger/pending_order.go` 注释明确字段名需兼容既有检查点；新增字段应使用可选默认值，并考虑旧检查点的读取路径（`store/storage_schema.go`）。结构性变更需递增 `exec_schema` 版本并提供影子校验迁移。
+- **读写分离**：durable `Store` 的写入走唯一的串行写连接（`Store.Transaction`，`synchronous=FULL`，先落库后发送不变）；只读查询（`Snapshot`、`Order`、`Plan`、`EventsAfter`、`OrderAttempts`、检查点分页、`Lot`/`Intent` 等）经 `Store.ReadRecord` 在 4 连接的只读池（`mode=ro` WAL 快照事务）上执行，不再排在 Store 互斥锁之后，且读到的是一致的已提交快照；在 `Atomically` 内 `ReadRecord` 并入外层事务。内存库读仍在互斥锁下。
 - **新增存储操作**：在 `store/repository.go` 增加类型化方法，同时在 `store/repository_sql.go`（语句与 Scan）与 `store/repository_memory.go`（内存语义）实现，并在 `venue/repository_contract_test.go` 补契约用例；涉及冷历史时补充 `store/storage_memory.go`/`store/storage_history.go` 的记录映射。
 - **新增 Hub RPC**：在 `hub/hub_routes.go` 增加一个 `newHubRoute(name, handler)`（独立的请求/响应类型；新入场类命令加 `withEntryRejections`，老 Hub 可能不认识的命令加 `withUnsupported`）并登记到 `hubRouteTable()`，在 `hub/hub_rpc.go` 加类型化的 `HubClient` 方法、在 `Hub` 实现处理函数；`venue/hub_route_test.go` 的 `routeCases` 必须覆盖新路由（否则测试失败）。涉及状态变更的命令必须携带 writer epoch 与 sequence，并保证相同命令的重试幂等（参照 `hub/hub.go:RebalanceStrategy`）。
-- **修改风控/组合预留**：`ledger/coordinator.go:Coordinate`、`account/risk.go:validatePlanReservation`、`ledger/exposure.go` 三处需同步；发送前复核（`Send`）不可删除。
+- **修改风控/组合预留**：`ledger/coordinator.go:Coordinate`（阶段：`validateCoordination` → `lotBaselines` → `otherExposure` → `projectOpenOrders` → `planTargets` → `checkStrategyBudgets` → 纯函数 `planExecutionLegs`）、`account/risk.go:validatePlanReservation`、`ledger/exposure.go` 三处需同步；发送前复核（`Send`）不可删除。
 - **新增市场规则**：改 `rule` 的 profile 或 banexg 的元数据，不在本包按交易所/市场名称分支；`Book` 只读取 `RuleSet` 的访问器。新增结算事件需同时实现 `Book.Apply` 分支、`eventPrint` 幂等指纹、日志项，并决定 `Store.ApplyBookEvent` 是支持还是显式拒绝。
 - **修改撮合语义**：回测专用逻辑在 `sim/ohlc_profile.go`（价格路径）与 `sim/backtest_rules.go`（资金费、空洞/退市定价），实盘/模拟可见报价逻辑在 `ledger/intent.go:Evaluate`、`venue/paper.go`；不要让 OHLC 未来区间进入可见报价路径（`sim/ohlc_profile.go` 注释）。
 - **必须遵守的约束**：

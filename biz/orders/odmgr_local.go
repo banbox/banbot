@@ -175,10 +175,10 @@ func (o *SimBroker) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*o
 		}
 	}
 	ents, exts, err := o.processJobOrders(job)
-	if err == nil && o.IsBacktest() && job.Continuous() {
+	if err == nil && o.IsBacktest() && job.Facts().Continuous() {
 		// An exit of a position held on an earlier contract (a manual roll policy) gets no more bars: its
 		// series stopped at the roll. It fills at that contract's last price now.
-		if m := job.Mapped(); m != nil {
+		if m := job.Facts().Mapped(); m != nil {
 			for _, od := range exts {
 				if od != nil && od.Sid != int64(m.ID) && od.Exit != nil && od.Exit.Filled == 0 {
 					if fillErr := o.fillExitNow(od, &strat.ExitReq{Tag: od.ExitTag}); fillErr != nil {

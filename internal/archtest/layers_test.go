@@ -99,8 +99,10 @@ type edge struct{ from, to string }
 var allowedViolations = map[edge]string{}
 
 type listedPkg struct {
-	ImportPath string
-	Imports    []string
+	ImportPath   string
+	Imports      []string
+	TestImports  []string
+	XTestImports []string
 }
 
 func rel(p string) (string, bool) {
@@ -316,6 +318,7 @@ var executionMayImport = map[string][]string{
 	"execution/hub":     {"execution/dnum", "execution/ledger", "execution/store", "execution/account"},
 	"execution/venue":   {"execution/dnum", "execution/ledger", "execution/store", "execution/account"},
 	"execution/sim":     {"execution/dnum", "execution/ledger", "execution/store", "execution/account", "execution/hub", "execution/venue"},
+	"execution/testkit": {"execution/dnum", "execution/ledger", "execution/store", "execution/account", "execution/hub", "execution/venue"},
 }
 
 func TestExecutionLayering(t *testing.T) {
@@ -506,5 +509,60 @@ func TestBizDoesNotImportExecutionInternals(t *testing.T) {
 				t.Errorf("%s imports %s; biz depends on the capability interfaces of execution/account only", e.from, e.to)
 			}
 		}
+	}
+}
+
+// executionInternalsAllowed are the roots that may import the concrete execution packages (store, hub, venue):
+// the composition roots wire them, execution/** is the domain itself. Everything else (biz, factor, audit, web,
+// opt, research, ...) uses the capability interfaces and record vocabulary of execution/account, and a test that
+// needs a real stack as a fixture builds it through execution/testkit. The rule covers test files too.
+var executionInternalsAllowed = []string{"runtime", "entry", "cmd", "execution"}
+
+func TestExecutionInternalsOnlyImportedByRootsAndDomain(t *testing.T) {
+	cmd := exec.Command("go", "list", "-e", "-json=ImportPath,Imports,TestImports,XTestImports", "./...")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	dec := json.NewDecoder(strings.NewReader(string(out)))
+	for {
+		var p listedPkg
+		if err := dec.Decode(&p); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		from, ok := rel(p.ImportPath)
+		if !ok {
+			continue
+		}
+		allowed := false
+		for _, root := range executionInternalsAllowed {
+			if hasPrefixPkg(from, root) {
+				allowed = true
+			}
+		}
+		check := func(imports []string, test bool) {
+			for _, imp := range imports {
+				to, ok := rel(imp)
+				if !ok {
+					continue
+				}
+				if !allowed {
+					for _, banned := range bizForbiddenExecution {
+						if hasPrefixPkg(to, banned) {
+							t.Errorf("%s imports %s (test=%v); only runtime, entry, cmd and execution/** may import execution/store|hub|venue, use execution/account (or execution/testkit in tests)", from, to, test)
+						}
+					}
+				}
+				if to == "execution/testkit" && !test && !hasPrefixPkg(from, "execution") {
+					t.Errorf("%s imports execution/testkit from non-test code", from)
+				}
+			}
+		}
+		check(p.Imports, false)
+		check(p.TestImports, true)
+		check(p.XTestImports, true)
 	}
 }

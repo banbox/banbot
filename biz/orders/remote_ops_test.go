@@ -149,11 +149,11 @@ func TestRemoteOpsIdempotencyRateLimitAndReadOnly(t *testing.T) {
 					t.Fatalf("params = %+v, callbacks = %d", values, callbacks.Load())
 				}
 			case control.RemoteActionSetJobEnabled:
-				if job.CanOpen(false) || service.JobControls("acc")[0].Enabled {
+				if job.Orders().CanOpen(false) || service.JobControls("acc")[0].Enabled {
 					t.Fatal("task still accepts new entries")
 				}
 				command.Enable, command.Actor = true, "another admin"
-				if _, err := service.Run(command); err != nil || !job.CanOpen(false) || job.CanOpen(true) {
+				if _, err := service.Run(command); err != nil || !job.Orders().CanOpen(false) || job.Orders().CanOpen(true) {
 					t.Fatalf("task did not regain its original direction limits: %v", err)
 				}
 			case control.RemoteActionSetEntryPause:

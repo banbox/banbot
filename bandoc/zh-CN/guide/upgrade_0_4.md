@@ -135,15 +135,15 @@ pairs: ['perp@BTC/USDT:USDT']
 - `strat.GetJobs`、`strat.GetInfoJobs`、`strat.GetEnv` 等包级访问函数；对应状态由运行时的 `strat.State` 持有。
 - `biz.GetWallets`、`biz.GetOdMgr`、`biz.GetAllOdMgr`。
 
-在策略回调里改用任务自身的方法：`s.Ins` 取品种，`s.Rules()` 取规则（`ShortAllowed`、`AdjustableLeverage` 等），`s.Cal()`、`s.TradingDay()`、`s.IsOpen()` 取日历，`s.Exposure()` 取账本持仓。用法见[自定义策略](./strat_custom.md#multi_market)。
+在策略回调里改用任务自身的方法：`s.Ins` 取品种，`s.Facts().Rules()` 取规则（`ShortAllowed`、`AdjustableLeverage` 等），`s.Facts().Cal()`、`s.Facts().TradingDay()`、`s.Facts().IsOpen()` 取日历，`s.Facts().Exposure()` 取账本持仓。用法见[自定义策略](./strat_custom.md#multi_market)。
 
 ### 下单
 
 - `EnterReq.LegalCost` 是 `base_currency` 金额，框架按汇率、乘数和手数换算数量。
 - 全局最小下单金额已取消，原来的 `legal cost must >= ...` 错误不再出现。最小下单量由品种规则集决定，不足时订单被拒（`below_lot`、`below_min_qty`、`below_min_notional`、`rounds_to_zero`）。
-- 能否做空由 `s.Rules().ShortAllowed` 决定，不再按“现货市场”判断。
+- 能否做空由 `s.Facts().Rules().ShortAllowed` 决定，不再按“现货市场”判断。
 - `EnterReq.Leverage` 只在规则集允许调整杠杆的品种上生效。
-- 被规则集或账本拒绝的请求不再让 `OpenOrder` 返回错误：`OpenOrder` 返回 `nil`，拒绝原因以 `EvtOrderRejected` 事件投递给新增的 `TradeStrat.OnEvent` 回调（`evt.Reject.Reason`），并计入报告的 `rejectCounts`。只靠返回值判断下单失败的代码需要补上 `OnEvent`。
+- 被规则集或账本拒绝的请求不再让 `Orders().Open` 返回错误：`Orders().Open` 返回 `nil`，拒绝原因以 `EvtOrderRejected` 事件投递给新增的 `TradeStrat.OnEvent` 回调（`evt.Reject.Reason`），并计入报告的 `rejectCounts`。只靠返回值判断下单失败的代码需要补上 `OnEvent`。
 
 ```go
 OnEvent: func(s *strat.StratJob, evt *strat.Event) {

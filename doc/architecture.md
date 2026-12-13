@@ -1,0 +1,244 @@
+# banbot 当前架构与重构结果
+
+> 性质：v1.0.0-beta.2 之后的架构重构（第 1–9 波）的结果记录。前半部分描述**现在成立**的包布局、依赖方向和设计原则，以及守住它们的测试；后半部分记录七条主线各自做到了什么、哪些有意没做、性能结果、对用户的破坏性变更和待决事项。
+> 模块级的实现说明见 [project/README.md](project/README.md)（只描述当前实现）；评审条目的逐条状态见 [arch_review/](arch_review/)；每一波做了什么见 [arch_review/progress.md](arch_review/progress.md)。重构开始前的原始目标态方案保留在 git 历史中（`doc/architecture_refactor_plan.md`，提交 `7cf55a87` 及之前）。
+> 不变的硬约束：`orm.DataSeries.Values map[string]any` 是统一运行时模型（不引入 typed OHLCV 快速路径）；QuestDB 与 TimescaleDB 同等支持，QuestDB WAL 按“写后读异步”处理；banbot 内不写交易所专属逻辑；单账户单写者、先落库后发送；`calendar`/`rule`/`pricing` 保持纯标准库。
+
+---
+
+## 1. 包布局与依赖方向
+
+依赖方向由 `internal/archtest` 在 `go test ./internal/archtest/` 中用 `go list` 断言，`allowedViolations` 当前为空：没有任何已知违规。下面的层级表来自 `layers_test.go` 的 `layerOf`，子包继承最长前缀的层级；包只能 import 同层或更低层。
+
+| 层 | 包 |
+|---|---|
+| L8 | `lab`（研究工具箱，生产包不得 import）、`internal/testenv` |
+| L7 | 根包（`main.go`）、`cmd`、`entry`、`web`、`research`、`packaging`、`scripts` |
+| L6 | `runtime` |
+| L5 | `audit`、`biz`、`preflight`、`control`、`tools/dataio`、`goods`、`live`、`opt`、`rpc`、`runtimeplan`、`script`、`script/stratjs`、`strat`、`strat/engine`、`strat/kit`、`strat/perf` |
+| L4 | `factor` |
+| L3 | `data`、`execution` |
+| L2 | `derive`、`orm`、`rtenv`、`series`、`execution/dnum`、`marketstate`、`opt/metrics`、`opt/report`、`opt/tools` |
+| L1 | `quant`、`calendar`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`）、`pricing`、`rule` |
+| L0 | `orm/sqlitex`、`banio`、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`llm`、`sched`、`stats`、`sysx`、`textx`、`tools` |
+
+跨层之外，同层内另有这些被禁止的边：`config→llm`、`biz→rpc`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
+
+### 子树内部的方向
+
+各子树在整体层级之内还有各自的方向规则，由对应测试守卫。
+
+| 子树 | 方向（只能由后者 import 前者） | 守卫 |
+|---|---|---|
+| `orm` | `orm < storage < calendarstore < catalog < roll < adjust < series < download < refdata < fin < archive < schemas`；`qdbx`、`sqlitex`、`ormo`、`ormu` 在栈外 | `TestOrmPackageDirection` |
+| `execution` | `dnum < ledger < store < account < {hub, venue}`，`sim` 并列且可 import 全部；`hub` 与 `venue` 互不 import；live 包不依赖 `orm` 与 `sim` | `TestExecutionLayering`、`TestExecutionDoesNotDependOnORM` |
+| `data` | `source`、`pipeline` 为叶子；`data`（根）→ source、pipeline；`fundamentals`、`spider`、`feaserver` → 根；`replay` → 根、source、fundamentals、pipeline；`live` → 再加 spider；`replay` 与 `live` 互不 import | `TestDataSubpackageDependencies` |
+| `factor` | `store < core < {inputs, portfolio, input}`；`panel` → core、inputs；`backtest` → core、store、portfolio；`account` → portfolio、research、backtest；`runner` → 以上全部；`strategies/statarb` → runner；`stat` 无依赖；`lab` 与生产隔离 | `TestFactorLayering`、`TestLabIsolated` |
+| `exg` | `venue < market`；`calendarsync`、`rulemap` 是叶子 | `TestExgLayering` |
+| `biz` | `biz/dashboard < biz/account < biz < {control, tools/dataio} < biz/rolls < biz/orders < biz/trader`；`control` 与 `orders` 互不知晓 | `bizDirection`（`TestLayerRules`） |
+| `biz` → `execution` | 业务层不得 import `execution/{store,hub,venue}`，只用 `execution/account` 的能力接口 | `TestBizDoesNotImportExecutionInternals` |
+| 纯包 | `calendar`、`rule`、`pricing` 只依赖标准库；`rule/profile` 只加 yaml.v3；`calendar/ohlcv` 只加 banexg | `TestPurePackagesImportStdlibOnly` |
+
+### 目录总览
+
+```
+main.go, cmd/          入口；entry/ 是组合根（RunPlan、Launcher、Engine 注册），entry/datadir
+runtime/, rtenv/       Process→Runtime 所有权；不可变 rtenv.Env；runtime.Exec(local|shared|hub)
+strat/                 策略 SDK（Spec+Handlers、OnData、选项式 Enter/Exit）；strat/engine 状态与派发；strat/kit 会话算法
+biz/{dashboard,account,rolls,orders,trader}, control/   订单门面、账户抽象、换月、远程命令与审批
+factor/{core,store,inputs,panel,portfolio,input,account,expr,runner,strategies/statarb,backtest,research,stat}, quant/risk, lab/
+execution/{dnum,ledger,store,account,hub,venue,sim}
+data/{source,pipeline,replay,live,spider,fundamentals,sector,feaserver}, goods/, series/（契约层）
+orm/（模型）+ storage/qdbx/sqlitex/…（见上表）, derive/
+exg/{venue,market,calendarsync,rulemap}, calendar/, rule/, pricing/
+opt/{search,metrics,report,tools,repro}, notify/, rpc/, script/, live/, preflight/
+web/{op,opgen,dev/*,live/*,workspace/*,approval,mcp/*,wshub,connect,…}
+internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
+```
+
+`project/README.md` §3 逐包列出每个目录的职责与文档归属，是目录级的权威索引。
+
+---
+
+## 2. 设计原则与对应的守卫
+
+| 原则 | 现状 | 守卫 |
+|---|---|---|
+| 依赖只向下，反向通过端口 | `series` 契约层、`notify`、`strat.Host`、`execution/account` 能力接口、窄 `source.Env` 取代了原先的反向边与全局钩子；`allowedViolations` 为空 | `TestLayerRules` 及上表各子树测试 |
+| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 123 项，分布在 39 个包） |
+| Env 不可变、Deps 窄化 | `rtenv.Env{Core, Clock, Config, Symbols, Storage, Markets}` 由 `biz/data/goods` 的 `RuntimeDeps` 与 `engine.State` 嵌入同一指针；值拷贝后要改 Env 字段必须先 `Env.With(nil)` 派生 | `TestNoEnvMutationThroughValueCopies` |
+| 配置 Spec 只读 | 运行时持不可变 `*config.Spec`，`View()` 返回的共享视图不得被写；要改须 `Derive`/`CloneForRun` | `TestSpecViewIsReadOnly` |
+| 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 3 处、logfacade 1 处、ctxbg 259 处、timenow 278 处，后两者含逐处写明原因的墙钟/生命周期根） |
+| 存储双后端对等、方言集中 | 引擎分支只在 `orm/storage` 的 `Backend` 实现里；`VersionedTable` 承载元数据表；`orm/qdbx` 是 WAL 可见性/表替换的唯一实现，`Replace` 只接受 `VerifiedPlan` | `TestEngineBranchesLiveInBackends`、`qdbx` 的超时/删前验证回归测试 |
+| 纯包保持纯 | 日历、规则、定价只依赖标准库 | `TestPurePackagesImportStdlibOnly` |
+| 执行层与回测/ORM 隔离 | live 执行包不依赖 `orm` 和 `sim`；业务层经能力接口使用执行层 | `TestExecutionDoesNotDependOnORM`、`TestBizDoesNotImportExecutionInternals` |
+| 适配层不长成业务 | `web/dev`、`web/live` 拆为领域子包，业务在 `web/workspace/*`（不依赖 Fiber）；每个 web 适配包非测试代码 ≤3000 行 | `TestWebAdapterPackagesStaySmall` |
+| 研究代码不进生产 | `lab/*` 不被生产包 import；生产统计内核在 `factor/stat` | `TestLabIsolated` |
+| 一个概念一个实现 | `Definition`/`Trial`（`internal/defs`、`internal/trial`）；`Calendar.Bind(tf)` 的 `Grid`；`BarAssembler`；`Operation` 生成 HTTP/MCP/OpenAPI/TS | 各包的等价性/契约测试（回测与实盘共用 `BarAssembler` 的等价性测试、`orderfsm` 全表测试、`TestRollBacktestAndLiveProduceTheSameEventsAndPositions`） |
+| 性能是验收项 | 热路径改动用串行交替 A/B 对比，回退 ≤5%；JS 策略开销有倍数门禁 | `TestJSDualMAOverheadBound` 等；基准见 §4 |
+
+**尚无自动守卫的项**：单函数复杂度/长度门禁（W8-LONGFN 进行中，落地后补入此表）；包大小软门禁仅对 web 适配包生效。
+
+---
+
+## 3. 七条主线的结果
+
+状态含义：已完成 / 部分完成 / 有意不做（写明原因）/ 未做。
+
+### A. 单一内核 + 可插拔执行器
+
+| 项 | 结果 |
+|---|---|
+| 数据管线 | 已完成。`data/pipeline.BarAssembler` 回测与实盘共用；`FeederSet + Driver` 取代泛型 Provider；订阅安装为状态机。1m→最细周期的组装仍在实盘 ingress（同一 BarAssembler 类型） |
+| 回测撮合 | **有意不统一**。回测专用撮合（`execution/sim`，bar 路径模型、float64、无持久化）与 dry_run 的 Paper 撮合保持分离（[match_decision.md](arch_review/match_decision.md)：回测改走 Paper 内存版约 +27%，落盘版约 16 倍，且语义无法表达）。已做的是零开销搬迁：撮合进 `execution/sim`、`LocalOrderMgr`→`SimBroker` 去实盘分支、execution 不再依赖 orm |
+| 订单门面 | **部分完成**。Shared/Hub 两套投影与 TP 阶梯合并为共享纯投影内核 `ts_projection.go` 与单一 `tpLadder`，远程命令改为命令表；**`TSOrderMgr` 没有合成一个类型**：Shared 的同步检查点事务/无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
+| 账本 | 已完成（方案调整）。`execution.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
+| 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现共用契约测试；**保留内存实现**，因为 SQLite `:memory:` 慢约 7×，会让回测回退。实盘读写分离/组提交（EXE-11）由 W8-STORE 进行中 |
+| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；**回放 `Run` 与实盘 `Live` 的 Round 步进核没有合并**（仍是两个循环，`Config` 也保持单一结构，因其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，**未改为“Batch 重放 Step”的单一语义核**（FAC-9） |
+| 运行模式分叉 | 已完成（BIZ-8）。`biz/trader` 的 bar 流水线只有一条，模式差异收进 `BarPolicy`（`backtestPolicy`/`livePolicy`/`plainPolicy`：BeforeBar 空洞/退市、粗周期回退撮合、换月对账、过期/延迟、日志、并行度），`NewTrader` 一次选定；串行与并行共用 `runAccount`，只差调度（`for` 对 `fanOut`，失败取最小 key）；回测永远串行且按 key 排序 |
+| 引擎组合 | 已完成。`Engine` + `RegisterEngine`，mixed 为 factor 宿主 + TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内 |
+
+### B. 显式依赖与状态模型
+
+| 项 | 结果 |
+|---|---|
+| `Env` + 窄 Deps | 已完成（W3-ENV）。`core.State` 拆分，`Mode` 枚举替代冗余字段，约 168 个 `With*` 迁移后缀移除 |
+| 执行模式类型化 | 已完成（W4-EXEC）。`runtime.Exec`(local/shared/hub)、`lifecycle`、`rtenv.AccountBook`、`biz.Account`+可选钩子；legacy 文件因仍承载独有行为，折叠重命名而非删除 |
+| 清除包级可变状态 | **部分完成**。评审时 188 个在函数内被写的包级变量，现登记 123 项且只许减少；`runtime` 中 `liveHooks/Notifier/perfTracker/signalPusher` 已改为 `Runtime.svc` 字段，`web/live/access` 的限流与 PoW 状态归 `Access`，参考数据同步记忆归调用方，进程邮件队列已删除，`entry` 脚本全局归入 `scriptShared`。剩余项的归类与理由见 [runtime_context.md](runtime_context.md)「进程级状态」。未引入自定义 analyzer，改用 AST 白名单测试 |
+| 横切统一（XC-7） | **部分完成**。规则已有测试，strat/factor/exg/execution(ledger,hub,venue) 与非 orm 树已清理；orm/biz 树余下的白名单项由 W9-ORMKIT 与后续清理 |
+| `CmdArgs` | 留在 `config`，没有拆成每命令 `Options`：data/orm/biz/opt 也消费它，拆分收益小于改动面（ENT-6 未做） |
+| 配置 | 已完成（W6-CONFIG）。`Raw → Spec` 两层，结构体 tag 驱动校验、默认值、JSON Schema 与键参考；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除 |
+
+### C. 包边界重划
+
+| 拆分 | 状态 |
+|---|---|
+| `series` 契约包与全部反向边 | 已完成（W2-SERIES、W4-EDGES） |
+| `orm` | 已完成拆包（W7-ORMPKG）；约 4.4k 行 `*_kit.go` 测试夹具仍在生产包内，W9-ORMKIT 进行中；`*DBError` 错误码类型未引入 |
+| `execution` | 已完成（W7-EXE、W2-SIM、W2-HUB）；根包无文件 |
+| `strat` → SDK/engine/kit | **部分完成**。`State`/注册表/派发/轮换迁入 `strat/engine`，JS 适配器迁 `script/stratjs`；StratJob 导出方法 142→45，目标 25–30 由 W9-SDKFACET 进行中 |
+| `factor` | 已完成（W2-FACTOR、W8-FACTORPKG）。包目录名不带前缀，`RoundBarrier` 留在 core（它提交 `Session` fork） |
+| `data` | 已完成（W7-DATAPKG）。根包保留 `RuntimeDeps` 与 feeder 核心（与 `DBSeriesFeeder`/`BarWindowCache` 白盒耦合）；`tools` 移出库包 |
+| `biz` + `control` | 已完成（W7-BIZPKG）；`live` 包保留外壳/cron/`scriptsignal`，未并入 runtime |
+| `web/dev` → 适配层 + `web/workspace` | **部分完成**。业务进入 `web/workspace/*` 15 个子包，各适配包 ≤3k 行；`web/dev` 合计仍约 8k 行（目标 ≤5k） |
+| `entry` → `cli/<group>` | **未做**（见 B） |
+| `utils` 解散 | 已完成（W4-EDGES） |
+| `exg` 拆 4 包 | **部分完成**（W8-EXG）。banbot 侧已拆；`VenueExchange` 兼容层由 `banexg.BanExchange` 全接口强制，须 banexg 联动，见 §6 |
+| `llm` 并入 `web/agent/model` | **未做**：`llm` 仍是独立根包，但 `config→llm` 反向边已消除 |
+
+### D. 注册表 + 编译期绑定
+
+已完成：因子 `OpDef`、derive opcode、Hub 泛型 RPC、Web `Operation`、通知渠道、采样器/选择器、组合管线（Selector→Allocator→Constraints）、风险分配（`quant/risk`）、引擎、`Definition/Trial`、goods 过滤器、spider `stream[T]`、远程命令表。所有扩展点注册表统一在 `internal/registry`。
+
+### E. 存储层方言化与正确性
+
+已完成：`Backend` 方言接口（引擎分支只在 backend 内）、`VersionedTable`（corp_action、membership、calendar、fin、adj、instrument 别名、rule_history 共用）、`orm/qdbx`、QuestDB ILP 批写（本机 QuestDB 验证 NULL/缺失/自定义列）、`ledger.Apply` 纯函数 + 单次提交、`orderfsm` 全状态×事件表与穷举测试、被拒后迟到成交的人工重开命令。**未做**：EXE-11（W8-STORE 进行中）、`*DBError` 错误码类型。
+
+### F. 热路径专项
+
+已完成：回测 feeder、Trader 账户预解析、StratJob 派发、因子 Session、算子分派、derive、K 线读取、QuestDB 写、实盘 ingress（固定 mailbox）、`internal/lock`、dnum 去指针、Book 多资产策略接口、Hub 同进程直通、超参进程内并行（并行 4 约 3.5×，峰值堆 361→195MB）、Web 卡片与 WS 扇出、calendar `Grid`、JS 策略热路径（DualMA 9.2→2.3µs/bar，JS/原生比约 15×→4×）。数据已全部给出，见 §4。
+
+### G. 契约与 API 人体工学
+
+| 项 | 结果 |
+|---|---|
+| Web Operation | 已完成。`Operation` 生成 Fiber 路由、MCP 工具、OpenAPI 3.1 与 `api.gen.ts`（`web/opgen`）；`CallFiber` 删除；统一 `APIError`、游标分页、认证→同源→权限适配；仍有 3 处直接 `mcp.Register` |
+| 策略 SDK | **部分完成**。`OnData` 单一入口、`Spec`/`Handlers`、选项式 `Enter/Exit`（值类型，冲突即报错）、`strat/kit`、7 个示例策略即测试、迁移指南 `bandoc/zh-CN/guide/strat_api_migration.md`；作者面方法数 25–30 的目标待 W9-SDKFACET |
+| 配置 2 层化 | 已完成（见 B） |
+| CLI 每命令 Options | 未做（见 B） |
+| 日历 API | 已完成。`Calendar.Bind(tf) Grid`，ms 单口径，24x7 算术快路径 |
+
+---
+
+## 4. 性能结果
+
+方法：串行交替 A/B（同一机器、轮流先后顺序），8 轮中位数；基线为重构前提交 `18c8f67`，候选为第 5 波合并后。`scripts/perf/compare.py` 的基线 fixture 依赖旧 banexg/core API，无法在当前代码编译，所以改用上述脚本。全量测试（含真实 TimescaleDB/QuestDB）通过。预算：回退 ≤5%（硬上限 10%）。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|---|---:|---:|---:|---:|---:|
+| ArchitectureHotPath/CS/columns-8/consumers-1 | 8,055,906 | 6,569,334 | -18.5% | 0 | 0 |
+| ArchitectureHotPath/CS/columns-8/consumers-10 | 9,204,136 | 7,674,167 | -16.6% | 0 | 0 |
+| ArchitectureHotPath/TS/columns-8/consumers-1 | 453,604 | 473,282 | +4.3% | 0 | 0 |
+| ArchitectureHotPath/TS/columns-8/consumers-10 | 2,684,115 | 2,713,156 | +1.1% | 0 | 0 |
+| ArchitectureHotPath/mixed/columns-8/consumers-1 | 8,439,823 | 6,686,740 | -20.8% | 0 | 0 |
+| ArchitectureHotPath/mixed/columns-8/consumers-10 | 11,689,271 | 9,817,302 | -16.0% | 0 | 0 |
+| BacktestBaseline | 152,690,771 | 145,943,916 | -4.4% | 0 | 0 |
+| BookTrade | 248 | 234 | -5.4% | 0 | 0 |
+| ClosedBarOpenOrders/cached/256 | 1,381 | 1,427 | +3.3% | 1 | 1 |
+| CoreSignalsReplay | 139,993,757 | 132,209,375 | -5.6% | 0 | 0 |
+| FeedNoFactors | 86,766 | 83,375 | -3.9% | 1,148 | 977 |
+| MomentumVolatility500Assets/consumers-1 | 2,226,004 | 1,464,304 | -34.2% | 0 | 0 |
+| MomentumVolatility500Assets/consumers-10 | 2,286,196 | 1,505,612 | -34.1% | 0 | 0 |
+| SessionMarket1m | 176,006,427 | 160,652,313 | -8.7% | 0 | 0 |
+| SessionMarketDaily | 58,465,360 | 54,745,666 | -6.4% | 0 | 0 |
+| StoreFill/MemoryStore | 35,665 | 33,070 | -7.3% | 550 | 326 |
+| StoreFill/SQLite | 391,120 | 378,438 | -3.2% | 1,061 | 1,182 |
+
+- 最大回退为 TS 8 列热路径的 +4.3%；第 4→5 波 10 轮 A/B 中该项为 −2.5%（最小值 431k vs 424k ns），判定为跨轮噪声（历次 −0.1%～+4.3%），在预算内。
+- 第 6–8 波没有重做完整累计表，各波自己的 A/B 结论：W7-BIZPKG 回测基线约 −9%；W8-CAL 回测基线约 −6%（会话日历 `Bucket` 微基准 +3～9%，绝对值 0.1～0.3 ns，不在 feeder 路径）；W8-EXG 持平（约 −3%）；W8-SCRIPT JS 开销门禁；W8-WIRE spider 帧编码约 12×、解码约 8×；W2-HUB 本地调用 2–6×；W4-TRIAL 并行 trial 约 3.5×。
+- 对重构前的全局结论：回测单次约 −4%～−9%，因子热路径 −17%～−35%，实盘 ingress goroutine 数恒定，超参优化显著提速；没有基准回退超过 5%。
+
+---
+
+## 5. 对用户的破坏性变更
+
+升级到当前版本前请逐项确认。
+
+| 范围 | 变更 | 处理方式 |
+|---|---|---|
+| 策略 SDK | `OnData` 单一数据入口（`OnBar` 为主周期语法糖），`OnWs*`/`OnInfoBar` 删除；`TradeStrat` = `Spec` + `Handlers`；选项式 `Enter/Exit`；作者面方法收敛到 `job.Eng()` 之外的 SDK 方法集；`btime` 会话常量删除，改用 `calendar.NamedSession` | 按 `bandoc/zh-CN/guide/strat_api_migration.md` 迁移；banstrats 与 `strat/examples` 已同步 |
+| Go 导入路径 | `utils` 解散（banio/stats/fsx/textx/colls/sysx/cliui/notify/mail/calendar）；`orm`、`execution`、`factor`、`data`、`biz`、`exg` 拆为子包；`factor/statistics` 拆为 `factor/stat` 与 `lab/*`；`com` 拆为 `marketstate`/`sched`；`init()` 副作用改为显式 `entry.SetupProcess()`/`testenv.Setup()`；若干函数签名新增调用方 `ctx`/时钟参数 | 按编译错误迁移；包职责见 `project/README.md` §3 |
+| 配置 | 未知配置键报错；已存的历史快照以宽松方式只读解析（未知键为警告），重跑仍严格；`UnifiedConfig/RunSpec/Snapshot/GetConfig` 删除；新增键 `ingress_workers` | 以 `doc/config.schema.json` 与键参考校验配置 |
+| Hub 与机器人 | 泛型类型化 RPC 的线协议变更：Hub 与机器人必须同一构建 | 同时升级 |
+| spider 与 bot | spider↔bot 改为带类型标记的二进制帧（int64/float64 位精确/NULL）+ 整数 topic，不再是 JSON | 两端同时升级 |
+| 订单 journal | 删除旧共享检查点导入（W5-TSORDER） | 升级前对相应账户平仓、撤单、清理 journal（Flatten）后再升级，见 `execution/hub/HUB.md` |
+| 日志 | 日志统一经 `banexg/log`，字段名统一 | 依赖旧字段名的检索/告警需调整 |
+| JS 策略 | `ctx.ta` 参数错误改为可捕获的 TypeError | 脚本如依赖旧的静默行为需检查 |
+| 回测/研究 | research 与 dev 回测默认进程内执行；超参 trial 进程内并行，结果写 `trials.jsonl`（格式不变），不再解析文本日志 | 外部脚本如解析旧日志需改读 `trials.jsonl` |
+| 工具链 | `normalizeLegacyFlags` 删除（旧单横线参数不再被改写） | 命令行参数统一用 `--flag` |
+
+---
+
+## 6. 待用户决定的事项
+
+1. **banexg 侧能力接口（来自 W8-EXG，需用户批准后才改 banexg）**：banbot 内已把能力访问集中到 `exg/venue`，但 `VenueExchange` 兼容层的约 30 个转发/NotSupported 方法由 `banexg.BanExchange` 全接口强制，banbot 侧无法单独删除。banexg 应原生提供：
+   - 弃用 `BanExchange` 全接口，改以 `Venue` + 能力接口；
+   - `AccountDownloadCapability`、`ArchiveURLCapability`、`MarketHistoryProvider`；
+   - `Venue` 暴露市场/币种目录（替代经 `GetExg()` 的 `GetMarketStore`/`AllMarkets`/`CurrencyByCode`）；
+   - `LastPriceFetcher` 的 tickers 回退；
+   - `RuleSource`（场所直接给出 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则。
+2. **ENT-6 CLI 结构**：是否把命令拆成 `cli/<group>` 并把 MCP 安装工具移出 `entry`（15 个 `mcp_*` 文件）。纯机械迁移但改动面大；`CmdArgs` 是否从 `config` 拆出取决于此。
+3. **`TSOrderMgr` 统一（BIZ-1）**：目前保留 Shared 与 Hub 两种提交语义；若要统一，需要先决定混合回放中 TP 触发时机允许改变，以及回放热路径是否接受 journal 写。
+4. **进程级状态的最后一批**：`globals_allowlist.txt` 余下 123 项中，只读查表 49 项，其余是进程级单例（见 runtime_context.md 第 9 节）；`orm`（聚合/复权规则）、`strat`、`entry`、`biz/trader` 子树内的项待各自包拆分完成后处理。
+5. **进行中、完成后需回填的项**：W8-STORE（EXE-11）、W8-LONGFN（复杂度门禁 + 长函数）、W9-SDKFACET（StratJob 作者面 facet 重组）、W9-BOUNDARY2（剩余直接依赖 execution 内部类型的调用方）、W9-ORMKIT（orm 测试夹具移出生产包、WAL 敏感长函数、orm 树 XC-7 清理）。完成后更新 [progress.md](arch_review/progress.md) 与对应模块的状态表。
+6. **bandoc API 参考页**：`bandoc/*/api/utils.md`、`exg.md` 等描述的仍是重构前的包划分，是否随下一次文档版本整体重写。
+
+---
+
+## 7. 评审条目状态汇总
+
+逐条状态在各模块报告顶部的“状态总览”表中。
+
+| 模块报告 | 已完成 | 部分完成 | 未做 | 不做 |
+|---|---:|---:|---:|---:|
+| [biz/live](arch_review/biz.md)（BIZ，13 条） | 8 | 4 | 1 | 0 |
+| [data/exg/goods/calendar/rule](arch_review/data.md)（DATA，13 条） | 11 | 2 | 0 | 0 |
+| [entry/opt/rpc/llm](arch_review/entry.md)（ENT，12 条） | 8 | 3 | 1 | 0 |
+| [execution](arch_review/execution.md)（EXE，12 条） | 9 | 2 | 1 | 0 |
+| [factor](arch_review/factor.md)（FAC，13 条） | 9 | 4 | 0 | 0 |
+| [strat/runtime/config/基础层](arch_review/foundation.md)（FND，13 条） | 8 | 5 | 0 | 0 |
+| [orm/derive](arch_review/orm.md)（ORM，13 条） | 9 | 4 | 0 | 0 |
+| [web](arch_review/web.md)（WEB，12 条） | 9 | 3 | 0 | 0 |
+| [横切](arch_review/xcut.md)（XC，12 条） | 7 | 5 | 0 | 0 |
+
+“有意不做”的决策没有单独占一行：它们体现在“部分完成”的说明里（撮合分离、`TSOrderMgr` 未合并、保留内存存储后端、`CmdArgs` 留在 config、因子 `Run`/`Live` 步进核未合并）。
+
+---
+
+## 8. 相关文档
+
+- 模块级实现说明与目录索引：[project/README.md](project/README.md)（§8 为文档维护规约）
+- 评审评分标准：[arch_review/00_rubric.md](arch_review/00_rubric.md)
+- 撮合统一决策：[arch_review/match_decision.md](arch_review/match_decision.md)
+- 执行层：`execution/hub/HUB.md`、`execution/account/RECOVERY.md`
+- 策略 SDK 迁移：`bandoc/zh-CN/guide/strat_api_migration.md`

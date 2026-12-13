@@ -1,5 +1,25 @@
 # orm/ 与 derive/ 架构评审（只读）
 
+## 状态总览
+
+状态口径：已完成 / 部分完成 / 未做（未排期或进行中，写明原因）/ 不做（有意决策）。波次与分支见 [progress.md](progress.md)，目标态与现状见 [../architecture.md](../architecture.md)。
+
+| 编号 | 状态 | 波次 / 分支 | 说明 |
+|---|---|---|---|
+| ORM-1 | 已完成 | W2-ORM / refactor/w2-orm | 删除全局存储模式 |
+| ORM-2 | 已完成 | W3-BACKEND、W4-ORM | `Backend` 方言接口；引擎分支只在 backend 实现内（`TestEngineBranchesLiveInBackends`） |
+| ORM-3 | 部分完成 | W7-ORMPKG / refactor/w7-ormpkg | 拆为模型根包 + 10 个子包（`TestOrmPackageDirection`）；约 4.4k 行 `*_kit.go` 测试夹具仍在生产包内，W9-ORMKIT 进行中 |
+| ORM-4 | 已完成 | W2-ORM | `orm/qdbx`：`Replace` 只接受 `VerifiedPlan`，可见性等待与恢复标记集中 |
+| ORM-5 | 已完成 | W3-BACKEND | QuestDB ILP 批写，已在本机 QuestDB 验证 NULL/缺失/自定义列 |
+| ORM-6 | 已完成 | W1-ORM | K 线读取热路径 |
+| ORM-7 | 已完成 | W1-ORM | derive opcode 化 |
+| ORM-8 | 已完成 | W3-BACKEND、W3-ENV | 后缀函数收敛 |
+| ORM-9 | 部分完成 | W2-ORM、W4-ORM | 锁表/srangesCache/insKlineLocks/SQLite 池入 `Storage`；orm 树仍有约 12 项登记在 globals 白名单 |
+| ORM-10 | 部分完成 | W7-ORMPKG；W9-ORMKIT 进行中 | 随拆包缩小；WAL 敏感长函数需在保留规则与回归测试前提下拆分，W9-ORMKIT 处理 |
+| ORM-11 | 已完成 | W4-ORM | `orm/sqlitex`，ormo/ormu 不再依赖 orm |
+| ORM-12 | 部分完成 | W8-XC7（非 orm 部分）；W9-ORMKIT 进行中 | `%w` 与 ctx 透传在 orm 外完成；`*DBError` 错误码类型未引入；orm 树仍有 3 处 errorf 白名单项 |
+| ORM-13 | 已完成 | W3-BACKEND、W4-ORM | `VersionedTable` 覆盖 corp_action/membership/calendar/fin/adj/instrument 别名/rule_history |
+
 范围：`orm/`（非测试 43k 行，约 100 个源文件，全部在单个 `package orm`；测试 39.6k 行）、`orm/ormo`（6.8k）、`orm/ormu`（0.5k）、`derive/`（1.4k）。
 依据：AGENTS.md 硬约束（`DataSeries.Values map[string]any`、双后端同步演进、QuestDB WAL 先验证再 DROP/RENAME、banbot 内无交易所专属逻辑）和性能预算（损失 ≤10%，倾向提升）。
 按协调者更新的口径，本报告不把兼容历史、保持小改动当作约束，每条给出理想终态。

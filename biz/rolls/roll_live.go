@@ -119,7 +119,7 @@ func (x *LiveRoll) await(b *RollBook, leg *RollLeg) RollTry {
 }
 
 func (x *LiveRoll) CanOpen(b *RollBook, leg *RollLeg, job *strat.StratJob, bar *orm.DataSeries) (bool, string) {
-	mapped := job.Mapped()
+	mapped := job.Facts().Mapped()
 	if mapped == nil {
 		return false, "no_contract"
 	}

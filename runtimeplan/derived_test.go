@@ -19,7 +19,7 @@ func TestInspectExpandsDerivedLegs(t *testing.T) {
 			},
 			Handlers: strat.Handlers{
 				OnDataSubs: func(job *strat.StratJob) []*series.DataSub {
-					sub := job.DeriveSub("1h", "zscore(ma(BTC.close-ETH.volume,4),8)")
+					sub := job.Feeds().Derive("1h", "zscore(ma(BTC.close-ETH.volume,4),8)")
 					sub.WarmupNum = 10
 					return []*series.DataSub{sub}
 				},

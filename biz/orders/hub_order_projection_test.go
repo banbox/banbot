@@ -14,13 +14,12 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/testkit"
 
 	"github.com/banbox/banbot/biz"
 	dashboardpkg "github.com/banbox/banbot/biz/dashboard"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/hub"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
@@ -37,10 +36,10 @@ func hubProjectionTestManager(t *testing.T) *HubOrderMgr {
 
 func TestHubProjectionExactCumulativeNotionalExcludesAccountPostings(t *testing.T) {
 	m := hubProjectionTestManager(t)
-	records := map[string]exacct.TimeSeriesProjectionRecord{hubLotKey("a", "lot"): {TimeSeriesLotKey: exacct.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: store.TimeSeriesMetadata{Symbol: "BTC"}}}
+	records := map[string]exacct.TimeSeriesProjectionRecord{hubLotKey("a", "lot"): {TimeSeriesLotKey: exacct.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: exacct.TimeSeriesMetadata{Symbol: "BTC"}}}
 	cost := func(report ledger.FillReport, a, b int64) map[int64]dnum.Dec {
 		body, _ := json.Marshal(report)
-		event := store.CommittedEvent{Kind: "ExchangeFill", Payload: body, Ledger: []ledger.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: a}, {ID: 2, Strategy: "factor", Lot: "other", QuantityDelta: b}, {ID: 3, Kind: "RealAccountFill", QuantityDelta: a + b}}}
+		event := exacct.CommittedEvent{Kind: "ExchangeFill", Payload: body, Ledger: []ledger.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: a}, {ID: 2, Strategy: "factor", Lot: "other", QuantityDelta: b}, {ID: 3, Kind: "RealAccountFill", QuantityDelta: a + b}}}
 		got, err := m.eventCostsLocked(event, records)
 		if err != nil {
 			t.Fatal(err)
@@ -75,7 +74,7 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 	dashboard, stopDashboard := m.Deps.Trading.SubscribeDashboardChanges(m.Deps.DefaultAccount, true, true)
 	defer stopDashboard()
 	payload, _ := json.Marshal(TimeSeriesEntryPayload{QuantitySteps: 10, Request: strat.EnterReq{Amount: 1}, SID: 1})
-	entry := store.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "1m", Payload: payload}
+	entry := exacct.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "1m", Payload: payload}
 	exit := entry
 	exit.ExitTag = "exit"
 	exit.ExitQuantitySteps = 5
@@ -84,11 +83,11 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 	latest.ExitQuantitySteps = 3
 	latest.ExitConditions = &ledger.IntentConditions{Limit: dnum.NewFromInt(120)}
 	record := exacct.TimeSeriesProjectionRecord{TimeSeriesLotKey: exacct.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: latest}
-	acceptEntry, _ := json.Marshal(store.StrategyAcceptedEvent{Strategy: "a", Lot: "lot", Kind: ledger.EntryIntent, Metadata: &entry})
-	acceptExit, _ := json.Marshal(store.StrategyAcceptedEvent{Strategy: "a", Lot: "lot", Kind: ledger.ExitIntent, Metadata: &exit})
+	acceptEntry, _ := json.Marshal(exacct.StrategyAcceptedEvent{Strategy: "a", Lot: "lot", Kind: ledger.EntryIntent, Metadata: &entry})
+	acceptExit, _ := json.Marshal(exacct.StrategyAcceptedEvent{Strategy: "a", Lot: "lot", Kind: ledger.ExitIntent, Metadata: &exit})
 	fillEntry, _ := json.Marshal(ledger.FillReport{OrderID: "entry", Steps: 10, Price: dnum.NewFromInt(100)})
 	fillExit, _ := json.Marshal(ledger.FillReport{OrderID: "exit", Steps: 5, Price: dnum.NewFromInt(110)})
-	events := []store.CommittedEvent{{ID: "accepted-entry", Kind: "StrategyAccepted", Checkpoint: 1, Payload: acceptEntry}, {ID: "filled-entry", Kind: "ExchangeFill", Checkpoint: 2, Payload: fillEntry, Ledger: []ledger.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: 10}}}, {ID: "accepted-exit", Kind: "StrategyAccepted", Checkpoint: 3, Payload: acceptExit}, {ID: "filled-exit", Kind: "ExchangeFill", Checkpoint: 4, Payload: fillExit, Ledger: []ledger.LedgerEntry{{ID: 2, Strategy: "a", Lot: "lot", QuantityDelta: -5, RealizedPnL: dnum.NewFromInt(5)}}}}
+	events := []exacct.CommittedEvent{{ID: "accepted-entry", Kind: "StrategyAccepted", Checkpoint: 1, Payload: acceptEntry}, {ID: "filled-entry", Kind: "ExchangeFill", Checkpoint: 2, Payload: fillEntry, Ledger: []ledger.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: 10}}}, {ID: "accepted-exit", Kind: "StrategyAccepted", Checkpoint: 3, Payload: acceptExit}, {ID: "filled-exit", Kind: "ExchangeFill", Checkpoint: 4, Payload: fillExit, Ledger: []ledger.LedgerEntry{{ID: 2, Strategy: "a", Lot: "lot", QuantityDelta: -5, RealizedPnL: dnum.NewFromInt(5)}}}}
 	page := exacct.TimeSeriesProjectionPage{Snapshot: ledger.AccountSnapshot{Checkpoint: 4}, Records: []exacct.TimeSeriesProjectionRecord{record}, Events: events, Pending: []ledger.PendingDefinition{{Order: ledger.PendingOrder{Strategy: "a", Lot: "lot", Entry: ledger.EligibleIntent{QuantitySteps: 10}, Exit: &ledger.EligibleIntent{QuantitySteps: 3, Conditions: ledger.IntentConditions{Limit: dnum.NewFromInt(120)}}}}}}
 	dir, err := os.MkdirTemp("", "hub-project-")
 	if err != nil {
@@ -123,7 +122,7 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 	})}
 	go server.Serve(listener)
 	defer server.Close()
-	client := hub.NewHubClient(filepath.Join(dir, "s"))
+	client := testkit.NewHubClient(filepath.Join(dir, "s"))
 	defer client.Close()
 	m.Config.Client = client
 	var callbacks []*ormo.InOutOrder

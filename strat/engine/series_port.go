@@ -154,6 +154,6 @@ func DataJobs(jobs []*strat.StratJob) []series.DataJob {
 
 // jobStateOf returns the engine state a job is bound to, nil when unbound.
 func jobStateOf(job *strat.StratJob) *State {
-	st, _ := job.Eng().Host().(*State)
+	st, _ := Of(job).Eng().Host().(*State)
 	return st
 }

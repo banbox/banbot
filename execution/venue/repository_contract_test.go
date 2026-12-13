@@ -209,6 +209,15 @@ func TestRepositoryContractEventsPostingsCheckpoints(t *testing.T) {
 			if err := r.InsertEvent("e1", "Kind", "{}"); err == nil {
 				t.Fatal("duplicate event accepted")
 			}
+			if err := r.InsertOrderEvent("e1", "Kind", "{}", "o"); err == nil {
+				t.Fatal("duplicate order event accepted")
+			}
+			if err := r.InsertOrderEvent("e-order", "Kind", "{}", "o"); err != nil {
+				return err
+			}
+			if kind, body, err := r.Event("e-order"); err != nil || kind != "Kind" || body != "{}" {
+				t.Fatal("order event not readable", kind, body, err)
+			}
 			if err := r.InsertPosting(store.PostingRow{EventID: "e1", Kind: "ExchangeFill", Strategy: "a", Lot: "l", Quantity: 3, Cash: dnum.NewFromInt(-30), AtMS: 9}); err != nil {
 				return err
 			}

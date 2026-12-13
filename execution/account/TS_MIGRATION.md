@@ -2,7 +2,7 @@
 
 ## Hub process boundary
 
-See [HUB.md](HUB.md) for the request-owned account host, private Unix RPC,
+See [HUB.md](../hub/HUB.md) for the request-owned account host, private Unix RPC,
 `hub` command (`spider` compatibility alias), and the current cutover checklist.
 Default prod/dry-run TS, factor and mixed entries now use remote execution.
 `biz.HubOrderMgr` retains strategy-facing commands and committed projections

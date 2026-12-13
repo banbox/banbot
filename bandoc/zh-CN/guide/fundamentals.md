@@ -94,7 +94,7 @@ bot series fin-down --pairs 600519.SH,000001.SZ --statements income,valuation --
 
 ## 在策略中读取
 
-在 `OnDataSubs` 中用 `strat.FinSub` 声明视图，回调里用 `s.Fin(sub)` 读取。处理每根 K 线（或其它数据事件）之前，视图被推进到该事件的结束时间。它不需要注册数据源，不占预热，也不会每根 K 线查询数据库。
+在 `OnDataSubs` 中用 `strat.FinSub` 声明视图，回调里用 `s.Feeds().Fin(sub)` 读取。处理每根 K 线（或其它数据事件）之前，视图被推进到该事件的结束时间。它不需要注册数据源，不占预热，也不会每根 K 线查询数据库。
 
 ```go
 var (
@@ -113,7 +113,7 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				return []*strat.DataSub{income, ttm, valuation}
 			},
 			OnBar: func(s *strat.StratJob) {
-				fin, val := s.Fin(income), s.Fin(valuation)
+				fin, val := s.Feeds().Fin(income), s.Feeds().Fin(valuation)
 				growth, pe := fin.YoYGrowth("net_income"), val.Float("pe")
 				// 净利润同比增长超过 20%，市盈率低于 15，估值快照不超过 10 天
 				if growth > 0.2 && pe > 0 && pe < 15 && val.Fresh(10*86400000) && len(s.LongOrders) == 0 {
@@ -128,12 +128,12 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 ### 声明
 
 - `strat.FinSub(statement, period, fields...)`：`statement` 为 `fin.FinIncome`、`fin.FinBalance`、`fin.FinCashflow`、`fin.FinValuation`；`period` 为空表示默认视图，也可用 `fin.FinPeriodTTM`、`fin.FinPeriodAnnual`、`fin.FinPeriodQuarter`。`fields` 可以是标准字段，也可以是数据源提供的其它字段；不写时为该报表的全部标准字段。未知报表或该报表没有的视图会在声明时 panic。
-- `s.RefFinSub(symbol, statement, period, fields...)`：读同一场所其它品种的基本面，无需订阅它的 K 线，例如 `s.RefFinSub("600519.SH", fin.FinIncome, "", "revenue")`。
+- `s.Feeds().RefFin(symbol, statement, period, fields...)`：读同一场所其它品种的基本面，无需订阅它的 K 线，例如 `s.Feeds().RefFin("600519.SH", fin.FinIncome, "", "revenue")`。
 - 同一报表的两个视图是两个订阅；视图只暴露自己声明的字段。
 
 ### FinView 方法
 
-`s.Fin(sub)` 返回 `*strat.FinView`，指针在任务生命周期内不变，可在 `OnStartUp` 中取一次保存。
+`s.Feeds().Fin(sub)` 返回 `*strat.FinView`，指针在任务生命周期内不变，可在 `OnStartUp` 中取一次保存。
 
 | 方法 | 含义 |
 | --- | --- |

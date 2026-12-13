@@ -60,7 +60,8 @@ func rulesOf(rs *rule.RuleSet) Rules {
 // Rules returns the rule facts of the job's instrument. The result is a copy: changing it changes nothing. In a
 // backtest with dated rule versions they are the facts in force at the current bar's time (the end of the bar: the
 // time the strategy decides), so the strategy sizes with the lot, minimum and tick of its own time.
-func (s *StratJob) Rules() Rules {
+func (v JobFacts) Rules() Rules {
+	s := v.j
 	if s == nil || s.Ins == nil {
 		return Rules{Multiplier: 1, ShortAllowed: true}
 	}
@@ -91,7 +92,8 @@ func (s *StratJob) Rules() Rules {
 
 // Cal returns the trading calendar of the job's instrument; calendar.FullDay for a market that trades around
 // the clock. All its methods are safe on the result.
-func (s *StratJob) Cal() *calendar.Calendar {
+func (v JobFacts) Cal() *calendar.Calendar {
+	s := v.j
 	if s == nil || s.Ins == nil {
 		return calendar.FullDay
 	}
@@ -100,20 +102,22 @@ func (s *StratJob) Cal() *calendar.Calendar {
 
 // TradingDay returns the trading day (YYYYMMDD in the calendar's zone) the current bar belongs to; ok is false
 // between trading days.
-func (s *StratJob) TradingDay() (int32, bool) {
+func (v JobFacts) TradingDay() (int32, bool) {
+	s := v.j
 	if s == nil || s.Env == nil {
 		return 0, false
 	}
-	return s.Cal().TradingDay(s.Env.TimeStop - 1)
+	return s.Facts().Cal().TradingDay(s.Env.TimeStop - 1)
 }
 
 // IsOpen reports whether the instrument's market is open (bar-forming session) at the end of the current bar's
 // last tick; always true around the clock.
-func (s *StratJob) IsOpen() bool {
+func (v JobFacts) IsOpen() bool {
+	s := v.j
 	if s == nil || s.Env == nil {
 		return false
 	}
-	return s.Cal().IsOpen(s.Env.TimeStop - 1)
+	return s.Facts().Cal().IsOpen(s.Env.TimeStop - 1)
 }
 
 // ---- positions ----
@@ -148,7 +152,8 @@ func (e Exposure) Net() float64 { return e.Long.Qty - e.Short.Qty }
 
 // Exposure returns the position of the job's account in the job's instrument. ok is false when the runtime
 // has no account ledger for it (real accounts: use job.Position and the order list).
-func (s *StratJob) Exposure() (Exposure, bool) {
+func (v JobFacts) Exposure() (Exposure, bool) {
+	s := v.j
 	if s == nil || s.Ins == nil || s.host() == nil {
 		return Exposure{}, false
 	}

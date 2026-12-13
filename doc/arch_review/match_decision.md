@@ -1,6 +1,6 @@
 # 回测撮合 / dry_run 撮合：统一与否的决策报告
 
-范围：`doc/architecture_refactor_plan.md` §5.A 行“回测撮合”，对应 BIZ-2（`biz.md`）与 EXE-4（`execution.md`）。
+范围：原目标态方案（git 历史中的 `doc/architecture_refactor_plan.md`）§5.A 行“回测撮合”，结果见 [../architecture.md](../architecture.md) §3.A，对应 BIZ-2（`biz.md`）与 EXE-4（`execution.md`）。
 结论先行：**不要把回测撮合并入 `PaperAdapter`（方案 A）；也不需要新建共享“撮合内核”包（方案 B）——内核早已存在并且只被回测使用，会计内核早已统一。推荐方案 C′：保持两条路径分离，只做一次零性能影响的包搬迁（`ohlc_profile.go`/`backtest_rules.go`/`MatchPendingGuarded` → `execution/sim`），并修正 EXE-4 的前提。**
 
 ## 1. 现状地图

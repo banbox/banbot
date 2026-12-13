@@ -196,7 +196,7 @@ func bindDerived(deps *bdata.RuntimeDeps, result *DerivedResult, spec *derive.Sp
 	bindingSpec.TimeFrame = "1m"
 	sub := strat.NewDeriveSub(&bindingSpec)
 	sub.WarmupNum = warmup
-	_, legs, err := job.Eng().ExpandDerivedSub(sub)
+	_, legs, err := engine.Of(job).Eng().ExpandDerivedSub(sub)
 	if err != nil {
 		result.BindingError = err.Error()
 		return

@@ -4,7 +4,7 @@ goods 包为每个（策略, 市场）选出交易品种：品种池（universe�
 
 ## Runtime 过滤与品种池
 
-`FilterContext` 把选品绑定到一个运行实例：`Core`、`Clock`、`Config`、`DataDir`、`Symbols *catalog.Catalog`、`Storage`、`Markets *exg.Markets`、`ShowLog`，以及可选的 `Refs *RefData`（成员关系与基本面的按时点缓存）、`FX refdata.FXRateFunc`（计价币到基准货币的汇率，nil 使用存储中的汇率）、`LoadBars BarLoader`（替换成交额排名的 bar 读取）。选品按市场进行：每个市场从自己的行情场所产出并过滤品种，结果按市场标签顺序合并；遍历市场时包内把 `Market *exg.MarketCtx` 与 `Exchange` 设为当前市场及其行情场所，调用方只在直接针对单个场所工作时自行设置 `Exchange`。goods 没有包级过滤器或品种状态，缺少依赖时返回错误。
+`FilterContext` 把选品绑定到一个运行实例：`Core`、`Clock`、`Config`、`DataDir`、`Symbols *catalog.Catalog`、`Storage`、`Markets *market.Markets`、`ShowLog`，以及可选的 `Refs *RefData`（成员关系与基本面的按时点缓存）、`FX refdata.FXRateFunc`（计价币到基准货币的汇率，nil 使用存储中的汇率）、`LoadBars BarLoader`（替换成交额排名的 bar 读取）。选品按市场进行：每个市场从自己的行情场所产出并过滤品种，结果按市场标签顺序合并；遍历市场时包内把 `Market *market.MarketCtx` 与 `Exchange` 设为当前市场及其行情场所，调用方只在直接针对单个场所工作时自行设置 `Exchange`。goods 没有包级过滤器或品种状态，缺少依赖时返回错误。
 
 `RefreshSelection(deps *FilterContext, timeMS int64) (*Selection, *errs.Error)` 是选品入口，按（策略, 市场）返回 `Selection`。过滤器只有一个入口 `Filter.Apply(ctx *FilterContext, pairs, timeMS)`，`ctx` 携带任务状态（配置、品种、历史数据、场所元数据）；产出器实现 `Producer.Produce(deps, timeMS)`（deps 已限定到一个市场，`timeMS` 是刷新时刻，回测中为模拟时钟，产出器必须给出该时刻成立的结果）。
 
