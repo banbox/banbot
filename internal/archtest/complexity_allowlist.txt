@@ -92,3 +92,4 @@ web/live/access/auth.go Access.postStratCall 47  # backlog: sequential validatio
 web/live/dashboard/events_ws.go Dashboard.runDashboardEvents 41  # backlog: sequential validation/normalisation; split into named stages when next touched
 web/live/gwlink/mcp_gateway_read.go RegisterGatewayRead 47  # backlog: sequential validation/normalisation; split into named stages when next touched
 web/workspace/research/coverage.go BacktestCoverage 43  # backlog: sequential validation/normalisation; split into named stages when next touched
+execution/sim/ohlc_profile.go OHLCProfile.MatchPending 45  # per-bar match kernel (~18ns, 0 allocs): splitting into stage helpers measured +13..39% ns/op in BenchmarkMatchKernelBars (12 interleaved rounds); keep it in one function
