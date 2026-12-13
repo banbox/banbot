@@ -46,6 +46,12 @@ func runtimeLogArgs(args config.CmdArgs, snapshot *config.Snapshot, commands ...
 // openEntryLogger owns only this command's outputs. banexg.InitLogger also
 // replaces its process-level loggers, so use the explicit writer constructor.
 func openEntryLogger(args config.CmdArgs, location *time.Location) (*zap.Logger, func(), *errs.Error) {
+	return openLogger(args, location, true)
+}
+
+// openLogger builds the command logger; toStdout=false keeps the output in the log file only (in-process
+// back-tests of a server whose stdout belongs to the server).
+func openLogger(args config.CmdArgs, location *time.Location, toStdout bool) (*zap.Logger, func(), *errs.Error) {
 	level := args.LogLevel
 	if level == "" {
 		level = "info"
@@ -54,7 +60,10 @@ func openEntryLogger(args config.CmdArgs, location *time.Location) (*zap.Logger,
 	if err := logLevel.UnmarshalText([]byte(level)); err != nil {
 		return nil, nil, errs.New(core.ErrBadConfig, err)
 	}
-	writers := []zapcore.WriteSyncer{zapcore.Lock(zapcore.AddSync(os.Stdout))}
+	var writers []zapcore.WriteSyncer
+	if toStdout {
+		writers = append(writers, zapcore.Lock(zapcore.AddSync(os.Stdout)))
+	}
 	var file *lumberjack.Logger
 	if args.Logfile != "" {
 		if info, err := os.Stat(args.Logfile); err == nil && info.IsDir() {

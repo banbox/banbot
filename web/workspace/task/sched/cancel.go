@@ -69,6 +69,9 @@ func (s *Scheduler) Cancel(ctx context.Context, id int64, mode string) (*ormu.Ta
 	}
 	task.Status, task.Info = tasks.StatusCancelled, info
 	if cmd == nil {
+		if stop := s.cancels[id]; stop != nil {
+			stop()
+		}
 		return task, nil
 	}
 	if task.Mode == tasks.ModeOptimize {

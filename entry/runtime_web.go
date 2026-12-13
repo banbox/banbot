@@ -86,7 +86,9 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 	exchangeFor := data.SpiderExchangeFactory(func(name, market string) (banexg.BanExchange, *errs.Error) {
 		return session.identityExchange(rt.Markets, snapshot, name, market)
 	})
+	executor, closeExecutor := newBacktestExecutor(snapshot, session.logger)
 	server, err := dev.NewDevServer(dev.DevDeps{
+		BacktestExecutor:  executor,
 		Data:              rt.BizDeps().DataDeps(),
 		ConfigPaths:       configArgs.Configs,
 		SetupArgs:         configArgs,
@@ -97,6 +99,7 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 		InspectPaper:      inspectManagedPaper(rt.BizDeps().DataDeps()),
 	})
 	if err != nil {
+		closeExecutor()
 		rt.Shutdown()
 		session.close()
 		return nil, nil, err
@@ -104,6 +107,7 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 	cleanup := func() {
 		server.Stop()
 		server.Join()
+		closeExecutor()
 		rt.Shutdown()
 		session.close()
 	}
