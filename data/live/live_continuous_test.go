@@ -22,6 +22,9 @@ type recordFeeder struct {
 }
 
 func (f *recordFeeder) OnNewData(_ int64, rows []*orm.DataSeries) (bool, *errs.Error) {
+	if f.onNewDataFn != nil {
+		f.onNewDataFn()
+	}
 	f.mu.Lock()
 	f.rows = append(f.rows, rows...)
 	f.mu.Unlock()

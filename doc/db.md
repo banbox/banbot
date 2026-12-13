@@ -57,7 +57,7 @@ SeriesStore 统一处理 sid=0 补齐、不同 sid 拒绝、写入与覆盖更�
 
 feeder 复权复制 Values，并调整 open/high/low/close/volume/buy_volume；自定义字段、quote 和 trade_num 不自动乘价格倍率。`SeriesOHLCV/AsKline` 是局部兼容视图，不能用它们替换通用字段传输。
 
-Spider/Watcher 消息使用 NotifySeries/SeriesMsg 的 Rows DataSeries；BanIO payload 是 JSON，需遵守类型恢复边界。异步启动缓冲使用递归复制，保留具体类型与 NULL。普通数据库最新值不能证明严格 PIT；因子严格历史要求事件/可见/接收时间、修订和版本证据，static-approximation 应明确声明。
+Spider/Watcher 消息使用 NotifySeries/SeriesMsg 的 Rows DataSeries；Spider 行情流走 BanIO 带类型二进制帧（见 doc/banio.md），Values 的 int/float/NULL 与 2^53 以上整数精确保留，仅非常规 Go 类型落入 JSON 兜底。异步启动缓冲使用递归复制，保留具体类型与 NULL。普通数据库最新值不能证明严格 PIT；因子严格历史要求事件/可见/接收时间、修订和版本证据，static-approximation 应明确声明。
 
 ## 6. QuestDB WAL 与安全表替换
 

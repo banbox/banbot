@@ -1,8 +1,6 @@
 package live
 
 import (
-	"sync"
-
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/data/spider"
@@ -11,23 +9,12 @@ import (
 	"go.uber.org/zap"
 )
 
-// ingressSlot is the live ingress state of one instrument.
+// ingressSlot is the live ingress state of one instrument. It belongs to the worker of the instrument
+// (ingress_mailbox.go) and is only touched there.
 type ingressSlot struct {
-	// lock orders feeder ingress: it is taken before dispatch, so socket arrival order is feeder order.
-	lock sync.Mutex
-	gate pipeline.OpenBarGate // guarded by lock
-
-	asmMu sync.Mutex
-	asm   *pipeline.BarAssembler // guarded by asmMu
-	job   *WatchJob              // the registration asm was built for
-}
-
-func (p *LiveProvider) ingressSlot(sid int32) *ingressSlot {
-	if v, ok := p.ingress.Load(sid); ok {
-		return v.(*ingressSlot)
-	}
-	v, _ := p.ingress.LoadOrStore(sid, &ingressSlot{})
-	return v.(*ingressSlot)
+	gate pipeline.OpenBarGate
+	asm  *pipeline.BarAssembler
+	job  *WatchJob // the registration asm was built for
 }
 
 // assembleSource turns a message of spider source bars into the message of the bars the feeder of the
@@ -43,8 +30,6 @@ func (p *LiveProvider) assembleSource(exs *orm.Instrument, msg *spider.SeriesMsg
 		return nil
 	}
 	slot := p.ingressSlot(exs.ID)
-	slot.asmMu.Lock()
-	defer slot.asmMu.Unlock()
 	asm := slot.asm
 	if asm == nil || slot.job != job {
 		// a new registration (the pair was unwatched and watched again) starts from its own cursor

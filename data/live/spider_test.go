@@ -6,7 +6,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -153,10 +152,6 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 		Values:    map[string]any{"value": 3.14},
 		Ins:       exs,
 	}
-	raw, err := utils2.Marshal(spider.NotifySeries{TFSecs: 86400, Interval: 86400, Rows: []*orm.DataSeries{row}})
-	if err != nil {
-		t.Fatalf("marshal notify series: %v", err)
-	}
 	symbols := orm.NewCatalogForVenue("custom")
 	if err := symbols.SetInstruments([]*orm.Instrument{exs}); err != nil {
 		t.Fatalf("set runtime symbols: %v", err)
@@ -173,7 +168,7 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 	var got *spider.SeriesMsg
 	w.OnDataMsg = func(msg *spider.SeriesMsg) { got = msg }
 
-	w.onSpiderSeries(&banio.IOMsgRaw{Action: "ohlcv_custom_macro_CPI_US", Data: raw})
+	w.onSpiderSeries(seriesFrame(t, spider.KindOHLCV, "custom", "macro", "CPI_US", exs.ID, 86400, 86400, []*orm.DataSeries{row}))
 
 	if got == nil || len(got.Rows) != 1 {
 		t.Fatalf("expected one data series row, got %+v", got)

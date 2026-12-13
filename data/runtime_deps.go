@@ -446,6 +446,14 @@ func (d *RuntimeDeps) DataDirPath() string {
 	return ""
 }
 
+// IngressWorkers is the configured number of live ingress workers (0 = the default of the provider).
+func (d *RuntimeDeps) IngressWorkers() int {
+	if cfg := d.CfgView(); cfg != nil {
+		return cfg.IngressWorkers
+	}
+	return 0
+}
+
 func (d *RuntimeDeps) SpiderAddr() string {
 	if cfg := d.CfgView(); cfg != nil {
 		return cfg.SpiderAddr

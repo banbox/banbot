@@ -74,6 +74,8 @@ Several strategies/robots can share one physical account through one Hub while r
 
 `hub` hosts public market data and private account execution; `spider` is its alias. Registered custom time-series sources can backfill and subscribe independently of the public Spider. Account execution still follows the selected Hub/provider route. Public data defaults to `127.0.0.1:6789`; the private socket defaults to `/ban/data/execution/hub.sock`. They are not interchangeable.
 
+The spider and the bot talk through a versioned binary frame protocol: upgrade both to the same version together; a mismatched peer is refused with a log message naming both versions. The live ingress concurrency is set by `ingress_workers` (default: number of CPUs).
+
 Prepare complete `hub.yml` and `live.yml` files using the shared-account guide. Check Hub listening, account registration, recovery/reconciliation and strategy warmup in the foreground first. After verification, use a process manager or background execution while retaining stdout/stderr:
 
 ```sh
