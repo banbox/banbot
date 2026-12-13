@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
+	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/gofiber/fiber/v2"
 )
 
 type factorPosition struct {
-	Strategy    execution.StrategyID `json:"strategy"`
+	Strategy    ledgerpkg.StrategyID `json:"strategy"`
 	Instrument  string               `json:"instrument"`
 	SID         int32                `json:"sid"`
 	TargetSteps *string              `json:"target_steps"`
@@ -54,16 +55,16 @@ func (h *apiHandlers) readFactorState(ctx context.Context) factorDashboardState 
 	return state
 }
 
-func (h *apiHandlers) readDashboardTargets(ctx context.Context, ledger dashboardLedger) *execution.DashboardTargetPlan {
+func (h *apiHandlers) readDashboardTargets(ctx context.Context, ledger dashboardLedger) *hub.DashboardTargetPlan {
 	if ledger.Mode == "embedded" {
 		if view, err := h.deps.SharedExecution.LatestPlan(ctx); err == nil {
-			return &execution.DashboardTargetPlan{
+			return &hub.DashboardTargetPlan{
 				DecisionMS: view.DecisionMS, Targets: view.Targets, CarriedTargets: view.CarriedTargets,
 			}
 		}
 	}
 	if hub, ok := ledger.Hub.(interface {
-		DashboardTargets(context.Context, execution.AccountKey) (*execution.DashboardTargetPlan, error)
+		DashboardTargets(context.Context, ledgerpkg.AccountKey) (*hub.DashboardTargetPlan, error)
 	}); ok {
 		if plan, err := hub.DashboardTargets(ctx, ledger.Account); err == nil {
 			return plan
@@ -72,10 +73,10 @@ func (h *apiHandlers) readDashboardTargets(ctx context.Context, ledger dashboard
 	return nil
 }
 
-func factorStateFromLedger(configured bool, plan *execution.DashboardTargetPlan, snapshot *execution.AccountSnapshot) factorDashboardState {
+func factorStateFromLedger(configured bool, plan *hub.DashboardTargetPlan, snapshot *ledgerpkg.AccountSnapshot) factorDashboardState {
 	state := factorDashboardState{Enabled: configured, LedgerReady: snapshot != nil, Positions: []factorPosition{}}
 	type lotKey struct {
-		strategy   execution.StrategyID
+		strategy   ledgerpkg.StrategyID
 		instrument string
 		sid        int32
 	}
@@ -97,7 +98,7 @@ func factorStateFromLedger(configured bool, plan *execution.DashboardTargetPlan,
 		}
 	}
 	if plan != nil {
-		carried := make(map[execution.ExecutableTarget]bool, len(plan.CarriedTargets))
+		carried := make(map[ledgerpkg.ExecutableTarget]bool, len(plan.CarriedTargets))
 		for _, target := range plan.CarriedTargets {
 			carried[target] = true
 		}
@@ -136,7 +137,7 @@ func factorStateFromLedger(configured bool, plan *execution.DashboardTargetPlan,
 }
 
 // Factor execution names virtual lots by SID, scoped by the strategy and instrument.
-func factorLotSID(lot execution.VirtualLotID) (int32, bool) {
+func factorLotSID(lot ledgerpkg.VirtualLotID) (int32, bool) {
 	value, ok := strings.CutPrefix(string(lot), "factor:")
 	if !ok {
 		return 0, false

@@ -11,8 +11,10 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -499,24 +501,24 @@ func TestLongShortTPPriceAndExgStopLossFalseLocalEnforcement(t *testing.T) {
 
 func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	const symbol = "ETH/USDT:USDT"
-	key := execution.AccountKey{VenueSessionIdentity: "shared-caps", Account: "default", SettlementDomain: "USDT"}
-	instrument := execution.Instrument{
+	key := ledger.AccountKey{VenueSessionIdentity: "shared-caps", Account: "default", SettlementDomain: "USDT"}
+	instrument := ledger.Instrument{
 		ID: "ETH-PERP", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT",
 		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1),
 		PriceTick: dnum.RequireFromString("0.1"), MoneyScale: 4,
 	}
-	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(10_000), dnum.Zero, dnum.Zero)
+	paper, err := venue.NewPaperAdapter(dnum.NewFromInt(10_000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
 	curBid, curAsk, curNow, curBar := dnum.NewFromInt(100), dnum.NewFromInt(100), int64(1000), int64(1)
-	var registry execution.AccountRegistry
+	var registry account.AccountRegistry
 	t.Cleanup(registry.Close)
 	owner, err := registry.Acquire(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sharedAcc, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{
+	sharedAcc, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{
 		Memory:                true,
 		Adapter:               paper,
 		AuthoritativeSnapshot: true,
@@ -528,16 +530,16 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	borrow := sharedAcc.Borrow()
 	t.Cleanup(borrow.Release)
 
-	risk := execution.PortfolioRisk{
+	risk := ledger.PortfolioRisk{
 		MarginRate:          dnum.RequireFromString("0.1"),
 		MaxAccountMargin:    dnum.NewFromInt(5000),
 		MaxVirtualGross:     dnum.NewFromInt(10000),
-		StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(5000)},
+		StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(5000)},
 	}
-	if err := borrow.CashEvent(execution.CashEvent{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(10_000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(10_000)}}, AtMS: curNow}); err != nil {
+	if err := borrow.CashEvent(ledger.CashEvent{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(10_000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(10_000)}}, AtMS: curNow}); err != nil {
 		t.Fatal(err)
 	}
-	if err := borrow.CashEvent(execution.CashEvent{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-10_000)}, {Strategy: "ts", Amount: dnum.NewFromInt(10_000)}}, AtMS: curNow}); err != nil {
+	if err := borrow.CashEvent(ledger.CashEvent{ID: "allocate", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-10_000)}, {Strategy: "ts", Amount: dnum.NewFromInt(10_000)}}, AtMS: curNow}); err != nil {
 		t.Fatal(err)
 	}
 	if err := borrow.Reconcile("startup", curNow); err != nil {
@@ -546,8 +548,8 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	if err := borrow.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
 		t.Fatal(err)
 	}
-	if err := borrow.RegisterAccountQuotes([]execution.Instrument{instrument}, func(_ context.Context, _ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: curBid, Ask: curAsk, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60_000, Bar: curBar}, nil
+	if err := borrow.RegisterAccountQuotes([]ledger.Instrument{instrument}, func(_ context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: curBid, Ask: curAsk, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60_000, Bar: curBar}, nil
 	}, func() int64 { return curNow }); err != nil {
 		t.Fatal(err)
 	}
@@ -570,12 +572,12 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})
 	bridgeCfg := &SharedOrderBridgeConfig{
 		Version:     "v1",
-		OrderPolicy: execution.OrderPolicy{Mode: execution.LocalFirst},
-		Instruments: map[string]execution.Instrument{symbol: instrument},
+		OrderPolicy: ledger.OrderPolicy{Mode: ledger.LocalFirst},
+		Instruments: map[string]ledger.Instrument{symbol: instrument},
 		Strategies:  map[string]SharedStrategyBinding{"s1": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(5000)}},
 		Risk:        risk,
-		Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
-			return execution.VisibleQuote{Bid: curBid, Ask: curAsk, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60_000, Bar: curBar}, nil
+		Quote: func(_ string, now int64) (ledger.VisibleQuote, error) {
+			return ledger.VisibleQuote{Bid: curBid, Ask: curAsk, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60_000, Bar: curBar}, nil
 		},
 		IntentTTLMS: 60_000,
 	}

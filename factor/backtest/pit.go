@@ -141,5 +141,5 @@ func (b *Book) NeverSeenAll(sids []int32) bool {
 // receives nothing (conservative, no credit for shorts). The charge is booked into State.Funding and reduces cash
 // (an account-level item: Attribution carries it only in AttributionReport.Funding, never in a symbol's costs).
 // Real per-settlement funding (ApplyFunding) is independent of it. The accrual rules live in
-// execution.Sleeve (ledger_rules.go).
+// ledger.Sleeve (ledger_rules.go).
 func (b *Book) SetFundingApr(apr float64) { b.led.SetFundingApr(apr) }

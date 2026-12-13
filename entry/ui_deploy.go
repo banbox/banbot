@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/web/workspace/deploy"
 )
 
@@ -76,7 +76,7 @@ func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.R
 			check("account", "deploy_paper_hub", false)
 			return checks
 		}
-		client := execution.NewHubClient(socket)
+		client := hub.NewHubClient(socket)
 		defer client.Close()
 		key := binding.Account
 		status, err := client.DashboardStatus(ctx, key, 0)

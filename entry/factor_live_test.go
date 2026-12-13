@@ -20,8 +20,10 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -56,9 +58,9 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	c := configs[0]
 	c.Mode = runner.Trade
 	c.Chunks = nil
-	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger", "live.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]execution.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
+	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger", "live.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
 	for sid, symbol := range c.Snapshot.SIDMap {
-		c.Execution.Instruments[sid] = execution.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
+		c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
 	}
 	if err := validateFactorLiveConfig(c); err != nil {
 		t.Fatal("invalid baseline fixture", err)
@@ -135,7 +137,7 @@ func TestFactorLivePreflightKeepsLiveSemantics(t *testing.T) {
 	unit := c.Execution.Instruments[1]
 	// Venue symbols and stable execution instrument IDs are separate identities.
 	unit.ID = "stable-contract-id"
-	c.Execution.Instruments = map[int32]execution.Instrument{1: unit}
+	c.Execution.Instruments = map[int32]ledger.Instrument{1: unit}
 	if err := validateFactorLiveConfig(c); err != nil {
 		t.Fatalf("valid live config rejected before resource preparation: %v", err)
 	}
@@ -160,7 +162,7 @@ func TestFactorLiveRejectsMissingUntrackedExecutionUnitsBeforeIO(t *testing.T) {
 	delete(c.Execution.Instruments, 3)
 	c.Execution.StorePath, c.Execution.SenderLeaseDir = filepath.Join(dir, "live.db"), filepath.Join(dir, "leases")
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	transport := &liveEntryTransport{key: key}
 	exchange := &liveEntryExchange{trades: make(chan *banexg.MyTrade)}
 	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified", nil }, Record: func(*orm.DataSeries, int64) (factor.VersionRecord, error) { return factor.VersionRecord{}, nil }}
@@ -231,13 +233,13 @@ func (e *liveEntryExchange) WatchMyTrades(map[string]any) (chan *banexg.MyTrade,
 func (e *liveEntryExchange) Close() *errs.Error { return nil }
 
 type liveEntryTransport struct {
-	key      execution.AccountKey
+	key      ledger.AccountKey
 	verified atomic.Int32
 }
 
-func (p *liveEntryTransport) Verify(context.Context, banexg.BanExchange, execution.AccountKey) (execution.BanexgExecutionProof, error) {
+func (p *liveEntryTransport) Verify(context.Context, banexg.BanExchange, ledger.AccountKey) (venue.BanexgExecutionProof, error) {
 	p.verified.Add(1)
-	return execution.BanexgExecutionProof{Account: p.key, EvidenceID: "entry-fake-verified", ContextBound: true, StableClientID: true, QueryClientID: true, CompleteCumulativeReports: true, CompleteAccountSnapshot: true, SettledCash: true, NetLinearPositions: true}, nil
+	return venue.BanexgExecutionProof{Account: p.key, EvidenceID: "entry-fake-verified", ContextBound: true, StableClientID: true, QueryClientID: true, CompleteCumulativeReports: true, CompleteAccountSnapshot: true, SettledCash: true, NetLinearPositions: true}, nil
 }
 func (*liveEntryTransport) Invoke(ctx context.Context, call func() error) error {
 	if err := ctx.Err(); err != nil {
@@ -495,20 +497,20 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		t.Fatal(err)
 	}
 	exchange := &liveEntryExchange{trades: make(chan *banexg.MyTrade)}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
 	if scoped {
 		exchange.cash = 10000
-		store, err := execution.OpenStoreWithLeaseDir(c.Execution.StorePath, key, c.Execution.SenderLeaseDir)
+		store, err := store.OpenStoreWithLeaseDir(c.Execution.StorePath, key, c.Execution.SenderLeaseDir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		postings := []execution.CashPosting{{Amount: dnum.NewFromInt(-10000)}}
+		postings := []ledger.CashPosting{{Amount: dnum.NewFromInt(-10000)}}
 		for _, cfg := range configs {
-			postings = append(postings, execution.CashPosting{Strategy: execution.StrategyID(cfg.StrategyID), Amount: dnum.NewFromInt(10000).Div(dnum.NewFromInt(int64(strategyCount)))})
+			postings = append(postings, ledger.CashPosting{Strategy: ledger.StrategyID(cfg.StrategyID), Amount: dnum.NewFromInt(10000).Div(dnum.NewFromInt(int64(strategyCount)))})
 		}
-		for _, event := range []execution.CashEvent{
-			{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(10000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(10000)}}, AtMS: 100},
-			{ID: "allocate", Kind: execution.CapitalTransfer, Postings: postings, AtMS: 100},
+		for _, event := range []ledger.CashEvent{
+			{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(10000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(10000)}}, AtMS: 100},
+			{ID: "allocate", Kind: ledger.CapitalTransfer, Postings: postings, AtMS: 100},
 		} {
 			if _, err := store.ApplyCashEvent(ctx, event); err != nil {
 				_ = store.Close()

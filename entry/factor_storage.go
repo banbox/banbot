@@ -15,8 +15,9 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
@@ -259,7 +260,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 		if c.Mode != runner.Events || len(c.Chunks) > 0 {
 			continue
 		}
-		units := map[int32]execution.Instrument{}
+		units := map[int32]ledger.Instrument{}
 		for sid, unit := range c.Execution.Instruments {
 			units[sid] = unit
 		}
@@ -282,7 +283,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 				settleCode = market.Quote
 			}
 			currency := exg.CurrencyByCode(venue, settleCode)
-			unit, unitErr := execution.InstrumentFromBanexgMarket(symbol.Symbol, market, currency, banexgRules(exg.VenueID(venue), market))
+			unit, unitErr := venuepkg.InstrumentFromBanexgMarket(symbol.Symbol, market, currency, banexgRules(exg.VenueID(venue), market))
 			unit = unit.Plain() // this replay path still uses the flat fee model
 			if unitErr != nil {
 				return nil, nil, nil, errors.Join(unitErr, cleanup())

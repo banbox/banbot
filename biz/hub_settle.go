@@ -5,17 +5,21 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"go.uber.org/zap"
 )
 
-// Settlement events of a Hub-hosted account. ONE emitter, execution.SettleHost, runs in this process for an
+// Settlement events of a Hub-hosted account. ONE emitter, venue.SettleHost, runs in this process for an
 // embedded account and for a remote (separate-process) Hub alike: it has the calendars, the closed bars and the
 // corporate-action store. It cannot know where the ledger is, so only the delivery differs:
 //
 //   - embedded: apply = the borrowed account's Store, source = the Store's settlement state;
-//   - remote: apply = execution.RemoteSettle.Apply (one `/v1/settle-event` message per BookEvent), source = the
+//   - remote: apply = hub.RemoteSettle.Apply (one `/v1/settle-event` message per BookEvent), source = the
 //     ledger's settlement state read back from the Hub (`/v1/settle-state`).
 //
 // So both accounts get the same events, in the same order, under the same deterministic event identities. Several
@@ -28,46 +32,46 @@ const settleRetryEvery = 5 * time.Second
 
 // settleHost builds the settlement host once. nil for an account without rule-bound instruments, and for a remote
 // Hub port without the settle transport (a test double: warned about once).
-func (m *HubOrderMgr) settleHost() *execution.SettleHost {
+func (m *HubOrderMgr) settleHost() *venue.SettleHost {
 	remote := !m.config.LocalAccount
 	if !remote && m.deps.SharedExecution == nil {
 		return nil
 	}
 	m.settleOnce.Do(func() {
 		var (
-			apply  func(execution.BookEvent) error
-			source execution.SettleSource
+			apply  func(ledger.BookEvent) error
+			source account.SettleSource
 			ctx    = m.ctx
 		)
 		if remote {
-			port, ok := m.config.Client.(execution.SettlePort)
+			port, ok := m.config.Client.(hub.SettlePort)
 			if !ok {
 				if len(m.config.Bridge.Instruments) > 0 {
 					m.deps.Logger().Warn("hub: the Hub port has no settle-event transport: ledger settlement events are not delivered",
-						zap.Error(&execution.UnsupportedError{Feature: "settle events through a Hub port without the settle transport"}))
+						zap.Error(&ledger.UnsupportedError{Feature: "settle events through a Hub port without the settle transport"}))
 				}
 				return
 			}
-			rs := &execution.RemoteSettle{Port: port, Account: m.config.Account, Sender: m.config.WriterID}
+			rs := &hub.RemoteSettle{Port: port, Account: m.config.Account, Sender: m.config.WriterID}
 			m.settleRemote = rs
 			apply, source = rs.Apply, rs.Source()
 		} else {
 			ctx = m.deps.SharedExecution.Context()
-			apply = func(event execution.BookEvent) error {
-				return m.deps.SharedExecution.WithState(func(s *execution.SharedAccount) error {
+			apply = func(event ledger.BookEvent) error {
+				return m.deps.SharedExecution.WithState(func(s *account.SharedAccount) error {
 					_, err := s.Store().ApplyBookEvent(ctx, event)
 					return err
 				})
 			}
-			source = execution.StoreSettleSource(ctx, func(fn func(*execution.Store) error) error {
-				return m.deps.SharedExecution.WithState(func(s *execution.SharedAccount) error { return fn(s.Store()) })
+			source = venue.StoreSettleSource(ctx, func(fn func(*store.Store) error) error {
+				return m.deps.SharedExecution.WithState(func(s *account.SharedAccount) error { return fn(s.Store()) })
 			})
 		}
-		units := make([]execution.BanexgInstrument, 0, len(m.config.Bridge.Instruments))
+		units := make([]venue.BanexgInstrument, 0, len(m.config.Bridge.Instruments))
 		cals := map[string]*calendar.Calendar{}
 		delists := map[string]int64{} // venue symbol -> delisting time
 		for symbol, inst := range m.config.Bridge.Instruments {
-			units = append(units, execution.BanexgInstrument{Symbol: symbol, Instrument: inst})
+			units = append(units, venue.BanexgInstrument{Symbol: symbol, Instrument: inst})
 			if ins, err := m.deps.Symbols.Resolve(symbol); err == nil {
 				if inst.Calendar != "" {
 					cals[inst.Calendar] = m.deps.Symbols.Calendar(ins)
@@ -77,7 +81,7 @@ func (m *HubOrderMgr) settleHost() *execution.SettleHost {
 				}
 			}
 		}
-		host := execution.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
+		host := venue.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
 			cal, ok := cals[id]
 			return cal, ok
 		}, nil, apply)
@@ -110,7 +114,7 @@ func (m *HubOrderMgr) settleHost() *execution.SettleHost {
 
 // checkSettleTransport is the start check of a remote account that has rule-bound instruments: the Hub must
 // serve this protocol version. A Hub that does not (older, or newer) is a typed start error
-// (execution.ErrSettleUnsupported, execution.ErrSettleProtocol): the account's ledger would otherwise silently
+// (hub.ErrSettleUnsupported, hub.ErrSettleProtocol): the account's ledger would otherwise silently
 // miss every day roll and corporate action. A Hub that cannot be reached right now is not an error here: the
 // delivery degrades visibly and retries (SettleHealth).
 func (m *HubOrderMgr) checkSettleTransport() error {
@@ -118,7 +122,7 @@ func (m *HubOrderMgr) checkSettleTransport() error {
 		return nil
 	}
 	err := m.settleRemote.Probe(m.ctx)
-	if errors.Is(err, execution.ErrSettleUnsupported) || errors.Is(err, execution.ErrSettleProtocol) {
+	if errors.Is(err, hub.ErrSettleUnsupported) || errors.Is(err, hub.ErrSettleProtocol) {
 		return err
 	}
 	if err != nil && m.ctx.Err() == nil {
@@ -142,7 +146,7 @@ func (m *HubOrderMgr) warnSettlementUnsupported(ins *orm.Instrument, evt *orm.Ad
 		return
 	}
 	m.deps.Logger().Warn("hub: an ex-date is not applied to the account ledger",
-		zap.String("symbol", ins.Symbol), zap.Int64("ex_ms", evt.TimeMS), zap.Error(&execution.UnsupportedError{
+		zap.String("symbol", ins.Symbol), zap.Int64("ex_ms", evt.TimeMS), zap.Error(&ledger.UnsupportedError{
 			Feature:    "corporate-action settlement of an instrument the account tracks no rules for (the ledger restates only rule-bound instruments)",
 			Instrument: ins.Symbol}))
 }
@@ -171,21 +175,21 @@ func (m *HubOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
 }
 
 // SettleHealth is the delivery state of this account's settlement events (zero value: healthy or untracked).
-func (m *HubOrderMgr) SettleHealth() execution.SettleHealth {
+func (m *HubOrderMgr) SettleHealth() account.SettleHealth {
 	if host := m.settleHost(); host != nil {
 		return host.Health()
 	}
-	return execution.SettleHealth{}
+	return account.SettleHealth{}
 }
 
 // BoundSettleHealth returns the settlement delivery state of the runtime's Hub account manager, if it has one.
-func BoundSettleHealth(deps *RuntimeDeps) (execution.SettleHealth, bool) {
+func BoundSettleHealth(deps *RuntimeDeps) (account.SettleHealth, bool) {
 	if deps.Trading == nil {
-		return execution.SettleHealth{}, false
+		return account.SettleHealth{}, false
 	}
 	m := deps.Trading.hubSettle.Load()
 	if m == nil {
-		return execution.SettleHealth{}, false
+		return account.SettleHealth{}, false
 	}
 	return m.SettleHealth(), true
 }

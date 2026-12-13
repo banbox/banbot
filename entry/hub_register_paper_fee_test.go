@@ -11,7 +11,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 )
 
@@ -20,7 +21,7 @@ import (
 func TestRegisterRobotHubAccountCarriesConfiguredTakerFeeForTimeSeriesDryRun(t *testing.T) {
 	var mu sync.Mutex
 	var captured *HubAccountConfig
-	hub, err := execution.NewHub(func(_ context.Context, reg execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
+	hub, err := hubpkg.NewHub(func(_ context.Context, reg hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
 		// Plain decode: the hub's strict validation needs instruments and
 		// capital, which are irrelevant to the fee under test.
 		var decoded HubAccountConfig
@@ -31,7 +32,7 @@ func TestRegisterRobotHubAccountCarriesConfiguredTakerFeeForTimeSeriesDryRun(t *
 		}
 		mu.Unlock()
 		// Stop after capturing: building a real account is not under test.
-		return execution.HubAccountBinding{}, errors.New("capture only")
+		return hubpkg.HubAccountBinding{}, errors.New("capture only")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -42,19 +43,19 @@ func TestRegisterRobotHubAccountCarriesConfiguredTakerFeeForTimeSeriesDryRun(t *
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "s")
-	server, err := execution.ListenHubUnix(sock, hub)
+	server, err := hubpkg.ListenHubUnix(sock, hub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { server.Close() })
-	client := execution.NewHubClient(sock)
+	client := hubpkg.NewHubClient(sock)
 	t.Cleanup(func() { client.Close() })
 
 	cfg := &config.Config{Name: "t", Env: core.RunEnvDryRun, Markets: config.SingleMarket("crypto", "binance", "linear"),
 		Venues: map[string]map[string]any{"binance": {"fees": map[string]any{"linear": map[string]any{"taker": 0.0005}}}}}
 	dir2 := t.TempDir()
 	snapshot := config.NewSnapshotWithDirs(cfg, dir2, dir2)
-	key := execution.AccountKey{VenueSessionIdentity: "binance/linear/dry_run", Account: "a", SettlementDomain: "USDT"}
+	key := ledger.AccountKey{VenueSessionIdentity: "binance/linear/dry_run", Account: "a", SettlementDomain: "USDT"}
 	configs := []runner.Config{{AccountID: "a", InitialNAV: 1000}}
 	configs[0].Manifest.Currency = "USDT"
 

@@ -13,8 +13,9 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -26,12 +27,12 @@ import (
 // never needs to import a banbot proof interface. Transport.Verify must establish
 // actual session capabilities; YAML flags cannot establish those guarantees.
 type FactorLiveBinding struct {
-	Account            execution.AccountKey
-	Transport          execution.BanexgExecutionTransport
+	Account            ledger.AccountKey
+	Transport          venue.BanexgExecutionTransport
 	Symbols            map[int32]*orm.Instrument
 	Absence            func(error) bool
 	Record             func(*orm.DataSeries, int64) (factor.VersionRecord, error)
-	AccountInstruments []execution.BanexgInstrument
+	AccountInstruments []venue.BanexgInstrument
 	Legacy             *FactorLegacyLiveBinding
 	// VerifyFunding proves either authoritative cash settlement metadata or
 	// absence of funding obligations for the supplied policy and instruments.
@@ -56,7 +57,7 @@ type FactorLegacyLiveBinding struct {
 	Jobs          []*strat.StratJob
 	Subscriptions []*series.DataSub
 	automatic     bool
-	capital       map[execution.StrategyID]dnum.Dec
+	capital       map[ledger.StrategyID]dnum.Dec
 }
 
 type FactorLiveBindingFactory func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error)
@@ -281,7 +282,7 @@ func factorLiveAccountConfig(configs []runner.Config) (runner.Config, error) {
 	if c.Snapshot.SIDMap == nil {
 		c.Snapshot.SIDMap = map[int32]string{}
 	}
-	c.Execution.Instruments = map[int32]execution.Instrument{}
+	c.Execution.Instruments = map[int32]ledger.Instrument{}
 	seen := map[string]bool{}
 	for _, cfg := range configs {
 		if cfg.Execution.HistoryPath != "" {

@@ -5,8 +5,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -30,11 +31,11 @@ func (e *factorBindingExchange) FetchFundingCash(context.Context, string, string
 func TestDefaultFactorLiveBindingRejectsIncorrectEconomicUnitsAndRetainsFields(t *testing.T) {
 	market := &banexg.Market{ID: "asset", Symbol: "asset/USD:USD", Contract: true, Linear: true, Swap: true, Settle: "USD", ContractSize: 1, Precision: &banexg.Precision{Amount: .1, ModeAmount: banexg.PrecModeTickSize, Price: 1, ModePrice: banexg.PrecModeTickSize}, Limits: banexg.MarketLimits{Amount: banexg.LimitRange{Min: .1}, Cost: banexg.LimitRange{Min: 5}}}
 	exchange := &factorBindingExchange{market: market, base: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "venue"}, MarketStore: banexg.MarketStore{CurrenciesByCode: banexg.CurrencyMap{"USD": {Code: "USD", Precision: 3, PrecMode: banexg.PrecModeDecimalPlace}}}}}
-	unit, err := execution.InstrumentFromBanexgMarket("asset", market, exchange.base.CurrenciesByCode["USD"], banexgRules("test", market))
+	unit, err := venue.InstrumentFromBanexgMarket("asset", market, exchange.base.CurrenciesByCode["USD"], banexgRules("test", market))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := runner.Config{AccountID: "account", FundingSource: "funding", Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"kline": "v1", "funding": "v1"}}, Execution: runner.ExecutionConfig{Instruments: map[int32]execution.Instrument{1: unit}}}
+	c := runner.Config{AccountID: "account", FundingSource: "funding", Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"kline": "v1", "funding": "v1"}}, Execution: runner.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
 	c.Manifest.Currency, c.Manifest.Costs.FundingPolicy = "USD", "required-stream"
 	snapshot := config.NewSnapshot(&config.Config{Env: "prod", Markets: config.SingleMarket("crypto", "venue", "linear")})
 	factory, err := factorLiveFactory("")

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -56,7 +56,7 @@ func TestFactorLiveFactoryFailurePrecedesAllExecutionResources(t *testing.T) {
 	if err := validateFactorLiveConfig(c); err != nil {
 		t.Fatalf("legacy factory preflight constructed state: %v", err)
 	}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	transport := &factoryFailureLiveTransport{liveEntryTransport: liveEntryTransport{key: key}}
 	exchange := &liveEntryExchange{}
 	binding := FactorLiveBinding{

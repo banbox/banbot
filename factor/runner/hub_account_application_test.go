@@ -12,8 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 )
@@ -72,60 +75,60 @@ func factorHubLostACKProxy(t *testing.T, upstream string) string {
 func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	ctx := context.Background()
 	c := paperConfig(t, archiveConfig(t, false))
-	key := execution.AccountKey{VenueSessionIdentity: "factor-hub", Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
-	venue, err := execution.NewPaperAdapter(dnum.NewFromInt(10000), dnum.Zero, dnum.Zero)
+	key := ledger.AccountKey{VenueSessionIdentity: "factor-hub", Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	venue, err := venue.NewPaperAdapter(dnum.NewFromInt(10000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-		registry := &execution.AccountRegistry{}
+	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+		registry := &account.AccountRegistry{}
 		owner, err := registry.Acquire(key)
 		if err != nil {
-			return execution.HubAccountBinding{}, err
+			return hubpkg.HubAccountBinding{}, err
 		}
-		service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{Memory: true, Adapter: venue, AuthoritativeSnapshot: true})
+		service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{Memory: true, Adapter: venue, AuthoritativeSnapshot: true})
 		if err != nil {
 			registry.Close()
-			return execution.HubAccountBinding{}, err
+			return hubpkg.HubAccountBinding{}, err
 		}
 		borrow := service.Borrow()
 		defer borrow.Release()
-		capital := map[execution.StrategyID]dnum.Dec{execution.StrategyID(c.StrategyID): dnum.NewFromInt(5000), "other": dnum.NewFromInt(5000)}
+		capital := map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(c.StrategyID): dnum.NewFromInt(5000), "other": dnum.NewFromInt(5000)}
 		if err := borrow.BootstrapCapital(ctx, capital, time.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 		if err := borrow.Reconcile("startup", time.Now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
-		if err := borrow.RegisterRiskPolicy("hub-v1", execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimits: capital}); err != nil {
+		if err := borrow.RegisterRiskPolicy("hub-v1", ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimits: capital}); err != nil {
 			t.Fatal(err)
 		}
-		var instruments []execution.Instrument
+		var instruments []ledger.Instrument
 		for _, instrument := range c.Execution.Instruments {
 			instruments = append(instruments, instrument)
 		}
-		if err := borrow.RegisterAccountQuotes(instruments, func(_ context.Context, _ string, now int64) (execution.VisibleQuote, error) {
-			return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000, Bar: now}, nil
+		if err := borrow.RegisterAccountQuotes(instruments, func(_ context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
+			return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000, Bar: now}, nil
 		}, nil); err != nil {
 			t.Fatal(err)
 		}
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { registry.Close(); return service.Close() }}, nil
+		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { registry.Close(); return service.Close() }}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := factorHubSocket(t)
-	server, err := execution.ListenHubUnix(path, hub)
+	server, err := hubpkg.ListenHubUnix(path, hub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	client := execution.NewHubClient(factorHubLostACKProxy(t, path))
+	client := hubpkg.NewHubClient(factorHubLostACKProxy(t, path))
 	defer client.Close()
-	if err := client.Register(ctx, execution.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err := client.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	sink, err := NewHubAccountSink(ctx, client, key, execution.StrategyWriterClaim{Strategy: execution.StrategyID(c.StrategyID), WriterID: "robot-one"}, c)
+	sink, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "robot-one"}, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +184,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	}
 	otherConfig := c
 	otherConfig.StrategyID = "other"
-	other, err := NewHubAccountSink(ctx, client, key, execution.StrategyWriterClaim{Strategy: "other", WriterID: "robot-two"}, otherConfig)
+	other, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: "other", WriterID: "robot-two"}, otherConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +207,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	}
 	// A fresh robot session restores checkpoint and full/patch membership; it
 	// never obtains the in-process owner or quote callback.
-	restored, err := NewHubAccountSink(ctx, client, key, execution.StrategyWriterClaim{Strategy: execution.StrategyID(c.StrategyID), WriterID: "robot-restarted", ExpectedEpoch: 1}, c)
+	restored, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "robot-restarted", ExpectedEpoch: 1}, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +252,7 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	if err := restored.ProcessSnapshot(ctx, plain, nil, sp.ExpireAt+1); err != nil || venue.Metrics().Fills != fills {
 		t.Fatal("accepted plain target was resized or rejected on retry", err, fills, venue.Metrics())
 	}
-	plainRestarted, err := NewHubAccountSink(ctx, client, key, execution.StrategyWriterClaim{Strategy: execution.StrategyID(c.StrategyID), WriterID: "weights-restarted", ExpectedEpoch: 2}, c)
+	plainRestarted, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "weights-restarted", ExpectedEpoch: 2}, c)
 	if err != nil {
 		t.Fatal(err)
 	}

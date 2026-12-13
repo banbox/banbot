@@ -9,7 +9,8 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 // tsHubLocalBridge builds the Hub-facing bridge of an embedded production TS
@@ -17,7 +18,7 @@ import (
 // robots' but under a distinct "ts-local-" name: it records commands against
 // THIS embedded account's epochs and must never be reloaded by a socket Hub
 // robot of the same identity, nor the other way round.
-func tsHubLocalBridge(snapshot *config.Snapshot, account execution.AccountKey, bridge biz.SharedOrderBridgeConfig, port *execution.LocalHubPort) (*biz.HubOrderBridgeConfig, error) {
+func tsHubLocalBridge(snapshot *config.Snapshot, account ledger.AccountKey, bridge biz.SharedOrderBridgeConfig, port *hub.LocalHubPort) (*biz.HubOrderBridgeConfig, error) {
 	if snapshot == nil || port == nil || len(bridge.Strategies) == 0 {
 		return nil, errors.New("time-series execution: local Hub port and explicit strategy bridge required")
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
@@ -771,7 +771,7 @@ func runFactorConfigs(ctx context.Context, configs []runner.Config, factory Fact
 }
 
 func archiveFactorAccounts(ctx context.Context, configs []runner.Config, sinks []runner.Sink) error {
-	seen := map[*execution.SharedAccount]bool{}
+	seen := map[*account.SharedAccount]bool{}
 	for i, sink := range sinks {
 		account, ok := sink.(*runner.AccountSink)
 		if !ok || configs[i].ArtifactPath == "" || seen[account.Account.Service()] {

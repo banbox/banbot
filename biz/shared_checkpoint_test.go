@@ -7,19 +7,20 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 )
 
 func TestSharedCheckpointSplitsLegacyFactsAndReadsCold(t *testing.T) {
 	ctx := context.Background()
-	store, err := execution.NewMemoryStoreWithHistory(execution.AccountKey{VenueSessionIdentity: "legacy-checkpoint", Account: "default", SettlementDomain: "USD"}, filepath.Join(t.TempDir(), "history.sqlite"))
+	store, err := store.NewMemoryStoreWithHistory(ledger.AccountKey{VenueSessionIdentity: "legacy-checkpoint", Account: "default", SettlementDomain: "USD"}, filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	old := sharedTSCheckpoint{Version: "v1", Serial: 100, Orders: map[string]*sharedTSOrder{
-		"ts/1": {ID: 1, PendingOrder: execution.PendingOrder{Strategy: "ts", Lot: "imported-lot", Canceled: true, Entry: execution.EligibleIntent{State: execution.Canceled}}},
-		"ts/2": {ID: 2, PendingOrder: execution.PendingOrder{Strategy: "ts", Lot: "legacy/ts/2", Entry: execution.EligibleIntent{State: execution.PendingCondition}}},
+		"ts/1": {ID: 1, PendingOrder: ledger.PendingOrder{Strategy: "ts", Lot: "imported-lot", Canceled: true, Entry: ledger.EligibleIntent{State: ledger.Canceled}}},
+		"ts/2": {ID: 2, PendingOrder: ledger.PendingOrder{Strategy: "ts", Lot: "legacy/ts/2", Entry: ledger.EligibleIntent{State: ledger.PendingCondition}}},
 	}}
 	command, err := sharedCommand(&old, "entry-1", "original")
 	if err != nil {
@@ -38,7 +39,7 @@ func TestSharedCheckpointSplitsLegacyFactsAndReadsCold(t *testing.T) {
 	if err != nil || len(state.Orders) != 2 {
 		t.Fatalf("legacy checkpoint import: %v %v", state, err)
 	}
-	checkpoint, err := splitSharedCheckpoint(state, execution.AccountSnapshot{})
+	checkpoint, err := splitSharedCheckpoint(state, ledger.AccountSnapshot{})
 	if err != nil {
 		t.Fatal(err)
 	}

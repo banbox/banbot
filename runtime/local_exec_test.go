@@ -8,7 +8,9 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -82,8 +84,8 @@ func TestLegacyRuntimeSharesPhysicalSenderAndRetainsSibling(t *testing.T) {
 	if _, err := oneVenue.CreateOrder("BTC", "market", "buy", 1, 0, nil); err == nil {
 		t.Fatal("closed facade mutated venue")
 	}
-	key := execution.AccountKey{VenueSessionIdentity: opts.LegacyExecution.VenueSessionIdentity, Account: "trade", SettlementDomain: "USD"}
-	if _, err := p.BorrowAccount(key, execution.SharedExecutionOptions{StorePath: filepath.Join(t.TempDir(), "shared.db"), SenderLeaseDir: opts.LegacyExecution.SenderLeaseDir, Adapter: &sharedTestAdapter{}, AuthoritativeSnapshot: true}); err == nil {
+	key := ledger.AccountKey{VenueSessionIdentity: opts.LegacyExecution.VenueSessionIdentity, Account: "trade", SettlementDomain: "USD"}
+	if _, err := p.BorrowAccount(key, account.SharedExecutionOptions{StorePath: filepath.Join(t.TempDir(), "shared.db"), SenderLeaseDir: opts.LegacyExecution.SenderLeaseDir, Adapter: &sharedTestAdapter{}, AuthoritativeSnapshot: true}); err == nil {
 		t.Fatal("same process admitted shared sender in another settlement")
 	}
 	if raw.calls != 1 {
@@ -119,8 +121,8 @@ func TestLegacyBindingFailedConstructionReleasesOnlyUnestablishedServices(t *tes
 	if len(p.legacySenders) != 0 {
 		t.Fatal("failed constructors leaked services")
 	}
-	key := execution.AccountKey{VenueSessionIdentity: opts.LegacyExecution.VenueSessionIdentity, Account: "trade", SettlementDomain: "USDT"}
-	store, err := execution.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "rollback.db"), key, opts.LegacyExecution.SenderLeaseDir)
+	key := ledger.AccountKey{VenueSessionIdentity: opts.LegacyExecution.VenueSessionIdentity, Account: "trade", SettlementDomain: "USDT"}
+	store, err := store.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "rollback.db"), key, opts.LegacyExecution.SenderLeaseDir)
 	if err != nil {
 		t.Fatal("failed constructor retained lease", err)
 	}

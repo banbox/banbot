@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution"
+	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
@@ -68,7 +68,7 @@ func (h *apiHandlers) controlOps() []op.Op {
 					err = h.deps.SharedExecution.Service().ResetOrderHalt(dctx, by)
 				default:
 					hub, ok := ledger.Hub.(interface {
-						ResetOrderHalt(context.Context, execution.AccountKey, string) error
+						ResetOrderHalt(context.Context, ledgerpkg.AccountKey, string) error
 					})
 					if !ok {
 						return op.Ack{}, fiber.NewError(fiber.StatusNotFound, "no execution account is bound")

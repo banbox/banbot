@@ -13,8 +13,12 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/gofiber/fiber/v2"
 )
@@ -78,23 +82,23 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 			deps.Core.SetBotRunning(true)
 			now := time.Now().UnixMilli()
 			deps.Clock.SetTimeMS(now)
-			key := execution.AccountKey{VenueSessionIdentity: "dashboard", Account: "acc", SettlementDomain: "USDT"}
-			registry := &execution.AccountRegistry{}
+			key := ledger.AccountKey{VenueSessionIdentity: "dashboard", Account: "acc", SettlementDomain: "USDT"}
+			registry := &account.AccountRegistry{}
 			owner, err := registry.Acquire(key)
 			if err != nil {
 				t.Fatal(err)
 			}
-			paper, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+			paper, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 			if err != nil {
 				t.Fatal(err)
 			}
-			opts := execution.SharedExecutionOptions{Memory: !tc.sender, Adapter: paper, AuthoritativeSnapshot: true}
+			opts := account.SharedExecutionOptions{Memory: !tc.sender, Adapter: paper, AuthoritativeSnapshot: true}
 			if tc.sender {
 				dir := t.TempDir()
 				opts.StorePath = filepath.Join(dir, "ledger.db")
 				opts.SenderLeaseDir = dir
 			}
-			service, err := execution.NewSharedAccount(owner, opts)
+			service, err := account.NewSharedAccount(owner, opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,23 +108,23 @@ func TestDashboardStatusRuntimeForms(t *testing.T) {
 				registry.Close()
 				_ = service.Close()
 			})
-			if _, err := service.Store().Reconcile(ctx, execution.AccountReconciliation{
+			if _, err := service.Store().Reconcile(ctx, store.AccountReconciliation{
 				ID: "dashboard-reconcile", AtMS: now - 100, AccountCash: dnum.Zero,
 			}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.mode == "hub" {
-				hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-					return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+				hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+					return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 				})
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = hub.Close() })
-				if err := hub.Register(ctx, execution.HubAccountRegistration{Account: key, Env: tc.env, Configuration: json.RawMessage(`{}`)}); err != nil {
+				if err := hub.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: tc.env, Configuration: json.RawMessage(`{}`)}); err != nil {
 					t.Fatal(err)
 				}
-				deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: execution.NewLocalHubPort(hub)}
+				deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: hubpkg.NewLocalHubPort(hub)}
 			} else {
 				deps.SharedExecution = borrow
 			}

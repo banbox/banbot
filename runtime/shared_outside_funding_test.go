@@ -2,8 +2,8 @@ package runtime
 
 import (
 	"context"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -17,7 +17,7 @@ func TestAccountOutsideFactorFundingSettlesDeduplicatesAndRestores(t *testing.T)
 	btc := f.bridge.Instruments["BTC"]
 	eth := btc
 	eth.ID = "ETH"
-	sink := &runner.AccountSink{Account: f.rt.SharedExecution(), Instruments: map[int32]execution.Instrument{2: eth}, FundingInstruments: map[int32]execution.Instrument{1: btc}, AuthoritativeFunding: true}
+	sink := &runner.AccountSink{Account: f.rt.SharedExecution(), Instruments: map[int32]ledger.Instrument{2: eth}, FundingInstruments: map[int32]ledger.Instrument{1: btc}, AuthoritativeFunding: true}
 	before, err := sink.Account.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

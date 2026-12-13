@@ -11,8 +11,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -23,7 +25,7 @@ import (
 // no server for the local variant, so refusals are counted via the port.
 type portFixture struct {
 	*hubTSFixture
-	local *execution.LocalHubPort
+	local *hubpkg.LocalHubPort
 }
 
 func newPortFixture(t *testing.T, local bool) *portFixture {
@@ -32,10 +34,10 @@ func newPortFixture(t *testing.T, local bool) *portFixture {
 		return &portFixture{hubTSFixture: newHubTSFixture(t, nil)}
 	}
 	owner := newSharedTriggerFixtureWithAdapter(t, nil, true)
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-		var service *execution.SharedAccount
-		err := owner.rt.SharedExecution().WithState(func(s *execution.SharedAccount) error { service = s; return nil })
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, err
+	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+		var service *account.SharedAccount
+		err := owner.rt.SharedExecution().WithState(func(s *account.SharedAccount) error { service = s; return nil })
+		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, err
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +48,9 @@ func newPortFixture(t *testing.T, local bool) *portFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	port := execution.NewLocalHubPort(hub)
+	port := hubpkg.NewLocalHubPort(hub)
 	t.Cleanup(port.Close)
-	if err = port.Register(context.Background(), execution.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err = port.Register(context.Background(), hubpkg.HubAccountRegistration{Account: owner.key, Env: core.RunEnvDryRun, Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	bridge := &biz.HubOrderBridgeConfig{Client: port, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json"), SyncSend: true}
@@ -194,14 +196,14 @@ func TestHubPortParityFencedWriterFailsClosed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = f.client.ClaimStrategyWriter(context.Background(), f.owner.key, execution.StrategyWriterClaim{Strategy: "ts", WriterID: "usurper", ExpectedEpoch: lease.Epoch}); err != nil {
+		if _, err = f.client.ClaimStrategyWriter(context.Background(), f.owner.key, account.StrategyWriterClaim{Strategy: "ts", WriterID: "usurper", ExpectedEpoch: lease.Epoch}); err != nil {
 			t.Fatal(err)
 		}
 		fills := f.owner.adapter.Metrics().Fills
 		refusals := f.countRefusals()
 		for _, id := range []string{"stale", "stale", "next"} {
 			before := refusals.Load()
-			if od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: id, Tag: id, Amount: 1}); !errors.Is(e, execution.ErrStaleStrategyWriter) || od != nil {
+			if od, e := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: id, Tag: id, Amount: 1}); !errors.Is(e, account.ErrStaleStrategyWriter) || od != nil {
 				t.Fatalf("%s: want stale writer error and no order, got %v, %v", id, od, e)
 			}
 			if n := refusals.Load() - before; n != 1 {
@@ -215,10 +217,10 @@ func TestHubPortParityFencedWriterFailsClosed(t *testing.T) {
 }
 
 func TestHubPortRejectsTypedNilClient(t *testing.T) {
-	var nilPort *execution.LocalHubPort
-	var nilClient *execution.HubClient
-	for _, c := range []execution.HubPort{nil, nilPort, nilClient} {
-		cfg := &biz.HubOrderBridgeConfig{Client: c, Account: execution.AccountKey{}, WriterID: "w", StatePath: "/tmp/x.json"}
+	var nilPort *hubpkg.LocalHubPort
+	var nilClient *hubpkg.HubClient
+	for _, c := range []hubpkg.HubPort{nil, nilPort, nilClient} {
+		cfg := &biz.HubOrderBridgeConfig{Client: c, Account: ledger.AccountKey{}, WriterID: "w", StatePath: "/tmp/x.json"}
 		if cfg.Validate() == nil {
 			t.Fatalf("nil client %T accepted", c)
 		}

@@ -11,7 +11,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
@@ -21,7 +23,7 @@ import (
 )
 
 // runFactorHubAccount runs one Hub-owned factor robot: assemble the launch, start it, run the engines.
-func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding, client *execution.HubClient, out io.Writer, startup live.ShellStartupFunc, sourceOptions data.SubscriptionPlanOptions) (result error) {
+func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding, client *hub.HubClient, out io.Writer, startup live.ShellStartupFunc, sourceOptions data.SubscriptionPlanOptions) (result error) {
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	c, err := factorLiveAccountConfig(configs)
@@ -43,7 +45,7 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 
 // factorHubRobot assembles the launch of a Hub factor robot. Robot runtimes own public inputs and computation
 // only: even dry_run account execution and authoritative funding settlement belong to the Hub.
-func (s *explicitEntrySession) factorHubRobot(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding, client *execution.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc, sourceOptions data.SubscriptionPlanOptions) (LiveRobot, error) {
+func (s *explicitEntrySession) factorHubRobot(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding, client *hub.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc, sourceOptions data.SubscriptionPlanOptions) (LiveRobot, error) {
 	catalog, err := bindingCatalog(binding)
 	if err != nil {
 		return LiveRobot{}, err
@@ -66,7 +68,7 @@ func (s *explicitEntrySession) factorHubRobot(ctx context.Context, snapshot *con
 	if binding.Legacy == nil {
 		// Factor-only robot: no time-series order manager, so give metrics and
 		// the dashboard a read-only (cached) view of the Hub account.
-		risk := execution.PortfolioRisk{MarginRate: c.Execution.MarginRate, MaxAccountMargin: c.Execution.MaxAccountMargin, MaxVirtualGross: c.Execution.MaxVirtualGross}
+		risk := ledger.PortfolioRisk{MarginRate: c.Execution.MarginRate, MaxAccountMargin: c.Execution.MaxAccountMargin, MaxVirtualGross: c.Execution.MaxVirtualGross}
 		robot.AfterCompose = func(rt *runtimepkg.Runtime) (func(), error) {
 			release, bindErr := biz.BindHubAccountReader(rt.BizDeps(), client, binding.Account, risk)
 			return release, bindErr
@@ -102,7 +104,7 @@ func (f *factorEngines) shutdown() (result error) {
 }
 
 // newHubFactorEngines builds one live engine per strategy, each writing through its own Hub writer lease.
-func newHubFactorEngines(ctx context.Context, rt *runtimepkg.Runtime, configs []runner.Config, binding *FactorLiveBinding, client *execution.HubClient, out io.Writer) (*factorEngines, error) {
+func newHubFactorEngines(ctx context.Context, rt *runtimepkg.Runtime, configs []runner.Config, binding *FactorLiveBinding, client *hub.HubClient, out io.Writer) (*factorEngines, error) {
 	group := runner.NewComputationGroup()
 	f := &factorEngines{configs: append([]runner.Config(nil), configs...)}
 	for i, c := range f.configs {
@@ -111,7 +113,7 @@ func newHubFactorEngines(ctx context.Context, rt *runtimepkg.Runtime, configs []
 			return f, err
 		}
 		f.configs[i] = prepared
-		writer, err := client.WriterLease(ctx, binding.Account, execution.StrategyID(c.StrategyID))
+		writer, err := client.WriterLease(ctx, binding.Account, ledger.StrategyID(c.StrategyID))
 		if err != nil {
 			return f, err
 		}
@@ -119,7 +121,7 @@ func newHubFactorEngines(ctx context.Context, rt *runtimepkg.Runtime, configs []
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return f, err
 		}
-		claim := execution.StrategyWriterClaim{Strategy: execution.StrategyID(c.StrategyID), WriterID: "factor-" + hex.EncodeToString(nonce[:]), ExpectedEpoch: writer.Epoch}
+		claim := account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "factor-" + hex.EncodeToString(nonce[:]), ExpectedEpoch: writer.Epoch}
 		sink, err := runner.NewHubAccountSink(ctx, client, binding.Account, claim, prepared)
 		if err != nil {
 			return f, err
@@ -138,7 +140,7 @@ func newHubFactorEngines(ctx context.Context, rt *runtimepkg.Runtime, configs []
 
 // runFactorHubEngines runs the engines of a started Hub factor robot until the context, the runtime, the
 // provider or a source ends.
-func runFactorHubEngines(ctx context.Context, launcher *Launcher, handle *LiveHandle, configs []runner.Config, binding *FactorLiveBinding, client *execution.HubClient, journal *lifecycle.Journal, out io.Writer, cfg *config.Config, accountID string) (result error) {
+func runFactorHubEngines(ctx context.Context, launcher *Launcher, handle *LiveHandle, configs []runner.Config, binding *FactorLiveBinding, client *hub.HubClient, journal *lifecycle.Journal, out io.Writer, cfg *config.Config, accountID string) (result error) {
 	rt := handle.Runtime
 	engines, err := newHubFactorEngines(ctx, rt, configs, binding, client, out)
 	defer func() { result = errors.Join(result, engines.shutdown()) }()

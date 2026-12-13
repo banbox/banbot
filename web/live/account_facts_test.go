@@ -3,7 +3,7 @@ package live
 import (
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -15,7 +15,7 @@ func TestInstrumentFactsByPosition(t *testing.T) {
 		Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"})
 	h := &apiHandlers{deps: deps}
 	payload := &accountSnapshotPayload{}
-	payload.Positions = []execution.PositionView{
+	payload.Positions = []ledger.PositionView{
 		{Instrument: "i-eth", Symbol: "ETH/USDT"},
 		{Instrument: "i-unknown", Symbol: "NOPE/USDT"},
 		{Instrument: "i-bare"},

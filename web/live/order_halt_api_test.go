@@ -10,8 +10,11 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -26,18 +29,18 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 			deps.DefaultAccount = "acc"
 			deps.Core.SetEnv(core.EnvProd)
 			dir := t.TempDir()
-			key := execution.AccountKey{VenueSessionIdentity: "dashboard", Account: "acc", SettlementDomain: "USDT"}
-			open := func() (*execution.SharedAccount, func()) {
-				registry := &execution.AccountRegistry{}
+			key := ledger.AccountKey{VenueSessionIdentity: "dashboard", Account: "acc", SettlementDomain: "USDT"}
+			open := func() (*account.SharedAccount, func()) {
+				registry := &account.AccountRegistry{}
 				owner, err := registry.Acquire(key)
 				if err != nil {
 					t.Fatal(err)
 				}
-				paper, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+				paper, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 				if err != nil {
 					t.Fatal(err)
 				}
-				service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{
+				service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{
 					StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: dir, Adapter: paper, AuthoritativeSnapshot: true})
 				if err != nil {
 					t.Fatal(err)
@@ -47,7 +50,7 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 			// the previous process tripped the guard and stored the halt, then went away
 			before, closeBefore := open()
 			since := time.Now().Add(-time.Hour).UnixMilli()
-			record, _ := json.Marshal(map[string]any{"halted": true, "since_ms": since, "sent": 301, "limit": 300, "window_ms": 60000, "reason": execution.HaltReasonRate})
+			record, _ := json.Marshal(map[string]any{"halted": true, "since_ms": since, "sent": 301, "limit": 300, "window_ms": 60000, "reason": account.HaltReasonRate})
 			if err := before.Store().SaveStrategyCheckpoint(ctx, "account-risk", "order-halt-v1", record); err != nil {
 				t.Fatal(err)
 			}
@@ -56,17 +59,17 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 			service, closeService := open()
 			t.Cleanup(closeService)
 			if mode == "hub" {
-				hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-					return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+				hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+					return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 				})
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = hub.Close() })
-				if err := hub.Register(ctx, execution.HubAccountRegistration{Account: key, Env: "prod", Configuration: json.RawMessage(`{}`)}); err != nil {
+				if err := hub.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: "prod", Configuration: json.RawMessage(`{}`)}); err != nil {
 					t.Fatal(err)
 				}
-				deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: execution.NewLocalHubPort(hub)}
+				deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: hubpkg.NewLocalHubPort(hub)}
 			} else {
 				borrow := service.Borrow()
 				t.Cleanup(borrow.Release)
@@ -87,7 +90,7 @@ func TestOrderHaltStatusAndResetAfterRestart(t *testing.T) {
 				return out.OrderHalt, out.CanReset
 			}
 			halt, canReset := read()
-			if !halt.Halted || !halt.Restored || halt.SinceMS != since || halt.Limit != 300 || halt.WindowMS != 60000 || halt.Reason != execution.HaltReasonRate || !canReset {
+			if !halt.Halted || !halt.Restored || halt.SinceMS != since || halt.Limit != 300 || halt.WindowMS != 60000 || halt.Reason != account.HaltReasonRate || !canReset {
 				t.Fatalf("after the restart: %+v (can reset %v)", halt, canReset)
 			}
 			if code, body := doReq(t, app, http.MethodPost, "/api/bot/order_halt", `{"action":"explode"}`); code != http.StatusBadRequest {

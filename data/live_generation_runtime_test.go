@@ -14,8 +14,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
@@ -48,19 +49,19 @@ func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config,
 	if err != nil {
 		t.Fatal(err)
 	}
-	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, at int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: at, ReceivedMS: at, ValidUntilMS: at + 600000, Bar: 1}, nil
+	instrument := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, at int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: at, ReceivedMS: at, ValidUntilMS: at + 600000, Bar: 1}, nil
 	}, IntentTTLMS: 600000}
 	process := runtimectx.NewProcess()
 	t.Cleanup(process.Close)
-	rt, err := process.NewRuntime(runtimectx.Options{Mode: core.RunModeBackTest, Config: &config.Config{Markets: config.SingleMarket("fixture", "fixture", "linear")}, Markets: exg.MarketsOf(&generationRuntimeExchange{}), AccountOwnerKey: &key, SharedExecution: &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
+	rt, err := process.NewRuntime(runtimectx.Options{Mode: core.RunModeBackTest, Config: &config.Config{Markets: config.SingleMarket("fixture", "fixture", "linear")}, Markets: exg.MarketsOf(&generationRuntimeExchange{}), AccountOwnerKey: &key, SharedExecution: &account.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Adapter: adapter, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt.Clock.SetTimeMS(180002)
-	if err := rt.SharedExecution().CashEvent(execution.CashEvent{ID: "generation-deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: rt.Clock.TimeMS()}); err != nil {
+	if err := rt.SharedExecution().CashEvent(ledger.CashEvent{ID: "generation-deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: rt.Clock.TimeMS()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := rt.SharedExecution().Reconcile("generation-start", rt.Clock.TimeMS()); err != nil {

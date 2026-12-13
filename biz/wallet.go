@@ -17,7 +17,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -49,7 +49,7 @@ type ItemWallet struct {
 // VenueBalances is the read view of one account's money, and the cache of a real account's venue balances.
 //
 // A simulated account (back-test, dry run without a venue) is backed by an AccountLedger (a separate type): the
-// in-memory execution.Book is the source of truth for cash, positions, fees and margin, and every figure here is
+// in-memory ledger.Book is the source of truth for cash, positions, fees and margin, and every figure here is
 // read from it. A real account is backed by the venue's balance report (UpdateWalletByBalances), cached in
 // Items. An account served by a shared or Hub ledger is not valued here at all: see Account.Metrics. The view
 // never accounts anything itself: orders change the ledger through the order manager.
@@ -453,9 +453,9 @@ func (w *VenueBalances) rateToBase(currency string) (float64, bool) {
 // Value prices a simulated account in its base currency from the ledger: cash, receivables and positions
 // at their marks. Available is false when a mark or a conversion rate is missing; the amounts must then not
 // be used (Missing* say what is missing).
-func (w *VenueBalances) Value() (execution.AccountValue, error) {
+func (w *VenueBalances) Value() (ledger.AccountValue, error) {
 	if w == nil || w.ledger == nil {
-		return execution.AccountValue{}, fmt.Errorf("account has no ledger")
+		return ledger.AccountValue{}, fmt.Errorf("account has no ledger")
 	}
 	return w.ledger.Value()
 }

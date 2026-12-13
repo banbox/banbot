@@ -5,7 +5,8 @@ import (
 	"errors"
 	"net"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
@@ -64,15 +65,15 @@ func (d *hubDiagnostics) applyLedger(ledger dashboardLedger) {
 
 func hubTransportOffline(err error) bool {
 	var networkErr net.Error
-	return errors.Is(err, execution.ErrHubRequestFailed) || errors.Is(err, context.DeadlineExceeded) ||
+	return errors.Is(err, hub.ErrHubRequestFailed) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.As(err, &networkErr)
 }
 
-func dashboardOrderProgress(state execution.RealOrderState) (open, uncertain bool) {
+func dashboardOrderProgress(state ledger.RealOrderState) (open, uncertain bool) {
 	switch state {
-	case execution.OrderFilled, execution.OrderCanceled, execution.OrderRejected:
+	case ledger.OrderFilled, ledger.OrderCanceled, ledger.OrderRejected:
 		return false, false
-	case execution.OrderSending, execution.OrderUnknown, execution.OrderCancelPending:
+	case ledger.OrderSending, ledger.OrderUnknown, ledger.OrderCancelPending:
 		return true, true
 	default:
 		return true, false

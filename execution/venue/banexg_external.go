@@ -1,0 +1,116 @@
+package venue
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"sort"
+	"strings"
+
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banexg"
+)
+
+func (a *BanexgAdapter) RecoverExternal(ctx context.Context, report account.BanexgStreamReport) ([]store.ExternalPositionEvent, error) {
+	hint := report.ExternalOrder
+	if hint == nil || !ledger.CanonicalID(hint.Symbol) || !ledger.CanonicalID(hint.ExchangeID) || hint.ExchangeID != report.UnassignedExchangeID || report.Err != nil && !errors.Is(report.Err, sql.ErrNoRows) {
+		return nil, errors.New("execution: external recovery requires an unassigned identity hint")
+	}
+	instrument, ok := a.bySymbol[hint.Symbol]
+	if !ok || !a.proof.CompleteCumulativeReports || !a.proof.ContextBound || !a.proof.NetLinearPositions {
+		return nil, errors.New("execution: external instrument or complete recovery capability is unproven")
+	}
+	if strings.HasPrefix(hint.ClientID, "exec-") {
+		return nil, errors.New("execution: unknown execution client identity cannot be adopted")
+	}
+	if _, err := a.storedIdentity(ctx, hint.ClientID, hint.ExchangeID); !errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.Join(errors.New("execution: external identity is known or conflicting"), err)
+	}
+	params := a.params(ctx)
+	params[banexg.ParamCompleteOrder] = true
+	var raw *banexg.Order
+	if err := a.invoke(ctx, func() error {
+		order, err := a.exchange.FetchOrder(hint.Symbol, hint.ExchangeID, params)
+		raw = order
+		if err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if raw == nil || raw.ID != hint.ExchangeID || raw.Symbol != hint.Symbol || hint.ClientID != "" && raw.ClientOrderID != hint.ClientID || strings.HasPrefix(raw.ClientOrderID, "exec-") {
+		return nil, errors.New("execution: complete external order identity mismatch")
+	}
+	if _, err := a.storedIdentity(ctx, raw.ClientOrderID, raw.ID); !errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.Join(errors.New("execution: queried external order belongs to a known or conflicting identity"), err)
+	}
+	if raw.Status != banexg.OdStatusFilled && raw.Status != banexg.OdStatusCanceled && raw.Status != banexg.OdStatusExpired {
+		return nil, errors.New("execution: active external orders remain quarantined")
+	}
+	if raw.Side != string(ledger.Buy) && raw.Side != string(ledger.Sell) {
+		return nil, errors.New("execution: external order side is incomplete")
+	}
+	filled, err := quantitySteps(raw.Filled, instrument)
+	if err != nil || filled <= 0 {
+		return nil, errors.New("execution: external order has no complete filled quantity")
+	}
+	amount, err := quantitySteps(raw.Amount, instrument)
+	if err != nil || filled > amount || raw.Status == banexg.OdStatusFilled && filled != amount {
+		return nil, errors.New("execution: external order fill quantity mismatch")
+	}
+	cost, err := ledger.DecimalBoundary(raw.Cost)
+	if err != nil || !cost.IsPositive() || raw.Fee == nil || raw.Fee.Currency != instrument.SettlementCurrency {
+		return nil, errors.New("execution: external cumulative cost or settlement fee is incomplete")
+	}
+	fee, err := ledger.DecimalBoundary(raw.Fee.Cost)
+	if err != nil {
+		return nil, err
+	}
+	var totalSteps int64
+	totalCost, totalFee := dnum.Zero, dnum.Zero
+	seen := make(map[string]bool)
+	events := make([]store.ExternalPositionEvent, 0, len(raw.Trades))
+	for _, trade := range raw.Trades {
+		if trade == nil || !ledger.CanonicalID(trade.ID) || seen[trade.ID] || trade.Order != raw.ID || trade.Symbol != raw.Symbol || trade.Side != raw.Side || trade.Timestamp <= 0 || trade.Fee == nil || trade.Fee.Currency != instrument.SettlementCurrency {
+			return nil, errors.New("execution: external trade identity, timestamp or fee is incomplete")
+		}
+		seen[trade.ID] = true
+		steps, err := quantitySteps(trade.Amount, instrument)
+		if err != nil || steps <= 0 || steps > filled-totalSteps {
+			return nil, errors.New("execution: external trade quantity is incomplete")
+		}
+		price, err := ledger.DecimalBoundary(trade.Price)
+		if err != nil || !price.IsPositive() {
+			return nil, errors.New("execution: external trade price is incomplete")
+		}
+		tradeCost, err := ledger.DecimalBoundary(trade.Cost)
+		if err != nil || !tradeCost.Equal(instrument.Notional(steps, price)) {
+			return nil, errors.New("execution: external trade cost does not match exact units")
+		}
+		tradeFee, err := ledger.DecimalBoundary(trade.Fee.Cost)
+		if err != nil {
+			return nil, err
+		}
+		totalSteps += steps
+		totalCost = totalCost.Add(tradeCost)
+		totalFee = totalFee.Add(tradeFee)
+		events = append(events, store.ExternalPositionEvent{
+			ID: "external-trade/" + ledger.RebalanceID(instrument.ID, raw.ID, trade.ID), Kind: ledger.ExternalCashChange,
+			Instrument: instrument, Side: ledger.OrderSide(raw.Side), Steps: steps, Price: price, Fee: tradeFee, AtMS: trade.Timestamp,
+		})
+	}
+	if totalSteps != filled || !totalCost.Equal(cost) || !totalFee.Equal(fee) {
+		return nil, errors.New("execution: complete external trade history does not match cumulative economics")
+	}
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].AtMS != events[j].AtMS {
+			return events[i].AtMS < events[j].AtMS
+		}
+		return events[i].ID < events[j].ID
+	})
+	return events, nil
+}

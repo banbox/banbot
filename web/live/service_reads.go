@@ -3,7 +3,8 @@ package live
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/fsx"
 	"slices"
 	"sort"
@@ -253,7 +254,7 @@ func (h *apiHandlers) readBalance(ctx context.Context, account string) (map[stri
 		if ledger.Mode != "" {
 			data, err := executionBalanceData(ledger.Currency, h.gatewayExecutionMetrics(ledger.Snapshot))
 			if err == nil && ledger.Snapshot != nil {
-				data["items"] = executionCashItems(data, execution.SnapshotAccountView(*ledger.Snapshot, nil), h.gatewayExecutionMetrics(ledger.Snapshot))
+				data["items"] = executionCashItems(data, accountpkg.SnapshotAccountView(*ledger.Snapshot, nil), h.gatewayExecutionMetrics(ledger.Snapshot))
 			}
 			return data, err
 		}
@@ -292,7 +293,7 @@ func (h *apiHandlers) readBalance(ctx context.Context, account string) (map[stri
 
 // executionCashItems are the balance items of an execution account: one per currency of its ledger, or the
 // settlement row of data when the ledger holds no cash.
-func executionCashItems(data map[string]any, view execution.AccountView, metrics strat.AccountMetrics) any {
+func executionCashItems(data map[string]any, view ledger.AccountView, metrics strat.AccountMetrics) any {
 	if metrics.Valid {
 		impliedBaseMargin(&view, metrics.Available)
 	}

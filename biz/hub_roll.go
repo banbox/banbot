@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -30,7 +30,7 @@ import (
 //   - The entry leg is also recorded in the journal (RollIntents) BEFORE the exit leg is sent. A restart between
 //     the legs finds it and the reconciliation (roll_reconcile.go) places it, once.
 //   - Settlement events of the account's ledger (corporate actions, day rolls and marks of calendar instruments)
-//     are emitted by the same execution.SettleHost on an embedded account and on a remote Hub; the remote case only
+//     are emitted by the same venue.SettleHost on an embedded account and on a remote Hub; the remote case only
 //     delivers them over the Hub protocol (hub_settle.go).
 
 // hubRollIntent is the journal record of one rolled order: the entry leg and the state of the roll
@@ -194,7 +194,7 @@ func (m *HubOrderMgr) observeAdjEvent(evt *orm.AdjEvent) {
 		m.warnSettlementUnsupported(ins, evt)
 		return
 	}
-	host.ScheduleCorpActions(ins.Symbol, func(id string, last float64) []execution.CorpAction {
+	host.ScheduleCorpActions(ins.Symbol, func(id string, last float64) []ledger.CorpAction {
 		return CorpActionsOf(id, evt, last)
 	})
 }
@@ -279,7 +279,7 @@ func (m *HubOrderMgr) rollBook() *rollBook {
 				m.FlushSends(wait)
 				_ = m.poll(false)
 			},
-			instrument: func(symbol string) (execution.Instrument, bool) {
+			instrument: func(symbol string) (ledger.Instrument, bool) {
 				inst, ok := m.config.Bridge.Instruments[symbol]
 				return inst, ok
 			},
@@ -301,7 +301,7 @@ func (m *HubOrderMgr) rollExitWorking(od *ormo.InOutOrder) bool {
 		}
 		if p, ok := m.pending[hubLotKey(lot.Record.Strategy, lot.Record.Lot)]; ok && p.Order.Exit != nil {
 			switch p.Order.Exit.State {
-			case execution.Filled, execution.Canceled, execution.Expired:
+			case ledger.Filled, ledger.Canceled, ledger.Expired:
 			default:
 				return true
 			}

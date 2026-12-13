@@ -10,7 +10,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/spf13/cobra"
@@ -89,11 +89,11 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 		}
 	}
 	feeds := newHubFeedHost()
-	private, hubErr := execution.NewHubWithRecovery(feeds.factory(newHubAccountFactory(root, leaseDir, session.netDisable), root), filepath.Join(root, "accounts.json"))
+	private, hubErr := hub.NewHubWithRecovery(feeds.factory(newHubAccountFactory(root, leaseDir, session.netDisable), root), filepath.Join(root, "accounts.json"))
 	if hubErr != nil {
 		return errs.New(core.ErrRunTime, hubErr)
 	}
-	private.SetPendingFeedAdmission(func(ctx context.Context, binding execution.HubPendingFeed) error {
+	private.SetPendingFeedAdmission(func(ctx context.Context, binding hub.HubPendingFeed) error {
 		return feeds.admit(ctx, private, binding)
 	})
 	defer func() {
@@ -112,7 +112,7 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 	for _, status := range statuses {
 		log.Warn("hub account requires reauthentication; local protection is NOT active", zap.Any("account", status.Account), zap.String("environment", status.Env), zap.String("state", status.State))
 	}
-	server, listenErr := execution.ListenHubUnix(socket, private)
+	server, listenErr := hub.ListenHubUnix(socket, private)
 	if listenErr != nil {
 		return errs.New(core.ErrRunTime, listenErr)
 	}

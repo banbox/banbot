@@ -11,8 +11,10 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
@@ -83,7 +85,7 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.M
 		return binding, fmt.Errorf("hub robot: %w", err)
 	}
 	logRefused(c.AccountID, refused)
-	binding.Account = execution.AccountKey{VenueSessionIdentity: venue.Identity(cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	binding.Account = ledger.AccountKey{VenueSessionIdentity: venue.Identity(cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	binding.Symbols = symbols
 	binding.venue, binding.refused, binding.units = venue, refused, units
 	binding.Record = func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
@@ -117,7 +119,7 @@ func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exg.Marke
 	return binding, nil
 }
 
-func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding) (execution.AccountKey, error) {
+func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding) (ledger.AccountKey, error) {
 	key := binding.Account
 	if len(configs) == 0 || snapshot == nil || snapshot.View() == nil {
 		return key, errors.New("hub robot: account configuration required")
@@ -130,14 +132,14 @@ func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, s
 	}
 	first := configs[0]
 	e := first.Execution
-	request := HubAccountConfig{Exchange: broker, Capital: map[execution.StrategyID]dnum.Dec{}, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{}}}
-	units := map[string]execution.BanexgInstrument{}
+	request := HubAccountConfig{Exchange: broker, Capital: map[ledger.StrategyID]dnum.Dec{}, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}}
+	units := map[string]venue.BanexgInstrument{}
 	for _, c := range configs {
 		if c.AccountID != key.Account || c.Manifest.Currency != key.SettlementDomain {
 			return key, errors.New("hub robot: inconsistent account configuration")
 		}
 		if c.StrategyID != "" {
-			id := execution.StrategyID(c.StrategyID)
+			id := ledger.StrategyID(c.StrategyID)
 			request.Capital[id] = dnum.NewFromFloat(c.InitialNAV)
 			request.Risk.StrategyGrossLimits[id] = c.Execution.StrategyGrossLimit
 		}
@@ -147,7 +149,7 @@ func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, s
 				// not traded by this account (another market's instrument, or one the ledger refuses)
 				continue
 			}
-			units[unit.ID] = execution.BanexgInstrument{Symbol: symbol, Instrument: unit}
+			units[unit.ID] = venue.BanexgInstrument{Symbol: symbol, Instrument: unit}
 		}
 	}
 	for _, unit := range binding.AccountInstruments {
@@ -240,7 +242,7 @@ func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, s
 	if err != nil {
 		return key, err
 	}
-	err = client.Register(ctx, execution.HubAccountRegistration{Account: key, Env: cfg.Env, Configuration: body})
+	err = client.Register(ctx, hub.HubAccountRegistration{Account: key, Env: cfg.Env, Configuration: body})
 	return key, err
 }
 

@@ -8,14 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 )
 
 func TestSharedPaperFillModelRejectsBeforeInitialization(t *testing.T) {
-	for _, models := range [][2]execution.PaperFillModel{
-		{execution.PaperMidpoint, execution.PaperBidAsk},
-		{execution.PaperBidAsk, execution.PaperMidEntryMarketExit},
-		{execution.PaperMidpoint, "unknown"},
+	for _, models := range [][2]venue.PaperFillModel{
+		{venue.PaperMidpoint, venue.PaperBidAsk},
+		{venue.PaperBidAsk, venue.PaperMidEntryMarketExit},
+		{venue.PaperMidpoint, "unknown"},
 		{"unknown", "unknown"},
 	} {
 		t.Run(string(models[0])+"/"+string(models[1]), func(t *testing.T) {
@@ -30,9 +32,9 @@ func TestSharedPaperFillModelRejectsBeforeInitialization(t *testing.T) {
 			// A separate valid account must not initialize before preflight fails.
 			valid := c
 			valid.AccountID += "-valid"
-			valid.Execution.PaperFillModel = execution.PaperMidpoint
+			valid.Execution.PaperFillModel = venue.PaperMidpoint
 			calls := 0
-			factory := func(execution.AccountKey, execution.SharedExecutionOptions) (*execution.SharedAccountBorrow, error) {
+			factory := func(ledger.AccountKey, account.SharedExecutionOptions) (*account.SharedAccountBorrow, error) {
 				calls++
 				return nil, errors.New("unexpected initialization")
 			}
@@ -51,11 +53,11 @@ func TestSharedPaperFillModelRejectsBeforeInitialization(t *testing.T) {
 }
 
 func TestSharedPaperFillModelCompatibleStrategiesShareAdapter(t *testing.T) {
-	for _, models := range [][2]execution.PaperFillModel{
-		{execution.PaperBidAsk, execution.PaperBidAsk},
-		{execution.PaperMidEntryMarketExit, execution.PaperMidEntryMarketExit},
-		{"", execution.PaperMidpoint},
-		{execution.PaperMidpoint, ""},
+	for _, models := range [][2]venue.PaperFillModel{
+		{venue.PaperBidAsk, venue.PaperBidAsk},
+		{venue.PaperMidEntryMarketExit, venue.PaperMidEntryMarketExit},
+		{"", venue.PaperMidpoint},
+		{venue.PaperMidpoint, ""},
 	} {
 		t.Run(string(models[0])+"/"+string(models[1]), func(t *testing.T) {
 			c := paperConfig(t, archiveConfig(t, false))

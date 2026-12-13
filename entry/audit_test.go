@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/audit"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -93,7 +93,7 @@ func TestDataAuditFundingRequiresExplicitSnapshotsAndRejectsTrailingJSON(t *test
 
 func TestDataAuditFundingReportsMissingWithoutChangingSnapshots(t *testing.T) {
 	dir := t.TempDir()
-	account := execution.AccountKey{VenueSessionIdentity: "test", Account: "main", SettlementDomain: "USDT"}
+	account := ledger.AccountKey{VenueSessionIdentity: "test", Account: "main", SettlementDomain: "USDT"}
 	venue := audit.FundingSnapshot{Account: account, StartMS: 1, StopMS: 3, Instruments: map[string]string{"BTC/USDT:USDT": "btc"}, Rows: []banexg.FundingCash{{ID: "special-1", Symbol: "BTC/USDT:USDT", Currency: "USDT", Amount: "1", Mark: "100", Rate: "-.01", AtMS: 2}}}
 	ledger := audit.FundingLedgerSnapshot{Account: account}
 	venueRaw, _ := json.Marshal(venue)

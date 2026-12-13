@@ -11,8 +11,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
@@ -40,8 +42,8 @@ type dashboardPosition struct {
 type dashboardOrder struct {
 	ID         string                   `json:"id"`
 	Instrument string                   `json:"instrument"`
-	Side       execution.OrderSide      `json:"side"`
-	State      execution.RealOrderState `json:"state"`
+	Side       ledgerpkg.OrderSide      `json:"side"`
+	State      ledgerpkg.RealOrderState `json:"state"`
 	Steps      int64                    `json:"steps"`
 	Filled     int64                    `json:"filled"`
 	Uncertain  bool                     `json:"uncertain"`
@@ -49,30 +51,30 @@ type dashboardOrder struct {
 }
 
 type dashboardLot struct {
-	ID         execution.VirtualLotID `json:"id"`
-	Strategy   execution.StrategyID   `json:"strategy"`
+	ID         ledgerpkg.VirtualLotID `json:"id"`
+	Strategy   ledgerpkg.StrategyID   `json:"strategy"`
 	Instrument string                 `json:"instrument"`
 	Steps      int64                  `json:"steps"`
 	Cost       dnum.Dec               `json:"cost"`
 }
 
 type executionStatus struct {
-	Health             dashboardHealth              `json:"health"`
-	Mode               string                       `json:"mode"`
-	Environment        string                       `json:"environment"`
-	Currency           string                       `json:"currency"`
-	Equity             *float64                     `json:"equity"`
-	Available          *float64                     `json:"available"`
-	Lots               []dashboardLot               `json:"lots"`
-	Orders             []dashboardOrder             `json:"orders"`
-	Recovery           string                       `json:"recovery"`
-	SenderPID          *int                         `json:"sender_pid"`
-	RiskFrozen         *bool                        `json:"risk_frozen"`
-	LastReconciliation *dashboardSignal             `json:"last_reconciliation"`
-	LastLossStop       *execution.DashboardLossStop `json:"last_loss_stop"`
-	FactorTargets      *factorDashboardState        `json:"factor_targets,omitempty"`
-	StrategyJobs       []strategyJobStatus          `json:"strategy_jobs,omitempty"`
-	Diagnostics        *hubDiagnostics              `json:"diagnostics,omitempty"`
+	Health             dashboardHealth               `json:"health"`
+	Mode               string                        `json:"mode"`
+	Environment        string                        `json:"environment"`
+	Currency           string                        `json:"currency"`
+	Equity             *float64                      `json:"equity"`
+	Available          *float64                      `json:"available"`
+	Lots               []dashboardLot                `json:"lots"`
+	Orders             []dashboardOrder              `json:"orders"`
+	Recovery           string                        `json:"recovery"`
+	SenderPID          *int                          `json:"sender_pid"`
+	RiskFrozen         *bool                         `json:"risk_frozen"`
+	LastReconciliation *dashboardSignal              `json:"last_reconciliation"`
+	LastLossStop       *accountpkg.DashboardLossStop `json:"last_loss_stop"`
+	FactorTargets      *factorDashboardState         `json:"factor_targets,omitempty"`
+	StrategyJobs       []strategyJobStatus           `json:"strategy_jobs,omitempty"`
+	Diagnostics        *hubDiagnostics               `json:"diagnostics,omitempty"`
 	// Settlement is the delivery state of the account's settlement events: the Hub's record and this robot's host.
 	Settlement *settlementStatus `json:"settlement,omitempty"`
 	// OrderHalt is the order-rate guard of an embedded execution account (Halted: sending is stopped until reset).
@@ -93,11 +95,11 @@ type orderHaltStatus struct {
 }
 
 type settlementStatus struct {
-	Degraded bool                    `json:"degraded"`
-	Hub      *execution.SettleStatus `json:"hub,omitempty"`
-	Robot    *execution.SettleHealth `json:"robot,omitempty"`
+	Degraded bool                     `json:"degraded"`
+	Hub      *accountpkg.SettleStatus `json:"hub,omitempty"`
+	Robot    *accountpkg.SettleHealth `json:"robot,omitempty"`
 	// Warnings are receivables the settlement host could not schedule for payment (typed, code receivable_no_pay_time).
-	Warnings []execution.SettleWarning `json:"warnings,omitempty"`
+	Warnings []accountpkg.SettleWarning `json:"warnings,omitempty"`
 }
 
 type riskSummary struct {
@@ -113,10 +115,10 @@ type riskSummary struct {
 
 type dashboardLedger struct {
 	Mode, Currency string
-	Account        execution.AccountKey
+	Account        ledgerpkg.AccountKey
 	Hub            biz.HubDashboardReader
 	FactorOnly     bool
-	Snapshot       *execution.AccountSnapshot
+	Snapshot       *ledgerpkg.AccountSnapshot
 	SnapshotError  error
 }
 
@@ -192,7 +194,7 @@ func (h *apiHandlers) dashboardLedgerBinding(includeFactorOnly bool) dashboardLe
 
 func (h *apiHandlers) readDashboardLedger(ctx context.Context, includeFactorOnly bool) dashboardLedger {
 	ledger := h.dashboardLedgerBinding(includeFactorOnly)
-	var snapshot execution.AccountSnapshot
+	var snapshot ledgerpkg.AccountSnapshot
 	var err error
 	switch {
 	case ledger.Mode == "embedded":
@@ -327,7 +329,7 @@ func (h *apiHandlers) readExecutionStatusWithContext(ctx context.Context, accoun
 		}
 	}
 	if hub, ok := ledger.Hub.(interface {
-		RecoveryStatuses(context.Context) ([]execution.HubRecoveryStatus, error)
+		RecoveryStatuses(context.Context) ([]hub.HubRecoveryStatus, error)
 	}); ok {
 		if rows, err := hub.RecoveryStatuses(ctx); err == nil {
 			for _, row := range rows {
@@ -348,7 +350,7 @@ func (h *apiHandlers) readExecutionStatusWithContext(ctx context.Context, accoun
 		return result
 	}
 	if hub, ok := ledger.Hub.(interface {
-		DashboardStatus(context.Context, execution.AccountKey, int64) (execution.DashboardAccountStatus, error)
+		DashboardStatus(context.Context, ledgerpkg.AccountKey, int64) (accountpkg.DashboardAccountStatus, error)
 	}); ok {
 		if state, err := hub.DashboardStatus(ctx, ledger.Account, snapshot.Checkpoint); err == nil {
 			result.applyAccountStatus(state)
@@ -395,7 +397,7 @@ func summarizeStrategyJobs(jobs []strategyJobStatus) dashboardSignal {
 	return signal
 }
 
-func (s *executionStatus) applyAccountStatus(state execution.DashboardAccountStatus) {
+func (s *executionStatus) applyAccountStatus(state accountpkg.DashboardAccountStatus) {
 	if s.Diagnostics != nil {
 		s.Diagnostics.AccountStatus = "ready"
 	}
@@ -477,7 +479,7 @@ func (h *apiHandlers) readRiskSummaryWithContext(ctx context.Context, account st
 		}
 	}
 	instrumentSymbols := h.dashboardInstrumentSymbols()
-	result.Positions, result.GrossExposure = dashboardExposure(ledger.Snapshot.ActualPositions, func(inst execution.Instrument) dnum.Dec {
+	result.Positions, result.GrossExposure = dashboardExposure(ledger.Snapshot.ActualPositions, func(inst ledgerpkg.Instrument) dnum.Dec {
 		if ledger.Hub != nil && !h.gatewayRead {
 			q, err := ledger.Hub.VisibleQuote(ctx, ledger.Account, inst.ID)
 			if err == nil && q.Bid.IsPositive() && q.Ask.GreaterThanOrEqual(q.Bid) {
@@ -489,7 +491,7 @@ func (h *apiHandlers) readRiskSummaryWithContext(ctx context.Context, account st
 	return result
 }
 
-func (h *apiHandlers) dashboardMetrics(account string, snapshot *execution.AccountSnapshot) strat.AccountMetrics {
+func (h *apiHandlers) dashboardMetrics(account string, snapshot *ledgerpkg.AccountSnapshot) strat.AccountMetrics {
 	if h.gatewayRead {
 		return h.gatewayExecutionMetrics(snapshot)
 	}
@@ -511,7 +513,7 @@ func (h *apiHandlers) dashboardInstrumentSymbols() map[string]string {
 	return instrumentSymbols
 }
 
-func (h *apiHandlers) dashboardLocalMark(symbols map[string]string, inst execution.Instrument) dnum.Dec {
+func (h *apiHandlers) dashboardLocalMark(symbols map[string]string, inst ledgerpkg.Instrument) dnum.Dec {
 	for _, symbol := range []string{symbols[inst.ID], inst.ID} {
 		if symbol != "" {
 			if price := h.price(symbol); price > 0 && finiteNumber(price) != nil {
@@ -522,7 +524,7 @@ func (h *apiHandlers) dashboardLocalMark(symbols map[string]string, inst executi
 	return dnum.Zero
 }
 
-func dashboardExposure(lots []execution.VirtualLot, mark func(execution.Instrument) dnum.Dec) ([]dashboardPosition, *dnum.Dec) {
+func dashboardExposure(lots []ledgerpkg.VirtualLot, mark func(ledgerpkg.Instrument) dnum.Dec) ([]dashboardPosition, *dnum.Dec) {
 	positions := make([]dashboardPosition, 0, len(lots))
 	gross := dnum.Zero
 	complete := true

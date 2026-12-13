@@ -14,8 +14,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	storepkg "github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
@@ -154,7 +155,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 				t.Fatal(err)
 			}
 			configs[0].ArtifactPath = filepath.Join(dir, "factor-result.json")
-			configs[0].Execution.Instruments = map[int32]execution.Instrument{}
+			configs[0].Execution.Instruments = map[int32]ledger.Instrument{}
 			for _, sid := range []int32{1, 2} {
 				unit, err := mixedReplayInstrument(&mixedReplayExchange{}, task.Symbols.BySID(sid).Symbol, "USD")
 				if err != nil {
@@ -271,11 +272,11 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	c.Execution.MaxAccountMargin = dnum.NewFromInt(10000)
 	c.Execution.MaxVirtualGross = dnum.NewFromInt(20000)
 	c.Execution.StrategyGrossLimit = dnum.NewFromInt(10000)
-	c.Execution.Instruments = map[int32]execution.Instrument{}
+	c.Execution.Instruments = map[int32]ledger.Instrument{}
 	for sid := range c.Snapshot.SIDMap {
 		symbol := fmt.Sprintf("ASSET%d/USD:USD", sid)
 		c.Snapshot.SIDMap[sid] = symbol
-		c.Execution.Instruments[sid] = execution.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
+		c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	source, err := factor.OpenVersionStore(c.Chunks[0].Path, 100)
 	if err != nil {
@@ -379,7 +380,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	if !found {
 		t.Fatal("TS attribution missing from shared CS account result")
 	}
-	if funding && !results[wantResults-1].Account.SyntheticStrategyCash[execution.StrategyID("mixed-fixture-ts")].LessThan(dnum.NewFromInt(5000)) {
+	if funding && !results[wantResults-1].Account.SyntheticStrategyCash[ledger.StrategyID("mixed-fixture-ts")].LessThan(dnum.NewFromInt(5000)) {
 		t.Fatal("TS-only account did not charge funding to its strategy")
 	}
 	if separate {
@@ -415,11 +416,11 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 		if err != nil {
 			t.Fatal(err)
 		}
-		var manifest execution.CommittedArchiveManifest
+		var manifest storepkg.CommittedArchiveManifest
 		if err := json.Unmarshal(body, &manifest); err != nil {
 			t.Fatal(err)
 		}
-		if manifest.SchemaVersion != execution.CommittedArchiveVersion || manifest.Status != "complete" || manifest.ExportedThrough != manifest.ThroughInclusive || len(manifest.Files) == 0 {
+		if manifest.SchemaVersion != storepkg.CommittedArchiveVersion || manifest.Status != "complete" || manifest.ExportedThrough != manifest.ThroughInclusive || len(manifest.Files) == 0 {
 			t.Fatalf("incomplete account archive %s: %s", id, body)
 		}
 		for _, chunk := range manifest.Files {

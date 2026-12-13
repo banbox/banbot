@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banexg/log"
 	exutils "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
@@ -20,10 +22,10 @@ import (
 // Neither its public subscription nor callback has access to credentials.
 type hubFeedHost struct {
 	mu            sync.Mutex
-	registrations map[execution.AccountKey]HubAccountConfig
-	clocks        map[execution.PendingFeedID]*hubFeedClock
-	pending       map[execution.PendingFeedID][]execution.PendingFeedObservation
-	verified      map[execution.HubPendingFeed]bool
+	registrations map[ledger.AccountKey]HubAccountConfig
+	clocks        map[ledger.PendingFeedID]*hubFeedClock
+	pending       map[ledger.PendingFeedID][]account.PendingFeedObservation
+	verified      map[hub.HubPendingFeed]bool
 	cancel        context.CancelFunc
 	done          chan struct{}
 	wake          chan struct{}
@@ -39,14 +41,14 @@ type hubFeedClock struct {
 }
 
 func newHubFeedHost() *hubFeedHost {
-	return &hubFeedHost{registrations: map[execution.AccountKey]HubAccountConfig{}, clocks: map[execution.PendingFeedID]*hubFeedClock{}, pending: map[execution.PendingFeedID][]execution.PendingFeedObservation{}, verified: map[execution.HubPendingFeed]bool{}}
+	return &hubFeedHost{registrations: map[ledger.AccountKey]HubAccountConfig{}, clocks: map[ledger.PendingFeedID]*hubFeedClock{}, pending: map[ledger.PendingFeedID][]account.PendingFeedObservation{}, verified: map[hub.HubPendingFeed]bool{}}
 }
 
-func (f *hubFeedHost) factory(base execution.HubAccountFactory, roots ...string) execution.HubAccountFactory {
-	return func(ctx context.Context, request execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
+func (f *hubFeedHost) factory(base hub.HubAccountFactory, roots ...string) hub.HubAccountFactory {
+	return func(ctx context.Context, request hub.HubAccountRegistration) (hub.HubAccountBinding, error) {
 		cfg, err := decodeHubAccountConfig(request)
 		if err != nil {
-			return execution.HubAccountBinding{}, err
+			return hub.HubAccountBinding{}, err
 		}
 		binding, err := base(ctx, request)
 		if err == nil && len(roots) != 0 {
@@ -55,7 +57,7 @@ func (f *hubFeedHost) factory(base execution.HubAccountFactory, roots ...string)
 				if binding.Shutdown != nil {
 					err = errors.Join(err, binding.Shutdown())
 				}
-				return execution.HubAccountBinding{}, err
+				return hub.HubAccountBinding{}, err
 			}
 		}
 		if err == nil {
@@ -69,7 +71,7 @@ func (f *hubFeedHost) factory(base execution.HubAccountFactory, roots ...string)
 	}
 }
 
-func parseHubFeed(feed execution.PendingFeedID) (*hubFeedClock, error) {
+func parseHubFeed(feed ledger.PendingFeedID) (*hubFeedClock, error) {
 	parts := strings.Split(string(feed), "/")
 	if len(parts) != 2 {
 		return nil, errors.New("hub: pending feed requires stable SID/timeframe identity")
@@ -102,7 +104,7 @@ func (c *hubFeedClock) observe(fact data.ClosedSeriesFact) bool {
 	return c.complete && fact.EndMS == bucket+c.duration
 }
 
-func (f *hubFeedHost) sync(ctx context.Context, spider *data.LiveSpider, hub *execution.Hub) error {
+func (f *hubFeedHost) sync(ctx context.Context, spider *data.LiveSpider, hub *hub.Hub) error {
 	feeds, err := hub.PendingFeeds(ctx)
 	var failures []error
 	if err != nil {
@@ -118,7 +120,7 @@ func (f *hubFeedHost) sync(ctx context.Context, spider *data.LiveSpider, hub *ex
 
 // admit completes public identity/capability admission before a remote create
 // can commit its StopBars deadline. It is also used to restore existing feeds.
-func (f *hubFeedHost) admit(ctx context.Context, hub *execution.Hub, feed execution.HubPendingFeed) error {
+func (f *hubFeedHost) admit(ctx context.Context, hub *hub.Hub, feed hub.HubPendingFeed) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -172,7 +174,7 @@ func (f *hubFeedHost) admit(ctx context.Context, hub *execution.Hub, feed execut
 	return nil
 }
 
-func (f *hubFeedHost) start(parent context.Context, spider *data.LiveSpider, hub *execution.Hub) error {
+func (f *hubFeedHost) start(parent context.Context, spider *data.LiveSpider, hub *hub.Hub) error {
 	ctx, cancel := context.WithCancel(parent)
 	f.cancel = cancel
 	f.done = make(chan struct{})
@@ -221,7 +223,7 @@ func (f *hubFeedHost) observeClosed(_ context.Context, fact data.ClosedSeriesFac
 	f.mu.Lock()
 	for feed, clock := range f.clocks {
 		if clock.observe(fact) {
-			f.pending[feed] = append(f.pending[feed], execution.PendingFeedObservation{Feed: feed, EndMS: fact.EndMS, Closed: true})
+			f.pending[feed] = append(f.pending[feed], account.PendingFeedObservation{Feed: feed, EndMS: fact.EndMS, Closed: true})
 		}
 	}
 	f.mu.Unlock()
@@ -234,9 +236,9 @@ func (f *hubFeedHost) observeClosed(_ context.Context, fact data.ClosedSeriesFac
 
 // Retry accepted facts in feed order without holding the registration/observer
 // lock across account work. Only this delivery worker removes queue heads.
-func (f *hubFeedHost) drain(ctx context.Context, deliver func(context.Context, execution.PendingFeedObservation) error) error {
+func (f *hubFeedHost) drain(ctx context.Context, deliver func(context.Context, account.PendingFeedObservation) error) error {
 	f.mu.Lock()
-	feeds := make([]execution.PendingFeedID, 0, len(f.pending))
+	feeds := make([]ledger.PendingFeedID, 0, len(f.pending))
 	for feed := range f.pending {
 		feeds = append(feeds, feed)
 	}

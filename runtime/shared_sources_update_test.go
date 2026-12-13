@@ -16,8 +16,8 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -638,12 +638,12 @@ func TestLiveSubscriptionSnapshotBoundarySerializesMutationAndCancellation(t *te
 	unblock := func() { once.Do(func() { close(release) }) }
 	defer unblock()
 	go func() {
-		boundaryDone <- f.rt.SharedExecution().AtSnapshot(context.Background(), func(snapshot execution.AccountSnapshot) error { close(entered); <-release; return nil })
+		boundaryDone <- f.rt.SharedExecution().AtSnapshot(context.Background(), func(snapshot ledger.AccountSnapshot) error { close(entered); <-release; return nil })
 	}()
 	<-entered
 	mutated := make(chan error, 1)
 	go func() {
-		mutated <- f.rt.SharedExecution().CashEvent(execution.CashEvent{ID: "boundary-funding", Kind: execution.Funding, AccountDelta: dnum.NewFromInt(1), Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(1)}}, AtMS: 101})
+		mutated <- f.rt.SharedExecution().CashEvent(ledger.CashEvent{ID: "boundary-funding", Kind: ledger.Funding, AccountDelta: dnum.NewFromInt(1), Postings: []ledger.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(1)}}, AtMS: 101})
 	}()
 	select {
 	case <-mutated:
@@ -660,7 +660,7 @@ func TestLiveSubscriptionSnapshotBoundarySerializesMutationAndCancellation(t *te
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	called := false
-	if err := f.rt.SharedExecution().AtSnapshot(ctx, func(execution.AccountSnapshot) error { called = true; return nil }); !errors.Is(err, context.Canceled) || called {
+	if err := f.rt.SharedExecution().AtSnapshot(ctx, func(ledger.AccountSnapshot) error { called = true; return nil }); !errors.Is(err, context.Canceled) || called {
 		t.Fatal("canceled snapshot committed callback")
 	}
 }

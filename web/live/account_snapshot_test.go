@@ -10,8 +10,11 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -104,44 +107,44 @@ func testExecutionAccountSnapshot(t *testing.T, hubMode bool) {
 	deps.DefaultAccount = "acc"
 	now := time.Now().UnixMilli()
 	deps.Clock.SetTimeMS(now)
-	key := execution.AccountKey{VenueSessionIdentity: "snapshot", Account: "acc", SettlementDomain: "USDT"}
-	registry := &execution.AccountRegistry{}
+	key := ledger.AccountKey{VenueSessionIdentity: "snapshot", Account: "acc", SettlementDomain: "USDT"}
+	registry := &account.AccountRegistry{}
 	owner, err := registry.Acquire(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	paper, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{
+	service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{
 		StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: dir, Adapter: paper, AuthoritativeSnapshot: true,
-		FX: execution.FXTable{"EUR/USDT": dnum.RequireFromString("1.1")}})
+		FX: ledger.FXTable{"EUR/USDT": dnum.RequireFromString("1.1")}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	borrow := service.Borrow()
 	t.Cleanup(func() { borrow.Release(); registry.Close(); _ = service.Close() })
-	if err := borrow.BootstrapCapital(ctx, map[execution.StrategyID]dnum.Dec{"s1": dnum.NewFromInt(300)}, now-100); err != nil {
+	if err := borrow.BootstrapCapital(ctx, map[ledger.StrategyID]dnum.Dec{"s1": dnum.NewFromInt(300)}, now-100); err != nil {
 		t.Fatal(err)
 	}
-	if err := borrow.CashEvent(execution.CashEvent{ID: "eur", Kind: execution.ExternalCashChange, Currency: "EUR",
-		AccountDelta: dnum.NewFromInt(50), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(50)}}, AtMS: now - 90}); err != nil {
+	if err := borrow.CashEvent(ledger.CashEvent{ID: "eur", Kind: ledger.ExternalCashChange, Currency: "EUR",
+		AccountDelta: dnum.NewFromInt(50), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(50)}}, AtMS: now - 90}); err != nil {
 		t.Fatal(err)
 	}
 	if hubMode {
-		hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-			return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+		hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+			return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = hub.Close() })
-		if err := hub.Register(ctx, execution.HubAccountRegistration{Account: key, Env: "prod", Configuration: json.RawMessage(`{}`)}); err != nil {
+		if err := hub.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: "prod", Configuration: json.RawMessage(`{}`)}); err != nil {
 			t.Fatal(err)
 		}
-		deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: execution.NewLocalHubPort(hub)}
+		deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: hubpkg.NewLocalHubPort(hub)}
 	} else {
 		deps.SharedExecution = borrow
 	}

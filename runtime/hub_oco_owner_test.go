@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -21,7 +21,7 @@ func hubOCOGroupOf(t *testing.T, f *hubTSFixture, od *ormo.InOutOrder) string {
 // one fill, and its own post-fill cancel_entry is a harmless no-op.
 func TestHubOCOOwnerCancelsSimultaneousSiblings(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	first, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "own-1", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 50, OCOGroup: "g"})
 	if e != nil || first == nil {
@@ -49,7 +49,7 @@ func TestHubOCOOwnerCancelsSimultaneousSiblings(t *testing.T) {
 // robot's post-fill cancel handles the resting sell-stop.
 func TestHubOCOBreakoutBracketGapSingleFill(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	up, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "br-up", Amount: 1, Stop: 105, StopBars: 50, OCOGroup: "br"})
 	if e != nil || up == nil {

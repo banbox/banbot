@@ -47,8 +47,8 @@ var typedNilAllowlist = map[string]string{
 	"entry/engine_factor_backtest.go|finishUnifiedFactorBacktestSkipped|assign: err = writeErr":      "only executed inside `if writeErr != nil`",
 	"entry/engine_factor_backtest.go|finishUnifiedFactorBacktestSkipped|assign: primary = resultErr": "only executed inside `if resultErr != nil`",
 	"entry/engine_factor_backtest.go|unifiedFactorBacktestOutputContext|assign: primary = resultErr": "only executed inside `if resultErr != nil`",
-	"execution/banexg_adapter.go|(*BanexgAdapter).Submit|assign: sdkErr = e":                         "only executed inside `if e != nil`",
-	"execution/banexg_adapter.go|(*BanexgAdapter).fetchAccount|assign: e = oe":                       "only executed inside `if oe != nil`",
+	"execution/venue/banexg_adapter.go|(*BanexgAdapter).Submit|assign: sdkErr = e":                   "only executed inside `if e != nil`",
+	"execution/venue/banexg_adapter.go|(*BanexgAdapter).fetchAccount|assign: e = oe":                 "only executed inside `if oe != nil`",
 	"rpc/telegram.go|(*Telegram).send|assign: err = err2":                                            "only executed inside `if err2 != nil`",
 }
 

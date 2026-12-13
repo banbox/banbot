@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
 func TestSharedUnfilledEntryCancellationKeepsValidTerminalIntent(t *testing.T) {
-	for _, mode := range []execution.OrderMode{execution.LocalFirst, execution.ExchangeFirst} {
+	for _, mode := range []ledger.OrderMode{ledger.LocalFirst, ledger.ExchangeFirst} {
 		t.Run(string(mode), func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			f.bridge.OrderPolicy.Mode = mode
@@ -19,7 +20,7 @@ func TestSharedUnfilledEntryCancellationKeepsValidTerminalIntent(t *testing.T) {
 			if _, err := f.manager.ExitOrder(od, &strat.ExitReq{Tag: "cancel", UnFillOnly: true}); err != nil {
 				t.Fatal("completely unfilled entry cancellation failed", err)
 			}
-			if err := f.rt.SharedExecution().WithState(func(account *execution.SharedAccount) error {
+			if err := f.rt.SharedExecution().WithState(func(account *account.SharedAccount) error {
 				book, err := account.Store().LoadPendingBook(context.Background())
 				if err != nil {
 					return err

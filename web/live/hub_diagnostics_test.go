@@ -9,7 +9,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -81,17 +82,17 @@ func TestHubDiagnosticsAccountAccess(t *testing.T) {
 }
 
 type diagnosticsHubPort struct {
-	execution.HubPort
+	hub.HubPort
 	err   error
 	reads int
 }
 
-func (p *diagnosticsHubPort) Snapshot(_ context.Context, _ execution.AccountKey) (execution.AccountSnapshot, error) {
+func (p *diagnosticsHubPort) Snapshot(_ context.Context, _ ledger.AccountKey) (ledger.AccountSnapshot, error) {
 	p.reads++
-	return execution.AccountSnapshot{
-		ExternalPositions: []execution.VirtualLot{{SignedSteps: -2}, {SignedSteps: 0}},
-		Orders: []execution.StoredOrder{
-			{State: execution.OrderFilled}, {State: execution.OrderUnknown}, {State: execution.OrderSending},
+	return ledger.AccountSnapshot{
+		ExternalPositions: []ledger.VirtualLot{{SignedSteps: -2}, {SignedSteps: 0}},
+		Orders: []ledger.StoredOrder{
+			{State: ledger.OrderFilled}, {State: ledger.OrderUnknown}, {State: ledger.OrderSending},
 		},
 	}, p.err
 }
@@ -104,15 +105,15 @@ func TestHubDiagnosticsUsesBoundLedger(t *testing.T) {
 	}{
 		{"other", "", nil, http.StatusForbidden},
 		{"acc", "ready", nil, http.StatusOK},
-		{"acc", "offline", execution.ErrHubRequestFailed, http.StatusOK},
-		{"acc", "missing", execution.ErrHubOperationFailed, http.StatusOK},
+		{"acc", "offline", hub.ErrHubRequestFailed, http.StatusOK},
+		{"acc", "missing", hub.ErrHubOperationFailed, http.StatusOK},
 	} {
 		t.Run(tc.account+"/"+tc.state, func(t *testing.T) {
 			port := &diagnosticsHubPort{err: tc.err}
 			deps := testHandlerDeps(t)
 			deps.DefaultAccount = ""
 			deps.HubOrderBridge = &biz.HubOrderBridgeConfig{
-				Account: execution.AccountKey{Account: "acc", SettlementDomain: "USDT", VenueSessionIdentity: "node"},
+				Account: ledger.AccountKey{Account: "acc", SettlementDomain: "USDT", VenueSessionIdentity: "node"},
 				Client:  port,
 			}
 			h := newAPIHandlers(deps)

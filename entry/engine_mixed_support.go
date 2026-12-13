@@ -12,7 +12,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/opt"
@@ -23,8 +25,8 @@ import (
 )
 
 type replayAccount struct {
-	key            execution.AccountKey
-	opts           execution.SharedExecutionOptions
+	key            ledger.AccountKey
+	opts           account.SharedExecutionOptions
 	base           runner.Config
 	seededStrategy string
 	paperSink      *runner.AccountSink
@@ -93,13 +95,13 @@ func runMixedFactorConfigs(ctx context.Context, spec *config.RunSpec, configs []
 	return replayMixedEngines(ctx, spec, snapshot, markets, configs, guests, writer)
 }
 
-func mixedReplayInstrument(exchange banexg.BanExchange, symbol, currency string) (execution.Instrument, error) {
+func mixedReplayInstrument(exchange banexg.BanExchange, symbol, currency string) (ledger.Instrument, error) {
 	market, err := exchange.GetMarket(symbol)
 	if err != nil {
-		return execution.Instrument{}, err
+		return ledger.Instrument{}, err
 	}
 	settlement := exg.CurrencyByCode(exchange, market.Settle)
-	unit, unitErr := execution.InstrumentFromBanexgMarket(symbol, market, settlement, banexgRules(exchange.Info().ID, market))
+	unit, unitErr := venue.InstrumentFromBanexgMarket(symbol, market, settlement, banexgRules(exchange.Info().ID, market))
 	unit = unit.Plain() // this replay path still uses the flat fee model
 	if unitErr != nil {
 		return unit, unitErr
@@ -110,12 +112,12 @@ func mixedReplayInstrument(exchange banexg.BanExchange, symbol, currency string)
 	return unit, nil
 }
 
-func sameFactorInstrument(a, b execution.Instrument) bool {
+func sameFactorInstrument(a, b ledger.Instrument) bool {
 	return a.ID == b.ID && a.Version == b.Version && a.Valuation == b.Valuation && a.SettlementCurrency == b.SettlementCurrency && a.MoneyScale == b.MoneyScale && a.MinSteps == b.MinSteps && a.QuantityStep.Equal(b.QuantityStep) && a.ContractSize.Equal(b.ContractSize) && a.PriceTick.Equal(b.PriceTick) && a.MinNotional.Equal(b.MinNotional)
 }
 
-func mergeMixedReplayUnits(base, extra map[int32]execution.Instrument) (map[int32]execution.Instrument, error) {
-	units := make(map[int32]execution.Instrument, len(base)+len(extra))
+func mergeMixedReplayUnits(base, extra map[int32]ledger.Instrument) (map[int32]ledger.Instrument, error) {
+	units := make(map[int32]ledger.Instrument, len(base)+len(extra))
 	for sid, unit := range base {
 		units[sid] = unit
 	}

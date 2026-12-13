@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
@@ -31,7 +31,7 @@ func timeSeriesUsesHub(spec *config.RunSpec, accounts []string) bool {
 	return false
 }
 
-func robotTSHubBridge(snapshot *config.Snapshot, binding FactorLiveBinding, client *execution.HubClient) (*biz.HubOrderBridgeConfig, error) {
+func robotTSHubBridge(snapshot *config.Snapshot, binding FactorLiveBinding, client *hub.HubClient) (*biz.HubOrderBridgeConfig, error) {
 	if snapshot == nil || client == nil || binding.Legacy == nil || binding.Legacy.Bridge == nil {
 		return nil, errors.New("time-series execution: Hub client and explicit strategy bridge required")
 	}
@@ -55,7 +55,7 @@ func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
 }
 
 // runTimeSeriesHubAccount runs one Hub-owned time-series robot: assemble the launch, start it, run the loop.
-func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, client *execution.HubClient, startup live.ShellStartupFunc) (result error) {
+func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, client *hub.HubClient, startup live.ShellStartupFunc) (result error) {
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	robot, err := s.timeSeriesHubRobot(ctx, snapshot, c, &binding, client, journal, startup)
@@ -80,7 +80,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 // timeSeriesHubRobot assembles the launch of a Hub time-series robot: public market data and the Hub order
 // bridge only. The SDK has public capabilities only; private account lifecycle stays behind the Hub socket, so no
 // SharedExecution owner is created.
-func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding, client *execution.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc) (LiveRobot, error) {
+func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding, client *hub.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc) (LiveRobot, error) {
 	bridge, err := robotTSHubBridge(snapshot, *binding, client)
 	if err != nil {
 		return LiveRobot{}, err

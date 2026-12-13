@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banexg/errs"
 )
@@ -26,7 +26,7 @@ type tsLiveState struct {
 	configs   map[string]runner.Config
 	factories map[string]FactorLiveBindingFactory
 	bindings  map[string]FactorLiveBinding
-	clients   map[string]*execution.HubClient
+	clients   map[string]*hub.HubClient
 }
 
 // Plan validates the time-series part of a command. Alone, a replay needs readable history and a live run the
@@ -105,7 +105,7 @@ func (timeSeriesEngine) PrepareLive(env *LiveEnv) error {
 	if len(owned.Accounts) == 0 && !standalone {
 		return nil
 	}
-	st := &tsLiveState{bindings: map[string]FactorLiveBinding{}, clients: map[string]*execution.HubClient{}}
+	st := &tsLiveState{bindings: map[string]FactorLiveBinding{}, clients: map[string]*hub.HubClient{}}
 	env.SetState(config.EngineTimeSeries, st)
 	if !standalone && !env.Hub && env.Spec.Config().Root.Env != core.RunEnvProd {
 		// an embedded dry_run has no account owner: BindLive refuses the accounts

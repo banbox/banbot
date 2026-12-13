@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -19,7 +19,7 @@ func TestOptionFundingRejectedWithoutCashMutation(t *testing.T) {
 	c.Mode = Events
 	i := c.Execution.Instruments[1]
 	i.Valuation = "cash_european_option"
-	i.Option = &execution.EuropeanOption{UnderlyingID: "underlying", Right: "call", Strike: dnum.NewFromInt(100), ExpiryMS: 1000, UnderlyingStressMax: dnum.NewFromInt(200)}
+	i.Option = &ledger.EuropeanOption{UnderlyingID: "underlying", Right: "call", Strike: dnum.NewFromInt(100), ExpiryMS: 1000, UnderlyingStressMax: dnum.NewFromInt(200)}
 	c.Execution.Instruments[1] = i
 	sink, done, err := NewPaperSink(ctx, c)
 	if err != nil {
@@ -75,7 +75,7 @@ func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 	c.Chunks[0].Path = path
 	for sid, i := range c.Execution.Instruments {
 		i.Valuation = "cash_european_option"
-		i.Option = &execution.EuropeanOption{UnderlyingID: "underlying", Right: "put", Strike: dnum.NewFromInt(100), ExpiryMS: 1000000000, UnderlyingStressMax: dnum.NewFromInt(200)}
+		i.Option = &ledger.EuropeanOption{UnderlyingID: "underlying", Right: "put", Strike: dnum.NewFromInt(100), ExpiryMS: 1000000000, UnderlyingStressMax: dnum.NewFromInt(200)}
 		c.Execution.Instruments[sid] = i
 	}
 	input, err := openArchiveInput(ctx, c, c.Chunks[0])
@@ -104,10 +104,10 @@ func TestLivePreflightRejectsAllOptionEntrySurfaces(t *testing.T) {
 	for _, mutation := range []func(*Config){
 		func(c *Config) { c.OptionExpirySource = "option-expiry" },
 		func(c *Config) {
-			c.Execution.Instruments = map[int32]execution.Instrument{1: {Valuation: "cash_european_option"}}
+			c.Execution.Instruments = map[int32]ledger.Instrument{1: {Valuation: "cash_european_option"}}
 		},
 		func(c *Config) {
-			c.Execution.Instruments = map[int32]execution.Instrument{1: {Option: &execution.EuropeanOption{}}}
+			c.Execution.Instruments = map[int32]ledger.Instrument{1: {Option: &ledger.EuropeanOption{}}}
 		},
 	} {
 		owned, err := CloneConfig(c)

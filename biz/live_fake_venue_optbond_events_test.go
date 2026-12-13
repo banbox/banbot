@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 )
 
 const (
@@ -100,7 +101,7 @@ func fvOBOpenCall(t *testing.T, rt *fvRuntime, v *fvVenue, a *fvAccountRT) {
 	fvBar(rt, fvUSStock, fvOBOpenAt, 104, nil)
 	fvOpenSide(t, rt, fvUSCall, fvOBOpenAt, fvOBNextAt, 3.5, false, 2)
 	fvEventually(t, "the call order", func() bool { return len(v.createsOf(fvUSCall)) == 1 })
-	fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, fvUSCall) == 2 })
+	fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, fvUSCall) == 2 })
 	// the simulated clock runs ahead of real time: let the sender finish the order before the clock moves on
 	a.mgr.FlushSends(5 * time.Second)
 }
@@ -122,7 +123,7 @@ func fvOBOpenBond(t *testing.T, rt *fvRuntime, v *fvVenue, a *fvAccountRT) {
 	fvOBRoundAccrued(t, rt, v, fvOBNextAt, 100_000)
 	fvOpenSide(t, rt, fvUSBond, fvOBOpenAt, fvOBNextAt, 99.5, false, 100_000)
 	fvEventually(t, "the bond order", func() bool { return len(v.createsOf(fvUSBond)) == 1 })
-	fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, fvUSBond) == 100_000 })
+	fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, fvUSBond) == 100_000 })
 	a.mgr.FlushSends(5 * time.Second)
 }
 
@@ -234,7 +235,7 @@ func TestLiveFakeVenueOptionBondEventEarlyExerciseFreezes(t *testing.T) {
 		t.Fatal("exercise refused")
 	}
 	err := a.borrow.Reconcile("after the exercise", rt.w.nowMS())
-	if err == nil || !errors.Is(err, execution.ErrReconciliationCashMismatch) && !errors.Is(err, execution.ErrReconciliationPositionMismatch) {
+	if err == nil || !errors.Is(err, store.ErrReconciliationCashMismatch) && !errors.Is(err, store.ErrReconciliationPositionMismatch) {
 		t.Fatalf("an unexplained exercise must be a typed mismatch, got %v", err)
 	}
 }
@@ -248,7 +249,7 @@ func TestLiveFakeVenueOptionBondEventRestartMatrix(t *testing.T) {
 	fvOBRoundAccrued(t, rt, v, "2030-03-01 13:00", 50_000)
 	fvOpenSide(t, rt, fvUSBond, "2030-03-01 12:00", "2030-03-01 13:00", 99.5, false, 50_000)
 	fvEventually(t, "the bond order", func() bool { return len(v.createsOf(fvUSBond)) == 1 })
-	fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, fvUSBond) == 50_000 })
+	fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, fvUSBond) == 50_000 })
 	check := func(what string) {
 		t.Helper()
 		fvOBReconcile(t, rt, a, what)

@@ -11,7 +11,8 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -164,7 +165,7 @@ func (rt *replayRun) finalize(runErr error) error {
 	}
 	if paper, ok := rt.sink.(*AccountSink); ok && paper.Paper != nil {
 		rt.result.AccountFills = paper.Paper.Metrics().Fills
-		rt.result.Fills = paper.Paper.StrategyFillCount(execution.StrategyID(rt.c.StrategyID))
+		rt.result.Fills = paper.Paper.StrategyFillCount(ledger.StrategyID(rt.c.StrategyID))
 	}
 	artifact := makeRunArtifact(rt.result, runErr)
 	if rt.c.ArtifactPath != "" {
@@ -780,7 +781,7 @@ func (rt *replayRun) settlePolicy(ctx context.Context, now int64) (err error) {
 				return readyErr
 			}
 			if ready {
-				var receipt execution.PolicyReceipt
+				var receipt account.PolicyReceipt
 				if rt.book != nil {
 					receipt, err = rt.book.AcceptProposal(rt.policyPending.proposal, rt.policyPending.version, rt.policyPending.cursor, rt.quotes, now, rt.c.Manifest.Costs.FeeRate, rt.c.Manifest.Costs.SlippageRate)
 				} else {
@@ -806,7 +807,7 @@ func (rt *replayRun) settlePolicy(ctx context.Context, now int64) (err error) {
 					}
 					rt.policyPending = nil
 				}
-				if errors.Is(err, execution.ErrPolicyEvidenceChanged) {
+				if errors.Is(err, account.ErrPolicyEvidenceChanged) {
 					err = nil
 				}
 				if err != nil {

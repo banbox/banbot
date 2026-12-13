@@ -6,8 +6,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -61,7 +61,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 	sidMap := map[int32]string{}
 	symbols := []*orm.Instrument{}
 	state := orm.NewCatalogForVenue("fixture")
-	instruments := map[int32]execution.Instrument{}
+	instruments := map[int32]ledger.Instrument{}
 	for _, sid := range sids {
 		name := fmt.Sprintf("asset%d", sid)
 		sidMap[sid] = name
@@ -70,7 +70,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 			t.Fatal(err)
 		}
 		symbols = append(symbols, symbol)
-		instruments[sid] = execution.Instrument{ID: name, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
+		instruments[sid] = ledger.Instrument{ID: name, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	dir := t.TempDir()
 	c := runner.Config{Mode: runner.Trade, StrategyID: "s", AccountID: "a", InitialNAV: 10000, LatencyMS: 1, ExpiryMS: 2 * minute, DecisionInterval: hour, Prices: runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"}, Factor: research.DefaultMomentumVolConfig(), Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 1, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "explicit-zero"}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}}, Execution: runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: instruments, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}}

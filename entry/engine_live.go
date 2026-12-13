@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banexg/errs"
@@ -123,7 +123,7 @@ func (e *LiveEnv) addBinding(binding FactorLiveBinding) {
 }
 
 // addClient keeps a Hub client of the run: it closes before the session.
-func (e *LiveEnv) addClient(client *execution.HubClient) { e.clients = append(e.clients, client) }
+func (e *LiveEnv) addClient(client *hub.HubClient) { e.clients = append(e.clients, client) }
 
 // closeSession releases the run: Hub clients first, then the Process (a binding may own transport workers
 // still used by it, so every admitted operation joins before those workers close), the bindings and the session.

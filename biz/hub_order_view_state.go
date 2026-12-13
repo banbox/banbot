@@ -6,8 +6,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 	"go.uber.org/zap"
 )
@@ -179,7 +179,7 @@ func (m *HubOrderMgr) markPriceLocked(symbol string) float64 {
 // ProfitRate is Profit / (Enter.Average * Enter.Filled) like the archive row.
 // MaxPftRate / MaxDrawDown are running extremes kept on the lot, updated with
 // UpdateProfits' own rules.
-func (m *HubOrderMgr) applyProfitsLocked(lot *hubProjectedLot, od *ormo.InOutOrder, instrument execution.Instrument) {
+func (m *HubOrderMgr) applyProfitsLocked(lot *hubProjectedLot, od *ormo.InOutOrder, instrument ledger.Instrument) {
 	od.MaxPftRate, od.MaxDrawDown = lot.MaxPftRate, lot.MaxDrawDown
 	if lot.Entered <= 0 || od.Status == ormo.InOutStatusDelete || od.Enter == nil || od.Enter.Average <= 0 || od.Enter.Filled <= 0 {
 		return

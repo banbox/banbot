@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 )
@@ -46,8 +46,8 @@ type fvControl struct {
 	locked, suspended atomic.Bool
 }
 
-func (c *fvControl) quote(*orm.Instrument, int64) execution.LiveQuote {
-	q := execution.LiveQuote{Last: 5000, LimitUp: 5300, LimitDown: 4800}
+func (c *fvControl) quote(*orm.Instrument, int64) ledger.LiveQuote {
+	q := ledger.LiveQuote{Last: 5000, LimitUp: 5300, LimitDown: 4800}
 	if c.locked.Load() {
 		q.Last = 4800
 	}
