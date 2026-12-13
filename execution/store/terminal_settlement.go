@@ -50,11 +50,16 @@ func (e TerminalSettlement) Identity() (string, string) {
 // TerminalSettled checks durable semantic settlement identity, including cold
 // memory history. It does not infer settlement from an elapsed wall clock.
 func (s *Store) TerminalSettled(ctx context.Context, instrument ledger.Instrument) (bool, error) {
+	id, _ := (TerminalSettlement{Instrument: instrument}).Identity()
+	return s.settledEvent(ctx, id, "TerminalSettlement", "terminal instrument", instrument)
+}
 
+// settledEvent reports whether the settlement event id is durably recorded for
+// the same instrument descriptor; what names the family in error messages.
+func (s *Store) settledEvent(ctx context.Context, id, wantKind, what string, instrument ledger.Instrument) (bool, error) {
 	if err := instrument.Validate(); err != nil {
 		return false, err
 	}
-	id, _ := (TerminalSettlement{Instrument: instrument}).Identity()
 	settled := false
 	err := s.Commit(ctx, func(tx *StoreTxn) error {
 		kind, body, err := tx.Repo.Event(id)
@@ -64,8 +69,8 @@ func (s *Store) TerminalSettled(ctx context.Context, instrument ledger.Instrumen
 		if err != nil {
 			return err
 		}
-		if kind != "TerminalSettlement" {
-			return errors.New("execution: conflicting terminal instrument settlement identity")
+		if kind != wantKind {
+			return errors.New("execution: conflicting " + what + " settlement identity")
 		}
 		var old struct{ Instrument ledger.Instrument }
 		if err := json.Unmarshal([]byte(body), &old); err != nil {
@@ -74,12 +79,52 @@ func (s *Store) TerminalSettled(ctx context.Context, instrument ledger.Instrumen
 		a, _ := ledger.Payload(old.Instrument)
 		b, _ := ledger.Payload(instrument)
 		if a != b {
-			return errors.New("execution: settled terminal instrument descriptor changed")
+			return errors.New("execution: settled " + what + " descriptor changed")
 		}
 		settled = true
 		return nil
 	})
 	return settled, err
+}
+
+// settleLeg closes one virtual or external lot at payoff and persists it. It
+// returns the realized PnL; the cash booked and ledgered is the notional amount
+// for options (cashIsRealized=false) or the realized PnL for terminal settlement.
+func (s *Store) settleLeg(tx *StoreTxn, id string, atMS int64, kind string, internal bool, lot *ledger.VirtualLot, instrument ledger.Instrument, currency string, payoff dnum.Dec, cashIsRealized bool) (dnum.Dec, error) {
+	steps := lot.SignedSteps
+	if steps == 0 {
+		return dnum.Zero, nil
+	}
+	amount := instrument.Notional(steps, payoff)
+	side := ledger.Sell
+	if steps < 0 {
+		side = ledger.Buy
+	}
+	realized, err := ledger.UpdateLot(lot, side, ledger.ExitIntent, ledger.AbsSteps(steps), amount.Abs(), dnum.Zero)
+	if err != nil {
+		return dnum.Zero, err
+	}
+	if internal {
+		if err := s.WriteLot(tx, *lot); err != nil {
+			return dnum.Zero, err
+		}
+	} else {
+		b, err := ledger.Payload(lot)
+		if err != nil {
+			return dnum.Zero, err
+		}
+		if err := tx.Repo.PutExternalPosition(lot.Instrument.ID, lot.SignedSteps, b); err != nil {
+			return dnum.Zero, err
+		}
+	}
+	cash := amount
+	if cashIsRealized {
+		cash = realized
+	}
+	if err := s.addCashIn(tx, currency, lot.Strategy, cash); err != nil {
+		return dnum.Zero, err
+	}
+	return realized, s.Ledger(tx, ledger.LedgerEntry{EventID: id, Kind: kind, Strategy: lot.Strategy, Lot: lot.ID, QuantityDelta: -steps, CashDelta: cash, RealizedPnL: realized, AtMS: atMS})
 }
 
 func (s *Store) rejectTerminalInstrument(tx *StoreTxn, instrument ledger.Instrument) error {
@@ -156,70 +201,16 @@ func (s *Store) ApplyTerminalSettlement(ctx context.Context, event TerminalSettl
 				return errors.New("execution: pending or uncertain terminal instrument order blocks terminal settlement")
 			}
 		}
-		lots, err := decodeLots(tx.Repo.ActiveLots())
+		lots, external, actual, err := s.settlementBook(tx, event.Instrument, "terminal")
 		if err != nil {
 			return err
-		}
-		external, err := decodeLots(tx.Repo.ExternalPositions())
-		if err != nil {
-			return err
-		}
-		actual, err := s.ActualPosition(tx, event.Instrument)
-		if err != nil {
-			return err
-		}
-		units, _ := ledger.Payload(event.Instrument)
-		var net int64
-		for _, lot := range append(append([]ledger.VirtualLot(nil), lots...), external...) {
-			if lot.Instrument.ID != event.Instrument.ID {
-				continue
-			}
-			other, _ := ledger.Payload(lot.Instrument)
-			if other != units {
-				return errors.New("execution: terminal instrument revision mismatch")
-			}
-			net, err = ledger.CheckedSteps(net, lot.SignedSteps)
-			if err != nil {
-				return err
-			}
-		}
-		if net != actual.SignedSteps {
-			return errors.New("execution: terminal actual/attributed quantities do not reconcile")
 		}
 		payoff := event.CashValue
 		realizedTotal := dnum.Zero
 		settle := func(lot *ledger.VirtualLot, kind string) error {
-			steps := lot.SignedSteps
-			if steps == 0 {
-				return nil
-			}
-			amount := event.Instrument.Notional(steps, payoff)
-			side := ledger.Sell
-			if steps < 0 {
-				side = ledger.Buy
-			}
-			realized, err := ledger.UpdateLot(lot, side, ledger.ExitIntent, ledger.AbsSteps(steps), amount.Abs(), dnum.Zero)
-			if err != nil {
-				return err
-			}
-			if kind == "TerminalSettlement" {
-				if err := s.WriteLot(tx, *lot); err != nil {
-					return err
-				}
-			} else {
-				b, err := ledger.Payload(lot)
-				if err != nil {
-					return err
-				}
-				if err := tx.Repo.PutExternalPosition(lot.Instrument.ID, lot.SignedSteps, b); err != nil {
-					return err
-				}
-			}
-			if err := s.addCashIn(tx, currency, lot.Strategy, realized); err != nil {
-				return err
-			}
+			realized, err := s.settleLeg(tx, id, event.AtMS, kind, kind == "TerminalSettlement", lot, event.Instrument, currency, payoff, true)
 			realizedTotal = realizedTotal.Add(realized)
-			return s.Ledger(tx, ledger.LedgerEntry{EventID: id, Kind: kind, Strategy: lot.Strategy, Lot: lot.ID, QuantityDelta: -steps, CashDelta: realized, RealizedPnL: realized, AtMS: event.AtMS})
+			return err
 		}
 		for _, lot := range lots {
 			if lot.Instrument.ID == event.Instrument.ID {
@@ -313,4 +304,37 @@ func (s *Store) recordTerminalEvent(tx *StoreTxn, e TerminalSettlement, id, body
 		return false, errors.New("execution: conflicting terminal settlement retry")
 	}
 	return false, nil
+}
+
+// settlementBook loads the attributed and external lots plus the actual position
+// of an instrument and checks they share one descriptor revision and reconcile;
+// what names the settlement family in error messages.
+func (s *Store) settlementBook(tx *StoreTxn, instrument ledger.Instrument, what string) (lots, external []ledger.VirtualLot, actual ledger.VirtualLot, err error) {
+	if lots, err = decodeLots(tx.Repo.ActiveLots()); err != nil {
+		return
+	}
+	if external, err = decodeLots(tx.Repo.ExternalPositions()); err != nil {
+		return
+	}
+	if actual, err = s.ActualPosition(tx, instrument); err != nil {
+		return
+	}
+	units, _ := ledger.Payload(instrument)
+	var net int64
+	for _, lot := range append(append([]ledger.VirtualLot(nil), lots...), external...) {
+		if lot.Instrument.ID != instrument.ID {
+			continue
+		}
+		other, _ := ledger.Payload(lot.Instrument)
+		if other != units {
+			return nil, nil, actual, errors.New("execution: " + what + " instrument revision mismatch")
+		}
+		if net, err = ledger.CheckedSteps(net, lot.SignedSteps); err != nil {
+			return nil, nil, actual, err
+		}
+	}
+	if net != actual.SignedSteps {
+		return nil, nil, actual, errors.New("execution: " + what + " actual/attributed quantities do not reconcile")
+	}
+	return
 }
