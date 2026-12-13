@@ -217,7 +217,7 @@
 | W10-WSRACE | 修复 `web/wshub` `FiberConn.WriteText` 与 gofiber websocket `releaseConn` 的数据竞争（`TestDashboardWebSocketAuthenticationSubscriptionAndShutdown` 在 -race 全包运行时复现），加确定性回归测试 | 缺陷 | 进行中 | |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 进行中 | |
 | W10-BARPOLICY | Trader 回测/实盘分叉改为注入 `BarPolicy`（BeforeBar/Delay/Parallelism/Logging），串行/并行共用同一 runAccount 流水线 | BIZ-8 | 进行中 | |
-| W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；`Book.Trade` 等热路径拆分已做合并后 A/B 复核 |
+| W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；合并后 A/B 发现 `Book.Trade` 拆分使每笔成交逃逸到堆（BookTrade 0→3 allocs、+177%），已恢复为单函数并在复杂度白名单注明原因（其余拆分保留） |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 已合并 | refactor/w7-stratengine 4d9a5334；`State`/注册表/派发表/轮换/批量池/系列端口迁 `strat/engine`（strat 不得 import engine），`strat.Host` 接口；StratJob 导出方法 54→45（未到 25–30，见 W9-SDKFACET） |
 
 
