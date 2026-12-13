@@ -43,7 +43,7 @@ func testCatalogOnStorage(t testing.TB, storage *ormStorage.Storage, venue strin
 func seedMemCatalog(t *testing.T, c *Catalog, db *ormtest.MemInstrumentDB, items ...*orm.Instrument) {
 	t.Helper()
 	db.Seed(items...)
-	if err := memCatalogQueries(t, c).LoadAll(); err != nil {
+	if err := memCatalogQueries(t, c).LoadAll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -392,7 +392,7 @@ func TestSaveAliasesSkipsUnchangedAndUpsertsChanged(t *testing.T) {
 
 			// another runtime sees exactly the stored aliases
 			other := newMemCatalogOn(t, db, "tushare")
-			if err := memCatalogQueries(t, other).LoadVenue("tushare"); err != nil {
+			if err := memCatalogQueries(t, other).LoadVenue(context.Background(), "tushare"); err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(other.Aliases(0), []*orm.SymbolAlias{ended, reused, b}) || other.ByAlias("tushare", "001872").ID != 2 {
@@ -762,7 +762,7 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 	}
 	// LoadVenue: a venue sees the instruments it has an alias for, whatever their scope
 	ibkr := testCatalogOnStorage(t, storage, "ibkr")
-	if err := On(pgq).WithCatalog(ibkr).LoadVenue("ibkr"); err != nil {
+	if err := On(pgq).WithCatalog(ibkr).LoadVenue(context.Background(), "ibkr"); err != nil {
 		t.Fatal(err)
 	}
 	if ibkr.SymbolCount() != 2 {

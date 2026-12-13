@@ -115,7 +115,7 @@ func TestStrictBacktestRejectsEveryPublicKlineDownloadEntry(t *testing.T) {
 			return err
 		}},
 		{"EnsureListDates", func() *errs.Error {
-			return EnsureListDatesWithStateAndOptions(nil, catalog.NewCatalog(), nil, nil, nil, env.Opts())
+			return EnsureListDatesWithStateAndOptions(context.Background(), nil, catalog.NewCatalog(), nil, nil, nil, env.Opts())
 		}},
 	}
 	for _, test := range tests {
@@ -188,15 +188,15 @@ func TestStrictEnsureListDatesAllowsOnlyReadOnlyMetadataPaths(t *testing.T) {
 	}
 	unknown := &orm.Instrument{ID: 1, Symbol: "NEW/USDT:USDT", Base: "NEW", Quote: "USDT", Settle: "USDT"}
 	known := &orm.Instrument{ID: 2, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", ListMs: 100}
-	if ensureErr := EnsureListDatesWithStateAndOptions(nil, catalog.NewCatalog(), linear, map[int32]*orm.Instrument{known.ID: known}, nil, env.Opts()); ensureErr != nil {
+	if ensureErr := EnsureListDatesWithStateAndOptions(context.Background(), nil, catalog.NewCatalog(), linear, map[int32]*orm.Instrument{known.ID: known}, nil, env.Opts()); ensureErr != nil {
 		t.Fatalf("linear list-date no-op was rejected: %v", ensureErr)
 	}
 	// a plain no-download backtest reads a symbol of unknown listing time as stored (WARN only)
-	if ensureErr := EnsureListDatesWithStateAndOptions(nil, catalog.NewCatalog(), linear, map[int32]*orm.Instrument{unknown.ID: unknown}, nil, env.Opts()); ensureErr != nil {
+	if ensureErr := EnsureListDatesWithStateAndOptions(context.Background(), nil, catalog.NewCatalog(), linear, map[int32]*orm.Instrument{unknown.ID: unknown}, nil, env.Opts()); ensureErr != nil {
 		t.Fatalf("unknown linear list date must not fail a non-strict run: %v", ensureErr)
 	}
 	env.Cfg.BTStrict = true // strict replay cannot be audited without the listing time
-	if ensureErr := EnsureListDatesWithStateAndOptions(nil, catalog.NewCatalog(), linear, map[int32]*orm.Instrument{unknown.ID: unknown}, nil, env.Opts()); ensureErr == nil ||
+	if ensureErr := EnsureListDatesWithStateAndOptions(context.Background(), nil, catalog.NewCatalog(), linear, map[int32]*orm.Instrument{unknown.ID: unknown}, nil, env.Opts()); ensureErr == nil ||
 		!strings.Contains(strings.ToLower(ensureErr.Error()), "download is disabled") {
 		t.Fatalf("strict unknown linear list date error=%v", ensureErr)
 	}
@@ -206,14 +206,14 @@ func TestStrictEnsureListDatesAllowsOnlyReadOnlyMetadataPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ensureErr := EnsureListDatesWithStateAndOptions(nil, catalog.NewCatalog(), spot, map[int32]*orm.Instrument{known.ID: known}, nil, env.Opts()); ensureErr != nil {
+	if ensureErr := EnsureListDatesWithStateAndOptions(context.Background(), nil, catalog.NewCatalog(), spot, map[int32]*orm.Instrument{known.ID: known}, nil, env.Opts()); ensureErr != nil {
 		t.Fatalf("known spot list date was rejected: %v", ensureErr)
 	}
-	if ensureErr := EnsureListDatesWithStateAndOptions(nil, catalog.NewCatalog(), spot, map[int32]*orm.Instrument{unknown.ID: unknown}, nil, env.Opts()); ensureErr != nil {
+	if ensureErr := EnsureListDatesWithStateAndOptions(context.Background(), nil, catalog.NewCatalog(), spot, map[int32]*orm.Instrument{unknown.ID: unknown}, nil, env.Opts()); ensureErr != nil {
 		t.Fatalf("unknown spot list date must not fail a non-strict run: %v", ensureErr)
 	}
 	env.Cfg.BTStrict = true
-	if ensureErr := EnsureListDatesWithStateAndOptions(nil, catalog.NewCatalog(), spot, map[int32]*orm.Instrument{unknown.ID: unknown}, nil, env.Opts()); ensureErr == nil ||
+	if ensureErr := EnsureListDatesWithStateAndOptions(context.Background(), nil, catalog.NewCatalog(), spot, map[int32]*orm.Instrument{unknown.ID: unknown}, nil, env.Opts()); ensureErr == nil ||
 		!strings.Contains(strings.ToLower(ensureErr.Error()), "download is disabled") {
 		t.Fatalf("strict unknown spot list date error=%v", ensureErr)
 	}

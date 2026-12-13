@@ -378,10 +378,10 @@ func TestBackendSmallCapabilities(t *testing.T) {
 
 func TestBackendDelistMS(t *testing.T) {
 	quest := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, true)
-	if got, err := On(quest).SeriesBackend().DelistMS(quest, 1, &orm.Instrument{DelistMs: 99}); err != nil || got != 99 {
+	if got, err := On(quest).SeriesBackend().DelistMS(context.Background(), quest, 1, &orm.Instrument{DelistMs: 99}); err != nil || got != 99 {
 		t.Fatalf("QuestDB reads the delisting time from the instrument: %d %v", got, err)
 	}
-	if got, err := On(quest).SeriesBackend().DelistMS(quest, 1, nil); err != nil || got != 0 {
+	if got, err := On(quest).SeriesBackend().DelistMS(context.Background(), quest, 1, nil); err != nil || got != 0 {
 		t.Fatalf("QuestDB without an instrument has no delisting: %d %v", got, err)
 	}
 }

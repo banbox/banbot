@@ -66,7 +66,7 @@ func (f *AgeFilter) Apply(deps *FilterContext, symbols []string, timeMS int64) (
 			return nil, errs.NewMsg(errs.CodeSymbolInvalid, "unknown %v", p)
 		}
 	}
-	err = download.EnsureListDatesWithStateAndOptions(sess, state, exchange, careMap, nil,
+	err = download.EnsureListDatesWithStateAndOptions(deps.context(), sess, state, exchange, careMap, nil,
 		storage.NewKlineRuntimeOptions(deps.Core, deps.ConfigView(), runtimeFilterNow(deps, timeMS), deps.Storage))
 	if err != nil {
 		return nil, err

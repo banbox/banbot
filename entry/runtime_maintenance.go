@@ -131,7 +131,7 @@ func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	return download.RepairKlineRangesWithQueries(sess, exsList, args.TimeFrames, startMS, endMS)
+	return download.RepairKlineRangesWithQueries(rt.Context(), sess, exsList, args.TimeFrames, startMS, endMS)
 }
 
 func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
@@ -159,7 +159,7 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 	// the stored master of the venues of the selected market
 	venues := venueIDsOf([]*exgmarket.MarketCtx{market})
 	for _, venue := range venues {
-		if err := catalog.On(sess).LoadVenue(venue); err != nil {
+		if err := catalog.On(sess).LoadVenue(rt.Context(), venue); err != nil {
 			return err
 		}
 	}
@@ -194,7 +194,7 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 			return errs.NewMsg(errs.CodeRunTime, "market %s has no instruments to verify", market.Label)
 		}
 	}
-	results, err := archive.VerifyDataRangesWithQueries(sess, rt.Symbols, vArgs)
+	results, err := archive.VerifyDataRangesWithQueries(rt.Context(), sess, rt.Symbols, vArgs)
 	if err != nil {
 		return err
 	}

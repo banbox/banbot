@@ -16,7 +16,7 @@ import (
 )
 
 func fxTestRates(opts FXOptions) *FXRates {
-	r := NewFXRates(opts)
+	r := NewFXRates(context.Background(), opts)
 	r.Set("EUR", "USD", []FXPoint{{100, 1.10}, {200, 1.20}, {300, 1.25}})
 	r.Set("USD", "JPY", []FXPoint{{100, 150}, {250, 160}})
 	r.Set("USD", "CNH", []FXPoint{{150, 7.2}})
@@ -105,7 +105,7 @@ func TestFXRatesLazyLoadRefreshAndPut(t *testing.T) {
 	data := map[string][]FXPoint{"EUR/USD": {{200, 1.2}, {100, 1.1}, {150, -1}, {100, 1.15}}}
 	calls := map[string]int{}
 	var fail error
-	r := NewFXRates(FXOptions{Base: "USD", Loader: func(_ context.Context, base, quote string) ([]FXPoint, error) {
+	r := NewFXRates(context.Background(), FXOptions{Base: "USD", Loader: func(_ context.Context, base, quote string) ([]FXPoint, error) {
 		calls[base+"/"+quote]++
 		if fail != nil {
 			return nil, fail
@@ -210,7 +210,7 @@ func TestFXSeriesCursorMatchesBinarySearch(t *testing.T) {
 }
 
 func TestFXRatesConcurrentLookupsAndWrites(t *testing.T) {
-	r := NewFXRates(FXOptions{Base: "USD", Loader: func(_ context.Context, base, quote string) ([]FXPoint, error) {
+	r := NewFXRates(context.Background(), FXOptions{Base: "USD", Loader: func(_ context.Context, base, quote string) ([]FXPoint, error) {
 		if base == "EUR" && quote == "USD" {
 			return []FXPoint{{1, 1.1}}, nil
 		}
@@ -238,7 +238,7 @@ func TestFXRatesConcurrentLookupsAndWrites(t *testing.T) {
 }
 
 func fxBenchRates() *FXRates {
-	r := NewFXRates(FXOptions{Base: "USD", Aliases: map[string]string{"USDX": "USD"}})
+	r := NewFXRates(context.Background(), FXOptions{Base: "USD", Aliases: map[string]string{"USDX": "USD"}})
 	for _, pair := range [][2]string{{"EUR", "USD"}, {"USD", "JPY"}, {"USD", "CNH"}, {"GBP", "USD"}} {
 		points := make([]FXPoint, 5000)
 		for i := range points {

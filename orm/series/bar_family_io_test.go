@@ -86,7 +86,7 @@ func TestQuestInsertUsesFamilyColumnsAndNulls(t *testing.T) {
 			return pgconn.NewCommandTag("INSERT 0 1"), nil
 		}}
 		row := &orm.DataSeries{Sid: ins.ID, TimeMS: 60_000, Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0, "my_ext": 7.0}}
-		if n, err := On(storage.NewQueries(db)).insertOHLCVRowsLocked(fam, "1m", []*orm.DataSeries{row}); err != nil || n != 1 {
+		if n, err := On(storage.NewQueries(db)).insertOHLCVRowsLocked(context.Background(), fam, "1m", []*orm.DataSeries{row}); err != nil || n != 1 {
 			t.Fatalf("%s: insert n=%d err=%v", name, n, err)
 		}
 		cols := append([]string{"sid", "ts"}, fam.FieldNames()...)
@@ -199,7 +199,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	// Below half of a table's rows: sranges already hide them, no rewrite.
 	db := newDB()
 	q := ormCatalog.On(storage.NewQueries(db)).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
-	if err := On(q).DelKLines("1m", map[int32]bool{crypto.ID: true}); err != nil {
+	if err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{crypto.ID: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(db.Read, []string{"bar_crypto_1m"}) || len(destructive(db)) != 0 {
@@ -210,7 +210,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	// snapshot, so verification fails before any CTAS / RENAME / DROP.
 	db = newDB()
 	q = ormCatalog.On(storage.NewQueries(db)).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
-	err := On(q).DelKLines("1m", map[int32]bool{crypto.ID: true, stock.ID: true})
+	err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{crypto.ID: true, stock.ID: true})
 	if err == nil {
 		t.Fatal("a rewrite whose source snapshot cannot be captured succeeded")
 	}
@@ -229,7 +229,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	db.Lag["bar_stock_1m"] = 1 << 30
 	storage.Opts.Visibility.Poll = ormtest.ScriptedPoll(3)
 	q = ormCatalog.On(storage.NewQueries(db)).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
-	if err := On(q).DelKLines("1m", map[int32]bool{stock.ID: true}); err == nil {
+	if err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{stock.ID: true}); err == nil {
 		t.Fatal("delete proceeded while the table's WAL was not applied")
 	}
 	if len(db.Read) != 0 || len(destructive(db)) != 0 {
@@ -239,7 +239,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	// A sid the catalog no longer knows may live in any family: every family table is examined.
 	db = newDB()
 	q = ormCatalog.On(storage.NewQueries(db)).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
-	if err := On(q).DelKLines("1m", map[int32]bool{600: true}); err == nil {
+	if err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{600: true}); err == nil {
 		// 600 holds most of bar_crypto_1m, so its rewrite is attempted and stops at the snapshot.
 		t.Fatal("expected the crypto rewrite to stop at the snapshot")
 	}
@@ -247,7 +247,7 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	delete(db.Tables["bar_crypto_1m"], 600)
 	db.Tables["bar_crypto_1m"][crypto.ID] = 100
 	q = ormCatalog.On(storage.NewQueries(db)).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
-	if err := On(q).DelKLines("1m", map[int32]bool{777: true}); err != nil {
+	if err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{777: true}); err != nil {
 		t.Fatal(err)
 	}
 	if want := orm.BarTables("1m"); !reflect.DeepEqual(db.Read, want) {
@@ -268,7 +268,7 @@ func TestDelKLinesPgDeletesFromFamilyTables(t *testing.T) {
 		return pgconn.NewCommandTag("DELETE 1"), nil
 	}}
 	q := ormCatalog.On(storage.NewQueries(db)).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
-	if err := On(q).DelKLines("5m", map[int32]bool{stock.ID: true, future.ID: true}); err != nil {
+	if err := On(q).DelKLines(context.Background(), "5m", map[int32]bool{stock.ID: true, future.ID: true}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"DELETE FROM bar_stock_5m WHERE sid IN (12)", "DELETE FROM bar_future_5m WHERE sid IN (13)"}

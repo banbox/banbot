@@ -23,7 +23,7 @@ func TestSeriesPageByteBudgetSQLMapperStopsBeforeRetainingPartialPage(t *testing
 		return row
 	}
 	baseline := ormtest.NewInterfaceRows([][]any{makeRow(1000, "small")})
-	first, err := mapToSeriesFields(nil, "1m", fields, baseline, nil)
+	first, err := MapToSeriesFieldsWithContext(context.Background(), nil, "1m", fields, baseline, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

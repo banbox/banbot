@@ -809,34 +809,9 @@ func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *storage.Queri
 		return err
 	}
 	allocator := state.SidAllocator()
-	namespace := allocator.Namespace()
-	for _, pending := range markers {
-		if pending.marker.Namespace != "" && pending.marker.Namespace != namespace {
-			return fmt.Errorf("exsymbol recovery marker %s belongs to storage namespace %q, current namespace is %q", pending.path, pending.marker.Namespace, namespace)
-		}
-	}
-	seenKeys := make(map[string]string)
-	seenSIDs := make(map[int32]string)
-	reservations := make([]sidReservation, 0)
-	for _, pending := range markers {
-		for _, expected := range pending.marker.Rows {
-			key := orm.InstrumentKey(expected.Scope, expected.Symbol)
-			if previous, ok := seenKeys[key]; ok {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s: logical symbol %s is also present in %s", pending.path, key, previous)
-			}
-			if previous, ok := seenSIDs[expected.ID]; ok {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s: sid %d is also present in %s", pending.path, expected.ID, previous)
-			}
-			seenKeys[key] = pending.path
-			seenSIDs[expected.ID] = pending.path
-			if err := state.validateReservedSymbol(expected.exSymbol()); err != nil {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s: %w", pending.path, err)
-			}
-			reservations = append(reservations, sidReservation{
-				key: key,
-				id:  expected.ID,
-			})
-		}
+	reservations, err := planMarkerReservations(state, allocator.Namespace(), markers)
+	if err != nil {
+		return err
 	}
 	// Reserve every marker identity before checking WAL visibility. An
 	// unresolved row is still an in-flight SID assignment and must not be
@@ -849,83 +824,164 @@ func reconcilePendingExSymbolMarkersLocked(ctx context.Context, q *storage.Queri
 	}
 	for _, pending := range markers {
 		path, marker := pending.path, pending.marker
-		confirmed := true
-		foreign := false
-		visible := make([]*orm.Instrument, 0, len(marker.Rows))
-		unresolved := make([]ExSymbolRecoveryRow, 0, len(marker.Rows))
-		replayable := make([]ExSymbolRecoveryRow, 0, len(marker.Rows))
-		for _, expected := range marker.Rows {
-			item, err := questInstrumentBySID(ctx, q, expected.ID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				confirmed = false
-				unresolved = append(unresolved, expected)
-				if exSymbolRecoveryRowNeedsReplay(expected) {
-					replayable = append(replayable, expected)
-				}
-				continue
-			}
-			if err != nil {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, expected.ID, err)
-			}
-			if !expected.matches(item) {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: metadata conflict", path, expected.ID)
-			}
-			visible = append(visible, item)
+		scan, err := scanMarkerRows(ctx, q, path, marker)
+		if err != nil {
+			return err
 		}
-		if len(unresolved) > 0 {
-			ready, err := waitForExSymbolRecoveryRows(ctx, q, unresolved)
-			if err != nil {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s: wait for missing rows: %w", path, err)
-			}
-			if !ready && len(replayable) > 0 {
-				if err := replayMissingExSymbolRows(ctx, q, marker, replayable, compactProcessLockRootForAllocator(allocator)); err != nil {
-					return err
-				}
-				ready, err = waitForExSymbolRecoveryRows(ctx, q, unresolved)
-				if err != nil {
-					return fmt.Errorf("reconcile exsymbol recovery marker %s: wait after replay: %w", path, err)
-				}
-			}
-			if ready {
-				missingVisible := true
-				for _, expected := range unresolved {
-					item, err := questInstrumentBySID(ctx, q, expected.ID)
-					if errors.Is(err, pgx.ErrNoRows) {
-						missingVisible = false
-						continue
-					}
-					if err != nil {
-						return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, expected.ID, err)
-					}
-					if !expected.matches(item) {
-						return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: metadata conflict", path, expected.ID)
-					}
-					visible = append(visible, item)
-				}
-				if missingVisible && !foreign {
-					confirmed = true
-				}
-			}
-		}
-		for _, item := range visible {
-			if err := state.validateReservedSymbol(item); err != nil {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, item.ID, err)
-			}
-			if err := allocator.markSIDConfirmed(orm.InstrumentKey(item.Scope, item.Symbol), item.ID); err != nil {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, item.ID, err)
-			}
-			if err := state.cacheExSymbolChecked(item); err != nil {
-				return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, item.ID, err)
-			}
-		}
-		if confirmed {
-			if err := removePendingExSymbolMarker(q.RecoverySync(), path); err != nil {
+		if len(scan.unresolved) > 0 {
+			if err := awaitMarkerRows(ctx, q, allocator, path, marker, &scan); err != nil {
 				return err
 			}
-			if err := removeSharedSIDReservations(q.RecoverySync(), allocator, marker.Rows); err != nil {
-				return fmt.Errorf("remove shared exsymbol recovery rows: %w", err)
+		}
+		if err := cacheVisibleMarkerRows(state, allocator, path, scan.visible); err != nil {
+			return err
+		}
+		if scan.confirmed {
+			if err := retireMarker(q, allocator, path, marker); err != nil {
+				return err
 			}
 		}
+	}
+	return nil
+}
+
+// planMarkerReservations validates a set of pending markers against the current namespace and catalog and
+// returns the SID reservations they stand for. It reads no storage: a marker of another namespace, a logical
+// symbol or sid that two markers share, or a row that conflicts with the catalog fails the whole set.
+func planMarkerReservations(state *Catalog, namespace string, markers []pendingExSymbolMarker) ([]sidReservation, error) {
+	for _, pending := range markers {
+		if pending.marker.Namespace != "" && pending.marker.Namespace != namespace {
+			return nil, fmt.Errorf("exsymbol recovery marker %s belongs to storage namespace %q, current namespace is %q", pending.path, pending.marker.Namespace, namespace)
+		}
+	}
+	seenKeys := make(map[string]string)
+	seenSIDs := make(map[int32]string)
+	reservations := make([]sidReservation, 0)
+	for _, pending := range markers {
+		for _, expected := range pending.marker.Rows {
+			key := orm.InstrumentKey(expected.Scope, expected.Symbol)
+			if previous, ok := seenKeys[key]; ok {
+				return nil, fmt.Errorf("reconcile exsymbol recovery marker %s: logical symbol %s is also present in %s", pending.path, key, previous)
+			}
+			if previous, ok := seenSIDs[expected.ID]; ok {
+				return nil, fmt.Errorf("reconcile exsymbol recovery marker %s: sid %d is also present in %s", pending.path, expected.ID, previous)
+			}
+			seenKeys[key] = pending.path
+			seenSIDs[expected.ID] = pending.path
+			if err := state.validateReservedSymbol(expected.exSymbol()); err != nil {
+				return nil, fmt.Errorf("reconcile exsymbol recovery marker %s: %w", pending.path, err)
+			}
+			reservations = append(reservations, sidReservation{
+				key: key,
+				id:  expected.ID,
+			})
+		}
+	}
+	return reservations, nil
+}
+
+// markerScan is what one pass over a marker's rows found in the instrument table.
+type markerScan struct {
+	confirmed  bool                  // every row is visible and matches
+	visible    []*orm.Instrument     // rows already visible, matching the marker
+	unresolved []ExSymbolRecoveryRow // rows not visible yet
+	replayable []ExSymbolRecoveryRow // unresolved rows whose insert never happened
+}
+
+// scanMarkerRows reads every row of a marker by sid. A missing row is unresolved, never an error: WAL
+// visibility is asynchronous, so a first empty read proves nothing.
+func scanMarkerRows(ctx context.Context, q *storage.Queries, path string, marker exSymbolRecoveryMarker) (markerScan, error) {
+	scan := markerScan{
+		confirmed:  true,
+		visible:    make([]*orm.Instrument, 0, len(marker.Rows)),
+		unresolved: make([]ExSymbolRecoveryRow, 0, len(marker.Rows)),
+		replayable: make([]ExSymbolRecoveryRow, 0, len(marker.Rows)),
+	}
+	for _, expected := range marker.Rows {
+		item, err := questInstrumentBySID(ctx, q, expected.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			scan.confirmed = false
+			scan.unresolved = append(scan.unresolved, expected)
+			if exSymbolRecoveryRowNeedsReplay(expected) {
+				scan.replayable = append(scan.replayable, expected)
+			}
+			continue
+		}
+		if err != nil {
+			return scan, fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, expected.ID, err)
+		}
+		if !expected.matches(item) {
+			return scan, fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: metadata conflict", path, expected.ID)
+		}
+		scan.visible = append(scan.visible, item)
+	}
+	return scan, nil
+}
+
+// awaitMarkerRows waits for the unresolved rows of a marker to become visible, replaying the ones that were
+// never inserted when the wait times out. Rows that turn visible join scan.visible, and the marker counts as
+// confirmed only when all of them are. A timeout is not an error: the marker stays for a later pass.
+func awaitMarkerRows(ctx context.Context, q *storage.Queries, allocator *SIDAllocator, path string, marker exSymbolRecoveryMarker, scan *markerScan) error {
+	ready, err := waitForExSymbolRecoveryRows(ctx, q, scan.unresolved)
+	if err != nil {
+		return fmt.Errorf("reconcile exsymbol recovery marker %s: wait for missing rows: %w", path, err)
+	}
+	if !ready && len(scan.replayable) > 0 {
+		if err := replayMissingExSymbolRows(ctx, q, marker, scan.replayable, compactProcessLockRootForAllocator(allocator)); err != nil {
+			return err
+		}
+		ready, err = waitForExSymbolRecoveryRows(ctx, q, scan.unresolved)
+		if err != nil {
+			return fmt.Errorf("reconcile exsymbol recovery marker %s: wait after replay: %w", path, err)
+		}
+	}
+	if !ready {
+		return nil
+	}
+	missingVisible := true
+	for _, expected := range scan.unresolved {
+		item, err := questInstrumentBySID(ctx, q, expected.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			missingVisible = false
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, expected.ID, err)
+		}
+		if !expected.matches(item) {
+			return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: metadata conflict", path, expected.ID)
+		}
+		scan.visible = append(scan.visible, item)
+	}
+	if missingVisible {
+		scan.confirmed = true
+	}
+	return nil
+}
+
+// cacheVisibleMarkerRows publishes the rows a marker confirmed to the catalog and marks their SIDs confirmed.
+func cacheVisibleMarkerRows(state *Catalog, allocator *SIDAllocator, path string, visible []*orm.Instrument) error {
+	for _, item := range visible {
+		if err := state.validateReservedSymbol(item); err != nil {
+			return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, item.ID, err)
+		}
+		if err := allocator.markSIDConfirmed(orm.InstrumentKey(item.Scope, item.Symbol), item.ID); err != nil {
+			return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, item.ID, err)
+		}
+		if err := state.cacheExSymbolChecked(item); err != nil {
+			return fmt.Errorf("reconcile exsymbol recovery marker %s sid %d: %w", path, item.ID, err)
+		}
+	}
+	return nil
+}
+
+// retireMarker removes a fully confirmed marker and its shared reservations.
+func retireMarker(q *storage.Queries, allocator *SIDAllocator, path string, marker exSymbolRecoveryMarker) error {
+	if err := removePendingExSymbolMarker(q.RecoverySync(), path); err != nil {
+		return err
+	}
+	if err := removeSharedSIDReservations(q.RecoverySync(), allocator, marker.Rows); err != nil {
+		return fmt.Errorf("remove shared exsymbol recovery rows: %w", err)
 	}
 	return nil
 }

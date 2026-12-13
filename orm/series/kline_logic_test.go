@@ -1,6 +1,7 @@
 package series
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -26,7 +27,7 @@ func TestRefreshAggPgReturnsRepairedWindow(t *testing.T) {
 		}
 		return pgconn.NewCommandTag("INSERT 0 2"), nil
 	}}
-	start, end, err := On(storagetest.TestQueries(t, db, false)).refreshAggPg(orm.BarFamilyByName(orm.BarFamilyCrypto), orm.NewKlineAgg("5m", "1m", "", "", "", "", ""), sid, base, base+900_000, "", 0)
+	start, end, err := On(storagetest.TestQueries(t, db, false)).refreshAggPg(context.Background(), orm.BarFamilyByName(orm.BarFamilyCrypto), orm.NewKlineAgg("5m", "1m", "", "", "", "", ""), sid, base, base+900_000, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

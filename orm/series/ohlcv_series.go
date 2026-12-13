@@ -162,7 +162,7 @@ func (q Store) Read(ctx context.Context, req ReadRequest) ([]*orm.DataSeries, *e
 	q.Queries = q.WithReadContext(ctx)
 	exs := req.Ins
 	if req.Raw {
-		return q.readStored(req, req.reverse())
+		return q.readStored(ctx, req, req.reverse())
 	}
 	options, optionsErr := q.RequireExplicitKlineRuntime()
 	if optionsErr != nil {
@@ -173,14 +173,14 @@ func (q Store) Read(ctx context.Context, req ReadRequest) ([]*orm.DataSeries, *e
 		return nil, err
 	}
 	if coverage == nil {
-		return q.readStored(req, req.reverse())
+		return q.readStored(ctx, req, req.reverse())
 	}
 	read := func(readStartMS, readEndMS int64, readLimit int, readWithUnFinish,
 		reverse bool,
 	) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 		part := req
 		part.StartMS, part.EndMS, part.Limit, part.WithUnfinished = readStartMS, readEndMS, readLimit, readWithUnFinish
-		rows, readErr := q.readStored(part, reverse)
+		rows, readErr := q.readStored(ctx, part, reverse)
 		return nil, rows, readErr
 	}
 	_, rows, err := readHistoricalCoverageSeriesWithOptions(coverage, exs, req.TimeFrame, req.StartMS, req.EndMS, req.Limit,
@@ -190,114 +190,171 @@ func (q Store) Read(ctx context.Context, req ReadRequest) ([]*orm.DataSeries, *e
 
 // readStored reads the raw (pre-coverage-adjustment) series. An aggregated timeframe is resampled from its
 // stored sub-timeframe, which needs the full OHLCV columns even when the caller projects only some of them.
-func (q Store) readStored(req ReadRequest, revRead bool) ([]*orm.DataSeries, *errs.Error) {
+func (q Store) readStored(ctx context.Context, req ReadRequest, revRead bool) ([]*orm.DataSeries, *errs.Error) {
 	fam := req.Ins.BarFamily()
 	requested := fam.ResolveFields(req.Fields)
 	queryFields, widened := aggregationQueryFields(fam, req.TimeFrame, req.Fields)
 	req.Fields = queryFields
-	rows, err := q.readStoredCore(req, revRead)
+	rows, err := q.readStoredCore(ctx, req, revRead)
 	if err == nil && widened {
 		projectSeriesFields(rows, requested)
 	}
 	return rows, err
 }
 
-func (q Store) readStoredCore(req ReadRequest, revRead bool) ([]*orm.DataSeries, *errs.Error) {
+// storedReadPlan is the resolved window of one stored read: the bounds of the table read, what the coverage
+// policy allows and how the result is completed. It needs no database access.
+type storedReadPlan struct {
+	fields  []string
+	tfMSecs int64
+	cal     *calendar.Calendar
+	// startMs/finishEndMS bound the table read (narrowed to the physical coverage when that is bounded).
+	startMs, finishEndMS int64
+	// endMs is the end of the window after default resolution, maxEndMs the end the caller asked for.
+	endMs, maxEndMs int64
+	// unFinishMS is the bar the clock is in when the unfinished bar was asked for.
+	unFinishMS int64
+	// boundedReverse says a reverse read has a lower bound (a start was given or the physical coverage bounds it).
+	boundedReverse   bool
+	listingPrefix    historicalListingPrefix
+	hasListingPrefix bool
+	// empty: the physical coverage leaves nothing to read.
+	empty bool
+}
+
+// planStoredRead resolves the window of a stored read of req: default bounds, the unfinished bar, the historical
+// coverage policy and the listing prefix proof. It does not read the database.
+func (q Store) planStoredRead(req ReadRequest, revRead bool) (*storedReadPlan, *errs.Error) {
 	exs, timeframe, startMs, endMs, limit, withUnFinish := req.Ins, req.TimeFrame, req.StartMS, req.EndMS, req.Limit, req.WithUnfinished
-	fields := exs.BarFamily().ResolveFields(req.Fields)
-	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
-	boundedReverse := revRead && startMs > 0
+	plan := &storedReadPlan{fields: exs.BarFamily().ResolveFields(req.Fields)}
+	plan.tfMSecs = int64(utils2.TFToSecs(timeframe) * 1000)
+	tfMSecs := plan.tfMSecs
+	plan.boundedReverse = revRead && startMs > 0
 	options := q.KlineRuntimeOptions()
-	cal := catalog.On(q.Queries).CalendarOf(exs)
+	plan.cal = catalog.On(q.Queries).CalendarOf(exs)
+	cal := plan.cal
 	startMs, endMs = ParseDownArgsCal(cal, tfMSecs, startMs, endMs, limit, withUnFinish, options.Now())
-	maxEndMs := endMs
+	plan.endMs, plan.maxEndMs = endMs, endMs
 	finishEndMS := cal.Bind(tfMSecs).Align(endMs)
-	unFinishMS := int64(0)
 	if withUnFinish {
 		curMs := options.Now()
-		unFinishMS = cal.Bind(tfMSecs).Align(curMs)
-		if finishEndMS > unFinishMS {
-			finishEndMS = unFinishMS
+		plan.unFinishMS = cal.Bind(tfMSecs).Align(curMs)
+		if finishEndMS > plan.unFinishMS {
+			finishEndMS = plan.unFinishMS
 		}
 	}
 	coverage := HistoricalCoverageForQueryWithOptions(exs.Symbol, options)
 	coverageOptions := coverageQueryOptionsFromKline(options)
 	consumerIntervals := historicalCoverageIntervalsWithOptions(coverage, exs.Symbol, timeframe, startMs, finishEndMS, coverageOptions)
-	var listingPrefix historicalListingPrefix
-	var hasListingPrefix bool
-	listingPrefix, hasListingPrefix = legacyListingPrefixProofWithOptions(
+	plan.listingPrefix, plan.hasListingPrefix = legacyListingPrefixProofWithOptions(
 		coverage, exs, timeframe, startMs, consumerIntervals, coverageOptions, q.Exchange)
 	physicalStart, physicalStop, physicalBound, coverageErr := historicalPhysicalCoverageBoundsWithListingPrefixWithOptions(
-		coverage, exs.Symbol, timeframe, startMs, finishEndMS, hasListingPrefix, coverageOptions)
+		coverage, exs.Symbol, timeframe, startMs, finishEndMS, plan.hasListingPrefix, coverageOptions)
 	if coverageErr != nil {
 		return nil, coverageErr
 	}
 	if physicalBound {
 		if physicalStop <= physicalStart {
-			return nil, nil
+			plan.empty = true
+			return plan, nil
 		}
 		startMs, finishEndMS = physicalStart, physicalStop
+		plan.boundedReverse = true
 	}
-	rows, subTF, err := q.querySeriesRows(exs, timeframe, fields, startMs, finishEndMS, limit,
-		revRead, boundedReverse || physicalBound)
+	plan.startMs, plan.finishEndMS = startMs, finishEndMS
+	return plan, nil
+}
+
+// restoreListingPrefix prepends the 1m rows of the listing bucket that precede the stored bars, when the plan
+// proved them and rows starts the bucket. subTF is the stored sub-timeframe rows were read from ("" if none).
+func (q Store) restoreListingPrefix(ctx context.Context, plan *storedReadPlan, req ReadRequest, rows []*orm.DataSeries, subTF string) ([]*orm.DataSeries, *errs.Error) {
+	exs, timeframe := req.Ins, req.TimeFrame
+	prefix := plan.listingPrefix
+	if !plan.hasListingPrefix || prefix.minuteStartMS >= prefix.storageStartMS ||
+		!shouldRestoreHistoricalListingPrefix(timeframe, subTF, prefix, rows) {
+		return rows, nil
+	}
+	queryStorageTF := subTF
+	if queryStorageTF == "" {
+		queryStorageTF = timeframe
+	}
+	if queryStorageTF != prefix.storageTF {
+		return nil, errs.NewMsg(core.ErrBadConfig,
+			"historical listing prefix storage mismatch for %s %s: query=%s proof=%s",
+			exs.Symbol, timeframe, queryStorageTF, prefix.storageTF)
+	}
+	minuteRows, minuteSubTF, listingErr := q.querySeriesRows(ctx, exs, "1m", plan.fields,
+		prefix.minuteStartMS, prefix.storageStartMS, 0, false, true)
+	if listingErr != nil {
+		return nil, listingErr
+	}
+	if minuteSubTF != "" {
+		return nil, errs.NewMsg(core.ErrBadConfig,
+			"historical listing prefix for %s resolved 1m through %s", exs.Symbol, minuteSubTF)
+	}
+	return prependHistoricalListingPrefix(exs, prefix, minuteRows, rows, q.Exchange)
+}
+
+// resampleStoredRows builds the requested timeframe from rows read from its stored sub-timeframe subTF and drops
+// the last bar when it is not complete. Rows of a stored timeframe (subTF "") pass through.
+func resampleStoredRows(exs *orm.Instrument, timeframe, subTF string, rows []*orm.DataSeries, tfMSecs int64, cal *calendar.Calendar) ([]*orm.DataSeries, *errs.Error) {
+	if subTF == "" || len(rows) == 0 {
+		return rows, nil
+	}
+	fromTFMS := int64(utils2.TFToSecs(subTF) * 1000)
+	rows, lastFinish, err := orm.ResampleDataSeries(exs, timeframe, rows, nil, tfMSecs, 0, fromTFMS, cal, false)
+	if err != nil {
+		return nil, errs.New(core.ErrInvalidBars, err)
+	}
+	if !lastFinish && len(rows) > 0 {
+		rows = rows[:len(rows)-1]
+	}
+	return rows, nil
+}
+
+// limitSeriesRows keeps the newest limit rows of a reverse read and the oldest limit rows of a forward one.
+func limitSeriesRows(rows []*orm.DataSeries, limit int, revRead bool) []*orm.DataSeries {
+	if len(rows) > limit && limit > 0 {
+		if revRead {
+			return rows[len(rows)-limit:]
+		}
+		return rows[:limit]
+	}
+	return rows
+}
+
+func (q Store) readStoredCore(ctx context.Context, req ReadRequest, revRead bool) ([]*orm.DataSeries, *errs.Error) {
+	plan, planErr := q.planStoredRead(req, revRead)
+	if planErr != nil {
+		return nil, planErr
+	}
+	if plan.empty {
+		return nil, nil
+	}
+	exs, timeframe := req.Ins, req.TimeFrame
+	rows, subTF, err := q.querySeriesRows(ctx, exs, timeframe, plan.fields, plan.startMs, plan.finishEndMS, req.Limit,
+		revRead, plan.boundedReverse)
 	if err != nil {
 		return nil, err
 	}
 	if revRead {
 		slices.Reverse(rows)
 	}
-	if hasListingPrefix && listingPrefix.minuteStartMS < listingPrefix.storageStartMS &&
-		shouldRestoreHistoricalListingPrefix(timeframe, subTF, listingPrefix, rows) {
-		queryStorageTF := subTF
-		if queryStorageTF == "" {
-			queryStorageTF = timeframe
-		}
-		if queryStorageTF != listingPrefix.storageTF {
-			return nil, errs.NewMsg(core.ErrBadConfig,
-				"historical listing prefix storage mismatch for %s %s: query=%s proof=%s",
-				exs.Symbol, timeframe, queryStorageTF, listingPrefix.storageTF)
-		}
-		minuteRows, minuteSubTF, listingErr := q.querySeriesRows(exs, "1m", fields,
-			listingPrefix.minuteStartMS, listingPrefix.storageStartMS, 0, false, true)
-		if listingErr != nil {
-			return nil, listingErr
-		}
-		if minuteSubTF != "" {
-			return nil, errs.NewMsg(core.ErrBadConfig,
-				"historical listing prefix for %s resolved 1m through %s", exs.Symbol, minuteSubTF)
-		}
-		rows, listingErr = prependHistoricalListingPrefix(exs, listingPrefix, minuteRows, rows, q.Exchange)
-		if listingErr != nil {
-			return nil, listingErr
-		}
+	if rows, err = q.restoreListingPrefix(ctx, plan, req, rows, subTF); err != nil {
+		return nil, err
 	}
-	if subTF != "" && len(rows) > 0 {
-		fromTFMS := int64(utils2.TFToSecs(subTF) * 1000)
-		var lastFinish bool
-		var err_ error
-		rows, lastFinish, err_ = orm.ResampleDataSeries(exs, timeframe, rows, nil, tfMSecs, 0, fromTFMS, cal, false)
-		if err_ != nil {
-			return nil, errs.New(core.ErrInvalidBars, err_)
-		}
-		if !lastFinish && len(rows) > 0 {
-			rows = rows[:len(rows)-1]
-		}
+	if rows, err = resampleStoredRows(exs, timeframe, subTF, rows, plan.tfMSecs, plan.cal); err != nil {
+		return nil, err
 	}
-	if len(rows) > limit && limit > 0 {
-		if revRead {
-			rows = rows[len(rows)-limit:]
-		} else {
-			rows = rows[:limit]
-		}
-	}
-	if len(rows) == 0 && maxEndMs-endMs > tfMSecs {
+	rows = limitSeriesRows(rows, req.Limit, revRead)
+	if len(rows) == 0 && plan.maxEndMs-plan.endMs > plan.tfMSecs {
 		next := req
-		next.Fields, next.StartMS, next.EndMS = fields, endMs, maxEndMs
-		return q.readStored(next, revRead)
-	} else if withUnFinish && len(rows) > 0 && cal.Bind(tfMSecs).Next(rows[len(rows)-1].TimeMS) == unFinishMS {
-		unbar, _, _ := getUnFinish(q.Queries, exs.ID, timeframe, unFinishMS, cal.Bind(tfMSecs).BarEnd(unFinishMS), "query")
+		next.Fields, next.StartMS, next.EndMS = plan.fields, plan.endMs, plan.maxEndMs
+		return q.readStored(ctx, next, revRead)
+	} else if req.WithUnfinished && len(rows) > 0 && plan.cal.Bind(plan.tfMSecs).Next(rows[len(rows)-1].TimeMS) == plan.unFinishMS {
+		unbar, _, _ := getUnFinish(ctx, q.Queries, exs.ID, timeframe, plan.unFinishMS, plan.cal.Bind(plan.tfMSecs).BarEnd(plan.unFinishMS), "query")
 		if unbar != nil {
-			rows = append(rows, orm.NewDataSeriesFromKline(exs, timeframe, unbar, nil, false, false, cal))
+			rows = append(rows, orm.NewDataSeriesFromKline(exs, timeframe, unbar, nil, false, false, plan.cal))
 		}
 	}
 	return rows, nil
@@ -316,11 +373,11 @@ func shouldRestoreHistoricalListingPrefix(timeframe, subTF string, prefix histor
 		(rows[0].TimeMS == prefix.bucketStartMS || rows[0].TimeMS == prefix.storageStartMS)
 }
 
-func (q Store) QuerySeriesBatch(exsMap map[int32]*orm.Instrument, timeframe string, startMs, endMs int64, limit int, handle func(int32, []*orm.DataSeries)) *errs.Error {
-	return q.QuerySeriesBatchFields(exsMap, timeframe, nil, startMs, endMs, limit, handle)
+func (q Store) QuerySeriesBatch(ctx context.Context, exsMap map[int32]*orm.Instrument, timeframe string, startMs, endMs int64, limit int, handle func(int32, []*orm.DataSeries)) *errs.Error {
+	return q.QuerySeriesBatchFields(ctx, exsMap, timeframe, nil, startMs, endMs, limit, handle)
 }
 
-func (q Store) QuerySeriesBatchFields(exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*orm.DataSeries)) *errs.Error {
+func (q Store) QuerySeriesBatchFields(ctx context.Context, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*orm.DataSeries)) *errs.Error {
 	if len(exsMap) == 0 {
 		return nil
 	}
@@ -337,7 +394,7 @@ func (q Store) QuerySeriesBatchFields(exsMap map[int32]*orm.Instrument, timefram
 		for _, value := range sids {
 			sid := int32(value)
 			exs := exsMap[sid]
-			rows, err := q.Read(q.SeriesReadContext(), ReadRequest{Ins: exs, TimeFrame: timeframe, Fields: fields,
+			rows, err := q.Read(ctx, ReadRequest{Ins: exs, TimeFrame: timeframe, Fields: fields,
 				StartMS: startMs, EndMS: endMs, Limit: limit})
 			if err != nil {
 				return err
@@ -346,12 +403,12 @@ func (q Store) QuerySeriesBatchFields(exsMap map[int32]*orm.Instrument, timefram
 		}
 		return nil
 	}
-	return q.querySeriesBatchFieldsRaw(exsMap, timeframe, fields, startMs, endMs, limit, handle)
+	return q.querySeriesBatchFieldsRaw(ctx, exsMap, timeframe, fields, startMs, endMs, limit, handle)
 }
 
 // querySeriesBatchFieldsRaw reads the batch family by family (one query per family table) and hands the
 // instruments over in ascending sid order.
-func (q Store) querySeriesBatchFieldsRaw(exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*orm.DataSeries)) *errs.Error {
+func (q Store) querySeriesBatchFieldsRaw(ctx context.Context, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*orm.DataSeries)) *errs.Error {
 	groups := make(map[*orm.BarFamily]map[int32]*orm.Instrument)
 	for sid, exs := range exsMap {
 		fam := exs.BarFamily()
@@ -362,7 +419,7 @@ func (q Store) querySeriesBatchFieldsRaw(exsMap map[int32]*orm.Instrument, timef
 	}
 	if len(groups) == 1 {
 		for fam := range groups {
-			return q.querySeriesBatchFamily(fam, exsMap, timeframe, fields, startMs, endMs, limit, handle)
+			return q.querySeriesBatchFamily(ctx, fam, exsMap, timeframe, fields, startMs, endMs, limit, handle)
 		}
 	}
 	collected := make(map[int32][]*orm.DataSeries, len(exsMap))
@@ -371,7 +428,7 @@ func (q Store) querySeriesBatchFieldsRaw(exsMap map[int32]*orm.Instrument, timef
 		if len(group) == 0 {
 			continue
 		}
-		if err := q.querySeriesBatchFamily(fam, group, timeframe, fields, startMs, endMs, limit, func(sid int32, rows []*orm.DataSeries) {
+		if err := q.querySeriesBatchFamily(ctx, fam, group, timeframe, fields, startMs, endMs, limit, func(sid int32, rows []*orm.DataSeries) {
 			collected[sid] = rows
 		}); err != nil {
 			return err
@@ -388,7 +445,7 @@ func (q Store) querySeriesBatchFieldsRaw(exsMap map[int32]*orm.Instrument, timef
 	return nil
 }
 
-func (q Store) querySeriesBatchFamily(fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*orm.DataSeries)) *errs.Error {
+func (q Store) querySeriesBatchFamily(ctx context.Context, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, endMs int64, limit int, handle func(int32, []*orm.DataSeries)) *errs.Error {
 	requested := fam.ResolveFields(fields)
 	fields, widened := aggregationQueryFields(fam, timeframe, fields)
 	if widened {
@@ -411,10 +468,10 @@ func (q Store) querySeriesBatchFamily(fam *orm.BarFamily, exsMap map[int32]*orm.
 			finishEndMS = unFinishMS
 		}
 	}
-	return q.SeriesBackend().QuerySeriesBatch(q.Queries, fam, exsMap, timeframe, fields, startMs, finishEndMS, tfMSecs, handle)
+	return q.SeriesBackend().QuerySeriesBatch(ctx, q.Queries, fam, exsMap, timeframe, fields, startMs, finishEndMS, tfMSecs, handle)
 }
 
-func (q Store) querySeriesBatchQuest(fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, finishEndMS, tfMSecs int64, handle func(int32, []*orm.DataSeries)) *errs.Error {
+func (q Store) querySeriesBatchQuest(ctx context.Context, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, finishEndMS, tfMSecs int64, handle func(int32, []*orm.DataSeries)) *errs.Error {
 	sidTA := make([]string, 0, len(exsMap))
 	for _, exs := range exsMap {
 		sidTA = append(sidTA, fmt.Sprintf("%v", exs.ID))
@@ -424,37 +481,37 @@ func (q Store) querySeriesBatchQuest(fam *orm.BarFamily, exsMap map[int32]*orm.I
 select cast(ts as long)/1000,%s from $tbl
 where ts >= cast(%v as timestamp) and ts < cast(%v as timestamp) and sid in (%v)
 order by sid,ts`, klineSelectProjection(fields, true), startMs*1000, finishEndMS*1000, sidText)
-	subTF, pgRows, err_ := queryHyper(q.Queries, fam, timeframe, sql, 0)
+	subTF, pgRows, err_ := queryHyper(ctx, q.Queries, fam, timeframe, sql, 0)
 	return handleSeriesBatchFieldsWithQuery(q.Queries, fam, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
 }
 
-func (q Store) UpdateSeries(exs *orm.Instrument, timeFrame string, startMS, endMS int64, rows []*orm.DataSeries, aggBig bool, skipHoles ...bool) *errs.Error {
+func (q Store) UpdateSeries(ctx context.Context, exs *orm.Instrument, timeFrame string, startMS, endMS int64, rows []*orm.DataSeries, aggBig bool, skipHoles ...bool) *errs.Error {
 	if _, err := q.RequireKlineRuntimeOptions(); err != nil {
 		return err
 	}
 	if _, err := normalizeOHLCVSeries(rows, exs.ID); err != nil {
 		return err
 	}
-	return q.UpdateKRange(exs, timeFrame, startMS, endMS, aggBig, skipHoles...)
+	return q.UpdateKRange(ctx, exs, timeFrame, startMS, endMS, aggBig, skipHoles...)
 }
 
-func (q Store) GetSeries(exs *orm.Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
-	return q.GetSeriesFields(exs, timeFrame, nil, startMS, endMS, limit, withUnFinish)
+func (q Store) GetSeries(ctx context.Context, exs *orm.Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
+	return q.GetSeriesFields(ctx, exs, timeFrame, nil, startMS, endMS, limit, withUnFinish)
 }
 
 // GetPhysicalSeriesFields is used by the feeder's internal canonical physical
 // timeframe loader. It accepts only the immutable PhysicalBars proof for the
 // requested storage timeframe; ordinary strategy reads remain Bars-gated.
-func (q Store) GetPhysicalSeriesFields(exs *orm.Instrument, timeFrame string, fields []string,
+func (q Store) GetPhysicalSeriesFields(ctx context.Context, exs *orm.Instrument, timeFrame string, fields []string,
 	startMS, endMS int64, limit int, withUnFinish bool,
 ) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
-	return q.GetPhysicalSeriesFieldsForConsumer(exs, timeFrame, fields, timeFrame,
+	return q.GetPhysicalSeriesFieldsForConsumer(ctx, exs, timeFrame, fields, timeFrame,
 		startMS, endMS, limit, withUnFinish)
 }
 
 // GetPhysicalSeriesFieldsForConsumer permits an internal physical loader to
 // use the extension tail only when its logical consumer is covered too.
-func (q Store) GetPhysicalSeriesFieldsForConsumer(exs *orm.Instrument, timeFrame string, fields []string,
+func (q Store) GetPhysicalSeriesFieldsForConsumer(ctx context.Context, exs *orm.Instrument, timeFrame string, fields []string,
 	consumerTimeframe string, startMS, endMS int64, limit int, withUnFinish bool,
 ) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	options, optionsErr := q.RequireExplicitKlineRuntime()
@@ -463,7 +520,7 @@ func (q Store) GetPhysicalSeriesFieldsForConsumer(exs *orm.Instrument, timeFrame
 	}
 	coverage := HistoricalCoverageForQueryWithOptions(exs.Symbol, options)
 	if coverage == nil {
-		return q.getSeriesFieldsRaw(exs, timeFrame, fields, startMS, endMS, limit, withUnFinish)
+		return q.getSeriesFieldsRaw(ctx, exs, timeFrame, fields, startMS, endMS, limit, withUnFinish)
 	}
 	storageTF, err := PhysicalKlineStorageTimeframe(timeFrame)
 	if err != nil {
@@ -489,12 +546,12 @@ func (q Store) GetPhysicalSeriesFieldsForConsumer(exs *orm.Instrument, timeFrame
 		intervals, func(readStartMS, readEndMS int64, readLimit int, readWithUnFinish, reverse bool) (
 			[]*orm.AdjInfo, []*orm.DataSeries, *errs.Error,
 		) {
-			return q.getSeriesFieldsRawMode(exs, timeFrame, fields, readStartMS, readEndMS,
+			return q.getSeriesFieldsRawMode(ctx, exs, timeFrame, fields, readStartMS, readEndMS,
 				readLimit, readWithUnFinish, reverse)
 		})
 }
 
-func (q Store) GetSeriesFields(exs *orm.Instrument, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
+func (q Store) GetSeriesFields(ctx context.Context, exs *orm.Instrument, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	options, optionsErr := q.RequireExplicitKlineRuntime()
 	if optionsErr != nil {
 		return nil, nil, optionsErr
@@ -504,17 +561,17 @@ func (q Store) GetSeriesFields(exs *orm.Instrument, timeFrame string, fields []s
 		return nil, nil, err
 	}
 	if coverage == nil {
-		return q.getSeriesFieldsRaw(exs, timeFrame, fields, startMS, endMS, limit, withUnFinish)
+		return q.getSeriesFieldsRaw(ctx, exs, timeFrame, fields, startMS, endMS, limit, withUnFinish)
 	}
 	read := func(startMS, endMS int64, limit int, withUnFinish, reverse bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
-		return q.getSeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit, withUnFinish, reverse)
+		return q.getSeriesFieldsRawMode(ctx, exs, timeFrame, fields, startMS, endMS, limit, withUnFinish, reverse)
 	}
 	return readHistoricalCoverageSeriesWithOptions(coverage, exs, timeFrame, startMS, endMS, limit, withUnFinish,
 		read, coverageQueryOptionsFromKline(options), q.Exchange)
 }
 
-func (q Store) getSeriesFieldsRaw(exs *orm.Instrument, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
-	return q.getSeriesFieldsRawMode(exs, timeFrame, fields, startMS, endMS, limit, withUnFinish,
+func (q Store) getSeriesFieldsRaw(ctx context.Context, exs *orm.Instrument, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
+	return q.getSeriesFieldsRawMode(ctx, exs, timeFrame, fields, startMS, endMS, limit, withUnFinish,
 		startMS == 0 && limit > 0)
 }
 
@@ -525,26 +582,26 @@ func (q Store) getSeriesFieldsRaw(exs *orm.Instrument, timeFrame string, fields 
 // segment by segment from the contract of each segment, and every row carries its segment in Adj. Any other
 // instrument is read from its own table, with the segments of its line when it has factors. A query without a
 // catalog consults the factors of continuous series only, because it has no cache to make the lookup free.
-func (q Store) getSeriesFieldsRawMode(exs *orm.Instrument, timeFrame string, fields []string,
+func (q Store) getSeriesFieldsRawMode(ctx context.Context, exs *orm.Instrument, timeFrame string, fields []string,
 	startMS, endMS int64, limit int, withUnFinish, reverse bool,
 ) ([]*orm.AdjInfo, []*orm.DataSeries, *errs.Error) {
 	var line *orm.FactorLine
 	// Combined is populated from banexg.Market.Combined at the symbol boundary.
 	if exs.Combined || (q.Queries != nil && q.SymbolSrc != nil) {
 		var err *errs.Error
-		if line, err = adjust.On(q.Queries).GetFactorLine(context.Background(), exs.ID); err != nil {
+		if line, err = adjust.On(q.Queries).GetFactorLine(ctx, exs.ID); err != nil {
 			return nil, nil, err
 		}
 	}
 	if line.Empty() && !exs.Combined {
-		rows, err := q.readStored(ReadRequest{Ins: exs, TimeFrame: timeFrame, Fields: fields, StartMS: startMS, EndMS: endMS,
+		rows, err := q.readStored(ctx, ReadRequest{Ins: exs, TimeFrame: timeFrame, Fields: fields, StartMS: startMS, EndMS: endMS,
 			Limit: limit, WithUnfinished: withUnFinish}, reverse)
 		return nil, rows, err
 	}
 	nowMS := q.KlineRuntimeOptions().Now()
 	adjs := openEndedSegments(line.Segments(core.AdjFront, nowMS, nowMS))
 	if !exs.Combined && !line.Continuous() {
-		rows, err := q.readStored(ReadRequest{Ins: exs, TimeFrame: timeFrame, Fields: fields, StartMS: startMS, EndMS: endMS,
+		rows, err := q.readStored(ctx, ReadRequest{Ins: exs, TimeFrame: timeFrame, Fields: fields, StartMS: startMS, EndMS: endMS,
 			Limit: limit, WithUnfinished: withUnFinish}, reverse)
 		return adjs, rows, err
 	}
@@ -570,7 +627,7 @@ func (q Store) getSeriesFieldsRawMode(exs *orm.Instrument, timeFrame string, fie
 			}
 		}
 	}
-	rows, err := q.GetAdjSeriesFieldsMode(adjs, timeFrame, fields, startMS, endMS, limit,
+	rows, err := q.GetAdjSeriesFieldsMode(ctx, adjs, timeFrame, fields, startMS, endMS, limit,
 		withUnFinish, reverse, q.readStored)
 	if err != nil {
 		return nil, nil, err
@@ -607,18 +664,17 @@ func BindSeriesTarget(rows []*orm.DataSeries, exs *orm.Instrument) []*orm.DataSe
 	return out
 }
 
-func (q Store) GetAdjSeries(adjs []*orm.AdjInfo, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.DataSeries, *errs.Error) {
-	return q.GetAdjSeriesFields(adjs, timeFrame, nil, startMS, endMS, limit, withUnFinish)
+func (q Store) GetAdjSeries(ctx context.Context, adjs []*orm.AdjInfo, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.DataSeries, *errs.Error) {
+	return q.GetAdjSeriesFields(ctx, adjs, timeFrame, nil, startMS, endMS, limit, withUnFinish)
 }
 
-func (q Store) GetAdjSeriesFields(adjs []*orm.AdjInfo, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.DataSeries, *errs.Error) {
+func (q Store) GetAdjSeriesFields(ctx context.Context, adjs []*orm.AdjInfo, timeFrame string, fields []string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.DataSeries, *errs.Error) {
 	if _, err := q.RequireExplicitKlineRuntime(); err != nil {
 		return nil, err
 	}
-	ctx := q.SeriesReadContext()
-	return q.GetAdjSeriesFieldsMode(adjs, timeFrame, fields, startMS, endMS, limit, withUnFinish,
+	return q.GetAdjSeriesFieldsMode(ctx, adjs, timeFrame, fields, startMS, endMS, limit, withUnFinish,
 		startMS == 0 && limit > 0,
-		func(req ReadRequest, reverse bool) ([]*orm.DataSeries, *errs.Error) {
+		func(ctx context.Context, req ReadRequest, reverse bool) ([]*orm.DataSeries, *errs.Error) {
 			if reverse {
 				req.StartMS = 0
 			}
@@ -627,9 +683,9 @@ func (q Store) GetAdjSeriesFields(adjs []*orm.AdjInfo, timeFrame string, fields 
 }
 
 // readFunc reads one segment of a stitched series; reverse says the newest rows of the window are wanted.
-type readFunc func(req ReadRequest, reverse bool) ([]*orm.DataSeries, *errs.Error)
+type readFunc func(ctx context.Context, req ReadRequest, reverse bool) ([]*orm.DataSeries, *errs.Error)
 
-func (q Store) GetAdjSeriesFieldsMode(adjs []*orm.AdjInfo, timeFrame string, fields []string,
+func (q Store) GetAdjSeriesFieldsMode(ctx context.Context, adjs []*orm.AdjInfo, timeFrame string, fields []string,
 	startMS, endMS int64, limit int, withUnFinish, revRead bool, read readFunc,
 ) ([]*orm.DataSeries, *errs.Error) {
 	if len(adjs) == 0 {
@@ -650,7 +706,7 @@ func (q Store) GetAdjSeriesFieldsMode(adjs []*orm.AdjInfo, timeFrame string, fie
 		}
 		start := max(f.StartMS, startMS)
 		stop := min(f.StopMS, endMS)
-		rows, err := read(ReadRequest{Ins: f.Instrument, TimeFrame: timeFrame, Fields: fields, StartMS: start, EndMS: stop,
+		rows, err := read(ctx, ReadRequest{Ins: f.Instrument, TimeFrame: timeFrame, Fields: fields, StartMS: start, EndMS: stop,
 			Limit: limit, WithUnfinished: withUnFinish}, revRead)
 		if err != nil {
 			return nil, err
@@ -678,16 +734,16 @@ func (q Store) GetAdjSeriesFieldsMode(adjs []*orm.AdjInfo, timeFrame string, fie
 	return result, nil
 }
 
-func (q Store) querySeriesRows(exs *orm.Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
+func (q Store) querySeriesRows(ctx context.Context, exs *orm.Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
 	limit int, revRead, boundedReverse bool,
 ) ([]*orm.DataSeries, string, *errs.Error) {
-	return q.SeriesBackend().QuerySeriesRows(q.Queries, exs, timeframe, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
+	return q.SeriesBackend().QuerySeriesRows(ctx, q.Queries, exs, timeframe, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
 }
 
-func (q Store) querySeriesRowsPg(exs *orm.Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
+func (q Store) querySeriesRowsPg(ctx context.Context, exs *orm.Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
 	limit int, revRead, boundedReverse bool,
 ) ([]*orm.DataSeries, string, *errs.Error) {
-	rows, subTF, err := q.querySeriesPg(exs, timeframe, fields, startMs, finishEndMS, limit,
+	rows, subTF, err := q.querySeriesPg(ctx, exs, timeframe, fields, startMs, finishEndMS, limit,
 		revRead, boundedReverse)
 	if err != nil {
 		return nil, "", storage.NewDbErr(core.ErrDbReadFail, err)
@@ -695,7 +751,7 @@ func (q Store) querySeriesRowsPg(exs *orm.Instrument, timeframe string, fields [
 	return rows, subTF, nil
 }
 
-func (q Store) querySeriesRowsQuest(exs *orm.Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
+func (q Store) querySeriesRowsQuest(ctx context.Context, exs *orm.Instrument, timeframe string, fields []string, startMs, finishEndMS int64,
 	limit int, revRead, boundedReverse bool,
 ) ([]*orm.DataSeries, string, *errs.Error) {
 	fam := exs.BarFamily()
@@ -721,15 +777,15 @@ select cast(ts as long)/1000,%s from $tbl
 where sid=%d and ts >= cast(%v as timestamp) and ts < cast(%v as timestamp)
 order by ts`, projection, exs.ID, startMs*1000, finishEndMS*1000)
 	}
-	subTF, pgRows, err_ := queryHyper(q.Queries, fam, timeframe, sql, limit)
-	rows, err_ := MapToSeriesFieldsWithContext(q.SeriesReadContext(), exs, timeframe, fields, pgRows, err_)
+	subTF, pgRows, err_ := queryHyper(ctx, q.Queries, fam, timeframe, sql, limit)
+	rows, err_ := MapToSeriesFieldsWithContext(ctx, exs, timeframe, fields, pgRows, err_)
 	if err_ != nil {
 		return nil, "", storage.NewDbErr(core.ErrDbReadFail, err_)
 	}
 	return rows, subTF, nil
 }
 
-func (q Store) querySeriesPg(exs *orm.Instrument, timeframe string, fields []string, startMs, endMs int64,
+func (q Store) querySeriesPg(ctx context.Context, exs *orm.Instrument, timeframe string, fields []string, startMs, endMs int64,
 	limit int, revRead, boundedReverse bool,
 ) ([]*orm.DataSeries, string, error) {
 	tblName, subTF, rate := orm.ResolveBarTable(exs.BarFamily(), timeframe)
@@ -754,8 +810,8 @@ func (q Store) querySeriesPg(exs *orm.Instrument, timeframe string, fields []str
 	if limit > 0 {
 		sql += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	pgRows, err := q.DB.Query(context.Background(), sql)
-	rows, err := MapToSeriesFieldsWithContext(q.SeriesReadContext(), exs, timeframe, fields, pgRows, err)
+	pgRows, err := q.DB.Query(ctx, sql)
+	rows, err := MapToSeriesFieldsWithContext(ctx, exs, timeframe, fields, pgRows, err)
 	return rows, subTF, err
 }
 
@@ -777,7 +833,7 @@ func klineSelectProjection(fields []string, includeSID bool) string {
 	return strings.Join(cols, ",")
 }
 
-func (q Store) querySeriesBatchPg(fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, finishEndMS, tfMSecs int64, handle func(int32, []*orm.DataSeries)) *errs.Error {
+func (q Store) querySeriesBatchPg(ctx context.Context, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, timeframe string, fields []string, startMs, finishEndMS, tfMSecs int64, handle func(int32, []*orm.DataSeries)) *errs.Error {
 	sidTA := make([]string, 0, len(exsMap))
 	for _, exs := range exsMap {
 		sidTA = append(sidTA, storage.Itoa(int64(exs.ID)))
@@ -787,7 +843,7 @@ func (q Store) querySeriesBatchPg(fam *orm.BarFamily, exsMap map[int32]*orm.Inst
 	sql := fmt.Sprintf(`SELECT time,%s FROM %s
 WHERE %s AND sid IN (%s)
 ORDER BY sid, time`, klineSelectProjection(fields, true), tblName, buildPgTimeFilter(startMs, finishEndMS), sidText)
-	pgRows, err_ := q.DB.Query(context.Background(), sql)
+	pgRows, err_ := q.DB.Query(ctx, sql)
 	return handleSeriesBatchFieldsWithQuery(q.Queries, fam, exsMap, timeframe, fields, tfMSecs, subTF, pgRows, err_, handle)
 }
 
@@ -866,14 +922,6 @@ func handleSeriesBatchFieldsWithQuery(q *storage.Queries, fam *orm.BarFamily, ex
 		handle(sid, seriesArr)
 	}
 	return nil
-}
-
-func mapToSeries(exs *orm.Instrument, timeframe string, pgRows pgx.Rows, err_ error) ([]*orm.DataSeries, error) {
-	return mapToSeriesFields(exs, timeframe, orm.DefaultKlineFields(), pgRows, err_)
-}
-
-func mapToSeriesFields(exs *orm.Instrument, timeframe string, fields []string, pgRows pgx.Rows, err_ error) ([]*orm.DataSeries, error) {
-	return MapToSeriesFieldsWithContext(context.Background(), exs, timeframe, fields, pgRows, err_)
 }
 
 func MapToSeriesFieldsWithContext(ctx context.Context, exs *orm.Instrument, timeframe string, fields []string, pgRows pgx.Rows, err_ error) ([]*orm.DataSeries, error) {
@@ -987,7 +1035,7 @@ func (q Store) insertPlain(ctx context.Context, req InsertRequest) (int64, *errs
 		return 0, storage.NewDbErr(core.ErrDbExecFail, lockErr)
 	}
 	defer unlock()
-	return q.insertOHLCVRowsLockedContext(ctx, fam, req.TimeFrame, values)
+	return q.insertOHLCVRowsLocked(ctx, fam, req.TimeFrame, values)
 }
 
 // insertRegistered writes the rows of an instrument and records the written range.
@@ -1027,7 +1075,7 @@ func (q Store) insertRegistered(ctx context.Context, req InsertRequest) (int64, 
 	}
 	defer unit.Rollback(ctx)
 	write := unit.Write
-	num, err := On(write).insertOHLCVRowsLockedContext(ctx, exs.BarFamily(), timeFrame, values)
+	num, err := On(write).insertOHLCVRowsLocked(ctx, exs.BarFamily(), timeFrame, values)
 	if err != nil {
 		return num, err
 	}
@@ -1041,27 +1089,23 @@ func (q Store) insertRegistered(ctx context.Context, req InsertRequest) (int64, 
 }
 
 // insertOHLCVRows writes rows of one instrument family into its table of timeFrame.
-func (q Store) insertOHLCVRows(fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
-	return q.SeriesBackend().InsertRows(q.Queries, fam, timeFrame, rows)
+func (q Store) insertOHLCVRows(ctx context.Context, fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
+	return q.SeriesBackend().InsertRows(ctx, q.Queries, fam, timeFrame, rows)
 }
 
 // insertOHLCVRowsLeased writes rows under the shared lease of the target table, which keeps a table swap from
 // replacing it in the middle of the write.
-func (q Store) insertOHLCVRowsLeased(fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
-	unlock, lockErr := q.TableReadLock(context.Background(), fam.Table(timeFrame))
+func (q Store) insertOHLCVRowsLeased(ctx context.Context, fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
+	unlock, lockErr := q.TableReadLock(ctx, fam.Table(timeFrame))
 	if lockErr != nil {
 		return 0, storage.NewDbErr(core.ErrDbExecFail, lockErr)
 	}
 	defer unlock()
-	return q.insertOHLCVRowsLocked(fam, timeFrame, rows)
+	return q.insertOHLCVRowsLocked(ctx, fam, timeFrame, rows)
 }
 
 // insertOHLCVRowsLocked writes rows while the caller holds the target table read lock.
-func (q Store) insertOHLCVRowsLocked(fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
-	return q.insertOHLCVRowsLockedContext(context.Background(), fam, timeFrame, rows)
-}
-
-func (q Store) insertOHLCVRowsLockedContext(ctx context.Context, fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
+func (q Store) insertOHLCVRowsLocked(ctx context.Context, fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
 	return q.SeriesBackend().InsertRowsLocked(ctx, q.Queries, fam, timeFrame, rows)
 }
 
@@ -1130,10 +1174,6 @@ func (q Store) insertOHLCVSeriesPgContext(ctx context.Context, fam *orm.BarFamil
 		return n, nil
 	}
 	return insertOHLCVSeriesPgTxContext(ctx, q.DB, fam, timeFrame, rows)
-}
-
-func insertOHLCVSeriesPgTx(db storage.DBTX, fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {
-	return insertOHLCVSeriesPgTxContext(context.Background(), db, fam, timeFrame, rows)
 }
 
 func insertOHLCVSeriesPgTxContext(ctx context.Context, db storage.DBTX, fam *orm.BarFamily, timeFrame string, rows []*orm.DataSeries) (int64, *errs.Error) {

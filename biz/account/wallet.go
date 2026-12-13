@@ -1,6 +1,7 @@
 package account
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"math"
@@ -117,6 +118,7 @@ func (w *VenueBalances) nowMS() int64 {
 // walletEnv is what a wallet reads of its runtime: the catalog, markets, clock, prices, configuration and the
 // dashboard it publishes balance changes to. The runtime builds it (see bindWalletOf).
 type WalletEnv struct {
+	Context  context.Context // runtime lifetime; the lazy loads of the stored FX rates run under it
 	Symbols  *ormCatalog.Catalog
 	Markets  *exgmarket.Markets
 	Contract bool // the account's wallet follows the contract model (see accountTradesContracts)
@@ -162,7 +164,7 @@ func (w *VenueBalances) Bind(env WalletEnv) {
 	if env.Storage != nil && env.Symbols != nil {
 		// Pairs no instrument of the run prices fall back to the stored fx_rate series (or the data venue's
 		// BASE/QUOTE daily close), as of the runtime clock.
-		rates := refdata.NewFXRates(refdata.FXOptions{Base: w.base, Loader: refdata.NewFXStoreLoader(
+		rates := refdata.NewFXRates(env.Context, refdata.FXOptions{Base: w.base, Loader: refdata.NewFXStoreLoader(
 			ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(env.Storage)), env.Symbols, refdata.FXStoreOptions{})})
 		w.fx.Series = func(from, to string) (float64, bool) {
 			return rates.Rate(from, to, w.nowMS())

@@ -1,6 +1,7 @@
 package download
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -22,7 +23,9 @@ func TestExchangeDependentEntriesRejectNil(t *testing.T) {
 			return err
 		}},
 		{name: "SymbolState.GetExSymbol", call: func() *errs.Error { _, err := ormCatalog.NewCatalog().ResolveExchange(nil, "BTC/USDT"); return err }},
-		{name: "InitListDatesWithExchange", call: func() *errs.Error { return InitListDatesWithExchange(ormCatalog.NewCatalog(), nil) }},
+		{name: "InitListDatesWithExchange", call: func() *errs.Error {
+			return InitListDatesWithExchange(context.Background(), ormCatalog.NewCatalog(), nil)
+		}},
 	}
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {
@@ -48,7 +51,7 @@ func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 	}
 	query := ormCatalog.On(storagetest.TestQueriesOn(t, storage, &ormtest.SetAggRulesDBStub{Item: input})).WithCatalog(state)
 	inputs := map[int32]*orm.Instrument{input.ID: input}
-	if err := EnsureListDates(query, exchange, inputs, nil); err != nil {
+	if err := EnsureListDates(context.Background(), query, exchange, inputs, nil); err != nil {
 		t.Fatal(err)
 	}
 	if input.ListMs != 0 {
@@ -87,16 +90,16 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 	}
 	sess := storagetest.TestQueriesOn(t, storage, &ormtest.SetAggRulesDBStub{Item: explicitInput})
 
-	if err := EnsureListDatesWithStateAndOptions(sess, explicitState, exchange, explicitMap, nil, storagetest.TestKlineOptions(storage)); err != nil {
+	if err := EnsureListDatesWithStateAndOptions(context.Background(), sess, explicitState, exchange, explicitMap, nil, storagetest.TestKlineOptions(storage)); err != nil {
 		t.Fatal(err)
 	}
 	// each state belongs to its own master: the stored row of sid 11 there is that state's instrument
 	defaultSess := storagetest.TestQueriesOn(t, storage, &ormtest.SetAggRulesDBStub{Item: defaultInput})
-	if err := EnsureListDatesWithStateAndOptions(defaultSess, defaultState, exchange, defaultMap, nil, storagetest.TestKlineOptions(storage)); err != nil {
+	if err := EnsureListDatesWithStateAndOptions(context.Background(), defaultSess, defaultState, exchange, defaultMap, nil, storagetest.TestKlineOptions(storage)); err != nil {
 		t.Fatal(err)
 	}
 	// Without a symbol state there is no catalog to publish listing dates into.
-	if err := EnsureListDatesWithStateAndOptions(sess, nil, exchange, map[int32]*orm.Instrument{sid: defaultInput}, nil, storagetest.TestKlineOptions(storage)); err == nil {
+	if err := EnsureListDatesWithStateAndOptions(context.Background(), sess, nil, exchange, map[int32]*orm.Instrument{sid: defaultInput}, nil, storagetest.TestKlineOptions(storage)); err == nil {
 		t.Fatal("listing-date discovery without a symbol state was accepted")
 	}
 	if got := exchange.Calls.Load(); got != 2 {
@@ -138,7 +141,7 @@ func TestEnsureListDatesDoesNotUpdateReplacementCatalog(t *testing.T) {
 	db := &ormtest.SetAggRulesDBStub{Item: oldItem}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		done <- EnsureListDatesWithStateAndOptions(storagetest.TestQueriesOn(t, storage, db), state, exchange, map[int32]*orm.Instrument{oldItem.ID: oldItem}, nil, storagetest.TestKlineOptions(storage))
+		done <- EnsureListDatesWithStateAndOptions(context.Background(), storagetest.TestQueriesOn(t, storage, db), state, exchange, map[int32]*orm.Instrument{oldItem.ID: oldItem}, nil, storagetest.TestKlineOptions(storage))
 	}()
 	<-started
 	newItem := &orm.Instrument{ID: oldItem.ID + 1, Scope: "test", Kind: orm.KindSpot, Symbol: "NEW/USDT", Base: "NEW", Quote: "USDT"}

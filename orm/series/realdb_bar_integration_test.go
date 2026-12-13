@@ -190,7 +190,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 
 			// 2. sranges are recorded under the family table.
 			table := fam.Table("1m")
-			if s, e := On(sess).GetKlineRange(ins.ID, "1m"); s != times[0] || e != stopMS {
+			if s, e := On(sess).GetKlineRange(context.Background(), ins.ID, "1m"); s != times[0] || e != stopMS {
 				t.Fatalf("1m range = %d-%d, want %d-%d", s, e, times[0], stopMS)
 			}
 			if tbls := storagetest.RealDBSRangeTables(t, ctx, sess, ins.ID); !tbls[table] {
@@ -238,7 +238,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 						}
 					}
 				}
-				if s, e := On(sess).GetKlineRange(ins.ID, tf); s != order[0] || e != insCal.Bind(tfMS).Next(order[len(order)-1]) {
+				if s, e := On(sess).GetKlineRange(context.Background(), ins.ID, tf); s != order[0] || e != insCal.Bind(tfMS).Next(order[len(order)-1]) {
 					t.Fatalf("%s range = %d-%d, want %d-%d", tf, s, e, order[0], insCal.Bind(tfMS).Next(order[len(order)-1]))
 				}
 			}
@@ -279,13 +279,13 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 				unStart = lastMS + ormtest.TestMinMS // the wall-clock minute after the close has no bar; use a cached one
 			}
 			unbar := &banexg.Kline{Time: unStart, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 7, Quote: 70, BuyVolume: 3, TradeNum: 9}
-			if err := On(sess).SetUnfinish(ins.ID, "1m", unStart+30_000, unbar); err != nil {
+			if err := On(sess).SetUnfinish(ctx, ins.ID, "1m", unStart+30_000, unbar); err != nil {
 				t.Fatalf("set unfinished: %v", err)
 			}
 			var cached *banexg.Kline
 			deadline := time.Now().Add(20 * time.Second)
 			for {
-				bar, _, _, uErr := On(sess).queryUnfinish(ins.ID, "1m", unStart)
+				bar, _, _, uErr := On(sess).queryUnfinish(ctx, ins.ID, "1m", unStart)
 				if uErr == nil && bar != nil {
 					cached = bar
 					break
@@ -309,7 +309,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 					t.Fatalf("query with the unfinished bar = %d rows, %v: %+v", len(withUn), qErr, withUn)
 				}
 			}
-			if err := On(sess).DelKLineUn(ins.ID, "1m"); err != nil {
+			if err := On(sess).DelKLineUn(context.Background(), ins.ID, "1m"); err != nil {
 				t.Fatalf("delete unfinished: %v", err)
 			}
 
@@ -329,10 +329,10 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			legacyOpts := options
 			legacyOpts.NowMS = klines[9].Time + ormtest.TestMinMS
 			legacySess := sess.WithKlineRuntimeOptions(legacyOpts)
-			if n, err := On(legacySess).InsertKLinesAuto("1m", ins, klines, false); err != nil || n != 10 {
+			if n, err := On(legacySess).InsertKLinesAuto(ctx, "1m", ins, klines, false); err != nil || n != 10 {
 				t.Fatalf("legacy insert: n=%d err=%v", n, err)
 			}
-			back, err := On(legacySess).QueryOHLCV(ins, "1m", legacyStart, legacyStart+10*ormtest.TestMinMS, 0, false)
+			back, err := On(legacySess).QueryOHLCV(ctx, ins, "1m", legacyStart, legacyStart+10*ormtest.TestMinMS, 0, false)
 			if err != nil || len(back) != 10 {
 				t.Fatalf("legacy query: %d bars, %v", len(back), err)
 			}
@@ -376,11 +376,11 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 
 			// 6. The batch read serves the instrument from its family table.
 			var batch []*orm.DataSeries
-			if err := On(legacySess).QuerySeriesBatch(map[int32]*orm.Instrument{ins.ID: ins}, "1m", legacyStart, legacyStart+10*ormtest.TestMinMS, 0,
+			if err := On(legacySess).QuerySeriesBatch(ctx, map[int32]*orm.Instrument{ins.ID: ins}, "1m", legacyStart, legacyStart+10*ormtest.TestMinMS, 0,
 				func(sid int32, rows []*orm.DataSeries) { batch = rows }); err != nil || len(batch) != 10 {
 				t.Fatalf("batch read: %d rows, %v", len(batch), err)
 			}
-			if calc, err := On(legacySess).CalcKLineRanges("1m", map[int32]bool{ins.ID: true}); err != nil || calc[ins.ID][0] != times[0] {
+			if calc, err := On(legacySess).CalcKLineRanges(ctx, "1m", map[int32]bool{ins.ID: true}); err != nil || calc[ins.ID][0] != times[0] {
 				t.Fatalf("CalcKLineRanges = %v, %v", calc, err)
 			}
 
@@ -452,7 +452,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 	options := ormStorage.NewKlineRuntimeOptions(nil, nil, int64(1_720_000_000_000), storage)
 	sess := ormCatalog.On(q).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(options).WithExchange(exchange)
 	var seen []int32
-	if err := On(sess).QuerySeriesBatch(exsMap, "1m", int64(1_712_000_000_000), int64(1_713_000_000_000), 0, func(sid int32, rows []*orm.DataSeries) {
+	if err := On(sess).QuerySeriesBatch(ctx, exsMap, "1m", int64(1_712_000_000_000), int64(1_713_000_000_000), 0, func(sid int32, rows []*orm.DataSeries) {
 		seen = append(seen, sid)
 		if len(rows) == 0 {
 			t.Errorf("mixed-family batch returned no rows for sid %d", sid)

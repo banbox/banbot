@@ -96,7 +96,7 @@ func TestGetKrange(t *testing.T) {
 		panic(err)
 	}
 	defer conn.Release()
-	start, stop := On(sess).GetKlineRange(12, "1m")
+	start, stop := On(sess).GetKlineRange(context.Background(), 12, "1m")
 	log.Info("krange", zap.Int64("start", start), zap.Int64("stop", stop))
 }
 
@@ -191,7 +191,7 @@ func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	}}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		_, err := On(storage.NewQueries(db).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))).insertKLinesLocked("1m", 7, []*banexg.Kline{{Time: 1_700_000_000_000}})
+		_, err := On(storage.NewQueries(db).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))).insertKLinesLocked(context.Background(), "1m", 7, []*banexg.Kline{{Time: 1_700_000_000_000}})
 		done <- err
 	}()
 	select {
@@ -249,7 +249,7 @@ func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	}}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		_, err := On(storage.NewQueries(db).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))).insertOHLCVRowsLocked(orm.BarFamilyByName(orm.BarFamilyCrypto), "1m", []*orm.DataSeries{{
+		_, err := On(storage.NewQueries(db).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))).insertOHLCVRowsLocked(context.Background(), orm.BarFamilyByName(orm.BarFamilyCrypto), "1m", []*orm.DataSeries{{
 			Sid: 7, TimeMS: 1_700_000_000_000,
 			Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0},
 		}})

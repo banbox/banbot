@@ -30,7 +30,7 @@ func (s *SchemaLockSession) QueryBool(_ context.Context, sql string, _ ...any) (
 	return s.TryLocked, nil
 }
 
-func (s *SchemaLockSession) Release(destroy bool) {
+func (s *SchemaLockSession) Release(_ context.Context, destroy bool) {
 	s.Calls = append(s.Calls, "release")
 	s.Destroyed = &destroy
 }

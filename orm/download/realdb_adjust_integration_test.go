@@ -162,7 +162,7 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	}
 
 	// 4. stored bars are raw; the segments returned with them adjust them
-	adjs, read, err := series.On(q).GetSeriesFields(ins, "1d", nil, ms(days[0]+" 00:00"), nowMS, 0, false)
+	adjs, read, err := series.On(q).GetSeriesFields(context.Background(), ins, "1d", nil, ms(days[0]+" 00:00"), nowMS, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -87,7 +87,7 @@ func LoadIntegrationSymbols() *errs.Error {
 		return ormStorage.NewDbErr(core.ErrDbReadFail, err_)
 	}
 	for _, exgID := range exchanges {
-		if err = catalog.On(sess).WithCatalog(IntegrationSymbols).LoadVenue(exgID); err != nil {
+		if err = catalog.On(sess).WithCatalog(IntegrationSymbols).LoadVenue(ctx, exgID); err != nil {
 			return err
 		}
 	}

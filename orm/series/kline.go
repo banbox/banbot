@@ -41,8 +41,8 @@ func init() {
 // QueryOHLCV queries K-lines using the legacy banexg.Kline representation.
 //
 // Deprecated: use QuerySeries, which returns DataSeries values, instead.
-func (q Store) QueryOHLCV(exs *orm.Instrument, timeframe string, startMs, endMs int64, limit int, withUnFinish bool) ([]*banexg.Kline, *errs.Error) {
-	rows, err := q.Read(context.Background(), ReadRequest{Ins: exs, TimeFrame: timeframe, StartMS: startMs, EndMS: endMs, Limit: limit, WithUnfinished: withUnFinish})
+func (q Store) QueryOHLCV(ctx context.Context, exs *orm.Instrument, timeframe string, startMs, endMs int64, limit int, withUnFinish bool) ([]*banexg.Kline, *errs.Error) {
+	rows, err := q.Read(ctx, ReadRequest{Ins: exs, TimeFrame: timeframe, StartMS: startMs, EndMS: endMs, Limit: limit, WithUnfinished: withUnFinish})
 	if err != nil {
 		return nil, err
 	}
@@ -80,9 +80,9 @@ type KlineSyncDeps struct {
 // QueryOHLCVBatch queries K-lines in batches using the legacy banexg.Kline representation.
 //
 // Deprecated: use QuerySeriesBatch, which returns DataSeries values, instead.
-func (q Store) QueryOHLCVBatch(exsMap map[int32]*orm.Instrument, timeframe string, startMs, endMs int64, limit int, handle func(int32, []*banexg.Kline)) *errs.Error {
+func (q Store) QueryOHLCVBatch(ctx context.Context, exsMap map[int32]*orm.Instrument, timeframe string, startMs, endMs int64, limit int, handle func(int32, []*banexg.Kline)) *errs.Error {
 	var projectErr *errs.Error
-	err := q.QuerySeriesBatch(exsMap, timeframe, startMs, endMs, limit, func(sid int32, rows []*orm.DataSeries) {
+	err := q.QuerySeriesBatch(ctx, exsMap, timeframe, startMs, endMs, limit, func(sid int32, rows []*orm.DataSeries) {
 		if projectErr != nil {
 			return
 		}
@@ -99,17 +99,17 @@ func (q Store) QueryOHLCVBatch(exsMap map[int32]*orm.Instrument, timeframe strin
 	return projectErr
 }
 
-func (q Store) GetKLineTimes(sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
-	return q.SeriesBackend().KLineTimes(q.Queries, sid, timeframe, startMs, endMs)
+func (q Store) GetKLineTimes(ctx context.Context, sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
+	return q.SeriesBackend().KLineTimes(ctx, q.Queries, sid, timeframe, startMs, endMs)
 }
 
-func (q Store) getKLineTimesQuest(sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
+func (q Store) getKLineTimesQuest(ctx context.Context, sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
 	tblName := q.BarTable(sid, timeframe)
 	dctSql := fmt.Sprintf(`
 select cast(ts as long)/1000 from %s
 where sid=%d and ts >= cast(%v as timestamp) and ts < cast(%v as timestamp)
 order by ts`, tblName, sid, startMs*1000, endMs*1000)
-	rows, err_ := q.DB.Query(context.Background(), dctSql)
+	rows, err_ := q.DB.Query(ctx, dctSql)
 	res, err_ := mapToItems(rows, err_, func() (*int64, []any) {
 		var t int64
 		return &t, []any{&t}
@@ -124,14 +124,14 @@ order by ts`, tblName, sid, startMs*1000, endMs*1000)
 	return resList, nil
 }
 
-func (q Store) GetKLineTimeRange(sid int32, timeframe string) (int64, int64, *errs.Error) {
-	return q.SeriesBackend().KLineTimeRange(q.Queries, sid, timeframe)
+func (q Store) GetKLineTimeRange(ctx context.Context, sid int32, timeframe string) (int64, int64, *errs.Error) {
+	return q.SeriesBackend().KLineTimeRange(ctx, q.Queries, sid, timeframe)
 }
 
-func (q Store) getKLineTimeRangeQuest(sid int32, timeframe string) (int64, int64, *errs.Error) {
+func (q Store) getKLineTimeRangeQuest(ctx context.Context, sid int32, timeframe string) (int64, int64, *errs.Error) {
 	tblName := q.BarTable(sid, timeframe)
 	sql := fmt.Sprintf("select min(cast(ts as long)/1000), max(cast(ts as long)/1000) from %s where sid=%d", tblName, sid)
-	row := q.DB.QueryRow(context.Background(), sql)
+	row := q.DB.QueryRow(ctx, sql)
 	var minTime, maxTime *int64
 	if err := row.Scan(&minTime, &maxTime); err != nil {
 		return 0, 0, storage.NewDbErr(core.ErrDbReadFail, err)
@@ -142,7 +142,45 @@ func (q Store) getKLineTimeRangeQuest(sid int32, timeframe string) (int64, int64
 	return *minTime, *maxTime, nil
 }
 
-func (q Store) UpdateKHoles(sid int32, timeFrame string, startMS, endMS int64, isCont bool) *errs.Error {
+// planBarGaps is the pure hole plan of UpdateKHoles for a window that holds bars: the gaps between the stored bar
+// times barTimes (ascending, non-empty) and the window bounds, in calendar steps of tfMSecs. A trailing hole is
+// only recorded when the last stored bar is at least five bars behind the last closed one at nowMS (the newest
+// bars may not be published yet). unaligned lists the (previous, current) bar times that are closer than one step.
+func planBarGaps(cal *calendar.Calendar, tfMSecs int64, barTimes []int64, startMS, endMS, nowMS int64) (holes []orm.MSRange, unaligned [][2]int64) {
+	if barTimes[0] > startMS {
+		holes = append(holes, orm.MSRange{Start: startMS, Stop: barTimes[0]})
+	}
+	prevTime := barTimes[0]
+	for _, t := range barTimes[1:] {
+		next := cal.Bind(tfMSecs).Next(prevTime)
+		if t > next {
+			holes = append(holes, orm.MSRange{Start: next, Stop: t})
+		} else if t < next {
+			unaligned = append(unaligned, [2]int64{prevTime, t})
+		}
+		prevTime = t
+	}
+	next := cal.Bind(tfMSecs).Next(prevTime)
+	maxEnd := cal.Bind(tfMSecs).Prev(cal.Bind(tfMSecs).Align(nowMS))
+	if cal.Bind(tfMSecs).Count(next, maxEnd) >= 5 && endMS > next {
+		holes = append(holes, orm.MSRange{Start: next, Stop: min(endMS, maxEnd)})
+	}
+	return holes, unaligned
+}
+
+// dropTinyHoles removes the holes of at most minHole bars: a 1m gap that short is a venue artifact, not missing data.
+func dropTinyHoles(cal *calendar.Calendar, tfMSecs int64, holes []orm.MSRange, minHole int) []orm.MSRange {
+	hs := holes[:0]
+	for _, h := range holes {
+		if cal.Bind(tfMSecs).Count(h.Start, h.Stop) <= minHole {
+			continue
+		}
+		hs = append(hs, h)
+	}
+	return hs
+}
+
+func (q Store) UpdateKHoles(ctx context.Context, sid int32, timeFrame string, startMS, endMS int64, isCont bool) *errs.Error {
 	_ = isCont
 	if startMS <= 0 || endMS <= startMS {
 		return nil
@@ -152,7 +190,7 @@ func (q Store) UpdateKHoles(sid int32, timeFrame string, startMS, endMS int64, i
 		return optionsErr
 	}
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
-	barTimes, err := q.GetKLineTimes(sid, timeFrame, startMS, endMS)
+	barTimes, err := q.GetKLineTimes(ctx, sid, timeFrame, startMS, endMS)
 	if err != nil {
 		return err
 	}
@@ -170,33 +208,17 @@ func (q Store) UpdateKHoles(sid int32, timeFrame string, startMS, endMS int64, i
 		}
 		holes = append(holes, orm.MSRange{Start: startMS, Stop: endMS})
 	} else {
-		if barTimes[0] > startMS {
-			holes = append(holes, orm.MSRange{Start: startMS, Stop: barTimes[0]})
-		}
-		prevTime := barTimes[0]
-		for _, t := range barTimes[1:] {
-			next := cal.Bind(tfMSecs).Next(prevTime)
-			if t > next {
-				holes = append(holes, orm.MSRange{Start: next, Stop: t})
-			} else if t < next {
-				log.Warn("invalid timeframe or kline", zap.Int32("sid", sid), zap.String("tf", timeFrame),
-					zap.Int64("intv", (t-prevTime)/1000), zap.Int64("tfmsecs", tfMSecs/1000), zap.Int64("time", t))
-			}
-			prevTime = t
-		}
-		// The newest bars may not be published yet: a trailing hole is only recorded when the last stored bar
-		// is more than five bars behind the last closed one.
-		next := cal.Bind(tfMSecs).Next(prevTime)
-		maxEnd := cal.Bind(tfMSecs).Prev(cal.Bind(tfMSecs).Align(options.Now()))
-		if cal.Bind(tfMSecs).Count(next, maxEnd) >= 5 && endMS > next {
-			holes = append(holes, orm.MSRange{Start: next, Stop: min(endMS, maxEnd)})
+		var unaligned [][2]int64
+		holes, unaligned = planBarGaps(cal, tfMSecs, barTimes, startMS, endMS, options.Now())
+		for _, pair := range unaligned {
+			log.Warn("invalid timeframe or kline", zap.Int32("sid", sid), zap.String("tf", timeFrame),
+				zap.Int64("intv", (pair[1]-pair[0])/1000), zap.Int64("tfmsecs", tfMSecs/1000), zap.Int64("time", pair[1]))
 		}
 	}
 	// Keep only the parts where the calendar expects bars: breaks, nights, weekends and holidays are not holes.
 	holes = orm.ExpectedHoles(cal, tfMSecs, holes)
 	if len(holes) == 0 {
 		// No holes found – mark the entire window as has_data=true in one atomic call.
-		ctx := context.Background()
 		tbl := exs.BarTable(timeFrame)
 		// Reuse q so PostgreSQL callers stay inside the InsertOHLCVSeriesAuto
 		// transaction; acquiring a second connection here self-blocks on sranges.
@@ -216,17 +238,8 @@ func (q Store) UpdateKHoles(sid int32, timeFrame string, startMS, endMS int64, i
 
 	// Filter out tiny 1m holes.
 	if tfMSecs == 60000 {
-		exInfo := exchange.Info()
-		hs := holes[:0]
-		for _, h := range holes {
-			if cal.Bind(tfMSecs).Count(h.Start, h.Stop) <= exInfo.Min1mHole {
-				continue
-			}
-			hs = append(hs, h)
-		}
-		holes = hs
+		holes = dropTinyHoles(cal, tfMSecs, holes, exchange.Info().Min1mHole)
 	}
-	ctx := context.Background()
 	if err := q.rewriteHoleRangesInWindow(ctx, sid, timeFrame, startMS, endMS, holes); err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
 	}
@@ -245,35 +258,35 @@ func exactKlineHoles(barTimes []int64, tfMSecs, startMS, endMS int64) []orm.MSRa
 	return orm.BarHoles(calendar.FullDay, barTimes, tfMSecs, startMS, endMS)
 }
 
-func (q Store) RepairKlineRangeFromPhysical(sid int32, timeframe string, startMS, endMS int64) *errs.Error {
+func (q Store) RepairKlineRangeFromPhysical(ctx context.Context, sid int32, timeframe string, startMS, endMS int64) *errs.Error {
 	if startMS <= 0 || endMS <= startMS {
 		return nil
 	}
 	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
-	barTimes, err := q.GetKLineTimes(sid, timeframe, startMS, endMS)
+	barTimes, err := q.GetKLineTimes(ctx, sid, timeframe, startMS, endMS)
 	if err != nil {
 		return err
 	}
-	if err := q.rewriteHoleRangesInWindow(context.Background(), sid, timeframe, startMS, endMS,
+	if err := q.rewriteHoleRangesInWindow(ctx, sid, timeframe, startMS, endMS,
 		orm.BarHoles(ormCatalog.On(q.Queries).CalendarOf(q.SymbolByID(sid)), barTimes, tfMSecs, startMS, endMS)); err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
 }
 
-func (q Store) reconcileKlineRangeFromPhysical(sid int32, timeframe string, startMS, endMS int64) (bool, *errs.Error) {
+func (q Store) reconcileKlineRangeFromPhysical(ctx context.Context, sid int32, timeframe string, startMS, endMS int64) (bool, *errs.Error) {
 	if startMS <= 0 || endMS <= startMS {
 		return false, nil
 	}
 	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
-	barTimes, err := q.GetKLineTimes(sid, timeframe, startMS, endMS)
+	barTimes, err := q.GetKLineTimes(ctx, sid, timeframe, startMS, endMS)
 	if err != nil {
 		return false, err
 	}
 	if len(barTimes) == 0 {
 		return false, nil
 	}
-	if err := q.rewriteHoleRangesInWindow(context.Background(), sid, timeframe, startMS, endMS,
+	if err := q.rewriteHoleRangesInWindow(ctx, sid, timeframe, startMS, endMS,
 		orm.BarHoles(ormCatalog.On(q.Queries).CalendarOf(q.SymbolByID(sid)), barTimes, tfMSecs, startMS, endMS)); err != nil {
 		return false, storage.NewDbErr(core.ErrDbExecFail, err)
 	}
@@ -282,7 +295,7 @@ func (q Store) reconcileKlineRangeFromPhysical(sid int32, timeframe string, star
 
 // queryHyper runs a bar read on the table of fam that serves timeFrame ($tbl in sql): its own table for a
 // stored timeframe, otherwise the table of the stored sub-timeframe it is aggregated from (returned as subTF).
-func queryHyper(sess *storage.Queries, fam *orm.BarFamily, timeFrame, sql string, limit int, args ...interface{}) (string, pgx.Rows, error) {
+func queryHyper(ctx context.Context, sess *storage.Queries, fam *orm.BarFamily, timeFrame, sql string, limit int, args ...interface{}) (string, pgx.Rows, error) {
 	table, subTF, rate := orm.ResolveBarTable(fam, timeFrame)
 	if subTF != "" && limit > 0 && rate > 1 {
 		limit = rate * (limit + 1)
@@ -291,7 +304,7 @@ func queryHyper(sess *storage.Queries, fam *orm.BarFamily, timeFrame, sql string
 		sql += fmt.Sprintf(" limit %v", limit)
 	}
 	sql = strings.Replace(sql, "$tbl", table, 1)
-	rows, err := sess.DB.Query(context.Background(), sql, args...)
+	rows, err := sess.DB.Query(ctx, sql, args...)
 	return subTF, rows, err
 }
 
@@ -340,7 +353,7 @@ The returned error indicates that the data does not exist
 此方法两种用途：query用户查询最新数据（可能是聚合周期）；calc从子周期更新大周期的未完成bar（不可能是聚合周期）
 返回的错误表示数据不存在
 */
-func getUnFinish(sess *storage.Queries, sid int32, timeFrame string, startMS, endMS int64, mode string) (*banexg.Kline, int64, error) {
+func getUnFinish(ctx context.Context, sess *storage.Queries, sid int32, timeFrame string, startMS, endMS int64, mode string) (*banexg.Kline, int64, error) {
 	if mode != "calc" && mode != "query" {
 		panic(fmt.Sprintf("`mode` of getUnFinish must be calc/query, current: %s", mode))
 	}
@@ -356,7 +369,7 @@ func getUnFinish(sess *storage.Queries, sid int32, timeFrame string, startMS, en
 	}
 
 	// 1) Read cached unfinish (kline_un) first. Only recompute when expired.
-	cached, cachedStop, cachedExpire, err := On(sess).queryUnfinish(sid, timeFrame, startMS)
+	cached, cachedStop, cachedExpire, err := On(sess).queryUnfinish(ctx, sid, timeFrame, startMS)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, err
 	}
@@ -371,7 +384,7 @@ func getUnFinish(sess *storage.Queries, sid int32, timeFrame string, startMS, en
 	}
 
 	// 2) Recompute from smaller timeframes (15m -> 5m -> 1m ...), then write back with expire_ms.
-	bar, stopMS, err := calcUnfinishFromSubs(sess, sid, timeFrame, startMS, barEndMS, nowMS)
+	bar, stopMS, err := calcUnfinishFromSubs(ctx, sess, sid, timeFrame, startMS, barEndMS, nowMS)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -384,20 +397,19 @@ func getUnFinish(sess *storage.Queries, sid int32, timeFrame string, startMS, en
 	if stopMS <= 0 {
 		stopMS = nowMS
 	}
-	if err2 := On(sess).SetUnfinish(sid, timeFrame, stopMS, bar); err2 != nil {
+	if err2 := On(sess).SetUnfinish(ctx, sid, timeFrame, stopMS, bar); err2 != nil {
 		log.Warn("set unfinish fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("err", err2.Short()))
 	}
 	return bar, stopMS, nil
 }
 
-func (q Store) queryUnfinish(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	return q.SeriesBackend().QueryUnfinish(q.Queries, sid, timeFrame, barStartMS)
+func (q Store) queryUnfinish(ctx context.Context, sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
+	return q.SeriesBackend().QueryUnfinish(ctx, q.Queries, sid, timeFrame, barStartMS)
 }
 
-func (q Store) queryUnfinishQuest(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
+func (q Store) queryUnfinishQuest(ctx context.Context, sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
 	unlock := q.LockCompactTableRead("kline_un_q")
 	defer unlock()
-	ctx := context.Background()
 	row := q.DB.QueryRow(ctx, `SELECT cast(coalesce(bar_ts, ts) as long)/1000, open, high, low, close, volume, quote, buy_volume, trade_num, stop_ms, expire_ms
 FROM (SELECT * FROM kline_un_q
   LATEST BY sid, timeframe WHERE sid = $1 AND timeframe = $2)
@@ -449,20 +461,20 @@ func unfinishChain(timeFrame string) []string {
 	}
 }
 
-func queryKlinesRange(sess *storage.Queries, sid int32, timeFrame string, startMS, endMS int64) ([]*banexg.Kline, error) {
+func queryKlinesRange(ctx context.Context, sess *storage.Queries, sid int32, timeFrame string, startMS, endMS int64) ([]*banexg.Kline, error) {
 	if startMS <= 0 || endMS <= startMS {
 		return nil, nil
 	}
-	return On(sess).SeriesBackend().QueryKlinesRange(sess, sid, timeFrame, startMS, endMS)
+	return On(sess).SeriesBackend().QueryKlinesRange(ctx, sess, sid, timeFrame, startMS, endMS)
 }
 
-func queryKlinesRangeQuest(sess *storage.Queries, sid int32, timeFrame string, startMS, endMS int64) ([]*banexg.Kline, error) {
+func queryKlinesRangeQuest(ctx context.Context, sess *storage.Queries, sid int32, timeFrame string, startMS, endMS int64) ([]*banexg.Kline, error) {
 	fam := On(sess).BarFamilyOf(sid)
 	sql := fmt.Sprintf(`
 select cast(ts as long)/1000,%s from $tbl
 where sid=%d and ts >= cast(%v as timestamp) and ts < cast(%v as timestamp)
 order by ts`, klineSelectProjection(fam.Names, false), sid, startMS*1000, endMS*1000)
-	subTF, rows, err_ := queryHyper(sess, fam, timeFrame, sql, 0)
+	subTF, rows, err_ := queryHyper(ctx, sess, fam, timeFrame, sql, 0)
 	klines, err := mapToKlines(fam, rows, err_)
 	if err != nil {
 		return nil, err
@@ -482,7 +494,7 @@ order by ts`, klineSelectProjection(fam.Names, false), sid, startMS*1000, endMS*
 	return klines, nil
 }
 
-func calcUnfinishFromSubs(sess *storage.Queries, sid int32, timeFrame string, startMS, endMS, nowMS int64) (*banexg.Kline, int64, error) {
+func calcUnfinishFromSubs(ctx context.Context, sess *storage.Queries, sid int32, timeFrame string, startMS, endMS, nowMS int64) (*banexg.Kline, int64, error) {
 	chain := unfinishChain(timeFrame)
 	if len(chain) == 0 {
 		return nil, 0, nil
@@ -498,7 +510,7 @@ func calcUnfinishFromSubs(sess *storage.Queries, sid int32, timeFrame string, st
 		if winEnd <= curStart {
 			continue
 		}
-		klines, err := queryKlinesRange(sess, sid, tf, curStart, winEnd)
+		klines, err := queryKlinesRange(ctx, sess, sid, tf, curStart, winEnd)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -519,7 +531,7 @@ func calcUnfinishFromSubs(sess *storage.Queries, sid int32, timeFrame string, st
 	smallMSecs := int64(utils2.TFToSecs(smallTF) * 1000)
 	unStart := cal.Bind(smallMSecs).Align(nowMS)
 	if unStart >= curStart && unStart < endMS {
-		unbar, unTo, _, err := On(sess).queryUnfinish(sid, smallTF, unStart)
+		unbar, unTo, _, err := On(sess).queryUnfinish(ctx, sid, smallTF, unStart)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, 0, err
 		}
@@ -553,20 +565,19 @@ func calcUnfinishFromSubs(sess *storage.Queries, sid int32, timeFrame string, st
 	return res, lastToMS, nil
 }
 
-func (q Store) SetUnfinish(sid int32, tf string, endMS int64, bar *banexg.Kline) *errs.Error {
+func (q Store) SetUnfinish(ctx context.Context, sid int32, tf string, endMS int64, bar *banexg.Kline) *errs.Error {
 	options, optionsErr := q.RequireKlineRuntimeOptions()
 	if optionsErr != nil {
 		return optionsErr
 	}
-	return q.SeriesBackend().SetUnfinish(q.Queries, sid, tf, endMS, bar, options)
+	return q.SeriesBackend().SetUnfinish(ctx, q.Queries, sid, tf, endMS, bar, options)
 }
 
-func (q Store) setUnfinishQuest(sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
+func (q Store) setUnfinishQuest(ctx context.Context, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
 	unlock := q.LockCompactTableRead("kline_un_q")
 	defer unlock()
 	// The cache entry expires at the next wall-clock minute: unrelated to any market's sessions.
 	expireMS := calendar.FullDay.Bind(60000).Align(options.Now()) + 60000
-	ctx := context.Background()
 	ts, err := q.ReserveMetadataVersions(ctx, "kline_un_q", 1, time.Time{})
 	if err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
@@ -588,7 +599,7 @@ InsertKLines
 Only batch insert K-lines. To update associated information simultaneously, please use InsertKLinesAuto
 只批量插入K线，如需同时更新关联信息，请使用InsertKLinesAuto
 */
-func (q Store) InsertKLines(timeFrame string, sid int32, arr []*banexg.Kline) (int64, *errs.Error) {
+func (q Store) InsertKLines(ctx context.Context, timeFrame string, sid int32, arr []*banexg.Kline) (int64, *errs.Error) {
 	arrLen := len(arr)
 	if arrLen == 0 {
 		return 0, nil
@@ -597,13 +608,12 @@ func (q Store) InsertKLines(timeFrame string, sid int32, arr []*banexg.Kline) (i
 		return 0, err
 	}
 	fam := q.BarFamilyOf(sid)
-	ctx := context.Background()
 	unlock, lockErr := q.TableReadLock(ctx, fam.Table(timeFrame))
 	if lockErr != nil {
 		return 0, storage.NewDbErr(core.ErrDbExecFail, lockErr)
 	}
 	defer unlock()
-	return q.insertKLinesLocked(timeFrame, sid, arr)
+	return q.insertKLinesLocked(ctx, timeFrame, sid, arr)
 }
 
 // klineRows maps legacy K-lines of one instrument to rows of its bar family: the columns fed by a Kline member
@@ -624,7 +634,7 @@ func klineRows(fam *orm.BarFamily, sid int32, arr []*banexg.Kline) []*orm.DataSe
 }
 
 // insertKLinesLocked writes rows while the caller holds the target table read lock.
-func (q Store) insertKLinesLocked(timeFrame string, sid int32, arr []*banexg.Kline) (int64, *errs.Error) {
+func (q Store) insertKLinesLocked(ctx context.Context, timeFrame string, sid int32, arr []*banexg.Kline) (int64, *errs.Error) {
 	arrLen := len(arr)
 	if arrLen == 0 {
 		return 0, nil
@@ -634,7 +644,7 @@ func (q Store) insertKLinesLocked(timeFrame string, sid int32, arr []*banexg.Kli
 	log.Debug("insert klines", zap.String("tf", timeFrame), zap.Int32("sid", sid),
 		zap.Int("num", arrLen), zap.Int64("start", startMS), zap.Int64("end", endMS))
 	fam := q.BarFamilyOf(sid)
-	return q.insertOHLCVRowsLocked(fam, timeFrame, klineRows(fam, sid, arr))
+	return q.insertOHLCVRowsLocked(ctx, fam, timeFrame, klineRows(fam, sid, arr))
 }
 
 /*
@@ -644,7 +654,7 @@ Before calling this method, it is necessary to determine whether it already exis
 插入K线到数据库，同时调用UpdateKRange更新关联信息
 调用此方法前必须通过GetKlineRange自行判断数据库中是否已存在，避免重复插入
 */
-func (q Store) InsertKLinesAuto(timeFrame string, exs *orm.Instrument, arr []*banexg.Kline, aggBig bool) (int64, *errs.Error) {
+func (q Store) InsertKLinesAuto(ctx context.Context, timeFrame string, exs *orm.Instrument, arr []*banexg.Kline, aggBig bool) (int64, *errs.Error) {
 	if len(arr) == 0 {
 		return 0, nil
 	}
@@ -652,7 +662,7 @@ func (q Store) InsertKLinesAuto(timeFrame string, exs *orm.Instrument, arr []*ba
 		return 0, err
 	}
 	tblName := exs.BarTable(timeFrame)
-	unlock, lockErr := q.TableReadLock(context.Background(), tblName)
+	unlock, lockErr := q.TableReadLock(ctx, tblName)
 	if lockErr != nil {
 		return 0, storage.NewDbErr(core.ErrDbExecFail, lockErr)
 	}
@@ -660,7 +670,7 @@ func (q Store) InsertKLinesAuto(timeFrame string, exs *orm.Instrument, arr []*ba
 	startMS := arr[0].Time
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	endMS := ormCatalog.On(q.Queries).CalendarOf(exs).Bind(tfMSecs).Next(arr[len(arr)-1].Time)
-	insTs, addErr := q.AddInsKline(context.Background(), AddInsKlineParams{
+	insTs, addErr := q.AddInsKline(ctx, AddInsKlineParams{
 		Sid:       exs.ID,
 		Timeframe: timeFrame,
 		StartMs:   startMS,
@@ -672,21 +682,21 @@ func (q Store) InsertKLinesAuto(timeFrame string, exs *orm.Instrument, arr []*ba
 	if insTs.IsZero() {
 		return 0, nil
 	}
-	unit, txErr := q.SeriesBackend().BeginInsert(context.Background(), q.Queries)
+	unit, txErr := q.SeriesBackend().BeginInsert(ctx, q.Queries)
 	if txErr != nil {
 		return 0, storage.NewDbErr(core.ErrDbExecFail, txErr)
 	}
-	defer unit.Rollback(context.Background())
+	defer unit.Rollback(ctx)
 	write := unit.Write
 	fam := exs.BarFamily()
-	num, err := On(write).insertOHLCVRowsLocked(fam, timeFrame, klineRows(fam, exs.ID, arr))
+	num, err := On(write).insertOHLCVRowsLocked(ctx, fam, timeFrame, klineRows(fam, exs.ID, arr))
 	if err != nil {
 		return num, err
 	}
-	if err = On(write).finalizeKlineInsert(context.Background(), exs, timeFrame, startMS, endMS, arr[len(arr)-1].Time, insTs, aggBig); err != nil {
+	if err = On(write).finalizeKlineInsert(ctx, exs, timeFrame, startMS, endMS, arr[len(arr)-1].Time, insTs, aggBig); err != nil {
 		return num, err
 	}
-	if err_ := unit.Commit(context.Background()); err_ != nil {
+	if err_ := unit.Commit(ctx); err_ != nil {
 		return num, storage.NewDbErr(core.ErrDbExecFail, err_)
 	}
 	return num, nil
@@ -706,7 +716,7 @@ func (q Store) finalizeKlineInsert(ctx context.Context, exs *orm.Instrument, tim
 	if err := q.SeriesBackend().AwaitKlineTimestamp(ctx, q.Queries, exs.ID, timeFrame, lastMS); err != nil {
 		return err
 	}
-	if err := q.UpdateKRange(exs, timeFrame, startMS, endMS, aggBig); err != nil {
+	if err := q.UpdateKRange(ctx, exs, timeFrame, startMS, endMS, aggBig); err != nil {
 		return err
 	}
 	if err := q.SeriesBackend().AwaitKlineCoverage(ctx, q.Queries, exs.ID, timeFrame, startMS, endMS); err != nil {
@@ -727,19 +737,19 @@ UpdateKRange
 2. 搜索空洞，更新Khole
 3. 更新更大周期的连续聚合
 */
-func (q Store) UpdateKRange(exs *orm.Instrument, timeFrame string, startMS, endMS int64, aggBig bool, skipHoles ...bool) *errs.Error {
+func (q Store) UpdateKRange(ctx context.Context, exs *orm.Instrument, timeFrame string, startMS, endMS int64, aggBig bool, skipHoles ...bool) *errs.Error {
 	if _, err := q.RequireKlineRuntimeOptions(); err != nil {
 		return err
 	}
 	// Record data ranges in sranges (non-contiguous allowed).
-	if err := q.updateKLineRange(exs.ID, timeFrame, startMS, endMS); err != nil {
+	if err := q.updateKLineRange(ctx, exs.ID, timeFrame, startMS, endMS); err != nil {
 		return err
 	}
 	// Search for holes and update sranges (has_data=false).
 	// Skip when caller handles holes separately (e.g. downOHLCV2DBRange),
 	// to avoid QuestDB WAL lag causing freshly inserted bars to appear missing.
 	if len(skipHoles) == 0 || !skipHoles[0] {
-		if err := q.UpdateKHoles(exs.ID, timeFrame, startMS, endMS, true); err != nil {
+		if err := q.UpdateKHoles(ctx, exs.ID, timeFrame, startMS, endMS, true); err != nil {
 			return err
 		}
 	}
@@ -748,16 +758,16 @@ func (q Store) UpdateKRange(exs *orm.Instrument, timeFrame string, startMS, endM
 	}
 	// Update a larger super table
 	// 更新更大的超表
-	return q.UpdateBigHyper(exs, timeFrame, startMS, endMS)
+	return q.UpdateBigHyper(ctx, exs, timeFrame, startMS, endMS)
 }
 
 // CalcKLineRanges returns the stored [first bar, end of last bar) of every sid of sids for timeFrame, read from
 // the bar tables: the family table of each sid, or every family table when sids is empty.
-func (q Store) CalcKLineRanges(timeFrame string, sids map[int32]bool) (map[int32][2]int64, *errs.Error) {
+func (q Store) CalcKLineRanges(ctx context.Context, timeFrame string, sids map[int32]bool) (map[int32][2]int64, *errs.Error) {
 	res := make(map[int32][2]int64)
 	if len(sids) == 0 {
 		for _, fam := range orm.BarFamilyList {
-			if err := q.calcBarTableRanges(fam.Table(timeFrame), timeFrame, nil, res); err != nil {
+			if err := q.calcBarTableRanges(ctx, fam.Table(timeFrame), timeFrame, nil, res); err != nil {
 				return res, err
 			}
 		}
@@ -768,7 +778,7 @@ func (q Store) CalcKLineRanges(timeFrame string, sids map[int32]bool) (map[int32
 		if len(groups[fam]) == 0 {
 			continue
 		}
-		if err := q.calcBarTableRanges(fam.Table(timeFrame), timeFrame, groups[fam], res); err != nil {
+		if err := q.calcBarTableRanges(ctx, fam.Table(timeFrame), timeFrame, groups[fam], res); err != nil {
 			return res, err
 		}
 	}
@@ -776,7 +786,7 @@ func (q Store) CalcKLineRanges(timeFrame string, sids map[int32]bool) (map[int32
 }
 
 // calcBarTableRanges adds the stored range of every sid of one bar table (limited to sids when given) to res.
-func (q Store) calcBarTableRanges(tblName, timeFrame string, sids map[int32]bool, res map[int32][2]int64) *errs.Error {
+func (q Store) calcBarTableRanges(ctx context.Context, tblName, timeFrame string, sids map[int32]bool, res map[int32][2]int64) *errs.Error {
 	where := ""
 	if len(sids) > 0 {
 		list := make([]string, 0, len(sids))
@@ -786,7 +796,7 @@ func (q Store) calcBarTableRanges(tblName, timeFrame string, sids map[int32]bool
 		where = " where sid in (" + strings.Join(list, ",") + ")"
 	}
 	sql := q.SeriesBackend().SidTimeRangeSQL(tblName, where)
-	rows, err_ := q.DB.Query(context.Background(), sql)
+	rows, err_ := q.DB.Query(ctx, sql)
 	if err_ != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err_)
 	}
@@ -806,19 +816,18 @@ func (q Store) calcBarTableRanges(tblName, timeFrame string, sids map[int32]bool
 	return nil
 }
 
-func (q Store) updateKLineRange(sid int32, timeFrame string, startMS, endMS int64) *errs.Error {
+func (q Store) updateKLineRange(ctx context.Context, sid int32, timeFrame string, startMS, endMS int64) *errs.Error {
 	// QuestDB + sranges: record the data range (non-contiguous allowed).
 	if startMS <= 0 || endMS <= startMS {
 		return nil
 	}
-	ctx := context.Background()
 	if err := q.UpdateSRanges(ctx, sid, q.BarTable(sid, timeFrame), timeFrame, startMS, endMS, true); err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
 }
 
-func (q Store) UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
+func (q Store) UpdateBigHyper(ctx context.Context, exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	cal := ormCatalog.On(q.Queries).CalendarOf(exs)
 	aggTfs := map[string]bool{timeFrame: true}
@@ -839,7 +848,7 @@ func (q Store) UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, en
 	}
 	if len(aggJobs) > 0 {
 		for _, item := range aggJobs {
-			err := q.refreshAgg(item, exs.ID, startMS, endMS, "", true)
+			err := q.refreshAgg(ctx, item, exs.ID, startMS, endMS, "", true)
 			if err != nil {
 				return err
 			}
@@ -848,13 +857,13 @@ func (q Store) UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, en
 	return nil
 }
 
-func (q Store) refreshAgg(item *orm.KlineAgg, sid int32, orgStartMS, orgEndMS int64, aggFrom string, isCont bool) *errs.Error {
+func (q Store) refreshAgg(ctx context.Context, item *orm.KlineAgg, sid int32, orgStartMS, orgEndMS int64, aggFrom string, isCont bool) *errs.Error {
 	tfMSecs := item.MSecs
 	exs := q.SymbolByID(sid)
 	cal := ormCatalog.On(q.Queries).CalendarOf(exs)
 	startMS := cal.Bind(tfMSecs).Align(orgStartMS)
 	endMS := cal.Bind(tfMSecs).Align(orgEndMS)
-	delistMS, delistErr := q.SeriesBackend().DelistMS(q.Queries, sid, exs)
+	delistMS, delistErr := q.SeriesBackend().DelistMS(ctx, q.Queries, sid, exs)
 	if delistErr != nil {
 		return delistErr
 	}
@@ -873,7 +882,7 @@ func (q Store) refreshAgg(item *orm.KlineAgg, sid int32, orgStartMS, orgEndMS in
 	// It is possible that startMs happens to be the beginning of the next bar, and the previous one requires -1
 	// 有可能startMs刚好是下一个bar的开始，前一个需要-1
 	aggStart := cal.Bind(tfMSecs).Prev(startMS)
-	oldStart, oldEnd := q.GetKlineRange(sid, item.TimeFrame)
+	oldStart, oldEnd := q.GetKlineRange(ctx, sid, item.TimeFrame)
 	if oldStart > 0 && oldEnd > oldStart {
 		// Avoid voids or data errors
 		// 避免出现空洞或数据错误
@@ -886,7 +895,7 @@ func (q Store) refreshAgg(item *orm.KlineAgg, sid int32, orgStartMS, orgEndMS in
 	if aggFrom == "" {
 		return nil
 	}
-	return q.SeriesBackend().AggregateBars(q.Queries, &aggJob{item: item, exs: exs, cal: cal, sid: sid, aggStart: aggStart, endMS: endMS,
+	return q.SeriesBackend().AggregateBars(ctx, q.Queries, &aggJob{item: item, exs: exs, cal: cal, sid: sid, aggStart: aggStart, endMS: endMS,
 		aggFrom: aggFrom, delistMS: delistMS})
 }
 
@@ -903,13 +912,12 @@ type aggJob struct {
 	delistMS int64
 }
 
-func (q Store) refreshAggQuest(job *aggJob) *errs.Error {
+func (q Store) refreshAggQuest(ctx context.Context, job *aggJob) *errs.Error {
 	item, exs, cal, sid := job.item, job.exs, job.cal, job.sid
 	aggStart, endMS, aggFrom := job.aggStart, job.endMS, job.aggFrom
 	tfMSecs := item.MSecs
 	fam := exs.BarFamily()
 	fromTbl := fam.Table(aggFrom)
-	ctx := context.Background()
 	var sourceColumns []qdbx.Column
 	var src []*orm.DataSeries
 	readErr := func() error {
@@ -928,7 +936,7 @@ func (q Store) refreshAggQuest(job *aggJob) *errs.Error {
 			return err
 		}
 		rows, err := q.DB.Query(ctx, queryText, sid, time.UnixMilli(aggStart).UTC(), time.UnixMilli(endMS).UTC())
-		src, err = MapToSeriesFieldsWithContext(q.SeriesReadContext(), exs, aggFrom, fields, rows, err)
+		src, err = MapToSeriesFieldsWithContext(ctx, exs, aggFrom, fields, rows, err)
 		return err
 	}()
 	err_ := readErr
@@ -952,7 +960,7 @@ func (q Store) refreshAggQuest(job *aggJob) *errs.Error {
 	if err := ensureQuestKlineExtraColumns(ctx, q.Queries, fam, targetTbl, sourceColumns); err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
 	}
-	if _, insertErr := q.insertOHLCVRowsLocked(fam, item.TimeFrame, values); insertErr != nil {
+	if _, insertErr := q.insertOHLCVRowsLocked(ctx, fam, item.TimeFrame, values); insertErr != nil {
 		return insertErr
 	}
 	// Use actual inserted bar range for srange update
@@ -964,7 +972,7 @@ func (q Store) refreshAggQuest(job *aggJob) *errs.Error {
 	}
 	// Update the effective range of intervals
 	// 更新有效区间范围
-	if rangeErr := q.updateKLineRange(sid, item.TimeFrame, saveStart, saveEnd); rangeErr != nil {
+	if rangeErr := q.updateKLineRange(ctx, sid, item.TimeFrame, saveStart, saveEnd); rangeErr != nil {
 		return rangeErr
 	}
 	if err := waitForQuestKlineCoverageVisible(ctx, q.Queries, sid, item.TimeFrame, saveStart, saveEnd); err != nil {
@@ -1006,13 +1014,13 @@ func completeAggBars(exs *orm.Instrument, cal *calendar.Calendar, item *orm.Klin
 // refreshAggSessionPg rebuilds the bars of item labelled inside [aggStart, endMS) for an instrument with a
 // session calendar on TimescaleDB: the source bars are read, bucketed by the calendar in Go and written back in
 // the caller's transaction. Bars of the window that are no longer complete are removed, like the SQL path does.
-func (q Store) refreshAggSessionPg(item *orm.KlineAgg, exs *orm.Instrument, cal *calendar.Calendar, aggStart, endMS int64, aggFrom string) *errs.Error {
+func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs *orm.Instrument, cal *calendar.Calendar, aggStart, endMS int64, aggFrom string) *errs.Error {
 	if exs == nil || aggStart >= endMS {
 		return nil
 	}
 	// Every family column is read and aggregated by its rule (BarField.Agg), not only the Kline members.
 	fam := exs.BarFamily()
-	src, _, err_ := q.querySeriesPg(exs, aggFrom, fam.Names, aggStart, endMS, 0, false, false)
+	src, _, err_ := q.querySeriesPg(ctx, exs, aggFrom, fam.Names, aggStart, endMS, 0, false, false)
 	if err_ != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err_)
 	}
@@ -1020,7 +1028,7 @@ func (q Store) refreshAggSessionPg(item *orm.KlineAgg, exs *orm.Instrument, cal 
 	if err != nil {
 		return err
 	}
-	if err = delKLinesPg(q.Queries, item.TimeFrame, exs.ID, aggStart, endMS); err != nil {
+	if err = delKLinesPg(ctx, q.Queries, item.TimeFrame, exs.ID, aggStart, endMS); err != nil {
 		return err
 	}
 	if len(aggBars) == 0 {
@@ -1030,11 +1038,11 @@ func (q Store) refreshAggSessionPg(item *orm.KlineAgg, exs *orm.Instrument, cal 
 	if err != nil {
 		return err
 	}
-	if _, err = q.insertOHLCVRowsLocked(fam, item.TimeFrame, values); err != nil {
+	if _, err = q.insertOHLCVRowsLocked(ctx, fam, item.TimeFrame, values); err != nil {
 		return err
 	}
 	saveEnd := cal.Bind(item.MSecs).Next(aggBars[len(aggBars)-1].TimeMS)
-	return q.RepairKlineRangeFromPhysical(exs.ID, item.TimeFrame, aggBars[0].TimeMS, saveEnd)
+	return q.RepairKlineRangeFromPhysical(ctx, exs.ID, item.TimeFrame, aggBars[0].TimeMS, saveEnd)
 }
 
 func aggregateEndForTerminalDelist(orgEndMS, alignedEndMS, delistMS, timeframeMS int64) int64 {
@@ -1044,14 +1052,14 @@ func aggregateEndForTerminalDelist(orgEndMS, alignedEndMS, delistMS, timeframeMS
 	return alignedEndMS
 }
 
-func (q Store) GetKlineNum(sid int32, timeFrame string, start, end int64) int {
-	return q.SeriesBackend().KlineNum(q.Queries, sid, timeFrame, start, end)
+func (q Store) GetKlineNum(ctx context.Context, sid int32, timeFrame string, start, end int64) int {
+	return q.SeriesBackend().KlineNum(ctx, q.Queries, sid, timeFrame, start, end)
 }
 
-func (q Store) getKlineNumQuest(sid int32, timeFrame string, start, end int64) int {
+func (q Store) getKlineNumQuest(ctx context.Context, sid int32, timeFrame string, start, end int64) int {
 	sql := fmt.Sprintf("select count(0) from %s where sid=%v and ts>=cast(%v as timestamp) and ts<cast(%v as timestamp)",
 		q.BarTable(sid, timeFrame), sid, start*1000, end*1000)
-	row := q.DB.QueryRow(context.Background(), sql)
+	row := q.DB.QueryRow(ctx, sql)
 	var num int
 	_ = row.Scan(&num)
 	return num
@@ -1113,7 +1121,7 @@ delSids为本次需要删除的sid集合；validSids = 表中已有sids - delSid
 - 若删除比例 < 50%（删除量偏少），跳过重写，sranges层面的删除已足够保证正确性；
 - 若删除比例 >= 50%（删除量较多），执行重写以回收磁盘空间。
 */
-func (q Store) DelKLines(timeFrame string, delSids map[int32]bool) *errs.Error {
+func (q Store) DelKLines(ctx context.Context, timeFrame string, delSids map[int32]bool) *errs.Error {
 	// Each sid is removed from the table of its family; a sid the catalog no longer knows may live in any
 	// family, so it is removed from all of them.
 	for _, fam := range orm.BarFamilyList {
@@ -1126,7 +1134,7 @@ func (q Store) DelKLines(timeFrame string, delSids map[int32]bool) *errs.Error {
 		if len(sids) == 0 {
 			continue
 		}
-		if err := q.delBarTableSids(fam, timeFrame, sids); err != nil {
+		if err := q.delBarTableSids(ctx, fam, timeFrame, sids); err != nil {
 			return err
 		}
 	}
@@ -1134,13 +1142,148 @@ func (q Store) DelKLines(timeFrame string, delSids map[int32]bool) *errs.Error {
 }
 
 // delBarTableSids removes the rows of delSids from one family table (see DelKLines).
-func (q Store) delBarTableSids(fam *orm.BarFamily, timeFrame string, delSids map[int32]bool) *errs.Error {
-	return q.SeriesBackend().DelBarTableSids(q.Queries, fam, timeFrame, delSids)
+func (q Store) delBarTableSids(ctx context.Context, fam *orm.BarFamily, timeFrame string, delSids map[int32]bool) *errs.Error {
+	return q.SeriesBackend().DelBarTableSids(ctx, q.Queries, fam, timeFrame, delSids)
 }
 
-func (q Store) delBarTableSidsQuest(fam *orm.BarFamily, timeFrame string, delSids map[int32]bool) *errs.Error {
+// sidRowCount is the number of rows one series id holds in a bar table.
+type sidRowCount struct {
+	sid   int32
+	count int64
+}
+
+// barDeleteAction is what DelKLines does to a QuestDB bar table after the rows per sid were counted.
+type barDeleteAction int
+
+const (
+	// barDeleteNone: the table holds no rows.
+	barDeleteNone barDeleteAction = iota
+	// barDeleteTruncate: every sid is deleted, the table is recreated empty.
+	barDeleteTruncate
+	// barDeleteSkip: few rows go, sranges already hide them and a rewrite is not worth it.
+	barDeleteSkip
+	// barDeleteRewrite: the table is rewritten with the kept sids only.
+	barDeleteRewrite
+)
+
+// barDeletePlan is the decision of delBarTableSidsQuest for one table. It is a pure function of the counted rows.
+type barDeletePlan struct {
+	action     barDeleteAction
+	validSids  []string        // kept sids in scan order
+	keepCounts map[int32]int64 // rows of every kept sid
+	total      int64
+	keep       int64
+	remove     int64
+	ratio      float64 // removed share of the rows
+	estSecs    float64 // rough rewrite time (QuestDB copies about a million rows per second)
+	predicate  string  // selects the kept rows (rewrite only)
+}
+
+// planBarDelete decides what to do with a table whose rows per sid are counts when delSids are deleted:
+// nothing for an empty table, a truncate when no sid stays, no rewrite below 50% removed rows (sranges soft-delete
+// already hides them) and a rewrite otherwise.
+func planBarDelete(counts []sidRowCount, delSids map[int32]bool) barDeletePlan {
+	plan := barDeletePlan{keepCounts: make(map[int32]int64)}
+	for _, item := range counts {
+		plan.total += item.count
+		if !delSids[item.sid] {
+			plan.validSids = append(plan.validSids, strconv.Itoa(int(item.sid)))
+			plan.keepCounts[item.sid] = item.count
+			plan.keep += item.count
+		}
+	}
+	plan.remove = plan.total - plan.keep
+	if plan.total == 0 {
+		plan.action = barDeleteNone
+		return plan
+	}
+	if len(plan.validSids) == 0 {
+		plan.action = barDeleteTruncate
+		return plan
+	}
+	plan.ratio = float64(plan.remove) / float64(plan.total)
+	if plan.ratio < 0.5 {
+		plan.action = barDeleteSkip
+		return plan
+	}
+	plan.estSecs = float64(plan.keep) / 1_000_000
+	if plan.estSecs < 1 {
+		plan.estSecs = 1
+	}
+	plan.predicate = fmt.Sprintf("%s IN (%s)", storage.QuoteIdent("sid"), strings.Join(plan.validSids, ","))
+	plan.action = barDeleteRewrite
+	return plan
+}
+
+// scanQuestSidCounts counts the rows per sid of tblName in one scan. It does not rely on sranges, so a WAL lag
+// cannot show an already deleted sid.
+func (q Store) scanQuestSidCounts(ctx context.Context, tblName string) ([]sidRowCount, *errs.Error) {
+	sidRows, err_ := q.DB.Query(ctx, fmt.Sprintf("SELECT %s, count(*) FROM %s GROUP BY %s", storage.QuoteIdent("sid"), storage.QuoteIdent(tblName), storage.QuoteIdent("sid")))
+	if err_ != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err_)
+	}
+	var counts []sidRowCount
+	for sidRows.Next() {
+		var item sidRowCount
+		if err_ = sidRows.Scan(&item.sid, &item.count); err_ != nil {
+			sidRows.Close()
+			return nil, storage.NewDbErr(core.ErrDbReadFail, err_)
+		}
+		counts = append(counts, item)
+	}
+	sidRows.Close()
+	if err_ = sidRows.Err(); err_ != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err_)
+	}
+	return counts, nil
+}
+
+// questTableRewrite is one verified rewrite of a bar table: the rows selected by predicate are copied to a
+// temporary table, the copy is checked against the source snapshot and only then swapped in for the table.
+type questTableRewrite struct {
+	table, partBy, predicate string
+	sourceTxn                int64
+	// keepCounts, when checked, must equal the per-sid counts of the snapshot: the source changed otherwise.
+	keepCounts map[int32]int64
+	checkKeep  bool
+}
+
+// rewriteQuestKlineTable runs a questTableRewrite. Nothing is swapped before the temporary table reproduced the
+// snapshot of the kept rows (WAL visibility waited for), and any failure before the swap drops the temporary table
+// only, never the source.
+func (q Store) rewriteQuestKlineTable(ctx context.Context, rw questTableRewrite) *errs.Error {
+	tblName := rw.table
+	tmpTbl := storage.CompactTempTableName(tblName)
+	backupTbl := storage.CompactBackupTableName(tblName)
+	expected, snapshotErr := qdbx.CaptureTableSnapshot(ctx, q.DB, tblName, "sid", rw.predicate)
+	if snapshotErr != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, snapshotErr)
+	}
+	if rw.checkKeep && !qdbx.EqualCounts(expected.Counts, rw.keepCounts) {
+		return errs.NewMsg(core.ErrDbReadFail, "kline rewrite source changed before CTAS: table=%s got=%v want=%v", tblName, expected.Counts, rw.keepCounts)
+	}
+	if err_ := verifyQuestRewriteSourceStable(ctx, q.Queries, tblName, rw.sourceTxn); err_ != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, err_)
+	}
+	createSQL, buildErr := buildQuestKlineRewriteSQLChecked(tmpTbl, tblName, rw.predicate, rw.partBy, expected.Columns)
+	if buildErr != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, buildErr)
+	}
+	if _, err_ := q.DB.Exec(ctx, createSQL); err_ != nil {
+		return storage.NewDbErr(core.ErrDbExecFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, fmt.Errorf("create kline rewrite table: %w", err_)))
+	}
+	if _, err_ := q.Store.WaitCompactVisibleCount(ctx, q.DB, tmpTbl, questRewriteSnapshotRowCount(expected.Counts)); err_ != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, err_))
+	}
+	if verifyErr := q.VerifyQuestRewriteTableSnapshot(ctx, tmpTbl, "sid", "", expected); verifyErr != nil {
+		cause := fmt.Errorf("verify kline rewrite table: %s", verifyErr.Short())
+		return storage.NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, cause))
+	}
+	return q.ReplaceVerifiedQuestTable(ctx, tblName, tmpTbl, backupTbl, "sid", rw.predicate, expected)
+}
+
+func (q Store) delBarTableSidsQuest(ctx context.Context, fam *orm.BarFamily, timeFrame string, delSids map[int32]bool) *errs.Error {
 	tblName := fam.Table(timeFrame)
-	ctx := context.Background()
 
 	part, partErr := fam.Partition(timeFrame)
 	if partErr != nil {
@@ -1160,132 +1303,51 @@ func (q Store) delBarTableSidsQuest(fam *orm.BarFamily, timeFrame string, delSid
 		return storage.NewDbErr(core.ErrDbReadFail, err_)
 	}
 
-	// 1. 一次扫描同时获取所有 sid 及其行数，避免两次全表扫描。
-	//    不依赖 sranges，避免 WAL 延迟导致刚删除的 sid 仍被查到。
-	sidRows, err_ := q.DB.Query(ctx, fmt.Sprintf("SELECT %s, count(*) FROM %s GROUP BY %s", storage.QuoteIdent("sid"), storage.QuoteIdent(tblName), storage.QuoteIdent("sid")))
-	if err_ != nil {
-		return storage.NewDbErr(core.ErrDbReadFail, err_)
-	}
-	var validSids []string
-	keepSidCounts := make(map[int32]int64)
-	var totalCount, keepCount int64
-	for sidRows.Next() {
-		var sid int32
-		var cnt int64
-		if err_ = sidRows.Scan(&sid, &cnt); err_ != nil {
-			sidRows.Close()
-			return storage.NewDbErr(core.ErrDbReadFail, err_)
-		}
-		totalCount += cnt
-		if !delSids[sid] {
-			validSids = append(validSids, strconv.Itoa(int(sid)))
-			keepSidCounts[sid] = cnt
-			keepCount += cnt
-		}
-	}
-	sidRows.Close()
-	if err_ = sidRows.Err(); err_ != nil {
-		return storage.NewDbErr(core.ErrDbReadFail, err_)
+	// 1. One scan yields every sid with its row count.
+	counts, scanErr := q.scanQuestSidCounts(ctx, tblName)
+	if scanErr != nil {
+		return scanErr
 	}
 	if err_ = verifyQuestRewriteSourceStable(ctx, q.Queries, tblName, sourceTxn); err_ != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err_)
 	}
+	plan := planBarDelete(counts, delSids)
 
-	if totalCount == 0 {
+	switch plan.action {
+	case barDeleteNone:
 		return nil
-	}
-
-	// 2. 当 validSids 为空时，全部数据需要清除，执行 DROP+RECREATE（QuestDB WAL表不支持 TRUNCATE）。
-	if len(validSids) == 0 {
+	case barDeleteTruncate:
+		// 2. No sid stays: DROP+RECREATE (QuestDB WAL tables do not support TRUNCATE).
 		log.Info("DelKLines: no valid sids, truncating table",
-			zap.String("tf", timeFrame), zap.Int64("total", totalCount))
-		tmpTbl := storage.CompactTempTableName(tblName)
-		backupTbl := storage.CompactBackupTableName(tblName)
-		expected, snapshotErr := qdbx.CaptureTableSnapshot(ctx, q.DB, tblName, "sid", "1=0")
-		if snapshotErr != nil {
-			return storage.NewDbErr(core.ErrDbReadFail, snapshotErr)
-		}
-		if err_ := verifyQuestRewriteSourceStable(ctx, q.Queries, tblName, sourceTxn); err_ != nil {
-			return storage.NewDbErr(core.ErrDbReadFail, err_)
-		}
-		createSQL, buildErr := buildQuestKlineRewriteSQLChecked(tmpTbl, tblName, "1=0", partBy, expected.Columns)
-		if buildErr != nil {
-			return storage.NewDbErr(core.ErrDbReadFail, buildErr)
-		}
-		if _, err_ = q.DB.Exec(ctx, createSQL); err_ != nil {
-			return storage.NewDbErr(core.ErrDbExecFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, fmt.Errorf("create kline rewrite table: %w", err_)))
-		}
-		if _, err_ = q.Store.WaitCompactVisibleCount(ctx, q.DB, tmpTbl, questRewriteSnapshotRowCount(expected.Counts)); err_ != nil {
-			return storage.NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, err_))
-		}
-		if verifyErr := q.VerifyQuestRewriteTableSnapshot(ctx, tmpTbl, "sid", "", expected); verifyErr != nil {
-			cause := fmt.Errorf("verify kline rewrite table: %s", verifyErr.Short())
-			return storage.NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, cause))
-		}
-		if replaceErr := q.ReplaceVerifiedQuestTable(ctx, tblName, tmpTbl, backupTbl, "sid", "1=0", expected); replaceErr != nil {
-			return replaceErr
+			zap.String("tf", timeFrame), zap.Int64("total", plan.total))
+		if err := q.rewriteQuestKlineTable(ctx, questTableRewrite{table: tblName, partBy: partBy, predicate: "1=0", sourceTxn: sourceTxn}); err != nil {
+			return err
 		}
 		log.Info("DelKLines: table truncated", zap.String("tf", timeFrame))
 		return nil
-	}
-
-	// 3. 决定是否需要物理重写：
-	//    删除比例 < 50% 时，重写性价比低；sranges soft-delete已足够屏蔽这些幽灵行。
-	deleteCount := totalCount - keepCount
-	deleteRatio := float64(deleteCount) / float64(totalCount)
-	if deleteRatio < 0.5 {
+	case barDeleteSkip:
+		// 3. Below 50% removed rows a rewrite is not worth it: the sranges soft-delete already hides them.
 		log.Info("DelKLines: delete ratio < 50%, skip rewrite (sranges already cleaned)",
-			zap.String("tf", timeFrame), zap.Int64("total", totalCount),
-			zap.Int64("delete", deleteCount), zap.Int64("keep", keepCount),
-			zap.String("deleteRatio", fmt.Sprintf("%.1f%%", deleteRatio*100)))
+			zap.String("tf", timeFrame), zap.Int64("total", plan.total),
+			zap.Int64("delete", plan.remove), zap.Int64("keep", plan.keep),
+			zap.String("deleteRatio", fmt.Sprintf("%.1f%%", plan.ratio*100)))
 		return nil
 	}
 
-	// 4. 估算重写耗时并输出日志（QuestDB大约每秒处理100万行复制）
-	estSecs := float64(keepCount) / 1_000_000
-	if estSecs < 1 {
-		estSecs = 1
-	}
+	// 4. Estimate the rewrite time (QuestDB copies about a million rows per second).
 	log.Info("DelKLines: rewriting table, please wait...",
-		zap.String("tf", timeFrame), zap.Int64("total", totalCount),
-		zap.Int64("keep", keepCount), zap.Int64("remove", deleteCount),
-		zap.String("deleteRatio", fmt.Sprintf("%.1f%%", deleteRatio*100)),
-		zap.Int("est_secs", int(estSecs)))
+		zap.String("tf", timeFrame), zap.Int64("total", plan.total),
+		zap.Int64("keep", plan.keep), zap.Int64("remove", plan.remove),
+		zap.String("deleteRatio", fmt.Sprintf("%.1f%%", plan.ratio*100)),
+		zap.Int("est_secs", int(plan.estSecs)))
 
-	// 5. 重写表：创建并验证新表 -> 备份旧表 -> 激活并复验新表 -> 删除备份
-	sidIn := strings.Join(validSids, ",")
-	tmpTbl := storage.CompactTempTableName(tblName)
-	backupTbl := storage.CompactBackupTableName(tblName)
-	predicate := fmt.Sprintf("%s IN (%s)", storage.QuoteIdent("sid"), sidIn)
-	expected, snapshotErr := qdbx.CaptureTableSnapshot(ctx, q.DB, tblName, "sid", predicate)
-	if snapshotErr != nil {
-		return storage.NewDbErr(core.ErrDbReadFail, snapshotErr)
-	}
-	if !qdbx.EqualCounts(expected.Counts, keepSidCounts) {
-		return errs.NewMsg(core.ErrDbReadFail, "kline rewrite source changed before CTAS: table=%s got=%v want=%v", tblName, expected.Counts, keepSidCounts)
-	}
-	if err_ := verifyQuestRewriteSourceStable(ctx, q.Queries, tblName, sourceTxn); err_ != nil {
-		return storage.NewDbErr(core.ErrDbReadFail, err_)
-	}
-	createSQL, buildErr := buildQuestKlineRewriteSQLChecked(tmpTbl, tblName, predicate, partBy, expected.Columns)
-	if buildErr != nil {
-		return storage.NewDbErr(core.ErrDbReadFail, buildErr)
-	}
-	if _, err_ = q.DB.Exec(ctx, createSQL); err_ != nil {
-		return storage.NewDbErr(core.ErrDbExecFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, fmt.Errorf("create kline rewrite table: %w", err_)))
-	}
-	if _, err_ = q.Store.WaitCompactVisibleCount(ctx, q.DB, tmpTbl, questRewriteSnapshotRowCount(expected.Counts)); err_ != nil {
-		return storage.NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, err_))
-	}
-	if verifyErr := q.VerifyQuestRewriteTableSnapshot(ctx, tmpTbl, "sid", "", expected); verifyErr != nil {
-		cause := fmt.Errorf("verify kline rewrite table: %s", verifyErr.Short())
-		return storage.NewDbErr(core.ErrDbReadFail, qdbx.CleanupFailure(ctx, q.DB, tmpTbl, cause))
-	}
-	if replaceErr := q.ReplaceVerifiedQuestTable(ctx, tblName, tmpTbl, backupTbl, "sid", predicate, expected); replaceErr != nil {
-		return replaceErr
+	// 5. Create and verify the new table, back up the old one, activate and re-verify the new one, drop the backup.
+	if err := q.rewriteQuestKlineTable(ctx, questTableRewrite{table: tblName, partBy: partBy, predicate: plan.predicate,
+		sourceTxn: sourceTxn, keepCounts: plan.keepCounts, checkKeep: true}); err != nil {
+		return err
 	}
 	log.Info("DelKLines: table rewrite done",
-		zap.String("tf", timeFrame), zap.Int64("kept", keepCount))
+		zap.String("tf", timeFrame), zap.Int64("kept", plan.keep))
 	return nil
 }
 
@@ -1316,17 +1378,11 @@ func mapToItems[T any](rows pgx.Rows, err_ error, assign func() (T, []any)) ([]T
 FixKInfoZeros
 修复kinfo表中start=0或stop=0的记录。通过查询实际K线数据范围来更新正确的start和stop值。
 */
-func (q Store) FixKInfoZeros() *errs.Error {
-	return q.FixKInfoZerosWithContext(context.Background())
-}
-
-// FixKInfoZerosWithContext repairs invalid kline range metadata using the
-// caller's cancellation scope.
-func (q Store) FixKInfoZerosWithContext(ctx context.Context) *errs.Error {
+func (q Store) FixKInfoZeros(ctx context.Context) *errs.Error {
 	return q.fixKInfoZerosFor(ctx, nil)
 }
 
-// fixKInfoZerosFor is FixKInfoZerosWithContext limited to the sids of only (nil = every stored sid).
+// fixKInfoZerosFor is FixKInfoZeros limited to the sids of only (nil = every stored sid).
 func (q Store) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.Error {
 	unlock := q.SeriesBackend().SRangeLock(q.Queries)
 	locked := true
@@ -1373,7 +1429,7 @@ func (q Store) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.
 	var totalFixed int
 	for tf, sids := range tfGroups {
 		log.Info("fixing sranges zeros", zap.String("timeframe", tf), zap.Int("count", len(sids)))
-		ranges, err := q.CalcKLineRanges(tf, sids)
+		ranges, err := q.CalcKLineRanges(ctx, tf, sids)
 		if err != nil {
 			return err
 		}
@@ -1382,10 +1438,10 @@ func (q Store) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.
 			if start <= 0 || stop <= start {
 				continue
 			}
-			if err := q.DelKInfo(sid, tf); err != nil {
+			if err := q.DelKInfo(ctx, sid, tf); err != nil {
 				return err
 			}
-			if err := q.updateKLineRange(sid, tf, start, stop); err != nil {
+			if err := q.updateKLineRange(ctx, sid, tf, start, stop); err != nil {
 				return err
 			}
 			totalFixed++
@@ -1511,10 +1567,6 @@ func prepareKlineSyncExchanges(ctx context.Context, catalog *ormCatalog.Catalog,
 	return exchanges, nil
 }
 
-func syncKlineInfos(sess *storage.Queries, sids map[int32]bool, prg cliui.PrgCB) *errs.Error {
-	return syncKlineInfosWithExchanges(context.Background(), sess, sids, prg, nil)
-}
-
 func syncKlineInfosWithExchanges(ctx context.Context, sess *storage.Queries, sids map[int32]bool, prg cliui.PrgCB, exchanges map[int32]banexg.BanExchange) *errs.Error {
 	// Build sid filter for GetKlineRanges (sranges-based, avoids soft-deleted data in QuestDB).
 	sidFilter := make([]int32, 0, len(sids))
@@ -1523,7 +1575,7 @@ func syncKlineInfosWithExchanges(ctx context.Context, sess *storage.Queries, sid
 	}
 	calcs := make(map[string]map[int32][2]int64)
 	for _, agg := range orm.AggList {
-		calcs[agg.TimeFrame] = On(sess).GetKlineRanges(sidFilter, agg.TimeFrame)
+		calcs[agg.TimeFrame] = On(sess).GetKlineRanges(ctx, sidFilter, agg.TimeFrame)
 	}
 	// Decide which sids to process.
 	sidList := make([]int32, 0)
@@ -1581,14 +1633,14 @@ func syncKlineInfosWithExchanges(ctx context.Context, sess *storage.Queries, sid
 		if sess.Options != nil {
 			sess2 = sess2.WithKlineRuntimeOptions(*sess.Options)
 		}
-		err = On(sess2).syncKlineSid(sid, calcs)
+		err = On(sess2).syncKlineSid(ctx, sid, calcs)
 		pBar.Add(len(orm.AggList))
 		return err
 	})
 }
 
-func (q Store) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *errs.Error {
-	delistMS, delistErr := q.SeriesBackend().DelistMS(q.Queries, sid, q.SymbolByID(sid))
+func (q Store) syncKlineSid(ctx context.Context, sid int32, calcs map[string]map[int32][2]int64) *errs.Error {
+	delistMS, delistErr := q.SeriesBackend().DelistMS(ctx, q.Queries, sid, q.SymbolByID(sid))
 	if delistErr != nil {
 		return delistErr
 	}
@@ -1598,12 +1650,12 @@ func (q Store) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *err
 		rg, ok := calcs[agg.TimeFrame][sid]
 		if !ok || rg[0] == 0 || rg[1] == 0 {
 			// sranges may be corrupted; fall back to querying the actual kline table.
-			minT, maxT, err := q.GetKLineTimeRange(sid, agg.TimeFrame)
+			minT, maxT, err := q.GetKLineTimeRange(ctx, sid, agg.TimeFrame)
 			if err != nil {
 				return err
 			}
 			if minT == 0 || maxT == 0 {
-				if err := q.DelKInfo(sid, agg.TimeFrame); err != nil {
+				if err := q.DelKInfo(ctx, sid, agg.TimeFrame); err != nil {
 					return err
 				}
 				continue
@@ -1614,7 +1666,7 @@ func (q Store) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *err
 		}
 		newStart, newEnd := rg[0], rg[1]
 		tfRanges[agg.TimeFrame] = rg
-		if err := q.UpdateKHoles(sid, agg.TimeFrame, newStart, newEnd, false); err != nil {
+		if err := q.UpdateKHoles(ctx, sid, agg.TimeFrame, newStart, newEnd, false); err != nil {
 			return err
 		}
 	}
@@ -1634,7 +1686,7 @@ func (q Store) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *err
 			curStart, curEnd = curRange[0], curRange[1]
 		}
 		if curStart == 0 || curEnd == 0 {
-			if err := q.refreshAgg(agg, sid, subStart, subEnd, "", false); err != nil {
+			if err := q.refreshAgg(ctx, agg, sid, subStart, subEnd, "", false); err != nil {
 				return err
 			}
 			continue
@@ -1647,12 +1699,12 @@ func (q Store) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *err
 			subAggregateEnd = aggregateEndForTerminalDelist(subEnd, subAlignEnd, delistMS, tfMSecs)
 		}
 		if subAlignStart < curStart {
-			if err := q.refreshAgg(agg, sid, subStart, min(subEnd, curStart), "", false); err != nil {
+			if err := q.refreshAgg(ctx, agg, sid, subStart, min(subEnd, curStart), "", false); err != nil {
 				return err
 			}
 		}
 		if subAggregateEnd > curEnd {
-			if err := q.refreshAgg(agg, sid, max(curEnd, subStart), subEnd, "", false); err != nil {
+			if err := q.refreshAgg(ctx, agg, sid, max(curEnd, subStart), subEnd, "", false); err != nil {
 				return err
 			}
 		}
@@ -1662,7 +1714,7 @@ func (q Store) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *err
 
 // recoverPendingInsPg re-derives the range metadata of a pending insert job of TimescaleDB, whose rows are
 // visible at commit. keep reports a job that must stay for the next recovery pass.
-func (q Store) recoverPendingInsPg(i *orm.InsKline) (keep bool, err *errs.Error) {
+func (q Store) recoverPendingInsPg(ctx context.Context, i *orm.InsKline) (keep bool, err *errs.Error) {
 	if i.StartMs <= 0 || i.StopMs <= i.StartMs {
 		return false, nil
 	}
@@ -1671,10 +1723,10 @@ func (q Store) recoverPendingInsPg(i *orm.InsKline) (keep bool, err *errs.Error)
 		log.Warn("pending insert symbol is unavailable; keep job", zap.Int32("sid", i.Sid))
 		return true, nil
 	}
-	if err := q.RepairKlineRangeFromPhysical(i.Sid, i.Timeframe, i.StartMs, i.StopMs); err != nil {
+	if err := q.RepairKlineRangeFromPhysical(ctx, i.Sid, i.Timeframe, i.StartMs, i.StopMs); err != nil {
 		return false, err
 	}
-	if err := q.UpdateBigHyper(exs, i.Timeframe, i.StartMs, i.StopMs); err != nil {
+	if err := q.UpdateBigHyper(ctx, exs, i.Timeframe, i.StartMs, i.StopMs); err != nil {
 		return false, err
 	}
 	return false, nil
@@ -1703,7 +1755,7 @@ func (q Store) recoverPendingInsQuest(ctx context.Context, i *orm.InsKline) (kee
 			log.Warn("pending insert symbol is unavailable; keep job", zap.Int32("sid", i.Sid))
 			return true, nil
 		}
-		return false, q.UpdateKRange(exs, i.Timeframe, start, end, true)
+		return false, q.UpdateKRange(ctx, exs, i.Timeframe, start, end, true)
 	}
 	log.Warn("pending insert rows still not visible; keep job for next recovery",
 		zap.Int32("sid", i.Sid),
@@ -1718,7 +1770,7 @@ UpdatePendingIns
 Update unfinished insertion tasks and call them when the robot starts,
 更新未完成的插入任务，在机器人启动时调用，
 */
-func (q Store) UpdatePendingIns() *errs.Error {
+func (q Store) UpdatePendingIns(ctx context.Context) *errs.Error {
 	if banio.HasBanConn() {
 		lockVal, err := banio.GetNetLock("UpdatePendingIns", 10)
 		if err != nil {
@@ -1726,7 +1778,6 @@ func (q Store) UpdatePendingIns() *errs.Error {
 		}
 		defer banio.DelNetLock("UpdatePendingIns", lockVal)
 	}
-	ctx := context.Background()
 	items, err_ := q.GetAllInsKlines(ctx)
 	if err_ != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err_)

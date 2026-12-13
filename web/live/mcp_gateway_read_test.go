@@ -226,7 +226,7 @@ func TestGatewayPerformanceRowLimit(t *testing.T) {
 	deps.DefaultAccount = "acc"
 	deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
 	deps.Orders.SetTask("acc", &ormo.BotTask{ID: 1})
-	_, db, err := deps.Orders.Conn(true)
+	_, db, err := deps.Orders.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

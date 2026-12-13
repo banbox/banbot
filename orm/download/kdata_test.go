@@ -42,7 +42,7 @@ func TestAutoFetchOhlcv(t *testing.T) {
 	if err = catalogtest.LoadIntegrationSymbols(); err != nil {
 		panic(err)
 	}
-	err = InitListDatesWithExchange(catalogtest.IntegrationSymbols, exchange)
+	err = InitListDatesWithExchange(context.Background(), catalogtest.IntegrationSymbols, exchange)
 	if err != nil {
 		panic(err)
 	}
@@ -84,7 +84,7 @@ func TestBulkDownOHLCV(t *testing.T) {
 	if err != nil {
 		panic(err)
 	}
-	err = catalog.On(ldSess).LoadVenue(exchange.Info().ID)
+	err = catalog.On(ldSess).LoadVenue(context.Background(), exchange.Info().ID)
 	ldConn.Release()
 	if err != nil {
 		panic(err)

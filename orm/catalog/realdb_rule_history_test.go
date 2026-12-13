@@ -74,7 +74,7 @@ func realDBRuleHistory(t *testing.T, storage *ormStorage.Storage, dataDir string
 	}
 
 	fresh, freshQ := newCatalog()
-	if err := freshQ.LoadVenue(scope); err != nil {
+	if err := freshQ.LoadVenue(context.Background(), scope); err != nil {
 		t.Fatal(err)
 	}
 	versions, err := On(freshQ.Queries).ListInstrumentVersions(ctx, stored.ID)

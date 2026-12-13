@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banexg/errs"
 
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -255,5 +256,37 @@ func TestPhysicalKlineBoundsSkipPartialListingBucket(t *testing.T) {
 		5*minute, 0, 5*minute, 0)
 	if bounds.consumerStart != 5*minute || bounds.storageStart != 5*minute {
 		t.Fatalf("listed 5m bounds=%#v", bounds)
+	}
+}
+
+// planPhysicalKlineCoverage is the pure part of InspectPhysicalKlineCoverage: it maps the request to the stored
+// timeframe and the epoch-grid window, rejects what the manifest cannot audit, and finishes a window without
+// tradable range itself.
+func TestPlanPhysicalKlineCoverage(t *testing.T) {
+	const hour = int64(3_600_000)
+	exs := &orm.Instrument{ID: 9, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	plan, err := planPhysicalKlineCoverage(exs, "4h", hour, 12*hour, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.base.StorageTF != "1h" || plan.storageStepMS != hour || plan.base.StartMS != 4*hour || plan.base.StopMS != 12*hour ||
+		plan.base.Table != plan.fam.Table("1h") || plan.base.NonApplicable {
+		t.Fatalf("4h plan = %+v", plan.base)
+	}
+	if _, err = planPhysicalKlineCoverage(exs, "4h", hour, 12*hour, 0, false); err == nil || err.Code != errs.CodeNotSupport {
+		t.Fatalf("a session-calendar instrument must be refused: %v", err)
+	}
+	if _, err = planPhysicalKlineCoverage(exs, "7x", hour, 12*hour, 0, true); err == nil {
+		t.Fatal("an invalid timeframe must be refused")
+	}
+	// Delisted before the window opens: nothing is tradable, the manifest is complete without reading rows.
+	delisted := *exs
+	delisted.DelistMs = 2 * hour
+	plan, err = planPhysicalKlineCoverage(&delisted, "1h", 5*hour, 9*hour, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.base.NonApplicable || plan.base.BoundaryReason != "no_tradable_range" || plan.base.TimestampSHA256 == "" || plan.base.DataSHA256 == "" {
+		t.Fatalf("empty window plan = %+v", plan.base)
 	}
 }

@@ -33,7 +33,7 @@ func TestCatalogResolvesSpotAndLinearOfSeveralVenuesWithoutContamination(t *test
 	}
 
 	// the instrument a market describes carries its real kind and currencies, whatever the venue's market type
-	list, resErr := resolveEnsureList(catalog.NewCatalogForVenue("binance"), exchange.InfoX, marMap, "binance", []string{"BTC/USDT", "BTC/USDT:USDT"}, nil, false, nil)
+	list, resErr := resolveEnsureList(context.Background(), catalog.NewCatalogForVenue("binance"), exchange.InfoX, marMap, "binance", []string{"BTC/USDT", "BTC/USDT:USDT"}, nil, false, nil)
 	if resErr != nil {
 		t.Fatalf("resolveEnsureList failed: %v", resErr)
 	}

@@ -230,7 +230,7 @@ func devMaintenanceRunner(exchangeFor dataspider.SpiderExchangeFactory) dev.Data
 				}
 				exs = append(exs, item)
 			}
-			return download.On(q).DelKData(exs, args.Periods, args.StartMs, args.EndMs)
+			return download.On(q).DelKData(ctx, exs, args.Periods, args.StartMs, args.EndMs)
 		case "correct":
 			all := make([]*orm.Instrument, 0)
 			exchanges, listErr := catalog.On(q).ListScopes(ctx)

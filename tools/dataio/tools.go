@@ -250,7 +250,7 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 		}
 		klines = newKlines
 	}
-	oldStart, oldEnd := ormSeries.On(sess).GetKlineRange(exs.ID, timeFrame)
+	oldStart, oldEnd := ormSeries.On(sess).GetKlineRange(deps.Context, exs.ID, timeFrame)
 	if oldStart <= startMS && endMS <= oldEnd {
 		// 都已存在，无需写入
 		return nil
@@ -621,7 +621,7 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	}
 	// 删除符合要求的数据
 	// Delete the data that meets the requirements
-	err := download.On(sess).DelKData(exsList, tfList, 0, 0)
+	err := download.On(sess).DelKData(deps.Context, exsList, tfList, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -803,7 +803,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 		var lacks []string
 		for i, exs := range exsList {
 			var rows []*orm.DataSeries
-			_, rows, err = ormSeries.On(deps.Queries).GetSeries(exs, tf, startMs, startMs+gapTFMSecs, klineNum, false)
+			_, rows, err = ormSeries.On(deps.Queries).GetSeries(deps.Runtime.DataDeps().Context(), exs, tf, startMs, startMs+gapTFMSecs, klineNum, false)
 			if err != nil {
 				deps.Logger.Warn("get kline fail, skip", zap.String("code", exs.Symbol), zap.Error(err))
 				continue

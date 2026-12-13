@@ -575,7 +575,7 @@ func TestUpdatePendingInsContinuesAfterQuestVisibilityTimeout(t *testing.T) {
 		},
 	}
 
-	if err := On(storagetest.TestQueries(t, db, true, poll)).UpdatePendingIns(); err != nil {
+	if err := On(storagetest.TestQueries(t, db, true, poll)).UpdatePendingIns(context.Background()); err != nil {
 		t.Fatalf("UpdatePendingIns returned timeout as fatal error: %v", err)
 	}
 	if queryRows != 1 {

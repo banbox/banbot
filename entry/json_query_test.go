@@ -2,6 +2,7 @@ package entry
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -118,7 +119,7 @@ func createJSONQueryTask(t *testing.T, dir string) string {
 	src := filepath.Join(t.TempDir(), "banpub.db")
 	reg := sqlitex.NewRegistry()
 	defer reg.Close()
-	queries, conn, err := ormu.ConnAt(reg, src)
+	queries, conn, err := ormu.ConnAt(context.Background(), reg, src)
 	if err != nil {
 		t.Fatal(err)
 	}

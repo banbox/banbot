@@ -15,15 +15,15 @@ import (
 
 // LoadVenue loads what the master knows about a venue into the catalog: the instruments scoped to the venue,
 // the venue's aliases and the instruments they point to (listed instruments are scoped to their exchange).
-func (q Store) LoadVenue(venue string) *errs.Error {
+func (q Store) LoadVenue(ctx context.Context, venue string) *errs.Error {
 	state, err := q.requireSymbolState()
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
-	return q.loadExgSymbols(state, venue)
+	return q.loadExgSymbols(ctx, state, venue)
 }
 
-func (q *CatalogQueries) LoadVenue(venue string) *errs.Error {
+func (q *CatalogQueries) LoadVenue(ctx context.Context, venue string) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
 	}
@@ -31,11 +31,11 @@ func (q *CatalogQueries) LoadVenue(venue string) *errs.Error {
 	if state == nil {
 		return errs.NewMsg(core.ErrBadConfig, "explicit storage requires an explicit instrument catalog")
 	}
-	return On(q.Queries).loadExgSymbols(state, venue)
+	return On(q.Queries).loadExgSymbols(ctx, state, venue)
 }
 
 // LoadAll loads every live instrument and alias of the master into the catalog.
-func (q *CatalogQueries) LoadAll() *errs.Error {
+func (q *CatalogQueries) LoadAll(ctx context.Context) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
 	}
@@ -43,24 +43,23 @@ func (q *CatalogQueries) LoadAll() *errs.Error {
 	if state == nil {
 		return errs.NewMsg(core.ErrBadConfig, "explicit storage requires an explicit instrument catalog")
 	}
-	return On(q.Queries).loadExgSymbols(state, "")
+	return On(q.Queries).loadExgSymbols(ctx, state, "")
 }
 
-func (q Store) loadExgSymbols(state *Catalog, venue string) *errs.Error {
+func (q Store) loadExgSymbols(ctx context.Context, state *Catalog, venue string) *errs.Error {
 	if state == nil {
 		return errs.NewMsg(core.ErrBadConfig, "instrument catalog is required")
 	}
 	unlockEnsure := state.SidAllocator().LockEnsure()
 	defer unlockEnsure()
-	return q.loadExgSymbolsLocked(state, venue)
+	return q.loadExgSymbolsLocked(ctx, state, venue)
 }
 
 // loadExgSymbolsLocked is used by catalog operations that already own the
 // allocator ensure lock. Keeping the database read and cache publication in a
 // separate call shape avoids recursive locking in EnsureInstruments.
 // venue is a scope or an alias source; "" loads everything.
-func (q Store) loadExgSymbolsLocked(state *Catalog, venue string) *errs.Error {
-	ctx := context.Background()
+func (q Store) loadExgSymbolsLocked(ctx context.Context, state *Catalog, venue string) *errs.Error {
 	exsList, err := q.ListInstruments(ctx, venue)
 	if err != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err)
@@ -116,7 +115,15 @@ func cacheExgSymbolsForState(state *Catalog, exsList []*orm.Instrument) error {
 // EnsureSymbols resolves and persists symbols using this runtime's symbol
 // indexes. The database handle is bound to the same state for every cache
 // update made by this operation.
+//
+// EnsureInstruments is the ctx-less form kept for callers that have no context to pass yet; it only
+// delegates to EnsureInstrumentsContext.
 func (s *Catalog) EnsureInstruments(symbols []*orm.Instrument, exchanges ...string) *errs.Error {
+	return s.EnsureInstrumentsContext(context.Background(), symbols, exchanges...)
+}
+
+// EnsureInstrumentsContext is EnsureInstruments bound to the caller's ctx.
+func (s *Catalog) EnsureInstrumentsContext(ctx context.Context, symbols []*orm.Instrument, exchanges ...string) *errs.Error {
 	if s == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol state is required")
 	}
@@ -139,7 +146,7 @@ func (s *Catalog) EnsureInstruments(symbols []*orm.Instrument, exchanges ...stri
 	for _, name := range exchanges {
 		exgNames[name] = true
 	}
-	pq, conn2, err2 := s.Conn(context.Background())
+	pq, conn2, err2 := s.Conn(ctx)
 	if err2 != nil {
 		return err2
 	}
@@ -149,7 +156,7 @@ func (s *Catalog) EnsureInstruments(symbols []*orm.Instrument, exchanges ...stri
 		// Not yet loaded, load the information of all the underlying assets of the specified exchange
 		// 尚未加载，加载指定交易所所有标的信息
 		for exgId := range exgNames {
-			err = On(spq.Queries).loadExgSymbolsLocked(s, exgId)
+			err = On(spq.Queries).loadExgSymbolsLocked(ctx, s, exgId)
 			if err != nil {
 				return err
 			}
@@ -178,7 +185,7 @@ func (s *Catalog) EnsureInstruments(symbols []*orm.Instrument, exchanges ...stri
 	// created by one Process share this boundary; independent legacy states do
 	// not, and cross-process uniqueness still depends on storage constraints.
 	for exgId := range exgNames {
-		err = On(spq.Queries).loadExgSymbolsLocked(s, exgId)
+		err = On(spq.Queries).loadExgSymbolsLocked(ctx, s, exgId)
 		if err != nil {
 			return err
 		}
@@ -197,7 +204,7 @@ func (s *Catalog) EnsureInstruments(symbols []*orm.Instrument, exchanges ...stri
 		}
 		argList = append(argList, item.Clone())
 	}
-	_, err_ := On(spq.Queries).addSymbolsLocked(context.Background(), s, argList)
+	_, err_ := On(spq.Queries).addSymbolsLocked(ctx, s, argList)
 	if err_ != nil {
 		errMsg := err_.Error()
 		if strings.Contains(errMsg, "SQLSTATE 22001") {
@@ -211,7 +218,7 @@ func (s *Catalog) EnsureInstruments(symbols []*orm.Instrument, exchanges ...stri
 		return errs.New(core.ErrBadConfig, err)
 	}
 	for exgId := range exgNames {
-		err = On(spq.Queries).loadExgSymbolsLocked(s, exgId)
+		err = On(spq.Queries).loadExgSymbolsLocked(ctx, s, exgId)
 		if err != nil {
 			return err
 		}
@@ -287,7 +294,7 @@ func ResolveEnsuredSymbolLocked(allocator *SIDAllocator, state *Catalog, target 
 // ParseShort resolves a display symbol using only this symbol catalog.
 // ParseShort resolves what a user typed for venue: a symbol of the venue, or the display name (ToShort) of one
 // of its instruments. The catalog is loaded from storage once when it knows nothing about the venue.
-func (state *Catalog) ParseShort(exgName, short string) (*orm.Instrument, *errs.Error) {
+func (state *Catalog) ParseShort(ctx context.Context, exgName, short string) (*orm.Instrument, *errs.Error) {
 	if state == nil {
 		return nil, errs.NewMsg(core.ErrInvalidSymbol, "instrument catalog is required")
 	}
@@ -307,11 +314,11 @@ func (state *Catalog) ParseShort(exgName, short string) (*orm.Instrument, *errs.
 		return item, nil
 	}
 	if state.MarketCount(exgName) == 0 {
-		pq2, conn2, err2 := state.Conn(context.Background())
+		pq2, conn2, err2 := state.Conn(ctx)
 		if err2 != nil {
 			return nil, err2
 		}
-		err := On(pq2).WithCatalog(state).LoadVenue(exgName)
+		err := On(pq2).WithCatalog(state).LoadVenue(ctx, exgName)
 		conn2.Release()
 		if err != nil {
 			return nil, err

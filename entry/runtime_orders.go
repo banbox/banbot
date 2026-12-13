@@ -263,7 +263,7 @@ func runRuntimeTradeClose(args *config.CmdArgs, options *runtimeTradeCloseOption
 			}
 		}
 		sort.Strings(accounts)
-		if initErr := ormo.InitLiveTasksWithState(deps.Orders, accounts, snapshot.View().Name, deps.Core.IsReal()); initErr != nil {
+		if initErr := ormo.InitLiveTasksWithState(deps.Context(), deps.Orders, accounts, snapshot.View().Name, deps.Core.IsReal()); initErr != nil {
 			return initErr
 		}
 	}

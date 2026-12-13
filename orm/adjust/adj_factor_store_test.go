@@ -51,7 +51,7 @@ func TestAdjFactorsRoundTripShareSubIDAndPurge(t *testing.T) {
 		}
 
 		// a ranged purge of the stock
-		if err := adjust.On(q).DelFactors(7, 15*ormtest.AdjTestDay, 0); err != nil {
+		if err := adjust.On(q).DelFactors(context.Background(), 7, 15*ormtest.AdjTestDay, 0); err != nil {
 			t.Fatal(err)
 		}
 		if got := adjusttest.GetFactors(t, q, 7); len(got) != 1 || got[0].StartMs != 10*ormtest.AdjTestDay {

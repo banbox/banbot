@@ -377,7 +377,7 @@ func TestSyncVenueRescopesInstrumentThroughVenueAlias(t *testing.T) {
 					&orm.Instrument{ID: 8, Scope: "binance", Symbol: "BTC/USDT"})
 				db.SeedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"}, orm.SymbolAlias{Sid: 8, Source: "binance", RawID: "BTC/USDT"})
 				if preloaded {
-					if err := memCatalogQueries(t, c).LoadVenue("binance"); err != nil {
+					if err := memCatalogQueries(t, c).LoadVenue(context.Background(), "binance"); err != nil {
 						t.Fatal(err)
 					}
 					if c.SymbolCount() != 1 || c.BySID(7) != nil {
@@ -436,7 +436,7 @@ func TestEnsureVenueInstrumentsRegistersWithoutRewritingTheMaster(t *testing.T) 
 			return []*orm.Instrument{ormtest.WantInstrument(t, venue, "BTC/USDT"), ormtest.WantInstrument(t, venue, "BTC/USDT:USDT")}
 		}
 		wants := build()
-		if err := c.EnsureVenueInstruments("binance", wants); err != nil {
+		if err := c.EnsureVenueInstruments(context.Background(), "binance", wants); err != nil {
 			t.Fatal(err)
 		}
 		if db.InsWrites != 2 || db.AliasWrites != 2 {
@@ -458,7 +458,7 @@ func TestEnsureVenueInstrumentsRegistersWithoutRewritingTheMaster(t *testing.T) 
 		spotID := wants[0].ID
 
 		// again: nothing to write
-		if err := c.EnsureVenueInstruments("binance", build()); err != nil {
+		if err := c.EnsureVenueInstruments(context.Background(), "binance", build()); err != nil {
 			t.Fatal(err)
 		}
 		if db.InsWrites != 2 || db.AliasWrites != 2 {
@@ -467,7 +467,7 @@ func TestEnsureVenueInstrumentsRegistersWithoutRewritingTheMaster(t *testing.T) 
 		// a fact differs (a historical market snapshot in a back-test): the catalog serves it, the master is not rewritten
 		venue.Markets["BTC/USDT"].Taker = 0.002
 		wants = build()
-		if err := c.EnsureVenueInstruments("binance", wants); err != nil {
+		if err := c.EnsureVenueInstruments(context.Background(), "binance", wants); err != nil {
 			t.Fatal(err)
 		}
 		if got := c.BySID(spotID); got.Taker != 0.002 || wants[0].Taker != 0.002 || wants[0].ID != spotID {
@@ -481,7 +481,7 @@ func TestEnsureVenueInstrumentsRegistersWithoutRewritingTheMaster(t *testing.T) 
 		other := newMemCatalogOn(t, db, "binance")
 		venue.Markets["BTC/USDT"].Taker = 0.001
 		wants = build()
-		if err := other.EnsureVenueInstruments("binance", wants); err != nil {
+		if err := other.EnsureVenueInstruments(context.Background(), "binance", wants); err != nil {
 			t.Fatal(err)
 		}
 		if wants[0].ID != spotID || db.InsWrites != 2 || db.AliasWrites != 2 || other.SymbolCount() != 2 {
@@ -504,13 +504,13 @@ func TestEnsureVenueInstrumentsKeepsSIDOfAliasedInstrument(t *testing.T) {
 				db.Seed(&orm.Instrument{ID: 7, Scope: "alpaca", Symbol: "AAPL", ListMs: 345600000}, &orm.Instrument{ID: 8, Scope: "binance", Symbol: "BTC/USDT"})
 				db.SeedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"}, orm.SymbolAlias{Sid: 8, Source: "binance", RawID: "BTC/USDT"})
 				if preloaded {
-					if err := memCatalogQueries(t, c).LoadVenue("binance"); err != nil {
+					if err := memCatalogQueries(t, c).LoadVenue(context.Background(), "binance"); err != nil {
 						t.Fatal(err)
 					}
 				}
 				venue := ormtest.NewFakeVenue("alpaca", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01), ormtest.ListedStockMarket("MSFT", "XNAS", 0.01))
 				wants := []*orm.Instrument{ormtest.WantInstrument(t, venue, "AAPL"), ormtest.WantInstrument(t, venue, "MSFT")}
-				if err := c.EnsureVenueInstruments("alpaca", wants); err != nil {
+				if err := c.EnsureVenueInstruments(context.Background(), "alpaca", wants); err != nil {
 					t.Fatal(err)
 				}
 				if wants[0].ID != 7 || wants[0].Scope != "XNAS" || wants[0].ListMs != 345600000 || c.Get("XNAS", "AAPL") == nil || c.Get("XNAS", "AAPL").ID != 7 {
@@ -631,7 +631,7 @@ func TestLoadVenueFollowsRescopeWrittenByAnotherCatalog(t *testing.T) {
 		db.Seed(&orm.Instrument{ID: 7, Scope: "alpaca", Symbol: "AAPL", ListMs: 345600000})
 		db.SeedAliases(orm.SymbolAlias{Sid: 7, Source: "alpaca", RawID: "AAPL"})
 		reader := newMemCatalogOn(t, db, "alpaca")
-		if err := memCatalogQueries(t, reader).LoadVenue("alpaca"); err != nil {
+		if err := memCatalogQueries(t, reader).LoadVenue(context.Background(), "alpaca"); err != nil {
 			t.Fatal(err)
 		}
 		if got := reader.Get("alpaca", "AAPL"); got == nil || got.ID != 7 {
@@ -640,7 +640,7 @@ func TestLoadVenueFollowsRescopeWrittenByAnotherCatalog(t *testing.T) {
 		if report := syncVenue(t, writer, ormtest.NewFakeVenue("alpaca", ormtest.ListedStockMarket("AAPL", "XNAS", 0.01)), SyncOptions{NowMS: 1000}); report != (SyncReport{Updated: 1}) {
 			t.Fatalf("re-scoping sync = %+v", report)
 		}
-		if err := memCatalogQueries(t, reader).LoadVenue("alpaca"); err != nil {
+		if err := memCatalogQueries(t, reader).LoadVenue(context.Background(), "alpaca"); err != nil {
 			t.Fatalf("load after a re-scope by another catalog: %v", err)
 		}
 		got := reader.BySID(7)

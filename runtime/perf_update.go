@@ -255,13 +255,14 @@ func (t *perfTracker) seed(deps *biz.RuntimeDeps, job *perfJobHist, od *ormo.InO
 	if taskID <= 0 {
 		return
 	}
-	sess, conn, err := deps.Orders.Conn(false)
+	ctx := deps.Context()
+	sess, conn, err := deps.Orders.Conn(ctx, false)
 	if err != nil {
 		deps.Logger().Warn("strat_perf history unavailable", zap.Error(err))
 		return
 	}
 	defer conn.Close()
-	rows, err := sess.GetOrders(ormo.GetOrdersArgs{
+	rows, err := sess.GetOrdersContext(ctx, ormo.GetOrdersArgs{
 		TaskID: taskID, Status: 2, Strategy: od.Strategy, Pairs: []string{od.Symbol},
 		TimeFrame: od.Timeframe, Limit: limit, OrderBy: "id desc",
 	})

@@ -61,7 +61,7 @@ func ReadDetail(ctx context.Context, deps *data.RuntimeDeps, sid int32) (Detail,
 	}
 	detail := Detail{Symbol: symbol, SRanges: sranges}
 	if symbol.Combined {
-		adjs, adjErr := download.On(sess).GetAdjs(sid)
+		adjs, adjErr := download.On(sess).GetAdjs(ctx, sid)
 		if adjErr != nil {
 			return Detail{}, adjErr
 		}
@@ -95,7 +95,7 @@ func ReadGaps(ctx context.Context, deps *data.RuntimeDeps, q GapQuery) ([]*orm.S
 		return nil, 0, err2
 	}
 	hasData := false
-	ranges, total, findErr := ormSeries.On(sess).FindSRanges(ormSeries.FindSRangesArgs{
+	ranges, total, findErr := ormSeries.On(sess).FindSRanges(ctx, ormSeries.FindSRangesArgs{
 		Sid: q.Sid, Table: ins.BarTable(storageTF), TimeFrame: storageTF,
 		Start: q.StartMS, Stop: q.EndMS, Offset: q.Offset, Limit: q.Limit, HasData: &hasData,
 	})
@@ -164,7 +164,7 @@ func Coverage(ctx context.Context, deps *data.RuntimeDeps, args ormSeries.ListSe
 		return nil, 0, err
 	}
 	defer conn.Release()
-	rows, total, err2 := ormSeries.On(sess).ListSeriesRangeSummaries(args)
+	rows, total, err2 := ormSeries.On(sess).ListSeriesRangeSummaries(ctx, args)
 	if err2 != nil {
 		return nil, 0, err2
 	}

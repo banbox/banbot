@@ -38,7 +38,7 @@ func TestSeriesForwardReadKeepsHistoricalEndAndClampsLiveUnfinishedBar(t *testin
 		}}, storage.NewStorage(nil, true, t.Name())).
 			WithExchange(exchange).
 			WithKlineRuntimeOptions(storage.KlineRuntimeOptions{Backtest: backtest, NowMS: startMS, ClockValid: true})
-		if _, _, err := On(q).GetSeriesFields(exs, "1h", nil, startMS, endMS, 0, withUnFinish); err != nil {
+		if _, _, err := On(q).GetSeriesFields(context.Background(), exs, "1h", nil, startMS, endMS, 0, withUnFinish); err != nil {
 			t.Fatal(err)
 		}
 		return sqlText
@@ -150,7 +150,7 @@ func TestMapToSeriesFieldsPreservesNullKeysAndValueTypes(t *testing.T) {
 		int64(123_000), float64(1.25), nil, "buy",
 	}})
 
-	got, err := mapToSeriesFields(&orm.Instrument{ID: 7}, "1m", fields, rows, nil)
+	got, err := MapToSeriesFieldsWithContext(context.Background(), &orm.Instrument{ID: 7}, "1m", fields, rows, nil)
 	if err != nil {
 		t.Fatalf("mapToSeriesFields returned error: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestUpdateSeriesValidatesRowsBeforeRangeUpdate(t *testing.T) {
 	exs := &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	invalid := &orm.DataSeries{Sid: 1, TimeMS: 60_000, Values: map[string]any{"open": 1.0}}
 
-	if err := On(storagetest.TestQueries(t, nil, false)).UpdateSeries(exs, "1m", 60_000, 120_000, []*orm.DataSeries{invalid}, false); err == nil {
+	if err := On(storagetest.TestQueries(t, nil, false)).UpdateSeries(context.Background(), exs, "1m", 60_000, 120_000, []*orm.DataSeries{invalid}, false); err == nil {
 		t.Fatal("expected invalid series error before database range update")
 	}
 }
@@ -402,7 +402,7 @@ func TestSeriesAdjustmentRoutingUsesMarketBoundaryMetadata(t *testing.T) {
 				Symbol: test.market.Symbol, Combined: test.market.Combined,
 			}
 			barReads = 0
-			adjs, _, err := On(q).getSeriesFieldsRawMode(exs, "1m", nil, startMS, startMS+60_000, 0, false, false)
+			adjs, _, err := On(q).getSeriesFieldsRawMode(context.Background(), exs, "1m", nil, startMS, startMS+60_000, 0, false, false)
 			if err != nil {
 				t.Fatalf("getSeriesFieldsRawMode returned error: %v", err)
 			}
@@ -428,7 +428,7 @@ func TestSeriesAdjustmentRoutingUsesMarketBoundaryMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	orphan := &orm.Instrument{ID: 910006, Scope: "china", Kind: orm.KindPerp, Symbol: "ZZ888", Combined: true}
-	if _, _, err := On(q).getSeriesFieldsRawMode(orphan, "1m", nil, startMS, startMS+60_000, 0, false, false); err == nil ||
+	if _, _, err := On(q).getSeriesFieldsRawMode(context.Background(), orphan, "1m", nil, startMS, startMS+60_000, 0, false, false); err == nil ||
 		!strings.Contains(err.Short(), "contract sid 999") {
 		t.Fatalf("unknown contract: err=%v", err)
 	}

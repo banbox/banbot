@@ -939,18 +939,18 @@ func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
 	rows, err = On(q).Read(context.Background(), ReadRequest{Ins: known, TimeFrame: "1h", Fields: nil, StartMS: 500, EndMS: 900, Limit: 0, WithUnfinished: false})
 	assertEmpty("QuerySeriesFields baseline gap", rows, err)
 
-	_, rows, err = On(q).GetSeriesFields(unknown, "1h", nil, 1000, 2000, 0, false)
+	_, rows, err = On(q).GetSeriesFields(context.Background(), unknown, "1h", nil, 1000, 2000, 0, false)
 	assertEmpty("GetSeriesFields unknown tail", rows, err)
-	_, rows, err = On(q).GetSeries(unknown, "1h", 1000, 2000, 0, false)
+	_, rows, err = On(q).GetSeries(context.Background(), unknown, "1h", 1000, 2000, 0, false)
 	assertEmpty("GetSeries unknown tail", rows, err)
 	adj := &orm.AdjInfo{Instrument: unknown, StartMS: 0, StopMS: 2000}
-	rows, err = On(q).GetAdjSeriesFields([]*orm.AdjInfo{adj}, "1h", nil, 1000, 2000, 0, false)
+	rows, err = On(q).GetAdjSeriesFields(context.Background(), []*orm.AdjInfo{adj}, "1h", nil, 1000, 2000, 0, false)
 	assertEmpty("GetAdjSeriesFields unknown tail", rows, err)
-	rows, err = On(q).GetAdjSeries([]*orm.AdjInfo{adj}, "1h", 1000, 2000, 0, false)
+	rows, err = On(q).GetAdjSeries(context.Background(), []*orm.AdjInfo{adj}, "1h", 1000, 2000, 0, false)
 	assertEmpty("GetAdjSeries unknown tail", rows, err)
 
 	batchCalls := 0
-	err = On(q).QuerySeriesBatch(map[int32]*orm.Instrument{unknown.ID: unknown}, "1h", 1000, 2000, 0,
+	err = On(q).QuerySeriesBatch(context.Background(), map[int32]*orm.Instrument{unknown.ID: unknown}, "1h", 1000, 2000, 0,
 		func(_ int32, rows []*orm.DataSeries) {
 			batchCalls++
 			if len(rows) != 0 {
@@ -961,7 +961,7 @@ func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
 		t.Fatalf("QuerySeriesBatch err=%v calls=%d", err, batchCalls)
 	}
 	batchCalls = 0
-	err = On(q).QuerySeriesBatchFields(map[int32]*orm.Instrument{unknown.ID: unknown}, "1h", []string{"close"},
+	err = On(q).QuerySeriesBatchFields(context.Background(), map[int32]*orm.Instrument{unknown.ID: unknown}, "1h", []string{"close"},
 		1000, 2000, 0, func(_ int32, rows []*orm.DataSeries) {
 			batchCalls++
 			if len(rows) != 0 {
@@ -972,7 +972,7 @@ func TestExportedSeriesReadsFailClosedBeforeRawQuery(t *testing.T) {
 		t.Fatalf("QuerySeriesBatchFields err=%v calls=%d", err, batchCalls)
 	}
 	order := make([]int32, 0, 3)
-	err = On(q).QuerySeriesBatchFields(map[int32]*orm.Instrument{
+	err = On(q).QuerySeriesBatchFields(context.Background(), map[int32]*orm.Instrument{
 		3: {ID: 3, Symbol: "C/USDT:USDT", Base: "C", Quote: "USDT", Settle: "USDT"},
 		1: {ID: 1, Symbol: "A/USDT:USDT", Base: "A", Quote: "USDT", Settle: "USDT"},
 		2: {ID: 2, Symbol: "B/USDT:USDT", Base: "B", Quote: "USDT", Settle: "USDT"},

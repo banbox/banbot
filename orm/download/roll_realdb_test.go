@@ -131,7 +131,7 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 	// segment, raw in the rows and adjusted by the segment's factor under post
 	checkSeries := func(q *ormStorage.Queries, wantDays int, points []orm.AdjPoint) {
 		t.Helper()
-		adjs, rows, err := series.On(q).GetSeriesFields(cont, "1d", nil, 1, nowMS, 0, false)
+		adjs, rows, err := series.On(q).GetSeriesFields(context.Background(), cont, "1d", nil, 1, nowMS, 0, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,7 +196,7 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 	if ins, ok := On(q).MappedContract(ctx, cont, ormtest.RollOpen(t, days[14])); !ok || ins != c {
 		t.Fatalf("mapped contract on day 14 = %v", ins)
 	}
-	adjs, rows, rerr := series.On(q).GetSeriesFields(cont, "1d", nil, 1, nowMS, 0, false)
+	adjs, rows, rerr := series.On(q).GetSeriesFields(context.Background(), cont, "1d", nil, 1, nowMS, 0, false)
 	if rerr != nil || len(adjs) != 3 || len(rows) != 15 {
 		t.Fatalf("stitched read with three contracts: %d rows, %d segments, err=%v", len(rows), len(adjs), rerr)
 	}

@@ -85,7 +85,7 @@ func realDBRefSeries(t *testing.T, storage *ormStorage.Storage) {
 		t.Fatal(err)
 	}
 	barCalls := 0
-	rates := NewFXRates(FXOptions{Base: b, Loader: NewFXStoreLoader(store, catalog, FXStoreOptions{
+	rates := NewFXRates(context.Background(), FXOptions{Base: b, Loader: NewFXStoreLoader(store, catalog, FXStoreOptions{
 		Bars: func(_ context.Context, base, quote string) ([]FXPoint, error) {
 			barCalls++
 			if base == "D"+run && quote == b {

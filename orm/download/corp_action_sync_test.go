@@ -102,7 +102,7 @@ func TestSyncAdjustmentsDerivesFactorsFromActions(t *testing.T) {
 				}
 				// The stored line adjusts the bars the way the events demand: the newest bar raw, and the close
 				// before every ex-date equal to its theoretical ex-price in today's terms.
-				adjs, err := On(env.At(30*ormtest.AdjTestDay, false)).GetAdjs(7)
+				adjs, err := On(env.At(30*ormtest.AdjTestDay, false)).GetAdjs(context.Background(), 7)
 				if err != nil {
 					t.Fatal(err)
 				}

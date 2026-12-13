@@ -77,32 +77,118 @@ func (i *InOutOrder) saveToMem() {
 	lock.Unlock()
 }
 
+// orderPersistMark is what saveToDb has to put back when the transaction does not commit: the dirty flags and the
+// database ids it may have assigned, so the order is saved again from the same state.
+type orderPersistMark struct {
+	id                                          int64
+	enterID, enterInoutID                       int64
+	exitID, exitInoutID                         int64
+	dirtyInfo, dirtyMain, dirtyEnter, dirtyExit bool
+}
+
+func markOrderPersist(i *InOutOrder) orderPersistMark {
+	m := orderPersistMark{id: i.ID, dirtyInfo: i.DirtyInfo, dirtyMain: i.DirtyMain, dirtyEnter: i.DirtyEnter, dirtyExit: i.DirtyExit}
+	if i.Enter != nil {
+		m.enterID, m.enterInoutID = i.Enter.ID, i.Enter.InoutID
+	}
+	if i.Exit != nil {
+		m.exitID, m.exitInoutID = i.Exit.ID, i.Exit.InoutID
+	}
+	return m
+}
+
+// restore puts the order back to the marked state.
+func (m orderPersistMark) restore(i *InOutOrder) {
+	i.ID = m.id
+	i.DirtyInfo = m.dirtyInfo
+	i.DirtyMain = m.dirtyMain
+	i.DirtyEnter = m.dirtyEnter
+	i.DirtyExit = m.dirtyExit
+	if i.Enter != nil {
+		i.Enter.ID, i.Enter.InoutID = m.enterID, m.enterInoutID
+	}
+	if i.Exit != nil {
+		i.Exit.ID, i.Exit.InoutID = m.exitID, m.exitInoutID
+	}
+}
+
+// hasExitRow reports whether the exit leg is a real leg that has a row of its own.
+func (i *InOutOrder) hasExitRow() bool { return i.Exit != nil && i.Exit.Symbol != "" }
+
+// writeOrderRows inserts a new order with its legs, or updates the legs the dirty flags name, inside the
+// caller's transaction. mark holds the flags as they were before the write.
+func (i *InOutOrder) writeOrderRows(ctx context.Context, sess *Queries, mark orderPersistMark) *errs.Error {
+	if i.ID == 0 {
+		if err := i.IOrder.saveAdd(ctx, sess); err != nil {
+			return err
+		}
+		i.Enter.InoutID = i.ID
+		if err := i.Enter.saveAdd(ctx, sess); err != nil {
+			return err
+		}
+		if i.hasExitRow() {
+			i.Exit.InoutID = i.ID
+			if err := i.Exit.saveAdd(ctx, sess); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if mark.dirtyMain {
+		if err := i.IOrder.saveUpdate(ctx, sess); err != nil {
+			return err
+		}
+	}
+	if mark.dirtyEnter {
+		if err := i.Enter.saveUpdate(ctx, sess); err != nil {
+			return err
+		}
+	}
+	if mark.dirtyExit && i.hasExitRow() {
+		var err *errs.Error
+		if i.Exit.ID == 0 {
+			err = i.Exit.saveAdd(ctx, sess)
+		} else {
+			err = i.Exit.saveUpdate(ctx, sess)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (i *InOutOrder) saveToDb() *errs.Error {
 	if i.Status == InOutStatusDelete && i.ID == 0 {
 		return nil
 	}
+	// Order rows are written before the order is sent and must not be abandoned half way: Save has no caller
+	// context (strategy and execution code call it), so the write runs to completion on its own.
+	ctx := context.Background()
 	dirtyInfo := i.DirtyInfo
 	var err *errs.Error
 	_, err = i.GetInfoText()
 	if err != nil {
 		return err
 	}
-	dirtyMain, dirtyEnter, dirtyExit := i.DirtyMain, i.DirtyEnter, i.DirtyExit
+	// The flags are read after GetInfoText (it may set them); DirtyInfo is restored to its value before it.
+	mark := markOrderPersist(i)
+	mark.dirtyInfo = dirtyInfo
 	var sess *Queries
 	var conn *sqlitex.TrackedDB
-	sess, conn, err = i.orderState().Conn(true)
+	sess, conn, err = i.orderState().Conn(ctx, true)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	tx, err_ := conn.BeginTx(context.Background(), nil)
+	tx, err_ := conn.BeginTx(ctx, nil)
 	if err_ != nil {
 		return errs.New(core.ErrDbExecFail, err_)
 	}
 	defer tx.Rollback()
 	sess = sess.WithTx(tx)
 	if i.Status == InOutStatusDelete {
-		if err = sess.DelOrder(i); err != nil {
+		if err = sess.DelOrder(ctx, i); err != nil {
 			return err
 		}
 		if err_ = tx.Commit(); err_ != nil {
@@ -111,72 +197,14 @@ func (i *InOutOrder) saveToDb() *errs.Error {
 		return nil
 	}
 	i.NanInfTo(0)
-	oldID := i.ID
-	oldEnterID, oldEnterInoutID := int64(0), int64(0)
-	if i.Enter != nil {
-		oldEnterID, oldEnterInoutID = i.Enter.ID, i.Enter.InoutID
-	}
-	oldExitID, oldExitInoutID := int64(0), int64(0)
-	if i.Exit != nil {
-		oldExitID, oldExitInoutID = i.Exit.ID, i.Exit.InoutID
-	}
 	committed := false
 	defer func() {
-		if committed {
-			return
-		}
-		i.ID = oldID
-		i.DirtyInfo = dirtyInfo
-		i.DirtyMain = dirtyMain
-		i.DirtyEnter = dirtyEnter
-		i.DirtyExit = dirtyExit
-		if i.Enter != nil {
-			i.Enter.ID, i.Enter.InoutID = oldEnterID, oldEnterInoutID
-		}
-		if i.Exit != nil {
-			i.Exit.ID, i.Exit.InoutID = oldExitID, oldExitInoutID
+		if !committed {
+			mark.restore(i)
 		}
 	}()
-	if i.ID == 0 {
-		err = i.IOrder.saveAdd(sess)
-		if err != nil {
-			return err
-		}
-		i.Enter.InoutID = i.ID
-		err = i.Enter.saveAdd(sess)
-		if err != nil {
-			return err
-		}
-		if i.Exit != nil && i.Exit.Symbol != "" {
-			i.Exit.InoutID = i.ID
-			err = i.Exit.saveAdd(sess)
-			if err != nil {
-				return err
-			}
-		}
-	} else {
-		if dirtyMain {
-			err = i.IOrder.saveUpdate(sess)
-			if err != nil {
-				return err
-			}
-		}
-		if dirtyEnter {
-			err = i.Enter.saveUpdate(sess)
-			if err != nil {
-				return err
-			}
-		}
-		if dirtyExit && i.Exit != nil && i.Exit.Symbol != "" {
-			if i.Exit.ID == 0 {
-				err = i.Exit.saveAdd(sess)
-			} else {
-				err = i.Exit.saveUpdate(sess)
-			}
-			if err != nil {
-				return err
-			}
-		}
+	if err = i.writeOrderRows(ctx, sess, mark); err != nil {
+		return err
 	}
 	if err_ = tx.Commit(); err_ != nil {
 		return errs.New(core.ErrDbExecFail, err_)
@@ -184,7 +212,7 @@ func (i *InOutOrder) saveToDb() *errs.Error {
 	committed = true
 	i.DirtyMain = false
 	i.DirtyEnter = false
-	if oldID == 0 || (dirtyExit && i.Exit != nil && i.Exit.Symbol != "") {
+	if mark.id == 0 || (mark.dirtyExit && i.hasExitRow()) {
 		i.DirtyExit = false
 	}
 	return nil

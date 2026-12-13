@@ -109,7 +109,7 @@ func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.Mar
 	added, completed := 0, 0
 	if len(adds) > 0 {
 		maxSID := s.MaxSID()
-		if err := s.EnsureVenueInstruments(venueID, adds); err != nil {
+		if err := s.EnsureVenueInstruments(ctx, venueID, adds); err != nil {
 			return err
 		}
 		for _, item := range adds {
@@ -140,7 +140,7 @@ func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.Mar
 			return storage.NewDbErr(core.ErrDbExecFail, saveErr)
 		}
 	}
-	if err := s.saveAliases(aliases); err != nil {
+	if err := s.saveAliases(ctx, aliases); err != nil {
 		return err
 	}
 	if added > 0 || completed > 0 {

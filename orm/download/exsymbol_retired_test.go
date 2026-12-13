@@ -1,6 +1,7 @@
 package download
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -33,14 +34,14 @@ func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 		return r[0], r[1], nil
 	}
 	cfg := &config.Config{TimeRange: &config.TimeTuple{StartMS: 1000, EndMS: 9000}}
-	got, err := storedRetiredSymbol(state, "binance", "MATIC/USDT:USDT", cfg)
+	got, err := storedRetiredSymbol(context.Background(), state, "binance", "MATIC/USDT:USDT", cfg)
 	if err != nil || got == nil || got.ID != 1 || got.ListMs != 10 || got.DelistMs != 99 {
 		t.Fatalf("symbol with data inside the window not resolved: %+v %v", got, err)
 	}
 	if got == state.Get("binance", "MATIC/USDT:USDT") {
 		t.Fatal("must return a copy of the stored identity")
 	}
-	if !RetiredSymbolReplayable(state, "binance", "MATIC/USDT:USDT", cfg) {
+	if !RetiredSymbolReplayable(context.Background(), state, "binance", "MATIC/USDT:USDT", cfg) {
 		t.Fatal("RetiredSymbolReplayable disagrees")
 	}
 	for name, c := range map[string]struct {
@@ -54,7 +55,7 @@ func TestStoredRetiredSymbolNeedsStoredDataInsideWindow(t *testing.T) {
 		"no time range":          {"MATIC/USDT:USDT", &config.Config{}},
 		"no config":              {"MATIC/USDT:USDT", nil},
 	} {
-		if got, err := storedRetiredSymbol(state, "binance", c.symbol, c.cfg); err != nil || got != nil {
+		if got, err := storedRetiredSymbol(context.Background(), state, "binance", c.symbol, c.cfg); err != nil || got != nil {
 			t.Fatalf("%s: got %+v %v, want not replayable", name, got, err)
 		}
 	}
@@ -83,7 +84,7 @@ func TestResolveEnsureListSkipsUnavailableMembers(t *testing.T) {
 		Type: banexg.MarketLinear, Contract: true, Linear: true, Swap: true, Active: true}} // only BTC is in the current market table
 	info := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}
 	resolve := func(symbols []string, allow bool, skipped *[]SkippedPair, c *config.Config) ([]*orm.Instrument, *errs.Error) {
-		return resolveEnsureList(state, info, markets, "binance", symbols, c, allow, skipped)
+		return resolveEnsureList(context.Background(), state, info, markets, "binance", symbols, c, allow, skipped)
 	}
 	// window after the delisting (DEAD) and before the listing (LATE): both skipped, ALIVE and BTC kept in order
 	var skipped []SkippedPair
@@ -141,13 +142,13 @@ func TestRetiredLookupAsksCatalogWhenStateIsPartial(t *testing.T) {
 		return ranges[sid][0], ranges[sid][1], nil
 	}
 	cfg := &config.Config{TimeRange: &config.TimeTuple{StartMS: 1000, EndMS: 9000}}
-	if got, known, err := storedRetiredLookup(state, "binance", "EOS/USDT:USDT", cfg); err != nil || !known || got == nil || got.ID != 104 {
+	if got, known, err := storedRetiredLookup(context.Background(), state, "binance", "EOS/USDT:USDT", cfg); err != nil || !known || got == nil || got.ID != 104 {
 		t.Fatalf("partial window: %+v %v %v", got, known, err) // data to 5000 overlaps [1000,9000)
 	}
-	if got, known, err := storedRetiredLookup(state, "binance", "MATIC/USDT:USDT", cfg); err != nil || !known || got != nil {
+	if got, known, err := storedRetiredLookup(context.Background(), state, "binance", "MATIC/USDT:USDT", cfg); err != nil || !known || got != nil {
 		t.Fatalf("window after the data: %+v %v %v (known, no stored data)", got, known, err)
 	}
-	if got, known, err := storedRetiredLookup(state, "binance", "NOPE/USDT:USDT", cfg); err != nil || known || got != nil {
+	if got, known, err := storedRetiredLookup(context.Background(), state, "binance", "NOPE/USDT:USDT", cfg); err != nil || known || got != nil {
 		t.Fatalf("unknown: %+v %v %v", got, known, err)
 	}
 	if state.SymbolCount() != 1 {

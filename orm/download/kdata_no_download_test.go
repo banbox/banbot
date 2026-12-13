@@ -41,7 +41,7 @@ func TestFastBulkOHLCVNoDownloadStillReadsLocalRows(t *testing.T) {
 	}
 	defer conn.Release()
 	defer q.DB.Exec(context.Background(), `DELETE FROM `+exs.BarTable(tf)+` WHERE sid = $1`, sid)
-	if _, err := series.On(q).InsertKLines(tf, sid, []*banexg.Kline{{Time: startMS, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 3}}); err != nil {
+	if _, err := series.On(q).InsertKLines(context.Background(), tf, sid, []*banexg.Kline{{Time: startMS, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 3}}); err != nil {
 		t.Fatal(err)
 	}
 

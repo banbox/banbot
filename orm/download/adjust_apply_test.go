@@ -199,7 +199,7 @@ func TestGetAdjsReturnsSegmentsOfTheStoredLine(t *testing.T) {
 		}
 		nowMS := 40 * ormtest.AdjTestDay
 		q := env.At(nowMS, false)
-		adjs, err := On(q).GetAdjs(7)
+		adjs, err := On(q).GetAdjs(context.Background(), 7)
 		if err != nil || len(adjs) != 3 {
 			t.Fatalf("segments = %+v err=%v", adjs, err)
 		}
@@ -225,11 +225,11 @@ func TestGetAdjsReturnsSegmentsOfTheStoredLine(t *testing.T) {
 		}
 		// the caller owns the slice: reordering it does not reach the cached line
 		adjs[0], adjs[2] = adjs[2], adjs[0]
-		again, err := On(q).GetAdjs(7)
+		again, err := On(q).GetAdjs(context.Background(), 7)
 		if err != nil || again[0].StartMS != sc.Points[0].StartMS {
 			t.Fatalf("a caller's reordering leaked into the next read: %+v err=%v", again, err)
 		}
-		if none, err := On(q).GetAdjs(8); err != nil || none != nil {
+		if none, err := On(q).GetAdjs(context.Background(), 8); err != nil || none != nil {
 			t.Fatalf("instrument without factors: %+v err=%v", none, err)
 		}
 	})
@@ -260,7 +260,7 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 			t.Fatal(err)
 		}
 		q := env.At(30*ormtest.AdjTestDay, true)
-		adjs, err := On(q).GetAdjs(100)
+		adjs, err := On(q).GetAdjs(context.Background(), 100)
 		if err != nil || len(adjs) != 3 || adjs[0].Instrument != c1 || adjs[1].Instrument != c2 || adjs[2].Instrument != c3 {
 			t.Fatalf("segments = %+v err=%v", adjs, err)
 		}
@@ -268,7 +268,7 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 		closes := map[int32][]float64{11: {498, 499, 500, 501, 502, 503, 504, 505}, 12: {508, 509, 510, 512, 515, 520, 521, 522},
 			13: {480, 481, 482, 483, 488, 494, 495, 496}}
 		var reads []int32
-		read := func(req series.ReadRequest, _ bool) ([]*orm.DataSeries, *errs.Error) {
+		read := func(_ context.Context, req series.ReadRequest, _ bool) ([]*orm.DataSeries, *errs.Error) {
 			ins, tf, startMS, endMS := req.Ins, req.TimeFrame, req.StartMS, req.EndMS
 			reads = append(reads, ins.ID)
 			var bars []*banexg.Kline
@@ -280,7 +280,7 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 			return series.KLinesToSeries(ins, tf, bars, nil, false, true), nil
 		}
 		target := &orm.Instrument{ID: 100, Scope: "test", Asset: banexg.AssetFuture, Kind: orm.KindFuture, Symbol: "AU888", Combined: true}
-		rows, err := series.On(q).GetAdjSeriesFieldsMode(adjs, "1d", nil, 10*ormtest.AdjTestDay, 18*ormtest.AdjTestDay, 0, false, false, read)
+		rows, err := series.On(q).GetAdjSeriesFieldsMode(context.Background(), adjs, "1d", nil, 10*ormtest.AdjTestDay, 18*ormtest.AdjTestDay, 0, false, false, read)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -325,9 +325,9 @@ func TestContinuousSeriesIsStitchedWithCumulativeFactors(t *testing.T) {
 		}
 		// a newest-first read with a limit takes the newest contracts first
 		reads = nil
-		rows, err = series.On(q).GetAdjSeriesFieldsMode(adjs, "1d", nil, 0, 18*ormtest.AdjTestDay, 3, false, true,
-			func(req series.ReadRequest, b bool) ([]*orm.DataSeries, *errs.Error) {
-				got, err := read(req, b)
+		rows, err = series.On(q).GetAdjSeriesFieldsMode(context.Background(), adjs, "1d", nil, 0, 18*ormtest.AdjTestDay, 3, false, true,
+			func(_ context.Context, req series.ReadRequest, b bool) ([]*orm.DataSeries, *errs.Error) {
+				got, err := read(context.Background(), req, b)
 				if len(got) > req.Limit {
 					got = got[len(got)-req.Limit:]
 				}

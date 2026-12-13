@@ -80,7 +80,7 @@ func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 
 	// a catalog that never saw the writes reads every fact back from the database
 	fresh, freshQ := newCatalog(scope)
-	if err := freshQ.LoadVenue(scope); err != nil {
+	if err := freshQ.LoadVenue(context.Background(), scope); err != nil {
 		t.Fatalf("LoadVenue: %v", err)
 	}
 	if fresh.SymbolCount() != len(wants) {
@@ -164,7 +164,7 @@ func realDBInstrumentRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 	}
 	// a venue sees the instruments it has an alias for, whatever their scope
 	venue, venueQ := newCatalog(source)
-	if err := venueQ.LoadVenue(source); err != nil {
+	if err := venueQ.LoadVenue(context.Background(), source); err != nil {
 		t.Fatal(err)
 	}
 	if venue.SymbolCount() != 2 {

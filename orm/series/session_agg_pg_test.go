@@ -95,13 +95,13 @@ stop_ms int8 NOT NULL, has_data boolean NOT NULL DEFAULT true, UNIQUE (sid, tbl,
 	if len(rows) != 2*240-10 {
 		t.Fatalf("%d source bars", len(rows))
 	}
-	if _, err := On(q).insertOHLCVRowsLocked(stock.BarFamily(), "1m", rows); err != nil {
+	if _, err := On(q).insertOHLCVRowsLocked(ctx, stock.BarFamily(), "1m", rows); err != nil {
 		t.Fatal(err)
 	}
-	if err := On(q).RepairKlineRangeFromPhysical(stock.ID, "1m", start, cal.Bind(ormtest.TestMinMS).Next(rows[len(rows)-1].TimeMS)); err != nil {
+	if err := On(q).RepairKlineRangeFromPhysical(ctx, stock.ID, "1m", start, cal.Bind(ormtest.TestMinMS).Next(rows[len(rows)-1].TimeMS)); err != nil {
 		t.Fatal(err)
 	}
-	if err := On(q).UpdateBigHyper(stock, "1m", rows[0].TimeMS, rows[len(rows)-1].EndMS); err != nil {
+	if err := On(q).UpdateBigHyper(ctx, stock, "1m", rows[0].TimeMS, rows[len(rows)-1].EndMS); err != nil {
 		t.Fatal(err)
 	}
 	type bar struct {
@@ -185,10 +185,10 @@ stop_ms int8 NOT NULL, has_data boolean NOT NULL DEFAULT true, UNIQUE (sid, tbl,
 	for _, k := range ormtest.TestCalBars(nil, ormtest.TestMinMS, base, base+2*ormtest.TestHourMS) {
 		coinRows = append(coinRows, KLinesToSeries(coin, "1m", []*banexg.Kline{k}, nil, false, true)...)
 	}
-	if _, err := On(q).insertOHLCVRowsLocked(coin.BarFamily(), "1m", coinRows); err != nil {
+	if _, err := On(q).insertOHLCVRowsLocked(ctx, coin.BarFamily(), "1m", coinRows); err != nil {
 		t.Fatal(err)
 	}
-	if err := On(q).UpdateBigHyper(coin, "1m", base, base+2*ormtest.TestHourMS); err != nil {
+	if err := On(q).UpdateBigHyper(ctx, coin, "1m", base, base+2*ormtest.TestHourMS); err != nil {
 		t.Fatal(err)
 	}
 	if got := read("5m", coin.ID); len(got) != 24 || got[0].time != base || got[0].volume != 5 {

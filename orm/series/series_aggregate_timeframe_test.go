@@ -226,7 +226,7 @@ func TestAggregatedTimeframeBatchProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []*orm.DataSeries
-	err = On(q).querySeriesBatchFieldsRaw(map[int32]*orm.Instrument{exs.ID: exs}, "8h", []string{"close"}, ormtest.AggT0, endMS, 0,
+	err = On(q).querySeriesBatchFieldsRaw(context.Background(), map[int32]*orm.Instrument{exs.ID: exs}, "8h", []string{"close"}, ormtest.AggT0, endMS, 0,
 		func(_ int32, rows []*orm.DataSeries) { got = rows })
 	if err != nil {
 		t.Fatalf("batch aggregated read: %v", err)

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +110,7 @@ func TestSyncMarketsCompletesCarriedOverInstruments(t *testing.T) {
 
 		// before the fix this is where a back-test stopped: the stored rows do not belong to the market
 		probe := newMemCatalogOn(t, db, "")
-		if err := probe.loadScopes("binance"); err != nil {
+		if err := probe.loadScopes(context.Background(), "binance"); err != nil {
 			t.Fatal(err)
 		}
 		if got := probe.BySID(3); got == nil || !got.Factless() || got.Quote != "" {

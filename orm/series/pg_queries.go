@@ -22,10 +22,10 @@ import (
 )
 
 // delKLinesPg deletes kline rows for a given sid in [startMs, endMs) in TimescaleDB.
-func delKLinesPg(q *storage.Queries, timeFrame string, sid int32, startMs, endMs int64) *errs.Error {
+func delKLinesPg(ctx context.Context, q *storage.Queries, timeFrame string, sid int32, startMs, endMs int64) *errs.Error {
 	tblName := On(q).BarTable(sid, timeFrame)
 	sql := fmt.Sprintf("DELETE FROM %s WHERE sid = $1 AND time >= $2 AND time < $3", tblName)
-	_, err := q.DB.Exec(context.Background(), sql, sid, startMs, endMs)
+	_, err := q.DB.Exec(ctx, sql, sid, startMs, endMs)
 	if err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
 	}
@@ -39,7 +39,7 @@ func buildPgTimeFilter(startMs, endMs int64) string {
 
 // queryOHLCVPg queries the bars of a sid from its family table on TimescaleDB (time column = int8 ms) in the
 // legacy Kline shape (see BarFamily.Kline).
-func (q Store) queryOHLCVPg(sid int32, timeframe string, startMs, endMs int64, limit int, revRead bool) ([]*banexg.Kline, error) {
+func (q Store) queryOHLCVPg(ctx context.Context, sid int32, timeframe string, startMs, endMs int64, limit int, revRead bool) ([]*banexg.Kline, error) {
 	fam := q.BarFamilyOf(sid)
 	tblName, subTF, rate := orm.ResolveBarTable(fam, timeframe)
 	projection := klineSelectProjection(fam.Names, false)
@@ -61,7 +61,7 @@ ORDER BY time`, projection, tblName, sid, buildPgTimeFilter(startMs, endMs))
 	if limit > 0 {
 		sqlText += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	rows, err := q.DB.Query(context.Background(), sqlText)
+	rows, err := q.DB.Query(ctx, sqlText)
 	items, err := mapToKlines(fam, rows, err)
 	if q.KlineRuntimeOptions().Backtest && log.Level().Level() == zap.DebugLevel {
 		var firstMS, lastMS int64
@@ -88,11 +88,11 @@ ORDER BY time`, projection, tblName, sid, buildPgTimeFilter(startMs, endMs))
 }
 
 // getKLineTimesPg queries K-line timestamps in TimescaleDB (time = int8 ms).
-func (q Store) getKLineTimesPg(sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
+func (q Store) getKLineTimesPg(ctx context.Context, sid int32, timeframe string, startMs, endMs int64) ([]int64, *errs.Error) {
 	tblName := q.BarTable(sid, timeframe)
 	sqlText := fmt.Sprintf(`SELECT time FROM %s WHERE sid=%d AND %s ORDER BY time`,
 		tblName, sid, buildPgTimeFilter(startMs, endMs))
-	rows, err_ := q.DB.Query(context.Background(), sqlText)
+	rows, err_ := q.DB.Query(ctx, sqlText)
 	res, err_ := mapToItems(rows, err_, func() (*int64, []any) {
 		var t int64
 		return &t, []any{&t}
@@ -108,10 +108,10 @@ func (q Store) getKLineTimesPg(sid int32, timeframe string, startMs, endMs int64
 }
 
 // getKLineTimeRangePg returns (minTime, maxTime) from a kline table in TimescaleDB.
-func (q Store) getKLineTimeRangePg(sid int32, timeframe string) (int64, int64, *errs.Error) {
+func (q Store) getKLineTimeRangePg(ctx context.Context, sid int32, timeframe string) (int64, int64, *errs.Error) {
 	tblName := q.BarTable(sid, timeframe)
 	sqlText := fmt.Sprintf("SELECT min(time), max(time) FROM %s WHERE sid=%d", tblName, sid)
-	row := q.DB.QueryRow(context.Background(), sqlText)
+	row := q.DB.QueryRow(ctx, sqlText)
 	var minT, maxT *int64
 	if err := row.Scan(&minT, &maxT); err != nil {
 		return 0, 0, storage.NewDbErr(core.ErrDbReadFail, err)
@@ -123,10 +123,10 @@ func (q Store) getKLineTimeRangePg(sid int32, timeframe string) (int64, int64, *
 }
 
 // getKLineNumPg counts rows in a kline table for TimescaleDB.
-func (q Store) getKLineNumPg(sid int32, timeFrame string, start, end int64) int {
+func (q Store) getKLineNumPg(ctx context.Context, sid int32, timeFrame string, start, end int64) int {
 	sqlText := fmt.Sprintf("SELECT COUNT(0) FROM %s WHERE sid=%d AND %s",
 		q.BarTable(sid, timeFrame), sid, buildPgTimeFilter(start, end))
-	row := q.DB.QueryRow(context.Background(), sqlText)
+	row := q.DB.QueryRow(ctx, sqlText)
 	var n int
 	_ = row.Scan(&n)
 	return n
@@ -201,7 +201,7 @@ ON CONFLICT (sid, time) DO UPDATE SET
 }
 
 // refreshAggPg uses an in-DB INSERT … SELECT … GROUP BY for efficient aggregation in TimescaleDB.
-func (q Store) refreshAggPg(fam *orm.BarFamily, item *orm.KlineAgg, sid int32, aggStart, endMS int64, aggFrom string, delistMS int64) (int64, int64, *errs.Error) {
+func (q Store) refreshAggPg(ctx context.Context, fam *orm.BarFamily, item *orm.KlineAgg, sid int32, aggStart, endMS int64, aggFrom string, delistMS int64) (int64, int64, *errs.Error) {
 	if aggFrom == "" {
 		aggFrom = item.AggFrom
 	}
@@ -224,16 +224,16 @@ func (q Store) refreshAggPg(fam *orm.BarFamily, item *orm.KlineAgg, sid int32, a
 	if buildErr != nil {
 		return 0, 0, errs.New(core.ErrBadConfig, buildErr)
 	}
-	_, err := q.DB.Exec(context.Background(), insertSQL, sid, alignedStart, alignedEnd, delistMS)
+	_, err := q.DB.Exec(ctx, insertSQL, sid, alignedStart, alignedEnd, delistMS)
 	if err != nil {
 		return 0, 0, storage.NewDbErr(core.ErrDbExecFail, err)
 	}
 	return alignedStart, alignedEnd, nil
 }
 
-func (q Store) getDelistMSPg(sid int32) (int64, *errs.Error) {
+func (q Store) getDelistMSPg(ctx context.Context, sid int32) (int64, *errs.Error) {
 	var delistMS int64
-	err := q.DB.QueryRow(context.Background(),
+	err := q.DB.QueryRow(ctx,
 		"SELECT COALESCE((SELECT delist_ms FROM instrument WHERE sid = $1), 0)", sid,
 	).Scan(&delistMS)
 	if err != nil {
@@ -294,8 +294,7 @@ func (q Store) delInsKlinePg(ctx context.Context, sid int32, timeframe string) e
 	return err
 }
 
-func (q Store) queryUnfinishPg(sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	ctx := context.Background()
+func (q Store) queryUnfinishPg(ctx context.Context, sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
 	row := q.DB.QueryRow(ctx, `SELECT start_ms, open, high, low, close, volume, quote, buy_volume, trade_num, stop_ms, expire_ms
 FROM kline_un
 WHERE sid = $1 AND timeframe = $2 AND start_ms >= $3`,
@@ -319,10 +318,9 @@ WHERE sid = $1 AND timeframe = $2 AND start_ms >= $3`,
 	return bar, stopMs, &expireMsVal, nil
 }
 
-func (q Store) setUnfinishPg(sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
+func (q Store) setUnfinishPg(ctx context.Context, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
 	// The cache entry expires at the next wall-clock minute: unrelated to any market's sessions.
 	expireMS := calendar.FullDay.Bind(60000).Align(options.Now()) + 60000
-	ctx := context.Background()
 	_, err := q.DB.Exec(ctx, `INSERT INTO kline_un (sid, timeframe, start_ms, stop_ms, expire_ms,
 open, high, low, close, volume, quote, buy_volume, trade_num)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
@@ -347,8 +345,7 @@ func (q Store) delKLineUnPg(ctx context.Context, sid int32, timeFrame string) *e
 	return nil
 }
 
-func (q Store) purgeKlineUnPg() *errs.Error {
-	ctx := context.Background()
+func (q Store) purgeKlineUnPg(ctx context.Context) *errs.Error {
 	_, err := q.DB.Exec(ctx, `TRUNCATE TABLE kline_un`)
 	if err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
@@ -358,8 +355,7 @@ func (q Store) purgeKlineUnPg() *errs.Error {
 
 // delKLinesPgBySid deletes rows for the given sid set from one bar table.
 // delSids contains the sids whose data must be removed; other sids are kept.
-func (q Store) delKLinesPgBySid(tblName string, delSids map[int32]bool) *errs.Error {
-	ctx := context.Background()
+func (q Store) delKLinesPgBySid(ctx context.Context, tblName string, delSids map[int32]bool) *errs.Error {
 
 	if len(delSids) == 0 {
 		return nil

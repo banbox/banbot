@@ -98,7 +98,7 @@ VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+index*60_000); execErr != ni
 		}
 	}
 	agg := orm.NewKlineAgg("5m", "1m", "", "", "", "", "")
-	if _, _, err = On(q).refreshAggPg(orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
+	if _, _, err = On(q).refreshAggPg(ctx, orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -113,7 +113,7 @@ INSERT INTO bar_crypto_1m (sid, time, open, high, low, close, volume, quote, buy
 VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+240_000); execErr != nil {
 		t.Fatal(execErr)
 	}
-	if _, _, err = On(q).refreshAggPg(orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
+	if _, _, err = On(q).refreshAggPg(ctx, orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if scanErr := q.DB.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {

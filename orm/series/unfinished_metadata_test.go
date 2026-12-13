@@ -1,6 +1,7 @@
 package series
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func TestQuestUnfinishedBarKeepsEventTimeSeparateFromVersion(t *testing.T) {
 		return pgconn.CommandTag{}, nil
 	}}
 	q := storagetest.TestQueries(t, db, true).WithKlineRuntimeOptions(storage.KlineRuntimeOptions{NowMS: bar.Time + 60000, ClockValid: true})
-	if err := On(q).SetUnfinish(17, "1m", bar.Time+30000, bar); err != nil {
+	if err := On(q).SetUnfinish(context.Background(), 17, "1m", bar.Time+30000, bar); err != nil {
 		t.Fatal(err)
 	}
 	if writes != 1 {
@@ -77,22 +78,22 @@ func TestQuestUnfinishedBarCanBeRecreatedAfterDeleteWithEarlierEventTime(t *test
 		},
 	}
 	q := storagetest.TestQueries(t, db, true).WithKlineRuntimeOptions(storage.KlineRuntimeOptions{NowMS: eventMS + 60000, ClockValid: true})
-	if err := On(q).SetUnfinish(17, "1m", eventMS+30000, &banexg.Kline{Time: eventMS}); err != nil {
+	if err := On(q).SetUnfinish(context.Background(), 17, "1m", eventMS+30000, &banexg.Kline{Time: eventMS}); err != nil {
 		t.Fatal(err)
 	}
-	if err := On(q).DelKLineUn(17, "1m"); err != nil {
+	if err := On(q).DelKLineUn(context.Background(), 17, "1m"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := On(q).queryUnfinish(17, "1m", eventMS); err != pgx.ErrNoRows {
+	if _, _, _, err := On(q).queryUnfinish(context.Background(), 17, "1m", eventMS); err != pgx.ErrNoRows {
 		t.Fatalf("deleted unfinished bar remained visible: %v", err)
 	}
 	// The new revision remains latest even if its event clock predates both
 	// the deleted bar and the deletion's wall-clock metadata timestamp.
 	eventMS -= 60000
-	if err := On(q).SetUnfinish(17, "1m", eventMS+30000, &banexg.Kline{Time: eventMS}); err != nil {
+	if err := On(q).SetUnfinish(context.Background(), 17, "1m", eventMS+30000, &banexg.Kline{Time: eventMS}); err != nil {
 		t.Fatal(err)
 	}
-	bar, _, _, err := On(q).queryUnfinish(17, "1m", eventMS)
+	bar, _, _, err := On(q).queryUnfinish(context.Background(), 17, "1m", eventMS)
 	if err != nil || bar.Time != eventMS {
 		t.Fatalf("recreated unfinished bar=%+v err=%v", bar, err)
 	}
@@ -115,7 +116,7 @@ func TestQuestUnfinishedBarReadsLegacyNullEventTimestamp(t *testing.T) {
 			return nil
 		}}
 	}}
-	bar, _, _, err := On(storagetest.TestQueries(t, db, true)).queryUnfinish(17, "1m", eventMS)
+	bar, _, _, err := On(storagetest.TestQueries(t, db, true)).queryUnfinish(context.Background(), 17, "1m", eventMS)
 	if err != nil || bar.Time != eventMS {
 		t.Fatalf("legacy unfinished bar=%+v error=%v", bar, err)
 	}

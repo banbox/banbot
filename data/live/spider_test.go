@@ -300,8 +300,8 @@ func TestSaveKlines(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		_ = ormSeries.On(sess).DelKLineUn(sid, timeFrame)
-		_ = ormSeries.On(sess).DelKInfo(sid, timeFrame)
+		_ = ormSeries.On(sess).DelKLineUn(context.Background(), sid, timeFrame)
+		_ = ormSeries.On(sess).DelKInfo(context.Background(), sid, timeFrame)
 		conn.Release()
 	}
 	symbols := ormCatalog.NewCatalogWithStorage(storage, nil, "")
@@ -315,7 +315,7 @@ func TestSaveKlines(t *testing.T) {
 			panic(listErr)
 		}
 		for _, exgID := range exchanges {
-			if err = ormCatalog.On(sess).WithCatalog(symbols).LoadVenue(exgID); err != nil {
+			if err = ormCatalog.On(sess).WithCatalog(symbols).LoadVenue(context.Background(), exgID); err != nil {
 				panic(err)
 			}
 		}
@@ -330,7 +330,7 @@ func TestSaveKlines(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		_, err = ormSeries.On(sess).InsertKLinesAuto(timeFrame, exs, []*banexg.Kline{bar}, true)
+		_, err = ormSeries.On(sess).InsertKLinesAuto(context.Background(), timeFrame, exs, []*banexg.Kline{bar}, true)
 		conn.Release()
 		if i == 8 {
 			break

@@ -8,8 +8,8 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func (i *IOrder) saveAdd(sess *Queries) *errs.Error {
-	newID, err_ := sess.AddIOrder(context.Background(), AddIOrderParams{
+func (i *IOrder) saveAdd(ctx context.Context, sess *Queries) *errs.Error {
+	newID, err_ := sess.AddIOrder(ctx, AddIOrderParams{
 		TaskID:      i.TaskID,
 		Symbol:      i.Symbol,
 		Sid:         i.Sid,
@@ -38,8 +38,8 @@ func (i *IOrder) saveAdd(sess *Queries) *errs.Error {
 	return nil
 }
 
-func (i *IOrder) saveUpdate(sess *Queries) *errs.Error {
-	err_ := sess.SetIOrder(context.Background(), SetIOrderParams{
+func (i *IOrder) saveUpdate(ctx context.Context, sess *Queries) *errs.Error {
+	err_ := sess.SetIOrder(ctx, SetIOrderParams{
 		TaskID:      i.TaskID,
 		Symbol:      i.Symbol,
 		Sid:         i.Sid,
@@ -107,9 +107,9 @@ func (i *IOrder) Clone() *IOrder {
 	}
 }
 
-func (i *ExOrder) saveAdd(sess *Queries) *errs.Error {
+func (i *ExOrder) saveAdd(ctx context.Context, sess *Queries) *errs.Error {
 	var err_ error
-	i.ID, err_ = sess.AddExOrder(context.Background(), AddExOrderParams{
+	i.ID, err_ = sess.AddExOrder(ctx, AddExOrderParams{
 		TaskID:    i.TaskID,
 		InoutID:   i.InoutID,
 		Symbol:    i.Symbol,
@@ -134,8 +134,8 @@ func (i *ExOrder) saveAdd(sess *Queries) *errs.Error {
 	return nil
 }
 
-func (i *ExOrder) saveUpdate(sess *Queries) *errs.Error {
-	err_ := sess.SetExOrder(context.Background(), SetExOrderParams{
+func (i *ExOrder) saveUpdate(ctx context.Context, sess *Queries) *errs.Error {
+	err_ := sess.SetExOrder(ctx, SetExOrderParams{
 		TaskID:    i.TaskID,
 		InoutID:   i.InoutID,
 		Symbol:    i.Symbol,

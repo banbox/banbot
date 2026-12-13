@@ -288,7 +288,7 @@ func (q *CatalogQueries) ImportRuleVersions(ctx context.Context, specs []RuleVer
 	loaded := map[string]bool{}
 	for _, spec := range specs {
 		if !loaded[spec.Venue] {
-			if err := q.LoadVenue(spec.Venue); err != nil {
+			if err := q.LoadVenue(ctx, spec.Venue); err != nil {
 				return report, fmt.Errorf("load venue %s: %w", spec.Venue, err)
 			}
 			loaded[spec.Venue] = true
