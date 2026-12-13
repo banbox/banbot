@@ -110,7 +110,7 @@ Returns:
 - `bool` - Whether it's a fiat currency
 
 ### KeyStratSidTf
-`KeyStratSidTf(stagy string, sid int32, tf string) string` builds the key `strategy_sid_timeframe` of one job's performance record; the sid is the identity of the instrument, so one symbol in two markets keeps two records.
+`KeyStratSidTf(stagy string, sid int32, tf string) string` builds the key `<strategy>_<sid>_<timeframe>` of one job's performance record; the sid is the identity of the instrument, so one symbol in two markets keeps two records.
 
 Parameters:
 - `stagy string` - Strategy name

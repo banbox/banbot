@@ -110,7 +110,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 - `bool` - 是否为法币
 
 ### KeyStratSidTf
-`KeyStratSidTf(stagy string, sid int32, tf string) string` 生成一个任务性能记录的键 `策略_sid_周期`；sid 是品种身份，同一代码在两个市场各有一条记录。
+`KeyStratSidTf(stagy string, sid int32, tf string) string` 生成一个任务性能记录的键 `<策略>_<sid>_<周期>`；sid 是品种身份，同一代码在两个市场各有一条记录。
 
 参数：
 - `stagy string` - 策略名称
