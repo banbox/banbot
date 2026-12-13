@@ -1,6 +1,6 @@
 # live Package
 
-live provides the shell of a live robot: the Dashboard API, maintenance cron jobs, account checks, script signals and the close-order tool. Order semantics belong to execution and the biz order managers, HTTP request/response handling to web/live and cross-sectional drivers to factor/runner.
+The shell of a live robot lives in the `runtime` package (`runtime/live_*.go`, `runtime/script_signal.go`); there is no separate `live` import path, and the names below such as `LiveShell` belong to `runtime`. It provides the Dashboard API, maintenance cron jobs and script signals; account checks are in `preflight` and the close-order tool in `control`. Order semantics belong to execution and the biz order managers, HTTP request/response handling to web/live and cross-sectional drivers to factor/runner.
 
 ## CLI entry and execution ownership
 
@@ -12,18 +12,18 @@ Hub account lifetime is independent of robots. Robot Stop/Join closes its own bo
 
 ## LiveShell
 
-`NewShell(deps *biz.RuntimeDeps) (*LiveShell, *errs.Error)` is the only constructor; `deps.Callbacks` must also implement the same task's `RuntimeLifecycle` (`Context()`, `OnClose(func())`, `OnCloseWait(func())`), and missing dependencies return an error. `ShellStartupFunc` (`func(context.Context, *LiveShell) error`) is invoked by entry once the trader exists and before data is fed; pass it through `entry.RunTradeWith(args, startup)`.
+`runtime.NewShell(deps *biz.RuntimeDeps) (*LiveShell, *errs.Error)` is the only constructor; `deps.Callbacks` must also implement the same task's `runtime.RuntimeLifecycle` (`Context()`, `OnClose(func())`, `OnCloseWait(func())`), and missing dependencies return an error. `LiveShell` embeds `biz/trader.Trader` and itself places no orders and drives no data provider. `runtime.ShellStartupFunc` (`func(context.Context, *LiveShell) error`) is invoked by entry once the trader exists and before data is fed; pass it through `entry.RunTradeWith(opts RunOptions, startup)`.
 
 | API | Purpose |
 | --- | --- |
-| `(*LiveShell).StartWebAPI(start WebAPIStarter) *errs.Error` | Start the Dashboard API through the entry-supplied `WebAPIStarter` (`live` does not import `web`); does nothing when `api_server` is disabled |
-| `(*LiveShell).PublishSeries(msg *spider.SeriesMsg)` | Push one live row to Dashboard subscribers |
+| `(*LiveShell).StartWebAPI(start WebAPIStarter) *errs.Error` | Start the Dashboard API through the entry-supplied `WebAPIStarter` (`func(ShellLifecycle, *biz.RuntimeDeps) (SeriesPublisher, *errs.Error)`; `runtime` does not import `web`); does nothing when `start` is nil or `api_server` is disabled |
+| `(*LiveShell).PublishSeries(msg *spider.SeriesMsg)` (`spider` is `data/spider`) | Push one live row to Dashboard subscribers |
 | `(*LiveShell).SetDashboardLifecycle(account, journal, owner)` | Bind the read-only account timeline before `StartWebAPI` |
-| `StartExecutionRobotCrons(trader, dp *data/live.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | Register the maintenance jobs and start the task's scheduler |
+| `runtime.StartExecutionRobotCrons(trader *LiveShell, dp *data/live.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error` | Register the maintenance jobs and start the task's scheduler |
 | `preflight.VerifyLiveAccounts(deps *biz.RuntimeDeps) error` | Startup account checks; failures are returned as an error |
 | `preflight.CheckAccount(exchange, account, expected, settleCoins, marginAware) AccountCheckReport` | Check one account on one venue session |
 | `control.CloseOrders(deps, TradeCloseRequest) (*TradeCloseResult, *errs.Error)` | Close orders by account, instrument and strategy; `TradeCloseResult{Closed, Failed}` |
-| `StartScriptSignal(trader, ScriptSignalOptions) (*ScriptSignal, *errs.Error)` | Start the script signal runner; it stops with the trader |
+| `runtime.StartScriptSignal(trader *LiveShell, opts ScriptSignalOptions) (*ScriptSignal, *errs.Error)` | Start the script signal runner; it stops with the trader |
 
 Trader uses Runtime.Accounts and its lock without mutating Config Snapshot.
 
@@ -31,11 +31,11 @@ Trader uses Runtime.Accounts and its lock without mutating Config Snapshot.
 
 entry creates Process/Runtime, binds the trader and starts notifications, instance Web API, providers and jobs. The account owner (Hub by default) owns account recovery, private reports and reconciliation. In the account checks, withdrawal permission or unrestricted IP access only produces warnings; the checks do not replace reconciliation. Warmup and current data run on the task's own clock/state.
 
-`StartExecutionRobotCrons` registers only jobs that need public market data and the task's own strategy state: hourly K-line repair, market reload, the K-line delay monitor, the receive summary, the strategy output dump and, when the task has an order state, the live equity curve recorder. `ExecutionRobotCronOptions.HourOnlySymbols` returns the instruments whose finest subscription is 1h or coarser (sid → `*orm.Instrument`); `Received *marketstate.PairCopiedState` is the feed progress the delay monitor reads, and nil disables the delay monitor. The scheduler belongs to the Runtime and stops with `Runtime.Close`; a registration failure is auxiliary: callers log it and keep trading. Cron jobs never read another task's state.
+`StartExecutionRobotCrons` registers only jobs that need public market data and the task's own strategy state: hourly K-line repair, market reload, the K-line delay monitor, the receive summary, the strategy output dump and, when the task has an order state, the live equity curve recorder. `ExecutionRobotCronOptions.HourOnlySymbols` (`func() map[int32]*orm.Instrument`) returns the instruments whose finest subscription is 1h or coarser; `Received *marketstate.PairCopiedState` is the feed progress the delay monitor reads, and nil disables the delay monitor. The scheduler belongs to the Runtime and stops with `Runtime.Close`; a registration failure is auxiliary: callers log it and keep trading. Cron jobs never read another task's state.
 
 ## Shutdown contract
 
-RuntimeLifecycle exposes Context, OnClose and OnCloseWait. Cancellation closes batch/provider/socket admission and waits for accepted callbacks/network listeners. The entry then closes/joins Runtime and releases shared dependencies. Custom goroutines need real stop/join registration; Runtime does not automatically own all external work.
+`runtime.RuntimeLifecycle` exposes Context, OnClose and OnCloseWait. Cancellation closes batch/provider/socket admission and waits for accepted callbacks/network listeners. The entry then closes/joins Runtime and releases shared dependencies. Custom goroutines need real stop/join registration; Runtime does not automatically own all external work.
 
 ## Factors and mixed strategies
 

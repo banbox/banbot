@@ -50,7 +50,7 @@ type PagedHistorySource interface {
 
 ### SubscriptionPlan
 
-双引擎通过 `catalog.CompileSubscriptionPlan(ctx, requests, options)` 合并 `(source,sid,timeframe)` 需求，保留 consumer 的 required、新鲜度与 warmup，合并字段投影并取最大预热量。
+双引擎通过 `DataSourceCatalog.CompileSubscriptionPlan(ctx, requests, options)` 合并 `(source,sid,timeframe)` 需求，保留 consumer 的 required、新鲜度与 warmup，合并字段投影并取最大预热量。
 
 ```go
 type SubscriptionPlanOptions struct {
@@ -107,9 +107,9 @@ Provider、Feeder 和 Watcher 的构造器只接收 `*data.RuntimeDeps`，返回
 
 ## 日历、基本面与参考数据
 
-- `EnsureCalendars(deps, instruments) *errs.Error` 把任务所需的交易日历载入 `deps.Symbols.Calendars()`。回测要求配置的时间范围被日历覆盖，否则返回错误；实盘加载当前时间前后一段，可周期性再次调用以延长。全天候交易的品种不需要日历。
-- `EnsureFundamentals(ctx, deps, instruments, statements, nowMS) int` 经各品种所在市场的行情场所同步到期的基本面，返回新增数据的品种数。它尽力而为，不会使任务失败；`FundamentalsDownloadAllowed(deps)` 为 false 时不下载。`DownFundamentals(ctx, deps, instruments, FinDownOptions) (*FinDownReport, *errs.Error)` 是显式下载形式（`bot series fin-down`），网络禁用时返回错误。实盘任务首次加载基本面时启动 `FinScheduler`：每个市场每天在最后一个交易时段收盘后 `FinSyncDelayMS`（30 分钟）同步一次。
-- `SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions) (*RefSyncReport, *errs.Error)` 从各市场的行情场所同步参考数据：分组成员（`Groups`、`GroupKinds`）、收益率曲线（`Curves []RefCurve`）、汇率（`FXPairs []RefFXPair`）、隔夜利率（`SwapRates`）和债券条款（`Bonds`，写入 `bond_info`）。单项失败不影响其余项，`report.Failed()` 返回失败项。`StartReferenceSync(ctx, storage, catalog, markets, opts func() RefSyncOptions, interval, onReport) (stop func())` 立即执行一次并按间隔重复；对应命令为 `bot series ref-sync`。
+- `data.EnsureCalendars(deps, instruments) *errs.Error` 把任务所需的交易日历载入 `deps.Symbols.Calendars()`。回测要求配置的时间范围被日历覆盖，否则返回错误；实盘加载当前时间前后一段，可周期性再次调用以延长。全天候交易的品种不需要日历。
+- `fundamentals.EnsureFundamentals(ctx, deps, instruments, statements, nowMS) int` 经各品种所在市场的行情场所同步到期的基本面，返回新增数据的品种数。它尽力而为，不会使任务失败；`FundamentalsDownloadAllowed(deps)` 为 false 时不下载。`fundamentals.DownFundamentals(ctx, deps, instruments, FinDownOptions) (*FinDownReport, *errs.Error)` 是显式下载形式（`bot series fin-down`），网络禁用时返回错误。实盘任务首次加载基本面时启动 `FinScheduler`：每个市场每天在最后一个交易时段收盘后 `FinSyncDelayMS`（30 分钟）同步一次。
+- `source.SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions) (*RefSyncReport, *errs.Error)` 从各市场的行情场所同步参考数据：分组成员（`Groups`、`GroupKinds`）、收益率曲线（`Curves []RefCurve`）、汇率（`FXPairs []RefFXPair`）、隔夜利率（`SwapRates`）和债券条款（`Bonds`，写入 `bond_info`）。单项失败不影响其余项，`report.Failed()` 返回失败项。对应命令为 `bot series ref-sync`。
 
 ## 数据工具
 

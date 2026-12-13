@@ -15,7 +15,7 @@ func NewBackTestLite(
 ) (*BackTestLite, *errs.Error)
 ```
 
-`BacktestOptions{Mode, OutDir, Logger}`：`Mode` 为 `ModeFull`（完整报告运行，输出写入 `OutDir`，空串在数据目录下自动分配）或 `ModeTrial`（超参试验/研究：无进度条、转储与调度，结果由 `BTResult` 读取）。使用同一 Runtime 的完整依赖；缺少必要状态时报错。`BackTest` 公开 `Init()`、`Run()`、`RunContext(context.Context)`、`FeedDataSeries(*orm.DataSeries)` 和 `SetAfterBacktest(callback func(*BackTest))`；轻量 `FeedDataSeries` 返回 bool。不要把私有历史 provider、进度字段当作可构造参数。
+`BacktestOptions{Mode, OutDir, Logger}`：`Mode` 为 `ModeFull`（完整报告运行，输出写入 `OutDir`，空串在数据目录下自动分配）或 `ModeTrial`（超参试验/研究：无进度条、转储与调度，结果由 `BTResult` 读取）。使用同一 Runtime 的完整依赖；缺少必要状态时报错。`BackTest` 公开 `Init()`、`RunContext(context.Context)`、`FeedDataSeries(*orm.DataSeries)` 和 `SetAfterBacktest(callback func(*BackTest))`；轻量 `FeedDataSeries` 返回 bool。不要把私有历史 provider、进度字段当作可构造参数。
 
 每个运行器绑定自己的时钟、订单、钱包和数据。一次回测可以覆盖多个市场：品种以 sid 标识，行情经各自市场的行情场所读取。`orm.DataSeries.Values map[string]any` 传递扩展字段及类型/NULL 语义，不能将输入收窄为固定 OHLCV 结构。
 
@@ -33,7 +33,7 @@ func CollectOptLog(args *Options, snapshot *config.Spec, runner *TrialRunner) *e
 func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error
 ```
 
-这些入口均需注入 Snapshot 和隔离工厂。工厂为每轮创建独立 Runtime，返回 cleanup；运行器完成后调用 cleanup，失败也必须释放资源。派生 Snapshot 复制时间范围、pairs 和 policies，不能让不同试验共享可变账户/钱包状态。
+这些入口均需注入 Snapshot 和隔离工厂：`NewTrialRunner(factory, parallel)` 用工厂为每轮创建独立运行时，`NewSharedTrialRunner(open BaseOpener, TrialRunnerOptions)` 从同一个基础运行时派生每轮；`TrialRunner.Backtest(snapshot, opts)` 返回回测、cleanup 与错误。工厂为每轮创建独立 Runtime，返回 cleanup；运行器完成后调用 cleanup，失败也必须释放资源。派生 Snapshot 复制时间范围、pairs 和 policies，不能让不同试验共享可变账户/钱包状态。
 
 `RunOptimize` 使用 `OutPath` 日志文件并打印所选策略 YAML；`RunBTOverOpt` 结转窗口间余额并积累报告；`RunRollBTPicker` 输出各窗口挑选器分数与排名。`RunSimBT` 从日志提取各区间的交易品种并逐段回放。`CollectOptLog` 单文件排序写回，目录递归收集 `.log`；见[优化指南](../guide/hyperopt.md)的文件边界和输出细节。
 
@@ -66,6 +66,6 @@ func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.E
 
 ## 工具接口边界
 
-订单对比使用 CLI `tool cmp-orders` 或 `CompareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) error`；`CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` 中的 `Identity` 由入口用 `ReadBacktestOrderSID(path)` 读出的 sid 解析。报告与工具函数只有接收 `biz.RuntimeDeps` 的形式：`BuildBtResult(args, deps)`、`CutOrdersInRange(orders, startMS, endMS, deps)`（返回 `map[int32][]*ormo.InOutOrder`，按 sid 分组）、`CalcPairStats(pairOrders, startMS, endMS, tf, deps)`、`CalcMeasureByOrders(ods, deps)`、`DumpOrdersCSV(orders, outPath, deps)`、`BtFactors(options BtFactorsOptions, deps)`；品种挑选器用 `RegisterPairPicker(name, picker)` 注册。`RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` 管理 `tool bt-factor` 的滚动筛选函数，与原生 factor runner 不同。
+订单对比使用 CLI `tool cmp-orders` 或 `CompareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) error`；`CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` 中的 `Identity` 由入口用 `ReadBacktestOrderSID(path)` 读出的 sid 解析。报告与工具函数只有接收 `biz.RuntimeDeps` 的形式：`BuildBtResult(args, deps)`、`CalcPairStats(pairOrders, startMS, endMS, tf, deps)`（`pairOrders` 是 `map[int32][]*ormo.InOutOrder`，按 sid 分组）、`CalcGroupEndProfits(odList, genKey, xNum, deps)`、`DumpEnterTagCumProfits(path, odList, xNum, deps)`、`DumpOrdersCSV(orders, outPath, deps)`、`BtFactors(options BtFactorsOptions, deps)`；品种挑选器用 `RegisterPairPicker(name, picker)` 注册。`RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` 管理 `tool bt-factor` 的滚动筛选函数，与原生 factor runner 不同。
 
 因子回测的 `events.jsonl`、`resolved.json`、`run.json` 和账户审计文件不是时序 `orders.gob`，不能据后者是否存在判断因子任务成败。见[因子 API](./factor.md)与 [Runtime API](./runtime.md)。

@@ -19,7 +19,7 @@ Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.
 | [core](core.md) | Run state, constants and parameter types |
 | [marketstate](marketstate.md) | Sid-keyed market prices, crawler progress and schedulers |
 | [opt](opt.md) | Backtesting, optimization, rolling replay and reports |
-| [live](live.md) | Live lifecycle and remote-control boundaries |
+| [live](live.md) | Live shell (`runtime.LiveShell`), maintenance cron jobs and remote-control boundaries |
 | [rpc](rpc.md) | Task notification sessions, channels and templates |
 | [web](web.md) | Development server, live monitoring and authentication |
 | [entry](entry.md) | Command extensions, engine routing and resource setup |

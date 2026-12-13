@@ -112,7 +112,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 | API | Boundary |
 | --- | --- |
-| `ResolveDataDir(explicit)` / `GetStratDir()` | The former prefers the explicit `--datadir` value over `BanDataDir` (no package state and no parameterless `GetDataDir`; the result travels via `Spec.DataDir()` and friends); the latter reads `BanStratDir`; resolve prefixed paths with `Spec.ParsePath` |
+| `ResolveDataDir(explicit)` | The explicit `--datadir` value is preferred over the `BanDataDir` environment variable and an absolute path is returned (no package state; the result travels via `Spec.DataDir()` and `Spec.StrategyDir()`); resolve prefixed paths with `Spec.ParsePath` |
 | `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | Export the configuration as YAML / return a copy with credentials, venue options and other sensitive values masked |
 | `ParseTimeRange(raw)` | Return start/end milliseconds and an error |
 | `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | Export configuration / load persisted strategy performance into the given task state |

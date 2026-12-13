@@ -1,10 +1,10 @@
 # Banbot 底层 API
 
-以工作区 `go.mod` 解析的 Banbot 版本为准。优先看 `kb/kb_ts_cn.md`、`strat/types.go`、`strat/data_access.go`、`strat/intraday_session.go` 和 `doc/project/04_strategy_runtime.md`。指标接口可核对对应依赖版本的 banta `core.go`、指标实现及测试。Banstrats 的 `examples/tsfeatures/` 有 ORB、分批止盈、权益定仓及调仓实例。
+以工作区 `go.mod` 解析的 Banbot 版本为准。优先看 `kb/kb_ts_cn.md`、`strat/types.go`、`strat/data_access.go`、`strat/kit/session.go` 和 `doc/project/04_strategy_runtime.md`。指标接口可核对对应依赖版本的 banta `core.go`、指标实现及测试。Banstrats 的 `examples/tsfeatures/` 有 ORB、分批止盈、权益定仓及调仓实例。
 
 ## 状态和事件
 
-策略配置的 Go 字段是 `pol.RunTimeframes`，YAML 键是 `run_timeframes`。先用 `rg -n 'type RunPolicyConfig struct|RunTimeframes' <banbot 源码>/config` 核对精确拼写。撮合价和触发规则集中在 `execution/ohlc_profile.go`，资金费正负和结算窗口查 `biz/odmgr.go` 的 `settleBacktestFundingWithMode`。策略需要输出可见性轨迹时查 `TradeStrat.WriteOutput` 的签名。
+策略配置的 Go 字段是 `pol.RunTimeframes`，YAML 键是 `run_timeframes`。先用 `rg -n 'type RunPolicyConfig struct|RunTimeframes' <banbot 源码>/config` 核对精确拼写。撮合价和触发规则集中在 `execution/sim/ohlc_profile.go`，资金费正负和结算窗口查 `biz/orders/odmgr_ledger.go` 的 `settleFunding` 与 `execution/sim/backtest_rules.go` 的 `RealFundingCost`。策略需要输出可见性轨迹时查 `TradeStrat.WriteOutput` 的签名。
 
 `strat.RegisterStrategy("ComplexResearch", factory)`。工厂接收 `*config.RunPolicyConfig`，返回 `*strat.TradeStrat`。用 `pol.DefInt`、`pol.Def` 声明默认、搜索范围，用 `pol.Require` 拒绝非法组合。每个 job 是策略×品种×周期。把每品种状态放 `OnStartUp` 初始化的 `job.More`，各回测不共用全局策略状态。现代入口是 `OnData: strat.RouteData(strat.DataHandlers{Main: onMain, Info: onInfo, Custom: onCustom, Derived: onDerived})`，旧 `OnBar`/`OnInfoBar` 与它互斥。TA cache 应在相应 bar 持续推进。留意 `WarmupNum`、回放开始时首次状态、换币/重新启动。
 
@@ -30,7 +30,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 }),
 ```
 
-参考行情订阅只读，不创建用于下单的 job。若两腿在同一时间点收盘，用实际回调顺序和检查覆盖两腿对齐，不从当前主回调假定辅助事件已到达。对每腿需要交易时注册各自的交易 job。自定义流先注册 `orm.SeriesInfo`，再由 `strat.NewDataSub(info)` 声明、用 `job.Data(sub)` 取值。保留 `DataSeries.Values` 自定义字段和 NULL。依据真实可用时间过滤，不把发布值配回事件发生前。参考 `examples/fundingrate`、`examples/openinterest`、`examples/longshort`。辅助回调下单需核对 `job.ProcessRuntimeOrders()` 和主事件消费路径，优先在主回调作统一决策。
+参考行情订阅只读，不创建用于下单的 job。若两腿在同一时间点收盘，用实际回调顺序和检查覆盖两腿对齐，不从当前主回调假定辅助事件已到达。对每腿需要交易时注册各自的交易 job。自定义流先注册 `orm.SeriesInfo`，再由 `strat.NewDataSub(info)` 声明、用 `job.Data(sub)` 取值。保留 `DataSeries.Values` 自定义字段和 NULL。依据真实可用时间过滤，不把发布值配回事件发生前。参考 `examples/fundingrate`、`examples/openinterest`、`examples/longshort`。辅助回调下单需核对 `engine.Of(job).ProcessRuntimeOrders()`（包 `strat/engine`）和主事件消费路径，优先在主回调作统一决策。
 
 ## 日内时段
 
@@ -44,7 +44,7 @@ if orb.Applicable && orb.InPostRange && orb.BarCount == 6 &&
 }
 ```
 
-`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats` 提供已观察窗口，避免重建包含未来 bar 的日聚合。跨 DST 用 `time.LoadLocation` 及本地日历得到当天起止。固定 UTC 锚点不能代表跨 DST 的纽约自然时钟。可按本地日期建立 `strat.NewOpeningRangeTracker`。只在已覆盖完整 opening window 时开仓，明确节假日、缺 bar、跨夜、同根进出与期末强平。
+`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats` 提供已观察窗口，避免重建包含未来 bar 的日聚合。跨 DST 用 `time.LoadLocation` 及本地日历得到当天起止。固定 UTC 锚点不能代表跨 DST 的纽约自然时钟。可按本地日期建立 `kit.NewOpeningRangeTracker`。只在已覆盖完整 opening window 时开仓，明确节假日、缺 bar、跨夜、同根进出与期末强平。
 
 ## 下单、出场与组合
 
@@ -67,11 +67,11 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 },
 ```
 
-正负权重分别为多空名义敞口/权益。先减或平再增仓，可用 `InverseVolWeights` 生成波动率权重。组合候选从生效配置取得，先核对实际注册的交易 job。顶层 `pairs` 生效时，策略级 `pol.Pairs` 可为空。用缺一腿、两腿到齐和零信号短跑，区分同步门控错误与无交易条件。调仓与多腿成交无原子保证。显式处理缺腿、部分成交、敞口超限、限价撤单和失败补偿。动态品种看 `TradeStrat.UpdatePairs`，纯回测优先用可复现的 PIT universe。
+正负权重分别为多空名义敞口/权益。先减或平再增仓，可用 `InverseVolWeights` 生成波动率权重。组合候选从生效配置取得，先核对实际注册的交易 job。顶层 `pairs` 生效时，策略级 `pol.Pairs` 可为空。用缺一腿、两腿到齐和零信号短跑，区分同步门控错误与无交易条件。调仓与多腿成交无原子保证。显式处理缺腿、部分成交、敞口超限、限价撤单和失败补偿。动态品种看 `engine.UpdatePairs`（`strat/engine`），纯回测优先用可复现的 PIT universe。
 
 跨截面排名/因子图用 `factor/runner.RegisterDefinition`、`RegisterPortfolioBuilder` 或 `RegisterFactor`。配对与篮子查 `factor/strategies/statarb` 的 `RegisterPairs`、`RegisterRollingPairs`、`RegisterBasketsParams`（首参 `runner.Default()`）和 `banstrats/examples/statarb/`。用 PIT 数据、滚动估计、同步报价与合适的 `weights` / `events` 执行账本。详情见 Banbot `doc/project/07_factor_engine.md` 与 `08_entry_opt_web_rpc.md`。先根据原逻辑选执行路径，再确认相应原始报告能支持审计和 UPI 计算。
 
-v0.9 研究侧的观察入口见 `biz/backtest_signals.go`、`opt/backtest_lifecycle.go` 和 `doc/project/08_entry_opt_web_rpc.md`。信号准入和模拟成交独立记录，可用订单 ID 关联。`StratJob.LastBarEndMS` 提供执行状态观察。回调内持续使用自己的 job 数据和时钟，参考环境与决策输入的时间记录见[因果检查](lookahead.md)。
+研究侧的观察入口见 `opt/backtest_signals.go`、`opt/backtest_lifecycle.go` 和 `doc/project/08_entry_opt_web_rpc.md`。信号准入和模拟成交独立记录，可用订单 ID 关联。`engine.Of(job).LastBarEndMS()` 提供执行状态观察。回调内持续使用自己的 job 数据和时钟，参考环境与决策输入的时间记录见[因果检查](lookahead.md)。
 
 ## 按策略核对首笔
 

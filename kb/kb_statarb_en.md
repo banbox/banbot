@@ -18,7 +18,7 @@ Terms: `Y` is the explained leg (bought when going long the spread); `X` is the 
 
 ## 1. Look-ahead Prevention and Visibility Rules
 
-1. Selecting pairs, selecting direction, and fitting β/α/residual scale/thresholds/holding period/parameter candidates: use only observations with `EndAt <= TrainEnd` and `AvailableAt <= freeze time`. `statistics` functions do no time filtering; the caller must trim.
+1. Selecting pairs, selecting direction, and fitting β/α/residual scale/thresholds/holding period/parameter candidates: use only observations with `EndAt <= TrainEnd` and `AvailableAt <= freeze time`. `factor/stat` and `lab/chan` numerical functions do no time filtering; the caller must trim.
 2. **Pair-pool selection is part of training**: backtesting "cointegrated pairs" picked from the full sample is selection bias.
 3. `research.SelectParameters` keeps only observations with `BeginAt >= TrainStart`, `EndAt <= TrainEnd`, `AvailableAt <= spec.AvailableAt`, and validates only the kept rows for `SID>0`, non-empty `Candidate`, `EndAt > BeginAt`, `AvailableAt >= EndAt`, finite `NetReturn`. `research.ResolveParameters(artifacts, asof, manifestID)` accepts only artifacts whose `ManifestID` matches, `AvailableAt <= asof`, `TrainEnd < asof`, and whose ID is a content hash; it picks the one with the latest AvailableAt (ties go to the larger ID); no visible artifact or a corrupt one yields an error.
 4. Online `RollingSpread` uses only the current and past closed bars; the window fit includes the current bar (closed at decision time) and excludes future bars.
@@ -34,7 +34,7 @@ Terms: `Y` is the explained leg (bought when going long the spread); `X` is the 
 ### 2.1 Signature and Types
 
 ```go
-func RegisterPairs(rg *runner.Registry, name string, build func(*Params) (PairsSpec, error)) error
+func RegisterPairs(rg *runner.Registry, name string, build func(*runner.Params) (PairsSpec, error)) error
 type Pair struct{ Y, X string }          // exactly the symbol in the run SIDMap, e.g. "ETH/USDT:USDT" or spot "BTC/USDT"
 type PairFilterContext struct {
     DecisionTime      int64
@@ -207,7 +207,7 @@ A stateful builder may be called only once per decision round (repeats would adv
 Screens candidate pairs directly from the run's universe (YAML `pairs`, without hardcoding symbol literals in Go code) on a periodic "formation + trading" schedule without lookahead. Occupies definition name `<name>` and portfolio factory `<name>-rolling-pairs-v1`.
 
 ```go
-func RegisterRollingPairs(rg *runner.Registry, name string, build func(*Params) (RollingPairsSpec, error)) error
+func RegisterRollingPairs(rg *runner.Registry, name string, build func(*runner.Params) (RollingPairsSpec, error)) error
 type RollingPairsSpec struct {
     Candidates        []string              // optional subset; empty defaults to all symbols in Universe.Investable
     Field             string                // kline field, default "close"
@@ -284,13 +284,14 @@ fstatarb.RegisterRollingPairs(runner.Default(), "rolling-coint", func(p *runner.
 Declaratively trades 2..12 leg cointegrated baskets under definition `<name>` and bound portfolio factory `<name>-baskets-v1` (`BuildBasketsRegistration` constructs a pure `Registration` without mutating the global registry).
 
 ```go
-type Registration struct {
+type Registration struct {   // runner.Registration; the builder types below are `runner.*`
     Name, BuilderName string
     Definition        DefinitionBuilder
     Factory           PortfolioFactory
     Validator         PortfolioValidator
+    Schema            defs.Schema   // optional declaration of `params.<name>`; Install registers the definition at version "1"
 }
-func (r Registration) Register() error
+func (r Registration) Register() error   // installs into `runner.Default()`
 
 type BasketDef struct {
     Name    string
@@ -316,10 +317,10 @@ type BasketsSpec struct {
     GrossPerBasket       float64               // notional per open basket; 0 defaults to MaxGross/len(Baskets)
     MaxGross             float64               // aggregate gross cap in (0,1]; 0 defaults to 1.0
 }
-func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, error)
-func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpec, error)) (Registration, error)
+func BuildBasketsRegistration(name string, spec BasketsSpec) (runner.Registration, error)
+func BuildBasketsParamsRegistration(name string, build func(*runner.Params) (BasketsSpec, error)) (runner.Registration, error)
 func RegisterBaskets(rg *runner.Registry, name string, spec BasketsSpec) error
-func RegisterBasketsParams(rg *runner.Registry, name string, build func(*Params) (BasketsSpec, error)) error
+func RegisterBasketsParams(rg *runner.Registry, name string, build func(*runner.Params) (BasketsSpec, error)) error
 ```
 
 - `"johansen"` uses `CointegratingVectors[0]` sign-stabilized so its first non-zero loading `beta[0] > 0`; `"multivariate_ols"` regresses centered leg `0` on centered legs `1..k-1` via `risk.LeastSquares` (with tiny ridge fallback when collinear) giving `[+1, -b_1, ..., -b_{k-1}]`.
@@ -349,16 +350,16 @@ type ResidualStatArbSpec struct {
     MaxWeightPerAsset float64  // per-asset |w_i| cap in [0,1] (alternating projection preserves neutrality; 0 disables)
     DriftBand         float64  // portfolio L1 weight drift buffer when active positions are unchanged (>=0)
 }
-func BuildResidualStatArbRegistration(name string, spec ResidualStatArbSpec) (Registration, error)
-func BuildResidualStatArbParamsRegistration(name string, build func(*Params) (ResidualStatArbSpec, error)) (Registration, error)
+func BuildResidualStatArbRegistration(name string, spec ResidualStatArbSpec) (runner.Registration, error)
+func BuildResidualStatArbParamsRegistration(name string, build func(*runner.Params) (ResidualStatArbSpec, error)) (runner.Registration, error)
 func RegisterResidualStatArb(rg *runner.Registry, name string, spec ResidualStatArbSpec) error
-func RegisterResidualStatArbParams(rg *runner.Registry, name string, build func(*Params) (ResidualStatArbSpec, error)) error
+func RegisterResidualStatArbParams(rg *runner.Registry, name string, build func(*runner.Params) (ResidualStatArbSpec, error)) error
 ```
 
 - **Signal Generation**: `"pca"` fits standardized `stat.FitPCA` to form eigenportfolio returns and regresses each coin's returns via `risk.LeastSquares`; `"benchmarks"` regresses each coin's returns on benchmark returns. Cumulative residuals `X_i` over `OUWindow` are fit with `stat.FitOU` (`sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)`) and cross-sectionally centered to form `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`.
 - **Dual-Neutral Projection and PIT**: `stat.FactorNeutralWeights` (expanding with `Benchmarks` or passive tradable universe hedges when the active set has fewer degrees of freedom than `1 + K`) enforces `|Σ w_i| < 1e-9` (dollar neutrality) and `|B^T w| < 1e-9` (factor-beta neutrality); assets leaving `Investable` or missing prices are immediately exited while keeping remaining weights neutral.
 
-## 3. Numerical API (`factor/stat`)
+## 3. Numerical API (`factor/stat`, `lab/chan`, `quant/risk`)
 
 > Production kernel: `factor/stat` (pairs, Johansen, Copula, PCA, random forest); covariance/allocators: `quant/risk`. Research-only AFML/Chan/option/microstructure functions listed below live in `lab/afml` and `lab/chan` and are not importable by production packages.
 
@@ -457,6 +458,8 @@ func WilderRSI(values []float64, period int) (float64, error) // period >= 2, le
 
 ### 3.3 Kalman Filter (random-walk β and intercept)
 
+`KalmanPair`/`KalmanObservation` live in `factor/stat`; `KalmanLikelihood`, `KalmanFitSpec`, `KalmanNoiseFit`, `FitKalmanNoise` live in `lab/chan` (research only; `KalmanLikelihood` takes a `stat.KalmanPair` as `initial`).
+
 ```go
 type KalmanPair struct {
     Beta                                 [2]float64     // [slope, intercept]
@@ -491,6 +494,8 @@ func FitKalmanNoise(ctx context.Context, x, y []float64, spec KalmanFitSpec) (Ka
 
 ### 3.4 Local Level, EMA and AR
 
+Everything in this section lives in `lab/chan` (research only).
+
 ```go
 type LocalLevel struct{ Mean, Variance, ProcessVariance, ObservationVariance float64 }  // ObservationVariance>0
 type LevelObservation struct{ Prediction, PredictionVariance, Innovation, Gain float64 }
@@ -508,6 +513,8 @@ func (m ARModel) Forecast(history []float64) (float64, error)
 The steady-state EMA gain is only an asymptotic result.
 
 ### 3.5 Vidyamurthy Filter, Lag Selection and Fill Verification
+
+Everything in this section lives in `lab/chan` (research only).
 
 ```go
 type SpreadObservation struct{ Prediction, PredictionVariance, Filtered, Variance, SlopeWeight float64 }
@@ -534,6 +541,8 @@ func InterpolateMonotoneTail(counts []float64) ([]float64, error)   // non-incre
 
 ### 3.6 Thresholds, Holding Periods and Regularization
 
+Everything in this section lives in `lab/chan` (research only).
+
 ```go
 func GaussianThreshold(sigma float64) (float64, error)  // maximizes δ(1-Φ(δ/σ)), ≈0.75179σ; sigma>0
 func SmoothThresholdCounts(counts []float64, lambda float64) ([]float64, error)  // min ||c-z||² + λΣ(Δz)²
@@ -554,9 +563,11 @@ func BootstrapDurations(intervals []int, draws int, seed uint64, lower, upper fl
 
 ### 3.7 Portfolios, Factors and Rotation
 
+`FactorNeutralWeights` and `FitPCA`/`PCAModel` live in `factor/stat`; `HierarchicalRiskParity` and `LongOnlyMinVariance` live in `quant/risk` (which also has `EqualRiskContribution`, `EstimateCovariance`, `Optimize`); `FitFactorAnalysis`, `VarimaxLoadings`, `WinnerMinusLoserReturn` and `Chan*` live in `lab/chan` (research only).
+
 ```go
 type NeutralAllocation struct { Weights []float64; ConstraintRank int; Gross float64; Scaled, NoResidualAlpha bool }
-func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, risk, grossLimit float64) (NeutralAllocation, error)
+func FactorNeutralWeights(alpha, variance []float64, exposures [][]float64, riskAversion, grossLimit float64) (NeutralAllocation, error)
 ```
 Maximizes `α'w − (risk/2)·w'Dw` subject to `exposures'w=0`; `variance` = idiosyncratic variance (>0); `risk>0`; an all-ones column means dollar neutral; when `grossLimit>0` it scales proportionally (stays neutral, not an exact L1).
 
@@ -571,8 +582,8 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 func (m FactorAnalysisModel) FactorScores(row []float64, posterior bool) (FactorScoreResult, error)   // Scores, Residuals
 func VarimaxLoadings(rows [][]float64, kaiser bool, maxIterations int, tolerance float64) ([][]float64, error)   // rows is the loading matrix (assets×factors), assets<=256, factors<=assets; rotation preserves LL'
 func WinnerMinusLoserReturn(previous, current, lookback []float64) (float64, error)
-func HierarchicalRiskParity(cov [][]float64) (HRPResult, error)   // HRPResult{Weights []float64; Order []int}; marginal variance>0, symmetric PSD
-func LongOnlyMinimumVariance(cov [][]float64, maxIterations int, tolerance float64) (MinimumVarianceResult, error)
+func HierarchicalRiskParity(cov [][]float64) (HRPResult, error)   // quant/risk   // HRPResult{Weights []float64; Order []int}; marginal variance>0, symmetric PSD
+func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) (MinVarianceResult, error)   // quant/risk; MinVarianceResult{Weights []float64; Variance, Lambda, KKTResidual float64; Iterations int}
 func ChanLongOnlyFrontier(mean []float64, cov [][]float64) (ChanFrontierResult, error)   // 2..12 assets; 21 target points; cov must be positive definite; result contains Tangency and MinimumVariance indices
 func ChanInverseRiskWeights(risk []float64) ([]float64, error)
 func ChanSignedTangency(mean []float64, cov [][]float64) ([]float64, error)
@@ -581,7 +592,7 @@ The above output numbers only and **do not generate a trading schedule**; select
 
 ### 3.8 Modules Outside the Main Line
 
-AFML labels/CPCV, order flow and PIN/VPIN, VID risk pricing, HMM (`FitBinaryHMM`), GARCH/ARMA/ARIMA/VAR (`FitVAR`, `SelectVAR`, `FitARMA`, `FitARIMA`, `FitGARCH`), SVM/trees/neural networks, etc.; usually not needed; check the function comments before use.
+`lab/afml`: AFML labels/CPCV/PBO (`CombinatorialSymmetricCV`)/Sharpe tests (`ProbabilisticSharpe`, `DeflatedSharpe`), order flow and PIN/VPIN, VID risk pricing; `lab/chan`: HMM (`FitBinaryHMM`), GARCH/ARMA/ARIMA/VAR (`FitVAR`, `SelectVAR`, `FitARMA`, `FitARIMA`, `FitGARCH`), etc.; usually not needed; check the function comments before use.
 
 ## 4. Training → Freeze → Signal → Target → Fill Evidence
 
@@ -603,7 +614,7 @@ AFML labels/CPCV, order flow and PIN/VPIN, VID risk pricing, HMM (`FitBinaryHMM`
   - `ParameterSelectionSpec{TrainStart, TrainEnd, AvailableAt, MinIndependentSamples(>=2), PriorSamples(>=0), ConfidencePenalty(>=0), HACLag(>=0), ManifestID, AlgorithmVersion(both non-empty), Candidates map[string]map[string]float64}`; requires `TrainStart>0`, `TrainEnd>=TrainStart`, `AvailableAt>=TrainEnd`.
   - `Score = Mean − ConfidencePenalty·SE` (HAC standard error); the asset level shrinks toward the group and global levels by `n/(n+PriorSamples)`; non-overlapping episodes count as independent samples.
   - **No runtime consumer in the library**: the results of `SelectParameters`/`ResolveParameters` are not injected into `RegisterPairs` parameters automatically; the caller must map them back to YAML/Go code.
-- **Nonlinear/regression models**: `research.FitModel(name, manifest string, features []string, params json.RawMessage, rows []TrainingSample, window TrainingWindow, availableAt int64) (ModelArtifact, Predictor, error)` (`availableAt >= window.FitAsOf`), `PublishModel(dir, artifact)` writes an immutable content-addressed file, `LoadModel(path, asof)` restores it; `RegisterModel(name, factory)` must be called first. `TrainingWindow{Start, End, FitAsOf, TestStart, TestEnd, EmbargoMS, MinSamples}`; `VisibleTrainingRows` keeps only samples with `DecisionTime∈[Start,End]`, `MatureAt/AvailableAt <= FitAsOf`, `LabelEnd < TestStart-EmbargoMS` and validates ordering.
+- **Nonlinear/regression models**: `research.DefaultModels()` (or `runner.Default().Models`) returns `*research.Models`: register a model factory first with `Models.Register(name, factory)`, then `Models.Fit(name, manifest string, features []string, params json.RawMessage, rows []TrainingSample, window TrainingWindow, availableAt int64) (ModelArtifact, Predictor, error)` (`availableAt >= window.FitAsOf`), `Models.Publish(dir, artifact)` writes an immutable content-addressed file, `Models.Load(path, asof)` and `Models.Restore(artifact, asof)` restore it. `TrainingWindow{Start, End, FitAsOf, TestStart, TestEnd, EmbargoMS, MinSamples}`; `VisibleTrainingRows` keeps only samples with `DecisionTime∈[Start,End]`, `MatureAt/AvailableAt <= FitAsOf`, `LabelEnd < TestStart-EmbargoMS` and validates ordering.
 
 ### 4.3 Acceptance Order
 
@@ -615,7 +626,7 @@ AFML labels/CPCV, order flow and PIN/VPIN, VID risk pricing, HMM (`FitBinaryHMM`
 
 ## 5. Execution: Cross-Venue Opportunities and the Paper Ledger
 
-### 5.1 Opportunity Estimation (pure function, `statistics`)
+### 5.1 Opportunity Estimation (pure function, `lab/chan`, package name `chanlab`)
 
 ```go
 type CrossVenueQuote struct {
@@ -638,7 +649,7 @@ func CrossVenueArbitrage(quotes []CrossVenueQuote, nowMS, maxAgeMS int64,
 - `gross=units·(sellBid-buyAsk)`; `fees=units·(sellBid·feeS+buyAsk·feeB)`; `transfer=units·buyAsk·transferRate+fixedTransferCost`; returns the direction with the highest net profit that is **strictly greater than** `minProfit`.
 - Opportunity calculator only: no atomic settlement guarantee, and it excludes venue credit risk and FX.
 
-### 5.2 Paper Ledger (`execution.CrossVenuePaper`, independent of the single-account coordinator)
+### 5.2 Paper Ledger (`CrossVenuePaper` in `execution/venue`, independent of the single-account coordinator)
 
 ```go
 type CrossVenueBalance struct{ Venue, Asset, Currency string; Cash, Units decimal.Decimal }
@@ -721,6 +732,8 @@ Ignores β drift, funding, impact cost, exit spread deviation, and drift-rebalan
 
 ### 7.3 Options: Capability Boundaries
 
+Valuation functions live in `lab/afml` (research only):
+
 ```go
 type EuropeanOptionSpec struct { Spot, Strike, Years, Volatility, Rate, DividendYield float64; Call bool }
 type EuropeanOptionValue struct { Price, Delta, Gamma, Vega, Theta, Rho float64; GreeksValid bool }
@@ -749,6 +762,7 @@ package pairs
 
 import (
 	"github.com/banbox/banbot/factor/runner"
+	fstatarb "github.com/banbox/banbot/factor/strategies/statarb"
 	"github.com/banbox/banbot/factor/stat"
 )
 

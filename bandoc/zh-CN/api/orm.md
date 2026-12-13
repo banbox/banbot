@@ -2,7 +2,7 @@
 
 orm 包提供了数据库访问和数据模型定义的功能。
 
-**包结构**：`orm` 根包只含运行时模型与纯逻辑（`DataSeries`、`DataRecord`、`SeriesInfo`、`Instrument`、`Subscription`、`BarFamily`、`FactorLine` 等），实现位于子包：`orm/storage`（`Storage`、`Queries`、`Backend`）、`orm/catalog`（`Catalog`、`SIDAllocator`、品种同步）、`orm/series`（`SeriesStore`/`SeriesRepo`、K 线读写、sranges）、`orm/adjust`（因子线与公司行为存储）、`orm/download`（历史下载、补数与自动补数读取、公司行为同步）、`orm/refdata`（成员、参考序列、汇率）、`orm/fin`（基本面）、`orm/calendarstore`（日历存储）、`orm/roll`（换月规则）、`orm/archive`（导入导出）。下文签名里的 `(q *Queries)` 方法都挂在对应子包的 `Store` 视图上：`series.On(q).Read(...)`、`catalog.On(q).AddInstruments(...)`、`adjust.On(q).GetFactorLine(...)`、`download.On(q).AutoFetchSeries(...)`，`On(q)` 只是对 `*storage.Queries` 的零开销包装。
+**包结构**：`orm` 根包只含运行时模型与纯逻辑（`DataSeries`、`DataRecord`、`SeriesInfo`、`Instrument`、`Subscription`、`BarFamily`、`FactorLine` 等），实现位于子包：`orm/storage`（`Storage`、`Queries`、`Backend`）、`orm/catalog`（`Catalog`、`SIDAllocator`、品种同步）、`orm/series`（`SeriesStore`/`SeriesRepo`、K 线读写、sranges）、`orm/adjust`（因子线与公司行为存储）、`orm/download`（历史下载、补数与自动补数读取、公司行为同步）、`orm/refdata`（成员、参考序列、汇率）、`orm/fin`（基本面）、`orm/calendarstore`（日历存储）、`orm/roll`（换月规则）、`orm/archive`（导入导出）、`orm/readmodel`（只读目录与覆盖契约）、`orm/sqlitex`（本地 SQLite 辅助库）。下文签名里的 `(q *Queries)` 方法都挂在对应子包的 `Store` 视图上：`series.On(q).Read(...)`、`catalog.On(q).AddInstruments(...)`、`adjust.On(q).GetFactorLine(...)`、`download.On(q).AutoFetchSeries(...)`，`On(q)` 只是对 `*storage.Queries` 的零开销包装。
 
 ## Runtime 存储与品种目录
 
@@ -148,7 +148,7 @@ K线数据聚合配置结构体，用于管理不同时间周期的K线聚合。
 
 ### SeriesInfo、DataRecord 与 DataSeries
 
-`SeriesInfo{Name, TimeFrame, Binding}` 描述 source、周期和物理表；`SeriesBinding` 包含 `Table/TimeColumn/EndColumn/SIDColumn/Fields`，省略 SIDColumn 时为 `sid`。`NewSeriesInfo` 默认使用 `ts/end_ms/sid`，生成 `name_timeframe` 表名；字段逻辑类型为 `float/int/string/bool/json`。
+`SeriesInfo{Name, TimeFrame, Binding}` 描述 source、周期和物理表；`SeriesBinding` 包含 `Table/TimeColumn/EndColumn/SIDColumn/Fields`，省略 SIDColumn 时为 `sid`。`NewSeriesInfo` 默认使用 `ts/end_ms/sid`，表名为 `<name>_<timeframe>`（周期为空时即 `name`）；字段逻辑类型为 `float/int/string/bool/json`。
 
 ```go
 type DataRecord struct {
@@ -245,16 +245,16 @@ func (q Store) GetSeriesFields(ctx context.Context, exs *Instrument, timeframe s
 
 ```go
 NewSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInfo
-NewKLineSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInfo
+series.NewKLineSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInfo
 NewFundingRateSeriesInfo(timeFrame string) *SeriesInfo
 NewOpenInterestSeriesInfo(timeFrame string) *SeriesInfo
 NewPriceKlineSeriesInfo(source, timeFrame string) *SeriesInfo
 NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewPremiumKlineSeriesInfo(timeFrame string) *SeriesInfo
-NewBondInfoSeriesInfo() *SeriesInfo
-NewFXRateSeriesInfo() *SeriesInfo
-NewYieldCurveSeriesInfo() *SeriesInfo
-NewSwapRateSeriesInfo() *SeriesInfo
+refdata.NewBondInfoSeriesInfo() *SeriesInfo
+refdata.NewFXRateSeriesInfo() *SeriesInfo
+refdata.NewYieldCurveSeriesInfo() *SeriesInfo
+refdata.NewSwapRateSeriesInfo() *SeriesInfo
 ```
 
 带周期参数的 `New*SeriesInfo` 传空周期时使用该源的默认周期。周期与字段辅助函数：`OpenInterestTimeFrames()`、`IsOpenInterestTimeFrame(tf)`、`PriceKlineTimeFrames()`、`IsPriceKlineTimeFrame(tf)`、`IsPriceKlineSource(source)`，以及返回默认字段名的 `DefaultOpenInterestFields()` 和返回字段定义的 `OpenInterestSeriesFields()`、`PriceKlineSeriesFields()`。
@@ -282,6 +282,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 - `ctx context.Context` - 上下文对象
 - `dbCfg *config.DatabaseConfig` - 数据库配置
 - `dataDir string` - 数据目录，用于计算存储标识
+- `opts ...StorageOption` - 可选的存储选项，如 `storage.ReadOnly()` 以只读方式打开
 
 返回：
 - `*Storage` - 存储对象，使用完毕后调用 `Close`
@@ -422,7 +423,7 @@ target := items[0] // target.ID 即 sid
 `(s *Catalog) RuleSet(sid int32) (*rule.RuleSet, error)` 返回品种解析后的交易规则，按品种版本缓存。`SetRuleProfiles(resolver *rule.Resolver, profileOf func(*Instrument) string)` 设置规则 profile 的解析方式；`CalendarOf(sid int32) (id, tz string, ok bool)` 返回品种的日历 ID 与时区。
 
 ### CatalogQueries.LoadVenue
-`(q *CatalogQueries) LoadVenue(venue string) *errs.Error` 从数据库把某场所的品种（scope 为该场所的品种、该场所的别名及其指向的品种）加载到所绑定的品种目录；`LoadAll()` 加载全部品种与别名。句柄由 `catalog.On(q).WithCatalog(catalog)` 取得。
+`(q *CatalogQueries) LoadVenue(ctx context.Context, venue string) *errs.Error` 从数据库把某场所的品种（scope 为该场所的品种、该场所的别名及其指向的品种）加载到所绑定的品种目录；`LoadAll(ctx)` 加载全部品种与别名。句柄由 `catalog.On(q).WithCatalog(catalog)` 取得。
 
 ### 按时点读取
 （`catalog.On(q)`）`ListInstruments(ctx, scope string) ([]*Instrument, error)` 返回某 scope（空为全部）下所有品种的当前版本。`ListInstrumentsAt(ctx, scope string, atMS int64)` 与 `GetInstrumentAt(ctx, sid int32, atMS int64)` 返回指定时刻生效的版本：不晚于该时刻的最后一个版本；首个版本晚于该时刻的品种返回其首个版本；该时刻已删除的品种不返回。`ListInstrumentVersions(ctx, sid int32)` 返回一个品种的全部版本。
@@ -440,7 +441,7 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### Catalog.EnsureInstruments
-`(s *Catalog) EnsureInstruments(symbols []*Instrument, exchanges ...string) *errs.Error` 确保给定品种已加载并持久化（每个品种需要 `Scope` 与 `Symbol`）；未知的身份新增并分配 sid。
+`(s *Catalog) EnsureInstruments(ctx context.Context, symbols []*Instrument, exchanges ...string) *errs.Error` 确保给定品种已加载并持久化（每个品种需要 `Scope` 与 `Symbol`）；未知的身份新增并分配 sid。
 
 参数：
 - `symbols []*Instrument` - 品种列表
@@ -466,7 +467,7 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### Catalog.ParseShort
-`(state *Catalog) ParseShort(exgName, short string) (*Instrument, *errs.Error)` 用该品种目录解析用户输入：场所的符号，或品种的展示名（`ToShort()`）。
+`(state *Catalog) ParseShort(ctx context.Context, exgName, short string) (*Instrument, *errs.Error)` 用该品种目录解析用户输入：场所的符号，或品种的展示名（`ToShort()`）。
 
 参数：
 - `exgName string` - 交易所名称
@@ -693,6 +694,20 @@ target := items[0] // target.ID 即 sid
 - `NewBondInfoSeriesInfo()`、`SyncBondInfo(ctx, store, exchange, symbol, ins)`、`LoadBondFacts(ctx, store, ins) (facts, ok, err)`：债券条款序列 `bond_info`（`BondFacts`：面值、票息、频率、发行/到期、日算法、`QtyUnit`、`QuoteMode`）。
 - `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`：`atMS` 时已发布的最新收益率曲线（在已发布期限之间线性插值），`asOfMS` 为该行的起始时间。
 - 债券的行情表族为 `bond`（`bar_bond_<tf>`，在股票族列之外有可选列 `yield`、`accrued`）。
+
+## 只读模型（orm/readmodel）
+
+`readmodel` 是数据库的只读目录与覆盖契约，供 `tool symbols|markets|calendar|ranges|sid` 等只查看数据库的工具使用，不需要 Runtime、Catalog 或场所会话。载荷版本 `readmodel.SchemaVersion`（现为 1）：已有 JSON 字段只增不改，排序是契约的一部分，不输出数据库 URL、凭据或文件路径。
+
+- `readmodel.Connect(ctx, ConnectOptions{URL, DBType, DataDir}) (*Reader, func(), error)` 以只读 Storage 打开数据库并返回关闭函数；失败为 `*ConnectError`（`Code` 为 `invalid_config` 或 `database_unavailable`）。`readmodel.On(q *storage.Queries) *Reader` 包装已有查询句柄。
+- `Reader` 方法：`Backend()`（`questdb`/`timescale`）、`SearchInstruments(ctx, InstrumentQuery)`、`GetInstrument(ctx, sid)`、`ListScopes(ctx)`、`SummarizeMarkets(ctx, markets)`、`ListCoverage(ctx, RangeQuery)`、`ListSegments(ctx, sid, table, timeframe)`、`ListCalendars(ctx)`、`GetCalendar(ctx, id)`、`CalendarDays(ctx, id, from, to)`、`ExportSIDs(ctx, scope)`、`VerifySIDs(ctx, want []SIDEntry)`；`CompareSIDs` 比较两份 sid 映射。参数错误包装 `readmodel.ErrArgument`。`readmodel.Tables()` 返回两个后端共有的逻辑表与列契约。
+
+## 日历存储与换月推导
+
+- `calendarstore.NewCalendarStore(storage)` 或 `calendarstore.On(q)` 提供 `LoadCalendar`、`SaveCalendar`、`GetCalendarDays`、`GetCalendarCoverage`、`ListCalendarCoverage`；写入后等待可见再推进覆盖范围。
+- `roll.DeriveRolls(cal *calendar.Calendar, contracts []RollContract, rule orm.RollRule) ([]RollSwitch, error)` 由各合约日线推导换月点，`roll.RollPoints(switches, prev)` 转为复权点；`SyncRollTable` 在此之上落库。
+- `catalog.Catalog.SyncMarkets(ctx, markets *market.Markets, MarketSyncOptions{Config, DataDir, Core, NowMS}) ([]*MarketSyncReport, *errs.Error)` 按各市场的行情场所同步证券主表（`Runtime.SyncMarkets` 的实现）；按市场解析用 `ResolveIn(market, symbol)`、`FindMarket`、`MarketFor(ins)`、`InMarket(ins, market)`、`MarketSymbols(market)`、`ResolveMarketSymbols`、`DataExchange(ins)`、`TradeExchange(ins)`、`PaperExchange(ins)`。
+- `archive.ParseVerifyArgsWithSymbolState(VerifyOptions{Pairs, Tables, BatchSize}, symbols, exchange, market)` 与 `archive.VerifyDataRangesWithQueries(ctx, q, symbols, args) ([]*VerifyTFResult, *errs.Error)` 校验已存数据与覆盖范围的一致性。
 
 ## 因子引擎集成
 

@@ -6,7 +6,7 @@ marketstate provides Runtime-owned market state; the scheduler lives in the `sch
 
 `MarketState{Prices *PriceState, PairCopied *PairCopiedState}` combines the price table and the crawler progress. Each Runtime has its own (`rt.Market`); tasks do not share it. Constructors are `NewMarketState()`, `NewPriceState()` and `NewPairCopiedState()`; `MarketState.Reset()` clears both.
 
-Instrument prices are keyed by sid (`orm.Instrument.ID`): one symbol listed in two markets is two instruments with separate prices. Currency prices (the value of one unit of a currency, for example a wallet's base asset) live in a separate table keyed by currency code and can be written directly with `SetCcyPricesAt`; pricing an instrument that is quoted and settled in a fiat currency also prices its base currency. Base and quote come from the instrument's own fields; no symbol string is parsed.
+Instrument prices are keyed by sid (`orm.Instrument.ID`): one symbol listed in two markets is two instruments with separate prices. Currency prices (the value of one unit of a currency, for example a wallet's base asset) live in a separate table keyed by currency code and can be written directly with `SetCcyPricesAt`; pricing an instrument that is quoted and settled in a parity currency also prices its base currency. A parity currency is worth exactly one unit of the account base currency: the base currency itself and any token configured as pegged to it (a stablecoin does not count by default). It is declared by `SetParityCurrencies(codes...)`, copied by `CopyParityFrom(from *MarketState)` and queried by `IsParityCurrency(code)`; any other fiat currency needs a quote of its own. Base and quote come from the instrument's own fields; no symbol string is parsed.
 
 `PairCopiedState` records crawler progress by sid: `SetPairMsAt(nowMS, sid, barMS, waitMS)`, `GetPairCopied(sid) [2]int64`, `GetPairCopieds() map[int32][2]int64`, `SetPairCopieds(items)`, `DelPairCopieds(sids...)`, `Touch(nowMS)`, `LastBarMs()` and `LastCopiedMs()`.
 
@@ -19,8 +19,8 @@ In an embedding host, let prices := rt.Market.Prices, nowMS := rt.Clock.TimeMS()
 | `prices.GetPriceSafeExpAt(nowMS, sid, side, expMS)` | `float64`: the order-book price when fresh, else the last bar price when fresh, else -1 |
 | `prices.GetLastBarPriceAt(sid)` | `float64`, -1 when there is none |
 | `prices.GetLastBarTimeAt(sid)` | `int64`, time (ms) the last bar price was registered, 0 when there is none |
-| `prices.GetCcyPriceAt(nowMS, code, side, expMS)` | `float64`, price of a currency code; a fiat currency is 1 |
-| `prices.GetCcyLastBarPrice(code)` | `float64`, 1 for a fiat currency, -1 when unknown |
+| `prices.GetCcyPriceAt(nowMS, code, side, expMS)` | `float64`, price of a currency code; a parity currency is 1 |
+| `prices.GetCcyLastBarPrice(code)` | `float64`, 1 for a parity currency, -1 when unknown |
 | `prices.SetPriceAt(nowMS, ins, ask, bid)` | Record order-book prices; a non-positive side is left untouched |
 | `prices.SetBarPriceAt(nowMS, ins, price)` | Record the last bar price |
 | `prices.SetPricesAt(nowMS, []PricePoint{ {Ins: ins, Price: p} }, side)` | Record one side for a batch; an empty side means both |
