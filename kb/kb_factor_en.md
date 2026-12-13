@@ -37,7 +37,7 @@ Entry points: cross-symbol ranking/neutralization/multi-factor/unified rebalanci
 | `pairs` `time_range` `base_currency` | Same as common config; in storage replay, strategy-level `pairs` determines the static symbol pool |
 
 Validation behavior:
-- Root-level appearance (case/underscore-insensitive) of `artifact_path definition expressions computation_context mode chunks max_records max_pending decision_interval decision_delay_ms latency_ms expiry_ms label_wait_ms snapshot factor combo manifest strategy_id account_id initial_nav account_initial_nav prices funding_source` reports `not a unified YAML configuration field`; `config` inside an entry reports `unknown advanced field`.
+- Root-level appearance (case/underscore-insensitive) of `artifact_path definition expressions computation_context mode chunks max_records max_pending decision_interval decision_delay_ms latency_ms expiry_ms label_wait_ms snapshot factor combo manifest strategy_id account_id initial_nav account_initial_nav prices funding_source` reports `<key> is not a configuration key at the root`; `config` inside an entry reports `unknown advanced field`.
 - **Unrecognized keys inside an entry are silently ignored** (including `artifact_path`, misspelled keys, and entry-top-level `holding`/`transition`/`rebalance`, which are only valid under `portfolio`); only unknown keys inside `data/execution/accounts` and advanced blocks such as `decision/portfolio/research/manifest/snapshot/combo/prices/expressions` report `unknown advanced field`, and values must not be null.
 - Integer fields written as floats (`k: 2.5`) error; positive integers/non-negatives/enums in advanced blocks are validated at load time.
 
@@ -45,18 +45,18 @@ Validation behavior:
 
 | Location | Keys |
 | --- | --- |
-| `data` | `namespace page_rows prefetch_rows page_bytes archive max_records pit_policy` |
+| `data` | `namespace page_rows prefetch_rows prefetch_concurrency page_bytes archive max_records pit_policy` |
 | `execution` | `mode store history sender_lease_dir hub_socket live_provider funding_policy protection_mode order_mode near_limit_bps paper_fill_model instruments margin_rate max_account_margin max_virtual_gross strategy_gross_limit` |
 | `accounts.<name>` | All the same keys as `execution`, overriding the global per key; `execution.accounts.<name>` is an alias (same-key conflict with `accounts.<name>` errors; the account must be declared in root `accounts`, otherwise `unknown account`; for multiple strategies on one account, paper currency/costs/risk limits/store/lease/history/fill model must be identical) |
 
 `data`:
-- `page_rows` default 20000; `prefetch_rows` defaults to the minimum of `max_records/2` across storage strategies; `page_bytes` default 0 (unlimited); storage replay requires `max_records >= prefetch + number of streams`; `archive` is the global archive used when a strategy-level `archive/chunks` is not written (`@`/`$` relative to DataDir).
+- `page_rows` default 20000; `prefetch_rows` defaults to the minimum of `max_records/2` across storage strategies; `prefetch_concurrency` (positive integer, default 4) bounds simultaneous background page reads; `page_bytes` default 0 (unlimited); storage replay requires `max_records >= prefetch + number of streams`; `archive` is the global archive used when a strategy-level `archive/chunks` is not written (`@`/`$` relative to DataDir).
 - Under the archive driver, `data` only allows `max_records/archive/pit_policy`; others report `archive driver cannot apply a storage subscription override`.
 - `pit_policy`: archive takes `available-at` (default) or `strict`, **validation only, does not change snapshot visibility labels** (labels are set by `snapshot.visibility_policy`, default `available-at`); storage replay must explicitly use `static-approximation`, `strict` errors directly.
 
 `execution`:
 - `mode`: backtest only accepts `weights`/`events` (default `events`; CLI `--mode` overrides; mixed time-series/factor must use events).
-- `funding_policy`: `explicit-zero` (explicitly ignore funding), `required-stream`, or `storage` (storage replay only; reads settled funding records from built-in `funding_rate_8h` by default to settle bilateral long/short funding), written to `manifest.costs.funding_policy`; for archive replay when undeclared, if the archive contains a `funding` source it automatically becomes `required-stream` + `funding_source=funding`, otherwise `explicit-zero` must be declared; storage replay must explicitly declare `explicit-zero`, `required-stream`, or `storage`.
+- `funding_policy`: `explicit-zero` (explicitly ignore funding), `required-stream`, or `storage` (storage replay only; reads settled funding records from the built-in `funding_rate` source by default to settle bilateral long/short funding), written to `manifest.costs.funding_policy`; for archive replay when undeclared, if the archive contains a `funding` source it automatically becomes `required-stream` + `funding_source=funding`, otherwise `explicit-zero` must be declared; storage replay must explicitly declare `explicit-zero`, `required-stream`, or `storage`.
 - `paper_fill_model`: `midpoint` (default), `bid-ask`, `mid-entry-market-exit`; Events only; strategies on the same account must agree. `midpoint` takes the midpoint of `bid`/`ask` (default = price) rounded down to `price_tick`, which must lie within the bid/ask, so with no spread the price must be an integer multiple of `price_tick` (otherwise `no quote-compatible midpoint tick`); `bid-ask` types require visible finite `bid`/`ask`, rejected if missing.
 - `order_mode`: `local` (default) | `exchange_first`; `protection_mode`: `software` | `native_preferred` (by default only `exchange_first` prefers native); `near_limit_bps` in [0,10000], 0 is treated as 10.
 - `store` + `sender_lease_dir`: Events persistent paper ledger (SQLite), must be paired; `history` see 7.3; `live_provider`, `hub_socket` see 7.4.
@@ -107,7 +107,7 @@ Visible when `max(AvailableAt, IngestedAt) <= current time` and `EventTime <= Gr
 
 ### 1.9 Where `manifest` and `snapshot` sub-keys end up
 
-`manifest` allowed keys `currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs{fee_rate,slippage_rate,funding_policy} snapshots` (`fee_rate`/`slippage_rate` non-negative, default 0).
+`manifest` allowed keys `currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs{fee_rate,slippage_rate,funding_policy,funding_apr} snapshots` (`fee_rate`/`slippage_rate`/`funding_apr` non-negative, default 0; `funding_apr` is the approximate funding of a Weights book, percent per year, charged on the whole book's net long notional, net shorts neither pay nor receive).
 
 - `currency`, `code_revision`, `costs.fee_rate/slippage_rate`: **user value is used** (defaults: `base_currency`, else `USD`; `code_revision` = banbot version).
 - `parameters` is merged with `params`, `params` wins on same name; `portfolio` is layered field by field: default -> `params.k` -> `manifest.portfolio` -> `portfolio` block (later wins).
@@ -255,7 +255,7 @@ func RegisterPortfolioPolicy(name string, factory fportfolio.PortfolioPolicyFact
 type PortfolioPolicy interface { Propose(fportfolio.PortfolioContext, json.RawMessage) (fportfolio.PortfolioProposal, error) }
 type PortfolioPolicyFactory func(fportfolio.PortfolioPolicyConfig) (PortfolioPolicy, error)
 func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error  // ModelBuilderConfig{ManifestID, Artifacts []research.ModelArtifact}
-func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error  
+func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 ```
 
 **Script PortfolioBuilder (slot `portfolio`)**: `runner.RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOptions) (name, audit, err)` registers a compiled script (build `ref` with `hosts.RunnerScriptRef(prog)` from `script/hosts`; entry `build(ctx)` returning `{weights:{symbol:number}}`) as `js-<name>-v<identity12>`; put the returned name in YAML `portfolio.builder` (no new YAML keys). `identity12` is the first 12 hex chars of sha256 over the script content hash plus `Params/MaxGross/MaxWeight`, so any script or option change yields a new name and older positions/archives keep restoring under the old name (the old version must be registered before the run). Pure: no capabilities (no notify/trade/kv/net/data), clock = decision time, seed derived from identity + decision time. `ctx`: `decisionTime/gridTime/executableAt/expireAt/mode/nav/currency`, `universe{investable,tradable,reference,evaluation,tracked}` (sorted symbols), `columns`, `values[column][symbol]` (a number only when `valid`, else `null`), `validity[column][symbol]` (`valid/missing/null/not-numeric/non-finite/warmup`), `params` (`opts.Params` merged with YAML `params`). Output is rejected on unknown fields/symbols, symbols outside investable and tradable, non-finite numbers, `|w|>MaxWeight` or `sum|w|>MaxGross` (default 1); any script error fails that decision (no fallback weights). `audit.Snapshot()` returns call/failure counters and the last 64 events. Script scalar factors (use `expressions`) and script exits are not supported; there is no script `PortfolioPolicy` yet.
@@ -263,10 +263,12 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 - Types: `Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[column name]map[SID]Numeric}` (includes output columns and the combined column `score`); `Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`; `Numeric{Value, Validity}` (`valid missing null not-numeric non-finite warmup`); `Diagnostic{Code, Detail}`; `PortfolioSpec` includes StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode etc.
 - `PortfolioContext` includes Frame, Universe, Ideal, Spec, ScoreName, Positions (`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`), Marks, Groups, Volatility, Beta, AssetNames, ForceExit, Previous, HoldingRules, TransitionRules, RebalanceDue, CapitalLimit, etc.; `PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`.
 - `TargetPortfolio`: `NewTargetPortfolio(spec, targets)`, `Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`. `PortfolioTarget`: `NewPortfolioTarget(spec, map[SID]Allocation)`; `Allocation{Basis: nav-fraction|absolute-quantity, Value string}`; `Allocations()`, `AsWeightPortfolio()` (errors on quantity targets), `PortfolioTargetFromWeights`, `EffectiveAllocations(prev)`.
-- Lifecycle: `fportfolio.SelectPortfolio(frame, universe, spec, cfg)`, `SelectPortfolioScore(..., scoreName, groups)`, `AllocateSelected(selected, cfg, nav, scores, vol)`, `AllocateSelectedContext(selected, cfg, ctx, scores)`, `EqualRiskContribution(cov)`, `NewLifecyclePolicy`.
+- Lifecycle: `fportfolio.SelectPortfolio(frame, universe, spec, cfg)`, `SelectPortfolioScore(..., scoreName, groups)`, `AllocateSelected(selected, cfg, nav, scores, vol)`, `AllocateSelectedContext(selected, cfg, ctx, scores)`, `risk.EqualRiskContribution(cov)`（`quant/risk`）, `NewLifecyclePolicy`.
 - Registered names must carry a version (e.g. `rotation-v1`); when parameters/implementation change, bump the version or change the identity hash.
 
 ## 5. Go Registration Entry Points and Interfaces
+
+Package-level `runner.Register*` (`RegisterFactor/Definition/PortfolioBuilder/PortfolioFactory/PortfolioPolicy/ModelPortfolioBuilder/RiskPortfolioBuilder/ScriptPortfolio`) all write to the process-level registry `runner.Default()` (a `*runner.Registry` with same-named methods); `runner.NewDefaultRegistry()` creates an isolated registry selected through `Config.Registry`, where `nil` means `Default()`. `RegisterPairs`, `RegisterRollingPairs`, `RegisterBaskets` and `RegisterResidualStatArb` for statistical arbitrage live in `factor/strategies/statarb` and take a `*runner.Registry` as the first argument (see the statistical-arbitrage document). Models in `ModelBuilderConfig.Artifacts` are resolved by `Registry.Models` (a `*research.Models`).
 
 ### 5.1 `runner.RegisterFactor`
 
@@ -299,16 +301,14 @@ func DefinitionCatalog() (builders, portfolios []string)
 
 ```go
 type Config struct {
-    Definition string; Expressions *expr.Spec; Plan *fcore.Plan
-    Combo research.ComboSpec          // outer override
-    Manifest research.ManifestSpec    // Parameters, Labels, Portfolio, Costs, Currency
-    Factor research.MomentumVolConfig // Source, Field, TimeFrame, Window, DDOF, WinsorTail, Standardize
-    PortfolioBuilder PortfolioBuilder // overrides YAML when non-nil
-    PolicyContext func(context.Context, *fportfolio.PortfolioContext) error
-    Prices PriceStream; FundingSource, OptionExpirySource, TerminalSettlementSource string
-    DecisionInterval, LatencyMS, ExpiryMS, LabelWaitMS, DecisionDelayMS int64
-    MaxRecords, MaxPending int; InitialNAV, AccountInitialNAV float64
-    SourceEventDecisions bool; Execution ExecutionConfig; StrategyID, AccountID string
+    Mode Mode
+    InputConfig    // Chunks, Snapshot, Prices PriceStream, FundingSource, OptionExpirySource, TerminalSettlementSource, SourceEventDecisions, RollingUniverse, Fin/FinLoader, Membership
+    DecisionConfig // Definition, Expressions *expr.Spec, Plan *fcore.Plan, PortfolioBuilder (overrides YAML when non-nil), PolicyContext,
+                   // Factor research.MomentumVolConfig (Source, Field, TimeFrame, Window, DDOF, WinsorTail, Standardize), Combo research.ComboSpec (outer override),
+                   // DecisionInterval, DecisionDelayMS, LatencyMS, ExpiryMS, LabelWaitMS, PITMinUniverseRatio, PITDelistPenaltyBps
+    AccountConfig  // Execution faccount.ExecutionConfig, StrategyID, AccountID, InitialNAV, AccountInitialNAV, SpotSIDs
+    OutputConfig   // Manifest research.ManifestSpec (Parameters, Labels, Portfolio, Costs, Currency), MaxRecords, MaxPending, Panel
+    Registry *Registry // nil means runner.Default()
 }
 func (c Config) Params() *Params   // reads Manifest.Parameters (private copy)
 ```
@@ -328,7 +328,7 @@ func BuildManifest(spec ManifestSpec) (*Manifest, error)
 type PortfolioDefinition struct{ /* fields same as 4.1 portfolio keys; Rebalance/Selection/Holding/Transition/Allocation are *fportfolio.XxxConfig */ }
 ```
 - `Report`: per-column Coverage, missing-reason counts, per-label IC/RankIC/quintile returns/monotonicity, turnover, rank autocorrelation, risk exposures; cross-sectional correlation matrix; `Performance` (gross/net return, one-way turnover, cost); `EvaluationSpec`: `AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`.
-- Rolling training: `VisibleTrainingRows(rows, window)`, `RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`; models: `RegisterModel`, `FitModel`, `RestoreModel/PublishModel/LoadModel`, `LinearModel`; trials: `OpenTrialLedger(path, max)`, `CompareTrials`, `SelectParameters`, `ResolveParameters`, `ResearchCache`; risk: `EstimateCovariance(returns, shrinkage, diagonal)`, `risk.Optimize(OptimizationSpec)` (over-limit results cannot be used as ordinary targets).
+- Rolling training: `VisibleTrainingRows(rows, window)`, `RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`; models: `research.DefaultModels()` returns `*Models` (`Register/Fit/Restore/Publish/Load`), `LinearModel`; trials: `OpenTrialLedger(path, max)`, `CompareTrials`, `SelectParameters`, `ResolveParameters`, `ResearchCache`; risk (`quant/risk`): `risk.EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`, `risk.Optimize(OptimizeSpec)` (over-limit results cannot be used as ordinary targets).
 - Others: `HACMean(values, lag)` (Newey-West for overlapping returns), `RankAutocorrelation`, `SummarizeLifecycles`, `Attribute`, `EstimateCapacityCost`.
 
 ### 5.5 Built-in `momentum-vol`
@@ -445,10 +445,10 @@ Cold-history SQLite archive, Events only: after resolution the path must be abso
 ## 8. Research Notes and Statistical Tools
 
 - Do not back-infer historical performance from full-sample optimal parameters.
-- `factor/stat`:
-  - Labels: `TripleBarrierLabel`, `CalendarBarrierLabels`, `EventUniqueness`, `SequentialBootstrap`, `FractionalDifference`, `SelectStationaryFFD`.
-  - Cross-validation: `PurgedKFold(spans, folds, embargoBars)`, `CombinatorialPurgedCV`, `RunCPCVResearch`; models: `TrainRandomForest`, `TrainSequentialBaggedClassifier`, `PurgedParameterSearch`, `RefitPurgedSearch`, `PurgedFeatureImportance` (fitting must be done inside the training fold).
-  - Dimensionality reduction/combination/tests: `FitPCA`, `FitFactorAnalysis`, `FactorNeutralWeights`, `risk.HierarchicalRiskParity`, `risk.LongOnlyMinVariance`, `PCARiskWeights`, `ProbabilisticSharpe`, `DeflatedSharpe`, `CombinatorialSymmetricCV`.
+- Research numerical tools (`factor/stat`, `lab/afml`, `lab/chan`, `quant/risk`; `lab/*` is research-only and not importable by production packages):
+  - Labels (`lab/afml`; `EventUniqueness` and `SequentialBootstrap` are in `factor/stat`): `TripleBarrierLabel`, `CalendarBarrierLabels`, `EventUniqueness`, `SequentialBootstrap`, `FractionalDifference`, `SelectStationaryFFD`.
+  - Cross-validation (`lab/afml`; `TrainRandomForest` is in `factor/stat`): `PurgedKFold(spans, folds, embargoBars)`, `CombinatorialPurgedCV`, `RunCPCVResearch`; models: `TrainRandomForest`, `TrainSequentialBaggedClassifier`, `PurgedParameterSearch`, `RefitPurgedSearch`, `PurgedFeatureImportance` (fitting must be done inside the training fold).
+  - Dimensionality reduction/combination/tests: `stat.FitPCA`, `stat.FactorNeutralWeights`, `chanlab.FitFactorAnalysis` (`lab/chan`), `risk.HierarchicalRiskParity`, `risk.LongOnlyMinVariance` (`quant/risk`), `afml.PCARiskWeights`, `afml.ProbabilisticSharpe`, `afml.DeflatedSharpe`, `afml.CombinatorialSymmetricCV`.
 - Iterative fitting and portfolio experiments must explicitly set iteration/work/trial limits.
 
 ## 9. Complete Example
