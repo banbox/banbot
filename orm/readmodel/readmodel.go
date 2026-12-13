@@ -40,20 +40,6 @@ func On(q *storage.Queries) *Reader { return &Reader{q: q} }
 // Queries is the underlying read handle, for callers that already work with the lower-level readers.
 func (r *Reader) Queries() *storage.Queries { return r.q }
 
-// Backend names the backend of the database: "questdb" or "timescale".
-func (r *Reader) Backend() string {
-	if r.q != nil && r.q.Store != nil && r.q.Store.IsQuestDB() {
-		return BackendQuestDB
-	}
-	return BackendTimescale
-}
-
-// Backend names.
-const (
-	BackendQuestDB   = "questdb"
-	BackendTimescale = "timescale"
-)
-
 // ErrArgument marks an error caused by the arguments of a query (bad cursor, limit out of range, unknown market),
 // as opposed to a failure of the database.
 var ErrArgument = errors.New("invalid argument")

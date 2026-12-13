@@ -72,5 +72,5 @@ func Connect(ctx context.Context, opts ConnectOptions) (*Reader, func(), error) 
 	}
 	identity := storage.CanonicalStorageIdentityForType("", opts.URL, opts.DataDir, opts.DBType)
 	q := storage.NewWithStorage(conn, storage.NewStorage(nil, quest, identity))
-	return On(q), func() { _ = conn.Close(context.WithoutCancel(ctx)) }, nil
+	return On(q), func() { _ = conn.Close(ctx) }, nil
 }

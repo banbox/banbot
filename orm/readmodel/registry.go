@@ -24,7 +24,7 @@ func ExportRegistrySIDs(ctx context.Context, registryURL string) (*SIDMapping, e
 	if err != nil {
 		return nil, fmt.Errorf("could not connect to the SID registry")
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
+	defer conn.Close(ctx)
 	rows, err := conn.Query(ctx, `SELECT scope, symbol, sid FROM public.instrument_sid_registry ORDER BY scope, symbol`)
 	if err != nil {
 		return nil, fmt.Errorf("could not read the SID registry")

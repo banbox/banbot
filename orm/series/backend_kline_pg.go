@@ -118,6 +118,10 @@ func (pgSeries) SRangeSidsSQL(tables []string) (string, []any) {
 	return "SELECT DISTINCT sid FROM sranges" + whereClause + " ORDER BY sid", args
 }
 
+func (pgSeries) PageSQL(nparams, offset, limit int) (string, []any) {
+	return fmt.Sprintf("OFFSET $%d LIMIT $%d", nparams+1, nparams+2), []any{offset, limit}
+}
+
 func (pgSeries) SRangeSummaryFrom(_ ListSeriesRangeSummariesArgs, where string) string {
 	return fmt.Sprintf(`FROM sranges
   WHERE %s`, where)

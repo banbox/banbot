@@ -68,6 +68,8 @@ type SeriesDialect interface {
 	SRangeSidsSQL(tables []string) (string, []any)
 	// SRangeSummaryFrom is the FROM clause of the range summary, filtered by where.
 	SRangeSummaryFrom(args ListSeriesRangeSummariesArgs, where string) string
+	// PageSQL is the paging clause of a query that already binds nparams parameters, and the parameters it adds.
+	PageSQL(nparams, offset, limit int) (string, []any)
 	// ZeroSRangesSQL lists the (sid, tbl, timeframe) segments with a zero bound.
 	ZeroSRangesSQL() string
 	// GapTimeframesSQL lists the timeframes of (sid $1, table $2) that have data.

@@ -53,13 +53,8 @@ func (q Store) ListSeriesRangeSummaries(ctx context.Context, args ListSeriesRang
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	// QuestDB pages with LIMIT lo, hi and has no OFFSET keyword.
-	page := fmt.Sprintf("OFFSET $%d LIMIT $%d", len(params)+1, len(params)+2)
-	if q.Store.IsQuestDB() {
-		page = fmt.Sprintf("LIMIT %d, %d", max(args.Offset, 0), max(args.Offset, 0)+limit)
-	} else {
-		params = append(params, args.Offset, limit)
-	}
+	page, pageArgs := q.SeriesBackend().PageSQL(len(params), args.Offset, limit)
+	params = append(params, pageArgs...)
 	dataSQL := fmt.Sprintf(`SELECT sid, tbl, CASE WHEN `+barTablesPredicate("tbl")+` THEN 'kline' ELSE tbl END AS source, timeframe, start_ms, stop_ms, has_data, segments
 FROM (
   SELECT sid, tbl, timeframe, has_data, min(start_ms) AS start_ms, max(stop_ms) AS stop_ms, count(*) AS segments
