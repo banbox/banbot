@@ -75,7 +75,7 @@ func TestSharedConstructorMigratesLegacyFeedCountdownWithoutRestartReset(t *test
 				if err := rt.SharedExecution().Reconcile("feed-upgrade-restart", at); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := orders.NewSharedOrderMgr(rt.BizDeps(), rt.SharedExecution(), f.bridge, nil); err != nil {
+				if _, err := orders.NewTSOrderMgr(rt.BizDeps(), rt.BizDeps().HubOrderBridge, nil); err != nil {
 					t.Fatal("legacy feed constructor upgrade failed", err)
 				}
 				return p

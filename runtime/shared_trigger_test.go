@@ -189,7 +189,7 @@ func TestSharedLegacyProtectionAndCallbackMatrix(t *testing.T) {
 		if err := od.SetStopLoss(&ormo.ExitTrigger{Price: 95, Tag: "edited"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.manager.(*orders.SharedOrderMgr).LastError(); err != nil {
+		if err := f.manager.(*orders.TSOrderMgr).LastError(); err != nil {
 			t.Fatal(err)
 		}
 		f.observe(t, 94, 2)

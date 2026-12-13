@@ -40,7 +40,7 @@ type hubEntry struct {
 	quote      ledger.VisibleQuote
 	mid        dnum.Dec
 	snapshot   ledger.AccountSnapshot
-	state      sharedTSCheckpoint // admission scratch state
+	state      tsAdmissionState // admission scratch state
 	plan       *HubLotPlan
 	nav        dnum.Dec
 
@@ -107,7 +107,7 @@ func (m *TSOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool, 
 				err = m.submitLocked(cmd)
 			}
 			if cmd.Rejected {
-				return 0, true, errSharedEntryRejected
+				return 0, true, errTSEntryRejected
 			}
 			return cmd.OrderID, true, err
 		}
@@ -171,14 +171,14 @@ func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 	if err != nil {
 		return err
 	}
-	e.state = sharedTSCheckpoint{Orders: map[string]*sharedTSOrder{}, Admission: m.Journal.Admission}
+	e.state = tsAdmissionState{Orders: map[string]*tsAdmissionOrder{}, Admission: m.Journal.Admission}
 	names := map[ledger.StrategyID]string{}
 	for n, b := range m.Config.Bridge.Strategies {
 		names[b.ID] = n
 	}
 	for _, p := range definitions {
 		if n := names[p.Order.Strategy]; n != "" {
-			e.state.Orders[hubLotKey(p.Order.Strategy, p.Order.Lot)] = &sharedTSOrder{PendingOrder: p.Order, StrategyName: n}
+			e.state.Orders[hubLotKey(p.Order.Strategy, p.Order.Lot)] = &tsAdmissionOrder{PendingOrder: p.Order, StrategyName: n}
 		}
 	}
 	if _, active, _ := timeSeriesLossStop(m.Deps); active {
@@ -200,7 +200,7 @@ func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 		return err
 	}
 	if !allowed {
-		return errSharedEntryRejected
+		return errTSEntryRejected
 	}
 	// Ladder / OCO are orchestrated by the robot from the first rung and the
 	// group id; a request that cannot be expressed is refused, never dropped.
@@ -282,7 +282,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		if saveErr := m.queueRequestDropLocked(e.name, e.exs.Symbol, e.tf, int32(e.exs.ID), &e.req2, e.orderID, hubDropSize, "entry rejected: size below the tradable minimum or above the strategy allowance"); saveErr != nil {
 			return saveErr
 		}
-		return errSharedEntryRejected
+		return errTSEntryRejected
 	}
 	if err != nil {
 		return err
@@ -308,7 +308,7 @@ func (m *TSOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
 	}
 	frozen.prevAdmission = &previousAdmission
 	err := m.submitLocked(frozen)
-	if errors.Is(err, errSharedEntryRejected) {
+	if errors.Is(err, errTSEntryRejected) {
 		// The owner refused the entry before committing anything: it must not
 		// use up this bar's open-order capacity.
 		m.Journal.Admission = previousAdmission

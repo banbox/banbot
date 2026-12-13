@@ -31,7 +31,7 @@ func hubProjectionTestManager(t *testing.T) *TSOrderMgr {
 	i := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	return &TSOrderMgr{Deps: &biz.RuntimeDeps{
 		Env:    &rtenv.Env{Clock: btime.NewClockState(true, nil)},
-		Orders: ormo.NewOrderState(), Strategies: engine.NewState(), DefaultAccount: "robot"}, Config: biz.HubOrderBridgeConfig{StatePath: filepath.Join(t.TempDir(), "robot.json"), Bridge: biz.SharedOrderBridgeConfig{Instruments: map[string]ledger.Instrument{"BTC": i}, Strategies: map[string]biz.SharedStrategyBinding{"ts": {ID: "a"}}}}, Journal: HubOrderJournal{Session: "session", Lots: map[string]*HubProjectedLot{}, FillTotals: map[string]hubFillTotal{}, OrderKinds: map[string]map[string]ledger.IntentKind{}}, Jobs: map[SharedJobIdentity]*strat.StratJob{}, Pending: map[string]ledger.PendingDefinition{}, Ctx: context.Background()}
+		Orders: ormo.NewOrderState(), Strategies: engine.NewState(), DefaultAccount: "robot"}, Config: biz.HubOrderBridgeConfig{StatePath: filepath.Join(t.TempDir(), "robot.json"), Bridge: biz.SharedOrderBridgeConfig{Instruments: map[string]ledger.Instrument{"BTC": i}, Strategies: map[string]biz.SharedStrategyBinding{"ts": {ID: "a"}}}}, Journal: HubOrderJournal{Session: "session", Lots: map[string]*HubProjectedLot{}, FillTotals: map[string]hubFillTotal{}, OrderKinds: map[string]map[string]ledger.IntentKind{}}, Jobs: map[TSJobIdentity]*strat.StratJob{}, Pending: map[string]ledger.PendingDefinition{}, Ctx: context.Background()}
 }
 
 func TestHubProjectionExactCumulativeNotionalExcludesAccountPostings(t *testing.T) {
@@ -138,7 +138,7 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 			accepted = od
 		}
 	}
-	m.Jobs[SharedJobIdentity{"ts", "BTC", "1m"}] = job
+	m.Jobs[TSJobIdentity{"ts", "BTC", "1m"}] = job
 	// First ACK is lost after its callback/state journal commit. Retry skips the
 	// committed fact rather than delivering acceptance/fills a second time.
 	if err = m.Poll(false); err == nil {

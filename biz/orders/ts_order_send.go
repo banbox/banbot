@@ -92,7 +92,7 @@ func (m *TSOrderMgr) sendPending() {
 			next = command
 			break
 		}
-		if next == nil || time.Now().Before(next.retryAt) {
+		if next == nil || m.committer().now().Before(next.retryAt) {
 			m.Mu.Unlock()
 			return
 		}
@@ -105,7 +105,7 @@ func (m *TSOrderMgr) sendPending() {
 		next.inflight = false
 		err = m.finishSendLocked(next, results, err)
 		switch {
-		case err == nil, errors.Is(err, errSharedEntryRejected):
+		case err == nil, errors.Is(err, errTSEntryRejected):
 			next.sendFails, next.retryAt = 0, time.Time{}
 			if next.Rejected && next.Pending != nil && next.Pending.Action == exacct.PendingCreate && next.prevAdmission != nil {
 				// the owner refused the entry before committing anything: it must not use up this bar's
@@ -118,11 +118,11 @@ func (m *TSOrderMgr) sendPending() {
 			next.prevAdmission = nil
 		case errors.Is(err, errHubEditUnconfirmed):
 			next.sendFails++
-			next.retryAt = time.Now().Add(min(time.Duration(next.sendFails)*time.Second, hubSendRetryMax))
+			next.retryAt = m.committer().now().Add(min(time.Duration(next.sendFails)*time.Second, hubSendRetryMax))
 		default:
 			next.sendFails++
 			wait := min(HubRetryBase<<min(next.sendFails, 6), hubSendRetryMax)
-			next.retryAt = time.Now().Add(wait)
+			next.retryAt = m.committer().now().Add(wait)
 			m.Deps.Logger().Warn("hub: a frozen command could not be applied; it is offered again", zap.Int64("order_id", next.OrderID),
 				zap.Bool("exit", next.Exit != nil), zap.Duration("wait", wait), zap.Error(err))
 		}
@@ -131,7 +131,7 @@ func (m *TSOrderMgr) sendPending() {
 		if err := m.Poll(false); err != nil && m.Ctx.Err() == nil && !hubRetryable(err) {
 			m.Deps.Logger().Warn("hub: projection after a send failed", zap.Error(err))
 		}
-		if err != nil && !errors.Is(err, errSharedEntryRejected) {
+		if err != nil && !errors.Is(err, errTSEntryRejected) {
 			return
 		}
 	}
@@ -194,7 +194,7 @@ func (m *TSOrderMgr) submitStateLocked(orderID int64) string {
 // (exacct.RejectVenueUnknownDeadline). The order itself is never resent: the owner keeps reconciling it by client
 // order id, and the account stays closed to ordinary submission while it is unknown.
 func (m *TSOrderMgr) trackUnknownLocked(snapshot ledger.AccountSnapshot) {
-	now := time.Now().UnixMilli()
+	now := m.committer().now().UnixMilli()
 	deadline := UnknownDeadlineOf(m.Deps.Config.View()).Milliseconds()
 	current := map[string]bool{}
 	byInstrument := map[string]string{} // instrument id -> unknown order id

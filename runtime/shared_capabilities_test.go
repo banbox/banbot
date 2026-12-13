@@ -138,8 +138,8 @@ func TestSharedLimitExitEditReevaluatesOwnRemainingQuantity(t *testing.T) {
 		t.Fatal("pending limit exit projection missing")
 	}
 	od.Exit.Price = 90
-	f.manager.(*orders.SharedOrderMgr).EditOrder(od, ormo.OdActionLimitExit)
-	if err := f.manager.(*orders.SharedOrderMgr).LastError(); err != nil {
+	f.manager.(*orders.TSOrderMgr).EditOrder(od, ormo.OdActionLimitExit)
+	if err := f.manager.(*orders.TSOrderMgr).LastError(); err != nil {
 		t.Fatal(err)
 	}
 	if f.steps(t) != 5 {
@@ -181,7 +181,7 @@ func TestSharedRelayPreservesLimitStyleAtCurrentSidePrice(t *testing.T) {
 				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
 					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
-				manager, err := orders.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, nil)
+				manager, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.rt.BizDeps().HubOrderBridge, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -239,7 +239,7 @@ func TestSharedEntryPreservesConfiguredDefaultsWithoutMutatingRequest(t *testing
 			f := newSharedTriggerFixture(t)
 			deps := f.rt.BizDeps()
 			deps.Config = config.NewSpec(&config.Config{StopEnterBars: 2, Leverage: 5, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 7}}})
-			manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			manager, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -281,7 +281,7 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSpec(&config.Config{OrderType: style, StopEnterBars: 2})
-				manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+				manager, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -334,7 +334,7 @@ func TestSharedExitResolvesConfiguredStyleWithoutForceDowngrade(t *testing.T) {
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSpec(&config.Config{OrderType: style})
-				manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+				manager, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

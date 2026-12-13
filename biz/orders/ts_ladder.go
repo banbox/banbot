@@ -83,8 +83,8 @@ func (l *TpLadder) resolve(ref float64) bool {
 }
 
 // tpSpec is the take-profit protection for the active rung. Its Rate is the
-// fraction of the REMAINING position, exactly as sharedProtectionSpecsForOrder
-// computes cutFrac. A finished ladder yields an empty (unconfigured) spec.
+// fraction of the REMAINING position (the owner cuts that fraction of what is held).
+// A finished ladder yields an empty (unconfigured) spec.
 func (l *TpLadder) TpSpec() ledger.PositionProtection {
 	spec := ledger.PositionProtection{Kind: ledger.TakeProfitProtection}
 	if l.Index < 0 || l.Index >= len(l.Rungs) || l.Remaining <= 1e-9 {

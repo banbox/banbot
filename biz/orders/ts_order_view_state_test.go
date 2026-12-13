@@ -273,7 +273,7 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 			exitFill = od
 		}
 	}
-	m.Jobs[SharedJobIdentity{"ts", "BTC", "ws"}] = job
+	m.Jobs[TSJobIdentity{"ts", "BTC", "ws"}] = job
 	m.marks = map[string]float64{"BTC": 120}
 	if err = m.Poll(false); err != nil {
 		t.Fatal(err)

@@ -556,7 +556,8 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 			entry := m.Pending[key].Order
 			entryOpen := active && !entry.Canceled && entry.Entry.State != ledger.Expired && entry.Entry.State != ledger.Canceled && entry.Entry.QuantitySteps > entry.Entry.FilledSteps
 			if !entryOpen {
-				lot.Archived = m.archiver.archive(m.Deps, od, timeSeriesArchiveKey(m.Config.Account, lot.Record.Strategy, lot.Record.Lot))
+				// a replay keeps no order history: nothing remains to be offered
+				lot.Archived = !m.committer().archives() || m.archiver.archive(m.Deps, od, timeSeriesArchiveKey(m.Config.Account, lot.Record.Strategy, lot.Record.Lot))
 			}
 		}
 		ods, lock := m.Deps.Orders.GetOpenODs(m.Deps.DefaultAccount)

@@ -27,13 +27,13 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	}, true)
 	f.price = dnum.NewFromInt(1)
 	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 1)
-	var manager *ords.SharedOrderMgr
+	var manager *ords.TSOrderMgr
 	var managerEvents []*ormo.InOutOrder
 	jobEvents := map[string][]*ormo.InOutOrder{}
 	var inject bool
 	deps := f.rt.BizDeps()
 	var err error
-	manager, err = ords.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, _ bool) {
+	manager, err = ords.NewTSOrderMgr(deps, deps.HubOrderBridge, func(od *ormo.InOutOrder, _ bool) {
 		managerEvents = append(managerEvents, od.Clone())
 		if inject {
 			inject = false
@@ -169,7 +169,7 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	ords.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
-	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.SharedOrderMgr)
+	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.TSOrderMgr)
 	for _, job := range jobs {
 		engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 		engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)

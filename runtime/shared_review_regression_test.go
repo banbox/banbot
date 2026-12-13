@@ -28,7 +28,7 @@ func TestSharedConcurrentEntryReturnsWhileProjectionCallbackBlocked(t *testing.T
 			close(releaseCallback)
 		}
 	}()
-	manager, err := ords.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, func(od *ormo.InOutOrder, _ bool) {
+	manager, err := ords.NewTSOrderMgr(f.rt.BizDeps(), f.rt.BizDeps().HubOrderBridge, func(od *ormo.InOutOrder, _ bool) {
 		if od.EnterTag == "outer" {
 			close(callbackEntered)
 			<-releaseCallback
@@ -204,7 +204,7 @@ func TestSharedCanceledProtectionDoesNotRevive(t *testing.T) {
 								t.Fatal("take profit cancellation did not preserve stop loss")
 							}
 						}
-						if err := f.manager.(*ords.SharedOrderMgr).LastError(); err != nil {
+						if err := f.manager.(*ords.TSOrderMgr).LastError(); err != nil {
 							t.Fatal(err)
 						}
 						if restart {

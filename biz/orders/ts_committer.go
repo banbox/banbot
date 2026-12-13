@@ -1,0 +1,141 @@
+package orders
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/banbox/banbot/biz"
+)
+
+// tsCommitter is the commit/transport semantics of a TSOrderMgr. Everything else of the manager (order
+// lifecycle, projection, take-profit ladder, OCO, state machine) is the same for every account form; only these
+// four decisions differ:
+//
+//   - where a decision becomes durable before it is sent (persist-before-send): a fsynced journal file, or nowhere;
+//   - how a frozen command reaches the owner: handed to the sender goroutine, or sent inline by the caller
+//     (BridgeConfig.SyncSend, always set for a replay);
+//   - which clock stamps retry waits, follow-up back-offs and the unknown-outcome deadline;
+//   - whether the manager runs background goroutines (sender, poller) and archives closed orders.
+//
+// journalCommitter serves live and dry-run robots. replayCommitter serves backtest and mixed replay, which run
+// on one thread under the simulated clock and must not pay for a journal write per command.
+type tsCommitter interface {
+	// read returns the persisted journal body; found is false on a first start.
+	read() (body []byte, found bool, err error)
+	// save makes the journal durable. It is the persist point of persist-before-send.
+	save(j *HubOrderJournal) error
+	// background reports that the sender and poller goroutines run; otherwise every public call sends and polls
+	// inline and no goroutine runs.
+	background() bool
+	// now is the manager's clock for waits and deadlines.
+	now() time.Time
+	// archives reports that closed orders are offered to the order-history archive.
+	archives() bool
+	// release frees what the committer holds (the journal lock).
+	release()
+}
+
+// journalCommitter is the live committer: an exclusive single-process journal file, written atomically and
+// fsynced, with the sender and poller goroutines.
+type journalCommitter struct {
+	path string
+	lock *os.File
+}
+
+func newJournalCommitter(cfg *biz.HubOrderBridgeConfig) (*journalCommitter, error) {
+	if err := os.MkdirAll(filepath.Dir(cfg.StatePath), 0700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(cfg.StatePath+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = lockHubJournal(lock); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("biz: Hub robot journal already in use: %w", err)
+	}
+	return &journalCommitter{path: cfg.StatePath, lock: lock}, nil
+}
+
+func (c *journalCommitter) read() ([]byte, bool, error) {
+	body, err := os.ReadFile(c.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	return body, err == nil, err
+}
+
+func (c *journalCommitter) save(j *HubOrderJournal) error {
+	body, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(c.path)
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".hub-robot-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if err = f.Chmod(0600); err == nil {
+		_, err = f.Write(body)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(name, c.path)
+	}
+	if err == nil {
+		var d *os.File
+		d, err = os.Open(filepath.Dir(name))
+		if err == nil {
+			err = d.Sync()
+			d.Close()
+		}
+	}
+	return err
+}
+
+func (c *journalCommitter) background() bool { return true }
+func (c *journalCommitter) now() time.Time   { return time.Now() }
+func (c *journalCommitter) archives() bool   { return true }
+func (c *journalCommitter) release() {
+	if c.lock != nil {
+		unlockHubJournal(c.lock)
+		c.lock.Close()
+		c.lock = nil
+	}
+}
+
+// replayCommitter is the backtest/mixed-replay committer: the journal lives only in memory (a replay never
+// restarts, so there is nothing to recover and no write to pay for per command), commands are sent inline, and
+// the clock is the simulated one, so a replay is deterministic and runs no goroutine.
+type replayCommitter struct{ clock func() int64 }
+
+func (c replayCommitter) read() ([]byte, bool, error) { return nil, false, nil }
+func (c replayCommitter) save(*HubOrderJournal) error { return nil }
+func (c replayCommitter) background() bool            { return false }
+func (c replayCommitter) now() time.Time              { return time.UnixMilli(c.clock()) }
+func (c replayCommitter) archives() bool              { return false }
+func (c replayCommitter) release()                    {}
+
+// committer is the manager's committer. A manager assembled without NewTSOrderMgr (test fixtures) commits like a
+// live one, to the journal file named by its bridge config.
+func (m *TSOrderMgr) committer() tsCommitter {
+	if m.commit == nil {
+		return &journalCommitter{path: m.Config.StatePath}
+	}
+	return m.commit
+}

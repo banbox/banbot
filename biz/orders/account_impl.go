@@ -8,8 +8,6 @@ import (
 
 func (m *TSOrderMgr) SubmitsByIdentity() {}
 
-func (m *SharedOrderMgr) SubmitsByIdentity() {}
-
 // FreezeApprovedExit implements approvedCloser: the ordinary full exit does not read ExitReq.Amount, so the
 // approved amount is frozen on the exit order.
 func (o *SimBroker) FreezeApprovedExit(od *ormo.InOutOrder, tag string, amount float64) {
@@ -24,8 +22,6 @@ func (o *SimBroker) PostApprovedExit(od *ormo.InOutOrder) (*ormo.InOutOrder, *er
 
 func (m *TSOrderMgr) AccountKind() account.AccountKind { return account.AccountHub }
 
-func (m *SharedOrderMgr) AccountKind() account.AccountKind { return account.AccountShared }
-
 func (o *SimBroker) AccountKind() account.AccountKind { return account.AccountSim }
 
 var (
@@ -36,5 +32,4 @@ var (
 	_ account.ApprovalEvidencer = (*TSOrderMgr)(nil)
 	_ account.ApprovedCloser    = (*SimBroker)(nil)
 	_ account.IdentityExiter    = (*TSOrderMgr)(nil)
-	_ account.IdentityExiter    = (*SharedOrderMgr)(nil)
 )

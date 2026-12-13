@@ -100,7 +100,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	if err := harness.Emit(0, row); err == nil || live != 1 {
 		t.Fatal("stopped generation delivered a strategy callback")
 	}
-	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.SharedOrderMgr); !ok {
+	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.TSOrderMgr); !ok {
 		t.Fatal("managed generation installed legacy sender")
 	}
 }

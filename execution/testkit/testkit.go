@@ -23,6 +23,7 @@ type (
 	Hub                    = hub.Hub
 	HubClient              = hub.HubClient
 	EmbeddedHub            = hub.EmbeddedHub
+	ReplayHub              = hub.ReplayHub
 	HubAccountRegistration = hub.HubAccountRegistration
 	HubAccountBinding      = hub.HubAccountBinding
 	LocalHubPort           = hub.LocalHubPort
@@ -55,6 +56,10 @@ func NewHub(factory func(context.Context, HubAccountRegistration) (HubAccountBin
 }
 
 func NewHubClient(socketPath string) *HubClient { return hub.NewHubClient(socketPath) }
+
+func NewReplayHub(parent context.Context, service *account.SharedAccount, clock func() int64) (*ReplayHub, error) {
+	return hub.NewReplayHub(parent, service, clock)
+}
 
 func NewEmbeddedHub(parent context.Context, service *account.SharedAccount, tick time.Duration) (*EmbeddedHub, error) {
 	return hub.NewEmbeddedHub(parent, service, tick)

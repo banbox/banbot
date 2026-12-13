@@ -174,7 +174,7 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 	t.Run("manager-same-clock", func(t *testing.T) {
 		f := newSharedTriggerFixture(t)
 		od := f.entry(t, &strat.EnterReq{Tag: "edit", Amount: 1})
-		manager := f.manager.(*orders.SharedOrderMgr)
+		manager := f.manager.(*orders.TSOrderMgr)
 		for cycle := 0; cycle < 2; cycle++ {
 			f.rt.Clock.SetTimeMS(100)
 			manager.EditOrder(od, "unsupported-action")

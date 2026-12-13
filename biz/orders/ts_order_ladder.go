@@ -169,7 +169,7 @@ func (m *TSOrderMgr) orchestrateLocked(snap ledger.AccountSnapshot) error {
 			won[hubOCOKey{md.StrategyName, md.Symbol, plan.OCOGroup}] = true
 		}
 	}
-	now := time.Now()
+	now := m.committer().now()
 	for _, k := range keys {
 		plan, lot := m.Journal.Plans[k], m.Journal.Lots[k]
 		if lot == nil {
@@ -259,7 +259,7 @@ func (m *TSOrderMgr) FailFollowupLocked(k string) {
 	}
 	b.Fails++
 	d := min(HubFollowupMaxBackoff, 500*time.Millisecond<<min(b.Fails-1, 10))
-	b.Until = time.Now().Add(d)
+	b.Until = m.committer().now().Add(d)
 }
 
 // freezeFollowupLocked assigns identity/sequence, journals the command, and
@@ -283,7 +283,7 @@ func (m *TSOrderMgr) freezeFollowupLocked(k string, plan *HubLotPlan, lot *HubPr
 	if err = m.saveLocked(); err != nil {
 		return err
 	}
-	return m.SendFollowupLocked(k, plan, f, time.Now())
+	return m.SendFollowupLocked(k, plan, f, m.committer().now())
 }
 
 func (m *TSOrderMgr) sendLadderLocked(k string, plan *HubLotPlan, lot *HubProjectedLot, now time.Time) error {
@@ -435,7 +435,7 @@ func (m *TSOrderMgr) PruneLocked() error {
 func hubRejectLadderPlan(m *TSOrderMgr, name, symbol, tag string, err error) error {
 	m.Deps.Logger().Warn("entry rejected: take-profit ladder / OCO group cannot be expressed on the Hub path",
 		zap.String("strategy", name), zap.String("symbol", symbol), zap.String("tag", tag), zap.Error(err))
-	return fmt.Errorf("%w: %v", errSharedEntryRejected, err)
+	return fmt.Errorf("%w: %v", errTSEntryRejected, err)
 }
 
 // ladderSpecsFromBase replaces the take-profit of a creation spec set by the first rung.

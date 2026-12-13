@@ -132,23 +132,11 @@ func InitTSOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb) {
 	initTSOrderMgr(deps, callBack)
 }
 
-// InitSharedOrderMgr installs the SharedOrderMgr of a runtime that borrows a shared account (deps.SharedExecution).
-func InitSharedOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb) {
-	if deps.SharedExecution == nil {
-		panic("biz: InitSharedOrderMgr requires a shared execution account")
-	}
-	initSharedOrderMgr(deps, callBack)
-}
-
-// InitBridgeOrderMgr installs the order manager of an account owned by an execution account owner: the Hub
-// bridge when the runtime has one, else the shared account it borrows. A runtime with neither has no such
-// account and must use InitSimOrderMgr.
+// InitBridgeOrderMgr installs the order manager of an account owned by an execution account owner: the
+// TSOrderMgr over the runtime's Hub bridge (remote, embedded or the replay Hub of a backtest). A runtime without
+// one has no such account and must use InitSimOrderMgr.
 func InitBridgeOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb) {
-	if deps.ExecKind() == biz.ExecHub {
-		InitTSOrderMgr(deps, callBack)
-		return
-	}
-	InitSharedOrderMgr(deps, callBack)
+	InitTSOrderMgr(deps, callBack)
 }
 
 // subscribeAdjEvents makes the manager observe the data layer's ex-date events (orm.AdjEvent): they become

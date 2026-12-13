@@ -18,7 +18,7 @@ func TestSharedAdmissionRejectsBeforeExecution(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			var callbacks int
-			manager, err := orders.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, func(*ormo.InOutOrder, bool) { callbacks++ })
+			manager, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.rt.BizDeps().HubOrderBridge, func(*ormo.InOutOrder, bool) { callbacks++ })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +71,7 @@ func TestSharedAdmissionLimitsAndZeroDefaults(t *testing.T) {
 			}
 			deps := f.rt.BizDeps()
 			deps.Config = config.NewSpec(cfg)
-			manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			manager, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,8 +101,8 @@ func TestSharedAdmissionCommitAndSharedBarCapacity(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{MaxSimulOpen: 1})
-	build := func() *orders.SharedOrderMgr {
-		manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+	build := func() *orders.TSOrderMgr {
+		manager, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +155,7 @@ func TestSharedAdmissionPreservesRequestTimeframeAlignment(t *testing.T) {
 			for index, tf := range tc.timeframes {
 				// Rebuild the facade before each request: admission counters must
 				// survive in committed state rather than manager-local memory.
-				manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+				manager, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -189,7 +189,7 @@ func TestSharedAdmissionCountsPendingAndReleasesCanceledSlot(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{MaxOpenOrders: 1})
-	manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+	manager, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
 	deps.Config = config.NewSpec(&config.Config{MaxOpenOrders: 1})
-	manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+	manager, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps.Config = config.NewSpec(&config.Config{})
-	other, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+	other, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestSharedAdmissionRestoresStrategyLimitsWithoutMetadata(t *testing.T) {
 				t.Fatal(err)
 			}
 			deps := f.rt.BizDeps()
-			other, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			other, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -282,7 +282,7 @@ func TestSharedAdmissionRestoresStrategyLimitsWithoutMetadata(t *testing.T) {
 				t.Fatalf("missing metadata relaxed saved %s limit: %v %v", kind, od, e)
 			}
 			deps.Config = config.NewSpec(&config.Config{Policies: []*config.RunPolicyConfig{{Name: "legacy"}}})
-			other, err = orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
+			other, err = orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

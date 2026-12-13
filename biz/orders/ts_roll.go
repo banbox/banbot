@@ -52,10 +52,10 @@ func (m *TSOrderMgr) jobOfOrderLocked(od *ormo.InOutOrder) *strat.StratJob {
 	if od == nil {
 		return nil
 	}
-	if job := m.Jobs[SharedJobIdentity{od.Strategy, od.SignalSymbol(), od.Timeframe}]; job != nil {
+	if job := m.Jobs[TSJobIdentity{od.Strategy, od.SignalSymbol(), od.Timeframe}]; job != nil {
 		return job
 	}
-	return m.Jobs[SharedJobIdentity{od.Strategy, od.Symbol, od.Timeframe}]
+	return m.Jobs[TSJobIdentity{od.Strategy, od.Symbol, od.Timeframe}]
 }
 
 // noteRollExits records the entry legs that follow the exit of the orders at a roll (policy auto) in the journal.
@@ -107,7 +107,7 @@ func (m *TSOrderMgr) MarkRollDoneLocked(req *strat.EnterReq, err error) {
 	if in == nil || in.Placed {
 		return
 	}
-	if err != nil && !errors.Is(err, errSharedEntryRejected) && !errors.Is(err, errEntrySizeRejected) && hubRouteRefusal(err) == nil {
+	if err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errEntrySizeRejected) && hubRouteRefusal(err) == nil {
 		return
 	}
 	in.Placed = true

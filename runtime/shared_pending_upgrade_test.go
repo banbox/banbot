@@ -53,7 +53,7 @@ func TestSharedPriorCheckpointSeedsAccountPendingProtectionOnRestart(t *testing.
 	}
 	before := f.adapter.Metrics().Fills
 	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
-	manager := biz.GetOdMgr(rt.Trading, "default").(*ords.SharedOrderMgr)
+	manager := biz.GetOdMgr(rt.Trading, "default").(*ords.TSOrderMgr)
 	f.job = &strat.StratJob{Strat: &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "legacy",
