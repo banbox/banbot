@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 )
 
@@ -204,7 +205,7 @@ func TestRuleSpecKindStatusAndPrecisionModes(t *testing.T) {
 
 // The specs must be usable as they are: each resolves against the embedded profile of its market.
 func TestRuleSpecResolvesAgainstEmbeddedProfiles(t *testing.T) {
-	resolver, err := rule.NewResolver()
+	resolver, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}

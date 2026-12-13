@@ -42,7 +42,7 @@ func DownEmitHourKlines(deps *data.RuntimeDeps, dp *LiveProvider, endsMap map[in
 		}
 		// The coarse stored timeframe of the instrument, up to the first bar that is not complete now.
 		coarseTF, coarseMS := spider.CoarseStoredTimeframe(exs.Calendar())
-		curEndMS := exs.Calendar().Align(coarseMS, nowMS)
+		curEndMS := exs.Calendar().Bind(coarseMS).Align(nowMS)
 		newEnd, last, err := spider.EnsureSeriesTo(deps, sess, exs.ID, coarseTF, lastEnd, curEndMS)
 		if err != nil {
 			log.Error("ensureSeriesTo "+coarseTF+" fail", zap.Int32("sid", exs.ID), zap.Error(err))

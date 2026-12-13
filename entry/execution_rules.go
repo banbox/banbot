@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 )
 
@@ -72,7 +73,7 @@ func marketRuleOverride(market *exg.MarketCtx, ins *orm.Instrument) *rule.Patch 
 	}
 	var stored *rule.Patch
 	if ins.RuleOverrides != "" {
-		stored, _ = rule.ParsePatch([]byte(ins.RuleOverrides))
+		stored, _ = profile.ParsePatch([]byte(ins.RuleOverrides))
 	}
 	class, own := market.RulePatches(ins.Symbol)
 	return rule.MergePatches(class, stored, own)

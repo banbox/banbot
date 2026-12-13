@@ -110,7 +110,7 @@ type bucketCase struct {
 func checkBuckets(t *testing.T, c *Calendar, tz string, cases []bucketCase) {
 	t.Helper()
 	for _, tc := range cases {
-		s, e, ok := c.Bucket(tc.tf, at(tz, tc.ts))
+		s, e, ok := c.Bind(secMS(tc.tf)).Bucket(at(tz, tc.ts))
 		if tc.start == "" {
 			if ok {
 				t.Errorf("Bucket(%d, %s) = %s..%s, want ok=false", tc.tf, tc.ts, show(tz, s), show(tz, e))
@@ -122,3 +122,6 @@ func checkBuckets(t *testing.T, c *Calendar, tz string, cases []bucketCase) {
 		}
 	}
 }
+
+// secMS converts a timeframe in seconds to the milliseconds Bind takes.
+func secMS(secs int) int64 { return int64(secs) * 1000 }

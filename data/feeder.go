@@ -348,7 +348,7 @@ func (f *Feeder) onStateOhlcvsWithErr(state *pipeline.BarAssembler, rows []*orm.
 func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgBar) ([]*orm.DataSeries, *errs.Error) {
 	rows, _ := f.TfBars[tf]
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
-	if len(rows) > 0 && f.Calendar().NextBar(tfMSecs, rows[len(rows)-1].TimeMS) == endMS {
+	if len(rows) > 0 && f.Calendar().Bind(tfMSecs).Next(rows[len(rows)-1].TimeMS) == endMS {
 		// 缓存有，直接返回 (cached rows are already adjusted with the current anchor)
 		rows = trimSeriesEnd(rows, endMS)
 		if limit > 0 && len(rows) > limit {
@@ -442,9 +442,9 @@ func (f *Feeder) FireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.Data
 	mode := f.FeedMode()
 	backtest, timeRange := mode.Backtest, mode.timeRange
 	// A bar is known at its end: TimeMS + timeframe around the clock, the end of its last session otherwise.
-	cal := f.Calendar()
+	grid := f.Calendar().Bind(tfMSecs)
 	for _, row := range rows {
-		barEnd := cal.BarEnd(tfMSecs, row.TimeMS)
+		barEnd := grid.BarEnd(row.TimeMS)
 		if mode.ownsClock && (!isLive || f.IsWarmUp) {
 			f.Deps.SetTimeMS(barEnd)
 		}
@@ -465,11 +465,11 @@ func (f *Feeder) FireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.Data
 		// 检查是否延迟
 		// Only bars the calendar expects after this one count as delay: a close, a break or a holiday is not one.
 		lastTime := rows[len(rows)-1].TimeMS
-		lastEnd := cal.BarEnd(tfMSecs, lastTime)
+		lastEnd := grid.BarEnd(lastTime)
 		nowMS := f.Deps.TimeMS()
 		barNum := int64(0)
 		if nowMS-lastEnd > tfMSecs {
-			barNum = int64(cal.BarCount(tfMSecs, cal.NextBar(tfMSecs, lastTime), cal.Align(tfMSecs, nowMS)))
+			barNum = int64(grid.Count(grid.Next(lastTime), grid.Align(nowMS)))
 		}
 		if barNum >= 1 && tfMSecs >= 60000 {
 			f.Deps.Logger().Warn(fmt.Sprintf("%s/%s bar too late, delay %v bars, %v", pair, timeFrame, barNum, lastTime))
@@ -710,7 +710,7 @@ func (f *SeriesFeeder) WarmTfs(curMS int64, tfNums map[string]int, pBar *cliui.P
 	for _, tf := range SortedTimeframes(tfNums) {
 		warmNum := tfNums[tf]
 		tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
-		endMS := f.Calendar().Align(tfMSecs, curMS)
+		endMS := f.Calendar().Bind(tfMSecs).Align(curMS)
 		if tfMSecs < int64(60000) || warmNum <= 0 {
 			maxEndMs = max(maxEndMs, endMS)
 			continue
@@ -738,7 +738,7 @@ func (f *SeriesFeeder) WarmTfs(curMS int64, tfNums map[string]int, pBar *cliui.P
 		maxEndMs = max(maxEndMs, curEnd)
 	}
 	if !hourDone && maxEndMs > 0 {
-		f.Hour.SetSeek(f.Calendar().Align(f.Hour.TFMSecs, maxEndMs))
+		f.Hour.SetSeek(f.Calendar().Bind(f.Hour.TFMSecs).Align(maxEndMs))
 	}
 	return maxEndMs, skips, nil
 }
@@ -786,7 +786,7 @@ func (f *SeriesFeeder) WarmTfWithErr(tf string, rows []*orm.DataSeries) (int64, 
 	}
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 	// The start of the bar after the last warmed one (the caller's cursor is in bar-label space).
-	lastMS := f.Calendar().NextBar(tfMSecs, rows[len(rows)-1].TimeMS)
+	lastMS := f.Calendar().Bind(tfMSecs).Next(rows[len(rows)-1].TimeMS)
 	if f.Deps != nil && f.Deps.Strategies != nil {
 		f.Deps.Strategies.ResetEnv(f.ID, tf)
 	}
@@ -853,7 +853,7 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 		return nil, nil
 	}
 	// The time the newest source bar is complete at: coarse bars that ended by then can be read.
-	endMS := f.Calendar().BarEnd(barTfMSecs, rows[len(rows)-1].TimeMS)
+	endMS := f.Calendar().Bind(barTfMSecs).BarEnd(rows[len(rows)-1].TimeMS)
 	var hourBars []*orm.DataSeries
 	useHour := false
 	hourMSecs := int64(3600000)

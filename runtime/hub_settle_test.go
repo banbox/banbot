@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 // oldHub is a client of a Hub that does not serve the settle-event messages.
@@ -26,7 +27,7 @@ func (oldHub) SettleStatus(context.Context, execution.AccountKey) (execution.Set
 
 func settleRuleInstrument(t *testing.T) execution.Instrument {
 	t.Helper()
-	resolver, err := rule.NewResolver()
+	resolver, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}

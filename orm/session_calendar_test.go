@@ -19,7 +19,7 @@ const (
 // the epoch of the label, so every source bar is identifiable in an aggregated bar.
 func testCalBars(cal *calendar.Calendar, tfMS, startMS, endMS int64) []*banexg.Kline {
 	var out []*banexg.Kline
-	for label := cal.FirstBar(tfMS, startMS); label < endMS; label = cal.NextBar(tfMS, label) {
+	for label := cal.Bind(tfMS).First(startMS); label < endMS; label = cal.Bind(tfMS).Next(label) {
 		price := float64(label / testMinMS)
 		out = append(out, &banexg.Kline{Time: label, Open: price, High: price + 2, Low: price - 2, Close: price + 1, Volume: 1})
 	}
@@ -288,13 +288,13 @@ func TestBarHolesAndExpectedCountsFollowCalendar(t *testing.T) {
 		return out
 	}
 	// 04-01..03, 04-08, 04-09: five trading days.
-	if got := known.BarCount(testMinMS, start, end); got != 5*240 {
+	if got := known.Bind(testMinMS).Count(start, end); got != 5*240 {
 		t.Fatalf("expected 1m bars = %d, want %d", got, 5*240)
 	}
-	if got := known.BarCount(testHourMS, start, end); got != 5*4 {
+	if got := known.Bind(testHourMS).Count(start, end); got != 5*4 {
 		t.Fatalf("expected 1h bars = %d, want 20", got)
 	}
-	if got := known.BarCount(testDayMS, start, end); got != 5 {
+	if got := known.Bind(testDayMS).Count(start, end); got != 5 {
 		t.Fatalf("expected 1d bars = %d, want 5", got)
 	}
 	if holes := barHoles(known, times(known, nil), testMinMS, start, end); len(holes) != 0 {
@@ -332,8 +332,8 @@ func TestBarHolesAndExpectedCountsFollowCalendar(t *testing.T) {
 			{Kind: calendar.KindRegular, Start: 13 * 60, End: 15 * 60},
 		},
 	}, false)
-	if template.HolidaysKnown() || template.BarCount(testDayMS, start, end) != 7 {
-		t.Fatalf("template calendar: holidays known=%v days=%d", template.HolidaysKnown(), template.BarCount(testDayMS, start, end))
+	if template.HolidaysKnown() || template.Bind(testDayMS).Count(start, end) != 7 {
+		t.Fatalf("template calendar: holidays known=%v days=%d", template.HolidaysKnown(), template.Bind(testDayMS).Count(start, end))
 	}
 	if holes = barHoles(template, times(known, nil), testMinMS, start, end); len(holes) != 0 {
 		t.Fatalf("unlisted holidays are holes on a template calendar: %+v", holes)
@@ -387,10 +387,10 @@ func TestRequestWindowAndWrittenRangeOnSessionCalendar(t *testing.T) {
 		t.Fatalf("round-the-clock window = %d..%d", start, end)
 	}
 	// The stop of a written range: the next expected label.
-	if got := cal.NextBar(testMinMS, at("2024-03-08 14:59")); got != at("2024-03-11 09:30") {
+	if got := cal.Bind(testMinMS).Next(at("2024-03-08 14:59")); got != at("2024-03-11 09:30") {
 		t.Fatalf("range stop after Friday's last bar = %d", got)
 	}
-	if got := cal.NextBar(testMinMS, at("2024-03-08 11:29")); got != at("2024-03-08 13:00") {
+	if got := cal.Bind(testMinMS).Next(at("2024-03-08 11:29")); got != at("2024-03-08 13:00") {
 		t.Fatalf("range stop before lunch = %d", got)
 	}
 }

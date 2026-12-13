@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -15,7 +16,7 @@ import (
 // strategy-state observer as the back-test ledger and the same translation (CorpActionsOf): a dividend with its
 // pay time, a split, and, for a vendor factor without corporate actions, the implied cash and split.
 func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
-	resolver, err := rule.NewResolver()
+	resolver, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 package entry
 
-// Scenario (c): China A-shares end to end on both databases (profile rule/profiles/cn_stock.yml).
+// Scenario (c): China A-shares end to end on both databases (profile rule/profile/profiles/cn_stock.yml).
 //
 // The venue is the data-only tushare adapter (the paper venue fills), the market `cn` has the A-share calendar
 // (Asia/Shanghai 09:30-11:30 + 13:00-15:00, stored as a provider calendar). 1h bars therefore carry the labels

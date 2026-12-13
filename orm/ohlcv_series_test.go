@@ -41,11 +41,11 @@ func TestExplicitQueryGridUsesCatalogCalendar(t *testing.T) {
 		}
 		// Monday night 21:30 belongs to Tuesday: the daily label is Tuesday local midnight and the bar ends at
 		// Tuesday 15:00.
-		label := got.Align(dayMS, testCalMS(t, "Asia/Shanghai", "2024-03-11 21:30"))
+		label := got.Bind(dayMS).Align(testCalMS(t, "Asia/Shanghai", "2024-03-11 21:30"))
 		if want := testCalMS(t, "Asia/Shanghai", "2024-03-12 00:00"); label != want {
 			t.Fatalf("daily label = %d, want %d", label, want)
 		}
-		if end, want := got.BarEnd(dayMS, label), testCalMS(t, "Asia/Shanghai", "2024-03-12 15:00"); end != want {
+		if end, want := got.Bind(dayMS).BarEnd(label), testCalMS(t, "Asia/Shanghai", "2024-03-12 15:00"); end != want {
 			t.Fatalf("daily end = %d, want %d", end, want)
 		}
 	}
@@ -53,7 +53,7 @@ func TestExplicitQueryGridUsesCatalogCalendar(t *testing.T) {
 	if got := q.calendarOf(plain); got != calendar.FullDay {
 		t.Fatalf("round-the-clock instrument calendar = %p, want FullDay", got)
 	}
-	if got := q.calendarOf(plain).Align(dayMS, 1_700_000_000_000); got != 1_700_000_000_000/dayMS*dayMS {
+	if got := q.calendarOf(plain).Bind(dayMS).Align(1_700_000_000_000); got != 1_700_000_000_000/dayMS*dayMS {
 		t.Fatalf("round-the-clock daily label = %d", got)
 	}
 }

@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/calendar/ohlcv"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 func TestMain(m *testing.M) {
 	btime.Setup()
-	calendar.RegisterTimeframes()
-	RegisterRuleCatalog(rule.NewCatalog())
+	ohlcv.RegisterTimeframes()
+	RegisterRuleCatalog(profile.NewCatalog())
 	os.Exit(m.Run())
 }
