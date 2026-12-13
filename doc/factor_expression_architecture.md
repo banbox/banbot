@@ -36,7 +36,7 @@ flowchart TD
 | 数据与执行 | 冻结版本快照、数值视图、增量状态、批量计算 | [snapshot.go](../factor/core/snapshot.go)、[value.go](../factor/core/value.go)、[session.go](../factor/core/session.go)、[batch.go](../factor/core/batch.go) |
 | 策略装配 | 定义选择、组合、计算共享、研究与回放/实盘驱动 | [decision.go](../factor/runner/decision.go)、[computation.go](../factor/runner/computation.go) |
 | 组合生命周期 | 独立日程、选股、持仓约束、退出/批次与资金配置；每策略独立状态 | [policy.go](../factor/portfolio/policy.go)、[policy_run.go](../factor/runner/policy_run.go) |
-| 接纳与证据 | 策略持仓/在途/成交来源；原子计划与状态接纳，版本和账本围栏 | [policy_acceptance.go](../execution/policy_acceptance.go)、[account_policy_sink.go](../factor/account/account_policy_sink.go) |
+| 接纳与证据 | 策略持仓/在途/成交来源；原子计划与状态接纳，版本和账本围栏 | [policy_acceptance.go](../execution/account/policy_acceptance.go)、[account_policy_sink.go](../factor/account/account_policy_sink.go) |
 | 入口 | 统一配置装配、输入和价格依赖、离线编译检查 | [factor_config.go](../entry/factor_config.go)、[factor_expression_commands.go](../entry/factor_expression_commands.go) |
 
 依赖方向是 `expr → factor`，runner/entry 负责装配。表达式本身不查询数据库、不访问交易账户、不提交订单，也不执行任意 Go 或脚本。
