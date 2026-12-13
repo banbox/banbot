@@ -18,7 +18,7 @@ We strongly recommend that you have basic golang programming knowledge and under
 | Install and run a first backtest | [Quick start](./quick_local.md), [Configuration](./configuration.md), [Backtesting](./backtest.md) |
 | Write Go strategies or add data | [Initialize a project](./init_project.md), [Custom strategy](./strat_custom.md), [Custom time-series data](./custom_data.md) |
 | Research several markets together (stocks, futures, forex, bonds, ...) | [Multi-market configuration](./multi_market.md), [Calendars and sessions](./calendar_sessions.md), [Trading rules](./trading_rules.md), [Adjustment](./adjustment.md), [Corporate actions](./corp_actions.md), [Fundamentals](./fundamentals.md), [Universe](./universe.md), [Continuous futures](./continuous_futures.md), [Options and bonds](./options_bonds.md), [Reports](./reports.md) |
-| Upgrade from an older version to 0.4 | [Upgrading to 0.4](./upgrade_0_4.md) |
+| Upgrade from v0.9.x to v1.0 | [Upgrading from v0.9.x](./upgrade_0_4.md) |
 | Research factors, pairs and portfolios | [Multi-factor strategies](./factor.md) |
 | Run simulated/live trading and shared accounts | [Live trading](./live_trading.md) |
 | Manage storage and historical data | [Database](./database.md), [Data tools](../advanced/kline_tools.md) |
@@ -31,7 +31,7 @@ We strongly recommend that you have basic golang programming knowledge and under
 * Event-driven: processing follows data visibility; custom data must supply correct publication/revision information to avoid lookahead
 * Scalability: A batch of strategies can be applied to multiple exchange accounts at the same time
 * Hyperparameter tuning: Support bayes/tpe/random/cmaes/ipop-cmaes/bipop-cmaes
-* Dynamic symbols: Add or remove trading symbols on the fly during strategy execution, no restart required
+* Symbol universe: filters with scheduled refresh (backtests refresh on the backtest clock; on the default Hub live/paper path the symbols are fixed at start), see [Pair filters](./pair_filters.md)
 * Websocket: Exchange transaction by transaction + order book data
 * Indicator library: Built-in [banta](https://github.com/banbox/banta) high-performance indicator library, you can quickly develop custom indicators based on it
 * Arbitrary time-series data: preserve K-line extension columns, external series, types and NULL values; see [Custom data](./custom_data.md)
