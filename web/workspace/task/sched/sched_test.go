@@ -29,7 +29,7 @@ func testScheduler(t *testing.T, dir string) *Scheduler {
 	return New(Deps{
 		Ctx: ctx, Wg: &wg, Log: zap.NewNop,
 		Conn: func() (*ormu.Queries, *sqlitex.TrackedDB, *errs.Error) {
-			return ormu.ConnAt(reg, filepath.Join(dir, "banpub.db"))
+			return ormu.ConnAt(context.Background(), reg, filepath.Join(dir, "banpub.db"))
 		},
 		DataDir: func() string { return dir }, StrategyDir: func() string { return dir },
 		BacktestDir: func() string { return filepath.Join(dir, "backtest") },

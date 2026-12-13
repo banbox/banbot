@@ -713,7 +713,7 @@ func runExportKlinesWithDeps(deps KDataTransferDeps, jobs []*ExportKlineJob, out
 			for job := range jobCh {
 				file, err = exportKlines(sess, ctx, job, outputDir, file, pBar)
 				if err != nil {
-					errCh <- fmt.Errorf("error exporting %s %s: %v", job.Symbol, job.TimeFrame, err)
+					errCh <- fmt.Errorf("error exporting %s %s: %w", job.Symbol, job.TimeFrame, err)
 					cancel()
 					return
 				}
@@ -878,10 +878,6 @@ func (r *importedRanges) add(sid int32, tf string, start, end int64) {
 func importKlineFiles(parent context.Context, deps KDataTransferDeps, pb *cliui.StagedPrg, numWorkers int,
 	files []string, idMap map[int32]int32) (*importedRanges, *errs.Error) {
 	numWorkers = max(1, numWorkers)
-	var wg sync.WaitGroup
-	taskCh := make(chan string)
-	errCh := make(chan error, numWorkers+2)
-	got := &importedRanges{ranges: make(map[int32]map[string][]orm.MSRange)}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	pBar := cliui.NewPrgBar(len(files)*core.StepTotal, "kLine")
@@ -891,69 +887,14 @@ func importKlineFiles(parent context.Context, deps KDataTransferDeps, pb *cliui.
 		})
 	}
 	defer pBar.Close()
-
-	runFile := func(path string) {
-		file, err_ := os.Open(path)
-		pJob := pBar.NewJob(300)
-		defer pJob.Done()
-		if err_ != nil {
-			errCh <- fmt.Errorf("error opening file %s: %v", path, err_)
-			cancel()
-			return
-		}
-		defer file.Close()
-		sess2, release, err := deps.conn()
-		if err != nil {
-			errCh <- fmt.Errorf("error get db session: %v", err)
-			cancel()
-			return
-		}
-		defer release()
-
-		for {
-			if ctx.Err() != nil {
-				return
-			}
-			block := KlineBlock{}
-			err = readProtoMessage(file, &block)
-			if err != nil {
-				errCh <- fmt.Errorf("error reading block from %s: %w", path, err)
-				cancel()
-				return
-			}
-			if len(block.Open) == 0 && len(block.Series) == 0 {
-				break
-			}
-			pJob.Add(1)
-			sid, mapped := idMap[block.ExsId]
-			if !mapped || sid <= 0 {
-				errCh <- fmt.Errorf("unknown archive symbol id %d", block.ExsId)
-				cancel()
-				return
-			}
-			if err := importKlines(sess2, ctx, sid, &block); err != nil {
-				errCh <- fmt.Errorf("error importing klines for symbol %d: %w", block.ExsId, err)
-				cancel()
-				return
-			}
-
-			rows, _, _, decodeErr := decodeTransferBlock(&block, sid)
-			if decodeErr != nil {
-				errCh <- decodeErr
-				cancel()
-				return
-			}
-			for _, row := range rows {
-				got.add(sid, block.Timeframe, row.TimeMS, row.EndMS)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-		}
+	imp := &klineImport{
+		deps: deps, idMap: idMap, ctx: ctx, cancel: cancel, pBar: pBar,
+		errCh: make(chan error, numWorkers+2),
+		got:   &importedRanges{ranges: make(map[int32]map[string][]orm.MSRange)},
 	}
 
+	var wg sync.WaitGroup
+	taskCh := make(chan string)
 	for i := 0; i < numWorkers; i++ {
 		wg.Add(1)
 		go func() {
@@ -962,7 +903,7 @@ func importKlineFiles(parent context.Context, deps KDataTransferDeps, pb *cliui.
 				if ctx.Err() != nil {
 					return
 				}
-				runFile(path)
+				imp.runFile(path)
 			}
 		}()
 	}
@@ -980,9 +921,31 @@ func importKlineFiles(parent context.Context, deps KDataTransferDeps, pb *cliui.
 	}()
 
 	wg.Wait()
+	return imp.result()
+}
 
+// klineImport is the state shared by the workers of one importKlineFiles run: the first failure is sent to errCh
+// and cancels the others.
+type klineImport struct {
+	deps   KDataTransferDeps
+	idMap  map[int32]int32
+	ctx    context.Context
+	cancel context.CancelFunc
+	pBar   *cliui.PrgBar
+	errCh  chan error
+	got    *importedRanges
+}
+
+// fail reports the first failure of a worker and stops the run.
+func (m *klineImport) fail(err error) {
+	m.errCh <- err
+	m.cancel()
+}
+
+// result is the imported ranges, or the first reported failure, or the cancellation of the run.
+func (m *klineImport) result() (*importedRanges, *errs.Error) {
 	select {
-	case workerErr := <-errCh:
+	case workerErr := <-m.errCh:
 		var typedErr *errs.Error
 		if errors.As(workerErr, &typedErr) {
 			return nil, errs.New(typedErr.Code, workerErr)
@@ -990,10 +953,72 @@ func importKlineFiles(parent context.Context, deps KDataTransferDeps, pb *cliui.
 		return nil, errs.New(errs.CodeRunTime, workerErr)
 	default:
 	}
-	if ctx.Err() != nil {
-		return nil, errs.New(errs.CodeRunTime, ctx.Err())
+	if m.ctx.Err() != nil {
+		return nil, errs.New(errs.CodeRunTime, m.ctx.Err())
 	}
-	return got, nil
+	return m.got, nil
+}
+
+// runFile imports the blocks of one archive file on its own db session.
+func (m *klineImport) runFile(path string) {
+	file, err_ := os.Open(path)
+	pJob := m.pBar.NewJob(300)
+	defer pJob.Done()
+	if err_ != nil {
+		m.fail(fmt.Errorf("error opening file %s: %w", path, err_))
+		return
+	}
+	defer file.Close()
+	sess, release, err := m.deps.conn()
+	if err != nil {
+		m.fail(fmt.Errorf("error get db session: %w", err))
+		return
+	}
+	defer release()
+
+	for {
+		if m.ctx.Err() != nil {
+			return
+		}
+		block := KlineBlock{}
+		err = readProtoMessage(file, &block)
+		if err != nil {
+			m.fail(fmt.Errorf("error reading block from %s: %w", path, err))
+			return
+		}
+		if len(block.Open) == 0 && len(block.Series) == 0 {
+			break
+		}
+		pJob.Add(1)
+		if blockErr := m.importBlock(sess, &block); blockErr != nil {
+			m.fail(blockErr)
+			return
+		}
+		select {
+		case <-m.ctx.Done():
+			return
+		default:
+		}
+	}
+}
+
+// importBlock maps the archive symbol id, stores the block's bars and records their ranges.
+func (m *klineImport) importBlock(sess *storage.Queries, block *KlineBlock) error {
+	sid, mapped := m.idMap[block.ExsId]
+	if !mapped || sid <= 0 {
+		return fmt.Errorf("unknown archive symbol id %d", block.ExsId)
+	}
+	if err := importKlines(sess, m.ctx, sid, block); err != nil {
+		return fmt.Errorf("error importing klines for symbol %d: %w", block.ExsId, err)
+	}
+	rows, _, _, decodeErr := decodeTransferBlock(block, sid)
+	if decodeErr != nil {
+		return decodeErr
+	}
+	for _, row := range rows {
+		m.got.add(sid, block.Timeframe, row.TimeMS, row.EndMS)
+	}
+	return nil
 }
 
 // recordImportedRanges records the ranges the imported blocks covered in sranges and marks the holes between
@@ -1029,7 +1054,7 @@ func recordImportedRanges(ctx context.Context, deps KDataTransferDeps, pb *cliui
 				continue
 			}
 			newStart, newEnd := newRanges[0].Start, newRanges[len(newRanges)-1].Stop
-			oldStart, oldEnd := series.On(sess).GetKlineRange(sid, tf)
+			oldStart, oldEnd := series.On(sess).GetKlineRange(ctx, sid, tf)
 
 			// sranges replaces kinfo/khole: record imported data ranges (non-contiguous allowed).
 			for _, r := range newRanges {
@@ -1038,13 +1063,13 @@ func recordImportedRanges(ctx context.Context, deps KDataTransferDeps, pb *cliui
 				}
 			}
 			// Scan the whole imported span to record holes (including gaps between non-contiguous blocks).
-			if err := series.On(sess).UpdateKHoles(sid, tf, newStart, newEnd, false); err != nil {
+			if err := series.On(sess).UpdateKHoles(ctx, sid, tf, newStart, newEnd, false); err != nil {
 				return err
 			}
 
 			// If new data is disjoint from existing data, mark holes in the gap between them.
 			if oldStart > 0 && oldEnd > 0 && (newEnd < oldStart || newStart > oldEnd) {
-				if err := series.On(sess).UpdateKHoles(sid, tf, min(newStart, oldStart), max(newEnd, oldEnd), false); err != nil {
+				if err := series.On(sess).UpdateKHoles(ctx, sid, tf, min(newStart, oldStart), max(newEnd, oldEnd), false); err != nil {
 					return err
 				}
 			}
@@ -1082,12 +1107,12 @@ func readProtoMessage(file *os.File, msg proto.Message) *errs.Error {
 	return nil
 }
 
-func tryInsertKlines(sess *storage.Queries, tf string, sid int32, klines []*banexg.Kline) *errs.Error {
+func tryInsertKlines(ctx context.Context, sess *storage.Queries, tf string, sid int32, klines []*banexg.Kline) *errs.Error {
 	if len(klines) == 0 {
 		return nil
 	}
 	// insert would update if duplicate in questdb
-	_, err := series.On(sess).InsertKLines(tf, sid, klines)
+	_, err := series.On(sess).InsertKLines(ctx, tf, sid, klines)
 	return err
 }
 

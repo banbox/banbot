@@ -1,12 +1,14 @@
 package download
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
-	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -21,7 +23,9 @@ func TestExchangeDependentEntriesRejectNil(t *testing.T) {
 			return err
 		}},
 		{name: "SymbolState.GetExSymbol", call: func() *errs.Error { _, err := ormCatalog.NewCatalog().ResolveExchange(nil, "BTC/USDT"); return err }},
-		{name: "InitListDatesWithExchange", call: func() *errs.Error { return InitListDatesWithExchange(ormCatalog.NewCatalog(), nil) }},
+		{name: "InitListDatesWithExchange", call: func() *errs.Error {
+			return InitListDatesWithExchange(context.Background(), ormCatalog.NewCatalog(), nil)
+		}},
 	}
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {
@@ -34,7 +38,7 @@ func TestExchangeDependentEntriesRejectNil(t *testing.T) {
 }
 
 func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
-	storage := ormStorage.TestStorage(t, false)
+	storage := storagetest.TestStorage(t, false)
 
 	state := ormCatalog.NewCatalog()
 	defaultState := ormCatalog.NewCatalog()
@@ -42,12 +46,12 @@ func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 	input := &orm.Instrument{ID: 11, Scope: "test", Kind: orm.KindSpot, Symbol: "TEST/USDT", Base: "TEST", Quote: "USDT"}
 	state.Cache(input)
 	defaultState.Cache(&orm.Instrument{ID: 12, Scope: "test", Kind: orm.KindSpot, Symbol: "DEFAULT/USDT", Base: "DEFAULT", Quote: "USDT"})
-	exchange := &orm.ListDateExchange{
+	exchange := &ormtest.ListDateExchange{
 		InfoX: &banexg.ExgInfo{ID: input.Scope, MarketType: banexg.MarketSpot},
 	}
-	query := ormCatalog.On(ormStorage.TestQueriesOn(t, storage, &orm.SetAggRulesDBStub{Item: input})).WithCatalog(state)
+	query := ormCatalog.On(storagetest.TestQueriesOn(t, storage, &ormtest.SetAggRulesDBStub{Item: input})).WithCatalog(state)
 	inputs := map[int32]*orm.Instrument{input.ID: input}
-	if err := EnsureListDates(query, exchange, inputs, nil); err != nil {
+	if err := EnsureListDates(context.Background(), query, exchange, inputs, nil); err != nil {
 		t.Fatal(err)
 	}
 	if input.ListMs != 0 {
@@ -68,7 +72,7 @@ func TestEnsureListDatesKeepsCallerInputInSyncWithState(t *testing.T) {
 }
 
 func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
-	storage := ormStorage.TestStorage(t, false)
+	storage := storagetest.TestStorage(t, false)
 
 	const sid = int32(11)
 	defaultState := ormCatalog.NewCatalog()
@@ -81,21 +85,21 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 	defaultBefore := defaultState.BySID(sid)
 	explicitMap := map[int32]*orm.Instrument{sid: explicitInput}
 	defaultMap := map[int32]*orm.Instrument{sid: defaultInput}
-	exchange := &orm.ListDateExchange{
+	exchange := &ormtest.ListDateExchange{
 		InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot},
 	}
-	sess := ormStorage.TestQueriesOn(t, storage, &orm.SetAggRulesDBStub{Item: explicitInput})
+	sess := storagetest.TestQueriesOn(t, storage, &ormtest.SetAggRulesDBStub{Item: explicitInput})
 
-	if err := EnsureListDatesWithStateAndOptions(sess, explicitState, exchange, explicitMap, nil, ormStorage.TestKlineOptions(storage)); err != nil {
+	if err := EnsureListDatesWithStateAndOptions(context.Background(), sess, explicitState, exchange, explicitMap, nil, storagetest.TestKlineOptions(storage)); err != nil {
 		t.Fatal(err)
 	}
 	// each state belongs to its own master: the stored row of sid 11 there is that state's instrument
-	defaultSess := ormStorage.TestQueriesOn(t, storage, &orm.SetAggRulesDBStub{Item: defaultInput})
-	if err := EnsureListDatesWithStateAndOptions(defaultSess, defaultState, exchange, defaultMap, nil, ormStorage.TestKlineOptions(storage)); err != nil {
+	defaultSess := storagetest.TestQueriesOn(t, storage, &ormtest.SetAggRulesDBStub{Item: defaultInput})
+	if err := EnsureListDatesWithStateAndOptions(context.Background(), defaultSess, defaultState, exchange, defaultMap, nil, storagetest.TestKlineOptions(storage)); err != nil {
 		t.Fatal(err)
 	}
 	// Without a symbol state there is no catalog to publish listing dates into.
-	if err := EnsureListDatesWithStateAndOptions(sess, nil, exchange, map[int32]*orm.Instrument{sid: defaultInput}, nil, ormStorage.TestKlineOptions(storage)); err == nil {
+	if err := EnsureListDatesWithStateAndOptions(context.Background(), sess, nil, exchange, map[int32]*orm.Instrument{sid: defaultInput}, nil, storagetest.TestKlineOptions(storage)); err == nil {
 		t.Fatal("listing-date discovery without a symbol state was accepted")
 	}
 	if got := exchange.Calls.Load(); got != 2 {
@@ -122,22 +126,22 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 }
 
 func TestEnsureListDatesDoesNotUpdateReplacementCatalog(t *testing.T) {
-	storage := ormStorage.TestStorage(t, false)
+	storage := storagetest.TestStorage(t, false)
 
 	state := ormCatalog.NewCatalog()
 	oldItem := &orm.Instrument{ID: 11, Scope: "test", Kind: orm.KindSpot, Symbol: "OLD/USDT", Base: "OLD", Quote: "USDT"}
 	state.Cache(oldItem)
 	started := make(chan struct{})
 	release := make(chan struct{})
-	exchange := &orm.ListDateExchange{
+	exchange := &ormtest.ListDateExchange{
 		InfoX:   &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot},
 		Started: started,
 		Release: release,
 	}
-	db := &orm.SetAggRulesDBStub{Item: oldItem}
+	db := &ormtest.SetAggRulesDBStub{Item: oldItem}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		done <- EnsureListDatesWithStateAndOptions(ormStorage.TestQueriesOn(t, storage, db), state, exchange, map[int32]*orm.Instrument{oldItem.ID: oldItem}, nil, ormStorage.TestKlineOptions(storage))
+		done <- EnsureListDatesWithStateAndOptions(context.Background(), storagetest.TestQueriesOn(t, storage, db), state, exchange, map[int32]*orm.Instrument{oldItem.ID: oldItem}, nil, storagetest.TestKlineOptions(storage))
 	}()
 	<-started
 	newItem := &orm.Instrument{ID: oldItem.ID + 1, Scope: "test", Kind: orm.KindSpot, Symbol: "NEW/USDT", Base: "NEW", Quote: "USDT"}

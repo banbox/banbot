@@ -10,17 +10,19 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestAddSymbolsQuestVisibilityTimeoutKeepsPendingIdentity(t *testing.T) {
-	poll := storage.QuestScriptedPoll(1)
+	poll := storagetest.QuestScriptedPoll(1)
 	dataDir := t.TempDir()
 	allocator := catalog.NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
-	catalog.CleanupSharedSIDReservations(t, allocator)
+	catalogtest.CleanupSharedSIDReservations(t, allocator)
 	state := catalog.NewCatalogWithAllocator(allocator)
 	state.SetMaxSID(41)
 	if err := catalog.BindExSymbolRecoveryDir(state, dataDir); err != nil {
@@ -28,7 +30,7 @@ func TestAddSymbolsQuestVisibilityTimeoutKeepsPendingIdentity(t *testing.T) {
 	}
 
 	var insertArgs []interface{}
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(_ string, args ...interface{}) (pgconn.CommandTag, error) {
 			insertArgs = append([]interface{}{}, args...)
 			return pgconn.NewCommandTag("INSERT 0 1"), nil
@@ -36,23 +38,23 @@ func TestAddSymbolsQuestVisibilityTimeoutKeepsPendingIdentity(t *testing.T) {
 		QueryRowX: func(sql string, args ...interface{}) pgx.Row {
 			switch {
 			case strings.Contains(sql, "SELECT max(sid) FROM instrument_q"):
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					var maxVal *int32
 					*dest[0].(**int32) = maxVal
 					return nil
 				}}
 			case strings.Contains(sql, "LATEST BY sid"):
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					return pgx.ErrNoRows
 				}}
 			default:
 				t.Fatalf("unexpected sql: %s", sql)
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error { return nil }}
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error { return nil }}
 			}
 		},
 	}
 
-	n, err := catalog.On(storage.TestQueries(t, db, true, poll)).WithCatalog(state).AddInstruments(context.Background(), []*orm.Instrument{{
+	n, err := catalog.On(storagetest.TestQueries(t, db, true, poll)).WithCatalog(state).AddInstruments(context.Background(), []*orm.Instrument{{
 		Scope:  "binance",
 		Kind:   orm.KindSpot,
 		Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
@@ -71,7 +73,7 @@ func TestAddSymbolsQuestVisibilityTimeoutKeepsPendingIdentity(t *testing.T) {
 	if len(insertArgs) != 37 {
 		t.Fatalf("expected full metadata insert args, got %d", len(insertArgs))
 	}
-	if written := orm.InstrumentFromArgs(insertArgs); written.ID != 42 || written.Key() != "binance:BTC/USDT" || !written.Combined ||
+	if written := ormtest.InstrumentFromArgs(insertArgs); written.ID != 42 || written.Key() != "binance:BTC/USDT" || !written.Combined ||
 		written.ListMs != 123 || written.DelistMs != 456 || written.Base != "BTC" || written.Quote != "USDT" || insertArgs[36] != false {
 		t.Fatalf("inserted version = %+v deleted=%v", written, insertArgs[36])
 	}

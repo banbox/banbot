@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
-	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -74,7 +75,7 @@ func TestNormalizeKLineSeriesRowsFillsSidAndSorts(t *testing.T) {
 }
 
 func TestScanKLineSeriesRecordPreservesNullFields(t *testing.T) {
-	rec, err := scanKLineSeriesRecord(orm.RowScannerFunc(func(dest ...any) error {
+	rec, err := scanKLineSeriesRecord(ormtest.RowScannerFunc(func(dest ...any) error {
 		*(dest[0].(*int32)) = 7
 		*(dest[1].(*int64)) = 100
 		*(dest[2].(*sql.NullFloat64)) = sql.NullFloat64{}
@@ -106,18 +107,18 @@ func TestNormalizeKLineSeriesRowsAllowsMissingAndExplicitNullFields(t *testing.T
 }
 
 func TestKLineSeriesStoreEnsureLockedRunsUnderHeldTableReadLock(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	info := NewKLineSeriesInfo("custom_metric", "1m", []orm.SeriesField{
 		{Name: "metric_value", Type: "float"},
 		{Name: "note", Type: "string"},
 	})
 	var statements []string
-	db := &orm.VisibilityDBStub{ExecX: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
+	db := &ormtest.VisibilityDBStub{ExecX: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
 		statements = append(statements, sql)
 		return pgconn.CommandTag{}, nil
 	}, QueryX: func(string, ...interface{}) (pgx.Rows, error) {
-		return orm.NewInterfaceRows([][]any{{"sid", "INT", false, false}, {"ts", "TIMESTAMP", false, true}}), nil
+		return ormtest.NewInterfaceRows([][]any{{"sid", "INT", false, false}, {"ts", "TIMESTAMP", false, true}}), nil
 	}}
 
 	binding := resolveBarSeriesBinding(info, orm.BarFamilyByName(orm.BarFamilyStock), ArchiveDialect(true))
@@ -157,7 +158,7 @@ func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 	columns := [][]any{{"sid", "INT", false, false}, {"ts", "TIMESTAMP", false, true}}
 	var statements []string
 	raced := false
-	db := &orm.VisibilityDBStub{ExecX: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
+	db := &ormtest.VisibilityDBStub{ExecX: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
 		statements = append(statements, sql)
 		if raced {
 			return pgconn.CommandTag{}, noop
@@ -173,11 +174,11 @@ func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 			t.Fatalf("columns read from another table: %s", sql)
 		}
 		if raced {
-			return orm.NewInterfaceRows(columns[:2]), nil
+			return ormtest.NewInterfaceRows(columns[:2]), nil
 		}
-		return orm.NewInterfaceRows(columns), nil
+		return ormtest.NewInterfaceRows(columns), nil
 	}}
-	q := ormStorage.TestQueries(t, db, true)
+	q := storagetest.TestQueries(t, db, true)
 	store := &KLineSeriesStore{Info: info}
 	if err := store.ensureLocked(context.Background(), q, binding); err != nil || len(statements) != 2 {
 		t.Fatalf("first ensure: err=%v statements=%v", err, statements)
@@ -207,34 +208,34 @@ func TestKLineSeriesStoreEnsureIsRepeatableOnQuestDB(t *testing.T) {
 // column never appears, and still stops at once on any other failure.
 func TestBarSeriesVisibilityWaitsForAColumnTheWALHasNotAppliedYet(t *testing.T) {
 	info := NewKLineSeriesInfo("custom", "1m", []orm.SeriesField{{Name: "metric", Type: "float"}})
-	stock := orm.BarPeriphInstruments()[orm.BarFamilyStock]
+	stock := ormtest.BarPeriphInstruments()[orm.BarFamilyStock]
 	binding := resolveBarSeriesBinding(info, stock.BarFamily(), ArchiveDialect(true))
 	row := &orm.DataRecord{Sid: stock.ID, TimeMS: 100, Values: map[string]any{"metric": 1.5}}
 	invalid := errors.New("ERROR: Invalid column: metric (SQLSTATE 00000)")
 	calls := 0
-	db := &orm.VisibilityDBStub{QueryRowX: func(text string, _ ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(text string, _ ...interface{}) pgx.Row {
 		if !strings.Contains(text, `FROM "bar_stock_1m"`) {
 			t.Fatalf("visibility read on another table: %s", text)
 		}
 		calls++
 		if calls < 3 {
-			return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return invalid }}
+			return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return invalid }}
 		}
-		return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+		return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 			*dest[0].(*int32) = stock.ID
 			*dest[1].(*int64) = 100
 			*dest[2].(*sql.NullFloat64) = sql.NullFloat64{Float64: 1.5, Valid: true}
 			return nil
 		}}
 	}}
-	q := ormStorage.TestQueries(t, db, true, ormStorage.CompactWaitScript(3))
+	q := storagetest.TestQueries(t, db, true, storagetest.CompactWaitScript(3))
 	if err := waitForQuestBarSeriesVisible(context.Background(), q, info, binding, row); err != nil || calls != 3 {
 		t.Fatalf("wait through the unapplied column: err=%v calls=%d", err, calls)
 	}
 
-	q = ormStorage.TestQueries(t, db, true, ormStorage.CompactWaitScript(4))
+	q = storagetest.TestQueries(t, db, true, storagetest.CompactWaitScript(4))
 	db.QueryRowX = func(string, ...interface{}) pgx.Row {
-		return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return invalid }}
+		return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return invalid }}
 	}
 	err := waitForQuestBarSeriesVisible(context.Background(), q, info, binding, row)
 	if err == nil || !strings.Contains(err.Short(), "not visible in time: table=bar_stock_1m") {

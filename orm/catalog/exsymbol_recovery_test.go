@@ -15,8 +15,10 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -161,11 +163,11 @@ func TestReconcilePendingExSymbolMarkerRejectsForeignNamespace(t *testing.T) {
 	}
 	allocator := NewSIDAllocatorForNamespace("storage-b")
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		t.Fatal("foreign namespace marker reached database visibility query")
 		return nil
 	}}
-	err := reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false), state, root)
+	err := reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "storage namespace") {
 		t.Fatalf("foreign namespace reconciliation error = %v", err)
 	}
@@ -175,7 +177,7 @@ func TestReconcilePendingExSymbolMarkerRejectsForeignNamespace(t *testing.T) {
 }
 
 func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	allocator := NewSIDAllocatorForNamespace("shared:" + t.Name())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
@@ -185,8 +187,8 @@ func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T)
 		t.Fatal(err)
 	}
 
-	missing := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
-		return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return pgx.ErrNoRows }}
+	missing := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+		return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return pgx.ErrNoRows }}
 	}}
 	if err := reconcileSharedSIDReservations(context.Background(), storage.NewQueries(missing), state, allocator); err != nil {
 		t.Fatal(err)
@@ -198,7 +200,7 @@ func TestReconcileSharedSIDReservationForeignRowWaitsForVisibility(t *testing.T)
 		t.Fatalf("unresolved shared reservation SID = %d, want %d", got, row.ID)
 	}
 
-	visible := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	visible := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		return ExSymbolRecoveryDBRow(row, nil)
 	}}
 	if err := reconcileSharedSIDReservations(context.Background(), storage.NewQueries(visible), state, allocator); err != nil {
@@ -588,14 +590,14 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 		t.Fatal(err)
 	}
 	queried := false
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(string, ...interface{}) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, nil
 		},
 		QueryRowX: func(_ string, args ...interface{}) pgx.Row {
 			queried = true
 			if got := allocator.PendingSID(orm.InstrumentKey(row.Scope, row.Symbol)); got != row.ID {
-				return orm.VisibilityRowStub{ScanX: func(...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error {
 					return fmt.Errorf("SID reservation was not published before visibility query: %d", got)
 				}}
 			}
@@ -606,7 +608,7 @@ func TestReconcilePendingExSymbolMarkerReservesUnresolvedIdentityBeforeQuery(t *
 		},
 	}
 
-	if err := reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false, ormStorage.WithScriptedPoll(1)), state, root); err != nil {
+	if err := reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false, storagetest.WithScriptedPoll(1)), state, root); err != nil {
 		t.Fatal(err)
 	}
 	if !queried {
@@ -626,12 +628,12 @@ type addSymbolsRetryScenario struct {
 	visible     bool
 	inserts     int
 	insertedSID int32
-	db          *orm.VisibilityDBStub
+	db          *ormtest.VisibilityDBStub
 }
 
 func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 	t.Helper()
-	storage := ormStorage.TestStorage(t, true, ormStorage.WithScriptedPoll(1))
+	storage := storagetest.TestStorage(t, true, storagetest.WithScriptedPoll(1))
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -651,7 +653,7 @@ func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 		state:     state,
 		row:       row,
 	}
-	scenario.db = &orm.VisibilityDBStub{
+	scenario.db = &ormtest.VisibilityDBStub{
 		ExecX: func(_ string, args ...interface{}) (pgconn.CommandTag, error) {
 			scenario.inserts++
 			scenario.insertedSID = args[0].(int32)
@@ -659,7 +661,7 @@ func newAddSymbolsRetryScenario(t *testing.T) *addSymbolsRetryScenario {
 		},
 		QueryRowX: func(sql string, args ...interface{}) pgx.Row {
 			if strings.Contains(sql, "SELECT max(sid)") {
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					*dest[0].(**int32) = nil
 					return nil
 				}}
@@ -761,7 +763,7 @@ func TestAddSymbolsRetryReconcilesWhenMarkerBecomesVisible(t *testing.T) {
 }
 
 func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true, ormStorage.WithScriptedPoll(1))
+	storage := storagetest.TestStorage(t, true, storagetest.WithScriptedPoll(1))
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -783,7 +785,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 	inserted := make([]int32, 0, 3)
 	secondInsertErr := errors.New("second row insert failed")
 	secondInsertFailed := false
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(sql string, args ...interface{}) (pgconn.CommandTag, error) {
 			if !strings.Contains(sql, "INSERT INTO instrument_q") {
 				t.Fatalf("unexpected Exec: %s", sql)
@@ -804,7 +806,7 @@ func TestAddSymbolsRecoversPartialBatchAndCleansMarkers(t *testing.T) {
 		},
 		QueryRowX: func(sql string, args ...interface{}) pgx.Row {
 			if strings.Contains(sql, "SELECT max(sid)") {
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					*dest[0].(**int32) = nil
 					return nil
 				}}
@@ -871,12 +873,12 @@ func TestReconcilePendingExSymbolMarkerRejectsSIDReservationConflict(t *testing.
 		t.Fatal(err)
 	}
 	queries := 0
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		queries++
 		return ExSymbolRecoveryDBRow(conflict, nil)
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "sid 23") {
 		t.Fatalf("reconcile error = %v, want SID conflict", err)
 	}
@@ -901,12 +903,12 @@ func TestReconcilePendingExSymbolMarkerRejectsCanonicalMetadataConflict(t *testi
 		t.Fatal(err)
 	}
 	queries := 0
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		queries++
 		return ExSymbolRecoveryDBRow(conflict, nil)
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "canonical metadata") {
 		t.Fatalf("reconcile error = %v, want canonical metadata conflict", err)
 	}
@@ -922,7 +924,7 @@ func TestReconcilePendingExSymbolMarkerRejectsCanonicalMetadataConflict(t *testi
 }
 
 func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -937,14 +939,14 @@ func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
 	}
 	next := ExSymbolRecoveryRow{Instrument: orm.Instrument{ID: 18, Scope: "binance", Kind: orm.KindSpot, Symbol: "ETH/USDT"}}
 	inserts := 0
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(string, ...interface{}) (pgconn.CommandTag, error) {
 			inserts++
 			return pgconn.NewCommandTag("INSERT 0 1"), nil
 		},
 		QueryRowX: func(sql string, args ...interface{}) pgx.Row {
 			if strings.Contains(sql, "SELECT max(sid)") {
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					maxSID := previous.ID
 					*dest[0].(**int32) = &maxSID
 					return nil
@@ -978,7 +980,7 @@ func TestAddSymbolsReconcilesPendingMarkerBeforeNewBatch(t *testing.T) {
 }
 
 func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -991,7 +993,7 @@ func TestAddSymbolsReusesIdentityReservedByRecoveryBeforeInsert(t *testing.T) {
 		t.Fatal(err)
 	}
 	inserts := 0
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(string, ...interface{}) (pgconn.CommandTag, error) {
 			inserts++
 			return pgconn.CommandTag{}, nil
@@ -1035,14 +1037,14 @@ func TestReconcilePendingExSymbolMarkerRejectsMalformedBeforeChangingState(t *te
 	if err := os.WriteFile(malformed, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db := &orm.VisibilityDBStub{QueryRowX: func(_ string, args ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(_ string, args ...interface{}) pgx.Row {
 		if args[0].(int32) == visible.ID {
 			return ExSymbolRecoveryDBRow(visible, nil)
 		}
 		return ExSymbolRecoveryDBRow(unresolved, pgx.ErrNoRows)
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "decode exsymbol recovery marker") {
 		t.Fatalf("reconcile error = %v, want malformed marker error", err)
 	}
@@ -1073,12 +1075,12 @@ func TestReconcilePendingExSymbolMarkerRejectsIncompleteTemporaryFile(t *testing
 	}
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		t.Fatal("incomplete marker reached database visibility query")
 		return nil
 	}}
 
-	err := reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false), state, root)
+	err := reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "incomplete exsymbol recovery marker") {
 		t.Fatalf("incomplete marker error = %v", err)
 	}
@@ -1091,7 +1093,7 @@ func TestReconcilePendingExSymbolMarkerRejectsIncompleteTemporaryFile(t *testing
 }
 
 func TestAddSymbolsMalformedRecoveryMarkerBlocksAllocationAndInsert(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -1107,14 +1109,14 @@ func TestAddSymbolsMalformedRecoveryMarkerBlocksAllocationAndInsert(t *testing.T
 		t.Fatal(err)
 	}
 	dbCalls := 0
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(string, ...interface{}) (pgconn.CommandTag, error) {
 			dbCalls++
 			return pgconn.CommandTag{}, nil
 		},
 		QueryRowX: func(string, ...interface{}) pgx.Row {
 			dbCalls++
-			return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return nil }}
+			return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return nil }}
 		},
 	}
 
@@ -1151,12 +1153,12 @@ func TestReconcilePendingExSymbolMarkerOfAnotherScopeIsConfirmedAndFencesSID(t *
 		t.Fatal(err)
 	}
 	queries := 0
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		queries++
 		return ExSymbolRecoveryDBRow(other, nil)
 	}}
 
-	if err := reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false), state, root); err != nil {
+	if err := reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false), state, root); err != nil {
 		t.Fatal(err)
 	}
 	if queries == 0 {
@@ -1191,11 +1193,11 @@ func TestReconcilePendingExSymbolMarkerPropagatesHardQueryFailure(t *testing.T) 
 		t.Fatal(err)
 	}
 	want := errors.New("scan failed")
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
-		return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return want }}
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+		return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return want }}
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false), state, root)
 	if !errors.Is(err, want) {
 		t.Fatalf("reconcile error = %v, want %v", err, want)
 	}
@@ -1214,11 +1216,11 @@ func TestReconcilePendingExSymbolMarkerRejectsVisibleMetadataConflict(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		return ExSymbolRecoveryDBRow(actual, nil)
 	}}
 
-	err = reconcilePendingExSymbolMarkers(context.Background(), ormStorage.TestQueries(t, db, false), state, root)
+	err = reconcilePendingExSymbolMarkers(context.Background(), storagetest.TestQueries(t, db, false), state, root)
 	if err == nil || !strings.Contains(err.Error(), "metadata conflict") {
 		t.Fatalf("reconcile error = %v, want metadata conflict", err)
 	}
@@ -1231,7 +1233,7 @@ func TestReconcilePendingExSymbolMarkerRejectsVisibleMetadataConflict(t *testing
 }
 
 func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -1241,18 +1243,18 @@ func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := errors.New("connection lost")
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(string, ...interface{}) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("INSERT 0 1"), nil
 		},
 		QueryRowX: func(sql string, _ ...interface{}) pgx.Row {
 			if strings.Contains(sql, "SELECT max(sid)") {
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					*dest[0].(**int32) = nil
 					return nil
 				}}
 			}
-			return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return want }}
+			return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return want }}
 		},
 	}
 
@@ -1269,7 +1271,7 @@ func TestAddSymbolsHardVisibilityFailureKeepsRecoveryMarker(t *testing.T) {
 }
 
 func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 	storage.Opts.Hooks.SyncRecoveryDir = func(string) error { return errors.New("directory sync failed") }
 
 	dataDir := t.TempDir()
@@ -1279,13 +1281,13 @@ func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T)
 		t.Fatal(err)
 	}
 	inserts := 0
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(string, ...interface{}) (pgconn.CommandTag, error) {
 			inserts++
 			return pgconn.CommandTag{}, nil
 		},
 		QueryRowX: func(string, ...interface{}) pgx.Row {
-			return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+			return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 				*dest[0].(**int32) = nil
 				return nil
 			}}
@@ -1308,7 +1310,7 @@ func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T)
 }
 
 func TestExplicitSymbolStateRequiresRecoveryDirectoryBinding(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 	oldDataDir := config.DataDir
 	config.DataDir = t.TempDir()
 	t.Cleanup(func() { config.DataDir = oldDataDir })
@@ -1321,9 +1323,9 @@ func TestExplicitSymbolStateRequiresRecoveryDirectoryBinding(t *testing.T) {
 	}
 	state := NewCatalog()
 	dbCalls := 0
-	db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
 		dbCalls++
-		return orm.VisibilityRowStub{}
+		return ormtest.VisibilityRowStub{}
 	}}
 
 	_, err := On(storage.NewQueries(db)).WithCatalog(state).AddInstruments(context.Background(), nil)

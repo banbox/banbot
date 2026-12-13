@@ -8,20 +8,21 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 )
 
 func TestWaitForQuestCalendarVersionVisibleNormalizesToMicroseconds(t *testing.T) {
-	poll := storage.QuestScriptedPoll(1)
+	poll := storagetest.QuestScriptedPoll(1)
 
 	want := time.Date(2026, time.May, 27, 17, 4, 23, 129_654_321, time.UTC)
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		QueryRowX: func(sql string, args ...interface{}) pgx.Row {
-			return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+			return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 				maxTS := qdbx.NormalizeTimestamp(want)
 				*dest[0].(**time.Time) = &maxTS
 				return nil
@@ -29,23 +30,23 @@ func TestWaitForQuestCalendarVersionVisibleNormalizesToMicroseconds(t *testing.T
 		},
 	}
 
-	if err := awaitCalendarVersion(t, storage.TestQueries(t, db, true, poll), want); err != nil {
+	if err := awaitCalendarVersion(t, storagetest.TestQueries(t, db, true, poll), want); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
 func TestWaitForQuestCalendarVersionVisibleTimeoutIsRetryable(t *testing.T) {
-	poll := storage.QuestScriptedPoll(2)
-	db := &orm.VisibilityDBStub{
+	poll := storagetest.QuestScriptedPoll(2)
+	db := &ormtest.VisibilityDBStub{
 		QueryRowX: func(string, ...interface{}) pgx.Row {
-			return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+			return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 				*dest[0].(**time.Time) = nil
 				return nil
 			}}
 		},
 	}
 
-	err := awaitCalendarVersion(t, storage.TestQueries(t, db, true, poll), time.Unix(0, 0))
+	err := awaitCalendarVersion(t, storagetest.TestQueries(t, db, true, poll), time.Unix(0, 0))
 	var typedErr *errs.Error
 	if !errors.As(err, &typedErr) || typedErr.Code != core.ErrDbReadFail ||
 		!strings.Contains(typedErr.Short(), "calendar_day_q calendar_id=XSHG") {

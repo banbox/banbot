@@ -1,6 +1,7 @@
 package archtest
 
 import (
+	"path"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,25 @@ func TestOrmPackageDirection(t *testing.T) {
 	for e := range loadEdges(t) {
 		if _, ok := index[e.to]; ok && (e.from == "orm/qdbx" || e.from == "orm/sqlitex") {
 			t.Errorf("%s must not import %s", e.from, e.to)
+		}
+	}
+}
+
+// isTestSupport reports the packages that exist only to serve tests: the orm test-support packages (ormtest,
+// storagetest, catalogtest, adjusttest, seriestest) and the shared test environment helpers.
+func isTestSupport(pkg string) bool {
+	if pkg == "internal/testenv" || pkg == "internal/testutil" {
+		return true
+	}
+	return strings.HasPrefix(pkg, "orm/") && strings.HasSuffix(path.Base(pkg), "test")
+}
+
+// TestTestSupportOnlyImportedByTests keeps test doubles out of production binaries: no non-test file of a
+// package imports a test-support package (test files and the support packages themselves may).
+func TestTestSupportOnlyImportedByTests(t *testing.T) {
+	for e := range loadEdges(t) {
+		if isTestSupport(e.to) && !isTestSupport(e.from) {
+			t.Errorf("%s imports the test-support package %s from non-test code", e.from, e.to)
 		}
 	}
 }

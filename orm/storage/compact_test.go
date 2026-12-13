@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/jackc/pgx/v5"
 )
 
 func TestWaitCompactVisibleCountWaitsForWalVisibility(t *testing.T) {
-	storage := TestStorage(t, true, CompactWaitScript(3))
+	storage := newTestStorage(t, true, CompactWaitScript(3))
 
-	db := &orm.CompactDBStub{Counts: []int64{0, 0, 5}}
+	db := &ormtest.CompactDBStub{Counts: []int64{0, 0, 5}}
 	got, err := storage.WaitCompactVisibleCount(context.Background(), db, "ins_kline_q_new", 5)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -31,8 +31,8 @@ func TestWaitCompactVisibleCountWaitsForWalVisibility(t *testing.T) {
 }
 
 func TestWaitCompactVisibleCountAllowsLegitimateEmptySnapshot(t *testing.T) {
-	storage := TestStorage(t, true)
-	db := &orm.CompactDBStub{Counts: []int64{0}}
+	storage := newTestStorage(t, true)
+	db := &ormtest.CompactDBStub{Counts: []int64{0}}
 	got, err := storage.WaitCompactVisibleCount(context.Background(), db, "sranges_q_new", 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -43,9 +43,9 @@ func TestWaitCompactVisibleCountAllowsLegitimateEmptySnapshot(t *testing.T) {
 }
 
 func TestWaitCompactVisibleCountFailsOnPermanentMismatch(t *testing.T) {
-	storage := TestStorage(t, true, CompactWaitScript(1))
+	storage := newTestStorage(t, true, CompactWaitScript(1))
 
-	db := &orm.CompactDBStub{Counts: []int64{1, 1, 1}}
+	db := &ormtest.CompactDBStub{Counts: []int64{1, 1, 1}}
 	_, err := storage.WaitCompactVisibleCount(context.Background(), db, "sranges_q_new", 2)
 	if err == nil {
 		t.Fatal("expected timeout error")
@@ -86,14 +86,14 @@ func TestCompactIntervalsSeparateHotAndColdTables(t *testing.T) {
 }
 
 func TestMaintainCompactTableUsesRealMetricsButSkipsExactScan(t *testing.T) {
-	storage := TestStorage(t, true)
+	storage := newTestStorage(t, true)
 	now := time.Now()
 	storage.cpt.tables = map[string]*tableCompactState{"sranges_q": {
 		lastScannedRows: 1000,
 		hasScannedRows:  true,
 		lastFullScanAt:  now,
 	}}
-	db := &orm.ScriptedCompactDB{Rows: []pgx.Row{orm.MetricsRow(1010, 0, 7, 7, false)}}
+	db := &ormtest.ScriptedCompactDB{Rows: []pgx.Row{ormtest.MetricsRow(1010, 0, 7, 7, false)}}
 	claim := compactCheckClaim{checkAt: now.Add(time.Minute)}
 	checked, _, compacted, retry, err := storage.maintainCompactTable(context.Background(), db, "sranges_q", CompactTables["sranges_q"], claim)
 	if err != nil {
@@ -111,7 +111,7 @@ func TestMaintainCompactTableUsesRealMetricsButSkipsExactScan(t *testing.T) {
 }
 
 func TestMaintainCompactTableForcesFullScanWithoutLocalChanges(t *testing.T) {
-	storage := TestStorage(t, true)
+	storage := newTestStorage(t, true)
 	now := time.Now()
 	meta := CompactTables["sranges_q"]
 	storage.cpt.tables = map[string]*tableCompactState{"sranges_q": {
@@ -119,10 +119,10 @@ func TestMaintainCompactTableForcesFullScanWithoutLocalChanges(t *testing.T) {
 		hasScannedRows:  true,
 		lastFullScanAt:  now.Add(-meta.FullScanInterval),
 	}}
-	db := &orm.ScriptedCompactDB{Rows: []pgx.Row{
-		orm.MetricsRow(1000, 0, 9, 9, false),
-		orm.CountRow(1000),
-		orm.CountRow(500),
+	db := &ormtest.ScriptedCompactDB{Rows: []pgx.Row{
+		ormtest.MetricsRow(1000, 0, 9, 9, false),
+		ormtest.CountRow(1000),
+		ormtest.CountRow(500),
 	}}
 	claim := compactCheckClaim{checkAt: now}
 	checked, scanned, compacted, retry, err := storage.maintainCompactTable(context.Background(), db, "sranges_q", meta, claim)
@@ -138,7 +138,7 @@ func TestMaintainCompactTableForcesFullScanWithoutLocalChanges(t *testing.T) {
 }
 
 func TestCompactTableWriteLockBlocksOrdinaryAccess(t *testing.T) {
-	storage := TestStorage(t, true)
+	storage := newTestStorage(t, true)
 
 	unlockWrite, acquiredWrite, err := storage.TryLockTableWrite("ins_kline_q")
 	if err != nil || !acquiredWrite {
@@ -171,7 +171,7 @@ func TestCompactTableWriteLockBlocksOrdinaryAccess(t *testing.T) {
 }
 
 func TestCompactTableAccessBlocksExclusiveProcessLease(t *testing.T) {
-	storage := TestStorage(t, true)
+	storage := newTestStorage(t, true)
 	root := storage.ProcessLockRoot()
 
 	unlockAccess, err := storage.LockCompactTableRead(context.Background(), "ins_kline_q")
@@ -217,7 +217,7 @@ func TestCompactProcessLockRootUsesDatabaseIdentity(t *testing.T) {
 }
 
 func TestCompactTableAccessWaitsForExclusiveProcessLease(t *testing.T) {
-	storage := TestStorage(t, true)
+	storage := newTestStorage(t, true)
 	root := storage.ProcessLockRoot()
 
 	releaseExclusive, acquired, err := qdbx.TryLock(root, "ins_kline_q", qdbx.LockExclusive)
@@ -252,14 +252,14 @@ func TestCompactTableAccessWaitsForExclusiveProcessLease(t *testing.T) {
 }
 
 func TestCompactMigrationDDLWaitsForExclusiveProcessLease(t *testing.T) {
-	storage := TestStorage(t, true)
+	storage := newTestStorage(t, true)
 	root := storage.ProcessLockRoot()
 
 	releaseExclusive, acquired, err := qdbx.TryLock(root, "sranges_q", qdbx.LockExclusive)
 	if err != nil || !acquired {
 		t.Fatalf("acquire exclusive lease: acquired=%v err=%v", acquired, err)
 	}
-	db := &orm.ScriptedCompactDB{}
+	db := &ormtest.ScriptedCompactDB{}
 	done := make(chan error, 1)
 	started := make(chan struct{})
 	go func() {
@@ -296,10 +296,10 @@ func TestCompactMigrationDDLWaitsForExclusiveProcessLease(t *testing.T) {
 }
 
 func TestWaitForCompactWalAppliedPollsTablesMetrics(t *testing.T) {
-	storage := TestStorage(t, true, CompactWaitScript(2))
-	db := &orm.ScriptedCompactDB{Rows: []pgx.Row{
-		orm.MetricsRow(1000, 3, 10, 9, false),
-		orm.MetricsRow(1000, 0, 10, 10, false),
+	storage := newTestStorage(t, true, CompactWaitScript(2))
+	db := &ormtest.ScriptedCompactDB{Rows: []pgx.Row{
+		ormtest.MetricsRow(1000, 3, 10, 9, false),
+		ormtest.MetricsRow(1000, 0, 10, 10, false),
 	}}
 	txn, err := storage.WaitForCompactWalApplied(context.Background(), db, "sranges_q")
 	if err != nil {
@@ -311,10 +311,10 @@ func TestWaitForCompactWalAppliedPollsTablesMetrics(t *testing.T) {
 }
 
 func TestWaitForCompactWalAppliedFallsBackWhenMetricsAreUnknown(t *testing.T) {
-	storage := TestStorage(t, true)
-	db := &orm.ScriptedCompactDB{Rows: []pgx.Row{
-		orm.ScriptedRow{Values: []any{int64(1000), int64(0), nil, nil, false}},
-		orm.ScriptedRow{Values: []any{int64(12), int64(12), false}},
+	storage := newTestStorage(t, true)
+	db := &ormtest.ScriptedCompactDB{Rows: []pgx.Row{
+		ormtest.ScriptedRow{Values: []any{int64(1000), int64(0), nil, nil, false}},
+		ormtest.ScriptedRow{Values: []any{int64(12), int64(12), false}},
 	}}
 	txn, err := storage.WaitForCompactWalApplied(context.Background(), db, "sranges_q")
 	if err != nil {
@@ -341,14 +341,14 @@ func TestCompactWalFallbackUsesSupportedColumns(t *testing.T) {
 		{"suspended at equal transaction", 10, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := &orm.ScriptedCompactDB{QueryRowFn: func(sql string, args ...any) pgx.Row {
+			db := &ormtest.ScriptedCompactDB{QueryRowFn: func(sql string, args ...any) pgx.Row {
 				if strings.Contains(sql, "writerLagTxnCount") {
-					return orm.ScriptedRow{Err: errors.New("Invalid column: writerLagTxnCount")}
+					return ormtest.ScriptedRow{Err: errors.New("Invalid column: writerLagTxnCount")}
 				}
 				if !strings.HasPrefix(sql, "SELECT sequencerTxn, writerTxn, suspended") || len(args) != 1 || args[0] != "sranges_q" {
 					t.Fatalf("unexpected fallback query: %s args=%v", sql, args)
 				}
-				return orm.ScriptedRow{Values: []any{int64(10), tc.writer, tc.suspended}}
+				return ormtest.ScriptedRow{Values: []any{int64(10), tc.writer, tc.suspended}}
 			}}
 			txn, applied, suspended, err := QueryCompactWalFallback(context.Background(), db, "sranges_q")
 			if err != nil || txn != 10 || applied != tc.applied || suspended != tc.suspended {
@@ -371,12 +371,12 @@ func TestWaitForCompactWalFallbackPollsAndRejectsUnsafeState(t *testing.T) {
 		{"suspended", []int64{10}, true, "suspended"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			storage := TestStorage(t, true, CompactWaitScript(len(tc.writers)))
-			db := &orm.ScriptedCompactDB{}
+			storage := newTestStorage(t, true, CompactWaitScript(len(tc.writers)))
+			db := &ormtest.ScriptedCompactDB{}
 			for _, writer := range tc.writers {
 				db.Rows = append(db.Rows,
-					orm.ScriptedRow{Values: []any{int64(1000), int64(0), nil, nil, false}},
-					orm.ScriptedRow{Values: []any{int64(10), writer, tc.suspended}})
+					ormtest.ScriptedRow{Values: []any{int64(1000), int64(0), nil, nil, false}},
+					ormtest.ScriptedRow{Values: []any{int64(10), writer, tc.suspended}})
 			}
 			txn, err := storage.WaitForCompactWalApplied(context.Background(), db, "sranges_q")
 			if tc.wantError == "" {
@@ -395,7 +395,7 @@ func TestWaitForCompactWalFallbackPollsAndRejectsUnsafeState(t *testing.T) {
 
 func TestCompactWalFallbackPropagatesQueryError(t *testing.T) {
 	want := errors.New("WAL catalog unavailable")
-	db := &orm.ScriptedCompactDB{Rows: []pgx.Row{orm.ScriptedRow{Err: want}}}
+	db := &ormtest.ScriptedCompactDB{Rows: []pgx.Row{ormtest.ScriptedRow{Err: want}}}
 	_, applied, suspended, err := QueryCompactWalFallback(context.Background(), db, "sranges_q")
 	if !errors.Is(err, want) || applied || suspended {
 		t.Fatalf("unexpected failed query result: applied=%v suspended=%v err=%v", applied, suspended, err)
@@ -403,11 +403,11 @@ func TestCompactWalFallbackPropagatesQueryError(t *testing.T) {
 }
 
 func TestExecCompactAbortsWhenSourceChanges(t *testing.T) {
-	storage := TestStorage(t, true)
-	db := &orm.ScriptedCompactDB{Rows: []pgx.Row{
-		orm.MetricsRow(1000, 0, 11, 11, false),
-		orm.CountRow(5),
-	}, QueryFn: orm.CompactRewriteQuery}
+	storage := newTestStorage(t, true)
+	db := &ormtest.ScriptedCompactDB{Rows: []pgx.Row{
+		ormtest.MetricsRow(1000, 0, 11, 11, false),
+		ormtest.CountRow(5),
+	}, QueryFn: ormtest.CompactRewriteQuery}
 	err := storage.execCompactLocked(context.Background(), db, "ins_kline_q", CompactTables["ins_kline_q"], 1000, 5, 10)
 	if err == nil || !strings.Contains(err.Error(), "source table changed") {
 		t.Fatalf("expected source-change error, got %v", err)
@@ -418,15 +418,15 @@ func TestExecCompactAbortsWhenSourceChanges(t *testing.T) {
 }
 
 func TestExecCompactRestoresSourceWhenActivationFails(t *testing.T) {
-	storage := TestStorage(t, true)
-	db := &orm.ScriptedCompactDB{
+	storage := newTestStorage(t, true)
+	db := &ormtest.ScriptedCompactDB{
 		Rows: []pgx.Row{
-			orm.MetricsRow(1000, 0, 10, 10, false),
-			orm.MetricsRow(1000, 0, 10, 10, false),
-			orm.CountRow(5),
+			ormtest.MetricsRow(1000, 0, 10, 10, false),
+			ormtest.MetricsRow(1000, 0, 10, 10, false),
+			ormtest.CountRow(5),
 		},
 		QueryFn: func(sql string, args ...any) (pgx.Rows, error) {
-			return orm.CompactRewriteQueryWithRowCount(sql, 5, args...)
+			return ormtest.CompactRewriteQueryWithRowCount(sql, 5, args...)
 		},
 		ExecErrAt: map[int]error{2: errors.New("activate failed")},
 	}
@@ -519,17 +519,17 @@ func TestCaptureQuestCompactRewriteSnapshotPreservesSchemaTypesAndNulls(t *testi
 	}
 	rows := [][]any{{int32(7), "1m", time.UnixMilli(123).UTC(), int64(100), int64(200), nil, float64(1.25)}}
 	var fingerprintSQL string
-	db := &orm.ScriptedCompactDB{
+	db := &ormtest.ScriptedCompactDB{
 		QueryFn: func(sql string, args ...any) (pgx.Rows, error) {
 			if strings.Contains(sql, "table_columns") {
-				return orm.CompactRewriteQuery(sql, args...)
+				return ormtest.CompactRewriteQuery(sql, args...)
 			}
 			fingerprintSQL = sql
-			return orm.CompactRewriteQuery(sql, args...)
+			return ormtest.CompactRewriteQuery(sql, args...)
 		},
 		QueryRowFn: func(sql string, _ ...any) pgx.Row {
 			fingerprintSQL = sql
-			return orm.ScriptedRow{Err: errors.New("unexpected QueryRow")}
+			return ormtest.ScriptedRow{Err: errors.New("unexpected QueryRow")}
 		},
 	}
 	spec := CompactTables["ins_kline_q"].spec()
@@ -540,10 +540,10 @@ func TestCaptureQuestCompactRewriteSnapshotPreservesSchemaTypesAndNulls(t *testi
 	if snapshot.RowCount != 1 || len(snapshot.Columns) != len(columns) {
 		t.Fatalf("unexpected compact snapshot: %+v", snapshot)
 	}
-	if snapshot.Fingerprint != orm.QuestTestFingerprint(columns, rows) {
+	if snapshot.Fingerprint != ormtest.QuestTestFingerprint(columns, rows) {
 		t.Fatal("fingerprint did not preserve all compact row values")
 	}
-	if snapshot.Fingerprint == orm.QuestTestFingerprint(columns, [][]any{{int32(7), "1m", time.UnixMilli(123).UTC(), int64(100), int64(200), false, float64(1.25)}}) {
+	if snapshot.Fingerprint == ormtest.QuestTestFingerprint(columns, [][]any{{int32(7), "1m", time.UnixMilli(123).UTC(), int64(100), int64(200), false, float64(1.25)}}) {
 		t.Fatal("SQL NULL and false compared equal")
 	}
 	if !strings.Contains(fingerprintSQL, `"quality"`) ||
@@ -569,12 +569,12 @@ func replaceVerifiedCompactTable(ctx context.Context, storage *Storage, db compa
 }
 
 func TestReplaceVerifiedCompactTablePersistsIntentBeforeRename(t *testing.T) {
-	store := orm.NewCountingIntentStore()
-	storage := TestStorage(t, true, CompactWaitScript(1), withMemIntents(store))
+	store := ormtest.NewCountingIntentStore()
+	storage := newTestStorage(t, true, CompactWaitScript(1), withMemIntents(store))
 	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
 	rows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
-	expected := &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: orm.QuestTestFingerprint(columns, rows)}
-	db := &orm.SwapRecoveryDB{
+	expected := &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: ormtest.QuestTestFingerprint(columns, rows)}
+	db := &ormtest.SwapRecoveryDB{
 		Tables: map[string]bool{"source": true, "tmp": true},
 		Rows:   map[string][][]any{"source": rows, "tmp": rows},
 	}
@@ -599,7 +599,7 @@ func TestReconcileQuestRewriteSwapCrashBoundaries(t *testing.T) {
 		{Name: "is_deleted", Type: "BOOLEAN"},
 	}
 	rows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
-	expected := &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: orm.QuestTestFingerprint(columns, rows)}
+	expected := &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: ormtest.QuestTestFingerprint(columns, rows)}
 
 	tests := []struct {
 		name       string
@@ -619,12 +619,12 @@ func TestReconcileQuestRewriteSwapCrashBoundaries(t *testing.T) {
 				Version: 1, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
 				CompactMeta: &qdbx.CompactSpec{LatestByKeys: "sid", PartitionBy: "DAY"}, CompactSnapshot: expected,
 			}
-			store := orm.NewCountingIntentStore()
+			store := ormtest.NewCountingIntentStore()
 			if err := store.MemIntentStore.Save(intent); err != nil {
 				t.Fatal(err)
 			}
-			storage := TestStorage(t, true, CompactWaitScript(1), withMemIntents(store))
-			db := &orm.SwapRecoveryDB{Tables: make(map[string]bool), Rows: make(map[string][][]any)}
+			storage := newTestStorage(t, true, CompactWaitScript(1), withMemIntents(store))
+			db := &ormtest.SwapRecoveryDB{Tables: make(map[string]bool), Rows: make(map[string][][]any)}
 			for _, table := range test.tables {
 				db.Tables[table] = true
 				db.Rows[table] = rows
@@ -649,14 +649,14 @@ func TestReconcileQuestRewriteSwapKeepsOnlyUnverifiedBackup(t *testing.T) {
 	intent := &qdbx.Intent{
 		Version: 1, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
 		CompactMeta:     &qdbx.CompactSpec{LatestByKeys: "sid", PartitionBy: "DAY"},
-		CompactSnapshot: &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: orm.QuestTestFingerprint(columns, goodRows)},
+		CompactSnapshot: &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: ormtest.QuestTestFingerprint(columns, goodRows)},
 	}
-	store := orm.NewCountingIntentStore()
+	store := ormtest.NewCountingIntentStore()
 	if err := store.MemIntentStore.Save(intent); err != nil {
 		t.Fatal(err)
 	}
-	storage := TestStorage(t, true, CompactWaitScript(1), withMemIntents(store))
-	db := &orm.SwapRecoveryDB{
+	storage := newTestStorage(t, true, CompactWaitScript(1), withMemIntents(store))
+	db := &ormtest.SwapRecoveryDB{
 		Tables: map[string]bool{"backup": true},
 		Rows:   map[string][][]any{"backup": {{int32(7), time.UnixMilli(123).UTC(), true}}},
 	}
@@ -672,16 +672,16 @@ func TestReconcileQuestRewriteSwapKeepsOnlyUnverifiedBackup(t *testing.T) {
 func TestCompactMaintenanceReconcilesBeforeReadingMissingSource(t *testing.T) {
 	columns := []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}}
 	rows := [][]any{{int32(7), time.UnixMilli(123).UTC(), nil}}
-	store := orm.NewCountingIntentStore()
+	store := ormtest.NewCountingIntentStore()
 	if err := store.MemIntentStore.Save(&qdbx.Intent{
 		Version: 1, Kind: "compact", Source: "source", Temp: "tmp", Backup: "backup",
 		CompactMeta:     &qdbx.CompactSpec{LatestByKeys: "sid", PartitionBy: "DAY"},
-		CompactSnapshot: &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: orm.QuestTestFingerprint(columns, rows)},
+		CompactSnapshot: &qdbx.CompactSnapshot{Columns: columns, RowCount: 1, Fingerprint: ormtest.QuestTestFingerprint(columns, rows)},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	storage := TestStorage(t, true, CompactWaitScript(1), withMemIntents(store))
-	db := &orm.SwapRecoveryDB{
+	storage := newTestStorage(t, true, CompactWaitScript(1), withMemIntents(store))
+	db := &ormtest.SwapRecoveryDB{
 		Tables: map[string]bool{"tmp": true, "backup": true},
 		Rows:   map[string][][]any{"tmp": rows, "backup": rows},
 	}
@@ -695,17 +695,17 @@ func TestCompactMaintenanceReconcilesBeforeReadingMissingSource(t *testing.T) {
 }
 
 func TestReplaceVerifiedCompactTableRestoresBeforeDroppingInvalidActivation(t *testing.T) {
-	storage := TestStorage(t, true, CompactWaitScript(1), withMemIntents(orm.NewCountingIntentStore()))
+	storage := newTestStorage(t, true, CompactWaitScript(1), withMemIntents(ormtest.NewCountingIntentStore()))
 
-	var db *orm.ScriptedCompactDB
-	db = &orm.ScriptedCompactDB{
+	var db *ormtest.ScriptedCompactDB
+	db = &ormtest.ScriptedCompactDB{
 		QueryFn: func(sql string, _ ...any) (pgx.Rows, error) {
 			if strings.Contains(sql, "table_columns") {
 				qualityType := "DOUBLE"
 				if len(db.ExecSQL) >= 2 {
 					qualityType = "STRING"
 				}
-				return orm.NewInterfaceRows([][]any{
+				return ormtest.NewInterfaceRows([][]any{
 					{"sid", "INT", false, true},
 					{"ts", "TIMESTAMP", true, true},
 					{"is_deleted", "BOOLEAN", false, false},
@@ -716,20 +716,20 @@ func TestReplaceVerifiedCompactTableRestoresBeforeDroppingInvalidActivation(t *t
 			if len(db.ExecSQL) >= 2 {
 				quality = "bad-type"
 			}
-			return orm.NewInterfaceRows([][]any{{int32(7), time.UnixMilli(123).UTC(), nil, quality}}), nil
+			return ormtest.NewInterfaceRows([][]any{{int32(7), time.UnixMilli(123).UTC(), nil, quality}}), nil
 		},
 		QueryRowFn: func(sql string, args ...any) pgx.Row {
 			if strings.Contains(sql, "FROM tables()") && len(args) == 1 && args[0] != "source" {
-				return orm.CountRow(0)
+				return ormtest.CountRow(0)
 			}
-			return orm.CountRow(1)
+			return ormtest.CountRow(1)
 		},
 	}
 	meta := &TableCompactMeta{LatestByKeys: "sid", PartitionBy: "DAY"}
 	expected := &qdbx.CompactSnapshot{
 		Columns:  []qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}, {Name: "quality", Type: "DOUBLE"}},
 		RowCount: 1,
-		Fingerprint: orm.QuestTestFingerprint(
+		Fingerprint: ormtest.QuestTestFingerprint(
 			[]qdbx.Column{{Name: "sid", Type: "INT", UpsertKey: true}, {Name: "ts", Type: "TIMESTAMP", Designated: true, UpsertKey: true}, {Name: "is_deleted", Type: "BOOLEAN"}, {Name: "quality", Type: "DOUBLE"}},
 			[][]any{{int32(7), time.UnixMilli(123).UTC(), nil, float64(1.25)}},
 		),
@@ -749,7 +749,7 @@ func TestReplaceVerifiedCompactTableRestoresBeforeDroppingInvalidActivation(t *t
 }
 
 func TestReplaceVerifiedCompactTableRejectsCorruptionAfterAnyRow(t *testing.T) {
-	storage := TestStorage(t, true, CompactWaitScript(1), withMemIntents(orm.NewCountingIntentStore()))
+	storage := newTestStorage(t, true, CompactWaitScript(1), withMemIntents(ormtest.NewCountingIntentStore()))
 	meta := &TableCompactMeta{LatestByKeys: "sid, timeframe", PartitionBy: "DAY"}
 	columns := []qdbx.Column{
 		{Name: "sid", Type: "INT", UpsertKey: true},
@@ -784,31 +784,31 @@ func TestReplaceVerifiedCompactTableRejectsCorruptionAfterAnyRow(t *testing.T) {
 			}
 			actualRows[test.corruptAt][4] = float64(123456)
 			var valuesCalls int
-			var db *orm.ScriptedCompactDB
-			db = &orm.ScriptedCompactDB{
+			var db *ormtest.ScriptedCompactDB
+			db = &ormtest.ScriptedCompactDB{
 				QueryFn: func(sql string, _ ...any) (pgx.Rows, error) {
 					if strings.Contains(sql, "table_columns") {
-						return orm.NewInterfaceRows([][]any{{"sid", "INT", false, true}, {"timeframe", "SYMBOL", false, true}, {"ts", "TIMESTAMP", true, true}, {"is_deleted", "BOOLEAN", false, false}, {"quality", "DOUBLE", false, false}}), nil
+						return ormtest.NewInterfaceRows([][]any{{"sid", "INT", false, true}, {"timeframe", "SYMBOL", false, true}, {"ts", "TIMESTAMP", true, true}, {"is_deleted", "BOOLEAN", false, false}, {"quality", "DOUBLE", false, false}}), nil
 					}
 					streamRows := rows
 					if len(db.ExecSQL) >= 2 {
 						streamRows = actualRows
 					}
-					stream := orm.NewInterfaceRows(streamRows)
+					stream := ormtest.NewInterfaceRows(streamRows)
 					stream.ValuesCalls = &valuesCalls
 					return stream, nil
 				},
 				QueryRowFn: func(sql string, args ...any) pgx.Row {
 					if strings.Contains(sql, "FROM tables()") && len(args) == 1 && args[0] != "source" {
-						return orm.CountRow(0)
+						return ormtest.CountRow(0)
 					}
-					return orm.CountRow(int64(len(rows)))
+					return ormtest.CountRow(int64(len(rows)))
 				},
 			}
 			expected := &qdbx.CompactSnapshot{
 				Columns:     columns,
 				RowCount:    int64(len(rows)),
-				Fingerprint: orm.QuestTestFingerprint(columns, rows),
+				Fingerprint: ormtest.QuestTestFingerprint(columns, rows),
 			}
 
 			err := replaceVerifiedCompactTable(context.Background(), storage, db, "source", "tmp", "backup", meta, expected)
@@ -833,14 +833,14 @@ func TestReplaceVerifiedCompactTableRejectsCorruptionAfterAnyRow(t *testing.T) {
 
 func TestCaptureQuestCompactRewriteFingerprintPropagatesRowsError(t *testing.T) {
 	wantErr := errors.New("compact stream read failed")
-	db := &orm.ScriptedCompactDB{
+	db := &ormtest.ScriptedCompactDB{
 		QueryFn: func(sql string, _ ...any) (pgx.Rows, error) {
 			if strings.Contains(sql, "table_columns") {
-				return orm.NewInterfaceRows([][]any{{"sid", "INT", false, true}, {"is_deleted", "BOOLEAN", false, false}}), nil
+				return ormtest.NewInterfaceRows([][]any{{"sid", "INT", false, true}, {"is_deleted", "BOOLEAN", false, false}}), nil
 			}
-			return &orm.InterfaceRows{Rows: [][]any{{int32(1), nil}}, Idx: -1, ValuesErrAt: 0, ValuesErr: wantErr}, nil
+			return &ormtest.InterfaceRows{Rows: [][]any{{int32(1), nil}}, Idx: -1, ValuesErrAt: 0, ValuesErr: wantErr}, nil
 		},
-		QueryRowFn: func(string, ...any) pgx.Row { return orm.CountRow(1) },
+		QueryRowFn: func(string, ...any) pgx.Row { return ormtest.CountRow(1) },
 	}
 	spec := (&TableCompactMeta{LatestByKeys: "sid"}).spec()
 	_, err := qdbx.CaptureCompactSnapshot(context.Background(), db, "source", &spec)

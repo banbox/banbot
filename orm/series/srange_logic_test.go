@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 // Pure-logic (no-DB) tests for sranges-related functions.
@@ -357,7 +357,7 @@ func TestCoveredRangesMergeable(t *testing.T) {
 }
 
 func TestSrangesCacheSetAndGet(t *testing.T) {
-	tq := storage.TestQueries(t, nil, true)
+	tq := storagetest.TestQueries(t, nil, true)
 	sid := int32(99901)
 	tbl := "bar_crypto_1m"
 	tf := "1m"
@@ -386,7 +386,7 @@ func TestSrangesCacheSetAndGet(t *testing.T) {
 }
 
 func TestSrangesCacheDelClearsEntry(t *testing.T) {
-	tq := storage.TestQueries(t, nil, true)
+	tq := storagetest.TestQueries(t, nil, true)
 	sid := int32(99902)
 	tbl := "bar_crypto_1m"
 	tf := "1m"
@@ -398,7 +398,7 @@ func TestSrangesCacheDelClearsEntry(t *testing.T) {
 }
 
 func TestSrangesCacheWindowFilter(t *testing.T) {
-	tq := storage.TestQueries(t, nil, true)
+	tq := storagetest.TestQueries(t, nil, true)
 	// Simulate getCoveredRanges window filter from cache
 	sid := int32(99903)
 	tbl := "bar_crypto_1m"
@@ -431,7 +431,7 @@ func TestSrangesCacheWindowFilter(t *testing.T) {
 }
 
 func TestSrangesCachePreventsFalseRedownload(t *testing.T) {
-	tq := storage.TestQueries(t, nil, true)
+	tq := storagetest.TestQueries(t, nil, true)
 	// Simulates the scenario that caused repeated backtest downloads:
 	// 1. First download: UpdateSRanges writes sranges + cache
 	// 2. QuestDB WAL not committed yet for sranges_q

@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestKlineProjectionSchemaPreservesPhysicalTypesAndNullability(t *testing.T) {
 	for _, quest := range []bool{false, true} {
 		kind, nullable := "bigint", false
-		db := &storage.KlineSchemaDB{Rows: func() [][]any {
+		db := &storagetest.KlineSchemaDB{Rows: func() [][]any {
 			if quest {
 				return [][]any{{"sid", "INT", false, false}, {"ts", "TIMESTAMP", false, true}, {"integer", kind, false, false}, {"extra", "STRING", false, false}}
 			}
@@ -49,7 +50,7 @@ func TestKlineProjectionSchemaPreservesPhysicalTypesAndNullability(t *testing.T)
 func TestKlineProjectionSchemaCancellationStopsActualMetadataSQL(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	db := &storage.BlockedReaderDB{Entered: make(chan struct{}), Closed: make(chan struct{})}
+	db := &storagetest.BlockedReaderDB{Entered: make(chan struct{}), Closed: make(chan struct{})}
 	q := storage.NewWithStorage(db, &storage.Storage{})
 	done := make(chan error, 1)
 	go func() {

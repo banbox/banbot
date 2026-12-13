@@ -10,7 +10,7 @@ func newEquityState(t *testing.T) *OrderState {
 	t.Helper()
 	state := NewOrderState()
 	state.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	if err := InitLiveTasksWithState(state, []string{"acc"}, "runtime", true); err != nil {
+	if err := InitLiveTasksWithState(context.Background(), state, []string{"acc"}, "runtime", true); err != nil {
 		t.Fatal(err)
 	}
 	return state
@@ -26,7 +26,7 @@ func TestEquitySnapshotSaveListAndReplace(t *testing.T) {
 		{TaskID: task, TsMS: 1000, BotPnL: 11, BotEquity: 10011, AccountEquity: &acc, Currency: "USDT"},
 		{TaskID: task + 1, TsMS: 1500, BotPnL: 1, BotEquity: 1, Currency: "USDT"},
 	} {
-		if err := SaveEquitySnapshot(state, s); err != nil {
+		if err := SaveEquitySnapshot(context.Background(), state, s); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -72,7 +72,7 @@ func TestEquitySnapshotMissingTableReadsEmptyAndEnsureIsIdempotent(t *testing.T)
 	}
 	conn.Close()
 	for i := 0; i < 3; i++ {
-		if err := SaveEquitySnapshot(state, &EquitySnapshot{TaskID: task, TsMS: int64(i + 1)}); err != nil {
+		if err := SaveEquitySnapshot(ctx, state, &EquitySnapshot{TaskID: task, TsMS: int64(i + 1)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,7 +89,7 @@ func TestPruneEquitySnapshotsDownsamplesAndExpires(t *testing.T) {
 	ctx := context.Background()
 	now := EquityMaxAgeMS + 10*equityHourMS
 	step := int64(5 * 60 * 1000)
-	_, conn, err := state.Conn(true)
+	_, conn, err := state.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestClosedProfitSumCountsOnlyFinishedOrders(t *testing.T) {
 	state := newEquityState(t)
 	task := state.GetTaskID("acc")
 	ctx := context.Background()
-	_, conn, err := state.Conn(true)
+	_, conn, err := state.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

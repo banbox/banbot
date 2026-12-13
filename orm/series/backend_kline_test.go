@@ -9,7 +9,9 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -21,7 +23,7 @@ func both(t *testing.T, fn func(t *testing.T, be SeriesBackend, quest bool)) {
 		if quest {
 			name = "questdb"
 		}
-		t.Run(name, func(t *testing.T) { fn(t, SeriesBackendOf(storage.TestStorage(t, quest)), quest) })
+		t.Run(name, func(t *testing.T) { fn(t, SeriesBackendOf(storagetest.TestStorage(t, quest)), quest) })
 	}
 }
 
@@ -259,8 +261,8 @@ func TestSRangeSQLPerEngine(t *testing.T) {
 
 func TestBackendVisibilityWaits(t *testing.T) {
 	// TimescaleDB is visible at commit: no wait touches the database.
-	idle := &orm.VisibilityDBStub{}
-	pg := storage.TestQueries(t, idle, false)
+	idle := &ormtest.VisibilityDBStub{}
+	pg := storagetest.TestQueries(t, idle, false)
 	ctx := context.Background()
 	if err := On(pg).SeriesBackend().AwaitKlineTimestamp(ctx, pg, 1, "1m", 60_000); err != nil {
 		t.Fatalf("TimescaleDB timestamp wait: %v", err)
@@ -279,15 +281,15 @@ func TestBackendVisibilityWaits(t *testing.T) {
 	}
 
 	// QuestDB: a row that never becomes visible is a retryable timeout, not a failure.
-	quest := storage.TestQueries(t, storage.KlineRowNeverVisibleDB(t, false, nil), true, storage.WithInstantVisibility())
+	quest := storagetest.TestQueries(t, storagetest.KlineRowNeverVisibleDB(t, false, nil), true, storagetest.WithInstantVisibility())
 	err := On(quest).SeriesBackend().AwaitKlineTimestamp(ctx, quest, 1, "1m", 60_000)
 	if err == nil || err.Code != core.ErrTimeout {
 		t.Fatalf("QuestDB timestamp wait must time out retryably, got %v", err)
 	}
 	// A visible row ends the wait.
-	visible := storage.TestQueries(t, &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
-		return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error { *dest[0].(*bool) = true; return nil }}
-	}}, true, storage.QuestScriptedPoll(1))
+	visible := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+		return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error { *dest[0].(*bool) = true; return nil }}
+	}}, true, storagetest.QuestScriptedPoll(1))
 	if err := On(visible).SeriesBackend().AwaitKlineTimestamp(ctx, visible, 1, "1m", 60_000); err != nil {
 		t.Fatalf("visible row must end the wait, got %v", err)
 	}
@@ -295,7 +297,7 @@ func TestBackendVisibilityWaits(t *testing.T) {
 
 func TestBackendAwaitBarColumns(t *testing.T) {
 	ctx := context.Background()
-	pg := storage.TestQueries(t, &orm.VisibilityDBStub{}, false)
+	pg := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, false)
 	if err := On(pg).SeriesBackend().AwaitBarColumns(ctx, pg, func() (bool, error) { return true, nil }, "bar_crypto_1m", 1, 1, 2); err != nil {
 		t.Fatalf("stored columns must pass: %v", err)
 	}
@@ -308,7 +310,7 @@ func TestBackendAwaitBarColumns(t *testing.T) {
 		t.Fatalf("a failed read-back is a read failure, got %v", err)
 	}
 
-	quest := storage.TestQueries(t, &orm.VisibilityDBStub{}, true, storage.QuestScriptedPoll(3))
+	quest := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, true, storagetest.QuestScriptedPoll(3))
 	calls := 0
 	if err := On(quest).SeriesBackend().AwaitBarColumns(ctx, quest, func() (bool, error) { calls++; return calls == 3, nil }, "bar_crypto_1m", 1, 1, 2); err != nil {
 		t.Fatalf("QuestDB must poll until the columns are visible: %v", err)
@@ -322,7 +324,7 @@ func TestBackendAwaitBarColumns(t *testing.T) {
 
 func TestBackendInsertUnit(t *testing.T) {
 	ctx := context.Background()
-	quest := storage.TestQueries(t, &orm.VisibilityDBStub{}, true)
+	quest := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, true)
 	unit, err := On(quest).SeriesBackend().BeginInsert(ctx, quest)
 	if err != nil || unit.Write != quest {
 		t.Fatalf("QuestDB insert unit must write through the caller's handle: %v", err)
@@ -333,7 +335,7 @@ func TestBackendInsertUnit(t *testing.T) {
 	unit.Rollback(ctx)
 
 	// TimescaleDB needs a transactional handle: a connection that cannot begin is reported, not ignored.
-	pg := storage.TestQueries(t, &orm.VisibilityDBStub{}, false)
+	pg := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, false)
 	if _, err := On(pg).SeriesBackend().BeginInsert(ctx, pg); err == nil || !strings.Contains(err.Error(), "does not support transactions") {
 		t.Fatalf("expected a transaction support error, got %v", err)
 	}
@@ -363,10 +365,10 @@ func TestBackendSmallCapabilities(t *testing.T) {
 		if repaired || err != nil {
 			t.Fatalf("an unrelated error must not repair: %v %v", repaired, err)
 		}
-		if grace := be.InsertGrace(storage.TestQueries(t, &orm.VisibilityDBStub{}, quest)); (grace > 0) != quest {
+		if grace := be.InsertGrace(storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, quest)); (grace > 0) != quest {
 			t.Fatalf("InsertGrace = %v on quest=%v", grace, quest)
 		}
-		sess := storage.TestQueries(t, &orm.VisibilityDBStub{}, quest)
+		sess := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, quest)
 		got, release, err2 := be.DownloadSession(ctx, sess)
 		if err2 != nil || release != nil || got.Backend().Kind() != be.Kind() {
 			t.Fatalf("DownloadSession of a caller handle: %v %v", err2, release != nil)
@@ -375,22 +377,22 @@ func TestBackendSmallCapabilities(t *testing.T) {
 }
 
 func TestBackendDelistMS(t *testing.T) {
-	quest := storage.TestQueries(t, &orm.VisibilityDBStub{}, true)
-	if got, err := On(quest).SeriesBackend().DelistMS(quest, 1, &orm.Instrument{DelistMs: 99}); err != nil || got != 99 {
+	quest := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, true)
+	if got, err := On(quest).SeriesBackend().DelistMS(context.Background(), quest, 1, &orm.Instrument{DelistMs: 99}); err != nil || got != 99 {
 		t.Fatalf("QuestDB reads the delisting time from the instrument: %d %v", got, err)
 	}
-	if got, err := On(quest).SeriesBackend().DelistMS(quest, 1, nil); err != nil || got != 0 {
+	if got, err := On(quest).SeriesBackend().DelistMS(context.Background(), quest, 1, nil); err != nil || got != 0 {
 		t.Fatalf("QuestDB without an instrument has no delisting: %d %v", got, err)
 	}
 }
 
 func TestBackendHoleDetectionCovered(t *testing.T) {
 	exs := &orm.Instrument{ID: 5, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	pg := storage.TestQueries(t, &orm.VisibilityDBStub{}, false)
+	pg := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, false)
 	if On(pg).SeriesBackend().HoleDetectionCovered(pg, exs, "1m", 0, 100) {
 		t.Fatal("TimescaleDB reads are never stale: nothing is skipped")
 	}
-	quest := storage.TestQueries(t, &orm.VisibilityDBStub{}, true)
+	quest := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, true)
 	if On(quest).SeriesBackend().HoleDetectionCovered(quest, exs, "1m", 0, 100) {
 		t.Fatal("an empty coverage cache covers nothing")
 	}
@@ -411,14 +413,14 @@ func TestBackendHoleDetectionCovered(t *testing.T) {
 // rows are visible at commit, only keeps jobs of unknown instruments.
 func TestBackendRecoverPendingIns(t *testing.T) {
 	ctx := context.Background()
-	empty := &orm.VisibilityDBStub{QueryX: func(string, ...interface{}) (pgx.Rows, error) { return orm.NewInterfaceRows(nil), nil }}
-	quest := storage.TestQueries(t, empty, true, storage.QuestScriptedPoll(1))
+	empty := &ormtest.VisibilityDBStub{QueryX: func(string, ...interface{}) (pgx.Rows, error) { return ormtest.NewInterfaceRows(nil), nil }}
+	quest := storagetest.TestQueries(t, empty, true, storagetest.QuestScriptedPoll(1))
 	keep, err := On(quest).SeriesBackend().RecoverPendingIns(ctx, quest, &orm.InsKline{Sid: 1, Timeframe: "1m", StartMs: 100, StopMs: 200})
 	if err != nil || !keep {
 		t.Fatalf("invisible QuestDB rows must keep the job: keep=%v err=%v", keep, err)
 	}
 
-	pg := storage.TestQueries(t, &orm.VisibilityDBStub{}, false)
+	pg := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, false)
 	keep, err = On(pg).SeriesBackend().RecoverPendingIns(ctx, pg, &orm.InsKline{Sid: 1, Timeframe: "1m", StartMs: 0, StopMs: 0})
 	if err != nil || keep {
 		t.Fatalf("an empty range has nothing to recover: keep=%v err=%v", keep, err)
@@ -430,7 +432,7 @@ func TestBackendRecoverPendingIns(t *testing.T) {
 }
 
 func TestBackendInsKlineVersion(t *testing.T) {
-	pg := storage.TestQueries(t, &orm.VisibilityDBStub{}, false)
+	pg := storagetest.TestQueries(t, &ormtest.VisibilityDBStub{}, false)
 	before := time.Now().UTC().Add(-time.Second)
 	ts, err := On(pg).SeriesBackend().InsKlineVersion(context.Background(), pg)
 	if err != nil || ts.Before(before) || ts.After(time.Now().UTC().Add(time.Second)) {

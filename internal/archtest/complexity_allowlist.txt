@@ -25,6 +25,7 @@ execution/account/policy_acceptance.go SharedAccountBorrow.PolicyEvidenceContext
 execution/account/policy_reconcile.go SharedAccount.CancelPolicyEntries 41  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/risk.go ValidatePlanReservation 58  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/strategy_rebalance.go SharedAccount.PrepareStrategiesWithCheckpoints 80  # pending cleanup: tree is being restructured, split after its package work lands
+execution/ledger/book.go Book.Trade 77  # per-fill hot path: splitting it into stages made Trade/TradeResult escape to the heap (BookTrade 0 -> 3 allocs, +177%); keep it in one function
 execution/ledger/intent.go EligibleIntent.Evaluate 45  # backlog: sequential validation/normalisation; split into named stages when next touched
 execution/ledger/orderfsm.go OrderStep 43  # backlog: sequential validation/normalisation; split into named stages when next touched
 execution/ledger/settle_emitter.go SettleEmitter.emitScheduled 46  # backlog: sequential validation/normalisation; split into named stages when next touched
@@ -96,11 +97,6 @@ llm/glm.go GLMChatModel.Stream 46  # backlog: sequential validation/normalisatio
 opt/curves.go calcBtResultWithDeps 42  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/tool_btfactors.go btFactorsWithReportDeps 43  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/tool_compare_orders.go compareExgBTOrders 49  # backlog: sequential validation/normalisation; split into named stages when next touched
-orm/catalog/instrument_fake_kit.go memInstrumentDB.QueryRow 45  # pending cleanup: tree is being restructured, split after its package work lands
-orm/download/exsymbol.go EnsureListDatesWithStateAndOptions 41  # pending cleanup: tree is being restructured, split after its package work lands
-orm/download/kdata.go downOHLCV2DBRangeWithOptions 83  # pending cleanup: tree is being restructured, split after its package work lands
-orm/ormo/order_query.go Queries.GetOrdersContext 43  # pending cleanup: tree is being restructured, split after its package work lands
-orm/qdbx/swap.go Swapper.Reconcile 50  # pending cleanup: tree is being restructured, split after its package work lands
 quant/risk/hrp.go HierarchicalRiskParity 42  # backlog: sequential validation/normalisation; split into named stages when next touched
 quant/risk/minvar.go LongOnlyMinVariance 45  # backlog: sequential validation/normalisation; split into named stages when next touched
 quant/risk/optimize.go Optimize 84  # backlog: sequential validation/normalisation; split into named stages when next touched
@@ -121,4 +117,3 @@ web/live/access/auth.go Access.postStratCall 47  # backlog: sequential validatio
 web/live/dashboard/events_ws.go Dashboard.runDashboardEvents 41  # backlog: sequential validation/normalisation; split into named stages when next touched
 web/live/gwlink/mcp_gateway_read.go RegisterGatewayRead 47  # backlog: sequential validation/normalisation; split into named stages when next touched
 web/workspace/research/coverage.go BacktestCoverage 43  # backlog: sequential validation/normalisation; split into named stages when next touched
-execution/ledger/book.go Book.Trade 77  # per-fill hot path: splitting it into stages made Trade/TradeResult escape to the heap (BookTrade 0 -> 3 allocs, +177%); keep it in one function

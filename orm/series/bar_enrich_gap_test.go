@@ -9,7 +9,9 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
@@ -21,7 +23,7 @@ import (
 func countEnrichWarnings(t *testing.T) (*ormStorage.Storage, *[]string) {
 	t.Helper()
 	var msgs []string
-	storage := ormStorage.TestStorage(t, false)
+	storage := storagetest.TestStorage(t, false)
 	ormStorage.Attached[BarEnrichHooks](storage).Warn = func(msg string, _ ...zap.Field) { msgs = append(msgs, msg) }
 	return storage, &msgs
 }
@@ -34,7 +36,7 @@ type memEnrichStore struct {
 	hidden   bool                     // the bars are not readable yet
 	writeErr *errs.Error              // the column write is not verifiable
 	writes   []map[int64]map[string]any
-	cleared  []orm.EnrichGapCall
+	cleared  []ormtest.EnrichGapCall
 }
 
 func (s *memEnrichStore) gaps(_ context.Context, kind string) ([]orm.MSRange, *errs.Error) {
@@ -94,7 +96,7 @@ func (s *memEnrichStore) writeColumns(_ context.Context, fields []*orm.BarField,
 }
 
 func (s *memEnrichStore) clearGap(_ context.Context, kind string, startMS, stopMS int64) *errs.Error {
-	s.cleared = append(s.cleared, orm.EnrichGapCall{Kind: kind, Start: startMS, Stop: stopMS})
+	s.cleared = append(s.cleared, ormtest.EnrichGapCall{Kind: kind, Start: startMS, Stop: stopMS})
 	var left []orm.MSRange
 	for _, gap := range s.pending[kind] {
 		left = append(left, orm.SubtractMSRanges(gap, []orm.MSRange{{Start: startMS, Stop: stopMS}})...)
@@ -107,12 +109,12 @@ func (s *memEnrichStore) clearGap(_ context.Context, kind string, startMS, stopM
 // venue is not asked again by the same enricher.
 func TestEnrichBestEffortKeepsBarsWhenAKindFails(t *testing.T) {
 	const tz = "Asia/Shanghai"
-	cal := orm.TestAShareCalendar(t, 20240101, 20241231)
-	at := func(text string) int64 { return orm.TestCalMS(t, tz, text) }
-	ins := orm.EnrichStockIns()
-	venue := &orm.EnrichFlakyVenue{LimitErr: errs.NewMsg(errs.CodeNetFail, "limits down")}
+	cal := ormtest.TestAShareCalendar(t, 20240101, 20241231)
+	at := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
+	ins := ormtest.EnrichStockIns()
+	venue := &ormtest.EnrichFlakyVenue{LimitErr: errs.NewMsg(errs.CodeNetFail, "limits down")}
 	enricher := NewBarEnricher(venue, ins, "1m", cal)
-	rows := []*orm.DataSeries{orm.EnrichRow(ins, "1m", at("2024-06-06 09:30")), orm.EnrichRow(ins, "1m", at("2024-06-06 09:31"))}
+	rows := []*orm.DataSeries{ormtest.EnrichRow(ins, "1m", at("2024-06-06 09:30")), ormtest.EnrichRow(ins, "1m", at("2024-06-06 09:31"))}
 	err := enricher.Enrich(rows)
 	if err == nil || err.Code != errs.CodeNetFail {
 		t.Fatalf("the request error must be reported, got %v", err)
@@ -121,13 +123,13 @@ func TestEnrichBestEffortKeepsBarsWhenAKindFails(t *testing.T) {
 		t.Fatalf("FailedKinds = %v", got)
 	}
 	for _, row := range rows {
-		orm.EnrichWant(t, row, "failed limits", nil)
+		ormtest.EnrichWant(t, row, "failed limits", nil)
 		if row.Values["close"] != 1.0 || len(row.Values) != 5 {
 			t.Fatalf("the bar itself must be untouched: %v", row.Values)
 		}
 	}
 	// A later batch of the same download: no new request, still reported as failed.
-	more := []*orm.DataSeries{orm.EnrichRow(ins, "1m", at("2024-06-07 09:30"))}
+	more := []*orm.DataSeries{ormtest.EnrichRow(ins, "1m", at("2024-06-07 09:30"))}
 	if err = enricher.Enrich(more); err == nil || venue.LimitCalls != 1 {
 		t.Fatalf("a failed kind must not be requested again: err=%v calls=%d", err, venue.LimitCalls)
 	}
@@ -149,28 +151,28 @@ func TestEnrichBestEffortKeepsBarsWhenAKindFails(t *testing.T) {
 // an enrichment gap BEFORE it is returned for storing, and the failure is logged once for the download.
 func TestBarBatchEnricherStoresBarsRecordsGapWarnsOnce(t *testing.T) {
 	const tz = "Asia/Shanghai"
-	cal := orm.TestAShareCalendar(t, 20240101, 20241231)
-	at := func(text string) int64 { return orm.TestCalMS(t, tz, text) }
-	ins := orm.EnrichStockIns()
+	cal := ormtest.TestAShareCalendar(t, 20240101, 20241231)
+	at := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
+	ins := ormtest.EnrichStockIns()
 	storage, warnings := countEnrichWarnings(t)
-	venue := &orm.EnrichFlakyVenue{LimitErr: errs.NewMsg(errs.CodeNetFail, "limits down")}
-	var recorded, derived []orm.EnrichGapCall
+	venue := &ormtest.EnrichFlakyVenue{LimitErr: errs.NewMsg(errs.CodeNetFail, "limits down")}
+	var recorded, derived []ormtest.EnrichGapCall
 	batcher := &barBatchEnricher{
-		storage: storage, enricher: NewBarEnricher(venue, ins, "1m", cal), exs: ins, timeFrame: "1m", cal: cal, tfMS: orm.TestMinMS,
+		storage: storage, enricher: NewBarEnricher(venue, ins, "1m", cal), exs: ins, timeFrame: "1m", cal: cal, tfMS: ormtest.TestMinMS,
 		derived: derivedBarTimeframes(cal, "1m"),
 		record: func(kind, tf string, startMS, stopMS int64) *errs.Error {
 			if tf == "1m" {
-				recorded = append(recorded, orm.EnrichGapCall{Kind: kind, Start: startMS, Stop: stopMS})
+				recorded = append(recorded, ormtest.EnrichGapCall{Kind: kind, Start: startMS, Stop: stopMS})
 			} else {
-				derived = append(derived, orm.EnrichGapCall{Kind: kind + ":" + tf, Start: startMS, Stop: stopMS})
+				derived = append(derived, ormtest.EnrichGapCall{Kind: kind + ":" + tf, Start: startMS, Stop: stopMS})
 			}
 			return nil
 		},
 	}
 	batches := [][]*banexg.Kline{
-		orm.EnrichKlines(at("2024-06-06 09:30"), at("2024-06-06 09:31")),
-		orm.EnrichKlines(at("2024-06-06 14:58"), at("2024-06-06 14:59")), // the last bar of the day
-		orm.EnrichKlines(at("2024-06-07 09:30")),
+		ormtest.EnrichKlines(at("2024-06-06 09:30"), at("2024-06-06 09:31")),
+		ormtest.EnrichKlines(at("2024-06-06 14:58"), at("2024-06-06 14:59")), // the last bar of the day
+		ormtest.EnrichKlines(at("2024-06-07 09:30")),
 	}
 	for i, batch := range batches {
 		rows, err := batcher.Rows(batch)
@@ -186,7 +188,7 @@ func TestBarBatchEnricherStoresBarsRecordsGapWarnsOnce(t *testing.T) {
 			}
 		}
 	}
-	want := []orm.EnrichGapCall{
+	want := []ormtest.EnrichGapCall{
 		{Kind: orm.BarEnrichLimit, Start: at("2024-06-06 09:30"), Stop: at("2024-06-06 09:32")},
 		// the bar after the close is the next session's first bar
 		{Kind: orm.BarEnrichLimit, Start: at("2024-06-06 14:58"), Stop: at("2024-06-07 09:30")},
@@ -203,7 +205,7 @@ func TestBarBatchEnricherStoresBarsRecordsGapWarnsOnce(t *testing.T) {
 	}
 	// The stored timeframes aggregated from 1m get NULL columns too: the same batches are their gaps, aligned
 	// outward to their bars. On a session calendar the chain is 1m -> 5m -> 15m -> 1h; daily bars are downloaded.
-	wantDerived := []orm.EnrichGapCall{
+	wantDerived := []ormtest.EnrichGapCall{
 		{Kind: "limit:5m", Start: at("2024-06-06 09:30"), Stop: at("2024-06-06 09:35")},
 		{Kind: "limit:15m", Start: at("2024-06-06 09:30"), Stop: at("2024-06-06 09:45")},
 		{Kind: "limit:1h", Start: at("2024-06-06 09:30"), Stop: at("2024-06-06 10:30")},
@@ -234,14 +236,14 @@ func TestBarBatchEnricherStoresBarsRecordsGapWarnsOnce(t *testing.T) {
 
 	// A venue that answers records nothing and warns nothing.
 	*warnings, recorded = nil, nil
-	ok := &orm.EnrichFlakyVenue{Limits: []*banexg.PriceLimit{{Time: at("2024-06-06 00:00"), Upper: 11, Lower: 9, PrevClose: 10}}}
+	ok := &ormtest.EnrichFlakyVenue{Limits: []*banexg.PriceLimit{{Time: at("2024-06-06 00:00"), Upper: 11, Lower: 9, PrevClose: 10}}}
 	good := &barBatchEnricher{
-		storage: storage, enricher: NewBarEnricher(ok, ins, "1m", cal), exs: ins, timeFrame: "1m", cal: cal, tfMS: orm.TestMinMS,
+		storage: storage, enricher: NewBarEnricher(ok, ins, "1m", cal), exs: ins, timeFrame: "1m", cal: cal, tfMS: ormtest.TestMinMS,
 		record: func(kind, tf string, startMS, stopMS int64) *errs.Error {
 			if tf == "1m" {
-				recorded = append(recorded, orm.EnrichGapCall{Kind: kind, Start: startMS, Stop: stopMS})
+				recorded = append(recorded, ormtest.EnrichGapCall{Kind: kind, Start: startMS, Stop: stopMS})
 			} else {
-				derived = append(derived, orm.EnrichGapCall{Kind: kind + ":" + tf, Start: startMS, Stop: stopMS})
+				derived = append(derived, ormtest.EnrichGapCall{Kind: kind + ":" + tf, Start: startMS, Stop: stopMS})
 			}
 			return nil
 		},
@@ -270,17 +272,17 @@ func enrichStockStore(t *testing.T, at func(string) int64) *memEnrichStore {
 // further request.
 func TestRetryBarEnrichGapsFailsThenFillsAndClears(t *testing.T) {
 	const tz = "Asia/Shanghai"
-	cal := orm.TestAShareCalendar(t, 20240101, 20241231)
-	at := func(text string) int64 { return orm.TestCalMS(t, tz, text) }
-	ins := orm.EnrichStockIns()
+	cal := ormtest.TestAShareCalendar(t, 20240101, 20241231)
+	at := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
+	ins := ormtest.EnrichStockIns()
 	store := enrichStockStore(t, at)
 	gap := store.pending[orm.BarEnrichLimit][0]
-	venue := &orm.EnrichFlakyVenue{
+	venue := &ormtest.EnrichFlakyVenue{
 		LimitErr: errs.NewMsg(errs.CodeNetFail, "limits down"),
 		Limits:   []*banexg.PriceLimit{{Time: at("2024-06-06 00:00"), Upper: 11, Lower: 9, PrevClose: 10}},
 	}
 	for attempt := 1; attempt <= 2; attempt++ {
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0))
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0))
 		if err == nil || filled != 0 {
 			t.Fatalf("attempt %d: a failed request must be reported: filled=%d err=%v", attempt, filled, err)
 		}
@@ -293,7 +295,7 @@ func TestRetryBarEnrichGapsFailsThenFillsAndClears(t *testing.T) {
 	}
 
 	venue.LimitErr = nil
-	filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0))
+	filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0))
 	if err != nil || filled != 5 {
 		t.Fatalf("retry: filled=%d err=%v", filled, err)
 	}
@@ -308,16 +310,16 @@ func TestRetryBarEnrichGapsFailsThenFillsAndClears(t *testing.T) {
 			t.Fatalf("bar %s: the venue has no record for that day, got %v", text, bar)
 		}
 	}
-	if len(store.pending[orm.BarEnrichLimit]) != 0 || !reflect.DeepEqual(store.cleared, []orm.EnrichGapCall{{Kind: orm.BarEnrichLimit, Start: gap.Start, Stop: gap.Stop}}) {
+	if len(store.pending[orm.BarEnrichLimit]) != 0 || !reflect.DeepEqual(store.cleared, []ormtest.EnrichGapCall{{Kind: orm.BarEnrichLimit, Start: gap.Start, Stop: gap.Stop}}) {
 		t.Fatalf("gap after the retry: %+v cleared %+v", store.pending, store.cleared)
 	}
 	calls := venue.LimitCalls
-	if filled, err = retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0)); err != nil || filled != 0 || venue.LimitCalls != calls {
+	if filled, err = retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0)); err != nil || filled != 0 || venue.LimitCalls != calls {
 		t.Fatalf("no gap, no request: filled=%d err=%v calls=%d", filled, err, venue.LimitCalls-calls)
 	}
 	// A venue without the capability is never asked and leaves the gap alone.
 	store.pending[orm.BarEnrichLimit] = []orm.MSRange{gap}
-	if filled, err = retryBarEnrichGaps(context.Background(), store, &orm.EnrichPlainVenue{}, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0)); err != nil || filled != 0 || len(store.pending[orm.BarEnrichLimit]) != 1 {
+	if filled, err = retryBarEnrichGaps(context.Background(), store, &ormtest.EnrichPlainVenue{}, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0)); err != nil || filled != 0 || len(store.pending[orm.BarEnrichLimit]) != 1 {
 		t.Fatalf("venue without capability: filled=%d err=%v gaps=%v", filled, err, store.pending)
 	}
 }
@@ -327,10 +329,10 @@ func TestRetryBarEnrichGapsFailsThenFillsAndClears(t *testing.T) {
 // a column write that could not be verified all keep their gap.
 func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 	const tz = "Asia/Shanghai"
-	cal := orm.TestAShareCalendar(t, 20240101, 20241231)
-	at := func(text string) int64 { return orm.TestCalMS(t, tz, text) }
-	ins := orm.EnrichStockIns()
-	venue := &orm.EnrichFlakyVenue{Limits: []*banexg.PriceLimit{
+	cal := ormtest.TestAShareCalendar(t, 20240101, 20241231)
+	at := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
+	ins := ormtest.EnrichStockIns()
+	venue := &ormtest.EnrichFlakyVenue{Limits: []*banexg.PriceLimit{
 		{Time: at("2024-06-06 00:00"), Upper: 11, Lower: 9, PrevClose: 10},
 		{Time: at("2024-06-07 00:00"), Upper: 12, Lower: 10, PrevClose: 11},
 	}}
@@ -342,7 +344,7 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 			{StartMs: at("2024-06-06 15:00"), StopMs: at("2024-06-07 09:30"), HasData: false},
 			// nothing recorded from 2024-06-07 09:30 on: that download did not finish
 		}
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0))
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0))
 		if err != nil || filled != 3 {
 			t.Fatalf("filled=%d err=%v", filled, err)
 		}
@@ -359,7 +361,7 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 		store := enrichStockStore(t, at)
 		store.hidden = true
 		gap := store.pending[orm.BarEnrichLimit][0]
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0))
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0))
 		if err != nil || filled != 0 || len(store.cleared) != 0 || store.pending[orm.BarEnrichLimit][0] != gap {
 			t.Fatalf("an empty read must keep the gap: filled=%d err=%v cleared=%v", filled, err, store.cleared)
 		}
@@ -369,7 +371,7 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 		store := enrichStockStore(t, at)
 		store.writeErr = errs.NewMsg(core.ErrTimeout, "not visible")
 		gap := store.pending[orm.BarEnrichLimit][0]
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0))
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0))
 		if err == nil || err.Code != core.ErrTimeout || filled != 0 || len(store.cleared) != 0 || store.pending[orm.BarEnrichLimit][0] != gap {
 			t.Fatalf("an unverified write must keep the gap: filled=%d err=%v cleared=%v", filled, err, store.cleared)
 		}
@@ -378,11 +380,11 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 	t.Run("pages", func(t *testing.T) {
 		store := enrichStockStore(t, at)
 		gap := store.pending[orm.BarEnrichLimit][0]
-		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 2))
+		filled, err := retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 2))
 		if err != nil || filled != 5 || len(store.pending[orm.BarEnrichLimit]) != 0 {
 			t.Fatalf("filled=%d err=%v pending=%v", filled, err, store.pending)
 		}
-		want := []orm.EnrichGapCall{
+		want := []ormtest.EnrichGapCall{
 			{Kind: orm.BarEnrichLimit, Start: gap.Start, Stop: at("2024-06-06 13:00") + 1},
 			{Kind: orm.BarEnrichLimit, Start: at("2024-06-06 13:00") + 1, Stop: at("2024-06-07 09:30") + 1},
 			{Kind: orm.BarEnrichLimit, Start: at("2024-06-07 09:30") + 1, Stop: gap.Stop},
@@ -396,7 +398,7 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 		// A range holding an exact multiple of the page: the tail is cleared by the page that reads nothing.
 		store = enrichStockStore(t, at)
 		delete(store.bars, at("2024-06-07 09:31"))
-		if filled, err = retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0)); err != nil || filled != 4 || len(store.pending[orm.BarEnrichLimit]) != 0 {
+		if filled, err = retryBarEnrichGaps(context.Background(), store, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0)); err != nil || filled != 4 || len(store.pending[orm.BarEnrichLimit]) != 0 {
 			t.Fatalf("exact pages: filled=%d err=%v pending=%v", filled, err, store.pending)
 		}
 	})
@@ -406,10 +408,10 @@ func TestRetryBarEnrichGapsClearsOnlyVerifiedParts(t *testing.T) {
 // trading day, the day's own settlement and open interest (DayEnd columns) on the daily bar only.
 func TestRetryBarEnrichGapsColumnPlacement(t *testing.T) {
 	const tz = "Asia/Shanghai"
-	cal := orm.EnrichFutureCalendar(t)
-	at := func(text string) int64 { return orm.TestCalMS(t, tz, text) }
+	cal := ormtest.EnrichFutureCalendar(t)
+	at := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
 	ins := &orm.Instrument{ID: 9, Scope: "XSGE", Asset: banexg.AssetFuture, Kind: orm.KindFuture, Symbol: "rb2410", Quote: "CNY"}
-	venue := &orm.EnrichFlakyVenue{Settles: []*banexg.Settlement{
+	venue := &ormtest.EnrichFlakyVenue{Settles: []*banexg.Settlement{
 		{Time: at("2024-06-06 00:00"), Price: 3500, OpenInterest: 100},
 		{Time: at("2024-06-07 00:00"), Price: 3550, OpenInterest: 120},
 	}}
@@ -427,7 +429,7 @@ func TestRetryBarEnrichGapsColumnPlacement(t *testing.T) {
 			at("2024-06-07 14:59"): {},
 		},
 	}
-	if filled, err := retryBarEnrichGaps(context.Background(), minute, venue, ins, "1m", cal, ormStorage.EnrichRetryPage(t, 0)); err != nil || filled != 4 {
+	if filled, err := retryBarEnrichGaps(context.Background(), minute, venue, ins, "1m", cal, storagetest.EnrichRetryPage(t, 0)); err != nil || filled != 4 {
 		t.Fatalf("1m retry: filled=%d err=%v", filled, err)
 	}
 	for ts, bar := range minute.bars {
@@ -455,7 +457,7 @@ func TestRetryBarEnrichGapsColumnPlacement(t *testing.T) {
 		cover:   []*orm.SRange{{StartMs: at("2024-06-01 00:00"), StopMs: at("2024-06-11 00:00"), HasData: true}},
 		bars:    map[int64]map[string]any{at("2024-06-06 00:00"): {}, at("2024-06-07 00:00"): {}},
 	}
-	if filled, err := retryBarEnrichGaps(context.Background(), daily, venue, ins, "1d", cal, ormStorage.EnrichRetryPage(t, 0)); err != nil || filled != 2 {
+	if filled, err := retryBarEnrichGaps(context.Background(), daily, venue, ins, "1d", cal, storagetest.EnrichRetryPage(t, 0)); err != nil || filled != 2 {
 		t.Fatalf("1d retry: filled=%d err=%v", filled, err)
 	}
 	if got, want := daily.bars[at("2024-06-06 00:00")], (map[string]any{orm.FieldSettle: 3500.0, orm.FieldOpenInterest: 100.0}); !reflect.DeepEqual(got, want) {
@@ -469,28 +471,28 @@ func TestRetryBarEnrichGapsColumnPlacement(t *testing.T) {
 // A recorded gap is confirmed against QuestDB's persisted sranges, not the in-process overlay: the wait polls
 // until the WAL shows it, and a timeout is an error that leaves the record alone.
 func TestConfirmBarEnrichGapPollsPersistedRecord(t *testing.T) {
-	poll := ormStorage.QuestScriptedPoll(3)
+	poll := storagetest.QuestScriptedPoll(3)
 	const (
 		sid   = int32(7811)
 		start = int64(1_717_600_000_000)
 		stop  = start + 120_000
 	)
 	table := BarEnrichGapTable(orm.BarEnrichLimit)
-	tq := ormStorage.TestQueries(t, nil, true, poll)
+	tq := storagetest.TestQueries(t, nil, true, poll)
 	srangesCacheUpdateOn(tq, sid, table, "1m", []srangeSpan{{StartMs: start, StopMs: stop, HasData: true}})
 
 	queries := 0
-	db := &orm.VisibilityDBStub{QueryX: func(sql string, args ...interface{}) (pgx.Rows, error) {
+	db := &ormtest.VisibilityDBStub{QueryX: func(sql string, args ...interface{}) (pgx.Rows, error) {
 		queries++
 		if !strings.Contains(sql, "sranges_q") || args[1] != table || args[2] != "1m" {
 			t.Fatalf("unexpected read %s %v", sql, args)
 		}
 		if queries < 3 {
-			return orm.NewInterfaceRows(nil), nil
+			return ormtest.NewInterfaceRows(nil), nil
 		}
-		return orm.QuestGapRows(start, stop, true), nil
+		return ormtest.QuestGapRows(start, stop, true), nil
 	}}
-	if err := confirmBarEnrichGap(context.Background(), ormStorage.QueriesOn(tq.Store, db), sid, "1m", orm.BarEnrichLimit, start, stop, true); err != nil {
+	if err := confirmBarEnrichGap(context.Background(), storagetest.QueriesOn(tq.Store, db), sid, "1m", orm.BarEnrichLimit, start, stop, true); err != nil {
 		t.Fatal(err)
 	}
 	if queries != 3 {
@@ -499,21 +501,21 @@ func TestConfirmBarEnrichGapPollsPersistedRecord(t *testing.T) {
 }
 
 func TestConfirmBarEnrichGapTimeoutKeepsRecord(t *testing.T) {
-	poll := ormStorage.QuestScriptedPoll(2)
+	poll := storagetest.QuestScriptedPoll(2)
 	const (
 		sid   = int32(7812)
 		start = int64(1_717_600_000_000)
 		stop  = start + 120_000
 	)
 	execs := 0
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(string, ...interface{}) (pgconn.CommandTag, error) {
 			execs++
 			return pgconn.CommandTag{}, nil
 		},
-		QueryX: func(string, ...interface{}) (pgx.Rows, error) { return orm.NewInterfaceRows(nil), nil },
+		QueryX: func(string, ...interface{}) (pgx.Rows, error) { return ormtest.NewInterfaceRows(nil), nil },
 	}
-	err := confirmBarEnrichGap(context.Background(), ormStorage.TestQueries(t, db, true, poll), sid, "1m", orm.BarEnrichLimit, start, stop, true)
+	err := confirmBarEnrichGap(context.Background(), storagetest.TestQueries(t, db, true, poll), sid, "1m", orm.BarEnrichLimit, start, stop, true)
 	if err == nil || err.Code != core.ErrTimeout || !strings.Contains(err.Short(), "gap not visible before timeout") {
 		t.Fatalf("want a visibility timeout, got %v", err)
 	}
@@ -522,12 +524,12 @@ func TestConfirmBarEnrichGapTimeoutKeepsRecord(t *testing.T) {
 	}
 	// The clear of a gap is confirmed the same way: a still pending persisted row is a timeout, a known-empty
 	// one is the confirmation.
-	db.QueryX = func(string, ...interface{}) (pgx.Rows, error) { return orm.QuestGapRows(start, stop, true), nil }
-	if err = confirmBarEnrichGap(context.Background(), ormStorage.TestQueries(t, db, true, poll), sid, "1m", orm.BarEnrichLimit, start, stop, false); err == nil || err.Code != core.ErrTimeout {
+	db.QueryX = func(string, ...interface{}) (pgx.Rows, error) { return ormtest.QuestGapRows(start, stop, true), nil }
+	if err = confirmBarEnrichGap(context.Background(), storagetest.TestQueries(t, db, true, poll), sid, "1m", orm.BarEnrichLimit, start, stop, false); err == nil || err.Code != core.ErrTimeout {
 		t.Fatalf("a pending persisted gap is not a confirmed clear: %v", err)
 	}
-	db.QueryX = func(string, ...interface{}) (pgx.Rows, error) { return orm.QuestGapRows(start, stop, false), nil }
-	if err = confirmBarEnrichGap(context.Background(), ormStorage.TestQueries(t, db, true, poll), sid, "1m", orm.BarEnrichLimit, start, stop, false); err != nil {
+	db.QueryX = func(string, ...interface{}) (pgx.Rows, error) { return ormtest.QuestGapRows(start, stop, false), nil }
+	if err = confirmBarEnrichGap(context.Background(), storagetest.TestQueries(t, db, true, poll), sid, "1m", orm.BarEnrichLimit, start, stop, false); err != nil {
 		t.Fatalf("a filled persisted gap confirms the clear: %v", err)
 	}
 	if execs != 0 {
@@ -550,8 +552,8 @@ type questEnrichRetryDB struct {
 	execs        []string
 }
 
-func (d *questEnrichRetryDB) stub() *orm.VisibilityDBStub {
-	return &orm.VisibilityDBStub{
+func (d *questEnrichRetryDB) stub() *ormtest.VisibilityDBStub {
+	return &ormtest.VisibilityDBStub{
 		ExecX: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
 			d.execs = append(d.execs, sql)
 			return pgconn.NewCommandTag("OK"), nil
@@ -561,17 +563,17 @@ func (d *questEnrichRetryDB) stub() *orm.VisibilityDBStub {
 			case strings.Contains(sql, "sranges_q"):
 				if args[1] == BarEnrichGapTable(orm.BarEnrichLimit) {
 					if d.cleared() && d.gapVisible {
-						return orm.QuestGapRows(d.start, d.stop, false), nil
+						return ormtest.QuestGapRows(d.start, d.stop, false), nil
 					}
-					return orm.QuestGapRows(d.start, d.stop, true), nil
+					return ormtest.QuestGapRows(d.start, d.stop, true), nil
 				}
-				return orm.QuestGapRows(d.start-600_000, d.stop+600_000, true), nil
+				return ormtest.QuestGapRows(d.start-600_000, d.stop+600_000, true), nil
 			case strings.Contains(sql, "ORDER BY ts LIMIT"):
 				rows := make([][]any, len(d.bars))
 				for i, ts := range d.bars {
 					rows[i] = []any{ts}
 				}
-				return orm.NewInterfaceRows(rows), nil
+				return ormtest.NewInterfaceRows(rows), nil
 			case strings.HasPrefix(sql, "SELECT cast(\"ts\" as long)/1000, "):
 				d.readBacks++
 				rows := make([][]any, len(d.bars))
@@ -581,7 +583,7 @@ func (d *questEnrichRetryDB) stub() *orm.VisibilityDBStub {
 						rows[i] = []any{ts, 10.0, 11.0, 9.0}
 					}
 				}
-				return orm.NewInterfaceRows(rows), nil
+				return ormtest.NewInterfaceRows(rows), nil
 			}
 			d.t.Fatalf("unexpected query %s", sql)
 			return nil, nil
@@ -592,7 +594,7 @@ func (d *questEnrichRetryDB) stub() *orm.VisibilityDBStub {
 // queries binds a fresh stub of the scripted database to a test storage with the scripted visibility polling.
 func (d *questEnrichRetryDB) Queries() *ormStorage.Queries {
 	if d.q == nil {
-		d.q = ormStorage.TestQueries(d.t, d.stub(), true, d.poll)
+		d.q = storagetest.TestQueries(d.t, d.stub(), true, d.poll)
 	}
 	return d.q
 }
@@ -611,12 +613,12 @@ func (d *questEnrichRetryDB) cleared() bool {
 	return d.Count("INSERT INTO sranges_q") > 0
 }
 
-func newQuestEnrichRetry(t *testing.T, sid int32, checks int) (*questEnrichRetryDB, *orm.Instrument, *orm.EnrichFlakyVenue) {
+func newQuestEnrichRetry(t *testing.T, sid int32, checks int) (*questEnrichRetryDB, *orm.Instrument, *ormtest.EnrichFlakyVenue) {
 	t.Helper()
 	day := int64(1_717_632_000_000) // 2024-06-06 00:00 UTC
-	d := &questEnrichRetryDB{t: t, poll: ormStorage.QuestScriptedPoll(checks), sid: sid, start: day + 60_000, stop: day + 180_000, bars: []int64{day + 60_000, day + 120_000}}
+	d := &questEnrichRetryDB{t: t, poll: storagetest.QuestScriptedPoll(checks), sid: sid, start: day + 60_000, stop: day + 180_000, bars: []int64{day + 60_000, day + 120_000}}
 	ins := &orm.Instrument{ID: sid, Scope: "XGAP", Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: "GAP.X", Quote: "CNY"}
-	venue := &orm.EnrichFlakyVenue{Limits: []*banexg.PriceLimit{{Time: day, Upper: 11, Lower: 9, PrevClose: 10}}}
+	venue := &ormtest.EnrichFlakyVenue{Limits: []*banexg.PriceLimit{{Time: day, Upper: 11, Lower: 9, PrevClose: 10}}}
 	return d, ins, venue
 }
 

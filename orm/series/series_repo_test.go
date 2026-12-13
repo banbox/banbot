@@ -12,15 +12,17 @@ import (
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestSeriesRepoLockedInsertDoesNotReacquireTableReadLock(t *testing.T) {
-	storage := ormStorage.SeriesRepoLeaselessStorage()
+	storage := storagetest.SeriesRepoLeaselessStorage()
 
-	info, sid := orm.NewSeriesRepoTestInfo("series_repo_reentry")
+	info, sid := ormtest.NewSeriesRepoTestInfo("series_repo_reentry")
 	row := &orm.DataRecord{
 		Sid: sid, TimeMS: 1_700_000_000_000, EndMS: 1_700_000_086_400_000,
 		Values: map[string]any{"value": 1.0},
@@ -35,10 +37,10 @@ func TestSeriesRepoLockedInsertDoesNotReacquireTableReadLock(t *testing.T) {
 			unlockRead()
 		}
 	})
-	writerAcquired := ormStorage.QueueTableWriter(t, storage, info.Binding.Table)
+	writerAcquired := storagetest.QueueTableWriter(t, storage, info.Binding.Table)
 
 	var execs, queryRows int
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(_ string, _ ...interface{}) (pgconn.CommandTag, error) {
 			execs++
 			return pgconn.CommandTag{}, nil
@@ -46,9 +48,9 @@ func TestSeriesRepoLockedInsertDoesNotReacquireTableReadLock(t *testing.T) {
 		QueryRowX: func(_ string, _ ...interface{}) pgx.Row {
 			queryRows++
 			if queryRows == 1 {
-				return orm.ScriptedRow{Values: []any{int64(1), int64(1)}}
+				return ormtest.ScriptedRow{Values: []any{int64(1), int64(1)}}
 			}
-			return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+			return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 				*dest[0].(*int32) = row.Sid
 				*dest[1].(*int64) = row.TimeMS
 				*dest[2].(*int64) = row.EndMS
@@ -57,7 +59,7 @@ func TestSeriesRepoLockedInsertDoesNotReacquireTableReadLock(t *testing.T) {
 			}}
 		},
 	}
-	q := storage.NewQueries(db).WithKlineRuntimeOptions(ormStorage.TestKlineOptions(storage))
+	q := storage.NewQueries(db).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
 	done := make(chan bool, 1)
 	go func() {
 		err := (&dbSeriesRepo{}).insertSeriesBatchLocked(context.Background(), q, info, []*orm.DataRecord{row})
@@ -96,18 +98,18 @@ func TestWaitForQuestSeriesCoverageDeletedClassifiesNoRowsAndHardErrors(t *testi
 
 	t.Run("no rows means not yet visible", func(t *testing.T) {
 		calls := 0
-		db := &orm.VisibilityDBStub{QueryX: func(_ string, _ ...interface{}) (pgx.Rows, error) {
+		db := &ormtest.VisibilityDBStub{QueryX: func(_ string, _ ...interface{}) (pgx.Rows, error) {
 			calls++
 			switch calls {
 			case 1:
 				return nil, pgx.ErrNoRows
 			case 2:
-				return &orm.StaleCoveredRows{Idx: -1, StartMS: start, StopMS: stop, KnownEmpty: true}, nil
+				return &ormtest.StaleCoveredRows{Idx: -1, StartMS: start, StopMS: stop, KnownEmpty: true}, nil
 			default:
-				return orm.NewInterfaceRows(nil), nil
+				return ormtest.NewInterfaceRows(nil), nil
 			}
 		}}
-		if err := waitForQuestSeriesCoverageDeletedWithQueries(context.Background(), ormStorage.TestQueries(t, db, true, fastRead), info, sid, start, stop); err != nil {
+		if err := waitForQuestSeriesCoverageDeletedWithQueries(context.Background(), storagetest.TestQueries(t, db, true, fastRead), info, sid, start, stop); err != nil {
 			t.Fatalf("no-row visibility wait: %v", err)
 		}
 		if calls != 3 {
@@ -118,11 +120,11 @@ func TestWaitForQuestSeriesCoverageDeletedClassifiesNoRowsAndHardErrors(t *testi
 	t.Run("marker hard error is not retried", func(t *testing.T) {
 		wantErr := errors.New("sranges marker query failed")
 		calls := 0
-		db := &orm.VisibilityDBStub{QueryX: func(_ string, _ ...interface{}) (pgx.Rows, error) {
+		db := &ormtest.VisibilityDBStub{QueryX: func(_ string, _ ...interface{}) (pgx.Rows, error) {
 			calls++
 			return nil, wantErr
 		}}
-		err := waitForQuestSeriesCoverageDeletedWithQueries(context.Background(), ormStorage.TestQueries(t, db, true, fastRead), info, sid, start, stop)
+		err := waitForQuestSeriesCoverageDeletedWithQueries(context.Background(), storagetest.TestQueries(t, db, true, fastRead), info, sid, start, stop)
 		if !errors.Is(err, wantErr) {
 			t.Fatalf("marker visibility error = %v, want %v", err, wantErr)
 		}
@@ -134,14 +136,14 @@ func TestWaitForQuestSeriesCoverageDeletedClassifiesNoRowsAndHardErrors(t *testi
 	t.Run("coverage hard error is not retried", func(t *testing.T) {
 		wantErr := errors.New("sranges coverage query failed")
 		calls := 0
-		db := &orm.VisibilityDBStub{QueryX: func(_ string, _ ...interface{}) (pgx.Rows, error) {
+		db := &ormtest.VisibilityDBStub{QueryX: func(_ string, _ ...interface{}) (pgx.Rows, error) {
 			calls++
 			if calls == 1 {
-				return &orm.StaleCoveredRows{Idx: -1, StartMS: start, StopMS: stop, KnownEmpty: true}, nil
+				return &ormtest.StaleCoveredRows{Idx: -1, StartMS: start, StopMS: stop, KnownEmpty: true}, nil
 			}
 			return nil, wantErr
 		}}
-		err := waitForQuestSeriesCoverageDeletedWithQueries(context.Background(), ormStorage.TestQueries(t, db, true, fastRead), info, sid, start, stop)
+		err := waitForQuestSeriesCoverageDeletedWithQueries(context.Background(), storagetest.TestQueries(t, db, true, fastRead), info, sid, start, stop)
 		if !errors.Is(err, wantErr) {
 			t.Fatalf("coverage visibility error = %v, want %v", err, wantErr)
 		}
@@ -164,13 +166,13 @@ func TestWaitForQuestSeriesVisibleMatchesExactPendingRow(t *testing.T) {
 	}
 	var gotSQL string
 	var gotArgs []any
-	db := &orm.VisibilityDBStub{QueryRowX: func(sqlText string, args ...interface{}) pgx.Row {
+	db := &ormtest.VisibilityDBStub{QueryRowX: func(sqlText string, args ...interface{}) pgx.Row {
 		if strings.Contains(sqlText, "wal_tables()") {
-			return orm.ScriptedRow{Values: []any{int64(1), int64(1)}}
+			return ormtest.ScriptedRow{Values: []any{int64(1), int64(1)}}
 		}
 		gotSQL = sqlText
 		gotArgs = args
-		return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+		return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 			*dest[0].(*int32) = pending.Sid
 			*dest[1].(*int64) = pending.TimeMS
 			*dest[2].(*int64) = pending.EndMS
@@ -180,7 +182,7 @@ func TestWaitForQuestSeriesVisibleMatchesExactPendingRow(t *testing.T) {
 		}}
 	}}
 
-	if err := waitForQuestSeriesVisible(context.Background(), ormStorage.TestQueries(t, db, true, ormStorage.CompactWaitScript(1)), info, pending.Sid, pending.TimeMS, pending); err != nil {
+	if err := waitForQuestSeriesVisible(context.Background(), storagetest.TestQueries(t, db, true, storagetest.CompactWaitScript(1)), info, pending.Sid, pending.TimeMS, pending); err != nil {
 		t.Fatalf("exact pending row visibility: %v", err)
 	}
 	if strings.Contains(strings.ToLower(gotSQL), "max(") ||
@@ -208,9 +210,9 @@ func TestWaitForQuestSeriesVisibleChecksAllPendingRowsInOneRangeQuery(t *testing
 	queryCalls := 0
 	var gotSQL string
 	var gotArgs []any
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		QueryRowX: func(string, ...interface{}) pgx.Row {
-			return orm.ScriptedRow{Values: []any{int64(1), int64(1)}}
+			return ormtest.ScriptedRow{Values: []any{int64(1), int64(1)}}
 		},
 		QueryX: func(sqlText string, args ...interface{}) (pgx.Rows, error) {
 			queryCalls++
@@ -224,11 +226,11 @@ func TestWaitForQuestSeriesVisibleChecksAllPendingRowsInOneRangeQuery(t *testing
 			} else {
 				rows = append(rows, []any{int32(7), int64(200), int64(300), sql.NullFloat64{Float64: 9, Valid: true}, sql.NullString{String: "ready", Valid: true}})
 			}
-			return orm.NewInterfaceRows(rows), nil
+			return ormtest.NewInterfaceRows(rows), nil
 		},
 	}
 
-	if err := waitForQuestSeriesVisible(context.Background(), ormStorage.TestQueries(t, db, true, ormStorage.CompactWaitScript(2)), info, 7, 200, pending...); err != nil {
+	if err := waitForQuestSeriesVisible(context.Background(), storagetest.TestQueries(t, db, true, storagetest.CompactWaitScript(2)), info, 7, 200, pending...); err != nil {
 		t.Fatalf("all pending rows visibility: %v", err)
 	}
 	if queryCalls != 2 {
@@ -254,24 +256,24 @@ func TestWaitForQuestSeriesVisiblePropagatesHardQueryErrors(t *testing.T) {
 	wantErr := errors.New("series visibility query failed")
 
 	t.Run("wal", func(t *testing.T) {
-		db := &orm.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
-			return orm.ScriptedRow{Err: wantErr}
+		db := &ormtest.VisibilityDBStub{QueryRowX: func(string, ...interface{}) pgx.Row {
+			return ormtest.ScriptedRow{Err: wantErr}
 		}}
-		if err := waitForQuestSeriesVisible(context.Background(), ormStorage.TestQueries(t, db, true, ormStorage.CompactWaitScript(1)), info, 7, 100, pending); !errors.Is(err, wantErr) {
+		if err := waitForQuestSeriesVisible(context.Background(), storagetest.TestQueries(t, db, true, storagetest.CompactWaitScript(1)), info, 7, 100, pending); !errors.Is(err, wantErr) {
 			t.Fatalf("WAL visibility error = %v, want %v", err, wantErr)
 		}
 	})
 
 	t.Run("exact row scan", func(t *testing.T) {
 		calls := 0
-		db := &orm.VisibilityDBStub{QueryRowX: func(sqlText string, _ ...interface{}) pgx.Row {
+		db := &ormtest.VisibilityDBStub{QueryRowX: func(sqlText string, _ ...interface{}) pgx.Row {
 			calls++
 			if strings.Contains(sqlText, "wal_tables()") {
-				return orm.ScriptedRow{Values: []any{int64(1), int64(1)}}
+				return ormtest.ScriptedRow{Values: []any{int64(1), int64(1)}}
 			}
-			return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return wantErr }}
+			return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return wantErr }}
 		}}
-		if err := waitForQuestSeriesVisible(context.Background(), ormStorage.TestQueries(t, db, true, ormStorage.CompactWaitScript(1)), info, 7, 100, pending); !errors.Is(err, wantErr) {
+		if err := waitForQuestSeriesVisible(context.Background(), storagetest.TestQueries(t, db, true, storagetest.CompactWaitScript(1)), info, 7, 100, pending); !errors.Is(err, wantErr) {
 			t.Fatalf("exact row visibility error = %v, want %v", err, wantErr)
 		}
 		if calls != 2 {
@@ -281,9 +283,9 @@ func TestWaitForQuestSeriesVisiblePropagatesHardQueryErrors(t *testing.T) {
 
 	t.Run("range query", func(t *testing.T) {
 		queryCalls := 0
-		db := &orm.VisibilityDBStub{
+		db := &ormtest.VisibilityDBStub{
 			QueryRowX: func(string, ...interface{}) pgx.Row {
-				return orm.ScriptedRow{Values: []any{int64(1), int64(1)}}
+				return ormtest.ScriptedRow{Values: []any{int64(1), int64(1)}}
 			},
 			QueryX: func(string, ...interface{}) (pgx.Rows, error) {
 				queryCalls++
@@ -294,7 +296,7 @@ func TestWaitForQuestSeriesVisiblePropagatesHardQueryErrors(t *testing.T) {
 			pending,
 			{Sid: 7, TimeMS: 200, EndMS: 300, Values: map[string]any{"value": 2.5}},
 		}
-		if err := waitForQuestSeriesVisible(context.Background(), ormStorage.TestQueries(t, db, true, ormStorage.CompactWaitScript(1)), info, 7, 200, rows...); !errors.Is(err, wantErr) {
+		if err := waitForQuestSeriesVisible(context.Background(), storagetest.TestQueries(t, db, true, storagetest.CompactWaitScript(1)), info, 7, 200, rows...); !errors.Is(err, wantErr) {
 			t.Fatalf("range visibility error = %v, want %v", err, wantErr)
 		}
 		if queryCalls != 1 {
@@ -305,27 +307,27 @@ func TestWaitForQuestSeriesVisiblePropagatesHardQueryErrors(t *testing.T) {
 
 func TestSeriesRepoTimescaleRoundTrip(t *testing.T) {
 	testutil.RequireIntegration(t)
-	runSeriesRepoRoundTrip(t, ormStorage.OpenSeriesRepoStorage(t, "timescale"), "timescale")
+	runSeriesRepoRoundTrip(t, storagetest.OpenSeriesRepoStorage(t, "timescale"), "timescale")
 }
 
 func TestSeriesRepoTimescaleRollbackKeepsRowsAndCoverageAtomic(t *testing.T) {
 	testutil.RequireIntegration(t)
-	storage := ormStorage.OpenSeriesRepoStorage(t, "timescale")
+	storage := storagetest.OpenSeriesRepoStorage(t, "timescale")
 
-	info, sid := orm.NewSeriesRepoTestInfo("series_repo_pg_rollback")
+	info, sid := ormtest.NewSeriesRepoTestInfo("series_repo_pg_rollback")
 	ctx := context.Background()
 	repo := &dbSeriesRepo{storage: storage}
 	if err := repo.EnsureSeriesTable(ctx, info); err != nil {
 		t.Fatal(err)
 	}
-	defer ormStorage.CleanupSeriesRepoTestTable(t, storage, info)
+	defer storagetest.CleanupSeriesRepoTestTable(t, storage, info)
 
 	q, conn, err := storage.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	q = q.WithKlineRuntimeOptions(ormStorage.TestKlineOptions(storage))
+	q = q.WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
 	tx, write, txErr := q.Begin(ctx)
 	if txErr != nil {
 		t.Fatal(txErr)
@@ -356,15 +358,15 @@ func TestSeriesRepoTimescaleRollbackKeepsRowsAndCoverageAtomic(t *testing.T) {
 
 func TestSeriesRepoTimescaleWriteRollsBackWhenCoverageFails(t *testing.T) {
 	testutil.RequireIntegration(t)
-	storage := ormStorage.OpenSeriesRepoStorage(t, "timescale")
+	storage := storagetest.OpenSeriesRepoStorage(t, "timescale")
 
-	info, sid := orm.NewSeriesRepoTestInfo("series_repo_pg_coverage_fail")
+	info, sid := ormtest.NewSeriesRepoTestInfo("series_repo_pg_coverage_fail")
 	ctx := context.Background()
 	repo := &dbSeriesRepo{storage: storage}
 	if err := repo.EnsureSeriesTable(ctx, info); err != nil {
 		t.Fatal(err)
 	}
-	defer ormStorage.CleanupSeriesRepoTestTable(t, storage, info)
+	defer storagetest.CleanupSeriesRepoTestTable(t, storage, info)
 
 	row := &orm.DataRecord{Sid: sid + 1, TimeMS: 100, EndMS: 200, Values: map[string]any{"value": 1.0}}
 	if err := repo.WriteSeriesBatch(ctx, info, sid, []*orm.DataRecord{row}); err == nil {
@@ -375,7 +377,7 @@ func TestSeriesRepoTimescaleWriteRollsBackWhenCoverageFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	q = q.WithKlineRuntimeOptions(ormStorage.TestKlineOptions(storage))
+	q = q.WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
 	var count int
 	if err := q.DB.QueryRow(ctx, fmt.Sprintf("SELECT count(*) FROM %s", ormStorage.QuoteIdent(info.Binding.Table))).Scan(&count); err != nil {
 		t.Fatal(err)
@@ -387,13 +389,13 @@ func TestSeriesRepoTimescaleWriteRollsBackWhenCoverageFails(t *testing.T) {
 
 func TestSeriesRepoTimescaleShorterUpsertClearsStaleCoverage(t *testing.T) {
 	testutil.RequireIntegration(t)
-	storage := ormStorage.OpenSeriesRepoStorage(t, "timescale")
+	storage := storagetest.OpenSeriesRepoStorage(t, "timescale")
 
-	info, sid := orm.NewSeriesRepoTestInfo("series_repo_pg_shrink")
+	info, sid := ormtest.NewSeriesRepoTestInfo("series_repo_pg_shrink")
 	ctx := context.Background()
 	repo := NewSeriesRepo(storage)
 	store := NewSeriesStore(repo)
-	defer ormStorage.CleanupSeriesRepoTestTable(t, storage, info)
+	defer storagetest.CleanupSeriesRepoTestTable(t, storage, info)
 	target := &orm.Instrument{ID: sid}
 	row := &orm.DataRecord{Sid: sid, TimeMS: 100, EndMS: 300, Values: map[string]any{"value": 1.0}}
 	if err := store.WriteBatch(ctx, info, target, []*orm.DataRecord{row}); err != nil {
@@ -415,7 +417,7 @@ func TestSeriesRepoTimescaleShorterUpsertClearsStaleCoverage(t *testing.T) {
 
 func TestSeriesRepoQuestDBRoundTrip(t *testing.T) {
 	testutil.RequireIntegration(t)
-	runSeriesRepoRoundTrip(t, ormStorage.OpenSeriesRepoStorage(t, "quest"), "quest")
+	runSeriesRepoRoundTrip(t, storagetest.OpenSeriesRepoStorage(t, "quest"), "quest")
 }
 
 func runSeriesRepoRoundTrip(t *testing.T, storage *ormStorage.Storage, backend string) {
@@ -516,18 +518,18 @@ func runSeriesRepoRoundTrip(t *testing.T, storage *ormStorage.Storage, backend s
 	spans, spanErr := On(q).ListSRanges(ctx, sid, info.Binding.Table, info.TimeFrame,
 		rows[0].TimeMS, rows[len(rows)-1].EndMS)
 	conn.Release()
-	if spanErr != nil || !orm.HasSeriesGap(spans, rows[0].TimeMS, rows[0].EndMS) {
+	if spanErr != nil || !ormtest.HasSeriesGap(spans, rows[0].TimeMS, rows[0].EndMS) {
 		t.Fatalf("deleted gap spans=%+v err=%v", spans, spanErr)
 	}
 	if backend == "quest" {
-		ormStorage.AssertQuestSeriesPhysicalRows(t, storage, info, sid, 1)
+		storagetest.AssertQuestSeriesPhysicalRows(t, storage, info, sid, 1)
 	}
-	ormStorage.CleanupSeriesRepoTestTable(t, storage, info)
+	storagetest.CleanupSeriesRepoTestTable(t, storage, info)
 }
 
 func TestSeriesRepoQuestDBDeleteHidesMiddleHole(t *testing.T) {
 	testutil.RequireIntegration(t)
-	storage := ormStorage.OpenSeriesRepoStorage(t, "quest")
+	storage := storagetest.OpenSeriesRepoStorage(t, "quest")
 	repo := NewSeriesRepo(storage)
 	tableName := fmt.Sprintf("series_repo_quest_hole_%d", time.Now().UnixNano())
 	info := &orm.SeriesInfo{
@@ -547,7 +549,7 @@ func TestSeriesRepoQuestDBDeleteHidesMiddleHole(t *testing.T) {
 	if err := repo.EnsureSeriesTable(ctx, info); err != nil {
 		t.Fatalf("EnsureSeriesTable failed: %v", err)
 	}
-	defer ormStorage.CleanupSeriesRepoTestTable(t, storage, info)
+	defer storagetest.CleanupSeriesRepoTestTable(t, storage, info)
 
 	sid := int32(time.Now().UnixNano() % 1_000_000)
 	startMS := int64(1_700_000_000_000)
@@ -579,11 +581,11 @@ func TestSeriesRepoQuestDBDeleteHidesMiddleHole(t *testing.T) {
 	if len(got) != 2 || got[0].TimeMS != rows[0].TimeMS || got[1].TimeMS != rows[2].TimeMS {
 		t.Fatalf("expected first and third rows after middle delete, got %+v", got)
 	}
-	ormStorage.AssertQuestSeriesPhysicalRows(t, storage, info, sid, 3)
+	storagetest.AssertQuestSeriesPhysicalRows(t, storage, info, sid, 3)
 }
 
 func TestSeriesRepoRejectsInvalidInfo(t *testing.T) {
-	repo := NewSeriesRepo(ormStorage.TestStorage(t, true))
+	repo := NewSeriesRepo(storagetest.TestStorage(t, true))
 	err := repo.EnsureSeriesTable(context.Background(), &orm.SeriesInfo{
 		Name:      "bad",
 		TimeFrame: "1d",

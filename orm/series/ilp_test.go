@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 )
 
@@ -44,13 +45,13 @@ func TestSeriesRowSourceMatchesFamilyColumns(t *testing.T) {
 // BenchmarkInsertBuilderLegacy is the parameterized multi-row INSERT builder the ILP path replaced (SQL text and
 // argument construction only; the statement is not sent).
 func BenchmarkInsertBuilderLegacy(b *testing.B) {
-	rows := orm.IlpBenchRows(500)
-	colsPerRow := len(orm.IlpBenchCols)
+	rows := ormtest.IlpBenchRows(500)
+	colsPerRow := len(ormtest.IlpBenchCols)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
 		var sb strings.Builder
-		sb.WriteString("insert into bar_crypto_1m (" + strings.Join(QuoteSeriesFields(orm.IlpBenchCols), ", ") + ") values ")
+		sb.WriteString("insert into bar_crypto_1m (" + strings.Join(QuoteSeriesFields(ormtest.IlpBenchCols), ", ") + ") values ")
 		args := make([]any, 0, len(rows)*colsPerRow)
 		for k, row := range rows {
 			if k > 0 {

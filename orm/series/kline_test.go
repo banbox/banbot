@@ -9,9 +9,10 @@ import (
 
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
-	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -37,15 +38,15 @@ func TestSyncKlineTFsWithDepsDeclinedDoesNotQuery(t *testing.T) {
 }
 
 func TestSyncKlineTFsWithDepsUnknownPairsDoesNotQueryOrExpandToAll(t *testing.T) {
-	db := &orm.KlineSyncTestDB{}
+	db := &ormtest.KlineSyncTestDB{}
 	factoryCalled := false
 	err := SyncKlineTFsWithDeps(KlineSyncOptions{Pairs: []string{"MISSING/USDT"}}, KlineSyncDeps{
 		Context: context.Background(),
-		Queries: ormStorage.TestQueries(t, db, false),
+		Queries: storagetest.TestQueries(t, db, false),
 		Symbols: []*orm.Instrument{{ID: 1, Scope: "first", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}},
 		ExchangeFactory: func(context.Context, string, string) (banexg.BanExchange, *errs.Error) {
 			factoryCalled = true
-			return &orm.KlineSyncFactoryExchange{}, nil
+			return &ormtest.KlineSyncFactoryExchange{}, nil
 		},
 	}, nil)
 	if err != nil {
@@ -57,11 +58,11 @@ func TestSyncKlineTFsWithDepsUnknownPairsDoesNotQueryOrExpandToAll(t *testing.T)
 }
 
 func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
-	db := &orm.KlineSyncTestDB{}
+	db := &ormtest.KlineSyncTestDB{}
 	var calls []string
 	err := SyncKlineTFsWithDeps(KlineSyncOptions{Force: true}, KlineSyncDeps{
 		Context: context.Background(),
-		Queries: ormStorage.TestQueries(t, db, false),
+		Queries: storagetest.TestQueries(t, db, false),
 		Symbols: []*orm.Instrument{
 			{ID: 1, Scope: "first", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 			{ID: 2, Scope: "second", Kind: orm.KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
@@ -69,7 +70,7 @@ func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 		},
 		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.BanExchange, *errs.Error) {
 			calls = append(calls, exchange+":"+market)
-			return &orm.KlineSyncFactoryExchange{}, nil
+			return &ormtest.KlineSyncFactoryExchange{}, nil
 		},
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "query rejected") {
@@ -85,16 +86,16 @@ func TestSyncKlineTFsWithDepsEnumeratesEveryStoredIdentity(t *testing.T) {
 
 func TestGetKrange(t *testing.T) {
 	testutil.RequireIntegration(t)
-	err := catalog.InitApp()
+	err := catalogtest.InitApp()
 	if err != nil {
 		panic(err)
 	}
-	sess, conn, err := catalog.IntegrationConn(context.Background())
+	sess, conn, err := catalogtest.IntegrationConn(context.Background())
 	if err != nil {
 		panic(err)
 	}
 	defer conn.Release()
-	start, stop := On(sess).GetKlineRange(12, "1m")
+	start, stop := On(sess).GetKlineRange(context.Background(), 12, "1m")
 	log.Info("krange", zap.Int64("start", start), zap.Int64("stop", stop))
 }
 
@@ -155,7 +156,7 @@ func TestBuildQuestKlineAggregateQueryUsesDesignatedSnapshotColumn(t *testing.T)
 }
 
 func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	const table = "bar_crypto_1m"
 	releaseRead, rerr := storage.LockTableRead(context.Background(), table)
@@ -183,13 +184,13 @@ func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	execs := 0
-	db := &orm.VisibilityDBStub{ExecX: func(_ string, _ ...interface{}) (pgconn.CommandTag, error) {
+	db := &ormtest.VisibilityDBStub{ExecX: func(_ string, _ ...interface{}) (pgconn.CommandTag, error) {
 		execs++
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		_, err := On(storage.NewQueries(db).WithKlineRuntimeOptions(ormStorage.TestKlineOptions(storage))).insertKLinesLocked("1m", 7, []*banexg.Kline{{Time: 1_700_000_000_000}})
+		_, err := On(storage.NewQueries(db).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))).insertKLinesLocked(context.Background(), "1m", 7, []*banexg.Kline{{Time: 1_700_000_000_000}})
 		done <- err
 	}()
 	select {
@@ -213,7 +214,7 @@ func TestInsertKLinesLockedDoesNotReacquireTableReadLock(t *testing.T) {
 }
 
 func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	const table = "bar_crypto_1m"
 	releaseRead, rerr := storage.LockTableRead(context.Background(), table)
@@ -241,13 +242,13 @@ func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	execs := 0
-	db := &orm.VisibilityDBStub{ExecX: func(_ string, _ ...interface{}) (pgconn.CommandTag, error) {
+	db := &ormtest.VisibilityDBStub{ExecX: func(_ string, _ ...interface{}) (pgconn.CommandTag, error) {
 		execs++
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}}
 	done := make(chan *errs.Error, 1)
 	go func() {
-		_, err := On(storage.NewQueries(db).WithKlineRuntimeOptions(ormStorage.TestKlineOptions(storage))).insertOHLCVRowsLocked(orm.BarFamilyByName(orm.BarFamilyCrypto), "1m", []*orm.DataSeries{{
+		_, err := On(storage.NewQueries(db).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))).insertOHLCVRowsLocked(context.Background(), orm.BarFamilyByName(orm.BarFamilyCrypto), "1m", []*orm.DataSeries{{
 			Sid: 7, TimeMS: 1_700_000_000_000,
 			Values: map[string]any{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 3.0},
 		}})
@@ -274,7 +275,7 @@ func TestInsertOHLCVRowsLockedDoesNotReacquireTableReadLock(t *testing.T) {
 }
 
 func TestCalcAdjFactorsReturnsExplicitMissingCapabilityError(t *testing.T) {
-	exchange := &orm.AdjustmentUnavailableExchange{
+	exchange := &ormtest.AdjustmentUnavailableExchange{
 		InfoX: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 	}
 	err := CalcAdjFactorsWithExchange(AdjFactorOptions{OutPath: t.TempDir()}, exchange)
@@ -287,7 +288,7 @@ func TestCalcAdjFactorsReturnsExplicitMissingCapabilityError(t *testing.T) {
 }
 
 func TestCalcAdjFactorsUsesAdapterCapability(t *testing.T) {
-	exchange := &orm.AdjustmentProviderExchange{
+	exchange := &ormtest.AdjustmentProviderExchange{
 		InfoX: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 	}
 	if err := CalcAdjFactorsWithExchange(AdjFactorOptions{OutPath: t.TempDir()}, exchange); err != nil {

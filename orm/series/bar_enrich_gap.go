@@ -257,7 +257,7 @@ func (b *barBatchEnricher) Rows(batch []*banexg.Kline) ([]*orm.DataSeries, *errs
 }
 
 // newBarBatchEnricher returns the batch enrichment of a download, nil when there is nothing to enrich.
-func (q Store) NewBarBatchEnricher(exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string, startMS, endMS int64, warned bool) *barBatchEnricher {
+func (q Store) NewBarBatchEnricher(ctx context.Context, exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string, startMS, endMS int64, warned bool) *barBatchEnricher {
 	cal := catalog.On(q.Queries).CalendarOf(exs)
 	enricher := NewBarEnricher(exchange, exs, timeFrame, cal)
 	if enricher == nil {
@@ -268,8 +268,8 @@ func (q Store) NewBarBatchEnricher(exchange banexg.BanExchange, exs *orm.Instrum
 		storage: q.Store, enricher: enricher, exs: exs, timeFrame: timeFrame, cal: cal, tfMS: int64(utils2.TFToSecs(timeFrame)) * 1000,
 		warned: warned, derived: derivedBarTimeframes(cal, timeFrame),
 		record: func(kind, tf string, startMS, stopMS int64) *errs.Error {
-			// Not the download context: the marker of bars about to be stored must not be lost to a cancel.
-			return q.RecordBarEnrichGap(context.Background(), exs.ID, tf, kind, startMS, stopMS)
+			// Not cancelled with the download: the marker of bars about to be stored must not be lost to a cancel.
+			return q.RecordBarEnrichGap(context.WithoutCancel(ctx), exs.ID, tf, kind, startMS, stopMS)
 		},
 	}
 }

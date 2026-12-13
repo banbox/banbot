@@ -177,13 +177,8 @@ func (b questCatalog) AddInstruments(ctx context.Context, q *storage.Queries, st
 			retErr = errors.Join(retErr, fmt.Errorf("release instrument table lease: %w", releaseErr))
 		}
 	}()
-	if err := reconcileSharedSIDReservations(ctx, q, state, allocator); err != nil {
+	if err := reconcileInstrumentRecovery(ctx, q, state, allocator, recoveryRoot); err != nil {
 		return 0, err
-	}
-	for _, root := range recoveryRootsForAllocator(allocator, recoveryRoot) {
-		if err := reconcilePendingExSymbolMarkersLocked(ctx, q, state, root); err != nil {
-			return 0, err
-		}
 	}
 	if err := state.reserveCanonicalSIDs(allocator); err != nil {
 		return 0, err
@@ -193,38 +188,8 @@ func (b questCatalog) AddInstruments(ctx context.Context, q *storage.Queries, st
 		return 0, err
 	}
 	if len(pendingRows) > 0 {
-		sharedMarkerPath, markerPath, markerErr := ensurePendingExSymbolMarkers(
-			q.RecoverySync(), allocator, recoveryRoot, pendingRows)
-		if markerErr != nil {
-			return 0, markerErr
-		}
-		visible, visibleErr := questInstrumentsVisible(ctx, q, pendingRows)
-		if visibleErr != nil {
-			return int64(len(arg)), visibleErr
-		}
-		if !visible {
-			ids := make([]int32, len(pendingRows))
-			for i, row := range pendingRows {
-				ids[i] = row.ID
-			}
-			log.Warn("questdb pending instrument rows still not visible after timeout; retain recovery marker",
-				zap.Int32s("sids", ids), zap.String("marker", markerPath), zap.String("shared_marker", sharedMarkerPath))
-			return int64(len(arg)), errs.NewMsg(core.ErrTimeout,
-				"questdb instrument rows not visible before timeout: sids=%v", ids)
-		}
-		if err := reconcileSharedSIDReservations(ctx, q, state, allocator); err != nil {
-			return int64(len(arg)), err
-		}
-		for _, root := range recoveryRootsForAllocator(allocator, recoveryRoot) {
-			if err := reconcilePendingExSymbolMarkersLocked(ctx, q, state, root); err != nil {
-				return int64(len(arg)), err
-			}
-		}
-		for _, row := range pendingRows {
-			key := orm.InstrumentKey(row.Scope, row.Symbol)
-			if allocator.PendingSID(key) != 0 {
-				return int64(len(arg)), fmt.Errorf("visible instrument SID %d remained pending for logical symbol %s", row.ID, key)
-			}
+		if n, err := settlePendingInstrumentRows(ctx, q, state, allocator, recoveryRoot, int64(len(arg)), pendingRows); err != nil {
+			return n, err
 		}
 	}
 	newArg, err = reuseQuestDBCanonicalSymbols(ctx, q, state, newArg)
@@ -243,6 +208,70 @@ func (b questCatalog) AddInstruments(ctx context.Context, q *storage.Queries, st
 	if err != nil {
 		return 0, err
 	}
+	pendingRows = allocateInstrumentRows(allocator, state, newArg, now)
+	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(ctx, q.RecoverySync(), allocator, recoveryRoot, pendingRows)
+	if err != nil {
+		return 0, err
+	}
+	w := instrumentWrite{rows: pendingRows, markerPath: markerPath, sharedMarkerPath: sharedMarkerPath}
+	if n, err := insertInstrumentRows(ctx, q, w); err != nil {
+		return n, err
+	}
+	return confirmInstrumentRows(ctx, q, state, allocator, w, "instrument", int64(len(newArg)), int64(len(arg)))
+}
+
+// reconcileInstrumentRecovery settles the shared SID reservations and every pending-marker root of the
+// allocator against the instrument table. The caller holds the instrument table lease.
+func reconcileInstrumentRecovery(ctx context.Context, q *storage.Queries, state *Catalog, allocator *SIDAllocator, recoveryRoot string) error {
+	if err := reconcileSharedSIDReservations(ctx, q, state, allocator); err != nil {
+		return err
+	}
+	for _, root := range recoveryRootsForAllocator(allocator, recoveryRoot) {
+		if err := reconcilePendingExSymbolMarkersLocked(ctx, q, state, root); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settlePendingInstrumentRows waits for rows an earlier attempt left pending to become visible, then reconciles
+// the recovery state. A visibility timeout keeps the marker and fails; n is the count the caller reports.
+func settlePendingInstrumentRows(ctx context.Context, q *storage.Queries, state *Catalog, allocator *SIDAllocator,
+	recoveryRoot string, total int64, pendingRows []ExSymbolRecoveryRow) (int64, error) {
+	sharedMarkerPath, markerPath, markerErr := ensurePendingExSymbolMarkers(
+		ctx, q.RecoverySync(), allocator, recoveryRoot, pendingRows)
+	if markerErr != nil {
+		return 0, markerErr
+	}
+	visible, visibleErr := questInstrumentsVisible(ctx, q, pendingRows)
+	if visibleErr != nil {
+		return total, visibleErr
+	}
+	if !visible {
+		ids := make([]int32, len(pendingRows))
+		for i, row := range pendingRows {
+			ids[i] = row.ID
+		}
+		log.Warn("questdb pending instrument rows still not visible after timeout; retain recovery marker",
+			zap.Int32s("sids", ids), zap.String("marker", markerPath), zap.String("shared_marker", sharedMarkerPath))
+		return total, errs.NewMsg(core.ErrTimeout,
+			"questdb instrument rows not visible before timeout: sids=%v", ids)
+	}
+	if err := reconcileInstrumentRecovery(ctx, q, state, allocator, recoveryRoot); err != nil {
+		return total, err
+	}
+	for _, row := range pendingRows {
+		key := orm.InstrumentKey(row.Scope, row.Symbol)
+		if allocator.PendingSID(key) != 0 {
+			return total, fmt.Errorf("visible instrument SID %d remained pending for logical symbol %s", row.ID, key)
+		}
+	}
+	return total, nil
+}
+
+// allocateInstrumentRows gives each new instrument its SID (a pending SID of the same logical symbol wins) and
+// its write timestamp: now plus the row index in microseconds, which is also the row's version.
+func allocateInstrumentRows(allocator *SIDAllocator, state *Catalog, newArg []*orm.Instrument, now time.Time) []ExSymbolRecoveryRow {
 	ids := make([]int32, len(newArg))
 	for i := range newArg {
 		key := orm.InstrumentKey(newArg[i].Scope, newArg[i].Symbol)
@@ -252,48 +281,69 @@ func (b questCatalog) AddInstruments(ctx context.Context, q *storage.Queries, st
 			ids[i] = nextSymbolSID(allocator, state)
 		}
 	}
-	pendingRows = pendingExSymbolRows(newArg, ids)
-	for i := range pendingRows {
-		pendingRows[i].WriteTS = now.Add(time.Duration(i) * time.Microsecond)
+	rows := pendingExSymbolRows(newArg, ids)
+	for i := range rows {
+		rows[i].WriteTS = now.Add(time.Duration(i) * time.Microsecond)
+		rows[i].Ver = rows[i].WriteTS.UnixMicro()
 	}
-	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(q.RecoverySync(), allocator, recoveryRoot, pendingRows)
-	if err != nil {
-		return 0, err
-	}
-	for i := range newArg {
-		pendingRows[i].Ver = pendingRows[i].WriteTS.UnixMicro()
-		if err := insertInstrumentQuest(ctx, q.DB, &pendingRows[i].Instrument, pendingRows[i].WriteTS, false); err != nil {
+	return rows
+}
+
+// instrumentWrite is a batch of instrument rows with the recovery markers that cover it.
+type instrumentWrite struct {
+	rows             []ExSymbolRecoveryRow
+	markerPath       string
+	sharedMarkerPath string
+}
+
+// insertInstrumentRows writes the rows one by one and records each as inserted in both markers. n is the number
+// of rows done when it fails.
+func insertInstrumentRows(ctx context.Context, q *storage.Queries, w instrumentWrite) (int64, error) {
+	for i := range w.rows {
+		if err := insertInstrumentQuest(ctx, q.DB, &w.rows[i].Instrument, w.rows[i].WriteTS, false); err != nil {
 			return int64(i), err
 		}
-		if err := markPendingExSymbolRowInserted(q.RecoverySync(), markerPath, pendingRows[i]); err != nil {
+		if err := markPendingExSymbolRowInserted(q.RecoverySync(), w.markerPath, w.rows[i]); err != nil {
 			return int64(i + 1), err
 		}
-		if err := markPendingExSymbolRowInserted(q.RecoverySync(), sharedMarkerPath, pendingRows[i]); err != nil {
+		if err := markPendingExSymbolRowInserted(q.RecoverySync(), w.sharedMarkerPath, w.rows[i]); err != nil {
 			return int64(i + 1), err
 		}
 	}
-	visible, err := questInstrumentsVisible(ctx, q, pendingRows)
+	return 0, nil
+}
+
+// confirmInstrumentRows waits for the written rows to become visible and only then caches them and drops the
+// recovery markers. A visibility timeout keeps the markers (kind names the write in the error) and fails. okN is
+// the count reported once the rows were written; visErrN the one for a failed visibility read.
+func confirmInstrumentRows(ctx context.Context, q *storage.Queries, state *Catalog, allocator *SIDAllocator,
+	w instrumentWrite, kind string, visErrN, okN int64) (int64, error) {
+	visible, err := questInstrumentsVisible(ctx, q, w.rows)
 	if err != nil {
-		return int64(len(newArg)), err
+		return visErrN, err
 	}
 	if !visible {
-		log.Warn("questdb instrument rows still not visible after timeout; retain recovery marker",
-			zap.Int32s("sids", ids), zap.String("marker", markerPath), zap.String("shared_marker", sharedMarkerPath))
-		return int64(len(arg)), errs.NewMsg(core.ErrTimeout,
-			"questdb instrument rows not visible before timeout: sids=%v", ids)
+		ids := make([]int32, 0, len(w.rows))
+		for _, row := range w.rows {
+			ids = append(ids, row.ID)
+		}
+		log.Warn("questdb "+kind+" rows still not visible after timeout; retain recovery marker",
+			zap.Int32s("sids", ids), zap.String("marker", w.markerPath), zap.String("shared_marker", w.sharedMarkerPath))
+		return okN, errs.NewMsg(core.ErrTimeout,
+			"questdb "+kind+" rows not visible before timeout: sids=%v", ids)
 	}
-	if err := cacheConfirmedQuestExSymbols(ctx, q, state, allocator, pendingRows); err != nil {
-		return int64(len(arg)), err
+	if err := cacheConfirmedQuestExSymbols(ctx, q, state, allocator, w.rows); err != nil {
+		return okN, err
 	}
-	if err := removePendingExSymbolMarkerRows(q.RecoverySync(), markerPath, pendingRows); err != nil {
+	if err := removePendingExSymbolMarkerRows(q.RecoverySync(), w.markerPath, w.rows); err != nil {
 		// Keep the marker when cleanup fails. A later recovery pass can safely
 		// re-check the rows and remove it.
-		return int64(len(arg)), err
+		return okN, err
 	}
-	if err := removeSharedSIDReservations(q.RecoverySync(), allocator, pendingRows); err != nil {
+	if err := removeSharedSIDReservations(q.RecoverySync(), allocator, w.rows); err != nil {
 		// The QuestDB row is confirmed, but retain the shared ledger when its
 		// durable cleanup fails so another writer can reconcile it safely.
-		return int64(len(arg)), err
+		return okN, err
 	}
-	return int64(len(arg)), nil
+	return okN, nil
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banexg"
 )
 
@@ -14,7 +15,7 @@ func TestLoadMarketsUsesGenericContractClassificationForSymbolParams(t *testing.
 	catalog.Cache(&orm.Instrument{
 		ID: 1, Scope: "adapter", Kind: orm.KindPerp, Symbol: "ABC/USDT:USDT", Base: "ABC", Quote: "USDT", Settle: "USDT",
 	})
-	exchange := &orm.MarketLoadArgsExchange{
+	exchange := &ormtest.MarketLoadArgsExchange{
 		InfoX:    &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketLinear},
 		Contract: true,
 	}
@@ -34,7 +35,7 @@ func TestLoadMarketsDoesNotGuessSymbolScopedCapability(t *testing.T) {
 	catalog.Cache(&orm.Instrument{
 		ID: 1, Scope: "adapter", Kind: orm.KindPerp, Symbol: "ABC/USDT:USDT", Base: "ABC", Quote: "USDT", Settle: "USDT",
 	})
-	exchange := &orm.MarketLoadNoSymbolCapabilityExchange{
+	exchange := &ormtest.MarketLoadNoSymbolCapabilityExchange{
 		InfoX:    &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketLinear},
 		Contract: true,
 	}
@@ -51,7 +52,7 @@ func TestLoadMarketsDoesNotPassSymbolsToPopulatedContractLoader(t *testing.T) {
 	catalog.Cache(&orm.Instrument{
 		ID: 1, Scope: "adapter", Kind: orm.KindPerp, Symbol: "ABC/USDT:USDT", Base: "ABC", Quote: "USDT", Settle: "USDT",
 	})
-	exchange := &orm.MarketLoadArgsExchange{
+	exchange := &ormtest.MarketLoadArgsExchange{
 		InfoX:    &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketLinear},
 		Contract: true,
 		Markets:  banexg.MarketMap{"ABC/USDT:USDT": {Symbol: "ABC/USDT:USDT"}},
@@ -72,7 +73,7 @@ func TestLoadMarketsDoesNotInjectSymbolParamsForNonContractMarkets(t *testing.T)
 	catalog.Cache(&orm.Instrument{
 		ID: 1, Scope: "adapter", Kind: orm.KindSpot, Symbol: "ABC/USDT", Base: "ABC", Quote: "USDT",
 	})
-	exchange := &orm.MarketLoadArgsExchange{
+	exchange := &ormtest.MarketLoadArgsExchange{
 		InfoX:    &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot},
 		Contract: false,
 	}

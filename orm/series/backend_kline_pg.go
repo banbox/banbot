@@ -133,64 +133,66 @@ func (pgSeries) GapTimeframesSQL() string {
 	return `SELECT DISTINCT timeframe FROM sranges WHERE sid = $1 AND tbl = $2 AND has_data`
 }
 
-func (pgSeries) KLineTimes(q *storage.Queries, sid int32, tf string, startMs, endMs int64) ([]int64, *errs.Error) {
-	return On(q).getKLineTimesPg(sid, tf, startMs, endMs)
+func (pgSeries) KLineTimes(ctx context.Context, q *storage.Queries, sid int32, tf string, startMs, endMs int64) ([]int64, *errs.Error) {
+	return On(q).getKLineTimesPg(ctx, sid, tf, startMs, endMs)
 }
 
-func (pgSeries) KLineTimeRange(q *storage.Queries, sid int32, tf string) (int64, int64, *errs.Error) {
-	return On(q).getKLineTimeRangePg(sid, tf)
+func (pgSeries) KLineTimeRange(ctx context.Context, q *storage.Queries, sid int32, tf string) (int64, int64, *errs.Error) {
+	return On(q).getKLineTimeRangePg(ctx, sid, tf)
 }
 
-func (pgSeries) KlineNum(q *storage.Queries, sid int32, tf string, start, end int64) int {
-	return On(q).getKLineNumPg(sid, tf, start, end)
+func (pgSeries) KlineNum(ctx context.Context, q *storage.Queries, sid int32, tf string, start, end int64) int {
+	return On(q).getKLineNumPg(ctx, sid, tf, start, end)
 }
 
-func (pgSeries) QueryKlinesRange(q *storage.Queries, sid int32, tf string, startMS, endMS int64) ([]*banexg.Kline, error) {
-	return On(q).queryOHLCVPg(sid, tf, startMS, endMS, 0, false)
+func (pgSeries) QueryKlinesRange(ctx context.Context, q *storage.Queries, sid int32, tf string, startMS, endMS int64) ([]*banexg.Kline, error) {
+	return On(q).queryOHLCVPg(ctx, sid, tf, startMS, endMS, 0, false)
 }
 
-func (pgSeries) QuerySeriesBatch(q *storage.Queries, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, tf string, fields []string,
+func (pgSeries) QuerySeriesBatch(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, tf string, fields []string,
 	startMs, finishEndMS, tfMSecs int64, handle func(int32, []*orm.DataSeries)) *errs.Error {
-	return On(q).querySeriesBatchPg(fam, exsMap, tf, fields, startMs, finishEndMS, tfMSecs, handle)
+	return On(q).querySeriesBatchPg(ctx, fam, exsMap, tf, fields, startMs, finishEndMS, tfMSecs, handle)
 }
 
-func (pgSeries) QuerySeriesRows(q *storage.Queries, exs *orm.Instrument, tf string, fields []string, startMs, finishEndMS int64,
+func (pgSeries) QuerySeriesRows(ctx context.Context, q *storage.Queries, exs *orm.Instrument, tf string, fields []string, startMs, finishEndMS int64,
 	limit int, revRead, boundedReverse bool) ([]*orm.DataSeries, string, *errs.Error) {
-	return On(q).querySeriesRowsPg(exs, tf, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
+	return On(q).querySeriesRowsPg(ctx, exs, tf, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
 }
 
-func (pgSeries) QueryUnfinish(q *storage.Queries, sid int32, tf string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	return On(q).queryUnfinishPg(sid, tf, barStartMS)
+func (pgSeries) QueryUnfinish(ctx context.Context, q *storage.Queries, sid int32, tf string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
+	return On(q).queryUnfinishPg(ctx, sid, tf, barStartMS)
 }
 
-func (pgSeries) SetUnfinish(q *storage.Queries, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
-	return On(q).setUnfinishPg(sid, tf, endMS, bar, options)
+func (pgSeries) SetUnfinish(ctx context.Context, q *storage.Queries, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
+	return On(q).setUnfinishPg(ctx, sid, tf, endMS, bar, options)
 }
 
-func (pgSeries) PurgeKlineUn(q *storage.Queries) *errs.Error { return On(q).purgeKlineUnPg() }
+func (pgSeries) PurgeKlineUn(ctx context.Context, q *storage.Queries) *errs.Error {
+	return On(q).purgeKlineUnPg(ctx)
+}
 
 func (pgSeries) DelKLineUn(ctx context.Context, q *storage.Queries, sid int32, tf string) *errs.Error {
 	return On(q).delKLineUnPg(ctx, sid, tf)
 }
 
-func (pgSeries) DelistMS(q *storage.Queries, sid int32, _ *orm.Instrument) (int64, *errs.Error) {
-	return On(q).getDelistMSPg(sid)
+func (pgSeries) DelistMS(ctx context.Context, q *storage.Queries, sid int32, _ *orm.Instrument) (int64, *errs.Error) {
+	return On(q).getDelistMSPg(ctx, sid)
 }
 
-func (pgSeries) AggregateBars(q *storage.Queries, job *aggJob) *errs.Error {
+func (pgSeries) AggregateBars(ctx context.Context, q *storage.Queries, job *aggJob) *errs.Error {
 	if !job.cal.Full() {
 		// time_bucket cannot express session-anchored bars: aggregate in Go, as on QuestDB.
-		return On(q).refreshAggSessionPg(job.item, job.exs, job.cal, job.aggStart, job.endMS, job.aggFrom)
+		return On(q).refreshAggSessionPg(ctx, job.item, job.exs, job.cal, job.aggStart, job.endMS, job.aggFrom)
 	}
-	saveStart, saveEnd, err := On(q).refreshAggPg(job.exs.BarFamily(), job.item, job.sid, job.aggStart, job.endMS, job.aggFrom, job.delistMS)
+	saveStart, saveEnd, err := On(q).refreshAggPg(ctx, job.exs.BarFamily(), job.item, job.sid, job.aggStart, job.endMS, job.aggFrom, job.delistMS)
 	if err != nil || saveStart == 0 || saveEnd <= saveStart {
 		return err
 	}
-	return On(q).RepairKlineRangeFromPhysical(job.sid, job.item.TimeFrame, saveStart, saveEnd)
+	return On(q).RepairKlineRangeFromPhysical(ctx, job.sid, job.item.TimeFrame, saveStart, saveEnd)
 }
 
-func (pgSeries) DelBarTableSids(q *storage.Queries, fam *orm.BarFamily, tf string, delSids map[int32]bool) *errs.Error {
-	return On(q).delKLinesPgBySid(fam.Table(tf), delSids)
+func (pgSeries) DelBarTableSids(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, delSids map[int32]bool) *errs.Error {
+	return On(q).delKLinesPgBySid(ctx, fam.Table(tf), delSids)
 }
 
 func (pgSeries) HoleDetectionCovered(*storage.Queries, *orm.Instrument, string, int64, int64) bool {
@@ -205,8 +207,8 @@ func (pgSeries) BeginInsert(ctx context.Context, q *storage.Queries) (*InsertUni
 	return &InsertUnit{Write: write, tx: tx}, nil
 }
 
-func (pgSeries) InsertRows(q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error) {
-	return On(q).insertOHLCVRowsLocked(fam, tf, rows)
+func (pgSeries) InsertRows(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error) {
+	return On(q).insertOHLCVRowsLocked(ctx, fam, tf, rows)
 }
 
 func (pgSeries) InsertRowsLocked(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error) {
@@ -245,8 +247,8 @@ func (pgSeries) AddInsKline(ctx context.Context, q *storage.Queries, arg AddInsK
 	return On(q).addInsKlinePg(ctx, arg, ts)
 }
 
-func (pgSeries) RecoverPendingIns(_ context.Context, q *storage.Queries, job *orm.InsKline) (bool, *errs.Error) {
-	return On(q).recoverPendingInsPg(job)
+func (pgSeries) RecoverPendingIns(ctx context.Context, q *storage.Queries, job *orm.InsKline) (bool, *errs.Error) {
+	return On(q).recoverPendingInsPg(ctx, job)
 }
 
 func (pgSeries) InsertGrace(*storage.Queries) time.Duration { return 0 }

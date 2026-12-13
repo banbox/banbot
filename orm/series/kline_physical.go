@@ -293,15 +293,22 @@ func (q Store) InspectPhysicalKlineCoverageWithStorageStart(ctx context.Context,
 	return q.inspectPhysicalKlineCoverage(ctx, exs, requestedTF, startMS, stopMS, storageStartMS)
 }
 
-func (q Store) inspectPhysicalKlineCoverage(ctx context.Context, exs *orm.Instrument, requestedTF string,
-	startMS, stopMS, auditedStorageStartMS int64,
-) (*PhysicalKlineManifest, *errs.Error) {
-	if q.Queries == nil || exs == nil || exs.ID <= 0 || startMS <= 0 || stopMS <= startMS {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "physical K-line coverage input is incomplete")
-	}
-	if err := q.SeriesBackend().PhysicalManifestSupport(); err != nil {
-		return nil, err
-	}
+// physicalCoveragePlan is the audit window of one inspection: the manifest with everything known before the rows
+// are read, and the table to scan.
+type physicalCoveragePlan struct {
+	base          PhysicalKlineManifest
+	fam           *orm.BarFamily
+	table         string
+	storageStepMS int64
+}
+
+// planPhysicalKlineCoverage resolves the storage timeframe, the epoch-grid bounds and the manifest of an
+// inspection of exs, without touching the database. A window that holds no tradable range is returned as a
+// finished NonApplicable manifest. fullCalendar says whether exs trades round the clock (the manifest reasons on
+// the fixed-length epoch grid and covers no other instrument).
+func planPhysicalKlineCoverage(exs *orm.Instrument, requestedTF string, startMS, stopMS, auditedStorageStartMS int64,
+	fullCalendar bool,
+) (*physicalCoveragePlan, *errs.Error) {
 	storageTF, err := physicalKlineStorage(requestedTF)
 	if err != nil {
 		return nil, err
@@ -312,8 +319,7 @@ func (q Store) inspectPhysicalKlineCoverage(ctx context.Context, exs *orm.Instru
 	storageStepMS := int64(utils2.TFToSecs(storageTF) * 1000)
 	_, consumerOffsetSecs := utils2.GetTfAlignOrigin(int(consumerStepMS / 1000))
 	consumerOffsetMS := int64(consumerOffsetSecs * 1000)
-	// The manifest reasons on the fixed-length epoch grid: it covers round-the-clock instruments only.
-	if !catalog.On(q.Queries).CalendarOf(exs).Full() {
+	if !fullCalendar {
 		return nil, errs.NewMsg(errs.CodeNotSupport, "physical K-line manifest requires a round-the-clock instrument: %s", exs.Symbol)
 	}
 	storageOffsetMS := int64(0)
@@ -329,7 +335,8 @@ func (q Store) inspectPhysicalKlineCoverage(ctx context.Context, exs *orm.Instru
 		}
 	}
 	startMS, stopMS = bounds.storageStart, bounds.storageStop
-	base := PhysicalKlineManifest{
+	plan := &physicalCoveragePlan{fam: fam, table: table, storageStepMS: storageStepMS}
+	plan.base = PhysicalKlineManifest{
 		SID: exs.ID, Exchange: exs.Scope, Asset: exs.Asset, Kind: exs.Kind, Inverse: exs.Inverse, Family: fam.Name,
 		Symbol: exs.Symbol, Combined: exs.Combined, RequestedTF: requestedTF, StorageTF: storageTF, Table: table,
 		RequestedStart: requestedStart, RequestedEnd: requestedStop,
@@ -339,24 +346,30 @@ func (q Store) inspectPhysicalKlineCoverage(ctx context.Context, exs *orm.Instru
 		ListMS: exs.ListMs, DelistMS: exs.DelistMs, BoundaryReason: bounds.reason,
 	}
 	if stopMS <= startMS {
-		base.NonApplicable = true
-		base.BoundaryReason = "no_tradable_range"
-		base.TimestampSHA256 = hex.EncodeToString(sha256.New().Sum(nil))
+		plan.base.NonApplicable = true
+		plan.base.BoundaryReason = "no_tradable_range"
+		plan.base.TimestampSHA256 = hex.EncodeToString(sha256.New().Sum(nil))
 		emptyData := sha256.New()
 		_, _ = emptyData.Write([]byte("banbot-physical-kline-data-v1\x00"))
-		base.DataSHA256 = hex.EncodeToString(emptyData.Sum(nil))
-		return &base, nil
+		plan.base.DataSHA256 = hex.EncodeToString(emptyData.Sum(nil))
 	}
+	return plan, nil
+}
 
+// scanPhysicalKlineRows streams the stored timestamps and values of the planned window through the collector and
+// completes the manifest with the digests and the missing steps.
+func (q Store) scanPhysicalKlineRows(ctx context.Context, sid int32, plan *physicalCoveragePlan) (*PhysicalKlineManifest, *errs.Error) {
+	base, fam := plan.base, plan.fam
+	startMS, stopMS := base.StartMS, base.StopMS
 	rows, queryErr := q.DB.Query(ctx, fmt.Sprintf(
 		"SELECT time,%s FROM %s WHERE sid=$1 AND time >= $2 AND time < $3 ORDER BY time",
-		strings.Join(QuoteSeriesFields(fam.FieldNames()), ","), storage.QuoteIdent(table)),
-		exs.ID, startMS, stopMS)
+		strings.Join(QuoteSeriesFields(fam.FieldNames()), ","), storage.QuoteIdent(plan.table)),
+		sid, startMS, stopMS)
 	if queryErr != nil {
 		return nil, storage.NewDbErr(core.ErrDbReadFail, queryErr)
 	}
 	defer rows.Close()
-	collector := newPhysicalKlineCollector(startMS, stopMS, storageStepMS)
+	collector := newPhysicalKlineCollector(startMS, stopMS, plan.storageStepMS)
 	floats := make([]*float64, len(fam.Fields))
 	ints := make([]*int64, len(fam.Fields))
 	var timestamp int64
@@ -389,9 +402,29 @@ func (q Store) inspectPhysicalKlineCoverage(ctx context.Context, exs *orm.Instru
 		return nil, storage.NewDbErr(core.ErrDbReadFail, rowsErr)
 	}
 	firstMS, lastMS, rowCount, missing, timestampDigest, dataDigest := collector.finish()
-	expected := (stopMS - startMS) / storageStepMS
+	expected := (stopMS - startMS) / plan.storageStepMS
 	base.FirstMS, base.LastMS, base.RowCount, base.ExpectedRows = firstMS, lastMS, rowCount, expected
 	base.Missing, base.TimestampSHA256, base.DataSHA256 = missing, timestampDigest, dataDigest
 	base.Complete = rowCount == expected && len(missing) == 0
 	return &base, nil
+}
+
+func (q Store) inspectPhysicalKlineCoverage(ctx context.Context, exs *orm.Instrument, requestedTF string,
+	startMS, stopMS, auditedStorageStartMS int64,
+) (*PhysicalKlineManifest, *errs.Error) {
+	if q.Queries == nil || exs == nil || exs.ID <= 0 || startMS <= 0 || stopMS <= startMS {
+		return nil, errs.NewMsg(errs.CodeParamInvalid, "physical K-line coverage input is incomplete")
+	}
+	if err := q.SeriesBackend().PhysicalManifestSupport(); err != nil {
+		return nil, err
+	}
+	plan, err := planPhysicalKlineCoverage(exs, requestedTF, startMS, stopMS, auditedStorageStartMS,
+		catalog.On(q.Queries).CalendarOf(exs).Full())
+	if err != nil {
+		return nil, err
+	}
+	if plan.base.NonApplicable {
+		return &plan.base, nil
+	}
+	return q.scanPhysicalKlineRows(ctx, exs.ID, plan)
 }

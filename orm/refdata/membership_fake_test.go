@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -105,7 +106,7 @@ func (db *memFakeDB) Exec(_ context.Context, sql string, args ...interface{}) (p
 	switch {
 	case strings.HasPrefix(sql, "INSERT INTO "+membershipTableQ+" (ts,grp,sid,start_ms,end_ms,weight,is_deleted)"):
 		db.log = append(db.log, "exec "+membershipTableQ)
-		lits := orm.AdjFakeRowLiterals(sql)
+		lits := ormtest.AdjFakeRowLiterals(sql)
 		if !db.quest || len(lits)*6 != len(args) {
 			return pgconn.CommandTag{}, errors.New("membership insert: rows and arguments do not match")
 		}
@@ -156,13 +157,13 @@ func (db *memFakeDB) Query(_ context.Context, sql string, args ...interface{}) (
 			}
 		}
 		if best == nil || best.deleted {
-			return orm.NewFakeRows(nil), nil
+			return ormtest.NewFakeRows(nil), nil
 		}
 		vals := []any{best.state.ThroughMS, best.state.SnapshotMS, best.state.UpdatedMS}
 		if db.quest {
 			vals = append(vals, false)
 		}
-		return orm.NewFakeRows([][]any{vals}), nil
+		return ormtest.NewFakeRows([][]any{vals}), nil
 	}
 	table := membershipTablePg
 	if db.quest {
@@ -175,19 +176,19 @@ func (db *memFakeDB) Query(_ context.Context, sql string, args ...interface{}) (
 		if row.deleted && (!db.quest || strings.Contains(sql, "coalesce(is_deleted, false) = false")) {
 			return false
 		}
-		if m := orm.MemFakeGroupArg.FindStringSubmatch(sql); m != nil {
+		if m := ormtest.MemFakeGroupArg.FindStringSubmatch(sql); m != nil {
 			n, _ := strconv.Atoi(m[1])
 			if row.Group != args[n-1].(string) {
 				return false
 			}
 		}
-		if m := orm.MemFakeGroupIn.FindStringSubmatch(sql); m != nil && !strings.Contains(","+m[1]+",", ",'"+row.Group+"',") {
+		if m := ormtest.MemFakeGroupIn.FindStringSubmatch(sql); m != nil && !strings.Contains(","+m[1]+",", ",'"+row.Group+"',") {
 			return false
 		}
-		if m := orm.MemFakeSidList.FindStringSubmatch(sql); m != nil && !strings.Contains(","+m[1]+",", fmt.Sprintf(",%d,", row.Sid)) {
+		if m := ormtest.MemFakeSidList.FindStringSubmatch(sql); m != nil && !strings.Contains(","+m[1]+",", fmt.Sprintf(",%d,", row.Sid)) {
 			return false
 		}
-		if m := orm.MemFakeAtArg.FindStringSubmatch(sql); m != nil {
+		if m := ormtest.MemFakeAtArg.FindStringSubmatch(sql); m != nil {
 			n, _ := strconv.Atoi(m[1])
 			if !row.Covers(args[n-1].(int64)) {
 				return false
@@ -221,7 +222,7 @@ func (db *memFakeDB) Query(_ context.Context, sql string, args ...interface{}) (
 	if strings.HasPrefix(sql, "SELECT DISTINCT sid") {
 		sort.Slice(out, func(i, j int) bool { return out[i][0].(int32) < out[j][0].(int32) })
 	}
-	return orm.NewFakeRows(out), nil
+	return ormtest.NewFakeRows(out), nil
 }
 
 func (db *memFakeDB) QueryRow(_ context.Context, sql string, args ...interface{}) pgx.Row {
@@ -236,9 +237,9 @@ func (db *memFakeDB) QueryRow(_ context.Context, sql string, args ...interface{}
 			}
 			writer = 6
 		}
-		return orm.FakeRow{Vals: []any{int64(7), writer, db.walSuspended[table]}}
+		return ormtest.FakeRow{Vals: []any{int64(7), writer, db.walSuspended[table]}}
 	case strings.HasPrefix(sql, "SELECT coalesce(cast(max(ts) as long), 0) FROM"):
-		return orm.FakeRow{Vals: []any{int64(0)}}
+		return ormtest.FakeRow{Vals: []any{int64(0)}}
 	case strings.HasPrefix(sql, "SELECT max(ts) FROM "+membershipTableQ+" WHERE grp = $1"):
 		db.rowProbes++
 		if db.applyAfter >= 0 && db.rowProbes > db.applyAfter {
@@ -250,7 +251,7 @@ func (db *memFakeDB) QueryRow(_ context.Context, sql string, args ...interface{}
 				maxTS = v.ts
 			}
 		}
-		return orm.FakeRow{Vals: []any{maxTS}}
+		return ormtest.FakeRow{Vals: []any{maxTS}}
 	case strings.HasPrefix(sql, "SELECT max(ts) FROM "+membershipSyncTableQ+" WHERE grp = $1"):
 		db.markProbe++
 		if !db.holdMarks && db.applyAfter >= 0 && db.markProbe > db.applyAfter {
@@ -262,9 +263,9 @@ func (db *memFakeDB) QueryRow(_ context.Context, sql string, args ...interface{}
 				maxTS = v.ts
 			}
 		}
-		return orm.FakeRow{Vals: []any{maxTS}}
+		return ormtest.FakeRow{Vals: []any{maxTS}}
 	}
-	return orm.FakeRow{Err: errors.New("unexpected QueryRow: " + sql)}
+	return ormtest.FakeRow{Err: errors.New("unexpected QueryRow: " + sql)}
 }
 
 func (db *memFakeDB) CopyFrom(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
@@ -276,7 +277,7 @@ func (db *memFakeDB) CopyFrom(context.Context, pgx.Identifier, []string, pgx.Cop
 func newMemTestQueries(t *testing.T, quest bool, waitChecks int) (*ormStorage.Queries, *memFakeDB) {
 	t.Helper()
 	db := newMemFakeDB(quest)
-	storage := ormStorage.TestStorage(t, quest, ormStorage.WithScriptedPoll(waitChecks))
+	storage := storagetest.TestStorage(t, quest, storagetest.WithScriptedPoll(waitChecks))
 	storage.TestDB = db
 	return storage.NewQueries(db), db
 }

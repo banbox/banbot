@@ -12,7 +12,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
-	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
@@ -23,7 +24,7 @@ func TestQueriesSetAggRulesUpdatesExplicitStateOnly(t *testing.T) {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			storage := ormStorage.TestStorage(t, questDB)
+			storage := storagetest.TestStorage(t, questDB)
 			defaultState := NewCatalog()
 
 			const sid = int32(7)
@@ -31,7 +32,7 @@ func TestQueriesSetAggRulesUpdatesExplicitStateOnly(t *testing.T) {
 			explicitState.Cache(&orm.Instrument{
 				ID: sid, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", AggRules: "old",
 			})
-			db := &orm.SetAggRulesDBStub{Item: &orm.Instrument{
+			db := &ormtest.SetAggRulesDBStub{Item: &orm.Instrument{
 				ID: sid, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", AggRules: "old",
 			}}
 
@@ -135,7 +136,7 @@ func TestQueriesSetListMSUpdatesExplicitStateOnly(t *testing.T) {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			storage := ormStorage.TestStorage(t, questDB)
+			storage := storagetest.TestStorage(t, questDB)
 			defaultState := NewCatalog()
 
 			const sid = int32(7)
@@ -144,7 +145,7 @@ func TestQueriesSetListMSUpdatesExplicitStateOnly(t *testing.T) {
 				ID: sid, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 				ListMs: 10, DelistMs: 20,
 			})
-			db := &orm.SetAggRulesDBStub{Item: &orm.Instrument{
+			db := &ormtest.SetAggRulesDBStub{Item: &orm.Instrument{
 				ID: sid, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 				ListMs: 10, DelistMs: 20,
 			}}
@@ -175,8 +176,8 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			storage := ormStorage.TestStorage(t, questDB)
-			db := &orm.SidAllocDBStub{HideMax: true, QueryDelay: time.Millisecond, ExecDelay: time.Millisecond}
+			storage := storagetest.TestStorage(t, questDB)
+			db := &ormtest.SidAllocDBStub{HideMax: true, QueryDelay: time.Millisecond, ExecDelay: time.Millisecond}
 			allocator := NewSIDAllocatorForStorage("test:"+t.Name(), config.DataDir)
 
 			const count = 16
@@ -229,12 +230,12 @@ func TestMaxSIDQueryScanErrorsStopAllocation(t *testing.T) {
 			name = "questdb"
 		}
 		t.Run(name, func(t *testing.T) {
-			storage := ormStorage.TestStorage(t, questDB)
+			storage := storagetest.TestStorage(t, questDB)
 			state := NewCatalog()
 			if err := BindExSymbolRecoveryDir(state, t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
-			db := &orm.SidAllocDBStub{MaxErr: errors.New("max scan failed")}
+			db := &ormtest.SidAllocDBStub{MaxErr: errors.New("max scan failed")}
 			_, err := On(storage.NewQueries(db)).WithCatalog(state).AddInstruments(context.Background(), []*orm.Instrument{{
 				Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 			}})
@@ -288,13 +289,13 @@ func TestAddInstrumentsAcceptsSeveralScopes(t *testing.T) {
 }
 
 func TestAddSymbolsPgCachesStoredConflictIdentity(t *testing.T) {
-	storage := ormStorage.TestStorage(t, false)
+	storage := storagetest.TestStorage(t, false)
 
 	stored := orm.Instrument{
 		ID: 7, Scope: "test", Asset: banexg.AssetCrypto, Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 		Combined: true, ListMs: 11, DelistMs: 22, AggRules: `{"price":"last"}`,
 	}
-	db := &orm.SidAllocDBStub{
+	db := &ormtest.SidAllocDBStub{
 		MaxID:      7,
 		Items:      map[int32]orm.Instrument{7: stored},
 		Identities: map[string]int32{orm.InstrumentKey(stored.Scope, stored.Symbol): 7},
@@ -320,7 +321,7 @@ func TestAddSymbolsPgCachesStoredConflictIdentity(t *testing.T) {
 }
 
 func TestAddSymbolsRejectsReservationCanonicalMetadataConflict(t *testing.T) {
-	storage := ormStorage.TestStorage(t, false)
+	storage := storagetest.TestStorage(t, false)
 
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), t.TempDir())
 	state := NewCatalogWithAllocatorForVenue(allocator, "test")
@@ -329,7 +330,7 @@ func TestAddSymbolsRejectsReservationCanonicalMetadataConflict(t *testing.T) {
 	if got := allocator.reserveSID(orm.InstrumentKey(old.Scope, old.Symbol), old.ID); got != old.ID {
 		t.Fatalf("initial reservation = %d, want %d", got, old.ID)
 	}
-	db := &orm.SidAllocDBStub{}
+	db := &ormtest.SidAllocDBStub{}
 
 	n, err := On(storage.NewQueries(db)).WithCatalog(state).AddInstruments(context.Background(), []*orm.Instrument{{
 		Scope: old.Scope, Kind: old.Kind, Symbol: old.Symbol, Base: old.Base, Quote: old.Quote, ListMs: 22,
@@ -533,7 +534,7 @@ func TestSharedAllocatorNextSIDIsAtomicAcrossStates(t *testing.T) {
 }
 
 func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true, ormStorage.WithScriptedPoll(1))
+	storage := storagetest.TestStorage(t, true, storagetest.WithScriptedPoll(1))
 	dataDir := t.TempDir()
 
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -545,7 +546,7 @@ func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
 	if err := BindExSymbolRecoveryDir(second, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	db := &orm.SidAllocDBStub{HideMax: true}
+	db := &ormtest.SidAllocDBStub{HideMax: true}
 	arg := []*orm.Instrument{{Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}
 	if n, err := On(storage.NewQueries(db)).WithCatalog(first).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("first AddSymbols = (%d, %v)", n, err)
@@ -565,11 +566,11 @@ func TestAddSymbolsReusesSharedReservationBeforeHiddenWalRow(t *testing.T) {
 }
 
 func TestConcurrentAddSymbolsSameIdentityUsesOneSharedSID(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
-	db := &orm.SidAllocDBStub{HideMax: true, QueryDelay: time.Millisecond, ExecDelay: time.Millisecond}
+	db := &ormtest.SidAllocDBStub{HideMax: true, QueryDelay: time.Millisecond, ExecDelay: time.Millisecond}
 	arg := []*orm.Instrument{{Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}
 
 	const workers = 16
@@ -610,7 +611,7 @@ func TestConcurrentAddSymbolsSameIdentityUsesOneSharedSID(t *testing.T) {
 }
 
 func TestAddSymbolsSameIdentityAcrossRecoveryRootsReusesSharedSID(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	reservationDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), reservationDir)
@@ -625,7 +626,7 @@ func TestAddSymbolsSameIdentityAcrossRecoveryRootsReusesSharedSID(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	db := &orm.SidAllocDBStub{HideMax: true}
+	db := &ormtest.SidAllocDBStub{HideMax: true}
 	arg := []*orm.Instrument{{Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}
 	if n, err := On(storage.NewQueries(db)).WithCatalog(first).AddInstruments(context.Background(), arg); err != nil || n != 1 {
 		t.Fatalf("first root AddSymbols = (%d, %v), want one symbol", n, err)

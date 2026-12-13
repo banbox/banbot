@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestHubClosedOrdersAreArchivedOnceToTradesDatabase(t *testing.T) {
 	}
 	history := func() []*ormo.InOutOrder {
 		t.Helper()
-		sess, conn, err := f.rt.Orders.Conn(false)
+		sess, conn, err := f.rt.Orders.Conn(context.Background(), false)
 		if err != nil {
 			t.Fatal(err)
 		}

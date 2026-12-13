@@ -51,7 +51,7 @@ func TestNormalizeArgsIsIdempotent(t *testing.T) {
 }
 
 func TestMigrateLegacyArgsRewritesStoredRows(t *testing.T) {
-	qu, conn, err := ormu.ConnAt(testReg(t), filepath.Join(t.TempDir(), "banpub.db"))
+	qu, conn, err := ormu.ConnAt(context.Background(), testReg(t), filepath.Join(t.TempDir(), "banpub.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -14,13 +15,13 @@ import (
 
 // Venue greeks are stored as an ordinary 1m series keyed by the option; values travel as DataSeries.Values.
 func TestOptGreeksSeriesRows(t *testing.T) {
-	c := catalog.ChainCatalog(t)
+	c := catalogtest.ChainCatalog(t)
 	opt := c.BySID(10)
-	venue := &orm.GreekVenue{List: []*banexg.OptionGreeks{
+	venue := &ormtest.GreekVenue{List: []*banexg.OptionGreeks{
 		{Symbol: opt.Symbol, TimeStamp: 600123, Delta: 0.52, Gamma: 0.01, Vega: 12.1, Theta: -4.3, Rho: 8.9, MarkIV: 0.31, MarkPrice: 4.76, Underlying: 100, BidIV: math.NaN()},
 		{Symbol: "unknown", TimeStamp: 600000},
 	}}
-	repo := &orm.StubStoreRepo{}
+	repo := &ormtest.StubStoreRepo{}
 	n, err := SyncOptGreeks(context.Background(), series.NewSeriesStore(repo), venue, []*orm.Instrument{opt, nil})
 	if err != nil || n != 1 || repo.InsertCalls != 1 {
 		t.Fatalf("sync: %d %v", n, err)
@@ -32,7 +33,7 @@ func TestOptGreeksSeriesRows(t *testing.T) {
 	if v, ok := rec.Values[FieldGreekBidIV]; !ok || v != nil {
 		t.Fatalf("a NaN greek is a NULL: %v %v", v, ok)
 	}
-	if _, err := FetchOptGreeksRecords(&orm.RefBareVenue{}, []*orm.Instrument{opt}); err == nil || err.Code != errs.CodeNotSupport {
+	if _, err := FetchOptGreeksRecords(&ormtest.RefBareVenue{}, []*orm.Instrument{opt}); err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("a venue without greeks: %v", err)
 	}
 }

@@ -1,4 +1,4 @@
-package storage
+package storage_test
 
 import (
 	"context"
@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestQuestSeriesReadLockUsesCancellationWithoutContextValues(t *testing.T) {
-	storage := TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 	root := storage.ProcessLockRoot()
 
 	releaseExclusive, acquired, err := qdbx.TryLock(root, "series_context_test", qdbx.LockExclusive)
@@ -27,14 +29,14 @@ func TestQuestSeriesReadLockUsesCancellationWithoutContextValues(t *testing.T) {
 
 	base, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = storage.LockTableRead(orm.ContextWithoutValues{Context: base}, "series_context_test")
+	_, err = storage.LockTableRead(ormtest.ContextWithoutValues{Context: base}, "series_context_test")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("read lock error = %v, want context.Canceled", err)
 	}
 }
 
 func TestQuestSeriesReadLockWaitsForQueuedTableWriter(t *testing.T) {
-	storage := SeriesRepoLeaselessStorage()
+	storage := storagetest.SeriesRepoLeaselessStorage()
 
 	const table = "series_repo_concurrent_lock"
 	unlockRead, err := storage.TableLocks().Read(context.Background(), table, nil)
@@ -47,7 +49,7 @@ func TestQuestSeriesReadLockWaitsForQueuedTableWriter(t *testing.T) {
 			unlockRead()
 		}
 	})
-	writerAcquired := QueueTableWriter(t, storage, table)
+	writerAcquired := storagetest.QueueTableWriter(t, storage, table)
 
 	type readLockResult struct {
 		unlock func()
@@ -93,7 +95,7 @@ func TestBuildSeriesRewriteSQLPreservesSnapshotColumnOrder(t *testing.T) {
 	}
 	last := -1
 	for _, column := range columns {
-		index := strings.Index(got, QuoteIdent(column.Name))
+		index := strings.Index(got, storage.QuoteIdent(column.Name))
 		if index <= last {
 			t.Fatalf("rewrite SQL lost snapshot column order at %q: %s", column.Name, got)
 		}

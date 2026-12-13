@@ -168,7 +168,7 @@ func (te *toolMarketEnv) waitGone(ins *orm.Instrument, tf string) {
 	defer release()
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		start, stop := series.On(q).GetKlineRange(ins.ID, tf)
+		start, stop := series.On(q).GetKlineRange(context.Background(), ins.ID, tf)
 		if start == 0 && stop == 0 {
 			return
 		}
