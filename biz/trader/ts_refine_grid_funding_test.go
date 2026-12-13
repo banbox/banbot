@@ -614,6 +614,7 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 //  3. An equal-notional 1:1 long + short hedge held over the same interval has exact zero net funding drift
 //     on both order profits and wallet settlement;
 //  4. Inverse contracts skip approximate funding and tag funding_skipped=inverse;
+//  5. BTLegacyApproxFunding=true preserves legacy unilateral long-only charging for regression comparisons.
 func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 	if core.BtFeatureLevel < 15 {
 		t.Fatalf("expected BtFeatureLevel >= 15, got %d", core.BtFeatureLevel)
@@ -625,7 +626,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		baseMS = int64(1_704_067_200_000)
 	)
 
-	runHedgeScenario := func(t *testing.T, aprPct float64) (longOd, shortOd *ormo.InOutOrder, finalWallet float64) {
+	runHedgeScenario := func(t *testing.T, aprPct float64, legacyUnilateral bool) (longOd, shortOd *ormo.InOutOrder, finalWallet float64) {
 		t.Helper()
 		coreState, err := core.NewState(nil)
 		if err != nil {
@@ -644,15 +645,16 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		}
 
 		cfg := config.NewSpecWithDirs(&config.Config{
-			Name:          "ts-funding-sym",
-			Markets:       config.SingleMarket("crypto", "binance", banexg.MarketLinear),
-			BaseCurrency:  "USDT",
-			StakeAmount:   1000,
-			Leverage:      5,
-			BTNetCost:     0,
-			BTFundingApr:  aprPct,
-			WalletAmounts: map[string]float64{"USDT": 10_000},
-			Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
+			Name:                  "ts-funding-sym",
+			Markets:               config.SingleMarket("crypto", "binance", banexg.MarketLinear),
+			BaseCurrency:          "USDT",
+			StakeAmount:           1000,
+			Leverage:              5,
+			BTNetCost:             0,
+			BTFundingApr:          aprPct,
+			BTLegacyApproxFunding: legacyUnilateral,
+			WalletAmounts:         map[string]float64{"USDT": 10_000},
+			Accounts:              map[string]*config.AccountConfig{"default": {Leverage: 5}},
 		}, t.TempDir(), "")
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 		deps := &biz.RuntimeDeps{
@@ -708,7 +710,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 
 	t.Run("positive baseline rate: long pays, short receives, 1:1 hedge has zero net drift", func(t *testing.T) {
 		// 1000 USDT * 36.5%/yr * (10 / 365) yr = 10.0 USDT
-		longOd, shortOd, finalWallet := runHedgeScenario(t, 36.5)
+		longOd, shortOd, finalWallet := runHedgeScenario(t, 36.5, false)
 		if math.Abs(longOd.GetInfoFloat64("funding")-10.0) > 1e-9 || math.Abs(longOd.Profit-(-10.0)) > 1e-9 {
 			t.Fatalf("long funding=%v profit=%v, want +10.0 and -10.0", longOd.GetInfoFloat64("funding"), longOd.Profit)
 		}
@@ -726,7 +728,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 	})
 
 	t.Run("negative baseline rate: long receives, short pays, 1:1 hedge has zero net drift", func(t *testing.T) {
-		longOd, shortOd, finalWallet := runHedgeScenario(t, -36.5)
+		longOd, shortOd, finalWallet := runHedgeScenario(t, -36.5, false)
 		if math.Abs(longOd.GetInfoFloat64("funding")-(-10.0)) > 1e-9 || math.Abs(longOd.Profit-10.0) > 1e-9 {
 			t.Fatalf("long negative-APR funding=%v profit=%v, want -10.0 and +10.0", longOd.GetInfoFloat64("funding"), longOd.Profit)
 		}
@@ -735,6 +737,19 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 		}
 		if math.Abs(finalWallet-10_000.0) > 1e-9 {
 			t.Fatalf("negative-APR 1:1 hedge final wallet = %.8f, want 10000.00000000", finalWallet)
+		}
+	})
+
+	t.Run("legacy unilateral flag preserves pre-level-15 long-only funding", func(t *testing.T) {
+		longOd, shortOd, finalWallet := runHedgeScenario(t, 36.5, true)
+		if math.Abs(longOd.GetInfoFloat64("funding")-10.0) > 1e-9 || math.Abs(longOd.Profit-(-10.0)) > 1e-9 {
+			t.Fatalf("legacy long funding=%v profit=%v, want +10.0 and -10.0", longOd.GetInfoFloat64("funding"), longOd.Profit)
+		}
+		if shortOd.GetInfoFloat64("funding") != 0 || shortOd.Profit != 0 {
+			t.Fatalf("legacy short funding=%v profit=%v, want 0 and 0", shortOd.GetInfoFloat64("funding"), shortOd.Profit)
+		}
+		if math.Abs(finalWallet-9_990.0) > 1e-9 {
+			t.Fatalf("legacy unilateral hedge wallet = %.8f, want 9990.0", finalWallet)
 		}
 	})
 

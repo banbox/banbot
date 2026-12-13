@@ -11,8 +11,8 @@ import (
 // rita round1: four-quadrant slippage direction check + range/limit/TP behaviour (053).
 func TestRitaSlippageQuadrants(t *testing.T) {
 	const startMS = int64(1_700_000_040_000)
-	p := OHLCProfile{SlippageBps: 10}
-	p0 := OHLCProfile{}
+	p := OHLCProfile{LegacyIntrabar: true, SlippageBps: 10}
+	p0 := OHLCProfile{LegacyIntrabar: true}
 	bar := &orm.SeriesOHLCV{Time: startMS, Open: 100, High: 110, Low: 90, Close: 105}
 	// pending market orders: long open (buy), long close (sell), short open (sell), short close (buy)
 	for _, c := range []struct {
@@ -29,7 +29,7 @@ func TestRitaSlippageQuadrants(t *testing.T) {
 	}
 	// stop entry (market) buy with gap-up open above trigger: fills at open*(1+bp), never at the better trigger
 	gapUp := &orm.SeriesOHLCV{Time: startMS, Open: 120, High: 125, Low: 118, Close: 121}
-	g, ok := p.MatchPending(gapUp, OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, Enter: true, Stop: 119, CreateAt: startMS}, 60, 15)
+	g, ok := p.MatchPending(gapUp, OHLCOrder{OrderType: banexg.OdTypeMarket, IsBuy: true, Enter: true, Stop: 110, CreateAt: startMS}, 60, 15)
 	if !ok || math.Abs(g.Price-120*1.001) > 1e-9 {
 		t.Errorf("buy-stop gap: ok=%v price=%v", ok, g.Price)
 	}

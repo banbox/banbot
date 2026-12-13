@@ -95,7 +95,8 @@ func BindRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 			deps.Orders.BindTradesPath(filepath.Join(deps.Config.DataDir(), fmt.Sprintf("orders_%s.db", cfg.Name)))
 		}
 		deps.Orders.BindExecutionOptions(ormo.ExecutionOptions{
-			StrictBacktest: deps.StrictBacktest(),
+			StrictBacktest:     deps.StrictBacktest(),
+			LegacyOrderMetrics: deps.StrictHistoricalReplay() && cfg.BTLegacyOrderMetrics,
 		})
 	}
 	for account := range deps.Accounts.Map() {

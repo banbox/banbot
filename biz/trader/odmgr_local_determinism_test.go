@@ -33,12 +33,12 @@ func (e *deterministicFillExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}
 }
 
-func TestNonStrictFillPendingOrdersUsesStableBusinessOrder(t *testing.T) {
-	testFillPendingOrdersUsesStableBusinessOrder(t, false)
+func TestLegacyFillPendingOrdersUsesStableBusinessOrder(t *testing.T) {
+	testFillPendingOrdersUsesStableBusinessOrder(t, true, false)
 }
 
 func TestDeterministicFillPendingOrdersUsesStableBusinessOrder(t *testing.T) {
-	testFillPendingOrdersUsesStableBusinessOrder(t, true)
+	testFillPendingOrdersUsesStableBusinessOrder(t, false, true)
 }
 
 func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.T) {
@@ -52,6 +52,7 @@ func TestFrozenReplayFillPendingOrdersPreservesSuppliedBusinessOrder(t *testing.
 	testBackTest = true
 	testEnvReal = false
 	testLive = false
+	testCfg.BTLegacyWallet = true
 	testCfg.BTStrict = true
 	testCfg.BTNoKlineDownload = true
 	testCfg.Pairs = []string{"DETERMINISTIC/USDT"}
@@ -124,7 +125,7 @@ func TestFrozenReplayMapRescanCanonicalizesOrder(t *testing.T) {
 	}
 }
 
-func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, deterministic bool) {
+func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, legacy, deterministic bool) {
 	oldBackTest := testBackTest
 	oldEnvReal := testEnvReal
 	oldLiveMode := testLive
@@ -132,7 +133,11 @@ func testFillPendingOrdersUsesStableBusinessOrder(t *testing.T, deterministic bo
 	testBackTest = true
 	testEnvReal = false
 	testLive = false
+	testCfg.BTLegacyWallet = legacy
 	testCfg.BTStrict = deterministic
+	if legacy {
+		testCfg.BTLegacyWallet = true
+	}
 	t.Cleanup(func() {
 		testBackTest = oldBackTest
 		testEnvReal = oldEnvReal
@@ -188,7 +193,7 @@ func TestDeterministicExitAndFillUsesStableBusinessOrder(t *testing.T) {
 	oldEnvReal, oldLiveMode := testEnvReal, testLive
 	oldData := testCfg
 	testBackTest, testEnvReal, testLive = true, false, false
-	testCfg.BTStrict = true
+	testCfg.BTLegacyWallet, testCfg.BTStrict = false, true
 	exchange, prices, clock, orderState := deterministicOrderRuntime()
 	prices.SetBarPriceAt(clock.TimeMS(), deterministicInstrument(), 100)
 	t.Cleanup(func() {

@@ -77,7 +77,7 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 - `max_open_orders`、`max_simul_open`：全局最大未平仓数；同一 bar 最大同时开单数
 - `order_bar_max`(500)：回测查找"开始前未平仓订单"向前模拟的最大 bar 数
 - `bt_net_cost`(15 秒)：回测下单延迟（模拟滑点）
-- `bt_strict`、`bt_no_kline_download`：回测严格模式开关
+- `bt_strict`、`bt_no_kline_download`、`bt_legacy_intrabar`、`bt_legacy_order_metrics`、`bt_legacy_wallet_price`：回测严格/旧版行为开关
 - `close_on_stuck`(20 分钟)：实盘超时无K线则全部平仓
 - `fatal_stop`、`fatal_stop_hours`(8)：全局亏损熔断
 - `accounts.<acc>`：`stake_rate stake_pct leverage max_stake_amt max_pair max_open_orders no_trade`；下单场所 `venue`（全部市场只有一个下单场所时可省略）；密钥 `prod`/`test: {api_key, api_secret}`
@@ -472,7 +472,7 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
 - `Short bool`：true 做空，默认做多
 - `OrderType int`：`core.OrderType*`；`Limit>0` 且未指定时自动为限价
 - `Limit float64`：限价入场价（仅设 `Limit>0` 为限价单；与 `Stop>0` 同设为 `Stop-Limit` 触发限价单：价格触及 `Stop` 后以 `Limit` 挂限价单）
-- `Stop float64`：触发价：做多价格涨到才触发（做空相反）；未设 `Limit` 且已越过时按限价处理（`Limit=Stop`）
+- `Stop float64`：触发价：做多价格涨到才触发（做空相反）；未设 `Limit` 且已越过时按限价处理（`Limit=Stop`）；回测 `bt_legacy_intrabar` 下已越过的纯突破单按当前价入场
 - `OCOGroup string`：OCO（One-Cancels-the-Other）挂单组名；同一 `(Account, Symbol, Strategy, OCOGroup)` 内任一待入场挂单成交后，自动撤销同组其余未成交挂单（同一 bar 内多空双向突破挂单按 OHLC 路径先后触发）
 - `CostRate float64`：开单倍率，默认 1（乘基准金额）
 - `RiskRate float64`：单笔账户权益风险比例 `[0, 1]`（如 `0.01` 表示触发止损最多亏损当前 `Wallet().Equity()` 的 1%）；未指定 `Amount`/`LegalCost` 且解析出有效止损时自动按止损距离计算 `LegalCost`
@@ -689,7 +689,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 
 ## 6. 回测与实盘差异
 - 成交时间：回测=下单时间+`bt_net_cost` 秒（默认15）；实盘=交易所回报（模拟盘本地撮合）。
-- 价格路径：回测依 `refine_tf` 或 1m 数据；实盘为实时行情。
+- 价格路径：回测依 `refine_tf` 或 1m 数据；`bt_legacy_intrabar` 回退旧版 bar 内路径；实盘为实时行情。
 - 历史缺口：`bt_no_kline_download` 禁止隐式下载；`historical_coverage` 配置覆盖检查。
 - `bt_strict: true` 固定关键执行顺序（可复现，可能较慢），仅回测。
 - 实盘请求下一根K线到达前未处理→丢弃并 WARN；bar 过期后的入场被跳过（`bar expired`）。

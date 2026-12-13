@@ -581,8 +581,12 @@ func (o *SimBroker) FillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.Da
 	return affectNum, 0, nil
 }
 
+func StopEntryTriggeredWith(isBuy bool, trigger, low, high float64, legacyIntrabar bool) bool {
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).StopEntryTriggered(isBuy, trigger, low, high)
+}
+
 func (o *SimBroker) CutSeriesFromRate(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64) *orm.SeriesOHLCV {
-	return (sim.OHLCProfile{}).CutBar(bar, tfMSecs, rate)
+	return CutSeriesFromRateWithLegacy(bar, tfMSecs, rate, o.LegacyIntrabarEnabled())
 }
 
 func (o *SimBroker) withSimFillContext(od *ormo.InOutOrder, fillPrice float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64, fn func()) {
@@ -956,10 +960,10 @@ func (o *SimBroker) TryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, t
 	curBar := bar
 	curAfterRate := afterRate
 	origProgressRate := afterRate
-	// curStartRate is the position of curBar's open inside origBar. The remainder of the bar is matched, and the
-	// profile reports rates relative to that remainder.
+	// curStartRate is the position of curBar's open inside origBar. Without the legacy intrabar path the remainder
+	// of the bar is matched, and the profile reports rates relative to that remainder.
 	curStartRate := 0.0
-	if afterRate > 0 {
+	if !o.LegacyIntrabarEnabled() && afterRate > 0 {
 		curBar = o.CutSeriesFromRate(origBar, tfMSecs, afterRate)
 		curStartRate, curAfterRate = afterRate, 0
 	}
@@ -1055,9 +1059,13 @@ func (o *SimBroker) TryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, t
 				if err != nil {
 					return err
 				}
-				origProgressRate = profile.MarketRate(origBar, fill.TriggerPrice, od.Short, true, origProgressRate)
-				curBar = o.CutSeriesFromRate(origBar, tfMSecs, origProgressRate)
-				curStartRate, curAfterRate = origProgressRate, 0
+				if o.LegacyIntrabarEnabled() {
+					curAfterRate = fill.Rate
+				} else {
+					origProgressRate = profile.MarketRate(origBar, fill.TriggerPrice, od.Short, true, origProgressRate)
+					curBar = o.CutSeriesFromRate(origBar, tfMSecs, origProgressRate)
+					curStartRate, curAfterRate = origProgressRate, 0
+				}
 				continue
 			}
 			err := o.LocalExit(od, fill.TimeMS, exitTag, fill.Price, "", fill.OrderType)
@@ -1400,12 +1408,24 @@ func getPendingSub(od *ormo.InOutOrder) *ormo.ExOrder {
 }
 
 func (o *SimBroker) SimMarketPrice(bar *orm.SeriesOHLCV, rate float64) float64 {
-	start, _, _ := (sim.OHLCProfile{}).PriceRange(bar, rate)
-	return start
+	return SimMarketPriceWithLegacy(bar, rate, o.LegacyIntrabarEnabled())
 }
 
 func (o *SimBroker) SimMarketRate(bar *orm.SeriesOHLCV, price float64, isBuy, isTrigger bool, minRate float64) float64 {
-	return (sim.OHLCProfile{}).MarketRate(bar, price, isBuy, isTrigger, minRate)
+	return SimMarketRateWithLegacy(bar, price, isBuy, isTrigger, minRate, o.LegacyIntrabarEnabled())
+}
+
+func SimMarketPriceWithLegacy(bar *orm.SeriesOHLCV, rate float64, legacyIntrabar bool) float64 {
+	start, _, _ := (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).PriceRange(bar, rate)
+	return start
+}
+
+func CutSeriesFromRateWithLegacy(bar *orm.SeriesOHLCV, tfMSecs int64, rate float64, legacyIntrabar bool) *orm.SeriesOHLCV {
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).CutBar(bar, tfMSecs, rate)
+}
+
+func SimMarketRateWithLegacy(bar *orm.SeriesOHLCV, price float64, isBuy, isTrigger bool, minRate float64, legacyIntrabar bool) float64 {
+	return (sim.OHLCProfile{LegacyIntrabar: legacyIntrabar}).MarketRate(bar, price, isBuy, isTrigger, minRate)
 }
 
 func makeLocalAfterEnter(o *SimBroker) FuncHandleIOrder {
@@ -1423,7 +1443,7 @@ func makeLocalAfterEnter(o *SimBroker) FuncHandleIOrder {
 
 // ohlcProfile builds the backtest matching profile (intrabar path + 053 slippage) from this runtime's config.
 func (o *SimBroker) ohlcProfile() sim.OHLCProfile {
-	var p sim.OHLCProfile
+	p := sim.OHLCProfile{LegacyIntrabar: o.LegacyIntrabarEnabled()}
 	if !o.IsBacktest() {
 		return p
 	}

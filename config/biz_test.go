@@ -189,8 +189,11 @@ func TestRunPolicyToYamlRoundTrip(t *testing.T) {
 func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 	temperature := 0.25
 	orig := &Config{
-		CloseOnStuck:      7,
-		BTNoKlineDownload: true,
+		CloseOnStuck:         7,
+		BTLegacyIntrabar:     true,
+		BTLegacyOrderMetrics: true,
+		BTLegacyWallet:       true,
+		BTNoKlineDownload:    true,
 		HistoricalCoverage: &HistoricalCoverageConfig{
 			BaselineEndMS: 200,
 			Bars: map[string]map[string][]HistoricalCoverageRange{
@@ -213,7 +216,8 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 	}
 
 	clone := orig.Clone()
-	if clone.CloseOnStuck != orig.CloseOnStuck || !clone.BTNoKlineDownload ||
+	if clone.CloseOnStuck != orig.CloseOnStuck || !clone.BTLegacyIntrabar || !clone.BTLegacyOrderMetrics ||
+		!clone.BTLegacyWallet || !clone.BTNoKlineDownload ||
 		clone.HistoricalCoverage == nil ||
 		clone.NTPLangCode != orig.NTPLangCode ||
 		clone.ShowLangCode != orig.ShowLangCode || clone.TimeFrames != orig.TimeFrames ||

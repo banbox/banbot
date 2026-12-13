@@ -14,8 +14,8 @@ import (
 	"github.com/banbox/banexg"
 )
 
-func TestItemWalletUsedIsStableAcrossMapLayouts(t *testing.T) {
-	enableBacktestReplay(t)
+func TestLegacyItemWalletUsedIsStableAcrossMapLayouts(t *testing.T) {
+	enableLegacyWalletReplay(t)
 
 	want := (float64(1) + 1) + 1e16
 	entries := []struct {
@@ -46,8 +46,8 @@ func TestItemWalletUsedIsStableAcrossMapLayouts(t *testing.T) {
 
 // The balances of a wallet without a ledger are converted by the instruments quoting each currency in the base
 // currency and summed in currency order: the huge opposite amounts cancel before the small one is added.
-func TestWalletLegalValuesUseStableCoinOrder(t *testing.T) {
-	enableBacktestReplay(t)
+func TestLegacyWalletLegalValuesUseStableCoinOrder(t *testing.T) {
+	enableLegacyWalletReplay(t)
 	testCfg.BaseCurrency = "USDT"
 	wallets := &account.VenueBalances{Items: map[string]*account.ItemWallet{
 		"DET_A": {Coin: "DET_A", Available: 1e16},
@@ -65,7 +65,7 @@ func TestWalletLegalValuesUseStableCoinOrder(t *testing.T) {
 	biz.BindWalletOf(wallets, deps)
 	for range 100 {
 		if got := wallets.AvaLegal(nil); got != 1 {
-			t.Fatalf("wallet total = %v, want 1", got)
+			t.Fatalf("legacy wallet total = %v, want 1", got)
 		}
 	}
 	if missing := wallets.Unpriced(); len(missing) != 0 {
@@ -73,7 +73,7 @@ func TestWalletLegalValuesUseStableCoinOrder(t *testing.T) {
 	}
 }
 
-func enableBacktestReplay(t *testing.T) {
+func enableLegacyWalletReplay(t *testing.T) {
 	t.Helper()
 	originalData := testCfg
 	originalBacktest := testBackTest
@@ -82,15 +82,17 @@ func enableBacktestReplay(t *testing.T) {
 		testBackTest = originalBacktest
 	})
 	testBackTest = true
+	testCfg.BTLegacyWallet = true
 }
 
 // A position of the simulated account is valued at the last price its instrument traded at, however old: a
 // back-test mark does not expire (a held position is never dropped from the account value). Without any
 // price the value is unavailable and says what is missing; it is never reported as 0 or -1.
 func TestLedgerMarkKeepsLastBarPriceAndReportsMissingMark(t *testing.T) {
-	{
+	for _, legacy := range []bool{false, true} {
 		ins := ledgerInsForTest(1, "HELD-VALUATION/USDT", orm.KindSpot)
-		rig := newLedgerRigForTest(t, &config.Config{WalletAmounts: map[string]float64{"USDT": 1000}}, ins)
+		// bt_legacy_wallet_price no longer changes the valuation
+		rig := newLedgerRigForTest(t, &config.Config{BTLegacyWallet: legacy, WalletAmounts: map[string]float64{"USDT": 1000}}, ins)
 		wallets := rig.wallets
 		ledger := wallets.Ledger()
 		li, err := ledger.Instrument(ins.ID)
@@ -103,34 +105,34 @@ func TestLedgerMarkKeepsLastBarPriceAndReportsMissingMark(t *testing.T) {
 		}
 		value, err := wallets.Value()
 		if err != nil || value.Available || !slices.Equal(value.MissingMarks, []string{li.Id}) {
-			t.Fatalf("value without a mark = %+v (err %v), want unavailable with the missing mark", value, err)
+			t.Fatalf("legacy=%v: value without a mark = %+v (err %v), want unavailable with the missing mark", legacy, value, err)
 		}
 		if missing := wallets.Unpriced(); !slices.Equal(missing, []string{ins.Symbol}) {
-			t.Fatalf("unpriced = %v, want [%s]", missing, ins.Symbol)
+			t.Fatalf("legacy=%v: unpriced = %v, want [%s]", legacy, missing, ins.Symbol)
 		}
 		if equity, known := wallets.Equity(); known || equity != 1000 {
-			t.Fatalf("equity without a mark = %v (known %v), want the last known 1000 flagged unknown", equity, known)
+			t.Fatalf("legacy=%v: equity without a mark = %v (known %v), want the last known 1000 flagged unknown", legacy, equity, known)
 		}
 		if due, valued := wallets.LiquidationDue(); due || !valued {
-			t.Fatalf("spot account liquidation = %v (valued %v)", due, valued)
+			t.Fatalf("legacy=%v: spot account liquidation = %v (valued %v)", legacy, due, valued)
 		}
 
 		rig.at(rig.deps.Clock.TimeMS(), ins, 40)
 		ledger.Ver++ // prices changed outside the order manager's bar feed
 		if got := wallets.TotalLegal(nil, false); got != 1000 {
-			t.Fatalf("total at cost = %v, want 1000", got)
+			t.Fatalf("legacy=%v: total at cost = %v, want 1000", legacy, got)
 		}
 		if got := wallets.TotalLegal(nil, true); got != 900 {
-			t.Fatalf("total at the mark = %v, want 500 cash + 10 x 40", got)
+			t.Fatalf("legacy=%v: total at the mark = %v, want 500 cash + 10 x 40", legacy, got)
 		}
 		// far beyond the expiry of a quoted price: the holding keeps its last bar price
 		rig.deps.Clock.AdvanceMS(marketstate.PriceExpireMS*10 + 1)
 		ledger.Ver++
 		if got, known := wallets.Equity(); !known || got != 900 {
-			t.Fatalf("stale held position must keep its last bar price: got %v (known %v), want 900", got, known)
+			t.Fatalf("legacy=%v: stale held position must keep its last bar price: got %v (known %v), want 900", legacy, got, known)
 		}
 		if missing := wallets.Unpriced(); len(missing) != 0 {
-			t.Fatalf("unpriced after expiry = %v", missing)
+			t.Fatalf("legacy=%v: unpriced after expiry = %v", legacy, missing)
 		}
 	}
 }

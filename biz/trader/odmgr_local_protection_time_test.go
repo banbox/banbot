@@ -31,8 +31,9 @@ func (*protectionTimeExchange) CalcMaintMargin(string, float64) (float64, *errs.
 func TestProtectionFillAfterMidBarEntryIsNotBackdated(t *testing.T) {
 	const startMS = int64(1_700_000_040_000)
 	const symbol = "OHLC/USDT:USDT"
-	{
+	for _, legacy := range []bool{false, true} {
 		mgr := setupLocalCleanupTest(t, true, false)
+		mgr.RuntimeCfg.LegacyIntrabar = legacy
 		if err := mgr.Symbols.SetInstruments([]*orm.Instrument{ledgerInsForTest(1, symbol, orm.KindPerp)}); err != nil {
 			t.Fatal(err)
 		}
@@ -55,10 +56,10 @@ func TestProtectionFillAfterMidBarEntryIsNotBackdated(t *testing.T) {
 			t.Fatal(err)
 		}
 		if od.Exit == nil || od.Status != ormo.InOutStatusFullExit {
-			t.Fatalf("stop did not fill, status=%d", od.Status)
+			t.Fatalf("legacy=%v: stop did not fill, status=%d", legacy, od.Status)
 		}
 		if od.Enter.UpdateAt != startMS+15_000 || od.Exit.UpdateAt < od.Enter.UpdateAt || od.Exit.UpdateAt > startMS+60_000 {
-			t.Fatalf("entry at +%dms, exit at +%dms", od.Enter.UpdateAt-startMS, od.Exit.UpdateAt-startMS)
+			t.Fatalf("legacy=%v: entry at +%dms, exit at +%dms", legacy, od.Enter.UpdateAt-startMS, od.Exit.UpdateAt-startMS)
 		}
 	}
 }

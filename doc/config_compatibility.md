@@ -45,7 +45,7 @@
 | `stake_currency` | `base_currency`，以及 `markets.<标签>.quote` |
 | `accounts.<账户>.<场所>.{prod,test}` | `accounts.<账户>.venue` 与并列的 `prod`/`test` |
 | 服务、通知、模型 | `api_server/rpc_channels/mail/webhook/llm_models` 等 |
-| 回测及数据库扩展 | `bt_strict/bt_no_kline_download/historical_coverage` 和 `database.db_type/sid_registry_url/qdb_mem_pct/qdb_max_mem_mb` 已在 v0.5.7 模型支持；旧模板未列出不等于本次新增 |
+| 回测及数据库扩展 | `bt_strict/bt_no_kline_download/historical_coverage/bt_legacy_*` 和 `database.db_type/sid_registry_url/qdb_mem_pct/qdb_max_mem_mb` 已在 v0.5.7 模型支持；旧模板未列出不等于本次新增 |
 
 原 `doc/config.yml` 中 `pwd: 123` 的整数密码现在针对性地解码为字符串 `"123"`，因此原模板无需改写。没有为其他字段启用宽松类型转换。现货 symbol 示例调整也不是 symbol 迁移规则，合约 symbol 仍使用其标准后缀，不能统一删除 `:USDT`。
 

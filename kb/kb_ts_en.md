@@ -77,7 +77,7 @@ Layering: data-dir `config.yml` + `config.local.yml`, then overlaid by `--config
 - `max_open_orders`, `max_simul_open`: global max open orders; max simultaneous new orders within the same bar
 - `order_bar_max`(500): max number of bars simulated backward in backtest when searching for "orders still open before start"
 - `bt_net_cost`(15 seconds): backtest order latency (simulated slippage)
-- `bt_strict`, `bt_no_kline_download`: backtest strict-mode switches
+- `bt_strict`, `bt_no_kline_download`, `bt_legacy_intrabar`, `bt_legacy_order_metrics`, `bt_legacy_wallet_price`: backtest strict / legacy-behavior switches
 - `close_on_stuck`(20 minutes): in live trading, close all positions if no bar arrives within the timeout
 - `fatal_stop`, `fatal_stop_hours`(8): global loss circuit breaker
 - `accounts.<acc>`: `stake_rate stake_pct leverage max_stake_amt max_pair max_open_orders no_trade`; order venue `venue` (optional when all markets share one broker venue); credentials `prod`/`test: {api_key, api_secret}`
@@ -472,7 +472,7 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
 - `Short bool`: true to short, default long
 - `OrderType int`: `core.OrderType*`; automatically a limit order when `Limit>0` and unspecified
 - `Limit float64`: limit entry price (`Limit>0` alone submits a limit order; combining `Stop>0` and `Limit>0` submits a `Stop-Limit` entry that triggers at `Stop` and rests as a limit order at `Limit`)
-- `Stop float64`: trigger price: for longs triggers once price rises to it (shorts the opposite); when `Limit==0` and already crossed it is treated as a limit order (`Limit=Stop`)
+- `Stop float64`: trigger price: for longs triggers once price rises to it (shorts the opposite); when `Limit==0` and already crossed it is treated as a limit order (`Limit=Stop`); in backtest under `bt_legacy_intrabar`, an already-crossed pure breakout stop enters at the current price
 - `OCOGroup string`: One-Cancels-the-Other pending entry group identifier; when any pending entry in the same `(Account, Symbol, Strategy, OCOGroup)` fills, all other still-unfilled orders in the group are automatically canceled (same-bar straddles trigger the earlier leg along the intrabar OHLC path first)
 - `CostRate float64`: order multiplier, default 1 (multiplied onto base amount)
 - `RiskRate float64`: per-trade account equity risk ratio `[0, 1]` (e.g. `0.01` risks at most 1% of current `Wallet().Equity()` if stop-loss triggers); automatically computes `LegalCost` from stop-loss distance when `Amount`/`LegalCost` are unset and a valid stop-loss is resolved
@@ -688,7 +688,7 @@ With `BatchInfo`, use `JobEnv.Data` in `OnBatchInfos` to coordinate multiple sym
 
 ## 6. Backtest vs Live Differences
 - Fill time: backtest = order time + `bt_net_cost` seconds (default 15); live = exchange report (paper trading matches locally).
-- Price path: backtest uses `refine_tf` or 1m data; live uses real-time quotes.
+- Price path: backtest uses `refine_tf` or 1m data; `bt_legacy_intrabar` falls back to the legacy intra-bar path; live uses real-time quotes.
 - Historical gaps: `bt_no_kline_download` forbids implicit download; `historical_coverage` configures coverage checks.
 - `bt_strict: true` fixes key execution order (reproducible, may be slower), backtest only.
 - Live requests not processed before the next bar arrives → discarded with WARN; entries after the bar has expired are skipped (`bar expired`).

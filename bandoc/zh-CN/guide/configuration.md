@@ -717,10 +717,12 @@ accounts:
 | `bt_net_cost` | 回测下单延迟，秒，默认15；不能代替滑点 |
 | `bt_slippage_bps` | 市价/止损成交的单边不利滑点，bp，默认0不启用 |
 | `bt_funding_apr` | 线性合约近似资金费，百分比/年；正值时多头支付、空头收取，反向合约跳过，默认0不启用。不能代替交易所真实历史结算 |
+| `bt_legacy_approx_funding` | `true` 时 `bt_funding_apr` 仅对多头计费（空头不付不收） |
 | `bt_gap_bars` / `bt_gap_min_hours` | K线空洞守卫：同一品种两根K线间缺失超过 `bt_gap_bars` 根且超过 `bt_gap_min_hours` 小时（默认48）时，按最后已知价强平其未平仓订单；`bt_gap_bars` 为0不启用 |
 | `bt_rules_before_first` / `bt_rules_floor_notional` / `bt_rules_floor_qty` | 回测使用品种的历史规则版本（见 [交易规则](trading_rules.md)）；早于最早版本的时点：`relaxed`（默认）保留步长与价位取整并去掉最小数量与最小成交额，`bt_rules_floor_*` 大于0时改为取现值与下限的较小者；`earliest` 沿用最早版本 |
 | `bt_delist_penalty_bps` | 退市出场在 `bt_slippage_bps` 之外额外的不利bp，默认0不启用 |
 | `bt_fresh_equity` | 默认开启：权益曲线、日权益、回撤与爆仓检查按当前未平仓订单盈亏计算；仅显式 `false` 使用钱包缓存的未实现盈亏（用于与旧结果对比） |
+| `bt_legacy_intrabar` / `bt_legacy_order_metrics` / `bt_legacy_wallet_price` | `true` 时恢复对应的旧版回测行为，仅用于与旧结果对比 |
 | `bt_bar_order_seed` | 同一 bar 上多个品种的确定性排序盐值，默认0 |
 
 ## 历史回放字段
@@ -767,11 +769,15 @@ accounts:
 | `open_vol_rate` | number | 1 | >= 0 | 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值 |
 | `min_open_rate` | number | 0.5 | >= 0 | 余额不足单笔金额时，余额/单笔金额高于此比率允许开单 |
 | `bt_net_cost` | number | 15 | >= 0 | 回测时下单延迟，可用于模拟滑点，单位：秒 |
+| `bt_legacy_intrabar` | bool |  |  | 对比历史结果时保留旧版 bar 内价格路径 |
+| `bt_legacy_order_metrics` | bool |  |  | 对比历史结果时保留旧版订单回撤统计 |
+| `bt_legacy_wallet_price` | bool |  |  | 对比历史结果时保留旧版保证金估值时点 |
 | `bt_no_kline_download` | bool |  |  | 回测是否禁止隐式 K 线下载；严格历史回放还需要 historical_coverage |
 | `bt_strict` | bool |  |  | 严格回测模式（重放覆盖/兼容钱包语义） |
 | `bt_record_signals` | bool |  |  | 回测时记录全部策略信号 |
 | `bt_slippage_bps` | number |  | >= 0 | 回测市价/止损成交的单边不利滑点（基点），0 关闭 |
 | `bt_funding_apr` | number |  |  | 回测线性合约持仓的近似资金费率（年化百分比，正数多头付空头收），0 关闭 |
+| `bt_legacy_approx_funding` | bool |  |  | 恢复旧版仅多头单边计费的 bt_funding_apr |
 | `bt_bar_order_seed` | integer |  |  | 同一根 bar 多品种处理顺序 hash(bar时间, 品种, 盐) 的盐 |
 | `bt_gap_bars` | integer |  | >= 0 | 回测数据缺口保护：同一品种两根 bar 间缺失超过 N 根时按最后已知价强平，0 关闭 |
 | `bt_delist_penalty_bps` | number |  | >= 0 | 退市退出时在 bt_slippage_bps 之外额外的不利基点，0 关闭 |

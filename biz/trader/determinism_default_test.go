@@ -10,13 +10,14 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
-// enableDefaultBacktest turns on a plain backtest: bt_strict OFF (the production trendlab / bansite
+// enableDefaultBacktest turns on a plain backtest: bt_strict / bt_legacy_* all OFF (the production trendlab / bansite
 // configuration before issue 111).
 func enableDefaultBacktest(t *testing.T) {
 	t.Helper()
 	oldMode, oldData := testBackTest, testCfg
 	testBackTest = true
 	testCfg.BTStrict = false
+	testCfg.BTLegacyWallet = false
 	t.Cleanup(func() {
 		testBackTest = oldMode
 		testCfg = oldData

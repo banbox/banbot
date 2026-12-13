@@ -49,11 +49,13 @@ type runtimeOrderConfig struct {
 	maxOpenOrders        int
 	maxSimulOpen         int
 	backtestNetCost      float64
+	LegacyIntrabar       bool
 	SlippageBps          float64
 	gapBars              int     // bt_gap_bars (also arms the delist exit)
 	gapMinHours          float64 // bt_gap_min_hours
 	delistPenaltyBps     float64 // bt_delist_penalty_bps (071)
 	fundingApr           float64
+	legacyApproxFunding  bool
 	accountLeverage      float64
 	accountMaxOpenOrders int
 }
@@ -555,11 +557,13 @@ func MakeRuntimeOrderConfig(deps *biz.RuntimeDeps, account string) runtimeOrderC
 	if result.backtestNetCost == 0 {
 		result.backtestNetCost = 15
 	}
+	result.LegacyIntrabar = cfg.BTLegacyIntrabar
 	result.SlippageBps = cfg.BTSlippageBps
 	result.gapBars = cfg.BTGapBars
 	result.gapMinHours = cfg.BTGapMinHours
 	result.delistPenaltyBps = cfg.BTDelistPenaltyBps
 	result.fundingApr = cfg.BTFundingApr
+	result.legacyApproxFunding = cfg.BTLegacyApproxFunding
 	result.accountLeverage = cfg.Leverage
 	if acc := cfg.Accounts[account]; acc != nil {
 		if acc.Leverage > 0 {
@@ -709,6 +713,10 @@ func (o *SimBroker) syncJobOrders(job *strat.StratJob) {
 	if pending > 0 {
 		engine.Of(job).AddOrderCount(pending)
 	}
+}
+
+func (o *SimBroker) LegacyIntrabarEnabled() bool {
+	return o != nil && o.IsBacktest() && o.RuntimeCfg.LegacyIntrabar
 }
 
 /*
@@ -962,7 +970,11 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	if price < 0 {
 		return nil, errs.NewMsg(errs.CodeRunTime, "no valid price: %v", exs.Symbol)
 	}
-	enterPrice := EntryInitPrice(req.Short, req.Stop, req.Limit, price)
+	legacyIntrabar := o.LegacyIntrabarEnabled()
+	if LegacyEntryStopAlreadyCrossedWith(req.Short, req.Stop, price, legacyIntrabar) {
+		req.Stop = 0
+	}
+	enterPrice := EntryInitPriceWith(req.Short, req.Stop, req.Limit, price, legacyIntrabar)
 	curTimeMS := o.priceNow()
 	taskId := o.taskID()
 	od := &ormo.InOutOrder{
@@ -1095,18 +1107,30 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	return od, err
 }
 
-func EntryInitPrice(short bool, stop, limit, price float64) float64 {
-	if short && stop > 0 && stop < price {
-		if limit > stop {
-			return limit
-		}
-		return stop
+func LegacyEntryStopAlreadyCrossedWith(short bool, stop, price float64, legacyIntrabar bool) bool {
+	if !legacyIntrabar || stop <= 0 {
+		return false
 	}
-	if !short && stop > price {
-		if limit > 0 && limit < stop {
-			return limit
+	if short {
+		return price <= stop
+	}
+	return price > stop
+}
+
+func EntryInitPriceWith(short bool, stop, limit, price float64, legacyIntrabar bool) float64 {
+	if !legacyIntrabar {
+		if short && stop > 0 && stop < price {
+			if limit > stop {
+				return limit
+			}
+			return stop
 		}
-		return stop
+		if !short && stop > price {
+			if limit > 0 && limit < stop {
+				return limit
+			}
+			return stop
+		}
 	}
 	if short && limit > price {
 		return limit

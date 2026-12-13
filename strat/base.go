@@ -417,7 +417,11 @@ func (s *StratJob) resolveEnterPrice(req *EnterReq, curPrice, dirFlag float64) f
 			enterPrice = req.Limit
 		}
 	} else if req.Stop > 0 {
-		enterPrice = normalizeEntryStop(req, curPrice, isLimit)
+		legacyIntrabar := false
+		if s.Strat.runtimeConfig != nil {
+			legacyIntrabar = s.Strat.runtimeConfig.BTLegacyIntrabar
+		}
+		enterPrice = normalizeEntryStop(req, curPrice, isLimit, s.IsBacktest(), legacyIntrabar)
 	}
 	return enterPrice
 }
@@ -626,11 +630,14 @@ func (s *StratJob) finishLimitEntry(req *EnterReq, curPrice float64) *errs.Error
 	return nil
 }
 
-func normalizeEntryStop(req *EnterReq, curPrice float64, isLimit bool) float64 {
+func normalizeEntryStop(req *EnterReq, curPrice float64, isLimit, backtest, legacyIntrabar bool) float64 {
 	stopPrice := req.Stop
 	stopActsAsLimit := req.Stop < curPrice
 	if req.Short {
 		stopActsAsLimit = req.Stop > curPrice
+	}
+	if backtest && legacyIntrabar && !stopActsAsLimit {
+		return curPrice
 	}
 	if stopActsAsLimit {
 		isLimit = true

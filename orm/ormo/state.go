@@ -61,7 +61,8 @@ type OrderState struct {
 // order registry. Keeping it here prevents hot paths from reading global
 // backtest flags.
 type ExecutionOptions struct {
-	StrictBacktest bool
+	StrictBacktest     bool
+	LegacyOrderMetrics bool
 }
 
 // NewOrderState creates isolated order and task registries for one runtime.
@@ -584,6 +585,10 @@ func (s *OrderState) BindExecutionOptions(options ExecutionOptions) {
 
 func (s *OrderState) StrictBacktest() bool {
 	return s != nil && s.executionOptions.StrictBacktest
+}
+
+func (s *OrderState) LegacyOrderMetrics() bool {
+	return s != nil && s.executionOptions.LegacyOrderMetrics
 }
 
 func (s *OrderState) addSimOrder() {

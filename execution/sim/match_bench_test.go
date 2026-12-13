@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/banbox/banbot/orm"
@@ -33,10 +34,10 @@ func BenchmarkMatchKernelBars(b *testing.B) {
 			return OHLCOrder{OrderType: banexg.OdTypeLimit, IsBuy: true, Enter: true, Price: 110, Stop: 101 + float64(i%7), CreateAt: startMS + int64(i)*60_000 - 60_000}
 		}},
 	}
-	{
-		profile := OHLCProfile{}
+	for _, legacy := range []bool{false, true} {
+		profile := OHLCProfile{LegacyIntrabar: legacy}
 		for _, c := range cases {
-			b.Run(c.name, func(b *testing.B) {
+			b.Run(c.name+"/legacy="+strconv.FormatBool(legacy), func(b *testing.B) {
 				orders := make([]OHLCOrder, len(bars))
 				for i := range orders {
 					orders[i] = c.order(i)

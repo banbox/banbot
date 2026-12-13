@@ -14,6 +14,7 @@ import (
 // remains the input and output model. Observable-quote execution has a separate
 // profile and must not infer visible prices from this future bar range.
 type OHLCProfile struct {
+	LegacyIntrabar bool
 	// SlippageBps (053) is the one-sided adverse slippage in basis points applied to market-type fills (market
 	// orders, market stop entries, market stop-loss/take-profit exits). 0 = off (historical behaviour). Stops also
 	// never fill better than the bar's opening gap.
@@ -37,6 +38,12 @@ func (p OHLCProfile) MarketPrice(bar *orm.SeriesOHLCV, rate float64) float64 {
 }
 
 func (p OHLCProfile) StopEntryTriggered(isBuy bool, trigger, low, high float64) bool {
+	if p.LegacyIntrabar {
+		if isBuy {
+			return trigger <= high
+		}
+		return trigger >= low
+	}
 	return trigger >= low && trigger <= high
 }
 
@@ -216,6 +223,34 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 	}
 	if strings.Contains(order.OrderType, "limit") && order.Price > 0 {
 		if fill.StopTriggered {
+			if p.LegacyIntrabar {
+				trigOpen := order.Stop
+				if order.IsBuy && bar.Open > trigOpen || !order.IsBuy && bar.Open < trigOpen {
+					trigOpen = bar.Open
+				}
+				if order.IsBuy {
+					if order.Price < bar.Low {
+						return fill, false
+					}
+					if trigOpen <= order.Price {
+						fill.Price = trigOpen
+						return fill, true
+					}
+					fill.Price = order.Price
+				} else {
+					if order.Price > bar.High {
+						return fill, false
+					}
+					if trigOpen >= order.Price {
+						fill.Price = trigOpen
+						return fill, true
+					}
+					fill.Price = order.Price
+				}
+				fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
+				fill.TimeMS = clock.at(fill.Rate)
+				return fill, true
+			}
 			remOpen, remHigh, remLow := p.PriceRange(bar, minRate)
 			price, reachable, gapFill := limitCrossPrice(order, remOpen, remHigh, remLow)
 			if !reachable {
@@ -461,7 +496,10 @@ func (p OHLCProfile) PriceRange(bar *orm.SeriesOHLCV, rate float64) (float64, fl
 	highP := bar.High
 	lowP := bar.Low
 	closeP := bar.Close
-	const preMoveFactor, closeLegFactor = 0.3, 1.3
+	preMoveFactor, closeLegFactor := 0.3, 1.3
+	if p.LegacyIntrabar {
+		preMoveFactor, closeLegFactor = 0, 1
+	}
 
 	if rate == 0 {
 		return openP, highP, lowP
@@ -584,7 +622,10 @@ func (p OHLCProfile) MarketRate(bar *orm.SeriesOHLCV, price float64, isBuy, isTr
 	highP := bar.High
 	lowP := bar.Low
 	closeP := bar.Close
-	const preMoveFactor, closeLegFactor = 0.3, 1.3
+	preMoveFactor, closeLegFactor := 0.3, 1.3
+	if p.LegacyIntrabar {
+		preMoveFactor, closeLegFactor = 0, 1
+	}
 
 	if openP <= closeP {
 		// close > open. generally first moves down to the lower shadow line, then rises to the highest point, and finally retreats slightly to form the upper shadow line.
@@ -600,7 +641,7 @@ func (p OHLCProfile) MarketRate(bar *orm.SeriesOHLCV, price float64, isBuy, isTr
 		if isTrigger {
 			// Trigger price, no need to consider buying and selling direction, direct comparison
 			// 触发价格，无需考虑买卖方向，直接比较
-			if price >= openP && price <= openP+pa {
+			if !p.LegacyIntrabar && price >= openP && price <= openP+pa {
 				// a向下前小幅向上回调时触发
 				rate := (price - openP) / totalLen
 				if rate >= minRate {

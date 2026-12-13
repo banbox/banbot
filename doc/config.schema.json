@@ -942,6 +942,34 @@
       "description": "Removed: setting it only logs a warning.",
       "additionalProperties": false
     },
+    "bt_legacy_approx_funding": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Restore the unilateral long-only bt_funding_apr charging of earlier versions."
+    },
+    "bt_legacy_intrabar": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Keep the legacy intra-bar price path when comparing with historical results."
+    },
+    "bt_legacy_order_metrics": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Keep the legacy order drawdown statistics when comparing with historical results."
+    },
+    "bt_legacy_wallet_price": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "description": "Keep the legacy margin valuation time when comparing with historical results."
+    },
     "bt_net_cost": {
       "type": [
         "number",
