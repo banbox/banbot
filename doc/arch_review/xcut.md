@@ -11,8 +11,8 @@
 | XC-3 | 已完成 | W2-SERIES、W2-NOTIFY、W3-LAUNCH | biz→rpc、live→web、script/hosts→web|opt 全部经端口 |
 | XC-4 | 已完成 | W2-FACTOR、W7-ORMPKG、W7-EXE、W7-DATAPKG、W7-BIZPKG、W7-WEBPKG、W8-FACTORPKG | orm/execution/biz/data/web/factor 全部拆包并有层级守卫 |
 | XC-5 | 已完成 | W1-*、W2-NOTIFY、W3-ENV、W8-DEFS、W10-GLOBALS、W10-BIZFIN、W10-LIFECYCLE、W11-SINGLETONS、W11-PROCROOT | 评审时 188 个函数内被写的包级变量，现登记 6 项（4 个包；`globals_allowlist.txt`，只许减少），全部是必须跨实例唯一的身份计数器与无状态性能池/类型记忆；熔断开关、进程登记、脚本宿主接线、命令注册、BanIO 连接、目录与 rule 端口已由 `entry.Root`（`cli.App` 创建，经 cobra 上下文与 `entry.Process.Root` 向下传递）或各自实例持有/删除，逐项见 runtime_context.md §9 |
-| XC-6 | 已完成 | W2-FACTOR、W3-LEDGER、W4-EXECORE、W5-TSORDER、W8-LONGFN、W9-ORMKIT、W10-ORMFIN | 上帝函数按阶段拆分；`TestComplexity` 圈复杂度 ≤40，例外 32 项逐条注明原因且上限只许下降（`Book.Trade` 因每笔成交热路径逃逸保留单函数） |
-| XC-7 | 已完成 | W8-XC7、W9-XC7B、W9-ORMKIT、W10-ORMFIN、W10-SAVECTX | `internal/archtest` 4 条 AST 规则：errorf 白名单清零，logfacade 1 处，ctxbg 65 处（含 `WithoutCancel` 分离点）/timenow 108 处白名单文件逐处注明精确原因（真实墙钟/注入时钟默认值/组合根/进程边界），纯耗时/截止算术的 `time.Now()` 由守卫结构化识别无需登记，只许减少 |
+| XC-6 | 已完成 | W2-FACTOR、W3-LEDGER、W4-EXECORE、W5-TSORDER、W8-LONGFN、W9-ORMKIT、W10-ORMFIN | 上帝函数按阶段拆分；`TestComplexity` 圈复杂度 ≤40，例外 11 项逐条注明原因且上限只许下降（`Book.Trade` 因每笔成交热路径逃逸、`OHLCProfile.MatchPending` 因逐 bar 内核拆分后慢 13~39% 保留单函数） |
+| XC-7 | 已完成 | W8-XC7、W9-XC7B、W9-ORMKIT、W10-ORMFIN、W10-SAVECTX | `internal/archtest` 4 条 AST 规则：errorf 白名单清零，logfacade 1 处，ctxbg 93 处（含 `WithoutCancel` 分离点）/timenow 166 处白名单文件逐处注明精确原因（真实墙钟/注入时钟默认值/组合根/进程边界），纯耗时/截止算术的 `time.Now()` 由守卫结构化识别无需登记，只许减少 |
 | XC-8 | 已完成 | W2-WEBOP … W4-WEB | 由 `web/op` + `web/workspace/*` 实现（未采用 `web/svc` 名称） |
 | XC-9 | 已完成 | W5-FLEDGER | `execution.Ledger` 接口 + float64 Sleeve（见 FAC-7） |
 | XC-10 | 已完成 | W3-BACKEND、W4-ORM | `Backend` + `VersionedTable`；ormo/ormu db.go 样板并入 `sqlitex` |
