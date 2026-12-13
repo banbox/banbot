@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution/sim"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -144,7 +145,7 @@ func (o *SimBroker) market(ins *orm.Instrument) *exgmarket.MarketCtx {
 
 // exchangeFor is the venue whose instrument rules (fees, precision, limits, leverage) apply to an instrument:
 // the venue of its market. nil when no market of the runtime serves it.
-func (o *SimBroker) ExchangeFor(ins *orm.Instrument) banexg.BanExchange {
+func (o *SimBroker) ExchangeFor(ins *orm.Instrument) banexg.Venue {
 	return o.market(ins).PaperExchange()
 }
 
@@ -950,7 +951,7 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 			if exchange != nil {
 				exInfo := exchange.Info()
 				if exInfo != nil && exInfo.FixedLvg {
-					req.Leverage, _ = exchange.GetLeverage(exs.Symbol, 0, o.Account)
+					req.Leverage = fixedLeverage(exchange, exs.Symbol, o.Account)
 				} else {
 					req.Leverage = o.accountLeverage()
 				}
@@ -1550,4 +1551,15 @@ func (o *SimBroker) finishOrder(od *ormo.InOutOrder) *errs.Error {
 		}
 	}
 	return err
+}
+
+// fixedLeverage is the leverage a venue with FixedLvg imposes on symbol: the first tier of its leverage brackets,
+// 0 when the venue knows no brackets.
+func fixedLeverage(exchange banexg.Venue, symbol, account string) float64 {
+	brackets, ok := exgvenue.Capability[banexg.LeverageBrackets](exchange)
+	if !ok {
+		return 0
+	}
+	leverage, _ := brackets.GetLeverage(symbol, 0, account)
+	return leverage
 }

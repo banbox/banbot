@@ -16,7 +16,7 @@ import (
 )
 
 type accountDepthExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	updates chan *banexg.OrderBook
 	depth   int
 	mu      sync.Mutex
@@ -242,7 +242,7 @@ func TestAccountMarketStreamDoesNotExecuteBeforePrivateSetup(t *testing.T) {
 }
 
 type isolatedDepthExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	updates chan *banexg.OrderBook
 	mu      sync.Mutex
 	blocked string
@@ -374,3 +374,7 @@ func TestWatchAccountDepthFallsBackToDefaultWhenUnsupported(t *testing.T) {
 		t.Fatal("unsupported small depth must fall back to the SDK default", exchange.asked, err)
 	}
 }
+
+func (e *accountDepthExchange) UnWatchOrderBooks([]string, map[string]any) *errs.Error { return nil }
+
+func (e *isolatedDepthExchange) UnWatchOrderBooks([]string, map[string]any) *errs.Error { return nil }

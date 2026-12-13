@@ -13,7 +13,7 @@ import (
 )
 
 type accountCheckFake struct {
-	banexg.BanExchange
+	banexg.Venue
 	access    *banexg.AccountAccess
 	accessErr *errs.Error
 	calls     int

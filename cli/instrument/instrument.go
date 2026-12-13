@@ -29,7 +29,7 @@ func (o *ImportRulesOptions) Bind(fs *pflag.FlagSet) {
 	fs.StringVar(&o.File, "in", "", "rule history file (YAML or CSV)")
 	fs.StringVar(&o.Format, "format", "", "yaml or csv (default: by file extension)")
 	fs.StringVar(&o.Venue, "venue", "", "venue id of the rows that name none")
-	fs.StringVar(&o.FromVenue, "from-venue", "", "ask this venue's adapter for its market history (needs exgvenue.MarketHistoryProvider)")
+	fs.StringVar(&o.FromVenue, "from-venue", "", "ask this venue's adapter for its market history (needs banexg.MarketHistoryProvider)")
 	fs.StringVar(&o.Since, "since", "", "with --from-venue: only versions effective at or after this time")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "report what would be written without writing")
 }

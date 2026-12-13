@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
@@ -19,7 +18,7 @@ import (
 // entryRuntimeIdentity is the explicit composition of a test runtime: its configuration, directories, active
 // pairs and (optionally) the venue session of its one market.
 type entryRuntimeIdentity struct {
-	exchange banexg.BanExchange
+	exchange banexg.Venue
 	cfg      *config.Config
 	dataDir  string
 	pairs    []string
@@ -114,7 +113,7 @@ func TestNewEntryRuntimeUsesExplicitOptionsAndLifecycle(t *testing.T) {
 	dataDir := t.TempDir()
 	// the venue session is explicit; the `markets` of the configuration name another venue
 	identity := entryRuntimeIdentity{
-		exchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "explicitvenue", MarketType: banexg.MarketLinear}}),
+		exchange: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "explicitvenue", MarketType: banexg.MarketLinear}},
 		cfg: &config.Config{
 			Env:     "config-env",
 			Pairs:   []string{"configured-pair"},
@@ -175,7 +174,7 @@ func TestEntryRuntimesShareSessionProcess(t *testing.T) {
 
 func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 	identity := entryRuntimeIdentity{
-		exchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: "spot"}}),
+		exchange: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: "spot"}},
 		dataDir:  t.TempDir(),
 	}
 

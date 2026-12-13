@@ -30,7 +30,7 @@ func (p *trackedConstructionParent) AfterFunc(callback func()) func() bool {
 	}
 }
 
-type invalidConstructionExchange struct{ banexg.BanExchange }
+type invalidConstructionExchange struct{ banexg.Venue }
 
 func (*invalidConstructionExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketLinear}
@@ -40,15 +40,15 @@ func (*invalidConstructionExchange) PriceSymbolParts(string) ([4]string, *errs.E
 	return [4]string{}, errs.NewMsg(errs.CodeParamInvalid, "invalid configured symbol")
 }
 
-type nilInfoExchange struct{ banexg.BanExchange }
+type nilInfoExchange struct{ banexg.Venue }
 
 func (*nilInfoExchange) Info() *banexg.ExgInfo { return nil }
 
-type emptyInfoExchange struct{ banexg.BanExchange }
+type emptyInfoExchange struct{ banexg.Venue }
 
 func (*emptyInfoExchange) Info() *banexg.ExgInfo { return &banexg.ExgInfo{} }
 
-type panicInfoExchange struct{ banexg.BanExchange }
+type panicInfoExchange struct{ banexg.Venue }
 
 func (*panicInfoExchange) Info() *banexg.ExgInfo { panic("metadata unavailable") }
 
@@ -69,7 +69,7 @@ func TestRuntimeRejectsUnavailableAdapterIdentity(t *testing.T) {
 }
 
 func TestRuntimeRejectsIncompleteAdapterIdentityMetadata(t *testing.T) {
-	for name, exchange := range map[string]banexg.BanExchange{
+	for name, exchange := range map[string]banexg.Venue{
 		"empty": &emptyInfoExchange{},
 		"panic": &panicInfoExchange{},
 	} {

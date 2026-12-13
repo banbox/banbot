@@ -656,7 +656,7 @@ func (s *Catalog) Resolve(symbol string) (*orm.Instrument, *errs.Error) {
 
 // ResolveExchange looks symbol up on the venue of exchange. Database loading remains an explicit composition
 // concern; callers should populate the catalog before entering a running data path.
-func (s *Catalog) ResolveExchange(exchange banexg.BanExchange, symbol string) (*orm.Instrument, *errs.Error) {
+func (s *Catalog) ResolveExchange(exchange banexg.Venue, symbol string) (*orm.Instrument, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "instrument catalog is required to resolve %s", symbol)
 	}

@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/source"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -18,7 +17,7 @@ import (
 )
 
 type mockOpenInterestExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	netDisable  bool
 	metricCalls int
 	byTF        map[string][]*banexg.DerivativesMetric
@@ -34,13 +33,13 @@ func newMockOpenInterestExchange(symbol string) *mockOpenInterestExchange {
 		Contract: true,
 	}
 	return &mockOpenInterestExchange{
-		BanExchange: exgvenue.AsBanExchange(&banexg.Exchange{
+		Venue: &banexg.Exchange{
 			ExgInfo: &banexg.ExgInfo{
 				ID:         "mockex",
 				MarketType: banexg.MarketLinear,
 			},
 			MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{symbol: market}},
-		}),
+		},
 		byTF: make(map[string][]*banexg.DerivativesMetric),
 	}
 }

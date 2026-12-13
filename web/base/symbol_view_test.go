@@ -32,8 +32,8 @@ func twoMarketCatalog(t *testing.T) (*ormCatalog.Catalog, *exgmarket.Markets) {
 		t.Fatal(err)
 	}
 	markets := exgmarket.MarketsOf(
-		exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "alpha", MarketType: banexg.MarketSpot}}),
-		exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "beta", MarketType: banexg.MarketLinear}}),
+		&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "alpha", MarketType: banexg.MarketSpot}},
+		&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "beta", MarketType: banexg.MarketLinear}},
 	)
 	catalog.BindMarkets(markets)
 	return catalog, markets

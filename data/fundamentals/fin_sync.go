@@ -39,7 +39,7 @@ func FundamentalsDownloadAllowed(deps *data.RuntimeDeps) bool {
 // finSyncTarget is one instrument and the venue its fundamentals come from.
 type finSyncTarget struct {
 	ins      *orm.Instrument
-	exchange banexg.BanExchange
+	exchange banexg.Venue
 }
 
 // finSyncTargets resolves the data venue of each instrument's market and keeps the instruments whose venue

@@ -54,7 +54,7 @@ func (d *RuntimeDeps) HistoryDownloadAllowed(venueCheck bool) bool {
 }
 
 // DataVenue is the data venue of the market that serves an instrument.
-func (d *RuntimeDeps) DataVenue(ins *orm.Instrument) banexg.BanExchange {
+func (d *RuntimeDeps) DataVenue(ins *orm.Instrument) banexg.Venue {
 	return d.For(ins).Venue()
 }
 

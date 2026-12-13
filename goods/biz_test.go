@@ -288,7 +288,7 @@ func TestExplicitVolumeFilterDoesNotFallBackToGlobalConfig(t *testing.T) {
 	}
 }
 
-type runtimeDepsExchange struct{ banexg.BanExchange }
+type runtimeDepsExchange struct{ banexg.Venue }
 
 func TestShuffleFilterUsesSeedDeterministically(t *testing.T) {
 	input := []string{"BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX"}
@@ -528,16 +528,13 @@ func TestRefreshPairListWithRuntimeDepsNoPanicWithoutProducer(t *testing.T) {
 }
 
 type retiredPairsExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	listed map[string]bool
 }
 
 func (e *retiredPairsExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "binance", MarketType: "linear"}
 }
-
-// GetExg: this stub is not backed by a banexg base exchange, so it has no adapter-owned market table.
-func (e *retiredPairsExchange) GetExg() *banexg.Exchange { return nil }
 
 func (e *retiredPairsExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {
 	if e.listed[symbol] {
@@ -578,7 +575,7 @@ func TestKeepRetiredStaticPairsGating(t *testing.T) {
 }
 
 type unitValueExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	markets banexg.MarketMap
 }
 
@@ -623,3 +620,8 @@ func TestPriceFilterMaxUnitValueUsesBuyUnit(t *testing.T) {
 		}
 	}
 }
+
+// AllMarkets: this stub is not backed by a banexg base exchange, so it has no market table.
+func (e *retiredPairsExchange) AllMarkets() banexg.MarketMap { return nil }
+
+func (e *retiredPairsExchange) CurrencyByCode(string) *banexg.Currency { return nil }

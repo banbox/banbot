@@ -9,7 +9,7 @@ import (
 )
 
 type archiveURLStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	url string
 }
 
@@ -34,9 +34,9 @@ func TestBuildArchiveURLRequiresCapability(t *testing.T) {
 	}
 }
 
-func TestGetArchiveURLCapabilityUnwrapsBotExchange(t *testing.T) {
+func TestGetArchiveURLCapabilityUnwrapsWrappers(t *testing.T) {
 	underlying := &archiveURLStub{url: "https://example.test/archive"}
-	capability := GetArchiveURLCapability(&BotExchange{BanExchange: underlying})
+	capability := GetArchiveURLCapability(&wrapperStub{Venue: underlying})
 	if capability == nil {
 		t.Fatal("wrapped archive capability is nil")
 	}

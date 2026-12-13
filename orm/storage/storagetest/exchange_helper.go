@@ -26,7 +26,7 @@ func SetupTestExchange() *errs.Error {
 
 // newTestExchange builds an explicit exchange session for the given venue
 // and market type, reusing the venue options of the loaded configuration.
-func NewTestExchange(name, market string) (banexg.BanExchange, *errs.Error) {
+func NewTestExchange(name, market string) (banexg.Venue, *errs.Error) {
 	cfg := *IntegrationConfig()
 	cfg.Markets = config.SingleMarket("test", name, market)
 	markets, err := exgmarket.NewMarkets(&cfg, exgmarket.MarketOptions{Env: cfg.Env})

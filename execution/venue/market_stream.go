@@ -9,6 +9,7 @@ import (
 
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -60,13 +61,17 @@ func indexMarketUnits(units []BanexgInstrument) (bySymbol map[string]ledger.Inst
 // The SDK reuses websocket book pointers and mutates their timestamp without a snapshot lock. Use them
 // only as identity wake-ups; REST returns an owned normalized snapshot. Never read mutable websocket
 // prices here.
-func readAccountDepthQuote(ctx context.Context, exchange banexg.BanExchange, symbol string, ttl time.Duration) (ledger.VisibleQuote, error) {
+func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, symbol string, ttl time.Duration) (ledger.VisibleQuote, error) {
 	readCtx, done := context.WithTimeout(ctx, min(ttl, 15*time.Second))
 	defer done()
-	book, err := exchange.FetchOrderBook(symbol, accountQuoteDepthLevels, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
+	fetcher, err := exgvenue.Require[banexg.OrderBookFetcher](exchange)
+	if err != nil {
+		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot unavailable")
+	}
+	book, err := fetcher.FetchOrderBook(symbol, accountQuoteDepthLevels, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
 	if err != nil && err.Code == errs.CodeParamInvalid {
 		// The venue does not offer the small depth: use the SDK default.
-		book, err = exchange.FetchOrderBook(symbol, 0, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
+		book, err = fetcher.FetchOrderBook(symbol, 0, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
 	}
 	if err != nil {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot unavailable")
@@ -105,7 +110,7 @@ func accountQuoteProvider(ctx context.Context, mu *sync.RWMutex, quotes map[stri
 // Its exchange must be account-owned: closing it is the host's responsibility.
 // validate runs after quote registration but before any execution worker starts.
 // activate starts private reporting only after market subscription succeeds.
-func StartBanexgMarketStream(parent context.Context, account *accountpkg.SharedAccount, exchange banexg.BanExchange, units []BanexgInstrument, ttl time.Duration, validate, activate func(*accountpkg.SharedAccountBorrow) error) (*AccountMarketStream, error) {
+func StartBanexgMarketStream(parent context.Context, account *accountpkg.SharedAccount, exchange banexg.Venue, units []BanexgInstrument, ttl time.Duration, validate, activate func(*accountpkg.SharedAccountBorrow) error) (*AccountMarketStream, error) {
 	if parent == nil || account == nil || exchange == nil || len(units) == 0 || ttl <= 0 {
 		return nil, errors.New("execution: account market stream needs an owner, exchange, units and positive TTL")
 	}
@@ -302,10 +307,14 @@ const accountQuoteDepthLevels = 5
 // watchAccountDepth subscribes the wake-up depth stream with the small limit
 // and falls back to the SDK default depth when the venue does not offer that
 // limit (banexg reports CodeParamInvalid), so no venue-specific list is kept.
-func watchAccountDepth(exchange banexg.BanExchange, symbols []string, ctx context.Context) (chan *banexg.OrderBook, *errs.Error) {
-	updates, err := exchange.WatchOrderBooks(symbols, accountQuoteDepthLevels, map[string]any{banexg.ParamContext: ctx})
+func watchAccountDepth(exchange banexg.Venue, symbols []string, ctx context.Context) (chan *banexg.OrderBook, *errs.Error) {
+	watcher, err := exgvenue.Require[banexg.OrderBookWatcher](exchange)
+	if err != nil {
+		return nil, err
+	}
+	updates, err := watcher.WatchOrderBooks(symbols, accountQuoteDepthLevels, map[string]any{banexg.ParamContext: ctx})
 	if err != nil && err.Code == errs.CodeParamInvalid {
-		return exchange.WatchOrderBooks(symbols, 0, map[string]any{banexg.ParamContext: ctx})
+		return watcher.WatchOrderBooks(symbols, 0, map[string]any{banexg.ParamContext: ctx})
 	}
 	return updates, err
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-type badSymbolExchange struct{ banexg.BanExchange }
+type badSymbolExchange struct{ banexg.Venue }
 
 func (badSymbolExchange) PriceSymbolParts(string) ([4]string, *errs.Error) {
 	return [4]string{}, errs.NewMsg(errs.CodeRunTime, "bad symbol")

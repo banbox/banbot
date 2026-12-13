@@ -16,7 +16,7 @@
 | DATA-8 | 已完成 | W7-DATAPKG | spider `stream[T]` + `gapMonitor` |
 | DATA-9 | 已完成 | W3-PIPE | 订阅安装状态机 |
 | DATA-10 | 已完成 | W7-DATAPKG | goods 单一 `Filter.Apply(*FilterContext)` |
-| DATA-11 | 部分完成 | W8-EXG / refactor/w8-exg | banbot 侧拆为 `exg/{venue,market,calendarsync,rulemap}` 并有守卫；`VenueExchange` 兼容层的约 30 个转发方法由 `banexg.BanExchange` 全接口强制，须 banexg 联动才能删除，见 [architecture.md](../architecture.md) 待决事项 |
+| DATA-11 | 已完成 | W8-EXG / refactor/w8-exg、W11-BANEXG / refactor/w11-banexg | banbot 侧拆为 `exg/{venue,market,calendarsync,rulemap}` 并有守卫；banexg 删除 `BanExchange` 全接口（`Venue` 核心 + 能力接口，目录 `AllMarkets`/`CurrencyByCode`，`AccountDownloadCapability`/`ArchiveURLCapability`/`MarketHistoryProvider`/`MarketSetter` 迁入），banbot 删除 `VenueExchange`/`BotExchange` 与 `GetExg()` 后门，新增“不断言具体交易所类型”守卫；`RuleSource`/`calendar_id` 规则有意留在 banbot（映射到 banbot 自有类型，见 [architecture.md](../architecture.md) §6） |
 | DATA-12 | 已完成 | W8-CAL / refactor/w8-cal | `Calendar.Bind(tf) Grid`，ms 单口径，24x7 算术快路径 |
 | DATA-13 | 已完成 | W8-CAL | `rule` 解析→校验→展开→冻结，YAML 移 `rule/profile`；`TestPurePackagesImportStdlibOnly` |
 

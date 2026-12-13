@@ -114,7 +114,7 @@ func RealDBExpectAgg(fam *orm.BarFamily, rows []*orm.DataSeries) map[string]any 
 // realDBEventually polls cond for up to 30 seconds: a QuestDB WAL write is visible only after it is applied.
 // realDBEnrichVenue is a data venue with the price-limit and the settlement capability.
 type RealDBEnrichVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	Limits      []*banexg.PriceLimit
 	Settles     []*banexg.Settlement
 	LimitCalls  int

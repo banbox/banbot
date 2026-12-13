@@ -24,7 +24,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -110,7 +109,7 @@ var (
 )
 
 type scnExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	market  string
 	markets map[string]*banexg.Market
 }
@@ -244,8 +243,8 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 			Precision: &banexg.Precision{Amount: 1e-8, Price: 1e-8, ModeAmount: banexg.PrecModeTickSize, ModePrice: banexg.PrecModeTickSize},
 			Limits:    banexg.MarketLimits{Amount: banexg.LimitRange{Min: 1e-8, Max: 1e12}, Cost: banexg.LimitRange{Min: 0, Max: 1e15}}}
 	}
-	base := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: scnVenue, MarketType: setup.Market}, MarketStore: banexg.MarketStore{Markets: markets}})
-	exchange := &scnExchange{BanExchange: base, market: setup.Market, markets: markets}
+	base := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: scnVenue, MarketType: setup.Market}, MarketStore: banexg.MarketStore{Markets: markets}}
+	exchange := &scnExchange{Venue: base, market: setup.Market, markets: markets}
 
 	account := &config.AccountConfig{Leverage: setup.Leverage, MaxOpenOrders: 60}
 	cfgData := &config.Config{

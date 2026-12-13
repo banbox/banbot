@@ -23,7 +23,7 @@ func (f *PriceFilter) Apply(deps *FilterContext, symbols []string, timeMS int64)
 		})
 }
 
-func (f *PriceFilter) validatePrice(symbol string, price float64, exchange banexg.BanExchange) bool {
+func (f *PriceFilter) validatePrice(symbol string, price float64, exchange banexg.Venue) bool {
 	if exchange == nil {
 		return false
 	}

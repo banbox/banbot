@@ -24,7 +24,7 @@ import (
 	"github.com/banbox/banexg"
 )
 
-type apiExchangeStub struct{ banexg.BanExchange }
+type apiExchangeStub struct{ banexg.Venue }
 
 func (*apiExchangeStub) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "runtime-api", MarketType: "spot"}

@@ -131,14 +131,14 @@ type AccountCheckReport struct {
 // withdraw/IP warnings, balance against expected wallet amounts, account
 // access capability) for one account on an explicit exchange and reports the
 // result without side effects such as notifications or NoTrade flags.
-func CheckAccount(exchange banexg.BanExchange, account string, expected map[string]float64, settleCoins []string, marginAware bool) AccountCheckReport {
+func CheckAccount(exchange banexg.Venue, account string, expected map[string]float64, settleCoins []string, marginAware bool) AccountCheckReport {
 	// texts in the default language: the caller has no runtime configuration
 	const lang = ""
 	res := runAccountCheck(lang, exchange, account, expected, settleCoins, marginAware)
 	return AccountCheckReport{Errors: res.errors, Warns: res.warns, PosMode: res.posMode, Summary: buildAccSummary(lang, account, res)}
 }
 
-func runAccountCheck(lang string, exchange banexg.BanExchange, account string, expected map[string]float64, settleCoins []string, marginAware bool) *accCheckResult {
+func runAccountCheck(lang string, exchange banexg.Venue, account string, expected map[string]float64, settleCoins []string, marginAware bool) *accCheckResult {
 	res := &accCheckResult{balanceSummary: balanceUnknownSummary(lang)}
 	balances := fetchAccountBalance(lang, exchange, account, res)
 	if balances != nil {
@@ -168,14 +168,18 @@ func runAccountCheck(lang string, exchange banexg.BanExchange, account string, e
 	return res
 }
 
-func fetchAccountBalance(lang string, exchange banexg.BanExchange, account string, res *accCheckResult) *banexg.Balances {
+func fetchAccountBalance(lang string, exchange banexg.Venue, account string, res *accCheckResult) *banexg.Balances {
 	if exchange == nil {
 		res.errors = append(res.errors, "exchange is not configured")
 		return nil
 	}
-	balances, err := exchange.FetchBalance(map[string]interface{}{
-		banexg.ParamAccount: account,
-	})
+	fetcher, err := exgvenue.Require[banexg.BalanceFetcher](exchange)
+	var balances *banexg.Balances
+	if err == nil {
+		balances, err = fetcher.FetchBalance(map[string]interface{}{
+			banexg.ParamAccount: account,
+		})
+	}
 	if err != nil {
 		res.errors = append(res.errors, fmt.Sprintf(accMsg(lang, "balance_fetch_failed", "Balance fetch failed: %v"), err))
 		return nil
@@ -330,11 +334,15 @@ func boolSummary(lang string, val bool, known bool, yes string, no string) strin
 	return no
 }
 
-func fetchMarginModeFromPositions(exchange banexg.BanExchange, account string, settleCoins []string) string {
+func fetchMarginModeFromPositions(exchange banexg.Venue, account string, settleCoins []string) string {
 	if exchange == nil {
 		return ""
 	}
-	posList, err := exchange.FetchAccountPositions(nil, map[string]interface{}{
+	fetcher, err := exgvenue.Require[banexg.PositionFetcher](exchange)
+	if err != nil {
+		return ""
+	}
+	posList, err := fetcher.FetchAccountPositions(nil, map[string]interface{}{
 		banexg.ParamAccount:     account,
 		banexg.ParamSettleCoins: settleCoins,
 	})

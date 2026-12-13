@@ -77,7 +77,7 @@ func TestBanexgExecutionUnknownIsReconciledByClientIDNotResent(t *testing.T) {
 }
 
 type unknownWriteExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	creates, edits int
 	retries        []any
 }
@@ -167,4 +167,8 @@ func TestOrderRejectionTravelsAsTypedCode(t *testing.T) {
 	if rebuilt := (&hub.HubFault{Rejected: ledger.RejectRiskLimit}).Err(); !errors.Is(rebuilt, &ledger.RejectedError{Code: ledger.RejectRiskLimit}) || errors.As(rebuilt, new(*ledger.OrderRejection)) {
 		t.Fatalf("owner refusal changed shape: %v", rebuilt)
 	}
+}
+
+func (e *unknownWriteExchange) CancelOrder(string, string, map[string]any) (*banexg.Order, *errs.Error) {
+	return nil, errs.NewMsg(errs.CodeExecutionUnknown, "timeout")
 }

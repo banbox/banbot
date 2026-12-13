@@ -16,7 +16,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -36,7 +35,7 @@ var (
 
 // marketsTyped is a one-market set over exchange whose venue market type is market (the adapter may report none).
 // It is traded by accounts, the paper account when none is given.
-func marketsTyped(exchange banexg.BanExchange, market string, accounts ...string) *exgmarket.Markets {
+func marketsTyped(exchange banexg.Venue, market string, accounts ...string) *exgmarket.Markets {
 	if len(accounts) == 0 {
 		accounts = []string{config.DefAcc}
 	}
@@ -48,7 +47,7 @@ func marketsTyped(exchange banexg.BanExchange, market string, accounts ...string
 // marketsForTest is a one-market set of the given venue market type over an adapter that only names the venue:
 // it has no market table, so every instrument lookup on it fails with the adapter's error.
 func marketsForTest(market string) *exgmarket.Markets {
-	return marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: market}}), market)
+	return marketsTyped(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: market}}, market)
 }
 
 // explicitDepsForTest builds the explicit runtime dependencies of one test.
@@ -219,8 +218,8 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 			Type: market, Spot: market == banexg.MarketSpot, Contract: market != banexg.MarketSpot, Swap: market != banexg.MarketSpot,
 			Linear: market == banexg.MarketLinear, Inverse: market == banexg.MarketInverse, Active: true, ContractSize: 1}
 	}
-	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: market},
-		MarketStore: banexg.MarketStore{Markets: markets}})
+	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: market},
+		MarketStore: banexg.MarketStore{Markets: markets}}
 	accounts := make(map[string]*config.AccountConfig, len(cfg.Accounts))
 	for name, acc := range cfg.Accounts {
 		copied := *acc

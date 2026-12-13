@@ -8,7 +8,6 @@ import (
 
 	"github.com/banbox/banbot/data/pipeline"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
@@ -328,7 +327,7 @@ func TestExplicitSeriesFeedersRejectForeignRuntimeIdentityBeforeIO(t *testing.T)
 		Env: &rtenv.Env{},
 
 		Strategies:   engine.NewState(),
-		Exchange:     exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owner", MarketType: banexg.MarketSpot}}),
+		Exchange:     &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owner", MarketType: banexg.MarketSpot}},
 		ExchangeName: "owner",
 		MarketType:   banexg.MarketSpot,
 	}
@@ -395,7 +394,7 @@ func TestFeederSubTfsRejectsMissingRuntimeExchange(t *testing.T) {
 func TestFeederSubTfsHandlesEmptyState(t *testing.T) {
 	feeder := &Feeder{Deps: &RuntimeDeps{
 		Env:      &rtenv.Env{},
-		Exchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}}
+		Exchange: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}}}
 	if added := feeder.SubTfs(nil, true); len(added) != 0 {
 		t.Fatalf("added timeframes = %v, want empty", added)
 	}

@@ -28,7 +28,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -74,7 +73,7 @@ const fvReportDelay = 40 * time.Millisecond
 // fvVenue is a broker session. It keeps its own books (cash, net positions, orders) like a real venue does: they
 // outlive the bot, so a restarted bot reconciles against them.
 type fvVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	id       string
 	currency string
 
@@ -383,6 +382,10 @@ func (v *fvVenue) FetchBalance(map[string]any) (*banexg.Balances, *errs.Error) {
 	return bal, nil
 }
 
+func (v *fvVenue) FetchAccountPositions(symbols []string, params map[string]any) ([]*banexg.Position, *errs.Error) {
+	return v.FetchPositions(symbols, params)
+}
+
 func (v *fvVenue) FetchPositions([]string, map[string]any) ([]*banexg.Position, *errs.Error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -409,6 +412,11 @@ func (v *fvVenue) FetchPositions([]string, map[string]any) ([]*banexg.Position, 
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Symbol < rows[j].Symbol })
 	return rows, nil
+}
+
+// FetchOrders completes the OrderFetcher interface; the broker's history is not queried by the bot.
+func (v *fvVenue) FetchOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
+	return nil, nil
 }
 
 func (v *fvVenue) FetchOpenOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
@@ -481,7 +489,7 @@ type fvTransport struct {
 	absentIsAs bool // a missing order is an authoritative absence
 }
 
-func (p *fvTransport) Verify(context.Context, banexg.BanExchange, ledger.AccountKey) (testkit.BanexgExecutionProof, error) {
+func (p *fvTransport) Verify(context.Context, banexg.Venue, ledger.AccountKey) (testkit.BanexgExecutionProof, error) {
 	return testkit.BanexgExecutionProof{Account: p.key, EvidenceID: "fake-venue-verified", ContextBound: true, StableClientID: true,
 		QueryClientID: true, AuthoritativeNotFound: p.absentIsAs, CompleteCumulativeReports: true, CompleteAccountSnapshot: true,
 		SettledCash: true, NetLinearPositions: true, TwoSidedPositions: true}, nil
@@ -574,7 +582,7 @@ func (w *fvWorld) tickers(symbols []string) []*banexg.Ticker {
 
 // fvDataVenue is a market-data venue: it names itself, lists the markets and serves tickers.
 type fvDataVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	w *fvWorld
 }
 
@@ -796,7 +804,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	if w.us != nil {
 		w.us.patchMarkets(mkts, inss)
 	}
-	dataEx := banexg.BanExchange(&fvDataVenue{BanExchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: dataVenue, MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: mkts}}), w: w})
+	dataEx := banexg.Venue(&fvDataVenue{Venue: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: dataVenue, MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: mkts}}, w: w})
 	rt.symbols = symbols
 	markets := &exgmarket.Markets{}
 	if w.us != nil {

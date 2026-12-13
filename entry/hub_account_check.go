@@ -26,7 +26,7 @@ import (
 // hedged venue positions). Settled cash versus declared strategy capital is
 // enforced by BootstrapCapital on first registration, so it is not repeated.
 // Dry-run accounts have no credentials and are never checked.
-func verifyHubProductionAccount(exchange banexg.BanExchange, request hub.HubAccountRegistration, credential *config.AccountConfig, exchangeName string) error {
+func verifyHubProductionAccount(exchange banexg.Venue, request hub.HubAccountRegistration, credential *config.AccountConfig, exchangeName string) error {
 	if request.Env != core.RunEnvProd {
 		return nil
 	}

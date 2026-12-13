@@ -6,7 +6,7 @@ import (
 )
 
 type BondVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX *banexg.BondInfo
 }
 

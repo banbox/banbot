@@ -46,8 +46,8 @@ type OrderState struct {
 	runtimeCore      *core.State
 	runtimeClock     *btime.ClockState
 	runtimePrices    *marketstate.PriceState
-	runtimeExchange  banexg.BanExchange
-	runtimeVenues    func(sid int32) banexg.BanExchange
+	runtimeExchange  banexg.Venue
+	runtimeVenues    func(sid int32) banexg.Venue
 	runtimeConfig    *config.Config
 	tradesPath       string
 	sqlite           *sqlitex.Registry
@@ -476,7 +476,7 @@ func (s *OrderState) BindCore(state *core.State) {
 // used by order methods. The pointers are fixed at composition time so hot
 // paths do not consult process-wide clocks, prices, exchanges, or config.
 func (s *OrderState) BindRuntime(clock *btime.ClockState, prices *marketstate.PriceState,
-	exchange banexg.BanExchange, cfg *config.Config) {
+	exchange banexg.Venue, cfg *config.Config) {
 	if s == nil {
 		return
 	}
@@ -489,7 +489,7 @@ func (s *OrderState) BindRuntime(clock *btime.ClockState, prices *marketstate.Pr
 // BindVenues installs the lookup from an order's instrument (sid) to the venue of its instrument's market. A runtime
 // with several markets binds it instead of one exchange; the exchange given to BindRuntime stays the answer
 // for instruments the lookup does not know.
-func (s *OrderState) BindVenues(venues func(sid int32) banexg.BanExchange) {
+func (s *OrderState) BindVenues(venues func(sid int32) banexg.Venue) {
 	if s == nil {
 		return
 	}
@@ -502,7 +502,7 @@ func (s *OrderState) BindVenues(venues func(sid int32) banexg.BanExchange) {
 // the supplied runtime services. Construction checks it before rebinding so
 // two tasks cannot accidentally share and overwrite mutable order services.
 func (s *OrderState) CanBindRuntime(coreState *core.State, clock *btime.ClockState, prices *marketstate.PriceState,
-	exchange banexg.BanExchange, cfg *config.Config) bool {
+	exchange banexg.Venue, cfg *config.Config) bool {
 	if s == nil {
 		return false
 	}
@@ -519,7 +519,7 @@ func (s *OrderState) CanBindRuntime(coreState *core.State, clock *btime.ClockSta
 // order state to the supplied runtime. It is read-only so downstream
 // consumers cannot race the composition root by rebinding shared state.
 func (s *OrderState) RuntimeBindingsMatch(coreState *core.State, clock *btime.ClockState, prices *marketstate.PriceState,
-	exchange banexg.BanExchange, cfg *config.Config) bool {
+	exchange banexg.Venue, cfg *config.Config) bool {
 	if s == nil {
 		return false
 	}
@@ -533,7 +533,7 @@ func (s *OrderState) RuntimeBindingsMatch(coreState *core.State, clock *btime.Cl
 // Unlike a check-then-bind sequence, the claim is held under stateGuard so a
 // second runtime cannot overwrite the services while construction is racing.
 func (s *OrderState) BindRuntimeOnce(coreState *core.State, clock *btime.ClockState, prices *marketstate.PriceState,
-	exchange banexg.BanExchange, cfg *config.Config) bool {
+	exchange banexg.Venue, cfg *config.Config) bool {
 	if s == nil {
 		return false
 	}
@@ -551,7 +551,7 @@ func (s *OrderState) BindRuntimeOnce(coreState *core.State, clock *btime.ClockSt
 	return true
 }
 
-func sameRuntimeExchange(left, right banexg.BanExchange) bool {
+func sameRuntimeExchange(left, right banexg.Venue) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
 	}

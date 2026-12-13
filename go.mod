@@ -157,4 +157,4 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/banbox/banexg => /Volumes/Ti600/orca/workspaces/banexg/bridge
+replace github.com/banbox/banexg => /Volumes/Ti600/orca/workspaces/banexg/w11-capabilities

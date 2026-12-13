@@ -12,7 +12,7 @@ import (
 
 // enrichPlainVenue is a venue without any reference-data capability.
 type EnrichPlainVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 }
 
 type enrichCall struct {
@@ -23,7 +23,7 @@ type enrichCall struct {
 
 // enrichLimitVenue serves daily price limits.
 type EnrichLimitVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	Limits []*banexg.PriceLimit
 	Calls  []enrichCall
 }
@@ -42,7 +42,7 @@ func (v *EnrichLimitVenue) FetchPriceLimits(symbol string, since int64, _ int, p
 
 // enrichSettleVenue serves daily settlements, at most page records per request (0: all).
 type EnrichSettleVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	Settles []*banexg.Settlement
 	Page    int
 	Calls   []enrichCall
@@ -65,7 +65,7 @@ func (v *EnrichSettleVenue) FetchSettlements(symbol string, since int64, _ int, 
 
 // enrichFullVenue has both capabilities and counts every request.
 type EnrichFullVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	Requests int
 }
 

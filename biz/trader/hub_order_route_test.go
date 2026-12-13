@@ -9,7 +9,6 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/strat"
@@ -17,8 +16,8 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func routeVenue(id string) banexg.BanExchange {
-	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id}})
+func routeVenue(id string) banexg.Venue {
+	return &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id}}
 }
 
 // One runtime with three markets: the account's own (broker a), one traded by another account on another broker

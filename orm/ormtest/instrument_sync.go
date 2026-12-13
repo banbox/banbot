@@ -10,7 +10,7 @@ import (
 
 // fakeVenue is a venue that reports a fixed market table. Any other exchange call panics (nil interface).
 type FakeVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX   *banexg.ExgInfo
 	Markets banexg.MarketMap
 	Loads   int

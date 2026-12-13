@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/banbox/banbot/core"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
@@ -96,7 +97,7 @@ func (p *PriceState) IsParityCurrency(code string) bool {
 
 // RefreshLatestPriceAt loads the tickers of exchange (at most every 3 seconds) and checks that ins has a valid
 // price. A ticker symbol is mapped to its instrument through the exchange's venue in the catalog.
-func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.BanExchange, symbols *catalog.Catalog, ins *orm.Instrument) *errs.Error {
+func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, symbols *catalog.Catalog, ins *orm.Instrument) *errs.Error {
 	if p == nil || exchange == nil {
 		return errs.NewMsg(core.ErrExgNotInit, "runtime prices and exchange are required")
 	}
@@ -106,7 +107,11 @@ func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.BanExchan
 	p.loadMu.Lock()
 	defer p.loadMu.Unlock()
 	if p.lastLoadMS == 0 || nowMS-p.lastLoadMS >= 3000 {
-		tickers, err := exchange.FetchTickers(nil, map[string]interface{}{banexg.ParamQuoteOnly: true})
+		fetcher, err := exgvenue.Require[banexg.TickerFetcher](exchange)
+		if err != nil {
+			return err
+		}
+		tickers, err := fetcher.FetchTickers(nil, map[string]interface{}{banexg.ParamQuoteOnly: true})
 		p.lastLoadMS = nowMS
 		if err != nil {
 			return err

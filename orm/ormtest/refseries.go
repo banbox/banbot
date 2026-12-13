@@ -11,7 +11,7 @@ func FxNear(a, b float64) bool { return math.Abs(a-b) <= 1e-12*math.Max(1, math.
 
 // refFakeVenue serves curves, swap rates and daily bars from fixed data and records what it is asked for.
 type RefFakeVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	Curves     []*banexg.YieldCurve
 	Swaps      []*banexg.SwapRate
 	Bars       []*banexg.Kline
@@ -57,6 +57,6 @@ func (v *RefFakeVenue) FetchOHLCV(_, _ string, since int64, limit int, params ma
 }
 
 // refBareVenue has none of the capabilities.
-type RefBareVenue struct{ banexg.BanExchange }
+type RefBareVenue struct{ banexg.Venue }
 
 func (v *RefBareVenue) Info() *banexg.ExgInfo { return &banexg.ExgInfo{ID: "bare"} }

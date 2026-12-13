@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/replay"
 	"github.com/banbox/banbot/data/source"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -21,7 +20,7 @@ import (
 )
 
 type mockFundingExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	netDisable   bool
 	historyCalls int
 	archiveCalls int
@@ -40,13 +39,13 @@ func newMockFundingExchange(symbol string) *mockFundingExchange {
 		Contract: true,
 	}
 	return &mockFundingExchange{
-		BanExchange: exgvenue.AsBanExchange(&banexg.Exchange{
+		Venue: &banexg.Exchange{
 			ExgInfo: &banexg.ExgInfo{
 				ID:         "mockex",
 				MarketType: banexg.MarketLinear,
 			},
 			MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{symbol: market}},
-		}),
+		},
 	}
 }
 
@@ -383,4 +382,12 @@ func TestFundingRateSourceOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (m *mockFundingExchange) FetchFundingRate(string, map[string]interface{}) (*banexg.FundingRateCur, *errs.Error) {
+	return nil, nil
+}
+
+func (m *mockFundingExchange) FetchFundingRates([]string, map[string]interface{}) ([]*banexg.FundingRateCur, *errs.Error) {
+	return nil, nil
 }

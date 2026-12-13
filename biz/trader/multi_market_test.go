@@ -26,15 +26,15 @@ import (
 )
 
 // venueForTest is an adapter that only names a venue and lists spot markets.
-func venueForTest(id string, symbols ...string) banexg.BanExchange {
+func venueForTest(id string, symbols ...string) banexg.Venue {
 	markets := make(banexg.MarketMap, len(symbols))
 	for _, symbol := range symbols {
 		markets[symbol] = &banexg.Market{Symbol: symbol, Type: banexg.MarketSpot, Spot: true}
 	}
-	return exgvenue.AsBanExchange(&banexg.Exchange{
+	return &banexg.Exchange{
 		ExgInfo:     &banexg.ExgInfo{ID: id, MarketType: banexg.MarketSpot},
 		MarketStore: banexg.MarketStore{Markets: markets},
-	})
+	}
 }
 
 // twoMarketRuntimeForTest builds two markets on two venues: market "a" (venue-a, AAA/USDT, traded by acc-a) and
@@ -203,7 +203,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 
 // noMarginVenue names a venue whose adapter has no maintenance-margin model.
 type noMarginVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	calls int
 }
 

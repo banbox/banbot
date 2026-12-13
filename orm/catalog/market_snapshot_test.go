@@ -29,7 +29,7 @@ func TestMergeHistoricalMarketSnapshotRestoresExecutionRules(t *testing.T) {
 		Limits:    banexg.MarketLimits{Amount: banexg.LimitRange{Min: 1, Max: 10_000_000}},
 	}
 	markets := banexg.MarketMap{current.Symbol: current}
-	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.Exchange{}
 	count, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{historical.Symbol: historical},
@@ -56,7 +56,7 @@ func TestMergeHistoricalMarketSnapshotAddsDelistedMarket(t *testing.T) {
 		Precision: &banexg.Precision{Price: 3, Amount: 0},
 	}
 	markets := make(banexg.MarketMap)
-	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.Exchange{}
 	if _, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{historical.Symbol: historical},
@@ -80,7 +80,7 @@ func TestMergeHistoricalMarketSnapshotReplacesLiveMarketSet(t *testing.T) {
 		ID: "BTCUSDT", Symbol: symbol, Linear: true, Contract: true, Maker: 0.001,
 		Precision: &banexg.Precision{Price: 2},
 	}
-	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.Exchange{}
 	if _, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{symbol: historical},
@@ -96,7 +96,7 @@ func TestMergeHistoricalMarketSnapshotRejectsMalformedEntryWithoutMutation(t *te
 	live := &banexg.Market{ID: "BTCUSDT", Symbol: "BTC/USDT:USDT", Linear: true,
 		Precision: &banexg.Precision{Price: 1}}
 	markets := banexg.MarketMap{live.Symbol: live}
-	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.Exchange{}
 	_, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{"BROKEN/USDT:USDT": {
@@ -117,7 +117,7 @@ func TestMergeHistoricalMarketSnapshotSupportsSpot(t *testing.T) {
 	markets := banexg.MarketMap{"LIVE/USDT": {
 		ID: "LIVEUSDT", Symbol: "LIVE/USDT", Spot: true, Precision: &banexg.Precision{Price: 1},
 	}}
-	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}, &banexg.MarketStore{}
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}, &banexg.Exchange{}
 	if _, err := mergeHistoricalMarketSnapshot(info, store, markets, &historicalMarketSnapshot{
 		Exchange: "binance", MarketType: banexg.MarketSpot, Markets: banexg.MarketMap{spot.Symbol: spot},
 	}); err != nil {
@@ -213,7 +213,7 @@ func TestMarketSnapshotModeIncludesDataCommandsButNotLive(t *testing.T) {
 }
 
 func TestMergeHistoricalMarketSnapshotRejectsWrongExchange(t *testing.T) {
-	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.MarketStore{}
+	info, store := &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, &banexg.Exchange{}
 	_, err := mergeHistoricalMarketSnapshot(info, store, make(banexg.MarketMap), &historicalMarketSnapshot{
 		Exchange: "other", MarketType: banexg.MarketLinear,
 		Markets: banexg.MarketMap{"OLD/USDT:USDT": {Symbol: "OLD/USDT:USDT", Linear: true,

@@ -15,7 +15,6 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -197,7 +196,7 @@ func feederTestExchangeDeps(name, market string) *RuntimeDeps {
 	return &RuntimeDeps{
 		Env: &rtenv.Env{},
 
-		Exchange:     exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: market}}),
+		Exchange:     &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: market}},
 		ExchangeName: name,
 		MarketType:   market,
 	}

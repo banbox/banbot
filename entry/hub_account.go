@@ -213,7 +213,7 @@ func planHubAccount(ctx context.Context, root, leaseDir string, customVenue bool
 // registration names the venue only, so the market is not validated by Config.NormalizeMarkets; the venue
 // itself is validated by exgmarket.NewMarkets. The owner needs no kline source (TradeOnly): it reads the broker's
 // own books.
-func openHubVenue(request hub.HubAccountRegistration, c HubAccountConfig, netDisabled bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) (*exgmarket.Markets, banexg.BanExchange, error) {
+func openHubVenue(request hub.HubAccountRegistration, c HubAccountConfig, netDisabled bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) (*exgmarket.Markets, banexg.Venue, error) {
 	marketType, _ := sessionMarketType(request.Account.VenueSessionIdentity, c.Exchange, request.Env)
 	cfg := &config.Config{Env: request.Env, Markets: map[string]*config.MarketConfig{c.Exchange: {Venue: c.Exchange, Type: marketType}}, BaseCurrency: request.Account.SettlementDomain}
 	if c.Credential != nil {
@@ -269,7 +269,7 @@ func (s *hubSession) shutdown() error {
 
 // verifyHubInstruments loads the markets and checks every declared instrument against the broker's metadata,
 // re-binding rule-derived descriptors in c; it returns the re-bound ones.
-func verifyHubInstruments(ctx context.Context, exchange banexg.BanExchange, request hub.HubAccountRegistration, c *HubAccountConfig) ([]ledger.Instrument, error) {
+func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hub.HubAccountRegistration, c *HubAccountConfig) ([]ledger.Instrument, error) {
 	if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.BanExchange, requ
 
 // openHubAccount acquires the account owner, prepares the store directories, builds the adapter and the
 // shared account, and opens the lifecycle journal.
-func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, request hub.HubAccountRegistration, c HubAccountConfig, exchange banexg.BanExchange, ruleBound []ledger.Instrument) (ledger.ExecutionAdapter, error) {
+func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, request hub.HubAccountRegistration, c HubAccountConfig, exchange banexg.Venue, ruleBound []ledger.Instrument) (ledger.ExecutionAdapter, error) {
 	owner, err := s.registry.Acquire(request.Account)
 	if err != nil {
 		return nil, err
@@ -386,7 +386,7 @@ func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.Shar
 }
 
 // runHubAccount starts the market stream, the additional registration and the settlement host.
-func (s *hubSession) runHubAccount(ctx context.Context, request hub.HubAccountRegistration, c HubAccountConfig, exchange banexg.BanExchange, adapter ledger.ExecutionAdapter) (func(context.Context, hub.HubAccountRegistration) error, error) {
+func (s *hubSession) runHubAccount(ctx context.Context, request hub.HubAccountRegistration, c HubAccountConfig, exchange banexg.Venue, adapter ledger.ExecutionAdapter) (func(context.Context, hub.HubAccountRegistration) error, error) {
 	strategies := map[ledger.StrategyID]bool{}
 	for id := range c.Capital {
 		strategies[id] = true

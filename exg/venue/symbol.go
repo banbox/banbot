@@ -16,7 +16,7 @@ type PriceSymbolParserWithError func(pair string) ([4]string, *errs.Error)
 
 // GetPriceSymbolCapability unwraps the bot adapter and returns nil when the
 // installed banexg version does not provide this optional capability.
-func GetPriceSymbolCapability(exchange banexg.BanExchange) PriceSymbolCapability {
+func GetPriceSymbolCapability(exchange banexg.Venue) PriceSymbolCapability {
 	capability, _ := getExchangeCapability[PriceSymbolCapability](exchange)
 	return capability
 }
@@ -24,7 +24,7 @@ func GetPriceSymbolCapability(exchange banexg.BanExchange) PriceSymbolCapability
 // NewPriceSymbolParserWithError adapts exchange-owned symbol semantics while
 // preserving adapter errors. A nil exchange intentionally uses the generic
 // parser because no exchange-specific semantics are available.
-func NewPriceSymbolParserWithError(exgName string, exchange banexg.BanExchange) PriceSymbolParserWithError {
+func NewPriceSymbolParserWithError(exgName string, exchange banexg.Venue) PriceSymbolParserWithError {
 	return func(pair string) ([4]string, *errs.Error) {
 		return resolvePriceSymbol(exchange, exgName, pair)
 	}
@@ -33,7 +33,7 @@ func NewPriceSymbolParserWithError(exgName string, exchange banexg.BanExchange) 
 // ResolvePriceSymbol resolves one pair through the adapter capability first,
 // then through MapMarket metadata. A capability error or panic is terminal for
 // this resolution; it must not be replaced by a generic parse.
-func ResolvePriceSymbol(exchange banexg.BanExchange, pair string) ([4]string, *errs.Error) {
+func ResolvePriceSymbol(exchange banexg.Venue, pair string) ([4]string, *errs.Error) {
 	return resolvePriceSymbol(exchange, "", pair)
 }
 
@@ -42,14 +42,14 @@ func ResolvePriceSymbol(exchange banexg.BanExchange, pair string) ([4]string, *e
 // so a runtime without an exchange-owned parser must use the generic parser
 // instead of calling MapMarket again. Legacy callers keep ResolvePriceSymbol's
 // metadata lookup behavior.
-func ResolveRuntimePriceSymbol(exchange banexg.BanExchange, pair string) ([4]string, *errs.Error) {
+func ResolveRuntimePriceSymbol(exchange banexg.Venue, pair string) ([4]string, *errs.Error) {
 	if capability := GetPriceSymbolCapability(exchange); capability != nil {
 		return callPriceSymbolCapability(capability, pair)
 	}
 	return priceParts(pair), nil
 }
 
-func resolvePriceSymbol(exchange banexg.BanExchange, exgName, pair string) ([4]string, *errs.Error) {
+func resolvePriceSymbol(exchange banexg.Venue, exgName, pair string) ([4]string, *errs.Error) {
 	if exchange == nil {
 		return priceParts(pair), nil
 	}
@@ -92,7 +92,7 @@ func callPriceSymbolCapability(capability PriceSymbolCapability, pair string) (p
 	return parts, err
 }
 
-func mapPriceMarket(exchange banexg.BanExchange, pair string) (market *banexg.Market, err *errs.Error) {
+func mapPriceMarket(exchange banexg.Venue, pair string) (market *banexg.Market, err *errs.Error) {
 	if exchange == nil {
 		return nil, nil
 	}

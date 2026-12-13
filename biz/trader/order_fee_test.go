@@ -19,7 +19,7 @@ import (
 
 // rateFeeExchange charges a fixed rate of the notional in the given currency.
 type rateFeeExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	rate     float64
 	currency string
 	calls    int

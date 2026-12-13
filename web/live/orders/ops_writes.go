@@ -13,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/live/common"
@@ -202,8 +203,16 @@ func (h *Orders) closeExchangePosition(ctx context.Context, acc string, in close
 		ExitTag:     core.ExitTagUserExit,
 		ExecClose: func() (int, int, *errs.Error) {
 			var reqs []closePositionIn
+			trader, capErr := exgvenue.Require[banexg.OrderTrader](exchange)
+			if capErr != nil {
+				return 0, 0, capErr
+			}
 			if in.Symbol == "all" {
-				posList, err := exchange.FetchPositions(nil, map[string]interface{}{banexg.ParamAccount: acc})
+				positions, capErr := exgvenue.Require[banexg.PositionFetcher](exchange)
+				if capErr != nil {
+					return 0, 0, capErr
+				}
+				posList, err := positions.FetchPositions(nil, map[string]interface{}{banexg.ParamAccount: acc})
 				if err != nil {
 					return 0, 0, err
 				}
@@ -230,7 +239,7 @@ func (h *Orders) closeExchangePosition(ctx context.Context, acc string, in close
 				if postOnly {
 					params[banexg.ParamPostOnly] = true
 				}
-				res, err := exchange.CreateOrder(q.Symbol, odType, side, q.Amount, q.Price, params)
+				res, err := trader.CreateOrder(q.Symbol, odType, side, q.Amount, q.Price, params)
 				if err != nil {
 					return closeNum, 0, err
 				}

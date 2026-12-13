@@ -22,7 +22,7 @@ type Env interface {
 	// of the venue of a single-market runtime.
 	HistoryDownloadAllowed(venueCheck bool) bool
 	// DataVenue is the venue the history of an instrument is read from: the data venue of its market.
-	DataVenue(ins *orm.Instrument) banexg.BanExchange
+	DataVenue(ins *orm.Instrument) banexg.Venue
 	// DataVenues lists the data venues of every market of the runtime.
 	DataVenues() []*exgmarket.Venue
 	// SourceCatalog is the catalog of data sources of the runtime.

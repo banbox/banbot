@@ -258,7 +258,7 @@ func (b *barBatchEnricher) Rows(batch []*banexg.Kline) ([]*orm.DataSeries, *errs
 }
 
 // newBarBatchEnricher returns the batch enrichment of a download, nil when there is nothing to enrich.
-func (q Store) NewBarBatchEnricher(ctx context.Context, exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string, startMS, endMS int64, warned bool) *barBatchEnricher {
+func (q Store) NewBarBatchEnricher(ctx context.Context, exchange banexg.Venue, exs *orm.Instrument, timeFrame string, startMS, endMS int64, warned bool) *barBatchEnricher {
 	cal := catalog.On(q.Queries).CalendarOf(exs)
 	enricher := NewBarEnricher(exchange, exs, timeFrame, cal)
 	if enricher == nil {
@@ -421,7 +421,7 @@ func (s queriesBarEnrichStore) clearGap(ctx context.Context, kind string, startM
 // stored bars, read back, and only then is the gap cleared. It returns the number of bars whose gap was
 // cleared. An error (a failed request, a write that did not become visible) leaves the remaining gaps pending
 // for the next call; nothing is requested when there is no gap or the venue lacks the capability.
-func RetryBarEnrichGaps(ctx context.Context, sess *storage.Queries, exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string) (int, *errs.Error) {
+func RetryBarEnrichGaps(ctx context.Context, sess *storage.Queries, exchange banexg.Venue, exs *orm.Instrument, timeFrame string) (int, *errs.Error) {
 	if sess == nil || exs == nil || exs.ID <= 0 || exchange == nil || !exs.BarFamily().NeedsEnrich() {
 		return 0, nil
 	}
@@ -429,7 +429,7 @@ func RetryBarEnrichGaps(ctx context.Context, sess *storage.Queries, exchange ban
 	return retryBarEnrichGaps(ctx, store, exchange, exs, timeFrame, catalog.On(sess).CalendarOf(exs), sess.Store.BarEnrichRetryPage())
 }
 
-func retryBarEnrichGaps(ctx context.Context, store barEnrichStore, exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string, cal *calendar.Calendar, page int) (int, *errs.Error) {
+func retryBarEnrichGaps(ctx context.Context, store barEnrichStore, exchange banexg.Venue, exs *orm.Instrument, timeFrame string, cal *calendar.Calendar, page int) (int, *errs.Error) {
 	filled := 0
 	for _, kind := range exs.BarFamily().EnrichKinds() {
 		if NewBarEnricher(exchange, exs, timeFrame, cal).Only(kind) == nil {

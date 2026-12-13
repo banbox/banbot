@@ -6,7 +6,7 @@ import (
 )
 
 type LocalReadExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX  *banexg.ExgInfo
 	Market *banexg.Market
 }

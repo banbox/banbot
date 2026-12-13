@@ -56,7 +56,7 @@ func (r VisibilityRowStub) Scan(dest ...interface{}) error {
 }
 
 type QuestVisibilityExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX *banexg.ExgInfo
 }
 

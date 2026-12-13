@@ -15,7 +15,7 @@ import (
 func TestFactorLiveBindingPreparationFailureJoinsEveryResource(t *testing.T) {
 	prepareErr, firstCloseErr, partialCloseErr := errors.New("prepare failed"), errors.New("first close failed"), errors.New("partial close failed")
 	var closed []string
-	factory := func(_ context.Context, _ banexg.BanExchange, _ *config.Spec, c runner.Config) (FactorLiveBinding, error) {
+	factory := func(_ context.Context, _ banexg.Venue, _ *config.Spec, c runner.Config) (FactorLiveBinding, error) {
 		binding := FactorLiveBinding{Close: func() error {
 			closed = append(closed, c.AccountID)
 			if c.AccountID == "first" {
@@ -50,7 +50,7 @@ func TestFactorLiveBindingPreparationCancellationClosesPreparedResources(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var prepared, closed int
-	factory := func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
+	factory := func(context.Context, banexg.Venue, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 		prepared++
 		cancel()
 		return FactorLiveBinding{Close: func() error { closed++; return nil }}, nil
@@ -64,7 +64,7 @@ func TestFactorLiveBindingPreparationCancellationClosesPreparedResources(t *test
 func TestFactorLiveBindingPreparationTransfersOwnershipUntilAccountJoin(t *testing.T) {
 	var joined bool
 	closed := 0
-	factory := func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
+	factory := func(context.Context, banexg.Venue, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 		return FactorLiveBinding{Close: func() error {
 			if !joined {
 				t.Error("binding closed before admitted account work joined")

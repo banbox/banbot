@@ -11,17 +11,12 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 )
 
-func fundingCapability(exchange banexg.BanExchange) (banexg.FundingCashCapability, bool) {
-	if capability, ok := exchange.(banexg.FundingCashCapability); ok {
-		return capability, true
-	}
-	if wrapped, ok := exchange.(interface{ UnderlyingExchange() banexg.BanExchange }); ok {
-		return fundingCapability(wrapped.UnderlyingExchange())
-	}
-	return nil, false
+func fundingCapability(exchange banexg.Venue) (banexg.FundingCashCapability, bool) {
+	return exgvenue.Capability[banexg.FundingCashCapability](exchange)
 }
 
 // RecoverCash commits funding before balance reconciliation. A watermark is

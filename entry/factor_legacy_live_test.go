@@ -450,7 +450,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
+		if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.Venue, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 			return binding, nil
 		}); err != nil {
 			t.Fatal(err)
