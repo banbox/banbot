@@ -42,15 +42,15 @@ func robotPublicSnapshot(snapshot *config.Spec) (*config.Spec, error) {
 	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 {
 		return nil, errors.New("hub robot: `markets` configuration required")
 	}
-	public := snapshot.Clone()
-	public.View().Accounts = nil
-	public.View().Venues = nil
-	for _, market := range public.View().Markets {
-		if market != nil {
-			market.Options = nil
+	return snapshot.Derive(func(public *config.Config) {
+		public.Accounts = nil
+		public.Venues = nil
+		for _, market := range public.Markets {
+			if market != nil {
+				market.Options = nil
+			}
 		}
-	}
-	return public, nil
+	}), nil
 }
 
 // ensureRobotPublicExchange creates the public venue sessions of a Hub robot: every market of the configuration,

@@ -35,23 +35,23 @@ func publicHubSnapshot(snapshot *config.Spec) (*config.Spec, error) {
 	if snapshot == nil || snapshot.View() == nil {
 		return nil, errors.New("hub: configuration is required")
 	}
-	public := snapshot.Clone()
-	cfg := public.View()
+	cfg := snapshot.View()
 	if cfg.Env != core.RunEnvProd && cfg.Env != core.RunEnvDryRun {
 		return nil, errors.New("hub: only prod and dry_run environments are supported; backtests execute in process")
 	}
 	if len(cfg.Markets) == 0 {
 		return nil, errors.New("hub: `markets` is required")
 	}
-	cfg.Accounts = nil
-	cfg.Venues = nil
-	for _, market := range cfg.Markets {
-		if market != nil {
-			market.Options = nil
+	return snapshot.Derive(func(public *config.Config) {
+		public.Accounts = nil
+		public.Venues = nil
+		for _, market := range public.Markets {
+			if market != nil {
+				market.Options = nil
+			}
 		}
-	}
-	cfg.Policies = nil
-	return public, nil
+		public.Policies = nil
+	}), nil
 }
 
 func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupFunc) (result *errs.Error) {

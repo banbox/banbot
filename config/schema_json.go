@@ -56,7 +56,7 @@ func (b *schemaBuilder) structSchema(t reflect.Type, path string) *jsonschema.Sc
 		// the factor engine keys sit flat beside the strategy fields
 		for _, key := range factorPolicyKeys {
 			if _, exists := res.Properties[key]; !exists {
-				res.Properties[key] = b.advancedSchema("run_policy[0]."+key, advancedRules[key])
+				res.Properties[key] = b.advancedSchema("run_policy[0]."+key, advancedRules()[key])
 			}
 		}
 	}
@@ -140,11 +140,12 @@ func (b *schemaBuilder) typeSchema(t reflect.Type, path string) *jsonschema.Sche
 // value rule of the key that holds it.
 func (b *schemaBuilder) advancedSchema(path string, rule advRule) *jsonschema.Schema {
 	key := path[strings.LastIndexAny(path, ".")+1:]
-	if section := advancedSectionOf(path); section != nil && rule.Kind == advMap && len(path) < 160 {
+	if section, ok := advancedSectionOf(path); ok && rule.Kind == advMap && len(path) < 160 {
+		rules := advancedRules()
 		res := &jsonschema.Schema{Type: "object", Properties: make(map[string]*jsonschema.Schema, len(section.Keys)),
 			AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}}}
 		for _, name := range section.Keys {
-			child := advancedRules[name]
+			child := rules[name]
 			switch name {
 			case "mode":
 				child = advRule{Kind: advEnum, Enum: section.Modes}
@@ -226,7 +227,7 @@ func nullable(kind string) *jsonschema.Schema {
 
 // AdvancedKeys lists the keys of the advanced section matched by path (nil when none), for tools and docs.
 func AdvancedKeys(path string) []string {
-	if section := advancedSectionOf(path); section != nil {
+	if section, ok := advancedSectionOf(path); ok {
 		return slices.Clone(section.Keys)
 	}
 	return nil

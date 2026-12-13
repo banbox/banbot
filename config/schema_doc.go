@@ -75,7 +75,7 @@ func ReferenceMarkdown(lang string) string {
 		b.WriteString("#### Factor engine advanced sections\n\n`data`, `execution`, the execution keys of `accounts.<name>` and the factor keys of a policy are validated against built-in tables (unknown keys, null values, wrong types and out-of-range values are rejected at load time).\n\n")
 	}
 	b.WriteString("| Section | Keys |\n| --- | --- |\n")
-	for _, section := range advancedSections {
+	for _, section := range advancedSections() {
 		fmt.Fprintf(&b, "| `%s` | `%s` |\n", section.Name, strings.Join(section.Keys, "`, `"))
 	}
 	b.WriteString("\n")

@@ -118,12 +118,12 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) 
 func deriveSimulationSnapshot(source *config.Spec, startMS, endMS int64, pairs []string,
 	policies []*config.RunPolicyConfig) *config.Spec {
 	derived := deriveBacktestSnapshot(source, startMS, endMS, pairs, policies)
-	if derived != nil && derived.View() != nil {
-		// Simulation sections must replay exactly the pairs captured in the log;
-		// runtime pair rotation would change the historical workload.
-		derived.View().PairMgr = &config.PairMgrConfig{}
+	if derived == nil || derived.View() == nil {
+		return derived
 	}
-	return derived
+	// Simulation sections must replay exactly the pairs captured in the log;
+	// runtime pair rotation would change the historical workload.
+	return derived.Derive(func(cfg *config.Config) { cfg.PairMgr = &config.PairMgrConfig{} })
 }
 
 func sectionPairs(pairMap map[string]bool, strict bool) []string {
