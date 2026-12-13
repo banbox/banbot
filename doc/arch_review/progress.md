@@ -156,7 +156,7 @@
 | 任务 | 范围 | 条目 | 状态 | 分支/提交 |
 |---|---|---|---|---|
 | W5-SDK | 策略 SDK 与引擎拆分：`strat` 只留小 `Ctx`（约 25 方法）、单一数据入口 `OnData`、类型化 Spec/Handlers、选项式下单；`strat/engine`、`strat/kit`；JS 适配器迁 `script/strat`；示例策略补齐 | FND-2, FND-10, FND-11 | 进行中 | |
-| W5-TSORDER | 时序订单门面统一 `TSOrderMgr = Projection + Submitter`，Shared/Hub 两套投影与 TP 阶梯合并，检查点统一为 Hub journal | BIZ-1, BIZ-10 | 进行中 | |
+| W5-TSORDER | 时序订单门面统一 `TSOrderMgr = Projection + Submitter`，Shared/Hub 两套投影与 TP 阶梯合并，检查点统一为 Hub journal | BIZ-1, BIZ-10 | 已合并（部分） | refactor/w5-tsorder …8f431b43；共享纯投影内核 `ts_projection.go` 与单一 TP 阶梯 `tpLadder`，长函数拆分，远程命令改命令表；**未合成单一 TSOrderMgr**：Shared 同步检查点事务/无墙钟与 Hub 异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写；删除旧共享检查点导入（破坏性：升级前需平仓、撤单、删 journal，见 execution/HUB.md） |
 | W5-ENGINE | `Engine` 接口 + `RegisterEngine`，mixed 作为 Composite；research 默认进程内后端；opt 拆 `opt/metrics`、`opt/report` | ENT-4, ENT-10(续), ENT-7(续) | 已合并 | refactor/w5-engine 0cb213fa..；`Engine`+`RegisterEngine`，mixed=factor 宿主+TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内（`sched.Executor`）；opt 拆 metrics/report/tools，报告输出由重构前写好的 golden 测试保证逐字节一致 |
 | W5-FLEDGER | `factor/backtest.Book` 并入 execution `Ledger` 接口（float64 快速实现 + 共用资金费/爆仓规则），指标统一到 `stats` | FAC-7 | 已合并 | refactor/w5-fledger …e5aef0b3；`execution.Ledger`：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费规则；因子 golden/opt/repro 逐位不变 |
 
