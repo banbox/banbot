@@ -170,13 +170,13 @@ type Miner struct {
 	KLines       *PairSubs
 	Trades       *PairSubs
 	Depths       *PairSubs
-	IsWatchPrice bool
+	Prices       *PairSubs // the one mark-price stream of a contract market (key priceStreamKey)
 	IsLoopKline  bool
 	klineStates  map[string]*KLineState
-	klineLasts   map[string]int64 // ws订阅k线的上次时间戳
+	gaps         *gapMonitor // arrival intervals of the pushed klines
+	gapOnce      sync.Once
 	retryWaits   *btime.RetryWaits
 	lockBarState sync.Mutex
-	lockBarLasts sync.Mutex
 	// syncMarkets replaces the catalog's SyncMarkets in tests
 	syncMarkets func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
 }
@@ -282,7 +282,7 @@ func (s *PairSubs) setStatus(status int) {
 // readSpiderBatch waits for one adapter update, then drains currently queued
 // updates without blocking. Unlike ReadChanBatch it also observes shutdown and
 // closed adapter channels, so Spider.Join can prove watcher completion.
-func readSpiderBatch[T comparable](ctx context.Context, updates <-chan T) ([]T, bool) {
+func readSpiderBatch[T any](ctx context.Context, updates <-chan T) ([]T, bool) {
 	select {
 	case <-ctx.Done():
 		return nil, false
@@ -434,38 +434,10 @@ func (s *LiveSpider) monitorSubscriptions() {
 				miner.startLoopKLines()
 			}
 
-			// Check KLine subscriptions
-			klineNum := miner.KLines.Len()
-			if klineNum > 0 && miner.KLines.status() == 0 && curMS > miner.retryWaits.NextRetry("watchKLines") {
-				log.Info("Recovering KLine subscription",
-					zap.String("miner", key),
-					zap.Int("pairs", klineNum))
-				miner.watchKLines(nil)
+			// Recover the websocket streams whose worker stopped (failed watch or closed channel)
+			for _, st := range miner.recoverable() {
+				st.recover(key, curMS)
 			}
-
-			// Check Trade subscriptions
-			tradeNum := miner.Trades.Len()
-			if tradeNum > 0 && miner.Trades.status() == 0 && curMS > miner.retryWaits.NextRetry("watchTrades") {
-				log.Info("Recovering Trade subscription",
-					zap.String("miner", key),
-					zap.Int("pairs", tradeNum))
-				miner.watchTrades(nil)
-			}
-
-			// Check OrderBook subscriptions
-			bookNum := miner.Depths.Len()
-			if bookNum > 0 && miner.Depths.status() == 0 && curMS > miner.retryWaits.NextRetry("watchOdBooks") {
-				log.Info("Recovering OrderBook subscription",
-					zap.String("miner", key),
-					zap.Int("pairs", bookNum))
-				miner.watchOdBooks(nil)
-			}
-
-			// Check Price subscriptions for contract markets
-			//if miner.exchange.IsContract(miner.Market) && !miner.IsWatchPrice && curMS > retryWaits.NextRetry("watchPrices") {
-			//	log.Info("Recovering Price subscription", zap.String("miner", key))
-			//	miner.watchPrices()
-			//}
 		}
 		s.minersMu.RUnlock()
 	}
@@ -507,8 +479,9 @@ func newMiner(spider *LiveSpider, exgName, market string) (*Miner, *errs.Error) 
 		KLines:      NewPairSubs(),
 		Trades:      NewPairSubs(),
 		Depths:      NewPairSubs(),
+		Prices:      NewPairSubs(),
 		klineStates: map[string]*KLineState{},
-		klineLasts:  make(map[string]int64),
+		gaps:        newGapMonitor(),
 		retryWaits:  btime.NewRetryWaits(0, nil),
 	}, nil
 }
@@ -648,304 +621,10 @@ func (m *Miner) UnSubPairs(jobType string, pairs ...string) *errs.Error {
 	return nil
 }
 
-func (m *Miner) watchTrades(pairs []string) {
-	if m.spider.ctx.Err() != nil {
-		return
-	}
-	pairs = m.Trades.GetNewSubs(pairs)
-	if len(pairs) == 0 {
-		return
-	}
-	out, err := m.exchange.WatchTrades(pairs, nil)
-	if err != nil {
-		m.Trades.setStatus(0)
-		m.retryWaits.SetFail("watchTrades")
-		log.Error("watch trades fail", zap.String("exg", m.ExgName), zap.Error(err))
-		return
-	}
-	m.retryWaits.Reset("watchTrades")
-	if m.Trades.status() == 2 {
-		return
-	}
-	m.Trades.setStatus(2)
-	log.Info("start watch trades", zap.String("exg", m.ExgName), zap.Int("num", m.Trades.Len()))
-	prefix := fmt.Sprintf("%s_%s_%s_", core.WsSubTrade, m.ExgName, m.Market)
-
-	m.spider.workers.Add(1)
-	go func() {
-		defer m.spider.workers.Done()
-		defer func() {
-			m.Trades.setStatus(0)
-			m.retryWaits.SetFail("watchTrades")
-			log.Info("watch trades stopped", zap.String("exg", m.ExgName))
-		}()
-		for {
-			batch, ok := readSpiderBatch(m.spider.ctx, out)
-			if !ok {
-				return
-			}
-			pairTrades := make(map[string][]*banexg.Trade)
-			for _, t := range batch {
-				items, _ := pairTrades[t.Symbol]
-				pairTrades[t.Symbol] = append(items, t)
-			}
-			for pair, items := range pairTrades {
-				err = m.spider.Broadcast(&banio.IOMsg{
-					Action: prefix + pair,
-					Data:   items,
-				})
-				if err != nil {
-					log.Error("broadCast trade fail", zap.String("key", prefix), zap.Error(err))
-				}
-			}
-		}
-	}()
-}
-
-func (m *Miner) watchPrices() {
-	if m.spider.ctx.Err() != nil || m.IsWatchPrice || !m.exchange.IsContract(m.Market) {
-		return
-	}
-	out, err := m.exchange.WatchMarkPrices(nil, map[string]interface{}{
-		banexg.ParamUpdateSpeed: 1000,
-	})
-	if err != nil {
-		m.IsWatchPrice = false
-		m.retryWaits.SetFail("watchPrices")
-		log.Error("watch prices fail", zap.String("exg", m.ExgName), zap.Error(err))
-		return
-	}
-	m.retryWaits.Reset("watchPrices")
-	m.IsWatchPrice = true
-	log.Info("start watch prices", zap.String("exg", m.ExgName))
-	prefix := fmt.Sprintf("price_%s_%s", m.ExgName, m.Market)
-
-	m.spider.workers.Add(1)
-	go func() {
-		defer m.spider.workers.Done()
-		defer func() {
-			m.IsWatchPrice = false
-			m.retryWaits.SetFail("watchPrices")
-			log.Info("watch prices stopped", zap.String("exg", m.ExgName))
-		}()
-		for {
-			select {
-			case <-m.spider.ctx.Done():
-				return
-			case item, ok := <-out:
-				if !ok {
-					return
-				}
-				err = m.spider.Broadcast(&banio.IOMsg{
-					Action: prefix,
-					Data:   item,
-				})
-				if err != nil {
-					log.Error("broadCast price fail", zap.String("key", prefix), zap.Error(err))
-				}
-			}
-		}
-	}()
-}
-
-func (m *Miner) watchOdBooks(pairs []string) {
-	if m.spider.ctx.Err() != nil {
-		return
-	}
-	pairs = m.Depths.GetNewSubs(pairs)
-	if len(pairs) == 0 {
-		return
-	}
-	out, err := m.exchange.WatchOrderBooks(pairs, 0, nil)
-	if err != nil {
-		m.Depths.setStatus(0)
-		m.retryWaits.SetFail("watchOdBooks")
-		log.Error("watch odBook fail", zap.String("exg", m.ExgName), zap.Error(err))
-		return
-	}
-	m.retryWaits.Reset("watchOdBooks")
-	if m.Depths.status() == 2 {
-		return
-	}
-	m.Depths.setStatus(2)
-	log.Info("start watch odBooks", zap.String("exg", m.ExgName), zap.Int("num", m.Depths.Len()))
-	prefix := fmt.Sprintf("%s_%s_%s_", core.WsSubDepth, m.ExgName, m.Market)
-
-	m.spider.workers.Add(1)
-	go func() {
-		defer m.spider.workers.Done()
-		defer func() {
-			m.Depths.setStatus(0)
-			m.retryWaits.SetFail("watchOdBooks")
-			log.Info("watch odBook stopped", zap.String("exg", m.ExgName))
-		}()
-		for {
-			batch, ok := readSpiderBatch(m.spider.ctx, out)
-			if !ok {
-				return
-			}
-			pairBook := make(map[string]*banexg.OrderBook)
-			for _, dep := range batch {
-				pairBook[dep.Symbol] = dep
-			}
-			for pair, dep := range pairBook {
-				err = m.spider.Broadcast(&banio.IOMsg{
-					Action: prefix + pair,
-					Data:   dep,
-				})
-				if err != nil {
-					log.Error("broadCast odBook fail", zap.String("market", prefix), zap.Error(err))
-				}
-			}
-		}
-	}()
-}
-
 type KLineState struct {
 	Sid      int32
 	ExpectMS int64 // next bar start time
 	PrevBar  *banexg.Kline
-}
-
-/*
-这里将订阅此市场的最小周期(1s/1m)；1h/1d等大周期已在writeQ消费端判断并fetch
-*/
-func (m *Miner) watchKLines(pairs []string) {
-	if m.spider.ctx.Err() != nil {
-		return
-	}
-	pairs = m.KLines.GetNewSubs(pairs)
-	if len(pairs) == 0 {
-		return
-	}
-	jobs := make([][2]string, 0, len(pairs))
-	timeFrame := "1m"
-	tfSecs := utils2.TFToSecs(timeFrame)
-	curTimeMS := m.Deps.TimeMS()
-	for _, p := range pairs {
-		jobs = append(jobs, [2]string{p, timeFrame})
-		m.lockBarLasts.Lock()
-		if _, ok := m.klineLasts[p]; !ok {
-			m.klineLasts[p] = curTimeMS
-		}
-		m.lockBarLasts.Unlock()
-	}
-	out, err := m.exchange.WatchOHLCVs(jobs, nil)
-	if err != nil {
-		m.KLines.setStatus(0)
-		m.retryWaits.SetFail("watchKLines")
-		log.Error("watch kline fail", zap.String("exg", m.ExgName),
-			zap.Strings("pairs", pairs), zap.Error(err))
-		return
-	}
-	m.retryWaits.Reset("watchKLines")
-	if m.KLines.status() == 2 {
-		return
-	}
-	m.KLines.setStatus(2)
-	log.Info("start watch kline", zap.String("exg", m.ExgName), zap.Int("num", m.KLines.Len()))
-	unPrefix := fmt.Sprintf("uohlcv_%s_%s_", m.ExgName, m.Market)
-	intvMa := core.NewEMA(0.1)
-	// 5s统计更新一次K线全品种平均间隔到intvMa
-	ns := core.NewNumSet(5000, func(stamp int64, data map[string]float64) {
-		var sum float64
-		for _, v := range data {
-			sum += v
-		}
-		intvMa.Update(sum / float64(len(data)))
-	})
-
-	// The candlestick is received, sent to the robot, and saved to the database
-	// 收到K线，发送到机器人，保存到数据库
-	handleSubKLines := func(pair string, arr []*banexg.Kline) {
-		m.lockBarLasts.Lock()
-		lastNotify, ok := m.klineLasts[pair]
-		m.lockBarLasts.Unlock()
-		if !ok {
-			code := fmt.Sprintf("%s.%s.%s", m.ExgName, m.Market, pair)
-			log.Warn("no pair lasts: " + code)
-			return
-		}
-		// Send uohlcv subscription messages
-		// 发送uohlcv订阅消息
-		exs, symbolErr := m.Deps.Symbols.ResolveExchange(m.exchange, pair)
-		if symbolErr != nil {
-			log.Warn("kline symbol not found", zap.String("pair", pair), zap.Error(symbolErr))
-			return
-		}
-		rows := orm.KLinesToSeries(exs, "1m", arr, nil, false, false)
-		err_ := m.spider.Broadcast(&banio.IOMsg{
-			Action: unPrefix + pair,
-			Data: NotifySeries{
-				TFSecs:   tfSecs,
-				Interval: 1,
-				Rows:     rows,
-			},
-		})
-		curTS := m.Deps.UTCStamp()
-		var intvMS float64
-		if curTS > lastNotify+900 {
-			// 1s最多记录一次
-			if lastNotify > 0 {
-				intvMS = float64(curTS - lastNotify)
-				ns.Update(curTS, pair, intvMS)
-			}
-			m.lockBarLasts.Lock()
-			m.klineLasts[pair] = curTS
-			m.lockBarLasts.Unlock()
-		}
-		if intvMa.Age > 3 && intvMS > intvMa.Val*5 {
-			// 间隔超过平均间隔的5倍，认为有缺失（也有可能是交易所数据无变化未推送）
-			log.Warn("ohlcv interval too big, may lost data", zap.String("k", pair),
-				zap.Float64("intv", intvMS), zap.Float64("avgIntv", intvMa.Val))
-		}
-		if err_ != nil {
-			log.Error("broadCast kline fail", zap.String("pair", pair), zap.Error(err_))
-		}
-	}
-
-	// 处理ws推送的K线数据
-	pricePrefix := fmt.Sprintf("price_%s_%s", m.ExgName, m.Market)
-	m.spider.workers.Add(1)
-	go func() {
-		defer m.spider.workers.Done()
-		defer func() {
-			m.KLines.setStatus(0)
-			m.retryWaits.SetFail("watchKLines")
-			log.Info("watch kline stopped", zap.String("exg", m.ExgName))
-		}()
-		for {
-			klines, ok := readSpiderBatch(m.spider.ctx, out)
-			if !ok {
-				return
-			}
-			cache := map[string][]*banexg.Kline{}
-			prices := map[string]float64{}
-			for _, val := range klines {
-				prices[val.Symbol] = val.Close
-				arr, _ := cache[val.Symbol]
-				if len(arr) > 0 {
-					last := arr[len(arr)-1]
-					if last.Time == val.Time && val.Volume > last.Volume {
-						arr[len(arr)-1] = &val.Kline
-					}
-				} else {
-					cache[val.Symbol] = append(arr, &val.Kline)
-				}
-			}
-			// 使用k线的最新价格（MarkPrice偏差略大）
-			err = m.spider.Broadcast(&banio.IOMsg{
-				Action: pricePrefix,
-				Data:   prices,
-			})
-			if err != nil {
-				log.Error("broadCast price fail", zap.String("key", pricePrefix), zap.Error(err))
-			}
-			for key, arr := range cache {
-				handleSubKLines(key, arr)
-			}
-		}
-	}()
 }
 
 func (m *Miner) loopKLines(pairs []string) {
