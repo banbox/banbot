@@ -14,9 +14,8 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/testkit"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
@@ -77,20 +76,20 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 	ctx := context.Background()
 	c := paperConfig(t, ArchiveConfig(t, false))
 	key := ledger.AccountKey{VenueSessionIdentity: "factor-hub", Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
-	venue, err := venue.NewPaperAdapter(dnum.NewFromInt(10000), dnum.Zero, dnum.Zero)
+	venue, err := testkit.NewPaperAdapter(dnum.NewFromInt(10000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+	hub, err := testkit.NewHub(func(context.Context, testkit.HubAccountRegistration) (testkit.HubAccountBinding, error) {
 		registry := &account.AccountRegistry{}
 		owner, err := registry.Acquire(key)
 		if err != nil {
-			return hubpkg.HubAccountBinding{}, err
+			return testkit.HubAccountBinding{}, err
 		}
 		service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{Memory: true, Adapter: venue, AuthoritativeSnapshot: true})
 		if err != nil {
 			registry.Close()
-			return hubpkg.HubAccountBinding{}, err
+			return testkit.HubAccountBinding{}, err
 		}
 		borrow := service.Borrow()
 		defer borrow.Release()
@@ -113,20 +112,20 @@ func TestHubAccountSinkPolicyLostACKRestorePatchAndNetting(t *testing.T) {
 		}, nil); err != nil {
 			t.Fatal(err)
 		}
-		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { registry.Close(); return service.Close() }}, nil
+		return testkit.HubAccountBinding{Account: service, Shutdown: func() error { registry.Close(); return service.Close() }}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := factorHubSocket(t)
-	server, err := hubpkg.ListenHubUnix(path, hub)
+	server, err := testkit.ListenHubUnix(path, hub)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	client := hubpkg.NewHubClient(factorHubLostACKProxy(t, path))
+	client := testkit.NewHubClient(factorHubLostACKProxy(t, path))
 	defer client.Close()
-	if err := client.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err := client.Register(ctx, testkit.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	sink, err := NewHubAccountSink(ctx, client, key, account.StrategyWriterClaim{Strategy: ledger.StrategyID(c.StrategyID), WriterID: "robot-one"}, c)

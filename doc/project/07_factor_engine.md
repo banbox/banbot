@@ -187,8 +187,8 @@
 | `account_sink.go` | `AccountSink`：`RegisterExecution`、`ObserveQuote`、`StrategyState`（NAV）、`ProcessSnapshot`、资金费观测 |
 | `account_policy_sink.go` | `PolicyEvidence` 重建持仓、`RestorePolicy`、`AcceptProposal`（checkpoint 提交）、`CancelIncreasingPending` |
 | `account_application.go` | `AccountQueries`/`AccountCommands`/`AccountApplication` 接口与校验 |
-| `hub_account_application.go` | 远程 hub 版 application：writer lease、命令序号、`NewHubAccountSink` |
-| `paper.go` / `paper_sink.go` / `paper_group.go` | 本地纸面账户；同账户多策略共享 borrow 与 paperMarket |
+| `hub_account_application.go` | 远程 hub 版 application：writer lease、命令序号、`NewHubAccountSink`；hub 经 `account.StrategyHub` 接口接入（不导入 `execution/hub`/`store`） |
+| `paper.go` / `paper_sink.go` / `paper_group.go` | 本地纸面账户（经 `execution/sim` 的模拟盘门面与 `account.PaperFillModel`，不导入 `execution/venue`）；同账户多策略共享 borrow 与 paperMarket |
 | `terminal.go` / `option_expiry.go` | 终止标的与期权到期结算相关处理 |
 
 ### factor/strategies/statarb（fstatarb，统计套利策略）

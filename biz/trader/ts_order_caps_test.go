@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/testkit"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
@@ -19,7 +20,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -513,7 +513,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1),
 		PriceTick: dnum.RequireFromString("0.1"), MoneyScale: 4,
 	}
-	paper, err := venue.NewPaperAdapter(dnum.NewFromInt(10_000), dnum.Zero, dnum.Zero)
+	paper, err := testkit.NewPaperAdapter(dnum.NewFromInt(10_000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

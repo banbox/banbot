@@ -2,13 +2,13 @@ package faccount
 
 import (
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/sim"
 )
 
 // Compatibility names; the simulated venue belongs to the execution domain.
-type PaperAdapter = venue.PaperAdapter
-type PaperMetrics = venue.PaperMetrics
+type PaperAdapter = sim.PaperAdapter
+type PaperMetrics = sim.PaperMetrics
 
 func NewPaperAdapter(cash, fee, slip dnum.Dec) (*PaperAdapter, error) {
-	return venue.NewPaperAdapter(cash, fee, slip)
+	return sim.NewPaperAdapter(cash, fee, slip)
 }

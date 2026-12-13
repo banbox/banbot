@@ -10,26 +10,19 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 )
 
 
-// HubRecoveryStatus is deliberately credential-free. A known account is not
-// protected merely because its ledger exists: authentication must be restored.
-type HubRecoveryStatus struct {
-	Account ledger.AccountKey
-	Env     string
-	State   string
-}
-
+type HubRecoveryStatus = account.HubRecoveryStatus
 
 const (
-	HubWaitingAuthentication = "waiting_authentication"
-	HubAccountInitializing   = "initializing"
-	HubAccountActive         = "active"
-	HubAccountStopped        = "stopped"
+	HubWaitingAuthentication = account.HubWaitingAuthentication
+	HubAccountInitializing   = account.HubAccountInitializing
+	HubAccountActive         = account.HubAccountActive
+	HubAccountStopped        = account.HubAccountStopped
 )
-
 
 type hubRecoveryRegistry struct {
 	path    string

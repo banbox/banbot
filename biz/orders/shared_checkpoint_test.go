@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/testkit"
 )
 
 func TestSharedCheckpointSplitsLegacyFactsAndReadsCold(t *testing.T) {
 	ctx := context.Background()
-	store, err := store.NewMemoryStoreWithHistory(ledger.AccountKey{VenueSessionIdentity: "legacy-checkpoint", Account: "default", SettlementDomain: "USD"}, filepath.Join(t.TempDir(), "history.sqlite"))
+	store, err := testkit.NewMemoryStoreWithHistory(ledger.AccountKey{VenueSessionIdentity: "legacy-checkpoint", Account: "default", SettlementDomain: "USD"}, filepath.Join(t.TempDir(), "history.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	fstore "github.com/banbox/banbot/factor/store"
 )
 
@@ -29,7 +29,7 @@ func (s *AccountSink) ObserveOptionExpiryRecord(ctx context.Context, r fstore.Ve
 	if r.IngestedAt > now || r.AvailableAt > now {
 		return errors.New("runner: option fixing not yet observable")
 	}
-	_, err = s.Account.ApplyOptionExpiry(store.OptionExpiry{Instrument: i, Fixing: fixing, FixingAtMS: r.EventTime, PublishedMS: r.AvailableAt, AtMS: now})
+	_, err = s.Account.ApplyOptionExpiry(account.OptionExpiry{Instrument: i, Fixing: fixing, FixingAtMS: r.EventTime, PublishedMS: r.AvailableAt, AtMS: now})
 	return err
 }
 

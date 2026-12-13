@@ -1,6 +1,7 @@
 package orders_test
 
-import (	exacct "github.com/banbox/banbot/execution/account"
+import (
+	exacct "github.com/banbox/banbot/execution/account"
 
 	"context"
 	"encoding/json"
@@ -11,10 +12,10 @@ import (	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/biz"
 	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/testkit"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/runtime"
@@ -29,7 +30,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000}, nil
 	}
 	risk := ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
-	adapter, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	adapter, err := testkit.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 	m := biz.GetOdMgr(rt.Trading, "default")
 	symbol := &orm.Instrument{ID: 1, Symbol: i.ID}
 	var first *ormo.InOutOrder
-	var midpoint store.MemoryHistoryStats
+	var midpoint account.MemoryHistoryStats
 	for n := 0; n < 130; n++ {
 		rt.Clock.SetTimeMS(int64(101 + n*2))
 		od, err := m.EnterOrder(symbol, "1m", &strat.EnterReq{StratName: "legacy", CommandID: fmt.Sprintf("entry-%d", n), Amount: 1})
@@ -139,7 +140,7 @@ func TestSharedCheckpointHistoricalCommandAndProjection(t *testing.T) {
 	if len(saved.Orders) > 1 || len(saved.Commands) != 0 {
 		t.Fatalf("historical facts remain in wide checkpoint: orders=%d commands=%d", len(saved.Orders), len(saved.Commands))
 	}
-	var final store.MemoryHistoryStats
+	var final account.MemoryHistoryStats
 	if err := a.WithState(func(s *exacct.SharedAccount) error {
 		var e error
 		final, e = s.Store().MemoryHistoryStats(context.Background())

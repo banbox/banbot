@@ -6,11 +6,11 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/testkit"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule"
@@ -39,7 +39,7 @@ func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	var applied []ledger.BookEvent
-	host := venue.NewSettleHost([]venue.BanexgInstrument{{Symbol: "600000", Instrument: inst}},
+	host := testkit.NewSettleHost([]testkit.BanexgInstrument{{Symbol: "600000", Instrument: inst}},
 		func(string) (*calendar.Calendar, bool) { return cal, true }, nil, func(ev ledger.BookEvent) error {
 			applied = append(applied, ev)
 			return ledger.ErrNotApplicable

@@ -231,7 +231,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `web/live/safeguard` | 审批 REST/MCP 适配（`approval_ops.go`、`approval.go`）、熔断（`killswitch_api.go`、`mcp_killswitch.go`）、脚本预授权与提案、脚本 MCP 工具与只读页（`mcp_script*.go`、`script_*.go`）、重启期配置编辑（`config_edit.go`）、设置诊断 |
 | `web/live/portfolio` | 账户读取：余额、账户快照、权益曲线、收益统计与分组（`stats.go`）、策略任务、持仓、日志、因子持仓状态、通知状态 |
 | `web/live/orders` | 订单读取（列表、详情、交易所订单/持仓/收益）、写操作（平仓、延迟入场、行情下载、钱包刷新）、平仓预览、远程控制（`ops_remote.go`、`ops_control.go`）、下单熔断读取、Agent 下单 |
-| `web/live/dashboard` | 仪表盘状态与诊断（`status_api.go`）、事件 WebSocket（`events_ws.go`）、`ops_status.go`/`ops_read.go`/`ops_mcp.go` 的操作列表、巡检结果、命令面板、Hub 诊断 |
+| `web/live/dashboard` | 仪表盘状态与诊断（`status_api.go`）、事件 WebSocket（`events_ws.go`）、`ops_status.go`/`ops_read.go`/`ops_mcp.go` 的操作列表、巡检结果、命令面板、Hub 诊断；恢复状态经 `account.RecoveryReporter`，不导入 `execution/hub` |
 | `web/live/gwlink` | 网关链路（`gateway_link.go`）、网关只读端点（`mcp_gateway_read.go`）、网关契约检查、`LiveMCPRegistry`（`mcp_tools.go`）与提示文本（`prompts/*.md`，`go:embed`）、Agent 对话、`mounts.go` 的路由与 OpenAPI 装配、`NewLink` 组合 |
 
 执行模式（嵌入式共享账户、Hub、仅因子的 Hub 读取器）只在 `biz.DashboardLedger`（`biz/ledger_binding.go`）判断，`web/live*` 不读取 `SharedExecution`/`HubOrderBridge`/`SharedOrderBridge`：处理器经 `Embedded`/`Hub` 模式、`OrderHalt`、`ResetOrderHalt`、`Targets`、`OwnerStatus` 及 `RuntimeDeps.ExecutionBacked/RemoteLedger/LedgerBridge` 取得能力。

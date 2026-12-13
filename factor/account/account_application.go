@@ -6,9 +6,7 @@ import (
 	"errors"
 
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
@@ -17,7 +15,7 @@ import (
 type AccountQueries interface {
 	Snapshot(context.Context) (ledger.AccountSnapshot, error)
 	AccountRisk(context.Context, int64) (ledger.PortfolioRisk, error)
-	StrategyTotals(context.Context, ledger.StrategyID) (store.StrategyTotals, error)
+	StrategyTotals(context.Context, ledger.StrategyID) (account.StrategyTotals, error)
 	PolicyEvidenceContext(context.Context, ledger.StrategyID) (account.PolicyEvidence, error)
 	TerminalSettled(context.Context, ledger.Instrument) (bool, error)
 	OptionSettled(context.Context, ledger.Instrument) (bool, error)
@@ -36,7 +34,7 @@ type AccountApplication interface {
 }
 
 type TargetRecoveryApplication interface {
-	ResumeStrategyTargetContext(context.Context, ledger.StrategyID, string, string) (hub.HubTargetRecovery, error)
+	ResumeStrategyTargetContext(context.Context, ledger.StrategyID, string, string) (account.HubTargetRecovery, error)
 }
 
 type accountTargetCheckpoint struct {

@@ -2,14 +2,14 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor/backtest"
 	"math"
 	"testing"
 )
 
 func TestNativePaperFillModelNeverFabricatesMissingSpread(t *testing.T) {
-	for _, model := range []venue.PaperFillModel{venue.PaperBidAsk, venue.PaperMidEntryMarketExit} {
+	for _, model := range []account.PaperFillModel{account.PaperBidAsk, account.PaperMidEntryMarketExit} {
 		c := paperConfig(t, ArchiveConfig(t, false))
 		c.Execution.PaperFillModel = model
 		sink, done, err := NewPaperSink(context.Background(), c)

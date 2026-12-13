@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/sim"
 	"github.com/banbox/banbot/stats"
 )
 
@@ -73,7 +73,7 @@ func NewPaperSinkWithAccount(ctx context.Context, c Spec, factory PaperAccountFa
 			return nil, nil, err
 		}
 	}
-	adapter, err := venue.NewPaperAdapterWithFillModel(dnum.NewFromFloat(accountNAV), dnum.NewFromFloat(c.Costs.FeeRate), dnum.NewFromFloat(c.Costs.SlippageRate), c.Execution.PaperFillModel)
+	adapter, err := sim.NewPaperAdapterWithFillModel(dnum.NewFromFloat(accountNAV), dnum.NewFromFloat(c.Costs.FeeRate), dnum.NewFromFloat(c.Costs.SlippageRate), c.Execution.PaperFillModel)
 	if err != nil {
 		return nil, nil, err
 	}

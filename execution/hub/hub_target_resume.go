@@ -16,17 +16,10 @@ import (
 const hubTargetState = "hub-target-state:v1"
 
 
-type HubTargetResume struct {
-	Strategy     ledger.StrategyID
-	ID           string
-	ProposalHash string
-}
-
-
-type HubTargetRecovery struct {
-	Found bool
-	State json.RawMessage `json:",omitempty"`
-}
+type (
+	HubTargetResume   = accountpkg.HubTargetResume
+	HubTargetRecovery = accountpkg.HubTargetRecovery
+)
 
 
 func hubTargetCheckpoint(strategy ledger.StrategyID, name string, body, state []byte) store.StrategyCheckpoint {

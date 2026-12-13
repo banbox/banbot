@@ -5,7 +5,6 @@ import (
 	"maps"
 
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
@@ -58,7 +57,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory fa
 
 // NewHubAccountSink binds a strategy to an already registered hub contributor.
 // Account credentials, risk registration and data/private streams stay at hub.
-func NewHubAccountSink(ctx context.Context, client *hub.HubClient, accountKey ledger.AccountKey, claim account.StrategyWriterClaim, config Config) (*faccount.AccountSink, error) {
+func NewHubAccountSink(ctx context.Context, client account.StrategyHub, accountKey ledger.AccountKey, claim account.StrategyWriterClaim, config Config) (*faccount.AccountSink, error) {
 	cloned, err := CloneConfig(config)
 	if err != nil {
 		return nil, err

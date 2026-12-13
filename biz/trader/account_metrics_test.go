@@ -20,7 +20,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/testkit"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -470,7 +470,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		adapter, err := venue.NewPaperAdapter(dnum.NewFromInt(20000), dnum.Zero, dnum.Zero)
+		adapter, err := testkit.NewPaperAdapter(dnum.NewFromInt(20000), dnum.Zero, dnum.Zero)
 		if err != nil {
 			t.Fatal(err)
 		}

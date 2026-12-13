@@ -146,11 +146,7 @@ func (h *Hub) PolicyEvidence(ctx context.Context, key ledger.AccountKey, strateg
 }
 
 
-type HubPolicyResume struct {
-	Strategy     ledger.StrategyID
-	ID           string
-	ProposalHash string
-}
+type HubPolicyResume = accountpkg.HubPolicyResume
 
 
 func (h *Hub) ResumePolicy(ctx context.Context, key ledger.AccountKey, request HubPolicyResume) (accountpkg.PolicyReceipt, bool, error) {

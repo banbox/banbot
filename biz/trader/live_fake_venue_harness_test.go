@@ -16,9 +16,8 @@ import (
 
 	exacct "github.com/banbox/banbot/execution/account"
 
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/execution/testkit"
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
@@ -28,7 +27,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
-	venuepkg "github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
@@ -482,8 +480,8 @@ type fvTransport struct {
 	absentIsAs bool // a missing order is an authoritative absence
 }
 
-func (p *fvTransport) Verify(context.Context, banexg.BanExchange, ledger.AccountKey) (venuepkg.BanexgExecutionProof, error) {
-	return venuepkg.BanexgExecutionProof{Account: p.key, EvidenceID: "fake-venue-verified", ContextBound: true, StableClientID: true,
+func (p *fvTransport) Verify(context.Context, banexg.BanExchange, ledger.AccountKey) (testkit.BanexgExecutionProof, error) {
+	return testkit.BanexgExecutionProof{Account: p.key, EvidenceID: "fake-venue-verified", ContextBound: true, StableClientID: true,
 		QueryClientID: true, AuthoritativeNotFound: p.absentIsAs, CompleteCumulativeReports: true, CompleteAccountSnapshot: true,
 		SettledCash: true, NetLinearPositions: true, TwoSidedPositions: true}, nil
 }
@@ -622,10 +620,10 @@ type fvAccountRT struct {
 	registry *exacct.AccountRegistry
 	service  *exacct.SharedAccount
 	borrow   *exacct.SharedAccountBorrow
-	hub      *hub.EmbeddedHub
+	hub      *testkit.EmbeddedHub
 	bridge   *biz.HubOrderBridgeConfig
 	mgr      *orderspkg.HubOrderMgr
-	units    []venue.BanexgInstrument
+	units    []testkit.BanexgInstrument
 	deps     *biz.RuntimeDeps
 	jobs     []*strat.StratJob
 }
@@ -901,13 +899,13 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 
 // fvUnits builds the execution units an account declares from the catalog: rule-bound instruments come from the
 // instrument's rule set (calendar, offsets, fees, settlement), the crypto perp is a plain linear unit.
-func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []venuepkg.BanexgInstrument {
+func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []testkit.BanexgInstrument {
 	t := rt.w.t
-	var units []venuepkg.BanexgInstrument
+	var units []testkit.BanexgInstrument
 	for _, symbol := range spec.Symbols {
 		ins := rt.byIns[symbol]
 		if ins.Kind == orm.KindPerp {
-			units = append(units, venuepkg.BanexgInstrument{Symbol: symbol, Instrument: fvBTC()})
+			units = append(units, testkit.BanexgInstrument{Symbol: symbol, Instrument: fvBTC()})
 			continue
 		}
 		rs, err := rt.symbols.RuleSet(ins.ID)
@@ -926,7 +924,7 @@ func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []venuepkg.BanexgInstrument {
 		if err != nil {
 			t.Fatalf("execution unit of %s: %v", symbol, err)
 		}
-		units = append(units, venuepkg.BanexgInstrument{Symbol: symbol, Instrument: inst})
+		units = append(units, testkit.BanexgInstrument{Symbol: symbol, Instrument: inst})
 	}
 	return units
 }
@@ -954,7 +952,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 			venue.markHedged(u.Symbol)
 		}
 	}
-	adapter, err := venuepkg.NewBanexgAdapter(context.Background(), venue, venuepkg.BanexgAdapterConfig{Account: a.key, Instruments: a.units,
+	adapter, err := testkit.NewBanexgAdapter(context.Background(), venue, testkit.BanexgAdapterConfig{Account: a.key, Instruments: a.units,
 		Transport: &fvTransport{key: a.key, absentIsAs: spec.Absence}, Absence: fvAbsent})
 	if err != nil {
 		t.Fatalf("%s adapter: %v", spec.Name, err)
@@ -978,7 +976,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 		t.Fatalf("%s account: %v", spec.Name, err)
 	}
 	a.borrow = a.service.Borrow()
-	if a.hub, err = hub.NewEmbeddedHub(context.Background(), a.service, 20*time.Millisecond); err != nil {
+	if a.hub, err = testkit.NewEmbeddedHub(context.Background(), a.service, 20*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	a.hub.Port().SetErrorObserver(func(path string, err error) {

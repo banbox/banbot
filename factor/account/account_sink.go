@@ -11,8 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
@@ -35,7 +33,7 @@ type ExecutionConfig struct {
 	OrderMode                                                         ledger.OrderMode
 	ProtectionMode                                                    ledger.ProtectionMode
 	NearLimitBPS                                                      dnum.Dec
-	PaperFillModel                                                    venue.PaperFillModel
+	PaperFillModel                                                    account.PaperFillModel
 	StorePath, SenderLeaseDir, HistoryPath                            string
 	Instruments                                                       map[int32]ledger.Instrument
 	MarginRate, MaxAccountMargin, MaxVirtualGross, StrategyGrossLimit dnum.Dec
@@ -113,7 +111,7 @@ func (s *AccountSink) ObserveQuote(ctx context.Context, sid int32, q backtest.Qu
 		return fmt.Errorf("runner: missing instrument SID %d", sid)
 	}
 	spreadValid := q.Bid > 0 && q.Ask >= q.Bid && stats.IsFinite(q.Bid) && stats.IsFinite(q.Ask)
-	if s.Paper != nil && (s.Paper.FillModel() == venue.PaperBidAsk || s.Paper.FillModel() == venue.PaperMidEntryMarketExit) && !spreadValid {
+	if s.Paper != nil && (s.Paper.FillModel() == account.PaperBidAsk || s.Paper.FillModel() == account.PaperMidEntryMarketExit) && !spreadValid {
 		return errors.New("runner: chosen paper fill model requires an explicitly observed finite bid/ask")
 	}
 	if s.Marks == nil {
@@ -440,6 +438,6 @@ func (s *AccountSink) ObserveFundingRecord(ctx context.Context, r fstore.Version
 	if err != nil {
 		return err
 	}
-	_, err = s.Account.ApplyFunding(store.FundingSettlement{ID: id, Instrument: i, Mark: mark, Rate: rate, AccountAmount: amount, AtMS: r.EventTime})
+	_, err = s.Account.ApplyFunding(account.FundingSettlement{ID: id, Instrument: i, Mark: mark, Rate: rate, AccountAmount: amount, AtMS: r.EventTime})
 	return err
 }

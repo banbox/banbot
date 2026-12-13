@@ -20,8 +20,8 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -338,10 +338,10 @@ func TestGatewayReadAPICanceledRequestReturnsNoData(t *testing.T) {
 }
 
 type gatewayTestHub struct {
-	hub.HubPort // Any quote or command call will fail the test request.
-	started     chan<- struct{}
-	release     <-chan struct{}
-	snapshot    ledger.AccountSnapshot
+	account.HubPort // Any quote or command call will fail the test request.
+	started         chan<- struct{}
+	release         <-chan struct{}
+	snapshot        ledger.AccountSnapshot
 }
 
 func TestGatewayReadAPIRejectsMismatchedLedgerAccount(t *testing.T) {
