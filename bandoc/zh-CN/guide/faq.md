@@ -49,7 +49,7 @@ Go 策略与 Banbot 一起编译成单个可执行文件。您可使用示例策
 在策略回调中使用：
 
 ```go
-s.CloseOrders(&strat.ExitReq{Tag: "close", ExitRate: 0.5, FilledOnly: true})
+s.Orders().Close(&strat.ExitReq{Tag: "close", ExitRate: 0.5, FilledOnly: true})
 ```
 
 可通过 `OrderID` 限定订单。详细字段和返回值见[策略 API](../api/strat.md)。

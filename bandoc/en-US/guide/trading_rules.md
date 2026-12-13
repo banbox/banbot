@@ -84,7 +84,7 @@ The rule set of an instrument is merged in this order, later layers overriding e
 7. the instrument's own rule patch (`rule_overrides` of the instrument master);
 8. the market's patch for the symbol (`markets.<label>.rules.symbols.<symbol>`).
 
-Layers 6 to 8 are patch layers; backtests, `s.Rules()` and Hub execution (the shared account of live trading and `dry_run`) use the same order.
+Layers 6 to 8 are patch layers; backtests, `s.Facts().Rules()` and Hub execution (the shared account of live trading and `dry_run`) use the same order.
 
 Merge details:
 
@@ -97,7 +97,7 @@ Merge details:
 
 ## The rules a strategy sees
 
-`s.Rules()` returns the read-only essentials of the instrument's rule set. A strategy may adapt to them; sizing, rounding and admission are done by the framework:
+`s.Facts().Rules()` returns the read-only essentials of the instrument's rule set. A strategy may adapt to them; sizing, rounding and admission are done by the framework:
 
 | Field | Meaning |
 | --- | --- |
@@ -109,11 +109,11 @@ Merge details:
 | `AdjustableLeverage`, `MaxLeverage` | Whether leverage is the caller's choice; the maximum leverage (0 = unknown) |
 | `PriceLimit`, `LimitUpPct`, `LimitDownPct` | Whether a daily limit locks the price; the regular band (0 = unknown) |
 
-Order amounts are base-currency amounts that the framework converts to a quantity through the FX rate, the multiplier, the margin and the lot; the minimum order is whatever the rule set says, and there is no global minimum amount. The sellable quantity is read from `s.Exposure()`: `Long.Sellable` already excludes the T+N lock and the quantity reserved by working orders. See [Strategies that run on every market](./strat_custom.md#multi_market).
+Order amounts are base-currency amounts that the framework converts to a quantity through the FX rate, the multiplier, the margin and the lot; the minimum order is whatever the rule set says, and there is no global minimum amount. The sellable quantity is read from `s.Facts().Exposure()`: `Long.Sellable` already excludes the T+N lock and the quantity reserved by working orders. See [Strategies that run on every market](./strat_custom.md#multi_market).
 
 ## Rejected orders
 
-An entry or exit the rules forbid does not make `OpenOrder`/`CloseOrders` return an error (only a malformed request does). It is delivered to `TradeStrat.OnEvent` as a `strat.EvtOrderRejected` event and counted by reason; the `rejectCounts` of a backtest report gives the count per reason (see [Reports](./reports.md)). A warm-up places no orders, so nothing is rejected there.
+An entry or exit the rules forbid does not make `Orders().Open`/`Orders().Close` return an error (only a malformed request does). It is delivered to `TradeStrat.OnEvent` as a `strat.EvtOrderRejected` event and counted by reason; the `rejectCounts` of a backtest report gives the count per reason (see [Reports](./reports.md)). A warm-up places no orders, so nothing is rejected there.
 
 ```go
 OnEvent: func(s *strat.StratJob, evt *strat.Event) {
@@ -156,7 +156,7 @@ Reason codes from funds and conversion:
 
 At fill time the account ledger may also answer `session_closed` (the session does not accept orders), `price_off_tick` (a limit price off the tick grid), `expired` (the contract has expired), `position_closed`, `unknown_instrument`, and for short options `no_margin_model` and `underlying_unavailable`.
 
-The rule checks are run by the account ledger of backtests and `dry_run`. A real account has no local ledger: `OpenOrder` still checks short selling against the rule set, and for the rest the venue's own answer is authoritative. A rejected exit is not retried automatically: write exits as conditions on state (e.g. "close while the fast average is below the slow one and a long is open") so the next bar tries again; the part of an A-share position locked by T+1 is thereby sold on the next day.
+The rule checks are run by the account ledger of backtests and `dry_run`. A real account has no local ledger: `Orders().Open` still checks short selling against the rule set, and for the rest the venue's own answer is authoritative. A rejected exit is not retried automatically: write exits as conditions on state (e.g. "close while the fast average is below the slow one and a long is open") so the next bar tries again; the part of an A-share position locked by T+1 is thereby sold on the next day.
 
 ## Adjusting rules
 
@@ -183,7 +183,7 @@ markets:
 - `class`: a patch for every instrument of the market.
 - `symbols`: maps an instrument symbol (as the venue lists it, the spelling of `match.symbol` in a profile rule; case sensitive) to its patch; each patch must be non-empty.
 - Precedence: profile and venue facts < `class` < the instrument master's `rule_overrides` < `symbols`.
-- Backtests, `s.Rules()` and Hub execution use the same rules: a Hub robot sends the merged patch with the instrument's market information and the host re-derives the instrument from the same patch.
+- Backtests, `s.Facts().Rules()` and Hub execution use the same rules: a Hub robot sends the merged patch with the instrument's market information and the host re-derives the instrument from the same patch.
 - An unknown rule key or invalid value in a patch, a key under `rules` other than `class`/`symbols`, and an empty symbol patch all fail when the configuration loads.
 
 ### Let venue facts apply
@@ -197,7 +197,7 @@ venues:
       linear: {taker: 0.0004, maker: 0.0002}
 ```
 
-Instruments with adjustable leverage (`s.Rules().AdjustableLeverage`) use the root `leverage` or `EnterReq.Leverage`; all others ignore leverage settings.
+Instruments with adjustable leverage (`s.Facts().Rules().AdjustableLeverage`) use the root `leverage` or `EnterReq.Leverage`; all others ignore leverage settings.
 
 ### A rule patch for one instrument
 
@@ -210,7 +210,7 @@ The `rule_overrides` column of the instrument master holds the instrument's own 
 Limits:
 
 - banbot provides no command or screen that writes `rule_overrides`; it is a stored field of the instrument master. To override from the configuration use `markets.<label>.rules` above.
-- It applies where rules are resolved through the instrument catalog: `s.Rules()` and the account ledger of backtests. The Hub execution path derives instrument rules from the venue metadata and the embedded profile and applies only `markets.<label>.rules` of the configuration, not this stored column.
+- It applies where rules are resolved through the instrument catalog: `s.Facts().Rules()` and the account ledger of backtests. The Hub execution path derives instrument rules from the venue metadata and the embedded profile and applies only `markets.<label>.rules` of the configuration, not this stored column.
 - An unknown key in the patch makes the rule set of that instrument fail to resolve.
 
 ### Overlaying a profile in an embedding program
@@ -294,7 +294,7 @@ Keys of a rule body:
 
 ## Historical rule versions
 
-The instrument master keeps dated versions of each instrument. Once loaded, a backtest checks, sizes and charges every order with the version in force at the bar's time (minimum quantity, minimum notional, quantity step, price rounding, fees), and `s.Rules()` returns the rules of the current bar. Live trading uses the current rules. Versions are not used when `venues.<v>.market_snapshot` (a static historical market table) is configured.
+The instrument master keeps dated versions of each instrument. Once loaded, a backtest checks, sizes and charges every order with the version in force at the bar's time (minimum quantity, minimum notional, quantity step, price rounding, fees), and `s.Facts().Rules()` returns the rules of the current bar. Live trading uses the current rules. Versions are not used when `venues.<v>.market_snapshot` (a static historical market table) is configured.
 
 Sources of versions:
 

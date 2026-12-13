@@ -53,9 +53,9 @@ func TestOnBarAndOnDataShareOneStrategy(t *testing.T) {
 		OnBar:  func(*strat.StratJob) { got = append(got, "bar") },
 		OnData: func(_ *strat.StratJob, ev *strat.DataEvent) { got = append(got, fmt.Sprint("data:", ev.Role)) },
 	}}}
-	job.Eng().DeliverMain(nil)
-	job.Eng().DeliverData(strat.DataRoleInfo, nil, job.Ins, nil)
-	job.Eng().DeliverData(strat.DataRoleCustom, nil, job.Ins, nil)
+	Of(job).Eng().DeliverMain(nil)
+	Of(job).Eng().DeliverData(strat.DataRoleInfo, nil, job.Ins, nil)
+	Of(job).Eng().DeliverData(strat.DataRoleCustom, nil, job.Ins, nil)
 	Of(job).OnWsDepth(&banexg.OrderBook{})
 	Of(job).OnWsTrades("BTC/USDT", []*banexg.Trade{{}})
 	Of(job).OnWsSeries(job.Ins, &orm.DataSeries{}, nil)
@@ -65,7 +65,7 @@ func TestOnBarAndOnDataShareOneStrategy(t *testing.T) {
 	}
 	only := &strat.StratJob{Strat: &strat.TradeStrat{Handlers: strat.Handlers{OnData: func(_ *strat.StratJob, ev *strat.DataEvent) { got = append(got, "only:"+fmt.Sprint(ev.Role)) }}}}
 	got = nil
-	only.Eng().DeliverMain(nil)
+	Of(only).Eng().DeliverMain(nil)
 	if fmt.Sprint(got) != "[only:1]" {
 		t.Fatalf("OnData alone must receive the main event: %v", got)
 	}
@@ -73,9 +73,9 @@ func TestOnBarAndOnDataShareOneStrategy(t *testing.T) {
 
 func TestDataEventReusedPerJob(t *testing.T) {
 	job := &strat.StratJob{Ins: &orm.Instrument{ID: 1}, Strat: &strat.TradeStrat{Handlers: strat.Handlers{OnData: func(*strat.StratJob, *strat.DataEvent) {}}}}
-	a := job.Eng().NewEvent(strat.DataRoleMain, nil, job.Ins, nil)
+	a := Of(job).Eng().NewEvent(strat.DataRoleMain, nil, job.Ins, nil)
 	a.Trades = []*banexg.Trade{{}}
-	b := job.Eng().NewEvent(strat.DataRoleInfo, nil, job.Ins, nil)
+	b := Of(job).Eng().NewEvent(strat.DataRoleInfo, nil, job.Ins, nil)
 	if a != b || b.Trades != nil || b.Role != strat.DataRoleInfo {
 		t.Fatal("the job event must be one reused value, reset per delivery")
 	}

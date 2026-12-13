@@ -74,9 +74,9 @@ func TestStratJobSetDataConfiguresSubscriptionsOnce(t *testing.T) {
 		Source: "macro", Sid: 7, TimeMS: 100, EndMS: 200, TimeFrame: "1d",
 		Values: map[string]any{"value": 1.0},
 	}
-	job.Eng().SetData(evt)
+	Of(job).Eng().SetData(evt)
 	evt.TimeMS, evt.EndMS = 200, 300
-	job.Eng().SetData(evt)
+	Of(job).Eng().SetData(evt)
 	if calls != 1 {
 		t.Fatalf("OnDataSubs called %d times, want once", calls)
 	}

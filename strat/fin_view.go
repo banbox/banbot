@@ -48,7 +48,8 @@ var finNone = &jobFin{}
 
 // Fin returns the point-in-time view declared by sub (a FinSub returned from OnDataSubs), nil when the job has
 // no such view. The pointer stays valid for the life of the job: resolve it once and keep it.
-func (s *StratJob) Fin(sub *DataSub) *FinView {
+func (v JobFeeds) Fin(sub *DataSub) *FinView {
+	s := v.j
 	if s == nil || sub == nil {
 		return nil
 	}

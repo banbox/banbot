@@ -249,13 +249,13 @@ QuestDB WAL 写入异步可见：写后需要读取时等待目标行/范围可�
 
 ## 派生序列
 
-在策略的 `OnDataSubs` 返回 `s.DeriveSub("1h", "BTC-ETH")`，即可在 `OnData` 的 `DataRoleDerived` 分支读取 `d.Float64("value")` 或 `d.Series("value")`。框架自动订阅并对齐已闭合的 K 线。相同表达式在一个运行时内共享计算。
+在策略的 `OnDataSubs` 返回 `s.Feeds().Derive("1h", "BTC-ETH")`，即可在 `OnData` 的 `DataRoleDerived` 分支读取 `d.Float64("value")` 或 `d.Series("value")`。框架自动订阅并对齐已闭合的 K 线。相同表达式在一个运行时内共享计算。
 
 `strat.NewDeriveSub(&derive.Spec{...})` 支持多个命名输出、滚动函数和合成 OHLC。启用 OHLC 后可用 `d.BarEnv()` 计算指标，合成 high/low 为近似值。缺腿默认以前值填充，`d.Int64("stale")` 为填充腿数。配置 `derive.FillSkip` 可跳过缺腿时刻。发单时沿用辅助回调的显式处理调用 `orders.ProcessJobOrders(s)`。
 
 ## 基本面：财务报表与估值
 
-财务报表（利润表 `income`、资产负债表 `balance`、现金流量表 `cashflow`）和估值快照（`valuation`）按发布时间存储，策略用 `strat.FinSub` 订阅、通过 `s.Fin(sub)` 读取时点视图，回测不会用到未来数据，实盘走同一套逻辑。它不需要注册数据源。数据表与字段、时点语义、下载同步、`FinView` 方法（含 `Growth` / `YoYGrowth` 的 `(当前 - 基期) / abs(基期)`）、在选品与因子表达式中的用法见[时点基本面数据](./fundamentals.md)。
+财务报表（利润表 `income`、资产负债表 `balance`、现金流量表 `cashflow`）和估值快照（`valuation`）按发布时间存储，策略用 `strat.FinSub` 订阅、通过 `s.Feeds().Fin(sub)` 读取时点视图，回测不会用到未来数据，实盘走同一套逻辑。它不需要注册数据源。数据表与字段、时点语义、下载同步、`FinView` 方法（含 `Growth` / `YoYGrowth` 的 `(当前 - 基期) / abs(基期)`）、在选品与因子表达式中的用法见[时点基本面数据](./fundamentals.md)。
 
 ## 多因子与截面引擎
 

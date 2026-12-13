@@ -84,7 +84,7 @@ profile 只是兜底：场所报告了的事实优先于 profile 的默认值。
 7. 品种自带的规则补丁（证券主表的 `rule_overrides`）；
 8. 市场的品种补丁（`markets.<标签>.rules.symbols.<品种>`）。
 
-第 6 至 8 层是补丁层，回测、`s.Rules()` 与 Hub 执行（实盘与 `dry_run` 的共享账户）使用同一顺序。
+第 6 至 8 层是补丁层，回测、`s.Facts().Rules()` 与 Hub 执行（实盘与 `dry_run` 的共享账户）使用同一顺序。
 
 合并细节：
 
@@ -97,7 +97,7 @@ profile 只是兜底：场所报告了的事实优先于 profile 的默认值。
 
 ## 策略里看到的规则
 
-`s.Rules()` 返回当前品种规则集的只读要点，策略据此适配，数量规整、取整与准入由框架完成：
+`s.Facts().Rules()` 返回当前品种规则集的只读要点，策略据此适配，数量规整、取整与准入由框架完成：
 
 | 字段 | 含义 |
 | --- | --- |
@@ -109,11 +109,11 @@ profile 只是兜底：场所报告了的事实优先于 profile 的默认值。
 | `AdjustableLeverage`、`MaxLeverage` | 杠杆是否由下单方选择；最大杠杆（0 为未知） |
 | `PriceLimit`、`LimitUpPct`、`LimitDownPct` | 是否有涨跌停封板；常规涨跌幅（0 为未知） |
 
-单笔金额是基准货币金额，框架按汇率、乘数、保证金和手数换算数量；最小下单量由规则集决定，没有全局最小金额。可卖数量从 `s.Exposure()` 读取：`Long.Sellable` 已扣除 T+N 锁定与挂单占用。写法见[跨市场通用策略](./strat_custom.md#multi_market)。
+单笔金额是基准货币金额，框架按汇率、乘数、保证金和手数换算数量；最小下单量由规则集决定，没有全局最小金额。可卖数量从 `s.Facts().Exposure()` 读取：`Long.Sellable` 已扣除 T+N 锁定与挂单占用。写法见[跨市场通用策略](./strat_custom.md#multi_market)。
 
 ## 被拒的订单
 
-规则不允许的入场或出场不会让 `OpenOrder`/`CloseOrders` 返回错误（只有请求本身格式错误才返回错误），而是以 `strat.EvtOrderRejected` 事件投递给 `TradeStrat.OnEvent`，并按原因计数，回测报告的 `rejectCounts` 给出各原因的次数（见[报表](./reports.md)）。预热期间不下单，也没有拒单。
+规则不允许的入场或出场不会让 `Orders().Open`/`Orders().Close` 返回错误（只有请求本身格式错误才返回错误），而是以 `strat.EvtOrderRejected` 事件投递给 `TradeStrat.OnEvent`，并按原因计数，回测报告的 `rejectCounts` 给出各原因的次数（见[报表](./reports.md)）。预热期间不下单，也没有拒单。
 
 ```go
 OnEvent: func(s *strat.StratJob, evt *strat.Event) {
@@ -156,7 +156,7 @@ OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 
 账户账本在成交时刻还可能给出：`session_closed`（该时段不接受订单）、`price_off_tick`（限价不在价位网格上）、`expired`（合约已到期）、`position_closed`、`unknown_instrument`，以及期权空头的 `no_margin_model`、`underlying_unavailable`。
 
-规则检查由回测与 `dry_run` 的账户账本执行；真实账户没有本地账本，`OpenOrder` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
+规则检查由回测与 `dry_run` 的账户账本执行；真实账户没有本地账本，`Orders().Open` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
 
 ## 调整规则
 
@@ -183,7 +183,7 @@ markets:
 - `class`：对市场内所有品种生效的补丁。
 - `symbols`：品种代码（场所列出的品种名，即 profile 规则 `match.symbol` 的写法，区分大小写）到补丁的映射，每个补丁必须非空。
 - 优先级：profile 与场所事实 < `class` < 证券主表 `rule_overrides` < `symbols`。
-- 回测、`s.Rules()` 与 Hub 执行使用同一套规则：Hub 的机器人把合并后的补丁随品种市场信息发给宿主，宿主按同一补丁重新推导。
+- 回测、`s.Facts().Rules()` 与 Hub 执行使用同一套规则：Hub 的机器人把合并后的补丁随品种市场信息发给宿主，宿主按同一补丁重新推导。
 - 补丁里的未知规则键、非法取值、`rules` 下除 `class`/`symbols` 以外的键、空的品种补丁，都在加载配置时报错。
 
 ### 让场所事实生效
@@ -197,7 +197,7 @@ venues:
       linear: {taker: 0.0004, maker: 0.0002}
 ```
 
-可调杠杆的品种（`s.Rules().AdjustableLeverage`）使用根配置的 `leverage` 或 `EnterReq.Leverage`；其余品种忽略杠杆设置。
+可调杠杆的品种（`s.Facts().Rules().AdjustableLeverage`）使用根配置的 `leverage` 或 `EnterReq.Leverage`；其余品种忽略杠杆设置。
 
 ### 单个品种的规则补丁
 
@@ -210,7 +210,7 @@ venues:
 限制：
 
 - banbot 没有提供写入 `rule_overrides` 的命令或界面，它是证券主表中的一个存储字段；用配置覆盖请用上一节的 `markets.<标签>.rules`。
-- 它在通过品种目录解析规则的路径上生效：`s.Rules()` 与回测的账户账本。Hub 执行路径按场所元数据与内置 profile 推导品种规则，只应用配置里的 `markets.<标签>.rules`，不读取这一存储列。
+- 它在通过品种目录解析规则的路径上生效：`s.Facts().Rules()` 与回测的账户账本。Hub 执行路径按场所元数据与内置 profile 推导品种规则，只应用配置里的 `markets.<标签>.rules`，不读取这一存储列。
 - 补丁里的未知键会使该品种的规则集解析失败。
 
 ### 在嵌入式程序中叠加 profile
@@ -294,7 +294,7 @@ catalog.SetRuleProfiles(resolver, nil) // catalog 是运行时的 *orm.Catalog
 
 ## 历史规则版本
 
-品种主表为每个品种保存带生效时间的版本。回测加载后，每根 bar 的准入（最小数量、最小成交额、数量步长、价位）、定量与手续费使用该 bar 时间生效的版本，`s.Rules()` 同样返回当前 bar 时间的规则；实盘用当前规则。若配置了 `venues.<v>.market_snapshot`（静态历史市场表），则不启用历史版本。
+品种主表为每个品种保存带生效时间的版本。回测加载后，每根 bar 的准入（最小数量、最小成交额、数量步长、价位）、定量与手续费使用该 bar 时间生效的版本，`s.Facts().Rules()` 同样返回当前 bar 时间的规则；实盘用当前规则。若配置了 `venues.<v>.market_snapshot`（静态历史市场表），则不启用历史版本。
 
 版本来源：
 

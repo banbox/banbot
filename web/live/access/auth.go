@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"strconv"
 	"strings"
 	"sync"
@@ -196,7 +197,7 @@ func (h *Access) postStratCall(c *fiber.Ctx) error {
 			seen := make(map[int32]bool)
 			for _, jobMap := range jobs {
 				for _, job := range jobMap {
-					if job == nil || job.IsWarmUpState() {
+					if job == nil || engine.Of(job).IsWarmUpState() {
 						continue
 					}
 					symbol := job.Ins.Symbol

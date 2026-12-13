@@ -118,36 +118,36 @@ func TestSetDataBindsOnceAndKeepsHubFloor(t *testing.T) {
 	}}
 	evt := &orm.DataSeries{Source: "kline", Sid: 1, Ins: ins, TimeFrame: "1h", TimeMS: 3600000, EndMS: 7200000,
 		Values: map[string]any{"close": 1.0}}
-	if bound, events := job.Eng().Flags(); bound || events {
+	if bound, events := Of(job).Eng().Flags(); bound || events {
 		t.Fatalf("flags before bind = %v %v", bound, events)
 	}
-	job.Eng().SetData(evt)
-	if bound, events := job.Eng().Flags(); !bound || !events {
+	Of(job).Eng().SetData(evt)
+	if bound, events := Of(job).Eng().Flags(); !bound || !events {
 		t.Fatalf("flags after bind = %v %v", bound, events)
 	}
 	if job.DataHub == nil || job.DataHub.MaxCache() < 3100 {
 		t.Fatalf("hub cache floor not raised at bind: %+v", job.DataHub)
 	}
 	hub := job.DataHub
-	job.Eng().SetData(evt)
-	if job.DataHub != hub || !job.Eng().WantsEvents() {
+	Of(job).Eng().SetData(evt)
+	if job.DataHub != hub || !Of(job).Eng().WantsEvents() {
 		t.Fatal("steady-state SetData rebound the job")
 	}
 	plain := &strat.StratJob{Ins: ins, TimeFrame: "1h", Strat: &strat.TradeStrat{}}
-	plain.Eng().SetData(evt)
-	if bound, _ := plain.Eng().Flags(); plain.Eng().WantsEvents() || !bound {
+	Of(plain).Eng().SetData(evt)
+	if bound, _ := Of(plain).Eng().Flags(); Of(plain).Eng().WantsEvents() || !bound {
 		t.Fatalf("plain job flags bound = %v", bound)
 	}
 }
 
 func TestInspectionJobSkipsFinBindingAtConstruction(t *testing.T) {
 	job := strat.NewInspectionJob(&strat.TradeStrat{}, nil, &orm.Instrument{ID: 1, Symbol: "AAA/USDT"}, "1h", "", func(string) {})
-	if !job.Eng().FinUnbound() {
+	if !Of(job).Eng().FinUnbound() {
 		t.Fatal("an inspection job must start with no fundamentals views")
 	}
-	_ = job.OpenOrder(&strat.EnterReq{})
+	_ = job.Orders().Open(&strat.EnterReq{})
 	real := &strat.StratJob{}
-	if real.Eng().Inspecting() {
+	if Of(real).Eng().Inspecting() {
 		t.Fatal("real jobs carry no inspection hook")
 	}
 }

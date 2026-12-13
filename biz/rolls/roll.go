@@ -46,11 +46,11 @@ func RollPositions(strategies *engine.State, ours func(*strat.StratJob) bool, mg
 		if job == nil || job.Ins == nil || job.Ins.ID != evt.Sid || !ours(job) {
 			continue
 		}
-		policy := job.RollPolicy()
+		policy := job.Facts().RollPolicy()
 		if policy == config.RollPolicyManual {
 			continue
 		}
-		old := job.OrdersOn(evt.PrevSubIns.Symbol)
+		old := job.Orders().On(evt.PrevSubIns.Symbol)
 		if len(old) == 0 {
 			continue
 		}
@@ -84,7 +84,7 @@ func RollPositions(strategies *engine.State, ours func(*strat.StratJob) bool, mg
 			continue
 		}
 		for _, l := range legs {
-			if err := job.RollEntry(l.od, l.qty, evt.PriceRatio); err != nil {
+			if err := job.Orders().RollEntry(l.od, l.qty, evt.PriceRatio); err != nil {
 				log.Warn("open the new contract at the roll failed", zap.String("sym", job.Ins.Symbol), zap.Error(err))
 			}
 		}

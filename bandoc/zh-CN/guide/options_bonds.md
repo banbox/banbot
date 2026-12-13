@@ -140,11 +140,11 @@ universe:
 
 ### 策略接口
 
-下单与其它品种相同，使用 `OpenOrder` / `CloseOrders`。期权的条款与定价通过 `s.Option()` 读取：
+下单与其它品种相同，使用 `Orders().Open` / `Orders().Close`。期权的条款与定价通过 `s.Facts().Option()` 读取：
 
 ```go
 OnBar: func(s *strat.StratJob) {
-	opt, ok := s.Option()
+	opt, ok := s.Facts().Option()
 	if !ok {
 		return // 当前品种不是期权
 	}
@@ -165,13 +165,13 @@ OnBar: func(s *strat.StratJob) {
 
 | 接口 | 含义 |
 | --- | --- |
-| `s.Option()` | 返回 `OptionFacts`：`Instrument`、`Underlying`、`Right`、`Strike`、`ExpiryMS`、`Multiplier`、`Exercise`、`Delivery` |
+| `s.Facts().Option()` | 返回 `OptionFacts`：`Instrument`、`Underlying`、`Right`、`Strike`、`ExpiryMS`、`Multiplier`、`Exercise`、`Delivery` |
 | `Years(atMS)` | 距到期的年数（ACT/365） |
 | `Intrinsic(spot)` | 每单位标的的内在价值 |
 | `Price(spot, vol, r, q, atMS)` | Black-Scholes-Merton 理论价，每单位标的；乘以 `Multiplier` 得到一张合约的权利金 |
 | `Greeks(spot, vol, r, q, atMS)` | `Delta`、`Gamma`、`Vega`、`Theta`、`Rho` |
 | `ImpliedVol(price, spot, r, q, atMS)` | 隐含波动率；价格超出无套利范围或已到期时返回错误 |
-| `s.OptionChain(orm.OptionChainQuery{...})` | 当前时刻的期权链，默认以本品种（或本期权的标的）为标的 |
+| `s.Facts().OptionChain(orm.OptionChainQuery{...})` | 当前时刻的期权链，默认以本品种（或本期权的标的）为标的 |
 
 `Vega` 与 `Rho` 的单位是每 1.00（即 100 个波动率点 / 100 个百分点），`Theta` 是每年。
 
@@ -248,7 +248,7 @@ run_policy:
 
 ```go
 OnBar: func(s *strat.StratJob) {
-	bond, ok, err := s.Bond()
+	bond, ok, err := s.Facts().Bond()
 	if err != nil || !ok {
 		return // 不是债券，或条款尚未入库
 	}
@@ -266,14 +266,14 @@ OnBar: func(s *strat.StratJob) {
 
 | 接口 | 含义 |
 | --- | --- |
-| `s.Bond()` | 返回 `*strat.BondView`；品种不是债券或条款未入库时 `ok` 为 `false` |
+| `s.Facts().Bond()` | 返回 `*strat.BondView`；品种不是债券或条款未入库时 `ok` 为 `false` |
 | `AccruedPct(atMS)` | 每 100 面值的应计利息 |
 | `Yield(clean, atMS)` | 净价对应的到期收益率（小数，按付息频率复利） |
 | `CleanPrice(yield, atMS)` | 收益率对应的净价 |
 | `ModifiedDuration(yield, atMS)` / `Convexity(yield, atMS)` | 修正久期与凸性 |
 | `YearsToMaturity(atMS)` | 距到期的年数（ACT/365） |
 | `CarryPct(atMS, days)` | 持有若干自然日的利息收入（每 100 面值）：期间应计加期间付息 |
-| `s.YieldCurve(ins, atMS)` | 读取收益率曲线，`curve.AtTenor("7Y")`、`curve.At(years)` 按期限线性插值 |
+| `s.Facts().YieldCurve(ins, atMS)` | 读取收益率曲线，`curve.AtTenor("7Y")`、`curve.At(years)` 按期限线性插值 |
 
 收益率曲线是自定义品种 `orm.YieldCurveInstrument(source, curve, currency)` 的时序数据，用 `bot series ref-sync --curves ustreasury:par:USD` 同步。
 

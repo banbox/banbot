@@ -59,7 +59,7 @@ func TestMinutesFromOpenAndToClose(t *testing.T) {
 		t.Fatal("Saturday is not a trading day")
 	}
 	coin := &strat.StratJob{Ins: &orm.Instrument{ID: 12, Symbol: "BTC/USDT"}, Env: &ta.BarEnv{TimeStop: at("2024-03-08 10:00")}}
-	if _, ok := MinutesSinceOpen(coin); ok || !coin.Cal().Full() {
+	if _, ok := MinutesSinceOpen(coin); ok || !coin.Facts().Cal().Full() {
 		t.Fatal("a round-the-clock market has no open")
 	}
 }

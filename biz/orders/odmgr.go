@@ -704,7 +704,7 @@ func (o *SimBroker) syncJobOrders(job *strat.StratJob) {
 	curOrders := o.CachedOpenOrders(openOds)
 	lock.Unlock()
 	pending := engine.Of(job).PendingEntryCount()
-	job.Eng().UpdateOrders(curOrders)
+	engine.Of(job).Eng().UpdateOrders(curOrders)
 	if pending > 0 {
 		engine.Of(job).AddOrderCount(pending)
 	}
@@ -740,10 +740,10 @@ func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, [
 	}()
 	var entOrders, extOrders []*ormo.InOutOrder
 	// orders live on actual contracts: the one in effect for a job on a continuous instrument
-	exs := job.Mapped()
+	exs := job.Facts().Mapped()
 	exitPairs := ""
-	if job.Continuous() {
-		exitPairs = strings.Join(job.ContractSymbols(), ",")
+	if job.Facts().Continuous() {
+		exitPairs = strings.Join(job.Facts().ContractSymbols(), ",")
 	}
 	for {
 		enters, exits := engine.Of(job).DrainOrderRequests()

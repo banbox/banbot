@@ -89,7 +89,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*faccount.PaperA
 }
 func (f *sharedTriggerFixture) entry(t *testing.T, req *strat.EnterReq) *ormo.InOutOrder {
 	t.Helper()
-	if err := f.job.OpenOrder(req); err != nil {
+	if err := f.job.Orders().Open(req); err != nil {
 		t.Fatal(err)
 	}
 	rows, _, err := f.manager.ProcessOrders(f.job)

@@ -24,10 +24,10 @@ func ReconcileRolls(strategies *engine.State, mgrOf func(account string) account
 		return
 	}
 	for _, job := range strategies.CollectJobs() {
-		if job == nil || job.Ins == nil || job.Ins.ID != sid || !job.Continuous() {
+		if job == nil || job.Ins == nil || job.Ins.ID != sid || !job.Facts().Continuous() {
 			continue
 		}
-		mapped := job.Mapped()
+		mapped := job.Facts().Mapped()
 		mgr := mgrOf(job.Account)
 		if mapped == nil || mgr == nil {
 			continue
@@ -43,8 +43,8 @@ func ReconcileRolls(strategies *engine.State, mgrOf func(account string) account
 			}
 		}
 		done := map[string]bool{}
-		for _, sym := range job.ContractSymbols() {
-			if sym == mapped.Symbol || done[sym] || len(job.OrdersOn(sym)) == 0 {
+		for _, sym := range job.Facts().ContractSymbols() {
+			if sym == mapped.Symbol || done[sym] || len(job.Orders().On(sym)) == 0 {
 				continue
 			}
 			done[sym] = true

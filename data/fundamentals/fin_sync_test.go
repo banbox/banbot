@@ -529,9 +529,9 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			},
 		}
 		stgy.OnData = func(s *strat.StratJob, evt *strat.DataEvent) {
-			view := s.Fin(income)
+			view := s.Feeds().Fin(income)
 			got[evt.TimeMS] = seen{revenue: view.Float("revenue"), margin: view.Float("vendor_gross_margin"),
-				yoyGrowth: view.YoYGrowth("revenue"), pe: s.Fin(valuation).Float("pe"), pubMS: view.PubMS(),
+				yoyGrowth: view.YoYGrowth("revenue"), pe: s.Feeds().Fin(valuation).Float("pe"), pubMS: view.PubMS(),
 				dataMargin: s.Data(income).Raw("vendor_gross_margin")}
 		}
 		jobs := []*strat.StratJob{
@@ -560,7 +560,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 		for day := finTestDate(2023, 4, 17); day <= finTestDate(2023, 5, 12); day += finTestDayMS {
 			for _, job := range jobs {
 				evt := finRealBar(job.Ins, day, false)
-				fields := job.Eng().SetData(evt)
+				fields := engine.Of(job).Eng().SetData(evt)
 				engine.Of(job).SetWarmUp(evt.IsWarmUp)
 				if job.Ins == ins {
 					job.Strat.OnData(job, &strat.DataEvent{DataFields: fields, Role: strat.DataRoleMain, Symbol: evt.Ins})
@@ -589,7 +589,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 		if s := got[finTestDate(2023, 5, 9)]; s.revenue != 160 || s.margin != 0.36 || s.yoyGrowth != 0.6 || s.pubMS != finTestDate(2023, 5, 10) {
 			t.Fatalf("restatement at its publication (the end of the 05-09 bar): %+v", s)
 		}
-		if view := jobs[1].Fin(income); view == nil || view.OK() {
+		if view := jobs[1].Feeds().Fin(income); view == nil || view.OK() {
 			t.Fatalf("the instrument without rows has an empty view")
 		}
 	})
@@ -697,15 +697,15 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		job := strat.NewInspectionJob(stgy, nil, ins2, "1d", "", nil)
 		engine.Of(job).BindRuntimeState(state, state.Core, nil)
 		calls = fake.callCount()
-		job.Eng().SetData(finRealBar(ins2, finTestDate(2023, 4, 19), true))
+		engine.Of(job).Eng().SetData(finRealBar(ins2, finTestDate(2023, 4, 19), true))
 		if fake.callCount() != calls+3 {
 			t.Fatalf("the first event must sync the statement it reads: %d requests", fake.callCount()-calls)
 		}
-		view := job.Fin(sub)
+		view := job.Feeds().Fin(sub)
 		if view.Float("revenue") != 110 || view.Float("vendor_gross_margin") != 0.32 {
 			t.Fatalf("04-19 after the sync: revenue=%v", view.Float("revenue"))
 		}
-		job.Eng().SetData(finRealBar(ins2, finTestDate(2023, 4, 20), false))
+		engine.Of(job).Eng().SetData(finRealBar(ins2, finTestDate(2023, 4, 20), false))
 		if view.Float("revenue") != 150 || view.YoYGrowth("revenue") != 0.5 || job.Data(sub).Float64("vendor_gross_margin") != 0.35 {
 			t.Fatalf("04-20 after the sync: revenue=%v", view.Float("revenue"))
 		}
@@ -721,11 +721,11 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		if n := sched.RunDue(ctx, later+finTestDayMS); n != 1 {
 			t.Fatalf("scheduled sync ran %d groups", n)
 		}
-		job.Eng().SetData(finRealBar(ins2, finTestDate(2023, 7, 19), false))
+		engine.Of(job).Eng().SetData(finRealBar(ins2, finTestDate(2023, 7, 19), false))
 		if view.Float("revenue") != 150 {
 			t.Fatalf("the new quarter is published 1 ms after the 07-19 bar: %v", view.Float("revenue"))
 		}
-		job.Eng().SetData(finRealBar(ins2, finTestDate(2023, 7, 20), false))
+		engine.Of(job).Eng().SetData(finRealBar(ins2, finTestDate(2023, 7, 20), false))
 		if view.Float("revenue") != 170 || view.Prev("revenue") != 150 {
 			t.Fatalf("the refreshed timeline at the new publication: %v", view.Float("revenue"))
 		}

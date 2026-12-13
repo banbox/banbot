@@ -170,16 +170,16 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 							return
 						}
 						// Submit outer rung (98) BEFORE inner rung (99) to verify intrabar chronological fill ordering (99 must fill before 98).
-						if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_buy_98", Limit: 98.0, Amount: 1}); err != nil {
+						if err := s.Orders().Open(&strat.EnterReq{Tag: "grid_buy_98", Limit: 98.0, Amount: 1}); err != nil {
 							t.Errorf("open grid_buy_98: %v", err)
 						}
-						if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_buy_99", Limit: 99.0, Amount: 1}); err != nil {
+						if err := s.Orders().Open(&strat.EnterReq{Tag: "grid_buy_99", Limit: 99.0, Amount: 1}); err != nil {
 							t.Errorf("open grid_buy_99: %v", err)
 						}
-						if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_sell_101", Short: true, Limit: 101.0, Amount: 1}); err != nil {
+						if err := s.Orders().Open(&strat.EnterReq{Tag: "grid_sell_101", Short: true, Limit: 101.0, Amount: 1}); err != nil {
 							t.Errorf("open grid_sell_101: %v", err)
 						}
-						if err := s.OpenOrder(&strat.EnterReq{Tag: "grid_sell_102", Short: true, Limit: 102.0, Amount: 1}); err != nil {
+						if err := s.Orders().Open(&strat.EnterReq{Tag: "grid_sell_102", Short: true, Limit: 102.0, Amount: 1}); err != nil {
 							t.Errorf("open grid_sell_102: %v", err)
 						}
 					},
@@ -198,13 +198,13 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 						if od.Short {
 							dir = -1.0
 						}
-						if s.GetOrderNum(dir) == 0 {
+						if s.Orders().Count(dir) == 0 {
 							t.Errorf("OnOrderChange(OdChgEnterFill) for %s saw GetOrderNum(%v)=0; expected refreshed snapshot", od.EnterTag, dir)
 						}
 
 						switch od.EnterTag {
 						case "grid_buy_99":
-							if err := s.CloseOrders(&strat.ExitReq{
+							if err := s.Orders().Close(&strat.ExitReq{
 								Tag: "tp_from_99", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 100.5,
 							}); err != nil {
 								t.Errorf("queue tp_from_99: %v", err)
@@ -212,30 +212,30 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 						case "grid_buy_98":
 							// Also place an opposite sell-limit order at 100.0 to test strict intrabar causality on sub-bar #2
 							// (sub-bar #2 had High=100.4 BEFORE Low=97.5; this counter-order MUST NOT fill on sub-bar #2!).
-							if err := s.CloseOrders(&strat.ExitReq{
+							if err := s.Orders().Close(&strat.ExitReq{
 								Tag: "tp_from_98", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 100.0,
 							}); err != nil {
 								t.Errorf("queue tp_from_98: %v", err)
 							}
-							if err := s.OpenOrder(&strat.EnterReq{
+							if err := s.Orders().Open(&strat.EnterReq{
 								Tag: "counter_short_100", Short: true, Limit: 100.0, Amount: 1,
 							}); err != nil {
 								t.Errorf("queue counter_short_100: %v", err)
 							}
 						case "counter_short_100":
-							if err := s.CloseOrders(&strat.ExitReq{
+							if err := s.Orders().Close(&strat.ExitReq{
 								Tag: "tp_counter_short_98_5", OrderID: od.ID, Dirt: core.OdDirtShort, Limit: 98.5,
 							}); err != nil {
 								t.Errorf("queue tp_counter_short_98_5: %v", err)
 							}
 						case "grid_sell_101":
-							if err := s.CloseOrders(&strat.ExitReq{
+							if err := s.Orders().Close(&strat.ExitReq{
 								Tag: "tp_from_101", OrderID: od.ID, Dirt: core.OdDirtShort, Limit: 99.0,
 							}); err != nil {
 								t.Errorf("queue tp_from_101: %v", err)
 							}
 						case "grid_re_buy_98":
-							if err := s.CloseOrders(&strat.ExitReq{
+							if err := s.Orders().Close(&strat.ExitReq{
 								Tag: "tp_from_re_buy_98", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: 101.0,
 							}); err != nil {
 								t.Errorf("queue tp_from_re_buy_98: %v", err)
@@ -254,7 +254,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 						mu.Unlock()
 						if shouldReplenish {
 							// Replenish buy-98 rung after tp_from_98 fills during the mid-hour rally!
-							if err := s.OpenOrder(&strat.EnterReq{
+							if err := s.Orders().Open(&strat.EnterReq{
 								Tag: "grid_re_buy_98", Limit: 98.0, Amount: 1,
 							}); err != nil {
 								t.Errorf("replenish grid_re_buy_98: %v", err)
@@ -354,7 +354,7 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 	if job == nil {
 		t.Fatal("expected StratJob registered")
 	}
-	if got := job.GetOrderNum(0); got != 4 {
+	if got := job.Orders().Count(0); got != 4 {
 		t.Fatalf("expected 4 resting grid orders in StratJob snapshot after 1h bar, got %d", got)
 	}
 
@@ -514,8 +514,8 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			Handlers: strat.Handlers{
 				OnData: strat.RouteData(strat.DataHandlers{
 					Main: func(s *strat.StratJob, _ *strat.DataEvent) {
-						if !s.IsWarmUp && s.GetOrderNum(0) == 0 && len(s.Entrys) == 0 {
-							_ = s.OpenOrder(&strat.EnterReq{Tag: "coarse_lim", Limit: 98.0, TakeProfit: 102.0, Amount: 1})
+						if !s.IsWarmUp && s.Orders().Count(0) == 0 && len(s.Entrys) == 0 {
+							_ = s.Orders().Open(&strat.EnterReq{Tag: "coarse_lim", Limit: 98.0, TakeProfit: 102.0, Amount: 1})
 						}
 					},
 				}),

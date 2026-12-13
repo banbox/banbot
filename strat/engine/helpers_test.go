@@ -15,7 +15,7 @@ import (
 
 // jobWith binds a runtime context to a job literal.
 func jobWith(job *strat.StratJob, rt strat.Runtime) *strat.StratJob {
-	job.Eng().SetRuntime(rt)
+	Of(job).Eng().SetRuntime(rt)
 	return job
 }
 

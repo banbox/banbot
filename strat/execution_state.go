@@ -51,7 +51,7 @@ func (s *StratJob) executionState() *ExecState {
 	return state
 }
 
-func (s *StratJob) IsWarmUpState() bool {
+func (s *StratJob) isWarmUp() bool {
 	if s == nil {
 		return false
 	}

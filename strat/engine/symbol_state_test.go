@@ -121,7 +121,7 @@ func TestBoundStratJobUsesExplicitSymbolStateForSubsAndSetData(t *testing.T) {
 	if len(subs) != 1 || subs[0].Ins.ID != 4 {
 		t.Fatalf("bound subscription returned %+v, want sid 4", subs)
 	}
-	job.Eng().SetData(&orm.DataSeries{
+	Of(job).Eng().SetData(&orm.DataSeries{
 		Source: orm.SeriesSourceKline, Sid: job.Ins.ID, TimeMS: 100, EndMS: 200,
 		TimeFrame: "1m", Values: map[string]any{"close": 1.0},
 	})

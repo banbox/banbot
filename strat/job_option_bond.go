@@ -66,7 +66,8 @@ func (o OptionFacts) ImpliedVol(price, spot, r, q float64, atMS int64) (float64,
 
 // Option returns the terms of the job's instrument when it is an option, with its underlying resolved from the
 // catalog. ok is false for any other instrument.
-func (s *StratJob) Option() (OptionFacts, bool) {
+func (v JobFacts) Option() (OptionFacts, bool) {
+	s := v.j
 	if s == nil || s.Ins == nil || s.Ins.Kind != orm.KindOption {
 		return OptionFacts{}, false
 	}
@@ -81,7 +82,8 @@ func (s *StratJob) Option() (OptionFacts, bool) {
 // OptionChain lists the options of an underlying as listed at atMS (0 = the job's current time): by default of
 // the job's instrument, or of the underlying of the job's option. q.UnderlyingSid and q.AtMS override. The
 // chain is point-in-time (see orm.Catalog.OptionChain); pass q.UnderlyingPrice for a moneyness window.
-func (s *StratJob) OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, error) {
+func (v JobFacts) OptionChain(q orm.OptionChainQuery) ([]orm.OptionContract, error) {
+	s := v.j
 	symbols := s.effectiveSymbols()
 	if s == nil || s.Ins == nil || symbols == nil {
 		return nil, fmt.Errorf("option chain: the job has no instrument catalog")
@@ -176,7 +178,8 @@ func (v *BondView) CarryPct(atMS int64, days int) float64 {
 
 // Bond returns the terms and analytics of the job's instrument when it is a bond with stored terms. A bond
 // whose terms were never synced (bond_info series) returns ok false with the reason.
-func (s *StratJob) Bond() (*BondView, bool, error) {
+func (v JobFacts) Bond() (*BondView, bool, error) {
+	s := v.j
 	if s == nil || s.Ins == nil || s.Ins.Asset != banexg.AssetBond {
 		return nil, false, nil
 	}
@@ -213,7 +216,8 @@ func (s *StratJob) loadBondFacts() (BondFacts, bool, error) {
 
 // YieldCurve reads the curve of ins (orm.YieldCurveInstrument) published by atMS (0 = the job's time) with
 // linear interpolation between tenors: curve.AtTenor("7Y"), curve.At(years).
-func (s *StratJob) YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error) {
+func (v JobFacts) YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error) {
+	s := v.j
 	if atMS == 0 {
 		atMS = s.NowMS()
 	}

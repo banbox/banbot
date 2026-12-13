@@ -28,10 +28,10 @@ func TestStratJobCanOpenUsesRuntimeLocalMarket(t *testing.T) {
 		CloseShort:   true,
 	}
 
-	if !linear.CanOpen(true) {
+	if !linear.Orders().CanOpen(true) {
 		t.Fatal("linear runtime job inherited spot market from its runtime core")
 	}
-	if spot.CanOpen(true) {
+	if spot.Orders().CanOpen(true) {
 		t.Fatal("spot runtime job allowed short opening")
 	}
 }
@@ -40,24 +40,24 @@ func TestStratJobCanOpenUsesRuntimeLocalMarket(t *testing.T) {
 func TestStratJobCanOpenFollowsInstrumentNotEnvMarket(t *testing.T) {
 	perp := jobWith(&strat.StratJob{Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindPerp},
 		Env: &ta.BarEnv{MarketType: banexg.MarketSpot}, CloseLong: true, CloseShort: true}, strat.Runtime{Core: &core.State{}})
-	if !perp.CanOpen(true) {
+	if !perp.Orders().CanOpen(true) {
 		t.Fatal("a perp instrument was treated as spot because of its env market")
 	}
 	spot := jobWith(&strat.StratJob{Ins: &orm.Instrument{Scope: "runtime", Kind: orm.KindSpot},
 		Env: &ta.BarEnv{MarketType: banexg.MarketLinear}, CloseLong: true, CloseShort: true}, strat.Runtime{Core: &core.State{}})
-	if spot.CanOpen(true) {
+	if spot.Orders().CanOpen(true) {
 		t.Fatal("a spot instrument was allowed to short because of its env market")
 	}
 
 	// A zero-value job has no market at all: there is no process-wide market to inherit.
-	if unbound := (&strat.StratJob{}); !unbound.CanOpen(true) {
+	if unbound := (&strat.StratJob{}); !unbound.Orders().CanOpen(true) {
 		t.Fatal("zero-value job cannot open")
 	}
 }
 
 func TestStratJobCloseOrdersNilReq(t *testing.T) {
 	job := &strat.StratJob{}
-	if err := job.CloseOrders(nil); err == nil {
+	if err := job.Orders().Close(nil); err == nil {
 		t.Fatal("closeOrders(nil) must return an error")
 	}
 }
@@ -66,7 +66,7 @@ func TestStratJobCloseOrdersNilReq(t *testing.T) {
 // current price is unknown, not a nil dereference of the missing close series.
 func TestCurrentPriceOfDataOnlyJobWithoutPriceIsUnknown(t *testing.T) {
 	job := &strat.StratJob{Env: &ta.BarEnv{}}
-	if got := job.Eng().CurrentPrice("buy"); got != -1 {
+	if got := Of(job).Eng().CurrentPrice("buy"); got != -1 {
 		t.Fatalf("price of a data-only job without a live price: %v", got)
 	}
 }

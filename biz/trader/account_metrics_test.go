@@ -169,15 +169,15 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 					Main: func(s *strat.StratJob, d *strat.DataEvent) {
 						barIdx := (d.TimeMS - baseMS) / 3600_000
 						rec := obs{
-							eq:  s.AccountEquity(),
-							ava: s.AvailableBalance(),
-							dd:  s.AccountDrawdown(),
+							eq:  s.Wallet().Equity(),
+							ava: s.Wallet().Available(),
+							dd:  s.Wallet().Drawdown(),
 						}
 						if s.Ins.Symbol == symA {
 							if barIdx == 0 {
 								// Open BTC long with RiskRate=0.02 (2% of 10000 = $200 risk), SL distance = 10% (100 on 1000) => LegalCost = 2000, TakeProfit = 2000 (+100%, +$2000 profit).
 								req := &strat.EnterReq{Tag: "btc_long", RiskRate: 0.02, StopLossVal: 100, TakeProfit: 2000}
-								if oErr := s.OpenOrder(req); oErr != nil {
+								if oErr := s.Orders().Open(req); oErr != nil {
 									t.Errorf("BTC OpenOrder bar 0 fail: %v", oErr)
 								}
 								rec.cost = req.LegalCost
@@ -187,7 +187,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 							if barIdx == 0 {
 								// Also open a small ETH long on bar 0 so multi-symbol open PnL coexists with BTC!
 								req := &strat.EnterReq{Tag: "eth_hold", LegalCost: 1000, StopLossVal: 20}
-								if oErr := s.OpenOrder(req); oErr != nil {
+								if oErr := s.Orders().Open(req); oErr != nil {
 									t.Errorf("ETH OpenOrder bar 0 fail: %v", oErr)
 								}
 								rec.cost = req.LegalCost
@@ -195,7 +195,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 								// At bar 3, BTC just hit TakeProfit (+2000 realized into wallet) in the SAME timestep!
 								// ETH sizes a new order with RiskRate=0.02, SL distance=10% => LegalCost must reflect compounded equity without double-counting BTC's old cached UnrealizedPOL!
 								req := &strat.EnterReq{Tag: "eth_compound", RiskRate: 0.02, StopLossVal: 10}
-								if oErr := s.OpenOrder(req); oErr != nil {
+								if oErr := s.Orders().Open(req); oErr != nil {
 									t.Errorf("ETH OpenOrder bar 3 fail: %v", oErr)
 								}
 								rec.cost = req.LegalCost
@@ -368,7 +368,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		}}
 		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
-		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-10500) > 1e-9 || math.Abs(ava-7000) > 1e-9 || dd != 0 {
+		if eq, ava, dd := job.Wallet().Equity(), job.Wallet().Available(), job.Wallet().Drawdown(); math.Abs(eq-10500) > 1e-9 || math.Abs(ava-7000) > 1e-9 || dd != 0 {
 			t.Fatalf("live initial metrics = (%v, %v, %v), want (10500, 7000, 0)", eq, ava, dd)
 		}
 
@@ -378,7 +378,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			},
 		})
 		wantDD := (10500.0 - 9000.0) / 10500.0
-		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-9000) > 1e-9 || math.Abs(ava-6500) > 1e-9 || math.Abs(dd-wantDD) > 1e-9 {
+		if eq, ava, dd := job.Wallet().Equity(), job.Wallet().Available(), job.Wallet().Drawdown(); math.Abs(eq-9000) > 1e-9 || math.Abs(ava-6500) > 1e-9 || math.Abs(dd-wantDD) > 1e-9 {
 			t.Fatalf("live drawdown metrics = (%v, %v, %v), want (9000, 6500, %v)", eq, ava, dd, wantDD)
 		}
 	})
@@ -450,10 +450,10 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 
 		// Equity = 4000 USDT + 1 BTC * 7000 = 11000 (order Profit=+1000 is NOT double-counted).
 		// AvailableBalance = 4000 USDT (the 1 BTC held by open spot order is excluded from free cash).
-		if eq := job.AccountEquity(); math.Abs(eq-11000) > 1e-9 {
+		if eq := job.Wallet().Equity(); math.Abs(eq-11000) > 1e-9 {
 			t.Fatalf("spot AccountEquity() = %v, want 11000", eq)
 		}
-		if ava := job.AvailableBalance(); math.Abs(ava-4000) > 1e-9 {
+		if ava := job.Wallet().Available(); math.Abs(ava-4000) > 1e-9 {
 			t.Fatalf("spot AvailableBalance() = %v, want 4000", ava)
 		}
 		// the held coin is a position, not a second cash balance: selling it is the only way it becomes cash
@@ -514,7 +514,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		}}
 		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
-		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-20000) > 1e-9 || math.Abs(ava-20000) > 1e-9 || dd != 0 {
+		if eq, ava, dd := job.Wallet().Equity(), job.Wallet().Available(), job.Wallet().Drawdown(); math.Abs(eq-20000) > 1e-9 || math.Abs(ava-20000) > 1e-9 || dd != 0 {
 			t.Fatalf("account.SharedAccount initial metrics = (%v, %v, %v), want (20000, 20000, 0)", eq, ava, dd)
 		}
 
@@ -528,7 +528,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if eq, dd := job.AccountEquity(), job.AccountDrawdown(); math.Abs(eq-18000) > 1e-9 || math.Abs(dd-0.10) > 1e-9 {
+		if eq, dd := job.Wallet().Equity(), job.Wallet().Drawdown(); math.Abs(eq-18000) > 1e-9 || math.Abs(dd-0.10) > 1e-9 {
 			t.Fatalf("account.SharedAccount post-debit metrics = (%v, %v), want (18000, 0.10)", eq, dd)
 		}
 	})

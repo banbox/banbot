@@ -147,7 +147,7 @@ func InitOdSubs(deps *biz.RuntimeDeps) {
 			if job == nil {
 				return
 			}
-			if deps.Core != nil && deps.Core.IsLive() && !job.IsWarmUpState() && prices != nil && deps.Clock != nil {
+			if deps.Core != nil && deps.Core.IsLive() && !engine.Of(job).IsWarmUpState() && prices != nil && deps.Clock != nil {
 				// latest price from the data venue of the job's market
 				if exchange := deps.MarketFor(job.Ins).DataExchange(); exchange == nil {
 					log.Warn("refresh latest price fail: no market serves the pair", zap.String("pair", job.Ins.Symbol))
@@ -166,9 +166,9 @@ func InitOdSubs(deps *biz.RuntimeDeps) {
 					curOpens = orders.ExecutionOpenOrders(openOds, deps)
 				}
 				lock.Unlock()
-				job.Eng().UpdateOrders(curOpens)
+				engine.Of(job).Eng().UpdateOrders(curOpens)
 			} else {
-				job.Eng().UpdateOrders(nil)
+				engine.Of(job).Eng().UpdateOrders(nil)
 			}
 			if pending > 0 {
 				engine.Of(job).AddOrderCount(pending)
@@ -249,7 +249,7 @@ func tryFireBatches(state *engine.BatchState, currMS int64, isWarmUp bool,
 		lock.Unlock()
 		for _, job := range item.MainJobs {
 			bindBatchJobRuntime(job, deps)
-			job.Eng().InitBar(allOrders)
+			engine.Of(job).Eng().InitBar(allOrders)
 		}
 		if len(item.InfoJobs) > 0 {
 			num1, num2 := 0, 0

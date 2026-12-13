@@ -28,9 +28,10 @@ func FinSub(statement, period string, fields ...string) *DataSub {
 	return &DataSub{Source: source, TimeFrame: orm.FinTimeFrame, Frequency: orm.FrequencyEvent, Fields: fields}
 }
 
-// RefFinSub is FinSub for another instrument of the job's venue ("" or "_cur_" = the job's own): symbol is
+// RefFin is FinSub for another instrument of the job's venue ("" or "_cur_" = the job's own): symbol is
 // resolved like the symbol of RefKlineSub. The referenced instrument needs no K-line subscription.
-func (s *StratJob) RefFinSub(symbol, statement, period string, fields ...string) *DataSub {
+func (v JobFeeds) RefFin(symbol, statement, period string, fields ...string) *DataSub {
+	s := v.j
 	sub := FinSub(statement, period, fields...)
 	if s != nil {
 		sub.Ins = s.resolveRefExSymbol(symbol, true)

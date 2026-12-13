@@ -118,7 +118,7 @@ func TestStrategyStatusConcurrentInitBar(t *testing.T) {
 	wg.Go(func() {
 		for i := int64(1); i <= barCount; i++ {
 			job.Env.TimeStop = strategyStatusTestClose + i*period
-			job.Eng().InitBar(nil)
+			engine.Of(job).Eng().InitBar(nil)
 		}
 	})
 	for range barCount {

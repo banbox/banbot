@@ -140,11 +140,11 @@ universe:
 
 ### Strategy API
 
-Orders are placed like on any other instrument, with `OpenOrder` / `CloseOrders`. The terms and analytics of the option are read through `s.Option()`:
+Orders are placed like on any other instrument, with `Orders().Open` / `Orders().Close`. The terms and analytics of the option are read through `s.Facts().Option()`:
 
 ```go
 OnBar: func(s *strat.StratJob) {
-	opt, ok := s.Option()
+	opt, ok := s.Facts().Option()
 	if !ok {
 		return // the instrument is not an option
 	}
@@ -165,13 +165,13 @@ OnBar: func(s *strat.StratJob) {
 
 | API | Meaning |
 | --- | --- |
-| `s.Option()` | Returns `OptionFacts`: `Instrument`, `Underlying`, `Right`, `Strike`, `ExpiryMS`, `Multiplier`, `Exercise`, `Delivery` |
+| `s.Facts().Option()` | Returns `OptionFacts`: `Instrument`, `Underlying`, `Right`, `Strike`, `ExpiryMS`, `Multiplier`, `Exercise`, `Delivery` |
 | `Years(atMS)` | Years to expiry (ACT/365) |
 | `Intrinsic(spot)` | Intrinsic value per underlying unit |
 | `Price(spot, vol, r, q, atMS)` | Black-Scholes-Merton price per underlying unit; multiply by `Multiplier` for the premium of one contract |
 | `Greeks(spot, vol, r, q, atMS)` | `Delta`, `Gamma`, `Vega`, `Theta`, `Rho` |
 | `ImpliedVol(price, spot, r, q, atMS)` | Implied volatility; an error when the price is outside the no-arbitrage bounds or the option has expired |
-| `s.OptionChain(orm.OptionChainQuery{...})` | The option chain at the current time, by default of the job's instrument (or of the underlying of the job's option) |
+| `s.Facts().OptionChain(orm.OptionChainQuery{...})` | The option chain at the current time, by default of the job's instrument (or of the underlying of the job's option) |
 
 `Vega` and `Rho` are per 1.00 (100 volatility points / 100 percentage points), `Theta` is per year.
 
@@ -248,7 +248,7 @@ The market names no `broker`, so it can only be researched and back-tested. The 
 
 ```go
 OnBar: func(s *strat.StratJob) {
-	bond, ok, err := s.Bond()
+	bond, ok, err := s.Facts().Bond()
 	if err != nil || !ok {
 		return // not a bond, or its terms are not stored yet
 	}
@@ -266,14 +266,14 @@ OnBar: func(s *strat.StratJob) {
 
 | API | Meaning |
 | --- | --- |
-| `s.Bond()` | Returns a `*strat.BondView`; `ok` is `false` when the instrument is not a bond or its terms are not stored |
+| `s.Facts().Bond()` | Returns a `*strat.BondView`; `ok` is `false` when the instrument is not a bond or its terms are not stored |
 | `AccruedPct(atMS)` | Accrued interest per 100 of face |
 | `Yield(clean, atMS)` | Yield to maturity of a clean price (decimal, compounded at the coupon frequency) |
 | `CleanPrice(yield, atMS)` | Clean price for a yield |
 | `ModifiedDuration(yield, atMS)` / `Convexity(yield, atMS)` | Modified duration and convexity |
 | `YearsToMaturity(atMS)` | Years to maturity (ACT/365) |
 | `CarryPct(atMS, days)` | Interest earned by holding for a number of calendar days (per 100 of face): the accrual of the period plus the coupons paid in it |
-| `s.YieldCurve(ins, atMS)` | Reads a yield curve; `curve.AtTenor("7Y")` and `curve.At(years)` interpolate linearly between tenors |
+| `s.Facts().YieldCurve(ins, atMS)` | Reads a yield curve; `curve.AtTenor("7Y")` and `curve.At(years)` interpolate linearly between tenors |
 
 A yield curve is the series of the custom instrument `orm.YieldCurveInstrument(source, curve, currency)` and is synced with `bot series ref-sync --curves ustreasury:par:USD`.
 

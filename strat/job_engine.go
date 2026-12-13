@@ -2,6 +2,7 @@ package strat
 
 import (
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/internal/strathooks"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -11,11 +12,25 @@ import (
 
 // JobEngine is the engine-facing kernel of a StratJob: the per-bar steps that read the job's unexported state (data
 // hub, fundamentals views, event tracker, reusable event). Strategy code never calls it; strat/engine drives it
-// through StratJob.Eng. The registries, execution bookkeeping, rotation and batch handling live in strat/engine.
+// through Kernel, which only packages of this module can call (the token type is internal). The registries,
+// execution bookkeeping, rotation and batch handling live in strat/engine. StratJob itself exports only the
+// author-facing surface (see facets.go).
 type JobEngine struct{ job *StratJob }
 
-// Eng returns the engine-facing view of the job.
-func (s *StratJob) Eng() JobEngine { return JobEngine{s} }
+// Kernel returns the engine-facing kernel of a job. The token (strathooks.Token) is only constructible inside this
+// module, which keeps the kernel off the surface strategy authors can reach.
+func Kernel(s *StratJob, _ strathooks.Token) JobEngine { return JobEngine{s} }
+
+// Local returns the per-job value stored under key, creating it with mk on first use. Packages built on the SDK
+// (strat/kit) keep their per-job state here. A job is owned by one goroutine, but mk may run twice when readers
+// race; the first stored value wins.
+func Local(s *StratJob, key any, mk func() any) any { return s.local(key, mk) }
+
+// Bars returns the bar record of a job, created on first use (the engine feeds it on every bar).
+func Bars(s *StratJob) *BarHistory { return s.barHistory() }
+
+// IsWarmUp reports whether the job is in its warm-up state (read under the execution lock).
+func (e JobEngine) IsWarmUp() bool { return e.job.isWarmUp() }
 
 // Job returns the underlying job.
 func (e JobEngine) Job() *StratJob { return e.job }

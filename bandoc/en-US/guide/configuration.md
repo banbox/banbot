@@ -535,7 +535,7 @@ database:
 
 ## Important details configuration
 #### Margin mode
-The contract margin mode is `margin_mode` (`cross`, the default, or `isolated`), settable at the root, in `accounts.<name>` and in `markets.<label>` (each level overrides the previous); spot ignores it. Under isolated each position reserves its own margin, free funds do not count unrealised profit, a position loses at most its margin and only that position is liquidated. Semantics, live-trading limits and the effect on `AvailableBalance()` are in the [backtest guide](./backtest.md), "Margin mode".
+The contract margin mode is `margin_mode` (`cross`, the default, or `isolated`), settable at the root, in `accounts.<name>` and in `markets.<label>` (each level overrides the previous); spot ignores it. Under isolated each position reserves its own margin, free funds do not count unrealised profit, a position loses at most its margin and only that position is liquidated. Semantics, live-trading limits and the effect on `Wallet().Available()` are in the [backtest guide](./backtest.md), "Margin mode".
 
 #### Configure single order amount
 The minimum order amount depends on the exchange and currency pair, and is usually listed on the exchange support page.

@@ -108,7 +108,7 @@ func TestDataHubLongHistorySMABeyond512AndWarmupScaling(t *testing.T) {
 	sma1800 := math.NaN()
 	for i := 1; i <= 1850; i++ {
 		ts := int64(i) * stepMS
-		updated := job.Eng().SetData(&orm.DataSeries{
+		updated := Of(job).Eng().SetData(&orm.DataSeries{
 			Source:    orm.SeriesSourceKline,
 			Sid:       exs.ID,
 			Ins:       exs,
@@ -281,10 +281,10 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 		Ins:       eth,
 		TimeFrame: "15m",
 	}, strat.Runtime{Symbols: symbols, Host: state, Exchange: ex})
-	job.Eng().InitDataHub()
+	Of(job).Eng().InitDataHub()
 
 	// 1. Short base symbol "BTC" normalizes to "BTC/USDT:USDT" and is ensured in SymbolState.
-	btcSub := job.RefKlineSub("BTC", "1d")
+	btcSub := job.Feeds().Ref("BTC", "1d")
 	if btcSub == nil || btcSub.Ins == nil || btcSub.Ins.ID <= 0 || btcSub.Ins.Symbol != "BTC/USDT:USDT" {
 		t.Fatalf("RefKlineSub(\"BTC\", \"1d\") = %+v, exs=%+v", btcSub, btcSub.Ins)
 	}
@@ -299,13 +299,13 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 	}
 
 	// 3. Before bars arrive, RefEnv returns nil safely.
-	if got := job.RefEnv("BTC", "1d"); got != nil {
+	if got := job.Feeds().Env("BTC", "1d"); got != nil {
 		t.Fatalf("expected nil RefEnv before bars arrive, got %+v", got)
 	}
 
 	// 4. After feeding BTC 1d kline into job, RefEnv works with "BTC" and "BTC/USDT:USDT" (no spot-to-contract rewriting).
 	btcExs := btcSub.Ins
-	job.Eng().SetData(&orm.DataSeries{
+	Of(job).Eng().SetData(&orm.DataSeries{
 		Source:    orm.SeriesSourceKline,
 		Sid:       btcExs.ID,
 		Ins:       btcExs,
@@ -318,7 +318,7 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 		},
 	})
 	for _, query := range []string{"BTC", "BTC/USDT:USDT"} {
-		env := job.RefEnv(query, "1d")
+		env := job.Feeds().Env(query, "1d")
 		if env == nil || env.Close == nil || env.Close.Get(0) != 61500.0 || env.High.Get(0) != 62000.0 {
 			t.Fatalf("RefEnv(%q, \"1d\") = %+v", query, env)
 		}
@@ -351,17 +351,17 @@ func TestRefSymbolLookupUsesCatalogOnly(t *testing.T) {
 		{spot, "BTC", 0, "venue"},
 	} {
 		job := jobWith(&strat.StratJob{Ins: c.job}, strat.Runtime{Symbols: symbols})
-		got := job.Eng().ResolveRef(c.typed, true)
+		got := Of(job).Eng().ResolveRef(c.typed, true)
 		if got == nil || got.ID != c.wantSid || got.Symbol != map[bool]string{true: got.Symbol, false: c.typed}[c.wantSid > 0] {
 			t.Errorf("%s job, typed %q: got %+v, want sid %d", c.job.Symbol, c.typed, got, c.wantSid)
 		}
 	}
 	job := jobWith(&strat.StratJob{Ins: symbols.BySID(4), Strat: &strat.TradeStrat{}}, strat.Runtime{Symbols: symbols})
-	if sub := job.RefKlineSub("MSFT", "1d"); sub == nil || sub.Ins == nil || sub.Ins.ID != 5 {
+	if sub := job.Feeds().Ref("MSFT", "1d"); sub == nil || sub.Ins == nil || sub.Ins.ID != 5 {
 		t.Fatalf("a listed reference was not resolved through the venue's alias: %+v", sub)
 	}
 	// an unknown reference keeps the typed symbol and the job's asset class and contract form, without a sid
-	if sub := job.RefKlineSub("NVDA", "1d"); sub == nil || sub.Ins == nil || sub.Ins.ID != 0 || sub.Ins.Symbol != "NVDA" ||
+	if sub := job.Feeds().Ref("NVDA", "1d"); sub == nil || sub.Ins == nil || sub.Ins.ID != 0 || sub.Ins.Symbol != "NVDA" ||
 		sub.Ins.Asset != banexg.AssetStock || sub.Ins.Kind != orm.KindSpot {
 		t.Fatalf("unresolved reference = %+v", sub.Ins)
 	}

@@ -118,7 +118,7 @@ func TestStrategySizesInTheAccountBaseCurrency(t *testing.T) {
 			env.feed(scnBar{At: tc.open, C: tc.price}) // one earlier bar so the strategy has a price
 			req := tc.req
 			env.feedWith(scnBar{At: tc.fill, C: tc.price}, func(s *strat.StratJob) {
-				if err := s.OpenOrder(&req); err != nil {
+				if err := s.Orders().Open(&req); err != nil {
 					t.Fatalf("OpenOrder: %v", err.Short())
 				}
 			})
@@ -163,7 +163,7 @@ func TestEveryRejectionReasonIsDeliveredAndCounted(t *testing.T) {
 		{name: "no_short", env: scnAShare, want: []string{"no_short"}, script: func(t *testing.T, env *scnEnv) {
 			env.feed(scnBar{At: "2024-03-04 10:00", C: 10})
 			env.feedWith(scnBar{At: "2024-03-04 13:00", C: 10}, func(s *strat.StratJob) {
-				if err := s.OpenOrder(&strat.EnterReq{Tag: "t", Short: true, Amount: 100}); err != nil {
+				if err := s.Orders().Open(&strat.EnterReq{Tag: "t", Short: true, Amount: 100}); err != nil {
 					t.Fatalf("OpenOrder: %v", err.Short())
 				}
 			})
@@ -172,30 +172,30 @@ func TestEveryRejectionReasonIsDeliveredAndCounted(t *testing.T) {
 		{name: "below_lot", env: scnAShare, want: []string{"below_lot"}, script: func(t *testing.T, env *scnEnv) {
 			env.feed(scnBar{At: "2024-03-04 10:00", C: 10})
 			env.feedWith(scnBar{At: "2024-03-04 13:00", C: 10}, func(s *strat.StratJob) {
-				_ = s.OpenOrder(&strat.EnterReq{Tag: "t", LegalCost: 500})
+				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", LegalCost: 500})
 			})
 			env.feed(scnBar{At: "2024-03-04 14:00", C: 10})
 		}},
 		{name: "not_sellable (T+1)", env: scnAShare, want: []string{"not_sellable"}, script: func(t *testing.T, env *scnEnv) {
 			env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-				_ = s.OpenOrder(&strat.EnterReq{Tag: "t", Amount: 1000})
+				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", Amount: 1000})
 			})
 			env.feed(scnBar{At: "2024-03-04 13:00", C: 10})
 			env.feedWith(scnBar{At: "2024-03-04 14:00", C: 10}, func(s *strat.StratJob) {
-				_ = s.CloseOrders(&strat.ExitReq{Tag: "same_day"})
+				_ = s.Orders().Close(&strat.ExitReq{Tag: "same_day"})
 			})
 			env.feed(scnBar{At: "2024-03-05 10:00", C: 10}) // delivered with the next bar
 		}},
 		{name: "suspended", env: scnAShare, want: []string{"suspended"}, script: func(t *testing.T, env *scnEnv) {
 			env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-				_ = s.OpenOrder(&strat.EnterReq{Tag: "t", Amount: 1000})
+				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", Amount: 1000})
 			})
 			env.feed(scnBar{At: "2024-03-04 13:00", C: 10, Values: map[string]any{"status": "suspended"}})
 		}},
 		{name: "insufficient_funds", env: func(t *testing.T) *scnEnv { return scnAShareWithWallet(t, 500) }, want: []string{"insufficient_funds"},
 			script: func(t *testing.T, env *scnEnv) {
 				env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-					_ = s.OpenOrder(&strat.EnterReq{Tag: "t", LegalCost: 10_000})
+					_ = s.Orders().Open(&strat.EnterReq{Tag: "t", LegalCost: 10_000})
 				})
 				env.feed(scnBar{At: "2024-03-04 13:00", C: 10})
 			}},
@@ -204,7 +204,7 @@ func TestEveryRejectionReasonIsDeliveredAndCounted(t *testing.T) {
 		}, want: []string{"fx_unavailable"}, script: func(t *testing.T, env *scnEnv) {
 			env.feed(scnBar{At: "2024-03-05 20:00", C: 150})
 			env.feedWith(scnBar{At: "2024-03-05 21:00", C: 150}, func(s *strat.StratJob) {
-				_ = s.OpenOrder(&strat.EnterReq{Tag: "t", LegalCost: 5_000})
+				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", LegalCost: 5_000})
 			})
 			env.feed(scnBar{At: "2024-03-05 22:00", C: 150})
 		}},
@@ -213,7 +213,7 @@ func TestEveryRejectionReasonIsDeliveredAndCounted(t *testing.T) {
 		}, want: []string{"value_unavailable"}, script: func(t *testing.T, env *scnEnv) {
 			env.feed(scnBar{At: "2024-03-05 20:00", C: 150})
 			env.feedWith(scnBar{At: "2024-03-05 21:00", C: 150}, func(s *strat.StratJob) {
-				_ = s.OpenOrder(&strat.EnterReq{Tag: "t", Amount: 10_000})
+				_ = s.Orders().Open(&strat.EnterReq{Tag: "t", Amount: 10_000})
 			})
 			env.feed(scnBar{At: "2024-03-05 22:00", C: 150})
 		}},
@@ -277,12 +277,12 @@ func TestJobExposureFacts(t *testing.T) {
 	t.Run("A-share T+1", func(t *testing.T) {
 		env := scnAShare(t)
 		env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-			if err := s.OpenOrder(&strat.EnterReq{Tag: "buy", Amount: 1000}); err != nil {
+			if err := s.Orders().Open(&strat.EnterReq{Tag: "buy", Amount: 1000}); err != nil {
 				t.Fatal(err.Short())
 			}
 		})
 		env.feedWith(scnBar{At: "2024-03-04 13:00", C: 10}, func(s *strat.StratJob) {
-			x, ok := s.Exposure()
+			x, ok := s.Facts().Exposure()
 			if !ok {
 				t.Fatal("no exposure on a simulated account")
 			}
@@ -298,7 +298,7 @@ func TestJobExposureFacts(t *testing.T) {
 		})
 		env.feed(scnBar{At: "2024-03-05 10:00", C: 10.5})
 		env.feedWith(scnBar{At: "2024-03-05 13:00", C: 10.5}, func(s *strat.StratJob) {
-			x, _ := s.Exposure()
+			x, _ := s.Facts().Exposure()
 			scnExact(t, "today after the roll", x.Long.Today, 0)
 			scnExact(t, "yesterday after the roll", x.Long.Yesterday, 1000)
 			scnExact(t, "sellable on T+1", x.Long.Sellable, 1000)
@@ -311,13 +311,13 @@ func TestJobExposureFacts(t *testing.T) {
 	t.Run("USD stock in a CNY account", func(t *testing.T) {
 		env := scnCNYAccountUSStock(t)
 		env.feedWith(scnBar{At: "2024-06-03 10:00", C: 100}, func(s *strat.StratJob) {
-			if err := s.OpenOrder(&strat.EnterReq{Tag: "buy", LegalCost: 7_000}); err != nil {
+			if err := s.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 7_000}); err != nil {
 				t.Fatal(err.Short())
 			}
 		})
 		env.feed(scnBar{At: "2024-06-03 11:00", C: 100})
 		env.feedWith(scnBar{At: "2024-06-03 12:00", C: 110}, func(s *strat.StratJob) {
-			x, ok := s.Exposure()
+			x, ok := s.Facts().Exposure()
 			if !ok {
 				t.Fatal("no exposure")
 			}
@@ -333,14 +333,14 @@ func TestJobExposureFacts(t *testing.T) {
 	t.Run("rules view", func(t *testing.T) {
 		env := scnAShare(t)
 		env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-			r := s.Rules()
+			r := s.Facts().Rules()
 			if !r.Known || r.ShortAllowed || r.Lot != 100 || r.Tick != 0.01 || r.Multiplier != 1 || r.AdjustableLeverage || r.SellLockDays != 1 {
 				t.Fatalf("A-share rules %+v", r)
 			}
-			if day, ok := s.TradingDay(); !ok || day != 20240304 {
+			if day, ok := s.Facts().TradingDay(); !ok || day != 20240304 {
 				t.Fatalf("trading day %d %v", day, ok)
 			}
-			if !s.IsOpen() {
+			if !s.Facts().IsOpen() {
 				t.Fatal("the market is open during the bar")
 			}
 		})

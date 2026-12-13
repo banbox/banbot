@@ -198,7 +198,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
                 Main: func(s *strat.StratJob, data *strat.DataEvent) {
                     fast, slow := ta.SMA(s.Env.Close, 5), ta.SMA(s.Env.Close, 20)
                     cross := ta.Cross(fast, slow)
-                    if s.IsWarmUpState() { return }
+                    if s.IsWarmUp { return }
                     if cross == 1 {
                         _ = s.Enter(strat.Long, strat.Tag("cross_up"))
                     } else if cross == -1 {
@@ -451,12 +451,12 @@ func Demo2(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 ## 参考行情：其他品种或周期 {#ref_kline}
 
-使用`OnData`的策略可通过`RefKlineSub`声明只读的K线参考订阅，不会为该品种创建交易任务。
+使用`OnData`的策略可通过`Feeds().Ref`声明只读的K线参考订阅，不会为该品种创建交易任务。
 
 | 方法 | 说明 |
 | --- | --- |
-| `s.RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub` | `symbol`为空或`_cur_`表示当前品种的其他周期；也可写`BTC`或`BTC/USDT:USDT`，按当前品种所属市场优先、再到运行实例的其他市场解析；`label@symbol`（如`us_stock@AAPL`）指定市场，同名歧义时需写标签。省略`warmupNum`时取`TradeStrat.WarmupNum` |
-| `s.RefEnv(symbol, timeframe string) *ta.BarEnv` | 返回该订阅同步更新的K线环境；首根K线到达前为`nil`，非`nil`后`Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum`均可用 |
+| `s.Feeds().Ref(symbol, timeframe string, warmupNum ...int) *DataSub` | `symbol`为空或`_cur_`表示当前品种的其他周期；也可写`BTC`或`BTC/USDT:USDT`，按当前品种所属市场优先、再到运行实例的其他市场解析；`label@symbol`（如`us_stock@AAPL`）指定市场，同名歧义时需写标签。省略`warmupNum`时取`TradeStrat.WarmupNum` |
+| `s.Feeds().Env(symbol, timeframe string) *ta.BarEnv` | 返回该订阅同步更新的K线环境；首根K线到达前为`nil`，非`nil`后`Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum`均可用 |
 | `s.Data(sub *DataSub) *DataFields` | 返回订阅对应的数据视图；`sub.Ins`为空时取当前品种 |
 
 参考行情的每根K线以辅助事件（`Info`）送达，指标应在对应事件中计算，主回调只读取结果：
@@ -472,16 +472,16 @@ func RefDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
         Handlers: strat.Handlers{
             OnStartUp: func(s *strat.StratJob) { s.More = &refState{} },
             OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-                return []*strat.DataSub{s.RefKlineSub("BTC/USDT:USDT", "1h", 100)}
+                return []*strat.DataSub{s.Feeds().Ref("BTC/USDT:USDT", "1h", 100)}
             },
             OnData: strat.RouteData(strat.DataHandlers{
                 Info: func(s *strat.StratJob, d *strat.DataEvent) {
-                    env := s.RefEnv("BTC/USDT:USDT", "1h")
+                    env := s.Feeds().Env("BTC/USDT:USDT", "1h")
                     if env == nil { return }
                     s.More.(*refState).btcUp = env.Close.Get(0) > ta.SMA(env.Close, 20).Get(0)
                 },
                 Main: func(s *strat.StratJob, d *strat.DataEvent) {
-                    if s.IsWarmUpState() || !s.More.(*refState).btcUp { return }
+                    if s.IsWarmUp || !s.More.(*refState).btcUp { return }
                     _ = s.Enter(strat.Long, strat.Tag("btc_trend"))
                 },
             }),
@@ -533,7 +533,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 ```go
 Main: func(s *strat.StratJob, _ *strat.DataEvent) {
     orb := kit.OpeningRange(s, btime.NewYorkOpenMinutes, 30) // 每根K线都调用
-    if !orb.Ready || !orb.InPostRange || s.GetOrderNum(0) > 0 { return }
+    if !orb.Ready || !orb.InPostRange || s.Orders().Count(0) > 0 { return }
     if c := s.Env.Close.Get(0); c > orb.High {
         // 止损放在区间中点，按风险比例定仓
         _ = s.Enter(strat.Long, strat.Tag("orb_long"), strat.StopLoss(orb.Mid), strat.TakeProfitDist(orb.Width * 2), strat.Risk(0.005))
@@ -547,16 +547,16 @@ Main: func(s *strat.StratJob, _ *strat.DataEvent) {
 同一份策略代码可以在加密货币、美股、A股、期货等市场运行，市场由配置选择（`markets`、`run_policy[].markets`、`base_currency`、`fx_rates`），策略里不写市场分支。约定如下：
 
 - **品种**：`s.Ins`（`*orm.Instrument`）是当前品种，`s.Ins.ID` 是 sid；同一代码出现在两个市场是两个品种、两个任务。配置里用 `label@symbol`（如 `us_stock@AAPL`）指定市场；策略代码里用 `Catalog.Lookup(symbol, market...)` 查找，同名品种存在于多个市场且未给市场标签时返回"ambiguous"错误。
-- **金额是基础货币**：`EnterReq.LegalCost/CostRate/RiskRate` 与 `stake_amount` 都是账户 `base_currency` 的金额，不论品种用什么货币计价；框架按汇率、乘数、保证金和手数换算数量。最小下单量由品种规则集决定（A股100股一手，加密货币看步长与最小名义金额），不足时订单被拒（`below_lot` 等），没有全局最小金额。`Amount` 直接给数量，仍须落在手数/步长上。`Leverage` 只对可调杠杆的品种（`s.Rules().AdjustableLeverage`）有效。
-- **规则**：`s.Rules()` 给出 `ShortAllowed`、`SellLockDays`、`Lot`、`MinNotional` 等；只在 `s.Rules().ShortAllowed` 为真时开空。
-- **日历与时段**：`s.Cal()`、`s.TradingDay()`、`s.IsOpen()`、`kit.MinutesSinceOpen(s)`、`kit.MinutesToClose(s)`（全天候市场 `ok=false`），例如开盘后30分钟内不入场、收盘前10分钟了结：
+- **金额是基础货币**：`EnterReq.LegalCost/CostRate/RiskRate` 与 `stake_amount` 都是账户 `base_currency` 的金额，不论品种用什么货币计价；框架按汇率、乘数、保证金和手数换算数量。最小下单量由品种规则集决定（A股100股一手，加密货币看步长与最小名义金额），不足时订单被拒（`below_lot` 等），没有全局最小金额。`Amount` 直接给数量，仍须落在手数/步长上。`Leverage` 只对可调杠杆的品种（`s.Facts().Rules().AdjustableLeverage`）有效。
+- **规则**：`s.Facts().Rules()` 给出 `ShortAllowed`、`SellLockDays`、`Lot`、`MinNotional` 等；只在 `s.Facts().Rules().ShortAllowed` 为真时开空。
+- **日历与时段**：`s.Facts().Cal()`、`s.Facts().TradingDay()`、`s.Facts().IsOpen()`、`kit.MinutesSinceOpen(s)`、`kit.MinutesToClose(s)`（全天候市场 `ok=false`），例如开盘后30分钟内不入场、收盘前10分钟了结：
   ```go
   if m, ok := kit.MinutesSinceOpen(s); ok && m < 30 { return }
   if m, ok := kit.MinutesToClose(s); ok && m <= 10 { /* 平仓 */ }
   ```
-- **持仓**：`s.Exposure()` 读账户账本的多空数量、`Sellable`（T+1 锁定与挂单占用已扣除）、今仓/昨仓、均价、浮盈（结算币与基础货币）；`LongOrders/GetOrders` 是策略订单视角。
-- **事件**：设置 `TradeStrat.OnEvent`，一个回调接收所有非行情事件：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`。拒单（`evt.Reject.Reason`：`below_lot`、`no_short`、`not_sellable`、`suspended`、`limit_up`、`fx_unavailable`、`insufficient_funds`、`rounds_to_zero` 等）不再让 `OpenOrder`/`CloseOrders` 返回错误，而是以 `EvtOrderRejected` 投递并计入报告的 `rejectCounts`。预热期不投递事件。字段与顺序见 [strat API](../api/strat.md#facts)。
-- **基本面**：`OnDataSubs` 中 `strat.FinSub(orm.FinValuation, "", "roe", "pe_ttm")`，回调里 `s.Fin(sub).Float("roe")` 读取"该 bar 结束时已公开"的最新报告，不会前视。
+- **持仓**：`s.Facts().Exposure()` 读账户账本的多空数量、`Sellable`（T+1 锁定与挂单占用已扣除）、今仓/昨仓、均价、浮盈（结算币与基础货币）；`LongOrders/Orders().List` 是策略订单视角。
+- **事件**：设置 `TradeStrat.OnEvent`，一个回调接收所有非行情事件：`EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`。拒单（`evt.Reject.Reason`：`below_lot`、`no_short`、`not_sellable`、`suspended`、`limit_up`、`fx_unavailable`、`insufficient_funds`、`rounds_to_zero` 等）不再让 `Orders().Open`/`Orders().Close` 返回错误，而是以 `EvtOrderRejected` 投递并计入报告的 `rejectCounts`。预热期不投递事件。字段与顺序见 [strat API](../api/strat.md#facts)。
+- **基本面**：`OnDataSubs` 中 `strat.FinSub(orm.FinValuation, "", "roe", "pe_ttm")`，回调里 `s.Feeds().Fin(sub).Float("roe")` 读取"该 bar 结束时已公开"的最新报告，不会前视。
 
 内置示例（`strat/examples`，策略名 `examples:ma_cross`、`examples:quality_stock`）。`ma_cross` 只用上述通用 API：
 
@@ -582,7 +582,7 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
                 case 1:
                     if len(s.LongOrders) == 0 { _ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake)) }
                 case -1:
-                    if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
+                    if s.Facts().Rules().ShortAllowed && len(s.ShortOrders) == 0 {
                         _ = s.Enter(strat.Short, strat.Tag("ma_down"), strat.Notional(stake))
                     }
                 }
@@ -599,4 +599,4 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 ## 连续合约与自动移仓 {#continuous}
 
-策略在连续合约上运行：K 线、指标与信号是按换月表拼接并复权的序列，订单、持仓和成交落在真实合约上，使用原始价。`job.Mapped()` 返回当前生效的真实合约，`run_policy[].roll`（`auto` / `close_only` / `manual`）决定换月时的持仓处理，策略通过 `EvtContractRoll` 与 `EvtOrderRejected` 获知换月与新腿被拒。品种选择、换月表配置、移仓策略、到期保护、策略接口与示例见[连续合约与自动移仓](./continuous_futures.md)。
+策略在连续合约上运行：K 线、指标与信号是按换月表拼接并复权的序列，订单、持仓和成交落在真实合约上，使用原始价。`job.Facts().Mapped()` 返回当前生效的真实合约，`run_policy[].roll`（`auto` / `close_only` / `manual`）决定换月时的持仓处理，策略通过 `EvtContractRoll` 与 `EvtOrderRejected` 获知换月与新腿被拒。品种选择、换月表配置、移仓策略、到期保护、策略接口与示例见[连续合约与自动移仓](./continuous_futures.md)。

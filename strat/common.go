@@ -388,7 +388,7 @@ func (e JobEngine) InitBar(curOrders []*ormo.InOutOrder) {
 }
 
 func CheckCustomExits(job *StratJob) *errs.Error {
-	orders := job.GetOrders(0)
+	orders := job.Orders().List(0)
 	for _, od := range orders {
 		if od.Status >= ormo.InOutStatusFullEnter && od.CanClose() {
 			_, err := job.customExit(od)

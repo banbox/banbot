@@ -271,11 +271,11 @@ func blRegisterStrategies() {
 						up := fast.Get(0) > slow.Get(0) && fast.Get(1) <= slow.Get(1)
 						down := fast.Get(0) < slow.Get(0) && fast.Get(1) >= slow.Get(1)
 						if up {
-							_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
-							_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+							_ = s.Orders().Close(&strat.ExitReq{Tag: "cross_dn", Dirt: core.OdDirtShort})
+							_ = s.Orders().Open(&strat.EnterReq{Tag: "cross_up", StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
 						} else if down {
-							_ = s.CloseOrders(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
-							_ = s.OpenOrder(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
+							_ = s.Orders().Close(&strat.ExitReq{Tag: "cross_up", Dirt: core.OdDirtLong})
+							_ = s.Orders().Open(&strat.EnterReq{Tag: "cross_dn", Short: true, StopLossVal: c * 0.02, TakeProfitVal: c * 0.035})
 						}
 					},
 				},
@@ -303,7 +303,7 @@ func blRegisterStrategies() {
 						if short {
 							limit, sl = c*1.006, c*1.025
 						}
-						_ = s.OpenOrder(&strat.EnterReq{
+						_ = s.Orders().Open(&strat.EnterReq{
 							Tag: "pull", Short: short, Limit: limit, StopBars: 4, StopLoss: sl,
 							TakeProfits: []strat.TakeProfitTarget{
 								{Rate: 0.012, ExitRate: 0.5, MoveSLToBreakeven: true, Tag: "tp1"},
@@ -326,17 +326,17 @@ func blRegisterStrategies() {
 				Handlers: strat.Handlers{
 					OnBar: func(s *strat.StratJob) {
 						e := s.Env
-						if e.BarNum%10 != 0 || s.GetOrderNum(0) > 0 {
+						if e.BarNum%10 != 0 || s.Orders().Count(0) > 0 {
 							return
 						}
 						hi := ta.Highest(e.High, 20).Get(0)
 						lo := ta.Lowest(e.Low, 20).Get(0)
 						group := "brk" + strconv.Itoa(e.BarNum)
-						_ = s.OpenOrder(&strat.EnterReq{
+						_ = s.Orders().Open(&strat.EnterReq{
 							Tag: "brk_up", Stop: hi * 1.001, OCOGroup: group, StopBars: 8,
 							StopLoss: hi * 0.98, ActivationPrice: hi * 1.012, CallbackPct: 0.8,
 						})
-						_ = s.OpenOrder(&strat.EnterReq{
+						_ = s.Orders().Open(&strat.EnterReq{
 							Tag: "brk_dn", Short: true, Stop: lo * 0.999, OCOGroup: group, StopBars: 8,
 							StopLoss: lo * 1.02, ActivationPrice: lo * 0.988, CallbackPct: 0.8,
 						})
@@ -356,15 +356,15 @@ func blRegisterStrategies() {
 					OnBar: func(s *strat.StratJob) {
 						e := s.Env
 						if e.BarNum%4 == 0 && e.Close.Get(0) < e.Close.Get(3) {
-							_ = s.OpenOrder(&strat.EnterReq{Tag: "dip", LegalCost: 150})
+							_ = s.Orders().Open(&strat.EnterReq{Tag: "dip", LegalCost: 150})
 						}
 						if e.BarNum%16 == 8 {
-							_ = s.CloseOrders(&strat.ExitReq{Tag: "half", Dirt: core.OdDirtLong, ExitRate: 0.5, FilledOnly: true})
+							_ = s.Orders().Close(&strat.ExitReq{Tag: "half", Dirt: core.OdDirtLong, ExitRate: 0.5, FilledOnly: true})
 						}
 					},
 					OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 						if chgType == strat.OdChgEnterFill && od.EnterTag == "dip" {
-							_ = s.CloseOrders(&strat.ExitReq{
+							_ = s.Orders().Close(&strat.ExitReq{
 								Tag: "scalp_tp", OrderID: od.ID, Dirt: core.OdDirtLong, Limit: od.Enter.Average * 1.008,
 							})
 						}

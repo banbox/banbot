@@ -209,7 +209,7 @@ func ExampleNewDataSub() {
 		},
 	}
 	job := &strat.StratJob{Strat: strategy, Ins: &orm.Instrument{ID: 1}, DataHub: strat.NewDataHub()}
-	fields := job.Eng().SetData(&orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d", Values: map[string]any{"value": 1.0}})
+	fields := Of(job).Eng().SetData(&orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d", Values: map[string]any{"value": 1.0}})
 	strategy.OnData(job, &strat.DataEvent{DataFields: fields, Role: strat.DataRoleCustom, Symbol: job.Ins})
 	// Output:
 	// 1

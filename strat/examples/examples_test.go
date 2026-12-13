@@ -113,7 +113,7 @@ func TestWsFlowAccumulatesPushesAndDecidesOnTheBar(t *testing.T) {
 	if err := job.Env.OnBar(3_600_000, 100, 101, 99, 100, 10, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	job.Eng().DeliverMain(nil)
+	engine.Of(job).Eng().DeliverMain(nil)
 	if got := seen(); len(got) != 1 || got[0] != "enter:buy_flow" {
 		t.Fatalf("requests %v, want the buy_flow entry (80%% of the pushed volume was buys)", got)
 	}

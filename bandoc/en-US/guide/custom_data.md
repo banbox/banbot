@@ -249,13 +249,13 @@ QuestDB WAL writes are asynchronously visible. Wait for expected rows/ranges bef
 
 ## Derived Series
 
-Return `s.DeriveSub("1h", "BTC-ETH")` from `OnDataSubs` and read `d.Float64("value")` or `d.Series("value")` in the `DataRoleDerived` branch of `OnData`. The runtime subscribes to and aligns the closed K-lines, then shares evaluation across jobs.
+Return `s.Feeds().Derive("1h", "BTC-ETH")` from `OnDataSubs` and read `d.Float64("value")` or `d.Series("value")` in the `DataRoleDerived` branch of `OnData`. The runtime subscribes to and aligns the closed K-lines, then shares evaluation across jobs.
 
 `strat.NewDeriveSub(&derive.Spec{...})` supports named outputs, rolling functions, and synthetic OHLC. With OHLC enabled, use `d.BarEnv()` for indicators. The synthetic high and low approximate the range. Missing legs are forward-filled by default with a count in `d.Int64("stale")`. Select `derive.FillSkip` to drop incomplete bars. Call `orders.ProcessJobOrders(s)` explicitly for order requests from this callback.
 
 ## Fundamentals: Financial Statements and Valuation
 
-Financial statements (`income`, `balance`, `cashflow`) and valuation snapshots (`valuation`) are stored by publication time. A strategy subscribes with `strat.FinSub` and reads a point-in-time view through `s.Fin(sub)`; a backtest never sees future data and live trading uses the same logic. No data source needs to be registered. Tables and fields, point-in-time semantics, download and sync, the `FinView` methods (including `Growth` / `YoYGrowth`, `(current - base) / abs(base)`), and their use in pair selection and factor expressions are described in [Point-in-time fundamentals](./fundamentals.md).
+Financial statements (`income`, `balance`, `cashflow`) and valuation snapshots (`valuation`) are stored by publication time. A strategy subscribes with `strat.FinSub` and reads a point-in-time view through `s.Feeds().Fin(sub)`; a backtest never sees future data and live trading uses the same logic. No data source needs to be registered. Tables and fields, point-in-time semantics, download and sync, the `FinView` methods (including `Growth` / `YoYGrowth`, `(current - base) / abs(base)`), and their use in pair selection and factor expressions are described in [Point-in-time fundamentals](./fundamentals.md).
 
 ## Factor and cross-sectional engine
 

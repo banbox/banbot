@@ -641,7 +641,7 @@ func (h *scriptStrat) baseInput(job *strat.StratJob, env *ta.BarEnv, tf string) 
 		"tf":        tf,
 		"timeframe": tf,
 		"account":   job.Account,
-		"warmup":    job.IsWarmUpState(),
+		"warmup":    engine.Of(job).IsWarmUpState(),
 		"backtest":  job.IsBacktest(),
 		"live":      job.IsLive(),
 		"position":  script.Lazy(func() any { return positionMap(job) }),
@@ -650,7 +650,7 @@ func (h *scriptStrat) baseInput(job *strat.StratJob, env *ta.BarEnv, tf string) 
 }
 
 func positionMap(job *strat.StratJob) map[string]any {
-	return map[string]any{"long": job.GetOrderNum(1), "short": job.GetOrderNum(-1)}
+	return map[string]any{"long": job.Orders().Count(1), "short": job.Orders().Count(-1)}
 }
 
 var emptyTA = script.Lazy(func() any { return map[string]any{} })
@@ -703,7 +703,7 @@ func (st *scriptJobState) hotInput(kind int, env *ta.BarEnv, tf string) map[stri
 		hi.tf = tf
 		m["tf"], m["timeframe"] = tf, tf
 	}
-	m["warmup"] = job.IsWarmUpState()
+	m["warmup"] = engine.Of(job).IsWarmUpState()
 	st.taHost.env = env
 	if env == nil {
 		m["ta"] = emptyTA
@@ -816,7 +816,7 @@ func scriptOrderMap(od *ormo.InOutOrder) map[string]any {
 }
 
 func scriptOrders(job *strat.StratJob) []any {
-	ods := job.GetOrders(0)
+	ods := job.Orders().List(0)
 	res := make([]any, 0, len(ods))
 	for _, od := range ods {
 		if m := scriptOrderMap(od); m != nil {
@@ -942,7 +942,7 @@ func (h *scriptStrat) call(job *strat.StratJob, v *Version, entry string, input 
 		Backtest: job.IsBacktest(), Granted: scriptGranted,
 	}
 	if effects {
-		warm := job.IsWarmUpState()
+		warm := engine.Of(job).IsWarmUpState()
 		st.intent = scriptIntentSink{h: h, job: job, hash: v.Hash, evKey: key, warmup: warm}
 		st.notify = scriptNotifySink{state: h.state, job: job, name: h.name, warmup: warm}
 		in.Providers = script.Providers{Intents: &st.intent, Notify: &st.notify}
@@ -1046,7 +1046,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 			return failed(err.Error())
 		}
 		req.CommandID = cmdID
-		if err := job.OpenOrder(req); err != nil {
+		if err := job.Orders().Open(req); err != nil {
 			return failed(err.Short())
 		}
 	case "exit":
@@ -1055,7 +1055,7 @@ func (k *scriptIntentSink) Submit(ctx context.Context, scriptName, hash string, 
 			return failed(err.Error())
 		}
 		req.CommandID = cmdID
-		if err := job.CloseOrders(req); err != nil {
+		if err := job.Orders().Close(req); err != nil {
 			return failed(err.Short())
 		}
 	default:

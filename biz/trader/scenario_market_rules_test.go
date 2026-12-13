@@ -26,7 +26,7 @@ func scnAShareWithRules(t *testing.T, rules *config.MarketRules) *scnEnv {
 func scnBoughtQty(t *testing.T, env *scnEnv) float64 {
 	t.Helper()
 	env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-		if err := s.OpenOrder(&strat.EnterReq{Tag: "buy", LegalCost: 10_550}); err != nil {
+		if err := s.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 10_550}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})

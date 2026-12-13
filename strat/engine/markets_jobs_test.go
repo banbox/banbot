@@ -197,8 +197,8 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 		if job == nil {
 			t.Fatalf("job of %s on %s is missing", account, c.pair.Symbol)
 		}
-		if exgvenue.VenueID(job.Eng().EffectiveExchange()) != exgvenue.VenueID(c.venue) {
-			t.Fatalf("job of %s on %s uses venue %q", account, c.pair.Symbol, exgvenue.VenueID(job.Eng().EffectiveExchange()))
+		if exgvenue.VenueID(Of(job).Eng().EffectiveExchange()) != exgvenue.VenueID(c.venue) {
+			t.Fatalf("job of %s on %s uses venue %q", account, c.pair.Symbol, exgvenue.VenueID(Of(job).Eng().EffectiveExchange()))
 		}
 		if market := state.marketOf(job.Ins); market == nil || market.Label != c.label || !market.TradedBy(account) {
 			t.Fatalf("job of %s on %s is in market %+v, want %s", account, c.pair.Symbol, market, c.label)
