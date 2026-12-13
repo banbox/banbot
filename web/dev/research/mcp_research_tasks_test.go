@@ -2,6 +2,7 @@ package research
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,14 +32,14 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	}
 	queued := btExtAddTask(t, s, ormu.AddTaskParams{Path: "queued", Status: ormu.BtStatusInit, Config: btExtTestConfig})
 	for range 2 {
-		result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: queued.ID})
+		result := callMCP(t, r, mcp.Run, "cancel_task", devapi.McpTaskArgs{TaskID: queued.ID})
 		got, _ := resultData[map[string]any](t, result)
 		if result.Error != nil || result.Source.TaskID == nil || *result.Source.TaskID != queued.ID ||
 			got["stage"] != "cancelled" || got["terminal"] != true {
 			t.Fatalf("cancel queued: %+v", result)
 		}
 	}
-	if result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: complete[0]}); result.Error == nil || result.Error.Code != mcp.CodeConflict {
+	if result := callMCP(t, r, mcp.Run, "cancel_task", devapi.McpTaskArgs{TaskID: complete[0]}); result.Error == nil || result.Error.Code != mcp.CodeConflict {
 		t.Fatalf("cancel completed: %+v", result)
 	}
 	qu, conn, connErr := s.Conn()
@@ -50,10 +51,10 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: unsupported.ID}); result.Error == nil {
+	if result := callMCP(t, r, mcp.Run, "cancel_task", devapi.McpTaskArgs{TaskID: unsupported.ID}); result.Error == nil {
 		t.Fatalf("cancel download: %+v", result)
 	}
-	args := mcpCompareIn{TaskIDs: append(complete, queued.ID)}
+	args := report.CompareIn{TaskIDs: append(complete, queued.ID)}
 	result := callMCP(t, r, mcp.Read, "compare_backtests", args)
 	if result.Error != nil {
 		t.Fatalf("compare: %+v", result)
@@ -75,7 +76,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 		wire.MetricDeltas[1]["sharpe"] != nil || wire.MetricDeltas[2]["orderNum"] != nil {
 		t.Fatalf("unexpected comparison: %s", raw)
 	}
-	if result := callMCP(t, r, mcp.Read, "compare_backtests", mcpCompareIn{[]int64{queued.ID, queued.ID}}); result.Error == nil || result.Error.Stage != "validation" {
+	if result := callMCP(t, r, mcp.Read, "compare_backtests", report.CompareIn{TaskIDs: []int64{queued.ID, queued.ID}}); result.Error == nil || result.Error.Stage != "validation" {
 		t.Fatalf("compare duplicate: %+v", result)
 	}
 }
@@ -83,7 +84,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 func TestMCPResearchOptimization(t *testing.T) {
 	s, _ := optimizeTestServer(t)
 	r := mcpRegistry(s)
-	input := OptimizeRequest{IdempotencyKey: "wp9-opt", Sampler: "random", Configs: map[string]string{"@config.yml": optimizeTestConfig}}
+	input := optimize.Request{IdempotencyKey: "wp9-opt", Sampler: "random", Configs: map[string]string{"@config.yml": optimizeTestConfig}}
 	if denied := callMCP(t, r, mcp.Read, "submit_optimize", input); denied.Error == nil || denied.Error.Code != mcp.CodeForbidden {
 		t.Fatalf("read-scoped submit: %+v", denied)
 	}
@@ -97,7 +98,7 @@ func TestMCPResearchOptimization(t *testing.T) {
 		retry.Source.TaskID == nil || *retry.Source.TaskID != id {
 		t.Fatalf("retry: %+v", retry)
 	}
-	if result := callMCP(t, r, mcp.Read, "get_task", common.McpTaskArgs{TaskID: id}); result.Error != nil || result.Data.(map[string]any)["mode"] != common.OptimizeMode {
+	if result := callMCP(t, r, mcp.Read, "get_task", devapi.McpTaskArgs{TaskID: id}); result.Error != nil || result.Data.(map[string]any)["mode"] != common.OptimizeMode {
 		t.Fatalf("poll optimization task: %+v", result)
 	}
 	pathArgs := input
@@ -141,7 +142,7 @@ func TestMCPResearchOptimization(t *testing.T) {
 	if detail.Error == nil || detail.Error.Field != "trial" {
 		t.Fatalf("trial id: %+v", detail)
 	}
-	if result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: id}); result.Error != nil ||
+	if result := callMCP(t, r, mcp.Run, "cancel_task", devapi.McpTaskArgs{TaskID: id}); result.Error != nil ||
 		func() int64 { out, _ := resultData[common.CancelOut](t, result); return out.Status }() != wtask.StatusCancelled {
 		t.Fatalf("cancel optimization: %+v", result)
 	}

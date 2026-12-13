@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/config"
 	datalive "github.com/banbox/banbot/data/live"
 	dataspider "github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -54,7 +53,7 @@ func hourOnlySymbolsFromSubs(subs []*series.DataSub) func() map[int32]*orm.Instr
 // startExecutionRobotCrons starts the maintenance jobs of one execution-backed
 // runtime. They are auxiliary: a failure is logged and never stops trading.
 // subs are the runtime's legacy kline subscriptions (may be empty).
-func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.LiveShell, provider *datalive.LiveProvider, subs []*series.DataSub) {
+func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *runtimepkg.LiveShell, provider *datalive.LiveProvider, subs []*series.DataSub) {
 	// The delay monitor must see the rows this runtime really feeds: the
 	// provider's own market state is isolated from the trader's. One observer
 	// serves both the dashboard chart and the monitor's progress state.
@@ -80,7 +79,7 @@ func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.LiveShell, pr
 		}
 	})
 	// StartExecutionRobotCrons returns *errs.Error: keep it in its own variable.
-	cronErr := live.StartExecutionRobotCrons(trader, provider, live.ExecutionRobotCronOptions{HourOnlySymbols: mergedHourOnlySymbols(rt, subs), Received: received})
+	cronErr := runtimepkg.StartExecutionRobotCrons(trader, provider, runtimepkg.ExecutionRobotCronOptions{HourOnlySymbols: mergedHourOnlySymbols(rt, subs), Received: received})
 	if cronErr != nil {
 		log.Warn("execution robot maintenance jobs not started", zap.Error(cronErr))
 	}

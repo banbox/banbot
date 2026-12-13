@@ -2,6 +2,9 @@ package data
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/httpguard"
 	"os"
 	"slices"
 	"sync"
@@ -60,10 +63,10 @@ func newDevServer(deps testDeps) *Handlers {
 
 // regAPI mounts the routes the way DevServer.RegAPI does.
 func regAPI(s *Handlers, api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{}, slices.Concat(s.SymbolOps(), s.DataOps())...)
-	common.MountOps(api, []op.Op{s.DownloadTaskOp()})
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{DiagnosticGuard(), LimitBody(SeriesDownloadBodyLimit)}}, s.DiagnosticOps()...)
-	MountStrictWith(api, s.AuditOps(), DiagnosticGuard())
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, slices.Concat(s.SymbolOps(), s.DataOps())...)
+	devapi.MountOps(api, []op.Op{s.DownloadTaskOp()})
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{httpguard.Guard(), httpguard.LimitBody(SeriesDownloadBodyLimit)}}, s.DiagnosticOps()...)
+	httpguard.MountStrict(api, s.AuditOps(), httpguard.Guard())
 }
 
 // mcpRegistry registers the tools the way DevServer.MCPRegistry does.

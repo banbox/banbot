@@ -64,7 +64,7 @@ func newDevServer(deps testDeps) *Handlers {
 // regAPI mounts the routes the way DevServer.RegAPI does.
 func regAPI(s *Handlers, api fiber.Router) {
 	p := peersOf(s)
-	op.Fiber(api, op.FiberOptions{}, slices.Concat(p.data.SymbolOps(), p.data.DataOps(), s.EditorOps(), s.ScriptOps())...)
+	op.Fiber(api, op.FiberOptions{Principal: testPrincipal}, slices.Concat(p.data.SymbolOps(), p.data.DataOps(), s.EditorOps(), s.ScriptOps())...)
 }
 
 // mcpRegistry registers the tools the way DevServer.MCPRegistry does.
@@ -74,3 +74,6 @@ func mcpRegistry(s *Handlers) *mcp.Registry {
 	s.RegisterMCPScript(r)
 	return r
 }
+
+// testPrincipal is the dashboard owner of the mounted test routes.
+func testPrincipal(*fiber.Ctx) (op.Principal, error) { return op.Principal{Level: op.Edit}, nil }

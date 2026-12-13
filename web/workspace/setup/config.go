@@ -683,9 +683,9 @@ func (s *Service) PreviewYAML(file, content, digest string, diffLines int) (Prev
 
 // SaveYAMLIn is a replacement of one setup YAML file.
 type SaveYAMLIn struct {
-	File    string `json:"file"`
-	Content string `json:"content"`
-	Digest  string `json:"digest"`
+	File    string `json:"file" validate:"required,oneof=base local" jsonschema:"base (config.yml) or local (config.local.yml)"`
+	Content string `json:"content" validate:"max=1048576" jsonschema:"Complete replacement YAML as returned by get_setup_yaml, with masked secrets left masked"`
+	Digest  string `json:"digest" validate:"required,max=128" jsonschema:"Digest from get_setup_yaml; a stale digest is rejected"`
 }
 
 // SaveYAMLOut is the digest of the saved file.

@@ -187,14 +187,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 			log.Warn("api_server uses plaintext passwords. Migrate pwd credentials to bcrypt pwd_hash", zap.String("user", user.Username))
 		}
 	}
-	auth := handlers.AuthMiddleware(cfg.JWTSecretKey)
-	hub := handlers.RegChartAPI(app, auth, cfg)
-	dashboard.RegisterDashboardCredentials(app)
-	dashboard := dashboard.RegisterDashboardMarket(app, deps)
-	handlers.RegAuthenticatedBotAPI(app, auth)
-	handlers.RegApiPub(app.Group("/api"))
-	handlers.RegInspectAPI(app, auth)
-	handlers.regMCP(app, auth, cfg.MCP, dashboard)
+	hub, dashboard := handlers.mountRoutes(app, cfg, deps)
 	if cfg.MCP.GatewayRead != nil {
 		if err := gwlink.RegisterGatewayRead(app, deps, *cfg.MCP.GatewayRead, dashboard); err != nil {
 			log.Warn("API gateway reads disabled", zap.Error(err))
@@ -250,6 +243,20 @@ func (s *apiServer) PublishSeries(msg *dataspider.SeriesMsg) {
 	if s != nil && s.hub != nil {
 		s.hub.Publish(msg)
 	}
+}
+
+// mountRoutes registers every route of the authenticated API server on app: the authentication middleware wraps
+// each group here, so the route table the audit test walks is the one the server serves.
+func (h *apiHandlers) mountRoutes(app *fiber.App, cfg *config.APIServerConfig, deps *biz.RuntimeDeps) (*base.WsHub, *common.DashboardMarket) {
+	auth := h.AuthMiddleware(cfg.JWTSecretKey)
+	hub := h.RegChartAPI(app, auth, cfg)
+	dashboard.RegisterDashboardCredentials(app)
+	market := dashboard.RegisterDashboardMarket(app, deps)
+	h.RegAuthenticatedBotAPI(app, auth)
+	h.RegApiPub(app.Group("/api"))
+	h.RegInspectAPI(app, auth)
+	h.regMCP(app, auth, cfg.MCP, market)
+	return hub, market
 }
 
 // RegisterBotAPI mounts the account dashboard routes of one runtime on router

@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/base"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -91,7 +92,7 @@ func TestStaticPreflightErrorsAreStructured(t *testing.T) {
 
 func TestStrategyCatalogAndPendingTaskMetadata(t *testing.T) {
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, (&ddata.Handlers{}).DataOps()[:1]...)
+	op.Fiber(app, op.FiberOptions{Principal: base.OwnerPrincipal}, (&ddata.Handlers{}).DataOps()[:1]...)
 	status, result, err := editorRequest(app, http.MethodGet, "/strategy_catalog", nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status=%d result=%v error=%v", status, result, err)

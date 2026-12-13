@@ -3,6 +3,7 @@ package trader
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
@@ -22,6 +23,14 @@ type accountRun struct {
 	bars     accountpkg.BarObserver // acct's bar hooks: nil unless the manager follows the series clock itself
 	openOds  map[int64]*ormo.InOutOrder
 	openLock *deadlock.Mutex
+	// snap recycles the per-bar open-order snapshot buffer of observeAccountsEquity; nil in hand-built runs.
+	snap *openSnapshot
+}
+
+// openSnapshot is a one-slot buffer pool owned by one accountRun: Swap(nil) takes the buffer, Store gives it back,
+// so concurrent observers never share a buffer.
+type openSnapshot struct {
+	buf atomic.Pointer[[]*ormo.InOutOrder]
 }
 
 // trades reports whether the account takes part in bars. NoTrade is read live: the config pointer is shared.
@@ -104,7 +113,7 @@ func buildAccountRuns(d *biz.RuntimeDeps, trading *biz.TradingState) *accountRun
 	accounts := make(map[string]*accountpkg.Account, len(keys))
 	for _, key := range keys {
 		name := d.AccountKey(key)
-		run := accountRun{key: key, name: name, cfg: d.Accounts.Get(key)}
+		run := accountRun{key: key, name: name, cfg: d.Accounts.Get(key), snap: new(openSnapshot)}
 		acct := accounts[name]
 		if acct == nil {
 			var mgr accountpkg.IOrderMgr

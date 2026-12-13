@@ -1,10 +1,13 @@
 package dev
 
 import (
-	"time"
-
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/agent"
+	"github.com/banbox/banbot/web/base"
 	ddata "github.com/banbox/banbot/web/dev/data"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/httpguard"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 )
@@ -17,33 +20,41 @@ func (s *DevServer) RegAPI(api fiber.Router) {
 	if s.SetupOnly {
 		return
 	}
-	op.Fiber(api, op.FiberOptions{}, s.readOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, s.readOps()...)
 	api.Get("/ws", websocket.New(s.onWsDev))
 	s.research.RegFactorResearchAPI(api)
-	api.Get("/bt_html", s.backtest.GetBtHtml)
-	api.Get("/download", s.backtest.HandleDownload)
-	api.Get("/compare_assets", s.backtest.GetCompareAssets)
+	devapi.MountOps(api, s.backtest.ReportFileOps())
 	s.regBtOps(api)
 	s.research.RegOptimizeAPI(api)
 	s.regAgentAPI(api)
-	op.Fiber(api, op.FiberOptions{}, s.editor.ScriptOps()...)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal}, s.editor.ScriptOps()...)
 	s.tasks.RegTaskCenterAPI(api)
 	s.deploy.RegDeployAPI(api)
 	s.deploy.RegPackageAPI(api)
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{ddata.DiagnosticGuard(), ddata.LimitBody(ddata.SeriesDownloadBodyLimit)}}, s.data.DiagnosticOps()...)
-	ddata.MountStrictWith(api, s.data.AuditOps(), ddata.DiagnosticGuard())
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{httpguard.Guard(), httpguard.LimitBody(ddata.SeriesDownloadBodyLimit)}}, s.data.DiagnosticOps()...)
+	httpguard.MountStrict(api, s.data.AuditOps(), httpguard.Guard())
 }
 
-func (s *DevServer) onWsDev(c *websocket.Conn) {
-	s.WsMu.Lock()
-	if s.Stopped.Load() {
-		s.WsMu.Unlock()
-		_ = c.NetConn().SetDeadline(time.Now())
-		_ = c.Close()
-		return
+func (s *DevServer) regAgentAPI(api fiber.Router) {
+	var cfg *config.Config
+	if s.Data != nil {
+		cfg = s.Data.Config.View()
 	}
-	s.Wg.Add(1)
-	s.WsMu.Unlock()
-	defer s.Wg.Done()
-	s.ServeWs(c)
+	chat := agent.NewServer(s.Ctx, cfg)
+	access := agent.Access{Registry: s.MCPRegistry(), Level: devapi.McpLevel(s.AgentWrite)}
+	chat.Mount(api, agent.Routes{
+		With: func(handler func(*fiber.Ctx, agent.Access) error) fiber.Handler {
+			return func(c *fiber.Ctx) error { return handler(c, access) }
+		},
+		Endpoint: func(agent.Access) agent.MCPSettings {
+			endpoint := agent.MCPSettings{Enabled: s.McpURL != "", URL: s.McpURL, Auth: "none"}
+			if endpoint.Enabled && s.WebBasic {
+				endpoint.Auth = "basic"
+			}
+			return endpoint
+		},
+		Guard: []fiber.Handler{devapi.AgentLocalGuard(s.WebBasic)},
+	})
 }
+
+func (s *DevServer) onWsDev(c *websocket.Conn) { s.Serve(c, &s.Stopped, &s.Wg) }

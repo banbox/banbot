@@ -1,35 +1,44 @@
+// Package editor serves the developer Web source editor, strategy builds and script runs.
 package editor
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
-	"runtime"
+	"sync"
 
 	"github.com/banbox/banbot/web/dev/common"
+	"github.com/banbox/banbot/web/dev/data"
+	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/scriptrun"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"
 )
 
-type editorSaveArgs struct {
-	Path    string `json:"path" validate:"required"`
-	Content string `json:"content" validate:"required"`
-	Digest  string `json:"digest"`
+// Handlers serves the editor domain over the shared core.
+type Handlers struct {
+	*common.Core
+	data       *data.Handlers
+	scriptRuns *scriptrun.Runner
+	lazy       struct {
+		mu     sync.Mutex
+		script *scriptmcp.Env
+	}
 }
 
-type editorBuildArgs struct {
-	OS   string `json:"os,omitempty"`
-	Arch string `json:"arch,omitempty"`
-	Path string `json:"path,omitempty"`
+// New binds the editor domain; the script runner is created over the shared admission and task insertion.
+func New(c *common.Core, d *data.Handlers) *Handlers {
+	h := &Handlers{Core: c, data: d}
+	h.scriptRuns = h.newScriptRunner()
+	return h
 }
 
 // editorError is the editor package's failure; its status stays the HTTP status of the reply.
 type editorError = editor.Error
 
 // saveEditorText saves a text file and marks the built binary stale when Go source changed.
-func (s *Handlers) saveEditorText(args editorSaveArgs) (string, error) {
-	digest, goSource, err := s.Project().WriteText(editor.Save{Path: args.Path, Content: args.Content, Digest: args.Digest})
+func (s *Handlers) saveEditorText(args editor.Save, write func(editor.Save) (string, bool, error)) (string, error) {
+	digest, goSource, err := write(args)
 	if goSource {
 		s.SetDirtyBin()
 		s.BroadcastStatus()
@@ -38,33 +47,16 @@ func (s *Handlers) saveEditorText(args editorSaveArgs) (string, error) {
 }
 
 // buildStrategy builds the project and returns the task center ID of the build.
-func (s *Handlers) buildStrategy(ctx context.Context, args *editorBuildArgs) (int64, error) {
-	// 检查是否正在编译
+func (s *Handlers) buildStrategy(ctx context.Context, args *editor.BuildIn) (int64, error) {
 	if !s.BeginBuild() {
 		return 0, &editorError{Status: 400, Message: "Another build is in progress"}
 	}
 	s.BroadcastStatus()
-
-	// 在函数结束时确保重置编译状态
 	defer func() {
 		s.FinishBuild()
 		s.BroadcastStatus()
 	}()
-
-	// 设置目标操作系统和架构
-	targetOS := args.OS
-	if targetOS == "" {
-		targetOS = runtime.GOOS
-	}
-	targetArch := args.Arch
-	if targetArch == "" {
-		targetArch = runtime.GOARCH
-	}
-
-	if !tasks.ValidBuildPlatform(targetOS) || !tasks.ValidBuildPlatform(targetArch) {
-		return 0, &editorError{Status: 400, Message: "Invalid build target platform"}
-	}
-	outputPath, err := s.buildOutputPath(args.Path, targetOS)
+	targetOS, targetArch, outputPath, err := s.Project().BuildTarget(args.OS, args.Arch, args.Path)
 	if err != nil {
 		return 0, err
 	}
@@ -76,20 +68,12 @@ func (s *Handlers) buildStrategy(ctx context.Context, args *editorBuildArgs) (in
 	if err != nil {
 		return 0, err
 	}
-
 	output, err := editor.GoBuild(ctx, outputPath, targetOS, targetArch)
 	s.FinishBuildTask(task.ID, &info, output, outputPath, err)
-
 	if err != nil {
 		s.Logger().Warn("Build failed", zap.Error(err), zap.String("output", string(output)))
-		return task.ID, &editorError{Status: 500, Message: fmt.Sprintf("Build failed: %v", err)}
+		return task.ID, &editorError{Status: 500, Message: "Build failed: " + err.Error()}
 	}
-
-	if len(output) > 0 {
-		s.Logger().Info("Build success", zap.String("output", string(output)))
-	} else {
-		s.Logger().Info("Build completed successfully")
-	}
-
+	s.Logger().Info("Build success", zap.String("output", string(output)))
 	return task.ID, nil
 }

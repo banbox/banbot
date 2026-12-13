@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/httpguard"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +26,6 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banexg"
@@ -58,8 +60,8 @@ func newSeriesDownloadTestServer(t *testing.T) (*Handlers, *fiber.App) {
 		Has: map[string]map[string]int{banexg.MarketSpot: {banexg.ApiFetchOHLCV: banexg.HasOk}},
 	}))
 	app := fiber.New()
-	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Before: []fiber.Handler{LimitBody(SeriesDownloadBodyLimit)}}, s.seriesDownloadOp())
-	common.MountOps(app.Group("/api/dev"), []op.Op{s.DownloadTaskOp()})
+	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{httpguard.LimitBody(SeriesDownloadBodyLimit)}}, s.seriesDownloadOp())
+	devapi.MountOps(app.Group("/api/dev"), []op.Op{s.DownloadTaskOp()})
 	return s, app
 }
 

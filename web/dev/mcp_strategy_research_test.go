@@ -8,11 +8,13 @@ import (
 
 	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/devapi"
 )
 
 func TestMCPStrategyResearchGuide(t *testing.T) {
 	registry := mcp.NewRegistry("test", "UTC")
-	registerMCPStrategyResearch(registry)
+	op.MCP(registry, devapi.StrategyResearchGuideOp())
 	tools := registry.List(mcp.Read)
 	if len(tools) != 1 || tools[0].Name != "get_strategy_research_guide" ||
 		tools[0].InputSchema.Properties["reference"] == nil || slices.Contains(tools[0].InputSchema.Required, "reference") {

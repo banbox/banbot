@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
@@ -199,7 +198,7 @@ func TestBacktestAndLiveRunnersUseIsolatedRuntimeDeps(t *testing.T) {
 		t.Fatal(backtestErr)
 	}
 	liveRunnerDeps := liveRuntime.BizDeps()
-	liveTrader, traderErr := live.NewShell(liveRunnerDeps)
+	liveTrader, traderErr := runtime.NewShell(liveRunnerDeps)
 	if traderErr != nil {
 		t.Fatal(traderErr)
 	}
