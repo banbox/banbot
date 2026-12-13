@@ -33,7 +33,7 @@ func ruleService(t *testing.T, memory bool, instruments ...Instrument) *ruleAcco
 func ruleServiceIn(t *testing.T, memory bool, domain string, fx FXRates, instruments ...Instrument) *ruleAccount {
 	t.Helper()
 	registry := &AccountRegistry{}
-	owner, err := registry.Acquire(AccountKey{"paper", "rules", domain})
+	owner, err := registry.Acquire(AccountKey{VenueSessionIdentity: "paper", Account: "rules", SettlementDomain: domain})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestStoreChinaFuturesOffsetsAndDailyMark(t *testing.T) {
 // rule-derived descriptor without its rules is refused.
 func TestStoreBookPersistsAndRebinds(t *testing.T) {
 	inst := aShare(t)
-	key := AccountKey{"paper", "cn", "CNY"}
+	key := AccountKey{VenueSessionIdentity: "paper", Account: "cn", SettlementDomain: "CNY"}
 	path := filepath.Join(t.TempDir(), "execution.db")
 	store, err := OpenStore(path, key)
 	if err != nil {

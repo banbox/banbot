@@ -9,7 +9,7 @@ import (
 
 func intentPrice(s string) dnum.Dec { return dnum.RequireFromString(s) }
 func testIntent(side OrderSide) EligibleIntent {
-	return EligibleIntent{ID: "intent", Account: AccountKey{"paper", "account", "USDT"}, Strategy: "strategy", Lot: "lot", Instrument: "BTC", Kind: EntryIntent, Side: side, QuantitySteps: 10}
+	return EligibleIntent{ID: "intent", Account: AccountKey{VenueSessionIdentity: "paper", Account: "account", SettlementDomain: "USDT"}, Strategy: "strategy", Lot: "lot", Instrument: "BTC", Kind: EntryIntent, Side: side, QuantitySteps: 10}
 }
 
 func TestIntentConditionsBothSides(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 )
 
 func hubTestRegistration() HubAccountRegistration {
-	return HubAccountRegistration{Account: AccountKey{"hub-session", "account", "USDT"}, Env: "dry_run", Configuration: json.RawMessage(`{"capital":1000,"api_key":"never-echo-this"}`)}
+	return HubAccountRegistration{Account: AccountKey{VenueSessionIdentity: "hub-session", Account: "account", SettlementDomain: "USDT"}, Env: "dry_run", Configuration: json.RawMessage(`{"capital":1000,"api_key":"never-echo-this"}`)}
 }
 
 func hubTestBinding(t *testing.T, key AccountKey, closed *atomic.Int32) HubAccountBinding {

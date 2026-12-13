@@ -213,7 +213,7 @@ func TestHubClonerMatchesJSONViewAndDetaches(t *testing.T) {
 	cmd := pendingCreate("clone", "a")
 	cmd.Create.Protections = []PositionProtection{{Kind: StopLossProtection, Level: intentPrice("80")}}
 	receipt := PolicyReceipt{Accepted: true, PlanID: "p", Versions: map[StrategyID]uint64{"a": 3}, SendError: errors.New("not on the wire")}
-	raw := hubAccountCmd[json.RawMessage]{Account: AccountKey{"s", "a", "USDT"}, Command: json.RawMessage(`{"k":1}`)}
+	raw := hubAccountCmd[json.RawMessage]{Account: AccountKey{VenueSessionIdentity: "s", Account: "a", SettlementDomain: "USDT"}, Command: json.RawMessage(`{"k":1}`)}
 
 	cloneCmd := hubCloner[PendingCommand]()(cmd)
 	if !reflect.DeepEqual(cloneCmd, cmd) {

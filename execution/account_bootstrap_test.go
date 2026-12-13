@@ -10,7 +10,7 @@ import (
 
 func bootstrapService(t *testing.T) (*SharedAccountBorrow, *SharedAccount) {
 	t.Helper()
-	key := AccountKey{"bootstrap-session", "bootstrap-account", "USDT"}
+	key := AccountKey{VenueSessionIdentity: "bootstrap-session", Account: "bootstrap-account", SettlementDomain: "USDT"}
 	registry := &AccountRegistry{}
 	owner, err := registry.Acquire(key)
 	if err != nil {
@@ -91,7 +91,7 @@ func (a *bootstrapSnapshotAdapter) Snapshot(context.Context) (VenueSnapshot, err
 }
 
 func TestBootstrapCapitalRejectsExistingExposure(t *testing.T) {
-	key := AccountKey{"bootstrap-exposure", "account", "USDT"}
+	key := AccountKey{VenueSessionIdentity: "bootstrap-exposure", Account: "account", SettlementDomain: "USDT"}
 	registry := &AccountRegistry{}
 	owner, err := registry.Acquire(key)
 	if err != nil {

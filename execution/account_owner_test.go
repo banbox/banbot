@@ -8,7 +8,7 @@ import (
 )
 
 func ownerTestKey() AccountKey {
-	return AccountKey{"paper-session", "trader", "USDT"}
+	return AccountKey{VenueSessionIdentity: "paper-session", Account: "trader", SettlementDomain: "USDT"}
 }
 
 func TestAccountOwnerIdentityReleaseAndGeneration(t *testing.T) {
@@ -103,7 +103,7 @@ func TestAccountOwnerSerializesConcurrentBorrowers(t *testing.T) {
 func TestAccountKeyRequiresCanonicalIdentity(t *testing.T) {
 	var registry AccountRegistry
 	defer registry.Close()
-	for _, key := range []AccountKey{{}, {"session", "", "USDT"}, {"session", "account", " USDT"}} {
+	for _, key := range []AccountKey{{}, {VenueSessionIdentity: "session", Account: "", SettlementDomain: "USDT"}, {VenueSessionIdentity: "session", Account: "account", SettlementDomain: " USDT"}} {
 		if _, err := registry.Acquire(key); err == nil {
 			t.Fatalf("accepted invalid identity: %#v", key)
 		}

@@ -23,7 +23,7 @@ type capabilityWrapper struct{ banexg.BanExchange }
 func (e *capabilityWrapper) UnderlyingExchange() banexg.BanExchange { return e.BanExchange }
 
 func TestBanexgTransportProofIdentityAndSynchronousCancellation(t *testing.T) {
-	key := AccountKey{"session", "account", "USD"}
+	key := AccountKey{VenueSessionIdentity: "session", Account: "account", SettlementDomain: "USD"}
 	transport := NewBanexgTransport()
 	exchange := &capabilityExchange{proof: banexg.ExecutionProof{Account: key.Account, Currency: key.SettlementDomain, EvidenceID: "read-only-proof", ContextBound: true}}
 	proof, err := transport.Verify(context.Background(), &capabilityWrapper{exchange}, key)

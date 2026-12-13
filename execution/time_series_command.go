@@ -153,7 +153,7 @@ func (c TimeSeriesExitCommand) validate() error {
 			return errors.New("execution: invalid time-series exit symbol")
 		}
 	}
-	return (&EligibleIntent{ID: "validate-ts-exit", Account: AccountKey{"validate", "validate", "validate"}, Strategy: c.Strategy, Lot: "validate", Instrument: "validate", Kind: ExitIntent, Side: Sell, QuantitySteps: 1, Conditions: c.Conditions}).Validate()
+	return (&EligibleIntent{ID: "validate-ts-exit", Account: AccountKey{VenueSessionIdentity: "validate", Account: "validate", SettlementDomain: "validate"}, Strategy: c.Strategy, Lot: "validate", Instrument: "validate", Kind: ExitIntent, Side: Sell, QuantitySteps: 1, Conditions: c.Conditions}).Validate()
 }
 
 type timeSeriesExitLot struct {

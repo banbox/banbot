@@ -15,7 +15,7 @@ import (
 func durableRuleService(t *testing.T, root string, first bool, bind, instruments []Instrument) (*ruleAccount, func(), error) {
 	t.Helper()
 	registry := &AccountRegistry{}
-	owner, err := registry.Acquire(AccountKey{"paper", "rules", "CNY"})
+	owner, err := registry.Acquire(AccountKey{VenueSessionIdentity: "paper", Account: "rules", SettlementDomain: "CNY"})
 	if err != nil {
 		t.Fatal(err)
 	}

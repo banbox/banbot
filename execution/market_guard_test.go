@@ -116,7 +116,7 @@ func TestBarLimitsAndSessionState(t *testing.T) {
 func TestBanexgOffsetsAndTwoSidedPositions(t *testing.T) {
 	inst := cnFuture(t, "rb2410", "rb", "XSGE", 10, 1, func(s *rule.Spec) { s.Cover = "close_today" })
 	stock := aShare(t)
-	key := AccountKey{"ctp", "cn", "CNY"}
+	key := AccountKey{VenueSessionIdentity: "ctp", Account: "cn", SettlementDomain: "CNY"}
 	store, err := OpenStore(filepath.Join(t.TempDir(), "execution.db"), key)
 	if err != nil {
 		t.Fatal(err)

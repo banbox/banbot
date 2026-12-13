@@ -27,7 +27,7 @@ func (e *fundingRecoverySession) FetchFundingCash(ctx context.Context, account, 
 
 func openFundingRecoveryAccount(t *testing.T, path string, exchange *fundingRecoverySession) (*SharedAccountBorrow, *BanexgAdapter, func()) {
 	t.Helper()
-	key := AccountKey{"funding-recovery-session", "funding-account", "USDT"}
+	key := AccountKey{VenueSessionIdentity: "funding-recovery-session", Account: "funding-account", SettlementDomain: "USDT"}
 	registry := &AccountRegistry{}
 	owner, err := registry.Acquire(key)
 	if err != nil {

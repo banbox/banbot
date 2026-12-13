@@ -42,7 +42,7 @@ func newOBWorld(t *testing.T, memory bool, insts ...Instrument) *obWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &obWorld{t: t, memory: memory, key: AccountKey{"paper", "optbond", "USD"}, insts: insts, cal: cal, ny: ny}
+	w := &obWorld{t: t, memory: memory, key: AccountKey{VenueSessionIdentity: "paper", Account: "optbond", SettlementDomain: "USD"}, insts: insts, cal: cal, ny: ny}
 	w.path = filepath.Join(t.TempDir(), "execution.db")
 	w.open()
 	t.Cleanup(func() { w.close() })

@@ -25,7 +25,7 @@ func TestStoreBondAndOptionPersist(t *testing.T) {
 			Multiplier: 100, Tick: 0.01, QtyStep: 1, Delivery: DeliveryPhysical, Exercise: ExerciseAmerican}, 2, func(is *InstrumentSpec) {
 			is.Option, is.Calendar, is.ExpiryMS = call, ledgerDay, call.ExpiryMS
 		})
-		key := AccountKey{"paper", "bondopt", "USD"}
+		key := AccountKey{VenueSessionIdentity: "paper", Account: "bondopt", SettlementDomain: "USD"}
 		ctx := context.Background()
 		var path string
 		open := func() *Store {

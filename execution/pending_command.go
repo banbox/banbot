@@ -116,7 +116,7 @@ func validateCommandProtections(specs []PositionProtection) error {
 			return errors.New("execution: duplicate command protection")
 		}
 		seen[spec.Kind] = true
-		template := EligibleIntent{ID: "validate-protection", Account: AccountKey{"validate", "validate", "validate"}, Strategy: "validate", Lot: "validate", Instrument: "validate", Kind: ExitIntent, Side: Sell}
+		template := EligibleIntent{ID: "validate-protection", Account: AccountKey{VenueSessionIdentity: "validate", Account: "validate", SettlementDomain: "validate"}, Strategy: "validate", Lot: "validate", Instrument: "validate", Kind: ExitIntent, Side: Sell}
 		if _, _, _, err := PreparePositionProtection(template, spec, 1, spec.Distance.Add(dnum.NewFromInt(1)), 0); err != nil {
 			return err
 		}
@@ -187,7 +187,7 @@ func (c PendingCommand) validate() error {
 		if c.Exit == nil || c.Exit.QuantitySteps < 0 || c.Exit.Conditions.StopBars != 0 {
 			return errors.New("execution: exit requires a nonnegative reduction and no quote-bar expiry")
 		}
-		intent := EligibleIntent{ID: "validate-exit", Account: AccountKey{"validate", "validate", "validate"}, Strategy: c.Strategy, Lot: c.Lot, Instrument: "validate", Kind: ExitIntent, Side: Sell, QuantitySteps: max(int64(1), c.Exit.QuantitySteps), Conditions: c.Exit.Conditions}
+		intent := EligibleIntent{ID: "validate-exit", Account: AccountKey{VenueSessionIdentity: "validate", Account: "validate", SettlementDomain: "validate"}, Strategy: c.Strategy, Lot: c.Lot, Instrument: "validate", Kind: ExitIntent, Side: Sell, QuantitySteps: max(int64(1), c.Exit.QuantitySteps), Conditions: c.Exit.Conditions}
 		return intent.Validate()
 	case PendingSetProtections:
 		return validateCommandProtections(c.Protections)
