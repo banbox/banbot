@@ -14,6 +14,7 @@ import (
 	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	finputs "github.com/banbox/banbot/factor/inputs"
+	"github.com/banbox/banbot/internal/goroutine"
 )
 
 // ComputationGroup is explicitly owned by one compatible clock/data context.
@@ -220,14 +221,18 @@ func RunMany(ctx context.Context, configs []Config, sinks []Sink, outputs []Outp
 	var work sync.WaitGroup
 	for i, c := range configs {
 		work.Add(1)
-		go func(i int, c Config) {
+		goroutine.Go(ctx, "runner.RunMany", func() {
 			defer work.Done()
+			// a panicking computation fails its slot with the error (and cancels the others) instead of ending the process
+			defer func() {
+				if errs[i] != nil {
+					cancel()
+				}
+			}()
+			defer goroutine.Capture("runner.RunMany", &errs[i])
 			c.ComputationGroup = group
 			results[i], errs[i] = Run(ctx, c, sinks[i], outputs[i])
-			if errs[i] != nil {
-				cancel()
-			}
-		}(i, c)
+		})
 	}
 	work.Wait()
 	return results, errors.Join(errs...)

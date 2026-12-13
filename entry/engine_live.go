@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"io"
 	"os"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/internal/goroutine"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/errs"
 )
@@ -66,6 +69,10 @@ func runLive(ctx context.Context, env *LiveEnv) (result error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// A panic in a goroutine of the run that no runtime owns (data feeds, Hub, spider) cancels the run, which then
+	// shuts down in order and returns the panic, so the process exits non-zero after state is persisted.
+	ctx, joinFault := bindRunFault(ctx, cancel)
+	defer func() { result = joinFault(result) }()
 	// every account is bound before any robot starts: no account trades while another binding can still fail
 	for _, account := range env.Plan.Accounts {
 		if err := ctx.Err(); err != nil {
@@ -139,14 +146,31 @@ func (e *LiveEnv) closeSession() error {
 	return result
 }
 
+// bindRunFault makes a panic of any goroutine started with goroutine.Go on the returned context cancel the run.
+// joinFault adds the recorded panic to the run's result, so the orderly shutdown returns it and the process exits
+// non-zero.
+func bindRunFault(ctx context.Context, cancel context.CancelFunc) (context.Context, func(result error) error) {
+	var fault atomic.Pointer[error]
+	ctx = goroutine.WithSink(ctx, func(_ string, err error) {
+		fault.CompareAndSwap(nil, &err)
+		cancel()
+	})
+	return ctx, func(result error) error {
+		if err := fault.Load(); err != nil {
+			return errors.Join(result, *err)
+		}
+		return result
+	}
+}
+
 // start runs one robot per account and joins their results; the first account to end cancels the others.
 func (e *LiveEnv) start(ctx context.Context, cancel context.CancelFunc, engine LiveEngine) (result error) {
 	results := make(chan error, len(e.Plan.Accounts))
 	for _, account := range e.Plan.Accounts {
-		go func() {
+		goroutine.Go(ctx, "entry.LiveEnv.start", func() {
 			results <- engine.Live(ctx, e, account)
 			cancel()
-		}()
+		})
 	}
 	for range e.Plan.Accounts {
 		result = errors.Join(result, <-results)

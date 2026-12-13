@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/ormo"
 	"go.uber.org/zap"
 )
@@ -76,7 +77,7 @@ func (r *Runtime) perfTracker() *perfTracker {
 	t := &perfTracker{r: r, queue: make(chan perfItem, perfQueueSize), stop: make(chan struct{}), jobs: map[string]*perfJobHist{}}
 	r.svc.perf = t
 	r.svc.mu.Unlock()
-	go t.run()
+	goroutine.Detached("runtime.Runtime.perfTracker", func() { t.run() })
 	// Registered outside the lock: OnClose runs at once on a stopped runtime.
 	r.OnClose(func() {
 		t.once.Do(func() { close(t.stop) })

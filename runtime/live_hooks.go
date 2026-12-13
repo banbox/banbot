@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+
 	"sync"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	dataspider "github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/utils"
@@ -224,7 +226,7 @@ func (r *Runtime) startDerivedClock() {
 	h.derivedClock = true
 	h.mu.Unlock()
 	done := make(chan struct{})
-	go func() {
+	goroutine.Go(r.Context(), "runtime.Runtime.startDerivedClock", func() {
 		defer close(done)
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
@@ -236,7 +238,7 @@ func (r *Runtime) startDerivedClock() {
 				r.flushLiveDerived(h)
 			}
 		}
-	}()
+	})
 	r.OnCloseWait(func() { <-done })
 }
 
@@ -291,7 +293,7 @@ func (r *Runtime) SetSeriesObserver(fn func(*dataspider.SeriesMsg)) {
 	queue := h.queue
 	h.mu.Unlock()
 	if start {
-		go r.runSeriesObserver(h, queue)
+		goroutine.Go(r.Context(), "runtime.Runtime.SetSeriesObserver", func() { r.runSeriesObserver(h, queue) })
 	}
 }
 

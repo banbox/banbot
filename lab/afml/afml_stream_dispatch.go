@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/banbox/banbot/internal/goroutine"
 )
 
 // DispatchReduce processes immutable job indices asynchronously, reducing in
@@ -35,14 +37,20 @@ func DispatchReduce[R, A any](ctx context.Context, jobs, workers int, initial A,
 		for offset := range size {
 			slots[offset] = make(chan result, 1)
 			wg.Add(1)
-			go func(offset int) {
+			goroutine.Detached("afml.DispatchReduce", func() {
 				defer wg.Done()
-				value, err := mapJob(ctx, first+offset)
+				var value R
+				var err error
+				func() {
+					// a panicking job fails the dispatch with its error instead of leaving its slot empty forever
+					defer goroutine.Capture("afml.DispatchReduce", &err)
+					value, err = mapJob(ctx, first+offset)
+				}()
 				if err != nil {
 					cancel(fmt.Errorf("afml: job%d: %w", first+offset, err))
 				}
 				slots[offset] <- result{value, err}
-			}(offset)
+			})
 		}
 		var failure error
 		for offset := range size {

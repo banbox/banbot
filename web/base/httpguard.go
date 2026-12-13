@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+
 	"net"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
@@ -176,13 +178,13 @@ func ListenWithContext(ctx context.Context, app *fiber.App, address string) erro
 	}
 	stopped := make(chan struct{})
 	defer close(stopped)
-	go func() {
+	goroutine.Go(ctx, "base.ListenWithContext", func() {
 		select {
 		case <-ctx.Done():
 			_ = app.Shutdown()
 		case <-stopped:
 		}
-	}()
+	})
 	return app.Listen(address)
 }
 

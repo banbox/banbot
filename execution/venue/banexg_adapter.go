@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
 	"math"
 	"reflect"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -735,7 +737,7 @@ func (a *BanexgAdapter) Reports(ctx context.Context) (<-chan account.BanexgStrea
 		return nil, err
 	}
 	output := make(chan account.BanexgStreamReport, 64)
-	go func() {
+	goroutine.Go(streamCtx, "venue.BanexgAdapter.Reports", func() {
 		defer close(output)
 		defer cancel()
 		emit := func(report account.BanexgStreamReport) bool {
@@ -801,7 +803,7 @@ func (a *BanexgAdapter) Reports(ctx context.Context) (<-chan account.BanexgStrea
 				}
 			}
 		}
-	}()
+	})
 	return output, nil
 }
 

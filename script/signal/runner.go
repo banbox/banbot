@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"hash/fnv"
 	"slices"
 	"sort"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
@@ -169,7 +171,7 @@ func New(opt Options) (*Runner, error) {
 	}
 	if opt.TickInterval > 0 {
 		r.wg.Add(1)
-		go r.drive()
+		goroutine.Detached("signal.New", func() { r.drive() })
 	}
 	return r, nil
 }
@@ -218,10 +220,10 @@ func (r *Runner) spawn(fn func()) {
 		return
 	}
 	r.wg.Add(1)
-	go func() {
+	goroutine.Detached("signal.Runner.spawn", func() {
 		defer r.wg.Done()
 		fn()
-	}()
+	})
 }
 
 // resolveTriggers derives the bar timeframes and pairs of a spec.
@@ -331,7 +333,7 @@ func (r *Runner) Apply(spec Spec) error {
 	e.spec.Store(&cp)
 	if isNew {
 		r.wg.Add(1)
-		go r.work(e)
+		goroutine.Detached("signal.Runner.Apply", func() { r.work(e) })
 	}
 	return cronErr
 }

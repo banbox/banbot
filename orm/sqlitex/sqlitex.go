@@ -8,11 +8,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -122,7 +124,7 @@ func (r *Registry) Open(ctx context.Context, src *Source, path string, write boo
 		stack:       errs.CallStack(3, 20),
 	}
 	if timeoutMs > 0 {
-		go monitorTimeout(tracked)
+		goroutine.Detached("sqlitex.Registry.Open", func() { monitorTimeout(tracked) })
 	}
 	return tracked, nil
 }

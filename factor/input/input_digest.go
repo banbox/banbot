@@ -2,11 +2,13 @@ package finput
 
 import (
 	"crypto/sha256"
+
 	"hash"
 	"sync"
 	"sync/atomic"
 
 	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/internal/goroutine"
 )
 
 // inputDigester folds the per-record content digests of every replayed record,
@@ -32,7 +34,7 @@ func NewInputDigester(async bool) *InputDigester {
 	if async {
 		d.ch = make(chan [][]fstore.VersionRecord, 16)
 		d.done = make(chan struct{})
-		go func() {
+		goroutine.Detached("finput.NewInputDigester", func() {
 			defer close(d.done)
 			for group := range d.ch {
 				for _, records := range group {
@@ -44,7 +46,7 @@ func NewInputDigester(async bool) *InputDigester {
 					}
 				}
 			}
-		}()
+		})
 	}
 	return d
 }

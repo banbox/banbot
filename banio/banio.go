@@ -8,6 +8,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+
 	"io"
 	"net"
 	"os"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
@@ -715,7 +717,8 @@ func (c *BanConn) runForever(runMode string) *errs.Error {
 				log.Info("unhandle msg", zap.String("action", msg.Action))
 			}
 		} else if c.beginHandler() {
-			go c.runHandler(matchHandle, msg)
+			handle, received := matchHandle, msg
+			goroutine.Detached("banio.BanConn.runForever", func() { c.runHandler(handle, received) })
 		}
 	}
 }
@@ -1183,7 +1186,7 @@ func (s *ServerIO) RunForever(intvSecs, timeoutSecs int) *errs.Error {
 	log.Info("banio started", zap.String("addr", s.Addr))
 	if intvSecs > 0 && timeoutSecs > 0 {
 		s.workers.Add(1)
-		go s.loopCheckTimeout(intvSecs, timeoutSecs)
+		goroutine.Detached("banio.ServerIO.RunForever", func() { s.loopCheckTimeout(intvSecs, timeoutSecs) })
 	}
 	for {
 		conn_, err_ := ln.Accept()
@@ -1204,7 +1207,7 @@ func (s *ServerIO) RunForever(intvSecs, timeoutSecs int) *errs.Error {
 		s.workers.Add(1)
 		s.lifecycleMu.Unlock()
 		log.Info("receive client", zap.String("remote", conn.GetRemote()))
-		go func() {
+		goroutine.Detached("banio.ServerIO.RunForever#2", func() {
 			defer s.workers.Done()
 			err := conn.runForever(core.RunModeLive)
 			if err != nil {
@@ -1216,7 +1219,7 @@ func (s *ServerIO) RunForever(intvSecs, timeoutSecs int) *errs.Error {
 			if s.OnConnExit != nil {
 				s.OnConnExit(conn, err)
 			}
-		}()
+		})
 	}
 }
 
@@ -1354,7 +1357,8 @@ func (s *ServerIO) Broadcast(msg *IOMsg) *errs.Error {
 		return err
 	}
 	for _, conn := range curConns {
-		go func(c IBanConn) {
+		goroutine.Detached("banio.ServerIO.Broadcast", func() {
+			c := conn
 			var msgRaw = raw
 			var writeErr *errs.Error
 			aesKey := c.GetAesKey()
@@ -1371,7 +1375,7 @@ func (s *ServerIO) Broadcast(msg *IOMsg) *errs.Error {
 				log.Warn("broadcast fail", zap.String("remote", c.GetRemote()),
 					zap.String("tag", msg.Action), zap.Error(writeErr))
 			}
-		}(conn)
+		})
 	}
 	return nil
 }

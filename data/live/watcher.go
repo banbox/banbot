@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -87,7 +88,7 @@ func NewSeriesWatcher(deps *data.RuntimeDeps, addr string) (*SeriesWatcher, *err
 		_ = res.Close()
 		return nil, err
 	}
-	go res.LoopPingContext(deps.Context(), 10)
+	goroutine.Go(deps.Context(), "live.NewSeriesWatcher", func() { res.LoopPingContext(deps.Context(), 10) })
 	return res, nil
 }
 

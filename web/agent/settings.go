@@ -3,12 +3,14 @@ package agent
 import (
 	"context"
 	"errors"
+
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/cloudwego/eino-ext/components/model/openai"
 	"github.com/cloudwego/eino/schema"
@@ -130,7 +132,7 @@ func (s *Server) probe() string {
 	ctx, cancel := context.WithTimeout(s.parent, min(s.timeout, 10*time.Second))
 	defer cancel()
 	result := make(chan string, 1)
-	go func() {
+	goroutine.Detached("agent.Server.probe", func() {
 		defer func() { <-s.slots }()
 		defer func() {
 			if recover() != nil {
@@ -142,7 +144,7 @@ func (s *Server) probe() string {
 			_, err = chat.Generate(ctx, []*schema.Message{schema.UserMessage(modelProbePrompt)})
 		}
 		result <- probeReason(err)
-	}()
+	})
 	select {
 	case reason := <-result:
 		if ctx.Err() == nil {
