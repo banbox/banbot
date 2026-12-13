@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/rule"
 )
 
-// A durable store keeps the two hottest payloads, the frozen order definition (exec_order.payload) and the
-// ExchangeFill event (exec_event.payload), in a compact versioned binary form instead of JSON text: no
+// A durable store keeps the three hottest payloads, the frozen order definition (exec_order.payload) and the
+// ExchangeFill and OrderState events (exec_event.payload), in a compact versioned binary form instead of JSON text: no
 // reflection, no number formatting, and byte equality is the idempotency check. The memory store keeps JSON
 // because its records are archived as JSON documents.
 //
@@ -26,6 +27,7 @@ const (
 	payloadBinary byte = 0x01
 	tagOrder      byte = 'O'
 	tagFill       byte = 'F'
+	tagState      byte = 'S'
 )
 
 var errPayloadFormat = errors.New("execution: malformed binary payload")
@@ -344,36 +346,145 @@ func decodeFillReport(p string) (f ledger.FillReport, err error) {
 	return f, r.err
 }
 
-// EventJSON is the public JSON form of a stored event payload: JSON passes through, the compact ExchangeFill
-// form is rendered as the document the JSON encoding of the same report would hold. Readers of committed events
-// (projections, archives, the order lifecycle) call it, so the storage encoding stays an internal detail.
+// encodeOrderState is the compact form of an OrderState event payload. The allocation list and the filled map
+// carry a presence count (0 absent, n+1 for n entries) so a decoded event renders the same JSON as the one that
+// was encoded; filled entries are written in key order, which makes the bytes canonical (the event identity is
+// their hash).
+func encodeOrderState(e OrderStateEvent) string {
+	w := payloadWriter{b: make([]byte, 0, 128)}
+	w.b = append(w.b, payloadBinary, tagState)
+	w.str(e.OrderID)
+	w.str(e.ExchangeID)
+	w.str(e.ClientID)
+	w.str(string(e.State))
+	if e.Allocations == nil {
+		w.b = binary.AppendUvarint(w.b, 0)
+	} else {
+		w.b = binary.AppendUvarint(w.b, uint64(len(e.Allocations))+1)
+	}
+	for _, a := range e.Allocations {
+		w.str(a.ID)
+		w.str(string(a.IntentID))
+		w.str(string(a.Strategy))
+		w.str(string(a.Lot))
+		w.str(string(a.Side))
+		w.str(string(a.Kind))
+		w.i64(a.Steps)
+	}
+	if e.AllocationFilled == nil {
+		w.b = binary.AppendUvarint(w.b, 0)
+	} else {
+		w.b = binary.AppendUvarint(w.b, uint64(len(e.AllocationFilled))+1)
+		// one allocation (the common case) needs no sort; more are ordered by key
+		if len(e.AllocationFilled) == 1 {
+			for id, n := range e.AllocationFilled {
+				w.str(id)
+				w.i64(n)
+			}
+		} else {
+			keys := make([]string, 0, len(e.AllocationFilled))
+			for id := range e.AllocationFilled {
+				keys = append(keys, id)
+			}
+			sort.Strings(keys)
+			for _, id := range keys {
+				w.str(id)
+				w.i64(e.AllocationFilled[id])
+			}
+		}
+	}
+	w.i64(e.FilledSteps)
+	w.i64(e.Attempt)
+	w.b = binary.AppendUvarint(w.b, e.Generation)
+	return string(w.b)
+}
+
+// decodeOrderState reads an OrderState payload in either form.
+func decodeOrderState(p string) (e OrderStateEvent, err error) {
+	if !isBinaryPayload(p) {
+		err = json.Unmarshal([]byte(p), &e)
+		return e, err
+	}
+	if p[1] != tagState {
+		return e, errPayloadFormat
+	}
+	r := payloadReader{b: []byte(p[2:])}
+	e.OrderID, e.ExchangeID, e.ClientID = r.str(), r.str(), r.str()
+	e.State = ledger.RealOrderState(r.str())
+	if n := r.count(); n > 0 {
+		e.Allocations = make([]ledger.FillAllocation, n-1)
+		for i := range e.Allocations {
+			a := &e.Allocations[i]
+			a.ID, a.IntentID, a.Strategy = r.str(), ledger.VirtualIntentID(r.str()), ledger.StrategyID(r.str())
+			a.Lot, a.Side, a.Kind = ledger.VirtualLotID(r.str()), ledger.OrderSide(r.str()), ledger.IntentKind(r.str())
+			a.Steps = r.i64()
+		}
+	}
+	if n := r.count(); n > 0 {
+		e.AllocationFilled = make(map[string]int64, n-1)
+		for i := 0; i < n-1; i++ {
+			id := r.str()
+			e.AllocationFilled[id] = r.i64()
+		}
+	}
+	e.FilledSteps, e.Attempt = r.i64(), r.i64()
+	if g, k := binary.Uvarint(r.b); k > 0 {
+		e.Generation, r.b = g, r.b[k:]
+	} else {
+		r.fail()
+	}
+	if r.err == nil && len(r.b) != 0 {
+		r.fail()
+	}
+	return e, r.err
+}
+
+// EventJSON is the public JSON form of a stored event payload: JSON passes through, the compact ExchangeFill and
+// OrderState forms are rendered as the document the JSON encoding of the same value would hold. Readers of
+// committed events (projections, archives, the order lifecycle) call it, so the storage encoding stays an
+// internal detail.
 func EventJSON(kind string, payload []byte) ([]byte, error) {
 	if len(payload) < 2 || payload[0] != payloadBinary {
 		return payload, nil
 	}
-	if kind != "ExchangeFill" {
-		return nil, fmt.Errorf("execution: unexpected binary payload for event kind %s", kind)
+	switch kind {
+	case "ExchangeFill":
+		report, err := decodeFillReport(string(payload))
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(report)
+	case "OrderState":
+		state, err := decodeOrderState(string(payload))
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(state)
 	}
-	report, err := decodeFillReport(string(payload))
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(report)
+	return nil, fmt.Errorf("execution: unexpected binary payload for event kind %s", kind)
 }
 
-// sameEventPayload is the idempotency comparison of an event replay with the stored event: exact bytes, or,
-// when the encodings differ (a JSON event of an older store or the memory store against the compact form), the
-// same report. Everything else compares as text, as before.
+// sameEventPayload is the idempotency comparison of an event replay with the stored event: exact bytes (the
+// compact forms are canonical), or, when the encodings differ (a JSON event of an older store or the memory
+// store against the compact form), the same value in canonical bytes. Everything else compares as text.
 func sameEventPayload(kind, stored, incoming string) bool {
 	if stored == incoming {
 		return true
 	}
-	if kind != "ExchangeFill" || isBinaryPayload(stored) == isBinaryPayload(incoming) {
+	if isBinaryPayload(stored) == isBinaryPayload(incoming) {
 		return false
 	}
-	a, errA := decodeFillReport(stored)
-	b, errB := decodeFillReport(incoming)
-	return errA == nil && errB == nil && encodeFillReport(a) == encodeFillReport(b)
+	switch kind {
+	case "ExchangeFill":
+		a, errA := decodeFillReport(stored)
+		b, errB := decodeFillReport(incoming)
+		return errA == nil && errB == nil && encodeFillReport(a) == encodeFillReport(b)
+	case "OrderState":
+		a, errA := decodeOrderState(stored)
+		b, errB := decodeOrderState(incoming)
+		return errA == nil && errB == nil && encodeOrderState(a) == encodeOrderState(b)
+	}
+	return false
 }
 
 // sameOrderDefinition compares a stored frozen order definition with a replayed one.
