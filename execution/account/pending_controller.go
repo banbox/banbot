@@ -188,98 +188,33 @@ func (s *SharedAccount) AdvancePendingEntries(ctx context.Context, requests []Pe
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	adv := pendingAdvance{s: s, ctx: ctx, snapshot: snapshot, targets: plan.Targets, intents: intents, quotes: quotes, now: now}
 	// Cancellation is a preflight: no pending target advances until every
 	// affected venue reservation has an authoritative terminal snapshot.
-	type exitUpdate struct {
-		request PendingEntryRequest
-		expired bool
-	}
-	var exits []exitUpdate
+	var exits []pendingExitUpdate
 	for _, request := range requests {
-		exclusive := ledger.ExclusiveOrderLot(snapshot, request.Instrument.ID, plan.Targets, intents)
+		exclusive := ledger.ExclusiveOrderLot(adv.snapshot, request.Instrument.ID, adv.targets, intents)
 		q, price, err := PendingQuote(quotes, request.Instrument.ID, now)
 		if err != nil {
 			return err
 		}
-		if !request.Order.Canceled && request.Order.Entry.State != ledger.Filled {
-			preview := *request.Order
-			lot := pendingLot(snapshot, request.Order, request.Instrument.ID)
-			if err := preview.AdvanceEntry(price, now, q.Bar, lot.SignedSteps, request.Policy, exclusive); err != nil {
-				return err
-			}
-			if preview.Entry.State != ledger.Filled {
-				strict := preview.Entry
-				available, err := strict.Evaluate(price, now, q.Bar)
-				if err != nil {
-					return err
-				}
-				delegated, err := preview.Entry.AvailableForSubmission(price, now, q.Bar)
-				if err != nil {
-					return err
-				}
-				// Ordinary executable limits remain live. Only a nonmarketable
-				// reservation loses its sole-contributor delegation.
-				if available == 0 && (!exclusive || delegated == 0) {
-					if err := s.cancelPendingReservations(ctx, snapshot, request.Order, request.Instrument.ID, ledger.EntryIntent, now, preview.Entry.State != ledger.Expired); err != nil {
-						return err
-					}
-				}
-			}
+		if err := adv.preflightEntry(request, q, price, exclusive); err != nil {
+			return err
 		}
-		if request.Order.Exit != nil && request.Order.Exit.State != ledger.Filled && request.Order.Exit.State != ledger.Canceled && request.Order.Exit.State != ledger.Expired {
-			// Imported venue exits retain their original placement contract. Only
-			// limits delegated by this controller participate in retreat policy.
-			if len(request.Order.NativeExitOrders) > 0 && request.Order.Exit.VenueLimit == nil {
-				preview := *request.Order.Exit
-				if _, err := preview.Evaluate(price, now, q.Bar); err != nil {
-					return err
-				}
-				if preview.State != ledger.Expired {
-					continue
-				}
-			}
-			if pendingLot(snapshot, request.Order, request.Instrument.ID).SignedSteps == request.Order.Desired {
-				continue
-			}
-			preview := *request.Order.Exit
-			if err := request.Policy.Admit(&preview, price, now, q.Bar, exclusive); err != nil {
-				return err
-			}
-			strict := preview
-			available, err := strict.Evaluate(price, now, q.Bar)
-			if err != nil {
-				return err
-			}
-			delegated, err := preview.AvailableForSubmission(price, now, q.Bar)
-			if err != nil {
-				return err
-			}
-			if available == 0 && (!exclusive || delegated == 0) {
-				if err := s.cancelPendingReservations(ctx, snapshot, request.Order, request.Instrument.ID, ledger.ExitIntent, now, preview.State != ledger.Expired); err != nil {
-					return err
-				}
-				exits = append(exits, exitUpdate{request: request, expired: preview.State == ledger.Expired})
-			}
+		update, err := adv.preflightExit(request, q, price, exclusive)
+		if err != nil {
+			return err
+		}
+		if update != nil {
+			exits = append(exits, *update)
 		}
 	}
-	snapshot, err = s.AccountStore.Snapshot(ctx)
+	adv.snapshot, err = s.AccountStore.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
 	for _, update := range exits {
-		order := update.request.Order
-		held := pendingLot(snapshot, order, update.request.Instrument.ID).SignedSteps
-		order.Exit.VenueLimit = nil
-		order.NativeExitOrders = nil
-		// Desired is the original absolute goal, not a fresh reduction.
-		remaining := ledger.AbsSteps(held) - ledger.AbsSteps(order.Desired)
-		remaining = max(int64(0), min(remaining, order.Exit.QuantitySteps))
-		order.Exit.FilledSteps = order.Exit.QuantitySteps - remaining
-		order.Exit.ReservedSteps = 0
-		if update.expired {
-			order.Exit.State = ledger.Expired
-			order.Desired = held
-		}
+		applyPendingExitUpdate(adv.snapshot, update)
 	}
 	for _, request := range requests {
 		if request.Order.Canceled || request.Order.Entry.State == ledger.Filled {
@@ -289,13 +224,120 @@ func (s *SharedAccount) AdvancePendingEntries(ctx context.Context, requests []Pe
 		if err != nil {
 			return err
 		}
-		lot := pendingLot(snapshot, request.Order, request.Instrument.ID)
-		exclusive := ledger.ExclusiveOrderLot(snapshot, request.Instrument.ID, plan.Targets, intents)
+		lot := pendingLot(adv.snapshot, request.Order, request.Instrument.ID)
+		exclusive := ledger.ExclusiveOrderLot(adv.snapshot, request.Instrument.ID, adv.targets, intents)
 		if err := request.Order.AdvanceEntry(price, now, q.Bar, lot.SignedSteps, request.Policy, exclusive); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// pendingAdvance is the read state of one AdvancePendingEntries pass.
+type pendingAdvance struct {
+	s        *SharedAccount
+	ctx      context.Context
+	snapshot ledger.AccountSnapshot
+	targets  []ledger.ExecutableTarget
+	intents  []ledger.EligibleIntent
+	quotes   map[string]ledger.VisibleQuote
+	now      int64
+}
+
+type pendingExitUpdate struct {
+	request PendingEntryRequest
+	expired bool
+}
+
+// preflightEntry previews the entry advance of one request and cancels the venue reservations of an entry that
+// can no longer be placed.
+func (a *pendingAdvance) preflightEntry(request PendingEntryRequest, q ledger.VisibleQuote, price dnum.Dec, exclusive bool) error {
+	if request.Order.Canceled || request.Order.Entry.State == ledger.Filled {
+		return nil
+	}
+	preview := *request.Order
+	lot := pendingLot(a.snapshot, request.Order, request.Instrument.ID)
+	if err := preview.AdvanceEntry(price, a.now, q.Bar, lot.SignedSteps, request.Policy, exclusive); err != nil {
+		return err
+	}
+	if preview.Entry.State == ledger.Filled {
+		return nil
+	}
+	strict := preview.Entry
+	available, err := strict.Evaluate(price, a.now, q.Bar)
+	if err != nil {
+		return err
+	}
+	delegated, err := preview.Entry.AvailableForSubmission(price, a.now, q.Bar)
+	if err != nil {
+		return err
+	}
+	// Ordinary executable limits remain live. Only a nonmarketable
+	// reservation loses its sole-contributor delegation.
+	if available == 0 && (!exclusive || delegated == 0) {
+		return a.s.cancelPendingReservations(a.ctx, a.snapshot, request.Order, request.Instrument.ID, ledger.EntryIntent, a.now, preview.Entry.State != ledger.Expired)
+	}
+	return nil
+}
+
+// preflightExit previews the exit admission of one request; a non-nil result is an exit whose venue
+// reservations were canceled and whose state must be reset once the final snapshot is read.
+func (a *pendingAdvance) preflightExit(request PendingEntryRequest, q ledger.VisibleQuote, price dnum.Dec, exclusive bool) (*pendingExitUpdate, error) {
+	exit := request.Order.Exit
+	if exit == nil || exit.State == ledger.Filled || exit.State == ledger.Canceled || exit.State == ledger.Expired {
+		return nil, nil
+	}
+	// Imported venue exits retain their original placement contract. Only
+	// limits delegated by this controller participate in retreat policy.
+	if len(request.Order.NativeExitOrders) > 0 && exit.VenueLimit == nil {
+		preview := *exit
+		if _, err := preview.Evaluate(price, a.now, q.Bar); err != nil {
+			return nil, err
+		}
+		if preview.State != ledger.Expired {
+			return nil, nil
+		}
+	}
+	if pendingLot(a.snapshot, request.Order, request.Instrument.ID).SignedSteps == request.Order.Desired {
+		return nil, nil
+	}
+	preview := *exit
+	if err := request.Policy.Admit(&preview, price, a.now, q.Bar, exclusive); err != nil {
+		return nil, err
+	}
+	strict := preview
+	available, err := strict.Evaluate(price, a.now, q.Bar)
+	if err != nil {
+		return nil, err
+	}
+	delegated, err := preview.AvailableForSubmission(price, a.now, q.Bar)
+	if err != nil {
+		return nil, err
+	}
+	if available == 0 && (!exclusive || delegated == 0) {
+		if err := a.s.cancelPendingReservations(a.ctx, a.snapshot, request.Order, request.Instrument.ID, ledger.ExitIntent, a.now, preview.State != ledger.Expired); err != nil {
+			return nil, err
+		}
+		return &pendingExitUpdate{request: request, expired: preview.State == ledger.Expired}, nil
+	}
+	return nil, nil
+}
+
+// applyPendingExitUpdate resets the exit of an order whose reservations were canceled against the final snapshot.
+func applyPendingExitUpdate(snapshot ledger.AccountSnapshot, update pendingExitUpdate) {
+	order := update.request.Order
+	held := pendingLot(snapshot, order, update.request.Instrument.ID).SignedSteps
+	order.Exit.VenueLimit = nil
+	order.NativeExitOrders = nil
+	// Desired is the original absolute goal, not a fresh reduction.
+	remaining := ledger.AbsSteps(held) - ledger.AbsSteps(order.Desired)
+	remaining = max(int64(0), min(remaining, order.Exit.QuantitySteps))
+	order.Exit.FilledSteps = order.Exit.QuantitySteps - remaining
+	order.Exit.ReservedSteps = 0
+	if update.expired {
+		order.Exit.State = ledger.Expired
+		order.Desired = held
+	}
 }
 
 func (b *SharedAccountBorrow) AdvancePendingProtections(ctx context.Context, requests []PendingProtectionRequest, quotes map[string]ledger.VisibleQuote, now int64) ([]PendingProtectionTrigger, error) {

@@ -103,14 +103,11 @@ func ReconstructChanPriceLevels(messages []ChanPriceLevelMessage, cutoffMS int64
 		} else {
 			levels[m.PriceTicks] = level
 		}
-		n, log := int64(len(bids)+len(asks)), int64(0)
+		n := int64(len(bids) + len(asks))
 		if n > int64(limits.MaxOrders) {
 			return ChanBookReport{}, errors.New("chan: price-level count bound")
 		}
-		for k := n; k > 1; k = (k + 1) / 2 {
-			log++
-		}
-		cost := n * (1 + log)
+		cost := chanBookWorkCost(n)
 		if cost > limits.MaxWork-work {
 			return ChanBookReport{}, errors.New("chan: price-level work bound")
 		}
@@ -151,48 +148,18 @@ func ReconstructChanOrderBook(messages []ChanBookMessage, cutoffMS int64, limits
 		} else if previous.Sequence == math.MaxUint64 || m.Sequence != previous.Sequence+1 || m.EventMS < previous.EventMS || m.Venue != out.Venue || m.Instrument != out.Instrument {
 			return ChanBookReport{}, errors.New("chan: order-book tape sequence/scope mismatch")
 		}
-		old, exists := active[m.OrderID]
-		switch m.Action {
-		case "add":
-			if seen[m.OrderID] || len(active) >= limits.MaxOrders {
-				return ChanBookReport{}, errors.New("chan: duplicate order ID or active-order bound")
-			}
-			active[m.OrderID], seen[m.OrderID] = m, true
-		case "cancel", "fill", "partial_fill":
-			if !exists || old.Owner != m.Owner || old.Side != m.Side || old.PriceTicks != m.PriceTicks || m.Quantity > old.Quantity || (m.Action == "fill" && m.Quantity != old.Quantity) || (m.Action == "partial_fill" && m.Quantity == old.Quantity) {
-				return ChanBookReport{}, errors.New("chan: unknown/mismatched order or invalid decrement")
-			}
-			old.Quantity -= m.Quantity
-			if old.Quantity == 0 {
-				delete(active, m.OrderID)
-			} else {
-				active[m.OrderID] = old
-			}
-		default:
-			return ChanBookReport{}, errors.New("chan: unknown order-book action")
+		if err := applyChanOrderAction(active, seen, m, limits.MaxOrders); err != nil {
+			return ChanBookReport{}, err
 		}
 		// n*(1+ceil(log2(n))) conservatively budgets aggregation and sorting.
-		n, log := int64(len(active)), int64(0)
-		for k := n; k > 1; k = (k + 1) / 2 {
-			log++
-		}
-		cost := n * (1 + log)
+		cost := chanBookWorkCost(int64(len(active)))
 		if cost > limits.MaxWork-work {
 			return ChanBookReport{}, errors.New("chan: order-book work bound")
 		}
 		work += cost
-		bids, asks := map[int64]ChanBookLevel{}, map[int64]ChanBookLevel{}
-		for _, order := range active {
-			levels := bids
-			if order.Side == "sell" {
-				levels = asks
-			}
-			level := levels[order.PriceTicks]
-			if order.Quantity > math.MaxInt64-level.Quantity {
-				return ChanBookReport{}, errors.New("chan: order-book level quantity overflow")
-			}
-			level.PriceTicks, level.Quantity, level.Orders = order.PriceTicks, level.Quantity+order.Quantity, level.Orders+1
-			levels[order.PriceTicks] = level
+		bids, asks, err := aggregateChanOrders(active)
+		if err != nil {
+			return ChanBookReport{}, err
 		}
 		available, received = max(available, m.AvailableMS), max(received, m.ReceivedMS)
 		out.Snapshots = append(out.Snapshots, ChanBookSnapshot{m.Sequence, m.EventMS, available, received, chanBookLevels(bids, true, limits.Depth), chanBookLevels(asks, false, limits.Depth), len(active)})
@@ -221,4 +188,57 @@ func chanBookLevels(levels map[int64]ChanBookLevel, bid bool, depth int) []ChanB
 
 func chanBookScales(limits ChanBookLimits) bool {
 	return limits.PriceTickSize > 0 && limits.QuantityLotSize > 0 && !math.IsNaN(limits.PriceTickSize) && !math.IsNaN(limits.QuantityLotSize) && !math.IsInf(limits.PriceTickSize, 0) && !math.IsInf(limits.QuantityLotSize, 0)
+}
+
+// chanBookWorkCost is n*(1+ceil(log2(n))), the conservative per-event scan/sort budget.
+func chanBookWorkCost(n int64) int64 {
+	log := int64(0)
+	for k := n; k > 1; k = (k + 1) / 2 {
+		log++
+	}
+	return n * (1 + log)
+}
+
+// applyChanOrderAction applies one add/cancel/fill/partial_fill message to the active-order set with strict
+// order-ID validation.
+func applyChanOrderAction(active map[string]ChanBookMessage, seen map[string]bool, m ChanBookMessage, maxOrders int) error {
+	old, exists := active[m.OrderID]
+	switch m.Action {
+	case "add":
+		if seen[m.OrderID] || len(active) >= maxOrders {
+			return errors.New("chan: duplicate order ID or active-order bound")
+		}
+		active[m.OrderID], seen[m.OrderID] = m, true
+	case "cancel", "fill", "partial_fill":
+		if !exists || old.Owner != m.Owner || old.Side != m.Side || old.PriceTicks != m.PriceTicks || m.Quantity > old.Quantity || (m.Action == "fill" && m.Quantity != old.Quantity) || (m.Action == "partial_fill" && m.Quantity == old.Quantity) {
+			return errors.New("chan: unknown/mismatched order or invalid decrement")
+		}
+		old.Quantity -= m.Quantity
+		if old.Quantity == 0 {
+			delete(active, m.OrderID)
+		} else {
+			active[m.OrderID] = old
+		}
+	default:
+		return errors.New("chan: unknown order-book action")
+	}
+	return nil
+}
+
+// aggregateChanOrders folds the active orders into per-price bid and ask levels.
+func aggregateChanOrders(active map[string]ChanBookMessage) (bids, asks map[int64]ChanBookLevel, err error) {
+	bids, asks = map[int64]ChanBookLevel{}, map[int64]ChanBookLevel{}
+	for _, order := range active {
+		levels := bids
+		if order.Side == "sell" {
+			levels = asks
+		}
+		level := levels[order.PriceTicks]
+		if order.Quantity > math.MaxInt64-level.Quantity {
+			return nil, nil, errors.New("chan: order-book level quantity overflow")
+		}
+		level.PriceTicks, level.Quantity, level.Orders = order.PriceTicks, level.Quantity+order.Quantity, level.Orders+1
+		levels[order.PriceTicks] = level
+	}
+	return bids, asks, nil
 }

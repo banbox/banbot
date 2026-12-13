@@ -214,7 +214,11 @@ func normalizeResidualStatArbSpec(spec ResidualStatArbSpec) (ResidualStatArbSpec
 	if !stats.IsFinite(spec.MaxHalfLife) || spec.MaxHalfLife < 0 || (spec.MaxHalfLife > 0 && spec.MaxHalfLife < spec.MinHalfLife) {
 		return spec, errors.New("runner: residual statarb max half-life must be finite, non-negative, and >= min half-life")
 	}
+	return normalizeResidualSignalSpec(spec)
+}
 
+// normalizeResidualSignalSpec validates the s-score thresholds, holding limit and weighting settings.
+func normalizeResidualSignalSpec(spec ResidualStatArbSpec) (ResidualStatArbSpec, error) {
 	if spec.EntryS == 0 {
 		spec.EntryS = 1.25
 	}
@@ -387,16 +391,38 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU fcore.Universe
 	if err != nil {
 		return nil, err
 	}
+	benchSIDs, benchSet, err := resolveResidualBenchmarks(spec, sidMap, unavailable)
+	if err != nil {
+		return nil, err
+	}
+	run := &residualRun{
+		spec:                spec,
+		sidMap:              sidMap,
+		benchSIDs:           benchSIDs,
+		benchSet:            benchSet,
+		allBenchUnavailable: spec.FactorModel == "benchmarks" && len(benchSIDs) == 0,
+		states:              map[int32]*residualAssetState{},
+	}
+	for _, sid := range nominalU.Investable {
+		run.getOrCreateState(sid)
+	}
+	for _, sid := range benchSIDs {
+		run.getOrCreateState(sid)
+	}
+	return run.build, nil
+}
+
+// resolveResidualBenchmarks maps the benchmark symbols of a "benchmarks" factor model to SIDs; benchmarks
+// listed in unavailable are skipped, any other missing one is an error.
+func resolveResidualBenchmarks(spec ResidualStatArbSpec, sidMap map[int32]string, unavailable map[string]string) ([]int32, map[int32]int, error) {
 	symToSID := make(map[string]int32, len(sidMap))
 	for sid, sym := range sidMap {
 		if prev, exists := symToSID[sym]; !exists || sid < prev {
 			symToSID[sym] = sid
 		}
 	}
-
 	var benchSIDs []int32
 	benchSet := map[int32]int{}
-	allBenchUnavailable := false
 	if spec.FactorModel == "benchmarks" {
 		for _, sym := range spec.Benchmarks {
 			sid, ok := symToSID[sym]
@@ -404,176 +430,195 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU fcore.Universe
 				if _, gone := unavailable[sym]; gone {
 					continue
 				}
-				return nil, fmt.Errorf("runner: residual statarb benchmark %q is missing from this run's universe", sym)
+				return nil, nil, fmt.Errorf("runner: residual statarb benchmark %q is missing from this run's universe", sym)
 			}
 			benchSet[sid] = len(benchSIDs)
 			benchSIDs = append(benchSIDs, sid)
 		}
-		if len(benchSIDs) == 0 {
-			allBenchUnavailable = true
-		}
 	}
+	return benchSIDs, benchSet, nil
+}
 
-	states := map[int32]*residualAssetState{}
-	getOrCreateState := func(sid int32) *residualAssetState {
-		if st, ok := states[sid]; ok {
-			return st
-		}
-		sym := sidMap[sid]
-		if sym == "" {
-			sym = fmt.Sprintf("sid:%d", sid)
-		}
-		st := &residualAssetState{
-			sid:     sid,
-			symbol:  sym,
-			retRing: make([]float64, spec.Window),
-		}
-		for i := range st.retRing {
-			st.retRing[i] = math.NaN()
-		}
-		states[sid] = st
+// residualRun is the per-run state of a residual stat-arb builder; build is the runner.PortfolioBuilder.
+type residualRun struct {
+	spec                ResidualStatArbSpec
+	sidMap              map[int32]string
+	benchSIDs           []int32
+	benchSet            map[int32]int
+	allBenchUnavailable bool
+	states              map[int32]*residualAssetState
+	prevDecisionNAV     float64
+	holdW               map[int32]float64
+	holdLP              map[int32]float64
+}
+
+func (r *residualRun) getOrCreateState(sid int32) *residualAssetState {
+	if st, ok := r.states[sid]; ok {
 		return st
 	}
-	for _, sid := range nominalU.Investable {
-		getOrCreateState(sid)
+	sym := r.sidMap[sid]
+	if sym == "" {
+		sym = fmt.Sprintf("sid:%d", sid)
 	}
-	for _, sid := range benchSIDs {
-		getOrCreateState(sid)
+	st := &residualAssetState{
+		sid:     sid,
+		symbol:  sym,
+		retRing: make([]float64, r.spec.Window),
+	}
+	for i := range st.retRing {
+		st.retRing[i] = math.NaN()
+	}
+	r.states[sid] = st
+	return st
+}
+
+func (r *residualRun) build(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+	spec, states := r.spec, r.states
+	navNow := target.Budget.NAV
+	if r.allBenchUnavailable {
+		target.Diagnostics = []fportfolio.Diagnostic{{Code: "residual-statarb-unavailable", Detail: "benchmark symbols have no data in the run window"}}
+		p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
+		return p, nil, err
 	}
 
-	var (
-		prevDecisionNAV float64
-		holdW           map[int32]float64
-		holdLP          map[int32]float64
-	)
+	investSet := make(map[int32]bool, len(universe.Investable))
+	for _, sid := range universe.Investable {
+		investSet[sid] = true
+		r.getOrCreateState(sid)
+	}
+	tradableSet := make(map[int32]bool, len(universe.Tradable))
+	for _, sid := range universe.Tradable {
+		tradableSet[sid] = true
+	}
+	values := frame.Values[pairsLogOutput]
 
-	build := func(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
-		navNow := target.Budget.NAV
-		if allBenchUnavailable {
-			target.Diagnostics = []fportfolio.Diagnostic{{Code: "residual-statarb-unavailable", Detail: "benchmark symbols have no data in the run window"}}
+	curLP := make(map[int32]float64, len(states))
+	droppedOpen, diags := r.observePrices(curLP, investSet, values)
+
+	// Collect sorted eligible Investable assets with a complete valid Window of 1-bar returns.
+	sortedInvest := slices.Clone(universe.Investable)
+	slices.SortFunc(sortedInvest, func(a, b int32) int {
+		sa, sb := states[a].symbol, states[b].symbol
+		if sa != sb {
+			return strings.Compare(sa, sb)
+		}
+		return int(a - b)
+	})
+	sortedInvest = slices.Compact(sortedInvest)
+
+	var eligible []*residualAssetWindow
+	for _, sid := range sortedInvest {
+		st := states[sid]
+		rets, sd, ok := st.extractWindowReturns(make([]float64, 0, spec.Window), spec.Window)
+		if !ok {
+			continue
+		}
+		eligible = append(eligible, &residualAssetWindow{st: st, returns: rets, std: sd})
+	}
+
+	factorReturns, numFactors, modelReady := r.fitFactorModel(eligible)
+	if !modelReady {
+		if droppedOpen {
+			r.holdW, r.holdLP = nil, nil
+			r.prevDecisionNAV = navNow
+			target.Diagnostics = slices.Clone(diags)
 			p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
 			return p, nil, err
 		}
+		return nil, append(diags, fportfolio.Diagnostic{Code: "residual-not-ready", Detail: "return window or factor model warming up"}), nil
+	}
 
-		investSet := make(map[int32]bool, len(universe.Investable))
-		for _, sid := range universe.Investable {
-			investSet[sid] = true
-			getOrCreateState(sid)
+	validOU := r.fitResiduals(eligible, factorReturns, numFactors)
+	r.stepSignals(eligible, validOU, sortedInvest, tradableSet)
+
+	idealW := computeNeutralResidualWeights(eligible, r.benchSIDs, states, tradableSet, numFactors, spec)
+	finalW := r.applyDriftBand(idealW, curLP, tradableSet, navNow, droppedOpen)
+
+	for sid, w := range finalW {
+		if math.Abs(w) <= 1e-15 {
+			delete(finalW, sid)
 		}
-		tradableSet := make(map[int32]bool, len(universe.Tradable))
-		for _, sid := range universe.Tradable {
-			tradableSet[sid] = true
+	}
+	if len(finalW) > 0 {
+		r.holdW = make(map[int32]float64, len(finalW))
+		r.holdLP = make(map[int32]float64, len(finalW))
+		for sid, w := range finalW {
+			r.holdW[sid] = w
+			r.holdLP[sid] = curLP[sid]
 		}
-		values := frame.Values[pairsLogOutput]
+	} else {
+		r.holdW, r.holdLP = nil, nil
+	}
+	r.prevDecisionNAV = navNow
+	target.Diagnostics = slices.Clone(diags)
+	p, err := fportfolio.NewTargetPortfolio(target, finalW)
+	return p, nil, err
+}
 
-		allKnown := make([]int32, 0, len(states))
-		for sid := range states {
-			allKnown = append(allKnown, sid)
+// observePrices feeds this bar's log prices (or a missing marker) into every known asset in SID order and
+// force-exits positions whose asset left Investable or lost valid data. Valid log prices are written to curLP; it
+// returns whether any open position was dropped and the diagnostics.
+func (r *residualRun) observePrices(curLP map[int32]float64, investSet map[int32]bool, values map[int32]fcore.Numeric) (bool, []fportfolio.Diagnostic) {
+	spec, states := r.spec, r.states
+	allKnown := make([]int32, 0, len(states))
+	for sid := range states {
+		allKnown = append(allKnown, sid)
+	}
+	sort.Slice(allKnown, func(i, j int) bool { return allKnown[i] < allKnown[j] })
+
+	var diags []fportfolio.Diagnostic
+	droppedOpen := false
+	for _, sid := range allKnown {
+		st := states[sid]
+		st.prevPos = st.pos
+		_, isBench := r.benchSet[sid]
+		inInvest := investSet[sid]
+		v, ok := values[sid]
+		validLP := ok && v.Validity == fcore.Valid && stats.IsFinite(v.Value)
+		if validLP && (inInvest || isBench) {
+			curLP[sid] = v.Value
+			st.observeLogPrice(v.Value, spec.Window)
+		} else {
+			st.observeMissing(spec.Window)
 		}
-		sort.Slice(allKnown, func(i, j int) bool { return allKnown[i] < allKnown[j] })
-
-		var diags []fportfolio.Diagnostic
-		curLP := make(map[int32]float64, len(allKnown))
-		droppedOpen := false
-		for _, sid := range allKnown {
-			st := states[sid]
-			st.prevPos = st.pos
-			_, isBench := benchSet[sid]
-			inInvest := investSet[sid]
-			v, ok := values[sid]
-			validLP := ok && v.Validity == fcore.Valid && stats.IsFinite(v.Value)
-			if validLP && (inInvest || isBench) {
-				curLP[sid] = v.Value
-				st.observeLogPrice(v.Value, spec.Window)
-			} else {
-				st.observeMissing(spec.Window)
-			}
-			// Force-exit immediately if an asset leaves Investable or loses valid price data.
-			if st.pos != 0 && (!inInvest || !validLP) {
-				st.resetPosition()
-				droppedOpen = true
-				diags = append(diags, fportfolio.Diagnostic{Code: "residual-closed-missing-asset", Detail: st.symbol})
-			}
+		// Force-exit immediately if an asset leaves Investable or loses valid price data.
+		if st.pos != 0 && (!inInvest || !validLP) {
+			st.resetPosition()
+			droppedOpen = true
+			diags = append(diags, fportfolio.Diagnostic{Code: "residual-closed-missing-asset", Detail: st.symbol})
 		}
+	}
+	return droppedOpen, diags
+}
 
-		// Collect sorted eligible Investable assets with a complete valid Window of 1-bar returns.
-		sortedInvest := slices.Clone(universe.Investable)
-		slices.SortFunc(sortedInvest, func(a, b int32) int {
-			sa, sb := states[a].symbol, states[b].symbol
-			if sa != sb {
-				return strings.Compare(sa, sb)
-			}
-			return int(a - b)
-		})
-		sortedInvest = slices.Compact(sortedInvest)
-
-		var eligible []*residualAssetWindow
-		for _, sid := range sortedInvest {
-			st := states[sid]
-			rets, sd, ok := st.extractWindowReturns(make([]float64, 0, spec.Window), spec.Window)
-			if !ok {
-				continue
-			}
-			eligible = append(eligible, &residualAssetWindow{st: st, returns: rets, std: sd})
-		}
-
-		var (
-			factorReturns [][]float64 // Window x K
-			numFactors    int
-			modelReady    bool
-		)
-
-		switch spec.FactorModel {
-		case "pca":
-			if len(eligible) >= 2 {
-				k := min(spec.NumFactors, len(eligible)-1)
-				rows := make([][]float64, spec.Window)
-				for t := range spec.Window {
-					row := make([]float64, len(eligible))
-					for j, aw := range eligible {
-						row[j] = aw.returns[t]
-					}
-					rows[t] = row
+// fitFactorModel builds the Window x K factor return matrix for the configured model (PCA over the eligible
+// assets, or the benchmark return series) and reports whether the model is ready.
+func (r *residualRun) fitFactorModel(eligible []*residualAssetWindow) (factorReturns [][]float64, numFactors int, modelReady bool) {
+	spec := r.spec
+	switch spec.FactorModel {
+	case "pca":
+		if len(eligible) >= 2 {
+			k := min(spec.NumFactors, len(eligible)-1)
+			rows := make([][]float64, spec.Window)
+			for t := range spec.Window {
+				row := make([]float64, len(eligible))
+				for j, aw := range eligible {
+					row[j] = aw.returns[t]
 				}
-				pca, err := stat.FitPCA(rows, k, true)
-				if err == nil && len(pca.Loadings) == k {
-					numFactors = k
-					factorReturns = make([][]float64, spec.Window)
-					for t := range spec.Window {
-						fr := make([]float64, k)
-						for c := range k {
-							var sum float64
-							for j, aw := range eligible {
-								sum += (pca.Loadings[c][j] / aw.std) * aw.returns[t]
-							}
-							fr[c] = sum
-						}
-						factorReturns[t] = fr
-					}
-					modelReady = true
-				}
+				rows[t] = row
 			}
-
-		case "benchmarks":
-			var activeBench []int32
-			var benchRets [][]float64
-			for _, bsid := range benchSIDs {
-				st := states[bsid]
-				rets, _, ok := st.extractWindowReturns(make([]float64, 0, spec.Window), spec.Window)
-				if !ok {
-					activeBench = nil
-					break
-				}
-				activeBench = append(activeBench, bsid)
-				benchRets = append(benchRets, rets)
-			}
-			if len(activeBench) > 0 && len(eligible) >= 1 {
-				numFactors = len(activeBench)
+			pca, err := stat.FitPCA(rows, k, true)
+			if err == nil && len(pca.Loadings) == k {
+				numFactors = k
 				factorReturns = make([][]float64, spec.Window)
 				for t := range spec.Window {
-					fr := make([]float64, numFactors)
-					for c := range numFactors {
-						fr[c] = benchRets[c][t]
+					fr := make([]float64, k)
+					for c := range k {
+						var sum float64
+						for j, aw := range eligible {
+							sum += (pca.Loadings[c][j] / aw.std) * aw.returns[t]
+						}
+						fr[c] = sum
 					}
 					factorReturns[t] = fr
 				}
@@ -581,204 +626,214 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU fcore.Universe
 			}
 		}
 
-		if !modelReady {
-			if droppedOpen {
-				holdW, holdLP = nil, nil
-				prevDecisionNAV = navNow
-				target.Diagnostics = slices.Clone(diags)
-				p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
-				return p, nil, err
+	case "benchmarks":
+		var activeBench []int32
+		var benchRets [][]float64
+		for _, bsid := range r.benchSIDs {
+			st := r.states[bsid]
+			rets, _, ok := st.extractWindowReturns(make([]float64, 0, spec.Window), spec.Window)
+			if !ok {
+				activeBench = nil
+				break
 			}
-			return nil, append(diags, fportfolio.Diagnostic{Code: "residual-not-ready", Detail: "return window or factor model warming up"}), nil
+			activeBench = append(activeBench, bsid)
+			benchRets = append(benchRets, rets)
 		}
-
-		// Regress each eligible asset's return series on [1, F_1, ..., F_K] via risk.LeastSquares.
-		design := make([][]float64, spec.Window)
-		for t := range spec.Window {
-			row := make([]float64, 1+numFactors)
-			row[0] = 1.0
-			copy(row[1:], factorReturns[t])
-			design[t] = row
-		}
-
-		cumBuf := make([]float64, spec.OUWindow)
-		var validOU []*residualAssetWindow
-		for _, aw := range eligible {
-			if bIdx, isBench := benchSet[aw.st.sid]; isBench && spec.FactorModel == "benchmarks" {
-				aw.betas = make([]float64, numFactors)
-				if bIdx < numFactors {
-					aw.betas[bIdx] = 1.0
-				}
-				aw.eps = make([]float64, spec.Window)
-				continue
-			}
-			coef, _, err := risk.LeastSquares(design, aw.returns, nil)
-			if err != nil || len(coef) != 1+numFactors {
-				continue
-			}
-			aw.betas = slices.Clone(coef[1:])
-			aw.eps = make([]float64, spec.Window)
+		if len(activeBench) > 0 && len(eligible) >= 1 {
+			numFactors = len(activeBench)
+			factorReturns = make([][]float64, spec.Window)
 			for t := range spec.Window {
-				fit := coef[0]
+				fr := make([]float64, numFactors)
 				for c := range numFactors {
-					fit += aw.betas[c] * factorReturns[t][c]
+					fr[c] = benchRets[c][t]
 				}
-				aw.eps[t] = aw.returns[t] - fit
+				factorReturns[t] = fr
 			}
-			start := spec.Window - spec.OUWindow
-			var acc float64
-			for m := range spec.OUWindow {
-				acc += aw.eps[start+m]
-				cumBuf[m] = acc
-			}
-			ou, err := stat.FitOU(cumBuf)
-			if err != nil || !stats.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 || ou.DiscreteHalfLife > 1e6 {
-				continue
-			}
-			phi := 1 + ou.Slope
-			denom := 1 - phi*phi
-			if denom <= 1e-12 {
-				continue
-			}
-			sigmaEq := ou.InnovationStd / math.Sqrt(denom)
-			rawDiff := cumBuf[spec.OUWindow-1] - ou.Equilibrium
-			if !stats.IsFinite(sigmaEq) || sigmaEq <= 1e-12 || !stats.IsFinite(rawDiff) {
-				continue
-			}
-			aw.rawDiff = rawDiff
-			aw.sigmaEq = sigmaEq
-			aw.ouValid = true
-			hlOK := (spec.MinHalfLife <= 0 || ou.DiscreteHalfLife >= spec.MinHalfLife) &&
-				(spec.MaxHalfLife <= 0 || ou.DiscreteHalfLife <= spec.MaxHalfLife)
-			aw.hlValid = hlOK
-			validOU = append(validOU, aw)
+			modelReady = true
 		}
+	}
+	return factorReturns, numFactors, modelReady
+}
 
-		// Centered Avellaneda-Lee s-score: center (X_{i,last} - m_eq) across the cross-section when >= 2 OU assets exist.
-		var meanRawDiff float64
-		if len(validOU) >= 2 {
-			for _, aw := range validOU {
-				meanRawDiff += aw.rawDiff / float64(len(validOU))
+// fitResiduals regresses each eligible asset's returns on [1, F_1..F_K], fits an OU process to the cumulative
+// residuals and returns the assets with a usable OU fit.
+func (r *residualRun) fitResiduals(eligible []*residualAssetWindow, factorReturns [][]float64, numFactors int) []*residualAssetWindow {
+	spec := r.spec
+	design := make([][]float64, spec.Window)
+	for t := range spec.Window {
+		row := make([]float64, 1+numFactors)
+		row[0] = 1.0
+		copy(row[1:], factorReturns[t])
+		design[t] = row
+	}
+
+	cumBuf := make([]float64, spec.OUWindow)
+	var validOU []*residualAssetWindow
+	for _, aw := range eligible {
+		if bIdx, isBench := r.benchSet[aw.st.sid]; isBench && spec.FactorModel == "benchmarks" {
+			aw.betas = make([]float64, numFactors)
+			if bIdx < numFactors {
+				aw.betas[bIdx] = 1.0
 			}
+			aw.eps = make([]float64, spec.Window)
+			continue
 		}
+		coef, _, err := risk.LeastSquares(design, aw.returns, nil)
+		if err != nil || len(coef) != 1+numFactors {
+			continue
+		}
+		aw.betas = slices.Clone(coef[1:])
+		aw.eps = make([]float64, spec.Window)
+		for t := range spec.Window {
+			fit := coef[0]
+			for c := range numFactors {
+				fit += aw.betas[c] * factorReturns[t][c]
+			}
+			aw.eps[t] = aw.returns[t] - fit
+		}
+		start := spec.Window - spec.OUWindow
+		var acc float64
+		for m := range spec.OUWindow {
+			acc += aw.eps[start+m]
+			cumBuf[m] = acc
+		}
+		ou, err := stat.FitOU(cumBuf)
+		if err != nil || !stats.IsFinite(ou.DiscreteHalfLife) || ou.DiscreteHalfLife <= 0 || ou.DiscreteHalfLife > 1e6 {
+			continue
+		}
+		phi := 1 + ou.Slope
+		denom := 1 - phi*phi
+		if denom <= 1e-12 {
+			continue
+		}
+		sigmaEq := ou.InnovationStd / math.Sqrt(denom)
+		rawDiff := cumBuf[spec.OUWindow-1] - ou.Equilibrium
+		if !stats.IsFinite(sigmaEq) || sigmaEq <= 1e-12 || !stats.IsFinite(rawDiff) {
+			continue
+		}
+		aw.rawDiff = rawDiff
+		aw.sigmaEq = sigmaEq
+		aw.ouValid = true
+		hlOK := (spec.MinHalfLife <= 0 || ou.DiscreteHalfLife >= spec.MinHalfLife) &&
+			(spec.MaxHalfLife <= 0 || ou.DiscreteHalfLife <= spec.MaxHalfLife)
+		aw.hlValid = hlOK
+		validOU = append(validOU, aw)
+	}
+	return validOU
+}
 
-		eligibleBySID := make(map[int32]*residualAssetWindow, len(eligible))
-		for _, aw := range eligible {
-			eligibleBySID[aw.st.sid] = aw
-			st := aw.st
-			canTrade := tradableSet[st.sid]
-			if aw.ouValid {
-				centeredDiff := aw.rawDiff - meanRawDiff
-				sScore := centeredDiff / aw.sigmaEq
-				st.lastSigmaEq = aw.sigmaEq
-				allowEntry := canTrade && aw.hlValid
-				prev := st.pos
-				stepResidualBand(st, sScore, true, allowEntry, spec)
-				if st.pos != 0 && prev == 0 {
-					st.frozenEquilOff = aw.eps[spec.Window-1] // keep latest scale
-					st.frozenSigmaEq = aw.sigmaEq
+// stepSignals advances every asset's s-score band state: eligible assets with an OU fit use the centered
+// Avellaneda-Lee s-score, open positions without one fall back to the accumulated residual, and Investable
+// assets without a complete window only enforce their exit rules.
+func (r *residualRun) stepSignals(eligible, validOU []*residualAssetWindow, sortedInvest []int32, tradableSet map[int32]bool) {
+	spec := r.spec
+	// Centered Avellaneda-Lee s-score: center (X_{i,last} - m_eq) across the cross-section when >= 2 OU assets exist.
+	var meanRawDiff float64
+	if len(validOU) >= 2 {
+		for _, aw := range validOU {
+			meanRawDiff += aw.rawDiff / float64(len(validOU))
+		}
+	}
+
+	eligibleBySID := make(map[int32]*residualAssetWindow, len(eligible))
+	for _, aw := range eligible {
+		eligibleBySID[aw.st.sid] = aw
+		st := aw.st
+		canTrade := tradableSet[st.sid]
+		if aw.ouValid {
+			centeredDiff := aw.rawDiff - meanRawDiff
+			sScore := centeredDiff / aw.sigmaEq
+			st.lastSigmaEq = aw.sigmaEq
+			allowEntry := canTrade && aw.hlValid
+			prev := st.pos
+			stepResidualBand(st, sScore, true, allowEntry, spec)
+			if st.pos != 0 && prev == 0 {
+				st.frozenEquilOff = aw.eps[spec.Window-1] // keep latest scale
+				st.frozenSigmaEq = aw.sigmaEq
+			}
+		} else if st.pos != 0 {
+			// Still enforce MaxHoldBars when an open position's rolling OU fit turns non-reverting;
+			// if it holds no valid OU equilibrium anymore, evaluate stop/exit on accumulated residual vs entry scale.
+			var fallbackS float64
+			hasFB := false
+			if st.frozenSigmaEq > 1e-12 && len(aw.eps) == spec.Window {
+				var cum float64
+				for m := spec.Window - spec.OUWindow; m < spec.Window; m++ {
+					cum += aw.eps[m]
 				}
-			} else if st.pos != 0 {
-				// Still enforce MaxHoldBars when an open position's rolling OU fit turns non-reverting;
-				// if it holds no valid OU equilibrium anymore, evaluate stop/exit on accumulated residual vs entry scale.
-				var fallbackS float64
-				hasFB := false
-				if st.frozenSigmaEq > 1e-12 && len(aw.eps) == spec.Window {
-					var cum float64
-					for m := spec.Window - spec.OUWindow; m < spec.Window; m++ {
-						cum += aw.eps[m]
-					}
-					fallbackS = cum / st.frozenSigmaEq
-					hasFB = stats.IsFinite(fallbackS)
-				}
-				stepResidualBand(st, fallbackS, hasFB, false, spec)
+				fallbackS = cum / st.frozenSigmaEq
+				hasFB = stats.IsFinite(fallbackS)
+			}
+			stepResidualBand(st, fallbackS, hasFB, false, spec)
+		}
+	}
+
+	// Step any Investable asset that had pos != 0 but lacked a complete return window (e.g. temporary gap).
+	for _, sid := range sortedInvest {
+		if _, ok := eligibleBySID[sid]; ok {
+			continue
+		}
+		st := r.states[sid]
+		if st.pos != 0 {
+			stepResidualBand(st, 0, false, false, spec)
+		}
+	}
+}
+
+// applyDriftBand returns the previous holdings drifted to the current prices instead of idealW when all active
+// positions are unchanged, all held instruments remain valid and tradable, and the L1 distance stays inside
+// DriftBand; otherwise it returns idealW.
+func (r *residualRun) applyDriftBand(idealW map[int32]float64, curLP map[int32]float64, tradableSet map[int32]bool, navNow float64, droppedOpen bool) map[int32]float64 {
+	spec, holdW, holdLP := r.spec, r.holdW, r.holdLP
+	finalW := idealW
+	if spec.DriftBand > 0 && len(holdW) > 0 && len(idealW) > 0 && r.prevDecisionNAV > 0 && navNow > 0 && !droppedOpen {
+		sameSignals := true
+		for _, st := range r.states {
+			if st.pos != st.prevPos {
+				sameSignals = false
+				break
 			}
 		}
-
-		// Step any Investable asset that had pos != 0 but lacked a complete return window (e.g. temporary gap).
-		for _, sid := range sortedInvest {
-			if _, ok := eligibleBySID[sid]; ok {
-				continue
-			}
-			st := states[sid]
-			if st.pos != 0 {
-				stepResidualBand(st, 0, false, false, spec)
-			}
-		}
-
-		idealW := computeNeutralResidualWeights(eligible, benchSIDs, states, tradableSet, numFactors, spec)
-		finalW := idealW
-
-		// Apply DriftBand when all active positions are unchanged and all held instruments remain valid & tradable.
-		if spec.DriftBand > 0 && len(holdW) > 0 && len(idealW) > 0 && prevDecisionNAV > 0 && navNow > 0 && !droppedOpen {
-			sameSignals := true
-			for _, st := range states {
-				if st.pos != st.prevPos {
-					sameSignals = false
+		if sameSignals {
+			preW := make(map[int32]float64, len(holdW))
+			okDrift := true
+			var preGross float64
+			for sid, hw := range holdW {
+				lpNow, ok1 := curLP[sid]
+				lpPrev, ok2 := holdLP[sid]
+				if !ok1 || !ok2 || !tradableSet[sid] {
+					okDrift = false
 					break
 				}
-			}
-			if sameSignals {
-				preW := make(map[int32]float64, len(holdW))
-				okDrift := true
-				var preGross float64
-				for sid, hw := range holdW {
-					lpNow, ok1 := curLP[sid]
-					lpPrev, ok2 := holdLP[sid]
-					if !ok1 || !ok2 || !tradableSet[sid] {
-						okDrift = false
-						break
-					}
-					r := math.Exp(lpNow - lpPrev)
-					if !stats.IsFinite(r) {
-						okDrift = false
-						break
-					}
-					pw := hw * (prevDecisionNAV / navNow) * r
-					preW[sid] = pw
-					preGross += math.Abs(pw)
+				rr := math.Exp(lpNow - lpPrev)
+				if !stats.IsFinite(rr) {
+					okDrift = false
+					break
 				}
-				if okDrift && preGross <= 1.0+1e-12 {
-					allSIDs := make(map[int32]bool, len(idealW)+len(preW))
-					for sid := range idealW {
-						allSIDs[sid] = true
-					}
-					for sid := range preW {
-						allSIDs[sid] = true
-					}
-					var l1 float64
-					for sid := range allSIDs {
-						l1 += math.Abs(idealW[sid] - preW[sid])
-					}
-					if l1 < spec.DriftBand {
-						// Re-project onto exact dollar/factor neutrality if tiny price drift accumulated, or keep preW inside DriftBand.
-						finalW = preW
-					}
+				pw := hw * (r.prevDecisionNAV / navNow) * rr
+				preW[sid] = pw
+				preGross += math.Abs(pw)
+			}
+			if okDrift && preGross <= 1.0+1e-12 {
+				allSIDs := make(map[int32]bool, len(idealW)+len(preW))
+				for sid := range idealW {
+					allSIDs[sid] = true
+				}
+				for sid := range preW {
+					allSIDs[sid] = true
+				}
+				var l1 float64
+				for sid := range allSIDs {
+					l1 += math.Abs(idealW[sid] - preW[sid])
+				}
+				if l1 < spec.DriftBand {
+					// Re-project onto exact dollar/factor neutrality if tiny price drift accumulated, or keep preW inside DriftBand.
+					finalW = preW
 				}
 			}
 		}
-
-		for sid, w := range finalW {
-			if math.Abs(w) <= 1e-15 {
-				delete(finalW, sid)
-			}
-		}
-		if len(finalW) > 0 {
-			holdW = make(map[int32]float64, len(finalW))
-			holdLP = make(map[int32]float64, len(finalW))
-			for sid, w := range finalW {
-				holdW[sid] = w
-				holdLP[sid] = curLP[sid]
-			}
-		} else {
-			holdW, holdLP = nil, nil
-		}
-		prevDecisionNAV = navNow
-		target.Diagnostics = slices.Clone(diags)
-		p, err := fportfolio.NewTargetPortfolio(target, finalW)
-		return p, nil, err
 	}
-	return build, nil
+	return finalW
 }
 
 type neutralCarrier struct {

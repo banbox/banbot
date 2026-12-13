@@ -316,7 +316,7 @@ func TestReportWorkerPersistentCashMismatchFreezesAndStops(t *testing.T) {
 	rig.wake()
 	rig.assertHealthy("baseline")
 	before, _ := rig.fake.counts()
-	if err := rig.fake.ApplyCash(dnum.NewFromInt(7)); err != nil { // external change, no funding record
+	if err := rig.fake.ApplyCash(context.Background(), dnum.NewFromInt(7)); err != nil { // external change, no funding record
 		t.Fatal(err)
 	}
 	rig.wake()
@@ -371,7 +371,7 @@ func TestReportWorkerFundingFetchedOnDemandAfterCashChange(t *testing.T) {
 	}
 	rig.assertHealthy("baseline")
 	rig.fake.Set(func() { pendingFunding = intentPrice("5") })
-	if err := rig.fake.ApplyCash(intentPrice("5")); err != nil { // venue pays the settlement
+	if err := rig.fake.ApplyCash(context.Background(), intentPrice("5")); err != nil { // venue pays the settlement
 		t.Fatal(err)
 	}
 	rig.wake()

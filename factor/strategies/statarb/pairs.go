@@ -651,77 +651,17 @@ func checkPairEntryAllowed(
 		}
 	}
 
-	hlVal := math.NaN()
-	if gates.enableHalfLife || gates.entryFilter != nil {
-		if seriesOK && len(series) >= 4 {
-			if ou, err := stat.FitOU(series); err == nil && stats.IsFinite(ou.DiscreteHalfLife) && ou.DiscreteHalfLife > 0 {
-				hlVal = ou.DiscreteHalfLife
-			}
-		}
-		if gates.enableHalfLife {
-			if !stats.IsFinite(hlVal) {
-				return false
-			}
-			if gates.minHalfLife > 0 && hlVal < gates.minHalfLife {
-				return false
-			}
-			if gates.maxHalfLife > 0 && hlVal > gates.maxHalfLife {
-				return false
-			}
-		}
+	hlVal, ok := gateHalfLife(gates, series, seriesOK)
+	if !ok {
+		return false
 	}
-
-	hurstVal := math.NaN()
-	if gates.minHurst > 0 || gates.maxHurst > 0 || gates.entryFilter != nil {
-		if seriesOK && len(series) >= 8 {
-			if h, err := stat.HurstExponent(series); err == nil && stats.IsFinite(h) {
-				hurstVal = h
-			}
-		}
-		if gates.minHurst > 0 || gates.maxHurst > 0 {
-			if !stats.IsFinite(hurstVal) {
-				return false
-			}
-			if gates.minHurst > 0 && hurstVal < gates.minHurst {
-				return false
-			}
-			if gates.maxHurst > 0 && hurstVal > gates.maxHurst {
-				return false
-			}
-		}
+	hurstVal, ok := gateHurst(gates, series, seriesOK)
+	if !ok {
+		return false
 	}
-
-	rsiVal := math.NaN()
-	rsiPeriod := gates.spreadRSIPeriod
-	if rsiPeriod == 0 && gates.entryFilter != nil && seriesOK && len(series) >= 15 {
-		rsiPeriod = 14
-	}
-	if rsiPeriod > 0 {
-		if seriesOK && len(series) >= rsiPeriod+1 {
-			if r, err := stat.WilderRSI(series, rsiPeriod); err == nil && stats.IsFinite(r) {
-				rsiVal = r
-			}
-		}
-		if gates.spreadRSIPeriod > 0 {
-			if !stats.IsFinite(rsiVal) {
-				return false
-			}
-			if gates.band.Mode == stat.BandModeMomentum {
-				if proposed > 0 && gates.spreadRSIUpper > 0 && rsiVal < gates.spreadRSIUpper {
-					return false
-				}
-				if proposed < 0 && gates.spreadRSILower > 0 && rsiVal > gates.spreadRSILower {
-					return false
-				}
-			} else {
-				if proposed < 0 && gates.spreadRSIUpper > 0 && rsiVal < gates.spreadRSIUpper {
-					return false
-				}
-				if proposed > 0 && gates.spreadRSILower > 0 && rsiVal > gates.spreadRSILower {
-					return false
-				}
-			}
-		}
+	rsiVal, ok := gateSpreadRSI(gates, series, seriesOK, proposed)
+	if !ok {
+		return false
 	}
 
 	if gates.entryFilter != nil {
@@ -746,6 +686,93 @@ func checkPairEntryAllowed(
 		}
 	}
 	return true
+}
+
+// gateHalfLife returns the fitted OU half-life of the spread window (NaN when unavailable) and whether the
+// half-life gate passes.
+func gateHalfLife(gates pairGateConfig, series []float64, seriesOK bool) (float64, bool) {
+	hlVal := math.NaN()
+	if gates.enableHalfLife || gates.entryFilter != nil {
+		if seriesOK && len(series) >= 4 {
+			if ou, err := stat.FitOU(series); err == nil && stats.IsFinite(ou.DiscreteHalfLife) && ou.DiscreteHalfLife > 0 {
+				hlVal = ou.DiscreteHalfLife
+			}
+		}
+		if gates.enableHalfLife {
+			if !stats.IsFinite(hlVal) {
+				return hlVal, false
+			}
+			if gates.minHalfLife > 0 && hlVal < gates.minHalfLife {
+				return hlVal, false
+			}
+			if gates.maxHalfLife > 0 && hlVal > gates.maxHalfLife {
+				return hlVal, false
+			}
+		}
+	}
+	return hlVal, true
+}
+
+// gateHurst returns the Hurst exponent of the spread window (NaN when unavailable) and whether the Hurst gate passes.
+func gateHurst(gates pairGateConfig, series []float64, seriesOK bool) (float64, bool) {
+	hurstVal := math.NaN()
+	if gates.minHurst > 0 || gates.maxHurst > 0 || gates.entryFilter != nil {
+		if seriesOK && len(series) >= 8 {
+			if h, err := stat.HurstExponent(series); err == nil && stats.IsFinite(h) {
+				hurstVal = h
+			}
+		}
+		if gates.minHurst > 0 || gates.maxHurst > 0 {
+			if !stats.IsFinite(hurstVal) {
+				return hurstVal, false
+			}
+			if gates.minHurst > 0 && hurstVal < gates.minHurst {
+				return hurstVal, false
+			}
+			if gates.maxHurst > 0 && hurstVal > gates.maxHurst {
+				return hurstVal, false
+			}
+		}
+	}
+	return hurstVal, true
+}
+
+// gateSpreadRSI returns the Wilder RSI of the spread window (NaN when unavailable) and whether the RSI gate
+// passes for the proposed side.
+func gateSpreadRSI(gates pairGateConfig, series []float64, seriesOK bool, proposed int) (float64, bool) {
+	rsiVal := math.NaN()
+	rsiPeriod := gates.spreadRSIPeriod
+	if rsiPeriod == 0 && gates.entryFilter != nil && seriesOK && len(series) >= 15 {
+		rsiPeriod = 14
+	}
+	if rsiPeriod > 0 {
+		if seriesOK && len(series) >= rsiPeriod+1 {
+			if r, err := stat.WilderRSI(series, rsiPeriod); err == nil && stats.IsFinite(r) {
+				rsiVal = r
+			}
+		}
+		if gates.spreadRSIPeriod > 0 {
+			if !stats.IsFinite(rsiVal) {
+				return rsiVal, false
+			}
+			if gates.band.Mode == stat.BandModeMomentum {
+				if proposed > 0 && gates.spreadRSIUpper > 0 && rsiVal < gates.spreadRSIUpper {
+					return rsiVal, false
+				}
+				if proposed < 0 && gates.spreadRSILower > 0 && rsiVal > gates.spreadRSILower {
+					return rsiVal, false
+				}
+			} else {
+				if proposed < 0 && gates.spreadRSIUpper > 0 && rsiVal < gates.spreadRSIUpper {
+					return rsiVal, false
+				}
+				if proposed > 0 && gates.spreadRSILower > 0 && rsiVal > gates.spreadRSILower {
+					return rsiVal, false
+				}
+			}
+		}
+	}
+	return rsiVal, true
 }
 
 // waterFillGross distributes remaining across the active slots in proportion to inv, clipping any slot whose
@@ -942,6 +969,28 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 		return nil, nil, err
 	}
 	gates := spec.gateConfig()
+	states, err := newPairStates(spec, gates, sidMap, unavailable)
+	if err != nil {
+		return nil, nil, err
+	}
+	tracker := &pairsTracker{states: states, names: spec.Pairs}
+	tracker.resetStats()
+	availCount := 0
+	for _, st := range states {
+		if st.unavailable == "" {
+			availCount++
+		}
+	}
+	run := &pairsRun{
+		spec: spec, gates: gates, spotSIDs: spotSIDs, states: states, tracker: tracker,
+		availCount: availCount, allUnavailable: availCount == 0,
+	}
+	return run.build, tracker, nil
+}
+
+// newPairStates resolves every configured pair against the run's universe. A pair with a leg that is neither in
+// the universe nor in unavailable is an error; one with unavailable legs becomes a skipped placeholder state.
+func newPairStates(spec PairsSpec, gates pairGateConfig, sidMap map[int32]string, unavailable map[string]string) ([]*pairState, error) {
 	sids := make(map[string]int32, len(sidMap))
 	for sid, symbol := range sidMap {
 		sids[symbol] = sid
@@ -960,7 +1009,7 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 			}
 			for _, sym := range missing {
 				if _, gone := unavailable[sym]; !gone {
-					return nil, nil, fmt.Errorf("runner: pair %s/%s has a symbol missing from this run's universe", pair.Y, pair.X)
+					return nil, fmt.Errorf("runner: pair %s/%s has a symbol missing from this run's universe", pair.Y, pair.X)
 				}
 			}
 			states[i] = &pairState{y: -1, x: -1, unavailable: strings.Join(missing, ",")}
@@ -968,230 +1017,272 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 		}
 		ps, err := newPairState(y, x, gates, spec.KalmanDelta, spec.KalmanVe)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		states[i] = &ps
 	}
-	tracker := &pairsTracker{states: states, names: spec.Pairs}
-	tracker.resetStats()
-	availCount := 0
-	for _, st := range states {
-		if st.unavailable == "" {
-			availCount++
-		}
+	return states, nil
+}
+
+// pairsRun is the per-run state of a tracked pairs builder; build is the runner.PortfolioBuilder.
+type pairsRun struct {
+	spec            PairsSpec
+	gates           pairGateConfig
+	spotSIDs        map[int32]bool
+	states          []*pairState
+	tracker         *pairsTracker
+	availCount      int
+	allUnavailable  bool
+	prevDecisionNAV float64
+}
+
+// pairsBar is the scratch state of one decision.
+type pairsBar struct {
+	decision int64
+	values   map[int32]fcore.Numeric
+	navPrev  float64
+	diags    []fportfolio.Diagnostic
+	ready    bool
+}
+
+func (r *pairsRun) build(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+	tradable := make(map[int32]bool, len(universe.Tradable))
+	for _, sid := range universe.Tradable {
+		tradable[sid] = true
 	}
-	allUnavailable := availCount == 0
-	var prevDecisionNAV float64
-	build := func(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
-		tradable := make(map[int32]bool, len(universe.Tradable))
-		for _, sid := range universe.Tradable {
-			tradable[sid] = true
-		}
-		values := frame.Values[pairsLogOutput]
-		var diags []fportfolio.Diagnostic
-		ready := false
-		navPrev := tracker.lastNAV
-		navNow := target.Budget.NAV
-		tracker.lastNAV = navNow
-		tracker.lastMS = frame.DecisionTime
-		if allUnavailable {
-			// No pair can trade in this run: an explicit flat target at every decision (equity stays at the initial value).
-			target.Diagnostics = []fportfolio.Diagnostic{{Code: "pairs-all-unavailable", Detail: "every pair has a leg without data in the run window"}}
-			p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
-			return p, nil, err
-		}
-		for pairIdx, st := range states {
-			st.prevPos = st.pos
-			st.curOK = false
-			if st.unavailable != "" {
-				continue
-			}
-			ly, okY := values[st.y]
-			lx, okX := values[st.x]
-			if !okY || !okX || ly.Validity != fcore.Valid || lx.Validity != fcore.Valid {
-				if st.corr != nil {
-					st.corr.ResetPrev()
-				}
-				diags = append(diags, fportfolio.Diagnostic{Code: "pair-input-missing", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-				st.stats.paused++
-				st.stats.prevOK = false
-				if st.pos != 0 {
-					st.stats.closeEpisode(frame.DecisionTime, 0, "leg_missing")
-					// 067: a leg has no data this period (PIT universe drop / delisting): close the pair and pause it;
-					// it may reopen when both legs are back
-					st.pos, st.beta, st.modelBeta = 0, 0, 0
-					st.resetTrader()
-					ready = true // the closed pair must reach the ledger even if no other pair is ready
-					diags = append(diags, fportfolio.Diagnostic{Code: "pair-closed-missing-leg", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-				}
-				continue
-			}
-			st.curLY, st.curLX, st.curOK = ly.Value, lx.Value, true
-			st.stats.accrue(ly.Value, lx.Value, navPrev)
-			if st.corr != nil {
-				st.corr.ObserveLog(lx.Value, ly.Value)
-			}
-			est, ok := st.spread.ObserveLog(lx.Value, ly.Value)
-			if !ok {
-				diags = append(diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-				continue
-			}
-			ready = true
-			st.lastStd = est.ScaleStd
-			st.stats.bars++
-			if !tradable[st.y] || !tradable[st.x] {
-				// Never open on an untradable leg; an existing position keeps its state
-				// but the target below drops to flat only through the band rules.
-				if st.pos == 0 {
-					continue
-				}
-			}
-			prev := st.pos
-			if prev == 0 {
-				proposed := st.previewFlat(est)
-				if proposed == 0 {
-					st.pos = st.stepFlat(est)
-					continue
-				}
-				if spotShortsLeg(spec.LongOnlySpot, spotSIDs, st.y, st.x, proposed, est.NotionalBeta) {
-					diags = append(diags, fportfolio.Diagnostic{Code: "pair-spot-short-blocked", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-					continue
-				}
-				if !checkPairEntryAllowed(gates, spec.Pairs[pairIdx], st, est, proposed, frame.DecisionTime, frame) {
-					continue
-				}
-				st.pos = st.stepFlat(est)
-				if st.pos != 0 {
-					st.beta, st.modelBeta = est.NotionalBeta, est.Beta
-				}
-				st.stats.observeStep(prev, st.pos, est.Z, st.beta, frame.DecisionTime, spec.Band)
-			} else {
-				stepZ := est.Z
-				if !spec.DynamicExitZ && !spec.DynamicHedge {
-					if fz, okZ := st.spread.EvalFrozenZ(lx.Value, ly.Value, st.modelBeta); okZ {
-						stepZ = fz
-					} else {
-						stepZ = math.NaN()
-					}
-				}
-				var closeReason string
-				st.pos, closeReason = st.stepHeld(stepZ, est, spec.Band)
-				if st.pos != 0 && st.pos != prev {
-					if spotShortsLeg(spec.LongOnlySpot, spotSIDs, st.y, st.x, st.pos, est.NotionalBeta) {
-						diags = append(diags, fportfolio.Diagnostic{Code: "pair-spot-short-blocked", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-						st.pos, st.beta, st.modelBeta = 0, 0, 0
-						st.resetTrader()
-					} else if !checkPairEntryAllowed(gates, spec.Pairs[pairIdx], st, est, st.pos, frame.DecisionTime, frame) {
-						st.pos, st.beta, st.modelBeta = 0, 0, 0
-						st.resetTrader()
-					} else {
-						st.beta, st.modelBeta = est.NotionalBeta, est.Beta
-					}
-				} else if st.pos != 0 && spec.DynamicHedge {
-					if entryBetaAllowed(spec, est.NotionalBeta) && !spotShortsLeg(spec.LongOnlySpot, spotSIDs, st.y, st.x, st.pos, est.NotionalBeta) {
-						st.beta, st.modelBeta = est.NotionalBeta, est.Beta
-					}
-				} else if st.pos == 0 {
-					st.beta, st.modelBeta = 0, 0
-				}
-				st.stats.observeStepWithReason(prev, st.pos, stepZ, st.beta, frame.DecisionTime, closeReason)
-			}
-		}
-		if !ready {
-			return nil, append(diags, fportfolio.Diagnostic{Code: "pairs-not-ready", Detail: "no pair has a full window; keep previous portfolio"}), nil
-		}
-		var pairGross []float64
-		if spec.WeightMode == "inverse_vol" {
-			totalGross := math.Min(1.0, spec.Gross*float64(availCount))
-			capPerPair := spec.MaxPairGross
-			if capPerPair == 0 {
-				capPerPair = math.Min(totalGross, 2*spec.Gross)
-			}
-			pairGross = allocateInverseVolGross(states, totalGross, capPerPair)
-		}
-		wyList := make([]float64, len(states))
-		wxList := make([]float64, len(states))
-		idealWY := make([]float64, len(states))
-		idealWX := make([]float64, len(states))
-		preWY := make([]float64, len(states))
-		preWX := make([]float64, len(states))
-		buffered := make([]bool, len(states))
-		for i, st := range states {
-			if st.hasHold && st.curOK && prevDecisionNAV > 0 && navNow > 0 {
-				ry := math.Exp(st.curLY - st.holdLY)
-				rx := math.Exp(st.curLX - st.holdLX)
-				if stats.IsFinite(ry) && stats.IsFinite(rx) {
-					preWY[i] = st.holdWY * (prevDecisionNAV / navNow) * ry
-					preWX[i] = st.holdWX * (prevDecisionNAV / navNow) * rx
-				} else {
-					preWY[i], preWX[i] = st.holdWY, st.holdWX
-				}
-			} else if st.hasHold {
-				preWY[i], preWX[i] = st.holdWY, st.holdWX
-			}
-			if st.pos == 0 {
-				continue
-			}
-			g := spec.Gross
-			if pairGross != nil {
-				g = pairGross[i]
-			}
-			norm := 1 + math.Abs(st.beta)
-			s := float64(st.pos) * g / norm
-			iwY, iwX := s, -s*st.beta
-			idealWY[i], idealWX[i] = iwY, iwX
-			wy, wx := iwY, iwX
-			if spec.DriftBand > 0 && st.prevPos == st.pos && st.hasHold && st.curOK {
-				if math.Abs(iwY-preWY[i])+math.Abs(iwX-preWX[i]) < spec.DriftBand {
-					wy, wx = preWY[i], preWX[i]
-					buffered[i] = true
-				}
-			}
-			wyList[i], wxList[i] = wy, wx
-		}
-		totalG := 0.0
-		for i := range states {
-			totalG += math.Abs(wyList[i]) + math.Abs(wxList[i])
-		}
-		if totalG > 1+1e-12 {
-			for i := range states {
-				if buffered[i] && math.Abs(wyList[i])+math.Abs(wxList[i]) > math.Abs(idealWY[i])+math.Abs(idealWX[i]) {
-					wyList[i], wxList[i] = idealWY[i], idealWX[i]
-					buffered[i] = false
-				}
-			}
-		}
-		weights := map[int32]float64{}
-		for i, st := range states {
-			wy, wx := wyList[i], wxList[i]
-			if wy != 0 || wx != 0 {
-				weights[st.y] += wy
-				weights[st.x] += wx
-			}
-			if spec.DriftBand > 0 {
-				st.stats.setWeightsFrom(wy, wx, preWY[i], preWX[i])
-			} else {
-				st.stats.setWeights(wy, wx)
-			}
-			if st.pos != 0 && st.curOK {
-				st.holdWY, st.holdWX = wy, wx
-				st.holdLY, st.holdLX = st.curLY, st.curLX
-				st.hasHold = true
-			} else if st.pos == 0 {
-				st.holdWY, st.holdWX, st.hasHold = 0, 0, false
-			}
-		}
-		prevDecisionNAV = navNow
-		for sid, w := range weights {
-			if w == 0 {
-				delete(weights, sid)
-			}
-		}
-		target.Diagnostics = slices.Clone(diags)
-		p, err := fportfolio.NewTargetPortfolio(target, weights)
+	bar := pairsBar{decision: frame.DecisionTime, values: frame.Values[pairsLogOutput]}
+	bar.navPrev = r.tracker.lastNAV
+	navNow := target.Budget.NAV
+	r.tracker.lastNAV = navNow
+	r.tracker.lastMS = frame.DecisionTime
+	if r.allUnavailable {
+		// No pair can trade in this run: an explicit flat target at every decision (equity stays at the initial value).
+		target.Diagnostics = []fportfolio.Diagnostic{{Code: "pairs-all-unavailable", Detail: "every pair has a leg without data in the run window"}}
+		p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
 		return p, nil, err
 	}
-	return build, tracker, nil
+	for pairIdx, st := range r.states {
+		r.stepPair(&bar, &frame, tradable, pairIdx, st)
+	}
+	if !bar.ready {
+		return nil, append(bar.diags, fportfolio.Diagnostic{Code: "pairs-not-ready", Detail: "no pair has a full window; keep previous portfolio"}), nil
+	}
+	weights := r.targetWeights(navNow)
+	target.Diagnostics = slices.Clone(bar.diags)
+	p, err := fportfolio.NewTargetPortfolio(target, weights)
+	return p, nil, err
+}
+
+// stepPair advances one pair for the current bar: input validation, spread estimate, then the flat-entry or
+// held-position transition.
+func (r *pairsRun) stepPair(bar *pairsBar, frame *fcore.Frame, tradable map[int32]bool, pairIdx int, st *pairState) {
+	st.prevPos = st.pos
+	st.curOK = false
+	if st.unavailable != "" {
+		return
+	}
+	ly, okY := bar.values[st.y]
+	lx, okX := bar.values[st.x]
+	if !okY || !okX || ly.Validity != fcore.Valid || lx.Validity != fcore.Valid {
+		r.pairMissingLeg(bar, st)
+		return
+	}
+	st.curLY, st.curLX, st.curOK = ly.Value, lx.Value, true
+	st.stats.accrue(ly.Value, lx.Value, bar.navPrev)
+	if st.corr != nil {
+		st.corr.ObserveLog(lx.Value, ly.Value)
+	}
+	est, ok := st.spread.ObserveLog(lx.Value, ly.Value)
+	if !ok {
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+		return
+	}
+	bar.ready = true
+	st.lastStd = est.ScaleStd
+	st.stats.bars++
+	if !tradable[st.y] || !tradable[st.x] {
+		// Never open on an untradable leg; an existing position keeps its state
+		// but the target below drops to flat only through the band rules.
+		if st.pos == 0 {
+			return
+		}
+	}
+	prev := st.pos
+	if prev == 0 {
+		r.pairFlat(bar, frame, pairIdx, st, est)
+		return
+	}
+	r.pairHeld(bar, frame, pairIdx, st, est, prev, lx.Value, ly.Value)
+}
+
+// pairMissingLeg handles a pair with a leg that has no valid value this bar.
+func (r *pairsRun) pairMissingLeg(bar *pairsBar, st *pairState) {
+	if st.corr != nil {
+		st.corr.ResetPrev()
+	}
+	bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-input-missing", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+	st.stats.paused++
+	st.stats.prevOK = false
+	if st.pos != 0 {
+		st.stats.closeEpisode(bar.decision, 0, "leg_missing")
+		// 067: a leg has no data this period (PIT universe drop / delisting): close the pair and pause it;
+		// it may reopen when both legs are back
+		st.pos, st.beta, st.modelBeta = 0, 0, 0
+		st.resetTrader()
+		bar.ready = true // the closed pair must reach the ledger even if no other pair is ready
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-closed-missing-leg", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+	}
+}
+
+// pairFlat evaluates an entry for a flat pair.
+func (r *pairsRun) pairFlat(bar *pairsBar, frame *fcore.Frame, pairIdx int, st *pairState, est stat.SpreadEstimate) {
+	spec := r.spec
+	proposed := st.previewFlat(est)
+	if proposed == 0 {
+		st.pos = st.stepFlat(est)
+		return
+	}
+	if spotShortsLeg(spec.LongOnlySpot, r.spotSIDs, st.y, st.x, proposed, est.NotionalBeta) {
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-spot-short-blocked", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+		return
+	}
+	if !checkPairEntryAllowed(r.gates, spec.Pairs[pairIdx], st, est, proposed, bar.decision, *frame) {
+		return
+	}
+	st.pos = st.stepFlat(est)
+	if st.pos != 0 {
+		st.beta, st.modelBeta = est.NotionalBeta, est.Beta
+	}
+	st.stats.observeStep(0, st.pos, est.Z, st.beta, bar.decision, spec.Band)
+}
+
+// pairHeld advances a pair that holds a position (prev != 0).
+func (r *pairsRun) pairHeld(bar *pairsBar, frame *fcore.Frame, pairIdx int, st *pairState, est stat.SpreadEstimate, prev int, lxVal, lyVal float64) {
+	spec := r.spec
+	stepZ := est.Z
+	if !spec.DynamicExitZ && !spec.DynamicHedge {
+		if fz, okZ := st.spread.EvalFrozenZ(lxVal, lyVal, st.modelBeta); okZ {
+			stepZ = fz
+		} else {
+			stepZ = math.NaN()
+		}
+	}
+	var closeReason string
+	st.pos, closeReason = st.stepHeld(stepZ, est, spec.Band)
+	if st.pos != 0 && st.pos != prev {
+		if spotShortsLeg(spec.LongOnlySpot, r.spotSIDs, st.y, st.x, st.pos, est.NotionalBeta) {
+			bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-spot-short-blocked", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+			st.pos, st.beta, st.modelBeta = 0, 0, 0
+			st.resetTrader()
+		} else if !checkPairEntryAllowed(r.gates, spec.Pairs[pairIdx], st, est, st.pos, bar.decision, *frame) {
+			st.pos, st.beta, st.modelBeta = 0, 0, 0
+			st.resetTrader()
+		} else {
+			st.beta, st.modelBeta = est.NotionalBeta, est.Beta
+		}
+	} else if st.pos != 0 && spec.DynamicHedge {
+		if entryBetaAllowed(spec, est.NotionalBeta) && !spotShortsLeg(spec.LongOnlySpot, r.spotSIDs, st.y, st.x, st.pos, est.NotionalBeta) {
+			st.beta, st.modelBeta = est.NotionalBeta, est.Beta
+		}
+	} else if st.pos == 0 {
+		st.beta, st.modelBeta = 0, 0
+	}
+	st.stats.observeStepWithReason(prev, st.pos, stepZ, st.beta, bar.decision, closeReason)
+}
+
+// targetWeights turns the per-pair positions into the target weight map (drift-band buffering, gross cap) and
+// records the hold state for the next decision.
+func (r *pairsRun) targetWeights(navNow float64) map[int32]float64 {
+	spec, states := r.spec, r.states
+	var pairGross []float64
+	if spec.WeightMode == "inverse_vol" {
+		totalGross := math.Min(1.0, spec.Gross*float64(r.availCount))
+		capPerPair := spec.MaxPairGross
+		if capPerPair == 0 {
+			capPerPair = math.Min(totalGross, 2*spec.Gross)
+		}
+		pairGross = allocateInverseVolGross(states, totalGross, capPerPair)
+	}
+	wyList := make([]float64, len(states))
+	wxList := make([]float64, len(states))
+	idealWY := make([]float64, len(states))
+	idealWX := make([]float64, len(states))
+	preWY := make([]float64, len(states))
+	preWX := make([]float64, len(states))
+	buffered := make([]bool, len(states))
+	prevDecisionNAV := r.prevDecisionNAV
+	for i, st := range states {
+		if st.hasHold && st.curOK && prevDecisionNAV > 0 && navNow > 0 {
+			ry := math.Exp(st.curLY - st.holdLY)
+			rx := math.Exp(st.curLX - st.holdLX)
+			if stats.IsFinite(ry) && stats.IsFinite(rx) {
+				preWY[i] = st.holdWY * (prevDecisionNAV / navNow) * ry
+				preWX[i] = st.holdWX * (prevDecisionNAV / navNow) * rx
+			} else {
+				preWY[i], preWX[i] = st.holdWY, st.holdWX
+			}
+		} else if st.hasHold {
+			preWY[i], preWX[i] = st.holdWY, st.holdWX
+		}
+		if st.pos == 0 {
+			continue
+		}
+		g := spec.Gross
+		if pairGross != nil {
+			g = pairGross[i]
+		}
+		norm := 1 + math.Abs(st.beta)
+		s := float64(st.pos) * g / norm
+		iwY, iwX := s, -s*st.beta
+		idealWY[i], idealWX[i] = iwY, iwX
+		wy, wx := iwY, iwX
+		if spec.DriftBand > 0 && st.prevPos == st.pos && st.hasHold && st.curOK {
+			if math.Abs(iwY-preWY[i])+math.Abs(iwX-preWX[i]) < spec.DriftBand {
+				wy, wx = preWY[i], preWX[i]
+				buffered[i] = true
+			}
+		}
+		wyList[i], wxList[i] = wy, wx
+	}
+	totalG := 0.0
+	for i := range states {
+		totalG += math.Abs(wyList[i]) + math.Abs(wxList[i])
+	}
+	if totalG > 1+1e-12 {
+		for i := range states {
+			if buffered[i] && math.Abs(wyList[i])+math.Abs(wxList[i]) > math.Abs(idealWY[i])+math.Abs(idealWX[i]) {
+				wyList[i], wxList[i] = idealWY[i], idealWX[i]
+				buffered[i] = false
+			}
+		}
+	}
+	weights := map[int32]float64{}
+	for i, st := range states {
+		wy, wx := wyList[i], wxList[i]
+		if wy != 0 || wx != 0 {
+			weights[st.y] += wy
+			weights[st.x] += wx
+		}
+		if spec.DriftBand > 0 {
+			st.stats.setWeightsFrom(wy, wx, preWY[i], preWX[i])
+		} else {
+			st.stats.setWeights(wy, wx)
+		}
+		if st.pos != 0 && st.curOK {
+			st.holdWY, st.holdWX = wy, wx
+			st.holdLY, st.holdLX = st.curLY, st.curLX
+			st.hasHold = true
+		} else if st.pos == 0 {
+			st.holdWY, st.holdWX, st.hasHold = 0, 0, false
+		}
+	}
+	r.prevDecisionNAV = navNow
+	for sid, w := range weights {
+		if w == 0 {
+			delete(weights, sid)
+		}
+	}
+	return weights
 }
 
 // pairLegsResolver returns the (Y, X) SIDs of a registered pairs strategy for the run's snapshot.

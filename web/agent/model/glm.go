@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -73,12 +74,14 @@ func NewGLMChatModel(apiKey, baseURL, model string) *GLMChatModel {
 
 func (g *GLMChatModel) chatURL() string { return g.baseURL + "/chat/completions" }
 
-func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+// resolveCall validates the model and resolves the per-call options: common/impl options, the effective model
+// name and the tools (falling back to the bound ones).
+func (g *GLMChatModel) resolveCall(opts []model.Option) (*model.Options, *glmImplOptions, string, error) {
 	if g == nil {
-		return nil, fmt.Errorf("nil GLMChatModel")
+		return nil, nil, "", fmt.Errorf("nil GLMChatModel")
 	}
 	if g.apiKey == "" {
-		return nil, fmt.Errorf("missing Z.AI API key")
+		return nil, nil, "", fmt.Errorf("missing Z.AI API key")
 	}
 
 	common := model.GetCommonOptions(&model.Options{Model: &g.model}, opts...)
@@ -91,46 +94,16 @@ func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, op
 	if len(common.Tools) == 0 && len(g.boundTools) > 0 {
 		common.Tools = g.boundTools
 	}
+	return common, impl, mdl, nil
+}
 
-	msgs := make([]map[string]string, 0, len(input))
-	for _, m := range input {
-		if m == nil {
-			continue
-		}
-		role := string(m.Role)
-		if role == "" {
-			role = "user"
-		}
-		msgs = append(msgs, map[string]string{
-			"role":    role,
-			"content": m.Content,
-		})
-	}
-
-	if impl.ReasoningEffort == "" {
-		for i := len(msgs) - 1; i >= 0; i-- {
-			if msgs[i]["role"] == "user" {
-				if !strings.HasSuffix(msgs[i]["content"], " /nothink") {
-					msgs[i]["content"] = msgs[i]["content"] + " /nothink"
-				}
-				break
-			}
-		}
-	}
-
-	req := map[string]any{
-		"messages": msgs,
-		"model":    mdl,
-		"stream":   false,
-	}
+// applyCommonRequestOptions fills the request fields Generate and Stream share.
+func applyCommonRequestOptions(req map[string]any, common *model.Options, impl *glmImplOptions) {
 	if common.MaxTokens != nil && *common.MaxTokens > 0 {
 		req["max_completion_tokens"] = *common.MaxTokens
 	}
 	if common.Temperature != nil {
 		req["temperature"] = *common.Temperature
-	}
-	if common.TopP != nil {
-		req["top_p"] = *common.TopP
 	}
 	if impl.ReasoningEffort != "" {
 		req["reasoning_effort"] = impl.ReasoningEffort
@@ -148,11 +121,10 @@ func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, op
 	if len(common.Stop) > 0 {
 		req["stop"] = common.Stop
 	}
+}
 
-	for k, v := range g.payload {
-		req[k] = v
-	}
-
+// post sends the request as JSON; accept is an optional Accept header. The caller closes the response body.
+func (g *GLMChatModel) post(ctx context.Context, req map[string]any, accept string) (*http.Response, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -164,17 +136,83 @@ func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, op
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+g.apiKey)
+	if accept != "" {
+		httpReq.Header.Set("Accept", accept)
+	}
+	return g.httpClient.Do(httpReq)
+}
 
-	resp, err := g.httpClient.Do(httpReq)
+func checkGLMStatus(resp *http.Response) error {
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("unauthorized: check Z.AI API key")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("glm api error: status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// appendNoThink asks the last user message to skip thinking when no reasoning effort is set.
+func appendNoThink(msgs []map[string]any, impl *glmImplOptions) {
+	if impl.ReasoningEffort != "" {
+		return
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i]["role"] == "user" {
+			content := msgs[i]["content"].(string)
+			if !strings.HasSuffix(content, " /nothink") {
+				msgs[i]["content"] = content + " /nothink"
+			}
+			break
+		}
+	}
+}
+
+func glmRole(m *schema.Message) string {
+	if role := string(m.Role); role != "" {
+		return role
+	}
+	return "user"
+}
+
+func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	common, impl, mdl, err := g.resolveCall(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	msgs := make([]map[string]any, 0, len(input))
+	for _, m := range input {
+		if m == nil {
+			continue
+		}
+		msgs = append(msgs, map[string]any{
+			"role":    glmRole(m),
+			"content": m.Content,
+		})
+	}
+	appendNoThink(msgs, impl)
+
+	req := map[string]any{
+		"messages": msgs,
+		"model":    mdl,
+		"stream":   false,
+	}
+	applyCommonRequestOptions(req, common, impl)
+	if common.TopP != nil {
+		req["top_p"] = *common.TopP
+	}
+	for k, v := range g.payload {
+		req[k] = v
+	}
+
+	resp, err := g.post(ctx, req, "")
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("unauthorized: check Z.AI API key")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("glm api error: status %d", resp.StatusCode)
+	if err := checkGLMStatus(resp); err != nil {
+		return nil, err
 	}
 
 	var parsed map[string]any
@@ -182,11 +220,40 @@ func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, op
 	if err := dec.Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("invalid json: %w", err)
 	}
+	return glmMessageFromResponse(parsed)
+}
 
+// glmMessageFromResponse builds the assistant message (content, finish reason, usage, ids) from a decoded
+// non-streaming response.
+func glmMessageFromResponse(parsed map[string]any) (*schema.Message, error) {
+	content, finishReason := glmContentAndFinishReason(parsed)
+	if content == "" {
+		return nil, fmt.Errorf("empty content in response")
+	}
+	usage := glmUsage(parsed)
+
+	var responseMeta *schema.ResponseMeta
+	if finishReason != "" || usage != nil {
+		responseMeta = &schema.ResponseMeta{
+			FinishReason: finishReason,
+			Usage:        usage,
+		}
+	}
+
+	out := &schema.Message{
+		Role:         schema.Assistant,
+		Content:      content,
+		ResponseMeta: responseMeta,
+	}
+	if extra := glmResponseExtra(parsed); len(extra) > 0 {
+		out.Extra = extra
+	}
+	return out, nil
+}
+
+func glmContentAndFinishReason(parsed map[string]any) (string, string) {
 	content := ""
 	var finishReason string
-	var usage *schema.TokenUsage
-
 	if choices, ok := parsed["choices"].([]any); ok && len(choices) > 0 {
 		if ch, ok := choices[0].(map[string]any); ok {
 			if msg, ok := ch["message"].(map[string]any); ok {
@@ -209,36 +276,33 @@ func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, op
 			content = c
 		}
 	}
-	if content == "" {
-		return nil, fmt.Errorf("empty content in response")
-	}
+	return content, finishReason
+}
 
-	if usageData, ok := parsed["usage"].(map[string]any); ok {
-		usage = &schema.TokenUsage{}
-		if pt, ok := usageData["prompt_tokens"].(float64); ok {
-			usage.PromptTokens = int(pt)
-		}
-		if ct, ok := usageData["completion_tokens"].(float64); ok {
-			usage.CompletionTokens = int(ct)
-		}
-		if tt, ok := usageData["total_tokens"].(float64); ok {
-			usage.TotalTokens = int(tt)
-		}
-		if ptd, ok := usageData["prompt_tokens_details"].(map[string]any); ok {
-			if cached, ok := ptd["cached_tokens"].(float64); ok {
-				usage.PromptTokenDetails.CachedTokens = int(cached)
-			}
-		}
+func glmUsage(parsed map[string]any) *schema.TokenUsage {
+	usageData, ok := parsed["usage"].(map[string]any)
+	if !ok {
+		return nil
 	}
-
-	var responseMeta *schema.ResponseMeta
-	if finishReason != "" || usage != nil {
-		responseMeta = &schema.ResponseMeta{
-			FinishReason: finishReason,
-			Usage:        usage,
+	usage := &schema.TokenUsage{}
+	if pt, ok := usageData["prompt_tokens"].(float64); ok {
+		usage.PromptTokens = int(pt)
+	}
+	if ct, ok := usageData["completion_tokens"].(float64); ok {
+		usage.CompletionTokens = int(ct)
+	}
+	if tt, ok := usageData["total_tokens"].(float64); ok {
+		usage.TotalTokens = int(tt)
+	}
+	if ptd, ok := usageData["prompt_tokens_details"].(map[string]any); ok {
+		if cached, ok := ptd["cached_tokens"].(float64); ok {
+			usage.PromptTokenDetails.CachedTokens = int(cached)
 		}
 	}
+	return usage
+}
 
+func glmResponseExtra(parsed map[string]any) map[string]any {
 	extra := make(map[string]any)
 	if id, ok := parsed["id"].(string); ok && id != "" {
 		extra["id"] = id
@@ -252,35 +316,13 @@ func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, op
 	if model, ok := parsed["model"].(string); ok && model != "" {
 		extra["model"] = model
 	}
-
-	out := &schema.Message{
-		Role:         schema.Assistant,
-		Content:      content,
-		ResponseMeta: responseMeta,
-	}
-	if len(extra) > 0 {
-		out.Extra = extra
-	}
-	return out, nil
+	return extra
 }
 
 func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	if g == nil {
-		return nil, fmt.Errorf("nil GLMChatModel")
-	}
-	if g.apiKey == "" {
-		return nil, fmt.Errorf("missing Z.AI API key")
-	}
-
-	common := model.GetCommonOptions(&model.Options{Model: &g.model}, opts...)
-	impl := model.GetImplSpecificOptions(&glmImplOptions{}, opts...)
-
-	mdl := g.model
-	if common.Model != nil && *common.Model != "" {
-		mdl = *common.Model
-	}
-	if len(common.Tools) == 0 && len(g.boundTools) > 0 {
-		common.Tools = g.boundTools
+	common, impl, mdl, err := g.resolveCall(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	msgs := make([]map[string]any, 0, len(input))
@@ -288,12 +330,8 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 		if m == nil {
 			continue
 		}
-		role := string(m.Role)
-		if role == "" {
-			role = "user"
-		}
 		msg := map[string]any{
-			"role":    role,
+			"role":    glmRole(m),
 			"content": m.Content,
 		}
 		if len(m.ToolCalls) > 0 {
@@ -304,18 +342,7 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 		}
 		msgs = append(msgs, msg)
 	}
-
-	if impl.ReasoningEffort == "" {
-		for i := len(msgs) - 1; i >= 0; i-- {
-			if msgs[i]["role"] == "user" {
-				content := msgs[i]["content"].(string)
-				if !strings.HasSuffix(content, " /nothink") {
-					msgs[i]["content"] = content + " /nothink"
-				}
-				break
-			}
-		}
-	}
+	appendNoThink(msgs, impl)
 
 	req := map[string]any{
 		"messages": msgs,
@@ -325,117 +352,80 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 			"include_usage": true,
 		},
 	}
-	if common.MaxTokens != nil && *common.MaxTokens > 0 {
-		req["max_completion_tokens"] = *common.MaxTokens
+	applyCommonRequestOptions(req, common, impl)
+	if len(common.Tools) > 0 && impl.ToolStream {
+		req["tool_stream"] = true
 	}
-	if common.Temperature != nil {
-		req["temperature"] = *common.Temperature
-	}
-	if impl.ReasoningEffort != "" {
-		req["reasoning_effort"] = impl.ReasoningEffort
-	}
-	if len(common.Tools) > 0 {
-		if glmTools := toGLMTools(common.Tools); len(glmTools) > 0 {
-			req["tools"] = glmTools
-		}
-		if common.ToolChoice != nil {
-			if choice := convertToolChoice(*common.ToolChoice); choice != "" {
-				req["tool_choice"] = choice
-			}
-		}
-		if impl.ToolStream {
-			req["tool_stream"] = true
-		}
-	}
-	if len(common.Stop) > 0 {
-		req["stop"] = common.Stop
-	}
-
 	for k, v := range g.payload {
 		req[k] = v
 	}
 
-	body, err := json.Marshal(req)
+	resp, err := g.post(ctx, req, "text/event-stream")
 	if err != nil {
 		return nil, err
 	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, g.chatURL(), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+g.apiKey)
-	httpReq.Header.Set("Accept", "text/event-stream")
-
-	resp, err := g.httpClient.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-
-	if resp.StatusCode == http.StatusUnauthorized {
+	if err := checkGLMStatus(resp); err != nil {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("unauthorized: check Z.AI API key")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_ = resp.Body.Close()
-		return nil, fmt.Errorf("glm api error: status %d", resp.StatusCode)
+		return nil, err
 	}
 
 	reader, writer := schema.Pipe[*schema.Message](32)
-
 	go func() {
 		defer func() {
 			_ = resp.Body.Close()
 			writer.Close()
 		}()
+		streamGLMEvents(resp.Body, writer, impl)
+	}()
+	return reader, nil
+}
 
-		scanner := bufio.NewScanner(resp.Body)
-		buf := make([]byte, 0, 1024*64)
-		scanner.Buffer(buf, 1024*1024)
+// streamGLMEvents reads the SSE body and forwards each delta as an assistant message until [DONE], a closed
+// reader or a scan error (sent to the writer).
+func streamGLMEvents(body io.Reader, writer *schema.StreamWriter[*schema.Message], impl *glmImplOptions) {
+	scanner := bufio.NewScanner(body)
+	buf := make([]byte, 0, 1024*64)
+	scanner.Buffer(buf, 1024*1024)
 
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
-			}
-			if !strings.HasPrefix(line, "data: ") {
-				continue
-			}
-			payload := strings.TrimPrefix(line, "data: ")
-			if payload == "[DONE]" {
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		payload := strings.TrimPrefix(line, "data: ")
+		if payload == "[DONE]" {
+			return
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content   string            `json:"content"`
+					Reasoning string            `json:"reasoning_content"`
+					ToolCalls []schema.ToolCall `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal([]byte(payload), &chunk) != nil || len(chunk.Choices) == 0 {
+			continue
+		}
+		delta := chunk.Choices[0].Delta
+		content := delta.Content
+		if content == "" && impl.ReasoningEffort == "" && !impl.ToolStream {
+			content = strings.TrimSpace(delta.Reasoning)
+		}
+		if content != "" || len(delta.ToolCalls) > 0 {
+			if writer.Send(&schema.Message{Role: schema.Assistant, Content: content, ToolCalls: delta.ToolCalls}, nil) {
 				return
 			}
-			var chunk struct {
-				Choices []struct {
-					Delta struct {
-						Content   string            `json:"content"`
-						Reasoning string            `json:"reasoning_content"`
-						ToolCalls []schema.ToolCall `json:"tool_calls"`
-					} `json:"delta"`
-				} `json:"choices"`
-			}
-			if json.Unmarshal([]byte(payload), &chunk) != nil || len(chunk.Choices) == 0 {
-				continue
-			}
-			delta := chunk.Choices[0].Delta
-			content := delta.Content
-			if content == "" && impl.ReasoningEffort == "" && !impl.ToolStream {
-				content = strings.TrimSpace(delta.Reasoning)
-			}
-			if content != "" || len(delta.ToolCalls) > 0 {
-				if writer.Send(&schema.Message{Role: schema.Assistant, Content: content, ToolCalls: delta.ToolCalls}, nil) {
-					return
-				}
-			}
 		}
+	}
 
-		if err := scanner.Err(); err != nil {
-			writer.Send(nil, err)
-		}
-	}()
-
-	return reader, nil
+	if err := scanner.Err(); err != nil {
+		writer.Send(nil, err)
+	}
 }
 
 func (g *GLMChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {

@@ -83,7 +83,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 - **`AdapterCapabilities`**：`PostOnly`、`QueryClientID`、`AuthoritativeNotFound`、`StableTradeID`、`CumulativeReports`。能力必须被证明，不由交易所名称或 `HasApi` 推断。
 - **`QueryResult`**：`Found`、`Authoritative`、`Complete`（数量/成本/费用与成交完整，含确认的零成交单）、`Receipt`、`Canceled`。
 - **`OwnerExecutor`**（`account/adapter.go`）：绑定 owner、Store、Adapter 与操作上下文；默认 15 秒超时，与调用方截止时间取较早者。
-- **`SharedExecutionOptions`**（`account/account_service.go`）：`Memory`、`StorePath`、`SenderLeaseDir`、`Adapter`、`Timing`（`ExecutionTiming`：`ReportTick` 5s、`ReconcileInterval` 30s、`ReconcileRacePause` 500ms，零值取默认，测试经选项注入，无包级可变变量）、`AuthoritativeSnapshot`（复合证明：快照包含全部挂单含原生条件单）、`TakeoverStrategy`。
+- **`SharedExecutionOptions`**（`account/account_service.go`）：`Memory`、`StorePath`、`SenderLeaseDir`、`Adapter`、`Timing`（`ExecutionTiming`：`ReportTick` 5s、`ReconcileInterval` 30s、`ReconcileRacePause` 500ms、`Clock`（`account/clock.go`，nil=墙钟；驱动报告 worker、瞬时故障窗口、冻结/停机戳、`SubmitGuard`、`SettleHost`，回测组合根传入模拟时钟），零值取默认，测试经选项注入，无包级可变变量；账户包唯一的 `context.WithoutCancel` 分离点是 `detachedPersist`：场所已应答后的结果落库、幂等风险冻结、停机落库不随操作 ctx 取消）、`AuthoritativeSnapshot`（复合证明：快照包含全部挂单含原生条件单）、`TakeoverStrategy`。
 - **`SharedAccount`** / **`SharedAccountBorrow`**（`account/account_service.go`）：前者由 Process 持有，拥有 Store、Executor 与报告循环；后者按借用者隔离准入，`Release` 后拒绝所有调用。
 - **`Store`**（`store/store.go`）：所有记录的门面；写入经 `commit`，读取经 `ReadRecord`。
 - **`Plan`**（`ledger/ledger_types.go`）：`Sequence`（账户级递增）、`DecisionMS`、`ExpiresMS`、`Intents`、`Targets`、`CarriedIntents/Targets`、`RiskValidUntilMS` 等。

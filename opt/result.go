@@ -1,8 +1,10 @@
 package opt
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"math"
 	"os"
 	"strings"
@@ -130,6 +132,15 @@ func (r *BTResult) reportRuntimeDeps() *ReportDeps {
 		return deps
 	}
 	return &ReportDeps{}
+}
+
+// context is the cancellation context of the runtime the result was produced by (the unbound-Env fallback of
+// rtenv.Env.Context for a result without one).
+func (r *BTResult) context() context.Context {
+	if r != nil && r.runtimeDeps != nil {
+		return r.runtimeDeps.Context()
+	}
+	return new(rtenv.Env).Context()
 }
 
 func (r *BTResult) logger() *zap.Logger {

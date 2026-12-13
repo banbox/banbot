@@ -76,40 +76,10 @@ func ocoEntryOpen(o *ledger.PendingOrder) bool {
 // is that a member that already has a fill, a venue order or a reservation
 // is never cancelled and takes precedence over unfilled members.
 func (s *SharedAccount) ResolvePendingOCO(ctx context.Context, definitions []ledger.PendingDefinition, quotes map[string]ledger.VisibleQuote, now int64) ([]store.StrategyCheckpoint, error) {
-	type groupKey struct {
-		strategy   ledger.StrategyID
-		instrument string
-		group      string
-	}
-	groups := make(map[groupKey][]int)
-	open := make(map[groupKey]bool)
-	for n := range definitions {
-		o := &definitions[n].Order
-		if o.OCOGroup != "" {
-			k := groupKey{o.Strategy, definitions[n].Instrument.ID, o.OCOGroup}
-			groups[k] = append(groups[k], n)
-			open[k] = open[k] || ocoEntryOpen(o)
-		}
-	}
-	multi := make([]groupKey, 0, len(groups))
-	for k, members := range groups {
-		if len(members) > 1 && open[k] {
-			multi = append(multi, k)
-		}
-	}
+	groups, multi := ocoGroups(definitions)
 	if len(multi) == 0 {
 		return nil, nil
 	}
-	sort.Slice(multi, func(i, j int) bool {
-		a, b := multi[i], multi[j]
-		if a.strategy != b.strategy {
-			return a.strategy < b.strategy
-		}
-		if a.instrument != b.instrument {
-			return a.instrument < b.instrument
-		}
-		return a.group < b.group
-	})
 	snapshot, err := s.AccountStore.Snapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -125,121 +95,201 @@ func (s *SharedAccount) ResolvePendingOCO(ctx context.Context, definitions []led
 			intents = append(intents, *d.Order.Exit)
 		}
 	}
-	var records []store.StrategyCheckpoint
-	cancel := func(n int, winner ledger.VirtualLotID, reason string) error {
-		d := &definitions[n]
-		o := &d.Order
-		o.Canceled, o.Desired = true, 0
-		o.Entry.State = ledger.Canceled
-		o.Entry.FilledSteps, o.Entry.ReservedSteps = 0, 0
-		o.Entry.VenueLimit = nil
-		body, err := json.Marshal(OcoRecord{Reason: reason, Group: o.OCOGroup, Instrument: d.Instrument.ID, Winner: winner, AtMS: now})
-		if err != nil {
-			return err
-		}
-		records = append(records, store.StrategyCheckpoint{
-			Strategy: o.Strategy, Name: "pending-oco:" + string(o.Lot), Payload: body,
-			Events: []store.StrategyAcceptedEvent{{Strategy: o.Strategy, Lot: o.Lot, Kind: ledger.EntryIntent, CommandID: fmt.Sprintf("oco-%s-%d", reason, now), AtMS: now, Rejected: reason}},
-		})
-		log.Info("execution: OCO sibling cancelled by owner", zap.String("strategy", string(o.Strategy)), zap.String("lot", string(o.Lot)), zap.String("group", o.OCOGroup), zap.String("winner", string(winner)), zap.String("reason", reason))
-		return nil
-	}
-	// A member is protected when it has a fill, a venue order, a reservation or
-	// an exit: the rule never cancels it.
-	isProtected := func(n int) bool {
-		d := &definitions[n]
-		lot := pendingLot(snapshot, &d.Order, d.Instrument.ID)
-		live := lot.SignedSteps != 0 || d.Order.Entry.FilledSteps > 0 || d.Order.Entry.ReservedSteps > 0 || d.Order.Exit != nil
-		for _, order := range snapshot.Orders {
-			live = live || pendingEntryOrder(order, &d.Order, d.Instrument.ID)
-		}
-		return live
-	}
-	hasFill := func(n int) bool {
-		d := &definitions[n]
-		return pendingLot(snapshot, &d.Order, d.Instrument.ID).SignedSteps != 0 || d.Order.Entry.FilledSteps > 0
-	}
+	r := ocoResolver{definitions: definitions, quotes: quotes, now: now, snapshot: snapshot, targets: plan.Targets, intents: intents}
 	for _, k := range multi {
-		var filled []int
-		for _, n := range groups[k] {
-			if hasFill(n) {
-				filled = append(filled, n)
-			}
-		}
-		if len(filled) > 0 {
+		if filled := r.filledMembers(groups[k]); len(filled) > 0 {
 			if len(filled) > 1 {
 				log.Warn("execution: several OCO members have fills; keeping all", zap.String("strategy", string(k.strategy)), zap.String("instrument", k.instrument), zap.String("group", k.group))
 			}
-			winner := definitions[filled[0]].Order.Lot
-			for _, n := range groups[k] {
-				if ocoEntryOpen(&definitions[n].Order) && !isProtected(n) {
-					if err := cancel(n, winner, OCOFilledSiblingReason); err != nil {
-						return nil, err
-					}
-				}
+			if err := r.cancelFilledSiblings(groups[k], definitions[filled[0]].Order.Lot); err != nil {
+				return nil, err
 			}
 			continue
 		}
-		var executable, protected []int
-		for _, n := range groups[k] {
-			d := &definitions[n]
-			if !ocoEntryOpen(&d.Order) {
-				continue
-			}
-			q, price, err := PendingQuote(quotes, d.Instrument.ID, now)
-			if err != nil {
-				return nil, err
-			}
-			lot := pendingLot(snapshot, &d.Order, d.Instrument.ID)
-			exclusive := ledger.ExclusiveOrderLot(snapshot, d.Instrument.ID, plan.Targets, intents)
-			preview := d.Order
-			if err := preview.AdvanceEntry(price, now, q.Bar, lot.SignedSteps, d.Policy, exclusive); err != nil {
-				return nil, err
-			}
-			if preview.Entry.State == ledger.Filled {
-				continue
-			}
-			strict := preview.Entry
-			available, err := strict.Evaluate(price, now, q.Bar)
-			if err != nil {
-				return nil, err
-			}
-			if available == 0 {
-				continue
-			}
-			executable = append(executable, n)
-			if isProtected(n) {
-				protected = append(protected, n)
-			}
+		if err := r.cancelSimultaneous(groups[k]); err != nil {
+			return nil, err
 		}
-		if len(executable) < 2 {
-			continue
+	}
+	return r.records, nil
+}
+
+type ocoGroupKey struct {
+	strategy   ledger.StrategyID
+	instrument string
+	group      string
+}
+
+// ocoGroups indexes the members of every OCO group and returns, in a stable order, the groups that hold two
+// or more members of which one entry is still open.
+func ocoGroups(definitions []ledger.PendingDefinition) (map[ocoGroupKey][]int, []ocoGroupKey) {
+	groups := make(map[ocoGroupKey][]int)
+	open := make(map[ocoGroupKey]bool)
+	for n := range definitions {
+		o := &definitions[n].Order
+		if o.OCOGroup != "" {
+			k := ocoGroupKey{o.Strategy, definitions[n].Instrument.ID, o.OCOGroup}
+			groups[k] = append(groups[k], n)
+			open[k] = open[k] || ocoEntryOpen(o)
 		}
-		less := func(a, b int) bool {
-			x, y := &definitions[a].Order, &definitions[b].Order
-			if x.OCOSeq != y.OCOSeq {
-				return x.OCOSeq < y.OCOSeq
-			}
-			return x.Lot < y.Lot
+	}
+	multi := make([]ocoGroupKey, 0, len(groups))
+	for k, members := range groups {
+		if len(members) > 1 && open[k] {
+			multi = append(multi, k)
 		}
-		sort.Slice(executable, func(i, j int) bool { return less(executable[i], executable[j]) })
-		sort.Slice(protected, func(i, j int) bool { return less(protected[i], protected[j]) })
-		winner := executable[0]
-		if len(protected) > 0 {
-			winner = protected[0]
+	}
+	sort.Slice(multi, func(i, j int) bool {
+		a, b := multi[i], multi[j]
+		if a.strategy != b.strategy {
+			return a.strategy < b.strategy
 		}
-		keep := make(map[int]bool, len(protected)+1)
-		keep[winner] = true
-		for _, n := range protected {
-			keep[n] = true
+		if a.instrument != b.instrument {
+			return a.instrument < b.instrument
 		}
-		for _, n := range executable {
-			if !keep[n] {
-				if err := cancel(n, definitions[winner].Order.Lot, OCOSimultaneousReason); err != nil {
-					return nil, err
-				}
+		return a.group < b.group
+	})
+	return groups, multi
+}
+
+// ocoResolver is the read state of one ResolvePendingOCO pass and the audit checkpoints it collects.
+type ocoResolver struct {
+	definitions []ledger.PendingDefinition
+	quotes      map[string]ledger.VisibleQuote
+	now         int64
+	snapshot    ledger.AccountSnapshot
+	targets     []ledger.ExecutableTarget
+	intents     []ledger.EligibleIntent
+	records     []store.StrategyCheckpoint
+}
+
+func (r *ocoResolver) cancel(n int, winner ledger.VirtualLotID, reason string) error {
+	d := &r.definitions[n]
+	o := &d.Order
+	o.Canceled, o.Desired = true, 0
+	o.Entry.State = ledger.Canceled
+	o.Entry.FilledSteps, o.Entry.ReservedSteps = 0, 0
+	o.Entry.VenueLimit = nil
+	body, err := json.Marshal(OcoRecord{Reason: reason, Group: o.OCOGroup, Instrument: d.Instrument.ID, Winner: winner, AtMS: r.now})
+	if err != nil {
+		return err
+	}
+	r.records = append(r.records, store.StrategyCheckpoint{
+		Strategy: o.Strategy, Name: "pending-oco:" + string(o.Lot), Payload: body,
+		Events: []store.StrategyAcceptedEvent{{Strategy: o.Strategy, Lot: o.Lot, Kind: ledger.EntryIntent, CommandID: fmt.Sprintf("oco-%s-%d", reason, r.now), AtMS: r.now, Rejected: reason}},
+	})
+	log.Info("execution: OCO sibling cancelled by owner", zap.String("strategy", string(o.Strategy)), zap.String("lot", string(o.Lot)), zap.String("group", o.OCOGroup), zap.String("winner", string(winner)), zap.String("reason", reason))
+	return nil
+}
+
+// isProtected: a member is protected when it has a fill, a venue order, a reservation or an exit: the rule
+// never cancels it.
+func (r *ocoResolver) isProtected(n int) bool {
+	d := &r.definitions[n]
+	lot := pendingLot(r.snapshot, &d.Order, d.Instrument.ID)
+	live := lot.SignedSteps != 0 || d.Order.Entry.FilledSteps > 0 || d.Order.Entry.ReservedSteps > 0 || d.Order.Exit != nil
+	for _, order := range r.snapshot.Orders {
+		live = live || pendingEntryOrder(order, &d.Order, d.Instrument.ID)
+	}
+	return live
+}
+
+func (r *ocoResolver) hasFill(n int) bool {
+	d := &r.definitions[n]
+	return pendingLot(r.snapshot, &d.Order, d.Instrument.ID).SignedSteps != 0 || d.Order.Entry.FilledSteps > 0
+}
+
+func (r *ocoResolver) filledMembers(members []int) []int {
+	var filled []int
+	for _, n := range members {
+		if r.hasFill(n) {
+			filled = append(filled, n)
+		}
+	}
+	return filled
+}
+
+// cancelFilledSiblings cancels the open unprotected members of a group whose winner already has a fill.
+func (r *ocoResolver) cancelFilledSiblings(members []int, winner ledger.VirtualLotID) error {
+	for _, n := range members {
+		if ocoEntryOpen(&r.definitions[n].Order) && !r.isProtected(n) {
+			if err := r.cancel(n, winner, OCOFilledSiblingReason); err != nil {
+				return err
 			}
 		}
 	}
-	return records, nil
+	return nil
+}
+
+// executableMembers returns the members whose entry is executable now (and which of them are protected).
+func (r *ocoResolver) executableMembers(members []int) (executable, protected []int, err error) {
+	for _, n := range members {
+		d := &r.definitions[n]
+		if !ocoEntryOpen(&d.Order) {
+			continue
+		}
+		q, price, err := PendingQuote(r.quotes, d.Instrument.ID, r.now)
+		if err != nil {
+			return nil, nil, err
+		}
+		lot := pendingLot(r.snapshot, &d.Order, d.Instrument.ID)
+		exclusive := ledger.ExclusiveOrderLot(r.snapshot, d.Instrument.ID, r.targets, r.intents)
+		preview := d.Order
+		if err := preview.AdvanceEntry(price, r.now, q.Bar, lot.SignedSteps, d.Policy, exclusive); err != nil {
+			return nil, nil, err
+		}
+		if preview.Entry.State == ledger.Filled {
+			continue
+		}
+		strict := preview.Entry
+		available, err := strict.Evaluate(price, r.now, q.Bar)
+		if err != nil {
+			return nil, nil, err
+		}
+		if available == 0 {
+			continue
+		}
+		executable = append(executable, n)
+		if r.isProtected(n) {
+			protected = append(protected, n)
+		}
+	}
+	return executable, protected, nil
+}
+
+// cancelSimultaneous keeps one of the members executable in the same tick (a protected one first, then the
+// lowest admission sequence, then the lot ID) and cancels the rest.
+func (r *ocoResolver) cancelSimultaneous(members []int) error {
+	executable, protected, err := r.executableMembers(members)
+	if err != nil {
+		return err
+	}
+	if len(executable) < 2 {
+		return nil
+	}
+	less := func(a, b int) bool {
+		x, y := &r.definitions[a].Order, &r.definitions[b].Order
+		if x.OCOSeq != y.OCOSeq {
+			return x.OCOSeq < y.OCOSeq
+		}
+		return x.Lot < y.Lot
+	}
+	sort.Slice(executable, func(i, j int) bool { return less(executable[i], executable[j]) })
+	sort.Slice(protected, func(i, j int) bool { return less(protected[i], protected[j]) })
+	winner := executable[0]
+	if len(protected) > 0 {
+		winner = protected[0]
+	}
+	keep := make(map[int]bool, len(protected)+1)
+	keep[winner] = true
+	for _, n := range protected {
+		keep[n] = true
+	}
+	for _, n := range executable {
+		if !keep[n] {
+			if err := r.cancel(n, r.definitions[winner].Order.Lot, OCOSimultaneousReason); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

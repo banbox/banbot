@@ -20,7 +20,7 @@ Trader.FeedDataSeries -> LocalOrderMgr.UpdateByDataSeries(biz/odmgr_local.go:126
      withSimFillContext(把时钟回拨到成交时刻) -> callBack/fireOdChange（策略回调）
 ```
 
-- 决定“是否触发、成交价、成交时刻”的只有 `execution/ohlc_profile.go`（`OHLCProfile`，纯值接收者，零分配，无 I/O）和 `market_guard.go` 的 `MatchPendingGuarded`（涨跌停/停牌/时段）。
+- 决定“是否触发、成交价、成交时刻”的只有 `execution/sim/ohlc_profile.go`（`OHLCProfile`，纯值接收者，零分配，无 I/O）和 `market_guard.go` 的 `MatchPendingGuarded`（涨跌停/停牌/时段）。
 - `backtest_rules.go` 是无状态浮点函数（缺口平仓价、退市价、资金费近似、强平判断）。
 - `LocalOrderMgr` 自己只做：订单状态（`ormo.InOutOrder`）、OCO、排序、SL/TP 梯度、回调、滑点配置装配。
 
@@ -59,7 +59,7 @@ market_stream (banexg 实时 bid/ask) -> PaperAdapter.AdvanceQuote(paper.go:647)
 
 ## 3. 度量
 
-环境：Apple M6，Go 1.27.3，共享负载机器，`-count=6` 取中位数。新增基准文件：`biz/match_bench_test.go`、`execution/match_bench_test.go`。
+环境：Apple M6，Go 1.27.3，共享负载机器，`-count=6` 取中位数。新增基准文件：`biz/trader/match_bench_test.go`、`execution/venue/match_bench_test.go`。
 
 ### 3.1 回测各层成本（现有基准 + 新基准）
 
@@ -113,7 +113,7 @@ pprof 归因：
 **C 完全分离（现状）**：对性能最安全，但留着两个问题：(1) `execution` 为了回测代码依赖 `orm`；(2) EXE-4/BIZ-2 文档与事实不符。
 
 **C′（推荐）= C + 一次纯搬迁 + 去死分支**
-1. 搬迁 `execution/ohlc_profile.go`、`backtest_rules.go`、`market_guard.go` 中的 `MatchPendingGuarded` 到新子包 `execution/sim`（`sim` 依赖 `execution`，反向不依赖）。`execution` 中只有这两个文件 import `orm`，搬走后实盘包去掉 `orm` 依赖。
+1. 搬迁 `execution/sim/ohlc_profile.go`、`backtest_rules.go`、`market_guard.go` 中的 `MatchPendingGuarded` 到新子包 `execution/sim`（`sim` 依赖 `execution`，反向不依赖）。`execution` 中只有这两个文件 import `orm`，搬走后实盘包去掉 `orm` 依赖。
 2. 性能论证：`biz` 已跨包调用 `execution.OHLCProfile`；搬到 `sim` 仍是跨包调用同一批导出值方法，内联与逃逸行为不变。验收仍以基准为准。
 3. BIZ-2 保留（拆 `OrderMgr` 基类的实盘分支），但与撮合统一无关，独立推进。
 
@@ -123,9 +123,9 @@ pprof 归因：
 
 ## 6. 第二波实施计划
 
-文件（与 `biz/odmgr_local.go` 的并行修改协调，先合并他们的热点改动再动 import）：
+文件（与 `biz/orders/odmgr_local.go` 的并行修改协调，先合并他们的热点改动再动 import）：
 1. 新建 `execution/sim/`：`ohlc_profile.go`、`backtest_rules.go`、`guard.go`（`MatchPendingGuarded`），连同 `ohlc_profile_test.go`、`ohlc_profile_session_test.go`、`backtest_rules_test.go`、`market_guard_test.go` 里涉及 OHLC 的用例。`BarLimits`/`MarketState`/`FillVerdict`/`GuardFill` 留在 `execution`（Paper 也用）。
-2. 改 import：`biz/bar_gap.go`（4）、`biz/odmgr_local.go`（21）、`biz/odmgr.go`（3）、`biz/bar_grid_test.go`（2）。`execution.OHLCOrder` 等改为 `sim.OHLCOrder`。
+2. 改 import：`biz/orders/bar_gap.go`（4）、`biz/orders/odmgr_local.go`（21）、`biz/orders/odmgr.go`（3）、`biz/orders/bar_grid_test.go`（2）。`execution.OHLCOrder` 等改为 `sim.OHLCOrder`。
 3. `go list -deps ./execution` 断言不含 `orm`（加一个依赖守卫测试）。
 4. 文档：`doc/project/README.md` §3 登记 `execution/sim`，对应模块文档更新；`execution.md` EXE-4、`biz.md` BIZ-2、`architecture_refactor_plan.md` §5.A 该行改为“回测撮合：保持 biz 与 execution 分离，`OHLCProfile` 迁入 `execution/sim`，不并入 PaperAdapter”。
 5. 可选（独立收益，非统一）：dry_run 自身优化 `execution.payload` 的 JSON 幂等比对（内存版 55 allocs/fill，约 36% 分配）；回测 `fillPendingOrdersPass` 每次 1 次 144 B 分配。

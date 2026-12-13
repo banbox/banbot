@@ -238,150 +238,9 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal fportfolio.Po
 		return account.PolicyReceipt{}, errors.New("runner: state-only proposal outside acceptance window")
 	}
 	if proposal.Target != nil {
-		p := proposal.Target
-		sp := p.Spec()
-		request.DecisionMS, request.ExpiresMS = sp.DecisionTime, sp.ExpireAt
-		if sp.AccountID != s.AccountID || sp.StrategyID != s.StrategyID || sp.Budget.Currency != s.Currency || now < sp.ExecutableAt || now >= sp.ExpireAt {
-			return account.PolicyReceipt{}, errors.New("runner: allocation/account identity or execution window mismatch")
-		}
-		effective, err := p.EffectiveAllocations(s.PreviousAllocation)
-		if err != nil {
+		if now, err = s.stageTargetProposal(ctx, proposal.Target, stateVersion, ledgerCursor, quotes, now, id, &request, &checkpoint); err != nil {
 			return account.PolicyReceipt{}, err
 		}
-		declared := make([]int32, 0, len(s.Instruments))
-		for sid := range s.Instruments {
-			declared = append(declared, sid)
-		}
-		omissions := fportfolio.FullZeroOmissions(p, s.PreviousAllocation, declared)
-		if len(omissions) > 0 {
-			ownerEvidence, err := s.application().PolicyEvidenceContext(ctx, ledger.StrategyID(s.StrategyID))
-			if err != nil {
-				return account.PolicyReceipt{}, err
-			}
-			if ownerEvidence.Snapshot.Checkpoint != int64(ledgerCursor) || ownerEvidence.State.Version != stateVersion {
-				return account.PolicyReceipt{}, account.ErrPolicyEvidenceChanged
-			}
-			var previousCheckpoint policySinkCheckpoint
-			if ownerEvidence.State.Version > 0 {
-				if err := json.Unmarshal(ownerEvidence.State.Payload, &previousCheckpoint); err != nil {
-					return account.PolicyReceipt{}, err
-				}
-			}
-			for sid := range omissions {
-				lotID := ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid))
-				instrumentID := previousCheckpoint.Instruments[sid].ID
-				matches := func(lot ledger.VirtualLotID, instrument string) bool {
-					return lot == lotID || instrumentID != "" && instrument == instrumentID
-				}
-				for _, lot := range ownerEvidence.Snapshot.Lots {
-					if lot.Strategy == ledger.StrategyID(s.StrategyID) && lot.SignedSteps != 0 && matches(lot.ID, lot.Instrument.ID) {
-						return account.PolicyReceipt{}, errors.New("runner: removed zero SID still has a position; retain execution subscriptions")
-					}
-				}
-				for _, order := range ownerEvidence.Snapshot.Orders {
-					for _, a := range order.Intent.Allocations {
-						if a.Strategy == ledger.StrategyID(s.StrategyID) && a.Steps > order.AllocationFilled[a.ID] && matches(a.Lot, order.Intent.Instrument.ID) {
-							return account.PolicyReceipt{}, errors.New("runner: removed zero SID still has inflight orders; retain execution subscriptions")
-						}
-					}
-				}
-				for _, intent := range ownerEvidence.PendingIntents {
-					if intent.QuantitySteps > intent.FilledSteps && matches(intent.Lot, intent.Instrument) {
-						return account.PolicyReceipt{}, errors.New("runner: removed zero SID still has unsettled intent; retain execution subscriptions")
-					}
-				}
-				delete(effective, sid)
-			}
-		}
-		targets := effective
-		if sp.Mode == fportfolio.Patch {
-			targets = p.Allocations()
-		}
-		update := account.StrategyRebalance{Strategy: ledger.StrategyID(s.StrategyID), PlanID: id, DecisionMS: now, ExpiresMS: sp.ExpireAt, Mode: account.StrategyTargetsFull}
-		if sp.Mode == fportfolio.Patch {
-			update.Mode = account.StrategyTargetsPatch
-		}
-		sids := make([]int32, 0, len(targets))
-		for sid := range targets {
-			sids = append(sids, sid)
-		}
-		sort.Slice(sids, func(i, j int) bool { return sids[i] < sids[j] })
-		for _, sid := range sids {
-			i, ok := s.Instruments[sid]
-			if !ok || i.SettlementCurrency != s.Currency {
-				return account.PolicyReceipt{}, errors.New("runner: allocation instrument/budget mismatch")
-			}
-			if err := i.Validate(); err != nil {
-				return account.PolicyReceipt{}, err
-			}
-			if done, err := s.settledOption(ctx, i, now); err != nil {
-				return account.PolicyReceipt{}, err
-			} else if done {
-				value, parseErr := dnum.NewFromString(targets[sid].Value)
-				if parseErr != nil {
-					return account.PolicyReceipt{}, parseErr
-				}
-				if !value.IsZero() {
-					return account.PolicyReceipt{}, errors.New("runner: allocation attempts to resurrect settled option")
-				}
-				continue
-			}
-			q, ok := quotes[sid]
-			if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || !stats.IsFinite(q.Price) {
-				return account.PolicyReceipt{}, errors.New("runner: unavailable allocation executable quote")
-			}
-			price := dnum.NewFromFloat(q.Price)
-			bid, ask := price, price
-			if q.Bid > 0 && q.Ask >= q.Bid && !math.IsInf(q.Bid, 0) && !math.IsInf(q.Ask, 0) {
-				bid, ask = dnum.NewFromFloat(q.Bid), dnum.NewFromFloat(q.Ask)
-			} else if s.Paper == nil && s.VisibleQuote == nil {
-				return account.PolicyReceipt{}, errors.New("runner: live allocation requires bid/ask")
-			}
-			visible := ledger.VisibleQuote{Bid: bid, Ask: ask, AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: sp.ExpireAt, Bar: q.AtMS}
-			if s.VisibleQuote != nil {
-				if s.Clock == nil {
-					return account.PolicyReceipt{}, errors.New("runner: live allocation needs completion clock")
-				}
-				visible, err = s.VisibleQuote(ctx, i.ID, now)
-				if err != nil {
-					return account.PolicyReceipt{}, err
-				}
-				now = max(now, s.Clock())
-				visible.ValidUntilMS = min(visible.ValidUntilMS, sp.ExpireAt)
-				if !visible.Bid.IsPositive() || visible.Ask.LessThan(visible.Bid) || visible.AtMS < sp.ExecutableAt || visible.AtMS > visible.ReceivedMS || visible.ReceivedMS > now || visible.ValidUntilMS <= now || now >= sp.ExpireAt {
-					return account.PolicyReceipt{}, errors.New("runner: stale allocation bid/ask")
-				}
-				price = visible.Bid.Add(visible.Ask).Mul(dnum.RequireFromString("0.5")).Div(i.PriceTick).Floor().Mul(i.PriceTick)
-				if price.LessThan(visible.Bid) || price.GreaterThan(visible.Ask) {
-					return account.PolicyReceipt{}, errors.New("runner: bid/ask has no execution tick")
-				}
-				update.DecisionMS = now
-			}
-			a := targets[sid]
-			qty, err := dnum.NewFromString(a.Value)
-			if err != nil {
-				return account.PolicyReceipt{}, err
-			}
-			switch a.Basis {
-			case fportfolio.NAVFraction:
-				qty = qty.Mul(dnum.NewFromFloat(sp.Budget.NAV)).Div(price)
-			case fportfolio.AbsoluteQuantity:
-			default:
-				return account.PolicyReceipt{}, errors.New("runner: unsupported allocation units")
-			}
-			// Values are base asset units; quantity steps are contract units.
-			steps, err := ledger.QuantitySteps(qty.Div(i.ContractSize), i.QuantityStep)
-			if err != nil {
-				return account.PolicyReceipt{}, err
-			}
-			update.Requests = append(update.Requests, ledger.InstrumentRebalance{Instrument: i, Targets: []ledger.ExecutableTarget{{Strategy: ledger.StrategyID(s.StrategyID), Lot: ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid)), SignedSteps: steps, SourceSequence: sp.PlanSequence}}, Quote: visible})
-		}
-		request.Updates = []account.StrategyRebalance{update}
-		checkpoint.Target, err = fportfolio.NewPortfolioTarget(sp, effective)
-		if err != nil {
-			return account.PolicyReceipt{}, err
-		}
-		checkpoint.Sequence = sp.PlanSequence
 	}
 	payload, err := json.Marshal(checkpoint)
 	if err != nil {
@@ -394,19 +253,204 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal fportfolio.Po
 	receipt, err := s.application().AcceptPolicyBatchContext(ctx, request, now)
 	if receipt.Accepted {
 		s.PreviousAllocation = checkpoint.Target
-		if s.AcceptedPolicy == nil {
-			s.AcceptedPolicy = map[string]accountAcceptedProposal{}
-			s.AcceptedPolicyOrder = nil
-		}
-		if len(s.AcceptedPolicyOrder) == MaxAccountAcceptedPolicyCache {
-			delete(s.AcceptedPolicy, s.AcceptedPolicyOrder[0])
-			copy(s.AcceptedPolicyOrder, s.AcceptedPolicyOrder[1:])
-			s.AcceptedPolicyOrder = s.AcceptedPolicyOrder[:len(s.AcceptedPolicyOrder)-1]
-		}
-		s.AcceptedPolicy[id] = accountAcceptedProposal{Hash: hash}
-		s.AcceptedPolicyOrder = append(s.AcceptedPolicyOrder, id)
+		s.rememberAcceptedPolicy(id, hash)
 	}
 	return receipt, err
+}
+
+// rememberAcceptedPolicy records an accepted proposal hash in the bounded FIFO replay cache.
+func (s *AccountSink) rememberAcceptedPolicy(id string, hash [32]byte) {
+	if s.AcceptedPolicy == nil {
+		s.AcceptedPolicy = map[string]accountAcceptedProposal{}
+		s.AcceptedPolicyOrder = nil
+	}
+	if len(s.AcceptedPolicyOrder) == MaxAccountAcceptedPolicyCache {
+		delete(s.AcceptedPolicy, s.AcceptedPolicyOrder[0])
+		copy(s.AcceptedPolicyOrder, s.AcceptedPolicyOrder[1:])
+		s.AcceptedPolicyOrder = s.AcceptedPolicyOrder[:len(s.AcceptedPolicyOrder)-1]
+	}
+	s.AcceptedPolicy[id] = accountAcceptedProposal{Hash: hash}
+	s.AcceptedPolicyOrder = append(s.AcceptedPolicyOrder, id)
+}
+
+// stageTargetProposal validates a target proposal against the account, checks removed zero SIDs, builds the
+// executable rebalance request and the next checkpoint target. It returns the possibly advanced clock.
+func (s *AccountSink) stageTargetProposal(ctx context.Context, p *fportfolio.PortfolioTarget, stateVersion, ledgerCursor uint64, quotes map[int32]backtest.Quote, now int64, id string, request *account.PolicyAcceptance, checkpoint *policySinkCheckpoint) (int64, error) {
+	sp := p.Spec()
+	request.DecisionMS, request.ExpiresMS = sp.DecisionTime, sp.ExpireAt
+	if sp.AccountID != s.AccountID || sp.StrategyID != s.StrategyID || sp.Budget.Currency != s.Currency || now < sp.ExecutableAt || now >= sp.ExpireAt {
+		return now, errors.New("runner: allocation/account identity or execution window mismatch")
+	}
+	effective, err := p.EffectiveAllocations(s.PreviousAllocation)
+	if err != nil {
+		return now, err
+	}
+	declared := make([]int32, 0, len(s.Instruments))
+	for sid := range s.Instruments {
+		declared = append(declared, sid)
+	}
+	omissions := fportfolio.FullZeroOmissions(p, s.PreviousAllocation, declared)
+	if len(omissions) > 0 {
+		if err := s.checkRemovedZeroSIDs(ctx, omissions, stateVersion, ledgerCursor); err != nil {
+			return now, err
+		}
+		for sid := range omissions {
+			delete(effective, sid)
+		}
+	}
+	targets := effective
+	if sp.Mode == fportfolio.Patch {
+		targets = p.Allocations()
+	}
+	update := account.StrategyRebalance{Strategy: ledger.StrategyID(s.StrategyID), PlanID: id, DecisionMS: now, ExpiresMS: sp.ExpireAt, Mode: account.StrategyTargetsFull}
+	if sp.Mode == fportfolio.Patch {
+		update.Mode = account.StrategyTargetsPatch
+	}
+	sids := make([]int32, 0, len(targets))
+	for sid := range targets {
+		sids = append(sids, sid)
+	}
+	sort.Slice(sids, func(i, j int) bool { return sids[i] < sids[j] })
+	for _, sid := range sids {
+		if now, err = s.rebalanceInstrument(ctx, sid, targets[sid], sp, quotes, now, &update); err != nil {
+			return now, err
+		}
+	}
+	request.Updates = []account.StrategyRebalance{update}
+	checkpoint.Target, err = fportfolio.NewPortfolioTarget(sp, effective)
+	if err != nil {
+		return now, err
+	}
+	checkpoint.Sequence = sp.PlanSequence
+	return now, nil
+}
+
+// checkRemovedZeroSIDs rejects a full target that drops SIDs which still hold lots, in-flight orders or
+// unsettled intents in the owner's committed evidence.
+func (s *AccountSink) checkRemovedZeroSIDs(ctx context.Context, omissions map[int32]bool, stateVersion, ledgerCursor uint64) error {
+	ownerEvidence, err := s.application().PolicyEvidenceContext(ctx, ledger.StrategyID(s.StrategyID))
+	if err != nil {
+		return err
+	}
+	if ownerEvidence.Snapshot.Checkpoint != int64(ledgerCursor) || ownerEvidence.State.Version != stateVersion {
+		return account.ErrPolicyEvidenceChanged
+	}
+	var previousCheckpoint policySinkCheckpoint
+	if ownerEvidence.State.Version > 0 {
+		if err := json.Unmarshal(ownerEvidence.State.Payload, &previousCheckpoint); err != nil {
+			return err
+		}
+	}
+	for sid := range omissions {
+		lotID := ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid))
+		instrumentID := previousCheckpoint.Instruments[sid].ID
+		matches := func(lot ledger.VirtualLotID, instrument string) bool {
+			return lot == lotID || instrumentID != "" && instrument == instrumentID
+		}
+		for _, lot := range ownerEvidence.Snapshot.Lots {
+			if lot.Strategy == ledger.StrategyID(s.StrategyID) && lot.SignedSteps != 0 && matches(lot.ID, lot.Instrument.ID) {
+				return errors.New("runner: removed zero SID still has a position; retain execution subscriptions")
+			}
+		}
+		for _, order := range ownerEvidence.Snapshot.Orders {
+			for _, a := range order.Intent.Allocations {
+				if a.Strategy == ledger.StrategyID(s.StrategyID) && a.Steps > order.AllocationFilled[a.ID] && matches(a.Lot, order.Intent.Instrument.ID) {
+					return errors.New("runner: removed zero SID still has inflight orders; retain execution subscriptions")
+				}
+			}
+		}
+		for _, intent := range ownerEvidence.PendingIntents {
+			if intent.QuantitySteps > intent.FilledSteps && matches(intent.Lot, intent.Instrument) {
+				return errors.New("runner: removed zero SID still has unsettled intent; retain execution subscriptions")
+			}
+		}
+	}
+	return nil
+}
+
+// rebalanceInstrument appends the executable target of one SID to update (settled options at zero are
+// skipped) and returns the possibly advanced clock.
+func (s *AccountSink) rebalanceInstrument(ctx context.Context, sid int32, a fportfolio.Allocation, sp fportfolio.PortfolioSpec, quotes map[int32]backtest.Quote, now int64, update *account.StrategyRebalance) (int64, error) {
+	i, ok := s.Instruments[sid]
+	if !ok || i.SettlementCurrency != s.Currency {
+		return now, errors.New("runner: allocation instrument/budget mismatch")
+	}
+	if err := i.Validate(); err != nil {
+		return now, err
+	}
+	if done, err := s.settledOption(ctx, i, now); err != nil {
+		return now, err
+	} else if done {
+		value, parseErr := dnum.NewFromString(a.Value)
+		if parseErr != nil {
+			return now, parseErr
+		}
+		if !value.IsZero() {
+			return now, errors.New("runner: allocation attempts to resurrect settled option")
+		}
+		return now, nil
+	}
+	q, ok := quotes[sid]
+	visible, price, now, err := s.allocationQuote(ctx, i, q, ok, sp, now, update)
+	if err != nil {
+		return now, err
+	}
+	qty, err := dnum.NewFromString(a.Value)
+	if err != nil {
+		return now, err
+	}
+	switch a.Basis {
+	case fportfolio.NAVFraction:
+		qty = qty.Mul(dnum.NewFromFloat(sp.Budget.NAV)).Div(price)
+	case fportfolio.AbsoluteQuantity:
+	default:
+		return now, errors.New("runner: unsupported allocation units")
+	}
+	// Values are base asset units; quantity steps are contract units.
+	steps, err := ledger.QuantitySteps(qty.Div(i.ContractSize), i.QuantityStep)
+	if err != nil {
+		return now, err
+	}
+	update.Requests = append(update.Requests, ledger.InstrumentRebalance{Instrument: i, Targets: []ledger.ExecutableTarget{{Strategy: ledger.StrategyID(s.StrategyID), Lot: ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid)), SignedSteps: steps, SourceSequence: sp.PlanSequence}}, Quote: visible})
+	return now, nil
+}
+
+// allocationQuote validates the executable quote of an allocation and, when a live VisibleQuote source is
+// configured, replaces it with the fresh bid/ask (advancing now and update.DecisionMS). price is the
+// conversion price for NAV-fraction targets.
+func (s *AccountSink) allocationQuote(ctx context.Context, i ledger.Instrument, q backtest.Quote, ok bool, sp fportfolio.PortfolioSpec, now int64, update *account.StrategyRebalance) (ledger.VisibleQuote, dnum.Dec, int64, error) {
+	if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || !stats.IsFinite(q.Price) {
+		return ledger.VisibleQuote{}, dnum.Dec{}, now, errors.New("runner: unavailable allocation executable quote")
+	}
+	price := dnum.NewFromFloat(q.Price)
+	bid, ask := price, price
+	if q.Bid > 0 && q.Ask >= q.Bid && !math.IsInf(q.Bid, 0) && !math.IsInf(q.Ask, 0) {
+		bid, ask = dnum.NewFromFloat(q.Bid), dnum.NewFromFloat(q.Ask)
+	} else if s.Paper == nil && s.VisibleQuote == nil {
+		return ledger.VisibleQuote{}, dnum.Dec{}, now, errors.New("runner: live allocation requires bid/ask")
+	}
+	visible := ledger.VisibleQuote{Bid: bid, Ask: ask, AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: sp.ExpireAt, Bar: q.AtMS}
+	if s.VisibleQuote == nil {
+		return visible, price, now, nil
+	}
+	if s.Clock == nil {
+		return visible, price, now, errors.New("runner: live allocation needs completion clock")
+	}
+	visible, err := s.VisibleQuote(ctx, i.ID, now)
+	if err != nil {
+		return visible, price, now, err
+	}
+	now = max(now, s.Clock())
+	visible.ValidUntilMS = min(visible.ValidUntilMS, sp.ExpireAt)
+	if !visible.Bid.IsPositive() || visible.Ask.LessThan(visible.Bid) || visible.AtMS < sp.ExecutableAt || visible.AtMS > visible.ReceivedMS || visible.ReceivedMS > now || visible.ValidUntilMS <= now || now >= sp.ExpireAt {
+		return visible, price, now, errors.New("runner: stale allocation bid/ask")
+	}
+	price = visible.Bid.Add(visible.Ask).Mul(dnum.RequireFromString("0.5")).Div(i.PriceTick).Floor().Mul(i.PriceTick)
+	if price.LessThan(visible.Bid) || price.GreaterThan(visible.Ask) {
+		return visible, price, now, errors.New("runner: bid/ask has no execution tick")
+	}
+	update.DecisionMS = now
+	return visible, price, now, nil
 }
 
 // LoadPolicyCheckpoint reads the committed policy evidence of strategy and the policy checkpoint inside it

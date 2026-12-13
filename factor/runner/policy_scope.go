@@ -50,15 +50,67 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 	if err != nil {
 		return Config{}, err
 	}
-	metadata := maps.Clone(checkpoint.Instruments)
+	metadata, symbols, funding := mergeRetainedMetadata(checkpoint.Instruments, checkpoint.SIDMap, checkpoint.FundingInstruments, old, oldAccount, account, config)
+	activeIDs := map[string]ledger.Instrument{}
+	collectActivePolicyInstruments(activeIDs, snapshot, config.StrategyID)
+	collectActivePolicyInstruments(activeIDs, evidence.Snapshot, config.StrategyID)
+	for _, intent := range evidence.PendingIntents {
+		if intent.QuantitySteps > intent.FilledSteps {
+			for _, i := range metadata {
+				if i.ID == intent.Instrument {
+					activeIDs[i.ID] = i
+					break
+				}
+			}
+		}
+	}
+	selected, err := selectActivePolicySIDs(activeIDs, metadata)
+	if err != nil {
+		return Config{}, err
+	}
+	if checkpoint.Target != nil {
+		for sid, a := range checkpoint.Target.Allocations() {
+			if a.Value != "0" {
+				selected[sid] = true
+			}
+		}
+	}
+	if config.Manifest.Portfolio.Policy == "lifecycle-v1" && len(checkpoint.State) > 0 {
+		if err := selectLifecycleSIDs(selected, checkpoint.State, l.clock); err != nil {
+			return Config{}, err
+		}
+	}
+	if config.Snapshot.SIDMap == nil {
+		config.Snapshot.SIDMap = map[int32]string{}
+	}
+	if config.Execution.Instruments == nil {
+		config.Execution.Instruments = map[int32]ledger.Instrument{}
+	}
+	copyAccount := account.CopyForScope()
+	if err := applyRetainedScope(&config, copyAccount, selected, metadata, symbols, funding); err != nil {
+		return Config{}, err
+	}
+	slices.Sort(config.Snapshot.Universe.Tracked)
+	config.Snapshot.Universe.Tracked = slices.Compact(config.Snapshot.Universe.Tracked)
+	copyAccount.PolicySIDMap = maps.Clone(config.Snapshot.SIDMap)
+	l.c = config
+	l.sink = copyAccount
+	return CloneConfig(config)
+}
+
+// mergeRetainedMetadata builds the SID -> instrument, symbol and funding
+// instrument maps from the persisted checkpoint, the previous generation and
+// the current account. Earlier sources win except where noted by the fill order.
+func mergeRetainedMetadata(cpInstruments map[int32]ledger.Instrument, cpSIDMap map[int32]string, cpFunding map[int32]ledger.Instrument, old Config, oldAccount, account *faccount.AccountSink, config Config) (metadata map[int32]ledger.Instrument, symbols map[int32]string, funding map[int32]ledger.Instrument) {
+	metadata = maps.Clone(cpInstruments)
 	if metadata == nil {
 		metadata = map[int32]ledger.Instrument{}
 	}
-	symbols := maps.Clone(checkpoint.SIDMap)
+	symbols = maps.Clone(cpSIDMap)
 	if symbols == nil {
 		symbols = map[int32]string{}
 	}
-	funding := maps.Clone(checkpoint.FundingInstruments)
+	funding = maps.Clone(cpFunding)
 	if funding == nil {
 		funding = map[int32]ledger.Instrument{}
 	}
@@ -86,92 +138,83 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 			symbols[sid] = symbol
 		}
 	}
+	return metadata, symbols, funding
+}
+
+// collectActivePolicyInstruments records instruments with open lots or
+// unfilled allocations of the strategy in snap.
+func collectActivePolicyInstruments(activeIDs map[string]ledger.Instrument, snap ledger.AccountSnapshot, strategy string) {
+	for _, lot := range snap.Lots {
+		if lot.Strategy == ledger.StrategyID(strategy) && lot.SignedSteps != 0 {
+			activeIDs[lot.Instrument.ID] = lot.Instrument
+		}
+	}
+	for _, order := range snap.Orders {
+		for _, a := range order.Intent.Allocations {
+			if a.Strategy == ledger.StrategyID(strategy) && a.Steps > order.AllocationFilled[a.ID] {
+				activeIDs[order.Intent.Instrument.ID] = order.Intent.Instrument
+			}
+		}
+	}
+}
+
+// selectActivePolicySIDs maps active instrument ids to SIDs, requiring stable units.
+func selectActivePolicySIDs(activeIDs map[string]ledger.Instrument, metadata map[int32]ledger.Instrument) (map[int32]bool, error) {
 	selected := map[int32]bool{}
-	activeIDs := map[string]ledger.Instrument{}
-	collect := func(snap ledger.AccountSnapshot) {
-		for _, lot := range snap.Lots {
-			if lot.Strategy == ledger.StrategyID(config.StrategyID) && lot.SignedSteps != 0 {
-				activeIDs[lot.Instrument.ID] = lot.Instrument
-			}
-		}
-		for _, order := range snap.Orders {
-			for _, a := range order.Intent.Allocations {
-				if a.Strategy == ledger.StrategyID(config.StrategyID) && a.Steps > order.AllocationFilled[a.ID] {
-					activeIDs[order.Intent.Instrument.ID] = order.Intent.Instrument
-				}
-			}
-		}
-	}
-	collect(snapshot)
-	collect(evidence.Snapshot)
-	for _, intent := range evidence.PendingIntents {
-		if intent.QuantitySteps > intent.FilledSteps {
-			for _, i := range metadata {
-				if i.ID == intent.Instrument {
-					activeIDs[i.ID] = i
-					break
-				}
-			}
-		}
-	}
 	for id, instrument := range activeIDs {
 		found := false
 		for sid, i := range metadata {
 			if i.ID == id {
 				if !reflect.DeepEqual(i, instrument) {
-					return Config{}, fmt.Errorf("runner: retained instrument %s units changed", id)
+					return nil, fmt.Errorf("runner: retained instrument %s units changed", id)
 				}
 				selected[sid] = true
 				found = true
 			}
 		}
 		if !found {
-			return Config{}, fmt.Errorf("runner: active policy instrument %s has no stable SID metadata", id)
+			return nil, fmt.Errorf("runner: active policy instrument %s has no stable SID metadata", id)
 		}
 	}
-	if checkpoint.Target != nil {
-		for sid, a := range checkpoint.Target.Allocations() {
-			if a.Value != "0" {
-				selected[sid] = true
+	return selected, nil
+}
+
+// selectLifecycleSIDs adds assets and cohorts of the lifecycle state that still
+// carry non-zero exposure at now.
+func selectLifecycleSIDs(selected map[int32]bool, raw []byte, clock func() int64) error {
+	var state fportfolio.LifecycleState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return err
+	}
+	for sid, a := range state.Assets {
+		if a.Last.Value != "" && a.Last.Value != "0" {
+			selected[sid] = true
+		}
+	}
+	for _, cohort := range state.Cohorts {
+		for _, x := range cohort.Contributions {
+			if x.Outstanding || x.Filled != "" && x.Filled != "0" || cohort.Expires > clock() && x.Planned != "" && x.Planned != "0" {
+				selected[x.SID] = true
 			}
 		}
 	}
-	if config.Manifest.Portfolio.Policy == "lifecycle-v1" && len(checkpoint.State) > 0 {
-		var state fportfolio.LifecycleState
-		if err := json.Unmarshal(checkpoint.State, &state); err != nil {
-			return Config{}, err
-		}
-		for sid, a := range state.Assets {
-			if a.Last.Value != "" && a.Last.Value != "0" {
-				selected[sid] = true
-			}
-		}
-		for _, cohort := range state.Cohorts {
-			for _, x := range cohort.Contributions {
-				if x.Outstanding || x.Filled != "" && x.Filled != "0" || cohort.Expires > l.clock() && x.Planned != "" && x.Planned != "0" {
-					selected[x.SID] = true
-				}
-			}
-		}
-	}
-	if config.Snapshot.SIDMap == nil {
-		config.Snapshot.SIDMap = map[int32]string{}
-	}
-	if config.Execution.Instruments == nil {
-		config.Execution.Instruments = map[int32]ledger.Instrument{}
-	}
-	copyAccount := account.CopyForScope()
+	return nil
+}
+
+// applyRetainedScope installs the selected SIDs' symbols, units and funding
+// instruments into the config and the account copy, rejecting identity drift.
+func applyRetainedScope(config *Config, copyAccount *faccount.AccountSink, selected map[int32]bool, metadata map[int32]ledger.Instrument, symbols map[int32]string, funding map[int32]ledger.Instrument) error {
 	for sid := range selected {
 		symbol := symbols[sid]
 		instrument, present := metadata[sid]
 		if symbol == "" || !present {
-			return Config{}, fmt.Errorf("runner: retained policy SID %d lacks persisted symbol/units", sid)
+			return fmt.Errorf("runner: retained policy SID %d lacks persisted symbol/units", sid)
 		}
 		if next := config.Snapshot.SIDMap[sid]; next != "" && next != symbol {
-			return Config{}, fmt.Errorf("runner: retained policy SID %d identity changed", sid)
+			return fmt.Errorf("runner: retained policy SID %d identity changed", sid)
 		}
 		if next, ok := config.Execution.Instruments[sid]; ok && !reflect.DeepEqual(next, instrument) {
-			return Config{}, fmt.Errorf("runner: retained policy SID %d execution units changed", sid)
+			return fmt.Errorf("runner: retained policy SID %d execution units changed", sid)
 		}
 		config.Snapshot.SIDMap[sid] = symbol
 		config.Execution.Instruments[sid] = instrument
@@ -180,16 +223,11 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 		for fundingSID, i := range funding {
 			if i.ID == instrument.ID {
 				if next, ok := copyAccount.FundingInstruments[fundingSID]; ok && !reflect.DeepEqual(next, i) {
-					return Config{}, fmt.Errorf("runner: retained funding SID %d units changed", fundingSID)
+					return fmt.Errorf("runner: retained funding SID %d units changed", fundingSID)
 				}
 				copyAccount.FundingInstruments[fundingSID] = i
 			}
 		}
 	}
-	slices.Sort(config.Snapshot.Universe.Tracked)
-	config.Snapshot.Universe.Tracked = slices.Compact(config.Snapshot.Universe.Tracked)
-	copyAccount.PolicySIDMap = maps.Clone(config.Snapshot.SIDMap)
-	l.c = config
-	l.sink = copyAccount
-	return CloneConfig(config)
+	return nil
 }

@@ -280,30 +280,86 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		return errs.NewMsgNoStack(errs.CodeParamRequired, "tag is Required")
 	}
 	req.StratName = s.Strat.Name
-	isLiveMode := s.IsLive()
-	symbol := s.Ins.Symbol
 	var dirType = core.OdDirtLong
 	if req.Short {
 		dirType = core.OdDirtShort
 	}
+	if done, err := s.gateEntryDirection(req, dirType); done {
+		return err
+	}
+	if err := s.checkEnterReqValues(req); err != nil {
+		return err
+	}
+	// 检查价格是否有效
+	dirFlag := 1.0
+	if req.Short {
+		dirFlag = -1.0
+	}
+	odSide := banexg.OdSideBuy
+	if req.Short {
+		odSide = banexg.OdSideSell
+	}
+	var curPrice float64
+	if s.isWarmUp() {
+		curPrice = s.Env.Close.Get(0)
+	} else {
+		curPrice = s.currentPrice(odSide)
+	}
+	enterPrice := s.resolveEnterPrice(req, curPrice, dirFlag)
+	curSLPrice := s.resolveStopLossPrice(req, enterPrice, dirFlag)
+	if req.Amount == 0 && req.LegalCost == 0 {
+		if done, err := s.sizeEntryCost(req, enterPrice, curSLPrice, dirFlag, dirType); done {
+			return err
+		}
+	}
+	if !s.Facts().Rules().AdjustableLeverage && s.Facts().Rules().Known {
+		req.Leverage = 0 // leverage is the caller's choice only where the rule set has an adjustable one
+	}
+	if reason, qty := s.probeEntry(req, enterPrice); reason != "" {
+		s.rejectEntry(req, reason, qty, enterPrice, "")
+		return nil
+	}
+	if err := s.applyEntryStopLoss(req, curSLPrice, enterPrice, dirFlag, dirType); err != nil {
+		return err
+	}
+	if err := s.applyEntryTakeProfit(req, enterPrice, dirFlag, dirType); err != nil {
+		return err
+	}
+	if err := s.finishLimitEntry(req, curPrice); err != nil {
+		return err
+	}
+	if s.enqueueEntry(req) {
+		if s.IsLive() {
+			s.rtCore().Log().Info("OpenOrder", req.GetZapFields(s)...)
+		}
+	}
+	return nil
+}
+
+// gateEntryDirection applies the rule-set and open-switch gates; done reports that openOrder must return err.
+func (s *StratJob) gateEntryDirection(req *EnterReq, dirType int) (done bool, err *errs.Error) {
 	if req.Short && !s.shortAllowed() {
 		// not an input error: the rule set of the instrument forbids it, delivered as EvtOrderRejected
 		s.rejectEntry(req, rule.NoShort.String(), 0, 0, "")
 		s.addFailOpen(FailOpenBadDirtOrLimit)
-		return nil
+		return true, nil
 	}
 	if !s.Orders().CanOpen(req.Short) {
-		if isLiveMode {
+		if s.IsLive() {
 			s.rtCore().Log().Warn("open order disabled",
 				zap.String("strategy", s.Strat.Name),
-				zap.String("pair", symbol),
+				zap.String("pair", s.Ins.Symbol),
 				zap.String("tag", req.Tag),
 				zap.Int("dir", dirType))
 		}
 		s.addFailOpen(FailOpenBadDirtOrLimit)
-		return errOpenDisabled()
+		return true, errOpenDisabled()
 	}
+	return false, nil
+}
 
+// checkEnterReqValues rejects NaN/Inf and out-of-range numeric fields of an entry request.
+func (s *StratJob) checkEnterReqValues(req *EnterReq) *errs.Error {
 	if math.IsNaN(req.Limit+req.Stop+req.Amount+req.Leverage+req.CostRate+req.RiskRate+req.LegalCost) ||
 		math.IsNaN(req.StopLoss+req.StopLossVal+req.StopLossLimit+req.StopLossRate+req.ActivationPrice+req.CallbackPct) ||
 		math.IsNaN(req.TakeProfit+req.TakeProfitVal+req.TakeProfitLimit+req.TakeProfitRate) {
@@ -328,22 +384,12 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	if req.Limit > 0 && req.OrderType == core.OrderTypeMarket {
 		return errs.NewMsgNoStack(errs.CodeParamInvalid, "`EnterReq.Limit` is invalid for Market order")
 	}
-	// 检查价格是否有效
-	dirFlag := 1.0
-	if req.Short {
-		dirFlag = -1.0
-	}
-	odSide := banexg.OdSideBuy
-	if req.Short {
-		odSide = banexg.OdSideSell
-	}
-	var curPrice float64
-	isWarmUp := s.isWarmUp()
-	if isWarmUp {
-		curPrice = s.Env.Close.Get(0)
-	} else {
-		curPrice = s.currentPrice(odSide)
-	}
+	return nil
+}
+
+// resolveEnterPrice derives the expected entry price from the current price and the Limit/Stop fields,
+// normalising req.Limit/req.Stop on the way.
+func (s *StratJob) resolveEnterPrice(req *EnterReq, curPrice, dirFlag float64) float64 {
 	enterPrice := curPrice
 	isLimit := core.IsLimitOrder(req.OrderType)
 	if isLimit && req.Limit == 0 && req.Stop == 0 {
@@ -377,186 +423,208 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		}
 		enterPrice = normalizeEntryStop(req, curPrice, isLimit, s.IsBacktest(), legacyIntrabar)
 	}
-	curSLPrice := s.resolveStopLossPrice(req, enterPrice, dirFlag)
-	if req.Amount == 0 && req.LegalCost == 0 {
-		if math.IsNaN(enterPrice) || math.IsInf(enterPrice, 0) || enterPrice <= 0 {
-			return errs.NewMsgNoStack(errs.CodeParamInvalid, "invalid enter price: %f", enterPrice)
+	return enterPrice
+}
+
+// sizeEntryCost fills req.LegalCost for a request without an explicit Amount/LegalCost (risk-rate or stake
+// sizing, capped by leverage, stake and volume). done reports that openOrder must return err.
+func (s *StratJob) sizeEntryCost(req *EnterReq, enterPrice, curSLPrice, dirFlag float64, dirType int) (done bool, err *errs.Error) {
+	if math.IsNaN(enterPrice) || math.IsInf(enterPrice, 0) || enterPrice <= 0 {
+		return true, errs.NewMsgNoStack(errs.CodeParamInvalid, "invalid enter price: %f", enterPrice)
+	}
+	if req.RiskRate > 0 && curSLPrice > 0 {
+		if (curSLPrice-enterPrice)*dirFlag >= 0 {
+			s.addFailOpen(FailOpenBadStopLoss)
+			return true, badStopLossErr(s.Ins.Symbol, curSLPrice, enterPrice, req.Short, dirType)
 		}
-		if req.RiskRate > 0 && curSLPrice > 0 {
-			if (curSLPrice-enterPrice)*dirFlag >= 0 {
-				rel := "<"
-				if req.Short {
-					rel = ">"
-				}
-				s.addFailOpen(FailOpenBadStopLoss)
-				return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s stopLoss %f must %s %f for %v order",
-					symbol, curSLPrice, rel, enterPrice, dirType)
-			}
-			slDistRate := math.Abs(enterPrice-curSLPrice) / enterPrice
-			if slDistRate > 0 {
-				equity := s.Wallet().Equity()
-				req.LegalCost = (equity * req.RiskRate) / slDistRate
-				if maxLvg := s.effectiveMaxLeverage(req); maxLvg > 0 {
-					if maxCost := equity * maxLvg; maxCost > 0 && req.LegalCost > maxCost {
-						req.LegalCost = maxCost
-					}
-				}
-				if maxStake := s.maxStakeAmount(); maxStake > 0 && req.LegalCost > maxStake {
-					req.LegalCost = maxStake
-				}
-			}
+		s.sizeByRisk(req, enterPrice, curSLPrice)
+	}
+	if req.LegalCost == 0 {
+		if req.CostRate == 0 {
+			req.CostRate = 1
 		}
-		if req.LegalCost == 0 {
-			if req.CostRate == 0 {
-				req.CostRate = 1
-			}
-			req.LegalCost = s.Strat.GetStakeAmount(s) * req.CostRate
-		}
-		// the stake is in the account base currency: one quantity unit is worth unit of it
-		unit := s.unitBase(enterPrice)
-		avgVol := s.avgVolume(5) // 最近5个蜡烛成交量
-		reqAmt := req.LegalCost / unit
-		openVolRate := 1.0
-		if cfg := s.Strat.RuntimeConfigFor(s); cfg != nil {
-			openVolRate = cfg.OpenVolRate
-			if openVolRate == 0 {
-				openVolRate = 1
-			}
-		}
-		if avgVol > 0 && reqAmt/avgVol > openVolRate {
-			req.LegalCost = avgVol * openVolRate * unit
-			if isLiveMode {
-				s.rtCore().Log().Info(fmt.Sprintf("%v open amt rate: %.1f > open_vol_rate(%.1f), cut to cost: %.1f",
-					symbol, reqAmt/avgVol, openVolRate, req.LegalCost))
-			}
-		}
-		if !(req.LegalCost > 0) || math.IsInf(req.LegalCost, 0) {
-			// the stake rounds to nothing; the minimum order is the rule set's business (probeEntry below)
-			s.addFailOpen(FailOpenCostTooLess)
-			s.rejectEntry(req, RejectRoundsToZero, 0, enterPrice, "")
-			return nil
+		req.LegalCost = s.Strat.GetStakeAmount(s) * req.CostRate
+	}
+	s.capCostByVolume(req, enterPrice)
+	if !(req.LegalCost > 0) || math.IsInf(req.LegalCost, 0) {
+		// the stake rounds to nothing; the minimum order is the rule set's business (probeEntry)
+		s.addFailOpen(FailOpenCostTooLess)
+		s.rejectEntry(req, RejectRoundsToZero, 0, enterPrice, "")
+		return true, nil
+	}
+	return false, nil
+}
+
+func badStopLossErr(symbol string, slPrice, enterPrice float64, short bool, dirType int) *errs.Error {
+	rel := "<"
+	if short {
+		rel = ">"
+	}
+	return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s stopLoss %f must %s %f for %v order",
+		symbol, slPrice, rel, enterPrice, dirType)
+}
+
+// sizeByRisk sets LegalCost so that hitting the stop loss loses RiskRate of the equity.
+func (s *StratJob) sizeByRisk(req *EnterReq, enterPrice, curSLPrice float64) {
+	slDistRate := math.Abs(enterPrice-curSLPrice) / enterPrice
+	if slDistRate <= 0 {
+		return
+	}
+	equity := s.Wallet().Equity()
+	req.LegalCost = (equity * req.RiskRate) / slDistRate
+	if maxLvg := s.effectiveMaxLeverage(req); maxLvg > 0 {
+		if maxCost := equity * maxLvg; maxCost > 0 && req.LegalCost > maxCost {
+			req.LegalCost = maxCost
 		}
 	}
-	if !s.Facts().Rules().AdjustableLeverage && s.Facts().Rules().Known {
-		req.Leverage = 0 // leverage is the caller's choice only where the rule set has an adjustable one
+	if maxStake := s.maxStakeAmount(); maxStake > 0 && req.LegalCost > maxStake {
+		req.LegalCost = maxStake
 	}
-	if reason, qty := s.probeEntry(req, enterPrice); reason != "" {
-		s.rejectEntry(req, reason, qty, enterPrice, "")
-		return nil
+}
+
+// capCostByVolume cuts LegalCost to OpenVolRate of the recent average volume.
+func (s *StratJob) capCostByVolume(req *EnterReq, enterPrice float64) {
+	// the stake is in the account base currency: one quantity unit is worth unit of it
+	unit := s.unitBase(enterPrice)
+	avgVol := s.avgVolume(5) // 最近5个蜡烛成交量
+	reqAmt := req.LegalCost / unit
+	openVolRate := 1.0
+	if cfg := s.Strat.RuntimeConfigFor(s); cfg != nil {
+		openVolRate = cfg.OpenVolRate
+		if openVolRate == 0 {
+			openVolRate = 1
+		}
 	}
-	// 检查止损（ExgStopLoss=false 仅禁止在远端交易所预先挂止损单，仍保留本地价格监控止损）
+	if avgVol > 0 && reqAmt/avgVol > openVolRate {
+		req.LegalCost = avgVol * openVolRate * unit
+		if s.IsLive() {
+			s.rtCore().Log().Info(fmt.Sprintf("%v open amt rate: %.1f > open_vol_rate(%.1f), cut to cost: %.1f",
+				s.Ins.Symbol, reqAmt/avgVol, openVolRate, req.LegalCost))
+		}
+	}
+}
+
+// applyEntryStopLoss validates the resolved stop-loss price and stores it on the request.
+// ExgStopLoss=false only forbids pre-placing the stop on the exchange; local price monitoring stays.
+func (s *StratJob) applyEntryStopLoss(req *EnterReq, curSLPrice, enterPrice, dirFlag float64, dirType int) *errs.Error {
 	req.StopLossVal = 0
 	req.StopLoss = 0
 	if curSLPrice > 0 {
 		if (curSLPrice-enterPrice)*dirFlag >= 0 {
-			rel := "<"
-			if req.Short {
-				rel = ">"
-			}
 			s.addFailOpen(FailOpenBadStopLoss)
-			return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s stopLoss %f must %s %f for %v order",
-				symbol, curSLPrice, rel, enterPrice, dirType)
+			return badStopLossErr(s.Ins.Symbol, curSLPrice, enterPrice, req.Short, dirType)
 		}
 		req.StopLoss = curSLPrice
 	}
 	if !s.ExgStopLoss && (req.StopLoss > 0 || req.CallbackPct > 0) {
-		if req.Infos == nil {
-			req.Infos = make(map[string]string, 1)
-		}
-		req.Infos[ormo.OdInfoLocalStopLoss] = "1"
+		markLocalExit(req, ormo.OdInfoLocalStopLoss)
 	}
-	// 检查止盈（支持多级阶梯止盈 TakeProfits 或单级止盈 / LongTPPrice / ShortTPPrice）
+	return nil
+}
+
+func markLocalExit(req *EnterReq, key string) {
+	if req.Infos == nil {
+		req.Infos = make(map[string]string, 1)
+	}
+	req.Infos[key] = "1"
+}
+
+// applyEntryTakeProfit validates the tiered TakeProfits ladder or the single take-profit price.
+func (s *StratJob) applyEntryTakeProfit(req *EnterReq, enterPrice, dirFlag float64, dirType int) *errs.Error {
 	if len(req.TakeProfits) > 0 {
 		if req.TakeProfit != 0 || req.TakeProfitVal != 0 || req.TakeProfitLimit != 0 {
 			return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfit and TakeProfits cannot be used together")
 		}
-		var sumExitRate float64
-		for i := range req.TakeProfits {
-			tp := &req.TakeProfits[i]
-			if math.IsInf(tp.Price, 0) || math.IsInf(tp.Val, 0) || math.IsInf(tp.Rate, 0) ||
-				math.IsInf(tp.Limit, 0) || math.IsInf(tp.ExitRate, 0) ||
-				tp.Price < 0 || tp.Val < 0 || tp.Rate < 0 || tp.Limit < 0 || tp.ExitRate < 0 {
-				return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d] values must be finite and >= 0", i)
-			}
-			if tp.Price <= 0 && tp.Val <= 0 && tp.Rate <= 0 {
-				return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d] requires Price, Val, or Rate > 0", i)
-			}
-			if tp.Price > 0 && (tp.Price-enterPrice)*dirFlag <= 0 {
-				rel := ">"
-				if req.Short {
-					rel = "<"
-				}
-				s.addFailOpen(FailOpenBadTakeProfit)
-				return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s TakeProfits[%d] price %f must %s %f for %v order",
-					symbol, i, tp.Price, rel, enterPrice, dirType)
-			}
-			if tp.ExitRate == 0 && len(req.TakeProfits) == 1 {
-				tp.ExitRate = 1
-			}
-			if tp.ExitRate <= 0 || tp.ExitRate > 1 {
-				return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d].ExitRate should be in (0, 1]", i)
-			}
-			sumExitRate += tp.ExitRate
-		}
-		if sumExitRate > 1+1e-6 {
-			return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits total ExitRate %f cannot exceed 1", sumExitRate)
+		if err := s.checkTakeProfitLadder(req, enterPrice, dirFlag, dirType); err != nil {
+			return err
 		}
 		if !s.ExgTakeProfit {
-			if req.Infos == nil {
-				req.Infos = make(map[string]string, 1)
-			}
-			req.Infos[ormo.OdInfoLocalTakeProfit] = "1"
+			markLocalExit(req, ormo.OdInfoLocalTakeProfit)
 		}
-	} else {
-		curTPPrice := s.resolveTakeProfitPrice(req, enterPrice, dirFlag)
-		req.TakeProfitVal = 0
-		req.TakeProfit = 0
-		if curTPPrice > 0 {
-			if (curTPPrice-enterPrice)*dirFlag <= 0 {
-				rel := ">"
-				if req.Short {
-					rel = "<"
-				}
-				s.addFailOpen(FailOpenBadTakeProfit)
-				return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s takeProfit %f must %s %f for %v order",
-					symbol, curTPPrice, rel, enterPrice, dirType)
+		return nil
+	}
+	curTPPrice := s.resolveTakeProfitPrice(req, enterPrice, dirFlag)
+	req.TakeProfitVal = 0
+	req.TakeProfit = 0
+	if curTPPrice > 0 {
+		if (curTPPrice-enterPrice)*dirFlag <= 0 {
+			rel := ">"
+			if req.Short {
+				rel = "<"
 			}
-			req.TakeProfit = curTPPrice
-			if !s.ExgTakeProfit {
-				if req.Infos == nil {
-					req.Infos = make(map[string]string, 1)
-				}
-				req.Infos[ormo.OdInfoLocalTakeProfit] = "1"
-			}
+			s.addFailOpen(FailOpenBadTakeProfit)
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s takeProfit %f must %s %f for %v order",
+				s.Ins.Symbol, curTPPrice, rel, enterPrice, dirType)
+		}
+		req.TakeProfit = curTPPrice
+		if !s.ExgTakeProfit {
+			markLocalExit(req, ormo.OdInfoLocalTakeProfit)
 		}
 	}
+	return nil
+}
+
+// checkTakeProfitLadder validates every TakeProfits tier and that the exit rates sum to at most 1.
+func (s *StratJob) checkTakeProfitLadder(req *EnterReq, enterPrice, dirFlag float64, dirType int) *errs.Error {
+	var sumExitRate float64
+	for i := range req.TakeProfits {
+		tp := &req.TakeProfits[i]
+		if math.IsInf(tp.Price, 0) || math.IsInf(tp.Val, 0) || math.IsInf(tp.Rate, 0) ||
+			math.IsInf(tp.Limit, 0) || math.IsInf(tp.ExitRate, 0) ||
+			tp.Price < 0 || tp.Val < 0 || tp.Rate < 0 || tp.Limit < 0 || tp.ExitRate < 0 {
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d] values must be finite and >= 0", i)
+		}
+		if tp.Price <= 0 && tp.Val <= 0 && tp.Rate <= 0 {
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d] requires Price, Val, or Rate > 0", i)
+		}
+		if tp.Price > 0 && (tp.Price-enterPrice)*dirFlag <= 0 {
+			rel := ">"
+			if req.Short {
+				rel = "<"
+			}
+			s.addFailOpen(FailOpenBadTakeProfit)
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s TakeProfits[%d] price %f must %s %f for %v order",
+				s.Ins.Symbol, i, tp.Price, rel, enterPrice, dirType)
+		}
+		if tp.ExitRate == 0 && len(req.TakeProfits) == 1 {
+			tp.ExitRate = 1
+		}
+		if tp.ExitRate <= 0 || tp.ExitRate > 1 {
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits[%d].ExitRate should be in (0, 1]", i)
+		}
+		sumExitRate += tp.ExitRate
+	}
+	if sumExitRate > 1+1e-6 {
+		return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfits total ExitRate %f cannot exceed 1", sumExitRate)
+	}
+	return nil
+}
+
+// finishLimitEntry defaults the order type/StopBars of a limit (or Stop-Limit) entry and checks the maker rule.
+func (s *StratJob) finishLimitEntry(req *EnterReq, curPrice float64) *errs.Error {
 	if req.Limit > 0 && req.OrderType == 0 {
 		req.OrderType = core.OrderTypeLimit
 	}
-	if req.Limit > 0 {
-		// 是限价入场单（或Stop-Limit入场单）
-		if req.StopBars == 0 {
-			req.StopBars = s.Strat.StopEnterBars
-		}
-		if req.OrderType == core.OrderTypeLimitMaker {
-			refPrice := curPrice
-			if req.Stop > 0 {
-				refPrice = req.Stop
-			}
-			if req.Short {
-				if req.Limit < refPrice {
-					// 做空卖出，价格更低，立刻成交，maker不满足退出
-					return errs.NewMsgNoStack(errs.CodeParamInvalid, "[short] Limit %f must >= ref price %f", req.Limit, refPrice)
-				}
-			} else if req.Limit > refPrice {
-				// 做多买入，价格更高，立刻成交，maker不满足退出
-				return errs.NewMsgNoStack(errs.CodeParamInvalid, "[long] Limit %f must <= ref price %f", req.Limit, refPrice)
-			}
-		}
+	if req.Limit <= 0 {
+		return nil
 	}
-	if s.enqueueEntry(req) {
-		if isLiveMode {
-			s.rtCore().Log().Info("OpenOrder", req.GetZapFields(s)...)
+	// 是限价入场单（或Stop-Limit入场单）
+	if req.StopBars == 0 {
+		req.StopBars = s.Strat.StopEnterBars
+	}
+	if req.OrderType == core.OrderTypeLimitMaker {
+		refPrice := curPrice
+		if req.Stop > 0 {
+			refPrice = req.Stop
+		}
+		if req.Short {
+			if req.Limit < refPrice {
+				// 做空卖出，价格更低，立刻成交，maker不满足退出
+				return errs.NewMsgNoStack(errs.CodeParamInvalid, "[short] Limit %f must >= ref price %f", req.Limit, refPrice)
+			}
+		} else if req.Limit > refPrice {
+			// 做多买入，价格更高，立刻成交，maker不满足退出
+			return errs.NewMsgNoStack(errs.CodeParamInvalid, "[long] Limit %f must <= ref price %f", req.Limit, refPrice)
 		}
 	}
 	return nil

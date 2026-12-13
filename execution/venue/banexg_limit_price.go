@@ -3,7 +3,6 @@ package venue
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
 	exgvenue "github.com/banbox/banbot/exg/venue"
@@ -22,7 +21,7 @@ func (a *BanexgAdapter) DefaultLimitPrice(ctx context.Context, id string, side l
 		return 0, errors.New("execution: invalid banexg limit-price request")
 	}
 	const minuteMS int64 = 60000
-	closedUntil := time.Now().UnixMilli() / minuteMS * minuteMS
+	closedUntil := a.nowMS() / minuteMS * minuteMS
 	since := closedUntil - 5*minuteMS
 	var rows []*banexg.Kline
 	if err := a.invoke(ctx, func() error {
@@ -81,7 +80,7 @@ func (a *BanexgAdapter) DefaultLimitPrice(ctx context.Context, id string, side l
 	}); err != nil {
 		return 0, err
 	}
-	received := time.Now().UnixMilli()
+	received := a.nowMS()
 	if book == nil || book.Symbol != entry.Symbol {
 		return 0, errors.New("execution: missing or stale banexg limit-price book")
 	}

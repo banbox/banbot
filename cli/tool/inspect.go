@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/notify"
 	"io"
 	"os"
 	"strings"
@@ -151,15 +152,16 @@ func inspectNotifications(cfg *config.Config) (func(inspect.Alert), func(), erro
 		return nil, func() {}, nil
 	}
 	session := rpc.NewSession(config.NewSpec(cfg), nil)
-	if err := session.Start(context.Background()); err != nil {
+	ctx := context.Background()
+	if err := session.Start(ctx); err != nil {
 		return nil, func() {}, errors.New("cannot start inspector notification channels")
 	}
 	return func(alert inspect.Alert) {
-		session.SendMsg(map[string]any{
+		_ = session.Notify(ctx, notify.FromMap(map[string]any{
 			"type": inspectMsgType, "node": alert.Node, "account": alert.Account,
 			"snapshot_at": alert.SnapshotAt.Format(time.RFC3339), "finding": alert.Code,
 			"count": alert.Count, "link": alert.Link,
-		})
+		}))
 	}, session.Close, nil
 }
 

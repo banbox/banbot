@@ -62,11 +62,7 @@ func (h *Core) ReadDashboardLedger(ctx context.Context, includeFactorOnly bool) 
 }
 
 func (h *Core) DashboardContext() (context.Context, context.CancelFunc) {
-	ctx := context.Background()
-	if h.Deps.Core != nil && h.Deps.Core.Context() != nil {
-		ctx = h.Deps.Core.Context()
-	}
-	return context.WithTimeout(ctx, 3*time.Second)
+	return context.WithTimeout(h.Deps.Context(), 3*time.Second)
 }
 
 func FiniteNumber(value float64) *float64 {

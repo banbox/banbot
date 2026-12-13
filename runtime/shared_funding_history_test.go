@@ -41,7 +41,7 @@ func TestSharedDelayedFundingExternalActivityAndFeeOnlyBoundaries(t *testing.T) 
 				if err := account.ApplyTrade(report); err != nil {
 					t.Fatal(err)
 				}
-				f.adapter.ApplyCash(report.Fee.Neg())
+				f.adapter.ApplyCash(context.Background(), report.Fee.Neg())
 			} else {
 				instrument := btc
 				if activity == "external-ETH" {
@@ -110,7 +110,7 @@ func TestSharedDelayedFundingClassifiesNativeInstrumentHistory(t *testing.T) {
 			if err != nil || !applied {
 				t.Fatal("unrelated native fill blocked delayed funding", applied, err)
 			}
-			f.adapter.ApplyCash(funding.AccountAmount)
+			f.adapter.ApplyCash(context.Background(), funding.AccountAmount)
 			check := func(account interface {
 				Snapshot(context.Context) (ledger.AccountSnapshot, error)
 			}) {

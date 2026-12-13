@@ -663,14 +663,37 @@ func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) 
 	case EventDeposit, EventWithdraw, EventConvert, EventRollDay, EventVenuePosition:
 		return emit(ev)
 	}
-	if si != nil && si.terminal {
+	if !e.scheduledDue(si, ev) {
 		return nil
+	}
+	if si != nil && si.Option != nil && (ev.Kind == EventExpiry || ev.Kind == EventExercise || ev.Kind == EventExpiryClose) {
+		return e.emitOptionEnd(si, ev, emit)
+	}
+	ev, priced := e.priceScheduled(si, ev)
+	if !priced {
+		return nil
+	}
+	if err := emit(ev); err != nil {
+		return err
+	}
+	if si != nil && (ev.Kind == EventExpiry || ev.Kind == EventDelist) {
+		si.terminal = true
+	}
+	return nil
+}
+
+// scheduledDue reports whether a scheduled event still applies: its instrument is not terminal, a coupon is
+// not from before the emitter began to follow the account, and the account holds the instrument (an expiry or
+// delisting of an instrument not held still closes it).
+func (e *SettleEmitter) scheduledDue(si *settleInst, ev BookEvent) bool {
+	if si != nil && si.terminal {
+		return false
 	}
 	if ev.Kind == EventCoupon && si != nil {
 		// a coupon due before the emitter began to follow the account was not the account's: the lots held now
 		// did not exist at its record date (a bond issued years ago schedules its whole history)
 		if c := e.Cals[si.CalendarID]; c != nil && c.from > 0 && ev.AtMS < c.from {
-			return nil
+			return false
 		}
 	}
 	if !e.held(ev.Instrument) {
@@ -679,11 +702,14 @@ func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) 
 				si.terminal = true
 			}
 		}
-		return nil
+		return false
 	}
-	if si != nil && si.Option != nil && (ev.Kind == EventExpiry || ev.Kind == EventExercise || ev.Kind == EventExpiryClose) {
-		return e.emitOptionEnd(si, ev, emit)
-	}
+	return true
+}
+
+// priceScheduled fills the price (or share count) a scheduled event needs from the prices the emitter has
+// observed. It reports false, after recording the skip, when the event cannot be priced.
+func (e *SettleEmitter) priceScheduled(si *settleInst, ev BookEvent) (BookEvent, bool) {
 	last := 0.0
 	if si != nil {
 		last = si.close
@@ -696,7 +722,7 @@ func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) 
 			}
 			if !(last > 0) {
 				e.skip(ev.Kind, ev.Instrument, ev.AtMS, "no mark price")
-				return nil
+				return ev, false
 			}
 			ev.Price = dnum.NewFromFloat(last)
 		}
@@ -718,20 +744,14 @@ func (e *SettleEmitter) emitScheduled(ev BookEvent, emit func(BookEvent) error) 
 			}
 			if !(price > 0) && ev.Kind == EventExpiry {
 				e.skip(ev.Kind, ev.Instrument, ev.AtMS, "no final settlement price")
-				return nil
+				return ev, false
 			}
 			if price > 0 {
 				ev.Price = dnum.NewFromFloat(price)
 			}
 		}
 	}
-	if err := emit(ev); err != nil {
-		return err
-	}
-	if si != nil && (ev.Kind == EventExpiry || ev.Kind == EventDelist) {
-		si.terminal = true
-	}
-	return nil
+	return ev, true
 }
 
 // scheduleBond queues the coupons and the redemption of a bond. With recordDays > 0 a coupon is declared that

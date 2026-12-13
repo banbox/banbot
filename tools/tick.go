@@ -273,10 +273,55 @@ func Build1mWithTicksWithWorker(opts TickOptions, worker *TickWorker) *errs.Erro
 	if err_ != nil {
 		return errs.New(errs.CodeRunTime, err_)
 	}
+	tickBar := newCTPTickBar(layout, loc)
+	nameGrps := groupNamesByYear(names)
+	// 每组分别处理消费
+	for _, names = range nameGrps {
+		year := filepath.Base(filepath.Dir(names[0]))
+		outPath := fmt.Sprintf("%s/%s.zip", opts.Out, year)
+		if _, err_ := os.Stat(outPath); err_ == nil {
+			// 已存在，跳过
+			continue
+		}
+		log.Info("calc 1m kline from ticks", zap.String("year", year))
+		totalNum := len(names) * core.StepTotal
+		pBar := cliui.NewPrgBar(totalNum, "tickTo1m")
+		err = colls.ParallelRun(names, worker.ConcurNum, func(_ int, name string) *errs.Error {
+			if worker.tickDayOutOfRange(name, loc) {
+				return nil
+			}
+			fileInPath := filepath.Join(dirPath, name)
+			symbolDones := make(map[string]map[string]int)
+			dayKlines := make(map[string][]*banexg.Kline)
+			runErr := fsx.ReadZipCSVs(fileInPath, pBar, func(inPath string, fid int, file *zip.File, arg interface{}) *errs.Error {
+				return build1mSymbolTick(inPath, fid, file, symbolDones, dayKlines, tickBar)
+			}, nil)
+			if report := formatDuplicateTickSymbols(symbolDones); report != "" {
+				fmt.Printf("check duplicate: %s  %s\n", name, report)
+			}
+			worker.mergeDayKlines(dayKlines)
+			return runErr
+		})
+		pBar.Close()
+		log.Info("save 1m kline", zap.String("year", year))
+		worker.klineLock.Lock()
+		saveYear1m(opts.Out, year, worker.symKLines)
+		worker.symKLines = make(map[string][]*banexg.Kline)
+		worker.klineLock.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// newCTPTickBar parses one tick csv row (two supported layouts) into symbol, utc millisecond time and
+// [price, volume, avgPrice, turnOver, openInt]; invalid rows give a zero time.
+func newCTPTickBar(layout string, loc *time.Location) FuncTickBar {
 	dayMSecs := int64(utils2.TFToSecs("1d") * 1000)
 	nightMSecs := int64(3600 * 10 * 1000)  // utc时间，10小时后，即北京18:00后
 	nightZeroMs := int64(3600 * 16 * 1000) // utc时间，16小时前，即北京24:00前
-	tickBar := func(inPath string, row []string) (string, int64, [5]float64) {
+	return func(inPath string, row []string) (string, int64, [5]float64) {
 		var symbol string
 		var timeMS int64
 		var arr [5]float64
@@ -326,7 +371,10 @@ func Build1mWithTicksWithWorker(opts TickOptions, worker *TickWorker) *errs.Erro
 		}
 		return symbol, timeMS, arr
 	}
-	// 按年对文件名分组
+}
+
+// groupNamesByYear groups consecutive file names by their parent (year) folder.
+func groupNamesByYear(names []string) [][]string {
 	nameGrps := make([][]string, 0)
 	var tmpNames []string
 	oldYear := ""
@@ -345,99 +393,79 @@ func Build1mWithTicksWithWorker(opts TickOptions, worker *TickWorker) *errs.Erro
 	if len(tmpNames) > 0 {
 		nameGrps = append(nameGrps, tmpNames)
 	}
-	// 每组分别处理消费
-	for _, names = range nameGrps {
-		year := filepath.Base(filepath.Dir(names[0]))
-		outPath := fmt.Sprintf("%s/%s.zip", opts.Out, year)
-		if _, err_ := os.Stat(outPath); err_ == nil {
-			// 已存在，跳过
+	return nameGrps
+}
+
+// tickDayOutOfRange reports whether the trading day encoded in the file name lies outside the worker's time filter.
+func (w *TickWorker) tickDayOutOfRange(name string, loc *time.Location) bool {
+	if w.TimeMSMin <= 0 && w.TimeMSMax <= 0 {
+		return false
+	}
+	// 过滤范围之外的数据
+	cleanName := strings.Split(filepath.Base(name), ".")[0]
+	if len(cleanName) < 8 {
+		return true
+	}
+	cleanName = cleanName[len(cleanName)-8:]
+	timeObj, err_ := time.ParseInLocation("20060102", cleanName, loc)
+	if err_ != nil {
+		return false
+	}
+	timeMS := timeObj.UnixMilli()
+	if w.TimeMSMin > 0 && timeMS < w.TimeMSMin {
+		return true
+	}
+	return w.TimeMSMax > 0 && timeMS > w.TimeMSMax
+}
+
+// formatDuplicateTickSymbols describes the symbols present in more than one file of the day ("" when none).
+func formatDuplicateTickSymbols(symbolDones map[string]map[string]int) string {
+	var b strings.Builder
+	for symbol, data := range symbolDones {
+		if len(data) < 2 {
 			continue
 		}
-		log.Info("calc 1m kline from ticks", zap.String("year", year))
-		totalNum := len(names) * core.StepTotal
-		pBar := cliui.NewPrgBar(totalNum, "tickTo1m")
-		err = colls.ParallelRun(names, worker.ConcurNum, func(_ int, name string) *errs.Error {
-			if worker.TimeMSMin > 0 || worker.TimeMSMax > 0 {
-				// 过滤范围之外的数据
-				cleanName := strings.Split(filepath.Base(name), ".")[0]
-				if len(cleanName) < 8 {
-					return nil
-				}
-				cleanName = cleanName[len(cleanName)-8:]
-				timeObj, err_ := time.ParseInLocation("20060102", cleanName, loc)
-				if err_ == nil {
-					timeMS := timeObj.UnixMilli()
-					if worker.TimeMSMin > 0 && timeMS < worker.TimeMSMin {
-						return nil
-					}
-					if worker.TimeMSMax > 0 && timeMS > worker.TimeMSMax {
-						return nil
-					}
-				}
-			}
-			fileInPath := filepath.Join(dirPath, name)
-			symbolDones := make(map[string]map[string]int)
-			dayKlines := make(map[string][]*banexg.Kline)
-			runErr := fsx.ReadZipCSVs(fileInPath, pBar, func(inPath string, fid int, file *zip.File, arg interface{}) *errs.Error {
-				return build1mSymbolTick(inPath, fid, file, symbolDones, dayKlines, tickBar)
-			}, nil)
-			var b strings.Builder
-			for symbol, data := range symbolDones {
-				if len(data) < 2 {
-					continue
-				}
-				b.WriteString(fmt.Sprintf("%s \t", symbol))
-				for fname, num := range data {
-					b.WriteString(fmt.Sprintf("%s:%v ", fname, num))
-				}
-				b.WriteString("\t")
-			}
-			if b.Len() > 0 {
-				fmt.Printf("check duplicate: %s  %s\n", name, b.String())
-			}
-			// For the same target, on the same day, tick data may exist in multiple files, choose the one with the highest volume
-			// 同一个标的，在同一天，tick数据可能存在于多个文件，选择成交量最高的那个
-			symbolVolMap := make(map[string]map[string]float64)
-			for key, items := range dayKlines {
-				sumVol := float64(0)
-				for _, k := range items {
-					sumVol += k.Volume
-				}
-				parts := strings.Split(key, "_")
-				symbol := strings.Join(parts[:len(parts)-1], "_")
-				data, exist := symbolVolMap[symbol]
-				if !exist {
-					data = make(map[string]float64)
-					symbolVolMap[symbol] = data
-				}
-				data[parts[len(parts)-1]] = sumVol
-			}
-			worker.klineLock.Lock()
-			for key, data := range symbolVolMap {
-				suffix, vol := "", -1.0
-				for sf, volume := range data {
-					if volume > vol {
-						suffix = sf
-						vol = volume
-					}
-				}
-				oldData := worker.symKLines[key]
-				worker.symKLines[key] = append(oldData, dayKlines[key+"_"+suffix]...)
-			}
-			worker.klineLock.Unlock()
-			return runErr
-		})
-		pBar.Close()
-		log.Info("save 1m kline", zap.String("year", year))
-		worker.klineLock.Lock()
-		saveYear1m(opts.Out, year, worker.symKLines)
-		worker.symKLines = make(map[string][]*banexg.Kline)
-		worker.klineLock.Unlock()
-		if err != nil {
-			return err
+		b.WriteString(fmt.Sprintf("%s \t", symbol))
+		for fname, num := range data {
+			b.WriteString(fmt.Sprintf("%s:%v ", fname, num))
 		}
+		b.WriteString("\t")
 	}
-	return nil
+	return b.String()
+}
+
+// mergeDayKlines adds one day's klines to the worker buffer. For the same target, on the same day, tick data may
+// exist in multiple files, choose the one with the highest volume.
+// 同一个标的，在同一天，tick数据可能存在于多个文件，选择成交量最高的那个
+func (w *TickWorker) mergeDayKlines(dayKlines map[string][]*banexg.Kline) {
+	symbolVolMap := make(map[string]map[string]float64)
+	for key, items := range dayKlines {
+		sumVol := float64(0)
+		for _, k := range items {
+			sumVol += k.Volume
+		}
+		parts := strings.Split(key, "_")
+		symbol := strings.Join(parts[:len(parts)-1], "_")
+		data, exist := symbolVolMap[symbol]
+		if !exist {
+			data = make(map[string]float64)
+			symbolVolMap[symbol] = data
+		}
+		data[parts[len(parts)-1]] = sumVol
+	}
+	w.klineLock.Lock()
+	defer w.klineLock.Unlock()
+	for key, data := range symbolVolMap {
+		suffix, vol := "", -1.0
+		for sf, volume := range data {
+			if volume > vol {
+				suffix = sf
+				vol = volume
+			}
+		}
+		oldData := w.symKLines[key]
+		w.symKLines[key] = append(oldData, dayKlines[key+"_"+suffix]...)
+	}
 }
 
 func saveYear1m(outDir, year string, symKLines map[string][]*banexg.Kline) {

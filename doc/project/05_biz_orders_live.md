@@ -40,7 +40,7 @@
 | `biz/account/wallet.go` | `VenueBalances`：账户余额的**只读视图**与真实账户的场所余额缓存（`AccountLedger` 是独立类型，共享/Hub 账户不在此估值，见 `Account.Metrics`）。模拟账户（回测/dry_run 的 `SimBroker`）读 `AccountLedger`（`ledger.Book`）；真实账户读场所余额快照（`UpdateWalletByBalances`）。`ItemWallet` 是每币种快照（`Available`/`Pendings`/`Frozens`/`UnrealizedPOL`/`Withdraw`），不承担记账；估值、可用、净值、提款全部来自账本与 FX 提供者 |
 | `biz/account/ledger.go` | `AccountLedger`：每个模拟账户一个内存 `ledger.Book`（品种账本 id = 十进制 sid），懒注册品种、准入/定量（`CheckEntry`/`CheckExit`）、成交（`FillEntry`/`FillExit`/`BookFact`）、事件（`ObserveBar`/`ObserveFunding`/`SettleFundingTo`/`ObserveAdjEvent`/`Advance`，委托 `ledger.SettleEmitter`）、估值（`Value`/`FreeFunds`/`Balances`/`Exposure`）、强平判定（`LiquidationDue`）；`ledgerFX` 汇率提供者 |
 | `biz/account/account_view.go` | `AccountLedger.AccountView`/`VenueBalances.AccountView`：模拟账本的每币种现金（含按各持仓杠杆的保证金）与每品种持仓视图（`ledger.AccountView`，今/昨/可卖与 `Exposure` 同源） |
-| `biz/account/ledger_option_bond.go` | `AccountLedger` 的债券与期权条款：`SetBondInfo`（债券条款来源，默认读 `bond_info` 序列，未同步则拒绝）、`bondTerms`、`optionTerms`（期权标的须在品种目录内，缺行权价/类型/到期报错）、应计利息与交收日换算。回测账本使用；实盘/dry_run 的 `Store` 账户支持单腿期权与债券（`execution/store/store_optbond.go`，见 `06_execution.md`「债券与期权账本」） |
+| `biz/account/ledger_option_bond.go` | `AccountLedger` 的债券与期权条款：`SetBondInfo`（债券条款来源，默认在 `Bind` 传入的运行时 ctx 下读 `bond_info` 序列，未同步或未绑定 ctx 则拒绝）、`bondTerms`、`optionTerms`（期权标的须在品种目录内，缺行权价/类型/到期报错）、应计利息与交收日换算。回测账本使用；实盘/dry_run 的 `Store` 账户支持单腿期权与债券（`execution/store/store_optbond.go`，见 `06_execution.md`「债券与期权账本」） |
 | `biz/account/ledger_inst.go` / `ledger_exposure.go` | 账本品种注册项 `LedgerInst`（原始价换算）与 `AccountLedger.StratExposure`（策略可见敞口） |
 | `biz/account/account_metrics.go` | 钱包权益读取：`Account.walletMetrics`、`VenueBalances.AccountMetrics/MetricsWith`、未平订单快照 `SnapshotOpenOrdersSlice` 与增量浮盈缓存 `IdOrderCache` |
 | `biz/account/wallet_shortage.go` | 资金不足事件日志 |
@@ -473,7 +473,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 
 - 机器人序列：`bot_pnl` = 本任务已平仓订单（`iorder.status` 为 `InOutStatusFullExit`）的 `Profit` 之和 + 内存中未平仓订单的 `Profit` 之和，忽略充提和本 bot 以外的交易。基准资金 `base` 由首次记录固定为「账户当时权益 − 当时 bot 累计盈亏」，之后 `bot_equity = base + bot_pnl`；每行的 `bot_equity − bot_pnl` 恒等于 base，因此不另存 base。首次记录时账户权益不可读则不写，等下一轮。
 - 账户序列：仅真实环境（`core.EnvReal`）写 `account_equity`，取 execution 账本权益（`trader.ExecutionAccountBalance`，Hub/共享账户同一路径）或钱包 `AccountMetrics.Equity`（钱包路径先 `RefreshIfStaleWith`）；同步失败只告警，该点 `account_equity` 为空，机器人序列照常记录。dry_run 不写该列，其模拟权益只用于锚定 base。
-- 记录：`runtime.StartExecutionRobotCrons` 创建 `trader.EquityRecorder`，启动后立即异步记一次，之后 cron `20 */5 * * * *` 每 5 分钟一次，停机时（`registerShutdownStop`）再记一次（不触发钱包同步）。记录器对多账户逐个记录，相互独立，失败只记日志。
+- 记录：`runtime.StartExecutionRobotCrons` 创建 `trader.EquityRecorder`，启动后立即异步记一次，之后 cron `20 */5 * * * *` 每 5 分钟一次，停机时（`registerShutdownStop`）再记一次（不触发钱包同步）。记录器时间戳只用传入时钟或运行时时钟（二者皆无则构造 panic），读写使用运行时 ctx 的 `WithoutCancel`（停机终态记录不被取消）。记录器对多账户逐个记录，相互独立，失败只记日志。
 - 保留：每个任务至少每小时（记录时顺带）清理一次，14 天内保留全部，更早的每小时只留第一条，超过 2 年的删除；清理幂等。
 - 读取见 [08](08_entry_opt_web_rpc.md)「实盘 API」的 `GET /api/bot/equity_curve`。
 
@@ -504,7 +504,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **依赖方**：`execution/account` 的能力接口与记录词汇（`HubPort`、`SettlePort`、`RecordStore`、`SettleHost`、`ValueSnapshot`、`CommittedEvent` 等；biz 不导入 `execution/store|hub|venue`，由 archtest 守卫）与 `execution/ledger`/`dnum`（EligibleIntent、PendingCommand、ExitSelection、OHLCProfile、SharedAccountBorrow）、`strat`（StratJob 的 DrainOrderRequests / FinishOrderProcessing、FireOdChange、CalcJobScores）、`orm` / `orm/ormo`（订单与钱包快照）、`data`（DataDeps、DataSeries）、`goods`、`exg`、`com`（PriceState）、`btime`（ClockState）、`core`（State、常量、ExitTag）、`banexg`。
 - **runtime(live 外壳) → biz**：`LiveShell` 只做装配与编排，不含订单状态机。通过 `trader.Trader`/`RuntimeDeps`、`biz.CloseAccOrders`、`control.NewRemoteCommandService` 调用；启动前体检在 `preflight`。
 - **live → strat/data**：`strat.DrainOutputs`；`data/live.DownEmitHourKlines`（小时线补齐）、`dp.GetJobs("ohlcv")`。
-- **entry → web / live → rpc**：`entry/launcher.go:startDashboardAPI` 调用 `web.StartApi` 启动 API，`LiveShell` 只持有 `SeriesPublisher`（`PublishSeries`）；消息经 `sendRuntimeMessage`（`runtime_cron.go`）发往 `deps.Notifications`。
+- **entry → web / live → rpc**：`entry/launcher.go:startDashboardAPI` 调用 `web.StartApi` 启动 API，`LiveShell` 只持有 `SeriesPublisher`（`PublishSeries`）；消息经 `sendRuntimeMessage`（`runtime/live_crons.go`）发往 `deps.Notifications`。
 - **依赖 runtime 的契约**：`RuntimeLifecycle`（Context、OnClose、OnCloseWait）与 `data.CallbackTracker`（EnterCallback/LeaveCallback）。这两者由 `runtime.Runtime` 提供；
 - **交易所差异**：生产代码中未发现按交易所名的 `switch` 分支（已对 biz/ 与 runtime/live_* 检索 binance/okx/bybit 等）。
 

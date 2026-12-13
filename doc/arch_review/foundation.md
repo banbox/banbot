@@ -38,8 +38,8 @@
 ## FND-1 依赖袋重复：Core/Clock/Config/Symbols/Storage/Markets 在 5 处复制
 - 证据：
   - `runtime/runtime.go:1133-1165`（`BizDeps()` 手工逐字段拷贝 24 项）。
-  - `biz/trader.go:48`、`data/runtime_deps.go:40`、`goods/types.go:24` 各自重复同一组核心字段。
-  - `strat/state.go:36-65`（`State` 内 Core/Clock/Config/Symbols/Markets/runtimeAccounts/runtimeOrders）。
+  - `biz/trader/trader.go:48`、`data/runtime_deps.go:40`、`goods/types.go:24` 各自重复同一组核心字段。
+  - `strat/engine/state.go:36-65`（`State` 内 Core/Clock/Config/Symbols/Markets/runtimeAccounts/runtimeOrders）。
   - `strat/types.go:55-60`（`TradeStrat` 7 个 runtime 字段）。
   - `strat/types.go:156-161`（`StratJob` 的 symbols/strategyState/runtimeCore/runtimePrices/runtimeClock/runtimeExchange）。
   - `BindRuntimeMarket`/`BindRuntimeState` 反复把同一批指针绑进各层。
@@ -68,7 +68,7 @@
 
 ## FND-2 strat 包过大，`State`/`StratJob`/`TradeStrat` 是上帝对象
 - 证据：
-  - strat 总计约 15.8k 行，其中 `main.go` 1433 行、`intraday_session.go` 1270、`script_strat.go` 1175、`base.go` 1132、`common.go` 1034、`state.go` 1016。
+  - strat 总计约 15.8k 行，其中 `base.go` 1132 行、`common.go` 1034。
   - `StratJob` 142 个方法，导出方法包含：
     - 策略专用算法 `DualThrustBands`、`RBreakerLevels(By)`、`OpeningRange(WithOpts)`、`PrevDayOHLC`、`PrevNDaysStats`、`SessionRange`、`MinutesSinceOpen`、`MinutesToClose`。
     - 执行内部方法 `BeginOrderProcessing/EndOrderProcessing/FinishOrderProcessing`、`DrainOrderRequests`、`DropEntryRequests`、`SetProjectedOrders`、`SetOrderCounts`、`TakeRollEntries`。
@@ -85,7 +85,7 @@
     - `TradeStrat`、`StratJob` 的只读视图、`EnterReq/ExitReq`、`Event`、`DataSub/DataFields`。
     - `StratJob` 收敛为小接口 `Ctx`（约 25 个方法：`Ins/Account/OpenOrder/CloseOrders/Orders/Position/Data/Event/Rules/Cal…`）。
   - `strat/engine`（或 `stratrt`）：job 注册、轮换、批量、pair update、执行状态、`State`。biz/runtime 只引用它，对策略不可见。
-  - `strat/ta`（或 `stratkit`）：把 `DualThrustBands`、`RBreakerLevels`、`OpeningRange`、`PrevDayOHLC` 等会话算法改成 `func OpeningRange(ctx strat.Ctx, ...)` 的纯函数，放到 `intraday_session.go`。策略按需 import，核心接口不再增长。
+  - `strat/ta`（或 `stratkit`）：把 `DualThrustBands`、`RBreakerLevels`、`OpeningRange`、`PrevDayOHLC` 等会话算法改成 `func OpeningRange(ctx strat.Ctx, ...)` 的纯函数，放到 `strat/kit/job.go`。策略按需 import，核心接口不再增长。
   - CLI（`ListStrats`）上移到 `entry`。
   - 绩效评分（`CalcJobPerfs` 等）移到 `core` 或新建 `perf` 包，因为它们只依赖 `PerfSta`。
   - `State` 内部用 per-account 的分片（accJobs 按账户分锁）替代 12 把全局锁，并把 registry 快照统一成一个 `atomic.Pointer[registry]`（目前 jobs/info 各有一份 dirty 快照）。
@@ -97,8 +97,8 @@
 ## FND-3 `...WithState / WithExchange / WithRuntimeDeps` 命名与重复参数是迁移残留
 - 证据：
   - 全仓库约 168 个函数名带 `With(Runtime)?(State|Deps|Exchange|RuntimeState|RuntimeDeps)`，其中本评审范围内 33 个。
-  - `strat/main.go:28` `LoadStratJobsWithState(strategyState, runtimeState *core.State, symbols *orm.Catalog, ...)`：`strategyState` 里已有 `Core` 和 `Symbols`，函数体先判 nil 再回填（`main.go:37-42`）。随后 `loadStratJobsWithExchange` 又加一个 `exchange` 参数，实际取自 `strategyState.PairUpdateHooks().Exchange`。
-  - `strat/main.go:643-659`：`ensureStratJobWithRuntimeState → ensureStratJobWithExchange → prepareStratJobsWithExchange` 三层转发。
+  - `LoadStratJobsWithState(（已删除）strategyState, runtimeState *core.State, symbols *orm.Catalog, ...)`：`strategyState` 里已有 `Core` 和 `Symbols`，函数体先判 nil 再回填。随后 `loadStratJobsWithExchange` 又加一个 `exchange` 参数，实际取自 `strategyState.PairUpdateHooks().Exchange`。
+  - （已删除）`ensureStratJobWithRuntimeState → ensureStratJobWithExchange → prepareStratJobsWithExchange` 三层转发。
   - `strat/common.go`：`FireOdChangeWithState`、`AddAccFailOpensWithState`、`CalcJobScoresWithState(strategyState, coreState, orderState, ...)`。
   - `orderStates ...*ormo.OrderState` 可变参数被当作必填使用（`len(orderStates)==0` 报错）。
 - 问题：
@@ -115,7 +115,7 @@
 - 证据：
   - `runtime/runtime.go` 1556 行，`Runtime` 约 45 个字段，其中有 12 个内部状态位（`closePhase/stopActive/closeRequested/schedulerStopping/schedulerStopped/closeWaiters/closeWaitNotify/closeDone/stopDone`…）散落在 `Runtime` 本体。
   - `sharedMarketData/hubMarketData/sharedOrderBridge/hubOrderBridge/sharedExecution/accountOwner` 六个互斥的执行模式字段，`BizDeps()` 里还要做互斥判断（`if r.hubOrderBridge != nil { bridge = nil }`）。
-  - 双轨文件：`legacy_execution.go`（234）、`shared_legacy_live.go`（184）、`shared_sources_legacy.go`（183）与 `shared_live.go`、`shared_sources*.go`、`time_series_live.go` 并存。
+  - 双轨文件：legacy 执行与 legacy shared 源文件（已删除）曾与 `shared_live.go`、`shared_sources*.go`、`time_series_live.go` 并存。
   - `Runtime.Accounts map` + `accountsMu`（`runtime.go:590-592`）：可变账户状态与不可变 Snapshot 并列，锁指针被传给 Trader/Wallet/Strategy 三处。
   - `Runtime.EnterCallback/LeaveCallback`（准入屏障）的语义被放进 `data.CallbackTracker`，Runtime 本体当作 callback 跟踪器。
 - 问题：
@@ -137,7 +137,7 @@
   - `strat/datahub.go:718 SetData`：每个事件都执行 `s.defaultDataHubLimit()`、`DataHub.raiseMinCache(minLimit)`，并检查 `dataHubConfigured`、`s.fin != finNone`。
   - `strat/event.go:171 BeforeBar/AfterBar`：每根 bar 调用 `wantsEvents()`、`Cal()`（可能构造 `facts`）、`TradingDay(end-1)`、24x7 判断。
   - `StratJob` 约 40 个字段混放热数据（`CheckMS/LastBarMS/OrderNum/EnteredNum/IsWarmUp`）与冷数据（各类 TP/SL 默认值、`facts`、`ev`、`fin`）。
-  - `strat/main.go`、`state.go`：job 按 `map[string]map[EnvKey]map[string]*StratJob` 三层 map 查找（`accJobs`）；`registry` 快照每次写后重建。
+  - `strat/engine/main.go`、`state.go`：job 按 `map[string]map[EnvKey]map[string]*StratJob` 三层 map 查找（`accJobs`）；`registry` 快照每次写后重建。
   - 约束：`DataSeries.Values map[string]any` 不变，所以每个字段读取仍是 map 查找；不能走 typed OHLCV 快速路径。
 - 问题：
   - 逐 bar 的固定开销与"是否订阅了事件/财务/派生数据"无关。
@@ -147,7 +147,7 @@
   2. `defaultDataHubLimit` 与 `raiseMinCache` 改为配置变更时更新，不在每个事件执行。
   3. 用 `[]*jobSlot`（按 sid×tf 预分配的稠密索引）替代三层 map 作为 bar 派发表；账户维度保留在 slot 内的小切片。写时 copy-on-write 整张表（已有快照机制可复用）。
   4. `StratJob` 热/冷字段拆成 `hot` 与 `*coldState`，让一次派发只触碰 1～2 条 cache line。
-  5. 为 `strat/architecture_dualma_benchmark_test.go` 与 `core_signals_perf_test.go` 增加 `-benchmem` 门禁，设 bar/op 与 alloc/op 阈值。
+  5. 为 `strat/engine/architecture_dualma_benchmark_test.go` 与 `core_signals_perf_test.go` 增加 `-benchmem` 门禁，设 bar/op 与 alloc/op 阈值。
 - 收益：预期每 bar 派发成本下降 5～15%，策略数×品种数大时更明显。
 - 性能影响：正收益（预估，需用现有 benchmark 与 `scripts/perf` 验证）。
 - 风险/工作量：M。
@@ -159,7 +159,7 @@
   - 公开可写字段 `Pairs []int32`、`ConcurNum`、`NumTaCache`、`ParallelOnBar`、`CPUProfile`、`MemProfile`、`NetDisable`、`SysLang`、`StopAll func()`、`BotRunning`，同时又有 `flagsMu` 保护的访问器。文档称"并发读写需走访问器"，但字段是公开的。
   - 把绩效统计（`jobPerfs/stratPerfSta`）、ban/no_enter、订单簿 `odBooks`、订单撮合开关、模拟撮合计数器放在同一个 `State`。973 行、62 个函数。
   - `core.State` 内持有 `Logger`、`LogFile`、`SysLang`（UI 语言）和 `CPUProfile/MemProfile`（进程 profiling 开关），这些不是 Runtime 状态。
-  - `NetDisable`/`ConcurNum` 同时存在于 `orm.DefaultRun`（`orm/default_config.go`）。
+  - `NetDisable`/`ConcurNum` 同时存在于 `orm.DefaultRun`（已删除）。
 - 问题：布尔模式位冗余；公开字段与访问器双入口；职责混杂导致 `core` 成为所有包的"万能参数"。
 - 建议方案：
   - `RunMode` 用 `type Mode uint8`（Live/Backtest/Data/Other）一个字段，`IsLive()/IsBacktest()` 为方法。`EnvReal` 由 `RunEnv` 派生。
@@ -173,7 +173,7 @@
 
 ## FND-7 残留进程级状态：模式不一致，且部分属于"伪全局"
 - 证据：
-  - `strat/script_strat.go:131 var scriptHost atomic.Pointer[...]`：`SetScriptSource/SetScriptNotifier/SetScriptTradeAuthorizer` 为进程级单例（含 CAS 自旋 `updateScriptHost`），`strat/script_strat.go:147` 同时向全局表注册 `js:` resolver。两个并行 Runtime 无法拥有不同的脚本源或不同的授权器。
+  - （已删除）`var scriptHost atomic.Pointer[...]`：`SetScriptSource/SetScriptNotifier/SetScriptTradeAuthorizer` 为进程级单例（含 CAS 自旋 `updateScriptHost`），同时向全局表注册 `js:` resolver。两个并行 Runtime 无法拥有不同的脚本源或不同的授权器。
   - `script/shared.go:13 sharedByDir sync.Map`：按目录全局共享 store/registry，进程内所有宿主共用；`Shared()` 无关闭路径。
   - `strat/common.go:758 stratResolvers` 与 `RegisterStrategy/AddStratGroup`：注册表（只读后可接受），但可变（`UnregisterStrategy` 存在）。
   - `core/common.go:19 var Cache *ristretto.Cache` + `Setup()`：仅 `rpc` 使用，却放在 `core`。`GetCacheVal` 在 `Cache==nil` 时会 panic。
@@ -197,7 +197,7 @@
 
 ## FND-8 config 分层过多：UnifiedConfig → RunSpec → Config → Snapshot，另有 shallow/advanced/migration
 - 证据：
-  - 文件：`unified.go` 627、`run_spec.go` 489、`shallow.go`、`advanced.go`、`migration.go`、`runtime_config.go`、`snapshot.go`、`markets.go` 506、`biz.go` 1481（79 个函数）、`types.go` 463。`Config` 结构体约 84 行字段（`config/types.go:38`），`RunPolicyConfig` 约 26 行。
+  - 文件：`unified.go` 627、`RunSpec`（已删除文件）、`shallow.go`、`advanced.go`、`migration.go`、`runtime_config.go`、`snapshot.go`、`markets.go` 506、`biz.go` 1481（79 个函数）、`types.go` 463。`Config` 结构体约 84 行字段（`config/types.go:38`），`RunPolicyConfig` 约 26 行。
   - 至少 4 种视图并存：`UnifiedConfig`（v2）、`Config`（"旧 TS 视图"）、`RunSpec`（只读 + origins）、`Snapshot`（再深拷贝）。`RunSpec.RuntimeSnapshot()` 仅取 time_series 策略，因子路径另有一套。
   - `Snapshot.value` 通过 `cloneSnapshotConfig` 手写逐字段深拷贝（`snapshot.go:57-80+`），新增字段若漏掉会共享可变状态。
   - `Config` 同时承担 YAML 绑定、CLI 覆盖（`Apply`）、运行时默认值（`NormalizeRuntime`）、通知（`CopyNotifications` 与 `Clone` 刻意不带通知段）。
@@ -217,13 +217,13 @@
 
 ## FND-9 `utils` 是杂物箱：大块领域代码应迁到使用方
 - 证据（非测试 LOC / 使用方）：
-  - `banio.go` 1661：仅 `data/spider.go`、`data/watcher.go`、`orm/kline.go` 使用（`utils.ServerIO/ClientIO/BanConn`）。
+  - `banio.go` 1661：仅 `data/spider/spider.go`、`data/live/watcher.go`、`orm/kline.go` 使用（`utils.ServerIO/ClientIO/BanConn`）。
   - `email.go` 349：仅 `rpc/email.go` 使用。
   - `file_util.go` 690：含 XLSX（引入 excelize 依赖，`utils.ReadXlsx` 仅 1 处调用）、gob、CSV、K 线转字符串。
-  - `asset_score.go` 283、`correlation.go` 241（含图片渲染，`CalcCorrMat/GenCorrImg` 只在 `biz/tools.go`、`goods/filters.go` 用）。
-  - `metrics.go`/`ulcer.go`/`num_utils.go`（含 KMeans，仅 `strat/common.go`、`opt/reports.go`）。
-  - `biz_utils.go`：`PrgBar/StagedPrg`（进度条，被引用 57 次，实际是 CLI 展示）、`FillOHLCVLacks`。
-  - `utils/index.go` 的 `Setup()` 设置 `core.SysLang`；`tf_utils.go` 的 `init()` 向 banexg 注册 `ws` 周期（包导入即有副作用）；`btime/main.go` 的 `init()` 设置 `time.Local=UTC`（同类副作用）。
+  - `asset_score.go` 283、`correlation.go` 241（含图片渲染，`CalcCorrMat/GenCorrImg` 只在 `tools/dataio/tools.go`、`goods/filter_stat.go` 用）。
+  - `metrics.go`/`ulcer.go`/`num_utils.go`（含 KMeans，仅 `strat/common.go`、`web/dev/common/reports.go`）。
+  - `cliui.PrgBar`（原文件已删除）：`PrgBar/StagedPrg`（进度条，被引用 57 次，实际是 CLI 展示）、`FillOHLCVLacks`。
+  - `utils/index.go` 的 `Setup()` 设置 `core.SysLang`；`calendar/ohlcv/ohlcv.go` 的 `RegisterTimeframes` 向 banexg 注册 `ws` 周期；`btime/main.go` 的 `init()` 设置 `time.Local=UTC`（同类副作用）。
   - `utils` 依赖 `btime`、`calendar`、`core`，因此 `utils` 不是真正的叶子包。
 - 问题：任何改动 utils 的小函数都触发全量重编；二进制引入不必要的依赖（excelize、图片库）；包名没有语义。
 - 建议方案：
@@ -248,7 +248,7 @@
   - `EnterReq` 约 40 个字段（Stop/Limit/OCOGroup/RiskRate/TakeProfitVal…）一个平面结构，大量字段互斥（`Amount` vs `LegalCost` vs `CostRate` vs `RiskRate`）。
   - 示例仅 `ma_cross.go`、`quality_stock.go`、`continuous_doc.go`（共 251 行），新手很难看到常用写法。
   - `strat.BindRuntimeMarket/BindRuntimeState` 对外导出，要求外部调用顺序正确。
-  - `core.State.ParallelOnBar` 存在（`biz/trader.go:404`），说明 OnBar 可被并行调用；策略作者无从得知哪些 `StratJob` 方法线程安全。
+  - `core.State.ParallelOnBar` 存在（`biz/trader/trader.go:404`），说明 OnBar 可被并行调用；策略作者无从得知哪些 `StratJob` 方法线程安全。
 - 问题：回调与数据类型一对多重叠；弱类型字段；请求结构互斥字段缺乏约束；并发契约不明。
 - 建议方案：
   1. 回调合并为单一数据入口：`OnData(ctx *Job, ev *DataEvent)`，`DataEvent` 内含 `Role/Source/Sub/Series`，K 线（主周期/辅助周期）、逐笔、深度、自定义序列全部走它。保留 `OnBar` 作为 K 线主周期的语法糖。`OnWs*` 与 `OnInfoBar` 删除或由适配层生成。
@@ -263,13 +263,13 @@
 
 ## FND-11 script 与 strat 的双向缠绕：脚本策略 1175 行适配器放在 strat
 - 证据：
-  - `strat/script_strat.go` 1175 行、55 个函数，含适配器、授权钩子、通知、`scriptHost` 全局。
+  - （已删除）原脚本策略适配文件含适配器、授权钩子、通知、`scriptHost` 全局。
   - `script/engine.go` 804、`script/ctx.go` 607、`script/slots.go`（固定槽位 research/ui/filter/signal/strategy/entry_filter/portfolio）。`script` 本身不 import 任何 banbot 包（叶子，良好），`strat` import `script`。
-  - `script/engine.go:41 strategyEntries` 与 `strat/script_strat.go:67 scriptEntryNames` 与 `script/slots.go` 的槽位规格是三份并行的入口名表。
+  - `script/engine.go:41 strategyEntries` 与（已删除）`scriptEntryNames` 与 `script/slots.go` 的槽位规格是三份并行的入口名表。
   - `script/hosts` 是只读数据面，但脚本信号（`live/scriptsignal`）、过滤器、选品又各有独立宿主。
 - 问题：脚本策略与原生策略是两个并行实现，`strat` 为脚本承担了通知、授权、版本解析；入口名在三处重复。
 - 建议方案：
-  - 把 `script_strat.go` 迁到 `script/strat`（或 `stratjs`）包，作为"把 JS 脚本适配为 `strat.TradeStrat` 的工厂"，通过 `strat.RegisterResolver` 向 `State` 注入，`strat` 不再 import `script`。
+  - 把脚本策略适配迁到 `script/strat`（或 `stratjs`）包，作为"把 JS 脚本适配为 `strat.TradeStrat` 的工厂"，通过 `strat.RegisterResolver` 向 `State` 注入，`strat` 不再 import `script`。
   - 入口名与槽位只在 `script/slots.go` 定义一次，其余引用它。
   - 对热路径：JS 回调每 bar 一次 goja 调用。预先编译 `goja.Callable` 句柄、复用 `Runtime`，参数对象用 `ObjectTemplate`（若可用）或预绑定的 getter，避免每 bar 构造 map。需要基准：以 `dualma` 的 JS 版对比原生版，设定最大倍数门槛。
 - 收益：strat 与 script 解耦；脚本策略可独立演进；入口名唯一来源。
@@ -279,7 +279,7 @@
 
 ## FND-12 runtimeplan.Inspect 复制一份装配路径
 - 证据：`runtimeplan/inspect.go` 928 行；`doc/runtime_context.md §3` 称 Inspect "创建局部 Core、Clock、Symbols 和 strat.State，只在这些局部状态上收集需求"。`strat/types.go:215 NewInspectionJob` 与 `StratJob.inspectEffect func(string)`（`types.go:162`）把"检查模式"作为标志塞进真实 job；`SetData` 里有 `s.inspectEffect == nil` 的分支（`datahub.go:730`）。
-- 问题：Inspect 模式用"同一类型 + 标志位"实现，真实 job 的热路径上带着检查分支。装配逻辑需要在 Inspect 和真实 Runtime 两处保持一致，已出现 `cfgOf`/`runtimeExplicit` 之类的兜底（`strat/types.go:60`、`strat/main.go:1319`）。
+- 问题：Inspect 模式用"同一类型 + 标志位"实现，真实 job 的热路径上带着检查分支。装配逻辑需要在 Inspect 和真实 Runtime 两处保持一致，已出现 `cfgOf`/`runtimeExplicit` 之类的兜底（`strat/types.go:60`）。
 - 建议方案：把"计划编译"定义成对 `strat.State` 的一个 `Planner` 接口实现：`Planner` 收集订阅需求，不构造 `Env/DataHub`；真实 Runtime 用 `Executor`。`StratJob` 去掉 `inspectEffect`，检查模式使用独立的 `PlanJob`（实现同一 `Ctx` 接口，`OpenOrder` 等返回 no-op，记录副作用）。这样热路径不含检查分支。
 - 收益：热路径少几个分支；装配只有一个事实来源。
 - 性能影响：正收益（极小）。
@@ -287,7 +287,7 @@
 - 优先级：P2
 
 ## FND-13 其他小型可简化点（合并为一条，避免琐碎）
-- `btime`：`session_helpers.go`/`calendar_helpers.go`（UTC 日切、Killzone、`SessionUTC0/Asia/London/NewYork/USCash/CME` 等写死的会话原语）与 `calendar/` 包重叠，且包含具体交易所/时区名称的会话。应收敛到 `calendar`（数据驱动），`btime` 只留时钟与时间解析。符合"banbot 内不写交易所特判"的精神。
+- `btime`：（已删除）原会话辅助文件（UTC 日切、Killzone、`SessionUTC0/Asia/London/NewYork/USCash/CME` 等写死的会话原语）与 `calendar/` 包重叠，且包含具体交易所/时区名称的会话。应收敛到 `calendar`（数据驱动），`btime` 只留时钟与时间解析。符合"banbot 内不写交易所特判"的精神。
 - `audit/`：339 行，只读，职责清晰；`audit/market.go` 与 `goods` 中的平盘检测可能重复，建议确认后合并。
 - `internal/lifecycle`：与 `core.State.OnExit` 的退出钩子重叠；统一到 `Process` 生命周期。
 - `com`：`PairCopiedState`、`PriceState`、`Scheduler` 三个不相关的东西放在 `com`（"common"）里，建议重命名为 `market`（价格/进度）与 `sched`（调度器）。

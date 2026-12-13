@@ -1,6 +1,7 @@
 package research
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -259,7 +260,7 @@ func (r *Run) Protocol() (ProtocolState, error) {
 	return state, err
 }
 
-func (r *Run) SetProtocol(p Protocol, reason string) (ProtocolState, error) {
+func (r *Run) SetProtocol(ctx context.Context, p Protocol, reason string) (ProtocolState, error) {
 	var state ProtocolState
 	if strings.TrimSpace(reason) == "" {
 		return state, fmt.Errorf("protocol changes require a reason")
@@ -267,7 +268,7 @@ func (r *Run) SetProtocol(p Protocol, reason string) (ProtocolState, error) {
 	if err := p.validate(); err != nil {
 		return state, err
 	}
-	err := r.mutate(func() error {
+	err := r.mutate(ctx, func() error {
 		var err error
 		state, err = r.Protocol()
 		if err != nil {

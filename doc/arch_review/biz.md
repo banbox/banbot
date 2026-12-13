@@ -39,13 +39,13 @@
 ## BIZ-1 订单管理器没有统一内核：Shared / Hub 两套投影与入单逻辑并行（P0，L）
 
 证据：
-- `biz/shared_order_mgr.go` 2377 行，其中 `projectSnapshot` 462 行、`exitOpenOrders` 308 行、`enterOrder` 172 行、`UpdateByDataSeries` 136 行。
+- `biz/orders/shared_order_mgr.go` 2377 行，其中 `projectSnapshot` 462 行、`exitOpenOrders` 308 行、`enterOrder` 172 行、`UpdateByDataSeries` 136 行。
 - `biz/hub_*.go` 合计 4796 行：`poll` 367 行、`enterLocked` 226 行、`viewLocked` 145 行、`eventCostsLocked` 127 行。
 - 两边各自实现了同一件事：把 execution 已提交事件流折叠为 facade 订单，包括手续费分摊、保护单/TP 阶梯、OCO 兄弟撤单。
 - TP 阶梯的重复有明文：`ts_order_ladder.go:106` 写着 "resolve mirrors resolveSharedTPLadder"。
 - `ts_order_ladder.go:144` 的 "exactly as sharedProtectionSpecsForOrder" 同样如此。
 - 命令哈希共用的 `sharedHash` 定义在 `ts_order_mgr.go:951`，名字叫 shared，实现却放在 hub 文件里，说明边界已经混了。
-- `biz/hub_order_legacy_import.go` 373 行，专门导入 SharedOrderMgr 的旧命令；`SharedOrderMgr` 的投影名叫 `legacy-projection`。
+- 导入 SharedOrderMgr 旧命令的文件已删除；`SharedOrderMgr` 的投影名叫 `legacy-projection`。
 
 问题：同一语义有两份实现，修一个 bug 要改两处，两处行为只能靠测试对齐。
 `projectSnapshot` 和 `poll` 是 400 行级别的超长函数，没法单测内部步骤。
@@ -56,7 +56,7 @@
 - 回测的共享账户、实盘内嵌 Hub、远端 Hub，只是 `execution.HubPort` 和 `Store` 的不同实现，由 execution 层提供，biz 里不再有三个管理器类型。
 - 投影按步骤拆成纯函数：事件分页、lot 折叠、费用分摊、视图构建、回调派发。每个步骤可单测。
 - 保护单/TP 阶梯的计划（`hubLotPlan` / `sharedProtectionSpecs`）下沉到 execution 或一个 biz 内部的 `ladder` 包，只存一份。
-- 检查点格式统一为 Hub journal；Shared 的 `sharedTSCheckpoint` 并入。`hub_order_legacy_import.go` 随之删除。
+- 检查点格式统一为 Hub journal；Shared 的 `sharedTSCheckpoint` 并入。旧命令导入文件已删除。
 
 收益：约 3k 到 4k 行重复代码消失；行为只有一份真相；新账户形态零改动 biz。
 性能：回测热路径走 Local 路径，不受影响。共享账户回放路径原本每次命令都要 `mutate` 整个 checkpoint，统一后可改为增量应用，预期持平或更快。
@@ -68,12 +68,12 @@
 ## BIZ-2 `OrderMgr` 基类只服务回测，却背着实盘分支（P0，M）
 
 证据：
-- 基类 `OrderMgr`（`biz/odmgr.go`，1903 行）只被 `LocalOrderMgr` 内嵌，没有第二个使用者。
+- 基类 `OrderMgr`（`biz/orders/odmgr.go`，1903 行）只被 `LocalOrderMgr` 内嵌，没有第二个使用者。
 - 基类里有 `isLive()`/`isEnvReal()`/`exchangeFor()`/`ensureLatestPrice()`。命中位置：`odmgr.go:924,1104,1280,1299,1540`、`odmgr_local.go:127,672,853`。
 - `LocalOrderMgr.UpdateByDataSeries` 开头 `if o.isEnvReal() || o.isLive() ... return nil`（`odmgr_local.go:127`），说明实盘早已不走它，这些分支是死代码或半死代码。
 - `isBacktest()` 的判断散在 23 处（`odmgr.go`、`odmgr_local.go`、`odmgr_ledger.go`、`bar_gap.go`、`roll_close.go`、`backtest_*.go`）。每次都是 `o.runtimeCore != nil && o.runtimeCore.BackTestMode`。
 - `LocalOrderMgr.EditOrder` 在 `odmgr.go:1172` 是空函数。
-- `InitLocalOrderMgrWithRuntimeDeps`（`odmgr_local.go:44`）名字叫 Local，实际是三路工厂（先判断 Hub，再判断 Shared，最后才建 Local），而且被 `entry/mixed_factor_live.go:265`、`runtime/shared_legacy_live.go:127` 的实盘路径调用。
+- `InitLocalOrderMgrWithRuntimeDeps`（`odmgr_local.go:44`）名字叫 Local，实际是三路工厂（先判断 Hub，再判断 Shared，最后才建 Local）。
 
 问题：
 - 命名骗人，阅读者以为 Local 在实盘也有用。
@@ -143,10 +143,10 @@
 ## BIZ-5 `biz` 承担了不属于它的职责：工具、审批、审计、gRPC 数据服务（P1，M）
 
 证据：
-- `biz/tools.go` 1575 行，是离线工具：zip K 线导入（`loadZipSeriesWithRuntimeDeps` 210 行）、一致性检查（`TestKLineConsistencyWithRuntimeDeps` 206 行，名字叫 Test 却在非测试文件里）、相关性（`calcCorrelation` 168 行）、历史回放（`runHistSeries` 127 行）、订单缓存。
+- `tools/dataio/tools.go` 1699 行，是离线工具：zip K 线导入（`loadZipSeriesWithRuntimeDeps` 210 行）、一致性检查（`TestKLineConsistencyWithRuntimeDeps` 206 行，名字叫 Test 却在非测试文件里）、相关性（`calcCorrelation` 168 行）、历史回放（`runHistSeries` 127 行）、订单缓存。
 - 远程命令一族 `remote_command*.go`、`remote_audit.go`、`script_preauth.go`、`killswitch_guard.go` 合计约 2964 行，是控制面/治理层，与订单管理器没有依赖方向上的必然关系。
-- `biz/data_server.go` 285 行（gRPC FeaFeeder，端口 `:6789`，收发上限 100MB 硬编码）、`aifea.pb.go`/`aifea_grpc.pb.go` 约 600 行生成代码，属于数据服务。
-- `biz/telegram_order_manager.go`、`dashboard_events.go`、`equity_curve.go`、`account_metrics.go`（738 行）是展示/观测层。
+- `data/feaserver/server.go` 309 行（gRPC FeaFeeder，端口 `:6789`，收发上限 100MB 硬编码）、`aifea.pb.go`/`aifea_grpc.pb.go` 约 600 行生成代码，属于数据服务。
+- `control/telegram_order_manager.go`、`dashboard_events.go`、`equity_curve.go`、`account_metrics.go`（738 行）是展示/观测层。
 - `live/tools.go` 141 行又做了一层平仓封装，转调 `biz.RemoteCommandService`。
 
 问题：`biz` 成了 82 个文件的大杂烩，编译单元大；高频改动（工具、审批）会触发订单核心包重编；依赖方向不清。
@@ -272,10 +272,10 @@
 ## BIZ-11 死代码与命名噪音（P2，S）
 
 证据：
-- `biz/time_series_projection.go`（173 行，`TimeSeriesProjectionConsumer`）在非测试代码中没有调用，只有 `time_series_projection_test.go` 使用。
+- `execution/account/time_series_projection.go`（173 行，`TimeSeriesProjectionConsumer`）在非测试代码中没有调用，只有 `time_series_projection_test.go` 使用。
 - `LocalOrderMgr.EditOrder` 空函数（`odmgr.go:1172`）。
 - `ledger_option_bond.go:123 var _ = banexg.AssetBond` 仅为保留导入。
-- "legacy" 在 biz 非测试文件中出现 149 次（`hub_order_legacy_import.go`、`legacy-projection`、`legacyIntrabar`、`legacyApproxFunding` 等），多数是已不再需要兼容的开关。
+- "legacy" 在 biz 非测试文件中出现 149 次（`legacy-projection`、`legacyIntrabar`、`legacyApproxFunding` 等），多数是已不再需要兼容的开关。
 - `Trader.FeedSeries` 只是 `FeedDataSeries` 的别名（`trader.go:667`）。
 - `shared_account.go` 是 `execution.SharedAccount` 的别名转发文件。
 
@@ -291,13 +291,13 @@
 ## BIZ-12 `live/` 包定位：外壳过薄，建议并入运行时装配（P2，S）
 
 证据：
-- `live/crypto_trader.go`（260 行，"execution 机器人借用的外壳"）、`execution_crons.go`（100 行）、`runtime_cron.go`（312 行）、`account_check.go`（414 行）、`tools.go`（141 行）、`script_signal*.go`（约 770 行）。
+- `live/crypto_trader.go`（260 行，"execution 机器人借用的外壳"）、`runtime/live_crons.go`（417 行）、`account_check.go`（414 行）、`tools.go`（141 行）、`script_signal*.go`（约 770 行）。
 - 文档自述："不再有行情循环、订单管理器注册与账户同步"，名字 `CryptoTrader` 也与"不含交易所专属逻辑"的目标不符。
 - `live/scriptsignal` 734 + 164 + 169 + 137 + 100 + 51 行，内核只依赖 `script` 契约、`com`、`core`，边界干净，这是好设计。
 
 理想终态：
 - `CryptoTrader` 改名为 `LiveShell`（或并入 runtime 装配层），去掉 crypto 字样。
-- cron 任务统一成"任务注册表"（`runtime_cron.go` 与 `execution_crons.go` 合并），`account_check.go` 属于启动前检查，可并入 execution 或 `preflight` 包。
+- cron 任务统一成"任务注册表"（已合并为 `runtime/live_crons.go`），`account_check.go` 属于启动前检查，可并入 execution 或 `preflight` 包。
 - `live/scriptsignal` 保持不动（可提升到 `script/signal`）。
 
 收益：目录更少、命名更准。

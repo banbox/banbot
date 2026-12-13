@@ -5,7 +5,6 @@ import (
 	"math"
 	"sort"
 	"sync"
-	"time"
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
@@ -125,14 +124,14 @@ type EquityRecorder struct {
 	lastPrune map[int64]int64
 }
 
-// NewEquityRecorder builds a recorder; clock defaults to the runtime clock.
+// NewEquityRecorder builds a recorder; clock defaults to the runtime clock, which must then be bound: a
+// snapshot is stamped with business time, never a wall-clock fallback.
 func NewEquityRecorder(deps *biz.RuntimeDeps, clock func() int64) *EquityRecorder {
 	if clock == nil {
-		if deps.Clock != nil {
-			clock = deps.Clock.TimeMS
-		} else {
-			clock = func() int64 { return time.Now().UnixMilli() }
+		if deps.Clock == nil {
+			panic("trader: NewEquityRecorder needs a clock or a runtime with a bound clock")
 		}
+		clock = deps.Clock.TimeMS
 	}
 	r := &EquityRecorder{deps: deps, clock: clock, lastPrune: map[int64]int64{}}
 	r.collect = func(ctx context.Context, account string, refresh bool) (EquityInputs, *errs.Error) {
@@ -181,7 +180,8 @@ func (r *EquityRecorder) RecordAll(refresh bool) {
 }
 
 func (r *EquityRecorder) recordAccount(account string, now int64, refresh bool) *errs.Error {
-	ctx := context.Background()
+	// The runtime's values, but not its cancellation: the final snapshot is written while the runtime stops.
+	ctx := context.WithoutCancel(r.deps.Context())
 	in, err := r.collect(ctx, account, refresh)
 	if err != nil || in.TaskID <= 0 {
 		return err

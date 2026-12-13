@@ -434,7 +434,7 @@ func (d *RuntimeDeps) Context() context.Context {
 		return d.SubscriptionContext
 	}
 	if d == nil {
-		return context.Background()
+		return new(rtenv.Env).Context()
 	}
 	return d.Env.Context()
 }

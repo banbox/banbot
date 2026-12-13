@@ -360,7 +360,7 @@ func (s *RemoteCommandService) sendScriptPreview(cmd RemoteCommand, kind string,
 			kind, strings.Join(d.Reasons, "; "), strings.Join(capText, ",")),
 		"extra": "",
 	}
-	notify.SendMap(s.Deps.Notifications, msg)
+	notify.SendMap(s.Deps.Context(), s.Deps.Notifications, msg)
 }
 
 func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -414,7 +414,7 @@ func (s *RemoteCommandService) noteScriptDenied(cmd RemoteCommand, text string) 
 		"type": notify.MsgTypeScriptNotify, "account": cmd.Account, "script": cmd.Script.ID, "version": "?",
 		"hash": shortScriptHash(cmd.Script.Hash), "symbol": cmd.Script.Symbol, "timeframe": "", "level": "warn", "text": text, "extra": "",
 	}
-	notify.SendMap(s.Deps.Notifications, msg)
+	notify.SendMap(s.Deps.Context(), s.Deps.Notifications, msg)
 }
 
 func (s *RemoteCommandService) runScriptIntentChecked(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {

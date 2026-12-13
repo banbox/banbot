@@ -2,6 +2,7 @@ package opt
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"math"
 	"os"
@@ -369,7 +370,7 @@ func TestCalcGroupEndProfitsUsesExitTimeAndFinalOrderProfit(t *testing.T) {
 }
 
 func TestPairPickerRegistry(t *testing.T) {
-	RegisterPairPicker("runtime-test", func(*BTResult) []string { return []string{"BTC/USDT"} })
+	RegisterPairPicker("runtime-test", func(context.Context, *BTResult) []string { return []string{"BTC/USDT"} })
 	t.Cleanup(func() { UnregisterPairPicker("runtime-test") })
 
 	if got := selectPairs(NewBTResult(), "runtime-test"); len(got) != 1 || got[0] != "BTC/USDT" {

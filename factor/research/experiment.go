@@ -302,37 +302,18 @@ func SelectParameters(observations []ParameterObservation, spec ParameterSelecti
 		}
 		return rows[i].SID < rows[j].SID
 	})
-	global := map[string][]ParameterObservation{}
-	groups := map[string]map[string][]ParameterObservation{}
-	assets := map[int32]map[string][]ParameterObservation{}
-	assetGroup := map[int32]string{}
 	a := ParameterArtifact{ManifestID: spec.ManifestID, AlgorithmVersion: spec.AlgorithmVersion, TrainStart: spec.TrainStart, TrainEnd: spec.TrainEnd, AvailableAt: spec.AvailableAt, ByGroup: map[string]ParameterRecommendation{}, ByAsset: map[int32]ParameterRecommendation{}}
-	for _, row := range rows {
-		if row.BeginAt < spec.TrainStart || row.EndAt > spec.TrainEnd || row.AvailableAt > spec.AvailableAt {
-			continue
-		}
-		if row.SID <= 0 || row.Candidate == "" || row.EndAt <= row.BeginAt || row.AvailableAt < row.EndAt || !finiteValues(row.NetReturn) {
-			return ParameterArtifact{}, errors.New("research: invalid parameter observation")
-		}
-		global[row.Candidate] = append(global[row.Candidate], row)
-		if groups[row.Group] == nil {
-			groups[row.Group] = map[string][]ParameterObservation{}
-		}
-		groups[row.Group][row.Candidate] = append(groups[row.Group][row.Candidate], row)
-		if assets[row.SID] == nil {
-			assets[row.SID] = map[string][]ParameterObservation{}
-		}
-		assets[row.SID][row.Candidate] = append(assets[row.SID][row.Candidate], row)
-		assetGroup[row.SID] = row.Group
-		a.SampleCutoff = max(a.SampleCutoff, row.EndAt)
+	buckets, err := bucketParameterRows(rows, spec, &a)
+	if err != nil {
+		return ParameterArtifact{}, err
 	}
-	a.Scans = len(global)
+	a.Scans = len(buckets.global)
 	if a.Scans == 0 {
 		return ParameterArtifact{}, errors.New("research: no visible parameter scans")
 	}
 	if spec.Candidates != nil {
 		a.Candidates = map[string]map[string]float64{}
-		for candidate := range global {
+		for candidate := range buckets.global {
 			params, exists := spec.Candidates[candidate]
 			if !exists {
 				return ParameterArtifact{}, errors.New("research: parameter candidate not declared")
@@ -345,34 +326,10 @@ func SelectParameters(observations []ParameterObservation, spec ParameterSelecti
 			a.Candidates[candidate] = maps.Clone(params)
 		}
 	}
-	estimate := func(candidate, scope string, rows []ParameterObservation, prior *ParameterRecommendation) ParameterRecommendation {
-		values := make([]float64, len(rows))
-		independent, lastEnd := 0, int64(0)
-		for i, row := range rows {
-			values[i] = row.NetReturn
-			if row.BeginAt >= lastEnd {
-				independent++
-				lastEnd = row.EndAt
-			}
-		}
-		mean, se := 0.0, 0.0
-		if len(values) == 1 {
-			mean = values[0]
-		} else {
-			mean, se, _ = HACMean(values, min(spec.HACLag, len(values)-1))
-		}
-		weight := 1.0
-		if prior != nil {
-			weight = float64(independent) / (float64(independent) + spec.PriorSamples)
-			mean = weight*mean + (1-weight)*prior.Mean
-			se = weight*se + (1-weight)*prior.StandardError
-		}
-		return ParameterRecommendation{Candidate: candidate, Scope: scope, Samples: len(rows), IndependentSamples: independent, Mean: mean, StandardError: se, Score: mean - spec.ConfidencePenalty*se, Shrinkage: weight}
-	}
 	globalEstimates := map[string]ParameterRecommendation{}
 	var best *ParameterRecommendation
-	for _, name := range sortedKeys(global) {
-		r := estimate(name, "global", global[name], nil)
+	for _, name := range sortedKeys(buckets.global) {
+		r := estimateParameter(spec, name, "global", buckets.global[name], nil)
 		globalEstimates[name] = r
 		if r.IndependentSamples >= spec.MinIndependentSamples && (best == nil || r.Score > best.Score) {
 			copy := r
@@ -383,13 +340,90 @@ func SelectParameters(observations []ParameterObservation, spec ParameterSelecti
 		return ParameterArtifact{}, errors.New("research: insufficient independent parameter samples")
 	}
 	a.Global = *best
+	groupEstimates := selectGroupParameters(&a, spec, buckets, globalEstimates)
+	selectAssetParameters(&a, spec, buckets, globalEstimates, groupEstimates)
+	a.ID = ""
+	id, err := hashJSON(a)
+	a.ID = id
+	return a, err
+}
+
+// parameterBuckets groups visible training observations by candidate at the
+// global, group and asset scope.
+type parameterBuckets struct {
+	global     map[string][]ParameterObservation
+	groups     map[string]map[string][]ParameterObservation
+	assets     map[int32]map[string][]ParameterObservation
+	assetGroup map[int32]string
+}
+
+// bucketParameterRows validates and buckets rows inside the training window
+// and records the latest visible sample end in a.SampleCutoff.
+func bucketParameterRows(rows []ParameterObservation, spec ParameterSelectionSpec, a *ParameterArtifact) (parameterBuckets, error) {
+	b := parameterBuckets{
+		global:     map[string][]ParameterObservation{},
+		groups:     map[string]map[string][]ParameterObservation{},
+		assets:     map[int32]map[string][]ParameterObservation{},
+		assetGroup: map[int32]string{},
+	}
+	for _, row := range rows {
+		if row.BeginAt < spec.TrainStart || row.EndAt > spec.TrainEnd || row.AvailableAt > spec.AvailableAt {
+			continue
+		}
+		if row.SID <= 0 || row.Candidate == "" || row.EndAt <= row.BeginAt || row.AvailableAt < row.EndAt || !finiteValues(row.NetReturn) {
+			return parameterBuckets{}, errors.New("research: invalid parameter observation")
+		}
+		b.global[row.Candidate] = append(b.global[row.Candidate], row)
+		if b.groups[row.Group] == nil {
+			b.groups[row.Group] = map[string][]ParameterObservation{}
+		}
+		b.groups[row.Group][row.Candidate] = append(b.groups[row.Group][row.Candidate], row)
+		if b.assets[row.SID] == nil {
+			b.assets[row.SID] = map[string][]ParameterObservation{}
+		}
+		b.assets[row.SID][row.Candidate] = append(b.assets[row.SID][row.Candidate], row)
+		b.assetGroup[row.SID] = row.Group
+		a.SampleCutoff = max(a.SampleCutoff, row.EndAt)
+	}
+	return b, nil
+}
+
+// estimateParameter scores one candidate at one scope, shrinking toward prior
+// by independent sample count when a prior is given.
+func estimateParameter(spec ParameterSelectionSpec, candidate, scope string, rows []ParameterObservation, prior *ParameterRecommendation) ParameterRecommendation {
+	values := make([]float64, len(rows))
+	independent, lastEnd := 0, int64(0)
+	for i, row := range rows {
+		values[i] = row.NetReturn
+		if row.BeginAt >= lastEnd {
+			independent++
+			lastEnd = row.EndAt
+		}
+	}
+	mean, se := 0.0, 0.0
+	if len(values) == 1 {
+		mean = values[0]
+	} else {
+		mean, se, _ = HACMean(values, min(spec.HACLag, len(values)-1))
+	}
+	weight := 1.0
+	if prior != nil {
+		weight = float64(independent) / (float64(independent) + spec.PriorSamples)
+		mean = weight*mean + (1-weight)*prior.Mean
+		se = weight*se + (1-weight)*prior.StandardError
+	}
+	return ParameterRecommendation{Candidate: candidate, Scope: scope, Samples: len(rows), IndependentSamples: independent, Mean: mean, StandardError: se, Score: mean - spec.ConfidencePenalty*se, Shrinkage: weight}
+}
+
+// selectGroupParameters fills a.ByGroup and returns every group estimate.
+func selectGroupParameters(a *ParameterArtifact, spec ParameterSelectionSpec, b parameterBuckets, globalEstimates map[string]ParameterRecommendation) map[string]map[string]ParameterRecommendation {
 	groupEstimates := map[string]map[string]ParameterRecommendation{}
-	for _, group := range sortedKeys(groups) {
+	for _, group := range sortedKeys(b.groups) {
 		groupEstimates[group] = map[string]ParameterRecommendation{}
 		choice := a.Global
-		for _, candidate := range sortedKeys(groups[group]) {
+		for _, candidate := range sortedKeys(b.groups[group]) {
 			prior := globalEstimates[candidate]
-			r := estimate(candidate, "group:"+group, groups[group][candidate], &prior)
+			r := estimateParameter(spec, candidate, "group:"+group, b.groups[group][candidate], &prior)
 			groupEstimates[group][candidate] = r
 			if r.IndependentSamples >= spec.MinIndependentSamples && (choice.Scope == "global" || r.Score > choice.Score) {
 				choice = r
@@ -397,24 +431,25 @@ func SelectParameters(observations []ParameterObservation, spec ParameterSelecti
 		}
 		a.ByGroup[group] = choice
 	}
-	for sid, candidates := range assets {
-		choice := a.ByGroup[assetGroup[sid]]
+	return groupEstimates
+}
+
+// selectAssetParameters fills a.ByAsset, starting each asset from its group choice.
+func selectAssetParameters(a *ParameterArtifact, spec ParameterSelectionSpec, b parameterBuckets, globalEstimates map[string]ParameterRecommendation, groupEstimates map[string]map[string]ParameterRecommendation) {
+	for sid, candidates := range b.assets {
+		choice := a.ByGroup[b.assetGroup[sid]]
 		for _, candidate := range sortedKeys(candidates) {
-			prior, ok := groupEstimates[assetGroup[sid]][candidate]
+			prior, ok := groupEstimates[b.assetGroup[sid]][candidate]
 			if !ok {
 				prior = globalEstimates[candidate]
 			}
-			r := estimate(candidate, "asset", candidates[candidate], &prior)
+			r := estimateParameter(spec, candidate, "asset", candidates[candidate], &prior)
 			if r.IndependentSamples >= spec.MinIndependentSamples && (choice.Scope != "asset" || r.Score > choice.Score) {
 				choice = r
 			}
 		}
 		a.ByAsset[sid] = choice
 	}
-	a.ID = ""
-	id, err := hashJSON(a)
-	a.ID = id
-	return a, err
 }
 func ResolveParameters(artifacts []ParameterArtifact, asof int64, manifest string) (ParameterArtifact, error) {
 	var selected *ParameterArtifact

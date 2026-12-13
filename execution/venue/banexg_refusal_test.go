@@ -221,7 +221,7 @@ func TestBanexgCancelPendingOrderCanBeCancelledAgain(t *testing.T) {
 
 func TestCancelStillRejectsUnknownAndSendingOrders(t *testing.T) {
 	s, owner, _, intent, _ := restingOrder(t, "uncertain-cancel")
-	if err := owner.MarkUncertain(intent.ID, ledger.EventUncertain, errors.New("test")); err != nil {
+	if err := owner.MarkUncertain(context.Background(), intent.ID, ledger.EventUncertain, errors.New("test")); err != nil {
 		t.Fatal(err)
 	}
 	if err := owner.Cancel(intent.ID, 20); err == nil {

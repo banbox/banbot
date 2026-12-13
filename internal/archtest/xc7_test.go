@@ -20,6 +20,8 @@ import (
 //
 //	errorf   fmt.Errorf that formats an error operand must wrap it with %w, so errors.Is/As keep working.
 //	ctxbg    context.Background()/TODO() belong in composition roots only; lower layers propagate the caller's ctx.
+//	         context.WithoutCancel detaches cancellation just like a root and is counted too: each site names why the
+//	         work must outlive its parent.
 //	timenow  time.Now() is for wall-clock concerns only (deadlines, timeouts, log/audit stamps, rate limits);
 //	         business time goes through btime.ClockState. Reads that are structurally pure elapsed/deadline
 //	         arithmetic (see xc7ElapsedOnly) are classified as wall-clock automatically and need no entry.
@@ -146,7 +148,7 @@ func scanXC7Source(fset *token.FileSet, f *ast.File, file string) xc7Scan {
 			}
 		case zapN != "" && id.Name == zapN && (sel.Sel.Name == "L" || sel.Sel.Name == "S") && len(call.Args) == 0:
 			res.logfacade = append(res.logfacade, hit)
-		case ctxN != "" && id.Name == ctxN && (sel.Sel.Name == "Background" || sel.Sel.Name == "TODO"):
+		case ctxN != "" && id.Name == ctxN && (sel.Sel.Name == "Background" || sel.Sel.Name == "TODO" || sel.Sel.Name == "WithoutCancel"):
 			res.ctxbg = append(res.ctxbg, hit)
 		case timeN != "" && id.Name == timeN && sel.Sel.Name == "Now" && len(call.Args) == 0:
 			if elapsed[call] {
@@ -407,7 +409,7 @@ func TestXC7(t *testing.T) {
 	headers := map[string]string{
 		"logfacade": "# zap.L()/zap.S() or the standard log package outside the logging facade (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
 		"errorf":    "# fmt.Errorf calls that format an error operand without %w (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
-		"ctxbg":     "# context.Background()/TODO() outside composition roots (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
+		"ctxbg":     "# context.Background()/TODO()/WithoutCancel outside composition roots (see xc7_test.go). Counts may only shrink.\n# Format: <file> <count>  # reason\n",
 		"timenow":   "# time.Now() call sites. Allowed only for wall-clock concerns; business time uses btime.ClockState.\n# Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')\n",
 	}
 	update := os.Getenv("UPDATE_XC7_ALLOWLIST") != ""
@@ -445,6 +447,7 @@ func f(err error, name string) {
 	_ = fmt.Errorf("a %s", name)
 	_ = fmt.Errorf("a %s", err.Error())
 	_ = context.Background()
+	_ = context.WithoutCancel(context.Background())
 	_ = time.Now()
 	_ = zap.L()
 	_ = log.Prefix()
@@ -456,7 +459,7 @@ func f(err error, name string) {
 		t.Fatal(err)
 	}
 	s := scanXC7Source(fset, f, "p.go")
-	if len(s.errorf) != 2 || len(s.ctxbg) != 1 || len(s.timenow) != 1 || len(s.logfacade) != 2 {
+	if len(s.errorf) != 2 || len(s.ctxbg) != 3 || len(s.timenow) != 1 || len(s.logfacade) != 2 {
 		t.Fatalf("got errorf=%d ctxbg=%d timenow=%d", len(s.errorf), len(s.ctxbg), len(s.timenow))
 	}
 }
