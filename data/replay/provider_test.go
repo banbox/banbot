@@ -265,3 +265,34 @@ func TestRunHistFeedersLiveKeepsSymbolOrder(t *testing.T) {
 		t.Fatalf("got %v", runs)
 	}
 }
+
+// bt_bar_order: symbol (and the bt_compat preset) restore the ascending symbol order of the old engine in a
+// backtest; an explicit bt_bar_order wins over the preset.
+func TestRunHistFeedersBarOrderSymbolCompat(t *testing.T) {
+	for name, cfg := range map[string]*config.Config{
+		"bt_bar_order": {BTBarOrder: config.BtBarOrderSymbol},
+		"bt_compat":    {BTCompat: config.BtCompatV09},
+	} {
+		deps := &data.RuntimeDeps{Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(true, false))), Config: config.NewSpecWithDirs(cfg, "", "")}}
+		var symbols []string
+		for i := 23; i >= 0; i-- {
+			symbols = append(symbols, fmt.Sprintf("S%02d/USDT", i))
+		}
+		runs := replaySymbolOrder(t, deps, symbols, []int64{100, 200, 300})
+		for i, run := range runs {
+			if want := fmt.Sprintf("S%02d/USDT", i%24); run.symbol != want {
+				t.Fatalf("%s: run %d is %s, want %s", name, i, run.symbol, want)
+			}
+		}
+	}
+	hashDeps := barOrderTestDeps(true, 0)
+	hashDeps.Config = config.NewSpecWithDirs(&config.Config{BTCompat: config.BtCompatV09, BTBarOrder: config.BtBarOrderHash}, "", "")
+	runs := replaySymbolOrder(t, hashDeps, []string{"a", "b", "c", "d", "e", "f", "g", "h"}, []int64{100, 200, 300, 400})
+	asc := true
+	for i, run := range runs {
+		asc = asc && run.symbol == string(rune('a'+i%8))
+	}
+	if asc {
+		t.Fatal("explicit bt_bar_order: hash must override the bt_compat preset")
+	}
+}

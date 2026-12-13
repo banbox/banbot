@@ -769,9 +769,11 @@ accounts:
 | `open_vol_rate` | number | 1 | >= 0 | 未指定数量开单时，最大允许开单数量/平均蜡烛成交量的比值 |
 | `min_open_rate` | number | 0.5 | >= 0 | 余额不足单笔金额时，余额/单笔金额高于此比率允许开单 |
 | `bt_net_cost` | number | 15 | >= 0 | 回测时下单延迟，可用于模拟滑点，单位：秒 |
+| `bt_compat` | string |  | `v0.9` | 旧引擎等价预设：v0.9 一次打开 bt_legacy_intrabar、bt_legacy_order_metrics、bt_legacy_approx_funding、bt_bar_order=symbol 并关闭 bt_fresh_equity；显式设置的单项优先 |
+| `bt_bar_order` | string |  | `hash` / `symbol` | 同一根 bar 多品种的处理顺序：hash（默认，配合 bt_bar_order_seed 的中性哈希）/symbol（品种升序，6 级之前的旧顺序） |
 | `bt_legacy_intrabar` | bool |  |  | 对比历史结果时保留旧版 bar 内价格路径 |
 | `bt_legacy_order_metrics` | bool |  |  | 对比历史结果时保留旧版订单回撤统计 |
-| `bt_legacy_wallet_price` | bool |  |  | 对比历史结果时保留旧版保证金估值时点 |
+| `bt_legacy_wallet_price` | bool |  |  | 仅为兼容已存配置而接受；已无效果（钱包估值不再受其影响） |
 | `bt_no_kline_download` | bool |  |  | 回测是否禁止隐式 K 线下载；严格历史回放还需要 historical_coverage |
 | `bt_strict` | bool |  |  | 严格回测模式（重放覆盖/兼容钱包语义） |
 | `bt_record_signals` | bool |  |  | 回测时记录全部策略信号 |
