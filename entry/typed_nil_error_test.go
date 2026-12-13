@@ -14,7 +14,7 @@ import (
 // variable of the concrete type (e.g. `providerErr`). This guard fails if any
 // call to NewFactorLiveProvider assigns its second result to an identifier `err`.
 func TestNewFactorLiveProviderErrorNotAssignedToErr(t *testing.T) {
-	files := []string{"time_series_hub.go", "time_series_execution.go"}
+	files := []string{"engine_ts_hub.go", "engine_ts_embedded.go"}
 	fset := token.NewFileSet()
 	calls := 0
 	for _, name := range files {
@@ -54,7 +54,7 @@ func TestNewFactorLiveProviderErrorNotAssignedToErr(t *testing.T) {
 // pointers).
 func TestFactorHubBindAndStopTypedNil(t *testing.T) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "factor_hub.go", nil, 0)
+	f, err := parser.ParseFile(fset, "engine_factor_hub.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

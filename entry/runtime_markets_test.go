@@ -293,7 +293,7 @@ func TestSingleVenueCompositionsRejectTwoTradingVenues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		results, replayErr := replayMixedEngines(f.ctx, nil, f.snapshot, markets, []runner.Config{{Mode: runner.Events}}, nil)
+		results, replayErr := replayMixedEngines(f.ctx, nil, f.snapshot, markets, []runner.Config{{Mode: runner.Events}}, []ReplayGuest{timeSeriesEngine{}}, nil)
 		typed, ok := replayErr.(*errs.Error)
 		if results != nil || !ok {
 			t.Fatalf("mixed replay with two trading venues: %v", replayErr)

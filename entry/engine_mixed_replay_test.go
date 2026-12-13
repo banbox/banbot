@@ -181,7 +181,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 				}}
 			})
 			t.Cleanup(func() { strat.UnregisterStrategy("outside-factor-ts") })
-			results, err := replayMixedEngines(context.Background(), spec, snapshot, fakeAccountMarkets(&mixedReplayExchange{}, banexg.MarketLinear, config.DefAcc), configs, io.Discard)
+			results, err := replayMixedEngines(context.Background(), spec, snapshot, fakeAccountMarkets(&mixedReplayExchange{}, banexg.MarketLinear, config.DefAcc), configs, []ReplayGuest{timeSeriesEngine{}}, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -340,7 +340,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}
-	results, err := replayMixedEngines(context.Background(), spec, snapshot, exg.MarketsOf(&mixedReplayExchange{}), configs, io.Discard)
+	results, err := replayMixedEngines(context.Background(), spec, snapshot, exg.MarketsOf(&mixedReplayExchange{}), configs, []ReplayGuest{timeSeriesEngine{}}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

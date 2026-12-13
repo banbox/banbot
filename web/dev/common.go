@@ -56,7 +56,7 @@ func (s *DevServer) newScheduler() *sched.Scheduler {
 			return runcfg.Prepare(s.parsePath, configs, paths)
 		}, LoadSpec: s.loadBacktestRunSpec,
 		DataDir: s.DataDir, StrategyDir: s.StrategyDir, BacktestDir: s.BacktestDir,
-		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: wresearch.WithRuntime})
+		Progress: s.publishBtProgress, Collect: collectBtTaskResult, Annotate: report.WithBatch, Stamp: wresearch.WithRuntime, Executor: s.btExecutor})
 }
 
 // collectBtResults registers report directories without a task row and drops rows whose report vanished.

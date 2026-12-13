@@ -113,9 +113,9 @@ func funcCalls(fd *ast.FuncDecl, name string) bool {
 // the log file and the warning, the engine loops start the crons through it.
 func TestExecutionRobotEntriesWireCronsLogFileAndConfigWarning(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
-		{"time_series_hub.go", "installTimeSeriesData"},
-		{"factor_hub.go", "runFactorHubEngines"},
-		{"factor_live_run.go", "runEmbeddedFactorEngines"},
+		{"engine_ts_hub.go", "installTimeSeriesData"},
+		{"engine_factor_hub.go", "runFactorHubEngines"},
+		{"engine_factor_embedded.go", "runEmbeddedFactorEngines"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "StartCrons") {
 			t.Errorf("%s.%s does not start the execution robot crons", e.file, e.fn)
@@ -133,22 +133,9 @@ func TestExecutionRobotEntriesWireCronsLogFileAndConfigWarning(t *testing.T) {
 	}
 }
 
-// runMixedLiveTSAccount delegates prod to the embedded TS entry (covered above)
-// and refuses every other env: the legacy LiveShell.Run it used for them
-// was removed.
-func TestMixedLiveTSAccountDelegatesToExecutionEntry(t *testing.T) {
-	fd := funcDecl(t, "mixed_factor_live.go", "runMixedLiveTSAccount")
-	if !funcCalls(fd, "runTimeSeriesExecutionAccount") || !funcCalls(fd, "unsupportedLiveEnvMessage") || funcCalls(fd, "Run") {
-		t.Fatal("runMixedLiveTSAccount must delegate prod to runTimeSeriesExecutionAccount and refuse other envs without trader.Run")
-	}
-}
-
 func TestExecutionRobotEntriesStartProfiles(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
-		{"time_series_hub.go", "runTimeSeriesHubSpec"},
-		{"time_series_execution.go", "runTimeSeriesExecution"},
-		{"factor_hub.go", "runFactorHubSpec"},
-		{"factor_live.go", "runFactorEmbeddedSpec"},
+		{"engine_live.go", "runLive"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "StartProfiles") {
 			t.Errorf("%s.%s does not start --cpu-profile/--mem-profile", e.file, e.fn)
@@ -174,8 +161,8 @@ func TestLiveServicesVerifyEmbeddedAccountsOnly(t *testing.T) {
 
 func TestExecutionLiveEntriesRejectDump(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
-		{"time_series_execution.go", "runTimeSeriesExecution"},
-		{"factor_live.go", "planFactorLiveRun"},
+		{"engine_ts.go", "PrepareLive"},
+		{"engine_factor_live.go", "planFactorLiveRun"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "rejectExecutionDump") {
 			t.Errorf("%s.%s does not reject --out", e.file, e.fn)

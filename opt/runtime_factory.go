@@ -5,6 +5,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banexg/errs"
+	"go.uber.org/zap"
 )
 
 // BacktestFactory creates one isolated backtest runtime from an owned config
@@ -57,4 +58,7 @@ type BacktestOptions struct {
 	Mode BacktestMode
 	// OutDir is the output directory of a full run ("" allocates one under the data directory).
 	OutDir string
+	// Logger is the logger of the run (nil: the base runtime's logger). A shared TrialRunner forks it into the run,
+	// so concurrent runs of one base can log to their own files.
+	Logger *zap.Logger
 }

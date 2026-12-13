@@ -219,6 +219,9 @@ func scanGlobals(t *testing.T) map[string]string {
 							if id.Name == "_" || strings.HasPrefix(id.Name, "Err") || strings.HasPrefix(id.Name, "err") {
 								continue
 							}
+							if i < len(vs.Values) && isRegistryNew(vs.Values[i]) {
+								continue // internal/registry is the sanctioned extension-point state
+							}
 							kind := ""
 							if vs.Type != nil {
 								kind = typeKind(vs.Type)
@@ -408,4 +411,24 @@ func g() { F := 2; F++ }
 			t.Error("shadowing local F not detected")
 		}
 	}
+}
+
+// isRegistryNew reports whether e is a call of registry.New[...](...).
+func isRegistryNew(e ast.Expr) bool {
+	call, ok := e.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fun := call.Fun
+	if idx, ok := fun.(*ast.IndexListExpr); ok {
+		fun = idx.X
+	} else if idx, ok := fun.(*ast.IndexExpr); ok {
+		fun = idx.X
+	}
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "New" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "registry"
 }

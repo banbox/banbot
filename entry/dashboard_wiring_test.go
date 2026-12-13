@@ -71,10 +71,10 @@ func funcWiring(t *testing.T, file, name string) (assignsAPIServer, startsWebAPI
 // section; the launcher starts the dashboard API unconditionally, before the caller's startup callback.
 func TestExecutionEntriesPassDashboardConfigAndStartAPI(t *testing.T) {
 	for _, c := range []struct{ file, fn string }{
-		{"time_series_hub.go", "timeSeriesHubRobot"},
-		{"time_series_execution.go", "assembleTimeSeriesExecution"},
-		{"factor_hub.go", "factorHubRobot"},
-		{"factor_live_run.go", "assembleFactorLive"},
+		{"engine_ts_hub.go", "timeSeriesHubRobot"},
+		{"engine_ts_embedded.go", "assembleTimeSeriesExecution"},
+		{"engine_factor_hub.go", "factorHubRobot"},
+		{"engine_factor_embedded.go", "assembleFactorLive"},
 	} {
 		if !funcCalls(funcDecl(t, c.file, c.fn), "liveAccountConfig") {
 			t.Errorf("%s %s does not take its configuration from liveAccountConfig", c.file, c.fn)

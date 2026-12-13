@@ -64,7 +64,7 @@ func TestBindTimeSeriesJobsConvertsPanicToError(t *testing.T) {
 // external trades and HubOrderMgr renders the adopted lots
 // (biz/hub_order_takeover.go), so there is no takeover refusal.
 func TestTSFacadeHubAcceptsTakeover(t *testing.T) {
-	src, err := os.ReadFile("time_series_execution.go")
+	src, err := os.ReadFile("engine_ts_embedded.go")
 	if err != nil {
 		t.Fatal(err)
 	}

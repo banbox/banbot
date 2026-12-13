@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/opt"
+	optreport "github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/orm/ormu"
 )
 
@@ -20,7 +20,7 @@ func TestLoadTaskCardPrefersCardAndCachesLegacyAssets(t *testing.T) {
 	if len(reals) != 3 || len(used) != 3 {
 		t.Fatalf("legacy parse = %v %v", reals, used)
 	}
-	if _, err := opt.ReadCard(dir); err != nil {
+	if _, err := optreport.ReadCard(dir); err != nil {
 		t.Fatalf("legacy parse must be cached as card.json: %v", err)
 	}
 	// Once cached the HTML is not needed (reports pruned of assets.html keep their card).
@@ -34,7 +34,7 @@ func TestLoadTaskCardPrefersCardAndCachesLegacyAssets(t *testing.T) {
 	if r, u := LoadCard([]string{t.TempDir()}); r != nil || u != nil {
 		t.Fatal("report without chart must yield no card")
 	}
-	if !strings.HasSuffix(opt.CardFile, ".json") {
+	if !strings.HasSuffix(optreport.CardFile, ".json") {
 		t.Fatal("card file name")
 	}
 }

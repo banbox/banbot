@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/opt/report"
 	"gopkg.in/yaml.v3"
 )
 
@@ -214,7 +215,7 @@ func identitySection(t *testing.T, detailDir string, source *config.RunPolicyCon
 		Score:    score,
 		Params:   map[string]float64{"origin": origin},
 		Ints:     map[string]bool{},
-		BTResult: &BTResult{OrderNum: 1, PairGrps: []*RowItem{{Title: id}}},
+		BTResult: &BTResult{OrderNum: 1, PairGrps: []*report.RowItem{{Title: id}}},
 	}
 	info.dumpDetail(filepath.Join(detailDir, id+".json"))
 	sectionPol := source.Clone()
@@ -335,7 +336,7 @@ func TestTrialRowsRoundTripPreservesWinnerReplayParams(t *testing.T) {
 		t.Fatal(err)
 	}
 	info := &OptInfo{Score: 4.2, Params: want, Ints: map[string]bool{}, ID: "replay",
-		BTResult: &BTResult{OrderNum: 7, PairGrps: []*RowItem{{}}}}
+		BTResult: &BTResult{OrderNum: 7, PairGrps: []*report.RowItem{{}}}}
 	info.dumpDetail(filepath.Join(dir, "detail", info.ID+".json"))
 	score := 4.2
 	logPath := filepath.Join(dir, "opt.log")
@@ -395,7 +396,7 @@ func TestCollectOptLogIncludesAllIndexedGroupOutputs(t *testing.T) {
 			Score:    scores[i],
 			Params:   map[string]float64{"group": float64(i)},
 			Ints:     map[string]bool{},
-			BTResult: &BTResult{OrderNum: i + 1, PairGrps: []*RowItem{{Title: source.Name}}},
+			BTResult: &BTResult{OrderNum: i + 1, PairGrps: []*report.RowItem{{Title: source.Name}}},
 		}
 		info.dumpDetail(filepath.Join(dir, "detail", ids[i]+".json"))
 		score := scores[i]
@@ -432,7 +433,7 @@ func TestCollectOptLogRebuildsLongShortUnionFromTrials(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"l1", "s1", "u1"} {
-		(&OptInfo{ID: id, Params: map[string]float64{}, Ints: map[string]bool{}, BTResult: &BTResult{OrderNum: 1, PairGrps: []*RowItem{{Title: id}}}}).
+		(&OptInfo{ID: id, Params: map[string]float64{}, Ints: map[string]bool{}, BTResult: &BTResult{OrderNum: 1, PairGrps: []*report.RowItem{{Title: id}}}}).
 			dumpDetail(filepath.Join(detail, id+".json"))
 	}
 	f := func(v float64) *float64 { return &v }
