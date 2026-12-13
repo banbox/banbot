@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -203,6 +204,6 @@ func (s *hubSession) startPaperFunding(ctx context.Context, request ledger.Accou
 	}
 	feedCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
-	go func() { defer close(done); feed.run(feedCtx, paperFundingPollEvery) }()
+	goroutine.Go(feedCtx, "entry.paperFundingFeed", func() { defer close(done); feed.run(feedCtx, paperFundingPollEvery) })
 	return func() { stop(); <-done }
 }
