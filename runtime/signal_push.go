@@ -84,6 +84,14 @@ func (r *Runtime) buildSignalMsg(od *ormo.InOutOrder, isEnter bool, cfg *config.
 	if !ok {
 		return nil
 	}
+	if r.Symbols != nil {
+		ins := r.Symbols.BySID(int32(od.Sid))
+		market, venue := "", ""
+		if m := r.Symbols.MarketFor(ins); ins != nil && m != nil {
+			market, venue = m.Label, m.TradeVenueID()
+		}
+		ords.ApplySignalInstrument(msg, ins, market, venue)
+	}
 	return msg
 }
 

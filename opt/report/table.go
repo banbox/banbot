@@ -34,8 +34,16 @@ type RowPart struct {
 	FXUnavailable []string `json:"fxUnavailable,omitempty"`
 }
 
+// RowItem is one report group. Market, Asset and Settle are the group's dimension values (market label, asset
+// class, settlement currency) on the pair groups and on the group of the same dimension; ProfitShare is the group's
+// share of the summed profit of its group list (marketGrps, assetGrps, settleGrps, policyGrps). All four are
+// omitted when empty.
 type RowItem struct {
-	Title string `json:"title"`
+	Title       string  `json:"title"`
+	Market      string  `json:"market,omitempty"`
+	Asset       string  `json:"asset,omitempty"`
+	Settle      string  `json:"settle,omitempty"`
+	ProfitShare float64 `json:"profitShare,omitempty"`
 	RowPart
 }
 

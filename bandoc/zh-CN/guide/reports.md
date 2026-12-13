@@ -100,8 +100,16 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `enterGrps` | `策略:入场标签` |
 | `exitGrps` | `策略:出场标签` |
 | `profitGrps` | 利润率区间 |
+| `marketGrps` | 市场标签（无市场服务的品种为 `unknown`），按利润降序 |
+| `assetGrps` | 资产类别（`crypto`、`stock` ……，未知为 `unknown`），按利润降序 |
+| `settleGrps` | 结算货币（订单账本的结算货币，缺失时取品种的 `settle`、`quote`），按利润降序 |
+| `policyGrps` | 策略名（组合/多策略报告里每个策略的贡献），按利润降序 |
 
-报告没有按市场汇总的分组。需要按市场统计时，用 `orders.csv` 的 `sid`、`symbol` 列自行归类；不同市场的品种即使代码相同也有不同的 `sid`。
+后四组（`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`）是贡献分组：除上面的行字段外，每行有 `profitShare`（该行 `profitSum` 占本组全部行 `profitSum` 之和的比例，和为 1；亏损行为负，总和为 0 时省略），`marketGrps`/`assetGrps`/`settleGrps` 的行另带 `market`/`asset`/`settle`。这四组不计算 `sharpe`、`sortino` 与 Ulcer（为 0 或 null），要逐品种的风险指标看 `pairGrps`。`pairGrps` 的行也带 `market`、`asset`、`settle`，可直接按这三个维度重新汇总。没有订单时这些分组不出现。
+
+### detail.json 的 schema_version {#detail_schema}
+
+`detail.json` 顶层的 `schema_version` 是文件结构的版本：当前为 `1`；没有此字段的文件是版本 0（早于版本化的旧文件，字段是版本 1 的子集）。版本 1 只在旧字段之上追加：`schema_version`、`marketGrps`、`assetGrps`、`settleGrps`、`policyGrps`，以及分组行的 `market`、`asset`、`settle`、`profitShare`。已有字段的名称与含义不变；新版读取旧文件时缺失的字段取零值。
 
 ## 拒单统计 {#rejects}
 

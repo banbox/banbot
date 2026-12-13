@@ -98,6 +98,25 @@ signal_push:
 - Messages are queued (1024, oldest dropped when full) and sent by a background connection; failed sends are retried with backoff and re-sent after a reconnect. Each leg has a stable `local_id` (`<order id>#enter`, `<order id>#exit#<exit time>`, where the order id holds symbol, sid, strategy, side, entry tag and entry time), so re-sends are idempotent. After a restart the entry legs of open orders are sent again.
 - Only fully filled legs are pushed; partial entry fills are not.
 
+### Message format {#signal_format}
+
+Each message is one JSON object (`signal_version` 2). Fields are only appended, never renamed: the first rows are the version 1 fields, the later rows the instrument identity fields appended in version 2.
+
+| Field | Meaning |
+| --- | --- |
+| `secret`, `local_id`, `order_id`, `entry_local_id` | Secret, stable leg id, exchange order id, id of the entry leg an exit leg belongs to |
+| `symbol` | The canonical symbol of the instrument (`Instrument.Symbol` of the catalog, e.g. `BTC/USDT:USDT`, `600000.SH`). It is unique only inside one `scope`: with several markets the same symbol can be different instruments, so a receiver must identify the instrument by `sid` or by `(scope, symbol)`, never by `symbol` alone |
+| `timeframe`, `side`, `is_short`, `leverage`, `margin_mode`, `strategy`, `tag`, `max_delay_secs` | Timeframe, side of this leg (buy/sell), short flag, leverage, margin mode, strategy, tag, maximum follow delay |
+| `price`, `amount`, `filled`, `average`, `cost`, `fee`, `fee_asset`, `status`, `traded_at` | Price, amount, filled amount, average price, cost (`filled*average`), fee and its currency, status, fill time (ms) |
+| `sid` | Stable instrument id, always set |
+| `market` | Label of the runtime market serving the instrument; empty when no market does |
+| `venue` | Trading venue id of that market; empty when the market has no broker account |
+| `asset`, `kind`, `scope` | Asset class (`crypto`/`stock`/`etf`/`index`/`future`/`forex`/`cfd`/`bond`), instrument kind (`spot`/`perp`/`future`/`option`), scope (listing MIC or venue id) |
+| `base`, `quote`, `multiplier` | Base currency, quote currency, contract multiplier |
+| `signal_version` | Message version, currently 2; a message without it is version 1 |
+
+When the catalog does not know the `sid`, `market`, `venue`, `asset`, `kind`, `scope`, `base` and `quote` are empty and `multiplier` is 0; `sid` and `signal_version` are still set.
+
 ## Script notifications (`script_notify`)
 
 Signal scripts (`slot: signal`) send messages of type `script_notify` through `ctx.notify`, carrying the script name, version, the first 8 characters of the hash, symbol, timeframe and level. Without a `webhook.script_notify` entry a built-in template is used; if a channel sets a `msg_types` allow-list, add `script_notify`. Per script and symbol only one message is sent per 60 seconds by default; the number of suppressed messages is appended to the next one. When enabling a script with trade capability needs confirmation, a preview message of the same type points to Web or MCP.
