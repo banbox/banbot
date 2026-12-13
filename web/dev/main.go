@@ -2,28 +2,25 @@ package dev
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/sysx"
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/dev/common"
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/ui"
+	"github.com/banbox/banbot/web/workspace/deploy"
+	"github.com/gofiber/fiber/v2"
+	"github.com/spf13/cobra"
+	"go.uber.org/zap"
 	"net"
 	"os"
 	"strconv"
 	"strings"
-
-	"go.uber.org/zap"
-
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/sysx"
-	"github.com/banbox/banbot/web/workspace/deploy"
-
-	"github.com/banbox/banbot/web/ui"
-
-	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/op"
-	"github.com/gofiber/fiber/v2"
-	"github.com/spf13/cobra"
 )
 
 // ServerFactory is implemented by the entry layer. It owns runtime/session
 // construction and returns a cleanup function for borrowed resources.
-type ServerFactory func(*CmdArgs) (*DevServer, func(), error)
+type ServerFactory func(*common.CmdArgs) (*DevServer, func(), error)
 
 // Run executes the developer Web command. Supplying a factory keeps all
 // runtime ownership explicit; the optional form preserves the historical API
@@ -61,7 +58,7 @@ func firstServerFactory(factories []ServerFactory) ServerFactory {
 
 func newCommand(factory ServerFactory) *cobra.Command {
 	isDocker := sysx.IsDocker()
-	ag := &CmdArgs{}
+	ag := &common.CmdArgs{}
 	defHost := "127.0.0.1"
 	if isDocker {
 		defHost = "0.0.0.0"
@@ -96,8 +93,8 @@ func newCommand(factory ServerFactory) *cobra.Command {
 	return command
 }
 
-func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
-	if err := validateWebAuth(ag.Host, ag.Password); err != nil {
+func runWebWithFactory(ag *common.CmdArgs, factory ServerFactory) error {
+	if err := common.ValidateWebAuth(ag.Host, ag.Password); err != nil {
 		return err
 	}
 	if ag.FactorResearch && ag.Password == "" {
@@ -120,32 +117,32 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			cleanup()
 		}
 	}()
-	server.agentWrite = ag.MCPWrite
-	server.webBasic = ag.Password != ""
-	server.factorResearch.enabled = !server.setupOnly && ag.FactorResearch
-	server.deployment.Enabled = !server.setupOnly && ag.Password != "" && base.IsLoopbackHost(ag.Host)
+	server.AgentWrite = ag.MCPWrite
+	server.WebBasic = ag.Password != ""
+	server.factorResearch.enabled = !server.SetupOnly && ag.FactorResearch
+	server.deployment.Enabled = !server.SetupOnly && ag.Password != "" && base.IsLoopbackHost(ag.Host)
 	if server.deployment.Enabled {
 		revision, err := deploy.BinaryRevision()
 		if err != nil {
-			server.logger().Warn("managed deployment binary revision is unavailable")
+			server.Logger().Warn("managed deployment binary revision is unavailable")
 		}
 		server.deployment.Runs.Revision = revision
 		if err := server.deployment.Runs.Load(server.DataDir()); err != nil {
-			server.logger().Warn("managed deployment history is unavailable")
+			server.Logger().Warn("managed deployment history is unavailable")
 		}
 	}
-	if !server.setupOnly {
+	if !server.SetupOnly {
 		if err := server.RecoverTaskExecutions(); err != nil {
 			return err
 		}
 		if err := server.collectBtResults(); err != nil {
 			return err
 		}
-		server.sched.Start()
+		server.Sched.Start()
 	}
 
 	app := base.NewGuardedApp(ag.Password)
-	if !server.setupOnly {
+	if !server.SetupOnly {
 		base.RegApiKline(app.Group("/api/kline"), *server.Data, op.FiberOptions{})
 		base.RegApiCsvAt(app.Group("/api/kline"), server.DataDir())
 		hub := base.NewWsHub(server.Data)
@@ -154,15 +151,15 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	}
 	server.RegAPI(app.Group("/api/dev"))
 	if err := server.serveStatic(app); err != nil {
-		if !server.setupOnly {
+		if !server.SetupOnly {
 			return err
 		}
-		server.logger().Warn("setup API is available without Web UI assets", zap.Error(err))
+		server.Logger().Warn("setup API is available without Web UI assets", zap.Error(err))
 	}
-	if ag.MCP && !server.setupOnly {
+	if ag.MCP && !server.SetupOnly {
 		stopMCP, err := server.listenMCP(ag)
 		if err != nil && ag.MCPOptional {
-			server.logger().Warn("default MCP HTTP endpoint unavailable; continuing without it", zap.Error(err))
+			server.Logger().Warn("default MCP HTTP endpoint unavailable; continuing without it", zap.Error(err))
 		} else if err != nil {
 			return err
 		} else {
@@ -174,13 +171,13 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		app.Hooks().OnListen(func(fiber.ListenData) error {
 			go func() {
 				if err := openBrowser(openURL); err != nil {
-					server.logger().Warn("open browser fail", zap.String("url", openURL), zap.Error(err))
+					server.Logger().Warn("open browser fail", zap.String("url", openURL), zap.Error(err))
 				}
 			}()
 			return nil
 		})
 	}
-	return base.ListenWithContext(server.ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
+	return base.ListenWithContext(server.Ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
 }
 
 var openBrowser = cliui.OpenBrowser

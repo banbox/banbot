@@ -4,23 +4,18 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"strconv"
-	"strings"
-
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/kb"
+	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
+	"strconv"
+	"strings"
 )
 
 // promptFiles holds the MCP prompt texts (prompts/<name>.md).
 //
 //go:embed prompts/*.md
 var promptFiles embed.FS
-
-const (
-	mcpBacktestResourceBase = "banbot://reports/v1/backtests/"
-	mcpOptimizeResourceBase = "banbot://reports/v1/optimizations/"
-)
 
 func (s *DevServer) registerMCPResources(r *mcp.Registry) {
 	for _, lang := range []string{kb.LangEN, kb.LangCN} {
@@ -40,9 +35,9 @@ func (s *DevServer) registerMCPResources(r *mcp.Registry) {
 		},
 		"/config": s.mcpBacktestConfigSnapshot,
 	} {
-		mcp.RegisterResourceTemplate(r, mcpBacktestResourceBase+"{task_id}"+suffix, "Backtest"+suffix, "application/json", mcp.Read,
+		mcp.RegisterResourceTemplate(r, common.McpBacktestResourceBase+"{task_id}"+suffix, "Backtest"+suffix, "application/json", mcp.Read,
 			func(ctx context.Context, uri string) (string, error) {
-				id, err := mcpReportResourceID(uri, mcpBacktestResourceBase, suffix)
+				id, err := mcpReportResourceID(uri, common.McpBacktestResourceBase, suffix)
 				if err != nil {
 					return "", err
 				}
@@ -55,9 +50,9 @@ func (s *DevServer) registerMCPResources(r *mcp.Registry) {
 				return string(raw), err
 			})
 	}
-	mcp.RegisterResourceTemplate(r, mcpOptimizeResourceBase+"{task_id}/trials", "Optimization trials", "application/json", mcp.Read,
+	mcp.RegisterResourceTemplate(r, common.McpOptimizeResourceBase+"{task_id}/trials", "Optimization trials", "application/json", mcp.Read,
 		func(ctx context.Context, uri string) (string, error) {
-			id, err := mcpReportResourceID(uri, mcpOptimizeResourceBase, "/trials")
+			id, err := mcpReportResourceID(uri, common.McpOptimizeResourceBase, "/trials")
 			if err != nil {
 				return "", err
 			}

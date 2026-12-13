@@ -1,6 +1,8 @@
 package dev
 
-import "github.com/banbox/banbot/web/mcp"
+import (
+	"github.com/banbox/banbot/web/mcp"
+)
 
 // registerMCPCoverage adds the tools that bring the MCP surface level with the
 // research Web UI. Every tool reuses the service or handler behind the UI.
