@@ -464,7 +464,7 @@ func ParseQuestDBMissingPartitionRepair(err error) *qdbPartitionRepair {
 
 // runQdbMigrations executes the QuestDB schema migrations of the storage as ordered, non-transactional steps
 // under its coordination root. Every database, visibility, and migration error is returned to the caller.
-func (s *Storage) RunQdbMigrations(ctx context.Context) *errs.Error {
+func (s *Storage) RunQdbMigrations(ctx context.Context, steps ...RefSchemaStep) *errs.Error {
 	pool, root := s.pool, s.ProcessLockRoot()
 	// Detect QuestDB (PGWire-compatible) vs Postgres/Timescale to avoid executing QuestDB-only DDL on Postgres.
 	// QuestDB supports `count()` and `tables()`, while Postgres does not.
@@ -526,7 +526,7 @@ create table if not exists schema_migrations (
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	// Reference tables (fundamentals, membership, ...) are ensured by their owners' registered steps.
-	if err := ensureQuestRefTables(ctx, pool); err != nil {
+	if err := ensureQuestRefTables(ctx, pool, steps); err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
 	}
 	return nil
@@ -574,10 +574,10 @@ func SplitQuestDBStatements(ddl string) []string {
 // runPgMigrations executes TimescaleDB/PostgreSQL schema migrations using schema_migrations table. Processes
 // that start at the same time on one database run it one after another (withPgSchemaLock); on an up-to-date
 // database it only reads.
-func runPgMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
+func runPgMigrations(ctx context.Context, pool *pgxpool.Pool, steps ...RefSchemaStep) *errs.Error {
 	var res *errs.Error
 	if err := withPgSchemaLock(ctx, pool, func() error {
-		res = runPgMigrationsLocked(ctx, pool)
+		res = runPgMigrationsLocked(ctx, pool, steps)
 		return nil
 	}); err != nil {
 		return NewDbErr(core.ErrDbExecFail, err)
@@ -586,7 +586,7 @@ func runPgMigrations(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
 }
 
 // runPgMigrationsLocked is the schema setup itself; the caller holds the schema lock.
-func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool) *errs.Error {
+func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefSchemaStep) *errs.Error {
 	log.Info("running database migrations (timescaledb) ...")
 
 	// Check if sranges table already exists (base schema was applied).
@@ -686,7 +686,7 @@ func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool) *errs.Error 
 	if err2 := ensurePgBarTables(ctx, pool); err2 != nil {
 		return NewDbErr(core.ErrDbExecFail, err2)
 	}
-	if err2 := ensurePgRefTables(ctx, pool); err2 != nil {
+	if err2 := ensurePgRefTables(ctx, pool, steps); err2 != nil {
 		return NewDbErr(core.ErrDbExecFail, err2)
 	}
 	if err2 := ensureTimescaleCompression(ctx, pool); err2 != nil {

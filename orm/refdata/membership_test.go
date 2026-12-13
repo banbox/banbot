@@ -179,12 +179,8 @@ func TestMembershipTablesAreRegisteredForBothBackends(t *testing.T) {
 			t.Fatalf("%s must be a versioned table that is never compacted", table)
 		}
 	}
-	found := false
-	for _, step := range storage.RefSchemaSteps {
-		if step.Name == "membership" {
-			found = step.Quest != nil && step.Pg != nil
-		}
-	}
+	step := SchemaStep()
+	found := step.Name == "membership" && step.Quest != nil && step.Pg != nil
 	if !found {
 		t.Fatal("the membership schema step must exist for both backends")
 	}

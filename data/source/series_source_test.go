@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
@@ -1186,7 +1188,7 @@ func initSeriesSourceTestApp(t *testing.T, cfgPath string) *ormStorage.Storage {
 		t.Fatalf("OpenStorage failed: %v", openErr)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, cfg.Database); err != nil {
+	if err := storage.EnsureSchema(ctx, cfg.Database, schemas.RefSteps()); err != nil {
 		t.Fatalf("EnsureSchema failed: %v", err)
 	}
 	return storage

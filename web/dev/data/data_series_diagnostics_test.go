@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 
@@ -143,7 +145,7 @@ func seriesTestPg(t *testing.T) (*ormStorage.Storage, int32) {
 	if storage.IsQuestDB() {
 		t.Fatal("BANBOT_TEST_SERIES_DOWNLOAD_PG names a QuestDB server")
 	}
-	if err := storage.EnsureSchema(ctx, cfg); err != nil {
+	if err := storage.EnsureSchema(ctx, cfg, schemas.RefSteps()); err != nil {
 		t.Fatal(err)
 	}
 	return storage, int32(1_100_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(90_000_000))

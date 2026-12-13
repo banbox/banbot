@@ -58,6 +58,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/exg/calendarsync"
@@ -480,7 +482,7 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 		t.Fatalf("open %s: %v", b.Name, err)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
 	env := &e2eEnv{T: t, Backend: b, Tag: tag, DataDir: dir, Ctx: ctx, Storage: storage, DB: dbCfg,

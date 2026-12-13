@@ -29,6 +29,7 @@
 | `orm/refdata` | 分组成员、参考序列与汇率、债券/期权数据 |
 | `orm/fin` | 基本面表与时点模型 |
 | `orm/archive` | protobuf 导入导出与 sranges/K 线校验 |
+| `orm/schemas` | 参考表建表步骤清单 `RefSteps()`（`fin.SchemaStep()`、`refdata.SchemaStep()`）；组合根（`entry`）把它传给 `Storage.EnsureSchema(ctx, dbCfg, steps)`，传 nil 直接报错（无 `init` 注册，漏传不会静默少表；不需要参考表的进程显式传 `storage.NoRefSchema()`） |
 
 `Queries` 不再挂领域方法：它只是数据库句柄（`DB`/`Store`/`SymbolSrc`/`Options`/`Exchange`）。每个领域包定义 `Store`（`struct{ *storage.Queries }`）与构造 `On(q)`，领域方法挂在 `Store` 上，例如 `series.On(q).Read(ctx, req)`、`catalog.On(q).AddInstruments(...)`、`adjust.On(q).GetFactorLine(...)`、`fin.On(q).LoadFinTimelines(...)`；`On` 只是包一层指针，无分配。类型归属的原则：被大量外部代码引用的模型类型在根包，实现及其 `Store` 在子包。包内共享的测试替身放在 `*_kit.go`（非测试文件，仅供各包测试使用，全局变量检查与引擎分支检查都跳过它们）。
 
@@ -59,7 +60,7 @@
 | kline_runtime.go | K 线运行时选项（回测/实盘/下载开关、时钟、StrictReplay） |
 | kline_insert_lock.go | K 线插入的文件锁（租约根在 `Storage.ProcessLockRoot()` 下）与等待完成 |
 | bar_schema.go | 由表族数据生成两端 DDL（`questBarTableDDL`、`pgBarTableDDL`、`pgBarHypertableSQL`），启动时建表（`ensureQuestBarTables`、`ensurePgBarTables`），`kline_*` → `bar_crypto_*` 迁移钩子（QuestDB version 8、PostgreSQL version 13） |
-| refseries_schema.go | 参考表的建表登记：`registerRefSchema(name, quest, pg)`，各组表以幂等 ensure 步骤在两端每次建库时执行（迁移与行情表之后） |
+| refseries_schema.go | 参考表建表步骤 `RefSchemaStep{Name, Quest, Pg}`：各组表以幂等 ensure 步骤在两端每次建库时执行（迁移与行情表之后），步骤由调用方经 `EnsureSchema` 传入 |
 | db.go | `Queries` 句柄（`DB`/`Store`/`SymbolSrc`/`Options`/`Exchange`）、`DBTX` 抽象、`WithTx`/`WithKlineRuntimeOptions`/`WithExchange` 绑定；不含领域方法，各领域方法在对应包的 `Store` 上 |
 | base.go | 连接池构造（`pgConnPoolForConfig`）、后端识别、QuestDB/PG 迁移入口、分区修复、错误分类、`LoadMarkets`（`MarketLoad` 显式传入配置/数据目录/Core） |
 | storage.go / storage_identity.go | `Storage`：唯一的存储入口（`OpenStorage(ctx, dbCfg, dataDir, opts...)` 持有连接池，`NewStorage` 借用连接池），并拥有进程级协调状态：表租约（`qdbx.TableLocks`）、压缩状态与 worker、`versionedWrite`（所有 `VersionedTable` 的按范围写锁）、建库完成标记、`qdbx.Visibility`、`qdbx.Swapper`；领域自己的运行时状态（sranges 缓存、插入锁表、复权写入锁、成员同步锁、各同步“最近尝试”表）与测试钩子由各领域包经 `storage.Attached[T](s)` 挂在 Storage 上，Storage 不引用它们的类型；通用调参与钩子（迁移、恢复标记 fsync、表替换意图）在 `StorageOptions`/`StorageHooks`。`Queries` 一律由 Storage 创建（`Storage.Conn`/`NewQueries`），`Queries.Store` 恒非空；identity 规范化 |

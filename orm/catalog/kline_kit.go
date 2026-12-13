@@ -117,7 +117,7 @@ func InitApp() *errs.Error {
 	if err != nil {
 		return err
 	}
-	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
+	if err = storage.EnsureSchema(ctx, cfg.Database, ormStorage.KitRefSteps); err != nil {
 		storage.Close()
 		return err
 	}

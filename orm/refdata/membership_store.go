@@ -117,16 +117,15 @@ func (m *Membership) Validate() error {
 	return nil
 }
 
-func init() {
-	storage.VersionedMetaTables[membershipTableQ] = true
-	storage.VersionedMetaTables[membershipSyncTableQ] = true
-	storage.RegisterRefSchema("membership",
-		func(ctx context.Context, db storage.QuestExecer) error {
+// SchemaStep is the schema step of the membership tables; the composition root passes it to EnsureSchema.
+func SchemaStep() storage.RefSchemaStep {
+	return storage.RefSchemaStep{Name: "membership",
+		Quest: func(ctx context.Context, db storage.QuestExecer) error {
 			return ensureSpecs(ctx, &storage.QuestBackend{}, db, membershipSpec, membershipSyncSpec)
 		},
-		func(ctx context.Context, db storage.PgSchemaDB) error {
+		Pg: func(ctx context.Context, db storage.PgSchemaDB) error {
 			return ensureSpecs(ctx, &storage.PgBackend{}, db, membershipSpec, membershipSyncSpec)
-		})
+		}}
 }
 
 // membershipSpec and membershipSyncSpec declare the two tables; both backends generate their DDL from them.

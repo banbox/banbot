@@ -105,7 +105,7 @@ func TestStorageEnsureSchemaRunsBackendMigrationOncePerIdentity(t *testing.T) {
 	})
 	autoCreate := &config.DatabaseConfig{AutoCreate: true}
 
-	if err := NewStorage(nil, false, "database:ensure-schema-off", hooks).EnsureSchema(context.Background(), &config.DatabaseConfig{}); err != nil {
+	if err := NewStorage(nil, false, "database:ensure-schema-off", hooks).EnsureSchema(context.Background(), &config.DatabaseConfig{}, NoRefSchema()); err != nil {
 		t.Fatal(err)
 	}
 	if pgCalls != 0 {
@@ -114,7 +114,7 @@ func TestStorageEnsureSchemaRunsBackendMigrationOncePerIdentity(t *testing.T) {
 
 	pg := NewStorage(nil, false, "database:ensure-schema-pg", hooks)
 	for range 2 {
-		if err := pg.EnsureSchema(context.Background(), autoCreate); err != nil {
+		if err := pg.EnsureSchema(context.Background(), autoCreate, NoRefSchema()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -123,7 +123,7 @@ func TestStorageEnsureSchemaRunsBackendMigrationOncePerIdentity(t *testing.T) {
 	}
 
 	quest := NewStorage(nil, true, "database:ensure-schema-qdb", hooks)
-	if err := quest.EnsureSchema(context.Background(), autoCreate); err != nil {
+	if err := quest.EnsureSchema(context.Background(), autoCreate, NoRefSchema()); err != nil {
 		t.Fatal(err)
 	}
 	if qdbCalls != 1 || qdbRoot != quest.ProcessLockRoot() {
@@ -143,13 +143,28 @@ func TestStorageEnsureSchemaRetriesAfterFailure(t *testing.T) {
 		}
 	}))
 	autoCreate := &config.DatabaseConfig{AutoCreate: true}
-	if err := storage.EnsureSchema(context.Background(), autoCreate); err == nil {
+	if err := storage.EnsureSchema(context.Background(), autoCreate, NoRefSchema()); err == nil {
 		t.Fatal("expected first migration failure")
 	}
-	if err := storage.EnsureSchema(context.Background(), autoCreate); err != nil {
+	if err := storage.EnsureSchema(context.Background(), autoCreate, NoRefSchema()); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
 		t.Fatalf("failed migration was cached, calls=%d", calls)
+	}
+}
+
+// A process that does not say which reference tables it needs must not get a schema without them.
+func TestEnsureSchemaRequiresRefSchemaSteps(t *testing.T) {
+	ran := false
+	storage := NewStorage(nil, false, "database:ref-steps", WithStorageOptions(func(o *StorageOptions) {
+		o.Hooks.RunPgMigrations = func(context.Context, *pgxpool.Pool) *errs.Error { ran = true; return nil }
+	}))
+	err := storage.EnsureSchema(context.Background(), &config.DatabaseConfig{AutoCreate: true}, nil)
+	if err == nil || ran {
+		t.Fatalf("EnsureSchema without reference steps = %v (migrations ran %v), want an error before any DDL", err, ran)
+	}
+	if err := storage.EnsureSchema(context.Background(), &config.DatabaseConfig{AutoCreate: true}, NoRefSchema()); err != nil || !ran {
+		t.Fatalf("EnsureSchema with an explicit empty step list = %v (ran %v)", err, ran)
 	}
 }

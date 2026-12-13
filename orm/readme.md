@@ -4,7 +4,7 @@
 为确保灵活性，交易数据(ormo)和UI相关数据(ormu)使用独立的sqlite文件存储。  
 ormo/ormu依赖orm，不可反向依赖，避免出现依赖环
 
-根包 `orm` 只含运行时模型与纯逻辑；实现按 `storage`→`calendarstore`→`catalog`→`roll`→`adjust`→`series`→`download`→`refdata`→`fin`→`archive` 自底向上分包（`internal/archtest` 守卫方向），领域方法挂在各包的 `Store`（`series.On(q).Read(...)`）。包内共享的测试替身在 `*_kit.go`。
+根包 `orm` 只含运行时模型与纯逻辑；实现按 `storage`→`calendarstore`→`catalog`→`roll`→`adjust`→`series`→`download`→`refdata`→`fin`→`archive`→`schemas` 自底向上分包（`internal/archtest` 守卫方向），领域方法挂在各包的 `Store`（`series.On(q).Read(...)`）。包内共享的测试替身在 `*_kit.go`。
 
 因子历史读取需要区分 latest-value 的 `static-approximation` 和严格 PIT 版本/可见性证据。`RecordToSeries` 转换借用 Values，不代替异步队列所需的独立复制。QuestDB WAL 写后读需等待目标可见；表替换必须先验证快照，超时保留恢复标记。共享执行账户的 MemoryStore/SQL ledger 与 ormo 的时序订单投影有不同职责。
 

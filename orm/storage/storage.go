@@ -142,13 +142,17 @@ func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir stri
 
 // EnsureSchema initializes or upgrades the banbot schema when the database
 // config enables auto_create. It is the explicit lifecycle step that
-// OpenStorage leaves to callers; a Storage migrates at most once.
-func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig) *errs.Error {
+// OpenStorage leaves to callers; a Storage migrates at most once. steps are the reference tables to ensure
+// (nil is an error: see RefSchemaStep).
+func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig, steps []RefSchemaStep) *errs.Error {
 	if s == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "storage is not configured")
 	}
 	if dbCfg == nil || !dbCfg.AutoCreate {
 		return nil
+	}
+	if steps == nil {
+		return errs.NewMsg(core.ErrBadConfig, "schema setup needs its reference table steps: pass schemas.RefSteps(), or storage.NoRefSchema() for none")
 	}
 	s.schemaMu.Lock()
 	defer s.schemaMu.Unlock()
@@ -160,14 +164,14 @@ func (s *Storage) EnsureSchema(ctx context.Context, dbCfg *config.DatabaseConfig
 		if run := s.Opts.Hooks.RunQdbMigrations; run != nil {
 			err = run(ctx, s)
 		} else {
-			err = s.RunQdbMigrations(ctx)
+			err = s.RunQdbMigrations(ctx, steps...)
 		}
 	} else {
-		run := s.Opts.Hooks.RunPgMigrations
-		if run == nil {
-			run = runPgMigrations
+		if run := s.Opts.Hooks.RunPgMigrations; run != nil {
+			err = run(ctx, s.pool)
+		} else {
+			err = runPgMigrations(ctx, s.pool, steps...)
 		}
-		err = run(ctx, s.pool)
 	}
 	if err != nil {
 		return err

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/config"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
@@ -234,7 +236,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		t.Fatalf("open %s: %v", dbType, err)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
 

@@ -31,7 +31,7 @@ func RealDBOpen(t *testing.T, env, dbType string) (*Storage, string) {
 	if storage.IsQuestDB() != (dbType == "questdb") {
 		t.Fatalf("storage backend questdb=%v, want %s", storage.IsQuestDB(), dbType)
 	}
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, KitRefSteps); err != nil {
 		t.Fatalf("ensure %s schema: %v", dbType, err)
 	}
 	return storage, dataDir
@@ -58,3 +58,7 @@ func RealDBQuestTables(t *testing.T, storage *Storage) map[string][2]bool {
 	}
 	return out
 }
+
+// KitRefSteps are the reference-table schema steps the real-database fixtures ensure; the test mains of the
+// packages that own such tables (orm/fin, orm/refdata) set them.
+var KitRefSteps = NoRefSchema()

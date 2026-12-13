@@ -108,7 +108,6 @@ orm/fin: finViewNames  # map
 orm/ormo: InOutStatusMap  # map
 
 orm/storage: CompactTables  # map
-orm/storage: RefSchemaSteps  # mutated
 orm/storage: VersionedMetaTables  # map
 orm/storage: pgMigrationHooks  # map
 orm/storage: questMigrationHooks  # map

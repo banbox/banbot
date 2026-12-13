@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -451,7 +453,7 @@ func finRealDBOpen(t *testing.T, env, dbType string) *ormStorage.Storage {
 		t.Fatalf("open %s: %v", dbType, err)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure %s schema: %v", dbType, err)
 	}
 	return storage

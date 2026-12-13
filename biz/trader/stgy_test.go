@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	exgmarket "github.com/banbox/banbot/exg/market"
@@ -49,7 +51,7 @@ func initApp() (banexg.BanExchange, *ormStorage.Storage, *errs.Error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
+	if err = storage.EnsureSchema(ctx, cfg.Database, schemas.RefSteps()); err != nil {
 		storage.Close()
 		return nil, nil, err
 	}

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -52,7 +54,7 @@ func newToolMarketEnv(t *testing.T, b e2eBackend) *toolMarketEnv {
 		t.Fatalf("open %s: %v", b.Name, err)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
 	tag := "TM" + strings.ToUpper(strconv.FormatInt(time.Now().UnixNano()/1000, 36))

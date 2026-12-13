@@ -317,6 +317,7 @@ func ensurePgFinTables(ctx context.Context, db storage.PgSchemaDB) error {
 	return nil
 }
 
-func init() {
-	storage.RegisterRefSchema("fundamentals", ensureQuestFinTables, ensurePgFinTables)
+// SchemaStep is the schema step of the fundamentals tables; the composition root passes it to EnsureSchema.
+func SchemaStep() storage.RefSchemaStep {
+	return storage.RefSchemaStep{Name: "fundamentals", Quest: ensureQuestFinTables, Pg: ensurePgFinTables}
 }

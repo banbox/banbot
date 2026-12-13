@@ -25,7 +25,7 @@ func FinBenchStorage(b *testing.B, env, dbType string) *Storage {
 		b.Fatalf("open %s: %v", dbType, err)
 	}
 	b.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, cfg); err != nil {
+	if err := storage.EnsureSchema(ctx, cfg, KitRefSteps); err != nil {
 		b.Fatal(err)
 	}
 	return storage

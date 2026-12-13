@@ -6,6 +6,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	ormSeries "github.com/banbox/banbot/orm/series"
 
 	"github.com/banbox/banbot/btime"
@@ -136,7 +138,7 @@ func initApp() (*config.Spec, *exgmarket.Markets, *ormStorage.Storage, *errs.Err
 		markets.Close()
 		return nil, nil, nil, err
 	}
-	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
+	if err = storage.EnsureSchema(ctx, cfg.Database, schemas.RefSteps()); err != nil {
 		storage.Close()
 		markets.Close()
 		return nil, nil, nil, err

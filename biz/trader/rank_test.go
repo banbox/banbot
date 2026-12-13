@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/sched"
 
@@ -45,7 +47,7 @@ func TestPairRankings(t *testing.T) {
 		t.Fatalf("open storage failed: %v", err)
 	}
 	defer storage.Close()
-	if err = storage.EnsureSchema(context.Background(), cfg.Database); err != nil {
+	if err = storage.EnsureSchema(context.Background(), cfg.Database, schemas.RefSteps()); err != nil {
 		t.Fatalf("setup storage failed: %v", err)
 	}
 	state, err := core.NewState(nil)

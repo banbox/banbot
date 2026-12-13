@@ -9,12 +9,12 @@ import (
 // a later package to an earlier one only: the root package orm (model types and small interfaces) imports none
 // of its sub-packages, storage knows no domain, and the domains stack as
 //
-//	orm < storage < calendarstore < catalog < roll < adjust < series < download < refdata < fin < archive
+//	orm < storage < calendarstore < catalog < roll < adjust < series < download < refdata < fin < archive < schemas
 //
 // orm/qdbx, orm/sqlitex, orm/ormo and orm/ormu are not part of the stack.
 var ormLayers = []string{
 	"orm", "orm/storage", "orm/calendarstore", "orm/catalog", "orm/roll", "orm/adjust", "orm/series",
-	"orm/download", "orm/refdata", "orm/fin", "orm/archive",
+	"orm/download", "orm/refdata", "orm/fin", "orm/archive", "orm/schemas",
 }
 
 func TestOrmPackageDirection(t *testing.T) {

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/expr"
@@ -378,7 +380,7 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 		t.Fatalf("open %s: %v", dbType, openErr)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure %s schema: %v", dbType, err)
 	}
 	q, conn, connErr := storage.Conn(ctx)
