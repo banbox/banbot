@@ -60,11 +60,11 @@ func (s *Store) Atomically(ctx context.Context, fn func(context.Context) error) 
 }
 
 // schemaVersion is the execution ledger schema this code reads and writes; OpenStore migrates older stores to it.
-const schemaVersion = 5
+const schemaVersion = 6
 
 const executionSchema = `
 CREATE TABLE IF NOT EXISTS exec_schema(version INTEGER PRIMARY KEY);
-INSERT OR IGNORE INTO exec_schema VALUES(5);
+INSERT OR IGNORE INTO exec_schema VALUES(6);
 CREATE TABLE IF NOT EXISTS exec_account(account TEXT PRIMARY KEY,key_json TEXT NOT NULL,cash TEXT NOT NULL DEFAULT '0',unassigned TEXT NOT NULL DEFAULT '0',pnl_reclassification TEXT NOT NULL DEFAULT '0',frozen INTEGER NOT NULL DEFAULT 0,checkpoint INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS exec_strategy(account TEXT NOT NULL,strategy TEXT NOT NULL,cash TEXT NOT NULL,fees TEXT NOT NULL DEFAULT '0',funding TEXT NOT NULL DEFAULT '0',PRIMARY KEY(account,strategy));
 CREATE TABLE IF NOT EXISTS exec_plan(account TEXT NOT NULL,id TEXT NOT NULL,sequence INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,id),UNIQUE(account,sequence));
@@ -590,13 +590,19 @@ func (s *Store) recordOrderState(tx *StoreTxn, id string) error {
 		return err
 	}
 	event := OrderStateEvent{OrderID: id, ExchangeID: order.ExchangeID, ClientID: order.ClientID, State: order.State, Allocations: order.Intent.Allocations, AllocationFilled: order.AllocationFilled, FilledSteps: order.FilledSteps, Attempt: order.Attempt, Generation: order.Generation}
-	body, err := ledger.Payload(event)
-	if err != nil {
-		return err
+	// The event identity is the hash of the stored bytes: the compact form on a durable store, JSON on the memory
+	// store (whose records are archived as JSON documents).
+	var body string
+	if s.Memory != nil {
+		if body, err = ledger.Payload(event); err != nil {
+			return err
+		}
+	} else {
+		body = encodeOrderState(event)
 	}
 	hash := sha256.Sum256([]byte(body))
 	eventID := "state-" + hex.EncodeToString(hash[:])
-	fresh, err := s.RecordEvent(tx, eventID, "OrderState", body)
+	fresh, err := s.recordEvent(tx, eventID, "OrderState", body, id)
 	if err != nil || !fresh {
 		return err
 	}

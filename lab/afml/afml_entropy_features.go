@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -27,18 +29,18 @@ func PortfolioRiskEntropy(covariance [][]float64, weights []float64) (RiskEntrop
 	sum := 0.
 	scale := 0.
 	for i, w := range weights {
-		if !afmlFinite(w) || len(covariance[i]) != n {
+		if !stats.IsFinite(w) || len(covariance[i]) != n {
 			return RiskEntropyReport{}, errors.New("afml: invalid risk allocation/covariance")
 		}
 		sum += w
 	}
-	if !afmlFinite(sum) || math.Abs(sum-1) > 1e-10 {
+	if !stats.IsFinite(sum) || math.Abs(sum-1) > 1e-10 {
 		return RiskEntropyReport{}, errors.New("afml: source risk entropy requires net allocation one")
 	}
 	for i := 0; i < n; i++ {
 		for j := 0; j <= i; j++ {
 			a, b := covariance[i][j], covariance[j][i]
-			if !afmlFinite(a) || !afmlFinite(b) || math.Abs(a-b) > 1e-12*math.Max(1, math.Max(math.Abs(a), math.Abs(b))) {
+			if !stats.IsFinite(a) || !stats.IsFinite(b) || math.Abs(a-b) > 1e-12*math.Max(1, math.Max(math.Abs(a), math.Abs(b))) {
 				return RiskEntropyReport{}, errors.New("afml: invalid risk covariance symmetry")
 			}
 			sym.SetSym(i, j, (a+b)/2)
@@ -65,7 +67,7 @@ func PortfolioRiskEntropy(covariance [][]float64, weights []float64) (RiskEntrop
 		r.RiskShares[i] = loading * loading * v
 		r.Variance += r.RiskShares[i]
 	}
-	if r.Variance <= 0 || !afmlFinite(r.Variance) {
+	if r.Variance <= 0 || !stats.IsFinite(r.Variance) {
 		return RiskEntropyReport{}, errors.New("afml: undefined portfolio risk entropy")
 	}
 	for i, v := range r.RiskShares {
@@ -109,17 +111,17 @@ type BuyVolumeEntropyModel struct {
 }
 
 func entropyBuyFractions(bars []PITVolumeBar, volume float64, decisionMS int64) ([]float64, PITScalar, error) {
-	if len(bars) < 2 || len(bars) > 100000 || !afmlFinite(volume) || volume <= 0 || decisionMS < 0 {
+	if len(bars) < 2 || len(bars) > 100000 || !stats.IsFinite(volume) || volume <= 0 || decisionMS < 0 {
 		return nil, PITScalar{}, errors.New("afml: invalid buy-volume entropy window")
 	}
 	values := make([]float64, len(bars))
 	meta := PITScalar{}
 	for i, b := range bars {
-		if b.EventMS < 0 || (i > 0 && b.EventMS <= bars[i-1].EventMS) || b.AvailableMS < b.EventMS || b.ReceivedMS < b.AvailableMS || b.ReceivedMS > decisionMS || !afmlFinite(b.BuyVolume) || !afmlFinite(b.SellVolume) || b.BuyVolume < 0 || b.SellVolume < 0 {
+		if b.EventMS < 0 || (i > 0 && b.EventMS <= bars[i-1].EventMS) || b.AvailableMS < b.EventMS || b.ReceivedMS < b.AvailableMS || b.ReceivedMS > decisionMS || !stats.IsFinite(b.BuyVolume) || !stats.IsFinite(b.SellVolume) || b.BuyVolume < 0 || b.SellVolume < 0 {
 			return nil, meta, errors.New("afml: invalid/unavailable classified volume bar")
 		}
 		total := b.BuyVolume + b.SellVolume
-		if !afmlFinite(total) || math.Abs(total-volume) > 1e-10*volume {
+		if !stats.IsFinite(total) || math.Abs(total-volume) > 1e-10*volume {
 			return nil, meta, errors.New("afml: unequal or incomplete entropy volume buckets")
 		}
 		values[i] = b.BuyVolume / total

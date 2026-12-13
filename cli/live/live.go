@@ -17,6 +17,7 @@ type TradeOptions struct {
 	cmdkit.StakeFlags
 	cmdkit.PairFlags
 	cmdkit.OutputFlag
+	cmdkit.NoLifecycleFlag
 	Spider   bool
 	DryRun   bool
 	Provider string
@@ -28,6 +29,7 @@ func (o *TradeOptions) Bind(fs *pflag.FlagSet) {
 	o.PairFlags.Bind(fs)
 	fs.BoolVar(&o.Spider, "spider", false, "start the spider if it is not running")
 	o.OutputFlag.Bind(fs)
+	o.NoLifecycleFlag.Bind(fs)
 	fs.BoolVar(&o.DryRun, "dry-run", false, "replay factor and mixed policies with historical input and simulated execution")
 	fs.StringVar(&o.Provider, "live-provider", "", "override the registered factor live binding")
 }
@@ -35,7 +37,9 @@ func (o *TradeOptions) Bind(fs *pflag.FlagSet) {
 func (o *TradeOptions) Validate() error { return nil }
 
 func (o *TradeOptions) Run() entry.RunOptions {
-	return entry.RunOptions{Process: cmdkit.Build(&o.Common, &o.StakeFlags, &o.PairFlags), Out: o.Out}
+	process := cmdkit.Build(&o.Common, &o.StakeFlags, &o.PairFlags)
+	o.NoLifecycleFlag.Apply(&process)
+	return entry.RunOptions{Process: process, Out: o.Out}
 }
 
 // NewTrade is `trade`: the time-series and factor policies of run_policy trade live.
@@ -51,11 +55,13 @@ func NewTrade() *cobra.Command {
 // HubOptions are the flags of `hub`.
 type HubOptions struct {
 	cmdkit.Common
+	cmdkit.NoLifecycleFlag
 	Socket string
 }
 
 func (o *HubOptions) Bind(fs *pflag.FlagSet) {
 	o.Common.Bind(fs)
+	o.NoLifecycleFlag.Bind(fs)
 	fs.StringVar(&o.Socket, "execution-socket", "", "private local execution socket (default: <datadir>/execution/hub.sock)")
 }
 
@@ -64,7 +70,11 @@ func (o *HubOptions) Validate() error { return nil }
 // NewHub is `hub`: it hosts public market data and request-owned execution accounts.
 func NewHub() *cobra.Command {
 	command := cmdkit.Command("hub", "host public market data and request-owned execution accounts", &HubOptions{},
-		func(_ context.Context, o *HubOptions) error { return cmdkit.Err(entry.RunHub(o.Process(), o.Socket)) })
+		func(_ context.Context, o *HubOptions) error {
+			process := o.Process()
+			o.NoLifecycleFlag.Apply(&process)
+			return cmdkit.Err(entry.RunHub(process, o.Socket))
+		})
 	command.Aliases = []string{"spider"}
 	return command
 }

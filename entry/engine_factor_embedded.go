@@ -41,7 +41,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	if err != nil {
 		return err
 	}
-	journal := openRobotLifecycle(snapshot, binding.Account)
+	journal := s.openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &resultErr)
 	plan, err := s.planFactorLive(ctx, snapshot, c, configs, &binding, venue)
 	if err != nil {

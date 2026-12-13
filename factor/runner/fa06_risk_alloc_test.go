@@ -102,27 +102,35 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 	}
 	end := int64(len(prices))*hour + 2
 	return Config{
-		Mode:             Weights,
-		Chunks:           []finput.Chunk{{Path: path, From: hour, To: end}},
-		MaxRecords:       max(4000, len(prices)*nAssets*3),
-		MaxPending:       16,
-		DecisionInterval: hour,
-		LatencyMS:        1,
-		ExpiryMS:         60000,
-		Snapshot: fcore.SnapshotSpec{
-			Universe:          fcore.Universe{Version: "u-fa06", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
-			SIDMap:            symbols,
-			Schemas:           map[string]string{"kline": "s1", "tick": "s1"},
-			SourceVersions:    map[string]string{"kline": "v1", "tick": "v1"},
-			VisibilityPolicy:  "available-at",
-			AdjustmentVersion: "raw",
+		Mode: Weights,
+		AccountConfig: AccountConfig{
+			StrategyID: "fa06-strat",
+			AccountID:  "fa06-acc",
+			InitialNAV: 10000,
 		},
-		Factor:     research.MomentumVolConfig{Source: "kline", Field: "close", TimeFrame: "1h", Window: 2},
-		Manifest:   research.ManifestSpec{CodeRevision: "test", Currency: "USDT", Portfolio: research.PortfolioDefinition{K: nAssets, LongNotional: 1.0, ShortNotional: 0, Mode: fportfolio.Full}, Costs: research.CostSpec{FundingPolicy: "explicit-zero"}},
-		StrategyID: "fa06-strat",
-		AccountID:  "fa06-acc",
-		InitialNAV: 10000,
-		Prices:     PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
+		DecisionConfig: DecisionConfig{
+			DecisionInterval: hour,
+			LatencyMS:        1,
+			ExpiryMS:         60000,
+			Factor:           research.MomentumVolConfig{Source: "kline", Field: "close", TimeFrame: "1h", Window: 2},
+		},
+		InputConfig: InputConfig{
+			Chunks: []finput.Chunk{{Path: path, From: hour, To: end}},
+			Snapshot: fcore.SnapshotSpec{
+				Universe:          fcore.Universe{Version: "u-fa06", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
+				SIDMap:            symbols,
+				Schemas:           map[string]string{"kline": "s1", "tick": "s1"},
+				SourceVersions:    map[string]string{"kline": "v1", "tick": "v1"},
+				VisibilityPolicy:  "available-at",
+				AdjustmentVersion: "raw",
+			},
+			Prices: PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
+		},
+		OutputConfig: OutputConfig{
+			MaxRecords: max(4000, len(prices)*nAssets*3),
+			MaxPending: 16,
+			Manifest:   research.ManifestSpec{CodeRevision: "test", Currency: "USDT", Portfolio: research.PortfolioDefinition{K: nAssets, LongNotional: 1.0, ShortNotional: 0, Mode: fportfolio.Full}, Costs: research.CostSpec{FundingPolicy: "explicit-zero"}},
+		},
 	}
 }
 
@@ -142,7 +150,12 @@ func TestFA06RegisterFactorExplicitVolatilityAndBetaColumns(t *testing.T) {
 	}
 
 	// Verify defaultComboColumns excludes reserved "volatility" and "beta" so score is not polluted!
-	_, combo, err := CompileDefinition(Config{Definition: "fa06-explicit-vol-beta-v1", Factor: research.MomentumVolConfig{TimeFrame: "1h"}})
+	_, combo, err := CompileDefinition(Config{
+		DecisionConfig: DecisionConfig{
+			Definition: "fa06-explicit-vol-beta-v1",
+			Factor:     research.MomentumVolConfig{TimeFrame: "1h"},
+		},
+	})
 	if err != nil || len(combo.Columns) != 1 || combo.Columns[0] != "mom" {
 		t.Fatalf("expected combo.Columns=[mom] excluding volatility/beta, got %+v err=%v", combo, err)
 	}

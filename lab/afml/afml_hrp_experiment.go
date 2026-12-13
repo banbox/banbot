@@ -2,9 +2,11 @@ package afml
 
 import (
 	"errors"
-	"github.com/banbox/banbot/quant/risk"
 	"math"
 	"math/rand"
+
+	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/stats"
 )
 
 type HRPExperimentConfig struct {
@@ -95,7 +97,7 @@ func (c HRPExperimentConfig) validate() error {
 		return errors.New("afml: invalid HRP asset dimensions")
 	}
 	n := c.BaseAssets + c.CorrelatedAssets
-	if c.Trials < 1 || c.Trials > 10000 || c.Observations < 4 || c.Observations > 10000 || c.TrainRows < 2 || c.TrainRows >= c.Observations-1 || c.RebalanceRows < 1 || c.RebalanceRows > c.Observations || c.BaseAssets < 1 || c.CorrelatedAssets < 1 || n > 32 || c.TrainRows <= n || int64(c.Trials)*int64(c.Observations)*int64(n*n) > 600000000 || !afmlFinite(c.Sigma) || c.Sigma <= 0 || c.Sigma > .1 || !afmlFinite(c.NoiseFraction) || c.NoiseFraction <= 0 || c.NoiseFraction > 10 || !afmlFinite(c.CostRate) || c.CostRate < 0 || c.CostRate >= .1 {
+	if c.Trials < 1 || c.Trials > 10000 || c.Observations < 4 || c.Observations > 10000 || c.TrainRows < 2 || c.TrainRows >= c.Observations-1 || c.RebalanceRows < 1 || c.RebalanceRows > c.Observations || c.BaseAssets < 1 || c.CorrelatedAssets < 1 || n > 32 || c.TrainRows <= n || int64(c.Trials)*int64(c.Observations)*int64(n*n) > 600000000 || !stats.IsFinite(c.Sigma) || c.Sigma <= 0 || c.Sigma > .1 || !stats.IsFinite(c.NoiseFraction) || c.NoiseFraction <= 0 || c.NoiseFraction > 10 || !stats.IsFinite(c.CostRate) || c.CostRate < 0 || c.CostRate >= .1 {
 		return errors.New("afml: invalid HRP experiment or work budget")
 	}
 	return nil
@@ -181,7 +183,7 @@ func EvaluateHRPPath(rows [][]float64, c HRPExperimentConfig) (HRPPathResult, er
 			return HRPPathResult{}, errors.New("afml: experiment width mismatch")
 		}
 		for _, v := range row {
-			if !afmlFinite(v) || v <= -1 {
+			if !stats.IsFinite(v) || v <= -1 {
 				return HRPPathResult{}, errors.New("afml: invalid asset simple return")
 			}
 		}
@@ -283,7 +285,7 @@ func EvaluateHRPPath(rows [][]float64, c HRPExperimentConfig) (HRPPathResult, er
 					held[m][i] *= (1 + r) / (1 + heldRet)
 				}
 			}
-			if !afmlFinite(gross[m]) || !afmlFinite(nav[m]) || nav[m] <= 0 {
+			if !stats.IsFinite(gross[m]) || !stats.IsFinite(nav[m]) || nav[m] <= 0 {
 				return HRPPathResult{}, errors.New("afml: experiment NAV overflow/ruin")
 			}
 		}

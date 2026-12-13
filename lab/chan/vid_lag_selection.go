@@ -3,6 +3,8 @@ package chanlab
 import (
 	"fmt"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // SelectSpreadLag minimizes the Chapter 12 sum of squared measurement and
@@ -24,7 +26,7 @@ func selectSpreadLag(values, observationVariances []float64, candidates []int, p
 		return 0, 0, nil, fmt.Errorf("chan: invalid lag selection sample")
 	}
 	for i, value := range values {
-		if !finite(value) || !finite(observationVariances[i]) || observationVariances[i] <= 0 {
+		if !stats.IsFinite(value) || !stats.IsFinite(observationVariances[i]) || observationVariances[i] <= 0 {
 			return 0, 0, nil, fmt.Errorf("chan: invalid lag selection observation")
 		}
 	}
@@ -48,7 +50,7 @@ func selectSpreadLag(values, observationVariances []float64, candidates []int, p
 			measurement := observation.Filtered - values[i]
 			prediction := observation.Filtered - observation.Prediction
 			cost += measurement*measurement + prediction*prediction
-			if !finite(cost) {
+			if !stats.IsFinite(cost) {
 				return 0, 0, nil, fmt.Errorf("chan: lag selection cost overflow")
 			}
 		}

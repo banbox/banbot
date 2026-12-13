@@ -230,7 +230,11 @@ func TestFactorHubDryRunRejectsUnimplementedFundingBeforeIO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := runner.Config{AccountID: "default"}
+	c := runner.Config{
+		AccountConfig: runner.AccountConfig{
+			AccountID: "default",
+		},
+	}
 	c.Manifest.Costs.FundingPolicy = "required-stream"
 	if err := runLiveEngine(context.Background(), RunOptions{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: nil}); err == nil || !strings.Contains(err.Error(), "simulated funding") {
 		t.Fatalf("dry_run silently dropped funding or reached IO: %v", err)
@@ -253,7 +257,11 @@ func TestMixedSharedAccountRejectsUnmigratedTSChoicesBeforeBinding(t *testing.T)
 			// must fail before those resources or a custom binding are touched.
 			// Declared leverage is applied by the Hub owner only: an embedded
 			// provider (one that brings its own transport) must still refuse it.
-			_, prepareErr := session.prepareMixedLiveBinding(nil, runner.Config{AccountID: "default"}, &FactorLiveBinding{Transport: venue.NewBanexgTransport(), Legacy: &FactorLegacyLiveBinding{}})
+			_, prepareErr := session.prepareMixedLiveBinding(nil, runner.Config{
+				AccountConfig: runner.AccountConfig{
+					AccountID: "default",
+				},
+			}, &FactorLiveBinding{Transport: venue.NewBanexgTransport(), Legacy: &FactorLegacyLiveBinding{}})
 			if prepareErr == nil || !strings.Contains(prepareErr.Error(), change.reason) {
 				t.Fatalf("unsafe mixed TS configuration reached binding: %v", prepareErr)
 			}

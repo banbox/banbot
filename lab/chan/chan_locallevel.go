@@ -5,6 +5,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/optimize"
 )
 
@@ -20,7 +22,7 @@ func LocalLevelLikelihood(y []float64, initial LocalLevel) (float64, error) {
 		}
 		z := o.Innovation / math.Sqrt((o.PredictionVariance + initial.ObservationVariance))
 		nll += .5 * (math.Log(2*math.Pi) + math.Log((o.PredictionVariance + initial.ObservationVariance)) + z*z)
-		if !finite(nll) {
+		if !stats.IsFinite(nll) {
 			return 0, fmt.Errorf("chan: local-level likelihood overflow")
 		}
 	}
@@ -76,7 +78,7 @@ func FitLocalLevel(y []float64, s LocalLevelFitSpec) (LocalLevelFit, error) {
 	if err != nil {
 		return LocalLevelFit{}, err
 	}
-	if r == nil || r.Status.Early() || !finite(r.F) || r.F > initial+1e-8 {
+	if r == nil || r.Status.Early() || !stats.IsFinite(r.F) || r.F > initial+1e-8 {
 		return LocalLevelFit{}, fmt.Errorf("chan: local-level MLE failed to converge")
 	}
 	return LocalLevelFit{decode(r.X), r.F, initial, r.FuncEvaluations}, nil

@@ -41,7 +41,11 @@ func ValidateExpression(specYAML string) (map[string]any, error) {
 	if err := decodeFactorWorkbenchYAML(specYAML, &spec, true); err != nil {
 		return nil, err
 	}
-	plan, combo, err := runner.CompileDefinition(runner.Config{Expressions: &spec})
+	plan, combo, err := runner.CompileDefinition(runner.Config{
+		DecisionConfig: runner.DecisionConfig{
+			Expressions: &spec,
+		},
+	})
 	if err != nil {
 		return nil, err
 	}

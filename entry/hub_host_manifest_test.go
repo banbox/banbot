@@ -102,7 +102,7 @@ func TestHubHostManifestRejectsLegacyLedgerBeforeVenueCreation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(directory, "ledger.db"), []byte("existing account"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newHubAccountFactory(root, "", true)(context.Background(), request); err == nil || !strings.Contains(err.Error(), "no initial host declaration") {
+	if _, err := newHubAccountFactory(root, "", true, false)(context.Background(), request); err == nil || !strings.Contains(err.Error(), "no initial host declaration") {
 		t.Fatal("existing owner inferred or venue constructed before declaration validation", err)
 	}
 	if _, err := os.Stat(filepath.Join(directory, hubHostManifestName)); !errors.Is(err, os.ErrNotExist) {

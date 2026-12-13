@@ -5,15 +5,18 @@ import (
 	"math"
 	"math/rand"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/stat/distuv"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 // BulkVolumeBuyFraction returns the BVC fraction Phi(delta/priorSigma), or a
 // Student-t CDF with explicitly chosen positive degrees of freedom. It uses zero
 // mean, not the empirical mean of prior price changes. Sigma must be historical.
 func BulkVolumeBuyFraction(delta, priorSigma, degreesOfFreedom float64) (float64, error) {
-	if !afmlFinite(delta) || !afmlFinite(priorSigma) || priorSigma <= 0 || !afmlFinite(degreesOfFreedom) || degreesOfFreedom < 0 {
+	if !stats.IsFinite(delta) || !stats.IsFinite(priorSigma) || priorSigma <= 0 || !stats.IsFinite(degreesOfFreedom) || degreesOfFreedom < 0 {
 		return 0, errors.New("afml: invalid bulk-volume classification inputs")
 	}
 	z := delta / priorSigma
@@ -27,7 +30,7 @@ func BulkVolumeBuyFraction(delta, priorSigma, degreesOfFreedom float64) (float64
 // current volume-bar price change. Missing history does not shorten the window;
 // insufficient/degenerate calibration remains NaN. df0 selects his Normal CDF.
 func BulkVolumeFractions(priceChanges []float64, lookback int, degreesOfFreedom float64) ([]float64, error) {
-	if lookback < 2 || lookback > 100000 || len(priceChanges) > 10000000 || int64(lookback)*int64(len(priceChanges)) > 100000000 || !afmlFinite(degreesOfFreedom) || degreesOfFreedom < 0 {
+	if lookback < 2 || lookback > 100000 || len(priceChanges) > 10000000 || int64(lookback)*int64(len(priceChanges)) > 100000000 || !stats.IsFinite(degreesOfFreedom) || degreesOfFreedom < 0 {
 		return nil, errors.New("afml: invalid BVC history bounds")
 	}
 	out := make([]float64, len(priceChanges))
@@ -69,7 +72,7 @@ func BulkVolumeFractions(priceChanges []float64, lookback int, degreesOfFreedom 
 // equally sized volume buckets. Variable-volume candles cannot be passed as a
 // substitute. Fractions may come from aggressor flags or explicit BVC calibration.
 func VolumeSynchronizedPIN(buy, sell []float64, bucketVolume float64, window int) ([]float64, error) {
-	if len(buy) != len(sell) || len(buy) == 0 || !afmlFinite(bucketVolume) || bucketVolume <= 0 || window < 1 {
+	if len(buy) != len(sell) || len(buy) == 0 || !stats.IsFinite(bucketVolume) || bucketVolume <= 0 || window < 1 {
 		return nil, errors.New("afml: invalid VPIN buckets")
 	}
 	out := make([]float64, len(buy))
@@ -77,7 +80,7 @@ func VolumeSynchronizedPIN(buy, sell []float64, bucketVolume float64, window int
 	sum := 0.
 	for i, b := range buy {
 		s := sell[i]
-		if !afmlFinite(b) || !afmlFinite(s) || b < 0 || s < 0 || math.Abs((b/bucketVolume+s/bucketVolume)-1) > 1e-10 {
+		if !stats.IsFinite(b) || !stats.IsFinite(s) || b < 0 || s < 0 || math.Abs((b/bucketVolume+s/bucketVolume)-1) > 1e-10 {
 			return nil, errors.New("afml: VPIN requires equal complete bucket volumes")
 		}
 		imbalance[i] = math.Abs(b/bucketVolume - s/bucketVolume)
@@ -107,13 +110,13 @@ func impactRegression(response, flow []float64) (ImpactRegression, error) {
 	x := make([][]float64, len(flow))
 	xx := 0.
 	for i, v := range flow {
-		if !afmlFinite(v) || !afmlFinite(response[i]) {
+		if !stats.IsFinite(v) || !stats.IsFinite(response[i]) {
 			return out, errors.New("afml: nonfinite impact observations")
 		}
 		x[i] = []float64{v}
 		xx += v * v
 	}
-	if xx <= 0 || !afmlFinite(xx) {
+	if xx <= 0 || !stats.IsFinite(xx) {
 		return out, errors.New("afml: unidentified/overflowed impact flow")
 	}
 	fit, err := stat.Regress(response, x, false)
@@ -124,14 +127,14 @@ func impactRegression(response, flow []float64) (ImpactRegression, error) {
 	for _, r := range fit.Residuals {
 		sse += r * r
 	}
-	if !afmlFinite(sse) {
+	if !stats.IsFinite(sse) {
 		return out, errors.New("afml: impact error overflow")
 	}
 	out.Lambda, out.Samples, out.TStatistic = fit.Beta[0], len(flow), math.NaN()
 	out.StandardError = math.Sqrt(sse / float64(len(flow)-1) / xx)
 	if out.StandardError > 0 {
 		out.TStatistic = out.Lambda / out.StandardError
-		out.TValid = afmlFinite(out.TStatistic)
+		out.TValid = stats.IsFinite(out.TStatistic)
 	}
 	return out, nil
 }
@@ -149,7 +152,7 @@ func AmihudLambda(logReturns, dollarVolume []float64) (ImpactRegression, error) 
 		return ImpactRegression{}, errors.New("afml: Amihud dimensions")
 	}
 	for i, value := range logReturns {
-		if !afmlFinite(dollarVolume[i]) || dollarVolume[i] <= 0 {
+		if !stats.IsFinite(dollarVolume[i]) || dollarVolume[i] <= 0 {
 			return ImpactRegression{}, errors.New("afml: Amihud needs positive dollar volume")
 		}
 		response[i] = math.Abs(value)
@@ -175,18 +178,18 @@ type ImpactGibbsResult struct {
 // replication is claimed. signedSqrtFlow sums b*sqrt(price*volume) within each bar.
 func HasbrouckImpactGibbs(logReturns, signedSqrtFlow []float64, s ImpactGibbsSpec) (ImpactGibbsResult, error) {
 	var out ImpactGibbsResult
-	if len(logReturns) < 3 || len(logReturns) != len(signedSqrtFlow) || len(logReturns) > 100000 || !afmlFinite(s.PriorMean) || !afmlFinite(s.PriorVariance) || s.PriorVariance <= 0 || !afmlFinite(s.VarianceShape) || s.VarianceShape <= 0 || !afmlFinite(s.VarianceScale) || s.VarianceScale <= 0 || s.BurnIn < 0 || s.BurnIn > 100000 || s.Draws < 2 || s.Draws > 100000 || int64(s.BurnIn+s.Draws)*int64(len(logReturns)) > 100000000 {
+	if len(logReturns) < 3 || len(logReturns) != len(signedSqrtFlow) || len(logReturns) > 100000 || !stats.IsFinite(s.PriorMean) || !stats.IsFinite(s.PriorVariance) || s.PriorVariance <= 0 || !stats.IsFinite(s.VarianceShape) || s.VarianceShape <= 0 || !stats.IsFinite(s.VarianceScale) || s.VarianceScale <= 0 || s.BurnIn < 0 || s.BurnIn > 100000 || s.Draws < 2 || s.Draws > 100000 || int64(s.BurnIn+s.Draws)*int64(len(logReturns)) > 100000000 {
 		return out, errors.New("afml: invalid Bayesian impact calibration/budget")
 	}
 	xx, xy := 0., 0.
 	for i, x := range signedSqrtFlow {
-		if !afmlFinite(x) || !afmlFinite(logReturns[i]) {
+		if !stats.IsFinite(x) || !stats.IsFinite(logReturns[i]) {
 			return out, errors.New("afml: nonfinite Bayesian impact data")
 		}
 		xx += x * x
 		xy += x * logReturns[i]
 	}
-	if xx <= 0 || !afmlFinite(xx) || !afmlFinite(xy) {
+	if xx <= 0 || !stats.IsFinite(xx) || !stats.IsFinite(xy) {
 		return out, errors.New("afml: Bayesian impact design overflow/unidentified")
 	}
 	rng := rand.New(rand.NewSource(s.Seed))
@@ -226,7 +229,7 @@ func HasbrouckImpactGibbs(logReturns, signedSqrtFlow []float64, s ImpactGibbsSpe
 			return ImpactGibbsResult{}, err
 		}
 		variance = (s.VarianceScale + .5*sse) / draw
-		if !afmlFinite(lambda) || !afmlFinite(conditionalVariance) || conditionalVariance <= 0 || !afmlFinite(variance) || variance <= 0 {
+		if !stats.IsFinite(lambda) || !stats.IsFinite(conditionalVariance) || conditionalVariance <= 0 || !stats.IsFinite(variance) || variance <= 0 {
 			return ImpactGibbsResult{}, errors.New("afml: Bayesian impact numerical overflow/underflow")
 		}
 		if i >= s.BurnIn {

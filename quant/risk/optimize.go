@@ -3,6 +3,8 @@ package risk
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type Constraints struct {
@@ -35,11 +37,11 @@ type OptimizeResult struct {
 func Optimize(spec OptimizeSpec) (OptimizeResult, error) {
 	n := len(spec.ExpectedReturns)
 	c := spec.Constraints
-	if n == 0 || len(spec.Covariance) != n || (spec.Previous != nil && len(spec.Previous) != n) || !finiteAll(spec.ExpectedReturns...) || !finiteAll(spec.Previous...) || !finiteAll(spec.RiskAversion, c.Gross, c.MaxWeight, c.MaxNet, c.MaxBeta, c.VolatilityTarget, c.TurnoverBudget) || spec.RiskAversion <= 0 || c.Gross <= 0 || min(c.MaxWeight, c.MaxNet, c.MaxBeta, c.VolatilityTarget, c.TurnoverBudget) < 0 || (len(c.Groups) > 0 && len(c.Groups) != n) || (c.LimitBeta && (len(c.Beta) != n || !finiteAll(c.Beta...))) {
+	if n == 0 || len(spec.Covariance) != n || (spec.Previous != nil && len(spec.Previous) != n) || !stats.AllFinite(spec.ExpectedReturns...) || !stats.AllFinite(spec.Previous...) || !stats.AllFinite(spec.RiskAversion, c.Gross, c.MaxWeight, c.MaxNet, c.MaxBeta, c.VolatilityTarget, c.TurnoverBudget) || spec.RiskAversion <= 0 || c.Gross <= 0 || min(c.MaxWeight, c.MaxNet, c.MaxBeta, c.VolatilityTarget, c.TurnoverBudget) < 0 || (len(c.Groups) > 0 && len(c.Groups) != n) || (c.LimitBeta && (len(c.Beta) != n || !stats.AllFinite(c.Beta...))) {
 		return OptimizeResult{}, errors.New("risk: invalid optimization inputs")
 	}
 	for _, cap := range c.GroupCaps {
-		if !finiteAll(cap) || cap < 0 {
+		if !stats.IsFinite(cap) || cap < 0 {
 			return OptimizeResult{}, errors.New("risk: invalid group cap")
 		}
 	}
@@ -48,7 +50,7 @@ func Optimize(spec OptimizeSpec) (OptimizeResult, error) {
 	l := make([][]float64, n)
 	normBound := 0.0
 	for i, row := range spec.Covariance {
-		if len(row) != n || !finiteAll(row...) || row[i] < 0 {
+		if len(row) != n || !stats.AllFinite(row...) || row[i] < 0 {
 			return OptimizeResult{}, errors.New("risk: invalid covariance matrix")
 		}
 		l[i] = make([]float64, n)
@@ -198,7 +200,7 @@ func Optimize(spec OptimizeSpec) (OptimizeResult, error) {
 			break
 		}
 	}
-	if !finiteAll(weights...) {
+	if !stats.AllFinite(weights...) {
 		return OptimizeResult{}, errors.New("risk: optimizer numerical overflow")
 	}
 	r := OptimizeResult{Weights: weights, Status: "feasible", Iterations: iterations, Converged: converged, Violations: map[string]float64{}}
@@ -221,7 +223,7 @@ func Optimize(spec OptimizeSpec) (OptimizeResult, error) {
 		}
 	}
 	r.Volatility = math.Sqrt(variance(weights))
-	if !finiteAll(r.Volatility, r.Gross, r.Net, r.Beta, r.OneWayTurnover) {
+	if !stats.AllFinite(r.Volatility, r.Gross, r.Net, r.Beta, r.OneWayTurnover) {
 		return OptimizeResult{}, errors.New("risk: optimizer result overflow")
 	}
 	r.Cash = max(0, 1-r.Gross)

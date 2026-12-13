@@ -745,7 +745,7 @@ func (s *StratJob) bindData(evt *orm.DataSeries) {
 	}
 	var fin []*DataSub
 	subs := collectDataSubs(s.rtSymbols(), s, &fin)
-	if s.fin == nil && s.inspect == nil {
+	if s.fin == nil {
 		s.bindFinSubs(fin, dataEndMS(evt))
 	}
 	if s.Ins != nil && s.TimeFrame != "" {

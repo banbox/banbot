@@ -17,7 +17,7 @@
 - **工具包**（原 `utils` 已解散，每个包按职责命名，均为 L0）：`banio`（BanIO TCP 通信，被 `data`、`orm`、`rpc` 使用）、`stats`（Sharpe/Sortino/Ulcer/回撤/期望/KMeans/数值辅助/资产评分，纯数学）与 `stats/corr`（相关性矩阵与图片渲染）、`fsx`（文件/目录/CSV/gob/字体与 YAML 文本合并）、`textx`（文本、哈希、随机串）、`colls`（泛型集合助手）、`sysx`（Docker/语言/CPU profile/加解密/HTTP 包装/`Setup`）、`cliui`（终端进度条、交互确认、打开浏览器）、`notify/mail`（SMTP 邮件队列与发送器）。周期合成 `BuildOHLCV`、`RoundSecsTF`、`SecsToTfNum`、`FillOHLCVLacks` 在 `calendar`。
 - **audit**（L5，业务层）：只读审计。数据刷新的差异分层（`StageRefresh`）、平盘告警（`DetectFlatMarket`）、历史资金费审计（`AuditFunding`）。只产出报告，不写库、不发单；依赖 `execution`/`factor`/`orm`，因此位于业务层。
 - **internal/testutil**：仅测试使用的集成测试门槛（`BANBOT_TEST_INTEGRATION=1`）。
-- **internal/archtest**：架构护栏测试。`TestLayerRules` 用 `go list` 读取包导入图，按 `layerOf` 层级表断言只能向下或同层依赖（L0 基础 < L1 市场事实 < L2 数据底座 < L3 数据/执行 < L4 因子 < L5 交易业务 < L6 runtime < L7 入口/web），并禁止 `sidewaysForbidden` 中的同层边；`allowedViolations` 当前为空（`audit` 属 L5，`marketstate` 属 L2，`config` 经 `RuleCatalog` 端口使用 `rule`，周期辅助在 `calendar`）；新增违规都会使测试失败，日后登记的项一旦消失也会失败。`internal/testenv`（L8）仅供测试 import。`TestGlobals` 用 AST 扫描非测试、非生成文件中的包级可变状态（map、`sync.*`、`atomic.*` 类型，或在函数体内被赋值/变更的 `var`，忽略 `Err*`），与 `globals_allowlist.txt` 比对；新增条目或遗留的已删除条目均失败，有意调整后用 `UPDATE_GLOBALS_ALLOWLIST=1 go test ./internal/archtest/ -run TestGlobals` 重新生成。`TestComplexity` 以 gocyclo 口径（1 + if/for/range/非 default 的 case 与 select-case/`&&`/`||`，函数字面量计入外层函数）统计每个非测试函数的圈复杂度，超过 40 即失败，除非登记在 `complexity_allowlist.txt`（`文件 函数 上限  # 理由`）；上限只能下降，函数降到 40 以下或被删除后条目必须移除，清理后用 `UPDATE_COMPLEXITY_ALLOWLIST=1 go test ./internal/archtest/ -run TestComplexity` 重新生成（保留已有理由）。`TestNoEnvMutationThroughValueCopies` 禁止在非测试代码中对值拷贝的依赖结构（内嵌共享 `*rtenv.Env` 指针）直接改写 `Core/Clock/Config/Symbols/Storage/Markets`：拷贝须先 `c.Env = deps.Env.With(nil)` 派生自己的 Env。
+- **internal/archtest**：架构护栏测试。`TestLayerRules` 用 `go list` 读取包导入图，按 `layerOf` 层级表断言只能向下或同层依赖（L0 基础 < L1 市场事实 < L2 数据底座 < L3 数据/执行 < L4 因子 < L5 交易业务 < L6 runtime < L7 入口/web），并禁止 `sidewaysForbidden` 中的同层边；`allowedViolations` 当前为空（`audit` 属 L5，`marketstate` 属 L2，`config` 经 `RuleCatalog` 端口使用 `rule`，周期辅助在 `calendar`）；新增违规都会使测试失败，日后登记的项一旦消失也会失败。`internal/testenv`（L8）仅供测试 import。`TestGlobals` 用 AST 扫描非测试、非生成文件中的包级可变状态（map、`sync.*`、`atomic.*` 类型，或在函数体内被赋值/变更的 `var`，忽略 `Err*`），与 `globals_allowlist.txt` 比对；新增条目或遗留的已删除条目均失败，有意调整后用 `UPDATE_GLOBALS_ALLOWLIST=1 go test ./internal/archtest/ -run TestGlobals` 重新生成。`TestComplexity` 以 gocyclo 口径（1 + if/for/range/非 default 的 case 与 select-case/`&&`/`||`，函数字面量计入外层函数）统计每个非测试函数的圈复杂度，超过 40 即失败，除非登记在 `complexity_allowlist.txt`（`文件 函数 上限  # 理由`）；上限只能下降，函数降到 40 以下或被删除后条目必须移除，清理后用 `UPDATE_COMPLEXITY_ALLOWLIST=1 go test ./internal/archtest/ -run TestComplexity` 重新生成（保留已有理由）。`TestCloneFamilies` 对非测试、非生成文件做 AST 指纹（局部标识符归一、字面量归一、保留选择器名；1~4 条连续语句、跨度 ≥15 行且 ≥70 个节点），把重复片段按“所在函数集合”聚成克隆族，必须登记在 `clone_allowlist.txt`（`文件:函数 | 文件:函数  # 理由`），只许减少，合并后须删除条目；`CLONES_REPORT=1 go test ./internal/archtest/ -run TestCloneFamilies -v` 输出按行数×重复次数排序的现存族。`TestNoEnvMutationThroughValueCopies` 禁止在非测试代码中对值拷贝的依赖结构（内嵌共享 `*rtenv.Env` 指针）直接改写 `Core/Clock/Config/Symbols/Storage/Markets`：拷贝须先 `c.Env = deps.Env.With(nil)` 派生自己的 Env。
 - **internal/registry**：泛型 `Registry[K, V]`：`Register`（重复键报错）、`MustRegister`、`Lookup/Get`、`Snapshot`、`Keys`（注册序）、`Names`（有序键排序）、`Clone`；`Freeze()` 后读取走不可变快照（无锁）且 `Register` 返回 `ErrFrozen`。每个实例相互独立。
 - **internal/lock**：`Mutex`/`RWMutex` 默认是 `sync` 的类型别名；加构建标签 `-tags deadlock` 时切换为 `github.com/sasha-s/go-deadlock` 的类型。
 - **cmd/ 与 main.go**：`main.go` 只调用 `cli.RunCmd()`。`cmd/orderinspect` 是一次性排查工具。
@@ -33,12 +33,12 @@
 | `core/mode.go` | `Mode`（`ModeOther/Live/Backtest/Data`）、`EnvKind`（`EnvDryRun/Test/Prod`）与 `ParseMode/ParseEnv`、`String()`（线协议名仍是 `RunMode*`/`RunEnv*` 常量）、`ModeBy(backtest, live)` |
 | `core/bt_features.go` | `BtFeatureLevel`（当前 18）：本构建的回测能力级别，必须单行 `const BtFeatureLevel = N`；bansite 编译前从源码解析它，拒绝无法满足配置中 `bt_*` 键的构建。每一级引入的行为（滑点/资金费/空洞与退市成交规则、有序回测与中性同 bar 优先级、`bt_no_kline_download`、因子 PIT 宇宙、爆仓/破产的统一结束与 `bt_fresh_equity`、统计套利缺腿跳过、聚合决策周期、双边近似资金费与 `refine_tf`、`btime.BarInUTCWindow` 等策略辅助、回放边界与 `min_tf_score`）逐级写在该文件的声明注释里，以注释为准 |
 | `core/killswitch.go` | 进程级熔断开关：`KillSwitchTripped`、`KillSwitch`、`TripKillSwitch`、`ResetKillSwitch`、`OnKillSwitch`；只阻止新的代理式真实账户写入，不平仓 |
-| `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx/StopAll`、`ExitCalls`、`SysLang`；不含交易所、市场、品种或策略状态 |
+| `core/data.go` | 进程级变量与常量：`Version`、`UIVersion`、标签常量（EnterTag/ExitTag）、订单类型、`Ctx`、`SysLang`；不含交易所、市场、品种或策略状态 |
 | `core/runtime_state.go` | `State` 及其类型安全访问器（pairs 准入快照、ban、no_enter、timeframe、JobPerf/PerfSta、OdBook、订单撮合开关、tf hits、exit 回调、Stop/Close）；这些状态只能经 `*State` 方法访问 |
 | `core/market.go` | `MarketRef`（一个已配置市场的纯数据身份：`Label`、`Profile`、`DataVenue`、`TradeVenue`、`Type`）与 `(*State).MarketRefs/MarketRef/MarketLabels` |
 | `core/runtime_logger.go` | `(*State).Log()`：绑定的 logger，零值 State 返回 nop logger |
 | `core/currency.go` | `IsFiat`：ISO 4217 代码精确匹配（大小写不敏感），稳定币/代币不是法币 |
-| `core/common.go` | `(*State).DumpPerfs` perf 导出；`Param` 超参数采样（正态映射）；`MarshalYaml`；`AddExitCall/RunExitCalls`（进程级清理回调） |
+| `core/common.go` | `(*State).DumpPerfs` perf 导出；`Param` 超参数采样（正态映射）；`MarshalYaml` |
 | `core/utils.go` | `SplitSymbol`（按 `/ : -` 切分）、`FormatPairGroups`（日志分组输出，不解析品种） |
 | `core/calc.go` | `Ema`、`NumSet`（时间桶聚合） |
 | `core/types.go` | `PerfSta/JobPerf`、`Param`、`TimeValueRange`、`ApiClient` 等数据结构 |
@@ -89,7 +89,7 @@
 | `calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
 | `calendar/ohlcv/` | `BuildOHLCV`（按 `Calendar` 把子周期合成粗周期）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用）。这些依赖 banexg 的函数不在纯包 `calendar` 内 |
 | `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession`/`SessionNames` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
-| `stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助、资产评分；`stats/corr` 相关性矩阵与图片渲染 |
+| `stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助（`IsFinite`/`AllFinite`/`NanInfTo`，全仓统一的有限值判断）、资产评分；`stats/corr` 相关性矩阵与图片渲染 |
 | `textx/` `colls/` `sysx/` | 文本/哈希辅助；泛型集合助手（`KeysOfMap`、`MapKeys`、`ParallelRun`…）；Docker/系统语言/CPU profile/AES-GCM/HTTP 响应包装、`sysx.Setup()`（设置 `core.SysLang`） |
 | `entry/process_setup.go` | `SetupProcess()`：各 main 启动时调用的显式进程初始化（`btime.Setup`、`ohlcv.RegisterTimeframes`、`config.RegisterRuleCatalog(profile.NewCatalog())`、`sysx.Setup`）；基础包没有 `init()` 副作用，测试用 `internal/testenv.Setup()` |
 | `audit/funding.go` | `AuditFunding`：venue 资金费快照与账本的只读对账 |
@@ -99,7 +99,7 @@
 | `internal/lifecycle/` | 机器人生命周期事件日志（`journal.go`，各平台文件锁 `lock_*.go`），见 [05](05_biz_orders_live.md)「实盘停机记录」 |
 | `_testcom/all.go` | 测试共享的 K 线样本数据（包名 `testcom`），无生产引用 |
 | `internal/testutil/integration.go` | `RequireIntegration(t)` 集成测试跳过门槛 |
-| `internal/archtest/` | `layers_test.go`（包分层规则与违规登记）、`globals_test.go` + `globals_allowlist.txt`（包级可变状态白名单）、`complexity_test.go` + `complexity_allowlist.txt`（函数圈复杂度上限 40 与存量清单）、`env_copy_test.go`（禁止经值拷贝改写共享 Env） |
+| `internal/archtest/` | `layers_test.go`（包分层规则与违规登记）、`globals_test.go` + `globals_allowlist.txt`（包级可变状态白名单）、`complexity_test.go` + `complexity_allowlist.txt`（函数圈复杂度上限 40 与存量清单）、`env_copy_test.go`（禁止经值拷贝改写共享 Env）、`clone_test.go` + `clone_allowlist.txt`（克隆族指纹与存量清单） |
 | `internal/registry/registry.go` | 泛型注册表 `Registry[K,V]` |
 | `internal/lock/lock.go`、`lock_deadlock.go` | `Mutex/RWMutex`，`deadlock` 构建标签切换为 go-deadlock |
 | `scripts/` | `accept_backtest_baseline.sh`、`normalize_backtest_orders.py`、`architecture_performance.py`（及其测试与 .md）、`run_architecture_race.ps1`、`check_documentation_links.py`、`module_isolation_test.go`（build tag）、`typednil_test.go`（typed-nil 门禁，见「常见易踩坑」）、`china.py`（tushare 数据下载脚本）、`test_*.py`（脚本自测） |
@@ -121,7 +121,7 @@
   - 零值 State 需 `EnsureRuntimeMaps()`；profiling 开关与 UI 语言不在 `State` 中（来自命令行参数与 `sysx.GetSystemLanguage()`）。
 - **准入快照**：`admission atomic.Pointer[admissionSnapshot]`，写入时整体替换 map，热路径只做一次 atomic load。
 - **品种键**：运行期所有按品种登记的状态（价格、job/env、订单、ban、绩效、订阅、订单簿、成交）都以品种 sid（`orm.Instrument.ID`，int32）为键，同一代码可以同时出现在多个市场（各自是独立品种）。字符串只出现在配置与线协议边界：`Catalog.Lookup(symbol, market...)` 把名字解析为品种，同一代码在多个市场时返回 `symbol X is ambiguous: markets a, b; pass the market label`，写成 `label@symbol` 即指定市场；之后代码一直携带 `*Instrument`。
-- **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
+- **进程级变量**（`core/data.go`）：只有 `SysLang`、`Ctx`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
 - **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `market.MarketCtx`，由品种经 `catalog.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
 - **常量**：`RunModeLive/BackTest/Data/Other`、`RunEnvProd/Test/DryRun`（线协议与配置里的名字，对应 `Mode`/`EnvKind`）；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
 - **错误码**（`core/errors.go`）：ErrRunTime(-100)、ErrBadConfig(-110)、ErrDb*(-120..-123)、ErrLiquidation/ErrLowFunds 等交易类(-130..)、ErrNet*(-140..)、ErrIO*(-150..)、ErrAuthFail(-200)、ErrRemoteError(-201)、ErrOutOfResource(-202)。
@@ -276,9 +276,9 @@ run_policy:
 
 ### 7. 停止与清理
 
-- `(*State).Stop()`：幂等。取消私有 ctx → 标记 `stopped` 并取出 `exitCalls` → 调用 `StopAll` → 置 `BotRunning=false` → 依次执行 exitCalls。`OnExit` 在 Stop 之后注册会立即执行。
+- `(*State).Stop()`：幂等。取消私有 ctx → 置 `BotRunning=false` → 调用 `SetStopAll` 注册的回调 → `internal/shutdown.Stack.Run`：按注册**逆序**执行 `OnExit/OnExitCtx` 钩子，钩子 panic/报错被记录并合并为一个 error（记日志），不跳过后续钩子，只执行一次。`OnExit` 在 Stop 之后注册会立即执行。
 - `(*State).Close()`：等价于 `Stop()`，不清空 map。
-- 进程级：`core.AddExitCall` / `core.RunExitCalls`（进程级清理列表，信号处理与 defer 共用）。`sysx.StartCpuProfile` 通过它注册清理。
+- 唯一的关停机制是 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等、panic 隔离、Run 之后注册立即执行），由 `core.State` 持有；`Runtime.OnClose`、各组件的停止钩子与进程退出共用它（进程退出走 `runtime.StopAndWaitProcesses` → `Runtime.Close`）。没有进程级的 `ExitCalls`/`StopAll` 全局；`internal/lifecycle` 只是进程转换日志（journal），不是钩子注册表。`sysx.StartCpuProfileScoped` 返回清理函数，由调用方注册到 `OnExit`。
 
 ### 8. 审计（只读）
 

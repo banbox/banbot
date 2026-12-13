@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/rand"
 	"slices"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type ClassificationEnsembleConfig struct {
@@ -77,7 +79,7 @@ func (m *ClassificationEnsemble) Predict(x []float64) (float64, error) {
 		return 0, fmt.Errorf("chan: invalid classification ensemble prediction")
 	}
 	for _, v := range x {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return 0, fmt.Errorf("chan: nonfinite classification predictor")
 		}
 	}

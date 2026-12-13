@@ -36,7 +36,16 @@ func TestDefaultFactorLiveBindingRejectsIncorrectEconomicUnitsAndRetainsFields(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := runner.Config{AccountID: "account", FundingSource: "funding", Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"kline": "v1", "funding": "v1"}}, Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
+	c := runner.Config{
+		AccountConfig: runner.AccountConfig{
+			AccountID: "account",
+			Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}},
+		},
+		InputConfig: runner.InputConfig{
+			FundingSource: "funding",
+			Snapshot:      fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"kline": "v1", "funding": "v1"}},
+		},
+	}
 	c.Manifest.Currency, c.Manifest.Costs.FundingPolicy = "USD", "required-stream"
 	snapshot := config.NewSpec(&config.Config{Env: "prod", Markets: config.SingleMarket("crypto", "venue", "linear")})
 	factory, err := factorLiveFactory("")

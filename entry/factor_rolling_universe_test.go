@@ -144,44 +144,52 @@ func TestRollingUniverseListingEntryAndGracefulDropoutExit(t *testing.T) {
 
 	makeBaseConfig := func() runner.Config {
 		return runner.Config{
-			Mode:             runner.Weights,
-			MaxRecords:       250000,
-			MaxPending:       64,
-			DecisionInterval: day,
-			LatencyMS:        1,
-			ExpiryMS:         60_000,
-			InitialNAV:       10_000,
-			StrategyID:       "roll-test",
-			AccountID:        "default",
-			Chunks:           []finput.Chunk{{Path: archivePath, From: fromMS, To: toMS}},
-			Prices:           runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
-			Expressions: &expr.Spec{
-				SchemaVersion: 1,
-				TimeFrame:     "1d",
-				Bindings:      map[string]expr.Binding{"kline": {Source: orm.SeriesSourceKline, TimeFrame: "1d"}},
-				Outputs:       map[string]string{"mom": "ts.return(positive(kline.close), 5)"},
+			Mode: runner.Weights,
+			OutputConfig: runner.OutputConfig{
+				MaxRecords: 250000,
+				MaxPending: 64,
+				Manifest: research.ManifestSpec{
+					CodeRevision: core.Version,
+					Currency:     "USDT",
+					Costs:        research.CostSpec{FeeRate: 0.0005, SlippageRate: 0.0002, FundingPolicy: "explicit-zero"},
+					Labels:       []research.LabelSpec{{Name: "1d", Kind: research.ExecutableReturn, Horizon: day, PeriodsPerYear: 365.25}},
+					Portfolio:    research.PortfolioDefinition{K: 1, LongNotional: 0.5, ShortNotional: 0.5, Mode: fportfolio.Full},
+				},
 			},
-			RollingUniverse: &finputs.RollingUniverseConfig{
-				Mode:             "rolling_liquid_top",
-				TopN:             2, // Top-2 pool: Month 1=[AAA,BBB], Month 2=[AAA/BBB,CCC], Month 3=[CCC,DDD] (AAA dropped!)
-				LookbackDays:     15,
-				MinListingDays:   14,
-				ReconstituteDays: 30,
+			DecisionConfig: runner.DecisionConfig{
+				DecisionInterval: day,
+				LatencyMS:        1,
+				ExpiryMS:         60_000,
+				Expressions: &expr.Spec{
+					SchemaVersion: 1,
+					TimeFrame:     "1d",
+					Bindings:      map[string]expr.Binding{"kline": {Source: orm.SeriesSourceKline, TimeFrame: "1d"}},
+					Outputs:       map[string]string{"mom": "ts.return(positive(kline.close), 5)"},
+				},
 			},
-			Snapshot: fcore.SnapshotSpec{
-				Universe:          fcore.Universe{Version: "cand-v1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: false},
-				SIDMap:            sidMap,
-				Schemas:           map[string]string{orm.SeriesSourceKline: "k1", "tick": "t1"},
-				SourceVersions:    map[string]string{orm.SeriesSourceKline: "v1", "tick": "v1"},
-				AdjustmentVersion: "raw",
-				VisibilityPolicy:  "available-at",
+			AccountConfig: runner.AccountConfig{
+				InitialNAV: 10_000,
+				StrategyID: "roll-test",
+				AccountID:  "default",
 			},
-			Manifest: research.ManifestSpec{
-				CodeRevision: core.Version,
-				Currency:     "USDT",
-				Costs:        research.CostSpec{FeeRate: 0.0005, SlippageRate: 0.0002, FundingPolicy: "explicit-zero"},
-				Labels:       []research.LabelSpec{{Name: "1d", Kind: research.ExecutableReturn, Horizon: day, PeriodsPerYear: 365.25}},
-				Portfolio:    research.PortfolioDefinition{K: 1, LongNotional: 0.5, ShortNotional: 0.5, Mode: fportfolio.Full},
+			InputConfig: runner.InputConfig{
+				Chunks: []finput.Chunk{{Path: archivePath, From: fromMS, To: toMS}},
+				Prices: runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
+				RollingUniverse: &finputs.RollingUniverseConfig{
+					Mode:             "rolling_liquid_top",
+					TopN:             2, // Top-2 pool: Month 1=[AAA,BBB], Month 2=[AAA/BBB,CCC], Month 3=[CCC,DDD] (AAA dropped!)
+					LookbackDays:     15,
+					MinListingDays:   14,
+					ReconstituteDays: 30,
+				},
+				Snapshot: fcore.SnapshotSpec{
+					Universe:          fcore.Universe{Version: "cand-v1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: false},
+					SIDMap:            sidMap,
+					Schemas:           map[string]string{orm.SeriesSourceKline: "k1", "tick": "t1"},
+					SourceVersions:    map[string]string{orm.SeriesSourceKline: "v1", "tick": "v1"},
+					AdjustmentVersion: "raw",
+					VisibilityPolicy:  "available-at",
+				},
 			},
 		}
 	}
@@ -280,44 +288,52 @@ func TestRollingUniverseStrictPITNoLookaheadReplay(t *testing.T) {
 			sidMap[5] = "EEE/USDT:USDT"
 		}
 		cfg := runner.Config{
-			Mode:             runner.Weights,
-			MaxRecords:       250000,
-			MaxPending:       64,
-			DecisionInterval: day,
-			LatencyMS:        1,
-			ExpiryMS:         60_000,
-			InitialNAV:       10_000,
-			StrategyID:       "pit-check",
-			AccountID:        "default",
-			Chunks:           []finput.Chunk{{Path: path, From: fromMS, To: midToMS}},
-			Prices:           runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
-			Expressions: &expr.Spec{
-				SchemaVersion: 1,
-				TimeFrame:     "1d",
-				Bindings:      map[string]expr.Binding{"kline": {Source: orm.SeriesSourceKline, TimeFrame: "1d"}},
-				Outputs:       map[string]string{"mom": "ts.return(positive(kline.close), 5)"},
+			Mode: runner.Weights,
+			AccountConfig: runner.AccountConfig{
+				InitialNAV: 10_000,
+				StrategyID: "pit-check",
+				AccountID:  "default",
 			},
-			RollingUniverse: &finputs.RollingUniverseConfig{
-				Mode:             "rolling_liquid_top",
-				TopN:             2,
-				LookbackDays:     15,
-				MinListingDays:   14,
-				ReconstituteDays: 30,
+			DecisionConfig: runner.DecisionConfig{
+				DecisionInterval: day,
+				LatencyMS:        1,
+				ExpiryMS:         60_000,
+				Expressions: &expr.Spec{
+					SchemaVersion: 1,
+					TimeFrame:     "1d",
+					Bindings:      map[string]expr.Binding{"kline": {Source: orm.SeriesSourceKline, TimeFrame: "1d"}},
+					Outputs:       map[string]string{"mom": "ts.return(positive(kline.close), 5)"},
+				},
 			},
-			Snapshot: fcore.SnapshotSpec{
-				Universe:          fcore.Universe{Version: "cand-v1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids},
-				SIDMap:            sidMap,
-				Schemas:           map[string]string{orm.SeriesSourceKline: "k1", "tick": "t1"},
-				SourceVersions:    map[string]string{orm.SeriesSourceKline: "v1", "tick": "v1"},
-				AdjustmentVersion: "raw",
-				VisibilityPolicy:  "available-at",
+			InputConfig: runner.InputConfig{
+				Chunks: []finput.Chunk{{Path: path, From: fromMS, To: midToMS}},
+				Prices: runner.PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
+				RollingUniverse: &finputs.RollingUniverseConfig{
+					Mode:             "rolling_liquid_top",
+					TopN:             2,
+					LookbackDays:     15,
+					MinListingDays:   14,
+					ReconstituteDays: 30,
+				},
+				Snapshot: fcore.SnapshotSpec{
+					Universe:          fcore.Universe{Version: "cand-v1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids},
+					SIDMap:            sidMap,
+					Schemas:           map[string]string{orm.SeriesSourceKline: "k1", "tick": "t1"},
+					SourceVersions:    map[string]string{orm.SeriesSourceKline: "v1", "tick": "v1"},
+					AdjustmentVersion: "raw",
+					VisibilityPolicy:  "available-at",
+				},
 			},
-			Manifest: research.ManifestSpec{
-				CodeRevision: core.Version,
-				Currency:     "USDT",
-				Costs:        research.CostSpec{FeeRate: 0.0005, SlippageRate: 0.0002, FundingPolicy: "explicit-zero"},
-				Labels:       []research.LabelSpec{{Name: "1d", Kind: research.ExecutableReturn, Horizon: day, PeriodsPerYear: 365.25}},
-				Portfolio:    research.PortfolioDefinition{K: 1, LongNotional: 0.5, ShortNotional: 0.5, Mode: fportfolio.Full},
+			OutputConfig: runner.OutputConfig{
+				MaxRecords: 250000,
+				MaxPending: 64,
+				Manifest: research.ManifestSpec{
+					CodeRevision: core.Version,
+					Currency:     "USDT",
+					Costs:        research.CostSpec{FeeRate: 0.0005, SlippageRate: 0.0002, FundingPolicy: "explicit-zero"},
+					Labels:       []research.LabelSpec{{Name: "1d", Kind: research.ExecutableReturn, Horizon: day, PeriodsPerYear: 365.25}},
+					Portfolio:    research.PortfolioDefinition{K: 1, LongNotional: 0.5, ShortNotional: 0.5, Mode: fportfolio.Full},
+				},
 			},
 		}
 		var buf bytes.Buffer

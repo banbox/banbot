@@ -17,8 +17,8 @@
 | FND-9 | 已完成 | W4-EDGES | `utils` 解散为 banio/stats/fsx/textx/colls/sysx/cliui/notify/mail |
 | FND-10 | 部分完成 | W5-SDK；W9-SDKFACET 进行中 | `OnData`、`Spec/Handlers`、选项式 `Enter/Exit`、7 个示例策略即测试；facet 化作者面未完成 |
 | FND-11 | 已完成 | W5-SDK、W8-SCRIPT | JS 适配器迁 `script/stratjs`；预编译 Callable，JS/原生比约 15×→4× |
-| FND-12 | 部分完成 | W1-STRAT | 热路径不再读检查标志；独立 `PlanJob` 未做（`NewInspectionJob` 仍复用 `StratJob`） |
-| FND-13 | 部分完成 | W4-EDGES | btime 会话原语并入 calendar，`com` 拆为 `marketstate`/`sched`，audit 上移；`internal/lifecycle` 与 `core.State.OnExit` 未统一 |
+| FND-12 | 已完成 | W1-STRAT, W10-LIFECYCLE | 热路径不再读检查标志；`strat.PlanJob` 取代 `NewInspectionJob`，`StratJob` 不再有 `inspect` 字段，`InitBar/UpdateOrders/SetData` 无检查分支 |
+| FND-13 | 已完成 | W4-EDGES, W10-LIFECYCLE | btime 会话原语并入 calendar，`com` 拆为 `marketstate`/`sched`，audit 上移；关停钩子统一为 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等），`core.ExitCalls/AddExitCall/RunExitCalls/StopAll` 全局删除；`internal/lifecycle` 实为进程转换日志，保留 |
 
 范围规模（非测试 LOC）：strat 15.8k、runtime 4.8k、runtimeplan 1.0k、script 3.6k、config 6.5k、core 2.1k、utils 5.7k、btime 0.9k、com 0.6k、audit 0.3k。
 基线：最近提交已移除进程级运行模式与全局时钟。本文按用户更新后的口径撰写：不考虑兼容与改动大小，每条给出理想终态。硬约束：`DataSeries.Values map[string]any` 不变；banbot 不写交易所特判；状态走显式依赖；性能损失 ≤10%（目标 ≤5%，优先收益）。

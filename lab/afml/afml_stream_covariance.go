@@ -6,9 +6,12 @@ import (
 	"io"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
+	"gonum.org/v1/gonum/mat"
+
 	stat "github.com/banbox/banbot/factor/stat"
 	"github.com/banbox/banbot/quant/risk"
-	"gonum.org/v1/gonum/mat"
 )
 
 // FitStreamingPCA consumes one row chunk at a time until io.EOF, never retaining
@@ -58,7 +61,7 @@ func FitStreamingPCA(ctx context.Context, next func(context.Context) ([][]float6
 	for i := range p {
 		for j := 0; j <= i; j++ {
 			v := cov[i][j] / model.Scale[i] / model.Scale[j]
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return stat.PCAModel{}, errors.New("afml: streaming PCA overflow")
 			}
 			matrix.SetSym(i, j, v)
@@ -112,7 +115,7 @@ func ProjectPCAColumnBlocks(ctx context.Context, model stat.PCAModel, blocks [][
 		return nil, errors.New("afml: invalid block PCA model")
 	}
 	for j := range p {
-		if !finite(model.Mean[j]) || !finite(model.Scale[j]) || model.Scale[j] <= 0 {
+		if !stats.IsFinite(model.Mean[j]) || !stats.IsFinite(model.Scale[j]) || model.Scale[j] <= 0 {
 			return nil, errors.New("afml: invalid block PCA scaling")
 		}
 	}
@@ -121,7 +124,7 @@ func ProjectPCAColumnBlocks(ctx context.Context, model stat.PCAModel, blocks [][
 			return nil, errors.New("afml: invalid block PCA loadings")
 		}
 		for _, v := range row {
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return nil, errors.New("afml: nonfinite block PCA loading")
 			}
 		}
@@ -167,12 +170,12 @@ func ProjectPCAColumnBlocks(ctx context.Context, model stat.PCAModel, blocks [][
 			out[i] = make([]float64, len(model.Loadings))
 			for k, loading := range model.Loadings {
 				for j, col := range columns {
-					if !finite(row[j]) {
+					if !stats.IsFinite(row[j]) {
 						return nil, errors.New("afml: invalid column value")
 					}
 					out[i][k] += (row[j] - model.Mean[col]) / model.Scale[col] * loading[col]
 				}
-				if !finite(out[i][k]) {
+				if !stats.IsFinite(out[i][k]) {
 					return nil, errors.New("afml: block projection overflow")
 				}
 			}
@@ -188,7 +191,7 @@ func ProjectPCAColumnBlocks(ctx context.Context, model stat.PCAModel, blocks [][
 		for i := range acc {
 			for j := range acc[i] {
 				acc[i][j] += block[i][j]
-				if !finite(acc[i][j]) {
+				if !stats.IsFinite(acc[i][j]) {
 					return nil, errors.New("afml: reduction overflow")
 				}
 			}

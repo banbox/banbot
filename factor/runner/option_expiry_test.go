@@ -144,7 +144,16 @@ func TestOptionExpiryArchiveSourceRetainsPublicationClock(t *testing.T) {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 10, OptionExpirySource: "option-expiry", Prices: PriceStream{Source: "prices"}, Snapshot: fcore.SnapshotSpec{ReplayTime: 1}}
+	c := Config{
+		InputConfig: InputConfig{
+			OptionExpirySource: "option-expiry",
+			Prices:             PriceStream{Source: "prices"},
+			Snapshot:           fcore.SnapshotSpec{ReplayTime: 1},
+		},
+		OutputConfig: OutputConfig{
+			MaxRecords: 10,
+		},
+	}
 	input, err := finput.OpenArchiveInput(ctx, c.InputRules(), finput.Chunk{Path: path, From: 999, To: 1005})
 	if err != nil {
 		t.Fatal(err)

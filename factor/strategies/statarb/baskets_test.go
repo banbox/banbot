@@ -65,7 +65,11 @@ func TestBasketsSpecAndRegistrationValidation(t *testing.T) {
 	if runner.Default().BoundDefinitionBuilder("unit-pure-basket") != "" {
 		t.Fatal("BuildBasketsRegistration mutated global registry before Register()")
 	}
-	plan, combo, err := reg.Definition(runner.Config{Factor: research.MomentumVolConfig{TimeFrame: "1h"}})
+	plan, combo, err := reg.Definition(runner.Config{
+		DecisionConfig: runner.DecisionConfig{
+			Factor: research.MomentumVolConfig{TimeFrame: "1h"},
+		},
+	})
 	if err != nil || plan == nil || len(combo.Columns) != 1 || combo.Columns[0] != pairsLogOutput {
 		t.Fatalf("unexpected compiled basket plan: plan=%v combo=%+v err=%v", plan, combo, err)
 	}

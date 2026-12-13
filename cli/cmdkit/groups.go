@@ -2,6 +2,7 @@ package cmdkit
 
 import (
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/entry"
 	"github.com/spf13/pflag"
 )
 
@@ -89,6 +90,18 @@ type OutputFlag struct{ Out string }
 func (f *OutputFlag) Bind(fs *pflag.FlagSet) {
 	fs.StringVar(&f.Out, "out", "", "output file or directory")
 }
+
+// NoLifecycleFlag is the hidden `--no-lifecycle` of the live commands: robot lifecycle journals are recorded
+// unless it is set.
+type NoLifecycleFlag struct{ NoLifecycle bool }
+
+func (f *NoLifecycleFlag) Bind(fs *pflag.FlagSet) {
+	fs.BoolVar(&f.NoLifecycle, "no-lifecycle", false, "do not record robot lifecycle journals")
+	_ = fs.MarkHidden("no-lifecycle")
+}
+
+// Apply copies the flag into the process input.
+func (f *NoLifecycleFlag) Apply(p *entry.Process) { p.NoLifecycle = f.NoLifecycle }
 
 // ProgressFlag is `--prg`.
 type ProgressFlag struct{ Prefix string }

@@ -187,8 +187,8 @@ func bindDerived(deps *bdata.RuntimeDeps, result *DerivedResult, spec *derive.Sp
 		jobSymbol = &orm.Instrument{Scope: market.DataVenueID()}
 	}
 	state := engine.NewStateWithEnv(&rtenv.Env{Config: deps.Config, Symbols: symbols, Markets: markets})
-	// A non-nil inspection effect hook disables symbol creation and loading on cache misses.
-	job := strat.NewInspectionJob(nil, nil, jobSymbol, spec.TimeFrame, "", func(string) {})
+	// A planning job disables symbol creation and loading on cache misses.
+	job := strat.NewPlanJob(nil, nil, jobSymbol, spec.TimeFrame, "").Job
 	engine.Of(job).BindRuntimeState(state, nil, nil)
 	// Leg resolution is timeframe independent. Expansion validates subscriptions
 	// through a global timeframe cache, so use a fixed interval for catalog binding.

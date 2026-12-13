@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // PITScalar is an explicitly observed scalar. Both publication and receipt must
@@ -17,7 +19,7 @@ func VisibleScalar(v PITScalar, cutoff int64) bool {
 	return v.EventMS <= cutoff && v.AvailableMS <= cutoff && v.ReceivedMS <= cutoff
 }
 func ValidScalar(v PITScalar) bool {
-	return v.EventMS >= 0 && v.AvailableMS >= v.EventMS && v.ReceivedMS >= v.AvailableMS && afmlFinite(v.Value)
+	return v.EventMS >= 0 && v.AvailableMS >= v.EventMS && v.ReceivedMS >= v.AvailableMS && stats.IsFinite(v.Value)
 }
 
 type IrregularFourierComponent struct {
@@ -37,7 +39,7 @@ func NonuniformDFT(samples []PITScalar, frequencies []float64, originMS, cutoffM
 		return nil, errors.New("afml: invalid or over-budget irregular Fourier request")
 	}
 	for _, f := range frequencies {
-		if !afmlFinite(f) || f < 0 {
+		if !stats.IsFinite(f) || f < 0 {
 			return nil, errors.New("afml: invalid Fourier frequency")
 		}
 	}
@@ -53,7 +55,7 @@ func NonuniformDFT(samples []PITScalar, frequencies []float64, originMS, cutoffM
 			}
 			known = append(known, s)
 			mean += (s.Value - mean) / float64(len(known))
-			if !afmlFinite(mean) {
+			if !stats.IsFinite(mean) {
 				return nil, errors.New("afml: Fourier centering overflow")
 			}
 		}
@@ -69,7 +71,7 @@ func NonuniformDFT(samples []PITScalar, frequencies []float64, originMS, cutoffM
 		c := IrregularFourierComponent{FrequencyHz: f, Samples: len(known)}
 		for _, s := range known {
 			cycles := f * (float64(s.EventMS-originMS) / 1000)
-			if !afmlFinite(cycles) || math.Abs(cycles) > 1<<52 {
+			if !stats.IsFinite(cycles) || math.Abs(cycles) > 1<<52 {
 				return nil, errors.New("afml: Fourier phase exceeds numeric precision")
 			}
 			phase := 2 * math.Pi * math.Remainder(cycles, 1)
@@ -79,7 +81,7 @@ func NonuniformDFT(samples []PITScalar, frequencies []float64, originMS, cutoffM
 			c.Imaginary -= v * sin
 		}
 		c.Amplitude = math.Hypot(c.Real, c.Imaginary)
-		if !afmlFinite(c.Amplitude) {
+		if !stats.IsFinite(c.Amplitude) {
 			return nil, errors.New("afml: Fourier sum overflow")
 		}
 		out[j] = c

@@ -1,15 +1,15 @@
 package chanlab
 
-import "math"
+import (
+	"math"
 
-func afmlFinite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
-
-func finite(x float64) bool { return afmlFinite(x) }
+	"github.com/banbox/banbot/stats"
+)
 
 func pairPSD(p [2][2]float64) bool {
 	for i := range 2 {
 		for j := range 2 {
-			if !finite(p[i][j]) {
+			if !stats.IsFinite(p[i][j]) {
 				return false
 			}
 		}

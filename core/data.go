@@ -2,19 +2,11 @@ package core
 
 import (
 	"context"
-	"sync"
 
 	"github.com/banbox/banexg"
 )
 
 var (
-	ExitCalls []func() // CALLBACK TO STOP EXECUTION 停止执行的回调
-
-	// exitCallsLock protects the process-wide cleanup list. Explicit
-	// runtimes use State.OnExit; this lock keeps callbacks safe when a
-	// signal handler and the command defer race to drain them.
-	exitCallsLock sync.Mutex
-
 	Version   = "v1.0.0-beta.2"
 	UIVersion = "v1.0.0-beta.2"
 	SysLang   string // language code for current system 当前系统语言设置
@@ -104,8 +96,7 @@ const (
 )
 
 var (
-	Ctx     context.Context // Used to stop all goroutines at the same time 用于全部goroutine同时停止
-	StopAll func()          // Stop all robot threads 停止全部机器人线程
+	Ctx context.Context // Used to stop all goroutines at the same time 用于全部goroutine同时停止
 )
 
 var (

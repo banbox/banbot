@@ -10,8 +10,8 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-// downgradeToJSON turns a closed schema-5 store into the schema-4 layout the previous release wrote: JSON order
-// and ExchangeFill payloads, no exec_event.order_id column.
+// downgradeToJSON turns a closed current store into the schema-4 layout an older release wrote: JSON order,
+// ExchangeFill and OrderState payloads, no exec_event.order_id column.
 func downgradeToJSON(t *testing.T, path string, order ledger.OrderIntent, events []store.CommittedEvent) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path)
@@ -24,7 +24,7 @@ func downgradeToJSON(t *testing.T, path string, order ledger.OrderIntent, events
 		t.Fatal(err)
 	}
 	for _, e := range events {
-		if e.Kind == "ExchangeFill" {
+		if e.Kind == "ExchangeFill" || e.Kind == "OrderState" {
 			if _, err := db.Exec("UPDATE exec_event SET payload=? WHERE id=?", string(e.Payload), e.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -81,7 +81,7 @@ func TestCompactPayloadMigrationUpgradesAndStaysExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.Exec("CREATE TRIGGER crash_upgrade BEFORE INSERT ON exec_schema WHEN NEW.version=5 BEGIN SELECT RAISE(ABORT,'crash'); END"); err != nil {
+	if _, err := raw.Exec("CREATE TRIGGER crash_upgrade BEFORE INSERT ON exec_schema WHEN NEW.version=6 BEGIN SELECT RAISE(ABORT,'crash'); END"); err != nil {
 		t.Fatal(err)
 	}
 	if reopened, err := store.OpenStore(path, key); err == nil {
@@ -108,6 +108,10 @@ func TestCompactPayloadMigrationUpgradesAndStaysExact(t *testing.T) {
 	defer upgraded.Close()
 	if o, f, ref := payloadTypes(t, upgraded.Db); o != "blob" || f != "blob" || ref != order.ID {
 		t.Fatal("upgrade left JSON payloads", o, f, ref)
+	}
+	var jsonStates int
+	if err := upgraded.Db.QueryRow("SELECT count(*) FROM exec_event WHERE kind='OrderState' AND (typeof(payload)<>'blob' OR order_id<>?)", order.ID).Scan(&jsonStates); err != nil || jsonStates != 0 {
+		t.Fatal("upgrade left JSON OrderState events", jsonStates, err)
 	}
 	after, _ := upgraded.Snapshot(ctx)
 	a, _ := ledger.Payload(before)
@@ -140,5 +144,104 @@ func TestCompactPayloadMigrationUpgradesAndStaysExact(t *testing.T) {
 	order.Steps++
 	if err := upgraded.PrepareOrder(ctx, order, 10); err == nil {
 		t.Fatal("changed frozen order accepted after upgrade")
+	}
+}
+
+// TestOrderStateMigrationV6RewritesOnlyExactRows: a schema-5 store (JSON OrderState events, ExchangeFill already
+// compact) upgrades in one transaction; every OrderState event that renders back to its exact JSON becomes
+// compact, one that does not (a field the event type does not know) stays JSON, and every OrderState event
+// carries its order id either way. A crash in the migration leaves the schema-5 store untouched.
+func TestOrderStateMigrationV6RewritesOnlyExactRows(t *testing.T) {
+	s, _, h, path := testStore(t)
+	ctx := context.Background()
+	order := planOrder(t, s, "statev6", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
+	if err := executorFor(s, h, &fakeExecutionAdapter{}).Send(order.ID, 11); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyFills(ctx, groupFills(order.ID, 3, 0)); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.EventsAfter(ctx, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states []store.CommittedEvent
+	for _, e := range events {
+		if e.Kind == "OrderState" {
+			states = append(states, e)
+		}
+	}
+	if len(states) < 3 {
+		t.Fatal("expected several OrderState events", len(states))
+	}
+	var compact int
+	if err := s.Db.QueryRow("SELECT count(*) FROM exec_event WHERE kind='OrderState' AND typeof(payload)='blob' AND order_id=?", order.ID).Scan(&compact); err != nil || compact != len(states) {
+		t.Fatal("fresh store did not write compact OrderState events with their order id", compact, len(states), err)
+	}
+	key := s.Key
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the schema-5 layout: JSON OrderState events without order id; one carries a field the event does not know
+	odd := states[len(states)-1]
+	for i, e := range states {
+		body := string(e.Payload)
+		if e.ID == odd.ID {
+			body = body[:len(body)-1] + `,"Extra":1}`
+		}
+		if _, err := raw.Exec("UPDATE exec_event SET payload=?,order_id='' WHERE id=?", body, e.ID); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if _, err := raw.Exec("DELETE FROM exec_schema; INSERT INTO exec_schema VALUES(5)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec("CREATE TRIGGER crash_upgrade BEFORE INSERT ON exec_schema WHEN NEW.version=6 BEGIN SELECT RAISE(ABORT,'crash'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := store.OpenStore(path, key); err == nil {
+		reopened.Close()
+		t.Fatal("upgrade survived the injected crash")
+	}
+	var version, text int
+	if err := raw.QueryRow("SELECT max(version) FROM exec_schema").Scan(&version); err != nil || version != 5 {
+		t.Fatal("version moved by a failed upgrade", version, err)
+	}
+	if err := raw.QueryRow("SELECT count(*) FROM exec_event WHERE kind='OrderState' AND typeof(payload)='text' AND order_id=''").Scan(&text); err != nil || text != len(states) {
+		t.Fatal("failed upgrade changed events", text, err)
+	}
+	if _, err := raw.Exec("DROP TRIGGER crash_upgrade"); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	upgraded, err := store.OpenStore(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var blobs, texts, unlabelled int
+	upgraded.Db.QueryRow("SELECT count(*) FROM exec_event WHERE kind='OrderState' AND typeof(payload)='blob'").Scan(&blobs)
+	upgraded.Db.QueryRow("SELECT count(*) FROM exec_event WHERE kind='OrderState' AND typeof(payload)='text'").Scan(&texts)
+	upgraded.Db.QueryRow("SELECT count(*) FROM exec_event WHERE kind='OrderState' AND order_id<>?", order.ID).Scan(&unlabelled)
+	if blobs != len(states)-1 || texts != 1 || unlabelled != 0 {
+		t.Fatal("migration did not rewrite exactly the round-tripping rows", blobs, texts, unlabelled)
+	}
+	again, err := upgraded.EventsAfter(ctx, 0, 100)
+	if err != nil || len(again) != len(events) {
+		t.Fatal(err, len(again), len(events))
+	}
+	for i := range events {
+		want := string(events[i].Payload)
+		if events[i].ID == odd.ID {
+			want = want[:len(want)-1] + `,"Extra":1}`
+		}
+		if string(again[i].Payload) != want {
+			t.Fatalf("event %s JSON changed by the upgrade:\n%s\n%s", events[i].ID, want, again[i].Payload)
+		}
 	}
 }

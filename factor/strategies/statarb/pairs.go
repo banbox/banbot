@@ -360,6 +360,31 @@ func normalizeRegimeGates(
 	return corrWin, rsiPeriod, rsiUpper, rsiLower, nil
 }
 
+// validatePairSlotSpec checks the slot sizing, beta/drift floors, weight mode and per-pair gross cap shared by the
+// pairs and rolling-pairs specs, normalising an empty weight mode to "equal". label prefixes error messages.
+func validatePairSlotSpec(label string, gross, slots, minBeta, driftBand float64, weightMode *string, maxPairGross float64) error {
+	if !stats.IsFinite(gross) || !(gross > 0) || gross*slots > 1+1e-9 {
+		return fmt.Errorf("runner: %s gross per pair must be positive and keep total gross within 1", label)
+	}
+	if !stats.IsFinite(minBeta) || minBeta < 0 {
+		return fmt.Errorf("runner: %s min beta must be finite and non-negative", label)
+	}
+	if !stats.IsFinite(driftBand) || driftBand < 0 {
+		return fmt.Errorf("runner: %s drift band must be finite and non-negative", label)
+	}
+	switch *weightMode {
+	case "", "equal":
+		*weightMode = "equal"
+	case "inverse_vol":
+	default:
+		return fmt.Errorf("runner: unknown %s weight mode %q", label, *weightMode)
+	}
+	if !stats.IsFinite(maxPairGross) || maxPairGross < 0 || maxPairGross > 1+1e-9 {
+		return fmt.Errorf("runner: %s max pair gross must be in [0, 1]", label)
+	}
+	return nil
+}
+
 func normalizePairsSpec(spec PairsSpec) (PairsSpec, error) {
 	if spec.Field == "" {
 		spec.Field = "close"
@@ -380,24 +405,8 @@ func normalizePairsSpec(spec PairsSpec) (PairsSpec, error) {
 	if spec.Gross == 0 {
 		spec.Gross = 1 / float64(len(spec.Pairs))
 	}
-	if !stats.IsFinite(spec.Gross) || !(spec.Gross > 0) || spec.Gross*float64(len(spec.Pairs)) > 1+1e-9 {
-		return spec, errors.New("runner: pairs gross per pair must be positive and keep total gross within 1")
-	}
-	if !stats.IsFinite(spec.MinBeta) || spec.MinBeta < 0 {
-		return spec, errors.New("runner: pairs min beta must be finite and non-negative")
-	}
-	if !stats.IsFinite(spec.DriftBand) || spec.DriftBand < 0 {
-		return spec, errors.New("runner: pairs drift band must be finite and non-negative")
-	}
-	switch spec.WeightMode {
-	case "", "equal":
-		spec.WeightMode = "equal"
-	case "inverse_vol":
-	default:
-		return spec, fmt.Errorf("runner: unknown pairs weight mode %q", spec.WeightMode)
-	}
-	if !stats.IsFinite(spec.MaxPairGross) || spec.MaxPairGross < 0 || spec.MaxPairGross > 1+1e-9 {
-		return spec, errors.New("runner: pairs max pair gross must be in [0, 1]")
+	if err := validatePairSlotSpec("pairs", spec.Gross, float64(len(spec.Pairs)), spec.MinBeta, spec.DriftBand, &spec.WeightMode, spec.MaxPairGross); err != nil {
+		return spec, err
 	}
 	if !stats.IsFinite(spec.MinHalfLife) || spec.MinHalfLife < 0 {
 		return spec, errors.New("runner: pairs min half-life must be finite and non-negative")
@@ -739,6 +748,44 @@ func checkPairEntryAllowed(
 	return true
 }
 
+// waterFillGross distributes remaining across the active slots in proportion to inv, clipping any slot whose
+// share would exceed capPer to capPer and re-spreading the rest over the unclipped slots. Results land in out.
+func waterFillGross(out, inv []float64, active []int, remaining, capPer float64) {
+	capped := make([]bool, len(out))
+	for remaining > 1e-15 {
+		sumInv := 0.0
+		for _, idx := range active {
+			if !capped[idx] {
+				sumInv += inv[idx]
+			}
+		}
+		if sumInv <= 0 {
+			break
+		}
+		iterRem := remaining
+		clipped := false
+		for _, idx := range active {
+			if capped[idx] {
+				continue
+			}
+			if iterRem*(inv[idx]/sumInv) > capPer+1e-15 {
+				out[idx] = capPer
+				remaining -= capPer
+				capped[idx] = true
+				clipped = true
+			}
+		}
+		if !clipped {
+			for _, idx := range active {
+				if !capped[idx] {
+					out[idx] = remaining * (inv[idx] / sumInv)
+				}
+			}
+			break
+		}
+	}
+}
+
 // allocateInverseVolGross distributes totalGross across open pairs inversely proportional
 // to each pair's spread residual Std, applying water-filling caps at maxPairGross while
 // keeping total gross strictly within 1.
@@ -760,39 +807,7 @@ func allocateInverseVolGross(states []*pairState, totalGross, maxPairGross float
 	if len(active) == 0 || remaining <= 0 || capPerPair <= 0 {
 		return out
 	}
-	capped := make([]bool, len(states))
-	for remaining > 1e-15 {
-		sumInv := 0.0
-		for _, idx := range active {
-			if !capped[idx] {
-				sumInv += inv[idx]
-			}
-		}
-		if sumInv <= 0 {
-			break
-		}
-		iterRem := remaining
-		clipped := false
-		for _, idx := range active {
-			if capped[idx] {
-				continue
-			}
-			if iterRem*(inv[idx]/sumInv) > capPerPair+1e-15 {
-				out[idx] = capPerPair
-				remaining -= capPerPair
-				capped[idx] = true
-				clipped = true
-			}
-		}
-		if !clipped {
-			for _, idx := range active {
-				if !capped[idx] {
-					out[idx] = remaining * (inv[idx] / sumInv)
-				}
-			}
-			break
-		}
-	}
+	waterFillGross(out, inv, active, remaining, capPerPair)
 	return out
 }
 

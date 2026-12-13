@@ -30,7 +30,14 @@ func TestSettlementSourcesScheduleReceivedPagedRows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Config{MaxRecords: 10, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", SourceVersions: map[string]string{"settlement": "v1"}, Schemas: map[string]string{"settlement": "s1"}}}
+		c := Config{
+			InputConfig: InputConfig{
+				Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", SourceVersions: map[string]string{"settlement": "v1"}, Schemas: map[string]string{"settlement": "s1"}},
+			},
+			OutputConfig: OutputConfig{
+				MaxRecords: 10,
+			},
+		}
 		if option {
 			c.OptionExpirySource = "settlement"
 		} else {

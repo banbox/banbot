@@ -46,7 +46,18 @@ func TestRobotPublicBindingHasNoPrivateExecutionAndPreservesFields(t *testing.T)
 	if public.View().Accounts != nil || public.View().Venues != nil || snapshot.View().Accounts == nil || snapshot.View().Venues == nil {
 		t.Fatal("credentials retained or original snapshot mutated")
 	}
-	c := runner.Config{AccountID: "a", Manifest: runner.Config{}.Manifest, Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"custom": "v1"}}, Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
+	c := runner.Config{
+		AccountConfig: runner.AccountConfig{
+			AccountID: "a",
+			Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}},
+		},
+		InputConfig: runner.InputConfig{
+			Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"custom": "v1"}},
+		},
+		OutputConfig: runner.OutputConfig{
+			Manifest: runner.Config{}.Manifest,
+		},
+	}
 	c.Manifest.Currency = "USDT"
 	markets := fakeAccountMarkets(exchange, "linear", "a")
 	venue, venueErr := resolveAccountVenue(snapshot.View(), markets, "a")
@@ -84,7 +95,15 @@ func TestFactorDefaultHubSelectorProdAndDryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := spec.View().Clone()
-	configs := []runner.Config{{AccountID: "default"}, {AccountID: "second"}}
+	configs := []runner.Config{{
+		AccountConfig: runner.AccountConfig{
+			AccountID: "default",
+		},
+	}, {
+		AccountConfig: runner.AccountConfig{
+			AccountID: "second",
+		},
+	}}
 	for _, env := range []string{"prod", "dry_run"} {
 		u.Env = env
 		for _, provider := range []string{"", "banexg", "hub"} {

@@ -45,7 +45,19 @@ func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range []runner.Config{{AccountID: "a"}, {AccountID: "a"}, {AccountID: "b"}} {
+		for _, c := range []runner.Config{{
+			AccountConfig: runner.AccountConfig{
+				AccountID: "a",
+			},
+		}, {
+			AccountConfig: runner.AccountConfig{
+				AccountID: "a",
+			},
+		}, {
+			AccountConfig: runner.AccountConfig{
+				AccountID: "b",
+			},
+		}} {
 			if _, err := factories[c.AccountID](context.Background(), nil, nil, c); err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +73,11 @@ func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, account := range []string{"a", "b"} {
-			_, _ = factories[account](context.Background(), nil, nil, runner.Config{AccountID: account})
+			_, _ = factories[account](context.Background(), nil, nil, runner.Config{
+				AccountConfig: runner.AccountConfig{
+					AccountID: account,
+				},
+			})
 		}
 		if got := fmt.Sprint(calls); got != "[test-cli:a test-cli:b]" {
 			t.Fatalf("CLI provider routing = %s", got)

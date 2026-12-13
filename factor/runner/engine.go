@@ -295,7 +295,7 @@ func (rt *replayRun) buildEngine(ctx context.Context) (err error) {
 		digest := hex.EncodeToString(h.Sum(nil))
 		rt.c.Manifest.Snapshots = append(rt.c.Manifest.Snapshots, research.SnapshotReference{ID: digest, ContentDigest: digest, AdjustmentVersion: rt.c.Snapshot.AdjustmentVersion, Schemas: rt.c.Snapshot.Schemas, SourceVersions: rt.c.Snapshot.SourceVersions})
 	}
-	if rt.c.Fin, err = resolveFinSource(ctx, rt.c, rt.plan, false); err != nil {
+	if rt.c.Fin, err = resolveFinSource(ctx, rt.c.InputConfig, rt.plan, false); err != nil {
 		return err
 	}
 	rt.engine, err = newDecisionEngine(rt.c, rt.plan, rt.combo)
@@ -532,7 +532,7 @@ func (rt *replayRun) begin(ctx context.Context, rd *round) (err error) {
 	now := batch.AtMS
 	sourceGrid := int64(0)
 	if rt.c.SourceEventDecisions {
-		sourceGrid, err = sourceDecisionGrid(rt.c, batch)
+		sourceGrid, err = sourceDecisionGrid(rt.c.Factor.Source, rt.c.Factor.TimeFrame, batch)
 		if err != nil {
 			return err
 		}

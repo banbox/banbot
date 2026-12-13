@@ -21,31 +21,51 @@ func CloneConfig(c Config) (Config, error) {
 	if _, err := json.Marshal(c); err != nil {
 		return Config{}, err
 	}
-	c.Chunks = slices.Clone(c.Chunks)
+	c.InputConfig = c.InputConfig.clone()
+	c.DecisionConfig = c.DecisionConfig.clone()
+	c.AccountConfig = c.AccountConfig.clone()
+	c.OutputConfig = c.OutputConfig.clone()
+	return c, nil
+}
+
+func (in InputConfig) clone() InputConfig {
+	in.Chunks = slices.Clone(in.Chunks)
 	// CloneSnapshotSpec canonicalizes universe lists, which belongs to snapshot
 	// evaluation rather than this configuration ownership boundary.
-	c.Snapshot.Universe.Investable = slices.Clone(c.Snapshot.Universe.Investable)
-	c.Snapshot.Universe.Reference = slices.Clone(c.Snapshot.Universe.Reference)
-	c.Snapshot.Universe.Tradable = slices.Clone(c.Snapshot.Universe.Tradable)
-	c.Snapshot.Universe.Evaluation = slices.Clone(c.Snapshot.Universe.Evaluation)
-	c.Snapshot.Universe.Tracked = slices.Clone(c.Snapshot.Universe.Tracked)
-	c.Snapshot.SIDMap = maps.Clone(c.Snapshot.SIDMap)
-	c.Snapshot.Schemas = maps.Clone(c.Snapshot.Schemas)
-	c.Snapshot.SourceVersions = maps.Clone(c.Snapshot.SourceVersions)
-	if c.Expressions != nil {
-		spec := expr.CloneSpec(*c.Expressions)
-		c.Expressions = &spec
+	in.Snapshot.Universe.Investable = slices.Clone(in.Snapshot.Universe.Investable)
+	in.Snapshot.Universe.Reference = slices.Clone(in.Snapshot.Universe.Reference)
+	in.Snapshot.Universe.Tradable = slices.Clone(in.Snapshot.Universe.Tradable)
+	in.Snapshot.Universe.Evaluation = slices.Clone(in.Snapshot.Universe.Evaluation)
+	in.Snapshot.Universe.Tracked = slices.Clone(in.Snapshot.Universe.Tracked)
+	in.Snapshot.SIDMap = maps.Clone(in.Snapshot.SIDMap)
+	in.Snapshot.Schemas = maps.Clone(in.Snapshot.Schemas)
+	in.Snapshot.SourceVersions = maps.Clone(in.Snapshot.SourceVersions)
+	in.RollingUniverse = finputs.CloneRollingUniverseConfig(in.RollingUniverse)
+	return in
+}
+
+func (d DecisionConfig) clone() DecisionConfig {
+	if d.Expressions != nil {
+		spec := expr.CloneSpec(*d.Expressions)
+		d.Expressions = &spec
 	}
-	c.Combo = research.CloneComboSpec(c.Combo)
-	c.Manifest = research.CloneManifestSpec(c.Manifest)
-	c.RollingUniverse = finputs.CloneRollingUniverseConfig(c.RollingUniverse)
-	c.Execution.Instruments = maps.Clone(c.Execution.Instruments)
-	for sid, i := range c.Execution.Instruments {
+	d.Combo = research.CloneComboSpec(d.Combo)
+	return d
+}
+
+func (a AccountConfig) clone() AccountConfig {
+	a.Execution.Instruments = maps.Clone(a.Execution.Instruments)
+	for sid, i := range a.Execution.Instruments {
 		if i.Option != nil {
 			option := *i.Option
 			i.Option = &option
-			c.Execution.Instruments[sid] = i
+			a.Execution.Instruments[sid] = i
 		}
 	}
-	return c, nil
+	return a
+}
+
+func (o OutputConfig) clone() OutputConfig {
+	o.Manifest = research.CloneManifestSpec(o.Manifest)
+	return o
 }

@@ -221,9 +221,6 @@ func TestRepositoryContractEventsPostingsCheckpoints(t *testing.T) {
 			if err := r.InsertPosting(store.PostingRow{EventID: "e1", Kind: "ExchangeFill", Strategy: "a", Lot: "l", Quantity: 3, Cash: dnum.NewFromInt(-30), AtMS: 9}); err != nil {
 				return err
 			}
-			if err := r.InsertPosting(store.PostingRow{EventID: "missing", Kind: "x"}); err == nil {
-				t.Fatal("posting for unknown event accepted")
-			}
 			if at, _ := r.LotEntryAt("a", "l", true); at != 9 {
 				t.Fatal("entry at", at)
 			}
@@ -352,6 +349,206 @@ func TestRepositoryContractCanceledContext(t *testing.T) {
 			return nil
 		})
 		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestRepositoryContractPostingForUnknownEventFailsTheTransaction: the SQLite repository defers postings to the
+// end of the transaction, so the contract is that the transaction fails (at the call or at its end), never that
+// the error is immediate.
+func TestRepositoryContractPostingForUnknownEventFailsTheTransaction(t *testing.T) {
+	eachRepository(t, func(t *testing.T, s *store.Store) {
+		err := s.Commit(context.Background(), func(tx *store.StoreTxn) error {
+			return tx.Repo.InsertPosting(store.PostingRow{EventID: "missing", Kind: "x"})
+		})
+		if err == nil {
+			t.Fatal("posting for unknown event committed")
+		}
+	})
+}
+
+// TestRepositoryContractReadsSeeEarlierWritesOfTheTransaction interleaves every deferred write with the reads
+// that could observe it; both implementations must answer as if each write had run immediately, and a rolled
+// back transaction must leave nothing behind.
+func TestRepositoryContractReadsSeeEarlierWritesOfTheTransaction(t *testing.T) {
+	eachRepository(t, func(t *testing.T, s *store.Store) {
+		ctx := context.Background()
+		boom := errors.New("boom")
+		body := func(tx *store.StoreTxn, finish error) error {
+			r := tx.Repo
+			if err := r.InsertPlan("p", 1, "{}"); err != nil {
+				return err
+			}
+			if err := r.EnsureIntent("i", "p", "def", "run"); err != nil {
+				return err
+			}
+			if err := r.InsertPlanMembership("p", "i"); err != nil {
+				return err
+			}
+			if err := r.InsertOrder("o1", "p", "{}", "c1", ledger.OrderPrepared); err != nil {
+				return err
+			}
+			if err := r.InsertAllocation(store.AllocationRow{OrderID: "o1", ID: "al", IntentID: "i", Strategy: "a", Lot: "l", Steps: 5}); err != nil {
+				return err
+			}
+			// order setters, then readers of the columns they touch
+			if err := r.SetOrderState("o1", ledger.OrderAcknowledged); err != nil {
+				return err
+			}
+			if ids, _ := r.OrderIDsByState(ledger.OrderAcknowledged); len(ids) != 1 {
+				t.Fatal("state not visible to a state query", ids)
+			}
+			if err := r.SetOrderExchangeID("o1", "x1"); err != nil {
+				return err
+			}
+			if id, err := r.FindVenueOrder("", "x1"); err != nil || id != "o1" {
+				t.Fatal("exchange id not visible to a venue lookup", id, err)
+			}
+			if err := r.SetFillHighwater("o1", 2, dnum.NewFromInt(1), dnum.NewFromInt(20), "incremental"); err != nil {
+				return err
+			}
+			if err := r.SetOrderAttempt("o1", 3, "7"); err != nil {
+				return err
+			}
+			row, err := r.Order("o1")
+			if err != nil || row.State != ledger.OrderAcknowledged || row.ExchangeID != "x1" || row.Filled != 2 || row.Attempt != 3 || row.Generation != 7 || !row.Cost.Equal(dnum.NewFromInt(20)) {
+				t.Fatalf("order row %+v %v", row, err)
+			}
+			if mode, _ := r.OrderReportMode("o1"); mode != "incremental" {
+				t.Fatal("report mode", mode)
+			}
+			if err := r.SetOrderState("missing", ledger.OrderFilled); err != nil {
+				t.Fatal("setter of a missing order must be a no-op", err)
+			}
+			if err := r.AddAllocationFilled("o1", "al", 2); err != nil {
+				return err
+			}
+			if n, _ := r.AllocationFilled("o1", "al"); n != 2 {
+				t.Fatal("allocation filled", n)
+			}
+			if n, _ := r.IntentReserved("i"); n != 3 {
+				t.Fatal("reserved must see the buffered order state and allocation", n)
+			}
+			// account cash and event checkpoints
+			if err := r.InsertEvent("ev1", "K", "{}"); err != nil {
+				return err
+			}
+			if err := r.InsertEvent("ev2", "K", "{}"); err != nil {
+				return err
+			}
+			if err := r.SetAccountCash(dnum.NewFromInt(3)); err != nil {
+				return err
+			}
+			if err := r.StampEventCheckpoint("ev1"); err != nil {
+				return err
+			}
+			if err := r.SetAccountCash(dnum.NewFromInt(4)); err != nil {
+				return err
+			}
+			if err := r.StampEventCheckpoint("ev2"); err != nil {
+				return err
+			}
+			if cash, _ := r.AccountCash(); !cash.Equal(dnum.NewFromInt(4)) {
+				t.Fatal("account cash", cash)
+			}
+			if events, _ := r.CommittedEvents(0, 10); len(events) != 2 || events[0].ID != "ev1" || events[0].Checkpoint != 1 || events[1].Checkpoint != 2 {
+				t.Fatalf("stamped events %+v", events)
+			}
+			if acc, _ := r.AccountRow(); !acc.Cash.Equal(dnum.NewFromInt(4)) || acc.Checkpoint != 2 {
+				t.Fatalf("account row %+v", acc)
+			}
+			// strategy rows
+			if _, err := r.StrategyCash("a"); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal("absent strategy", err)
+			}
+			if err := r.SetStrategyTotals("a", dnum.NewFromInt(9), dnum.NewFromInt(9)); err != nil {
+				t.Fatal("totals of an absent strategy must be a no-op", err)
+			}
+			if err := r.PutStrategyCash("a", dnum.NewFromInt(5)); err != nil {
+				return err
+			}
+			if err := r.SetStrategyTotals("a", dnum.NewFromInt(1), dnum.NewFromInt(2)); err != nil {
+				return err
+			}
+			if cashes, _ := r.StrategyCashes(); len(cashes) != 1 || !cashes[0].Cash.Equal(dnum.NewFromInt(5)) {
+				t.Fatalf("strategy cashes %+v", cashes)
+			}
+			if fee, fund, _ := r.StrategyTotals("a"); !fee.Equal(dnum.NewFromInt(1)) || !fund.Equal(dnum.NewFromInt(2)) {
+				t.Fatal("strategy totals", fee, fund)
+			}
+			if err := r.InsertStrategy("a", dnum.Zero); err == nil {
+				t.Fatal("InsertStrategy accepted an existing strategy")
+			}
+			// postings in call order, readable by event and by lot
+			for i, ev := range []string{"ev1", "ev2", "ev1"} {
+				if err := r.InsertPosting(store.PostingRow{EventID: ev, Kind: "ExchangeFill", Strategy: "a", Lot: "l", Quantity: int64(i + 1), AtMS: int64(10 + i)}); err != nil {
+					return err
+				}
+			}
+			if ps, _ := r.EventPostings("ev1"); len(ps) != 2 || ps[0].Quantity != 1 || ps[1].Quantity != 3 {
+				t.Fatalf("postings of ev1 %+v", ps)
+			}
+			if n, _ := r.LotEntrySteps("a", "l", true); n != 6 {
+				t.Fatal("lot entry steps", n)
+			}
+			// strategy checkpoints: later write wins, readable at once, visible to paging
+			if err := r.PutStrategyCheckpoint("a", "n/1", `{"v":1}`); err != nil {
+				return err
+			}
+			if err := r.PutStrategyCheckpoint("a", "n/1", `{"v":2}`); err != nil {
+				return err
+			}
+			if err := r.PutStrategyCheckpoint("a", "n/2", `{"v":3}`); err != nil {
+				return err
+			}
+			if p, err := r.StrategyCheckpoint("a", "n/1"); err != nil || p != `{"v":2}` {
+				t.Fatal("checkpoint read", p, err)
+			}
+			if page, _ := r.StrategyCheckpointPage("a", "n/", "", 10); len(page) != 2 || page[0].Payload != `{"v":2}` {
+				t.Fatalf("checkpoint page %+v", page)
+			}
+			return finish
+		}
+		if err := s.Commit(ctx, func(tx *store.StoreTxn) error { return body(tx, boom) }); !errors.Is(err, boom) {
+			t.Fatal(err)
+		}
+		err := s.Commit(ctx, func(tx *store.StoreTxn) error {
+			if acc, _ := tx.Repo.AccountRow(); !acc.Cash.IsZero() || acc.Checkpoint != 0 {
+				t.Fatalf("rolled back account visible %+v", acc)
+			}
+			if _, err := tx.Repo.Order("o1"); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal("rolled back order visible", err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Commit(ctx, func(tx *store.StoreTxn) error { return body(tx, nil) }); err != nil {
+			t.Fatal(err)
+		}
+		// the committed state is what a fresh transaction (and, for SQLite, a fresh read snapshot) sees
+		check := func(tx *store.StoreTxn) error {
+			row, err := tx.Repo.Order("o1")
+			if err != nil || row.State != ledger.OrderAcknowledged || row.Filled != 2 || row.ExchangeID != "x1" {
+				t.Fatalf("committed order %+v %v", row, err)
+			}
+			if acc, _ := tx.Repo.AccountRow(); !acc.Cash.Equal(dnum.NewFromInt(4)) || acc.Checkpoint != 2 {
+				t.Fatalf("committed account %+v", acc)
+			}
+			if fee, _, _ := tx.Repo.StrategyTotals("a"); !fee.Equal(dnum.NewFromInt(1)) {
+				t.Fatal("committed totals", fee)
+			}
+			if ps, _ := tx.Repo.EventPostings("ev2"); len(ps) != 1 {
+				t.Fatal("committed postings", ps)
+			}
+			if p, _ := tx.Repo.StrategyCheckpoint("a", "n/1"); p != `{"v":2}` {
+				t.Fatal("committed checkpoint", p)
+			}
+			return nil
+		}
+		if err := s.ReadRecord(ctx, check); err != nil {
 			t.Fatal(err)
 		}
 	})

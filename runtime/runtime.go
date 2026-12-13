@@ -834,7 +834,7 @@ func (r *Runtime) Scheduler() sched.Scheduler {
 	return r.Cron
 }
 
-// OnClose registers a low-frequency lifecycle hook. Hooks run once after the
+// OnClose registers a low-frequency lifecycle hook. Hooks run once, last registered first, after the
 // runtime cancellation signal is published and before owned state is reset.
 // A hook registered after shutdown runs immediately.
 func (r *Runtime) OnClose(call func()) {

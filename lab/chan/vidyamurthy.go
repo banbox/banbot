@@ -2,10 +2,13 @@ package chanlab
 
 import (
 	"errors"
-	"gonum.org/v1/gonum/mat"
 	"math"
 	"math/rand/v2"
 	"sort"
+
+	"gonum.org/v1/gonum/mat"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type DurationPopulation struct {
@@ -28,7 +31,7 @@ type LaggedSpreadFilter struct {
 type SpreadObservation struct{ Prediction, PredictionVariance, Filtered, Variance, SlopeWeight float64 }
 
 func NewLaggedSpreadFilter(lag int, processVariance, initialVariance, initialValue float64) (*LaggedSpreadFilter, error) {
-	if lag < 1 || lag > 64 || !finite(processVariance) || !finite(initialVariance) || !finite(initialValue) || processVariance < 0 || initialVariance <= 0 {
+	if lag < 1 || lag > 64 || !stats.IsFinite(processVariance) || !stats.IsFinite(initialVariance) || !stats.IsFinite(initialValue) || processVariance < 0 || initialVariance <= 0 {
 		return nil, errors.New("chan: invalid lagged-spread initialization")
 	}
 	n := lag + 1
@@ -67,7 +70,7 @@ func NewSourceLaggedSpreadFilter(lag int, processVariance, initialVariance, init
 }
 
 func (k *LaggedSpreadFilter) Observe(value, observationVariance float64) (SpreadObservation, error) {
-	if k == nil || !finite(value) || !finite(observationVariance) || observationVariance <= 0 {
+	if k == nil || !stats.IsFinite(value) || !stats.IsFinite(observationVariance) || observationVariance <= 0 {
 		return SpreadObservation{}, errors.New("chan: invalid lagged-spread observation")
 	}
 	n := len(k.means)
@@ -127,7 +130,7 @@ func (k *LaggedSpreadFilter) Observe(value, observationVariance float64) (Spread
 		}
 	}
 	innovationVariance := covariance[0][0] + observationVariance
-	if !finite(innovationVariance) || innovationVariance <= 0 {
+	if !stats.IsFinite(innovationVariance) || innovationVariance <= 0 {
 		return SpreadObservation{}, errors.New("chan: lagged-spread prediction overflow")
 	}
 	gain := covariance[0][0] / innovationVariance
@@ -137,7 +140,7 @@ func (k *LaggedSpreadFilter) Observe(value, observationVariance float64) (Spread
 		if i == 0 {
 			next[i] += gain * (value - prior[0])
 		}
-		if !finite(next[i]) {
+		if !stats.IsFinite(next[i]) {
 			return SpreadObservation{}, errors.New("chan: lagged-spread update overflow")
 		}
 	}
@@ -153,7 +156,7 @@ func (k *LaggedSpreadFilter) Observe(value, observationVariance float64) (Spread
 			} else if i == 0 || j == 0 {
 				updated[i][j] *= 1 - gain
 			}
-			if !finite(updated[i][j]) {
+			if !stats.IsFinite(updated[i][j]) {
 				return SpreadObservation{}, errors.New("chan: lagged-spread covariance overflow")
 			}
 		}
@@ -170,7 +173,7 @@ func (k *LaggedSpreadFilter) Observe(value, observationVariance float64) (Spread
 // individually to estimate their population, not the sampling distribution of
 // an estimated median. Seed/draws/percentiles are explicit calibration choices.
 func BootstrapDurations(intervals []int, draws int, seed uint64, lower, upper float64) (DurationPopulation, error) {
-	if len(intervals) < 2 || draws < 2 || draws > 1000000 || !finite(lower) || !finite(upper) || lower < 0 || upper > 1 || lower >= .5 || upper <= .5 {
+	if len(intervals) < 2 || draws < 2 || draws > 1000000 || !stats.IsFinite(lower) || !stats.IsFinite(upper) || lower < 0 || upper > 1 || lower >= .5 || upper <= .5 {
 		return DurationPopulation{}, errors.New("chan: invalid duration bootstrap")
 	}
 	for _, v := range intervals {
@@ -216,7 +219,7 @@ func RegularizationHeel(counts, lambdas []float64) (RegularizationChoice, error)
 	curves := make([][]float64, len(lambdas))
 	xs := make([]float64, len(lambdas))
 	for i, l := range lambdas {
-		if !finite(l) || l <= 0 || i > 0 && l <= lambdas[i-1] {
+		if !stats.IsFinite(l) || l <= 0 || i > 0 && l <= lambdas[i-1] {
 			return choice, errors.New("chan: lambda grid must increase positively")
 		}
 		xs[i] = math.Log(l)
@@ -229,7 +232,7 @@ func RegularizationHeel(counts, lambdas []float64) (RegularizationChoice, error)
 			d := x - z[j]
 			choice.FitErrors[i] += d * d
 		}
-		if !finite(choice.FitErrors[i]) {
+		if !stats.IsFinite(choice.FitErrors[i]) {
 			return choice, errors.New("chan: regularization fit overflow")
 		}
 	}
@@ -269,7 +272,7 @@ func CompareCommonFactors(a, b []float64, covariance [][]float64) (CommonFactorP
 			return CommonFactorPair{}, errors.New("chan: ragged common-factor covariance")
 		}
 		for j, x := range row {
-			if !finite(x) || len(covariance[j]) != n || math.Abs(x-covariance[j][i]) > 1e-12*math.Max(1, math.Abs(x)) {
+			if !stats.IsFinite(x) || len(covariance[j]) != n || math.Abs(x-covariance[j][i]) > 1e-12*math.Max(1, math.Abs(x)) {
 				return CommonFactorPair{}, errors.New("chan: invalid common-factor covariance")
 			}
 			if j <= i {
@@ -288,7 +291,7 @@ func CompareCommonFactors(a, b []float64, covariance [][]float64) (CommonFactorP
 	}
 	aa, ab, bb := 0., 0., 0.
 	for i := range n {
-		if !finite(a[i]) || !finite(b[i]) {
+		if !stats.IsFinite(a[i]) || !stats.IsFinite(b[i]) {
 			return CommonFactorPair{}, errors.New("chan: nonfinite common-factor exposure")
 		}
 		for j := range n {
@@ -297,11 +300,11 @@ func CompareCommonFactors(a, b []float64, covariance [][]float64) (CommonFactorP
 			bb += b[i] * covariance[i][j] * b[j]
 		}
 	}
-	if aa <= 0 || bb <= 0 || !finite(aa) || !finite(ab) || !finite(bb) {
+	if aa <= 0 || bb <= 0 || !stats.IsFinite(aa) || !stats.IsFinite(ab) || !stats.IsFinite(bb) {
 		return CommonFactorPair{}, errors.New("chan: zero/overflowing factor variance")
 	}
 	rho := (ab / math.Sqrt(aa)) / math.Sqrt(bb)
-	if !finite(rho) || math.Abs(rho) > 1+1e-10 {
+	if !stats.IsFinite(rho) || math.Abs(rho) > 1+1e-10 {
 		return CommonFactorPair{}, errors.New("chan: invalid common-factor correlation")
 	}
 	rho = math.Max(-1, math.Min(1, rho))
@@ -324,7 +327,7 @@ func InterpolateMonotoneTail(counts []float64) ([]float64, error) {
 	}
 	out := append([]float64(nil), counts...)
 	for i, x := range counts {
-		if !finite(x) || x < 0 || i > 0 && x > counts[i-1] {
+		if !stats.IsFinite(x) || x < 0 || i > 0 && x > counts[i-1] {
 			return nil, errors.New("chan: tail counts must decrease")
 		}
 	}

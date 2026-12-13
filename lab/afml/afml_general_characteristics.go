@@ -3,6 +3,8 @@ package afml
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // LifecyclePeriod holds complete, received research valuations and executions
@@ -32,7 +34,7 @@ type GeneralCharacteristicsReport struct {
 // Explicit elapsed years avoids an invented trading-calendar annualization.
 func LifecycleGeneralCharacteristics(positionRows []PITScalar, periods []LifecyclePeriod, years float64, cutoffMS int64) (GeneralCharacteristicsReport, error) {
 	var out GeneralCharacteristicsReport
-	if len(positionRows) < 2 || len(positionRows) > 1000000 || len(periods) != len(positionRows)-1 || !afmlFinite(years) || years <= 0 || cutoffMS < 0 {
+	if len(positionRows) < 2 || len(positionRows) > 1000000 || len(periods) != len(positionRows)-1 || !stats.IsFinite(years) || years <= 0 || cutoffMS < 0 {
 		return out, errors.New("afml: invalid lifecycle general-characteristics bounds")
 	}
 	times, positions := make([]int64, len(positionRows)), make([]float64, len(positionRows))
@@ -54,7 +56,7 @@ func LifecycleGeneralCharacteristics(positionRows []PITScalar, periods []Lifecyc
 			return out, errors.New("afml: discontinuous or unavailable lifecycle period")
 		}
 		for _, v := range []float64{p.AUMDollars, p.GrossPositionDollars, p.TradedDollars, p.StrategyReturn, p.UnderlyingReturn} {
-			if !afmlFinite(v) {
+			if !stats.IsFinite(v) {
 				return out, errors.New("afml: nonfinite lifecycle period")
 			}
 		}
@@ -104,7 +106,7 @@ func LifecycleGeneralCharacteristics(positionRows []PITScalar, periods []Lifecyc
 		out.Holding.MeanMS = 0
 	}
 	for _, v := range []float64{out.AverageAUM, out.AverageDollarPosition, traded, out.Leverage, out.AnnualizedTurnover, out.BetsPerYear, out.UnderlyingCorrelation} {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return out, errors.New("afml: lifecycle metric overflow")
 		}
 	}
@@ -119,7 +121,7 @@ type EvaluatedCapacityPoint struct {
 // It cannot estimate execution costs or capacity beyond supplied scenarios and
 // never interpolates an untested AUM. All evaluated points must be received.
 func EvaluatedCapacity(points []EvaluatedCapacityPoint, target float64, cutoffMS int64) (aum float64, valid bool, err error) {
-	if len(points) == 0 || len(points) > 1000000 || !afmlFinite(target) || cutoffMS < 0 {
+	if len(points) == 0 || len(points) > 1000000 || !stats.IsFinite(target) || cutoffMS < 0 {
 		return 0, false, errors.New("afml: invalid evaluated capacity frontier")
 	}
 	for _, p := range points {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -22,15 +24,15 @@ func FixedHorizonLabels(prices []float64, starts []int, horizon int, threshold [
 	}
 	out := make([]FixedHorizonResult, len(starts))
 	for i, s := range starts {
-		if s < 0 || s >= len(prices) || horizon > len(prices)-1-s || !afmlFinite(threshold[i]) || threshold[i] < 0 {
+		if s < 0 || s >= len(prices) || horizon > len(prices)-1-s || !stats.IsFinite(threshold[i]) || threshold[i] < 0 {
 			return nil, errors.New("afml: unresolved/invalid fixed horizon")
 		}
 		end := s + horizon
-		if !afmlFinite(prices[s]) || prices[s] <= 0 || !afmlFinite(prices[end]) || prices[end] <= 0 {
+		if !stats.IsFinite(prices[s]) || prices[s] <= 0 || !stats.IsFinite(prices[end]) || prices[end] <= 0 {
 			return nil, errors.New("afml: invalid endpoint price")
 		}
 		r := prices[end]/prices[s] - 1
-		if !afmlFinite(r) {
+		if !stats.IsFinite(r) {
 			return nil, errors.New("afml: label return overflow")
 		}
 		label := 0
@@ -55,7 +57,7 @@ type MulticlassReport struct {
 // Log-loss clips each mass then renormalizes, as sklearn log_loss does.
 func MulticlassClassification(labels, classes []int, probabilities [][]float64, weights []float64, epsilon float64) (MulticlassReport, error) {
 	r := MulticlassReport{Classes: append([]int(nil), classes...)}
-	if len(labels) == 0 || len(labels) != len(probabilities) || (weights != nil && len(weights) != len(labels)) || len(classes) < 2 || !afmlFinite(epsilon) || epsilon <= 0 || epsilon >= .5 {
+	if len(labels) == 0 || len(labels) != len(probabilities) || (weights != nil && len(weights) != len(labels)) || len(classes) < 2 || !stats.IsFinite(epsilon) || epsilon <= 0 || epsilon >= .5 {
 		return r, errors.New("afml: invalid multiclass score")
 	}
 	lookup := map[int]int{}
@@ -77,13 +79,13 @@ func MulticlassClassification(labels, classes []int, probabilities [][]float64, 
 		if weights != nil {
 			w = weights[i]
 		}
-		if !afmlFinite(w) || w < 0 {
+		if !stats.IsFinite(w) || w < 0 {
 			return r, errors.New("afml: invalid score weight")
 		}
 		best := 0
 		sum, clipped := 0., 0.
 		for j, p := range probabilities[i] {
-			if !afmlFinite(p) || p < 0 || p > 1 {
+			if !stats.IsFinite(p) || p < 0 || p > 1 {
 				return r, errors.New("afml: invalid probability")
 			}
 			sum += p
@@ -102,7 +104,7 @@ func MulticlassClassification(labels, classes []int, probabilities [][]float64, 
 		}
 		loss -= w * math.Log(math.Max(epsilon, math.Min(1-epsilon, probabilities[i][target]))/clipped)
 	}
-	if total <= 0 || !afmlFinite(total) || !afmlFinite(loss) {
+	if total <= 0 || !stats.IsFinite(total) || !stats.IsFinite(loss) {
 		return r, errors.New("afml: invalid score mass")
 	}
 	r.Accuracy = correct / total
@@ -121,7 +123,7 @@ func PurgedClassificationScores(spans []stat.EventSpan, labels, classes []int, w
 		return nil, errors.New("afml: invalid purged scorer")
 	}
 	for _, w := range weights {
-		if !afmlFinite(w) || w < 0 {
+		if !stats.IsFinite(w) || w < 0 {
 			return nil, errors.New("afml: invalid CV weights")
 		}
 	}
@@ -143,7 +145,7 @@ func PurgedClassificationScores(spans []stat.EventSpan, labels, classes []int, w
 			}
 			mass += tw[j]
 		}
-		if mass <= 0 || !afmlFinite(mass) {
+		if mass <= 0 || !stats.IsFinite(mass) {
 			return nil, errors.New("afml: fold training mass invalid")
 		}
 		p, err := fit(append([]int(nil), s.Train...), append([]int(nil), s.Test...), tw, append([]int(nil), classes...))

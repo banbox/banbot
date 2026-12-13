@@ -241,7 +241,12 @@ func (s *Scheduler) runOptimize(task *ormu.Task, lease *Lease) error {
 	return cmd.Wait()
 }
 
-func (s *Scheduler) optimizeCommand(exe, dir string, launch OptimizeLaunch) (*exec.Cmd, error) {
+// WorkbenchSpecFile is the file of an optimization task directory that holds its workbench settings.
+const WorkbenchSpecFile = "workbench.json"
+
+// OptimizeArgv is the complete argument list of an optimization worker: the stored arguments, the task's
+// configuration and results paths, and `--workbench-spec @file` naming the settings file it writes to dir.
+func OptimizeArgv(dir string, launch OptimizeLaunch) ([]string, error) {
 	results := filepath.Join(dir, ResultsDir)
 	args, err := tasks.OptimizeRunArgs(launch.Args, filepath.Join(dir, "config.yml"), results)
 	if err != nil {
@@ -252,8 +257,23 @@ func (s *Scheduler) optimizeCommand(exe, dir string, launch OptimizeLaunch) (*ex
 	if err != nil {
 		return nil, err
 	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	specPath := filepath.Join(dir, WorkbenchSpecFile)
+	if err := os.WriteFile(specPath, settings, 0600); err != nil {
+		return nil, err
+	}
+	return append(args, "--workbench-spec", "@"+specPath), nil
+}
+
+func (s *Scheduler) optimizeCommand(exe, dir string, launch OptimizeLaunch) (*exec.Cmd, error) {
+	args, err := OptimizeArgv(dir, launch)
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(s.deps.Ctx, exe, args...)
-	cmd.Env = append(os.Environ(), opt.WorkbenchEnv+"="+string(settings), "BanDataDir="+s.deps.DataDir(), "BanStratDir="+s.deps.StrategyDir())
+	cmd.Env = append(os.Environ(), "BanDataDir="+s.deps.DataDir(), "BanStratDir="+s.deps.StrategyDir())
 	ConfigureProcessTree(cmd)
 	return cmd, nil
 }

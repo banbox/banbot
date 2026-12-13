@@ -20,9 +20,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// WorkbenchEnv is the variable through which the dev Web server hands the workbench settings (WorkbenchOptions
-// as JSON) to a worker process. Only the entry layer reads it; every child process gets --workbench-spec.
-const WorkbenchEnv = "BANBOT_OPT_WORKBENCH"
 const TrialFileSuffix = ".trials.jsonl"
 const WindowFile = "windows.jsonl"
 const WorkbenchGridLimit = 256

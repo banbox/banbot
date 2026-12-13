@@ -179,12 +179,7 @@ func TestHistoricalCloseBoundariesPreserveLegacyAndSequenceInTime(t *testing.T) 
 }
 
 func TestBackTestLiteOptimizationLiquidationDoesNotStopLiveRuntime(t *testing.T) {
-	originalStopAll := core.StopAll
-	t.Cleanup(func() {
-		core.StopAll = originalStopAll
-	})
-	liveStopCalls := 0
-	core.StopAll = func() { liveStopCalls++ }
+	var liveStopCalls int
 	bt := &BackTestLite{
 		mode: ModeTrial,
 		dp:   newHistProviderForTest(t),

@@ -3,6 +3,8 @@ package afml
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type ETFBar struct {
@@ -33,7 +35,7 @@ func ETFTrick(bars []ETFBar, costs []float64) ([]ETFObservation, error) {
 	}
 	n := len(costs)
 	for _, cost := range costs {
-		if !afmlFinite(cost) || cost < 0 {
+		if !stats.IsFinite(cost) || cost < 0 {
 			return nil, errors.New("afml: invalid ETF transaction cost")
 		}
 	}
@@ -43,17 +45,17 @@ func ETFTrick(bars []ETFBar, costs []float64) ([]ETFObservation, error) {
 		}
 		gross := 0.
 		for i := 0; i < n; i++ {
-			if !afmlFinite(bar.Open[i]) || bar.Open[i] <= 0 || !afmlFinite(bar.Close[i]) || bar.Close[i] <= 0 || !afmlFinite(bar.PointValue[i]) || bar.PointValue[i] <= 0 || !afmlFinite(bar.Volume[i]) || bar.Volume[i] < 0 || !afmlFinite(bar.Carry[i]) {
+			if !stats.IsFinite(bar.Open[i]) || bar.Open[i] <= 0 || !stats.IsFinite(bar.Close[i]) || bar.Close[i] <= 0 || !stats.IsFinite(bar.PointValue[i]) || bar.PointValue[i] <= 0 || !stats.IsFinite(bar.Volume[i]) || bar.Volume[i] < 0 || !stats.IsFinite(bar.Carry[i]) {
 				return nil, errors.New("afml: invalid ETF source units")
 			}
 			if bar.Rebalance {
-				if !afmlFinite(bar.Allocation[i]) {
+				if !stats.IsFinite(bar.Allocation[i]) {
 					return nil, errors.New("afml: nonfinite ETF allocation")
 				}
 				gross += math.Abs(bar.Allocation[i])
 			}
 		}
-		if bar.Rebalance && (gross <= 0 || !afmlFinite(gross)) {
+		if bar.Rebalance && (gross <= 0 || !stats.IsFinite(gross)) {
 			return nil, errors.New("afml: empty ETF rebalance allocation")
 		}
 	}
@@ -88,7 +90,7 @@ func ETFTrick(bars []ETFBar, costs []float64) ([]ETFObservation, error) {
 				obs.BasketVolume = math.Min(obs.BasketVolume, current.Volume[i]/math.Abs(h))
 			}
 		}
-		if !afmlFinite(nav) || nav <= 0 || !afmlFinite(obs.RebalanceCost) || !afmlFinite(obs.SpreadCost) || !afmlFinite(obs.BasketVolume) {
+		if !stats.IsFinite(nav) || nav <= 0 || !stats.IsFinite(obs.RebalanceCost) || !stats.IsFinite(obs.SpreadCost) || !stats.IsFinite(obs.BasketVolume) {
 			return nil, errors.New("afml: exhausted/overflowed ETF investment or volume")
 		}
 		obs.NAV, obs.Holdings = nav, append([]float64(nil), holdings...)

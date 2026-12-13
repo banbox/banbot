@@ -36,7 +36,11 @@ func TestDashboardFactorPairsFollowsCurrentGeneration(t *testing.T) {
 	sub := &FactorLiveSubscription{runtime: rt, ctx: ctx}
 	generation := func(id string) *factorLiveGeneration {
 		return &factorLiveGeneration{sink: &factorsLiveSourceSink{consumers: []*factorLiveSourceSink{
-			{engine: &runner.Live{}, cfg: runner.Config{StrategyID: id}},
+			{engine: &runner.Live{}, cfg: runner.Config{
+				AccountConfig: runner.AccountConfig{
+					StrategyID: id,
+				},
+			}},
 		}}}
 	}
 	sub.current.Store(generation("first"))

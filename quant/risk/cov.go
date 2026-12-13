@@ -6,6 +6,8 @@ package risk
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // CovKind selects the covariance estimator.
@@ -46,12 +48,12 @@ func EstimateCovariance(returns [][]float64, opt CovOptions) (Covariance, error)
 	case CovSample, CovLedoitWolf:
 		shrinkage = 0
 	}
-	if len(returns) < 2 || len(returns[0]) == 0 || !finiteAll(shrinkage) || shrinkage < 0 || shrinkage > 1 {
+	if len(returns) < 2 || len(returns[0]) == 0 || !stats.IsFinite(shrinkage) || shrinkage < 0 || shrinkage > 1 {
 		return Covariance{}, errors.New("risk: invalid covariance inputs")
 	}
 	p := len(returns[0])
 	for _, row := range returns {
-		if len(row) != p || !finiteAll(row...) {
+		if len(row) != p || !stats.AllFinite(row...) {
 			return Covariance{}, errors.New("risk: invalid covariance row")
 		}
 	}
@@ -101,7 +103,7 @@ func shrunkMatrix(columns [][]float64, exponents []int, shrinkage float64, diago
 				value *= 1 - shrinkage
 			}
 			cov := math.Ldexp(value, exponents[i]+exponents[j])
-			if !finiteAll(cov) || (cov == 0 && value != 0) {
+			if !stats.IsFinite(cov) || (cov == 0 && value != 0) {
 				return nil, errors.New("risk: covariance not representable")
 			}
 			matrix[i][j], matrix[j][i] = cov, cov
@@ -154,20 +156,11 @@ func ledoitWolf(columns [][]float64, exponents []int) ([][]float64, float64, err
 	} else if sumVar > 0 {
 		lambda = 1
 	}
-	if !finiteAll(lambda) {
+	if !stats.IsFinite(lambda) {
 		return nil, 0, errors.New("risk: Ledoit-Wolf intensity not finite")
 	}
 	m, err := shrunkMatrix(columns, exponents, lambda, false)
 	return m, lambda, err
-}
-
-func finiteAll(values ...float64) bool {
-	for _, v := range values {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return false
-		}
-	}
-	return true
 }
 
 // CenterScaled replaces finite values with centered values in power-of-two

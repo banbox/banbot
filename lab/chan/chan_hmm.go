@@ -6,6 +6,8 @@ import (
 	"math/rand"
 	"runtime"
 	"sync"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // BinaryHMM has two hidden states and symbols 0 (down) and 1 (up). Initial
@@ -18,7 +20,7 @@ type BinaryHMM struct {
 
 func (m BinaryHMM) validate() error {
 	for _, row := range [][2]float64{m.Initial, m.Transition[0], m.Transition[1], m.Emission[0], m.Emission[1]} {
-		if !finite(row[0]) || !finite(row[1]) || row[0] < 0 || row[1] < 0 || math.Abs(row[0]+row[1]-1) > 1e-10 {
+		if !stats.IsFinite(row[0]) || !stats.IsFinite(row[1]) || row[0] < 0 || row[1] < 0 || math.Abs(row[0]+row[1]-1) > 1e-10 {
 			return fmt.Errorf("chan: invalid HMM probabilities")
 		}
 	}
@@ -31,12 +33,12 @@ func (m BinaryHMM) Update(prior [2]float64, symbol int) ([2]float64, float64, er
 	if err := m.validate(); err != nil {
 		return [2]float64{}, 0, err
 	}
-	if symbol < 0 || symbol > 1 || prior[0] < 0 || prior[1] < 0 || !finite(prior[0]) || !finite(prior[1]) || math.Abs(prior[0]+prior[1]-1) > 1e-10 {
+	if symbol < 0 || symbol > 1 || prior[0] < 0 || prior[1] < 0 || !stats.IsFinite(prior[0]) || !stats.IsFinite(prior[1]) || math.Abs(prior[0]+prior[1]-1) > 1e-10 {
 		return [2]float64{}, 0, fmt.Errorf("chan: invalid HMM observation/prior")
 	}
 	p := [2]float64{prior[0] * m.Emission[0][symbol], prior[1] * m.Emission[1][symbol]}
 	scale := p[0] + p[1]
-	if scale <= 0 || !finite(scale) {
+	if scale <= 0 || !stats.IsFinite(scale) {
 		return p, 0, fmt.Errorf("chan: impossible HMM observation")
 	}
 	p[0] /= scale
@@ -89,7 +91,7 @@ func FitBinaryHMM(symbols []int, s HMMFitSpec) (HMMFit, error) {
 // sequential while allowing the independent EM fits to run concurrently.
 // parallel=false is a test oracle for the original restart ordering.
 func fitBinaryHMMRestarts(symbols []int, s HMMFitSpec, parallel bool) (HMMFit, error) {
-	if len(symbols) < 4 || s.Restarts < 1 || s.Restarts > 100 || s.MaxIterations < 1 || s.MaxIterations > 100000 || !finite(s.Tolerance) || s.Tolerance <= 0 {
+	if len(symbols) < 4 || s.Restarts < 1 || s.Restarts > 100 || s.MaxIterations < 1 || s.MaxIterations > 100000 || !stats.IsFinite(s.Tolerance) || s.Tolerance <= 0 {
 		return HMMFit{}, fmt.Errorf("chan: invalid HMM fit specification")
 	}
 	for _, v := range symbols {

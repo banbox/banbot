@@ -4,6 +4,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/banbox/banbot/stats"
+
 	afml "github.com/banbox/banbot/lab/afml"
 )
 
@@ -55,7 +57,7 @@ func CalmarMAR(equity []afml.PITScalar, s GrowthDrawdownSpec) (GrowthDrawdownRep
 		if !afml.VisibleScalar(p, s.CutoffMS) {
 			return GrowthDrawdownReport{}, errors.New("chan: incomplete received NAV history")
 		}
-		if !finite(p.Value) || p.Value < 0 {
+		if !stats.IsFinite(p.Value) || p.Value < 0 {
 			return GrowthDrawdownReport{}, errors.New("chan: malformed visible NAV")
 		}
 		visible = append(visible, p)
@@ -106,7 +108,7 @@ func CalmarMAR(equity []afml.PITScalar, s GrowthDrawdownSpec) (GrowthDrawdownRep
 			out.CalmarUndefined = "zero three-year drawdown"
 		}
 	}
-	if !finite(out.MAR) || !finite(out.Calmar) {
+	if !stats.IsFinite(out.MAR) || !stats.IsFinite(out.Calmar) {
 		return GrowthDrawdownReport{}, errors.New("chan: growth/drawdown ratio overflow")
 	}
 	return out, nil

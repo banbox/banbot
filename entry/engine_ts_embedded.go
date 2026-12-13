@@ -48,7 +48,17 @@ func buildTimeSeriesLiveConfigs(spec *config.Spec) (map[string]runner.Config, er
 			if _, exists := result[account]; exists {
 				continue
 			}
-			c := runner.Config{AccountID: account, ExpiryMS: 60_000, FundingSource: "execution_funding"}
+			c := runner.Config{
+				AccountConfig: runner.AccountConfig{
+					AccountID: account,
+				},
+				DecisionConfig: runner.DecisionConfig{
+					ExpiryMS: 60_000,
+				},
+				InputConfig: runner.InputConfig{
+					FundingSource: "execution_funding",
+				},
+			}
 			c.Manifest.Costs.FundingPolicy, _ = accountExecutionFields(u, account)["funding_policy"].(string)
 			if err := applyAccountExecutionConfig(spec, account, &c.Execution); err != nil {
 				return nil, fmt.Errorf("time-series execution: account %s: %w", account, err)
@@ -180,7 +190,7 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 // runTimeSeriesExecutionAccount runs one embedded time-series account owner: plan (validation), assemble
 // (adapter, bridge, runtime options), launch, run.
 func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, startup runtimepkg.ShellStartupFunc) (result error) {
-	journal := openRobotLifecycle(snapshot, binding.Account)
+	journal := s.openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	plan, err := s.planTimeSeriesExecution(ctx, snapshot, c, &binding)
 	if err != nil {
