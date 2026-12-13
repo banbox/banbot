@@ -431,7 +431,7 @@ func (h *Access) accountToShow(ctx context.Context, sess *ormo.Queries, account 
 		if envReal {
 			taskName += "/" + account
 		}
-		task, err := sess.FindTask(context.Background(), ormo.FindTaskParams{
+		task, err := sess.FindTask(ctx, ormo.FindTaskParams{
 			Mode: runMode,
 			Name: taskName,
 		})
