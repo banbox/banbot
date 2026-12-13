@@ -91,7 +91,7 @@ type State struct {
 	jobsMu         sync.RWMutex
 	infoJobsMu     sync.RWMutex
 	policyMu       sync.Mutex
-	policyFilters  map[string][]goods.IFilter
+	policyFilters  map[string][]goods.Filter
 	refineMu       sync.RWMutex
 	refineTF       map[string]map[string]string
 	strategyRefine map[string]any
@@ -146,7 +146,7 @@ func NewState() *State {
 		AccOdSubs:           make(map[string][]strat.FnOdChange),
 		AccFailOpens:        make(map[string]map[string]int),
 		cacheStrats:         make(map[string]*strat.TradeStrat),
-		policyFilters:       make(map[string][]goods.IFilter),
+		policyFilters:       make(map[string][]goods.Filter),
 		refineTF:            make(map[string]map[string]string),
 		strategyRefine:      make(map[string]any),
 		accountPeakEquities: make(map[string]float64),
@@ -634,7 +634,7 @@ func (s *State) ensureMaps() {
 		s.factories = strat.SnapshotStrategyFactories()
 	}
 	if s.policyFilters == nil {
-		s.policyFilters = make(map[string][]goods.IFilter)
+		s.policyFilters = make(map[string][]goods.Filter)
 	}
 	if s.refineTF == nil {
 		s.refineTF = make(map[string]map[string]string)
@@ -686,7 +686,7 @@ func (s *State) Reset() {
 	s.cacheMu.Unlock()
 	s.infoJobsMu.Lock()
 	s.policyMu.Lock()
-	s.policyFilters = make(map[string][]goods.IFilter)
+	s.policyFilters = make(map[string][]goods.Filter)
 	s.policyMu.Unlock()
 	s.refineMu.Lock()
 	s.refineTF = make(map[string]map[string]string)

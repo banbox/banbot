@@ -4,9 +4,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"

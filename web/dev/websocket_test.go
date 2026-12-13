@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/dev/common"
 
 	devws "github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
@@ -35,7 +36,7 @@ func dialDevWs(t *testing.T, server *DevServer) *websocket.Conn {
 		<-serverDone
 	})
 	deadline := time.Now().Add(2 * time.Second)
-	for server.wsHub.Clients() == 0 {
+	for server.WsHub.Clients() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("websocket client was not admitted")
 		}
@@ -56,7 +57,7 @@ func TestPublishWSConcurrentAndNeverBlocksOnAStalledClient(t *testing.T) {
 		go func() {
 			defer writers.Done()
 			for j := 0; j < 8; j++ {
-				server.publishWS(base.ErrorTopic.Frame(payload))
+				server.PublishWS(base.ErrorTopic.Frame(payload))
 			}
 		}()
 	}
@@ -74,7 +75,7 @@ func TestPublishWSConcurrentAndNeverBlocksOnAStalledClient(t *testing.T) {
 func TestStatusRequestAndBroadcast(t *testing.T) {
 	server := newDevServer(DevDeps{})
 	browser := dialDevWs(t, server)
-	server.SetStatus(ServerStatus{DirtyBin: true})
+	server.SetStatus(common.ServerStatus{DirtyBin: true})
 	if err := browser.WriteJSON(map[string]any{"action": "status", "id": "m1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestStatusRequestAndBroadcast(t *testing.T) {
 	if _, raw, err := browser.ReadMessage(); err != nil || string(raw) != `{"topic":"status","id":"m1","data":{"dirtyBin":true,"building":false}}` {
 		t.Fatalf("status reply: %v %s", err, raw)
 	}
-	server.publishBtProgress(7, 0.5)
+	server.PublishBtProgress(7, 0.5)
 	if _, raw, err := browser.ReadMessage(); err != nil || string(raw) != `{"topic":"btPrg","data":{"taskId":7,"progress":0.5}}` {
 		t.Fatalf("btPrg: %v %s", err, raw)
 	}
@@ -100,25 +101,25 @@ func TestDevServersIsolateStatusClientsAndStop(t *testing.T) {
 	firstBrowser := dialDevWs(t, first)
 	secondBrowser := dialDevWs(t, second)
 
-	first.SetStatus(ServerStatus{DirtyBin: true})
+	first.SetStatus(common.ServerStatus{DirtyBin: true})
 	first.BroadcastStatus()
 	_ = firstBrowser.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, payload, err := firstBrowser.ReadMessage(); err != nil || !strings.Contains(string(payload), `"dirtyBin":true`) {
 		t.Fatalf("first server did not receive its status: %v %s", err, payload)
 	}
-	if got := second.Status(); got != (ServerStatus{}) {
+	if got := second.Status(); got != (common.ServerStatus{}) {
 		t.Fatalf("second server inherited first server status: %+v", got)
 	}
 
 	first.Stop()
 	deadline := time.Now().Add(time.Second)
-	for first.wsHub.Clients() != 0 && time.Now().Before(deadline) {
+	for first.WsHub.Clients() != 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if first.wsHub.Clients() != 0 {
+	if first.WsHub.Clients() != 0 {
 		t.Fatal("stopping first server did not close its client")
 	}
-	second.publishHeavy("second", 1)
+	second.PublishHeavy("second", 1)
 	_ = secondBrowser.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, payload, err := secondBrowser.ReadMessage(); err != nil || !strings.Contains(string(payload), `"second"`) {
 		t.Fatalf("second server stopped with first: %v %s", err, payload)

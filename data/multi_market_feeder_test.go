@@ -31,10 +31,10 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 		MarketType:   banexg.MarketLinear,
 		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
 	}
-	if err := validateFeederRuntimeIdentity(strictDeps, perpSym); err != nil {
+	if err := ValidateFeederRuntimeIdentity(strictDeps, perpSym); err != nil {
 		t.Fatalf("primary linear symbol rejected: %v", err)
 	}
-	if err := validateFeederRuntimeIdentity(strictDeps, spotSym); err == nil || !strings.Contains(err.Error(), "does not match runtime") {
+	if err := ValidateFeederRuntimeIdentity(strictDeps, spotSym); err == nil || !strings.Contains(err.Error(), "does not match runtime") {
 		t.Fatalf("expected strict single-market feeder to reject spot symbol, got %v", err)
 	}
 
@@ -48,16 +48,16 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 	multiDeps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{}, "", ""), Symbols: multiSymbols, Markets: multiMarkets},
 	}
-	if err := validateFeederRuntimeIdentity(multiDeps, perpSym); err != nil {
+	if err := ValidateFeederRuntimeIdentity(multiDeps, perpSym); err != nil {
 		t.Fatalf("multi-market feeder rejected linear symbol: %v", err)
 	}
-	if err := validateFeederRuntimeIdentity(multiDeps, spotSym); err != nil {
+	if err := ValidateFeederRuntimeIdentity(multiDeps, spotSym); err != nil {
 		t.Fatalf("multi-market feeder rejected opted-in spot symbol: %v", err)
 	}
-	if err := validateFeederRuntimeIdentity(multiDeps, invSym); err == nil {
+	if err := ValidateFeederRuntimeIdentity(multiDeps, invSym); err == nil {
 		t.Fatal("multi-market feeder accepted unconfigured inverse symbol")
 	}
-	if err := validateFeederRuntimeIdentity(multiDeps, foreignSym); err == nil {
+	if err := ValidateFeederRuntimeIdentity(multiDeps, foreignSym); err == nil {
 		t.Fatal("multi-market feeder accepted foreign exchange symbol")
 	}
 }
@@ -74,12 +74,12 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 	}
 	var created, warmed []string
 	p := &FeederSet{
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Symbols: symbols},
 		},
-		holders: make(map[int32]IDataFeeder),
-		wsSubs:  engine.NewState().WsJobs(nil),
-		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
+		Holders: make(map[int32]IDataFeeder),
+		WsSubs:  engine.NewState().WsJobs(nil),
+		NewFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			created = append(created, ins.Scope)
 			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil
 		},
@@ -89,23 +89,23 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(holds) != 2 || len(sinceMap) != 2 || len(p.holderSnapshot()) != 2 {
-		t.Fatalf("holders=%d since=%v snapshot=%d, want two of each", len(holds), sinceMap, len(p.holderSnapshot()))
+	if len(holds) != 2 || len(sinceMap) != 2 || len(p.HolderSnapshot()) != 2 {
+		t.Fatalf("holders=%d since=%v snapshot=%d, want two of each", len(holds), sinceMap, len(p.HolderSnapshot()))
 	}
 	if !slices.Equal(created, []string{"venue_a", "venue_b"}) || !slices.Equal(warmed, []string{"AAA:7", "AAA:5"}) {
 		t.Fatalf("created=%v warmed=%v, want sid order venue_a, venue_b", created, warmed)
 	}
-	holdA, okA := p.getHolder(insA.ID)
-	holdB, okB := p.getHolder(insB.ID)
-	if !okA || !okB || holdA == holdB || holdA.getSid() != insA.ID || holdB.getSid() != insB.ID {
+	holdA, okA := p.GetHolder(insA.ID)
+	holdB, okB := p.GetHolder(insB.ID)
+	if !okA || !okB || holdA == holdB || holdA.GetSid() != insA.ID || holdB.GetSid() != insB.ID {
 		t.Fatalf("holders are not kept apart per sid: %v %v", holdA, holdB)
 	}
 	// dropping one market's instrument leaves the other's holder in place
 	p.UnSubPairs(insA.ID)
-	if _, ok := p.getHolder(insA.ID); ok {
+	if _, ok := p.GetHolder(insA.ID); ok {
 		t.Fatal("UnSubPairs kept the holder of the removed sid")
 	}
-	if _, ok := p.getHolder(insB.ID); !ok {
+	if _, ok := p.GetHolder(insB.ID); !ok {
 		t.Fatal("UnSubPairs removed the holder of the other market's sid")
 	}
 	// delOther: a subscription of one sid drops the other
@@ -121,7 +121,7 @@ func TestHistoricalWarmupDispatchesMixedMarketsInCloseOrder(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))},
 	}
-	provider := &FeederSet{deps: deps}
+	provider := &FeederSet{Deps: deps}
 	var closed []int64
 	makeFeeder := func(kind string) *DBSeriesFeeder {
 		return &DBSeriesFeeder{SeriesFeeder: SeriesFeeder{Feeder: Feeder{
@@ -131,7 +131,7 @@ func TestHistoricalWarmupDispatchesMixedMarketsInCloseOrder(t *testing.T) {
 	}
 	primary := makeFeeder(orm.KindPerp)
 	reference := makeFeeder(orm.KindSpot)
-	replay := provider.collectMarketWarmupCallbacks([]*WarmJob{{hold: primary}, {hold: reference}}, initial)
+	replay := provider.CollectMarketWarmupCallbacks([]*WarmJob{{Hold: primary}, {Hold: reference}}, initial)
 	primary.CallBack(&orm.DataSeries{EndMS: 180_000})
 	primary.CallBack(&orm.DataSeries{EndMS: 240_000})
 	reference.CallBack(&orm.DataSeries{EndMS: 120_000})

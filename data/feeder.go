@@ -2,13 +2,10 @@ package data
 
 import (
 	"cmp"
-	"context"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/cliui"
@@ -18,16 +15,17 @@ import (
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/stats"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
 
 type FnDataSeries = func(evt *orm.DataSeries)
+
 type FuncEnvEnd = func(evt *orm.DataSeries)
+
 type FuncAdjEvent = func(evt *orm.AdjEvent)
+
 type FnGetInt64 = func() int64
 
 /*
@@ -49,35 +47,35 @@ LiveFeeder requires preheating for both new trading pairs and new cycles; HistFe
 */
 type Feeder struct {
 	*orm.Instrument
-	symbols    *orm.Catalog
-	deps       *RuntimeDeps
+	Symbols    *orm.Catalog
+	Deps       *RuntimeDeps
 	States     []*pipeline.BarAssembler
-	hour       *TfSeriesLoader
+	Hour       *TfSeriesLoader
 	CallBack   FnDataSeries
 	OnEnvEnd   FuncEnvEnd                   // A continuous series rolled to another contract: positions on the old one are closed first 连续合约换月，需先平仓
 	OnAdjEvent FuncAdjEvent                 // extra observer of adjustment events, after the strategy state handled them
-	tfBars     map[string][]*orm.DataSeries // warm-up cache per timeframe, adjusted with the current anchor
-	adjust     feederAdjust                 // read-time price adjustment, see feeder_adjust.go
+	TfBars     map[string][]*orm.DataSeries // warm-up cache per timeframe, adjusted with the current anchor
+	Adjust     FeederAdjust                 // read-time price adjustment, see feeder_adjust.go
 	// readWarm replaces the stored-bar read of the warm-up window (raw bars of tf ending before endMS, at most
 	// limit); nil reads the database.
-	readWarm func(tf string, endMS int64, limit int) ([]*orm.DataSeries, *errs.Error)
+	ReadWarm func(tf string, endMS int64, limit int) ([]*orm.DataSeries, *errs.Error)
 	// actionsAt replaces the corp_action read of an ex-date event; nil reads the database.
 	actionsAt func(sid int32, exMS int64) ([]*orm.CorpAction, error)
 	// readGap replaces the read of stored source bars [startMS, endMS) of tf that recovers a hole in the source
 	// stream; nil reads the database.
-	readGap            func(tf string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error)
-	isWarmUp           bool // Is it currently in preheating state? 当前是否预热状态
+	ReadGapFn          func(tf string, startMS, endMS int64) ([]*orm.DataSeries, *errs.Error)
+	IsWarmUp           bool // Is it currently in preheating state? 当前是否预热状态
 	coverage           *config.HistoricalCoverageConfig
-	readKlineFields    klineFieldReader
-	subscriptionFields map[string][]string
+	ReadKlineFields    klineFieldReader
+	SubscriptionFields map[string][]string
 	// limitBand/limitCols track whether the bars carry the price band of their family, see limit_gap.go.
 	limitBand int
 	limitCols []string
 	// mode holds the facts of the run that never change while bars flow, resolved once per feeder.
-	mode feedMode
+	Mode feedMode
 	// fieldPlans caches, per timeframe, whether bars need the stored-field enrichment pass.
 	fieldPlans map[string]*klineFieldPlan
-	envVal     barEnv // see env
+	envVal     BarEnv // see env
 }
 
 // feedMode is the run-constant part of the feeder's environment. It is resolved on first use (the first
@@ -85,24 +83,24 @@ type Feeder struct {
 // struct fields instead of walking RuntimeDeps (core flags, config view, market lookup).
 type feedMode struct {
 	ready     bool
-	backtest  bool
-	live      bool
+	Backtest  bool
+	Live      bool
 	reference bool // a back-test reference instrument outside the configured markets
 	timeRange *config.TimeTuple
 	// policy says how the assemblers of the feeder admit bars; ownsClock whether the feeder moves the simulated
 	// clock to the end of every bar it delivers (see feederPolicy).
-	policy    pipeline.Policy
+	Policy    pipeline.Policy
 	ownsClock bool
 }
 
-func (f *Feeder) feedMode() *feedMode {
-	m := &f.mode
+func (f *Feeder) FeedMode() *feedMode {
+	m := &f.Mode
 	if !m.ready {
-		d := f.deps
-		m.backtest, m.live = d.isBacktest(), d.isLive()
-		m.reference = m.backtest && d.IsReference(f.Instrument)
-		m.policy, m.ownsClock = feederPolicy(d, m.backtest, m.live, m.reference)
-		m.timeRange = d.timeRange()
+		d := f.Deps
+		m.Backtest, m.Live = d.IsBacktest(), d.IsLive()
+		m.reference = m.Backtest && d.IsReference(f.Instrument)
+		m.Policy, m.ownsClock = feederPolicy(d, m.Backtest, m.Live, m.reference)
+		m.timeRange = d.TimeRange()
 		m.ready = true
 	}
 	return m
@@ -120,10 +118,10 @@ type klineFieldPlan struct {
 // needEnrich reports whether bars of tf must go through the stored-field enrichment pass.
 func (f *Feeder) needEnrich(tf string) bool {
 	var ver uint64
-	if f.deps != nil && f.deps.Strategies != nil {
-		ver = f.deps.Strategies.InfoJobsVersion()
+	if f.Deps != nil && f.Deps.Strategies != nil {
+		ver = f.Deps.Strategies.InfoJobsVersion()
 	}
-	extra := f.subscriptionFields[tf]
+	extra := f.SubscriptionFields[tf]
 	plan := f.fieldPlans[tf]
 	if plan != nil && plan.ver == ver && slices.Equal(plan.extra, extra) {
 		return plan.need
@@ -136,19 +134,19 @@ func (f *Feeder) needEnrich(tf string) bool {
 		f.fieldPlans[tf] = plan
 	}
 	plan.ver, plan.extra = ver, slices.Clone(extra)
-	plan.need = klineFieldsNeedEnrich(f.deps, f.Instrument, tf, extra)
+	plan.need = klineFieldsNeedEnrich(f.Deps, f.Instrument, tf, extra)
 	return plan.need
 }
 
-func (f *Feeder) getStates() []*pipeline.BarAssembler {
+func (f *Feeder) GetStates() []*pipeline.BarAssembler {
 	return f.States
 }
 
-func (f *Feeder) getSymbol() string {
+func (f *Feeder) GetSymbol() string {
 	return f.Symbol
 }
 
-func (f *Feeder) getSid() int32 {
+func (f *Feeder) GetSid() int32 {
 	return f.ID
 }
 
@@ -172,8 +170,8 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	}
 	// New records are added to adds, existing ones are deleted from oldTfs, and stateMap retains all
 	// 新增的记录到adds中，已有的从oldTfs中删除，stateMap保留全部的
-	if f.deps.exchange() == nil {
-		f.deps.logger().Warn("runtime exchange is required", zap.String("ex", f.Scope))
+	if f.Deps.Venue() == nil {
+		f.Deps.Logger().Warn("runtime exchange is required", zap.String("ex", f.Scope))
 		return nil
 	}
 	adds := make([]string, 0, len(timeFrames))
@@ -212,13 +210,13 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	var newStates = colls.ValsOfMap(stateMap)
 	if len(newStates) == 0 {
 		f.States = nil
-		f.hour = nil
+		f.Hour = nil
 		return adds
 	}
 	// Sort all periods from small to large. The first one must be the least common multiple of all subsequent states, so that all subsequent states can be updated from the first one.
 	// 对所有周期从小到大排序，第一个必须是后续所有states的最小公倍数，以便能从第一个更新后续所有
 	slices.SortFunc(newStates, pipeline.Compare)
-	coarseTF, hourSecs := coarseTimeframe(f.Calendar(), newStates[0].TFSecs)
+	coarseTF, hourSecs := CoarseTimeframe(f.Calendar(), newStates[0].TFSecs)
 	maxTfSecs := newStates[len(newStates)-1].TFSecs
 	if maxTfSecs > hourSecs {
 		// 1h及以上k线，不应从小周期k线归集，否则会有差异，应直接使用数据库从交易所获取的。
@@ -248,45 +246,45 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 		}
 	}
 	if maxTfSecs >= hourSecs {
-		consumerTf := physicalConsumerTimeframe(newStates, coarseTF)
+		consumerTf := PhysicalConsumerTimeframe(newStates, coarseTF)
 		// 使用1h及以上周期数据，额外添加1h的loader
 		// 当使用DBSeriesFeeder时，如果最小周期是1h，应将f.hour置为nil
-		if f.hour == nil || f.hour.Timeframe != coarseTF {
-			f.hour = newTfSeriesLoader(f.deps, f.symbols, f.Instrument, coarseTF)
+		if f.Hour == nil || f.Hour.Timeframe != coarseTF {
+			f.Hour = NewTfSeriesLoader(f.Deps, f.Symbols, f.Instrument, coarseTF)
 		}
-		f.hour.allowPhysicalRead = consumerTf != ""
-		f.hour.physicalConsumerTimeframe = consumerTf
+		f.Hour.AllowPhysicalRead = consumerTf != ""
+		f.Hour.PhysicalConsumerTimeframe = consumerTf
 	} else {
-		f.hour = nil
+		f.Hour = nil
 	}
 	f.States = newStates
 	return adds
 }
 
-// coarseTimeframe is the stored timeframe the coarse loader of a feeder (Feeder.hour) reads, from which the
+// CoarseTimeframe is the stored timeframe the coarse loader of a feeder (Feeder.hour) reads, from which the
 // states of that length and longer are built instead of from the finest subscribed bars. Around the clock it is
 // 1h. On a session calendar the daily bars are stored as downloaded, so a feeder whose finest timeframe is a
 // day or longer reads 1d and never needs intraday history. A feeder that also has intraday timeframes keeps 1h
 // and resamples it by the calendar.
-func coarseTimeframe(cal *calendar.Calendar, minTFSecs int) (string, int) {
+func CoarseTimeframe(cal *calendar.Calendar, minTFSecs int) (string, int) {
 	if !cal.Full() && minTFSecs >= 86400 {
 		return "1d", 86400
 	}
 	return "1h", 3600
 }
 
-func (f *Feeder) coarseTF() (string, int) {
-	if f.hour != nil && f.hour.Timeframe != "" {
-		return f.hour.Timeframe, int(f.hour.TFMSecs / 1000)
+func (f *Feeder) CoarseTF() (string, int) {
+	if f.Hour != nil && f.Hour.Timeframe != "" {
+		return f.Hour.Timeframe, int(f.Hour.TFMSecs / 1000)
 	}
 	minSecs := 0
 	if len(f.States) > 0 {
 		minSecs = f.States[0].TFSecs
 	}
-	return coarseTimeframe(f.Calendar(), minSecs)
+	return CoarseTimeframe(f.Calendar(), minSecs)
 }
 
-func physicalConsumerTimeframe(states []*pipeline.BarAssembler, coarse ...string) string {
+func PhysicalConsumerTimeframe(states []*pipeline.BarAssembler, coarse ...string) string {
 	coarseTF := "1h"
 	if len(coarse) > 0 && coarse[0] != "" {
 		coarseTF = coarse[0]
@@ -317,7 +315,7 @@ bars 原始未复权的K线
 func (f *Feeder) onStateOhlcvs(state *pipeline.BarAssembler, rows []*orm.DataSeries, lastOk bool) []*orm.DataSeries {
 	finishRows, err := f.onStateOhlcvsWithErr(state, rows, lastOk)
 	if err != nil {
-		f.deps.logger().Error("fire kline callback fail", zap.String("pair", f.Symbol), zap.Error(err))
+		f.Deps.Logger().Error("fire kline callback fail", zap.String("pair", f.Symbol), zap.Error(err))
 	}
 	return finishRows
 }
@@ -337,10 +335,10 @@ func (f *Feeder) onStateOhlcvsWithErr(state *pipeline.BarAssembler, rows []*orm.
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	finishRows := state.Close(rows, lastOk, f.Calendar(), f.feedMode().policy)
+	finishRows := state.Close(rows, lastOk, f.Calendar(), f.FeedMode().Policy)
 	if len(finishRows) > 0 {
 		f.addTfKlines(state.TimeFrame, finishRows)
-		if err := f.fireCallBacks(state.TimeFrame, state.TFMS(), finishRows); err != nil {
+		if err := f.FireCallBacks(state.TimeFrame, state.TFMS(), finishRows); err != nil {
 			return finishRows, err
 		}
 	}
@@ -348,7 +346,7 @@ func (f *Feeder) onStateOhlcvsWithErr(state *pipeline.BarAssembler, rows []*orm.
 }
 
 func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgBar) ([]*orm.DataSeries, *errs.Error) {
-	rows, _ := f.tfBars[tf]
+	rows, _ := f.TfBars[tf]
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 	if len(rows) > 0 && f.Calendar().NextBar(tfMSecs, rows[len(rows)-1].TimeMS) == endMS {
 		// 缓存有，直接返回 (cached rows are already adjusted with the current anchor)
@@ -361,34 +359,34 @@ func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgB
 		}
 		return rows, nil
 	}
-	if f.readWarm != nil {
-		fetchedRows, err := f.readWarm(tf, endMS, limit)
+	if f.ReadWarm != nil {
+		fetchedRows, err := f.ReadWarm(tf, endMS, limit)
 		if err != nil {
 			return nil, err
 		}
-		fetchedRows = f.adjust.apply(fetchedRows)
-		f.tfBars[tf] = fetchedRows
+		fetchedRows = f.Adjust.Apply(fetchedRows)
+		f.TfBars[tf] = fetchedRows
 		return fetchedRows, nil
 	}
-	exchange := f.deps.exchange()
+	exchange := f.Deps.Venue()
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
 	}
-	sess, conn, err := f.deps.conn()
+	sess, conn, err := f.Deps.Conn()
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Release()
-	if f.symbols != nil {
-		sess = sess.WithSeriesCatalog(f.symbols)
+	if f.Symbols != nil {
+		sess = sess.WithSeriesCatalog(f.Symbols)
 	}
 	fetch := func() ([]*orm.DataSeries, *errs.Error) {
 		_, rows, fetchErr := sess.AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
-			f.deps.KlineOptions())
+			f.Deps.KlineOptions())
 		return rows, fetchErr
 	}
 	var fetchedRows []*orm.DataSeries
-	if cache := f.deps.windowCache(); cache != nil && f.deps.isBacktest() {
+	if cache := f.Deps.windowCache(); cache != nil && f.Deps.IsBacktest() {
 		fetchedRows, err = cache.Load(BarWindowKey{Sid: f.Instrument.ID, TF: tf, To: endMS, Limit: limit, Variant: "warm"}, fetch)
 	} else {
 		fetchedRows, err = fetch()
@@ -397,14 +395,14 @@ func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgB
 		return nil, err
 	}
 	// Stored bars are raw: adjust them with the feeder's anchor before they are cached or replayed.
-	fetchedRows = f.adjust.apply(fetchedRows)
-	f.tfBars[tf] = fetchedRows
+	fetchedRows = f.Adjust.Apply(fetchedRows)
+	f.TfBars[tf] = fetchedRows
 	return fetchedRows, nil
 }
 
 func (f *Feeder) addTfKlines(tf string, rows []*orm.DataSeries) {
-	olds, _ := f.tfBars[tf]
-	if f.feedMode().policy.Revisable {
+	olds, _ := f.TfBars[tf]
+	if f.FeedMode().Policy.Revisable {
 		for _, row := range rows {
 			index, exists := slices.BinarySearchFunc(olds, row.TimeMS, func(old *orm.DataSeries, timeMS int64) int {
 				return cmp.Compare(old.TimeMS, timeMS)
@@ -417,15 +415,15 @@ func (f *Feeder) addTfKlines(tf string, rows []*orm.DataSeries) {
 		}
 		rows = nil
 	}
-	numTACache := f.deps.numTACache()
+	numTACache := f.Deps.NumTACache()
 	if len(olds) > numTACache*2 {
 		olds = olds[len(olds)-numTACache*3/2:]
 	}
-	f.tfBars[tf] = append(olds, rows...)
+	f.TfBars[tf] = append(olds, rows...)
 }
 
-func (f *Feeder) fireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.DataSeries) *errs.Error {
-	isLive := f.feedMode().live
+func (f *Feeder) FireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.DataSeries) *errs.Error {
+	isLive := f.FeedMode().Live
 	pair := f.Symbol
 	for _, row := range rows {
 		if row == nil {
@@ -435,24 +433,24 @@ func (f *Feeder) fireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.Data
 	rows = f.filterHistoricalCoverageRows(timeFrame, rows)
 	if f.needEnrich(timeFrame) {
 		var err *errs.Error
-		rows, err = enrichStoredKlineFieldsWithRuntimeDepsAndReader(f.deps, f.Instrument, timeFrame, rows, f.readKlineFields, f.subscriptionFields[timeFrame])
+		rows, err = EnrichStoredKlineFieldsWithRuntimeDepsAndReader(f.Deps, f.Instrument, timeFrame, rows, f.ReadKlineFields, f.SubscriptionFields[timeFrame])
 		if err != nil {
-			f.deps.logger().Error("enrich stored kline fields fail", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Error(err))
+			f.Deps.Logger().Error("enrich stored kline fields fail", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Error(err))
 			return err
 		}
 	}
-	mode := f.feedMode()
-	backtest, timeRange := mode.backtest, mode.timeRange
+	mode := f.FeedMode()
+	backtest, timeRange := mode.Backtest, mode.timeRange
 	// A bar is known at its end: TimeMS + timeframe around the clock, the end of its last session otherwise.
 	cal := f.Calendar()
 	for _, row := range rows {
 		barEnd := cal.BarEnd(tfMSecs, row.TimeMS)
-		if mode.ownsClock && (!isLive || f.isWarmUp) {
-			f.deps.setTimeMS(barEnd)
+		if mode.ownsClock && (!isLive || f.IsWarmUp) {
+			f.Deps.SetTimeMS(barEnd)
 		}
 		evt := row.CloneWithExSymbol(f.Instrument)
 		evt.TimeFrame = timeFrame
-		isWarmUp := f.isWarmUp
+		isWarmUp := f.IsWarmUp
 		if !isWarmUp {
 			isWarmUp = backtest && timeRange != nil && barEnd <= timeRange.StartMS
 		}
@@ -463,18 +461,18 @@ func (f *Feeder) fireCallBacks(timeFrame string, tfMSecs int64, rows []*orm.Data
 		}
 		f.CallBack(evt)
 	}
-	if isLive && !f.isWarmUp && len(rows) > 0 {
+	if isLive && !f.IsWarmUp && len(rows) > 0 {
 		// 检查是否延迟
 		// Only bars the calendar expects after this one count as delay: a close, a break or a holiday is not one.
 		lastTime := rows[len(rows)-1].TimeMS
 		lastEnd := cal.BarEnd(tfMSecs, lastTime)
-		nowMS := f.deps.timeMS()
+		nowMS := f.Deps.TimeMS()
 		barNum := int64(0)
 		if nowMS-lastEnd > tfMSecs {
 			barNum = int64(cal.BarCount(tfMSecs, cal.NextBar(tfMSecs, lastTime), cal.Align(tfMSecs, nowMS)))
 		}
 		if barNum >= 1 && tfMSecs >= 60000 {
-			f.deps.logger().Warn(fmt.Sprintf("%s/%s bar too late, delay %v bars, %v", pair, timeFrame, barNum, lastTime))
+			f.Deps.Logger().Warn(fmt.Sprintf("%s/%s bar too late, delay %v bars, %v", pair, timeFrame, barNum, lastTime))
 		}
 	}
 	return nil
@@ -508,7 +506,7 @@ func (f *Feeder) klineOptions() orm.KlineRuntimeOptions {
 	if f == nil {
 		return (*RuntimeDeps)(nil).KlineOptions()
 	}
-	return f.deps.KlineOptions()
+	return f.Deps.KlineOptions()
 }
 
 func latestSeriesOHLCV(rows []*orm.DataSeries) bool {
@@ -552,8 +550,8 @@ func buildAggSeries(deps *RuntimeDeps, exs *orm.Instrument, tf string,
 }
 
 type IDataFeeder interface {
-	getSymbol() string
-	getSid() int32
+	GetSymbol() string
+	GetSid() int32
 	/*
 		SubTfs Subscribe to data for a specified time period for the current target. Multiple 为当前标的订阅指定时间周期的数据，可多个
 	*/
@@ -564,8 +562,8 @@ type IDataFeeder interface {
 	WarmTfs(curMS int64, tfNums map[string]int, pBar *cliui.PrgBar) (int64, map[string][2]int, *errs.Error)
 	// onNewData feeds closed source bars of timeframe barTfMSecs; it reports whether the finest timeframe of the
 	// feeder closed a bar.
-	onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool, *errs.Error)
-	getStates() []*pipeline.BarAssembler
+	OnNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool, *errs.Error)
+	GetStates() []*pipeline.BarAssembler
 }
 
 /*
@@ -593,7 +591,7 @@ type SeriesFeeder struct {
 	Feeder
 	PreFire  float64        // Ratio of triggering bar early 提前触发bar的比率
 	warmNums map[string]int // Preheating quantity in each cycle 各周期预热数量
-	showLog  bool
+	ShowLog  bool
 }
 
 // NewSeriesFeeder binds all runtime-owned data dependencies to
@@ -605,13 +603,13 @@ func NewSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeri
 	if deps.Strategies == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series feeder requires explicit strategy state")
 	}
-	if err := validateFeederRuntimeIdentity(deps, exs); err != nil {
+	if err := ValidateFeederRuntimeIdentity(deps, exs); err != nil {
 		return nil, err
 	}
-	return newSeriesFeeder(deps, deps.Symbols, exs, callBack, showLog)
+	return NewSeriesFeederFor(deps, deps.Symbols, exs, callBack, showLog)
 }
 
-func validateFeederRuntimeIdentity(deps *RuntimeDeps, exs *orm.Instrument) *errs.Error {
+func ValidateFeederRuntimeIdentity(deps *RuntimeDeps, exs *orm.Instrument) *errs.Error {
 	if exs == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "feeder symbol is required")
 	}
@@ -625,20 +623,20 @@ func validateFeederRuntimeIdentity(deps *RuntimeDeps, exs *orm.Instrument) *errs
 	}
 	// Membership of a configured market, as the catalog decides it (exg.MarketCtx.Accepts on asset/kind/quote/
 	// settle). Not a storage or download key.
-	if deps.Symbols.MarketOf(exs) == nil && !deps.isBacktest() {
+	if deps.Symbols.MarketOf(exs) == nil && !deps.IsBacktest() {
 		// an instrument outside the configured markets is only a back-test reference; live data needs a market
 		return errs.NewMsg(core.ErrBadConfig, "feeder symbol identity %q (%s/%s) does not match runtime %q/%q: add a market for it to `markets`", exs.Key(), exs.Asset, exs.Kind, exchange, market)
 	}
 	return nil
 }
 
-func newSeriesFeeder(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
+func NewSeriesFeederFor(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series feeder requires explicit runtime dependencies")
 	}
 	// the feeder reads the data venue of its instrument's market for its whole life
 	deps = deps.For(exs)
-	sess, conn, err := deps.conn()
+	sess, conn, err := deps.Conn()
 	if err != nil {
 		return nil, err
 	}
@@ -652,26 +650,26 @@ func newSeriesFeeder(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrumen
 	}
 	// The bar grid of the instrument: load its calendar for the run before any bar is read.
 	if calErr := EnsureCalendars(deps, []*orm.Instrument{exs}); calErr != nil {
-		if deps.isLive() {
-			deps.logger().Warn("load trading calendar fail", zap.String("pair", exs.Symbol), zap.Error(calErr))
+		if deps.IsLive() {
+			deps.Logger().Warn("load trading calendar fail", zap.String("pair", exs.Symbol), zap.Error(calErr))
 		} else {
 			return nil, calErr
 		}
 	}
-	preFire := deps.preFire()
+	preFire := deps.PreFire()
 	coverage := historicalCoverageForFeederWithRuntime(deps, exs.Symbol)
 	return &SeriesFeeder{
 		Feeder: Feeder{
 			Instrument: exs,
-			symbols:    symbols,
-			deps:       deps,
+			Symbols:    symbols,
+			Deps:       deps,
 			CallBack:   callBack,
-			tfBars:     make(map[string][]*orm.DataSeries),
-			adjust:     adjust,
+			TfBars:     make(map[string][]*orm.DataSeries),
+			Adjust:     adjust,
 			coverage:   coverage,
 		},
 		PreFire: preFire,
-		showLog: showLog,
+		ShowLog: showLog,
 	}, nil
 }
 
@@ -683,7 +681,7 @@ func historicalCoverageForFeederWithRuntime(deps *RuntimeDeps, symbol string) *c
 	if !options.StrictReplay || options.HistoricalCoverage == nil {
 		return nil
 	}
-	return deps.coverage(symbol)
+	return deps.Coverage(symbol)
 }
 
 func (f *SeriesFeeder) WarmTfs(curMS int64, tfNums map[string]int, pBar *cliui.PrgBar) (int64, map[string][2]int, *errs.Error) {
@@ -708,8 +706,8 @@ func (f *SeriesFeeder) WarmTfs(curMS int64, tfNums map[string]int, pBar *cliui.P
 	maxEndMs := int64(0)
 	skips := make(map[string][2]int)
 	// a replay after an adjustment change keeps the position of the coarse loader: it is already past the window
-	hourDone := f.hour == nil || f.adjust.replaying
-	for _, tf := range sortedTimeframes(tfNums) {
+	hourDone := f.Hour == nil || f.Adjust.replaying
+	for _, tf := range SortedTimeframes(tfNums) {
 		warmNum := tfNums[tf]
 		tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 		endMS := f.Calendar().Align(tfMSecs, curMS)
@@ -722,25 +720,25 @@ func (f *SeriesFeeder) WarmTfs(curMS int64, tfNums map[string]int, pBar *cliui.P
 			return 0, nil, err
 		}
 		bars = f.filterHistoricalCoverageRows(tf, bars)
-		if len(bars) == 0 && f.showLog {
+		if len(bars) == 0 && f.ShowLog {
 			skips[fmt.Sprintf("%s_%s", f.Symbol, tf)] = [2]int{warmNum, 0}
 			continue
 		}
-		if warmNum != len(bars) && f.showLog {
+		if warmNum != len(bars) && f.ShowLog {
 			skips[fmt.Sprintf("%s_%s", f.Symbol, tf)] = [2]int{warmNum, len(bars)}
 		}
-		curEnd, err := f.warmTfWithErr(tf, bars)
+		curEnd, err := f.WarmTfWithErr(tf, bars)
 		if err != nil {
 			return 0, nil, err
 		}
-		if !hourDone && tfMSecs == f.hour.TFMSecs {
-			f.hour.SetSeek(curEnd)
+		if !hourDone && tfMSecs == f.Hour.TFMSecs {
+			f.Hour.SetSeek(curEnd)
 			hourDone = true
 		}
 		maxEndMs = max(maxEndMs, curEnd)
 	}
 	if !hourDone && maxEndMs > 0 {
-		f.hour.SetSeek(f.Calendar().Align(f.hour.TFMSecs, maxEndMs))
+		f.Hour.SetSeek(f.Calendar().Align(f.Hour.TFMSecs, maxEndMs))
 	}
 	return maxEndMs, skips, nil
 }
@@ -763,15 +761,15 @@ Returns the ending timestamp (i.e. the starting timestamp of the next bar)
 返回结束的时间戳（即下一个bar开始时间戳）
 */
 func (f *SeriesFeeder) warmTf(tf string, rows []*orm.DataSeries) int64 {
-	lastMS, err := f.warmTfWithErr(tf, rows)
+	lastMS, err := f.WarmTfWithErr(tf, rows)
 	if err != nil {
-		f.deps.logger().Error("warm kline callback fail", zap.String("pair", f.Symbol), zap.String("tf", tf), zap.Error(err))
+		f.Deps.Logger().Error("warm kline callback fail", zap.String("pair", f.Symbol), zap.String("tf", tf), zap.Error(err))
 		return 0
 	}
 	return lastMS
 }
 
-func (f *SeriesFeeder) warmTfWithErr(tf string, rows []*orm.DataSeries) (int64, *errs.Error) {
+func (f *SeriesFeeder) WarmTfWithErr(tf string, rows []*orm.DataSeries) (int64, *errs.Error) {
 	for _, row := range rows {
 		if row == nil {
 			return 0, errs.NewMsg(core.ErrInvalidBars, "nil kline row cannot warm: pair=%s timeframe=%s", f.Symbol, tf)
@@ -781,18 +779,18 @@ func (f *SeriesFeeder) warmTfWithErr(tf string, rows []*orm.DataSeries) (int64, 
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	f.isWarmUp = true
-	defer func() { f.isWarmUp = false }()
-	if f.feedMode().policy.Revisable {
+	f.IsWarmUp = true
+	defer func() { f.IsWarmUp = false }()
+	if f.FeedMode().Policy.Revisable {
 		f.addTfKlines(tf, rows)
 	}
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 	// The start of the bar after the last warmed one (the caller's cursor is in bar-label space).
 	lastMS := f.Calendar().NextBar(tfMSecs, rows[len(rows)-1].TimeMS)
-	if f.deps != nil && f.deps.Strategies != nil {
-		f.deps.Strategies.ResetEnv(f.ID, tf)
+	if f.Deps != nil && f.Deps.Strategies != nil {
+		f.Deps.Strategies.ResetEnv(f.ID, tf)
 	}
-	if err := f.fireCallBacks(tf, tfMSecs, rows); err != nil {
+	if err := f.FireCallBacks(tf, tfMSecs, rows); err != nil {
 		return 0, err
 	}
 	for _, sta := range f.States {
@@ -811,7 +809,7 @@ bars are K lines that have not been re-righted and will be re-righted internally
 有新完成的子周期蜡烛数据，尝试更新
 bars 是未复权的K线，内部会进行复权
 */
-func (f *SeriesFeeder) onNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool, *errs.Error) {
+func (f *SeriesFeeder) OnNewData(barTfMSecs int64, rows []*orm.DataSeries) (bool, *errs.Error) {
 	done, err := f.ingest(barTfMSecs, rows)
 	return len(done) > 0, err
 }
@@ -828,7 +826,7 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 	var err *errs.Error
 	// Incoming bars are raw: adjust them with the current anchor, after re-anchoring (event, replay of the
 	// warm-up) when the instrument's factor changed by the time of these bars.
-	if f.adjust.active() {
+	if f.Adjust.Active() {
 		var done bool
 		var closed []*orm.DataSeries
 		if rows, closed, done, err = f.adjustIncoming(barTfMSecs, rows); err != nil || done {
@@ -841,7 +839,7 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 	var ohlcvs []*orm.DataSeries
 	var lastOk bool
 	if barTfMSecs < staMSecs {
-		ohlcvs, lastOk, err = state.Merge(env, rows, barTfMSecs, f.PreFire, f.isWarmUp)
+		ohlcvs, lastOk, err = state.Merge(env, rows, barTfMSecs, f.PreFire, f.IsWarmUp)
 		if err != nil {
 			return nil, err
 		}
@@ -860,15 +858,15 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 	useHour := false
 	hourMSecs := int64(3600000)
 	firstReadHours := false
-	if f.hour != nil {
+	if f.Hour != nil {
 		useHour = true
-		hourMSecs = f.hour.TFMSecs
-		firstReadHours = f.hour.FirstRead
-		hourBars = f.hour.ReadTo(endMS, true)
-		if f.hour.loadErr != nil {
-			return nil, f.hour.loadErr
+		hourMSecs = f.Hour.TFMSecs
+		firstReadHours = f.Hour.FirstRead
+		hourBars = f.Hour.ReadTo(endMS, true)
+		if f.Hour.LoadErr != nil {
+			return nil, f.Hour.LoadErr
 		}
-		hourBars = f.adjust.apply(hourBars)
+		hourBars = f.Adjust.Apply(hourBars)
 	}
 	minState, minOhlcvs := state, ohlcvs
 	// 应该按周期从大到小触发
@@ -880,7 +878,7 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 		if barTfMSecs < staMSecs {
 			// The last unfinished data should be kept here
 			// 这里应该保留最后未完成的数据
-			ohlcvs, _, err = env.Resample(state.TimeFrame, rows, staMSecs, f.PreFire, nil, barTfMSecs, f.isWarmUp)
+			ohlcvs, _, err = env.Resample(state.TimeFrame, rows, staMSecs, f.PreFire, nil, barTfMSecs, f.IsWarmUp)
 			if err != nil {
 				return nil, err
 			}
@@ -917,14 +915,14 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 	//子序列周期维度<=当前维度。当收到spider发送的数据时，这里可能是3个或更多ohlcvs
 	if isWarmUp {
 		// 对于4h及以上的实盘时，第一次会读取1h的一些k线，应当视为预热
-		f.isWarmUp = true
+		f.IsWarmUp = true
 	}
 	doneBars, err := f.onStateOhlcvsWithErr(minState, minOhlcvs, lastOk)
 	if err != nil {
 		return nil, err
 	}
 	if isWarmUp {
-		f.isWarmUp = false
+		f.IsWarmUp = false
 	}
 	return doneBars, nil
 }
@@ -932,12 +930,12 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 // feedDerivedState aggregates source bars of srcMSecs (the finest state's bars, or the coarse loader's) into a
 // coarser state and fires its finished bars. A hole before the first row is recovered from the stored bars.
 func (f *SeriesFeeder) feedDerivedState(state *pipeline.BarAssembler, curRows []*orm.DataSeries, srcMSecs int64) *errs.Error {
-	mode := f.feedMode()
-	pol := mode.policy
+	mode := f.FeedMode()
+	pol := mode.Policy
 	if f.coverage != nil {
 		pol.BatchSynthesis = false
 	}
-	agg, lastDone, deferred, err := state.Feed(f.env(), curRows, srcMSecs, f.PreFire, f.isWarmUp, pol)
+	agg, lastDone, deferred, err := state.Feed(f.env(), curRows, srcMSecs, f.PreFire, f.IsWarmUp, pol)
 	if err != nil || deferred {
 		return err
 	}
@@ -945,27 +943,27 @@ func (f *SeriesFeeder) feedDerivedState(state *pipeline.BarAssembler, curRows []
 	return err
 }
 
-// onCoarseData feeds the states built from the coarse loader with its bars finished by endMS, without a bar of
+// OnCoarseData feeds the states built from the coarse loader with its bars finished by endMS, without a bar of
 // the finest timeframe: the stored fine bars have a hole there (or start later, or end earlier) while the
 // coarse ones exist. The finest state and the states derived from it get nothing for that span.
-func (f *SeriesFeeder) onCoarseData(endMS int64) *errs.Error {
-	if f.hour == nil {
+func (f *SeriesFeeder) OnCoarseData(endMS int64) *errs.Error {
+	if f.Hour == nil {
 		return nil
 	}
-	if next := f.hour.GetRow(); next != nil {
+	if next := f.Hour.GetRow(); next != nil {
 		if err := f.adjustCoarse(next.TimeMS); err != nil {
 			return err
 		}
 	}
-	hourBars := f.hour.ReadTo(endMS, true)
-	if f.hour.loadErr != nil {
-		return f.hour.loadErr
+	hourBars := f.Hour.ReadTo(endMS, true)
+	if f.Hour.LoadErr != nil {
+		return f.Hour.LoadErr
 	}
 	if len(hourBars) == 0 {
 		return nil
 	}
-	hourBars = f.adjust.apply(hourBars)
-	hourMSecs := f.hour.TFMSecs
+	hourBars = f.Adjust.Apply(hourBars)
+	hourMSecs := f.Hour.TFMSecs
 	// coarsest first, as ingest does
 	for i := len(f.States) - 1; i >= 1; i-- {
 		state := f.States[i]
@@ -977,580 +975,6 @@ func (f *SeriesFeeder) onCoarseData(endMS int64) *errs.Error {
 		}
 	}
 	return nil
-}
-
-type Batch interface {
-	TimeMS() int64
-}
-
-type SeriesBatch struct {
-	*orm.DataSeries
-}
-
-func (b SeriesBatch) TimeMS() int64 {
-	if b.DataSeries == nil {
-		return 0
-	}
-	return b.DataSeries.TimeMS
-}
-
-type IHistFeeder interface {
-	getNextMS() int64
-	SetSeek(since int64)
-	SetEndMS(ms int64)
-	GetBatch() Batch
-	RunBatch(bar Batch) *errs.Error
-	CallNext()
-	Type() string
-	getSymbol() string
-}
-
-type IHistDataFeeder interface {
-	IDataFeeder
-	IHistFeeder
-	// DownIfNeed Download the entire range of K lines, which needs to be called before SetSeek  下载整个范围的K线，需在SetSeek前调用
-	DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error
-}
-
-/*
-DBSeriesFeeder
-Historical data feedback device. Is the base class for file feedback and database feedback.
-
-Backtest mode: Read 3K bars each time, and backtest triggers in sequence according to nextMS size.
-历史数据反馈器。是文件反馈器和数据库反馈器的基类。
-
-	回测模式：每次读取3K个bar，按nextMS大小依次回测触发。
-*/
-type DBSeriesFeeder struct {
-	SeriesFeeder
-	*TfSeriesLoader
-	symbols *orm.Catalog
-	// coarseTurn is set between GetBatch and RunBatch of a batch that carries a bar of the coarse loader
-	coarseTurn bool
-	// rowBuf carries the single source bar through onNewData without a per-bar slice allocation.
-	rowBuf [1]*orm.DataSeries
-}
-
-// coarseBatch is a bar of the coarse loader that is due before the next bar of the finest timeframe.
-type coarseBatch struct {
-	*orm.DataSeries
-}
-
-func (b coarseBatch) TimeMS() int64 {
-	if b.DataSeries == nil {
-		return 0
-	}
-	return b.DataSeries.TimeMS
-}
-
-func (f *DBSeriesFeeder) syncSymbolState() {
-	state := f.symbols
-	if state == nil {
-		state = f.Feeder.symbols
-	}
-	if state == nil && f.TfSeriesLoader != nil {
-		state = f.TfSeriesLoader.symbols
-	}
-	deps := f.deps
-	if deps == nil {
-		deps = f.Feeder.deps
-	}
-	if deps == nil && f.TfSeriesLoader != nil {
-		deps = f.TfSeriesLoader.deps
-	}
-	if state == nil && deps != nil {
-		state = deps.Symbols
-	}
-	f.symbols = state
-	f.Feeder.symbols = state
-	f.deps = deps
-	f.Feeder.deps = deps
-	if f.TfSeriesLoader != nil {
-		f.TfSeriesLoader.symbols = state
-		f.TfSeriesLoader.deps = deps
-	}
-}
-
-/*
-get the end timestamp of next bar
-*/
-func (f *DBSeriesFeeder) getNextMS() int64 {
-	if f.coarseLeads() {
-		return f.hour.nextMS
-	}
-	return f.nextMS
-}
-
-// coarseLeads reports whether the next bar of the coarse loader ends before the next bar of the finest
-// timeframe does, which only happens where the stored fine bars are missing (a hole, a later start or an
-// earlier end than the coarse bars). The replay is then driven by the coarse bar, so the timeframes built
-// from the coarse loader keep closing on time instead of arriving in one burst when the fine bars resume.
-func (f *DBSeriesFeeder) coarseLeads() bool {
-	h := f.hour
-	if h == nil || h.loadErr != nil || f.loadErr != nil || h.nextMS <= 0 || h.nextMS >= f.nextMS {
-		return false
-	}
-	return f.feedMode().backtest && h.GetRow() != nil
-}
-
-func (f *DBSeriesFeeder) SetEndMS(ms int64) {
-	f.EndMS = ms
-	if f.hour != nil {
-		f.hour.EndMS = ms
-	}
-}
-
-func (f *DBSeriesFeeder) SetSeek(since int64) {
-	f.syncSymbolState()
-	f.TfSeriesLoader.SetSeek(since)
-	if f.hour != nil {
-		f.hour.SetSeek(since)
-	}
-}
-
-func (f *DBSeriesFeeder) Type() string {
-	return core.WsSubKLine
-}
-
-/*
-SubTfs
-Add monitoring to States and return the newly added TimeFrames
-添加监听到States中，返回新增的TimeFrames
-*/
-func (f *DBSeriesFeeder) SubTfs(timeFrames []string, delOther bool) []string {
-	f.syncSymbolState()
-	arr := f.Feeder.SubTfs(timeFrames, delOther)
-	minTF := ""
-	if len(f.States) > 0 {
-		minTF = f.States[0].TimeFrame
-	}
-	coarseTF, _ := f.Feeder.coarseTF()
-	if minTF == coarseTF {
-		// 已有loader加载1h，将hour置为nil
-		f.hour = nil
-	}
-	f.SetTimeFrame(minTF)
-	consumerTf := physicalConsumerTimeframe(f.States, coarseTF)
-	f.allowPhysicalRead = consumerTf != ""
-	f.physicalConsumerTimeframe = consumerTf
-	if f.hour != nil {
-		f.hour.subscriptionFields = f.Feeder.subscriptionFields
-		f.hour.BatchRows = f.TfSeriesLoader.BatchRows
-		f.hour.BatchBytes = f.TfSeriesLoader.BatchBytes
-	}
-	return arr
-}
-
-func (f *DBSeriesFeeder) CallNext() {
-	if f.coarseTurn {
-		// the batch handed out is a coarse bar: the finest loader keeps its position
-		return
-	}
-	f.TfSeriesLoader.SetNext()
-}
-
-func (f *DBSeriesFeeder) GetBatch() Batch {
-	if f.loadErr != nil {
-		return &seriesLoadErrorBatch{err: f.loadErr}
-	}
-	if f.coarseLeads() {
-		f.coarseTurn = true
-		return coarseBatch{DataSeries: f.hour.GetRow()}
-	}
-	row := f.GetRow()
-	if row != nil {
-		return SeriesBatch{DataSeries: row}
-	}
-	return nil
-}
-
-func (f *DBSeriesFeeder) RunBatch(batch Batch) *errs.Error {
-	if failed, ok := batch.(*seriesLoadErrorBatch); ok {
-		return failed.err
-	}
-	if coarse, ok := batch.(coarseBatch); ok {
-		f.coarseTurn = false
-		return f.onCoarseData(coarse.EndMS)
-	}
-	if row, ok := batch.(SeriesBatch); ok {
-		// The loader hands each decoded row out exactly once and fireCallBacks clones every bar it
-		// delivers, so the row is stamped in place and goes down the pipeline without a copy of its own.
-		evt := row.DataSeries
-		if evt == nil {
-			return errs.NewMsg(core.ErrInvalidBars, "nil kline row cannot be processed: pair=%s", f.Symbol)
-		}
-		evt.Ins = f.Instrument
-		if evt.Sid == 0 && f.Instrument != nil {
-			evt.Sid = f.Instrument.ID
-		}
-		evt.IsWarmUp = f.isWarmUp
-		f.rowBuf[0] = evt
-		_, err := f.onNewData(f.TFMSecs, f.rowBuf[:])
-		f.rowBuf[0] = nil
-		return err
-	}
-	return nil
-}
-
-// NewDBSeriesFeeder binds the historical feeder to one
-// runtime's exchange, clock, configuration, and symbol state.
-func NewDBSeriesFeeder(deps *RuntimeDeps, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
-	if deps == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit runtime dependencies")
-	}
-	if deps.Strategies == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit strategy state")
-	}
-	if err := validateFeederRuntimeIdentity(deps, exs); err != nil {
-		return nil, err
-	}
-	return newDBSeriesFeeder(deps, deps.Symbols, exs, callBack, showLog)
-}
-
-func newDBSeriesFeeder(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*DBSeriesFeeder, *errs.Error) {
-	if deps == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "historical feeder requires explicit runtime dependencies")
-	}
-	deps = deps.For(exs)
-	if deps.exchange() == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
-	}
-	feeder, err := newSeriesFeeder(deps, symbols, exs, callBack, showLog)
-	if err != nil {
-		return nil, err
-	}
-	res := &DBSeriesFeeder{
-		SeriesFeeder:   *feeder,
-		TfSeriesLoader: newTfSeriesLoader(deps, symbols, exs, ""),
-		symbols:        symbols,
-	}
-	return res, nil
-}
-
-/*
-TfSeriesLoader 用于分批加载某个品种的指定周期K线，然后逐个读取的场景
-*/
-// backtestPgBatchRows is the page size of historical K-line reads on PostgreSQL.
-const backtestPgBatchRows = 4000
-
-type TfSeriesLoader struct {
-	BatchRows          int
-	BatchBytes         int64
-	subscriptionFields map[string][]string
-	*orm.Instrument
-	symbols                   *orm.Catalog
-	deps                      *RuntimeDeps
-	Timeframe                 string
-	TFMSecs                   int64
-	allowPhysicalRead         bool
-	physicalConsumerTimeframe string
-
-	EndMS     int64
-	FirstRead bool
-	rowIdx    int // The index of the next Bar in the cache, -1 means it has ended 缓存中下一个Bar的索引，-1表示已结束
-	caches    []*orm.DataSeries
-	nextMS    int64 // The 13-digit millisecond end timestamp of the next bar, math.MaxInt32 indicates the end 下一个bar的结束13位毫秒时间戳，math.MaxInt32表示结束
-	offsetMS  int64
-	loadErr   *errs.Error
-}
-
-func (f *TfSeriesLoader) context() context.Context {
-	return orm.WithSeriesReadByteLimit(f.deps.context(), f.BatchBytes)
-}
-
-func (f *TfSeriesLoader) questDB() bool {
-	return f != nil && f.deps.isQuestDB()
-}
-
-func newTfSeriesLoader(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, tf string) *TfSeriesLoader {
-	tfMSecs := int64(0)
-	if tf != "" {
-		tfMSecs = int64(utils2.TFToSecs(tf) * 1000)
-	}
-	endMS := int64(0)
-	if timeRange := deps.timeRange(); timeRange != nil {
-		endMS = timeRange.EndMS
-	}
-	if deps.isLive() {
-		// 实时模式下，EndMS截取为当前对齐时间
-		endMS = deps.utcStamp()
-		if tfMSecs > 0 {
-			endMS = exs.Calendar().Align(tfMSecs, endMS)
-		}
-	}
-	return &TfSeriesLoader{
-		Instrument: exs,
-		symbols:    symbols,
-		deps:       deps,
-		Timeframe:  tf,
-		TFMSecs:    tfMSecs,
-		EndMS:      endMS,
-		FirstRead:  true,
-	}
-}
-
-func (f *TfSeriesLoader) GetRow() *orm.DataSeries {
-	if f.rowIdx < 0 || f.rowIdx >= len(f.caches) {
-		return nil
-	}
-	return f.caches[f.rowIdx]
-}
-
-func (f *TfSeriesLoader) SetSeek(since int64) {
-	f.Reset(since)
-	f.SetNext()
-}
-
-func (f *TfSeriesLoader) SetTimeFrame(tf string) {
-	if f.Timeframe == tf {
-		return
-	}
-	f.Timeframe = tf
-	f.TFMSecs = int64(utils2.TFToSecs(tf) * 1000)
-	f.EndMS = f.Calendar().Align(f.TFMSecs, f.EndMS)
-	f.Reset(0)
-}
-
-func (f *TfSeriesLoader) Reset(since int64) {
-	if since == 0 {
-		// 这里不能为0，不然会从后往前读取K线，导致缺失
-		since = core.MSMinStamp
-	}
-	f.rowIdx = 0
-	f.nextMS = 0
-	f.offsetMS = since
-	f.caches = nil
-	f.loadErr = nil
-}
-
-func (f *TfSeriesLoader) ReadTo(end int64, force bool) []*orm.DataSeries {
-	// limit is the label of the first bar that is not complete at end: the exclusive bound of what can be read.
-	// Around the clock it is end aligned down to the timeframe, and bars are compared against it. On a session
-	// calendar bars end where their sessions end, so they are compared against end itself.
-	cal := f.Calendar()
-	limit := cal.Align(f.TFMSecs, end)
-	if cal.Full() {
-		end = limit
-	}
-	if force && f.EndMS < limit {
-		f.EndMS = limit
-		if f.nextMS == math.MaxInt64 {
-			f.Reset(f.offsetMS)
-		}
-	}
-	if f.rowIdx >= len(f.caches) {
-		// 缓存为空，未读取完（f.rowIdx >= 0时必定nextMS < math.MaxInt64）
-		f.SetNext()
-	}
-	var result []*orm.DataSeries
-	for f.rowIdx >= 0 && f.rowIdx < len(f.caches) {
-		row := f.caches[f.rowIdx]
-		barEnd := row.EndMS
-		if barEnd > end {
-			break
-		}
-		result = append(result, row)
-		f.SetNext()
-		if barEnd == end {
-			break
-		}
-	}
-	if f.FirstRead {
-		f.FirstRead = false
-	}
-	return result
-}
-
-/*
-DownIfNeed
-Download data for a specified interval
-pBar is used for progress update, the total is 1000, and the amount is updated each time
-下载指定区间的数据
-pBar 用于进度更新，总和为1000，每次更新此次的量
-*/
-func (f *TfSeriesLoader) DownIfNeed(sess *orm.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error {
-	if f.Timeframe == "" || f.DelistMs > 0 {
-		return nil
-	}
-	downTf, err := orm.GetDownTFFor(f.Instrument, f.Timeframe)
-	if err != nil {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
-		return err
-	}
-	if sess == nil {
-		var conn *pgxpool.Conn
-		sess, conn, err = f.deps.conn()
-		if err != nil {
-			if pBar != nil {
-				pBar.Add(core.StepTotal)
-			}
-			return err
-		}
-		defer conn.Release()
-	}
-	_, err = sess.DownOHLCV2DBForRequestedTFWithOptions(exchange, f.Instrument, downTf, f.Timeframe,
-		f.deps.timeMS(), f.EndMS, pBar, f.deps.KlineOptions())
-	return err
-}
-
-// dropUnfinishedTail removes trailing rows whose EndMS is later than nowMS.
-// readFields is the projection the loader reads: the fields the strategies and the subscription ask for, plus
-// the price band of the trading day for a bar family that stores it.
-func (f *TfSeriesLoader) readFields() []string {
-	var fields []string
-	if f.deps != nil && f.deps.Strategies != nil {
-		fields = f.deps.Strategies.CollectKlineSubFields(f.symbols, f.Instrument.ID, f.Timeframe)
-	} else {
-		// A dependency set without a strategy registry is still isolated; use
-		// the base projection.
-		fields = orm.NormalizeSeriesFields(orm.SeriesSourceKline, nil)
-	}
-	if extra := f.subscriptionFields[f.Timeframe]; len(extra) > 0 {
-		fields = orm.MergeSeriesFields(fields, extra)
-	}
-	if band := f.Instrument.BarFamily().LimitBandFields(); len(band) > 0 {
-		// The band travels with every bar: order matching reads it from the row, and a missing value must be
-		// seen as unknown (limit_gap.go).
-		fields = orm.MergeSeriesFields(fields, band)
-	}
-	return fields
-}
-
-func dropUnfinishedTail(rows []*orm.DataSeries, nowMS int64) []*orm.DataSeries {
-	for len(rows) > 0 && rows[len(rows)-1].EndMS > nowMS {
-		rows = rows[:len(rows)-1]
-	}
-	return rows
-}
-
-// readPage reads one page of the loader's window from storage, retrying transient connection failures.
-func (f *TfSeriesLoader) readPage(fields []string, endMS int64, batchSize int, withUnFinish bool) ([]*orm.DataSeries, *errs.Error) {
-	const maxSeriesLoadRetries = 3
-	var rows []*orm.DataSeries
-	var err *errs.Error
-	for retry := 0; retry < maxSeriesLoadRetries; retry++ {
-		rows = nil
-		err = nil
-		var sess *orm.Queries
-		var conn *pgxpool.Conn
-		var connErr *errs.Error
-		sess, conn, connErr = f.deps.conn()
-		if connErr != nil {
-			err = connErr
-		} else {
-			sess = sess.WithReadContext(f.context())
-			if f.symbols != nil {
-				sess = sess.WithSeriesCatalog(f.symbols)
-			}
-			sess = sess.WithKlineRuntimeOptions(f.deps.KlineOptions())
-			if f.allowPhysicalRead {
-				_, rows, err = sess.GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
-					f.physicalConsumerTimeframe,
-					f.offsetMS, endMS, batchSize, withUnFinish)
-			} else {
-				_, rows, err = sess.GetSeriesFields(f.Instrument, f.Timeframe, fields,
-					f.offsetMS, endMS, batchSize, withUnFinish)
-			}
-			conn.Release()
-		}
-		if err == nil || err.Code != core.ErrDbConnFail || retry == maxSeriesLoadRetries-1 {
-			break
-		}
-		f.deps.logger().Warn("retry loading kline after transient db connection failure",
-			zap.String("pair", f.Symbol), zap.String("tf", f.Timeframe),
-			zap.Int("attempt", retry+1), zap.Error(err))
-		f.deps.sleep(time.Second * time.Duration(retry+1))
-	}
-	return rows, err
-}
-
-func (f *TfSeriesLoader) SetNext() {
-	if f.loadErr != nil {
-		return
-	}
-	if f.rowIdx+1 < len(f.caches) {
-		f.rowIdx += 1
-		f.nextMS = f.caches[f.rowIdx].EndMS
-		return
-	}
-	// 检查是否还有可读取内容
-	endMS := f.EndMS
-	if endMS > 0 && f.nextMS >= endMS {
-		f.rowIdx = -1
-		f.caches = nil
-		// 将nextMS置为math.MaxInt64前，应备份到offsetMS，以便实盘读取更新的k线
-		f.offsetMS = max(f.offsetMS, f.nextMS)
-		f.nextMS = math.MaxInt64
-		return
-	}
-	// After the cache reading is completed, re-read the database
-	// 缓存读取完毕，重新读取数据库
-	if f.BatchRows > 0 || f.BatchBytes > 0 {
-		f.caches = nil
-	}
-	batchSize := 3000
-	backtest := f.deps.isBacktest()
-	if backtest {
-		// QuestDB performs better with fewer, larger range queries than many small ones.
-		// PostgreSQL range scans are cheap per query, and every feeder keeps one decoded
-		// page alive, so a smaller page bounds the resident set across many symbols.
-		batchSize = 20000
-		if !f.questDB() {
-			batchSize = backtestPgBatchRows
-		}
-	}
-	if f.BatchRows > 0 {
-		batchSize = f.BatchRows
-	}
-	withUnFinish := !backtest
-	fields := f.readFields()
-	read := func() ([]*orm.DataSeries, *errs.Error) {
-		return f.readPage(fields, endMS, batchSize, withUnFinish)
-	}
-	var rows []*orm.DataSeries
-	var err *errs.Error
-	if cache := f.deps.windowCache(); cache != nil && backtest && !withUnFinish {
-		variant := "series"
-		if f.allowPhysicalRead {
-			variant = "physical:" + f.physicalConsumerTimeframe
-		}
-		rows, err = cache.Load(BarWindowKey{Sid: f.Instrument.ID, TF: f.Timeframe, Fields: fields, From: f.offsetMS,
-			To: endMS, Limit: batchSize, Variant: variant + "|" + strconv.FormatInt(f.BatchBytes, 10)}, read)
-	} else {
-		rows, err = read()
-	}
-	if err == nil && withUnFinish && len(rows) > 0 {
-		// Live: the query appends the unfinished current bar stamped with its full end;
-		// caching it would later serve it as the closed bar (and skip the real one).
-		rows = dropUnfinishedTail(rows, f.deps.timeMS())
-	}
-	if err == nil {
-		if budgetErr := orm.CheckDataSeriesBytes(f.context(), rows); budgetErr != nil {
-			err = errs.New(core.ErrDbReadFail, budgetErr)
-		}
-	}
-	if err != nil && f.BatchBytes > 0 {
-		f.loadErr = err
-		f.caches = nil
-		f.rowIdx = -1
-		f.nextMS = f.offsetMS
-		return
-	}
-	if err != nil || len(rows) == 0 {
-		f.rowIdx = -1
-		f.offsetMS = max(f.offsetMS, f.nextMS)
-		f.nextMS = math.MaxInt64
-		if err != nil {
-			f.deps.logger().Error("load series fail", zap.Error(err))
-		}
-		return
-	}
-	f.caches = rows
-	f.rowIdx = 0
-	f.nextMS = rows[0].EndMS
-	f.offsetMS = rows[len(rows)-1].EndMS
 }
 
 func StrWarmLacks(skips map[string][2]int) string {

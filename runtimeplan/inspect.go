@@ -12,9 +12,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"

@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/op"
 )
 
 type Gateway struct {
@@ -217,8 +218,13 @@ func intersect(a, b []string) []string {
 func (g *Gateway) registry() *mcp.Registry {
 	r := mcp.NewRegistry(core.Version, "UTC")
 	r.SetServerName(mcp.ServerFleet)
-	mcp.Register(r, "list_nodes", "List authorized robot nodes (node IDs for every other tool) with label, online state, last_seen, accounts, "+
-		"permitted write actions and request limits", mcp.Read, g.listNodes)
+	op.MCP(r, op.Operation[*Gateway, struct{}, any]{
+		Meta: op.Meta{Name: "list_nodes", Level: mcp.Read, Summary: "List authorized robot nodes (node IDs for every other tool) with label, online state, last_seen, accounts, " +
+			"permitted write actions and request limits"},
+		Handle: func(ctx context.Context, g *Gateway, _ struct{}) (any, error) {
+			return g.listNodes(ctx, struct{}{}, nil)
+		},
+	}.Bind(g))
 	registerTools(g, r)
 	registerFleetTools(g, r)
 	registerWriteTools(g, r)

@@ -6,12 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
-
-// The time-series read service: one page of raw DataSeries values of any source (K-lines or a registered
-// series source), custom fields and NULLs included. Web handlers, MCP tools and scripts read through it.
 
 type SeriesArgs struct {
 	Source    string `query:"source" validate:"required"`
@@ -58,9 +56,9 @@ func validateSeriesRuntime(d *RuntimeDeps) error {
 	return nil
 }
 
-// seriesQueries returns a session whose venue is the data venue of the instrument's market (none for an
+// SeriesQueries returns a session whose venue is the data venue of the instrument's market (none for an
 // instrument outside every market: such a session only reads what is stored).
-func (d *RuntimeDeps) seriesQueries(ctx context.Context, ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
+func (d *RuntimeDeps) SeriesQueries(ctx context.Context, ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
 	q, conn, err := d.Storage.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -97,7 +95,7 @@ func querySeries(ctx context.Context, deps *RuntimeDeps, args SeriesArgs) (*Seri
 
 	var rows []*orm.DataSeries
 	if info.Name == orm.SeriesSourceKline {
-		sess, release, err := deps.seriesQueries(ctx, target)
+		sess, release, err := deps.SeriesQueries(ctx, target)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +120,7 @@ func querySeries(ctx context.Context, deps *RuntimeDeps, args SeriesArgs) (*Seri
 	}, nil
 }
 
-func ResolveSeriesQueryInfo(catalog *DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
+func ResolveSeriesQueryInfo(catalog *source.DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
 	source = strings.TrimSpace(source)
 	if source == "" {
 		return nil, nil, fmt.Errorf("series source is required")

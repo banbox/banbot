@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"os"
 	"strings"
 	"sync"
@@ -15,13 +13,16 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -74,7 +75,7 @@ func (h *replacementHandle) Join() error {
 type replacementProducer struct {
 	ctx    context.Context
 	handle *replacementHandle
-	sink   data.DataSink
+	sink   datasource.DataSink
 	subs   []*orm.Subscription
 }
 
@@ -121,10 +122,10 @@ func (s *replacementSource) FetchHistory(ctx context.Context, sub *orm.Subscript
 	}
 	return nil, nil
 }
-func (*replacementSource) SubscribeLive(context.Context, []*orm.Subscription, data.DataSink) error {
+func (*replacementSource) SubscribeLive(context.Context, []*orm.Subscription, datasource.DataSink) error {
 	panic("owned managed source required")
 }
-func (s *replacementSource) SubscribeManaged(ctx context.Context, subs []*orm.Subscription, sink data.DataSink) (data.LiveSourceSubscription, error) {
+func (s *replacementSource) SubscribeManaged(ctx context.Context, subs []*orm.Subscription, sink datasource.DataSink) (datalive.LiveSourceSubscription, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	h := &replacementHandle{cancel: cancel, done: make(chan struct{}), joinRelease: s.joinRelease}
 	p := &replacementProducer{ctx: ctx, handle: h, sink: sink, subs: subs}
@@ -217,7 +218,7 @@ func replacementEngine(t *testing.T, f *sharedTriggerFixture, c runner.Config, s
 }
 func installReplacement(t *testing.T, f *sharedTriggerFixture, c runner.Config, engine *runner.Live, mapper func(*orm.DataSeries, int64) (factor.VersionRecord, error)) *FactorLiveSubscription {
 	t.Helper()
-	owner, err := f.rt.InstallFactorsLive(data.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{engine}, []runner.Config{c}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper})
+	owner, err := f.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{engine}, []runner.Config{c}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +548,7 @@ func TestLiveSubscriptionStrategyActiveMembershipCannotUseSiblingQuotes(t *testi
 			oldA.StrategyID = "ts"
 			oldB := oldA
 			oldB.StrategyID = "sibling"
-			owner, err := f.rt.InstallFactorsLive(data.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{replacementEngine(t, f, oldA, &closedGridSink{}), replacementEngine(t, f, oldB, &closedGridSink{})}, []runner.Config{oldA, oldB}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper, replacementMapper})
+			owner, err := f.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{replacementEngine(t, f, oldA, &closedGridSink{}), replacementEngine(t, f, oldB, &closedGridSink{})}, []runner.Config{oldA, oldB}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper, replacementMapper})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -613,7 +614,7 @@ func TestLiveSubscriptionRejectsCrossGenerationComputationAliasAndAllowsCandidat
 	a.Chunks = nil
 	b := a
 	b.StrategyID = "second"
-	pairOwner, err := f2.rt.InstallFactorsLive(data.NewLiveSourceProvider(f2.rt.Catalog), []*runner.Live{replacementEngine(t, f2, a, &closedGridSink{}), replacementEngine(t, f2, b, &closedGridSink{})}, []runner.Config{a, b}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper, replacementMapper})
+	pairOwner, err := f2.rt.InstallFactorsLive(datalive.NewLiveSourceProvider(f2.rt.Catalog), []*runner.Live{replacementEngine(t, f2, a, &closedGridSink{}), replacementEngine(t, f2, b, &closedGridSink{})}, []runner.Config{a, b}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){replacementMapper, replacementMapper})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -811,7 +812,7 @@ func TestFactorLivePlanUsesRuntimeSourceBudgets(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	signal, price := &replacementSource{name: "signal"}, &replacementSource{name: "price"}
 	registerReplacementSources(t, f, signal, price)
-	f.rt.sourcePlanOptions = data.SubscriptionPlanOptions{Namespace: "experiment", PageRows: 7, PrefetchRows: 11, PageBytes: 512}
+	f.rt.sourcePlanOptions = datasource.SubscriptionPlanOptions{Namespace: "experiment", PageRows: 7, PrefetchRows: 11, PageBytes: 512}
 	c := replacementConfig(t, f, signal.name, []int32{1}, []int32{1})
 	engine := replacementEngine(t, f, c, &closedGridSink{})
 	defer engine.Stop()

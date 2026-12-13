@@ -2,10 +2,11 @@ package entry
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/series"
 	"maps"
 	"slices"
 	"sort"
+
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"

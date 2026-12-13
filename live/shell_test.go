@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -247,7 +248,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 
 func TestLiveShellRuntimeDepsRetainOneSymbolState(t *testing.T) {
 	symbols := orm.NewCatalog()
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	callbacks := runtimeDepsCallbackTracker{}
 	trader := newLiveShellForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{Symbols: symbols},

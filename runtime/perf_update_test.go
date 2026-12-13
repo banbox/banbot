@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat/engine"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"path/filepath"
 

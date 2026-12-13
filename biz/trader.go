@@ -21,6 +21,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -65,7 +66,7 @@ type RuntimeDeps struct {
 	// configurations and the lock of their mutable fields (StakePctAmt). Trader, wallet and strategy state
 	// share this pointer; Config remains immutable input.
 	Accounts  *rtenv.AccountBook
-	Catalog   *data.DataSourceCatalog
+	Catalog   *datasource.DataSourceCatalog
 	Callbacks data.CallbackTracker
 	// CorpActions reads the stored corporate actions of an instrument with ex time in [startMS, endMS); nil reads
 	// Storage. The embedded Hub account uses it to catch up ex-dates that passed while the process was stopped.

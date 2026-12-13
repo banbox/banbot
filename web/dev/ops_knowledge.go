@@ -4,11 +4,12 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/banbox/banbot/web/workspace/fail"
-
 	"github.com/banbox/banbot/kb"
+	dbt "github.com/banbox/banbot/web/dev/backtest"
+	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/fail"
 )
 
 type kbIn struct {
@@ -27,26 +28,26 @@ func knowledgeOps() []op.Op {
 		return op.Meta{Name: name, Summary: summary, Level: op.Read, Idempotent: true}
 	}
 	return []op.Op{
-		pure(meta("get_kb", "Read embedded strategy knowledge for ts, factor, statarb, or script"),
+		common.Pure(meta("get_kb", "Read embedded strategy knowledge for ts, factor, statarb, or script"),
 			func(_ context.Context, in kbIn) (any, error) {
 				if len(in.Names) == 0 {
 					return kb.Names(), nil
 				}
 				text, err := kb.GetKB(cmp.Or(in.Lang, "en"), in.Names...)
 				if err != nil {
-					return nil, mcpError("lookup", "names", fail.Bounded(err.Error()))
+					return nil, common.McpError("lookup", "names", fail.Bounded(err.Error()))
 				}
 				return text, nil
 			}),
-		pure(meta("get_config_schema", "Describe inline backtest YAML fields using the current configuration types"),
-			func(context.Context, struct{}) (any, error) { return mcpConfigSchema(), nil }),
-		pure(meta("list_skills", "List built-in Banbot workflows"),
+		common.Pure(meta("get_config_schema", "Describe inline backtest YAML fields using the current configuration types"),
+			func(context.Context, struct{}) (any, error) { return dbt.McpConfigSchema(), nil }),
+		common.Pure(meta("list_skills", "List built-in Banbot workflows"),
 			func(context.Context, struct{}) (any, error) { return kb.ListSkills(), nil }),
-		pure(meta("get_skill", "Read a built-in Banbot workflow"),
+		common.Pure(meta("get_skill", "Read a built-in Banbot workflow"),
 			func(_ context.Context, in skillIn) (string, error) {
 				content, err := kb.GetSkill(in.Name)
 				if err != nil {
-					return "", mcpError("lookup", "name", err.Error())
+					return "", common.McpError("lookup", "name", err.Error())
 				}
 				return content, nil
 			}),

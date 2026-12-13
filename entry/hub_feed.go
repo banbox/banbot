@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banexg/log"
 	exutils "github.com/banbox/banexg/utils"
@@ -87,7 +87,7 @@ func parseHubFeed(feed execution.PendingFeedID) (*hubFeedClock, error) {
 
 // observe counts only complete, contiguous base-bar buckets. A duplicate,
 // warm-up or missing intermediate bar cannot invent an observed strategy bar.
-func (c *hubFeedClock) observe(fact data.ClosedSeriesFact) bool {
+func (c *hubFeedClock) observe(fact dataspider.ClosedSeriesFact) bool {
 	if fact.SID != c.sid || fact.TimeFrame != "1m" || fact.EndMS-fact.TimeMS != 60000 || fact.EndMS <= c.lastEnd {
 		return false
 	}
@@ -102,7 +102,7 @@ func (c *hubFeedClock) observe(fact data.ClosedSeriesFact) bool {
 	return c.complete && fact.EndMS == bucket+c.duration
 }
 
-func (f *hubFeedHost) sync(ctx context.Context, spider *data.LiveSpider, hub *execution.Hub) error {
+func (f *hubFeedHost) sync(ctx context.Context, spider *dataspider.LiveSpider, hub *execution.Hub) error {
 	feeds, err := hub.PendingFeeds(ctx)
 	var failures []error
 	if err != nil {
@@ -172,7 +172,7 @@ func (f *hubFeedHost) admit(ctx context.Context, hub *execution.Hub, feed execut
 	return nil
 }
 
-func (f *hubFeedHost) start(parent context.Context, spider *data.LiveSpider, hub *execution.Hub) error {
+func (f *hubFeedHost) start(parent context.Context, spider *dataspider.LiveSpider, hub *execution.Hub) error {
 	ctx, cancel := context.WithCancel(parent)
 	f.cancel = cancel
 	f.done = make(chan struct{})
@@ -217,7 +217,7 @@ func (f *hubFeedHost) close() {
 
 // observeClosed never performs account, exchange or database work. Saving
 // public data must not wait for another account's cancellation/recovery timeout.
-func (f *hubFeedHost) observeClosed(_ context.Context, fact data.ClosedSeriesFact) error {
+func (f *hubFeedHost) observeClosed(_ context.Context, fact dataspider.ClosedSeriesFact) error {
 	f.mu.Lock()
 	for feed, clock := range f.clocks {
 		if clock.observe(fact) {

@@ -20,7 +20,7 @@
 banbot 推荐两种接入方式：
 
 - 数据天然和 K 线一一对齐：使用 `orm.KLineSeriesStore` 写入品种所在行情表族 `bar_<family>_<timeframe>` 表的扩展列。
-- 数据有自己的发布频率或字段结构：使用 `orm.SeriesStore` 创建独立时序表，并注册为 `data.DataSource`。
+- 数据有自己的发布频率或字段结构：使用 `orm.SeriesStore` 创建独立时序表，并注册为 `source.DataSource`。
 
 ### 2.1 写入已有 kline 表扩展列
 
@@ -54,9 +54,9 @@ banbot 推荐两种接入方式：
 - 字段不属于 OHLCV 本体。
 - 希望回测和实盘启动时由 banbot 自动补齐、缓存，并通过 `OnData` / `DataHub` 进入策略。
 
-简单数据源示例见 `../banstrats/fundingrate/source.go`：定义 `orm.SeriesInfo`，再用 `data.RegisterFuncDataSource(...)` 注册 `FetchHistory`；此入口会注册用于 Runtime 隔离的实例工厂。
+简单数据源示例见 `../banstrats/fundingrate/source.go`：定义 `orm.SeriesInfo`，再用 `source.RegisterFuncDataSource(...)` 注册 `FetchHistory`；此入口会注册用于 Runtime 隔离的实例工厂。
 
-复杂数据源示例见 `../banstrats/longshort/source.go`：把分页、限流、解析校验和可选 live 订阅封装在 `Source` 中，通过 `data.RegisterDataSourceFactory(name, factory)` 注册独立实例工厂。只用包级 RegisterDataSource 注册共享实例而没有工厂，会被显式 Runtime catalog 拒绝。
+复杂数据源示例见 `../banstrats/longshort/source.go`：把分页、限流、解析校验和可选 live 订阅封装在 `Source` 中，通过 `source.RegisterDataSourceFactory(name, factory)` 注册独立实例工厂。只用包级 RegisterDataSource 注册共享实例而没有工厂，会被显式 Runtime catalog 拒绝。
 
 #### 2.2.1 手动写入和读取
 
@@ -450,7 +450,7 @@ type DataSub struct {
 
 ### 5.5 运行时管理：`SeriesRuntime` / `SeriesPlan`
 
-回测和实盘启动时不再各自拼装自定义数据补齐逻辑，而是统一由 `data.SeriesRuntime` 管理：
+回测和实盘启动时不再各自拼装自定义数据补齐逻辑，而是统一由 `source.SeriesRuntime` 管理：
 
 - `NewSeriesPlan(...)` 从已加载的 `StratJob` 收集非 `kline` 的 `DataSub`
 - 按 `(source, sid, timeframe)` 去重

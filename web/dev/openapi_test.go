@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	ddata "github.com/banbox/banbot/web/dev/data"
+
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
@@ -18,8 +20,9 @@ import (
 func TestDevOpenAPI(t *testing.T) {
 	for _, password := range []string{"", "secret"} {
 		app := newDevHTTPApp(password)
-		s := new(DevServer)
-		s.webBasic = password != ""
+		s := NewEmptyServer()
+		t.Cleanup(func() { s.Stop() })
+		s.WebBasic = password != ""
 		s.RegAPI(app.Group("/api/dev"))
 		request := func(path, user string, status int) *http.Response {
 			t.Helper()
@@ -147,8 +150,8 @@ func TestDevOpenAPI(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, rows := range [][]*seriesRangeRow{nil, {{Symbol: &base.SymbolView{}}, {}}} {
-					body, _ := json.Marshal(seriesRangesOut{Page: op.Page[*seriesRangeRow]{Items: rows}, Total: int64(len(rows))})
+				for _, rows := range [][]*ddata.SeriesRangeRow{nil, {{Symbol: &base.SymbolView{}}, {}}} {
+					body, _ := json.Marshal(ddata.SeriesRangesOut{Page: op.Page[*ddata.SeriesRangeRow]{Items: rows}, Total: int64(len(rows))})
 					var item any
 					_ = json.Unmarshal(body, &item)
 					if err := resolved.Validate(item); err != nil {

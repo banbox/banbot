@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/series"
 	"io"
 	"net"
 	"os"
@@ -16,13 +15,15 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -341,7 +342,7 @@ type timeSeriesHubShutdownSource struct {
 	done chan struct{}
 }
 
-func (s *timeSeriesHubShutdownSource) SubscribeManaged(ctx context.Context, _ []*orm.Subscription, sink data.DataSink) (data.LiveSourceSubscription, error) {
+func (s *timeSeriesHubShutdownSource) SubscribeManaged(ctx context.Context, _ []*orm.Subscription, sink datasource.DataSink) (datalive.LiveSourceSubscription, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	handle := &liveEntryHandle{cancel: cancel, done: s.done, failures: make(chan error)}
 	go func() {
@@ -442,7 +443,7 @@ func testTimeSeriesHubAccount(t *testing.T, requestedStop bool) {
 			stop:            stop,
 			done:            make(chan struct{}),
 		}
-		binding.Sources = []data.DataSource{source}
+		binding.Sources = []datasource.DataSource{source}
 		want = nil
 		defer func() {
 			select {

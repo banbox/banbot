@@ -10,12 +10,12 @@ import (
 
 // marketPairs is the part of a pair list that belongs to one market.
 type marketPairs struct {
-	deps  *RuntimeDeps
+	deps  *FilterContext
 	pairs []string
 }
 
 // forMarket scopes the dependencies to one market: filters then read that market's data venue.
-func (d *RuntimeDeps) forMarket(market *exg.MarketCtx) *RuntimeDeps {
+func (d *FilterContext) forMarket(market *exg.MarketCtx) *FilterContext {
 	scoped := *d
 	scoped.Market = market
 	scoped.Exchange = market.DataExchange()
@@ -24,12 +24,12 @@ func (d *RuntimeDeps) forMarket(market *exg.MarketCtx) *RuntimeDeps {
 }
 
 // scoped reports whether the dependencies already name the venue to work on.
-func (d *RuntimeDeps) scoped() bool {
+func (d *FilterContext) scoped() bool {
 	return d.Exchange != nil
 }
 
 // marketList returns the markets pair selection runs over.
-func (d *RuntimeDeps) marketList() ([]*exg.MarketCtx, *errs.Error) {
+func (d *FilterContext) marketList() ([]*exg.MarketCtx, *errs.Error) {
 	markets := d.Markets
 	if markets.Len() == 0 && d.Symbols != nil {
 		markets = d.Symbols.Markets()
@@ -42,7 +42,7 @@ func (d *RuntimeDeps) marketList() ([]*exg.MarketCtx, *errs.Error) {
 
 // splitByMarket groups pairs by the market they belong to, markets in label order and pairs in input order. A
 // pair no market knows is an error.
-func (d *RuntimeDeps) splitByMarket(pairs []string) ([]*marketPairs, *errs.Error) {
+func (d *FilterContext) splitByMarket(pairs []string) ([]*marketPairs, *errs.Error) {
 	markets, err := d.marketList()
 	if err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func (d *RuntimeDeps) splitByMarket(pairs []string) ([]*marketPairs, *errs.Error
 }
 
 // eachMarket runs fn on the pairs of every market and joins the results in market order.
-func (d *RuntimeDeps) eachMarket(pairs []string, fn func(deps *RuntimeDeps, pairs []string) ([]string, *errs.Error)) ([]string, *errs.Error) {
+func (d *FilterContext) eachMarket(pairs []string, fn func(deps *FilterContext, pairs []string) ([]string, *errs.Error)) ([]string, *errs.Error) {
 	groups, err := d.splitByMarket(pairs)
 	if err != nil {
 		return nil, err

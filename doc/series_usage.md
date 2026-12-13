@@ -102,7 +102,7 @@ _ = strategy
 
 ## 4. 自动补齐和实盘推送
 
-已有 `data.RegisterFuncDataSource(funding, fetchHistory, subscribeLive)` 适合简单源；复杂分页、限流和订阅生命周期可实现 `data.DataSource`。注册时需要历史抓取函数；实时订阅函数可省略，但省略并不意味着框架会自动轮询该源。
+已有 `source.RegisterFuncDataSource(funding, fetchHistory, subscribeLive)` 适合简单源；复杂分页、限流和订阅生命周期可实现 `source.DataSource`。注册时需要历史抓取函数；实时订阅函数可省略，但省略并不意味着框架会自动轮询该源。
 
 `fetchHistory` 接收订阅和 `[startMS,endMS)`，返回 `[]*orm.DataRecord`。框架负责查询缺口、写入、覆盖范围更新及回测回放。实时函数通过 `sink.Emit(sub, rows)` 发送数据；可保留批量形式，避免每条消息重复建立上下文。
 

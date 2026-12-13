@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -23,7 +24,7 @@ func TestFeederHistoricalCoverageFiltersCallbacks(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BNB/USDT:USDT", Base: "BNB", Quote: "USDT", Settle: "USDT"},
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Clock: clock},
 		},
 		CallBack: func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
@@ -34,7 +35,7 @@ func TestFeederHistoricalCoverageFiltersCallbacks(t *testing.T) {
 			},
 		},
 	}
-	feeder.fireCallBacks("5m", 10, []*orm.DataSeries{
+	feeder.FireCallBacks("5m", 10, []*orm.DataSeries{
 		{TimeMS: 100}, {TimeMS: 200}, {TimeMS: 500},
 	})
 	if len(called) != 2 || called[0] != 100 || called[1] != 500 {
@@ -51,10 +52,10 @@ func TestFeederBacktestWarmupBoundaryUsesBarEnd(t *testing.T) {
 	var got []*orm.DataSeries
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
-		deps:       histTestDeps(nil, &config.TimeTuple{StartMS: startMS}, 0),
+		Deps:       histTestDeps(nil, &config.TimeTuple{StartMS: startMS}, 0),
 		CallBack:   func(evt *orm.DataSeries) { got = append(got, evt) },
 	}
-	feeder.fireCallBacks("1h", hourMS, []*orm.DataSeries{
+	feeder.FireCallBacks("1h", hourMS, []*orm.DataSeries{
 		{TimeMS: startMS - hourMS},
 		{TimeMS: startMS},
 	})
@@ -72,7 +73,7 @@ func TestBacktestReferenceFeederKeepsPrimaryClock(t *testing.T) {
 	// the runtime has one linear market: the spot instrument is outside its markets = reference data
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Kind: orm.KindSpot},
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)))},
 		},
 		CallBack: func(evt *orm.DataSeries) {
@@ -82,7 +83,7 @@ func TestBacktestReferenceFeederKeepsPrimaryClock(t *testing.T) {
 			}
 		},
 	}
-	if err := feeder.fireCallBacks("1m", 60_000, []*orm.DataSeries{{TimeMS: 60_000, EndMS: 120_000}}); err != nil {
+	if err := feeder.FireCallBacks("1m", 60_000, []*orm.DataSeries{{TimeMS: 60_000, EndMS: 120_000}}); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 || clock.TimeMS() != primaryTime {
@@ -141,7 +142,7 @@ func TestFeederHistoricalCoverageFiltersStateAndCache(t *testing.T) {
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 		CallBack:   func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
-		tfBars:     make(map[string][]*orm.DataSeries),
+		TfBars:     make(map[string][]*orm.DataSeries),
 		coverage: &config.HistoricalCoverageConfig{
 			BaselineEndMS: 500,
 			Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -152,14 +153,14 @@ func TestFeederHistoricalCoverageFiltersStateAndCache(t *testing.T) {
 	if rows := feeder.onStateOhlcvs(state, []*orm.DataSeries{{TimeMS: 100}}, true); len(rows) != 0 {
 		t.Fatalf("excluded rows reached state: %v", rows)
 	}
-	if state.Latest != nil || len(feeder.tfBars["8h"]) != 0 || len(called) != 0 {
-		t.Fatalf("excluded row polluted state/cache: state=%#v cache=%v callbacks=%v", state, feeder.tfBars, called)
+	if state.Latest != nil || len(feeder.TfBars["8h"]) != 0 || len(called) != 0 {
+		t.Fatalf("excluded row polluted state/cache: state=%#v cache=%v callbacks=%v", state, feeder.TfBars, called)
 	}
 	if rows := feeder.onStateOhlcvs(state, []*orm.DataSeries{{TimeMS: 500}}, true); len(rows) != 1 {
 		t.Fatalf("post-baseline row was filtered: %v", rows)
 	}
-	if state.Latest == nil || state.Latest.TimeMS != 500 || len(feeder.tfBars["8h"]) != 1 || len(called) != 1 {
-		t.Fatalf("post-baseline row did not reach state/cache: state=%#v cache=%v callbacks=%v", state, feeder.tfBars, called)
+	if state.Latest == nil || state.Latest.TimeMS != 500 || len(feeder.TfBars["8h"]) != 1 || len(called) != 1 {
+		t.Fatalf("post-baseline row did not reach state/cache: state=%#v cache=%v callbacks=%v", state, feeder.TfBars, called)
 	}
 }
 
@@ -169,7 +170,7 @@ func TestFeederHistoricalCoverageRecomputesLastCompletedRow(t *testing.T) {
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
 		CallBack:   func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
-		tfBars:     make(map[string][]*orm.DataSeries),
+		TfBars:     make(map[string][]*orm.DataSeries),
 		coverage: &config.HistoricalCoverageConfig{
 			BaselineEndMS: 500,
 			Bars: map[string]map[string][]config.HistoricalCoverageRange{
@@ -179,9 +180,9 @@ func TestFeederHistoricalCoverageRecomputesLastCompletedRow(t *testing.T) {
 	}
 	rows := feeder.onStateOhlcvs(state, []*orm.DataSeries{{TimeMS: 100}, {TimeMS: 200}}, false)
 	if len(rows) != 1 || rows[0].TimeMS != 100 || state.WaitBar != nil || len(called) != 1 || called[0] != 100 ||
-		len(feeder.tfBars["8h"]) != 1 {
+		len(feeder.TfBars["8h"]) != 1 {
 		t.Fatalf("completed covered row was delayed: rows=%v state=%#v cache=%v callbacks=%v",
-			rows, state, feeder.tfBars, called)
+			rows, state, feeder.TfBars, called)
 	}
 }
 
@@ -205,7 +206,7 @@ func TestFeederPhysicalCoverageOnlyAppliesToInternalPhysicalState(t *testing.T) 
 			Instrument: &orm.Instrument{Symbol: symbol},
 			States:     []*pipeline.BarAssembler{state},
 			CallBack:   func(evt *orm.DataSeries) { called = append(called, evt) },
-			tfBars:     make(map[string][]*orm.DataSeries),
+			TfBars:     make(map[string][]*orm.DataSeries),
 			coverage:   coverage,
 		}
 		row := &orm.DataSeries{TimeMS: hourMS}
@@ -213,16 +214,16 @@ func TestFeederPhysicalCoverageOnlyAppliesToInternalPhysicalState(t *testing.T) 
 		if rows := feeder.onStateOhlcvs(state, []*orm.DataSeries{row}, true); len(rows) != 1 {
 			t.Fatalf("physical row was filtered: %v", rows)
 		}
-		if state.Latest != row || len(feeder.tfBars["1h"]) != 1 || len(called) != 1 ||
+		if state.Latest != row || len(feeder.TfBars["1h"]) != 1 || len(called) != 1 ||
 			called[0].TimeMS != hourMS || called[0].TimeFrame != "1h" {
 			t.Fatalf("physical row did not reach state/cache/callback: state=%#v cache=%v callbacks=%v",
-				state, feeder.tfBars, called)
+				state, feeder.TfBars, called)
 		}
 		waiting := &orm.DataSeries{TimeMS: 2 * hourMS}
 		if rows := feeder.onStateOhlcvs(state, []*orm.DataSeries{waiting}, false); len(rows) != 0 ||
-			state.WaitBar != waiting || len(feeder.tfBars["1h"]) != 1 || len(called) != 1 {
+			state.WaitBar != waiting || len(feeder.TfBars["1h"]) != 1 || len(called) != 1 {
 			t.Fatalf("unfinished physical row fired early: rows=%v state=%#v cache=%v callbacks=%v",
-				rows, state, feeder.tfBars, called)
+				rows, state, feeder.TfBars, called)
 		}
 	})
 
@@ -233,16 +234,16 @@ func TestFeederPhysicalCoverageOnlyAppliesToInternalPhysicalState(t *testing.T) 
 			Instrument: &orm.Instrument{Symbol: symbol},
 			States:     []*pipeline.BarAssembler{state},
 			CallBack:   func(evt *orm.DataSeries) { called = append(called, evt) },
-			tfBars:     make(map[string][]*orm.DataSeries),
+			TfBars:     make(map[string][]*orm.DataSeries),
 			coverage:   coverage,
 		}
 
 		if rows := feeder.onStateOhlcvs(state, []*orm.DataSeries{{TimeMS: hourMS}}, true); len(rows) != 0 {
 			t.Fatalf("explicit row bypassed logical coverage: %v", rows)
 		}
-		if state.Latest != nil || len(feeder.tfBars["1h"]) != 0 || len(called) != 0 {
+		if state.Latest != nil || len(feeder.TfBars["1h"]) != 0 || len(called) != 0 {
 			t.Fatalf("rejected row polluted state/cache/callback: state=%#v cache=%v callbacks=%v",
-				state, feeder.tfBars, called)
+				state, feeder.TfBars, called)
 		}
 	})
 }
@@ -264,13 +265,13 @@ func TestFeederKeepsUnfinishedProvedListingBucketWaiting(t *testing.T) {
 	}
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{ID: 7, Scope: "binance", Symbol: symbol, ListMs: 4 * hour},
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{
 				BTStrict: true, BTNoKlineDownload: true, HistoricalCoverage: coverage,
 			}, "", "")},
 		},
 		CallBack: func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
-		tfBars:   make(map[string][]*orm.DataSeries),
+		TfBars:   make(map[string][]*orm.DataSeries),
 		coverage: coverage,
 	}
 	row := &orm.DataSeries{TimeMS: 0}
@@ -356,16 +357,16 @@ func TestSeriesFeederWarmupUsesOnlyExplicitRuntimeState(t *testing.T) {
 	seenWarmup := false
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: exs,
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock},
 
 			Strategies: runtimeStrategies,
 		},
 		CallBack: func(evt *orm.DataSeries) { seenWarmup = evt.IsWarmUp },
-		tfBars:   make(map[string][]*orm.DataSeries),
+		TfBars:   make(map[string][]*orm.DataSeries),
 	}}
 
-	endMS, err := feeder.warmTfWithErr(tf, []*orm.DataSeries{{TimeMS: 100}})
+	endMS, err := feeder.WarmTfWithErr(tf, []*orm.DataSeries{{TimeMS: 100}})
 	if err != nil {
 		t.Fatalf("warm explicit runtime: %v", err)
 	}
@@ -391,13 +392,13 @@ func TestFeederSubTfsRejectsMissingRuntimeExchange(t *testing.T) {
 }
 
 func TestFeederSubTfsHandlesEmptyState(t *testing.T) {
-	feeder := &Feeder{deps: &RuntimeDeps{
+	feeder := &Feeder{Deps: &RuntimeDeps{
 		Env:      &rtenv.Env{},
 		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}}
 	if added := feeder.SubTfs(nil, true); len(added) != 0 {
 		t.Fatalf("added timeframes = %v, want empty", added)
 	}
-	if len(feeder.States) != 0 || feeder.hour != nil {
-		t.Fatalf("empty subscription retained state: states=%v hour=%v", feeder.States, feeder.hour)
+	if len(feeder.States) != 0 || feeder.Hour != nil {
+		t.Fatalf("empty subscription retained state: states=%v hour=%v", feeder.States, feeder.Hour)
 	}
 }

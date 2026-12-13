@@ -3,15 +3,17 @@ package runtime
 import (
 	"context"
 	"errors"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
 
-func (r *Runtime) failFactorLive(provider *data.LiveProvider, cancel context.CancelFunc, failures chan<- error, err error) {
+func (r *Runtime) failFactorLive(provider *datalive.LiveProvider, cancel context.CancelFunc, failures chan<- error, err error) {
 	if err == nil {
 		return
 	}
@@ -42,25 +44,25 @@ func (r *Runtime) failFactorLive(provider *data.LiveProvider, cancel context.Can
 // is registered by data against the same Runtime; it is not an archive runner.
 // The consumer must stamp actual publication/reception times and use a real
 // visible bid/ask quote for live internal matching.
-func (r *Runtime) NewFactorLiveProvider(consume data.FnDataSeries, end data.FuncEnvEnd) (*data.LiveProvider, *errs.Error) {
+func (r *Runtime) NewFactorLiveProvider(consume data.FnDataSeries, end data.FuncEnvEnd) (*datalive.LiveProvider, *errs.Error) {
 	if r == nil || !r.liveDataIngress() || r.Markets.Len() == 0 || consume == nil || r.Core.IsBacktest() {
 		return nil, errs.NewMsg(core.ErrBadConfig, "factor live provider requires explicit shared realtime market-data composition")
 	}
-	return data.NewLiveProvider(r.DataDeps(), consume, end)
+	return datalive.NewLiveProvider(r.DataDeps(), consume, end)
 }
 
 // BindFactorLive connects provider callbacks to the bounded Live engine. The
 // record mapper supplies source revision/publication metadata explicitly; the
 // receipt timestamp is captured from the Runtime realtime clock, never from an
 // archive cursor. Failures close intake and are available to the entry layer.
-func (r *Runtime) BindFactorLive(engine *runner.Live, record func(*orm.DataSeries, int64) (factor.VersionRecord, error), decisionInterval int64) (*data.LiveProvider, <-chan error, *errs.Error) {
+func (r *Runtime) BindFactorLive(engine *runner.Live, record func(*orm.DataSeries, int64) (factor.VersionRecord, error), decisionInterval int64) (*datalive.LiveProvider, <-chan error, *errs.Error) {
 	return r.BindFactorsLive([]*runner.Live{engine}, record, []int64{decisionInterval})
 }
 
 // BindFactorsLive delivers one provider observation to independent strategy
 // consumers. Legacy jobs receive it once, while each factor keeps its own
 // clock grid, budget, portfolio and callbacks.
-func (r *Runtime) BindFactorsLive(engines []*runner.Live, record func(*orm.DataSeries, int64) (factor.VersionRecord, error), intervals []int64) (*data.LiveProvider, <-chan error, *errs.Error) {
+func (r *Runtime) BindFactorsLive(engines []*runner.Live, record func(*orm.DataSeries, int64) (factor.VersionRecord, error), intervals []int64) (*datalive.LiveProvider, <-chan error, *errs.Error) {
 	if len(engines) == 0 || len(engines) != len(intervals) || record == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "factor live engine and version mapper required")
 	}
@@ -70,7 +72,7 @@ func (r *Runtime) BindFactorsLive(engines []*runner.Live, record func(*orm.DataS
 		}
 	}
 	failures := make(chan error, 2)
-	var provider *data.LiveProvider
+	var provider *datalive.LiveProvider
 	fail := func(err error) {
 		r.failFactorLive(provider, nil, failures, err)
 	}

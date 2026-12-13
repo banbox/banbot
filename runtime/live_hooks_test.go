@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/series"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,9 +10,10 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/derive"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	ta "github.com/banbox/banta"
 )
@@ -248,10 +248,10 @@ func TestExecutionPathShutdownHooksWaitForRunningFeedAndSurvivePanic(t *testing.
 func TestSeriesObserverReceivesLiveRowsSkipsWarmupAndIsolatesFailures(t *testing.T) {
 	x := newLiveHooksFixture(t, func(s *strat.TradeStrat) { s.OnData = func(*strat.StratJob, *strat.DataEvent) {} })
 	var mu sync.Mutex
-	var got []*data.SeriesMsg
+	var got []*dataspider.SeriesMsg
 	release := make(chan struct{})
 	var calls atomic.Int32
-	x.f.rt.SetSeriesObserver(func(m *data.SeriesMsg) {
+	x.f.rt.SetSeriesObserver(func(m *dataspider.SeriesMsg) {
 		n := calls.Add(1)
 		if n == 1 {
 			panic("observer failure")

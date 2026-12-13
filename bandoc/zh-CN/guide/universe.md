@@ -168,7 +168,7 @@ type topGainers struct{ n int }
 func (p *topGainers) GetName() string { return "top_gainers" }
 
 // deps 限定在一个市场内；timeMS 是刷新时刻，回测中是回测时钟，必须按它作答
-func (p *topGainers) Produce(deps *goods.RuntimeDeps, timeMS int64) (*goods.Production, *errs.Error) {
+func (p *topGainers) Produce(deps *goods.FilterContext, timeMS int64) (*goods.Production, *errs.Error) {
 	symbols := []string{ /* 该市场行情场所的规范品种代码 */ }
 	return &goods.Production{Symbols: symbols}, nil
 }

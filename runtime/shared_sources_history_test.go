@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -21,7 +22,7 @@ func (h *liveHistoryHandle) Join() error { h.joined = true; return nil }
 type liveHistorySource struct {
 	name, timeframe, field string
 	subscriptions          []*orm.Subscription
-	sink                   data.DataSink
+	sink                   datasource.DataSink
 	handle                 liveHistoryHandle
 	fetches                int
 }
@@ -42,10 +43,10 @@ func (s *liveHistorySource) FetchHistory(_ context.Context, sub *orm.Subscriptio
 	}
 	return rows, nil
 }
-func (*liveHistorySource) SubscribeLive(context.Context, []*orm.Subscription, data.DataSink) error {
+func (*liveHistorySource) SubscribeLive(context.Context, []*orm.Subscription, datasource.DataSink) error {
 	panic("managed source required")
 }
-func (s *liveHistorySource) SubscribeManaged(_ context.Context, subs []*orm.Subscription, sink data.DataSink) (data.LiveSourceSubscription, error) {
+func (s *liveHistorySource) SubscribeManaged(_ context.Context, subs []*orm.Subscription, sink datasource.DataSink) (datalive.LiveSourceSubscription, error) {
 	s.subscriptions, s.sink = subs, sink
 	if s.name == "side" {
 		// Providers may queue their latest closed observation while history
@@ -87,7 +88,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 	defer engine.Stop()
 	side := &liveHistorySource{name: "side", timeframe: "1h", field: "close"}
 	tick := &liveHistorySource{name: "tick", timeframe: "event", field: "price"}
-	for _, source := range []data.DataSource{side, tick} {
+	for _, source := range []datasource.DataSource{side, tick} {
 		if err := f.rt.Catalog.RegisterDataSource(source); err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +106,7 @@ func TestFactorLiveSideHistoryWarmsBeforeFirstAdmission(t *testing.T) {
 		}
 		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}
-	failures, err := f.rt.SubscribeFactorLive(data.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
+	failures, err := f.rt.SubscribeFactorLive(datalive.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestFactorLiveSideObservationCountCannotSubstituteForReadyGrids(t *testing.
 	defer engine.Stop()
 	side := &liveHistorySource{name: "side", timeframe: "1h", field: "close"}
 	tick := &liveHistorySource{name: "tick", timeframe: "event", field: "price"}
-	for _, source := range []data.DataSource{side, tick} {
+	for _, source := range []datasource.DataSource{side, tick} {
 		if err := f.rt.Catalog.RegisterDataSource(source); err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +179,7 @@ func TestFactorLiveSideObservationCountCannotSubstituteForReadyGrids(t *testing.
 		// publication mapping cannot complete the declared hourly grid.
 		return factor.VersionRecord{Series: *s, EventTime: s.EndMS + 1, AvailableAt: s.EndMS + 1, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}
-	_, err = f.rt.SubscribeFactorLive(data.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
+	_, err = f.rt.SubscribeFactorLive(datalive.NewLiveSourceProvider(f.rt.Catalog), engine, c, mapper)
 	if err == nil || !strings.Contains(err.Error(), "startup history incomplete") {
 		t.Fatalf("source count accepted without complete grids: %v", err)
 	}

@@ -16,10 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
@@ -28,6 +27,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -268,7 +268,7 @@ type liveEntryHandle struct {
 func (h *liveEntryHandle) Stop()                { h.cancel() }
 func (h *liveEntryHandle) Join() error          { <-h.done; return h.err }
 func (h *liveEntryHandle) Errors() <-chan error { return h.failures }
-func (s *liveEntrySource) SubscribeManaged(ctx context.Context, subs []*orm.Subscription, sink data.DataSink) (data.LiveSourceSubscription, error) {
+func (s *liveEntrySource) SubscribeManaged(ctx context.Context, subs []*orm.Subscription, sink datasource.DataSink) (datalive.LiveSourceSubscription, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	h := &liveEntryHandle{cancel: cancel, done: make(chan struct{}), failures: make(chan error, 1)}
 	go func() {
@@ -292,7 +292,7 @@ func (s *liveEntrySource) Info() *orm.SeriesInfo {
 func (*liveEntrySource) FetchHistory(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 	return nil, nil
 }
-func (s *liveEntrySource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink data.DataSink) error {
+func (s *liveEntrySource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink datasource.DataSink) error {
 	defer close(s.joined)
 	if s.subscribed != nil {
 		if err := s.subscribed(subs); err != nil {
@@ -489,7 +489,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	}
 	var emitted, mapped atomic.Int32
 	joined := make(chan struct{})
-	if err = data.RegisterDataSourceFactory(name, func() data.DataSource {
+	if err = datasource.RegisterDataSourceFactory(name, func() datasource.DataSource {
 		return &liveEntrySource{name: name, cancel: cancel, emitted: &emitted, joined: joined, failure: failure, subscribed: subscribed, closed: scoped, mapped: &mapped, expectedMapped: expectedRows * int32(strategyCount)}
 	}); err != nil {
 		t.Fatal(err)

@@ -38,8 +38,8 @@ core: killOn  # atomic.Bool,mutated
 core: killState  # mutated
 core: killSubs  # mutated
 
-data: refSeriesSynced  # sync.Map,mutated
-data: sourceDefinitions  # mutated
+data/source: refSeriesSynced  # sync.Map,mutated
+data/source: sourceDefinitions  # mutated
 
 derive: functions  # map
 derive: opcodeByName  # map
@@ -185,15 +185,16 @@ web/base: val  # mutated
 
 web/inspect: findingPaths  # map
 
-web/live: dummyHashMu  # sync.Mutex,mutated
-web/live: dummyHashes  # map,mutated
-web/live: guardMu  # sync.Mutex,mutated
-web/live: killStop  # mutated
-web/live: killStopMu  # sync.Mutex,mutated
-web/live: loginGuards  # map,mutated
-web/live: powMu  # sync.Mutex,mutated
-web/live: powStates  # map,mutated
-web/live: stratGuards  # map,mutated
+web/live/access: dummyHashMu  # sync.Mutex,mutated
+web/live/access: dummyHashes  # map,mutated
+web/live/access: guardMu  # sync.Mutex,mutated
+web/live/access: loginGuards  # map,mutated
+web/live/access: powMu  # sync.Mutex,mutated
+web/live/access: powStates  # map,mutated
+web/live/access: stratGuards  # map,mutated
+
+web/live/safeguard: killStop  # mutated
+web/live/safeguard: killStopMu  # sync.Mutex,mutated
 
 web/scriptmcp: capabilityDocs  # map
 web/scriptmcp: liveEnv  # atomic.Pointer,mutated

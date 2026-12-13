@@ -5,7 +5,7 @@
 ## 定位与职责
 
 - **orm/**：数据持久化与运行时数据模型。负责 `DataSeries` / `DataRecord` / `SeriesInfo` 等统一数据结构；QuestDB 与 TimescaleDB（PostgreSQL 协议）双后端的建表、读写、删除、覆盖范围（sranges）、K 线与复权因子；证券主表（`Instrument` 版本、别名 `SymbolAlias`、内存目录 `Catalog`）与 SID 注册表；压缩与表替换；历史覆盖计算。
-- **data/**：数据接入与流转。负责数据源接口（`DataSource`）与注册目录；历史补齐（回测/实盘启动时补缺口）；回测回放（`HistProvider` + feeder）；实盘接入（`LiveProvider` + `LiveSpider` 采集进程）；逐笔成交归档下载与缓存；订阅计划编译与 Live 安装生命周期。
+- **data/**：数据接入与流转，按职责拆成编译期隔离的子包（见“data/ 数据接入与流转”）。负责数据源接口（`DataSource`，`data/source`）与注册目录；历史补齐；回测回放（`data/replay` 的 `HistProvider` + 根包 feeder）；实盘接入（`data/live` 的 `LiveProvider`、`data/spider` 的 `LiveSpider` 采集进程）；逐笔成交归档下载与缓存；订阅计划编译（`data/source`）与 Live 安装生命周期（`data/live`）；基本面同步（`data/fundamentals`）。
 - **derive/**：内存派生序列。将标量表达式编译为共享操作槽，按闭合 K 线对齐后计算。输出使用 `DataSeries.Values map[string]any`，每个 Runtime 独立持有滚动状态。
 - 两者的边界：orm 只管“怎么存、怎么查、怎么替换表”；data 管“数据从哪来、按什么顺序喂给策略”。交易所相关逻辑全部经 banexg 接口，不在本模块内写交易所专属分支（符合 AGENTS.md 开发规约）。
 - 不属于本模块：`orm/ormo`（订单与钱包的 SQLite）、`orm/ormu`（UI 任务的 SQLite）。它们位于 orm 目录下但职责独立，只依赖 SQLite 基础设施包 `orm/sqlitex`，不依赖 `orm`，仅在本文末尾说明。
@@ -100,10 +100,27 @@
 
 ### data/ 数据接入与流转
 
+`data` 拆成按依赖方向分层的子包，方向由编译器和 `internal/archtest` 的 `TestDataSubpackageDependencies` 共同守卫：
+
+```
+data/source   数据源框架与内置源（扩展点）  不依赖任何其他 data 包；与运行时只经窄接口 source.Env 相连
+data/pipeline bar 流水线                      不依赖任何其他 data 包
+data          根包：RuntimeDeps + feeder 核心 只依赖 source、pipeline
+data/fundamentals  基本面同步（fin_*）        依赖根包
+data/spider   采集进程与线格式                依赖根包；不依赖 live、replay
+data/replay   回测回放                        依赖根包、source、fundamentals、pipeline
+data/live     实盘接入                        依赖根包、source、fundamentals、pipeline、spider（读线格式）
+```
+
+`replay` 与 `live` 互不依赖。`source.Env` 是内置数据源读取运行时的窄接口（时钟、下载许可、数据场所、存储与读会话），由根包的 `*RuntimeDeps` 实现，所以 `source` 不 import 根包，数据源的单测用 `testEnv` 而不是 `RuntimeDeps`。离线工具不在 data 内：Tick 转 1m 与 CSV 绩效计算在 `tools/`，ZIP 读取/遍历辅助（`FindPathNames`、`ReadZipCSVs`）在 `fsx/zipx.go`。
+
+#### data/source 数据源框架与内置源
+
 | 文件 | 作用 |
 |---|---|
+| env.go | `Env`：内置源需要的运行时窗口（`NowMS`、`HistoryDownloadAllowed`、`DataVenue(s)`、`SourceCatalog`、`Store`、`HasClock`、`ReadSession`），所有方法对 nil 接收者安全 |
 | series_source.go | `DataSource` 接口、`TimeFrameSeriesSource` / `SubTimeFrameResampleSource` 多周期数据源契约、`SeriesRuntime` / `SeriesPlan`、覆盖范围补齐（`EnsureSeriesRange`）、数据源激活 |
-| source_catalog.go | `DataSourceCatalog`：数据源注册、工厂、状态；按 Runtime 生成独立实例并绑定 `RuntimeDeps`（`RuntimeDepsBinder`、`HistoryDownloadController`） |
+| source_catalog.go | `DataSourceCatalog`：数据源注册、工厂、状态；按 Runtime 生成独立实例并经 `BindEnv(Env)` 绑定运行时（`EnvBinder`、`HistoryDownloadController`）；`IsolateDefinitions`（测试隔离静态定义表） |
 | funding_rate_source.go | 内置永续合约资金费率数据源 `FundingRateDataSource`（`funding_rate`，默认 `8h`，表 `funding_rate_8h`，字段 `rate`）：优先通过 `exg.FetchFundingRateArchive` 拉取月度归档、近月回退 `FetchFundingRateHistory`，以 `EndMS=结算时刻` 落库避免前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | refseries_sources.go | 内置数据源 `yield_curve`/`swap_rate`/`fx_rate`（`RefSeriesSource`）：按能力在运行时的数据场所中选源，走通用补齐 |
 | refseries_runner.go | 参考数据的定时同步：`SyncReferenceData`（成分、收益率曲线、汇率、隔夜利息）与 `StartReferenceSync` |
@@ -112,35 +129,80 @@
 | func_source.go | 用函数回调注册数据源（`FuncDataSource`，`RegisterFuncDataSource`） |
 | source_helpers.go | 订阅字段规范化、JSON 数值解析 |
 | history_page.go | 分页历史读取（`PagedHistorySource`、`ReadSourceHistory`、`ensurePagedSeriesRange`） |
-| storage_page.go | 按订阅读取一页序列数据（非 K 线与 K 线两条路径） |
-| series_prefetch.go | HistProvider 的分页大小与预取行预算配置 |
-| hist_series_feeder.go | 独立时序（非 K 线）的分页回放 feeder（`HistSeriesFeeder`） |
-| pipeline/ | 每品种的 bar 流水线（不依赖 data）：`BarAssembler`（每个（品种, 目标周期）一个，只持有未闭合桶 `WaitBar`、缺口游标 `SubNextMS`、投递游标 `NextMS` 与批量合成缓冲）、`Policy`（`Revisable` 允许乱序/修正，`BatchSynthesis` 批量合成）、`Env`（日历、重采样、缺口读取、复权重定锚）与实盘专用的 `OpenBarGate`（未闭合 bar 的近似完成启发式） |
-| pipeline_env.go | `barEnv`（`pipeline.Env` 的 data 实现：以 RuntimeDeps 的品种目录重采样与读缺口，feeder 上附带复权）与 `feederPolicy`（一次解析 feeder 的准入策略） |
+| storage_page.go | 按订阅读取一页序列数据（非 K 线与 K 线两条路径，K 线经 `Env.ReadSession`）；`ProjectSeriesInfo` |
+| subscription.go | `Subscription`（= `orm.Subscription`）规范化与按范围补齐（`DataSourceCatalog.NormalizeSubscriptions`/`EnsureSubscriptionsRange`） |
+| subscription_plan.go | 订阅计划编译（`SubscriptionPlan`，不可变；`Options/Streams/Catalog/Degraded` 为只读视图）、Bootstrap、`ValidateFor` |
+
+#### data（根包）RuntimeDeps 与 feeder 核心
+
+| 文件 | 作用 |
+|---|---|
+| runtime_deps.go | 单 Runtime 依赖集合 `RuntimeDeps`（内嵌共享的 `*rtenv.Env`；身份解析 `ResolveIdentity`、`Venue()`/`MarketSet()`/`Store()`/`TimeMS()` 等访问器、配置视图；`NewRuntimeDeps(env, ...)` 由 Runtime/relay 构造）；`Strategies` 是 `series.StrategyState` 端口，由 `engine.State` 实现，data 不 import strat；`feederDownloadVenues` |
+| source_env.go | `*RuntimeDeps` 对 `source.Env` 的实现 |
+| runtime_logger.go | `RuntimeDeps.Logger()` |
+| pipeline_env.go | `BarEnv`（`pipeline.Env` 的 data 实现：以 RuntimeDeps 的品种目录重采样与读缺口，feeder 上附带复权）与 `feederPolicy`（一次解析 feeder 的准入策略） |
 | bar_cache.go | `BarWindowCache`：试验运行共享的只读历史窗口缓存，键为（sid, tf, 字段, 区间, 页长, 读取方式），已解码的 `[]*orm.DataSeries` 不改 `Values`；`Load` 给每个读者逐行浅拷贝（feeder 会就地写 `Ins/Sid/IsWarmUp`），同窗口并发读只触发一次读库，超过字节预算的窗口直通不缓存；`TfSeriesLoader.SetNext` 与 `Feeder.getTfKlines`（预热）经 `RuntimeDeps.SetBarCache` 安装的缓存读取 |
-| feeder.go | 单交易对 feeder：`SeriesFeeder` / `DBSeriesFeeder`，持有 `[]*pipeline.BarAssembler`，多周期聚合、预热、单一出口 `fireCallBacks`；`TfSeriesLoader` 分批读库 |
-| limit_gap.go | 价带缺失跟踪：feeder 发现已闭合 bar 缺少表族的涨跌停价列时记入 `RuntimeDeps.MissingLimitSids()` 并告警一次 |
-| feeder_adjust.go | feeder 的读取时复权（`feederAdjust`：因子线、模式、锚点）、因子变化时的 `reAnchor`（`AdjEvent`、价位换算、预热重放）、实盘因子线刷新 |
+| feeder.go | 单交易对 feeder：`Feeder` / `SeriesFeeder`，持有 `[]*pipeline.BarAssembler`，多周期聚合、预热、单一出口 `fireCallBacks`；`IDataFeeder` |
+| db_feeder.go | 回测的库内 feeder：`DBSeriesFeeder`（`IHistFeeder`/`IHistDataFeeder`）与粗周期批次 `CoarseBatch` |
+| tf_loader.go | `TfSeriesLoader`：分批读库、逐行游标 |
+| feeder_adjust.go | feeder 的读取时复权（`FeederAdjust`：因子线、模式、锚点）、因子变化时的 `reAnchor`（`AdjEvent`、价位换算、预热重放）、实盘因子线刷新 |
+| feeder_source.go | 以任意 `FeederSource` 驱动的 `SeriesFeeder`（`NewSourceSeriesFeeder`） |
+| feeder_subscription.go | 订阅 kline 字段与 Live 订阅入口绑定（`BindSubscriptionIngress` 等）、`AdoptLine` |
 | feeder_set.go | `FeederSet`（与运行模式无关：holders、订阅差分、唯一的一份预热 `warmJobs`、多市场预热回放对齐）与 `Driver` 接口 |
-| driver_hist.go | 回测 `Driver`：`heapDriver`（单线程最小堆调度、`BarPriority` 排序、回放进度与排空观察者） |
-| driver_live.go | 实盘 `Driver`：`socketDriver`（独占爬虫 socket 读循环，消息即各 feeder 的邮箱） |
-| provider.go | `HistProvider`（`FeederSet` + `heapDriver`）与 `LiveProvider`（`FeederSet` + `socketDriver`）：订阅/预热收尾、独立序列、逐笔 |
-| live_ingress.go | 实盘 ingress 阶段：爬虫源 bar → 订阅最细周期 bar 的 `BarAssembler` 装配（`assembleSource`），以及按品种的 `OpenBarGate` 与有序锁（`ingressSlot`） |
+| kline_enrich.go | 已存 K 线行补扩展列（`EnrichStoredKlineFields…`） |
+| limit_gap.go | 价带缺失跟踪：feeder 发现已闭合 bar 缺少表族的涨跌停价列时记入 `RuntimeDeps.MissingLimitSids()` 并告警一次 |
+| calendars.go | `EnsureCalendars` |
+| series_gap.go | 缺口补齐用的 `AutoFetchOhlcv`、`GapRecoverySymbol` |
+| series_query.go | 时序读取服务 `QuerySeries`/`SeriesSchema`/`ResolveSeriesQueryInfo`（`SeriesArgs`/`SeriesResult`）：Web、MCP、脚本 `data.read` 共用 |
+| provider_util.go / ws_jobs.go | provider 共用的小函数（`MarketLabelOf`、`SidSymbol`、`SortedSids`；`WsTypes`/`WsPairs`/`ForEachWsJob`） |
+| pipeline/ | 每品种的 bar 流水线（不依赖 data）：`BarAssembler`（每个（品种, 目标周期）一个，只持有未闭合桶 `WaitBar`、缺口游标 `SubNextMS`、投递游标 `NextMS` 与批量合成缓冲）、`Policy`（`Revisable` 允许乱序/修正，`BatchSynthesis` 批量合成）、`Env`（日历、重采样、缺口读取、复权重定锚）与实盘专用的 `OpenBarGate`（未闭合 bar 的近似完成启发式） |
+
+#### data/replay 回测回放
+
+| 文件 | 作用 |
+|---|---|
+| hist_provider.go | `HistProvider`（`FeederSet` + `heapDriver`）：订阅/预热收尾、独立序列、逐笔 |
+| driver_hist.go | 回测 `Driver`：`heapDriver`（单线程最小堆调度、`BarPriority` 排序、回放进度与排空观察者）、`RunHistFeeders` |
+| hist_series_feeder.go | 独立时序（非 K 线）的分页回放 feeder（`HistSeriesFeeder`） |
+| hist_subscription.go / hist_plan.go | 历史 Provider 一次性订阅安装、回测 `InstallSubscriptionPlan` |
+| series_prefetch.go | HistProvider 的分页大小与预取行预算配置 |
 | ws_feeder.go | `TradeFeeder`：按小时加载逐笔成交并回放 |
 | ws_loader.go | `WsDataLoader`：归档 zip 下载、按小时切分、二进制缓存读写 |
-| spider.go | `LiveSpider` 实时采集进程：miner、ws 订阅、轮询 K 线、写入队列消费 |
-| spider_feed.go | 收盘事实观察者（`ClosedSeriesObserver`）与 pinned feed 注册 |
-| subscription.go | 订阅规范化、历史 Provider 一次性安装、Live kline 订阅安装 |
-| subscription_plan.go | 订阅计划编译（`SubscriptionPlan`，不可变）、Bootstrap、回测 `InstallSubscriptionPlan` |
-| subscription_install.go | `SubscriptionInstallation` 状态机（Planned→Warming→Verified→Active→Closed，每个转移一个函数）、源分组、`prepareLivePlan`、emit/pending/activate、Stop/Join |
-| subscription_warmup.go | 安装的预热阶段：`warmupLive`（读闭合历史）、`verifiedLiveWarmup`（边界与连续性）、`warmupReady` |
-| live_generation.go | Live Provider 代际创建、deps 隔离、Prepare 与 StartSubscriptionLoop |
-| live_revision.go | kline 修正（revision）账本与准入判定 |
+
+#### data/live 实盘接入
+
+| 文件 | 作用 |
+|---|---|
+| live_provider.go | `LiveProvider`（`FeederSet` + `socketDriver`）：订阅/预热收尾、消息处理器与关闭 |
+| driver_live.go | 实盘 `Driver`：`socketDriver`（独占爬虫 socket 读循环，消息即各 feeder 的邮箱） |
 | watcher.go | 爬虫 WebSocket 客户端（`SeriesWatcher`）：订阅/取消（`WatchJob` 登记）、消息按 sid 与身份路由、K 线/价格/成交/深度回调、重连重放；不做聚合 |
-| runtime_deps.go | 单 Runtime 依赖集合 `RuntimeDeps`（内嵌共享的 `*rtenv.Env`；身份解析、时钟、配置视图；`NewRuntimeDeps(env, ...)` 由 Runtime/relay 构造）；`Strategies` 是 `series.StrategyState` 端口，由 `engine.State` 实现，data 不 import strat |
-| series_query.go | 时序读取服务 `QuerySeries`/`SeriesSchema`/`ResolveSeriesQueryInfo`（`SeriesArgs`/`SeriesResult`）：Web、MCP、脚本 `data.read` 共用 |
-| common.go | 1m/1h K 线落库、缺口补齐、小时级修复推送 |
-| tools.go | Tick 转 1m、ZIP 批处理、CSV 绩效指标计算（离线工具） |
+| live_ingress.go | 实盘 ingress 阶段：爬虫源 bar → 订阅最细周期 bar 的 `BarAssembler` 装配（`assembleSource`），以及按品种的 `OpenBarGate` 与有序锁（`ingressSlot`） |
+| live_continuous.go / live_roll_sync.go | 连续合约在实盘的路由与换月表同步 |
+| live_revision.go | kline 修正（revision）账本与准入判定 |
+| live_subscription.go | Live kline 订阅安装（`SetKlineSubscriptions`） |
+| live_generation.go | Live Provider 代际创建、deps 隔离、Prepare 与 StartSubscriptionLoop |
+| subscription_install.go | `SubscriptionInstallation` 状态机（Planned→Warming→Verified→Active→Closed，每个转移一个函数）、源分组、emit/pending/activate、Stop/Join |
+| install_plan.go | `InstallLivePlan`/`PrepareLivePlan`/`prepareLivePlan`：在数据源目录上安装计划（函数，不是目录方法） |
+| subscription_warmup.go | 安装的预热阶段：`warmupLive`（读闭合历史）、`VerifiedLiveWarmup`（边界与连续性）、`warmupReady` |
+| live_deps.go | `LiveProvider.pairIdentity` 与实盘 feeder 的准入检查 |
+| down_emit.go | `DownEmitHourKlines`：小时级修复推送 |
+
+#### data/spider 采集进程
+
+| 文件 | 作用 |
+|---|---|
+| spider.go | `LiveSpider` 实时采集进程：miner、订阅监控、轮询 K 线、写入队列消费；线格式 `NotifySeries`/`SeriesMsg`/`SaveSeries` |
+| stream.go | `stream[T]`：Miner 的四类 ws 订阅（成交、标记价、深度、K 线）共用的订阅、重试、状态、worker 生命周期与退出清理；每类只提供 `watch` 与 `publish`。`gapMonitor`：K 线到达间隔与异常间隔告警 |
+| series_save.go | 1m/1h K 线落库、缺口补齐（`trySaveSeries`、`EnsureSeriesTo`） |
+| spider_feed.go | 收盘事实观察者（`ClosedSeriesObserver`）与 pinned feed 注册 |
+
+#### data/fundamentals 基本面
+
+| 文件 | 作用 |
+|---|---|
+| fin_sync.go | 基本面自动同步与 `EnsureFundamentals`、`InstallFundamentals` |
+| fin_sched.go | 到期调度 `FinScheduler` |
+| fin_down.go | `DownFundamentals` 命令下载与汇总报告 |
 
 ## 核心类型与接口
 
@@ -168,22 +230,22 @@
 
 | 名称 | 位置 | 要点 |
 |---|---|---|
-| `DataSource` | data/series_source.go:22 | `Info()`、`FetchHistory(ctx, sub, startMS, endMS)`、`SubscribeLive(ctx, subs, sink)` |
-| `PagedHistorySource` | data/history_page.go:16 | 分页历史接口 `FetchHistoryPage` |
-| `ObservationWarmupSource` | data/series_source.go:35 | event 流按真实观测计数预热 |
-| `SeriesRuntime` / `SeriesPlan` | data/series_source.go:94 / :263 | 回测补齐与实盘激活的统一入口（`ThirdPartySeriesBootstrap` 为兼容别名） |
-| `DataSourceCatalog` / `DataSourceFactory` | data/source_catalog.go:13 / :22 | 数据源注册表；工厂为每个 Runtime 生成独立实例 |
+| `DataSource` | data/source/series_source.go:22 | `Info()`、`FetchHistory(ctx, sub, startMS, endMS)`、`SubscribeLive(ctx, subs, sink)` |
+| `PagedHistorySource` | data/source/history_page.go:16 | 分页历史接口 `FetchHistoryPage` |
+| `ObservationWarmupSource` | data/source/series_source.go:35 | event 流按真实观测计数预热 |
+| `SeriesRuntime` / `SeriesPlan` | data/source/series_source.go:94 / :263 | 回测补齐与实盘激活的统一入口（`ThirdPartySeriesBootstrap` 为兼容别名） |
+| `DataSourceCatalog` / `DataSourceFactory` | data/source/source_catalog.go:13 / :22 | 数据源注册表；工厂为每个 Runtime 生成独立实例 |
 | `RuntimeDeps` | data/runtime_deps.go | Runtime 依赖集合（内嵌共享的 `*rtenv.Env`：Symbols、Storage、Config、Clock、`Markets`；另有 Catalog、Market、Strategies 等）。行情按品种从其市场的行情场所读取：`For(ins)`/`ForSymbol(symbol)`/`ForMarket(m)` 返回限定到该市场的视图（`Exchange` = 行情场所；根依赖调用过 `EnableScopes()` 时按市场缓存）；`Exchange`/`ExchangeName`/`MarketType` 字段是“一个市场”的作用域，供直接针对单个场所的调用方设置；`IsReference(ins)` 判断品种是否在所有市场之外（参考数据） |
-| `FuncDataSource` | data/func_source.go:15 | 用函数回调实现 DataSource |
-| `IDataFeeder` / `SeriesFeeder` / `DBSeriesFeeder` | data/feeder.go | 单交易对回放与多周期聚合；`validateFeederRuntimeIdentity` 以品种所属市场的行情场所与市场类型为身份（`deps.For(ins)`），校验品种在该场所上（`Scope` 为场所或 `Catalog.OnVenue`）；市场类型不同且品种不属于任何市场时，只有回测放行（作为 K 线参考），实盘报错并提示在 `markets` 中为它增加市场 |
-| `HistSeriesFeeder` | data/hist_series_feeder.go:14 | 独立时序分页回放 |
-| `FeederSet` / `Driver` / `HistProvider` / `LiveProvider` | data/feeder_set.go / data/driver_hist.go、driver_live.go / data/provider.go | 与模式无关的 holders+订阅差分+预热，加回测堆调度或实盘 socket 驱动；provider = FeederSet + Driver |
+| `FuncDataSource` | data/source/func_source.go:15 | 用函数回调实现 DataSource |
+| `IDataFeeder` / `SeriesFeeder` / `DBSeriesFeeder` | data/feeder.go、data/db_feeder.go | 单交易对回放与多周期聚合；`validateFeederRuntimeIdentity` 以品种所属市场的行情场所与市场类型为身份（`deps.For(ins)`），校验品种在该场所上（`Scope` 为场所或 `Catalog.OnVenue`）；市场类型不同且品种不属于任何市场时，只有回测放行（作为 K 线参考），实盘报错并提示在 `markets` 中为它增加市场 |
+| `HistSeriesFeeder` | data/replay/hist_series_feeder.go:14 | 独立时序分页回放 |
+| `FeederSet` / `Driver` / `HistProvider` / `LiveProvider` | data/feeder_set.go / data/replay/driver_hist.go、data/live/driver_live.go / data/replay/hist_provider.go、data/live/live_provider.go | 与模式无关的 holders+订阅差分+预热，加回测堆调度或实盘 socket 驱动；provider = FeederSet + Driver |
 | `pipeline.BarAssembler` / `pipeline.OpenBarGate` | data/pipeline/ | 每（品种, 周期）一个的 bar 装配器与实盘未闭合 bar 启发式 |
-| `TradeFeeder` / `WsDataLoader` | data/ws_feeder.go:17 / data/ws_loader.go:41 | 逐笔回放与归档缓存 |
-| `LiveSpider` / `Miner` | data/spider.go:301 / :155 | 实时采集进程与交易所 miner |
-| `SubscriptionPlan` / `SubscriptionInstallation` | data/subscription_plan.go / data/subscription_install.go | 订阅计划（不可变）与 Live 安装状态机 |
-| `LiveSeriesRevision` | data/live_revision.go:13 | kline 修正记录（Revision、SourceVersion、EventTime） |
-| `SeriesWatcher` | data/watcher.go | 爬虫 WebSocket 订阅客户端。订阅身份（行情场所 id、场所市场类型）按品种所属市场确定：`WatchJobs`/`UnWatchJobs` 的 `exgName`/`marketType` 为空时逐个标的取其市场身份并按身份分组发送，非空时作为期望身份校验；收到的 K 线/成交/深度消息按该标的订阅时的身份（`pairIdentity`）准入，价格消息按已订阅身份集合准入，因此一个 Runtime 可同时订阅多个市场（多个场所或同一场所的多个市场类型） |
+| `TradeFeeder` / `WsDataLoader` | data/replay/ws_feeder.go:17 / data/replay/ws_loader.go:41 | 逐笔回放与归档缓存 |
+| `LiveSpider` / `Miner` | data/spider/spider.go:301 / :155 | 实时采集进程与交易所 miner |
+| `SubscriptionPlan` / `SubscriptionInstallation` | data/source/subscription_plan.go / data/live/subscription_install.go | 订阅计划（不可变）与 Live 安装状态机 |
+| `LiveSeriesRevision` | data/live/live_revision.go:13 | kline 修正记录（Revision、SourceVersion、EventTime） |
+| `SeriesWatcher` | data/live/watcher.go | 爬虫 WebSocket 订阅客户端。订阅身份（行情场所 id、场所市场类型）按品种所属市场确定：`WatchJobs`/`UnWatchJobs` 的 `exgName`/`marketType` 为空时逐个标的取其市场身份并按身份分组发送，非空时作为期望身份校验；收到的 K 线/成交/深度消息按该标的订阅时的身份（`pairIdentity`）准入，价格消息按已订阅身份集合准入，因此一个 Runtime 可同时订阅多个市场（多个场所或同一场所的多个市场类型） |
 
 `DataHub` 类型位于 `strat/datahub.go`（AllReady 见 :109），不在本模块。`data/` 内没有 DataHub。
 
@@ -278,8 +340,8 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - 连续合约：`sub_id` = 该段交易的合约 sid，`factor` 同为累计因子（F_i = F_{i-1} / f_i，f_i 为换月日新旧合约价比 新/旧），`share` 恒为 1；由换月计算器经 `AddAdjFactors`（upsert）写入，`CumulativeRollFactors` 把相邻比值换算为累计因子。`CalcAdjFactors*` 只是把计算委托给交易所能力的钩子。
 
 **换月表**（`orm/roll_rule.go`、`roll_derive.go`、`roll_sync.go`）：连续合约（`Instrument.Combined`）的 `adj_factors` 行即换月表，`sub_id` 为该点起使用的合约；读取时逐段取该合约的 K 线，行的 `Adj.Instrument` 为该合约。来源有两种，都只追加、不改写已存点、冲突（相对误差超容差或早于已存点）经 `AdjAppendResult.Conflicts` 返回：
-- `SyncRollTable`：由已存各合约日线（成交量、持仓量）按 `RollRule` 推导，QuestDB 与 TimescaleDB 同一套代码。回测/下载路径经 `syncAdjustmentsAfterDownload` 钩子在合约下载后增量运行；实盘/dry_run 该钩子直接返回（`klineRuntimeOptions().Live`，缺数据时的部分同步会写错因子），由行情进程的驱动 `LiveProvider.syncRollTables`（`data/live_roll_sync.go`）唯一负责：收盘后 `rollSyncDelayMS`（10 分钟）起，用 `orm.LastClosedRollDay`（`orm/roll_live.go`，按品种日历取最后一个已收盘的交易日）定日，`Queries.RollInputGaps` 找出缺该日 1d bar 的活跃合约，经 `DownOHLCV2DB` 补下载（成功但无 bar 视为当日未交易），齐备后调用 `SyncRollTable`；到下一开盘前 1 分钟仍缺则带缺失合约告警后照常同步。驱动无状态可重入，重启后 `catchUpRollTable` 在预热前补齐。
-- `SyncRollTableFromVenue`：`venue` 规则，调 `FetchMainContract` 并追加（场所只给当前主力合约，无历史；空表先按本地日线以 `lead` 规则派生）。实盘由 `data/live_roll_sync.go` 的 `syncRollTable` 在每个交易日收盘后调用（取该品种所属市场数据场所的 `ContractChainFetcher`，场所不支持则记警告并在下个 tick 重试）；下载钩子对 `venue` 规则只在换月表为空时以 `lead` 规则播种，其后不再追加，回测因此只能用已存的表。
+- `SyncRollTable`：由已存各合约日线（成交量、持仓量）按 `RollRule` 推导，QuestDB 与 TimescaleDB 同一套代码。回测/下载路径经 `syncAdjustmentsAfterDownload` 钩子在合约下载后增量运行；实盘/dry_run 该钩子直接返回（`klineRuntimeOptions().Live`，缺数据时的部分同步会写错因子），由行情进程的驱动 `LiveProvider.syncRollTables`（`data/live/live_roll_sync.go`）唯一负责：收盘后 `rollSyncDelayMS`（10 分钟）起，用 `orm.LastClosedRollDay`（`orm/roll_live.go`，按品种日历取最后一个已收盘的交易日）定日，`Queries.RollInputGaps` 找出缺该日 1d bar 的活跃合约，经 `DownOHLCV2DB` 补下载（成功但无 bar 视为当日未交易），齐备后调用 `SyncRollTable`；到下一开盘前 1 分钟仍缺则带缺失合约告警后照常同步。驱动无状态可重入，重启后 `catchUpRollTable` 在预热前补齐。
+- `SyncRollTableFromVenue`：`venue` 规则，调 `FetchMainContract` 并追加（场所只给当前主力合约，无历史；空表先按本地日线以 `lead` 规则派生）。实盘由 `data/live/live_roll_sync.go` 的 `syncRollTable` 在每个交易日收盘后调用（取该品种所属市场数据场所的 `ContractChainFetcher`，场所不支持则记警告并在下个 tick 重试）；下载钩子对 `venue` 规则只在换月表为空时以 `lead` 规则播种，其后不再追加，回测因此只能用已存的表。
 `RollRule`：`lead`（默认，另一合约在成交量与持仓量上都严格领先 `lead_days` 个连续交易日后，在**下一**交易日首个时段切换；不回切到更早到期的合约；持有合约到期/停牌立即替换）、`calendar`（第 `rank` 近的未到期合约）、`venue`；`rank`（1 主力、2 次主力…，`rank>=2` 按日决定）、`expiry_days`（持有合约到期前 N 个交易日也换月）。无前视：D 日的决策在 D+1 首个时段生效——有夜盘的日历取前一晚首个时段；只有日盘的取下一交易日本地零点（1d bar 读数正确）；24x7 取下一个 UTC 零点。价格比沿用因子机制：`factor_new = factor_old × 旧收盘/新收盘`，按 `markets.<label>.adjust` 生效；模型只有乘法，不支持 panama/加法。配置见 `config/roll.go`（`markets.<label>.roll`），策略侧见 `04`§6a、`05`§5b。
 
 **公司行为**（`CorpAction`，类型 `dividend`/`split`/`rights`）：`SaveCorpActions` 幂等 upsert（内容相同不写），`DelCorpActions` 在 QuestDB 写墓碑、在 PG 置 `is_deleted`，`ListCorpActions(sid, startMS, endMS)` 返回 `startMS <= ex_ms < endMS` 的有效行。QuestDB 写入持锁、先等 WAL 应用再读、`reserveMetadataVersions` 分配版本、写后等待可见；等待超时返回错误且保留已写行，不因首次读空而回退。`DelKData` 同时清理该 sid 的因子与公司行为。
@@ -297,16 +359,16 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 ### 4. 历史补齐（data 侧）
 
-- `EnsureRuntimeSeriesRange` / `ensureSeriesSubsRange`（data/series_source.go）：当数据源实现 `HistoryDownloadController` 且 `AllowHistoryDownload()` 为假（如 `NetDisable` 或 `bt_no_kline_download`）时跳过远端拉取与空覆盖写入，仅读本地已存数据；有分页或字节预算时走 `ensurePagedSeriesRange`（history_page.go），即 `ReadSourceHistory` 分页、`store.WriteBatch`、`UpdateCoverage`；否则走 `FillMissing`。实现 `TimeFrameSeriesSource` 的多周期数据源按订阅 `TimeFrame` 解析对应 `SeriesInfo` 与分周期物理表；实现 `SubTimeFrameResampleSource` 时若粗周期表本地为空，读取页可由已存细周期完整闭合桶按聚合规则重采样。
+- `EnsureRuntimeSeriesRange` / `ensureSeriesSubsRange`（data/source/series_source.go）：当数据源实现 `HistoryDownloadController` 且 `AllowHistoryDownload()` 为假（如 `NetDisable` 或 `bt_no_kline_download`）时跳过远端拉取与空覆盖写入，仅读本地已存数据；有分页或字节预算时走 `ensurePagedSeriesRange`（history_page.go），即 `ReadSourceHistory` 分页、`store.WriteBatch`、`UpdateCoverage`；否则走 `FillMissing`。实现 `TimeFrameSeriesSource` 的多周期数据源按订阅 `TimeFrame` 解析对应 `SeriesInfo` 与分周期物理表；实现 `SubTimeFrameResampleSource` 时若粗周期表本地为空，读取页可由已存细周期完整闭合桶按聚合规则重采样。
 - `(*DataSourceCatalog).EnsureSeriesRange(ctx, repo, src, sub, startMS, endMS)`（series_source.go）：校验 source 与 TF、计算缺口、`FetchHistory`、归一化 Sid、写入、更新覆盖。
-- 内置 `funding_rate`（data/funding_rate_source.go）、`open_interest`（data/open_interest_source.go）与 `mark_kline` / `index_kline` / `premium_kline`（data/price_kline_source.go）数据源：进程启动时通过 `RegisterDataSourceFactory` 写入进程级静态定义表（只存工厂），`RuntimeCatalogFromRegisteredSources()` 为每个 `Runtime` 构建独立的 `DataSourceCatalog`（实例、状态与订阅归该 Runtime）并绑定 `RuntimeDeps`；支持 `./bot series list` 与 `./bot series down -tables funding_rate,open_interest,premium_kline ...`。每条记录的区间为 `[TimeMS, EndMS)`，仅在闭合时刻 `EndMS` 及之后对回测与因子快照可见。
+- 内置 `funding_rate`（data/source/funding_rate_source.go）、`open_interest`（data/source/open_interest_source.go）与 `mark_kline` / `index_kline` / `premium_kline`（data/source/price_kline_source.go）数据源：进程启动时通过 `RegisterDataSourceFactory` 写入进程级静态定义表（只存工厂），`RuntimeCatalogFromRegisteredSources()` 为每个 `Runtime` 构建独立的 `DataSourceCatalog`（实例、状态与订阅归该 Runtime）并绑定 `RuntimeDeps`；支持 `./bot series list` 与 `./bot series down -tables funding_rate,open_interest,premium_kline ...`。每条记录的区间为 `[TimeMS, EndMS)`，仅在闭合时刻 `EndMS` 及之后对回测与因子快照可见。
 - 显式补齐 CLI：`./bot series list`、`./bot series down -pairs ... -tables ... -timestart ... -timeend ...`（data 的 `series down` 按 source 名过滤）。
 - 开发端序列诊断从当前数据源目录解析周期与表。K 线按 `sid` 对应品种的表族选表（`ResolveDiagnosticSeries` 的 `target`，未给 `sid` 时为默认族），schema、覆盖与原值都来自该表；查询物理表类型及可空性，并包含该表上的扩展列。MCP `get_series_schema` 的可选 `sid` 与因子回放的 K 线 schema 指纹（`entry/factor_storage.go:klineSchemaHash`，按周期与订阅品种的表族分别描述）同样经 `ReadBarProjectionSchema` 读取品种所在表族。自定义序列使用注册字段定义，值列可为 NULL。原值查询保留 `DataSeries.Values` 的字段与值，浏览器区分缺失字段、NULL 和空值，并精确保留大整数。
 - 区间诊断读取持久化的 `sranges` 或 QuestDB 已可见的 `sranges_q`。页面区分有数据覆盖、已登记的无数据段和未核实段，并标明裁切到前 200 个记录段的结果。事件流不推断连续覆盖。下载调用既有补齐写入器，任务结束表示写入流程完成。QuestDB 的覆盖快照可能仍在等待 WAL 应用。
 
 ### 5. 回测回放
 
-- `NewHistProvider`（data/provider.go:353）→ `SetSeriesSubs`（:439，独立序列建 HistSeriesFeeder）→ `SubWarmPairs`（:628）→ `subWarmPairs`（:187）→ newFeeder（:390，`NewDBSeriesFeeder`）→ `WarmTfs`（feeder.go:815）→ `getTfKlines`（:319，`AutoFetchSeriesWithOptions`）。
+- `NewHistProvider`（data/replay/hist_provider.go）→ `SetSeriesSubs`（:439，独立序列建 HistSeriesFeeder）→ `SubWarmPairs`（:628）→ `subWarmPairs`（:187）→ newFeeder（:390，`NewDBSeriesFeeder`）→ `WarmTfs`（feeder.go:815）→ `getTfKlines`（:319，`AutoFetchSeriesWithOptions`）。
 - 运行：`LoopMain` → `heapDriver.Drive`（driver_hist.go）→ `runHistFeedersWithDrainObserver` 按 `getNextMS` 的最小堆调度（同一 bar 时间的并列项：回测 `histBarOrderFor` 为哈希序，键 = `BarPriority(barMS, symbol, bt_bar_order_seed)`，64 位 FNV-1a 加终混，中性、可复现、与输入顺序及品种增删无关；非回测保持品种名升序；再并列按品种名/插入序，issue 112；堆项是 `*histFeederHeapItem`，缓存 `ms`（`getNextMS`）与 `symbol`，只在弹出并推进的那个 feeder 重新读取（`refresh`），`Less` 只比较缓存的 int64、字符串和 bar 时间级的哈希优先级，不走接口；堆内 feeder 的下一 bar 时间只在自身推进或版本变化重建堆时改变）；每步 `GetBatch` → `CallNext` → `RunBatch` → `onNewData` → `onStateOhlcvsWithErr` → `fireCallBacks`。
 - 回测逐 bar 路径：`Feeder.feedMode`（`feedMode`：backtest/live/reference/timeRange，加上 `pipeline.Policy` 与 `ownsClock`，首次使用时由 `feederPolicy` 解析并冻结；隔离订阅 = `Policy.Revisable` 且不动共享时钟，feeder 内没有 `isolated` 分支）取代每 bar 对 `RuntimeDeps` 的 `isBacktest/isLive/timeRange/IsReference` 查询；`Feeder.needEnrich` 用 `klineFieldPlan`（按周期缓存，键为 `engine.State.InfoJobsVersion()` 与 feeder 自身 `subscriptionFields`）判断是否存在默认 OHLCV 以外的订阅字段，没有则整段库内补列（`enrichStoredKlineFieldsWithRuntimeDepsAndReader`）被跳过，有则行为不变（自定义字段与 NULL 语义保持）；`DBSeriesFeeder.RunBatch` 不再克隆源 bar（加载器的行只发出一次，就地写入 `Ins/Sid/IsWarmUp`，用 `rowBuf` 传入 `onNewData`），每根 bar 只在出口 `fireCallBacks` 克隆一次；`syncSymbolState` 只在 `SetSeek/SubTfs` 调用，不在 `CallNext/RunBatch` 逐 bar 调用。
 - 粗周期合成：`SeriesFeeder.ingest`（`onNewData` 是其布尔包装）对非最小周期状态用源 bar（1h 及以上周期用 1h 物理 bar）经 `BarAssembler.Feed` 逐根合成（缺口修复 `FillLacks` → 合并 → `Close` 结算桶与投递游标），回测与实盘共用这一条路径。回测中源 bar 只是延长该状态未闭合的桶时（批量合成 `Policy.BatchSynthesis`：`OHLCVBucketStep` 判定同桶且未收盘，且无历史覆盖规则、非隔离订阅），不立即合成，只记入 assembler 的 `pend`；桶收盘（或换桶、缺口修复）时把 `pend` 与当前 bar 一次传给 `ResampleDataSeriesWithSymbolState`，合并顺序与逐根合成相同，收盘 bar 逐字节一致，未闭合桶的 `WaitBar`/`Latest` 在收盘前不更新。
@@ -319,21 +381,21 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - `NewLiveProvider`（provider.go，`deps` 或 `deps.Strategies` 为空时返回错误）→ `NewSeriesWatcher`：创建 SeriesWatcher，挂载 `makeOnSeriesMsg` / `makeOnTrade` / `makeOnDepth`。多市场 Runtime 中 `newFeeder` 以 sid 对应的 `*orm.Instrument` 为入参，feeder 在构造时绑定其品种所属市场的依赖视图（`deps.For(ins)`）；`HistProvider.downIfNeed` 按 feeder 所属市场的行情场所下载（`feederDownloadVenues`，无 K 线接口的场所跳过）；`isolateSubscriptionDeps` 在多市场下复制各市场的品种与场所别名并保持市场绑定。时序数据源（资金费率、持仓量、标记/指数/溢价 K 线）与 `ReadSubscriptionPage` 同样按订阅品种的市场取场所。
 - 消息处理：watcher 只解码、按 sid 与身份路由并带上来源流（`SeriesMsg.Stream`），不聚合；`makeOnSeriesMsg` → `assembleSource`（live_ingress.go，爬虫 `ohlcv` 流的 1m 源 bar 经 `BarAssembler` 装配成订阅最细周期的 bar；它在 revision 准入与库内补列之前，因为二者都以订阅周期的 bar 为单位）→ 按品种有序锁 → `OpenBarGate.Admit`（更新频率低于周期时的近似完成，仅实盘）→ `runHandler` → `onNewData`（与回测同一函数）→ `OnDataSeries`。回测与实盘对同一源 bar 流产出相同的闭合 bar，由 `TestBacktestAndLiveEmitTheSameClosedBars` 随机验证（缺口、部分桶、时段日历、24x7）；已知差异：成交量为 0 且桶内源 bar 很少的桶不保留（`keepOHLCVBucket`），因此该判定依赖一次喂入的 bar 数。
 - 订阅安装（`SubscriptionInstallation` 状态机）：`InstallLivePlan` / `PrepareLivePlan` → `prepareLivePlan`（Planned）：每个源建 group，`begin`（→Warming）后托管源调 `SubscribeManaged`，其余源以 goroutine 调 `SubscribeLive`。随后 `warmupLive` 读闭合历史（`verifiedLiveWarmup` 校验边界与连续性），`verify`（`warmupReady` + `validateSources`，→Verified），`activate`（→Active）冲刷 pending；`Stop` 在任一状态进入 Closed（终态）。`advance` 只允许相邻的前进，`activate`/`CommitPrepared` 要求 Verified。隔离订阅是独立的 provider（独立的 `FeederSet`、装配器与 ingress），其 feeder 以 `Policy.Revisable` 运行。
-- 代际隔离：`NewGeneration`（data/live_generation.go）；有 kline 时必须由 `generationFactory` 返回独立 provider。`PrepareSubscriptionPlan` → `configureSubscriptionIngress` → `isolateSubscriptionDeps` → `StartSubscriptionLoop`。
+- 代际隔离：`NewGeneration`（data/live/live_generation.go）；有 kline 时必须由 `generationFactory` 返回独立 provider。`PrepareSubscriptionPlan` → `configureSubscriptionIngress` → `isolateSubscriptionDeps` → `StartSubscriptionLoop`。
 
 ### 7. 爬虫采集（LiveSpider）
 
-- `RunLiveSpider`（data/spider.go:1099）→ `prepareLiveSpider`（:1119）：storage Prepare → startup → `consumeSeriesWriteQ`（:49）与 `monitorSubscriptions`。
+- `RunLiveSpider`（data/spider/spider.go:1099）→ `prepareLiveSpider`（:1119）：storage Prepare → startup → `consumeSeriesWriteQ`（:49）与 `monitorSubscriptions`。
 - `RunLiveSpider` 在所属 runtime 的上下文取消时主动 `Stop` spider（关闭监听器），否则 `RunForever` 停在 `Accept` 上，`hub`/`spider` 进程不会响应 SIGINT/SIGTERM。
 - 客户端 `watch_pairs` / `unwatch_pairs`：`makeInitConn`（:1199）→ `getMiner`（:1154）→ `newMiner`（:467）。`Miner.SubPairs`（:522）分发到 `loopKLines`（:922，首轮立即执行，之后每分钟收盘后固定延迟 `klineLoopLagMS`=2s 调 `FetchOHLCV`，与 spider 启动秒数无关；`klineLoopLimit` 只请求缺失的已收盘 bar 加未完成的一根，缺口超过 `klineLoopMaxLimit`=99 根时传 0 用交易所默认分页，避免按分页大小计权的限流拖慢整批）、`watchKLines`（:784）、`watchTrades`（:622）、`watchOdBooks`（:722）、`watchPrices`（:676）。
 - 1m 轮询按日历空转：`fetchLoopKlinesAt` 每轮用 `klineLoopDue(cal, now, expect, tf)` 过滤，只有日历期望的已收盘 bar 尚未入库的品种才请求交易所（开盘前、午休、收盘后、周末、节假日、半日市下午都不请求；全天候品种每轮都请求）；`ExpectMS` 用 `cal.NextBar` 推进，`klineLoopLimit` 按交易 bar 计数。新订阅品种先 `EnsureCalendars`，`extendCalendars` 每小时滚动日历范围。
 - K 线：`sidMap` / `writeQ`（spider.go:1043-1067）→ `consumeSeriesWriteQ` → `trySaveSeries`（common.go:71）→ `observeClosedSeries` → Broadcast。`klineParallelNum=6`（spider.go:38）；writeQ 容量 9999（:337）。
 - 主表同步：`getMiner` 新建 miner 后 `Miner.init` 经 `Miner.syncInstruments` 调 `Catalog.SyncMarkets`（市场为 `exg.MarketsOf(miner 的会话)`，即该会话市场类型下不加过滤的全部品种；市场表由该共用路径加载）刷新品种主表（新增、事实变化写新版本、别名、下架、清除过期下架时间、补齐无事实的品种），发生写入时以 `instruments synced` 日志输出，失败只记日志。同步范围由 `orm.LiveSyncOptions` 限定：`Markets` = `exchange.GetCurMarkets()`（当前市场类型的可交易市场），`Covers` 只判定 `exg.MarketTypeOf(kind, inverse)` 等于当前市场类型、且“在该集合内”或“整张市场表里已不存在”的品种，场所仍返回但不在集合内的（停牌、其他市场/合约类型）不动；回测/数据模式（可能读历史市场快照）、按品种加载市场的场所（`banexg.SymbolScopedMarketLoader`）、市场表为空时不做这种刷新，只执行补齐（新增未知品种、补齐无事实的品种）。`Miner.SubPairs` 与 `LiveSpider.PinClosedFeed` 经 `orm.EnsureCurSymbolsWithRuntimeConfig` 按场所市场登记品种（含事实与场所别名）。
-- 启动时 `data/spider.go:405` 调用 `EnsureTimescaleCompressionWithStorage`，随后 :408 调用 `purgeSpiderKlineUn`。
+- 启动时 `data/spider/spider.go:405` 调用 `EnsureTimescaleCompressionWithStorage`，随后 :408 调用 `purgeSpiderKlineUn`。
 
 ### 8. 修正（revision）
 
-- 上游调用 `RememberSeriesRevision`（data/live_revision.go:47）登记 `(stream, start, end, closed)` 的版本，账本容量为 `2*numTACache*streams`。
+- 上游调用 `RememberSeriesRevision`（data/live/live_revision.go:47）登记 `(stream, start, end, closed)` 的版本，账本容量为 `2*numTACache*streams`。
 - 新行经 `acceptRevisionRows`（:77）判断迟到或修正：修正需要 Revision、SourceVersion、EventTime；版本回退的行丢弃；身份改变报错；粗粒度周期修正直接拒绝（:154）。
 
 ### 9. 数据库表替换（QuestDB）
@@ -484,7 +546,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 **覆盖（sranges 的含义）**：基本面是稀疏事件，不按 bar 计数。`(sid, statement, period, source)` 的覆盖是 `sranges` 中表名 `fin_<statement>@<source>`、周期 `qtr/ann/ttm/day` 下的一个区间 `[start_ms, stop_ms)`：已向该来源请求过报告期末 ≥ `start_ms` 的全部报告，且它在 `stop_ms` 之前公布的内容均已入库。`stop_ms` 即“已取到”水位（`GetFinCoverage`/`SetFinCoverage`），`has_data` 表示来源是否有过任何报告。
 
-**同步**（`SyncFinReports(ctx, q, exchange, ins, FinSyncOptions)`，只按 `banexg.FundamentalsFetcher` 能力判断）：对每个报表的每种 `period` 请求一次；首次请求 `SinceMS` 起的全部历史，之后只请求仍可能变化的报告期（水位前 `FinRestateWindowMS`=400 天，估值 7 天）；水位未超过 `MinIntervalMS`（默认 20 小时）的组合跳过。来源返回 `CodeNotSupport` 的组合记入 `Unsupported`、不写水位。水位只在行已入库（QuestDB 上已可读）后推进，失败或超时保持原位。无公布时间的报告默认不入库（`AssumePubLagMS` 可按“期末 + 滞后”补记）。`SyncFundamentalsDue` 是自动同步钩子（尽力而为、按品种节流），由需要基本面的运行在启动时与每日收盘后调用（`data.EnsureFundamentals`，见 04 文档），不挂在 K 线下载上。
+**同步**（`SyncFinReports(ctx, q, exchange, ins, FinSyncOptions)`，只按 `banexg.FundamentalsFetcher` 能力判断）：对每个报表的每种 `period` 请求一次；首次请求 `SinceMS` 起的全部历史，之后只请求仍可能变化的报告期（水位前 `FinRestateWindowMS`=400 天，估值 7 天）；水位未超过 `MinIntervalMS`（默认 20 小时）的组合跳过。来源返回 `CodeNotSupport` 的组合记入 `Unsupported`、不写水位。水位只在行已入库（QuestDB 上已可读）后推进，失败或超时保持原位。无公布时间的报告默认不入库（`AssumePubLagMS` 可按“期末 + 滞后”补记）。`SyncFundamentalsDue` 是自动同步钩子（尽力而为、按品种节流），由需要基本面的运行在启动时与每日收盘后调用（`fundamentals.EnsureFundamentals`，见 04 文档），不挂在 K 线下载上。
 
 **时点读取**（无前视：T 时刻只存在 `ts <= T` 的行；“当前报告”= 可见报告期中期末最大者的最新可见版本；旧期重述只从其自身公布时间起改变上期/同比视图，不会成为当前报告）：
 - `FinTimeline`（一个品种、一个视图、固定字段，列式、不可变、并发安全）+ `FinCursor`（值类型）：`Advance(T)`（单调推进，无新公布时一次比较、零分配）、`SeekTo(T)`、`Float(idx)`、`Prev`/`YoY`（同一财季上年同期，期末相差一年 ±20 天）/`Growth`/`YoYGrowth`、`LagRow(k)`、`PeriodEnd()`、`PubMS()`、`Values()`（共享只读 map：字段 + `period_end`/`period`/`currency`/`pub_ms`）。字段引用 `ParseFinFieldRef("revenue@yoy_growth")`。
@@ -524,8 +586,8 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 曲线的期限各来源不同且会增减，所以标准期限用定型列（SQL、因子、策略可直接读），完整曲线另存一份 JSON（`YieldCurveOf(row)` 取回全部期限），新增期限不需要改表。非场所品种（曲线、没有场所挂牌的货币对）用 `Catalog.Register` 登记为 `custom` 作用域的品种以取得 sid。
 
 - **下载** `SyncYieldCurve`/`SyncFXRates`/`SyncSwapRates`，前两者经 `SyncRefSeries`：以序列已存的覆盖范围为水位：尾部 `[已存数据终点 - 7 天, 终点)` 每次都请求（来源常晚一天公布并修正最近几天，重写是 upsert），且只把有行的日子记为已覆盖，迟公布的一天由之后的同步补上；尾部之前只请求 `[起点, 尾部)` 中从未问过的部分，问过即记为已回答（来源首日之前的历史只问一次）。
-- **数据源**（data/refseries_sources.go）三个序列都注册为内置数据源，策略可像其他序列一样订阅并由通用补齐下载：`yield_curve` 选 `Product` 指明的数据场所，`fx_rate` 选第一个挂有该货币对的数据场所（`Product` 非空时限定该场所），`swap_rate` 用品种所在市场的数据场所且只能取到当日值。场所没有相应能力时返回空而不报错。通用补齐会把请求过的范围记为已回答，即使来源尚未公布最新一天；该日由定时同步的 7 天回看补上。
-- **定时同步**（data/refseries_runner.go）`SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions)` 对各市场的数据场所按能力同步配置的分组（`Groups`，或 `GroupKinds` 列出的某类全部分组）、曲线、货币对与隔夜利息，逐项给出 `RefSyncItem`；单项失败不影响其余项。分组以库内水位判断是否在 `MaxAgeMS`（默认 20 小时）内已同步，序列项以进程内的上次同步时间判断。`StartReferenceSync` 立即执行一次并按间隔重复。参考数据有自己的节奏，不挂在 K 线下载上。
+- **数据源**（data/source/refseries_sources.go）三个序列都注册为内置数据源，策略可像其他序列一样订阅并由通用补齐下载：`yield_curve` 选 `Product` 指明的数据场所，`fx_rate` 选第一个挂有该货币对的数据场所（`Product` 非空时限定该场所），`swap_rate` 用品种所在市场的数据场所且只能取到当日值。场所没有相应能力时返回空而不报错。通用补齐会把请求过的范围记为已回答，即使来源尚未公布最新一天；该日由定时同步的 7 天回看补上。
+- **定时同步**（data/source/refseries_runner.go）`SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions)` 对各市场的数据场所按能力同步配置的分组（`Groups`，或 `GroupKinds` 列出的某类全部分组）、曲线、货币对与隔夜利息，逐项给出 `RefSyncItem`；单项失败不影响其余项。分组以库内水位判断是否在 `MaxAgeMS`（默认 20 小时）内已同步，序列项以进程内的上次同步时间判断。`StartReferenceSync` 立即执行一次并按间隔重复。参考数据有自己的节奏，不挂在 K 线下载上。
 - **汇率读接口** `FXRates`（orm/refseries_fx.go），函数形式 `FXRateFunc = func(from, to string, tsMS int64) (rate float64, ok bool)`：
   - 语义：取时间不晚于 `tsMS` 的最新汇率（可设 `MaxStaleMS` 拒绝过旧的值）；`from == to` 为 `1, true`；依次尝试直接报价、反向报价（取倒数）、经 `Base` 再经 `Pivots` 中各货币的三角换算（两腿同一时刻）；都没有则 `0, false`，绝不返回 `0, true` 或默认 1。
   - 等值货币（稳定币与其锚定币）不写死：`FXOptions.Aliases`（货币 → 视同的货币）由组合根从配置填入，默认为空。
@@ -589,7 +651,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 ### 新增一个自定义时序数据源
 
 1. 用 `orm.NewSeriesInfo(name, tf, fields)` 定义结构（字段类型限 float/int/string/bool/json）。
-2. 实现 `DataSource`（复杂源）或用 `data.NewFuncDataSource` / `RegisterFuncDataSource`（简单源）。包级 `RegisterDataSourceFactory` / `RegisterFuncDataSource` 只登记定义，对之后创建的 Runtime 生效；也可直接在某个 Runtime 的 `DataSourceCatalog` 上注册（source_catalog.go）。
+2. 实现 `DataSource`（复杂源）或用 `source.NewFuncDataSource` / `RegisterFuncDataSource`（简单源）。包级 `RegisterDataSourceFactory` / `RegisterFuncDataSource` 只登记定义，对之后创建的 Runtime 生效；也可直接在某个 Runtime 的 `DataSourceCatalog` 上注册（source_catalog.go）。
 3. 历史抓取必须区分“真实空结果”与“抓取失败”，不能把失败写成确认无数据（参见 doc/series_usage.md）。
 4. 策略侧在 `OnDataSubs` 声明 `DataSub`；没有场所上市的自定义/抽象品种经 Runtime 的 `(*orm.Catalog).Register` 登记获得 sid（scope 默认 `custom`），目录接受任意 scope 的品种。
 
@@ -633,7 +695,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **TimescaleDB 库内聚合不携带扩展列**：`refreshAggPg`/`refreshAggSessionPg` 只聚合表族列；QuestDB 的 Go 聚合会把源表的扩展列带到目标表（`ensureQuestKlineExtraColumns`）。
 - **后端判定**：auto 模式下探测失败被吞掉并乐观选择 QuestDB；空 `db_type` 且非 8812 端口时 `storage_identity` 视为非 QuestDB。
 - **部分查询把数据库错误当作“无数据”**（如 `GetKlineRange` 一类），调用方需自行区分。
-- **SID 与订阅去重键**：`Key()` 与 `StreamKey.String` 作为 map key 使用（`strat/data_subs.go`、`data/subscription_plan.go`），修改格式需两侧同步检查。
+- **SID 与订阅去重键**：`Key()` 与 `StreamKey.String` 作为 map key 使用（`strat/data_subs.go`、`data/source/subscription_plan.go`），修改格式需两侧同步检查。
 - **逐笔回放**：无成交的小时不写缓存文件；`SetSeek` 对齐到整点后首次加载会先前进 1 小时；缓存文件非原子写入，截断文件会被视为命中。
 - **订阅管理**：watcher 的 `initMsgs` 只增不减，重连会重放已取消的订阅；`UnWatchJobs` 对分钟级合约只取消 ohlcv tag。
 - **spider**：保存耗时诊断把 K 线结束时刻作为结构化时间字段输出。保存失败仅记日志，无重试；`monitorSubscriptions` 持 `minersMu` 读锁调用交易所 Watch。
@@ -642,7 +704,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - `orm/ormo`、`orm/ormu` 中的 `*.sql.go` 与 `querier.go` 为手写维护（仓库没有 sqlc 配置），`sql/*.sql` 是对应查询与建表脚本的参考，改查询时 Go 与 SQL 同步修改。
 - `orm/banpub.go` 的 SQLite 事务级别为 `LevelDefault`，DSN 不含 `_txlock`。
 - 缓存品种快照 `(*Catalog).ListVenue`、`BySID` 等返回内部共享指针，调用方不得修改。
-- 换月表只支持乘法比例（无 panama/加法复权）；实盘本地拼接的连续合约由 `data/live_continuous.go` 订阅映射到的真实合约，`contRoutes` 按换月表在 bar 时间把行重标为连续序列（`Adj=nil`，复权由 feeder 同回测路径完成），每 20 秒重载换月表、提前订阅将来点的合约并在宽限（10 分钟）后退订旧合约；`venue` 规则只能看到场所当前的主力合约（轮询追加，无历史）；`rank>=2` 的换月按日决定。
+- 换月表只支持乘法比例（无 panama/加法复权）；实盘本地拼接的连续合约由 `data/live/live_continuous.go` 订阅映射到的真实合约，`contRoutes` 按换月表在 bar 时间把行重标为连续序列（`Adj=nil`，复权由 feeder 同回测路径完成），每 20 秒重载换月表、提前订阅将来点的合约并在宽限（10 分钟）后退订旧合约；`venue` 规则只能看到场所当前的主力合约（轮询追加，无历史）；`rank>=2` 的换月按日决定。
 
 ## protobuf 数据迁移
 

@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"reflect"
 	"slices"
@@ -15,9 +14,10 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -31,8 +31,8 @@ type processTrackingScheduler struct {
 func TestRuntimeOwnsIndependentDataSourceCatalogs(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
-	catalogA := data.NewDataSourceCatalog()
-	catalogB := data.NewDataSourceCatalog()
+	catalogA := datasource.NewDataSourceCatalog()
+	catalogB := datasource.NewDataSourceCatalog()
 	first, err := process.NewRuntime(Options{Catalog: catalogA})
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	defer process.Close()
 	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})
 	markets := exg.MarketsOf(exchange)
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	rt, err := process.NewRuntime(Options{
 		Config:  &config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}},
