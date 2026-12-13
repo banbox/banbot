@@ -56,9 +56,9 @@ func (r *Run) matrix() (Experiment, []Trial, error) {
 	return e, rows, nil
 }
 
-func (r *Run) Plan(req MatrixPlan) ([]Trial, error) {
+func (r *Run) Plan(ctx context.Context, req MatrixPlan) ([]Trial, error) {
 	var result []Trial
-	err := r.mutate(func() error {
+	err := r.mutate(ctx, func() error {
 		state, err := r.Protocol()
 		if err != nil {
 			return err
@@ -474,7 +474,7 @@ func (r *Run) Advance(ctx context.Context, backend BacktestBackend, revalidation
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	var progress Progress
-	err := r.mutate(func() error {
+	err := r.mutate(ctx, func() error {
 		var err error
 		progress, err = r.advance(ctx, backend, revalidation)
 		return err

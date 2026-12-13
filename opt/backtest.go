@@ -958,10 +958,6 @@ func (b *BackTest) closeHistoricalBoundaries(eventMS int64) *errs.Error {
 	return nil
 }
 
-func (b *BackTest) Run() *errs.Error {
-	return b.RunContext(context.Background())
-}
-
 // RunContext distinguishes caller cancellation from an intentional local
 // early stop (for example liquidation). The Runtime owns input cancellation;
 // this context also prevents a stopped provider from publishing a full report.

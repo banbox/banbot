@@ -1,6 +1,7 @@
 package research
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -75,12 +76,12 @@ func (r *Run) requireFiles(files []string) error {
 }
 
 // SaveStageText publishes narrative evidence without exposing general-purpose file writes.
-func (r *Run) SaveStageText(stage, content string) error {
+func (r *Run) SaveStageText(ctx context.Context, stage, content string) error {
 	file := map[string]string{"conversion": "conversion.md", "compile": "compile.log", "backtest": "backtest.md", "report": "report.md"}[stage]
 	if file == "" {
 		return fmt.Errorf("no narrative evidence file for %s", stage)
 	}
-	return r.mutate(func() error {
+	return r.mutate(ctx, func() error {
 		state, err := r.Stages()
 		if err != nil {
 			return err
@@ -94,13 +95,13 @@ func (r *Run) SaveStageText(stage, content string) error {
 	})
 }
 
-func (r *Run) Stage(stage, action, note string) (StageState, error) {
+func (r *Run) Stage(ctx context.Context, stage, action, note string) (StageState, error) {
 	var state StageState
 	index := slices.Index(stages, stage)
 	if index < 0 {
 		return state, fmt.Errorf("unknown stage %q", stage)
 	}
-	err := r.mutate(func() error {
+	err := r.mutate(ctx, func() error {
 		protocol, err := r.Protocol()
 		if err != nil {
 			return err
@@ -144,7 +145,7 @@ func (r *Run) Stage(stage, action, note string) (StageState, error) {
 				if err := r.requireFiles(current.Evidence); err != nil {
 					return err
 				}
-				if err := r.checkStageEvidence(stage, protocol); err != nil {
+				if err := r.checkStageEvidence(ctx, stage, protocol); err != nil {
 					return err
 				}
 			case "failed":

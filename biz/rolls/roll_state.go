@@ -584,7 +584,7 @@ func (b *RollBook) fail(leg RollLeg, job *strat.StratJob, od *ormo.InOutOrder, c
 func (b *RollBook) alert(leg *RollLeg, msg, cause string) {
 	b.logger().Error("roll close: "+msg, zap.String("from", leg.FromSymbol), zap.String("to", leg.ToSymbol), zap.Int64("order", leg.From),
 		zap.String("strategy", leg.Strategy), zap.String("cause", cause), zap.Int("tries", leg.Tries), zap.Float64("qty", leg.Qty-leg.ClosedQty))
-	notify.SendMap(b.env.Deps.Notifications, map[string]interface{}{"type": notify.MsgTypeException, "status": "roll_close_failed",
+	notify.SendMap(b.env.Deps.Context(), b.env.Deps.Notifications, map[string]interface{}{"type": notify.MsgTypeException, "status": "roll_close_failed",
 		"text": "roll " + leg.FromSymbol + " -> " + leg.ToSymbol + " (" + leg.Strategy + "): " + msg + " [" + cause + "]"})
 }
 

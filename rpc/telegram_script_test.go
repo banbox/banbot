@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"errors"
+	"github.com/banbox/banbot/notify"
 	"strings"
 	"testing"
 
@@ -111,7 +112,7 @@ func TestSessionSendsScriptNotifyWithBuiltInTemplate(t *testing.T) {
 	session := NewSession(nil, nil)
 	hook := &captureHook{}
 	session.channels, session.started = []Channel{hook}, true
-	session.SendMsg(map[string]interface{}{
+	sendMsgForTest(session, map[string]interface{}{
 		"type": MsgTypeScriptNotify, "account": "acc", "script": "rsi", "version": 3, "hash": "abcd1234",
 		"symbol": "BTC/USDT", "timeframe": "4h", "level": "warn", "text": "oversold", "extra": "\n(+2 suppressed)",
 	})
@@ -124,8 +125,12 @@ func TestSessionSendsScriptNotifyWithBuiltInTemplate(t *testing.T) {
 	if hook.msgType != MsgTypeScriptNotify {
 		t.Fatalf("type=%s", hook.msgType)
 	}
-	session.SendMsg(map[string]interface{}{"type": "unknown_type"})
+	sendMsgForTest(session, map[string]interface{}{"type": "unknown_type"})
 	if hook.msgType != MsgTypeScriptNotify {
 		t.Fatal("types without a template must not be sent")
 	}
+}
+
+func sendMsgForTest(s *Session, msg map[string]interface{}) {
+	_ = s.Notify(context.Background(), notify.FromMap(msg))
 }

@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -31,7 +32,7 @@ function filter(ctx){ return ctx.pairs.filter(p=>p.profitSum>0).map(p=>({symbol:
 		{Title: "B/USDT", RowPart: report.RowPart{ProfitSum: -1}},
 		{Title: "C/USDT", RowPart: report.RowPart{ProfitSum: 5}},
 	}}
-	if got := pick(res); !slices.Equal(got, []string{"C/USDT", "A/USDT"}) {
+	if got := pick(context.Background(), res); !slices.Equal(got, []string{"C/USDT", "A/USDT"}) {
 		t.Fatalf("got %v", got)
 	}
 	// A missing script selects nothing instead of everything.
@@ -42,7 +43,7 @@ function filter(ctx){ return ctx.pairs.filter(p=>p.profitSum>0).map(p=>({symbol:
 	}
 	defer missing()
 	pick, _ = GetPairPicker(PairPickerPrefix + "pick")
-	if got := pick(res); len(got) != 0 {
+	if got := pick(context.Background(), res); len(got) != 0 {
 		t.Fatalf("got %v", got)
 	}
 }

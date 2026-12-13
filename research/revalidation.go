@@ -1,6 +1,7 @@
 package research
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -19,8 +20,8 @@ type RevalidationWindow struct {
 	End   string   `json:"time_end"`
 }
 
-func (r *Run) SetRevalidation(plan RevalidationPlan) error {
-	return r.mutate(func() error {
+func (r *Run) SetRevalidation(ctx context.Context, plan RevalidationPlan) error {
+	return r.mutate(ctx, func() error {
 		raw, err := json.MarshalIndent(plan, "", "  ")
 		if err != nil {
 			return err
