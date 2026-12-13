@@ -14,10 +14,8 @@ Define features in the Go strategy project, fetch them from a Python or other cl
 
 Keep field definitions, warmup, missing values and data availability rules consistent between historical training and online inference. See [Custom time-series data](../guide/custom_data.md).
 
-## LLM management library
+## LLM model configuration
 
-The `llm` package provides configuration inheritance, environment substitution, concurrency limits, timeouts, statistics and model fallback. Model settings live under `llm_models`; see [Configuration](../guide/configuration.md).
+Model settings live under `llm_models` and support inheritance, environment substitution, timeouts and concurrency limits; see [Configuration](../guide/configuration.md). The browser assistant (`web/agent`) and `tool inspect` use them, taking the first valid entry in key order.
 
-Ordinary backtest and live entry points do not automatically call LLMs. Adding configuration alone does not create predictions or trading signals. A strategy application or tool must call `llm.NewLLMManager(configProvider, getModels)` and then `manager.Call(ctx, systemPrompt, userPrompt, options)`. `*config.Config` implements model configuration access; the caller supplies model ordering.
-
-The model cache is process-wide and does not fully isolate same-name model configurations across tasks. External requests have latency and may fail. The caller controls timeouts, retries and delivery of results to strategies; do not assume external model responses repeat identically in a backtest rerun.
+Ordinary backtest and live entry points do not automatically call LLMs. Adding configuration alone does not create predictions or trading signals. External requests have latency and may fail; the caller controls timeouts, retries and delivery of results to strategies. Do not assume external model responses repeat identically in a backtest rerun.

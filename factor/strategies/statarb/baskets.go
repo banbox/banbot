@@ -1052,38 +1052,6 @@ func computeBasketGrossBudgets(states []*basketState, spec BasketsSpec, availCou
 	if len(active) == 0 || remaining <= 0 || capPerBasket <= 0 {
 		return out
 	}
-	capped := make([]bool, len(states))
-	for remaining > 1e-15 {
-		sumInv := 0.0
-		for _, idx := range active {
-			if !capped[idx] {
-				sumInv += inv[idx]
-			}
-		}
-		if sumInv <= 0 {
-			break
-		}
-		iterRem := remaining
-		clipped := false
-		for _, idx := range active {
-			if capped[idx] {
-				continue
-			}
-			if iterRem*(inv[idx]/sumInv) > capPerBasket+1e-15 {
-				out[idx] = capPerBasket
-				remaining -= capPerBasket
-				capped[idx] = true
-				clipped = true
-			}
-		}
-		if !clipped {
-			for _, idx := range active {
-				if !capped[idx] {
-					out[idx] = remaining * (inv[idx] / sumInv)
-				}
-			}
-			break
-		}
-	}
+	waterFillGross(out, inv, active, remaining, capPerBasket)
 	return out
 }

@@ -253,8 +253,8 @@ func (s *StratJob) shortAllowed() bool {
 
 func (v JobOrders) Open(req *EnterReq) *errs.Error {
 	s := v.j
-	if s.recordInspectEffect("OpenOrder") {
-		return errs.NewMsg(core.ErrRunTime, "OpenOrder is forbidden during strategy inspection")
+	if err := s.refusedByPlan("OpenOrder"); err != nil {
+		return err
 	}
 	doLog := !s.isWarmUp() && req != nil && req.Log
 	var q *EnterReq
@@ -626,8 +626,8 @@ func (s *StratJob) resolveTakeProfitPrice(req *EnterReq, enterPrice, dirFlag flo
 
 func (v JobOrders) Close(req *ExitReq) *errs.Error {
 	s := v.j
-	if s.recordInspectEffect("CloseOrders") {
-		return errs.NewMsg(core.ErrRunTime, "CloseOrders is forbidden during strategy inspection")
+	if err := s.refusedByPlan("CloseOrders"); err != nil {
+		return err
 	}
 	doLog := !s.isWarmUp() && req != nil && req.Log
 	var q *ExitReq
@@ -1098,26 +1098,18 @@ func (s *StratJob) setAllExitTrigger(dirt float64, key string, args *ormo.ExitTr
 
 func (v JobOrders) SetStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error {
 	s := v.j
-	if s.recordInspectEffect("SetAllStopLoss") {
-		return errs.NewMsg(core.ErrRunTime, "SetAllStopLoss is forbidden during strategy inspection")
+	if err := s.refusedByPlan("SetAllStopLoss"); err != nil {
+		return err
 	}
 	return s.setAllExitTrigger(dirt, ormo.OdInfoStopLoss, args)
 }
 
 func (v JobOrders) SetTakeProfit(dirt float64, args *ormo.ExitTrigger) *errs.Error {
 	s := v.j
-	if s.recordInspectEffect("SetAllTakeProfit") {
-		return errs.NewMsg(core.ErrRunTime, "SetAllTakeProfit is forbidden during strategy inspection")
+	if err := s.refusedByPlan("SetAllTakeProfit"); err != nil {
+		return err
 	}
 	return s.setAllExitTrigger(dirt, ormo.OdInfoTakeProfit, args)
-}
-
-func (s *StratJob) recordInspectEffect(name string) bool {
-	if s.inspect == nil {
-		return false
-	}
-	s.inspect(name)
-	return true
 }
 
 // Expected rejections of a strategy that keeps asking while opening/closing is switched off. Capturing a call

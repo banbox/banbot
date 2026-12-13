@@ -98,6 +98,11 @@ func migrateExecutionSchema(tx *sql.Tx) error {
 				return err
 			}
 		}
+		if version < 6 {
+			if err := migrateOrderStates(tx); err != nil {
+				return err
+			}
+		}
 		if version < schemaVersion {
 			if _, err := tx.Exec("DELETE FROM exec_schema; INSERT INTO exec_schema VALUES(" + strconv.Itoa(schemaVersion) + ")"); err != nil {
 				return err
@@ -308,46 +313,7 @@ func migrateCompactPayloads(tx *sql.Tx) error {
 	if _, err := tx.Exec("UPDATE exec_event SET order_id=json_extract(payload,'$.OrderID') WHERE kind='ExchangeFill' AND order_id='' AND json_valid(payload)"); err != nil {
 		return err
 	}
-	type rewrite struct{ account, id, payload string }
-	page := func(query string, after [2]string, fn func(account, id, payload string) (string, bool, error), update string) error {
-		for {
-			rows, err := tx.Query(query, after[0], after[1], migrationPage)
-			if err != nil {
-				return err
-			}
-			var batch []rewrite
-			var last [2]string
-			for rows.Next() {
-				var account, id, payload string
-				if err := rows.Scan(&account, &id, &payload); err != nil {
-					rows.Close()
-					return err
-				}
-				last = [2]string{account, id}
-				if next, ok, err := fn(account, id, payload); err != nil {
-					rows.Close()
-					return err
-				} else if ok {
-					batch = append(batch, rewrite{account, id, next})
-				}
-			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return err
-			}
-			for _, r := range batch {
-				if _, err := tx.Exec(update, []byte(r.payload), r.account, r.id); err != nil {
-					return err
-				}
-			}
-			if last == ([2]string{}) {
-				return nil
-			}
-			after = last
-		}
-	}
-	if err := page("SELECT account,id,payload FROM exec_order WHERE typeof(payload)='text' AND (account,id)>(?,?) ORDER BY account,id LIMIT ?", [2]string{},
+	if err := migrationRewriter(tx, "SELECT account,id,payload FROM exec_order WHERE typeof(payload)='text' AND (account,id)>(?,?) ORDER BY account,id LIMIT ?", "UPDATE exec_order SET payload=? WHERE account=? AND id=?",
 		func(_, _, payload string) (string, bool, error) {
 			order, err := decodeOrderIntent(payload)
 			if err != nil {
@@ -364,10 +330,10 @@ func migrateCompactPayloads(tx *sql.Tx) error {
 			want, _ := json.Marshal(order)
 			have, _ := json.Marshal(back)
 			return compact, string(want) == string(have), nil
-		}, "UPDATE exec_order SET payload=? WHERE account=? AND id=?"); err != nil {
+		}); err != nil {
 		return err
 	}
-	return page("SELECT account,id,payload FROM exec_event WHERE kind='ExchangeFill' AND typeof(payload)='text' AND (account,id)>(?,?) ORDER BY account,id LIMIT ?", [2]string{},
+	return migrationRewriter(tx, "SELECT account,id,payload FROM exec_event WHERE kind='ExchangeFill' AND typeof(payload)='text' AND (account,id)>(?,?) ORDER BY account,id LIMIT ?", "UPDATE exec_event SET payload=? WHERE account=? AND id=?",
 		func(_, _, payload string) (string, bool, error) {
 			report, err := decodeFillReport(payload)
 			if err != nil {
@@ -376,9 +342,74 @@ func migrateCompactPayloads(tx *sql.Tx) error {
 			compact := encodeFillReport(report)
 			document, err := EventJSON("ExchangeFill", []byte(compact))
 			return compact, err == nil && string(document) == payload, nil
-		}, "UPDATE exec_event SET payload=? WHERE account=? AND id=?")
+		})
 }
 
+
+// migrationRewriter pages through the rows of one query (keyed by account,id; the query takes the keyset
+// cursor and a page size) and rewrites those fn accepts with update (payload, account, id). Rows that do not
+// qualify stay untouched.
+func migrationRewriter(tx *sql.Tx, query, update string, fn func(account, id, payload string) (string, bool, error)) error {
+	type rewrite struct{ account, id, payload string }
+	var after [2]string
+	for {
+		rows, err := tx.Query(query, after[0], after[1], migrationPage)
+		if err != nil {
+			return err
+		}
+		var batch []rewrite
+		var last [2]string
+		for rows.Next() {
+			var account, id, payload string
+			if err := rows.Scan(&account, &id, &payload); err != nil {
+				rows.Close()
+				return err
+			}
+			last = [2]string{account, id}
+			if next, ok, err := fn(account, id, payload); err != nil {
+				rows.Close()
+				return err
+			} else if ok {
+				batch = append(batch, rewrite{account, id, next})
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, r := range batch {
+			if _, err := tx.Exec(update, []byte(r.payload), r.account, r.id); err != nil {
+				return err
+			}
+		}
+		if last == ([2]string{}) {
+			return nil
+		}
+		after = last
+	}
+}
+
+// migrateOrderStates rewrites the JSON OrderState events of a store older than schema 6 into the compact form
+// and fills exec_event.order_id of every OrderState event (the order lifecycle reads it instead of the JSON
+// payload). Like migrateCompactPayloads it runs inside the schema transaction and rewrites a row only when the
+// compact form renders back to the original document byte for byte; any other row stays JSON.
+func migrateOrderStates(tx *sql.Tx) error {
+	if _, err := tx.Exec("UPDATE exec_event SET order_id=json_extract(payload,'$.OrderID') WHERE kind='OrderState' AND order_id='' AND typeof(payload)='text' AND json_valid(payload)"); err != nil {
+		return err
+	}
+	return migrationRewriter(tx, "SELECT account,id,payload FROM exec_event WHERE kind='OrderState' AND typeof(payload)='text' AND (account,id)>(?,?) ORDER BY account,id LIMIT ?",
+		"UPDATE exec_event SET payload=? WHERE account=? AND id=?",
+		func(_, _, payload string) (string, bool, error) {
+			state, err := decodeOrderState(payload)
+			if err != nil {
+				return "", false, nil
+			}
+			compact := encodeOrderState(state)
+			document, err := EventJSON("OrderState", []byte(compact))
+			return compact, err == nil && string(document) == payload, nil
+		})
+}
 
 // migrationPage bounds the rows one schema-migration read pages through.
 const migrationPage = 500

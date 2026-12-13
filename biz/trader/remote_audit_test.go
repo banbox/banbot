@@ -244,12 +244,13 @@ func TestRemoteAuditReopenAfterUnterminatedTail(t *testing.T) {
 	}
 }
 
-func TestRemoteAuditLegacyExitFlush(t *testing.T) {
+func TestRemoteAuditStateExitFlush(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	writer := control.GetRemoteAuditWriter(nil, nil, path)
-	t.Cleanup(core.RunExitCalls)
+	state := core.NewStateWith()
+	writer := control.GetRemoteAuditWriter(nil, state, path)
+	t.Cleanup(state.Stop)
 	writer.Enqueue(control.RemoteAuditRecord{Account: "acc", OrderID: 42})
-	core.RunExitCalls()
+	state.Stop()
 	reopened := &control.RemoteCommandService{Deps: &biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	}, Audit: control.GetRemoteAuditWriter(nil, nil, path)}

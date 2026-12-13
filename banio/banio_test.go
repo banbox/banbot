@@ -358,7 +358,7 @@ func TestBanClient(t *testing.T) {
 	requireManualBanIOTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	core.Ctx = ctx
-	core.StopAll = cancel
+	_ = cancel
 	log.Setup("debug", "")
 	client, err := NewClientIOWithContext(core.Ctx, "127.0.0.1:6789", "")
 	if err != nil {
@@ -420,7 +420,7 @@ func TestBanConnConcurrentLargeData(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second) // 增加超时时间，因为数据变大了
 	defer cancel()
 	core.Ctx = ctx
-	core.StopAll = cancel
+	_ = cancel
 	log.Setup("info", "")
 
 	// 启动服务器（使用基于时间的端口避免冲突）

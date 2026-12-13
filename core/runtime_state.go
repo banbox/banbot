@@ -9,8 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/internal/shutdown"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
 	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 )
@@ -55,12 +57,10 @@ type State struct {
 	stopAll        func()
 	botRunning     bool
 
-	ctx       context.Context
-	cancel    context.CancelFunc
-	stopOnce  sync.Once
-	exitLock  sync.Mutex
-	exitCalls []func()
-	stopped   bool
+	ctx      context.Context
+	cancel   context.CancelFunc
+	stopOnce sync.Once
+	exit     shutdown.Stack
 
 	admissionMu sync.RWMutex
 	admission   atomic.Pointer[admissionSnapshot]
@@ -404,20 +404,30 @@ func (s *State) SetCheckWallets(check bool) {
 	s.flagsMu.Unlock()
 }
 
-// OnExit registers a callback for this Runtime. Registering after Stop runs
-// the callback immediately so cleanup cannot be silently lost.
+// OnExit registers a callback for this Runtime. Callbacks run in reverse
+// registration order; one that fails or panics does not skip the others.
+// Registering after Stop runs the callback immediately so cleanup cannot be
+// silently lost.
 func (s *State) OnExit(call func()) {
 	if s == nil || call == nil {
 		return
 	}
-	s.exitLock.Lock()
-	if s.stopped {
-		s.exitLock.Unlock()
-		call()
+	s.logExit(s.exit.AddFunc(call))
+}
+
+// OnExitCtx is OnExit for a hook that takes the shutdown context and reports
+// an error.
+func (s *State) OnExitCtx(call shutdown.Hook) {
+	if s == nil || call == nil {
 		return
 	}
-	s.exitCalls = append(s.exitCalls, call)
-	s.exitLock.Unlock()
+	s.logExit(s.exit.Add(call))
+}
+
+func (s *State) logExit(err error) {
+	if err != nil {
+		log.Warn("shutdown hook failed", zap.Error(err))
+	}
 }
 
 // PairEnabled reports whether a symbol belongs to this Runtime's active pair
@@ -1088,27 +1098,26 @@ func (s *State) Stop() {
 		return
 	}
 	var stopAll func()
-	var calls []func()
 	s.stopOnce.Do(func() {
 		if s.cancel != nil {
 			s.cancel()
 		}
-		s.exitLock.Lock()
-		s.stopped = true
-		calls = s.exitCalls
-		s.exitCalls = nil
-		s.exitLock.Unlock()
 		stopAll = s.stopAll
 		s.SetBotRunning(false)
 	})
 	if stopAll != nil {
 		stopAll()
 	}
-	for _, call := range calls {
-		if call != nil {
-			call()
-		}
+	s.logExit(s.exit.Run(s.exitCtx()))
+}
+
+// exitCtx is the context shutdown hooks run on: the state's values without its cancellation, since the
+// state ctx is already cancelled when Stop runs them.
+func (s *State) exitCtx() context.Context {
+	if s.ctx == nil {
+		return context.TODO()
 	}
+	return context.WithoutCancel(s.ctx)
 }
 
 func (s *State) Close() {

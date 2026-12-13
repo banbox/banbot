@@ -543,7 +543,7 @@ def collect(args, out, roots):
                 modes.reverse()
             for name, expected in modes:
                 flags = {"PERF_RECORD_SIGNALS": str(int("signals.jsonl" in expected)),
-                         "BANBOT_BT_ORDER_LIFECYCLE": str(int("order-lifecycle.jsonl" in expected))}
+                         "PERF_ORDER_LIFECYCLE": str(int("order-lifecycle.jsonl" in expected))}
                 for side in order:
                     if side == "baseline":
                         run_replay(side, name, "opt", "TestPerfTimeSeries")

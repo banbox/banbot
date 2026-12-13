@@ -465,11 +465,8 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 		plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, symbol.Symbol, tf, err.Error()))
 		return
 	}
-	var effects []string
-	job := strat.NewInspectionJob(strategy, env, symbol, tf, defaultAccount,
-		func(name string) {
-			effects = append(effects, name)
-		})
+	planJob := strat.NewPlanJob(strategy, env, symbol, tf, defaultAccount)
+	job := planJob.Job
 	engine.Of(job).BindRuntimeState(strategyState, runtimeCore, strategyState.Clock)
 	addRequirement(plan, RequirementV1{
 		PolicyID: policyID, JobExchange: symbol.Scope, JobMarket: universe.label(symbol), JobSymbol: symbol.Symbol, JobTimeframe: tf,
@@ -493,7 +490,7 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 	}
 	if strategy.OnStartUp != nil {
 		panicText := callJobCallback(strategy.OnStartUp, job)
-		if effect := inspectionOrderEffect(job, effects, "OnStartUp"); effect != "" {
+		if effect := inspectionOrderEffect(planJob, "OnStartUp"); effect != "" {
 			plan.Unsupported = append(plan.Unsupported, unsupported("startup_order_effect", policyID, symbol.Symbol, tf, effect))
 			return
 		}
@@ -504,7 +501,7 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 	}
 	if strategy.OnPairInfos != nil {
 		items, panicText := callPairInfos(strategy, job)
-		if effect := inspectionOrderEffect(job, effects, "OnPairInfos"); effect != "" {
+		if effect := inspectionOrderEffect(planJob, "OnPairInfos"); effect != "" {
 			plan.Unsupported = append(plan.Unsupported, unsupported("startup_order_effect", policyID, symbol.Symbol, tf, effect))
 			return
 		} else if panicText != "" {
@@ -526,7 +523,7 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 	}
 	if strategy.OnDataSubs != nil {
 		items, panicText := callDataSubs(strategy, job)
-		if effect := inspectionOrderEffect(job, effects, "OnDataSubs"); effect != "" {
+		if effect := inspectionOrderEffect(planJob, "OnDataSubs"); effect != "" {
 			plan.Unsupported = append(plan.Unsupported, unsupported("startup_order_effect", policyID, symbol.Symbol, tf, effect))
 			return
 		} else if panicText != "" {
@@ -591,8 +588,9 @@ func inspectionBarEnv(envs map[string]*ta.BarEnv, market string, symbol *orm.Ins
 	return env, nil
 }
 
-func inspectionOrderEffect(job *strat.StratJob, effects []string, callback string) string {
-	if len(effects) > 0 {
+func inspectionOrderEffect(plan *strat.PlanJob, callback string) string {
+	job := plan.Job
+	if effects := plan.Effects(); len(effects) > 0 {
 		return callback + " invoked forbidden order API: " + strings.Join(stableUniqueStrings(effects), ",")
 	}
 	snapshot := engine.Of(job).ExecutionSnapshot()

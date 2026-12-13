@@ -81,7 +81,7 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 	query := url.Values{"spec": {raw}, "job_symbol": {symbol.Symbol}, "warmup_bars": {"10"}}
 	got := decodeDerivedDiagnostic(t, requestDerivedDiagnostic(t, app, query.Encode(), http.StatusOK))
 	state := engine.NewStateWithEnv(&rtenv.Env{Config: s.Data.Config, Symbols: s.Data.Symbols})
-	job := strat.NewInspectionJob(nil, nil, symbol, spec.TimeFrame, "", func(string) {})
+	job := strat.NewPlanJob(nil, nil, symbol, spec.TimeFrame, "").Job
 	engine.Of(job).BindRuntimeState(state, nil, nil)
 	sub := strat.NewDeriveSub(&spec)
 	sub.WarmupNum = 10

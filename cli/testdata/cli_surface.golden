@@ -159,6 +159,7 @@ args=ok,no,no,no
   --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-lifecycle short="" type=bool default="false" hidden=true noopt="true" usage="do not record robot lifecycle journals"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
 ## banbot init
 use="init" short="initialize config.yml/config.local.yml in the data directory" aliases=[] hidden=false runnable=true
@@ -1064,6 +1065,7 @@ args=ok,no,no,no
   --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --no-lifecycle short="" type=bool default="false" hidden=true noopt="true" usage="do not record robot lifecycle journals"
   --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
   --spider short="" type=bool default="false" hidden=false noopt="true" usage="start the spider if it is not running"

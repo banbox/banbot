@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
@@ -20,6 +21,8 @@ type stmtCache struct {
 	mu      sync.Mutex
 	m       map[string]*sql.Stmt
 	missing map[string]struct{}
+	shapes  map[string]string // batched statement texts by kind and row count (repository_sql_buf.go)
+	runs    atomic.Int64      // statements run through this cache (Store.StatementCount)
 }
 
 func (c *stmtCache) lookup(query string) (*sql.Stmt, bool) {
@@ -63,21 +66,40 @@ func (c *stmtCache) close() error {
 
 // sqlRepo implements repository over one SQLite transaction (or the read-only connection pool).
 type sqlRepo struct {
-	ctx     context.Context
-	bg      context.Context // ctx detached from cancellation, built once: statements run detached (see exec)
-	account string
-	tx      *sql.Tx // nil: reads go to the pool
-	cache   *stmtCache
-	bound   map[string]*sql.Stmt
+	ctx      context.Context
+	bg       context.Context // ctx detached from cancellation, built once: statements run detached (see exec)
+	account  string
+	tx       *sql.Tx // nil: reads go to the pool
+	cache    *stmtCache
+	bound    map[string]*sql.Stmt
+	buf      txBuf // deferred writes and cached rows of this transaction (repository_sql_buf.go)
+	buffered bool  // the buffer lives until Store.commit flushes it; otherwise every call settles it
 }
 
 func newSQLRepo(ctx context.Context, tx *sql.Tx, cache *stmtCache, account string) *sqlRepo {
 	return &sqlRepo{ctx: ctx, bg: context.WithoutCancel(ctx), account: account, tx: tx, cache: cache}
 }
 
+// stmt prepares a statement for a call that may observe the buffered writes: they are flushed first unless the
+// statement is independent of them.
 func (r *sqlRepo) stmt(query string) (*sql.Stmt, error) {
+	if r.buf.pending && !bufferIndependent(query) {
+		if err := r.ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := r.flush(); err != nil {
+			return nil, err
+		}
+	}
+	return r.stmtRaw(query)
+}
+
+func (r *sqlRepo) stmtRaw(query string) (*sql.Stmt, error) {
 	if err := r.ctx.Err(); err != nil {
 		return nil, err
+	}
+	if r.cache != nil {
+		r.cache.runs.Add(1)
 	}
 	if r.cache == nil { // one-off maintenance transaction: statements live and die with it
 		return r.tx.PrepareContext(r.bg, query)
@@ -225,14 +247,6 @@ func (r *sqlRepo) AccountRow() (accountRow, error) {
 	return a, nil
 }
 
-func (r *sqlRepo) AccountCash() (dnum.Dec, error) {
-	return r.dec("SELECT cash FROM exec_account WHERE account=?", r.account)
-}
-
-func (r *sqlRepo) SetAccountCash(cash dnum.Dec) error {
-	return r.exec("UPDATE exec_account SET cash=?,checkpoint=checkpoint+1 WHERE account=?", cash.String(), r.account)
-}
-
 func (r *sqlRepo) UnassignedCash() (dnum.Dec, error) {
 	return r.dec("SELECT unassigned FROM exec_account WHERE account=?", r.account)
 }
@@ -278,26 +292,11 @@ func (r *sqlRepo) AccountGenesis() (accountRow, error) {
 }
 
 func (r *sqlRepo) SetAccountGenesis(cash, unassigned, reclassification dnum.Dec) error {
+	r.buf.acct.loaded = false // the cached cash is replaced
 	return r.exec("UPDATE exec_account SET cash=?,unassigned=?,pnl_reclassification=? WHERE account=?", cash.String(), unassigned.String(), reclassification.String(), r.account)
 }
 
 // ---- strategies
-
-func (r *sqlRepo) StrategyCash(strategy ledger.StrategyID) (dnum.Dec, error) {
-	return r.dec("SELECT cash FROM exec_strategy WHERE account=? AND strategy=?", r.account, string(strategy))
-}
-
-func (r *sqlRepo) PutStrategyCash(strategy ledger.StrategyID, cash dnum.Dec) error {
-	return r.exec("INSERT INTO exec_strategy(account,strategy,cash) VALUES(?,?,?) ON CONFLICT(account,strategy) DO UPDATE SET cash=excluded.cash", r.account, string(strategy), cash.String())
-}
-
-func (r *sqlRepo) EnsureStrategy(strategy ledger.StrategyID, cash dnum.Dec) error {
-	return r.exec("INSERT OR IGNORE INTO exec_strategy(account,strategy,cash) VALUES(?,?,?)", r.account, string(strategy), cash.String())
-}
-
-func (r *sqlRepo) InsertStrategy(strategy ledger.StrategyID, cash dnum.Dec) error {
-	return r.exec("INSERT INTO exec_strategy(account,strategy,cash) VALUES(?,?,?)", r.account, string(strategy), cash.String())
-}
 
 func (r *sqlRepo) StrategyCashes() ([]strategyCashRow, error) {
 	var out []strategyCashRow
@@ -317,79 +316,10 @@ func (r *sqlRepo) StrategyCashes() ([]strategyCashRow, error) {
 	return out, err
 }
 
-func (r *sqlRepo) StrategyTotals(strategy ledger.StrategyID) (dnum.Dec, dnum.Dec, error) {
-	var fees, funding string
-	if err := r.row("SELECT fees,funding FROM exec_strategy WHERE account=? AND strategy=?", []any{r.account, string(strategy)}, &fees, &funding); err != nil {
-		return dnum.Zero, dnum.Zero, err
-	}
-	d, err := r.decs(fees, funding)
-	if err != nil {
-		return dnum.Zero, dnum.Zero, err
-	}
-	return d[0], d[1], nil
-}
-
-func (r *sqlRepo) SetStrategyTotals(strategy ledger.StrategyID, fees, funding dnum.Dec) error {
-	return r.exec("UPDATE exec_strategy SET fees=?,funding=? WHERE account=? AND strategy=?", fees.String(), funding.String(), r.account, string(strategy))
-}
-
 // ---- orders
-
-func (r *sqlRepo) Order(id string) (orderRow, error) {
-	var o orderRow
-	var state, fee, cost, generation string
-	if err := r.row("SELECT payload,client_id,exchange_id,state,filled,fee,cost,attempt,generation FROM exec_order WHERE account=? AND id=?", []any{r.account, id}, &o.Payload, &o.ClientID, &o.ExchangeID, &state, &o.Filled, &fee, &cost, &o.Attempt, &generation); err != nil {
-		return o, err
-	}
-	o.State = ledger.RealOrderState(state)
-	d, err := r.decs(fee, cost)
-	if err != nil {
-		return o, err
-	}
-	o.Fee, o.Cost = d[0], d[1]
-	o.Generation, err = parseGeneration(generation)
-	return o, err
-}
 
 func (r *sqlRepo) OrderDefinition(id string) (string, error) {
 	return r.text("SELECT payload FROM exec_order WHERE account=? AND id=?", r.account, id)
-}
-
-func (r *sqlRepo) InsertOrder(id, planID, payload, clientID string, state ledger.RealOrderState) error {
-	return r.exec("INSERT INTO exec_order(account,id,plan_id,payload,client_id,state) VALUES(?,?,?,?,?,?)", r.account, id, planID, bindPayload(payload), clientID, string(state))
-}
-
-func (r *sqlRepo) InsertImportedOrder(o importedOrderRow) error {
-	return r.exec("INSERT INTO exec_order(account,id,plan_id,payload,client_id,exchange_id,state,filled,fee,cost,report_mode,attempt,generation) VALUES(?,?,?,?,?,?,?,?,?,?,'cumulative',?,?)",
-		r.account, o.ID, o.PlanID, bindPayload(o.Payload), o.ClientID, o.ExchangeID, string(o.State), o.Filled, o.Fee.String(), o.Cost.String(), o.Attempt, strconv.FormatUint(o.Generation, 10))
-}
-
-func (r *sqlRepo) SetOrderState(id string, state ledger.RealOrderState) error {
-	return r.exec("UPDATE exec_order SET state=? WHERE account=? AND id=?", string(state), r.account, id)
-}
-
-func (r *sqlRepo) SetOrderAttempt(id string, attempt int64, generation string) error {
-	return r.exec("UPDATE exec_order SET attempt=?,generation=? WHERE account=? AND id=?", attempt, generation, r.account, id)
-}
-
-func (r *sqlRepo) SetOrderExchangeID(id, exchangeID string) error {
-	return r.exec("UPDATE exec_order SET exchange_id=? WHERE account=? AND id=?", exchangeID, r.account, id)
-}
-
-func (r *sqlRepo) OrderReportMode(id string) (string, error) {
-	return r.text("SELECT report_mode FROM exec_order WHERE account=? AND id=?", r.account, id)
-}
-
-func (r *sqlRepo) SetOrderReportMode(id, mode string) error {
-	return r.exec("UPDATE exec_order SET report_mode=? WHERE account=? AND id=?", mode, r.account, id)
-}
-
-func (r *sqlRepo) SetFillHighwater(id string, filled int64, fee, cost dnum.Dec, mode string) error {
-	return r.exec("UPDATE exec_order SET filled=?,fee=?,cost=?,report_mode=? WHERE account=? AND id=?", filled, fee.String(), cost.String(), mode, r.account, id)
-}
-
-func (r *sqlRepo) SetOrderFee(id string, fee dnum.Dec) error {
-	return r.exec("UPDATE exec_order SET fee=? WHERE account=? AND id=?", fee.String(), r.account, id)
 }
 
 func (r *sqlRepo) FindVenueOrder(clientID, exchangeID string) (string, error) {
@@ -418,22 +348,6 @@ func (r *sqlRepo) RecoveryOrderIDs(after string, limit int) ([]string, error) {
 
 // ---- allocations
 
-func (r *sqlRepo) AllocationFilled(orderID, id string) (int64, error) {
-	return r.count("SELECT filled FROM exec_allocation WHERE account=? AND order_id=? AND id=?", r.account, orderID, id)
-}
-
-func (r *sqlRepo) AddAllocationFilled(orderID, id string, units int64) error {
-	return r.exec("UPDATE exec_allocation SET filled=filled+? WHERE account=? AND order_id=? AND id=?", units, r.account, orderID, id)
-}
-
-func (r *sqlRepo) InsertAllocation(a AllocationRow) error {
-	return r.exec("INSERT INTO exec_allocation(account,order_id,id,intent_id,strategy,lot,steps) VALUES(?,?,?,?,?,?,?)", r.account, a.OrderID, a.ID, a.IntentID, string(a.Strategy), string(a.Lot), a.Steps)
-}
-
-func (r *sqlRepo) InsertImportedAllocation(a AllocationRow) error {
-	return r.exec("INSERT INTO exec_allocation(account,order_id,id,intent_id,strategy,lot,steps,filled) VALUES(?,?,?,?,?,?,?,?)", r.account, a.OrderID, a.ID, a.IntentID, string(a.Strategy), string(a.Lot), a.Steps, a.Filled)
-}
-
 func (r *sqlRepo) InsertInternalAllocation(eventID, intentID string, steps int64) error {
 	return r.exec("INSERT INTO exec_internal_allocation(account,event_id,intent_id,steps) VALUES(?,?,?,?)", r.account, eventID, intentID, steps)
 }
@@ -457,11 +371,11 @@ func (r *sqlRepo) AllocatedSteps(intentID string) (int64, error) {
 // ---- lots and positions
 
 func (r *sqlRepo) Lot(strategy ledger.StrategyID, id ledger.VirtualLotID) (string, error) {
-	return r.text("SELECT payload FROM exec_lot WHERE account=? AND strategy=? AND id=?", r.account, string(strategy), string(id))
+	return r.text(sqlLot, r.account, string(strategy), string(id))
 }
 
 func (r *sqlRepo) PutLot(strategy ledger.StrategyID, id ledger.VirtualLotID, quantity int64, payload string) error {
-	return r.exec("INSERT INTO exec_lot(account,strategy,id,quantity,payload) VALUES(?,?,?,?,?) ON CONFLICT(account,strategy,id) DO UPDATE SET quantity=excluded.quantity,payload=excluded.payload", r.account, string(strategy), string(id), quantity, payload)
+	return r.exec(sqlPutLot, r.account, string(strategy), string(id), quantity, payload)
 }
 
 func (r *sqlRepo) InsertLot(strategy ledger.StrategyID, id ledger.VirtualLotID, quantity int64, payload string) error {
@@ -487,11 +401,11 @@ func (r *sqlRepo) LotEntrySteps(strategy ledger.StrategyID, lot ledger.VirtualLo
 }
 
 func (r *sqlRepo) ActualPosition(instrument string) (string, error) {
-	return r.text("SELECT payload FROM exec_position WHERE account=? AND instrument=?", r.account, instrument)
+	return r.text(sqlActualPosition, r.account, instrument)
 }
 
 func (r *sqlRepo) PutActualPosition(instrument, payload string) error {
-	return r.exec("INSERT INTO exec_position(account,instrument,payload) VALUES(?,?,?) ON CONFLICT(account,instrument) DO UPDATE SET payload=excluded.payload", r.account, instrument, payload)
+	return r.exec(sqlPutActualPosition, r.account, instrument, payload)
 }
 
 func (r *sqlRepo) InsertActualPosition(instrument, payload string) error {
@@ -522,7 +436,7 @@ func (r *sqlRepo) CountExternalPositions() (int64, error) {
 
 func (r *sqlRepo) Event(id string) (string, string, error) {
 	var kind, payload string
-	err := r.row("SELECT kind,payload FROM exec_event WHERE account=? AND id=?", []any{r.account, id}, &kind, &payload)
+	err := r.row(sqlEvent, []any{r.account, id}, &kind, &payload)
 	return kind, payload, err
 }
 
@@ -531,11 +445,7 @@ func (r *sqlRepo) InsertEvent(id, kind, payload string) error {
 }
 
 func (r *sqlRepo) InsertOrderEvent(id, kind, payload, orderID string) error {
-	return r.exec("INSERT INTO exec_event(account,id,kind,payload,order_id) VALUES(?,?,?,?,?)", r.account, id, kind, bindPayload(payload), orderID)
-}
-
-func (r *sqlRepo) StampEventCheckpoint(id string) error {
-	return r.exec("UPDATE exec_event SET checkpoint=(SELECT checkpoint FROM exec_account WHERE account=?) WHERE account=? AND id=?", r.account, r.account, id)
+	return r.exec(sqlInsertEvent, r.account, id, kind, bindPayload(payload), orderID)
 }
 
 func (r *sqlRepo) AttemptEvents(orderID string) ([]string, error) {
@@ -553,10 +463,6 @@ func (r *sqlRepo) CommittedEvents(after int64, limit int) ([]eventRow, error) {
 		return nil
 	})
 	return out, err
-}
-
-func (r *sqlRepo) InsertPosting(p PostingRow) error {
-	return r.exec("INSERT INTO exec_ledger(account,event_id,kind,strategy,lot,quantity,cash,fee,realized,at_ms) VALUES(?,?,?,?,?,?,?,?,?,?)", r.account, p.EventID, p.Kind, string(p.Strategy), string(p.Lot), p.Quantity, p.Cash.String(), p.Fee.String(), p.Realized.String(), p.AtMS)
 }
 
 func (r *sqlRepo) EventPostings(eventID string) ([]PostingRow, error) {
@@ -579,14 +485,6 @@ func (r *sqlRepo) EventPostings(eventID string) ([]PostingRow, error) {
 }
 
 // ---- checkpoints
-
-func (r *sqlRepo) StrategyCheckpoint(strategy ledger.StrategyID, name string) (string, error) {
-	return r.text("SELECT payload FROM exec_checkpoint WHERE account=? AND kind='strategy' AND strategy=? AND name=?", r.account, string(strategy), name)
-}
-
-func (r *sqlRepo) PutStrategyCheckpoint(strategy ledger.StrategyID, name, payload string) error {
-	return r.exec("INSERT INTO exec_checkpoint(account,kind,strategy,name,payload) VALUES(?,'strategy',?,?,?) ON CONFLICT(account,kind,strategy,name) DO UPDATE SET payload=excluded.payload", r.account, string(strategy), name, payload)
-}
 
 func (r *sqlRepo) StrategyCheckpointPage(strategy ledger.StrategyID, prefix, after string, limit int) ([]checkpointRow, error) {
 	var out []checkpointRow

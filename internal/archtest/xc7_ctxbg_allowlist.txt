@@ -10,7 +10,7 @@ biz/orders/shared_projection.go 8  # pending cleanup: biz is being restructured,
 biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 config/common.go 1  # bounded host probe at config load, no runtime exists yet
 control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
-core/runtime_state.go 2  # core.State is the runtime composition root: the root ctx is born here
+core/runtime_state.go 3  # core.State is the runtime composition root: the root ctx is born here; exitCtx falls back to TODO only for a State built without NewState (shutdown hooks otherwise inherit the state ctx values via WithoutCancel)
 data/replay/hist_provider.go 1  # carries only a byte-limit value, never blocks or cancels
 data/replay/ws_loader.go 1  # loader lifecycle fallback when no ctx was bound
 data/runtime_deps.go 1  # RuntimeDeps.Context fallback for a deps without a bound State (rtenv.Env.Context covers the rest)
@@ -33,7 +33,7 @@ execution/venue/paper_book.go 2  # paper venue ctx-less convenience methods
 execution/venue/paper_persistence.go 2  # paper persistence runs detached from callers
 factor/runner/script_hooks.go 1  # pure script call inside the ctx-less PortfolioBuilder/EntryFilter frame callbacks: deterministic, no I/O to cancel
 live/scriptsignal/runner.go 1  # runner lifecycle root
-llm/model.go 1  # model construction, no I/O
+web/agent/model/model.go 1  # model construction, no I/O
 notify/notify.go 1  # Send is the fire-and-forget convenience; use Notifier.Notify with a ctx otherwise
 opt/backtest.go 2  # BackTest.Run is the ctx-less entry for CLI callers; RunContext takes the caller ctx
 opt/pairpicker_script.go 1  # script call outside a runtime ctx (CLI pair picker)

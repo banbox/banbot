@@ -7,11 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
 	tasks "github.com/banbox/banbot/web/workspace/task"
@@ -148,19 +148,20 @@ func TestOptimizeCommandPreservesPathsWithSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd.Args[3] != filepath.Join(dir, "config.yml") || !envHas(cmd.Env, opt.WorkbenchEnv+"=") {
+	spec := filepath.Join(dir, WorkbenchSpecFile)
+	n := len(cmd.Args)
+	if cmd.Args[3] != filepath.Join(dir, "config.yml") || cmd.Args[n-2] != "--workbench-spec" || cmd.Args[n-1] != "@"+spec {
 		t.Fatalf("unexpected arguments: %q", cmd.Args)
+	}
+	if _, err := os.Stat(spec); err != nil {
+		t.Fatalf("workbench spec file missing: %v", err)
+	}
+	for _, item := range cmd.Env {
+		if strings.HasPrefix(item, "BANBOT_OPT_") || strings.HasPrefix(item, "BANBOT_LIFECYCLE") || strings.HasPrefix(item, "BANBOT_BT_") {
+			t.Fatalf("control-plane setting leaked into the environment: %s", item)
+		}
 	}
 	if _, err := s.optimizeCommand("banbot", dir, OptimizeLaunch{Args: []string{"tool"}}); err == nil {
 		t.Fatal("accepted a command that is not an optimization")
 	}
-}
-
-func envHas(env []string, prefix string) bool {
-	for _, item := range env {
-		if len(item) >= len(prefix) && item[:len(prefix)] == prefix {
-			return true
-		}
-	}
-	return false
 }

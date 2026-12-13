@@ -14,33 +14,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// AddExitCall registers a process-wide cleanup callback for the legacy
-// facade. Runtime-owned code should use State.OnExit instead; this helper is
-// retained for compatibility with process-level profiling and legacy loops.
-func AddExitCall(method func()) {
-	if method == nil {
-		return
-	}
-	exitCallsLock.Lock()
-	ExitCalls = append(ExitCalls, method)
-	exitCallsLock.Unlock()
-}
-
-// RunExitCalls drains the legacy cleanup list exactly once per registration.
-// Taking a snapshot before running callbacks avoids holding the lock across
-// arbitrary cleanup and makes concurrent signal/defer drains idempotent.
-func RunExitCalls() {
-	exitCallsLock.Lock()
-	calls := ExitCalls
-	ExitCalls = nil
-	exitCallsLock.Unlock()
-	for _, method := range calls {
-		if method != nil {
-			method()
-		}
-	}
-}
-
 // KeyStratSidTf is the key of one job's performance record: strategy, instrument sid and timeframe. The sid is
 // the identity of the instrument, so one symbol traded in two markets keeps two records.
 func KeyStratSidTf(stagy string, sid int32, tf string) string {
