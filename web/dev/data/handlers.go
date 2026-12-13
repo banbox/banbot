@@ -5,6 +5,7 @@ package data
 import (
 	"sync"
 
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/web/dev/common"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 )
@@ -13,7 +14,9 @@ import (
 type Handlers struct {
 	*common.Core
 	maintenance DataToolsRunner
-	lazy        struct {
+	// series is the repository series downloads write to; nil uses the runtime storage (tests inject a fake).
+	series ormSeries.SeriesRepo
+	lazy   struct {
 		mu    sync.Mutex
 		audit *wdata.AuditReader
 	}
