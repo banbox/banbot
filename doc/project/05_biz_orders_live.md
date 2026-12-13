@@ -32,7 +32,7 @@
 | `biz/backtest_signals.go` | 普通时序回测的可选信号记录。按批在分派请求前取模拟时钟和策略 bar，随后记录准入结果、拒绝原因与订单 ID。模拟成交来自本地订单事件中的正成交量，取消未成交单不会生成成交标记 |
 | `biz/determinism.go` | 回测确定性：**所有**回测（`config.OrderedBacktest()` / `RuntimeDeps.OrderedBacktest()`，与 `bt_strict` 无关）按稳定键（账户名/job key/开仓时间+ID）遍历 map；品种间同 bar 先后由 `data/provider.go` 回放堆的哈希序决定（`bt_bar_order_seed`，issue 112，BtFeatureLevel 6），本文件只负责单品种内部的稳定顺序（`executionOpenOrders` 先抽取（开仓时间, ID）键再排序，避免比较器内重复取值；收盘 bar 循环经 `closedBarOpenOrders`、策略 job 同步经 `syncJobOrders` 取序，二者共用订单管理器的 `cachedOpenOrders`：缓存上次结果，仅当成员相同且键严格递增（即等于重新排序）时复用；成员只增删少量（≤8）时由上次结果打补丁（`patchExecutionOrder`），其余回退全量排序，结果恒等于重新排序；返回的切片只读）；`bt_strict` 仅再控制重放覆盖与兼容钱包语义（`strictBacktestFor`） |
 | `biz/data_server.go` | gRPC FeaFeeder 服务（默认 `:6789`，收发上限 100MB 硬编码）；特征任务实现登记在 `DataServer` 实例上（`RegisterFeaGenerator`/`GetFeaGenerator`/`SnapshotFeaGenerators`） |
-| `biz/remote_command.go` | `RemoteCommandService`：校验、幂等、1 秒限频、审计；平仓与交易开关 |
+| `biz/remote_command.go` | `RemoteCommandService`：`run` = 校验 `validateCommand` → 准入 `admit`（幂等/限频）→ 审批 → 执行 → 记录 `record`；动作表 `newRemoteActionTable`（`internal/registry`，动作名 → `remoteAction{run, digest}`）；平仓与交易开关 |
 | `biz/remote_command_script.go` | 脚本动作：`script_activate/disable/rollback`（控制信号运行器）与 `script_enter/exit`（脚本交易意图）；`RemoteScriptController` 接口、`BindScriptController`、账户模式与交易闸门 |
 | `biz/remote_command_approval.go` | MCP 写入审批的派发：`DispatchApprovedMCP`、`checkMCPBoundary`、审批平仓与审批入场暂停（见「MCP 写入审批」） |
 | `biz/remote_command_enter.go` | `force_enter`（`runForceEnter`）与账户入场暂停 `set_entry_pause`（`runEntryPause`、`EntryPauseUntil`） |
@@ -46,7 +46,11 @@
 | `biz/entry_gate.go` | `entryGate`：入场准入（账户 `max_open_orders`、每 bar `max_simul_open`、品种封禁、账户禁入期）与配置快照访问器。`SimBroker` 嵌入，Hub/Shared 桥与 `ts_admission` 用 `newEntryGate` 单独构造；`live` 字段在构造时定，仅控制实盘告警日志 |
 | `biz/odmgr_local.go` | `SimBroker`：回测/模拟撮合（挂单、止损止盈、限价超时、清仓） |
 | `biz/bar_gap.go` | 回测 K 线空洞守卫 `guardBarGap`（`ExitTagDataGap`）与退市平仓 `exitDelisted`/`sweepDelisted`（`ExitTagDelist`）；定价与成交时间规则委托 `execution/sim/backtest_rules.go` |
-| `biz/shared_order_mgr.go` | `SharedOrderMgr`：仅回测（混合因子+时序回放）使用的共享账户订单门面（下单/撤单/平仓/改单、准入、投影）；`runtime.Options.SharedOrderBridge` 在非回测模式下被拒绝 |
+| `biz/shared_order_mgr.go` | `SharedOrderMgr`：仅回测（混合因子+时序回放）使用的共享账户订单门面（下单/撤单/平仓/改单、准入）；`runtime.Options.SharedOrderBridge` 在非回测模式下被拒绝。入单拆为 `resolveEntry → normalizeEntry → allowEntry → priceEntry → recordEntry`，出单拆为 `validateExit → matchExit → exitIsTakeProfit → reduceMatch → bookReduction`，均在 `mutate`（检查点事务）内 |
+| `biz/shared_projection.go` | `SharedOrderMgr` 的投影：一次 `sharedProjectionPass` = `capture`（准入内读检查点/快照/未读增量）→ `buildView` → `publish`/`bindJobs` → `rewind`（按未读增量回卷 lot 合计）→ `replay`（准入外按页回放，`onAccepted`/`onOrderState`/`onFill` 派发回调） |
+| `biz/ts_projection.go` | Shared 与 Hub 共用的投影纯函数：`lotTotals.fold`（lot 的入场/出场数量与手续费折叠）、`feeKindOf`（手续费更正归属）、`unreadDelta.add/rewind`、`enterProgress`/`exitProgress`（订单状态）、`protectionInfo`（止损/止盈触发视图）；不读 store、时钟或管理器 |
+| `biz/ts_ladder.go` | 阶梯止盈计划 `tpLadder`（解析、当前档位保护规格 `tpSpec`、推进、过小档位合并、保本止损 `tightenStop`/`stopTightened`）与 `protectionSpecs`；Shared（`sharedTSOrder.Ladder`）与 Hub（`hubLotPlan.Ladder`）共用同一份计划 |
+| `biz/ts_command.go` | `commandBody`：命令内容的规范 JSON，Shared 存其 SHA-256，Hub journal 存原文，同一 ID 重放必须内容一致 |
 | `biz/shared_checkpoint.go` | 共享检查点加载/拆分存储（活跃键 + 按需读取历史） |
 | `biz/ts_loss_stop.go` | `fatal_stop` 的 execution 路径实现：`timeSeriesLossStop` 把配置换算为 `execution.LossStopPolicy`（非法条目报错，回测不启用），`applyLossStopPause` 把 owner 的暂停截止时间写入本 runtime 的 `NoEnterUntil`（不缩短已有开关）。`SharedOrderMgr` / `HubOrderMgr` 构造时登记策略，每次开仓准入前同步状态 |
 | `biz/ts_order_archive.go` | 已平仓订单的只读归档：`EnsureTimeSeriesOrderTask`（实盘 runtime 创建/加载订单库任务，由 `runtime.BindFactorLegacyJobs` 调用，失败只告警）、`orderArchiver.archive`（把已平仓投影经 `ormo.OrderState.ArchiveOrder` 写入订单库，失败后 30 秒退避重试）。只有 `HubOrderMgr` 归档；`SharedOrderMgr` 的回放视图不含成交均价与盈亏，不归档 |
@@ -54,10 +58,11 @@
 | `biz/ts_admission.go` | `timeSeriesRoundMS`（时段品种的准入轮次，写入 `TimeSeriesMetadata.RoundMS`）；`admitTimeSeriesEntry`：execution 支撑的时序管理器共用的开仓数量准入（`max_open_orders`、`max_simul_open`、策略 `MaxOpen`/`MaxSimulOpen`），`SharedOrderMgr` 与 `HubOrderMgr` 都调用它；计数状态由各自的检查点/journal 持久化；计数在克隆的 map 上推进，只有放行才写回，通过准入后被拒的入场不占用 bar 名额。保存的限额与配置不一致时：`SharedOrderMgr`（`admitTimeSeriesEntry`，回放确定性）报错；`HubOrderMgr`（`admitTimeSeriesEntryAdopting`）采用配置值覆盖并 WARN（旧→新），因为构造时已用 `SetAdmissionPolicy` 把配置限额推给 owner |
 | `biz/hub_order_mgr.go` | `HubOrderMgr`：远端 Hub 的机器人侧门面，journal 持久化、写者租约 fencing、命令冻结与重放 |
 | `biz/hub_order_lifecycle.go` | `HubOrderMgr.ReadOrderLifecycle`：订单详情的 execution 持久事实读取（委托 `execution.ReadOrderLifecycle`） |
-| `biz/hub_order_projection.go` | Hub 投影：poll 已提交事件，折叠为 `hubProjectedLot`，投递回调 |
+| `biz/hub_order_projection.go` | Hub 投影：`poll` = `fetchPage`（取页并校验序列）→ 逐事件 `foldEventLocked`/`foldLotLocked`（折叠为 `hubProjectedLot`，嵌入 `lotTotals`）→ 保存/投递回调/推进游标 → `settlePageLocked`（最新定义、阶梯/OCO、视图、入场结束） |
+| `biz/hub_order_enter.go` | Hub 入单：`enterLocked` = `validateEntryLocked`（声明/路由/命令重放）→ `normalizeEntryLocked`（默认类型/杠杆/限价）→ `admitEntryLocked`（准入、阶梯计划、NAV）→ `buildEntryLocked`（命令身份、定量、owner 命令；低于最小量则丢弃并归还身份）→ `submitEntryLocked`（先冻结落盘再提交） |
 | `biz/hub_order_view_state.go` | Hub 视图的策略可见状态：利润/极值、策略 Info 暂存与重放、显式减仓范围 |
 | `biz/hub_order_edit.go` | Hub 改单：转为 PendingCommand 冻结后发送 |
-| `biz/hub_order_ladder.go` | Hub 路径的阶梯止盈与 OCO：机器人侧在既有 owner 命令之上编排（`hubLotPlan`/`hubLadder`/`hubFollowup`，`orchestrateLocked`），见「Hub 阶梯止盈与 OCO」 |
+| `biz/hub_order_ladder.go` | Hub 路径的阶梯止盈与 OCO：机器人侧在既有 owner 命令之上编排（`hubLotPlan`/`tpLadder`/`hubFollowup`，`orchestrateLocked`），见「Hub 阶梯止盈与 OCO」 |
 | `biz/hub_callback_orders.go` | `refreshJobForCallback`：回调前给 job 装入「开放订单注册表 + 本次事件订单」的视图（Hub 只在一页投影结束时才发布注册表） |
 | `biz/order_notify.go` | `NewOrderMessage`：成交腿的 entry/exit 通知载荷构建，`live` 路径与 execution 路径共用 |
 | `biz/ts_price_tick.go` | 时序请求的价格 tick 取整：`roundToTick`、`roundEntryLimits`、`exitTick` |
@@ -303,7 +308,8 @@
 - 加载：`shared_order_mgr.go` → `loadSharedCheckpoint`（`shared_checkpoint.go`）：读 `__legacy_bridge/legacy-ts`，活跃订单立即加载，其余按 `legacy-ts/order:id:` 与 lot 键按需读取。
 - 保存：`shared_order_mgr.go` → `splitSharedCheckpoint`：按快照 lot 与 allocation 判断活跃键，写 ActiveOrders；命令与订单记录各成条 Record，`StorageVersion=1`。
 - 接管：只在 Hub 路径（`hub_order_takeover.go:adoptTakeoversLocked`）读 `AutoTakeoverRecords`，对未知 lot 生成投影订单（Tag=`EnterTagThird`，`SourceInfo` 标记 `external_takeover`）；候选 job 为 0 时下一轮 poll 重试。回测不接管外部持仓，`SharedOrderMgr` 不含接管逻辑。
-- 迁移：`__legacy_bridge/legacy-ts` 检查点格式由 `loadSharedCheckpoint` 读取，供 `HubOrderMgr` 首次启动时一次性导入（`hub_order_legacy_import.go`，旧数据保持不动）。
+- 不再迁移：`HubOrderMgr` 不导入旧 `SharedOrderMgr` 检查点（`hub_order_legacy_import.go`、`execution/time_series_legacy.go` 已删除）。从旧版本升级一个由共享账户管理器带过仓的实盘账户，须先平仓/撤单（flatten）并删除机器人 journal；journal 中带 `Imported`/`Migrated` 的旧导入记录会在启动时被明确拒绝。共享检查点现在只服务回测（`SharedOrderMgr`），不再有实盘迁移路径。
+- 订单门面的分层：投影纯函数（`ts_projection.go`、`ts_ladder.go`）与命令体（`ts_command.go`）由 Shared（进程内账户、检查点事务、回测）和 Hub（HubPort、journal、实盘/dry_run）共用；两者的差别只在事件来源（账户 Store 与 `TimeSeriesProjection` 页）、命令去向（`mutate` 事务与冻结命令 + 异步发送）和持久化（检查点与 journal）。Shared 在回测热路径上同步提交且无墙钟，因此没有并入 Hub 的异步发送与 journal 文件；检查点未折叠进 Hub journal，两种格式各自只服务一种运行模式。
 
 ### 11. 远端 Hub 与共享执行（Hub / Shared）
 
@@ -403,7 +409,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **新增订单管理器方法**：需同步实现 `SimBroker`、`SharedOrderMgr`、`HubOrderMgr` 三类（`EditOrder` 已有 Local 空实现）。
 - **新增订单配置**：加入 `runtimeOrderConfig` 与 `makeRuntimeOrderConfig`（`odmgr.go`），访问器只读该快照。
 - **撮合/止损/强平**：三处都要调 `callBack` 与 `fireOdChange`，漏一处回调不一致。修改订单字段后置 `DirtyMain`/`DirtyEnter`/`DirtyExit`/`DirtyInfo`，否则不落库。
-- **新增远程动作**：`remote_command.go` 加常量、`Run` 的 switch、runner 方法；注意 `hasIdempotency` 与限频。Telegram 新命令：先在 `rpc/telegram_commands.go` 的命令表注册，再加入 `notify.OrderManagerInterface`（`notify/ports.go`），实现走 `RemoteCommandService.Run`，不要直接调 ormo。
+- **新增远程动作**：`remote_command.go` 加常量、在 `newRemoteActionTable` 注册 `remoteAction{run, digest}`、写 runner 方法；注意 `resolveIdempotency` 与限频。Telegram 新命令：先在 `rpc/telegram_commands.go` 的命令表注册，再加入 `notify.OrderManagerInterface`（`notify/ports.go`），实现走 `RemoteCommandService.Run`，不要直接调 ormo。
 - **改回测记账**：记账只在 `ledger.go`/`odmgr_ledger.go` 经 `execution.Book` 完成，`wallet.go` 是只读视图。改动后检查 `bt_baseline_test.go`（黄金回归，`BANBOT_UPDATE_BASELINE=1` 重录，`BANBOT_BASELINE_DIR` 可指向另一组结果做对比）、`scenario_*_test.go`、`wallet_*_test.go`。
 - **改实盘/dry-run 下单与换月重启**：`live_fake_venue_test.go`（harness 在 `live_fake_venue_harness_test.go`）经真实 `HubOrderMgr`、内嵌 Hub、sqlite 执行库和确定性假券商（无网络）端到端覆盖：两个市场分属不同券商且数据场所不等于券商、连续合约信号落在映射合约并在换月时发出两腿（命令 ID 由旧腿派生）、换月中途重启只补缺失的腿、分红/拆股只重述账本一次（含重复投递与重启）、执行结果未知（`CodeExecutionUnknown`）不自动重发且按客户端 ID 对账。已知限制：除权日与派息日之间重启，派息事件不会重新排程。
 - **改检查点格式**：同时改 `loadSharedCheckpoint` 与 `splitSharedCheckpoint`，并处理 `StorageVersion` 校验（版本不符直接报错，需显式迁移）。键前缀（`legacy-ts/order:id:`、`legacy-ts/order:lot:`、`legacy-ts/command:`）是持久格式，不可随意改。

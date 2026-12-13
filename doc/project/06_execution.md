@@ -89,7 +89,6 @@
 |---|---|
 | `policy_acceptance.go` | `PolicyAcceptance`/`PolicyReceipt`/`PolicyEvidence`；原子接受与恢复（`AcceptPolicyBatchContext`、`ResumePolicyContext`） |
 | `policy_reconcile.go` | `CancelPolicyEntriesContext`：先结算入场单再冻结退出锚点 |
-| `time_series_legacy.go` | `SharedAccountBorrow.BindTimeSeriesLegacy`：给由 `SharedOrderMgr`（直接写挂单账本、无 create 命令）创建的 lot 补上机器人 create 命令本应提交的时序元数据，使 Hub 机器人可选中、投影并退出它；幂等，不改变归属、数量、成本与保护（`TimeSeriesLegacyBinding`，含 OCO 组与未成交入场的 `TimeSeriesLegacyEntryClock`） |
 | `time_series_takeover.go` | `BindTimeSeriesTakeover`（借用者、`Hub`、`HubClient` 同名）：自动接管的 lot 获得与机器人 create 命令相同的展示元数据，可被时序出场选中并投影 |
 | `time_series_command.go` | `TimeSeriesExitCommand`、`TimeSeriesMetadata`（`RoundMS`：机器人按品种时段日历给出的开仓轮次标签，全天候为 0）、`ApplyTimeSeriesExit`（账户内统一分配数量预算） |
 | `admission_policy.go` | 账户级开仓准入（`max_open_orders`、`max_simul_open`），各机器人以写入者 id 登记、owner 取最严；`admissionRound` 给出 `max_simul_open` 的计数轮次：有 `RoundMS` 用它（owner 不持有日历），否则按 `CreatedMS` 落在周期的 epoch 网格上 |
