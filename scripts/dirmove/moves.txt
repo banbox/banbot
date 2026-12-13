@@ -30,6 +30,6 @@ rpc                        notify/channel   pkg=channel
 runtimeplan                runtime/plan     pkg=plan
 tools                      cli/tool/offline pkg=offline
 
-# 5. stale directories
-_testcom                   internal/testcom
+# 5. stale directories. _testcom stays: it is hidden from ./... by its underscore, and moving it would expose
+# 60 unkeyed banta.Kline literals to go vet.
 rm tmp

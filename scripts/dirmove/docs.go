@@ -75,7 +75,7 @@ func (p *plan) rewriteSpan(span string) string {
 	parts := strings.Split(span, " ")
 	for i, t := range parts {
 		sub := tok.FindStringSubmatch(t)
-		if sub == nil {
+		if sub == nil || !strings.Contains(t, "/") { // a bare word in a span is prose, not a path
 			continue
 		}
 		if mapped, ok := p.mapPath(sub[1]); ok {
