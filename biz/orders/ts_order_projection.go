@@ -180,6 +180,21 @@ func (m *TSOrderMgr) acquireDelivery() error {
 	return nil
 }
 
+// tryAcquireDelivery takes the delivery ownership only when no other goroutine holds it.
+func (m *TSOrderMgr) tryAcquireDelivery() bool {
+	me := hubGoroutineID()
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
+	if m.delivery.gid != 0 && m.delivery.gid != me {
+		return false
+	}
+	if m.delivery.gid == 0 {
+		m.delivery.gid, m.delivery.free = me, make(chan struct{})
+	}
+	m.delivery.depth++
+	return true
+}
+
 func (m *TSOrderMgr) releaseDelivery() {
 	m.Mu.Lock()
 	if m.delivery.depth--; m.delivery.depth == 0 {
@@ -196,6 +211,20 @@ func (m *TSOrderMgr) Poll(restore bool) error {
 	if err := m.acquireDelivery(); err != nil {
 		return err
 	}
+	return m.pollOwned(restore)
+}
+
+// pollIfFree folds committed facts unless another goroutine is delivering: that poll (or the next one) folds
+// what the caller committed. An entry returns its committed order without waiting for another goroutine's
+// callback, which may be blocked for as long as a strategy keeps it.
+func (m *TSOrderMgr) pollIfFree() error {
+	if !m.tryAcquireDelivery() {
+		return nil
+	}
+	return m.pollOwned(false)
+}
+
+func (m *TSOrderMgr) pollOwned(restore bool) error {
 	defer m.releaseDelivery()
 	m.Mu.Lock()
 	if m.delivery.polling {

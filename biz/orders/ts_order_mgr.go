@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -622,7 +623,7 @@ func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, 
 	// Callbacks of entries dropped by this request (or by an older frozen command
 	// resent on the way) run here, outside m.mu; requests they queue are flushed
 	// by deliver, or by the enclosing ProcessOrders drain.
-	m.deliverDrops()
+	m.deliverDropsIfFree()
 	if errors.Is(err, errTSEntryRejected) {
 		return nil, nil
 	}
@@ -632,7 +633,7 @@ func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, 
 		return nil, refusal
 	}
 	if err == nil {
-		err = m.Poll(false)
+		err = m.pollIfFree()
 	}
 	if err != nil {
 		return nil, tsBridgeError(err)
@@ -859,9 +860,57 @@ func (m *TSOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *er
 	return nil
 }
 
+// RelayOrders re-enters the unfinished remainder of each order as a fresh entry with a new identity. Only a
+// committer with the Relay capability (replay) allows it; a live owner needs an explicit takeover policy.
 func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
-	if len(ods) > 0 {
+	if len(ods) > 0 && !m.committer().capabilities().Relay {
 		return tsBridgeError(errors.New("biz: Hub relay requires explicit execution takeover policy"))
+	}
+	for _, source := range ods {
+		if source == nil || source.IOrder == nil || source.Enter == nil {
+			return tsBridgeError(errors.New("biz: incomplete relay source"))
+		}
+		amount := source.Enter.Amount
+		if source.Exit != nil {
+			amount -= source.Exit.Filled
+		}
+		if amount <= 0 {
+			continue
+		}
+		style := slices.Index(core.OrderTypeEnums, source.Enter.OrderType)
+		if style < core.OrderTypeEmpty || style > core.OrderTypeLimitMaker {
+			return tsBridgeError(errors.New("biz: unsupported relay order style"))
+		}
+		req := &strat.EnterReq{CommandID: fmt.Sprintf("relay/%d/%d", source.TaskID, source.ID), Tag: source.EnterTag, StratName: source.Strategy, Short: source.Short, Amount: amount, Leverage: source.Leverage, OrderType: style, Stop: source.Stop, OCOGroup: source.OCOGroup}
+		if core.IsLimitOrder(style) {
+			req.Limit = source.Enter.Price
+		}
+		if trigger := source.GetStopLoss(); trigger != nil && trigger.ExitTrigger != nil {
+			req.StopLoss, req.StopLossLimit, req.StopLossRate, req.StopLossTag = trigger.Price, trigger.Limit, trigger.Rate, trigger.Tag
+		}
+		if ladder := source.GetTakeProfits(); ladder != nil && len(ladder.Rungs) > 0 {
+			for _, r := range ladder.Rungs {
+				if r == nil || r.Done {
+					continue
+				}
+				req.TakeProfits = append(req.TakeProfits, strat.TakeProfitTarget{
+					Price: r.Price, Val: r.Val, Rate: r.Rate, Limit: r.Limit,
+					ExitRate: r.ExitRate, MoveSLToBreakeven: r.MoveSLToBreakeven, Tag: r.Tag,
+				})
+			}
+		} else if trigger := source.GetTakeProfit(); trigger != nil && trigger.ExitTrigger != nil {
+			req.TakeProfit, req.TakeProfitLimit, req.TakeProfitRate, req.TakeProfitTag = trigger.Price, trigger.Limit, trigger.Rate, trigger.Tag
+		}
+		req.CallbackPct, req.ActivationPrice = source.GetInfoFloat64(ormo.OdInfoCallbackPct), source.GetInfoFloat64(ormo.OdInfoActivePrice)
+		info := map[string]any{}
+		for key, value := range source.Info {
+			if !strings.HasPrefix(key, "shared_") {
+				info[key] = value
+			}
+		}
+		if _, err := m.enter(&orm.Instrument{ID: int32(source.Sid), Symbol: source.Symbol}, source.Timeframe, req, info); err != nil {
+			return err
+		}
 	}
 	return nil
 }

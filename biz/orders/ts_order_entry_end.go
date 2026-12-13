@@ -222,6 +222,18 @@ func (m *TSOrderMgr) deliverDrops() {
 	if m.acquireDelivery() != nil {
 		return
 	}
+	m.deliverDropsOwned()
+}
+
+// deliverDropsIfFree is deliverDrops for a caller that must not wait for another goroutine's delivery: what it
+// leaves queued is delivered by the running or the next drain.
+func (m *TSOrderMgr) deliverDropsIfFree() {
+	if m.tryAcquireDelivery() {
+		m.deliverDropsOwned()
+	}
+}
+
+func (m *TSOrderMgr) deliverDropsOwned() {
 	defer m.releaseDelivery()
 	m.Mu.Lock()
 	if m.delivery.draining {

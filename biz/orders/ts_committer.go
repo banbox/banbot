@@ -47,6 +47,9 @@ type tsCommitter interface {
 type tsCapabilities struct {
 	// LeverageChange lets an entry request a leverage other than the account's; the Hub owner refuses it.
 	LeverageChange bool
+	// Relay lets RelayOrders re-enter an order's remainder as a fresh entry. A live owner refuses it without an
+	// explicit takeover policy.
+	Relay bool
 	// SettledLotsFrozen stops rebuilding the view of a lot that is flat, terminal and archived on every page: its
 	// view was published when it settled, and an event that touches it again reopens it. The live rule rebuilds
 	// every lot on every page.
@@ -153,7 +156,7 @@ func (c replayCommitter) archives() bool              { return false }
 
 func (c replayCommitter) capabilities() tsCapabilities {
 	// the replay reports an order change when the venue acknowledges, fills partly, cancels or rejects it
-	return tsCapabilities{FailFast: true, SettledLotsFrozen: true, OrderChangedStates: map[ledger.RealOrderState]bool{
+	return tsCapabilities{Relay: true, LeverageChange: true, FailFast: true, SettledLotsFrozen: true, OrderChangedStates: map[ledger.RealOrderState]bool{
 		ledger.OrderAcknowledged: true, ledger.OrderPartial: true, ledger.OrderCanceled: true, ledger.OrderRejected: true}}
 }
 
