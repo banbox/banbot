@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/orders"
@@ -34,7 +35,7 @@ func TestProcessJobOrdersRespectsRuntimeAccountOwnership(t *testing.T) {
 		manager := &jobOrderProcessorStub{err: errs.NewMsg(core.ErrBadConfig, "sentinel")}
 		deps.Trading.SetOrderManager("same", manager)
 		job := &strat.StratJob{Account: "same", LongOrders: []*ormo.InOutOrder{{}}}
-		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 		entered, _, err := orders.ProcessJobOrders(job)
 		if err != manager.err || len(entered) != 1 || len(manager.jobs) != 1 || manager.jobs[0] != job {
 			t.Fatalf("runtime %d did not use its manager", i)
@@ -51,22 +52,22 @@ func TestProcessJobOrdersRejectsMissingRuntimeManager(t *testing.T) {
 	deps := completeTraderDepsForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	})
-	for _, state := range []*strat.State{deps.Strategies, strat.NewState()} {
+	for _, state := range []*engine.State{deps.Strategies, engine.NewState()} {
 		job := &strat.StratJob{Account: "same"}
-		job.Eng().BindRuntimeState(state, deps.Core, deps.Clock)
+		engine.Of(job).BindRuntimeState(state, deps.Core, deps.Clock)
 		if _, _, err := orders.ProcessJobOrders(job); err == nil {
 			t.Fatal("incomplete runtime accepted order processing")
 		}
 	}
 	partial := &strat.StratJob{Account: "same"}
-	partial.Eng().BindRuntimeMarket(deps.Market.Prices, deps.Clock)
+	engine.Of(partial).BindRuntimeMarket(deps.Market.Prices, deps.Clock)
 	if _, _, err := orders.ProcessJobOrders(partial); err == nil {
 		t.Fatal("partially bound runtime accepted order processing")
 	}
 	strat.AddStratGroup("jobprocessor-test", map[string]strat.FuncMakeStrat{
 		"explicit": func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} },
 	})
-	partial = &strat.StratJob{Account: "same", Strat: strat.NewState().NewStrategy(&config.RunPolicyConfig{Name: "jobprocessor-test:explicit"})}
+	partial = &strat.StratJob{Account: "same", Strat: engine.NewState().NewStrategy(&config.RunPolicyConfig{Name: "jobprocessor-test:explicit"})}
 	if _, _, err := orders.ProcessJobOrders(partial); err == nil {
 		t.Fatal("explicit strategy missing its job state accepted order processing")
 	}
@@ -79,7 +80,7 @@ func TestRuntimeOrderProcessorBindingRejectsDifferentRegistry(t *testing.T) {
 	deps := completeTraderDepsForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	})
-	deps.Strategies, deps.Orders, deps.Trading = strat.NewState(), ormo.NewOrderState(), nil
+	deps.Strategies, deps.Orders, deps.Trading = engine.NewState(), ormo.NewOrderState(), nil
 	if err := BindRuntimeDeps(deps); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestRuntimeOrderProcessorBindingRejectsDifferentRegistry(t *testing.T) {
 		t.Fatalf("completing a previously missing registry failed: %v", err)
 	}
 	job := &strat.StratJob{Account: "same"}
-	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	if _, _, err := orders.ProcessJobOrders(job); err != nil || len(manager.jobs) != 1 {
 		t.Fatalf("completed runtime did not process the job: %v", err)
 	}

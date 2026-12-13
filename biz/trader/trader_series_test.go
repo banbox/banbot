@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -194,7 +196,7 @@ func TestTraderRuntimeUsesOwnedSymbolStateForSIDOnlySeries(t *testing.T) {
 		}}); err != nil {
 			t.Fatal(err)
 		}
-		strategies := strat.NewState()
+		strategies := engine.NewState()
 		strategies.SetInfoJobMap(config.DefAcc, subKey, newJob())
 		trader := newCompleteTraderForTest(t, &biz.RuntimeDeps{
 			Env:        &rtenv.Env{Symbols: symbols, Markets: marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: name, MarketType: banexg.MarketSpot}}), banexg.MarketSpot)},
@@ -226,7 +228,7 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 
 	const account = "runtime-only"
 	const subKey = "macro:1:1d"
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	calls := 0
 	strategies.SetInfoJobMap(account, subKey, &strat.StratJob{
 		Strat: &strat.TradeStrat{
@@ -297,7 +299,7 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 	now := int64(86400_000)
 	clock := btime.NewClockState(true, nil)
 	var roles []strat.DataRole
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	strategies.SetEnv(strat.Key(spot, timeframe), env)
 	strategies.SetInfoJobMap(account, series.DataSubKey(orm.SeriesSourceKline, spot.ID, timeframe),
 		&strat.StratJob{

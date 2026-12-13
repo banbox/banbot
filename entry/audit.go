@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/banbox/banbot/audit"
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/spf13/cobra"
 )
@@ -19,7 +19,7 @@ func newDataAuditCommand() *cobra.Command {
 }
 
 func readAuditArchive(path string, limit int) ([]*orm.DataSeries, error) {
-	store, err := factor.OpenVersionStore(path, limit)
+	store, err := fstore.OpenVersionStore(path, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func newRefreshReviewCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		store, err := factor.NewVersionStore(maxRecords)
+		store, err := fstore.NewVersionStore(maxRecords)
 		if err != nil {
 			return err
 		}

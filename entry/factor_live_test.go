@@ -23,10 +23,14 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/factor"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/series"
@@ -39,7 +43,7 @@ func TestFactorLiveUnsupportedBindingFailsClosedBeforeRuntimeIO(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `binding "unsupported-binding" is not registered`) {
 		t.Fatalf("unsupported binding: %v", err)
 	}
-	err = validateFactorLiveConfig(runner.Config{Chunks: []runner.Chunk{{Path: "archive.gob"}}})
+	err = validateFactorLiveConfig(runner.Config{Chunks: []finput.Chunk{{Path: "archive.gob"}}})
 	if err == nil || !strings.Contains(err.Error(), "refuses archive") {
 		t.Fatalf("real archive execution admitted: %v", err)
 	}
@@ -58,7 +62,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	c := configs[0]
 	c.Mode = runner.Trade
 	c.Chunks = nil
-	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger", "live.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
+	c.Execution = faccount.ExecutionConfig{StorePath: filepath.Join(dir, "ledger", "live.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
 	}
@@ -133,7 +137,7 @@ func TestFactorLivePreflightKeepsLiveSemantics(t *testing.T) {
 		{Name: "close", Kind: research.CloseToClose, Horizon: 100, PeriodsPerYear: 8760},
 		{Name: "forward", Kind: research.ExecutableReturn, Horizon: 200, PeriodsPerYear: 8760},
 	}
-	c.Snapshot.Universe = factor.Universe{Version: "live", Static: true, Tracked: []int32{1}, Investable: []int32{1, 2}, Tradable: []int32{1}, Reference: []int32{3}}
+	c.Snapshot.Universe = fcore.Universe{Version: "live", Static: true, Tracked: []int32{1}, Investable: []int32{1, 2}, Tradable: []int32{1}, Reference: []int32{3}}
 	unit := c.Execution.Instruments[1]
 	// Venue symbols and stable execution instrument IDs are separate identities.
 	unit.ID = "stable-contract-id"
@@ -157,7 +161,7 @@ func TestFactorLiveRejectsMissingUntrackedExecutionUnitsBeforeIO(t *testing.T) {
 	}
 	dir := t.TempDir()
 	c.Chunks = nil
-	c.Snapshot.Universe = factor.Universe{Version: "missing-unit", Static: true, Tracked: []int32{1}, Investable: []int32{2}, Tradable: []int32{2}, Reference: []int32{3}}
+	c.Snapshot.Universe = fcore.Universe{Version: "missing-unit", Static: true, Tracked: []int32{1}, Investable: []int32{2}, Tradable: []int32{2}, Reference: []int32{3}}
 	delete(c.Execution.Instruments, 2)
 	delete(c.Execution.Instruments, 3)
 	c.Execution.StorePath, c.Execution.SenderLeaseDir = filepath.Join(dir, "live.db"), filepath.Join(dir, "leases")
@@ -165,7 +169,7 @@ func TestFactorLiveRejectsMissingUntrackedExecutionUnitsBeforeIO(t *testing.T) {
 	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	transport := &liveEntryTransport{key: key}
 	exchange := &liveEntryExchange{trades: make(chan *banexg.MyTrade)}
-	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified", nil }, Record: func(*orm.DataSeries, int64) (factor.VersionRecord, error) { return factor.VersionRecord{}, nil }}
+	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified", nil }, Record: func(*orm.DataSeries, int64) (fstore.VersionRecord, error) { return fstore.VersionRecord{}, nil }}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}
 	}
@@ -193,7 +197,7 @@ func (s *failingEntryFactorSink) StrategyState(context.Context, int64) (backtest
 	return backtest.State{}, s.err
 }
 
-func (s *failingEntryFactorSink) ProcessSnapshot(context.Context, *factor.TargetPortfolio, map[int32]backtest.Quote, int64) error {
+func (s *failingEntryFactorSink) ProcessSnapshot(context.Context, *fportfolio.TargetPortfolio, map[int32]backtest.Quote, int64) error {
 	return s.err
 }
 
@@ -432,7 +436,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	c.Factor.Source = name
 	c.Factor.TimeFrame = "event"
 	c.Factor.Window = 2
-	c.Plan, err = factor.New().Add("close", factor.Field(name, "close", "event")).Compile()
+	c.Plan, err = fcore.New().Add("close", fcore.Field(name, "close", "event")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,10 +455,10 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	var subscribed func([]*series.DataSub) error
 	if scoped {
 		c.DecisionInterval = 1
-		c.Snapshot.Universe = factor.Universe{Version: "scoped", Static: true, Tracked: []int32{1}, Investable: []int32{2}, Tradable: []int32{2}, Reference: []int32{3}, Evaluation: []int32{4}}
+		c.Snapshot.Universe = fcore.Universe{Version: "scoped", Static: true, Tracked: []int32{1}, Investable: []int32{2}, Tradable: []int32{2}, Reference: []int32{3}, Evaluation: []int32{4}}
 		c.Snapshot.SIDMap[4] = "asset-4"
 		delete(c.Execution.Instruments, 3)
-		plan, planErr := factor.New().Add("integer", factor.Field(name, "integer", "event")).Compile()
+		plan, planErr := fcore.New().Add("integer", fcore.Field(name, "integer", "event")).Compile()
 		if planErr != nil {
 			t.Fatal(planErr)
 		}
@@ -522,12 +526,12 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		}
 	}
 	transport := &liveEntryTransport{key: key}
-	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified-no-funding-fixture", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "verified-no-funding-fixture", nil }, Record: func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		if _, ok := s.Values["nullable"]; !ok {
-			return factor.VersionRecord{}, errors.New("arbitrary field lost")
+			return fstore.VersionRecord{}, errors.New("arbitrary field lost")
 		}
 		mapped.Add(1)
-		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, Revision: 1, AvailableAt: s.EndMS, IngestedAt: received, SourceVersion: "v1"}, nil
+		return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, Revision: 1, AvailableAt: s.EndMS, IngestedAt: received, SourceVersion: "v1"}, nil
 	}}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}

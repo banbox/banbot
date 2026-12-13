@@ -9,7 +9,7 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/stats"
 )
 
@@ -25,8 +25,8 @@ type State = ledger.LedgerState
 type Book struct {
 	led                        *ledger.Sleeve
 	terminals                  map[int32]TerminalSettlement
-	previous                   *factor.TargetPortfolio
-	previousAllocation         *factor.PortfolioTarget
+	previous                   *fportfolio.TargetPortfolio
+	previousAllocation         *fportfolio.PortfolioTarget
 	firstFill                  map[int32]int64
 	entryPrices                map[int32]float64
 	driftThreshold             float64
@@ -102,7 +102,7 @@ func (b *Book) Mark(sid int32, q Quote, now int64) error {
 	return nil
 }
 func (b *Book) State() State { return b.led.State() }
-func (b *Book) Execute(p *factor.TargetPortfolio, quotes map[int32]Quote, now int64, fee, slip float64) error {
+func (b *Book) Execute(p *fportfolio.TargetPortfolio, quotes map[int32]Quote, now int64, fee, slip float64) error {
 	b.led.SettleFunding()
 	if p == nil || !ledger.ValidCosts(fee, slip) {
 		return errors.New("backtest: invalid target/costs")
@@ -116,12 +116,12 @@ func (b *Book) Execute(p *factor.TargetPortfolio, quotes map[int32]Quote, now in
 		return err
 	}
 	targets := effective
-	if spec.Mode == factor.Patch {
+	if spec.Mode == fportfolio.Patch {
 		// Patch leaves omitted quantities unchanged despite price or NAV drift.
 		targets = p.Targets()
 	}
 	// Build the next previous-portfolio first so a failure leaves no partial state.
-	next, err := factor.NewTargetPortfolio(spec, effective)
+	next, err := fportfolio.NewTargetPortfolio(spec, effective)
 	if err != nil {
 		return err
 	}

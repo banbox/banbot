@@ -29,7 +29,7 @@ var layerOf = map[string]int{
 	"": 7, "cmd": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
 	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools/dataio": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
-	"script": 5, "script/stratjs": 5, "strat": 5, "strat/kit": 5, "strat/perf": 5,
+	"script": 5, "script/stratjs": 5, "strat": 5, "strat/engine": 5, "strat/kit": 5, "strat/perf": 5,
 	"factor": 4,
 	"quant":  1,
 	"lab":    8,
@@ -52,6 +52,7 @@ var sidewaysForbidden = map[edge]bool{
 	{"execution", "strat"}:      true,
 	{"factor/runner", "script"}: true,
 	{"strat", "script"}:         true, // the JS strategy adapter lives in script/stratjs and registers itself with strat
+	{"strat", "strat/engine"}:   true, // the strategy SDK (strat, kit, perf, examples) never imports the engine that runs it; the engine imports strat
 }
 
 // bizDirection is the dependency order inside the business layer (lowest first). A biz package must not
@@ -240,6 +241,7 @@ var dataAllowed = map[string][]string{
 	"data/spider":       {"data"},
 	"data/replay":       {"data", "data/source", "data/fundamentals", "data/pipeline"},
 	"data/live":         {"data", "data/source", "data/fundamentals", "data/pipeline", "data/spider"},
+	"data/sector":       {},
 	"data/feaserver":    {"data"},
 }
 
@@ -343,6 +345,51 @@ func TestExecutionLayering(t *testing.T) {
 		r, _ := rel(p)
 		if _, ok := executionMayImport[r]; !ok {
 			t.Errorf("package %s is not registered in executionMayImport", r)
+		}
+	}
+}
+
+// factorMayImport is the one-way import order inside factor/ for the packages split out of the former
+// factor and factor/runner packages (the rest of the tree is unconstrained except that only runner, its
+// fixtures and statarb sit above the engine):
+//
+//	store <- core <- {inputs, portfolio, input} ; panel on inputs ; account on portfolio/research/backtest
+//	runner on everything below ; strategies/statarb on runner
+//
+// portfolio and inputs never import each other or runner, and core imports nothing but store.
+var factorMayImport = map[string][]string{
+	"factor/store":              {},
+	"factor/core":               {"factor/store"},
+	"factor/core/coretest":      {"factor/core", "factor/store"},
+	"factor/inputs":             {"factor/core", "factor/store"},
+	"factor/input":              {"factor/core", "factor/store"},
+	"factor/portfolio":          {"factor/core", "factor/store"},
+	"factor/panel":              {"factor/core", "factor/store", "factor/inputs"},
+	"factor/backtest":           {"factor/core", "factor/store", "factor/portfolio"},
+	"factor/account":            {"factor/core", "factor/store", "factor/portfolio", "factor/research", "factor/backtest"},
+	"factor/stat":               {},
+	"factor/strategies/statarb": {"factor/core", "factor/store", "factor/portfolio", "factor/research", "factor/expr", "factor/stat", "factor/runner", "factor/inputs"},
+}
+
+func TestFactorLayering(t *testing.T) {
+	for e := range loadEdges(t) {
+		allowed, ok := factorMayImport[e.from]
+		if !ok || !hasPrefixPkg(e.to, "factor") {
+			continue
+		}
+		fine := false
+		for _, a := range allowed {
+			if e.to == a {
+				fine = true
+			}
+		}
+		if !fine {
+			t.Errorf("%s imports %s; factor packages only import downward (see factorMayImport)", e.from, e.to)
+		}
+	}
+	for e := range loadEdges(t) {
+		if e.to == "factor/runner" && hasPrefixPkg(e.from, "factor") && e.from != "factor/strategies/statarb" && e.from != "factor/runner/runnertest" && e.from != "factor/runner" {
+			t.Errorf("%s imports factor/runner; only statarb sits above the engine", e.from)
 		}
 	}
 }

@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"slices"
 
-	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/stats"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -62,7 +64,7 @@ func (rg *Registry) RegisterModelPortfolioBuilder(name string, config ModelBuild
 	}
 	sum := sha256.Sum256(raw)
 	fingerprint := hex.EncodeToString(sum[:])
-	err = rg.RegisterPortfolioBuilder(name, func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, definition research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	err = rg.RegisterPortfolioBuilder(name, func(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, definition research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		if frame.SnapshotID != spec.SnapshotID || frame.PlanHash != spec.FactorPlanHash || frame.DecisionTime != spec.DecisionTime || universe.Version != spec.UniverseVersion {
 			return nil, nil, errors.New("runner: model builder frame identity mismatch")
 		}
@@ -74,34 +76,34 @@ func (rg *Registry) RegisterModelPortfolioBuilder(name string, config ModelBuild
 			}
 		}
 		if selected == nil {
-			return nil, []factor.Diagnostic{{Code: "model-unavailable", Detail: "no model artifact is matured and published at this decision"}}, nil
+			return nil, []fportfolio.Diagnostic{{Code: "model-unavailable", Detail: "no model artifact is matured and published at this decision"}}, nil
 		}
 		predictor, err := rg.Models.Restore(*selected, frame.DecisionTime)
 		if err != nil {
 			return nil, nil, err
 		}
-		scores := map[int32]factor.Numeric{}
+		scores := map[int32]fcore.Numeric{}
 		for _, sid := range universe.Investable {
 			features := make([]float64, len(selected.Features))
-			status := factor.Valid
+			status := fcore.Valid
 			for i, column := range selected.Features {
 				v, exists := frame.Values[column][sid]
 				if !exists {
-					status = factor.Missing
+					status = fcore.Missing
 					break
 				}
-				if v.Validity != factor.Valid {
+				if v.Validity != fcore.Valid {
 					status = v.Validity
 					break
 				}
 				if !stats.IsFinite(v.Value) {
-					status = factor.NonFinite
+					status = fcore.NonFinite
 					break
 				}
 				features[i] = v.Value
 			}
-			if status != factor.Valid {
-				scores[sid] = factor.Numeric{Validity: status}
+			if status != fcore.Valid {
+				scores[sid] = fcore.Numeric{Validity: status}
 				continue
 			}
 			value, err := predictor.Predict(features)
@@ -111,22 +113,22 @@ func (rg *Registry) RegisterModelPortfolioBuilder(name string, config ModelBuild
 			if !stats.IsFinite(value) {
 				return nil, nil, errors.New("runner: nonfinite model output")
 			}
-			scores[sid] = factor.Numeric{Value: value, Validity: factor.Valid}
+			scores[sid] = fcore.Numeric{Value: value, Validity: fcore.Valid}
 		}
-		prediction := factor.CloneFrame(frame)
+		prediction := fcore.CloneFrame(frame)
 		prediction.Values["model-score"] = scores
-		diagnostics := []factor.Diagnostic{{Code: "model-inference-v1", Detail: fmt.Sprintf("artifact=%s builder=%s trained-through=%d published=%d", selected.ID, fingerprint, selected.Window.End, selected.AvailableAt)}}
+		diagnostics := []fportfolio.Diagnostic{{Code: "model-inference-v1", Detail: fmt.Sprintf("artifact=%s builder=%s trained-through=%d published=%d", selected.ID, fingerprint, selected.Window.End, selected.AvailableAt)}}
 		spec.Diagnostics = append(spec.Diagnostics, diagnostics...)
-		var target *factor.TargetPortfolio
-		var selection []factor.Diagnostic
+		var target *fportfolio.TargetPortfolio
+		var selection []fportfolio.Diagnostic
 		if definition.Policy != "" {
 			policy, policyErr := definition.PolicyConfig()
 			if policyErr != nil {
 				return nil, nil, policyErr
 			}
-			target, selection, err = factor.SelectPortfolioScore(prediction, universe, spec, policy, "model-score", nil)
+			target, selection, err = fportfolio.SelectPortfolioScore(prediction, universe, spec, policy, "model-score", nil)
 		} else {
-			target, selection, err = factor.TopBottomKNotional(prediction, "model-score", universe, spec, definition.K, definition.LongNotional, definition.ShortNotional)
+			target, selection, err = fportfolio.TopBottomKNotional(prediction, "model-score", universe, spec, definition.K, definition.LongNotional, definition.ShortNotional)
 		}
 		return target, append(diagnostics, selection...), err
 	})

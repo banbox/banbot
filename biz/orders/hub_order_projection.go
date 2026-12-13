@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 
@@ -784,7 +786,7 @@ func (m *HubOrderMgr) deliver(d hubOrderDelivery) {
 		}
 	}
 	if job != nil {
-		job.Eng().WithOrderEvent(d.ID, fn)
+		engine.Of(job).WithOrderEvent(d.ID, fn)
 		// Requests queued by the callback carry event-derived command IDs and
 		// are submitted before the delivery is acknowledged, so a crash
 		// replays callback and flush with identical IDs. m.mu is not held.
@@ -950,7 +952,7 @@ func (m *HubOrderMgr) publishJobsLocked() {
 				}
 			}
 		}
-		job.Eng().SetProjectedOrders(long, short)
+		engine.Of(job).SetProjectedOrders(long, short)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	orderspkg "github.com/banbox/banbot/biz/orders"
@@ -120,7 +121,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	}
 	coreState.SetPairs([]int32{btc.ID}, nil)
 
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	orders := ormo.NewOrderState()
 	trading := biz.NewTradingState()
 	clock := btime.NewClockState(true, nil)
@@ -138,7 +139,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snap, Symbols: symbols, Markets: marketsTyped(mockExg, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
+		Batch:      engine.NewBatchState(),
 		Strategies: strategies,
 		Orders:     orders,
 		Trading:    trading,

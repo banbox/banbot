@@ -10,7 +10,7 @@ import (
 )
 
 // StrategyState is what the data layer needs from the strategy runtime. The strat package implements it
-// (*strat.State); data receives it through RuntimeDeps and never imports strat.
+// (*engine.State); data receives it through RuntimeDeps and never imports strat.
 type StrategyState interface {
 	// ApplyAdjEvent hands a price-adjustment event of a stream to the jobs.
 	ApplyAdjEvent(evt *orm.AdjEvent)

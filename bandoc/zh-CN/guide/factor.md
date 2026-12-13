@@ -228,13 +228,13 @@ portfolio:
 
 ## 用 Go 写策略：三种入口
 
-将注册函数放入已被项目导入的 Go 包，再重新编译机器人；按示例需要导入 `github.com/banbox/banbot/factor`、`factor/runner` 和 `factor/stat`（后两者同属 banbot 模块）。先选引擎，再选最短入口。三者共用同一份 YAML 与 `DataSeries.Values`，差别只在“信号如何变成仓位”：
+将注册函数放入已被项目导入的 Go 包，再重新编译机器人；按示例需要导入 `factor/core`（别名 `fcore`）、`factor/runner`、`factor/strategies/statarb`（别名 `fstatarb`）和 `factor/stat`（均在 `github.com/banbox/banbot/` 下）。先选引擎，再选最短入口。三者共用同一份 YAML 与 `DataSeries.Values`，差别只在“信号如何变成仓位”：
 
 | 需求 | 引擎 | 入口 |
 | --- | --- | --- |
 | 每个品种独立择时 | 时序 | `strat.AddStratGroup` + `TradeStrat`（见[自定义策略](./strat_custom.md)） |
 | 全市场打分后多空 top/bottom-k | 因子 | `runner.RegisterFactor`（下例） |
-| 两个及以上品种的价差回归（统计套利） | 因子 | `runner.RegisterPairs` 等，见[统计套利与期现](./statarb.md) |
+| 两个及以上品种的价差回归（统计套利） | 因子 | `fstatarb.RegisterPairs` 等，见[统计套利与期现](./statarb.md) |
 | 需要自定义组合/生命周期 | 因子 | `RegisterDefinition` + `RegisterPortfolioFactory`（本页上文） |
 
 ### 截面因子：一次注册
@@ -243,8 +243,8 @@ portfolio:
 func init() {
 	if err := runner.RegisterFactor("my-mom", func(c runner.FactorContext) (runner.FactorSpec, error) {
 		w := c.Params.Int("window", 24)
-		return runner.FactorSpec{Outputs: map[string]*factor.Node{
-			"mom": factor.ZScore(factor.Return(c.Close(), w)),
+		return runner.FactorSpec{Outputs: map[string]*fcore.Node{
+			"mom": fcore.ZScore(fcore.Return(c.Close(), w)),
 		}}, c.Params.Err()
 	}); err != nil {
 		panic(err)
@@ -272,7 +272,7 @@ run_policy:
 
 ### 统计套利
 
-配对、滚动配对、协整篮子、残差 s-score 和期现 carry 使用 `RegisterPairs` 等专用注册接口，一次声明即可运行，详见[统计套利与期现](./statarb.md)。
+配对、滚动配对、协整篮子、残差 s-score 和期现 carry 使用 `fstatarb.RegisterPairs` 等专用注册接口，一次声明即可运行，详见[统计套利与期现](./statarb.md)。
 
 ## 用表达式编写多因子
 
@@ -300,7 +300,7 @@ run_policy:
 
 `params.k` 是组合选股数量，`expressions.params.window` 是公式窗口，不会自动互相复制。表达式策略不需要注册同名 Go definition，不要同时指定 `definition`。组合可选 equal、fixed、history-ic、history-rank-ic、history-icir、history-rank-icir、history-ewma；历史方法只使用决策时已成熟可见的样本，当前实盘驱动拒绝全部 history 方法。
 
-自定义 Go 策略通过 `runner.RegisterDefinition(name, builder)` 注册，builder 签名为 `func(runner.Config) (*factor.Plan, research.ComboSpec, error)`。自定义组合通过 `runner.RegisterPortfolioBuilder` 注册唯一版本名。字段节点、缺失策略和算子版本都应显式声明。详细接口见 [因子 API](../api/factor.md)。
+自定义 Go 策略通过 `runner.RegisterDefinition(name, builder)` 注册，builder 签名为 `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`。自定义组合通过 `runner.RegisterPortfolioBuilder` 注册唯一版本名。字段节点、缺失策略和算子版本都应显式声明。详细接口见 [因子 API](../api/factor.md)。
 
 ### 表达式算子速查
 
@@ -360,7 +360,7 @@ expressions:
 
 这些输入由装配提供：嵌入式 Go 程序设置 `runner.Config.FinLoader = runner.NewOrmFin(q)` 与 `runner.Config.Membership`（取 `refdata.LoadMembershipIndex` 的结果），实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件启动的 `factor` 命令在存储可用时自动注入：基本面从存储读取（`runner.NewStorageFin`），成分关系载入一次（`runner.LoadStorageMembership`），数据需要已经同步，见[时点基本面数据](./fundamentals.md)。这些引用只能用于决策周期，不能放进 `mtf.asof`；公式至少要引用一个数据流字段。
 
-研究用的日频面板（`factor.PanelStore.FinPanel`、`factor.AlignBars`、`factor.PanelRank` 等）使用相同的对齐与陈旧规则，按参考日历的自然年分块缓存，新报告只使其发布时间之后的块失效。
+研究用的日频面板（`fpanel.PanelStore.FinPanel`、`fpanel.AlignBars`、`fpanel.PanelRank` 等）使用相同的对齐与陈旧规则，按参考日历的自然年分块缓存，新报告只使其发布时间之后的块失效。
 
 ## 使用常见技术指标
 
@@ -425,7 +425,7 @@ FactorRegistry、JSONL TrialLedger、样本外比较、随机基线和有界 LRU
 ./bot data archive --input records.jsonl --out chunk.gob --max-records 100000
 ```
 
-输入为 `factor.VersionRecord` JSON lines；整数宽度需要 `--schema fields.yml` 显式声明。所有原始修订保留；快照按 event time、available/published time 和本地接收门槛选取当轮可见版本。归档 `DecisionDelayMS` 调整可见性截止，不改变逻辑决策网格；实盘使用实际接收时间。
+输入为 `fstore.VersionRecord` JSON lines；整数宽度需要 `--schema fields.yml` 显式声明。所有原始修订保留；快照按 event time、available/published time 和本地接收门槛选取当轮可见版本。归档 `DecisionDelayMS` 调整可见性截止，不改变逻辑决策网格；实盘使用实际接收时间。
 
 普通配置默认一个决策周期的 executable-return 标签。`research.labels` 可声明多个 horizon（毫秒），各期限独立捕获执行价、成熟和记录未完成标签，共享冻结 Frame 与有界队列。例如在策略中加入：
 

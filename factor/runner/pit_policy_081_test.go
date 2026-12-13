@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func policyPITConfig(t *testing.T, minRatio float64) Config {
@@ -13,9 +13,9 @@ func policyPITConfig(t *testing.T, minRatio float64) Config {
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	c.Manifest.Portfolio.LongNotional = 1
 	c.Manifest.Portfolio.ShortNotional = 0
-	c.Manifest.Portfolio.Rebalance = &factor.RebalanceConfig{EveryBars: 2}
-	c.Manifest.Portfolio.Transition = &factor.TransitionConfig{Mode: "direct"}
-	c.Manifest.Portfolio.Holding = &factor.HoldingConfig{MinBars: 2, MaxBars: 8}
+	c.Manifest.Portfolio.Rebalance = &fportfolio.RebalanceConfig{EveryBars: 2}
+	c.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "direct"}
+	c.Manifest.Portfolio.Holding = &fportfolio.HoldingConfig{MinBars: 2, MaxBars: 8}
 	return c
 }
 
@@ -50,7 +50,7 @@ func TestPolicyPITDisabledStillSkips(t *testing.T) {
 func TestFundingAprChargesLongBook(t *testing.T) {
 	const bars = 14
 	for _, apr := range []float64{0, 50} {
-		c := pitConfig(t, map[int32]int64{1: bars, 2: bars, 3: bars}, bars, 0)
+		c := PitConfig(t, map[int32]int64{1: bars, 2: bars, 3: bars}, bars, 0)
 		c.Manifest.Portfolio.ShortNotional = 0
 		c.Manifest.Costs.FundingApr = apr
 		result, err := Run(context.Background(), c, nil, nil)
@@ -68,7 +68,7 @@ func TestFundingAprChargesLongBook(t *testing.T) {
 func TestFundingAprHedgedBookChargesNet(t *testing.T) {
 	const bars = 14
 	run := func(short float64) Result {
-		c := pitConfig(t, map[int32]int64{1: bars, 2: bars, 3: bars}, bars, 0)
+		c := PitConfig(t, map[int32]int64{1: bars, 2: bars, 3: bars}, bars, 0)
 		c.Manifest.Costs.FundingApr = 50
 		c.Manifest.Portfolio.ShortNotional = short
 		result, err := Run(context.Background(), c, nil, nil)

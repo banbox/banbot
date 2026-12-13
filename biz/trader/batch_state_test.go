@@ -8,6 +8,7 @@ import (
 	"time"
 
 	acct "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -64,7 +65,7 @@ func (m *batchRuntimeOrderMgr) ProcessOrders(*strat.StratJob) ([]*ormo.InOutOrde
 
 func TestBatchStatesAreIsolated(t *testing.T) {
 	deps := batchTestDeps()
-	first, second := strat.NewBatchState(), strat.NewBatchState()
+	first, second := engine.NewBatchState(), engine.NewBatchState()
 	var firstCalls, secondCalls int
 	firstStrategy := &strat.TradeStrat{
 		Spec: strat.Spec{
@@ -99,7 +100,7 @@ func TestBatchStatesAreIsolated(t *testing.T) {
 func TestRuntimeBatchAdmissionUsesOwnedClock(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(100_000)
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	strategy := &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "runtime-clock",
@@ -123,7 +124,7 @@ func TestRuntimeBatchAdmissionUsesOwnedClock(t *testing.T) {
 func TestTraderZeroValueBatchStateInitializesOnceConcurrently(t *testing.T) {
 	var trader Trader
 	const callers = 64
-	states := make(chan *strat.BatchState, callers)
+	states := make(chan *engine.BatchState, callers)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for range callers {
@@ -138,7 +139,7 @@ func TestTraderZeroValueBatchStateInitializesOnceConcurrently(t *testing.T) {
 	wg.Wait()
 	close(states)
 
-	var first *strat.BatchState
+	var first *engine.BatchState
 	for state := range states {
 		if state == nil {
 			t.Fatal("zero-value trader returned nil batch state")
@@ -173,7 +174,7 @@ func TestTypedBatchAPIsIgnoreNilBatchState(t *testing.T) {
 }
 
 func TestRuntimeBatchPathUsesTypedOrderManager(t *testing.T) {
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	manager := &batchRuntimeOrderMgr{}
 	trading := biz.NewTradingState()
 	trading.SetOrderManager("typed-account", manager)
@@ -202,7 +203,7 @@ func TestRuntimeBatchPathUsesTypedOrderManager(t *testing.T) {
 }
 
 func TestRuntimeBatchPathDoesNotFallbackWhenTypedStateIsIncomplete(t *testing.T) {
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	var callbackCalls int
 	strategy := &strat.TradeStrat{
 		Spec: strat.Spec{
@@ -229,7 +230,7 @@ func TestRuntimeBatchPathDoesNotFallbackWhenTypedStateIsIncomplete(t *testing.T)
 
 func TestBatchStateConcurrentAdd(t *testing.T) {
 	deps := batchTestDeps()
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	var fired atomic.Int64
 	strategy := &strat.TradeStrat{
 		Spec: strat.Spec{
@@ -259,7 +260,7 @@ func TestBatchStateConcurrentAdd(t *testing.T) {
 
 func TestBatchCallbackCanReenterSameState(t *testing.T) {
 	deps := batchTestDeps()
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	reentered := make(chan struct{})
 	nextStrategy := &strat.TradeStrat{
 		Spec: strat.Spec{
@@ -302,7 +303,7 @@ func TestBatchCallbackCanReenterSameState(t *testing.T) {
 // A batch task cannot be scheduled without a runtime clock: there is no
 // process-wide clock or batch queue to fall back to.
 func TestBatchAdmissionRequiresRuntimeClock(t *testing.T) {
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	strategy := &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "no-runtime",

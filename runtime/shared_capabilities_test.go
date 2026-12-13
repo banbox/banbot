@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
 
@@ -462,7 +464,7 @@ func TestSharedCallbackActionsReceiveStableEventCommands(t *testing.T) {
 		if err := job.CloseOrders(&strat.ExitReq{Tag: "callback-exit", ExitRate: .5}); err != nil {
 			t.Error(err)
 		}
-		_, requests := job.Eng().DrainOrderRequests()
+		_, requests := engine.Of(job).DrainOrderRequests()
 		if len(requests) != 1 {
 			t.Error("callback action missing")
 			return

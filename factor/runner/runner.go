@@ -11,9 +11,13 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	finput "github.com/banbox/banbot/factor/input"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banexg/utils"
 )
@@ -27,10 +31,6 @@ const (
 	Trade    Mode = "trade"
 )
 
-type Chunk struct {
-	Path     string
-	From, To int64
-}
 type PriceStream struct{ Source, TimeFrame, Field string }
 
 // Config is the single replay/live run configuration. It stays one flat struct
@@ -48,11 +48,11 @@ type Config struct {
 	Expressions             *expr.Spec        `json:"expressions,omitempty"`
 	ComputationGroup        *ComputationGroup `json:"-"`
 	ComputationContext      ComputationContext
-	Execution               ExecutionConfig
-	Plan                    *factor.Plan                                          `json:"-"`
-	PortfolioBuilder        PortfolioBuilder                                      `json:"-"`
-	PolicyContext           func(context.Context, *factor.PortfolioContext) error `json:"-"`
-	PolicySIDMappingVersion string                                                `json:",omitempty"`
+	Execution               faccount.ExecutionConfig
+	Plan                    *fcore.Plan                                               `json:"-"`
+	PortfolioBuilder        PortfolioBuilder                                          `json:"-"`
+	PolicyContext           func(context.Context, *fportfolio.PortfolioContext) error `json:"-"`
+	PolicySIDMappingVersion string                                                    `json:",omitempty"`
 	Mode                    Mode
 	// PITMinUniverseRatio (067): weights-mode decisions drop instruments without input at the grid and go on, as
 	// long as >= this share (default 0.5, min 2 names) of the Investable universe remains; < 0 disables the PIT
@@ -71,13 +71,13 @@ type Config struct {
 	// UnavailableSymbols (BtFeatureLevel 11): pool symbols the engine left out of this run because they have no stored
 	// data inside its window (symbol -> reason). A pairs strategy skips the pairs that use them instead of failing.
 	UnavailableSymbols                                 map[string]string `json:"-"`
-	Chunks                                             []Chunk
-	HistoricalInput                                    HistoricalInputFactory                       `json:"-"`
-	ObserveBatch                                       func(context.Context, HistoricalBatch) error `json:"-"`
+	Chunks                                             []finput.Chunk
+	HistoricalInput                                    finput.HistoricalInputFactory                       `json:"-"`
+	ObserveBatch                                       func(context.Context, finput.HistoricalBatch) error `json:"-"`
 	MaxRecords, MaxPending                             int
 	DecisionInterval, LatencyMS, ExpiryMS, LabelWaitMS int64
 	DecisionDelayMS                                    int64
-	Snapshot                                           factor.SnapshotSpec
+	Snapshot                                           fcore.SnapshotSpec
 	Factor                                             research.MomentumVolConfig
 	Combo                                              research.ComboSpec
 	Manifest                                           research.ManifestSpec
@@ -95,16 +95,16 @@ type Config struct {
 	// "none": no panel rows; events, run.json Summary and every ledger number are unaffected).
 	Panel string `json:",omitempty"`
 	// RollingUniverse configures point-in-time rolling liquidity universe reconstitution over the candidate superset.
-	RollingUniverse *factor.RollingUniverseConfig `json:",omitempty"`
+	RollingUniverse *finputs.RollingUniverseConfig `json:",omitempty"`
 	// Fin supplies the fundamentals timelines of Fin leaves. When it is nil and the plan reads fundamentals,
 	// FinLoader loads them once before the first decision (a replay loads its whole window; live keeps a
 	// factor.FinStore that Live.RefreshFundamentals reloads).
-	Fin       factor.FinSource `json:"-"`
-	FinLoader factor.FinLoader `json:"-"`
+	Fin       fcore.FinSource   `json:"-"`
+	FinLoader finputs.FinLoader `json:"-"`
 	// Membership supplies as-of group membership: member leaves, sector schemes and the universe group filter.
-	Membership factor.MembershipSource `json:"-"`
-	// observe collects state of strategy builders created for this run (see runObservers).
-	observe *runObservers
+	Membership fcore.MembershipSource `json:"-"`
+	// Observers collects state of strategy builders created for this run (see RunObservers).
+	Observers *RunObservers `json:"-"`
 	// Registry resolves definitions, portfolio builders and policies; nil selects Default().
 	Registry *Registry `json:"-"`
 }
@@ -112,7 +112,7 @@ type Config struct {
 // Sink must persist/idempotently coordinate targets before returning success.
 // Quotes are visible at now; no future candle ranges are provided.
 type Sink interface {
-	ProcessSnapshot(context.Context, *factor.TargetPortfolio, map[int32]backtest.Quote, int64) error
+	ProcessSnapshot(context.Context, *fportfolio.TargetPortfolio, map[int32]backtest.Quote, int64) error
 }
 
 // BudgetSource supplies reconciled strategy NAV for account-backed modes.
@@ -129,9 +129,9 @@ type FundingObserver interface {
 	ObserveFunding(context.Context, backtest.Funding, int64) error
 }
 type Output interface {
-	Decision(factor.Frame, *factor.TargetPortfolio, []factor.Diagnostic) error
+	Decision(fcore.Frame, *fportfolio.TargetPortfolio, []fportfolio.Diagnostic) error
 	Evaluation(research.Report) error
-	Executed(*factor.TargetPortfolio, backtest.State, int64) error
+	Executed(*fportfolio.TargetPortfolio, backtest.State, int64) error
 }
 
 // NavOutput is an optional Output extension: Nav receives the mark-to-market strategy state at every decision
@@ -207,12 +207,12 @@ const maxUniverseDropLog = 2000
 
 type evaluation struct {
 	label             research.LabelSpec
-	frame             factor.Frame
-	universe          factor.Universe
+	frame             fcore.Frame
+	universe          fcore.Universe
 	begin, end        map[int32]backtest.Quote
 	weights, previous map[int32]float64
 	deadline          int64
-	previousColumns   map[string]map[int32]factor.Numeric
+	previousColumns   map[string]map[int32]fcore.Numeric
 }
 
 func (c Config) isSpotSID(sid int32) bool {
@@ -227,7 +227,7 @@ func (c Config) isSpotSID(sid int32) bool {
 	return false
 }
 
-func (c Config) spotSIDList() []int32 {
+func (c Config) SpotSIDList() []int32 {
 	seen := make(map[int32]bool, len(c.SpotSIDs))
 	var out []int32
 	for _, sid := range c.SpotSIDs {
@@ -246,15 +246,15 @@ func (c Config) spotSIDList() []int32 {
 	return out
 }
 
-func windowEndMS(chunks []Chunk) int64 {
+func windowEndMS(chunks []finput.Chunk) int64 {
 	if len(chunks) == 0 {
 		return 0
 	}
 	return chunks[len(chunks)-1].To
 }
 func withSpread(q backtest.Quote, values map[string]any) backtest.Quote {
-	bid, ask := factor.Number(values, "bid"), factor.Number(values, "ask")
-	if bid.Validity == factor.Valid && ask.Validity == factor.Valid {
+	bid, ask := fcore.Number(values, "bid"), fcore.Number(values, "ask")
+	if bid.Validity == fcore.Valid && ask.Validity == fcore.Valid {
 		q.Bid, q.Ask = bid.Value, ask.Value
 	}
 	return q
@@ -277,7 +277,7 @@ func runAssumptions(c Config) (string, error) {
 		ExpiryMS, LabelWaitMS                                       int64
 		ReceptionReplay                                             bool
 		Ranges                                                      [][2]int64
-		Execution                                                   ExecutionConfig
+		Execution                                                   faccount.ExecutionConfig
 	}{c.Prices, c.FundingSource, c.OptionExpirySource, c.TerminalSettlementSource, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.InitialNAV, c.ExpiryMS, c.LabelWaitMS, c.Snapshot.ReplayTime != 0, ranges, e})
 	if err != nil {
 		return "", err
@@ -285,14 +285,14 @@ func runAssumptions(c Config) (string, error) {
 	hash := sha256.Sum256(body)
 	return hex.EncodeToString(hash[:]), nil
 }
-func requirements(plan *factor.Plan, spec factor.SnapshotSpec, at int64) ([]factor.Requirement, error) {
+func requirements(plan *fcore.Plan, spec fcore.SnapshotSpec, at int64) ([]fcore.Requirement, error) {
 	u := spec.Universe
 	baseIDs := append(append([]int32{}, u.Reference...), u.Investable...)
 	if !spec.TrackedQuotesOnly && len(u.Tracked) > 0 {
 		baseIDs = append(baseIDs, u.Tracked...)
 	}
 	sort.Slice(baseIDs, func(i, j int) bool { return baseIDs[i] < baseIDs[j] })
-	out := []factor.Requirement{}
+	out := []fcore.Requirement{}
 	for _, in := range plan.ScopedInputs() {
 		sids := make([]int32, 0, len(baseIDs)+len(in.RefSymbols))
 		if in.AllAssets {
@@ -312,7 +312,7 @@ func requirements(plan *factor.Plan, spec factor.SnapshotSpec, at int64) ([]fact
 				continue
 			}
 			seen[sid] = true
-			out = append(out, factor.Requirement{
+			out = append(out, fcore.Requirement{
 				SID:        sid,
 				Source:     in.Source,
 				TimeFrame:  in.TimeFrame,
@@ -341,4 +341,17 @@ func barGridOrigin(intervalMS int64) int64 {
 	}
 	_, offsetSecs := utils.GetTfAlignOrigin(int(intervalMS / 1000))
 	return int64(offsetSecs) * 1000
+}
+
+// InputRules derives what an input needs from the run configuration.
+func (c Config) InputRules() finput.Rules {
+	return finput.Rules{
+		Snapshot: c.Snapshot, MaxRecords: c.MaxRecords,
+		AllSources:           c.ObserveBatch != nil || c.timeline != nil && c.timeline.allSourceEvents,
+		SourceEventDecisions: c.SourceEventDecisions, RequiredFundingStream: c.Manifest.Costs.FundingPolicy == "required-stream",
+		FundingSource: c.FundingSource, FactorSource: c.Factor.Source, FactorTimeFrame: c.Factor.TimeFrame, PriceSource: c.Prices.Source,
+		OptionExpirySource: c.OptionExpirySource, TerminalSettlementSource: c.TerminalSettlementSource,
+		DecisionInterval: c.DecisionInterval, DecisionDelayMS: c.DecisionDelayMS,
+		IsOption: func(sid int32) bool { return c.Execution.Instruments[sid].IsOption() }, IsSpot: c.isSpotSID,
+	}
 }

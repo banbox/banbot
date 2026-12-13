@@ -5,23 +5,23 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 // IncompleteStream summarizes rejected decision grids, excluding warmup.
 // Storage is bounded by the number of required streams, not the run length.
 type IncompleteStream struct {
-	factor.StreamKey
+	fcore.StreamKey
 	Missing, Invalid            int
 	FirstGridTime, LastGridTime int64
 }
 
-func recordIncompleteStreams(result *Result, indexes map[factor.StreamKey]int, status factor.SnapshotStatus, grid int64) {
-	arrived := make(map[factor.StreamKey]bool, len(status.Arrived))
+func recordIncompleteStreams(result *Result, indexes map[fcore.StreamKey]int, status fcore.SnapshotStatus, grid int64) {
+	arrived := make(map[fcore.StreamKey]bool, len(status.Arrived))
 	for _, key := range status.Arrived {
 		arrived[key] = true
 	}
-	invalid := make(map[factor.StreamKey]bool, len(status.Invalid))
+	invalid := make(map[fcore.StreamKey]bool, len(status.Invalid))
 	for _, key := range status.Invalid {
 		invalid[key] = true
 	}
@@ -57,14 +57,14 @@ func recordIncompleteStreams(result *Result, indexes map[factor.StreamKey]int, s
 // accepted too when the nominal pool has at least 3 (a 2-name pool keeps the refusal); the runner then closes the dropped positions and pauses the period instead of deciding on a
 // degenerate cross-section. The reduced universe carries a derived Version so sessions never see one
 // version with two contents.
-func pitReduceUniverse(u factor.Universe, status factor.SnapshotStatus, minRatio float64, alive int) (factor.Universe, []int32, bool) {
+func pitReduceUniverse(u fcore.Universe, status fcore.SnapshotStatus, minRatio float64, alive int) (fcore.Universe, []int32, bool) {
 	if alive <= 0 || alive > len(u.Investable) {
 		alive = len(u.Investable)
 	}
 	if minRatio == 0 {
 		minRatio = 0.5
 	}
-	ok := make(map[factor.StreamKey]bool, len(status.Arrived))
+	ok := make(map[fcore.StreamKey]bool, len(status.Arrived))
 	for _, key := range status.Arrived {
 		ok[key] = true
 	}
@@ -121,8 +121,8 @@ const defaultPITDelistPenaltyBps = 100
 // reduced Investable may be empty (both legs of every pair gone): the caller then closes the book and skips the
 // period as paused. Missing instruments outside Investable (Reference-only) -> refuse (ok=false), as in the weights
 // mode.
-func pitReducePairs(u factor.Universe, status factor.SnapshotStatus, pairs [][2]int32) (factor.Universe, []int32, bool, bool) {
-	ok := make(map[factor.StreamKey]bool, len(status.Arrived))
+func pitReducePairs(u fcore.Universe, status fcore.SnapshotStatus, pairs [][2]int32) (fcore.Universe, []int32, bool, bool) {
+	ok := make(map[fcore.StreamKey]bool, len(status.Arrived))
 	for _, key := range status.Arrived {
 		ok[key] = true
 	}

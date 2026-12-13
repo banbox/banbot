@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	faccount "github.com/banbox/banbot/factor/account"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/runner"
 )
 
@@ -17,9 +19,9 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 			registerReplacementSources(t, f, &replacementSource{name: "signal"}, &replacementSource{name: "price"}, &replacementSource{name: "funding"})
 			oldCfg := replacementConfig(t, f, "signal", []int32{1, 2}, []int32{1, 2})
 			oldCfg.Manifest.Portfolio.Policy = "lifecycle-v1"
-			oldCfg.Manifest.Portfolio.Transition = &factor.TransitionConfig{Mode: "linear-exit", ExitSteps: 8, Basis: "quantity"}
+			oldCfg.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "linear-exit", ExitSteps: 8, Basis: "quantity"}
 			oldCfg.Manifest.Costs.FundingPolicy = "required-stream"
-			oldSink := &runner.AccountSink{Account: f.rt.SharedExecution(), AccountID: oldCfg.AccountID, StrategyID: oldCfg.StrategyID, Currency: oldCfg.Manifest.Currency, Instruments: oldCfg.Execution.Instruments}
+			oldSink := &faccount.AccountSink{Account: f.rt.SharedExecution(), AccountID: oldCfg.AccountID, StrategyID: oldCfg.StrategyID, Currency: oldCfg.Manifest.Currency, Instruments: oldCfg.Execution.Instruments}
 			old, err := runner.NewLive(oldCfg, oldSink, f.rt.Clock.TimeMS, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -29,7 +31,7 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			nextCfg.Snapshot.Universe = factor.Universe{Version: "next", Static: true, Investable: []int32{2}, Reference: []int32{2}, Tradable: []int32{2}, Evaluation: []int32{2}, Tracked: []int32{2}}
+			nextCfg.Snapshot.Universe = fcore.Universe{Version: "next", Static: true, Investable: []int32{2}, Reference: []int32{2}, Tradable: []int32{2}, Evaluation: []int32{2}, Tracked: []int32{2}}
 			delete(nextCfg.Snapshot.SIDMap, 1)
 			delete(nextCfg.Execution.Instruments, 1)
 			nextSink := *oldSink

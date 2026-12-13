@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -16,7 +18,6 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/gofiber/fiber/v2"
 )
@@ -110,7 +111,7 @@ func startableAPIDeps(t *testing.T) *biz.RuntimeDeps {
 	deps.Catalog = datasource.NewDataSourceCatalog()
 	exchange := &apiExchangeStub{}
 	bindTestMarket(deps, exchange, "acc")
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	deps.Market = marketstate.NewMarketState()
 	deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 	return deps

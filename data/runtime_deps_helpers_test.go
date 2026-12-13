@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 )
 
 // histTestDeps returns explicit backtest dependencies for historical replay
@@ -17,7 +17,7 @@ func histTestDeps(catalog *source.DataSourceCatalog, timeRange *config.TimeTuple
 	return &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSpecWithDirs(&config.Config{TimeRange: timeRange}, "", "")},
 
-		Strategies: strat.NewState(),
+		Strategies: engine.NewState(),
 		Catalog:    catalog,
 	}
 }

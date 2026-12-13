@@ -2,19 +2,20 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/factor/research"
 	"reflect"
 	"testing"
+
+	"github.com/banbox/banbot/factor/research"
 )
 
 func TestMultiHorizonReplayIndependentMaturityAndFutureIsolation(t *testing.T) {
 	const hour = int64(3600000)
-	var baseline *capture
+	var baseline *Capture
 	for _, changed := range []bool{false, true} {
-		c := archiveConfig(t, changed)
+		c := ArchiveConfig(t, changed)
 		c.MaxPending = 32
 		c.Manifest.Labels = append(c.Manifest.Labels, research.LabelSpec{Name: "4h", Kind: research.ExecutableReturn, Horizon: 4 * hour, PeriodsPerYear: 2190, Overlapping: true})
-		out := &capture{targets: map[int64]map[int32]float64{}}
+		out := &Capture{Targets: map[int64]map[int32]float64{}}
 		result, err := Run(context.Background(), c, nil, out)
 		if err != nil {
 			t.Fatal(err)
@@ -26,8 +27,8 @@ func TestMultiHorizonReplayIndependentMaturityAndFutureIsolation(t *testing.T) {
 			baseline = out
 			continue
 		}
-		for at, targets := range baseline.targets {
-			if at < 27*hour && !reflect.DeepEqual(targets, out.targets[at]) {
+		for at, targets := range baseline.Targets {
+			if at < 27*hour && !reflect.DeepEqual(targets, out.Targets[at]) {
 				t.Fatalf("future labels leaked at %d", at)
 			}
 		}
@@ -35,7 +36,7 @@ func TestMultiHorizonReplayIndependentMaturityAndFutureIsolation(t *testing.T) {
 }
 
 func TestMultiHorizonBoundAndExplicitHistoryLabel(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = append(c.Manifest.Labels, research.LabelSpec{Name: "4h", Kind: research.ExecutableReturn, Horizon: 4 * 3600000, PeriodsPerYear: 2190})
 	c.MaxPending = 1
 	if _, err := Run(context.Background(), c, nil, nil); err == nil {
@@ -49,7 +50,7 @@ func TestMultiHorizonBoundAndExplicitHistoryLabel(t *testing.T) {
 }
 
 func TestHistoryDefaultHorizonIsCanonicalAndLegacySingleLabelUnchanged(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Combo = research.ComboSpec{Method: research.HistoryIC, Columns: []string{"momentum"}}
 	_, legacy, err := compileDecision(c)
 	if err != nil || legacy.Label != "" {

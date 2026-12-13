@@ -3,6 +3,8 @@ package orders
 import (
 	"sort"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
@@ -38,5 +40,5 @@ func (m *HubOrderMgr) refreshJobForCallback(job *strat.StratJob, event *ormo.InO
 			}
 		}
 	}
-	job.Eng().SetProjectedOrders(long, short)
+	engine.Of(job).SetProjectedOrders(long, short)
 }

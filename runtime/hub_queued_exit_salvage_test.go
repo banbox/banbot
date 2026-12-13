@@ -2,6 +2,7 @@ package runtime
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"context"
 	"encoding/json"
@@ -93,8 +94,8 @@ func newSalvageRig(t *testing.T) *salvageRig {
 			Name: "legacy",
 		},
 	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
-	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err = mgr.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,10 +163,10 @@ func TestHubProcessOrdersFailureJournalsQueuedExit(t *testing.T) {
 		t.Fatal("first exit not frozen as pending", r.exits(t))
 	}
 	r.job.Exits = append(r.job.Exits, &strat.ExitReq{OrderID: r.b.ID, CommandID: "x-b", Tag: "t"})
-	if !r.job.Eng().BeginOrderProcessing() {
+	if !engine.Of(r.job).BeginOrderProcessing() {
 		t.Fatal("processing flag held")
 	}
-	r.job.Eng().EndOrderProcessing()
+	engine.Of(r.job).EndOrderProcessing()
 	if _, _, e := r.mgr.ProcessOrders(r.job); e == nil {
 		t.Fatal("ProcessOrders must return the original error")
 	}
@@ -173,10 +174,10 @@ func TestHubProcessOrdersFailureJournalsQueuedExit(t *testing.T) {
 	if done, ok := got["x-b"]; !ok || done {
 		t.Fatal("queued exit lost", got)
 	}
-	if len(r.job.Exits) != 0 || !r.job.Eng().BeginOrderProcessing() {
+	if len(r.job.Exits) != 0 || !engine.Of(r.job).BeginOrderProcessing() {
 		t.Fatal("job queue or processing state inconsistent")
 	}
-	r.job.Eng().EndOrderProcessing()
+	engine.Of(r.job).EndOrderProcessing()
 
 	healthy := r.restart(t, r.f.client)
 	if got = r.exits(t); !got["x-a"] || !got["x-b"] {
@@ -228,7 +229,7 @@ func TestHubProcessOrdersFailureDropsQueuedEntry(t *testing.T) {
 	if !found {
 		t.Fatal("dropped entry was not logged")
 	}
-	if len(r.job.Entrys) != 0 || !r.job.Eng().BeginOrderProcessing() {
+	if len(r.job.Entrys) != 0 || !engine.Of(r.job).BeginOrderProcessing() {
 		t.Fatal("job state inconsistent")
 	}
 }

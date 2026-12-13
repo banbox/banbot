@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	acct "github.com/banbox/banbot/biz/account"
 	ords "github.com/banbox/banbot/biz/orders"
@@ -252,7 +254,7 @@ func newBackTestLite(trader trd.Trader, symbols *ormCatalog.Catalog, mode Backte
 	})
 	b.dp.SetAllowDownload(backtestKlineDownloadAllowed(mode, deps))
 	deps.Core.OnExit(b.dp.Terminate)
-	pairHooks := strat.PairUpdateHooks{
+	pairHooks := engine.PairUpdateHooks{
 		SubWarmPairs:  b.dp.SubWarmPairs,
 		SymbolState:   symbols,
 		Core:          deps.Core,
@@ -410,7 +412,7 @@ func (b *BackTestLite) botRunning() bool {
 	return false
 }
 
-func (b *BackTestLite) batchStateForRun() *strat.BatchState {
+func (b *BackTestLite) batchStateForRun() *engine.BatchState {
 	return b.Trader.BatchState()
 }
 
@@ -807,7 +809,7 @@ func collectBacktestJobsForBacktest(b *BackTest) ([]*strat.StratJob, *errs.Error
 	return collectBacktestJobsFromMap(deps.Strategies, deps.Strategies.JobMapsView(deps.DefaultAccount)), nil
 }
 
-func collectBacktestJobsFromMap(state *strat.State, jobsByEnv map[strat.EnvKey]map[string]*strat.StratJob) []*strat.StratJob {
+func collectBacktestJobsFromMap(state *engine.State, jobsByEnv map[strat.EnvKey]map[string]*strat.StratJob) []*strat.StratJob {
 	seen := make(map[*strat.StratJob]bool)
 	var jobs []*strat.StratJob
 	// the legacy order: the "symbol_timeframe" label, then the instrument id
@@ -853,7 +855,7 @@ func backtestBootstrapPlanWithCatalog(catalog *datasource.DataSourceCatalog, job
 	if catalog == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: explicit data source catalog is required")
 	}
-	return datasource.NewSeriesPlanWithCatalog(catalog, strat.DataJobs(jobs), tr.StartMS, tr.EndMS)
+	return datasource.NewSeriesPlanWithCatalog(catalog, engine.DataJobs(jobs), tr.StartMS, tr.EndMS)
 }
 
 func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
@@ -1438,7 +1440,7 @@ func relayUnFinishOrdersWithDeps(pairTfScores map[int32]map[string]float64, forb
 
 // newRelayRuntime forks the parent runtime for the replay of one policy group: the fork shares the parent's
 // venues, catalog and storage and owns its core, clock, strategy, order and wallet state (biz.Forker).
-func newRelayRuntime(parent *biz.RuntimeDeps, symbols *ormCatalog.Catalog, group *strat.PolicyGroup,
+func newRelayRuntime(parent *biz.RuntimeDeps, symbols *ormCatalog.Catalog, group *engine.PolicyGroup,
 	simEndMS int64, forbidJobs map[strat.EnvKey]map[string]bool, pairTfScores map[int32]map[string]float64,
 ) (*biz.RuntimeDeps, *BackTestLite, func(), *errs.Error) {
 	if parent.Forker == nil {
@@ -1578,7 +1580,7 @@ func syncSimOrdersWithDeps(deps *biz.RuntimeDeps, isFirst bool, relayOpens, rela
 			}
 			if strategyJobs := jobs[strat.EnvKey{Sid: int32(order.Sid), TF: order.Timeframe}]; strategyJobs != nil {
 				if job := strategyJobs[order.Strategy]; job != nil {
-					job.Eng().AddOrderCount(1)
+					engine.Of(job).AddOrderCount(1)
 					allowed = append(allowed, order)
 				}
 			}

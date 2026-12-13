@@ -38,6 +38,9 @@ core: killOn  # atomic.Bool,mutated
 core: killState  # mutated
 core: killSubs  # mutated
 
+data/sector: byBase  # map
+data/sector: cryptoCodeByName  # map
+
 data/source: refSeriesSynced  # sync.Map,mutated
 
 derive: functions  # map
@@ -73,6 +76,8 @@ exg/rulemap: ruleOddLots  # map
 exg/venue: nameClientOrderCaps  # map,mutated
 exg/venue: nameClientOrderLock  # sync.Mutex,mutated
 
+factor/inputs: finStoreSeq  # atomic.Uint64,mutated
+
 factor/stat: johansenMaxEigIntercept  # mutated
 factor/stat: johansenMaxEigInterceptTrend  # mutated
 factor/stat: johansenMaxEigNoDet  # mutated
@@ -80,13 +85,10 @@ factor/stat: johansenTraceIntercept  # mutated
 factor/stat: johansenTraceInterceptTrend  # mutated
 factor/stat: johansenTraceNoDet  # mutated
 
-factor: cryptoSectorByBase  # map
-factor: cryptoSectorCodeByName  # map
-factor: finStoreSeq  # atomic.Uint64,mutated
-factor: hashBufPool  # sync.Pool,mutated
-factor: recordHasherPool  # sync.Pool,mutated
-factor: recordLayout  # mutated
-factor: typeHeaders  # sync.Map,mutated
+factor/store: hashBufPool  # sync.Pool,mutated
+factor/store: recordHasherPool  # sync.Pool,mutated
+factor/store: recordLayout  # mutated
+factor/store: typeHeaders  # sync.Map,mutated
 
 goods: catalogRefs  # sync.Map,mutated
 goods: scriptFilterHost  # atomic.Pointer,mutated

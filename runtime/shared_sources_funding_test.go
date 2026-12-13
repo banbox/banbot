@@ -12,9 +12,11 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	faccount "github.com/banbox/banbot/factor/account"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/series"
@@ -70,12 +72,12 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	c.Snapshot.Universe = factor.Universe{Version: "factor-only", Static: true, Investable: []int32{2}, Reference: []int32{2}, Tradable: []int32{2}, Tracked: []int32{2}, Evaluation: []int32{2}}
+	c.Snapshot.Universe = fcore.Universe{Version: "factor-only", Static: true, Investable: []int32{2}, Reference: []int32{2}, Tradable: []int32{2}, Tracked: []int32{2}, Evaluation: []int32{2}}
 	c.Snapshot.SIDMap = map[int32]string{2: "factor-only"}
 	c.Prices = runner.PriceStream{Source: "account_funding", TimeFrame: "event", Field: "mark"}
 	c.FundingSource = "account_funding"
 	c.Snapshot.Schemas[c.FundingSource], c.Snapshot.SourceVersions[c.FundingSource] = "schema-v1", "v1"
-	c.Plan, err = factor.New().Add("close", factor.Field("account_funding", "mark", "event")).Compile()
+	c.Plan, err = fcore.New().Add("close", fcore.Field("account_funding", "mark", "event")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +85,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	unit := f.bridge.Instruments["BTC"]
 	factorUnit := unit
 	factorUnit.ID = "factor-only"
-	sink := &runner.AccountSink{Account: f.rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]ledger.Instrument{2: factorUnit}, FundingInstruments: map[int32]ledger.Instrument{1: unit}, AuthoritativeFunding: true}
+	sink := &faccount.AccountSink{Account: f.rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]ledger.Instrument{2: factorUnit}, FundingInstruments: map[int32]ledger.Instrument{1: unit}, AuthoritativeFunding: true}
 	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -101,11 +103,11 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 		t.Fatal(err)
 	}
 	mapped := 0
-	mapper := func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	mapper := func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		mapped++
-		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+		return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}
-	_, err = f.rt.SubscribeFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{engine, secondEngine}, []runner.Config{c, secondCfg}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper, mapper})
+	_, err = f.rt.SubscribeFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{engine, secondEngine}, []runner.Config{c, secondCfg}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){mapper, mapper})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +138,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	}
 }
 
-type hubOwnedFundingApplication struct{ runner.AccountApplication }
+type hubOwnedFundingApplication struct{ faccount.AccountApplication }
 
 func (hubOwnedFundingApplication) ExecutionOwnsFunding() bool { return true }
 
@@ -151,7 +153,7 @@ func TestHubFactorFundingOwnedByExecutionPreservesExplicitDAGInput(t *testing.T)
 		}
 	}
 	application := hubOwnedFundingApplication{AccountApplication: f.rt.SharedExecution()}
-	sink := &runner.AccountSink{Application: application, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: c.Execution.Instruments, AuthoritativeFunding: true}
+	sink := &faccount.AccountSink{Application: application, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: c.Execution.Instruments, AuthoritativeFunding: true}
 	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +168,7 @@ func TestHubFactorFundingOwnedByExecutionPreservesExplicitDAGInput(t *testing.T)
 			t.Fatal("robot subscribed to implicit private funding")
 		}
 	}
-	c.Plan, err = factor.New().Add("value", factor.Field("funding", "mark", "event")).Compile()
+	c.Plan, err = fcore.New().Add("value", fcore.Field("funding", "mark", "event")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +197,7 @@ func TestHubFactorFundingOwnedByExecutionPreservesExplicitDAGInput(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := factor.VersionRecord{Series: orm.DataSeries{Source: "funding", TimeFrame: "event", Sid: 1, TimeMS: 101, EndMS: 101, Closed: true, Values: map[string]any{"mark": 100.0, "rate": 0.01, "settlement_id": "owner-only", "account_amount": "-1"}}, EventTime: 101, AvailableAt: 101, IngestedAt: 102, Revision: 1, SourceVersion: "v1"}
+	record := fstore.VersionRecord{Series: orm.DataSeries{Source: "funding", TimeFrame: "event", Sid: 1, TimeMS: 101, EndMS: 101, Closed: true, Values: map[string]any{"mark": 100.0, "rate": 0.01, "settlement_id": "owner-only", "account_amount": "-1"}}, EventTime: 101, AvailableAt: 101, IngestedAt: 102, Revision: 1, SourceVersion: "v1"}
 	if err := explicit.Observe(context.Background(), record); err != nil {
 		t.Fatal(err)
 	}

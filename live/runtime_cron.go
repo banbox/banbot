@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/fsx"
@@ -240,7 +242,7 @@ func cronKlineSummaryWithRuntime(scheduler sched.Scheduler, state *core.State, s
 	}
 }
 
-func cronDumpStratOutputsWithRuntime(scheduler sched.Scheduler, state *strat.State, cfg *config.Config, dataDir string) {
+func cronDumpStratOutputsWithRuntime(scheduler sched.Scheduler, state *engine.State, cfg *config.Config, dataDir string) {
 	if scheduler == nil || state == nil || cfg == nil || dataDir == "" {
 		return
 	}

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 
@@ -19,11 +21,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/strat"
-
 	utils2 "github.com/banbox/banexg/utils"
-
 	ta "github.com/banbox/banta"
 	"gopkg.in/yaml.v3"
 )
@@ -95,12 +95,12 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 	// label) below (configKey). Bare symbols resolve on the data venue the markets share; markets on several
 	// venues leave the catalog without a default venue, so a bare symbol is ambiguous instead of silently taken
 	// from whichever market sorts first
-	symbolState := catalog.NewCatalogForVenue(sharedDataVenue(cfg))
+	symbolState := ormCatalog.NewCatalogForVenue(sharedDataVenue(cfg))
 	if err := symbolState.SetInstruments(symbols); err != nil {
 		return nil, fmt.Errorf("install frozen market universe: %w", err)
 	}
 
-	strategyState := strat.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbolState})
+	strategyState := engine.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbolState})
 	semantic := collectSemanticPlan(req, cfg, symbolState, strategyState, runtimeCore, snapshot.DefaultAccount())
 	output := &OutputV1{
 		Version: Version, RequestSHA256: requestHash, SelectionMode: semantic.SelectionMode,
@@ -227,8 +227,8 @@ func validateRequest(req *RequestV1) (string, *config.Config, error) {
 	return requestHash, &cfg, nil
 }
 
-func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *catalog.Catalog,
-	strategyState *strat.State, runtimeCore *core.State, defaultAccount string,
+func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *ormCatalog.Catalog,
+	strategyState *engine.State, runtimeCore *core.State, defaultAccount string,
 ) SemanticPlanV1 {
 	plan := SemanticPlanV1{
 		Version: Version, SelectionMode: SelectionMode, InitialSymbols: slices.Clone(req.InitialSymbols),
@@ -454,7 +454,7 @@ func collectFrameworkRequirements(plan *SemanticPlanV1, cfg *config.Config, univ
 }
 
 func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]*ta.BarEnv,
-	policyID string, strategy *strat.TradeStrat, symbol *orm.Instrument, tf, defaultAccount string, strategyState *strat.State, runtimeCore *core.State,
+	policyID string, strategy *strat.TradeStrat, symbol *orm.Instrument, tf, defaultAccount string, strategyState *engine.State, runtimeCore *core.State,
 ) {
 	if _, err := utils2.TFToSecSafe(tf); err != nil {
 		plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, symbol.Symbol, tf, err.Error()))
@@ -470,7 +470,7 @@ func collectJob(plan *SemanticPlanV1, universe *frozenUniverse, envs map[string]
 		func(name string) {
 			effects = append(effects, name)
 		})
-	job.Eng().BindRuntimeState(strategyState, runtimeCore, strategyState.Clock)
+	engine.Of(job).BindRuntimeState(strategyState, runtimeCore, strategyState.Clock)
 	addRequirement(plan, RequirementV1{
 		PolicyID: policyID, JobExchange: symbol.Scope, JobMarket: universe.label(symbol), JobSymbol: symbol.Symbol, JobTimeframe: tf,
 		Source: orm.SeriesSourceKline, TargetExchange: symbol.Scope, TargetMarket: universe.label(symbol), TargetSymbol: symbol.Symbol,
@@ -595,7 +595,7 @@ func inspectionOrderEffect(job *strat.StratJob, effects []string, callback strin
 	if len(effects) > 0 {
 		return callback + " invoked forbidden order API: " + strings.Join(stableUniqueStrings(effects), ",")
 	}
-	snapshot := job.Eng().ExecutionSnapshot()
+	snapshot := engine.Of(job).ExecutionSnapshot()
 	if len(snapshot.Entrys) > 0 || len(snapshot.Exits) > 0 || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 || snapshot.OrderNum != 0 || snapshot.EnteredNum != 0 {
 		return callback + " directly changed order lifecycle state"
 	}
@@ -645,7 +645,7 @@ func allowedTimeframes(strategy *strat.TradeStrat, runtimeTimeframes []string) [
 	return canonicalizedStrings(items)
 }
 
-func makeStrategy(strategyState *strat.State, policy *config.RunPolicyConfig) (result *strat.TradeStrat, panicText string) {
+func makeStrategy(strategyState *engine.State, policy *config.RunPolicyConfig) (result *strat.TradeStrat, panicText string) {
 	defer func() {
 		if value := recover(); value != nil {
 			panicText = fmt.Sprint(value)
@@ -698,7 +698,7 @@ func callDataSubs(strategy *strat.TradeStrat, job *strat.StratJob) (result []*se
 	return strategy.OnDataSubs(job), ""
 }
 
-func refineTimeframe(strategyState *strat.State, strategyName, tf string) (result, panicText string) {
+func refineTimeframe(strategyState *engine.State, strategyName, tf string) (result, panicText string) {
 	defer func() {
 		if value := recover(); value != nil {
 			panicText = fmt.Sprint(value)

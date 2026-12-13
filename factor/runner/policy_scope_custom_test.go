@@ -5,24 +5,26 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 type scopeCustomPolicy struct{}
 
-func (scopeCustomPolicy) Propose(factor.PortfolioContext, json.RawMessage) (factor.PortfolioProposal, error) {
-	return factor.PortfolioProposal{NextState: json.RawMessage(`[1,2]`)}, nil
+func (scopeCustomPolicy) Propose(fportfolio.PortfolioContext, json.RawMessage) (fportfolio.PortfolioProposal, error) {
+	return fportfolio.PortfolioProposal{NextState: json.RawMessage(`[1,2]`)}, nil
 }
 
 func TestPolicyScopeRetainsOpaqueCustomCheckpoint(t *testing.T) {
 	const name = "scope-custom-v1"
 	rg := NewDefaultRegistry()
-	if err := rg.RegisterPortfolioPolicy(name, func(factor.PortfolioPolicyConfig) (factor.PortfolioPolicy, error) { return scopeCustomPolicy{}, nil }); err != nil {
+	if err := rg.RegisterPortfolioPolicy(name, func(fportfolio.PortfolioPolicyConfig) (fportfolio.PortfolioPolicy, error) {
+		return scopeCustomPolicy{}, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{`[1,2]`, `42`, `"opaque"`} {
 		t.Run(raw, func(t *testing.T) {
-			c := paperConfig(t, archiveConfig(t, false))
+			c := paperConfig(t, ArchiveConfig(t, false))
 			c.Registry = rg
 			c.Chunks = nil
 			c.Manifest.Portfolio.Policy = name
@@ -36,7 +38,7 @@ func TestPolicyScopeRetainsOpaqueCustomCheckpoint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			proposal := factor.PortfolioProposal{AcceptanceID: "custom-state", NextState: json.RawMessage(raw), PlanSequence: 1, DecisionTime: 11, ExpireAt: 100}
+			proposal := fportfolio.PortfolioProposal{AcceptanceID: "custom-state", NextState: json.RawMessage(raw), PlanSequence: 1, DecisionTime: 11, ExpireAt: 100}
 			if receipt, err := sink.AcceptProposal(context.Background(), proposal, e.StateVersion, e.LedgerCursor, nil, 11); err != nil || !receipt.Accepted {
 				t.Fatal(receipt, err)
 			}

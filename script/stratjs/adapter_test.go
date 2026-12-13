@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -30,7 +32,7 @@ var dualMAScript string
 type scriptTestEnv struct {
 	t     testing.TB
 	reg   *script.Registry
-	state *strat.State
+	state *engine.State
 }
 
 func (e *scriptTestEnv) put(name, src string) *script.Program {
@@ -63,7 +65,7 @@ func newScriptEnv(t testing.TB) *scriptTestEnv {
 	store := script.NewFileStore(t.TempDir())
 	reg := script.NewRegistry(store)
 	scriptStores.Store(reg, store)
-	state := strat.NewState()
+	state := engine.NewState()
 	SetSource(state, NewRegistrySource(reg))
 	t.Cleanup(func() { scriptStores.Delete(reg) })
 	return &scriptTestEnv{t: t, reg: reg, state: state}
@@ -87,7 +89,7 @@ func (r *intentRec) snapshot() []string {
 }
 
 // setLegacyAuth adapts a simple allow/deny function to the request form.
-func setLegacyAuth(state *strat.State, fn func(job *strat.StratJob, name, hash string, in script.Intent) error) {
+func setLegacyAuth(state *engine.State, fn func(job *strat.StratJob, name, hash string, in script.Intent) error) {
 	SetTradeAuthorizer(state, func(r TradeRequest) (func(), error) {
 		return nil, fn(r.Job, r.Script, r.Hash, r.Intent)
 	})
@@ -95,7 +97,7 @@ func setLegacyAuth(state *strat.State, fn func(job *strat.StratJob, name, hash s
 
 // recordIntents installs an authorizer that records every intent and rejects
 // it, so no order machinery is touched.
-func recordIntents(state *strat.State, rec *intentRec) {
+func recordIntents(state *engine.State, rec *intentRec) {
 	setLegacyAuth(state, func(job *strat.StratJob, name, hash string, in script.Intent) error {
 		rec.add(fmt.Sprintf("%s/%s/%s", in.Action, in.Side, in.Tag))
 		return errors.New("recorded")
@@ -386,7 +388,7 @@ func fakeVersion(hash string, stateVer int, entries map[string]bool, call func(i
 
 func TestScriptStateVersionMigrateAndReset(t *testing.T) {
 	src := &fakeScriptSource{}
-	env := &scriptTestEnv{t: t, state: strat.NewState()}
+	env := &scriptTestEnv{t: t, state: engine.NewState()}
 	SetSource(env.state, src)
 	var seen []string
 	call := func(in script.CallInput) (*script.Result, error) {
@@ -427,7 +429,7 @@ func float64FromState(v any) float64 {
 
 func TestScriptCheckExitFallbackAndOutput(t *testing.T) {
 	src := &fakeScriptSource{}
-	env := &scriptTestEnv{t: t, state: strat.NewState()}
+	env := &scriptTestEnv{t: t, state: engine.NewState()}
 	SetSource(env.state, src)
 	mode := "exit"
 	src.cur.Store(fakeVersion("c1", 0, map[string]bool{"onData": true, "onCheckExit": true}, func(in script.CallInput) (*script.Result, error) {
@@ -476,7 +478,7 @@ func TestScriptCheckExitFallbackAndOutput(t *testing.T) {
 
 func TestScriptFactoryRejectsBadScripts(t *testing.T) {
 	src := &fakeScriptSource{}
-	env := &scriptTestEnv{t: t, state: strat.NewState()}
+	env := &scriptTestEnv{t: t, state: engine.NewState()}
 	SetSource(env.state, src)
 	noop := func(script.CallInput) (*script.Result, error) { return &script.Result{}, nil }
 	for name, v := range map[string]*Version{
@@ -523,7 +525,7 @@ func TestScriptIntentConversionAndIdempotentID(t *testing.T) {
 
 func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 	src := &fakeScriptSource{}
-	env := &scriptTestEnv{t: t, state: strat.NewState()}
+	env := &scriptTestEnv{t: t, state: engine.NewState()}
 	SetSource(env.state, src)
 	src.cur.Store(fakeVersion("r", 0, map[string]bool{"onData": true}, func(script.CallInput) (*script.Result, error) {
 		return &script.Result{}, nil
@@ -534,7 +536,7 @@ func TestScriptRealLiveTradeNeedsAuthorization(t *testing.T) {
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
 	cs := core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd))
-	job.Eng().BindRuntimeState(env.state, cs, nil)
+	engine.Of(job).BindRuntimeState(env.state, cs, nil)
 	h := &scriptStrat{state: env.state, name: "fake"}
 	sink := &scriptIntentSink{h: h, job: job, hash: "r", evKey: rawKey("e")}
 	if err := sink.Submit(context.Background(), "fake", "r", script.Intent{Action: "enter", Tag: "x"}); err != nil {
@@ -613,7 +615,7 @@ function onData(ctx){ throw new Error('boom'); }`
 	}
 	recordIntents(env.state, &intentRec{})
 	job := newScriptJob(t, ts, "BTC/USDT")
-	job.Eng().BindRuntimeState(env.state, core.NewStateWith(core.WithMode(core.ModeBacktest)), nil)
+	engine.Of(job).BindRuntimeState(env.state, core.NewStateWith(core.WithMode(core.ModeBacktest)), nil)
 	var msg string
 	func() {
 		defer func() {
@@ -639,7 +641,7 @@ function onData(ctx){ throw new Error('boom'); }`
 
 func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	src := &fakeScriptSource{}
-	env := &scriptTestEnv{t: t, state: strat.NewState()}
+	env := &scriptTestEnv{t: t, state: engine.NewState()}
 	SetSource(env.state, src)
 	src.cur.Store(fakeVersion("r", 0, map[string]bool{"onData": true}, func(script.CallInput) (*script.Result, error) {
 		return &script.Result{}, nil
@@ -650,7 +652,7 @@ func TestScriptAuthorizerRequestAndRelease(t *testing.T) {
 	}
 	job := newScriptJob(t, ts, "BTC/USDT")
 	job.Account = "acc"
-	job.Eng().BindRuntimeState(env.state, core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd)), nil)
+	engine.Of(job).BindRuntimeState(env.state, core.NewStateWith(core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd)), nil)
 	var got TradeRequest
 	released := 0
 	var denyErr error
@@ -689,7 +691,7 @@ func TestScriptHostIsPerState(t *testing.T) {
 	Register()
 	srcA := &fakeScriptSource{}
 	srcB := &fakeScriptSource{}
-	a, b := strat.NewState(), strat.NewState()
+	a, b := engine.NewState(), engine.NewState()
 	SetSource(a, srcA)
 	SetSource(b, srcB)
 	if sourceOf(a) != srcA || sourceOf(b) != srcB {

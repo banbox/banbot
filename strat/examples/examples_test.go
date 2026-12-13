@@ -4,6 +4,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
@@ -69,7 +71,7 @@ func requests(t *testing.T, stg *strat.TradeStrat, tf string) (*strat.StratJob, 
 	}
 	cfg := &config.Config{BaseCurrency: "USDT", StakeAmount: 200, WalletAmounts: map[string]float64{"USDT": 10000},
 		Accounts: map[string]*config.AccountConfig{"default": {}}}
-	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSpec(cfg, ""), Symbols: catalog.NewCatalog()})
+	state := engine.NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSpec(cfg, ""), Symbols: catalog.NewCatalog()})
 	var tags []string
 	state.SetOrderRequestObserver(func(_ *strat.StratJob, _ int64, entry *strat.EnterReq, exit *strat.ExitReq, _ []*ormo.InOutOrder, _ string) {
 		if entry != nil {
@@ -81,10 +83,10 @@ func requests(t *testing.T, stg *strat.TradeStrat, tf string) (*strat.StratJob, 
 	})
 	job := &strat.StratJob{Strat: stg, Env: env, Ins: ins, TimeFrame: tf, Account: "default", DataHub: strat.NewDataHub(),
 		TPMaxs: map[int64]float64{}, CloseLong: true, CloseShort: true}
-	job.Eng().BindRuntimeState(state, coreState, nil)
+	engine.Of(job).BindRuntimeState(state, coreState, nil)
 	return job, func() []string {
 		out := append([]string(nil), tags...)
-		snap := job.Eng().ExecutionSnapshot()
+		snap := engine.Of(job).ExecutionSnapshot()
 		for _, e := range snap.Entrys {
 			out = append(out, "enter:"+e.Tag)
 		}
@@ -102,9 +104,9 @@ func TestWsFlowAccumulatesPushesAndDecidesOnTheBar(t *testing.T) {
 		t.Fatalf("subscriptions %+v", stg.WsSubs)
 	}
 	job, seen := requests(t, stg, "1h")
-	job.OnWsTrades("BTC/USDT", []*banexg.Trade{{Side: "buy", Amount: 8}, {Side: "sell", Amount: 2}})
+	engine.Of(job).OnWsTrades("BTC/USDT", []*banexg.Trade{{Side: "buy", Amount: 8}, {Side: "sell", Amount: 2}})
 	book := banexg.NewQuoteBook("BTC/USDT", 100, 1, 101, 1, 1)
-	job.OnWsDepth(book)
+	engine.Of(job).OnWsDepth(book)
 	st, _ := job.More.(*flowState)
 	if st == nil || st.buy != 8 || st.sell != 2 || st.spread != 1 {
 		t.Fatalf("accumulated flow %+v", st)

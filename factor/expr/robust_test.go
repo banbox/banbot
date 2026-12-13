@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 func TestRobustAndGroupExpressionFunctions(t *testing.T) {
@@ -14,13 +14,13 @@ func TestRobustAndGroupExpressionFunctions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", formula, err)
 		}
-		session, _ := factor.NewSession(plan)
+		session, _ := fcore.NewSession(plan)
 		frame, err := session.Evaluate(snapshot(t, 1000, rows))
 		if err != nil {
 			t.Fatal(err)
 		}
 		got := frame.Values["score"][1]
-		if got.Validity != factor.Valid || math.Abs(got.Value-want) > 1e-10 {
+		if got.Validity != fcore.Valid || math.Abs(got.Value-want) > 1e-10 {
 			t.Fatalf("%s got=%+v want=%g", formula, got, want)
 		}
 	}

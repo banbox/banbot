@@ -2,40 +2,41 @@ package research
 
 import (
 	"errors"
-	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"slices"
 	"sort"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/stats"
 )
 
 type LabelMetrics struct {
 	Pairs           int
-	IC, RankIC      factor.Numeric
-	QuintileReturns [5]factor.Numeric
-	Monotonicity    factor.Numeric
+	IC, RankIC      fcore.Numeric
+	QuintileReturns [5]fcore.Numeric
+	Monotonicity    fcore.Numeric
 }
 type ColumnMetrics struct {
 	Expected, Valid     int
 	Coverage            float64
-	Missing             map[factor.Validity]int
+	Missing             map[fcore.Validity]int
 	Labels              map[string]LabelMetrics
 	TopQuintileTurnover float64
-	RankAutocorrelation factor.Numeric
-	RiskExposures       map[string]factor.Numeric
+	RankAutocorrelation fcore.Numeric
+	RiskExposures       map[string]fcore.Numeric
 }
 type Correlation struct {
 	Left, Right string
 	Pairs       int
-	Value       factor.Numeric
+	Value       fcore.Numeric
 }
 type Performance struct {
 	Label                 string
 	Kind                  LabelKind
-	Gross, Net            factor.Numeric
+	Gross, Net            fcore.Numeric
 	OneWayTurnover, Costs float64
 }
 type Report struct {
@@ -44,23 +45,23 @@ type Report struct {
 	Columns            map[string]ColumnMetrics
 	Correlations       []Correlation
 	Performance        Performance
-	Diagnostics        []factor.Diagnostic
+	Diagnostics        []fportfolio.Diagnostic
 }
 type EvaluationSpec struct {
 	AsOf                            int64
 	PrimaryLabel                    string
 	CostRate                        float64 // fee+slippage per traded notional / frozen strategy NAV
 	CurrentWeights, PreviousWeights map[int32]float64
-	PreviousColumns                 map[string]map[int32]factor.Numeric
-	Exposures                       map[string]map[int32]factor.Numeric
+	PreviousColumns                 map[string]map[int32]fcore.Numeric
+	Exposures                       map[string]map[int32]fcore.Numeric
 }
 type pair struct {
 	sid  int32
 	x, y float64
 }
 
-func invalid() factor.Numeric { return factor.Numeric{Validity: factor.Missing} }
-func correlation(points []pair, rank bool) factor.Numeric {
+func invalid() fcore.Numeric { return fcore.Numeric{Validity: fcore.Missing} }
+func correlation(points []pair, rank bool) fcore.Numeric {
 	if len(points) < 2 {
 		return invalid()
 	}
@@ -91,7 +92,7 @@ func correlation(points []pair, rank bool) factor.Numeric {
 	if !finiteValues(value) {
 		return invalid()
 	}
-	return factor.Numeric{Value: max(-1, min(1, value)), Validity: factor.Valid}
+	return fcore.Numeric{Value: max(-1, min(1, value)), Validity: fcore.Valid}
 }
 func ranks(values []float64) []float64 {
 	order := make([]int, len(values))
@@ -113,7 +114,7 @@ func ranks(values []float64) []float64 {
 	}
 	return out
 }
-func paired(sids []int32, a, b map[int32]factor.Numeric) []pair {
+func paired(sids []int32, a, b map[int32]fcore.Numeric) []pair {
 	var rows []pair
 	for _, sid := range sids {
 		if valid(a[sid]) && valid(b[sid]) {
@@ -122,7 +123,7 @@ func paired(sids []int32, a, b map[int32]factor.Numeric) []pair {
 	}
 	return rows
 }
-func topQuintile(sids []int32, values map[int32]factor.Numeric) map[int32]bool {
+func topQuintile(sids []int32, values map[int32]fcore.Numeric) map[int32]bool {
 	var rows []pair
 	for _, sid := range sids {
 		if valid(values[sid]) {
@@ -144,7 +145,7 @@ func topQuintile(sids []int32, values map[int32]factor.Numeric) map[int32]bool {
 
 // Evaluate ranks the frozen Evaluation universe before joining realized labels.
 // Missing future labels affect pair counts, never inference ranks or buckets.
-func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec EvaluationSpec) (Report, error) {
+func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec EvaluationSpec) (Report, error) {
 	if spec.AsOf < frame.DecisionTime || spec.CostRate < 0 || !stats.IsFinite(spec.CostRate) {
 		return Report{}, errors.New("research: invalid diagnostic as-of/cost")
 	}
@@ -156,9 +157,9 @@ func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec
 	sort.Strings(names)
 	report := Report{SnapshotID: frame.SnapshotID, DecisionTime: frame.DecisionTime, AsOf: spec.AsOf, Columns: make(map[string]ColumnMetrics)}
 	if universe.Static {
-		report.Diagnostics = append(report.Diagnostics, factor.Diagnostic{Code: "static-universe", Detail: "static membership may contain survivorship bias"})
+		report.Diagnostics = append(report.Diagnostics, fportfolio.Diagnostic{Code: "static-universe", Detail: "static membership may contain survivorship bias"})
 	}
-	byLabel := make(map[string]map[int32]factor.Numeric)
+	byLabel := make(map[string]map[int32]fcore.Numeric)
 	labelKinds := make(map[string]LabelKind)
 	for _, label := range labels {
 		if label.Name == "" || label.SID <= 0 || label.DecisionTime <= 0 || label.BeginAt < label.DecisionTime || label.EndAt <= label.BeginAt || label.MatureAt < label.EndAt || label.AvailableAt <= 0 || (label.Resolved && label.AvailableAt < label.MatureAt) || (label.Kind != ExecutableReturn && label.Kind != CloseToClose) || (label.Kind == ExecutableReturn && label.BeginAt <= label.DecisionTime) || (label.Kind == CloseToClose && label.BeginAt != label.DecisionTime) {
@@ -170,7 +171,7 @@ func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec
 			}
 			labelKinds[label.Name] = label.Kind
 			if byLabel[label.Name] == nil {
-				byLabel[label.Name] = make(map[int32]factor.Numeric)
+				byLabel[label.Name] = make(map[int32]fcore.Numeric)
 			}
 			if _, exists := byLabel[label.Name][label.SID]; exists {
 				return Report{}, errors.New("research: duplicate diagnostic label")
@@ -180,12 +181,12 @@ func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec
 	}
 	for _, name := range names {
 		values := frame.Values[name]
-		m := ColumnMetrics{Expected: len(sids), Missing: make(map[factor.Validity]int), Labels: make(map[string]LabelMetrics), RiskExposures: make(map[string]factor.Numeric)}
+		m := ColumnMetrics{Expected: len(sids), Missing: make(map[fcore.Validity]int), Labels: make(map[string]LabelMetrics), RiskExposures: make(map[string]fcore.Numeric)}
 		var ordered []pair
 		for _, sid := range sids {
 			n, exists := values[sid]
 			if !exists {
-				n.Validity = factor.Missing
+				n.Validity = fcore.Missing
 			}
 			if valid(n) {
 				m.Valid++
@@ -193,9 +194,9 @@ func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec
 			} else {
 				kind := n.Validity
 				switch kind {
-				case factor.Missing, factor.Null, factor.NonFinite, factor.NotNumeric, factor.Warmup:
+				case fcore.Missing, fcore.Null, fcore.NonFinite, fcore.NotNumeric, fcore.Warmup:
 				default:
-					kind = factor.NotNumeric
+					kind = fcore.NotNumeric
 				}
 				m.Missing[kind]++
 			}
@@ -227,7 +228,7 @@ func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec
 			var monotonic []pair
 			for i, n := range counts {
 				if n > 0 {
-					lm.QuintileReturns[i] = factor.Numeric{Value: sums[i] / float64(n), Validity: factor.Valid}
+					lm.QuintileReturns[i] = fcore.Numeric{Value: sums[i] / float64(n), Validity: fcore.Valid}
 					monotonic = append(monotonic, pair{x: float64(i + 1), y: lm.QuintileReturns[i].Value})
 				}
 			}
@@ -286,13 +287,13 @@ func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec
 	}
 	report.Performance = Performance{Label: spec.PrimaryLabel, Kind: labelKinds[spec.PrimaryLabel], Gross: invalid(), Net: invalid(), OneWayTurnover: delta / 2, Costs: spec.CostRate * delta}
 	if report.Performance.Kind == CloseToClose {
-		report.Diagnostics = append(report.Diagnostics, factor.Diagnostic{Code: "statistical-performance", Detail: "close-to-close evaluation is not an executable return claim"})
+		report.Diagnostics = append(report.Diagnostics, fportfolio.Diagnostic{Code: "statistical-performance", Detail: "close-to-close evaluation is not an executable return claim"})
 	}
 	if complete {
-		report.Performance.Gross = factor.Numeric{Value: gross, Validity: factor.Valid}
-		report.Performance.Net = factor.Numeric{Value: gross - report.Performance.Costs, Validity: factor.Valid}
+		report.Performance.Gross = fcore.Numeric{Value: gross, Validity: fcore.Valid}
+		report.Performance.Net = fcore.Numeric{Value: gross - report.Performance.Costs, Validity: fcore.Valid}
 	} else {
-		report.Diagnostics = append(report.Diagnostics, factor.Diagnostic{Code: "missing-performance-label", Detail: "a nonzero position has no matured visible realized return"})
+		report.Diagnostics = append(report.Diagnostics, fportfolio.Diagnostic{Code: "missing-performance-label", Detail: "a nonzero position has no matured visible realized return"})
 	}
 	return report, nil
 }
@@ -308,18 +309,18 @@ func (s *running) add(x float64) {
 	s.Mean += delta / float64(s.Count)
 	s.M2 += delta * (x - s.Mean)
 }
-func (s running) ir() factor.Numeric {
+func (s running) ir() fcore.Numeric {
 	if s.Count < 2 || s.M2 <= 0 {
 		return invalid()
 	}
-	return factor.Numeric{Value: s.Mean / math.Sqrt(s.M2/float64(s.Count-1)), Validity: factor.Valid}
+	return fcore.Numeric{Value: s.Mean / math.Sqrt(s.M2/float64(s.Count-1)), Validity: fcore.Valid}
 }
 
 type SeriesSummary struct {
 	Sections           int
 	MeanIC, MeanRankIC float64
-	ICIR, RankICIR     factor.Numeric
-	QuintileMean       [5]factor.Numeric
+	ICIR, RankICIR     fcore.Numeric
+	QuintileMean       [5]fcore.Numeric
 }
 type accumulatorSlot struct {
 	ic, rank     running
@@ -397,7 +398,7 @@ func (a *Accumulator) Summary() map[string]map[string]SeriesSummary {
 			for i, q := range s.q {
 				v.QuintileMean[i] = invalid()
 				if q.Count > 0 {
-					v.QuintileMean[i] = factor.Numeric{Value: q.Mean, Validity: factor.Valid}
+					v.QuintileMean[i] = fcore.Numeric{Value: q.Mean, Validity: fcore.Valid}
 				}
 			}
 			out[c][name] = v
@@ -415,8 +416,8 @@ func (a *Accumulator) Slots() int {
 
 // Decay exposes horizon-specific IC without claiming independent samples or
 // statistically robust significance for overlapping labels.
-func (m ColumnMetrics) Decay() map[string]factor.Numeric {
-	out := make(map[string]factor.Numeric)
+func (m ColumnMetrics) Decay() map[string]fcore.Numeric {
+	out := make(map[string]fcore.Numeric)
 	for name, l := range m.Labels {
 		out[name] = l.IC
 	}

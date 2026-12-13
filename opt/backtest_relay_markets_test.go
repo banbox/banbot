@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
@@ -12,7 +14,6 @@ import (
 	"github.com/banbox/banbot/orm/catalog"
 
 	runtimepkg "github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -82,7 +83,7 @@ func TestRelayRuntimeKeepsPerInstrumentVenues(t *testing.T) {
 	parent := rt.BizDeps()
 	state := parent.Core
 
-	group := &strat.PolicyGroup{StartMS: 60_000}
+	group := &engine.PolicyGroup{StartMS: 60_000}
 	relay, lite, cleanup, relayErr := newRelayRuntime(parent, symbols, group, 120_000, nil, nil)
 	if relayErr != nil {
 		t.Fatal(relayErr)

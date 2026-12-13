@@ -4,12 +4,13 @@ import (
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"go.uber.org/zap"
 )
 
 // rollIntentStore is implemented by order managers that persist the entry leg of a roll.
 type rollIntentStore interface {
-	PendingRollEntries(job *strat.StratJob, state *strat.State) []*strat.EnterReq
+	PendingRollEntries(job *strat.StratJob, state *engine.State) []*strat.EnterReq
 }
 
 // jobPublisher is implemented by order managers that hand the open orders to the strategy jobs themselves.
@@ -18,7 +19,7 @@ type jobPublisher interface {
 }
 
 // reconcileRolls repairs the rolls of the continuous series sid that a restart interrupted, see above. Live only.
-func ReconcileRolls(strategies *strat.State, mgrOf func(account string) accountpkg.IOrderMgr, sid int32, log *zap.Logger) {
+func ReconcileRolls(strategies *engine.State, mgrOf func(account string) accountpkg.IOrderMgr, sid int32, log *zap.Logger) {
 	if strategies == nil {
 		return
 	}
@@ -38,7 +39,7 @@ func ReconcileRolls(strategies *strat.State, mgrOf func(account string) accountp
 		if store, ok := mgr.(rollIntentStore); ok {
 			for _, req := range store.PendingRollEntries(job, strategies) {
 				log.Warn("resuming a roll entry interrupted by a restart", zap.String("pair", job.Ins.Symbol), zap.String("command", req.CommandID))
-				job.Eng().HoldRollEntry(req)
+				engine.Of(job).HoldRollEntry(req)
 			}
 		}
 		done := map[string]bool{}

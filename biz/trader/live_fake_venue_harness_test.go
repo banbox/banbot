@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	exacct "github.com/banbox/banbot/execution/account"
 
 	"github.com/banbox/banbot/execution/hub"
@@ -832,7 +834,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: markets},
 
-		Market: marketstate.NewMarketState(), Batch: strat.NewBatchState(), Strategies: strat.NewState(),
+		Market: marketstate.NewMarketState(), Batch: engine.NewBatchState(), Strategies: engine.NewState(),
 		Orders: ormo.NewOrderState(), Trading: biz.NewTradingState(), Accounts: rtenv.NewAccountBook(accounts),
 		DefaultAccount: fvAccCrypt,
 		CorpActions: func(_ context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error) {

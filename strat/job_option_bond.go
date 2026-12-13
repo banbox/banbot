@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/refdata"
-	"github.com/banbox/banbot/orm/series"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/pricing"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -83,8 +83,8 @@ func (s *StratJob) Option() (OptionFacts, bool) {
 
 // OptionChain lists the options of an underlying as listed at atMS (0 = the job's current time): by default of
 // the job's instrument, or of the underlying of the job's option. q.UnderlyingSid and q.AtMS override. The
-// chain is point-in-time (see catalog.Catalog.OptionChain); pass q.UnderlyingPrice for a moneyness window.
-func (s *StratJob) OptionChain(q catalog.OptionChainQuery) ([]catalog.OptionContract, error) {
+// chain is point-in-time (see ormCatalog.Catalog.OptionChain); pass q.UnderlyingPrice for a moneyness window.
+func (s *StratJob) OptionChain(q ormCatalog.OptionChainQuery) ([]ormCatalog.OptionContract, error) {
 	symbols := s.effectiveSymbols()
 	if s == nil || s.Ins == nil || symbols == nil {
 		return nil, fmt.Errorf("option chain: the job has no instrument catalog")
@@ -177,14 +177,6 @@ func (v *BondView) CarryPct(atMS int64, days int) float64 {
 	return carry
 }
 
-// SetBondLoader replaces how jobs read the stored terms of a bond instrument. The default reads the bond_info
-// series of the default series store.
-func (s *State) SetBondLoader(load func(ins *orm.Instrument) (BondFacts, bool, error)) {
-	if s != nil {
-		s.bondLoad.Store(&load)
-	}
-}
-
 // Bond returns the terms and analytics of the job's instrument when it is a bond with stored terms. A bond
 // whose terms were never synced (bond_info series) returns ok false with the reason.
 func (s *StratJob) Bond() (*BondView, bool, error) {
@@ -194,12 +186,8 @@ func (s *StratJob) Bond() (*BondView, bool, error) {
 	var facts BondFacts
 	var ok bool
 	var err error
-	if s.jobState() != nil {
-		if load := s.jobState().bondLoad.Load(); load != nil && *load != nil {
-			facts, ok, err = (*load)(s.Ins)
-		} else {
-			facts, ok, err = s.loadBondFacts()
-		}
+	if h := s.host(); h != nil && h.BondLoader() != nil {
+		facts, ok, err = h.BondLoader()(s.Ins)
 	} else {
 		facts, ok, err = s.loadBondFacts()
 	}
@@ -214,12 +202,8 @@ func (s *StratJob) Bond() (*BondView, bool, error) {
 }
 
 // seriesStore is the series store of the job's runtime (the storage of its catalog).
-func (s *StratJob) seriesStore() *series.SeriesStore {
-	var symbols *catalog.Catalog
-	if s.jobState() != nil {
-		symbols = s.jobState().Symbols
-	}
-	return series.SeriesStoreOf(symbols)
+func (s *StratJob) seriesStore() *ormSeries.SeriesStore {
+	return ormSeries.SeriesStoreOf(s.rtSymbols())
 }
 
 func (s *StratJob) loadBondFacts() (BondFacts, bool, error) {

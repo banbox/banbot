@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -14,7 +16,6 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/sched"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -30,8 +31,8 @@ type RuntimeDeps struct {
 	// Data is the data-side dependency set the runtime built from the same Env (see DataDeps).
 	Data       *data.RuntimeDeps
 	Market     *marketstate.MarketState
-	Batch      *strat.BatchState
-	Strategies *strat.State
+	Batch      *engine.BatchState
+	Strategies *engine.State
 	Orders     *ormo.OrderState
 	Trading    *TradingState
 	// Accounts is the execution-facing account book owned by the runtime root: the cloned account

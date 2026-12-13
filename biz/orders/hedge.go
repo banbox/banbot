@@ -2,6 +2,7 @@ package orders
 
 import (
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/strat/engine"
 
 	_ "embed"
 
@@ -31,19 +32,19 @@ func flushCallbackOrders(deps *biz.RuntimeDeps, job *strat.StratJob, process fun
 	if job == nil || process == nil {
 		return
 	}
-	requests := job.Eng().ExecutionSnapshot()
+	requests := engine.Of(job).ExecutionSnapshot()
 	if len(requests.Entrys) > 0 || len(requests.Exits) > 0 {
 		if _, _, err := process(job); err != nil {
 			log.Error("process orders fail", zap.Error(err))
 		}
 	}
-	if deps != nil && job.Eng().PairRemovalPending() {
-		strat.FinalizePairRotation(deps.Strategies, deps.Core)
+	if deps != nil && engine.Of(job).PairRemovalPending() {
+		engine.FinalizePairRotation(deps.Strategies, deps.Core)
 	}
 }
 
 func CloseSideOrders(s *strat.StratJob, isShort bool) {
-	snapshot := s.Eng().ExecutionSnapshot()
+	snapshot := engine.Of(s).ExecutionSnapshot()
 	var closeList = snapshot.LongOrders
 	if isShort {
 		closeList = snapshot.ShortOrders

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/rtenv"
 
@@ -76,7 +78,7 @@ func legacyExpectation(t *testing.T, rt *Runtime, views []*ormo.InOutOrder, sid 
 		t.Fatal(err)
 	}
 	// a strategy state over the runtime's handles except the core state: the scores land in the fresh one
-	legacy := strat.NewStateWithEnv(rt.Strategies.RuntimeEnv().With(func(e *rtenv.Env) { e.Core = cs }))
+	legacy := engine.NewStateWithEnv(rt.Strategies.RuntimeEnv().With(func(e *rtenv.Env) { e.Core = cs }))
 	for i := range views {
 		state := ormo.NewOrderState()
 		state.SetTask("default", &ormo.BotTask{ID: 1})

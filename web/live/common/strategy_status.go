@@ -9,6 +9,7 @@ import (
 
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg/utils"
 )
 
@@ -76,7 +77,7 @@ func (h *Core) ReadStrategyStatus(account string, nowMS int64) []StrategyJobStat
 			if job == nil {
 				continue
 			}
-			row := StrategyJobStatus{Pair: pair, TF: tf, Strategy: name, LastBarMS: job.LastBarEndMS(), State: "unknown"}
+			row := StrategyJobStatus{Pair: pair, TF: tf, Strategy: name, LastBarMS: engine.Of(job).LastBarEndMS(), State: "unknown"}
 			key := strategyStatusKey{account, environment, name}
 			if period > 0 && row.LastBarMS > 0 && row.LastBarMS <= math.MaxInt64-period {
 				row.ExpectedBarMS = row.LastBarMS + period

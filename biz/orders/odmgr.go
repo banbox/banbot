@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/btime"
@@ -702,10 +704,10 @@ func (o *SimBroker) syncJobOrders(job *strat.StratJob) {
 	lock.Lock()
 	curOrders := o.CachedOpenOrders(openOds)
 	lock.Unlock()
-	pending := job.Eng().PendingEntryCount()
+	pending := engine.Of(job).PendingEntryCount()
 	job.Eng().UpdateOrders(curOrders)
 	if pending > 0 {
-		job.Eng().AddOrderCount(pending)
+		engine.Of(job).AddOrderCount(pending)
 	}
 }
 
@@ -725,7 +727,7 @@ Live trading: monitor the exchange to return the order status to update the entr
 实盘：监听交易所返回订单状态更新入场出场
 */
 func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	if job == nil || !job.Eng().BeginOrderProcessing() {
+	if job == nil || !engine.Of(job).BeginOrderProcessing() {
 		return nil, nil, nil
 	}
 	finished := false
@@ -734,7 +736,7 @@ func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, [
 			// Error paths leave the active drain so a later caller can retry. The
 			// normal empty-queue path uses finishOrderProcessing below, which
 			// atomically closes the producer hand-off race.
-			job.Eng().EndOrderProcessing()
+			engine.Of(job).EndOrderProcessing()
 		}
 	}()
 	var entOrders, extOrders []*ormo.InOutOrder
@@ -745,13 +747,13 @@ func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, [
 		exitPairs = strings.Join(job.ContractSymbols(), ",")
 	}
 	for {
-		enters, exits := job.Eng().DrainOrderRequests()
+		enters, exits := engine.Of(job).DrainOrderRequests()
 		if exs == nil && (len(enters) > 0 || len(exits) > 0) {
 			// a continuous instrument without a contract in effect cannot trade; requests are dropped
 			return entOrders, extOrders, errs.NewMsg(core.ErrInvalidSymbol, "continuous instrument %s has no contract in effect", job.Ins.Symbol)
 		}
 		if len(enters) == 0 && len(exits) == 0 {
-			if job.Eng().FinishOrderProcessing() {
+			if engine.Of(job).FinishOrderProcessing() {
 				finished = true
 				break
 			}

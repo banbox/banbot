@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/stats"
 	"slices"
 
-	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/stats"
+
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -68,7 +70,7 @@ func (rg *Registry) RegisterRiskPortfolioBuilder(name string, config RiskBuilder
 	}
 	sum := sha256.Sum256(raw)
 	fingerprint := hex.EncodeToString(sum[:])
-	err = rg.RegisterPortfolioBuilder(name, func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, definition research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	err = rg.RegisterPortfolioBuilder(name, func(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, definition research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		if frame.SnapshotID != spec.SnapshotID || frame.PlanHash != spec.FactorPlanHash || frame.DecisionTime != spec.DecisionTime || universe.Version != spec.UniverseVersion {
 			return nil, nil, errors.New("runner: risk builder frame identity mismatch")
 		}
@@ -87,13 +89,13 @@ func (rg *Registry) RegisterRiskPortfolioBuilder(name string, config RiskBuilder
 		var groups []string
 		for _, sid := range sids {
 			value, exists := frame.Values[frozen.ScoreColumn][sid]
-			if !tradable[sid] || !exists || value.Validity != factor.Valid || !stats.IsFinite(value.Value) {
+			if !tradable[sid] || !exists || value.Validity != fcore.Valid || !stats.IsFinite(value.Value) {
 				continue
 			}
 			variance := 0.0
 			if len(frozen.Covariance) == 0 {
 				v, exists := frame.Values[frozen.VolatilityColumn][sid]
-				if !exists || v.Validity != factor.Valid || v.Value <= 0 || !stats.IsFinite(v.Value) {
+				if !exists || v.Validity != fcore.Valid || v.Value <= 0 || !stats.IsFinite(v.Value) {
 					continue
 				}
 				variance = v.Value * v.Value
@@ -113,7 +115,7 @@ func (rg *Registry) RegisterRiskPortfolioBuilder(name string, config RiskBuilder
 			groups = append(groups, frozen.Groups[sid])
 		}
 		if len(assets) == 0 {
-			return nil, []factor.Diagnostic{{Code: "risk-empty-universe", Detail: "no tradable asset with valid score and risk estimate"}}, nil
+			return nil, []fportfolio.Diagnostic{{Code: "risk-empty-universe", Detail: "no tradable asset with valid score and risk estimate"}}, nil
 		}
 		covariance := make([][]float64, len(assets))
 		for i, sid := range assets {
@@ -134,7 +136,7 @@ func (rg *Registry) RegisterRiskPortfolioBuilder(name string, config RiskBuilder
 		if err != nil {
 			return nil, nil, err
 		}
-		diagnostics := []factor.Diagnostic{{Code: "risk-optimizer-v1", Detail: fmt.Sprintf("config=%s status=%s gross=%g cash=%g volatility=%g iterations=%d", fingerprint, result.Status, result.Gross, result.Cash, result.Volatility, result.Iterations)}}
+		diagnostics := []fportfolio.Diagnostic{{Code: "risk-optimizer-v1", Detail: fmt.Sprintf("config=%s status=%s gross=%g cash=%g volatility=%g iterations=%d", fingerprint, result.Status, result.Gross, result.Cash, result.Volatility, result.Iterations)}}
 		if result.Status != "feasible" {
 			return nil, diagnostics, fmt.Errorf("runner: risk optimizer constraints infeasible: %v", result.Violations)
 		}
@@ -143,7 +145,7 @@ func (rg *Registry) RegisterRiskPortfolioBuilder(name string, config RiskBuilder
 			targets[sid] = result.Weights[i]
 		}
 		spec.Diagnostics = append(spec.Diagnostics, diagnostics...)
-		target, err := factor.NewTargetPortfolio(spec, targets)
+		target, err := fportfolio.NewTargetPortfolio(spec, targets)
 		return target, diagnostics, err
 	})
 	if err != nil {

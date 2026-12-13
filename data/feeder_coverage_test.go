@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/data/pipeline"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
@@ -325,7 +327,7 @@ func TestExplicitSeriesFeedersRejectForeignRuntimeIdentityBeforeIO(t *testing.T)
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{},
 
-		Strategies:   strat.NewState(),
+		Strategies:   engine.NewState(),
 		Exchange:     exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owner", MarketType: banexg.MarketSpot}}),
 		ExchangeName: "owner",
 		MarketType:   banexg.MarketSpot,
@@ -346,10 +348,10 @@ func TestSeriesFeederWarmupUsesOnlyExplicitRuntimeState(t *testing.T) {
 	)
 
 	exs := &orm.Instrument{ID: 7, Symbol: symbol}
-	runtimeStrategies := strat.NewState()
+	runtimeStrategies := engine.NewState()
 	runtimeEnv := &ta.BarEnv{BarNum: 12}
 	runtimeStrategies.SetEnv(strat.Key(exs, tf), runtimeEnv)
-	otherRuntimeStrategies := strat.NewState()
+	otherRuntimeStrategies := engine.NewState()
 	otherRuntimeEnv := &ta.BarEnv{BarNum: 34}
 	otherRuntimeStrategies.SetEnv(strat.Key(exs, tf), otherRuntimeEnv)
 	clock := btime.NewClockState(true, nil)

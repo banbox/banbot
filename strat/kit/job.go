@@ -24,7 +24,7 @@ type sessionState struct {
 }
 
 func sessionOf(job *strat.StratJob) *sessionState {
-	return job.Local(sessionKey{}, func() any { return &sessionState{} }).(*sessionState)
+	return job.Eng().Local(sessionKey{}, func() any { return &sessionState{} }).(*sessionState)
 }
 
 func (st *sessionState) trackers() int {
@@ -75,7 +75,7 @@ func with(job *strat.StratJob, fn func(h *strat.BarHistory, st *sessionState)) b
 	if job == nil || job.Env == nil {
 		return false
 	}
-	h := job.BarHistory()
+	h := job.Eng().BarHistory()
 	h.Lock()
 	defer h.Unlock()
 	st := sessionOf(job)

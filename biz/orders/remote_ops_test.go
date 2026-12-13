@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	acct "github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/biz"
@@ -31,7 +33,7 @@ type remoteTestManager struct {
 }
 
 func (m *remoteTestManager) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	entries, _ := job.Eng().DrainOrderRequests()
+	entries, _ := engine.Of(job).DrainOrderRequests()
 	m.entries.Add(int32(len(entries)))
 	if m.fail {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "connection closed after dispatch")
@@ -46,7 +48,7 @@ func remoteOpsFixture(t *testing.T) (*control.RemoteCommandService, *strat.Strat
 		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "remote-ops"}, dir, "")},
 
 		Trading:    biz.NewTradingState(),
-		Strategies: strat.NewState(),
+		Strategies: engine.NewState(),
 		Accounts:   rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}, "no-trade": {NoTrade: true}, "read-only": {}}),
 	}
 	deps.Clock.SetTimeMS(123000)
@@ -69,8 +71,8 @@ func remoteOpsFixture(t *testing.T) (*control.RemoteCommandService, *strat.Strat
 		}, TimeFrame: jobID.TF, Env: env,
 		Ins: &orm.Instrument{ID: jobID.Sid, Symbol: jobID.Pair, Kind: orm.KindPerp}, Account: "acc",
 	}
-	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
-	job.Eng().SetOpenLimits(3, -1)
+	engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	engine.Of(job).SetOpenLimits(3, -1)
 	deps.Strategies.SetJobMap("acc", strat.Key(job.Ins, jobID.TF), map[string]*strat.StratJob{jobID.Strategy: job})
 	manager := &remoteTestManager{}
 	deps.Trading.SetOrderManager("acc", manager)

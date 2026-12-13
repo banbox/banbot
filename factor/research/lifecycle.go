@@ -2,11 +2,11 @@ package research
 
 import (
 	"errors"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/stats"
 )
 
 // TradeLifecycle contains observed execution facts, never desired target ages.
@@ -186,7 +186,7 @@ func Attribute(input AttributionInput) (AttributionReport, error) {
 }
 
 // RankAutocorrelation joins only valid members of the supplied frozen pool.
-func RankAutocorrelation(sids []int32, previous, current map[int32]factor.Numeric) (factor.Numeric, int) {
+func RankAutocorrelation(sids []int32, previous, current map[int32]fcore.Numeric) (fcore.Numeric, int) {
 	rows := paired(uniqueSIDs(sids), previous, current)
 	return correlation(rows, true), len(rows)
 }

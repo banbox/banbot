@@ -2,11 +2,13 @@ package runner
 
 import (
 	"encoding/json"
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/backtest"
-	"github.com/banbox/banbot/factor/research"
 	"io"
 	"sort"
+
+	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/factor/research"
 )
 
 // JSONOutput streams panels and scalar diagnostics; it never builds a cube.
@@ -18,7 +20,7 @@ type JSONOutput struct {
 	NoPanel bool
 }
 
-func (o *JSONOutput) Decision(f factor.Frame, p *factor.TargetPortfolio, d []factor.Diagnostic) error {
+func (o *JSONOutput) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, d []fportfolio.Diagnostic) error {
 	columns := make([]string, 0, len(f.Values))
 	for name := range f.Values {
 		columns = append(columns, name)
@@ -30,9 +32,9 @@ func (o *JSONOutput) Decision(f factor.Frame, p *factor.TargetPortfolio, d []fac
 	event := struct {
 		Kind         string
 		DecisionTime int64
-		Diagnostics  []factor.Diagnostic
+		Diagnostics  []fportfolio.Diagnostic
 		PortfolioID  string
-		Spec         *factor.PortfolioSpec
+		Spec         *fportfolio.PortfolioSpec
 		Targets      map[int32]float64
 	}{Kind: "decision", DecisionTime: f.DecisionTime, Diagnostics: d}
 	if p != nil {
@@ -49,10 +51,10 @@ func (o *JSONOutput) Evaluation(r research.Report) error {
 		Report research.Report
 	}{"evaluation", r})
 }
-func (o *JSONOutput) Executed(p *factor.TargetPortfolio, s backtest.State, at int64) error {
+func (o *JSONOutput) Executed(p *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
 	return o.TargetAccepted(p, s, at)
 }
-func (o *JSONOutput) TargetAccepted(p *factor.TargetPortfolio, s backtest.State, at int64) error {
+func (o *JSONOutput) TargetAccepted(p *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
 	return json.NewEncoder(o.Writer).Encode(struct {
 		Kind, PortfolioID string
 		AtMS              int64
@@ -60,7 +62,7 @@ func (o *JSONOutput) TargetAccepted(p *factor.TargetPortfolio, s backtest.State,
 	}{"target-accepted", p.ID(), at, s})
 }
 
-func (o *JSONOutput) DecisionAllocation(f factor.Frame, p *factor.PortfolioTarget, d []factor.Diagnostic) error {
+func (o *JSONOutput) DecisionAllocation(f fcore.Frame, p *fportfolio.PortfolioTarget, d []fportfolio.Diagnostic) error {
 	columns := make([]string, 0, len(f.Values))
 	for name := range f.Values {
 		columns = append(columns, name)
@@ -73,18 +75,18 @@ func (o *JSONOutput) DecisionAllocation(f factor.Frame, p *factor.PortfolioTarge
 		Kind         string
 		Version      int
 		DecisionTime int64
-		Diagnostics  []factor.Diagnostic
-		Portfolio    *factor.PortfolioTarget
-	}{"allocation-decision", factor.PortfolioTargetVersion, f.DecisionTime, d, p})
+		Diagnostics  []fportfolio.Diagnostic
+		Portfolio    *fportfolio.PortfolioTarget
+	}{"allocation-decision", fportfolio.PortfolioTargetVersion, f.DecisionTime, d, p})
 }
-func (o *JSONOutput) AllocationAccepted(p *factor.PortfolioTarget, state backtest.State, at int64) error {
+func (o *JSONOutput) AllocationAccepted(p *fportfolio.PortfolioTarget, state backtest.State, at int64) error {
 	return json.NewEncoder(o.Writer).Encode(struct {
 		Kind      string
 		Version   int
-		Portfolio *factor.PortfolioTarget
+		Portfolio *fportfolio.PortfolioTarget
 		AtMS      int64
 		Book      backtest.State
-	}{"allocation-accepted", factor.PortfolioTargetVersion, p, at, state})
+	}{"allocation-accepted", fportfolio.PortfolioTargetVersion, p, at, state})
 }
 
 // Nav writes the decision-time mark-to-market equity ("nav" event: AtMS, NAV, Cash; consumers aggregate to days).
@@ -96,7 +98,7 @@ func (o *JSONOutput) Nav(s backtest.State, at int64) error {
 	}{"nav", at, s.NAV, s.Cash})
 }
 
-func (o *JSONOutput) writePanel(f factor.Frame, columns []string) error {
+func (o *JSONOutput) writePanel(f fcore.Frame, columns []string) error {
 	if o.NoPanel {
 		return nil
 	}

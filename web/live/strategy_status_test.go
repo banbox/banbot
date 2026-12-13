@@ -9,6 +9,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -28,7 +29,7 @@ func strategyStatusTestHandlers(fullDay, noHoliday bool) *apiHandlers {
 	symbols.BindMarkets(markets)
 	return newAPIHandlers(&biz.RuntimeDeps{
 		Env:        &rtenv.Env{Markets: markets, Symbols: symbols},
-		Strategies: strat.NewState()})
+		Strategies: engine.NewState()})
 }
 
 // testKey is the job key of a pair of the handler's catalog (venue "status", or the instrument of a job
@@ -80,7 +81,7 @@ func TestStrategyStatusCalendarAndJobReplacement(t *testing.T) {
 	last := strategyStatusTestClose
 	for _, h := range []*apiHandlers{strategyStatusTestHandlers(false, true), strategyStatusTestHandlers(true, false), newAPIHandlers(&biz.RuntimeDeps{
 		Env:        &rtenv.Env{},
-		Strategies: strat.NewState()})} {
+		Strategies: engine.NewState()})} {
 		h.Deps.Strategies.SetJobMap("acc", h.testKey("ABC", "1m"), map[string]*strat.StratJob{"trend": {LastBarMS: last}})
 		got := h.ReadStrategyStatus("acc", last+7*86_400_000)
 		if got[0].LastBarMS != last || got[0].ExpectedBarMS != 0 || got[0].State != "unknown" {

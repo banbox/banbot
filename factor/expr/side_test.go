@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/orm/refdata"
 )
 
-func goHash(t *testing.T, n *factor.Node) string {
+func goHash(t *testing.T, n *fcore.Node) string {
 	t.Helper()
-	p, err := factor.New().Add("score", n).Compile()
+	p, err := fcore.New().Add("score", n).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,11 +22,11 @@ func goHash(t *testing.T, n *factor.Node) string {
 
 func TestSideSyntaxLowersToTheGoNodes(t *testing.T) {
 	const day = int64(86_400_000)
-	price := factor.Field("prices", "close", "1h")
-	fin := func(statement, period, field string, maxAge int64) *factor.Node {
-		return factor.Fin(statement, period, field, "1h", maxAge)
+	price := fcore.Field("prices", "close", "1h")
+	fin := func(statement, period, field string, maxAge int64) *fcore.Node {
+		return fcore.Fin(statement, period, field, "1h", maxAge)
 	}
-	cases := map[string]*factor.Node{
+	cases := map[string]*fcore.Node{
 		`fin_income.net_income`:                          fin(ormFin.FinIncome, "", "net_income", 0),
 		`fin_income.report.net_income`:                   fin(ormFin.FinIncome, ormFin.FinPeriodReport, "net_income", 0),
 		`fin_income.ttm.revenue`:                         fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "revenue", 0),
@@ -35,9 +35,9 @@ func TestSideSyntaxLowersToTheGoNodes(t *testing.T) {
 		`fin_balance.total_assets`:                       fin(ormFin.FinBalance, "", "total_assets", 0),
 		`fin_valuation.pe_ttm`:                           fin(ormFin.FinValuation, "", "pe_ttm", 0),
 		`fin_valuation.daily.market_cap`:                 fin(ormFin.FinValuation, ormFin.FinPeriodDaily, "market_cap", 0),
-		`fin_income.period_end`:                          fin(ormFin.FinIncome, "", factor.FinFieldPeriodEnd, 0),
-		`fin_income.ttm.pub_ms`:                          fin(ormFin.FinIncome, ormFin.FinPeriodTTM, factor.FinFieldPubMS, 0),
-		`fin_income.age_ms`:                              fin(ormFin.FinIncome, "", factor.FinFieldAgeMS, 0),
+		`fin_income.period_end`:                          fin(ormFin.FinIncome, "", fcore.FinFieldPeriodEnd, 0),
+		`fin_income.ttm.pub_ms`:                          fin(ormFin.FinIncome, ormFin.FinPeriodTTM, fcore.FinFieldPubMS, 0),
+		`fin_income.age_ms`:                              fin(ormFin.FinIncome, "", fcore.FinFieldAgeMS, 0),
 		`fin.prev(fin_income.net_income)`:                fin(ormFin.FinIncome, "", "net_income@prev", 0),
 		`fin.yoy(fin_income.quarter.revenue)`:            fin(ormFin.FinIncome, ormFin.FinPeriodQuarter, "revenue@yoy", 0),
 		`fin.growth(fin_income.ttm.revenue)`:             fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "revenue@growth", 0),
@@ -48,16 +48,16 @@ func TestSideSyntaxLowersToTheGoNodes(t *testing.T) {
 		`fin.field("fin_income.ttm", "R&D cost")`:        fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "R&D cost", 0),
 		`fin.field("fin_income", "net_income", "36h")`:   fin(ormFin.FinIncome, "", "net_income", 36*3_600_000),
 		`fin.yoy(fin.field("fin_income", "net_income"))`: fin(ormFin.FinIncome, "", "net_income@yoy", 0),
-		`member("index:000300.SH")`:                      factor.Member("index:000300.SH", "1h"),
-		`in_index("000300.SH")`:                          factor.IndexMember("000300.SH", "1h"),
-		`has_flag("risk_warning")`:                       factor.FlagMember("risk_warning", "1h"),
-		`group.zscore(kline.close, sector("SW2021"))`:    factor.SectorZScoreBy(price, "SW2021"),
-		`group.demean(kline.close, sector("SW2021"))`:    factor.SectorDemeanBy(price, "SW2021"),
-		`group.rank(kline.close, sector("SW2021"))`:      factor.SectorRankBy(price, "SW2021"),
-		`group.pct_rank(kline.close, sector("SW2021"))`:  factor.SectorPctRankBy(price, "SW2021"),
-		`group.rank(kline.close, sector)`:                factor.SectorRankBy(price, ""),
-		`group.zscore(kline.close, sector)`:              factor.SectorZScore(price),
-		`fin_income.ttm.net_income / fin_valuation.market_cap`: factor.Div(
+		`member("index:000300.SH")`:                      fcore.Member("index:000300.SH", "1h"),
+		`in_index("000300.SH")`:                          fcore.IndexMember("000300.SH", "1h"),
+		`has_flag("risk_warning")`:                       fcore.FlagMember("risk_warning", "1h"),
+		`group.zscore(kline.close, sector("SW2021"))`:    fcore.SectorZScoreBy(price, "SW2021"),
+		`group.demean(kline.close, sector("SW2021"))`:    fcore.SectorDemeanBy(price, "SW2021"),
+		`group.rank(kline.close, sector("SW2021"))`:      fcore.SectorRankBy(price, "SW2021"),
+		`group.pct_rank(kline.close, sector("SW2021"))`:  fcore.SectorPctRankBy(price, "SW2021"),
+		`group.rank(kline.close, sector)`:                fcore.SectorRankBy(price, ""),
+		`group.zscore(kline.close, sector)`:              fcore.SectorZScore(price),
+		`fin_income.ttm.net_income / fin_valuation.market_cap`: fcore.Div(
 			fin(ormFin.FinIncome, ormFin.FinPeriodTTM, "net_income", 0), fin(ormFin.FinValuation, "", "market_cap", 0)),
 	}
 	seen := map[string]string{}
@@ -80,8 +80,8 @@ func TestSideSyntaxLowersToTheGoNodes(t *testing.T) {
 	stale := specFor(`cs.rank(fresh(quote.close, quote)) + stale(quote)`)
 	stale.Bindings["quote"] = Binding{Source: "quotes", TimeFrame: "1d", Sampling: "asof", MaxAgeMS: 5 * day}
 	plan := mustCompile(t, stale)
-	flag := factor.StaleFlag("quotes", "1d", "1h", 5*day)
-	want := factor.Add(factor.Rank(factor.Fresh(factor.AsOfField("quotes", "close", "1d", "1h", 5*day), flag)), flag)
+	flag := fcore.StaleFlag("quotes", "1d", "1h", 5*day)
+	want := fcore.Add(fcore.Rank(fcore.Fresh(fcore.AsOfField("quotes", "close", "1d", "1h", 5*day), flag)), flag)
 	if plan.Hash() != goHash(t, want) {
 		t.Fatal("stale/fresh do not lower to the Go nodes")
 	}
@@ -164,8 +164,8 @@ func TestEarningsYieldSectorNeutralOverIndexMembers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	side := factor.SideInputs{
-		Fin: factor.NewFinSet(map[string]map[int32]*ormFin.FinTimeline{ormFin.FinSource(ormFin.FinIncome, ormFin.FinPeriodTTM): income, ormFin.FinSource(ormFin.FinValuation, ""): valuation}),
+	side := fcore.SideInputs{
+		Fin: fcore.NewFinSet(map[string]map[int32]*ormFin.FinTimeline{ormFin.FinSource(ormFin.FinIncome, ormFin.FinPeriodTTM): income, ormFin.FinSource(ormFin.FinValuation, ""): valuation}),
 		Membership: refdata.NewMembershipIndex([]*refdata.Membership{
 			{Group: refdata.IndexGroup("TEST300"), Sid: 1}, {Group: refdata.IndexGroup("TEST300"), Sid: 2}, {Group: refdata.IndexGroup("TEST300"), Sid: 3},
 			{Group: refdata.IndexGroup("TEST300"), Sid: 4, StartMS: base + 4*hour}, // joins at the fourth bar
@@ -173,7 +173,7 @@ func TestEarningsYieldSectorNeutralOverIndexMembers(t *testing.T) {
 			{Group: refdata.SectorGroup("SW", "tech"), Sid: 3}, {Group: refdata.SectorGroup("SW", "tech"), Sid: 4}, {Group: refdata.SectorGroup("SW", "tech"), Sid: 5},
 		}),
 	}
-	session, err := factor.NewSession(plan)
+	session, err := fcore.NewSession(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,19 +188,19 @@ func TestEarningsYieldSectorNeutralOverIndexMembers(t *testing.T) {
 			t.Fatal(err)
 		}
 		z, rank := frame.Values["score"], frame.Values["rank"]
-		near := func(n factor.Numeric, want float64) bool {
-			return n.Validity == factor.Valid && math.Abs(n.Value-want) < 1e-9
+		near := func(n fcore.Numeric, want float64) bool {
+			return n.Validity == fcore.Valid && math.Abs(n.Value-want) < 1e-9
 		}
-		if !near(z[1], -1) || !near(z[2], 1) || rank[5].Validity == factor.Valid {
+		if !near(z[1], -1) || !near(z[2], 1) || rank[5].Validity == fcore.Valid {
 			t.Fatalf("bar %d: bank z-scores %v %v, non-member rank %v", bar, z[1], z[2], rank[5])
 		}
 		switch {
 		case bar < 3: // sid 3 has not reported: only the two banks are ranked
-			if z[3].Validity == factor.Valid || !near(rank[2], 1) || !near(rank[1], 0) {
+			if z[3].Validity == fcore.Valid || !near(rank[2], 1) || !near(rank[1], 0) {
 				t.Fatalf("bar %d: %v %v %v", bar, z[3], rank[1], rank[2])
 			}
 		case bar == 3: // reported; alone in its sector among the members
-			if !near(z[3], 0) || !near(rank[3], 0.5) || z[4].Validity == factor.Valid {
+			if !near(z[3], 0) || !near(rank[3], 0.5) || z[4].Validity == fcore.Valid {
 				t.Fatalf("bar 3: %v %v %v", z[3], rank[3], z[4])
 			}
 		default: // sid 4 joined the index

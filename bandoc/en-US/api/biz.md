@@ -99,11 +99,11 @@ Implementation Details:
 - Used for real-time order status monitoring
 
 ### AddBatchJob
-`AddBatchJob(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` adds a batch job.
+`AddBatchJob(deps *RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` adds a batch job.
 
 Parameters:
 - `deps`: *RuntimeDeps - Dependencies of the owning task
-- `state`: *strat.BatchState - Batch queue of the owning task
+- `state`: *engine.BatchState - Batch queue of the owning task
 - `account`: string - Account name
 - `tf`: string - Time frame
 - `job`: *strat.StratJob - Strategy job
@@ -111,7 +111,7 @@ Parameters:
 
 ### TryFireBatches
 
-`TryFireBatches(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
+`TryFireBatches(deps *RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int`
 Try to trigger batch jobs.
 
 Parameters:

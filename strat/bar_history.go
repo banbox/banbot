@@ -63,7 +63,7 @@ func (st *BarHistory) LastBarNumLocked() int { return st.lastBarNum }
 func (st *BarHistory) CountLocked() int { return st.count }
 
 // BarHistory returns the bar record of the job, created on first use.
-func (s *StratJob) BarHistory() *BarHistory {
+func (s *StratJob) barHistory() *BarHistory {
 	if s == nil {
 		return nil
 	}
@@ -81,7 +81,7 @@ func (s *StratJob) BarHistory() *BarHistory {
 // Local returns the per-job value stored under key, creating it with mk on first use. Packages built on the SDK
 // (strat/kit) keep their per-job state here. A job is owned by one goroutine, but mk may run twice when readers
 // race; the first stored value wins.
-func (s *StratJob) Local(key any, mk func() any) any {
+func (s *StratJob) local(key any, mk func() any) any {
 	exec := s.executionState()
 	if v, ok := exec.locals.Load(key); ok {
 		return v
@@ -208,7 +208,7 @@ func (s *StratJob) observeBars() {
 	if s == nil || s.Env == nil || s.Env.BarNum <= 0 || s.Env.TimeStop <= s.Env.TimeStart {
 		return
 	}
-	h := s.BarHistory()
+	h := s.barHistory()
 	h.Lock()
 	h.ObserveLocked(s.Env)
 	h.Unlock()

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 // presence builds a presence function: instrument sid has bars in [first, last] except the bars listed in holes.
@@ -33,10 +33,10 @@ func samePools(c Config) Config {
 
 func TestPITReduceReferenceEqualsInvestable(t *testing.T) {
 	const bars = 14
-	u := factor.Universe{Version: "v", Investable: []int32{1, 2, 3}, Reference: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}, Evaluation: []int32{1, 2, 3}, Tracked: []int32{1, 2, 3}}
-	status := factor.SnapshotStatus{
-		Expected: []factor.StreamKey{{SID: 1, Source: "kline", TimeFrame: "1h"}, {SID: 3, Source: "kline", TimeFrame: "1h"}},
-		Arrived:  []factor.StreamKey{{SID: 1, Source: "kline", TimeFrame: "1h"}},
+	u := fcore.Universe{Version: "v", Investable: []int32{1, 2, 3}, Reference: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}, Evaluation: []int32{1, 2, 3}, Tracked: []int32{1, 2, 3}}
+	status := fcore.SnapshotStatus{
+		Expected: []fcore.StreamKey{{SID: 1, Source: "kline", TimeFrame: "1h"}, {SID: 3, Source: "kline", TimeFrame: "1h"}},
+		Arrived:  []fcore.StreamKey{{SID: 1, Source: "kline", TimeFrame: "1h"}},
 	}
 	reduced, dropped, ok := pitReduceUniverse(u, status, 0, 0)
 	if !ok || len(dropped) != 1 || dropped[0] != 3 {
@@ -49,7 +49,7 @@ func TestPITReduceReferenceEqualsInvestable(t *testing.T) {
 	}
 	// a Reference-only instrument (not investable) is never dropped: reduction refused
 	u.Reference = []int32{1, 2, 3, 9}
-	status.Expected = append(status.Expected, factor.StreamKey{SID: 9, Source: "kline", TimeFrame: "1h"})
+	status.Expected = append(status.Expected, fcore.StreamKey{SID: 9, Source: "kline", TimeFrame: "1h"})
 	if _, _, ok = pitReduceUniverse(u, status, 0, 0); ok {
 		t.Fatal("reference-only instrument must not be dropped")
 	}

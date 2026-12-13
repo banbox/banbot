@@ -6,10 +6,10 @@ policy. They have no database writer, execution sender or apply command.
 ## Market refresh review
 
 Capture the existing rows and freshly re-fetched rows as separate typed
-`factor.VersionStore` archives, with the same SID registry and the same selected
+`fstore.VersionStore` (`factor/store`) archives, with the same SID registry and the same selected
 venue/market/source/time range. Fetch into the candidate archive, not the live
 series tables. Archive creation is available through the existing `data archive`
-command and the `factor.VersionStore` API; file presence does not establish that
+command and the `fstore.VersionStore` (`factor/store`) API; file presence does not establish that
 all expected symbols or bars were captured.
 
 ```

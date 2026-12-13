@@ -11,7 +11,7 @@ import (
 
 func TestNativePaperFillModelNeverFabricatesMissingSpread(t *testing.T) {
 	for _, model := range []venue.PaperFillModel{venue.PaperBidAsk, venue.PaperMidEntryMarketExit} {
-		c := paperConfig(t, archiveConfig(t, false))
+		c := paperConfig(t, ArchiveConfig(t, false))
 		c.Execution.PaperFillModel = model
 		sink, done, err := NewPaperSink(context.Background(), c)
 		if err != nil {
@@ -21,7 +21,7 @@ func TestNativePaperFillModelNeverFabricatesMissingSpread(t *testing.T) {
 			if err = sink.ObserveQuote(context.Background(), 1, q, 10); err == nil {
 				t.Fatal("runner manufactured bid/ask", model, q)
 			}
-			if len(sink.marks) != 0 || len(sink.observed) != 0 {
+			if len(sink.Marks) != 0 || len(sink.Observed) != 0 {
 				t.Fatal("invalid spread published mark")
 			}
 		}

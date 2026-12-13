@@ -336,7 +336,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - 市场与场所：`markets.<label>`（`profile`、`venue` 或 `data`+`broker`、`type`、`asset`、`kind`、`quote`、`settle`、`adjust`、`options`）、`venues.<id>`（传给 banexg 的选项，key 自动转驼峰；`fees` 为嵌套 map；`market_snapshot` 为回测使用的历史品种表快照）、`base_currency`、`env`。校验规则见 [01](01_foundation.md)「市场、场所与账户配置」。
 - 账户：`accounts.<name>` 的 `venue`、`prod`/`test`（各含 `api_key` / `api_secret` / `password`）、`no_trade`、`stake_rate`、`max_stake_amt`、`max_pair` 等（凭证由 `AccountConfig.Secret(venue, env)` 按环境取）。
 - 品种：`pairs`（显式品种；只决定其所属市场，不影响其他市场）、`markets.<label>.universe` 与 `run_policy[].universe`（品种池，字段见 config/universe.go `UniverseConfig`，策略的覆盖市场的）、`pairmgr`（`cron`、`offset`、`limit`、`force_filters`、`use_latest`；offset/limit 只作用于显式品种与 `pairlists`）、`pairlists`（没有其他来源的市场的默认品种池，字段见 types.go 的 `yaml` tag）、`stake_amount`、`max_stake_amt`。`universe` 校验在 `NormalizeMarkets` 中（未知键、多个 producer、`top_by`/`future.mode` 取值、`back_period` 格式、负数、`min_value`/`back_period` 缺 `top_by`）。
-- 策略级：`run_policy[].filters`（同样的过滤器配置，经 `strat/main.go` 调用 `GetPairFiltersWithConfig`）、`run_policy[].pairs`、`run_policy[].universe`、`run_policy[].markets`。
+- 策略级：`run_policy[].filters`（同样的过滤器配置，经 `strat/engine/main.go` 调用 `GetPairFiltersWithConfig`）、`run_policy[].pairs`、`run_policy[].universe`、`run_policy[].markets`。
 - 品种名解析（`catalog.Catalog.MarketSymbol`）：配置中的名字或是场所的完整品种代码，或是简写（基础币/代码），按市场 `quote`、再按 `cfg.QuoteCurrencies()` 的优先顺序在场所品种表与证券主表中展开为唯一品种；币种取自场所字段，不解析字符串。
 
 ### 外部依赖

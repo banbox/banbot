@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz/trader"
 
 	"github.com/banbox/banbot/biz"
@@ -33,7 +35,6 @@ import (
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/series"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/bntp"
@@ -62,7 +63,7 @@ const unconfiguredIdentity = "<runtime-unconfigured>"
 type Process struct {
 	schedulerInitMu sync.Mutex
 	nextID          atomic.Uint64
-	// scripts is the script wiring every Runtime of the process hands to its strat.State.
+	// scripts is the script wiring every Runtime of the process hands to its engine.State.
 	scripts atomic.Pointer[stratjs.Host]
 
 	runtimeMu           sync.Mutex
@@ -611,8 +612,8 @@ type Runtime struct {
 	// construction and handed to every package's Deps by pointer.
 	*rtenv.Env
 	Market     *marketstate.MarketState
-	Batch      *strat.BatchState
-	Strategies *strat.State
+	Batch      *engine.BatchState
+	Strategies *engine.State
 	// Accounts is the mutable execution account state (with its lock) shared by Trader, Wallet, and Strategy
 	// for this Runtime. Config remains an immutable snapshot.
 	Accounts          *rtenv.AccountBook
@@ -860,7 +861,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	runtimeAccounts := runtimeExecutionAccounts(prod, configuredAccounts, defaultAccount)
 	market := marketstate.NewMarketState()
 	market.Prices.SetParityCurrencies(snapshotConfig.ParityCurrencies()...)
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	stratjs.Attach(strategies, p.scripts.Load())
 	runtime := &Runtime{
 		sourcePlanOptions: opts.SourcePlanOptions,
@@ -871,7 +872,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			Storage: opts.Storage, Markets: opts.Markets,
 		},
 		Market:            market,
-		Batch:             strat.NewBatchState(),
+		Batch:             engine.NewBatchState(),
 		Strategies:        strategies,
 		Accounts:          rtenv.NewAccountBook(runtimeAccounts),
 		defaultAccount:    defaultAccount,

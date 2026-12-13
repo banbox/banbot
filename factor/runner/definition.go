@@ -5,7 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/internal/registry"
@@ -13,10 +14,10 @@ import (
 
 // DefinitionBuilder compiles registered Go definitions; parameters remain in
 // Config/Manifest rather than a second expression language.
-type DefinitionBuilder func(Config) (*factor.Plan, research.ComboSpec, error)
+type DefinitionBuilder func(Config) (*fcore.Plan, research.ComboSpec, error)
 
 // PortfolioBuilder accepts frozen inference and budget evidence, never labels.
-type PortfolioBuilder func(factor.Frame, factor.Universe, factor.PortfolioSpec, research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error)
+type PortfolioBuilder func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error)
 
 // PortfolioFactory creates private strategy state for one replay/live run.
 // The factory's versioned name and Manifest.Parameters identify its behavior.
@@ -68,7 +69,7 @@ func (rg *Registry) RegisterPortfolioFactory(name string, factory PortfolioFacto
 	return nil
 }
 
-func (rg *Registry) newPortfolioBuilder(name string, config Config) (PortfolioBuilder, bool, error) {
+func (rg *Registry) NewPortfolioBuilder(name string, config Config) (PortfolioBuilder, bool, error) {
 	factory, _ := rg.factories.Lookup(name)
 	builder := rg.portfolios.Get(name)
 	if factory.create != nil {
@@ -85,7 +86,7 @@ func (rg *Registry) newPortfolioBuilder(name string, config Config) (PortfolioBu
 	return builder, builder != nil, nil
 }
 
-func (rg *Registry) validatePortfolioBuilder(name string, config Config) (PortfolioBuilder, bool, error) {
+func (rg *Registry) ValidatePortfolioBuilder(name string, config Config) (PortfolioBuilder, bool, error) {
 	factory, _ := rg.factories.Lookup(name)
 	builder := rg.portfolios.Get(name)
 	if factory.create == nil {
@@ -107,16 +108,16 @@ func (rg *Registry) validatePortfolioBuilder(name string, config Config) (Portfo
 // Call after preflight and before borrowing accounts or opening execution
 // stores, and pass the returned Config through that run only.
 func PreparePortfolioConfig(c Config) (Config, error) {
-	c, err := resolveDecisionPortfolio(c)
+	c, err := ResolveDecisionPortfolio(c)
 	if err != nil {
 		return c, err
 	}
-	if c.observe == nil {
-		c.observe = &runObservers{} // builder state reports into the Result of the run that uses this Config
+	if c.Observers == nil {
+		c.Observers = &RunObservers{} // builder state reports into the Result of the run that uses this Config
 	}
 	name := c.Manifest.Portfolio.Builder
 	if c.PortfolioBuilder == nil && name != "" && name != "top-bottom-k-v1" {
-		c.PortfolioBuilder, _, err = c.registry().newPortfolioBuilder(name, c)
+		c.PortfolioBuilder, _, err = c.registry().NewPortfolioBuilder(name, c)
 	}
 	return c, err
 }
@@ -160,8 +161,8 @@ func (rg *Registry) RegisterDefinitionSpec(def defs.Definition[DefinitionBuilder
 			return err
 		}
 	}
-	if err := rg.definitions.Register(def); err != nil {
-		if _, exists := rg.definitions.Lookup(def.Name); exists {
+	if err := rg.Definitions.Register(def); err != nil {
+		if _, exists := rg.Definitions.Lookup(def.Name); exists {
 			return errors.New("runner: definition already registered")
 		}
 		return err
@@ -172,13 +173,13 @@ func (rg *Registry) RegisterDefinitionSpec(def defs.Definition[DefinitionBuilder
 // bindDefinitionBuilder makes `definition` use `builder` whenever the run does
 // not name a portfolio builder itself, so a strategy that ships its own
 // portfolio logic (for example RegisterPairs) needs only one name in YAML.
-func (rg *Registry) bindDefinitionBuilder(definition, builder string) {
+func (rg *Registry) BindDefinitionBuilder(definition, builder string) {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
 	rg.bound[definition] = builder
 }
 
-func (rg *Registry) boundDefinitionBuilder(definition string) string {
+func (rg *Registry) BoundDefinitionBuilder(definition string) string {
 	rg.mu.Lock()
 	defer rg.mu.Unlock()
 	return rg.bound[definition]
@@ -188,20 +189,69 @@ func (rg *Registry) definitionBuilder(name string) (DefinitionBuilder, bool) {
 	if name == "" {
 		name = "momentum-vol"
 	}
-	def, ok := rg.definitions.Lookup(name)
+	def, ok := rg.Definitions.Lookup(name)
 	return def.Build, ok
 }
 
 // CompileDefinition exposes the same definition resolution used by both drivers.
-func CompileDefinition(c Config) (*factor.Plan, research.ComboSpec, error) { return compileDecision(c) }
+func CompileDefinition(c Config) (*fcore.Plan, research.ComboSpec, error) { return compileDecision(c) }
 
 // DefinitionCatalog returns names from this registry's actual registrations.
 // Copies keep clients from mutating the registry and sorting stabilizes the UI.
 func (rg *Registry) DefinitionCatalog() (builders, portfolios []string) {
-	builders = rg.definitions.Names()
+	builders = rg.Definitions.Names()
 	portfolios = append(portfolios, "top-bottom-k-v1")
 	portfolios = append(portfolios, registry.Names(rg.portfolios)...)
 	portfolios = append(portfolios, registry.Names(rg.factories)...)
 	slices.Sort(portfolios)
 	return builders, portfolios
+}
+
+// Registration bundles a factor-plan DefinitionBuilder with its per-run
+// PortfolioFactory and parameter PortfolioValidator so callers can inspect or
+// unit-test a compiled statistical-arbitrage assembly before installing it in
+// a Registry.
+type Registration struct {
+	Name        string
+	BuilderName string
+	Definition  DefinitionBuilder
+	Factory     PortfolioFactory
+	Validator   PortfolioValidator
+	// Schema optionally declares the run parameters (params.<name>) of the definition; Install registers the
+	// definition at version "1" with it.
+	Schema defs.Schema
+}
+
+// declaredSchema probes build with default parameters and returns the parameters it reads.
+func DeclaredSchema[S any](build func(*Params) (S, error)) defs.Schema {
+	p := Config{}.Params()
+	_, _ = build(p)
+	return p.Declared()
+}
+
+// Register installs the definition, portfolio factory, and default builder
+// binding in a Registry.
+// Install registers reg in rg.
+func (rg *Registry) Install(r Registration) error {
+	if r.Name == "" || r.BuilderName == "" || r.Definition == nil || r.Factory == nil {
+		return errors.New("runner: incomplete strategy registration")
+	}
+	def := defs.Definition[DefinitionBuilder]{Name: r.Name, Build: r.Definition}
+	if len(r.Schema) > 0 {
+		def.Version, def.Schema = "1", r.Schema
+	}
+	if err := rg.RegisterDefinitionSpec(def); err != nil {
+		return err
+	}
+	var err error
+	if r.Validator != nil {
+		err = rg.RegisterPortfolioFactory(r.BuilderName, r.Factory, r.Validator)
+	} else {
+		err = rg.RegisterPortfolioFactory(r.BuilderName, r.Factory)
+	}
+	if err != nil {
+		return err
+	}
+	rg.BindDefinitionBuilder(r.Name, r.BuilderName)
+	return nil
 }

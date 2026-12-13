@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
@@ -73,7 +75,7 @@ type scnSetup struct {
 	Kinds []string
 	// Rules are the market's own rule patches (`markets.<label>.rules`).
 	Rules *config.MarketRules
-	// FinLoader serves fundamentals to the strategies (strat.State.SetFinLoader).
+	// FinLoader serves fundamentals to the strategies (engine.State.SetFinLoader).
 	FinLoader series.FinLoadFunc
 }
 
@@ -277,8 +279,8 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: set},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 

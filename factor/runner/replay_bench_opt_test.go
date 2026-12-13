@@ -3,15 +3,16 @@ package runner
 import (
 	"io"
 
-	"github.com/banbox/banbot/factor"
+	finput "github.com/banbox/banbot/factor/input"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
-func setOwnedPages(o *StorageInputOptions) { o.OwnedPages = true }
+func setOwnedPages(o *finput.StorageInputOptions) { o.OwnedPages = true }
 
-type benchHasher struct{ h factor.RecordHasher }
+type benchHasher struct{ h fstore.RecordHasher }
 
 func newBenchHasher() *benchHasher { return &benchHasher{} }
-func (b *benchHasher) write(w io.Writer, r *factor.VersionRecord) {
+func (b *benchHasher) write(w io.Writer, r *fstore.VersionRecord) {
 	d, err := b.h.Digest(r)
 	if err != nil {
 		panic(err)

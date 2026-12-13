@@ -6,12 +6,11 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap"
 )
@@ -157,54 +156,42 @@ func (s *StratJob) Data(sub *DataSub) *DataFields {
 	return s.DataHub.Get(sub.TimeFrame, sub.Source, exs.ID)
 }
 
-func (s *StratJob) effectiveSymbols() *catalog.Catalog {
-	if s == nil {
-		return nil
+func (s *StratJob) effectiveSymbols() *ormCatalog.Catalog {
+	if c := s.rtSymbols(); c != nil {
+		return c
 	}
-	if s.rtSymbols() != nil {
-		return s.rtSymbols()
-	}
-	if s.jobState() != nil {
-		return s.jobState().Symbols
+	if h := s.host(); h != nil {
+		return h.SymbolCatalog()
 	}
 	return nil
 }
 
 func (s *StratJob) effectiveExchange() banexg.BanExchange {
-	if s == nil {
+	if s == nil || s.rt == nil {
 		return nil
 	}
-	if s.rt != nil && s.rt.exchange != nil {
-		return s.rt.exchange
+	if s.rt.Exchange != nil {
+		return s.rt.Exchange
 	}
-	if s.jobState() != nil {
-		if exchange := s.jobState().exchangeOf(s.Ins); exchange != nil {
-			return exchange
-		}
-		return nil
+	if s.rt.Host != nil {
+		return s.rt.Host.Exchange(s.Ins)
 	}
 	return nil
 }
 
 func (s *StratJob) effectiveConfig() *config.Config {
-	if s == nil {
-		return nil
-	}
-	if s.jobState() != nil {
-		return s.jobState().ConfigView()
+	if h := s.host(); h != nil {
+		return h.ConfigView()
 	}
 	return nil
 }
 
 func (s *StratJob) effectiveCore() *core.State {
-	if s == nil {
-		return nil
+	if c := s.rtCore(); c != nil {
+		return c
 	}
-	if s.rtCore() != nil {
-		return s.rtCore()
-	}
-	if s.jobState() != nil {
-		return s.jobState().Core
+	if h := s.host(); h != nil {
+		return h.CoreState()
 	}
 	return nil
 }
@@ -255,7 +242,7 @@ func (s *StratJob) refMarketContext() (exgName, label string) {
 // lookupRef finds a reference symbol: in the job's market first (a short name such as a base currency is expanded
 // by that market's quote preference), then in any market of the runtime (`label@symbol` names one), then among the
 // instruments of the job's venue (reference data no market lists). A symbol that several markets list is an error.
-func lookupRef(symbols *catalog.Catalog, cur *orm.Instrument, exgName, label, symbol string) (*orm.Instrument, *errs.Error) {
+func lookupRef(symbols *ormCatalog.Catalog, cur *orm.Instrument, exgName, label, symbol string) (*orm.Instrument, *errs.Error) {
 	if symbols == nil || symbol == "" {
 		return nil, nil
 	}
@@ -290,7 +277,7 @@ func lookupRef(symbols *catalog.Catalog, cur *orm.Instrument, exgName, label, sy
 // refByBase reads a short name as a base currency / root: the one instrument of the venue that has that base and
 // the contract form and currencies (asset, kind, inverse, quote, settle) of the job's own instrument. It serves
 // catalogs without bound markets; the fields come from the instruments, nothing is parsed from the names.
-func refByBase(symbols *catalog.Catalog, cur *orm.Instrument, exgName, base string) *orm.Instrument {
+func refByBase(symbols *ormCatalog.Catalog, cur *orm.Instrument, exgName, base string) *orm.Instrument {
 	if cur == nil || base == "" {
 		return nil
 	}

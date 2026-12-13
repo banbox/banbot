@@ -3,7 +3,7 @@
 > 本文说明因子表达式的设计原则与数据流；使用方式见[多因子指南](../bandoc/zh-CN/guide/factor.md)。
 
 
-Go builder 与因子表达式共享同一个截面、多因子计算内核：`factor.Node → factor.Plan → Session/Batch → Frame`。Go 代码直接构造节点，表达式则在启动时解析并转换为原生节点；执行时不逐 bar 解释字符串。常见因子可以通过公式、参数和命名中间项组合，只有新增原子算法才需要修改 Go。
+Go builder 与因子表达式共享同一个截面、多因子计算内核：`fcore.Node → fcore.Plan → Session/Batch → Frame`。Go 代码直接构造节点，表达式则在启动时解析并转换为原生节点；执行时不逐 bar 解释字符串。常见因子可以通过公式、参数和命名中间项组合，只有新增原子算法才需要修改 Go。
 
 本篇说明当前实现及其边界。Go builder、表达式配置、测试及回测/实盘接入步骤见[因子构建与使用指南](factor_expression_guide.md)。
 
@@ -12,7 +12,7 @@ Go builder 与因子表达式共享同一个截面、多因子计算内核：`fa
 ```mermaid
 flowchart TD
     E[YAML / Go expr.Spec] --> A[解析 AST、绑定名称与参数]
-    A --> N[原生 factor.Node]
+    A --> N[原生 fcore.Node]
     G[Go builder] --> N
     N --> P[Compile：校验、拓扑排序、公共节点去重]
     D[DataSeries.Values / 版本记录] --> S[Freeze：PIT 快照与完整性屏障]
@@ -32,11 +32,11 @@ flowchart TD
 | 层 | 当前职责 | 主要源码 |
 |---|---|---|
 | 表达式前端 | 受限语法、名称绑定、参数检查、转换为原生节点 | [parser.go](../factor/expr/parser.go)、[compile.go](../factor/expr/compile.go) |
-| 计划内核 | 节点契约、周期校验、拓扑顺序、内容哈希、预热与保留长度 | [dag.go](../factor/dag.go)、[pointwise.go](../factor/pointwise.go)、[opdef.go](../factor/opdef.go)（`OpDef` 算子注册表与编译期绑定）、[ops_core.go](../factor/ops_core.go)、`indicators_*.go`（按族注册） |
-| 数据与执行 | 冻结版本快照、数值视图、增量状态、批量计算 | [snapshot.go](../factor/snapshot.go)、[value.go](../factor/value.go)、[session.go](../factor/session.go)、[batch.go](../factor/batch.go) |
+| 计划内核 | 节点契约、周期校验、拓扑顺序、内容哈希、预热与保留长度 | [dag.go](../factor/core/dag.go)、[pointwise.go](../factor/core/pointwise.go)、[opdef.go](../factor/core/opdef.go)（`OpDef` 算子注册表与编译期绑定）、[ops_core.go](../factor/core/ops_core.go)、`indicators_*.go`（按族注册） |
+| 数据与执行 | 冻结版本快照、数值视图、增量状态、批量计算 | [snapshot.go](../factor/core/snapshot.go)、[value.go](../factor/core/value.go)、[session.go](../factor/core/session.go)、[batch.go](../factor/core/batch.go) |
 | 策略装配 | 定义选择、组合、计算共享、研究与回放/实盘驱动 | [decision.go](../factor/runner/decision.go)、[computation.go](../factor/runner/computation.go) |
-| 组合生命周期 | 独立日程、选股、持仓约束、退出/批次与资金配置；每策略独立状态 | [policy.go](../factor/policy.go)、[policy_run.go](../factor/runner/policy_run.go) |
-| 接纳与证据 | 策略持仓/在途/成交来源；原子计划与状态接纳，版本和账本围栏 | [policy_acceptance.go](../execution/policy_acceptance.go)、[account_policy_sink.go](../factor/runner/account_policy_sink.go) |
+| 组合生命周期 | 独立日程、选股、持仓约束、退出/批次与资金配置；每策略独立状态 | [policy.go](../factor/portfolio/policy.go)、[policy_run.go](../factor/runner/policy_run.go) |
+| 接纳与证据 | 策略持仓/在途/成交来源；原子计划与状态接纳，版本和账本围栏 | [policy_acceptance.go](../execution/policy_acceptance.go)、[account_policy_sink.go](../factor/account/account_policy_sink.go) |
 | 入口 | 统一配置装配、输入和价格依赖、离线编译检查 | [factor_config.go](../entry/factor_config.go)、[factor_expression_commands.go](../entry/factor_expression_commands.go) |
 
 依赖方向是 `expr → factor`，runner/entry 负责装配。表达式本身不查询数据库、不访问交易账户、不提交订单，也不执行任意 Go 或脚本。
@@ -49,11 +49,11 @@ flowchart TD
 
 `lets` 和 `outputs` 属于同一个定义集合，可以前向引用，不能同名或形成循环。编译器会解析和校验所有声明，包括未使用的中间项；最终只将输出可达的节点交给完整计划。因此，一个未使用但非法的 `let` 仍会报错，一个未使用的合法字段引用不会增加最终订阅。`Plan.Inputs()` 汇总实际可达节点的 source、timeframe、字段和采样要求。
 
-转换阶段直接调用 `factor.Field/AsOfField/Return/StdDev/Rank/Add/Div/...` 等 builder。表达式里的算术具有独立原生 operator 身份，不统一包装成 `Custom` 回调。`expr.Compile` 只返回计算计划；runner 的 `CompileDefinition` 另外解析组合默认值并校验组合列和权重。
+转换阶段直接调用 `fcore.Field/AsOfField/Return/StdDev/Rank/Add/Div/...` 等 builder。表达式里的算术具有独立原生 operator 身份，不统一包装成 `Custom` 回调。`expr.Compile` 只返回计算计划；runner 的 `CompileDefinition` 另外解析组合默认值并校验组合列和权重。
 
 ### 公共节点去重与 hash
 
-`factor.Compile` 递归访问依赖，检测循环、校验节点并生成依赖在前的拓扑顺序。节点 ID 是规范化 `NodeSpec` 与**有序依赖 ID**的内容哈希，相同 ID 合并为一个节点；多个输出中的相同字段、收益率或其他公共子表达式只保留一份计算节点。计划 hash 包含节点 ID 序列和输出名称到节点的映射，输出名称变化也可能改变完整计划身份。
+`fcore.Compile` 递归访问依赖，检测循环、校验节点并生成依赖在前的拓扑顺序。节点 ID 是规范化 `NodeSpec` 与**有序依赖 ID**的内容哈希，相同 ID 合并为一个节点；多个输出中的相同字段、收益率或其他公共子表达式只保留一份计算节点。计划 hash 包含节点 ID 序列和输出名称到节点的映射，输出名称变化也可能改变完整计划身份。
 
 空白和绑定别名等源码形式不直接进入计划 hash；相同输出映射、算子版本、参数、依赖和采样契约的 Go builder 与表达式可以生成相同 hash。这里只做结构去重，不做代数重写：`x * 0`、`x / x`、交换操作数或重新结合加法都会影响浮点舍入及无效原因，不能按数学恒等式消去。
 
@@ -86,7 +86,7 @@ Session 和 Batch 共用 `evaluatePointwise`：普通多输入算子按声明顺
 
 ### PIT 与完整性屏障
 
-[`Freeze`](../factor/snapshot.go) 按 `(SID, source, timeframe)` 选择当时可见的最新事件及修订。`EventTime <= GridTime`、`AvailableAt <= DecisionTime`，指定 `ReplayTime` 时还要求 `IngestedAt <= ReplayTime`。schema、source version、SID 映射、Universe、复权版本和可见性策略随快照固定；访问器返回独立副本，迟到数据或历史修订需要创建新快照并重新回放。
+[`Freeze`](../factor/core/snapshot.go) 按 `(SID, source, timeframe)` 选择当时可见的最新事件及修订。`EventTime <= GridTime`、`AvailableAt <= DecisionTime`，指定 `ReplayTime` 时还要求 `IngestedAt <= ReplayTime`。schema、source version、SID 映射、Universe、复权版本和可见性策略随快照固定；访问器返回独立副本，迟到数据或历史修订需要创建新快照并重新回放。
 
 `GridTime` 是逻辑观察时间，`DecisionTime` 是实际可见性截止时间，两者允许不同。屏障检查每个要求的流是否到达、是否为目标已闭合事件或满足 asof 时效；数据流已到达但字段 NULL 与整个数据流未到达是两种情况。只有 Ready 快照可以执行。
 
@@ -94,13 +94,13 @@ Session 和 Batch 共用 `evaluatePointwise`：普通多输入算子按声明顺
 
 ### 旁路时点输入
 
-基本面与成分不经过快照。[`SideInputs`](../factor/side_inputs.go) 挂在 `Session`（`SetSideInputs`）或传给 `Plan.BatchWith`，回放与实盘由 `runner.Config` 的 `Fin`/`FinLoader`/`Membership` 提供。
+基本面与成分不经过快照。[`SideInputs`](../factor/core/side_inputs.go) 挂在 `Session`（`SetSideInputs`）或传给 `Plan.BatchWith`，回放与实盘由 `runner.Config` 的 `Fin`/`FinLoader`/`Membership` 提供。
 
 基本面不建模为版本流的原因：当前报告是已发布版本中报告期最新的一期而非事件时间最新的一行；上一期、同比视图需要历史；没有报告的标的应得到无效单元格，而不是让完整性屏障失败。`fin-field` 叶子因此不产生快照需求，每个标的每个报表视图持有一个 `fin.FinCursor`，随网格 `Advance(GridTime)`，可见条件为 `pub_ms <= GridTime`，比快照的 `AvailableAt <= DecisionTime` 更严格。Session、Batch、回放和实盘使用同一取值函数；候选会话 `fork` 复制游标，`commit` 后才生效；实盘的 `FinStore.Reload` 原子替换时间线集合。节点 hash 覆盖报表与视图、字段与派生视图、陈旧上限，但不含时间线内容；共享计算的键另含 `SideInputs.Identity()`。
 
 成分叶子与按分类体系的行业组算子在网格时刻查询 `MembershipSource`。旁路叶子都在决策网格上采样，编译期拒绝它们出现在子周期作用域内。
 
-混合日历的截面遵循一条规则：每个标的取 bar END 不晚于网格时刻的最新观测；自上一网格以来没有新 bar 的值被标记为陈旧（`StaleFlag`），默认参与统计，`Fresh` 将其剔除，流的 `MaxAge` 是硬上限。同一规则在日频物化面板（[`panel.go`](../factor/panel.go)）中由 `AlignBars` 实现。
+混合日历的截面遵循一条规则：每个标的取 bar END 不晚于网格时刻的最新观测；自上一网格以来没有新 bar 的值被标记为陈旧（`StaleFlag`），默认参与统计，`Fresh` 将其剔除，流的 `MaxAge` 是硬上限。同一规则在日频物化面板（[`panel.go`](../factor/panel/panel.go)）中由 `AlignBars` 实现。
 
 ### Session 与 Batch
 
@@ -114,11 +114,11 @@ Session 为每个活跃 SID 保存 banta 环境及各节点 Series，通过锁�
 
 Batch 必须给出显式 `maxRows`，从已知起点计算一段完整历史，按 `Plan` 的拓扑阶段（`StageTS`/`StageCS`）交替求值：`StageTS` 按各标的连续活跃区间使用节点绑定的 `tav` 向量化核与共用逐点求值器（算子没有向量化覆盖时，默认以同一 `Step` 增量核逐步重放，因此与 Session 逐位一致），节点列是与 Session 同形的稠密 `[]Numeric` slab，`StageCS` 在各时刻调用同一截面/分组实现（同时支持静态与动态 PIT Universe）。它按消费者计数释放不再需要的中间列，返回的历史 Frames 仍由调用者持有。跨块延续 EMA 等状态应复用 Session，不能对每块重新调用 Batch 并期待与整段结果一致。
 
-实盘通过 [`RoundBarrier`](../factor/barrier.go) 处理 generation、冻结、取消及发布。候选计算 fork 有界 Session 状态，只有当前有效回合才能 commit；克隆失败、过期或取消不得推进 live owner。新增递归状态必须满足安全克隆契约。
+实盘通过 [`RoundBarrier`](../factor/core/barrier.go) 处理 generation、冻结、取消及发布。候选计算 fork 有界 Session 状态，只有当前有效回合才能 commit；克隆失败、过期或取消不得推进 live owner。新增递归状态必须满足安全克隆契约。
 
 ## 5. 截面、组合与研究隔离
 
-截面算子在当前快照的 Reference 资产池中选取有效样本拟合统计量，再对活跃目标资产应用结果；Investable、Tradable、Evaluation 等资产集合分别承担可投资、可交易和研究角色，不应混为一个池。实现见 [operators.go](../factor/operators.go)。`cs.rank` 使用 0 起始平均名次；`group.residual(y,x)` 保留单暴露口径，新增 `group.ols/wls` 支持多暴露，`group.demean/zscore` 从绑定源的原始字段读取分类。MAD 与多暴露 QR 的数值边界见 [研究扩展](factor_research_extensions.md)。
+截面算子在当前快照的 Reference 资产池中选取有效样本拟合统计量，再对活跃目标资产应用结果；Investable、Tradable、Evaluation 等资产集合分别承担可投资、可交易和研究角色，不应混为一个池。实现见 [operators.go](../factor/core/operators.go)。`cs.rank` 使用 0 起始平均名次；`group.residual(y,x)` 保留单暴露口径，新增 `group.ols/wls` 支持多暴露，`group.demean/zscore` 从绑定源的原始字段读取分类。MAD 与多暴露 QR 的数值边界见 [研究扩展](factor_research_extensions.md)。
 
 Frame 保存时间、SnapshotID、PlanHash 及命名因子列。runner 在 Frame 之后调用 [`research.Combine`](../factor/research/combine.go)，支持 equal、fixed 与历史 IC/RankIC/ICIR/EWMA；默认 equal 且选择全部输出，显式 columns 可选子集。非零权重输入无效时组合分数无效，不按资产重分配权重。固定权重按给定值求和，不自动归一化；历史方法使用成熟且当时可见的指定期限样本，质量门槛与回退可配置。每 horizon 独立成熟，共享当期 Frame，不重复计算 DAG。
 
@@ -159,4 +159,4 @@ Frame 保存时间、SnapshotID、PlanHash 及命名因子列。runner 在 Frame
 
 原生表达式消除了重复策略代码和运行时解析，但不保证比融合的 Go `Custom` 更快。多个原生算术节点会增加中间 map、Series 及分配；公共子图去重也只有在实际重复时收益明显。可使用 banstrats 的 `examples/crosssection/performance_test.go` 对当前版本重测，分别比较编译、Session/Batch 数值执行与完整交易回测。
 
-架构契约的可运行核对入口包括 [表达式编译测试](../factor/expr/compile_test.go)、[逐点测试](../factor/pointwise_test.go)、[runner 表达式测试](../factor/runner/expressions_test.go) 和 [入口测试](../entry/factor_expressions_test.go)。编写新因子及复现测试见[使用指南](factor_expression_guide.md)。
+架构契约的可运行核对入口包括 [表达式编译测试](../factor/expr/compile_test.go)、[逐点测试](../factor/core/pointwise_test.go)、[runner 表达式测试](../factor/runner/expressions_test.go) 和 [入口测试](../entry/factor_expressions_test.go)。编写新因子及复现测试见[使用指南](factor_expression_guide.md)。

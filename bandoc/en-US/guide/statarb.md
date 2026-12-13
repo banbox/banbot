@@ -1,13 +1,13 @@
 # Statistical Arbitrage & Carry
 
-Statistical arbitrage strategies run on the factor engine (`engine: factor`). You declare pairs, baskets or residual models through dedicated registration functions, and the runner handles rolling estimation, the state machine, target portfolios and the ledger. Symbols and structure live in Go code; thresholds and windows live in YAML `params`. For the general `run_policy`, price stream, portfolio and result conventions see [Multi-factor and cross-sectional strategies](./factor.md).
+Statistical arbitrage strategies run on the factor engine (`engine: factor`). You declare pairs, baskets or residual models through dedicated registration functions, and the runner handles rolling estimation, the state machine, target portfolios and the ledger. The registration functions live in `github.com/banbox/banbot/factor/strategies/statarb` (alias `fstatarb`) and take the registry first (`runner.Default()` is the process-wide one); `Params` still comes from `factor/runner`. Symbols and structure live in Go code; thresholds and windows live in YAML `params`. For the general `run_policy`, price stream, portfolio and result conventions see [Multi-factor and cross-sectional strategies](./factor.md).
 
 | Need | Registration | Notes |
 | --- | --- | --- |
-| Fixed two-leg spread regression | `runner.RegisterPairs` | Symbols are written in Go |
-| Periodically re-select pairs from a candidate pool | `runner.RegisterRollingPairs` | Symbols come from the YAML `pairs` |
-| 2 to 12-leg cointegration baskets | `runner.RegisterBaskets` / `RegisterBasketsParams` | Johansen or multivariate OLS weights |
-| Cross-sectional PCA / benchmark residual s-score | `runner.RegisterResidualStatArb` / `RegisterResidualStatArbParams` | Dollar-neutral and factor-beta-neutral |
+| Fixed two-leg spread regression | `fstatarb.RegisterPairs` | Symbols are written in Go |
+| Periodically re-select pairs from a candidate pool | `fstatarb.RegisterRollingPairs` | Symbols come from the YAML `pairs` |
+| 2 to 12-leg cointegration baskets | `fstatarb.RegisterBaskets` / `RegisterBasketsParams` | Johansen or multivariate OLS weights |
+| Cross-sectional PCA / benchmark residual s-score | `fstatarb.RegisterResidualStatArb` / `RegisterResidualStatArbParams` | Dollar-neutral and factor-beta-neutral |
 | Spot plus perpetual basis reversion (carry) | `RegisterPairs` + `SpreadModel: "ratio"` | Needs both a perpetual market and a spot market in `markets` |
 
 Runnable examples live in the banstrats repository: [examples/statarb](https://github.com/banbox/banstrats/tree/main/examples/statarb) and [examples/carry](https://github.com/banbox/banstrats/tree/main/examples/carry). The example thresholds are demonstration starting points; they are not optimized and imply no returns.
@@ -50,9 +50,9 @@ run_policy:
 
 ```go
 func init() {
-	if err := runner.RegisterPairs("SAPairsEthBtc", func(p *runner.Params) (runner.PairsSpec, error) {
-		return runner.PairsSpec{
-			Pairs:  []runner.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
+	if err := fstatarb.RegisterPairs(runner.Default(), "SAPairsEthBtc", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+		return fstatarb.PairsSpec{
+			Pairs:  []fstatarb.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
 			Window: p.Int("window", 120),
 			Band: statistics.BandConfig{
 				Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5),
@@ -120,8 +120,8 @@ No signal is produced until the window is full. If either leg of an open pair go
 No symbol literals: the YAML root `pairs` is the candidate pool, and pairs are re-selected periodically in a formation plus trading period scheme using only closed data:
 
 ```go
-runner.RegisterRollingPairs("SARollingPairs", func(p *runner.Params) (runner.RollingPairsSpec, error) {
-	return runner.RollingPairsSpec{
+fstatarb.RegisterRollingPairs(runner.Default(), "SARollingPairs", func(p *runner.Params) (fstatarb.RollingPairsSpec, error) {
+	return fstatarb.RollingPairsSpec{
 		FormationBars: p.Int("formation", 240),
 		ReselectBars:  p.Int("reselect", 120),
 		PairCount:     p.Int("pairCount", 4),
@@ -145,8 +145,8 @@ runner.RegisterRollingPairs("SARollingPairs", func(p *runner.Params) (runner.Rol
 ## Cointegration baskets: RegisterBaskets
 
 ```go
-runner.RegisterBasketsParams("SABasketJohansen", func(p *runner.Params) (runner.BasketsSpec, error) {
-	return runner.BasketsSpec{
+fstatarb.RegisterBasketsParams(runner.Default(), "SABasketJohansen", func(p *runner.Params) (fstatarb.BasketsSpec, error) {
+	return fstatarb.BasketsSpec{
 		Baskets: []runner.BasketDef{
 			{Name: "majors", Symbols: []string{"BTC/USDT:USDT", "ETH/USDT:USDT", "BNB/USDT:USDT"}},
 		},
@@ -167,8 +167,8 @@ Each basket has 2 to 12 distinct symbols. `WeightMethod` is `johansen` (first co
 Following Avellaneda and Lee (2010), systematic factors are extracted over the investable universe and an OU fit of each asset's cumulative residual yields a centered s-score:
 
 ```go
-runner.RegisterResidualStatArbParams("SAResidualPCA", func(p *runner.Params) (runner.ResidualStatArbSpec, error) {
-	return runner.ResidualStatArbSpec{
+fstatarb.RegisterResidualStatArbParams(runner.Default(), "SAResidualPCA", func(p *runner.Params) (fstatarb.ResidualStatArbSpec, error) {
+	return fstatarb.ResidualStatArbSpec{
 		FactorModel: "pca", NumFactors: p.Int("numFactors", 3),
 		Window: p.Int("window", 60), EntryS: 1.25, StopS: 3, MaxHoldBars: 48,
 		WeightMode: "inverse_sigma", MaxWeightPerAsset: 0.15,
@@ -186,9 +186,9 @@ runner.RegisterResidualStatArbParams("SAResidualPCA", func(p *runner.Params) (ru
 Spot and perpetual markets of one exchange can share a run. Configure two markets of the same venue under `markets` (a perpetual market with `type: linear` and a spot market with `type: spot`), list both spot `BTC/USDT` and perpetual `BTC/USDT:USDT` in `pairs`, and use `funding_policy: storage` (funding settles on the perpetual leg only; the spot leg has none):
 
 ```go
-runner.RegisterPairs("CarryBasis", func(p *runner.Params) (runner.PairsSpec, error) {
-	return runner.PairsSpec{
-		Pairs:       []runner.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
+fstatarb.RegisterPairs(runner.Default(), "CarryBasis", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+	return fstatarb.PairsSpec{
+		Pairs:       []fstatarb.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
 		Window:      p.Int("window", 168),
 		SpreadModel: "ratio",
 		Band: statistics.BandConfig{
