@@ -51,15 +51,21 @@ func NewMarkets() *cobra.Command {
 	return cmd
 }
 
-// CalendarPayload is the payload of `tool calendar`.
-type CalendarPayload struct {
+// CalendarList is the payload of `tool calendar` without --id/--sid.
+type CalendarList struct {
 	SchemaVersion int                      `json:"schema_version"`
 	Backend       string                   `json:"backend"`
-	Calendars     []readmodel.CalendarInfo `json:"calendars,omitempty"`
-	Calendar      *readmodel.CalendarInfo  `json:"calendar,omitempty"`
-	Days          []readmodel.CalendarDay  `json:"days,omitempty"`
+	Calendars     []readmodel.CalendarInfo `json:"calendars"`
+}
+
+// CalendarDetail is the payload of `tool calendar --id` or `--sid`.
+type CalendarDetail struct {
+	SchemaVersion int                     `json:"schema_version"`
+	Backend       string                  `json:"backend"`
+	Calendar      *readmodel.CalendarInfo `json:"calendar"`
+	Days          []readmodel.CalendarDay `json:"days"`
 	// Truncated is true when more days than --limit lie in the requested range.
-	Truncated bool `json:"truncated,omitempty"`
+	Truncated bool `json:"truncated"`
 }
 
 // NewCalendar is `tool calendar`: the stored calendars, or the sessions of one calendar (by id or by the sid of
@@ -82,7 +88,6 @@ func NewCalendar() *cobra.Command {
 			return nil, cmdkit.Fail("invalid_arguments", "Use either --id or --sid, non-negative dates and a limit from 1 to 5000.")
 		}
 		return cmdkit.QueryCatalog(cmd.Context(), &source, func(ctx context.Context, r *readmodel.Reader, _ *config.Config) (any, error) {
-			out := CalendarPayload{SchemaVersion: readmodel.SchemaVersion, Backend: r.Backend()}
 			if sid > 0 {
 				detail, err := r.GetInstrument(ctx, sid)
 				if err != nil {
@@ -95,8 +100,10 @@ func NewCalendar() *cobra.Command {
 			}
 			if id == "" {
 				list, err := r.ListCalendars(ctx)
-				out.Calendars = list
-				return out, err
+				if err != nil {
+					return nil, err
+				}
+				return CalendarList{SchemaVersion: readmodel.SchemaVersion, Backend: r.Backend(), Calendars: list}, nil
 			}
 			info, err := r.GetCalendar(ctx, id)
 			if err != nil {
@@ -115,24 +122,30 @@ func NewCalendar() *cobra.Command {
 			if err != nil {
 				return nil, err
 			}
+			out := CalendarDetail{SchemaVersion: readmodel.SchemaVersion, Backend: r.Backend(), Calendar: info, Days: days}
 			if len(days) > limit {
-				days, out.Truncated = days[:limit], true
+				out.Days, out.Truncated = days[:limit], true
 			}
-			out.Calendar, out.Days = info, days
 			return out, nil
 		})
 	})
 	return cmd
 }
 
-// RangesPayload is the payload of `tool ranges`.
-type RangesPayload struct {
+// CoverageList is the payload of `tool ranges`.
+type CoverageList struct {
 	SchemaVersion int                  `json:"schema_version"`
 	Backend       string               `json:"backend"`
-	Items         []readmodel.Coverage `json:"items,omitempty"`
-	Total         int                  `json:"total,omitempty"`
-	Next          string               `json:"next,omitempty"`
-	Segments      []readmodel.Segment  `json:"segments,omitempty"`
+	Items         []readmodel.Coverage `json:"items"`
+	Total         int                  `json:"total"`
+	Next          string               `json:"next"`
+}
+
+// SegmentList is the payload of `tool ranges --segments`.
+type SegmentList struct {
+	SchemaVersion int                 `json:"schema_version"`
+	Backend       string              `json:"backend"`
+	Segments      []readmodel.Segment `json:"segments"`
 }
 
 // NewRanges is `tool ranges`: the stored coverage of series, or every stored span of one instrument.
@@ -164,21 +177,18 @@ func NewRanges() *cobra.Command {
 			return nil, cmdkit.Fail("invalid_arguments", "Specify a non-negative sid (required with --segments) and a limit from 1 to 500.")
 		}
 		return cmdkit.QueryCatalog(cmd.Context(), &source, func(ctx context.Context, r *readmodel.Reader, _ *config.Config) (any, error) {
-			out := RangesPayload{SchemaVersion: readmodel.SchemaVersion, Backend: r.Backend()}
 			if segments {
 				list, err := r.ListSegments(ctx, query.Sid, query.Table, query.Timeframe)
 				if err != nil {
 					return nil, err
 				}
-				out.Segments = list
-				return out, nil
+				return SegmentList{SchemaVersion: readmodel.SchemaVersion, Backend: r.Backend(), Segments: list}, nil
 			}
 			page, err := r.ListCoverage(ctx, query)
 			if err != nil {
 				return nil, readError(err)
 			}
-			out.Items, out.Total, out.Next = page.Items, page.Total, page.Next
-			return out, nil
+			return CoverageList{SchemaVersion: readmodel.SchemaVersion, Backend: r.Backend(), Items: page.Items, Total: page.Total, Next: page.Next}, nil
 		})
 	})
 	return cmd

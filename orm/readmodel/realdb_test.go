@@ -12,14 +12,10 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg/calendarsync"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/calendarstore"
-	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/readmodel"
-	"github.com/banbox/banbot/orm/series"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/readmodel/readmodeltest"
 	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
@@ -31,11 +27,6 @@ func TestRealDBTimescaleReadModel(t *testing.T) {
 	realDBReadModel(t, ormtest.RealDBPgEnv, "timescale")
 }
 
-type seeded struct {
-	scope, calendarID string
-	sids              map[string]int32 // symbol -> sid
-}
-
 // realDBReadModel seeds a run-unique scope through the write paths of the runtime, then reads it back through
 // the read model twice: with the handle of the writing storage and with the direct read-only connection the
 // CLI uses. Both must give the same answers on both backends.
@@ -43,7 +34,7 @@ func realDBReadModel(t *testing.T, env, dbType string) {
 	st, dataDir := storagetest.RealDBOpen(t, env, dbType)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	seed := seedRun(ctx, t, st, dataDir)
+	seed := readmodeltest.Seed(ctx, t, st, dataDir)
 
 	q, conn, err := st.Conn(ctx)
 	if err != nil {
@@ -101,70 +92,6 @@ func TestConnectRejectsBadOptions(t *testing.T) {
 	}
 }
 
-func seedRun(ctx context.Context, t *testing.T, st *storage.Storage, dataDir string) *seeded {
-	t.Helper()
-	run := ormtest.RealDBRunID()
-	seed := &seeded{scope: "rm" + run, calendarID: "cal" + run, sids: map[string]int32{}}
-	allocator := catalog.NewSIDAllocatorForStorage(st.Identity(), dataDir)
-	cat := catalog.NewCatalogWithStorage(st, allocator, seed.scope)
-	if err := catalog.BindExSymbolRecoveryDir(cat, dataDir); err != nil {
-		t.Fatal(err)
-	}
-	wq, conn, err := cat.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Release()
-
-	var adds []*orm.Instrument
-	for _, fx := range ormtest.InstrumentFixtures() {
-		ins, err := orm.NewInstrument(fx.Venue, fx.Info, fx.Market)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ins.Scope = seed.scope
-		if ins.Symbol == "600519.SH" {
-			ins.CalendarID = seed.calendarID
-		}
-		adds = append(adds, ins)
-	}
-	if err := cat.EnsureInstruments(ctx, adds); err != nil {
-		t.Fatalf("EnsureInstruments: %v", err)
-	}
-	for _, ins := range adds {
-		seed.sids[ins.Symbol] = cat.Get(seed.scope, ins.Symbol).ID
-	}
-	stock := seed.sids["600519.SH"]
-	cq := catalog.On(wq).WithCatalog(cat)
-	if err := cq.SaveAliases(ctx, []*orm.SymbolAlias{{Sid: stock, Source: "src" + run, RawID: "RAW" + run, StartMs: 0}}); err != nil {
-		t.Fatalf("SaveAliases: %v", err)
-	}
-
-	sq := series.On(wq)
-	for _, span := range []struct {
-		table, tf   string
-		start, stop int64
-		has         bool
-	}{{"bar_stock_1d", "1d", 1_000_000, 5_000_000, true}, {"bar_stock_1d", "1d", 5_000_000, 6_000_000, false}, {"bar_stock_1h", "1h", 0, 3_600_000, true}} {
-		if err := sq.UpdateSRanges(ctx, stock, span.table, span.tf, span.start, span.stop, span.has); err != nil {
-			t.Fatalf("UpdateSRanges: %v", err)
-		}
-	}
-
-	day := func(date int32, startMs int64) calendar.Day {
-		return calendar.Day{Date: date, Sessions: []calendar.Session{{Kind: calendar.KindRegular, Start: startMs, End: startMs + 3_600_000}}}
-	}
-	base := time.Date(2026, 1, 5, 1, 30, 0, 0, time.UTC).UnixMilli()
-	_, saveErr := calendarstore.On(wq).SaveCalendar(ctx, &calendarsync.CalendarUpdate{
-		ID: seed.calendarID, TZ: "Asia/Shanghai", Source: calendarsync.CalendarSourceProvider, From: 20260105, To: 20260109,
-		Days: []calendar.Day{day(20260105, base), day(20260106, base+86_400_000), day(20260108, base+3*86_400_000)},
-	})
-	if saveErr != nil {
-		t.Fatalf("SaveCalendar: %v", saveErr)
-	}
-	return seed
-}
-
 // eventually retries a read until it holds: QuestDB applies WAL writes asynchronously.
 func eventually(t *testing.T, what string, check func() error) {
 	t.Helper()
@@ -181,14 +108,14 @@ func eventually(t *testing.T, what string, check func() error) {
 	}
 }
 
-func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, seed *seeded) {
+func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, seed *readmodeltest.Seeded) {
 	t.Helper()
-	all, err := r.SearchInstruments(ctx, readmodel.InstrumentQuery{Scopes: []string{seed.scope}})
+	all, err := r.SearchInstruments(ctx, readmodel.InstrumentQuery{Scopes: []string{seed.Scope}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if all.Total != len(seed.sids) || len(all.Items) != len(seed.sids) || all.Next != "" {
-		t.Fatalf("scope search: total %d items %d next %q, want %d", all.Total, len(all.Items), all.Next, len(seed.sids))
+	if all.Total != len(seed.Sids) || len(all.Items) != len(seed.Sids) || all.Next != "" {
+		t.Fatalf("scope search: total %d items %d next %q, want %d", all.Total, len(all.Items), all.Next, len(seed.Sids))
 	}
 	if !slices.IsSortedFunc(all.Items, func(a, b readmodel.Instrument) int { return int(a.Sid) - int(b.Sid) }) {
 		t.Fatalf("items are not ordered by sid: %+v", all.Items)
@@ -197,11 +124,11 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 	var walked []int32
 	cursor := ""
 	for pages := 0; ; pages++ {
-		page, err := r.SearchInstruments(ctx, readmodel.InstrumentQuery{Scopes: []string{seed.scope}, Cursor: cursor, Limit: 2})
+		page, err := r.SearchInstruments(ctx, readmodel.InstrumentQuery{Scopes: []string{seed.Scope}, Cursor: cursor, Limit: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if page.Total != len(seed.sids) || len(page.Items) > 2 || pages > len(seed.sids) {
+		if page.Total != len(seed.Sids) || len(page.Items) > 2 || pages > len(seed.Sids) {
 			t.Fatalf("page %d: %+v", pages, page)
 		}
 		for _, it := range page.Items {
@@ -211,21 +138,21 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 			break
 		}
 	}
-	if len(walked) != len(seed.sids) {
-		t.Fatalf("pagination walked %v, want %d instruments", walked, len(seed.sids))
+	if len(walked) != len(seed.Sids) {
+		t.Fatalf("pagination walked %v, want %d instruments", walked, len(seed.Sids))
 	}
-	stock := seed.sids["600519.SH"]
+	stock := seed.Sids["600519.SH"]
 	for name, q := range map[string]readmodel.InstrumentQuery{
-		"asset":   {Scopes: []string{seed.scope}, Assets: []string{"stock"}, Keyword: "6005"},
-		"kind":    {Scopes: []string{seed.scope}, Kinds: []string{orm.KindSpot}, Assets: []string{"stock"}, Keyword: "519"},
-		"keyword": {Scopes: []string{seed.scope}, Keyword: "rAw"},
+		"asset":   {Scopes: []string{seed.Scope}, Assets: []string{"stock"}, Keyword: "6005"},
+		"kind":    {Scopes: []string{seed.Scope}, Kinds: []string{orm.KindSpot}, Assets: []string{"stock"}, Keyword: "519"},
+		"keyword": {Scopes: []string{seed.Scope}, Keyword: "rAw"},
 	} {
 		page, err := r.SearchInstruments(ctx, q)
 		if err != nil || page.Total == 0 || !slices.ContainsFunc(page.Items, func(i readmodel.Instrument) bool { return i.Sid == stock }) {
 			t.Fatalf("%s search: %+v err=%v, want sid %d", name, page, err, stock)
 		}
 	}
-	market, err := readmodel.NewMarketFilter("rm", &config.MarketConfig{Venue: seed.scope, Asset: []string{"stock"}})
+	market, err := readmodel.NewMarketFilter("rm", &config.MarketConfig{Venue: seed.Scope, Asset: []string{"stock"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,12 +161,12 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 		t.Fatalf("market search: %+v err=%v", byMarket, err)
 	}
 	for _, it := range byMarket.Items {
-		if it.Scope != seed.scope || it.Asset != "stock" {
+		if it.Scope != seed.Scope || it.Asset != "stock" {
 			t.Fatalf("market filter leaked %+v", it)
 		}
 	}
 	detail, err := r.GetInstrument(ctx, stock)
-	if err != nil || detail == nil || detail.Symbol != "600519.SH" || detail.CalendarID != seed.calendarID || len(detail.Aliases) != 1 {
+	if err != nil || detail == nil || detail.Symbol != "600519.SH" || detail.CalendarID != seed.CalendarID || len(detail.Aliases) != 1 {
 		t.Fatalf("detail = %+v err=%v", detail, err)
 	}
 	if missing, err := r.GetInstrument(ctx, 2_000_000_000); err != nil || missing != nil {
@@ -249,14 +176,14 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 		t.Fatalf("bogus cursor error = %v", err)
 	}
 	scopes, err := r.ListScopes(ctx)
-	if err != nil || !slices.ContainsFunc(scopes, func(s readmodel.ScopeSummary) bool { return s.Scope == seed.scope && s.Instruments == len(seed.sids) }) {
+	if err != nil || !slices.ContainsFunc(scopes, func(s readmodel.ScopeSummary) bool { return s.Scope == seed.Scope && s.Instruments == len(seed.Sids) }) {
 		t.Fatalf("scopes = %+v err=%v", scopes, err)
 	}
 }
 
-func checkCoverage(ctx context.Context, t *testing.T, r *readmodel.Reader, seed *seeded) {
+func checkCoverage(ctx context.Context, t *testing.T, r *readmodel.Reader, seed *readmodeltest.Seeded) {
 	t.Helper()
-	stock := seed.sids["600519.SH"]
+	stock := seed.Sids["600519.SH"]
 	eventually(t, "coverage", func() error {
 		page, err := r.ListCoverage(ctx, readmodel.RangeQuery{Sid: stock})
 		if err != nil {
@@ -291,10 +218,10 @@ func checkCoverage(ctx context.Context, t *testing.T, r *readmodel.Reader, seed 
 	}
 }
 
-func checkCalendar(ctx context.Context, t *testing.T, r *readmodel.Reader, seed *seeded) {
+func checkCalendar(ctx context.Context, t *testing.T, r *readmodel.Reader, seed *readmodeltest.Seeded) {
 	t.Helper()
 	eventually(t, "calendar", func() error {
-		info, err := r.GetCalendar(ctx, seed.calendarID)
+		info, err := r.GetCalendar(ctx, seed.CalendarID)
 		if err != nil || info == nil {
 			return fmt.Errorf("calendar = %+v err=%v", info, err)
 		}
@@ -304,10 +231,10 @@ func checkCalendar(ctx context.Context, t *testing.T, r *readmodel.Reader, seed 
 		return nil
 	})
 	list, err := r.ListCalendars(ctx)
-	if err != nil || !slices.ContainsFunc(list, func(c readmodel.CalendarInfo) bool { return c.ID == seed.calendarID }) {
+	if err != nil || !slices.ContainsFunc(list, func(c readmodel.CalendarInfo) bool { return c.ID == seed.CalendarID }) {
 		t.Fatalf("calendars = %+v err=%v", list, err)
 	}
-	days, err := r.CalendarDays(ctx, seed.calendarID, 20260105, 20260109)
+	days, err := r.CalendarDays(ctx, seed.CalendarID, 20260105, 20260109)
 	if err != nil || len(days) != 3 {
 		t.Fatalf("days = %+v err=%v", days, err)
 	}
@@ -315,29 +242,29 @@ func checkCalendar(ctx context.Context, t *testing.T, r *readmodel.Reader, seed 
 		days[0].Sessions[0].Kind != calendar.KindRegular || days[0].Sessions[0].EndMs-days[0].Sessions[0].StartMs != 3_600_000 {
 		t.Fatalf("day payload = %+v", days)
 	}
-	if info, err := r.GetCalendar(ctx, "nope"+seed.calendarID); err != nil || info != nil {
+	if info, err := r.GetCalendar(ctx, "nope"+seed.CalendarID); err != nil || info != nil {
 		t.Fatalf("unknown calendar = %+v err=%v", info, err)
 	}
 }
 
-func checkSIDs(ctx context.Context, t *testing.T, r *readmodel.Reader, seed *seeded) {
+func checkSIDs(ctx context.Context, t *testing.T, r *readmodel.Reader, seed *readmodeltest.Seeded) {
 	t.Helper()
-	mapping, err := r.ExportSIDs(ctx, seed.scope)
-	if err != nil || mapping.Count != len(seed.sids) || mapping.Source != readmodel.SIDSourceInstrument {
+	mapping, err := r.ExportSIDs(ctx, seed.Scope)
+	if err != nil || mapping.Count != len(seed.Sids) || mapping.Source != readmodel.SIDSourceInstrument {
 		t.Fatalf("export = %+v err=%v", mapping, err)
 	}
 	for _, e := range mapping.Items {
-		if e.Scope != seed.scope || seed.sids[e.Symbol] != e.Sid {
-			t.Fatalf("entry %+v, want sid %d", e, seed.sids[e.Symbol])
+		if e.Scope != seed.Scope || seed.Sids[e.Symbol] != e.Sid {
+			t.Fatalf("entry %+v, want sid %d", e, seed.Sids[e.Symbol])
 		}
 	}
 	res, err := r.VerifySIDs(ctx, mapping.Items)
-	if err != nil || !res.OK || res.Matched != len(seed.sids) || res.Extra != 0 {
+	if err != nil || !res.OK || res.Matched != len(seed.Sids) || res.Extra != 0 {
 		t.Fatalf("verify own export = %+v err=%v", res, err)
 	}
 	changed := slices.Clone(mapping.Items)
 	changed[0].Sid += 1_000_000
-	changed = append(changed, readmodel.SIDEntry{Scope: seed.scope, Symbol: "NOPE", Sid: changed[1].Sid})
+	changed = append(changed, readmodel.SIDEntry{Scope: seed.Scope, Symbol: "NOPE", Sid: changed[1].Sid})
 	res, err = r.VerifySIDs(ctx, changed)
 	if err != nil || res.OK || len(res.Conflicts) != 1 || len(res.Missing) != 1 || len(res.Taken) != 1 {
 		t.Fatalf("verify changed = %+v err=%v", res, err)
