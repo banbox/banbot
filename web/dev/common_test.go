@@ -29,7 +29,7 @@ run_policy:
 
 func newTestDevServer(dataDir string) *DevServer {
 	return newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "")},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dataDir, "")},
 	}})
 }
 

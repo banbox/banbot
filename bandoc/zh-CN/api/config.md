@@ -1,6 +1,6 @@
 # config 包
 
-配置文件的用户操作见[配置指南](../guide/configuration.md)。嵌入程序推荐通过 `LoadRunSpec` 加载统一配置，再按引擎装配；运行中的任务只读取自己的 `config.Snapshot`（依赖中为 `deps.Config`），不读取 config 包级变量。
+配置文件的用户操作见[配置指南](../guide/configuration.md)。嵌入程序推荐通过 `LoadSpec` 加载统一配置，再按引擎装配；运行中的任务只读取自己的 `config.Spec`（依赖中为 `deps.Config`），不读取 config 包级变量。
 
 ## 读取统一配置
 
@@ -9,7 +9,7 @@ args := &config.CmdArgs{
     DataDir: "/path/to/data",
     Configs: config.ArrString{"experiment.yml"},
 }
-spec, err := config.LoadRunSpec(args, false)
+spec, err := config.LoadSpec(args, false)
 if err != nil {
     return err
 }
@@ -20,35 +20,35 @@ if yamlErr != nil {
 _ = effective
 ```
 
-`LoadRunSpec(args *CmdArgs, showLog bool) (*RunSpec, *errs.Error)` 读取默认文件、显式文件、内联 YAML 和显式 CLI 覆盖。`LoadUnifiedConfigs(paths []string, showLog bool)` 适合加载已知 YAML 文件列表；它不代替 CLI 分层和任务装配。普通读取不会迁移、备份或写回用户文件。
+`LoadSpec(args *CmdArgs, showLog bool) (*Spec, *errs.Error)` 读取默认文件、显式文件、内联 YAML 和显式 CLI 覆盖。`LoadRaw` 返回校验前的合并 YAML 树及每个键的来源（`Raw.Spec()` 校验并冻结）；`ParseSpec(data, path)`、`ParseSpecFiles(paths, showLog)` 不带 CLI 参数解析文档。普通读取不会迁移、备份或写回用户文件。未知配置键报错并给出最接近的已知键；以 `x-` 开头的根键被忽略（用于 YAML 锚点）。
 
 | 类型 | 使用约定 |
 | --- | --- |
 | `CmdArgs` | CLI 输入，含 `Configs`、`ConfigData`、`DataDir`、`NoDefault`、时间/标的及优化参数；字段存在不表示每个子命令都绑定相应 flag |
-| `UnifiedConfig` | `Root *Config` 保存公共根字段；唯一策略列表在 `RunPolicy []*PolicyV2`，而不是 `Root.RunPolicy` |
-| `PolicyV2` | 内嵌 `*RunPolicyConfig`，另含 `Engine`、`ID`、`Account`、`CapitalWeight *float64`、`Factor`、`ExplicitEngine` |
-| `RunPolicyConfig` | 时序名称、`Markets`（运行的市场标签，空为全部市场）、周期、`refine_tf`、方向、pairs、`Universe`、`Roll`、`Params map[string]float64`、`PairParams` 及开单/筛选参数；`Def` / `DefInt` 声明搜索参数，`PairDup(market, symbol)` 返回带单个品种参数的策略（`pair_params` 的键为 `market@symbol` 或品种代码） |
-| `RunSpec` | 保留合并结果、字段来源和路径基准；导出配置/来源方法返回副本 |
-| `Snapshot` | 任务只读配置及显式目录，`View()` 只读，`Clone()` 复制可变容器 |
+| `Raw` | 分层 YAML 合并出的一棵树，保留每个键的来源（文件 / 内联 / CLI / 环境变量 / 默认）；`Spec()` 校验它 |
+| `Config` | 类型化的配置主体。`Policies []*RunPolicyConfig` 是唯一策略列表，`Policies[i].Engine` 选择引擎，`TimeSeriesPolicies()` / `PoliciesOf(engine)` 过滤；键、枚举、范围、默认值与文档由结构体 tag（`yaml`、`schema`、`doc`）声明 |
+| `RunPolicyConfig` | 策略名、`Engine`（`time_series` 默认 / `factor`）、`StrategyID`、`Account`、`CapitalWeight`、`Factor`（因子引擎键）、`Markets`（运行的市场标签，空为全部市场）、周期、`refine_tf`、方向、pairs、`Universe`、`Roll`、`Params map[string]float64`、`PairParams` 及开单/筛选参数；`Def` / `DefInt` 声明搜索参数，`PairDup(market, symbol)` 返回带单个品种参数的策略（`pair_params` 的键为 `market@symbol` 或品种代码） |
+| `Spec` | 一次运行经校验并冻结的配置：`View() *Config`（共享只读）、字段来源、内容哈希、目录与展示时区。引擎与 Runtime 都持有 `*Spec`，需要改动时派生新的 |
 
 `CmdArgs.ExplicitFlags` 标记调用方真正传入的 flag；直接以 Go 构造参数时，如需用零值/空值覆盖 YAML，也要提供相应标记。`RawPairs`、`RawTimeFrames` 为逗号分隔的 CLI 原文，对应解析后的 `Pairs`、`TimeFrames`。
 
-## RunSpec API
+## Spec API
 
 | API | 结果/用途 |
 | --- | --- |
-| `Config() *UnifiedConfig` | 返回统一配置副本 |
+| `View() *Config` | 只读配置；不得经它写入（`internal/archtest` 会拒绝） |
+| `Derive(change func(*Config)) *Spec` / `DeriveForRun` / `WithDirs` / `Clone` | 对深拷贝施加改动后得到新 Spec；`DeriveForRun` 还会去掉 `api_server`、`rpc_channels`、`mail` |
 | `Engines() []string` | 当前策略所需引擎 |
-| `Origin(field) (FieldOrigin, bool)` / `Origins()` | 字段来源，包含 `Source`、`Kind` |
+| `Origin(field) (FieldOrigin, bool)` / `Origins()` | 字段来源，包含 `Source`、`Kind`（`file`、`inline`、`cli`、`default`）与 `Env`（值来自 `${VAR}`） |
 | `EffectiveYAML(redact bool) ([]byte, error)` | 生效 YAML；true 时脱敏，高级路径解析为可独立加载的输出 |
 | `Hash() (string, error)` | 生效配置身份哈希 |
 | `ResolvePath(field string) (string, error)` | 按最终字段来源文件解析相对路径；`@` / `$` 依赖数据目录，`:memory:` 保留原义 |
-| `WithExecutionMode(mode, source string) *RunSpec` | 返回记录执行模式覆盖及来源的新副本 |
-| `RuntimeSnapshot() (*Snapshot, *errs.Error)` | 归一化公共配置并仅投影时序策略；不执行因子任务 |
+| `WithExecutionMode(mode, source string) *Spec` | 返回记录执行模式覆盖及来源的新副本 |
+| `ForRuntime() (*Spec, *errs.Error)` | 补齐声明的默认值，按 banexg 注册表校验市场、场所与账户，并准备时序策略；因子策略原样保留 |
 
 例如 `spec.ResolvePath("data.archive")` 按实际提供该字段的文件定位。内联/CLI 层按数据目录定位；没有目录时使用当前工作目录。缺少字段、路径为空或缺少必要基准时返回错误。
 
-`LoadRuntimeSnapshot(args *CmdArgs)` 保留时序加载入口。`UnifiedConfig.TimeSeriesConfig()` 是受限的旧配置投影：拒绝因子、高级覆盖及新账户/身份/预算字段；不要把它当成统一引擎入口。
+`LoadRuntimeSpec(args *CmdArgs)` 按进程数据目录加载并返回归一化后的 Spec。`Config.CheckTimeSeriesOnly()` 是仅时序工具（优化器）的守卫：拒绝因子策略、`data`/`execution` 覆盖及 `capital_weight` / `account` / `id` 字段。
 
 ## 配置结构与验证
 
@@ -115,7 +115,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 | `GetConfig(args, showLog)` / `ParseConfig(path)` / `ParseConfigs(paths, showLog)` | 返回旧时序 `Config`；不支持统一 factor/mixed 分派 |
 | `GetDataDir()` / `GetDataDirSafe()` | 旧全局数据目录访问；前者无目录时 panic（提示需 `BanDataDir` 或 `-datadir`），后者允许返回空字符串 |
 | `ResolveDataDir(explicit)` / `GetStratDir()` | 前者显式值优先于 `BanDataDir`，后者读取 `BanStratDir` |
-| `ParsePath(path)` | 旧数据目录前缀路径解析；新字段使用 `RunSpec.ResolvePath` |
+| `ParsePath(path)` | 旧数据目录前缀路径解析；新字段使用 `Spec.ResolvePath` |
 | `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | 导出配置为 YAML / 返回屏蔽了凭据、场所参数等敏感信息的副本 |
 | `ParseTimeRange(raw)` | 返回起止毫秒时间戳和 error |
 | `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | 数据导出配置 / 把已保存的策略性能加载到指定任务状态 |

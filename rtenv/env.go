@@ -24,7 +24,7 @@ type Env struct {
 	// Clock is the runtime's real or simulated time.
 	Clock *btime.ClockState
 	// Config is the runtime's immutable configuration snapshot.
-	Config *config.Snapshot
+	Config *config.Spec
 	// Symbols is the instrument catalog, bound to Markets.
 	Symbols *orm.Catalog
 	// Storage is the explicit database handle set.
@@ -94,5 +94,5 @@ func (e *Env) DataDir() string {
 	if e == nil || e.Config == nil {
 		return ""
 	}
-	return e.Config.DataDir
+	return e.Config.DataDir()
 }

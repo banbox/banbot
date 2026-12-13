@@ -47,18 +47,18 @@ func newOptSettings(args *config.CmdArgs) (optSettings, *errs.Error) {
 type optRun struct {
 	args     *config.CmdArgs
 	set      optSettings
-	snapshot *config.Snapshot
+	snapshot *config.Spec
 	runner   *TrialRunner
 	slots    chan struct{}
 	// eval evaluates policies as one trial; nil runs a back-test on the runner (runBTOnce). Tests replace it.
-	eval func(snapshot *config.Snapshot, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error)
+	eval func(snapshot *config.Spec, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error)
 }
 
-func newOptRun(args *config.CmdArgs, set optSettings, snapshot *config.Snapshot, runner *TrialRunner) *optRun {
+func newOptRun(args *config.CmdArgs, set optSettings, snapshot *config.Spec, runner *TrialRunner) *optRun {
 	return &optRun{args: args, set: set, snapshot: snapshot, runner: runner, slots: make(chan struct{}, runner.Parallel())}
 }
 
-func RunOptimize(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) *errs.Error {
+func RunOptimize(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
 	if args.OutPath == "" {
 		log.Warn("-out is required")
 		return nil
@@ -78,7 +78,7 @@ func RunOptimize(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialR
 	return nil
 }
 
-func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Snapshot, runner *TrialRunner, minScore float64) (string, *errs.Error) {
+func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Spec, runner *TrialRunner, minScore float64) (string, *errs.Error) {
 	var err *errs.Error
 	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || runner == nil {
 		return "", errs.NewMsg(errs.CodeParamInvalid, "optimization requires a runtime snapshot and trial runner")
@@ -95,7 +95,7 @@ func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Snapsho
 	run := newOptRun(args, set, snapshot, runner)
 	var logOuts []string
 	var sourceHints map[string]*config.RunPolicyConfig
-	groups := clonePolicies(cfg.RunPolicy)
+	groups := clonePolicies(cfg.TimeSeriesPolicies())
 	inFlight := min(max(args.Concur, 1), len(groups))
 	if inFlight <= 1 {
 		logOuts = append(logOuts, args.OutPath)
@@ -424,7 +424,7 @@ tell the results in the order they were asked, so a run is deterministic for a g
 对策略任务执行优化，支持bayes/tpe/cames等
 调用此方法前传入当前策略与其运行时快照
 */
-func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapshot, flog *optLog) (int, *errs.Error) {
+func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, flog *optLog) (int, *errs.Error) {
 	method, picker, rounds := o.args.Sampler, o.args.Picker, o.args.OptRounds
 	title := pol.Key()
 	// 重置PairParams，避免影响传入参数
@@ -558,7 +558,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapsho
 }
 
 // evaluate runs the jobs, each on its own goroutine holding one slot of the run. A single job runs inline.
-func (o *optRun) evaluate(jobs []trialJob, snapshot *config.Snapshot, detailDir string) []trialOutcome {
+func (o *optRun) evaluate(jobs []trialJob, snapshot *config.Spec, detailDir string) []trialOutcome {
 	outcomes := make([]trialOutcome, len(jobs))
 	one := func(i int) {
 		defer func() {
@@ -595,7 +595,7 @@ func (o *optRun) evaluate(jobs []trialJob, snapshot *config.Snapshot, detailDir 
 	return outcomes
 }
 
-func (o *optRun) runTrial(snapshot *config.Snapshot, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) {
+func (o *optRun) runTrial(snapshot *config.Spec, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) {
 	if o.eval != nil {
 		return o.eval(snapshot, policies)
 	}
@@ -603,7 +603,7 @@ func (o *optRun) runTrial(snapshot *config.Snapshot, policies []*config.RunPolic
 }
 
 // runBTOnce evaluates the policies as one trial over the snapshot's time range and pairs.
-func runBTOnce(runner *TrialRunner, snapshot *config.Snapshot, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) {
+func runBTOnce(runner *TrialRunner, snapshot *config.Spec, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) {
 	runSnapshot := deriveBacktestSnapshotForPolicies(snapshot, policies)
 	if runSnapshot == nil || runner == nil {
 		return nil, 0, errs.NewMsg(errs.CodeParamInvalid, "optimization trial requires a runtime snapshot and trial runner")

@@ -47,17 +47,17 @@ var OnCloseFails = []string{OnCloseFailHold, OnCloseFailRetryNextSession}
 // RollConfig is `markets.<label>.roll`.
 type RollConfig struct {
 	// Rule: lead (default), calendar or venue, see orm.RollRule.
-	Rule string `yaml:"rule,omitempty" mapstructure:"rule"`
+	Rule string `yaml:"rule,omitempty" mapstructure:"rule" schema:"enum=lead|calendar|venue hint" doc:"How the roll table is derived: lead, calendar or venue." doc_zh:"换月表推导规则"`
 	// Rank: 1 = dominant / front contract (default), 2 = second dominant / second nearest, ...
-	Rank int `yaml:"rank,omitempty" mapstructure:"rank"`
+	Rank int `yaml:"rank,omitempty" mapstructure:"rank" schema:"min=0" doc:"Contract rank to follow." doc_zh:"跟踪的合约序号"`
 	// LeadDays: trading days another contract must lead in both volume and open interest before the switch
 	// (default 1).
-	LeadDays int `yaml:"lead_days,omitempty" mapstructure:"lead_days"`
+	LeadDays int `yaml:"lead_days,omitempty" mapstructure:"lead_days" schema:"min=0" doc:"Days before expiry the roll happens (lead rule)." doc_zh:"到期前多少天换月"`
 	// ExpiryDays > 0 also rolls N trading days before the held contract's expiry.
-	ExpiryDays int `yaml:"expiry_days,omitempty" mapstructure:"expiry_days"`
+	ExpiryDays int `yaml:"expiry_days,omitempty" mapstructure:"expiry_days" schema:"min=0" doc:"Days before expiry positions are closed." doc_zh:"到期前多少天平仓"`
 	// GuardDays is the expiry safety net: a position still open in a contract GuardDays trading days before its
 	// expiry or later is closed (never left to physical delivery). 0 = DefaultGuardDays, negative = off.
-	GuardDays int `yaml:"guard_days,omitempty" mapstructure:"guard_days"`
+	GuardDays int `yaml:"guard_days,omitempty" mapstructure:"guard_days" doc:"Guard window in days." doc_zh:"保护窗口天数"`
 	// CloseRetryBars: the close of the old contract at a roll is attempted on the roll bar and, while the old
 	// contract cannot take it (locked against the closing side at a price limit, suspended, outside a tradable
 	// session, or refused by the venue for a reason that can pass), on each following bar of the series' timeframe,
@@ -66,9 +66,9 @@ type RollConfig struct {
 	// EvtOrderRejected roll_close_deferred). Live and dry-run: the attempt is sent to the venue unless the known
 	// price limits, status and session already say it cannot fill; when the bound is exhausted OnCloseFail decides.
 	// 0 = DefaultCloseRetryBars (5), negative = no retry (the first failed attempt is the last).
-	CloseRetryBars int `yaml:"close_retry_bars,omitempty" mapstructure:"close_retry_bars"`
+	CloseRetryBars int `yaml:"close_retry_bars,omitempty" mapstructure:"close_retry_bars" doc:"Bars between close retries." doc_zh:"平仓重试间隔 bar 数"`
 	// OnCloseFail (live and dry-run only): OnCloseFailHold (default) or OnCloseFailRetryNextSession.
-	OnCloseFail string `yaml:"on_close_fail,omitempty" mapstructure:"on_close_fail"`
+	OnCloseFail string `yaml:"on_close_fail,omitempty" mapstructure:"on_close_fail" doc:"Behavior when closing fails." doc_zh:"平仓失败时的处理"`
 }
 
 // CloseRetries returns the effective number of retry bars after the roll bar.

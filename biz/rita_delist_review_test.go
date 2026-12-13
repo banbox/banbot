@@ -24,7 +24,7 @@ func TestRitaDelistExitTimestampAndFunding(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
 	state.SetEnv(core.EnvDryRun)
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
+	cfg := config.NewSpecWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: 10, BTGapBars: 3, BTGapMinHours: 48, BTFundingApr: 10}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
 		Env:            &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear)},
@@ -96,7 +96,7 @@ func TestDelistSweepInRun(t *testing.T) {
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
 	state.SetEnv(core.EnvDryRun)
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
+	cfg := config.NewSpecWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: 10, BTGapBars: 3, BTGapMinHours: 48, BTFundingApr: 10}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
 		Env:            &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear)},

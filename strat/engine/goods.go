@@ -57,7 +57,7 @@ func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbo
 	polTFs := make(map[string]int)
 	var policies []*config.RunPolicyConfig
 	if cfg != nil {
-		policies = cfg.RunPolicy
+		policies = cfg.TimeSeriesPolicies()
 	}
 	for _, pol := range policies {
 		stgy := strategyState.NewStrategy(pol)
@@ -328,7 +328,7 @@ func allAllowTFsForStateChecked(strategyState *State, cfg *config.Config) ([]str
 	var policies []*config.RunPolicyConfig
 	if cfg != nil {
 		runTimeframes = cfg.RunTimeframes
-		policies = cfg.RunPolicy
+		policies = cfg.TimeSeriesPolicies()
 	}
 	var groups = [][]string{runTimeframes}
 	for _, pol := range policies {

@@ -268,8 +268,6 @@ func (s *StratJob) effectiveMaxLeverage(req *EnterReq) float64 {
 	cfg, book := s.runtimeConfigAndAccounts()
 	accName := s.effectiveAccountKey()
 	if cfg != nil {
-		book.RLock()
-		defer book.RUnlock()
 		accounts := book.Map()
 		if accounts == nil {
 			accounts = cfg.Accounts
@@ -301,8 +299,6 @@ func (s *StratJob) MarginMode() string {
 	if cfg == nil {
 		return config.MarginCross
 	}
-	book.RLock()
-	defer book.RUnlock()
 	accounts := book.Map()
 	if accounts == nil {
 		accounts = cfg.Accounts
@@ -317,8 +313,6 @@ func (s *StratJob) maxStakeAmount() float64 {
 	cfg, book := s.runtimeConfigAndAccounts()
 	accName := s.effectiveAccountKey()
 	if cfg != nil {
-		book.RLock()
-		defer book.RUnlock()
 		accounts := book.Map()
 		if accounts == nil {
 			accounts = cfg.Accounts

@@ -31,7 +31,7 @@ func (s *DevServer) backtestPreflightInspection(ctx context.Context, args *prefl
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
+	spec, specErr := config.LoadSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
 	if specErr != nil {
 		return nil, specErr
 	}

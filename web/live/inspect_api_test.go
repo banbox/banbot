@@ -110,7 +110,7 @@ func inspectTestApp(t *testing.T, defaultAccount string, roles map[string]string
 	const secret = "inspect-api-test"
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = defaultAccount
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 			{Username: "observer", AccRoles: roles},

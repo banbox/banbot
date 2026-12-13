@@ -145,13 +145,15 @@ func CollectTask(rootDir, relPath string) (*ormu.Task, error) {
 		return nil, nil
 	}
 
-	cfg, err2 := config.GetConfig(&config.CmdArgs{
+	spec, warnings, err2 := config.LoadStored(&config.CmdArgs{
 		Configs:   []string{filepath.Join(btDir, "config.yml")},
 		NoDefault: true,
-	}, false)
+	})
 	if err2 != nil {
 		return nil, err2
 	}
+	config.LogStoredWarnings(btDir, warnings)
+	cfg := spec.View()
 
 	d := make(map[string]interface{})
 	for _, k := range infoKeys {
@@ -212,23 +214,26 @@ func CollectSeparate(rootDir, relPath string) (*ormu.Task, error) {
 	if !hasPolicyDir {
 		return nil, nil
 	}
-	cfg, cfgErr := config.GetConfig(&config.CmdArgs{
+	spec, warnings, cfgErr := config.LoadStored(&config.CmdArgs{
 		Configs:   []string{configPath},
 		NoDefault: true,
-	}, false)
+	})
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
-	if cfg == nil || len(cfg.RunPolicy) <= 1 {
+	config.LogStoredWarnings(configPath, warnings)
+	cfg := spec.View()
+	policies := cfg.TimeSeriesPolicies()
+	if len(policies) <= 1 {
 		return nil, nil
 	}
 
 	// Require the expected contiguous policy directories. This avoids
 	// publishing a task while one policy is still running or when an old,
 	// unrelated directory happens to be present below the task root.
-	children := make([]*ormu.Task, 0, len(cfg.RunPolicy))
-	reportPaths := make([]string, 0, len(cfg.RunPolicy))
-	for i := range cfg.RunPolicy {
+	children := make([]*ormu.Task, 0, len(policies))
+	reportPaths := make([]string, 0, len(policies))
+	for i := range policies {
 		policyRel := filepath.Join(relPath, fmt.Sprintf("policy_%d", i+1))
 		child, childErr := CollectTask(rootDir, policyRel)
 		if childErr != nil {

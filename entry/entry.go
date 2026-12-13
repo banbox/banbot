@@ -53,7 +53,7 @@ func RunRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 }
 
 func runExportData(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.ExportKlines(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
@@ -62,7 +62,7 @@ func runExportData(args *config.CmdArgs) *errs.Error {
 }
 
 func runPurgeData(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.PurgeKlines(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
@@ -71,7 +71,7 @@ func runPurgeData(args *config.CmdArgs) *errs.Error {
 }
 
 func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *orm.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.ExportAdjFactors(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
@@ -79,7 +79,7 @@ func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
 	})
 }
 
-func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *config.Snapshot, *orm.Queries, *exg.MarketCtx) *errs.Error) *errs.Error {
+func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *config.Spec, *orm.Queries, *exg.MarketCtx) *errs.Error) *errs.Error {
 	s, snap, err := openExplicitEntrySession(args)
 	if err != nil {
 		return err
@@ -194,7 +194,7 @@ func RunKlineAdjFactors(args *config.CmdArgs) *errs.Error {
 }
 
 func runKlineAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, _ *config.Snapshot, _ *orm.Queries, market *exg.MarketCtx) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, _ *config.Spec, _ *orm.Queries, market *exg.MarketCtx) *errs.Error {
 		return orm.CalcAdjFactorsWithExchange(args, market.DataExchange())
 	})
 }
@@ -303,7 +303,7 @@ func runInit(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	_, err = config.LoadRuntimeSnapshot(args)
+	_, err = config.LoadRuntimeSpec(args)
 	if err != nil {
 		return err
 	}

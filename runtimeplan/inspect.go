@@ -62,7 +62,7 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 	}
 	cfg.Pairs = slices.Clone(req.InitialSymbols)
 	cfg.TimeRange = &config.TimeTuple{StartMS: req.TimeStartMS, EndMS: req.TimeEndMS}
-	snapshot := config.NewSnapshotWithDirs(cfg, dataDir, "")
+	snapshot := config.NewSpecWithDirs(cfg, dataDir, "")
 	cfg = snapshot.View()
 
 	var marketRefs []core.MarketRef
@@ -98,7 +98,7 @@ func Inspect(req *RequestV1, dataDir string) (*OutputV1, error) {
 		return nil, fmt.Errorf("install frozen market universe: %w", err)
 	}
 
-	strategyState := engine.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbolState})
+	strategyState := engine.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbolState})
 	semantic := collectSemanticPlan(req, cfg, symbolState, strategyState, runtimeCore, snapshot.DefaultAccount())
 	output := &OutputV1{
 		Version: Version, RequestSHA256: requestHash, SelectionMode: semantic.SelectionMode,
@@ -215,7 +215,7 @@ func validateRequest(req *RequestV1) (string, *config.Config, error) {
 	if err := cfg.NormalizeMarkets(); err != nil {
 		return "", nil, fmt.Errorf("config_yaml markets: %s", err.Short())
 	}
-	if len(cfg.RunPolicy) == 0 {
+	if len(cfg.TimeSeriesPolicies()) == 0 {
 		return "", nil, fmt.Errorf("config_yaml run_policy is required")
 	}
 	requestHash, err := RequestSHA256(*req)
@@ -230,7 +230,7 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Ca
 ) SemanticPlanV1 {
 	plan := SemanticPlanV1{
 		Version: Version, SelectionMode: SelectionMode, InitialSymbols: slices.Clone(req.InitialSymbols),
-		Policies: make([]PolicyV1, 0, len(cfg.RunPolicy)), Requirements: []RequirementV1{}, Unsupported: []UnsupportedV1{},
+		Policies: make([]PolicyV1, 0, len(cfg.TimeSeriesPolicies())), Requirements: []RequirementV1{}, Unsupported: []UnsupportedV1{},
 	}
 	universe := &frozenUniverse{byKey: make(map[string]*orm.Instrument, len(req.MarketUniverse)), labels: make(map[int32]string, len(req.MarketUniverse)), byIdent: make(map[string]string, len(req.MarketUniverse))}
 	envs := make(map[string]*ta.BarEnv)
@@ -268,7 +268,7 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Ca
 		// The static pair-list path does not read its one-bar discovery input.
 		frameworkPairListSymbols = nil
 	}
-	for _, policy := range cfg.RunPolicy {
+	for _, policy := range cfg.TimeSeriesPolicies() {
 		frameworkPairListSymbols = append(frameworkPairListSymbols, policy.Pairs...)
 	}
 	frameworkPairListSymbols = stableUniqueStrings(frameworkPairListSymbols)
@@ -276,7 +276,7 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *orm.Ca
 	// the 600-bar score requirements even when pair-list discovery is skipped.
 	frameworkPairScoreSymbols := slices.Clone(req.InitialSymbols)
 
-	for _, policy := range cfg.RunPolicy {
+	for _, policy := range cfg.TimeSeriesPolicies() {
 		policyID := policy.ID()
 		base, panicText := makeStrategy(strategyState, policy)
 		if panicText != "" {

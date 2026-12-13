@@ -30,7 +30,7 @@ type BacktestRequest struct {
 // Rerun is one backtest of a batch submission: a loaded config, its effective YAML and the
 // metadata stored with the row.
 type Rerun struct {
-	Spec     *config.RunSpec
+	Spec     *config.Spec
 	Cfg      *config.Config
 	Raw      []byte
 	Separate bool

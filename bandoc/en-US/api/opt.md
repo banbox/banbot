@@ -23,14 +23,14 @@ Each runner binds its own clock, orders, wallet, and data. One backtest can cove
 
 ```go
 type BacktestFactory func(
-    snapshot *config.Snapshot, isOpt bool, outDir string,
+    snapshot *config.Spec, isOpt bool, outDir string,
 ) (*BackTest, func(), *errs.Error)
 
-func RunOptimize(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
-func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
-func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
-func CollectOptLog(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
-func RunSimBT(args *config.CmdArgs, snapshot *config.Snapshot, factory BacktestFactory) *errs.Error
+func RunOptimize(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
+func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
+func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
+func CollectOptLog(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
+func RunSimBT(args *config.CmdArgs, snapshot *config.Spec, factory BacktestFactory) *errs.Error
 ```
 
 These entries require a Snapshot and isolated factory. Each factory call creates a Runtime and returns cleanup; release resources after completion and on failure. Derived Snapshots copy intervals, pairs, and policies. Trials must not share mutable account/wallet state.

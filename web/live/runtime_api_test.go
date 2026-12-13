@@ -46,7 +46,7 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 	}
 	port := reservation.Addr().(*net.TCPAddr).Port
 	_ = reservation.Close()
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: &config.APIServerConfig{
+	deps.Config = config.NewSpecWithDirs(&config.Config{APIServer: &config.APIServerConfig{
 		Enable: true, BindIPAddr: "127.0.0.1", Port: port, JWTSecretKey: wp12Secret,
 		Users: []*config.UserConfig{{Username: "reader"}},
 	}}, dataDir, "")

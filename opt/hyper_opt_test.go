@@ -14,10 +14,10 @@ import (
 )
 
 func TestDeriveBacktestSnapshotResetsTrialAccountState(t *testing.T) {
-	source := config.NewSnapshot(&config.Config{
+	source := config.NewSpec(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200},
 		Accounts: map[string]*config.AccountConfig{
-			config.DefAcc: {StakePctAmt: 100, StakeRate: 1.5},
+			config.DefAcc: {StakeRate: 1.5},
 		},
 	})
 	derived := deriveBacktestSnapshotForPolicies(source, nil)

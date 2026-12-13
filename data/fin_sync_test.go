@@ -114,7 +114,7 @@ func TestFundamentalsDownloadSwitchesAndTargets(t *testing.T) {
 	}) {
 		t.Fatalf("NetDisable must switch the download off")
 	}
-	noDown := config.NewSnapshotWithDirs(&config.Config{BTNoKlineDownload: true}, "", "")
+	noDown := config.NewSpecWithDirs(&config.Config{BTNoKlineDownload: true}, "", "")
 	if FundamentalsDownloadAllowed(&RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: noDown},
 	}) {
@@ -618,7 +618,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 			t.Fatalf("NetDisable: extended=%d calls=%d", n, fake.callCount())
 		}
 		off.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
-		off.Config = config.NewSnapshotWithDirs(&config.Config{BTNoKlineDownload: true}, "", "")
+		off.Config = config.NewSpecWithDirs(&config.Config{BTNoKlineDownload: true}, "", "")
 		if n := EnsureFundamentals(ctx, &off, []*orm.Instrument{ins}, nil, now); n != 0 || fake.callCount() != 0 {
 			t.Fatalf("bt_no_kline_download: extended=%d calls=%d", n, fake.callCount())
 		}

@@ -414,7 +414,7 @@ func runtimeTimeMSFor(state *State) int64 {
 
 func runtimePoliciesFor(state *State) []*config.RunPolicyConfig {
 	if cfg := runtimeConfigFor(state); cfg != nil {
-		return cfg.RunPolicy
+		return cfg.TimeSeriesPolicies()
 	}
 	return nil
 }

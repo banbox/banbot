@@ -12,12 +12,12 @@ import (
 
 // InspectBacktestRunSpec shares the ordinary defaults and definition compiler,
 // but leaves archive inspection, storage and execution readiness to submission.
-func InspectBacktestRunSpec(spec *config.RunSpec) (*dev.BacktestInspection, error) {
+func InspectBacktestRunSpec(spec *config.Spec) (*dev.BacktestInspection, error) {
 	if spec == nil {
 		return nil, errors.New("backtest RunSpec is required")
 	}
-	u := spec.Config()
-	if len(u.RunPolicy) == 0 {
+	u := spec.View()
+	if len(u.Policies) == 0 {
 		return nil, errors.New("run_policy is required")
 	}
 	report := &dev.BacktestInspection{Version: 1, Engines: spec.Engines(), Strategies: []dev.StrategyInspection{}, Warnings: []dev.PreflightIssue{{Code: "data_not_checked", Message: "Static validation does not check data coverage, archive identity, market metadata or live readiness."}}}
@@ -55,8 +55,8 @@ func InspectBacktestRunSpec(spec *config.RunSpec) (*dev.BacktestInspection, erro
 		return nil, err
 	}
 	position := 0
-	for _, policy := range u.RunPolicy {
-		item := dev.StrategyInspection{Engine: policy.Engine, Name: policy.Name, ID: policy.ID, Account: policy.Account}
+	for _, policy := range u.Policies {
+		item := dev.StrategyInspection{Engine: policy.Engine, Name: policy.Name, ID: policy.StrategyID, Account: policy.Account}
 		if policy.Engine == config.EngineFactor {
 			c := configs[position]
 			item.ID, item.Account = c.StrategyID, c.AccountID
@@ -73,7 +73,7 @@ func InspectBacktestRunSpec(spec *config.RunSpec) (*dev.BacktestInspection, erro
 			// Legacy More fields named id/account stay custom parameters.
 			frames := policy.RunTimeframes
 			if len(frames) == 0 {
-				frames = u.Root.RunTimeframes
+				frames = u.RunTimeframes
 			}
 			item.TimeFrame = fmt.Sprint(frames)
 			if item.ID == "" {

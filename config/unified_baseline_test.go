@@ -25,10 +25,10 @@ run_policy:
 		t.Fatal(err)
 	}
 	if cfg.StakeAmount != 120 || cfg.StakePct != 3 || cfg.Leverage != 5 ||
-		len(cfg.RunPolicy) != 2 || cfg.RunPolicy[0].StakeRate != 1.5 || cfg.RunPolicy[1].StakeRate != 2 {
+		len(cfg.Policies) != 2 || cfg.Policies[0].StakeRate != 1.5 || cfg.Policies[1].StakeRate != 2 {
 		t.Fatalf("legacy sizing changed: %#v", cfg)
 	}
-	more := cfg.RunPolicy[0].More
+	more := cfg.Policies[0].More
 	if more["account"] != "custom-parameter" || more["id"] != "old-id" || more["archive"] != "relative/archive" {
 		t.Fatalf("legacy More changed: %#v", more)
 	}
@@ -54,7 +54,7 @@ func TestLegacyOverlayReplacesPoliciesAndExplicitEmptyValues(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(cfg.RunPolicy) != 0 || len(cfg.WalletAmounts) != 0 || len(cfg.WatchJobs) != 0 {
+			if len(cfg.Policies) != 0 || len(cfg.WalletAmounts) != 0 || len(cfg.WatchJobs) != 0 {
 				t.Fatalf("explicit empty override inherited values: %#v", cfg)
 			}
 		})

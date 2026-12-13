@@ -27,7 +27,7 @@ import (
 // engine also implements LiveEngine).
 type Engine interface {
 	Name() string
-	Plan(spec *config.RunSpec, cmd Command) (EnginePlan, error)
+	Plan(spec *config.Spec, cmd Command) (EnginePlan, error)
 	Backtest(ctx context.Context, env *BacktestEnv) error
 	Live(ctx context.Context, env *LiveEnv, account string) error
 }
@@ -69,7 +69,7 @@ func (p EnginePlan) Part(name string) (EnginePlan, bool) {
 // BacktestEnv is the input of Engine.Backtest.
 type BacktestEnv struct {
 	Args *config.CmdArgs
-	Spec *config.RunSpec
+	Spec *config.Spec
 	Plan EnginePlan
 	// Out receives the engine's result stream (factor decision events and results); nil = none.
 	Out io.Writer
@@ -85,7 +85,7 @@ type BacktestEnv struct {
 // bindings the engines prepare. Engines keep their own per-run state with SetState/liveState.
 type LiveEnv struct {
 	Args *config.CmdArgs
-	Spec *config.RunSpec
+	Spec *config.Spec
 	Plan EnginePlan
 	// Provider is the CLI --live-provider override ("" = the configured providers).
 	Provider string
@@ -95,9 +95,9 @@ type LiveEnv struct {
 	Hub     bool
 
 	Session  *explicitEntrySession
-	Snapshot *config.Snapshot
+	Snapshot *config.Spec
 	// Public is the credential-free snapshot of a Hub robot.
-	Public *config.Snapshot
+	Public *config.Spec
 
 	engine     Engine
 	configs    []runner.Config
@@ -169,7 +169,7 @@ func RegisterEngine(name string, engine Engine) error {
 func LookupEngine(name string) (Engine, bool) { return engineRegistry.Lookup(name) }
 
 // engineForSpec is the engine of a RunSpec; a spec without run_policy entries runs the default time-series engine.
-func engineForSpec(spec *config.RunSpec) (Engine, error) {
+func engineForSpec(spec *config.Spec) (Engine, error) {
 	names := spec.Engines()
 	if len(names) == 0 {
 		names = []string{config.EngineTimeSeries}
@@ -249,7 +249,7 @@ func (c *Composite) Name() string {
 func (c *Composite) Parts() []Engine { return slices.Clone(c.parts) }
 
 // Plan plans every part; the accounts are the union, each owned by the first part trading on it.
-func (c *Composite) Plan(spec *config.RunSpec, cmd Command) (EnginePlan, error) {
+func (c *Composite) Plan(spec *config.Spec, cmd Command) (EnginePlan, error) {
 	plan := EnginePlan{Engine: c.Name()}
 	for _, part := range c.parts {
 		partPlan, err := part.Plan(spec, cmd)

@@ -132,7 +132,7 @@ func newUniEnvWith(t *testing.T, extra ...*banexg.Market) *uniEnv {
 	env.cfg = &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{
 		"crypto": {Venue: "binance"}, "cn_future": {Venue: "cffex"}, "us_stock": {Venue: "feed"}}}
 	env.deps = &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: env.catalog, Markets: markets, Config: config.WrapSnapshot(env.cfg, "")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: env.catalog, Markets: markets, Config: config.WrapSpec(env.cfg, "")},
 
 		Refs: env.refs, LoadBars: env.bars.load}
 	for _, symbol := range []string{"AAPL", "MSFT", "NVDA", "TSLA"} {
@@ -205,7 +205,7 @@ func TestSelectionMarketWithoutPairsOrUniverseIsAnError(t *testing.T) {
 		t.Fatalf("refresh = %v, want the market named", err)
 	}
 	// the policy that does not run on those markets is fine
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "shares", Markets: []string{"us_stock"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "shares", Markets: []string{"us_stock"}}}
 	sel, err := env.refresh(30)
 	if err != nil {
 		t.Fatal(err)
@@ -215,12 +215,12 @@ func TestSelectionMarketWithoutPairsOrUniverseIsAnError(t *testing.T) {
 		t.Fatalf("entries = %d, want only the market the policy runs on", len(sel.Entries))
 	}
 	// a policy universe is the source of every market the policy runs on
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "all", Universe: &config.UniverseConfig{Symbols: []string{"AAPL"}}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "all", Universe: &config.UniverseConfig{Symbols: []string{"AAPL"}}}}
 	if _, err = env.refresh(30); err == nil || !strings.Contains(err.Short(), "run_policy all: market cn_future: ") {
 		t.Fatalf("a symbols universe is read in every market of the policy: %v", err)
 	}
 	// the markets of a policy must be part of the selection
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "ghost", Markets: []string{"moon"}, Universe: &config.UniverseConfig{}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "ghost", Markets: []string{"moon"}, Universe: &config.UniverseConfig{}}}
 	if _, err = env.refresh(30); err == nil || !strings.Contains(err.Short(), "run_policy ghost: market moon is not part of this pair selection") {
 		t.Fatalf("policy naming an unknown market = %v", err)
 	}
@@ -235,7 +235,7 @@ func TestSelectionUnknownNamesAreErrors(t *testing.T) {
 		{"pair no market lists", func(e *uniEnv) { e.cfg.Pairs = []string{"AAPL", "DOGE/USDT:USDT"} },
 			"DOGE/USDT:USDT is not an instrument of markets"},
 		{"policy pair outside its markets", func(e *uniEnv) {
-			e.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "perps", Markets: []string{"crypto"}, Pairs: []string{"AAPL"}}}
+			e.cfg.Policies = []*config.RunPolicyConfig{{Name: "perps", Markets: []string{"crypto"}, Pairs: []string{"AAPL"}}}
 		}, "run_policy perps: AAPL is not an instrument of market crypto"},
 		{"wrong name in universe symbols", func(e *uniEnv) {
 			e.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Symbols: []string{"AAPL", "AAPLL"}}
@@ -243,7 +243,7 @@ func TestSelectionUnknownNamesAreErrors(t *testing.T) {
 			e.cfg.Markets["cn_future"].Universe = &config.UniverseConfig{Symbols: []string{"rb2601"}}
 		}, "AAPLL is not an instrument of"},
 		{"universe symbol of another market", func(e *uniEnv) {
-			e.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}, Universe: &config.UniverseConfig{Symbols: []string{"BTC/USDT:USDT"}}}}
+			e.cfg.Policies = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}, Universe: &config.UniverseConfig{Symbols: []string{"BTC/USDT:USDT"}}}}
 		}, "BTC/USDT:USDT is not an instrument of"},
 	}
 	for _, c := range cases {
@@ -281,7 +281,7 @@ func TestSelectionPrecedence(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			env := newUniEnv(t)
 			c.policy.Markets = []string{"us_stock"}
-			env.cfg.RunPolicy = []*config.RunPolicyConfig{c.policy}
+			env.cfg.Policies = []*config.RunPolicyConfig{c.policy}
 			env.cfg.Pairs = c.pairs
 			env.cfg.Markets["us_stock"].Universe = c.market
 			sel, err := env.refresh(30)
@@ -296,7 +296,7 @@ func TestSelectionPrecedence(t *testing.T) {
 	}
 	// pairlists are the default universe of a market that has no other source
 	env := newUniEnv(t)
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}
 	env.cfg.PairFilters = []*config.CommonPairFilter{{Name: "VolumePairList", Items: map[string]interface{}{"back_period": "1d", "limit": 2}}}
 	env.bars.bars["NVDA"] = dailyBars(30, 10, 9_000, 10, 100)
 	env.bars.bars["TSLA"] = dailyBars(30, 10, 5_000, 10, 100)
@@ -315,7 +315,7 @@ func TestSelectionPrecedence(t *testing.T) {
 // universes get their own instruments on the same market.
 func TestSelectionPerPolicyInstruments(t *testing.T) {
 	env := newUniEnv(t)
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{
+	env.cfg.Policies = []*config.RunPolicyConfig{
 		{Name: "a", Markets: []string{"us_stock"}, Universe: &config.UniverseConfig{Symbols: []string{"AAPL", "MSFT"}}},
 		{Name: "b", Markets: []string{"us_stock", "crypto"}, Pairs: []string{"ETH/USDT:USDT", "NVDA"}},
 	}
@@ -333,8 +333,8 @@ func TestSelectionPerPolicyInstruments(t *testing.T) {
 		}
 		return res
 	}
-	wantSet(t, "policy a", policyPairs(env.cfg.RunPolicy[0].ID()), "AAPL", "MSFT")
-	wantSet(t, "policy b", policyPairs(env.cfg.RunPolicy[1].ID()), "ETH/USDT:USDT", "NVDA")
+	wantSet(t, "policy a", policyPairs(env.cfg.Policies[0].ID()), "AAPL", "MSFT")
+	wantSet(t, "policy b", policyPairs(env.cfg.Policies[1].ID()), "ETH/USDT:USDT", "NVDA")
 	wantSet(t, "union", sel.Pairs(), "ETH/USDT:USDT", "AAPL", "MSFT", "NVDA")
 	if got := sel.ForMarket("crypto"); len(got) != 1 || got[0].Symbol != "ETH/USDT:USDT" {
 		t.Fatalf("ForMarket(crypto) = %v", got)
@@ -361,7 +361,7 @@ func TestUniverseIndexMembersArePointInTime(t *testing.T) {
 		{Group: group, Sid: sid("BTC/USDT:USDT"), StartMS: 10 * refDay}, // another market's instrument
 	}))
 	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Index: "NDX"}
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}
 	for _, c := range []struct {
 		day  int64
 		want []string
@@ -412,7 +412,7 @@ func TestUniverseIndexMembersArePointInTime(t *testing.T) {
 func TestUniverseFutureMainAndChain(t *testing.T) {
 	env := newUniEnv(t)
 	env.deps.Core.SetMode(core.ModeLive)
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{
+	env.cfg.Policies = []*config.RunPolicyConfig{
 		{Name: "main", Markets: []string{"cn_future"}, Universe: &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: config.FutureModeMain}}},
 		{Name: "chain", Markets: []string{"cn_future"}, Universe: &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: config.FutureModeChain, Depth: 2}}},
 	}
@@ -450,14 +450,14 @@ func TestUniverseFutureMainAndChain(t *testing.T) {
 	}
 
 	// min_days drops the contract about to expire; the roll between two refreshes is a RollChange
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "chain", Markets: []string{"cn_future"},
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "chain", Markets: []string{"cn_future"},
 		Universe: &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: config.FutureModeChain, MinDays: 60}}}}
 	sel, err = env.refresh(50)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantSet(t, "chain without the contract expiring within 60 days", entryPairs(sel, "chain", "cn_future"), "rb2605", "rb2610")
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"cn_future"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"cn_future"}}}
 	env.cfg.Markets["cn_future"].Universe = &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb"}}
 	before, err := env.refresh(50)
 	if err != nil {
@@ -483,7 +483,7 @@ func TestUniverseFutureMainAndChain(t *testing.T) {
 	env.cfg.Markets["cn_future"].Universe = nil
 	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb"}}
 	env.cfg.Markets["crypto"].Universe = &config.UniverseConfig{Symbols: []string{"BTC"}}
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "x", Markets: []string{"us_stock"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "x", Markets: []string{"us_stock"}}}
 	if _, err = env.refresh(50); err == nil || !strings.Contains(err.Short(), "contract chain") || !exg.IsNotSupported(err) {
 		t.Fatalf("a venue without a chain = %v", err)
 	}
@@ -494,7 +494,7 @@ func TestUniverseFutureMainAndChain(t *testing.T) {
 func TestUniverseFutureBacktestUsesTheMasterAndBars(t *testing.T) {
 	env := newUniEnv(t)
 	env.cfg.Markets["cn_future"].Universe = &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb"}}
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"cn_future"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"cn_future"}}}
 	env.bars.bars["rb2601"] = dailyBars(50, 5, 8_000, 10, 100)
 	env.bars.bars["rb2605"] = dailyBars(50, 5, 2_000, 10, 100)
 	// at day 50 rb2601 is the most traded; at day 120 it has expired and rb2605 / rb2610 are left
@@ -545,7 +545,7 @@ func TestUniverseCustomProducerRegistry(t *testing.T) {
 	})
 	env := newUniEnv(t)
 	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Producer: "test-pick-by-day", Args: map[string]interface{}{"limit": 1}}
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}
 	for day, want := range map[int64]string{10: "AAPL", 60: "NVDA"} {
 		sel, err := env.refresh(day)
 		if err != nil {
@@ -662,7 +662,7 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 	cfg := &config.Config{BaseCurrency: "USD", StakeAmount: 1000, PairMgr: &config.PairMgrConfig{}}
 	rates := map[string]float64{"HKD/USD": 0.125}
 	deps := &RuntimeDeps{
-		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSpec(cfg, "")},
 		LoadBars: bars.load,
 		FX:       func(from, to string, _ int64) (float64, bool) { r, ok := rates[from+"/"+to]; return r, ok }}
 	scoped := deps.forMarket(hkMarket)
@@ -739,7 +739,7 @@ func TestUniverseListedMarketRankedByTurnover(t *testing.T) {
 	env.bars.bars["MSFT"] = dailyBars(30, 10, 4_000, 10, 100)
 	env.bars.bars["NVDA"] = dailyBars(30, 10, 9_000, 10, 100)
 	env.bars.bars["TSLA"] = dailyBars(30, 10, 6_000, 10, 100)
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}
 	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{TopBy: config.TopByQuote, Max: 3, MinValue: 2_000, BackPeriod: "5d",
 		Filters: []*config.CommonPairFilter{{Name: "BlockFilter", Items: map[string]interface{}{"pairs": []string{"NVDA"}}}}}
 	sel, err := env.refresh(30)
@@ -755,7 +755,7 @@ func TestUniverseListedMarketRankedByTurnover(t *testing.T) {
 func TestSelectionRootPairsAreScopedPerPolicy(t *testing.T) {
 	env := newUniEnv(t)
 	env.cfg.Pairs = []string{"ETH/USDT:USDT", "AAPL", "MSFT"}
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{
+	env.cfg.Policies = []*config.RunPolicyConfig{
 		{Name: "perps", Markets: []string{"crypto"}},
 		{Name: "shares", Markets: []string{"us_stock"}},
 	}
@@ -779,7 +779,7 @@ func TestUniverseFutureMainYieldsTheContinuousInstrument(t *testing.T) {
 	cont.Combined = true
 	env := newUniEnvWith(t, cont)
 	env.cfg.Markets["cn_future"].Universe = &config.UniverseConfig{Future: &config.FutureUniverseConfig{Product: "rb", Mode: "main"}}
-	env.cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "main", Markets: []string{"cn_future"}}}
+	env.cfg.Policies = []*config.RunPolicyConfig{{Name: "main", Markets: []string{"cn_future"}}}
 	env.bars.bars["rb2601"] = dailyBars(50, 5, 8_000, 10, 100)
 	sel, ferr := env.refresh(50)
 	if ferr != nil {

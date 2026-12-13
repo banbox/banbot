@@ -99,7 +99,7 @@ func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *data.LiveProv
 // cronLoadMarketsWithRuntime reloads the market table of every venue session of the runtime's markets. A venue
 // that fails is logged and does not stop the others.
 func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets, symbols *orm.Catalog,
-	snapshot *config.Snapshot, runtimeCore *core.State,
+	snapshot *config.Spec, runtimeCore *core.State,
 ) {
 	if scheduler == nil || markets.Len() == 0 {
 		return
@@ -405,7 +405,7 @@ func registerExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDep
 	if cfg := runtimeConfig(deps); cfg != nil {
 		dataDir := ""
 		if deps.Config != nil {
-			dataDir = deps.Config.DataDir
+			dataDir = deps.Config.DataDir()
 		}
 		cronDumpStratOutputsWithRuntime(scheduler, deps.Strategies, cfg, dataDir)
 	}

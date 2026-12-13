@@ -69,7 +69,7 @@ func TestInProcessBacktestRefusesWhatItCannotRun(t *testing.T) {
 }
 
 func TestBacktestExecutorSelection(t *testing.T) {
-	snapshot := config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), t.TempDir(), nil)
+	snapshot := config.NewSpecWithDirs(&config.Config{}, t.TempDir(), t.TempDir(), nil)
 	t.Setenv(BacktestExecutorEnv, "subprocess")
 	if executor, closeFn := newBacktestExecutor(snapshot, nil); executor != nil {
 		closeFn()

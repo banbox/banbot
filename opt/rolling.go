@@ -26,7 +26,7 @@ RunBTOverOpt
 Backtesting mode based on continuous parameter tuning. Approach the real situation and avoid using future information to adjust parameters for backtesting.
 基于持续调参的回测模式。接近实盘情况，避免使用未来信息调参回测。
 */
-func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) *errs.Error {
+func RunBTOverOpt(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
 	t, err := newRollBtOpt(args, snapshot, runner)
 	if err != nil || t == nil {
 		return err
@@ -147,7 +147,7 @@ func detachRollingResult(bt *BackTest) (*BTResult, []*ormo.InOutOrder) {
 	return result, orders
 }
 
-func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) *errs.Error {
+func RunRollBTPicker(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
 	t, err := newRollBtOpt(args, snapshot, runner)
 	if err != nil || t == nil {
 		return err
@@ -250,7 +250,7 @@ func runWithCleanup(cleanup func(), run func() *errs.Error) *errs.Error {
 	return run()
 }
 
-func btOptHash(args *config.CmdArgs, snapshot *config.Snapshot) string {
+func btOptHash(args *config.CmdArgs, snapshot *config.Spec) string {
 	raws := []string{
 		args.Sampler,
 		args.RunPeriod,
@@ -269,7 +269,7 @@ func btOptHash(args *config.CmdArgs, snapshot *config.Snapshot) string {
 		log.Warn("dump config yaml fail", zap.Error(err))
 	}
 	if snapshot != nil && snapshot.View() != nil {
-		for _, p := range snapshot.View().RunPolicy {
+		for _, p := range snapshot.View().TimeSeriesPolicies() {
 			raws = append(raws, p.Key())
 		}
 	}

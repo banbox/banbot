@@ -975,7 +975,7 @@ func TestSubTfsReusesStableMinimumAlias(t *testing.T) {
 func TestDBSeriesFeederPhysicalConsumerAuthorization(t *testing.T) {
 	symbol := &orm.Instrument{Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	deps := feederTestExchangeDeps("binance", banexg.MarketSpot)
-	deps.Config = config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{EndMS: 24 * 60 * 60 * 1000}})
+	deps.Config = config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{EndMS: 24 * 60 * 60 * 1000}})
 	feeder := &DBSeriesFeeder{
 		SeriesFeeder:   SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps}},
 		TfSeriesLoader: &TfSeriesLoader{EndMS: 1_700_000_000_000},
@@ -1178,7 +1178,7 @@ func TestRunHistFeedersWithRuntimeDepsRejectsNilDeps(t *testing.T) {
 // same-bar symbols with the configured seed, other modes keep symbol order.
 func barOrderTestDeps(backtest bool, seed uint64) *RuntimeDeps {
 	return &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(backtest, false))), Config: config.NewSnapshotWithDirs(&config.Config{BTBarOrderSeed: seed}, "", "")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(backtest, false))), Config: config.NewSpecWithDirs(&config.Config{BTBarOrderSeed: seed}, "", "")},
 	}
 }
 

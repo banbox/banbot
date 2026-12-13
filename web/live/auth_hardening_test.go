@@ -66,7 +66,7 @@ func TestWP12LoginPasswordAndHash(t *testing.T) {
 		{Username: "blocked", PasswordHash: hash, AllowIPs: []string{"192.0.2.1"}},
 	}}
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: cfg, Accounts: map[string]*config.AccountConfig{
+	deps.Config = config.NewSpec(&config.Config{APIServer: cfg, Accounts: map[string]*config.AccountConfig{
 		"acc": {APIServer: &config.AccPwdRole{PasswordHash: hash, Role: "trade"}},
 	}})
 	app := fiber.New()
@@ -119,7 +119,7 @@ func TestWP12LegacyWriteRouteRoles(t *testing.T) {
 				})
 			}
 			deps := testHandlerDeps(t)
-			deps.Config = config.NewSnapshot(&config.Config{APIServer: cfg})
+			deps.Config = config.NewSpec(&config.Config{APIServer: cfg})
 			h := newAPIHandlers(deps)
 			app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 			h.regApiBiz(app.Group("/api/bot", h.authMiddleware(wp12Secret)))
@@ -163,7 +163,7 @@ func TestStrategyCallStrictWriteRoles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := testHandlerDeps(t)
 			deps.Strategies = engine.NewState()
-			deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{
+			deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{
 				EnforceLegacyWriteRoles: tc.strict,
 				Users:                   []*config.UserConfig{{Username: "fixture", Password: "fixture-password", AccRoles: map[string]string{"acc": tc.role}}},
 			}})
@@ -186,7 +186,7 @@ func TestWP12ChartAPIAuthentication(t *testing.T) {
 				{Username: "blocked", AllowIPs: []string{"192.0.2.1"}},
 			}}
 			deps := testHandlerDeps(t)
-			deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: cfg}, t.TempDir(), "")
+			deps.Config = config.NewSpecWithDirs(&config.Config{APIServer: cfg}, t.TempDir(), "")
 			h := newAPIHandlers(deps)
 			app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler, DisableStartupMessage: true})
 			hub := h.regChartAPI(app, h.authMiddleware(wp12Secret), cfg)

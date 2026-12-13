@@ -1,0 +1,544 @@
+package config
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/textx"
+	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"github.com/go-viper/mapstructure/v2"
+	"gopkg.in/yaml.v3"
+)
+
+// FieldOrigin records which source supplied the final value of a key: a file, an inline document
+// (ConfigData/stdin), the command line, or a default. Env marks a value that came out of ${VAR}
+// expansion. Derived and CLI values are distinguished from file values so path bases are never guessed.
+type FieldOrigin struct {
+	Source string `yaml:"source"`
+	Kind   string `yaml:"kind"`
+	Env    bool   `yaml:"env,omitempty" json:"Env,omitempty"`
+}
+
+// Raw is the parsed configuration before validation: the merged YAML layers as a plain tree, the origin of
+// every key and the command-line inputs. It is a first-class value so editors, preflight checks and the loader
+// share one parse; Spec() validates, defaults and freezes it.
+type Raw struct {
+	fields               map[string]any
+	origins              map[string]FieldOrigin
+	llm                  map[string]any
+	args                 CmdArgs
+	dataDir, strategyDir string
+	parseOnly            bool // ParseRaw: no command line, so no time range is required or resolved
+	lenient              bool // stored snapshot: removed and unknown keys become warnings
+	warnings             []string
+}
+
+// Fields returns a copy of the merged YAML tree.
+func (r *Raw) Fields() map[string]any {
+	if r == nil {
+		return nil
+	}
+	return cloneStringMap(r.fields)
+}
+
+// Origins returns the origin of every key (path syntax: a.b[0].c).
+func (r *Raw) Origins() map[string]FieldOrigin {
+	if r == nil {
+		return nil
+	}
+	return maps.Clone(r.origins)
+}
+
+// LoadRaw reads and merges the configuration sources named by args (default files, --config files, inline
+// ConfigData) without validating them as a whole. Layer-level problems (duplicate keys, removed keys, malformed
+// advanced sections) are already errors here.
+func LoadRaw(args *CmdArgs, showLog bool) (*Raw, *errs.Error) { return loadRaw(args, showLog, false) }
+
+func loadRaw(args *CmdArgs, showLog, lenient bool) (*Raw, *errs.Error) {
+	if args == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "command arguments are required")
+	}
+	input := *args
+	input.ExplicitFlags = maps.Clone(args.ExplicitFlags)
+	input.Configs = slices.Clone(args.Configs)
+	input.Pairs, input.TimeFrames = slices.Clone(args.Pairs), slices.Clone(args.TimeFrames)
+	if input.RawPairs != "" || input.ExplicitFlags["pairs"] {
+		input.Pairs = textx.SplitSolid(input.RawPairs, ",", true)
+	}
+	if input.RawTimeFrames != "" || input.ExplicitFlags["timeframes"] {
+		input.TimeFrames = textx.SplitSolid(input.RawTimeFrames, ",", true)
+	}
+	dir := ResolveDataDir(input.DataDir)
+	if dir == "" && input.Inited {
+		dir = ResolveDataDir(DataDir)
+	}
+	var paths []string
+	if !input.NoDefault {
+		if dir == "" {
+			return nil, errs.NewMsg(core.ErrBadConfig, "-datadir or env BanDataDir is required")
+		}
+		for _, name := range []string{"config.yml", "config.local.yml"} {
+			path := filepath.Join(dir, name)
+			if _, err := os.Stat(path); err == nil {
+				paths = append(paths, path)
+			} else if !os.IsNotExist(err) {
+				return nil, errs.New(core.ErrBadConfig, err)
+			}
+		}
+	}
+	for _, path := range input.Configs {
+		if strings.HasPrefix(path, "$") || strings.HasPrefix(path, "@") {
+			if dir == "" {
+				return nil, errs.NewMsg(core.ErrBadConfig, "DataDir required for %s", path)
+			}
+			path = filepath.Join(dir, strings.TrimLeft(path, "$@\\/"))
+		}
+		paths = append(paths, path)
+	}
+	var inline [][]byte
+	var names []string
+	if input.ConfigData != "" {
+		inline, names = [][]byte{[]byte(input.ConfigData)}, []string{"ConfigData"}
+	}
+	raw, err := readRaw(paths, inline, names, showLog, lenient)
+	if err != nil {
+		return nil, err
+	}
+	raw.args, raw.dataDir, raw.strategyDir = input, dir, os.Getenv("BanStratDir")
+	return raw, nil
+}
+
+// ParseRaw parses in-memory YAML documents (paths name them for messages and path resolution).
+func ParseRaw(raws [][]byte, paths []string) (*Raw, *errs.Error) {
+	raw, err := parseRawLayers(raws, paths, false)
+	if raw != nil {
+		raw.parseOnly = true
+	}
+	return raw, err
+}
+
+// readRaw reads the files (resolving symlinks) and parses them with the inline documents appended.
+func readRaw(paths []string, inline [][]byte, inlineNames []string, showLog, lenient bool) (*Raw, *errs.Error) {
+	raws := make([][]byte, len(paths))
+	names := make([]string, len(paths))
+	for i, path := range paths {
+		resolved, err := normalizedConfigPath(path)
+		if err != nil {
+			return nil, errs.New(core.ErrBadConfig, err)
+		}
+		raw, err := os.ReadFile(resolved)
+		if err != nil {
+			return nil, errs.NewFull(core.ErrIOReadFail, err, "Read %s Fail", path)
+		}
+		raws[i], names[i] = raw, resolved
+		if showLog {
+			log.Info("Using " + resolved)
+		}
+	}
+	return parseRawLayers(append(raws, inline...), append(names, inlineNames...), lenient)
+}
+
+// configDocument checks the document shape: one YAML document, a mapping root, no duplicate keys and no
+// factor-engine keys at the root.
+func configDocument(raw []byte) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	var doc yaml.Node
+	if err := decoder.Decode(&doc); err != nil && err != io.EOF {
+		return err
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("configuration must contain one YAML document")
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Tag == "!!null" {
+		return nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return fmt.Errorf("configuration root must be a mapping")
+	}
+	// Node decoding retains syntax; map decoding additionally rejects duplicates.
+	var values map[string]any
+	if err := root.Decode(&values); err != nil {
+		return err
+	}
+	for key := range values {
+		if key == "execution" {
+			continue
+		}
+		switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
+		case "artifactpath", "definition", "expressions", "computationcontext", "execution",
+			"mode", "chunks", "maxrecords", "maxpending", "decisioninterval", "decisiondelayms",
+			"latencyms", "expiryms", "labelwaitms", "snapshot", "factor", "combo", "manifest",
+			"strategyid", "accountid", "initialnav", "accountinitialnav", "prices", "fundingsource":
+			return fmt.Errorf("%s is not a configuration key at the root; factor settings belong in run_policy[] or execution", key)
+		}
+	}
+	if version := nodeValue(root, "config_version"); version != nil {
+		if version.Kind != yaml.ScalarNode || version.Tag != "!!int" || (version.Value != "1" && version.Value != "2") {
+			return fmt.Errorf("config_version must be the integer 1 or 2")
+		}
+	} else if _, exists := values["config_version"]; exists {
+		return fmt.Errorf("config_version must be an explicit root scalar, not a YAML merge")
+	}
+	return nil
+}
+
+func nodeValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// configVersionIsV2 reports whether the document marks itself config_version: 2, which makes every
+// run_policy entry carry an engine.
+func configVersionIsV2(raw []byte) bool {
+	var doc yaml.Node
+	if yaml.Unmarshal(raw, &doc) != nil || len(doc.Content) == 0 {
+		return false
+	}
+	version := nodeValue(doc.Content[0], "config_version")
+	return version != nil && version.Value == "2"
+}
+
+func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Error) {
+	var warnings []string
+	merged := make(map[string]any)
+	llmMerged := make(map[string]any)
+	origins := make(map[string]FieldOrigin)
+	declaredAccounts, aliasedAccounts := make(map[string]bool), make(map[string]bool)
+	for i, raw := range raws {
+		if strings.EqualFold(filepath.Ext(paths[i]), ".json") {
+			return nil, errs.NewMsg(core.ErrBadConfig, "%s: configuration must use YAML", paths[i])
+		}
+		if err := configDocument(raw); err != nil {
+			return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
+		}
+		section, err := extractLLMSection(raw)
+		if err != nil {
+			return nil, errs.New(core.ErrBadConfig, err)
+		}
+		colls.DeepCopyMap(llmMerged, section)
+		var layer map[string]any
+		expanded := os.ExpandEnv(string(raw))
+		if err := yaml.Unmarshal([]byte(expanded), &layer); err != nil {
+			return nil, errs.New(core.ErrBadConfig, err)
+		}
+		var envPaths map[string]bool
+		if expanded != string(raw) {
+			envPaths = envExpandedPaths(raw, layer)
+		}
+		if accounts, ok := layer["accounts"].(map[string]any); ok {
+			for name := range accounts {
+				declaredAccounts[name] = true
+			}
+		}
+		if lenient {
+			sanitizeStoredLayer(layer, paths[i], &warnings)
+		}
+		aliases, err := normalizeConfigLayer(layer, configVersionIsV2(raw))
+		if err != nil {
+			return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
+		}
+		for _, name := range aliases {
+			aliasedAccounts[name] = true
+		}
+		if err := validateLayerSections(layer); err != nil {
+			if !lenient {
+				return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
+			}
+			warnings = append(warnings, paths[i]+": "+err.Error())
+		}
+		recordLayerOrigins(origins, merged, layer, paths[i], envPaths)
+		mergeConfigLayer(merged, layer)
+	}
+	for name := range aliasedAccounts {
+		if !declaredAccounts[name] {
+			return nil, errs.NewMsg(core.ErrBadConfig, "execution.accounts.%s refers to an unknown account", name)
+		}
+	}
+	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: warnings}, nil
+}
+
+// envExpandedPaths lists the leaf paths whose text differs between the file as written and after ${VAR}
+// expansion, so the origin of an environment-supplied value is recorded.
+func envExpandedPaths(raw []byte, expanded map[string]any) map[string]bool {
+	var written map[string]any
+	if yaml.Unmarshal(raw, &written) != nil {
+		return nil
+	}
+	res := make(map[string]bool)
+	var walk func(path string, a, b any)
+	walk = func(path string, a, b any) {
+		switch av := a.(type) {
+		case map[string]any:
+			bv, _ := b.(map[string]any)
+			for key, child := range av {
+				walk(joinPath(path, key), child, bv[key])
+			}
+		case []any:
+			bv, _ := b.([]any)
+			for i, child := range av {
+				var other any
+				if i < len(bv) {
+					other = bv[i]
+				}
+				walk(fmt.Sprintf("%s[%d]", path, i), child, other)
+			}
+		default:
+			if fmt.Sprint(a) != fmt.Sprint(b) {
+				res[path] = true
+			}
+		}
+	}
+	walk("", written, expanded)
+	return res
+}
+
+func joinPath(parent, key string) string {
+	if parent == "" {
+		return key
+	}
+	return parent + "." + key
+}
+
+func mergeConfigLayer(merged, layer map[string]any) {
+	if _, ok := layer["timerange"]; ok {
+		delete(merged, "time_start")
+		delete(merged, "time_end")
+	} else if _, start := layer["time_start"]; start {
+		delete(merged, "timerange")
+	} else if _, end := layer["time_end"]; end {
+		delete(merged, "timerange")
+	}
+	for key := range noExtends {
+		if _, ok := layer[key]; ok {
+			delete(merged, key)
+		}
+	}
+	colls.DeepCopyMap(merged, layer)
+}
+
+// validateLayerSections checks the sections whose shape is not a Go struct (data, execution, account factor
+// overrides and run_policy engine fields) against the advanced schema.
+func validateLayerSections(layer map[string]any) error {
+	for _, key := range []string{"data", "execution"} {
+		if value, exists := layer[key]; exists && value != nil {
+			fields, ok := value.(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s must be a mapping", key)
+			}
+			if err := validateAdvanced(key, fields); err != nil {
+				return err
+			}
+		}
+	}
+	if accounts, ok := layer["accounts"].(map[string]any); ok {
+		for name, raw := range accounts {
+			fields, _ := raw.(map[string]any)
+			overrides := make(map[string]any)
+			for _, key := range accountExecutionKeys {
+				if value, exists := fields[key]; exists {
+					overrides[key] = value
+				}
+			}
+			if err := validateAdvanced("accounts."+name, overrides); err != nil {
+				return err
+			}
+		}
+	}
+	value := layer["run_policy"]
+	if value == nil {
+		return nil
+	}
+	policies, ok := value.([]any)
+	if !ok {
+		return fmt.Errorf("run_policy must be a list or null")
+	}
+	for i, value := range policies {
+		policy, ok := value.(map[string]any)
+		if !ok {
+			return fmt.Errorf("run_policy[%d] must be a mapping", i)
+		}
+		if !hasPolicyEngine(policy) {
+			continue
+		}
+		for _, key := range []string{"engine", "id", "account"} {
+			if value, exists := policy[key]; exists {
+				text, ok := value.(string)
+				if !ok || strings.TrimSpace(text) == "" {
+					return fmt.Errorf("run_policy[%d].%s must be a nonempty string", i, key)
+				}
+			}
+		}
+		if value, exists := policy["engine"]; exists && value != EngineTimeSeries && value != EngineFactor {
+			return fmt.Errorf("run_policy[%d]: unsupported engine %q", i, value)
+		}
+		if value, exists := policy["capital_weight"]; exists {
+			switch value.(type) {
+			case int, uint64, float64:
+			default:
+				return fmt.Errorf("run_policy[%d].capital_weight must be a number", i)
+			}
+		}
+		if value, exists := policy["factor"]; exists {
+			fields, ok := value.(map[string]any)
+			if !ok {
+				return fmt.Errorf("run_policy[%d].factor must be a mapping", i)
+			}
+			if err := validateAdvanced(fmt.Sprintf("run_policy[%d].factor", i), fields); err != nil {
+				return err
+			}
+			return fmt.Errorf("run_policy[%d]: factor overrides require engine: factor", i)
+		}
+		if err := validateAdvanced(fmt.Sprintf("run_policy[%d]", i), factorFields(policy)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recordLayerOrigins notes, for every key of layer, the source that supplied it. A replaced scalar or list
+// drops the origins below it; noExtends sections and the timerange/time_start pair replace as a block.
+func recordLayerOrigins(origins map[string]FieldOrigin, merged, layer map[string]any, source string, envPaths map[string]bool) {
+	deleteField := func(key string) {
+		for field := range origins {
+			if field == key || strings.HasPrefix(field, key+".") || strings.HasPrefix(field, key+"[") {
+				delete(origins, field)
+			}
+		}
+	}
+	if _, ok := layer["timerange"]; ok {
+		deleteField("time_start")
+		deleteField("time_end")
+	}
+	if _, ok := layer["time_start"]; ok {
+		deleteField("timerange")
+	}
+	if _, ok := layer["time_end"]; ok {
+		deleteField("timerange")
+	}
+	kind := "file"
+	if source == "ConfigData" || source == "stdin" {
+		kind = "inline"
+	}
+	var walk func(string, any, any)
+	walk = func(path string, value, previous any) {
+		currentMap, isMap := value.(map[string]any)
+		previousMap, wasMap := previous.(map[string]any)
+		if !isMap || !wasMap {
+			deleteField(path)
+		}
+		origins[path] = FieldOrigin{Source: source, Kind: kind, Env: envPaths[path]}
+		if isMap {
+			for key, child := range currentMap {
+				walk(path+"."+key, child, previousMap[key])
+			}
+		}
+		if list, ok := value.([]any); ok {
+			for i, child := range list {
+				walk(fmt.Sprintf("%s[%d]", path, i), child, nil)
+			}
+		}
+	}
+	for key, value := range layer {
+		previous := merged[key]
+		if noExtends[key] {
+			deleteField(key)
+			previous = nil
+		}
+		walk(key, value, previous)
+	}
+}
+
+// decode binds the merged tree to a Config: it splits the account execution keys off the accounts, rejects
+// keys no struct declares, and builds the policy list.
+func (r *Raw) decode() (*Config, *errs.Error) {
+	root := cloneStringMap(r.fields)
+	delete(root, "config_version")
+	for key := range root {
+		if strings.HasPrefix(key, ExtensionPrefix) {
+			delete(root, key) // extension keys only hold YAML anchors and notes
+		}
+	}
+	cfg := &Config{AccountExecution: make(map[string]map[string]any)}
+	if accounts, ok := root["accounts"].(map[string]any); ok {
+		for name, raw := range accounts {
+			fields, _ := raw.(map[string]any)
+			overrides := make(map[string]any)
+			for _, key := range accountExecutionKeys {
+				if value, exists := fields[key]; exists {
+					overrides[key] = value
+					delete(fields, key)
+				}
+			}
+			if len(overrides) > 0 {
+				cfg.AccountExecution[name] = overrides
+			}
+		}
+	}
+	where := func(path string) string {
+		for path != "" {
+			if origin, ok := r.origins[path]; ok {
+				return origin.Source
+			}
+			cut := strings.LastIndexAny(path, ".[")
+			if cut < 0 {
+				break
+			}
+			path = path[:cut]
+		}
+		return ""
+	}
+	var unknown []string
+	collectUnknownKeys(reflect.TypeFor[Config](), root, "", where, &unknown)
+	if r.lenient {
+		r.warnings = append(r.warnings, unknown...)
+	} else if len(unknown) > 0 {
+		return nil, errs.New(core.ErrBadConfig, fmt.Errorf("%s", strings.Join(unknown, "; ")))
+	}
+	delete(root, "run_policy")
+	if err := decodeInto(root, cfg); err != nil {
+		return nil, errs.New(core.ErrBadConfig, err)
+	}
+	if policies, ok := r.fields["run_policy"].([]any); ok {
+		cfg.Policies = make([]*RunPolicyConfig, 0, len(policies))
+		for _, value := range policies {
+			policy, err := decodePolicy(value.(map[string]any))
+			if err != nil {
+				return nil, errs.New(core.ErrBadConfig, err)
+			}
+			cfg.Policies = append(cfg.Policies, policy)
+		}
+	}
+	if err := applyLLMConfig(r.llm, cfg); err != nil {
+		return nil, errs.New(core.ErrBadConfig, err)
+	}
+	if err := ResolveLLMModels(cfg.LLMModels); err != nil {
+		return nil, errs.New(core.ErrBadConfig, err)
+	}
+	return cfg, nil
+}
+
+func decodeInto(fields map[string]any, target any) error {
+	return mapstructure.Decode(fields, target)
+}

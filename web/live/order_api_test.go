@@ -31,7 +31,7 @@ func (e *closePreviewExchange) FetchPositions(_ []string, params map[string]inte
 func TestOrderClosePreviewAccountScopeAndTargets(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.Accounts.Map()["other"] = &config.AccountConfig{}
-	deps.Config = config.NewSnapshot(&config.Config{
+	deps.Config = config.NewSpec(&config.Config{
 		Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 			{Username: "operator", AccRoles: map[string]string{"acc": "admin"}},

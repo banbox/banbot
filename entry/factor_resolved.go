@@ -14,7 +14,7 @@ import (
 // allowlist cannot accidentally serialize credentials or runtime resources.
 type resolvedFactorValue = dev.ResolvedValue
 
-func writeResolvedFactorConfig(path string, spec *config.RunSpec, configs []runner.Config) error {
+func writeResolvedFactorConfig(path string, spec *config.Spec, configs []runner.Config) error {
 	strategies, err := resolvedFactorValues(spec, configs)
 	if err != nil {
 		return err
@@ -32,8 +32,8 @@ func writeResolvedFactorConfig(path string, spec *config.RunSpec, configs []runn
 	return nil
 }
 
-func resolvedFactorValues(spec *config.RunSpec, configs []runner.Config) ([]map[string]resolvedFactorValue, error) {
-	u := spec.Config()
+func resolvedFactorValues(spec *config.Spec, configs []runner.Config) ([]map[string]resolvedFactorValue, error) {
+	u := spec.View()
 	accountCapital, declaredCapital := map[string]float64{}, map[string]float64{}
 	for _, c := range configs {
 		accountCapital[c.AccountID] += c.InitialNAV
@@ -43,7 +43,7 @@ func resolvedFactorValues(spec *config.RunSpec, configs []runner.Config) ([]map[
 	}
 	strategies := make([]map[string]resolvedFactorValue, 0, len(configs))
 	position := 0
-	for policyIndex, policy := range u.RunPolicy {
+	for policyIndex, policy := range u.Policies {
 		if policy.Engine != config.EngineFactor {
 			continue
 		}

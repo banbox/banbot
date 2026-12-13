@@ -156,7 +156,7 @@ func TestAPIHandlersRemoteSwitchUsesOwnedCore(t *testing.T) {
 
 func TestAPIHandlersLoginUsesOwnedAccounts(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshot(&config.Config{
+	deps.Config = config.NewSpec(&config.Config{
 		Name:      "runtime-only",
 		APIServer: &config.APIServerConfig{JWTSecretKey: "runtime-secret"},
 		Accounts: map[string]*config.AccountConfig{
@@ -195,7 +195,7 @@ func TestAPIHandlersLoginUsesOwnedAccounts(t *testing.T) {
 
 func TestAPIHandlersAuthRejectsUnknownUserAndUnauthorizedAccount(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshot(&config.Config{
+	deps.Config = config.NewSpec(&config.Config{
 		APIServer: &config.APIServerConfig{JWTSecretKey: "runtime-secret"},
 		Accounts: map[string]*config.AccountConfig{
 			"allowed": {APIServer: &config.AccPwdRole{Pwd: "password", Role: "admin"}},
@@ -239,7 +239,7 @@ func TestAPIHandlersAuthRejectsUnknownUserAndUnauthorizedAccount(t *testing.T) {
 
 func TestStartAPIWithDepsRejectsMissingRuntimeState(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{Enable: true}})
+	deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{Enable: true}})
 	if server, err := startApiWithDeps(nil, deps); err == nil || server != nil {
 		t.Fatalf("startApiWithDeps = %v, %v; want missing dependency error", server, err)
 	}
@@ -263,7 +263,7 @@ func testHandlerDeps(t *testing.T) *biz.RuntimeDeps {
 	t.Cleanup(state.Stop)
 	accounts := map[string]*config.AccountConfig{"acc": {}}
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshot(&config.Config{Accounts: accounts})},
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(true, nil), Config: config.NewSpec(&config.Config{Accounts: accounts})},
 
 		Orders:  ormo.NewOrderState(),
 		Trading: biz.NewTradingState(),

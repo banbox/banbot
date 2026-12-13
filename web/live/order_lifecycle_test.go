@@ -12,7 +12,7 @@ import (
 func TestOrderLifecycleRouteRequiresAuthorizedAccount(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{
+	deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{
 		Users: []*config.UserConfig{
 			{Username: "viewer", AccRoles: map[string]string{"acc": "view", "other": "view"}},
 			{Username: "other-viewer", AccRoles: map[string]string{"other": "view"}},
