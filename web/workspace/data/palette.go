@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/base"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 )
 
 const (
@@ -179,5 +180,14 @@ func (p Palette) findSymbols(query string, out *base.PaletteOut) {
 			Kind: "symbol", Label: symbol.Symbol, ID: strconv.FormatInt(int64(symbol.ID), 10),
 			Venue: state.VenueOf(symbol), Market: base.MarketLabel(state, symbol),
 		})
+	}
+}
+
+// PaletteTaskKinds are the task modes the dev palette searches.
+func PaletteTaskKinds() []PaletteTaskKind {
+	return []PaletteTaskKind{
+		{Mode: tasks.ModeBacktest, Kind: "backtest", Label: "Backtest", Zh: "回测"},
+		{Mode: tasks.ModeDownload, Kind: "download", Label: "Download", Zh: "下载"},
+		{Mode: tasks.ModeOptimize, Kind: "optimize", Label: "Optimization", Zh: "优化"},
 	}
 }

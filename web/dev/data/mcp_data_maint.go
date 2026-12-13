@@ -3,7 +3,6 @@ package data
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -63,34 +62,31 @@ func (s *Handlers) mcpDataMaintenance(ctx context.Context, args dataMaintIn) (an
 	}
 	if !args.Confirm {
 		// Without Force the service only describes the run and changes nothing.
-		result, err := s.StartDataTool(ctx, dataArgs, nil)
+		result, err := wdata.StartTool(ctx, s, dataArgs, nil)
 		if err != nil {
 			return nil, common.McpResearchTaskError(err, "plan", "action")
 		}
-		if result.code == http.StatusBadRequest {
-			return nil, common.McpError("validation", "arguments", fail.Bounded(result.message))
+		if result.Code == http.StatusBadRequest {
+			return nil, common.McpError("validation", "arguments", fail.Bounded(result.Message))
 		}
-		return map[string]any{"confirmation_required": true, "action": args.Action, "plan": result.message,
+		return map[string]any{"confirmation_required": true, "action": args.Action, "plan": result.Message,
 			"next": "ask the user to approve, then repeat with confirm=true and the same idempotency_key"}, nil
 	}
 	keyed := args
 	keyed.Confirm = false
 	return s.McpWrites.Do("run_data_maintenance", args.Key, keyed, func() (any, error) {
 		dataArgs.Force = true
-		result, err := s.StartDataTool(ctx, dataArgs, nil)
+		result, err := wdata.StartTool(ctx, s, dataArgs, nil)
 		if err != nil {
 			return nil, common.McpResearchTaskError(err, "submission", "action")
 		}
-		if result.code != http.StatusOK {
-			if result.code == http.StatusConflict || result.code == http.StatusBadRequest && strings.Contains(result.message, "running") {
-				return nil, &mcp.ToolError{Code: mcp.CodeInProgress, Stage: "submission", Field: "action", Reason: result.message, Retryable: true, RetryAfterMS: 1000}
-			}
-			return nil, common.McpError("submission", "action", fail.Bounded(result.message))
+		if err := result.Err("submission", "action"); err != nil {
+			return nil, err
 		}
-		if result.task == nil {
+		if result.Task == nil {
 			return map[string]any{"status": "started"}, nil
 		}
-		op.AnnotateSource(ctx, func(source *mcp.Source) { common.SetMCPTaskSource(source, result.task) })
-		return s.LoadTaskView(ctx, result.task)
+		op.AnnotateSource(ctx, func(source *mcp.Source) { common.SetMCPTaskSource(source, result.Task) })
+		return s.LoadTaskView(ctx, result.Task)
 	})
 }

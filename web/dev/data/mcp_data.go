@@ -2,7 +2,6 @@ package data
 
 import (
 	"context"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -120,19 +119,16 @@ func (s *Handlers) mcpDownload(ctx context.Context, args mcpDownloadArgs, source
 		}
 		dataArgs := &DataToolsArgs{Action: "download", Force: true, Market: strings.TrimSpace(args.Market),
 			Pairs: args.Pairs, Periods: args.Periods, StartMs: args.StartMS, EndMs: args.EndMS}
-		result, startErr := s.StartDataTool(ctx, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, *common.TaskExecution, error) {
+		result, startErr := wdata.StartTool(ctx, s, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, *common.TaskExecution, error) {
 			return s.InsertMaintenanceTask(ctx, tx, params, func(id int64) error { return submission.Finish(ctx, tx, id) })
 		})
 		if startErr != nil {
 			return nil, common.McpResearchTaskError(startErr, "submission", "download")
 		}
-		if result.code != http.StatusOK {
-			if result.code == http.StatusConflict {
-				return nil, &mcp.ToolError{Code: mcp.CodeInProgress, Stage: "submission", Field: "download", Reason: result.message, Retryable: true, RetryAfterMS: 1000}
-			}
-			return nil, common.McpError("submission", "download", result.message)
+		if err := result.Err("submission", "download"); err != nil {
+			return nil, err
 		}
-		task = result.task
+		task = result.Task
 	}
 	// A deduplicated lookup leaves its transaction open.
 	_ = tx.Rollback()

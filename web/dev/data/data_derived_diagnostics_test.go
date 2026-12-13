@@ -2,6 +2,7 @@ package data
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/web/workspace/httpguard"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,7 +46,7 @@ func derivedDiagnosticFixture(t *testing.T) (*Handlers, *fiber.App, *orm.Instrum
 	}}}
 	bindTestMarkets(s, fakeVenue(symbol.Scope, exgmarket.MarketTypeOf(symbol.Kind, symbol.Inverse)))
 	app := fiber.New(fiber.Config{ReadBufferSize: 2 * wdata.MaxDerivedQuery})
-	MountStrictWith(app.Group("/api/dev"), s.AuditOps())
+	httpguard.MountStrict(app.Group("/api/dev"), s.AuditOps())
 	return s, app, symbol
 }
 

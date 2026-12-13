@@ -4,10 +4,13 @@ import (
 	"context"
 	"net/http"
 
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	wdata "github.com/banbox/banbot/web/workspace/data"
+	wsymbols "github.com/banbox/banbot/web/workspace/symbols"
 )
 
 // seriesRangesIn selects a page of stored series coverage.
@@ -35,31 +38,11 @@ func (s *Handlers) DataOps() []op.Op {
 		common.Bind(s, op.Meta{Name: "get_data_coverage", Path: "/series_ranges", Level: op.Read, Idempotent: true,
 			Summary: "Read stored time-series coverage summaries for a venue, source, or symbol", Paging: &op.Paging{Max: 500, Default: 100}},
 			func(ctx context.Context, in seriesRangesIn) (SeriesRangesOut, error) {
-				offset, err := op.ParseIntCursor(in.Cursor)
-				if err != nil {
-					return SeriesRangesOut{}, err
-				}
-				rows, total, err := s.dataCoverage(ctx, &dataCoverageArgs{Source: in.Source, Table: in.Table, TimeFrame: in.TimeFrame,
-					Sid: in.Sid, HasData: in.HasData, Offset: int(offset), Limit: in.Limit})
-				return SeriesRangesOut{Page: offsetPage(rows, offset, total), Total: total}, err
+				return wsymbols.CoveragePage(ctx, s.Data, ormSeries.ListSeriesRangeSummariesArgs{Source: in.Source, Table: in.Table,
+					TimeFrame: in.TimeFrame, Sid: in.Sid, Limit: in.Limit}, in.HasData, in.Cursor)
 			}),
 		base.PaletteOp(s, "/palette", s.searchPalette),
 	}
-}
-
-// dataToolsIn starts one data maintenance task: download, export, import, purge or correct.
-type dataToolsIn struct {
-	Action string `json:"action" validate:"required,oneof=download export import purge correct"`
-	Folder string `json:"folder,omitempty" jsonschema:"export and import: folder of the data directory"`
-	// Market is the label of the runtime market; it may be empty when the runtime has one market.
-	Market      string   `json:"market,omitempty"`
-	Pairs       []string `json:"pairs,omitempty"`
-	Periods     []string `json:"periods,omitempty"`
-	StartMs     int64    `json:"startMs,omitempty"`
-	EndMs       int64    `json:"endMs,omitempty"`
-	Force       bool     `json:"force,omitempty" jsonschema:"Run without the confirmation step; a first call without it fails with a conflict that describes the plan"`
-	Concurrency int      `json:"concurrency,omitempty"`
-	Config      string   `json:"config,omitempty"`
 }
 
 // dataToolsOut names the task center entry of the started task, when one exists.
@@ -67,29 +50,24 @@ type dataToolsOut struct {
 	TaskID *int64 `json:"task_id,omitempty"`
 }
 
-func (in dataToolsIn) args() *DataToolsArgs {
-	return &DataToolsArgs{Action: in.Action, Folder: in.Folder, Market: in.Market, Pairs: in.Pairs, Periods: in.Periods,
-		StartMs: in.StartMs, EndMs: in.EndMs, Force: in.Force, Concurrency: in.Concurrency, Config: in.Config}
-}
-
 // RunDataToolOp is the run_data_tool operation: start a data maintenance task.
 func (s *Handlers) RunDataToolOp() op.Op {
 	return common.Bind(s, common.RouteMeta("run_data_tool", "/data_tools", "Start a data download, export, import, purge or correction task", op.Edit),
-		func(ctx context.Context, in dataToolsIn) (dataToolsOut, error) {
-			result, err := s.StartDataTool(ctx, in.args(), nil)
+		func(ctx context.Context, in wdata.ToolsIn) (dataToolsOut, error) {
+			result, err := wdata.StartTool(ctx, s, in.Args(), nil)
 			if err != nil {
 				return dataToolsOut{}, err
 			}
-			switch result.code {
+			switch result.Code {
 			case 0, http.StatusOK:
 			case http.StatusUnauthorized:
 				// the plan needs the caller's confirmation: repeat with force
-				return dataToolsOut{}, &op.APIError{Code: mcp.CodeConflict, Stage: "confirmation", Field: "force", Reason: result.message}
+				return dataToolsOut{}, &op.APIError{Code: mcp.CodeConflict, Stage: "confirmation", Field: "force", Reason: result.Message}
 			default:
-				return dataToolsOut{}, &op.APIError{Code: mcp.CodeOfStatus(result.code), Stage: "data_tools", Reason: result.message, Status: result.code}
+				return dataToolsOut{}, &op.APIError{Code: mcp.CodeOfStatus(result.Code), Stage: "data_tools", Reason: result.Message, Status: result.Code}
 			}
-			if result.task != nil {
-				return dataToolsOut{TaskID: &result.task.ID}, nil
+			if result.Task != nil {
+				return dataToolsOut{TaskID: &result.Task.ID}, nil
 			}
 			return dataToolsOut{}, nil
 		})
