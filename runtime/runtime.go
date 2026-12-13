@@ -17,7 +17,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -67,10 +68,10 @@ type Process struct {
 	closed              bool
 	closeDone           chan struct{}
 	closeErr            error
-	accountOwners       execution.AccountRegistry
+	accountOwners       account.AccountRegistry
 	hasAccountOwners    bool
 	sharedAccountMu     sync.Mutex
-	sharedAccounts      map[execution.AccountKey]*execution.SharedAccount
+	sharedAccounts      map[ledger.AccountKey]*account.SharedAccount
 	legacySenders       map[string]*legacySenderBinding
 
 	symbolAllocatorMu sync.Mutex
@@ -538,11 +539,11 @@ type Options struct {
 	LegacyExecution *LegacyExecutionOptions
 	// AccountOwnerKey opts into the P0 local owner foundation. Until the P4
 	// trading bridge exists, only Other mode without an exchange is admitted.
-	AccountOwnerKey *execution.AccountKey
+	AccountOwnerKey *ledger.AccountKey
 	// SharedExecution installs one process-owned ledger/executor/adapter for
 	// AccountOwnerKey. The legacy trading paths remain fenced until their bridge
 	// has completed its capability and migration checks.
-	SharedExecution *execution.SharedExecutionOptions
+	SharedExecution *account.SharedExecutionOptions
 	// SharedMarketData explicitly permits an exchange for realtime market-data
 	// ingestion in Other mode. It does not install legacy trading managers.
 	SharedMarketData  bool
@@ -1067,7 +1068,7 @@ func (r *Runtime) DataDeps() *data.RuntimeDeps {
 
 // AccountOwner returns this runtime's borrowed local service, or nil for the
 // default legacy composition. It does not enable shared order managers.
-func (r *Runtime) AccountOwner() *execution.AccountHandle {
+func (r *Runtime) AccountOwner() *account.AccountHandle {
 	if r == nil {
 		return nil
 	}

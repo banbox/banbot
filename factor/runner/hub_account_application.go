@@ -11,15 +11,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 )
 
 // HubAccountApplication owns one robot session's writer lease, not an account
 // sender. WriterID must be unique to this session; reconnects reuse this object.
 type HubAccountApplication struct {
-	client   *execution.HubClient
-	account  execution.AccountKey
-	strategy execution.StrategyID
+	client   *hub.HubClient
+	account  ledger.AccountKey
+	strategy ledger.StrategyID
 	epoch    uint64
 	mu       sync.Mutex
 	sequence uint64
@@ -30,7 +33,7 @@ var _ AccountApplication = (*HubAccountApplication)(nil)
 
 func (*HubAccountApplication) ExecutionOwnsFunding() bool { return true }
 
-func NewHubAccountApplication(ctx context.Context, client *execution.HubClient, account execution.AccountKey, claim execution.StrategyWriterClaim) (*HubAccountApplication, error) {
+func NewHubAccountApplication(ctx context.Context, client *hub.HubClient, account ledger.AccountKey, claim account.StrategyWriterClaim) (*HubAccountApplication, error) {
 	if client == nil {
 		return nil, errors.New("runner: hub client is required")
 	}
@@ -43,7 +46,7 @@ func NewHubAccountApplication(ctx context.Context, client *execution.HubClient, 
 
 // NewHubAccountSink binds a strategy to an already registered hub contributor.
 // Account credentials, risk registration and data/private streams stay at hub.
-func NewHubAccountSink(ctx context.Context, client *execution.HubClient, account execution.AccountKey, claim execution.StrategyWriterClaim, config Config) (*AccountSink, error) {
+func NewHubAccountSink(ctx context.Context, client *hub.HubClient, account ledger.AccountKey, claim account.StrategyWriterClaim, config Config) (*AccountSink, error) {
 	if account.Account != config.AccountID || account.SettlementDomain != config.Manifest.Currency || string(claim.Strategy) != config.StrategyID || len(config.Execution.Instruments) == 0 {
 		return nil, errors.New("runner: hub sink account, strategy, currency or instruments mismatch")
 	}
@@ -64,7 +67,7 @@ func NewHubAccountSink(ctx context.Context, client *execution.HubClient, account
 		return nil, err
 	}
 	sink := &AccountSink{Application: application, AccountID: config.AccountID, StrategyID: config.StrategyID, Currency: config.Manifest.Currency, Instruments: config.Execution.Instruments, PolicySIDMap: config.Snapshot.SIDMap, AuthoritativeFunding: true, QuoteTTLMS: config.DecisionInterval + config.ExpiryMS, Clock: func() int64 { return time.Now().UnixMilli() }}
-	sink.VisibleQuote = func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	sink.VisibleQuote = func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return application.client.VisibleQuote(ctx, application.account, id)
 	}
 	if err := sink.validateApplication(ctx); err != nil {
@@ -85,37 +88,37 @@ func (a *HubAccountApplication) commandSequence(id string) (uint64, error) {
 	return a.sequence, nil
 }
 
-func (a *HubAccountApplication) Snapshot(ctx context.Context) (execution.AccountSnapshot, error) {
+func (a *HubAccountApplication) Snapshot(ctx context.Context) (ledger.AccountSnapshot, error) {
 	return a.client.Snapshot(ctx, a.account)
 }
 
-func (a *HubAccountApplication) AccountRisk(ctx context.Context, _ int64) (execution.PortfolioRisk, error) {
+func (a *HubAccountApplication) AccountRisk(ctx context.Context, _ int64) (ledger.PortfolioRisk, error) {
 	return a.client.AccountRisk(ctx, a.account)
 }
 
-func (a *HubAccountApplication) StrategyTotals(ctx context.Context, strategy execution.StrategyID) (execution.StrategyTotals, error) {
+func (a *HubAccountApplication) StrategyTotals(ctx context.Context, strategy ledger.StrategyID) (store.StrategyTotals, error) {
 	if strategy != a.strategy {
-		return execution.StrategyTotals{}, errors.New("runner: hub sink contributor mismatch")
+		return store.StrategyTotals{}, errors.New("runner: hub sink contributor mismatch")
 	}
 	return a.client.StrategyTotals(ctx, a.account, strategy)
 }
 
-func (a *HubAccountApplication) PolicyEvidenceContext(ctx context.Context, strategy execution.StrategyID) (execution.PolicyEvidence, error) {
+func (a *HubAccountApplication) PolicyEvidenceContext(ctx context.Context, strategy ledger.StrategyID) (account.PolicyEvidence, error) {
 	if strategy != a.strategy {
-		return execution.PolicyEvidence{}, errors.New("runner: hub sink contributor mismatch")
+		return account.PolicyEvidence{}, errors.New("runner: hub sink contributor mismatch")
 	}
 	return a.client.PolicyEvidence(ctx, a.account, strategy)
 }
 
-func (a *HubAccountApplication) TerminalSettled(ctx context.Context, instrument execution.Instrument) (bool, error) {
+func (a *HubAccountApplication) TerminalSettled(ctx context.Context, instrument ledger.Instrument) (bool, error) {
 	return a.client.InstrumentSettled(ctx, a.account, instrument, false)
 }
 
-func (a *HubAccountApplication) OptionSettled(ctx context.Context, instrument execution.Instrument) (bool, error) {
+func (a *HubAccountApplication) OptionSettled(ctx context.Context, instrument ledger.Instrument) (bool, error) {
 	return a.client.InstrumentSettled(ctx, a.account, instrument, true)
 }
 
-func (a *HubAccountApplication) RebalanceStrategyContext(ctx context.Context, request execution.StrategyRebalance, _ int64) error {
+func (a *HubAccountApplication) RebalanceStrategyContext(ctx context.Context, request account.StrategyRebalance, _ int64) error {
 	if request.Strategy != a.strategy {
 		return errors.New("runner: hub sink contributor mismatch")
 	}
@@ -129,45 +132,45 @@ func (a *HubAccountApplication) RebalanceStrategyContext(ctx context.Context, re
 	return a.client.RebalanceStrategy(ctx, a.account, request, 0)
 }
 
-func (a *HubAccountApplication) AcceptPolicyBatchContext(ctx context.Context, request execution.PolicyAcceptance, _ int64) (execution.PolicyReceipt, error) {
+func (a *HubAccountApplication) AcceptPolicyBatchContext(ctx context.Context, request account.PolicyAcceptance, _ int64) (account.PolicyReceipt, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	sequence, err := a.commandSequence("policy:" + request.ID)
 	if err != nil {
-		return execution.PolicyReceipt{}, err
+		return account.PolicyReceipt{}, err
 	}
-	request.Updates = append([]execution.StrategyRebalance(nil), request.Updates...)
-	request.Checkpoints = append([]execution.PolicyCheckpoint(nil), request.Checkpoints...)
+	request.Updates = append([]account.StrategyRebalance(nil), request.Updates...)
+	request.Checkpoints = append([]account.PolicyCheckpoint(nil), request.Checkpoints...)
 	for n := range request.Updates {
 		if request.Updates[n].Strategy != a.strategy {
-			return execution.PolicyReceipt{}, errors.New("runner: hub sink contributor mismatch")
+			return account.PolicyReceipt{}, errors.New("runner: hub sink contributor mismatch")
 		}
 		request.Updates[n].StrategyEpoch, request.Updates[n].StrategySequence = a.epoch, sequence
 	}
 	for n := range request.Checkpoints {
 		if request.Checkpoints[n].Strategy != a.strategy {
-			return execution.PolicyReceipt{}, errors.New("runner: hub sink contributor mismatch")
+			return account.PolicyReceipt{}, errors.New("runner: hub sink contributor mismatch")
 		}
 		request.Checkpoints[n].StrategyEpoch, request.Checkpoints[n].StrategySequence = a.epoch, sequence
 	}
 	return a.client.AcceptPolicyBatch(ctx, a.account, request)
 }
 
-func (a *HubAccountApplication) ResumePolicyContext(ctx context.Context, strategy execution.StrategyID, id, proposalHash string, _ int64) (execution.PolicyReceipt, bool, error) {
+func (a *HubAccountApplication) ResumePolicyContext(ctx context.Context, strategy ledger.StrategyID, id, proposalHash string, _ int64) (account.PolicyReceipt, bool, error) {
 	if strategy != a.strategy {
-		return execution.PolicyReceipt{}, false, errors.New("runner: hub sink contributor mismatch")
+		return account.PolicyReceipt{}, false, errors.New("runner: hub sink contributor mismatch")
 	}
-	return a.client.ResumePolicy(ctx, a.account, execution.HubPolicyResume{Strategy: strategy, ID: id, ProposalHash: proposalHash})
+	return a.client.ResumePolicy(ctx, a.account, hub.HubPolicyResume{Strategy: strategy, ID: id, ProposalHash: proposalHash})
 }
 
-func (a *HubAccountApplication) ResumeStrategyTargetContext(ctx context.Context, strategy execution.StrategyID, id, proposalHash string) (execution.HubTargetRecovery, error) {
+func (a *HubAccountApplication) ResumeStrategyTargetContext(ctx context.Context, strategy ledger.StrategyID, id, proposalHash string) (hub.HubTargetRecovery, error) {
 	if strategy != a.strategy {
-		return execution.HubTargetRecovery{}, errors.New("runner: hub sink contributor mismatch")
+		return hub.HubTargetRecovery{}, errors.New("runner: hub sink contributor mismatch")
 	}
-	return a.client.ResumeStrategyTarget(ctx, a.account, execution.HubTargetResume{Strategy: strategy, ID: id, ProposalHash: proposalHash})
+	return a.client.ResumeStrategyTarget(ctx, a.account, hub.HubTargetResume{Strategy: strategy, ID: id, ProposalHash: proposalHash})
 }
 
-func (a *HubAccountApplication) CancelPolicyEntriesContext(ctx context.Context, strategy execution.StrategyID, instruments []string, now int64) error {
+func (a *HubAccountApplication) CancelPolicyEntriesContext(ctx context.Context, strategy ledger.StrategyID, instruments []string, now int64) error {
 	if strategy != a.strategy {
 		return errors.New("runner: hub sink contributor mismatch")
 	}
@@ -187,5 +190,5 @@ func (a *HubAccountApplication) CancelPolicyEntriesContext(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	return a.client.CancelPolicyEntries(ctx, a.account, execution.HubPolicyEntriesCancel{ID: id, Strategy: strategy, StrategyEpoch: a.epoch, StrategySequence: sequence, Instruments: instruments})
+	return a.client.CancelPolicyEntries(ctx, a.account, store.HubPolicyEntriesCancel{ID: id, Strategy: strategy, StrategyEpoch: a.epoch, StrategySequence: sequence, Instruments: instruments})
 }

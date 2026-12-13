@@ -11,7 +11,9 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -112,7 +114,7 @@ func hubExpireFeed(t *testing.T, f *hubTSFixture, bars int64) {
 	t.Helper()
 	base := time.Now().UnixMilli()
 	for i := int64(1); i <= bars; i++ {
-		if _, err := f.owner.rt.SharedExecution().ObservePendingFeed(context.Background(), execution.PendingFeedObservation{Feed: "1/1m", EndMS: base + i*60000, Closed: true}); err != nil {
+		if _, err := f.owner.rt.SharedExecution().ObservePendingFeed(context.Background(), account.PendingFeedObservation{Feed: "1/1m", EndMS: base + i*60000, Closed: true}); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.owner.rt.SharedExecution().AdvancePendingExecution(context.Background(), time.Now().UnixMilli()); err != nil {
@@ -124,7 +126,7 @@ func hubExpireFeed(t *testing.T, f *hubTSFixture, bars int64) {
 func hubEndFixture(t *testing.T) *hubTSFixture {
 	t.Helper()
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 	return f
 }
 
@@ -316,7 +318,7 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 		t.Fatal(od, err)
 	}
 	got := ends.exitFills(0)
-	if len(got) != 1 || got[0].Status != ormo.InOutStatusDelete || got[0].Tag != core.ExitTagForceExit || got[0].Code != execution.RejectRiskLimit {
+	if len(got) != 1 || got[0].Status != ormo.InOutStatusDelete || got[0].Tag != core.ExitTagForceExit || got[0].Code != ledger.RejectRiskLimit {
 		t.Fatalf("owner refusal must report one Delete ExitFill: %+v", got)
 	}
 	// A retry of the refused identity and a restart stay quiet.

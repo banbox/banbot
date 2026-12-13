@@ -5,21 +5,22 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banexg"
 )
 
 func TestAuditFundingReadOnlyDistinctTypesAndConflicts(t *testing.T) {
-	account := execution.AccountKey{VenueSessionIdentity: "paper", Account: "main", SettlementDomain: "USDT"}
+	account := ledger.AccountKey{VenueSessionIdentity: "paper", Account: "main", SettlementDomain: "USDT"}
 	regular := banexg.FundingCash{ID: "funding/USDT/42", Symbol: "BTC/USDT:USDT", Currency: "USDT", Amount: "-0.1", Mark: "100", Rate: ".001", AtMS: 10}
 	special := regular
 	special.ID = "funding/SPECIAL_FUNDING_FEE/USDT/42"
 	special.Amount = ".2"
 	special.Rate = "-.002"
-	event := execution.FundingSettlement{ID: regular.ID, Instrument: execution.Instrument{ID: "btc-perp", SettlementCurrency: "USDT"}, AccountAmount: dnum.RequireFromString(regular.Amount), Mark: dnum.RequireFromString(regular.Mark), Rate: dnum.RequireFromString(regular.Rate), AtMS: regular.AtMS}
+	event := store.FundingSettlement{ID: regular.ID, Instrument: ledger.Instrument{ID: "btc-perp", SettlementCurrency: "USDT"}, AccountAmount: dnum.RequireFromString(regular.Amount), Mark: dnum.RequireFromString(regular.Mark), Rate: dnum.RequireFromString(regular.Rate), AtMS: regular.AtMS}
 	raw, _ := json.Marshal(event)
-	events := []execution.CommittedEvent{{ID: regular.ID, Kind: "Funding", Checkpoint: 1, Payload: raw}, {ID: "funding-watermark/20", Kind: "Cash", Checkpoint: 2, Payload: json.RawMessage(`{}`)}}
+	events := []store.CommittedEvent{{ID: regular.ID, Kind: "Funding", Checkpoint: 1, Payload: raw}, {ID: "funding-watermark/20", Kind: "Cash", Checkpoint: 2, Payload: json.RawMessage(`{}`)}}
 	before, _ := json.Marshal(events)
 	venue := FundingSnapshot{Account: account, StartMS: 0, StopMS: 20, Instruments: map[string]string{regular.Symbol: "btc-perp"}, Rows: []banexg.FundingCash{regular, special}}
 	ledger := FundingLedgerSnapshot{Account: account, Events: events}
@@ -43,7 +44,7 @@ func TestAuditFundingReadOnlyDistinctTypesAndConflicts(t *testing.T) {
 }
 
 func TestAuditFundingRejectsDuplicateAndOutOfWindowEvidence(t *testing.T) {
-	account := execution.AccountKey{VenueSessionIdentity: "test", Account: "main", SettlementDomain: "USDT"}
+	account := ledger.AccountKey{VenueSessionIdentity: "test", Account: "main", SettlementDomain: "USDT"}
 	row := banexg.FundingCash{ID: "x", Symbol: "BTC/USDT:USDT", Currency: "USDT", Amount: "1", Mark: "100", Rate: ".1", AtMS: 10}
 	venue := FundingSnapshot{Account: account, StartMS: 0, StopMS: 20, Instruments: map[string]string{row.Symbol: "btc-perp"}, Rows: []banexg.FundingCash{row, row}}
 	ledger := FundingLedgerSnapshot{Account: account}

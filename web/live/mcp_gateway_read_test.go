@@ -16,8 +16,9 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -333,17 +334,17 @@ func TestGatewayReadAPICanceledRequestReturnsNoData(t *testing.T) {
 }
 
 type gatewayTestHub struct {
-	execution.HubPort // Any quote or command call will fail the test request.
-	started           chan<- struct{}
-	release           <-chan struct{}
-	snapshot          execution.AccountSnapshot
+	hub.HubPort // Any quote or command call will fail the test request.
+	started     chan<- struct{}
+	release     <-chan struct{}
+	snapshot    ledger.AccountSnapshot
 }
 
 func TestGatewayReadAPIRejectsMismatchedLedgerAccount(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
 	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{
-		Account: execution.AccountKey{VenueSessionIdentity: "venue", Account: "other", SettlementDomain: "USDT"},
+		Account: ledger.AccountKey{VenueSessionIdentity: "venue", Account: "other", SettlementDomain: "USDT"},
 		Client:  &gatewayTestHub{},
 	}
 	app := fiber.New()
@@ -365,7 +366,7 @@ func TestGatewayReadAPIRejectsMismatchedLedgerAccount(t *testing.T) {
 	}
 }
 
-func (h *gatewayTestHub) Snapshot(context.Context, execution.AccountKey) (execution.AccountSnapshot, error) {
+func (h *gatewayTestHub) Snapshot(context.Context, ledger.AccountKey) (ledger.AccountSnapshot, error) {
 	if h.release != nil {
 		h.started <- struct{}{}
 		<-h.release
@@ -377,10 +378,10 @@ func TestGatewayReadAPIExecutionStatusAndRiskUseLedgerWithoutQuotes(t *testing.T
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
 	deps.Strategies = strat.NewState()
-	instrument := execution.Instrument{ID: "BTC", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}
-	position := execution.VirtualLot{Instrument: instrument, SignedSteps: 2}
-	hub := &gatewayTestHub{snapshot: execution.AccountSnapshot{ActualPositions: []execution.VirtualLot{position}}}
-	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Client: hub, Account: execution.AccountKey{
+	instrument := ledger.Instrument{ID: "BTC", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}
+	position := ledger.VirtualLot{Instrument: instrument, SignedSteps: 2}
+	hub := &gatewayTestHub{snapshot: ledger.AccountSnapshot{ActualPositions: []ledger.VirtualLot{position}}}
+	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Client: hub, Account: ledger.AccountKey{
 		VenueSessionIdentity: "venue", Account: "acc", SettlementDomain: "USDT",
 	}}
 	app := fiber.New()
@@ -410,9 +411,9 @@ func TestGatewayReadAPIConcurrentLimit(t *testing.T) {
 	started, release := make(chan struct{}, 4), make(chan struct{})
 	hub := &gatewayTestHub{
 		started: started, release: release,
-		snapshot: execution.AccountSnapshot{AccountSettledCash: dnum.NewFromInt(21)},
+		snapshot: ledger.AccountSnapshot{AccountSettledCash: dnum.NewFromInt(21)},
 	}
-	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Client: hub, Account: execution.AccountKey{
+	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Client: hub, Account: ledger.AccountKey{
 		VenueSessionIdentity: "venue", Account: "acc", SettlementDomain: "USDT",
 	}}
 	app := fiber.New()

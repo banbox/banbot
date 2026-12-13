@@ -3,7 +3,8 @@ package runtime
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ type blockedSetupReportAdapter struct {
 	returned chan struct{}
 }
 
-func (a *blockedSetupReportAdapter) Reports(ctx context.Context) (<-chan execution.BanexgStreamReport, error) {
+func (a *blockedSetupReportAdapter) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
 	close(a.started)
 	<-ctx.Done()
 	close(a.returned)
@@ -88,8 +89,8 @@ func TestSharedAccountCloseCancelsPrivateSetupBeforeMutexWait(t *testing.T) {
 
 func TestSharedAcceptedReportsSurviveStartupCallerAndBorrowerStop(t *testing.T) {
 	var adapter *reportRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
-		adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan execution.BanexgStreamReport, 4), joined: make(chan struct{})}
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+		adapter = &reportRuntimeAdapter{PaperAdapter: p, input: make(chan account.BanexgStreamReport, 4), joined: make(chan struct{})}
 		return adapter
 	})
 	sibling, err := f.process.NewRuntime(Options{AccountOwnerKey: &f.key, SharedExecution: f.opts})
@@ -108,7 +109,7 @@ func TestSharedAcceptedReportsSurviveStartupCallerAndBorrowerStop(t *testing.T) 
 	if adapter.starts.Load() != 1 {
 		t.Fatal("sibling started another private stream")
 	}
-	adapter.input <- execution.BanexgStreamReport{UnassignedExchangeID: "manual-after-startup-stop"}
+	adapter.input <- account.BanexgStreamReport{UnassignedExchangeID: "manual-after-startup-stop"}
 	deadline := time.Now().Add(time.Second)
 	for {
 		snapshot, err := sibling.SharedExecution().Snapshot(context.Background())

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 )
@@ -40,11 +40,11 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 			}
 			defer next.Stop()
 			instrument := oldCfg.Execution.Instruments[1]
-			snapshot := execution.AccountSnapshot{}
+			snapshot := ledger.AccountSnapshot{}
 			if kind == "position" {
-				snapshot.Lots = []execution.VirtualLot{{Strategy: execution.StrategyID(oldCfg.StrategyID), ID: "factor:1", Instrument: instrument, SignedSteps: 4}}
+				snapshot.Lots = []ledger.VirtualLot{{Strategy: ledger.StrategyID(oldCfg.StrategyID), ID: "factor:1", Instrument: instrument, SignedSteps: 4}}
 			} else {
-				snapshot.Orders = []execution.StoredOrder{{State: execution.OrderAcknowledged, Intent: execution.OrderIntent{Instrument: instrument, Allocations: []execution.FillAllocation{{ID: "entry", Strategy: execution.StrategyID(oldCfg.StrategyID), Lot: "factor:1", Kind: execution.EntryIntent, Side: execution.Buy, Steps: 4}}}}}
+				snapshot.Orders = []ledger.StoredOrder{{State: ledger.OrderAcknowledged, Intent: ledger.OrderIntent{Instrument: instrument, Allocations: []ledger.FillAllocation{{ID: "entry", Strategy: ledger.StrategyID(oldCfg.StrategyID), Lot: "factor:1", Kind: ledger.EntryIntent, Side: ledger.Buy, Steps: 4}}}}}
 			}
 			retained, err := next.RetainPolicyScope(old, snapshot)
 			if err != nil {
@@ -87,7 +87,7 @@ func TestPolicyReplacementRetainsExecutionTailOutsideRankingPool(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer settled.Stop()
-			if _, err := settled.RetainPolicyScope(next, execution.AccountSnapshot{}); err != nil {
+			if _, err := settled.RetainPolicyScope(next, ledger.AccountSnapshot{}); err != nil {
 				t.Fatal(err)
 			}
 			if slices.Contains(settled.ExecutionSIDs(), 1) {

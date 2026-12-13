@@ -17,8 +17,11 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -27,7 +30,7 @@ import (
 )
 
 type SharedStrategyBinding struct {
-	ID               execution.StrategyID
+	ID               ledger.StrategyID
 	StakeNAVFraction dnum.Dec
 	MaxNotional      dnum.Dec
 }
@@ -35,14 +38,14 @@ type SharedStrategyBinding struct {
 // SharedOrderBridgeConfig fixes strategy attribution and instrument units.
 // Quote must return an actually visible bid/ask, not an OHLC future range.
 type SharedOrderBridgeConfig struct {
-	OrderPolicy       execution.OrderPolicy
-	DefaultLimitPrice func(context.Context, string, execution.OrderSide, int) (float64, error)
+	OrderPolicy       ledger.OrderPolicy
+	DefaultLimitPrice func(context.Context, string, ledger.OrderSide, int) (float64, error)
 	Version           string
-	Instruments       map[string]execution.Instrument
+	Instruments       map[string]ledger.Instrument
 	Strategies        map[string]SharedStrategyBinding
-	Risk              execution.PortfolioRisk
-	Quote             func(string, int64) (execution.VisibleQuote, error)
-	QuoteContext      func(context.Context, string, int64) (execution.VisibleQuote, error)
+	Risk              ledger.PortfolioRisk
+	Quote             func(string, int64) (ledger.VisibleQuote, error)
+	QuoteContext      func(context.Context, string, int64) (ledger.VisibleQuote, error)
 	IntentTTLMS       int64
 }
 
@@ -53,7 +56,7 @@ func (c *SharedOrderBridgeConfig) Validate() error {
 	if err := c.OrderPolicy.Validate(); err != nil {
 		return err
 	}
-	seen := map[execution.StrategyID]bool{}
+	seen := map[ledger.StrategyID]bool{}
 	for name, b := range c.Strategies {
 		if name == "" || b.ID == "" || seen[b.ID] || !b.MaxNotional.IsPositive() || b.StakeNAVFraction.IsNegative() || b.StakeNAVFraction.GreaterThan(dnum.NewFromInt(1)) {
 			return errors.New("biz: invalid shared strategy attribution/budget")
@@ -80,7 +83,7 @@ func (c *SharedOrderBridgeConfig) Validate() error {
 }
 
 type sharedTSOrder struct {
-	execution.PendingOrder
+	ledger.PendingOrder
 	ID               int64
 	StrategyName     string
 	Symbol           string
@@ -108,17 +111,17 @@ type sharedTSCheckpoint struct {
 	Orders         map[string]*sharedTSOrder `json:",omitempty"`
 	Feeds          map[string]sharedFeedProgress
 	Admission      sharedEntryAdmission
-	Commands       map[string]sharedTSCommand        `json:",omitempty"`
-	Accepted       []execution.StrategyAcceptedEvent `json:"-"`
-	store          *execution.Store
+	Commands       map[string]sharedTSCommand    `json:",omitempty"`
+	Accepted       []store.StrategyAcceptedEvent `json:"-"`
+	store          *store.Store
 	ctx            context.Context
-	pendingOrders  map[sharedPendingKey]execution.PendingOrder
-	carriedPending map[sharedPendingKey]execution.PendingDefinition
+	pendingOrders  map[sharedPendingKey]ledger.PendingOrder
+	carriedPending map[sharedPendingKey]ledger.PendingDefinition
 }
 
 type sharedPendingKey struct {
-	Strategy execution.StrategyID
-	Lot      execution.VirtualLotID
+	Strategy ledger.StrategyID
+	Lot      ledger.VirtualLotID
 }
 
 type sharedTSCommand struct {
@@ -180,7 +183,7 @@ func sharedFeedKey(sid int32, tf string) string { return fmt.Sprintf("%d/%s", si
 
 // sharedProtectionSpecsForOrder is the protection set of a bridge order. With a take-profit ladder the take-profit
 // is the active rung of the order's tpLadder, resolved against the lot's real fill price once it is known.
-func sharedProtectionSpecsForOrder(od *sharedTSOrder, fillPrice float64) []execution.PositionProtection {
+func sharedProtectionSpecsForOrder(od *sharedTSOrder, fillPrice float64) []ledger.PositionProtection {
 	if od == nil {
 		return nil
 	}
@@ -193,7 +196,7 @@ func sharedProtectionSpecsForOrder(od *sharedTSOrder, fillPrice float64) []execu
 	}
 	if od.Ladder.Resolved && od.Ladder.Remaining > 1e-9 && od.Ladder.Index < len(od.Ladder.Rungs) {
 		for i := range specs {
-			if specs[i].Kind == execution.TakeProfitProtection {
+			if specs[i].Kind == ledger.TakeProfitProtection {
 				specs[i] = od.Ladder.tpSpec()
 			}
 		}
@@ -232,7 +235,7 @@ func (od *sharedTSOrder) activeRung() (strat.TakeProfitTarget, bool) {
 type SharedOrderMgr struct {
 	mu                sync.Mutex
 	deps              *RuntimeDeps
-	account           *execution.SharedAccountBorrow
+	account           *accountpkg.SharedAccountBorrow
 	config            *SharedOrderBridgeConfig
 	callback          FnOdCb
 	jobs              map[sharedJobIdentity]*strat.StratJob
@@ -240,12 +243,12 @@ type SharedOrderMgr struct {
 	projectionPending bool
 	lastError         error
 	settleOnce        sync.Once
-	settle            *execution.SettleHost
+	settle            *venue.SettleHost
 	rolls             *rollBook // roll state machine, records in memory (roll_state.go)
 	rollOnce          sync.Once
 }
 
-func NewSharedOrderMgr(deps *RuntimeDeps, account *execution.SharedAccountBorrow, config *SharedOrderBridgeConfig, callback FnOdCb) (*SharedOrderMgr, error) {
+func NewSharedOrderMgr(deps *RuntimeDeps, account *accountpkg.SharedAccountBorrow, config *SharedOrderBridgeConfig, callback FnOdCb) (*SharedOrderMgr, error) {
 	if account == nil || deps.Orders == nil || deps.Clock == nil {
 		return nil, errors.New("biz: shared manager requires bound account, order projection and clock")
 	}
@@ -260,7 +263,7 @@ func NewSharedOrderMgr(deps *RuntimeDeps, account *execution.SharedAccountBorrow
 			return nil, err
 		}
 	}
-	if err := account.WithState(func(s *execution.SharedAccount) error {
+	if err := account.WithState(func(s *accountpkg.SharedAccount) error {
 		state, err := loadSharedCheckpoint(s.Store(), account.Context(), config.Version)
 		if err != nil {
 			return err
@@ -272,15 +275,15 @@ func NewSharedOrderMgr(deps *RuntimeDeps, account *execution.SharedAccountBorrow
 		if err != nil {
 			return err
 		}
-		feeds := make(map[execution.PendingFeedID]execution.PendingFeedProgress, len(state.Feeds))
+		feeds := make(map[ledger.PendingFeedID]store.PendingFeedProgress, len(state.Feeds))
 		for id, progress := range state.Feeds {
-			feeds[execution.PendingFeedID(id)] = execution.PendingFeedProgress{EndMS: progress.EndMS, Bars: progress.Bars}
+			feeds[ledger.PendingFeedID(id)] = store.PendingFeedProgress{EndMS: progress.EndMS, Bars: progress.Bars}
 		}
 		legacy := make(map[sharedPendingKey]*sharedTSOrder, len(state.Orders))
 		for _, old := range state.Orders {
 			legacy[sharedPendingKey{old.Strategy, old.Lot}] = old
 		}
-		var bindings []execution.LegacyPendingFeedBinding
+		var bindings []accountpkg.LegacyPendingFeedBinding
 		for n := range definitions {
 			order := &definitions[n].Order
 			old := legacy[sharedPendingKey{order.Strategy, order.Lot}]
@@ -290,8 +293,8 @@ func NewSharedOrderMgr(deps *RuntimeDeps, account *execution.SharedAccountBorrow
 			if old.CreatedFeedBar < 0 || old.CreatedFeedBar > math.MaxInt64-int64(old.Request.StopBars) {
 				return errors.New("biz: invalid legacy entry feed deadline")
 			}
-			bindings = append(bindings, execution.LegacyPendingFeedBinding{Strategy: order.Strategy, Lot: order.Lot,
-				Expiry: execution.PendingFeedExpiry{Feed: execution.PendingFeedID(sharedFeedKey(old.SID, old.TimeFrame)), ExpiresAtBar: old.CreatedFeedBar + int64(old.Request.StopBars)}})
+			bindings = append(bindings, accountpkg.LegacyPendingFeedBinding{Strategy: order.Strategy, Lot: order.Lot,
+				Expiry: ledger.PendingFeedExpiry{Feed: ledger.PendingFeedID(sharedFeedKey(old.SID, old.TimeFrame)), ExpiresAtBar: old.CreatedFeedBar + int64(old.Request.StopBars)}})
 		}
 		return s.SeedPendingBookWithFeeds(account.Context(), definitions, feeds, bindings)
 	}); err != nil {
@@ -369,12 +372,12 @@ func sharedBridgeError(err error) *errs.Error {
 	}
 	return errs.New(core.ErrBadConfig, err)
 }
-func sharedOrderKey(strategy execution.StrategyID, id int64) string {
+func sharedOrderKey(strategy ledger.StrategyID, id int64) string {
 	return fmt.Sprintf("%s/%d", strategy, id)
 }
 
-func (m *SharedOrderMgr) mutate(change func(*execution.SharedAccount, *sharedTSCheckpoint, execution.AccountSnapshot, int64, int64) error) error {
-	return m.account.WithState(func(s *execution.SharedAccount) error {
+func (m *SharedOrderMgr) mutate(change func(*accountpkg.SharedAccount, *sharedTSCheckpoint, ledger.AccountSnapshot, int64, int64) error) error {
+	return m.account.WithState(func(s *accountpkg.SharedAccount) error {
 		now := m.deps.Clock.TimeMS()
 		state, err := loadSharedCheckpoint(s.Store(), m.account.Context(), m.config.Version)
 		if err != nil {
@@ -407,11 +410,11 @@ func (m *SharedOrderMgr) mutate(change func(*execution.SharedAccount, *sharedTSC
 		if !s.Reconciled() {
 			return errors.New("biz: shared account is not reconciled")
 		}
-		var updates []execution.StrategyRebalance
+		var updates []accountpkg.StrategyRebalance
 		for _, binding := range m.config.Strategies {
-			update := execution.StrategyRebalance{Strategy: binding.ID, PlanID: request.PlanID, DecisionMS: request.DecisionMS, ExpiresMS: request.ExpiresMS, Mode: execution.StrategyTargetsPatch}
+			update := accountpkg.StrategyRebalance{Strategy: binding.ID, PlanID: request.PlanID, DecisionMS: request.DecisionMS, ExpiresMS: request.ExpiresMS, Mode: accountpkg.StrategyTargetsPatch}
 			for _, r := range request.Requests {
-				owned := execution.InstrumentRebalance{Instrument: r.Instrument, Quote: r.Quote}
+				owned := ledger.InstrumentRebalance{Instrument: r.Instrument, Quote: r.Quote}
 				for _, target := range r.Targets {
 					if target.Strategy == binding.ID {
 						owned.Targets = append(owned.Targets, target)
@@ -437,11 +440,11 @@ func (m *SharedOrderMgr) mutate(change func(*execution.SharedAccount, *sharedTSC
 		if err != nil {
 			return err
 		}
-		pendingCheckpoint, err := execution.PendingBookCheckpoint(definitions)
+		pendingCheckpoint, err := store.PendingBookCheckpoint(definitions)
 		if err != nil {
 			return err
 		}
-		prepared, err := s.PrepareStrategiesWithCheckpoints(updates, m.account.Context(), []execution.StrategyCheckpoint{checkpoint, pendingCheckpoint})
+		prepared, err := s.PrepareStrategiesWithCheckpoints(updates, m.account.Context(), []store.StrategyCheckpoint{checkpoint, pendingCheckpoint})
 		if err != nil {
 			return err
 		}
@@ -449,17 +452,17 @@ func (m *SharedOrderMgr) mutate(change func(*execution.SharedAccount, *sharedTSC
 	})
 }
 
-func (m *SharedOrderMgr) quote(s *execution.SharedAccount, id string, now int64) (execution.VisibleQuote, error) {
+func (m *SharedOrderMgr) quote(s *accountpkg.SharedAccount, id string, now int64) (ledger.VisibleQuote, error) {
 	quote, err := s.ReadQuote(m.account.Context(), id, now)
 	if err == nil {
 		now = s.SendTime(now)
 		if !quote.Bid.IsPositive() || quote.Ask.LessThan(quote.Bid) || quote.AtMS <= 0 || quote.AtMS > quote.ReceivedMS || quote.ReceivedMS > now || quote.ValidUntilMS <= now {
-			return execution.VisibleQuote{}, errors.New("biz: execution quote is not visible at IO completion")
+			return ledger.VisibleQuote{}, errors.New("biz: execution quote is not visible at IO completion")
 		}
 	}
 	return quote, err
 }
-func (m *SharedOrderMgr) contextFor(s *execution.SharedAccount, snapshot execution.AccountSnapshot, name string, instrument execution.Instrument, lot execution.VirtualLotID, intent execution.VirtualIntentID, now, bar int64) (IntentBridgeContext, error) {
+func (m *SharedOrderMgr) contextFor(s *accountpkg.SharedAccount, snapshot ledger.AccountSnapshot, name string, instrument ledger.Instrument, lot ledger.VirtualLotID, intent ledger.VirtualIntentID, now, bar int64) (IntentBridgeContext, error) {
 	b, ok := m.config.Strategies[name]
 	if !ok {
 		return IntentBridgeContext{}, errors.New("biz: strategy is not declared for shared account")
@@ -520,7 +523,7 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.E
 		}
 	}
 	e := &sharedEntry{exs: exs, tf: tf, req: req, sourceInfo: sourceInfo, relay: relay, instrument: instrument}
-	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+	err := m.mutate(func(s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, now, serial int64) error {
 		return m.recordEntry(e, s, state, snapshot, now, serial)
 	})
 	id := e.id
@@ -563,7 +566,7 @@ type sharedEntry struct {
 	req        *strat.EnterReq
 	sourceInfo map[string]any
 	relay      bool
-	instrument execution.Instrument
+	instrument ledger.Instrument
 
 	name         string
 	binding      SharedStrategyBinding
@@ -577,7 +580,7 @@ type sharedEntry struct {
 
 // recordEntry runs the stages of an entry against the checkpoint; errSharedCommandReplay answers a repeated
 // command ID with the first order, errSharedEntryRejected refuses the entry without recording anything.
-func (m *SharedOrderMgr) recordEntry(e *sharedEntry, s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+func (m *SharedOrderMgr) recordEntry(e *sharedEntry, s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, now, serial int64) error {
 	if err := m.resolveEntry(e, state); err != nil {
 		return err
 	}
@@ -592,7 +595,7 @@ func (m *SharedOrderMgr) recordEntry(e *sharedEntry, s *execution.SharedAccount,
 		return errSharedEntryRejected
 	}
 	e.id = serial
-	lot := execution.VirtualLotID(fmt.Sprintf("legacy/%s/%d", e.binding.ID, e.id))
+	lot := ledger.VirtualLotID(fmt.Sprintf("legacy/%s/%d", e.binding.ID, e.id))
 	q, err := m.quote(s, e.instrument.ID, now)
 	if err != nil {
 		return err
@@ -600,7 +603,7 @@ func (m *SharedOrderMgr) recordEntry(e *sharedEntry, s *execution.SharedAccount,
 	if err := m.priceEntry(e, s, q); err != nil {
 		return err
 	}
-	c, err := m.contextFor(s, snapshot, e.name, e.instrument, lot, execution.VirtualIntentID(fmt.Sprintf("legacy-entry/%s/%d", e.binding.ID, e.id)), now, q.Bar)
+	c, err := m.contextFor(s, snapshot, e.name, e.instrument, lot, ledger.VirtualIntentID(fmt.Sprintf("legacy-entry/%s/%d", e.binding.ID, e.id)), now, q.Bar)
 	if err != nil {
 		return err
 	}
@@ -608,10 +611,10 @@ func (m *SharedOrderMgr) recordEntry(e *sharedEntry, s *execution.SharedAccount,
 	if err != nil {
 		return err
 	}
-	record := &sharedTSOrder{ID: e.id, StrategyName: e.name, PendingOrder: execution.PendingOrder{Strategy: e.binding.ID, Lot: lot, Entry: bridge.Intent, Protections: map[string]execution.EligibleIntent{}, ProtectionDone: map[string]bool{}}, Symbol: e.exs.Symbol, SID: e.exs.ID, TimeFrame: e.tf, Request: bridge.Original}
+	record := &sharedTSOrder{ID: e.id, StrategyName: e.name, PendingOrder: ledger.PendingOrder{Strategy: e.binding.ID, Lot: lot, Entry: bridge.Intent, Protections: map[string]ledger.EligibleIntent{}, ProtectionDone: map[string]bool{}}, Symbol: e.exs.Symbol, SID: e.exs.ID, TimeFrame: e.tf, Request: bridge.Original}
 	state.Orders[sharedOrderKey(e.binding.ID, e.id)] = record
 	if q.Bar == 0 && e.copy.StopBars > 0 {
-		if err := s.BindPendingFeedExpiry(m.account.Context(), &record.PendingOrder, execution.PendingFeedID(sharedFeedKey(e.exs.ID, e.tf)), int64(e.copy.StopBars)); err != nil {
+		if err := s.BindPendingFeedExpiry(m.account.Context(), &record.PendingOrder, ledger.PendingFeedID(sharedFeedKey(e.exs.ID, e.tf)), int64(e.copy.StopBars)); err != nil {
 			return err
 		}
 	}
@@ -631,7 +634,7 @@ func (m *SharedOrderMgr) recordEntry(e *sharedEntry, s *execution.SharedAccount,
 	if acceptedID == "" {
 		acceptedID = fmt.Sprintf("legacy-entry/%d", serial)
 	}
-	state.Accepted = append(state.Accepted, execution.StrategyAcceptedEvent{Strategy: e.binding.ID, Lot: lot, Kind: execution.EntryIntent, CommandID: acceptedID, AtMS: now})
+	state.Accepted = append(state.Accepted, store.StrategyAcceptedEvent{Strategy: e.binding.ID, Lot: lot, Kind: ledger.EntryIntent, CommandID: acceptedID, AtMS: now})
 	return nil
 }
 
@@ -689,7 +692,7 @@ func (m *SharedOrderMgr) normalizeEntry(e *sharedEntry) error {
 // priceEntry fills an omitted limit from the passive side (or the configured default) and rounds the entry
 // prices. The limit is read inside the owner and after the command replay check so a retry retains the first
 // committed limit and request identity.
-func (m *SharedOrderMgr) priceEntry(e *sharedEntry, s *execution.SharedAccount, q execution.VisibleQuote) error {
+func (m *SharedOrderMgr) priceEntry(e *sharedEntry, s *accountpkg.SharedAccount, q ledger.VisibleQuote) error {
 	req := &e.copy
 	if core.IsLimitOrder(req.OrderType) && (e.relay && (req.Stop == 0 || req.Limit == 0) || e.defaultStyle && req.Limit == 0) {
 		price := q.Bid
@@ -697,9 +700,9 @@ func (m *SharedOrderMgr) priceEntry(e *sharedEntry, s *execution.SharedAccount, 
 			price = q.Ask
 		}
 		if !e.relay && m.config.DefaultLimitPrice != nil {
-			side := execution.Buy
+			side := ledger.Buy
 			if req.Short {
-				side = execution.Sell
+				side = ledger.Sell
 			}
 			value, err := s.ReadLimitPrice(m.account.Context(), m.config.DefaultLimitPrice, e.instrument.ID, side, e.defaults.limitVolSecs)
 			if err != nil {
@@ -719,7 +722,7 @@ func (m *SharedOrderMgr) priceEntry(e *sharedEntry, s *execution.SharedAccount, 
 	return nil
 }
 
-func (m *SharedOrderMgr) allowEntry(state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
+func (m *SharedOrderMgr) allowEntry(state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	m.mu.Lock()
 	jobPolicies := timeSeriesJobPolicies(m.jobs, exs.Symbol, tf)
 	m.mu.Unlock()
@@ -736,7 +739,7 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 		return nil, sharedBridgeError(err)
 	}
 	e := &sharedExit{pairs: pairs, tf: timeframe, req: req}
-	if err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+	if err := m.mutate(func(s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, now, serial int64) error {
 		return m.recordExit(e, s, state, snapshot, now, serial)
 	}); err != nil {
 		return nil, sharedBridgeError(err)
@@ -813,7 +816,7 @@ type sharedExit struct {
 
 // lotCapacity is what a bridge order holds: filled steps, steps of its entry still waiting, and the signed
 // position of its lot.
-func lotCapacity(snapshot execution.AccountSnapshot, od *sharedTSOrder) (filled, pending, signed int64) {
+func lotCapacity(snapshot ledger.AccountSnapshot, od *sharedTSOrder) (filled, pending, signed int64) {
 	for _, lot := range snapshot.Lots {
 		if lot.Strategy == od.Strategy && lot.ID == od.Lot {
 			signed = lot.SignedSteps
@@ -830,7 +833,7 @@ func lotCapacity(snapshot execution.AccountSnapshot, od *sharedTSOrder) (filled,
 	return
 }
 
-func (m *SharedOrderMgr) recordExit(e *sharedExit, s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+func (m *SharedOrderMgr) recordExit(e *sharedExit, s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, now, serial int64) error {
 	req := e.req
 	if req.CommandID != "" {
 		e.commandKey = req.StratName + "/exit/" + req.CommandID
@@ -881,7 +884,7 @@ func (m *SharedOrderMgr) recordExit(e *sharedExit, s *execution.SharedAccount, s
 }
 
 // matchExit selects the bridge orders the request addresses and the quantity they can give up.
-func (m *SharedOrderMgr) matchExit(e *sharedExit, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot) {
+func (m *SharedOrderMgr) matchExit(e *sharedExit, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot) {
 	req := e.req
 	pairSet := map[string]bool{}
 	for _, symbol := range strings.Split(e.pairs, ",") {
@@ -912,7 +915,7 @@ func (m *SharedOrderMgr) matchExit(e *sharedExit, state *sharedTSCheckpoint, sna
 }
 
 // exitIsTakeProfit tells whether a limit exit sits on the profit side of the market (it decides the match order).
-func (m *SharedOrderMgr) exitIsTakeProfit(e *sharedExit, s *execution.SharedAccount, now int64) (bool, error) {
+func (m *SharedOrderMgr) exitIsTakeProfit(e *sharedExit, s *accountpkg.SharedAccount, now int64) (bool, error) {
 	req := e.req
 	if req.Limit <= 0 || !core.IsLimitOrder(req.OrderType) || len(e.matches) == 0 {
 		return false, nil
@@ -934,7 +937,7 @@ func (m *SharedOrderMgr) exitIsTakeProfit(e *sharedExit, s *execution.SharedAcco
 }
 
 // exitLimit fills an omitted exit limit with the configured default style's price.
-func (m *SharedOrderMgr) exitLimit(e *sharedExit, req *strat.ExitReq, od *sharedTSOrder, s *execution.SharedAccount, instrument execution.Instrument, q execution.VisibleQuote) error {
+func (m *SharedOrderMgr) exitLimit(e *sharedExit, req *strat.ExitReq, od *sharedTSOrder, s *accountpkg.SharedAccount, instrument ledger.Instrument, q ledger.VisibleQuote) error {
 	if req.OrderType != core.OrderTypeEmpty || e.defaults.orderType == "" {
 		return nil
 	}
@@ -950,9 +953,9 @@ func (m *SharedOrderMgr) exitLimit(e *sharedExit, req *strat.ExitReq, od *shared
 		price = q.Bid
 	}
 	if m.config.DefaultLimitPrice != nil {
-		side := execution.Sell
+		side := ledger.Sell
 		if od.Request.Short {
-			side = execution.Buy
+			side = ledger.Buy
 		}
 		value, err := s.ReadLimitPrice(m.account.Context(), m.config.DefaultLimitPrice, instrument.ID, side, e.defaults.limitVolSecs)
 		if err != nil {
@@ -969,7 +972,7 @@ func (m *SharedOrderMgr) exitLimit(e *sharedExit, req *strat.ExitReq, od *shared
 
 // reduceMatch exits (part of) one matched order: price, build the intent, cancel the waiting entry when needed,
 // and record the reduction on the order. It appends the order to e.ids when something was booked.
-func (m *SharedOrderMgr) reduceMatch(e *sharedExit, od *sharedTSOrder, s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) (execution.AccountSnapshot, error) {
+func (m *SharedOrderMgr) reduceMatch(e *sharedExit, od *sharedTSOrder, s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, now, serial int64) (ledger.AccountSnapshot, error) {
 	req := e.req
 	if !e.forceExit {
 		filled, _, _ := lotCapacity(snapshot, od)
@@ -995,14 +998,14 @@ func (m *SharedOrderMgr) reduceMatch(e *sharedExit, od *sharedTSOrder, s *execut
 	if err := m.exitLimit(e, &localReq, od, s, instrument, q); err != nil {
 		return snapshot, err
 	}
-	intentID := execution.VirtualIntentID(fmt.Sprintf("legacy-exit/%s/%d", od.Lot, serial))
-	build := func(snapshot execution.AccountSnapshot) (*ExitIntentBridge, int64, int64, int64, error) {
+	intentID := ledger.VirtualIntentID(fmt.Sprintf("legacy-exit/%s/%d", od.Lot, serial))
+	build := func(snapshot ledger.AccountSnapshot) (*ExitIntentBridge, int64, int64, int64, error) {
 		filled, pending, signed := lotCapacity(snapshot, od)
 		c, err := m.contextFor(s, snapshot, od.StrategyName, instrument, od.Lot, intentID, now, q.Bar)
 		if err != nil {
 			return nil, 0, 0, 0, err
 		}
-		bridge, err := BridgeExitReq(c, &localReq, LegacyIntentLot{Selection: execution.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: filled, PendingEntrySteps: pending}, OrderID: od.ID, EnterTag: od.Request.Tag, Short: od.Request.Short})
+		bridge, err := BridgeExitReq(c, &localReq, LegacyIntentLot{Selection: ledger.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: filled, PendingEntrySteps: pending}, OrderID: od.ID, EnterTag: od.Request.Tag, Short: od.Request.Short})
 		return bridge, filled, pending, signed, err
 	}
 	bridge, filled, pending, signed, err := build(snapshot)
@@ -1038,13 +1041,13 @@ func (m *SharedOrderMgr) reduceMatch(e *sharedExit, od *sharedTSOrder, s *execut
 	if acceptedID == "" {
 		acceptedID = fmt.Sprintf("legacy-exit/%d", serial)
 	}
-	state.Accepted = append(state.Accepted, execution.StrategyAcceptedEvent{Strategy: od.Strategy, Lot: od.Lot, Kind: execution.ExitIntent, CommandID: acceptedID, AtMS: now})
+	state.Accepted = append(state.Accepted, store.StrategyAcceptedEvent{Strategy: od.Strategy, Lot: od.Lot, Kind: ledger.ExitIntent, CommandID: acceptedID, AtMS: now})
 	return snapshot, nil
 }
 
 // bookReduction records on the bridge order what the exit intent decided: the waiting entry cancelled (fully or in
 // part) and the position reduction, with the lot's desired position and the entry resumption.
-func (m *SharedOrderMgr) bookReduction(od *sharedTSOrder, bridge *ExitIntentBridge, tag string, filled, pending, signed int64, s *execution.SharedAccount, snapshot execution.AccountSnapshot) error {
+func (m *SharedOrderMgr) bookReduction(od *sharedTSOrder, bridge *ExitIntentBridge, tag string, filled, pending, signed int64, s *accountpkg.SharedAccount, snapshot ledger.AccountSnapshot) error {
 	if bridge.CancelEntrySteps > 0 {
 		remainingSteps := od.Entry.QuantitySteps - bridge.CancelEntrySteps
 		// A fully unfilled cancellation retains its source quantity; the
@@ -1058,7 +1061,7 @@ func (m *SharedOrderMgr) bookReduction(od *sharedTSOrder, bridge *ExitIntentBrid
 		}
 		if remainingSteps <= filled {
 			od.Canceled = true
-			od.Entry.State = execution.Canceled
+			od.Entry.State = ledger.Canceled
 		}
 		if err := m.cancelPending(s, snapshot, od); err != nil {
 			return err
@@ -1080,19 +1083,19 @@ func (m *SharedOrderMgr) bookReduction(od *sharedTSOrder, bridge *ExitIntentBrid
 		}
 		od.ExitTag = tag
 		od.Canceled = true
-		od.Entry.State = execution.Canceled
+		od.Entry.State = ledger.Canceled
 	}
 	return nil
 }
 
-func (m *SharedOrderMgr) cancelPending(s *execution.SharedAccount, snapshot execution.AccountSnapshot, od *sharedTSOrder) error {
-	return m.cancelKind(s, snapshot, od, execution.EntryIntent)
+func (m *SharedOrderMgr) cancelPending(s *accountpkg.SharedAccount, snapshot ledger.AccountSnapshot, od *sharedTSOrder) error {
+	return m.cancelKind(s, snapshot, od, ledger.EntryIntent)
 }
 
-func sharedLotEntryTime(store *execution.Store, od *sharedTSOrder) (int64, error) {
-	side := execution.Buy
+func sharedLotEntryTime(store *store.Store, od *sharedTSOrder) (int64, error) {
+	side := ledger.Buy
 	if od.Request.Short {
-		side = execution.Sell
+		side = ledger.Sell
 	}
 	at, err := store.LotEntryTime(context.Background(), od.Strategy, od.Lot, side)
 	if at == 0 {
@@ -1101,7 +1104,7 @@ func sharedLotEntryTime(store *execution.Store, od *sharedTSOrder) (int64, error
 	return at, err
 }
 
-func (m *SharedOrderMgr) cancelKind(s *execution.SharedAccount, snapshot execution.AccountSnapshot, od *sharedTSOrder, kind execution.IntentKind) error {
+func (m *SharedOrderMgr) cancelKind(s *accountpkg.SharedAccount, snapshot ledger.AccountSnapshot, od *sharedTSOrder, kind ledger.IntentKind) error {
 	for _, order := range snapshot.Orders {
 		matched := false
 		for _, a := range order.Intent.Allocations {
@@ -1117,7 +1120,7 @@ func (m *SharedOrderMgr) cancelKind(s *execution.SharedAccount, snapshot executi
 			if err != nil {
 				return err
 			}
-			if refreshed.State != execution.OrderCanceled && refreshed.State != execution.OrderFilled && refreshed.State != execution.OrderRejected {
+			if refreshed.State != ledger.OrderCanceled && refreshed.State != ledger.OrderFilled && refreshed.State != ledger.OrderRejected {
 				return errors.New("biz: pending entry cancellation unconfirmed")
 			}
 		}
@@ -1202,7 +1205,7 @@ func (m *SharedOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	if od == nil {
 		return
 	}
-	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, _ int64, serial int64) error {
+	err := m.mutate(func(s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, _ int64, serial int64) error {
 		binding, ok := m.config.Strategies[od.Strategy]
 		if !ok {
 			return errors.New("biz: shared edit strategy is undeclared")
@@ -1241,13 +1244,13 @@ func (m *SharedOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 			}
 			record.Request.Limit = od.Enter.Price
 			record.Entry.Conditions.Limit = dnum.NewFromFloat(od.Enter.Price)
-			record.Entry.ID = execution.VirtualIntentID(fmt.Sprintf("legacy-entry-edit/%s/%d", record.Lot, serial))
-			record.Entry.State = execution.PendingCondition
+			record.Entry.ID = ledger.VirtualIntentID(fmt.Sprintf("legacy-entry-edit/%s/%d", record.Lot, serial))
+			record.Entry.State = ledger.PendingCondition
 		case ormo.OdActionLimitExit:
 			if od.Exit == nil || od.Exit.Price <= 0 || record.Exit == nil {
 				return errors.New("biz: shared limit edit missing exit")
 			}
-			if err := m.cancelKind(s, snapshot, record, execution.ExitIntent); err != nil {
+			if err := m.cancelKind(s, snapshot, record, ledger.ExitIntent); err != nil {
 				return err
 			}
 			refreshed, err := s.Store().Snapshot(m.account.Context())
@@ -1265,8 +1268,8 @@ func (m *SharedOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 			}
 			record.Exit.QuantitySteps, record.Exit.FilledSteps = remaining, 0
 			record.Exit.Conditions.Limit = dnum.NewFromFloat(od.Exit.Price)
-			record.Exit.ID = execution.VirtualIntentID(fmt.Sprintf("legacy-exit-edit/%s/%d", record.Lot, serial))
-			record.Exit.State = execution.PendingCondition
+			record.Exit.ID = ledger.VirtualIntentID(fmt.Sprintf("legacy-exit-edit/%s/%d", record.Lot, serial))
+			record.Exit.State = ledger.PendingCondition
 			record.NativeExitOrders = nil
 		case ormo.OdActionTrailing:
 			record.Request.CallbackPct = od.GetInfoFloat64(ormo.OdInfoCallbackPct)
@@ -1319,12 +1322,12 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 	if err := m.observeLedgerBar(evt); err != nil {
 		return sharedBridgeError(err)
 	}
-	if _, err := m.account.ObservePendingFeed(m.account.Context(), execution.PendingFeedObservation{
-		Feed: execution.PendingFeedID(sharedFeedKey(evt.Sid, evt.TimeFrame)), EndMS: evt.EndMS, Closed: evt.Closed, WarmUp: evt.IsWarmUp,
+	if _, err := m.account.ObservePendingFeed(m.account.Context(), accountpkg.PendingFeedObservation{
+		Feed: ledger.PendingFeedID(sharedFeedKey(evt.Sid, evt.TimeFrame)), EndMS: evt.EndMS, Closed: evt.Closed, WarmUp: evt.IsWarmUp,
 	}); err != nil {
 		return sharedBridgeError(err)
 	}
-	if err := m.account.WithState(func(s *execution.SharedAccount) error {
+	if err := m.account.WithState(func(s *accountpkg.SharedAccount) error {
 		now := m.deps.Clock.TimeMS()
 		for _, instrument := range m.config.Instruments {
 			quote, err := m.quote(s, instrument.ID, now)
@@ -1339,7 +1342,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 	}); err != nil {
 		return sharedBridgeError(err)
 	}
-	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+	err := m.mutate(func(s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, now, serial int64) error {
 		if err := m.cancelFilledOCOSiblings(s, state, snapshot); err != nil {
 			return err
 		}
@@ -1347,8 +1350,8 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 		if err != nil {
 			return err
 		}
-		quotes := make(map[string]execution.VisibleQuote)
-		var requests []execution.PendingProtectionRequest
+		quotes := make(map[string]ledger.VisibleQuote)
+		var requests []accountpkg.PendingProtectionRequest
 		lotFillPrices := make(map[sharedPendingKey]float64)
 		for _, lot := range snapshot.Lots {
 			if lot.SignedSteps == 0 {
@@ -1393,7 +1396,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 			now = s.SendTime(now)
 			quotes[instrument.ID] = q
 			fillPrice := lotFillPrices[sharedPendingKey{od.Strategy, od.Lot}]
-			requests = append(requests, execution.PendingProtectionRequest{Order: &od.PendingOrder, Instrument: instrument, Specs: sharedProtectionSpecsForOrder(od, fillPrice), Policy: m.config.OrderPolicy})
+			requests = append(requests, accountpkg.PendingProtectionRequest{Order: &od.PendingOrder, Instrument: instrument, Specs: sharedProtectionSpecsForOrder(od, fillPrice), Policy: m.config.OrderPolicy})
 		}
 		triggered, err := s.AdvancePendingProtections(m.account.Context(), requests, quotes, now)
 		if err != nil {
@@ -1406,10 +1409,10 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 				}
 				od.SourceExit = nil
 				od.ExitTag = string(trigger.Kind)
-				if trigger.Kind == execution.StopLossProtection && od.Request.StopLossTag != "" {
+				if trigger.Kind == ledger.StopLossProtection && od.Request.StopLossTag != "" {
 					od.ExitTag = od.Request.StopLossTag
 				}
-				if trigger.Kind == execution.TakeProfitProtection {
+				if trigger.Kind == ledger.TakeProfitProtection {
 					if rung, open := od.activeRung(); open {
 						if rung.Tag != "" {
 							od.ExitTag = rung.Tag
@@ -1527,9 +1530,9 @@ func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder,
 	return entries, exits, nil
 }
 
-func (m *SharedOrderMgr) coordinate(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now int64) (execution.CombinedRebalance, error) {
-	var result execution.CombinedRebalance
-	requests := map[string]*execution.InstrumentRebalance{}
+func (m *SharedOrderMgr) coordinate(s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, now int64) (ledger.CombinedRebalance, error) {
+	var result ledger.CombinedRebalance
+	requests := map[string]*ledger.InstrumentRebalance{}
 	marks := map[string]dnum.Dec{}
 	for _, instrument := range m.config.Instruments {
 		q, err := m.quote(s, instrument.ID, now)
@@ -1538,14 +1541,14 @@ func (m *SharedOrderMgr) coordinate(s *execution.SharedAccount, state *sharedTSC
 		}
 		now = s.SendTime(now)
 		marks[instrument.ID] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
-		requests[instrument.ID] = &execution.InstrumentRebalance{Instrument: instrument, Quote: q}
+		requests[instrument.ID] = &ledger.InstrumentRebalance{Instrument: instrument, Quote: q}
 	}
 	for _, request := range requests {
 		if request.Quote.ValidUntilMS <= now {
 			return result, errors.New("biz: legacy quote expired during collection")
 		}
 	}
-	quotes := make(map[string]execution.VisibleQuote, len(requests))
+	quotes := make(map[string]ledger.VisibleQuote, len(requests))
 	for id, request := range requests {
 		quotes[id] = request.Quote
 	}
@@ -1584,14 +1587,14 @@ func (m *SharedOrderMgr) coordinate(s *execution.SharedAccount, state *sharedTSC
 	hash := sha256.Sum256(body)
 	risk := m.config.Risk
 	risk.Marks = marks
-	return execution.CombinedRebalance{PlanID: "legacy-" + hex.EncodeToString(hash[:16]), DecisionMS: now, ExpiresMS: math.MaxInt64, Requests: list, Risk: risk}, nil
+	return ledger.CombinedRebalance{PlanID: "legacy-" + hex.EncodeToString(hash[:16]), DecisionMS: now, ExpiresMS: math.MaxInt64, Requests: list, Risk: risk}, nil
 }
 
-func (m *SharedOrderMgr) pendingDefinitions(state *sharedTSCheckpoint) ([]execution.PendingDefinition, error) {
+func (m *SharedOrderMgr) pendingDefinitions(state *sharedTSCheckpoint) ([]ledger.PendingDefinition, error) {
 	// The account book can contain adopted lots before BindJobs creates their
 	// facade metadata. Retain their coordinated state across this mutation.
 	if state.carriedPending == nil {
-		state.carriedPending = make(map[sharedPendingKey]execution.PendingDefinition)
+		state.carriedPending = make(map[sharedPendingKey]ledger.PendingDefinition)
 		if state.store != nil {
 			definitions, err := state.store.LoadPendingBook(state.ctx)
 			if err != nil {
@@ -1608,7 +1611,7 @@ func (m *SharedOrderMgr) pendingDefinitions(state *sharedTSCheckpoint) ([]execut
 				}
 			}
 			for _, order := range snapshot.Orders {
-				if order.State == execution.OrderFilled || order.State == execution.OrderCanceled || order.State == execution.OrderRejected {
+				if order.State == ledger.OrderFilled || order.State == ledger.OrderCanceled || order.State == ledger.OrderRejected {
 					continue
 				}
 				for _, allocation := range order.Intent.Allocations {
@@ -1618,14 +1621,14 @@ func (m *SharedOrderMgr) pendingDefinitions(state *sharedTSCheckpoint) ([]execut
 			for _, definition := range definitions {
 				order := definition.Order
 				key := sharedPendingKey{order.Strategy, order.Lot}
-				entryActive := !order.Canceled && order.Entry.State != execution.Filled && order.Entry.State != execution.Canceled && order.Entry.State != execution.Expired
+				entryActive := !order.Canceled && order.Entry.State != ledger.Filled && order.Entry.State != ledger.Canceled && order.Entry.State != ledger.Expired
 				if order.Desired != 0 || order.ResumeEntrySteps != 0 || entryActive || live[key] {
 					state.carriedPending[key] = definition
 				}
 			}
 		}
 	}
-	var definitions []execution.PendingDefinition
+	var definitions []ledger.PendingDefinition
 	for _, order := range state.Orders {
 		delete(state.carriedPending, sharedPendingKey{order.Strategy, order.Lot})
 		if sharedEmptyCanceledEntry(order) {
@@ -1635,7 +1638,7 @@ func (m *SharedOrderMgr) pendingDefinitions(state *sharedTSCheckpoint) ([]execut
 		if !ok {
 			return nil, fmt.Errorf("biz: pending instrument %s is not configured", order.Symbol)
 		}
-		definitions = append(definitions, execution.PendingDefinition{Order: order.PendingOrder, Instrument: instrument, Specs: sharedProtectionSpecsForOrder(order, 0), Policy: m.config.OrderPolicy})
+		definitions = append(definitions, ledger.PendingDefinition{Order: order.PendingOrder, Instrument: instrument, Specs: sharedProtectionSpecsForOrder(order, 0), Policy: m.config.OrderPolicy})
 	}
 	for _, definition := range state.carriedPending {
 		definitions = append(definitions, definition)
@@ -1643,7 +1646,7 @@ func (m *SharedOrderMgr) pendingDefinitions(state *sharedTSCheckpoint) ([]execut
 	return definitions, nil
 }
 
-func (m *SharedOrderMgr) cancelFilledOCOSiblings(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot) error {
+func (m *SharedOrderMgr) cancelFilledOCOSiblings(s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot) error {
 	if state == nil || len(state.Orders) == 0 {
 		return nil
 	}
@@ -1696,7 +1699,7 @@ func (m *SharedOrderMgr) cancelFilledOCOSiblings(s *execution.SharedAccount, sta
 		}
 		if filled == 0 {
 			sib.Canceled = true
-			sib.Entry.State = execution.Canceled
+			sib.Entry.State = ledger.Canceled
 			sib.Desired = 0
 			sib.ExitTag = ExitTagOCOCancel
 		}
@@ -1704,14 +1707,14 @@ func (m *SharedOrderMgr) cancelFilledOCOSiblings(s *execution.SharedAccount, sta
 	return nil
 }
 
-func (m *SharedOrderMgr) cancelSimultaneousOCOSiblings(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, quotes map[string]execution.VisibleQuote, now int64) error {
+func (m *SharedOrderMgr) cancelSimultaneousOCOSiblings(s *accountpkg.SharedAccount, state *sharedTSCheckpoint, snapshot ledger.AccountSnapshot, quotes map[string]ledger.VisibleQuote, now int64) error {
 	if state == nil || len(state.Orders) == 0 {
 		return nil
 	}
 	type ocoKey struct{ strategy, symbol, group string }
 	groups := make(map[ocoKey][]*sharedTSOrder)
 	for _, od := range state.Orders {
-		if od == nil || od.Canceled || od.Request.OCOGroup == "" || od.Entry.State == execution.Filled || od.Entry.State == execution.Canceled || od.Entry.State == execution.Expired {
+		if od == nil || od.Canceled || od.Request.OCOGroup == "" || od.Entry.State == ledger.Filled || od.Entry.State == ledger.Canceled || od.Entry.State == ledger.Expired {
 			continue
 		}
 		groups[ocoKey{od.StrategyName, od.Symbol, od.Request.OCOGroup}] = append(groups[ocoKey{od.StrategyName, od.Symbol, od.Request.OCOGroup}], od)
@@ -1750,7 +1753,7 @@ func (m *SharedOrderMgr) cancelSimultaneousOCOSiblings(s *execution.SharedAccoun
 				return err
 			}
 			sib.Canceled = true
-			sib.Entry.State = execution.Canceled
+			sib.Entry.State = ledger.Canceled
 			sib.Desired = 0
 			sib.ExitTag = ExitTagOCOCancel
 		}
@@ -1761,12 +1764,12 @@ func (m *SharedOrderMgr) cancelSimultaneousOCOSiblings(s *execution.SharedAccoun
 // Older facade checkpoints could retain a zero-sized source after an entirely
 // unfilled cancellation. Keep its history, but never admit it as an intent.
 func sharedEmptyCanceledEntry(order *sharedTSOrder) bool {
-	return order.Canceled && order.Entry.State == execution.Canceled && order.Entry.QuantitySteps == 0 &&
+	return order.Canceled && order.Entry.State == ledger.Canceled && order.Entry.QuantitySteps == 0 &&
 		order.Entry.FilledSteps == 0 && order.Entry.ReservedSteps == 0 && order.Desired == 0 &&
 		order.ResumeEntrySteps == 0 && order.Exit == nil && len(order.NativeExitOrders) == 0
 }
 
-// observeLedgerBar feeds a closed bar to the account's settlement host: the same execution.SettleEmitter as
+// observeLedgerBar feeds a closed bar to the account's settlement host: the same ledger.SettleEmitter as
 // the back-test drives day rolls (instrument calendar), futures marks (stored settle price, else close),
 // funding and corporate-action cash from the bar rows of the live data stream. Instruments without rules are
 // not tracked, so a crypto-only account does nothing here.
@@ -1789,11 +1792,11 @@ func (m *SharedOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
 // instrument.
 func (m *SharedOrderMgr) ensureSettleHost() {
 	m.settleOnce.Do(func() {
-		units := make([]execution.BanexgInstrument, 0, len(m.config.Instruments))
+		units := make([]venue.BanexgInstrument, 0, len(m.config.Instruments))
 		cals := map[string]*calendar.Calendar{}
 		delists := map[string]int64{} // venue symbol -> delisting time
 		for symbol, inst := range m.config.Instruments {
-			units = append(units, execution.BanexgInstrument{Symbol: symbol, Instrument: inst})
+			units = append(units, venue.BanexgInstrument{Symbol: symbol, Instrument: inst})
 			if ins, err := m.deps.Symbols.Resolve(symbol); err == nil {
 				if inst.Calendar != "" {
 					cals[inst.Calendar] = m.deps.Symbols.Calendar(ins)
@@ -1803,11 +1806,11 @@ func (m *SharedOrderMgr) ensureSettleHost() {
 				}
 			}
 		}
-		host := execution.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
+		host := venue.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
 			cal, ok := cals[id]
 			return cal, ok
-		}, nil, func(event execution.BookEvent) error {
-			return m.account.WithState(func(s *execution.SharedAccount) error {
+		}, nil, func(event ledger.BookEvent) error {
+			return m.account.WithState(func(s *accountpkg.SharedAccount) error {
 				_, err := s.Store().ApplyBookEvent(m.account.Context(), event)
 				return err
 			})
@@ -1815,8 +1818,8 @@ func (m *SharedOrderMgr) ensureSettleHost() {
 		for symbol, at := range delists {
 			host.SetDelist(symbol, at)
 		}
-		host.SetSource(execution.StoreSettleSource(m.account.Context(), func(fn func(*execution.Store) error) error {
-			return m.account.WithState(func(s *execution.SharedAccount) error { return fn(s.Store()) })
+		host.SetSource(venue.StoreSettleSource(m.account.Context(), func(fn func(*store.Store) error) error {
+			return m.account.WithState(func(s *accountpkg.SharedAccount) error { return fn(s.Store()) })
 		}))
 		if host.Tracked() > 0 {
 			m.settle = host
@@ -1849,7 +1852,7 @@ func (m *SharedOrderMgr) observeAdjEvent(evt *orm.AdjEvent) {
 	if m.settle == nil {
 		return
 	}
-	m.settle.ScheduleCorpActions(ins.Symbol, func(id string, last float64) []execution.CorpAction {
+	m.settle.ScheduleCorpActions(ins.Symbol, func(id string, last float64) []ledger.CorpAction {
 		return CorpActionsOf(id, evt, last)
 	})
 }
@@ -1872,7 +1875,7 @@ func (m *SharedOrderMgr) rollBook() *rollBook {
 			}}
 		m.rolls = newRollBook(env, &memRollStore{}, &liveRoll{
 			mgr: func() IOrderMgr { return m },
-			instrument: func(symbol string) (execution.Instrument, bool) {
+			instrument: func(symbol string) (ledger.Instrument, bool) {
 				inst, ok := m.config.Instruments[symbol]
 				return inst, ok
 			},

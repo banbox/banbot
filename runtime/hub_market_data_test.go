@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -62,7 +62,7 @@ func TestHubPublicProviderRejectsBacktestAndLocalOwner(t *testing.T) {
 	defer process.Close()
 	for _, options := range []Options{
 		{HubMarketData: true, Mode: core.RunModeBackTest, Env: core.RunEnvDryRun, Markets: observerMarkets()},
-		{HubMarketData: true, Mode: core.RunModeData, Env: core.RunEnvDryRun, Markets: observerMarkets(), SharedExecution: &execution.SharedExecutionOptions{}},
+		{HubMarketData: true, Mode: core.RunModeData, Env: core.RunEnvDryRun, Markets: observerMarkets(), SharedExecution: &account.SharedExecutionOptions{}},
 	} {
 		if rt, err := process.NewRuntime(options); err == nil {
 			rt.Close()

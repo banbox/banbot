@@ -237,10 +237,17 @@ func TestLabIsolated(t *testing.T) {
 	}
 }
 
-// The live execution package must not (transitively) depend on orm: the bar-driven
+// executionPkgs are the live execution packages (everything under execution/ except sim and dnum).
+var executionPkgs = []string{"ledger", "store", "account", "hub", "venue"}
+
+// The live execution packages must not (transitively) depend on orm: the bar-driven
 // backtest matcher lives in execution/sim, which may import both.
 func TestExecutionDoesNotDependOnORM(t *testing.T) {
-	cmd := exec.Command("go", "list", "-deps", "./execution")
+	args := []string{"list", "-deps"}
+	for _, p := range executionPkgs {
+		args = append(args, "./execution/"+p)
+	}
+	cmd := exec.Command("go", args...)
 	cmd.Dir = "../.."
 	out, err := cmd.Output()
 	if err != nil {
@@ -249,6 +256,52 @@ func TestExecutionDoesNotDependOnORM(t *testing.T) {
 	for _, dep := range strings.Fields(string(out)) {
 		if hasPrefixPkg(dep, modPath+"/orm") || hasPrefixPkg(dep, modPath+"/execution/sim") {
 			t.Errorf("execution depends on %s; backtest-only code belongs in execution/sim", dep)
+		}
+	}
+}
+
+// executionMayImport is the one-way dependency order inside execution/:
+//
+//	dnum <- ledger <- store <- account <- {hub, venue}      sim sits beside them and may import all of them
+//
+// hub and venue are siblings and never import each other; nothing below sim imports it.
+var executionMayImport = map[string][]string{
+	"execution/dnum":    {},
+	"execution/ledger":  {"execution/dnum"},
+	"execution/store":   {"execution/dnum", "execution/ledger"},
+	"execution/account": {"execution/dnum", "execution/ledger", "execution/store"},
+	"execution/hub":     {"execution/dnum", "execution/ledger", "execution/store", "execution/account"},
+	"execution/venue":   {"execution/dnum", "execution/ledger", "execution/store", "execution/account"},
+	"execution/sim":     {"execution/dnum", "execution/ledger", "execution/store", "execution/account", "execution/hub", "execution/venue"},
+}
+
+func TestExecutionLayering(t *testing.T) {
+	for e := range loadEdges(t) {
+		allowed, ok := executionMayImport[e.from]
+		if !ok || !hasPrefixPkg(e.to, "execution") {
+			continue
+		}
+		fine := false
+		for _, a := range allowed {
+			if e.to == a {
+				fine = true
+			}
+		}
+		if !fine {
+			t.Errorf("%s imports %s; execution packages only import downward (dnum <- ledger <- store <- account <- hub|venue)", e.from, e.to)
+		}
+	}
+	// every package directly under execution/ must be registered above
+	cmd := exec.Command("go", "list", "./execution/...")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	for _, p := range strings.Fields(string(out)) {
+		r, _ := rel(p)
+		if _, ok := executionMayImport[r]; !ok {
+			t.Errorf("package %s is not registered in executionMayImport", r)
 		}
 	}
 }

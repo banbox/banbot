@@ -7,8 +7,9 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -27,7 +28,7 @@ func hubHeld(t *testing.T, f *hubTSFixture) int64 {
 	return n
 }
 
-func hubPendingOf(t *testing.T, f *hubTSFixture, od *ormo.InOutOrder) execution.PendingDefinition {
+func hubPendingOf(t *testing.T, f *hubTSFixture, od *ormo.InOutOrder) ledger.PendingDefinition {
 	t.Helper()
 	defs, err := f.client.PendingOrders(context.Background(), f.owner.key)
 	if err != nil {
@@ -40,16 +41,16 @@ func hubPendingOf(t *testing.T, f *hubTSFixture, od *ormo.InOutOrder) execution.
 		}
 	}
 	t.Fatal("missing pending definition")
-	return execution.PendingDefinition{}
+	return ledger.PendingDefinition{}
 }
 
-func hubSpec(d execution.PendingDefinition, kind execution.ProtectionKind) execution.PositionProtection {
+func hubSpec(d ledger.PendingDefinition, kind ledger.ProtectionKind) ledger.PositionProtection {
 	for _, s := range d.Specs {
 		if s.Kind == kind {
 			return s
 		}
 	}
-	return execution.PositionProtection{Kind: kind}
+	return ledger.PositionProtection{Kind: kind}
 }
 
 // hubSettle drives price ticks and robot polls until cond holds.
@@ -82,15 +83,15 @@ func TestHubLadderTwoRungsAndBreakeven(t *testing.T) {
 	if e != nil || od == nil {
 		t.Fatal(od, e)
 	}
-	if got := hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection); !got.Level.Equal(dnum.NewFromInt(105)) || !got.Rate.Equal(dnum.RequireFromString("0.5")) {
+	if got := hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection); !got.Level.Equal(dnum.NewFromInt(105)) || !got.Rate.Equal(dnum.RequireFromString("0.5")) {
 		t.Fatalf("first rung not installed at creation: %+v", got)
 	}
 	hubSettle(t, f, 106, "rung 1 reduction and rung 2 install", func() bool {
 		d := hubPendingOf(t, f, od)
-		return hubHeld(t, f) == 5 && hubSpec(d, execution.TakeProfitProtection).Level.Equal(dnum.NewFromInt(110))
+		return hubHeld(t, f) == 5 && hubSpec(d, ledger.TakeProfitProtection).Level.Equal(dnum.NewFromInt(110))
 	})
 	d := hubPendingOf(t, f, od)
-	tp, sl := hubSpec(d, execution.TakeProfitProtection), hubSpec(d, execution.StopLossProtection)
+	tp, sl := hubSpec(d, ledger.TakeProfitProtection), hubSpec(d, ledger.StopLossProtection)
 	if !tp.Rate.Equal(dnum.NewFromInt(1)) {
 		t.Fatalf("last rung must close the rest: %+v", tp)
 	}
@@ -117,7 +118,7 @@ func TestHubLadderBreakevenStopsRemainder(t *testing.T) {
 		t.Fatal(od, e)
 	}
 	hubSettle(t, f, 106, "rung 2 installed", func() bool {
-		return hubHeld(t, f) == 5 && hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection).Level.Equal(dnum.NewFromInt(110))
+		return hubHeld(t, f) == 5 && hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection).Level.Equal(dnum.NewFromInt(110))
 	})
 	// 99 is above the original stop (90) but below break-even (100).
 	hubSettle(t, f, 99, "break-even stop", func() bool { return hubHeld(t, f) == 0 })
@@ -147,7 +148,7 @@ func TestHubLadderRestartResumesNextRung(t *testing.T) {
 	f.rt.Trading.SetOrderManager("default", restarted)
 	f.manager = restarted
 	hubSettle(t, f, 106, "rung 2 after restart", func() bool {
-		return hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection).Level.Equal(dnum.NewFromInt(110))
+		return hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection).Level.Equal(dnum.NewFromInt(110))
 	})
 	for i := 0; i < 5; i++ {
 		hubSettle(t, f, 106, "idle", func() bool { return true })
@@ -169,23 +170,23 @@ func TestHubLadderRestartResumesNextRung(t *testing.T) {
 
 func TestHubLadderRateRungReresolvedFromFill(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 	od, e := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "1m", &strat.EnterReq{CommandID: "rate", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 95, StopBars: 5,
 		TakeProfits: []strat.TakeProfitTarget{{Rate: 0.1, ExitRate: 1}}})
 	if e != nil || od == nil {
 		t.Fatal(od, e)
 	}
-	if got := hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection).Level; got.Sub(dnum.RequireFromString("104.5")).Abs().GreaterThan(dnum.RequireFromString("0.0001")) {
+	if got := hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection).Level; got.Sub(dnum.RequireFromString("104.5")).Abs().GreaterThan(dnum.RequireFromString("0.0001")) {
 		t.Fatalf("pre-fill level from the limit reference: %s", got)
 	}
 	hubSettle(t, f, 90, "filled and re-resolved", func() bool {
-		return hubHeld(t, f) == 10 && hubSpec(hubPendingOf(t, f, od), execution.TakeProfitProtection).Level.Sub(dnum.RequireFromString("99")).Abs().LessThan(dnum.RequireFromString("0.0001"))
+		return hubHeld(t, f) == 10 && hubSpec(hubPendingOf(t, f, od), ledger.TakeProfitProtection).Level.Sub(dnum.RequireFromString("99")).Abs().LessThan(dnum.RequireFromString("0.0001"))
 	})
 }
 
 func TestHubOCOCancelsUnfilledSibling(t *testing.T) {
 	f := newHubTSFixture(t, nil)
-	f.hub.SetPendingFeedAdmission(func(context.Context, execution.HubPendingFeed) error { return nil })
+	f.hub.SetPendingFeedAdmission(func(context.Context, hub.HubPendingFeed) error { return nil })
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	buy, e := f.manager.EnterOrder(symbol, "1m", &strat.EnterReq{CommandID: "oco-b", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 50, OCOGroup: "g"})
 	if e != nil || buy == nil {

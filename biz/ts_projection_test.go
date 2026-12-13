@@ -4,21 +4,21 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
 
-func le(id, qty int64, kind string, fee string) execution.LedgerEntry {
-	return execution.LedgerEntry{ID: id, Kind: kind, Strategy: "s", Lot: "l", QuantityDelta: qty, Fee: dnum.RequireFromString(fee), AtMS: id * 1000}
+func le(id, qty int64, kind string, fee string) ledger.LedgerEntry {
+	return ledger.LedgerEntry{ID: id, Kind: kind, Strategy: "s", Lot: "l", QuantityDelta: qty, Fee: dnum.RequireFromString(fee), AtMS: id * 1000}
 }
 
 type projCase struct {
 	name    string
 	short   bool
-	entries []execution.LedgerEntry
-	kinds   map[int64]execution.IntentKind // intent kind of each quantity-less fee correction
+	entries []ledger.LedgerEntry
+	kinds   map[int64]ledger.IntentKind // intent kind of each quantity-less fee correction
 	entered int64
 	exited  int64
 	fees    string
@@ -26,15 +26,15 @@ type projCase struct {
 }
 
 var projCases = []projCase{
-	{name: "long entry only", entries: []execution.LedgerEntry{le(1, 10, "Fill", "0.5")}, entered: 10, fees: "0.5", exitFee: "0"},
-	{name: "long partial then full exit", entries: []execution.LedgerEntry{le(1, 10, "Fill", "0.5"), le(2, -4, "Fill", "0.2"), le(3, -6, "Fill", "0.3")}, entered: 10, exited: 10, fees: "1", exitFee: "0.5"},
-	{name: "short round trip", short: true, entries: []execution.LedgerEntry{le(1, -10, "Fill", "0.5"), le(2, 3, "Fill", "0.1"), le(3, 7, "Fill", "0.2")}, entered: 10, exited: 10, fees: "0.8", exitFee: "0.3"},
-	{name: "scale in then exit", entries: []execution.LedgerEntry{le(1, 5, "Fill", "0.1"), le(2, 5, "Fill", "0.1"), le(3, -3, "Fill", "0.1")}, entered: 10, exited: 3, fees: "0.3", exitFee: "0.1"},
-	{name: "exit fee correction", entries: []execution.LedgerEntry{le(1, 10, "Fill", "0.5"), le(2, -10, "Fill", "0.2"), le(3, 0, "FeeCorrection", "0.05")}, kinds: map[int64]execution.IntentKind{3: execution.ExitIntent}, entered: 10, exited: 10, fees: "0.75", exitFee: "0.25"},
-	{name: "entry fee correction", entries: []execution.LedgerEntry{le(1, 10, "Fill", "0.5"), le(2, 0, "FeeCorrection", "0.05")}, kinds: map[int64]execution.IntentKind{2: execution.EntryIntent}, entered: 10, fees: "0.55", exitFee: "0"},
+	{name: "long entry only", entries: []ledger.LedgerEntry{le(1, 10, "Fill", "0.5")}, entered: 10, fees: "0.5", exitFee: "0"},
+	{name: "long partial then full exit", entries: []ledger.LedgerEntry{le(1, 10, "Fill", "0.5"), le(2, -4, "Fill", "0.2"), le(3, -6, "Fill", "0.3")}, entered: 10, exited: 10, fees: "1", exitFee: "0.5"},
+	{name: "short round trip", short: true, entries: []ledger.LedgerEntry{le(1, -10, "Fill", "0.5"), le(2, 3, "Fill", "0.1"), le(3, 7, "Fill", "0.2")}, entered: 10, exited: 10, fees: "0.8", exitFee: "0.3"},
+	{name: "scale in then exit", entries: []ledger.LedgerEntry{le(1, 5, "Fill", "0.1"), le(2, 5, "Fill", "0.1"), le(3, -3, "Fill", "0.1")}, entered: 10, exited: 3, fees: "0.3", exitFee: "0.1"},
+	{name: "exit fee correction", entries: []ledger.LedgerEntry{le(1, 10, "Fill", "0.5"), le(2, -10, "Fill", "0.2"), le(3, 0, "FeeCorrection", "0.05")}, kinds: map[int64]ledger.IntentKind{3: ledger.ExitIntent}, entered: 10, exited: 10, fees: "0.75", exitFee: "0.25"},
+	{name: "entry fee correction", entries: []ledger.LedgerEntry{le(1, 10, "Fill", "0.5"), le(2, 0, "FeeCorrection", "0.05")}, kinds: map[int64]ledger.IntentKind{2: ledger.EntryIntent}, entered: 10, fees: "0.55", exitFee: "0"},
 }
 
-func foldAll(entries []execution.LedgerEntry, short bool, kinds map[int64]execution.IntentKind) (lotTotals, int64) {
+func foldAll(entries []ledger.LedgerEntry, short bool, kinds map[int64]ledger.IntentKind) (lotTotals, int64) {
 	var t lotTotals
 	var held int64
 	for _, e := range entries {
@@ -57,11 +57,11 @@ func TestProjectionKernelHubAndSharedStylesAgree(t *testing.T) {
 				want, _ := foldAll(tc.entries[:k], tc.short, tc.kinds)
 				var delta unreadDelta
 				for _, e := range tc.entries[k:] {
-					side := execution.OrderSide("")
+					side := ledger.OrderSide("")
 					if e.QuantityDelta == 0 {
-						side = execution.Buy
-						if tc.kinds[e.ID] == execution.ExitIntent != tc.short {
-							side = execution.Sell
+						side = ledger.Buy
+						if tc.kinds[e.ID] == ledger.ExitIntent != tc.short {
+							side = ledger.Sell
 						}
 					}
 					delta.add(e, side)
@@ -123,19 +123,19 @@ func TestExitProgressStatuses(t *testing.T) {
 }
 
 func TestFeeKindOfRejectsAmbiguousAllocations(t *testing.T) {
-	order := execution.OrderIntent{Side: execution.Sell}
-	one := []execution.FillAllocation{{Strategy: "s", Lot: "l", Side: execution.Sell, Kind: execution.ExitIntent}}
-	if side, kind, err := feeKindOf(one, order, "s", "l"); err != nil || kind != execution.ExitIntent || side != execution.Sell {
+	order := ledger.OrderIntent{Side: ledger.Sell}
+	one := []ledger.FillAllocation{{Strategy: "s", Lot: "l", Side: ledger.Sell, Kind: ledger.ExitIntent}}
+	if side, kind, err := feeKindOf(one, order, "s", "l"); err != nil || kind != ledger.ExitIntent || side != ledger.Sell {
 		t.Fatal(side, kind, err)
 	}
 	if _, _, err := feeKindOf(one, order, "s", "other"); err == nil {
 		t.Fatal("missing allocation accepted")
 	}
-	both := append(one, execution.FillAllocation{Strategy: "s", Lot: "l", Side: execution.Sell, Kind: execution.EntryIntent})
+	both := append(one, ledger.FillAllocation{Strategy: "s", Lot: "l", Side: ledger.Sell, Kind: ledger.EntryIntent})
 	if _, _, err := feeKindOf(both, order, "s", "l"); err == nil {
 		t.Fatal("ambiguous allocation accepted")
 	}
-	wrong := []execution.FillAllocation{{Strategy: "s", Lot: "l", Side: execution.Buy, Kind: execution.ExitIntent}}
+	wrong := []ledger.FillAllocation{{Strategy: "s", Lot: "l", Side: ledger.Buy, Kind: ledger.ExitIntent}}
 	if _, _, err := feeKindOf(wrong, order, "s", "l"); err == nil {
 		t.Fatal("side mismatch accepted")
 	}
@@ -154,7 +154,7 @@ func TestTPLadderPlanIsSharedBetweenManagers(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i := 0; i < 3; i++ {
-				got := protectionSpec(sharedProtectionSpecsForOrder(od, 100), execution.TakeProfitProtection)
+				got := protectionSpec(sharedProtectionSpecsForOrder(od, 100), ledger.TakeProfitProtection)
 				want := hub.tpSpec()
 				if !sameTPSpec(got, want) {
 					t.Fatalf("rung %d: shared %+v hub %+v", i, got, want)
@@ -176,8 +176,8 @@ func TestTPLadderPlanIsSharedBetweenManagers(t *testing.T) {
 
 func TestProtectionInfoFollowsOwnerOnlyForLatestView(t *testing.T) {
 	req := &strat.EnterReq{StopLoss: 95, StopLossTag: "sl", TakeProfit: 110}
-	owner := &execution.PendingOrder{
-		Protections:      map[string]execution.EligibleIntent{"stop_loss": {Triggered: true}},
+	owner := &ledger.PendingOrder{
+		Protections:      map[string]ledger.EligibleIntent{"stop_loss": {Triggered: true}},
 		ProtectionLevels: map[string]dnum.Dec{"stop_loss": dnum.NewFromInt(97)},
 	}
 	plain := protectionInfo(req, nil, nil)

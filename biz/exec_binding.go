@@ -1,6 +1,7 @@
 package biz
 
-import "github.com/banbox/banbot/execution"
+import "github.com/banbox/banbot/execution/account"
+import "github.com/banbox/banbot/execution/ledger"
 
 // ExecKind is how a runtime's account orders are executed.
 type ExecKind uint8
@@ -23,7 +24,7 @@ const (
 //	hub     HubOrderBridge; plus SharedExecution only for an embedded Hub (HubOrderBridge.LocalAccount)
 type ExecBinding struct {
 	HubOrderBridge    *HubOrderBridgeConfig
-	SharedExecution   *execution.SharedAccountBorrow
+	SharedExecution   *account.SharedAccountBorrow
 	SharedOrderBridge *SharedOrderBridgeConfig
 }
 
@@ -31,12 +32,12 @@ type ExecBinding struct {
 func LocalExec() ExecBinding { return ExecBinding{} }
 
 // SharedExec binds a runtime to a borrowed shared account; bridge may be nil (market-data / owner only).
-func SharedExec(account *execution.SharedAccountBorrow, bridge *SharedOrderBridgeConfig) ExecBinding {
+func SharedExec(account *account.SharedAccountBorrow, bridge *SharedOrderBridgeConfig) ExecBinding {
 	return ExecBinding{SharedExecution: account, SharedOrderBridge: bridge}
 }
 
 // HubExec binds a runtime to a Hub. account is the borrowed account of an embedded Hub (nil for a remote one).
-func HubExec(hub *HubOrderBridgeConfig, account *execution.SharedAccountBorrow) ExecBinding {
+func HubExec(hub *HubOrderBridgeConfig, account *account.SharedAccountBorrow) ExecBinding {
 	return ExecBinding{HubOrderBridge: hub, SharedExecution: account}
 }
 
@@ -65,12 +66,12 @@ func (b ExecBinding) ExecBridge() *SharedOrderBridgeConfig {
 
 // OwnerAccount is the execution account that owns the runtime's orders: the borrowed shared account or the
 // account behind the Hub bridge. ok is false for a local runtime.
-func (b ExecBinding) OwnerAccount() (key execution.AccountKey, ok bool) {
+func (b ExecBinding) OwnerAccount() (key ledger.AccountKey, ok bool) {
 	switch {
 	case b.SharedExecution != nil:
 		return b.SharedExecution.AccountKey(), true
 	case b.HubOrderBridge != nil:
 		return b.HubOrderBridge.Account, true
 	}
-	return execution.AccountKey{}, false
+	return ledger.AccountKey{}, false
 }

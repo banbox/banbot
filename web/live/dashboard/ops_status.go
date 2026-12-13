@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/base"
@@ -180,7 +180,7 @@ func (h *Dashboard) orderDetail(ctx context.Context, account string, in orderDet
 
 // orderLifecycleOut is the recorded lifecycle of a bot order; Events is one page.
 type orderLifecycleOut struct {
-	execution.OrderLifecycle
+	accountpkg.OrderLifecycle
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
@@ -205,7 +205,7 @@ func (h *Dashboard) orderLifecycle(ctx context.Context, account string, in order
 	if !ok || manager == nil {
 		return none, missing
 	}
-	ctx, cancel := context.WithTimeout(ctx, execution.OrderLifecycleTimeout)
+	ctx, cancel := context.WithTimeout(ctx, accountpkg.OrderLifecycleTimeout)
 	defer cancel()
 	order, lot, archiveKey, err := h.LookupLifecycleOrder(ctx, account, in.OrderID)
 	if errors.Is(err, fiber.ErrNotFound) {
@@ -216,9 +216,9 @@ func (h *Dashboard) orderLifecycle(ctx context.Context, account string, in order
 	}
 	result, err := manager.ReadOrderLifecycle(ctx, order, lot, archiveKey)
 	switch {
-	case errors.Is(err, execution.ErrOrderLifecycleUnavailable):
+	case errors.Is(err, accountpkg.ErrOrderLifecycleUnavailable):
 		return none, missing
-	case errors.Is(err, execution.ErrOrderLifecycleLimit):
+	case errors.Is(err, accountpkg.ErrOrderLifecycleLimit):
 		return none, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Field: "order_id", Reason: "order lifecycle exceeds the recorded event limit"}
 	case err != nil:
 		return none, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Field: "order_id", Reason: "order lifecycle unavailable"}

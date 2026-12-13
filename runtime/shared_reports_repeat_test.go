@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 )
 
 type canceledNonclosingSetupAdapter struct{ *neverClosingReportAdapter }
 
-func (a *canceledNonclosingSetupAdapter) Reports(ctx context.Context) (<-chan execution.BanexgStreamReport, error) {
+func (a *canceledNonclosingSetupAdapter) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
 	<-ctx.Done()
 	return a.reports, ctx.Err()
 }
@@ -26,8 +27,8 @@ func TestSharedPrivateFreezeSurvivesTwoReconciledServiceLifecycles(t *testing.T)
 		}
 		t.Run(name, func(t *testing.T) {
 			var adapter *neverClosingReportAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(paper *runner.PaperAdapter) execution.ExecutionAdapter {
-				adapter = &neverClosingReportAdapter{partialRuntimeAdapter: &partialRuntimeAdapter{paper: paper, orders: map[string]*partialRuntimeOrder{}}, reports: make(chan execution.BanexgStreamReport)}
+			f := newSharedTriggerFixtureWithAdapter(t, func(paper *runner.PaperAdapter) ledger.ExecutionAdapter {
+				adapter = &neverClosingReportAdapter{partialRuntimeAdapter: &partialRuntimeAdapter{paper: paper, orders: map[string]*partialRuntimeOrder{}}, reports: make(chan account.BanexgStreamReport)}
 				if setup {
 					return &canceledNonclosingSetupAdapter{adapter}
 				}

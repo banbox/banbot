@@ -3,8 +3,8 @@ package biz
 import (
 	"strings"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -52,7 +52,7 @@ func roundEntryLimits(req *strat.EnterReq, tick dnum.Dec) {
 // symbol named by pairs, else the symbol of the addressed order, else the only
 // declared instrument. ok is false when the request spans several instruments,
 // where one limit price cannot be rounded for all of them.
-func exitTick(instruments map[string]execution.Instrument, pairs, orderSymbol string) (dnum.Dec, bool) {
+func exitTick(instruments map[string]ledger.Instrument, pairs, orderSymbol string) (dnum.Dec, bool) {
 	symbol := strings.TrimSpace(pairs)
 	if symbol == "" || strings.Contains(symbol, ",") {
 		symbol = orderSymbol

@@ -9,8 +9,8 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
@@ -174,8 +174,8 @@ func TestSharedRelayPreservesLimitStyleAtCurrentSidePrice(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
+					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				manager, err := biz.NewSharedOrderMgr(f.rt.BizDeps(), f.rt.SharedExecution(), f.bridge, nil)
 				if err != nil {
@@ -272,8 +272,8 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
+					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSpec(&config.Config{OrderType: style, StopEnterBars: 2})
@@ -325,8 +325,8 @@ func TestSharedExitResolvesConfiguredStyleWithoutForceDowngrade(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
-					return execution.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
+					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSpec(&config.Config{OrderType: style})

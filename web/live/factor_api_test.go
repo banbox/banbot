@@ -10,8 +10,11 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/banbox/banbot/web/live/portfolio"
@@ -82,13 +85,13 @@ func TestFactorStateTimeSeriesAndAccountScope(t *testing.T) {
 }
 
 func TestFactorStateComparesStrategyLotsAndPreservesMissingValues(t *testing.T) {
-	inst := execution.Instrument{ID: "BTC"}
-	snapshot := &execution.AccountSnapshot{Lots: []execution.VirtualLot{
+	inst := ledger.Instrument{ID: "BTC"}
+	snapshot := &ledger.AccountSnapshot{Lots: []ledger.VirtualLot{
 		{Strategy: "alpha", ID: "factor:1", Instrument: inst, SignedSteps: -3},
 		{Strategy: "alpha", ID: "factor:3", Instrument: inst, SignedSteps: 9},
 		{Strategy: "time-series", ID: "order:1", Instrument: inst, SignedSteps: 12},
 	}}
-	plan := &execution.DashboardTargetPlan{DecisionMS: 42, Targets: []execution.ExecutableTarget{
+	plan := &hubpkg.DashboardTargetPlan{DecisionMS: 42, Targets: []ledger.ExecutableTarget{
 		{Strategy: "alpha", Lot: "factor:1", Instrument: "BTC", SignedSteps: -10},
 		{Strategy: "beta", Lot: "factor:1", Instrument: "BTC", SignedSteps: 4},
 	}}
@@ -110,45 +113,45 @@ func TestFactorStateComparesStrategyLotsAndPreservesMissingValues(t *testing.T) 
 
 func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	ctx := context.Background()
-	key := execution.AccountKey{VenueSessionIdentity: "factor-dashboard", Account: "acc", SettlementDomain: "USDT"}
-	registry := &execution.AccountRegistry{}
+	key := ledger.AccountKey{VenueSessionIdentity: "factor-dashboard", Account: "acc", SettlementDomain: "USDT"}
+	registry := &account.AccountRegistry{}
 	defer registry.Close()
 	owner, err := registry.Acquire(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	paper, err := venue.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := execution.NewSharedAccount(owner, execution.SharedExecutionOptions{Memory: true, Adapter: paper})
+	service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{Memory: true, Adapter: paper})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer service.Close()
-	zeroTarget := execution.ExecutableTarget{Strategy: "alpha", Lot: "factor:2", Instrument: "BTC"}
-	carried := execution.ExecutableTarget{Strategy: "beta", Lot: "factor:3", Instrument: "ETH", SignedSteps: -9}
-	if err := service.Store().SavePlan(ctx, execution.Plan{
+	zeroTarget := ledger.ExecutableTarget{Strategy: "alpha", Lot: "factor:2", Instrument: "BTC"}
+	carried := ledger.ExecutableTarget{Strategy: "beta", Lot: "factor:3", Instrument: "ETH", SignedSteps: -9}
+	if err := service.Store().SavePlan(ctx, ledger.Plan{
 		ID: "factor-dashboard-plan", Sequence: 1, DecisionMS: 42, ExpiresMS: 100,
-		Targets: []execution.ExecutableTarget{
+		Targets: []ledger.ExecutableTarget{
 			zeroTarget, carried,
 			{Strategy: "timeseries", Lot: "order:4", Instrument: "ETH", SignedSteps: 1},
 		},
-		CarriedTargets: []execution.ExecutableTarget{carried},
+		CarriedTargets: []ledger.ExecutableTarget{carried},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	hub, err := execution.NewHub(func(context.Context, execution.HubAccountRegistration) (execution.HubAccountBinding, error) {
-		return execution.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
+	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
+		return hubpkg.HubAccountBinding{Account: service, Shutdown: func() error { return nil }}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer hub.Close()
-	if err := hub.Register(ctx, execution.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
+	if err := hub.Register(ctx, hubpkg.HubAccountRegistration{Account: key, Env: "dry_run", Configuration: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	client := execution.NewLocalHubPort(hub)
+	client := hubpkg.NewLocalHubPort(hub)
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = key.Account
 	deps.Config = config.NewSpec(&config.Config{
@@ -179,14 +182,14 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 		}
 	}
 
-	deps.HubOrderBridge.Client = struct{ execution.HubPort }{client}
+	deps.HubOrderBridge.Client = struct{ hubpkg.HubPort }{client}
 	result = read()
 	if !result.Enabled || !result.Hub || !result.LedgerReady || result.RebalanceMS != 0 || len(result.Positions) != 0 {
 		t.Fatalf("Hub without target query lost ledger status: %+v", result)
 	}
 
 	deps.HubOrderBridge = nil
-	release, err := biz.BindHubAccountReader(deps, client, key, execution.PortfolioRisk{})
+	release, err := biz.BindHubAccountReader(deps, client, key, ledger.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,8 +220,8 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 		t.Fatalf("dashboard reads advanced the ledger: %d -> %d (%v)", before.Checkpoint, after.Checkpoint, err)
 	}
 	release()
-	legacyClient := struct{ execution.HubPort }{client}
-	releaseOld, err := biz.BindHubAccountReader(deps, legacyClient, key, execution.PortfolioRisk{})
+	legacyClient := struct{ hubpkg.HubPort }{client}
+	releaseOld, err := biz.BindHubAccountReader(deps, legacyClient, key, ledger.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
 	}

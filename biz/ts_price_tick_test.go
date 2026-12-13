@@ -3,8 +3,8 @@ package biz
 import (
 	"testing"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -46,7 +46,7 @@ func TestRoundEntryLimitsRoundsOrderPricesOnly(t *testing.T) {
 }
 
 func TestExitTickSelectsTheInstrumentTheLimitAppliesTo(t *testing.T) {
-	two := map[string]execution.Instrument{
+	two := map[string]ledger.Instrument{
 		"BTC": {PriceTick: dnum.RequireFromString("0.1")},
 		"ETH": {PriceTick: dnum.RequireFromString("0.01")},
 	}
@@ -62,7 +62,7 @@ func TestExitTickSelectsTheInstrumentTheLimitAppliesTo(t *testing.T) {
 	if _, ok := exitTick(two, "", ""); ok {
 		t.Fatal("no symbol and several instruments must not guess")
 	}
-	one := map[string]execution.Instrument{"BTC": {PriceTick: dnum.RequireFromString("0.5")}}
+	one := map[string]ledger.Instrument{"BTC": {PriceTick: dnum.RequireFromString("0.5")}}
 	if tick, ok := exitTick(one, "", ""); !ok || !tick.Equal(dnum.RequireFromString("0.5")) {
 		t.Fatalf("single instrument: %v %t", tick, ok)
 	}

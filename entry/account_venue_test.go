@@ -8,8 +8,10 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
@@ -62,12 +64,12 @@ func TestAccountsOfOneRuntimeRouteToTheirOwnBrokers(t *testing.T) {
 	}
 
 	sids := map[int32]string{1: f.usdtPerp, 2: f.brkShared, 3: f.feedOnly}
-	declared := map[int32]execution.Instrument{1: {ID: f.usdtPerp}, 2: {ID: f.brkShared}, 3: {ID: f.feedOnly}}
+	declared := map[int32]ledger.Instrument{1: {ID: f.usdtPerp}, 2: {ID: f.brkShared}, 3: {ID: f.feedOnly}}
 	units, refused, unitErr := accountUnits(perp, markets, declared, sids, "")
 	if unitErr != nil {
 		t.Fatal(unitErr)
 	}
-	if len(units) != 1 || units[0].Unit.Symbol != f.usdtPerp || units[0].Unit.Instrument.Valuation != execution.ValuationLinearPerpetual || !units[0].Unit.Instrument.RuleBound() {
+	if len(units) != 1 || units[0].Unit.Symbol != f.usdtPerp || units[0].Unit.Instrument.Valuation != ledger.ValuationLinearPerpetual || !units[0].Unit.Instrument.RuleBound() {
 		t.Fatalf("perp account units = %+v", units)
 	}
 	for _, symbol := range []string{f.brkShared, f.feedOnly} {
@@ -118,7 +120,7 @@ func TestDataOnlyMarketIsRefusedPerInstrument(t *testing.T) {
 		t.Fatalf("the only broker was not chosen: %v", err)
 	}
 	sids := map[int32]string{1: f.usdtPerp, 2: f.feedOnly}
-	units, refused, unitErr := accountUnits(venue, markets, map[int32]execution.Instrument{1: {ID: f.usdtPerp}, 2: {ID: f.feedOnly}}, sids, "USDT")
+	units, refused, unitErr := accountUnits(venue, markets, map[int32]ledger.Instrument{1: {ID: f.usdtPerp}, 2: {ID: f.feedOnly}}, sids, "USDT")
 	if unitErr != nil || len(units) != 1 || units[0].Unit.Symbol != f.usdtPerp {
 		t.Fatalf("units = %+v, %v", units, unitErr)
 	}
@@ -132,19 +134,19 @@ func TestDataOnlyMarketIsRefusedPerInstrument(t *testing.T) {
 // contract) and refuses, per instrument and by type, what it cannot carry live.
 func TestHubAccountRegistrationAcceptsNonLinearInstruments(t *testing.T) {
 	d := dnum.RequireFromString
-	unit := func(id, valuation, currency string) execution.BanexgInstrument {
-		return execution.BanexgInstrument{Symbol: id, Instrument: execution.Instrument{ID: id, Version: "v1", Valuation: valuation, SettlementCurrency: currency, QuantityStep: d("1"), PriceTick: d("0.01"), ContractSize: d("1"), MoneyScale: 2}}
+	unit := func(id, valuation, currency string) venue.BanexgInstrument {
+		return venue.BanexgInstrument{Symbol: id, Instrument: ledger.Instrument{ID: id, Version: "v1", Valuation: valuation, SettlementCurrency: currency, QuantityStep: d("1"), PriceTick: d("0.01"), ContractSize: d("1"), MoneyScale: 2}}
 	}
-	request := func(identity, domain string, units ...execution.BanexgInstrument) execution.HubAccountRegistration {
-		c := HubAccountConfig{Exchange: "fxbrk", Instruments: units, Capital: map[execution.StrategyID]dnum.Dec{"s": d("100")}, PaperCash: d("1000"),
+	request := func(identity, domain string, units ...venue.BanexgInstrument) hub.HubAccountRegistration {
+		c := HubAccountConfig{Exchange: "fxbrk", Instruments: units, Capital: map[ledger.StrategyID]dnum.Dec{"s": d("100")}, PaperCash: d("1000"),
 			Markets: map[string]HubInstrumentMarket{units[0].Symbol: {Profile: "us_stock", DataVenue: "fxfeed"}},
-			Risk:    execution.PortfolioRisk{MarginRate: d("1"), MaxAccountMargin: d("100"), MaxVirtualGross: d("1000"), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"s": d("500")}}}
+			Risk:    ledger.PortfolioRisk{MarginRate: d("1"), MaxAccountMargin: d("100"), MaxVirtualGross: d("1000"), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"s": d("500")}}}
 		body, _ := json.Marshal(c)
-		return execution.HubAccountRegistration{Account: execution.AccountKey{VenueSessionIdentity: identity, Account: "default", SettlementDomain: domain}, Env: core.RunEnvDryRun, Configuration: body}
+		return hub.HubAccountRegistration{Account: ledger.AccountKey{VenueSessionIdentity: identity, Account: "default", SettlementDomain: domain}, Env: core.RunEnvDryRun, Configuration: body}
 	}
-	future := unit("IF2606", execution.ValuationLinearFuture, "USD")
+	future := unit("IF2606", ledger.ValuationLinearFuture, "USD")
 	future.Instrument.ExpiryMS = 1781000000000
-	decoded, err := decodeHubAccountConfig(request("fxbrk/dry_run", "USD", unit("AAPL", execution.ValuationSpot, "USD"), future, unit("BTCUSD", execution.ValuationInversePerpetual, "USD")))
+	decoded, err := decodeHubAccountConfig(request("fxbrk/dry_run", "USD", unit("AAPL", ledger.ValuationSpot, "USD"), future, unit("BTCUSD", ledger.ValuationInversePerpetual, "USD")))
 	if err != nil {
 		t.Fatalf("non-linear instruments were refused: %v", err)
 	}
@@ -153,18 +155,18 @@ func TestHubAccountRegistrationAcceptsNonLinearInstruments(t *testing.T) {
 	}
 	// the session's market type is part of the identity and must agree with the venue and environment
 	for identity, ok := range map[string]bool{"fxbrk/dry_run": true, "fxbrk/spot/dry_run": true, "fxbrk/prod": false, "other/dry_run": false, "fxbrk/a/b/dry_run": false} {
-		_, err := decodeHubAccountConfig(request(identity, "USD", unit("AAPL", execution.ValuationSpot, "USD")))
+		_, err := decodeHubAccountConfig(request(identity, "USD", unit("AAPL", ledger.ValuationSpot, "USD")))
 		if (err == nil) != ok {
 			t.Fatalf("identity %q: %v", identity, err)
 		}
 	}
-	var unsupported *execution.UnsupportedError
+	var unsupported *ledger.UnsupportedError
 	// an instrument settled in another currency than the account's
-	if _, err := decodeHubAccountConfig(request("fxbrk/dry_run", "USD", unit("0700", execution.ValuationSpot, "HKD"))); !errors.As(err, &unsupported) || unsupported.Instrument != "0700" {
+	if _, err := decodeHubAccountConfig(request("fxbrk/dry_run", "USD", unit("0700", ledger.ValuationSpot, "HKD"))); !errors.As(err, &unsupported) || unsupported.Instrument != "0700" {
 		t.Fatalf("foreign settlement currency: %v", err)
 	}
-	option := unit("AAPL-C", execution.ValuationCashOption, "USD")
-	option.Instrument.Option = &execution.EuropeanOption{UnderlyingID: "AAPL", Right: "call", Strike: d("100"), ExpiryMS: 1781000000000, UnderlyingStressMax: d("1000")}
+	option := unit("AAPL-C", ledger.ValuationCashOption, "USD")
+	option.Instrument.Option = &ledger.EuropeanOption{UnderlyingID: "AAPL", Right: "call", Strike: d("100"), ExpiryMS: 1781000000000, UnderlyingStressMax: d("1000")}
 	// a single-leg option is carried by the account store on a simulated and on a real venue session alike
 	if decoded, err := decodeHubAccountConfig(request("fxbrk/dry_run", "USD", option)); err != nil || len(decoded.Instruments) != 1 {
 		t.Fatalf("dry-run option: %+v, %v", decoded, err)
@@ -175,7 +177,7 @@ func TestHubAccountRegistrationAcceptsNonLinearInstruments(t *testing.T) {
 		}
 	}
 	// leverage is a property of margined instruments only
-	levered := unit("AAPL", execution.ValuationSpot, "USD")
+	levered := unit("AAPL", ledger.ValuationSpot, "USD")
 	levered.Leverage = 2
 	if _, err := decodeHubAccountConfig(request("fxbrk/dry_run", "USD", levered)); err == nil {
 		t.Fatal("leverage on a cash instrument was accepted")
@@ -197,7 +199,7 @@ func TestAccountUnitsApplyMarketRuleOverrides(t *testing.T) {
 		t.Fatal(aerr)
 	}
 	sids := map[int32]string{2: f.brkShared}
-	declared := map[int32]execution.Instrument{2: {ID: f.brkShared}}
+	declared := map[int32]ledger.Instrument{2: {ID: f.brkShared}}
 	base, _, err := accountUnits(stock, markets, declared, sids, "")
 	if err != nil || len(base) != 1 {
 		t.Fatalf("base units: %v %v", base, err)

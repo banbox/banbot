@@ -5,6 +5,7 @@ import (
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/internal/registry"
 )
 
@@ -34,12 +35,12 @@ func DefaultBuiltins() Builtins {
 // tests) can coexist in one process. A Config selects its registry through
 // Config.Registry; nil falls back to Default().
 type Registry struct {
-	builders   *registry.Registry[string, DefinitionBuilder]
-	portfolios *registry.Registry[string, PortfolioBuilder]
-	factories  *registry.Registry[string, portfolioFactoryRegistration]
-	metadata   *registry.Registry[string, DefinitionMetadata]
-	policies   *registry.Registry[string, PortfolioPolicyFactory]
-	pairLegs   *registry.Registry[string, func(*Params) (PairsSpec, error)]
+	definitions *defs.Registry[DefinitionBuilder]
+	inputs      *registry.Registry[string, []DefinitionInput] // declared default data requirements by definition
+	portfolios  *registry.Registry[string, PortfolioBuilder]
+	factories   *registry.Registry[string, portfolioFactoryRegistration]
+	policies    *registry.Registry[string, PortfolioPolicyFactory]
+	pairLegs    *registry.Registry[string, func(*Params) (PairsSpec, error)]
 	// Models holds the research model factories used by model portfolio builders.
 	Models *research.Models
 
@@ -52,22 +53,24 @@ type Registry struct {
 // NewRegistry returns a registry seeded with b.
 func NewRegistry(b Builtins) *Registry {
 	rg := &Registry{
-		builders:   registry.New[string, DefinitionBuilder]("runner.definition"),
-		portfolios: registry.New[string, PortfolioBuilder]("runner.portfolio"),
-		factories:  registry.New[string, portfolioFactoryRegistration]("runner.portfolio-factory"),
-		metadata:   registry.New[string, DefinitionMetadata]("runner.metadata"),
-		policies:   registry.New[string, PortfolioPolicyFactory]("runner.policy"),
-		pairLegs:   registry.New[string, func(*Params) (PairsSpec, error)]("runner.pairs"),
-		identity:   map[string]string{},
-		bound:      map[string]string{},
-		scripts:    map[string]scriptRegistration{},
-		Models:     research.NewModels(),
+		definitions: defs.NewRegistry[DefinitionBuilder]("runner.definition"),
+		inputs:      registry.New[string, []DefinitionInput]("runner.definition-inputs"),
+		portfolios:  registry.New[string, PortfolioBuilder]("runner.portfolio"),
+		factories:   registry.New[string, portfolioFactoryRegistration]("runner.portfolio-factory"),
+		policies:    registry.New[string, PortfolioPolicyFactory]("runner.policy"),
+		pairLegs:    registry.New[string, func(*Params) (PairsSpec, error)]("runner.pairs"),
+		identity:    map[string]string{},
+		bound:       map[string]string{},
+		scripts:     map[string]scriptRegistration{},
+		Models:      research.NewModels(),
 	}
 	if b.Models != nil {
 		rg.Models = b.Models()
 	}
 	for name, builder := range b.Definitions {
-		rg.builders.MustRegister(name, builder)
+		if err := rg.definitions.Register(defs.Definition[DefinitionBuilder]{Name: name, Build: builder}); err != nil {
+			panic(err)
+		}
 	}
 	for name, factory := range b.Policies {
 		rg.policies.MustRegister(name, factory)

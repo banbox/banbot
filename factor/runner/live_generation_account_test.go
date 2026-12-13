@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -73,7 +73,7 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 	old.lastDecision = 10
 	nextCfg := c
 	nextCfg.Snapshot.Universe = factor.Universe{Version: "next", Static: true, Investable: []int32{2}, Reference: []int32{2}, Evaluation: []int32{2}, Tradable: []int32{2}, Tracked: []int32{2}}
-	nextCfg.Execution.Instruments = map[int32]execution.Instrument{2: sink.Instruments[2]}
+	nextCfg.Execution.Instruments = map[int32]ledger.Instrument{2: sink.Instruments[2]}
 	fresh := *sink
 	fresh.Instruments = nextCfg.Execution.Instruments
 	fresh.previous = nil

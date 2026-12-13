@@ -125,3 +125,64 @@ func BenchmarkLookupFrozen(b *testing.B) {
 		}
 	})
 }
+
+func TestUnregisterAndUpdate(t *testing.T) {
+	r := New[string, int]("t")
+	r.MustRegister("a", 1)
+	r.MustRegister("b", 2)
+	if err := r.Update("a", func(v int) (int, error) { return v + 10, nil }); err != nil || r.Get("a") != 11 {
+		t.Fatalf("update: %v %d", err, r.Get("a"))
+	}
+	if err := r.Update("zz", func(v int) (int, error) { return v, nil }); err == nil {
+		t.Fatal("update of a missing key must fail")
+	}
+	if err := r.Update("a", func(int) (int, error) { return 0, errors.New("no") }); err == nil || r.Get("a") != 11 {
+		t.Fatal("failed update must keep the value")
+	}
+	if err := r.Unregister("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Lookup("a"); ok || len(r.Keys()) != 1 || r.Len() != 1 {
+		t.Fatal("unregister")
+	}
+	if err := r.Register("a", 3); err != nil {
+		t.Fatalf("re-register after unregister: %v", err)
+	}
+	r.Freeze()
+	if err := r.Unregister("a"); !errors.Is(err, ErrFrozen) {
+		t.Fatalf("frozen unregister: %v", err)
+	}
+	if err := r.Update("a", func(v int) (int, error) { return v, nil }); !errors.Is(err, ErrFrozen) {
+		t.Fatalf("frozen update: %v", err)
+	}
+}
+
+func TestGetOrCreateRunsOnceUnderRace(t *testing.T) {
+	r := New[string, *int]("t")
+	var calls int
+	var wg sync.WaitGroup
+	got := make([]*int, 16)
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i], _ = r.GetOrCreate("k", func() *int { calls++; n := 7; return &n })
+		}()
+	}
+	wg.Wait()
+	if calls != 1 || r.Len() != 1 {
+		t.Fatalf("create ran %d times", calls)
+	}
+	for _, p := range got {
+		if p != got[0] {
+			t.Fatal("callers saw different values")
+		}
+	}
+	r.Freeze()
+	if _, err := r.GetOrCreate("other", func() *int { return nil }); !errors.Is(err, ErrFrozen) {
+		t.Fatalf("frozen create: %v", err)
+	}
+	if v, err := r.GetOrCreate("k", func() *int { return nil }); err != nil || v != got[0] {
+		t.Fatal("frozen lookup of an existing key must still work")
+	}
+}

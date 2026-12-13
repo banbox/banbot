@@ -5,24 +5,24 @@ package backtest
 import (
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 )
 
-type Quote = execution.Quote
-type Funding = execution.FundingObservation
+type Quote = ledger.Quote
+type Funding = ledger.FundingObservation
 
 // State is the ledger snapshot of a Book.
-type State = execution.LedgerState
+type State = ledger.LedgerState
 
-// Book is the factor replay account: a quantity-based strategy sleeve (execution.Sleeve, float64) plus the
+// Book is the factor replay account: a quantity-based strategy sleeve (ledger.Sleeve, float64) plus the
 // portfolio, policy and attribution state of the replay. Marks drift between decisions; only explicit target
 // execution changes quantities.
 type Book struct {
-	led                        *execution.Sleeve
+	led                        *ledger.Sleeve
 	terminals                  map[int32]TerminalSettlement
 	previous                   *factor.TargetPortfolio
 	previousAllocation         *factor.PortfolioTarget
@@ -41,7 +41,7 @@ type Book struct {
 }
 
 func NewBook(nav float64) (*Book, error) {
-	led, err := execution.NewSleeve(nav)
+	led, err := ledger.NewSleeve(nav)
 	if err != nil {
 		return nil, errors.New("backtest: invalid initial strategy NAV")
 	}
@@ -49,7 +49,7 @@ func NewBook(nav float64) (*Book, error) {
 }
 
 // Ledger is the underlying sleeve ledger.
-func (b *Book) Ledger() execution.Ledger { return b.led }
+func (b *Book) Ledger() ledger.Ledger { return b.led }
 
 // SetSpotSIDs marks SIDs whose valuation contract is unleveraged spot: short
 // target weights/quantities are rejected and perpetual funding never accrues.
@@ -103,7 +103,7 @@ func (b *Book) Mark(sid int32, q Quote, now int64) error {
 func (b *Book) State() State { return b.led.State() }
 func (b *Book) Execute(p *factor.TargetPortfolio, quotes map[int32]Quote, now int64, fee, slip float64) error {
 	b.led.SettleFunding()
-	if p == nil || !execution.ValidCosts(fee, slip) {
+	if p == nil || !ledger.ValidCosts(fee, slip) {
 		return errors.New("backtest: invalid target/costs")
 	}
 	spec := p.Spec()
@@ -126,7 +126,7 @@ func (b *Book) Execute(p *factor.TargetPortfolio, quotes map[int32]Quote, now in
 	}
 	// Validate the whole portfolio before changing any cash or quantities.
 	for sid := range targets {
-		if execution.ShortForbidden(b.IsSpot(sid), targets[sid]) {
+		if ledger.ShortForbidden(b.IsSpot(sid), targets[sid]) {
 			return errors.New("backtest: shorting is not allowed on spot instrument")
 		}
 		if done, err := b.TerminalQuoteExempt(sid, targets[sid] == 0); err != nil {

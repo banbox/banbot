@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -73,7 +73,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 	}
 	// SDK-style zero bars exercise persisted per-job countdown independently.
 	original := f.bridge.Quote
-	f.bridge.Quote = func(id string, now int64) (q execution.VisibleQuote, err error) {
+	f.bridge.Quote = func(id string, now int64) (q ledger.VisibleQuote, err error) {
 		q, err = original(id, now)
 		q.Bar = 0
 		return

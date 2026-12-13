@@ -1,14 +1,14 @@
 package common
 
 import (
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
 // gatewayExecutionMetrics values an existing ledger snapshot using local marks.
 // Missing collateral marks make the balance unavailable.
-func (h *Core) GatewayExecutionMetrics(snapshot *execution.AccountSnapshot) strat.AccountMetrics {
+func (h *Core) GatewayExecutionMetrics(snapshot *ledger.AccountSnapshot) strat.AccountMetrics {
 	if snapshot == nil || snapshot.Checkpoint <= 0 && snapshot.AccountSettledCash.IsZero() &&
 		len(snapshot.ActualPositions) == 0 && len(snapshot.Lots) == 0 {
 		return strat.AccountMetrics{}
@@ -22,7 +22,7 @@ func (h *Core) GatewayExecutionMetrics(snapshot *execution.AccountSnapshot) stra
 	}
 	symbols := h.DashboardInstrumentSymbols()
 	marks := make(map[string]dnum.Dec)
-	instruments := make(map[string]execution.Instrument)
+	instruments := make(map[string]ledger.Instrument)
 	steps := make(map[string]int64)
 	for _, position := range snapshot.ActualPositions {
 		if position.SignedSteps == 0 {
@@ -35,10 +35,10 @@ func (h *Core) GatewayExecutionMetrics(snapshot *execution.AccountSnapshot) stra
 		intent := order.Intent
 		remaining := intent.Steps - order.FilledSteps
 		if remaining <= 0 || intent.Conditional != nil ||
-			order.State != execution.OrderAcknowledged && order.State != execution.OrderPartial {
+			order.State != ledger.OrderAcknowledged && order.State != ledger.OrderPartial {
 			continue
 		}
-		if intent.Side == execution.Sell {
+		if intent.Side == ledger.Sell {
 			remaining = -remaining
 		}
 		inst := intent.Instrument

@@ -9,8 +9,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -23,9 +25,9 @@ import (
 // exists for the account.
 type embeddedHubFixture struct {
 	process *Process
-	key     execution.AccountKey
+	key     ledger.AccountKey
 	adapter *runner.PaperAdapter
-	hub     *execution.EmbeddedHub
+	hub     *hub.EmbeddedHub
 	bridge  *biz.HubOrderBridgeConfig
 	rt      *Runtime
 	manager *biz.HubOrderMgr
@@ -46,20 +48,20 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 	dir := t.TempDir()
 	f.process = NewProcess()
 	t.Cleanup(f.process.Close)
-	instrument := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	instrument := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	var err error
 	f.adapter, err = runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.key = execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
-	opts := &execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
-	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
+	f.key = ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
+	opts := &account.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
+	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{"BTC": instrument}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, now int64) (ledger.VisibleQuote, error) {
 		now = time.Now().UnixMilli()
 		f.priceMu.Lock()
 		price := f.price
 		f.priceMu.Unlock()
-		return execution.VisibleQuote{Bid: price, Ask: price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 5000}, nil
+		return ledger.VisibleQuote{Bid: price, Ask: price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 5000}, nil
 	}, IntentTTLMS: 5000}
 	if mutate != nil {
 		mutate(&bridge)
@@ -71,7 +73,7 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 		t.Fatal(err)
 	}
 	t.Cleanup(borrow.Release)
-	f.hub, err = execution.NewEmbeddedHub(context.Background(), borrow.Service(), 20*time.Millisecond)
+	f.hub, err = hub.NewEmbeddedHub(context.Background(), borrow.Service(), 20*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +90,7 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 	now := time.Now().UnixMilli()
 	f.rt.Clock.SetTimeMS(now)
 	account := f.rt.SharedExecution()
-	for _, event := range []execution.CashEvent{{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: now}, {ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: now}} {
+	for _, event := range []ledger.CashEvent{{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: now}, {ID: "allocate", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(1000)}}, AtMS: now}} {
 		if err := account.CashEvent(event); err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +248,7 @@ func TestLocalAccountBridgeExclusivity(t *testing.T) {
 	}
 	// A socket client can never claim to serve the runtime's own account.
 	socket := *f.bridge
-	socket.Client = execution.NewHubClient(filepath.Join(t.TempDir(), "none.sock"))
+	socket.Client = hub.NewHubClient(filepath.Join(t.TempDir(), "none.sock"))
 	if err := socket.Validate(); err == nil {
 		t.Fatal("LocalAccount accepted a socket client")
 	}
@@ -258,7 +260,7 @@ func TestLocalAccountBridgeExclusivity(t *testing.T) {
 		t.Fatal("LocalAccount accepted a bridge for a different account")
 	}
 	key := f.key
-	opts := &execution.SharedExecutionOptions{StorePath: filepath.Join(t.TempDir(), "x.db"), SenderLeaseDir: t.TempDir(), Adapter: f.adapter, AuthoritativeSnapshot: true}
+	opts := &account.SharedExecutionOptions{StorePath: filepath.Join(t.TempDir(), "x.db"), SenderLeaseDir: t.TempDir(), Adapter: f.adapter, AuthoritativeSnapshot: true}
 	cases := map[string]Options{
 		"without shared execution": {Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedMarketData: true, HubOrderBridge: f.bridge},
 		"with shared bridge":       {Mode: core.RunModeLive, Env: core.RunEnvProd, AccountOwnerKey: &key, SharedExecution: opts, SharedMarketData: true, SharedOrderBridge: &f.bridge.Bridge, HubOrderBridge: f.bridge},

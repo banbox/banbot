@@ -16,7 +16,10 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -28,22 +31,22 @@ import (
 // private exchange adapter, or execution ledger. StatePath is a private robot
 // outbox/projection journal; the Hub remains the only execution authority.
 type HubOrderBridgeConfig struct {
-	Client        execution.HubPort
-	Account       execution.AccountKey
+	Client        hub.HubPort
+	Account       ledger.AccountKey
 	Bridge        SharedOrderBridgeConfig
 	WriterID      string
-	ExpectedEpoch map[execution.StrategyID]uint64
+	ExpectedEpoch map[ledger.StrategyID]uint64
 	StatePath     string
-	// LocalAccount marks a bridge whose Client is an in-process execution.LocalHubPort
+	// LocalAccount marks a bridge whose Client is an in-process hub.LocalHubPort
 	// serving the SAME account this runtime already borrows as SharedExecution
-	// (biz.HubOrderMgr on an embedded account, execution.EmbeddedHub). It is the only case in which a
+	// (biz.HubOrderMgr on an embedded account, hub.EmbeddedHub). It is the only case in which a
 	// Hub bridge may coexist with SharedExecution; no SharedOrderMgr is built.
 	// Nobody else observes public feeds then, so this manager forwards closed
 	// bars to the account itself (UpdateByDataSeries).
 	LocalAccount bool
 	// Refused lists, by symbol, the instruments this account does not trade, each with the typed reason an
 	// order on it is answered with: an instrument of a market another broker (or no broker) trades
-	// (errs.CodeNotSupport), or one the account ledger cannot carry (*execution.UnsupportedError).
+	// (errs.CodeNotSupport), or one the account ledger cannot carry (*ledger.UnsupportedError).
 	Refused map[string]error
 	// SyncSend makes a strategy call wait for the owner's answer instead of handing the frozen command to the
 	// asynchronous sender (hub_order_send.go). It exists for deterministic harnesses; a live runtime never sets it.
@@ -55,7 +58,7 @@ func (c *HubOrderBridgeConfig) Validate() error {
 		return errors.New("biz: incomplete Hub order bridge")
 	}
 	if c.LocalAccount {
-		if _, ok := c.Client.(*execution.LocalHubPort); !ok {
+		if _, ok := c.Client.(*hub.LocalHubPort); !ok {
 			return errors.New("biz: local-account Hub bridge requires an in-process Hub port")
 		}
 	}
@@ -63,23 +66,23 @@ func (c *HubOrderBridgeConfig) Validate() error {
 		return err
 	}
 	b := c.Bridge
-	b.QuoteContext = func(context.Context, string, int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{}, nil
+	b.QuoteContext = func(context.Context, string, int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{}, nil
 	}
 	return b.Validate()
 }
 
 type hubWriter struct {
 	Expected uint64
-	Lease    execution.StrategyWriterLease
+	Lease    account.StrategyWriterLease
 	Sequence uint64
 }
 type hubFrozenCommand struct {
 	Hash    string
-	Pending *execution.PendingCommand
-	Exit    *execution.TimeSeriesExitCommand
+	Pending *account.PendingCommand
+	Exit    *account.TimeSeriesExitCommand
 	OrderID int64
-	Results []execution.TimeSeriesExitResult
+	Results []account.TimeSeriesExitResult
 	Done    bool
 	// Rejected marks a command the owner refused before committing anything.
 	// It is finished: resending it unchanged would be refused forever.
@@ -95,7 +98,7 @@ type hubFrozenCommand struct {
 	prevAdmission *sharedEntryAdmission
 }
 type hubOrderJournal struct {
-	OrderKinds        map[string]map[string]execution.IntentKind
+	OrderKinds        map[string]map[string]ledger.IntentKind
 	FillTotals        map[string]hubFillTotal
 	PendingDeliveries []hubOrderDelivery
 	// EntryDrops is the outbox of OdChgExitFill callbacks for entry requests the
@@ -106,10 +109,10 @@ type hubOrderJournal struct {
 	Admission     sharedEntryAdmission
 
 	Version           string
-	Account           execution.AccountKey
+	Account           ledger.AccountKey
 	WriterID, Session string
 	Serial            int64
-	Writers           map[execution.StrategyID]*hubWriter
+	Writers           map[ledger.StrategyID]*hubWriter
 	Commands          map[string]*hubFrozenCommand
 	Cursor            int64
 	Lots              map[string]*hubProjectedLot
@@ -130,7 +133,7 @@ type HubOrderMgr struct {
 	journal  hubOrderJournal
 	jobs     map[sharedJobIdentity]*strat.StratJob
 	archiver orderArchiver
-	pending  map[string]execution.PendingDefinition
+	pending  map[string]ledger.PendingDefinition
 	backoff  map[string]*hubBackoff // per-lot follow-up retry state, memory only
 	// takeoverWarned dedupes takeover warnings; memory only.
 	takeoverWarned map[string]bool
@@ -152,10 +155,10 @@ type HubOrderMgr struct {
 	// strategy callbacks run (hub_order_projection.go, "Delivery ownership").
 	delivery hubDeliveryOwner
 	// settle drives the ledger events of an embedded account (hub_roll.go)
-	settle       *execution.SettleHost
+	settle       *venue.SettleHost
 	settleOnce   sync.Once
-	settleRemote *execution.RemoteSettle // remote Hub: the delivery of the host's events (hub_settle.go)
-	settleDone   chan struct{}           // closed when the remote host's retry loop has stopped
+	settleRemote *hub.RemoteSettle // remote Hub: the delivery of the host's events (hub_settle.go)
+	settleDone   chan struct{}     // closed when the remote host's retry loop has stopped
 	// rolls is the roll state machine of the account (hub_roll.go, roll_state.go); its records live in the journal
 	rolls    *rollBook
 	rollOnce sync.Once
@@ -188,14 +191,14 @@ func NewHubOrderMgr(deps *RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdC
 		return nil, errors.New("biz: Hub bridge requires isolated live/dry-run runtime dependencies")
 	}
 	c := *cfg
-	c.Bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	c.Bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return c.Client.VisibleQuote(ctx, c.Account, id)
 	}
-	c.Bridge.DefaultLimitPrice = func(ctx context.Context, id string, side execution.OrderSide, secs int) (float64, error) {
+	c.Bridge.DefaultLimitPrice = func(ctx context.Context, id string, side ledger.OrderSide, secs int) (float64, error) {
 		return c.Client.DefaultLimitPrice(ctx, c.Account, id, side, secs)
 	}
 	ctx, cancel := context.WithCancel(deps.Core.Context())
-	m := &HubOrderMgr{deps: deps, config: c, callback: callback, jobs: map[sharedJobIdentity]*strat.StratJob{}, pending: map[string]execution.PendingDefinition{}, ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, unknownSince: map[string]int64{}, unknownNotified: map[string]bool{}}
+	m := &HubOrderMgr{deps: deps, config: c, callback: callback, jobs: map[sharedJobIdentity]*strat.StratJob{}, pending: map[string]ledger.PendingDefinition{}, ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, unknownSince: map[string]int64{}, unknownNotified: map[string]bool{}}
 	if err := os.MkdirAll(filepath.Dir(c.StatePath), 0700); err != nil {
 		cancel()
 		return nil, err
@@ -232,7 +235,7 @@ func NewHubOrderMgr(deps *RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdC
 		return nil, err
 	}
 	if m.journal.OrderKinds == nil {
-		m.journal.OrderKinds = map[string]map[string]execution.IntentKind{}
+		m.journal.OrderKinds = map[string]map[string]ledger.IntentKind{}
 	}
 	if m.journal.FillTotals == nil {
 		m.journal.FillTotals = map[string]hubFillTotal{}
@@ -282,7 +285,7 @@ func (m *HubOrderMgr) loadJournal(ctx context.Context) (bool, error) {
 	} else if errors.Is(err, os.ErrNotExist) {
 		session, e := hubRandomID()
 		err = e
-		m.journal = hubOrderJournal{Version: c.Bridge.Version, Account: c.Account, WriterID: c.WriterID, Session: session, EndNotifyInit: true, Writers: map[execution.StrategyID]*hubWriter{}, Commands: map[string]*hubFrozenCommand{}, Lots: map[string]*hubProjectedLot{}}
+		m.journal = hubOrderJournal{Version: c.Bridge.Version, Account: c.Account, WriterID: c.WriterID, Session: session, EndNotifyInit: true, Writers: map[ledger.StrategyID]*hubWriter{}, Commands: map[string]*hubFrozenCommand{}, Lots: map[string]*hubProjectedLot{}}
 		for _, b := range c.Bridge.Strategies {
 			expected, explicit := c.ExpectedEpoch[b.ID]
 			if !explicit {
@@ -313,7 +316,7 @@ func (m *HubOrderMgr) claimWriters(ctx context.Context) error {
 		if writer == nil {
 			return errors.New("biz: Hub journal strategy scope changed")
 		}
-		lease, e := c.Client.ClaimStrategyWriter(ctx, c.Account, execution.StrategyWriterClaim{Strategy: b.ID, WriterID: c.WriterID + "/" + m.journal.Session, ExpectedEpoch: writer.Expected})
+		lease, e := c.Client.ClaimStrategyWriter(ctx, c.Account, account.StrategyWriterClaim{Strategy: b.ID, WriterID: c.WriterID + "/" + m.journal.Session, ExpectedEpoch: writer.Expected})
 		if e != nil {
 			return e
 		}
@@ -510,10 +513,10 @@ func (m *HubOrderMgr) sendLocked(command *hubFrozenCommand) error {
 // command keeps its CommandID/sequence, so a resend is idempotent. Edits are advisory and bounded by
 // hubEditAttempts instead. It reads only the immutable command body, so the asynchronous sender runs it without
 // m.mu.
-func (m *HubOrderMgr) callHub(command *hubFrozenCommand) ([]execution.TimeSeriesExitResult, error) {
+func (m *HubOrderMgr) callHub(command *hubFrozenCommand) ([]account.TimeSeriesExitResult, error) {
 	var err error
-	var results []execution.TimeSeriesExitResult
-	advisory := command.Pending != nil && command.Pending.Action != execution.PendingCreate
+	var results []account.TimeSeriesExitResult
+	advisory := command.Pending != nil && command.Pending.Action != account.PendingCreate
 	if command.Pending != nil {
 		err = m.retryHub("apply pending command", advisory, func() error {
 			_, e := m.config.Client.ApplyPendingCommand(m.ctx, m.config.Account, *command.Pending)
@@ -530,11 +533,11 @@ func (m *HubOrderMgr) callHub(command *hubFrozenCommand) ([]execution.TimeSeries
 
 // finishSendLocked records the owner's answer of one send (m.mu held): done, refused for good, or left for a later
 // send.
-func (m *HubOrderMgr) finishSendLocked(command *hubFrozenCommand, results []execution.TimeSeriesExitResult, err error) error {
+func (m *HubOrderMgr) finishSendLocked(command *hubFrozenCommand, results []account.TimeSeriesExitResult, err error) error {
 	if command.Exit != nil && err == nil {
 		command.Results = results
 	}
-	if errors.Is(err, execution.ErrVenueMinimum) {
+	if errors.Is(err, ledger.ErrVenueMinimum) {
 		command.Done, command.Rejected = true, true
 		m.deps.Logger().Warn("hub rejected a command below the venue minimum; it is dropped, not retried", zap.Int64("order_id", command.OrderID), zap.Bool("exit", command.Exit != nil))
 		m.queueCommandDropLocked(command, "venue_minimum")
@@ -547,7 +550,7 @@ func (m *HubOrderMgr) finishSendLocked(command *hubFrozenCommand, results []exec
 	// price tick, spot short, self-cross): the owner refused it before committing
 	// anything and would refuse the same frozen command every time. An exit stays
 	// fail-closed; an edit is dropped below (refusal, or hubEditAttempts failed sends).
-	if code, ok := execution.RejectionCode(err); ok && command.Pending != nil && command.Pending.Action == execution.PendingCreate {
+	if code, ok := account.RejectionCode(err); ok && command.Pending != nil && command.Pending.Action == account.PendingCreate {
 		command.Done, command.Rejected = true, true
 		m.deps.Logger().Warn("hub rejected an entry; it is dropped, not retried", zap.String("reason", code), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)))
 		m.queueCommandDropLocked(command, code)
@@ -556,12 +559,12 @@ func (m *HubOrderMgr) finishSendLocked(command *hubFrozenCommand, results []exec
 		}
 		return errSharedEntryRejected
 	}
-	if err != nil && command.Pending != nil && command.Pending.Action != execution.PendingCreate && m.ctx.Err() == nil {
+	if err != nil && command.Pending != nil && command.Pending.Action != account.PendingCreate && m.ctx.Err() == nil {
 		// An edit is advisory: the owner refused it (typed rejection, or a stale
 		// revision / vanished lot that arrives as a generic failure) or could not
 		// be reached. It is never resent forever and never stops the robot; a
 		// journal failure still does.
-		code, refused := execution.RejectionCode(err)
+		code, refused := account.RejectionCode(err)
 		command.Attempts++
 		if refused || command.Attempts >= hubEditAttempts {
 			command.Done, command.Rejected = true, true
@@ -589,7 +592,7 @@ var hubRetryBase = time.Second
 // hubRetryable reports a generic hub failure (unreachable hub or a failed
 // owner operation, usually an unstable exchange network) that may succeed later.
 func hubRetryable(err error) bool {
-	return errors.Is(err, execution.ErrHubRequestFailed) || errors.Is(err, execution.ErrHubOperationFailed)
+	return errors.Is(err, hub.ErrHubRequestFailed) || errors.Is(err, hub.ErrHubOperationFailed)
 }
 
 // retryHub runs op, retrying transient hub failures with capped backoff until it
@@ -610,14 +613,14 @@ func (m *HubOrderMgr) retryHub(what string, once bool, op func() error) error {
 		delay = min(delay*2, 30*time.Second)
 	}
 }
-func (m *HubOrderMgr) nextLocked(strategy execution.StrategyID) (string, uint64, uint64, error) {
+func (m *HubOrderMgr) nextLocked(strategy ledger.StrategyID) (string, uint64, uint64, error) {
 	return m.nextSeqLocked(strategy, true)
 }
 
 // nextSeqLocked allocates the next command id and sequence. With resume it
 // first retries unacknowledged frozen commands (a lost acknowledgement blocks
 // newer commands); without it the caller only journals and sends nothing.
-func (m *HubOrderMgr) nextSeqLocked(strategy execution.StrategyID, resume bool) (string, uint64, uint64, error) {
+func (m *HubOrderMgr) nextSeqLocked(strategy ledger.StrategyID, resume bool) (string, uint64, uint64, error) {
 	w := m.journal.Writers[strategy]
 	if w == nil || w.Sequence == ^uint64(0) {
 		return "", 0, 0, errors.New("biz: Hub writer sequence unavailable")
@@ -711,7 +714,7 @@ func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq,
 				k := hubLotKey(cmd.Pending.Strategy, cmd.Pending.Lot)
 				lot := m.journal.Lots[k]
 				if lot == nil {
-					lot = &hubProjectedLot{Record: execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: cmd.Pending.Strategy, Lot: cmd.Pending.Lot}, Metadata: *cmd.Pending.Metadata}, Provisional: true}
+					lot = &hubProjectedLot{Record: account.TimeSeriesProjectionRecord{TimeSeriesLotKey: account.TimeSeriesLotKey{Strategy: cmd.Pending.Strategy, Lot: cmd.Pending.Lot}, Metadata: *cmd.Pending.Metadata}, Provisional: true}
 					m.journal.Lots[k] = lot
 				}
 
@@ -799,14 +802,14 @@ func (m *HubOrderMgr) exitTargets(pairs string, req *strat.ExitReq) []*ormo.InOu
 	sortOrdersByID(out)
 	return out
 }
-func (m *HubOrderMgr) exitLocked(pairs, tf string, req *strat.ExitReq) ([]execution.TimeSeriesExitResult, error) {
+func (m *HubOrderMgr) exitLocked(pairs, tf string, req *strat.ExitReq) ([]account.TimeSeriesExitResult, error) {
 	return m.exitLockedMode(pairs, tf, req, true)
 }
 
 // exitLockedMode is exitLocked; with send=false the exit is only frozen into the
 // journal (same key, hash, CommandID and sequence as the normal path) so a
 // restart resends it. A duplicate with the same hash is not frozen twice.
-func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send bool) ([]execution.TimeSeriesExitResult, error) {
+func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send bool) ([]account.TimeSeriesExitResult, error) {
 	// A stopped robot or an unsendable older frozen command must not lose this
 	// exit: it is still journaled (not sent) and the cause is returned.
 	var deferred error
@@ -945,10 +948,10 @@ func (m *HubOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeri
 		// No Hub host observes this robot's feeds: persist the closed bar so
 		// StopBars expiry advances, as SharedOrderMgr does for its account.
 		if observer, ok := m.config.Client.(interface {
-			ObservePendingFeed(context.Context, execution.AccountKey, execution.PendingFeedObservation) (bool, error)
+			ObservePendingFeed(context.Context, ledger.AccountKey, account.PendingFeedObservation) (bool, error)
 		}); ok {
-			if _, err := observer.ObservePendingFeed(m.ctx, m.config.Account, execution.PendingFeedObservation{
-				Feed: execution.PendingFeedID(sharedFeedKey(evt.Sid, evt.TimeFrame)), EndMS: evt.EndMS, Closed: true,
+			if _, err := observer.ObservePendingFeed(m.ctx, m.config.Account, account.PendingFeedObservation{
+				Feed: ledger.PendingFeedID(sharedFeedKey(evt.Sid, evt.TimeFrame)), EndMS: evt.EndMS, Closed: true,
 			}); err != nil {
 				return sharedBridgeError(err)
 			}
@@ -1112,13 +1115,13 @@ func (m *HubOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, 
 
 // hubPortNil reports a nil port, including a typed-nil pointer stored in the
 // interface (a nil *HubClient or *LocalHubPort would otherwise pass == nil).
-func hubPortNil(p execution.HubPort) bool {
+func hubPortNil(p hub.HubPort) bool {
 	switch v := p.(type) {
 	case nil:
 		return true
-	case *execution.HubClient:
+	case *hub.HubClient:
 		return v == nil
-	case *execution.LocalHubPort:
+	case *hub.LocalHubPort:
 		return v == nil
 	}
 	return false
@@ -1126,7 +1129,7 @@ func hubPortNil(p execution.HubPort) bool {
 
 // hubRouteRefusal returns the typed refusal of an order whose instrument this account does not trade: a market
 // without a broker or of another broker (errs.CodeNotSupport) or an instrument the ledger does not support
-// (*execution.UnsupportedError, reported as errs.CodeNotSupport with the cause attached). nil for anything else.
+// (*ledger.UnsupportedError, reported as errs.CodeNotSupport with the cause attached). nil for anything else.
 func hubRouteRefusal(err error) *errs.Error {
 	if err == nil {
 		return nil
@@ -1135,7 +1138,7 @@ func hubRouteRefusal(err error) *errs.Error {
 	if errors.As(err, &typed) && typed.Code == errs.CodeNotSupport {
 		return typed
 	}
-	if errors.Is(err, execution.ErrUnsupported) {
+	if errors.Is(err, ledger.ErrUnsupported) {
 		return errs.New(errs.CodeNotSupport, err)
 	}
 	return nil

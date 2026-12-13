@@ -3,7 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor"
 	"slices"
 )
@@ -203,7 +203,7 @@ func (l *Live) executePolicy(ctx context.Context, now int64) error {
 			}
 		}
 	}
-	if errors.Is(err, execution.ErrPolicyEvidenceChanged) {
+	if errors.Is(err, account.ErrPolicyEvidenceChanged) {
 		return nil
 	}
 	if err != nil {

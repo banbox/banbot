@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 func TestReplayPreflightRejectsInvalidChoicesBeforeExecutionResources(t *testing.T) {
@@ -43,7 +43,7 @@ func TestReplayPreflightRejectsInvalidChoicesBeforeExecutionResources(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			c := base
 			c.Manifest.Labels = append(c.Manifest.Labels[:0:0], base.Manifest.Labels...)
-			c.Execution.Instruments = map[int32]execution.Instrument{}
+			c.Execution.Instruments = map[int32]ledger.Instrument{}
 			for sid, unit := range base.Execution.Instruments {
 				c.Execution.Instruments[sid] = unit
 			}

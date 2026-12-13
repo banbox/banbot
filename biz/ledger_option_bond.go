@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -29,7 +29,7 @@ func (l *AccountLedger) loadBondFacts(ins *orm.Instrument) (orm.BondFacts, bool,
 
 // bondTerms builds the ledger terms of a bond from its stored facts. A bond whose terms were not synced is
 // refused: its interest cannot be booked from nothing.
-func (l *AccountLedger) bondTerms(ins *orm.Instrument) (*execution.BondTerms, error) {
+func (l *AccountLedger) bondTerms(ins *orm.Instrument) (*ledger.BondTerms, error) {
 	facts, ok, err := l.loadBondFacts(ins)
 	if err != nil {
 		return nil, fmt.Errorf("bond terms: %w", err)
@@ -37,13 +37,13 @@ func (l *AccountLedger) bondTerms(ins *orm.Instrument) (*execution.BondTerms, er
 	if !ok {
 		return nil, fmt.Errorf("bond terms of %s are not stored: sync the bond_info series first", ins.Symbol)
 	}
-	return &execution.BondTerms{Face: facts.Face, Coupon: facts.Coupon, Freq: facts.Freq, IssueMS: facts.IssueMS,
+	return &ledger.BondTerms{Face: facts.Face, Coupon: facts.Coupon, Freq: facts.Freq, IssueMS: facts.IssueMS,
 		MaturityMS: facts.MaturityMS, DayCount: facts.DayCount, QtyUnit: facts.QtyUnit, Zone: ins.TZ}, nil
 }
 
 // optionTerms fills the payoff identity of an option from the catalog and registers its underlying in the
 // ledger (its price fixes the payoff at expiry and the short margin). The underlying is returned.
-func (l *AccountLedger) optionTerms(ins *orm.Instrument, spec *execution.InstrumentSpec) (*ledgerInst, error) {
+func (l *AccountLedger) optionTerms(ins *orm.Instrument, spec *ledger.InstrumentSpec) (*ledgerInst, error) {
 	under := l.symbols.UnderlyingOf(ins)
 	if under == nil {
 		return nil, fmt.Errorf("option underlying %q is not in the instrument catalog", ins.Rules.Underlying)
@@ -55,7 +55,7 @@ func (l *AccountLedger) optionTerms(ins *orm.Instrument, spec *execution.Instrum
 	if !(ins.Strike > 0) || ins.OptType == "" || ins.Expiry <= 0 {
 		return nil, fmt.Errorf("option needs a strike, a type and an expiry")
 	}
-	spec.Option = &execution.EuropeanOption{UnderlyingID: ul.id, Right: ins.OptType, Strike: dnum.NewFromFloat(ins.Strike), ExpiryMS: ins.Expiry}
+	spec.Option = &ledger.EuropeanOption{UnderlyingID: ul.id, Right: ins.OptType, Strike: dnum.NewFromFloat(ins.Strike), ExpiryMS: ins.Expiry}
 	return ul, nil
 }
 

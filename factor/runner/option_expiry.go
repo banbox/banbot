@@ -3,8 +3,9 @@ package runner
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/factor"
 )
 
@@ -27,11 +28,11 @@ func (s *AccountSink) ObserveOptionExpiryRecord(ctx context.Context, r factor.Ve
 	if r.IngestedAt > now || r.AvailableAt > now {
 		return errors.New("runner: option fixing not yet observable")
 	}
-	_, err = s.Account.ApplyOptionExpiry(execution.OptionExpiry{Instrument: i, Fixing: fixing, FixingAtMS: r.EventTime, PublishedMS: r.AvailableAt, AtMS: now})
+	_, err = s.Account.ApplyOptionExpiry(store.OptionExpiry{Instrument: i, Fixing: fixing, FixingAtMS: r.EventTime, PublishedMS: r.AvailableAt, AtMS: now})
 	return err
 }
 
-func (s *AccountSink) settledOption(ctx context.Context, i execution.Instrument, now int64) (bool, error) {
+func (s *AccountSink) settledOption(ctx context.Context, i ledger.Instrument, now int64) (bool, error) {
 	if done, err := s.application().TerminalSettled(ctx, i); err != nil || done {
 		return done, err
 	}

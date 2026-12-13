@@ -1,7 +1,8 @@
 package goods
 
 import (
-	"sync"
+	"errors"
+	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -157,9 +158,8 @@ type ShuffleFilter struct {
 // FilterFactory is a function that creates a new filter instance
 type FilterFactory func(base BaseFilter) Filter
 
-// FilterRegistry holds all registered filter factories
-var filterRegistry = make(map[string]FilterFactory)
-var filterRegistryMu sync.RWMutex
+// filterFactories holds all registered filter factories
+var filterFactories = registry.New[string, FilterFactory]("goods.filter")
 
 // RegisterFilter registers a custom filter factory with the given name
 // This allows users to create and register their own filters
@@ -176,29 +176,32 @@ var filterRegistryMu sync.RWMutex
 //	}
 //
 //	func init() {
-//	    goods.RegisterFilter("MyCustomFilter", func(base goods.BaseFilter) goods.Filter {
+//	    goods.MustRegisterFilter("MyCustomFilter", func(base goods.BaseFilter) goods.Filter {
 //	        return &MyCustomFilter{BaseFilter: base}
 //	    })
 //	}
-func RegisterFilter(name string, factory FilterFactory) {
+func RegisterFilter(name string, factory FilterFactory) error {
 	if name == "" {
-		panic("filter name must not be empty")
+		return errors.New("filter name must not be empty")
 	}
 	if factory == nil {
-		panic("filter factory must not be nil")
+		return errors.New("filter factory must not be nil")
 	}
-	filterRegistryMu.Lock()
-	filterRegistry[name] = factory
-	filterRegistryMu.Unlock()
+	return filterFactories.Register(name, factory)
 }
 
-// GetFilterFactory returns the factory function for a given filter name
-func GetFilterFactory(name string) (FilterFactory, bool) {
-	filterRegistryMu.RLock()
-	factory, ok := filterRegistry[name]
-	filterRegistryMu.RUnlock()
-	return factory, ok
+// MustRegisterFilter is RegisterFilter for init-time registration; it panics on error.
+func MustRegisterFilter(name string, factory FilterFactory) {
+	if err := RegisterFilter(name, factory); err != nil {
+		panic(err)
+	}
 }
+
+// UnregisterFilter removes a registered filter factory (for tests and plugin reloads).
+func UnregisterFilter(name string) { _ = filterFactories.Unregister(name) }
+
+// GetFilterFactory returns the factory function for a given filter name
+func GetFilterFactory(name string) (FilterFactory, bool) { return filterFactories.Lookup(name) }
 
 // CreateFilter creates a filter instance from config using the registry
 func CreateFilter(cfg *config.CommonPairFilter, allowEmpty bool) (Filter, *errs.Error) {

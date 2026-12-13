@@ -1,10 +1,11 @@
 package goods
 
 import (
+	"errors"
+	"github.com/banbox/banbot/internal/registry"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -129,35 +130,35 @@ func DiffContracts(prev, cur []*ContractSet) []RollChange {
 // ProducerFactory builds a producer from the `args` of a universe (or the items of a pairlist entry).
 type ProducerFactory func(args map[string]any) (Producer, *errs.Error)
 
-var (
-	producerRegistry   = make(map[string]ProducerFactory)
-	producerRegistryMu sync.RWMutex
-)
+var producerFactories = registry.New[string, ProducerFactory]("goods.producer")
 
 // RegisterProducer registers a custom producer under a name a universe selects with `producer: <name>`:
 //
-//	goods.RegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, *errs.Error) {
+//	goods.MustRegisterProducer("TopGainers", func(args map[string]any) (goods.Producer, *errs.Error) {
 //	    return &topGainers{n: int(args["n"].(int))}, nil
 //	})
-func RegisterProducer(name string, factory ProducerFactory) {
+func RegisterProducer(name string, factory ProducerFactory) error {
 	if name == "" {
-		panic("producer name must not be empty")
+		return errors.New("producer name must not be empty")
 	}
 	if factory == nil {
-		panic("producer factory must not be nil")
+		return errors.New("producer factory must not be nil")
 	}
-	producerRegistryMu.Lock()
-	producerRegistry[name] = factory
-	producerRegistryMu.Unlock()
+	return producerFactories.Register(name, factory)
 }
 
-// GetProducerFactory returns the factory registered under name.
-func GetProducerFactory(name string) (ProducerFactory, bool) {
-	producerRegistryMu.RLock()
-	factory, ok := producerRegistry[name]
-	producerRegistryMu.RUnlock()
-	return factory, ok
+// MustRegisterProducer is RegisterProducer for init-time registration; it panics on error.
+func MustRegisterProducer(name string, factory ProducerFactory) {
+	if err := RegisterProducer(name, factory); err != nil {
+		panic(err)
+	}
 }
+
+// UnregisterProducer removes a registered producer factory (for tests and plugin reloads).
+func UnregisterProducer(name string) { _ = producerFactories.Unregister(name) }
+
+// GetProducerFactory returns the factory registered under name.
+func GetProducerFactory(name string) (ProducerFactory, bool) { return producerFactories.Lookup(name) }
 
 // buildProducer creates the producer a `producer:` name stands for: a registered producer, else a registered
 // pair filter that implements IProducer (its `args` are the filter's items).

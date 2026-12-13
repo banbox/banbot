@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -50,7 +52,7 @@ func hubDropTag(code string) string {
 // captureEntryEndLocked records why an unfilled lot ended when the event that
 // ended it is replayed (the owner's pending definition alone cannot tell
 // cancel, OCO and isolation apart, and may be dropped afterwards).
-func (m *HubOrderMgr) captureEntryEndLocked(lot *hubProjectedLot, accepted execution.StrategyAcceptedEvent) {
+func (m *HubOrderMgr) captureEntryEndLocked(lot *hubProjectedLot, accepted store.StrategyAcceptedEvent) {
 	if lot.Entered != 0 || lot.Exited != 0 || lot.EndNotified {
 		return
 	}
@@ -61,7 +63,7 @@ func (m *HubOrderMgr) captureEntryEndLocked(lot *hubProjectedLot, accepted execu
 		if strings.HasPrefix(accepted.CommandID, "oco-") {
 			lot.EndTag = ExitTagOCOCancel
 		}
-	case accepted.Kind == execution.ExitIntent && !hubFollowupID(accepted.CommandID) && !hubEditID(accepted.CommandID):
+	case accepted.Kind == ledger.ExitIntent && !hubFollowupID(accepted.CommandID) && !hubEditID(accepted.CommandID):
 		// The strategy's own exit request reached a still unfilled entry.
 		tag := ""
 		for _, c := range m.journal.Commands {
@@ -77,7 +79,7 @@ func (m *HubOrderMgr) captureEntryEndLocked(lot *hubProjectedLot, accepted execu
 			tag = core.ExitTagForceExit
 		}
 		lot.EndTag, lot.EndReason, lot.EndCancel, lot.EndMS = tag, "", true, accepted.AtMS
-	case accepted.Kind == execution.EntryIntent && strings.HasSuffix(accepted.CommandID, hubFollowupOCO):
+	case accepted.Kind == ledger.EntryIntent && strings.HasSuffix(accepted.CommandID, hubFollowupOCO):
 		lot.EndTag, lot.EndReason, lot.EndCancel, lot.EndMS = ExitTagOCOCancel, "", false, accepted.AtMS
 	}
 }
@@ -93,7 +95,7 @@ func (m *HubOrderMgr) entryEndedLocked(k string, lot *hubProjectedLot, held int6
 		return true
 	}
 	o := p.Order
-	return o.Entry.FilledSteps == 0 && (o.Canceled || o.Entry.State == execution.Canceled)
+	return o.Entry.FilledSteps == 0 && (o.Canceled || o.Entry.State == ledger.Canceled)
 }
 
 // markEntryEndLocked resolves the cause the first time the lot is seen ended
@@ -107,7 +109,7 @@ func (m *HubOrderMgr) markEntryEndLocked(k string, lot *hubProjectedLot, held in
 		var payload TimeSeriesEntryPayload
 		_ = json.Unmarshal(lot.Record.Metadata.Payload, &payload)
 		switch plan := m.journal.Plans[k]; {
-		case active && p.Order.Entry.State == execution.Expired:
+		case active && p.Order.Entry.State == ledger.Expired:
 			lot.EndTag, lot.EndReason = core.ExitTagEntExp, "reach StopEnterBars"
 		case plan != nil && plan.OCOGroup != "" && plan.OCOCancelled:
 			lot.EndTag = ExitTagOCOCancel
@@ -208,12 +210,12 @@ func (m *HubOrderMgr) queueRequestDropLocked(strategy, symbol, tf string, sid in
 // queueCommandDropLocked records the drop of a frozen entry command the owner
 // refused (the caller persists the journal right after).
 func (m *HubOrderMgr) queueCommandDropLocked(command *hubFrozenCommand, code string) {
-	if command == nil || command.Pending == nil || command.Pending.Action != execution.PendingCreate || command.Pending.Metadata == nil {
+	if command == nil || command.Pending == nil || command.Pending.Action != account.PendingCreate || command.Pending.Metadata == nil {
 		return
 	}
 	// max_open_orders / max_simul_open refusals are silent in LocalOrderMgr (no
 	// order, no callback); the owner's account-wide limit is the same gate.
-	if code == execution.RejectAdmissionLimit {
+	if code == account.RejectAdmissionLimit {
 		return
 	}
 	md := command.Pending.Metadata

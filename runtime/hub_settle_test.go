@@ -7,25 +7,28 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
 )
 
 // oldHub is a client of a Hub that does not serve the settle-event messages.
-type oldHub struct{ *execution.HubClient }
+type oldHub struct{ *hub.HubClient }
 
-func (oldHub) ApplySettleEvent(context.Context, execution.AccountKey, string, execution.BookEvent) (execution.SettleOutcome, error) {
-	return execution.SettleOutcome{}, execution.ErrSettleUnsupported
+func (oldHub) ApplySettleEvent(context.Context, ledger.AccountKey, string, ledger.BookEvent) (account.SettleOutcome, error) {
+	return account.SettleOutcome{}, hub.ErrSettleUnsupported
 }
-func (oldHub) SettleState(context.Context, execution.AccountKey) (execution.SettleState, error) {
-	return execution.SettleState{}, execution.ErrSettleUnsupported
+func (oldHub) SettleState(context.Context, ledger.AccountKey) (store.SettleState, error) {
+	return store.SettleState{}, hub.ErrSettleUnsupported
 }
-func (oldHub) SettleStatus(context.Context, execution.AccountKey) (execution.SettleStatus, error) {
-	return execution.SettleStatus{}, execution.ErrSettleUnsupported
+func (oldHub) SettleStatus(context.Context, ledger.AccountKey) (account.SettleStatus, error) {
+	return account.SettleStatus{}, hub.ErrSettleUnsupported
 }
 
-func settleRuleInstrument(t *testing.T) execution.Instrument {
+func settleRuleInstrument(t *testing.T) ledger.Instrument {
 	t.Helper()
 	resolver, err := profile.NewResolver()
 	if err != nil {
@@ -36,7 +39,7 @@ func settleRuleInstrument(t *testing.T) execution.Instrument {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inst, err := execution.NewInstrument(execution.InstrumentSpec{ID: "sh", Rules: rules, MoneyScale: 2, Calendar: calendar.FullDayID})
+	inst, err := ledger.NewInstrument(ledger.InstrumentSpec{ID: "sh", Rules: rules, MoneyScale: 2, Calendar: calendar.FullDayID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +71,7 @@ func TestHubRemoteSettleTransportIsCheckedAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restarted.CleanUp()
-	if err := restarted.BindJobs(nil); !errors.Is(err, execution.ErrSettleUnsupported) {
+	if err := restarted.BindJobs(nil); !errors.Is(err, hub.ErrSettleUnsupported) {
 		t.Fatalf("start on a Hub without settle events: %v", err)
 	}
 }

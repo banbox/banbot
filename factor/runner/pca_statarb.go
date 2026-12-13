@@ -126,6 +126,7 @@ func BuildResidualStatArbParamsRegistration(name string, build func(*Params) (Re
 	return Registration{
 		Name:        name,
 		BuilderName: builderName,
+		Schema:      declaredSchema(build),
 		Definition: func(c Config) (*factor.Plan, research.ComboSpec, error) {
 			norm, err := resolveResidualStatArbSpec(build, c)
 			if err != nil {

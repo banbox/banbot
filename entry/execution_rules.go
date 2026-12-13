@@ -5,7 +5,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
@@ -16,8 +16,8 @@ import (
 // banexgRules is how this composition root turns venue market metadata into execution instruments: the
 // embedded rule profiles, the profile named by the instrument's asset class and currency
 // (orm.DefaultRuleProfile). The trading calendar id is left to the caller.
-func banexgRules(venue string, market *banexg.Market) execution.BanexgRules {
-	return execution.BanexgRules{Venue: venue, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
+func banexgRules(venue string, market *banexg.Market) venuepkg.BanexgRules {
+	return venuepkg.BanexgRules{Venue: venue, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
 		resolver, err := orm.EmbeddedRuleResolver()
 		if err != nil {
 			return nil, err
@@ -33,8 +33,8 @@ func banexgRules(venue string, market *banexg.Market) execution.BanexgRules {
 // profileRules is banexgRules with an explicit rule profile, trading calendar and instrument rule patch: the
 // profile of the instrument's market when it names an embedded profile (a market labelled in code may not), else
 // the default of its asset class. override is the layer above everything else (marketRuleOverride).
-func profileRules(venue, profile, calendar string, override *rule.Patch) execution.BanexgRules {
-	return execution.BanexgRules{Venue: venue, Calendar: calendar, Override: override, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
+func profileRules(venue, profile, calendar string, override *rule.Patch) venuepkg.BanexgRules {
+	return venuepkg.BanexgRules{Venue: venue, Calendar: calendar, Override: override, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
 		resolver, err := orm.EmbeddedRuleResolver()
 		if err != nil {
 			return nil, err
@@ -52,7 +52,7 @@ func profileRules(venue, profile, calendar string, override *rule.Patch) executi
 
 // marketRules derives an instrument's rules from the market it is traded in: the market's rule profile and the
 // instrument's own trading calendar (a round-the-clock instrument keeps the account default "").
-func marketRules(venue string, market *exg.MarketCtx, ins *orm.Instrument) execution.BanexgRules {
+func marketRules(venue string, market *exg.MarketCtx, ins *orm.Instrument) venuepkg.BanexgRules {
 	profile, calendarID := "", ""
 	if market != nil {
 		profile = market.Profile
@@ -82,7 +82,7 @@ func marketRuleOverride(market *exg.MarketCtx, ins *orm.Instrument) *rule.Patch 
 // withUnderlying names the ledger instrument an option is written on: the market the venue's raw underlying
 // identifier resolves to on the same exchange (its symbol is the ledger id). An underlying the venue does not
 // list stays unresolved, and the option is refused with a typed unsupported error (never guessed).
-func withUnderlying(exchange banexg.BanExchange, market *banexg.Market, rules execution.BanexgRules) execution.BanexgRules {
+func withUnderlying(exchange banexg.BanExchange, market *banexg.Market, rules venuepkg.BanexgRules) venuepkg.BanexgRules {
 	if market == nil || !market.Option || market.Underlying == "" || exchange == nil {
 		return rules
 	}

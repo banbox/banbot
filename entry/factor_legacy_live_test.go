@@ -22,8 +22,11 @@ import (
 	"github.com/banbox/banbot/core"
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -189,17 +192,17 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Snapshot.Universe = factor.Universe{Version: "eth-only", Static: true, Tracked: []int32{2, 3}, Investable: []int32{2, 3}, Reference: []int32{2, 3}, Tradable: []int32{2, 3}, Evaluation: []int32{2, 3}}
 	c.Snapshot.SIDMap = map[int32]string{2: "ETH/USD", 3: "ETH-PERP/USD"}
-	basis := execution.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
-	c.Execution.Instruments = map[int32]execution.Instrument{}
+	basis := ledger.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	c.Execution.Instruments = map[int32]ledger.Instrument{}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		unit := basis
 		unit.ID = symbol
 		c.Execution.Instruments[sid] = unit
 	}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
-	risk := execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{basis.ID: basis}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, IntentTTLMS: 60000, Quote: func(_ string, now int64) (execution.VisibleQuote, error) {
-		return execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
+	risk := ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{basis.ID: basis}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: risk, IntentTTLMS: 60000, Quote: func(_ string, now int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 60000}, nil
 	}}
 	symbol := &orm.Instrument{ID: 1, Symbol: basis.ID, Scope: "entrytest", Kind: orm.KindPerp}
 	seed := runtime.NewProcess()
@@ -207,15 +210,15 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := seed.NewRuntime(runtime.Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &execution.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: paper, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
+	rt, err := seed.NewRuntime(runtime.Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: &account.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: paper, AuthoritativeSnapshot: true}, SharedOrderBridge: bridge})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(seed.Close)
 	rt.Clock.SetTimeMS(time.Now().UnixMilli())
-	for _, event := range []execution.CashEvent{
-		{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100},
-		{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 100},
+	for _, event := range []ledger.CashEvent{
+		{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: dnum.NewFromInt(1000), Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(1000)}}, AtMS: 100},
+		{ID: "allocate", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: dnum.NewFromInt(-1000)}, {Strategy: "ts", Amount: dnum.NewFromInt(500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 100},
 	} {
 		if err := rt.SharedExecution().CashEvent(event); err != nil {
 			t.Fatal(err)
@@ -259,11 +262,11 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		if event.Kind != "OrderState" {
 			continue
 		}
-		var state execution.OrderStateEvent
+		var state store.OrderStateEvent
 		if err := json.Unmarshal(event.Payload, &state); err != nil {
 			t.Fatal(err)
 		}
-		if state.State == execution.OrderFilled {
+		if state.State == ledger.OrderFilled {
 			seedID = state.OrderID
 		}
 	}
@@ -271,7 +274,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		t.Fatal("seeded entry lacks its terminal execution event")
 	}
 	stored, err := rt.SharedExecution().Service().Store().Order(context.Background(), seedID)
-	if err != nil || stored.State != execution.OrderFilled {
+	if err != nil || stored.State != ledger.OrderFilled {
 		t.Fatal("seeded entry history is not terminal", stored, err)
 	}
 	amount := stored.Intent.Instrument.QuantityStep.Mul(dnum.NewFromInt(stored.Intent.Steps)).InexactFloat64()
@@ -331,7 +334,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				callbackErr = errors.New("NULL field changed")
 			}
 		}
-		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []execution.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*series.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []venue.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*series.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 			return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 		}}
 		for sid, sym := range current.Snapshot.SIDMap {
@@ -446,7 +449,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		defer func() { factorLiveBindings.Lock(); delete(factorLiveBindings.items, name); factorLiveBindings.Unlock() }()
+		defer func() { _ = factorLiveBindings.Unregister(name) }()
 		factory, err := factorLiveFactory(name)
 		if err != nil {
 			t.Fatal(err)

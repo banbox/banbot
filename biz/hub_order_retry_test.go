@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 )
 
 func TestRetryHubRetriesTransientFailures(t *testing.T) {
@@ -18,7 +18,7 @@ func TestRetryHubRetriesTransientFailures(t *testing.T) {
 	err := m.retryHub("test", false, func() error {
 		calls++
 		if calls < 4 {
-			return execution.ErrHubOperationFailed
+			return hub.ErrHubOperationFailed
 		}
 		return nil
 	})
@@ -31,7 +31,7 @@ func TestRetryHubRetriesTransientFailures(t *testing.T) {
 		t.Fatalf("permanent error retried: err=%v calls=%d", err, calls)
 	}
 	calls = 0
-	if err = m.retryHub("test", true, func() error { calls++; return execution.ErrHubRequestFailed }); !errors.Is(err, execution.ErrHubRequestFailed) || calls != 1 {
+	if err = m.retryHub("test", true, func() error { calls++; return hub.ErrHubRequestFailed }); !errors.Is(err, hub.ErrHubRequestFailed) || calls != 1 {
 		t.Fatalf("once mode retried: err=%v calls=%d", err, calls)
 	}
 }
@@ -47,9 +47,9 @@ func TestRetryHubStopsWhenManagerStops(t *testing.T) {
 		if calls++; calls == 3 {
 			cancel()
 		}
-		return execution.ErrHubRequestFailed
+		return hub.ErrHubRequestFailed
 	})
-	if !errors.Is(err, execution.ErrHubRequestFailed) || calls != 3 {
+	if !errors.Is(err, hub.ErrHubRequestFailed) || calls != 3 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }
