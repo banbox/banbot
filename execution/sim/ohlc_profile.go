@@ -209,128 +209,96 @@ func (p OHLCProfile) MatchPending(bar *orm.SeriesOHLCV, order OHLCOrder, tfSecs 
 	orderRate := max(0, clock.secRate(order.CreateAt, originMS))
 	var minRate float64
 	if order.Enter && order.Stop > 0 {
-		var triggered bool
-		if fill, minRate, triggered = p.triggerStopEntry(bar, order, clock, orderRate, fill); !triggered {
+		if !p.StopEntryTriggered(order.IsBuy, order.Stop, bar.Low, bar.High) {
 			return fill, false
 		}
+		fill.Price = order.Stop
+		fill.StopTriggered = true
+		if strings.Contains(order.OrderType, "limit") && order.Price > 0 && (order.Price > order.Stop) == order.Short {
+			fill.Price = order.Price
+		}
+		minRate = p.MarketRate(bar, order.Stop, order.IsBuy, true, orderRate)
+		fill.Rate = minRate
+		fill.TimeMS = clock.at(minRate)
 	}
-	isLimit := strings.Contains(order.OrderType, "limit") && order.Price > 0
-	if isLimit {
+	if strings.Contains(order.OrderType, "limit") && order.Price > 0 {
 		if fill.StopTriggered {
-			return p.fillStoppedLimit(bar, order, clock, minRate, fill)
+			if p.LegacyIntrabar {
+				trigOpen := order.Stop
+				if order.IsBuy && bar.Open > trigOpen || !order.IsBuy && bar.Open < trigOpen {
+					trigOpen = bar.Open
+				}
+				if order.IsBuy {
+					if order.Price < bar.Low {
+						return fill, false
+					}
+					if trigOpen <= order.Price {
+						fill.Price = trigOpen
+						return fill, true
+					}
+					fill.Price = order.Price
+				} else {
+					if order.Price > bar.High {
+						return fill, false
+					}
+					if trigOpen >= order.Price {
+						fill.Price = trigOpen
+						return fill, true
+					}
+					fill.Price = order.Price
+				}
+				fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
+				fill.TimeMS = clock.at(fill.Rate)
+				return fill, true
+			}
+			remOpen, remHigh, remLow := p.PriceRange(bar, minRate)
+			price, reachable, gapFill := limitCrossPrice(order, remOpen, remHigh, remLow)
+			if !reachable {
+				return fill, false
+			}
+			fill.Price = price
+			if gapFill {
+				return fill, true
+			}
+			fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
+			fill.TimeMS = clock.at(fill.Rate)
+			return fill, true
 		}
-		if fill, matched = p.fillRestingLimit(bar, order, clock, orderRate, minRate, fill); !matched {
-			return fill, false
+		if order.IsBuy {
+			if fill.Price < bar.Low {
+				return fill, false
+			}
+			if fill.Price > bar.Open {
+				fill.Price = bar.Open
+			}
+		} else {
+			if fill.Price > bar.High {
+				return fill, false
+			}
+			if fill.Price < bar.Open {
+				fill.Price = bar.Open
+			}
 		}
+		if minRate == 0 {
+			minRate = orderRate
+		}
+		fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
+		fill.TimeMS = clock.at(fill.Rate)
 	} else if !fill.StopTriggered {
 		fill.Rate = clock.secRate(fill.TimeMS, originMS)
 		fill.Price = p.MarketPrice(bar, fill.Rate)
 	}
-	if p.SlippageBps > 0 && !isLimit {
-		fill.Price = p.Slip(slipReference(bar, order, fill), order.IsBuy)
+	if p.SlippageBps > 0 && !(strings.Contains(order.OrderType, "limit") && order.Price > 0) {
+		ref := fill.Price
+		if fill.StopTriggered {
+			// a stop never fills better than the opening gap beyond its trigger
+			if order.IsBuy && bar.Open > ref || !order.IsBuy && bar.Open < ref {
+				ref = bar.Open
+			}
+		}
+		fill.Price = p.Slip(ref, order.IsBuy)
 	}
 	return fill, true
-}
-
-// triggerStopEntry is the stop phase of an entry order: it reports whether the bar reaches the stop, and if
-// so prices the fill at the stop (at the limit when a stop-limit's limit lies beyond it) and returns the
-// bar progress at which the stop triggers.
-func (p OHLCProfile) triggerStopEntry(bar *orm.SeriesOHLCV, order OHLCOrder, clock ohlcClock, orderRate float64, fill OHLCFill) (OHLCFill, float64, bool) {
-	if !p.StopEntryTriggered(order.IsBuy, order.Stop, bar.Low, bar.High) {
-		return fill, 0, false
-	}
-	fill.Price = order.Stop
-	fill.StopTriggered = true
-	if strings.Contains(order.OrderType, "limit") && order.Price > 0 && (order.Price > order.Stop) == order.Short {
-		fill.Price = order.Price
-	}
-	minRate := p.MarketRate(bar, order.Stop, order.IsBuy, true, orderRate)
-	fill.Rate = minRate
-	fill.TimeMS = clock.at(minRate)
-	return fill, minRate, true
-}
-
-// fillStoppedLimit is the limit phase of a triggered stop-limit: the limit must still be reachable after the
-// stop (a gap past the limit fills at the gap price), else the order stays unfilled.
-func (p OHLCProfile) fillStoppedLimit(bar *orm.SeriesOHLCV, order OHLCOrder, clock ohlcClock, minRate float64, fill OHLCFill) (OHLCFill, bool) {
-	if p.LegacyIntrabar {
-		trigOpen := order.Stop
-		if order.IsBuy && bar.Open > trigOpen || !order.IsBuy && bar.Open < trigOpen {
-			trigOpen = bar.Open
-		}
-		if order.IsBuy {
-			if order.Price < bar.Low {
-				return fill, false
-			}
-			if trigOpen <= order.Price {
-				fill.Price = trigOpen
-				return fill, true
-			}
-			fill.Price = order.Price
-		} else {
-			if order.Price > bar.High {
-				return fill, false
-			}
-			if trigOpen >= order.Price {
-				fill.Price = trigOpen
-				return fill, true
-			}
-			fill.Price = order.Price
-		}
-		fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
-		fill.TimeMS = clock.at(fill.Rate)
-		return fill, true
-	}
-	remOpen, remHigh, remLow := p.PriceRange(bar, minRate)
-	price, reachable, gapFill := limitCrossPrice(order, remOpen, remHigh, remLow)
-	if !reachable {
-		return fill, false
-	}
-	fill.Price = price
-	if gapFill {
-		return fill, true
-	}
-	fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
-	fill.TimeMS = clock.at(fill.Rate)
-	return fill, true
-}
-
-// fillRestingLimit is the limit phase of a plain limit order (no triggered stop): it must be reachable within
-// the bar, fills no worse than the open, and takes the bar progress at which the price is first touched.
-func (p OHLCProfile) fillRestingLimit(bar *orm.SeriesOHLCV, order OHLCOrder, clock ohlcClock, orderRate, minRate float64, fill OHLCFill) (OHLCFill, bool) {
-	if order.IsBuy {
-		if fill.Price < bar.Low {
-			return fill, false
-		}
-		if fill.Price > bar.Open {
-			fill.Price = bar.Open
-		}
-	} else {
-		if fill.Price > bar.High {
-			return fill, false
-		}
-		if fill.Price < bar.Open {
-			fill.Price = bar.Open
-		}
-	}
-	if minRate == 0 {
-		minRate = orderRate
-	}
-	fill.Rate = p.MarketRate(bar, order.Price, order.IsBuy, false, minRate)
-	fill.TimeMS = clock.at(fill.Rate)
-	return fill, true
-}
-
-// slipReference is the price slippage is applied to: the fill price, except that a stop never fills better
-// than the opening gap beyond its trigger.
-func slipReference(bar *orm.SeriesOHLCV, order OHLCOrder, fill OHLCFill) float64 {
-	ref := fill.Price
-	if fill.StopTriggered {
-		if order.IsBuy && bar.Open > ref || !order.IsBuy && bar.Open < ref {
-			ref = bar.Open
-		}
-	}
-	return ref
 }
 
 // matchMidBarPending evaluates an order created strictly inside [open+1s, end) of the bar's
