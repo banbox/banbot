@@ -7,6 +7,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
+| [`tool factor-analysis`](#bot-tool-factor-analysis-json) | `--json` | stdout (`data`) | 1 |
 | [Progress lines](#progress-lines) | `--progress-format json` | stdout or `--progress-fd` | 1 |
 | [Fatal error line](#fatal-error-line) | `--error-format json` | stderr | 1 |
 
@@ -63,6 +64,38 @@ Compiled-in constants only; no database, file or network is touched.
 ```
 
 `bt_feature_level` is `core.BtFeatureLevel` (backtest capability level, see [the backtest guide](./backtest.md)); `wire_version` is the BanIO wire version (peers of another version refuse each other); `exec_schema` is the execution store schema this build reads and writes; `migrations.*.versions` are the `-- version N` sections of the embedded PostgreSQL/TimescaleDB and QuestDB migration scripts. `build` is the VCS stamp the Go toolchain embeds; its fields are empty/false for `go run` or builds without VCS information.
+
+## `bot tool factor-analysis --json`
+
+`bot tool factor-analysis RUN_DIR --json` prints the single-factor analysis: per strategy, factor column and label horizon the IC, rank IC and quintile returns, plus the turnover of the top quantile. It reads the `evaluation` events of the `events.jsonl` in a factor backtest run directory (`RUN_DIR` or `RUN_DIR/run`), the per-decision cross sections `research.Evaluate` computed during the run, and aggregates them with the same accumulator as `Summary` in `run.json`, so the means and IR equal `run.json`. It does not connect to a database or recompute factors. Every factor strategy has a default label named after its decision timeframe (such as `1h`, horizon equal to the decision interval); with `research: {labels: []}` there are no evaluation events and `strategies` is an empty array. An older `events.jsonl` without `StrategyID` is grouped under one empty `strategy_id`.
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "quantiles":5,
+  "strategies":[{"strategy_id":"momentum","evaluations":3,"columns":[{
+    "column":"momentum","mean_coverage":1,
+    "top_quantile_turnover":{"mean":0,"series":[{"decision_time":200,"value":0}]},
+    "mean_rank_autocorrelation":1,
+    "labels":[{"label":"r10","sections":3,"mean_ic":1,"mean_rank_ic":1,"ic_ir":null,"rank_ic_ir":null,
+      "quantile_means":[0.015,0.035,0.055,0.075,0.095],
+      "series":[{"decision_time":100,"as_of":110,"pairs":10,"ic":1,"rank_ic":1,
+        "quantile_returns":[0.015,0.035,0.055,0.075,0.095],"monotonicity":1}]}]}]}]}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `quantiles` | Number of quantiles, currently always 5 (quintiles) |
+| `strategies[].strategy_id`, `evaluations` | Strategy id; number of evaluated cross sections |
+| `columns[].column` | Factor column (a plan output, or the combined `score`) |
+| `mean_coverage` | Mean share of the evaluation universe with a valid factor value, 0-1 |
+| `top_quantile_turnover` | Turnover of the top quantile (highest 20% of factor values) between consecutive decisions: `0` same members, `1` all replaced; `series` starts at the second decision, `mean` is `null` without a previous decision |
+| `mean_rank_autocorrelation` | Mean correlation of the factor ranks of consecutive decisions; `null` when none |
+| `labels[].label`, `sections` | Label (return horizon) name; number of valid IC sections |
+| `mean_ic`, `mean_rank_ic`, `ic_ir`, `rank_ic_ir` | Mean IC and rank IC, and mean over standard deviation (needs at least 2 sections and a nonzero variance, else `null`) |
+| `quantile_means` | Length 5: mean over sections of each quantile's label return; item 1 is the quantile of the lowest factor values |
+| `series[]` | Per decision time: `decision_time`, `as_of` (when the label matured and became visible), `pairs` (instruments with both a valid factor value and label), `ic`, `rank_ic`, `quantile_returns` (length 5), `monotonicity` (correlation of the quantile returns with the quantile index) |
+
+Unavailable numbers (too few samples, a constant column) are `null`, never 0. A decision whose label has not matured has no section. Sections of overlapping labels (horizon longer than the decision interval) are not independent samples, so `ic_ir` is not a significance claim. Portfolio-level turnover and costs are in `Performance` of the `evaluation` event and not part of this output.
 
 ## Progress lines
 

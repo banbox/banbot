@@ -34,6 +34,7 @@ export default defineConfig({
                         { text: '品种管理器', link: '/zh-CN/guide/pair_filters' },
                         { text: '实时交易', link: '/zh-CN/guide/live_trading' },
                         { text: '共享账户与 Hub', link: '/zh-CN/guide/execution' },
+                        { text: 'Dashboard 与统计 API', link: '/zh-CN/guide/dashboard_api' },
                         { text: '消息通知', link: '/zh-CN/guide/notifications' },
                         { text: '常见问题', link: '/zh-CN/guide/faq' }
                     ]

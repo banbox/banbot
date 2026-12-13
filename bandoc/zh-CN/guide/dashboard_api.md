@@ -1,0 +1,136 @@
+# Dashboard 与统计 API 载荷
+
+实盘 Dashboard（`api_server`）的账户与统计接口是带版本的契约：站点（bansite）和其他外部程序据此读取登录令牌、余额、持仓与当日/历史统计。本页逐接口列出路径、字段和版本；字段由 Go 结构体生成，并由 golden 测试固定。命令行输出的契约见 [CLI JSON 契约](./cli_json.md)。
+
+## 版本规则
+
+- 每个载荷是一个 JSON 对象，顶层带整数 `schema_version`，不再套信封（与回测 `detail.json` 的 `schema_version` 同一风格）。
+- 同一版本内只增补字段，已有字段的名字、类型和含义不变；重命名、删除或改义才提高整数版本。读取方应忽略未知字段。
+- 字段名沿用既有写法（大多为 camelCase，余额与账户快照为 snake_case），不为统一风格改名。
+- 数值金额均为 `float64`；不可得的数值在 JSON 中是 `null`（账户快照）或省略（余额的 `rate`），不用 0 代替。
+- 错误不带 `schema_version`：HTTP 状态码加 `{"code":"…","message":"…"}`（可带 `field`、`details`）。
+- 这些接口同时是 MCP 工具（`get_balance`、`get_account_snapshot`、`get_today_stats`、`get_statistics` 等），返回同一载荷。
+
+| 接口 | 方法与路径 | 当前版本 |
+| --- | --- | --- |
+| [登录](#登录) | `POST /api/login` | 1 |
+| [机器人状态](#机器人状态) | `GET /api/bot/bot_info` | 1 |
+| [余额](#余额) | `GET /api/bot/balance`、`POST /api/bot/refresh_wallet` | 1 |
+| [账户快照](#账户快照) | `GET /api/bot/account_snapshot` | 1 |
+| [策略任务](#策略任务) | `GET /api/bot/stg_jobs` | 1 |
+| [当日统计](#当日统计) | `GET /api/bot/today_num` | 1 |
+| [历史统计](#历史统计) | `GET /api/bot/statistics` | 1 |
+| [交易品种](#交易品种) | `GET /api/bot/task_pairs` | 1 |
+| [分组统计](#分组统计) | `GET /api/bot/group_sta` | 1 |
+| [绩效分组](#绩效分组) | `GET /api/bot/performance` | 1 |
+
+站点实际使用的是 `POST /api/login`（取 `token`）和 `GET /api/bot/today_num`（每 10 分钟更新机器人的当日成交/持仓盈亏）；其余接口供 Dashboard 前端与 AI 工具读取。`/api/bot/*` 请求需带 `X-Authorization: Bearer <token>` 和 `X-Account: <账户名>`。开发端 Web（`web/dev`）的接口属于研究端 UI，不在本页的契约内。
+
+## 登录
+
+`POST /api/login`，请求体 `{"username","password"}`（按配置还可带 `turnstile_token` 或 `pow_token`）。
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 1 |
+| `name` | 机器人名称（配置 `name`） |
+| `token` | JWT，之后放入 `X-Authorization: Bearer …` |
+| `env` | 运行环境：`prod` 或 `dry_run` |
+| `markets` | 运行的市场列表，元素 `{label, profile, data_venue, trade_venue?, type?}` |
+| `accounts` | 账户名到角色的映射 |
+
+## 机器人状态
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 1 |
+| `cpuPct`、`ramPct` | 机器 CPU 与内存占用百分比（采样约 1 秒） |
+| `lastProcess` | 最近一次处理行情的时间戳（毫秒） |
+| `env` | 运行环境 |
+| `allowTradeAt` | 账户暂停开仓至该毫秒时间戳，0 为未暂停 |
+
+## 余额
+
+`GET /api/bot/balance` 与 `POST /api/bot/refresh_wallet`（先向交易所刷新再返回）同一载荷。
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 1 |
+| `total` | 账户总额（基准货币） |
+| `items[].symbol` | 币种 |
+| `items[].total` | 总额（含未实现盈亏 `upol`） |
+| `items[].upol` | 未实现盈亏 |
+| `items[].free` | 可用 |
+| `items[].used` | 占用（冻结、保证金） |
+| `items[].total_fiat` | 折合基准货币；没有汇率时为 0 |
+| `items[].frozen`、`unsettled`、`receivable`、`rate` | 仅账本账户（模拟账户、执行账户）有：冻结、未交收、应收和对基准货币的汇率；没有汇率时 `rate` 省略。真实账户的交易所余额只有上面六个字段 |
+
+## 账户快照
+
+来自账户账本的每币种现金与每品种持仓，字段在 `execution/ledger.AccountView` 之上平铺。
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 1 |
+| `account`、`source` | 账户名；账本来源：`ledger`（模拟账本）、`execution`（内嵌执行账户）、`hub`（Hub 快照）、`wallet`（真实账户的交易所余额） |
+| `positions_available` | 来源是否含持仓（`wallet` 为 false） |
+| `buckets_known` | 持仓的今仓/昨仓/可卖是否已知（Hub 快照为 false，三者为 0） |
+| `base`、`equity` | 基准货币；账户权益（缺汇率或标记价时为 `null`，缺项列在 `missing_rates`、`missing_marks`） |
+| `cash[]` | `currency`、`total`、`free`、`frozen`、`unsettled`、`receivable`、`margin`、`unrealized`、`rate`、`total_base`、`free_base`；带 `_base` 的与 `rate` 在没有汇率时为 `null` |
+| `positions[]` | `instrument`、`symbol`、`currency`、`long`/`short`（`qty`、`sellable`、`today`、`yesterday`、`frozen`、`locked`、`cost`、`avg_price`）、`mark`、`value`、`value_base`、`unrealized`、`unrealized_base`、`buckets_assumed` |
+| `instruments` | 持仓品种的目录事实，键为品种 id：`sid`、`symbol`、`scope`、`asset`、`kind`、`market`、`venue`、`combined`、`list_ms`、`delist_ms`、`agg_rules` |
+
+## 策略任务
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 1 |
+| `jobs[]` | `pair`、`strategy`、`tf`、`price`（最新价）、`odNum`（未平订单数）、`lastBarMS` |
+| `strats` | 策略名到已加载版本号的映射 |
+
+## 当日统计
+
+站点读取的接口。盈亏为基准货币；“当日”按品种自己的交易日而非 UTC 日。
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 1 |
+| `running` | 机器人有运行中的任务 |
+| `dayDoneNum`、`dayDonePft` | 当日已平订单数与盈亏 |
+| `dayOpenNum`、`dayOpenPft` | 当前未平订单数与浮动盈亏 |
+| `fxUnavailable` | 缺汇率而未计入盈亏的币种；无则省略 |
+
+## 历史统计
+
+| 字段 | 含义 |
+| --- | --- |
+| `schema_version` | 1 |
+| `orderNum`、`doneOrderNum` | 全部订单（含持仓中）与已平订单数 |
+| `doneProfitSum`、`doneProfitMean`、`doneProfitPctSum`、`doneProfitPctMean` | 已平订单的盈亏合计、均值，及占成本的百分比（合计按总成本，均值按单笔收益率，单位 %） |
+| `allProfitSum`、`allProfitMean`、`allProfitPctSum`、`allProfitPctMean` | 同上，含持仓中订单 |
+| `firstOdTs`、`lastOdTs` | 首/末笔订单入场时间（秒） |
+| `avgDuration` | 平均持仓秒数 |
+| `bestPair`、`bestProfitPct` | 收益率最高的已平订单的品种与收益率（小数，0.1 即 10%） |
+| `winNum`、`lossNum`、`winRate`、`profitFactor` | 盈亏单数、胜率（0–1）、盈亏比 |
+| `expectancy`、`expectancyRatio` | 按日盈亏计的期望与期望比 |
+| `maxDrawdownPct`、`maxDrawdownVal` | 按日盈亏的最大回撤（%、金额） |
+| `totalCost` | 全部订单入场成本合计 |
+| `botStartMs`、`runTfs`、`markets`、`pairs` | 启动时间、运行周期、市场（同登录的 `markets`）与品种 |
+| `fxUnavailable` | 同当日统计 |
+
+## 交易品种
+
+`GET /api/bot/task_pairs?start_ms=&end_ms=`：`{schema_version, pairs: [品种…]}`，时间范围内成交过的品种。
+
+## 分组统计
+
+`GET /api/bot/group_sta`：`{schema_version, items[], next_cursor?}`，列表不分页（`next_cursor` 恒省略）。`items[]` 为 `key`、`holdHours`、`totalCost`、`profitSum`、`profitPct`、`closeNum`、`winNum`，另有 `nums`（订单序列抽样，至多 300）、`minTime`、`maxTime`。
+
+## 绩效分组
+
+`GET /api/bot/performance?group_by=symbol|month|week|day`：`{schema_version, items[], enters[], exits[]}`，三个数组的元素同上（无 `nums`、`minTime`、`maxTime`），`enters`/`exits` 按入场/出场标签分组。没有运行任务时三个数组为空。
+
+## 兼容性保证与测试
+
+- `web/live/portfolio/testdata/golden/*.json` 与 `web/live/access/testdata/golden/login.json` 固定每个载荷的字段、类型与顺序；改动字段须同步更新 golden（`UPDATE_GOLDEN=1 go test ./web/live/...`）、本页和 `web/live/common/schema.go` 的版本常量。
+- `web/ui/src/lib/api.gen.ts` 由同一批结构体生成（`go generate ./web/opgen`），`TestGeneratedTypesAreCurrent` 保证与代码一致。

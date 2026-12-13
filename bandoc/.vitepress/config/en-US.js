@@ -32,6 +32,7 @@ export default defineConfig({
                         { text: 'Symbol Manager', link: '/en-US/guide/pair_filters' },
                         { text: 'Live Trading', link: '/en-US/guide/live_trading' },
                         { text: 'Shared accounts and Hub', link: '/en-US/guide/execution' },
+                        { text: 'Dashboard and statistics API', link: '/en-US/guide/dashboard_api' },
                         { text: 'Notifications', link: '/en-US/guide/notifications' },
                         { text: 'Q & A', link: '/en-US/guide/faq' }
                     ]
