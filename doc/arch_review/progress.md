@@ -190,7 +190,17 @@
 |---|---|---|---|---|
 | W6-CONFIG | 配置 `Raw → Spec` 两层（运行时持不可变 `*Spec`，删 `Config`/`Snapshot` 双视图与手写深拷贝）、结构体 tag 驱动校验/默认值/JSON Schema/文档、`biz.go` 拆分、引擎差异由 `Spec.Policies[i].Engine` 表达 | FND-8 | 已完成待合并 | refactor/w6-config；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除，`StakePctAmt` 移入 `rtenv.AccountBook`，未知键报错，`doc/config.schema.json` 与 bandoc 键参考由 tag 生成；`CmdArgs` 因 data/orm/biz/opt 也消费而留在 config |
 
-第 7 波：包拆分（ORM-3、EXE-1、DATA-4、BIZ-5、WEB-10）与 `strat/engine` 物理迁出。
+## 第 7 波（与第 6 波并发，6 个 agent）
+
+| 任务 | 范围 | 条目 | 状态 | 分支/提交 |
+|---|---|---|---|---|
+| W7-EXE | execution 拆 ledger/store/account/venue/hub（sim 已拆） | EXE-1, EXE-12 | 进行中 | |
+| W7-ORMPKG | orm 内部拆子包（catalog/series/adjust/fin/refdata/calendarstore/roll/archive/storage），模型类型留 orm | ORM-3, ORM-10 | 进行中 | |
+| W7-DATAPKG | data 拆 source/replay/live/spider/fundamentals，tools 移出库包 | DATA-4, DATA-8, DATA-10 | 进行中 | |
+| W7-BIZPKG | biz 拆 trader/orders/account/rolls 与 control（远程命令/审批/审计/killswitch），tools 进 CLI，特征 gRPC 进 data/feaserver | BIZ-5, BIZ-12 | 进行中 | |
+| W7-WEBPKG | web/dev、web/live 按领域分子包，剩余 mcp.Register 迁 Operation，web/live 模式判断改用 Account | WEB-10, WEB-11(续), BIZ-3(续) | 进行中 | |
+| W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 进行中 | |
+
 
 ## 运维记录
 
