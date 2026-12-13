@@ -3,6 +3,7 @@ package runtime
 import (
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/strat/engine"
+	"time"
 
 	"context"
 	"path/filepath"
@@ -37,6 +38,11 @@ type sharedTriggerFixture struct {
 	quote func(string, int64) (ledger.VisibleQuote, error)
 }
 
+// shortReportTiming shrinks the 15s report-source join and stream-setup bounds; the hostile-source tests wait them out.
+func shortReportTiming() exacct.ExecutionTiming {
+	return exacct.ExecutionTiming{ReportJoinTimeout: 2 * time.Second, OperationTimeout: 2 * time.Second}
+}
+
 func newSharedTriggerFixture(t *testing.T) *sharedTriggerFixture {
 	return newSharedTriggerFixtureWithAdapter(t, nil)
 }
@@ -54,7 +60,7 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*faccount.PaperA
 		t.Fatal(err)
 	}
 	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USDT"}
-	opts := &exacct.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true}
+	opts := &exacct.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: f.adapter, AuthoritativeSnapshot: true, Timing: shortReportTiming()}
 	if wrap != nil {
 		opts.Adapter = wrap(f.adapter)
 	}

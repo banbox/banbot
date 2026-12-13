@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,9 +68,6 @@ type fvCreate struct {
 	Mode    fvMode
 }
 
-// fvReportDelay is how long after an order's answer its private stream report arrives.
-const fvReportDelay = 40 * time.Millisecond
-
 // fvVenue is a broker session. It keeps its own books (cash, net positions, orders) like a real venue does: they
 // outlive the bot, so a restarted bot reconciles against them.
 type fvVenue struct {
@@ -99,8 +97,12 @@ type fvVenue struct {
 	changed  map[string]int64  // time of the last fill per symbol
 	quiet    bool              // no private trade reports
 	trades   chan *banexg.MyTrade
-	seq      int
-	ext      map[string]*fvExt // listed options and bonds (live_fake_venue_optbond_harness_test.go)
+	// reportsOwed counts private reports scheduled by fills and not yet handed to an account's report worker;
+	// reportsDelivered counts the hints the workers received (fvAdapter.Reports).
+	reportsOwed      int
+	reportsDelivered atomic.Int64
+	seq              int
+	ext              map[string]*fvExt // listed options and bonds (live_fake_venue_optbond_harness_test.go)
 }
 
 func newFVVenue(id, currency string, cash float64, now func() int64) *fvVenue {
@@ -251,14 +253,52 @@ func (v *fvVenue) fillLocked(od *banexg.Order) {
 	if !v.quiet {
 		// a private stream report follows the order's answer, as it does on a real venue
 		report := &banexg.MyTrade{Trade: banexg.Trade{Symbol: od.Symbol, Order: od.ID, Side: od.Side, Amount: od.Amount, Price: price, Timestamp: v.nowMS()}, ClientID: od.ClientOrderID, Filled: od.Filled}
+		v.reportsOwed++
+		// the report follows the order's answer: it is sent once the answering call has left the venue lock
 		go func() {
-			time.Sleep(fvReportDelay)
+			v.mu.Lock()
+			defer v.mu.Unlock()
 			select {
 			case v.trades <- report:
 			default:
+				v.reportsOwed--
 			}
 		}()
 	}
+}
+
+// reportsSettled reports whether every private report the venue scheduled reached a report worker.
+func (v *fvVenue) reportsSettled() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return int64(v.reportsOwed) == v.reportsDelivered.Load()
+}
+
+// fvAdapter hands the venue's reports to the worker through an unbuffered channel and counts them, so a test can
+// tell when no private hint is left in flight (a hint queued at shutdown is an unsettled recovery by design).
+type fvAdapter struct {
+	*testkit.BanexgAdapter
+	venue *fvVenue
+}
+
+func (a *fvAdapter) Reports(ctx context.Context) (<-chan exacct.BanexgStreamReport, error) {
+	in, err := a.BanexgAdapter.Reports(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan exacct.BanexgStreamReport)
+	go func() {
+		defer close(out)
+		for report := range in {
+			select {
+			case out <- report:
+				a.venue.reportsDelivered.Add(1)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
 }
 
 func (v *fvVenue) WatchMyTrades(map[string]any) (chan *banexg.MyTrade, *errs.Error) {
@@ -951,11 +991,12 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 			venue.markHedged(u.Symbol)
 		}
 	}
-	adapter, err := testkit.NewBanexgAdapter(context.Background(), venue, testkit.BanexgAdapterConfig{Account: a.key, Instruments: a.units,
+	inner, err := testkit.NewBanexgAdapter(context.Background(), venue, testkit.BanexgAdapterConfig{Account: a.key, Instruments: a.units,
 		Transport: &fvTransport{key: a.key, absentIsAs: spec.Absence}, Absence: fvAbsent})
 	if err != nil {
 		t.Fatalf("%s adapter: %v", spec.Name, err)
 	}
+	adapter := &fvAdapter{BanexgAdapter: inner, venue: venue}
 	var bound []ledger.Instrument
 	instruments := map[string]ledger.Instrument{}
 	for _, u := range a.units {
@@ -1071,6 +1112,10 @@ func (rt *fvRuntime) Stop() {
 	}
 	rt.stopped = true
 	t := rt.w.t
+	// every private report the venue scheduled reaches its worker before the services stop
+	for _, a := range rt.accounts {
+		fvEventually(t, "private reports delivered", rt.w.venues[a.spec.Venue].reportsSettled)
+	}
 	for _, a := range rt.accounts {
 		a.mgr.CleanUp()
 		if err := a.hub.Close(); err != nil {

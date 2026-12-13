@@ -118,7 +118,14 @@ func (b *SharedAccountBorrow) ValidateAccountBindings(strategies map[ledger.Stra
 }
 
 func JoinedOperationContext(ownerCtx, callerCtx context.Context) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithDeadline(ownerCtx, operationDeadline(15*time.Second, callerCtx))
+	return joinedOperationContextFor(defaultOperationTimeout, ownerCtx, callerCtx)
+}
+
+// defaultOperationTimeout bounds one account IO operation that carries no caller deadline.
+const defaultOperationTimeout = 15 * time.Second
+
+func joinedOperationContextFor(limit time.Duration, ownerCtx, callerCtx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithDeadline(ownerCtx, operationDeadline(limit, callerCtx))
 	stop := context.AfterFunc(callerCtx, cancel)
 	if callerCtx.Err() != nil {
 		cancel()
