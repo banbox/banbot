@@ -24,7 +24,7 @@ operator, the reason, the venue evidence and the exact stored client identity; r
 a no-op and reusing its ID with other content fails. It books nothing and sends nothing: after it, normal
 recovery (`OwnerExecutor.Recover`: client-ID query, authoritative fill history) or the late fill itself
 (`ApplyFill`, legal from `Unknown`) settles the order. Follow the incident procedure below first. A web
-operator endpoint is not wired yet; use the Hub client.
+operator endpoint does not exist; use the Hub client.
 
 ## Group commit and recovery
 
@@ -35,12 +35,9 @@ venue history and the per-event idempotency makes any prefix that did commit a n
 send: every command row (`Sending`, cancel attempt) is committed by its own transaction before the adapter
 call, so a crash between a group and a send leaves the durable state the same as without grouping.
 
-Stores older than schema 6 keep JSON order, `ExchangeFill` and `OrderState` payloads until opened once by this
-code (schema 5 introduced the compact order and fill forms, schema 6 the compact `OrderState` event and its
-`order_id` column value); the upgrade rewrites them inside one transaction (see `store/storage_schema.go`), so an
-interrupted upgrade leaves the old file intact. Only rows whose compact form renders back to the identical JSON
-are rewritten; every reader (`EventsAfter`, the order lifecycle, archives) understands both forms. A database
-opened by this release can no longer be read by an older one. Back up the database (with its WAL sidecars) before the first open of a new release.
+The store has one schema version and no in-place upgrade: a database written by another schema version is refused at
+open (`execution/store/storage_schema.go`). Flatten the account and remove the store before switching releases, and back
+up the database (with its WAL sidecars) first.
 
 ## Entries excluded by the owner are not rejected orders
 
