@@ -37,6 +37,8 @@ Mappings normally merge by field; later lists replace earlier lists. `run_policy
 
 Configuration accepts single-document YAML with a mapping root and no duplicate keys; JSON configuration is unsupported. `${VAR}` / `$VAR` expands before YAML decoding. Unset variables may become empty values, so set credential variables first. Normal loading does not migrate, back up, or rewrite files.
 
+Keys are validated against the configuration declaration: an unknown key at any structured level is a load error that names the closest known key (`database.urll is not a configuration key (did you mean "url"?)`), enum and range violations are errors, and root keys starting with `x-` are ignored so they can hold YAML anchors (`x-common: &common {...}`). Strategy parameters, `venues`, `options` and similar open maps accept any key. Defaults apply when the run is prepared for a Runtime; each value keeps its origin (file, inline, `cli`, `default`, or `${VAR}` expansion) for the Web preflight. See the generated key reference at the end of this page and `doc/config.schema.json`.
+
 An `@` / `$` prefix on configuration-file paths denotes the data directory; quote `$` in the shell. Relative paths for factor archives and execution storage follow the file supplying the final field, rather than the last configuration file as a whole.
 
 ## Display timezone

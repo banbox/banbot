@@ -35,6 +35,8 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 配置只接受单文档、根为 mapping、无重复键的 YAML，不支持 JSON 配置。`${VAR}` / `$VAR` 在 YAML 解码前展开；未设置的变量可能变成空值，请先设置凭据环境变量。普通加载不会迁移、备份或改写文件。
 
+配置键按声明校验：任何结构化层级上的未知键都会在加载时报错并给出最接近的已知键（`database.urll is not a configuration key (did you mean "url"?)`），枚举与范围越界同样报错；以 `x-` 开头的根键被忽略，可用来存放 YAML 锚点（`x-common: &common {...}`）。策略参数、`venues`、`options` 等开放 map 接受任意键。默认值在为 Runtime 准备运行时生效；每个值都保留来源（文件、内联、`cli`、`default` 或 `${VAR}` 展开）供 Web 预检显示。见本页末尾生成的配置键参考与 `doc/config.schema.json`。
+
 配置文件路径的 `@` / `$` 前缀表示数据目录；在 shell 中使用引号保护 `$`。因子归档和执行存储等配置字段的相对路径按最终提供该字段的配置文件定位，不统一按最后一个文件定位。
 
 ## 展示时区

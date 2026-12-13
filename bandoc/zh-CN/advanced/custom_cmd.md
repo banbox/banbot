@@ -44,7 +44,7 @@ go build -o bot
 
 父命令组为空字符串时注册到根；新组须先调用 `entry.AddGroup`。`AddCommand(parent, *cobra.Command)` 适合仅构造一棵命令树的应用。重复或并发构造 `entry.NewRootCommand()` 时使用 `AddCommandFactory`，每次返回全新命令和参数变量；同一个 Cobra 命令不能挂到两棵树。
 
-自定义命令不会自动获得内置配置参数。需要 YAML 时自行声明 `--config` / `--datadir` 等并调用 `config.LoadRunSpec`，不要把未解析的参数当成已生效配置，也不要为了单个命令参数改写配置全局变量。使用 `cmd.Context()` 传递取消，返回错误交由入口处理。
+自定义命令不会自动获得内置配置参数。需要 YAML 时自行声明 `--config` / `--datadir` 等并调用 `config.LoadSpec`，不要把未解析的参数当成已生效配置，也不要为了单个命令参数改写配置全局变量。使用 `cmd.Context()` 传递取消，返回错误交由入口处理。
 
 ## 实盘 K 线一致性检查
 
