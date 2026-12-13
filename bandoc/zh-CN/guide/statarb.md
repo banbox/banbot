@@ -216,7 +216,7 @@ execution: {mode: weights, funding_policy: storage}
 先检查 `run.json` 的完成状态，再看 `Results[]`（字段使用 Go 名称，首字母大写，同样出现在 `run-completed` 事件中）。
 
 - `Result.Pairs` 仅由 `RegisterPairs`、`RegisterRollingPairs` 与篮子的历史回放汇总，每项含 PnL、Trades、Wins、WinRate、InMarketBars、PausedBars、AvgHoldBars、LastBeta、Turnover 与 Episodes。Episodes 有数量上限，完整次数见 `EpisodeCount`；出场原因为 `exit`、`stop`、`maxhold`、`leg_missing`、`end`（滚动重选的立即换期为 `reselect`）。
-- `Unavailable`/`UnavailableLeg` 标明整次跳过的配对；`AllPairsUnavailable` 为真表示没有可运行配对，平直净值不能当作有效策略表现；`PausedPeriods` 统计所有配对同期暂停的轮次。
+- `Unavailable`（值为 `leg_unavailable`）/`UnavailableLeg` 标明整个回测窗口内某条腿没有数据而整次跳过的配对，同样列入 `run.json` 的 `skipped_pairs`，其余配对照常运行；某条腿只是在部分决策时点缺数据时，含该腿的配对平仓并暂停，两腿恢复后可重新开仓；`AllPairsUnavailable` 为真表示没有可运行配对，平直净值不能当作有效策略表现；`PausedPeriods` 统计所有配对同期暂停的轮次。
 - 逐对 `PnL` 是按决策价与各对目标权重计算、占初始 NAV 的比例，未分摊成本，不等于成交盈亏。对账用 `PairsGrossPnL`（各对合计）、`PairsNAVReturn`（账本收益率）与 `PairsResidual = PairsNAVReturn - PairsGrossPnL`（含成本、延迟、权重漂移和共享品种净额成交的近似差异）。
 - `Result.Attribution` 仅在 weights 账本提供多空腿盈亏、敞口、费用、滑点、资金费与 `TopSymbols`，用于发现单一品种贡献过大。
 
