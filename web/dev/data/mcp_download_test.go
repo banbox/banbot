@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg"
@@ -20,7 +20,7 @@ func TestMCPDownloadUsesSharedWorkerAndTaskID(t *testing.T) {
 	var calls int
 	s.maintenance = func(_ context.Context, deps *data.RuntimeDeps, args *DataToolsArgs, _ *cliui.StagedPrg) *errs.Error {
 		calls++
-		if exg.VenueID(deps.Exchange) != "fixture" || deps.Symbols != s.Data.Symbols || args.Market != "fixture_spot" || args.Action != "download" || args.Pairs[0] != "BTC/USDT" || args.Periods[0] != "1m" {
+		if exgvenue.VenueID(deps.Exchange) != "fixture" || deps.Symbols != s.Data.Symbols || args.Market != "fixture_spot" || args.Action != "download" || args.Pairs[0] != "BTC/USDT" || args.Periods[0] != "1m" {
 			return errs.NewMsg(errs.CodeParamInvalid, "incorrect maintenance arguments")
 		}
 		return nil

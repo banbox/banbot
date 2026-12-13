@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 )
@@ -416,11 +416,11 @@ func fvUSMSRaw(tz, at string) int64 {
 }
 
 // addMarket binds the market of the US account: data and trading on the broker, stocks, options and bonds.
-func (p *fvUSProfile) addMarket(markets *exg.Markets, data banexg.BanExchange, broker *fvVenue) {
+func (p *fvUSProfile) addMarket(markets *exgmarket.Markets, data banexg.BanExchange, broker *fvVenue) {
 	// a market names one rule profile: stocks and options follow us_stock, bonds their own
-	markets.AddMarket(&exg.MarketCtx{Label: "usstock", Profile: "us_stock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock},
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "usstock", Profile: "us_stock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock},
 		Kinds: []string{"spot", "option"}, Accounts: []string{fvUSAccount}}, data, broker)
-	markets.AddMarket(&exg.MarketCtx{Label: "usbond", Profile: "bond", Type: banexg.MarketSpot, Assets: []string{banexg.AssetBond},
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "usbond", Profile: "bond", Type: banexg.MarketSpot, Assets: []string{banexg.AssetBond},
 		Kinds: []string{"spot"}, Accounts: []string{fvUSAccount}}, data, broker)
 }
 

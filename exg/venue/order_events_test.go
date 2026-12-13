@@ -1,4 +1,4 @@
-package exg
+package venue
 
 import (
 	"testing"

@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -65,7 +65,7 @@ type VenueBalances struct {
 	fx              *ledgerFX
 	base            string
 	runtimeSymbols  *orm.Catalog
-	RuntimeMarkets  *exg.Markets
+	RuntimeMarkets  *exgmarket.Markets
 	runtimeContract bool
 	RuntimeCore     *core.State
 	runtimeDash     *dashboardpkg.Hub
@@ -114,7 +114,7 @@ func (w *VenueBalances) nowMS() int64 {
 // dashboard it publishes balance changes to. The runtime builds it (see bindWalletOf).
 type WalletEnv struct {
 	Symbols  *orm.Catalog
-	Markets  *exg.Markets
+	Markets  *exgmarket.Markets
 	Contract bool // the account's wallet follows the contract model (see accountTradesContracts)
 	Core     *core.State
 	Dash     *dashboardpkg.Hub

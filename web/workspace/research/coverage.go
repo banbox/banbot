@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 )
@@ -52,7 +52,7 @@ func BacktestCoverage(ctx context.Context, deps *data.RuntimeDeps, dataDir strin
 	storageFrames := make(map[string]string)
 	type symbolRanges struct {
 		symbol *orm.Instrument
-		market *exg.MarketCtx
+		market *exgmarket.MarketCtx
 		ranges []*orm.SRange
 		err    error
 	}

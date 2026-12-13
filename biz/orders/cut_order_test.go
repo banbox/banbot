@@ -5,7 +5,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -18,7 +18,7 @@ func (badSymbolExchange) PriceSymbolParts(string) ([4]string, *errs.Error) {
 }
 
 func TestCutOrderSkipsWalletSplitWhenSymbolPartsFail(t *testing.T) {
-	mgr := &SimBroker{EntryGate: EntryGate{Account: "a", RuntimeCore: &core.State{}}, Markets: exg.MarketsOf(badSymbolExchange{})}
+	mgr := &SimBroker{EntryGate: EntryGate{Account: "a", RuntimeCore: &core.State{}}, Markets: exgmarket.MarketsOf(badSymbolExchange{})}
 	od := &ormo.InOutOrder{
 		IOrder: &ormo.IOrder{ID: 1, Symbol: "BAD", Strategy: "s"},
 		Enter:  &ormo.ExOrder{Amount: 2},

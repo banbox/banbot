@@ -16,7 +16,7 @@ import (
 	rollspkg "github.com/banbox/banbot/biz/rolls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/sim"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -36,7 +36,7 @@ type SimBroker struct {
 	AfterEnter      FuncHandleIOrder
 	AfterExit       FuncHandleIOrder
 	Prices          *marketstate.PriceState
-	Markets         *exg.Markets
+	Markets         *exgmarket.Markets
 	dump            *orm.DumpSink
 	Symbols         *orm.Catalog
 	Wallet          *accountpkg.VenueBalances

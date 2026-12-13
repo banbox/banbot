@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/replay"
 	"github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -40,7 +40,7 @@ func newMockFundingExchange(symbol string) *mockFundingExchange {
 		Contract: true,
 	}
 	return &mockFundingExchange{
-		BanExchange: exg.AsBanExchange(&banexg.Exchange{
+		BanExchange: exgvenue.AsBanExchange(&banexg.Exchange{
 			ExgInfo: &banexg.ExgInfo{
 				ID:         "mockex",
 				MarketType: banexg.MarketLinear,

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -135,14 +135,14 @@ func (q *Queries) SetMembershipSync(ctx context.Context, state *MembershipSyncSt
 // included) first. nowMS is the time to sync through. A venue without the capability returns
 // errs.CodeNotSupport.
 func SyncMembership(ctx context.Context, q *Queries, exchange banexg.BanExchange, catalog *Catalog, group string, nowMS int64) (*MembershipSyncResult, *errs.Error) {
-	fetcher, err := exg.Require[banexg.ConstituentFetcher](exchange)
+	fetcher, err := exgvenue.Require[banexg.ConstituentFetcher](exchange)
 	if err != nil {
 		return nil, err
 	}
 	if catalog == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "sync membership of %s: an instrument catalog is required", group)
 	}
-	return syncMembership(ctx, q, fetcher, exg.VenueID(exchange), func(symbol string) int32 {
+	return syncMembership(ctx, q, fetcher, exgvenue.VenueID(exchange), func(symbol string) int32 {
 		if ins, err := catalog.ResolveExchange(exchange, symbol); err == nil && ins != nil {
 			return ins.ID
 		}

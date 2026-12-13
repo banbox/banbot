@@ -2,12 +2,12 @@ package live
 
 import (
 	"fmt"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
 	"testing"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm"
@@ -22,7 +22,7 @@ import (
 const strategyStatusTestClose = int64(1_800_000_000_000)
 
 func strategyStatusTestHandlers(fullDay, noHoliday bool) *apiHandlers {
-	markets := exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "status", FullDay: fullDay, NoHoliday: noHoliday}}))
+	markets := exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "status", FullDay: fullDay, NoHoliday: noHoliday}}))
 	symbols := orm.NewCatalogForVenue("status")
 	symbols.BindMarkets(markets)
 	return newAPIHandlers(&biz.RuntimeDeps{

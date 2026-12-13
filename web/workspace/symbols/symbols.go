@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -170,7 +170,7 @@ func Coverage(ctx context.Context, deps *data.RuntimeDeps, args orm.ListSeriesRa
 // and whose settle currency (the quote when unset) equals settle (any when empty), in SID order. It
 // returns the page of up to limit+1 instruments after afterID and the total of all matches; the
 // extra row tells whether another page follows.
-func Search(catalog *orm.Catalog, markets []*exg.MarketCtx, symbol, settle string, afterID int64, limit int) ([]*orm.Instrument, int) {
+func Search(catalog *orm.Catalog, markets []*exgmarket.MarketCtx, symbol, settle string, afterID int64, limit int) ([]*orm.Instrument, int) {
 	all := make(map[int32]*orm.Instrument)
 	for _, market := range markets {
 		for sid, ins := range catalog.ListMarket(market) {

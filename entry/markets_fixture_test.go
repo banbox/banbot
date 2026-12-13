@@ -2,27 +2,28 @@ package entry
 
 import (
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
 // fakeSoleVenue binds an existing (fake) venue session as the venue sessions of a test session: what
-// explicitEntrySession.ensureVenues does over the sessions exg.NewMarkets creates from a configuration.
-func fakeSoleVenue(exchange banexg.BanExchange) *exg.Markets {
-	return exg.MarketsOf(exchange)
+// explicitEntrySession.ensureVenues does over the sessions exgmarket.NewMarkets creates from a configuration.
+func fakeSoleVenue(exchange banexg.BanExchange) *exgmarket.Markets {
+	return exgmarket.MarketsOf(exchange)
 }
 
 // fakeVenueMarkets is the one market of a runtime whose venue is only an identity (no adapter behaviour): tests
 // that used to name the runtime's exchange and market type without a session.
-func fakeVenueMarkets(id, marketType string) *exg.Markets {
-	return exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}))
+func fakeVenueMarkets(id, marketType string) *exgmarket.Markets {
+	return exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}))
 }
 
 // fakeAccountMarkets is one market over a fake venue session, traded by the given accounts.
-func fakeAccountMarkets(exchange banexg.BanExchange, marketType string, accounts ...string) *exg.Markets {
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: marketType, Accounts: accounts}, exchange, exchange)
+func fakeAccountMarkets(exchange banexg.BanExchange, marketType string, accounts ...string) *exgmarket.Markets {
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: marketType, Accounts: accounts}, exchange, exchange)
 	return markets
 }
 
@@ -47,12 +48,12 @@ func (*mixedReplayExchange) GetCurMarkets() banexg.MarketMap                    
 func (*mixedReplayExchange) GetNetDisable() bool                                   { return true }
 func (*mixedReplayExchange) LoadLeverageBrackets(bool, map[string]any) *errs.Error { return nil }
 
-// fakeLabelledMarkets is several markets (label, type pairs) over one fake venue session, as exg.NewMarkets builds
+// fakeLabelledMarkets is several markets (label, type pairs) over one fake venue session, as exgmarket.NewMarkets builds
 // them from markets that name the same venue and options.
-func fakeLabelledMarkets(exchange banexg.BanExchange, labelTypes ...string) *exg.Markets {
-	markets := &exg.Markets{}
+func fakeLabelledMarkets(exchange banexg.BanExchange, labelTypes ...string) *exgmarket.Markets {
+	markets := &exgmarket.Markets{}
 	for i := 0; i+1 < len(labelTypes); i += 2 {
-		markets.AddMarket(&exg.MarketCtx{Label: labelTypes[i], Type: labelTypes[i+1], Accounts: []string{config.DefAcc}}, exchange, exchange)
+		markets.AddMarket(&exgmarket.MarketCtx{Label: labelTypes[i], Type: labelTypes[i+1], Accounts: []string{config.DefAcc}}, exchange, exchange)
 	}
 	return markets
 }

@@ -1,7 +1,8 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"math"
 	"testing"
 
@@ -33,7 +34,7 @@ func newRefTestExchange(marketType string, symbols ...string) *refTestExchange {
 			ContractSize: 1,
 		}
 	}
-	ex := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
+	ex := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
 	return &refTestExchange{BanExchange: ex, markets: markets}
 }
 
@@ -265,7 +266,7 @@ func TestRefKlineSubNormalizesAndEnsuresReadOnlySymbol(t *testing.T) {
 	ex := newRefTestExchange(banexg.MarketLinear, "ETH/USDT:USDT", "BTC/USDT:USDT")
 	state := NewState()
 	state.Symbols = symbols
-	state.Markets = exg.MarketsOf(ex)
+	state.Markets = exgmarket.MarketsOf(ex)
 	symbols.BindMarkets(state.Markets)
 
 	job := &StratJob{rt: &jobRuntime{symbols: symbols, state: state, exchange: ex},

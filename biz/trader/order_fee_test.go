@@ -8,7 +8,7 @@ import (
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
@@ -88,7 +88,7 @@ func TestOrderFillRequiresAccountLedger(t *testing.T) {
 	state.SetMode(core.ModeBacktest)
 	mgr := &orders.SimBroker{EntryGate: orders.EntryGate{Account: "default"}, CallBack: func(*ormo.InOutOrder, bool) {}, ZeroAmts: map[string]int{}}
 	mgr.BindRuntimeDeps(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{}), Markets: exg.MarketsOf(orderExchange)},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{}), Markets: exgmarket.MarketsOf(orderExchange)},
 	})
 	od := &ormo.InOutOrder{
 		IOrder: &ormo.IOrder{ID: 1, Sid: 1, Symbol: "FEE/USDT", Timeframe: "1m"},

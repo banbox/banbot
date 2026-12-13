@@ -14,13 +14,12 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/exg"
+	storepkg "github.com/banbox/banbot/execution/store"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	storepkg "github.com/banbox/banbot/execution/store"
 )
-
 
 // BanexgExecutionTransport binds the entire synchronous SDK invocation to the
 // owner context, including SDK semaphore/retry waits before HTTP dispatch.
@@ -31,7 +30,6 @@ type BanexgExecutionTransport interface {
 	Verify(context.Context, banexg.BanExchange, ledger.AccountKey) (BanexgExecutionProof, error)
 	Invoke(context.Context, func() error) error // joins the real call before returning, including cancellation
 }
-
 
 type BanexgExecutionProof struct {
 	Account                   ledger.AccountKey
@@ -50,7 +48,6 @@ type BanexgExecutionProof struct {
 	PostOnly          bool // verified unified limit_maker rejection of marketable orders
 }
 
-
 type BanexgInstrument struct {
 	Symbol     string
 	Instrument ledger.Instrument
@@ -65,7 +62,6 @@ type BanexgInstrument struct {
 	MarginMode string `json:",omitempty"`
 }
 
-
 type BanexgAdapterConfig struct {
 	Account     ledger.AccountKey
 	Store       *storepkg.Store
@@ -76,7 +72,6 @@ type BanexgAdapterConfig struct {
 	Absence  func(error) bool
 	QuoteTTL time.Duration
 }
-
 
 type BanexgAdapter struct {
 	exchange banexg.BanExchange
@@ -90,11 +85,9 @@ type BanexgAdapter struct {
 	leveraged atomic.Bool
 }
 
-
 func missingBanexgBinding(value any) bool {
 	return value == nil || reflect.ValueOf(value).Kind() == reflect.Pointer && reflect.ValueOf(value).IsNil()
 }
-
 
 // NewBanexgAdapter performs read-only capability verification. It never creates
 // or cancels an order and never derives safety guarantees from venue names or
@@ -173,7 +166,7 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 			if entry.Instrument.IsSpot() {
 				return nil, fmt.Errorf("execution: margin mode is declared only for margined instruments, not %s", entry.Instrument.ID)
 			}
-			if _, ok := exg.Capability[banexg.MarginModeSetter](exchange); !ok {
+			if _, ok := exgvenue.Capability[banexg.MarginModeSetter](exchange); !ok {
 				if entry.MarginMode == banexg.MarginCross {
 					// nothing to switch: a venue that cannot change the margin mode trades cross
 					item := a.byID[entry.Instrument.ID]
@@ -181,7 +174,7 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 					a.byID[entry.Instrument.ID] = item
 					continue
 				}
-				return nil, fmt.Errorf("execution: margin_mode %s of %s is not supported: venue %s cannot switch the margin mode", entry.MarginMode, entry.Symbol, exg.VenueID(exchange))
+				return nil, fmt.Errorf("execution: margin_mode %s of %s is not supported: venue %s cannot switch the margin mode", entry.MarginMode, entry.Symbol, exgvenue.VenueID(exchange))
 			}
 			declared = true
 		}
@@ -196,7 +189,6 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 	return a, nil
 }
 
-
 // ApplyLeverage sets every declared instrument leverage at the venue, in
 // instrument order. It must succeed once after the adapter is bound and before
 // the account sends orders: Submit refuses orders until then, so a venue that
@@ -204,7 +196,6 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.BanExchange, config B
 // Setting the same value again is harmless, so a restart simply reapplies it.
 // Bound reports whether the receiver is non-nil.
 func (a *BanexgAdapter) Bound() bool { return a != nil }
-
 
 func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 	if a.leveraged.Load() {
@@ -221,7 +212,7 @@ func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 		entry := a.byID[id]
 		if entry.MarginMode != "" {
 			// the margin mode before the leverage: venues keep the leverage per margin mode
-			setter, _ := exg.Capability[banexg.MarginModeSetter](a.exchange)
+			setter, _ := exgvenue.Capability[banexg.MarginModeSetter](a.exchange)
 			err := a.invoke(ctx, func() error {
 				if _, e := setter.SetMarginMode(entry.Symbol, entry.MarginMode, a.params(ctx)); e != nil {
 					return e
@@ -249,7 +240,6 @@ func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 	return nil
 }
 
-
 // BindStore breaks the shared-service bootstrap cycle without opening a second
 // database view. A published adapter cannot be rebound to another store/account.
 func (a *BanexgAdapter) BindStore(store *storepkg.Store) error {
@@ -262,18 +252,15 @@ func (a *BanexgAdapter) BindStore(store *storepkg.Store) error {
 	return errors.New("execution: banexg adapter already bound to a different store")
 }
 
-
 // The pinned SDK does not prove complete native conditional recovery or the
 // midpoint trigger reference. Creation support alone cannot enable delegation.
 func (a *BanexgAdapter) NativeConditionalCapabilities() ledger.ConditionalCapabilities {
 	return ledger.ConditionalCapabilities{}
 }
 
-
 func (a *BanexgAdapter) Capabilities() ledger.AdapterCapabilities {
 	return ledger.AdapterCapabilities{PostOnly: a.proof.PostOnly, QueryClientID: a.proof.QueryClientID, AuthoritativeNotFound: a.proof.AuthoritativeNotFound, CumulativeReports: true}
 }
-
 
 func (a *BanexgAdapter) invoke(ctx context.Context, call func() error) error {
 	if a.store.Load() == nil {
@@ -289,11 +276,9 @@ func (a *BanexgAdapter) invoke(ctx context.Context, call func() error) error {
 	return err
 }
 
-
 func (a *BanexgAdapter) params(ctx context.Context) map[string]any {
 	return map[string]any{banexg.ParamAccount: a.config.Account.Account, banexg.ParamRetry: 0, banexg.ParamContext: ctx}
 }
-
 
 // hedgedPositionSide names the position an order of a two-sided instrument opens or reduces (banexg.PosSideLong /
 // banexg.PosSideShort); "" for any other instrument. An opening order buys long and sells short, a reducing one
@@ -312,7 +297,6 @@ func hedgedPositionSide(intent ledger.OrderIntent) string {
 	return banexg.PosSideShort
 }
 
-
 func floatBoundary(value dnum.Dec) (float64, error) {
 	n := value.InexactFloat64()
 	if math.IsNaN(n) || math.IsInf(n, 0) || !dnum.NewFromFloat(n).Equal(value) {
@@ -320,7 +304,6 @@ func floatBoundary(value dnum.Dec) (float64, error) {
 	}
 	return n, nil
 }
-
 
 // venueNotional turns banexg's Order.Cost (Filled x Average, no contract multiplier) into the settlement notional
 // the ledger books: Notional(filled, average). Without it a lot-quoted contract (ContractSize 10) is booked at a
@@ -333,7 +316,6 @@ func venueNotional(cost dnum.Dec, instrument ledger.Instrument) dnum.Dec {
 	return cost.Mul(instrument.ContractSize)
 }
 
-
 func quantitySteps(value float64, instrument ledger.Instrument) (int64, error) {
 	quantity, err := ledger.DecimalBoundary(value)
 	if err != nil {
@@ -345,7 +327,6 @@ func quantitySteps(value float64, instrument ledger.Instrument) (int64, error) {
 	}
 	return steps.IntPart(), nil
 }
-
 
 func (a *BanexgAdapter) Submit(ctx context.Context, intent ledger.OrderIntent, clientID string) (ledger.SubmitReceipt, error) {
 	if intent.Conditional != nil {
@@ -424,7 +405,6 @@ func (a *BanexgAdapter) Submit(ctx context.Context, intent ledger.OrderIntent, c
 	return ledger.SubmitReceipt{ExchangeID: raw.ID, Rejected: raw.Status == banexg.OdStatusRejected}, nil
 }
 
-
 // venueSubmitRefusal reports whether a CreateOrder error proves the venue explicitly refused the request and
 // created no order, and the refusal code (submit_policy.go). Only unified codes that banexg derives exclusively
 // from a venue error response about the request itself qualify. Timeouts, network, cancellation, server errors,
@@ -464,7 +444,6 @@ func venueSubmitRefusal(ctx context.Context, err error) (string, bool) {
 	return "", false
 }
 
-
 // venueSubmitThrottle wraps a rate-limit / temporary-ban answer as *SubmitThrottled: banexg maps HTTP 429/418
 // (and the venues' own quota codes) to these codes only when the venue answered that it did not process the
 // request, so the same request can be sent again after a back-off.
@@ -485,7 +464,6 @@ func venueSubmitThrottle(ctx context.Context, err error) error {
 	}
 	return nil
 }
-
 
 func (a *BanexgAdapter) storedIdentity(ctx context.Context, clientID, exchangeID string) (ledger.StoredOrder, error) {
 	var order ledger.StoredOrder
@@ -517,7 +495,6 @@ func (a *BanexgAdapter) storedIdentity(ctx context.Context, clientID, exchangeID
 	}
 	return order, nil
 }
-
 
 func (a *BanexgAdapter) Cancel(ctx context.Context, exchangeID string) (bool, error) {
 	order, err := a.storedIdentity(ctx, "", exchangeID)
@@ -552,7 +529,6 @@ func (a *BanexgAdapter) Cancel(ctx context.Context, exchangeID string) (bool, er
 	return raw.Status == banexg.OdStatusCanceled || raw.Status == banexg.OdStatusExpired, nil
 }
 
-
 func (a *BanexgAdapter) Query(ctx context.Context, clientID, exchangeID string) (ledger.QueryResult, error) {
 	order, err := a.storedIdentity(ctx, clientID, exchangeID)
 	if err != nil {
@@ -585,7 +561,6 @@ func (a *BanexgAdapter) Query(ctx context.Context, clientID, exchangeID string) 
 	}
 	return a.orderSnapshot(raw, order)
 }
-
 
 func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrder) (ledger.QueryResult, error) {
 	instrument := order.Intent.Instrument
@@ -657,7 +632,6 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 	}
 	return ledger.QueryResult{Found: true, Authoritative: true, Complete: true, Canceled: raw.Status == banexg.OdStatusCanceled || raw.Status == banexg.OdStatusExpired, Receipt: receipt}, nil
 }
-
 
 // Reports translates private trade/status, balance and position updates into recovery hints.
 // The account owner queries authoritative cumulative snapshots before accounting.
@@ -774,7 +748,6 @@ func (a *BanexgAdapter) Reports(ctx context.Context) (<-chan account.BanexgStrea
 	return output, nil
 }
 
-
 func (a *BanexgAdapter) fetchAccount(ctx context.Context) (*banexg.Balances, []*banexg.Position, []*banexg.Order, error) {
 	var balances *banexg.Balances
 	var positions []*banexg.Position
@@ -804,7 +777,6 @@ func (a *BanexgAdapter) fetchAccount(ctx context.Context) (*banexg.Balances, []*
 	})
 	return balances, positions, orders, err
 }
-
 
 func (a *BanexgAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
 	balances, positions, orders, err := a.fetchAccount(ctx)
@@ -888,7 +860,6 @@ func (a *BanexgAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, err
 	}
 	return result, nil
 }
-
 
 // MigrationSnapshot exposes exact normalized actual basis and cumulative
 // highwaters for the transactional importer. Unknown symbols and hedge modes
@@ -986,7 +957,6 @@ func (a *BanexgAdapter) MigrationSnapshot(ctx context.Context) (storepkg.LegacyV
 	}
 	return result, nil
 }
-
 
 // Observe fetches a real bid/ask book. It never substitutes mark/last price or
 // an archive/paper price. Callers serialize this read-only operation with the

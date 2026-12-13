@@ -1,4 +1,4 @@
-package exg
+package venue
 
 import (
 	"context"
@@ -261,15 +261,9 @@ func AllMarkets(exchange banexg.Venue) banexg.MarketMap {
 	return store.Markets
 }
 
-// leverageBracketInitializer is implemented by adapters that can install default leverage brackets without
-// querying the account.
-type leverageBracketInitializer interface {
-	InitLeverageBrackets() *errs.Error
-}
-
 // InitLeverageBrackets installs the adapter's default leverage brackets; adapters without defaults are a no-op.
 func InitLeverageBrackets(exchange banexg.BanExchange) *errs.Error {
-	if capability, ok := getExchangeCapability[leverageBracketInitializer](exchange); ok {
+	if capability, ok := getExchangeCapability[banexg.LeverageBracketsIniter](exchange); ok {
 		return capability.InitLeverageBrackets()
 	}
 	return nil

@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -50,7 +50,7 @@ func newTSGridFundingMockExchange(marketType string, symbols ...string) *tsGridF
 			},
 		}
 	}
-	baseEx := exg.AsBanExchange(&banexg.Exchange{
+	baseEx := exgvenue.AsBanExchange(&banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: marketType,

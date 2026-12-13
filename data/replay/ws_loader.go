@@ -18,7 +18,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -142,7 +142,7 @@ func (info *WsSymbol) archiveURLForDeps(deps *data.RuntimeDeps) (string, *errs.E
 	if info.ArchiveURL != "" {
 		return info.ArchiveURL, nil
 	}
-	return exg.BuildArchiveURLForExchange(deps.ForSymbol(info.Symbol).Venue(), info.Market, info.dataType, info.RawSymbol, info.Date)
+	return exgvenue.BuildArchiveURLForExchange(deps.ForSymbol(info.Symbol).Venue(), info.Market, info.dataType, info.RawSymbol, info.Date)
 }
 
 // NewWsDataLoader binds cache resolution, worker lifetime, and
