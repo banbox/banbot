@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"github.com/banbox/banbot/rule"
 	"reflect"
 	"testing"
 )
@@ -37,5 +38,28 @@ func TestLotDelta(t *testing.T) {
 	d, _ = lotDelta(target, -2, 1)
 	if d.Side != Buy || d.Steps != 1 || d.ReducingSteps != 1 {
 		t.Fatalf("short cover delta: %+v", d)
+	}
+}
+
+func TestSplitTradeSteps(t *testing.T) {
+	cases := []struct {
+		name            string
+		offset          rule.Offset
+		hedged          bool
+		steps, closeble int64
+		wantClose       int64
+		wantOpen        int64
+	}{
+		{"net reduces then opens", rule.OffsetNone, false, 10, 4, 4, 6},
+		{"net fully closes", rule.OffsetNone, false, 3, 4, 3, 0},
+		{"hedged open never closes", rule.OffsetOpen, true, 5, 9, 0, 5},
+		{"net with open offset still nets", rule.OffsetOpen, false, 5, 2, 2, 3},
+		{"explicit close offset closes all", rule.OffsetClose, false, 5, 2, 5, 0},
+	}
+	for _, c := range cases {
+		cl, op := splitTradeSteps(c.offset, c.hedged, c.steps, c.closeble)
+		if cl != c.wantClose || op != c.wantOpen {
+			t.Errorf("%s: got %d/%d want %d/%d", c.name, cl, op, c.wantClose, c.wantOpen)
+		}
 	}
 }
