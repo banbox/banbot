@@ -7,10 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -121,7 +119,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)`, last, a.Source, a.RawID, a.StartMs, a.Sid,
 		state.applyAlias(a, del)
 	}
 	return storage.WaitForQuestTimestampVisible(ctx, q, `SELECT max(ts) FROM symbol_alias_q`, nil, last, func() error {
-		return errs.NewMsg(core.ErrDbReadFail, "questdb row version not visible before timeout: table=symbol_alias_q rows=%d", len(aliases))
+		return orm.NotVisibleErr("questdb row version not visible before timeout: table=symbol_alias_q rows=%d", len(aliases))
 	})
 }
 
@@ -254,7 +252,7 @@ func settlePendingInstrumentRows(ctx context.Context, q *storage.Queries, state 
 		}
 		log.Warn("questdb pending instrument rows still not visible after timeout; retain recovery marker",
 			zap.Int32s("sids", ids), zap.String("marker", markerPath), zap.String("shared_marker", sharedMarkerPath))
-		return total, errs.NewMsg(core.ErrTimeout,
+		return total, orm.NotVisibleTimeoutErr(
 			"questdb instrument rows not visible before timeout: sids=%v", ids)
 	}
 	if err := reconcileInstrumentRecovery(ctx, q, state, allocator, recoveryRoot); err != nil {
@@ -329,7 +327,7 @@ func confirmInstrumentRows(ctx context.Context, q *storage.Queries, state *Catal
 		}
 		log.Warn("questdb "+kind+" rows still not visible after timeout; retain recovery marker",
 			zap.Int32s("sids", ids), zap.String("marker", w.markerPath), zap.String("shared_marker", w.sharedMarkerPath))
-		return okN, errs.NewMsg(core.ErrTimeout,
+		return okN, orm.NotVisibleTimeoutErr(
 			"questdb "+kind+" rows not visible before timeout: sids=%v", ids)
 	}
 	if err := cacheConfirmedQuestExSymbols(ctx, q, state, allocator, w.rows); err != nil {

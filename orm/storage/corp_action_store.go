@@ -2,13 +2,9 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"github.com/banbox/banbot/orm"
 	"time"
-
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banexg/errs"
-	"github.com/jackc/pgx/v5"
 )
 
 // Corporate actions are stored per instrument under the logical key (sid, ex time, type).
@@ -49,7 +45,7 @@ func WaitForQuestWalApplied(ctx context.Context, q *Queries, table, what string)
 	ok, err := q.WaitRead(ctx, func() (bool, error) {
 		_, applied, suspended, err := QueryCompactWalFallback(ctx, q.DB, table)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if IsNotFound(err) {
 				return false, fmt.Errorf("questdb table %s is not a WAL table or does not exist", table)
 			}
 			return false, err
@@ -63,7 +59,7 @@ func WaitForQuestWalApplied(ctx context.Context, q *Queries, table, what string)
 		return err
 	}
 	if !ok {
-		return errs.NewMsg(core.ErrDbReadFail, "questdb WAL not applied before timeout: table=%s %s", table, what)
+		return orm.NotVisibleErr("questdb WAL not applied before timeout: table=%s %s", table, what)
 	}
 	return nil
 }
@@ -72,6 +68,6 @@ func WaitForQuestWalApplied(ctx context.Context, q *Queries, table, what string)
 func waitForQuestSidVersionVisible(ctx context.Context, q *Queries, table string, sid int32, want time.Time) error {
 	return WaitForQuestTimestampVisible(ctx, q, "SELECT max(ts) FROM "+table+" WHERE sid = $1", []any{sid}, want,
 		func() error {
-			return errs.NewMsg(core.ErrDbReadFail, "questdb row version not visible before timeout: table=%s sid=%d", table, sid)
+			return orm.NotVisibleErr("questdb row version not visible before timeout: table=%s sid=%d", table, sid)
 		})
 }

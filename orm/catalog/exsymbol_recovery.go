@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,7 +18,6 @@ import (
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
-	"github.com/jackc/pgx/v5"
 )
 
 const exSymbolRecoveryVersion = 2
@@ -383,7 +381,7 @@ func reconcileSharedSIDReservations(ctx context.Context, q *storage.Queries, sta
 	allVisible := true
 	for _, expected := range marker.Rows {
 		item, err := questInstrumentBySID(ctx, q, expected.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if storage.IsNotFound(err) {
 			allVisible = false
 			continue
 		}
@@ -715,7 +713,7 @@ func waitForExSymbolRecoveryRows(ctx context.Context, q *storage.Queries, rows [
 	return q.WaitRead(ctx, func() (bool, error) {
 		for _, expected := range rows {
 			item, err := questInstrumentBySID(ctx, q, expected.ID)
-			if errors.Is(err, pgx.ErrNoRows) {
+			if storage.IsNotFound(err) {
 				return false, nil
 			}
 			if err != nil {
@@ -899,7 +897,7 @@ func scanMarkerRows(ctx context.Context, q *storage.Queries, path string, marker
 	}
 	for _, expected := range marker.Rows {
 		item, err := questInstrumentBySID(ctx, q, expected.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if storage.IsNotFound(err) {
 			scan.confirmed = false
 			scan.unresolved = append(scan.unresolved, expected)
 			if exSymbolRecoveryRowNeedsReplay(expected) {
@@ -941,7 +939,7 @@ func awaitMarkerRows(ctx context.Context, q *storage.Queries, allocator *SIDAllo
 	missingVisible := true
 	for _, expected := range scan.unresolved {
 		item, err := questInstrumentBySID(ctx, q, expected.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if storage.IsNotFound(err) {
 			missingVisible = false
 			continue
 		}

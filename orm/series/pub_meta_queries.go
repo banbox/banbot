@@ -8,7 +8,6 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/jackc/pgx/v5"
 )
 
 // insKlineLocks is the in-process lock map of one Storage for active kline insert jobs.
@@ -101,7 +100,7 @@ FROM (SELECT * FROM ins_kline_q
 WHERE sid = $1 AND timeframe = $2 AND coalesce(is_deleted, false) = false`, sid, timeframe)
 		var i orm.InsKline
 		if err := row.Scan(&i.Sid, &i.Timeframe, &i.Ts, &i.StartMs, &i.StopMs); err != nil {
-			if err == pgx.ErrNoRows {
+			if storage.IsNotFound(err) {
 				return nil, nil
 			}
 			return nil, err

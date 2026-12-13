@@ -2,7 +2,6 @@ package series
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -18,7 +17,6 @@ import (
 	"github.com/banbox/banexg/log"
 
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 )
 
@@ -158,7 +156,7 @@ func confirmBarEnrichGapQuest(ctx context.Context, q *storage.Queries, sid int32
 	ok, err := q.WaitGrace(ctx, func() (bool, error) {
 		isPending, isClear, err := QuestBarEnrichGapState(ctx, q, sid, timeFrame, kind, startMS, stopMS)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if storage.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
@@ -172,7 +170,7 @@ func confirmBarEnrichGapQuest(ctx context.Context, q *storage.Queries, sid int32
 		return storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !ok {
-		return errs.NewMsg(core.ErrTimeout,
+		return orm.NotVisibleTimeoutErr(
 			"questdb bar enrichment gap not visible before timeout: sid=%d timeframe=%s kind=%s start=%d end=%d pending=%v",
 			sid, timeFrame, kind, startMS, stopMS, pending)
 	}

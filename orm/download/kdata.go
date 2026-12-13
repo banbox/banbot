@@ -1358,7 +1358,7 @@ func fastBulkQueryWithRetry(state *catalog.Catalog, exchange banexg.BanExchange,
 			}
 			return nil
 		}
-		if err.Code != core.ErrDbConnFail || retry == maxFastBulkQueryRetries-1 {
+		if !orm.IsRetryable(err) || retry == maxFastBulkQueryRetries-1 {
 			return err
 		}
 		log.Warn("retry fast bulk kline query after transient db connection failure",

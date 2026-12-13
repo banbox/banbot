@@ -1,0 +1,111 @@
+package orm
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banexg/errs"
+)
+
+// ErrKind classifies a database failure independently of the engine. The kinds are also the sentinels of
+// errors.Is: errors.Is(err, orm.ErrNotFound) holds for every error chain that carries a *DBError of that kind.
+// Driver errors are mapped to kinds by the Backend implementations (orm/storage), never by the callers.
+type ErrKind uint8
+
+const (
+	// ErrBackend is any engine failure without a more specific kind (connection, execution, read).
+	ErrBackend ErrKind = iota + 1
+	// ErrNotFound is a read that matched no row where one was required.
+	ErrNotFound
+	// ErrConflict is a duplicate key / existing object (unique violation, duplicate column).
+	ErrConflict
+	// ErrNotVisible is a write-then-read whose effect did not become readable before the deadline: the write
+	// may still land, so callers keep their recovery markers and never act destructively on it.
+	ErrNotVisible
+	// ErrSchema is a missing or mismatching table/column.
+	ErrSchema
+	// ErrCanceled is a canceled or expired caller context.
+	ErrCanceled
+)
+
+var kindNames = [...]string{"", "backend", "not found", "conflict", "not visible yet", "schema", "canceled"}
+
+// Error makes the kind usable as an errors.Is sentinel.
+func (k ErrKind) Error() string {
+	if int(k) < len(kindNames) {
+		return "db " + kindNames[k]
+	}
+	return "db error"
+}
+
+// DBError is the typed database error: Kind says what happened, Code is the user-facing core.ErrDb* code,
+// Op names the failed operation (optional) and Retry marks a transient failure worth retrying. Its message is
+// the wrapped error's message, so wrapping never changes what users read.
+type DBError struct {
+	Kind  ErrKind
+	Code  int
+	Op    string
+	Retry bool
+	Err   error
+}
+
+func (e *DBError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *DBError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// Is matches the kind sentinels (errors.Is(err, orm.ErrNotVisible)).
+func (e *DBError) Is(target error) bool {
+	k, ok := target.(ErrKind)
+	return ok && e != nil && k == e.Kind
+}
+
+// NewDBError wraps err as a *DBError inside the *errs.Error that the public APIs return. An err that already
+// is an *errs.Error keeps its own code and chain.
+func NewDBError(kind ErrKind, code int, err error) *errs.Error {
+	var ee *errs.Error
+	if errors.As(err, &ee) {
+		return ee
+	}
+	return errs.New(code, &DBError{Kind: kind, Code: code, Err: err})
+}
+
+// DBErrorf is NewDBError for a message-only failure.
+func DBErrorf(kind ErrKind, code int, format string, a ...any) *errs.Error {
+	return errs.New(code, &DBError{Kind: kind, Code: code, Err: fmt.Errorf(format, a...)})
+}
+
+// NotVisibleErr is the visibility-timeout error of a WAL write-then-read (core.ErrDbReadFail).
+func NotVisibleErr(format string, a ...any) *errs.Error {
+	return DBErrorf(ErrNotVisible, core.ErrDbReadFail, format, a...)
+}
+
+// NotVisibleTimeoutErr is NotVisibleErr with the generic timeout code (core.ErrTimeout).
+func NotVisibleTimeoutErr(format string, a ...any) *errs.Error {
+	return DBErrorf(ErrNotVisible, core.ErrTimeout, format, a...)
+}
+
+// KindOf returns the kind carried by err's chain (0 when it carries none).
+func KindOf(err error) ErrKind {
+	var de *DBError
+	if errors.As(err, &de) && de != nil {
+		return de.Kind
+	}
+	return 0
+}
+
+// IsRetryable reports a transient failure (the chain carries a *DBError marked Retry).
+func IsRetryable(err error) bool {
+	var de *DBError
+	return errors.As(err, &de) && de != nil && de.Retry
+}

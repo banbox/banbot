@@ -3,7 +3,6 @@ package series
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -17,7 +16,6 @@ import (
 	"github.com/banbox/banexg/errs"
 
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/jackc/pgx/v5"
 )
 
 type KLineSeriesStore struct {
@@ -186,7 +184,7 @@ func (s *KLineSeriesStore) Write(ctx context.Context, target *orm.Instrument, ro
 			return ormStorage.NewDbErr(core.ErrDbExecFail, err_)
 		}
 		if tag.RowsAffected() == 0 {
-			return errs.NewMsg(core.ErrDbExecFail, "kline series target row not found table=%s sid=%d timeframe=%s time_ms=%d",
+			return orm.DBErrorf(orm.ErrNotFound, core.ErrDbExecFail, "kline series target row not found table=%s sid=%d timeframe=%s time_ms=%d",
 				binding.Table, row.Sid, info.TimeFrame, row.TimeMS)
 		}
 	}
@@ -543,7 +541,7 @@ func waitForQuestBarSeriesVisible(ctx context.Context, q *ormStorage.Queries, in
 		got, err_ := scanKLineSeriesRecord(q.DB.QueryRow(ctx, sqlText, row.Sid, time.UnixMilli(row.TimeMS).UTC()), binding.Fields)
 		if err_ != nil {
 			// A column added just before the write is unknown to readers until the WAL applies the ALTER.
-			if errors.Is(err_, pgx.ErrNoRows) || isQuestColumnNotVisibleErr(err_) {
+			if ormStorage.IsNotFound(err_) || isQuestColumnNotVisibleErr(err_) {
 				return false, nil
 			}
 			return false, err_
@@ -556,7 +554,7 @@ func waitForQuestBarSeriesVisible(ctx context.Context, q *ormStorage.Queries, in
 	if visible {
 		return nil
 	}
-	return errs.NewMsg(core.ErrDbReadFail, "questdb kline series row not visible in time: table=%s sid=%d time_ms=%d",
+	return orm.NotVisibleErr("questdb kline series row not visible in time: table=%s sid=%d time_ms=%d",
 		binding.Table, row.Sid, row.TimeMS)
 }
 

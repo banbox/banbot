@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/orm"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -42,6 +43,8 @@ type Dialect interface {
 	// LatestPerKey is a subquery returning the newest version of every key of an append-only table; where is an
 	// optional condition on key columns, which commutes with the per-key reduction (it may be empty).
 	LatestPerKey(table string, keys []string, orderCol, where string) string
+	// ClassifyError maps a driver error of this engine to its orm.ErrKind (0: unclassified).
+	ClassifyError(err error) orm.ErrKind
 }
 
 // Backend is a Dialect plus the operations whose implementation differs between engines: table DDL, versioned

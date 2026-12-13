@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -74,7 +73,7 @@ func (s *Storage) waitQuestMigrationAlterApplied(ctx context.Context, db QuestEx
 	applied, err := s.waitVerify(ctx, func() (bool, error) {
 		_, done, suspended, err := compactWalApplied(ctx, probe, table)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if IsNotFound(err) {
 				return true, nil // not a WAL table (or gone): nothing to wait for
 			}
 			return false, err

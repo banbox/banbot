@@ -2,7 +2,6 @@ package series
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -369,7 +368,7 @@ func getUnFinish(ctx context.Context, sess *storage.Queries, sid int32, timeFram
 
 	// 1) Read cached unfinish (kline_un) first. Only recompute when expired.
 	cached, cachedStop, cachedExpire, err := On(sess).queryUnfinish(ctx, sid, timeFrame, startMS)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !storage.IsNotFound(err) {
 		return nil, 0, err
 	}
 	if cached != nil && cachedExpire != nil && *cachedExpire > nowMS {
@@ -531,7 +530,7 @@ func calcUnfinishFromSubs(ctx context.Context, sess *storage.Queries, sid int32,
 	unStart := cal.Bind(smallMSecs).Align(nowMS)
 	if unStart >= curStart && unStart < endMS {
 		unbar, unTo, _, err := On(sess).queryUnfinish(ctx, sid, smallTF, unStart)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !storage.IsNotFound(err) {
 			return nil, 0, err
 		}
 		if unbar != nil && unbar.Volume > 0 && unTo > unStart {
@@ -1743,7 +1742,7 @@ func (q Store) recoverPendingInsPg(ctx context.Context, i *orm.InsKline) (keep b
 func (q Store) recoverPendingInsQuest(ctx context.Context, i *orm.InsKline) (keep bool, err *errs.Error) {
 	start, end, waitErr := waitForQuestKlineRangeVisible(ctx, q.Queries, i.Sid, i.Timeframe, i.StartMs, i.StopMs)
 	if waitErr != nil {
-		if waitErr.Code != core.ErrTimeout {
+		if !storage.IsNotVisible(waitErr) {
 			return false, waitErr
 		}
 		// QuestDB WAL visibility can lag without indicating a

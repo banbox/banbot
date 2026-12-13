@@ -302,7 +302,7 @@ func (questSeries) AwaitBarColumns(ctx context.Context, q *storage.Queries, chec
 		return storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !ok {
-		return errs.NewMsg(core.ErrTimeout, "questdb bar column update not visible before timeout: table=%s sid=%d start=%d end=%d",
+		return orm.NotVisibleTimeoutErr("questdb bar column update not visible before timeout: table=%s sid=%d start=%d end=%d",
 			table, sid, fromMS, toMS)
 	}
 	return nil

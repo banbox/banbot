@@ -17,7 +17,6 @@ import (
 	// All functions here are only called when IsQuestDB == false.
 
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 )
 
@@ -281,7 +280,7 @@ func (q Store) getInsKlinePg(ctx context.Context, sid int32, timeframe string) (
 	row := q.DB.QueryRow(ctx, `SELECT sid, timeframe, start_ms, stop_ms FROM ins_kline WHERE sid = $1 AND timeframe = $2`, sid, timeframe)
 	var i orm.InsKline
 	if err := row.Scan(&i.Sid, &i.Timeframe, &i.StartMs, &i.StopMs); err != nil {
-		if err == pgx.ErrNoRows {
+		if storage.IsNotFound(err) {
 			return nil, nil
 		}
 		return nil, err

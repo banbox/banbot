@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 )
 
@@ -215,7 +214,7 @@ func waitForPendingQuestSymbols(ctx context.Context, q *storage.Queries, state *
 		}
 		log.Warn("questdb registry pending instrument rows still not visible after timeout; retain recovery marker",
 			zap.Int32s("sids", ids), zap.String("marker", markerPath), zap.String("shared_marker", sharedMarkerPath))
-		return int64(len(arg)), errs.NewMsg(core.ErrTimeout,
+		return int64(len(arg)), orm.NotVisibleTimeoutErr(
 			"questdb registry pending instrument rows not visible before timeout: sids=%v", ids)
 	}
 	if err := cacheConfirmedQuestExSymbols(ctx, q, state, allocator, pendingRows); err != nil {
@@ -270,7 +269,7 @@ LIMIT 1`,
 		requested.Scope, requested.Symbol)
 	item, err := orm.ScanInstrument(row)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if storage.IsNotFound(err) {
 			return nil, nil
 		}
 		return nil, err

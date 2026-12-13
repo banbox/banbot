@@ -2,13 +2,11 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
-	"github.com/jackc/pgx/v5"
 )
 
 func (b *QuestBackend) WriteCycle(ctx context.Context, q *Queries, spec *TableSpec, _ any, what string,
@@ -66,7 +64,7 @@ func (b *QuestBackend) AwaitRow(ctx context.Context, q *Queries, table, where st
 		var n int64
 		err := q.DB.QueryRow(ctx, "SELECT count() FROM "+table+" WHERE "+where, args...).Scan(&n)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
