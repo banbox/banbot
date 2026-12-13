@@ -258,4 +258,6 @@
 | W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 已合并 | refactor/w11-singletons；全局守卫按结构识别字面量只读查表与 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量（不再登记），聚合/复权/TA 规则并入 `internal/registry`（新增 `Set`），`orm` 表族索引包初始化构建，`storage.CompactMeta`、`orm.IsAggTimeframe`、`web/base` 指标目录、`sysx` 探测与私有 profile mux、`goods` RefData 挂 `Catalog.Attachment`；白名单 116→29（14 个包），剩余项逐项原因见 runtime_context.md §9（未做：kill switch/`activeProcesses`/BanIO/脚本宿主接线需要从 `cli` 贯穿到 `entry`/`web` 的显式进程根对象，留作后续）|
 | W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [directory_plan.md](directory_plan.md)；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
 | W11-SERIESPKG | `series`（164 行）并入合适的契约包（rtenv 或 data），`_testcom` 的 60 处无键 `banta.Kline` 字面量改为带键，使其可移动 | 目录 | 已完成：`series` 复核后保留根部（见 directory_plan §2.3）；`_testcom` 带键后移到 `internal/testenv/klinefx` | |
+| W11-EXPR | 评估并收敛两套表达式编译器（`derive` 标量派生程序与 `factor/expr` 因子 DAG）：统一解析/类型检查/AST 与算子语义，保留各自执行器；不达性能门槛则保留并给出证据 | 目录/FAC | 进行中 | |
+| W11-PROCROOT | 剩余进程级单例（kill switch、activeProcesses、banio、脚本宿主共享、DataDir 等）收归显式进程根对象，从 cli 根命令向下传递；全局白名单继续收缩 | XC-5 | 进行中 | |
 
