@@ -21,13 +21,6 @@ func RegisterPairPicker(name string, picker PairPicker) error {
 	return pairPickers.Register(name, picker)
 }
 
-// MustRegisterPairPicker is RegisterPairPicker for init-time registration; it panics on error.
-func MustRegisterPairPicker(name string, picker PairPicker) {
-	if err := RegisterPairPicker(name, picker); err != nil {
-		panic(err)
-	}
-}
-
 func GetPairPicker(name string) (PairPicker, bool) { return pairPickers.Lookup(name) }
 
 // UnregisterPairPicker removes a picker (used by script pickers that are replaced on reload).

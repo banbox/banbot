@@ -29,9 +29,6 @@ type PanelGroups struct {
 	codes [][]int32
 }
 
-// Code returns the group of a cell, -1 when it has none.
-func (g *PanelGroups) Code(t, s int) int32 { return g.codes[t][s] }
-
 // MembershipGroups reads the sector of every instrument under a classification scheme as of each grid time:
 // the label a sector-neutral operator groups by. A reclassification takes effect at the first grid time at or
 // after its start.

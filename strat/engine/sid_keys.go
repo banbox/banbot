@@ -8,7 +8,6 @@ import (
 
 	"github.com/banbox/banbot/strat"
 
-	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -59,21 +58,6 @@ func orderedEnvKeys[V any](s *State, items map[strat.EnvKey]V, ordered bool) ite
 // sortedEnvKeys is orderedEnvKeys(…, true) as a slice.
 func sortedEnvKeys[V any](s *State, items map[strat.EnvKey]V) []strat.EnvKey {
 	return slices.Collect(orderedEnvKeys(s, items, true))
-}
-
-// OrderedSids returns the sids of a registry in the legacy symbol order (then sid).
-func orderedSids[V any](s *State, items map[int32]V, ordered bool) iter.Seq[int32] {
-	if !ordered {
-		return maps.Keys(items)
-	}
-	keys := colls.KeysOfMap(items)
-	slices.SortFunc(keys, func(a, b int32) int {
-		if c := cmp.Compare(s.symbolLabel(a), s.symbolLabel(b)); c != 0 {
-			return c
-		}
-		return cmp.Compare(a, b)
-	})
-	return slices.Values(keys)
 }
 
 func orderedJobKeys[V any](s *State, items map[strat.JobKey]V, ordered bool) iter.Seq[strat.JobKey] {

@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/banbox/banbot/colls"
@@ -159,18 +158,6 @@ func (c *Config) RulesBeforeFirst() string {
 		return BtRulesRelaxed
 	}
 	return c.BTRulesBeforeFirst
-}
-
-func (c *Config) validateBtRules() *errs.Error {
-	switch c.BTRulesBeforeFirst {
-	case "", BtRulesRelaxed, BtRulesEarliest:
-	default:
-		return errs.NewMsg(core.ErrBadConfig, "bt_rules_before_first must be %s or %s, got %q", BtRulesRelaxed, BtRulesEarliest, c.BTRulesBeforeFirst)
-	}
-	if c.BTRulesFloorNotional < 0 || c.BTRulesFloorQty < 0 || math.IsNaN(c.BTRulesFloorNotional) || math.IsNaN(c.BTRulesFloorQty) {
-		return errs.NewMsg(core.ErrBadConfig, "bt_rules_floor_notional and bt_rules_floor_qty must be >= 0")
-	}
-	return nil
 }
 
 // SplitTimeFrames split comma-separated timeframes string to []string

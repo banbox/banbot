@@ -142,17 +142,6 @@ func structElem(t reflect.Type) (reflect.Type, bool) {
 	}
 }
 
-// checkKnownKeys walks a parsed YAML tree against the struct type and reports the first key that no struct
-// declares. Structs with an inline map (policy `More`, pair filters) stay open.
-func checkKnownKeys(t reflect.Type, value any, path string, where func(string) string) error {
-	var found []string
-	collectUnknownKeys(t, value, path, where, &found)
-	if len(found) == 0 {
-		return nil
-	}
-	return fmt.Errorf("%s", strings.Join(found, "; "))
-}
-
 // collectUnknownKeys appends one message per key no struct declares (all of them, in key order).
 func collectUnknownKeys(t reflect.Type, value any, path string, where func(string) string, out *[]string) {
 	for t.Kind() == reflect.Pointer {

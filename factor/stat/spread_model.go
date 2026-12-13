@@ -165,12 +165,6 @@ func NewSpreadEstimator(cfg SpreadModelConfig) (*SpreadEstimator, error) {
 	return est, nil
 }
 
-// Model returns the normalized spread model identifier.
-func (e *SpreadEstimator) Model() string { return e.cfg.Model }
-
-// Window returns the configured rolling/warmup window in bars.
-func (e *SpreadEstimator) Window() int { return e.n }
-
 func nonCopulaEstimate(p SpreadPoint, notionalBeta, scaleStd float64) SpreadEstimate {
 	return SpreadEstimate{
 		SpreadPoint:       p,

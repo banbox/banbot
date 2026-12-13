@@ -98,7 +98,7 @@
 | `reports_day.go` | 报表的交易日与基础货币辅助：`ReportDeps.instrumentOf/orderCalendars`（按订单 sid 取品种与日历）、`ReportDeps.baseConv`（→ `biz.RuntimeDeps.BaseConv`）、`orderBaseRate`、`reportDayCloses/fillDayCloses`（按交易日网格取各品种日收盘并前向填充）。规则见下方“报表的交易日与基础货币”。 |
 | `tool_compare_orders.go`、`tool_btfactors.go`、`tool_cut_orders.go`、`tool_build_result.go` | 每个工具一个文件：订单对比（`CompareExgBTOrders`，在回测品种所属市场的交易场所上对比，市场无经纪场所时返回错误）、因子回测要求 `base_currency` 且按品种所属市场的数据场所分组下载 K 线、`FacArgs`/`FactorFunc` 因子注册、`BtFactors(BtFactorsOptions, deps)`（命令定义在 `cli/opt`，`opt` 不依赖 cobra）、`CutOrdersInRange`、`BuildBtResult`、（资产报告合并与结果压缩在 `tools/`：`ZipBacktestResult` 超过 `maxFileSize` 的文件一律略过；`ZipBacktestResultStrict` 供回传站点：`detail.json` 必须在场、不受 `maxFileSize` 约束而受 `maxDetailSize` 约束，缺失/超限/读写失败返回错误且不清理目录）。 |
 | `metrics/` | 纯指标（不依赖 biz/runtime）：`AnnualFactor(endMS, cals...)`（唯一的年化因子入口，包装 `calendar.DaysPerYear`）、`FactorPeriods`、`HasCalendarDays`、`CalcMeasures`/`CalcMeasuresByReal`/`MeasuresByCurve`（Sharpe/Sortino，复用 `stats`）、`CalcBtScore`、`SampleOdNums`、`TopDrawdowns`，以及 `DailyUlcer`（UTC 日收盘记录、交易日历观察日重建、爆仓钳零、`Summary` 产出 Ulcer/UPI 与 `dailyEquity` 行；`BTResult` 内嵌它，`ReplayEquity` 直接使用）。 |
-| `report/` | 输出写入器（字节级稳定，`opt/testdata/golden` 有黄金文件测试）：`Chart`/`ChartDs`/`DumpChart`/`DumpBarStat`（内嵌 `lines.html`、`barStat.html`）、`Card`（`card.json`）、`RowItem`/`RowPart` 与文本表 `RenderTable`/`PrintGroups`、`Summary.Table`（指标表）、`DrawdownTable`、`Compose`、`WriteOrdersCSV`（`orders.csv`）、`WriteDetail`（`detail.json`，临时文件加改名，类型化错误）。 |
+| `report/` | 输出写入器（字节级稳定，`opt/testdata/golden` 有黄金文件测试）：`Chart`/`ChartDs`/`DumpChart`（内嵌 `lines.html`）、`Card`（`card.json`）、`RowItem`/`RowPart` 与文本表 `RenderTable`/`PrintGroups`、`Summary.Table`（指标表）、`DrawdownTable`、`Compose`、`WriteOrdersCSV`（`orders.csv`）、`WriteDetail`（`detail.json`，临时文件加改名，类型化错误）。 |
 | `tools/` | 与回测内部无关的工具：`MergeAssetsHtml`（合并 `assets.html` 曲线）、`ZipBacktestResult`/`ZipBacktestResultStrict`（结果压缩）。 |
 | `sim_bt.go` | `sim-bt`：从报告回放一段时间的回测。日志中的品种按“计价币(n): 代码…”记录，符号按唯一市场的类型重建，配置含多个市场时报 `errs.CodeNotSupport`。 |
 | `runtime_factory.go` | `BacktestFactory` 类型：`(snapshot, BacktestOptions) -> (*BackTest, cleanup, err)`；`BacktestOptions{Mode, OutDir}`，`ModeFull`（正式回测：进度条、状态转储、运行调度、订单与信号输出）与 `ModeTrial`（优化试验：全部关闭，不下载数据）。 |
@@ -218,8 +218,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `OptInfo` / `OptGroup` | `opt/common.go` | 一次优化试验的参数、得分、`BTResult`；一组（策略、方向、标的）的结果集。 |
 | `BTResult` | `opt/result.go` | 回测结果汇总（收益、回撤、订单、图表数据）。 |
 | `ReportDeps` | `opt/report_deps.go` | 报告所需依赖（配置、钱包、数据库、时钟、`Markets`），由 `NewReportDeps(biz.RuntimeDeps)` 构造。品种按运行时市场解析（`symbol` → `Catalog.Resolve`），行情查询会话 `queries(ins)` 绑定品种所属市场的数据场所。 |
-| `PairPicker` | `opt/pairpicker.go` | 交易对选择器函数类型；`internal/registry` 注册表，`RegisterPairPicker`（重复名/空名/nil 返回错误）、`MustRegisterPairPicker`（init 用）、`GetPairPicker`、`UnregisterPairPicker`（脚本选择器重载）、`SnapshotPairPickers`。 |
-| `FactorFunc` / `FacArgs` | `opt/tool_btfactors.go` | `bt-factor` 工具的因子注册表，API 与 `PairPicker` 一致（`RegisterFactor`/`MustRegisterFactor`/`GetFactor`/`UnregisterFactor`/`SnapshotFactors`）。 |
+| `PairPicker` | `opt/pairpicker.go` | 交易对选择器函数类型；`internal/registry` 注册表，`RegisterPairPicker`（重复名/空名/nil 返回错误）、`GetPairPicker`、`UnregisterPairPicker`（脚本选择器重载）、`SnapshotPairPickers`。 |
+| `FactorFunc` / `FacArgs` | `opt/tool_btfactors.go` | `bt-factor` 工具的因子注册表，API 与 `PairPicker` 一致（`RegisterFactor`/`GetFactor`/`UnregisterFactor`/`SnapshotFactors`）。 |
 | `WorkbenchSpace` | `opt/web_trials.go` | 超参空间即 `defs.Schema`（`defs.SchemaFromHyper(pol.HyperParams())`）：按 schema 校验网格值/区间覆盖并 `Narrow`，`opt/search` 的采样器从同一 schema 的搜索轴（`Axes`）取值。 |
 | `DevServer` | `web/dev/runtime.go` | 开发 Web 组装根：内嵌共享 `common.Core`（状态、`WsHub`、数据工具闸门 `Tools`）并持有六个领域 `Handlers`（`data`/`editor`/`backtest`/`research`/`tasks`/`deploy`）。 |
 | `DevDeps` | `web/dev/runtime.go` | 构造 `DevServer` 的依赖集合。 |

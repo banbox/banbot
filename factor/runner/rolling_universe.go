@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"slices"
 	"sort"
 
 	"github.com/banbox/banbot/factor/backtest"
@@ -263,8 +262,4 @@ func ensureRollingGracefulExit(p *fportfolio.TargetPortfolio, executed *fportfol
 		return nil, nil, err
 	}
 	return next, []fportfolio.Diagnostic{{Code: "rolling-universe-exit", Detail: "liquidating holdings removed from rolling investable universe"}}, nil
-}
-
-func sameSIDSlice(a, b []int32) bool {
-	return slices.Equal(a, b)
 }

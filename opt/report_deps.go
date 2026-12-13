@@ -184,14 +184,6 @@ func (d *ReportDeps) account() string {
 	return "default"
 }
 
-func (d *ReportDeps) strictBacktest() bool {
-	if d == nil || d.Core == nil {
-		return false
-	}
-	cfg := d.configView()
-	return d.Core.IsBacktest() && cfg != nil && cfg.BTStrict
-}
-
 // orderedBacktest: every backtest walks maps / open orders in a stable order (config.OrderedBacktest).
 func (d *ReportDeps) orderedBacktest() bool {
 	return d != nil && d.Core != nil && d.Core.IsBacktest()

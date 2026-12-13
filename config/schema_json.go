@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -223,12 +222,4 @@ func intPtr(v int) *int { return &v }
 // nullable is a scalar type that also accepts YAML null (`key:` with no value), which the loader reads as unset.
 func nullable(kind string) *jsonschema.Schema {
 	return &jsonschema.Schema{Types: []string{kind, "null"}}
-}
-
-// AdvancedKeys lists the keys of the advanced section matched by path (nil when none), for tools and docs.
-func AdvancedKeys(path string) []string {
-	if section, ok := advancedSectionOf(path); ok {
-		return slices.Clone(section.Keys)
-	}
-	return nil
 }
