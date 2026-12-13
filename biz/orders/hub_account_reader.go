@@ -74,10 +74,10 @@ func bindHubAccountReader(deps *biz.RuntimeDeps, client execution.HubPort, accou
 	if !biz.SlotOf[HubAccountReader](deps.Trading).CompareAndSwap(nil, reader) {
 		return nil, nil, errors.New("biz: hub account reader already bound")
 	}
-	deps.Trading.Ver.Add(1) // the account-run snapshot reads equity from the reader from now on
+	deps.Trading.Touch() // the account-run snapshot reads equity from the reader from now on
 	return func() {
 		if biz.SlotOf[HubAccountReader](deps.Trading).CompareAndSwap(reader, nil) {
-			deps.Trading.Ver.Add(1)
+			deps.Trading.Touch()
 		}
 	}, reader, nil
 }

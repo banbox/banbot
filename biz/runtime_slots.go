@@ -60,6 +60,9 @@ func (s *TradingState) Snapshot() any {
 // SetSnapshot caches the account-run snapshot.
 func (s *TradingState) SetSnapshot(v any) { s.runs.Store(&runsCell{v}) }
 
+// Touch advances the version after a runtime service changed what the account snapshot reads (an equity source).
+func (s *TradingState) Touch() { s.ver.Add(1) }
+
 // Version advances whenever the set of account managers or wallets changes; the snapshot is rebuilt when it no
 // longer matches.
-func (s *TradingState) Version() uint64 { return s.Ver.Load() }
+func (s *TradingState) Version() uint64 { return s.ver.Load() }

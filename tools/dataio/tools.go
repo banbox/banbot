@@ -1065,11 +1065,17 @@ type ExgOrderSet struct {
 	Name     string
 	Market   string
 	Data     map[string]*PairOrders
-	Path     string
-	Exchange banexg.BanExchange
+	path     string
+	exchange banexg.BanExchange
 	logger   *zap.Logger
 	location *time.Location
 }
+
+// Path is the gob file the set persists to.
+func (s *ExgOrderSet) Path() string { return s.path }
+
+// Exchange is the runtime-bound trading venue the orders come from.
+func (s *ExgOrderSet) Exchange() banexg.BanExchange { return s.exchange }
 
 // NewExgOrderSet opens the persisted order cache owned by one
 // runtime. The orders are those of the account's trading venue (an account
@@ -1114,7 +1120,7 @@ func NewExgOrderSet(deps *biz.RuntimeDeps, account, exgName, market string) (*Ex
 		return nil, errs.New(errs.CodeIOWriteFail, err)
 	}
 	path := filepath.Join(orderDir, fmt.Sprintf("%s_%s_%s_%s.gob", exgName, market, account, apiKey))
-	result := &ExgOrderSet{Account: account, Name: exgName, Market: market, Data: make(map[string]*PairOrders), Path: path, Exchange: exchange, logger: deps.Core.Log()}
+	result := &ExgOrderSet{Account: account, Name: exgName, Market: market, Data: make(map[string]*PairOrders), path: path, exchange: exchange, logger: deps.Core.Log()}
 	if _, statErr := os.Stat(path); statErr == nil {
 		if err := fsx.DecodeGobFile(path, result); err != nil {
 			return nil, err
@@ -1127,7 +1133,7 @@ func NewExgOrderSet(deps *biz.RuntimeDeps, account, exgName, market string) (*Ex
 	}
 	// Gob contains historical fields, but never gets authority to replace the
 	// runtime-bound exchange or the cache path selected from current secrets.
-	result.Account, result.Name, result.Market, result.Path, result.Exchange, result.logger = account, exgName, market, path, exchange, deps.Core.Log()
+	result.Account, result.Name, result.Market, result.path, result.exchange, result.logger = account, exgName, market, path, exchange, deps.Core.Log()
 	result.location = deps.Config.Location()
 	if result.Data == nil {
 		result.Data = make(map[string]*PairOrders)
@@ -1222,7 +1228,7 @@ func (s *ExgOrderSet) Download(startMS, endMS int64, pairs []string, force bool)
 				params[banexg.ParamAlgoOrder] = true
 			}
 			for offsetMS < end {
-				newOrders, err := s.Exchange.FetchOrders(pair, offsetMS, limit, params)
+				newOrders, err := s.exchange.FetchOrders(pair, offsetMS, limit, params)
 				if err != nil {
 					return err
 				}
@@ -1283,7 +1289,7 @@ func (s *ExgOrderSet) Download(startMS, endMS int64, pairs []string, force bool)
 	// 保存到本地文件
 	if needSave {
 		gob.Register(map[string]interface{}{})
-		return fsx.EncodeGob(s.Path, s)
+		return fsx.EncodeGob(s.path, s)
 	}
 	return nil
 }

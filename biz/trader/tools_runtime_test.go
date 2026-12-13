@@ -101,11 +101,11 @@ func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if set.Exchange != deps.Markets.First().Trade.Exchange() || set.Name != "owned" || set.Market != banexg.MarketSpot {
+	if set.Exchange() != deps.Markets.First().Trade.Exchange() || set.Name != "owned" || set.Market != banexg.MarketSpot {
 		t.Fatalf("set escaped runtime dependencies: %+v", set)
 	}
-	if !strings.HasPrefix(set.Path, dir) {
-		t.Fatalf("cache path %q is outside runtime data directory %q", set.Path, dir)
+	if !strings.HasPrefix(set.Path(), dir) {
+		t.Fatalf("cache path %q is outside runtime data directory %q", set.Path(), dir)
 	}
 }
 

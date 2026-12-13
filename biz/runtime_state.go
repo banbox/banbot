@@ -18,7 +18,7 @@ type TradingState struct {
 	triggerMu     sync.Mutex
 	// ver advances whenever the set of account managers or wallets changes; the account-run snapshot is rebuilt
 	// when it no longer matches (see accountRunSet).
-	Ver  atomic.Uint64
+	ver  atomic.Uint64
 	runs atomic.Pointer[runsCell]
 
 	// Runtime-scoped services of the packages above (see SlotOf). They live exactly as long as this state:
@@ -86,7 +86,7 @@ func (s *TradingState) Wallet(account string) *accountpkg.VenueBalances {
 	if wallet == nil {
 		wallet = &accountpkg.VenueBalances{Items: make(map[string]*accountpkg.ItemWallet), Account: account}
 		s.wallets[account] = wallet
-		s.Ver.Add(1)
+		s.ver.Add(1)
 	}
 	s.registryMu.Unlock()
 	return wallet
@@ -117,7 +117,7 @@ func (s *TradingState) SetOrderManager(account string, manager accountpkg.IOrder
 	} else {
 		s.orderManagers[account] = manager
 	}
-	s.Ver.Add(1)
+	s.ver.Add(1)
 	s.registryMu.Unlock()
 }
 
@@ -160,12 +160,12 @@ func (s *TradingState) Reset() {
 	s.registryMu.Lock()
 	s.orderManagers = make(map[string]accountpkg.IOrderMgr)
 	s.wallets = make(map[string]*accountpkg.VenueBalances)
-	s.Ver.Add(1)
+	s.ver.Add(1)
 	s.runs.Store(nil)
 	s.registryMu.Unlock()
 	s.slots.Range(func(_, v any) bool {
 		v.(clearable).clear()
 		return true
 	})
-	s.Ver.Add(1)
+	s.ver.Add(1)
 }

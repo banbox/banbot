@@ -486,8 +486,9 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **新增订单管理器方法**：需同步实现 `SimBroker`、`SharedOrderMgr`、`HubOrderMgr` 三类（`EditOrder` 已有 Local 空实现）。
 - **新增订单配置**：加入 `runtimeOrderConfig` 与 `makeRuntimeOrderConfig`（`odmgr.go`），访问器只读该快照。
 - **撮合/止损/强平**：三处都要调 `callBack` 与 `fireOdChange`，漏一处回调不一致。修改订单字段后置 `DirtyMain`/`DirtyEnter`/`DirtyExit`/`DirtyInfo`，否则不落库。
-- **新增远程动作**：`remote_command.go` 加常量、在 `newRemoteActionTable` 注册 `remoteAction{run, digest}`、写 runner 方法；注意 `resolveIdempotency` 与限频。Telegram 新命令：先在 `rpc/telegram_commands.go` 的命令表注册，再加入 `notify.OrderManagerInterface`（`notify/ports.go`），实现走 `RemoteCommandService.Run`，不要直接调 ormo。
-- **改回测记账**：记账只在 `ledger.go`/`odmgr_ledger.go` 经 `execution.Book` 完成，`wallet.go` 是只读视图。改动后检查 `bt_baseline_test.go`（黄金回归，`BANBOT_UPDATE_BASELINE=1` 重录，`BANBOT_BASELINE_DIR` 可指向另一组结果做对比）、`scenario_*_test.go`、`wallet_*_test.go`。
+- **新增远程动作**：`control/remote_command.go` 加常量、在 `newRemoteActionTable` 注册 `remoteAction{run, digest}`、写 runner 方法；注意 `resolveIdempotency` 与限频。Telegram 新命令：先在 `rpc/telegram_commands.go` 的命令表注册，再加入 `notify.OrderManagerInterface`（`notify/ports.go`），实现走 `RemoteCommandService.Run`，不要直接调 ormo。
+- **新增/移动业务包内的符号**：先看依赖方向（`internal/archtest` 的 `bizDirection`）。跨包被实现的钩子须是导出方法并定义在使用方所在的低层包（`account` 的接口）；运行时服务不要加到 `TradingState` 字段，用 `biz.SlotOf[T]` 由拥有它的包存取；不要给被 JSON/gob 序列化的结构体加导出字段（跨包访问用方法）。
+- **改回测记账**：记账只在 `biz/account/ledger.go`/`biz/orders/odmgr_ledger.go` 经 `execution.Book` 完成，`biz/account/wallet.go` 是只读视图。改动后检查 `biz/trader/bt_baseline_test.go`（黄金回归，`BANBOT_UPDATE_BASELINE=1` 重录，`BANBOT_BASELINE_DIR` 可指向另一组结果做对比）、`scenario_*_test.go`、`wallet_*_test.go`。
 - **改实盘/dry-run 下单与换月重启**：`live_fake_venue_test.go`（harness 在 `live_fake_venue_harness_test.go`）经真实 `HubOrderMgr`、内嵌 Hub、sqlite 执行库和确定性假券商（无网络）端到端覆盖：两个市场分属不同券商且数据场所不等于券商、连续合约信号落在映射合约并在换月时发出两腿（命令 ID 由旧腿派生）、换月中途重启只补缺失的腿、分红/拆股只重述账本一次（含重复投递与重启）、执行结果未知（`CodeExecutionUnknown`）不自动重发且按客户端 ID 对账。已知限制：除权日与派息日之间重启，派息事件不会重新排程。
 - **改检查点格式**：同时改 `loadSharedCheckpoint` 与 `splitSharedCheckpoint`，并处理 `StorageVersion` 校验（版本不符直接报错，需显式迁移）。键前缀（`legacy-ts/order:id:`、`legacy-ts/order:lot:`、`legacy-ts/command:`）是持久格式，不可随意改。
 - **Hub journal 结构变更**：必须 bump `Bridge.Version`，否则旧 journal 被静默接受（`hub_order_mgr.go` 只比较 Version）。
