@@ -185,11 +185,7 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 
 	makeRuntimeAndPrepare := func(t *testing.T, yamlCfg string, mode runner.Mode, spotPriceFn, perpPriceFn func(ts int64) float64, fundingRate float64, fundingRequestedSIDs *map[int32]int) ([]runner.Config, *runtimectx.Runtime) {
 		t.Helper()
-		spec, err := config.LoadSpec(&config.CmdArgs{
-			NoDefault:  true,
-			DataDir:    t.TempDir(),
-			ConfigData: yamlCfg,
-		}, false)
+		spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: yamlCfg}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

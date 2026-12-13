@@ -469,7 +469,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **交易所（banexg）**：execution 适配器（`execution/account/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchAccountPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。exg 适配层仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。`venue.PutOrderRes` 类型仅为旧 dump 的 gob 解码保留。
 - **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save()` 返回错误）；钱包快照表（`ormo.SaveWalletSnapshot` 存储层保留，当前无写入方）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`tools/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
 - **通知/远控**：Telegram（`rpc/telegram.go`，secret 需为 UUID4；`config/biz.go` 公开配置剔除 token）；i18n：`entry/datadir` 嵌入并合并文案，`rpc/telegram_runtime.go` 的 `langMsg` 取用。
-- **gRPC**：`data/feaserver/server.go`，`Options{Address, MaxMsgBytes}`，默认 `:6789`、收发上限 100MB；`data-server` 命令的 `--listen`、`--max-msg-mb` 覆盖（CmdArgs `Listen`/`MaxMsgMB`）。
+- **gRPC**：`data/feaserver/server.go`，`Options{Address, MaxMsgBytes}`，默认 `:6789`、收发上限 100MB；`data-server` 命令的 `--listen`、`--max-msg-mb` 覆盖（`cli/tool` 的 `data-server` 选项 `Listen`/`MaxMsgMB`）。
 - **配置文件中的敏感示例**：`entry/datadir/config.yml` 中的数据库 URL 与 `corp_secret` 为示例值，不是真实凭据。
 
 ## 与其他模块的交互边界

@@ -215,7 +215,7 @@ func TestOpenInterestOfflineAndBTNoKlineDownloadSkipNetwork(t *testing.T) {
 			t.Cleanup(coreState.Close)
 			var snap *config.Spec
 			if mode == "bt_no_kline_download" {
-				spec, loadErr := config.LoadSpec(&config.CmdArgs{
+				spec, loadErr := config.LoadSpec(&config.LoadOptions{
 					NoDefault:  true,
 					DataDir:    t.TempDir(),
 					ConfigData: fmt.Sprintf("config_version: 2\ntime_start: '20240101'\nbt_no_kline_download: true\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\npairs: [%q]\nrun_policy:\n  - name: dummy\n    run_timeframes: [1h]\n", symbol),

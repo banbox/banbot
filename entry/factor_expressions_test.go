@@ -2,12 +2,13 @@ package entry
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/expr"
 	"github.com/banbox/banbot/factor/runner"
 )
@@ -34,13 +35,18 @@ func TestExpressionYAMLResearchAndBacktest(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"research", "--no-default", "--config", path}, {"backtest", "--no-default", "--config", path}} {
-		command := NewRootCommand()
+	process := Process{Load: config.LoadOptions{NoDefault: true, Configs: config.ArrString{path}}}
+	for name, run := range map[string]func(out *bytes.Buffer) error{
+		"research": func(out *bytes.Buffer) error {
+			return Research(context.Background(), RunOptions{Process: process}, out)
+		},
+		"backtest": func(out *bytes.Buffer) error {
+			return Backtest(context.Background(), RunOptions{Process: process}, "", nil, out)
+		},
+	} {
 		var out bytes.Buffer
-		command.SetOut(&out)
-		command.SetArgs(args)
-		if err := command.Execute(); err != nil {
-			t.Fatal(err)
+		if err := run(&out); err != nil {
+			t.Fatal(name, err)
 		}
 		lines := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte{'\n'})
 		var result runner.Result
@@ -76,42 +82,5 @@ func TestExpressionsNeverUseFactorFieldAsPrice(t *testing.T) {
 	c.Snapshot.Schemas = map[string]string{"funding": "v1"}
 	if err := deriveArchivePrice(&c); err == nil {
 		t.Fatal("expression factor field inferred as execution price")
-	}
-}
-
-func TestExpressionCompileCommandsWithoutData(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "expression.yml")
-	body := "schema_version: 1\ntimeframe: 1h\nbindings:\n  kline: {source: kline, timeframe: 1h}\noutputs:\n  momentum: 'cs.zscore(ts.return(kline.close, 3))'\n"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"validate", "explain"} {
-		cmd := NewRootCommand()
-		var out bytes.Buffer
-		cmd.SetOut(&out)
-		cmd.SetArgs([]string{name, "--spec", path})
-		if err := cmd.Execute(); err != nil {
-			t.Fatal(err)
-		}
-		var result struct {
-			Hash      string
-			Warmup    int
-			TimeFrame string
-		}
-		if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.Hash == "" || result.Warmup != 3 || result.TimeFrame != "1h" {
-			t.Fatalf("compile output: %s (%v)", out.Bytes(), err)
-		}
-	}
-	for _, invalid := range []string{body + "typo: 1\n", body + "---\n{}\n", strings.ReplaceAll(body, "timeframe:", "frequency:"), strings.Repeat(" ", (1<<20)+1)} {
-		if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
-			t.Fatal(err)
-		}
-		cmd := NewRootCommand()
-		cmd.SetOut(&bytes.Buffer{})
-		cmd.SetErr(&bytes.Buffer{})
-		cmd.SetArgs([]string{"validate", "--spec", path})
-		if err := cmd.Execute(); err == nil {
-			t.Fatal("invalid standalone spec accepted")
-		}
 	}
 }

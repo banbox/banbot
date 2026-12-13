@@ -12,7 +12,7 @@ func TestBTStrictConfigAndCLIOverride(t *testing.T) {
 	}
 
 	cfg = &Config{TimeStart: "20240101"}
-	if err := cfg.Apply(&CmdArgs{BTStrict: true, BTStrictSet: true}); err != nil {
+	if err := cfg.Apply(&LoadOptions{BTStrict: true, BTStrictSet: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !cfg.BTStrict {
@@ -20,7 +20,7 @@ func TestBTStrictConfigAndCLIOverride(t *testing.T) {
 	}
 
 	cfg.BTStrict = true
-	if err := cfg.Apply(&CmdArgs{BTStrictSet: true}); err != nil {
+	if err := cfg.Apply(&LoadOptions{BTStrictSet: true}); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.BTStrict {
@@ -28,7 +28,7 @@ func TestBTStrictConfigAndCLIOverride(t *testing.T) {
 	}
 
 	cfg.BTStrict = true
-	if err := cfg.Apply(&CmdArgs{}); err != nil {
+	if err := cfg.Apply(&LoadOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if !cfg.BTStrict {

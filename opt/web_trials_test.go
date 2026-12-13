@@ -71,7 +71,7 @@ func TestWorkbenchFailedGridTrialsAreWrittenByRunner(t *testing.T) {
 		calls++
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "invalid combination")
 	}, 1)
-	run := newOptRun(&config.CmdArgs{Sampler: "grid", Picker: DefCalcOptBest, OptRounds: 2}, optSettings{workbench: workbench}, snapshot, runner)
+	run := newOptRun(&Options{Sampler: "grid", Picker: DefCalcOptBest, Rounds: 2}, optSettings{workbench: workbench}, snapshot, runner)
 	_, runErr := run.optForPol(policy, snapshot, file)
 	if calls != 2 || runErr == nil {
 		t.Fatalf("calls=%d err=%v", calls, runErr)

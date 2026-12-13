@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,19 +39,21 @@ type InProcessBacktests struct {
 	dataDir     string
 	strategyDir string
 	logger      *zap.Logger
+	parse       BacktestArgsParser
 	idle        time.Duration
 
 	mu     sync.Mutex
 	groups map[string]*backtestGroup
 }
 
-// NewInProcessBacktests creates the executor of a workspace. logger receives the group-level (not per run) log.
-func NewInProcessBacktests(dataDir, strategyDir string, logger *zap.Logger) *InProcessBacktests {
+// NewInProcessBacktests creates the executor of a workspace. logger receives the group-level (not per run) log;
+// parse reads the stored command line of a queued task.
+func NewInProcessBacktests(dataDir, strategyDir string, logger *zap.Logger, parse BacktestArgsParser) *InProcessBacktests {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &InProcessBacktests{ctx: ctx, cancel: cancel, dataDir: dataDir, strategyDir: strategyDir, logger: logger,
+	return &InProcessBacktests{ctx: ctx, cancel: cancel, dataDir: dataDir, strategyDir: strategyDir, logger: logger, parse: parse,
 		idle: idleGroupTTL, groups: map[string]*backtestGroup{}}
 }
 
@@ -81,43 +82,20 @@ func (g *backtestGroup) close() {
 	g.session.close()
 }
 
-// backtestBinders are the flags of the `backtest` subcommand; TestInProcessBacktestFlagsMatchCommand keeps them
-// equal to newStrategyBacktestCommand.
-var backtestBinders = []flagBinder{bindOut, bindTimeRange, bindTimeStart, bindTimeEnd, bindStakeAmount, bindPairs, bindProgress,
-	bindSeparate, bindBTStrict, bindOrderLifecycle}
-
-// parseBacktestArgs parses the stored command line of a backtest task like the `backtest` subcommand does.
-func parseBacktestArgs(argv []string) (*config.CmdArgs, string, error) {
-	var got *config.CmdArgs
-	command := newConfigCommandContext("backtest", "", func(_ context.Context, args *config.CmdArgs) error {
-		got = args
-		return nil
-	}, true, backtestBinders...)
-	var mode string
-	command.Flags().StringVar(&mode, "mode", "", "")
-	command.SilenceUsage, command.SilenceErrors = true, true
-	command.SetOut(io.Discard)
-	command.SetErr(io.Discard)
-	command.SetArgs(argv)
-	if err := command.Execute(); err != nil {
-		return nil, "", err
-	}
-	return got, mode, nil
-}
-
 // Run implements sched.Executor.
 func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress func(float64)) error {
-	args, mode, err := parseBacktestArgs(strings.Split(task.Args, " "))
+	parsed, err := e.parse(strings.Split(task.Args, " "))
 	if err != nil {
 		return err
 	}
-	if args.DataDir == "" {
-		args.DataDir = e.dataDir
+	opts := parsed.Options
+	if opts.Load.DataDir == "" {
+		opts.Load.DataDir = e.dataDir
 	}
-	if mode != "" || args.OutPath == "" {
+	if parsed.Mode != "" || opts.Out == "" {
 		return sched.ErrNotInProcess
 	}
-	spec, specErr := loadCommandRunSpec(args)
+	spec, specErr := loadCommandRunSpec(&opts.Load)
 	if specErr != nil {
 		return specErr
 	}
@@ -134,20 +112,20 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	// the workspace of the server decides the directories, not the environment of this process
 	snapshot = config.NewSpecWithDirs(snapshot.View(), e.dataDir, e.strategyDir, snapshot.Location())
 	cfg := snapshot.View()
-	outPath := snapshot.ParsePath(args.OutPath)
-	logArgs := config.CmdArgs{LogLevel: args.LogLevel, BufferedLog: true, Logfile: filepath.Join(outPath, "out.log")}
-	logger, closeLogger, logErr := openLogger(logArgs, snapshot.Location(), false)
+	outPath := snapshot.ParsePath(opts.Out)
+	logOptions := config.LogOptions{Level: opts.Log.Level, Buffered: true, File: filepath.Join(outPath, "out.log")}
+	logger, closeLogger, logErr := openLogger(logOptions, snapshot.Location(), false)
 	if logErr != nil {
 		return logErr
 	}
 	defer closeLogger()
-	group, groupErr := e.acquire(spec, args, snapshot)
+	group, groupErr := e.acquire(spec, opts, snapshot)
 	if groupErr != nil {
 		return groupErr
 	}
 	defer e.release(group)
-	orderLifecycle := orderLifecycleEnabled(args)
-	if args.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
+	orderLifecycle := orderLifecycleEnabled(opts)
+	if opts.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
 		logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
 		for i, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil {
@@ -211,8 +189,8 @@ func groupKey(snapshot *config.Spec, netDisable bool) string {
 
 // acquire returns the group of the run, opening it (session, storage, base runtime on first fork) when the run
 // is the first of its key.
-func (e *InProcessBacktests) acquire(spec *config.Spec, args *config.CmdArgs, snapshot *config.Spec) (*backtestGroup, error) {
-	key := groupKey(snapshot, args.NetDisable)
+func (e *InProcessBacktests) acquire(spec *config.Spec, opts RunOptions, snapshot *config.Spec) (*backtestGroup, error) {
+	key := groupKey(snapshot, opts.NetOff)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.ctx.Err() != nil {
@@ -221,9 +199,9 @@ func (e *InProcessBacktests) acquire(spec *config.Spec, args *config.CmdArgs, sn
 	group := e.groups[key]
 	if group == nil {
 		// the session's own log (base runtime start-up) goes to the server's logger, never to a run's out.log
-		sessionArgs := *args
-		sessionArgs.Logfile, sessionArgs.BufferedLog = "", false
-		session, _, err := openExplicitEntrySessionFromSpecContext(e.ctx, &sessionArgs, spec)
+		sessionProcess := opts.Process
+		sessionProcess.Log.File, sessionProcess.Log.Buffered = "", false
+		session, _, err := openExplicitEntrySessionFromSpecContext(e.ctx, sessionProcess, spec)
 		if err != nil {
 			return nil, err
 		}
@@ -269,10 +247,10 @@ const BacktestExecutorEnv = "BANBOT_BACKTEST_EXECUTOR"
 
 // newBacktestExecutor is the scheduler executor of a workspace server and the function that closes it. A nil
 // executor keeps the child-process backend.
-func newBacktestExecutor(snapshot *config.Spec, logger *zap.Logger) (sched.Executor, func()) {
-	if strings.EqualFold(os.Getenv(BacktestExecutorEnv), "subprocess") || snapshot == nil {
+func newBacktestExecutor(snapshot *config.Spec, logger *zap.Logger, parse BacktestArgsParser) (sched.Executor, func()) {
+	if strings.EqualFold(os.Getenv(BacktestExecutorEnv), "subprocess") || snapshot == nil || parse == nil {
 		return nil, func() {}
 	}
-	executor := NewInProcessBacktests(snapshot.DataDir(), snapshot.StrategyDir(), logger)
+	executor := NewInProcessBacktests(snapshot.DataDir(), snapshot.StrategyDir(), logger, parse)
 	return executor, executor.Close
 }

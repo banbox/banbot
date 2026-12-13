@@ -11,7 +11,7 @@ import (
 // $BanDataDir/config.yml (which may be an older, no longer loadable schema and points at a real database).
 // The database comes from BANBOT_TEST_PG_URL (TimescaleDB, default) or BANBOT_TEST_QDB_URL (QuestDB); with
 // BANBOT_TEST_ORM_BACKEND=questdb the QuestDB server is preferred. dir is a shared data dir under the temp
-// dir and text the inline yaml (one binance linear market) to load with config.CmdArgs{NoDefault, DataDir: dir,
+// dir and text the inline yaml (one binance linear market) to load with config.LoadOptions{NoDefault, DataDir: dir,
 // ConfigData: text}. ok is false when no database URL is set: the caller then keeps using the data dir config.
 func HermeticDBConfig() (dir, text string, ok bool) {
 	pg, qdb := os.Getenv("BANBOT_TEST_PG_URL"), os.Getenv("BANBOT_TEST_QDB_URL")

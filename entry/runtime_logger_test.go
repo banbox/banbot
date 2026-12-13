@@ -16,19 +16,19 @@ import (
 
 func TestRuntimeDefaultLogPaths(t *testing.T) {
 	snapshot := config.NewSpecWithDirs(&config.Config{Name: "test-bot"}, t.TempDir(), "")
-	trade := runtimeLogArgs(config.CmdArgs{}, snapshot, "trade")
-	spider := runtimeLogArgs(config.CmdArgs{}, snapshot, "spider")
-	if trade.Logfile == spider.Logfile || filepath.Dir(trade.Logfile) != filepath.Join(snapshot.DataDir(), "logs") {
-		t.Fatalf("default log paths are not isolated: %q, %q", trade.Logfile, spider.Logfile)
+	trade := runtimeLogOptions(config.LogOptions{}, snapshot, "trade")
+	spider := runtimeLogOptions(config.LogOptions{}, snapshot, "spider")
+	if trade.File == spider.File || filepath.Dir(trade.File) != filepath.Join(snapshot.DataDir(), "logs") {
+		t.Fatalf("default log paths are not isolated: %q, %q", trade.File, spider.File)
 	}
-	if !strings.Contains(filepath.Base(trade.Logfile), "test-bot-trade-") || !strings.Contains(filepath.Base(spider.Logfile), "test-bot-spider-") {
+	if !strings.Contains(filepath.Base(trade.File), "test-bot-trade-") || !strings.Contains(filepath.Base(spider.File), "test-bot-spider-") {
 		t.Fatal("default paths do not identify bot and command")
 	}
-	explicit := runtimeLogArgs(config.CmdArgs{Logfile: "$/custom.log"}, snapshot, "trade")
-	if explicit.Logfile != filepath.Join(snapshot.DataDir(), "custom.log") {
-		t.Fatalf("explicit path lost: %q", explicit.Logfile)
+	explicit := runtimeLogOptions(config.LogOptions{File: "$/custom.log"}, snapshot, "trade")
+	if explicit.File != filepath.Join(snapshot.DataDir(), "custom.log") {
+		t.Fatalf("explicit path lost: %q", explicit.File)
 	}
-	if runtimeLogArgs(config.CmdArgs{}, snapshot).Logfile != "" {
+	if runtimeLogOptions(config.LogOptions{}, snapshot).File != "" {
 		t.Fatal("non-live command unexpectedly enabled file logging")
 	}
 	before, beforePath := log.L(), log.LogFilePath()
@@ -38,7 +38,7 @@ func TestRuntimeDefaultLogPaths(t *testing.T) {
 	}
 	t.Cleanup(closeLogger)
 	logger.Info("default-live-log")
-	content, readErr := os.ReadFile(trade.Logfile)
+	content, readErr := os.ReadFile(trade.File)
 	if readErr != nil || !strings.Contains(string(content), "default-live-log") {
 		t.Fatalf("default file logging failed: %s, %v", content, readErr)
 	}
@@ -51,7 +51,7 @@ func TestRuntimeLoggerDoesNotReplaceProcessLogger(t *testing.T) {
 	before := log.L()
 	notifications := rpc.NewSession(nil, nil)
 	t.Cleanup(notifications.Close)
-	session := &explicitEntrySession{logArgs: config.CmdArgs{LogLevel: "warn"}}
+	session := &explicitEntrySession{logOptions: config.LogOptions{Level: "warn"}}
 	t.Cleanup(session.close)
 	session.configureRuntimeLogger(notifications)
 	if log.L() != before {
@@ -61,8 +61,8 @@ func TestRuntimeLoggerDoesNotReplaceProcessLogger(t *testing.T) {
 
 func TestRuntimeLogFilesAndLevelsRemainIndependent(t *testing.T) {
 	dir := t.TempDir()
-	first := &explicitEntrySession{logArgs: config.CmdArgs{LogLevel: "debug", Logfile: filepath.Join(dir, "a.log")}}
-	second := &explicitEntrySession{logArgs: config.CmdArgs{LogLevel: "warn", Logfile: filepath.Join(dir, "b.log")}}
+	first := &explicitEntrySession{logOptions: config.LogOptions{Level: "debug", File: filepath.Join(dir, "a.log")}}
+	second := &explicitEntrySession{logOptions: config.LogOptions{Level: "warn", File: filepath.Join(dir, "b.log")}}
 	t.Cleanup(first.close)
 	t.Cleanup(second.close)
 	a, err := first.configureRuntimeLogger(nil)
@@ -79,11 +79,11 @@ func TestRuntimeLogFilesAndLevelsRemainIndependent(t *testing.T) {
 	second.close()
 	a.Debug("a-after-close")
 	first.close()
-	contentA, readErr := os.ReadFile(first.logArgs.Logfile)
+	contentA, readErr := os.ReadFile(first.logOptions.File)
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	contentB, readErr := os.ReadFile(second.logArgs.Logfile)
+	contentB, readErr := os.ReadFile(second.logOptions.File)
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
@@ -98,7 +98,7 @@ func TestRuntimeLogFilesAndLevelsRemainIndependent(t *testing.T) {
 func TestEntryLoggerDisplaysConfiguredOffset(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "display.log")
 	location := time.FixedZone("display", 5*3600+45*60)
-	logger, closeLogger, err := openEntryLogger(config.CmdArgs{Logfile: logFile}, location)
+	logger, closeLogger, err := openEntryLogger(config.LogOptions{File: logFile}, location)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,10 +126,7 @@ func TestCommandDisplayTimezoneAppliesToExistingGlobalLogger(t *testing.T) {
 		log.SetDisplayLocation(previous)
 		banta.SetDisplayLocation(nil)
 	})
-	_, err := loadCommandRunSpec(&config.CmdArgs{
-		DataDir: t.TempDir(), NoDefault: true, TimeZone: "Asia/Shanghai",
-		ConfigData: "display_timezone: UTC\ntime_start: '20261129'\ntime_end: '20261130'\n",
-	})
+	_, err := loadCommandRunSpec(&config.LoadOptions{DataDir: t.TempDir(), NoDefault: true, TimeZone: "Asia/Shanghai", ConfigData: "display_timezone: UTC\ntime_start: '20261129'\ntime_end: '20261130'\n"})
 	if err != nil {
 		t.Fatal(err)
 	}

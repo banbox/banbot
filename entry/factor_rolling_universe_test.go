@@ -399,7 +399,7 @@ run_policy:
       outputs:
         mom: 'ts.return(positive(kline.close), 3)'
 `
-	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: yamlBody}, false)
+	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: yamlBody}, false)
 	if loadErr != nil {
 		t.Fatalf("LoadRunSpec: %v", loadErr)
 	}

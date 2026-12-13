@@ -17,7 +17,7 @@ func TestLoadConfig(t *testing.T) {
 	previousDir := DataDir
 	t.Cleanup(func() { DataDir = previousDir })
 	path := migrationFixture(t, "config.yml", "time_start: '20240101'\ntime_end: '20240201'\nstake_amount: 100\nrun_policy: [{name: Demo}]\n")
-	args := CmdArgs{NoDefault: true, Configs: ArrString{path}, DataDir: filepath.Dir(path), ConfigData: "stake_amount: 200\n"}
+	args := LoadOptions{NoDefault: true, Configs: ArrString{path}, DataDir: filepath.Dir(path), ConfigData: "stake_amount: 200\n"}
 	cfg, err := GetConfig(&args, false)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func parseLayeredTimeConfig(t *testing.T, layers ...string) *Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.Apply(&CmdArgs{}); err != nil {
+	if err := cfg.Apply(&LoadOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	return cfg

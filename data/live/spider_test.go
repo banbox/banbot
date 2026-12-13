@@ -114,20 +114,20 @@ func TestWatchOhlcv(t *testing.T) {
 
 // initApp loads the configuration of an integration test, creates its markets and opens its storage.
 func initApp() (*config.Spec, *exgmarket.Markets, *ormStorage.Storage, *errs.Error) {
-	var args config.CmdArgs
+	var args config.LoadOptions
 	args.Init()
 	errs.PrintErr = textx.PrintErr
 	ctx, cancel := context.WithCancel(context.Background())
 	core.Ctx = ctx
 	core.StopAll = cancel
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
-		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+		args = config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: text}
 	}
 	snapshot, err := config.LoadRuntimeSpec(&args)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	args.SetLog(true)
+	config.LogOptions{}.Install(true)
 	markets, err := exgmarket.NewMarkets(snapshot.View(), exgmarket.MarketOptions{})
 	if err != nil {
 		return nil, nil, nil, err

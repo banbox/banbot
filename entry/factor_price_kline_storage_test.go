@@ -63,11 +63,7 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 		"    prices: {source: kline, timeframe: 1m, field: close}\n" +
 		"    portfolio: {k: 1, long_notional: 0.5, short_notional: 0.5, mode: full}\n"
 
-	spec, err := config.LoadSpec(&config.CmdArgs{
-		NoDefault:  true,
-		DataDir:    t.TempDir(),
-		ConfigData: yamlCfg,
-	}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: yamlCfg}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

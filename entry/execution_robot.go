@@ -172,8 +172,8 @@ func legacySubscriptions(binding *FactorLiveBinding) []*series.DataSub {
 // kline/API dump (rt.Dump, exchange websocket dump) is consumed only by the
 // legacy LiveShell series handler and LiveOrderMgr, which this path does
 // not run; accepting the flag would silently write an empty file.
-func rejectExecutionDump(args *config.CmdArgs) error {
-	if args != nil && args.OutPath != "" {
+func rejectExecutionDump(opts RunOptions) error {
+	if opts.Out != "" {
 		return errors.New("--out (kline/API dump) is not supported by the execution-backed live path; remove it")
 	}
 	return nil

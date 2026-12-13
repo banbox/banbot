@@ -120,7 +120,7 @@ func (s *Handlers) getDataBacktestDraft(ctx context.Context, args dataDraftArgs)
 		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "could not read data draft configuration")
 	}
 	defer os.RemoveAll(dir)
-	spec, specErr := config.LoadSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
+	spec, specErr := config.LoadSpec(&config.LoadOptions{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
 	if specErr != nil {
 		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration")
 	}
