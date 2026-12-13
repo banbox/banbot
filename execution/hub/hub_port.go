@@ -8,45 +8,18 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-// The Hub command surface is split into capability interfaces. *Hub (the owner, keyed by AccountKey), *HubClient
-// (Unix socket) and *LocalHubPort (same process) all implement HubAccountAPI with identical signatures, so a
-// robot behaves the same over either transport and can be tested against any of them. Settle-event delivery
-// (SettlePort) differs by design: the Hub applies an envelope, a client delivers one event.
+// The capability interfaces (HubOrders, HubQueries, HubPolicies, HubPort and the keyless Orders, Query, Policy,
+// Projection of one borrowed account) are defined in execution/account, the consumer-facing boundary; biz depends
+// on them only. *Hub (the owner, keyed by AccountKey), *HubClient (Unix socket) and *LocalHubPort (same process)
+// implement HubAccountAPI with identical signatures, so a robot behaves the same over either transport. Settle-event
+// delivery (SettlePort) differs by design: the Hub applies an envelope, a client delivers one event.
 
-// HubOrders submits and reads the account's pending-order commands.
-type HubOrders interface {
-	ApplyPendingCommand(ctx context.Context, account ledger.AccountKey, command account.PendingCommand) (int64, error)
-	ApplyTimeSeriesExit(ctx context.Context, account ledger.AccountKey, command account.TimeSeriesExitCommand) ([]account.TimeSeriesExitResult, error)
-	BindTimeSeriesTakeover(ctx context.Context, account ledger.AccountKey, binding account.TimeSeriesTakeoverBinding) error
-	PendingOrders(ctx context.Context, account ledger.AccountKey) ([]ledger.PendingDefinition, error)
-}
-
-// HubQueries are the read-only account views.
-type HubQueries interface {
-	Snapshot(ctx context.Context, account ledger.AccountKey) (ledger.AccountSnapshot, error)
-	VisibleQuote(ctx context.Context, account ledger.AccountKey, instrument string) (ledger.VisibleQuote, error)
-	DefaultLimitPrice(ctx context.Context, account ledger.AccountKey, instrument string, side ledger.OrderSide, seconds int) (float64, error)
-	TimeSeriesProjection(ctx context.Context, account ledger.AccountKey, request account.TimeSeriesProjectionRequest) (account.TimeSeriesProjectionPage, error)
-	AdvanceProjection(ctx context.Context, account ledger.AccountKey, name string, through int64) error
-}
-
-// HubPolicies are the writer fencing and the account-level policies.
-type HubPolicies interface {
-	ClaimStrategyWriter(ctx context.Context, account ledger.AccountKey, request account.StrategyWriterClaim) (account.StrategyWriterLease, error)
-	WriterLease(ctx context.Context, account ledger.AccountKey, strategy ledger.StrategyID) (HubWriterLease, error)
-	SetLossStopPolicy(ctx context.Context, account ledger.AccountKey, policy store.LossStopPolicy) error
-	LossStopStatus(ctx context.Context, account ledger.AccountKey) (store.LossStopStatus, error)
-	SetAdmissionPolicy(ctx context.Context, account ledger.AccountKey, registrant string, policy store.AdmissionPolicy) error
-	AdmissionStatus(ctx context.Context, account ledger.AccountKey) (store.AdmissionStatus, error)
-}
-
-// HubPort is the robot-side command/query surface of a Hub account: exactly what biz.HubOrderMgr and
-// biz.HubAccountReader use.
-type HubPort interface {
-	HubOrders
-	HubQueries
-	HubPolicies
-}
+type (
+	HubOrders   = account.HubOrders
+	HubQueries  = account.HubQueries
+	HubPolicies = account.HubPolicies
+	HubPort     = account.HubPort
+)
 
 // HubOperations is the rest of the owner surface used by the entry hosts, the dashboard and the strategy
 // runners: registration, strategy targets and policy batches, recovery, risk and the order-halt controls.
@@ -81,6 +54,9 @@ var (
 	_ HubAccountAPI = (*Hub)(nil)
 	_ HubAccountAPI = (*HubClient)(nil)
 	_ HubAccountAPI = (*LocalHubPort)(nil)
+	_ account.HubPort = (*Hub)(nil)
+	_ account.HubPort = (*HubClient)(nil)
+	_ account.HubPort = (*LocalHubPort)(nil)
 )
 
 // LocalHubPort serves a Hub hosted in this process without a transport: a call runs the command's Hub handler
@@ -101,6 +77,15 @@ func NewLocalHubPort(hub *Hub) *LocalHubPort {
 	core := &HubCore{hub: hub}
 	return &LocalHubPort{HubClient: &HubClient{local: core}, core: core}
 }
+
+// IsNil reports a nil port (account.Nilable).
+func (p *LocalHubPort) IsNil() bool { return p == nil }
+
+// InProcess marks the port as served by a Hub of this process (account.InProcessPort).
+func (p *LocalHubPort) InProcess() {}
+
+// IsNil reports a nil client (account.Nilable).
+func (c *HubClient) IsNil() bool { return c == nil }
 
 // SetErrorObserver is the in-process counterpart of HubServer.SetErrorObserver.
 func (p *LocalHubPort) SetErrorObserver(observe func(path string, err error)) {

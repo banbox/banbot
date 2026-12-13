@@ -10,11 +10,7 @@ import (
 )
 
 // DashboardTargetPlan is the display subset of the latest accepted account plan.
-type DashboardTargetPlan struct {
-	DecisionMS     int64
-	Targets        []ledger.ExecutableTarget
-	CarriedTargets []ledger.ExecutableTarget
-}
+type DashboardTargetPlan = account.DashboardTargetPlan
 
 // DashboardStatus reads status from the account hosted by this Hub.
 func (h *Hub) DashboardStatus(ctx context.Context, key ledger.AccountKey, checkpoint int64) (account.DashboardAccountStatus, error) {
@@ -38,7 +34,7 @@ func (h *Hub) DashboardTargets(ctx context.Context, key ledger.AccountKey) (*Das
 		if err != nil {
 			return err
 		}
-		targets = &DashboardTargetPlan{plan.DecisionMS, plan.Targets, plan.CarriedTargets}
+		targets = &DashboardTargetPlan{DecisionMS: plan.DecisionMS, Targets: plan.Targets, CarriedTargets: plan.CarriedTargets}
 		return nil
 	})
 	return targets, err

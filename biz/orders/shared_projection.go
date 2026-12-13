@@ -1,6 +1,8 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -17,7 +19,6 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -34,7 +35,7 @@ type sharedFeeAllocation struct {
 // sharedProjectionCorrections resolves one bounded page of fee-only rows from the immutable native order
 // allocations. The page is discarded after replay, rather than retaining a correction map for the entire pending
 // history.
-func sharedProjectionCorrections(store *store.Store, page []store.CommittedEvent, through int64) (map[int64]sharedFeeAllocation, error) {
+func sharedProjectionCorrections(records exacct.RecordStore, page []exacct.CommittedEvent, through int64) (map[int64]sharedFeeAllocation, error) {
 	corrections := map[int64]sharedFeeAllocation{}
 	for _, event := range page {
 		if event.Checkpoint > through {
@@ -50,7 +51,7 @@ func sharedProjectionCorrections(store *store.Store, page []store.CommittedEvent
 				if err := json.Unmarshal(event.Payload, &report); err != nil {
 					return nil, err
 				}
-				stored, err := store.Order(context.Background(), report.OrderID)
+				stored, err := records.Order(context.Background(), report.OrderID)
 				if err != nil {
 					return nil, err
 				}
@@ -192,7 +193,7 @@ func (p *sharedProjectionPass) capture(s *account.SharedAccount, facadeKeys []st
 	m := p.m
 	p.reconciled = s.Reconciled()
 	var err error
-	if p.state, err = loadSharedCheckpoint(s.Store(), m.account.Context(), m.config.Version); err != nil {
+	if p.state, err = loadSharedCheckpoint(s.Records(), m.account.Context(), m.config.Version); err != nil {
 		return err
 	}
 	for _, key := range facadeKeys {
@@ -207,14 +208,14 @@ func (p *sharedProjectionPass) capture(s *account.SharedAccount, facadeKeys []st
 			}
 		}
 	}
-	if p.snapshot, err = s.Store().Snapshot(context.Background()); err != nil {
+	if p.snapshot, err = s.Records().Snapshot(context.Background()); err != nil {
 		return err
 	}
-	if p.start, err = s.Store().ProjectionCursor(context.Background(), p.name); err != nil {
+	if p.start, err = s.Records().ProjectionCursor(context.Background(), p.name); err != nil {
 		return err
 	}
 	if p.restore {
-		if err := s.Store().AdvanceProjection(context.Background(), p.name, p.snapshot.Checkpoint); err != nil {
+		if err := s.Records().AdvanceProjection(context.Background(), p.name, p.snapshot.Checkpoint); err != nil {
 			return err
 		}
 	} else if p.orderID == 0 {
@@ -244,14 +245,14 @@ func (p *sharedProjectionPass) capture(s *account.SharedAccount, facadeKeys []st
 func (p *sharedProjectionPass) scanUnread(s *account.SharedAccount) error {
 	cursor := p.start
 	for cursor < p.snapshot.Checkpoint {
-		page, err := s.Store().EventsAfter(context.Background(), cursor, sharedProjectionPage)
+		page, err := s.Records().EventsAfter(context.Background(), cursor, sharedProjectionPage)
 		if err != nil {
 			return err
 		}
 		if len(page) == 0 {
 			return errors.New("biz: committed projection page missing")
 		}
-		corrections, err := sharedProjectionCorrections(s.Store(), page, p.snapshot.Checkpoint)
+		corrections, err := sharedProjectionCorrections(s.Records(), page, p.snapshot.Checkpoint)
 		if err != nil {
 			return err
 		}
@@ -277,7 +278,7 @@ func (p *sharedProjectionPass) scanUnread(s *account.SharedAccount) error {
 // buildView renders the facade order of one checkpoint record from the lot it owns.
 func (p *sharedProjectionPass) buildView(s *account.SharedAccount, record *sharedTSOrder) (*sharedView, error) {
 	m := p.m
-	lot, err := s.Store().Lot(context.Background(), record.Strategy, record.Lot)
+	lot, err := s.Records().Lot(context.Background(), record.Strategy, record.Lot)
 	if errors.Is(err, sql.ErrNoRows) {
 		lot = ledger.VirtualLot{Instrument: m.config.Instruments[record.Symbol]}
 	} else if err != nil {
@@ -289,7 +290,7 @@ func (p *sharedProjectionPass) buildView(s *account.SharedAccount, record *share
 	if filled < 0 {
 		filled = -filled
 	}
-	entered, err := sharedEnteredSteps(s.Store(), m.account.Context(), record, m.config.Instruments[record.Symbol])
+	entered, err := sharedEnteredSteps(s.Records(), m.account.Context(), record, m.config.Instruments[record.Symbol])
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +300,7 @@ func (p *sharedProjectionPass) buildView(s *account.SharedAccount, record *share
 	od.Enter.Side = banexg.OdSideBuy
 	od.InitPrice, od.EnterAt, od.Enter.CreateAt, od.Enter.Price = record.InitPrice, record.CreatedMS, record.CreatedMS, record.Request.Limit
 	if entered > 0 {
-		if od.Enter.UpdateAt, err = sharedLotEntryTime(s.Store(), record); err != nil {
+		if od.Enter.UpdateAt, err = sharedLotEntryTime(s.Records(), record); err != nil {
 			return nil, err
 		}
 	}
@@ -446,14 +447,14 @@ func (p *sharedProjectionPass) replay() error {
 	dashboard := m.deps.Trading.DashboardStreamFor(m.deps.DefaultAccount)
 	cursor := p.start
 	for !p.restore && cursor < p.snapshot.Checkpoint {
-		var page []store.CommittedEvent
+		var page []exacct.CommittedEvent
 		var corrections map[int64]sharedFeeAllocation
 		err := m.account.WithState(func(s *account.SharedAccount) error {
 			var err error
-			if page, err = s.Store().EventsAfter(context.Background(), cursor, sharedProjectionPage); err != nil {
+			if page, err = s.Records().EventsAfter(context.Background(), cursor, sharedProjectionPage); err != nil {
 				return err
 			}
-			corrections, err = sharedProjectionCorrections(s.Store(), page, p.snapshot.Checkpoint)
+			corrections, err = sharedProjectionCorrections(s.Records(), page, p.snapshot.Checkpoint)
 			return err
 		})
 		if err != nil {
@@ -481,16 +482,16 @@ func (p *sharedProjectionPass) replay() error {
 	return nil
 }
 
-func (p *sharedProjectionPass) dispatchEvent(event store.CommittedEvent, corrections map[int64]sharedFeeAllocation) error {
+func (p *sharedProjectionPass) dispatchEvent(event exacct.CommittedEvent, corrections map[int64]sharedFeeAllocation) error {
 	switch event.Kind {
 	case "StrategyAccepted":
-		var accepted store.StrategyAcceptedEvent
+		var accepted exacct.StrategyAcceptedEvent
 		if err := json.Unmarshal(event.Payload, &accepted); err != nil {
 			return err
 		}
 		p.onAccepted(event, accepted)
 	case "OrderState":
-		var changed store.OrderStateEvent
+		var changed exacct.OrderStateEvent
 		if err := json.Unmarshal(event.Payload, &changed); err != nil {
 			return err
 		}
@@ -508,7 +509,7 @@ func (p *sharedProjectionPass) dispatchEvent(event store.CommittedEvent, correct
 	return nil
 }
 
-func (p *sharedProjectionPass) onAccepted(event store.CommittedEvent, accepted store.StrategyAcceptedEvent) {
+func (p *sharedProjectionPass) onAccepted(event exacct.CommittedEvent, accepted exacct.StrategyAcceptedEvent) {
 	for _, v := range p.views {
 		if accepted.Strategy != v.strat || string(accepted.Lot) != v.lot {
 			continue
@@ -529,7 +530,7 @@ func (p *sharedProjectionPass) onAccepted(event store.CommittedEvent, accepted s
 	}
 }
 
-func (p *sharedProjectionPass) onOrderState(event store.CommittedEvent, changed store.OrderStateEvent) {
+func (p *sharedProjectionPass) onOrderState(event exacct.CommittedEvent, changed exacct.OrderStateEvent) {
 	if changed.State != ledger.OrderAcknowledged && changed.State != ledger.OrderPartial && changed.State != ledger.OrderCanceled && changed.State != ledger.OrderRejected {
 		return
 	}
@@ -550,7 +551,7 @@ func (p *sharedProjectionPass) onOrderState(event store.CommittedEvent, changed 
 }
 
 // onFill folds one fill posting of a view's lot, then notifies the callbacks with the order as the posting left it.
-func (p *sharedProjectionPass) onFill(event store.CommittedEvent, entry ledger.LedgerEntry, v *sharedView, fee sharedFeeAllocation) {
+func (p *sharedProjectionPass) onFill(event exacct.CommittedEvent, entry ledger.LedgerEntry, v *sharedView, fee sharedFeeAllocation) {
 	od := v.od
 	leg := v.totals.fold(entry, od.Short, fee.kind)
 	if leg.Steps == 0 {
