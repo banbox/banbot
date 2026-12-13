@@ -133,22 +133,9 @@ func TestExecutionRobotEntriesWireCronsLogFileAndConfigWarning(t *testing.T) {
 	}
 }
 
-// runMixedLiveTSAccount delegates prod to the embedded TS entry (covered above)
-// and refuses every other env: the legacy LiveShell.Run it used for them
-// was removed.
-func TestMixedLiveTSAccountDelegatesToExecutionEntry(t *testing.T) {
-	fd := funcDecl(t, "mixed_factor_live.go", "runMixedLiveTSAccount")
-	if !funcCalls(fd, "runTimeSeriesExecutionAccount") || !funcCalls(fd, "unsupportedLiveEnvMessage") || funcCalls(fd, "Run") {
-		t.Fatal("runMixedLiveTSAccount must delegate prod to runTimeSeriesExecutionAccount and refuse other envs without trader.Run")
-	}
-}
-
 func TestExecutionRobotEntriesStartProfiles(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
-		{"time_series_hub.go", "runTimeSeriesHubSpec"},
-		{"time_series_execution.go", "runTimeSeriesExecution"},
-		{"factor_hub.go", "runFactorHubSpec"},
-		{"factor_live.go", "runFactorEmbeddedSpec"},
+		{"engine_live.go", "runLive"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "StartProfiles") {
 			t.Errorf("%s.%s does not start --cpu-profile/--mem-profile", e.file, e.fn)
@@ -174,7 +161,7 @@ func TestLiveServicesVerifyEmbeddedAccountsOnly(t *testing.T) {
 
 func TestExecutionLiveEntriesRejectDump(t *testing.T) {
 	for _, e := range []struct{ file, fn string }{
-		{"time_series_execution.go", "runTimeSeriesExecution"},
+		{"engine_ts.go", "PrepareLive"},
 		{"factor_live.go", "planFactorLiveRun"},
 	} {
 		if !funcCalls(funcDecl(t, e.file, e.fn), "rejectExecutionDump") {

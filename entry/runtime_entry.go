@@ -5,10 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -20,7 +20,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/opt"
@@ -516,14 +515,23 @@ func runExplicitBackTestContext(ctx context.Context, args *config.CmdArgs) *errs
 	return runExplicitBackTestSpecContext(ctx, args, spec)
 }
 
+// runExplicitBackTestSpecContext replays the RunSpec with its strategy engine (a Composite when several share
+// the run).
 func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec) *errs.Error {
-	engines := spec.Engines()
-	if slices.Contains(engines, config.EngineFactor) {
-		return unifiedFactorBacktestContext(ctx, args, spec)
+	err := runBacktestEngines(ctx, &BacktestEnv{Args: args, Spec: spec})
+	if err == nil {
+		return nil
 	}
-	if err := validateLegacyHistory(spec); err != nil {
-		return errs.New(core.ErrBadConfig, err)
+	var coded *errs.Error
+	if errors.As(err, &coded) {
+		return coded
 	}
+	return errs.NewMsg(core.ErrRunTime, "%v", err)
+}
+
+// runTimeSeriesBacktest is the time-series engine's replay: the policies run on opt.BackTest, results in the
+// output directory.
+func runTimeSeriesBacktest(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec) *errs.Error {
 	sessionArgs := args
 	if args != nil {
 		copied := *args
@@ -670,35 +678,6 @@ func runExplicitTradeContext(ctx context.Context, args *config.CmdArgs, startup 
 		return err
 	}
 	return runExplicitTradeSpecContext(ctx, args, spec, startup)
-}
-
-func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, startup live.ShellStartupFunc) *errs.Error {
-	plan, planErr := NewRunPlan(spec, CommandTrade)
-	if planErr != nil {
-		// Only an unset env reaches the generic refusal (normalized configs default to dry_run). Keep the
-		// history check first so a cold-history declaration is still reported before the refusal.
-		if spec != nil && spec.Config() != nil && spec.Config().Root.Env == "" {
-			if err := validateLegacyHistory(spec); err != nil {
-				return errs.New(core.ErrBadConfig, err)
-			}
-		}
-		return errs.NewMsg(core.ErrBadConfig, "%s", planErr.Error())
-	}
-	switch plan.Route {
-	case RouteFactor:
-		configs, buildErr := buildFactorConfigs(spec, runner.Trade)
-		if buildErr != nil {
-			return errs.New(core.ErrBadConfig, buildErr)
-		}
-		if runErr := runFactorLiveSpecWithArgs(ctx, args, spec, configs, "", os.Stdout, startup); runErr != nil {
-			return errs.New(core.ErrRunTime, runErr)
-		}
-	default:
-		if err := runTimeSeriesExecution(ctx, args, spec, startup); err != nil {
-			return errs.New(core.ErrRunTime, err)
-		}
-	}
-	return nil
 }
 
 func unsupportedLiveEnvMessage(env string) string { return config.UnsupportedLiveEnvMessage(env) }

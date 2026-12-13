@@ -78,15 +78,6 @@ const (
 	TopologyHub      Topology = "hub"
 )
 
-// Route is the live engine path a trade plan takes.
-type Route string
-
-const (
-	RouteNone       Route = ""
-	RouteFactor     Route = "factor"
-	RouteTimeSeries Route = "time-series"
-)
-
 // Services are the optional launch services of a plan.
 type Services struct {
 	// Profiles starts the CPU/memory profilers of the session.
@@ -105,11 +96,12 @@ type Services struct {
 // RunPlan is the pure description of one run, derived from a RunSpec and a command: which engines, in which mode
 // and topology, for which accounts and venues, with which services. It owns no resource.
 type RunPlan struct {
-	Command  Command
-	Profile  Profile
-	Env      string
-	Engines  []string
-	Route    Route
+	Command Command
+	Profile Profile
+	Env     string
+	Engines []string
+	// Engine names the strategy engine of a trade plan ("a+b" for a Composite); empty for the other commands.
+	Engine   string
 	Topology Topology
 	Accounts []string
 	Venues   []string
@@ -152,16 +144,15 @@ func planTrade(spec *config.RunSpec, plan RunPlan) (RunPlan, error) {
 	if err := config.ValidateLiveEnv(u.Root.Env); err != nil {
 		return RunPlan{}, err
 	}
-	switch {
-	case slices.Contains(plan.Engines, config.EngineFactor):
-		plan.Route = RouteFactor
-	case (u.Root.Env == core.RunEnvProd || u.Root.Env == core.RunEnvDryRun) && (len(u.Execution) > 0 || len(u.AccountExecution) > 0):
-		plan.Route = RouteTimeSeries
-	case u.Root.Env == core.RunEnvProd || u.Root.Env == core.RunEnvDryRun:
-		return RunPlan{}, errors.New("time-series execution: prod/dry_run requires explicit execution ledger, risk, funding and protection declarations; the legacy live sender is disabled")
-	default:
-		return RunPlan{}, errors.New(config.UnsupportedLiveEnvMessage(u.Root.Env))
+	engine, err := engineForSpec(spec)
+	if err != nil {
+		return RunPlan{}, err
 	}
+	enginePlan, err := engine.Plan(spec, CommandTrade)
+	if err != nil {
+		return RunPlan{}, err
+	}
+	plan.Engine = enginePlan.Engine
 	accounts, err := planAccounts(u)
 	if err != nil {
 		return RunPlan{}, err
