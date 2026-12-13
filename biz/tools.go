@@ -720,7 +720,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	}
 	var pairs []*orm.Instrument
 	var err *errs.Error
-	pairs, err = goods.RefreshPairList(&goods.RuntimeDeps{
+	pairs, err = goods.RefreshPairList(&goods.FilterContext{
 		Env: deps.Runtime.Env,
 	}, deps.Runtime.Clock.TimeMS())
 	if err != nil {

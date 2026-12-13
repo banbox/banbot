@@ -69,7 +69,7 @@ func TestPairRankings(t *testing.T) {
 	// The pair list is refreshed from the pair manager only: drop the static pairs from the runtime config.
 	runCfg := snapshot.View()
 	runCfg.Pairs = nil
-	deps := &goods.RuntimeDeps{
+	deps := &goods.FilterContext{
 		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols, Markets: markets, Config: config.WrapSnapshot(runCfg, snapshot.DataDir)},
 
 		ShowLog: false,

@@ -716,7 +716,7 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 // downloadRunPairs downloads the klines of the run's pairs and timeframes from the data venue of each pair.
 func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Snapshot, logger *zap.Logger) *errs.Error {
 	cfg := snapshot.View()
-	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
+	pairs, err := goods.RefreshPairList(&goods.FilterContext{
 		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSnapshot(cfg, snapshot.DataDir)},
 
 		ShowLog: true,

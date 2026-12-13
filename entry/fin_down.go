@@ -87,7 +87,7 @@ func runFinDown(ctx context.Context, args *config.CmdArgs, statements, since str
 		return err
 	}
 	defer func() { rt.Shutdown() }()
-	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
+	pairs, err := goods.RefreshPairList(&goods.FilterContext{
 		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: snapshot},
 	}, rt.Clock.TimeMS())
 	if err != nil {

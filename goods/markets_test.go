@@ -2,10 +2,11 @@ package goods
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
@@ -117,7 +118,7 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	crypto := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
 	stocks := markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, broker)
 	catalog := syncedCatalog(t, markets)
-	deps := &RuntimeDeps{
+	deps := &FilterContext{
 		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: markets},
 
 		SkippedPairs: []orm.SkippedPair{{Symbol: "OLD"}}}
@@ -158,7 +159,7 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 
 	// eachMarket runs per market on its own venue and joins in market order
 	var calls []string
-	joined, err := deps.eachMarket([]string{"AAPL", "BTC/USDT:USDT", "NVDA"}, func(scoped *RuntimeDeps, pairs []string) ([]string, *errs.Error) {
+	joined, err := deps.eachMarket([]string{"AAPL", "BTC/USDT:USDT", "NVDA"}, func(scoped *FilterContext, pairs []string) ([]string, *errs.Error) {
 		calls = append(calls, scoped.Market.Label+"@"+exg.VenueID(scoped.Exchange)+"="+strings.Join(pairs, ","))
 		return pairs[:1], nil
 	})
@@ -170,14 +171,14 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	}
 	// a market without pairs is not called
 	calls = nil
-	if _, err = deps.eachMarket([]string{"AAPL"}, func(scoped *RuntimeDeps, pairs []string) ([]string, *errs.Error) {
+	if _, err = deps.eachMarket([]string{"AAPL"}, func(scoped *FilterContext, pairs []string) ([]string, *errs.Error) {
 		calls = append(calls, scoped.Market.Label)
 		return pairs, nil
 	}); err != nil || !slices.Equal(calls, []string{"us_stock"}) {
 		t.Fatalf("eachMarket ran for %v, %v", calls, err)
 	}
 	failure := errs.NewMsg(core.ErrRunTime, "stop")
-	if _, err = deps.eachMarket([]string{"AAPL"}, func(*RuntimeDeps, []string) ([]string, *errs.Error) { return nil, failure }); err != failure {
+	if _, err = deps.eachMarket([]string{"AAPL"}, func(*FilterContext, []string) ([]string, *errs.Error) { return nil, failure }); err != failure {
 		t.Fatalf("eachMarket error = %v, want the market's error", err)
 	}
 
@@ -191,20 +192,20 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	// a pair of a market that is not part of this selection
 	only := &exg.Markets{}
 	only.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
-	_, err = (&RuntimeDeps{
+	_, err = (&FilterContext{
 		Env: &rtenv.Env{Symbols: catalog, Markets: only},
 	}).splitByMarket([]string{"BTC/USDT:USDT", "AAPL"})
 	if err == nil || err.Code != core.ErrInvalidSymbol || !strings.Contains(err.Short(), "AAPL belongs to market us_stock, which is not part of this pair selection") {
 		t.Fatalf("pair of another market = %v", err)
 	}
 	// the catalog's markets serve dependencies that name none
-	if groups, err = (&RuntimeDeps{
+	if groups, err = (&FilterContext{
 		Env: &rtenv.Env{Symbols: catalog},
 	}).splitByMarket([]string{"AAPL"}); err != nil || len(groups) != 2 || !slices.Equal(groups[1].pairs, []string{"AAPL"}) {
 		t.Fatalf("split through the catalog's markets = %+v, %v", groupsOf(groups), err)
 	}
 	// no markets anywhere
-	if _, err = (&RuntimeDeps{
+	if _, err = (&FilterContext{
 		Env: &rtenv.Env{Symbols: orm.NewCatalogWithAllocator(nil)},
 	}).splitByMarket(nil); err == nil || err.Code != core.ErrExgNotInit {
 		t.Fatalf("split without markets = %v, want ErrExgNotInit", err)

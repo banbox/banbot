@@ -1,11 +1,12 @@
 package goods
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -22,7 +23,7 @@ type fakeBars struct {
 	calls []string
 }
 
-func (f *fakeBars) load(_ *RuntimeDeps, symbols []string, tf string, num int, endMS int64, handle func(string, []*banexg.Kline)) *errs.Error {
+func (f *fakeBars) load(_ *FilterContext, symbols []string, tf string, num int, endMS int64, handle func(string, []*banexg.Kline)) *errs.Error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, tf+"x"+string(rune('0'+num)))
@@ -104,7 +105,7 @@ type uniEnv struct {
 	bars    *fakeBars
 	refs    *RefData
 	fut     *chainVenue
-	deps    *RuntimeDeps
+	deps    *FilterContext
 }
 
 func newUniEnv(t *testing.T) *uniEnv { return newUniEnvWith(t) }
@@ -131,7 +132,7 @@ func newUniEnvWith(t *testing.T, extra ...*banexg.Market) *uniEnv {
 	env.catalog = syncedCatalog(t, markets)
 	env.cfg = &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{
 		"crypto": {Venue: "binance"}, "cn_future": {Venue: "cffex"}, "us_stock": {Venue: "feed"}}}
-	env.deps = &RuntimeDeps{
+	env.deps = &FilterContext{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: env.catalog, Markets: markets, Config: config.WrapSnapshot(env.cfg, "")},
 
 		Refs: env.refs, LoadBars: env.bars.load}
@@ -531,7 +532,7 @@ func TestUniverseFutureBacktestUsesTheMasterAndBars(t *testing.T) {
 func TestUniverseCustomProducerRegistry(t *testing.T) {
 	var got []string
 	RegisterProducer("test-pick-by-day", func(args map[string]any) (Producer, *errs.Error) {
-		return producerFunc(func(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error) {
+		return producerFunc(func(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
 			got = append(got, deps.Market.Label+"@"+exg.VenueID(deps.Exchange))
 			symbols := []string{"AAPL", "MSFT"}
 			if timeMS >= 50*refDay {
@@ -573,10 +574,10 @@ func TestUniverseCustomProducerRegistry(t *testing.T) {
 	wantSet(t, "membership as a producer", entryPairs(sel, "p", "us_stock"), "TSLA")
 }
 
-type producerFunc func(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error)
+type producerFunc func(deps *FilterContext, timeMS int64) (*Production, *errs.Error)
 
 func (f producerFunc) GetName() string { return "test" }
-func (f producerFunc) Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error) {
+func (f producerFunc) Produce(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
 	return f(deps, timeMS)
 }
 
@@ -661,16 +662,16 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 	}}
 	cfg := &config.Config{BaseCurrency: "USD", StakeAmount: 1000, PairMgr: &config.PairMgrConfig{}}
 	rates := map[string]float64{"HKD/USD": 0.125}
-	deps := &RuntimeDeps{
+	deps := &FilterContext{
 		Env:      &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
 		LoadBars: bars.load,
 		FX:       func(from, to string, _ int64) (float64, bool) { r, ok := rates[from+"/"+to]; return r, ok }}
 	scoped := deps.forMarket(hkMarket)
 	rank := &VolumePairFilter{BaseFilter: BaseFilter{Name: "t", AllowEmpty: true}, TopBy: config.TopByAmount, BackPeriod: "3d", MinValue: 6_000}
-	got, err := rank.FilterRuntime(scoped, []string{"0700", "0005"}, 30*refDay)
+	got, err := rank.Apply(scoped, []string{"0700", "0005"}, 30*refDay)
 	wantPairs(t, "HK shares above 6000 USD", got, err, "0700")
 	rank.MinValue = 4_000
-	got, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay)
+	got, err = rank.Apply(scoped, []string{"0005", "0700"}, 30*refDay)
 	wantPairs(t, "HK shares above 4000 USD, ranked", got, err, "0700", "0005")
 	// the lookback is 3 trading days = 3 daily bars
 	if last := bars.calls[len(bars.calls)-1]; last != "1dx3" {
@@ -678,17 +679,17 @@ func TestTopByConvertsToTheBaseCurrency(t *testing.T) {
 	}
 	// without a rate the ranking fails loudly
 	delete(rates, "HKD/USD")
-	if _, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err == nil || !strings.Contains(err.Short(), "fx_unavailable") {
+	if _, err = rank.Apply(scoped, []string{"0005", "0700"}, 30*refDay); err == nil || !strings.Contains(err.Short(), "fx_unavailable") {
 		t.Fatalf("missing rate = %v, want fx_unavailable", err)
 	}
 	// a volume ranking counts units: no conversion, no rate needed
 	rank.TopBy, rank.MinValue = config.TopByVolume, 0
-	if got, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err != nil || len(got) != 2 {
+	if got, err = rank.Apply(scoped, []string{"0005", "0700"}, 30*refDay); err != nil || len(got) != 2 {
 		t.Fatalf("volume ranking = %v, %v", got, err)
 	}
 	// the legacy ranking (no top_by) keeps comparing amounts as they are when the rate is unknown
 	rank.TopBy = ""
-	if _, err = rank.FilterRuntime(scoped, []string{"0005", "0700"}, 30*refDay); err != nil {
+	if _, err = rank.Apply(scoped, []string{"0005", "0700"}, 30*refDay); err != nil {
 		t.Fatalf("legacy ranking without a rate = %v", err)
 	}
 }
@@ -699,7 +700,7 @@ func TestBackPeriodIsCountedInTheMarketsTradingTime(t *testing.T) {
 	stock := env.deps.forMarket(env.stocks)
 	stock.Market.AddCalendar("XNAS")
 	for _, c := range []struct {
-		deps   *RuntimeDeps
+		deps   *FilterContext
 		period string
 		tf     string
 		num    int

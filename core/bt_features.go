@@ -37,7 +37,7 @@ package core
 //	   Result.Attribution (long/short attribution) and the panel output switch
 //	9  factor Weights backtests (PIT rule): a static pool member the exchange no longer lists whose catalog identity is known
 //	   but that has no stored kline inside the backtest window (delisted before it / listed after it) is left out of the pool
-//	   for that window (WARN, goods.RuntimeDeps.SkippedPairs) instead of failing the run with InvalidSymbol; all members
+//	   for that window (WARN, goods.FilterContext.SkippedPairs) instead of failing the run with InvalidSymbol; all members
 //	   unavailable still fails; statarb legs are unchanged. Pools whose members all have data are byte-identical (v0.7.90-trend.16)
 //	10 account liquidation (wallet BOMB, charge_on_bomb off) ends EVERY backtest (plain run, optimisation trial, holdout /
 //	   full-range run) normally with exit code 0 instead of failing with "context canceled": positions are closed at the

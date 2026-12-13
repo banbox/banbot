@@ -235,7 +235,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	if err != nil {
 		return nil, nil, nil, errors.Join(err, cleanup())
 	}
-	pairDeps := &goods.RuntimeDeps{
+	pairDeps := &goods.FilterContext{
 		Env:               &rtenv.Env{Core: task.Core, Clock: task.Clock, Symbols: task.Symbols, Storage: task.Storage, Markets: task.Markets, Config: snapshot},
 		AllowRetiredPairs: weightsOnlyFactorRun(spec, configs)}
 	pairs, pairErr := goods.RefreshPairList(pairDeps, task.Clock.TimeMS())

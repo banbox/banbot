@@ -75,7 +75,7 @@ func RefreshPairs(deps *RuntimeDeps, showLog bool, timeMS int64,
 	if deps == nil || deps.Markets.Len() == 0 || deps.Symbols == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime markets and symbol state are required")
 	}
-	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
+	pairs, err := goods.RefreshPairList(&goods.FilterContext{
 		Env:     deps.Env,
 		ShowLog: showLog,
 	}, timeMS)
