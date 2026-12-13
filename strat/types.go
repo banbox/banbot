@@ -216,7 +216,24 @@ func (s *StratJob) setRuntime(rt Runtime) {
 	if s.rt != nil && *s.rt == rt {
 		return
 	}
-	s.rt = &rt
+	next := rt // allocated only when the context changed
+	s.rt = &next
+}
+
+// rebindMarket attaches the price state and market clock to the job, keeping the rest of its context. The trader
+// calls it on every bar: an unchanged context allocates nothing.
+func (s *StratJob) rebindMarket(prices *marketstate.PriceState, clock *btime.ClockState) {
+	if s == nil {
+		return
+	}
+	if s.rt != nil && s.rt.Prices == prices && s.rt.Clock == clock {
+		return
+	}
+	next := Runtime{Prices: prices, Clock: clock}
+	if cur := s.rt; cur != nil {
+		next.Host, next.Core, next.Symbols, next.Exchange = cur.Host, cur.Core, cur.Symbols, cur.Exchange
+	}
+	s.rt = &next
 }
 
 func (s *StratJob) host() Host {

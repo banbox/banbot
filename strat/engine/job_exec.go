@@ -266,13 +266,7 @@ func (e Job) HoldRollEntry(req *strat.EnterReq) { e.Eng().HoldRollEntry(req) }
 // BindRuntimeMarket attaches the runtime's price state and market clock to a job. The trader rebinds on every
 // bar: an unchanged context allocates nothing.
 func (e Job) BindRuntimeMarket(prices *marketstate.PriceState, clock *btime.ClockState) {
-	s := e.StratJob
-	if s == nil {
-		return
-	}
-	rt := s.Eng().Runtime()
-	rt.Prices, rt.Clock = prices, clock
-	s.Eng().SetRuntime(rt)
+	e.Eng().RebindMarket(prices, clock)
 }
 
 // BindRuntimeState attaches the explicit state used by strategy callbacks.

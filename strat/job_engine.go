@@ -1,6 +1,8 @@
 package strat
 
 import (
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
@@ -210,3 +212,8 @@ func (e JobEngine) BarHistory() *BarHistory { return e.job.barHistory() }
 // (strat/kit) keep their per-job state here. A job is owned by one goroutine, but mk may run twice when readers
 // race; the first stored value wins.
 func (e JobEngine) Local(key any, mk func() any) any { return e.job.local(key, mk) }
+
+// RebindMarket attaches the runtime's price state and market clock to the job; an unchanged context allocates nothing.
+func (e JobEngine) RebindMarket(prices *marketstate.PriceState, clock *btime.ClockState) {
+	e.job.rebindMarket(prices, clock)
+}
