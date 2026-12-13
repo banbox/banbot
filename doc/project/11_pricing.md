@@ -8,6 +8,12 @@
 - **不负责**：行情与数据获取、交易日历与节假日调整、浮动利率债与通胀挂钩债、含权债券与可转债、美式期权与奇异期权、波动率曲面、仓位与风控。
 - 时间一律用 `Date`（日历日，无时区）或"年"（期权）；利率一律是小数（`0.045` = 4.5%）。
 
+## 调用方
+
+- `strat/job_option_bond.go`：策略的期权/债券接口（`job.Facts().Option()`/`Bond()`/`YieldCurve`，见 04 §6c）用 `BSM`/`BSMGreeks`/`ImpliedVolBSM`/`Intrinsic`、`Bond`、`Curve`。
+- `execution/ledger/bond.go`：债券账本用 `Bond` 与 `ParseDayCount` 计算应计利息。
+- `orm/refdata/yield_curve_at.go`：按时点从收益率曲线序列构造 `Curve`（`NewCurve`）。
+
 ## 文件地图
 
 | 文件 | 作用 |
@@ -69,7 +75,7 @@
 - 零息债（`Freq=0`）：`t = YearFraction(settle, Maturity)`（`ActActICMA` 无票息期，回退 ISDA）；`t <= 1` 年用货币市场式单利 `100/(1+y*t)`，否则按年复利 `100/(1+y)^t`；
 - 净价 `CleanFromYield = 全价 − AccruedPct`。非法债券或 `settle >= Maturity` 返回 NaN。
 
-`YieldFromPrice(settle, clean)`：求使 `全价 = 净价 + AccruedPct` 的收益率；带括号区间的安全牛顿法（牛顿步越界即二分），价格误差 ≤ 1e-13（价格大于 1 时为相对值）。拒绝非正/非有限价格、`settle >= Maturity`、非法债券；价格超出可行区间返回包装了 `ErrPriceOutOfBounds` 的错误。
+`YieldFromPrice(settle, clean)`：求使 `全价 = 净价 + AccruedPct` 的收益率；带括号区间的安全牛顿法（牛顿步越界即二分），价格误差 ≤ 1e-13（价格大于 1 时为相对值），未收敛返回 `ErrNoConvergence`。拒绝非正/非有限价格、`settle >= Maturity`、非法债券；价格超出可行区间返回包装了 `ErrPriceOutOfBounds` 的错误。
 
 风险指标（基于全价，同一套惯例）：
 
