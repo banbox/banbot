@@ -523,7 +523,8 @@ func buildPlanStages(nodes []compiledNode) []planStage {
 	return stages
 }
 
-func validateNode(spec NodeSpec, count int, custom bool) error {
+// validateNodePolicies checks the declared availability/sampling contract of a node.
+func validateNodePolicies(spec NodeSpec) error {
 	if spec.Version == "" || spec.TimeFrame == "" || spec.OutputType != "float64+validity" || spec.MissingPolicy != "skip-invalid" || (spec.AvailabilityPolicy != "closed-visible" && spec.AvailabilityPolicy != "asof-latest") || !spec.Incremental {
 		return fmt.Errorf("factor: incomplete or unsupported node contract %s", spec.Operator)
 	}
@@ -543,28 +544,38 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 	if spec.RefSymbol != "" && spec.Operator != opRefField {
 		return errors.New("factor: reference symbol is only valid on ref-field")
 	}
+	return nil
+}
+
+// validateNodeKind checks the node kind against the operator's registered kind and returns the registration.
+func validateNodeKind(spec NodeSpec) (def OpDef, registered bool, err error) {
 	if spec.Kind != TS && spec.Kind != CS && spec.Kind != GROUP {
-		return errors.New("factor: invalid node kind")
+		return def, registered, errors.New("factor: invalid node kind")
 	}
 	if spec.WarmupLength < 0 || spec.StateRetention < 0 {
-		return errors.New("factor: negative warmup/retention")
+		return def, registered, errors.New("factor: negative warmup/retention")
 	}
 	expectedKind := TS
-	def, registered := opRegistry.Lookup(spec.Operator)
+	def, registered = opRegistry.Lookup(spec.Operator)
 	if registered {
 		expectedKind = def.Node
 	} else if spec.Operator == "sector-demean" || spec.Operator == "sector-zscore" || spec.Operator == "sector-rank" || spec.Operator == "sector-pct-rank" || strings.HasPrefix(spec.Operator, "quantile-group-") {
 		expectedKind = GROUP
 	}
 	if spec.Kind != expectedKind {
-		return errors.New("factor: operator node kind mismatch")
+		return def, registered, errors.New("factor: operator node kind mismatch")
 	}
 	if spec.Kind != TS && spec.ReferenceUniverse != "snapshot-reference" {
-		return errors.New("factor: undeclared reference universe")
+		return def, registered, errors.New("factor: undeclared reference universe")
 	}
 	if spec.UniverseTransitionPolicy != "continue-per-asset" {
-		return errors.New("factor: unsupported universe transition policy")
+		return def, registered, errors.New("factor: unsupported universe transition policy")
 	}
+	return def, registered, nil
+}
+
+// validateNodeParameters requires hashable, finite parameters.
+func validateNodeParameters(spec NodeSpec) error {
 	if _, err := fstore.ContentHash(spec.Parameters); err != nil {
 		return err
 	}
@@ -572,6 +583,20 @@ func validateNode(spec NodeSpec, count int, custom bool) error {
 		if numeric(value).Validity != Valid {
 			return errors.New("factor: non-finite node parameter")
 		}
+	}
+	return nil
+}
+
+func validateNode(spec NodeSpec, count int, custom bool) error {
+	if err := validateNodePolicies(spec); err != nil {
+		return err
+	}
+	def, registered, err := validateNodeKind(spec)
+	if err != nil {
+		return err
+	}
+	if err := validateNodeParameters(spec); err != nil {
+		return err
 	}
 	if custom {
 		if count == 0 {

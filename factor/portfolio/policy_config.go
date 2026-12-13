@@ -256,11 +256,39 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 		return c, errors.New("factor: policy requires positive side budget")
 	}
 	r := &c.Rebalance
+	if err := normalizeRebalance(r); err != nil {
+		return c, err
+	}
+	s := &c.Selection
+	if err := validateSelection(s); err != nil {
+		return c, err
+	}
+	h := &c.Holding
+	if err := validateHoldingConfig(h); err != nil {
+		return c, err
+	}
+	t := &c.Transition
+	if err := normalizeTransition(t, r, h); err != nil {
+		return c, err
+	}
+	a := &c.Allocation
+	if err := normalizeAllocation(a, r); err != nil {
+		return c, err
+	}
+	// Marshal rejects every NaN/Inf, including deeply nested custom values.
+	if _, err := json.Marshal(c); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+// normalizeRebalance validates the rebalance schedule and defaults an unset one to every bar.
+func normalizeRebalance(r *RebalanceConfig) error {
 	if r.EveryBars < 0 || r.Phase < 0 {
-		return c, errors.New("factor: negative rebalance interval/phase")
+		return errors.New("factor: negative rebalance interval/phase")
 	}
 	if !stats.IsFinite(r.DriftThreshold) || r.DriftThreshold < 0 || r.DriftThreshold >= 1 {
-		return c, errors.New("factor: rebalance drift_threshold must be in [0,1)")
+		return errors.New("factor: rebalance drift_threshold must be in [0,1)")
 	}
 	count := 0
 	for _, v := range []bool{r.EveryBars > 0, r.Duration != "", r.Calendar != ""} {
@@ -269,59 +297,67 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 		}
 	}
 	if count > 1 {
-		return c, errors.New("factor: rebalance bars, duration and calendar conflict")
+		return errors.New("factor: rebalance bars, duration and calendar conflict")
 	}
 	if count == 0 {
 		r.EveryBars = 1
 	}
 	if r.EveryBars > 0 && r.Phase >= r.EveryBars {
-		return c, errors.New("factor: rebalance phase outside interval")
+		return errors.New("factor: rebalance phase outside interval")
 	}
 	if err := positiveDuration(r.Duration); err != nil {
-		return c, err
+		return err
 	}
 	if r.Calendar != "" {
 		if r.Anchor != 0 || r.Phase != 0 {
-			return c, errors.New("factor: civil calendar does not use bar anchor/phase; use custom schedule")
+			return errors.New("factor: civil calendar does not use bar anchor/phase; use custom schedule")
 		}
 		if r.Calendar != "daily" && r.Calendar != "weekly" && r.Calendar != "monthly" {
-			return c, errors.New("factor: unknown calendar schedule")
+			return errors.New("factor: unknown calendar schedule")
 		}
 		if r.CalendarVersion == "" {
-			return c, errors.New("factor: calendar version required")
+			return errors.New("factor: calendar version required")
 		}
 		if r.Timezone == "" {
 			r.Timezone = "UTC"
 		}
 		if _, err := time.LoadLocation(r.Timezone); err != nil {
-			return c, err
+			return err
 		}
 	}
-	s := &c.Selection
+	return nil
+}
+
+// validateSelection validates the selector and defaults MissingScores.
+func validateSelection(s *SelectionConfig) error {
 	if s.LongK < 0 || s.ShortK < 0 || s.RetainRank < 0 || s.Dropout < 0 || s.LongQuantile < 0 || s.LongQuantile > 1 || s.ShortQuantile < 0 || s.ShortQuantile > 1 || s.LongQuantile > 0 && s.LongK > 0 || s.ShortQuantile > 0 && s.ShortK > 0 {
-		return c, errors.New("factor: invalid selector")
+		return errors.New("factor: invalid selector")
 	}
 	for _, q := range s.GroupQuota {
 		if q < 0 {
-			return c, errors.New("factor: negative group quota")
+			return errors.New("factor: negative group quota")
 		}
 	}
 	if s.MissingScores == "" {
 		s.MissingScores = "skip"
 	}
 	if s.MissingScores != "skip" && s.MissingScores != "shrink" && s.MissingScores != "cash" {
-		return c, errors.New("factor: unknown missing score behavior")
+		return errors.New("factor: unknown missing score behavior")
 	}
 	if s.LongMinScore != nil && (!stats.IsFinite(*s.LongMinScore)) {
-		return c, errors.New("factor: non-finite long_min_score")
+		return errors.New("factor: non-finite long_min_score")
 	}
 	if s.ShortMaxScore != nil && (!stats.IsFinite(*s.ShortMaxScore)) {
-		return c, errors.New("factor: non-finite short_max_score")
+		return errors.New("factor: non-finite short_max_score")
 	}
 	if s.UnfilledSlotPolicy != "" && s.UnfilledSlotPolicy != "cash" && s.UnfilledSlotPolicy != "rescale" {
-		return c, errors.New("factor: unknown unfilled slot policy")
+		return errors.New("factor: unknown unfilled slot policy")
 	}
-	h := &c.Holding
+	return nil
+}
+
+// validateHoldingConfig validates the base holding rule and every per-asset override.
+func validateHoldingConfig(h *HoldingConfig) error {
 	baseRule := HoldingRule{
 		MinBars:         h.MinBars,
 		MaxBars:         h.MaxBars,
@@ -331,14 +367,14 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 		TrailingStopPct: h.TrailingStopPct,
 	}
 	if err := validateHolding(baseRule); err != nil {
-		return c, err
+		return err
 	}
 	if h.CooldownBars < 0 || h.Adopt != "" && h.Adopt != "adopt" && h.Adopt != "reject" {
-		return c, errors.New("factor: invalid adoption/cooldown")
+		return errors.New("factor: invalid adoption/cooldown")
 	}
 	for name, override := range h.ByAsset {
 		if name == "" {
-			return c, errors.New("factor: empty asset override")
+			return errors.New("factor: empty asset override")
 		}
 		rule := baseRule
 		if override.MinBars != nil {
@@ -364,75 +400,100 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 			rule.TrailingStopPct = *override.TrailingStopPct
 		}
 		if override.MinBars != nil && override.MinDuration != nil || override.MaxBars != nil && override.MaxDuration != nil {
-			return c, errors.New("factor: asset override bars and duration conflict")
+			return errors.New("factor: asset override bars and duration conflict")
 		}
 		if err := validateHolding(rule); err != nil {
-			return c, err
+			return err
 		}
 	}
-	t := &c.Transition
+	return nil
+}
+
+// normalizeTransition validates the transition mode and defaults its fields.
+func normalizeTransition(t *TransitionConfig, r *RebalanceConfig, h *HoldingConfig) error {
 	if t.Mode == "" {
 		t.Mode = "direct"
 	}
 	if t.Mode != "linear-exit" && t.ExitSteps != 0 || t.Mode != "geometric" && (t.Ratio != 0 || t.FinalThreshold != 0) || t.Mode != "target-step" && t.Alpha != 0 || t.Mode != "cohort" && (t.PeriodBars != 0 || t.Startup != "" || t.Sizing != "" || t.EntryWindowBars != 0) {
-		return c, errors.New("factor: transition field unused by selected mode")
+		return errors.New("factor: transition field unused by selected mode")
 	}
 	if len(t.ByAsset) > 0 && t.Mode != "linear-exit" && t.Mode != "geometric" {
-		return c, errors.New("factor: per-asset transition unused by selected mode")
+		return errors.New("factor: per-asset transition unused by selected mode")
 	}
 	switch t.Mode {
 	case "direct", "cohort", "target-step":
 		if t.Basis != "" {
-			return c, errors.New("factor: transition basis unused in selected mode")
+			return errors.New("factor: transition basis unused in selected mode")
 		}
 	case "linear-exit", "geometric":
 		if t.Basis != "quantity" && t.Basis != "weight" {
-			return c, errors.New("factor: exit requires quantity or weight basis")
+			return errors.New("factor: exit requires quantity or weight basis")
 		}
 	default:
-		return c, fmt.Errorf("factor: unknown transition %s", t.Mode)
+		return fmt.Errorf("factor: unknown transition %s", t.Mode)
 	}
+	if err := validateTransitionParams(t); err != nil {
+		return err
+	}
+	if err := normalizeTransitionReselect(t); err != nil {
+		return err
+	}
+	return normalizeTransitionCohort(t, r, h)
+}
+
+// validateTransitionParams checks the per-mode numeric parameters.
+func validateTransitionParams(t *TransitionConfig) error {
 	if t.Mode == "linear-exit" && t.ExitSteps <= 0 {
-		return c, errors.New("factor: linear exit requires positive steps")
+		return errors.New("factor: linear exit requires positive steps")
 	}
 	if t.Mode == "geometric" {
 		if t.Ratio <= 0 || t.Ratio >= 1 || t.FinalThreshold <= 0 || t.FinalThreshold >= 1 {
-			return c, errors.New("factor: geometric requires ratio and terminal threshold in (0,1)")
+			return errors.New("factor: geometric requires ratio and terminal threshold in (0,1)")
 		}
 	}
 	if t.Mode == "target-step" && (t.Alpha <= 0 || t.Alpha > 1) {
-		return c, errors.New("factor: target-step alpha must be in (0,1]")
+		return errors.New("factor: target-step alpha must be in (0,1]")
 	}
 	if t.ExitSteps < 0 || t.PeriodBars < 0 || t.EntryWindowBars < 0 {
-		return c, errors.New("factor: negative transition interval")
+		return errors.New("factor: negative transition interval")
 	}
+	return nil
+}
+
+// normalizeTransitionReselect validates OnReselect and defaults it for exit modes.
+func normalizeTransitionReselect(t *TransitionConfig) error {
 	if t.Mode != "linear-exit" && t.Mode != "geometric" && t.OnReselect != "" {
-		return c, errors.New("factor: reselection field unused by selected transition")
+		return errors.New("factor: reselection field unused by selected transition")
 	}
 	if t.OnReselect == "" && (t.Mode == "linear-exit" || t.Mode == "geometric") {
 		t.OnReselect = "restore"
 	}
 	if t.OnReselect != "" && !strings.Contains("|restore|resume|finish|new-cohort|", "|"+t.OnReselect+"|") {
-		return c, errors.New("factor: invalid reselection behavior")
+		return errors.New("factor: invalid reselection behavior")
 	}
+	return nil
+}
+
+// normalizeTransitionCohort validates and defaults the cohort mode and the per-asset exit overrides.
+func normalizeTransitionCohort(t *TransitionConfig, r *RebalanceConfig, h *HoldingConfig) error {
 	if t.Mode == "cohort" {
 		if r.EveryBars <= 0 || t.PeriodBars <= 0 || t.PeriodBars%r.EveryBars != 0 {
-			return c, errors.New("factor: cohort period must be an integer multiple of every_bars")
+			return errors.New("factor: cohort period must be an integer multiple of every_bars")
 		}
 		if h.MinBars > t.PeriodBars || h.MinDuration != "" {
-			return c, errors.New("factor: cohort/minimum holding conflict")
+			return errors.New("factor: cohort/minimum holding conflict")
 		}
 		if t.Startup == "" {
 			t.Startup = "gradual"
 		}
 		if t.Startup != "gradual" && t.Startup != "seed-all" {
-			return c, errors.New("factor: invalid cohort startup")
+			return errors.New("factor: invalid cohort startup")
 		}
 		if t.Sizing == "" {
 			t.Sizing = "entry-nav"
 		}
 		if t.Sizing != "entry-nav" && t.Sizing != "current-nav" {
-			return c, errors.New("factor: invalid cohort sizing")
+			return errors.New("factor: invalid cohort sizing")
 		}
 		if t.EntryWindowBars == 0 {
 			t.EntryWindowBars = r.EveryBars
@@ -440,10 +501,14 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 	}
 	for _, v := range t.ByAsset {
 		if v.ExitSteps < 0 || v.Ratio < 0 || v.Ratio >= 1 || t.Mode != "linear-exit" && v.ExitSteps != 0 || t.Mode != "geometric" && v.Ratio != 0 {
-			return c, errors.New("factor: invalid asset exit steps")
+			return errors.New("factor: invalid asset exit steps")
 		}
 	}
-	a := &c.Allocation
+	return nil
+}
+
+// normalizeAllocation validates the allocation sizing and defaults its fields.
+func normalizeAllocation(a *AllocationConfig, r *RebalanceConfig) error {
 	if a.Method == "" {
 		a.Method = "equal"
 	}
@@ -451,55 +516,64 @@ func NormalizePortfolioPolicyConfig(c PortfolioPolicyConfig) (PortfolioPolicyCon
 		a.Method = "erc"
 	}
 	if a.VolatilityColumn != "" && strings.TrimSpace(a.VolatilityColumn) == "" || a.BetaColumn != "" && strings.TrimSpace(a.BetaColumn) == "" {
-		return c, errors.New("factor: allocation column name cannot be blank")
+		return errors.New("factor: allocation column name cannot be blank")
 	}
 	a.VolatilityColumn = strings.TrimSpace(a.VolatilityColumn)
 	a.BetaColumn = strings.TrimSpace(a.BetaColumn)
 	if a.Method != "fixed-notional" && a.FixedNotional != 0 || a.Method != "vol-target" && a.VolTarget != 0 || a.Method != "mean-variance" && a.RiskAversion != 0 {
-		return c, errors.New("factor: allocation sizing field unused by selected method")
+		return errors.New("factor: allocation sizing field unused by selected method")
 	}
 	if a.RiskWindow < 0 || a.RiskWindow == 1 || a.RiskWindow > 10000 {
-		return c, errors.New("factor: invalid allocation risk_window")
+		return errors.New("factor: invalid allocation risk_window")
 	}
 	if !stats.IsFinite(a.Shrinkage) || a.Shrinkage < 0 || a.Shrinkage > 1 {
-		return c, errors.New("factor: invalid allocation shrinkage")
+		return errors.New("factor: invalid allocation shrinkage")
 	}
 	if !stats.IsFinite(a.RiskAversion) || a.RiskAversion < 0 {
-		return c, errors.New("factor: invalid allocation risk_aversion")
+		return errors.New("factor: invalid allocation risk_aversion")
 	}
+	if err := validateAllocationMethod(a); err != nil {
+		return err
+	}
+	return validateAllocationLimits(a, r)
+}
+
+// validateAllocationMethod checks the allocation method and its required sizing field.
+func validateAllocationMethod(a *AllocationConfig) error {
 	switch a.Method {
 	case "equal", "score", "inverse-volatility", "erc", "hrp", "min-variance", "mean-variance":
 	case "fixed-notional":
 		if a.FixedNotional <= 0 {
-			return c, errors.New("factor: fixed notional must be positive")
+			return errors.New("factor: fixed notional must be positive")
 		}
 	case "vol-target":
 		if a.VolTarget <= 0 {
-			return c, errors.New("factor: vol target must be positive")
+			return errors.New("factor: vol target must be positive")
 		}
 	default:
-		return c, errors.New("factor: unknown allocation method")
+		return errors.New("factor: unknown allocation method")
 	}
+	return nil
+}
+
+// validateAllocationLimits checks the allocation constraints and reconciles the drift threshold.
+func validateAllocationLimits(a *AllocationConfig, r *RebalanceConfig) error {
 	if a.ReserveRatio < 0 || a.ReserveRatio >= 1 || a.AssetCap < 0 || a.TurnoverLimit < 0 || a.NetCap < 0 || a.BetaCap < 0 {
-		return c, errors.New("factor: invalid allocation constraints")
+		return errors.New("factor: invalid allocation constraints")
 	}
 	if !stats.IsFinite(a.DriftThreshold) || a.DriftThreshold < 0 || a.DriftThreshold >= 1 {
-		return c, errors.New("factor: allocation drift_threshold must be in [0,1)")
+		return errors.New("factor: allocation drift_threshold must be in [0,1)")
 	}
 	if r.DriftThreshold > 0 && a.DriftThreshold > 0 && r.DriftThreshold != a.DriftThreshold {
-		return c, errors.New("factor: conflicting rebalance and allocation drift_threshold")
+		return errors.New("factor: conflicting rebalance and allocation drift_threshold")
 	}
 	if a.DriftThreshold == 0 && r.DriftThreshold > 0 {
 		a.DriftThreshold = r.DriftThreshold
 	}
 	for _, v := range a.GroupCaps {
 		if v < 0 {
-			return c, errors.New("factor: negative group cap")
+			return errors.New("factor: negative group cap")
 		}
 	}
-	// Marshal rejects every NaN/Inf, including deeply nested custom values.
-	if _, err := json.Marshal(c); err != nil {
-		return c, err
-	}
-	return c, nil
+	return nil
 }

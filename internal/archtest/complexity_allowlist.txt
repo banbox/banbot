@@ -36,42 +36,6 @@ execution/store/store.go Store.PrepareOrder 66  # pending cleanup: tree is being
 execution/store/store_events.go Store.ApplyBookEvent 53  # pending cleanup: tree is being restructured, split after its package work lands
 execution/venue/banexg_instrument.go InstrumentFromBanexgMarket 42  # backlog: sequential validation/normalisation; split into named stages when next touched
 execution/venue/market_stream.go StartBanexgMarketStream 46  # backlog: sequential validation/normalisation; split into named stages when next touched
-factor/account/account_policy_sink.go AccountSink.AcceptProposal 93  # pending cleanup: tree is being restructured, split after its package work lands
-factor/account/account_sink.go AccountSink.ProcessSnapshot 64  # pending cleanup: tree is being restructured, split after its package work lands
-factor/core/batch.go Plan.BatchWith 41  # pending cleanup: tree is being restructured, split after its package work lands
-factor/core/dag.go validateNode 58  # pending cleanup: tree is being restructured, split after its package work lands
-factor/core/operators.go crossSection 59  # pending cleanup: tree is being restructured, split after its package work lands
-factor/core/rolling.go evalRolling1 51  # pending cleanup: tree is being restructured, split after its package work lands
-factor/core/session.go Session.evaluate 51  # pending cleanup: tree is being restructured, split after its package work lands
-factor/core/snapshot.go Freeze 57  # pending cleanup: tree is being restructured, split after its package work lands
-factor/expr/side.go compiler.sideCall 46  # pending cleanup: tree is being restructured, split after its package work lands
-factor/inputs/universe_rolling.go NormalizeRollingUniverseConfig 75  # pending cleanup: tree is being restructured, split after its package work lands
-factor/portfolio/policy_cohort.go LifecyclePolicy.proposeCohort 82  # pending cleanup: tree is being restructured, split after its package work lands
-factor/portfolio/policy_cohort.go ReconcileCohortContributions 62  # pending cleanup: tree is being restructured, split after its package work lands
-factor/portfolio/policy_config.go NormalizePortfolioPolicyConfig 177  # pending cleanup: tree is being restructured, split after its package work lands
-factor/portfolio/policy_selection.go SelectPortfolioScoreCooldown 54  # pending cleanup: tree is being restructured, split after its package work lands
-factor/portfolio/policy_selector.go LifecyclePolicy.applyRetention 51  # pending cleanup: tree is being restructured, split after its package work lands
-factor/portfolio/policy_transition.go lifeRound.applyHolding 45  # pending cleanup: tree is being restructured, split after its package work lands
-factor/portfolio/portfolio.go TopBottomKDynamic 77  # pending cleanup: tree is being restructured, split after its package work lands
-factor/research/diagnostics.go Evaluate 59  # pending cleanup: tree is being restructured, split after its package work lands
-factor/research/experiment.go SelectParameters 51  # pending cleanup: tree is being restructured, split after its package work lands
-factor/research/manifest.go BuildManifest 42  # pending cleanup: tree is being restructured, split after its package work lands
-factor/runner/engine.go replayRun.reducePIT 43  # pending cleanup: tree is being restructured, split after its package work lands
-factor/runner/live.go Live.Warmup 46  # pending cleanup: tree is being restructured, split after its package work lands
-factor/runner/policy_scope.go Live.RetainPolicyScope 71  # pending cleanup: tree is being restructured, split after its package work lands
-factor/runner/risk_builder.go Registry.RegisterRiskPortfolioBuilder 47  # pending cleanup: tree is being restructured, split after its package work lands
-factor/runner/validate.go ResolveDecisionPortfolio 52  # pending cleanup: tree is being restructured, split after its package work lands
-factor/stat/copula.go CopulaTrader.Step 60  # pending cleanup: tree is being restructured, split after its package work lands
-factor/stat/forest.go trainAFMLForest 59  # pending cleanup: tree is being restructured, split after its package work lands
-factor/stat/johansen.go Johansen 52  # pending cleanup: tree is being restructured, split after its package work lands
-factor/strategies/statarb/baskets.go newTrackedBasketsBuilder 101  # pending cleanup: tree is being restructured, split after its package work lands
-factor/strategies/statarb/baskets.go normalizeBasketsSpec 51  # pending cleanup: tree is being restructured, split after its package work lands
-factor/strategies/statarb/pairs.go checkPairEntryAllowed 66  # pending cleanup: tree is being restructured, split after its package work lands
-factor/strategies/statarb/pairs.go newTrackedPairsBuilderWithSpots 77  # pending cleanup: tree is being restructured, split after its package work lands
-factor/strategies/statarb/pca_statarb.go newResidualStatArbBuilder 108  # pending cleanup: tree is being restructured, split after its package work lands
-factor/strategies/statarb/pca_statarb.go normalizeResidualStatArbSpec 53  # pending cleanup: tree is being restructured, split after its package work lands
-factor/strategies/statarb/rolling_pairs.go newTrackedRollingPairsBuilder 125  # pending cleanup: tree is being restructured, split after its package work lands
-factor/strategies/statarb/rolling_pairs.go normalizeRollingPairsSpec 48  # pending cleanup: tree is being restructured, split after its package work lands
 goods/filter_stat.go CorrelationFilter.filter 44  # backlog: sequential validation/normalisation; split into named stages when next touched
 lab/afml/afml_bagging.go TrainSequentialBaggedClassifier 52  # backlog: sequential validation/normalisation; split into named stages when next touched
 lab/afml/afml_calendar_labels.go CalendarBarrierLabels 43  # backlog: sequential validation/normalisation; split into named stages when next touched
@@ -92,9 +56,6 @@ lab/chan/factor_analysis.go FitFactorAnalysis 50  # backlog: sequential validati
 opt/curves.go calcBtResultWithDeps 42  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/tool_btfactors.go btFactorsWithReportDeps 43  # backlog: sequential validation/normalisation; split into named stages when next touched
 opt/tool_compare_orders.go compareExgBTOrders 49  # backlog: sequential validation/normalisation; split into named stages when next touched
-quant/risk/hrp.go HierarchicalRiskParity 42  # backlog: sequential validation/normalisation; split into named stages when next touched
-quant/risk/minvar.go LongOnlyMinVariance 45  # backlog: sequential validation/normalisation; split into named stages when next touched
-quant/risk/optimize.go Optimize 84  # backlog: sequential validation/normalisation; split into named stages when next touched
 research/matrix.go Run.advance 45  # backlog: sequential validation/normalisation; split into named stages when next touched
 research/rating.go grade 48  # backlog: sequential validation/normalisation; split into named stages when next touched
 rule/ruleset.go validate 46  # backlog: sequential validation/normalisation; split into named stages when next touched

@@ -145,15 +145,35 @@ func Freeze(spec SnapshotSpec, records []fstore.VersionRecord, requirements []Re
 		}
 	}
 	snapshot := &Snapshot{spec: spec, rows: make(map[StreamKey]fstore.VersionRecord), symbolSIDs: symbolSIDs}
+	if err := snapshot.selectRows(records, asofBarKeys); err != nil {
+		return nil, err
+	}
+	if err := snapshot.classify(requirements); err != nil {
+		return nil, err
+	}
+	snapshot.id, err = fstore.ContentHash(struct {
+		Spec         SnapshotSpec
+		Rows         map[StreamKey]fstore.VersionRecord
+		Requirements []Requirement
+	}{spec, snapshot.rows, slices.Clone(requirements)})
+	if err != nil {
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+// selectRows keeps, per stream, the newest visible revision of every record, rejecting conflicting duplicates.
+func (snapshot *Snapshot) selectRows(records []fstore.VersionRecord, asofBarKeys map[StreamKey]bool) error {
+	spec := snapshot.spec
 	for _, row := range records {
 		if row.Series.TimeFrame == "" || row.Series.Sid <= 0 || row.Revision == 0 {
-			return nil, errors.New("factor: invalid snapshot stream identity; non-periodic sources must declare timeframe=event")
+			return errors.New("factor: invalid snapshot stream identity; non-periodic sources must declare timeframe=event")
 		}
 		if row.EventTime > spec.GridTime || row.AvailableAt > spec.DecisionTime || (spec.ReplayTime != 0 && row.IngestedAt > spec.ReplayTime) {
 			continue
 		}
 		if row.SourceVersion != spec.SourceVersions[row.Series.Source] || spec.Schemas[row.Series.Source] == "" {
-			return nil, fmt.Errorf("factor: undeclared source/schema version %s", row.Series.Source)
+			return fmt.Errorf("factor: undeclared source/schema version %s", row.Series.Source)
 		}
 		key := StreamKey{row.Series.Sid, row.Series.Source, row.Series.TimeFrame}
 		if asofBarKeys[key] && isUnclosedAsOfBar(row, spec.GridTime) {
@@ -165,32 +185,38 @@ func Freeze(spec SnapshotSpec, records []fstore.VersionRecord, requirements []Re
 		}
 		copy, err := fstore.CloneRecord(row)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if exists && previous.EventTime == row.EventTime && previous.Revision == row.Revision {
 			a, err := fstore.ContentHash(previous)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			b, err := fstore.ContentHash(copy)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if a != b {
-				return nil, errors.New("factor: conflicting snapshot revision")
+				return errors.New("factor: conflicting snapshot revision")
 			}
 		}
 		snapshot.rows[key] = copy
 	}
+	return nil
+}
+
+// classify compares the selected rows with the requirements and fills the readiness status.
+func (snapshot *Snapshot) classify(requirements []Requirement) error {
+	spec := snapshot.spec
 	expected := make(map[StreamKey]bool)
 	sourceSet := make(map[string]bool)
 	for _, required := range requirements {
 		if required.SID <= 0 || required.Source == "" || required.TimeFrame == "" || required.EventTime > spec.GridTime || required.MaxAge < 0 {
-			return nil, errors.New("factor: invalid barrier requirement")
+			return errors.New("factor: invalid barrier requirement")
 		}
 		key := StreamKey{required.SID, required.Source, required.TimeFrame}
 		if expected[key] {
-			return nil, errors.New("factor: duplicate snapshot requirement")
+			return errors.New("factor: duplicate snapshot requirement")
 		}
 		expected[key] = true
 		sourceSet[required.Source] = true
@@ -218,15 +244,7 @@ func Freeze(spec SnapshotSpec, records []fstore.VersionRecord, requirements []Re
 	sortStreams(snapshot.status.Arrived)
 	sortStreams(snapshot.status.Invalid)
 	snapshot.status.Ready = len(requirements) > 0 && len(snapshot.status.Expected) == len(snapshot.status.Arrived) && len(snapshot.status.Invalid) == 0
-	snapshot.id, err = fstore.ContentHash(struct {
-		Spec         SnapshotSpec
-		Rows         map[StreamKey]fstore.VersionRecord
-		Requirements []Requirement
-	}{spec, snapshot.rows, slices.Clone(requirements)})
-	if err != nil {
-		return nil, err
-	}
-	return snapshot, nil
+	return nil
 }
 
 func sortStreams(keys []StreamKey) {
