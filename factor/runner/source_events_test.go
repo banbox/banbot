@@ -8,13 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
-func eventClockConfig(t *testing.T, rows []factor.VersionRecord) Config {
+func eventClockConfig(t *testing.T, rows []fstore.VersionRecord) Config {
 	t.Helper()
 	c := archiveConfig(t, false)
 	c.Mode = Weights
@@ -28,11 +29,11 @@ func eventClockConfig(t *testing.T, rows []factor.VersionRecord) Config {
 	c.Factor.Source = "signal"
 	c.Factor.TimeFrame = "event"
 	c.Factor.Field = "close"
-	c.Snapshot.Universe = factor.Universe{Version: "events", Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}, Tracked: []int32{1, 2}, Evaluation: []int32{1, 2}, Static: true}
+	c.Snapshot.Universe = fcore.Universe{Version: "events", Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}, Tracked: []int32{1, 2}, Evaluation: []int32{1, 2}, Static: true}
 	c.Snapshot.Schemas["signal"] = "s1"
 	c.Snapshot.SourceVersions["signal"] = "v1"
 	var err error
-	c.Plan, err = factor.New().Add("close", factor.Field("signal", "close", "event")).Compile()
+	c.Plan, err = fcore.New().Add("close", fcore.Field("signal", "close", "event")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func eventClockConfig(t *testing.T, rows []factor.VersionRecord) Config {
 	c.Manifest.Portfolio.K = 1
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Labels = nil
-	store, err := factor.NewVersionStore(100)
+	store, err := fstore.NewVersionStore(100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,13 +58,13 @@ func eventClockConfig(t *testing.T, rows []factor.VersionRecord) Config {
 	return c
 }
 
-func clockRow(source string, sid int32, event, published, received int64, closed bool) factor.VersionRecord {
+func clockRow(source string, sid int32, event, published, received int64, closed bool) fstore.VersionRecord {
 	values := map[string]any{"close": float64(sid), "price": 100 + float64(sid), "custom": int64(1<<53 + 1), "null": nil}
-	return factor.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: "event", Sid: sid, TimeMS: event, EndMS: event, Closed: closed, Values: values}, EventTime: event, AvailableAt: published, IngestedAt: received, Revision: 1, SourceVersion: "v1"}
+	return fstore.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: "event", Sid: sid, TimeMS: event, EndMS: event, Closed: closed, Values: values}, EventTime: event, AvailableAt: published, IngestedAt: received, Revision: 1, SourceVersion: "v1"}
 }
 
 func TestSourceEventClockIrregularPITAndPendingExecution(t *testing.T) {
-	var rows []factor.VersionRecord
+	var rows []fstore.VersionRecord
 	for _, sid := range []int32{1, 2} {
 		for _, clocks := range [][3]int64{{100, 102, 110}, {175, 180, 185}, {275, 280, 289}} {
 			rows = append(rows, clockRow("signal", sid, clocks[0], clocks[1], clocks[2], true))
@@ -111,7 +112,7 @@ func TestSourceEventClockIrregularPITAndPendingExecution(t *testing.T) {
 }
 
 func TestSourceEventClockIncompleteSIDBarrierRetriesSameGrid(t *testing.T) {
-	rows := []factor.VersionRecord{clockRow("signal", 1, 100, 110, 110, true), clockRow("signal", 2, 100, 113, 113, true), clockRow("signal", 1, 175, 180, 180, true), clockRow("signal", 2, 275, 280, 280, true)}
+	rows := []fstore.VersionRecord{clockRow("signal", 1, 100, 110, 110, true), clockRow("signal", 2, 100, 113, 113, true), clockRow("signal", 1, 175, 180, 180, true), clockRow("signal", 2, 275, 280, 280, true)}
 	c := eventClockConfig(t, rows)
 	out := &parityOutput{capture: capture{targets: map[int64]map[int32]float64{}}}
 	r, err := Run(context.Background(), c, nil, out)
@@ -129,11 +130,11 @@ func TestSourceEventClockIncompleteSIDBarrierRetriesSameGrid(t *testing.T) {
 func TestSourceEventClockRejectsAmbiguousAndBackdatedCompletedGrid(t *testing.T) {
 	for _, test := range []struct {
 		name    string
-		rows    []factor.VersionRecord
+		rows    []fstore.VersionRecord
 		message string
 	}{
-		{"ambiguous", []factor.VersionRecord{clockRow("signal", 1, 100, 190, 190, true), clockRow("signal", 2, 175, 190, 190, true)}, "ambiguous source decision batch"},
-		{"backwards", []factor.VersionRecord{clockRow("signal", 1, 175, 180, 180, true), clockRow("signal", 2, 175, 180, 180, true), clockRow("signal", 1, 100, 190, 190, true)}, "moved backwards"},
+		{"ambiguous", []fstore.VersionRecord{clockRow("signal", 1, 100, 190, 190, true), clockRow("signal", 2, 175, 190, 190, true)}, "ambiguous source decision batch"},
+		{"backwards", []fstore.VersionRecord{clockRow("signal", 1, 175, 180, 180, true), clockRow("signal", 2, 175, 180, 180, true), clockRow("signal", 1, 100, 190, 190, true)}, "moved backwards"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := eventClockConfig(t, test.rows)
@@ -145,7 +146,7 @@ func TestSourceEventClockRejectsAmbiguousAndBackdatedCompletedGrid(t *testing.T)
 }
 
 func TestSourceEventClockConfigurationAndIdentitySeparation(t *testing.T) {
-	c := eventClockConfig(t, []factor.VersionRecord{clockRow("signal", 1, 100, 100, 100, true)})
+	c := eventClockConfig(t, []fstore.VersionRecord{clockRow("signal", 1, 100, 100, 100, true)})
 	if err := ValidateReplayConfig(c, true); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +205,7 @@ func TestSourceDecisionGridIgnoresNonDecisionBatchesAndRejectsUnreceivedRecord(t
 	c := Config{}
 	c.Factor.Source = "signal"
 	c.Factor.TimeFrame = "event"
-	rows := []factor.VersionRecord{clockRow("tick", 1, 100, 100, 100, true), clockRow("funding", 1, 100, 100, 100, true), clockRow("option-expiry", 1, 100, 100, 100, true), clockRow("signal", 1, 100, 100, 100, false)}
+	rows := []fstore.VersionRecord{clockRow("tick", 1, 100, 100, 100, true), clockRow("funding", 1, 100, 100, 100, true), clockRow("option-expiry", 1, 100, 100, 100, true), clockRow("signal", 1, 100, 100, 100, false)}
 	otherTimeFrame := clockRow("signal", 1, 100, 100, 100, true)
 	otherTimeFrame.Series.TimeFrame = "1h"
 	rows = append(rows, otherTimeFrame)
@@ -231,7 +232,7 @@ func (s *sourceClockQuoteWitness) ObserveQuote(ctx context.Context, sid int32, q
 }
 
 func TestSourceEventClockLateWarmupDoesNotSuppressCurrentQuotes(t *testing.T) {
-	var rows []factor.VersionRecord
+	var rows []fstore.VersionRecord
 	for _, sid := range []int32{1, 2} {
 		rows = append(rows, clockRow("signal", sid, 100, 160, 160, true), clockRow("tick", sid, 160, 160, 160, true), clockRow("signal", sid, 175, 185, 185, true), clockRow("tick", sid, 187, 187, 187, true))
 	}

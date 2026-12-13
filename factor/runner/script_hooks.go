@@ -19,7 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -458,7 +459,7 @@ func registerScriptPairs[S pairsSpecLike](rg *Registry, base string, ref ScriptR
 // scriptPortfolioInput freezes one decision for the script. Values keep the
 // factor Validity semantics: values[col][symbol] is a number only when the
 // cell is valid, otherwise null, and validity[col][symbol] names the reason.
-func scriptPortfolioInput(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, names map[int32]string) (map[string]any, error) {
+func scriptPortfolioInput(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, names map[int32]string) (map[string]any, error) {
 	symbols := func(sids []int32, what string) ([]any, error) {
 		out := make([]any, 0, len(sids))
 		for _, sid := range sids {
@@ -493,7 +494,7 @@ func scriptPortfolioInput(frame factor.Frame, universe factor.Universe, spec fac
 				continue // frame-only identity not part of the run's symbol map
 			}
 			vs[sym], ls[sym] = nil, n.Validity.String()
-			if n.Validity == factor.Valid {
+			if n.Validity == fcore.Valid {
 				vs[sym] = finiteOrNil(n.Value)
 			}
 		}
@@ -512,7 +513,7 @@ type scriptPortfolioOutput struct {
 
 // parseScriptWeights validates {weights:{symbol:number}} against the frozen
 // universe and the declared exposure bounds.
-func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]int32, opts ScriptHookOptions, mode factor.PortfolioMode) (map[int32]float64, error) {
+func parseScriptWeights(raw any, universe fcore.Universe, bySymbol map[string]int32, opts ScriptHookOptions, mode fportfolio.PortfolioMode) (map[int32]float64, error) {
 	enc, err := json.Marshal(raw)
 	if err != nil {
 		return nil, fmt.Errorf("script output is not finite JSON: %w", err)
@@ -550,7 +551,7 @@ func parseScriptWeights(raw any, universe factor.Universe, bySymbol map[string]i
 		case math.Abs(*w) > opts.maxWeight()+1e-12:
 			return nil, fmt.Errorf("|weight| of %q is %g, above max_weight %g", s, *w, opts.maxWeight())
 		}
-		if *w == 0 && mode != factor.Patch {
+		if *w == 0 && mode != fportfolio.Patch {
 			continue
 		}
 		targets[sid] = *w
@@ -602,8 +603,8 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 				}
 			}
 		}
-		return func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
-			fail := func(err error) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+		return func(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+			fail := func(err error) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 				audit.record(false, &ScriptHookEvent{spec.DecisionTime, name, "error", err.Error(), "fail"})
 				return nil, nil, fmt.Errorf("runner: script portfolio %s: %w", name, err)
 			}
@@ -622,9 +623,9 @@ func (rg *Registry) RegisterScriptPortfolio(ref ScriptRef, opts ScriptHookOption
 			if err != nil {
 				return fail(err)
 			}
-			diag := []factor.Diagnostic{{Code: "script-portfolio-v1", Detail: fmt.Sprintf("script=%s hash=%s identity=%s", ref.Name, ref.Hash, identity)}}
+			diag := []fportfolio.Diagnostic{{Code: "script-portfolio-v1", Detail: fmt.Sprintf("script=%s hash=%s identity=%s", ref.Name, ref.Hash, identity)}}
 			spec.Diagnostics = append(spec.Diagnostics, diag...)
-			target, err := factor.NewTargetPortfolio(spec, targets)
+			target, err := fportfolio.NewTargetPortfolio(spec, targets)
 			if err != nil {
 				return fail(err)
 			}

@@ -10,8 +10,9 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
@@ -48,8 +49,8 @@ type AccountSink struct {
 	DriftThreshold                  float64
 	observed                        map[string]ledger.VisibleQuote
 	marks                           map[string]dnum.Dec
-	previous                        *factor.TargetPortfolio
-	previousAllocation              *factor.PortfolioTarget
+	previous                        *fportfolio.TargetPortfolio
+	previousAllocation              *fportfolio.PortfolioTarget
 	acceptedPolicy                  map[string]accountAcceptedProposal
 	acceptedPolicyOrder             []string
 	paperMarket                     *paperMarket
@@ -170,7 +171,7 @@ func (s *AccountSink) StrategyState(ctx context.Context, now int64) (backtest.St
 	}
 	return state, nil
 }
-func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortfolio, quotes map[int32]backtest.Quote, now int64) error {
+func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *fportfolio.TargetPortfolio, quotes map[int32]backtest.Quote, now int64) error {
 	if p == nil {
 		return errors.New("runner: nil target portfolio")
 	}
@@ -198,12 +199,12 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 		return err
 	}
 	targetsToExecute := effective
-	if sp.Mode == factor.Patch {
+	if sp.Mode == fportfolio.Patch {
 		// Carry omitted absolute targets below; never resize them using this budget.
 		targetsToExecute = p.Targets()
 	}
 	request := account.StrategyRebalance{Strategy: ledger.StrategyID(s.StrategyID), PlanID: p.ID(), DecisionMS: now, ExpiresMS: sp.ExpireAt, Mode: account.StrategyTargetsFull}
-	if sp.Mode == factor.Patch {
+	if sp.Mode == fportfolio.Patch {
 		request.Mode = account.StrategyTargetsPatch
 	}
 	sids := make([]int32, 0, len(targetsToExecute))
@@ -294,7 +295,7 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 		}
 		request.Requests = append(request.Requests, ledger.InstrumentRebalance{Instrument: i, Targets: []ledger.ExecutableTarget{{Strategy: ledger.StrategyID(s.StrategyID), Lot: ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid)), SignedSteps: steps}}, Quote: visible})
 	}
-	next, err := factor.NewTargetPortfolio(sp, effective)
+	next, err := fportfolio.NewTargetPortfolio(sp, effective)
 	if err != nil {
 		return err
 	}
@@ -383,7 +384,7 @@ func (s *AccountSink) ObserveFunding(ctx context.Context, f backtest.Funding, no
 
 // ObserveFundingRecord retains the venue's actual cash delta and settlement
 // identity. Decimal strings cross the source boundary without float rounding.
-func (s *AccountSink) ObserveFundingRecord(ctx context.Context, r factor.VersionRecord, now int64) error {
+func (s *AccountSink) ObserveFundingRecord(ctx context.Context, r fstore.VersionRecord, now int64) error {
 	if s.Application != nil {
 		return errors.New("runner: authoritative funding is owned by the execution hub")
 	}

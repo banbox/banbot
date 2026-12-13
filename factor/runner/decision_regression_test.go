@@ -8,8 +8,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -20,21 +21,21 @@ func TestArchiveLiveRecursiveDecisionParityAcrossChunks(t *testing.T) {
 	c.Manifest.Portfolio.K = 1
 	c.MaxPending = 10
 	c.Snapshot.ReplayTime = 1
-	c.Snapshot.Universe = factor.Universe{Version: "recursive", Static: true, Investable: []int32{1, 2, 3}, Reference: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}, Tracked: []int32{1, 2, 3}, Evaluation: []int32{1, 2, 3}}
+	c.Snapshot.Universe = fcore.Universe{Version: "recursive", Static: true, Investable: []int32{1, 2, 3}, Reference: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}, Tracked: []int32{1, 2, 3}, Evaluation: []int32{1, 2, 3}}
 	var err error
-	c.Plan, err = factor.New().Add("recursive", factor.EMA(factor.Return(factor.Field("kline", "close", "1h"), 1), 3)).Compile()
+	c.Plan, err = fcore.New().Add("recursive", fcore.EMA(fcore.Return(fcore.Field("kline", "close", "1h"), 1), 3)).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"recursive"}, Weights: map[string]float64{"recursive": 1}}
 	c.Chunks = nil
-	var rows []factor.VersionRecord
+	var rows []fstore.VersionRecord
 	for chunk := 0; chunk < 3; chunk++ {
-		store, _ := factor.NewVersionStore(6)
+		store, _ := fstore.NewVersionStore(6)
 		for bar := chunk*2 + 1; bar <= chunk*2+2; bar++ {
 			at := int64(bar) * c.DecisionInterval
 			for _, sid := range c.Snapshot.Universe.Investable {
-				row := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, EndMS: at, Closed: true, Values: map[string]any{"close": 100 + float64(bar*bar)*float64(sid), "custom": int64(1<<53 + bar), "nullable": nil}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}
+				row := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, EndMS: at, Closed: true, Values: map[string]any{"close": 100 + float64(bar*bar)*float64(sid), "custom": int64(1<<53 + bar), "nullable": nil}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}
 				if err := store.Put(row); err != nil {
 					t.Fatal(err)
 				}
@@ -101,7 +102,7 @@ func TestLiveRecordRetentionOwnsTypedValues(t *testing.T) {
 			defer live.Stop()
 			var typedNull *int64
 			nested := map[string]any{"items": []int64{1<<53 + 7}, "name": "asset", "enabled": true}
-			row := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: 1, EndMS: 3600000, Closed: true, Values: map[string]any{"close": 100.0, "large": int64(1<<53 + 7), "nested": nested, "null": nil, "typedNull": typedNull}}, EventTime: 3600000, AvailableAt: 3600000, IngestedAt: 3600000, Revision: 1, SourceVersion: "v1"}
+			row := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: 1, EndMS: 3600000, Closed: true, Values: map[string]any{"close": 100.0, "large": int64(1<<53 + 7), "nested": nested, "null": nil, "typedNull": typedNull}}, EventTime: 3600000, AvailableAt: 3600000, IngestedAt: 3600000, Revision: 1, SourceVersion: "v1"}
 			if warmup {
 				err = live.Warmup(context.Background(), row)
 			} else {
@@ -113,7 +114,7 @@ func TestLiveRecordRetentionOwnsTypedValues(t *testing.T) {
 			nested["items"].([]int64)[0] = 0
 			row.Series.Values["large"] = float64(0)
 			delete(row.Series.Values, "null")
-			key := factor.StreamKey{SID: 1, Source: "kline", TimeFrame: "1h"}
+			key := fcore.StreamKey{SID: 1, Source: "kline", TimeFrame: "1h"}
 			stored := live.rows[key]
 			if warmup {
 				stored = live.warmRows[key][0]
@@ -138,7 +139,7 @@ func TestLiveDecisionCompletionAndExpiryKeepPublicationSemantics(t *testing.T) {
 			c := archiveConfig(t, false)
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
 			c.Manifest.Portfolio.K = 1
-			c.Snapshot.Universe = factor.Universe{Version: "completion", Static: true, Investable: []int32{1, 2, 3}, Reference: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}}
+			c.Snapshot.Universe = fcore.Universe{Version: "completion", Static: true, Investable: []int32{1, 2, 3}, Reference: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}}
 			const grid int64 = 3600000
 			clock := grid + 1
 			completed := grid + 4
@@ -146,12 +147,12 @@ func TestLiveDecisionCompletionAndExpiryKeepPublicationSemantics(t *testing.T) {
 				completed = grid + c.ExpiryMS
 			}
 			// The callback emulates computation consuming real decision-clock time.
-			node := factor.Custom("completion-test", []*factor.Node{factor.Field("kline", "close", "1h")}, func(values []factor.Numeric) factor.Numeric {
+			node := fcore.Custom("completion-test", []*fcore.Node{fcore.Field("kline", "close", "1h")}, func(values []fcore.Numeric) fcore.Numeric {
 				clock = completed
 				return values[0]
 			})
 			var err error
-			c.Plan, err = factor.New().Add("close", node).Compile()
+			c.Plan, err = fcore.New().Add("close", node).Compile()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -162,14 +163,14 @@ func TestLiveDecisionCompletionAndExpiryKeepPublicationSemantics(t *testing.T) {
 			}
 			defer live.Stop()
 			for _, sid := range c.Snapshot.Universe.Investable {
-				row := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, EndMS: grid, Closed: true, Values: map[string]any{"close": float64(sid)}}, EventTime: grid, AvailableAt: grid, IngestedAt: grid, Revision: 1, SourceVersion: "v1"}
+				row := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, EndMS: grid, Closed: true, Values: map[string]any{"close": float64(sid)}}, EventTime: grid, AvailableAt: grid, IngestedAt: grid, Revision: 1, SourceVersion: "v1"}
 				if err := live.Observe(context.Background(), row); err != nil {
 					t.Fatal(err)
 				}
 			}
 			err = live.Flush(context.Background(), grid)
 			if expired {
-				if !errors.Is(err, factor.ErrRoundExpired) || live.pending != nil || live.lastDecision != 0 || len(live.engine.session.Updates()) != 0 {
+				if !errors.Is(err, fcore.ErrRoundExpired) || live.pending != nil || live.lastDecision != 0 || len(live.engine.session.Updates()) != 0 {
 					t.Fatal("expired private computation published or advanced owner")
 				}
 				return

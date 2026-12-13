@@ -12,9 +12,12 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fpanel "github.com/banbox/banbot/factor/panel"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
@@ -83,11 +86,11 @@ func (m *memoryFin) add(sid int32, pub, end int64, value float64) {
 	m.rows[orm.FinIncome] = append(m.rows[orm.FinIncome], &orm.FinRow{Sid: sid, PubMS: pub, PeriodEnd: end, Period: orm.FinPeriodQuarter, Currency: "CNY", Items: map[string]float64{"net_income": value}})
 }
 
-func finPlan(t testing.TB) *factor.Plan {
+func finPlan(t testing.TB) *fcore.Plan {
 	t.Helper()
-	plan, err := factor.New().
-		Add("quality", factor.ZScore(factor.Fin(orm.FinIncome, "", "net_income", "1h", 0))).
-		Add("price", factor.Field("kline", "close", "1h")).
+	plan, err := fcore.New().
+		Add("quality", fcore.ZScore(fcore.Fin(orm.FinIncome, "", "net_income", "1h", 0))).
+		Add("price", fcore.Field("kline", "close", "1h")).
 		Compile()
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +139,7 @@ func TestReplayReadsFundamentalsPointInTime(t *testing.T) {
 	}
 
 	// A fixed set built by the caller gives the same run.
-	set, err := factor.LoadFinSet(context.Background(), NewOrmFin(db), c.Plan.FinInputs(), universeSIDs(c.Snapshot.Universe), factor.FinWindow{})
+	set, err := finputs.LoadFinSet(context.Background(), NewOrmFin(db), c.Plan.FinInputs(), universeSIDs(c.Snapshot.Universe), finputs.FinWindow{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +234,7 @@ func TestReplayMembershipUniverse(t *testing.T) {
 		rows = append(rows, row)
 	}
 	c.Snapshot.Universe.Static = false
-	c.RollingUniverse = &factor.RollingUniverseConfig{Group: index, ExcludeGroups: []string{halted}}
+	c.RollingUniverse = &finputs.RollingUniverseConfig{Group: index, ExcludeGroups: []string{halted}}
 	if _, err := Run(context.Background(), c, nil, &capture{targets: map[int64]map[int32]float64{}}); err == nil {
 		t.Fatal("a membership universe needs a membership input")
 	}
@@ -269,7 +272,7 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
 	sids := []int32{1, 2, 3, 4}
-	c.Snapshot.Universe = factor.Universe{Version: "live-fin", Static: true, Investable: sids, Tradable: sids, Reference: sids, Evaluation: sids}
+	c.Snapshot.Universe = fcore.Universe{Version: "live-fin", Static: true, Investable: sids, Tradable: sids, Reference: sids, Evaluation: sids}
 	c.Prices = PriceStream{Source: "kline", TimeFrame: "1h", Field: "close"}
 	c.Plan = finPlan(t)
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"quality"}, Weights: map[string]float64{"quality": 1}}
@@ -293,7 +296,7 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 		t.Helper()
 		now = bar*sideHour + 2
 		for _, sid := range sids {
-			row := factor.Record(orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, Closed: true, EndMS: bar * sideHour, Values: map[string]any{"close": 100 + float64(sid)}}, 1, bar*sideHour+1, now, "v1")
+			row := fcore.Record(orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, Closed: true, EndMS: bar * sideHour, Values: map[string]any{"close": 100 + float64(sid)}}, 1, bar*sideHour+1, now, "v1")
 			if err := live.Observe(context.Background(), row); err != nil {
 				t.Fatal(err)
 			}
@@ -474,22 +477,22 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	same := func(a, b float64) bool { return a == b || (math.IsNaN(a) && math.IsNaN(b)) || math.Abs(a-b) < 1e-9 }
 
 	// ---- panels through the production loader and change feed ----
-	grid, err := factor.NewPanelGrid("", nil, at(0), at(90)) // spans the turn of the year: two chunks
+	grid, err := fpanel.NewPanelGrid("", nil, at(0), at(90)) // spans the turn of the year: two chunks
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := factor.NewPanelStore(fin, fin, 16<<20, t.TempDir())
+	store, err := fpanel.NewPanelStore(fin, fin, 16<<20, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	specs := map[string]factor.FinPanelSpec{
+	specs := map[string]fpanel.FinPanelSpec{
 		"income": {Statement: orm.FinIncome, Period: orm.FinPeriodTTM, Field: "net_income"},
 		"growth": {Statement: orm.FinIncome, Period: orm.FinPeriodTTM, Field: "net_income@growth"},
 		"cap":    {Statement: orm.FinValuation, Field: "market_cap"},
 	}
-	checkPanels := func(where string) map[string]factor.PanelBuildStats {
+	checkPanels := func(where string) map[string]fpanel.PanelBuildStats {
 		t.Helper()
-		all := map[string]factor.PanelBuildStats{}
+		all := map[string]fpanel.PanelBuildStats{}
 		for name, spec := range specs {
 			panel, stats, err := store.FinPanel(ctx, spec, grid, sids)
 			if err != nil {
@@ -554,32 +557,32 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 	}
 
 	// ---- leaves through LoadFinSet ----
-	plan, err := factor.New().
-		Add("price", factor.Field("kline", "close", "1d")).
-		Add("ey", factor.Div(factor.Fin(orm.FinIncome, orm.FinPeriodTTM, "net_income", "1d", 0), factor.Fin(orm.FinValuation, "", "market_cap", "1d", 30*day))).
+	plan, err := fcore.New().
+		Add("price", fcore.Field("kline", "close", "1d")).
+		Add("ey", fcore.Div(fcore.Fin(orm.FinIncome, orm.FinPeriodTTM, "net_income", "1d", 0), fcore.Fin(orm.FinValuation, "", "market_cap", "1d", 30*day))).
 		Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	set, err := factor.LoadFinSet(ctx, fin, plan.FinInputs(), sids, factor.FinWindow{FromMS: grid.Times[0], ToMS: grid.Times[grid.Len()-1]})
+	set, err := finputs.LoadFinSet(ctx, fin, plan.FinInputs(), sids, finputs.FinWindow{FromMS: grid.Times[0], ToMS: grid.Times[grid.Len()-1]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := factor.NewSession(plan)
+	session, err := fcore.NewSession(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	session.SetSideInputs(factor.SideInputs{Fin: set})
+	session.SetSideInputs(fcore.SideInputs{Fin: set})
 	symbols := map[int32]string{sids[0]: "A", sids[1]: "B", sids[2]: "C"}
 	valid := 0
 	for _, gridMS := range grid.Times {
-		var rows []factor.VersionRecord
-		var need []factor.Requirement
+		var rows []fstore.VersionRecord
+		var need []fcore.Requirement
 		for _, sid := range sids {
-			rows = append(rows, factor.Record(orm.DataSeries{Source: "kline", Sid: sid, TimeMS: gridMS - day, EndMS: gridMS, Closed: true, TimeFrame: "1d", Values: map[string]any{"close": 1.0}}, 1, gridMS, gridMS, "v1"))
-			need = append(need, factor.Requirement{SID: sid, Source: "kline", TimeFrame: "1d", EventTime: gridMS})
+			rows = append(rows, fcore.Record(orm.DataSeries{Source: "kline", Sid: sid, TimeMS: gridMS - day, EndMS: gridMS, Closed: true, TimeFrame: "1d", Values: map[string]any{"close": 1.0}}, 1, gridMS, gridMS, "v1"))
+			need = append(need, fcore.Requirement{SID: sid, Source: "kline", TimeFrame: "1d", EventTime: gridMS})
 		}
-		snapshot, err := factor.Freeze(factor.SnapshotSpec{DecisionTime: gridMS, ReplayTime: gridMS, Universe: factor.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "published-and-received"}, rows, need)
+		snapshot, err := fcore.Freeze(fcore.SnapshotSpec{DecisionTime: gridMS, ReplayTime: gridMS, Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "published-and-received"}, rows, need)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -593,10 +596,10 @@ func realDBFactorFundamentals(t *testing.T, env, dbType string) {
 				want = math.NaN() // past the staleness limit of the valuation leaf
 			}
 			got := frame.Values["ey"][sid]
-			if (got.Validity == factor.Valid) != !math.IsNaN(want) || (got.Validity == factor.Valid && !same(got.Value, want)) {
+			if (got.Validity == fcore.Valid) != !math.IsNaN(want) || (got.Validity == fcore.Valid && !same(got.Value, want)) {
 				t.Fatalf("sid %d at %d: leaf %v, expected %v", sid-base, gridMS, got, want)
 			}
-			if got.Validity == factor.Valid {
+			if got.Validity == fcore.Valid {
 				valid++
 			}
 		}

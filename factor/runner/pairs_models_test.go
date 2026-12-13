@@ -6,7 +6,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/stat"
 )
 
@@ -48,7 +48,7 @@ func TestPairsSpreadModelsAndHalfLifeValidation(t *testing.T) {
 		MaxPerSymbol:  1,
 		Band:          stat.BandConfig{Entry: 1.5, Exit: 0.3},
 	}
-	u := factor.Universe{Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
+	u := fcore.Universe{Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
 	rBad := []RollingPairsSpec{
 		func() RollingPairsSpec { s := rBase; s.SpreadModel = "unknown"; return s }(),
 		func() RollingPairsSpec { s := rBase; s.KalmanDelta = 1.2; return s }(),

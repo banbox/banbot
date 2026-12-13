@@ -12,7 +12,8 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -50,7 +51,7 @@ type VersionPageFactory interface {
 	Open(context.Context, StorageStream, int64, int64, bool) (VersionPageReader, error)
 }
 type VersionPageReader interface {
-	NextPage(context.Context, int) ([]factor.VersionRecord, error)
+	NextPage(context.Context, int) ([]fstore.VersionRecord, error)
 	Close() error
 }
 type storageInputFactory struct {
@@ -138,7 +139,7 @@ func (f *storageInputFactory) Open(ctx context.Context, c Config, chunk Chunk) (
 	if c.MaxRecords < f.options.PrefetchRows+len(f.options.Streams) {
 		return nil, errors.New("runner: retained record budget cannot hold prefetch plus stream snapshots")
 	}
-	input := &storageInput{factory: f, config: c, latest: map[factor.StreamKey]*latestStream{}, prevAt: math.MinInt64}
+	input := &storageInput{factory: f, config: c, latest: map[fcore.StreamKey]*latestStream{}, prevAt: math.MinInt64}
 	// Eager pruning needs the runner's query shape: Visible(grid=now-delay, now) with
 	// now never behind the previous delivered batch, no reception replay cutoff.
 	input.prune = !c.SourceEventDecisions && c.Snapshot.ReplayTime == 0
@@ -183,7 +184,7 @@ type storageCursor struct {
 	stream         StorageStream
 	version        VersionPageReader
 	offset, lastAt int64
-	rows           []factor.VersionRecord
+	rows           []fstore.VersionRecord
 	index          int
 	done           bool
 	// scalarPage: every row of the current page is an adopted scalar-only record,
@@ -215,7 +216,7 @@ type storageInput struct {
 	config   Config
 	cursors  []*storageCursor
 	assembly []*storageCursor // cursors in batch-record order
-	latest   map[factor.StreamKey]*latestStream
+	latest   map[fcore.StreamKey]*latestStream
 	unread   int // loaded page rows not yet moved to latest
 	// prune enables eager removal of rows that can never be selected again;
 	// prevAt is the AtMS of the previous batch (lower bound of every later query's now).
@@ -235,7 +236,7 @@ type storageInput struct {
 // still count as retained (retained / MaxRetainedRecords are unchanged) until the
 // Visible call that would have removed them.
 type latestStream struct {
-	rows    []factor.VersionRecord
+	rows    []fstore.VersionRecord
 	pruned  int
 	trigger int // prune scan runs once len(rows) reaches this
 }
@@ -285,7 +286,7 @@ func (s *storageInput) WarmupFrom() int64 {
 	return from
 }
 
-func (s *storageInput) visibility(r factor.VersionRecord) int64 {
+func (s *storageInput) visibility(r fstore.VersionRecord) int64 {
 	at := max(r.EventTime, r.AvailableAt)
 	if receiptScheduledSource(s.config, r.Series.Source) {
 		at = max(at, r.IngestedAt)
@@ -300,7 +301,7 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 	cursor.index = 0
 	cursor.scalarPage = false
 	options := s.factory.options
-	var records []factor.VersionRecord
+	var records []fstore.VersionRecord
 	owned := false
 	if cursor.version != nil {
 		rows, err := cursor.version.NextPage(ctx, options.PageRows)
@@ -337,7 +338,7 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 			return errors.New("runner: page reader exceeded requested row budget")
 		}
 		var lastTime int64 = -1
-		records = make([]factor.VersionRecord, 0, len(rows))
+		records = make([]fstore.VersionRecord, 0, len(rows))
 		owned = options.OwnedPages && cursor.stream.Subscription.Source == orm.SeriesSourceKline
 		for _, row := range rows {
 			if row == nil || row.TimeMS < cursor.offset || row.TimeMS <= lastTime || row.TimeMS >= end {
@@ -350,7 +351,7 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 			}
 			copySeries := *row
 			copySeries.IsWarmUp = event <= options.FromMS
-			records = append(records, factor.VersionRecord{Series: copySeries, EventTime: event, Revision: 1, AvailableAt: event, IngestedAt: event, SourceVersion: cursor.stream.SourceVersion})
+			records = append(records, fstore.VersionRecord{Series: copySeries, EventTime: event, Revision: 1, AvailableAt: event, IngestedAt: event, SourceVersion: cursor.stream.SourceVersion})
 		}
 		if len(rows) > 0 {
 			if lastTime == math.MaxInt64 {
@@ -376,7 +377,7 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 			if err := s.checkPageRecord(cursor, record); err != nil {
 				return err
 			}
-			adopted, scalar, err := factor.AdoptVersionRecord(record)
+			adopted, scalar, err := fstore.AdoptVersionRecord(record)
 			if err != nil {
 				return err
 			}
@@ -387,12 +388,12 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 		s.unread += len(records)
 		return s.checkBound()
 	}
-	cursor.rows = make([]factor.VersionRecord, 0, len(records))
+	cursor.rows = make([]fstore.VersionRecord, 0, len(records))
 	for _, record := range records {
 		if err := s.checkPageRecord(cursor, record); err != nil {
 			return err
 		}
-		clone, err := factor.CloneVersionRecord(record)
+		clone, err := fstore.CloneVersionRecord(record)
 		if err != nil {
 			return err
 		}
@@ -402,7 +403,7 @@ func (s *storageInput) fill(ctx context.Context, cursor *storageCursor) error {
 	return s.checkBound()
 }
 
-func (s *storageInput) checkPageRecord(cursor *storageCursor, record factor.VersionRecord) error {
+func (s *storageInput) checkPageRecord(cursor *storageCursor, record fstore.VersionRecord) error {
 	if record.Series.Sid != cursor.stream.Subscription.Ins.ID || record.Series.Source != cursor.stream.Subscription.Source || record.Series.TimeFrame != cursor.stream.Subscription.TimeFrame || record.SourceVersion != cursor.stream.SourceVersion {
 		return errors.New("runner: storage page returned foreign stream/version")
 	}
@@ -478,7 +479,7 @@ func (s *storageInput) Next(ctx context.Context) (HistoricalBatch, error) {
 	batch := HistoricalBatch{AtMS: next}
 	if s.batchHint > 0 {
 		// consecutive batches carry similar record counts: skip the doubling regrowth
-		batch.Records = make([]factor.VersionRecord, 0, s.batchHint)
+		batch.Records = make([]fstore.VersionRecord, 0, s.batchHint)
 	}
 	for _, cursor := range s.assembly {
 		for {
@@ -491,21 +492,21 @@ func (s *storageInput) Next(ctx context.Context) (HistoricalBatch, error) {
 				break
 			}
 			record := cursor.rows[cursor.index]
-			cursor.rows[cursor.index] = factor.VersionRecord{}
+			cursor.rows[cursor.index] = fstore.VersionRecord{}
 			cursor.index++
 			s.unread--
-			var clone factor.VersionRecord
+			var clone fstore.VersionRecord
 			if s.shareBatch {
 				clone = record
 			} else if cursor.scalarPage {
-				clone = factor.CloneScalarRecord(record)
+				clone = fstore.CloneScalarRecord(record)
 			} else {
 				var err error
-				if clone, err = factor.CloneVersionRecord(record); err != nil {
+				if clone, err = fstore.CloneVersionRecord(record); err != nil {
 					return HistoricalBatch{}, err
 				}
 			}
-			key := factor.StreamKey{SID: record.Series.Sid, Source: record.Series.Source, TimeFrame: record.Series.TimeFrame}
+			key := fcore.StreamKey{SID: record.Series.Sid, Source: record.Series.Source, TimeFrame: record.Series.TimeFrame}
 			st := s.latest[key]
 			if st == nil {
 				st = &latestStream{trigger: 4}
@@ -527,14 +528,14 @@ func (s *storageInput) Next(ctx context.Context) (HistoricalBatch, error) {
 	s.batchHint = max(s.batchHint, len(batch.Records))
 	return batch, nil
 }
-func (s *storageInput) Visible(ctx context.Context, grid, now, replay int64) ([]factor.VersionRecord, error) {
+func (s *storageInput) Visible(ctx context.Context, grid, now, replay int64) ([]fstore.VersionRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if s.closed {
 		return nil, errors.New("runner: storage input closed")
 	}
-	var result []factor.VersionRecord
+	var result []fstore.VersionRecord
 	for _, st := range s.latest {
 		rows := st.rows
 		latest := -1
@@ -550,7 +551,7 @@ func (s *storageInput) Visible(ctx context.Context, grid, now, replay int64) ([]
 			continue
 		}
 		selected := rows[latest]
-		clone, err := factor.CloneVersionRecord(selected)
+		clone, err := fstore.CloneVersionRecord(selected)
 		if err != nil {
 			return nil, err
 		}

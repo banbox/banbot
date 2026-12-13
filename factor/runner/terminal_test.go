@@ -2,7 +2,7 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"io"
 	"path/filepath"
@@ -10,7 +10,7 @@ import (
 )
 
 func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
-	r := factor.VersionRecord{Series: orm.DataSeries{Source: "terminal", TimeFrame: "event", Sid: 1, TimeMS: 10, EndMS: 10, Closed: true, Values: map[string]any{"terminal_cash_value": "0"}}, EventTime: 10, AvailableAt: 20, IngestedAt: 30, Revision: 1, SourceVersion: "v1"}
+	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "terminal", TimeFrame: "event", Sid: 1, TimeMS: 10, EndMS: 10, Closed: true, Values: map[string]any{"terminal_cash_value": "0"}}, EventTime: 10, AvailableAt: 20, IngestedAt: 30, Revision: 1, SourceVersion: "v1"}
 	if _, err := terminalRecord(r, 29); err == nil {
 		t.Fatal("future receipt accepted")
 	}
@@ -18,7 +18,7 @@ func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := Config{MaxRecords: 10, TerminalSettlementSource: "terminal", Prices: PriceStream{Source: "prices"}}
-	store, _ := factor.NewVersionStore(10)
+	store, _ := fstore.NewVersionStore(10)
 	if err := store.Put(r); err != nil {
 		t.Fatal(err)
 	}

@@ -19,10 +19,12 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
@@ -35,11 +37,11 @@ func (*generationRuntimeExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "fixture", MarketType: "linear"}
 }
 
-type generationRuntimeSink struct{ targets []*factor.TargetPortfolio }
+type generationRuntimeSink struct{ targets []*fportfolio.TargetPortfolio }
 
 func (*generationRuntimeSink) StrategyNAV(context.Context, int64) (float64, error) { return 10000, nil }
 
-func (s *generationRuntimeSink) ProcessSnapshot(_ context.Context, p *factor.TargetPortfolio, _ map[int32]backtest.Quote, _ int64) error {
+func (s *generationRuntimeSink) ProcessSnapshot(_ context.Context, p *fportfolio.TargetPortfolio, _ map[int32]backtest.Quote, _ int64) error {
 	s.targets = append(s.targets, p)
 	return nil
 }
@@ -81,10 +83,10 @@ func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config,
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.DecisionInterval, c.LatencyMS, c.ExpiryMS = 60000, 1, 120000
 	c.Prices = runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"}
-	c.Snapshot.Universe = factor.Universe{Version: "u", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Evaluation: []int32{1, 2}, Tradable: []int32{1, 2}, Tracked: []int32{1, 2}}
+	c.Snapshot.Universe = fcore.Universe{Version: "u", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Evaluation: []int32{1, 2}, Tradable: []int32{1, 2}, Tracked: []int32{1, 2}}
 	c.Snapshot.SIDMap = map[int32]string{1: "BTC", 2: "ETH"}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"value"}, Weights: map[string]float64{"value": 1}}
-	c.Plan, err = factor.New().Add("value", factor.EMA(factor.Field("kline", "close", "1m"), 3)).Compile()
+	c.Plan, err = fcore.New().Add("value", fcore.EMA(fcore.Field("kline", "close", "1m"), 3)).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,18 +101,18 @@ func generationRuntimeFixture(t *testing.T) (*runtimectx.Runtime, runner.Config,
 	return rt, c, symbols
 }
 
-func generationRuntimeMapper(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+func generationRuntimeMapper(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 	if value, exists := series.Values["integer"]; exists && value != int64(9007199254740993) {
-		return factor.VersionRecord{}, errors.New("raw integer narrowed")
+		return fstore.VersionRecord{}, errors.New("raw integer narrowed")
 	}
 	if value, exists := series.Values["nullable"]; exists && value != nil {
-		return factor.VersionRecord{}, errors.New("NULL changed")
+		return fstore.VersionRecord{}, errors.New("NULL changed")
 	}
 	revision := uint64(1)
 	if value, exists := series.Values["revision"]; exists {
 		revision = value.(uint64)
 	}
-	return factor.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: revision, SourceVersion: "v1"}, nil
+	return fstore.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: revision, SourceVersion: "v1"}, nil
 }
 
 func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.T) {
@@ -119,7 +121,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 			rt, c, symbols := generationRuntimeFixture(t)
 			warm, live := 0, 0
 			mapped := 0
-			mapper := func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+			mapper := func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 				mapped++
 				return generationRuntimeMapper(series, received)
 			}
@@ -157,7 +159,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			owner, err := rt.InstallFactorsLive(provider, []*runner.Live{old}, []runner.Config{c}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper})
+			owner, err := rt.InstallFactorsLive(provider, []*runner.Live{old}, []runner.Config{c}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){mapper})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -189,7 +191,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				return rows, nil
 			}
 			nextCfg := c
-			nextCfg.Plan, err = factor.New().Add("value", factor.EMA(factor.Field("kline", "extra", "1m"), 3)).Compile()
+			nextCfg.Plan, err = fcore.New().Add("value", fcore.EMA(fcore.Field("kline", "extra", "1m"), 3)).Compile()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -198,7 +200,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 				t.Fatal(err)
 			}
 			previousPlan := owner.Plan()
-			committed, err := owner.Update(context.Background(), []*runner.Live{next}, []runner.Config{nextCfg}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper})
+			committed, err := owner.Update(context.Background(), []*runner.Live{next}, []runner.Config{nextCfg}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){mapper})
 			if committed == failure || (err != nil) != failure {
 				t.Fatalf("generation update: committed=%v err=%v", committed, err)
 			}
@@ -266,7 +268,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T) {
 	rt, c, symbols := generationRuntimeFixture(t)
 	var err error
-	c.Plan, err = factor.New().Add("value", factor.Field("kline", "close", "1m")).Compile()
+	c.Plan, err = fcore.New().Add("value", fcore.Field("kline", "close", "1m")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +294,7 @@ func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := rt.InstallFactorsLive(p, []*runner.Live{engine}, []runner.Config{c}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){generationRuntimeMapper})
+	owner, err := rt.InstallFactorsLive(p, []*runner.Live{engine}, []runner.Config{c}, []func(*orm.DataSeries, int64) (fstore.VersionRecord, error){generationRuntimeMapper})
 	if err != nil {
 		t.Fatal(err)
 	}

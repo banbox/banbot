@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/stat"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -18,7 +19,7 @@ func TestLiveDashboardPairs(t *testing.T) {
 	cfg.Definition = fmt.Sprintf("test-live-dashboard-pairs-%d", time.Now().UnixNano())
 	cfg.StrategyID = "dashboard-pairs"
 	cfg.Manifest.Costs.FundingPolicy = "explicit-zero"
-	cfg.Snapshot.Universe = factor.Universe{
+	cfg.Snapshot.Universe = fcore.Universe{
 		Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2},
 		Reference: []int32{1, 2}, Tracked: []int32{1, 2}, Static: true,
 	}
@@ -62,7 +63,7 @@ func TestLiveDashboardPairs(t *testing.T) {
 					y += 0.08
 				}
 				for j, logPrice := range []float64{y, x} {
-					r := factor.VersionRecord{
+					r := fstore.VersionRecord{
 						Series: orm.DataSeries{
 							Source: "kline", TimeFrame: "1h", Sid: int32(j + 1), Closed: true,
 							TimeMS: at - c.DecisionInterval, EndMS: at, Values: map[string]any{"close": math.Exp(logPrice)},

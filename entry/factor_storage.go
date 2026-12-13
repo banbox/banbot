@@ -18,7 +18,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finputs "github.com/banbox/banbot/factor/inputs"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
@@ -106,7 +107,7 @@ func preflightFactorStorageConfig(spec *config.Spec, c *runner.Config) error {
 // validateFactorKlineTimeframes rejects K-line timeframes the storage cannot
 // serve before any database is opened. Stored timeframes and exact multiples of
 // them (resampled at read time, as in the time-series engine) are accepted.
-func validateFactorKlineTimeframes(inputs []factor.InputSpec, prices runner.PriceStream) error {
+func validateFactorKlineTimeframes(inputs []fcore.InputSpec, prices runner.PriceStream) error {
 	check := func(source, timeframe, what string) error {
 		if timeframe == "" || timeframe == "event" {
 			return nil
@@ -337,7 +338,7 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.Spec, task *r
 		if len(c.Chunks) > 0 {
 			continue
 		}
-		c.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
+		c.Snapshot = fcore.CloneSnapshotSpec(c.Snapshot)
 		if err := resolveFactorStorageUniverse(task, c, policies[index], pairs); err != nil {
 			return nil, err
 		}
@@ -417,7 +418,7 @@ func resolveFactorStorageUniverse(task *runtimectx.Runtime, c *runner.Config, po
 		if !isStatic {
 			prefix = "storage-rolling:"
 		}
-		c.Snapshot.Universe = factor.Universe{Version: prefix + hex.EncodeToString(digest[:]), Investable: ids, Reference: ids, Tradable: ids, Evaluation: ids, Tracked: ids, Static: isStatic}
+		c.Snapshot.Universe = fcore.Universe{Version: prefix + hex.EncodeToString(digest[:]), Investable: ids, Reference: ids, Tradable: ids, Evaluation: ids, Tracked: ids, Static: isStatic}
 	}
 	return nil
 }
@@ -471,7 +472,7 @@ func bindFactorStorageSymbols(task *runtimectx.Runtime, c *runner.Config) error 
 	return nil
 }
 
-func bindFactorStorageReferenceSymbols(task *runtimectx.Runtime, c *runner.Config, plan *factor.Plan) error {
+func bindFactorStorageReferenceSymbols(task *runtimectx.Runtime, c *runner.Config, plan *fcore.Plan) error {
 	for _, refSym := range plan.ReferenceSymbols() {
 		symbol, refErr := task.Symbols.Resolve(refSym)
 		if refErr != nil {
@@ -498,17 +499,17 @@ func (a *factorStorageAssembly) addRequest(source, freq string, fields []string,
 }
 
 // addConfigRequests registers the factor inputs, rolling-universe volume, price and funding streams of one config.
-func (a *factorStorageAssembly) addConfigRequests(task *runtimectx.Runtime, c *runner.Config, plan *factor.Plan) error {
+func (a *factorStorageAssembly) addConfigRequests(task *runtimectx.Runtime, c *runner.Config, plan *fcore.Plan) error {
 	factorIDs := slices.Compact(append(slices.Clone(c.Snapshot.Universe.Reference), c.Snapshot.Universe.Investable...))
 	if err := a.addScopedInputRequests(c, plan, factorIDs); err != nil {
 		return err
 	}
 	if roll := c.EffectiveRollingUniverse(); roll != nil && roll.Enabled() {
-		norm, err := factor.NormalizeRollingUniverseConfig(*roll)
+		norm, err := finputs.NormalizeRollingUniverseConfig(*roll)
 		if err != nil {
 			return err
 		}
-		if _, err := factor.ResolveAlwaysIncludeSIDs(norm.AlwaysInclude, factorIDs, c.Snapshot.SIDMap); err != nil {
+		if _, err := finputs.ResolveAlwaysIncludeSIDs(norm.AlwaysInclude, factorIDs, c.Snapshot.SIDMap); err != nil {
 			return err
 		}
 		volTF := plan.TimeFrame()
@@ -557,7 +558,7 @@ func (a *factorStorageAssembly) addFundingRequests(task *runtimectx.Runtime, c *
 	return nil
 }
 
-func (a *factorStorageAssembly) addScopedInputRequests(c *runner.Config, plan *factor.Plan, factorIDs []int32) error {
+func (a *factorStorageAssembly) addScopedInputRequests(c *runner.Config, plan *fcore.Plan, factorIDs []int32) error {
 	needStopOHLC := c.Manifest.Portfolio.Holding != nil && c.Manifest.Portfolio.Holding.HasStopProtection()
 	scopedInputs := plan.ScopedInputs()
 	hasAsOfLookback := false
@@ -740,7 +741,7 @@ func attachFactorStorageInput(configs []runner.Config, input *factorStorageInput
 		if len(c.Chunks) > 0 {
 			continue
 		}
-		c.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
+		c.Snapshot = fcore.CloneSnapshotSpec(c.Snapshot)
 		if c.Snapshot.Schemas == nil {
 			c.Snapshot.Schemas = map[string]string{}
 		}

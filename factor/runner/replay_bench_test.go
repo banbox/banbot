@@ -7,7 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -35,7 +35,7 @@ func BenchmarkStorageReplay1m(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	c := Config{MaxRecords: 100000, Snapshot: factor.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
+	c := Config{MaxRecords: 100000, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		input, err := factory.Open(context.Background(), c, factory.Ranges()[0])

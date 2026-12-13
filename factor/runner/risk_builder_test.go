@@ -5,7 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -22,9 +23,9 @@ func TestRiskBuilderCovariancePublicationAndImmutableRegistration(t *testing.T) 
 	if !ok {
 		t.Fatal("builder not registered")
 	}
-	universe := factor.Universe{Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
-	frame := factor.Frame{SnapshotID: "s", PlanHash: "p", DecisionTime: 11, Values: map[string]map[int32]factor.Numeric{"score": {1: {Value: 1, Validity: factor.Valid}, 2: {Value: .5, Validity: factor.Valid}}}}
-	spec := factor.PortfolioSpec{StrategyID: "strat", AccountID: "account", DecisionTime: 11, ExecutableAt: 12, ExpireAt: 13, PlanSequence: 1, SnapshotID: "s", PlanHash: "strategy", FactorPlanHash: "p", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "nav", Currency: "USDT", NAV: 1000}, Mode: factor.Full}
+	universe := fcore.Universe{Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
+	frame := fcore.Frame{SnapshotID: "s", PlanHash: "p", DecisionTime: 11, Values: map[string]map[int32]fcore.Numeric{"score": {1: {Value: 1, Validity: fcore.Valid}, 2: {Value: .5, Validity: fcore.Valid}}}}
+	spec := fportfolio.PortfolioSpec{StrategyID: "strat", AccountID: "account", DecisionTime: 11, ExecutableAt: 12, ExpireAt: 13, PlanSequence: 1, SnapshotID: "s", PlanHash: "strategy", FactorPlanHash: "p", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "nav", Currency: "USDT", NAV: 1000}, Mode: fportfolio.Full}
 	if _, _, err := build(frame, universe, spec, research.PortfolioDefinition{}); err == nil {
 		t.Fatal("unpublished covariance used")
 	}
@@ -52,9 +53,9 @@ func TestModelBuilderMaturityFutureArtifactAndPredictions(t *testing.T) {
 		t.Fatal(err)
 	}
 	build, _ := Default().portfolios.Lookup(name)
-	u := factor.Universe{Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
-	frame := factor.Frame{SnapshotID: "s", PlanHash: "p", DecisionTime: 9, Values: map[string]map[int32]factor.Numeric{"x": {1: {Value: 1, Validity: factor.Valid}, 2: {Value: 2, Validity: factor.Valid}}}}
-	spec := factor.PortfolioSpec{StrategyID: "strat", AccountID: "account", DecisionTime: 9, ExecutableAt: 10, ExpireAt: 11, PlanSequence: 1, SnapshotID: "s", PlanHash: "strategy", FactorPlanHash: "p", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "nav", Currency: "USDT", NAV: 1000}, Mode: factor.Full}
+	u := fcore.Universe{Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
+	frame := fcore.Frame{SnapshotID: "s", PlanHash: "p", DecisionTime: 9, Values: map[string]map[int32]fcore.Numeric{"x": {1: {Value: 1, Validity: fcore.Valid}, 2: {Value: 2, Validity: fcore.Valid}}}}
+	spec := fportfolio.PortfolioSpec{StrategyID: "strat", AccountID: "account", DecisionTime: 9, ExecutableAt: 10, ExpireAt: 11, PlanSequence: 1, SnapshotID: "s", PlanHash: "strategy", FactorPlanHash: "p", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "nav", Currency: "USDT", NAV: 1000}, Mode: fportfolio.Full}
 	definition := research.PortfolioDefinition{K: 1, LongNotional: .5, ShortNotional: .5}
 	target, diag, err := build(frame, u, spec, definition)
 	if err != nil || target != nil || len(diag) != 1 {

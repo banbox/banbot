@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"os"
 	"path/filepath"
@@ -21,8 +23,8 @@ import (
 
 func TestRegisteredDefinitionBypassesPreset(t *testing.T) {
 	name := fmt.Sprintf("registered-%s-%d", t.Name(), time.Now().UnixNano())
-	err := RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
-		p, err := factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	err := RegisterDefinition(name, func(c Config) (*fcore.Plan, research.ComboSpec, error) {
+		p, err := fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 		return p, research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}, err
 	})
 	if err != nil {
@@ -46,14 +48,14 @@ func TestRegisteredPortfolioBuilderUsesActualManifest(t *testing.T) {
 	c.Mode = Research
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	name := fmt.Sprintf("single-long-%d", time.Now().UnixNano())
-	if err := RegisterPortfolioBuilder(name, func(_ factor.Frame, u factor.Universe, spec factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
-		p, err := factor.NewTargetPortfolio(spec, map[int32]float64{u.Investable[0]: .25})
+	if err := RegisterPortfolioBuilder(name, func(_ fcore.Frame, u fcore.Universe, spec fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+		p, err := fportfolio.NewTargetPortfolio(spec, map[int32]float64{u.Investable[0]: .25})
 		u.Investable[0] = 999
 		return p, nil, err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	c.Manifest.Portfolio = research.PortfolioDefinition{Builder: name, Mode: factor.Full}
+	c.Manifest.Portfolio = research.PortfolioDefinition{Builder: name, Mode: fportfolio.Full}
 	output := &capture{targets: map[int64]map[int32]float64{}}
 	result, err := Run(context.Background(), c, nil, output)
 	if err != nil {
@@ -74,9 +76,9 @@ func TestRunManySharesActualComputationAndIsolatesConsumers(t *testing.T) {
 	c.Mode = Research
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	var calls atomic.Int64
-	node := factor.Custom("shared-run-v1", []*factor.Node{factor.Field("kline", "close", "1h")}, func(v []factor.Numeric) factor.Numeric { calls.Add(1); return v[0] })
+	node := fcore.Custom("shared-run-v1", []*fcore.Node{fcore.Field("kline", "close", "1h")}, func(v []fcore.Numeric) fcore.Numeric { calls.Add(1); return v[0] })
 	var err error
-	c.Plan, err = factor.New().Add("shared", node).Compile()
+	c.Plan, err = fcore.New().Add("shared", node).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +146,7 @@ type blockingDecisionOutput struct {
 	entered, release chan struct{}
 }
 
-func (o *blockingDecisionOutput) Decision(f factor.Frame, p *factor.TargetPortfolio, d []factor.Diagnostic) error {
+func (o *blockingDecisionOutput) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, d []fportfolio.Diagnostic) error {
 	close(o.entered)
 	<-o.release
 	return o.capture.Decision(f, p, d)
@@ -155,12 +157,12 @@ func TestLiveSlowWorkDoesNotHoldIntakeAndStopJoin(t *testing.T) {
 			c := archiveConfig(t, false)
 			c.Manifest.Costs.FundingPolicy = "explicit-zero"
 			c.Manifest.Portfolio.K = 1
-			c.Snapshot.Universe = factor.Universe{Version: "slow", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
+			c.Snapshot.Universe = fcore.Universe{Version: "slow", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once atomic.Bool
-			node := factor.Field("kline", "close", "1h")
+			node := fcore.Field("kline", "close", "1h")
 			if stage == "compute" {
-				node = factor.Custom("slow-compute-v1", []*factor.Node{node}, func(v []factor.Numeric) factor.Numeric {
+				node = fcore.Custom("slow-compute-v1", []*fcore.Node{node}, func(v []fcore.Numeric) fcore.Numeric {
 					if once.CompareAndSwap(false, true) {
 						close(entered)
 						<-release
@@ -169,7 +171,7 @@ func TestLiveSlowWorkDoesNotHoldIntakeAndStopJoin(t *testing.T) {
 				})
 			}
 			var err error
-			c.Plan, err = factor.New().Add("close", node).Compile()
+			c.Plan, err = fcore.New().Add("close", node).Compile()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -183,8 +185,8 @@ func TestLiveSlowWorkDoesNotHoldIntakeAndStopJoin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			row := func(sid int32, revision uint64) factor.VersionRecord {
-				return factor.VersionRecord{Series: orm.DataSeries{Sid: sid, Source: "kline", TimeFrame: "1h", Closed: true, EndMS: grid, Values: map[string]any{"close": float64(sid), "large": int64(1<<53 + 1), "null": nil}}, EventTime: grid, AvailableAt: grid, IngestedAt: grid, Revision: revision, SourceVersion: "v1"}
+			row := func(sid int32, revision uint64) fstore.VersionRecord {
+				return fstore.VersionRecord{Series: orm.DataSeries{Sid: sid, Source: "kline", TimeFrame: "1h", Closed: true, EndMS: grid, Values: map[string]any{"close": float64(sid), "large": int64(1<<53 + 1), "null": nil}}, EventTime: grid, AvailableAt: grid, IngestedAt: grid, Revision: revision, SourceVersion: "v1"}
 			}
 			for _, sid := range []int32{1, 2} {
 				if err = live.Observe(context.Background(), row(sid, 1)); err != nil {
@@ -223,7 +225,7 @@ func TestLiveSlowWorkDoesNotHoldIntakeAndStopJoin(t *testing.T) {
 			close(release)
 			select {
 			case err = <-done:
-				if !errors.Is(err, factor.ErrRoundStale) && !errors.Is(err, context.Canceled) {
+				if !errors.Is(err, fcore.ErrRoundStale) && !errors.Is(err, context.Canceled) {
 					t.Fatalf("stopped work published: %v", err)
 				}
 			case <-time.After(time.Second):
@@ -246,13 +248,13 @@ func TestLiveCompatibleGroupSharesActualNodes(t *testing.T) {
 	c := archiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
-	c.Snapshot.Universe = factor.Universe{Version: "shared-live", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
+	c.Snapshot.Universe = fcore.Universe{Version: "shared-live", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
 	c.ComputationGroup = NewComputationGroup()
 	c.ComputationContext = ComputationContext{DataNamespace: "fixture", ClockDomain: "fixture-clock", SamplingIdentity: "closed-hour"}
 	var calls atomic.Int64
-	node := factor.Custom("actual-live-v1", []*factor.Node{factor.Field("kline", "close", "1h")}, func(v []factor.Numeric) factor.Numeric { calls.Add(1); return v[0] })
+	node := fcore.Custom("actual-live-v1", []*fcore.Node{fcore.Field("kline", "close", "1h")}, func(v []fcore.Numeric) fcore.Numeric { calls.Add(1); return v[0] })
 	var err error
-	c.Plan, err = factor.New().Add("close", node).Compile()
+	c.Plan, err = fcore.New().Add("close", node).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +271,7 @@ func TestLiveCompatibleGroupSharesActualNodes(t *testing.T) {
 	}
 	for _, live := range lives {
 		for _, sid := range []int32{1, 2} {
-			r := factor.VersionRecord{Series: orm.DataSeries{Sid: sid, Source: "kline", TimeFrame: "1h", Closed: true, EndMS: grid, Values: map[string]any{"close": float64(sid)}}, EventTime: grid, AvailableAt: grid, IngestedAt: grid, Revision: 1, SourceVersion: "v1"}
+			r := fstore.VersionRecord{Series: orm.DataSeries{Sid: sid, Source: "kline", TimeFrame: "1h", Closed: true, EndMS: grid, Values: map[string]any{"close": float64(sid)}}, EventTime: grid, AvailableAt: grid, IngestedAt: grid, Revision: 1, SourceVersion: "v1"}
 			if err = live.Observe(context.Background(), r); err != nil {
 				t.Fatal(err)
 			}
@@ -291,10 +293,10 @@ func TestLiveNewGenerationDiscardsSlowOlderCompute(t *testing.T) {
 	c := archiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
-	c.Snapshot.Universe = factor.Universe{Version: "generation", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
+	c.Snapshot.Universe = fcore.Universe{Version: "generation", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
 	entered, release := make(chan struct{}), make(chan struct{})
 	var first atomic.Bool
-	node := factor.Custom("generation-v1", []*factor.Node{factor.Field("kline", "close", "1h")}, func(v []factor.Numeric) factor.Numeric {
+	node := fcore.Custom("generation-v1", []*fcore.Node{fcore.Field("kline", "close", "1h")}, func(v []fcore.Numeric) fcore.Numeric {
 		if first.CompareAndSwap(false, true) {
 			close(entered)
 			<-release
@@ -302,7 +304,7 @@ func TestLiveNewGenerationDiscardsSlowOlderCompute(t *testing.T) {
 		return v[0]
 	})
 	var err error
-	c.Plan, err = factor.New().Add("close", node).Compile()
+	c.Plan, err = fcore.New().Add("close", node).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +319,7 @@ func TestLiveNewGenerationDiscardsSlowOlderCompute(t *testing.T) {
 	defer live.Stop()
 	observe := func(at int64) {
 		for _, sid := range []int32{1, 2} {
-			r := factor.VersionRecord{Series: orm.DataSeries{Sid: sid, Source: "kline", TimeFrame: "1h", Closed: true, EndMS: at, Values: map[string]any{"close": float64(sid)}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}
+			r := fstore.VersionRecord{Series: orm.DataSeries{Sid: sid, Source: "kline", TimeFrame: "1h", Closed: true, EndMS: at, Values: map[string]any{"close": float64(sid)}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}
 			if err := live.Observe(context.Background(), r); err != nil {
 				t.Fatal(err)
 			}
@@ -346,7 +348,7 @@ func TestLiveNewGenerationDiscardsSlowOlderCompute(t *testing.T) {
 		runtime.Gosched()
 	}
 	close(release)
-	if err = <-older; !errors.Is(err, factor.ErrRoundStale) {
+	if err = <-older; !errors.Is(err, fcore.ErrRoundStale) {
 		t.Fatalf("old generation published: %v", err)
 	}
 	if err = <-newer; err != nil {
@@ -361,7 +363,7 @@ func TestExplicitPlanDoesNotRequirePreset(t *testing.T) {
 	c := archiveConfig(t, false)
 	c.Factor = research.MomentumVolConfig{}
 	var err error
-	c.Plan, err = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, err = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +442,7 @@ func TestRunManyUnequalArchivesAndEarlyFailureDoNotHang(t *testing.T) {
 				other.Chunks = append([]Chunk(nil), c.Chunks...)
 				other.Chunks[0].To = 10 * c.DecisionInterval
 			case "missing":
-				store, err := factor.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
+				store, err := fstore.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -448,7 +450,7 @@ func TestRunManyUnequalArchivesAndEarlyFailureDoNotHang(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				missing, _ := factor.NewVersionStore(c.MaxRecords)
+				missing, _ := fstore.NewVersionStore(c.MaxRecords)
 				for _, row := range rows {
 					if row.Series.Sid == 1 && row.Series.Source == "kline" {
 						continue

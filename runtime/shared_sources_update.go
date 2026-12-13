@@ -12,8 +12,8 @@ import (
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -121,7 +121,7 @@ func (g *factorLiveGeneration) SeriesRevision(sub *orm.Subscription, series *orm
 	}
 	if err == nil {
 		originalSeries := record.Series
-		record, err = factor.CloneVersionRecord(record)
+		record, err = fstore.CloneVersionRecord(record)
 		// Archive clones omit mutable runtime metadata. Live reuse retains an
 		// owned copy of the mapper's symbol/adjustment snapshot for dispatch.
 		if err == nil {
@@ -255,7 +255,7 @@ func (s *FactorLiveSubscription) monitor(g *factorLiveGeneration) {
 	}()
 }
 
-func (s *FactorLiveSubscription) generation(plan *datasource.SubscriptionPlan, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) *factorLiveGeneration {
+func (s *FactorLiveSubscription) generation(plan *datasource.SubscriptionPlan, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) *factorLiveGeneration {
 	ctx, cancel := context.WithCancel(s.ctx)
 	g := &factorLiveGeneration{owner: s, plan: plan, ctx: ctx, cancel: cancel, sink: &factorsLiveSourceSink{runtime: s.runtime, skipLegacy: true}}
 	g.sink.legacyEmit = func(sub *orm.Subscription, rows []*orm.DataSeries, received int64) error {
@@ -276,7 +276,7 @@ func (s *FactorLiveSubscription) generation(plan *datasource.SubscriptionPlan, e
 		g.sink.consumers = append(g.sink.consumers, &factorLiveSourceSink{runtime: s.runtime, engine: engine, cfg: cfgs[i], mapper: mappers[i], fail: func(err error) { s.fail(g, err) }, streams: streams})
 		options := plan.Options()
 		g.sink.consumers[len(g.sink.consumers)-1].mappings.limit = max(1, options.PrefetchRows, options.PageRows*len(plan.Streams()))
-		g.sink.consumers[len(g.sink.consumers)-1].rememberRevision = func(row *orm.DataSeries, record factor.VersionRecord) {
+		g.sink.consumers[len(g.sink.consumers)-1].rememberRevision = func(row *orm.DataSeries, record fstore.VersionRecord) {
 			if g.provider != nil && row.Source == orm.SeriesSourceKline {
 				g.provider.RememberSeriesRevision(row, datalive.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion, Warmup: row.IsWarmUp})
 			}
@@ -285,7 +285,7 @@ func (s *FactorLiveSubscription) generation(plan *datasource.SubscriptionPlan, e
 	return g
 }
 
-func validateLiveMappers(engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) error {
+func validateLiveMappers(engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) error {
 	if len(engines) == 0 || len(cfgs) != len(engines) || len(mappers) != len(engines) {
 		return errors.New("runtime: aligned realtime source consumers required")
 	}
@@ -301,7 +301,7 @@ func validateLiveMappers(engines []*runner.Live, cfgs []runner.Config, mappers [
 
 // InstallFactorsLive returns the lifetime owner so callers can update a plan.
 // Runners supplied here must receive source observations through this owner.
-func (r *Runtime) InstallFactorsLive(provider *datalive.LiveProvider, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (*FactorLiveSubscription, error) {
+func (r *Runtime) InstallFactorsLive(provider *datalive.LiveProvider, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) (*FactorLiveSubscription, error) {
 	if provider == nil {
 		return nil, errors.New("runtime: realtime provider required")
 	}
@@ -462,7 +462,7 @@ func protectAccountSubscriptions(snapshot ledger.AccountSnapshot, g *factorLiveG
 // Kline corrections require retained typed mapper revision evidence. Corrections
 // to derived/coarse buckets fail before cache mutation until the transport can
 // supply reliable derived revision identities; equal warmed overlap is ignored.
-func (s *FactorLiveSubscription) Update(ctx context.Context, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (committed bool, err error) {
+func (s *FactorLiveSubscription) Update(ctx context.Context, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (fstore.VersionRecord, error)) (committed bool, err error) {
 	s.updates.Lock()
 	defer s.updates.Unlock()
 	if err := ctx.Err(); err != nil {

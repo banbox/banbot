@@ -4,8 +4,8 @@ import (
 	"context"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fstore "github.com/banbox/banbot/factor/store"
 	"path/filepath"
 	"testing"
 )
@@ -17,7 +17,7 @@ func TestSharedFundingSameTickPendingReplay(t *testing.T) {
 			c.Mode = Events
 			// Put funding on the quote which executes each pending target. Runner one
 			// trades before runner two observes that same funding identity.
-			original, err := factor.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
+			original, err := fstore.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -25,7 +25,7 @@ func TestSharedFundingSameTickPendingReplay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			archive, _ := factor.NewVersionStore(c.MaxRecords)
+			archive, _ := fstore.NewVersionStore(c.MaxRecords)
 			for _, r := range rows {
 				if r.Series.Source == "funding" {
 					r.EventTime--

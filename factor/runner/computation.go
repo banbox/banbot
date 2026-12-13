@@ -7,7 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finputs "github.com/banbox/banbot/factor/inputs"
 	"io"
 	"os"
 	"sync"
@@ -29,7 +30,7 @@ type sharedComputation struct {
 	key       string
 	borrowers int // guarded by group.mu; released only after the driver's work joins
 	mu        sync.Mutex
-	session   *factor.Session
+	session   *fcore.Session
 	expected  int
 	snapshot  string
 	grid      int64
@@ -38,7 +39,7 @@ type sharedComputation struct {
 }
 
 func NewComputationGroup() *ComputationGroup { return &ComputationGroup{} }
-func computationKey(c Config, plan *factor.Plan) (string, error) {
+func computationKey(c Config, plan *fcore.Plan) (string, error) {
 	spec := c.Snapshot
 	spec.TrackedQuotesOnly = true
 	spec.GridTime = 0
@@ -75,16 +76,16 @@ func computationKey(c Config, plan *factor.Plan) (string, error) {
 		Chunks                            any
 		InputIdentity                     string
 		Plan                              string
-		Snapshot                          factor.SnapshotSpec
+		Snapshot                          fcore.SnapshotSpec
 		Interval, Delay                   int64
 		SourceEventDecisions              bool
 		DecisionSource, DecisionTimeFrame string
-		RollingUniverse                   *factor.RollingUniverseConfig `json:",omitempty"`
-		SideInputs                        string                        `json:",omitempty"`
+		RollingUniverse                   *finputs.RollingUniverseConfig `json:",omitempty"`
+		SideInputs                        string                         `json:",omitempty"`
 	}{c.ComputationContext, chunks, inputIdentity, plan.Hash(), spec, c.DecisionInterval, c.DecisionDelayMS, c.SourceEventDecisions, c.Factor.Source, c.Factor.TimeFrame, c.EffectiveRollingUniverse(), c.sideInputs().Identity()})
 	return string(raw), err
 }
-func (g *ComputationGroup) acquire(c Config, plan *factor.Plan) (*sharedComputation, error) {
+func (g *ComputationGroup) acquire(c Config, plan *fcore.Plan) (*sharedComputation, error) {
 	key, err := computationKey(c, plan)
 	if err != nil {
 		return nil, err
@@ -98,7 +99,7 @@ func (g *ComputationGroup) acquire(c Config, plan *factor.Plan) (*sharedComputat
 		slot.borrowers++
 		return slot, nil
 	}
-	session, err := factor.NewSession(plan)
+	session, err := fcore.NewSession(plan)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +109,7 @@ func (g *ComputationGroup) acquire(c Config, plan *factor.Plan) (*sharedComputat
 	return slot, nil
 }
 func (s *sharedComputation) signal() { close(s.changed); s.changed = make(chan struct{}) }
-func (e *decisionEngine) evaluate(ctx context.Context, snapshot *factor.Snapshot) (factor.Frame, error) {
+func (e *decisionEngine) evaluate(ctx context.Context, snapshot *fcore.Snapshot) (fcore.Frame, error) {
 	if e.shared == nil {
 		return e.session.Evaluate(snapshot)
 	}
@@ -117,12 +118,12 @@ func (e *decisionEngine) evaluate(ctx context.Context, snapshot *factor.Snapshot
 		s.mu.Lock()
 		if s.snapshot != "" && s.snapshot != snapshot.ID() && snapshot.Spec().GridTime <= s.grid {
 			s.mu.Unlock()
-			return factor.Frame{}, errors.New("runner: incompatible shared snapshot at processed grid")
+			return fcore.Frame{}, errors.New("runner: incompatible shared snapshot at processed grid")
 		}
 		if s.snapshot == "" || s.snapshot == snapshot.ID() || len(s.readers) >= s.expected {
 			if err := ctx.Err(); err != nil {
 				s.mu.Unlock()
-				return factor.Frame{}, err
+				return fcore.Frame{}, err
 			}
 			frame, err := s.session.Evaluate(snapshot)
 			if err == nil {
@@ -141,7 +142,7 @@ func (e *decisionEngine) evaluate(ctx context.Context, snapshot *factor.Snapshot
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return factor.Frame{}, ctx.Err()
+			return fcore.Frame{}, ctx.Err()
 		case <-changed:
 		}
 	}

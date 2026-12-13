@@ -2,7 +2,8 @@ package runner
 
 import (
 	"errors"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/internal/registry"
@@ -12,10 +13,10 @@ import (
 
 // DefinitionBuilder compiles registered Go definitions; parameters remain in
 // Config/Manifest rather than a second expression language.
-type DefinitionBuilder func(Config) (*factor.Plan, research.ComboSpec, error)
+type DefinitionBuilder func(Config) (*fcore.Plan, research.ComboSpec, error)
 
 // PortfolioBuilder accepts frozen inference and budget evidence, never labels.
-type PortfolioBuilder func(factor.Frame, factor.Universe, factor.PortfolioSpec, research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error)
+type PortfolioBuilder func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error)
 
 // PortfolioFactory creates private strategy state for one replay/live run.
 // The factory's versioned name and Manifest.Parameters identify its behavior.
@@ -192,7 +193,7 @@ func (rg *Registry) definitionBuilder(name string) (DefinitionBuilder, bool) {
 }
 
 // CompileDefinition exposes the same definition resolution used by both drivers.
-func CompileDefinition(c Config) (*factor.Plan, research.ComboSpec, error) { return compileDecision(c) }
+func CompileDefinition(c Config) (*fcore.Plan, research.ComboSpec, error) { return compileDecision(c) }
 
 // DefinitionCatalog returns names from this registry's actual registrations.
 // Copies keep clients from mutating the registry and sorting stabilizes the UI.

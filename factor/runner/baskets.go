@@ -10,7 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -128,7 +129,7 @@ func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, erro
 	return Registration{
 		Name:        name,
 		BuilderName: builderName,
-		Definition: func(c Config) (*factor.Plan, research.ComboSpec, error) {
+		Definition: func(c Config) (*fcore.Plan, research.ComboSpec, error) {
 			return compilePairsLogPlan(norm.Field, c.Factor.TimeFrame)
 		},
 		Factory: func(c Config) (PortfolioBuilder, error) {
@@ -181,7 +182,7 @@ func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpe
 		Name:        name,
 		BuilderName: builderName,
 		Schema:      declaredSchema(build),
-		Definition: func(c Config) (*factor.Plan, research.ComboSpec, error) {
+		Definition: func(c Config) (*fcore.Plan, research.ComboSpec, error) {
 			norm, err := resolveBasketsSpec(build, c)
 			if err != nil {
 				return nil, research.ComboSpec{}, err
@@ -520,15 +521,15 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 	allUnavailable := availCount == 0
 	var prevDecisionNAV float64
 
-	build := func(frame factor.Frame, universe factor.Universe, target factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	build := func(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		navPrev := tracker.lastNAV
 		navNow := target.Budget.NAV
 		tracker.lastNAV = navNow
 		tracker.lastMS = frame.DecisionTime
 
 		if allUnavailable {
-			target.Diagnostics = []factor.Diagnostic{{Code: "baskets-all-unavailable", Detail: "every basket has a leg without data in the run window"}}
-			p, err := factor.NewTargetPortfolio(target, map[int32]float64{})
+			target.Diagnostics = []fportfolio.Diagnostic{{Code: "baskets-all-unavailable", Detail: "every basket has a leg without data in the run window"}}
+			p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
 			return p, nil, err
 		}
 
@@ -537,7 +538,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 			tradable[sid] = true
 		}
 		values := frame.Values[pairsLogOutput]
-		var diags []factor.Diagnostic
+		var diags []fportfolio.Diagnostic
 		ready := false
 
 		levelsWork := make([][]float64, spec.Window)
@@ -552,7 +553,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 			allTradable := true
 			for j, sid := range st.sids {
 				v, ok := values[sid]
-				if !ok || v.Validity != factor.Valid || !stats.IsFinite(v.Value) {
+				if !ok || v.Validity != fcore.Valid || !stats.IsFinite(v.Value) {
 					allValid = false
 					break
 				}
@@ -569,7 +570,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 				}
 			}
 			if !allValid {
-				diags = append(diags, factor.Diagnostic{Code: "basket-input-missing", Detail: st.def.Name})
+				diags = append(diags, fportfolio.Diagnostic{Code: "basket-input-missing", Detail: st.def.Name})
 				st.stats.core.paused++
 				st.stats.core.prevOK = false
 				if st.pos != 0 {
@@ -579,7 +580,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 					clear(st.frozenUnitWeights)
 					st.trader.Reset()
 					ready = true
-					diags = append(diags, factor.Diagnostic{Code: "basket-closed-missing-leg", Detail: st.def.Name})
+					diags = append(diags, fportfolio.Diagnostic{Code: "basket-closed-missing-leg", Detail: st.def.Name})
 				}
 				continue
 			}
@@ -599,7 +600,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 				st.ringCount++
 			}
 			if st.ringCount < spec.Window {
-				diags = append(diags, factor.Diagnostic{Code: "basket-warmup", Detail: st.def.Name})
+				diags = append(diags, fportfolio.Diagnostic{Code: "basket-warmup", Detail: st.def.Name})
 				continue
 			}
 
@@ -623,7 +624,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 						continue
 					}
 				}
-				diags = append(diags, factor.Diagnostic{Code: "basket-warmup", Detail: st.def.Name})
+				diags = append(diags, fportfolio.Diagnostic{Code: "basket-warmup", Detail: st.def.Name})
 				continue
 			}
 			ready = true
@@ -680,7 +681,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 		}
 
 		if !ready {
-			return nil, append(diags, factor.Diagnostic{Code: "baskets-not-ready", Detail: "no basket has a full valid window; keep previous portfolio"}), nil
+			return nil, append(diags, fportfolio.Diagnostic{Code: "baskets-not-ready", Detail: "no basket has a full valid window; keep previous portfolio"}), nil
 		}
 
 		basketGross := computeBasketGrossBudgets(states, spec, availCount)
@@ -812,7 +813,7 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 			}
 		}
 		target.Diagnostics = slices.Clone(diags)
-		p, err := factor.NewTargetPortfolio(target, weights)
+		p, err := fportfolio.NewTargetPortfolio(target, weights)
 		return p, nil, err
 	}
 	return build, tracker, nil

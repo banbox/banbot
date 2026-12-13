@@ -9,9 +9,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -394,10 +395,10 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 	}
 
 	// Verify CSE deduplicates f.Close() with the internal logp kline.close node!
-	featPlan, _, err := compilePairsPlan("close", "1h", nil, func(f FactorContext) map[string]*factor.Node {
-		return map[string]*factor.Node{
-			"rsi":     factor.RSI(f.Close(), 6),
-			"vol_sma": factor.SMA(f.Field("volume"), 4),
+	featPlan, _, err := compilePairsPlan("close", "1h", nil, func(f FactorContext) map[string]*fcore.Node {
+		return map[string]*fcore.Node{
+			"rsi":     fcore.RSI(f.Close(), 6),
+			"vol_sma": fcore.SMA(f.Field("volume"), 4),
 			"vol":     f.Field("volume"),
 		}
 	}, map[string]string{
@@ -428,11 +429,11 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 				Pairs:  []Pair{{Y: "ETH", X: "BTC"}},
 				Window: 16,
 				Band:   stat.BandConfig{Entry: 1.3, Exit: 0.25, MaxHold: 10},
-				ExtraFeatures: func(f FactorContext) map[string]*factor.Node {
-					return map[string]*factor.Node{
-						"rsi":     factor.RSI(f.Close(), 6),
+				ExtraFeatures: func(f FactorContext) map[string]*fcore.Node {
+					return map[string]*fcore.Node{
+						"rsi":     fcore.RSI(f.Close(), 6),
 						"vol":     f.Field("volume"),
-						"vol_sma": factor.SMA(f.Field("volume"), 5),
+						"vol_sma": fcore.SMA(f.Field("volume"), 5),
 					}
 				},
 				FeatureExprs: map[string]string{
@@ -470,7 +471,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 
 		const hour int64 = 3600000
 		const totalBars = 60
-		store, err := factor.NewVersionStore(2000)
+		store, err := fstore.NewVersionStore(2000)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -505,7 +506,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 				price float64
 				vol   float64
 			}{{1, py, volETH}, {2, px, volBTC}} {
-				if err := store.Put(factor.VersionRecord{
+				if err := store.Put(fstore.VersionRecord{
 					Series: orm.DataSeries{
 						Source: "kline", TimeFrame: "1h", Sid: leg.sid,
 						TimeMS: at - hour, EndMS: at, Closed: true,
@@ -515,7 +516,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				if err := store.Put(factor.VersionRecord{
+				if err := store.Put(fstore.VersionRecord{
 					Series: orm.DataSeries{
 						Source: "tick", TimeFrame: "event", Sid: leg.sid,
 						TimeMS: at + 1, EndMS: at + 1, Closed: true,
@@ -535,7 +536,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 		c.Plan, c.Combo, c.Definition = nil, research.ComboSpec{}, stratName
 		c.Factor = research.DefaultMomentumVolConfig()
 		c.Factor.TimeFrame = "1h"
-		c.Snapshot.Universe = factor.Universe{Version: "two", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Evaluation: []int32{1, 2}, Tracked: []int32{1, 2}}
+		c.Snapshot.Universe = fcore.Universe{Version: "two", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Evaluation: []int32{1, 2}, Tracked: []int32{1, 2}}
 		c.Snapshot.SIDMap = map[int32]string{1: "ETH", 2: "BTC"}
 		c.MaxRecords, c.MaxPending, c.DecisionInterval, c.ExpiryMS = 2000, 10, hour, 60000
 		c.Chunks = []Chunk{{Path: path, From: hour, To: totalBars*hour + 2}}
@@ -588,9 +589,9 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 			MaxPerSymbol:  1,
 			Window:        16,
 			Band:          stat.BandConfig{Entry: 1.2, Exit: 0.25, MaxHold: 10},
-			ExtraFeatures: func(f FactorContext) map[string]*factor.Node {
-				return map[string]*factor.Node{
-					"rsi": factor.RSI(f.Close(), 6),
+			ExtraFeatures: func(f FactorContext) map[string]*fcore.Node {
+				return map[string]*fcore.Node{
+					"rsi": fcore.RSI(f.Close(), 6),
 				}
 			},
 			EntryFilter: func(ctx PairFilterContext) bool {

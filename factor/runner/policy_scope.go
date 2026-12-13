@@ -10,15 +10,15 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 // FullZeroOmissions names synthetic zero declarations that need no new quote
 // after their SID leaves execution membership. Explicit targets are retained;
 // consumers must still verify flat settled owner evidence before omitting them.
-func FullZeroOmissions(target, previous *factor.PortfolioTarget, declaredSIDs []int32) map[int32]bool {
+func FullZeroOmissions(target, previous *fportfolio.PortfolioTarget, declaredSIDs []int32) map[int32]bool {
 	result := map[int32]bool{}
-	if target == nil || previous == nil || target.Spec().Mode != factor.Full {
+	if target == nil || previous == nil || target.Spec().Mode != fportfolio.Full {
 		return result
 	}
 	explicit := target.Allocations()
@@ -163,7 +163,7 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 		}
 	}
 	if config.Manifest.Portfolio.Policy == "lifecycle-v1" && len(checkpoint.State) > 0 {
-		var state factor.LifecycleState
+		var state fportfolio.LifecycleState
 		if err := json.Unmarshal(checkpoint.State, &state); err != nil {
 			return Config{}, err
 		}

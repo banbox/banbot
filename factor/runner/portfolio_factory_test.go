@@ -4,7 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -13,9 +14,9 @@ func TestPortfolioFactoryOwnsEachRunsStateAndConfig(t *testing.T) {
 	err := RegisterPortfolioFactory(name, func(c Config) (PortfolioBuilder, error) {
 		count := 0
 		c.Manifest.Parameters["window"] = 100
-		return func(_ factor.Frame, _ factor.Universe, _ factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+		return func(_ fcore.Frame, _ fcore.Universe, _ fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 			count++
-			return nil, []factor.Diagnostic{{Code: "count", Detail: string(rune('0' + count))}}, nil
+			return nil, []fportfolio.Diagnostic{{Code: "count", Detail: string(rune('0' + count))}}, nil
 		}, nil
 	})
 	if err != nil {
@@ -31,7 +32,7 @@ func TestPortfolioFactoryOwnsEachRunsStateAndConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := func(builder PortfolioBuilder) string {
-		_, d, err := builder(factor.Frame{}, factor.Universe{}, factor.PortfolioSpec{}, research.PortfolioDefinition{})
+		_, d, err := builder(fcore.Frame{}, fcore.Universe{}, fportfolio.PortfolioSpec{}, research.PortfolioDefinition{})
 		if err != nil {
 			t.Fatal(err)
 		}

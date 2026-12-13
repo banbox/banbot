@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
@@ -24,14 +24,14 @@ func ensureOIFactorRegistered(t *testing.T) {
 		regErr = runner.RegisterFactor("test-oi-ls-factor-d02", func(c runner.FactorContext) (runner.FactorSpec, error) {
 			// Combine bar-aligned Field("open_interest", "oi_value", "1h") / kline.quote
 			// with multi-timeframe AsOfField("open_interest", "top_ls_pos_ratio", "5m", "1h", ...).
-			oiValue := factor.Field(orm.SeriesSourceOpenInterest, orm.FieldOpenInterestValue, c.TimeFrame)
-			quoteVol := factor.Positive(factor.Field(orm.SeriesSourceKline, "quote", c.TimeFrame))
-			oiTurnoverRatio := factor.Div(oiValue, quoteVol)
-			topPosRatio := factor.AsOfField(orm.SeriesSourceOpenInterest, orm.FieldTopLSPosRatio, "5m", c.TimeFrame, 2*3600*1000)
-			signal := factor.Mul(oiTurnoverRatio, topPosRatio)
+			oiValue := fcore.Field(orm.SeriesSourceOpenInterest, orm.FieldOpenInterestValue, c.TimeFrame)
+			quoteVol := fcore.Positive(fcore.Field(orm.SeriesSourceKline, "quote", c.TimeFrame))
+			oiTurnoverRatio := fcore.Div(oiValue, quoteVol)
+			topPosRatio := fcore.AsOfField(orm.SeriesSourceOpenInterest, orm.FieldTopLSPosRatio, "5m", c.TimeFrame, 2*3600*1000)
+			signal := fcore.Mul(oiTurnoverRatio, topPosRatio)
 			return runner.FactorSpec{
-				Outputs: map[string]*factor.Node{
-					"oi_crowding": factor.ZScore(signal),
+				Outputs: map[string]*fcore.Node{
+					"oi_crowding": fcore.ZScore(signal),
 				},
 			}, c.Params.Err()
 		})

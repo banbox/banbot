@@ -11,9 +11,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -35,12 +36,12 @@ func pairsRunConfig(t *testing.T, name string, bars int64) Config {
 	c.Plan, c.Combo, c.Definition = nil, research.ComboSpec{}, name
 	c.Factor = research.DefaultMomentumVolConfig()
 	c.Factor.TimeFrame = "1h"
-	c.Snapshot.Universe = factor.Universe{Version: "two", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Evaluation: []int32{1, 2}, Tracked: []int32{1, 2}}
+	c.Snapshot.Universe = fcore.Universe{Version: "two", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Evaluation: []int32{1, 2}, Tracked: []int32{1, 2}}
 	c.Snapshot.SIDMap = map[int32]string{1: "ETH", 2: "BTC"}
 	c.MaxRecords, c.MaxPending, c.DecisionInterval, c.ExpiryMS = 3000, 10, 3600000, 60000
 	const hour int64 = 3600000
 	c.Manifest.Labels = []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}
-	store, err := factor.NewVersionStore(3000)
+	store, err := fstore.NewVersionStore(3000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,8 +57,8 @@ func pairsRunConfig(t *testing.T, name string, bars int64) Config {
 					t.Fatal(err)
 				}
 			}
-			must(store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": p}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}))
-			must(store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: at + 1, EndMS: at + 1, Closed: true, Values: map[string]any{"price": p}}, EventTime: at + 1, AvailableAt: at + 1, IngestedAt: at + 1, Revision: 1, SourceVersion: "v1"}))
+			must(store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": p}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}))
+			must(store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: at + 1, EndMS: at + 1, Closed: true, Values: map[string]any{"price": p}}, EventTime: at + 1, AvailableAt: at + 1, IngestedAt: at + 1, Revision: 1, SourceVersion: "v1"}))
 		}
 	}
 	path := filepath.Join(t.TempDir(), "pairs.gob")

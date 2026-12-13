@@ -24,9 +24,10 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -310,9 +311,9 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	c.Prices = runner.PriceStream{Source: name, TimeFrame: "event", Field: "close"}
 	c.Snapshot.SourceVersions = map[string]string{name: "v1"}
 	c.Snapshot.Schemas = map[string]string{name: "s1"}
-	c.Snapshot.Universe = factor.Universe{Version: "factor-only", Static: true, Tracked: []int32{2, 3}, Investable: []int32{2, 3}, Reference: []int32{2, 3}, Tradable: []int32{2, 3}, Evaluation: []int32{2, 3}}
+	c.Snapshot.Universe = fcore.Universe{Version: "factor-only", Static: true, Tracked: []int32{2, 3}, Investable: []int32{2, 3}, Reference: []int32{2, 3}, Tradable: []int32{2, 3}, Evaluation: []int32{2, 3}}
 	c.Snapshot.SIDMap = map[int32]string{2: "ASSET2/USD:USD", 3: "ASSET3/USD:USD"}
-	c.Plan, err = factor.New().Add("signal", factor.Field(name, "integer", "event")).Compile()
+	c.Plan, err = fcore.New().Add("signal", fcore.Field(name, "integer", "event")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,8 +330,8 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 		c.Execution.Instruments[sid] = unit
 	}
 	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
-	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, BootstrapCapital: true, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "flat-no-funding-fixture", nil }, Record: func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
-		return factor.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, BootstrapCapital: true, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "flat-no-funding-fixture", nil }, Record: func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
+		return fstore.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}}
 	for sid := int32(1); sid <= 3; sid++ {
 		binding.Symbols[sid] = &orm.Instrument{ID: sid, Symbol: fmt.Sprintf("ASSET%d/USD:USD", sid), Scope: "mixedfixture", Kind: orm.KindPerp}

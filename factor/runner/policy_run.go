@@ -10,25 +10,27 @@ import (
 	"strconv"
 
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
 // PolicySink atomically admits the complete proposal through the account owner.
 // A receipt remains accepted even when sending the admitted plan fails.
 type PolicySink interface {
-	PolicyEvidence(context.Context, int64) (factor.PortfolioEvidence, error)
-	AcceptProposal(context.Context, factor.PortfolioProposal, uint64, uint64, map[int32]backtest.Quote, int64) (account.PolicyReceipt, error)
+	PolicyEvidence(context.Context, int64) (fportfolio.PortfolioEvidence, error)
+	AcceptProposal(context.Context, fportfolio.PortfolioProposal, uint64, uint64, map[int32]backtest.Quote, int64) (account.PolicyReceipt, error)
 }
 
 type AllocationOutput interface {
-	DecisionAllocation(factor.Frame, *factor.PortfolioTarget, []factor.Diagnostic) error
-	AllocationAccepted(*factor.PortfolioTarget, backtest.State, int64) error
+	DecisionAllocation(fcore.Frame, *fportfolio.PortfolioTarget, []fportfolio.Diagnostic) error
+	AllocationAccepted(*fportfolio.PortfolioTarget, backtest.State, int64) error
 }
 
 type policyRun struct {
-	policy       factor.PortfolioPolicy
-	allocCfg     factor.AllocationConfig
+	policy       fportfolio.PortfolioPolicy
+	allocCfg     fportfolio.AllocationConfig
 	comboCols    []string
 	riskTracker  *riskHistoryTracker
 	lastBeta     map[int32]float64
@@ -38,16 +40,16 @@ type policyRun struct {
 	lastBarLow   map[int32]float64
 	state        json.RawMessage
 	version      uint64
-	previous     *factor.PortfolioTarget
+	previous     *fportfolio.PortfolioTarget
 	sequence     uint64
 }
 type pendingProposal struct {
-	proposal        factor.PortfolioProposal
+	proposal        fportfolio.PortfolioProposal
 	version, cursor uint64
-	frame           factor.Frame
-	universe        factor.Universe
-	ideal           *factor.TargetPortfolio
-	spec            factor.PortfolioSpec
+	frame           fcore.Frame
+	universe        fcore.Universe
+	ideal           *fportfolio.TargetPortfolio
+	spec            fportfolio.PortfolioSpec
 	grid            int64
 	noop            bool
 	riskOnly        bool
@@ -74,17 +76,17 @@ func newPolicyRun(c Config, comboCols ...string) (*policyRun, error) {
 	}, nil
 }
 
-func policyEvidence(ctx context.Context, sink Sink, book *backtest.Book, now int64) (factor.PortfolioEvidence, error) {
+func policyEvidence(ctx context.Context, sink Sink, book *backtest.Book, now int64) (fportfolio.PortfolioEvidence, error) {
 	if source, ok := sink.(PolicySink); ok {
 		return source.PolicyEvidence(ctx, now)
 	}
 	if book != nil {
 		return book.PolicyEvidence(now)
 	}
-	return factor.PortfolioEvidence{}, errors.New("runner: portfolio policy requires an explicit position evidence source")
+	return fportfolio.PortfolioEvidence{}, errors.New("runner: portfolio policy requires an explicit position evidence source")
 }
 
-func (p *policyRun) propose(ctx context.Context, c Config, frame factor.Frame, universe factor.Universe, ideal *factor.TargetPortfolio, spec factor.PortfolioSpec, grid int64, evidence factor.PortfolioEvidence, quotes map[int32]backtest.Quote, riskOnly bool) (*pendingProposal, error) {
+func (p *policyRun) propose(ctx context.Context, c Config, frame fcore.Frame, universe fcore.Universe, ideal *fportfolio.TargetPortfolio, spec fportfolio.PortfolioSpec, grid int64, evidence fportfolio.PortfolioEvidence, quotes map[int32]backtest.Quote, riskOnly bool) (*pendingProposal, error) {
 	if evidence.StateVersion != p.version {
 		p.state = append(json.RawMessage(nil), evidence.State...)
 		p.version = evidence.StateVersion
@@ -119,7 +121,7 @@ func (p *policyRun) propose(ctx context.Context, c Config, frame factor.Frame, u
 	if mappingVersion == "" {
 		mappingVersion = "sid-v1"
 	}
-	context := factor.PortfolioContext{Frame: factor.CloneFrame(frame), Universe: factor.CloneUniverse(universe), Ideal: ideal, Spec: spec, GridTime: grid, BarMillis: c.DecisionInterval, ScoreName: "score", Positions: factor.ClonePositionEvidence(evidence.Positions), Marks: marks, AssetNames: names, SIDMappingVersion: mappingVersion, StateVersion: evidence.StateVersion, LedgerCursor: evidence.LedgerCursor, Previous: p.previous}
+	context := fportfolio.PortfolioContext{Frame: fcore.CloneFrame(frame), Universe: fcore.CloneUniverse(universe), Ideal: ideal, Spec: spec, GridTime: grid, BarMillis: c.DecisionInterval, ScoreName: "score", Positions: fportfolio.ClonePositionEvidence(evidence.Positions), Marks: marks, AssetNames: names, SIDMappingVersion: mappingVersion, StateVersion: evidence.StateVersion, LedgerCursor: evidence.LedgerCursor, Previous: p.previous}
 	if !riskOnly && p.lastBarGrid == grid {
 		context.BarClose = maps.Clone(p.lastBarClose)
 		context.BarHigh = maps.Clone(p.lastBarHigh)
@@ -139,7 +141,7 @@ func (p *policyRun) propose(ctx context.Context, c Config, frame factor.Frame, u
 	context.RiskOnly = riskOnly
 	if riskOnly {
 		context.Ideal = nil
-		context.Frame.Values = map[string]map[int32]factor.Numeric{}
+		context.Frame.Values = map[string]map[int32]fcore.Numeric{}
 	}
 	proposal, err := p.policy.Propose(context, append(json.RawMessage(nil), p.state...))
 	if err != nil {
@@ -148,7 +150,7 @@ func (p *policyRun) propose(ctx context.Context, c Config, frame factor.Frame, u
 	proposal.PlanSequence = spec.PlanSequence
 	proposal.DecisionTime = spec.DecisionTime
 	proposal.ExpireAt = spec.ExpireAt
-	if len(proposal.NextState) > factor.MaxPortfolioStateBytes || !json.Valid(proposal.NextState) {
+	if len(proposal.NextState) > fportfolio.MaxPortfolioStateBytes || !json.Valid(proposal.NextState) {
 		return nil, errors.New("runner: policy returned invalid or oversized checkpoint")
 	}
 	noop := proposal.Target == nil && proposal.AcceptanceID == "" && bytes.Equal(proposal.NextState, p.state)
@@ -161,7 +163,7 @@ func (p *policyRun) propose(ctx context.Context, c Config, frame factor.Frame, u
 			return nil, errors.New("runner: policy changed frozen target identity")
 		}
 	}
-	return &pendingProposal{proposal: proposal, version: evidence.StateVersion, cursor: evidence.LedgerCursor, frame: factor.CloneFrame(frame), universe: factor.CloneUniverse(universe), ideal: ideal, spec: spec, grid: grid, noop: noop, riskOnly: riskOnly}, nil
+	return &pendingProposal{proposal: proposal, version: evidence.StateVersion, cursor: evidence.LedgerCursor, frame: fcore.CloneFrame(frame), universe: fcore.CloneUniverse(universe), ideal: ideal, spec: spec, grid: grid, noop: noop, riskOnly: riskOnly}, nil
 }
 
 type PolicyReconciler interface {
@@ -189,23 +191,23 @@ func (p *policyRun) refresh(ctx context.Context, c Config, pending *pendingPropo
 	return p.propose(ctx, c, pending.frame, pending.universe, pending.ideal, pending.spec, pending.grid, evidence, quotes, pending.riskOnly)
 }
 
-func policyMonitoringFrame(planHash string, grid, now int64, evidence factor.PortfolioEvidence) (factor.Frame, error) {
-	id, err := factor.ContentHash(struct {
+func policyMonitoringFrame(planHash string, grid, now int64, evidence fportfolio.PortfolioEvidence) (fcore.Frame, error) {
+	id, err := fstore.ContentHash(struct {
 		Kind                       string
 		GridTime, DecisionTime     int64
 		StateVersion, LedgerCursor uint64
 	}{"portfolio-risk-monitor-v1", grid, now, evidence.StateVersion, evidence.LedgerCursor})
-	return factor.Frame{GridTime: grid, DecisionTime: now, SnapshotID: id, PlanHash: planHash, Values: map[string]map[int32]factor.Numeric{}}, err
+	return fcore.Frame{GridTime: grid, DecisionTime: now, SnapshotID: id, PlanHash: planHash, Values: map[string]map[int32]fcore.Numeric{}}, err
 }
 
 func (p *policyRun) accepted(pending *pendingProposal) error {
-	var next *factor.PortfolioTarget
+	var next *fportfolio.PortfolioTarget
 	if target := pending.proposal.Target; target != nil {
 		effective, err := target.EffectiveAllocations(p.previous)
 		if err != nil {
 			return err
 		}
-		next, err = factor.NewPortfolioTarget(target.Spec(), effective)
+		next, err = fportfolio.NewPortfolioTarget(target.Spec(), effective)
 		if err != nil {
 			return err
 		}
@@ -219,7 +221,7 @@ func (p *policyRun) accepted(pending *pendingProposal) error {
 	return nil
 }
 
-func proposalReady(ctx context.Context, sink Sink, p *pendingProposal, previous *factor.PortfolioTarget, quotes map[int32]backtest.Quote, now int64, declared []int32, books ...*backtest.Book) (bool, error) {
+func proposalReady(ctx context.Context, sink Sink, p *pendingProposal, previous *fportfolio.PortfolioTarget, quotes map[int32]backtest.Quote, now int64, declared []int32, books ...*backtest.Book) (bool, error) {
 	if p.noop {
 		return false, nil
 	}
@@ -234,7 +236,7 @@ func proposalReady(ctx context.Context, sink Sink, p *pendingProposal, previous 
 	if err != nil {
 		return false, err
 	}
-	if sp.Mode == factor.Patch {
+	if sp.Mode == fportfolio.Patch {
 		allocations = p.proposal.Target.Allocations()
 	}
 	omitted := FullZeroOmissions(p.proposal.Target, previous, declared)
@@ -264,14 +266,14 @@ func proposalReady(ctx context.Context, sink Sink, p *pendingProposal, previous 
 	return true, nil
 }
 
-func emitAllocationDecision(out Output, frame factor.Frame, target *factor.PortfolioTarget, diagnostics []factor.Diagnostic) error {
+func emitAllocationDecision(out Output, frame fcore.Frame, target *fportfolio.PortfolioTarget, diagnostics []fportfolio.Diagnostic) error {
 	if out == nil {
 		return nil
 	}
 	if consumer, ok := out.(AllocationOutput); ok {
-		return consumer.DecisionAllocation(factor.CloneFrame(frame), target, diagnostics)
+		return consumer.DecisionAllocation(fcore.CloneFrame(frame), target, diagnostics)
 	}
-	var weight *factor.TargetPortfolio
+	var weight *fportfolio.TargetPortfolio
 	var err error
 	if target != nil {
 		weight, err = target.AsWeightPortfolio()
@@ -279,9 +281,9 @@ func emitAllocationDecision(out Output, frame factor.Frame, target *factor.Portf
 			return errors.New("runner: output does not support quantity allocation targets")
 		}
 	}
-	return out.Decision(factor.CloneFrame(frame), weight, diagnostics)
+	return out.Decision(fcore.CloneFrame(frame), weight, diagnostics)
 }
-func emitAllocationAccepted(out Output, target *factor.PortfolioTarget, state backtest.State, now int64) error {
+func emitAllocationAccepted(out Output, target *fportfolio.PortfolioTarget, state backtest.State, now int64) error {
 	if out == nil || target == nil {
 		return nil
 	}
@@ -296,14 +298,14 @@ func emitAllocationAccepted(out Output, target *factor.PortfolioTarget, state ba
 }
 
 // Valuation weights are for research reports; execution consumes allocations.
-func allocationWeights(target *factor.PortfolioTarget, quotes map[int32]backtest.Quote) map[int32]float64 {
+func allocationWeights(target *fportfolio.PortfolioTarget, quotes map[int32]backtest.Quote) map[int32]float64 {
 	if target == nil {
 		return nil
 	}
 	weights := map[int32]float64{}
 	for sid, a := range target.Allocations() {
 		value, _ := strconv.ParseFloat(a.Value, 64)
-		if a.Basis == factor.AbsoluteQuantity {
+		if a.Basis == fportfolio.AbsoluteQuantity {
 			value = value * quotes[sid].Price / target.Spec().Budget.NAV
 		}
 		weights[sid] = value

@@ -10,7 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -78,7 +79,7 @@ func BuildResidualStatArbRegistration(name string, spec ResidualStatArbSpec) (Re
 	return Registration{
 		Name:        name,
 		BuilderName: builderName,
-		Definition: func(c Config) (*factor.Plan, research.ComboSpec, error) {
+		Definition: func(c Config) (*fcore.Plan, research.ComboSpec, error) {
 			return compilePairsLogPlan(norm.Field, c.Factor.TimeFrame)
 		},
 		Factory: func(c Config) (PortfolioBuilder, error) {
@@ -127,7 +128,7 @@ func BuildResidualStatArbParamsRegistration(name string, build func(*Params) (Re
 		Name:        name,
 		BuilderName: builderName,
 		Schema:      declaredSchema(build),
-		Definition: func(c Config) (*factor.Plan, research.ComboSpec, error) {
+		Definition: func(c Config) (*fcore.Plan, research.ComboSpec, error) {
 			norm, err := resolveResidualStatArbSpec(build, c)
 			if err != nil {
 				return nil, research.ComboSpec{}, err
@@ -378,7 +379,7 @@ func stepResidualBand(st *residualAssetState, s float64, hasS, allowEntry bool, 
 	}
 }
 
-func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Universe, sidMap map[int32]string, unavailable map[string]string) (PortfolioBuilder, error) {
+func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU fcore.Universe, sidMap map[int32]string, unavailable map[string]string) (PortfolioBuilder, error) {
 	var err error
 	spec, err = normalizeResidualStatArbSpec(spec)
 	if err != nil {
@@ -444,11 +445,11 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 		holdLP          map[int32]float64
 	)
 
-	build := func(frame factor.Frame, universe factor.Universe, target factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	build := func(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		navNow := target.Budget.NAV
 		if allBenchUnavailable {
-			target.Diagnostics = []factor.Diagnostic{{Code: "residual-statarb-unavailable", Detail: "benchmark symbols have no data in the run window"}}
-			p, err := factor.NewTargetPortfolio(target, map[int32]float64{})
+			target.Diagnostics = []fportfolio.Diagnostic{{Code: "residual-statarb-unavailable", Detail: "benchmark symbols have no data in the run window"}}
+			p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
 			return p, nil, err
 		}
 
@@ -469,7 +470,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 		}
 		sort.Slice(allKnown, func(i, j int) bool { return allKnown[i] < allKnown[j] })
 
-		var diags []factor.Diagnostic
+		var diags []fportfolio.Diagnostic
 		curLP := make(map[int32]float64, len(allKnown))
 		droppedOpen := false
 		for _, sid := range allKnown {
@@ -478,7 +479,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 			_, isBench := benchSet[sid]
 			inInvest := investSet[sid]
 			v, ok := values[sid]
-			validLP := ok && v.Validity == factor.Valid && stats.IsFinite(v.Value)
+			validLP := ok && v.Validity == fcore.Valid && stats.IsFinite(v.Value)
 			if validLP && (inInvest || isBench) {
 				curLP[sid] = v.Value
 				st.observeLogPrice(v.Value, spec.Window)
@@ -489,7 +490,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 			if st.pos != 0 && (!inInvest || !validLP) {
 				st.resetPosition()
 				droppedOpen = true
-				diags = append(diags, factor.Diagnostic{Code: "residual-closed-missing-asset", Detail: st.symbol})
+				diags = append(diags, fportfolio.Diagnostic{Code: "residual-closed-missing-asset", Detail: st.symbol})
 			}
 		}
 
@@ -583,10 +584,10 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 				holdW, holdLP = nil, nil
 				prevDecisionNAV = navNow
 				target.Diagnostics = slices.Clone(diags)
-				p, err := factor.NewTargetPortfolio(target, map[int32]float64{})
+				p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
 				return p, nil, err
 			}
-			return nil, append(diags, factor.Diagnostic{Code: "residual-not-ready", Detail: "return window or factor model warming up"}), nil
+			return nil, append(diags, fportfolio.Diagnostic{Code: "residual-not-ready", Detail: "return window or factor model warming up"}), nil
 		}
 
 		// Regress each eligible asset's return series on [1, F_1, ..., F_K] via risk.LeastSquares.
@@ -772,7 +773,7 @@ func newResidualStatArbBuilder(spec ResidualStatArbSpec, nominalU factor.Univers
 		}
 		prevDecisionNAV = navNow
 		target.Diagnostics = slices.Clone(diags)
-		p, err := factor.NewTargetPortfolio(target, finalW)
+		p, err := fportfolio.NewTargetPortfolio(target, finalW)
 		return p, nil, err
 	}
 	return build, nil

@@ -13,9 +13,12 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
 // Run replays the configured archive through the factor engine. It is a thin
@@ -40,26 +43,26 @@ type replayRun struct {
 	result Result
 
 	inputDigest       *inputDigester
-	incompleteIndexes map[factor.StreamKey]int
-	plan              *factor.Plan
+	incompleteIndexes map[fcore.StreamKey]int
+	plan              *fcore.Plan
 	combo             research.ComboSpec
 	engine            *decisionEngine
-	rolling           *factor.RollingUniverseSelector
+	rolling           *finputs.RollingUniverseSelector
 	book              *backtest.Book
 	pairLegs          [][2]int32
 	policy            *policyRun
 	history           *research.ICHistory
 	labelSpec         research.LabelSpec
 	acc               *research.Accumulator
-	barrier           factor.RoundBarrier
+	barrier           fcore.RoundBarrier
 
 	terminalSIDs    map[int32]bool
 	policyPending   *pendingProposal
 	pitAlive        int // Investable survivors of the last accepted decision (0 = none yet: the nominal pool is used)
-	pending         *factor.TargetPortfolio
-	executed        *factor.TargetPortfolio
+	pending         *fportfolio.TargetPortfolio
+	executed        *fportfolio.TargetPortfolio
 	previousWeights map[int32]float64
-	previousColumns map[string]map[int32]factor.Numeric
+	previousColumns map[string]map[int32]fcore.Numeric
 	evaluations     []*evaluation
 	quotes          map[int32]backtest.Quote
 	sequence        uint64
@@ -79,20 +82,20 @@ type round struct {
 	warming         bool
 	decisionWarming bool
 	skip            bool // the round ends without a decision
-	spec            factor.SnapshotSpec
-	snapshot        *factor.Snapshot
-	visible         []factor.VersionRecord
-	rollingDiag     *factor.Diagnostic
-	pitDiag         *factor.Diagnostic
+	spec            fcore.SnapshotSpec
+	snapshot        *fcore.Snapshot
+	visible         []fstore.VersionRecord
+	rollingDiag     *fportfolio.Diagnostic
+	pitDiag         *fportfolio.Diagnostic
 }
 
 func newReplayRun(c Config, sink Sink, out Output) *replayRun {
 	rt := &replayRun{c: c, sink: sink, out: out}
 	rt.result.Engine, rt.result.StrategyID, rt.result.AccountID = "factor", c.StrategyID, c.AccountID
-	rt.c.Snapshot = factor.CloneSnapshotSpec(rt.c.Snapshot)
+	rt.c.Snapshot = fcore.CloneSnapshotSpec(rt.c.Snapshot)
 	rt.c.Snapshot.TrackedQuotesOnly = true
 	rt.inputDigest = newInputDigester(c.HistoricalInput != nil && c.ObserveBatch == nil)
-	rt.incompleteIndexes = make(map[factor.StreamKey]int)
+	rt.incompleteIndexes = make(map[fcore.StreamKey]int)
 	rt.terminalSIDs = map[int32]bool{}
 	rt.quotes = map[int32]backtest.Quote{}
 	return rt
@@ -352,7 +355,7 @@ func (rt *replayRun) buildAccounting() (err error) {
 		}
 	}
 	originalPolicyContext := rt.c.PolicyContext
-	rt.c.PolicyContext = func(ctx context.Context, p *factor.PortfolioContext) error {
+	rt.c.PolicyContext = func(ctx context.Context, p *fportfolio.PortfolioContext) error {
 		if originalPolicyContext != nil {
 			if err := originalPolicyContext(ctx, p); err != nil {
 				return err
@@ -419,12 +422,12 @@ func (rt *replayRun) settleLabels(now int64) error {
 			if bAt <= e.frame.DecisionTime {
 				bAt = e.frame.DecisionTime + rt.c.LatencyMS
 			}
-			bn, en := factor.Numeric{Validity: factor.Missing}, factor.Numeric{Validity: factor.Missing}
+			bn, en := fcore.Numeric{Validity: fcore.Missing}, fcore.Numeric{Validity: fcore.Missing}
 			if begin.Price > 0 {
-				bn = factor.Numeric{Value: begin.Price, Validity: factor.Valid}
+				bn = fcore.Numeric{Value: begin.Price, Validity: fcore.Valid}
 			}
 			if end.Price > 0 {
-				en = factor.Numeric{Value: end.Price, Validity: factor.Valid}
+				en = fcore.Numeric{Value: end.Price, Validity: fcore.Valid}
 			}
 			l, err := research.ReturnLabel(e.label, sid, e.frame.DecisionTime, bAt, bAt+e.label.Horizon, max(bAt+e.label.Horizon, now), bn, en)
 			if err != nil {
@@ -604,8 +607,8 @@ func (rt *replayRun) feedPrices(ctx context.Context, batch HistoricalBatch, now 
 			if r.EventTime > now || r.AvailableAt > now || r.IngestedAt > now {
 				return errors.New("runner: execution quote unavailable before publication or receipt")
 			}
-			n := factor.Number(r.Series.Values, rt.c.Prices.Field)
-			if n.Validity != factor.Valid || n.Value <= 0 {
+			n := fcore.Number(r.Series.Values, rt.c.Prices.Field)
+			if n.Validity != fcore.Valid || n.Value <= 0 {
 				continue
 			}
 			q := backtest.Quote{AtMS: r.EventTime, AvailableAt: max(r.AvailableAt, r.IngestedAt), Price: n.Value}
@@ -650,8 +653,8 @@ func (rt *replayRun) feedFunding(ctx context.Context, batch HistoricalBatch, now
 			if r.AvailableAt > now || r.IngestedAt > now || r.EventTime != now {
 				return errors.New("runner: funding settlement unavailable or delivered late")
 			}
-			n := factor.Number(r.Series.Values, "rate")
-			if n.Validity != factor.Valid {
+			n := fcore.Number(r.Series.Values, "rate")
+			if n.Validity != fcore.Valid {
 				return errors.New("runner: invalid funding rate")
 			}
 			f := backtest.Funding{ID: fmt.Sprintf("%s:%d:%d", r.Series.Source, r.Series.Sid, r.EventTime), SID: r.Series.Sid, AtMS: r.EventTime, AvailableAt: max(r.AvailableAt, r.IngestedAt), Rate: n.Value}
@@ -701,7 +704,7 @@ func (rt *replayRun) feedSettlements(ctx context.Context, batch HistoricalBatch,
 				}
 			} else {
 				observer, ok := rt.sink.(interface {
-					ObserveTerminalSettlementRecord(context.Context, factor.VersionRecord, int64) error
+					ObserveTerminalSettlementRecord(context.Context, fstore.VersionRecord, int64) error
 				})
 				if !ok {
 					return errors.New("runner: terminal settlement requires paper account sink")
@@ -716,7 +719,7 @@ func (rt *replayRun) feedSettlements(ctx context.Context, batch HistoricalBatch,
 	}
 	if rt.c.OptionExpirySource != "" && !warming {
 		observer, ok := rt.sink.(interface {
-			ObserveOptionExpiryRecord(context.Context, factor.VersionRecord, int64) error
+			ObserveOptionExpiryRecord(context.Context, fstore.VersionRecord, int64) error
 		})
 		if !ok {
 			return errors.New("runner: option expiry requires account-backed Events sink")
@@ -835,7 +838,7 @@ func (rt *replayRun) settleTargets(ctx context.Context, now int64) (err error) {
 				return err
 			}
 			targetsToExecute := effective
-			if sp.Mode == factor.Patch {
+			if sp.Mode == fportfolio.Patch {
 				targetsToExecute = rt.pending.Targets()
 			}
 			for sid := range targetsToExecute {
@@ -867,7 +870,7 @@ func (rt *replayRun) settleTargets(ctx context.Context, now int64) (err error) {
 				}
 				rt.result.Executions++
 				rt.result.TargetsAccepted++
-				rt.executed, err = factor.NewTargetPortfolio(sp, effective)
+				rt.executed, err = fportfolio.NewTargetPortfolio(sp, effective)
 				if err != nil {
 					return err
 				}
@@ -946,7 +949,7 @@ func (rt *replayRun) snapshotStage(ctx context.Context, rd *round) error {
 		rd.skip = true
 		return nil
 	}
-	if errors.Is(at.err, factor.ErrSnapshotIncomplete) {
+	if errors.Is(at.err, fcore.ErrSnapshotIncomplete) {
 		if err = rt.monitorIncomplete(ctx, rd, at.spec, at.err); err != nil {
 			return err
 		}
@@ -962,17 +965,17 @@ func (rt *replayRun) snapshotStage(ctx context.Context, rd *round) error {
 
 // snapshotAttempt carries the barrier freeze outcome through the PIT reduction.
 type snapshotAttempt struct {
-	spec     factor.SnapshotSpec
-	snapshot *factor.Snapshot
+	spec     fcore.SnapshotSpec
+	snapshot *fcore.Snapshot
 	err      error // soft: factor.ErrSnapshotIncomplete or another freeze error
-	pitDiag  *factor.Diagnostic
+	pitDiag  *fportfolio.Diagnostic
 	paused   bool
 }
 
 // rollingUniverse reconstitutes the point-in-time rolling universe into spec,
 // closes held names that died and pauses the round (rd.skip) when fewer than
 // two investable names remain.
-func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *factor.SnapshotSpec, visible []factor.VersionRecord) (rollingDiag *factor.Diagnostic, err error) {
+func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *fcore.SnapshotSpec, visible []fstore.VersionRecord) (rollingDiag *fportfolio.Diagnostic, err error) {
 	now, grid, decisionWarming := rd.now, rd.grid, rd.decisionWarming
 	if rt.rolling != nil {
 		rt.rolling.Observe(visible, grid, now, spec.ReplayTime)
@@ -991,7 +994,7 @@ func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *facto
 				}
 				rt.result.DelistExits += len(exited)
 				if rt.policy != nil {
-					if forgetter, ok := rt.policy.policy.(factor.AssetForgetter); ok {
+					if forgetter, ok := rt.policy.policy.(fportfolio.AssetForgetter); ok {
 						if _, external := rt.sink.(PolicySink); !external {
 							if rt.policyPending != nil {
 								rt.result.Skipped++
@@ -1006,12 +1009,12 @@ func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *facto
 			}
 			if reconstituted {
 				rt.pitAlive = len(rolledUniv.Investable)
-				rollingDiag = &factor.Diagnostic{Code: "rolling-universe-reconstitute", Detail: "reconstituted point-in-time liquid universe"}
+				rollingDiag = &fportfolio.Diagnostic{Code: "rolling-universe-reconstitute", Detail: "reconstituted point-in-time liquid universe"}
 			}
 			if len(rolledUniv.Investable) < 2 {
 				if len(rolledUniv.Tracked) > 0 {
 					warmSpec := *spec
-					warmSpec.Universe = factor.Universe{
+					warmSpec.Universe = fcore.Universe{
 						Version:    rolledUniv.Version + "#warm",
 						Investable: rolledUniv.Tracked,
 						Reference:  rolledUniv.Tracked,
@@ -1026,12 +1029,12 @@ func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *facto
 					}
 					warmToken, wErr := rt.barrier.Begin(rt.plan.Hash(), warmSpec, warmReq, now+rt.c.ExpiryMS)
 					if wErr == nil {
-						warmReqSet := make(map[factor.StreamKey]bool, len(warmReq))
+						warmReqSet := make(map[fcore.StreamKey]bool, len(warmReq))
 						for _, r := range warmReq {
-							warmReqSet[factor.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
+							warmReqSet[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
 						}
 						for _, r := range visible {
-							if warmReqSet[factor.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}] {
+							if warmReqSet[fcore.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}] {
 								_ = rt.barrier.Observe(warmToken, r, now)
 							}
 						}
@@ -1055,21 +1058,21 @@ func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *facto
 // freezeSnapshot opens a barrier round for spec, feeds the visible records and
 // freezes it. freezeErr is the soft freeze outcome (for example an incomplete
 // snapshot); err reports hard failures.
-func (rt *replayRun) freezeSnapshot(spec factor.SnapshotSpec, grid, now int64, visible []factor.VersionRecord) (snapshot *factor.Snapshot, freezeErr, err error) {
+func (rt *replayRun) freezeSnapshot(spec fcore.SnapshotSpec, grid, now int64, visible []fstore.VersionRecord) (snapshot *fcore.Snapshot, freezeErr, err error) {
 	req, reqErr := requirements(rt.plan, spec, grid)
 	if reqErr != nil {
 		return nil, nil, reqErr
 	}
-	requested := map[factor.StreamKey]bool{}
+	requested := map[fcore.StreamKey]bool{}
 	for _, r := range req {
-		requested[factor.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
+		requested[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
 	}
 	token, err := rt.barrier.Begin(rt.plan.Hash(), spec, req, now+rt.c.ExpiryMS)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, r := range visible {
-		if !requested[factor.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}] {
+		if !requested[fcore.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}] {
 			continue
 		}
 		if err = rt.barrier.Observe(token, r, now); err != nil {
@@ -1086,15 +1089,15 @@ func (rt *replayRun) freezeSnapshot(spec factor.SnapshotSpec, grid, now int64, v
 // reducePIT handles an incomplete freeze in weights mode: instruments without
 // input are dropped from the decision universe (or the whole period is paused)
 // and the snapshot is re-frozen over the survivors.
-func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []factor.VersionRecord) error {
+func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []fstore.VersionRecord) error {
 	now, grid, decisionWarming := rd.now, rd.grid, rd.decisionWarming
 	spec, snapshot, err := at.spec, at.snapshot, at.err
-	var pitDiag *factor.Diagnostic
+	var pitDiag *fportfolio.Diagnostic
 	pausedSkip := false
-	if errors.Is(err, factor.ErrSnapshotIncomplete) && rt.book != nil && rt.c.PITMinUniverseRatio >= 0 {
-		var incomplete *factor.SnapshotIncompleteError
+	if errors.Is(err, fcore.ErrSnapshotIncomplete) && rt.book != nil && rt.c.PITMinUniverseRatio >= 0 {
+		var incomplete *fcore.SnapshotIncompleteError
 		if errors.As(err, &incomplete) {
-			var reduced factor.Universe
+			var reduced fcore.Universe
 			var dropped []int32
 			var ok, allPaused bool
 			if len(rt.pairLegs) > 0 {
@@ -1108,7 +1111,7 @@ func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []factor.
 			// at the last mark and the checkpoint / previous allocation forget them (forgetDropped).
 			scrubPolicy := false
 			if ok && rt.policy != nil && !rt.book.NeverSeenAll(dropped) {
-				_, forgets := rt.policy.policy.(factor.AssetForgetter)
+				_, forgets := rt.policy.policy.(fportfolio.AssetForgetter)
 				_, external := rt.sink.(PolicySink)
 				if !forgets || external {
 					ok = false
@@ -1125,7 +1128,7 @@ func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []factor.
 					rt.result.Skipped++
 					rt.policyPending = nil
 				}
-				return rt.book.ForgetPolicyAssets(dropped, rt.policy.policy.(factor.AssetForgetter).ForgetAssets)
+				return rt.book.ForgetPolicyAssets(dropped, rt.policy.policy.(fportfolio.AssetForgetter).ForgetAssets)
 			}
 			tiny := ok && len(rt.pairLegs) == 0 && len(reduced.Investable) < 2
 			if ok && (len(reduced.Investable) == 0 || tiny) {
@@ -1173,12 +1176,12 @@ func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []factor.
 				if beginErr != nil {
 					return beginErr
 				}
-				pitRequested := map[factor.StreamKey]bool{}
+				pitRequested := map[fcore.StreamKey]bool{}
 				for _, r := range pitReqs {
-					pitRequested[factor.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
+					pitRequested[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
 				}
 				for _, r := range visible {
-					if !pitRequested[factor.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}] {
+					if !pitRequested[fcore.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}] {
 						continue
 					}
 					if observeErr := rt.barrier.Observe(pitToken, r, now); observeErr != nil {
@@ -1214,7 +1217,7 @@ func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []factor.
 							rt.result.UniverseDropLog = append(rt.result.UniverseDropLog, UniverseDropItem{GridTime: grid, Dropped: dropped, Exited: exited})
 						}
 					}
-					pitDiag = &factor.Diagnostic{Code: "pit-universe-drop", Detail: fmt.Sprintf("dropped %d instruments without input at this grid: %v", len(dropped), dropped)}
+					pitDiag = &fportfolio.Diagnostic{Code: "pit-universe-drop", Detail: fmt.Sprintf("dropped %d instruments without input at this grid: %v", len(dropped), dropped)}
 				} else {
 					err = pitErr
 				}
@@ -1227,11 +1230,11 @@ func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []factor.
 
 // monitorIncomplete runs the policy expiry/hard-exit monitoring step for a
 // round whose snapshot stayed incomplete.
-func (rt *replayRun) monitorIncomplete(ctx context.Context, rd *round, spec factor.SnapshotSpec, err error) error {
+func (rt *replayRun) monitorIncomplete(ctx context.Context, rd *round, spec fcore.SnapshotSpec, err error) error {
 	now, grid, decisionWarming := rd.now, rd.grid, rd.decisionWarming
 	if !decisionWarming {
 		rt.result.Incomplete++
-		var incomplete *factor.SnapshotIncompleteError
+		var incomplete *fcore.SnapshotIncompleteError
 		if errors.As(err, &incomplete) {
 			recordIncompleteStreams(&rt.result, rt.incompleteIndexes, incomplete.Status, grid)
 		}
@@ -1260,7 +1263,7 @@ func (rt *replayRun) monitorIncomplete(ctx context.Context, rd *round, spec fact
 			if candidateErr != nil {
 				return candidateErr
 			}
-			if err := emitAllocationDecision(rt.out, monitor, candidate.proposal.Target, append(candidate.proposal.Reasons, factor.Diagnostic{Code: "policy-monitor-incomplete", Detail: "only expiry and hard exits checked; no ordinary ranking step"})); err != nil {
+			if err := emitAllocationDecision(rt.out, monitor, candidate.proposal.Target, append(candidate.proposal.Reasons, fportfolio.Diagnostic{Code: "policy-monitor-incomplete", Detail: "only expiry and hard exits checked; no ordinary ranking step"})); err != nil {
 				return err
 			}
 			if !candidate.noop {
@@ -1303,16 +1306,16 @@ func (rt *replayRun) decide(ctx context.Context, rd *round) error {
 // decision is the outcome of buildDecision: the combined frame, the portfolio
 // of the plan builder (nil when it produced none), diagnostics, evidence and NAV.
 type decision struct {
-	frame    factor.Frame
-	p        *factor.TargetPortfolio
-	diags    []factor.Diagnostic
-	evidence factor.PortfolioEvidence
+	frame    fcore.Frame
+	p        *fportfolio.TargetPortfolio
+	diags    []fportfolio.Diagnostic
+	evidence fportfolio.PortfolioEvidence
 	nav      float64
 }
 
 // buildDecision samples exposure, combines columns and builds the portfolio
 // for the current round.
-func (rt *replayRun) buildDecision(ctx context.Context, rd *round, frame factor.Frame) (dec decision, err error) {
+func (rt *replayRun) buildDecision(ctx context.Context, rd *round, frame fcore.Frame) (dec decision, err error) {
 	now, spec, rollingDiag, pitDiag := rd.now, rd.spec, rd.rollingDiag, rd.pitDiag
 	if rt.book != nil {
 		rt.book.SampleExposure()
@@ -1337,7 +1340,7 @@ func (rt *replayRun) buildDecision(ctx context.Context, rd *round, frame factor.
 			return dec, err
 		}
 	}
-	var evidence factor.PortfolioEvidence
+	var evidence fportfolio.PortfolioEvidence
 	if rt.policy != nil {
 		evidence, err = policyEvidence(ctx, rt.sink, rt.book, now)
 		if err != nil {
@@ -1351,7 +1354,7 @@ func (rt *replayRun) buildDecision(ctx context.Context, rd *round, frame factor.
 	}
 	diags = append(diags, pdiag...)
 	if rt.rolling != nil && rt.policy == nil {
-		var rdiag []factor.Diagnostic
+		var rdiag []fportfolio.Diagnostic
 		pSpec := rt.engine.portfolioSpec(frame, spec.Universe, rt.sequence, nav, now+rt.c.LatencyMS, now+rt.c.ExpiryMS)
 		p, rdiag, err = ensureRollingGracefulExit(p, rt.executed, rt.book, spec.Universe, pSpec)
 		if err != nil {
@@ -1395,7 +1398,7 @@ func (rt *replayRun) recordDecision(ctx context.Context, rd *round, dec decision
 			if effectiveErr != nil {
 				return nil, effectiveErr
 			}
-			valued, valueErr := factor.NewPortfolioTarget(proposal.proposal.Target.Spec(), effective)
+			valued, valueErr := fportfolio.NewPortfolioTarget(proposal.proposal.Target.Spec(), effective)
 			if valueErr != nil {
 				return nil, valueErr
 			}
@@ -1410,7 +1413,7 @@ func (rt *replayRun) recordDecision(ctx context.Context, rd *round, dec decision
 			rt.result.Skipped++
 		}
 	} else if rt.out != nil {
-		if err = rt.out.Decision(factor.CloneFrame(frame), p, diags); err != nil {
+		if err = rt.out.Decision(fcore.CloneFrame(frame), p, diags); err != nil {
 			return nil, err
 		}
 	}
@@ -1450,7 +1453,7 @@ func (rt *replayRun) trackEvaluations(rd *round, dec decision, policyWeights map
 		if weights != nil {
 			rt.previousWeights = weights
 		}
-		rt.previousColumns = factor.CloneFrame(frame).Values
+		rt.previousColumns = fcore.CloneFrame(frame).Values
 		rt.result.MaxPendingEvaluations = max(rt.result.MaxPendingEvaluations, len(rt.evaluations))
 	}
 	return nil

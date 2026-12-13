@@ -16,8 +16,9 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
@@ -32,7 +33,7 @@ type FactorLiveBinding struct {
 	Transport          venue.BanexgExecutionTransport
 	Symbols            map[int32]*orm.Instrument
 	Absence            func(error) bool
-	Record             func(*orm.DataSeries, int64) (factor.VersionRecord, error)
+	Record             func(*orm.DataSeries, int64) (fstore.VersionRecord, error)
 	AccountInstruments []venue.BanexgInstrument
 	Legacy             *FactorLegacyLiveBinding
 	// VerifyFunding proves either authoritative cash settlement metadata or
@@ -271,7 +272,7 @@ func factorLiveAccountConfig(configs []runner.Config) (runner.Config, error) {
 		return runner.Config{}, errors.New("factor: live strategies required")
 	}
 	c := configs[0]
-	c.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
+	c.Snapshot = fcore.CloneSnapshotSpec(c.Snapshot)
 	if c.Snapshot.SIDMap == nil {
 		c.Snapshot.SIDMap = map[int32]string{}
 	}
@@ -328,7 +329,7 @@ func factorLiveAccountConfig(configs []runner.Config) (runner.Config, error) {
 
 func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols map[int32]*orm.Instrument) ([]datasource.Subscription, error) {
 	var subs []datasource.Subscription
-	add := func(input factor.InputSpec, sids []int32) error {
+	add := func(input fcore.InputSpec, sids []int32) error {
 		if input.Source != orm.SeriesSourceKline {
 			return nil
 		}
@@ -362,7 +363,7 @@ func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols 
 			return nil, err
 		}
 	}
-	if err := add(factor.InputSpec{Source: c.Prices.Source, TimeFrame: c.Prices.TimeFrame, Fields: []string{c.Prices.Field}}, engine.ExecutionSIDs()); err != nil {
+	if err := add(fcore.InputSpec{Source: c.Prices.Source, TimeFrame: c.Prices.TimeFrame, Fields: []string{c.Prices.Field}}, engine.ExecutionSIDs()); err != nil {
 		return nil, err
 	}
 	return subs, nil

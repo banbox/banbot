@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banexg/utils"
 	"sort"
@@ -48,10 +50,10 @@ type Config struct {
 	ComputationGroup        *ComputationGroup `json:"-"`
 	ComputationContext      ComputationContext
 	Execution               ExecutionConfig
-	Plan                    *factor.Plan                                          `json:"-"`
-	PortfolioBuilder        PortfolioBuilder                                      `json:"-"`
-	PolicyContext           func(context.Context, *factor.PortfolioContext) error `json:"-"`
-	PolicySIDMappingVersion string                                                `json:",omitempty"`
+	Plan                    *fcore.Plan                                               `json:"-"`
+	PortfolioBuilder        PortfolioBuilder                                          `json:"-"`
+	PolicyContext           func(context.Context, *fportfolio.PortfolioContext) error `json:"-"`
+	PolicySIDMappingVersion string                                                    `json:",omitempty"`
 	Mode                    Mode
 	// PITMinUniverseRatio (067): weights-mode decisions drop instruments without input at the grid and go on, as
 	// long as >= this share (default 0.5, min 2 names) of the Investable universe remains; < 0 disables the PIT
@@ -76,7 +78,7 @@ type Config struct {
 	MaxRecords, MaxPending                             int
 	DecisionInterval, LatencyMS, ExpiryMS, LabelWaitMS int64
 	DecisionDelayMS                                    int64
-	Snapshot                                           factor.SnapshotSpec
+	Snapshot                                           fcore.SnapshotSpec
 	Factor                                             research.MomentumVolConfig
 	Combo                                              research.ComboSpec
 	Manifest                                           research.ManifestSpec
@@ -94,14 +96,14 @@ type Config struct {
 	// "none": no panel rows; events, run.json Summary and every ledger number are unaffected).
 	Panel string `json:",omitempty"`
 	// RollingUniverse configures point-in-time rolling liquidity universe reconstitution over the candidate superset.
-	RollingUniverse *factor.RollingUniverseConfig `json:",omitempty"`
+	RollingUniverse *finputs.RollingUniverseConfig `json:",omitempty"`
 	// Fin supplies the fundamentals timelines of Fin leaves. When it is nil and the plan reads fundamentals,
 	// FinLoader loads them once before the first decision (a replay loads its whole window; live keeps a
 	// factor.FinStore that Live.RefreshFundamentals reloads).
-	Fin       factor.FinSource `json:"-"`
-	FinLoader factor.FinLoader `json:"-"`
+	Fin       fcore.FinSource   `json:"-"`
+	FinLoader finputs.FinLoader `json:"-"`
 	// Membership supplies as-of group membership: member leaves, sector schemes and the universe group filter.
-	Membership factor.MembershipSource `json:"-"`
+	Membership fcore.MembershipSource `json:"-"`
 	// observe collects state of strategy builders created for this run (see runObservers).
 	observe *runObservers
 	// Registry resolves definitions, portfolio builders and policies; nil selects Default().
@@ -111,7 +113,7 @@ type Config struct {
 // Sink must persist/idempotently coordinate targets before returning success.
 // Quotes are visible at now; no future candle ranges are provided.
 type Sink interface {
-	ProcessSnapshot(context.Context, *factor.TargetPortfolio, map[int32]backtest.Quote, int64) error
+	ProcessSnapshot(context.Context, *fportfolio.TargetPortfolio, map[int32]backtest.Quote, int64) error
 }
 
 // BudgetSource supplies reconciled strategy NAV for account-backed modes.
@@ -128,9 +130,9 @@ type FundingObserver interface {
 	ObserveFunding(context.Context, backtest.Funding, int64) error
 }
 type Output interface {
-	Decision(factor.Frame, *factor.TargetPortfolio, []factor.Diagnostic) error
+	Decision(fcore.Frame, *fportfolio.TargetPortfolio, []fportfolio.Diagnostic) error
 	Evaluation(research.Report) error
-	Executed(*factor.TargetPortfolio, backtest.State, int64) error
+	Executed(*fportfolio.TargetPortfolio, backtest.State, int64) error
 }
 
 // NavOutput is an optional Output extension: Nav receives the mark-to-market strategy state at every decision
@@ -206,12 +208,12 @@ const maxUniverseDropLog = 2000
 
 type evaluation struct {
 	label             research.LabelSpec
-	frame             factor.Frame
-	universe          factor.Universe
+	frame             fcore.Frame
+	universe          fcore.Universe
 	begin, end        map[int32]backtest.Quote
 	weights, previous map[int32]float64
 	deadline          int64
-	previousColumns   map[string]map[int32]factor.Numeric
+	previousColumns   map[string]map[int32]fcore.Numeric
 }
 
 func (c Config) isSpotSID(sid int32) bool {
@@ -252,8 +254,8 @@ func windowEndMS(chunks []Chunk) int64 {
 	return chunks[len(chunks)-1].To
 }
 func withSpread(q backtest.Quote, values map[string]any) backtest.Quote {
-	bid, ask := factor.Number(values, "bid"), factor.Number(values, "ask")
-	if bid.Validity == factor.Valid && ask.Validity == factor.Valid {
+	bid, ask := fcore.Number(values, "bid"), fcore.Number(values, "ask")
+	if bid.Validity == fcore.Valid && ask.Validity == fcore.Valid {
 		q.Bid, q.Ask = bid.Value, ask.Value
 	}
 	return q
@@ -284,14 +286,14 @@ func runAssumptions(c Config) (string, error) {
 	hash := sha256.Sum256(body)
 	return hex.EncodeToString(hash[:]), nil
 }
-func requirements(plan *factor.Plan, spec factor.SnapshotSpec, at int64) ([]factor.Requirement, error) {
+func requirements(plan *fcore.Plan, spec fcore.SnapshotSpec, at int64) ([]fcore.Requirement, error) {
 	u := spec.Universe
 	baseIDs := append(append([]int32{}, u.Reference...), u.Investable...)
 	if !spec.TrackedQuotesOnly && len(u.Tracked) > 0 {
 		baseIDs = append(baseIDs, u.Tracked...)
 	}
 	sort.Slice(baseIDs, func(i, j int) bool { return baseIDs[i] < baseIDs[j] })
-	out := []factor.Requirement{}
+	out := []fcore.Requirement{}
 	for _, in := range plan.ScopedInputs() {
 		sids := make([]int32, 0, len(baseIDs)+len(in.RefSymbols))
 		if in.AllAssets {
@@ -311,7 +313,7 @@ func requirements(plan *factor.Plan, spec factor.SnapshotSpec, at int64) ([]fact
 				continue
 			}
 			seen[sid] = true
-			out = append(out, factor.Requirement{
+			out = append(out, fcore.Requirement{
 				SID:        sid,
 				Source:     in.Source,
 				TimeFrame:  in.TimeFrame,

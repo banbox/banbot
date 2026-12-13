@@ -18,8 +18,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -278,7 +278,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 		c.Snapshot.SIDMap[sid] = symbol
 		c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
-	source, err := factor.OpenVersionStore(c.Chunks[0].Path, 100)
+	source, err := fstore.OpenVersionStore(c.Chunks[0].Path, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, _ := factor.NewVersionStore(100)
+	store, _ := fstore.NewVersionStore(100)
 	for _, row := range rows {
 		if secondCS && row.Series.Source == "tick" {
 			row.Series.Values["mark"] = row.Series.Values["price"]

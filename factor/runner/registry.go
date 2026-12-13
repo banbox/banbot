@@ -3,7 +3,8 @@ package runner
 import (
 	"sync"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/internal/registry"
@@ -21,9 +22,9 @@ type Builtins struct {
 func DefaultBuiltins() Builtins {
 	return Builtins{
 		Definitions: map[string]DefinitionBuilder{
-			"momentum-vol": func(c Config) (*factor.Plan, research.ComboSpec, error) { return research.MomentumVolPlan(c.Factor) },
+			"momentum-vol": func(c Config) (*fcore.Plan, research.ComboSpec, error) { return research.MomentumVolPlan(c.Factor) },
 		},
-		Policies: map[string]PortfolioPolicyFactory{"lifecycle-v1": factor.NewLifecyclePolicy},
+		Policies: map[string]PortfolioPolicyFactory{"lifecycle-v1": fportfolio.NewLifecyclePolicy},
 		Models:   research.DefaultModels,
 	}
 }

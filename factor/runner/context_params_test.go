@@ -3,16 +3,16 @@ package runner
 import (
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
 
 func TestFactorContextHelpersAndSourceFields(t *testing.T) {
 	ctx := FactorContext{TimeFrame: "1h", Params: &Params{}}
-	plan, err := factor.Compile(map[string]*factor.Node{
-		"ohlcv":   factor.Add(factor.Add(ctx.Open(), ctx.High()), factor.Add(ctx.Low(), ctx.Close())),
-		"flow":    factor.Add(factor.Add(ctx.Volume(), ctx.Quote()), ctx.BuyVolume()),
+	plan, err := fcore.Compile(map[string]*fcore.Node{
+		"ohlcv":   fcore.Add(fcore.Add(ctx.Open(), ctx.High()), fcore.Add(ctx.Low(), ctx.Close())),
+		"flow":    fcore.Add(fcore.Add(ctx.Volume(), ctx.Quote()), ctx.BuyVolume()),
 		"funding": ctx.SourceField("funding_rate", "rate"),
 		"oi":      ctx.SourceField("open_interest", "open_interest"), // alias -> "oi"
 		"basis":   ctx.SourceField("premium_kline", "close"),
@@ -44,7 +44,7 @@ func TestFactorContextHelpersAndSourceFields(t *testing.T) {
 	}
 
 	ctx3d := FactorContext{TimeFrame: "3d", Params: &Params{}}
-	if _, err := factor.Compile(map[string]*factor.Node{
+	if _, err := fcore.Compile(map[string]*fcore.Node{
 		"oi3d": ctx3d.SourceField("open_interest", "oi_value"),
 	}); err != nil {
 		t.Fatalf("compile open_interest on 3d via AsOf 1d: %v", err)

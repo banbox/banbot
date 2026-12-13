@@ -7,8 +7,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 )
@@ -23,7 +24,7 @@ func TestFactorComponentIsOptionalOwnedAndJoined(t *testing.T) {
 	if r.FactorState != nil {
 		t.Fatal("TS-only runtime constructed factor state")
 	}
-	cfg := runner.Config{Mode: runner.Research, Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{1: "original"}}}
+	cfg := runner.Config{Mode: runner.Research, Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: "original"}}}
 	if err := r.InstallFactorReplay([]runner.Config{cfg}, []runner.Sink{nil}, []runner.Output{nil}); err != nil {
 		t.Fatal(err)
 	}
@@ -58,16 +59,16 @@ func TestFactorComponentClonesNestedConfigAndBorrowsHandles(t *testing.T) {
 	}
 	defer r.Close()
 	cfg := runner.Config{
-		Snapshot: factor.SnapshotSpec{Schemas: map[string]string{"custom": "v1"}, Universe: factor.Universe{
+		Snapshot: fcore.SnapshotSpec{Schemas: map[string]string{"custom": "v1"}, Universe: fcore.Universe{
 			Reference: []int32{3, 1, 3}, Investable: []int32{2, 1, 2}, Tracked: []int32{},
 		}},
 		Expressions: &expr.Spec{Params: map[string]float64{"window": 2}, Outputs: map[string]string{"score": "close"}},
 		Combo:       research.ComboSpec{Columns: []string{"score"}, Weights: map[string]float64{"score": 1}},
 		Manifest:    research.ManifestSpec{Parameters: map[string]float64{"window": 2}, Snapshots: []research.SnapshotReference{{Schemas: map[string]string{"custom": "v1"}, Revisions: map[string]uint64{"custom": 3}}}},
 		Chunks:      []runner.Chunk{{Path: "original"}},
-		Plan:        &factor.Plan{}, ComputationGroup: &runner.ComputationGroup{}, HistoricalInput: &factorOwnedInput{},
+		Plan:        &fcore.Plan{}, ComputationGroup: &runner.ComputationGroup{}, HistoricalInput: &factorOwnedInput{},
 	}
-	cfg.PortfolioBuilder = func(factor.Frame, factor.Universe, factor.PortfolioSpec, research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	cfg.PortfolioBuilder = func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		return nil, nil, nil
 	}
 	cfg.ObserveBatch = func(context.Context, runner.HistoricalBatch) error { return nil }

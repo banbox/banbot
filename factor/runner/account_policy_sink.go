@@ -14,14 +14,14 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 type policySinkCheckpoint struct {
 	Version            int                         `json:"version"`
 	State              json.RawMessage             `json:"state"`
-	Target             *factor.PortfolioTarget     `json:"target,omitempty"`
+	Target             *fportfolio.PortfolioTarget `json:"target,omitempty"`
 	Sequence           uint64                      `json:"sequence"`
 	SIDMap             map[int32]string            `json:"sid_map,omitempty"`
 	Instruments        map[int32]ledger.Instrument `json:"instruments,omitempty"`
@@ -45,12 +45,12 @@ func (s *AccountSink) CancelIncreasingPending(ctx context.Context, sids []int32,
 	return s.application().CancelPolicyEntriesContext(ctx, ledger.StrategyID(s.StrategyID), ids, now)
 }
 
-func (s *AccountSink) PolicyEvidence(ctx context.Context, now int64) (factor.PortfolioEvidence, error) {
+func (s *AccountSink) PolicyEvidence(ctx context.Context, now int64) (fportfolio.PortfolioEvidence, error) {
 	e, err := s.application().PolicyEvidenceContext(ctx, ledger.StrategyID(s.StrategyID))
 	if err != nil {
-		return factor.PortfolioEvidence{}, err
+		return fportfolio.PortfolioEvidence{}, err
 	}
-	result := factor.PortfolioEvidence{Positions: map[int32]factor.PositionEvidence{}, Marks: map[int32]string{}, StateVersion: e.State.Version, LedgerCursor: uint64(e.Snapshot.Checkpoint)}
+	result := fportfolio.PortfolioEvidence{Positions: map[int32]fportfolio.PositionEvidence{}, Marks: map[int32]string{}, StateVersion: e.State.Version, LedgerCursor: uint64(e.Snapshot.Checkpoint)}
 	byID := map[string]int32{}
 	for sid, i := range s.Instruments {
 		byID[i.ID] = sid
@@ -140,7 +140,7 @@ func (s *AccountSink) PolicyEvidence(ctx context.Context, now int64) (factor.Por
 		}
 		p := result.Positions[sid]
 		qty := dnum.NewFromInt(fill.QuantityDelta).Mul(fill.Instrument.QuantityStep).Mul(fill.Instrument.ContractSize)
-		p.FillEvents = append(p.FillEvents, factor.PositionFillEvidence{Quantity: qty.String(), LedgerCursor: fill.Cursor, PlanSequence: fill.PlanSequence, AtMS: fill.AtMS})
+		p.FillEvents = append(p.FillEvents, fportfolio.PositionFillEvidence{Quantity: qty.String(), LedgerCursor: fill.Cursor, PlanSequence: fill.PlanSequence, AtMS: fill.AtMS})
 		result.Positions[sid] = p
 	}
 	risk, err := s.application().AccountRisk(ctx, now)
@@ -163,7 +163,7 @@ func (s *AccountSink) PolicyEvidence(ctx context.Context, now int64) (factor.Por
 		result.State = append(json.RawMessage(nil), checkpoint.State...)
 		result.PlanSequence = checkpoint.Sequence
 		if checkpoint.Target != nil {
-			result.Previous, err = factor.NewPortfolioTarget(checkpoint.Target.Spec(), checkpoint.Target.Allocations())
+			result.Previous, err = fportfolio.NewPortfolioTarget(checkpoint.Target.Spec(), checkpoint.Target.Allocations())
 			if err != nil {
 				return result, err
 			}
@@ -195,7 +195,7 @@ func (s *AccountSink) RestorePolicy(ctx context.Context, name string) (json.RawM
 	return append(json.RawMessage(nil), checkpoint.State...), e.State.Version, checkpoint.Sequence, nil
 }
 
-func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.PortfolioProposal, stateVersion, ledgerCursor uint64, quotes map[int32]backtest.Quote, now int64) (account.PolicyReceipt, error) {
+func (s *AccountSink) AcceptProposal(ctx context.Context, proposal fportfolio.PortfolioProposal, stateVersion, ledgerCursor uint64, quotes map[int32]backtest.Quote, now int64) (account.PolicyReceipt, error) {
 	if !json.Valid(proposal.NextState) || ledgerCursor > math.MaxInt64 {
 		return account.PolicyReceipt{}, errors.New("runner: invalid policy proposal evidence")
 	}
@@ -207,7 +207,7 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.Portfo
 		return account.PolicyReceipt{}, errors.New("runner: missing proposal acceptance identity")
 	}
 	body, err := json.Marshal(struct {
-		Proposal        factor.PortfolioProposal
+		Proposal        fportfolio.PortfolioProposal
 		Version, Cursor uint64
 	}{proposal, stateVersion, ledgerCursor})
 	if err != nil {
@@ -292,11 +292,11 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.Portfo
 			}
 		}
 		targets := effective
-		if sp.Mode == factor.Patch {
+		if sp.Mode == fportfolio.Patch {
 			targets = p.Allocations()
 		}
 		update := account.StrategyRebalance{Strategy: ledger.StrategyID(s.StrategyID), PlanID: id, DecisionMS: now, ExpiresMS: sp.ExpireAt, Mode: account.StrategyTargetsFull}
-		if sp.Mode == factor.Patch {
+		if sp.Mode == fportfolio.Patch {
 			update.Mode = account.StrategyTargetsPatch
 		}
 		sids := make([]int32, 0, len(targets))
@@ -361,9 +361,9 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.Portfo
 				return account.PolicyReceipt{}, err
 			}
 			switch a.Basis {
-			case factor.NAVFraction:
+			case fportfolio.NAVFraction:
 				qty = qty.Mul(dnum.NewFromFloat(sp.Budget.NAV)).Div(price)
-			case factor.AbsoluteQuantity:
+			case fportfolio.AbsoluteQuantity:
 			default:
 				return account.PolicyReceipt{}, errors.New("runner: unsupported allocation units")
 			}
@@ -375,7 +375,7 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal factor.Portfo
 			update.Requests = append(update.Requests, ledger.InstrumentRebalance{Instrument: i, Targets: []ledger.ExecutableTarget{{Strategy: ledger.StrategyID(s.StrategyID), Lot: ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid)), SignedSteps: steps, SourceSequence: sp.PlanSequence}}, Quote: visible})
 		}
 		request.Updates = []account.StrategyRebalance{update}
-		checkpoint.Target, err = factor.NewPortfolioTarget(sp, effective)
+		checkpoint.Target, err = fportfolio.NewPortfolioTarget(sp, effective)
 		if err != nil {
 			return account.PolicyReceipt{}, err
 		}

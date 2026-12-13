@@ -6,8 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -18,14 +19,14 @@ func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *tes
 	c.Manifest.Portfolio.K = 1
 	c.FundingSource = ""
 	c.Prices = PriceStream{"kline", "1h", "close"}
-	c.Snapshot.Universe = factor.Universe{Version: "two-assets", Static: true, Reference: []int32{1, 2}, Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
+	c.Snapshot.Universe = fcore.Universe{Version: "two-assets", Static: true, Reference: []int32{1, 2}, Investable: []int32{1, 2}, Tradable: []int32{1, 2}}
 	var err error
-	c.Plan, err = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, err = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
-	store, err := factor.NewVersionStore(8)
+	store, err := fstore.NewVersionStore(8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *tes
 		bar int64
 	}{{1, 1}, {2, 2}, {2, 3}, {1, 4}, {2, 4}} {
 		at := item.bar * hour
-		err = store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: item.sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": float64(item.sid)}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"})
+		err = store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: item.sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": float64(item.sid)}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +60,7 @@ func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *tes
 	var artifact struct {
 		Result struct {
 			IncompleteStreams []struct {
-				factor.StreamKey
+				fcore.StreamKey
 				Missing, Invalid            int
 				FirstGridTime, LastGridTime int64
 			}

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
 // inputDigester folds the per-record content digests of every replayed record,
@@ -15,12 +15,12 @@ import (
 // (Run only reads batch records when no ObserveBatch callback is installed).
 type inputDigester struct {
 	sum    hash.Hash
-	hasher factor.RecordHasher
+	hasher fstore.RecordHasher
 	buf    []byte
-	ch     chan [][]factor.VersionRecord
+	ch     chan [][]fstore.VersionRecord
 	// pending batches are handed over in groups: one goroutine wake-up per batch
 	// costs more than the hashing it overlaps.
-	pending [][]factor.VersionRecord
+	pending [][]fstore.VersionRecord
 	count   int
 	done    chan struct{}
 	once    sync.Once
@@ -30,7 +30,7 @@ type inputDigester struct {
 func newInputDigester(async bool) *inputDigester {
 	d := &inputDigester{sum: sha256.New()}
 	if async {
-		d.ch = make(chan [][]factor.VersionRecord, 16)
+		d.ch = make(chan [][]fstore.VersionRecord, 16)
 		d.done = make(chan struct{})
 		go func() {
 			defer close(d.done)
@@ -49,7 +49,7 @@ func newInputDigester(async bool) *inputDigester {
 	return d
 }
 
-func (d *inputDigester) fold(records []factor.VersionRecord) error {
+func (d *inputDigester) fold(records []fstore.VersionRecord) error {
 	d.buf = d.buf[:0]
 	for i := range records {
 		digest, err := d.hasher.Digest(&records[i])
@@ -64,7 +64,7 @@ func (d *inputDigester) fold(records []factor.VersionRecord) error {
 
 // Add submits one batch. A hashing failure is returned by Add (synchronous mode),
 // by a later Add or by Finish (asynchronous mode).
-func (d *inputDigester) Add(records []factor.VersionRecord) error {
+func (d *inputDigester) Add(records []fstore.VersionRecord) error {
 	if d.ch == nil {
 		return d.fold(records)
 	}

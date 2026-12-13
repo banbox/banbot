@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 // AccountQueries exposes committed execution facts without borrowing an owner,
@@ -41,7 +41,7 @@ type TargetRecoveryApplication interface {
 
 type accountTargetCheckpoint struct {
 	Version int
-	Spec    factor.PortfolioSpec
+	Spec    fportfolio.PortfolioSpec
 	Targets map[int32]float64
 }
 
@@ -57,7 +57,7 @@ func (s *AccountSink) restoreTargetState(body json.RawMessage) error {
 		return errors.New("runner: invalid execution target source checkpoint")
 	}
 	var err error
-	s.previous, err = factor.NewTargetPortfolio(checkpoint.Spec, checkpoint.Targets)
+	s.previous, err = fportfolio.NewTargetPortfolio(checkpoint.Spec, checkpoint.Targets)
 	return err
 }
 

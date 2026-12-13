@@ -10,8 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -40,7 +41,7 @@ func TestDecisionSessionSharingIsolationAndFailedBorrow(t *testing.T) {
 		t.Fatal("compatible sessions not shared")
 	}
 	changed := c
-	changed.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
+	changed.Snapshot = fcore.CloneSnapshotSpec(c.Snapshot)
 	changed.Snapshot.Universe.Version = "different"
 	if makeEngine(changed).session == first.session {
 		t.Fatal("different keys shared")
@@ -153,7 +154,7 @@ func TestCloneConfigOwnedFieldsAndBorrowedHandles(t *testing.T) {
 	factory := &validationInputFactory{}
 	c.HistoricalInput = factory
 	c.ObserveBatch = func(context.Context, HistoricalBatch) error { return nil }
-	c.PortfolioBuilder = func(factor.Frame, factor.Universe, factor.PortfolioSpec, research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	c.PortfolioBuilder = func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		return nil, nil, nil
 	}
 	c.Combo = research.ComboSpec{Columns: []string{"x"}, Weights: map[string]float64{"x": 1}}
@@ -210,7 +211,7 @@ func TestCloneConfigRejectsNonfiniteAndPreservesEmpty(t *testing.T) {
 			t.Fatal("nonfinite config accepted")
 		}
 	}
-	for _, c := range []Config{{}, {Chunks: []Chunk{}, Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{}, Universe: factor.Universe{Tracked: []int32{}}}, Combo: research.ComboSpec{Columns: []string{}, Weights: map[string]float64{}}, Manifest: research.ManifestSpec{Snapshots: []research.SnapshotReference{}}}} {
+	for _, c := range []Config{{}, {Chunks: []Chunk{}, Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{}, Universe: fcore.Universe{Tracked: []int32{}}}, Combo: research.ComboSpec{Columns: []string{}, Weights: map[string]float64{}}, Manifest: research.ManifestSpec{Snapshots: []research.SnapshotReference{}}}} {
 		copy, err := CloneConfig(c)
 		if err != nil {
 			t.Fatal(err)
@@ -223,7 +224,7 @@ func TestCloneConfigRejectsNonfiniteAndPreservesEmpty(t *testing.T) {
 
 func TestCloneConfigPreservesUniverseOrderDuplicatesAndInternalBorrow(t *testing.T) {
 	timeline := &replayTimeline{}
-	c := Config{timeline: timeline, timelineIndex: 2, Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Tracked: []int32{3, 1, 3, 2}}}}
+	c := Config{timeline: timeline, timelineIndex: 2, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Tracked: []int32{3, 1, 3, 2}}}}
 	copy, err := CloneConfig(c)
 	if err != nil {
 		t.Fatal(err)

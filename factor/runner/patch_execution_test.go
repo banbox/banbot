@@ -6,15 +6,15 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"path/filepath"
 	"testing"
 )
 
-func patchPortfolio(t *testing.T, sequence uint64, mode factor.PortfolioMode, nav float64, weights map[int32]float64) *factor.TargetPortfolio {
+func patchPortfolio(t *testing.T, sequence uint64, mode fportfolio.PortfolioMode, nav float64, weights map[int32]float64) *fportfolio.TargetPortfolio {
 	t.Helper()
-	p, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: "s", AccountID: "a", DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: sequence, SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "b", Currency: "USD", NAV: nav}, Mode: mode}, weights)
+	p, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: "s", AccountID: "a", DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: sequence, SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "b", Currency: "USD", NAV: nav}, Mode: mode}, weights)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func patchPortfolio(t *testing.T, sequence uint64, mode factor.PortfolioMode, na
 
 func TestLivePatchDoesNotWaitForOmittedQuote(t *testing.T) {
 	sink := &liveSink{}
-	l := &Live{sink: sink, previous: patchPortfolio(t, 1, factor.Full, 1000, map[int32]float64{1: .5}), pending: patchPortfolio(t, 2, factor.Patch, 1500, map[int32]float64{2: .2}), quotes: map[int32]backtest.Quote{2: {AtMS: 20, AvailableAt: 20, Price: 100}}}
+	l := &Live{sink: sink, previous: patchPortfolio(t, 1, fportfolio.Full, 1000, map[int32]float64{1: .5}), pending: patchPortfolio(t, 2, fportfolio.Patch, 1500, map[int32]float64{2: .2}), quotes: map[int32]backtest.Quote{2: {AtMS: 20, AvailableAt: 20, Price: 100}}}
 	if err := l.execute(context.Background(), 20); err != nil {
 		t.Fatal(err)
 	}
@@ -42,12 +42,12 @@ func TestAccountPatchKeepsDriftedQuantityAndAbsoluteTarget(t *testing.T) {
 	}
 	defer done()
 	ctx := context.Background()
-	makePortfolio := func(sequence uint64, mode factor.PortfolioMode, nav float64, weights map[int32]float64) *factor.TargetPortfolio {
+	makePortfolio := func(sequence uint64, mode fportfolio.PortfolioMode, nav float64, weights map[int32]float64) *fportfolio.TargetPortfolio {
 		p := patchPortfolio(t, sequence, mode, nav, weights)
 		sp := p.Spec()
 		sp.AccountID = c.AccountID
 		sp.StrategyID = c.StrategyID
-		p, err := factor.NewTargetPortfolio(sp, weights)
+		p, err := fportfolio.NewTargetPortfolio(sp, weights)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +57,7 @@ func TestAccountPatchKeepsDriftedQuantityAndAbsoluteTarget(t *testing.T) {
 	if err = sink.ObserveQuote(ctx, 1, q, 11); err != nil {
 		t.Fatal(err)
 	}
-	if err = sink.ProcessSnapshot(ctx, makePortfolio(1, factor.Full, 10000, map[int32]float64{1: .5}), map[int32]backtest.Quote{1: q}, 11); err != nil {
+	if err = sink.ProcessSnapshot(ctx, makePortfolio(1, fportfolio.Full, 10000, map[int32]float64{1: .5}), map[int32]backtest.Quote{1: q}, 11); err != nil {
 		t.Fatal(err)
 	}
 	if err = sink.ObserveQuote(ctx, 1, backtest.Quote{AtMS: 20, AvailableAt: 20, Price: 200}, 20); err != nil {
@@ -67,7 +67,7 @@ func TestAccountPatchKeepsDriftedQuantityAndAbsoluteTarget(t *testing.T) {
 	if err = sink.ObserveQuote(ctx, 2, q, 20); err != nil {
 		t.Fatal(err)
 	}
-	if err = sink.ProcessSnapshot(ctx, makePortfolio(2, factor.Patch, 15000, map[int32]float64{2: .2}), map[int32]backtest.Quote{2: q}, 20); err != nil {
+	if err = sink.ProcessSnapshot(ctx, makePortfolio(2, fportfolio.Patch, 15000, map[int32]float64{2: .2}), map[int32]backtest.Quote{2: q}, 20); err != nil {
 		t.Fatal(err)
 	}
 	state, err := sink.StrategyState(ctx, 20)

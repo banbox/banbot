@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/spf13/cobra"
 	"io"
 	"os"
@@ -23,7 +23,7 @@ func newFactorArchiveCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		store, err := factor.NewVersionStore(maxRows)
+		store, err := fstore.NewVersionStore(maxRows)
 		if err != nil {
 			return err
 		}
@@ -39,7 +39,7 @@ func newFactorArchiveCommand() *cobra.Command {
 			if err = cmd.Context().Err(); err != nil {
 				return err
 			}
-			var row factor.VersionRecord
+			var row fstore.VersionRecord
 			err = dec.Decode(&row)
 			if errors.Is(err, io.EOF) {
 				break

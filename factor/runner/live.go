@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 	"maps"
 	"slices"
 	"sort"
@@ -25,7 +27,7 @@ type Live struct {
 	joined                  chan struct{}
 	ctx                     context.Context
 	cancel                  context.CancelFunc
-	funding                 []factor.VersionRecord
+	funding                 []fstore.VersionRecord
 	quoteUpdates            map[int32]backtest.Quote
 	c                       Config
 	sink                    Sink
@@ -35,16 +37,16 @@ type Live struct {
 	policy                  *policyRun
 	policyPending           *pendingProposal
 	policyScope             atomic.Pointer[[]int32]
-	barrier                 factor.RoundBarrier
-	rows                    map[factor.StreamKey]factor.VersionRecord
+	barrier                 fcore.RoundBarrier
+	rows                    map[fcore.StreamKey]fstore.VersionRecord
 	quotes                  map[int32]backtest.Quote
-	pending, previous       *factor.TargetPortfolio
+	pending, previous       *fportfolio.TargetPortfolio
 	sequence                uint64
 	generation              uint64
 	lastDecision, lastClock int64
 	stopped                 bool
 	dashboardBuilderBusy    bool // guarded by mu, including the interval after a failed build
-	warmRows                map[factor.StreamKey][]factor.VersionRecord
+	warmRows                map[fcore.StreamKey][]fstore.VersionRecord
 	lastWarmGrid            int64
 	warmGridCount           int
 	liveStarted             bool
@@ -56,7 +58,7 @@ func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)
 	if err != nil {
 		return nil, err
 	}
-	c.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
+	c.Snapshot = fcore.CloneSnapshotSpec(c.Snapshot)
 	c.Snapshot.TrackedQuotesOnly = true
 	// Live lineage is supplied by the provider context, never archival paths.
 	c.Chunks = nil
@@ -101,10 +103,10 @@ func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)
 		}
 	}
 	life, cancel := context.WithCancel(context.Background())
-	return &Live{c: c, sink: sink, out: out, clock: clock, engine: engine, policy: policy, rows: map[factor.StreamKey]factor.VersionRecord{}, quotes: map[int32]backtest.Quote{}, ctx: life, cancel: cancel, joined: make(chan struct{})}, nil
+	return &Live{c: c, sink: sink, out: out, clock: clock, engine: engine, policy: policy, rows: map[fcore.StreamKey]fstore.VersionRecord{}, quotes: map[int32]backtest.Quote{}, ctx: life, cancel: cancel, joined: make(chan struct{})}, nil
 }
-func (l *Live) Inputs() []factor.InputSpec             { return l.engine.plan.Inputs() }
-func (l *Live) ScopedInputs() []factor.ScopedInputSpec { return l.engine.plan.ScopedInputs() }
+func (l *Live) Inputs() []fcore.InputSpec             { return l.engine.plan.Inputs() }
+func (l *Live) ScopedInputs() []fcore.ScopedInputSpec { return l.engine.plan.ScopedInputs() }
 
 // ExecutionOwnsFunding separates account settlement from model inputs. A hub
 // strategy may still explicitly subscribe to funding data in its factor DAG.
@@ -187,7 +189,7 @@ func (l *Live) InheritAdmission(previous *Live) error {
 				removed = true
 			}
 		}
-		inherited, err := factor.NewTargetPortfolio(previous.previous.Spec(), targets)
+		inherited, err := fportfolio.NewTargetPortfolio(previous.previous.Spec(), targets)
 		if err != nil {
 			return err
 		}
@@ -272,7 +274,7 @@ func (l *Live) ExecutionSIDs() []int32 {
 // Warmup ingests provider history without quoting, posting funding, budgeting,
 // or admitting targets. SID-major startup history is buffered per declared
 // stream, bounded by its DAG warmup length, then advanced at complete grids.
-func (l *Live) Warmup(ctx context.Context, r factor.VersionRecord) error {
+func (l *Live) Warmup(ctx context.Context, r fstore.VersionRecord) error {
 	l.workMu.Lock()
 	defer l.workMu.Unlock()
 	l.mu.Lock()
@@ -291,7 +293,7 @@ func (l *Live) Warmup(ctx context.Context, r factor.VersionRecord) error {
 	if r.IngestedAt > now || r.AvailableAt > now || r.EventTime > now || l.c.Snapshot.SIDMap[r.Series.Sid] == "" {
 		return errors.New("runner: unavailable/undeclared warmup observation")
 	}
-	var input *factor.InputSpec
+	var input *fcore.InputSpec
 	for _, in := range l.engine.plan.Inputs() {
 		if in.Source == r.Series.Source && in.TimeFrame == r.Series.TimeFrame {
 			copy := in
@@ -305,14 +307,14 @@ func (l *Live) Warmup(ctx context.Context, r factor.VersionRecord) error {
 	if input.AsOfLatest && input.TimeFrame != "event" && !r.Series.Closed {
 		return nil
 	}
-	r, err := factor.CloneVersionRecord(r)
+	r, err := fstore.CloneVersionRecord(r)
 	if err != nil {
 		return err
 	}
 	if l.warmRows == nil {
-		l.warmRows = make(map[factor.StreamKey][]factor.VersionRecord)
+		l.warmRows = make(map[fcore.StreamKey][]fstore.VersionRecord)
 	}
-	key := factor.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}
+	key := fcore.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}
 	for _, old := range l.warmRows[key] {
 		if old.EventTime == r.EventTime && old.Revision == r.Revision {
 			return errors.New("runner: duplicate warmup revision requires explicit reconciliation")
@@ -323,7 +325,7 @@ func (l *Live) Warmup(ctx context.Context, r factor.VersionRecord) error {
 	}
 	l.warmRows[key] = append(l.warmRows[key], r)
 	grids := make(map[int64]bool)
-	all := make([]factor.VersionRecord, 0)
+	all := make([]fstore.VersionRecord, 0)
 	for _, records := range l.warmRows {
 		for _, row := range records {
 			all = append(all, row)
@@ -346,7 +348,7 @@ func (l *Live) Warmup(ctx context.Context, r factor.VersionRecord) error {
 		if err != nil {
 			return err
 		}
-		snapshot, err := factor.Freeze(spec, all, reqs)
+		snapshot, err := fcore.Freeze(spec, all, reqs)
 		if err != nil {
 			return err
 		}
@@ -363,7 +365,7 @@ func (l *Live) Warmup(ctx context.Context, r factor.VersionRecord) error {
 		}
 		l.mu.Lock()
 		if l.stopped {
-			return factor.ErrRoundStale
+			return fcore.ErrRoundStale
 		}
 		if l.liveStarted {
 			return errors.New("runner: live intake started during historical warmup")
@@ -378,8 +380,8 @@ func (l *Live) Warmup(ctx context.Context, r factor.VersionRecord) error {
 		l.warmGridCount++
 	}
 	for key, records := range l.warmRows {
-		var keep []factor.VersionRecord
-		var latest *factor.VersionRecord
+		var keep []fstore.VersionRecord
+		var latest *fstore.VersionRecord
 		for _, row := range records {
 			if row.EventTime > l.lastWarmGrid {
 				keep = append(keep, row)
@@ -396,7 +398,7 @@ func (l *Live) Warmup(ctx context.Context, r factor.VersionRecord) error {
 	}
 	return nil
 }
-func (l *Live) Observe(ctx context.Context, r factor.VersionRecord) error {
+func (l *Live) Observe(ctx context.Context, r fstore.VersionRecord) error {
 	l.mu.Lock()
 	if l.stopped {
 		l.mu.Unlock()
@@ -420,7 +422,7 @@ func (l *Live) Observe(ctx context.Context, r factor.VersionRecord) error {
 		l.mu.Unlock()
 		return errors.New("runner: undeclared live SID")
 	}
-	copy, err := factor.CloneVersionRecord(r)
+	copy, err := fstore.CloneVersionRecord(r)
 	if err != nil {
 		l.mu.Unlock()
 		return err
@@ -441,8 +443,8 @@ func (l *Live) Observe(ctx context.Context, r factor.VersionRecord) error {
 		executionSID = slices.Contains(l.ExecutionSIDs(), r.Series.Sid)
 	}
 	if r.Series.Source == l.c.Prices.Source && r.Series.TimeFrame == l.c.Prices.TimeFrame && executionSID {
-		n := factor.Number(r.Series.Values, l.c.Prices.Field)
-		if n.Validity == factor.Valid && n.Value > 0 {
+		n := fcore.Number(r.Series.Values, l.c.Prices.Field)
+		if n.Validity == fcore.Valid && n.Value > 0 {
 			q := withSpread(backtest.Quote{AtMS: r.EventTime, AvailableAt: max(r.AvailableAt, r.IngestedAt), Price: n.Value}, r.Series.Values)
 			if old, ok := l.quotes[r.Series.Sid]; !ok || old.AtMS <= q.AtMS {
 				l.quotes[r.Series.Sid] = q
@@ -458,7 +460,7 @@ func (l *Live) Observe(ctx context.Context, r factor.VersionRecord) error {
 			if in.AsOfLatest && in.TimeFrame != "event" && !r.Series.Closed {
 				continue
 			}
-			key := factor.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}
+			key := fcore.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}
 			old, ok := l.rows[key]
 			if !ok || r.EventTime > old.EventTime || r.EventTime == old.EventTime && r.Revision > old.Revision {
 				l.rows[key] = copy
@@ -489,7 +491,7 @@ func (l *Live) process(ctx context.Context) error {
 	}
 	l.mu.Lock()
 	quotes := copyQuotes(l.quoteUpdates)
-	funding := append([]factor.VersionRecord(nil), l.funding...)
+	funding := append([]fstore.VersionRecord(nil), l.funding...)
 	now := l.clock()
 	l.mu.Unlock()
 	if observer, ok := l.sink.(QuoteObserver); ok {
@@ -507,7 +509,7 @@ func (l *Live) process(ctx context.Context) error {
 	for _, r := range funding {
 		handled := false
 		if observer, ok := l.sink.(interface {
-			ObserveFundingRecord(context.Context, factor.VersionRecord, int64) error
+			ObserveFundingRecord(context.Context, fstore.VersionRecord, int64) error
 		}); ok {
 			if account, ok := l.sink.(*AccountSink); !ok || account.AuthoritativeFunding {
 				if err := observer.ObserveFundingRecord(ctx, r, now); err != nil {
@@ -521,8 +523,8 @@ func (l *Live) process(ctx context.Context) error {
 			if !ok {
 				return errors.New("runner: live sink cannot reconcile funding")
 			}
-			n := factor.Number(r.Series.Values, "rate")
-			if n.Validity != factor.Valid {
+			n := fcore.Number(r.Series.Values, "rate")
+			if n.Validity != fcore.Valid {
 				return errors.New("runner: invalid live funding rate")
 			}
 			if err := observer.ObserveFunding(ctx, backtest.Funding{ID: fmt.Sprintf("%s:%d:%d", r.Series.Source, r.Series.Sid, r.EventTime), SID: r.Series.Sid, AtMS: r.EventTime, AvailableAt: r.AvailableAt, Rate: n.Value}, now); err != nil {
@@ -542,7 +544,7 @@ func (l *Live) execute(ctx context.Context, now int64) error {
 	l.mu.Lock()
 	if l.stopped {
 		l.mu.Unlock()
-		return factor.ErrRoundStale
+		return fcore.ErrRoundStale
 	}
 	if l.pending == nil {
 		l.mu.Unlock()
@@ -565,7 +567,7 @@ func (l *Live) execute(ctx context.Context, now int64) error {
 		return err
 	}
 	required := targets
-	if sp.Mode == factor.Patch {
+	if sp.Mode == fportfolio.Patch {
 		required = p.Targets()
 	}
 	quotes := copyQuotes(l.quotes)
@@ -595,7 +597,7 @@ func (l *Live) execute(ctx context.Context, now int64) error {
 	if err = l.sink.ProcessSnapshot(ctx, p, quotes, now); err != nil {
 		return err
 	}
-	previous, err := factor.NewTargetPortfolio(sp, targets)
+	previous, err := fportfolio.NewTargetPortfolio(sp, targets)
 	if err != nil {
 		return err
 	}
@@ -607,7 +609,7 @@ func (l *Live) execute(ctx context.Context, now int64) error {
 	stopped := l.stopped
 	l.mu.Unlock()
 	if stopped {
-		return factor.ErrRoundStale
+		return fcore.ErrRoundStale
 	}
 	if l.out != nil {
 		source, ok := l.sink.(StateSource)
@@ -625,13 +627,13 @@ func (l *Live) execute(ctx context.Context, now int64) error {
 
 // Flush is called after the provider drains the timestamp. An incomplete
 // barrier preserves the prior position and accepts a later flush of that round.
-func (l *Live) prepareRound(decision, cutoff int64) (factor.SnapshotSpec, factor.RoundToken, error) {
+func (l *Live) prepareRound(decision, cutoff int64) (fcore.SnapshotSpec, fcore.RoundToken, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var token factor.RoundToken
+	var token fcore.RoundToken
 	spec := l.c.Snapshot
 	if l.stopped {
-		return spec, token, factor.ErrRoundStale
+		return spec, token, fcore.ErrRoundStale
 	}
 	now := l.clock()
 	if now < l.lastClock {
@@ -642,7 +644,7 @@ func (l *Live) prepareRound(decision, cutoff int64) (factor.SnapshotSpec, factor
 		return spec, token, nil
 	}
 	if decision > now || now >= decision+l.c.ExpiryMS {
-		return spec, token, factor.ErrRoundExpired
+		return spec, token, fcore.ErrRoundExpired
 	}
 	if cutoff == 0 {
 		cutoff = now
@@ -663,7 +665,7 @@ func (l *Live) prepareRound(decision, cutoff int64) (factor.SnapshotSpec, factor
 	}
 	l.generation = token.Generation
 	for _, need := range needs {
-		if r, ok := l.rows[factor.StreamKey{SID: need.SID, Source: need.Source, TimeFrame: need.TimeFrame}]; ok {
+		if r, ok := l.rows[fcore.StreamKey{SID: need.SID, Source: need.Source, TimeFrame: need.TimeFrame}]; ok {
 			if err = l.barrier.Observe(token, r, now); err != nil {
 				return spec, token, err
 			}
@@ -681,7 +683,7 @@ func (l *Live) FlushAt(ctx context.Context, decision, cutoff int64) error {
 	l.mu.Lock()
 	if l.stopped {
 		l.mu.Unlock()
-		return factor.ErrRoundStale
+		return fcore.ErrRoundStale
 	}
 	l.work.Add(1)
 	l.mu.Unlock()
@@ -707,7 +709,7 @@ func (l *Live) FlushAt(ctx context.Context, decision, cutoff int64) error {
 	if l.engine.shared != nil {
 		l.engine.shared.mu.Unlock()
 	}
-	if errors.Is(err, factor.ErrSnapshotIncomplete) {
+	if errors.Is(err, fcore.ErrSnapshotIncomplete) {
 		if l.policy != nil {
 			return l.monitorPolicy(ctx, spec.Universe, decision, token)
 		}
@@ -725,7 +727,7 @@ func (l *Live) FlushAt(ctx context.Context, decision, cutoff int64) error {
 	}
 	completed := l.clock()
 	if completed >= decision+l.c.ExpiryMS {
-		return factor.ErrRoundExpired
+		return fcore.ErrRoundExpired
 	}
 	nav, err := l.sink.(BudgetSource).StrategyNAV(ctx, completed)
 	if err != nil {
@@ -748,10 +750,10 @@ func (l *Live) FlushAt(ctx context.Context, decision, cutoff int64) error {
 	}
 	diag = append(diag, pdiag...)
 	if l.clock() >= decision+l.c.ExpiryMS {
-		return factor.ErrRoundExpired
+		return fcore.ErrRoundExpired
 	}
 	if l.out != nil {
-		if err = l.out.Decision(factor.CloneFrame(frame), p, diag); err != nil {
+		if err = l.out.Decision(fcore.CloneFrame(frame), p, diag); err != nil {
 			return err
 		}
 	}
@@ -761,11 +763,11 @@ func (l *Live) FlushAt(ctx context.Context, decision, cutoff int64) error {
 	l.mu.Lock()
 	if l.stopped || l.generation != token.Generation {
 		l.mu.Unlock()
-		return factor.ErrRoundStale
+		return fcore.ErrRoundStale
 	}
 	if l.clock() >= decision+l.c.ExpiryMS {
 		l.mu.Unlock()
-		return factor.ErrRoundExpired
+		return fcore.ErrRoundExpired
 	}
 	l.lastDecision = decision
 	l.dashboardBuilderBusy = false

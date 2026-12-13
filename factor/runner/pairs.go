@@ -10,8 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -132,7 +133,7 @@ type PairsSpec struct {
 	// ExtraFeatures and FeatureExprs optionally attach custom per-leg factor DAG feature
 	// columns (evaluated causally on the decision grid) exposed to EntryFilter via FeaturesY/FeaturesX.
 	// When nil/empty, the compiled factor.Plan is identical to the standard log-price plan (preserving CSE).
-	ExtraFeatures func(FactorContext) map[string]*factor.Node
+	ExtraFeatures func(FactorContext) map[string]*fcore.Node
 	FeatureExprs  map[string]string
 	// EntryFilter is an optional point-in-time programmable gate evaluated only when opening
 	// a new position (+1 or -1). Returning false blocks entry; exits/stops are never blocked.
@@ -167,7 +168,7 @@ func (rg *Registry) RegisterPairs(name string, build func(*Params) (PairsSpec, e
 		return errors.New("runner: pairs strategy needs name and build function")
 	}
 	builderName := name + "-pairs-v1"
-	err := rg.RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
+	err := rg.RegisterDefinition(name, func(c Config) (*fcore.Plan, research.ComboSpec, error) {
 		spec, err := resolvePairsSpec(build, c)
 		if err != nil {
 			return nil, research.ComboSpec{}, err
@@ -451,36 +452,36 @@ func (s PairsSpec) gateConfig() pairGateConfig {
 	}
 }
 
-func makePairsLogNode(fieldName, timeframe string) *factor.Node {
-	field := factor.Field("kline", fieldName, timeframe)
-	return factor.Custom("pairs-log-v1", []*factor.Node{field}, func(v []factor.Numeric) factor.Numeric {
-		if v[0].Validity != factor.Valid {
+func makePairsLogNode(fieldName, timeframe string) *fcore.Node {
+	field := fcore.Field("kline", fieldName, timeframe)
+	return fcore.Custom("pairs-log-v1", []*fcore.Node{field}, func(v []fcore.Numeric) fcore.Numeric {
+		if v[0].Validity != fcore.Valid {
 			return v[0]
 		}
 		if v[0].Value <= 0 {
-			return factor.Numeric{Value: math.NaN(), Validity: factor.NonFinite}
+			return fcore.Numeric{Value: math.NaN(), Validity: fcore.NonFinite}
 		}
-		return factor.Numeric{Value: math.Log(v[0].Value), Validity: factor.Valid}
+		return fcore.Numeric{Value: math.Log(v[0].Value), Validity: fcore.Valid}
 	})
 }
 
-func compilePairsLogPlan(fieldName, timeframe string) (*factor.Plan, research.ComboSpec, error) {
+func compilePairsLogPlan(fieldName, timeframe string) (*fcore.Plan, research.ComboSpec, error) {
 	logp := makePairsLogNode(fieldName, timeframe)
-	plan, err := factor.New().Add(pairsLogOutput, logp).Compile()
+	plan, err := fcore.New().Add(pairsLogOutput, logp).Compile()
 	return plan, research.ComboSpec{Method: research.Equal, Columns: []string{pairsLogOutput}}, err
 }
 
 func compilePairsPlan(
 	fieldName, timeframe string,
 	params *Params,
-	extraFn func(FactorContext) map[string]*factor.Node,
+	extraFn func(FactorContext) map[string]*fcore.Node,
 	featureExprs map[string]string,
-) (*factor.Plan, research.ComboSpec, error) {
+) (*fcore.Plan, research.ComboSpec, error) {
 	if extraFn == nil && len(featureExprs) == 0 {
 		return compilePairsLogPlan(fieldName, timeframe)
 	}
 	logp := makePairsLogNode(fieldName, timeframe)
-	outputs := map[string]*factor.Node{pairsLogOutput: logp}
+	outputs := map[string]*fcore.Node{pairsLogOutput: logp}
 
 	if len(featureExprs) > 0 {
 		var pMap map[string]float64
@@ -533,11 +534,11 @@ func compilePairsPlan(
 	if len(outputs) == 1 {
 		return compilePairsLogPlan(fieldName, timeframe)
 	}
-	plan, err := factor.Compile(outputs)
+	plan, err := fcore.Compile(outputs)
 	return plan, research.ComboSpec{Method: research.Equal, Columns: []string{pairsLogOutput}}, err
 }
 
-func extractPairLegFeatures(frame factor.Frame, ySID, xSID int32) (map[string]float64, map[string]float64) {
+func extractPairLegFeatures(frame fcore.Frame, ySID, xSID int32) (map[string]float64, map[string]float64) {
 	var featY, featX map[string]float64
 	for colName, col := range frame.Values {
 		var name string
@@ -552,13 +553,13 @@ func extractPairLegFeatures(frame factor.Frame, ySID, xSID int32) (map[string]fl
 		if name == "" {
 			continue
 		}
-		if vy, ok := col[ySID]; ok && vy.Validity == factor.Valid && stats.IsFinite(vy.Value) {
+		if vy, ok := col[ySID]; ok && vy.Validity == fcore.Valid && stats.IsFinite(vy.Value) {
 			if featY == nil {
 				featY = make(map[string]float64, 4)
 			}
 			featY[name] = vy.Value
 		}
-		if vx, ok := col[xSID]; ok && vx.Validity == factor.Valid && stats.IsFinite(vx.Value) {
+		if vx, ok := col[xSID]; ok && vx.Validity == fcore.Valid && stats.IsFinite(vx.Value) {
 			if featX == nil {
 				featX = make(map[string]float64, 4)
 			}
@@ -614,7 +615,7 @@ func checkPairEntryAllowed(
 	est stat.SpreadEstimate,
 	proposed int,
 	decisionTime int64,
-	frame factor.Frame,
+	frame fcore.Frame,
 ) bool {
 	if !betaAllowed(gates.minBeta, gates.allowNegBeta, est.NotionalBeta) {
 		return false
@@ -964,13 +965,13 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 	}
 	allUnavailable := availCount == 0
 	var prevDecisionNAV float64
-	build := func(frame factor.Frame, universe factor.Universe, target factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	build := func(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		tradable := make(map[int32]bool, len(universe.Tradable))
 		for _, sid := range universe.Tradable {
 			tradable[sid] = true
 		}
 		values := frame.Values[pairsLogOutput]
-		var diags []factor.Diagnostic
+		var diags []fportfolio.Diagnostic
 		ready := false
 		navPrev := tracker.lastNAV
 		navNow := target.Budget.NAV
@@ -978,8 +979,8 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 		tracker.lastMS = frame.DecisionTime
 		if allUnavailable {
 			// No pair can trade in this run: an explicit flat target at every decision (equity stays at the initial value).
-			target.Diagnostics = []factor.Diagnostic{{Code: "pairs-all-unavailable", Detail: "every pair has a leg without data in the run window"}}
-			p, err := factor.NewTargetPortfolio(target, map[int32]float64{})
+			target.Diagnostics = []fportfolio.Diagnostic{{Code: "pairs-all-unavailable", Detail: "every pair has a leg without data in the run window"}}
+			p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
 			return p, nil, err
 		}
 		for pairIdx, st := range states {
@@ -990,11 +991,11 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 			}
 			ly, okY := values[st.y]
 			lx, okX := values[st.x]
-			if !okY || !okX || ly.Validity != factor.Valid || lx.Validity != factor.Valid {
+			if !okY || !okX || ly.Validity != fcore.Valid || lx.Validity != fcore.Valid {
 				if st.corr != nil {
 					st.corr.ResetPrev()
 				}
-				diags = append(diags, factor.Diagnostic{Code: "pair-input-missing", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+				diags = append(diags, fportfolio.Diagnostic{Code: "pair-input-missing", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 				st.stats.paused++
 				st.stats.prevOK = false
 				if st.pos != 0 {
@@ -1004,7 +1005,7 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 					st.pos, st.beta, st.modelBeta = 0, 0, 0
 					st.resetTrader()
 					ready = true // the closed pair must reach the ledger even if no other pair is ready
-					diags = append(diags, factor.Diagnostic{Code: "pair-closed-missing-leg", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+					diags = append(diags, fportfolio.Diagnostic{Code: "pair-closed-missing-leg", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 				}
 				continue
 			}
@@ -1015,7 +1016,7 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 			}
 			est, ok := st.spread.ObserveLog(lx.Value, ly.Value)
 			if !ok {
-				diags = append(diags, factor.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+				diags = append(diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 				continue
 			}
 			ready = true
@@ -1036,7 +1037,7 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 					continue
 				}
 				if spotShortsLeg(spec.LongOnlySpot, spotSIDs, st.y, st.x, proposed, est.NotionalBeta) {
-					diags = append(diags, factor.Diagnostic{Code: "pair-spot-short-blocked", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+					diags = append(diags, fportfolio.Diagnostic{Code: "pair-spot-short-blocked", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 					continue
 				}
 				if !checkPairEntryAllowed(gates, spec.Pairs[pairIdx], st, est, proposed, frame.DecisionTime, frame) {
@@ -1060,7 +1061,7 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 				st.pos, closeReason = st.stepHeld(stepZ, est, spec.Band)
 				if st.pos != 0 && st.pos != prev {
 					if spotShortsLeg(spec.LongOnlySpot, spotSIDs, st.y, st.x, st.pos, est.NotionalBeta) {
-						diags = append(diags, factor.Diagnostic{Code: "pair-spot-short-blocked", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+						diags = append(diags, fportfolio.Diagnostic{Code: "pair-spot-short-blocked", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 						st.pos, st.beta, st.modelBeta = 0, 0, 0
 						st.resetTrader()
 					} else if !checkPairEntryAllowed(gates, spec.Pairs[pairIdx], st, est, st.pos, frame.DecisionTime, frame) {
@@ -1080,7 +1081,7 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 			}
 		}
 		if !ready {
-			return nil, append(diags, factor.Diagnostic{Code: "pairs-not-ready", Detail: "no pair has a full window; keep previous portfolio"}), nil
+			return nil, append(diags, fportfolio.Diagnostic{Code: "pairs-not-ready", Detail: "no pair has a full window; keep previous portfolio"}), nil
 		}
 		var pairGross []float64
 		if spec.WeightMode == "inverse_vol" {
@@ -1170,7 +1171,7 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 			}
 		}
 		target.Diagnostics = slices.Clone(diags)
-		p, err := factor.NewTargetPortfolio(target, weights)
+		p, err := fportfolio.NewTargetPortfolio(target, weights)
 		return p, nil, err
 	}
 	return build, tracker, nil

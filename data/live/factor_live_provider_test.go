@@ -15,21 +15,23 @@ import (
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 )
 
 type providerFactorOutput struct {
-	targets    []*factor.TargetPortfolio
+	targets    []*fportfolio.TargetPortfolio
 	executions []int64
 }
 
-func (o *providerFactorOutput) Decision(_ factor.Frame, p *factor.TargetPortfolio, _ []factor.Diagnostic) error {
+func (o *providerFactorOutput) Decision(_ fcore.Frame, p *fportfolio.TargetPortfolio, _ []fportfolio.Diagnostic) error {
 	if p != nil {
 		o.targets = append(o.targets, p)
 	}
@@ -38,7 +40,7 @@ func (o *providerFactorOutput) Decision(_ factor.Frame, p *factor.TargetPortfoli
 
 func (*providerFactorOutput) Evaluation(research.Report) error { return nil }
 
-func (o *providerFactorOutput) Executed(p *factor.TargetPortfolio, _ backtest.State, at int64) error {
+func (o *providerFactorOutput) Executed(p *fportfolio.TargetPortfolio, _ backtest.State, at int64) error {
 	if at < p.Spec().ExecutableAt {
 		return fmt.Errorf("execution preceded target availability")
 	}
@@ -79,7 +81,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 		instruments[sid] = ledger.Instrument{ID: name, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	dir := t.TempDir()
-	c := runner.Config{Mode: runner.Trade, StrategyID: "s", AccountID: "a", InitialNAV: 10000, LatencyMS: 1, ExpiryMS: 2 * minute, DecisionInterval: hour, Prices: runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"}, Factor: research.DefaultMomentumVolConfig(), Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 1, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "explicit-zero"}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}}, Execution: runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: instruments, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}}
+	c := runner.Config{Mode: runner.Trade, StrategyID: "s", AccountID: "a", InitialNAV: 10000, LatencyMS: 1, ExpiryMS: 2 * minute, DecisionInterval: hour, Prices: runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"}, Factor: research.DefaultMomentumVolConfig(), Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 1, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "explicit-zero"}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}}, Execution: runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: instruments, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}}
 	sink, closeSink, err := runner.NewPaperSink(ctx, c)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +127,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 			return
 		}
 		now := clock.TimeMS()
-		row := factor.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: now, IngestedAt: now, Revision: 1, SourceVersion: "v1"}
+		row := fstore.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: now, IngestedAt: now, Revision: 1, SourceVersion: "v1"}
 		if series.IsWarmUp {
 			callbackErr = live.Warmup(ctx, row)
 		} else {

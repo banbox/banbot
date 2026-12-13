@@ -10,10 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -25,7 +27,7 @@ func TestRollingPairsSpecValidation(t *testing.T) {
 		MaxPerSymbol:  1,
 		Band:          stat.BandConfig{Entry: 1.5, Exit: 0.3, Stop: 3.5},
 	}
-	u := factor.Universe{Version: "u", Investable: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}}
+	u := fcore.Universe{Version: "u", Investable: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}}
 	sids := map[int32]string{1: "A", 2: "B", 3: "C"}
 
 	bad := []RollingPairsSpec{
@@ -79,7 +81,7 @@ func makeMultiSymbolReplayConfig(t *testing.T, defName string, sidMap map[int32]
 		}
 	}
 	maxRecs := int(bars)*len(sids)*3 + 100
-	store, err := factor.NewVersionStore(maxRecs)
+	store, err := fstore.NewVersionStore(maxRecs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +92,7 @@ func makeMultiSymbolReplayConfig(t *testing.T, defName string, sidMap map[int32]
 			if !ok {
 				continue
 			}
-			if err := store.Put(factor.VersionRecord{
+			if err := store.Put(fstore.VersionRecord{
 				Series:        orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": price}},
 				EventTime:     at,
 				AvailableAt:   at,
@@ -100,7 +102,7 @@ func makeMultiSymbolReplayConfig(t *testing.T, defName string, sidMap map[int32]
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.Put(factor.VersionRecord{
+			if err := store.Put(fstore.VersionRecord{
 				Series:        orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: at + 1, EndMS: at + 1, Closed: true, Values: map[string]any{"price": price}},
 				EventTime:     at + 1,
 				AvailableAt:   at + 1,
@@ -120,7 +122,7 @@ func makeMultiSymbolReplayConfig(t *testing.T, defName string, sidMap map[int32]
 	c.Plan, c.Combo, c.Definition = nil, research.ComboSpec{}, defName
 	c.Factor = research.DefaultMomentumVolConfig()
 	c.Factor.TimeFrame = "1h"
-	c.Snapshot.Universe = factor.Universe{
+	c.Snapshot.Universe = fcore.Universe{
 		Version:    "rolling-u",
 		Static:     true,
 		Investable: sids,
@@ -142,10 +144,10 @@ func makeMultiSymbolReplayConfig(t *testing.T, defName string, sidMap map[int32]
 type captureTargetsOutput struct {
 	atMS    []int64
 	targets []map[int32]float64
-	diags   [][]factor.Diagnostic
+	diags   [][]fportfolio.Diagnostic
 }
 
-func (o *captureTargetsOutput) Decision(f factor.Frame, p *factor.TargetPortfolio, d []factor.Diagnostic) error {
+func (o *captureTargetsOutput) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, d []fportfolio.Diagnostic) error {
 	o.atMS = append(o.atMS, f.DecisionTime)
 	if p == nil {
 		o.targets = append(o.targets, nil)
@@ -156,7 +158,7 @@ func (o *captureTargetsOutput) Decision(f factor.Frame, p *factor.TargetPortfoli
 	return nil
 }
 func (o *captureTargetsOutput) Evaluation(research.Report) error { return nil }
-func (o *captureTargetsOutput) Executed(*factor.TargetPortfolio, backtest.State, int64) error {
+func (o *captureTargetsOutput) Executed(*fportfolio.TargetPortfolio, backtest.State, int64) error {
 	return nil
 }
 
@@ -281,7 +283,7 @@ func TestRollingPairsDistanceMethodAndMaxPerSymbol(t *testing.T) {
 	// Cluster 1 around base1: A (center), B (offset +0.002*s -> SSD ~ 1st), C (offset -0.007*s -> opposite side of A, so |A-C|=0.007 < |B-C|=0.009 -> SSD ~ 2nd!)
 	// Cluster 2 around independent base2: D and E (offset +0.008*s -> SSD ~ 3rd, disjoint from A/B/C!)
 	// NEG moves opposite to base1 (negatively correlated -> rejected!)
-	u := factor.Universe{Version: "u", Investable: []int32{1, 2, 3, 4, 5, 6}, Tradable: []int32{1, 2, 3, 4, 5, 6}}
+	u := fcore.Universe{Version: "u", Investable: []int32{1, 2, 3, 4, 5, 6}, Tradable: []int32{1, 2, 3, 4, 5, 6}}
 	sids := map[int32]string{1: "A", 2: "B", 3: "C", 4: "D", 5: "E", 6: "NEG"}
 	band := stat.BandConfig{Entry: 1.2, Exit: 0.2}
 
@@ -405,7 +407,7 @@ func TestRollingPairsGracefulVsImmediateHandoffAndGrossCap(t *testing.T) {
 	// - At bar 33 (just before reselection at bar 34): A-B opens a position and stays dislocated across bars 34..36,
 	//   then reverts inside Exit at bar 37! Meanwhile over [11..34] C-D is much tighter than A-B so bar 34 selects C-D!
 	// - C-D has entry signals at bar 35 (while A-B still holds the 1 slot under graceful!) and at bar 39 (after A-B exited at bar 37!).
-	u := factor.Universe{Version: "u", Investable: []int32{1, 2, 3, 4}, Tradable: []int32{1, 2, 3, 4}}
+	u := fcore.Universe{Version: "u", Investable: []int32{1, 2, 3, 4}, Tradable: []int32{1, 2, 3, 4}}
 	sids := map[int32]string{1: "A", 2: "B", 3: "C", 4: "D"}
 	band := stat.BandConfig{Entry: 1.5, Exit: 0.2, Stop: 5.0}
 
@@ -569,7 +571,7 @@ func TestRollingPairsGracefulVsImmediateHandoffAndGrossCap(t *testing.T) {
 }
 
 func TestRollingPairsZeroSelectionOutputsFlatWeights(t *testing.T) {
-	u := factor.Universe{Version: "u", Investable: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}}
+	u := fcore.Universe{Version: "u", Investable: []int32{1, 2, 3}, Tradable: []int32{1, 2, 3}}
 	sids := map[int32]string{1: "A", 2: "B", 3: "C"}
 	b, tr, err := newTrackedRollingPairsBuilder(RollingPairsSpec{
 		FormationBars:   20,
@@ -717,7 +719,7 @@ func TestRollingPairsPITMissingLegClosesPairAndContinues(t *testing.T) {
 		FormationBars: 20,
 		ReselectBars:  10,
 		Band:          stat.BandConfig{Entry: 1.5, Exit: 0.3},
-	}, factor.Universe{Version: "u", Investable: []int32{1}, Tradable: []int32{1}}, map[int32]string{1: "A"}, map[string]string{"GONE_COIN": "no_stored_data"})
+	}, fcore.Universe{Version: "u", Investable: []int32{1}, Tradable: []int32{1}}, map[int32]string{1: "A"}, map[string]string{"GONE_COIN": "no_stored_data"})
 	if err != nil {
 		t.Fatalf("UnavailableSymbols candidate must not fail builder creation: %v", err)
 	}

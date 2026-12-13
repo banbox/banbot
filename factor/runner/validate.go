@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/factor"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -163,12 +164,12 @@ func resolveDecisionPortfolio(c Config) (Config, error) {
 		c.Manifest.Portfolio.BuilderConfigHash = identity
 	}
 	if c.RollingUniverse != nil {
-		norm, err := factor.NormalizeRollingUniverseConfig(*c.RollingUniverse)
+		norm, err := finputs.NormalizeRollingUniverseConfig(*c.RollingUniverse)
 		if err != nil {
 			return c, err
 		}
 		if c.Manifest.Portfolio.Universe != nil {
-			other, err := factor.NormalizeRollingUniverseConfig(*c.Manifest.Portfolio.Universe)
+			other, err := finputs.NormalizeRollingUniverseConfig(*c.Manifest.Portfolio.Universe)
 			if err != nil {
 				return c, err
 			}
@@ -178,19 +179,19 @@ func resolveDecisionPortfolio(c Config) (Config, error) {
 		}
 		if norm.Enabled() {
 			c.RollingUniverse = &norm
-			c.Manifest.Portfolio.Universe = factor.CloneRollingUniverseConfig(&norm)
+			c.Manifest.Portfolio.Universe = finputs.CloneRollingUniverseConfig(&norm)
 		} else {
 			c.RollingUniverse = nil
 			c.Manifest.Portfolio.Universe = nil
 		}
 	} else if c.Manifest.Portfolio.Universe != nil {
-		norm, err := factor.NormalizeRollingUniverseConfig(*c.Manifest.Portfolio.Universe)
+		norm, err := finputs.NormalizeRollingUniverseConfig(*c.Manifest.Portfolio.Universe)
 		if err != nil {
 			return c, err
 		}
 		if norm.Enabled() {
 			c.Manifest.Portfolio.Universe = &norm
-			c.RollingUniverse = factor.CloneRollingUniverseConfig(&norm)
+			c.RollingUniverse = finputs.CloneRollingUniverseConfig(&norm)
 		} else {
 			c.Manifest.Portfolio.Universe = nil
 		}
@@ -234,7 +235,7 @@ func resolveDecisionPortfolio(c Config) (Config, error) {
 	if c.PortfolioBuilder == nil && c.Manifest.Portfolio.Builder == "" && c.Manifest.Portfolio.EffectivePolicy() == "" {
 		c.Manifest.Portfolio.Builder = "top-bottom-k-v1"
 	}
-	if !customBuilder && c.Manifest.Portfolio.Mode != factor.Full && c.Manifest.Portfolio.Mode != factor.Patch {
+	if !customBuilder && c.Manifest.Portfolio.Mode != fportfolio.Full && c.Manifest.Portfolio.Mode != fportfolio.Patch {
 		return c, errors.New("runner: invalid portfolio mode")
 	}
 	if c.Manifest.Portfolio.LongNotional < 0 || c.Manifest.Portfolio.ShortNotional < 0 || !stats.IsFinite(c.Manifest.Portfolio.LongNotional+c.Manifest.Portfolio.ShortNotional) {

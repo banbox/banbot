@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -82,7 +83,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 	c.Manifest.Labels = nil
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
-	c.Plan, _ = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, _ = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	if err := ValidateLiveConfig(c); err != nil {
 		t.Fatal(err)
@@ -100,7 +101,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 		}
 	}()
 	for _, sid := range c.Snapshot.Universe.Investable {
-		row := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, EndMS: 3600000, Closed: true, Values: map[string]any{"close": float64(sid) * 100}}, EventTime: 3600000, AvailableAt: clock, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
+		row := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, EndMS: 3600000, Closed: true, Values: map[string]any{"close": float64(sid) * 100}}, EventTime: 3600000, AvailableAt: clock, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
 		if err := live.Observe(context.Background(), row); err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +111,7 @@ func TestLiveOptionalResearchBuildsAndPublishesTargets(t *testing.T) {
 	}
 	clock += 2
 	for _, sid := range c.Snapshot.Universe.Investable {
-		row := factor.VersionRecord{Series: orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: clock, EndMS: clock, Closed: true, Values: map[string]any{"price": float64(sid) * 100}}, EventTime: clock, AvailableAt: clock, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
+		row := fstore.VersionRecord{Series: orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: clock, EndMS: clock, Closed: true, Values: map[string]any{"price": float64(sid) * 100}}, EventTime: clock, AvailableAt: clock, IngestedAt: clock, Revision: 1, SourceVersion: "v1"}
 		if err := live.Observe(context.Background(), row); err != nil {
 			t.Fatal(err)
 		}

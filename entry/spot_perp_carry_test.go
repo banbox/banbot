@@ -14,7 +14,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/factor/stat"
@@ -46,9 +47,9 @@ func ensureSpotCarryStrategiesRegistered(t *testing.T) {
 		}
 		// 2. Deterministic fixed-weight Cash-and-Carry strategy (+0.5 BTC/USDT Spot, -0.5 BTC/USDT:USDT Perp)
 		// to verify cent-exact price + basis + perp-only funding reconciliation in both Weights and Events modes.
-		regErr = runner.RegisterDefinition("test-spot-perp-exact-d05", func(c runner.Config) (*factor.Plan, research.ComboSpec, error) {
-			closeNode := factor.Field(orm.SeriesSourceKline, "close", c.Factor.TimeFrame)
-			plan, err := factor.New().Add("signal", closeNode).Compile()
+		regErr = runner.RegisterDefinition("test-spot-perp-exact-d05", func(c runner.Config) (*fcore.Plan, research.ComboSpec, error) {
+			closeNode := fcore.Field(orm.SeriesSourceKline, "close", c.Factor.TimeFrame)
+			plan, err := fcore.New().Add("signal", closeNode).Compile()
 			return plan, research.ComboSpec{Method: research.Equal, Columns: []string{"signal"}}, err
 		})
 		if regErr != nil {
@@ -57,7 +58,7 @@ func ensureSpotCarryStrategiesRegistered(t *testing.T) {
 		regErr = runner.RegisterPortfolioFactory("test-spot-perp-exact-builder-v1", func(c runner.Config) (runner.PortfolioBuilder, error) {
 			spotShortAttempt := c.Params().Int("attempt_short_spot", 0) != 0
 			entered := false
-			return func(_ factor.Frame, _ factor.Universe, target factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+			return func(_ fcore.Frame, _ fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 				if entered {
 					return nil, nil, nil
 				}
@@ -78,7 +79,7 @@ func ensureSpotCarryStrategiesRegistered(t *testing.T) {
 						}
 					}
 				}
-				p, err := factor.NewTargetPortfolio(target, weights)
+				p, err := fportfolio.NewTargetPortfolio(target, weights)
 				return p, nil, err
 			}, nil
 		})

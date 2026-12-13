@@ -4,9 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -16,7 +18,7 @@ func (dashboardBenchSink) StrategyNAV(context.Context, int64) (float64, error) {
 	return 10_000, nil
 }
 
-func (dashboardBenchSink) ProcessSnapshot(context.Context, *factor.TargetPortfolio, map[int32]backtest.Quote, int64) error {
+func (dashboardBenchSink) ProcessSnapshot(context.Context, *fportfolio.TargetPortfolio, map[int32]backtest.Quote, int64) error {
 	return nil
 }
 
@@ -24,11 +26,11 @@ func BenchmarkLiveFactorBarAndTick(b *testing.B) {
 	c := archiveConfig(b, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
-	c.Snapshot.Universe = factor.Universe{
+	c.Snapshot.Universe = fcore.Universe{
 		Version: "u", Investable: []int32{1, 2}, Reference: []int32{1, 2},
 		Tradable: []int32{1, 2}, Tracked: []int32{1, 2}, Static: true,
 	}
-	plan, err := factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	plan, err := fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -43,7 +45,7 @@ func BenchmarkLiveFactorBarAndTick(b *testing.B) {
 	ctx := context.Background()
 	observe := func(source, tf, field string, at, start int64) {
 		for sid := int32(1); sid <= 2; sid++ {
-			r := factor.VersionRecord{
+			r := fstore.VersionRecord{
 				Series: orm.DataSeries{
 					Source: source, TimeFrame: tf, Sid: sid, Closed: true,
 					TimeMS: start, EndMS: at, Values: map[string]any{field: float64(sid) * 100},

@@ -8,17 +8,18 @@ import (
 	"math"
 	"sort"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
 // HistoricalBatch groups observations by their effective visibility time.
 // Quotes and funding in a batch are reconciled before ObserveBatch is called.
 type HistoricalBatch struct {
 	AtMS    int64
-	Records []factor.VersionRecord
+	Records []fstore.VersionRecord
 }
 
-func historicalRecordLess(a, b *factor.VersionRecord) bool {
+func historicalRecordLess(a, b *fstore.VersionRecord) bool {
 	if a.EventTime != b.EventTime {
 		return a.EventTime < b.EventTime
 	}
@@ -34,7 +35,7 @@ func historicalRecordLess(a, b *factor.VersionRecord) bool {
 	return a.Revision < b.Revision
 }
 
-func sortHistoricalRecords(rows []factor.VersionRecord) {
+func sortHistoricalRecords(rows []fstore.VersionRecord) {
 	// Batches assembled cursor by cursor are usually already ordered; a strictly
 	// increasing run needs no sort (no ties, so the result is the same).
 	ordered := true
@@ -61,20 +62,20 @@ type HistoricalInput interface {
 	Next(context.Context) (HistoricalBatch, error)
 	// Visible returns the latest eligible event/revision for each stream, for
 	// freezing one decision. Next separately retains every raw observation.
-	Visible(context.Context, int64, int64, int64) ([]factor.VersionRecord, error)
+	Visible(context.Context, int64, int64, int64) ([]fstore.VersionRecord, error)
 	MaxRetainedRecords() int
 	Close() error
 }
 type HistoricalWarmupInput interface{ WarmupFrom() int64 }
 
 type archiveInput struct {
-	rows            []factor.VersionRecord
+	rows            []fstore.VersionRecord
 	batches         []HistoricalBatch
 	index, retained int
 	visibility      []int
 	visibleIndex    int
 	pending         archiveEvents
-	latest          map[factor.StreamKey]int
+	latest          map[fcore.StreamKey]int
 	reception       bool
 	grid, now       int64
 	advanced        bool
@@ -84,7 +85,7 @@ type archiveInput struct {
 // The raw chunk is immutable and bounded. Visibility and event indexes borrow
 // its records; only public batches and decision rows receive owned clones.
 type archiveEvents struct {
-	rows    []factor.VersionRecord
+	rows    []fstore.VersionRecord
 	indexes []int
 }
 
@@ -101,11 +102,11 @@ func (q *archiveEvents) Pop() any {
 	return index
 }
 
-func archiveStream(row factor.VersionRecord) factor.StreamKey {
-	return factor.StreamKey{SID: row.Series.Sid, Source: row.Series.Source, TimeFrame: row.Series.TimeFrame}
+func archiveStream(row fstore.VersionRecord) fcore.StreamKey {
+	return fcore.StreamKey{SID: row.Series.Sid, Source: row.Series.Source, TimeFrame: row.Series.TimeFrame}
 }
 
-func newerArchiveRecord(row, old factor.VersionRecord) bool {
+func newerArchiveRecord(row, old fstore.VersionRecord) bool {
 	return row.EventTime > old.EventTime || row.EventTime == old.EventTime && row.Revision > old.Revision
 }
 
@@ -113,7 +114,7 @@ func openArchiveInput(ctx context.Context, c Config, chunk Chunk) (HistoricalInp
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	store, err := factor.OpenVersionStore(chunk.Path, c.MaxRecords)
+	store, err := fstore.OpenVersionStore(chunk.Path, c.MaxRecords)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +123,7 @@ func openArchiveInput(ctx context.Context, c Config, chunk Chunk) (HistoricalInp
 		return nil, err
 	}
 	input := &archiveInput{rows: rows, retained: len(rows), reception: c.Snapshot.ReplayTime != 0,
-		latest: map[factor.StreamKey]int{}, pending: archiveEvents{rows: rows}}
+		latest: map[fcore.StreamKey]int{}, pending: archiveEvents{rows: rows}}
 	input.visibility = make([]int, len(rows))
 	for i := range rows {
 		input.visibility[i] = i
@@ -130,7 +131,7 @@ func openArchiveInput(ctx context.Context, c Config, chunk Chunk) (HistoricalInp
 	sort.Slice(input.visibility, func(i, j int) bool {
 		return input.visibleAt(rows[input.visibility[i]]) < input.visibleAt(rows[input.visibility[j]])
 	})
-	groups := map[int64][]factor.VersionRecord{}
+	groups := map[int64][]fstore.VersionRecord{}
 	funding := map[int32]bool{}
 	all := c.ObserveBatch != nil || c.timeline != nil && c.timeline.allSourceEvents
 	for _, r := range rows {
@@ -197,9 +198,9 @@ func (a *archiveInput) Next(ctx context.Context) (HistoricalBatch, error) {
 	}
 	batch := a.batches[a.index]
 	// Callback mutation must not alter the indexed archive used by decisions.
-	owned := make([]factor.VersionRecord, len(batch.Records))
+	owned := make([]fstore.VersionRecord, len(batch.Records))
 	for i, record := range batch.Records {
-		clone, err := factor.CloneVersionRecord(record)
+		clone, err := fstore.CloneVersionRecord(record)
 		if err != nil {
 			return HistoricalBatch{}, err
 		}
@@ -211,14 +212,14 @@ func (a *archiveInput) Next(ctx context.Context) (HistoricalBatch, error) {
 	return batch, nil
 }
 
-func (a *archiveInput) visibleAt(row factor.VersionRecord) int64 {
+func (a *archiveInput) visibleAt(row fstore.VersionRecord) int64 {
 	// The decision barrier always requires local reception by now, including
 	// publication replay. Select after that gate so an unreceived newer event
 	// cannot hide the older observation that the barrier would still accept.
 	return max(row.AvailableAt, row.IngestedAt)
 }
 
-func (a *archiveInput) Visible(ctx context.Context, grid, now, replay int64) ([]factor.VersionRecord, error) {
+func (a *archiveInput) Visible(ctx context.Context, grid, now, replay int64) ([]fstore.VersionRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -230,7 +231,7 @@ func (a *archiveInput) Visible(ctx context.Context, grid, now, replay int64) ([]
 	// backward cutoffs remain valid queries, but never rewind the live cursor.
 	aligned := !a.reception && replay == 0 || a.reception && replay == now
 	if !aligned || a.advanced && (grid < a.grid || now < a.now) {
-		selected = map[factor.StreamKey]int{}
+		selected = map[fcore.StreamKey]int{}
 		for i, row := range a.rows {
 			if row.EventTime < 0 || row.EventTime > grid || row.AvailableAt > now || row.IngestedAt > now || replay != 0 && row.IngestedAt > replay {
 				continue
@@ -262,9 +263,9 @@ func (a *archiveInput) Visible(ctx context.Context, grid, now, replay int64) ([]
 		}
 		a.grid, a.now, a.advanced = grid, now, true
 	}
-	result := make([]factor.VersionRecord, 0, len(selected))
+	result := make([]fstore.VersionRecord, 0, len(selected))
 	for _, i := range selected {
-		clone, err := factor.CloneVersionRecord(a.rows[i])
+		clone, err := fstore.CloneVersionRecord(a.rows[i])
 		if err != nil {
 			return nil, err
 		}

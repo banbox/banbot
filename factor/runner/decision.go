@@ -5,8 +5,9 @@ import (
 	"github.com/banbox/banbot/stats"
 	"slices"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banexg/utils"
 )
@@ -15,10 +16,10 @@ import (
 // Drivers retain observation, publication, clocks, research maturity and sinks:
 // replay evaluates frozen snapshots directly; live commits through RoundBarrier.
 type decisionEngine struct {
-	plan                  *factor.Plan
+	plan                  *fcore.Plan
 	combo                 research.ComboSpec
 	manifest              *research.Manifest
-	session               *factor.Session
+	session               *fcore.Session
 	strategyID, accountID string
 	currency              string
 	portfolio             research.PortfolioDefinition
@@ -29,7 +30,7 @@ type decisionEngine struct {
 func defaultComboColumns(outputs []string, extraReserved ...string) []string {
 	cols := make([]string, 0, len(outputs))
 	for _, name := range outputs {
-		if !factor.IsReservedOutput(name) && !slices.Contains(extraReserved, name) {
+		if !fportfolio.IsReservedOutput(name) && !slices.Contains(extraReserved, name) {
 			cols = append(cols, name)
 		}
 	}
@@ -51,8 +52,8 @@ func allocationReservedColumns(c Config) []string {
 	return cols
 }
 
-func compileDecision(c Config) (*factor.Plan, research.ComboSpec, error) {
-	var plan *factor.Plan
+func compileDecision(c Config) (*fcore.Plan, research.ComboSpec, error) {
+	var plan *fcore.Plan
 	var combo research.ComboSpec
 	var err error
 	if c.Expressions != nil {
@@ -127,7 +128,7 @@ func compileDecision(c Config) (*factor.Plan, research.ComboSpec, error) {
 	return plan, combo, nil
 }
 
-func validateExpressionCombo(plan *factor.Plan, combo research.ComboSpec) error {
+func validateExpressionCombo(plan *fcore.Plan, combo research.ComboSpec) error {
 	if combo.Method != research.Equal && combo.Method != research.Fixed && !research.IsHistoryMethod(combo.Method) {
 		return fmt.Errorf("runner: unsupported expression combine method %q", combo.Method)
 	}
@@ -158,7 +159,7 @@ func validateExpressionCombo(plan *factor.Plan, combo research.ComboSpec) error 
 
 // decisionManifestSpec derives definition fields consistently for preflight and
 // drivers. Execution assumptions and observed input lineage belong to drivers.
-func decisionManifestSpec(c Config, plan *factor.Plan, combo research.ComboSpec) research.ManifestSpec {
+func decisionManifestSpec(c Config, plan *fcore.Plan, combo research.ComboSpec) research.ManifestSpec {
 	spec := c.Manifest
 	spec.Combo = combo
 	spec.FactorPlanHash = plan.Hash()
@@ -169,7 +170,7 @@ func decisionManifestSpec(c Config, plan *factor.Plan, combo research.ComboSpec)
 }
 
 // Run-specific lineage and latency assumptions are supplied by each driver.
-func newDecisionEngine(c Config, plan *factor.Plan, combo research.ComboSpec) (*decisionEngine, error) {
+func newDecisionEngine(c Config, plan *fcore.Plan, combo research.ComboSpec) (*decisionEngine, error) {
 	var err error
 	c, err = PreparePortfolioConfig(c)
 	if err != nil {
@@ -189,7 +190,7 @@ func newDecisionEngine(c Config, plan *factor.Plan, combo research.ComboSpec) (*
 		}
 		engine.session = engine.shared.session
 	} else {
-		engine.session, err = factor.NewSession(plan)
+		engine.session, err = fcore.NewSession(plan)
 		if err != nil {
 			return nil, err
 		}
@@ -200,29 +201,29 @@ func newDecisionEngine(c Config, plan *factor.Plan, combo research.ComboSpec) (*
 
 // combine accepts only already matured, visible IC history. Labels themselves
 // never enter inference; the archival driver owns their maturity queue.
-func (e *decisionEngine) combine(frame factor.Frame, universe factor.Universe, history *research.ICHistory) (factor.Frame, []factor.Diagnostic, error) {
+func (e *decisionEngine) combine(frame fcore.Frame, universe fcore.Universe, history *research.ICHistory) (fcore.Frame, []fportfolio.Diagnostic, error) {
 	score, diagnostics, err := research.Combine(frame, universe, e.combo, history)
 	if err != nil {
-		return factor.Frame{}, nil, err
+		return fcore.Frame{}, nil, err
 	}
 	frame.Values["score"] = score
 	return frame, diagnostics, nil
 }
 
-func (e *decisionEngine) portfolioSpec(frame factor.Frame, universe factor.Universe, sequence uint64, nav float64, executableAt, expireAt int64) factor.PortfolioSpec {
-	return factor.PortfolioSpec{
+func (e *decisionEngine) portfolioSpec(frame fcore.Frame, universe fcore.Universe, sequence uint64, nav float64, executableAt, expireAt int64) fportfolio.PortfolioSpec {
+	return fportfolio.PortfolioSpec{
 		StrategyID: e.strategyID, AccountID: e.accountID,
 		DecisionTime: frame.DecisionTime, ExecutableAt: executableAt, ExpireAt: expireAt,
 		PlanSequence: sequence, SnapshotID: frame.SnapshotID,
 		PlanHash: e.manifest.StrategyHash(), FactorPlanHash: e.plan.Hash(), UniverseVersion: universe.Version,
-		Budget: factor.FrozenBudget{Version: fmt.Sprint(sequence), Currency: e.currency, NAV: nav}, Mode: e.portfolio.Mode,
+		Budget: fportfolio.FrozenBudget{Version: fmt.Sprint(sequence), Currency: e.currency, NAV: nav}, Mode: e.portfolio.Mode,
 	}
 }
-func (e *decisionEngine) buildPortfolio(frame factor.Frame, universe factor.Universe, sequence uint64, nav float64, executableAt, expireAt int64) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+func (e *decisionEngine) buildPortfolio(frame fcore.Frame, universe fcore.Universe, sequence uint64, nav float64, executableAt, expireAt int64) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 	spec := e.portfolioSpec(frame, universe, sequence, nav, executableAt, expireAt)
-	longScale, shortScale, scaled := factor.ExposureScales(frame, universe)
+	longScale, shortScale, scaled := fportfolio.ExposureScales(frame, universe)
 	if e.builder != nil {
-		p, diags, err := e.builder(factor.CloneFrame(frame), factor.CloneUniverse(universe), spec, e.portfolio)
+		p, diags, err := e.builder(fcore.CloneFrame(frame), fcore.CloneUniverse(universe), spec, e.portfolio)
 		if err != nil || p == nil || !scaled {
 			return p, diags, err
 		}
@@ -235,12 +236,12 @@ func (e *decisionEngine) buildPortfolio(frame factor.Frame, universe factor.Univ
 			} else if w < 0 {
 				w *= shortScale
 			}
-			if w == 0 && pspec.Mode != factor.Patch {
+			if w == 0 && pspec.Mode != fportfolio.Patch {
 				continue
 			}
 			scaledWeights[sid] = w
 		}
-		out, err := factor.NewTargetPortfolio(pspec, scaledWeights)
+		out, err := fportfolio.NewTargetPortfolio(pspec, scaledWeights)
 		return out, diags, err
 	}
 	if ep := e.portfolio.EffectivePolicy(); ep != "" && e.portfolio.Builder == "" {
@@ -256,13 +257,13 @@ func (e *decisionEngine) buildPortfolio(frame factor.Frame, universe factor.Univ
 			config.LongNotional *= longScale
 			config.ShortNotional *= shortScale
 		}
-		return factor.SelectPortfolio(frame, universe, spec, config)
+		return fportfolio.SelectPortfolio(frame, universe, spec, config)
 	}
-	gate := factor.ScoreGate{
+	gate := fportfolio.ScoreGate{
 		LongMinScore:       e.portfolio.LongMinScore,
 		ShortMaxScore:      e.portfolio.ShortMaxScore,
 		UnfilledSlotPolicy: e.portfolio.UnfilledSlotPolicy,
 		AssetCap:           e.portfolio.AssetCap,
 	}
-	return factor.TopBottomKDynamic(frame, "score", universe, spec, e.portfolio.K, e.portfolio.LongNotional*longScale, e.portfolio.ShortNotional*shortScale, gate, scaled)
+	return fportfolio.TopBottomKDynamic(frame, "score", universe, spec, e.portfolio.K, e.portfolio.LongNotional*longScale, e.portfolio.ShortNotional*shortScale, gate, scaled)
 }

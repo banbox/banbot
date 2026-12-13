@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 func TestVisibleTrainingRowsRejectsPublicationBeforeMaturity(t *testing.T) {
@@ -57,12 +57,12 @@ func TestLabelQueueRejectsEarlyPublicationWithoutMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values := map[string]factor.Numeric{"feature": number(1)}
+	values := map[string]fcore.Numeric{"feature": number(1)}
 	if err := q.Schedule(spec.Name, 1, 100, 101, values); err != nil {
 		t.Fatal(err)
 	}
 	before := q.rows[0]
-	before.Factors = map[string]factor.Numeric{"feature": number(1)}
+	before.Factors = map[string]fcore.Numeric{"feature": number(1)}
 	label := before.Label
 	label.Resolved, label.Value, label.MatureAt = true, number(.1), 115
 	for _, publication := range []int64{110, 114} {
@@ -71,7 +71,7 @@ func TestLabelQueueRejectsEarlyPublicationWithoutMutation(t *testing.T) {
 			t.Fatal("forged early resolution admitted")
 		}
 		unchanged := q.rows[0]
-		if !math.IsNaN(unchanged.Label.Value.Value) || unchanged.Label.Value.Validity != factor.Missing {
+		if !math.IsNaN(unchanged.Label.Value.Value) || unchanged.Label.Value.Validity != fcore.Missing {
 			t.Fatal("failed resolve changed unresolved value")
 		}
 		// Missing scheduled values contain NaN, which is unequal to itself.

@@ -7,8 +7,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datalive "github.com/banbox/banbot/data/live"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
@@ -55,14 +55,14 @@ func (r *Runtime) NewFactorLiveProvider(consume data.FnDataSeries, end data.Func
 // record mapper supplies source revision/publication metadata explicitly; the
 // receipt timestamp is captured from the Runtime realtime clock, never from an
 // archive cursor. Failures close intake and are available to the entry layer.
-func (r *Runtime) BindFactorLive(engine *runner.Live, record func(*orm.DataSeries, int64) (factor.VersionRecord, error), decisionInterval int64) (*datalive.LiveProvider, <-chan error, *errs.Error) {
+func (r *Runtime) BindFactorLive(engine *runner.Live, record func(*orm.DataSeries, int64) (fstore.VersionRecord, error), decisionInterval int64) (*datalive.LiveProvider, <-chan error, *errs.Error) {
 	return r.BindFactorsLive([]*runner.Live{engine}, record, []int64{decisionInterval})
 }
 
 // BindFactorsLive delivers one provider observation to independent strategy
 // consumers. Legacy jobs receive it once, while each factor keeps its own
 // clock grid, budget, portfolio and callbacks.
-func (r *Runtime) BindFactorsLive(engines []*runner.Live, record func(*orm.DataSeries, int64) (factor.VersionRecord, error), intervals []int64) (*datalive.LiveProvider, <-chan error, *errs.Error) {
+func (r *Runtime) BindFactorsLive(engines []*runner.Live, record func(*orm.DataSeries, int64) (fstore.VersionRecord, error), intervals []int64) (*datalive.LiveProvider, <-chan error, *errs.Error) {
 	if len(engines) == 0 || len(engines) != len(intervals) || record == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "factor live engine and version mapper required")
 	}
@@ -98,11 +98,11 @@ func (r *Runtime) BindFactorsLive(engines []*runner.Live, record func(*orm.DataS
 	return provider, failures, nil
 }
 
-func (r *Runtime) factorLiveConsumer(engine *runner.Live, record func(*orm.DataSeries, int64) (factor.VersionRecord, error), decisionInterval int64, fail func(error)) data.FnDataSeries {
+func (r *Runtime) factorLiveConsumer(engine *runner.Live, record func(*orm.DataSeries, int64) (fstore.VersionRecord, error), decisionInterval int64, fail func(error)) data.FnDataSeries {
 	return r.factorsLiveConsumer([]*runner.Live{engine}, record, []int64{decisionInterval}, fail)
 }
 
-func (r *Runtime) factorsLiveConsumer(engines []*runner.Live, record func(*orm.DataSeries, int64) (factor.VersionRecord, error), intervals []int64, fail func(error)) data.FnDataSeries {
+func (r *Runtime) factorsLiveConsumer(engines []*runner.Live, record func(*orm.DataSeries, int64) (fstore.VersionRecord, error), intervals []int64, fail func(error)) data.FnDataSeries {
 	return func(series *orm.DataSeries) {
 		if series == nil {
 			return

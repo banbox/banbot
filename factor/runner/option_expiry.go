@@ -6,13 +6,13 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
 // ObserveOptionExpiryRecord consumes an explicitly configured settlement
 // source. SID identifies the option, EventTime is exact expiry, AvailableAt is
 // fixing publication. Decimal-string fixing avoids binary float cash rounding.
-func (s *AccountSink) ObserveOptionExpiryRecord(ctx context.Context, r factor.VersionRecord, now int64) error {
+func (s *AccountSink) ObserveOptionExpiryRecord(ctx context.Context, r fstore.VersionRecord, now int64) error {
 	i, ok := s.Instruments[r.Series.Sid]
 	if !ok || !i.IsOption() || s.Paper == nil {
 		return errors.New("runner: expiry requires a declared paper cash option")

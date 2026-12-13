@@ -7,9 +7,10 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -34,7 +35,7 @@ func TestOptionFundingRejectedWithoutCashMutation(t *testing.T) {
 		t.Fatal("cash option funding accepted")
 	}
 	sink.AuthoritativeFunding = true
-	if err = sink.ObserveFundingRecord(ctx, factor.VersionRecord{Series: orm.DataSeries{Sid: 1}}, 12); err == nil {
+	if err = sink.ObserveFundingRecord(ctx, fstore.VersionRecord{Series: orm.DataSeries{Sid: 1}}, 12); err == nil {
 		t.Fatal("authoritative cash option funding accepted")
 	}
 	after, err := sink.Account.Snapshot(ctx)
@@ -49,7 +50,7 @@ func TestOptionFundingRejectedWithoutCashMutation(t *testing.T) {
 func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 	ctx := context.Background()
 	c := paperConfig(t, archiveConfig(t, false))
-	store, err := factor.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
+	store, err := fstore.OpenVersionStore(c.Chunks[0].Path, c.MaxRecords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clean, err := factor.NewVersionStore(c.MaxRecords)
+	clean, err := fstore.NewVersionStore(c.MaxRecords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestLivePreflightRejectsAllOptionEntrySurfaces(t *testing.T) {
 	c := archiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Labels = nil
-	c.Plan, _ = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, _ = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	if err := ValidateLiveConfig(c); err != nil {
 		t.Fatal("ordinary live baseline", err)

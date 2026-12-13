@@ -8,7 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -23,10 +24,10 @@ func TestFactoryLifecyclePreflightAndReplayIsolation(t *testing.T) {
 		constructed++
 		calls = append(calls, nil)
 		count := 0
-		return func(f factor.Frame, u factor.Universe, s factor.PortfolioSpec, p research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+		return func(f fcore.Frame, u fcore.Universe, s fportfolio.PortfolioSpec, p research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 			count++
 			calls[index] = append(calls[index], count)
-			return factor.TopBottomKNotional(f, "score", u, s, p.K, p.LongNotional, p.ShortNotional)
+			return fportfolio.TopBottomKNotional(f, "score", u, s, p.K, p.LongNotional, p.ShortNotional)
 		}, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -114,8 +115,8 @@ func TestFactoryLifecyclePreparedLiveAndStatelessCompatibility(t *testing.T) {
 	name := fmt.Sprintf("prepared-live-test-%d-v1", riskTestSequence.Add(1))
 	c.Manifest.Portfolio.Builder = name
 	constructed := 0
-	builder := func(f factor.Frame, u factor.Universe, s factor.PortfolioSpec, p research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
-		return factor.TopBottomKNotional(f, "score", u, s, p.K, p.LongNotional, p.ShortNotional)
+	builder := func(f fcore.Frame, u fcore.Universe, s fportfolio.PortfolioSpec, p research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+		return fportfolio.TopBottomKNotional(f, "score", u, s, p.K, p.LongNotional, p.ShortNotional)
 	}
 	if err := RegisterPortfolioFactory(name, func(Config) (PortfolioBuilder, error) { constructed++; return builder, nil }); err != nil {
 		t.Fatal(err)

@@ -5,11 +5,11 @@ import (
 	"errors"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
-func terminalRecord(r factor.VersionRecord, now int64) (backtest.TerminalSettlement, error) {
+func terminalRecord(r fstore.VersionRecord, now int64) (backtest.TerminalSettlement, error) {
 	value, ok := r.Series.Values["terminal_cash_value"].(string)
 	if !ok {
 		return backtest.TerminalSettlement{}, errors.New("runner: terminal cash value must be an explicit decimal string")
@@ -23,7 +23,7 @@ func terminalRecord(r factor.VersionRecord, now int64) (backtest.TerminalSettlem
 	}
 	return backtest.TerminalSettlement{Source: r.Series.Source, SourceVersion: r.SourceVersion, SID: r.Series.Sid, CashValue: cash, EventMS: r.EventTime, PublishedMS: r.AvailableAt, ReceivedMS: r.IngestedAt}, nil
 }
-func (s *AccountSink) ObserveTerminalSettlementRecord(ctx context.Context, r factor.VersionRecord, now int64) error {
+func (s *AccountSink) ObserveTerminalSettlementRecord(ctx context.Context, r fstore.VersionRecord, now int64) error {
 	e, err := terminalRecord(r, now)
 	if err != nil {
 		return err

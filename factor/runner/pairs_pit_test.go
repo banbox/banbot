@@ -3,7 +3,8 @@ package runner
 import (
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -17,16 +18,16 @@ func TestPairsBuilderClosesAndPausesPairOnMissingLeg(t *testing.T) {
 		t.Fatal(err)
 	}
 	seq := uint64(0)
-	step := func(y, x float64, missingX bool) (map[int32]float64, []factor.Diagnostic) {
+	step := func(y, x float64, missingX bool) (map[int32]float64, []fportfolio.Diagnostic) {
 		seq++
-		vals := map[int32]factor.Numeric{1: {Value: y, Validity: factor.Valid}}
+		vals := map[int32]fcore.Numeric{1: {Value: y, Validity: fcore.Valid}}
 		if !missingX {
-			vals[2] = factor.Numeric{Value: x, Validity: factor.Valid}
+			vals[2] = fcore.Numeric{Value: x, Validity: fcore.Valid}
 		}
-		frame := factor.Frame{Values: map[string]map[int32]factor.Numeric{pairsLogOutput: vals}}
-		spec := factor.PortfolioSpec{StrategyID: "s", AccountID: "a", SnapshotID: "x", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-			Budget: factor.FrozenBudget{Version: "b", Currency: "USD", NAV: 1000}, PlanSequence: seq, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 20, Mode: factor.Full}
-		p, diags, err := builder(frame, factor.Universe{Version: "u", Tradable: []int32{1, 2}}, spec, research.PortfolioDefinition{})
+		frame := fcore.Frame{Values: map[string]map[int32]fcore.Numeric{pairsLogOutput: vals}}
+		spec := fportfolio.PortfolioSpec{StrategyID: "s", AccountID: "a", SnapshotID: "x", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
+			Budget: fportfolio.FrozenBudget{Version: "b", Currency: "USD", NAV: 1000}, PlanSequence: seq, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 20, Mode: fportfolio.Full}
+		p, diags, err := builder(frame, fcore.Universe{Version: "u", Tradable: []int32{1, 2}}, spec, research.PortfolioDefinition{})
 		if err != nil {
 			t.Fatal(err)
 		}

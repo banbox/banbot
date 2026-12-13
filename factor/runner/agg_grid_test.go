@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -15,13 +17,13 @@ import (
 // origin (1970-01-02 / 1970-01-05), not on epoch multiples.
 func aggArchiveConfig(t testing.TB, step, firstEnd int64) Config {
 	t.Helper()
-	store, _ := factor.NewVersionStore(20000)
+	store, _ := fstore.NewVersionStore(20000)
 	sids := make([]int32, 24)
 	symbols := map[int32]string{}
 	hour := step
 	put := func(source, freq string, sid int32, at, available int64, values map[string]any) {
 		t.Helper()
-		err := store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: freq, Sid: sid, TimeMS: at, EndMS: at, Closed: true, Values: values}, EventTime: at, AvailableAt: available, IngestedAt: available, Revision: 1, SourceVersion: "v1"})
+		err := store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: freq, Sid: sid, TimeMS: at, EndMS: at, Closed: true, Values: values}, EventTime: at, AvailableAt: available, IngestedAt: available, Revision: 1, SourceVersion: "v1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +61,7 @@ func aggArchiveConfig(t testing.TB, step, firstEnd int64) Config {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	return Config{Mode: Weights, Chunks: []Chunk{{path, firstEnd, firstEnd + 27*hour + 2}}, MaxRecords: 20000, MaxPending: 10, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 60000, Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1", "tick": "s1", "funding": "s1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1", "funding": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Factor: research.DefaultMomentumVolConfig(), Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 5, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}, Labels: []research.LabelSpec{{Name: "agg", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 365.25 * 86400000 / float64(step), Overlapping: true}}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "required-stream"}}, StrategyID: "s", AccountID: "a", InitialNAV: 10000, Prices: PriceStream{"tick", "event", "price"}, FundingSource: "funding"}
+	return Config{Mode: Weights, Chunks: []Chunk{{path, firstEnd, firstEnd + 27*hour + 2}}, MaxRecords: 20000, MaxPending: 10, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 60000, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "s1", "tick": "s1", "funding": "s1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1", "funding": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Factor: research.DefaultMomentumVolConfig(), Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 5, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Labels: []research.LabelSpec{{Name: "agg", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 365.25 * 86400000 / float64(step), Overlapping: true}}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "required-stream"}}, StrategyID: "s", AccountID: "a", InitialNAV: 10000, Prices: PriceStream{"tick", "event", "price"}, FundingSource: "funding"}
 }
 
 func TestDecisionGridFollowsAggregatedBarOrigin(t *testing.T) {

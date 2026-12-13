@@ -7,26 +7,28 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
-func feedPairsBuilder(t *testing.T, b PortfolioBuilder, seq uint64, nav float64, logPrices map[int32]float64, tradable []int32) (map[int32]float64, []factor.Diagnostic) {
+func feedPairsBuilder(t *testing.T, b PortfolioBuilder, seq uint64, nav float64, logPrices map[int32]float64, tradable []int32) (map[int32]float64, []fportfolio.Diagnostic) {
 	t.Helper()
-	vals := make(map[int32]factor.Numeric, len(logPrices))
+	vals := make(map[int32]fcore.Numeric, len(logPrices))
 	for sid, lp := range logPrices {
-		vals[sid] = factor.Numeric{Value: lp, Validity: factor.Valid}
+		vals[sid] = fcore.Numeric{Value: lp, Validity: fcore.Valid}
 	}
 	at := int64(seq) * 3600000
-	frame := factor.Frame{DecisionTime: at, Values: map[string]map[int32]factor.Numeric{pairsLogOutput: vals}}
-	spec := factor.PortfolioSpec{
+	frame := fcore.Frame{DecisionTime: at, Values: map[string]map[int32]fcore.Numeric{pairsLogOutput: vals}}
+	spec := fportfolio.PortfolioSpec{
 		StrategyID: "s", AccountID: "a", SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-		Budget:       factor.FrozenBudget{Version: "b", Currency: "USDT", NAV: nav},
-		PlanSequence: seq, DecisionTime: at, ExecutableAt: at + 1, ExpireAt: at + 60000, Mode: factor.Full,
+		Budget:       fportfolio.FrozenBudget{Version: "b", Currency: "USDT", NAV: nav},
+		PlanSequence: seq, DecisionTime: at, ExecutableAt: at + 1, ExpireAt: at + 60000, Mode: fportfolio.Full,
 	}
-	p, diags, err := b(frame, factor.Universe{Version: "u", Tradable: tradable}, spec, research.PortfolioDefinition{})
+	p, diags, err := b(frame, fcore.Universe{Version: "u", Tradable: tradable}, spec, research.PortfolioDefinition{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,11 +265,11 @@ func TestPairsDriftBandSuppressesChurnAndReconcilesLedger(t *testing.T) {
 		c.Plan, c.Combo, c.Definition = nil, research.ComboSpec{}, name
 		c.Factor = research.DefaultMomentumVolConfig()
 		c.Factor.TimeFrame = "1h"
-		c.Snapshot.Universe = factor.Universe{Version: "two", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Evaluation: []int32{1, 2}, Tracked: []int32{1, 2}}
+		c.Snapshot.Universe = fcore.Universe{Version: "two", Static: true, Investable: []int32{1, 2}, Tradable: []int32{1, 2}, Evaluation: []int32{1, 2}, Tracked: []int32{1, 2}}
 		c.Snapshot.SIDMap = map[int32]string{1: "ETH", 2: "BTC"}
 		c.MaxRecords, c.MaxPending, c.DecisionInterval, c.ExpiryMS = 3000, 10, 3600000, 60000
 		const hour int64 = 3600000
-		store, err := factor.NewVersionStore(3000)
+		store, err := fstore.NewVersionStore(3000)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -278,8 +280,8 @@ func TestPairsDriftBandSuppressesChurnAndReconcilesLedger(t *testing.T) {
 			u = 0.88*u + rng.NormFloat64()*0.02
 			for sid, price := range map[int32]float64{1: math.Exp(1.1*lx + u), 2: math.Exp(lx)} {
 				at := bar * hour
-				_ = store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": price}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"})
-				_ = store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: at + 1, EndMS: at + 1, Closed: true, Values: map[string]any{"price": price}}, EventTime: at + 1, AvailableAt: at + 1, IngestedAt: at + 1, Revision: 1, SourceVersion: "v1"})
+				_ = store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": price}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"})
+				_ = store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: at + 1, EndMS: at + 1, Closed: true, Values: map[string]any{"price": price}}, EventTime: at + 1, AvailableAt: at + 1, IngestedAt: at + 1, Revision: 1, SourceVersion: "v1"})
 			}
 		}
 		path := filepath.Join(t.TempDir(), "drift.gob")

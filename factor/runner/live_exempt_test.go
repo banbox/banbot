@@ -6,8 +6,9 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -29,8 +30,8 @@ func TestLiveExecuteExemptsSettledOptionQuote(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer done()
-	sp := factor.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 1004, ExecutableAt: 1005, ExpireAt: 1100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "budget", Currency: "USD", NAV: 10000}, Mode: factor.Full}
-	flat, err := factor.NewTargetPortfolio(sp, map[int32]float64{1: 0})
+	sp := fportfolio.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 1004, ExecutableAt: 1005, ExpireAt: 1100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "budget", Currency: "USD", NAV: 10000}, Mode: fportfolio.Full}
+	flat, err := fportfolio.NewTargetPortfolio(sp, map[int32]float64{1: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestLiveExecuteExemptsSettledOptionQuote(t *testing.T) {
 	if err = l.execute(ctx, 1005); err != nil || l.pending == nil {
 		t.Fatal("unsettled option must wait for a quote", err)
 	}
-	r := factor.VersionRecord{Series: orm.DataSeries{Source: "option-expiry", Sid: 1, TimeMS: 1000, EndMS: 1000, Closed: true, Values: map[string]any{"fixing": "110"}}, EventTime: 1000, AvailableAt: 1002, IngestedAt: 1003, Revision: 1, SourceVersion: "v1"}
+	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "option-expiry", Sid: 1, TimeMS: 1000, EndMS: 1000, Closed: true, Values: map[string]any{"fixing": "110"}}, EventTime: 1000, AvailableAt: 1002, IngestedAt: 1003, Revision: 1, SourceVersion: "v1"}
 	if err = sink.ObserveOptionExpiryRecord(ctx, r, 1003); err != nil {
 		t.Fatal(err)
 	}

@@ -14,9 +14,11 @@ import (
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -67,13 +69,13 @@ func (m *benchFanout) StrategyState(ctx context.Context, at int64) (backtest.Sta
 	}
 	return result, nil
 }
-func (m *benchFanout) ProcessSnapshot(ctx context.Context, p *factor.TargetPortfolio, q map[int32]backtest.Quote, at int64) error {
+func (m *benchFanout) ProcessSnapshot(ctx context.Context, p *fportfolio.TargetPortfolio, q map[int32]backtest.Quote, at int64) error {
 	for i, s := range m.sinks {
 		spec := p.Spec()
 		spec.StrategyID = s.StrategyID
 		spec.AccountID = s.AccountID
 		spec.Budget.NAV = m.budgets[i]
-		copy, err := factor.NewTargetPortfolio(spec, p.Targets())
+		copy, err := fportfolio.NewTargetPortfolio(spec, p.Targets())
 		if err != nil {
 			return err
 		}
@@ -124,7 +126,7 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 	chunks := []Chunk{}
 	for start := 1; start <= hours; start += chunkBars {
 		end := min(hours, start+chunkBars-1)
-		store, _ := factor.NewVersionStore(assets * chunkBars * 2)
+		store, _ := fstore.NewVersionStore(assets * chunkBars * 2)
 		for bar := start; bar <= end; bar++ {
 			for _, sid := range sids {
 				price := 100 + 5*math.Sin(float64(bar)/24+float64(sid)*.7) + float64(sid)*.01 + float64(bar)/100000
@@ -136,7 +138,7 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 						at++
 						freq, field = "event", "price"
 					}
-					if err := store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: source, Sid: sid, TimeFrame: freq, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{field: price, "custom": int64(bar), "nullable": nil}}, EventTime: at, Revision: 1, AvailableAt: at, IngestedAt: at, SourceVersion: "v1"}); err != nil {
+					if err := store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: source, Sid: sid, TimeFrame: freq, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{field: price, "custom": int64(bar), "nullable": nil}}, EventTime: at, Revision: 1, AvailableAt: at, IngestedAt: at, SourceVersion: "v1"}); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -148,16 +150,16 @@ func BenchmarkSharedArchivePipeline(b *testing.B) {
 		}
 		chunks = append(chunks, Chunk{Path: path, From: int64(start) * hour, To: int64(end)*hour + 1})
 	}
-	closeNode := factor.Field("kline", "close", "1h")
-	builder := factor.New().Add("momentum", factor.Return(closeNode, 24)).Add("volatility", factor.StdDev(factor.Return(closeNode, 1), 24, 1))
+	closeNode := fcore.Field("kline", "close", "1h")
+	builder := fcore.New().Add("momentum", fcore.Return(closeNode, 24)).Add("volatility", fcore.StdDev(fcore.Return(closeNode, 1), 24, 1))
 	for i := 1; i <= 18; i++ {
-		builder.Add(fmt.Sprintf("aux-%02d", i), factor.EMA(factor.Return(closeNode, 1), i+2))
+		builder.Add(fmt.Sprintf("aux-%02d", i), fcore.EMA(fcore.Return(closeNode, 1), i+2))
 	}
 	plan, err := builder.Compile()
 	if err != nil {
 		b.Fatal(err)
 	}
-	cfg := Config{Plan: plan, Mode: Events, Chunks: chunks, MaxRecords: assets * chunkBars * 2, MaxPending: 8, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 100, Snapshot: factor.SnapshotSpec{Universe: factor.Universe{Version: "static", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "v1", "tick": "v1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1"}, VisibilityPolicy: "available-at"}, Factor: research.DefaultMomentumVolConfig(), Combo: research.ComboSpec{Method: research.Fixed, Columns: []string{"momentum", "volatility"}, Weights: map[string]float64{"momentum": 1, "volatility": -1}}, Manifest: research.ManifestSpec{Currency: "USD", CodeRevision: "benchmark-fixture", Portfolio: research.PortfolioDefinition{K: min(5, assets/2), LongNotional: .5, ShortNotional: .5, Mode: factor.Full}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760}}, Costs: research.CostSpec{FundingPolicy: "explicit-zero", FeeRate: .0001, SlippageRate: .0001}}, StrategyID: "shared-template", AccountID: "fanout", InitialNAV: 10000, Prices: PriceStream{"tick", "event", "price"}}
+	cfg := Config{Plan: plan, Mode: Events, Chunks: chunks, MaxRecords: assets * chunkBars * 2, MaxPending: 8, DecisionInterval: hour, LatencyMS: 1, ExpiryMS: 100, Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "static", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: symbols, Schemas: map[string]string{"kline": "v1", "tick": "v1"}, SourceVersions: map[string]string{"kline": "v1", "tick": "v1"}, VisibilityPolicy: "available-at"}, Factor: research.DefaultMomentumVolConfig(), Combo: research.ComboSpec{Method: research.Fixed, Columns: []string{"momentum", "volatility"}, Weights: map[string]float64{"momentum": 1, "volatility": -1}}, Manifest: research.ManifestSpec{Currency: "USD", CodeRevision: "benchmark-fixture", Portfolio: research.PortfolioDefinition{K: min(5, assets/2), LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760}}, Costs: research.CostSpec{FundingPolicy: "explicit-zero", FeeRate: .0001, SlippageRate: .0001}}, StrategyID: "shared-template", AccountID: "fanout", InitialNAV: 10000, Prices: PriceStream{"tick", "event", "price"}}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {

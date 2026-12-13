@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 func TestLiveComputationGroupReleasesJoinedGenerationsAndKeepsOtherBorrowers(t *testing.T) {
 	c := archiveConfig(t, false)
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	c.Manifest.Portfolio.K = 1
-	c.Snapshot.Universe = factor.Universe{Version: "lifecycle", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
+	c.Snapshot.Universe = fcore.Universe{Version: "lifecycle", Static: true, Investable: []int32{1, 2}, Reference: []int32{1, 2}, Tradable: []int32{1, 2}}
 	c.ComputationGroup = NewComputationGroup()
 	c.ComputationContext = ComputationContext{DataNamespace: "fixture", ClockDomain: "clock", SamplingIdentity: "closed-hour"}
 	const grid int64 = 3600000

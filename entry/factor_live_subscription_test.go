@@ -8,17 +8,19 @@ import (
 	"testing"
 
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 type subscriptionPlanSink struct{}
 
 func (subscriptionPlanSink) StrategyNAV(context.Context, int64) (float64, error) { return 10000, nil }
-func (subscriptionPlanSink) ProcessSnapshot(context.Context, *factor.TargetPortfolio, map[int32]backtest.Quote, int64) error {
+func (subscriptionPlanSink) ProcessSnapshot(context.Context, *fportfolio.TargetPortfolio, map[int32]backtest.Quote, int64) error {
 	return nil
 }
 
@@ -32,9 +34,9 @@ func TestFactorLiveKlinePlanRetainsFieldsTimeFramesAndAllPools(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
-	c.Snapshot.Universe = factor.Universe{Version: "scoped", Static: true, Tracked: []int32{1}, Investable: []int32{2}, Tradable: []int32{2}, Reference: []int32{3}, Evaluation: []int32{4}}
+	c.Snapshot.Universe = fcore.Universe{Version: "scoped", Static: true, Tracked: []int32{1}, Investable: []int32{2}, Tradable: []int32{2}, Reference: []int32{3}, Evaluation: []int32{4}}
 	c.Snapshot.SIDMap[4] = "asset-4"
-	plan, err := factor.New().Add("integer", factor.Field("kline", "integer", "1h")).Add("custom", factor.Field("kline", "custom", "1h")).Compile()
+	plan, err := fcore.New().Add("integer", fcore.Field("kline", "integer", "1h")).Add("custom", fcore.Field("kline", "custom", "1h")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,10 +96,10 @@ func TestFactorLiveKlinePlanRetainsFieldsTimeFramesAndAllPools(t *testing.T) {
 			}
 			// Excluding an evaluation-only live input must not erase its research
 			// universe, stable SID mapping or typed snapshot observations.
-			spec := factor.CloneSnapshotSpec(c.Snapshot)
+			spec := fcore.CloneSnapshotSpec(c.Snapshot)
 			spec.GridTime, spec.DecisionTime = 3600000, 3600002
-			record := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: 4, EndMS: 3600000, Closed: true, Values: map[string]any{"integer": int64(9007199254740993), "nullable": nil}}, EventTime: 3600000, AvailableAt: 3600001, IngestedAt: 3600001, Revision: 1, SourceVersion: "v1"}
-			researchSnapshot, err := factor.Freeze(spec, []factor.VersionRecord{record}, []factor.Requirement{{SID: 4, Source: "kline", TimeFrame: "1h", EventTime: 3600000}})
+			record := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: 4, EndMS: 3600000, Closed: true, Values: map[string]any{"integer": int64(9007199254740993), "nullable": nil}}, EventTime: 3600000, AvailableAt: 3600001, IngestedAt: 3600001, Revision: 1, SourceVersion: "v1"}
+			researchSnapshot, err := fcore.Freeze(spec, []fstore.VersionRecord{record}, []fcore.Requirement{{SID: 4, Source: "kline", TimeFrame: "1h", EventTime: 3600000}})
 			if err != nil || !researchSnapshot.Status().Ready || !slices.Equal(researchSnapshot.Spec().Universe.Evaluation, []int32{4}) || researchSnapshot.Spec().SIDMap[4] != "asset-4" {
 				t.Fatal("live planning lost evaluation research metadata", err)
 			}

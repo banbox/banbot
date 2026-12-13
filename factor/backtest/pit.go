@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"sort"
 
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 // ExitAtLastMark (067, PIT universe) force-closes the positions of instruments that have dropped out of the
@@ -60,7 +60,7 @@ func (b *Book) ForgetPolicyAssets(sids []int32, scrub func(json.RawMessage, []in
 			}
 		}
 		if changed {
-			next, err := factor.NewPortfolioTarget(b.previousAllocation.Spec(), kept)
+			next, err := fportfolio.NewPortfolioTarget(b.previousAllocation.Spec(), kept)
 			if err != nil {
 				return err
 			}
@@ -89,7 +89,7 @@ func (b *Book) ForgetPolicyAssets(sids []int32, scrub func(json.RawMessage, []in
 }
 
 // DropTargets returns p without the given SIDs (same spec/sequence). Nil-safe.
-func DropTargets(p *factor.TargetPortfolio, drop []int32) (*factor.TargetPortfolio, error) {
+func DropTargets(p *fportfolio.TargetPortfolio, drop []int32) (*fportfolio.TargetPortfolio, error) {
 	if p == nil || len(drop) == 0 {
 		return p, nil
 	}
@@ -104,7 +104,7 @@ func DropTargets(p *factor.TargetPortfolio, drop []int32) (*factor.TargetPortfol
 	if !changed {
 		return p, nil
 	}
-	return factor.NewTargetPortfolio(p.Spec(), targets)
+	return fportfolio.NewTargetPortfolio(p.Spec(), targets)
 }
 
 // SetPITDelistPenaltyBps sets the extra adverse penalty (bp of notional) charged when a position is closed

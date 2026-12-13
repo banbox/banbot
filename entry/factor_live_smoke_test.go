@@ -17,8 +17,8 @@ import (
 	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
@@ -228,7 +228,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 		if steps == 0 {
 			weight = 0
 		}
-		portfolio, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: sink.StrategyID, AccountID: accountName, DecisionTime: now - 2, ExecutableAt: now - 1, ExpireAt: now + 15000, PlanSequence: sequence, SnapshotID: fmt.Sprintf("smoke-%d", now), PlanHash: "production-smoke", FactorPlanHash: "production-smoke", UniverseVersion: "smoke-v1", Budget: factor.FrozenBudget{Version: "smoke-v1", Currency: "USDT", NAV: 10}, Mode: factor.Full}, map[int32]float64{1: weight})
+		portfolio, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: sink.StrategyID, AccountID: accountName, DecisionTime: now - 2, ExecutableAt: now - 1, ExpireAt: now + 15000, PlanSequence: sequence, SnapshotID: fmt.Sprintf("smoke-%d", now), PlanHash: "production-smoke", FactorPlanHash: "production-smoke", UniverseVersion: "smoke-v1", Budget: fportfolio.FrozenBudget{Version: "smoke-v1", Currency: "USDT", NAV: 10}, Mode: fportfolio.Full}, map[int32]float64{1: weight})
 		if err != nil {
 			t.Fatal(err)
 		}

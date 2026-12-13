@@ -10,8 +10,8 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func TestAccountAllocationBaseUnitsRestoreAndStateOnly(t *testing.T) {
@@ -28,11 +28,11 @@ func TestAccountAllocationBaseUnitsRestoreAndStateOnly(t *testing.T) {
 	}
 	defer done()
 	ctx := context.Background()
-	makeTarget := func(seq uint64, mode factor.PortfolioMode, nav float64, values map[int32]factor.Allocation) *factor.PortfolioTarget {
+	makeTarget := func(seq uint64, mode fportfolio.PortfolioMode, nav float64, values map[int32]fportfolio.Allocation) *fportfolio.PortfolioTarget {
 		sp := patchPortfolio(t, seq, mode, nav, nil).Spec()
 		sp.AccountID = c.AccountID
 		sp.StrategyID = c.StrategyID
-		p, err := factor.NewPortfolioTarget(sp, values)
+		p, err := fportfolio.NewPortfolioTarget(sp, values)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +46,7 @@ func TestAccountAllocationBaseUnitsRestoreAndStateOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proposal := factor.PortfolioProposal{Target: makeTarget(1, factor.Full, 10000, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "8.9"}}), NextState: json.RawMessage(`{"step":0}`), PlanSequence: 1}
+	proposal := fportfolio.PortfolioProposal{Target: makeTarget(1, fportfolio.Full, 10000, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "8.9"}}), NextState: json.RawMessage(`{"step":0}`), PlanSequence: 1}
 	receipt, err := sink.AcceptProposal(ctx, proposal, e.StateVersion, e.LedgerCursor, map[int32]backtest.Quote{1: q}, 11)
 	if err != nil || !receipt.Accepted || receipt.SendError != nil {
 		t.Fatal(receipt, err)
@@ -74,7 +74,7 @@ func TestAccountAllocationBaseUnitsRestoreAndStateOnly(t *testing.T) {
 	if fills := e.Positions[1].FillEvents; len(fills) != 1 || fills[0].Quantity != "8" || fills[0].PlanSequence != 1 {
 		t.Fatal("entry fill provenance missing", fills)
 	}
-	proposal = factor.PortfolioProposal{Target: makeTarget(2, factor.Full, 30000, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "7"}}), NextState: json.RawMessage(`{"step":1}`), PlanSequence: 2}
+	proposal = fportfolio.PortfolioProposal{Target: makeTarget(2, fportfolio.Full, 30000, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "7"}}), NextState: json.RawMessage(`{"step":1}`), PlanSequence: 2}
 	receipt, err = sink.AcceptProposal(ctx, proposal, e.StateVersion, e.LedgerCursor, map[int32]backtest.Quote{1: q}, 12)
 	if err != nil || receipt.SendError != nil {
 		t.Fatal(receipt, err)
@@ -97,7 +97,7 @@ func TestAccountAllocationBaseUnitsRestoreAndStateOnly(t *testing.T) {
 	if fills := e.Positions[1].FillEvents; len(fills) != 1 || fills[0].Quantity != "-1" || fills[0].PlanSequence != 2 {
 		t.Fatal("restored incremental fill provenance missing", fills)
 	}
-	noTrade := factor.PortfolioProposal{AcceptanceID: "state-only", NextState: json.RawMessage(`{"step":2}`), PlanSequence: 3, DecisionTime: 12, ExpireAt: 100}
+	noTrade := fportfolio.PortfolioProposal{AcceptanceID: "state-only", NextState: json.RawMessage(`{"step":2}`), PlanSequence: 3, DecisionTime: 12, ExpireAt: 100}
 	receipt, err = restored.AcceptProposal(ctx, noTrade, e.StateVersion, e.LedgerCursor, nil, 12)
 	if err != nil || !receipt.Accepted || sink.Paper.Metrics().Fills != fills+1 {
 		t.Fatal("state-only created a fill", receipt, err)
@@ -120,7 +120,7 @@ func TestAccountPolicyCacheBoundAndHistoricalRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := factor.PortfolioProposal{AcceptanceID: "bounded-0", NextState: json.RawMessage(`{"step":0}`), PlanSequence: 1, DecisionTime: 10, ExpireAt: 20}
+	first := fportfolio.PortfolioProposal{AcceptanceID: "bounded-0", NextState: json.RawMessage(`{"step":0}`), PlanSequence: 1, DecisionTime: 10, ExpireAt: 20}
 	for n := 0; n < maxAccountAcceptedPolicyCache+6; n++ {
 		proposal := first
 		proposal.AcceptanceID = fmt.Sprintf("bounded-%d", n)
@@ -145,10 +145,10 @@ func TestAccountPolicyCacheBoundAndHistoricalRetry(t *testing.T) {
 	if err != nil || !receipt.Accepted || receipt.Versions[ledger.StrategyID(c.StrategyID)] != 1 {
 		t.Fatal("evicted expired retry lost original receipt", receipt, err)
 	}
-	for _, mutate := range []func(*factor.PortfolioProposal, *uint64, *uint64){
-		func(p *factor.PortfolioProposal, _, _ *uint64) { p.NextState = json.RawMessage(`{"step":999}`) },
-		func(_ *factor.PortfolioProposal, version, _ *uint64) { *version = 1 },
-		func(_ *factor.PortfolioProposal, _, cursor *uint64) { *cursor++ },
+	for _, mutate := range []func(*fportfolio.PortfolioProposal, *uint64, *uint64){
+		func(p *fportfolio.PortfolioProposal, _, _ *uint64) { p.NextState = json.RawMessage(`{"step":999}`) },
+		func(_ *fportfolio.PortfolioProposal, version, _ *uint64) { *version = 1 },
+		func(_ *fportfolio.PortfolioProposal, _, cursor *uint64) { *cursor++ },
 	} {
 		proposal, version, cursor := first, uint64(0), e.LedgerCursor
 		mutate(&proposal, &version, &cursor)
@@ -180,13 +180,13 @@ func TestAccountPolicyFreshWrapperResumesFrozenPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sp := patchPortfolio(t, 1, factor.Full, 1000, nil).Spec()
+	sp := patchPortfolio(t, 1, fportfolio.Full, 1000, nil).Spec()
 	sp.AccountID, sp.StrategyID = c.AccountID, c.StrategyID
-	target, err := factor.NewPortfolioTarget(sp, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "1"}})
+	target, err := fportfolio.NewPortfolioTarget(sp, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	proposal := factor.PortfolioProposal{Target: target, NextState: json.RawMessage(`{"step":1}`), PlanSequence: 1}
+	proposal := fportfolio.PortfolioProposal{Target: target, NextState: json.RawMessage(`{"step":1}`), PlanSequence: 1}
 	receipt, err := sink.AcceptProposal(ctx, proposal, e.StateVersion, e.LedgerCursor, map[int32]backtest.Quote{1: q}, 11)
 	if err != nil || !receipt.Accepted || receipt.SendError != nil {
 		t.Fatal(receipt, err)
@@ -195,7 +195,7 @@ func TestAccountPolicyFreshWrapperResumesFrozenPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	advance := factor.PortfolioProposal{AcceptanceID: "newer-state", NextState: json.RawMessage(`{"step":2}`), PlanSequence: 2}
+	advance := fportfolio.PortfolioProposal{AcceptanceID: "newer-state", NextState: json.RawMessage(`{"step":2}`), PlanSequence: 2}
 	if _, err := sink.AcceptProposal(ctx, advance, current.StateVersion, current.LedgerCursor, nil, 11); err != nil {
 		t.Fatal(err)
 	}
@@ -230,11 +230,11 @@ func TestAccountFullReleasesSettledSyntheticZeroWithoutOldQuote(t *testing.T) {
 	}
 	defer done()
 	ctx := context.Background()
-	target := func(seq uint64, sid int32, value string) *factor.PortfolioTarget {
-		sp := patchPortfolio(t, seq, factor.Full, 1000, nil).Spec()
+	target := func(seq uint64, sid int32, value string) *fportfolio.PortfolioTarget {
+		sp := patchPortfolio(t, seq, fportfolio.Full, 1000, nil).Spec()
 		sp.AccountID = c.AccountID
 		sp.StrategyID = c.StrategyID
-		p, err := factor.NewPortfolioTarget(sp, map[int32]factor.Allocation{sid: {Basis: factor.AbsoluteQuantity, Value: value}})
+		p, err := fportfolio.NewPortfolioTarget(sp, map[int32]fportfolio.Allocation{sid: {Basis: fportfolio.AbsoluteQuantity, Value: value}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +250,7 @@ func TestAccountFullReleasesSettledSyntheticZeroWithoutOldQuote(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		proposal := factor.PortfolioProposal{Target: target(uint64(seq+1), 1, value), NextState: json.RawMessage(`{"done":true}`), PlanSequence: uint64(seq + 1)}
+		proposal := fportfolio.PortfolioProposal{Target: target(uint64(seq+1), 1, value), NextState: json.RawMessage(`{"done":true}`), PlanSequence: uint64(seq + 1)}
 		receipt, err := sink.AcceptProposal(ctx, proposal, e.StateVersion, e.LedgerCursor, map[int32]backtest.Quote{1: q}, now)
 		if err != nil || receipt.SendError != nil {
 			t.Fatal(receipt, err)
@@ -268,7 +268,7 @@ func TestAccountFullReleasesSettledSyntheticZeroWithoutOldQuote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proposal := factor.PortfolioProposal{Target: target(3, 2, "1"), NextState: json.RawMessage(`{"done":true}`), PlanSequence: 3}
+	proposal := fportfolio.PortfolioProposal{Target: target(3, 2, "1"), NextState: json.RawMessage(`{"done":true}`), PlanSequence: 3}
 	if !FullZeroOmissions(proposal.Target, e.Previous, []int32{2})[1] {
 		t.Fatal("settled prior zero did not qualify for omission")
 	}
@@ -285,7 +285,7 @@ func TestAccountFullReleasesSettledSyntheticZeroWithoutOldQuote(t *testing.T) {
 	}
 	// Even an explicitly supplied zero cannot bypass execution metadata/quotes.
 	explicit := target(4, 1, "0")
-	proposal = factor.PortfolioProposal{Target: explicit, NextState: json.RawMessage(`{"done":true}`), PlanSequence: 4}
+	proposal = fportfolio.PortfolioProposal{Target: explicit, NextState: json.RawMessage(`{"done":true}`), PlanSequence: 4}
 	if FullZeroOmissions(explicit, e.Previous, []int32{2})[1] {
 		t.Fatal("explicit zero was pruned")
 	}

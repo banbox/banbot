@@ -8,14 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func specFor(source string) Spec {
 	return Spec{SchemaVersion: 1, TimeFrame: "1h", Bindings: map[string]Binding{"kline": {Source: "prices", TimeFrame: "1h"}}, Outputs: map[string]string{"score": source}}
 }
-func mustCompile(t testing.TB, spec Spec) *factor.Plan {
+func mustCompile(t testing.TB, spec Spec) *fcore.Plan {
 	t.Helper()
 	p, err := Compile(spec)
 	if err != nil {
@@ -24,19 +25,19 @@ func mustCompile(t testing.TB, spec Spec) *factor.Plan {
 	return p
 }
 
-func snapshot(t testing.TB, event int64, values map[int32]map[string]any) *factor.Snapshot {
+func snapshot(t testing.TB, event int64, values map[int32]map[string]any) *fcore.Snapshot {
 	t.Helper()
 	sids := make([]int32, 0, len(values))
 	sidMap := map[int32]string{}
-	var rows []factor.VersionRecord
-	var requirements []factor.Requirement
+	var rows []fstore.VersionRecord
+	var requirements []fcore.Requirement
 	for sid, fields := range values {
 		sids = append(sids, sid)
 		sidMap[sid] = string(rune('A' + sid))
-		rows = append(rows, factor.Record(orm.DataSeries{Source: "prices", Sid: sid, TimeMS: event - 1, EndMS: event, Closed: true, TimeFrame: "1h", Values: fields}, 1, event, event, "prices-v1"))
-		requirements = append(requirements, factor.Requirement{SID: sid, Source: "prices", TimeFrame: "1h", EventTime: event})
+		rows = append(rows, fcore.Record(orm.DataSeries{Source: "prices", Sid: sid, TimeMS: event - 1, EndMS: event, Closed: true, TimeFrame: "1h", Values: fields}, 1, event, event, "prices-v1"))
+		requirements = append(requirements, fcore.Requirement{SID: sid, Source: "prices", TimeFrame: "1h", EventTime: event})
 	}
-	s, err := factor.Freeze(factor.SnapshotSpec{DecisionTime: event, ReplayTime: event, Universe: factor.Universe{Version: "u1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"prices": "s1"}, SourceVersions: map[string]string{"prices": "prices-v1"}, VisibilityPolicy: "published-and-received"}, rows, requirements)
+	s, err := fcore.Freeze(fcore.SnapshotSpec{DecisionTime: event, ReplayTime: event, Universe: fcore.Universe{Version: "u1", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"prices": "s1"}, SourceVersions: map[string]string{"prices": "prices-v1"}, VisibilityPolicy: "published-and-received"}, rows, requirements)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestArithmeticHandCalculation(t *testing.T) {
 	for formula, want := range map[string]float64{"1 + 2 * 3": 7, "8 / 4 / 2": 1, "-(kline.close + 2)": -6, "1e-2 + .5": .51, "sqrt(field(\"kline\",\"some-key\"))": 3, "max(abs(-kline.close), 2)": 4, "pow(kline.close,2)": 16, "log(1)": 0, "positive(kline.close)": 4, "ts.lag(kline.close,0)": 4} {
 		t.Run(formula, func(t *testing.T) {
 			p := mustCompile(t, specFor(formula))
-			session, err := factor.NewSession(p)
+			session, err := fcore.NewSession(p)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,7 +58,7 @@ func TestArithmeticHandCalculation(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := frame.Values["score"][1]
-			if got.Validity != factor.Valid || math.Abs(got.Value-want) > 1e-12 {
+			if got.Validity != fcore.Valid || math.Abs(got.Value-want) > 1e-12 {
 				t.Fatalf("got %+v want %g", got, want)
 			}
 		})
@@ -70,10 +71,10 @@ func TestForwardReferencesGoHashAndCSE(t *testing.T) {
 	spec.Lets = map[string]string{"mom": "ts.return(factor.price,param.window)", "price": "kline.close", "vol": "ts.std(ts.return(factor.price,1),param.window,0)", "unused": "kline.open"}
 	spec.Outputs["momentum"] = "factor.mom"
 	dsl := mustCompile(t, spec)
-	price := factor.Field("prices", "close", "1h")
-	mom := factor.Return(price, 3)
-	vol := factor.StdDev(factor.Return(price, 1), 3, 0)
-	goPlan, err := factor.New().Add("momentum", mom).Add("score", factor.Sub(factor.ZScore(mom), factor.Mul(factor.Constant(.5, "1h"), factor.ZScore(vol)))).Compile()
+	price := fcore.Field("prices", "close", "1h")
+	mom := fcore.Return(price, 3)
+	vol := fcore.StdDev(fcore.Return(price, 1), 3, 0)
+	goPlan, err := fcore.New().Add("momentum", mom).Add("score", fcore.Sub(fcore.ZScore(mom), fcore.Mul(fcore.Constant(.5, "1h"), fcore.ZScore(vol)))).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestSessionBatchValidityAndTSCSParity(t *testing.T) {
 	spec.Outputs["std"] = "ts.std(kline.close,3,1)"
 	spec.Outputs["raw"] = "kline.close + 1"
 	p := mustCompile(t, spec)
-	var snapshots []*factor.Snapshot
+	var snapshots []*fcore.Snapshot
 	for i := 0; i < 15; i++ {
 		rows := map[int32]map[string]any{1: {"close": float64(i + 1)}, 2: {"close": float64(2*i + 2)}, 3: {"close": float64(3*i + 3)}}
 		switch i {
@@ -114,7 +115,7 @@ func TestSessionBatchValidityAndTSCSParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := factor.NewSession(p)
+	session, err := fcore.NewSession(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,20 +127,20 @@ func TestSessionBatchValidityAndTSCSParity(t *testing.T) {
 		for name, column := range got.Values {
 			for sid, v := range column {
 				want := batch[i].Values[name][sid]
-				if v.Validity != want.Validity || v.Validity == factor.Valid && math.Abs(v.Value-want.Value) > 1e-10 {
+				if v.Validity != want.Validity || v.Validity == fcore.Valid && math.Abs(v.Value-want.Value) > 1e-10 {
 					t.Fatalf("%s t=%d sid=%d got %+v want %+v", name, i, sid, v, want)
 				}
 			}
 		}
 	}
-	for i, want := range map[int]factor.Validity{4: factor.Null, 6: factor.Missing, 8: factor.NotNumeric, 10: factor.NonFinite} {
+	for i, want := range map[int]fcore.Validity{4: fcore.Null, 6: fcore.Missing, 8: fcore.NotNumeric, 10: fcore.NonFinite} {
 		if batch[i].Values["raw"][1].Validity != want {
 			t.Fatalf("t=%d lost validity", i)
 		}
 	}
 	// Three identical returns tie at their average zero-based rank, independently of
 	// the DSL/Go and Session/Batch equivalence comparisons above.
-	if got := batch[1].Values["score"][1]; got.Validity != factor.Valid || got.Value != 1 {
+	if got := batch[1].Values["score"][1]; got.Validity != fcore.Valid || got.Value != 1 {
 		t.Fatalf("tied rank got %+v", got)
 	}
 }

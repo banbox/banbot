@@ -7,23 +7,24 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
 
-func feedResidualBuilder(t *testing.T, b PortfolioBuilder, seq uint64, nav float64, logPrices map[int32]float64, u factor.Universe) (map[int32]float64, []factor.Diagnostic) {
+func feedResidualBuilder(t *testing.T, b PortfolioBuilder, seq uint64, nav float64, logPrices map[int32]float64, u fcore.Universe) (map[int32]float64, []fportfolio.Diagnostic) {
 	t.Helper()
-	vals := make(map[int32]factor.Numeric, len(logPrices))
+	vals := make(map[int32]fcore.Numeric, len(logPrices))
 	for sid, lp := range logPrices {
-		vals[sid] = factor.Numeric{Value: lp, Validity: factor.Valid}
+		vals[sid] = fcore.Numeric{Value: lp, Validity: fcore.Valid}
 	}
 	at := int64(seq) * 3600000
-	frame := factor.Frame{DecisionTime: at, Values: map[string]map[int32]factor.Numeric{pairsLogOutput: vals}}
-	pSpec := factor.PortfolioSpec{
+	frame := fcore.Frame{DecisionTime: at, Values: map[string]map[int32]fcore.Numeric{pairsLogOutput: vals}}
+	pSpec := fportfolio.PortfolioSpec{
 		StrategyID: "s", AccountID: "a", SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: u.Version,
-		Budget:       factor.FrozenBudget{Version: "b", Currency: "USDT", NAV: nav},
-		PlanSequence: seq, DecisionTime: at, ExecutableAt: at + 1, ExpireAt: at + 60000, Mode: factor.Full,
+		Budget:       fportfolio.FrozenBudget{Version: "b", Currency: "USDT", NAV: nav},
+		PlanSequence: seq, DecisionTime: at, ExecutableAt: at + 1, ExpireAt: at + 60000, Mode: fportfolio.Full,
 	}
 	tp, diags, err := b(frame, u, pSpec, research.PortfolioDefinition{})
 	if err != nil {
@@ -99,7 +100,7 @@ func TestResidualStatArbPCADollarAndBetaNeutrality(t *testing.T) {
 		5: "C5", 6: "C6", 7: "C7", 8: "C8",
 	}
 	allSIDs := []int32{1, 2, 3, 4, 5, 6, 7, 8}
-	u := factor.Universe{Version: "u8", Investable: allSIDs, Tradable: allSIDs}
+	u := fcore.Universe{Version: "u8", Investable: allSIDs, Tradable: allSIDs}
 
 	spec := ResidualStatArbSpec{
 		FactorModel:       "pca",
@@ -324,7 +325,7 @@ func TestResidualStatArbBenchmarksModePITDropoutAndNoLookahead(t *testing.T) {
 
 	// 1. Direct builder verification of exact dollar neutrality AND exact BTC/ETH benchmark-beta neutrality!
 	allSIDs := []int32{1, 2, 3, 4, 5, 6, 7}
-	u := factor.Universe{Version: "ubench", Investable: allSIDs, Tradable: allSIDs}
+	u := fcore.Universe{Version: "ubench", Investable: allSIDs, Tradable: allSIDs}
 	directB, err := newResidualStatArbBuilder(spec, u, sidMap, nil)
 	if err != nil {
 		t.Fatal(err)

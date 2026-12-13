@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -42,9 +43,9 @@ func TestParamsDefaultsValidationAndUnused(t *testing.T) {
 func TestRegisterFactorBuildsEqualComboByDefault(t *testing.T) {
 	err := RegisterFactor("test-simple-factor", func(c FactorContext) (FactorSpec, error) {
 		w := c.Params.Int("window", 12)
-		return FactorSpec{Outputs: map[string]*factor.Node{
-			"b": factor.ZScore(factor.Return(c.Close(), w)),
-			"a": factor.Rank(factor.Return(c.Close(), w)),
+		return FactorSpec{Outputs: map[string]*fcore.Node{
+			"b": fcore.ZScore(fcore.Return(c.Close(), w)),
+			"a": fcore.Rank(fcore.Return(c.Close(), w)),
 		}}, c.Params.Err()
 	})
 	if err != nil {
@@ -80,23 +81,23 @@ func pairsTestConfig(name string, params map[string]float64) Config {
 	return Config{
 		Definition: name,
 		Factor:     research.MomentumVolConfig{TimeFrame: "1h"},
-		Snapshot:   factor.SnapshotSpec{SIDMap: map[int32]string{1: "ETH", 2: "BTC", 3: "SOL"}},
+		Snapshot:   fcore.SnapshotSpec{SIDMap: map[int32]string{1: "ETH", 2: "BTC", 3: "SOL"}},
 		Manifest:   research.ManifestSpec{Parameters: params},
 	}
 }
 
-func pairsTestSpec(seq uint64) factor.PortfolioSpec {
-	return factor.PortfolioSpec{
+func pairsTestSpec(seq uint64) fportfolio.PortfolioSpec {
+	return fportfolio.PortfolioSpec{
 		StrategyID: "s", AccountID: "a", DecisionTime: int64(seq) * 1000, ExecutableAt: int64(seq)*1000 + 1, ExpireAt: int64(seq)*1000 + 2,
 		PlanSequence: seq, SnapshotID: "snap", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-		Budget: factor.FrozenBudget{Version: "b", Currency: "USDT", NAV: 1000},
+		Budget: fportfolio.FrozenBudget{Version: "b", Currency: "USDT", NAV: 1000},
 	}
 }
 
-func logFrame(y, x float64) factor.Frame {
-	return factor.Frame{Values: map[string]map[int32]factor.Numeric{pairsLogOutput: {
-		1: {Value: math.Log(y), Validity: factor.Valid},
-		2: {Value: math.Log(x), Validity: factor.Valid},
+func logFrame(y, x float64) fcore.Frame {
+	return fcore.Frame{Values: map[string]map[int32]fcore.Numeric{pairsLogOutput: {
+		1: {Value: math.Log(y), Validity: fcore.Valid},
+		2: {Value: math.Log(x), Validity: fcore.Valid},
 	}}}
 }
 
@@ -142,7 +143,7 @@ func TestPairsBindsBuilderAndTradesSpreadReversion(t *testing.T) {
 		seq++
 		x += rng.NormFloat64() * 0.01
 		y := 1.1*x + 0.5 + rng.NormFloat64()*0.003 + dislocation
-		p, _, err := build(logFrame(math.Exp(y), math.Exp(x)), factor.Universe{Version: "u", Tradable: []int32{1, 2, 3}}, pairsTestSpec(seq), research.PortfolioDefinition{})
+		p, _, err := build(logFrame(math.Exp(y), math.Exp(x)), fcore.Universe{Version: "u", Tradable: []int32{1, 2, 3}}, pairsTestSpec(seq), research.PortfolioDefinition{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,9 +201,9 @@ func TestPairsRunsHavePrivateStateAndValidateInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _, _ := Default().newPortfolioBuilder("test-pairs-state-pairs-v1", c)
-	uni := factor.Universe{Version: "u", Tradable: []int32{1, 2}}
-	feed := func(build PortfolioBuilder, n int) []factor.Diagnostic {
-		var d []factor.Diagnostic
+	uni := fcore.Universe{Version: "u", Tradable: []int32{1, 2}}
+	feed := func(build PortfolioBuilder, n int) []fportfolio.Diagnostic {
+		var d []fportfolio.Diagnostic
 		for i := 0; i < n; i++ {
 			_, d, _ = build(logFrame(10+float64(i)*0.1, 20+float64(i)*0.3), uni, pairsTestSpec(uint64(i+1)), research.PortfolioDefinition{})
 		}
@@ -239,7 +240,7 @@ func validatePairsForTest(c Config) error {
 func TestRegisterFactorChecksParamErrorsItself(t *testing.T) {
 	err := RegisterFactor("test-simple-unchecked-param", func(c FactorContext) (FactorSpec, error) {
 		w := c.Params.Int("window", 12)
-		return FactorSpec{Outputs: map[string]*factor.Node{"a": factor.Rank(factor.Return(c.Close(), w))}}, nil
+		return FactorSpec{Outputs: map[string]*fcore.Node{"a": fcore.Rank(fcore.Return(c.Close(), w))}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)

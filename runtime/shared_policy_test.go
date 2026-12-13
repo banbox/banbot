@@ -4,8 +4,8 @@ import (
 	"context"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/strat"
 	"strings"
@@ -26,8 +26,8 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 	sinkFor := func(rt *Runtime) *runner.AccountSink {
 		return &runner.AccountSink{Account: rt.SharedExecution(), AccountID: "default", StrategyID: "cs", Currency: "USDT", Instruments: map[int32]ledger.Instrument{2: eth}, Paper: f.adapter, Risk: risk, QuoteTTLMS: 1000, Clock: func() int64 { return 102 }}
 	}
-	portfolio := func(sequence uint64) *factor.TargetPortfolio {
-		p, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: "cs", AccountID: "default", DecisionTime: 101, ExecutableAt: 102, ExpireAt: 500, PlanSequence: sequence, SnapshotID: "snapshot", PlanHash: "plan", FactorPlanHash: "factor", UniverseVersion: "ETH-only", Budget: factor.FrozenBudget{Version: "capital", Currency: "USDT", NAV: 500}, Mode: factor.Full}, map[int32]float64{2: .2})
+	portfolio := func(sequence uint64) *fportfolio.TargetPortfolio {
+		p, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: "cs", AccountID: "default", DecisionTime: 101, ExecutableAt: 102, ExpireAt: 500, PlanSequence: sequence, SnapshotID: "snapshot", PlanHash: "plan", FactorPlanHash: "factor", UniverseVersion: "ETH-only", Budget: fportfolio.FrozenBudget{Version: "capital", Currency: "USDT", NAV: 500}, Mode: fportfolio.Full}, map[int32]float64{2: .2})
 		if err != nil {
 			t.Fatal(err)
 		}

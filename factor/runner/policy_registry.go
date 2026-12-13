@@ -2,12 +2,12 @@ package runner
 
 import (
 	"errors"
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/internal/registry"
 	"strings"
 )
 
-type PortfolioPolicyFactory = factor.PortfolioPolicyFactory
+type PortfolioPolicyFactory = fportfolio.PortfolioPolicyFactory
 
 func (rg *Registry) RegisterPortfolioPolicy(name string, factory PortfolioPolicyFactory) error {
 	if name == "" || !strings.Contains(name, "-v") || factory == nil {
@@ -20,12 +20,12 @@ func (rg *Registry) RegisterPortfolioPolicy(name string, factory PortfolioPolicy
 }
 
 // NewPortfolioPolicy creates a private instance for one run/strategy.
-func (rg *Registry) NewPortfolioPolicy(c factor.PortfolioPolicyConfig) (factor.PortfolioPolicy, error) {
+func (rg *Registry) NewPortfolioPolicy(c fportfolio.PortfolioPolicyConfig) (fportfolio.PortfolioPolicy, error) {
 	f, ok := rg.policies.Lookup(c.Policy)
 	if !ok {
 		return nil, errors.New("runner: unknown portfolio policy")
 	}
-	return f(factor.ClonePortfolioPolicyConfig(c))
+	return f(fportfolio.ClonePortfolioPolicyConfig(c))
 }
 
 func (rg *Registry) PortfolioPolicyCatalog() []string { return registry.Names(rg.policies) }

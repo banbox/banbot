@@ -6,15 +6,17 @@ import (
 	"math"
 	"slices"
 
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
 type riskHistoryTracker struct {
 	maxRows    int
 	lastGrid   int64
 	lastPrices map[int32]float64
-	rows       []factor.RiskReturnRow
+	rows       []fportfolio.RiskReturnRow
 }
 
 func newRiskHistoryTracker(window int) *riskHistoryTracker {
@@ -29,9 +31,9 @@ func (t *riskHistoryTracker) clone() *riskHistoryTracker {
 	if t == nil {
 		return nil
 	}
-	rows := make([]factor.RiskReturnRow, len(t.rows))
+	rows := make([]fportfolio.RiskReturnRow, len(t.rows))
 	for i, r := range t.rows {
-		rows[i] = factor.RiskReturnRow{GridTime: r.GridTime, Returns: maps.Clone(r.Returns)}
+		rows[i] = fportfolio.RiskReturnRow{GridTime: r.GridTime, Returns: maps.Clone(r.Returns)}
 	}
 	return &riskHistoryTracker{
 		maxRows:    t.maxRows,
@@ -62,7 +64,7 @@ func (t *riskHistoryTracker) observePrices(grid int64, prices map[int32]float64)
 	t.lastPrices = nextPrices
 	t.lastGrid = grid
 	if len(ret) > 0 {
-		t.rows = append(t.rows, factor.RiskReturnRow{GridTime: grid, Returns: ret})
+		t.rows = append(t.rows, fportfolio.RiskReturnRow{GridTime: grid, Returns: ret})
 		if len(t.rows) > t.maxRows {
 			excess := len(t.rows) - t.maxRows
 			copy(t.rows, t.rows[excess:])
@@ -72,13 +74,13 @@ func (t *riskHistoryTracker) observePrices(grid int64, prices map[int32]float64)
 	}
 }
 
-func (t *riskHistoryTracker) returnRows() []factor.RiskReturnRow {
+func (t *riskHistoryTracker) returnRows() []fportfolio.RiskReturnRow {
 	if t == nil || len(t.rows) == 0 {
 		return nil
 	}
-	out := make([]factor.RiskReturnRow, len(t.rows))
+	out := make([]fportfolio.RiskReturnRow, len(t.rows))
 	for i, r := range t.rows {
-		out[i] = factor.RiskReturnRow{GridTime: r.GridTime, Returns: maps.Clone(r.Returns)}
+		out[i] = fportfolio.RiskReturnRow{GridTime: r.GridTime, Returns: maps.Clone(r.Returns)}
 	}
 	return out
 }
@@ -168,7 +170,7 @@ func (t *riskHistoryTracker) rollingMarketBeta(sid int32, window int) (float64, 
 	return beta, true
 }
 
-func candidatePriceField(c Config, plan *factor.Plan) (source, timeframe, field string) {
+func candidatePriceField(c Config, plan *fcore.Plan) (source, timeframe, field string) {
 	tf := plan.TimeFrame()
 	for _, in := range plan.Inputs() {
 		if in.Source == "kline" && in.TimeFrame == tf {
@@ -196,7 +198,7 @@ func candidatePriceField(c Config, plan *factor.Plan) (source, timeframe, field 
 	return "", "", ""
 }
 
-func (p *policyRun) observeSnapshot(c Config, plan *factor.Plan, snapshot *factor.Snapshot, visible []factor.VersionRecord, quotes map[int32]backtest.Quote, grid, now int64) {
+func (p *policyRun) observeSnapshot(c Config, plan *fcore.Plan, snapshot *fcore.Snapshot, visible []fstore.VersionRecord, quotes map[int32]backtest.Quote, grid, now int64) {
 	if p == nil || p.riskTracker == nil || snapshot == nil {
 		return
 	}
@@ -211,15 +213,15 @@ func (p *policyRun) observeSnapshot(c Config, plan *factor.Plan, snapshot *facto
 	fromSnapshot := make(map[int32]bool, len(sids))
 	planTF := plan.TimeFrame()
 	for _, sid := range sids {
-		if h := snapshot.Numeric(sid, "kline", planTF, "high"); h.Validity == factor.Valid && h.Value > 0 && stats.IsFinite(h.Value) {
+		if h := snapshot.Numeric(sid, "kline", planTF, "high"); h.Validity == fcore.Valid && h.Value > 0 && stats.IsFinite(h.Value) {
 			barHigh[sid] = h.Value
 		}
-		if l := snapshot.Numeric(sid, "kline", planTF, "low"); l.Validity == factor.Valid && l.Value > 0 && stats.IsFinite(l.Value) {
+		if l := snapshot.Numeric(sid, "kline", planTF, "low"); l.Validity == fcore.Valid && l.Value > 0 && stats.IsFinite(l.Value) {
 			barLow[sid] = l.Value
 		}
 		if src != "" {
 			n := snapshot.Numeric(sid, src, tf, fld)
-			if n.Validity == factor.Valid && n.Value > 0 && stats.IsFinite(n.Value) {
+			if n.Validity == fcore.Valid && n.Value > 0 && stats.IsFinite(n.Value) {
 				prices[sid] = n.Value
 				fromSnapshot[sid] = true
 				continue
@@ -241,8 +243,8 @@ func (p *policyRun) observeSnapshot(c Config, plan *factor.Plan, snapshot *facto
 			if _, has := latestAt[r.Series.Sid]; has && r.EventTime <= latestAt[r.Series.Sid] {
 				continue
 			}
-			n := factor.Number(r.Series.Values, c.Prices.Field)
-			if n.Validity == factor.Valid && n.Value > 0 {
+			n := fcore.Number(r.Series.Values, c.Prices.Field)
+			if n.Validity == fcore.Valid && n.Value > 0 {
 				prices[r.Series.Sid] = n.Value
 				latestAt[r.Series.Sid] = r.EventTime
 			}
@@ -255,7 +257,7 @@ func (p *policyRun) observeSnapshot(c Config, plan *factor.Plan, snapshot *facto
 	p.riskTracker.observePrices(grid, prices)
 }
 
-func (p *policyRun) observeLiveRows(c Config, plan *factor.Plan, rows map[factor.StreamKey]factor.VersionRecord, quotes map[int32]backtest.Quote, grid, cutoff int64) {
+func (p *policyRun) observeLiveRows(c Config, plan *fcore.Plan, rows map[fcore.StreamKey]fstore.VersionRecord, quotes map[int32]backtest.Quote, grid, cutoff int64) {
 	if p == nil || p.riskTracker == nil {
 		return
 	}
@@ -269,18 +271,18 @@ func (p *policyRun) observeLiveRows(c Config, plan *factor.Plan, rows map[factor
 		if _, done := prices[sid]; done {
 			continue
 		}
-		if krow, ok := rows[factor.StreamKey{SID: sid, Source: "kline", TimeFrame: planTF}]; ok && krow.EventTime <= grid && krow.AvailableAt <= cutoff {
-			if h := factor.Number(krow.Series.Values, "high"); h.Validity == factor.Valid && h.Value > 0 && stats.IsFinite(h.Value) {
+		if krow, ok := rows[fcore.StreamKey{SID: sid, Source: "kline", TimeFrame: planTF}]; ok && krow.EventTime <= grid && krow.AvailableAt <= cutoff {
+			if h := fcore.Number(krow.Series.Values, "high"); h.Validity == fcore.Valid && h.Value > 0 && stats.IsFinite(h.Value) {
 				barHigh[sid] = h.Value
 			}
-			if l := factor.Number(krow.Series.Values, "low"); l.Validity == factor.Valid && l.Value > 0 && stats.IsFinite(l.Value) {
+			if l := fcore.Number(krow.Series.Values, "low"); l.Validity == fcore.Valid && l.Value > 0 && stats.IsFinite(l.Value) {
 				barLow[sid] = l.Value
 			}
 		}
 		if src != "" {
-			if row, ok := rows[factor.StreamKey{SID: sid, Source: src, TimeFrame: tf}]; ok && row.EventTime <= grid && row.AvailableAt <= cutoff {
-				n := factor.Number(row.Series.Values, fld)
-				if n.Validity == factor.Valid && n.Value > 0 && stats.IsFinite(n.Value) {
+			if row, ok := rows[fcore.StreamKey{SID: sid, Source: src, TimeFrame: tf}]; ok && row.EventTime <= grid && row.AvailableAt <= cutoff {
+				n := fcore.Number(row.Series.Values, fld)
+				if n.Validity == fcore.Valid && n.Value > 0 && stats.IsFinite(n.Value) {
 					prices[sid] = n.Value
 					continue
 				}
@@ -297,7 +299,7 @@ func (p *policyRun) observeLiveRows(c Config, plan *factor.Plan, rows map[factor
 	p.riskTracker.observePrices(grid, prices)
 }
 
-func (p *policyRun) populateRiskContext(ctx *factor.PortfolioContext, frame factor.Frame, riskOnly bool) {
+func (p *policyRun) populateRiskContext(ctx *fportfolio.PortfolioContext, frame fcore.Frame, riskOnly bool) {
 	if riskOnly {
 		if p.allocCfg.BetaCap > 0 && len(p.lastBeta) > 0 {
 			ctx.Beta = maps.Clone(p.lastBeta)
@@ -308,15 +310,15 @@ func (p *policyRun) populateRiskContext(ctx *factor.PortfolioContext, frame fact
 	// low-vol factor in momentum-vol), do not mistake that score sub-factor for raw risk sigma/beta;
 	// strip it from ctx.Frame before LifecyclePolicy.Propose runs (score is already combined).
 	effectiveFrameCfg := p.allocCfg
-	skipDefaultVol := effectiveFrameCfg.VolatilityColumn == "" && slices.Contains(p.comboCols, factor.VolatilityOutput)
-	skipDefaultBeta := effectiveFrameCfg.BetaColumn == "" && slices.Contains(p.comboCols, factor.BetaOutput)
+	skipDefaultVol := effectiveFrameCfg.VolatilityColumn == "" && slices.Contains(p.comboCols, fportfolio.VolatilityOutput)
+	skipDefaultBeta := effectiveFrameCfg.BetaColumn == "" && slices.Contains(p.comboCols, fportfolio.BetaOutput)
 	if skipDefaultVol {
-		delete(ctx.Frame.Values, factor.VolatilityOutput)
+		delete(ctx.Frame.Values, fportfolio.VolatilityOutput)
 	}
 	if skipDefaultBeta {
-		delete(ctx.Frame.Values, factor.BetaOutput)
+		delete(ctx.Frame.Values, fportfolio.BetaOutput)
 	}
-	volFromFrame, betaFromFrame := factor.PopulateContextRiskFromFrame(ctx, effectiveFrameCfg)
+	volFromFrame, betaFromFrame := fportfolio.PopulateContextRiskFromFrame(ctx, effectiveFrameCfg)
 	if p.riskTracker != nil {
 		ctx.ReturnHistory = p.riskTracker.returnRows()
 		window := p.allocCfg.EffectiveRiskWindow()
@@ -336,7 +338,7 @@ func (p *policyRun) populateRiskContext(ctx *factor.PortfolioContext, frame fact
 			} else {
 				volCol := p.allocCfg.VolatilityColumn
 				if volCol == "" {
-					volCol = factor.VolatilityOutput
+					volCol = fportfolio.VolatilityOutput
 				}
 				allMissingWarmup := true
 				anyWarmup := false
@@ -345,7 +347,7 @@ func (p *policyRun) populateRiskContext(ctx *factor.PortfolioContext, frame fact
 						continue
 					}
 					n, exists := frame.Values[volCol][sid]
-					if exists && n.Validity == factor.Warmup {
+					if exists && n.Validity == fcore.Warmup {
 						anyWarmup = true
 						if sigma, ok := p.riskTracker.rollingVolatility(sid, window); ok {
 							ctx.Volatility[sid] = sigma
@@ -373,13 +375,13 @@ func (p *policyRun) populateRiskContext(ctx *factor.PortfolioContext, frame fact
 			} else {
 				betaCol := p.allocCfg.BetaColumn
 				if betaCol == "" {
-					betaCol = factor.BetaOutput
+					betaCol = fportfolio.BetaOutput
 				}
 				for _, sid := range ctx.Universe.Investable {
 					if _, exists := ctx.Beta[sid]; exists {
 						continue
 					}
-					if n, ok := frame.Values[betaCol][sid]; ok && n.Validity == factor.Warmup {
+					if n, ok := frame.Values[betaCol][sid]; ok && n.Validity == fcore.Warmup {
 						beta, _ := p.riskTracker.rollingMarketBeta(sid, window)
 						ctx.Beta[sid] = beta
 					}

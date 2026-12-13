@@ -21,9 +21,12 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/utils"
@@ -161,7 +164,7 @@ func newFactorBaseConfig(u *config.Config, policy *config.RunPolicyConfig, mode 
 	if c.Definition == "MomentumVol" {
 		c.Definition = "momentum-vol"
 	}
-	c.Manifest = research.ManifestSpec{CodeRevision: core.Version, Currency: "USD", Portfolio: research.PortfolioDefinition{K: 10, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}}
+	c.Manifest = research.ManifestSpec{CodeRevision: core.Version, Currency: "USD", Portfolio: research.PortfolioDefinition{K: 10, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}}
 	if u.BaseCurrency != "" {
 		c.Manifest.Currency = u.BaseCurrency
 	}
@@ -255,7 +258,7 @@ func applyFactorUniverse(policy *config.RunPolicyConfig, c *runner.Config) error
 	}
 	for _, uKey := range []string{"universe", "rolling_universe"} {
 		if rawUniv, ok := policy.Factor[uKey].(map[string]any); ok {
-			var rc factor.RollingUniverseConfig
+			var rc finputs.RollingUniverseConfig
 			if err := decodeFactorFields(rawUniv, &rc); err != nil {
 				return fmt.Errorf("factor %s %s: %w", policy.Name, uKey, err)
 			}
@@ -564,7 +567,7 @@ func deriveArchiveIdentity(c *runner.Config) error {
 	}
 	sort.Slice(tracked, func(i, j int) bool { return tracked[i] < tracked[j] })
 	if c.Snapshot.Universe.Version == "" {
-		c.Snapshot.Universe = factor.Universe{Version: "archive-static", Investable: ids, Reference: ids, Tradable: ids, Evaluation: ids, Tracked: tracked, Static: true}
+		c.Snapshot.Universe = fcore.Universe{Version: "archive-static", Investable: ids, Reference: ids, Tradable: ids, Evaluation: ids, Tracked: tracked, Static: true}
 	}
 	for source, fields := range schemas {
 		if c.Snapshot.Schemas[source] == "" {
@@ -607,7 +610,7 @@ func deriveArchivePrice(c *runner.Config) error {
 }
 
 func inspectArchiveChunk(c *runner.Config, index int, sids map[int32]bool, schemas map[string]map[string]string) error {
-	var inputs []factor.ScopedInputSpec
+	var inputs []fcore.ScopedInputSpec
 	if sids != nil {
 		plan, _, err := runner.CompileDefinition(*c)
 		if err != nil {
@@ -615,7 +618,7 @@ func inspectArchiveChunk(c *runner.Config, index int, sids map[int32]bool, schem
 		}
 		inputs = plan.ScopedInputs()
 	}
-	store, err := factor.OpenVersionStore(c.Chunks[index].Path, c.MaxRecords)
+	store, err := fstore.OpenVersionStore(c.Chunks[index].Path, c.MaxRecords)
 	if err != nil {
 		return err
 	}

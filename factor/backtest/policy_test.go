@@ -6,15 +6,15 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
-func allocationPortfolio(t *testing.T, seq uint64, mode factor.PortfolioMode, nav float64, values map[int32]factor.Allocation) *factor.PortfolioTarget {
+func allocationPortfolio(t *testing.T, seq uint64, mode fportfolio.PortfolioMode, nav float64, values map[int32]fportfolio.Allocation) *fportfolio.PortfolioTarget {
 	t.Helper()
 	spec := portfolio(t, seq, nil).Spec()
 	spec.Mode = mode
 	spec.Budget.NAV = nav
-	p, err := factor.NewPortfolioTarget(spec, values)
+	p, err := fportfolio.NewPortfolioTarget(spec, values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,13 +23,13 @@ func allocationPortfolio(t *testing.T, seq uint64, mode factor.PortfolioMode, na
 func TestMixedAllocationQuantityDoesNotRebuyOnNAVAndPriceRise(t *testing.T) {
 	b, _ := NewBook(1000)
 	q := map[int32]Quote{1: {AtMS: 11, AvailableAt: 11, Price: 100}, 2: {AtMS: 11, AvailableAt: 11, Price: 100}}
-	p := allocationPortfolio(t, 1, factor.Full, 1000, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "8"}, 2: {Basis: factor.NAVFraction, Value: "0.2"}})
+	p := allocationPortfolio(t, 1, fportfolio.Full, 1000, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "8"}, 2: {Basis: fportfolio.NAVFraction, Value: "0.2"}})
 	if err := b.ExecuteAllocation(p, q, 11, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	q[1] = Quote{AtMS: 12, AvailableAt: 12, Price: 200}
 	q[2] = q[1]
-	p = allocationPortfolio(t, 2, factor.Full, 3000, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "7"}, 2: {Basis: factor.NAVFraction, Value: "0.2"}})
+	p = allocationPortfolio(t, 2, fportfolio.Full, 3000, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "7"}, 2: {Basis: fportfolio.NAVFraction, Value: "0.2"}})
 	if err := b.ExecuteAllocation(p, q, 12, 0, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestMixedAllocationQuantityDoesNotRebuyOnNAVAndPriceRise(t *testing.T) {
 	if e.Positions[1].FirstFillTime != 11 || e.Positions[2].FirstFillTime != 11 {
 		t.Fatal("increase reset age", e)
 	}
-	p = allocationPortfolio(t, 3, factor.Patch, 5000, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "6"}})
+	p = allocationPortfolio(t, 3, fportfolio.Patch, 5000, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "6"}})
 	q[1] = Quote{AtMS: 13, AvailableAt: 13, Price: 300}
 	if err := b.ExecuteAllocation(p, q, 13, 0, 0); err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestMixedAllocationQuantityDoesNotRebuyOnNAVAndPriceRise(t *testing.T) {
 	if b.State().Quantities[2] != 3 {
 		t.Fatal("patch resized omitted quantity")
 	}
-	p = allocationPortfolio(t, 4, factor.Full, 5000, nil)
+	p = allocationPortfolio(t, 4, fportfolio.Full, 5000, nil)
 	q[1] = Quote{AtMS: 14, AvailableAt: 14, Price: 300}
 	q[2] = q[1]
 	if err := b.ExecuteAllocation(p, q, 14, 0, 0); err != nil {
@@ -63,8 +63,8 @@ func TestMixedAllocationQuantityDoesNotRebuyOnNAVAndPriceRise(t *testing.T) {
 func TestBookPolicyAcceptanceRejectsWithoutAdvancingAndRetriesExactly(t *testing.T) {
 	b, _ := NewBook(1000)
 	e, _ := b.PolicyEvidence(11)
-	p := allocationPortfolio(t, 1, factor.Full, 1000, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "1"}})
-	proposal := factor.PortfolioProposal{Target: p, NextState: json.RawMessage(`{"step":1}`)}
+	p := allocationPortfolio(t, 1, fportfolio.Full, 1000, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "1"}})
+	proposal := fportfolio.PortfolioProposal{Target: p, NextState: json.RawMessage(`{"step":1}`)}
 	if _, err := b.AcceptProposal(proposal, e.StateVersion, e.LedgerCursor, nil, 11, 0, 0); err == nil {
 		t.Fatal("missing quotes accepted")
 	}
@@ -86,7 +86,7 @@ func TestBookPolicyAcceptanceRejectsWithoutAdvancingAndRetriesExactly(t *testing
 		t.Fatal("same target changed state succeeded")
 	}
 	e, _ = b.PolicyEvidence(11)
-	stateOnly := factor.PortfolioProposal{AcceptanceID: "state-only", NextState: json.RawMessage(`{"step":2}`)}
+	stateOnly := fportfolio.PortfolioProposal{AcceptanceID: "state-only", NextState: json.RawMessage(`{"step":2}`)}
 	if _, err = b.AcceptProposal(stateOnly, e.StateVersion, e.LedgerCursor, nil, 11, 0, 0); err != nil || b.State().Turnover != turnover {
 		t.Fatal("state-only traded", err)
 	}

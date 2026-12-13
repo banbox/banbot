@@ -9,7 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -105,7 +106,7 @@ type RollingPairsSpec struct {
 
 	// ExtraFeatures and FeatureExprs optionally attach custom per-leg factor DAG feature
 	// columns exposed to EntryFilter via FeaturesY/FeaturesX.
-	ExtraFeatures func(FactorContext) map[string]*factor.Node
+	ExtraFeatures func(FactorContext) map[string]*fcore.Node
 	FeatureExprs  map[string]string
 	// EntryFilter is an optional point-in-time programmable gate evaluated before opening a new
 	// position (+1 or -1). Returning false blocks entry; open positions are never blocked from exiting.
@@ -127,7 +128,7 @@ func (rg *Registry) RegisterRollingPairs(name string, build func(*Params) (Rolli
 		return errors.New("runner: rolling pairs strategy needs name and build function")
 	}
 	builderName := name + "-rolling-pairs-v1"
-	err := rg.RegisterDefinition(name, func(c Config) (*factor.Plan, research.ComboSpec, error) {
+	err := rg.RegisterDefinition(name, func(c Config) (*fcore.Plan, research.ComboSpec, error) {
 		spec, err := resolveRollingPairsSpec(build, c)
 		if err != nil {
 			return nil, research.ComboSpec{}, err
@@ -418,7 +419,7 @@ func (t *rollingPairsTracker) report(initialNAV float64) []PairResult {
 	return out
 }
 
-func resolveRollingCandidates(spec RollingPairsSpec, u factor.Universe, sidMap map[int32]string, unavailable map[string]string) ([]candidateAsset, []string, error) {
+func resolveRollingCandidates(spec RollingPairsSpec, u fcore.Universe, sidMap map[int32]string, unavailable map[string]string) ([]candidateAsset, []string, error) {
 	symForSID := func(sid int32) string {
 		if s := sidMap[sid]; s != "" {
 			return s
@@ -502,12 +503,12 @@ func sortCandidateAssets(assets []candidateAsset) {
 	})
 }
 
-func newRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sidMap map[int32]string) (PortfolioBuilder, error) {
+func newRollingPairsBuilder(spec RollingPairsSpec, u fcore.Universe, sidMap map[int32]string) (PortfolioBuilder, error) {
 	b, _, err := newTrackedRollingPairsBuilder(spec, u, sidMap, nil)
 	return b, err
 }
 
-func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sidMap map[int32]string, unavailable map[string]string) (PortfolioBuilder, *rollingPairsTracker, error) {
+func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u fcore.Universe, sidMap map[int32]string, unavailable map[string]string) (PortfolioBuilder, *rollingPairsTracker, error) {
 	var err error
 	spec, err = normalizeRollingPairsSpec(spec)
 	if err != nil {
@@ -615,15 +616,15 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 		ap.state.holdWY, ap.state.holdWX, ap.state.hasHold = 0, 0, false
 	}
 
-	build := func(frame factor.Frame, universe factor.Universe, target factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+	build := func(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 		navPrev := tracker.lastNAV
 		navNow := target.Budget.NAV
 		tracker.lastNAV = navNow
 		tracker.lastMS = frame.DecisionTime
 
 		if allUnavailable {
-			target.Diagnostics = []factor.Diagnostic{{Code: "pairs-all-unavailable", Detail: "fewer than 2 candidate symbols have data in the run window"}}
-			p, err := factor.NewTargetPortfolio(target, map[int32]float64{})
+			target.Diagnostics = []fportfolio.Diagnostic{{Code: "pairs-all-unavailable", Detail: "fewer than 2 candidate symbols have data in the run window"}}
+			p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
 			return p, nil, err
 		}
 
@@ -636,7 +637,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 		lastSlot := histHead
 		for idx, c := range candidates {
 			v, ok := values[c.sid]
-			if ok && v.Validity == factor.Valid && stats.IsFinite(v.Value) {
+			if ok && v.Validity == fcore.Valid && stats.IsFinite(v.Value) {
 				hist[idx][lastSlot] = v.Value
 			} else {
 				hist[idx][lastSlot] = math.NaN()
@@ -649,10 +650,10 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 		decisionBars++
 
 		if decisionBars < spec.FormationBars {
-			return nil, []factor.Diagnostic{{Code: "pairs-not-ready", Detail: "rolling pairs formation window warming up"}}, nil
+			return nil, []fportfolio.Diagnostic{{Code: "pairs-not-ready", Detail: "rolling pairs formation window warming up"}}, nil
 		}
 
-		var diags []factor.Diagnostic
+		var diags []fportfolio.Diagnostic
 		prepareAndStepOpen := func(ap *activeRollingPair) {
 			st := &ap.state
 			st.prevPos = st.pos
@@ -663,21 +664,21 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 
 			ly, okY := values[st.y]
 			lx, okX := values[st.x]
-			if !okY || !okX || ly.Validity != factor.Valid || lx.Validity != factor.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
+			if !okY || !okX || ly.Validity != fcore.Valid || lx.Validity != fcore.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
 				if st.corr != nil {
 					st.corr.ResetPrev()
 				}
 				if st.hasHold {
 					ap.preWY, ap.preWX = st.holdWY, st.holdWX
 				}
-				diags = append(diags, factor.Diagnostic{Code: "pair-input-missing", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+				diags = append(diags, fportfolio.Diagnostic{Code: "pair-input-missing", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 				ap.rec.stats.paused++
 				ap.rec.stats.prevOK = false
 				if st.pos != 0 {
 					ap.rec.stats.closeEpisode(frame.DecisionTime, 0, "leg_missing")
 					st.pos, st.beta, st.modelBeta = 0, 0, 0
 					st.resetTrader()
-					diags = append(diags, factor.Diagnostic{Code: "pair-closed-missing-leg", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+					diags = append(diags, fportfolio.Diagnostic{Code: "pair-closed-missing-leg", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 				}
 				return
 			}
@@ -705,7 +706,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			est, ok := st.spread.ObserveLog(st.curLX, st.curLY)
 			ap.observedThisBar = true
 			if !ok {
-				diags = append(diags, factor.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+				diags = append(diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 				return
 			}
 			st.lastStd = est.ScaleStd
@@ -800,7 +801,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			retiring = nextRetiring
 			current = nextCurrent
 			if len(selected) == 0 {
-				diags = append(diags, factor.Diagnostic{Code: "rolling-pairs-empty-selection", Detail: "no candidate pair passed formation filters"})
+				diags = append(diags, fportfolio.Diagnostic{Code: "rolling-pairs-empty-selection", Detail: "no candidate pair passed formation filters"})
 			}
 		}
 
@@ -827,7 +828,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			if !st.curOK {
 				ly, okY := values[st.y]
 				lx, okX := values[st.x]
-				if !okY || !okX || ly.Validity != factor.Valid || lx.Validity != factor.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
+				if !okY || !okX || ly.Validity != fcore.Valid || lx.Validity != fcore.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
 					if st.corr != nil {
 						st.corr.ResetPrev()
 					}
@@ -842,7 +843,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			est, ok := st.spread.ObserveLog(st.curLX, st.curLY)
 			ap.observedThisBar = true
 			if !ok {
-				diags = append(diags, factor.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+				diags = append(diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
 				continue
 			}
 			st.lastStd = est.ScaleStd
@@ -975,7 +976,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u factor.Universe, sid
 			}
 		}
 		target.Diagnostics = slices.Clone(diags)
-		p, err := factor.NewTargetPortfolio(target, weights)
+		p, err := fportfolio.NewTargetPortfolio(target, weights)
 		return p, nil, err
 	}
 	return build, tracker, nil

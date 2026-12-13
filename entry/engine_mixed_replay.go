@@ -19,8 +19,8 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -580,11 +580,11 @@ func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsume
 		if symbol == nil {
 			continue
 		}
-		price := factor.Number(row.Series.Values, consumer.base.Prices.Field)
-		if price.Validity == factor.Valid && price.Value > 0 {
+		price := fcore.Number(row.Series.Values, consumer.base.Prices.Field)
+		if price.Validity == fcore.Valid && price.Value > 0 {
 			bid, ask := price.Value, price.Value
-			b, a := factor.Number(row.Series.Values, "bid"), factor.Number(row.Series.Values, "ask")
-			if b.Validity == factor.Valid && a.Validity == factor.Valid && b.Value > 0 && a.Value >= b.Value {
+			b, a := fcore.Number(row.Series.Values, "bid"), fcore.Number(row.Series.Values, "ask")
+			if b.Validity == fcore.Valid && a.Validity == fcore.Valid && b.Value > 0 && a.Value >= b.Value {
 				bid, ask = b.Value, a.Value
 			}
 			consumer.quotes[symbol.Symbol] = ledger.VisibleQuote{Bid: dnum.NewFromFloat(bid), Ask: dnum.NewFromFloat(ask), AtMS: row.EventTime, ReceivedMS: batch.AtMS, ValidUntilMS: batch.AtMS + consumer.base.DecisionInterval + consumer.base.ExpiryMS, Bar: row.EventTime / consumer.base.DecisionInterval}
@@ -608,8 +608,8 @@ func (rp *sharedReplay) observeFunding(ctx context.Context, consumer mixedConsum
 		if row.Series.IsWarmUp || row.Series.Source != consumer.base.FundingSource {
 			continue
 		}
-		rate := factor.Number(row.Series.Values, "rate")
-		if rate.Validity != factor.Valid {
+		rate := fcore.Number(row.Series.Values, "rate")
+		if rate.Validity != fcore.Valid {
 			return errors.New("mixed replay: invalid TS funding rate")
 		}
 		settlement := backtest.Funding{ID: fmt.Sprintf("%s:%d:%d", row.Series.Source, row.Series.Sid, row.EventTime), SID: row.Series.Sid, AtMS: row.EventTime, AvailableAt: row.AvailableAt, Rate: rate.Value}

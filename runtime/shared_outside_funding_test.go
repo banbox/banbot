@@ -4,8 +4,8 @@ import (
 	"context"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"testing"
@@ -22,7 +22,7 @@ func TestAccountOutsideFactorFundingSettlesDeduplicatesAndRestores(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := factor.VersionRecord{Series: orm.DataSeries{Sid: 1, Source: "funding", TimeFrame: "event", Values: map[string]any{"settlement_id": "outside-settlement", "mark": "100", "rate": "0.0001", "account_amount": "-0.015"}}, EventTime: 101, AvailableAt: 101, IngestedAt: 101}
+	record := fstore.VersionRecord{Series: orm.DataSeries{Sid: 1, Source: "funding", TimeFrame: "event", Values: map[string]any{"settlement_id": "outside-settlement", "mark": "100", "rate": "0.0001", "account_amount": "-0.015"}}, EventTime: 101, AvailableAt: 101, IngestedAt: 101}
 	if err := sink.ObserveFundingRecord(context.Background(), record, 101); err != nil {
 		t.Fatal(err)
 	}

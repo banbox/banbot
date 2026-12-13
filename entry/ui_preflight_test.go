@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"gopkg.in/yaml.v3"
@@ -133,12 +133,12 @@ func TestUIStaticPreflightRejectsMixedWeightsAndMultipleFactorPeriods(t *testing
 func TestUIStaticPreflightDefersOnlyArchiveDerivedFunding(t *testing.T) {
 	dir, path := factorYAMLFixture(t)
 	archive := filepath.Join(dir, "data.gob")
-	store, err := factor.OpenVersionStore(archive, 100)
+	store, err := fstore.OpenVersionStore(archive, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const hour int64 = 3600000
-	if err := store.Put(factor.VersionRecord{Series: orm.DataSeries{Source: "funding", Sid: 1, TimeMS: hour - 1, EndMS: hour, TimeFrame: "event", Closed: true, Values: map[string]any{"rate": float64(0)}}, EventTime: hour, AvailableAt: hour, IngestedAt: hour, Revision: 1, SourceVersion: "v1"}); err != nil {
+	if err := store.Put(fstore.VersionRecord{Series: orm.DataSeries{Source: "funding", Sid: 1, TimeMS: hour - 1, EndMS: hour, TimeFrame: "event", Closed: true, Values: map[string]any{"rate": float64(0)}}, EventTime: hour, AvailableAt: hour, IngestedAt: hour, Revision: 1, SourceVersion: "v1"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Export(filepath.Join(dir, "funding.gob")); err != nil {

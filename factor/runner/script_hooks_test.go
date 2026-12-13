@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -135,12 +136,12 @@ func TestScriptIdentityAndPortfolioName(t *testing.T) {
 	}
 }
 
-func portfolioFixture() (factor.Frame, factor.Universe, factor.PortfolioSpec, Config) {
-	frame := factor.Frame{GridTime: 100, SnapshotID: "snap", PlanHash: "fplan", DecisionTime: 100, Values: map[string]map[int32]factor.Numeric{
-		"score": {1: {Value: 2, Validity: factor.Valid}, 2: {Value: math.NaN(), Validity: factor.Null}, 3: {Value: -1, Validity: factor.Valid}},
+func portfolioFixture() (fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, Config) {
+	frame := fcore.Frame{GridTime: 100, SnapshotID: "snap", PlanHash: "fplan", DecisionTime: 100, Values: map[string]map[int32]fcore.Numeric{
+		"score": {1: {Value: 2, Validity: fcore.Valid}, 2: {Value: math.NaN(), Validity: fcore.Null}, 3: {Value: -1, Validity: fcore.Valid}},
 	}}
-	u := factor.Universe{Version: "u1", Investable: []int32{3, 1, 2}, Tradable: []int32{1, 2, 3}}
-	spec := factor.PortfolioSpec{StrategyID: "s", AccountID: "a", DecisionTime: 100, ExecutableAt: 101, ExpireAt: 200, PlanSequence: 1, SnapshotID: "snap", PlanHash: "plan", FactorPlanHash: "fplan", UniverseVersion: "u1", Budget: factor.FrozenBudget{Version: "1", Currency: "USDT", NAV: 1000}, Mode: factor.Full}
+	u := fcore.Universe{Version: "u1", Investable: []int32{3, 1, 2}, Tradable: []int32{1, 2, 3}}
+	spec := fportfolio.PortfolioSpec{StrategyID: "s", AccountID: "a", DecisionTime: 100, ExecutableAt: 101, ExpireAt: 200, PlanSequence: 1, SnapshotID: "snap", PlanHash: "plan", FactorPlanHash: "fplan", UniverseVersion: "u1", Budget: fportfolio.FrozenBudget{Version: "1", Currency: "USDT", NAV: 1000}, Mode: fportfolio.Full}
 	c := Config{}
 	c.Snapshot.SIDMap = map[int32]string{1: "AAA/USDT", 2: "BBB/USDT", 3: "CCC/USDT"}
 	c.Manifest.Parameters = map[string]float64{"k": 2}

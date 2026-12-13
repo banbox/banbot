@@ -1,6 +1,8 @@
 package runner
 
-import "github.com/banbox/banbot/factor"
+import (
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+)
 
 // Package-level registration helpers act on Default(), the process registry of
 // CLI entry points. Embedders and tests that need isolation create their own
@@ -68,7 +70,7 @@ func DefinitionCatalog() (builders, portfolios []string) { return defaultRegistr
 func DescribeDefinition(name string) (DefinitionMetadata, bool) {
 	return defaultRegistry.DescribeDefinition(name)
 }
-func NewPortfolioPolicy(c factor.PortfolioPolicyConfig) (factor.PortfolioPolicy, error) {
+func NewPortfolioPolicy(c fportfolio.PortfolioPolicyConfig) (fportfolio.PortfolioPolicy, error) {
 	return defaultRegistry.NewPortfolioPolicy(c)
 }
 func PortfolioPolicyCatalog() []string { return defaultRegistry.PortfolioPolicyCatalog() }

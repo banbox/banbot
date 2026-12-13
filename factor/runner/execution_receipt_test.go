@@ -8,20 +8,21 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 type executionReceiptPages struct {
-	rows  []factor.VersionRecord
+	rows  []fstore.VersionRecord
 	flags map[string]bool
 }
 
 func (f executionReceiptPages) Identity() string { return "execution-receipt-fixture" }
 func (f executionReceiptPages) Open(_ context.Context, stream StorageStream, _, _ int64, receipt bool) (VersionPageReader, error) {
 	f.flags[stream.Subscription.Key().String()] = receipt
-	var rows []factor.VersionRecord
+	var rows []fstore.VersionRecord
 	for _, r := range f.rows {
 		if r.Series.Source == stream.Subscription.Source && r.Series.Sid == stream.Subscription.Ins.ID {
 			rows = append(rows, r)
@@ -31,7 +32,7 @@ func (f executionReceiptPages) Open(_ context.Context, stream StorageStream, _, 
 	return &strictFixtureReader{rows: rows}, nil
 }
 
-func receiptPagedConfig(t *testing.T, c Config, rows []factor.VersionRecord, flags map[string]bool) Config {
+func receiptPagedConfig(t *testing.T, c Config, rows []fstore.VersionRecord, flags map[string]bool) Config {
 	t.Helper()
 	streams := map[string]StorageStream{}
 	for _, r := range rows {
@@ -52,7 +53,7 @@ func receiptPagedConfig(t *testing.T, c Config, rows []factor.VersionRecord, fla
 }
 
 func TestExecutionReceiptPagedStreamsAndRawPublication(t *testing.T) {
-	var rows []factor.VersionRecord
+	var rows []fstore.VersionRecord
 	for _, source := range []string{"tick", "funding", "signal"} {
 		r := clockRow(source, 1, 100, 100, 200, true)
 		r.Series.Values["rate"] = .01
@@ -90,7 +91,7 @@ func TestExecutionReceiptPagedStreamsAndRawPublication(t *testing.T) {
 }
 
 func TestExecutionReceiptRawVisibilityRetainsPendingReceipt(t *testing.T) {
-	rows := []factor.VersionRecord{clockRow("signal", 1, 100, 100, 100, true), clockRow("signal", 1, 150, 150, 250, true)}
+	rows := []fstore.VersionRecord{clockRow("signal", 1, 100, 100, 100, true), clockRow("signal", 1, 150, 150, 250, true)}
 	c := eventClockConfig(t, rows)
 	c.SourceEventDecisions = false
 	c = receiptPagedConfig(t, c, rows, map[string]bool{})
@@ -138,7 +139,7 @@ func (w *executionReceiptWitness) ObserveFunding(ctx context.Context, f backtest
 	}
 	return nil
 }
-func (w *executionReceiptWitness) ProcessSnapshot(ctx context.Context, p *factor.TargetPortfolio, q map[int32]backtest.Quote, now int64) error {
+func (w *executionReceiptWitness) ProcessSnapshot(ctx context.Context, p *fportfolio.TargetPortfolio, q map[int32]backtest.Quote, now int64) error {
 	if w.base != nil {
 		return w.base.ProcessSnapshot(ctx, p, q, now)
 	}
@@ -161,7 +162,7 @@ func TestOrdinaryRunnerDelayedExecutionQuoteReceipt(t *testing.T) {
 	for _, mode := range []Mode{Weights, Events} {
 		for _, paged := range []bool{false, true} {
 			t.Run(string(mode)+map[bool]string{false: "/archive", true: "/paged"}[paged], func(t *testing.T) {
-				var rows []factor.VersionRecord
+				var rows []fstore.VersionRecord
 				for _, sid := range []int32{1, 2} {
 					for _, event := range []int64{100, 150, 200} {
 						rows = append(rows, clockRow("signal", sid, event, event, event, true), clockRow("tick", sid, event+1, event+1, event+25, true))
@@ -225,7 +226,7 @@ func TestOrdinaryRunnerDelayedFundingRejectsBeforeMutation(t *testing.T) {
 	for _, mode := range []Mode{Weights, Events} {
 		for _, paged := range []bool{false, true} {
 			t.Run(string(mode)+map[bool]string{false: "/archive", true: "/paged"}[paged], func(t *testing.T) {
-				var rows []factor.VersionRecord
+				var rows []fstore.VersionRecord
 				for _, sid := range []int32{1, 2} {
 					rows = append(rows, clockRow("signal", sid, 100, 100, 100, true), clockRow("tick", sid, 101, 101, 125, true))
 					f := clockRow("funding", sid, 130, 130, 200, true)

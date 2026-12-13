@@ -2,8 +2,10 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"path/filepath"
 	"reflect"
@@ -12,10 +14,10 @@ import (
 
 type parityOutput struct {
 	capture
-	frames []factor.Frame
+	frames []fcore.Frame
 }
 
-func (o *parityOutput) Decision(f factor.Frame, p *factor.TargetPortfolio, d []factor.Diagnostic) error {
+func (o *parityOutput) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, d []fportfolio.Diagnostic) error {
 	o.frames = append(o.frames, f)
 	return o.capture.Decision(f, p, d)
 }
@@ -32,17 +34,17 @@ func TestArchiveDecisionDelayMatchesLiveVisibilityAndRejectsFutureRevision(t *te
 	u.Tradable = u.Tradable[:3]
 	u.Tracked = u.Tracked[:3]
 	u.Evaluation = u.Evaluation[:3]
-	plan, err := factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	plan, err := fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Plan = plan
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	const grid int64 = 3600000
-	rows := []factor.VersionRecord{}
-	store, _ := factor.NewVersionStore(10)
+	rows := []fstore.VersionRecord{}
+	store, _ := fstore.NewVersionStore(10)
 	for sid := int32(1); sid <= 3; sid++ {
-		r := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", Sid: sid, TimeFrame: "1h", TimeMS: 0, EndMS: grid, Closed: true, Values: map[string]any{"close": float64(sid) * 100, "nullable": nil, "custom": int64(sid)}}, EventTime: grid, AvailableAt: grid + 2, IngestedAt: grid + 2, Revision: 1, SourceVersion: "v1"}
+		r := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", Sid: sid, TimeFrame: "1h", TimeMS: 0, EndMS: grid, Closed: true, Values: map[string]any{"close": float64(sid) * 100, "nullable": nil, "custom": int64(sid)}}, EventTime: grid, AvailableAt: grid + 2, IngestedAt: grid + 2, Revision: 1, SourceVersion: "v1"}
 		rows = append(rows, r)
 		if err = store.Put(r); err != nil {
 			t.Fatal(err)

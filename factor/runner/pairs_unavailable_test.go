@@ -5,7 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -42,16 +43,16 @@ func (h *skipHarness) step(prices map[int32]float64) map[int32]float64 {
 	h.t.Helper()
 	h.seq++
 	h.at += 3600000
-	vals := map[int32]factor.Numeric{}
+	vals := map[int32]fcore.Numeric{}
 	for sid, p := range prices {
 		if p > 0 {
-			vals[sid] = factor.Numeric{Value: math.Log(p), Validity: factor.Valid}
+			vals[sid] = fcore.Numeric{Value: math.Log(p), Validity: fcore.Valid}
 		}
 	}
-	frame := factor.Frame{DecisionTime: h.at, Values: map[string]map[int32]factor.Numeric{pairsLogOutput: vals}}
-	spec := factor.PortfolioSpec{StrategyID: "s", AccountID: "a", SnapshotID: "x", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
-		Budget: factor.FrozenBudget{Version: "b", Currency: "USD", NAV: 1000}, PlanSequence: h.seq, DecisionTime: h.at, ExecutableAt: h.at + 1, ExpireAt: h.at + 1000000, Mode: factor.Full}
-	p, _, err := h.build(frame, factor.Universe{Version: "u", Tradable: []int32{1, 2, 3}}, spec, research.PortfolioDefinition{})
+	frame := fcore.Frame{DecisionTime: h.at, Values: map[string]map[int32]fcore.Numeric{pairsLogOutput: vals}}
+	spec := fportfolio.PortfolioSpec{StrategyID: "s", AccountID: "a", SnapshotID: "x", PlanHash: "p", FactorPlanHash: "f", UniverseVersion: "u",
+		Budget: fportfolio.FrozenBudget{Version: "b", Currency: "USD", NAV: 1000}, PlanSequence: h.seq, DecisionTime: h.at, ExecutableAt: h.at + 1, ExpireAt: h.at + 1000000, Mode: fportfolio.Full}
+	p, _, err := h.build(frame, fcore.Universe{Version: "u", Tradable: []int32{1, 2, 3}}, spec, research.PortfolioDefinition{})
 	if err != nil {
 		h.t.Fatal(err)
 	}
