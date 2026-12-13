@@ -2,6 +2,7 @@
 # <old> <new> [pkg=<newname>] | rm <path> | forget <path>      # whole subtrees move with their root
 
 # 1. generic libraries -> pkg/ (import only core, btime and each other)
+# (pkg/exprlang, the shared expression front end of derive and factor/expr, already lives at its final path)
 colls                      pkg/colls
 fsx                        pkg/fsx
 textx                      pkg/textx
@@ -23,7 +24,7 @@ control                    biz/control
 tools/dataio               biz/dataio
 audit                      biz/audit
 preflight                  entry/preflight
-derive                     orm/derive
+derive                     orm/derive                # scalar executor over DataSeries; parses with pkg/exprlang
 
 # 4. renamed packages (path leaf follows the package name)
 rpc                        notify/channel   pkg=channel

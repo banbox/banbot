@@ -367,3 +367,16 @@ func BenchmarkAlignerMulti(b *testing.B) {
 		row.TimeMS, row.EndMS = row.TimeMS+10, row.EndMS+10
 	}
 }
+
+// BenchmarkCompile covers lexing, parsing, lowering and CSE of a multi-output program.
+func BenchmarkCompile(b *testing.B) {
+	spec := &Spec{TimeFrame: "1m", Outputs: []Output{
+		{"s", "log(A) - beta(log(A), log(B), 120)*log(B)"}, {"z", "zscore(s,60)"},
+		{"m", `(A+B)/2 - ("C/USDT".close + D.open)/2`}, {"r", "if(m > 0 && s < 1, ret(m,5), nz(ema(m,20), 0))"}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Compile(spec); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

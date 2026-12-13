@@ -249,7 +249,7 @@ QuestDB WAL 写入异步可见：写后需要读取时等待目标行/范围可�
 
 ## 派生序列
 
-在策略的 `OnDataSubs` 返回 `s.Feeds().Derive("1h", "BTC-ETH")`，即可在 `OnData` 的 `DataRoleDerived` 分支读取 `d.Float64("value")` 或 `d.Series("value")`。框架自动订阅并对齐已闭合的 K 线。相同表达式在一个运行时内共享计算。
+在策略的 `OnDataSubs` 返回 `s.Feeds().Derive("1h", "BTC-ETH")`，即可在 `OnData` 的 `DataRoleDerived` 分支读取 `d.Float64("value")` 或 `d.Series("value")`。框架自动订阅并对齐已闭合的 K 线。相同表达式在一个运行时内共享计算。表达式语法与因子表达式相同（`+ - * / ^`、比较、`&& || !`、`name(args)`、`BTC.volume` 或 `"ETH/USDT".close` 引用腿字段），窗口参数必须是常量整数；两者重叠的函数在有限数据上结果一致，派生序列对 NaN 严格传播。
 
 `strat.NewDeriveSub(&derive.Spec{...})` 支持多个命名输出、滚动函数和合成 OHLC。启用 OHLC 后可用 `d.BarEnv()` 计算指标，合成 high/low 为近似值。缺腿默认以前值填充，`d.Int64("stale")` 为填充腿数。配置 `derive.FillSkip` 可跳过缺腿时刻。发单时沿用辅助回调的显式处理调用 `orders.ProcessJobOrders(s)`。
 

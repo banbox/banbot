@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"maps"
 	"sort"
-	"strconv"
 	"strings"
-	"text/scanner"
 
+	"github.com/banbox/banbot/pkg/exprlang"
 	"github.com/banbox/banbot/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
@@ -43,8 +42,9 @@ func CloneSpec(s Spec) Spec {
 
 type compiler struct {
 	spec        Spec
-	definitions map[string]*expression
+	definitions map[string]*exprlang.Node
 	paths       map[string]string
+	sources     map[string]string // definition path -> source text, for error positions
 	nodes       map[string]*fcore.Node
 	visiting    map[string]bool
 	depth       int
@@ -122,7 +122,7 @@ func CompileNodes(spec Spec) (map[string]*fcore.Node, error) {
 			return nil, fmt.Errorf("params.%s: finite numeric parameter with valid name required", name)
 		}
 	}
-	c := &compiler{spec: spec, definitions: map[string]*expression{}, paths: map[string]string{}, nodes: map[string]*fcore.Node{}, visiting: map[string]bool{}, heights: map[*fcore.Node]int{}}
+	c := &compiler{spec: spec, definitions: map[string]*exprlang.Node{}, paths: map[string]string{}, sources: map[string]string{}, nodes: map[string]*fcore.Node{}, visiting: map[string]bool{}, heights: map[*fcore.Node]int{}}
 	count, total := 0, 0
 	for _, section := range []struct {
 		name   string
@@ -145,7 +145,7 @@ func CompileNodes(spec Spec) (map[string]*fcore.Node, error) {
 			if err != nil {
 				return nil, err
 			}
-			c.definitions[name], c.paths[name] = e, path
+			c.definitions[name], c.paths[name], c.sources[path] = e, path, source
 		}
 	}
 	// Lower and validate each definition separately so invalid unused nodes cannot
@@ -165,12 +165,12 @@ func CompileNodes(spec Spec) (map[string]*fcore.Node, error) {
 	}
 	return outputs, nil
 }
-func (c *compiler) error(path string, e *expression, format string, args ...any) error {
-	pos := scanner.Position{Line: 1, Column: 1}
+func (c *compiler) error(path string, e *exprlang.Node, format string, args ...any) error {
+	line, col := 1, 1
 	if e != nil {
-		pos = e.pos
+		line, col = exprlang.Locate(c.sources[path], e.Pos)
 	}
-	return fmt.Errorf("%s:%d:%d: %s", path, pos.Line, pos.Column, fmt.Sprintf(format, args...))
+	return fmt.Errorf("%s:%d:%d: %s", path, line, col, fmt.Sprintf(format, args...))
 }
 func (c *compiler) named(name string) (*fcore.Node, error) {
 	key := c.scopedFactorKey(name)
@@ -208,37 +208,31 @@ func (c *compiler) height(n *fcore.Node) int {
 	return depth
 }
 
-func (c *compiler) number(path string, e *expression) (float64, error) {
+func (c *compiler) number(path string, e *exprlang.Node) (float64, error) {
 	if e == nil {
 		return 0, c.error(path, e, "numeric constant or parameter required")
 	}
-	switch e.kind {
-	case 'n':
-		v, err := strconv.ParseFloat(e.text, 64)
-		if err == nil && stats.IsFinite(v) {
-			return v, nil
+	var unknown *exprlang.Node
+	v, ok := exprlang.Const(e, func(r *exprlang.Node) (float64, bool) {
+		name, isParam := strings.CutPrefix(r.Name, "param.")
+		if !isParam {
+			return 0, false
 		}
-	case 'u':
-		v, err := c.number(path, e.args[0])
-		if err != nil {
-			return 0, err
+		value, ok := c.spec.Params[name]
+		if !ok {
+			unknown = r
 		}
-		if e.text == "-" {
-			v = -v
-		}
+		return value, ok
+	})
+	if ok && stats.IsFinite(v) {
 		return v, nil
-	case 'r':
-		if strings.HasPrefix(e.text, "param.") {
-			v, ok := c.spec.Params[strings.TrimPrefix(e.text, "param.")]
-			if ok {
-				return v, nil
-			}
-			return 0, c.error(path, e, "unknown parameter %q", e.text)
-		}
+	}
+	if unknown != nil {
+		return 0, c.error(path, unknown, "unknown parameter %q", unknown.Name)
 	}
 	return 0, c.error(path, e, "finite numeric literal or param.name required")
 }
-func (c *compiler) field(path string, e *expression, alias, name string) (*fcore.Node, error) {
+func (c *compiler) field(path string, e *exprlang.Node, alias, name string) (*fcore.Node, error) {
 	b, ok := c.spec.Bindings[alias]
 	if !ok {
 		return nil, c.error(path, e, "unknown binding %q", alias)
@@ -256,100 +250,105 @@ func (c *compiler) field(path string, e *expression, alias, name string) (*fcore
 	}
 	return fcore.Field(b.Source, name, tf), nil
 }
-func (c *compiler) lower(path string, e *expression) (*fcore.Node, error) {
+func (c *compiler) lower(path string, e *exprlang.Node) (*fcore.Node, error) {
 	c.depth++
 	defer func() { c.depth-- }()
 	if c.depth > maxDepth {
 		return nil, c.error(path, e, "expanded factor expression exceeds depth %d", maxDepth)
 	}
-	switch e.kind {
-	case 'n':
+	switch e.Kind {
+	case exprlang.Num:
 		v, err := c.number(path, e)
 		if err != nil {
 			return nil, err
 		}
 		return fcore.Constant(v, c.currentTF()), nil
-	case 'r':
-		if !strings.Contains(e.text, ".") && isDefaultKlineField(e.text) {
-			if _, ok := c.spec.Bindings["kline"]; ok {
-				return c.field(path, e, "kline", e.text)
-			}
-			if len(c.spec.Bindings) == 0 {
-				return fcore.Field("kline", e.text, c.currentTF()), nil
-			}
-			return nil, c.error(path, e, "%s shorthand requires a \"kline\" binding", e.text)
+	case exprlang.Ref:
+		if e.Quoted {
+			return nil, c.error(path, e, "quoted symbols are only available in derived series expressions")
 		}
-		parts := strings.Split(e.text, ".")
-		if leaf, isFin, problem := finReference(parts); isFin {
-			if problem != "" {
-				return nil, c.error(path, e, "%s", problem)
-			}
-			return c.finNode(path, e, leaf, "", 0)
+		return c.reference(path, e)
+	case exprlang.Unary:
+		switch e.Op {
+		case "!":
+			return nil, c.error(path, e, "operator ! is not supported in factor expressions")
 		}
-		if len(parts) != 2 {
-			return nil, c.error(path, e, "expected alias.field, factor.name or param.name")
-		}
-		switch parts[0] {
-		case "label":
-			return nil, c.error(path, e, "inference cannot reference label namespace")
-		case "factor":
-			if _, ok := c.definitions[parts[1]]; !ok {
-				return nil, c.error(path, e, "unknown factor %q", parts[1])
-			}
-			return c.named(parts[1])
-		case "param":
-			v, err := c.number(path, e)
-			if err != nil {
-				return nil, err
-			}
-			return fcore.Constant(v, c.currentTF()), nil
-		default:
-			return c.field(path, e, parts[0], parts[1])
-		}
-	case 'u':
-		n, err := c.lower(path, e.args[0])
+		n, err := c.lower(path, e.Args[0])
 		if err != nil {
 			return nil, err
 		}
-		if e.text == "-" {
+		if e.Op == "-" {
 			return fcore.Neg(n), nil
 		}
 		return n, nil
-	case '+', '-', '*', '/', '>', '<', tokGe, tokLe:
-		a, err := c.lower(path, e.args[0])
+	case exprlang.Binary:
+		build, ok := binaryBuilders[e.Op]
+		if !ok {
+			return nil, c.error(path, e, "operator %s is not supported in factor expressions", e.Op)
+		}
+		a, err := c.lower(path, e.Args[0])
 		if err != nil {
 			return nil, err
 		}
-		b, err := c.lower(path, e.args[1])
+		b, err := c.lower(path, e.Args[1])
 		if err != nil {
 			return nil, err
 		}
-		switch e.kind {
-		case '+':
-			return fcore.Add(a, b), nil
-		case '-':
-			return fcore.Sub(a, b), nil
-		case '*':
-			return fcore.Mul(a, b), nil
-		case '/':
-			return fcore.Div(a, b), nil
-		case '>':
-			return fcore.Gt(a, b), nil
-		case '<':
-			return fcore.Lt(a, b), nil
-		case tokGe:
-			return fcore.Ge(a, b), nil
-		default:
-			return fcore.Le(a, b), nil
-		}
-	case 'c':
+		return build(a, b), nil
+	case exprlang.Call:
 		return c.call(path, e)
 	default:
 		return nil, c.error(path, e, "string literals are only allowed in field(alias, name)")
 	}
 }
 
-func (c *compiler) call(path string, e *expression) (*fcore.Node, error) {
+// binaryBuilders lowers the binary operators the factor language supports; the front end parses more
+// (^, ==, !=, &&, ||), which only the derived-series language implements.
+var binaryBuilders = map[string]func(a, b *fcore.Node) *fcore.Node{
+	"+": fcore.Add, "-": fcore.Sub, "*": fcore.Mul, "/": fcore.Div,
+	">": fcore.Gt, "<": fcore.Lt, ">=": fcore.Ge, "<=": fcore.Le,
+}
+
+func (c *compiler) reference(path string, e *exprlang.Node) (*fcore.Node, error) {
+	if !strings.Contains(e.Name, ".") && isDefaultKlineField(e.Name) {
+		if _, ok := c.spec.Bindings["kline"]; ok {
+			return c.field(path, e, "kline", e.Name)
+		}
+		if len(c.spec.Bindings) == 0 {
+			return fcore.Field("kline", e.Name, c.currentTF()), nil
+		}
+		return nil, c.error(path, e, "%s shorthand requires a \"kline\" binding", e.Name)
+	}
+	parts := strings.Split(e.Name, ".")
+	if leaf, isFin, problem := finReference(parts); isFin {
+		if problem != "" {
+			return nil, c.error(path, e, "%s", problem)
+		}
+		return c.finNode(path, e, leaf, "", 0)
+	}
+	if len(parts) != 2 {
+		return nil, c.error(path, e, "expected alias.field, factor.name or param.name")
+	}
+	switch parts[0] {
+	case "label":
+		return nil, c.error(path, e, "inference cannot reference label namespace")
+	case "factor":
+		if _, ok := c.definitions[parts[1]]; !ok {
+			return nil, c.error(path, e, "unknown factor %q", parts[1])
+		}
+		return c.named(parts[1])
+	case "param":
+		v, err := c.number(path, e)
+		if err != nil {
+			return nil, err
+		}
+		return fcore.Constant(v, c.currentTF()), nil
+	default:
+		return c.field(path, e, parts[0], parts[1])
+	}
+}
+
+func (c *compiler) call(path string, e *exprlang.Node) (*fcore.Node, error) {
 	if n, handled, err := c.mtfOrRefCall(path, e); handled {
 		return n, err
 	}
@@ -362,44 +361,44 @@ func (c *compiler) call(path string, e *expression) (*fcore.Node, error) {
 	if n, handled, err := c.operatorCall(path, e); handled {
 		return n, err
 	}
-	switch e.text {
+	switch e.Name {
 	case "field":
-		if len(e.args) != 2 {
-			return nil, c.error(path, e, "%s expects %d arguments, got %d", e.text, 2, len(e.args))
+		if len(e.Args) != 2 {
+			return nil, c.error(path, e, "%s expects %d arguments, got %d", e.Name, 2, len(e.Args))
 		}
-		if e.args[0].kind != 's' || e.args[1].kind != 's' {
+		if e.Args[0].Kind != exprlang.Str || e.Args[1].Kind != exprlang.Str {
 			return nil, c.error(path, e, "field expects two string literals")
 		}
-		return c.field(path, e, e.args[0].text, e.args[1].text)
+		return c.field(path, e, e.Args[0].Name, e.Args[1].Name)
 	case "group.demean", "group.zscore":
-		if len(e.args) != 3 {
-			return nil, c.error(path, e, "%s expects %d arguments, got %d", e.text, 3, len(e.args))
+		if len(e.Args) != 3 {
+			return nil, c.error(path, e, "%s expects %d arguments, got %d", e.Name, 3, len(e.Args))
 		}
-		a, err := c.lower(path, e.args[0])
+		a, err := c.lower(path, e.Args[0])
 		if err != nil {
 			return nil, err
 		}
-		if e.args[1].kind != 's' || e.args[2].kind != 's' {
+		if e.Args[1].Kind != exprlang.Str || e.Args[2].Kind != exprlang.Str {
 			return nil, c.error(path, e, "group source and field must be string literals")
 		}
-		field, err := c.field(path, e, e.args[1].text, e.args[2].text)
+		field, err := c.field(path, e, e.Args[1].Name, e.Args[2].Name)
 		if err != nil {
 			return nil, err
 		}
-		if e.text == "group.demean" {
+		if e.Name == "group.demean" {
 			return fcore.GroupDemeanByField(a, field), nil
 		}
 		return fcore.GroupZScoreByField(a, field), nil
 	case "group.ols", "group.wls":
 		minimum := 2
-		if e.text == "group.wls" {
+		if e.Name == "group.wls" {
 			minimum = 3
 		}
-		if len(e.args) < minimum {
+		if len(e.Args) < minimum {
 			return nil, c.error(path, e, "neutralization requires exposures")
 		}
-		nodes := make([]*fcore.Node, len(e.args))
-		for i, arg := range e.args {
+		nodes := make([]*fcore.Node, len(e.Args))
+		for i, arg := range e.Args {
 			var err error
 			nodes[i], err = c.lower(path, arg)
 			if err != nil {
@@ -411,20 +410,20 @@ func (c *compiler) call(path string, e *expression) (*fcore.Node, error) {
 		}
 		return fcore.MultiResidual(nodes[0], nodes[1:]...), nil
 	}
-	return nil, c.error(path, e, "unknown function %q", e.text)
+	return nil, c.error(path, e, "unknown function %q", e.Name)
 }
 
 // operatorCall lowers a call to any operator that declares an expression form in the factor.OpDef registry:
 // node arguments first (or the kline shorthand), then numeric parameters validated by the declared kinds.
-func (c *compiler) operatorCall(path string, e *expression) (*fcore.Node, bool, error) {
-	def, ok := fcore.LookupExpr(e.text)
+func (c *compiler) operatorCall(path string, e *exprlang.Node) (*fcore.Node, bool, error) {
+	def, ok := fcore.LookupExpr(e.Name)
 	if !ok {
 		return nil, false, nil
 	}
 	form := def.Expr
-	shape := form.Shape(len(e.args))
-	if !shape.UseDefaults && len(e.args) != shape.Expected {
-		return nil, true, c.error(path, e, "%s expects %d arguments, got %d", e.text, shape.Expected, len(e.args))
+	shape := form.Shape(len(e.Args))
+	if !shape.UseDefaults && len(e.Args) != shape.Expected {
+		return nil, true, c.error(path, e, "%s expects %d arguments, got %d", e.Name, shape.Expected, len(e.Args))
 	}
 	var inputs []*fcore.Node
 	offset := shape.Inputs
@@ -437,7 +436,7 @@ func (c *compiler) operatorCall(path string, e *expression) (*fcore.Node, bool, 
 	} else {
 		inputs = make([]*fcore.Node, shape.Inputs)
 		for i := range inputs {
-			n, err := c.lower(path, e.args[i])
+			n, err := c.lower(path, e.Args[i])
 			if err != nil {
 				return nil, true, err
 			}
@@ -446,7 +445,7 @@ func (c *compiler) operatorCall(path string, e *expression) (*fcore.Node, bool, 
 	}
 	params := make([]float64, len(shape.Params))
 	for i := range params {
-		arg := e.args[offset+i]
+		arg := e.Args[offset+i]
 		value, err := c.number(path, arg)
 		if err != nil {
 			return nil, true, err
@@ -461,8 +460,8 @@ func (c *compiler) operatorCall(path string, e *expression) (*fcore.Node, bool, 
 		var ee *fcore.ExprError
 		if errors.As(err, &ee) {
 			at := e
-			if ee.Arg >= 0 && ee.Arg < len(e.args) {
-				at = e.args[ee.Arg]
+			if ee.Arg >= 0 && ee.Arg < len(e.Args) {
+				at = e.Args[ee.Arg]
 			}
 			return nil, true, c.error(path, at, "%s", ee.Msg)
 		}
@@ -471,9 +470,9 @@ func (c *compiler) operatorCall(path string, e *expression) (*fcore.Node, bool, 
 	return n, true, nil
 }
 
-func (c *compiler) resolveDefaultKlineFields(path string, e *expression, fields ...string) ([]*fcore.Node, error) {
+func (c *compiler) resolveDefaultKlineFields(path string, e *exprlang.Node, fields ...string) ([]*fcore.Node, error) {
 	if _, ok := c.spec.Bindings["kline"]; !ok {
-		return nil, c.error(path, e, "%s shorthand requires a \"kline\" binding or explicit field arguments", e.text)
+		return nil, c.error(path, e, "%s shorthand requires a \"kline\" binding or explicit field arguments", e.Name)
 	}
 	nodes := make([]*fcore.Node, len(fields))
 	for i, name := range fields {
