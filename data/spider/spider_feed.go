@@ -63,7 +63,7 @@ func (s *LiveSpider) PinClosedFeed(exchange, market, symbol string, expectedSID 
 	}
 	identity := miner.Deps.Symbols.ResolveVenue(exchange, symbol)
 	if identity == nil {
-		if err := download.EnsureCurSymbolsWithRuntimeConfig(miner.Deps.Symbols, miner.exchange, []string{symbol},
+		if err := download.EnsureCurSymbolsWithRuntimeConfig(miner.Deps.Context(), miner.Deps.Symbols, miner.exchange, []string{symbol},
 			miner.Deps.CfgView(), miner.Deps.DataDirPath(), miner.Deps.Core); err != nil {
 			return err
 		}

@@ -66,7 +66,7 @@ func TestArchiveOrderWritesOneHistoricalRowPerKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	rows, err := sess.GetOrders(GetOrdersArgs{TaskID: taskID, Status: 2})
+	rows, err := sess.GetOrders(context.Background(), GetOrdersArgs{TaskID: taskID, Status: 2})
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("history rows=%d err=%v", len(rows), err)
 	}

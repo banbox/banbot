@@ -363,13 +363,13 @@ func (s *StratJob) resolveRefExSymbol(symbol string, ensure bool) *orm.Instrumen
 		if symbols.Storage() != nil {
 			if exgObj != nil {
 				if cfg != nil {
-					_ = download.EnsureCurSymbolsWithRuntimeConfigRetired(symbols, exgObj, []string{cand}, cfg, "", coreState, true)
+					_ = download.EnsureCurSymbolsWithRuntimeConfigRetired(s.jobContext(), symbols, exgObj, []string{cand}, cfg, "", coreState, true)
 				} else {
-					_ = download.EnsureCurSymbolsWithRuntimeConfig(symbols, exgObj, []string{cand}, nil, "", coreState)
+					_ = download.EnsureCurSymbolsWithRuntimeConfig(s.jobContext(), symbols, exgObj, []string{cand}, nil, "", coreState)
 				}
 			}
 			if it, _ := lookupRef(symbols, s.refSymbol(), exgName, label, cand); it == nil && exgName != "" && label != "" {
-				_ = symbols.EnsureInstruments([]*orm.Instrument{s.unresolvedRef(exgName, cand)}, exgName)
+				_ = symbols.EnsureInstruments(s.jobContext(), []*orm.Instrument{s.unresolvedRef(exgName, cand)}, exgName)
 			}
 		} else if exgObj != nil {
 			if mar, err := exgObj.GetMarket(cand); err == nil && mar != nil {

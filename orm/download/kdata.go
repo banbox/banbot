@@ -398,9 +398,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 	}
 	startMS, endMS = validKlineDownloadRange(exs, startMS, endMS)
 	if startMS >= endMS || exs.Combined || options.NetDisable {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
+		skipProgress(pBar)
 		return 0, nil
 	}
 	run, releaseConn, err := openDownloadRun(taskCtx, sess, exchange, exs, timeFrame, startMS, endMS, useArchive, options, pBar)
@@ -421,9 +419,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 		return 0, err
 	}
 	if len(missing) == 0 {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
+		skipProgress(pBar)
 		return 0, nil
 	}
 	if err := taskCtx.Err(); err != nil {
@@ -431,17 +427,10 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 	}
 
 	plan := planDownloadJobs(missing, utils2.TFToSecs(timeFrame))
-	insTs, addErr := series.On(run.sess).AddInsKline(run.writeCtx, series.AddInsKlineParams{
-		Sid:       exs.ID,
-		Timeframe: timeFrame,
-		StartMs:   plan.startMS,
-		StopMs:    plan.stopMS,
-	})
+	insTs, addErr := run.claimInsertJob(plan)
 	if addErr != nil {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
-		return 0, storage.NewDbErr(core.ErrDbExecFail, addErr)
+		skipProgress(pBar)
+		return 0, addErr
 	}
 	if insTs.IsZero() {
 		// Another process owns the insert job of this range: wait for it, then retry or report.
@@ -450,9 +439,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 			return 0, waitErr
 		}
 		if outcome == peerCovered {
-			if pBar != nil {
-				pBar.Add(core.StepTotal)
-			}
+			skipProgress(pBar)
 			return 0, nil
 		}
 		return downOHLCV2DBRangeWithOptions(run.sess, run.exchange, exs, timeFrame, startMS, endMS, retry+1, pBar, useArchive, options)
@@ -460,16 +447,51 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 	marker := &insMarker{}
 	defer run.closeInsertJob(marker, insTs)
 
-	if pBar == nil && plan.totalNum > 10000 {
-		pBar = cliui.NewPrgBar(core.StepTotal, exs.Symbol)
-		defer pBar.Close()
+	bar, closeBar := openProgress(pBar, plan.totalNum, exs.Symbol)
+	defer closeBar()
+	return run.fetchAndPublish(plan, bar, enrichWarned, marker)
+}
+
+// openProgress returns the progress job of a download of total bars and the func that closes it. Without a
+// caller bar, only a big download (over 10000 bars) shows one of its own.
+func openProgress(pBar *cliui.PrgBar, total int, symbol string) (*cliui.PrgBarJob, func()) {
+	var closers []func()
+	if pBar == nil && total > 10000 {
+		pBar = cliui.NewPrgBar(core.StepTotal, symbol)
+		closers = append(closers, pBar.Close)
 	}
 	var bar *cliui.PrgBarJob
 	if pBar != nil {
-		bar = pBar.NewJob(plan.totalNum)
-		defer bar.Done()
+		bar = pBar.NewJob(total)
+		closers = append([]func(){bar.Done}, closers...)
 	}
-	return run.fetchAndPublish(plan, bar, enrichWarned, marker)
+	return bar, func() {
+		for _, c := range closers {
+			c()
+		}
+	}
+}
+
+// skipProgress completes the progress of a download that has nothing (more) to do.
+func skipProgress(pBar *cliui.PrgBar) {
+	if pBar != nil {
+		pBar.Add(core.StepTotal)
+	}
+}
+
+// claimInsertJob registers the insert job of plan (AddInsKline). A zero timestamp means another process owns
+// the job of this range.
+func (r *downloadRun) claimInsertJob(plan downloadPlan) (time.Time, *errs.Error) {
+	insTs, err := series.On(r.sess).AddInsKline(r.writeCtx, series.AddInsKlineParams{
+		Sid:       r.exs.ID,
+		Timeframe: r.timeFrame,
+		StartMs:   plan.startMS,
+		StopMs:    plan.stopMS,
+	})
+	if err != nil {
+		return time.Time{}, storage.NewDbErr(core.ErrDbExecFail, err)
+	}
+	return insTs, nil
 }
 
 // missingRanges are the parts of the requested range the stored coverage does not hold.
@@ -619,32 +641,54 @@ func (r *downloadRun) awaitPeerInsert(retry int) (peerOutcome, *errs.Error) {
 	sess, exs, timeFrame := r.sess, r.exs, r.timeFrame
 	waitCtx, cancel := context.WithTimeout(r.taskCtx, storage.KlineInsertWaitTimeout)
 	defer cancel()
-	grace := r.be.InsertGrace(sess)
-	complete, waitErr := storage.WaitForKlineInsertCompletion(waitCtx, storage.KlineInsertWaitPoll, grace,
-		func() (bool, error) {
+	return awaitPeer(waitCtx, peerWait{
+		poll:  storage.KlineInsertWaitPoll,
+		grace: r.be.InsertGrace(sess),
+		covered: func() (bool, error) {
 			covered, err := series.On(sess).GetCoveredRanges(waitCtx, exs.ID, exs.BarTable(timeFrame), timeFrame, r.startMS, r.endMS)
 			if err != nil {
 				return false, err
 			}
 			return len(orm.SubtractMSRanges(orm.MSRange{Start: r.startMS, Stop: r.endMS}, covered)) == 0, nil
 		},
-		func() (bool, error) {
+		active: func() (bool, error) {
 			return storage.KlineInsertFileLockActive(sess.InsertLockRoot(), exs.ID, timeFrame)
-		})
+		},
+		ownerExit: func(ctx context.Context) *errs.Error {
+			return r.be.CheckInsertOwnerExit(ctx, sess, exs.ID, timeFrame)
+		},
+	}, exs.ID, timeFrame, retry)
+}
+
+// peerWait is what waiting for a peer's insert job consults: whether the range is covered, whether the owner's
+// lock is still held, and how the owner's exit is judged (CheckInsertOwnerExit).
+type peerWait struct {
+	poll, grace time.Duration
+	covered     func() (bool, error)
+	active      func() (bool, error)
+	ownerExit   func(ctx context.Context) *errs.Error
+}
+
+// awaitPeer polls w until the range is covered (peerCovered), the owner has been gone for the grace period (the
+// owner's exit is judged: an error, peerRetry, or a failure after KlineInsertMaxRetry restarts) or ctx ends. The
+// peer's pending-insert marker is never touched here: a timeout reports a not-yet-visible insert (code
+// core.ErrTimeout) and leaves the marker to the owner or to recovery.
+func awaitPeer(ctx context.Context, w peerWait, sid int32, timeFrame string, retry int) (peerOutcome, *errs.Error) {
+	complete, waitErr := storage.WaitForKlineInsertCompletion(ctx, w.poll, w.grace, w.covered, w.active)
 	if waitErr != nil {
 		if waitErr == context.DeadlineExceeded {
-			return peerCovered, errs.NewMsg(core.ErrTimeout, "wait for kline insert sid=%d tf=%s", exs.ID, timeFrame)
+			return peerCovered, orm.NotVisibleTimeoutErr("wait for kline insert sid=%d tf=%s", sid, timeFrame)
 		}
 		return peerCovered, storage.NewDbErr(core.ErrDbReadFail, waitErr)
 	}
 	if complete {
 		return peerCovered, nil
 	}
-	if ownerErr := r.be.CheckInsertOwnerExit(waitCtx, sess, exs.ID, timeFrame); ownerErr != nil {
+	if ownerErr := w.ownerExit(ctx); ownerErr != nil {
 		return peerCovered, ownerErr
 	}
 	if retry >= storage.KlineInsertMaxRetry {
-		return peerCovered, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", exs.ID, timeFrame)
+		return peerCovered, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", sid, timeFrame)
 	}
 	return peerRetry, nil
 }
@@ -1358,7 +1402,7 @@ func fastBulkQueryWithRetry(state *catalog.Catalog, exchange banexg.BanExchange,
 			}
 			return nil
 		}
-		if err.Code != core.ErrDbConnFail || retry == maxFastBulkQueryRetries-1 {
+		if !orm.IsRetryable(err) || retry == maxFastBulkQueryRetries-1 {
 			return err
 		}
 		log.Warn("retry fast bulk kline query after transient db connection failure",

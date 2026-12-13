@@ -190,7 +190,7 @@ func TestGetOrders(t *testing.T) {
 		t.Fatalf("open trade database: %v", err)
 	}
 	defer conn.Close()
-	if _, err := sess.GetOrders(GetOrdersArgs{}); err != nil {
+	if _, err := sess.GetOrders(context.Background(), GetOrdersArgs{}); err != nil {
 		t.Fatalf("query orders: %v", err)
 	}
 }
@@ -257,7 +257,7 @@ func TestSaveToDbPersistsRemovalOfLastInfoValue(t *testing.T) {
 		t.Fatalf("open trade database: %v", err)
 	}
 	defer conn.Close()
-	orders, err := sess.GetOrders(GetOrdersArgs{TaskID: od.TaskID})
+	orders, err := sess.GetOrders(context.Background(), GetOrdersArgs{TaskID: od.TaskID})
 	if err != nil {
 		t.Fatalf("reload order: %v", err)
 	}

@@ -64,7 +64,10 @@ func (q Store) DelKInfo(ctx context.Context, sid int32, timeFrame string) *errs.
 }
 
 func (q Store) delKInfoQuest(ctx context.Context, sid int32, tbl, timeFrame string) *errs.Error {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	defer unlock()
 	rows, err := q.DB.Query(ctx, `SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data
 FROM (SELECT * FROM sranges_q
@@ -116,7 +119,11 @@ func (q Store) GetKlineRange(ctx context.Context, sid int32, timeFrame string) (
 }
 
 func (q Store) getKlineRangeQuest(ctx context.Context, sid int32, tbl, timeFrame string) (int64, int64) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		log.Warn("acquire compact table read lease failed", zap.String("table", "sranges_q"), zap.Error(lockErr))
+		return 0, 0
+	}
 	defer unlock()
 	row := q.DB.QueryRow(ctx, `SELECT min(start_ms), max(stop_ms)
 FROM (
@@ -158,7 +165,11 @@ func (q Store) getBarTableRanges(ctx context.Context, sidList []int32, tbl, time
 }
 
 func (q Store) barTableRangesQuest(ctx context.Context, sidList []int32, tbl, timeFrame string) map[int32][2]int64 {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		log.Warn("acquire compact table read lease failed", zap.String("table", "sranges_q"), zap.Error(lockErr))
+		return nil
+	}
 	defer unlock()
 
 	var texts = make([]string, len(sidList))
@@ -197,7 +208,10 @@ func (q Store) DelKLineUn(ctx context.Context, sid int32, timeFrame string) *err
 }
 
 func (q Store) delKLineUnQuest(ctx context.Context, sid int32, timeFrame string) *errs.Error {
-	unlock := q.LockCompactTableRead("kline_un_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "kline_un_q")
+	if lockErr != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	defer unlock()
 	ts, err := q.ReserveMetadataVersions(ctx, "kline_un_q", 1, time.Time{})
 	if err != nil {

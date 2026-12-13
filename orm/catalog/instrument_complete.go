@@ -51,14 +51,28 @@ func symbolCurrencies(exchange banexg.BanExchange, ins *orm.Instrument) *orm.Ins
 func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.MarketCtx, venueID string,
 	exchange banexg.BanExchange, all banexg.MarketMap, add bool, report *MarketSyncReport,
 ) *errs.Error {
+	plan := s.planVenueCompletion(market, venueID, exchange, all, add)
+	return s.executeVenueCompletion(ctx, market.Label, venueID, plan, report)
+}
+
+// venueCompletion is what completeVenueMaster writes: instruments to add, factless instruments to give facts
+// (as new versions) and the aliases of the latter.
+type venueCompletion struct {
+	adds, fills []*orm.Instrument
+	aliases     []*orm.SymbolAlias
+}
+
+// planVenueCompletion decides from the catalog's in-memory view (no storage access) what the venue table (all)
+// adds to or completes in the master of venueID; add=false plans no additions.
+func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID string, exchange banexg.BanExchange,
+	all banexg.MarketMap, add bool) venueCompletion {
 	info := exchange.Info()
 	symbols := make([]string, 0, len(all))
 	for symbol := range all {
 		symbols = append(symbols, symbol)
 	}
 	slices.Sort(symbols)
-	var adds, fills []*orm.Instrument
-	var aliases []*orm.SymbolAlias
+	var plan venueCompletion
 	for _, symbol := range symbols {
 		want, insErr := orm.NewInstrument(venueID, info, all[symbol])
 		if insErr != nil || !market.Accepts(want.Asset, want.Kind, want.Quote, want.Settle) {
@@ -70,7 +84,7 @@ func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.Mar
 		}
 		if cur == nil {
 			if add {
-				adds = append(adds, want)
+				plan.adds = append(plan.adds, want)
 			}
 			continue
 		}
@@ -86,8 +100,8 @@ func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.Mar
 				zap.Int32("sid", cur.ID), zap.String("key", merged.Key()), zap.Int32("owner", other.ID))
 			continue
 		}
-		fills = append(fills, merged)
-		aliases = append(aliases, &orm.SymbolAlias{Sid: cur.ID, Source: venueID, RawID: want.Symbol})
+		plan.fills = append(plan.fills, merged)
+		plan.aliases = append(plan.aliases, &orm.SymbolAlias{Sid: cur.ID, Source: venueID, RawID: want.Symbol})
 	}
 	stored := s.ListVenue(venueID)
 	sids := make([]int32, 0, len(stored))
@@ -104,34 +118,40 @@ func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.Mar
 		if next == nil || !market.Accepts(next.Asset, next.Kind, next.Quote, next.Settle) {
 			continue
 		}
-		fills = append(fills, next)
+		plan.fills = append(plan.fills, next)
 	}
+	return plan
+}
+
+// executeVenueCompletion writes a venueCompletion: additions first, then the fills of rows the stored master
+// holds (an instrument a runtime cached without storing it is not created here) and the aliases.
+func (s *Catalog) executeVenueCompletion(ctx context.Context, label, venueID string, plan venueCompletion,
+	report *MarketSyncReport) *errs.Error {
 	added, completed := 0, 0
-	if len(adds) > 0 {
+	if len(plan.adds) > 0 {
 		maxSID := s.MaxSID()
-		if err := s.EnsureVenueInstruments(ctx, venueID, adds); err != nil {
+		if err := s.EnsureVenueInstruments(ctx, venueID, plan.adds); err != nil {
 			return err
 		}
-		for _, item := range adds {
+		for _, item := range plan.adds {
 			if item.ID > maxSID {
 				added++
 			}
 		}
 		report.Added += added
 	}
-	if len(fills) > 0 {
+	aliases := plan.aliases
+	if len(plan.fills) > 0 {
 		q, conn, err := s.Conn(ctx)
 		if err != nil {
 			return err
 		}
 		defer conn.Release()
-		// only rows the master holds get a version: an instrument a runtime cached without storing it is not
-		// created here
 		stored, readErr := storedVenueSIDs(ctx, q, venueID)
 		if readErr != nil {
 			return storage.NewDbErr(core.ErrDbReadFail, readErr)
 		}
-		fills = slices.DeleteFunc(fills, func(item *orm.Instrument) bool { return !stored[item.ID] })
+		fills := slices.DeleteFunc(plan.fills, func(item *orm.Instrument) bool { return !stored[item.ID] })
 		aliases = slices.DeleteFunc(aliases, func(a *orm.SymbolAlias) bool { return !stored[a.Sid] })
 		var saveErr error
 		completed, saveErr = NewCatalogQueries(On(q).WithSeriesCatalog(s), s).SaveInstruments(ctx, fills)
@@ -145,7 +165,7 @@ func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.Mar
 	}
 	if added > 0 || completed > 0 {
 		report.Persisted = true
-		log.Info("instrument master completed", zap.String("market", market.Label), zap.String("venue", venueID),
+		log.Info("instrument master completed", zap.String("market", label), zap.String("venue", venueID),
 			zap.Int("added", added), zap.Int("completed", completed))
 	}
 	return nil

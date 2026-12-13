@@ -190,14 +190,6 @@ func (s *Storage) TryLockTableWrite(table string) (func(), bool, error) {
 	return s.TableLocks().TryWrite(table, logLockReleaseErr(table))
 }
 
-func (q *Queries) LockCompactTableRead(table string) func() {
-	unlock, err := q.Store.LockCompactTableRead(context.Background(), table)
-	if err != nil {
-		panic(fmt.Errorf("acquire shared compact lease for %s: %w", table, err))
-	}
-	return unlock
-}
-
 // lockVersionedTableProcess serializes a metadata writer with table replacement and other processes: it takes
 // the exclusive lease of table at root (the allocator's shared coordination root for SID-carrying tables). The
 // in-process table lock stays shared because the writer appends a new WAL version rather than replacing the table.

@@ -92,7 +92,7 @@ func TestStratRun(t *testing.T) {
 	}
 	accJobs := make(map[string]map[string]*strat.StratJob)
 	envs := make(map[string]*ta.BarEnv)
-	if err = download.EnsureCurSymbolsWithRuntimeConfig(symbols, exchange, pairs, nil, "", nil); err != nil {
+	if err = download.EnsureCurSymbolsWithRuntimeConfig(context.Background(), symbols, exchange, pairs, nil, "", nil); err != nil {
 		panic(err)
 	}
 	for _, symbol := range pairs {

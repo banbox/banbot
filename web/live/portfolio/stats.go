@@ -130,7 +130,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 			return nil, err
 		}
 		defer conn.Close()
-		orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+		orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
 			TaskID:      taskId,
 			Status:      2, // 已完成状态
 			CloseAfter:  nowMS - common.TradingDayLookbackMS,
@@ -196,7 +196,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	}
 	defer conn.Close()
 	taskId := h.TaskID(acc)
-	orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+	orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
 		TaskID: taskId,
 	})
 	if err != nil {
@@ -460,7 +460,7 @@ func (h *Portfolio) groupStaWindow(data groupStatsIn) (startMS, endMS int64, err
 	return startMS, endMS, nil
 }
 
-func (h *Portfolio) groupStaCore(_ context.Context, acc string, data groupStatsIn) (op.Page[*GroupSta], error) {
+func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStatsIn) (op.Page[*GroupSta], error) {
 	startMS, endMS, windowErr := h.groupStaWindow(data)
 	if windowErr != nil {
 		return op.Page[*GroupSta]{}, windowErr
@@ -475,7 +475,7 @@ func (h *Portfolio) groupStaCore(_ context.Context, acc string, data groupStatsI
 	if data.Symbol != "" {
 		symbols = strings.Split(data.Symbol, ",")
 	}
-	orders, err := sess.GetOrders(ormo.GetOrdersArgs{
+	orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
 		TaskID:      taskId,
 		Strategy:    data.Strategy,
 		Pairs:       symbols,

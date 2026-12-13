@@ -409,25 +409,6 @@ func isTransientDBConnError(err_ error) bool {
 	return false
 }
 
-func NewDbErr(code int, err_ error) *errs.Error {
-	if isTransientDBConnError(err_) {
-		return errs.New(core.ErrDbConnFail, err_)
-	}
-	var opErr *net.OpError
-	var pgErr *pgconn.ConnectError
-	if errors.As(err_, &opErr) {
-		if strings.Contains(opErr.Err.Error(), "connection reset") {
-			return errs.New(core.ErrDbConnFail, err_)
-		}
-	} else if errors.As(err_, &pgErr) {
-		var errMsg = pgErr.Error()
-		if strings.Contains(errMsg, "SQLSTATE 3D000") {
-			return errs.NewMsg(core.ErrDbConnFail, "db not exist")
-		}
-	}
-	return errs.New(code, err_)
-}
-
 type qdbPartitionRepair struct {
 	Table     string
 	Partition string

@@ -102,7 +102,7 @@ func (u *Universe) Select(deps *FilterContext, timeMS int64) (*Production, *errs
 		if symbols, _, err = selectExplicit(deps, symbols, timeMS); err != nil {
 			return nil, err
 		}
-	} else if err = download.EnsureCurSymbolsWithRuntimeConfig(deps.Symbols, deps.Exchange, symbols, deps.ConfigView(), deps.DataDir(), deps.Core); err != nil {
+	} else if err = download.EnsureCurSymbolsWithRuntimeConfig(deps.Context(), deps.Symbols, deps.Exchange, symbols, deps.ConfigView(), deps.DataDir(), deps.Core); err != nil {
 		return nil, err
 	}
 	if u.rank != nil {

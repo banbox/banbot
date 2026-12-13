@@ -46,7 +46,7 @@ func realDBRuleHistory(t *testing.T, storage *ormStorage.Storage, dataDir string
 	c, cq := newCatalog()
 	base := ormtest.HistPerp(ormtest.UtcMS(2026, 1, 1), 100, 0.001)
 	base.ID, base.Ver, base.Scope = 0, 0, scope
-	if err := c.EnsureInstruments([]*orm.Instrument{base}); err != nil {
+	if err := c.EnsureInstruments(context.Background(), []*orm.Instrument{base}); err != nil {
 		t.Fatalf("EnsureInstruments: %v", err)
 	}
 	stored := c.Get(scope, base.Symbol)

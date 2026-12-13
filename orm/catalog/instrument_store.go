@@ -2,16 +2,13 @@ package catalog
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -222,7 +219,7 @@ func questInstrumentsVisible(ctx context.Context, q *storage.Queries, expected [
 		for _, row := range expected {
 			item, err := questInstrumentBySID(ctx, q, row.ID)
 			if err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
+				if storage.IsNotFound(err) {
 					return false, nil
 				}
 				return false, err
@@ -240,7 +237,7 @@ func waitForQuestInstrumentVisible(ctx context.Context, q *storage.Queries, sid 
 	ok, err := q.WaitRead(ctx, func() (bool, error) {
 		got, err := questInstrumentBySID(ctx, q, sid)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if storage.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
@@ -252,7 +249,7 @@ func waitForQuestInstrumentVisible(ctx context.Context, q *storage.Queries, sid 
 		return nil, err
 	}
 	if !ok {
-		return nil, errs.NewMsg(core.ErrDbReadFail, "questdb row not visible before timeout: table=instrument_q sid=%d", sid)
+		return nil, orm.NotVisibleError("questdb row not visible before timeout: table=instrument_q sid=%d", sid)
 	}
 	return item, nil
 }
@@ -260,13 +257,13 @@ func waitForQuestInstrumentVisible(ctx context.Context, q *storage.Queries, sid 
 func waitForQuestInstrumentTimestampVisible(ctx context.Context, q *storage.Queries, sid int32, want time.Time) error {
 	return storage.WaitForQuestTimestampVisible(ctx, q, `SELECT max(ts) FROM instrument_q WHERE sid = $1`, []any{sid}, want,
 		func() error {
-			return errs.NewMsg(core.ErrDbReadFail, "questdb row version not visible before timeout: table=instrument_q sid=%d", sid)
+			return orm.NotVisibleError("questdb row version not visible before timeout: table=instrument_q sid=%d", sid)
 		})
 }
 
 func (q Store) pgInstrumentBySID(ctx context.Context, sid int32) (*orm.Instrument, error) {
 	item, err := orm.ScanInstrument(q.DB.QueryRow(ctx, `SELECT `+orm.InstrumentColumns+` FROM instrument WHERE sid = $1`, sid))
-	if errors.Is(err, pgx.ErrNoRows) {
+	if storage.IsNotFound(err) {
 		return nil, nil
 	}
 	return item, err

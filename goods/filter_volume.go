@@ -97,7 +97,7 @@ func (f *VolumePairFilter) Produce(deps *FilterContext, timeMS int64) (*Producti
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for volume pair producer")
 	}
 	pairs := volumeMarketSymbols(deps, exchange, cfg)
-	if err := ormDownload.EnsureCurSymbolsWithRuntimeConfig(state, exchange, pairs, cfg, deps.DataDir(), deps.Core); err != nil {
+	if err := ormDownload.EnsureCurSymbolsWithRuntimeConfig(deps.Context(), state, exchange, pairs, cfg, deps.DataDir(), deps.Core); err != nil {
 		return nil, err
 	}
 	ranked, err := f.filter(deps, pairs, timeMS)

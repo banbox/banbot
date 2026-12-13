@@ -223,7 +223,7 @@ func (q Store) SaveFinReports(ctx context.Context, statement string, sid int32, 
 func (q Store) awaitFinRow(ctx context.Context, table string, row *FinRow) error {
 	return q.Backend().AwaitRow(ctx, q.Queries, table, "sid = $1 AND ts = $2 AND period_end = $3 AND period = $4",
 		[]any{row.Sid, time.UnixMilli(row.PubMS).UTC(), row.PeriodEnd, row.Period}, func() error {
-			return errs.NewMsg(core.ErrDbReadFail, "questdb fundamentals row not visible before timeout: table=%s sid=%d ts=%d period_end=%d",
+			return orm.NotVisibleError("questdb fundamentals row not visible before timeout: table=%s sid=%d ts=%d period_end=%d",
 				table, row.Sid, row.PubMS, row.PeriodEnd)
 		})
 }

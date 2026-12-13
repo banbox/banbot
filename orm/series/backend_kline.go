@@ -191,7 +191,7 @@ type SRangeOps interface {
 	BarTableRanges(ctx context.Context, q *storage.Queries, sids []int32, table, tf string) map[int32][2]int64
 
 	// SRangeLock holds off the replacement of the coverage table while the caller reads it.
-	SRangeLock(q *storage.Queries) func()
+	SRangeLock(ctx context.Context, q *storage.Queries) (func(), error)
 	// SRangeWritten reports that this process wrote coverage for (sid, table, tf) that a read may not show yet.
 	SRangeWritten(q *storage.Queries, sid int32, table, tf string) bool
 	// RepairMissingPartition repairs a table whose partition vanished and reports whether it did; err is the

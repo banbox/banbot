@@ -1,6 +1,7 @@
 package download
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -41,7 +42,7 @@ func TestSymbolStateGetExSymbolCurRequiresIdentity(t *testing.T) {
 	if got, err := missing.Resolve("ETH/USDT"); err == nil || err.Code != core.ErrBadConfig || got != nil {
 		t.Fatalf("nil state lookup = %+v, err=%v, want ErrBadConfig", got, err)
 	}
-	if err := EnsureCurSymbolsWithRuntimeConfig(nil, nil, []string{"ETH/USDT"}, &config.Config{}, "", &core.State{}); err == nil || err.Code != core.ErrRunTime {
+	if err := EnsureCurSymbolsWithRuntimeConfig(context.Background(), nil, nil, []string{"ETH/USDT"}, &config.Config{}, "", &core.State{}); err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("nil state ensure error = %v, want ErrRunTime", err)
 	}
 

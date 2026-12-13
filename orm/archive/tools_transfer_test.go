@@ -61,7 +61,7 @@ func TestTransferImportFailureDoesNotHangWorkers(t *testing.T) {
 	}
 	done := make(chan bool, 1)
 	go func() {
-		e := ImportDataWithDeps(dir, 1, KDataTransferDeps{Storage: &ormStorage.Storage{}, Symbols: symbols, KlineOptions: &ormStorage.KlineRuntimeOptions{}}, nil)
+		e := ImportDataWithDeps(dir, 1, KDataTransferDeps{Context: context.Background(), Storage: &ormStorage.Storage{}, Symbols: symbols, KlineOptions: &ormStorage.KlineRuntimeOptions{}}, nil)
 		done <- e != nil && strings.Contains(e.Error(), "storage pool is not configured")
 	}()
 	select {
@@ -153,7 +153,7 @@ func TestTransferRejectsEmptyOrUnfinishedBeforeMutation(t *testing.T) {
 			}
 			f.Close()
 			os.WriteFile(filepath.Join(dir, "kline1.dat"), nil, 0600)
-			e := ImportDataWithDeps(dir, 1, KDataTransferDeps{Storage: &ormStorage.Storage{}, Symbols: catalog.NewCatalog(), KlineOptions: &ormStorage.KlineRuntimeOptions{}}, nil)
+			e := ImportDataWithDeps(dir, 1, KDataTransferDeps{Context: context.Background(), Storage: &ormStorage.Storage{}, Symbols: catalog.NewCatalog(), KlineOptions: &ormStorage.KlineRuntimeOptions{}}, nil)
 			if e == nil || strings.Contains(e.Error(), "storage pool") {
 				t.Fatalf("invalid archive reached target storage: %v", e)
 			}

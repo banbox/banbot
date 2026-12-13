@@ -33,7 +33,10 @@ type ListSeriesRangeSummariesArgs struct {
 }
 
 func (q Store) ListSeriesRangeSummaries(ctx context.Context, args ListSeriesRangeSummariesArgs) ([]*orm.SeriesRangeSummary, int64, *errs.Error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return nil, 0, storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	defer unlock()
 	where, params := buildSeriesRangeSummaryWhere(args)
 	fromSQL := q.SeriesBackend().SRangeSummaryFrom(args, where)
@@ -115,7 +118,10 @@ func (q Store) FindSRanges(ctx context.Context, args FindSRangesArgs) ([]*orm.SR
 	if args.Sid == 0 {
 		return nil, 0, errs.NewMsg(core.ErrDbReadFail, "sid is required")
 	}
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return nil, 0, storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	defer unlock()
 
 	var whereParts []string
@@ -186,7 +192,10 @@ ORDER BY start_ms DESC`, keyWhereClause, whereClause)
 }
 
 func (q Store) ListSRangesBySid(ctx context.Context, sid int32) ([]*orm.SRange, error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return nil, lockErr
+	}
 	defer unlock()
 	rows, err := q.DB.Query(ctx, q.SeriesBackend().SRangesBySidSQL(), sid)
 	if err != nil {

@@ -2,7 +2,6 @@ package series
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -18,7 +17,6 @@ import (
 	"github.com/banbox/banexg/log"
 
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 )
 
@@ -127,7 +125,10 @@ func (q Store) clearBarEnrichGap(ctx context.Context, sid int32, timeFrame, kind
 // questBarEnrichGapState reads the PERSISTED gap records (not the in-process overlay) of [startMS, stopMS) and
 // reports whether the whole range is a pending gap (pending) and whether none of it is (clear).
 func QuestBarEnrichGapState(ctx context.Context, q *storage.Queries, sid int32, timeFrame, kind string, startMS, stopMS int64) (pending, clear bool, err error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return false, false, lockErr
+	}
 	defer unlock()
 	spans, err := On(q).loadSRangesSpansFromDB(ctx, sid, BarEnrichGapTable(kind), timeFrame, startMS, stopMS)
 	if err != nil {
@@ -158,7 +159,7 @@ func confirmBarEnrichGapQuest(ctx context.Context, q *storage.Queries, sid int32
 	ok, err := q.WaitGrace(ctx, func() (bool, error) {
 		isPending, isClear, err := QuestBarEnrichGapState(ctx, q, sid, timeFrame, kind, startMS, stopMS)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if storage.IsNotFound(err) {
 				return false, nil
 			}
 			return false, err
@@ -172,7 +173,7 @@ func confirmBarEnrichGapQuest(ctx context.Context, q *storage.Queries, sid int32
 		return storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	if !ok {
-		return errs.NewMsg(core.ErrTimeout,
+		return orm.NotVisibleTimeoutErr(
 			"questdb bar enrichment gap not visible before timeout: sid=%d timeframe=%s kind=%s start=%d end=%d pending=%v",
 			sid, timeFrame, kind, startMS, stopMS, pending)
 	}
@@ -294,7 +295,10 @@ func derivedBarTimeframes(cal *calendar.Calendar, timeFrame string) []*orm.Kline
 func (q Store) BarEnrichGapTimeframes(ctx context.Context, sid int32, kind string) ([]string, *errs.Error) {
 	table := BarEnrichGapTable(kind)
 	sqlText := q.SeriesBackend().GapTimeframesSQL()
-	unlock := q.SeriesBackend().SRangeLock(q.Queries)
+	unlock, lockErr := q.SeriesBackend().SRangeLock(ctx, q.Queries)
+	if lockErr != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	seen := map[string]bool{}
 	rows, err := q.DB.Query(ctx, sqlText, sid, table)
 	if err == nil {

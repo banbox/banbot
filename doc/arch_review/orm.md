@@ -15,9 +15,9 @@
 | ORM-7 | 已完成 | W1-ORM | derive opcode 化 |
 | ORM-8 | 已完成 | W3-BACKEND、W3-ENV | 后缀函数收敛 |
 | ORM-9 | 部分完成 | W2-ORM、W4-ORM | 锁表/srangesCache/insKlineLocks/SQLite 池入 `Storage`；orm 树仍有约 12 项登记在 globals 白名单 |
-| ORM-10 | 部分完成 | W7-ORMPKG；W9-ORMKIT 进行中 | 随拆包缩小；WAL 敏感长函数需在保留规则与回归测试前提下拆分，W9-ORMKIT 处理 |
+| ORM-10 | 已完成（orm 树） | W7-ORMPKG；W9-ORMKIT；W10-ORMFIN | 长函数按计划→执行拆分并带回归测试；W10-ORMFIN 补 `syncMarketVenue`/`completeVenueMaster`/订单落库的计划函数与表驱动测试、`awaitPeer` 脚本化轮询测试，`downOHLCV2DBRangeWithOptions` 降到 60 行内；orm 内剩余 >60 行函数（`syncMembership`、`SyncFinReports` 等）无 WAL 敏感写后读语义，不在复杂度门禁内 |
 | ORM-11 | 已完成 | W4-ORM | `orm/sqlitex`，ormo/ormu 不再依赖 orm |
-| ORM-12 | 部分完成 | W8-XC7（非 orm 部分）；W9-ORMKIT 进行中 | `%w` 与 ctx 透传在 orm 外完成；`*DBError` 错误码类型未引入；orm 树仍有 3 处 errorf 白名单项 |
+| ORM-12 | 基本完成 | W8-XC7；W9-ORMKIT；W10-ORMFIN | 引入 `orm.DBError{Kind,Code,Op,Retry,Err}` 与 `orm.ErrNotFound/ErrConflict/ErrNotVisible/ErrSchema/ErrCanceled/ErrBackend` 哨兵，Backend 层 `ClassifyError` 映射 PG/QuestDB 驱动错误，调用方改用 `errors.Is/As` 与 `storage.IsNotFound` 等；遗留：orm 内仍有少量 `ctx == nil` 防御分支与 nil 接收者判断（行为性质的清理，未随本项改动）；orm 的 ctxbg 允许表降为 3 项（`InOutOrder.Save`、`Calendars` 惰性加载、无 core 的 `downloadContext` 兜底） |
 | ORM-13 | 已完成 | W3-BACKEND、W4-ORM | `VersionedTable` 覆盖 corp_action/membership/calendar/fin/adj/instrument 别名/rule_history |
 
 范围：`orm/`（非测试 43k 行，约 100 个源文件，全部在单个 `package orm`；测试 39.6k 行）、`orm/ormo`（6.8k）、`orm/ormu`（0.5k）、`derive/`（1.4k）。

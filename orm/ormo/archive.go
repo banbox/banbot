@@ -33,7 +33,7 @@ func (s *OrderState) ArchiveOrder(ctx context.Context, od *InOutOrder, key strin
 		return 0, err
 	}
 	defer conn.Close()
-	existing, err := sess.GetOrdersContext(ctx, GetOrdersArgs{
+	existing, err := sess.GetOrders(ctx, GetOrdersArgs{
 		TaskID: od.TaskID, Status: 2, Strategy: od.Strategy, Pairs: []string{od.Symbol},
 		CloseAfter: od.ExitAt - 1, CloseBefore: od.ExitAt + 1,
 	})

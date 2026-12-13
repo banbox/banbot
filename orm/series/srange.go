@@ -340,7 +340,10 @@ func (q Store) ListSRanges(ctx context.Context, sid int32, table, timeframe stri
 }
 
 func (q Store) listSRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64) ([]*orm.SRange, error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return nil, lockErr
+	}
 	defer unlock()
 	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
 	if err != nil {
@@ -526,7 +529,10 @@ func (q Store) applySRangeSpans(ctx context.Context, sid int32, table, timeframe
 }
 
 func (q Store) updateSRangesWithHolesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, holes []orm.MSRange) error {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return lockErr
+	}
 	defer unlock()
 
 	// Sort holes ascending by Start so the cur-pointer sweep of the plan is correct.
@@ -622,7 +628,10 @@ func planSRangesUpdate(startMs, stopMs int64, hasData bool, spans []srangeSpan) 
 }
 
 func (q Store) updateSRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, hasData bool) error {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return lockErr
+	}
 	defer unlock()
 
 	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
