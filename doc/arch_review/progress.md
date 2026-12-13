@@ -218,7 +218,7 @@
 | W10-FACTORLIVE | 因子引擎 Live 与回放共用同一回合步进核（Live=推送源+屏障），消除两套循环；逐位一致（parity/摘要/opt repro） | FAC-4(续) | 已合并 | refactor/w10-factorlive；`factor/runner/step.go` `roundStep` 回合步进核，回放/实盘共用；基准持平，allocs 不增 |
 | W10-ORDERSTATE | execution/store：OrderState 事件改紧凑二进制、单笔 fill 的 SQL 语句数下降（合并/预编译/批量写派生行）；保持先落库后发送与恢复语义 | EXE-11(续) | 进行中 | |
 | W10-FENCEFLAKE | `TestHubPortParityFencedWriterFailsClosed` 在 bridge 上 60 次失败 2 次（`want one owner refusal, got 2`，stale/next 两个子用例），根因修复 + 回归测试 | 缺陷 | 已合并 | refactor/w10-fenceflake 1cad13e8；测试夹具问题非产品缺陷：`SyncSend`（仅测试使用）下后台 sendLoop 仍按 250ms 重发被拒的冻结命令；`SyncSend` 现关闭后台重发，确定性回归测试；生产路径按命令退避，围栏写者仍失败关闭 |
-| W10-WEBFIN | WEB-5 live `wrapAccount` 默认拒绝逐项复核、WEB-12 剩余手写 handler 迁入 Operation、WEB-3 web/dev 收到 ≤5k 行 | WEB-3/5/12(续) | 进行中 | |
+| W10-WEBFIN | WEB-5 live `wrapAccount` 默认拒绝逐项复核、WEB-12 剩余手写 handler 迁入 Operation、WEB-3 web/dev 收到 ≤5k 行 | WEB-3/5/12(续) | 进行中 | 待合并 | refactor/w10-webfin；`web/dev` 非测试代码 8141 → 约 4050 行（每包 ≤1000、全树 ≤5000，守护测试已收紧）；业务迁入 `web/workspace/{btops,devapi,devws,httpguard,access,…}`；`VerifyArg` 删除，文件/HTML 流式路由改 `op.Reply` 操作；`op.Fiber` 对未给 Principal 的 >Read 操作挂载即 panic，dev 路由统一 `base.OwnerPrincipal`；live/dev 逐路由审计测试与 doc/project/08 审计表；审计修复：CSV 上传需登录与写角色 
 | W10-LIFECYCLE | FND-12 独立 `PlanJob`（检查/规划不再复用 `StratJob`）；FND-13 统一 `internal/lifecycle` 与 `core.State.OnExit` 为一套关闭钩子 | FND-12/13(续) | 进行中 | |
 | W10-FACCFG | FAC-4 收尾：runner `Config` 拆为按阶段的子结构（input/policy/account/output）；FAC-13：同义 finite/统计小函数合并到 `stats` | FAC-4/13(续) | 进行中 | |
 | W10-BIZFIN | BIZ-12 `live` 包（外壳+cron+scriptsignal）并入 runtime/合适归属后删除；BIZ-6 `biz/orders`、`biz/trader`、`control` 剩余进程级互斥/池收进实例 | BIZ-6/12(续) | 进行中 | |

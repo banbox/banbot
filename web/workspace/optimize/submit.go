@@ -71,9 +71,9 @@ func ListPage(ctx context.Context, qu *ormu.Queries, cursor string, limit int) (
 	if err != nil {
 		return op.Page[Task]{}, err
 	}
-	rows, err := qu.FindTasks(ctx, ormu.FindTasksParams{Mode: Mode, MaxID: maxID, Limit: int64(limit) + 1})
-	if err != nil {
-		return op.Page[Task]{}, err
+	rows, findErr := qu.FindTasks(ctx, ormu.FindTasksParams{Mode: Mode, MaxID: maxID, Limit: int64(limit) + 1})
+	if findErr != nil {
+		return op.Page[Task]{}, findErr
 	}
 	views := make([]Task, 0, len(rows))
 	for _, row := range rows {
