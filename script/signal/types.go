@@ -6,7 +6,7 @@
 //
 // The package depends only on the script contract and small interfaces, so the
 // live wiring (data, notifications, remote commands) stays in package live.
-package scriptsignal
+package signal
 
 import (
 	"context"

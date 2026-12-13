@@ -7,11 +7,6 @@ banio: banServer  # mutated
 banio: tipRetryTimes  # map,mutated
 banio: tipRetryTimesLock  # mutated
 
-biz/orders: hubSystemInfoKeys  # map
-
-biz/trader: openSnapshotPool  # sync.Pool,mutated
-biz/trader: runtimeDepsBindMu  # sync.Mutex,mutated
-
 calendar: kindBits  # map
 
 cli: commandRegistryMu  # sync.RWMutex,mutated
@@ -28,9 +23,6 @@ config: systemProxyOnce  # sync.Once,mutated
 config: systemProxyURL  # mutated
 config: venueCredsCache  # map,mutated
 config: venueCredsLock  # sync.Mutex,mutated
-
-control: notificationTestBatch  # sync.Mutex,mutated
-control: remoteAuditFileMu  # sync.Mutex,mutated
 
 core: OdTypeMap  # map
 core: WsSubMap  # map

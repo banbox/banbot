@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"sync"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -12,8 +11,6 @@ import (
 )
 
 const RemoteActionTestNotifications = "test_notifications"
-
-var notificationTestBatch sync.Mutex
 
 // TestNotifications dispatches a settings-page test through the remote
 // command service with a fixed payload and a required idempotency key.
@@ -31,10 +28,10 @@ func (s *RemoteCommandService) runNotificationTest(cmd RemoteCommand) (*RemoteCo
 	if cmd.Source != RemoteSourceWeb || cmd.notificationContext == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "notification tests require the web settings command")
 	}
-	if !notificationTestBatch.TryLock() {
+	if !s.notifyTestBatch.TryLock() {
 		return nil, errs.NewMsg(core.ErrOutOfResource, "another notification test is in progress")
 	}
-	defer notificationTestBatch.Unlock()
+	defer s.notifyTestBatch.Unlock()
 
 	var cfg *config.Config
 	if s.Deps != nil {

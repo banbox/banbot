@@ -1,4 +1,4 @@
-package live
+package runtime
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	dataspider "github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/internal/lifecycle"
+	life "github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banexg/errs"
 )
@@ -33,8 +33,8 @@ type LiveShell struct {
 	shutdownStarted           bool
 	nowMSFn                   func() int64
 	dashboardLifecycleAccount string
-	dashboardLifecycleJournal *lifecycle.Journal
-	dashboardLifecycleOwner   func(context.Context) *lifecycle.Snapshot
+	dashboardLifecycleJournal *life.Journal
+	dashboardLifecycleOwner   func(context.Context) *life.Snapshot
 }
 
 // ShellStartupFunc is invoked by the entries once the trader exists and
@@ -56,13 +56,13 @@ type runtimeShutdownLifecycle struct {
 }
 
 // SetDashboardLifecycle binds the read-only account timeline before StartWebAPI.
-func (t *LiveShell) SetDashboardLifecycle(account string, journal *lifecycle.Journal, owner func(context.Context) *lifecycle.Snapshot) {
+func (t *LiveShell) SetDashboardLifecycle(account string, journal *life.Journal, owner func(context.Context) *life.Snapshot) {
 	t.dashboardLifecycleAccount = account
 	t.dashboardLifecycleJournal = journal
 	t.dashboardLifecycleOwner = owner
 }
 
-func (l *runtimeShutdownLifecycle) DashboardLifecycle(account string) (*lifecycle.Journal, func(context.Context) *lifecycle.Snapshot) {
+func (l *runtimeShutdownLifecycle) DashboardLifecycle(account string) (*life.Journal, func(context.Context) *life.Snapshot) {
 	t := l.owner
 	if account != t.dashboardLifecycleAccount {
 		return nil, nil

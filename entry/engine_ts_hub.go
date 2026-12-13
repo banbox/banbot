@@ -16,7 +16,6 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/log"
@@ -57,7 +56,7 @@ func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
 }
 
 // runTimeSeriesHubAccount runs one Hub-owned time-series robot: assemble the launch, start it, run the loop.
-func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, client *hub.HubClient, startup live.ShellStartupFunc) (result error) {
+func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, client *hub.HubClient, startup runtimepkg.ShellStartupFunc) (result error) {
 	journal := s.openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	robot, err := s.timeSeriesHubRobot(ctx, snapshot, c, &binding, client, journal, startup)
@@ -82,7 +81,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 // timeSeriesHubRobot assembles the launch of a Hub time-series robot: public market data and the Hub order
 // bridge only. The SDK has public capabilities only; private account lifecycle stays behind the Hub socket, so no
 // SharedExecution owner is created.
-func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, client *hub.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc) (LiveRobot, error) {
+func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, client *hub.HubClient, journal *lifecycle.Journal, startup runtimepkg.ShellStartupFunc) (LiveRobot, error) {
 	bridge, err := robotTSHubBridge(snapshot, *binding, client)
 	if err != nil {
 		return LiveRobot{}, err

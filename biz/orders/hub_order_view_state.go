@@ -18,32 +18,18 @@ type hubInfoWrite struct {
 	Deleted bool
 }
 
-// hubSystemInfoKeys are written by the projection or the order engine itself;
-// a strategy value never replaces them.
-var hubSystemInfoKeys = map[string]bool{
-	"exit_tags":                true,
-	ormo.OdInfoArchiveKey:      true,
-	ormo.OdInfoLegalCost:       true,
-	ormo.OdInfoStopAfter:       true,
-	ormo.OdInfoStopBars:        true,
-	ormo.OdInfoStopLoss:        true,
-	ormo.OdInfoCallbackPct:     true,
-	ormo.OdInfoActivePrice:     true,
-	ormo.OdInfoTrailingBest:    true,
-	ormo.OdInfoTrailingID:      true,
-	ormo.OdInfoLocalTrailing:   true,
-	ormo.OdInfoTakeProfit:      true,
-	ormo.OdInfoTakeProfits:     true,
-	ormo.OdInfoOCOGroup:        true,
-	ormo.OdInfoLocalStopLoss:   true,
-	ormo.OdInfoLocalTakeProfit: true,
-	ormo.OdInfoClientID:        true,
-	ormo.OdInfoRetry:           true,
-	ormo.OdInfoSLTP:            true,
-}
-
+// hubSystemInfoKey reports whether an order info key is written by the projection or the order engine itself;
+// a strategy value never replaces it.
 func hubSystemInfoKey(key string) bool {
-	return hubSystemInfoKeys[key] || strings.HasPrefix(key, "shared_")
+	switch key {
+	case "exit_tags",
+		ormo.OdInfoArchiveKey, ormo.OdInfoLegalCost, ormo.OdInfoStopAfter, ormo.OdInfoStopBars, ormo.OdInfoStopLoss,
+		ormo.OdInfoCallbackPct, ormo.OdInfoActivePrice, ormo.OdInfoTrailingBest, ormo.OdInfoTrailingID,
+		ormo.OdInfoLocalTrailing, ormo.OdInfoTakeProfit, ormo.OdInfoTakeProfits, ormo.OdInfoOCOGroup,
+		ormo.OdInfoLocalStopLoss, ormo.OdInfoLocalTakeProfit, ormo.OdInfoClientID, ormo.OdInfoRetry, ormo.OdInfoSLTP:
+		return true
+	}
+	return strings.HasPrefix(key, "shared_")
 }
 
 // infoHook returns the SetInfo observer installed on every view of one order.

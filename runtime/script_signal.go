@@ -1,4 +1,4 @@
-package live
+package runtime
 
 import (
 	"context"
@@ -15,12 +15,12 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/live/scriptsignal"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
+	scriptsignal "github.com/banbox/banbot/script/signal"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
