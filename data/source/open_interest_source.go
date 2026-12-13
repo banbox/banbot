@@ -3,14 +3,15 @@ package source
 import (
 	"context"
 	"fmt"
-	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
-	utils2 "github.com/banbox/banexg/utils"
 	"math"
 	"strings"
 	"sync"
 	"time"
+
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg"
+	utils2 "github.com/banbox/banexg/utils"
 )
 
 const builtinOpenInterestSourceVersion = "builtin-open-interest-v1"

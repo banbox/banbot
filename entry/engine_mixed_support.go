@@ -23,7 +23,9 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 )
@@ -89,7 +91,7 @@ func runMixedFactorConfigs(ctx context.Context, spec *config.Spec, configs []run
 	// in a back-test) before any runtime exists; every runtime then runs the common start-up sync
 	replayCore := core.NewStateWith(core.WithMode(core.ModeBacktest))
 	for _, venue := range markets.Venues() {
-		if _, loadErr := orm.LoadMarkets(nil, venue.Exchange(), false, orm.MarketLoadOf(snapshot, replayCore)); loadErr != nil {
+		if _, loadErr := ormCatalog.LoadMarkets(nil, venue.Exchange(), false, ormCatalog.MarketLoadOf(snapshot, replayCore)); loadErr != nil {
 			return nil, loadErr
 		}
 	}

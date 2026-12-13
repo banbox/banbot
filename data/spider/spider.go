@@ -15,6 +15,9 @@ import (
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -174,7 +177,7 @@ type Miner struct {
 	retryWaits   *btime.RetryWaits
 	lockBarState sync.Mutex
 	// syncMarkets replaces the catalog's SyncMarkets in tests
-	syncMarkets func(context.Context, *exgmarket.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
+	syncMarkets func(context.Context, *exgmarket.Markets, ormCatalog.MarketSyncOptions) ([]*ormCatalog.MarketSyncReport, *errs.Error)
 }
 
 type PairSubs struct {
@@ -405,7 +408,7 @@ type spiderStorage interface {
 type runtimeSpiderStorage struct{}
 
 func (runtimeSpiderStorage) Prepare(ctx context.Context, deps *data.RuntimeDeps) *errs.Error {
-	if err := orm.EnsureTimescaleCompressionWithStorage(ctx, deps.Storage); err != nil {
+	if err := ormSeries.EnsureTimescaleCompressionWithStorage(ctx, deps.Storage); err != nil {
 		return err
 	}
 	return purgeSpiderKlineUn(deps)
@@ -493,7 +496,7 @@ func (m *Miner) minerMarkets() *exgmarket.Markets {
 }
 
 // syncInstruments loads the venue's market table and refreshes the instrument master from it through the one
-// instrument sync path shared with live bots, back-tests and tools (orm.Catalog.SyncMarkets): instruments new to
+// instrument sync path shared with live bots, back-tests and tools (ormCatalog.Catalog.SyncMarkets): instruments new to
 // the master, changed facts, the venue's aliases, instruments the venue stopped listing and delist times that
 // went stale because the venue lists the symbol as tradable again. The spider is the long-running process that
 // owns a venue's public data, so it is the one that keeps the master current; a failure is logged and the
@@ -510,7 +513,7 @@ func (m *Miner) syncInstruments() {
 	if m.spider != nil && m.spider.ctx != nil {
 		ctx = m.spider.ctx
 	}
-	reports, err := syncMarkets(ctx, m.minerMarkets(), orm.MarketSyncOptions{
+	reports, err := syncMarkets(ctx, m.minerMarkets(), ormCatalog.MarketSyncOptions{
 		Config: m.Deps.CfgView(), DataDir: m.Deps.DataDirPath(), Core: m.Deps.Core,
 	})
 	if err != nil {
@@ -545,7 +548,7 @@ func (m *Miner) SubPairs(jobType string, pairs ...string) *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "spider miner requires a runtime symbol state")
 	}
 	// register the venue's markets as instruments (facts and the venue's aliases included)
-	if err := orm.EnsureCurSymbolsWithRuntimeConfig(m.Deps.Symbols, m.exchange, valids, m.Deps.CfgView(), m.Deps.DataDirPath(), m.Deps.Core); err != nil {
+	if err := download.EnsureCurSymbolsWithRuntimeConfig(m.Deps.Symbols, m.exchange, valids, m.Deps.CfgView(), m.Deps.DataDirPath(), m.Deps.Core); err != nil {
 		return err
 	}
 	if jobType == core.WsSubDepth {
@@ -841,7 +844,7 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF string) bool 
 					if exs == nil {
 						return errs.NewMsg(core.ErrInvalidSymbol, "symbol id %d is not owned by spider miner", sta.Sid)
 					}
-					rows := orm.KLinesToSeries(exs, curTF, bars, nil, false, true)
+					rows := ormSeries.KLinesToSeries(exs, curTF, bars, nil, false, true)
 					// There are completed k-lines, written to the database, and only then the message is broadcast
 					// 有已完成的k线，写入到数据库，然后才广播消息
 					m.spider.sidMu.Lock()
@@ -957,7 +960,7 @@ func purgeSpiderKlineUn(deps *data.RuntimeDeps) *errs.Error {
 		return err
 	}
 	defer conn.Release()
-	return sess.PurgeKlineUn()
+	return ormSeries.On(sess).PurgeKlineUn()
 }
 
 func (s *LiveSpider) getMiner(exgName, market string) *Miner {

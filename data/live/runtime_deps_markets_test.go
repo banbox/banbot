@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/data/spider"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 )
@@ -37,8 +38,8 @@ func testVenue(id, marketType string) *marketTestVenue {
 }
 
 // testMarketCatalog returns a catalog that holds the instruments and is bound to the markets.
-func testMarketCatalog(markets *exgmarket.Markets, instruments ...*orm.Instrument) *orm.Catalog {
-	symbols := orm.NewCatalog()
+func testMarketCatalog(markets *exgmarket.Markets, instruments ...*orm.Instrument) *ormCatalog.Catalog {
+	symbols := ormCatalog.NewCatalog()
 	if len(instruments) > 0 {
 		if err := symbols.SetInstruments(instruments); err != nil {
 			panic(err)
@@ -51,7 +52,7 @@ func testMarketCatalog(markets *exgmarket.Markets, instruments ...*orm.Instrumen
 type twoMarketFixture struct {
 	alpha, beta                *marketTestVenue
 	markets                    *exgmarket.Markets
-	symbols                    *orm.Catalog
+	symbols                    *ormCatalog.Catalog
 	deps                       *data.RuntimeDeps
 	alphaIns, betaIns, outside *orm.Instrument
 }

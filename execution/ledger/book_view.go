@@ -11,18 +11,15 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // FXRates converts between currencies. Rate returns how many units of to one unit of from is worth; ok is
 // false when the rate is not known. Implementations must not return a zero or guessed rate.
 type FXRates interface {
 	Rate(from, to string) (rate dnum.Dec, ok bool)
 }
 
-
 // FXTable is a fixed FXRates table keyed "FROM/TO". It answers a pair from its direct entry or from the
 // inverse entry, and identical currencies with 1.
 type FXTable map[string]dnum.Dec
-
 
 func (t FXTable) Rate(from, to string) (dnum.Dec, bool) {
 	if from == to {
@@ -37,22 +34,18 @@ func (t FXTable) Rate(from, to string) (dnum.Dec, bool) {
 	return dnum.Zero, false
 }
 
-
 // Marks supplies valuation prices. ok is false when an instrument has no usable price.
 type Marks interface {
 	Mark(instrument string) (price dnum.Dec, ok bool)
 }
 
-
 // MarkTable is a fixed Marks table.
 type MarkTable map[string]dnum.Dec
-
 
 func (t MarkTable) Mark(instrument string) (dnum.Dec, bool) {
 	p, ok := t[instrument]
 	return p, ok
 }
-
 
 // AccountValue is the account valued in its base currency.
 //
@@ -86,14 +79,11 @@ type AccountValue struct {
 	MissingMarks  []string // instrument ids
 }
 
-
 // Amount returns the equity and whether it is available.
 func (v AccountValue) Amount() (dnum.Dec, bool) { return v.Equity, v.Available }
 
-
 // ErrValueUnavailable is returned by helpers that need an available AccountValue.
 var ErrValueUnavailable = errors.New("execution: account value is unavailable (missing FX rate or mark)")
-
 
 // LiquidationDue reports whether the account's equity no longer covers the maintenance margin of its
 // margined positions. An account that only holds fully paid positions has no maintenance requirement and is
@@ -105,7 +95,6 @@ func (v AccountValue) LiquidationDue() (bool, error) {
 	return v.MaintMargin.IsPositive() && v.Equity.LessThan(v.MaintMargin), nil
 }
 
-
 // Value prices the whole account in the base currency. A Book that TrackMarks values it incrementally (see
 // book_valagg.go); any other Book prices every position, as ValueFull does.
 func (b *Book) Value(marks Marks, fx FXRates) (AccountValue, error) {
@@ -114,7 +103,6 @@ func (b *Book) Value(marks Marks, fx FXRates) (AccountValue, error) {
 	}
 	return b.ValueFull(marks, fx)
 }
-
 
 // ValueFull prices the whole account in the base currency from scratch: every held position is valued at its
 // mark. It is the reference the incremental Value is checked against.
@@ -205,7 +193,6 @@ func (b *Book) ValueFull(marks Marks, fx FXRates) (AccountValue, error) {
 	return v, nil
 }
 
-
 // addNonZero is a+b without the big-number work of adding a zero.
 func addNonZero(a, b dnum.Dec) dnum.Dec {
 	if b.IsZero() {
@@ -216,7 +203,6 @@ func addNonZero(a, b dnum.Dec) dnum.Dec {
 	}
 	return a.Add(b)
 }
-
 
 // ---- order entry ----
 
@@ -251,7 +237,6 @@ type OrderRequest struct {
 	AtMS int64
 }
 
-
 // OrderLeg is one venue order of a checked request.
 type OrderLeg struct {
 	// Send is the flag the order carries (rule.OffsetNone on one-way markets).
@@ -260,7 +245,6 @@ type OrderLeg struct {
 	Bucket rule.Offset
 	Steps  int64
 }
-
 
 // OrderPlan is an accepted request: the rounded quantity and price and the legs to send.
 type OrderPlan struct {
@@ -276,7 +260,6 @@ type OrderPlan struct {
 	// BucketsKnown is false when the rules do not say which bucket a reduction consumes.
 	BucketsKnown bool
 }
-
 
 // CheckOrder validates an order against the instrument's rule set and the ledger's position and cash, and
 // returns what to send. A refusal is an *OrderRejection with a stable code.
@@ -468,7 +451,6 @@ func (b *Book) CheckOrder(req OrderRequest) (OrderPlan, error) {
 	return plan, nil
 }
 
-
 // PlaceOrder checks a request and registers the working order with its reservations: the quantity of a
 // reduction is frozen in the position (so that concurrent reduce orders cannot oversell) and, with
 // CheckFunds, the cash of an opening order is frozen. Fills of the order release what they use; CloseOrder
@@ -524,7 +506,6 @@ func (b *Book) PlaceOrder(req OrderRequest) (OrderPlan, error) {
 	b.Commit()
 	return plan, nil
 }
-
 
 // CloseOrder ends a working order (filled, cancelled or rejected): its remaining reservations are released
 // and its fee state is final. Closing an unknown or closed order is a no-op.

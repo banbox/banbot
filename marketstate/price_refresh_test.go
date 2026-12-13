@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -23,7 +24,7 @@ func (exchange *priceTickerExchange) FetchTickers([]string, map[string]interface
 
 func TestPriceRefreshIsolationAndThrottle(t *testing.T) {
 	btc := &orm.Instrument{ID: 7, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := catalog.NewCatalogForVenue("binance")
 	if err := symbols.SetInstruments([]*orm.Instrument{btc}); err != nil {
 		t.Fatal(err)
 	}

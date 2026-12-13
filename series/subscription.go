@@ -5,7 +5,9 @@
 // nothing above them.
 package series
 
-import "github.com/banbox/banbot/orm"
+import (
+	"github.com/banbox/banbot/orm"
+)
 
 // DataSub is one data subscription of a strategy job: a series source of one
 // instrument at one timeframe, with its fields and warm-up depth.

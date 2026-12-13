@@ -2,8 +2,10 @@ package source
 
 import (
 	"context"
+
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,12 +28,12 @@ type Env interface {
 	// SourceCatalog is the catalog of data sources of the runtime.
 	SourceCatalog() *DataSourceCatalog
 	// Store is the storage of the runtime (nil when it has none).
-	Store() *orm.Storage
+	Store() *ormStorage.Storage
 	// HasClock reports whether the runtime carries its own clock.
 	HasClock() bool
 	// ReadSession opens a read session of the storage bound to the runtime's catalog, kline policy and the data
 	// venue of ins. The caller releases the connection.
-	ReadSession(ctx context.Context, ins *orm.Instrument) (*orm.Queries, *pgxpool.Conn, *errs.Error)
+	ReadSession(ctx context.Context, ins *orm.Instrument) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error)
 }
 
 // allowHistoryDownload is Env.HistoryDownloadAllowed of a possibly unbound source (false when unbound).

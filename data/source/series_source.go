@@ -11,6 +11,8 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/fin"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 )
@@ -48,7 +50,7 @@ func ResolveSourceSeriesInfo(src DataSource, timeFrame string) (*orm.SeriesInfo,
 		return nil, errs.NewMsg(core.ErrBadConfig, "data source is required")
 	}
 	baseInfo := src.Info()
-	if err := orm.ValidateSeriesInfo(baseInfo); err != nil {
+	if err := ormSeries.ValidateSeriesInfo(baseInfo); err != nil {
 		return nil, err
 	}
 	tf := strings.TrimSpace(timeFrame)
@@ -57,7 +59,7 @@ func ResolveSourceSeriesInfo(src DataSource, timeFrame string) (*orm.SeriesInfo,
 	}
 	if multi, ok := src.(TimeFrameSeriesSource); ok {
 		if tfInfo, supported := multi.SeriesInfoForTimeFrame(tf); supported && tfInfo != nil {
-			if err := orm.ValidateSeriesInfo(tfInfo); err != nil {
+			if err := ormSeries.ValidateSeriesInfo(tfInfo); err != nil {
 				return nil, err
 			}
 			return tfInfo, nil
@@ -140,7 +142,7 @@ type DataSourceStatus struct {
 
 type SeriesRuntime struct {
 	Catalog    *DataSourceCatalog
-	Repo       orm.SeriesRepo
+	Repo       ormSeries.SeriesRepo
 	Sink       DataSink
 	EnsureFunc func(ctx context.Context, plan *SeriesPlan) *errs.Error
 	ActivateFn func(ctx context.Context, subs []*orm.Subscription, sink DataSink) ([]*orm.Subscription, error)
@@ -241,7 +243,7 @@ func (r *SeriesRuntime) Active(key string) bool {
 	return ok
 }
 
-func (r *SeriesRuntime) repo() orm.SeriesRepo {
+func (r *SeriesRuntime) repo() ormSeries.SeriesRepo {
 	if r != nil && r.Repo != nil {
 		return r.Repo
 	}
@@ -362,7 +364,7 @@ func (p *SeriesPlan) HasHistoryRange() bool {
 	return p != nil && len(p.Subs) > 0 && p.StartMS < p.EndMS
 }
 
-func (p *SeriesPlan) ensure(ctx context.Context, catalog *DataSourceCatalog, repo orm.SeriesRepo) *errs.Error {
+func (p *SeriesPlan) ensure(ctx context.Context, catalog *DataSourceCatalog, repo ormSeries.SeriesRepo) *errs.Error {
 	if p == nil {
 		return nil
 	}
@@ -452,7 +454,7 @@ func validateBootstrapSubWithCatalog(catalog *DataSourceCatalog, sub *orm.Subscr
 				}
 			}
 			info := SourceFieldsInfo(src, normalized.TimeFrame)
-			if err := orm.ValidateSeriesInfo(info); err != nil {
+			if err := ormSeries.ValidateSeriesInfo(info); err != nil {
 				return nil, err
 			}
 			if normalized.Projection == orm.ProjectionAll {
@@ -498,7 +500,7 @@ func collectRuntimeDataSubs(catalog *DataSourceCatalog, jobs []series.DataJob) (
 			continue
 		}
 		for _, sub := range job.DataSubs() {
-			if sub.Source == orm.SeriesSourceDerived || orm.IsFinSource(sub.Source) {
+			if sub.Source == orm.SeriesSourceDerived || fin.IsFinSource(sub.Source) {
 				continue
 			}
 			normalized, err := validateBootstrapSubWithCatalog(catalog, sub)
@@ -533,11 +535,11 @@ func MergeDataSub(seen map[string]*orm.Subscription, sub *orm.Subscription) {
 	seen[key] = &cp
 }
 
-func (c *DataSourceCatalog) EnsureRuntimeSeriesRange(ctx context.Context, repo orm.SeriesRepo, jobs []series.DataJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
+func (c *DataSourceCatalog) EnsureRuntimeSeriesRange(ctx context.Context, repo ormSeries.SeriesRepo, jobs []series.DataJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
 	return ensureRuntimeSeriesRange(c, ctx, repo, jobs, startMS, endMS)
 }
 
-func ensureRuntimeSeriesRange(catalog *DataSourceCatalog, ctx context.Context, repo orm.SeriesRepo, jobs []series.DataJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
+func ensureRuntimeSeriesRange(catalog *DataSourceCatalog, ctx context.Context, repo ormSeries.SeriesRepo, jobs []series.DataJob, startMS, endMS int64) ([]*orm.Subscription, *errs.Error) {
 	if startMS >= endMS {
 		return nil, nil
 	}
@@ -551,11 +553,11 @@ func ensureRuntimeSeriesRange(catalog *DataSourceCatalog, ctx context.Context, r
 	return subs, nil
 }
 
-func (c *DataSourceCatalog) EnsureSeriesSubsRange(ctx context.Context, repo orm.SeriesRepo, subs []*orm.Subscription, startMS, endMS int64) *errs.Error {
+func (c *DataSourceCatalog) EnsureSeriesSubsRange(ctx context.Context, repo ormSeries.SeriesRepo, subs []*orm.Subscription, startMS, endMS int64) *errs.Error {
 	return ensureSeriesSubsRange(c, ctx, repo, subs, startMS, endMS)
 }
 
-func ensureSeriesSubsRange(catalog *DataSourceCatalog, ctx context.Context, repo orm.SeriesRepo, subs []*orm.Subscription, startMS, endMS int64) *errs.Error {
+func ensureSeriesSubsRange(catalog *DataSourceCatalog, ctx context.Context, repo ormSeries.SeriesRepo, subs []*orm.Subscription, startMS, endMS int64) *errs.Error {
 	if startMS >= endMS {
 		return nil
 	}
@@ -668,11 +670,11 @@ func sortedSubSources(items map[string]*orm.Subscription) []string {
 
 // EnsureSeriesRange backfills one subscription of src into repo and records the
 // backfill status in this runtime catalog.
-func (c *DataSourceCatalog) EnsureSeriesRange(ctx context.Context, repo orm.SeriesRepo, src DataSource, sub *orm.Subscription, startMS, endMS int64) *errs.Error {
+func (c *DataSourceCatalog) EnsureSeriesRange(ctx context.Context, repo ormSeries.SeriesRepo, src DataSource, sub *orm.Subscription, startMS, endMS int64) *errs.Error {
 	return ensureSeriesRangeWithRepo(c, ctx, repo, src, sub, startMS, endMS)
 }
 
-func ensureSeriesRangeWithRepo(catalog *DataSourceCatalog, ctx context.Context, repo orm.SeriesRepo, src DataSource, sub *orm.Subscription, startMS, endMS int64) *errs.Error {
+func ensureSeriesRangeWithRepo(catalog *DataSourceCatalog, ctx context.Context, repo ormSeries.SeriesRepo, src DataSource, sub *orm.Subscription, startMS, endMS int64) *errs.Error {
 	if startMS >= endMS {
 		return nil
 	}
@@ -707,7 +709,7 @@ func ensureSeriesRangeWithRepo(catalog *DataSourceCatalog, ctx context.Context, 
 		}
 		return nil
 	}
-	store := orm.NewSeriesStore(repo)
+	store := ormSeries.NewSeriesStore(repo)
 	if _, paged := src.(PagedHistorySource); paged || orm.SeriesReadByteLimit(ctx) > 0 {
 		return ensurePagedSeriesRange(catalog, ctx, store, src, info, sub, startMS, endMS)
 	}

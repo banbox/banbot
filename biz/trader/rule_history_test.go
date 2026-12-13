@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/strat"
 )
@@ -27,7 +28,7 @@ func TestBacktestAppliesTheRulesInForceAtTheBarTime(t *testing.T) {
 			old.Ver, old.Rules.MinNotional = t2023*1000, 5
 			cur := ins.Clone()
 			cur.Ver = t2025 * 1000
-			if _, err := rig.deps.Symbols.SetRuleVersions([]*orm.Instrument{old, cur}, orm.RuleHistoryPolicy{}); err != nil {
+			if _, err := rig.deps.Symbols.SetRuleVersions([]*orm.Instrument{old, cur}, catalog.RuleHistoryPolicy{}); err != nil {
 				t.Fatal(err)
 			}
 		}

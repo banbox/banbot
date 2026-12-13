@@ -26,6 +26,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -43,7 +44,7 @@ func (*klineEntryExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error
 // This wire fixture implements trust startup and simple SELECT only. Its two
 // allowed SQL shapes are adjustment lookup and bar_crypto_1m projections for SID 1.
 // It is an explicit connection/row fixture, not a PostgreSQL or WAL emulator.
-func factorKlineStorageFixture(t *testing.T, minute int64) (*orm.Storage, *atomic.Int32) {
+func factorKlineStorageFixture(t *testing.T, minute int64) (*ormStorage.Storage, *atomic.Int32) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -231,7 +232,7 @@ func factorKlineStorageFixture(t *testing.T, minute int64) (*orm.Storage, *atomi
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return orm.NewStorage(pool, false, t.TempDir()), &adjustmentReads
+	return ormStorage.NewStorage(pool, false, t.TempDir()), &adjustmentReads
 }
 
 func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {

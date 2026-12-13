@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banexg"
 )
@@ -56,7 +57,7 @@ func TestPaletteSourcesAndLiteralSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	symbols := orm.NewCatalog()
+	symbols := catalog.NewCatalog()
 	if err := symbols.CacheChecked(&orm.Instrument{ID: 307, Symbol: "SIGNAL/USDT", Base: "SIGNAL", Quote: "USDT", Scope: "binance", Kind: orm.KindSpot}); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestPalettePartialAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newServer(&data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog()},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, brokenDataDir, root), Symbols: catalog.NewCatalog()},
 	})
 	t.Cleanup(func() { s.Stop() })
 	var got base.PaletteOut

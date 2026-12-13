@@ -16,7 +16,8 @@ import (
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/gofiber/fiber/v2"
 )
@@ -105,8 +106,8 @@ func startableAPIDeps(t *testing.T) *biz.RuntimeDeps {
 	deps.Config = config.NewSpecWithDirs(&config.Config{APIServer: &config.APIServerConfig{
 		Enable: true, BindIPAddr: "127.0.0.1", Port: -1, JWTSecretKey: "test-secret",
 	}}, dataDir, "")
-	deps.Symbols = orm.NewCatalogForVenue("start-api")
-	deps.Storage = orm.NewStorage(nil, false, "start-api-test")
+	deps.Symbols = catalog.NewCatalogForVenue("start-api")
+	deps.Storage = storage.NewStorage(nil, false, "start-api-test")
 	deps.Catalog = datasource.NewDataSourceCatalog()
 	exchange := &apiExchangeStub{}
 	bindTestMarket(deps, exchange, "acc")

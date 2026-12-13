@@ -6,12 +6,11 @@ import (
 	"testing"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	accountpkg "github.com/banbox/banbot/execution/account"
 	storepkg "github.com/banbox/banbot/execution/store"
 )
-
 
 func policyCancelHub(t *testing.T, memory bool) (*hub.Hub, *accountpkg.SharedAccountBorrow, accountpkg.StrategyWriterLease) {
 	t.Helper()
@@ -38,7 +37,6 @@ func policyCancelHub(t *testing.T, memory bool) (*hub.Hub, *accountpkg.SharedAcc
 	}
 	return h, account, lease
 }
-
 
 func TestHubPolicyCancellationLostACKDoesNotCancelNewGeneration(t *testing.T) {
 	for _, memory := range []bool{false, true} {
@@ -76,7 +74,6 @@ func TestHubPolicyCancellationLostACKDoesNotCancelNewGeneration(t *testing.T) {
 	}
 }
 
-
 func TestHubPolicyCancellationInterruptedOperationBlocksNewWriterCommands(t *testing.T) {
 	ctx := context.Background()
 	h, account, lease := policyCancelHub(t, false)
@@ -89,7 +86,9 @@ func TestHubPolicyCancellationInterruptedOperationBlocksNewWriterCommands(t *tes
 	}
 	quoteFailure := errors.New("position cannot be safely marked")
 	for id, market := range account.Service().Markets {
-		market.Quote = func(context.Context, string, int64) (ledger.VisibleQuote, error) { return ledger.VisibleQuote{}, quoteFailure }
+		market.Quote = func(context.Context, string, int64) (ledger.VisibleQuote, error) {
+			return ledger.VisibleQuote{}, quoteFailure
+		}
 		account.Service().Markets[id] = market
 	}
 	command := storepkg.HubPolicyEntriesCancel{ID: "interrupted", Strategy: "a", StrategyEpoch: lease.Epoch, StrategySequence: 2, Instruments: []string{"BTC"}}
@@ -133,7 +132,6 @@ func TestHubPolicyCancellationInterruptedOperationBlocksNewWriterCommands(t *tes
 		t.Fatal("restart lost incomplete-operation barrier", err)
 	}
 }
-
 
 func TestHubPolicyCancellationSettlesSharedOrderAndRetainsOtherContributor(t *testing.T) {
 	ctx := context.Background()

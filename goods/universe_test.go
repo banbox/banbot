@@ -13,6 +13,8 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/refdata"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -101,7 +103,7 @@ type uniEnv struct {
 	crypto  *exgmarket.MarketCtx
 	stocks  *exgmarket.MarketCtx
 	futures *exgmarket.MarketCtx
-	catalog *orm.Catalog
+	catalog *ormCatalog.Catalog
 	cfg     *config.Config
 	bars    *fakeBars
 	refs    *RefData
@@ -354,8 +356,8 @@ func TestUniverseIndexMembersArePointInTime(t *testing.T) {
 		}
 		return ins.ID
 	}
-	group := orm.IndexGroup("NDX")
-	env.refs.SetMembership(orm.NewMembershipIndex([]*orm.Membership{
+	group := refdata.IndexGroup("NDX")
+	env.refs.SetMembership(refdata.NewMembershipIndex([]*refdata.Membership{
 		{Group: group, Sid: sid("AAPL"), StartMS: 10 * refDay},
 		{Group: group, Sid: sid("MSFT"), StartMS: 10 * refDay, EndMS: 50 * refDay},
 		{Group: group, Sid: sid("NVDA"), StartMS: 10 * refDay},
@@ -403,7 +405,7 @@ func TestUniverseIndexMembersArePointInTime(t *testing.T) {
 	// an unknown index is an error naming the group, never an empty universe
 	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Index: "NOPE"}
 	env.refs.SetMembership(nil)
-	env.refs.SetMembership(orm.NewMembershipIndex([]*orm.Membership{{Group: group, Sid: sid("AAPL"), StartMS: 10 * refDay}}))
+	env.refs.SetMembership(refdata.NewMembershipIndex([]*refdata.Membership{{Group: group, Sid: sid("AAPL"), StartMS: 10 * refDay}}))
 	if _, err = env.refresh(30); err == nil || !strings.Contains(err.Short(), "index:NOPE has no stored rows") {
 		t.Fatalf("unknown index = %v", err)
 	}
@@ -567,8 +569,8 @@ func TestUniverseCustomProducerRegistry(t *testing.T) {
 		}
 	}
 	// a registered pair filter that can produce is usable as a producer: MembershipFilter with its own args
-	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Producer: "MembershipFilter", Args: map[string]interface{}{"include": []string{orm.IndexGroup("X")}}}
-	env.refs.SetMembership(orm.NewMembershipIndex([]*orm.Membership{{Group: orm.IndexGroup("X"), Sid: env.sid("TSLA"), StartMS: refDay}}))
+	env.cfg.Markets["us_stock"].Universe = &config.UniverseConfig{Producer: "MembershipFilter", Args: map[string]interface{}{"include": []string{refdata.IndexGroup("X")}}}
+	env.refs.SetMembership(refdata.NewMembershipIndex([]*refdata.Membership{{Group: refdata.IndexGroup("X"), Sid: env.sid("TSLA"), StartMS: refDay}}))
 	sel, err := env.refresh(10)
 	if err != nil {
 		t.Fatal(err)

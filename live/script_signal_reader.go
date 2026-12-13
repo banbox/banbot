@@ -10,6 +10,8 @@ import (
 
 	"github.com/banbox/banbot/live/scriptsignal"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -165,7 +167,7 @@ func (b *scriptBarReader) prune(open int64) {
 
 // exchangeRest fetches [start, end) closed bars from the REST API of the pair's data venue (venueOf: the data
 // venue of the market that serves the pair, nil when none does).
-func exchangeRest(venueOf func(pair string) banexg.BanExchange, options func() orm.KlineRuntimeOptions) func(context.Context, string, string, int64, int64) ([]*banexg.Kline, error) {
+func exchangeRest(venueOf func(pair string) banexg.BanExchange, options func() storage.KlineRuntimeOptions) func(context.Context, string, string, int64, int64) ([]*banexg.Kline, error) {
 	return func(ctx context.Context, pair, tf string, start, end int64) ([]*banexg.Kline, error) {
 		var ex banexg.BanExchange
 		if venueOf != nil {
@@ -177,7 +179,7 @@ func exchangeRest(venueOf func(pair string) banexg.BanExchange, options func() o
 		out := make(chan []*banexg.Kline, 8)
 		done := make(chan *errs.Error, 1)
 		go func() {
-			done <- orm.FetchApiOHLCVWithOptions(ctx, ex, pair, tf, start, end, out, options())
+			done <- download.FetchApiOHLCVWithOptions(ctx, ex, pair, tf, start, end, out, options())
 			close(out)
 		}()
 		var all []*banexg.Kline

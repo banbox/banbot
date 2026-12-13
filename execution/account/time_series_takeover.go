@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 // TimeSeriesTakeoverBinding gives an automatically adopted lot the same
 // presentation metadata a robot's create command would have committed, so the
 // lot is selectable by the regular time-series exit and projected like any
@@ -21,7 +20,6 @@ type TimeSeriesTakeoverBinding struct {
 	Lot      ledger.VirtualLotID
 	Metadata store.TimeSeriesMetadata
 }
-
 
 // takeoverRecordsFor returns the adoption records of the listed strategies.
 func takeoverRecordsFor(ctx context.Context, s *store.Store, strategies []ledger.StrategyID) ([]store.AutoTakeoverRecord, error) {
@@ -47,7 +45,6 @@ func takeoverRecordsFor(ctx context.Context, s *store.Store, strategies []ledger
 	}
 	return scoped, nil
 }
-
 
 // BindTimeSeriesTakeover is idempotent: an identical retry is a no-op, a
 // different identity for an already bound lot is refused.

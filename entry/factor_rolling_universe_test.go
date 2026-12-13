@@ -25,6 +25,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/series"
 	runtimectx "github.com/banbox/banbot/runtime"
 )
 
@@ -521,7 +522,7 @@ run_policy:
 		t.Fatalf("assembleFactorStorageInputs: %v", err)
 	}
 	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
-		return plan.Bootstrap(ctx, orm.NewSeriesRepo(nil))
+		return plan.Bootstrap(ctx, series.NewSeriesRepo(nil))
 	}
 	results, err := runFactorConfigs(context.Background(), prepared, nil, io.Discard)
 	if err != nil {

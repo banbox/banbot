@@ -12,13 +12,12 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/calendar"
+	accountpkg "github.com/banbox/banbot/execution/account"
+	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/rule"
-	accountpkg "github.com/banbox/banbot/execution/account"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 )
-
 
 // The settlement events of a Hub account hosted by a SEPARATE Hub process come from the same SettleHost an embedded
 // account uses; only the delivery crosses the Hub socket. These tests start a real HubServer on a unix socket in
@@ -31,7 +30,6 @@ type recordingPort struct {
 	events []ledger.BookEvent
 	cut    bool
 }
-
 
 func (r *recordingPort) ApplySettleEvent(ctx context.Context, account ledger.AccountKey, sender string, ev ledger.BookEvent) (accountpkg.SettleOutcome, error) {
 	r.mu.Lock()
@@ -46,7 +44,6 @@ func (r *recordingPort) ApplySettleEvent(ctx context.Context, account ledger.Acc
 	return r.SettlePort.ApplySettleEvent(ctx, account, sender, ev)
 }
 
-
 func (r *recordingPort) ids() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -57,7 +54,6 @@ func (r *recordingPort) ids() []string {
 	return out
 }
 
-
 type settleWorld struct {
 	t            *testing.T
 	a            *ruleAccount
@@ -67,7 +63,6 @@ type settleWorld struct {
 	path         string
 	server       *hubpkg.HubServer
 }
-
 
 func newSettleWorld(t *testing.T, memory bool) *settleWorld {
 	t.Helper()
@@ -83,7 +78,6 @@ func newSettleWorld(t *testing.T, memory bool) *settleWorld {
 	return &settleWorld{t: t, a: ruleService(t, memory, sh, rb, perp), sh: sh, rb: rb, perp: perp, loc: loc}
 }
 
-
 func (w *settleWorld) at(s string) int64 {
 	w.t.Helper()
 	v, err := time.ParseInLocation("2006-01-02 15:04", s, w.loc)
@@ -93,11 +87,9 @@ func (w *settleWorld) at(s string) int64 {
 	return v.UnixMilli()
 }
 
-
 func (w *settleWorld) units() []BanexgInstrument {
 	return []BanexgInstrument{{Symbol: "600000", Instrument: w.sh}, {Symbol: "rb2410", Instrument: w.rb}, {Symbol: "PERP", Instrument: w.perp}}
 }
-
 
 func (w *settleWorld) calendars() func(string) (*calendar.Calendar, bool) {
 	stock, future := emitterStockCalendar(w.t), emitterFutureCalendar(w.t)
@@ -112,10 +104,8 @@ func (w *settleWorld) calendars() func(string) (*calendar.Calendar, bool) {
 	}
 }
 
-
 // corpFeed is a CorpEventSource over fixed actions.
 type corpFeed map[string][]ledger.CorpAction
-
 
 func (c corpFeed) CorpActions(instrument string, afterMS, untilMS int64) ([]ledger.CorpAction, error) {
 	var out []ledger.CorpAction
@@ -127,7 +117,6 @@ func (c corpFeed) CorpActions(instrument string, afterMS, untilMS int64) ([]ledg
 	return out, nil
 }
 
-
 // embeddedHost is the SettleHost of an embedded account: it applies to the ledger directly.
 func (w *settleWorld) embeddedHost() *SettleHost {
 	h := NewSettleHost(w.units(), w.calendars(), nil, func(ev ledger.BookEvent) error {
@@ -137,7 +126,6 @@ func (w *settleWorld) embeddedHost() *SettleHost {
 	h.SetSource(StoreSettleSource(context.Background(), func(fn func(*store.Store) error) error { return fn(w.a.store) }))
 	return h
 }
-
 
 // serve starts the Hub host for the account on a unix socket (a restart when called again after stop).
 func (w *settleWorld) serve(service *accountpkg.SharedAccount) {
@@ -164,9 +152,7 @@ func (w *settleWorld) serve(service *accountpkg.SharedAccount) {
 	}
 }
 
-
 func (w *settleWorld) key() ledger.AccountKey { return w.a.borrow.Service().AccountKey() }
-
 
 // remoteHost is the SettleHost a robot process runs against the Hub: the same emitter, delivered over the socket.
 func (w *settleWorld) remoteHost(sender string, corp ledger.CorpEventSource) (*SettleHost, *recordingPort, *hubpkg.RemoteSettle) {
@@ -182,7 +168,6 @@ func (w *settleWorld) remoteHost(sender string, corp ledger.CorpEventSource) (*S
 	}
 	return h, port, rs
 }
-
 
 // digest is the whole ledger state a settlement event can change: cash, receivables, positions with their
 // today/yesterday split, sell locks and cost, the persisted settlement state.
@@ -208,13 +193,11 @@ func (w *settleWorld) digest() string {
 	return b.String()
 }
 
-
 type heldTarget struct {
 	inst  ledger.Instrument
 	steps int64
 	price string
 }
-
 
 // hold moves strategy a's holdings to the targets (a full plan: the instruments not named are targeted flat).
 func (w *settleWorld) hold(targets ...heldTarget) {
@@ -233,9 +216,7 @@ func (w *settleWorld) hold(targets ...heldTarget) {
 	}
 }
 
-
 func bar(close float64) map[string]any { return map[string]any{"close": close} }
-
 
 // scenario is one run of the same market: bars for the A-share, the night-session future and a perpetual, the
 // ex-date events of the A-share (dividend then split) and a funding point. step feeds one bar to every host that
@@ -246,7 +227,6 @@ type scenario struct {
 	stages []string
 }
 
-
 func (s *scenario) bar(symbol, at string, values map[string]any) {
 	s.w.t.Helper()
 	for _, h := range s.hosts {
@@ -256,12 +236,10 @@ func (s *scenario) bar(symbol, at string, values map[string]any) {
 	}
 }
 
-
 func (s *scenario) mark(name string) {
 	s.w.t.Helper()
 	s.stages = append(s.stages, name+"\n"+s.w.digest())
 }
-
 
 func (s *scenario) feed() {
 	w := s.w
@@ -275,7 +253,6 @@ func (s *scenario) feed() {
 		h.ObserveFunding("PERP", w.at("2024-03-05 00:00"), 0.0001, 0)
 	}
 }
-
 
 // part1 runs the days up to the dividend's ex-date: trading day established, positions opened, the night-session
 // roll with the daily mark, the T+1 release of the A-share, the funding point.
@@ -305,7 +282,6 @@ func (s *scenario) part1() {
 	s.mark("before the ex-date")
 }
 
-
 // part2 crosses the ex-date, the pay date and the split.
 func (s *scenario) part2() {
 	s.bar("600000", "2024-03-08 10:00", bar(9.7))
@@ -315,7 +291,6 @@ func (s *scenario) part2() {
 	s.bar("600000", "2024-03-12 10:00", bar(4.8))
 	s.mark("split")
 }
-
 
 func wantStages(t *testing.T, name string, got, want []string) {
 	t.Helper()
@@ -329,7 +304,6 @@ func wantStages(t *testing.T, name string, got, want []string) {
 	}
 }
 
-
 // embeddedStages is the reference: the scenario against an embedded account.
 func embeddedStages(t *testing.T, memory bool) []string {
 	t.Helper()
@@ -340,9 +314,7 @@ func embeddedStages(t *testing.T, memory bool) []string {
 	return s.stages
 }
 
-
 func eachBackendT(t *testing.T, run func(t *testing.T, memory bool)) { eachBackend(t, run) }
-
 
 // A remote Hub account gets exactly the events an embedded account gets, in the same order: after every bar the
 // ledgers are identical to the cent, for a calendar stock (T+1 release, dividend ex -> receivable -> pay, split),
@@ -384,7 +356,6 @@ func TestRemoteSettleMatchesEmbeddedLedger(t *testing.T) {
 	})
 }
 
-
 // Two robots attached to one Hub account both emit every event: each is applied once (the identity is derived
 // from the instrument, the kind and the day, never from the sender).
 func TestRemoteSettleTwoClientsApplyEachEventOnce(t *testing.T) {
@@ -419,7 +390,6 @@ func TestRemoteSettleTwoClientsApplyEachEventOnce(t *testing.T) {
 		}
 	})
 }
-
 
 // A robot that is down across an ex-date and a pay date resumes from what the Hub's ledger persisted (rolled days,
 // unpaid receivables) and the corporate-action store: it catches up, in order, and the ledger ends as an account
@@ -482,7 +452,6 @@ func TestRemoteSettleClientDownAcrossExDateCatchesUpOnce(t *testing.T) {
 		}
 	})
 }
-
 
 // The Hub host restarts between the dividend's ex-date and its pay date: the declared receivable and the applied
 // event identities are in the ledger file, the robot's undelivered events fail visibly (degraded, typed) and are
@@ -570,7 +539,6 @@ func TestRemoteSettleHubRestartBetweenExAndPay(t *testing.T) {
 	}
 }
 
-
 // A settle message of another protocol version is refused with the typed error naming both versions; so is a Hub
 // that does not serve the messages at all.
 func TestRemoteSettleProtocolVersionIsTyped(t *testing.T) {
@@ -616,7 +584,6 @@ func TestRemoteSettleProtocolVersionIsTyped(t *testing.T) {
 	}
 }
 
-
 // An event the ledger cannot apply is not dropped: the account's settle status says which one is failing, and it
 // clears once the same event applies.
 func TestRemoteSettleHubStatusShowsFailingEvent(t *testing.T) {
@@ -651,12 +618,10 @@ func TestRemoteSettleHubStatusShowsFailingEvent(t *testing.T) {
 	}
 }
 
-
 func ghostInstrument(t *testing.T) ledger.Instrument {
 	return bookInstrument(t, "ghost", "cn_future", rule.Spec{Symbol: "ghost", Asset: "future", Kind: rule.KindFuture, Product: "gh",
 		Quote: "CNY", Settle: "CNY", Multiplier: 10, Tick: 1}, 2, func(is *ledger.InstrumentSpec) { is.Calendar = "SHFE" })
 }
-
 
 // Events that reach the Hub after a fill of the day they closed are still applied in arrival order inside the
 // account's serial section: a fill reported after the day roll is booked into the new day, so its T+1 lock counts
@@ -692,7 +657,6 @@ func TestRemoteSettleFillAndRollOrdering(t *testing.T) {
 		}
 	})
 }
-
 
 // A delivery that cannot happen is bounded and visible: one timeout, then fail fast with the typed state, and
 // the retry delivers what was due, in order, once the Hub answers.
@@ -736,7 +700,6 @@ func TestRemoteSettleDegradedDeliveryRetries(t *testing.T) {
 		}
 	})
 }
-
 
 // A host that was stopped for many days catches up over bounded ticks, in time order.
 func TestSettleHostCatchUpIsBoundedAndOrdered(t *testing.T) {

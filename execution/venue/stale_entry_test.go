@@ -13,11 +13,9 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func staleMetadata(timeframe string, createdMS int64) *store.TimeSeriesMetadata {
 	return &store.TimeSeriesMetadata{OrderID: 7, StrategyName: "strat", Symbol: "BTC/USDT", TimeFrame: timeframe, EnterTag: "t", CreatedMS: createdMS, InitPrice: intentPrice("100")}
 }
-
 
 func staleCreate(id string, md *store.TimeSeriesMetadata) account.PendingCommand {
 	c := pendingCreate(id, "a")
@@ -25,14 +23,12 @@ func staleCreate(id string, md *store.TimeSeriesMetadata) account.PendingCommand
 	return c
 }
 
-
 func wantStaleEntry(t *testing.T, err error) {
 	t.Helper()
 	if code, ok := account.RejectionCode(err); !ok || code != account.RejectStaleEntry {
 		t.Fatalf("want typed %s, got %v", account.RejectStaleEntry, err)
 	}
 }
-
 
 func TestStaleEntryWindowTable(t *testing.T) {
 	const now = int64(10_000_000_000)
@@ -64,7 +60,6 @@ func TestStaleEntryWindowTable(t *testing.T) {
 		t.Error("a create without a signal time is not judged stale")
 	}
 }
-
 
 func TestPendingCreateStaleEntryAdmission(t *testing.T) {
 	for _, memory := range []bool{true, false} {
@@ -124,7 +119,6 @@ func TestPendingCreateStaleEntryAdmission(t *testing.T) {
 		})
 	}
 }
-
 
 func TestStaleEntryRejectionIsTransportedForCreateOnly(t *testing.T) {
 	if !account.HubRejectCodes[account.RejectStaleEntry] {

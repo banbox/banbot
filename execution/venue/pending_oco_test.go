@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func (f *sequenceFixture) createOCO(t *testing.T, strategy ledger.StrategyID, lot, group string, side ledger.OrderSide, limit, stop string, now int64) {
 	t.Helper()
 	spec := &account.PendingCreateSpec{Instrument: "BTC", Side: side, QuantitySteps: 10, OCOGroup: group}
@@ -28,12 +27,10 @@ func (f *sequenceFixture) createOCO(t *testing.T, strategy ledger.StrategyID, lo
 	}
 }
 
-
 func (f *sequenceFixture) requireOCOCancelled(t *testing.T, strategy ledger.StrategyID, lot string) {
 	t.Helper()
 	f.requireOCOCancelledWith(t, strategy, lot, account.OCOSimultaneousReason)
 }
-
 
 func (f *sequenceFixture) requireOCOCancelledWith(t *testing.T, strategy ledger.StrategyID, lot, reason string) {
 	t.Helper()
@@ -59,14 +56,12 @@ func (f *sequenceFixture) requireOCOCancelledWith(t *testing.T, strategy ledger.
 	t.Fatal("OCO audit event missing")
 }
 
-
 func (f *sequenceFixture) requireNoOCOAudit(t *testing.T, strategy ledger.StrategyID, lot string) {
 	t.Helper()
 	if _, err := f.b.Service().AccountStore.StrategyCheckpoint(context.Background(), strategy, "pending-oco:"+lot); err == nil {
 		t.Fatal("unexpected OCO audit for", lot)
 	}
 }
-
 
 // Two members of one group cross in one tick: the earlier-created one fills
 // (regardless of lot ID order), the other is cancelled in the same commit.
@@ -94,7 +89,6 @@ func TestOCOSimultaneousMembersOneFillsOtherCancelled(t *testing.T) {
 	})
 }
 
-
 // A breakout bracket (buy-stop above, sell-stop below) gapping through the
 // buy leg fills one leg.
 func TestOCOBreakoutBracketGap(t *testing.T) {
@@ -112,7 +106,6 @@ func TestOCOBreakoutBracketGap(t *testing.T) {
 	})
 }
 
-
 // Opposite-side members (a crossed bracket of limits) both executable at once.
 func TestOCOOppositeSidesSimultaneous(t *testing.T) {
 	eachStore(t, func(t *testing.T, memory bool) {
@@ -128,7 +121,6 @@ func TestOCOOppositeSidesSimultaneous(t *testing.T) {
 	})
 }
 
-
 // A create that is executable at admission together with an already executable
 // older sibling is resolved in the command's own commit.
 func TestOCOResolvedAtCommandAdmission(t *testing.T) {
@@ -143,7 +135,6 @@ func TestOCOResolvedAtCommandAdmission(t *testing.T) {
 		f.requireOCOCancelled(t, "a", "second")
 	})
 }
-
 
 func TestOCOUnrelatedMembersUnaffected(t *testing.T) {
 	eachStore(t, func(t *testing.T, memory bool) {
@@ -161,7 +152,6 @@ func TestOCOUnrelatedMembersUnaffected(t *testing.T) {
 	})
 }
 
-
 // Only one executable member in the group: nothing is cancelled and the
 // resting member stays pending.
 func TestOCOSingleExecutableMemberAsToday(t *testing.T) {
@@ -177,7 +167,6 @@ func TestOCOSingleExecutableMemberAsToday(t *testing.T) {
 		f.requireNoOCOAudit(t, "a", "far")
 	})
 }
-
 
 // A member that already has fills is never cancelled by the rule, even when
 // it was created later than an unfilled executable sibling.
@@ -222,7 +211,6 @@ func TestOCOMemberWithFillNeverCancelled(t *testing.T) {
 	})
 }
 
-
 func TestOCOAdmissionValidationAndCompatibility(t *testing.T) {
 	f := newSequenceFixture(t, true)
 	for _, bad := range []string{" g", "g ", strings.Repeat("x", store.MaxOCOGroupLen+1), "a\nb"} {
@@ -245,7 +233,6 @@ func TestOCOAdmissionValidationAndCompatibility(t *testing.T) {
 		t.Fatal("sequence without a group accepted")
 	}
 }
-
 
 // A cancelled loser stays cancelled across a restart and nothing re-trades.
 func TestOCORestartKeepsLoserCancelled(t *testing.T) {
@@ -298,7 +285,6 @@ func TestOCORestartKeepsLoserCancelled(t *testing.T) {
 	}
 }
 
-
 // A filled member cancels its unfilled sibling on the next owner tick, with no
 // robot cancel_entry; the sibling can never fill afterwards.
 func TestOCOFilledMemberCancelsSiblingWithoutRobot(t *testing.T) {
@@ -318,7 +304,6 @@ func TestOCOFilledMemberCancelsSiblingWithoutRobot(t *testing.T) {
 		requireNotFrozen(t, f)
 	})
 }
-
 
 // Members that both have fills are both kept.
 func TestOCOBothFilledKeepsBoth(t *testing.T) {
@@ -354,7 +339,6 @@ func TestOCOBothFilledKeepsBoth(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
 
 // Resolution is idempotent: a second tick adds no audit and a restart keeps it.
 func TestOCOFilledSiblingIdempotent(t *testing.T) {

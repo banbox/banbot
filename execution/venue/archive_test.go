@@ -17,7 +17,6 @@ import (
 	storepkg "github.com/banbox/banbot/execution/store"
 )
 
-
 func readArchiveManifest(t *testing.T, directory string) storepkg.CommittedArchiveManifest {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join(directory, "manifest.json"))
@@ -30,7 +29,6 @@ func readArchiveManifest(t *testing.T, directory string) storepkg.CommittedArchi
 	}
 	return manifest
 }
-
 
 func TestCommittedArchiveChunksPreserveTypedEventsLedgerAndChecksum(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore"} {
@@ -114,7 +112,6 @@ func TestCommittedArchiveChunksPreserveTypedEventsLedgerAndChecksum(t *testing.T
 	}
 }
 
-
 func TestCommittedArchiveBoundsHighwaterDespiteLaterCommits(t *testing.T) {
 	events := []storepkg.CommittedEvent{{ID: "a", Kind: "Audit", Checkpoint: 1, Payload: []byte(`{}`)}, {ID: "b", Kind: "Audit", Checkpoint: 2, Payload: []byte(`{}`)}, {ID: "later", Kind: "Audit", Checkpoint: 3, Payload: []byte(`{}`)}}
 	requested := 0
@@ -129,7 +126,6 @@ func TestCommittedArchiveBoundsHighwaterDespiteLaterCommits(t *testing.T) {
 		t.Fatal(manifest, err)
 	}
 }
-
 
 func TestCommittedArchiveCancellationAndFailuresRemainIncomplete(t *testing.T) {
 	for _, scenario := range []string{"canceled", "read-failure", "write-failure", "missing-checkpoint"} {

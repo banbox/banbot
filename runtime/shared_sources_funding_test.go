@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 )
@@ -57,7 +58,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 	f := newSharedTriggerFixture(t)
 	f.entry(t, &strat.EnterReq{Tag: "funded", Amount: 1})
 	f.rt.Clock.SetTimeMS(104)
-	f.rt.Symbols = orm.NewCatalogForVenue("fixture")
+	f.rt.Symbols = catalog.NewCatalogForVenue("fixture")
 	for _, symbol := range []*orm.Instrument{{ID: 1, Symbol: "BTC", Scope: "fixture", Kind: orm.KindPerp}, {ID: 2, Symbol: "factor-only", Scope: "fixture", Kind: orm.KindPerp}} {
 		if err := f.rt.Symbols.CacheChecked(symbol); err != nil {
 			t.Fatal(err)

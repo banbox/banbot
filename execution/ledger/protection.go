@@ -6,16 +6,13 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 type ProtectionKind string
-
 
 const (
 	StopLossProtection   ProtectionKind = "stop_loss"
 	TakeProfitProtection ProtectionKind = "take_profit"
 	TrailingProtection   ProtectionKind = "trailing"
 )
-
 
 // PositionProtection describes a software reduction, not a venue-native order.
 // Distance is measured from actual fill cost; Rate zero means the full position.
@@ -28,7 +25,6 @@ type PositionProtection struct {
 	TrailingPercent dnum.Dec
 	ActivationPrice dnum.Dec
 }
-
 
 // PreparePositionProtection fixes quantity and price conditions at first
 // activation. Callers persist the returned intent, including its trigger state.
@@ -86,7 +82,6 @@ func PreparePositionProtection(template EligibleIntent, spec PositionProtection,
 	}
 	return template, level, true, nil
 }
-
 
 // EvaluatePositionProtection consumes one observable price. Take-profit
 // activation latches before a separate limit can delay the actual reduction.

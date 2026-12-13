@@ -14,11 +14,9 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 const PolicyCheckpointName = "portfolio-policy-v1"
 
 const MaxPolicyStateBytes = 1 << 20
-
 
 type PolicyCheckpoint struct {
 	Strategy        ledger.StrategyID
@@ -65,9 +63,7 @@ type acceptedPolicy struct {
 	TargetStrategy ledger.StrategyID
 }
 
-
 var ErrPolicyEvidenceChanged = errors.New("execution: policy evidence changed; propose again")
-
 
 func readPolicyState(ctx context.Context, store *store.Store, strategy ledger.StrategyID, name string) (PolicyState, error) {
 	var state PolicyState
@@ -85,7 +81,6 @@ func readPolicyState(ctx context.Context, store *store.Store, strategy ledger.St
 	return state, err
 }
 
-
 // AcceptPolicyBatchContext performs evidence validation, plan acceptance and
 // all strategy state updates inside the serialized account owner. A nil target
 // batch is an ordinary state transaction and never invents a zero order.
@@ -100,7 +95,6 @@ func (b *SharedAccountBorrow) AcceptPolicyBatchContext(callerCtx context.Context
 	})
 	return receipt, err
 }
-
 
 // ResumePolicyContext checks immutable acceptance evidence in this strategy's
 // owner scope. It sends only the previously frozen plan and never creates a
@@ -157,17 +151,14 @@ func (b *SharedAccountBorrow) ResumePolicyContext(callerCtx context.Context, str
 	return receipt, found, err
 }
 
-
 func ValidProposalHash(value string) bool {
 	decoded, err := hex.DecodeString(value)
 	return err == nil && len(decoded) == sha256.Size
 }
 
-
 func (s *SharedAccount) acceptPolicy(ctx context.Context, request PolicyAcceptance, now int64) (PolicyReceipt, error) {
 	return s.AcceptPolicyWithRecords(ctx, request, now, nil)
 }
-
 
 func (s *SharedAccount) AcceptPolicyWithRecords(ctx context.Context, request PolicyAcceptance, now int64, records []store.StrategyCheckpoint) (PolicyReceipt, error) {
 	if !s.Ready || !ledger.CanonicalID(request.ID) || request.ExpectedLedgerCursor < 0 || len(request.Checkpoints) == 0 {
@@ -279,7 +270,6 @@ func (s *SharedAccount) AcceptPolicyWithRecords(ctx context.Context, request Pol
 	return receipt, nil
 }
 
-
 func policyRecords(checkpoints []PolicyCheckpoint, accepted acceptedPolicy, name string) []store.StrategyCheckpoint {
 	records := make([]store.StrategyCheckpoint, 0, len(checkpoints))
 	for _, c := range checkpoints {
@@ -292,7 +282,6 @@ func policyRecords(checkpoints []PolicyCheckpoint, accepted acceptedPolicy, name
 	return records
 }
 
-
 type PolicyEvidence struct {
 	Snapshot       ledger.AccountSnapshot
 	State          PolicyState
@@ -300,7 +289,6 @@ type PolicyEvidence struct {
 	PendingIntents []ledger.EligibleIntent
 	Fills          []PolicyFill
 }
-
 
 type PolicyFill struct {
 	Lot           ledger.VirtualLotID
@@ -311,13 +299,11 @@ type PolicyFill struct {
 	AtMS          int64
 }
 
-
 type policyFillCache struct {
 	cursor     int64
 	quantities map[ledger.VirtualLotID]int64
 	firstFill  map[ledger.VirtualLotID]int64
 }
-
 
 // PolicyEvidenceContext restores state and derives current-position age from
 // immutable fill postings. Increasing a live position does not reset its age;

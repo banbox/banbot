@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"slices"
+
+	"github.com/banbox/banbot/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"

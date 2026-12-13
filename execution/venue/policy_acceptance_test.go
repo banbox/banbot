@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestPolicyAcceptanceAtomicBatchRetryAndEvidence(t *testing.T) {
 	for _, memory := range []bool{false, true} {
 		name := "SQLite"
@@ -63,7 +62,6 @@ func TestPolicyAcceptanceAtomicBatchRetryAndEvidence(t *testing.T) {
 	}
 }
 
-
 func TestCheckpointContentParticipatesInLegacyPlanRetry(t *testing.T) {
 	borrow, _ := strategyService(t, true)
 	request := strategyRequest("a", "checkpoint-retry", 10, account.StrategyTargetsFull, ledger.ExecutableTarget{Lot: "a", SignedSteps: 1})
@@ -86,11 +84,12 @@ func TestCheckpointContentParticipatesInLegacyPlanRetry(t *testing.T) {
 	}
 }
 
-
 func TestPolicyReceiptRemainsAcceptedAfterUnknownSend(t *testing.T) {
 	borrow, _ := strategyService(t, true)
 	failure := errors.New("connection lost after submit")
-	adapter := &fakeExecutionAdapter{submit: func(context.Context, ledger.OrderIntent, string) (ledger.SubmitReceipt, error) { return ledger.SubmitReceipt{}, failure }}
+	adapter := &fakeExecutionAdapter{submit: func(context.Context, ledger.OrderIntent, string) (ledger.SubmitReceipt, error) {
+		return ledger.SubmitReceipt{}, failure
+	}}
 	if err := borrow.WithState(func(s *account.SharedAccount) error { s.Executor.Adapter = adapter; return nil }); err != nil {
 		t.Fatal(err)
 	}

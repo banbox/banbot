@@ -7,20 +7,17 @@ import (
 	"errors"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	accountpkg "github.com/banbox/banbot/execution/account"
 )
 
-
 const hubTargetState = "hub-target-state:v1"
-
 
 type (
 	HubTargetResume   = accountpkg.HubTargetResume
 	HubTargetRecovery = accountpkg.HubTargetRecovery
 )
-
 
 func hubTargetCheckpoint(strategy ledger.StrategyID, name string, body, state []byte) store.StrategyCheckpoint {
 	checkpoint := store.StrategyCheckpoint{Strategy: strategy, Name: name, Payload: body}
@@ -29,7 +26,6 @@ func hubTargetCheckpoint(strategy ledger.StrategyID, name string, body, state []
 	}
 	return checkpoint
 }
-
 
 // ResumeStrategyTarget restores only a previously accepted immutable command.
 // The latest source checkpoint is returned even when this command is new, so a

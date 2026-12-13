@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // These tests run the real private report worker against the durable paper
 // venue, the same composition a dry_run Hub account uses.
 
@@ -27,10 +26,8 @@ type paperWorkerRig struct {
 	seq      int64
 }
 
-
 // fastTiming shortens the tick and reconciles on every tick.
 var fastTiming = account.ExecutionTiming{ReportTick: 10 * time.Millisecond, ReconcileInterval: time.Nanosecond, ReconcileRacePause: time.Nanosecond}
-
 
 // openPaperWorkerRig opens (or reopens) the account at root. A fresh root is
 // funded; an existing one is recovered from its ledger and venue journal.
@@ -78,13 +75,11 @@ func openPaperWorkerRig(t *testing.T, root string, adapter func(*PaperAdapter) l
 	return r
 }
 
-
 func (r *paperWorkerRig) close() {
 	r.b.Release()
 	r.service.Close()
 	r.registry.Close()
 }
-
 
 func (r *paperWorkerRig) start() {
 	r.t.Helper()
@@ -96,7 +91,6 @@ func (r *paperWorkerRig) start() {
 		r.t.Fatal(err)
 	}
 }
-
 
 // send persists and transmits one order through the owner executor while
 // holding the same service lock the worker and market stream take.
@@ -128,7 +122,6 @@ func (r *paperWorkerRig) send(id string, side ledger.OrderSide, kind ledger.Inte
 	}
 }
 
-
 func (r *paperWorkerRig) order(id string) ledger.StoredOrder {
 	r.t.Helper()
 	order, err := r.service.AccountStore.Order(context.Background(), id)
@@ -137,7 +130,6 @@ func (r *paperWorkerRig) order(id string) ledger.StoredOrder {
 	}
 	return order
 }
-
 
 func (r *paperWorkerRig) frozen() bool {
 	r.t.Helper()
@@ -148,7 +140,6 @@ func (r *paperWorkerRig) frozen() bool {
 	return snapshot.RiskFrozen
 }
 
-
 func (r *paperWorkerRig) alive() bool {
 	select {
 	case <-r.service.ReportDone:
@@ -158,13 +149,11 @@ func (r *paperWorkerRig) alive() bool {
 	}
 }
 
-
 func (r *paperWorkerRig) ready() bool {
 	r.service.Mu.Lock()
 	defer r.service.Mu.Unlock()
 	return r.service.Ready
 }
-
 
 func (r *paperWorkerRig) waitFor(what string, limit time.Duration, cond func() bool) {
 	r.t.Helper()
@@ -176,7 +165,6 @@ func (r *paperWorkerRig) waitFor(what string, limit time.Duration, cond func() b
 		time.Sleep(5 * time.Millisecond)
 	}
 }
-
 
 func (r *paperWorkerRig) assertHealthy(what string) {
 	r.t.Helper()
@@ -190,7 +178,6 @@ func (r *paperWorkerRig) assertHealthy(what string) {
 	}
 }
 
-
 // pendingOrders is the paper venue's resting-order count.
 func (r *paperWorkerRig) pendingOrders() int {
 	r.venue.mu.Lock()
@@ -198,14 +185,12 @@ func (r *paperWorkerRig) pendingOrders() int {
 	return len(r.venue.pending)
 }
 
-
 // fullReconciles counts worker snapshots through the venue wrapper.
 type countingPaper struct {
 	*PaperAdapter
 	snapshots chan struct{}
 	err       error
 }
-
 
 func (a *countingPaper) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
 	if a.err != nil {
@@ -217,7 +202,6 @@ func (a *countingPaper) Snapshot(ctx context.Context) (ledger.VenueSnapshot, err
 	}
 	return a.PaperAdapter.Snapshot(ctx)
 }
-
 
 func TestPaperReportWorkerCancelsExpiredWorkingOrder(t *testing.T) {
 	r := openPaperWorkerRig(t, t.TempDir(), nil)
@@ -236,7 +220,6 @@ func TestPaperReportWorkerCancelsExpiredWorkingOrder(t *testing.T) {
 	r.waitFor("ready after cancel", 3*time.Second, r.ready)
 	r.assertHealthy("after expiry cancel")
 }
-
 
 func TestPaperReportWorkerFreezesOnPersistentFailure(t *testing.T) {
 	var counting *countingPaper
@@ -267,7 +250,6 @@ func TestPaperReportWorkerFreezesOnPersistentFailure(t *testing.T) {
 	}
 }
 
-
 func TestPaperReportWorkerNormalOperationNoMismatch(t *testing.T) {
 	// The bare PaperAdapter, as in the Hub: AdvancePaperQuote only drives it directly.
 	r := openPaperWorkerRig(t, t.TempDir(), nil)
@@ -294,7 +276,9 @@ func TestPaperReportWorkerNormalOperationNoMismatch(t *testing.T) {
 	for i, ask := range []string{"95", "95", "89"} {
 		now := time.Now().UnixMilli()
 		quote := ledger.VisibleQuote{Bid: intentPrice("88"), Ask: intentPrice(ask), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 3600_000}
-		if err := r.b.WithState(func(s *account.SharedAccount) error { return s.AdvancePaperQuote(context.Background(), "BTC", quote, now) }); err != nil {
+		if err := r.b.WithState(func(s *account.SharedAccount) error {
+			return s.AdvancePaperQuote(context.Background(), "BTC", quote, now)
+		}); err != nil {
 			t.Fatalf("quote %d: %v", i, err)
 		}
 		snapshots(2)
@@ -321,7 +305,6 @@ func TestPaperReportWorkerNormalOperationNoMismatch(t *testing.T) {
 	r.waitFor("ready", 3*time.Second, r.ready)
 }
 
-
 func TestPaperReportWorkerStopsCleanly(t *testing.T) {
 	r := openPaperWorkerRig(t, t.TempDir(), nil)
 	r.start()
@@ -343,7 +326,6 @@ func TestPaperReportWorkerStopsCleanly(t *testing.T) {
 		t.Fatal(r.service.ReportShutdownErr)
 	}
 }
-
 
 func TestPaperReportWorkerStreamHonoursContext(t *testing.T) {
 	p, err := NewPaperAdapter(intentPrice("1000"), dnum.Zero, dnum.Zero)
@@ -373,7 +355,6 @@ func TestPaperReportWorkerStreamHonoursContext(t *testing.T) {
 		t.Fatal("stream opened on a cancelled context")
 	}
 }
-
 
 func TestPaperReportWorkerRestartReconcilesCleanly(t *testing.T) {
 	root := t.TempDir()

@@ -6,6 +6,10 @@ import (
 	"os"
 	"testing"
 
+	"github.com/banbox/banbot/orm/schemas"
+
+	ormSeries "github.com/banbox/banbot/orm/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -15,6 +19,8 @@ import (
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg"
@@ -51,7 +57,7 @@ func TestWatchOhlcv(t *testing.T) {
 		panic(err_)
 	}
 	state.SetMode(core.ModeLive)
-	symbols := orm.NewCatalogWithStorage(storage, nil, only.DataVenueID())
+	symbols := ormCatalog.NewCatalogWithStorage(storage, nil, only.DataVenueID())
 	symbols.BindMarkets(markets)
 	deps := &data.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: snapshot, Symbols: symbols, Markets: markets},
@@ -107,7 +113,7 @@ func TestWatchOhlcv(t *testing.T) {
 }
 
 // initApp loads the configuration of an integration test, creates its markets and opens its storage.
-func initApp() (*config.Spec, *exgmarket.Markets, *orm.Storage, *errs.Error) {
+func initApp() (*config.Spec, *exgmarket.Markets, *ormStorage.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	errs.PrintErr = textx.PrintErr
@@ -127,12 +133,12 @@ func initApp() (*config.Spec, *exgmarket.Markets, *orm.Storage, *errs.Error) {
 		return nil, nil, nil, err
 	}
 	cfg := snapshot.View()
-	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
+	storage, err := ormStorage.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
 	if err != nil {
 		markets.Close()
 		return nil, nil, nil, err
 	}
-	if err = storage.EnsureSchema(ctx, cfg.Database); err != nil {
+	if err = storage.EnsureSchema(ctx, cfg.Database, schemas.RefSteps()); err != nil {
 		storage.Close()
 		markets.Close()
 		return nil, nil, nil, err
@@ -152,7 +158,7 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 		Values:    map[string]any{"value": 3.14},
 		Ins:       exs,
 	}
-	symbols := orm.NewCatalogForVenue("custom")
+	symbols := ormCatalog.NewCatalogForVenue("custom")
 	if err := symbols.SetInstruments([]*orm.Instrument{exs}); err != nil {
 		t.Fatalf("set runtime symbols: %v", err)
 	}
@@ -228,7 +234,7 @@ func TestAutoFetchOhlcvUsesExplicitRuntimeExchange(t *testing.T) {
 func TestLiveIngressAssemblyUsesExplicitSymbolState(t *testing.T) {
 	const pair = "RATE_US"
 	const startMS = int64(1_700_000_040_000)
-	symbols := orm.NewCatalogForVenue("china")
+	symbols := ormCatalog.NewCatalogForVenue("china")
 	if err := symbols.SetInstruments([]*orm.Instrument{{
 		ID: 2, Scope: "china", Kind: orm.KindSpot, Symbol: pair, AggRules: `{"rate":"avg"}`,
 	}}); err != nil {
@@ -294,22 +300,22 @@ func TestSaveKlines(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		_ = sess.DelKLineUn(sid, timeFrame)
-		_ = sess.DelKInfo(sid, timeFrame)
+		_ = ormSeries.On(sess).DelKLineUn(sid, timeFrame)
+		_ = ormSeries.On(sess).DelKInfo(sid, timeFrame)
 		conn.Release()
 	}
-	symbols := orm.NewCatalogWithStorage(storage, nil, "")
+	symbols := ormCatalog.NewCatalogWithStorage(storage, nil, "")
 	{
 		sess, conn, err = storage.Conn(context.Background())
 		if err != nil {
 			panic(err)
 		}
-		exchanges, listErr := sess.ListScopes(context.Background())
+		exchanges, listErr := ormCatalog.On(sess).ListScopes(context.Background())
 		if listErr != nil {
 			panic(listErr)
 		}
 		for _, exgID := range exchanges {
-			if err = sess.WithCatalog(symbols).LoadVenue(exgID); err != nil {
+			if err = ormCatalog.On(sess).WithCatalog(symbols).LoadVenue(exgID); err != nil {
 				panic(err)
 			}
 		}
@@ -324,7 +330,7 @@ func TestSaveKlines(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		_, err = sess.InsertKLinesAuto(timeFrame, exs, []*banexg.Kline{bar}, true)
+		_, err = ormSeries.On(sess).InsertKLinesAuto(timeFrame, exs, []*banexg.Kline{bar}, true)
 		conn.Release()
 		if i == 8 {
 			break

@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // restartRig is a dry-run account (ledger Store + simulated paper venue, events applied to both) with a
 // 1000-share A-share holding, and a factory for settlement hosts over it. Building a second host is the restart
 // of the process: nothing of the first host's memory survives, only what the ledger (or the venue) persisted.
@@ -25,7 +24,6 @@ type restartRig struct {
 	source  string // "store" or "venue": where a restarted host reads the persisted settlement state
 	applied map[string]int
 }
-
 
 func newRestartRig(t *testing.T, memory bool, source string) *restartRig {
 	t.Helper()
@@ -42,7 +40,6 @@ func newRestartRig(t *testing.T, memory bool, source string) *restartRig {
 	return r
 }
 
-
 func (r *restartRig) at(s string) int64 {
 	r.t.Helper()
 	v, err := time.ParseInLocation("2006-01-02 15:04", s, r.loc)
@@ -51,7 +48,6 @@ func (r *restartRig) at(s string) int64 {
 	}
 	return v.UnixMilli()
 }
-
 
 // host starts a settlement host: a fresh process over the same ledger.
 func (r *restartRig) host() *SettleHost {
@@ -74,7 +70,6 @@ func (r *restartRig) host() *SettleHost {
 	return h
 }
 
-
 func (r *restartRig) bar(h *SettleHost, at string, close float64) {
 	r.t.Helper()
 	if err := h.ObserveBar("600000", r.at(at), map[string]any{"close": close}); err != nil {
@@ -82,14 +77,12 @@ func (r *restartRig) bar(h *SettleHost, at string, close float64) {
 	}
 }
 
-
 // feed is the data layer's push of the ex-date event: a dividend with a pay date, and a split later.
 func (r *restartRig) feed(h *SettleHost) {
 	h.ScheduleCorpActions("600000", func(string, float64) []ledger.CorpAction {
 		return []ledger.CorpAction{{ExMS: r.at("2024-03-08 00:00"), Type: ledger.CorpDividend, Cash: 0.5, PayMS: r.at("2024-03-11 00:00")}}
 	})
 }
-
 
 func (r *restartRig) receivable() float64 {
 	r.t.Helper()
@@ -100,7 +93,6 @@ func (r *restartRig) receivable() float64 {
 	return fvSum(snap.Receivables)
 }
 
-
 func fvSum(rs []ledger.StrategyReceivable) float64 {
 	var sum float64
 	for _, r := range rs {
@@ -108,7 +100,6 @@ func fvSum(rs []ledger.StrategyReceivable) float64 {
 	}
 	return sum
 }
-
 
 func (r *restartRig) cash() float64 {
 	r.t.Helper()
@@ -118,7 +109,6 @@ func (r *restartRig) cash() float64 {
 	}
 	return snap.AccountSettledCash.InexactFloat64()
 }
-
 
 func (r *restartRig) wantDividend(stage string, receivable, cashGain float64, base float64) {
 	r.t.Helper()
@@ -136,7 +126,6 @@ func (r *restartRig) wantDividend(stage string, receivable, cashGain float64, ba
 	}
 }
 
-
 func eachRestartBackend(t *testing.T, run func(t *testing.T, memory bool, source string)) {
 	for _, source := range []string{"store", "venue"} {
 		t.Run("source="+source, func(t *testing.T) {
@@ -144,7 +133,6 @@ func eachRestartBackend(t *testing.T, run func(t *testing.T, memory bool, source
 		})
 	}
 }
-
 
 // A restart before the ex-date: the data layer still pushes the ex-date event after it; the dividend is declared
 // at the ex time and paid at the pay time, once.
@@ -163,7 +151,6 @@ func TestSettleHostRestartBeforeExDate(t *testing.T) {
 		r.wantDividend("after the pay date", 0, 500, base)
 	})
 }
-
 
 // A restart between the ex-date and the pay date: the declared receivable is paid at its pay time although the
 // restarted host was never told about the dividend (the data layer pushes the ex-date once).
@@ -186,7 +173,6 @@ func TestSettleHostRestartBetweenExAndPay(t *testing.T) {
 	})
 }
 
-
 // The same restart when the data layer pushes the ex-date event again: still exactly one payment.
 func TestSettleHostRestartBetweenExAndPayWithRepeatedFeed(t *testing.T) {
 	eachRestartBackend(t, func(t *testing.T, memory bool, source string) {
@@ -203,7 +189,6 @@ func TestSettleHostRestartBetweenExAndPayWithRepeatedFeed(t *testing.T) {
 		r.wantDividend("after the pay date", 0, 500, base)
 	})
 }
-
 
 // A restart after the pay date: nothing is paid or declared again, also when the feed repeats the event.
 func TestSettleHostRestartAfterPayDate(t *testing.T) {
@@ -223,7 +208,6 @@ func TestSettleHostRestartAfterPayDate(t *testing.T) {
 		r.wantDividend("after the restart", 0, 500, base)
 	})
 }
-
 
 // A restart that spans trading days: the days the process missed are rolled one by one (T+N sell locks and
 // unsettled cash age per rolled day), starting after the last day the ledger rolled.
@@ -250,7 +234,6 @@ func TestSettleHostRestartRollsTheMissedTradingDays(t *testing.T) {
 	})
 }
 
-
 // The settlement state of a host over a ledger that fails to answer is not guessed: the tick fails and is retried.
 func TestSettleHostSourceFailureHoldsTheTick(t *testing.T) {
 	r := newRestartRig(t, true, "")
@@ -276,9 +259,7 @@ func TestSettleHostSourceFailureHoldsTheTick(t *testing.T) {
 	}
 }
 
-
 type corpStub struct{ actions []ledger.CorpAction }
-
 
 func (c corpStub) CorpActions(instrument string, afterMS, untilMS int64) ([]ledger.CorpAction, error) {
 	var out []ledger.CorpAction
@@ -291,14 +272,12 @@ func (c corpStub) CorpActions(instrument string, afterMS, untilMS int64) ([]ledg
 	return out, nil
 }
 
-
 // catchupHost is host() over a corp_action store: the restarted host loads what fell due while it was stopped.
 func (r *restartRig) catchupHost(actions ...ledger.CorpAction) *SettleHost {
 	h := r.host()
 	h.SetCorpSource(corpStub{actions: actions})
 	return h
 }
-
 
 func (r *restartRig) shares() int64 {
 	r.t.Helper()
@@ -313,7 +292,6 @@ func (r *restartRig) shares() int64 {
 	}
 	return 0
 }
-
 
 // The ex-date fell entirely inside the downtime: nothing of it was pushed to the restarted host, which finds the
 // action in the corp_action store, declares the dividend and pays it at the pay date, once. A later repeat of the
@@ -340,7 +318,6 @@ func TestSettleHostRestartExDateInsideDowntime(t *testing.T) {
 	})
 }
 
-
 // Both the ex-date and the pay date fell inside the downtime: the restarted host declares and pays in order.
 func TestSettleHostRestartExAndPayInsideDowntime(t *testing.T) {
 	eachRestartBackend(t, func(t *testing.T, memory bool, source string) {
@@ -356,7 +333,6 @@ func TestSettleHostRestartExAndPayInsideDowntime(t *testing.T) {
 		r.wantDividend("after another restart", 0, 500, base)
 	})
 }
-
 
 // A split whose ex-date passed while the process was stopped restates the holding once; a repeat of the push or
 // another restart leaves it.

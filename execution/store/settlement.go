@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // ApplyInternalMatch freezes an accepted visible quote and deterministically
 // rounds its midpoint down to the instrument tick. It validates both original
 // intents at that price and time. This is an attribution event, never a venue
@@ -162,7 +161,6 @@ func (s *Store) ApplyInternalMatch(ctx context.Context, match ledger.InternalMat
 	return applied, err
 }
 
-
 type FundingSettlement struct {
 	ID            string
 	Instrument    ledger.Instrument
@@ -173,7 +171,6 @@ type FundingSettlement struct {
 	Modelled bool `json:",omitempty"`
 	AtMS     int64
 }
-
 
 func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool, error) {
 	if err := event.Instrument.Validate(); err != nil {
@@ -293,7 +290,6 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 	return applied, err
 }
 
-
 type ExternalPositionEvent struct {
 	ID         string
 	Kind       ledger.CashEventKind // ExternalCashChange (manual fill) or Liquidation
@@ -307,7 +303,6 @@ type ExternalPositionEvent struct {
 	// or closed. rule.OffsetNone reduces the opposite side first and opens the rest.
 	Offset rule.Offset `json:",omitempty"`
 }
-
 
 // ApplyExternalPosition isolates manual/forced trades in an explicit unassigned
 // book and freezes risk. It never guesses a strategy from an instrument name.
@@ -413,7 +408,6 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 	return applied, err
 }
 
-
 type AccountReconciliation struct {
 	ID          string
 	AccountCash dnum.Dec
@@ -424,7 +418,6 @@ type AccountReconciliation struct {
 	AtMS    int64
 }
 
-
 // ErrReconciliationCashMismatch: venue cash differs from the settled ledger
 // cash. The reconciliation committed nothing. The private report worker uses
 // it to fetch funding on demand (a settlement since the last fetch explains
@@ -432,7 +425,6 @@ type AccountReconciliation struct {
 var ErrReconciliationCashMismatch = errors.New("execution: reconciliation settled cash mismatch")
 
 var ErrReconciliationPositionMismatch = errors.New("execution: reconciliation real position mismatch")
-
 
 // Reconcile validates, rather than overwrites, the ledger against an
 // authoritative account snapshot. Unassigned open positions and uncertain

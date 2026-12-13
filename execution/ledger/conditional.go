@@ -8,16 +8,13 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 type TriggerReference string
-
 
 const (
 	MidpointTrigger  TriggerReference = "midpoint"
 	LastTradeTrigger TriggerReference = "last"
 	MarkPriceTrigger TriggerReference = "mark"
 )
-
 
 // ConditionalOrder is a dormant, reduce-only venue reservation. Its accounting
 // intent is deliberately separate from the executable intents crossed locally.
@@ -32,12 +29,10 @@ type ConditionalOrder struct {
 	Reference       TriggerReference
 }
 
-
 type ConditionalReservation struct {
 	Intent    EligibleIntent
 	Condition ConditionalOrder
 }
-
 
 // ConditionalCapabilities proves the complete lifecycle, not just creation.
 // ReduceOnly includes atomic enforcement across simultaneously triggered siblings.
@@ -55,11 +50,9 @@ type ConditionalCapabilities struct {
 	References                []TriggerReference
 }
 
-
 type NativeConditionalAdapter interface {
 	NativeConditionalCapabilities() ConditionalCapabilities
 }
-
 
 func (c ConditionalOrder) Validate() error {
 	if !CanonicalID(c.SourceHash) || c.Limit.IsNegative() || c.TriggerPrice.IsNegative() || c.TrailingPercent.IsNegative() || c.ActivationPrice.IsNegative() || c.TrailingAnchor.IsNegative() {
@@ -77,7 +70,6 @@ func (c ConditionalOrder) Validate() error {
 	}
 	return nil
 }
-
 
 func (c ConditionalCapabilities) Supports(condition ConditionalOrder) error {
 	if err := condition.Validate(); err != nil {
@@ -103,7 +95,6 @@ func (c ConditionalCapabilities) Supports(condition ConditionalOrder) error {
 	return errors.New("execution: native conditional trigger reference unproven")
 }
 
-
 func NativeConditionalSupport(adapter ExecutionAdapter, condition ConditionalOrder) error {
 	capable, ok := adapter.(NativeConditionalAdapter)
 	if !ok {
@@ -111,7 +102,6 @@ func NativeConditionalSupport(adapter ExecutionAdapter, condition ConditionalOrd
 	}
 	return capable.NativeConditionalCapabilities().Supports(condition)
 }
-
 
 func (r ConditionalReservation) Validate() error {
 	if err := r.Intent.Validate(); err != nil {
@@ -127,7 +117,6 @@ func (r ConditionalReservation) Validate() error {
 	}
 	return nil
 }
-
 
 // ConditionalSourceHash binds a reservation to its immutable request and fixed
 // protection level, without coupling identity to mutable runtime/report state.
@@ -159,7 +148,6 @@ func ConditionalSourceHash(definition PendingDefinition, kind ProtectionKind) (s
 	hash := sha256.Sum256([]byte(body))
 	return hex.EncodeToString(hash[:]), nil
 }
-
 
 func ConditionalReservationFor(plan Plan, order OrderIntent) (*ConditionalReservation, error) {
 	if order.Conditional == nil {

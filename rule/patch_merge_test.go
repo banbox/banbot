@@ -1,9 +1,10 @@
 package rule_test
 
 import (
+	"testing"
+
 	. "github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
-	"testing"
 )
 
 func TestMergePatchesLayersLaterWins(t *testing.T) {

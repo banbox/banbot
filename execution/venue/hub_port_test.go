@@ -10,11 +10,10 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/account"
+	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 )
-
 
 // portHub serves one account through BOTH transports of the same Hub.
 type portHub struct {
@@ -23,7 +22,6 @@ type portHub struct {
 	recorder *hubErrorRecorder
 	key      ledger.AccountKey
 }
-
 
 func newPortHub(t testing.TB, mutate func(*ledger.Instrument)) *portHub {
 	t.Helper()
@@ -65,11 +63,9 @@ func newPortHub(t testing.TB, mutate func(*ledger.Instrument)) *portHub {
 	return &portHub{socket: socket, local: local, recorder: recorder, key: key}
 }
 
-
 func (h *portHub) ports() map[string]hubpkg.HubPort {
 	return map[string]hubpkg.HubPort{"socket": h.socket, "local": h.local}
 }
-
 
 // classifyPortError reduces an error to what robot code may branch on.
 func classifyPortError(err error) string {
@@ -97,9 +93,7 @@ func classifyPortError(err error) string {
 	return "other:" + err.Error()
 }
 
-
 const genericHubFailure = "other:execution: hub operation failed; inspect account recovery state before retrying"
-
 
 // The same scenario against the socket client and the in-process port must end
 // in the same classification, and unclassified failures must be the fixed
@@ -195,7 +189,6 @@ func TestLocalHubPortMatchesSocketClassification(t *testing.T) {
 	}
 }
 
-
 // Classes that need an owner failure the test Hub cannot produce are checked
 // through a route whose handler fails as told, over the shared failure encoding
 // (JSON-encoded like the socket) and client decoding.
@@ -206,7 +199,9 @@ func TestHubReplyMappingClasses(t *testing.T) {
 		err  error
 	}
 	run := func(entry bool, o outcome) (error, error) {
-		route := hubpkg.NewHubRoute("probe", func(context.Context, *hubpkg.Hub, hubpkg.HubNone) (account.PolicyReceipt, error) { return o.resp, o.err })
+		route := hubpkg.NewHubRoute("probe", func(context.Context, *hubpkg.Hub, hubpkg.HubNone) (account.PolicyReceipt, error) {
+			return o.resp, o.err
+		})
 		if entry {
 			route = route.WithEntryRejections(func(hubpkg.HubNone) bool { return true })
 		}
@@ -262,7 +257,6 @@ func TestHubReplyMappingClasses(t *testing.T) {
 	}
 }
 
-
 // The in-process port feeds the host observer the raw error, like the server.
 func TestLocalHubPortObserverReceivesRawError(t *testing.T) {
 	h := newPortHub(t, nil)
@@ -280,7 +274,6 @@ func TestLocalHubPortObserverReceivesRawError(t *testing.T) {
 		t.Fatal("observer called after removal")
 	}
 }
-
 
 // Mutating anything the port returned must not change the owner's later
 // answers (the in-process path must not share memory with the owner).
@@ -343,7 +336,6 @@ func TestLocalHubPortResponsesAreIsolatedFromOwner(t *testing.T) {
 		t.Fatalf("owner state changed: %v", err)
 	}
 }
-
 
 func TestNewLocalHubPortNilHub(t *testing.T) {
 	if hubpkg.NewLocalHubPort(nil) != nil {

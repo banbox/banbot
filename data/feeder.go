@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	ormDownload "github.com/banbox/banbot/orm/download"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
@@ -14,6 +16,9 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -47,7 +52,7 @@ LiveFeeder requires preheating for both new trading pairs and new cycles; HistFe
 */
 type Feeder struct {
 	*orm.Instrument
-	Symbols    *orm.Catalog
+	Symbols    *ormCatalog.Catalog
 	Deps       *RuntimeDeps
 	States     []*pipeline.BarAssembler
 	Hour       *TfSeriesLoader
@@ -327,7 +332,7 @@ func (f *Feeder) onStateOhlcvsWithErr(state *pipeline.BarAssembler, rows []*orm.
 		}
 	}
 	if !state.PhysicalOnly && !lastOk && len(rows) > 0 && f.coverage != nil &&
-		!orm.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, state.TimeFrame,
+		!ormSeries.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, state.TimeFrame,
 			rows[len(rows)-1].TimeMS, f.klineOptions()) {
 		lastOk = true
 	}
@@ -378,10 +383,10 @@ func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgB
 	}
 	defer conn.Release()
 	if f.Symbols != nil {
-		sess = sess.WithSeriesCatalog(f.Symbols)
+		sess = ormCatalog.On(sess).WithSeriesCatalog(f.Symbols)
 	}
 	fetch := func() ([]*orm.DataSeries, *errs.Error) {
-		_, rows, fetchErr := sess.AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
+		_, rows, fetchErr := ormDownload.On(sess).AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
 			f.Deps.KlineOptions())
 		return rows, fetchErr
 	}
@@ -488,12 +493,12 @@ func (f *Feeder) filterHistoricalCoverageRows(timeframe string, rows []*orm.Data
 		}
 	}
 	for index, row := range rows {
-		if orm.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, timeframe, row.TimeMS, f.klineOptions()) {
+		if ormSeries.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, timeframe, row.TimeMS, f.klineOptions()) {
 			continue
 		}
 		filtered := append([]*orm.DataSeries(nil), rows[:index]...)
 		for _, remaining := range rows[index+1:] {
-			if orm.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, timeframe, remaining.TimeMS, f.klineOptions()) {
+			if ormSeries.HistoricalCoverageAllowsWithOptions(f.coverage, f.Instrument, timeframe, remaining.TimeMS, f.klineOptions()) {
 				filtered = append(filtered, remaining)
 			}
 		}
@@ -502,7 +507,7 @@ func (f *Feeder) filterHistoricalCoverageRows(timeframe string, rows []*orm.Data
 	return rows
 }
 
-func (f *Feeder) klineOptions() orm.KlineRuntimeOptions {
+func (f *Feeder) klineOptions() ormStorage.KlineRuntimeOptions {
 	if f == nil {
 		return (*RuntimeDeps)(nil).KlineOptions()
 	}
@@ -522,7 +527,7 @@ func trimSeriesEnd(rows []*orm.DataSeries, cutEnd int64) []*orm.DataSeries {
 	return nil
 }
 
-func buildAggSeriesWithSymbolState(symbols *orm.Catalog, exs *orm.Instrument, tf string,
+func buildAggSeriesWithSymbolState(symbols *ormCatalog.Catalog, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, toTFMSecs int64, preFire float64, prev []*orm.DataSeries, fromTFMS int64,
 	opts ...bool,
 ) ([]*orm.DataSeries, bool, *errs.Error) {
@@ -630,7 +635,7 @@ func ValidateFeederRuntimeIdentity(deps *RuntimeDeps, exs *orm.Instrument) *errs
 	return nil
 }
 
-func NewSeriesFeederFor(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
+func NewSeriesFeederFor(deps *RuntimeDeps, symbols *ormCatalog.Catalog, exs *orm.Instrument, callBack FnDataSeries, showLog bool) (*SeriesFeeder, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "series feeder requires explicit runtime dependencies")
 	}
@@ -642,7 +647,7 @@ func NewSeriesFeederFor(deps *RuntimeDeps, symbols *orm.Catalog, exs *orm.Instru
 	}
 	defer conn.Release()
 	if symbols != nil {
-		sess = sess.WithSeriesCatalog(symbols)
+		sess = ormCatalog.On(sess).WithSeriesCatalog(symbols)
 	}
 	adjust, err := newFeederAdjust(deps, sess, exs)
 	if err != nil {

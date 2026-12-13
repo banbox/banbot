@@ -23,7 +23,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/live/gwlink"
@@ -171,7 +171,7 @@ func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	deps.Trading.Wallet("acc").Items["USDT"] = &acct.ItemWallet{Coin: "USDT", Available: 17}
 	deps.Strategies = engine.NewState()
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewCatalogForVenue("test")
+		deps.Symbols = catalog.NewCatalogForVenue("test")
 	}
 	deps.Strategies.SetVersion("account-strategy", 1)
 	deps.Strategies.SetVersion("other-account-strategy", 2)

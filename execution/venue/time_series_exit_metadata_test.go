@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestTimeSeriesExitMetadataFreezesAcceptedConditionsAcrossEdit(t *testing.T) {
 	b, _ := strategyService(t, true)
 	ctx := context.Background()

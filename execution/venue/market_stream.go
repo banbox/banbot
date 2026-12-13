@@ -7,12 +7,11 @@ import (
 	"sync"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	accountpkg "github.com/banbox/banbot/execution/account"
 )
-
 
 // AccountMarketStream belongs to the account host, not a strategy or socket.
 // Quotes and paper fills continue advancing after a requesting robot leaves.
@@ -23,7 +22,6 @@ type AccountMarketStream struct {
 	err    error
 }
 
-
 func (s *AccountMarketStream) Close() error {
 	s.cancel()
 	<-s.done
@@ -32,13 +30,11 @@ func (s *AccountMarketStream) Close() error {
 	return s.err
 }
 
-
 func (s *AccountMarketStream) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.err
 }
-
 
 // StartBanexgMarketStream uses only the SDK's normalized depth subscription.
 // Its exchange must be account-owned: closing it is the host's responsibility.
@@ -276,7 +272,6 @@ func StartBanexgMarketStream(parent context.Context, account *accountpkg.SharedA
 	return stream, nil
 }
 
-
 // accountQuoteDepthLevels is the depth requested for account quotes, both for
 // the REST snapshot and the websocket wake-up subscription. Only the best bid
 // and ask are used. A full REST book costs several times the request weight
@@ -285,7 +280,6 @@ func StartBanexgMarketStream(parent context.Context, account *accountpkg.SharedA
 // snapshots after every gap; a small limit subscribes to a self-contained
 // partial-depth stream instead (no REST weight).
 const accountQuoteDepthLevels = 5
-
 
 // watchAccountDepth subscribes the wake-up depth stream with the small limit
 // and falls back to the SDK default depth when the venue does not offer that
@@ -298,12 +292,10 @@ func watchAccountDepth(exchange banexg.BanExchange, symbols []string, ctx contex
 	return updates, err
 }
 
-
 // accountQuoteMinRefresh caps the minimum spacing of REST quote snapshots per
 // instrument (websocket depth only wakes the refresh earlier, never faster).
 // The spacing is min(TTL/4, accountQuoteMinRefresh): 1s for the Hub's 5s TTL.
 const accountQuoteMinRefresh = time.Second
-
 
 // accountClockSkewMS is how far an exchange book timestamp may lie ahead of
 // the local receive time. NTP-synchronised hosts routinely run a few hundred
@@ -312,7 +304,6 @@ const accountQuoteMinRefresh = time.Second
 // treated as observed at the receive time (it cannot be older than that); a
 // book further in the future still indicates a broken clock and is refused.
 const accountClockSkewMS = 1000
-
 
 // observedBookMS applies accountClockSkewMS to a venue book timestamp. It
 // returns the observation time (never later than the local receive time) and
@@ -324,7 +315,6 @@ func observedBookMS(bookMS, received int64, ttl time.Duration) (int64, bool) {
 	observed := min(bookMS, received)
 	return observed, received-observed < ttl.Milliseconds()
 }
-
 
 func accountBookQuote(book *banexg.OrderBook, received int64, ttl time.Duration) (ledger.VisibleQuote, error) {
 	if book == nil || book.Bids == nil || book.Asks == nil {

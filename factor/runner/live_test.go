@@ -2,15 +2,16 @@ package runner
 
 import (
 	"context"
+	"reflect"
+	"slices"
+	"testing"
+
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"reflect"
-	"slices"
-	"testing"
 )
 
 type LiveSink struct {

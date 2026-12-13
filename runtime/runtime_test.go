@@ -20,6 +20,8 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -468,7 +470,7 @@ func TestRuntimeAllocatorUsesCanonicalDatabaseIdentityNotRecoveryRoot(t *testing
 	cfg := &config.Config{
 		Database: &config.DatabaseConfig{Url: "postgresql://user:pass@quest.example/banbot"},
 	}
-	storage := orm.NewStorage(nil, false, "database:quest.example:5432/banbot")
+	storage := ormStorage.NewStorage(nil, false, "database:quest.example:5432/banbot")
 	firstDir := t.TempDir()
 	secondDir := t.TempDir()
 	first, err := process.NewRuntime(Options{
@@ -504,7 +506,7 @@ func TestRuntimeAllocatorUsesCanonicalDatabaseIdentityNotRecoveryRoot(t *testing
 
 func TestRuntimeAllocatorCanonicalizesEquivalentDatabaseURLs(t *testing.T) {
 	process := NewProcess()
-	storage := orm.NewStorage(nil, false, "database:quest.example:5432/banbot")
+	storage := ormStorage.NewStorage(nil, false, "database:quest.example:5432/banbot")
 	first, err := process.NewRuntime(Options{
 		Config: &config.Config{Database: &config.DatabaseConfig{
 			Url: "postgresql://user:password@QUEST.EXAMPLE/banbot",
@@ -703,7 +705,7 @@ func TestRuntimeBindsSymbolRecoveryToOptionsDataDir(t *testing.T) {
 	t.Cleanup(rt.Close)
 
 	config.DataDir = t.TempDir()
-	if err := orm.BindExSymbolRecoveryDir(rt.Symbols, config.DataDir); err == nil {
+	if err := ormCatalog.BindExSymbolRecoveryDir(rt.Symbols, config.DataDir); err == nil {
 		t.Fatal("runtime symbol recovery root followed legacy config.DataDir")
 	}
 	second, err := process.NewRuntime(Options{DataDir: runtimeDataDir})
@@ -724,7 +726,7 @@ func TestExplicitRuntimeWithoutDataDirDoesNotUseLegacyRecoveryRoot(t *testing.T)
 	}
 	t.Cleanup(rt.Close)
 
-	_, err = orm.NewWithStorage(nil, orm.NewStorage(nil, true, "test:runtime-quest")).WithCatalog(rt.Symbols).AddInstruments(context.Background(), nil)
+	_, err = ormCatalog.On(ormStorage.NewWithStorage(nil, ormStorage.NewStorage(nil, true, "test:runtime-quest"))).WithCatalog(rt.Symbols).AddInstruments(context.Background(), nil)
 	if err == nil || !strings.Contains(err.Error(), "no recovery directory") {
 		t.Fatalf("explicit runtime without DataDir used legacy recovery root: %v", err)
 	}

@@ -1,0 +1,428 @@
+package series
+
+import (
+	"context"
+	"math/rand"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/storage"
+)
+
+// srangesCacheUpdateOn replaces the cached segment list of a key in the cache of q's storage.
+func srangesCacheUpdateOn(q *storage.Queries, sid int32, tbl, tf string, segs []srangeSpan) {
+	On(q).sranges().set(srangesCacheKey{sid: sid, tbl: tbl, timeframe: tf}, segs)
+}
+
+func cleanSRanges(t *testing.T, sid int32, tbl, tf string) {
+	t.Helper()
+	On(storage.IntegrationQueries()).DeleteCachedSRanges(sid, tbl, tf)
+	ctx := context.Background()
+	rows, err := storage.IntegrationStorage.Pool().Query(ctx, `SELECT start_ms, stop_ms, has_data
+	FROM (
+	  SELECT start_ms, stop_ms, has_data, is_deleted
+	  FROM sranges_q
+  LATEST BY sid, tbl, timeframe, start_ms
+  WHERE sid = $1 AND tbl = $2 AND timeframe = $3
+)
+WHERE coalesce(is_deleted, false) = false`, sid, tbl, tf)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	type item struct {
+		startMs int64
+		stopMs  int64
+		hasData bool
+	}
+	var items []item
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.startMs, &it.stopMs, &it.hasData); err != nil {
+			return
+		}
+		items = append(items, it)
+	}
+	now := time.Now().UTC()
+	for i, it := range items {
+		ts := now.Add(time.Duration(i) * time.Microsecond)
+		_, _ = storage.IntegrationStorage.Pool().Exec(ctx, `INSERT INTO sranges_q (sid, ts, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted)
+VALUES ($1, $2, $3, $4, $5, $6, $7, true)`, sid, ts, tbl, tf, it.startMs, it.stopMs, it.hasData)
+	}
+	if len(items) > 0 {
+		storage.WaitSRangesEmpty(t, sid, tbl, tf)
+	}
+	// Keep the cleanup stable across test runs. A row from an earlier process
+	// can become visible after the first query while QuestDB drains its WAL.
+	storage.WaitSRangesEmptyStable(t, sid, tbl, tf, 3)
+	On(storage.IntegrationQueries()).DeleteCachedSRanges(sid, tbl, tf)
+}
+
+func mustUpdateRange(t *testing.T, sid int32, tbl, tf string, startMs, stopMs int64, hasData bool) {
+	t.Helper()
+	sess, conn, err2 := catalog.IntegrationConn(context.Background())
+	if err2 != nil {
+		t.Fatalf("Conn fail: %v", err2)
+	}
+	defer conn.Release()
+	if err := On(sess).UpdateSRanges(context.Background(), sid, tbl, tf, startMs, stopMs, hasData); err != nil {
+		t.Fatalf("UpdateSRanges(%d,%d,%v) fail: %v", startMs, stopMs, hasData, err)
+	}
+	time.Sleep(150 * time.Millisecond)
+}
+
+func listSnapshots(t *testing.T, sid int32, tbl, tf string) []orm.SrangeSnapshot {
+	t.Helper()
+	sess, conn, err2 := catalog.IntegrationConn(context.Background())
+	if err2 != nil {
+		t.Fatalf("Conn fail: %v", err2)
+	}
+	defer conn.Release()
+	rows, err := On(sess).ListSRanges(context.Background(), sid, tbl, tf, 0, 1<<62)
+	if err != nil {
+		t.Fatalf("ListSRanges fail: %v", err)
+	}
+	out := make([]orm.SrangeSnapshot, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, orm.SrangeSnapshot{StartMs: r.StartMs, StopMs: r.StopMs, HasData: r.HasData})
+	}
+	return out
+}
+
+func TestUpdateSRangesMergeOutOfOrderTouching(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90001)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	mustUpdateRange(t, sid, tbl, tf, 600, 1000, true)
+	mustUpdateRange(t, sid, tbl, tf, 100, 600, true)
+
+	got := listSnapshots(t, sid, tbl, tf)
+	want := []orm.SrangeSnapshot{{StartMs: 100, StopMs: 1000, HasData: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sranges mismatch\nwant=%+v\ngot =%+v", want, got)
+	}
+	orm.AssertNoOverlapAndNoSameStateTouch(t, got)
+}
+
+func TestUpdateSRangesSplitByDifferentHasData(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90002)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	mustUpdateRange(t, sid, tbl, tf, 100, 300, true)
+	mustUpdateRange(t, sid, tbl, tf, 180, 220, false)
+
+	got := listSnapshots(t, sid, tbl, tf)
+	want := []orm.SrangeSnapshot{
+		{StartMs: 100, StopMs: 180, HasData: true},
+		{StartMs: 180, StopMs: 220, HasData: false},
+		{StartMs: 220, StopMs: 300, HasData: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sranges mismatch\nwant=%+v\ngot =%+v", want, got)
+	}
+	orm.AssertNoOverlapAndNoSameStateTouch(t, got)
+}
+
+func TestUpdateSRangesMixedUpdatesInvariant(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90003)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	mustUpdateRange(t, sid, tbl, tf, 100, 200, true)
+	mustUpdateRange(t, sid, tbl, tf, 140, 160, false)
+	mustUpdateRange(t, sid, tbl, tf, 160, 260, true)
+	mustUpdateRange(t, sid, tbl, tf, 80, 120, false)
+	mustUpdateRange(t, sid, tbl, tf, 50, 90, true)
+
+	got := listSnapshots(t, sid, tbl, tf)
+	want := []orm.SrangeSnapshot{
+		{StartMs: 50, StopMs: 90, HasData: true},
+		{StartMs: 90, StopMs: 120, HasData: false},
+		{StartMs: 120, StopMs: 140, HasData: true},
+		{StartMs: 140, StopMs: 160, HasData: false},
+		{StartMs: 160, StopMs: 260, HasData: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sranges mismatch\nwant=%+v\ngot =%+v", want, got)
+	}
+	orm.AssertNoOverlapAndNoSameStateTouch(t, got)
+}
+
+func TestGetCoveredRangesOnlyHasData(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90004)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	mustUpdateRange(t, sid, tbl, tf, 100, 150, false)
+	mustUpdateRange(t, sid, tbl, tf, 150, 200, true)
+	mustUpdateRange(t, sid, tbl, tf, 200, 240, true)
+	mustUpdateRange(t, sid, tbl, tf, 240, 300, false)
+
+	covSess, covConn, err2 := catalog.IntegrationConn(context.Background())
+	if err2 != nil {
+		t.Fatalf("Conn fail: %v", err2)
+	}
+	defer covConn.Release()
+	covered, err := On(covSess).GetCoveredRanges(context.Background(), sid, tbl, tf, 100, 300)
+	if err != nil {
+		t.Fatalf("getCoveredRanges fail: %v", err)
+	}
+	want := []orm.MSRange{{Start: 150, Stop: 240}}
+	if !reflect.DeepEqual(covered, want) {
+		t.Fatalf("covered mismatch\nwant=%+v\ngot =%+v", want, covered)
+	}
+}
+
+func TestGetCoveredRangesCacheFalseSpanMasksStaleDB(t *testing.T) {
+	const (
+		sid = int32(90040)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	covSess := storage.TestQueries(t, orm.StaleCoveredRangeDB{}, true)
+	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
+	t.Cleanup(func() { On(covSess).DeleteCachedSRanges(sid, tbl, tf) })
+
+	covered, err := On(covSess).GetCoveredRanges(context.Background(), sid, tbl, tf, 100, 200)
+	if err != nil {
+		t.Fatalf("getCoveredRanges fail: %v", err)
+	}
+	if len(covered) != 0 {
+		t.Fatalf("expected false cache span to hide stale DB coverage, got %+v", covered)
+	}
+}
+
+func TestGetCoveredRangesCacheTouchingBoundaryDoesNotMaskDB(t *testing.T) {
+	const (
+		sid = int32(90041)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	covSess := storage.TestQueries(t, orm.StaleCoveredRangeDB{}, true)
+	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
+	t.Cleanup(func() { On(covSess).DeleteCachedSRanges(sid, tbl, tf) })
+
+	covered, err := On(covSess).GetCoveredRanges(context.Background(), sid, tbl, tf, 200, 300)
+	if err != nil {
+		t.Fatalf("getCoveredRanges fail: %v", err)
+	}
+	want := []orm.MSRange{{Start: 200, Stop: 300}}
+	if !reflect.DeepEqual(covered, want) {
+		t.Fatalf("expected touching false cache span not to mask DB coverage\nwant=%+v\ngot =%+v", want, covered)
+	}
+}
+
+func TestGetCoveredRangesPartialCachePreservesDBCoverageOutsideWindow(t *testing.T) {
+	const (
+		sid = int32(90043)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	covSess := storage.TestQueries(t, orm.StaleCoveredRangeDB{}, true)
+	srangesCacheUpdateOn(covSess, sid, tbl, tf, []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}})
+	t.Cleanup(func() { On(covSess).DeleteCachedSRanges(sid, tbl, tf) })
+
+	covered, err := On(covSess).GetCoveredRanges(context.Background(), sid, tbl, tf, 100, 300)
+	if err != nil {
+		t.Fatalf("getCoveredRanges fail: %v", err)
+	}
+	want := []orm.MSRange{{Start: 200, Stop: 300}}
+	if !reflect.DeepEqual(covered, want) {
+		t.Fatalf("partial false cache span must preserve DB coverage outside its window\nwant=%+v\ngot =%+v", want, covered)
+	}
+}
+
+func TestLoadSRangesSpansFromDBDoesNotRollbackCache(t *testing.T) {
+	const (
+		sid = int32(90042)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	wantCache := []srangeSpan{{StartMs: 100, StopMs: 200, HasData: false}}
+	covSess := storage.TestQueries(t, orm.StaleCoveredRangeDB{}, true)
+	srangesCacheUpdateOn(covSess, sid, tbl, tf, wantCache)
+	t.Cleanup(func() { On(covSess).DeleteCachedSRanges(sid, tbl, tf) })
+
+	if _, err := On(covSess).loadSRangesSpansFromDB(context.Background(), sid, tbl, tf, 200, 300); err != nil {
+		t.Fatalf("loadSRangesSpansFromDB fail: %v", err)
+	}
+	got, ok := On(covSess).cachedSRangeSpans(sid, tbl, tf)
+	if !ok || !reflect.DeepEqual(got, wantCache) {
+		t.Fatalf("expected DB-only load to leave cache intact\nwant=%+v\ngot =%+v ok=%v", wantCache, got, ok)
+	}
+}
+
+func TestUpdateSRangesRandomInvariant(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90005)
+		tbl = "bar_crypto_1m"
+		tf  = "1m"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	rng := rand.New(rand.NewSource(20260207))
+	for i := 0; i < 200; i++ {
+		start := int64(rng.Intn(2000)) * 1_000
+		stop := start + int64(rng.Intn(90)+10)*1_000
+		hasData := rng.Intn(2) == 1
+		mustUpdateRange(t, sid, tbl, tf, start, stop, hasData)
+
+		rows := listSnapshots(t, sid, tbl, tf)
+		orm.AssertNoOverlapAndNoSameStateTouchAt(t, i, rows)
+		for _, r := range rows {
+			if r.StartMs >= r.StopMs {
+				t.Fatalf("invalid range found: %+v", r)
+			}
+		}
+
+		wantCovered := make([]orm.MSRange, 0, len(rows))
+		for _, r := range rows {
+			if r.HasData {
+				wantCovered = append(wantCovered, orm.MSRange{Start: r.StartMs, Stop: r.StopMs})
+			}
+		}
+		covSess, covConn, err2 := catalog.IntegrationConn(context.Background())
+		if err2 != nil {
+			t.Fatalf("Conn fail: %v", err2)
+		}
+		gotCovered, err := On(covSess).GetCoveredRanges(context.Background(), sid, tbl, tf, 0, 1<<62)
+		covConn.Release()
+		if err != nil {
+			t.Fatalf("getCoveredRanges fail: %v", err)
+		}
+		if !reflect.DeepEqual(gotCovered, wantCovered) {
+			t.Fatalf("covered mismatch at step=%d\nwant=%+v\ngot =%+v", i, wantCovered, gotCovered)
+		}
+	}
+}
+
+// mustUpdateWithHoles calls UpdateSRangesWithHoles and waits for WAL to commit.
+func mustUpdateWithHoles(t *testing.T, sid int32, tbl, tf string, startMs, stopMs int64, holes []orm.MSRange) {
+	t.Helper()
+	sess, conn, err2 := catalog.IntegrationConn(context.Background())
+	if err2 != nil {
+		t.Fatalf("Conn fail: %v", err2)
+	}
+	defer conn.Release()
+	if err := On(sess).UpdateSRangesWithHoles(context.Background(), sid, tbl, tf, startMs, stopMs, holes); err != nil {
+		t.Fatalf("UpdateSRangesWithHoles fail: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+}
+
+// TestUpdateSRangesWithHolesNoHoles verifies that the entire window is marked has_data=true
+// when no holes are provided.
+func TestUpdateSRangesWithHolesNoHoles(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90010)
+		tbl = "bar_crypto_1h"
+		tf  = "1h"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 5000, nil)
+
+	got := listSnapshots(t, sid, tbl, tf)
+	want := []orm.SrangeSnapshot{{StartMs: 1000, StopMs: 5000, HasData: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("want=%+v got=%+v", want, got)
+	}
+}
+
+// TestUpdateSRangesWithHolesSingleHole is the exact scenario that was broken:
+// a window with one hole produces [true, false, true] in a single atomic write,
+// so that LATEST BY always returns the correct has_data=true for non-hole regions.
+func TestUpdateSRangesWithHolesSingleHole(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90011)
+		tbl = "bar_crypto_1h"
+		tf  = "1h"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	// Window [1000, 9000), hole in the middle [4000, 5000).
+	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 9000, []orm.MSRange{{Start: 4000, Stop: 5000}})
+
+	got := listSnapshots(t, sid, tbl, tf)
+	want := []orm.SrangeSnapshot{
+		{StartMs: 1000, StopMs: 4000, HasData: true},
+		{StartMs: 4000, StopMs: 5000, HasData: false},
+		{StartMs: 5000, StopMs: 9000, HasData: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("want=%+v\ngot =%+v", want, got)
+	}
+	orm.AssertNoOverlapAndNoSameStateTouch(t, got)
+}
+
+// TestUpdateSRangesWithHolesHoleCoversAll ensures that when the single hole equals the
+// entire window the result is one has_data=false segment (no spurious true segments).
+func TestUpdateSRangesWithHolesHoleCoversAll(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90012)
+		tbl = "bar_crypto_1h"
+		tf  = "1h"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 9000, []orm.MSRange{{Start: 1000, Stop: 9000}})
+
+	got := listSnapshots(t, sid, tbl, tf)
+	want := []orm.SrangeSnapshot{{StartMs: 1000, StopMs: 9000, HasData: false}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("want=%+v got=%+v", want, got)
+	}
+}
+
+// TestUpdateSRangesWithHolesOverwritesPrevious verifies that a second call correctly
+// overwrites the previous state (the bug scenario: previous false spans being read and
+// the new true spans surviving in LATEST BY).
+func TestUpdateSRangesWithHolesOverwritesPrevious(t *testing.T) {
+	catalog.EnsureQDBPool(t)
+	const (
+		sid = int32(90013)
+		tbl = "bar_crypto_1h"
+		tf  = "1h"
+	)
+	cleanSRanges(t, sid, tbl, tf)
+
+	// First call: entire window is a hole (no data downloaded yet).
+	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 9000, []orm.MSRange{{Start: 1000, Stop: 9000}})
+	got := listSnapshots(t, sid, tbl, tf)
+	if len(got) != 1 || got[0].HasData {
+		t.Fatalf("after first call want single false span, got=%+v", got)
+	}
+
+	// Second call: data is now downloaded, no holes remain.
+	mustUpdateWithHoles(t, sid, tbl, tf, 1000, 9000, nil)
+	got = listSnapshots(t, sid, tbl, tf)
+	want := []orm.SrangeSnapshot{{StartMs: 1000, StopMs: 9000, HasData: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("after second call want=%+v got=%+v", want, got)
+	}
+}

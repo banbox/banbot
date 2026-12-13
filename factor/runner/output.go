@@ -2,12 +2,13 @@ package runner
 
 import (
 	"encoding/json"
+	"io"
+	"sort"
+
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
-	"io"
-	"sort"
 )
 
 // JSONOutput streams panels and scalar diagnostics; it never builds a cube.

@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestFactorRevisionRevokesSolePendingLimitAndSettlesFinalFill(t *testing.T) {
 	for _, memory := range []bool{false, true} {
 		storeName := "SQLite"

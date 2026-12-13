@@ -4,6 +4,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -161,7 +162,7 @@ func runtimeShowLog(deps *FilterContext) bool {
 // keepRetiredStaticPairs re-admits static pairs that the min-cost filter dropped only because the exchange no longer
 // lists them. Only with deps.AllowRetiredPairs (factor Weights backtests, which need no exchange market metadata:
 // quantities are unrounded floats, costs come from the manifest) and only for symbols whose stored data overlaps the
-// backtest window (orm.RetiredSymbolReplayable); the order is that of vols.
+// backtest window (download.RetiredSymbolReplayable); the order is that of vols.
 func keepRetiredStaticPairs(deps *FilterContext, vols []*SymbolVol, kept []string) []string {
 	if deps == nil || !deps.AllowRetiredPairs || deps.Symbols == nil || deps.Exchange == nil || deps.ConfigView() == nil {
 		return kept
@@ -180,10 +181,10 @@ func keepRetiredStaticPairs(deps *FilterContext, vols []*SymbolVol, kept []strin
 			out = append(out, item.Symbol)
 			continue
 		}
-		if _, err := orm.LookupVenueMarket(deps.Exchange, item.Symbol); err == nil {
+		if _, err := download.LookupVenueMarket(deps.Exchange, item.Symbol); err == nil {
 			continue // listed, dropped by the cost filter
 		}
-		if orm.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.ConfigView()) {
+		if download.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.ConfigView()) {
 			out = append(out, item.Symbol)
 		}
 	}

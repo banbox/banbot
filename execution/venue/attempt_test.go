@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestOrderAttemptAuditCommitsBeforeTransport(t *testing.T) {
 	for _, backend := range []string{"SQLite", "MemoryStore"} {
 		t.Run(backend, func(t *testing.T) {
@@ -59,7 +58,6 @@ func TestOrderAttemptAuditCommitsBeforeTransport(t *testing.T) {
 		})
 	}
 }
-
 
 func TestAttemptUpgradeShadowVerificationAndRollback(t *testing.T) {
 	for _, fail := range []bool{false, true} {

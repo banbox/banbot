@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -27,7 +28,7 @@ type SymbolView struct {
 }
 
 // MarketLabel names the runtime market an instrument belongs to, "" when no market of the runtime lists it.
-func MarketLabel(catalog *orm.Catalog, ins *orm.Instrument) string {
+func MarketLabel(catalog *ormCatalog.Catalog, ins *orm.Instrument) string {
 	if market := catalog.MarketOf(ins); market != nil {
 		return market.Label
 	}
@@ -35,7 +36,7 @@ func MarketLabel(catalog *orm.Catalog, ins *orm.Instrument) string {
 }
 
 // NewSymbolView renders ins for the API; nil stays nil.
-func NewSymbolView(catalog *orm.Catalog, ins *orm.Instrument) *SymbolView {
+func NewSymbolView(catalog *ormCatalog.Catalog, ins *orm.Instrument) *SymbolView {
 	if ins == nil {
 		return nil
 	}
@@ -45,7 +46,7 @@ func NewSymbolView(catalog *orm.Catalog, ins *orm.Instrument) *SymbolView {
 }
 
 // SymbolViewMap renders a symbol-keyed instrument map for the API; nil stays nil.
-func SymbolViewMap(catalog *orm.Catalog, items map[string]*orm.Instrument) map[string]*SymbolView {
+func SymbolViewMap(catalog *ormCatalog.Catalog, items map[string]*orm.Instrument) map[string]*SymbolView {
 	if items == nil {
 		return nil
 	}
@@ -66,7 +67,7 @@ type InstrumentRef struct {
 
 // ResolveInstrument returns the instrument a request names. A symbol is the canonical symbol of the instrument
 // or its display name (Instrument.ToShort).
-func ResolveInstrument(catalog *orm.Catalog, ref InstrumentRef) (*orm.Instrument, *errs.Error) {
+func ResolveInstrument(catalog *ormCatalog.Catalog, ref InstrumentRef) (*orm.Instrument, *errs.Error) {
 	if catalog == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "runtime symbol state is required")
 	}
@@ -118,7 +119,7 @@ func shortNamed(items map[int32]*orm.Instrument, short string) *orm.Instrument {
 
 // listInstruments returns the instruments of the runtime's markets (one market when label is set) ordered by
 // market label, then symbol. A catalog without markets lists its default venue.
-func listInstruments(catalog *orm.Catalog, label string) ([]*orm.Instrument, *errs.Error) {
+func listInstruments(catalog *ormCatalog.Catalog, label string) ([]*orm.Instrument, *errs.Error) {
 	markets := catalog.Markets()
 	var out []*orm.Instrument
 	if label != "" {

@@ -5,12 +5,10 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // Currencies lists the currencies the ledger holds cash, unsettled cash or receivables in, sorted.
 func (b *Book) Currencies() []string {
 	return SortedKeys(b.CashByCurrency)
 }
-
 
 // positionValue is what one instrument's position contributes to an account value, in the instrument's
 // settlement currency, together with everything it was computed from. Value keeps the last result of every
@@ -25,7 +23,6 @@ type positionValue struct {
 	// counted as the premium only, and the account value reports it.
 	marginUnknown bool
 }
-
 
 // positionValue prices the two sides of a position at mark. The result is reused while the registered
 // instrument, the mark and both sides (quantity and open basis) are the ones it was computed from.
@@ -80,7 +77,6 @@ func (b *Book) positionValue(id string, bi *BookInst, p *Position, mark, under d
 	}
 	return pv
 }
-
 
 // shortOptionMargin is the margin of steps short option steps at premium mark, the underlying at under: the
 // venue's per-contract amount when the rule set carries one, else the rule set's option margin model (premium +

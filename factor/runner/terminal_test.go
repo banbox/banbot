@@ -2,13 +2,14 @@ package runner
 
 import (
 	"context"
+	"io"
+	"path/filepath"
+	"testing"
+
 	faccount "github.com/banbox/banbot/factor/account"
 	finput "github.com/banbox/banbot/factor/input"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"io"
-	"path/filepath"
-	"testing"
 )
 
 func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {

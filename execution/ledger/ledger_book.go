@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/rule"
 )
 
-
 // BookLedger is the dnum Ledger: the sleeve runs on an in-memory Book (decimal cash, integer steps, journaled
 // fills, events). It follows the same rules as Sleeve (ledger_rules.go, the net funding accrual) and differs in
 // the arithmetic: quantities are whole steps of BookLedgerStep, amounts are rounded to MoneyScale decimals.
@@ -30,7 +29,6 @@ type BookLedger struct {
 	liquidated bool
 }
 
-
 const (
 	// BookLedgerCurrency is the settlement and base currency of a BookLedger.
 	BookLedgerCurrency = "USDT"
@@ -38,9 +36,7 @@ const (
 	BookLedgerScale = 8
 )
 
-
 var bookLedgerStep = dnum.New(1, -BookLedgerScale)
-
 
 // NewBookLedger creates a BookLedger holding nav in cash.
 func NewBookLedger(nav float64) (*BookLedger, error) {
@@ -58,9 +54,7 @@ func NewBookLedger(nav float64) (*BookLedger, error) {
 	return l, nil
 }
 
-
 var _ Ledger = (*BookLedger)(nil)
-
 
 // SetSpotSIDs marks SIDs whose valuation contract is unleveraged spot (call before the first trade).
 func (l *BookLedger) SetSpotSIDs(sids ...int32) {
@@ -71,17 +65,13 @@ func (l *BookLedger) SetSpotSIDs(sids ...int32) {
 	}
 }
 
-
 // SetFundingApr enables the net-long funding approximation (same rule as Sleeve.SetFundingApr).
 func (l *BookLedger) SetFundingApr(apr float64) { l.fund.SetApr(apr) }
-
 
 // Book is the underlying ledger.
 func (l *BookLedger) Book() *Book { return l.book }
 
-
 func (l *BookLedger) isSpot(sid int32) bool { return l.spots[sid] }
-
 
 func (l *BookLedger) instrument(sid int32) (string, error) {
 	if id, ok := l.ids[sid]; ok {
@@ -101,18 +91,14 @@ func (l *BookLedger) instrument(sid int32) (string, error) {
 	return id, nil
 }
 
-
 func (l *BookLedger) event(kind string) string {
 	l.seq++
 	return kind + strconv.FormatUint(l.seq, 10)
 }
 
-
 func (l *BookLedger) steps(id string) int64 { return l.book.Position(id).Net() }
 
-
 func stepsToQty(steps int64) float64 { return float64(steps) / math.Pow10(BookLedgerScale) }
-
 
 // Mark records a quote and accrues the funding approximation.
 func (l *BookLedger) Mark(sid int32, q Quote, now int64) error {
@@ -144,7 +130,6 @@ func (l *BookLedger) Mark(sid int32, q Quote, now int64) error {
 	return nil
 }
 
-
 func (l *BookLedger) quantities() map[int32]float64 {
 	out := make(map[int32]float64, len(l.ids))
 	for sid, id := range l.ids {
@@ -154,7 +139,6 @@ func (l *BookLedger) quantities() map[int32]float64 {
 	}
 	return out
 }
-
 
 // bookFunding posts a funding charge (positive = paid) as an explicit funding amount of instrument sid.
 func (l *BookLedger) bookFunding(sid int32, delta float64) error {
@@ -176,7 +160,6 @@ func (l *BookLedger) bookFunding(sid int32, delta float64) error {
 	return nil
 }
 
-
 func (l *BookLedger) settleFunding() error {
 	if !l.fund.pending {
 		return nil
@@ -197,7 +180,6 @@ func (l *BookLedger) settleFunding() error {
 	}
 	return nil
 }
-
 
 // Trade moves sid to quantity qty (rounded to whole steps) at quote q.
 func (l *BookLedger) Trade(sid int32, qty float64, q Quote, fee, slip float64) error {
@@ -245,7 +227,6 @@ func (l *BookLedger) Trade(sid int32, qty float64, q Quote, fee, slip float64) e
 	return nil
 }
 
-
 // Funding books one realized funding settlement.
 func (l *BookLedger) Funding(f FundingObservation, now int64) error {
 	if err := l.settleFunding(); err != nil {
@@ -280,10 +261,8 @@ func (l *BookLedger) Funding(f FundingObservation, now int64) error {
 	return nil
 }
 
-
 // EndChunk drops the funding deduplication IDs.
 func (l *BookLedger) EndChunk() { clear(l.fundingIDs) }
-
 
 func (l *BookLedger) marksTable() MarkTable {
 	t := make(MarkTable, len(l.ids))
@@ -294,7 +273,6 @@ func (l *BookLedger) marksTable() MarkTable {
 	}
 	return t
 }
-
 
 // State is the snapshot in float64 (the interface is float64 for both implementations).
 func (l *BookLedger) State() LedgerState {
@@ -309,7 +287,6 @@ func (l *BookLedger) State() LedgerState {
 	}
 	return st
 }
-
 
 // Liquidate closes every position at its last mark without costs and writes the account off.
 func (l *BookLedger) Liquidate() float64 {

@@ -19,7 +19,9 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -35,8 +37,8 @@ type ReportDeps struct {
 	Core           *core.State
 	Clock          *btime.ClockState
 	Market         *marketstate.MarketState
-	Symbols        *orm.Catalog
-	Storage        *orm.Storage
+	Symbols        *ormCatalog.Catalog
+	Storage        *ormStorage.Storage
 	Strategies     *engine.State
 	Orders         *ormo.OrderState
 	Trading        *biz.TradingState
@@ -325,7 +327,7 @@ func (d *ReportDeps) symbol(pair string) (*orm.Instrument, *errs.Error) {
 }
 
 // queries opens a session that reads ins through the data venue of its market.
-func (d *ReportDeps) queries(ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
+func (d *ReportDeps) queries(ins *orm.Instrument) (*ormStorage.Queries, func(), *errs.Error) {
 	if d == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "report dependencies are required")
 	}
@@ -344,8 +346,8 @@ func (d *ReportDeps) queries(ins *orm.Instrument) (*orm.Queries, func(), *errs.E
 		if err != nil {
 			return nil, nil, err
 		}
-		options := orm.NewKlineRuntimeOptions(d.Core, d.configView(), d.reportNowMS(), d.Storage)
-		queries = queries.WithSeriesCatalog(d.Symbols).
+		options := ormStorage.NewKlineRuntimeOptions(d.Core, d.configView(), d.reportNowMS(), d.Storage)
+		queries = ormCatalog.On(queries).WithSeriesCatalog(d.Symbols).
 			WithExchange(d.dataExchange(ins)).
 			WithKlineRuntimeOptions(options)
 		return queries, func() {

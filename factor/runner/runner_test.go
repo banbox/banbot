@@ -3,6 +3,11 @@ package runner
 import (
 	"context"
 	"fmt"
+	"math"
+	"path/filepath"
+	"reflect"
+	"testing"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	faccount "github.com/banbox/banbot/factor/account"
@@ -13,10 +18,6 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"math"
-	"path/filepath"
-	"reflect"
-	"testing"
 )
 
 type Capture struct {

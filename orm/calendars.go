@@ -6,9 +6,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/exg/calendarsync"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg/calendarsync"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -74,7 +75,7 @@ type Calendars struct {
 	mu       sync.Mutex
 	registry *calendar.Registry
 	store    calendarsync.CalendarStore
-	storeFn  func() calendarsync.CalendarStore // late binding: the catalog's storage may be bound after the service exists
+	StoreFn  func() calendarsync.CalendarStore // late binding: the catalog's storage may be bound after the service exists
 	loader   *calendarsync.CalendarLoader
 	refs     map[string]*CalRef
 	missing  map[string]bool // ids whose lazy load failed: do not hit storage again
@@ -128,7 +129,7 @@ func (c *Calendars) Registry() *calendar.Registry {
 	return c.registry
 }
 
-func is24x7ID(id string) bool {
+func Is24x7ID(id string) bool {
 	return id == "" || id == calendar.FullDayID
 }
 
@@ -136,7 +137,7 @@ func is24x7ID(id string) bool {
 // calendar.FullDay, so crypto pays one string comparison; an instrument published by the owning catalog carries
 // its handle, so the lookup is a pointer load.
 func (c *Calendars) Of(ins *Instrument) *calendar.Calendar {
-	if ins == nil || is24x7ID(ins.CalendarID) || c == nil {
+	if ins == nil || Is24x7ID(ins.CalendarID) || c == nil {
 		return calendar.FullDay
 	}
 	return c.Ref(ins).Cal()
@@ -144,7 +145,7 @@ func (c *Calendars) Of(ins *Instrument) *calendar.Calendar {
 
 // Ref returns the stable handle of an instrument's calendar, nil (always open) for 24x7 instruments.
 func (c *Calendars) Ref(ins *Instrument) *CalRef {
-	if ins == nil || is24x7ID(ins.CalendarID) || c == nil {
+	if ins == nil || Is24x7ID(ins.CalendarID) || c == nil {
 		return nil
 	}
 	if ref := ins.cal; ref != nil && ref.owner == c && ref.id == ins.CalendarID {
@@ -155,7 +156,7 @@ func (c *Calendars) Ref(ins *Instrument) *CalRef {
 
 // ByID returns the calendar registered under id. ok is false when it is neither loaded nor stored.
 func (c *Calendars) ByID(id string) (*calendar.Calendar, bool) {
-	if is24x7ID(id) {
+	if Is24x7ID(id) {
 		return calendar.FullDay, true
 	}
 	if c == nil {
@@ -187,7 +188,7 @@ func (c *Calendars) refOf(id string) *CalRef {
 // calendarStore returns the bound store, binding the catalog's storage on first use.
 func (c *Calendars) calendarStore() calendarsync.CalendarStore {
 	c.mu.Lock()
-	store, fn := c.store, c.storeFn
+	store, fn := c.store, c.StoreFn
 	c.mu.Unlock()
 	if store != nil || fn == nil {
 		return store
@@ -227,7 +228,7 @@ func (c *Calendars) lazyLoad(ref *CalRef) {
 
 // publish registers cal under id and swaps it into the handle.
 func (c *Calendars) publish(id string, cal *calendar.Calendar) {
-	if is24x7ID(id) || cal == nil {
+	if Is24x7ID(id) || cal == nil {
 		return
 	}
 	c.registry.Set(id, cal)
@@ -273,7 +274,7 @@ func (c *Calendars) Ensure(ctx context.Context, need CalendarNeed) *errs.Error {
 	}
 	byID := make(map[string][]*Instrument)
 	for _, ins := range need.Instruments {
-		if ins == nil || is24x7ID(ins.CalendarID) {
+		if ins == nil || Is24x7ID(ins.CalendarID) {
 			continue
 		}
 		byID[ins.CalendarID] = append(byID[ins.CalendarID], ins)
@@ -388,7 +389,7 @@ func (c *Calendars) EnsureLive(ctx context.Context, need CalendarNeed, nowMS int
 		// The horizon is fine; still resolve instruments that were added since.
 		all := true
 		for _, ins := range need.Instruments {
-			if ins != nil && !is24x7ID(ins.CalendarID) {
+			if ins != nil && !Is24x7ID(ins.CalendarID) {
 				if cal, ok := c.registry.Get(ins.CalendarID); !ok || !cal.Covers(need.EndMS-CalendarLiveHorizon/2) {
 					all = false
 					break
@@ -406,51 +407,6 @@ func (c *Calendars) EnsureLive(ctx context.Context, need CalendarNeed, nowMS int
 	c.live.untilMS = need.EndMS
 	c.mu.Unlock()
 	return nil
-}
-
-// Calendars returns the calendar service of the catalog's runtime. It reads stored calendars through the
-// catalog's storage once that is bound. It takes no catalog lock.
-func (s *Catalog) Calendars() *Calendars {
-	if s == nil {
-		return nil
-	}
-	if c := s.calendars.Load(); c != nil {
-		return c
-	}
-	c := NewCalendars(nil)
-	c.storeFn = func() calendarsync.CalendarStore {
-		if storage := s.Storage(); storage != nil {
-			return NewCalendarStore(storage)
-		}
-		return nil
-	}
-	s.calendars.CompareAndSwap(nil, c)
-	return s.calendars.Load()
-}
-
-// Calendar returns the calendar of an instrument, calendar.FullDay for a nil catalog, a nil instrument and
-// instruments that trade around the clock. It works for instruments that were not published by this catalog.
-func (s *Catalog) Calendar(ins *Instrument) *calendar.Calendar {
-	if ins == nil || is24x7ID(ins.CalendarID) {
-		return calendar.FullDay
-	}
-	if s == nil {
-		return ins.Calendar()
-	}
-	return s.Calendars().Of(ins)
-}
-
-// CalendarBySID returns the calendar of the instrument with this sid: a slice index and a pointer load.
-func (s *Catalog) CalendarBySID(sid int32) *calendar.Calendar {
-	return s.BySID(sid).Calendar()
-}
-
-// CalendarRef returns the stable calendar handle of an instrument (nil = always open).
-func (s *Catalog) CalendarRef(ins *Instrument) *CalRef {
-	if s == nil || ins == nil || is24x7ID(ins.CalendarID) {
-		return nil
-	}
-	return s.Calendars().Ref(ins)
 }
 
 // Calendar returns the trading calendar of the instrument: calendar.FullDay for a nil instrument, for one that
@@ -475,7 +431,7 @@ func (s *Instrument) CalendarRef() *CalRef {
 // Bind attaches the calendar handle of this service to an instrument that no catalog published.
 func (c *Calendars) Bind(ins *Instrument) *Instrument {
 	if c != nil && ins != nil {
-		if is24x7ID(ins.CalendarID) {
+		if Is24x7ID(ins.CalendarID) {
 			ins.cal = nil
 		} else {
 			ins.cal = c.refOf(ins.CalendarID)
@@ -484,14 +440,5 @@ func (c *Calendars) Bind(ins *Instrument) *Instrument {
 	return ins
 }
 
-// calendarOf is the calendar of an instrument for a query owner: the instrument's own handle, else the
-// catalog the query is bound to.
-func (q *Queries) calendarOf(ins *Instrument) *calendar.Calendar {
-	if ins == nil || is24x7ID(ins.CalendarID) {
-		return calendar.FullDay
-	}
-	if ins.cal != nil || q == nil || q.symbols == nil {
-		return ins.Calendar()
-	}
-	return q.symbols.Calendar(ins)
-}
+// CalHandle is the calendar handle the owning catalog attached to the instrument, nil before it was published.
+func (s *Instrument) CalHandle() *CalRef { return s.cal }

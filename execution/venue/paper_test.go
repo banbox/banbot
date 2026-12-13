@@ -7,7 +7,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func TestPaperStrategyFillCountDeduplicatesLots(t *testing.T) {
 	venue, err := NewPaperAdapter(intentPrice("1000"), intentPrice("0"), intentPrice("0"))
 	if err != nil {

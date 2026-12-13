@@ -20,7 +20,7 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
@@ -71,7 +71,7 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	}
 	if deps.Symbols == nil {
-		deps.Symbols = orm.NewCatalog()
+		deps.Symbols = ormCatalog.NewCatalog()
 	}
 	if deps.Markets.Len() == 0 {
 		deps.Markets = exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))
@@ -250,7 +250,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 }
 
 func TestLiveShellRuntimeDepsRetainOneSymbolState(t *testing.T) {
-	symbols := orm.NewCatalog()
+	symbols := ormCatalog.NewCatalog()
 	catalog := datasource.NewDataSourceCatalog()
 	callbacks := runtimeDepsCallbackTracker{}
 	trader := newLiveShellForTest(&biz.RuntimeDeps{

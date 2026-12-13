@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 // OrderReopen is the audited operator command that reopens an order the account closed as Rejected after
 // the venue later reported a fill for it (see RECOVERY.md). It is not a repair of the ledger: it moves the
 // order from Rejected to Unknown through orderfsm (EventReopen) so that the normal recovery path (a venue
@@ -34,10 +33,8 @@ type OrderReopen struct {
 	AtMS     int64
 }
 
-
 // orderReopenEventKind is the exec_event kind of the audit record.
 const OrderReopenEventKind = "OrderReopen"
-
 
 // orderReopenRecord is the event body: the command plus the facts it overrode.
 type orderReopenRecord struct {
@@ -46,7 +43,6 @@ type orderReopenRecord struct {
 	PreviousAttempt int64
 	Account         ledger.AccountKey
 }
-
 
 func (c OrderReopen) Validate() error {
 	if !ledger.CanonicalID(c.ID) || len(c.ID) > 512 || !ledger.CanonicalID(c.OrderID) || !ledger.CanonicalID(c.ClientID) || c.AtMS < 0 {
@@ -59,7 +55,6 @@ func (c OrderReopen) Validate() error {
 	}
 	return nil
 }
-
 
 // ReopenRejectedOrder reopens one Rejected order as Unknown and appends the audit record, in one
 // transaction. It validates that the order exists with exactly the named client identity, is Rejected and

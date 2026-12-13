@@ -8,7 +8,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 )
 
-
 func cvd(s string) dnum.Dec { return dnum.RequireFromString(s) }
 
 func cvInitial() []CrossVenueBalance {
@@ -39,7 +38,6 @@ func cvEqual(t *testing.T, actual dnum.Dec, expected string) {
 		t.Fatalf("got %s want %s", actual, expected)
 	}
 }
-
 
 func TestCrossVenuePaperSourceCashInventoryAndTransfer(t *testing.T) {
 	p, ctx := cvOpen(t), context.Background()
@@ -95,7 +93,6 @@ func TestCrossVenuePaperSourceCashInventoryAndTransfer(t *testing.T) {
 	}
 }
 
-
 func TestCrossVenuePaperDurableRetryAndConflicts(t *testing.T) {
 	path, ctx := filepath.Join(t.TempDir(), "paper.sqlite"), context.Background()
 	p, err := OpenCrossVenuePaper(path, cvInitial())
@@ -143,7 +140,6 @@ func TestCrossVenuePaperDurableRetryAndConflicts(t *testing.T) {
 	}
 }
 
-
 func TestCrossVenuePaperFailedSecondLegAndUnwind(t *testing.T) {
 	p, ctx := cvOpen(t), context.Background()
 	r := cvRequest()
@@ -180,7 +176,6 @@ func TestCrossVenuePaperFailedSecondLegAndUnwind(t *testing.T) {
 		t.Fatal(trade.Status)
 	}
 }
-
 
 func TestCrossVenuePaperDepthAndCausality(t *testing.T) {
 	for _, variant := range []string{"depth", "cash", "inventory", "future", "receipt", "stale", "currency", "fee", "threshold"} {
@@ -235,7 +230,6 @@ func TestCrossVenuePaperDepthAndCausality(t *testing.T) {
 	cvEqual(t, tt.NetCash, "4.328859")
 }
 
-
 func TestCrossVenuePaperConsumedDepthAndImmutableBook(t *testing.T) {
 	p, ctx := cvOpen(t), context.Background()
 	r := cvRequest()
@@ -271,7 +265,6 @@ func TestCrossVenuePaperConsumedDepthAndImmutableBook(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
 
 func TestCrossVenuePaperCashTransferDurableConservation(t *testing.T) {
 	path, ctx := filepath.Join(t.TempDir(), "transfer.sqlite"), context.Background()
@@ -318,7 +311,6 @@ func TestCrossVenuePaperCashTransferDurableConservation(t *testing.T) {
 	cvEqual(t, equity, "2299.5")
 }
 
-
 func TestCrossVenuePaperPrepositionedCashCannotBorrow(t *testing.T) {
 	seed := cvInitial()
 	seed[0].Cash = cvd("233.546") // premium enough, commission missing
@@ -336,7 +328,6 @@ func TestCrossVenuePaperPrepositionedCashCannotBorrow(t *testing.T) {
 	}
 	cvEqual(t, s.Balances[0].Cash, "233.546")
 }
-
 
 func TestCrossVenuePaperSupersededVintageDurableAndRetry(t *testing.T) {
 	ctx := context.Background()
@@ -422,7 +413,6 @@ func TestCrossVenuePaperSupersededVintageDurableAndRetry(t *testing.T) {
 		t.Fatal("retry or rejected request duplicated fills")
 	}
 }
-
 
 func TestCrossVenuePaperLatestBookAppliesToSellAndUnwind(t *testing.T) {
 	for _, unwind := range []bool{false, true} {

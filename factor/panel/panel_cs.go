@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	fcore "github.com/banbox/banbot/factor/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/refdata"
 )
 
 // Cross-sectional operators over panels follow the DAG operators: the statistics of a date are taken over the
@@ -39,7 +39,7 @@ func MembershipGroups(src fcore.MembershipSource, scheme string, grid *PanelGrid
 	if src == nil {
 		return nil, errors.New("factor: membership input required")
 	}
-	prefix := orm.SectorPrefix(scheme)
+	prefix := refdata.SectorPrefix(scheme)
 	groups := &PanelGroups{codes: make([][]int32, grid.Len())}
 	index := make(map[string]int32)
 	flat := make([]int32, grid.Len()*len(sids))

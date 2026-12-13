@@ -10,11 +10,10 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/account"
+	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 )
-
 
 type rejectionHub struct {
 	b        *account.SharedAccountBorrow
@@ -23,7 +22,6 @@ type rejectionHub struct {
 	recorder *hubErrorRecorder
 	key      ledger.AccountKey
 }
-
 
 // newRejectionHub serves a strategy account over the real Unix-socket RPC. The
 // market's quote is made valid at the hub's wall clock; mutate may reshape the
@@ -66,7 +64,6 @@ func newRejectionHub(t *testing.T, mutate func(*ledger.Instrument)) *rejectionHu
 	return &rejectionHub{b: b, venue: venue, client: client, recorder: recorder, key: key}
 }
 
-
 // assertUntouched fails if a rejected command left any trace: account state,
 // pending book, plans, command receipt/revision, writer sequence or venue.
 type accountTrace struct {
@@ -76,7 +73,6 @@ type accountTrace struct {
 	metrics  PaperMetrics
 	writer   store.StrategyWriterState
 }
-
 
 func (h *rejectionHub) trace(t *testing.T) accountTrace {
 	t.Helper()
@@ -101,7 +97,6 @@ func (h *rejectionHub) trace(t *testing.T) accountTrace {
 	return out
 }
 
-
 func (h *rejectionHub) assertNoReceipt(t *testing.T, command account.PendingCommand) {
 	t.Helper()
 	ctx := context.Background()
@@ -111,7 +106,6 @@ func (h *rejectionHub) assertNoReceipt(t *testing.T, command account.PendingComm
 		}
 	}
 }
-
 
 func TestHubPendingCreateRejectionsAreTypedPreCommitAndSurviveRPC(t *testing.T) {
 	cases := []struct {
@@ -176,7 +170,6 @@ func TestHubPendingCreateRejectionsAreTypedPreCommitAndSurviveRPC(t *testing.T) 
 	}
 }
 
-
 // Self-cross and venue-minimum style rejections are raised while the plan is
 // prepared. Self-cross is reached directly (a same-strategy opposing delta).
 func TestHubSelfCrossRejectionIsTypedAndPreCommit(t *testing.T) {
@@ -192,7 +185,6 @@ func TestHubSelfCrossRejectionIsTypedAndPreCommit(t *testing.T) {
 		t.Fatal("self-cross left a trace")
 	}
 }
-
 
 // Only a new entry may be dropped. The same refusals for any other command, on
 // another endpoint, or with a code outside the closed set stay generic.
@@ -223,7 +215,6 @@ func TestHubRPCRejectionGate(t *testing.T) {
 		}
 	}
 }
-
 
 // Anything that is not classified keeps the generic fail-closed answer.
 func TestHubUnclassifiedPendingErrorsStayGeneric(t *testing.T) {

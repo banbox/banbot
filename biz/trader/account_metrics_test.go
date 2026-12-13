@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/testkit"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -142,7 +143,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 
 	ex := newRiskSizingMockExchange(banexg.MarketLinear, symA, symB)
 	market := marketstate.NewMarketState()
-	symbols := orm.NewCatalogForVenue("binance")
+	symbols := catalog.NewCatalogForVenue("binance")
 	exsA := ledgerInsForTest(101, symA, orm.KindPerp)
 	exsB := ledgerInsForTest(102, symB, orm.KindPerp)
 	if setErr := symbols.SetInstruments([]*orm.Instrument{exsA, exsB}); setErr != nil {
@@ -400,7 +401,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		// a simulated account lives on its ledger: a base currency and the traded instrument's facts
 		btc := ledgerInsForTest(1, "BTC/USDT", orm.KindSpot)
 		market.Prices.SetBarPriceAt(clock.TimeMS(), btc, 7000)
-		symbols := orm.NewCatalogForVenue("binance")
+		symbols := catalog.NewCatalogForVenue("binance")
 		if setErr := symbols.SetInstruments([]*orm.Instrument{btc}); setErr != nil {
 			t.Fatal(setErr)
 		}

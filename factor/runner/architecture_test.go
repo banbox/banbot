@@ -5,6 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/testkit"
 	faccount "github.com/banbox/banbot/factor/account"
@@ -14,13 +22,6 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"os"
-	"path/filepath"
-	"reflect"
-	"runtime"
-	"sync/atomic"
-	"testing"
-	"time"
 )
 
 func TestRegisteredDefinitionBypassesPreset(t *testing.T) {

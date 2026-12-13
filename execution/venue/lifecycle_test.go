@@ -8,22 +8,19 @@ import (
 	"sync/atomic"
 	"testing"
 
+	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/lifecycle"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 )
-
 
 type lifecycleSnapshotAdapter struct {
 	*fakeExecutionAdapter
 	openOrders []ledger.QueryResult
 }
 
-
 func (a lifecycleSnapshotAdapter) Snapshot(context.Context) (ledger.VenueSnapshot, error) {
 	return ledger.VenueSnapshot{Cash: "0", OpenOrders: a.openOrders}, nil
 }
-
 
 func TestLifecycleAccountStartup(t *testing.T) {
 	for _, name := range []string{"no working orders", "confirmed open order", "recovery query failure"} {
@@ -90,7 +87,6 @@ func TestLifecycleAccountStartup(t *testing.T) {
 		})
 	}
 }
-
 
 func TestLifecycleHubRPCAccountScope(t *testing.T) {
 	dir := t.TempDir()

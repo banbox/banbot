@@ -6,6 +6,9 @@ import (
 
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -27,7 +30,7 @@ func RegApiKline(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) 
 
 type klineHandlers struct{ deps *data.RuntimeDeps }
 
-func (h klineHandlers) queries(ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
+func (h klineHandlers) queries(ins *orm.Instrument) (*storage.Queries, func(), *errs.Error) {
 	return h.queriesWithContext(h.context(), ins)
 }
 
@@ -38,18 +41,18 @@ func (h klineHandlers) context() context.Context {
 	return context.Background()
 }
 
-func (h klineHandlers) seriesStore() *orm.SeriesStore {
-	return orm.NewSeriesStore(orm.NewSeriesRepo(h.deps.Storage))
+func (h klineHandlers) seriesStore() *series.SeriesStore {
+	return series.NewSeriesStore(series.NewSeriesRepo(h.deps.Storage))
 }
 
 // queriesWithContext returns a session whose venue is the data venue of the instrument's market (none for an
 // instrument outside every market: such a session only reads what is stored).
-func (h klineHandlers) queriesWithContext(ctx context.Context, ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
+func (h klineHandlers) queriesWithContext(ctx context.Context, ins *orm.Instrument) (*storage.Queries, func(), *errs.Error) {
 	q, conn, err := h.deps.Storage.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	q = q.WithSeriesCatalog(h.deps.Symbols).WithExchange(h.deps.For(ins).Exchange).WithKlineRuntimeOptions(h.deps.KlineOptions())
+	q = catalog.On(q).WithSeriesCatalog(h.deps.Symbols).WithExchange(h.deps.For(ins).Exchange).WithKlineRuntimeOptions(h.deps.KlineOptions())
 	return q, conn.Release, nil
 }
 

@@ -2,20 +2,21 @@ package hosts
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg"
 )
 
 func marketsRuntime(t *testing.T, venues ...[2]string) *data.RuntimeDeps {
 	t.Helper()
-	catalog := orm.NewCatalog()
+	catalog := ormCatalog.NewCatalog()
 	if err := catalog.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 		{ID: 2, Scope: "alpha", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"},

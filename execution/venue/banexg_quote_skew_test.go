@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banexg"
 )
 
-
 // A host a few hundred milliseconds behind the venue must still read quotes:
 // a book within accountClockSkewMS ahead is observed at the receive time, one
 // further ahead is refused. Applies to Observe (embedded bridge quotes).
@@ -35,7 +34,6 @@ func TestBanexgObserveToleratesSmallClockSkew(t *testing.T) {
 	}
 }
 
-
 func TestObservedBookMS(t *testing.T) {
 	ttl := 2 * time.Second
 	for _, tc := range []struct {
@@ -55,7 +53,6 @@ func TestObservedBookMS(t *testing.T) {
 		}
 	}
 }
-
 
 // Repeated reads of one instrument within the reuse window share one fetch;
 // a later read fetches again; failures are not cached.
@@ -92,7 +89,6 @@ func TestReuseRecentQuotes(t *testing.T) {
 	}
 }
 
-
 // A caller requiring a quote observed at or after a time gets a refetch when
 // the reused quote is older; a satisfied requirement keeps reusing it.
 func TestReuseRecentQuotesHonorsNotBefore(t *testing.T) {
@@ -115,7 +111,6 @@ func TestReuseRecentQuotesHonorsNotBefore(t *testing.T) {
 		t.Fatal("older reused quote must be refetched", calls, q.AtMS, err)
 	}
 }
-
 
 // SharedAccountBorrow.VisibleQuote carries the caller's requirement to the
 // account's registered quote source, whose context derives from the owner's.

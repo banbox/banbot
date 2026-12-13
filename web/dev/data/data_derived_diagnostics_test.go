@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/derive"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/strat"
 	exgutils "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
@@ -32,7 +33,7 @@ const derivedDiagnosticPath = "/api/dev/data_derived_diagnostics"
 func derivedDiagnosticFixture(t *testing.T) (*Handlers, *fiber.App, *orm.Instrument) {
 	t.Helper()
 	symbol := &orm.Instrument{ID: 41, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"}
-	symbols := orm.NewCatalogForVenue(symbol.Scope)
+	symbols := ormCatalog.NewCatalogForVenue(symbol.Scope)
 	if err := symbols.SetInstruments([]*orm.Instrument{symbol,
 		{ID: 42, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 	}); err != nil {

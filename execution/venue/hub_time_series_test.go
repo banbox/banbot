@@ -9,11 +9,10 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/account"
+	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	hubpkg "github.com/banbox/banbot/execution/hub"
 )
-
 
 func TestHubTimeSeriesAtomicExitProjectionAndReplay(t *testing.T) {
 	b, venue := strategyService(t, true)
@@ -161,7 +160,6 @@ func TestHubTimeSeriesAtomicExitProjectionAndReplay(t *testing.T) {
 		t.Fatal("conflicting exit retry accepted", err)
 	}
 }
-
 
 func TestHubTimeSeriesRPCRejectsEmptyPayloads(t *testing.T) {
 	hub, _ := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {

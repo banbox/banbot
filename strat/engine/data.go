@@ -5,7 +5,7 @@ import (
 
 	"github.com/banbox/banbot/strat"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 )
 
 type wsSubJobSnapshot map[string]map[int32][]*strat.StratJob
@@ -15,7 +15,7 @@ type wsSubJobSnapshot map[string]map[int32][]*strat.StratJob
 // published snapshot and never lock or copy maps.
 type WsSubJobRegistry struct {
 	state    *State
-	symbols  *orm.Catalog
+	symbols  *catalog.Catalog
 	snapshot atomic.Pointer[wsSubJobSnapshot]
 }
 
@@ -57,7 +57,7 @@ func unlockJobsWriteForState(state *State) {
 // NewWsSubJobRegistry creates a websocket subscription view backed by
 // one strategy state. The state pointer is captured once at construction, so
 // event dispatch remains a typed atomic snapshot load with no dynamic lookup.
-func (state *State) NewWsSubJobRegistry(symbols *orm.Catalog) *WsSubJobRegistry {
+func (state *State) NewWsSubJobRegistry(symbols *catalog.Catalog) *WsSubJobRegistry {
 	registry := &WsSubJobRegistry{state: state, symbols: symbols}
 	registry.Refresh()
 	return registry

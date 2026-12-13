@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -44,7 +45,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(blStartMS - blWarmBars*blTFMS)
-	symbols := orm.NewCatalogWithAllocatorForVenue(orm.NewSIDAllocator(), "binance")
+	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 	// the instrument facts a venue sync would store: the grid and fee rates of the fake venue (newBLExchange)
 	exs := ledgerInsForTest(1, symbol, orm.KindPerp)
 	exs.Maker, exs.Taker = 0.0002, 0.0005

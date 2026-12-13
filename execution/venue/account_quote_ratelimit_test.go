@@ -13,13 +13,11 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func rateLimitError(code int, data any) error {
 	e := errs.NewMsg(code, "venue throttled")
 	e.Data = data
 	return error(e)
 }
-
 
 func TestAccountQuoteNotVisibleIsTransient(t *testing.T) {
 	base := fmt.Errorf("%w: BTC", account.ErrAccountQuoteNotVisible)
@@ -35,7 +33,6 @@ func TestAccountQuoteNotVisibleIsTransient(t *testing.T) {
 		t.Error("an unrelated error with the same text must not be transient")
 	}
 }
-
 
 func TestRateLimitPauseTable(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -66,7 +63,6 @@ func TestRateLimitPauseTable(t *testing.T) {
 	}
 }
 
-
 func TestTransientOutageNoteRateLimitExtendsPause(t *testing.T) {
 	var o account.TransientOutage
 	if o.Paused() {
@@ -87,7 +83,6 @@ func TestTransientOutageNoteRateLimitExtendsPause(t *testing.T) {
 	}
 }
 
-
 // swapQuote replaces the account quote provider of the fixture instrument.
 func swapQuote(t *testing.T, b *account.SharedAccountBorrow, quote func(context.Context, string, int64) (ledger.VisibleQuote, error)) {
 	t.Helper()
@@ -101,7 +96,6 @@ func swapQuote(t *testing.T, b *account.SharedAccountBorrow, quote func(context.
 		t.Fatal(err)
 	}
 }
-
 
 // A pending-execution step that fails only because depth is not visible yet
 // skips the tick: no freeze, worker alive, the next tick recovers.
@@ -142,7 +136,6 @@ func TestReportWorkerQuoteNotVisibleSkipsTickWithoutFreeze(t *testing.T) {
 	}
 	rig.wantAccepted()
 }
-
 
 // A venue rate limit pauses account-changed reconciles for its Retry-After and
 // never freezes; the first wake-up after the window reconciles again.

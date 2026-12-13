@@ -85,55 +85,6 @@ func TestSeriesPageByteBudgetAcceptsTypedPointerAliases(t *testing.T) {
 	}
 }
 
-type budgetTrackingRows struct {
-	*interfaceRows
-	closed  bool
-	scanned int
-}
-
-func (r *budgetTrackingRows) Close() { r.closed = true }
-func (r *budgetTrackingRows) Scan(dest ...any) error {
-	r.scanned++
-	return r.interfaceRows.Scan(dest...)
-}
-
-func TestSeriesPageByteBudgetSQLMapperStopsBeforeRetainingPartialPage(t *testing.T) {
-	fields := NormalizeSeriesFields(SeriesSourceKline, []string{"signal"})
-	makeRow := func(stamp int64, signal string) []any {
-		row := make([]any, len(fields)+1)
-		row[0] = stamp
-		for i, field := range fields {
-			if field == "signal" {
-				row[i+1] = signal
-			}
-		}
-		return row
-	}
-	baseline := newInterfaceRows([][]any{makeRow(1000, "small")})
-	first, err := mapToSeriesFields(nil, "1m", fields, baseline, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	limit, err := DataSeriesBytes(first[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, wideFirst := range []bool{false, true} {
-		rows := [][]any{makeRow(1000, "small"), makeRow(2000, strings.Repeat("x", 10000)), makeRow(3000, "unread")}
-		expectedScans := 2
-		if wideFirst {
-			rows[0] = rows[1]
-			expectedScans = 1
-		}
-		tracked := &budgetTrackingRows{interfaceRows: newInterfaceRows(rows)}
-		got, err := mapToSeriesFieldsWithContext(WithSeriesReadByteLimit(context.Background(), limit), nil, "1m", fields, tracked, nil)
-		var budgetErr *SeriesByteLimitError
-		if !errors.As(err, &budgetErr) || got != nil || !tracked.closed || tracked.scanned != expectedScans {
-			t.Fatalf("oversized SQL page retained/scanned: rows=%v err=%v closed=%v scans=%d", got, err, tracked.closed, tracked.scanned)
-		}
-	}
-}
-
 type namedFloat float64
 
 // TestDataSeriesBytesMatchesReflectAccounting pins the scalar fast path to the

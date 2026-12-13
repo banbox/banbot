@@ -2,10 +2,11 @@ package runner
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/internal/defs"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
+
+	"github.com/banbox/banbot/internal/defs"
+	"github.com/banbox/banbot/stats"
 )
 
 // Params reads the numeric `params:` of one run_policy item with defaults,

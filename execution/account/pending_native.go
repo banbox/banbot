@@ -10,16 +10,13 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func pendingIdentity(strategy ledger.StrategyID, lot ledger.VirtualLotID) string {
 	return ledger.RebalanceID(strategy, lot)
 }
 
-
 func liveConditional(order ledger.StoredOrder) bool {
 	return order.Intent.Conditional != nil && !store.TerminalOrder(string(order.State))
 }
-
 
 func copyNativeFill(target *ledger.PendingOrder, source ledger.PendingOrder) {
 	if source.LastNativeFill == "" || source.LastNativeFill == target.LastNativeFill {
@@ -60,7 +57,6 @@ func copyNativeFill(target *ledger.PendingOrder, source ledger.PendingOrder) {
 
 }
 
-
 func (s *SharedAccount) syncNativeFills(ctx context.Context, requests []PendingProtectionRequest) error {
 	book, err := s.AccountStore.LoadPendingBook(ctx)
 	if err != nil {
@@ -77,7 +73,6 @@ func (s *SharedAccount) syncNativeFills(ctx context.Context, requests []PendingP
 	}
 	return nil
 }
-
 
 // prepareNativeProtections refreshes authoritative native fills before local
 // siblings evaluate. A lost acknowledgement or inconclusive cancellation stops
@@ -145,7 +140,6 @@ func (s *SharedAccount) PrepareNativeProtections(ctx context.Context, requests [
 	return nil
 }
 
-
 func (s *SharedAccount) cancelNativeForLot(ctx context.Context, order *ledger.PendingOrder, now int64) error {
 	snapshot, err := s.AccountStore.Snapshot(ctx)
 	if err != nil {
@@ -171,7 +165,6 @@ func (s *SharedAccount) cancelNativeForLot(ctx context.Context, order *ledger.Pe
 	order.NativeProtectionID, order.NativeProtectionKind = "", ""
 	return nil
 }
-
 
 // Native reservations are canceled before any new owner or changed target can
 // share their instrument. Cancellation consumes its final fills first.
@@ -234,7 +227,6 @@ func (s *SharedAccount) revokeConditionalReservations(ctx context.Context, updat
 	}
 	return nil
 }
-
 
 func (s *SharedAccount) addNativeReservations(ctx context.Context, definitions []ledger.PendingDefinition, requests map[string]*ledger.InstrumentRebalance, snapshot ledger.AccountSnapshot, latest ledger.Plan) error {
 	var intents []ledger.EligibleIntent
@@ -335,7 +327,6 @@ func (s *SharedAccount) addNativeReservations(ctx context.Context, definitions [
 	}
 	return nil
 }
-
 
 func (s *SharedAccount) NativeFillTargets(ctx context.Context, plan ledger.Plan, targets []ledger.ExecutableTarget) ([]ledger.ExecutableTarget, error) {
 	targets = append([]ledger.ExecutableTarget(nil), targets...)

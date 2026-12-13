@@ -15,12 +15,10 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-
 func definiteSubmitRefusal(ctx context.Context, err error) bool {
 	_, ok := venueSubmitRefusal(ctx, err)
 	return ok
 }
-
 
 func TestDefiniteSubmitRefusalCodeSet(t *testing.T) {
 	definite := []int{errs.CodeOrderRejected, errs.CodeInsufficientFunds, errs.CodeInsufficientMargin, errs.CodeReduceOnlyRejected, errs.CodePrecisionViolation, errs.CodeRiskLimit, errs.CodeOrderWouldTrigger}
@@ -46,7 +44,6 @@ func TestDefiniteSubmitRefusalCodeSet(t *testing.T) {
 		t.Error("non-SDK errors must stay uncertain")
 	}
 }
-
 
 func TestBanexgDefiniteSubmitRejectionEndsRejectedAndDoesNotBlockSends(t *testing.T) {
 	s, h, exchange, _, config := banexgFixture(t)
@@ -89,7 +86,6 @@ func TestBanexgDefiniteSubmitRejectionEndsRejectedAndDoesNotBlockSends(t *testin
 	}
 }
 
-
 func TestBanexgAmbiguousSubmitErrorStaysUnknownAndBlocks(t *testing.T) {
 	for _, code := range []int{errs.CodeTimeout, errs.CodeExecutionUnknown, errs.CodeDuplicateRequest, errs.CodeServerError} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
@@ -124,7 +120,6 @@ func TestBanexgAmbiguousSubmitErrorStaysUnknownAndBlocks(t *testing.T) {
 	}
 }
 
-
 // restingOrder sends a market intent that the fake venue acknowledges as open.
 func restingOrder(t *testing.T, id string) (*store.Store, *account.OwnerExecutor, *fakeBanexgSession, ledger.OrderIntent, string) {
 	s, h, exchange, _, config := banexgFixture(t)
@@ -147,7 +142,6 @@ func restingOrder(t *testing.T, id string) (*store.Store, *account.OwnerExecutor
 	return s, owner, exchange, intent, stored.ClientID
 }
 
-
 func TestBanexgCancelOfVenueFinalOrderSettlesThroughQuery(t *testing.T) {
 	for _, code := range []int{errs.CodeOrderNotFound, errs.CodeOrderNotCancelable} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
@@ -169,7 +163,6 @@ func TestBanexgCancelOfVenueFinalOrderSettlesThroughQuery(t *testing.T) {
 	}
 }
 
-
 func TestBanexgCancelNotFoundWithoutAuthoritativeFinalStateStaysCancelPending(t *testing.T) {
 	s, owner, exchange, intent, _ := restingOrder(t, "gone-unproven")
 	exchange.cancel = func(string, string, map[string]any) (*banexg.Order, *errs.Error) {
@@ -186,7 +179,6 @@ func TestBanexgCancelNotFoundWithoutAuthoritativeFinalStateStaysCancelPending(t 
 		t.Fatal(current.State)
 	}
 }
-
 
 func TestBanexgCancelPendingOrderCanBeCancelledAgain(t *testing.T) {
 	s, owner, exchange, intent, client := restingOrder(t, "retry-cancel")
@@ -227,7 +219,6 @@ func TestBanexgCancelPendingOrderCanBeCancelledAgain(t *testing.T) {
 	}
 }
 
-
 func TestCancelStillRejectsUnknownAndSendingOrders(t *testing.T) {
 	s, owner, _, intent, _ := restingOrder(t, "uncertain-cancel")
 	if err := owner.MarkUncertain(intent.ID, ledger.EventUncertain, errors.New("test")); err != nil {
@@ -242,7 +233,6 @@ func TestCancelStillRejectsUnknownAndSendingOrders(t *testing.T) {
 	}
 }
 
-
 // flakySnapshotAdapter reports a reconciliation race a fixed number of times.
 type flakySnapshotAdapter struct {
 	*reportFake
@@ -250,14 +240,12 @@ type flakySnapshotAdapter struct {
 	failures atomic.Int32
 }
 
-
 func (a *flakySnapshotAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
 	if a.failures.Add(-1) >= 0 {
 		return ledger.VenueSnapshot{}, a.cause
 	}
 	return a.reportFake.Snapshot(ctx)
 }
-
 
 func TestReportWorkerRetriesReconcileRaceBeforeFreezing(t *testing.T) {
 	noPause := account.ExecutionTiming{ReconcileRacePause: time.Nanosecond}
@@ -278,7 +266,6 @@ func TestReportWorkerRetriesReconcileRaceBeforeFreezing(t *testing.T) {
 		})
 	}
 }
-
 
 func TestReportWorkerPersistentReconcileDisagreementStillFreezes(t *testing.T) {
 	noPause := account.ExecutionTiming{ReconcileRacePause: time.Nanosecond}

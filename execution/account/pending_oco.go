@@ -14,7 +14,6 @@ import (
 	"go.uber.org/zap"
 )
 
-
 // OCO entry groups are enforced by the account owner.
 //
 // A group is scoped by (strategy, instrument, group key): the legacy
@@ -27,17 +26,15 @@ import (
 // (OCOFilledSiblingReason), so OCO does not depend on a robot being online.
 // The robot facade's post-fill cancel_entry remains as a harmless no-op.
 
-
 const // The closed set of OCO audit reasons carried by the acceptance event and
-	// the pending-oco checkpoint of a cancelled sibling is
-	// {OCOSimultaneousReason, OCOFilledSiblingReason}.
-	// OCOSimultaneousReason: several members were executable in the same tick.
-	OCOSimultaneousReason = "oco_simultaneous"
+// the pending-oco checkpoint of a cancelled sibling is
+// {OCOSimultaneousReason, OCOFilledSiblingReason}.
+// OCOSimultaneousReason: several members were executable in the same tick.
+OCOSimultaneousReason = "oco_simultaneous"
 
 const // OCOFilledSiblingReason is the reason of an unfilled sibling cancelled
-	// because another member of its group already has a fill.
-	OCOFilledSiblingReason = "oco_filled_sibling"
-
+// because another member of its group already has a fill.
+OCOFilledSiblingReason = "oco_filled_sibling"
 
 type OcoRecord struct {
 	Reason     string
@@ -46,7 +43,6 @@ type OcoRecord struct {
 	Winner     ledger.VirtualLotID
 	AtMS       int64
 }
-
 
 // nextOCOSeq returns the admission sequence of a new group member: one above
 // every sequence already in the book, so it orders members by creation.
@@ -58,11 +54,9 @@ func nextOCOSeq(definitions []ledger.PendingDefinition) int64 {
 	return top + 1
 }
 
-
 func ocoEntryOpen(o *ledger.PendingOrder) bool {
 	return !o.Canceled && o.Entry.State != ledger.Filled && o.Entry.State != ledger.Canceled && o.Entry.State != ledger.Expired
 }
-
 
 // resolvePendingOCO enforces OCO groups. (1) When a member of a group already
 // has a fill, every remaining unfilled open sibling is cancelled with

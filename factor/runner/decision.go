@@ -2,8 +2,9 @@ package runner
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"slices"
+
+	"github.com/banbox/banbot/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"

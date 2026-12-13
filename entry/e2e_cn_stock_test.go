@@ -40,7 +40,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/adjust"
+
 	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -141,20 +144,20 @@ func TestE2EAShares(t *testing.T) {
 		q, release := env.Queries()
 		defer release()
 		f1 := 11.0 / 10.5
-		if _, err := q.AppendAdjFactors(env.Ctx, lu.ID, []orm.AdjPoint{{StartMS: divEx, Factor: f1, Share: 1}, {StartMS: splitEx, Factor: f1 * 2, Share: 2}}); err != nil {
+		if _, err := adjust.On(q).AppendAdjFactors(env.Ctx, lu.ID, []orm.AdjPoint{{StartMS: divEx, Factor: f1, Share: 1}, {StartMS: splitEx, Factor: f1 * 2, Share: 2}}); err != nil {
 			t.Fatalf("adj factors: %v", err)
 		}
-		if _, err := q.SaveCorpActions(env.Ctx, []*orm.CorpAction{
+		if _, err := adjust.On(q).SaveCorpActions(env.Ctx, []*orm.CorpAction{
 			{Sid: lu.ID, ExMS: divEx, Type: "dividend", Cash: 0.5, Currency: "CNY", PayMS: divPay},
 			{Sid: lu.ID, ExMS: splitEx, Type: "split", Ratio: 2}}); err != nil {
 			t.Fatalf("corp actions: %v", err)
 		}
 		// fundamentals of QS: a good report before the run, a bad one at noon of Tuesday 03-05
-		fin := func(at string, roe, pe float64) *orm.FinRow {
+		fin := func(at string, roe, pe float64) *ormFin.FinRow {
 			ms := shMS(t, at)
-			return &orm.FinRow{Sid: qs.ID, PubMS: ms, PeriodEnd: ms, Period: orm.FinPeriodDaily, Currency: "CNY", Items: map[string]float64{"roe": roe, "pe_ttm": pe}}
+			return &ormFin.FinRow{Sid: qs.ID, PubMS: ms, PeriodEnd: ms, Period: ormFin.FinPeriodDaily, Currency: "CNY", Items: map[string]float64{"roe": roe, "pe_ttm": pe}}
 		}
-		if _, err := q.SaveFinReports(env.Ctx, orm.FinValuation, qs.ID, []*orm.FinRow{fin("2024-03-01 18:00", 0.15, 20), fin("2024-03-05 12:00", 0.04, 20)}, shMS(t, "2024-03-01 18:00")); err != nil {
+		if _, err := ormFin.On(q).SaveFinReports(env.Ctx, ormFin.FinValuation, qs.ID, []*ormFin.FinRow{fin("2024-03-01 18:00", 0.15, 20), fin("2024-03-05 12:00", 0.04, 20)}, shMS(t, "2024-03-01 18:00")); err != nil {
 			t.Fatalf("fin reports: %v", err)
 		}
 

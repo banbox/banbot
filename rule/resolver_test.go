@@ -1,11 +1,12 @@
 package rule_test
 
 import (
-	. "github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
 	"strings"
 	"sync"
 	"testing"
+
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 const layered = `

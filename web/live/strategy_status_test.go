@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banexg"
@@ -25,7 +25,7 @@ const strategyStatusTestClose = int64(1_800_000_000_000)
 
 func strategyStatusTestHandlers(fullDay, noHoliday bool) *apiHandlers {
 	markets := exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "status", FullDay: fullDay, NoHoliday: noHoliday}}))
-	symbols := orm.NewCatalogForVenue("status")
+	symbols := ormCatalog.NewCatalogForVenue("status")
 	symbols.BindMarkets(markets)
 	return newAPIHandlers(&biz.RuntimeDeps{
 		Env:        &rtenv.Env{Markets: markets, Symbols: symbols},
@@ -36,7 +36,7 @@ func strategyStatusTestHandlers(fullDay, noHoliday bool) *apiHandlers {
 // registry without a catalog).
 func (h *apiHandlers) testKey(pair, tf string) strat.EnvKey {
 	if h.Deps.Symbols == nil {
-		h.Deps.Symbols = orm.NewCatalogForVenue("status")
+		h.Deps.Symbols = ormCatalog.NewCatalogForVenue("status")
 	}
 	return testJobKey(h.Deps.Symbols, "status", pair, tf)
 }

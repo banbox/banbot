@@ -11,11 +11,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/config"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/refdata"
+	"github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -127,7 +133,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 		t.Fatal(err)
 	}
 	names := catalog.ListDataSources()
-	for _, name := range []string{orm.SeriesSourceYieldCurve, orm.SeriesSourceSwapRate, orm.SeriesSourceFXRate} {
+	for _, name := range []string{refdata.SeriesSourceYieldCurve, refdata.SeriesSourceSwapRate, refdata.SeriesSourceFXRate} {
 		if !slices.Contains(names, name) {
 			t.Fatalf("data source %s is not registered: %v", name, names)
 		}
@@ -143,9 +149,9 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 	ctx := context.Background()
 
 	curve := newYieldCurveSource()
-	curveIns := orm.YieldCurveInstrument("refv", "par", "USD")
+	curveIns := refdata.YieldCurveInstrument("refv", "par", "USD")
 	curveIns.ID = 31
-	sub := &orm.Subscription{Source: orm.SeriesSourceYieldCurve, Ins: curveIns, TimeFrame: "1d"}
+	sub := &orm.Subscription{Source: refdata.SeriesSourceYieldCurve, Ins: curveIns, TimeFrame: "1d"}
 	if rows, err := curve.FetchHistory(ctx, sub, 0, 20*d); err != nil || rows != nil {
 		t.Fatalf("an unbound source must not download: %v %v", rows, err)
 	}
@@ -155,7 +161,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 		t.Fatalf("curve rows = %+v err=%v", rows, err2)
 	}
 	// a curve of another venue is not served by this one
-	other := orm.YieldCurveInstrument("elsewhere", "par", "USD")
+	other := refdata.YieldCurveInstrument("elsewhere", "par", "USD")
 	other.ID = 32
 	if rows, err := curve.FetchHistory(ctx, &orm.Subscription{Ins: other}, 0, 20*d); err != nil || len(rows) != 0 {
 		t.Fatalf("a curve of another venue: %v %v", rows, err)
@@ -163,13 +169,13 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 
 	fx := newFXRateSource()
 	fx.BindEnv(deps)
-	pair := orm.FXInstrument("EUR", "USD")
+	pair := refdata.FXInstrument("EUR", "USD")
 	pair.ID = 33
 	rows, err2 = fx.FetchHistory(ctx, &orm.Subscription{Ins: pair}, 10*d, 12*d)
-	if err2 != nil || len(rows) != 2 || rows[1].EndMS != 12*d || rows[1].Values[orm.FieldFXRate] != 1.2 {
+	if err2 != nil || len(rows) != 2 || rows[1].EndMS != 12*d || rows[1].Values[refdata.FieldFXRate] != 1.2 {
 		t.Fatalf("fx rows = %+v err=%v", rows, err2)
 	}
-	unknown := orm.FXInstrument("AAA", "BBB")
+	unknown := refdata.FXInstrument("AAA", "BBB")
 	unknown.ID = 34
 	if rows, err := fx.FetchHistory(ctx, &orm.Subscription{Ins: unknown}, 10*d, 12*d); err != nil || len(rows) != 0 {
 		t.Fatalf("a pair no venue lists: %v %v", rows, err)
@@ -179,7 +185,7 @@ func TestRefSeriesSourcesAreRegisteredAndFetchThroughCapabilities(t *testing.T) 
 	swap.BindEnv(deps)
 	swapIns := &orm.Instrument{ID: 35, Symbol: "EUR/USD", Scope: "refv"}
 	rows, err2 = swap.FetchHistory(ctx, &orm.Subscription{Ins: swapIns}, today, today+d)
-	if err2 != nil || len(rows) != 1 || rows[0].TimeMS != today || rows[0].Values[orm.FieldSwapLong] != -0.03 {
+	if err2 != nil || len(rows) != 1 || rows[0].TimeMS != today || rows[0].Values[refdata.FieldSwapLong] != -0.03 {
 		t.Fatalf("swap rows = %+v err=%v", rows, err2)
 	}
 	if rows, err := swap.FetchHistory(ctx, &orm.Subscription{Ins: swapIns}, today-30*d, today-20*d); err != nil || len(rows) != 0 {
@@ -225,12 +231,12 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		dataDir = resolved
 	}
 	dbCfg := &config.DatabaseConfig{Url: url, DbType: dbType, AutoCreate: true, MaxPoolSize: 30}
-	storage, err := orm.OpenStorage(ctx, dbCfg, dataDir)
+	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dataDir)
 	if err != nil {
 		t.Fatalf("open %s: %v", dbType, err)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
 
@@ -238,7 +244,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	d := refDay
 	now := int64(19_500) * d
 	venueID := "rv" + strings.ToLower(run)
-	index, sector := orm.IndexGroup("I"+run), orm.SectorGroup("S"+run, "10")
+	index, sector := refdata.IndexGroup("I"+run), refdata.SectorGroup("S"+run, "10")
 	base, quote := "E"+run, "U"+run
 	venue := &refTestVenue{id: venueID,
 		groups: map[string][]*banexg.GroupSnapshot{
@@ -249,8 +255,8 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		bars:   map[string][]*banexg.Kline{base + "/" + quote: {{Time: now - 2*d, Close: 1.1}, {Time: now - d, Close: 1.2}}},
 	}
 	markets := exgmarket.MarketsOf(venue)
-	catalog := orm.NewCatalogWithStorage(storage, orm.NewSIDAllocatorForStorage(storage.Identity(), dataDir), venueID)
-	if err := orm.BindExSymbolRecoveryDir(catalog, t.TempDir()); err != nil {
+	catalog := ormCatalog.NewCatalogWithStorage(storage, ormCatalog.NewSIDAllocatorForStorage(storage.Identity(), dataDir), venueID)
+	if err := ormCatalog.BindExSymbolRecoveryDir(catalog, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	sidBase := int32(1_200_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(800_000_000))
@@ -283,13 +289,13 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	if it := items["membership index:unserved"+run]; it != nil {
 		t.Fatalf("a group the venue does not serve is not an item of that venue: %+v", it)
 	}
-	if it := items[orm.SeriesSourceYieldCurve+" "+curveSymbol]; it == nil || it.Err != nil || it.Written != 2 {
+	if it := items[refdata.SeriesSourceYieldCurve+" "+curveSymbol]; it == nil || it.Err != nil || it.Written != 2 {
 		t.Fatalf("curve item = %+v", it)
 	}
-	if it := items[orm.SeriesSourceFXRate+" "+pairSymbol]; it == nil || it.Err != nil || it.Written != 2 {
+	if it := items[refdata.SeriesSourceFXRate+" "+pairSymbol]; it == nil || it.Err != nil || it.Written != 2 {
 		t.Fatalf("fx item = %+v", it)
 	}
-	if it := items[orm.SeriesSourceFXRate+" NO"+run+"/"+quote]; it == nil || !exgvenue.IsNotSupported(it.Err) || len(report.Failed()) != 1 {
+	if it := items[refdata.SeriesSourceFXRate+" NO"+run+"/"+quote]; it == nil || !exgvenue.IsNotSupported(it.Err) || len(report.Failed()) != 1 {
 		t.Fatalf("a pair no venue lists must be reported: %+v failed=%d", it, len(report.Failed()))
 	}
 
@@ -299,21 +305,21 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		t.Fatal(connErr)
 	}
 	defer conn.Release()
-	if got, err := q.MembersAt(ctx, index, now-20*d); err != nil || !slices.Equal(got, []int32{sidBase, sidBase + 1}) {
+	if got, err := refdata.On(q).MembersAt(ctx, index, now-20*d); err != nil || !slices.Equal(got, []int32{sidBase, sidBase + 1}) {
 		t.Fatalf("index members before the second snapshot = %v err=%v", got, err)
 	}
-	if got, err := q.MembersAt(ctx, index, now); err != nil || !slices.Equal(got, []int32{sidBase, sidBase + 2}) {
+	if got, err := refdata.On(q).MembersAt(ctx, index, now); err != nil || !slices.Equal(got, []int32{sidBase, sidBase + 2}) {
 		t.Fatalf("index members now = %v err=%v", got, err)
 	}
-	if got, err := q.MembersAt(ctx, index, now-41*d); err != nil || len(got) != 0 {
+	if got, err := refdata.On(q).MembersAt(ctx, index, now-41*d); err != nil || len(got) != 0 {
 		t.Fatalf("no history is invented before the first snapshot: %v err=%v", got, err)
 	}
 	pairIns := catalog.Get(orm.ScopeCustom, pairSymbol)
 	if pairIns == nil || pairIns.ID <= 0 || catalog.Get(orm.ScopeCustom, curveSymbol) == nil {
 		t.Fatalf("the pair and curve instruments must be registered: %+v", pairIns)
 	}
-	store := orm.NewSeriesStore(orm.NewSeriesRepo(storage))
-	rates := orm.NewFXRates(orm.FXOptions{Loader: orm.NewFXStoreLoader(store, catalog, orm.FXStoreOptions{})})
+	store := series.NewSeriesStore(series.NewSeriesRepo(storage))
+	rates := refdata.NewFXRates(refdata.FXOptions{Loader: refdata.NewFXStoreLoader(store, catalog, refdata.FXStoreOptions{})})
 	if v, ok := rates.Rate(base, quote, now); !ok || v != 1.2 {
 		t.Fatalf("stored rate = %v %v", v, ok)
 	}
@@ -329,7 +335,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 		t.Fatal(syncErr)
 	}
 	items = byName(report)
-	if !items["membership "+index].Skipped || !items[orm.SeriesSourceYieldCurve+" "+curveSymbol].Skipped || !items[orm.SeriesSourceFXRate+" "+pairSymbol].Skipped {
+	if !items["membership "+index].Skipped || !items[refdata.SeriesSourceYieldCurve+" "+curveSymbol].Skipped || !items[refdata.SeriesSourceFXRate+" "+pairSymbol].Skipped {
 		t.Fatalf("fresh items must be skipped: %+v", report.Items)
 	}
 	if venue.count("members") != membersBefore || venue.count("curve") != curvesBefore || venue.count("bars") != barsBefore {
@@ -351,7 +357,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	if !slices.Contains(venue.requests, "curve par"+run+" "+strconv.FormatInt(now-7*d, 10)) {
 		t.Fatalf("the curve must be asked from 7 days before its stored end: %v", venue.requests)
 	}
-	if got, err := q.MembersAt(ctx, index, now+2*d); err != nil || !slices.Equal(got, []int32{sidBase}) {
+	if got, err := refdata.On(q).MembersAt(ctx, index, now+2*d); err != nil || !slices.Equal(got, []int32{sidBase}) {
 		t.Fatalf("index members after the third snapshot = %v err=%v", got, err)
 	}
 }

@@ -3,11 +3,12 @@ package runner
 import (
 	"context"
 	"errors"
+	"slices"
+
 	"github.com/banbox/banbot/execution/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	fstore "github.com/banbox/banbot/factor/store"
-	"slices"
 )
 
 func (l *Live) proposePolicyRound(ctx context.Context, frame fcore.Frame, universe fcore.Universe, sequence uint64, nav float64, completed, decision int64, token fcore.RoundToken, diagnostics []fportfolio.Diagnostic) error {

@@ -1,15 +1,5 @@
 package entry
 
-// End-to-end hyper optimization on a real database: the golden crypto workload (six symbols, 4000 15m bars) with
-// a parameterised version of its ma_cross strategy, optimized through the production CLI entry (runExplicitOptimization
-// -> opt.RunOptimize). Checks:
-//
-//   - one trial equals a normal back-test of the same parameters;
-//   - trials evaluated in parallel give the same per-trial results as trials evaluated one by one;
-//   - throughput (trials/s, allocations) of N trials, BANBOT_E2E_HYPEROPT_TRIALS=N (reported, not asserted).
-//
-// Uses the harness of e2e_realdb_harness_test.go (BANBOT_TEST_INTEGRATION=1 and a database URL).
-
 import (
 	"context"
 	"encoding/json"
@@ -25,12 +15,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/orm/schemas"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/opt"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
+
+	// End-to-end hyper optimization on a real database: the golden crypto workload (six symbols, 4000 15m bars) with
+	// a parameterised version of its ma_cross strategy, optimized through the production CLI entry (runExplicitOptimization
+	// -> opt.RunOptimize). Checks:
+	//
+	//   - one trial equals a normal back-test of the same parameters;
+	//   - trials evaluated in parallel give the same per-trial results as trials evaluated one by one;
+	//   - throughput (trials/s, allocations) of N trials, BANBOT_E2E_HYPEROPT_TRIALS=N (reported, not asserted).
+	//
+	// Uses the harness of e2e_realdb_harness_test.go (BANBOT_TEST_INTEGRATION=1 and a database URL).
+
 	ta "github.com/banbox/banta"
 )
 
@@ -88,20 +92,20 @@ func hoSeed(t *testing.T) *hoFixture {
 	t.Cleanup(cancel)
 	dir := e2eDataDir(t)
 	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, MaxPoolSize: 30}
-	storage, err := orm.OpenStorage(ctx, dbCfg, dir)
+	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dir)
 	if err != nil {
 		t.Fatalf("open %s: %v", b.Name, err)
 	}
 	t.Cleanup(storage.Close)
-	if err := storage.EnsureSchema(ctx, dbCfg); err != nil {
+	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
 	tag := "E2" + strings.ToUpper(strconv.FormatInt(time.Now().UnixNano()/1000, 36))
 	env := &e2eEnv{T: t, Backend: b, Tag: tag, DataDir: dir, Ctx: ctx, Storage: storage, DB: dbCfg,
-		Catalog:   orm.NewCatalogWithStorage(storage, orm.NewSIDAllocatorForStorage(storage.Identity(), dir), ""),
+		Catalog:   catalog.NewCatalogWithStorage(storage, catalog.NewSIDAllocatorForStorage(storage.Identity(), dir), ""),
 		venues:    map[string]*e2eVenue{},
 		snapshots: map[string]map[string]any{}}
-	if err := orm.BindExSymbolRecoveryDir(env.Catalog, dir); err != nil {
+	if err := catalog.BindExSymbolRecoveryDir(env.Catalog, dir); err != nil {
 		t.Fatal(err)
 	}
 	variant := glVariants[1] // linear

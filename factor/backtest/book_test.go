@@ -1,9 +1,10 @@
 package backtest
 
 import (
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"math"
 	"testing"
+
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func portfolio(t *testing.T, seq uint64, w map[int32]float64) *fportfolio.TargetPortfolio {

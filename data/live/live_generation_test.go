@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/errs"
 )
@@ -149,7 +150,7 @@ func generationDataFixture(t *testing.T, timeframes ...string) (*FactorLiveGener
 		t.Fatal(err)
 	}
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC", Scope: "fixture", Kind: orm.KindPerp}
-	symbols := orm.NewCatalogForVenue("fixture")
+	symbols := catalog.NewCatalogForVenue("fixture")
 	if err := symbols.CacheChecked(symbol); err != nil {
 		t.Fatal(err)
 	}

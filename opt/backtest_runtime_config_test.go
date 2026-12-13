@@ -1,18 +1,19 @@
 package opt
 
 import (
-	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/rtenv"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 )
 
@@ -36,7 +37,7 @@ func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
 		Accounts:     map[string]*config.AccountConfig{"default": {}},
 	}, runtimeDir, "")
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: runtimeConfig, Symbols: orm.NewCatalogForVenue("test"), Markets: exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
+		Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: runtimeConfig, Symbols: catalog.NewCatalogForVenue("test"), Markets: exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
 	}
 
 	trader := newBacktestTraderForTest(t, deps)

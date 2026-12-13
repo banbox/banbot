@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestPaperExactCostBasisMatchesStore(t *testing.T) {
 	for _, option := range []bool{false, true} {
 		for _, short := range []bool{false, true} {
@@ -94,7 +93,6 @@ func TestPaperExactCostBasisMatchesStore(t *testing.T) {
 		}
 	}
 }
-
 
 func TestPaperPositionOverflowIsAtomic(t *testing.T) {
 	for _, side := range []ledger.OrderSide{ledger.Buy, ledger.Sell} {

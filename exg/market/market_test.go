@@ -1,10 +1,11 @@
 package market
 
 import (
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"slices"
 	"strings"
 	"testing"
+
+	exgvenue "github.com/banbox/banbot/exg/venue"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

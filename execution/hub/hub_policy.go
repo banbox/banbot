@@ -8,18 +8,16 @@ import (
 	"errors"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	accountpkg "github.com/banbox/banbot/execution/account"
 )
-
 
 type hubPolicyRevision struct {
 	Hash          [32]byte
 	Request       accountpkg.PolicyAcceptance
 	WriterRecords []store.StrategyCheckpoint
 }
-
 
 // AcceptPolicyBatch freezes owner-observed quotes with the strategy state,
 // target and acceptance receipt. Retries replay that acceptance, not new quotes.
@@ -131,7 +129,6 @@ func (h *Hub) AcceptPolicyBatch(ctx context.Context, key ledger.AccountKey, requ
 	return receipt, err
 }
 
-
 func (h *Hub) PolicyEvidence(ctx context.Context, key ledger.AccountKey, strategy ledger.StrategyID) (accountpkg.PolicyEvidence, error) {
 	var evidence accountpkg.PolicyEvidence
 	if !ledger.CanonicalID(string(strategy)) {
@@ -145,9 +142,7 @@ func (h *Hub) PolicyEvidence(ctx context.Context, key ledger.AccountKey, strateg
 	return evidence, err
 }
 
-
 type HubPolicyResume = accountpkg.HubPolicyResume
-
 
 func (h *Hub) ResumePolicy(ctx context.Context, key ledger.AccountKey, request HubPolicyResume) (accountpkg.PolicyReceipt, bool, error) {
 	var receipt accountpkg.PolicyReceipt

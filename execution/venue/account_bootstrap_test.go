@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func bootstrapService(t *testing.T) (*account.SharedAccountBorrow, *account.SharedAccount) {
 	t.Helper()
 	key := ledger.AccountKey{VenueSessionIdentity: "bootstrap-session", Account: "bootstrap-account", SettlementDomain: "USDT"}
@@ -31,7 +30,6 @@ func bootstrapService(t *testing.T) (*account.SharedAccountBorrow, *account.Shar
 	t.Cleanup(func() { borrow.Release(); _ = service.Close(); registry.Close() })
 	return borrow, service
 }
-
 
 func TestBootstrapCapitalAllocatesActualCashAndIsIdempotent(t *testing.T) {
 	borrow, service := bootstrapService(t)
@@ -67,7 +65,6 @@ func TestBootstrapCapitalAllocatesActualCashAndIsIdempotent(t *testing.T) {
 	_ = service
 }
 
-
 func TestBootstrapCapitalRejectsOverBudget(t *testing.T) {
 	borrow, _ := bootstrapService(t)
 	if err := borrow.BootstrapCapital(context.Background(), map[ledger.StrategyID]dnum.Dec{"s1": dnum.NewFromInt(1001)}, 1); err == nil {
@@ -86,17 +83,14 @@ func TestBootstrapCapitalRejectsOverBudget(t *testing.T) {
 	}
 }
 
-
 type bootstrapSnapshotAdapter struct {
 	ledger.ExecutionAdapter
 	venue ledger.VenueSnapshot
 }
 
-
 func (a *bootstrapSnapshotAdapter) Snapshot(context.Context) (ledger.VenueSnapshot, error) {
 	return a.venue, nil
 }
-
 
 func TestBootstrapCapitalRejectsExistingExposure(t *testing.T) {
 	key := ledger.AccountKey{VenueSessionIdentity: "bootstrap-exposure", Account: "account", SettlementDomain: "USDT"}

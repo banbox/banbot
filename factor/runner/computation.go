@@ -6,13 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"sync"
+
 	"github.com/banbox/banbot/execution/account"
 	faccount "github.com/banbox/banbot/factor/account"
 	fcore "github.com/banbox/banbot/factor/core"
 	finputs "github.com/banbox/banbot/factor/inputs"
-	"io"
-	"os"
-	"sync"
 )
 
 // ComputationGroup is explicitly owned by one compatible clock/data context.

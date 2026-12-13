@@ -2,13 +2,14 @@ package runner
 
 import (
 	"errors"
+	"slices"
+	"strings"
+
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/internal/registry"
-	"slices"
-	"strings"
 )
 
 // DefinitionBuilder compiles registered Go definitions; parameters remain in

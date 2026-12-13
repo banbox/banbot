@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/strat"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 )
 
 // The info-job lock helpers are no-ops for a nil state.
@@ -54,13 +55,13 @@ func unlockInfoJobsReadForState(state *State) {
 // CollectKlineSubFields collects the projection required by jobs owned by
 // this state, so two runtimes can subscribe to different extension columns
 // for the same symbol and timeframe.
-func (s *State) CollectKlineSubFields(symbols *orm.Catalog, sid int32, tf string) []string {
+func (s *State) CollectKlineSubFields(symbols *catalog.Catalog, sid int32, tf string) []string {
 	return append([]string(nil), s.KlineSubFieldsShared(symbols, sid, tf)...)
 }
 
 // klineFieldKey identifies one memoized K-line projection.
 type klineFieldKey struct {
-	symbols *orm.Catalog
+	symbols *catalog.Catalog
 	sid     int32
 	tf      string
 }
@@ -79,7 +80,7 @@ var defaultKlineFieldsShared = orm.DefaultKlineFields()
 // job set is memoized because deriving it calls the strategies' declarative
 // OnPairInfos/OnDataSubs callbacks, which is far too costly to repeat for
 // every bar; it is recomputed when the set of jobs reading the stream changes.
-func (s *State) KlineSubFieldsShared(symbols *orm.Catalog, sid int32, tf string) []string {
+func (s *State) KlineSubFieldsShared(symbols *catalog.Catalog, sid int32, tf string) []string {
 	if s == nil {
 		return defaultKlineFieldsShared
 	}

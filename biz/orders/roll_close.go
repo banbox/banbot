@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -192,7 +193,7 @@ func (o *SimBroker) storedRollBar(ins *orm.Instrument, tf string, startMS, endMS
 		return nil, err
 	}
 	defer conn.Release()
-	_, rows, err := sess.GetSeries(ins, tf, startMS, endMS, 1, false)
+	_, rows, err := series.On(sess).GetSeries(ins, tf, startMS, endMS, 1, false)
 	if err != nil {
 		return nil, err
 	}

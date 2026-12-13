@@ -3,6 +3,8 @@ package data
 import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -13,7 +15,7 @@ type klineFieldReader func(exs *orm.Instrument, tf string, fields []string, star
 func EnrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
-	var symbols *orm.Catalog
+	var symbols *catalog.Catalog
 	var strategies series.StrategyState
 	if deps != nil {
 		symbols = deps.Symbols
@@ -30,9 +32,9 @@ func EnrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 			}
 			defer conn.Release()
 			if symbols != nil {
-				sess = sess.WithSeriesCatalog(symbols)
+				sess = catalog.On(sess).WithSeriesCatalog(symbols)
 			}
-			return sess.Read(deps.Context(), orm.ReadRequest{Ins: exs, TimeFrame: tf, Fields: fields, StartMS: startMS, EndMS: endMS, Limit: 0, WithUnfinished: false})
+			return ormSeries.On(sess).Read(deps.Context(), ormSeries.ReadRequest{Ins: exs, TimeFrame: tf, Fields: fields, StartMS: startMS, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		}
 	}
 	return enrichStoredKlineFields(strategies, symbols, exs, tf, rows, reader, extraFields...)
@@ -44,7 +46,7 @@ func klineFieldsNeedEnrich(deps *RuntimeDeps, exs *orm.Instrument, tf string, ex
 	if exs == nil {
 		return false
 	}
-	var symbols *orm.Catalog
+	var symbols *catalog.Catalog
 	var strategies series.StrategyState
 	if deps != nil {
 		symbols = deps.Symbols
@@ -62,7 +64,7 @@ func klineFieldsNeedEnrich(deps *RuntimeDeps, exs *orm.Instrument, tf string, ex
 	return false
 }
 
-func klineRequestFields(strategies series.StrategyState, symbols *orm.Catalog, exs *orm.Instrument, tf string, extraFields ...[]string) []string {
+func klineRequestFields(strategies series.StrategyState, symbols *catalog.Catalog, exs *orm.Instrument, tf string, extraFields ...[]string) []string {
 	var fields []string
 	if strategies != nil {
 		fields = strategies.KlineSubFieldsShared(symbols, exs.ID, tf)
@@ -78,7 +80,7 @@ func klineRequestFields(strategies series.StrategyState, symbols *orm.Catalog, e
 	return fields
 }
 
-func enrichStoredKlineFields(strategies series.StrategyState, symbols *orm.Catalog, exs *orm.Instrument, tf string,
+func enrichStoredKlineFields(strategies series.StrategyState, symbols *catalog.Catalog, exs *orm.Instrument, tf string,
 	rows []*orm.DataSeries, reader klineFieldReader, extraFields ...[]string,
 ) ([]*orm.DataSeries, *errs.Error) {
 	if exs == nil || len(rows) == 0 {

@@ -26,6 +26,9 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/orm/refdata"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/utils"
 )
@@ -123,7 +126,7 @@ func validateFactorKlineTimeframes(inputs []fcore.InputSpec, prices runner.Price
 		if source != orm.SeriesSourceKline {
 			return nil
 		}
-		if err := orm.ValidateKlineTimeframe(timeframe); err != nil {
+		if err := ormSeries.ValidateKlineTimeframe(timeframe); err != nil {
 			return fmt.Errorf("factor: %s: %w", what, err)
 		}
 		return nil
@@ -209,8 +212,8 @@ func prepareFactorStorageInputs(ctx context.Context, args *config.CmdArgs, spec 
 
 // prepareFactorStorageInputsReport is prepareFactorStorageInputs that also returns the pool members the pair refresh left
 // out because they have no stored data inside the backtest window (run.json skipped_pairs; nil when none).
-func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, []orm.SkippedPair, error) {
-	var skippedOut []orm.SkippedPair
+func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, []download.SkippedPair, error) {
+	var skippedOut []download.SkippedPair
 	if ctx == nil {
 		return nil, nil, nil, errors.New("factor: historical storage context is required")
 	}
@@ -250,7 +253,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	if len(pairs) == 0 {
 		return nil, nil, nil, errors.Join(errors.New("factor: historical storage universe has no ordinary pairs"), cleanup())
 	}
-	repo := orm.NewSeriesRepo(task.Storage)
+	repo := ormSeries.NewSeriesRepo(task.Storage)
 	query := func(readCtx context.Context, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 		return task.Catalog.ReadRuntimePage(readCtx, repo, task.DataDeps(), sub, start, end, limit)
 	}
@@ -277,7 +280,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 			if venue == nil {
 				return nil, nil, nil, errors.Join(fmt.Errorf("factor: SID %d belongs to no market of this runtime", sid), cleanup())
 			}
-			market, marketErr := orm.LookupVenueMarket(venue, symbol.Symbol)
+			market, marketErr := download.LookupVenueMarket(venue, symbol.Symbol)
 			if marketErr != nil {
 				return nil, nil, nil, errors.Join(marketErr, cleanup())
 			}
@@ -329,7 +332,7 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.Spec, task *r
 	assembly := &factorStorageAssembly{spec: spec, runtime: task, query: query}
 	if task.Storage != nil {
 		assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
-			return plan.Bootstrap(ctx, orm.NewSeriesRepo(task.Storage))
+			return plan.Bootstrap(ctx, ormSeries.NewSeriesRepo(task.Storage))
 		}
 	}
 	if err := attachFactorStorageSideInputs(ctx, task, configs); err != nil {
@@ -368,7 +371,7 @@ func attachFactorStorageSideInputs(ctx context.Context, task *runtimectx.Runtime
 	if task.Storage == nil {
 		return nil
 	}
-	var membership *orm.MembershipIndex
+	var membership *refdata.MembershipIndex
 	for index := range configs {
 		if configs[index].Fin == nil && configs[index].FinLoader == nil {
 			configs[index].FinLoader = runner.NewStorageFin(task.Storage)
@@ -800,7 +803,7 @@ func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *datas
 		}
 		return famOrder[order[i].ins.BarFamily().Name] < famOrder[order[j].ins.BarFamily().Name]
 	})
-	schemas := make([]orm.KlineProjectionSchema, 0, len(fields))
+	schemas := make([]ormSeries.KlineProjectionSchema, 0, len(fields))
 	prefix := "projection-metadata-only:"
 	if a.runtime.Storage != nil && len(fields) > 0 {
 		session, conn, err := a.runtime.Storage.Conn(ctx)
@@ -809,7 +812,7 @@ func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *datas
 		}
 		defer conn.Release()
 		for _, item := range order {
-			schema, err := session.ReadBarProjectionSchema(ctx, item.ins, item.tf, fields[item.key])
+			schema, err := ormSeries.On(session).ReadBarProjectionSchema(ctx, item.ins, item.tf, fields[item.key])
 			if err != nil {
 				return "", err
 			}
@@ -820,7 +823,7 @@ func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *datas
 	raw, err := json.Marshal(struct {
 		Namespace, Source string
 		Projection        map[string][]string
-		Schemas           []orm.KlineProjectionSchema
+		Schemas           []ormSeries.KlineProjectionSchema
 	}{plan.Options().Namespace, orm.SeriesSourceKline, fields, schemas})
 	if err != nil {
 		return "", err

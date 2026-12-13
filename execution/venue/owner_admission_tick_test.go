@@ -10,7 +10,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 type admissionState struct {
 	snapshot  ledger.AccountSnapshot
 	book      []ledger.PendingDefinition
@@ -18,7 +17,6 @@ type admissionState struct {
 	plan      ledger.Plan
 	highwater int64
 }
-
 
 func tickPriceService(t *testing.T, price *string) (*account.SharedAccountBorrow, *PaperAdapter) {
 	t.Helper()
@@ -30,7 +28,6 @@ func tickPriceService(t *testing.T, price *string) (*account.SharedAccountBorrow
 	b.Service().Markets["BTC"] = market
 	return b, venue
 }
-
 
 func captureAdmission(t *testing.T, b *account.SharedAccountBorrow, venue *PaperAdapter) admissionState {
 	t.Helper()
@@ -47,7 +44,6 @@ func captureAdmission(t *testing.T, b *account.SharedAccountBorrow, venue *Paper
 	return admissionState{snapshot: snapshot, book: book, metrics: venue.Metrics(), plan: plan, highwater: snapshot.Checkpoint}
 }
 
-
 func requireOffTick(t *testing.T, b *account.SharedAccountBorrow, venue *PaperAdapter, command account.PendingCommand, now int64) {
 	t.Helper()
 	before := captureAdmission(t, b, venue)
@@ -63,7 +59,6 @@ func requireOffTick(t *testing.T, b *account.SharedAccountBorrow, venue *PaperAd
 		t.Fatalf("%s: rejected command left a receipt", command.Action)
 	}
 }
-
 
 func TestAdmissionRejectsOffTickOrderPrices(t *testing.T) {
 	price := "100"
@@ -126,7 +121,6 @@ func TestAdmissionRejectsOffTickOrderPrices(t *testing.T) {
 	}
 }
 
-
 // A resting limit that is off the tick can no longer be accepted, so the
 // autonomous tick that later reaches it cannot refuse its plan and freeze the
 // account.
@@ -152,7 +146,6 @@ func TestAdmissionOffTickRestingLimitNeverReachesAutonomousTick(t *testing.T) {
 		t.Fatal("limit did not fill", snapshot.Lots)
 	}
 }
-
 
 func TestAdmissionRejectsOffTickTimeSeriesExitLimit(t *testing.T) {
 	price := "100"

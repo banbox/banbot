@@ -5,6 +5,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/orm/adjust"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/orm"
@@ -163,9 +166,9 @@ func (p *LiveProvider) loadRollLine(cont *orm.Instrument) (*orm.FactorLine, *err
 	}
 	defer conn.Release()
 	if p.Symbols != nil {
-		sess = sess.WithSeriesCatalog(p.Symbols)
+		sess = ormCatalog.On(sess).WithSeriesCatalog(p.Symbols)
 	}
-	return sess.GetFactorLine(p.Deps.Context(), cont.ID)
+	return adjust.On(sess).GetFactorLine(p.Deps.Context(), cont.ID)
 }
 
 // continuousJobs installs the route of the continuous instrument ins (a new holder whose feeder watches tf) and

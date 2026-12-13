@@ -21,6 +21,8 @@ import (
 	"github.com/banbox/banbot/factor/stat"
 	fstatarb "github.com/banbox/banbot/factor/strategies/statarb"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/download"
+
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -394,7 +396,7 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 			if venue == nil {
 				t.Fatalf("SID %d belongs to no market of the runtime", sid)
 			}
-			mkt, mErr := orm.LookupVenueMarket(venue, sym.Symbol)
+			mkt, mErr := download.LookupVenueMarket(venue, sym.Symbol)
 			if mErr != nil {
 				t.Fatal(mErr)
 			}

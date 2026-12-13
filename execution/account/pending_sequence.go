@@ -6,7 +6,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 func sideIndex(side ledger.OrderSide) int {
 	if side == ledger.Sell {
 		return 1
@@ -14,13 +13,11 @@ func sideIndex(side ledger.OrderSide) int {
 	return 0
 }
 
-
 // lotRef names one economic lot of a strategy.
 type LotRef struct {
 	Strategy ledger.StrategyID
 	Lot      ledger.VirtualLotID
 }
-
 
 // sequenceOutcome reports what sequenceOpposite did. Held lists every lot whose
 // target was reset to its projected size; HeldReductions is the subset that
@@ -30,7 +27,6 @@ type SequenceOutcome struct {
 	Held, HeldReductions, Executed []LotRef
 }
 
-
 // sequenceOppositeLots resolves a same-strategy self-cross by sequencing the
 // opposite sides across ticks. See sequenceOpposite; this form never delays a
 // reduction (command admission and the entry-only rule).
@@ -38,7 +34,6 @@ func SequenceOppositeLots(snapshot ledger.AccountSnapshot, requests []ledger.Ins
 	out, outcome := SequenceOpposite(snapshot, requests, false, nil)
 	return out, len(outcome.Held)
 }
-
 
 // sequenceOpposite is used only after preparation rejected the combined plan
 // with RejectSelfCross, so every plan that was accepted before is untouched.

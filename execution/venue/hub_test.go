@@ -15,15 +15,13 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/ledger"
 	hubpkg "github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 )
-
 
 func hubTestRegistration() hubpkg.HubAccountRegistration {
 	return hubpkg.HubAccountRegistration{Account: ledger.AccountKey{VenueSessionIdentity: "hub-session", Account: "account", SettlementDomain: "USDT"}, Env: "dry_run", Configuration: json.RawMessage(`{"capital":1000,"api_key":"never-echo-this"}`)}
 }
-
 
 func hubTestBinding(t *testing.T, key ledger.AccountKey, closed *atomic.Int32) hubpkg.HubAccountBinding {
 	t.Helper()
@@ -46,7 +44,6 @@ func hubTestBinding(t *testing.T, key ledger.AccountKey, closed *atomic.Int32) h
 		return account.Close()
 	}}
 }
-
 
 func TestHubRegistrationIsDynamicIdempotentAndConfigurationFenced(t *testing.T) {
 	var created, closed atomic.Int32
@@ -98,7 +95,6 @@ func TestHubRegistrationIsDynamicIdempotentAndConfigurationFenced(t *testing.T) 
 	}
 }
 
-
 func TestHubRejectsNonLiveEnvironmentsBeforeFactory(t *testing.T) {
 	hub, _ := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
 		t.Error("invalid environment reached account factory")
@@ -113,7 +109,6 @@ func TestHubRejectsNonLiveEnvironmentsBeforeFactory(t *testing.T) {
 		}
 	}
 }
-
 
 func TestHubShutdownCancelsInitializationAndJoinsBinding(t *testing.T) {
 	started := make(chan struct{})
@@ -138,7 +133,6 @@ func TestHubShutdownCancelsInitializationAndJoinsBinding(t *testing.T) {
 	}
 }
 
-
 func hubTestSocket(t testing.TB) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "banhub-")
@@ -148,7 +142,6 @@ func hubTestSocket(t testing.TB) string {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return filepath.Join(dir, "hub.sock")
 }
-
 
 func TestHubUnixClientDisconnectKeepsAccountAndWorkerAlive(t *testing.T) {
 	var closed atomic.Int32
@@ -235,7 +228,6 @@ func TestHubUnixClientDisconnectKeepsAccountAndWorkerAlive(t *testing.T) {
 	}
 }
 
-
 func TestHubUnixDoesNotStealOrDeleteAnotherSocket(t *testing.T) {
 	hub, _ := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
 		return hubpkg.HubAccountBinding{}, nil
@@ -263,7 +255,6 @@ func TestHubUnixDoesNotStealOrDeleteAnotherSocket(t *testing.T) {
 	}
 }
 
-
 func TestHubRPCDoesNotEchoFactorySecrets(t *testing.T) {
 	hub, _ := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
 		return hubpkg.HubAccountBinding{}, errors.New("api_key=never-echo-this")
@@ -287,7 +278,6 @@ func TestHubRPCDoesNotEchoFactorySecrets(t *testing.T) {
 		t.Fatal("unknown request field was accepted", response.StatusCode)
 	}
 }
-
 
 func TestHubTargetsUseOwnerQuotesAndDurableRetryIdentity(t *testing.T) {
 	var closed atomic.Int32

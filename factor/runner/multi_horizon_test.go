@@ -2,9 +2,10 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/factor/research"
 	"reflect"
 	"testing"
+
+	"github.com/banbox/banbot/factor/research"
 )
 
 func TestMultiHorizonReplayIndependentMaturityAndFutureIsolation(t *testing.T) {

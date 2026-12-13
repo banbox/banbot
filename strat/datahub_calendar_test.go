@@ -6,9 +6,10 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 )
 
-func sessionHubCalendar(t *testing.T) (*orm.Catalog, *orm.Instrument, func(string) int64) {
+func sessionHubCalendar(t *testing.T) (*ormCatalog.Catalog, *orm.Instrument, func(string) int64) {
 	t.Helper()
 	const tz = "Asia/Shanghai"
 	days, err := calendar.ExpandTemplates(calendar.TemplateSpec{
@@ -25,7 +26,7 @@ func sessionHubCalendar(t *testing.T) (*orm.Catalog, *orm.Instrument, func(strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := orm.NewCatalog()
+	catalog := ormCatalog.NewCatalog()
 	catalog.Calendars().Set("XSHG", cal)
 	catalog.Cache(&orm.Instrument{ID: 11, Scope: "XSHG", Kind: orm.KindSpot, Symbol: "600000", CalendarID: "XSHG"})
 	loc, _ := time.LoadLocation(tz)

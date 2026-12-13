@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/execution/store"
 )
 
-
 func TestFillCostRoundingFiveContributors(t *testing.T) {
 	for _, fixture := range []struct {
 		name       string
@@ -118,7 +117,6 @@ func TestFillCostRoundingFiveContributors(t *testing.T) {
 		})
 	}
 }
-
 
 func TestLotBasisRoundingPartialCloseAndReverse(t *testing.T) {
 	for _, openingSide := range []ledger.OrderSide{ledger.Buy, ledger.Sell} {

@@ -1,0 +1,73 @@
+package storage
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/banbox/banbot/orm/qdbx"
+)
+
+func TestCanonicalStorageIdentityPrefersExplicitIdentity(t *testing.T) {
+	explicit := "explicit:catalog-a"
+	if got := CanonicalStorageIdentity("  "+explicit+"  ", "postgresql://legacy/old", t.TempDir()); got != explicit {
+		t.Fatalf("explicit storage identity = %q, want %q", got, explicit)
+	}
+
+	wantDatabase := CanonicalDatabaseIdentity("postgresql://user:pass@quest.example:8812/banbot", t.TempDir())
+	if got := CanonicalStorageIdentity("", "postgresql://user:pass@quest.example:8812/banbot", t.TempDir()); got == "" || got != wantDatabase {
+		t.Fatalf("empty explicit identity = %q, want canonical database identity %q", got, wantDatabase)
+	}
+}
+
+func TestCompactProcessLockRootForIdentityIsDerivedFromIdentityOnly(t *testing.T) {
+	identity := "explicit:runtime-a"
+	digest := sha256.Sum256([]byte(identity))
+	want := filepath.Join(os.TempDir(), "banbot", "compact", hex.EncodeToString(digest[:]))
+
+	if got := CompactProcessLockRootForIdentity(identity); got != want {
+		t.Fatalf("explicit lock root = %q, want %q", got, want)
+	}
+	if got := NewStorage(nil, true, identity).ProcessLockRoot(); got != want {
+		t.Fatalf("storage lock root = %q, want %q", got, want)
+	}
+	if got := CompactProcessLockRootForIdentity("explicit:runtime-b"); got == want {
+		t.Fatal("different explicit storage identities reused a lock root")
+	}
+}
+
+func TestCompactProcessLockRootForIdentityPartitionsFileLeases(t *testing.T) {
+	firstRoot := CompactProcessLockRootForIdentity("explicit:runtime-a")
+	secondRoot := CompactProcessLockRootForIdentity("explicit:runtime-b")
+	if firstRoot == secondRoot {
+		t.Fatal("different explicit storage identities reused a file-lock root")
+	}
+
+	release, acquired, err := qdbx.TryLock(firstRoot, "rewrite_identity_test", qdbx.LockExclusive)
+	if err != nil || !acquired {
+		t.Fatalf("first identity lease: acquired=%v err=%v", acquired, err)
+	}
+	defer func() { _ = release() }()
+
+	if _, acquired, err := qdbx.TryLock(
+		CompactProcessLockRootForIdentity("explicit:runtime-a"), "rewrite_identity_test", qdbx.LockExclusive); err != nil || acquired {
+		t.Fatalf("same identity lease: acquired=%v err=%v, want blocked", acquired, err)
+	}
+
+	otherRelease, acquired, err := qdbx.TryLock(secondRoot, "rewrite_identity_test", qdbx.LockExclusive)
+	if err != nil || !acquired {
+		t.Fatalf("different identity lease: acquired=%v err=%v", acquired, err)
+	}
+	if err := otherRelease(); err != nil {
+		t.Fatalf("release different identity lease: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := qdbx.Lock(ctx, firstRoot, "rewrite_identity_test", qdbx.LockShared); err == nil {
+		t.Fatal("cancelled lock acquisition unexpectedly succeeded")
+	}
+}

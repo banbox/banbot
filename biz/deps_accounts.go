@@ -2,8 +2,9 @@ package biz
 
 import (
 	accountpkg "github.com/banbox/banbot/biz/account"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/orm/refdata"
+	ormSeries "github.com/banbox/banbot/orm/series"
 )
 
 // accountsRenamed reports that every execution account is served by the default account: a simulated runtime
@@ -61,10 +62,10 @@ func (d *RuntimeDeps) BaseConv(account string, orders []*ormo.InOutOrder) *ormo.
 	for i := 0; base == "" && i < len(orders); i++ {
 		base = orders[i].Currency()
 	}
-	var rates *orm.FXRates
+	var rates *refdata.FXRates
 	if d != nil && d.Storage != nil && d.Symbols != nil {
-		rates = orm.NewFXRates(orm.FXOptions{Base: base, Loader: orm.NewFXStoreLoader(
-			orm.NewSeriesStore(orm.NewSeriesRepo(d.Storage)), d.Symbols, orm.FXStoreOptions{})})
+		rates = refdata.NewFXRates(refdata.FXOptions{Base: base, Loader: refdata.NewFXStoreLoader(
+			ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(d.Storage)), d.Symbols, refdata.FXStoreOptions{})})
 	}
 	return &ormo.BaseConv{Base: base, Rate: func(from, to string, tsMS int64) (float64, bool) {
 		if r, ok := fixed[from+"/"+to]; ok && r > 0 {

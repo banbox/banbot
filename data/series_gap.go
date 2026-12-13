@@ -3,11 +3,13 @@ package data
 import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
-func GapRecoverySymbol(symbols *orm.Catalog, exs *orm.Instrument) (*orm.Instrument, *errs.Error) {
+func GapRecoverySymbol(symbols *catalog.Catalog, exs *orm.Instrument) (*orm.Instrument, *errs.Error) {
 	if exs == nil {
 		return nil, errs.NewMsg(core.ErrInvalidSymbol, "symbol is required for gap recovery")
 	}
@@ -46,5 +48,5 @@ func AutoFetchOhlcv(deps *RuntimeDeps, exs *orm.Instrument, tf string, startMS, 
 		return nil, nil, err
 	}
 	defer conn.Release()
-	return sess.AutoFetchSeriesWithOptions(exchange, exs, tf, startMS, endMS, 0, false, nil, deps.KlineOptions())
+	return download.On(sess).AutoFetchSeriesWithOptions(exchange, exs, tf, startMS, endMS, 0, false, nil, deps.KlineOptions())
 }

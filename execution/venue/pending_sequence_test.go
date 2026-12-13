@@ -10,13 +10,11 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-
 type sequenceFixture struct {
 	b     *account.SharedAccountBorrow
 	venue *PaperAdapter
 	price *string
 }
-
 
 func newSequenceFixture(t *testing.T, memory bool) *sequenceFixture {
 	t.Helper()
@@ -29,7 +27,6 @@ func newSequenceFixture(t *testing.T, memory bool) *sequenceFixture {
 	b.Service().Markets["BTC"] = market
 	return &sequenceFixture{b: b, venue: venue, price: &price}
 }
-
 
 func (f *sequenceFixture) create(t *testing.T, strategy ledger.StrategyID, lot string, side ledger.OrderSide, limit, stop string, now int64) {
 	t.Helper()
@@ -46,7 +43,6 @@ func (f *sequenceFixture) create(t *testing.T, strategy ledger.StrategyID, lot s
 	}
 }
 
-
 func (f *sequenceFixture) lots(t *testing.T) map[string]int64 {
 	t.Helper()
 	snapshot, err := f.b.Snapshot(context.Background())
@@ -60,7 +56,6 @@ func (f *sequenceFixture) lots(t *testing.T) map[string]int64 {
 	return out
 }
 
-
 func (f *sequenceFixture) tick(t *testing.T, price string, now int64) {
 	t.Helper()
 	*f.price = price
@@ -73,7 +68,6 @@ func (f *sequenceFixture) tick(t *testing.T, price string, now int64) {
 	}
 	assertNAVConservation(t, snapshot, price)
 }
-
 
 // planIntents describes the virtual intents of the latest plan as
 // "strategy/lot/kind/side/steps".
@@ -89,7 +83,6 @@ func (f *sequenceFixture) planIntents(t *testing.T) []string {
 	}
 	return out
 }
-
 
 func (f *sequenceFixture) requireHeldEntry(t *testing.T, lot string) {
 	t.Helper()
@@ -110,13 +103,11 @@ func (f *sequenceFixture) requireHeldEntry(t *testing.T, lot string) {
 	t.Fatal("held entry missing from the durable pending book")
 }
 
-
 func eachStore(t *testing.T, run func(t *testing.T, memory bool)) {
 	for _, memory := range []bool{true, false} {
 		t.Run(map[bool]string{true: "memory", false: "sqlite"}[memory], func(t *testing.T) { run(t, memory) })
 	}
 }
-
 
 func TestSelfCrossSequencedLongStopAndBuyLimit(t *testing.T) {
 	eachStore(t, func(t *testing.T, memory bool) {
@@ -153,7 +144,6 @@ func TestSelfCrossSequencedLongStopAndBuyLimit(t *testing.T) {
 	})
 }
 
-
 func TestSelfCrossSequencedEntryStaysPendingWhenPriceMovesAway(t *testing.T) {
 	eachStore(t, func(t *testing.T, memory bool) {
 		f := newSequenceFixture(t, memory)
@@ -172,7 +162,6 @@ func TestSelfCrossSequencedEntryStaysPendingWhenPriceMovesAway(t *testing.T) {
 		}
 	})
 }
-
 
 func TestSelfCrossSequencedShortMirror(t *testing.T) {
 	eachStore(t, func(t *testing.T, memory bool) {
@@ -196,7 +185,6 @@ func TestSelfCrossSequencedShortMirror(t *testing.T) {
 		}
 	})
 }
-
 
 // Two strategies keep crossing internally with no real order for the crossed
 // quantity: the stop of a and the limit of b net to zero at the venue.
@@ -223,7 +211,6 @@ func TestSelfCrossTwoStrategiesStillCrossInternally(t *testing.T) {
 	})
 }
 
-
 // Two lots of one strategy that exit on the same side are one real order.
 func TestSelfCrossSameSideSingleStrategyUnaffected(t *testing.T) {
 	eachStore(t, func(t *testing.T, memory bool) {
@@ -240,7 +227,6 @@ func TestSelfCrossSameSideSingleStrategyUnaffected(t *testing.T) {
 		}
 	})
 }
-
 
 func TestSequenceOppositeLotsRule(t *testing.T) {
 	instrument := ledgerInstrument()

@@ -3,6 +3,10 @@ package runner
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor/backtest"
 	fcore "github.com/banbox/banbot/factor/core"
@@ -11,9 +15,6 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
-	"path/filepath"
-	"reflect"
-	"testing"
 )
 
 type bookPolicySink struct {

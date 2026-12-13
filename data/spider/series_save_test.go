@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/errs"
 )
@@ -28,7 +29,7 @@ func TestTrySaveSeriesRuntimeDoesNotFallbackWithoutSymbolState(t *testing.T) {
 }
 
 func TestResolveSaveSeriesSymbolUsesExplicitRuntimeState(t *testing.T) {
-	runtimeSymbols := orm.NewCatalogForVenue("runtime")
+	runtimeSymbols := catalog.NewCatalogForVenue("runtime")
 	explicit := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}
 	if err := runtimeSymbols.SetInstruments([]*orm.Instrument{explicit}); err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func TestResolveSaveSeriesSymbolUsesExplicitRuntimeState(t *testing.T) {
 }
 
 func TestTrySaveSeriesRejectsNilRowsBeforeRuntimeLookup(t *testing.T) {
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := catalog.NewCatalogForVenue("runtime")
 	explicit := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{explicit}); err != nil {
 		t.Fatal(err)
@@ -73,7 +74,7 @@ func TestTrySaveSeriesStopsBeforeIOWhenRuntimeCanceled(t *testing.T) {
 		t.Fatal(err)
 	}
 	state.Stop()
-	symbols := orm.NewCatalogForVenue("runtime")
+	symbols := catalog.NewCatalogForVenue("runtime")
 	explicit := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "RUNTIME/USDT", Base: "RUNTIME", Quote: "USDT"}
 	if err := symbols.SetInstruments([]*orm.Instrument{explicit}); err != nil {
 		t.Fatal(err)
