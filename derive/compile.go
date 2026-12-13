@@ -349,6 +349,13 @@ func (c *compiler) call(n *exprlang.Node) (int, error) {
 		}
 		args[i] = slot
 	}
+	if function.series > 0 {
+		// The window literal stays a number op of the program (never an operand): ops are part of the
+		// program identity, which names the stored series.
+		if _, err := c.lower(n.Args[function.series]); err != nil {
+			return 0, err
+		}
+	}
 	name := n.Name
 	switch name {
 	case "pow":
