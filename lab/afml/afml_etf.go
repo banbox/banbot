@@ -39,24 +39,9 @@ func ETFTrick(bars []ETFBar, costs []float64) ([]ETFObservation, error) {
 			return nil, errors.New("afml: invalid ETF transaction cost")
 		}
 	}
-	for t, bar := range bars {
-		if (t > 0 && bar.At <= bars[t-1].At) || len(bar.Open) != n || len(bar.Close) != n || len(bar.PointValue) != n || len(bar.Volume) != n || len(bar.Carry) != n || (bar.Rebalance && len(bar.Allocation) != n) {
-			return nil, errors.New("afml: inconsistent ETF source grid/legs")
-		}
-		gross := 0.
-		for i := 0; i < n; i++ {
-			if !stats.IsFinite(bar.Open[i]) || bar.Open[i] <= 0 || !stats.IsFinite(bar.Close[i]) || bar.Close[i] <= 0 || !stats.IsFinite(bar.PointValue[i]) || bar.PointValue[i] <= 0 || !stats.IsFinite(bar.Volume[i]) || bar.Volume[i] < 0 || !stats.IsFinite(bar.Carry[i]) {
-				return nil, errors.New("afml: invalid ETF source units")
-			}
-			if bar.Rebalance {
-				if !stats.IsFinite(bar.Allocation[i]) {
-					return nil, errors.New("afml: nonfinite ETF allocation")
-				}
-				gross += math.Abs(bar.Allocation[i])
-			}
-		}
-		if bar.Rebalance && (gross <= 0 || !stats.IsFinite(gross)) {
-			return nil, errors.New("afml: empty ETF rebalance allocation")
+	for t := range bars {
+		if err := validateETFBar(bars, t, n); err != nil {
+			return nil, err
 		}
 	}
 	if !bars[0].Rebalance {
@@ -69,27 +54,9 @@ func ETFTrick(bars []ETFBar, costs []float64) ([]ETFObservation, error) {
 		previous, current := bars[t-1], bars[t]
 		obs := ETFObservation{At: current.At, BasketVolume: math.Inf(1)}
 		if previous.Rebalance {
-			gross := 0.
-			for _, w := range previous.Allocation {
-				gross += math.Abs(w)
-			}
-			for i, w := range previous.Allocation {
-				h := (w / gross) * nav / current.Open[i] / previous.PointValue[i]
-				obs.RebalanceCost += (math.Abs(holdings[i])*previous.Close[i] + math.Abs(h)*current.Open[i]) * previous.PointValue[i] * costs[i]
-				holdings[i] = h
-			}
+			etfRebalance(&obs, previous, current, holdings, nav, costs)
 		}
-		for i, h := range holdings {
-			delta := current.Close[i] - previous.Close[i]
-			if previous.Rebalance {
-				delta = current.Close[i] - current.Open[i]
-			}
-			nav += h * current.PointValue[i] * (delta + current.Carry[i])
-			obs.SpreadCost += math.Abs(h) * current.Close[i] * current.PointValue[i] * costs[i]
-			if h != 0 {
-				obs.BasketVolume = math.Min(obs.BasketVolume, current.Volume[i]/math.Abs(h))
-			}
-		}
+		nav = etfAccrue(&obs, previous, current, holdings, nav, costs)
 		if !stats.IsFinite(nav) || nav <= 0 || !stats.IsFinite(obs.RebalanceCost) || !stats.IsFinite(obs.SpreadCost) || !stats.IsFinite(obs.BasketVolume) {
 			return nil, errors.New("afml: exhausted/overflowed ETF investment or volume")
 		}
@@ -97,4 +64,67 @@ func ETFTrick(bars []ETFBar, costs []float64) ([]ETFObservation, error) {
 		out[t] = obs
 	}
 	return out, nil
+}
+
+// validateETFBar checks bar t's grid ordering, leg counts, units and allocation.
+func validateETFBar(bars []ETFBar, t, n int) error {
+	bar := bars[t]
+	if (t > 0 && bar.At <= bars[t-1].At) || len(bar.Open) != n || len(bar.Close) != n || len(bar.PointValue) != n || len(bar.Volume) != n || len(bar.Carry) != n || (bar.Rebalance && len(bar.Allocation) != n) {
+		return errors.New("afml: inconsistent ETF source grid/legs")
+	}
+	gross := 0.
+	for i := 0; i < n; i++ {
+		if !etfLegUnitsValid(bar, i) {
+			return errors.New("afml: invalid ETF source units")
+		}
+		if bar.Rebalance {
+			if !stats.IsFinite(bar.Allocation[i]) {
+				return errors.New("afml: nonfinite ETF allocation")
+			}
+			gross += math.Abs(bar.Allocation[i])
+		}
+	}
+	if bar.Rebalance && (gross <= 0 || !stats.IsFinite(gross)) {
+		return errors.New("afml: empty ETF rebalance allocation")
+	}
+	return nil
+}
+
+func etfLegUnitsValid(bar ETFBar, i int) bool {
+	return stats.IsFinite(bar.Open[i]) && bar.Open[i] > 0 &&
+		stats.IsFinite(bar.Close[i]) && bar.Close[i] > 0 &&
+		stats.IsFinite(bar.PointValue[i]) && bar.PointValue[i] > 0 &&
+		stats.IsFinite(bar.Volume[i]) && bar.Volume[i] >= 0 &&
+		stats.IsFinite(bar.Carry[i])
+}
+
+// etfRebalance liquidates the previous holdings at previous.Close and rebuys the
+// new allocation at current.Open, accumulating the round-trip cost into obs.
+func etfRebalance(obs *ETFObservation, previous, current ETFBar, holdings []float64, nav float64, costs []float64) {
+	gross := 0.
+	for _, w := range previous.Allocation {
+		gross += math.Abs(w)
+	}
+	for i, w := range previous.Allocation {
+		h := (w / gross) * nav / current.Open[i] / previous.PointValue[i]
+		obs.RebalanceCost += (math.Abs(holdings[i])*previous.Close[i] + math.Abs(h)*current.Open[i]) * previous.PointValue[i] * costs[i]
+		holdings[i] = h
+	}
+}
+
+// etfAccrue applies the bar's PnL and carry to nav, and records spread cost and
+// the binding basket volume in obs. It returns the updated nav.
+func etfAccrue(obs *ETFObservation, previous, current ETFBar, holdings []float64, nav float64, costs []float64) float64 {
+	for i, h := range holdings {
+		delta := current.Close[i] - previous.Close[i]
+		if previous.Rebalance {
+			delta = current.Close[i] - current.Open[i]
+		}
+		nav += h * current.PointValue[i] * (delta + current.Carry[i])
+		obs.SpreadCost += math.Abs(h) * current.Close[i] * current.PointValue[i] * costs[i]
+		if h != 0 {
+			obs.BasketVolume = math.Min(obs.BasketVolume, current.Volume[i]/math.Abs(h))
+		}
+	}
+	return nav
 }

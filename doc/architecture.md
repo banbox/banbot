@@ -77,7 +77,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 一个概念一个实现 | `Definition`/`Trial`（`internal/defs`、`internal/trial`）；`Calendar.Bind(tf)` 的 `Grid`；`BarAssembler`；`Operation` 生成 HTTP/MCP/OpenAPI/TS | 各包的等价性/契约测试（回测与实盘共用 `BarAssembler` 的等价性测试、`execution/ledger/orderfsm_test.go` 全表测试、`TestRollBacktestAndLiveProduceTheSameEventsAndPositions`） |
 | 性能是验收项 | 热路径改动用串行交替 A/B 对比，回退 ≤5%；JS 策略开销有倍数门禁 | `TestJSDualMAOverheadBound` 等；基准见 §4 |
 
-**守卫范围的限制**：`TestComplexity` 以圈复杂度 ≤40 为门禁（存量只许下降，登记在 `complexity_allowlist.txt`），没有函数行数门禁；包大小软门禁仅对 web 适配包生效。
+**守卫范围的限制**：`TestComplexity` 以圈复杂度 ≤40 为门禁（存量只许下降，登记在 `complexity_allowlist.txt`，当前 32 项，factor/quant/lab/research/strat/opt/tools/config/rule/runtimeplan/web/entry 已清零），没有函数行数门禁；包大小软门禁仅对 web 适配包生效。
 
 ---
 

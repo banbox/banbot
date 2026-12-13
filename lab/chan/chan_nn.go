@@ -98,6 +98,61 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 	if c.Activation != "logistic" && c.Activation != "tanh" {
 		return nil, fmt.Errorf("chan: invalid neural activation")
 	}
+	c = neuralConfigDefaults(c)
+	if len(x) < 5 || len(x) != len(y) || len(x[0]) == 0 || len(x) > 100000 || len(c.Hidden) > 3 || c.Epochs < 1 || c.Epochs > 10000 || c.Patience < 1 || !stats.IsFinite(c.LearningRate) || c.LearningRate <= 0 || c.LearningRate > 1 || !stats.IsFinite(c.TrainFraction) || c.TrainFraction <= 0 || c.TrainFraction >= 1 {
+		return nil, fmt.Errorf("chan: invalid neural sample/configuration")
+	}
+	sizes, err := neuralArchitecture(len(x[0]), c.Hidden)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateNeuralData(x, y); err != nil {
+		return nil, err
+	}
+	rng := rand.New(rand.NewSource(c.Seed))
+	perm := rng.Perm(len(y))
+	trainCount := int(math.Round(c.TrainFraction * float64(len(y))))
+	if trainCount < 2 || trainCount >= len(y) {
+		return nil, fmt.Errorf("chan: invalid neural split")
+	}
+	train, validation := perm[:trainCount], perm[trainCount:]
+	m, err := neuralTrainingScaling(x, y, train, c.Activation)
+	if err != nil {
+		return nil, err
+	}
+	xnorm, ynorm := neuralNormalizeSample(x, y, m)
+	layers := neuralInitLayers(sizes, rng)
+	moment, variance := neuralZeroLike(layers), neuralZeroLike(layers)
+	bestLoss := neuralLoss(layers, xnorm, ynorm, validation, c.Activation)
+	best := neuralClone(layers)
+	bad := 0
+	for epoch := 1; epoch <= c.Epochs; epoch++ {
+		gradient := neuralGradient(layers, xnorm, ynorm, train, c.Activation)
+		neuralAdamStep(layers, gradient, moment, variance, epoch, c.LearningRate)
+		v := neuralLoss(layers, xnorm, ynorm, validation, c.Activation)
+		if !stats.IsFinite(v) {
+			return nil, fmt.Errorf("chan: neural optimizer overflow")
+		}
+		m.Epochs = epoch
+		if v < bestLoss {
+			bestLoss, best, bad = v, neuralClone(layers), 0
+		} else {
+			bad++
+		}
+		if !c.ValidationOnly && bad >= c.Patience {
+			break
+		}
+	}
+	if c.ValidationOnly {
+		best, bestLoss = neuralClone(layers), neuralLoss(layers, xnorm, ynorm, validation, c.Activation)
+	}
+	m.layers = best
+	m.ValidationLoss = bestLoss * m.targetScale * m.targetScale
+	return m, nil
+}
+
+// neuralConfigDefaults fills the zero-valued optimizer settings.
+func neuralConfigDefaults(c NeuralConfig) NeuralConfig {
 	if len(c.Hidden) == 0 {
 		c.Hidden = []int{1}
 	}
@@ -113,10 +168,12 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 	if c.TrainFraction == 0 {
 		c.TrainFraction = .6
 	}
-	if len(x) < 5 || len(x) != len(y) || len(x[0]) == 0 || len(x) > 100000 || len(c.Hidden) > 3 || c.Epochs < 1 || c.Epochs > 10000 || c.Patience < 1 || !stats.IsFinite(c.LearningRate) || c.LearningRate <= 0 || c.LearningRate > 1 || !stats.IsFinite(c.TrainFraction) || c.TrainFraction <= 0 || c.TrainFraction >= 1 {
-		return nil, fmt.Errorf("chan: invalid neural sample/configuration")
-	}
-	sizes := append([]int{len(x[0])}, c.Hidden...)
+	return c
+}
+
+// neuralArchitecture returns the layer widths (input, hidden..., 1) after the width and parameter-budget checks.
+func neuralArchitecture(inputs int, hidden []int) ([]int, error) {
+	sizes := append([]int{inputs}, hidden...)
 	sizes = append(sizes, 1)
 	budget := 0
 	for i := 1; i < len(sizes); i++ {
@@ -128,24 +185,26 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 	if budget > 10000 {
 		return nil, fmt.Errorf("chan: neural parameter budget exceeded")
 	}
+	return sizes, nil
+}
+
+func validateNeuralData(x [][]float64, y []float64) error {
 	for i, row := range x {
 		if len(row) != len(x[0]) || !stats.IsFinite(y[i]) {
-			return nil, fmt.Errorf("chan: invalid neural data")
+			return fmt.Errorf("chan: invalid neural data")
 		}
 		for _, v := range row {
 			if !stats.IsFinite(v) {
-				return nil, fmt.Errorf("chan: nonfinite neural feature")
+				return fmt.Errorf("chan: nonfinite neural feature")
 			}
 		}
 	}
-	rng := rand.New(rand.NewSource(c.Seed))
-	perm := rng.Perm(len(y))
-	trainCount := int(math.Round(c.TrainFraction * float64(len(y))))
-	if trainCount < 2 || trainCount >= len(y) {
-		return nil, fmt.Errorf("chan: invalid neural split")
-	}
-	train, validation := perm[:trainCount], perm[trainCount:]
-	m := &NeuralNetwork{center: make([]float64, len(x[0])), scale: make([]float64, len(x[0])), activation: c.Activation}
+	return nil
+}
+
+// neuralTrainingScaling derives the training-only min/max centering and scaling of the predictors and target.
+func neuralTrainingScaling(x [][]float64, y []float64, train []int, activation string) (*NeuralNetwork, error) {
+	m := &NeuralNetwork{center: make([]float64, len(x[0])), scale: make([]float64, len(x[0])), activation: activation}
 	for j := range m.center {
 		lo, hi := math.Inf(1), math.Inf(-1)
 		for _, i := range train {
@@ -174,6 +233,10 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 	if !stats.IsFinite(m.targetCenter) || !stats.IsFinite(m.targetScale) {
 		return nil, fmt.Errorf("chan: neural target scaling overflow")
 	}
+	return m, nil
+}
+
+func neuralNormalizeSample(x [][]float64, y []float64, m *NeuralNetwork) ([][]float64, []float64) {
 	xnorm := make([][]float64, len(x))
 	ynorm := make([]float64, len(y))
 	for i, row := range x {
@@ -183,6 +246,11 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 		}
 		ynorm[i] = (y[i] - m.targetCenter) / m.targetScale
 	}
+	return xnorm, ynorm
+}
+
+// neuralInitLayers draws the seeded initial weights; biases start at zero.
+func neuralInitLayers(sizes []int, rng *rand.Rand) []neuralLayer {
 	layers := make([]neuralLayer, len(sizes)-1)
 	for l := range layers {
 		layers[l].Weights = make([][]float64, sizes[l+1])
@@ -193,86 +261,73 @@ func FitNeuralNetwork(x [][]float64, y []float64, c NeuralConfig) (*NeuralNetwor
 			}
 		}
 	}
-	zeros := func() []neuralLayer {
-		z := neuralClone(layers)
-		for l := range z {
-			for j := range z[l].Weights {
-				clear(z[l].Weights[j])
+	return layers
+}
+
+func neuralZeroLike(layers []neuralLayer) []neuralLayer {
+	z := neuralClone(layers)
+	for l := range z {
+		for j := range z[l].Weights {
+			clear(z[l].Weights[j])
+		}
+	}
+	return z
+}
+
+func neuralLoss(layers []neuralLayer, xnorm [][]float64, ynorm []float64, rows []int, activation string) float64 {
+	value := 0.0
+	for _, i := range rows {
+		a := neuralForward(layers, xnorm[i], activation)
+		d := a[len(a)-1][0] - ynorm[i]
+		value += d * d / float64(len(rows))
+	}
+	return value
+}
+
+// neuralGradient accumulates the full-batch mean-squared-error gradient over the training rows.
+func neuralGradient(layers []neuralLayer, xnorm [][]float64, ynorm []float64, train []int, activation string) []neuralLayer {
+	gradient := neuralZeroLike(layers)
+	for _, i := range train {
+		a := neuralForward(layers, xnorm[i], activation)
+		delta := []float64{2 * (a[len(a)-1][0] - ynorm[i]) / float64(len(train))}
+		for l := len(layers) - 1; l >= 0; l-- {
+			previous := make([]float64, len(a[l]))
+			for j, d := range delta {
+				for k, v := range a[l] {
+					gradient[l].Weights[j][k] += d * v
+					previous[k] += d * layers[l].Weights[j][k]
+				}
+				gradient[l].Weights[j][len(a[l])] += d
 			}
-		}
-		return z
-	}
-	moment, variance := zeros(), zeros()
-	loss := func(rows []int) float64 {
-		value := 0.0
-		for _, i := range rows {
-			a := neuralForward(layers, xnorm[i], c.Activation)
-			d := a[len(a)-1][0] - ynorm[i]
-			value += d * d / float64(len(rows))
-		}
-		return value
-	}
-	bestLoss := loss(validation)
-	best := neuralClone(layers)
-	bad := 0
-	for epoch := 1; epoch <= c.Epochs; epoch++ {
-		gradient := zeros()
-		for _, i := range train {
-			a := neuralForward(layers, xnorm[i], c.Activation)
-			delta := []float64{2 * (a[len(a)-1][0] - ynorm[i]) / float64(len(train))}
-			for l := len(layers) - 1; l >= 0; l-- {
-				previous := make([]float64, len(a[l]))
-				for j, d := range delta {
-					for k, v := range a[l] {
-						gradient[l].Weights[j][k] += d * v
-						previous[k] += d * layers[l].Weights[j][k]
+			if l > 0 {
+				for k := range previous {
+					if activation == "tanh" {
+						previous[k] *= 1 - a[l][k]*a[l][k]
+					} else {
+						previous[k] *= a[l][k] * (1 - a[l][k])
 					}
-					gradient[l].Weights[j][len(a[l])] += d
-				}
-				if l > 0 {
-					for k := range previous {
-						if c.Activation == "tanh" {
-							previous[k] *= 1 - a[l][k]*a[l][k]
-						} else {
-							previous[k] *= a[l][k] * (1 - a[l][k])
-						}
-					}
-				}
-				delta = previous
-			}
-		}
-		for l := range layers {
-			for j, w := range layers[l].Weights {
-				for k := range w {
-					g := gradient[l].Weights[j][k]
-					moment[l].Weights[j][k] = .9*moment[l].Weights[j][k] + .1*g
-					variance[l].Weights[j][k] = .999*variance[l].Weights[j][k] + .001*g*g
-					adjustedM := moment[l].Weights[j][k] / (1 - math.Pow(.9, float64(epoch)))
-					adjustedV := variance[l].Weights[j][k] / (1 - math.Pow(.999, float64(epoch)))
-					w[k] -= c.LearningRate * adjustedM / (math.Sqrt(adjustedV) + 1e-8)
 				}
 			}
-		}
-		v := loss(validation)
-		if !stats.IsFinite(v) {
-			return nil, fmt.Errorf("chan: neural optimizer overflow")
-		}
-		m.Epochs = epoch
-		if v < bestLoss {
-			bestLoss, best, bad = v, neuralClone(layers), 0
-		} else {
-			bad++
-		}
-		if !c.ValidationOnly && bad >= c.Patience {
-			break
+			delta = previous
 		}
 	}
-	if c.ValidationOnly {
-		best, bestLoss = neuralClone(layers), loss(validation)
+	return gradient
+}
+
+// neuralAdamStep applies one bias-corrected Adam update in place.
+func neuralAdamStep(layers, gradient, moment, variance []neuralLayer, epoch int, learningRate float64) {
+	for l := range layers {
+		for j, w := range layers[l].Weights {
+			for k := range w {
+				g := gradient[l].Weights[j][k]
+				moment[l].Weights[j][k] = .9*moment[l].Weights[j][k] + .1*g
+				variance[l].Weights[j][k] = .999*variance[l].Weights[j][k] + .001*g*g
+				adjustedM := moment[l].Weights[j][k] / (1 - math.Pow(.9, float64(epoch)))
+				adjustedV := variance[l].Weights[j][k] / (1 - math.Pow(.999, float64(epoch)))
+				w[k] -= learningRate * adjustedM / (math.Sqrt(adjustedV) + 1e-8)
+			}
+		}
 	}
-	m.layers = best
-	m.ValidationLoss = bestLoss * m.targetScale * m.targetScale
-	return m, nil
 }
 func FitNeuralEnsemble(x [][]float64, y []float64, c NeuralConfig) (*NeuralEnsemble, error) {
 	if c.Networks == 0 {

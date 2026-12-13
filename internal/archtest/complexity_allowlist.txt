@@ -8,11 +8,6 @@ biz/orders/odmgr.go SimBroker.enterOrder 45  # pending cleanup: tree is being re
 biz/orders/odmgr_local.go SimBroker.FillPendingOrdersPass 57  # pending cleanup: tree is being restructured, split after its package work lands
 biz/orders/odmgr_local.go SimBroker.TryFillTriggers 60  # pending cleanup: tree is being restructured, split after its package work lands
 biz/orders/shared_order_mgr.go SharedOrderMgr.UpdateByDataSeries 43  # pending cleanup: tree is being restructured, split after its package work lands
-config/advanced.go advRule.check 42  # backlog: sequential validation/normalisation; split into named stages when next touched
-config/markets.go Config.normalizeMarkets 46  # backlog: sequential validation/normalisation; split into named stages when next touched
-entry/engine_factor_live.go factorLiveAccountConfig 41  # backlog: sequential validation/normalisation; split into named stages when next touched
-entry/engine_ts_embedded.go buildTimeSeriesLiveConfigs 43  # backlog: sequential validation/normalisation; split into named stages when next touched
-entry/hub_account.go decodeHubAccountConfig 41  # backlog: sequential validation/normalisation; split into named stages when next touched
 execution/account/account_service.go SharedAccount.prepareRebalanceWithCheckpoints 56  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/adapter.go OwnerExecutor.Send 49  # pending cleanup: tree is being restructured, split after its package work lands
 execution/account/order_lifecycle.go OrderLifecycle.fold 45  # pending cleanup: tree is being restructured, split after its package work lands
@@ -37,41 +32,3 @@ execution/store/store_events.go Store.ApplyBookEvent 53  # pending cleanup: tree
 execution/venue/banexg_instrument.go InstrumentFromBanexgMarket 42  # backlog: sequential validation/normalisation; split into named stages when next touched
 execution/venue/market_stream.go StartBanexgMarketStream 46  # backlog: sequential validation/normalisation; split into named stages when next touched
 goods/filter_stat.go CorrelationFilter.filter 44  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/afml/afml_bagging.go TrainSequentialBaggedClassifier 52  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/afml/afml_calendar_labels.go CalendarBarrierLabels 43  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/afml/afml_completion_refit.go RefitPurgedSearch 66  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/afml/afml_cpcv_research.go RunCPCVResearch 48  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/afml/afml_etf.go ETFTrick 46  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/afml/afml_micro_information.go EuropeanParityDisagreement 55  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/afml/afml_orderflow_features.go OrderFlowWindow 50  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/afml/afml_vpin_research.go RunVPINResearch 83  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/chan/chan_crossvenue.go CrossVenueArbitrage 53  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/chan/chan_displayed_sweep.go PlanDisplayedSweep 57  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/chan/chan_frontier.go ChanLongOnlyFrontier 49  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/chan/chan_implied_quotes.go ChanCalendarImpliedQuotes 58  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/chan/chan_nn.go FitNeuralNetwork 67  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/chan/chan_orderbook.go ReconstructChanOrderBook 51  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/chan/chan_svm.go FitSVM 61  # backlog: sequential validation/normalisation; split into named stages when next touched
-lab/chan/factor_analysis.go FitFactorAnalysis 50  # backlog: sequential validation/normalisation; split into named stages when next touched
-opt/curves.go calcBtResultWithDeps 42  # backlog: sequential validation/normalisation; split into named stages when next touched
-opt/tool_btfactors.go btFactorsWithReportDeps 43  # backlog: sequential validation/normalisation; split into named stages when next touched
-opt/tool_compare_orders.go compareExgBTOrders 49  # backlog: sequential validation/normalisation; split into named stages when next touched
-research/matrix.go Run.advance 45  # backlog: sequential validation/normalisation; split into named stages when next touched
-research/rating.go grade 48  # backlog: sequential validation/normalisation; split into named stages when next touched
-rule/ruleset.go validate 46  # backlog: sequential validation/normalisation; split into named stages when next touched
-runtimeplan/inspect.go collectSemanticPlan 44  # backlog: sequential validation/normalisation; split into named stages when next touched
-strat/base.go StratJob.openOrder 121  # pending cleanup: tree is being restructured, split after its package work lands
-strat/engine/batch_rebalance.go RebalanceBatchWeights 64  # pending cleanup: tree is being restructured, split after its package work lands
-strat/engine/main.go State.loadJobs 86  # pending cleanup: tree is being restructured, split after its package work lands
-strat/engine/main.go State.prepareJobs 62  # pending cleanup: tree is being restructured, split after its package work lands
-strat/engine/pair_update.go applyPairUpdate 104  # pending cleanup: tree is being restructured, split after its package work lands
-strat/fin_store.go FinStore.Ensure 41  # pending cleanup: tree is being restructured, split after its package work lands
-tools/dataio/tools.go LoadZipFile 51  # backlog: sequential validation/normalisation; split into named stages when next touched
-tools/dataio/tools.go TestKLineConsistency 47  # backlog: sequential validation/normalisation; split into named stages when next touched
-tools/tick.go Build1mWithTicksWithWorker 45  # backlog: sequential validation/normalisation; split into named stages when next touched
-web/agent/model/glm.go GLMChatModel.Generate 59  # backlog: sequential validation/normalisation; split into named stages when next touched
-web/agent/model/glm.go GLMChatModel.Stream 46  # backlog: sequential validation/normalisation; split into named stages when next touched
-web/live/access/auth.go Access.postStratCall 47  # backlog: sequential validation/normalisation; split into named stages when next touched
-web/live/dashboard/events_ws.go Dashboard.runDashboardEvents 41  # backlog: sequential validation/normalisation; split into named stages when next touched
-web/live/gwlink/mcp_gateway_read.go RegisterGatewayRead 47  # backlog: sequential validation/normalisation; split into named stages when next touched
-web/workspace/research/coverage.go BacktestCoverage 43  # backlog: sequential validation/normalisation; split into named stages when next touched

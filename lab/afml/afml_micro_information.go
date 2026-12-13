@@ -37,38 +37,23 @@ func EuropeanParityDisagreement(call, put ParityOptionQuote, spot ParitySpotQuot
 	fail := func() (ParityDisagreement, error) {
 		return out, errors.New("afml: invalid/mismatched or invisible European parity inputs")
 	}
-	if cutoffMS < 0 || dayCountMS <= 0 || maxAgeMS < 0 || maxSkewMS < 0 || !call.Call || put.Call || call.Underlying == "" || call.Currency == "" || call.Underlying != put.Underlying || call.Underlying != spot.Underlying || call.Currency != put.Currency || call.Currency != spot.Currency || call.Strike != put.Strike || call.ExpiryMS != put.ExpiryMS || call.ExpiryMS != carryExpiryMS || call.ExpiryMS <= cutoffMS || call.Multiplier != put.Multiplier || call.Surface != put.Surface {
+	if !parityLegsMatch(call, put, spot, carryExpiryMS, cutoffMS, dayCountMS, maxAgeMS, maxSkewMS) {
 		return fail()
 	}
 	if call.Surface != "theoretical-European" && call.Surface != "observed-European" {
 		return fail()
 	}
-	minTime, maxTime := cutoffMS, int64(0)
-	check := func(t, a, r int64, bid, ask float64) bool {
-		if t < 0 || a < t || r < a || r > cutoffMS || cutoffMS-t > maxAgeMS || !stats.IsFinite(bid) || bid < 0 || !stats.IsFinite(ask) || ask < bid {
-			return false
-		}
-		if t < minTime {
-			minTime = t
-		}
-		if t > maxTime {
-			maxTime = t
-		}
-		if r > out.AvailableMS {
-			out.AvailableMS = r
-		}
-		return true
-	}
+	win := parityQuoteWindow{minTime: cutoffMS, cutoffMS: cutoffMS, maxAgeMS: maxAgeMS, availableMS: &out.AvailableMS}
 	for _, q := range []ParityOptionQuote{call, put} {
-		if q.Exercise != "European" || !stats.IsFinite(q.Strike) || q.Strike <= 0 || !stats.IsFinite(q.Multiplier) || q.Multiplier <= 0 || !check(q.QuoteMS, q.AvailableMS, q.ReceivedMS, q.Bid, q.Ask) {
+		if q.Exercise != "European" || !stats.IsFinite(q.Strike) || q.Strike <= 0 || !stats.IsFinite(q.Multiplier) || q.Multiplier <= 0 || !win.check(q.QuoteMS, q.AvailableMS, q.ReceivedMS, q.Bid, q.Ask) {
 			return fail()
 		}
 	}
-	if !check(spot.QuoteMS, spot.AvailableMS, spot.ReceivedMS, spot.Bid, spot.Ask) || spot.Bid <= 0 || maxTime-minTime > maxSkewMS || !ValidScalar(rate) || !ValidScalar(dividend) || !VisibleScalar(rate, cutoffMS) || !VisibleScalar(dividend, cutoffMS) {
+	if !win.check(spot.QuoteMS, spot.AvailableMS, spot.ReceivedMS, spot.Bid, spot.Ask) || spot.Bid <= 0 || win.maxTime-win.minTime > maxSkewMS || !ValidScalar(rate) || !ValidScalar(dividend) || !VisibleScalar(rate, cutoffMS) || !VisibleScalar(dividend, cutoffMS) {
 		return fail()
 	}
 	// Carry must have been known when the earliest paired quote was generated.
-	if rate.ReceivedMS > minTime || dividend.ReceivedMS > minTime {
+	if rate.ReceivedMS > win.minTime || dividend.ReceivedMS > win.minTime {
 		return fail()
 	}
 	years := float64(call.ExpiryMS-cutoffMS) / float64(dayCountMS)
@@ -93,6 +78,42 @@ func EuropeanParityDisagreement(call, put ParityOptionQuote, spot ParitySpotQuot
 		return fail()
 	}
 	return out, nil
+}
+
+// parityLegsMatch checks scalar tolerances and that the call, put and spot
+// quotes describe the same underlying, currency, strike, expiry and multiplier.
+func parityLegsMatch(call, put ParityOptionQuote, spot ParitySpotQuote, carryExpiryMS, cutoffMS, dayCountMS, maxAgeMS, maxSkewMS int64) bool {
+	if cutoffMS < 0 || dayCountMS <= 0 || maxAgeMS < 0 || maxSkewMS < 0 || !call.Call || put.Call {
+		return false
+	}
+	if call.Underlying == "" || call.Currency == "" || call.Underlying != put.Underlying || call.Underlying != spot.Underlying || call.Currency != put.Currency || call.Currency != spot.Currency {
+		return false
+	}
+	return call.Strike == put.Strike && call.ExpiryMS == put.ExpiryMS && call.ExpiryMS == carryExpiryMS && call.ExpiryMS > cutoffMS && call.Multiplier == put.Multiplier && call.Surface == put.Surface
+}
+
+// parityQuoteWindow tracks the quote-time span and latest receipt of the legs
+// validated so far; availableMS points at the result's AvailableMS.
+type parityQuoteWindow struct {
+	minTime, maxTime   int64
+	cutoffMS, maxAgeMS int64
+	availableMS        *int64
+}
+
+func (w *parityQuoteWindow) check(t, a, r int64, bid, ask float64) bool {
+	if t < 0 || a < t || r < a || r > w.cutoffMS || w.cutoffMS-t > w.maxAgeMS || !stats.IsFinite(bid) || bid < 0 || !stats.IsFinite(ask) || ask < bid {
+		return false
+	}
+	if t < w.minTime {
+		w.minTime = t
+	}
+	if t > w.maxTime {
+		w.maxTime = t
+	}
+	if r > *w.availableMS {
+		*w.availableMS = r
+	}
+	return true
 }
 
 // SignedOrderVolumeAutocorrelation uses observed +/-1 side times actual lots,

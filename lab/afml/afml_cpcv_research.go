@@ -74,19 +74,7 @@ func RunCPCVResearch(spans []stat.EventSpan, labels, classes []int, weights []fl
 			return out, errors.New("afml: CPCV requires signed classes")
 		}
 	}
-	// Validate full scoring inputs before handing control to an external callback.
-	uniform := make([][]float64, len(labels))
-	for i := range uniform {
-		uniform[i] = make([]float64, len(classes))
-		for j := range classes {
-			uniform[i][j] = 1 / float64(len(classes))
-		}
-		e := execution[i]
-		if e.DecisionBar != spans[i].Start || e.FillBar <= e.DecisionBar || e.ExitBar <= e.FillBar || (i > 0 && e.FillBar < execution[i-1].ExitBar) || !stats.IsFinite(e.AssetReturn) || e.AssetReturn <= -1 {
-			return out, errors.New("afml: invalid or overlapping CPCV execution")
-		}
-	}
-	if _, err := MulticlassClassification(labels, classes, uniform, weights, config.Epsilon); err != nil {
+	if err := validateCPCVScoringInputs(spans, labels, classes, weights, execution, config); err != nil {
 		return out, err
 	}
 	plan, err := CombinatorialPurgedCV(spans, config.Groups, config.TestGroups, config.EmbargoRows, config.MaxSplits)
@@ -103,75 +91,13 @@ func RunCPCVResearch(spans []stat.EventSpan, labels, classes []int, weights []fl
 			out.Weights[i] = weights[i]
 		}
 	}
-	out.Forecasts = make([]CPCVSplitForecast, len(plan.Splits))
-	for i, split := range plan.Splits {
-		if len(split.Train) == 0 {
-			return out, fmt.Errorf("afml: CPCV split %d has no train rows", i)
-		}
-		tw, tl, sw := make([]float64, len(split.Train)), make([]int, len(split.Test)), make([]float64, len(split.Test))
-		mass := 0.
-		future := false
-		for j, row := range split.Train {
-			tw[j] = out.Weights[row]
-			mass += tw[j]
-			if spans[row].End >= spans[split.Test[0]].Start {
-				future = true
-			}
-		}
-		if mass <= 0 || !stats.IsFinite(mass) {
-			return out, errors.New("afml: invalid CPCV train weight mass")
-		}
-		p, err := fit(append([]int(nil), split.Train...), append([]int(nil), split.Test...), tw, append([]int(nil), classes...))
-		if err != nil {
-			return out, fmt.Errorf("afml: CPCV split %d fit: %w", i, err)
-		}
-		for j, row := range split.Test {
-			tl[j], sw[j] = labels[row], out.Weights[row]
-		}
-		score, err := MulticlassClassification(tl, classes, p, sw, config.Epsilon)
-		if err != nil {
-			return out, fmt.Errorf("afml: CPCV split %d score: %w", i, err)
-		}
-		owned := make([][]float64, len(p))
-		for j := range p {
-			owned[j] = append([]float64(nil), p[j]...)
-		}
-		out.Forecasts[i] = CPCVSplitForecast{split, owned, score, future}
+	if err := fitCPCVSplits(&out, spans, labels, classes, config, fit); err != nil {
+		return out, err
 	}
 	for _, assignments := range plan.Paths {
-		path := CPCVResearchPath{GroupSplits: append([]int(nil), assignments...), RowSplits: make([]int, len(spans)), Positions: make([]int, len(spans)), Returns: make([]float64, len(spans)), Turnover: make([]float64, len(spans))}
-		for group, splitIndex := range assignments {
-			forecast := out.Forecasts[splitIndex]
-			lookup := make(map[int]int, len(forecast.Split.Test))
-			for j, row := range forecast.Split.Test {
-				lookup[row] = j
-			}
-			for _, row := range plan.Groups[group] {
-				probability := forecast.Probabilities[lookup[row]]
-				best := 0
-				for j := range probability {
-					if probability[j] > probability[best] {
-						best = j
-					}
-				}
-				path.RowSplits[row], path.Positions[row] = splitIndex, classes[best]
-			}
-		}
-		previous := 0
-		for row, position := range path.Positions {
-			path.Turnover[row] = math.Abs(float64(position - previous))
-			flatten := row == len(spans)-1 || execution[row].ExitBar < execution[row+1].FillBar
-			if flatten {
-				path.Turnover[row] += math.Abs(float64(position))
-			}
-			path.Returns[row] = float64(position)*execution[row].AssetReturn - config.TurnoverCost*path.Turnover[row]
-			if !stats.IsFinite(path.Returns[row]) {
-				return out, errors.New("afml: CPCV portfolio return overflow")
-			}
-			previous = position
-			if flatten {
-				previous = 0
-			}
+		path := reconstructCPCVPath(&out, assignments, spans, classes)
+		if err := executeCPCVPath(&path, execution, config.TurnoverCost); err != nil {
+			return out, err
 		}
 		path.Sharpe, err = CSCVSharpe(path.Returns)
 		path.SharpeValid = err == nil
@@ -188,6 +114,109 @@ func RunCPCVResearch(spans []stat.EventSpan, labels, classes []int, weights []fl
 		}
 	}
 	return out, nil
+}
+
+// validateCPCVScoringInputs validates execution intervals and full scoring
+// inputs before handing control to an external fit callback.
+func validateCPCVScoringInputs(spans []stat.EventSpan, labels, classes []int, weights []float64, execution []CPCVExecution, config CPCVResearchConfig) error {
+	uniform := make([][]float64, len(labels))
+	for i := range uniform {
+		uniform[i] = make([]float64, len(classes))
+		for j := range classes {
+			uniform[i][j] = 1 / float64(len(classes))
+		}
+		e := execution[i]
+		if e.DecisionBar != spans[i].Start || e.FillBar <= e.DecisionBar || e.ExitBar <= e.FillBar || (i > 0 && e.FillBar < execution[i-1].ExitBar) || !stats.IsFinite(e.AssetReturn) || e.AssetReturn <= -1 {
+			return errors.New("afml: invalid or overlapping CPCV execution")
+		}
+	}
+	_, err := MulticlassClassification(labels, classes, uniform, weights, config.Epsilon)
+	return err
+}
+
+// fitCPCVSplits fits and scores every combinatorial split into out.Forecasts.
+func fitCPCVSplits(out *CPCVResearchResult, spans []stat.EventSpan, labels, classes []int, config CPCVResearchConfig, fit WeightedFoldPredictor) error {
+	out.Forecasts = make([]CPCVSplitForecast, len(out.Plan.Splits))
+	for i, split := range out.Plan.Splits {
+		if len(split.Train) == 0 {
+			return fmt.Errorf("afml: CPCV split %d has no train rows", i)
+		}
+		tw, tl, sw := make([]float64, len(split.Train)), make([]int, len(split.Test)), make([]float64, len(split.Test))
+		mass := 0.
+		future := false
+		for j, row := range split.Train {
+			tw[j] = out.Weights[row]
+			mass += tw[j]
+			if spans[row].End >= spans[split.Test[0]].Start {
+				future = true
+			}
+		}
+		if mass <= 0 || !stats.IsFinite(mass) {
+			return errors.New("afml: invalid CPCV train weight mass")
+		}
+		p, err := fit(append([]int(nil), split.Train...), append([]int(nil), split.Test...), tw, append([]int(nil), classes...))
+		if err != nil {
+			return fmt.Errorf("afml: CPCV split %d fit: %w", i, err)
+		}
+		for j, row := range split.Test {
+			tl[j], sw[j] = labels[row], out.Weights[row]
+		}
+		score, err := MulticlassClassification(tl, classes, p, sw, config.Epsilon)
+		if err != nil {
+			return fmt.Errorf("afml: CPCV split %d score: %w", i, err)
+		}
+		owned := make([][]float64, len(p))
+		for j := range p {
+			owned[j] = append([]float64(nil), p[j]...)
+		}
+		out.Forecasts[i] = CPCVSplitForecast{split, owned, score, future}
+	}
+	return nil
+}
+
+// reconstructCPCVPath stitches each group's OOS argmax positions from the
+// split assigned to that group into one chronological path.
+func reconstructCPCVPath(out *CPCVResearchResult, assignments []int, spans []stat.EventSpan, classes []int) CPCVResearchPath {
+	path := CPCVResearchPath{GroupSplits: append([]int(nil), assignments...), RowSplits: make([]int, len(spans)), Positions: make([]int, len(spans)), Returns: make([]float64, len(spans)), Turnover: make([]float64, len(spans))}
+	for group, splitIndex := range assignments {
+		forecast := out.Forecasts[splitIndex]
+		lookup := make(map[int]int, len(forecast.Split.Test))
+		for j, row := range forecast.Split.Test {
+			lookup[row] = j
+		}
+		for _, row := range out.Plan.Groups[group] {
+			probability := forecast.Probabilities[lookup[row]]
+			best := 0
+			for j := range probability {
+				if probability[j] > probability[best] {
+					best = j
+				}
+			}
+			path.RowSplits[row], path.Positions[row] = splitIndex, classes[best]
+		}
+	}
+	return path
+}
+
+// executeCPCVPath fills path.Turnover and path.Returns from its positions.
+func executeCPCVPath(path *CPCVResearchPath, execution []CPCVExecution, turnoverCost float64) error {
+	previous := 0
+	for row, position := range path.Positions {
+		path.Turnover[row] = math.Abs(float64(position - previous))
+		flatten := row == len(path.Positions)-1 || execution[row].ExitBar < execution[row+1].FillBar
+		if flatten {
+			path.Turnover[row] += math.Abs(float64(position))
+		}
+		path.Returns[row] = float64(position)*execution[row].AssetReturn - turnoverCost*path.Turnover[row]
+		if !stats.IsFinite(path.Returns[row]) {
+			return errors.New("afml: CPCV portfolio return overflow")
+		}
+		previous = position
+		if flatten {
+			previous = 0
+		}
+	}
+	return nil
 }
 
 func cpcvCorrelation(a, b []float64) (float64, bool) {

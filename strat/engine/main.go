@@ -49,7 +49,9 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 	if strategyState == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "loading strategy jobs requires the strategy state")
 	}
-	state, symbols := strategyState.Core, strategyState.Symbols
+	state := strategyState.Core
+	run := &loadJobsRun{ss: strategyState, state: state, symbols: strategyState.Symbols,
+		pendingUnwatches: make(map[string][]int32)}
 	strategyState.ensureMaps()
 	// The job registry is published through immutable snapshots. Keep the
 	// mutable construction phase under the same write lock used by snapshot
@@ -57,26 +59,24 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 	// can continue without blocking; readers that observe the dirty bit wait
 	// until this complete registry update has finished and then clone a
 	// consistent view.
-	var pendingShutdown []*strat.StratJob
-	pendingUnwatches := make(map[string][]int32)
 	lockJobsWriteForState(strategyState)
 	defer func() {
 		unlockJobsWriteForState(strategyState)
-		for _, job := range pendingShutdown {
+		for _, job := range run.pendingShutdown {
 			if job != nil && job.Strat != nil && job.Strat.OnShutDown != nil {
 				job.Strat.OnShutDown(job)
 			}
 		}
-		if callback := strategyState.WsSubUnWatchFunc(); callback != nil && len(pendingUnwatches) > 0 {
-			callback(pendingUnwatches)
+		if callback := strategyState.WsSubUnWatchFunc(); callback != nil && len(run.pendingUnwatches) > 0 {
+			callback(run.pendingUnwatches)
 		}
 	}()
-	strict := strictBacktestFor(strategyState, state)
-	accounts := runtimeAccountsFor(strategyState)
+	run.strict = strictBacktestFor(strategyState, state)
+	run.accounts = runtimeAccountsFor(strategyState)
 	if runtimeConfigFor(strategyState) == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "explicit strategy state requires runtime config")
 	}
-	for account := range accounts {
+	for account := range run.accounts {
 		strategyState.jobsLocked(account)
 		strategyState.infoJobsLocked(account)
 	}
@@ -85,262 +85,350 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 	}
 	// Each runtime owns these maps, so loading a second runtime cannot
 	// overwrite the first runtime's admission and timeframe state.
-	var tfSecs map[string]int
-	var stgPairTfs map[string]map[int32]string
-	if state != nil {
-		// Build refresh indexes off to the side, then publish one immutable
-		// replacement. Readers never observe a partially populated nested map.
-		tfSecs = state.TimeFrameSecondsSnapshot()
-		stgPairTfs = state.StrategyTimeFramesSnapshot()
-		defer state.ReplaceTimeFrameState(tfSecs, stgPairTfs)
-		state.ReplaceOrderMatchTfs(nil)
-	} else {
+	if state == nil {
 		return nil, nil, errs.NewMsg(core.ErrRunTime, "loading strategy jobs requires the runtime core state")
 	}
+	// Build refresh indexes off to the side, then publish one immutable
+	// replacement. Readers never observe a partially populated nested map.
+	run.tfSecs = state.TimeFrameSecondsSnapshot()
+	run.stgPairTfs = state.StrategyTimeFramesSnapshot()
+	defer state.ReplaceTimeFrameState(run.tfSecs, run.stgPairTfs)
+	state.ReplaceOrderMatchTfs(nil)
 	strategyState.clearRefineCache()
 	strategyState.resetJobsLocked(state, orderState)
-	versions := strategyState.versions
-	pairTfWarms := make(strat.Warms)
+	run.pairTfWarms = make(strat.Warms)
 	// 记录每个账户下，每个策略的任务数量，防止超过账户要求数量
-	accLimits, maxJobNum := newAccStratLimitsForState(strategyState)
-	policies := runtimeConfigFor(strategyState).TimeSeriesPolicies()
-	for _, pol := range policies {
-		stgy, err := strategyState.NewStrategyChecked(pol)
-		if err != nil {
+	run.accLimits, run.maxJobNum = newAccStratLimitsForState(strategyState)
+	for _, pol := range runtimeConfigFor(strategyState).TimeSeriesPolicies() {
+		if err := run.loadPolicy(pol, pairs, tfScores); err != nil {
 			return nil, nil, err
 		}
-		polID := pol.ID()
-		if stgy == nil {
-			return nil, nil, errs.NewMsg(core.ErrRunTime, "strategy %s load fail", polID)
-		}
-		versions[stgy.Name] = stgy.Version
-		stgyMaxNum := pol.MaxPair
-		if stgyMaxNum == 0 {
-			stgyMaxNum = maxJobNum
-		}
-		holdNum := 0
-		failTfScores := make(map[int32]map[string]float64)
-		curPairs, err := getPolicyPairs(strategyState, state, symbols, pol, pairs)
-		if err != nil {
-			return nil, nil, err
-		}
-		exsList, err := callSymbols(strategyState, state, symbols, stgy, curPairs, tfScores)
-		if err != nil {
-			return nil, nil, err
-		}
-		dirt := pol.OdDirt()
-		// 旧job允许开单的，先添加计数
-		oldAllowOpen := stgy.OrderOnRotation == "open"
-		oldAddPairs := make(map[int32]bool)
-		for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, state)) {
-			accJobs := strategyState.accJobs[acc]
-			codes := make([]string, 0, len(exsList)/2)
-			for _, jobs := range accJobs {
-				if job, ok := jobs[polID]; ok {
-					snapshot := Of(job).ExecutionSnapshot()
-					if snapshot.MaxOpenLong >= 0 || snapshot.MaxOpenShort >= 0 {
-						holdNum += 1
-						oldAddPairs[job.Ins.ID] = true
-						if !accLimits.tryAdd(acc, polID) {
-							codes = append(codes, job.Ins.Symbol)
-						}
-					}
-				}
-			}
-			if len(codes) > 0 {
-				log.Error("old job num exceed limit", zap.String("account", acc), zap.String("strategy", polID),
-					zap.Strings("pairs", codes))
-			}
-		}
-		for _, exs := range exsList {
-			if holdNum >= stgyMaxNum || len(oldAddPairs) >= stgyMaxNum {
-				break
-			}
-			var pairAdded bool
-			if oldAllowOpen {
-				_, pairAdded = oldAddPairs[exs.ID]
-			}
-			oldAddPairs[exs.ID] = true
-			curStgy := stgy
-			scores, _ := tfScores[exs.ID]
-			tf := curStgy.ChooseTimeFrame(exs.Symbol, scores)
-			if tf == "" {
-				if !pairAdded {
-					failTfScores[exs.ID] = scores
-				}
-				continue
-			}
-			jobType := jobForbidType(strategyState, exs.ID, tf, polID)
-			if jobType > 0 {
-				if jobType > 1 && !pairAdded {
-					// 任务禁止，但增加占位
-					holdNum += 1
-					for acc := range colls.MapKeys(accounts, strict) {
-						cfg := accounts[acc]
-						if cfg.NoTrade {
-							continue
-						}
-						accLimits.tryAdd(acc, polID)
-					}
-				}
-				continue
-			}
-			if err := checkBacktestTradingMarket(state, symbols, exs); err != nil {
-				return nil, nil, err
-			}
-			items, ok := strategyState.pairStrats[exs.ID]
-			if !ok {
-				items = make(map[string]*strat.TradeStrat)
-				strategyState.pairStrats[exs.ID] = items
-			}
-			if _, ok = items[polID]; ok {
-				// 当前pair+stratID已有任务，跳过
-				newAdd := 0
-				newAdd, err = markStratJob(strategyState, tf, polID, exs, dirt, accLimits)
-				if err != nil {
-					return nil, nil, err
-				}
-				if newAdd > 0 {
-					holdNum += 1
-				}
-				continue
-			}
-			// Check for proprietary parameters of the current target and reinitialize the strategy
-			// 检查有当前标的专有参数，重新初始化策略
-			if curPol, isDiff := pol.PairDup(strategyState.marketLabel(exs), exs.Symbol); isDiff {
-				curStgy, err = strategyState.NewStrategyChecked(curPol)
-				if err != nil {
-					return nil, nil, err
-				}
-				if curStgy == nil {
-					return nil, nil, errs.NewMsg(core.ErrRunTime, "strategy %s load fail", polID)
-				}
-			}
-			items[polID] = curStgy
-			holdNum += 1
-			// 初始化BarEnv
-			env := strategyState.initBarEnv(exs, tf)
-			if err := strategyState.ensureJob(curStgy, tf, exs, env, dirt, pairTfWarms.Update, accLimits); err != nil {
-				return nil, nil, err
-			}
-		}
-		printFailTfScores(strategyState, polID, failTfScores)
 	}
-	var envKeys = make(map[strat.EnvKey]bool)
-	// 对AccJobs中，当前禁止开单的job，如果无入场订单，则删除job
-	accExitOds := make(map[string][]*ormo.InOutOrder)
-	exitJobs := make(map[*strat.StratJob]bool)
-	exitPairs := make(map[int32]bool) // 不再监听的品种
-	newPairs := make(map[int32]bool)  // 继续监听的品种
-	pairTfs := make(strat.Warms)
-	holdPosition := true
-	if cfg := runtimeConfigFor(strategyState); cfg != nil && cfg.PairMgr != nil {
-		holdPosition = cfg.PairMgr.PosOnRotation != "close"
+	pr, err := run.retireJobs()
+	if err != nil {
+		return nil, nil, err
 	}
-	for acc := range colls.MapKeys(strategyState.accJobs, strict) {
-		jobs := strategyState.accJobs[acc]
-		exitOds := make([]*ormo.InOutOrder, 0, 4)
-		for envKey := range orderedEnvKeys(strategyState, jobs, strict) {
-			envJobs := jobs[envKey]
-			resJobs := make(map[string]*strat.StratJob)
-			for name := range colls.MapKeys(envJobs, strict) {
-				job := envJobs[name]
-				snapshot := Of(job).ExecutionSnapshot()
-				if snapshot.MaxOpenLong == -1 && snapshot.MaxOpenShort == -1 {
-					// disable open order
-					if snapshot.EnteredNum > 0 && holdPosition {
-						// 有未平仓订单，继续跟踪
-						resJobs[name] = job
-					} else {
-						// 立刻平仓
-						pendingShutdown = append(pendingShutdown, job)
-						for msgType, pairs := range unRegWsJobLocked(strategyState, job) {
-							pendingUnwatches[msgType] = append(pendingUnwatches[msgType], pairs...)
-						}
-						exitJobs[job] = true
-						exitPairs[job.Ins.ID] = true
-						if jobHasOutstandingOrders(job) || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
-							Of(job).SetPairRemovalPending(true)
-							resJobs[name] = job
-							exitOds = append(exitOds, snapshot.LongOrders...)
-							exitOds = append(exitOds, snapshot.ShortOrders...)
-						}
-					}
-				} else {
-					// 可以继续开单
-					resJobs[name] = job
-					newPairs[job.Ins.ID] = true
-				}
-			}
-			if len(resJobs) > 0 {
-				jobs[envKey] = resJobs
-				hasLiveJob := false
-				pair, tf := envKey.Sid, envKey.TF
-				if _, ok := tfSecs[tf]; !ok {
-					tfSecs[tf] = utils2.TFToSecs(tf)
-				}
-				for name := range colls.MapKeys(resJobs, strict) {
-					j := resJobs[name]
-					if Of(j).PairRemovalPending() {
-						continue
-					}
-					hasLiveJob = true
-					subMap, ok := stgPairTfs[j.Strat.Name]
-					if !ok {
-						subMap = make(map[int32]string)
-						stgPairTfs[j.Strat.Name] = subMap
-					}
-					subMap[pair] = tf
-					if len(j.Strat.WsSubs) > 0 {
-						if err := regWsJobLocked(strategyState, j); err != nil {
-							return nil, nil, err
-						}
-					}
-					matchTf := strategyState.refineTimeFrame(j.Strat.Name, tf)
-					pairTfs.Update(pair, matchTf, 0)
-				}
-				if hasLiveJob {
-					envKeys[envKey] = true
-					pairTfs.Update(pair, tf, 0)
-				}
-			} else {
-				delete(jobs, envKey)
-			}
-		}
-		if len(exitOds) > 0 {
-			accExitOds[acc] = exitOds
+	for p := range pr.exitPairs {
+		if _, ok := pr.newPairs[p]; ok {
+			delete(pr.exitPairs, p)
 		}
 	}
-	for p := range exitPairs {
-		if _, ok := newPairs[p]; ok {
-			delete(exitPairs, p)
-		}
-	}
-	if len(exitPairs) > 0 {
-		keys := make([]string, 0, len(exitPairs))
-		for sid := range exitPairs {
+	if len(pr.exitPairs) > 0 {
+		keys := make([]string, 0, len(pr.exitPairs))
+		for sid := range pr.exitPairs {
 			keys = append(keys, strategyState.symbolLabel(sid))
 		}
 		sort.Strings(keys)
 		log.Info("exit pairs", zap.Int("num", len(keys)), zap.Strings("arr", keys))
 	}
-	setAdmissionSnapshot(state, newPairs)
+	setAdmissionSnapshot(state, pr.newPairs)
 	// 从AccInfoJobs中移除已取消的项
-	if lockErr := pruneAccInfoJobs(strategyState, state, symbols, exitJobs, pairTfs, envKeys, tfSecs, strict); lockErr != nil {
+	if lockErr := pruneAccInfoJobs(strategyState, state, run.symbols, pr.exitJobs, pr.pairTfs, pr.envKeys, run.tfSecs, run.strict); lockErr != nil {
 		return nil, nil, lockErr
 	}
+	run.pruneStaleRegistries(pr)
+	run.restoreWarmCounts(pr.pairTfs)
+	return pr.pairTfs, pr.accExitOds, nil
+}
+
+// loadJobsRun carries the state shared by the phases of one loadJobs call.
+type loadJobsRun struct {
+	ss          *State
+	state       *core.State
+	symbols     *ormCatalog.Catalog
+	strict      bool
+	accounts    map[string]*config.AccountConfig
+	tfSecs      map[string]int
+	stgPairTfs  map[string]map[int32]string
+	pairTfWarms strat.Warms
+	accLimits   accStratLimits
+	maxJobNum   int
+
+	pendingShutdown  []*strat.StratJob
+	pendingUnwatches map[string][]int32
+}
+
+// policyRun is the per-policy admission state: how many jobs the policy holds and which pairs are taken.
+type policyRun struct {
+	pol          *config.RunPolicyConfig
+	polID        string
+	stgy         *strat.TradeStrat
+	dirt         int
+	maxNum       int
+	holdNum      int
+	oldAddPairs  map[int32]bool
+	oldAllowOpen bool
+	failTfScores map[int32]map[string]float64
+}
+
+// loadPolicy creates the jobs of one run policy over its candidate pairs, honouring MaxPair and account limits.
+func (run *loadJobsRun) loadPolicy(pol *config.RunPolicyConfig, pairs []*orm.Instrument, tfScores map[int32]map[string]float64) *errs.Error {
+	ss := run.ss
+	stgy, err := ss.NewStrategyChecked(pol)
+	if err != nil {
+		return err
+	}
+	polID := pol.ID()
+	if stgy == nil {
+		return errs.NewMsg(core.ErrRunTime, "strategy %s load fail", polID)
+	}
+	ss.versions[stgy.Name] = stgy.Version
+	pr := &policyRun{pol: pol, polID: polID, stgy: stgy, dirt: pol.OdDirt(), maxNum: pol.MaxPair,
+		oldAddPairs: make(map[int32]bool), failTfScores: make(map[int32]map[string]float64),
+		// 旧job允许开单的，先添加计数
+		oldAllowOpen: stgy.OrderOnRotation == "open"}
+	if pr.maxNum == 0 {
+		pr.maxNum = run.maxJobNum
+	}
+	curPairs, err := getPolicyPairs(ss, run.state, run.symbols, pol, pairs)
+	if err != nil {
+		return err
+	}
+	exsList, err := callSymbols(ss, run.state, run.symbols, stgy, curPairs, tfScores)
+	if err != nil {
+		return err
+	}
+	run.countOldJobs(pr, len(exsList))
+	for _, exs := range exsList {
+		if pr.holdNum >= pr.maxNum || len(pr.oldAddPairs) >= pr.maxNum {
+			break
+		}
+		if err := run.admitPair(pr, exs, tfScores); err != nil {
+			return err
+		}
+	}
+	printFailTfScores(ss, polID, pr.failTfScores)
+	return nil
+}
+
+// countOldJobs counts the jobs left from the previous load that may still open orders against the account limits.
+func (run *loadJobsRun) countOldJobs(pr *policyRun, pairNum int) {
+	ss := run.ss
+	for acc := range colls.MapKeys(ss.accJobs, run.strict) {
+		codes := make([]string, 0, pairNum/2)
+		for _, jobs := range ss.accJobs[acc] {
+			job, ok := jobs[pr.polID]
+			if !ok {
+				continue
+			}
+			snapshot := Of(job).ExecutionSnapshot()
+			if snapshot.MaxOpenLong >= 0 || snapshot.MaxOpenShort >= 0 {
+				pr.holdNum += 1
+				pr.oldAddPairs[job.Ins.ID] = true
+				if !run.accLimits.tryAdd(acc, pr.polID) {
+					codes = append(codes, job.Ins.Symbol)
+				}
+			}
+		}
+		if len(codes) > 0 {
+			log.Error("old job num exceed limit", zap.String("account", acc), zap.String("strategy", pr.polID),
+				zap.Strings("pairs", codes))
+		}
+	}
+}
+
+// admitPair decides whether one pair gets a job under the policy: time frame choice, forbidden jobs,
+// existing jobs, per-pair strategy parameters, then job creation.
+func (run *loadJobsRun) admitPair(pr *policyRun, exs *orm.Instrument, tfScores map[int32]map[string]float64) *errs.Error {
+	ss, polID := run.ss, pr.polID
+	var pairAdded bool
+	if pr.oldAllowOpen {
+		_, pairAdded = pr.oldAddPairs[exs.ID]
+	}
+	pr.oldAddPairs[exs.ID] = true
+	curStgy := pr.stgy
+	scores := tfScores[exs.ID]
+	tf := curStgy.ChooseTimeFrame(exs.Symbol, scores)
+	if tf == "" {
+		if !pairAdded {
+			pr.failTfScores[exs.ID] = scores
+		}
+		return nil
+	}
+	if jobType := jobForbidType(ss, exs.ID, tf, polID); jobType > 0 {
+		if jobType > 1 && !pairAdded {
+			// 任务禁止，但增加占位
+			pr.holdNum += 1
+			for acc := range colls.MapKeys(run.accounts, run.strict) {
+				if run.accounts[acc].NoTrade {
+					continue
+				}
+				run.accLimits.tryAdd(acc, polID)
+			}
+		}
+		return nil
+	}
+	if err := checkBacktestTradingMarket(run.state, run.symbols, exs); err != nil {
+		return err
+	}
+	items, ok := ss.pairStrats[exs.ID]
+	if !ok {
+		items = make(map[string]*strat.TradeStrat)
+		ss.pairStrats[exs.ID] = items
+	}
+	if _, ok = items[polID]; ok {
+		// 当前pair+stratID已有任务，跳过
+		newAdd, err := markStratJob(ss, tf, polID, exs, pr.dirt, run.accLimits)
+		if err != nil {
+			return err
+		}
+		if newAdd > 0 {
+			pr.holdNum += 1
+		}
+		return nil
+	}
+	// Check for proprietary parameters of the current target and reinitialize the strategy
+	// 检查有当前标的专有参数，重新初始化策略
+	if curPol, isDiff := pr.pol.PairDup(ss.marketLabel(exs), exs.Symbol); isDiff {
+		var err *errs.Error
+		curStgy, err = ss.NewStrategyChecked(curPol)
+		if err != nil {
+			return err
+		}
+		if curStgy == nil {
+			return errs.NewMsg(core.ErrRunTime, "strategy %s load fail", polID)
+		}
+	}
+	items[polID] = curStgy
+	pr.holdNum += 1
+	// 初始化BarEnv
+	env := ss.initBarEnv(exs, tf)
+	return ss.ensureJob(curStgy, tf, exs, env, pr.dirt, run.pairTfWarms.Update, run.accLimits)
+}
+
+// retireResult is what retiring the jobs that may no longer open orders leaves behind.
+type retireResult struct {
+	envKeys    map[strat.EnvKey]bool
+	accExitOds map[string][]*ormo.InOutOrder
+	exitJobs   map[*strat.StratJob]bool
+	exitPairs  map[int32]bool // 不再监听的品种
+	newPairs   map[int32]bool // 继续监听的品种
+	pairTfs    strat.Warms
+}
+
+// retireJobs drops the jobs that may no longer open orders and hold no position, keeps the others, and
+// collects the exit orders, watched pairs and time frames of the survivors.
+func (run *loadJobsRun) retireJobs() (*retireResult, *errs.Error) {
+	ss := run.ss
+	pr := &retireResult{
+		envKeys:    make(map[strat.EnvKey]bool),
+		accExitOds: make(map[string][]*ormo.InOutOrder),
+		exitJobs:   make(map[*strat.StratJob]bool),
+		exitPairs:  make(map[int32]bool),
+		newPairs:   make(map[int32]bool),
+		pairTfs:    make(strat.Warms),
+	}
+	holdPosition := true
+	if cfg := runtimeConfigFor(ss); cfg != nil && cfg.PairMgr != nil {
+		holdPosition = cfg.PairMgr.PosOnRotation != "close"
+	}
+	for acc := range colls.MapKeys(ss.accJobs, run.strict) {
+		jobs := ss.accJobs[acc]
+		exitOds := make([]*ormo.InOutOrder, 0, 4)
+		for envKey := range orderedEnvKeys(ss, jobs, run.strict) {
+			resJobs := run.classifyEnvJobs(jobs[envKey], holdPosition, pr, &exitOds)
+			if len(resJobs) == 0 {
+				delete(jobs, envKey)
+				continue
+			}
+			jobs[envKey] = resJobs
+			hasLiveJob, err := run.registerLiveJobs(envKey, resJobs, pr.pairTfs)
+			if err != nil {
+				return nil, err
+			}
+			if hasLiveJob {
+				pr.envKeys[envKey] = true
+				pr.pairTfs.Update(envKey.Sid, envKey.TF, 0)
+			}
+		}
+		if len(exitOds) > 0 {
+			pr.accExitOds[acc] = exitOds
+		}
+	}
+	return pr, nil
+}
+
+// classifyEnvJobs splits one environment's jobs into the survivors (returned) and the retired ones, whose
+// shutdown, unwatch and exit orders are recorded.
+func (run *loadJobsRun) classifyEnvJobs(envJobs map[string]*strat.StratJob, holdPosition bool, pr *retireResult,
+	exitOds *[]*ormo.InOutOrder) map[string]*strat.StratJob {
+	resJobs := make(map[string]*strat.StratJob)
+	for name := range colls.MapKeys(envJobs, run.strict) {
+		job := envJobs[name]
+		snapshot := Of(job).ExecutionSnapshot()
+		if snapshot.MaxOpenLong != -1 || snapshot.MaxOpenShort != -1 {
+			// 可以继续开单
+			resJobs[name] = job
+			pr.newPairs[job.Ins.ID] = true
+			continue
+		}
+		// disable open order
+		if snapshot.EnteredNum > 0 && holdPosition {
+			// 有未平仓订单，继续跟踪
+			resJobs[name] = job
+			continue
+		}
+		// 立刻平仓
+		run.pendingShutdown = append(run.pendingShutdown, job)
+		for msgType, pairs := range unRegWsJobLocked(run.ss, job) {
+			run.pendingUnwatches[msgType] = append(run.pendingUnwatches[msgType], pairs...)
+		}
+		pr.exitJobs[job] = true
+		pr.exitPairs[job.Ins.ID] = true
+		if jobHasOutstandingOrders(job) || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
+			Of(job).SetPairRemovalPending(true)
+			resJobs[name] = job
+			*exitOds = append(*exitOds, snapshot.LongOrders...)
+			*exitOds = append(*exitOds, snapshot.ShortOrders...)
+		}
+	}
+	return resJobs
+}
+
+// registerLiveJobs records the time frames and websocket subscriptions of the surviving jobs of one environment.
+func (run *loadJobsRun) registerLiveJobs(envKey strat.EnvKey, resJobs map[string]*strat.StratJob, pairTfs strat.Warms) (bool, *errs.Error) {
+	hasLiveJob := false
+	pair, tf := envKey.Sid, envKey.TF
+	if _, ok := run.tfSecs[tf]; !ok {
+		run.tfSecs[tf] = utils2.TFToSecs(tf)
+	}
+	for name := range colls.MapKeys(resJobs, run.strict) {
+		j := resJobs[name]
+		if Of(j).PairRemovalPending() {
+			continue
+		}
+		hasLiveJob = true
+		subMap, ok := run.stgPairTfs[j.Strat.Name]
+		if !ok {
+			subMap = make(map[int32]string)
+			run.stgPairTfs[j.Strat.Name] = subMap
+		}
+		subMap[pair] = tf
+		if len(j.Strat.WsSubs) > 0 {
+			if err := regWsJobLocked(run.ss, j); err != nil {
+				return false, err
+			}
+		}
+		pairTfs.Update(pair, run.ss.refineTimeFrame(j.Strat.Name, tf), 0)
+	}
+	return hasLiveJob, nil
+}
+
+// pruneStaleRegistries drops pair strategies and environments that no surviving job uses.
+func (run *loadJobsRun) pruneStaleRegistries(pr *retireResult) {
+	ss := run.ss
 	// Ensure that all pairs and TFs are recorded in the returned data to prevent them from being removed by the data subscriber
 	// 确保所有pair、tf都在返回的中有记录，防止被数据订阅端移除
-	for _, pairMap := range stgPairTfs {
+	for _, pairMap := range run.stgPairTfs {
 		for pair, tf := range pairMap {
-			pairTfs.Update(pair, tf, 0)
+			pr.pairTfs.Update(pair, tf, 0)
 		}
 	}
 	// Remove useless items from PairStrats
 	// 从PairStrats中删除无用的项
-	for pair, stgMap := range strategyState.pairStrats {
+	for pair, stgMap := range ss.pairStrats {
 		for name := range stgMap {
-			if pairMap, ok := stgPairTfs[name]; ok {
+			if pairMap, ok := run.stgPairTfs[name]; ok {
 				if _, ok = pairMap[pair]; ok {
 					continue
 				}
@@ -350,17 +438,20 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 	}
 	// Remove useless items from Envs
 	// 从Envs中删除无用的项
-	for _, envKey := range strategyState.EnvKeys() {
-		if _, ok := envKeys[envKey]; !ok {
-			strategyState.DeleteEnv(envKey)
-			strategyState.tmpEnvLock.Lock()
-			delete(strategyState.tmpEnvs, envKey)
-			strategyState.tmpEnvLock.Unlock()
+	for _, envKey := range ss.EnvKeys() {
+		if _, ok := pr.envKeys[envKey]; !ok {
+			ss.DeleteEnv(envKey)
+			ss.tmpEnvLock.Lock()
+			delete(ss.tmpEnvs, envKey)
+			ss.tmpEnvLock.Unlock()
 		}
 	}
-	// 从pairTfs中确认哪些要恢复
+}
+
+// restoreWarmCounts copies the warm-up counts of the previous load onto the pairs that stay.
+func (run *loadJobsRun) restoreWarmCounts(pairTfs strat.Warms) {
 	for pair, tfMap := range pairTfs {
-		rawTfMap, ok := pairTfWarms[pair]
+		rawTfMap, ok := run.pairTfWarms[pair]
 		if !ok {
 			continue
 		}
@@ -371,7 +462,6 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 			}
 		}
 	}
-	return pairTfs, accExitOds, nil
 }
 
 // ExitStratJobs shuts down strategy callbacks owned by one runtime.
@@ -657,6 +747,29 @@ func (strategyState *State) ensureJob(stgy *strat.TradeStrat, tf string, exs *or
 	return nil
 }
 
+// jobPass is one prepareJobs pass: the jobs it prepared and started, published or cancelled as a unit.
+type jobPass struct {
+	ss                *State
+	symbols           *ormCatalog.Catalog
+	stgy              *strat.TradeStrat
+	tf                string
+	exs               *orm.Instrument
+	env               *ta.BarEnv
+	envKey            strat.EnvKey
+	rt                strat.Runtime
+	logWarm           func(sid int32, tf string, num int)
+	maxLong, maxShort int
+	prepared          []preparedJob
+	started           []*strat.StratJob
+}
+
+type preparedJob struct {
+	account   string
+	job       *strat.StratJob
+	allowOpen bool
+	subs      []*strat.DataSub
+}
+
 func (strategyState *State) prepareJobs(state *core.State, symbols *ormCatalog.Catalog, stgy *strat.TradeStrat, tf string, exs *orm.Instrument, env *ta.BarEnv, dirt int,
 	logWarm func(sid int32, tf string, num int), accLimits accStratLimits) (publish, cancel func(), err *errs.Error) {
 	if strategyState == nil {
@@ -664,184 +777,190 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *ormCatalog.C
 	}
 	// the venue of the instrument's market
 	exchange := strategyState.exchangeOf(exs)
-	// the jobs of one pass share one runtime context (prices are attached when the trader binds them)
-	jobRT := strat.Runtime{Host: strategyState, Core: runtimeCoreFor(strategyState, state), Clock: strategyState.Clock,
-		Symbols: symbols, Exchange: exchange}
+	pass := &jobPass{ss: strategyState, symbols: symbols, stgy: stgy, tf: tf, exs: exs, env: env, logWarm: logWarm,
+		envKey: strat.Key(exs, tf),
+		// the jobs of one pass share one runtime context (prices are attached when the trader binds them)
+		rt: strat.Runtime{Host: strategyState, Core: runtimeCoreFor(strategyState, state), Clock: strategyState.Clock,
+			Symbols: symbols, Exchange: exchange}}
 	market := strategyState.marketOf(exs)
 	strategyState.ensureMaps()
-	envKey := strat.Key(exs, tf)
-	type preparedJob struct {
-		account   string
-		job       *strat.StratJob
-		allowOpen bool
-		subs      []*strat.DataSub
-	}
-	var prepared []preparedJob
-	var started []*strat.StratJob
-	cancel = func() {
-		if stgy.OnShutDown != nil {
-			for _, job := range slices.Backward(started) {
-				stgy.OnShutDown(job)
-			}
-		}
-	}
-	maxLong, maxShort := stgy.EachMaxLong, stgy.EachMaxShort
+	pass.maxLong, pass.maxShort = stgy.EachMaxLong, stgy.EachMaxShort
 	if dirt == core.OdDirtShort {
-		maxLong = -1
+		pass.maxLong = -1
 	} else if dirt == core.OdDirtLong {
-		maxShort = -1
+		pass.maxShort = -1
 	}
 	for account := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, state)) {
 		if market != nil && !market.TradedBy(account) {
 			// jobs are per (policy, market, instrument, timeframe, account): this account is bound to another venue
 			continue
 		}
-		allowOpen := accLimits.tryAdd(account, stgy.Name)
-		job, ok := strategyState.accJobs[account][envKey][stgy.Name]
-		if !ok {
-			if !allowOpen {
-				continue
-			}
-			job = &strat.StratJob{
-				Strat:         stgy,
-				Env:           env,
-				Ins:           exs,
-				TimeFrame:     tf,
-				Account:       account,
-				TPMaxs:        make(map[int64]float64),
-				CloseLong:     true,
-				CloseShort:    true,
-				ExgStopLoss:   true,
-				ExgTakeProfit: true,
-			}
-			Of(job).Eng().SetRuntime(jobRT)
-			Of(job).Eng().InitDataHub()
-			if stgy.OnStartUp != nil {
-				stgy.OnStartUp(job)
-				started = append(started, job)
-			}
-		} else {
-			// an existing job keeps its prices; the rest of its context follows this pass
-			rebound := jobRT
-			rebound.Prices = Of(job).Eng().Runtime().Prices
-			Of(job).Eng().SetRuntime(rebound)
-			Of(job).Eng().RaiseDataHubCache()
+		if err := pass.prepareAccountJob(account, accLimits.tryAdd(account, stgy.Name)); err != nil {
+			return nil, pass.cancel, err
 		}
-		var subs []*strat.DataSub
+	}
+	return pass.publish, pass.cancel, nil
+}
+
+// cancel shuts down the strategies started by an aborted pass, newest first.
+func (p *jobPass) cancel() {
+	if p.stgy.OnShutDown != nil {
+		for _, job := range slices.Backward(p.started) {
+			p.stgy.OnShutDown(job)
+		}
+	}
+}
+
+// prepareAccountJob creates or rebinds the job of one account and collects its data subscriptions.
+func (p *jobPass) prepareAccountJob(account string, allowOpen bool) *errs.Error {
+	stgy := p.stgy
+	job, ok := p.ss.accJobs[account][p.envKey][stgy.Name]
+	if !ok {
+		if !allowOpen {
+			return nil
+		}
+		job = &strat.StratJob{
+			Strat:         stgy,
+			Env:           p.env,
+			Ins:           p.exs,
+			TimeFrame:     p.tf,
+			Account:       account,
+			TPMaxs:        make(map[int64]float64),
+			CloseLong:     true,
+			CloseShort:    true,
+			ExgStopLoss:   true,
+			ExgTakeProfit: true,
+		}
+		Of(job).Eng().SetRuntime(p.rt)
+		Of(job).Eng().InitDataHub()
+		if stgy.OnStartUp != nil {
+			stgy.OnStartUp(job)
+			p.started = append(p.started, job)
+		}
+	} else {
+		// an existing job keeps its prices; the rest of its context follows this pass
+		rebound := p.rt
+		rebound.Prices = Of(job).Eng().Runtime().Prices
+		Of(job).Eng().SetRuntime(rebound)
+		Of(job).Eng().RaiseDataHubCache()
+	}
+	var subs []*strat.DataSub
+	if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
+		limits := Of(job).ExecutionSnapshot()
+		if allowOpen {
+			Of(job).SetOpenLimits(p.maxLong, p.maxShort)
+		}
+		subs = strat.CollectDataSubs(job)
+		if ok && allowOpen {
+			Of(job).SetOpenLimits(limits.MaxOpenLong, limits.MaxOpenShort)
+		}
+	}
+	if err := checkHistoricalReferenceSubscriptions(p.rt.Core, p.symbols, subs); err != nil {
+		return err
+	}
+	for _, sub := range subs {
+		if sub.Source == orm.SeriesSourceDerived && stgy.OnData == nil {
+			return errs.NewMsg(core.ErrBadConfig, "%s: derived subscriptions require OnData", stgy.Name)
+		}
+	}
+	p.prepared = append(p.prepared, preparedJob{account: account, job: job, allowOpen: allowOpen, subs: subs})
+	return nil
+}
+
+// publish makes the prepared jobs visible: warm-up registration, refine time frame, job registry and info subscriptions.
+func (p *jobPass) publish() {
+	ss, stgy, tf, exs := p.ss, p.stgy, p.tf, p.exs
+	p.logWarm(exs.ID, tf, stgy.WarmupNum)
+	if stgy.Policy != nil && stgy.Policy.RefineTF == nil && !stgy.RefineTF.IsZero() {
+		stgy.Policy.RefineTF = stgy.RefineTF.Selector()
+	}
+	if stgy.Policy != nil && stgy.Policy.RefineTF != nil {
+		ss.setStrategyRefineDefault(stgy.Name, stgy.Policy.RefineTF)
+	} else if !stgy.RefineTF.IsZero() {
+		ss.setStrategyRefineDefault(stgy.Name, stgy.RefineTF.Selector())
+	}
+	matchTf := ss.refineTimeFrame(stgy.Name, tf)
+	if matchTf != tf {
+		p.logWarm(exs.ID, matchTf, 0)
+	}
+	if p.rt.Core != nil {
+		p.rt.Core.EnsureRuntimeMaps()
+		p.rt.Core.SetOrderMatchEnabled(matchTf, true)
+	}
+	for _, item := range p.prepared {
+		jobs := ss.accJobs[item.account]
+		envJobs := jobs[p.envKey]
+		if envJobs == nil {
+			envJobs = make(map[string]*strat.StratJob)
+			jobs[p.envKey] = envJobs
+		}
+		envJobs[stgy.Name] = item.job
+		if item.allowOpen {
+			Of(item.job).SetOpenLimits(p.maxLong, p.maxShort)
+		}
+		// Load subscription information for other targets
+		// 加载订阅其他标的信息
 		if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
-			limits := Of(job).ExecutionSnapshot()
-			if allowOpen {
-				Of(job).SetOpenLimits(maxLong, maxShort)
-			}
-			subs = strat.CollectDataSubs(job)
-			if ok && allowOpen {
-				Of(job).SetOpenLimits(limits.MaxOpenLong, limits.MaxOpenShort)
-			}
+			p.registerInfoSubs(item)
 		}
-		if err := checkHistoricalReferenceSubscriptions(jobRT.Core, symbols, subs); err != nil {
-			return nil, cancel, err
-		}
-		for _, sub := range subs {
-			if sub.Source == orm.SeriesSourceDerived && stgy.OnData == nil {
-				return nil, cancel, errs.NewMsg(core.ErrBadConfig, "%s: derived subscriptions require OnData", stgy.Name)
-			}
-		}
-		prepared = append(prepared, preparedJob{account: account, job: job, allowOpen: allowOpen, subs: subs})
 	}
-	publish = func() {
-		logWarm(exs.ID, tf, stgy.WarmupNum)
-		if stgy.Policy != nil && stgy.Policy.RefineTF == nil && !stgy.RefineTF.IsZero() {
-			stgy.Policy.RefineTF = stgy.RefineTF.Selector()
-		}
-		if stgy != nil {
-			if stgy.Policy != nil && stgy.Policy.RefineTF != nil {
-				strategyState.setStrategyRefineDefault(stgy.Name, stgy.Policy.RefineTF)
-			} else if !stgy.RefineTF.IsZero() {
-				strategyState.setStrategyRefineDefault(stgy.Name, stgy.RefineTF.Selector())
-			}
-		}
-		matchTf := strategyState.refineTimeFrame(stgy.Name, tf)
-		if matchTf != tf {
-			logWarm(exs.ID, matchTf, 0)
-		}
-		if jobRT.Core != nil {
-			jobRT.Core.EnsureRuntimeMaps()
-			jobRT.Core.SetOrderMatchEnabled(matchTf, true)
-		}
-		for _, item := range prepared {
-			account, job, subs := item.account, item.job, item.subs
-			jobs := strategyState.accJobs[account]
-			envJobs := jobs[envKey]
-			if envJobs == nil {
-				envJobs = make(map[string]*strat.StratJob)
-				jobs[envKey] = envJobs
-			}
-			envJobs[stgy.Name] = job
-			if item.allowOpen {
-				Of(job).SetOpenLimits(maxLong, maxShort)
-			}
-			// Load subscription information for other targets
-			// 加载订阅其他标的信息
-			if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
-				if job.DataHub != nil {
-					job.DataHub.Configure(subs)
-				}
-				hasInfoSubs := false
-				hasCustomInfoSubs := false
-				for _, sub := range subs {
-					if sub != nil && sub.Ins != nil && sub.Ins.ID > 0 {
-						hasInfoSubs = true
-						if orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
-							hasCustomInfoSubs = true
-						}
-					}
-				}
-				hasSideInputHandler := stgy.OnData != nil ||
-					stgy.BatchInfo && stgy.OnBatchInfos != nil ||
-					(!hasCustomInfoSubs && (stgy.OnBar != nil || stgy.BatchInOut && stgy.OnBatchJobs != nil))
-				if hasInfoSubs && !hasSideInputHandler {
-					panic(fmt.Sprintf("%s: side-input subscriptions require `OnData` or `BatchInfo` + `OnBatchInfos`", stgy.Name))
-				}
-				func() {
-					lockInfoJobsWrite(strategyState)
-					defer unlockInfoJobsWrite(strategyState)
-					infoJobs := strategyState.infoJobsLocked(account)
-					jobKey := strat.JobKey{Strat: stgy.Name, Sid: exs.ID, TF: tf}
-					if Of(job).Eng().HasDerivedSubscriptions() {
-						for key, items := range infoJobs {
-							if strings.HasPrefix(key, orm.SeriesSourceDerived+":") || Of(job).Eng().HiddenDataSub(key) {
-								if items[jobKey] == job {
-									delete(items, jobKey)
-								}
-							}
-						}
-					}
-					if Of(job).Eng().ReplaceDerived(subs) {
-						strategyState.derivedDirty.Store(true)
-					}
-					for _, s := range subs {
-						if s == nil || s.Ins == nil || (s.Ins.ID <= 0 && s.Source != orm.SeriesSourceDerived) {
-							continue
-						}
-						hasInfoSubs = true
-						if orm.NormalizeSeriesSource(s.Source) == orm.SeriesSourceKline {
-							strategyState.initBarEnv(s.Ins, s.TimeFrame)
-							logWarm(s.Ins.ID, s.TimeFrame, s.WarmupNum)
-						}
-						subKey := s.Key().String()
-						items, ok := infoJobs[subKey]
-						if !ok {
-							items = make(map[strat.JobKey]*strat.StratJob)
-							infoJobs[subKey] = items
-						}
-						// 这里需要stratID+pair作为键，否则多个品种订阅同一个额外品种数据时，只记录了最后一个
-						items[jobKey] = job
-					}
-				}()
+}
+
+// registerInfoSubs configures the data hub of a published job and indexes it under the info subscriptions it uses.
+func (p *jobPass) registerInfoSubs(item preparedJob) {
+	ss, stgy, job, subs := p.ss, p.stgy, item.job, item.subs
+	if job.DataHub != nil {
+		job.DataHub.Configure(subs)
+	}
+	hasInfoSubs := false
+	hasCustomInfoSubs := false
+	for _, sub := range subs {
+		if sub != nil && sub.Ins != nil && sub.Ins.ID > 0 {
+			hasInfoSubs = true
+			if orm.NormalizeSeriesSource(sub.Source) != orm.SeriesSourceKline {
+				hasCustomInfoSubs = true
 			}
 		}
 	}
-	return publish, cancel, nil
+	hasSideInputHandler := stgy.OnData != nil ||
+		stgy.BatchInfo && stgy.OnBatchInfos != nil ||
+		(!hasCustomInfoSubs && (stgy.OnBar != nil || stgy.BatchInOut && stgy.OnBatchJobs != nil))
+	if hasInfoSubs && !hasSideInputHandler {
+		panic(fmt.Sprintf("%s: side-input subscriptions require `OnData` or `BatchInfo` + `OnBatchInfos`", stgy.Name))
+	}
+	lockInfoJobsWrite(ss)
+	defer unlockInfoJobsWrite(ss)
+	infoJobs := ss.infoJobsLocked(item.account)
+	jobKey := strat.JobKey{Strat: stgy.Name, Sid: p.exs.ID, TF: p.tf}
+	if Of(job).Eng().HasDerivedSubscriptions() {
+		for key, items := range infoJobs {
+			if strings.HasPrefix(key, orm.SeriesSourceDerived+":") || Of(job).Eng().HiddenDataSub(key) {
+				if items[jobKey] == job {
+					delete(items, jobKey)
+				}
+			}
+		}
+	}
+	if Of(job).Eng().ReplaceDerived(subs) {
+		ss.derivedDirty.Store(true)
+	}
+	for _, s := range subs {
+		if s == nil || s.Ins == nil || (s.Ins.ID <= 0 && s.Source != orm.SeriesSourceDerived) {
+			continue
+		}
+		if orm.NormalizeSeriesSource(s.Source) == orm.SeriesSourceKline {
+			ss.initBarEnv(s.Ins, s.TimeFrame)
+			p.logWarm(s.Ins.ID, s.TimeFrame, s.WarmupNum)
+		}
+		subKey := s.Key().String()
+		items, ok := infoJobs[subKey]
+		if !ok {
+			items = make(map[strat.JobKey]*strat.StratJob)
+			infoJobs[subKey] = items
+		}
+		// 这里需要stratID+pair作为键，否则多个品种订阅同一个额外品种数据时，只记录了最后一个
+		items[jobKey] = job
+	}
 }
 
 /*

@@ -120,200 +120,279 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 	if req.Strat == nil || req.Strat.Policy == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "Strat and Strat.Policy are required")
 	}
-	admissionState := req.Core
-	if admissionState == nil {
-		admissionState = hooks.Core
+	u := &pairUpdate{req: req, hooks: hooks, admissionState: req.Core, strategyState: req.StrategyState}
+	if u.admissionState == nil {
+		u.admissionState = hooks.Core
 	}
-	strategyState := req.StrategyState
-	if strategyState == nil {
-		strategyState = hooks.StrategyState
+	if u.strategyState == nil {
+		u.strategyState = hooks.StrategyState
 	}
-	if strategyState == nil {
+	if u.strategyState == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "pair updates require the strategy state of the runtime")
 	}
-	if hooks.SymbolState == nil {
-		hooks.SymbolState = strategyState.Symbols
+	if u.hooks.SymbolState == nil {
+		u.hooks.SymbolState = u.strategyState.Symbols
 	}
-	if hooks.SymbolState == nil {
+	if u.hooks.SymbolState == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "explicit strategy state requires PairUpdateHooks.SymbolState or a bound catalog")
 	}
-	strategyState.ensureMaps()
-	var stgPairTfs map[string]map[int32]string
-	var tfSecs map[string]int
-	if admissionState != nil {
-		admissionState.EnsureRuntimeMaps()
-		// Pair updates can race readers such as order managers. Build the
-		// nested indexes privately and publish one replacement at the end.
-		stgPairTfs = admissionState.StrategyTimeFramesSnapshot()
-		tfSecs = admissionState.TimeFrameSecondsSnapshot()
-		defer admissionState.ReplaceTimeFrameState(tfSecs, stgPairTfs)
-	} else {
+	u.strategyState.ensureMaps()
+	if u.admissionState == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "pair updates require the runtime core state")
 	}
-	res := &PairUpdateResult{ExitOrders: map[string][]*ormo.InOutOrder{}}
-	adds, err := resolvePairNames(strategyState, req.Strat.Policy, req.Add...)
-	if err != nil {
+	u.admissionState.EnsureRuntimeMaps()
+	// Pair updates can race readers such as order managers. Build the
+	// nested indexes privately and publish one replacement at the end.
+	u.stgPairTfs = u.admissionState.StrategyTimeFramesSnapshot()
+	u.tfSecs = u.admissionState.TimeFrameSecondsSnapshot()
+	defer u.admissionState.ReplaceTimeFrameState(u.tfSecs, u.stgPairTfs)
+	return u.run()
+}
+
+// pairUpdate is one applyPairUpdate call: the resolved runtime, the pairs to add and remove, and the
+// bookkeeping of the removals that finish after the registry lock is released.
+type pairUpdate struct {
+	req            PairUpdateReq
+	hooks          PairUpdateHooks
+	strategyState  *State
+	admissionState *core.State
+	stgPairTfs     map[string]map[int32]string
+	tfSecs         map[string]int
+
+	res      *PairUpdateResult
+	adds     []*orm.Instrument
+	removes  []*orm.Instrument
+	curMap   map[int32]string
+	locked   bool
+	strictBT bool
+
+	removals         []pairRemoval
+	pendingUnwatches map[string][]int32
+	shutdownJobs     []*strat.StratJob
+}
+
+type pairAddition struct {
+	pair            *orm.Instrument
+	tf              string
+	publish, cancel func()
+}
+
+func (u *pairUpdate) run() (*PairUpdateResult, *errs.Error) {
+	req, ss := u.req, u.strategyState
+	u.res = &PairUpdateResult{ExitOrders: map[string][]*ormo.InOutOrder{}}
+	var err *errs.Error
+	if u.adds, err = resolvePairNames(ss, req.Strat.Policy, req.Add...); err != nil {
 		return nil, err
 	}
-	removes, err := resolvePairNames(strategyState, req.Strat.Policy, req.Remove...)
-	if err != nil {
+	if u.removes, err = resolvePairNames(ss, req.Strat.Policy, req.Remove...); err != nil {
 		return nil, err
 	}
-	lockJobsWriteForState(strategyState)
-	locked := true
+	lockJobsWriteForState(ss)
+	u.locked = true
 	defer func() {
-		if locked {
-			unlockJobsWriteForState(strategyState)
+		if u.locked {
+			unlockJobsWriteForState(ss)
 		}
 	}()
-	curMap, ok := stgPairTfs[req.Strat.Name]
+	u.strictBT = strictBacktestFor(ss, u.admissionState)
+	curMap, ok := u.stgPairTfs[req.Strat.Name]
 	if !ok {
 		curMap = map[int32]string{}
-		stgPairTfs[req.Strat.Name] = curMap
+		u.stgPairTfs[req.Strat.Name] = curMap
 	}
-	allowedSet := map[int32]bool{}
+	u.curMap = curMap
+	var allowedSet map[int32]bool
 	if !req.ForceAdd {
-		basePairs := admissionPairs(admissionState)
-		candidates := make([]*orm.Instrument, 0, len(basePairs)+len(adds))
-		seen := map[int32]bool{}
-		for _, sid := range basePairs {
-			if ins := hooks.SymbolState.BySID(sid); ins != nil && !seen[sid] {
-				seen[sid] = true
-				candidates = append(candidates, ins)
-			}
-		}
-		for _, ins := range adds {
-			if !seen[ins.ID] {
-				seen[ins.ID] = true
-				candidates = append(candidates, ins)
-			}
-		}
-		pol := *req.Strat.Policy
-		pol.Pairs = nil
-		allowedPairs, err := getPolicyPairs(strategyState, admissionState, hooks.SymbolState, &pol, candidates)
-		if err != nil {
+		if allowedSet, err = u.allowedPairSet(); err != nil {
 			return nil, err
 		}
-		for _, p := range allowedPairs {
-			allowedSet[p.ID] = true
-		}
 	}
-	if admissionState != nil && admissionState.IsBacktest() {
-		for _, exs := range adds {
-			if err := checkBacktestTradingMarket(admissionState, hooks.SymbolState, exs); err != nil {
+	if u.admissionState.IsBacktest() {
+		for _, exs := range u.adds {
+			if err := checkBacktestTradingMarket(u.admissionState, u.hooks.SymbolState, exs); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if req.CloseOnRemove && hooks.ExitOrders == nil {
-		// Validate before any side effect (open limits, unwatch, shutdown).
-		for _, pair := range removes {
-			tf, ok := curMap[pair.ID]
-			if !ok {
-				continue
-			}
-			envKey := strat.EnvKey{Sid: pair.ID, TF: tf}
-			for _, accJobs := range strategyState.accJobs {
-				job := accJobs[envKey][req.Strat.Name]
-				if job == nil {
-					continue
-				}
-				snapshot := Of(job).ExecutionSnapshot()
-				if snapshot.EnteredNum > 0 || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
-					return nil, errs.NewMsg(core.ErrRunTime, "ExitOrders hook is required to close removed pair orders")
-				}
-			}
-		}
-	}
-	removals := make([]pairRemoval, 0, len(removes))
-	pendingUnwatches := make(map[string][]int32)
-	shutdownJobs := make([]*strat.StratJob, 0, len(removes))
-	pendingScores := map[int32]bool{}
-	for _, pair := range adds {
-		if _, exists := curMap[pair.ID]; exists {
-			res.Skipped = append(res.Skipped, strategyState.pairName(pair))
-			continue
-		}
-		pendingScores[pair.ID] = true
-	}
-	pairTfScores := map[int32]map[string]float64{}
-	if len(pendingScores) > 0 {
-		pairs := make([]*orm.Instrument, 0, len(pendingScores))
-		for _, ins := range adds {
-			if pendingScores[ins.ID] {
-				pairs = append(pairs, ins)
-				delete(pendingScores, ins.ID)
-				pendingScores[ins.ID] = true
-			}
-		}
-		var scores map[int32]map[string]float64
-		var err *errs.Error
-		// A dynamically supplied strategy may be updated before it is inserted
-		// into the runtime registry. Use its own policy projection for scoring
-		// rather than consulting the process-wide config.
-		if strategyState.ConfigView() == nil && req.Strat.Policy != nil && len(req.Strat.Policy.RunTimeframes) > 0 {
-			cfg := &config.Config{
-				RunTimeframes: req.Strat.Policy.RunTimeframes,
-			}
-			if err = requirePairVenues(strategyState, hooks.SymbolState, pairs); err != nil {
-				return nil, err
-			}
-			scores, err = calcPairTfScoresWithConfig(strategyState, cfg, hooks.SymbolState, runtimeTimeMSFor(strategyState), pairs)
-		} else {
-			scores, err = calcPairTfScoresForRuntime(strategyState, hooks.SymbolState, pairs)
-		}
-		if err != nil {
+	if req.CloseOnRemove && u.hooks.ExitOrders == nil {
+		if err := u.requireNoOpenOrdersOnRemove(); err != nil {
 			return nil, err
 		}
-		pairTfScores = scores
+	}
+	u.pendingUnwatches = make(map[string][]int32)
+	u.removals = make([]pairRemoval, 0, len(u.removes))
+	u.shutdownJobs = make([]*strat.StratJob, 0, len(u.removes))
+	pairTfScores, err := u.scoreNewPairs()
+	if err != nil {
+		return nil, err
 	}
 	var accLimits accStratLimits
 	if !req.ForceAdd {
-		accLimits, _ = newAccStratLimitsForState(strategyState)
-		for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
-			jobsMap := strategyState.accJobs[acc]
-			for _, stgMap := range jobsMap {
+		accLimits, _ = newAccStratLimitsForState(ss)
+		for acc := range colls.MapKeys(ss.accJobs, u.strictBT) {
+			for _, stgMap := range ss.accJobs[acc] {
 				if _, ok := stgMap[req.Strat.Name]; ok {
 					accLimits.tryAdd(acc, req.Strat.Name)
 				}
 			}
 		}
 	}
+	additions, err := u.prepareAdditions(allowedSet, pairTfScores, accLimits)
+	if err != nil {
+		return nil, err
+	}
+	if err := u.publishAdditions(additions); err != nil {
+		return nil, err
+	}
+	u.disableRemovedPairs()
+	unlockJobsWriteForState(ss)
+	u.locked = false
+	for _, job := range u.shutdownJobs {
+		if job != nil && job.Strat != nil && job.Strat.OnShutDown != nil {
+			job.Strat.OnShutDown(job)
+		}
+	}
+	if callback := ss.WsSubUnWatchFunc(); callback != nil && len(u.pendingUnwatches) > 0 {
+		callback(u.pendingUnwatches)
+	}
+	if req.CloseOnRemove {
+		if err := u.closeRemovedPairs(); err != nil {
+			return nil, err
+		}
+	}
+	allWarms := collectAllWarmsLocked(ss)
+	if u.locked {
+		unlockJobsWriteForState(ss)
+		u.locked = false
+	}
+	if err := u.hooks.SubWarmPairs(allWarms, true); err != nil {
+		return nil, err
+	}
+	return u.res, nil
+}
+
+// allowedPairSet filters the added pairs plus the admitted ones through the policy's pairlist and filters.
+func (u *pairUpdate) allowedPairSet() (map[int32]bool, *errs.Error) {
+	basePairs := admissionPairs(u.admissionState)
+	candidates := make([]*orm.Instrument, 0, len(basePairs)+len(u.adds))
+	seen := map[int32]bool{}
+	for _, sid := range basePairs {
+		if ins := u.hooks.SymbolState.BySID(sid); ins != nil && !seen[sid] {
+			seen[sid] = true
+			candidates = append(candidates, ins)
+		}
+	}
+	for _, ins := range u.adds {
+		if !seen[ins.ID] {
+			seen[ins.ID] = true
+			candidates = append(candidates, ins)
+		}
+	}
+	pol := *u.req.Strat.Policy
+	pol.Pairs = nil
+	allowedPairs, err := getPolicyPairs(u.strategyState, u.admissionState, u.hooks.SymbolState, &pol, candidates)
+	if err != nil {
+		return nil, err
+	}
+	allowedSet := map[int32]bool{}
+	for _, p := range allowedPairs {
+		allowedSet[p.ID] = true
+	}
+	return allowedSet, nil
+}
+
+// requireNoOpenOrdersOnRemove rejects, before any side effect (open limits, unwatch, shutdown), a removal
+// that would need the missing ExitOrders hook.
+func (u *pairUpdate) requireNoOpenOrdersOnRemove() *errs.Error {
+	for _, pair := range u.removes {
+		tf, ok := u.curMap[pair.ID]
+		if !ok {
+			continue
+		}
+		envKey := strat.EnvKey{Sid: pair.ID, TF: tf}
+		for _, accJobs := range u.strategyState.accJobs {
+			job := accJobs[envKey][u.req.Strat.Name]
+			if job == nil {
+				continue
+			}
+			snapshot := Of(job).ExecutionSnapshot()
+			if snapshot.EnteredNum > 0 || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
+				return errs.NewMsg(core.ErrRunTime, "ExitOrders hook is required to close removed pair orders")
+			}
+		}
+	}
+	return nil
+}
+
+// scoreNewPairs scores the timeframes of the added pairs that have no job yet; existing ones are skipped.
+func (u *pairUpdate) scoreNewPairs() (map[int32]map[string]float64, *errs.Error) {
+	ss, req := u.strategyState, u.req
+	pendingScores := map[int32]bool{}
+	for _, pair := range u.adds {
+		if _, exists := u.curMap[pair.ID]; exists {
+			u.res.Skipped = append(u.res.Skipped, ss.pairName(pair))
+			continue
+		}
+		pendingScores[pair.ID] = true
+	}
+	if len(pendingScores) == 0 {
+		return map[int32]map[string]float64{}, nil
+	}
+	pairs := make([]*orm.Instrument, 0, len(pendingScores))
+	for _, ins := range u.adds {
+		if pendingScores[ins.ID] {
+			pairs = append(pairs, ins)
+		}
+	}
+	// A dynamically supplied strategy may be updated before it is inserted
+	// into the runtime registry. Use its own policy projection for scoring
+	// rather than consulting the process-wide config.
+	if ss.ConfigView() == nil && req.Strat.Policy != nil && len(req.Strat.Policy.RunTimeframes) > 0 {
+		cfg := &config.Config{
+			RunTimeframes: req.Strat.Policy.RunTimeframes,
+		}
+		if err := requirePairVenues(ss, u.hooks.SymbolState, pairs); err != nil {
+			return nil, err
+		}
+		return calcPairTfScoresWithConfig(ss, cfg, u.hooks.SymbolState, runtimeTimeMSFor(ss), pairs)
+	}
+	return calcPairTfScoresForRuntime(ss, u.hooks.SymbolState, pairs)
+}
+
+// prepareAdditions prepares the jobs of the pairs to add; a failure cancels everything prepared so far and
+// releases the registry lock.
+func (u *pairUpdate) prepareAdditions(allowedSet map[int32]bool, pairTfScores map[int32]map[string]float64,
+	accLimits accStratLimits) ([]pairAddition, *errs.Error) {
+	ss, req := u.strategyState, u.req
 	logWarm := func(sid int32, tf string, num int) {}
 	dirt := req.Strat.Policy.OdDirt()
-	type pairAddition struct {
-		pair            *orm.Instrument
-		tf              string
-		publish, cancel func()
-	}
 	var additions []pairAddition
 	preparedPairs := make(map[int32]bool)
-	for _, exs := range adds {
+	for _, exs := range u.adds {
 		pair := exs.ID
-		if _, exists := curMap[pair]; exists || preparedPairs[pair] {
+		if _, exists := u.curMap[pair]; exists || preparedPairs[pair] {
 			continue
 		}
 		if !req.ForceAdd && !allowedSet[pair] {
-			res.Skipped = append(res.Skipped, strategyState.pairName(exs))
-			res.Warnings = append(res.Warnings, "pair not allowed by pairlist/filters")
+			u.res.Skipped = append(u.res.Skipped, ss.pairName(exs))
+			u.res.Warnings = append(u.res.Warnings, "pair not allowed by pairlist/filters")
 			continue
 		}
-		scores := pairTfScores[pair]
-		tf := req.Strat.ChooseTimeFrame(exs.Symbol, scores)
+		tf := req.Strat.ChooseTimeFrame(exs.Symbol, pairTfScores[pair])
 		if tf == "" {
-			res.Skipped = append(res.Skipped, strategyState.pairName(exs))
-			res.Warnings = append(res.Warnings, "no valid timeframe")
+			u.res.Skipped = append(u.res.Skipped, ss.pairName(exs))
+			u.res.Warnings = append(u.res.Warnings, "no valid timeframe")
 			continue
 		}
 		envKey := strat.Key(exs, tf)
-		env, exists := strategyState.Env(envKey)
+		env, exists := ss.Env(envKey)
 		if !exists {
-			env = newBarEnvForState(strategyState, admissionState, exs, tf)
+			env = newBarEnvForState(ss, u.admissionState, exs, tf)
 		}
-		publish, cancel, err := strategyState.prepareJobs(admissionState, hooks.SymbolState, req.Strat, tf, exs, env, dirt, logWarm, accLimits)
+		publish, cancel, err := ss.prepareJobs(u.admissionState, u.hooks.SymbolState, req.Strat, tf, exs, env, dirt, logWarm, accLimits)
 		if err != nil {
-			unlockJobsWriteForState(strategyState)
-			locked = false
+			unlockJobsWriteForState(ss)
+			u.locked = false
 			cancel()
 			for _, addition := range slices.Backward(additions) {
 				addition.cancel()
@@ -323,153 +402,164 @@ func applyPairUpdate(req PairUpdateReq) (*PairUpdateResult, *errs.Error) {
 		preparedPairs[pair] = true
 		additions = append(additions, pairAddition{pair: exs, tf: tf, cancel: cancel, publish: func() {
 			if !exists {
-				strategyState.SetEnv(envKey, env)
+				ss.SetEnv(envKey, env)
 			}
 			publish()
 		}})
 	}
+	return additions, nil
+}
+
+// publishAdditions makes the prepared jobs live and registers their pair, timeframe and websocket state.
+func (u *pairUpdate) publishAdditions(additions []pairAddition) *errs.Error {
+	ss, req := u.strategyState, u.req
 	for _, addition := range additions {
 		pair, tf := addition.pair, addition.tf
 		addition.publish()
-		items, ok := strategyState.pairStrats[pair.ID]
+		items, ok := ss.pairStrats[pair.ID]
 		if !ok {
 			items = map[string]*strat.TradeStrat{}
-			strategyState.pairStrats[pair.ID] = items
+			ss.pairStrats[pair.ID] = items
 		}
 		items[req.Strat.Name] = req.Strat
-		curMap[pair.ID] = tf
-		enableAdmissionPair(admissionState, pair.ID)
+		u.curMap[pair.ID] = tf
+		enableAdmissionPair(u.admissionState, pair.ID)
 		if len(req.Strat.WsSubs) > 0 {
 			envKey := strat.Key(pair, tf)
-			for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
-				jobsMap := strategyState.accJobs[acc]
-				if stgMap, ok := jobsMap[envKey]; ok {
+			for acc := range colls.MapKeys(ss.accJobs, u.strictBT) {
+				if stgMap, ok := ss.accJobs[acc][envKey]; ok {
 					if job := stgMap[req.Strat.Name]; job != nil {
-						if err := regWsJobLocked(strategyState, job); err != nil {
-							return nil, err
+						if err := regWsJobLocked(ss, job); err != nil {
+							return err
 						}
 					}
 				}
 			}
 		}
-		if _, ok := tfSecs[tf]; !ok {
-			tfSecs[tf] = utils2.TFToSecs(tf)
+		if _, ok := u.tfSecs[tf]; !ok {
+			u.tfSecs[tf] = utils2.TFToSecs(tf)
 		}
-		res.Added = append(res.Added, strategyState.pairName(pair))
+		u.res.Added = append(u.res.Added, ss.pairName(pair))
 	}
-	for _, pair := range removes {
-		tf, ok := curMap[pair.ID]
+	return nil
+}
+
+// disableRemovedPairs stops opening on the removed pairs; with CloseOnRemove it also queues the jobs for
+// shutdown, unwatch and exit orders.
+func (u *pairUpdate) disableRemovedPairs() {
+	ss, req := u.strategyState, u.req
+	for _, pair := range u.removes {
+		tf, ok := u.curMap[pair.ID]
 		if !ok {
-			res.Skipped = append(res.Skipped, strategyState.pairName(pair))
+			u.res.Skipped = append(u.res.Skipped, ss.pairName(pair))
 			continue
 		}
 		envKey := strat.EnvKey{Sid: pair.ID, TF: tf}
-		for acc := range colls.MapKeys(strategyState.accJobs, strictBacktestFor(strategyState, admissionState)) {
-			accJobs := strategyState.accJobs[acc]
-			if stgMap, ok := accJobs[envKey]; ok {
-				if job, ok := stgMap[req.Strat.Name]; ok {
-					if req.CloseOnRemove {
-						Of(job).SetOpenLimits(-1, -1)
-						// Keep a disabled job routable until every outstanding order
-						// reaches a terminal state. Live order events can arrive after
-						// this method returns.
-						Of(job).SetPairRemovalPending(true)
-						shutdownJobs = append(shutdownJobs, job)
-						for msgType, pairs := range unRegWsJobLocked(strategyState, job) {
-							pendingUnwatches[msgType] = append(pendingUnwatches[msgType], pairs...)
-						}
-						removals = append(removals, pairRemoval{
-							account: acc,
-							envKey:  envKey,
-							name:    req.Strat.Name,
-							pair:    pair,
-							job:     job,
-						})
-						snapshot := Of(job).ExecutionSnapshot()
-						if snapshot.EnteredNum > 0 || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
-							res.ExitOrders[acc] = append(res.ExitOrders[acc], snapshot.LongOrders...)
-							res.ExitOrders[acc] = append(res.ExitOrders[acc], snapshot.ShortOrders...)
-						}
-					} else {
-						Of(job).SetOpenLimits(-1, -1)
-					}
-				}
+		for acc := range colls.MapKeys(ss.accJobs, u.strictBT) {
+			stgMap, ok := ss.accJobs[acc][envKey]
+			if !ok {
+				continue
+			}
+			job, ok := stgMap[req.Strat.Name]
+			if !ok {
+				continue
+			}
+			if req.CloseOnRemove {
+				u.queueRemoval(acc, envKey, pair, job)
+			} else {
+				Of(job).SetOpenLimits(-1, -1)
 			}
 		}
 		if !req.CloseOnRemove {
-			res.Removed = append(res.Removed, strategyState.pairName(pair))
+			u.res.Removed = append(u.res.Removed, ss.pairName(pair))
 		}
 	}
-	unlockJobsWriteForState(strategyState)
-	locked = false
-	for _, job := range shutdownJobs {
-		if job != nil && job.Strat != nil && job.Strat.OnShutDown != nil {
-			job.Strat.OnShutDown(job)
+}
+
+func (u *pairUpdate) queueRemoval(acc string, envKey strat.EnvKey, pair *orm.Instrument, job *strat.StratJob) {
+	Of(job).SetOpenLimits(-1, -1)
+	// Keep a disabled job routable until every outstanding order
+	// reaches a terminal state. Live order events can arrive after
+	// this method returns.
+	Of(job).SetPairRemovalPending(true)
+	u.shutdownJobs = append(u.shutdownJobs, job)
+	for msgType, pairs := range unRegWsJobLocked(u.strategyState, job) {
+		u.pendingUnwatches[msgType] = append(u.pendingUnwatches[msgType], pairs...)
+	}
+	u.removals = append(u.removals, pairRemoval{
+		account: acc,
+		envKey:  envKey,
+		name:    u.req.Strat.Name,
+		pair:    pair,
+		job:     job,
+	})
+	snapshot := Of(job).ExecutionSnapshot()
+	if snapshot.EnteredNum > 0 || len(snapshot.LongOrders) > 0 || len(snapshot.ShortOrders) > 0 {
+		u.res.ExitOrders[acc] = append(u.res.ExitOrders[acc], snapshot.LongOrders...)
+		u.res.ExitOrders[acc] = append(u.res.ExitOrders[acc], snapshot.ShortOrders...)
+	}
+}
+
+// closeRemovedPairs closes the orders of the removed pairs through the ExitOrders hook, then drops the
+// removed jobs that have no outstanding order left.
+func (u *pairUpdate) closeRemovedPairs() *errs.Error {
+	ss := u.strategyState
+	if u.hooks.ExitOrders == nil && len(u.res.ExitOrders) > 0 {
+		return errs.NewMsg(core.ErrRunTime, "ExitOrders hook is required to close removed pair orders")
+	}
+	for acc := range colls.MapKeys(u.res.ExitOrders, u.strictBT) {
+		orders := u.res.ExitOrders[acc]
+		if len(orders) == 0 {
+			continue
+		}
+		if err := u.hooks.ExitOrders(acc, orders, &strat.ExitReq{Tag: core.ExitTagPairDel}); err != nil {
+			return err
 		}
 	}
-	if callback := strategyState.WsSubUnWatchFunc(); callback != nil && len(pendingUnwatches) > 0 {
-		callback(pendingUnwatches)
-	}
-	if req.CloseOnRemove {
-		if hooks.ExitOrders == nil && len(res.ExitOrders) > 0 {
-			return nil, errs.NewMsg(core.ErrRunTime, "ExitOrders hook is required to close removed pair orders")
-		}
-		for acc := range colls.MapKeys(res.ExitOrders, strictBacktestFor(strategyState, admissionState)) {
-			orders := res.ExitOrders[acc]
-			if len(orders) == 0 {
+	lockJobsWriteForState(ss)
+	u.locked = true
+	for _, removal := range u.removals {
+		ss.removeDerivedJob(removal.account, removal.job)
+		accJobs := ss.accJobs[removal.account]
+		if stgMap := accJobs[removal.envKey]; stgMap != nil && stgMap[removal.name] == removal.job {
+			if jobHasOutstandingOrders(removal.job) {
+				// The job remains in AccJobs as the callback route for the
+				// pending exit. FinalizePairRotation removes it after the
+				// terminal order event.
+				u.res.Removed = append(u.res.Removed, ss.pairName(removal.pair))
 				continue
 			}
-			if err := hooks.ExitOrders(acc, orders, &strat.ExitReq{Tag: core.ExitTagPairDel}); err != nil {
-				return nil, err
+			delete(stgMap, removal.name)
+			if len(stgMap) == 0 {
+				delete(accJobs, removal.envKey)
 			}
 		}
-		lockJobsWriteForState(strategyState)
-		locked = true
-		for _, removal := range removals {
-			strategyState.removeDerivedJob(removal.account, removal.job)
-			accJobs := strategyState.accJobs[removal.account]
-			if stgMap := accJobs[removal.envKey]; stgMap != nil && stgMap[removal.name] == removal.job {
-				if jobHasOutstandingOrders(removal.job) {
-					// The job remains in AccJobs as the callback route for the
-					// pending exit. FinalizePairRotation removes it after the
-					// terminal order event.
-					res.Removed = append(res.Removed, strategyState.pairName(removal.pair))
-					continue
-				}
-				delete(stgMap, removal.name)
-				if len(stgMap) == 0 {
-					delete(accJobs, removal.envKey)
-				}
-			}
-			delete(curMap, removal.pair.ID)
-			if items := strategyState.pairStrats[removal.pair.ID]; items != nil && items[removal.name] == req.Strat {
-				delete(items, removal.name)
-				if len(items) == 0 {
-					delete(strategyState.pairStrats, removal.pair.ID)
-				}
-			}
-			used := false
-			for _, stgMap := range stgPairTfs {
-				if _, ok := stgMap[removal.pair.ID]; ok {
-					used = true
-					break
-				}
-			}
-			if !used {
-				setAdmissionPair(admissionState, removal.pair.ID, false)
-			}
-			res.Removed = append(res.Removed, strategyState.pairName(removal.pair))
+		u.forgetRemovedPair(removal)
+	}
+	return nil
+}
+
+// forgetRemovedPair drops a removed pair from the pair maps and the admission set once no strategy uses it.
+func (u *pairUpdate) forgetRemovedPair(removal pairRemoval) {
+	ss := u.strategyState
+	delete(u.curMap, removal.pair.ID)
+	if items := ss.pairStrats[removal.pair.ID]; items != nil && items[removal.name] == u.req.Strat {
+		delete(items, removal.name)
+		if len(items) == 0 {
+			delete(ss.pairStrats, removal.pair.ID)
 		}
 	}
-	allWarms := collectAllWarmsLocked(strategyState)
-	if locked {
-		unlockJobsWriteForState(strategyState)
-		locked = false
+	used := false
+	for _, stgMap := range u.stgPairTfs {
+		if _, ok := stgMap[removal.pair.ID]; ok {
+			used = true
+			break
+		}
 	}
-	if err := hooks.SubWarmPairs(allWarms, true); err != nil {
-		return nil, err
+	if !used {
+		setAdmissionPair(u.admissionState, removal.pair.ID, false)
 	}
-	return res, nil
+	u.res.Removed = append(u.res.Removed, ss.pairName(removal.pair))
 }
 
 func collectAllWarmsLocked(strategyState *State) strat.Warms {
