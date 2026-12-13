@@ -1,19 +1,22 @@
 package examples
 
 import (
+	"sync"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/strat"
 )
 
 // flowState is the per-job state of WsFlow (StratJob.More): signed volume of the pushed trades since the last bar.
 type flowState struct {
+	mu        sync.Mutex // pushes arrive on the feed goroutines, bars on the job's: both touch the state
 	buy, sell float64
 	spread    float64
 }
 
 // WsFlow reads pushed market data: trades and the order book arrive in OnData as DataRoleTrades and
 // DataRoleDepth next to the K-line, so one handler sees every input of the strategy. The pushed events are only
-// accumulated; the decision is taken once per closed bar in OnBar, which keeps the strategy deterministic in
+// accumulated under a mutex (they run on the feed goroutines, not the job's); the decision is taken once per closed bar in OnBar, which keeps the strategy deterministic in
 // backtest (where trades come from stored data) and live.
 //
 // Spec.WsSubs declares the subscriptions: an empty pair list is the job's own instrument.
@@ -37,6 +40,8 @@ func WsFlow(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		Handlers: strat.Handlers{
 			OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
 				st := stateOf(s)
+				st.mu.Lock()
+				defer st.mu.Unlock()
 				switch ev.Role {
 				case strat.DataRoleTrades:
 					for _, t := range ev.Trades {
@@ -54,12 +59,14 @@ func WsFlow(pol *config.RunPolicyConfig) *strat.TradeStrat {
 			},
 			OnBar: func(s *strat.StratJob) {
 				st := stateOf(s)
+				st.mu.Lock()
 				total := st.buy + st.sell
 				buyShare := 0.0
 				if total > 0 {
 					buyShare = st.buy / total
 				}
 				st.buy, st.sell = 0, 0
+				st.mu.Unlock()
 				switch {
 				case buyShare >= minImbalance && len(s.LongOrders) == 0:
 					_ = s.Enter(strat.Long, strat.Tag("buy_flow"))

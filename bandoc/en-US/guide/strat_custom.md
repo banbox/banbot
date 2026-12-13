@@ -166,7 +166,7 @@ type Handlers struct {
 }
 ```
 :::tip Concurrency contract
-All callbacks of one `StratJob` run serially on one goroutine; jobs of different symbols may run in parallel (`ParallelOnBar`). `TradeStrat` and its closures are shared by every job and are read-only; keep per-symbol state in `StratJob.More`. The `*DataEvent` passed to `OnData` belongs to the job and is reused: valid only during the callback.
+All callbacks of one `StratJob` run serially on one goroutine; jobs of different symbols may run in parallel (`ParallelOnBar`). `TradeStrat` and its closures are shared by every job and are read-only; keep per-symbol state in `StratJob.More`. The K-line `*DataEvent` passed to `OnData` belongs to the job and is reused: valid only during the callback. Live websocket pushes (trades, order books, live K-lines) are delivered on the feed goroutines, concurrently with the job's bar callbacks: state touched by both must be locked by the strategy (see `examples/ws_flow.go`).
 :::
 
 :::tip tip

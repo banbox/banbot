@@ -316,7 +316,7 @@ return &strat.TradeStrat{
 }
 ```
 
-策略由其全部品种的 job 共用；每个 job 的所有回调在同一 goroutine 内串行执行，不同 job 可并行（`ParallelOnBar`）。因此回调里只读写自己的 `StratJob`（`s.More`、订单队列），不要写 `TradeStrat`/`Spec` 或共享包级变量。
+策略由其全部品种的 job 共用；每个 job 的所有回调在同一 goroutine 内串行执行，不同 job 可并行（`ParallelOnBar`）；实盘 WS 推送（`DataRoleTrades/Depth/Live`）在数据 goroutine 上与该 job 的 bar 回调并发，共享状态须自行加锁。因此回调里只读写自己的 `StratJob`（`s.More`、订单队列），不要写 `TradeStrat`/`Spec` 或共享包级变量。
 
 #### Spec
 

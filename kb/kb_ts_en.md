@@ -316,7 +316,7 @@ return &strat.TradeStrat{
 }
 ```
 
-One strategy is shared by the jobs of all its symbols. All callbacks of one job run serially on one goroutine; different jobs may run in parallel (`ParallelOnBar`). So callbacks read and write only their own `StratJob` (`s.More`, request queues) and never the `TradeStrat`/`Spec` or shared package variables.
+One strategy is shared by the jobs of all its symbols. All callbacks of one job run serially on one goroutine; different jobs may run in parallel (`ParallelOnBar`); live websocket pushes (`DataRoleTrades/Depth/Live`) run on feed goroutines concurrently with the job's bar callbacks, so state they share must be locked. So callbacks read and write only their own `StratJob` (`s.More`, request queues) and never the `TradeStrat`/`Spec` or shared package variables.
 
 #### Spec
 

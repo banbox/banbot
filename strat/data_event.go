@@ -28,7 +28,8 @@ const (
 
 // DataEvent is the single payload of TradeStrat.OnData: K-lines (main and auxiliary timeframes), custom and
 // derived series, pushed trades, order books and live K-lines. Role selects which fields are set.
-// The event belongs to the job and is reused: it is valid only during the callback; copy what must outlive it.
+// Bar-path events (main, info, custom, derived) belong to the job and are reused: they are valid only during the
+// callback, copy what must outlive it. Pushed events (trades, depth, live) are separate values.
 // DataFields is embedded so handlers can read the series fields of K-line, custom and derived events directly.
 type DataEvent struct {
 	*DataFields

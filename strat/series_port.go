@@ -92,14 +92,15 @@ func (f stateFundamentals) LoadFundamentals(ctx context.Context, jobs []series.D
 	return loadStateFundamentals(ctx, f.state, list, startMS, endMS)
 }
 
-// OnWsTrades delivers pushed trades to the strategy.
+// OnWsTrades delivers pushed trades to the strategy. The websocket pushes run on the feed goroutines, not on the
+// goroutine of the job's bar events, so each push gets its own event (the job's reusable event belongs to the bar
+// path); strategy state touched by both a push and a bar callback needs the strategy's own synchronization.
 func (j *StratJob) OnWsTrades(symbol string, trades []*banexg.Trade) {
 	if j.Strat.OnData == nil {
 		return
 	}
 	num1, num2 := GetJobInOutNum(j)
-	ev := j.event(DataRoleTrades, nil, j.wsInstrument(symbol), nil)
-	ev.Trades = trades
+	ev := &DataEvent{Role: DataRoleTrades, Symbol: j.wsInstrument(symbol), Trades: trades}
 	j.Strat.OnData(j, ev)
 	CheckJobInOutNum(j, "OnWsTrades", num1, num2)
 }
@@ -123,8 +124,7 @@ func (j *StratJob) OnWsDepth(dep *banexg.OrderBook) {
 		return
 	}
 	num1, num2 := GetJobInOutNum(j)
-	ev := j.event(DataRoleDepth, nil, j.Ins, nil)
-	ev.Depth = dep
+	ev := &DataEvent{Role: DataRoleDepth, Symbol: j.Ins, Depth: dep}
 	j.Strat.OnData(j, ev)
 	CheckJobInOutNum(j, "OnWsDepth", num1, num2)
 }
@@ -135,8 +135,7 @@ func (j *StratJob) OnWsSeries(exs *orm.Instrument, row *orm.DataSeries, view *or
 		return
 	}
 	num1, num2 := GetJobInOutNum(j)
-	ev := j.event(DataRoleLive, nil, exs, nil)
-	ev.Row, ev.View = row, view
+	ev := &DataEvent{Role: DataRoleLive, Symbol: exs, Row: row, View: view}
 	j.Strat.OnData(j, ev)
 	CheckJobInOutNum(j, "OnWsSeries", num1, num2)
 }
