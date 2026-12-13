@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"testing"
 
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banexg"
 )
 
@@ -18,9 +18,9 @@ func TestAuditFundingReadOnlyDistinctTypesAndConflicts(t *testing.T) {
 	special.ID = "funding/SPECIAL_FUNDING_FEE/USDT/42"
 	special.Amount = ".2"
 	special.Rate = "-.002"
-	event := store.FundingSettlement{ID: regular.ID, Instrument: ledger.Instrument{ID: "btc-perp", SettlementCurrency: "USDT"}, AccountAmount: dnum.RequireFromString(regular.Amount), Mark: dnum.RequireFromString(regular.Mark), Rate: dnum.RequireFromString(regular.Rate), AtMS: regular.AtMS}
+	event := exacct.FundingSettlement{ID: regular.ID, Instrument: ledger.Instrument{ID: "btc-perp", SettlementCurrency: "USDT"}, AccountAmount: dnum.RequireFromString(regular.Amount), Mark: dnum.RequireFromString(regular.Mark), Rate: dnum.RequireFromString(regular.Rate), AtMS: regular.AtMS}
 	raw, _ := json.Marshal(event)
-	events := []store.CommittedEvent{{ID: regular.ID, Kind: "Funding", Checkpoint: 1, Payload: raw}, {ID: "funding-watermark/20", Kind: "Cash", Checkpoint: 2, Payload: json.RawMessage(`{}`)}}
+	events := []exacct.CommittedEvent{{ID: regular.ID, Kind: "Funding", Checkpoint: 1, Payload: raw}, {ID: "funding-watermark/20", Kind: "Cash", Checkpoint: 2, Payload: json.RawMessage(`{}`)}}
 	before, _ := json.Marshal(events)
 	venue := FundingSnapshot{Account: account, StartMS: 0, StopMS: 20, Instruments: map[string]string{regular.Symbol: "btc-perp"}, Rows: []banexg.FundingCash{regular, special}}
 	ledger := FundingLedgerSnapshot{Account: account, Events: events}

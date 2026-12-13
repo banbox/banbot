@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/factor/backtest"
 	fstore "github.com/banbox/banbot/factor/store"
 )
@@ -33,7 +33,7 @@ func (s *AccountSink) ObserveTerminalSettlementRecord(ctx context.Context, r fst
 	if !ok || s.Paper == nil {
 		return errors.New("runner: terminal settlement needs declared paper instrument")
 	}
-	_, err = s.Account.ApplyTerminalSettlement(store.TerminalSettlement{Source: e.Source, SourceVersion: e.SourceVersion, Instrument: i, CashValue: e.CashValue, EventMS: e.EventMS, PublishedMS: e.PublishedMS, ReceivedMS: e.ReceivedMS, AtMS: now})
+	_, err = s.Account.ApplyTerminalSettlement(account.TerminalSettlement{Source: e.Source, SourceVersion: e.SourceVersion, Instrument: i, CashValue: e.CashValue, EventMS: e.EventMS, PublishedMS: e.PublishedMS, ReceivedMS: e.ReceivedMS, AtMS: now})
 	return err
 }
 

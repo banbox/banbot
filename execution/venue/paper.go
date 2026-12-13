@@ -165,28 +165,16 @@ func (a *PaperAdapter) setMarketLocked(instrument string, state ledger.MarketSta
 	a.market[instrument] = state
 }
 
-type PaperFillModel string
-
-const (
-	PaperMidpoint PaperFillModel = "midpoint"
-	PaperBidAsk   PaperFillModel = "bid-ask"
-	// PaperMidEntryMarketExit assumes midpoint entry limits fill for research.
-	// Actual live execution of midpoint limits is not guaranteed.
-	PaperMidEntryMarketExit PaperFillModel = "mid-entry-market-exit"
+type (
+	PaperFillModel = account.PaperFillModel
+	PaperMetrics   = account.PaperMetrics
 )
 
-func (m PaperFillModel) Validate() error {
-	if m != "" && m != PaperMidpoint && m != PaperBidAsk && m != PaperMidEntryMarketExit {
-		return errors.New("execution: unknown paper fill model")
-	}
-	return nil
-}
-
-type PaperMetrics struct {
-	Fills        int
-	LastFill     ledger.FillReport
-	LastSourceAt int64
-}
+const (
+	PaperMidpoint           = account.PaperMidpoint
+	PaperBidAsk             = account.PaperBidAsk
+	PaperMidEntryMarketExit = account.PaperMidEntryMarketExit
+)
 
 // FillModel is immutable after construction.
 func (a *PaperAdapter) FillModel() PaperFillModel { return a.fillModel }
@@ -194,7 +182,7 @@ func (a *PaperAdapter) FillModel() PaperFillModel { return a.fillModel }
 func (a *PaperAdapter) Metrics() PaperMetrics {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return PaperMetrics{a.fills, a.lastFill, a.lastSourceAt}
+	return PaperMetrics{Fills: a.fills, LastFill: a.lastFill, LastSourceAt: a.lastSourceAt}
 }
 
 func (a *PaperAdapter) StrategyCosts(id ledger.StrategyID) (float64, float64) {
@@ -230,112 +218,142 @@ func (a *PaperAdapter) Capabilities() ledger.AdapterCapabilities {
 	return ledger.AdapterCapabilities{StableTradeID: true, PostOnly: true, QueryClientID: true, AuthoritativeNotFound: true}
 }
 
+// submitLocked: validate/bind -> idempotency check -> passive (post-only) or marketable submission.
 func (a *PaperAdapter) submitLocked(ctx context.Context, o ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
-	o.Instrument = o.Instrument.Clone()
-	if err := ctx.Err(); err != nil {
+	o, err := a.prepareSubmit(ctx, o, client)
+	if err != nil {
 		return ledger.SubmitReceipt{}, err
 	}
+	if receipt, done, err := a.replaySubmit(ctx, o, client); done || err != nil {
+		return receipt, err
+	}
+	if o.PostOnly {
+		return a.submitPassive(o, client)
+	}
+	return a.submitMarketable(o, client)
+}
+
+// prepareSubmit clones/rebinds the instrument and validates the order against the paper account.
+func (a *PaperAdapter) prepareSubmit(ctx context.Context, o ledger.OrderIntent, client string) (ledger.OrderIntent, error) {
+	o.Instrument = o.Instrument.Clone()
+	if err := ctx.Err(); err != nil {
+		return o, err
+	}
 	if err := o.Instrument.Validate(); err != nil {
-		return ledger.SubmitReceipt{}, err
+		return o, err
 	}
 	if o.Instrument.Rules == nil && o.Instrument.RuleBound() {
 		// a journaled or stored intent carries no rule set; a rule-derived one is never matched as plain
 		if a.rebind == nil {
-			return ledger.SubmitReceipt{}, fmt.Errorf("%w: %s", ledger.ErrRulesUnbound, o.Instrument.ID)
+			return o, fmt.Errorf("%w: %s", ledger.ErrRulesUnbound, o.Instrument.ID)
 		}
 		bound, err := a.rebind(o.Instrument)
 		if err != nil {
-			return ledger.SubmitReceipt{}, err
+			return o, err
 		}
 		o.Instrument = bound
 	}
 	if err := o.Instrument.CheckExecutionTime(o.SubmitAtMS); err != nil {
-		return ledger.SubmitReceipt{}, err
+		return o, err
 	}
 	if err := a.archiveSettled(ctx); err != nil {
-		return ledger.SubmitReceipt{}, err
+		return o, err
 	}
 	if _, ok := a.terminalSettlements[store.TerminalID(o.Instrument)]; ok {
-		return ledger.SubmitReceipt{}, errors.New("execution: terminal instrument cannot accept new orders")
+		return o, errors.New("execution: terminal instrument cannot accept new orders")
 	}
 	if o.Instrument.IsOption() {
 		id, _ := (store.OptionExpiry{Instrument: o.Instrument}).Identity()
 		if _, ok := a.optionExpiries[id]; ok {
-			return ledger.SubmitReceipt{}, errors.New("execution: paper option already settled")
+			return o, errors.New("execution: paper option already settled")
 		}
 	}
 	if !ledger.CanonicalID(client) || !ledger.CanonicalID(o.ID) || o.Steps <= 0 || o.Side != ledger.Buy && o.Side != ledger.Sell || o.Limit.IsNegative() || !o.Observation.Price.IsPositive() {
-		return ledger.SubmitReceipt{}, errors.New("execution: invalid paper order")
+		return o, errors.New("execution: invalid paper order")
 	}
 	if !o.Instrument.ShortAllowed() && o.Side == ledger.Sell && o.Steps > a.positions[o.Instrument.ID].steps {
-		return ledger.SubmitReceipt{}, errors.New("execution: short orders are not allowed on spot instrument")
+		return o, errors.New("execution: short orders are not allowed on spot instrument")
 	}
 	if o.SubmitAtMS < o.Observation.AtMS {
-		return ledger.SubmitReceipt{}, errors.New("execution: paper submission clock precedes observable quote")
+		return o, errors.New("execution: paper submission clock precedes observable quote")
 	}
+	return o, nil
+}
+
+// replaySubmit makes submission idempotent: the same client identity with the same payload returns the
+// stored receipt (done); a reused client or order identity is an error.
+func (a *PaperAdapter) replaySubmit(ctx context.Context, o ledger.OrderIntent, client string) (ledger.SubmitReceipt, bool, error) {
 	old := a.orders[a.clients[client]]
 	if old == nil {
 		var err error
 		old, err = a.archivedOrder(ctx, "", client)
 		if err != nil {
-			return ledger.SubmitReceipt{}, err
+			return ledger.SubmitReceipt{}, false, err
 		}
 	}
 	if old != nil {
 		expected, _ := ledger.Payload(old.intent)
 		incoming, _ := ledger.Payload(o)
 		if incoming != expected {
-			return ledger.SubmitReceipt{}, errors.New("execution: paper client identity reused")
+			return ledger.SubmitReceipt{}, false, errors.New("execution: paper client identity reused")
 		}
-		return old.result.Receipt, nil
+		return old.result.Receipt, true, nil
 	}
 	if _, exists := a.orders[o.ID]; exists {
-		return ledger.SubmitReceipt{}, errors.New("execution: paper order identity reused")
+		return ledger.SubmitReceipt{}, false, errors.New("execution: paper order identity reused")
 	}
 	if old, err := a.archivedOrder(ctx, o.ID, ""); err != nil {
-		return ledger.SubmitReceipt{}, err
+		return ledger.SubmitReceipt{}, false, err
 	} else if old != nil {
-		return ledger.SubmitReceipt{}, errors.New("execution: paper order identity reused")
+		return ledger.SubmitReceipt{}, false, errors.New("execution: paper order identity reused")
 	}
-	if o.PostOnly {
-		q := o.Observation
-		if latest, ok := a.quotes[o.Instrument.ID]; ok && latest.AtMS >= q.AtMS && latest.ReceivedMS <= o.SubmitAtMS {
-			q.Bid, q.Ask, q.AtMS, q.ValidUntilMS = latest.Bid, latest.Ask, latest.AtMS, latest.ValidUntilMS
-		}
-		if !o.Limit.IsPositive() || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS > o.SubmitAtMS || q.ValidUntilMS <= o.SubmitAtMS {
-			return ledger.SubmitReceipt{}, errors.New("execution: passive paper order requires a visible bid/ask and positive limit")
-		}
-		_, remainder := o.Limit.QuoRem(o.Instrument.PriceTick, 0)
-		if !remainder.IsZero() {
-			return ledger.SubmitReceipt{}, errors.New("execution: passive paper limit violates tick")
-		}
-		rejected := o.Side == ledger.Buy && o.Limit.GreaterThanOrEqual(q.Ask) || o.Side == ledger.Sell && o.Limit.LessThanOrEqual(q.Bid)
-		result := ledger.QueryResult{Found: true, Authoritative: true, Complete: true, Receipt: ledger.SubmitReceipt{ExchangeID: "paper:" + o.ID, Rejected: rejected}}
-		o.Allocations = append([]ledger.FillAllocation(nil), o.Allocations...)
-		a.orders[o.ID] = &paperOrder{intent: o, client: client, result: result}
-		if !rejected {
-			a.pending[o.ID] = a.orders[o.ID]
-		}
-		a.clients[client] = o.ID
-		return result.Receipt, nil
+	return ledger.SubmitReceipt{}, false, nil
+}
+
+// submitPassive accepts or rejects a post-only order against the visible bid/ask.
+func (a *PaperAdapter) submitPassive(o ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
+	q := o.Observation
+	if latest, ok := a.quotes[o.Instrument.ID]; ok && latest.AtMS >= q.AtMS && latest.ReceivedMS <= o.SubmitAtMS {
+		q.Bid, q.Ask, q.AtMS, q.ValidUntilMS = latest.Bid, latest.Ask, latest.AtMS, latest.ValidUntilMS
 	}
+	if !o.Limit.IsPositive() || !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS > o.SubmitAtMS || q.ValidUntilMS <= o.SubmitAtMS {
+		return ledger.SubmitReceipt{}, errors.New("execution: passive paper order requires a visible bid/ask and positive limit")
+	}
+	_, remainder := o.Limit.QuoRem(o.Instrument.PriceTick, 0)
+	if !remainder.IsZero() {
+		return ledger.SubmitReceipt{}, errors.New("execution: passive paper limit violates tick")
+	}
+	rejected := o.Side == ledger.Buy && o.Limit.GreaterThanOrEqual(q.Ask) || o.Side == ledger.Sell && o.Limit.LessThanOrEqual(q.Bid)
+	result := ledger.QueryResult{Found: true, Authoritative: true, Complete: true, Receipt: ledger.SubmitReceipt{ExchangeID: "paper:" + o.ID, Rejected: rejected}}
+	o.Allocations = append([]ledger.FillAllocation(nil), o.Allocations...)
+	a.orders[o.ID] = &paperOrder{intent: o, client: client, result: result}
+	if !rejected {
+		a.pending[o.ID] = a.orders[o.ID]
+	}
+	a.clients[client] = o.ID
+	return result.Receipt, nil
+}
+
+// paperExecutionPrice is the marketable fill price: the observation (or bid/ask) adjusted by slippage and
+// rounded against the order's side onto the tick grid.
+func paperExecutionPrice(model PaperFillModel, slip dnum.Dec, o ledger.OrderIntent) (dnum.Dec, error) {
 	sign := int64(1)
-	mult := dnum.NewFromInt(1).Add(a.slip)
+	mult := dnum.NewFromInt(1).Add(slip)
 	if o.Side == ledger.Sell {
 		sign = -1
-		mult = dnum.NewFromInt(1).Sub(a.slip)
+		mult = dnum.NewFromInt(1).Sub(slip)
 	}
 	base := o.Observation.Price
-	if a.fillModel == PaperBidAsk || a.fillModel == PaperMidEntryMarketExit && o.ReduceOnly {
+	if model == PaperBidAsk || model == PaperMidEntryMarketExit && o.ReduceOnly {
 		if !o.Observation.Bid.IsPositive() || o.Observation.Ask.LessThan(o.Observation.Bid) {
-			return ledger.SubmitReceipt{}, errors.New("execution: bid/ask paper execution needs explicit valid spread")
+			return dnum.Zero, errors.New("execution: bid/ask paper execution needs explicit valid spread")
 		}
 		if o.Side == ledger.Buy {
 			base = o.Observation.Ask
 		} else {
 			base = o.Observation.Bid
 		}
-	} else if a.fillModel == PaperMidEntryMarketExit {
+	} else if model == PaperMidEntryMarketExit {
 		mult = dnum.NewFromInt(1)
 	}
 	price := base.Mul(mult)
@@ -346,6 +364,19 @@ func (a *PaperAdapter) submitLocked(ctx context.Context, o ledger.OrderIntent, c
 		ticks = ticks.Floor()
 	}
 	price = ticks.Mul(o.Instrument.PriceTick)
+	return price, nil
+}
+
+// submitMarketable fills (or rejects/defers) a non-post-only order at the paper execution price.
+func (a *PaperAdapter) submitMarketable(o ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
+	price, err := paperExecutionPrice(a.fillModel, a.slip, o)
+	if err != nil {
+		return ledger.SubmitReceipt{}, err
+	}
+	sign := int64(1)
+	if o.Side == ledger.Sell {
+		sign = -1
+	}
 	verdict, _ := o.Instrument.GuardFill(o.Side, !o.ReduceOnly, price.InexactFloat64(), a.market[o.Instrument.ID])
 	if verdict == ledger.FillRefused || verdict == ledger.FillDeferred && !o.Limit.IsPositive() {
 		result := ledger.QueryResult{Found: true, Authoritative: true, Complete: true, Receipt: ledger.SubmitReceipt{ExchangeID: "paper:" + o.ID, Rejected: true}}

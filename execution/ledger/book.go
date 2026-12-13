@@ -622,225 +622,303 @@ func (b *Book) ApplyTrade(t Trade) (TradeResult, error) {
 	return res, err
 }
 
+// tradeFlow is the working state of one Book.Trade call shared by its stages.
+type tradeFlow struct {
+	b                     *Book
+	t                     *Trade
+	res                   *TradeResult
+	bi                    *BookInst
+	p                     *Position
+	order                 *BookOrder
+	state                 *rule.FeeState
+	openSide, closeSide   PosSide
+	cp                    *SidePosition
+	closeSteps, openSteps int64
+	cost                  dnum.Dec
+	feeCurrency           string
+	cashDelta             dnum.Dec // settlement currency, before fees
+}
+
+// splitTradeSteps divides a fill into the part that closes the opposite side and the part that opens
+// a new one. Hedged accounts with an explicit open offset never close; offsets from Close up close it all.
+func splitTradeSteps(offset rule.Offset, hedged bool, steps, closeable int64) (closeSteps, openSteps int64) {
+	switch {
+	case offset == rule.OffsetOpen && hedged:
+		return 0, steps
+	case offset >= rule.OffsetClose:
+		return steps, 0
+	default:
+		closeSteps = min(steps, closeable)
+		return closeSteps, steps - closeSteps
+	}
+}
+
+// Trade applies one fill: validate/resolve -> split close/open -> close legs -> open leg -> fees ->
+// cash credit -> order bookkeeping -> journal.
 func (b *Book) Trade(t *Trade, res *TradeResult) error {
-	bi, err := b.inst(t.Instrument)
+	f, err := b.beginTrade(t, res)
 	if err != nil {
 		return err
 	}
+	if f.closeSteps > 0 {
+		if err := f.applyClose(); err != nil {
+			return err
+		}
+	}
+	if f.openSteps > 0 {
+		f.applyOpen()
+	}
+	f.collectFees()
+	settled, unsettled, err := f.settleCash()
+	if err != nil {
+		return err
+	}
+	if err := f.updateOrder(); err != nil {
+		return err
+	}
+	f.journal(settled, unsettled)
+	return nil
+}
+
+// beginTrade validates the fill and resolves the instrument, position, working order and step split.
+func (b *Book) beginTrade(t *Trade, res *TradeResult) (*tradeFlow, error) {
+	bi, err := b.inst(t.Instrument)
+	if err != nil {
+		return nil, err
+	}
 	if t.Steps <= 0 || !t.Price.IsPositive() || t.Side != Buy && t.Side != Sell || t.Cost.IsNegative() || t.Accrued.IsNegative() {
-		return errors.New("execution: invalid trade")
+		return nil, errors.New("execution: invalid trade")
 	}
 	if err := bi.CheckExecutionTime(t.AtMS); err != nil {
-		return err
+		return nil, err
 	}
 	p, err := b.PositionPtr(bi)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if p.Closed {
-		return fmt.Errorf("%w: %s", ErrPositionClosed, bi.ID)
+		return nil, fmt.Errorf("%w: %s", ErrPositionClosed, bi.ID)
 	}
 	if p.Version != bi.Version {
 		if p.Long.Total() != 0 || p.Short.Total() != 0 {
-			return fmt.Errorf("execution: instrument %s changed version with an open position", bi.ID)
+			return nil, fmt.Errorf("execution: instrument %s changed version with an open position", bi.ID)
 		}
 		p.Version, p.Calendar = bi.Version, bi.Calendar
 	}
 	var order *BookOrder
 	if t.OrderID != "" {
 		if order, err = b.orderOf(t.OrderID, true); err != nil {
-			return err
+			return nil, err
 		}
 		if order.Instrument == "" {
 			order.Instrument, order.Side = bi.ID, t.Side
 		} else if order.Instrument != bi.ID || order.Side != t.Side {
-			return errors.New("execution: fill does not match its working order")
+			return nil, errors.New("execution: fill does not match its working order")
 		}
 	}
-	openSide, closeSide := Long, Short
+	f := &tradeFlow{b: b, t: t, res: res, bi: bi, p: p, order: order, openSide: Long, closeSide: Short, cashDelta: dnum.Zero}
 	if t.Side == Sell {
-		openSide, closeSide = Short, Long
+		f.openSide, f.closeSide = Short, Long
 	}
-	cp := p.Side(closeSide)
-	hedged := bi.Hedged()
-	var closeSteps, openSteps int64
-	switch {
-	case t.Offset == rule.OffsetOpen && hedged:
-		openSteps = t.Steps
-	case t.Offset >= rule.OffsetClose:
-		closeSteps = t.Steps
-	default:
-		closeSteps = min(t.Steps, cp.Total())
-		openSteps = t.Steps - closeSteps
+	f.cp = p.Side(f.closeSide)
+	f.closeSteps, f.openSteps = splitTradeSteps(t.Offset, bi.Hedged(), t.Steps, f.cp.Total())
+	if f.closeSteps > f.cp.Total() {
+		return nil, fmt.Errorf("%w: %s", ErrExceedsPosition, bi.ID)
 	}
-	if closeSteps > cp.Total() {
-		return fmt.Errorf("%w: %s", ErrExceedsPosition, bi.ID)
+	if f.openSteps > 0 && f.openSide == Short && !t.Venue && !bi.ShortAllowed() {
+		return nil, rejectRule(bi.ID, rule.NoShort)
 	}
-	if openSteps > 0 && openSide == Short && !t.Venue && !bi.ShortAllowed() {
-		return rejectRule(bi.ID, rule.NoShort)
+	f.cost = t.Cost
+	if f.cost.IsZero() {
+		f.cost = bi.Notional(t.Steps, t.Price)
 	}
-	cost := t.Cost
-	if cost.IsZero() {
-		cost = bi.Notional(t.Steps, t.Price)
-	}
-	var state *rule.FeeState
 	if order != nil {
-		state = &order.FeeState
+		f.state = &order.FeeState
 	}
-	priceF := t.Price.InexactFloat64()
-	feeCurrency := bi.SettlementCurrency
+	f.feeCurrency = bi.SettlementCurrency
 	if t.Fee != nil && t.Fee.Currency != "" {
-		feeCurrency = t.Fee.Currency
+		f.feeCurrency = t.Fee.Currency
 	}
-	cashDelta := dnum.Zero // settlement currency, before fees
-	if closeSteps > 0 {
-		if !t.Venue {
-			frozenOwn := int64(0)
-			if order != nil {
-				frozenOwn = order.FrozenSteps
-			}
-			if closeSteps > cp.Total()-cp.Locked()-(cp.Frozen-frozenOwn) {
-				return fmt.Errorf("%w: %s", ErrNotSellable, bi.ID)
-			}
+	return f, nil
+}
+
+// applyClose consumes the opposite side's buckets leg by leg, realising profit and moving cash.
+func (f *tradeFlow) applyClose() error {
+	b, t, res, bi, p, order, cp := f.b, f.t, f.res, f.bi, f.p, f.order, f.cp
+	closeSteps, closeSide := f.closeSteps, f.closeSide
+	if !t.Venue {
+		frozenOwn := int64(0)
+		if order != nil {
+			frozenOwn = order.FrozenSteps
 		}
-		parts, n, assumed, alt, err := b.closeParts(bi, t, cp, closeSteps, state)
-		if err != nil {
-			return err
-		}
-		res.Assumed = assumed
-		total := cp.Total()
-		costLeft, accruedLeft := PartOf(cost, closeSteps, t.Steps, bi.MoneyScale), PartOf(t.Accrued, closeSteps, t.Steps, bi.MoneyScale)
-		basisAll, accruedAll := PartOf(cp.Cost, closeSteps, total, bi.MoneyScale), PartOf(cp.Accrued, closeSteps, total, bi.MoneyScale)
-		done := int64(0)
-		for k := 0; k < n; k++ {
-			part := &parts[k]
-			done += part.steps
-			// the last part takes the exact remainder so that parts sum to the whole
-			value, basis := costLeft, basisAll
-			accrued, accruedBasis := accruedLeft, accruedAll
-			if done != closeSteps {
-				value, basis = PartOf(costLeft, part.steps, closeSteps, bi.MoneyScale), PartOf(basisAll, part.steps, closeSteps, bi.MoneyScale)
-				accrued, accruedBasis = PartOf(accruedLeft, part.steps, closeSteps, bi.MoneyScale), PartOf(accruedAll, part.steps, closeSteps, bi.MoneyScale)
-				value, basis = dnum.Min(value, costLeft), dnum.Min(basis, basisAll)
-			}
-			costLeft, basisAll = costLeft.Sub(value), basisAll.Sub(basis)
-			accruedLeft, accruedAll = accruedLeft.Sub(accrued), accruedAll.Sub(accruedBasis)
-			realized := bi.Pnl(closeSide == Long, basis, value)
-			cp.Cost, cp.Accrued = cp.Cost.Sub(basis), cp.Accrued.Sub(accruedBasis)
-			cp.Today -= part.today
-			cp.Yesterday -= part.yesterday
-			leg := TradeLeg{Side: closeSide, Offset: part.offset, Steps: part.steps, Today: -part.today, Yesterday: -part.yesterday, Realized: realized, Fee: part.fee}
-			var legCash dnum.Dec
-			if bi.IsCashSettled() {
-				// full value through cash; interest received (paid) is income, not trading profit
-				if closeSide == Long {
-					legCash = value.Add(accrued)
-				} else {
-					legCash = value.Add(accrued).Neg()
-				}
-				p.Income = p.Income.Add(Signed(closeSide == Long, accrued.Sub(accruedBasis)))
-			} else {
-				legCash = realized
-			}
-			cashDelta = cashDelta.Add(legCash)
-			p.Realized = p.Realized.Add(realized)
-			res.Realized = res.Realized.Add(realized)
-			res.Legs[res.N] = leg
-			res.N++
-		}
-		if cp.Total() == 0 {
-			cp.Cost, cp.Accrued, cp.Locks = dnum.Zero, dnum.Zero, nil
-		}
-		if locked := cp.Locked(); locked > cp.Total() { // a venue fill sold locked quantity
-			trimLocks(cp, locked-cp.Total())
-		}
-		if assumed {
-			p.BucketsAssumed = true
-			res.FeeAlt = alt
-		}
-		if order != nil && order.FrozenSteps > 0 {
-			release := min(order.FrozenSteps, closeSteps)
-			order.FrozenSteps -= release
-			cp.Frozen = max(0, cp.Frozen-release)
+		if closeSteps > cp.Total()-cp.Locked()-(cp.Frozen-frozenOwn) {
+			return fmt.Errorf("%w: %s", ErrNotSellable, bi.ID)
 		}
 	}
-	if openSteps > 0 {
-		op := p.Side(openSide)
-		value := cost.Sub(PartOf(cost, closeSteps, t.Steps, bi.MoneyScale))
-		accrued := t.Accrued.Sub(PartOf(t.Accrued, closeSteps, t.Steps, bi.MoneyScale))
-		offset := rule.OffsetNone
-		if bi.usesOffset {
-			offset = rule.OffsetOpen
+	parts, n, assumed, alt, err := b.closeParts(bi, t, cp, closeSteps, f.state)
+	if err != nil {
+		return err
+	}
+	res.Assumed = assumed
+	total := cp.Total()
+	costLeft, accruedLeft := PartOf(f.cost, closeSteps, t.Steps, bi.MoneyScale), PartOf(t.Accrued, closeSteps, t.Steps, bi.MoneyScale)
+	basisAll, accruedAll := PartOf(cp.Cost, closeSteps, total, bi.MoneyScale), PartOf(cp.Accrued, closeSteps, total, bi.MoneyScale)
+	done := int64(0)
+	for k := 0; k < n; k++ {
+		part := &parts[k]
+		done += part.steps
+		// the last part takes the exact remainder so that parts sum to the whole
+		value, basis := costLeft, basisAll
+		accrued, accruedBasis := accruedLeft, accruedAll
+		if done != closeSteps {
+			value, basis = PartOf(costLeft, part.steps, closeSteps, bi.MoneyScale), PartOf(basisAll, part.steps, closeSteps, bi.MoneyScale)
+			accrued, accruedBasis = PartOf(accruedLeft, part.steps, closeSteps, bi.MoneyScale), PartOf(accruedAll, part.steps, closeSteps, bi.MoneyScale)
+			value, basis = dnum.Min(value, costLeft), dnum.Min(basis, basisAll)
 		}
-		leg := TradeLeg{Side: openSide, Offset: rule.OffsetOpen, Steps: openSteps, Today: openSteps}
-		if t.Fee == nil && bi.Rules != nil {
-			leg.Fee = b.ruleFee(bi, t.Side, offset, t.Maker, priceF, openSteps, t.AtMS, state)
-		}
-		op.Today += openSteps
-		op.Cost, op.Accrued = op.Cost.Add(value), op.Accrued.Add(accrued)
-		if bi.lockDays > 0 {
-			if n := len(op.Locks); n > 0 && op.Locks[n-1].Days == bi.lockDays {
-				op.Locks[n-1].Steps += openSteps
-			} else {
-				op.Locks = append(op.Locks, LockTranche{Steps: openSteps, Days: bi.lockDays})
-			}
-		}
+		costLeft, basisAll = costLeft.Sub(value), basisAll.Sub(basis)
+		accruedLeft, accruedAll = accruedLeft.Sub(accrued), accruedAll.Sub(accruedBasis)
+		realized := bi.Pnl(closeSide == Long, basis, value)
+		cp.Cost, cp.Accrued = cp.Cost.Sub(basis), cp.Accrued.Sub(accruedBasis)
+		cp.Today -= part.today
+		cp.Yesterday -= part.yesterday
+		leg := TradeLeg{Side: closeSide, Offset: part.offset, Steps: part.steps, Today: -part.today, Yesterday: -part.yesterday, Realized: realized, Fee: part.fee}
+		var legCash dnum.Dec
 		if bi.IsCashSettled() {
-			if openSide == Long {
-				cashDelta = cashDelta.Sub(value).Sub(accrued)
+			// full value through cash; interest received (paid) is income, not trading profit
+			if closeSide == Long {
+				legCash = value.Add(accrued)
 			} else {
-				cashDelta = cashDelta.Add(value).Add(accrued)
+				legCash = value.Add(accrued).Neg()
 			}
+			p.Income = p.Income.Add(Signed(closeSide == Long, accrued.Sub(accruedBasis)))
+		} else {
+			legCash = realized
 		}
+		f.cashDelta = f.cashDelta.Add(legCash)
+		p.Realized = p.Realized.Add(realized)
+		res.Realized = res.Realized.Add(realized)
 		res.Legs[res.N] = leg
 		res.N++
 	}
-	// fees: venue-reported totals go to the first leg, rule fees were computed per leg
-	if t.Fee != nil {
-		res.Legs[0].Fee = *t.Fee
-		res.Legs[0].Fee.Currency = feeCurrency
+	if cp.Total() == 0 {
+		cp.Cost, cp.Accrued, cp.Locks = dnum.Zero, dnum.Zero, nil
 	}
-	for k := 0; k < res.N; k++ {
-		if f := &res.Legs[k].Fee; !f.Total.IsZero() || f.Currency != "" {
-			if f.Currency != "" {
-				feeCurrency = f.Currency
-			}
-			res.Fee.merge(*f)
+	if locked := cp.Locked(); locked > cp.Total() { // a venue fill sold locked quantity
+		trimLocks(cp, locked-cp.Total())
+	}
+	if assumed {
+		p.BucketsAssumed = true
+		res.FeeAlt = alt
+	}
+	if order != nil && order.FrozenSteps > 0 {
+		release := min(order.FrozenSteps, closeSteps)
+		order.FrozenSteps -= release
+		cp.Frozen = max(0, cp.Frozen-release)
+	}
+	return nil
+}
+
+// applyOpen adds the opening leg to the same-direction side.
+func (f *tradeFlow) applyOpen() {
+	b, t, res, bi := f.b, f.t, f.res, f.bi
+	openSteps, openSide := f.openSteps, f.openSide
+	op := f.p.Side(openSide)
+	value := f.cost.Sub(PartOf(f.cost, f.closeSteps, t.Steps, bi.MoneyScale))
+	accrued := t.Accrued.Sub(PartOf(t.Accrued, f.closeSteps, t.Steps, bi.MoneyScale))
+	offset := rule.OffsetNone
+	if bi.usesOffset {
+		offset = rule.OffsetOpen
+	}
+	leg := TradeLeg{Side: openSide, Offset: rule.OffsetOpen, Steps: openSteps, Today: openSteps}
+	if t.Fee == nil && bi.Rules != nil {
+		leg.Fee = b.ruleFee(bi, t.Side, offset, t.Maker, t.Price.InexactFloat64(), openSteps, t.AtMS, f.state)
+	}
+	op.Today += openSteps
+	op.Cost, op.Accrued = op.Cost.Add(value), op.Accrued.Add(accrued)
+	if bi.lockDays > 0 {
+		if n := len(op.Locks); n > 0 && op.Locks[n-1].Days == bi.lockDays {
+			op.Locks[n-1].Steps += openSteps
+		} else {
+			op.Locks = append(op.Locks, LockTranche{Steps: openSteps, Days: bi.lockDays})
 		}
 	}
-	res.Fee.Currency = feeCurrency
-	if feeCurrency == bi.SettlementCurrency {
-		cashDelta = cashDelta.Sub(res.Fee.Total)
-		p.Fees = p.Fees.Add(res.Fee.Total)
+	if bi.IsCashSettled() {
+		if openSide == Long {
+			f.cashDelta = f.cashDelta.Sub(value).Sub(accrued)
+		} else {
+			f.cashDelta = f.cashDelta.Add(value).Add(accrued)
+		}
+	}
+	res.Legs[res.N] = leg
+	res.N++
+}
+
+// collectFees merges the per-leg fees into res.Fee: venue-reported totals go to the first leg,
+// rule fees were computed per leg.
+func (f *tradeFlow) collectFees() {
+	t, res := f.t, f.res
+	if t.Fee != nil {
+		res.Legs[0].Fee = *t.Fee
+		res.Legs[0].Fee.Currency = f.feeCurrency
+	}
+	for k := 0; k < res.N; k++ {
+		if fee := &res.Legs[k].Fee; !fee.Total.IsZero() || fee.Currency != "" {
+			if fee.Currency != "" {
+				f.feeCurrency = fee.Currency
+			}
+			res.Fee.merge(*fee)
+		}
+	}
+	res.Fee.Currency = f.feeCurrency
+}
+
+// settleCash charges fees (to the position or to their own currency) and credits the cash movement.
+func (f *tradeFlow) settleCash() (settled, unsettled dnum.Dec, err error) {
+	b, bi, res := f.b, f.bi, f.res
+	if f.feeCurrency == bi.SettlementCurrency {
+		f.cashDelta = f.cashDelta.Sub(res.Fee.Total)
+		f.p.Fees = f.p.Fees.Add(res.Fee.Total)
 	} else if !res.Fee.Total.IsZero() {
-		if _, _, err := b.Credit(feeCurrency, res.Fee.Total.Neg(), 0, ""); err != nil {
-			return err
+		if _, _, err := b.Credit(f.feeCurrency, res.Fee.Total.Neg(), 0, ""); err != nil {
+			return settled, unsettled, err
 		}
 	}
 	days := 0
 	if bi.IsSpot() {
 		days = bi.settle.CashDays
 	}
-	settled, unsettled, err := b.Credit(bi.SettlementCurrency, cashDelta, days, bi.Calendar)
+	settled, unsettled, err = b.Credit(bi.SettlementCurrency, f.cashDelta, days, bi.Calendar)
 	if err != nil {
-		return err
+		return settled, unsettled, err
 	}
-	res.Cash, res.Unsettled = cashDelta, unsettled
-	if order != nil {
-		order.Filled += t.Steps
-		order.Fees.merge(res.Fee)
-		order.Fees.Currency = feeCurrency
-		if order.FrozenCash.IsPositive() && openSteps > 0 {
-			release := order.FrozenCash
-			if left := order.Steps - (order.Filled - t.Steps); order.Steps > 0 && left > t.Steps {
-				release = PartOf(order.FrozenCash, t.Steps, left, b.scale(order.Currency))
-			}
-			if err := b.unfreezeCash(order, release); err != nil {
-				return err
-			}
+	res.Cash, res.Unsettled = f.cashDelta, unsettled
+	return settled, unsettled, nil
+}
+
+// updateOrder records the fill on its working order and releases the frozen cash it used.
+func (f *tradeFlow) updateOrder() error {
+	order, t, b := f.order, f.t, f.b
+	if order == nil {
+		return nil
+	}
+	order.Filled += t.Steps
+	order.Fees.merge(f.res.Fee)
+	order.Fees.Currency = f.feeCurrency
+	if order.FrozenCash.IsPositive() && f.openSteps > 0 {
+		release := order.FrozenCash
+		if left := order.Steps - (order.Filled - t.Steps); order.Steps > 0 && left > t.Steps {
+			release = PartOf(order.FrozenCash, t.Steps, left, b.scale(order.Currency))
+		}
+		if err := b.unfreezeCash(order, release); err != nil {
+			return err
 		}
 	}
-	// journal: one entry per leg; cash is carried by the last one
+	return nil
+}
+
+// journal emits one entry per leg; cash is carried by the last one.
+func (f *tradeFlow) journal(settled, unsettled dnum.Dec) {
+	res, t, bi, b := f.res, f.t, f.bi, f.b
 	for k := 0; k < res.N && b.journaling(); k++ {
 		leg := &res.Legs[k]
 		delta := leg.Steps
@@ -851,7 +929,7 @@ func (b *Book) Trade(t *Trade, res *TradeResult) error {
 			Price: t.Price, Currency: bi.SettlementCurrency, Realized: leg.Realized}
 		if !leg.Fee.Total.IsZero() {
 			fee := leg.Fee
-			fee.Currency = feeCurrency
+			fee.Currency = f.feeCurrency
 			e.Fee = &fee
 		}
 		if k == res.N-1 {
@@ -863,7 +941,6 @@ func (b *Book) Trade(t *Trade, res *TradeResult) error {
 		}
 		b.Emit(e)
 	}
-	return nil
 }
 
 func Signed(positive bool, v dnum.Dec) dnum.Dec {

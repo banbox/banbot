@@ -6,13 +6,14 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	storepkg "github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/testkit"
 )
 
 func TestSharedPriorEmptyCanceledEntryRemainsHistoryNotExecutableIntent(t *testing.T) {
 	ctx := context.Background()
-	store, err := storepkg.NewMemoryStore(ledger.AccountKey{VenueSessionIdentity: "canceled-upgrade", Account: "default", SettlementDomain: "USD"})
+	store, err := testkit.NewMemoryStore(ledger.AccountKey{VenueSessionIdentity: "canceled-upgrade", Account: "default", SettlementDomain: "USD"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +37,7 @@ func TestSharedPriorEmptyCanceledEntryRemainsHistoryNotExecutableIntent(t *testi
 	if err != nil || len(definitions) != 0 || state.Orders["ts/1"] == nil || state.Orders["ts/1"].Entry.QuantitySteps != 0 {
 		t.Fatal("inert legacy history became executable or was rewritten", definitions, state.Orders, err)
 	}
-	if _, err := storepkg.PendingBookCheckpoint(definitions); err != nil {
+	if _, err := account.PendingBookCheckpoint(definitions); err != nil {
 		t.Fatal("inert history blocked account registry upgrade", err)
 	}
 	state.Orders["ts/1"].Canceled = false

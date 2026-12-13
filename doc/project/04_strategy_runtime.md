@@ -49,12 +49,13 @@
 | `strat/engine/batch_rebalance.go` | `RebalanceBatchWeights`、`InverseVolWeights`：`OnBatchJobs` 跨品种目标名义权重两阶段调仓器（先平/减释放保证金、后按金额降序开/补仓并附带个币止损止盈）与 `NATR` 波动率倒数风险平价配权 |
 | `strat/engine/goods.go` | 品种周期评分（`State.CalcPairTfScores`、`calcKlineScore`）与 policy 品种组（`State.RelayPolicyGroups`） |
 | `strat/output_state.go` | 策略文本输出缓冲（`WriteOutput` 的 Snapshot/Drain）。带日期的输出从策略时钟取时，按运行时展示时区格式化。 |
-| `runtime/runtime.go` | `Process`、`Options`、`Runtime`、`NewProcess`/`NewRuntime`、`Stop`/`Close`/`Join`、`OnClose`/`OnCloseWait`、`EnterCallback`/`LeaveCallback`、`BizDeps`/`DataDeps`（直接用 Runtime 的 `*rtenv.Env` 构造 biz/data 依赖） |
-| `runtime/exec.go` | `Exec` 接口与 `sharedExec`/`hubExec` 实现（`localExec` 在 `local_exec.go`）：`validateExecOptions` 校验选项组合，`composeExec` 取得 owner/共享账户/风控与报价注册并返回唯一的 `Exec`；`Exec.binding()` 给出 biz 的 `ExecBinding` |
+| `runtime/runtime_build.go` | `Process.NewRuntime` 的构造阶段：`runtimeBuild`（resolveOptions → `resolveStorageNamespace` → `initSIDRegistry` → `resolvePairs` → `coreOptions`/core.State → `symbolCatalog` → `acquireScheduler` → `resolveRuntimeAccounts` → `assemble` → `bindLegacy` → `composeExec` → `register`），失败时 `cleanup` 释放已取得的共享依赖 |
+| `runtime/runtime.go` | `Process`、`Options`、`Runtime`、`NewProcess`、`Stop`/`Close`/`Join`、`OnClose`/`OnCloseWait`、`EnterCallback`/`LeaveCallback`、`BizDeps`/`DataDeps`（直接用 Runtime 的 `*rtenv.Env` 构造 biz/data 依赖） |
+| `runtime/exec.go` | `Exec` 接口与 `sharedExec`/`hubExec` 实现（`localExec` 在 `local_exec.go`）：`validateExecOptions` 依次调用 `validateHubBridgeOptions/validateHubMarketDataOptions/validateLegacyExecOptions/validateSharedBridgeOptions/validateOwnerFoundationOptions` 校验选项组合，`composeExec` 取得 owner/共享账户/风控与报价注册并返回唯一的 `Exec`；`Exec.binding()` 给出 biz 的 `ExecBinding` |
 | `runtime/lifecycle.go` | `lifecycle` 值类型：关闭相位 `closePhase`、停止所有权、`OnCloseWait` 等待者、调度器停止记录、回调租约计数；`Runtime` 只做状态转移要求的副作用（取消、停调度器、重置状态） |
 | `runtime/shared_account.go` | `Process.BorrowAccount`、共享账户 `acquireSharedAccount`/`closeSharedAccounts` |
 | `runtime/time_series_live.go` | `InstallTimeSeriesLive`：TS 实时订阅安装、`EnvironmentEnded` 回调 |
-| `runtime/ts_jobs.go` | `BindFactorLegacyJobs`：把 TS Job 绑定到 Runtime 的 StratJob 注册表与 Trader（需 `Exec.bridge()` 非空） |
+| `runtime/ts_jobs.go` | `BindFactorLegacyJobs`：把 TS Job 绑定到 Runtime 的 StratJob 注册表与 Trader（需 `Exec.bridge()` 非空）；阶段为 `checkLegacyJob`、`expandLegacyJobSubs`、`registerLegacyJobSubs`、`activateLegacyManager` |
 | `runtime/live_hooks.go` | execution 路径上原 `LiveShell` 在 `trader.Trader` 周围承担的职责：批量回调触发、策略停机钩子、`strat_perf` 加载、实盘序列观察者 `SetSeriesObserver`；状态按 `Runtime` 存入注册表，由停止钩子释放 |
 | `runtime/perf_update.go` | execution 路径的 `strat_perf` 逐单得分：`Runtime.observeClosedOrder`（由 `OrderNotifyCallback` 在每次成交回调中调用）把已完全平仓的订单克隆入容量 256 的队列，单 worker 维护每 job（策略+品种+周期）的内存环（容量 `max_od_num`，非正时 1000），按 lot 键去重，再对私有 `OrderState` 调用未改动的 `strat.CalcJobScores`；首次处理某 job 时从订单库已归档行预载（仅 Hub 路径有归档）；实盘模式下每次计算后 `DumpPerfs` 写 `strat_perfs.yml`；该 job 未启用 `strat_perf` 时不创建 tracker/goroutine/环，也不读库；队列满则丢弃并告警；按 `Runtime` 存入注册表，由停止钩子释放 |
 | `runtime/order_notify.go` | `Notifier`：execution 路径通知的异步前端（容量 256 的队列，满则丢弃，单 worker 独占对 rpc `Session` 的调用）、`OrderNotifyCallback`、`ExcNotifyCore`、`NotifyStarted`/`NotifyShutdown` |
@@ -247,7 +248,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 - execution 路径（`BindFactorLegacyJobs` 绑定的 Runtime）的策略停机钩子由 `runtime/live_hooks.go:bindLiveHooks` 以 `OnCloseWait` 注册一次：`runStrategyShutdown` 先等回调租约（此时 provider 已不再投递行情），再调用 `State.ExitJobs`（逐 Job `OnShutDown`、退订 WS，再逐策略 `OnStratExit`），早于 `Strategies.Reset`。
 
-### 9. Runtime 构造（`runtime/runtime.go:614 Process.NewRuntime`）
+### 9. Runtime 构造（`runtime/runtime_build.go` `Process.NewRuntime`）
 1. `beginRuntimeConstruction`（与 `Process.Close` 互斥）→ 校验 `Options`（Hub/Shared/Legacy 组合规则；`validateRuntimeMarkets` 要求每个场所会话的适配器给出非空 id 且与场所 id 一致）。
 2. 确定存储 namespace（`runtimeStorageNamespace`）、SID registry（`initSIDRegistryOwned`，仅在 `Database.SIDRegistryURL` 配置时）、`initSymbolAllocator`（按 namespace 复用 `SIDAllocator`）。
 3. 构造 `core.State`、`btime.ClockState`、`catalog.Catalog`（`NewCatalogWithAllocatorForVenue`、`BindStorage`、`BindExSymbolRecoveryDir`；有市场时 `BindMarkets(opts.Markets)`）、`scheduler`（`claimScheduler`）；`core.State.Markets = opts.Markets.Refs()`。未显式给出 `Options.Pairs` 时活动品种取配置 `pairs` 的原始写法，待 `SyncMarkets` 解析后重新发布。

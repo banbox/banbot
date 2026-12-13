@@ -14,7 +14,6 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/marketstate"
@@ -226,9 +225,7 @@ func (h *Dashboard) readExecutionStatusWithContext(ctx context.Context, account 
 			}
 		}
 	}
-	if hub, ok := ledger.Hub.(interface {
-		RecoveryStatuses(context.Context) ([]hub.HubRecoveryStatus, error)
-	}); ok {
+	if hub, ok := ledger.Hub.(accountpkg.RecoveryReporter); ok {
 		if rows, err := hub.RecoveryStatuses(ctx); err == nil {
 			for _, row := range rows {
 				if row.Account == ledger.Account {

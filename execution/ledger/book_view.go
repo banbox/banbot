@@ -261,6 +261,20 @@ type OrderPlan struct {
 	BucketsKnown bool
 }
 
+type orderCheck struct {
+	b     *Book
+	bi    *BookInst
+	req   OrderRequest
+	rs    *rule.RuleSet
+	side  rule.Side
+	price float64
+	plan  OrderPlan
+}
+
+func (c *orderCheck) reject(why rule.Reason) (OrderPlan, error) {
+	return OrderPlan{}, rejectRule(c.bi.ID, why)
+}
+
 // CheckOrder validates an order against the instrument's rule set and the ledger's position and cash, and
 // returns what to send. A refusal is an *OrderRejection with a stable code.
 //
@@ -269,104 +283,123 @@ type OrderPlan struct {
 // (T+N locks and quantity reserved by other working orders excluded), odd-lot rounding, and the split into
 // close-today / close-yesterday legs.
 func (b *Book) CheckOrder(req OrderRequest) (OrderPlan, error) {
-	var plan OrderPlan
+	c, err := b.beginOrderCheck(req)
+	if err != nil {
+		return OrderPlan{}, err
+	}
+	if req.Reduce {
+		return c.planReduce()
+	}
+	return c.planOpen()
+}
+
+// beginOrderCheck validates the request shape, status/session and rounds the limit price.
+func (b *Book) beginOrderCheck(req OrderRequest) (*orderCheck, error) {
 	bi, ok := b.Insts[req.Instrument]
 	if !ok {
-		return plan, &OrderRejection{Instrument: req.Instrument, Code: RejectUnknownInstrument}
+		return nil, &OrderRejection{Instrument: req.Instrument, Code: RejectUnknownInstrument}
 	}
-	reject := func(why rule.Reason) (OrderPlan, error) { return OrderPlan{}, rejectRule(bi.ID, why) }
+	c := &orderCheck{b: b, bi: bi, req: req}
 	if req.Side != Buy && req.Side != Sell || !(req.Qty > 0) || math.IsInf(req.Qty, 0) || req.Price < 0 || math.IsNaN(req.Price) {
-		return reject(rule.BadInput)
+		return nil, rejectRule(bi.ID, rule.BadInput)
 	}
 	if p := b.Pos[bi.ID]; p != nil && p.Closed {
-		return plan, &OrderRejection{Instrument: bi.ID, Code: RejectPositionClosed}
+		return nil, &OrderRejection{Instrument: bi.ID, Code: RejectPositionClosed}
 	}
-	side := rule.Buy
+	c.side = rule.Buy
 	if req.Side == Sell {
-		side = rule.Sell
+		c.side = rule.Sell
 	}
-	price := req.Price
-	if price == 0 {
-		price = req.RefPrice
+	c.price = req.Price
+	if c.price == 0 {
+		c.price = req.RefPrice
 	}
-	plan.Currency = bi.SettlementCurrency
-	plan.BucketsKnown = true
-	rs := bi.rulesAtTime(cmp.Or(req.AtMS, b.atMS))
+	c.plan.Currency = bi.SettlementCurrency
+	c.plan.BucketsKnown = true
+	c.rs = bi.rulesAtTime(cmp.Or(req.AtMS, b.atMS))
 	if why := rule.StatusReason(req.Status, !req.Reduce); why != rule.OK {
-		return reject(why)
+		return nil, rejectRule(bi.ID, why)
 	}
-	if rs != nil && req.Session != "" && rs.SessionMode(req.Session) == rule.SessionClosed {
-		return plan, &OrderRejection{Instrument: bi.ID, Code: RejectSessionClosed}
+	if c.rs != nil && req.Session != "" && c.rs.SessionMode(req.Session) == rule.SessionClosed {
+		return nil, &OrderRejection{Instrument: bi.ID, Code: RejectSessionClosed}
 	}
 	if req.Price > 0 {
 		rounded := req.Price
-		if rs != nil {
+		if c.rs != nil {
 			var why rule.Reason
-			if rounded, why = rs.RoundPrice(req.Price, side); why != rule.OK {
-				return reject(why)
+			if rounded, why = c.rs.RoundPrice(req.Price, c.side); why != rule.OK {
+				return nil, rejectRule(bi.ID, why)
 			}
 		}
-		plan.Price = dnum.NewFromFloat(rounded)
-		if rs == nil {
-			if _, rem := plan.Price.QuoRem(bi.PriceTick, 0); !rem.IsZero() {
-				return plan, &OrderRejection{Instrument: bi.ID, Code: RejectPriceOffTick}
+		c.plan.Price = dnum.NewFromFloat(rounded)
+		if c.rs == nil {
+			if _, rem := c.plan.Price.QuoRem(bi.PriceTick, 0); !rem.IsZero() {
+				return nil, &OrderRejection{Instrument: bi.ID, Code: RejectPriceOffTick}
 			}
 		}
-		price = rounded
+		c.price = rounded
 	}
-	if req.Reduce {
-		closeSide := Long
-		if req.Side == Buy {
-			closeSide = Short
-		}
-		var sp SidePosition
-		if p := b.Pos[bi.ID]; p != nil {
-			sp = *p.Side(closeSide)
-		}
-		sellable := sp.Sellable()
-		qty := math.Min(req.Qty, bi.Quantity(sellable))
-		if rs != nil {
-			if why := rs.CanClose(req.Qty, bi.Quantity(sellable)); why != rule.OK && why != rule.ExceedsSellable {
-				return reject(why)
-			}
-			var why rule.Reason
-			if qty, why = rs.RoundQty(false, req.Qty, bi.Quantity(sellable)); why != rule.OK {
-				return reject(why)
-			}
-		} else if sellable == 0 {
-			return reject(rule.NotSellable)
-		}
-		steps, ok := bi.StepsOf(qty)
-		if !ok || steps <= 0 {
-			if steps, ok = bi.StepsOf(math.Floor(qty/bi.stepF+1e-9) * bi.stepF); !ok || steps <= 0 {
-				return reject(rule.BelowLot)
-			}
-		}
-		plan.Steps, plan.Qty = steps, bi.Quantity(steps)
-		if rs == nil {
-			plan.Legs[0], plan.N = OrderLeg{Bucket: rule.OffsetClose, Steps: steps}, 1
-			return plan, nil
-		}
-		// locked and reserved quantity is not closable: take it out of today's bucket first (it was
-		// bought last), then out of yesterday's
-		blocked := sp.Total() - sellable
-		today := max(0, sp.Today-blocked)
-		yesterday := sp.Yesterday - max(0, blocked-sp.Today)
-		legs, n, why := rs.SplitClose(plan.Qty, bi.Quantity(today), bi.Quantity(yesterday))
-		if why != rule.OK {
+	return c, nil
+}
+
+// planReduce sizes a reducing order against the sellable quantity and splits it into close legs.
+func (c *orderCheck) planReduce() (OrderPlan, error) {
+	b, bi, req, rs, plan, reject := c.b, c.bi, c.req, c.rs, c.plan, c.reject
+	closeSide := Long
+	if req.Side == Buy {
+		closeSide = Short
+	}
+	var sp SidePosition
+	if p := b.Pos[bi.ID]; p != nil {
+		sp = *p.Side(closeSide)
+	}
+	sellable := sp.Sellable()
+	qty := math.Min(req.Qty, bi.Quantity(sellable))
+	if rs != nil {
+		if why := rs.CanClose(req.Qty, bi.Quantity(sellable)); why != rule.OK && why != rule.ExceedsSellable {
 			return reject(why)
 		}
-		for i := 0; i < n; i++ {
-			legSteps, ok := bi.StepsOf(legs[i].Qty)
-			if !ok {
-				return reject(rule.BadInput)
-			}
-			plan.Legs[i] = OrderLeg{Send: legs[i].Send, Bucket: legs[i].Offset, Steps: legSteps}
+		var why rule.Reason
+		if qty, why = rs.RoundQty(false, req.Qty, bi.Quantity(sellable)); why != rule.OK {
+			return reject(why)
 		}
-		plan.N, plan.BucketsKnown = n, rs.CoverKnown()
+	} else if sellable == 0 {
+		return reject(rule.NotSellable)
+	}
+	steps, ok := bi.StepsOf(qty)
+	if !ok || steps <= 0 {
+		if steps, ok = bi.StepsOf(math.Floor(qty/bi.stepF+1e-9) * bi.stepF); !ok || steps <= 0 {
+			return reject(rule.BelowLot)
+		}
+	}
+	plan.Steps, plan.Qty = steps, bi.Quantity(steps)
+	if rs == nil {
+		plan.Legs[0], plan.N = OrderLeg{Bucket: rule.OffsetClose, Steps: steps}, 1
 		return plan, nil
 	}
-	// opening order
+	// locked and reserved quantity is not closable: take it out of today's bucket first (it was
+	// bought last), then out of yesterday's
+	blocked := sp.Total() - sellable
+	today := max(0, sp.Today-blocked)
+	yesterday := sp.Yesterday - max(0, blocked-sp.Today)
+	legs, n, why := rs.SplitClose(plan.Qty, bi.Quantity(today), bi.Quantity(yesterday))
+	if why != rule.OK {
+		return reject(why)
+	}
+	for i := 0; i < n; i++ {
+		legSteps, ok := bi.StepsOf(legs[i].Qty)
+		if !ok {
+			return reject(rule.BadInput)
+		}
+		plan.Legs[i] = OrderLeg{Send: legs[i].Send, Bucket: legs[i].Offset, Steps: legSteps}
+	}
+	plan.N, plan.BucketsKnown = n, rs.CoverKnown()
+	return plan, nil
+}
+
+// planOpen sizes an opening order: expiry, lot/min-quantity rounding, option margin and buying power.
+func (c *orderCheck) planOpen() (OrderPlan, error) {
+	b, bi, req, rs, plan, reject, side, price := c.b, c.bi, c.req, c.rs, c.plan, c.reject, c.side, c.price
 	if bi.IsDated() && bi.ExpiryMS > 0 && b.atMS >= bi.ExpiryMS || bi.IsOption() && bi.Option != nil && b.atMS >= bi.Option.ExpiryMS ||
 		bi.Bond != nil && b.atMS >= bi.Bond.MaturityAtMS() {
 		return plan, &OrderRejection{Instrument: bi.ID, Code: RejectExpired}

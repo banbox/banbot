@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banexg"
 )
 
@@ -22,8 +22,8 @@ type FundingSnapshot struct {
 	Rows        []banexg.FundingCash `json:"rows"`
 }
 type FundingLedgerSnapshot struct {
-	Account ledger.AccountKey      `json:"account"`
-	Events  []store.CommittedEvent `json:"events"`
+	Account ledger.AccountKey        `json:"account"`
+	Events  []account.CommittedEvent `json:"events"`
 }
 type FundingConflict struct {
 	ID     string `json:"id"`
@@ -49,12 +49,12 @@ func AuditFunding(venue FundingSnapshot, ledger FundingLedgerSnapshot) (FundingR
 	if venue.Account != ledger.Account || venue.StartMS < 0 || venue.StopMS <= venue.StartMS {
 		return report, fmt.Errorf("audit: funding account/window mismatch")
 	}
-	booked := map[string]store.FundingSettlement{}
+	booked := map[string]account.FundingSettlement{}
 	for _, event := range ledger.Events {
 		if event.Kind != "Funding" {
 			continue
 		}
-		var funding store.FundingSettlement
+		var funding account.FundingSettlement
 		if err := json.Unmarshal(event.Payload, &funding); err != nil {
 			return report, err
 		}

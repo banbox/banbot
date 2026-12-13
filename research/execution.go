@@ -40,54 +40,32 @@ type ExecutionEvidence struct {
 	PhysicalTimeframes map[string]int `json:"physical_timeframes"`
 }
 
+// signalID keys an accepted entry signal by symbol/strategy/account/direction/order.
+type signalID struct {
+	symbol, strategy, account, direction string
+	order                                string
+}
+
+func signalKey(e signalEvent, id string) signalID {
+	return signalID{e.Symbol, e.Strategy, e.Account, e.Direction, id}
+}
+
+// execution cross-checks each recorded fill against its entry signal and the physical bar range:
+// saved evidence -> symbol IDs -> accepted entries -> per-fill checks.
 func (r *Run) execution(ctx context.Context, rec TrialRecord, trial auditedTrial, source BarSource) (*ExecutionEvidence, error) {
 	result := &ExecutionEvidence{SchemaVersion: 2, Trial: rec.ID, SignalsSHA: trial.audit.SignalsSHA, Bars: []ExecutionBar{}, PhysicalTimeframes: make(map[string]int)}
 	index := make(map[BarKey]*ExecutionBar)
 	if source == nil {
-		var saved ExecutionEvidence
-		if err := r.readJSON("execution-evidence.json", &saved); err == nil {
-			if saved.SchemaVersion != 2 || saved.Trial != rec.ID || saved.SignalsSHA != trial.audit.SignalsSHA {
-				return nil, fmt.Errorf("execution evidence is stale")
-			}
-			for _, bar := range saved.Bars {
-				if index[bar.BarKey] != nil {
-					return nil, fmt.Errorf("duplicate execution evidence bar")
-				}
-				index[bar.BarKey] = &bar
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+		var err error
+		if index, err = r.savedExecutionBars(rec, trial); err != nil {
 			return nil, err
 		}
 	}
-	sids := make(map[string]int64)
-	if pos, ok := trial.columns["sid"]; ok {
-		for _, row := range trial.orders {
-			sid, err := strconv.ParseInt(row[pos], 10, 64)
-			sym := row[trial.columns["symbol"]]
-			if err != nil || sid <= 0 || (sids[sym] != 0 && sids[sym] != sid) {
-				return nil, fmt.Errorf("invalid symbol ID in execution evidence")
-			}
-			sids[sym] = sid
-		}
+	sids, err := executionSymbolIDs(trial)
+	if err != nil {
+		return nil, err
 	}
-	type signalID struct {
-		symbol, strategy, account, direction string
-		order                                string
-	}
-	signalKey := func(e signalEvent, id string) signalID {
-		return signalID{e.Symbol, e.Strategy, e.Account, e.Direction, id}
-	}
-	entries := make(map[signalID]int64)
-	for _, event := range trial.events {
-		if event.Kind == "signal" && event.Action == "entry" && event.Status == "accepted" {
-			for _, id := range event.OrderIDs {
-				k := signalKey(event, id)
-				if entries[k] == 0 || event.At < entries[k] {
-					entries[k] = event.At
-				}
-			}
-		}
-	}
+	entries := acceptedEntries(trial.events)
 	used := make(map[BarKey]bool)
 	for _, event := range trial.events {
 		if event.Kind != "fill" {
@@ -119,48 +97,8 @@ func (r *Run) execution(ctx context.Context, rec TrialRecord, trial auditedTrial
 		}
 		check := false
 		if sid := sids[event.Symbol]; sid > 0 {
-			for _, tf := range []string{"1m", "5m", "15m", "1h"} {
-				seconds, _ := utils.TFToSecSafe(tf)
-				step := int64(seconds) * 1000
-				key := BarKey{sid, event.At / step * step, tf}
-				bar, found := index[key]
-				if !found && source != nil {
-					var err error
-					bar, err = source(ctx, key, step)
-					if err != nil {
-						return nil, err
-					}
-					index[key] = bar
-				}
-				if bar == nil {
-					continue
-				}
-				if bar.BarKey != key || !finite(bar.Low) || !finite(bar.High) || bar.Low <= 0 || bar.High < bar.Low {
-					return nil, fmt.Errorf("invalid execution evidence bar")
-				}
-				if !used[key] {
-					used[key] = true
-					result.Bars = append(result.Bars, *bar)
-				}
-				low, high := bar.Low, bar.High
-				if (event.Action == "entry") == (event.Direction == "long") {
-					high *= 1 + trial.audit.Slippage/10000
-				} else {
-					low *= 1 - trial.audit.Slippage/10000
-				}
-				if !finite(event.Price) || event.Price < low-1e-8 || event.Price > high+1e-8 {
-					result.OutsideRange++
-				}
-				eventSeconds, err := utils.TFToSecSafe(event.Timeframe)
-				if err != nil {
-					return nil, err
-				}
-				if tf != "1m" && seconds >= eventSeconds {
-					result.Coarse++
-				}
-				result.PhysicalTimeframes[tf]++
-				check = true
-				break
+			if check, err = matchFillBar(ctx, event, sid, trial.audit.Slippage, index, used, source, result); err != nil {
+				return nil, err
 			}
 		}
 		if !check {
@@ -171,6 +109,114 @@ func (r *Run) execution(ctx context.Context, rec TrialRecord, trial auditedTrial
 		return nil, fmt.Errorf("execution evidence contains unreferenced bars")
 	}
 	return result, nil
+}
+
+// savedExecutionBars loads the persisted evidence bars (none when the file does not exist yet).
+func (r *Run) savedExecutionBars(rec TrialRecord, trial auditedTrial) (map[BarKey]*ExecutionBar, error) {
+	index := make(map[BarKey]*ExecutionBar)
+	var saved ExecutionEvidence
+	if err := r.readJSON("execution-evidence.json", &saved); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return index, nil
+		}
+		return nil, err
+	}
+	if saved.SchemaVersion != 2 || saved.Trial != rec.ID || saved.SignalsSHA != trial.audit.SignalsSHA {
+		return nil, fmt.Errorf("execution evidence is stale")
+	}
+	for _, bar := range saved.Bars {
+		if index[bar.BarKey] != nil {
+			return nil, fmt.Errorf("duplicate execution evidence bar")
+		}
+		index[bar.BarKey] = &bar
+	}
+	return index, nil
+}
+
+// executionSymbolIDs maps order symbols to their numeric IDs from the optional sid column.
+func executionSymbolIDs(trial auditedTrial) (map[string]int64, error) {
+	sids := make(map[string]int64)
+	pos, ok := trial.columns["sid"]
+	if !ok {
+		return sids, nil
+	}
+	for _, row := range trial.orders {
+		sid, err := strconv.ParseInt(row[pos], 10, 64)
+		sym := row[trial.columns["symbol"]]
+		if err != nil || sid <= 0 || (sids[sym] != 0 && sids[sym] != sid) {
+			return nil, fmt.Errorf("invalid symbol ID in execution evidence")
+		}
+		sids[sym] = sid
+	}
+	return sids, nil
+}
+
+// acceptedEntries is the earliest accepted entry-signal time per order.
+func acceptedEntries(events []signalEvent) map[signalID]int64 {
+	entries := make(map[signalID]int64)
+	for _, event := range events {
+		if event.Kind == "signal" && event.Action == "entry" && event.Status == "accepted" {
+			for _, id := range event.OrderIDs {
+				k := signalKey(event, id)
+				if entries[k] == 0 || event.At < entries[k] {
+					entries[k] = event.At
+				}
+			}
+		}
+	}
+	return entries
+}
+
+// slippageBounds widens a bar's range by the configured slippage on the adverse side of the fill.
+func slippageBounds(low, high, slippageBPS float64, adverseHigh bool) (float64, float64) {
+	if adverseHigh {
+		return low, high * (1 + slippageBPS/10000)
+	}
+	return low * (1 - slippageBPS/10000), high
+}
+
+// matchFillBar finds the finest physical bar covering the fill, checks the fill price against it and
+// records it; found is false when no bar is available.
+func matchFillBar(ctx context.Context, event signalEvent, sid int64, slippageBPS float64, index map[BarKey]*ExecutionBar,
+	used map[BarKey]bool, source BarSource, result *ExecutionEvidence) (bool, error) {
+	for _, tf := range []string{"1m", "5m", "15m", "1h"} {
+		seconds, _ := utils.TFToSecSafe(tf)
+		step := int64(seconds) * 1000
+		key := BarKey{sid, event.At / step * step, tf}
+		bar, found := index[key]
+		if !found && source != nil {
+			var err error
+			bar, err = source(ctx, key, step)
+			if err != nil {
+				return false, err
+			}
+			index[key] = bar
+		}
+		if bar == nil {
+			continue
+		}
+		if bar.BarKey != key || !finite(bar.Low) || !finite(bar.High) || bar.Low <= 0 || bar.High < bar.Low {
+			return false, fmt.Errorf("invalid execution evidence bar")
+		}
+		if !used[key] {
+			used[key] = true
+			result.Bars = append(result.Bars, *bar)
+		}
+		low, high := slippageBounds(bar.Low, bar.High, slippageBPS, (event.Action == "entry") == (event.Direction == "long"))
+		if !finite(event.Price) || event.Price < low-1e-8 || event.Price > high+1e-8 {
+			result.OutsideRange++
+		}
+		eventSeconds, err := utils.TFToSecSafe(event.Timeframe)
+		if err != nil {
+			return false, err
+		}
+		if tf != "1m" && seconds >= eventSeconds {
+			result.Coarse++
+		}
+		result.PhysicalTimeframes[tf]++
+		return true, nil
+	}
+	return false, nil
 }
 
 func parseNumber(s string) float64 {

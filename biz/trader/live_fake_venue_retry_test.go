@@ -12,7 +12,6 @@ import (
 
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
@@ -32,7 +31,7 @@ func TestLiveFakeVenueRefusedEntryIsNotRetried(t *testing.T) {
 	// "no open order" is also true before the order exists, so wait for the typed refusal itself: the projection
 	// counts it just before it queues EvtOrderRejected for the next bar.
 	fvEventually(t, "the refusal to reach the strategy state", func() bool {
-		return len(v.createLog()) >= 1 && rt.env.deps.Strategies.RejectCounts()[store.RejectVenueRefused] >= 1
+		return len(v.createLog()) >= 1 && rt.env.deps.Strategies.RejectCounts()[exacct.RejectVenueRefused] >= 1
 	})
 	fvEventually(t, "the refused entry to end", func() bool {
 		return len(fvOpenOrders(rt, fvAccCrypt)) == 0 || fvOpenOrders(rt, fvAccCrypt)[0].Status >= ormo.InOutStatusFullExit
@@ -43,7 +42,7 @@ func TestLiveFakeVenueRefusedEntryIsNotRetried(t *testing.T) {
 	}
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 10:00", 100, nil)
 	rejected := fvRejections(rt)
-	if len(rejected) != 1 || rejected[0].Reason != store.RejectVenueRefused || !rejected[0].Enter {
+	if len(rejected) != 1 || rejected[0].Reason != exacct.RejectVenueRefused || !rejected[0].Enter {
 		t.Fatalf("typed rejections: %+v", rejected)
 	}
 	if n := len(v.createLog()); n != 1 {
@@ -153,7 +152,7 @@ func TestLiveFakeVenueRefusedExitIsNotRetried(t *testing.T) {
 	}
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 11:00", 100, nil)
 	got := fvRejections(rt)
-	if len(got) != 1 || got[0].Enter || got[0].Reason != store.RejectVenueRefused {
+	if len(got) != 1 || got[0].Enter || got[0].Reason != exacct.RejectVenueRefused {
 		t.Fatalf("typed rejections: %+v", got)
 	}
 	if v.position("BTC/USDT:USDT") != 1 {

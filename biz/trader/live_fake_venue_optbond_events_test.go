@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 )
 
 const (
@@ -232,7 +232,7 @@ func TestLiveFakeVenueOptionBondEventEarlyExerciseFreezes(t *testing.T) {
 		t.Fatal("exercise refused")
 	}
 	err := a.borrow.Reconcile("after the exercise", rt.w.nowMS())
-	if err == nil || !errors.Is(err, store.ErrReconciliationCashMismatch) && !errors.Is(err, store.ErrReconciliationPositionMismatch) {
+	if err == nil || !errors.Is(err, account.ErrReconciliationCashMismatch) && !errors.Is(err, account.ErrReconciliationPositionMismatch) {
 		t.Fatalf("an unexplained exercise must be a typed mismatch, got %v", err)
 	}
 }

@@ -3,16 +3,16 @@ package source
 import (
 	"context"
 	"fmt"
-	"math"
-	"strings"
-	"sync"
-	"time"
-
+	"github.com/banbox/banbot/calendar"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
+	"math"
+	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -171,6 +171,21 @@ func (s *PriceKlineDataSource) FetchHistoryPage(ctx context.Context, sub *orm.Su
 	return s.fetchHistoryBounded(ctx, sub, startMS, endMS, limit)
 }
 
+// historyFetch is the working state of one bounded history request.
+type historyFetch struct {
+	s                      *PriceKlineDataSource
+	sub                    *orm.Subscription
+	exchange               banexg.BanExchange
+	symbol, tf             string
+	tfMS                   int64
+	cal                    *calendar.Calendar
+	startMS, endMS         int64
+	firstOpen, closedEndMS int64
+	limit                  int
+	records                []*orm.DataRecord
+	lastTimeMS             int64
+}
+
 func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm.Subscription, startMS, endMS int64, limit int) ([]*orm.DataRecord, error) {
 	if startMS >= endMS {
 		return nil, nil
@@ -192,164 +207,188 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 	if exchange == nil {
 		return nil, fmt.Errorf("%s source requires an initialized exchange", s.info.Name)
 	}
-	if exchange.GetNetDisable() {
+	if exchange.GetNetDisable() || !s.historyMarketSupported(exchange, sub.Ins.Symbol) {
 		return nil, nil
 	}
-	symbol := sub.Ins.Symbol
-	if m, mErr := exchange.GetMarket(symbol); mErr == nil && m != nil {
-		if m.Spot || (!m.Contract && !m.Swap && !m.Linear && !m.Inverse && !m.Option) {
-			return nil, nil
-		}
-		if s.priceType == "premiumIndex" && (m.Future || m.Option) {
-			return nil, nil
-		}
-		if m.Option && s.priceType != "mark" {
-			return nil, nil
-		}
-	}
-
+	f := &historyFetch{s: s, sub: sub, exchange: exchange, symbol: sub.Ins.Symbol, tf: tf, tfMS: tfMS,
+		startMS: startMS, endMS: endMS, limit: limit, lastTimeMS: math.MinInt64}
 	// The bars of the instrument's calendar that are complete inside [startMS, endMS).
 	cal := sub.Ins.Calendar()
-	firstOpen := cal.Bind(tfMS).First(startMS)
-	if cal.Bind(tfMS).BarEnd(firstOpen) > endMS {
+	f.firstOpen = cal.Bind(tfMS).First(startMS)
+	if cal.Bind(tfMS).BarEnd(f.firstOpen) > endMS {
 		return nil, nil
 	}
-	closedEndMS := cal.Bind(tfMS).Align(endMS)
-	if closedEndMS <= firstOpen {
+	f.closedEndMS = cal.Bind(tfMS).Align(endMS)
+	if f.closedEndMS <= f.firstOpen {
 		return nil, nil
 	}
-
-	var records []*orm.DataRecord
-	var lastTimeMS int64 = math.MinInt64
-	appendBars := func(bars []*banexg.Kline) {
-		for _, bar := range bars {
-			if bar == nil || bar.Time < startMS || bar.Time >= closedEndMS {
-				continue
-			}
-			endBarMS := cal.Bind(tfMS).BarEnd(bar.Time)
-			if endBarMS > endMS || bar.Time <= 0 {
-				continue
-			}
-			if !isFiniteOHLC(bar.Open, bar.High, bar.Low, bar.Close) {
-				continue
-			}
-			rec := &orm.DataRecord{
-				Sid:    sub.Ins.ID,
-				TimeMS: bar.Time,
-				EndMS:  endBarMS,
-				Closed: true,
-				Values: map[string]any{
-					"open":  bar.Open,
-					"high":  bar.High,
-					"low":   bar.Low,
-					"close": bar.Close,
-				},
-			}
-			if len(records) > 0 && bar.Time == lastTimeMS {
-				records[len(records)-1] = rec
-				continue
-			}
-			if bar.Time > lastTimeMS {
-				records = append(records, rec)
-				lastTimeMS = bar.Time
-			}
-		}
-	}
-
-	curSince := firstOpen
-	archiveCutover := priceKlineArchiveCutoverMS(exchange)
-	if curSince < archiveCutover {
-		archStop := min(closedEndMS, archiveCutover)
-		if limit <= 0 {
-			archBars, avail, archErr := exgvenue.FetchPriceOHLCVArchive(ctx, exchange, s.priceType, symbol, tf, curSince, archStop)
-			if archErr != nil {
-				if archErr.Code == errs.CodeNotSupport {
-					return nil, nil
-				}
-				return nil, archErr
-			}
-			if avail {
-				appendBars(archBars)
-				curSince = archStop
-			}
-		} else {
-			// Step by monthly archive windows when paged so pre-listing gaps are
-			// traversed cheaply without decoding multi-year archives in one page.
-			archiveSupported := true
-			for curSince < archStop && len(records) < limit && archiveSupported {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-				winEnd := nextUTCMonthBoundaryMS(curSince)
-				if winEnd > archStop {
-					winEnd = archStop
-				}
-				archBars, avail, archErr := exgvenue.FetchPriceOHLCVArchive(ctx, exchange, s.priceType, symbol, tf, curSince, winEnd)
-				if archErr != nil {
-					if archErr.Code == errs.CodeNotSupport {
-						return nil, nil
-					}
-					return nil, archErr
-				}
-				if !avail {
-					// If no archive has been found yet, advance across pre-listing
-					// months only when the adapter actually exposes PriceOHLCVArchiveFetcher;
-					// otherwise break immediately to REST.
-					if !hasPriceArchiveCapability(exchange) || len(records) > 0 {
-						archiveSupported = false
-						break
-					}
-					curSince = winEnd
-					continue
-				}
-				appendBars(archBars)
-				curSince = winEnd
-			}
-			// If every monthly archive probe returned unavailable on a symbol
-			// whose archives are simply unpublished, fall back to REST from firstOpen.
-			if len(records) == 0 && curSince > firstOpen {
-				curSince = firstOpen
-			}
-		}
-	}
-
-	for curSince < closedEndMS && (limit <= 0 || len(records) < limit) {
-		if err := ctx.Err(); err != nil {
+	f.cal = cal
+	curSince := f.firstOpen
+	if archiveCutover := priceKlineArchiveCutoverMS(exchange); curSince < archiveCutover {
+		var unsupported bool
+		if curSince, unsupported, err = f.fetchArchives(ctx, curSince, min(f.closedEndMS, archiveCutover)); err != nil || unsupported {
 			return nil, err
 		}
-		leftBars := int((closedEndMS - curSince) / tfMS)
-		if leftBars <= 0 {
+	}
+	unsupported, err := f.fetchREST(ctx, curSince)
+	if err != nil || unsupported {
+		return nil, err
+	}
+	if limit > 0 && len(f.records) > limit {
+		f.records = f.records[:limit]
+	}
+	return f.records, nil
+}
+
+// historyMarketSupported is false for markets that have no such price kline history (spot and
+// non-derivative markets, premium index of futures/options, non-mark price of options).
+func (s *PriceKlineDataSource) historyMarketSupported(exchange banexg.BanExchange, symbol string) bool {
+	m, mErr := exchange.GetMarket(symbol)
+	if mErr != nil || m == nil {
+		return true
+	}
+	if m.Spot || (!m.Contract && !m.Swap && !m.Linear && !m.Inverse && !m.Option) {
+		return false
+	}
+	if s.priceType == "premiumIndex" && (m.Future || m.Option) {
+		return false
+	}
+	return !(m.Option && s.priceType != "mark")
+}
+
+// appendBars keeps closed, finite, in-window bars in strictly increasing time; a repeated time replaces.
+func (f *historyFetch) appendBars(bars []*banexg.Kline) {
+	for _, bar := range bars {
+		if bar == nil || bar.Time < f.startMS || bar.Time >= f.closedEndMS {
+			continue
+		}
+		endBarMS := f.cal.Bind(f.tfMS).BarEnd(bar.Time)
+		if endBarMS > f.endMS || bar.Time <= 0 {
+			continue
+		}
+		if !isFiniteOHLC(bar.Open, bar.High, bar.Low, bar.Close) {
+			continue
+		}
+		rec := &orm.DataRecord{
+			Sid:    f.sub.Ins.ID,
+			TimeMS: bar.Time,
+			EndMS:  endBarMS,
+			Closed: true,
+			Values: map[string]any{
+				"open":  bar.Open,
+				"high":  bar.High,
+				"low":   bar.Low,
+				"close": bar.Close,
+			},
+		}
+		if len(f.records) > 0 && bar.Time == f.lastTimeMS {
+			f.records[len(f.records)-1] = rec
+			continue
+		}
+		if bar.Time > f.lastTimeMS {
+			f.records = append(f.records, rec)
+			f.lastTimeMS = bar.Time
+		}
+	}
+}
+
+// fetchArchives reads the archive part of the range [curSince, archStop) and returns where REST should
+// continue; unsupported means the exchange has no such data at all (the whole fetch yields nothing).
+func (f *historyFetch) fetchArchives(ctx context.Context, curSince, archStop int64) (next int64, unsupported bool, err error) {
+	if f.limit <= 0 {
+		archBars, avail, archErr := exgvenue.FetchPriceOHLCVArchive(ctx, f.exchange, f.s.priceType, f.symbol, f.tf, curSince, archStop)
+		if archErr != nil {
+			if archErr.Code == errs.CodeNotSupport {
+				return curSince, true, nil
+			}
+			return curSince, false, archErr
+		}
+		if avail {
+			f.appendBars(archBars)
+			curSince = archStop
+		}
+		return curSince, false, nil
+	}
+	// Step by monthly archive windows when paged so pre-listing gaps are
+	// traversed cheaply without decoding multi-year archives in one page.
+	for curSince < archStop && len(f.records) < f.limit {
+		if err := ctx.Err(); err != nil {
+			return curSince, false, err
+		}
+		winEnd := min(nextUTCMonthBoundaryMS(curSince), archStop)
+		archBars, avail, archErr := exgvenue.FetchPriceOHLCVArchive(ctx, f.exchange, f.s.priceType, f.symbol, f.tf, curSince, winEnd)
+		if archErr != nil {
+			if archErr.Code == errs.CodeNotSupport {
+				return curSince, true, nil
+			}
+			return curSince, false, archErr
+		}
+		if !avail {
+			// If no archive has been found yet, advance across pre-listing
+			// months only when the adapter actually exposes PriceOHLCVArchiveFetcher;
+			// otherwise break immediately to REST.
+			if !hasPriceArchiveCapability(f.exchange) || len(f.records) > 0 {
+				break
+			}
+			curSince = winEnd
+			continue
+		}
+		f.appendBars(archBars)
+		curSince = winEnd
+	}
+	// If every monthly archive probe returned unavailable on a symbol
+	// whose archives are simply unpublished, fall back to REST from firstOpen.
+	if len(f.records) == 0 && curSince > f.firstOpen {
+		curSince = f.firstOpen
+	}
+	return curSince, false, nil
+}
+
+// fetchREST pages OHLCV from curSince up to the closed end (or until the limit is reached).
+func (f *historyFetch) fetchREST(ctx context.Context, curSince int64) (unsupported bool, err error) {
+	for curSince < f.closedEndMS && (f.limit <= 0 || len(f.records) < f.limit) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		reqBatch := restBatchSize(f.closedEndMS, curSince, f.tfMS, f.limit, len(f.records))
+		if reqBatch <= 0 {
 			break
 		}
-		reqBatch := min(priceKlineRESTBatchSize, leftBars)
-		if limit > 0 {
-			if rem := limit - len(records); rem > 0 && rem < reqBatch {
-				reqBatch = rem
-			}
-		}
-		windowEnd := min(closedEndMS, curSince+int64(reqBatch)*tfMS) - 1
-		bars, fetchErr := exchange.FetchOHLCV(symbol, tf, curSince, reqBatch, map[string]interface{}{
-			"price":           s.priceType,
+		windowEnd := min(f.closedEndMS, curSince+int64(reqBatch)*f.tfMS) - 1
+		bars, fetchErr := f.exchange.FetchOHLCV(f.symbol, f.tf, curSince, reqBatch, map[string]interface{}{
+			"price":           f.s.priceType,
 			banexg.ParamUntil: windowEnd,
 		})
 		if fetchErr != nil {
 			if fetchErr.Code == errs.CodeNotSupport {
-				return nil, nil
+				return true, nil
 			}
-			return nil, fetchErr
+			return false, fetchErr
 		}
-		appendBars(bars)
-		if len(bars) > 0 && bars[len(bars)-1].Time+tfMS > curSince {
-			curSince = bars[len(bars)-1].Time + tfMS
+		f.appendBars(bars)
+		if len(bars) > 0 && bars[len(bars)-1].Time+f.tfMS > curSince {
+			curSince = bars[len(bars)-1].Time + f.tfMS
 		} else {
-			curSince += int64(reqBatch) * tfMS
+			curSince += int64(reqBatch) * f.tfMS
 		}
 	}
+	return false, nil
+}
 
-	if limit > 0 && len(records) > limit {
-		records = records[:limit]
+// restBatchSize is the number of bars to request next: the remaining bars capped by the REST batch size
+// and, when paged, by what is still missing to the limit. Zero or less means nothing is left.
+func restBatchSize(closedEndMS, curSince, tfMS int64, limit, have int) int {
+	leftBars := int((closedEndMS - curSince) / tfMS)
+	if leftBars <= 0 {
+		return 0
 	}
-	return records, nil
+	reqBatch := min(priceKlineRESTBatchSize, leftBars)
+	if limit > 0 {
+		if rem := limit - have; rem > 0 && rem < reqBatch {
+			reqBatch = rem
+		}
+	}
+	return reqBatch
 }
 
 func hasPriceArchiveCapability(exchange banexg.BanExchange) bool {

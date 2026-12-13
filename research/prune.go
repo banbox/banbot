@@ -57,6 +57,7 @@ func (r *Run) markdownEvidenceReferences() (string, error) {
 	return all.String(), err
 }
 
+// planPrune: gates -> allowed deletions (pure) -> existing receipt validation or a fresh pending plan.
 func (r *Run) planPrune() (PrunePlan, error) {
 	var plan PrunePlan
 	check, err := r.Check()
@@ -86,11 +87,6 @@ func (r *Run) planPrune() (PrunePlan, error) {
 	if err != nil {
 		return plan, err
 	}
-	sum := records[check.Metrics.Primary].BinarySHA
-	allowed := make(map[string]PruneFile)
-	if sum != "" {
-		allowed[binary] = PruneFile{Path: binary, SHA256: sum}
-	}
 	references, err := r.markdownEvidenceReferences()
 	if err != nil {
 		return plan, err
@@ -98,6 +94,24 @@ func (r *Run) planPrune() (PrunePlan, error) {
 	revalidation, err := r.records("revalidation/trials")
 	if err != nil {
 		return plan, err
+	}
+	allowed := allowedPrunes(check, records, history, revalidation, references, binary)
+	err = r.readJSON("pruned.json", &plan)
+	if err == nil {
+		return plan, r.validatePruneReceipt(plan, metricsSHA, allowed)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return plan, err
+	}
+	return r.freshPrunePlan(metricsSHA, allowed)
+}
+
+// allowedPrunes lists the files that may be pruned: the unreferenced redundant outputs of unprotected
+// trials, the binary, and gzip candidates for signal/visibility logs.
+func allowedPrunes(check CheckResult, records, history, revalidation map[string]TrialRecord, references, binary string) map[string]PruneFile {
+	allowed := make(map[string]PruneFile)
+	if sum := records[check.Metrics.Primary].BinarySHA; sum != "" {
+		allowed[binary] = PruneFile{Path: binary, SHA256: sum}
 	}
 	protected := make(map[string]bool)
 	for _, group := range []map[string]TrialRecord{history, revalidation} {
@@ -142,26 +156,29 @@ func (r *Run) planPrune() (PrunePlan, error) {
 			}
 		}
 	}
-	err = r.readJSON("pruned.json", &plan)
-	if err == nil {
-		if plan.SchemaVersion != 2 || plan.RunID != r.Manifest.RunID || plan.MetricsSHA != metricsSHA {
-			return plan, fmt.Errorf("invalid or stale prune receipt")
-		}
-		seen := make(map[string]bool)
-		for _, row := range append(plan.Pending, plan.Deleted...) {
-			want, found := allowed[row.Path]
-			if !found || seen[row.Path] || row.Action != want.Action ||
-				(want.SHA256 != "" && row.SHA256 != want.SHA256) || len(row.SHA256) != 64 {
-				return plan, fmt.Errorf("prune receipt differs from trial evidence")
-			}
-			seen[row.Path] = true
-		}
-		return plan, nil
+	return allowed
+}
+
+// validatePruneReceipt checks a saved receipt still matches this run and the allowed deletions.
+func (r *Run) validatePruneReceipt(plan PrunePlan, metricsSHA string, allowed map[string]PruneFile) error {
+	if plan.SchemaVersion != 2 || plan.RunID != r.Manifest.RunID || plan.MetricsSHA != metricsSHA {
+		return fmt.Errorf("invalid or stale prune receipt")
 	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return plan, err
+	seen := make(map[string]bool)
+	for _, row := range append(slices.Clone(plan.Pending), plan.Deleted...) {
+		want, found := allowed[row.Path]
+		if !found || seen[row.Path] || row.Action != want.Action ||
+			(want.SHA256 != "" && row.SHA256 != want.SHA256) || len(row.SHA256) != 64 {
+			return fmt.Errorf("prune receipt differs from trial evidence")
+		}
+		seen[row.Path] = true
 	}
-	plan = PrunePlan{2, r.Manifest.RunID, metricsSHA, []PruneFile{}, []PruneFile{}}
+	return nil
+}
+
+// freshPrunePlan stats each allowed file and queues the existing, large-enough ones.
+func (r *Run) freshPrunePlan(metricsSHA string, allowed map[string]PruneFile) (PrunePlan, error) {
+	plan := PrunePlan{2, r.Manifest.RunID, metricsSHA, []PruneFile{}, []PruneFile{}}
 	for _, name := range slices.Sorted(maps.Keys(allowed)) {
 		file := allowed[name]
 		info, err := r.root.Lstat(name)
