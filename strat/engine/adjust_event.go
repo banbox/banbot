@@ -74,7 +74,7 @@ func (s *State) ApplyAdjEvent(evt *orm.AdjEvent) {
 		}
 		Of(job).RescaleLevels(ratio)
 		// the Hub's poller replaces these lists on its own goroutine: read them under the job's order lock
-		long, short := job.OrderLists()
+		long, short := job.Orders().Lists()
 		rescale(long)
 		rescale(short)
 		notify = append(notify, job)
@@ -101,7 +101,7 @@ func (s *State) ApplyAdjEvent(evt *orm.AdjEvent) {
 		cb(evt)
 	}
 	for _, job := range notify {
-		job.Eng().DeliverAdjEvent(evt) // EvtCorpAction / EvtContractRoll, before the warm-up replay; not for warm-up reads
+		Of(job).Eng().DeliverAdjEvent(evt) // EvtCorpAction / EvtContractRoll, before the warm-up replay; not for warm-up reads
 	}
 }
 

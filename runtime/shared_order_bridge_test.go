@@ -89,7 +89,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	job.ExgStopLoss = true
 	rt.Market.Prices.SetBarPriceAt(100, job.Ins, 100)
 	job.Strat.OnBar = func(s *strat.StratJob) {
-		if err := s.OpenOrder(&strat.EnterReq{Tag: "signal", Amount: 1, StopLoss: 95}); err != nil {
+		if err := s.Orders().Open(&strat.EnterReq{Tag: "signal", Amount: 1, StopLoss: 95}); err != nil {
 			t.Fatal(err)
 		}
 	}

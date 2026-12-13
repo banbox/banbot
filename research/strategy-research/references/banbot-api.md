@@ -9,18 +9,18 @@
 `strat.RegisterStrategy("ComplexResearch", factory)`。工厂接收 `*config.RunPolicyConfig`，返回 `*strat.TradeStrat`。用 `pol.DefInt`、`pol.Def` 声明默认、搜索范围，用 `pol.Require` 拒绝非法组合。每个 job 是策略×品种×周期。把每品种状态放 `OnStartUp` 初始化的 `job.More`，各回测不共用全局策略状态。现代入口是 `OnData: strat.RouteData(strat.DataHandlers{Main: onMain, Info: onInfo, Custom: onCustom, Derived: onDerived})`，旧 `OnBar`/`OnInfoBar` 与它互斥。TA cache 应在相应 bar 持续推进。留意 `WarmupNum`、回放开始时首次状态、换币/重新启动。
 
 - 同一 factory 的闭包可能被多个 job 共用。参数保持只读。指标及 `Cross` 每根 bar 在条件分支外计算。按交叉事件判断时用 `Cross(...) == 1` 或 `== -1`。突破窗口用前一根上的 Highest/Lowest。持久派生序列用 `Series.To`，按锁定依赖的签名传入所需参数键，核对 NaN、历史长度和时间对齐。
-- 保持原始信号时序。收盘触发时，在闭合事件用 `CloseOrders`。盘中保护单保留触价语义。移植严格或含等号的价格阈值时，保留原式的求值顺序和比较符，短跑前核对恰好触价和相邻一档的反例。只有信号的原文需要时可补可追溯的执行约定，列入适配。硬编码时间长度从毫秒周期换算。价格距离按原始 tick/pip 与典型价格或波动尺度转换，记录假设。
+- 保持原始信号时序。收盘触发时，在闭合事件用 `Orders().Close`。盘中保护单保留触价语义。移植严格或含等号的价格阈值时，保留原式的求值顺序和比较符，短跑前核对恰好触价和相邻一档的反例。只有信号的原文需要时可补可追溯的执行约定，列入适配。硬编码时间长度从毫秒周期换算。价格距离按原始 tick/pip 与典型价格或波动尺度转换，记录假设。
 - 编译修复只动错误涉及的接口。查 `s.Ins.Symbol`、`Env.TimeStart/TimeStop/TFMSecs`、`orm/ormo` 订单类型、`float64` 的方向常量、`Amount/LegalCost/CostRate` 的单位和 `Short` 字段。若运行报错 `series too many`，先核实数学语义。当前值重复填充的表达式可用代数等价形式，依赖真实历史的才改成逐 bar 缓存。
 
 ## 跨品种与多周期
 
 ```go
 OnDataSubs: func(j *strat.StratJob) []*strat.DataSub {
-    return []*strat.DataSub{j.RefKlineSub("ETH/USDT:USDT", "1h", 60)}
+    return []*strat.DataSub{j.Feeds().Ref("ETH/USDT:USDT", "1h", 60)}
 },
 OnData: strat.RouteData(strat.DataHandlers{
     Main: func(j *strat.StratJob, _ *strat.DataEvent) {
-        ref := j.RefEnv("ETH/USDT:USDT", "1h")
+        ref := j.Feeds().Env("ETH/USDT:USDT", "1h")
         if ref == nil || ref.TimeStop > j.Env.TimeStop ||
             ref.Close.Len() < 60 || j.Env.TimeStop-ref.TimeStop >= 3600000 {
             return
@@ -49,16 +49,16 @@ if orb.Applicable && orb.InPostRange && orb.BarCount == 6 &&
 ## 下单、出场与组合
 
 ```go
-err := job.OpenOrder(&strat.EnterReq{
+err := job.Orders().Open(&strat.EnterReq{
     Tag: "breakout", Short: false, StopLoss: stopPrice, RiskRate: 0.005,
 })
 // 在相应退出回调或主回调按 tag / OrderID 定向减仓。
-exitErr := job.CloseOrders(&strat.ExitReq{
+exitErr := job.Orders().Close(&strat.ExitReq{
     Tag: "fade", EnterTag: "breakout", ExitRate: 0.5, FilledOnly: true,
 })
 ```
 
-`OpenOrder`/`Enter` 成功表示请求入队（`job.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))` 是选项式写法，尺寸选项 Amount/Cost/Notional/Risk 至多一个）。使用 `OnOrderChange`、实际订单快照及订单 tag 识别成交/撤单。结合 `OnCheckExit` 做自定义逐仓退出，`SetAllStopLoss` 更新保护。入场 `Stop`、`Limit` 可组成 stop-limit，`OCOGroup` 控制同组挂单互斥，`TakeProfits` 支持分级止盈。按单位区分 `Amount`、`LegalCost`、`RiskRate` 与价格距离。止损不保证按触发价成交。用 `AccountEquity()` 和 `AvailableBalance()` 做风险限制。仓位对象与撮合状态由运行时管理。
+`Orders().Open`/`Enter` 成功表示请求入队（`job.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))` 是选项式写法，尺寸选项 Amount/Cost/Notional/Risk 至多一个）。使用 `OnOrderChange`、实际订单快照及订单 tag 识别成交/撤单。结合 `OnCheckExit` 做自定义逐仓退出，`Orders().SetStopLoss` 更新保护。入场 `Stop`、`Limit` 可组成 stop-limit，`OCOGroup` 控制同组挂单互斥，`TakeProfits` 支持分级止盈。按单位区分 `Amount`、`LegalCost`、`RiskRate` 与价格距离。止损不保证按触发价成交。用 `Wallet().Equity()` 和 `Wallet().Available()` 做风险限制。仓位对象与撮合状态由运行时管理。
 
 ```go
 BatchInOut: true,
@@ -91,8 +91,8 @@ v0.9 研究侧的观察入口见 `biz/backtest_signals.go`、`opt/backtest_lifec
 - 定时退出。在允许紧邻截止入场的周期或参数组中，按订单 ID 连起实际进场成交、门槛毫秒、到期前仍持仓、到期请求准入及实际退出成交，验明请求时的真实持有时长低于引擎门槛。若冻结的到期规则要求绕过过滤，仅对同刻细周期保护撮合后的到期存续订单使用 `ExitReq.Force`。实际入场时钟无法抵达该边界时，给出时钟下界。实际账本缺证据时，汇报覆盖缺口。
 - 批量回调承担定时退出时，确认策略工厂同时启用 `BatchInOut` 并绑定 `OnBatchJobs`。在最终编译产物的短跑中连起实际回调效果、到期请求与成交，核对由期末强平异常接管的仓位。改绑后复验有保护和无保护的同收盘键路径。
 - 分批建仓与止盈。定仓所需的市场规则从本 run 冻结快照取得，短跑核对首单后剩余可用保证金和下一批准入。`TakeProfits` 各档 `ExitRate` 以原始仓位为分母，目标全退的两档各退一半时填写 `0.5` 和 `0.5`。比例会产生非整档数量时，按冻结的数量步长以整数档分配早期减仓，按源码规则处理不足一档并为末档保留合法余量。逐档核对实际成交、剩余仓位和计划全退时的数量守恒。
-- 同品种双向清仓。在最后细周期撮合后读取仍存续的订单，用 `CloseOrders` 逐单指定 `ExitReq.OrderID` 和对应 `Dirt`。短跑分别验证多空都存续及一腿已被旧保护平仓，按 ID 对齐退出请求与成交。
+- 同品种双向清仓。在最后细周期撮合后读取仍存续的订单，用 `Orders().Close` 逐单指定 `ExitReq.OrderID` 和对应 `Dirt`。短跑分别验证多空都存续及一腿已被旧保护平仓，按 ID 对齐退出请求与成交。
 - 粗周期更新保护。短跑先[核对同刻撮合顺序](lookahead.md#同刻保护单)，用 `verify_fills.py RUN_DIR --primary PROBE_ID --fill-tf 1m` 抽查实际成交时刻的物理 1m 价域。若只有粗周期撮合支持该成交，查细粒度覆盖，启用适用的 `refine_tf: 1m` 后用相同冻结输入重跑 probe，保留前后成交对照。
 - 保护首次激活或收紧时，短跑加入收盘已越过新价的一笔。按冻结源码的订单类型和语义处理：已满足收盘退出条件的，从当前闭合事件提交市价退出。需要保留固定限价的，核对原冻结价、挂单接受和挂单后首个可成交事件。保护可见性以实际生效时点为准。源规则按真实入场价计算保护距离时，逐单关联入场成交和保护生效价。
 - 挂单到期。按实际订单类型核对短跑中的超时路径。时间序列回放的纯 stop 入场需单独验证 `StopBars`。发现自动到期未生效时，按源时钟在当根撮合后定向撤销尚未成交的订单，再按规则刷新。保留按订单 ID 对齐的准入、到期撤销、同根已成交对照和后续不再成交的证据。
-- 保护状态。`GetOrders` 返回观测快照。更新保护走运行时支持的委托接口，或在引擎提供真实订单的回调中处理。短跑对照变更后的实际生效价，分批退出后仍须能关联原入场及其已冻结的风险尺度。
+- 保护状态。`Orders().List` 返回观测快照。更新保护走运行时支持的委托接口，或在引擎提供真实订单的回调中处理。短跑对照变更后的实际生效价，分批退出后仍须能关联原入场及其已冻结的风险尺度。

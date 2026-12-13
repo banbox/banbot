@@ -84,7 +84,7 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 	engine.Of(job).BindRuntimeState(state, nil, nil)
 	sub := strat.NewDeriveSub(&spec)
 	sub.WarmupNum = 10
-	bound, legs, err := job.Eng().ExpandDerivedSub(sub)
+	bound, legs, err := engine.Of(job).Eng().ExpandDerivedSub(sub)
 	if err != nil {
 		t.Fatal(err)
 	}

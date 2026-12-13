@@ -1,6 +1,7 @@
 package trader
 
 import (
+	"github.com/banbox/banbot/strat/engine"
 	"testing"
 
 	accountpkg "github.com/banbox/banbot/biz/account"
@@ -104,7 +105,7 @@ func (r *rollRig) bar(i int) *orm.DataSeries {
 }
 
 func (r *rollRig) seq() []string {
-	r.job.Eng().FlushEvents()
+	engine.Of(r.job).Eng().FlushEvents()
 	return rollSeq(r.env.events)
 }
 

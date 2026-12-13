@@ -44,7 +44,7 @@ func makeTestJob(t *testing.T, stgy *strat.TradeStrat, symbol, tf string, sid in
 func feedJobBar(job *strat.StratJob, startMS, tfMS int64, o, h, l, c, v float64, warmup bool) {
 	engine.Of(job).SetWarmUp(warmup)
 	job.Env.OnBar2(startMS, startMS+tfMS, o, h, l, c, v, c*v, v*0.5, 10)
-	job.Eng().InitBar(nil)
+	engine.Of(job).Eng().InitBar(nil)
 }
 
 func TestOpeningRangeNoLookaheadMultiAnchorAndTimeframes(t *testing.T) {

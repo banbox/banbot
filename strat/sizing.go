@@ -64,7 +64,7 @@ func (s *StratJob) unitBase(price float64) float64 {
 // probeEntry runs the account pre-check of an entry; it returns the typed reason, "" when the entry passes or
 // when nothing can be checked.
 func (s *StratJob) probeEntry(req *EnterReq, price float64) (reason string, qty float64) {
-	if s == nil || s.host() == nil || s.Ins == nil || s.IsWarmUpState() {
+	if s == nil || s.host() == nil || s.Ins == nil || s.isWarmUp() {
 		return "", 0
 	}
 	b := s.host().AccountBridge()

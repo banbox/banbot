@@ -81,10 +81,10 @@ func TestScenarioContinuousAutoRollAtNightSession(t *testing.T) {
 	// the strategy signals on the continuous instrument: 2 lots with a stop-loss
 	feed.feedWith(bar("2024-03-05 09:00", 5000), func(e *scnEnv) {
 		job := rollJob(e)
-		if m := job.Mapped(); m == nil || m.Symbol != "ag2404" {
+		if m := job.Facts().Mapped(); m == nil || m.Symbol != "ag2404" {
 			t.Fatalf("mapped contract before the roll: %v", m)
 		}
-		if err := job.OpenOrder(&strat.EnterReq{Tag: "long", Amount: 2, StopLoss: 4900}); err != nil {
+		if err := job.Orders().Open(&strat.EnterReq{Tag: "long", Amount: 2, StopLoss: 4900}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -127,7 +127,7 @@ func TestScenarioContinuousAutoRollAtNightSession(t *testing.T) {
 	if sl := nw.GetStopLoss(); sl == nil || scnAbs(sl.Price-4900*1.02) > 1e-6 {
 		t.Errorf("stop-loss of the new leg: %+v want %v", sl, 4900*1.02)
 	}
-	if m := rollJob(env).Mapped(); m == nil || m.Symbol != "ag2405" {
+	if m := rollJob(env).Facts().Mapped(); m == nil || m.Symbol != "ag2405" {
 		t.Errorf("mapped contract after the roll: %v", m)
 	}
 	var rolls int
@@ -158,7 +158,7 @@ func rollSetup(t *testing.T, policy string) (*scnEnv, *scnFeed, []*orm.Instrumen
 	env, feed, inss := scnContinuous(t, policy)
 	bar := func(at string, c float64) scnBar { return scnBar{At: at, C: c} }
 	feed.feedWith(bar("2024-03-05 09:00", 5000), func(e *scnEnv) {
-		if err := rollJob(e).OpenOrder(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
+		if err := rollJob(e).Orders().Open(&strat.EnterReq{Tag: "long", Amount: 2}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -201,11 +201,11 @@ func TestScenarioContinuousCloseOnlyAndManualPolicies(t *testing.T) {
 	if od.Status >= ormo.InOutStatusFullExit || od.Symbol != "ag2404" {
 		t.Fatalf("manual policy must leave the position: status=%d", od.Status)
 	}
-	if m := rollJob(env).Mapped(); m == nil || m.Symbol != "ag2405" {
+	if m := rollJob(env).Facts().Mapped(); m == nil || m.Symbol != "ag2405" {
 		t.Fatalf("mapped after roll: %v", m)
 	}
 	feed.feedWith(scnBar{At: "2024-03-06 22:00", C: 5100}, func(e *scnEnv) {
-		if err := rollJob(e).CloseOrders(&strat.ExitReq{Tag: "mine"}); err != nil {
+		if err := rollJob(e).Orders().Close(&strat.ExitReq{Tag: "mine"}); err != nil {
 			t.Fatalf("close: %v", err.Short())
 		}
 	})
@@ -245,7 +245,7 @@ func TestScenarioExpiryGuardClosesBeforeExpiry(t *testing.T) {
 	env, feed, _ := scnContinuousOn(t, "", 1)
 	bar := func(at string, c float64) scnBar { return scnBar{At: at, C: c} }
 	feed.feedWith(bar("2024-04-10 09:00", 5000), func(e *scnEnv) {
-		if err := rollJob(e).OpenOrder(&strat.EnterReq{Tag: "hold", Amount: 1}); err != nil {
+		if err := rollJob(e).Orders().Open(&strat.EnterReq{Tag: "hold", Amount: 1}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})

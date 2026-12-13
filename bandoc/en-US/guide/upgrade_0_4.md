@@ -135,15 +135,15 @@ The following package state and functions are removed; strategy code can no long
 - Package accessors such as `strat.GetJobs`, `strat.GetInfoJobs`, `strat.GetEnv`; the state is owned by the runtime's `strat.State`.
 - `biz.GetWallets`, `biz.GetOdMgr`, `biz.GetAllOdMgr`.
 
-Inside strategy callbacks use the job's own methods: `s.Ins` for the instrument, `s.Rules()` for its rules (`ShortAllowed`, `AdjustableLeverage` and more), `s.Cal()`, `s.TradingDay()`, `s.IsOpen()` for the calendar, `s.Exposure()` for the ledger position. See [custom strategies](./strat_custom.md#multi_market).
+Inside strategy callbacks use the job's own methods: `s.Ins` for the instrument, `s.Facts().Rules()` for its rules (`ShortAllowed`, `AdjustableLeverage` and more), `s.Facts().Cal()`, `s.Facts().TradingDay()`, `s.Facts().IsOpen()` for the calendar, `s.Facts().Exposure()` for the ledger position. See [custom strategies](./strat_custom.md#multi_market).
 
 ### Placing orders
 
 - `EnterReq.LegalCost` is a `base_currency` amount; the framework converts it to a quantity with the FX rate, the multiplier and the lot size.
 - The global minimum stake is gone, and the former `legal cost must >= ...` error no longer occurs. The minimum order size comes from the instrument's rule set, and an order below it is rejected (`below_lot`, `below_min_qty`, `below_min_notional`, `rounds_to_zero`).
-- Whether a short is possible is decided by `s.Rules().ShortAllowed`, no longer by "spot market or not".
+- Whether a short is possible is decided by `s.Facts().Rules().ShortAllowed`, no longer by "spot market or not".
 - `EnterReq.Leverage` only takes effect on instruments whose rule set has an adjustable leverage.
-- A request refused by the rule set or the ledger no longer makes `OpenOrder` return an error: `OpenOrder` returns `nil`, the reason is delivered as an `EvtOrderRejected` event to the new `TradeStrat.OnEvent` callback (`evt.Reject.Reason`) and counted in `rejectCounts` of the report. Code that detects a failed order only from the return value needs an `OnEvent`.
+- A request refused by the rule set or the ledger no longer makes `Orders().Open` return an error: `Orders().Open` returns `nil`, the reason is delivered as an `EvtOrderRejected` event to the new `TradeStrat.OnEvent` callback (`evt.Reject.Reason`) and counted in `rejectCounts` of the report. Code that detects a failed order only from the return value needs an `OnEvent`.
 
 ```go
 OnEvent: func(s *strat.StratJob, evt *strat.Event) {

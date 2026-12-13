@@ -65,7 +65,7 @@ func TestFinishOrderProcessingKeepsOwnershipForQueuedWork(t *testing.T) {
 	if !Of(job).BeginOrderProcessing() {
 		t.Fatal("order drain did not start")
 	}
-	if !job.Eng().EnqueueEntry(&strat.EnterReq{Tag: "queued"}) {
+	if !Of(job).Eng().EnqueueEntry(&strat.EnterReq{Tag: "queued"}) {
 		t.Fatal("entry request was not queued")
 	}
 	if Of(job).FinishOrderProcessing() {

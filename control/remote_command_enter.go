@@ -47,7 +47,7 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if err != nil {
 		return nil, err
 	}
-	if job.IsWarmUpState() || engine.Of(job).PairRemovalPending() || s.EntryPauseUntil(cmd.Account) > s.clockMS() {
+	if engine.Of(job).IsWarmUpState() || engine.Of(job).PairRemovalPending() || s.EntryPauseUntil(cmd.Account) > s.clockMS() {
 		state.Mu.Unlock()
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task or account is paused or not ready for entry")
 	}
@@ -73,7 +73,7 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 				return err
 			}
 		}
-		return job.OpenOrder(req)
+		return job.Orders().Open(req)
 	}()
 	if err != nil {
 		return nil, err

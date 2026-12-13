@@ -398,7 +398,7 @@ func TestHubEntryEndCallbackCanReenter(t *testing.T) {
 			mu.Lock()
 			reentered++
 			mu.Unlock()
-			var e *errs.Error = j.OpenOrder(&strat.EnterReq{Tag: "reentry", Amount: 1})
+			var e *errs.Error = j.Orders().Open(&strat.EnterReq{Tag: "reentry", Amount: 1})
 			if e != nil {
 				t.Error(e)
 			}
@@ -455,7 +455,7 @@ func TestHubDroppedEntryCallbackRequestIsFlushed(t *testing.T) {
 			mu.Lock()
 			drops++
 			mu.Unlock()
-			_ = j.OpenOrder(&strat.EnterReq{Tag: "retry-bigger", Amount: 1})
+			_ = j.Orders().Open(&strat.EnterReq{Tag: "retry-bigger", Amount: 1})
 		}
 	}
 	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
@@ -463,7 +463,7 @@ func TestHubDroppedEntryCallbackRequestIsFlushed(t *testing.T) {
 	if err = mgr.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
-	if e := job.OpenOrder(&strat.EnterReq{Tag: "tiny", Amount: 0.5}); e != nil {
+	if e := job.Orders().Open(&strat.EnterReq{Tag: "tiny", Amount: 0.5}); e != nil {
 		t.Fatal(e)
 	}
 	done := make(chan struct{})

@@ -107,13 +107,13 @@ func TestE2EUSStocksCNYAccount(t *testing.T) {
 		add := func(sym *banexg.Market, at string, do func(s *strat.StratJob)) {
 			steps = append(steps, step{sym.Symbol, at, do})
 		}
-		add(aapl, "2024-06-17 11:30", func(s *strat.StratJob) { _ = s.OpenOrder(&strat.EnterReq{Tag: "buy", LegalCost: 7000}) })
-		add(shrt, "2024-06-17 11:30", func(s *strat.StratJob) { _ = s.OpenOrder(&strat.EnterReq{Tag: "short", Short: true, Amount: 100}) })
-		add(shrt, "2024-06-18 10:30", func(s *strat.StratJob) { _ = s.CloseOrders(&strat.ExitReq{Tag: "cover", Dirt: 0}) })
-		add(frac, "2024-06-18 11:30", func(s *strat.StratJob) { _ = s.OpenOrder(&strat.EnterReq{Tag: "buy", LegalCost: 5000}) })
-		add(aapl, "2024-06-18 14:30", func(s *strat.StratJob) { _ = s.OpenOrder(&strat.EnterReq{Tag: "rej", LegalCost: 100}) })
-		add(aapl, "2024-06-20 10:30", func(s *strat.StratJob) { _ = s.CloseOrders(&strat.ExitReq{Tag: "sell", Dirt: 0}) })
-		add(frac, "2024-06-21 10:30", func(s *strat.StratJob) { _ = s.CloseOrders(&strat.ExitReq{Tag: "sell", Dirt: 0}) })
+		add(aapl, "2024-06-17 11:30", func(s *strat.StratJob) { _ = s.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 7000}) })
+		add(shrt, "2024-06-17 11:30", func(s *strat.StratJob) { _ = s.Orders().Open(&strat.EnterReq{Tag: "short", Short: true, Amount: 100}) })
+		add(shrt, "2024-06-18 10:30", func(s *strat.StratJob) { _ = s.Orders().Close(&strat.ExitReq{Tag: "cover", Dirt: 0}) })
+		add(frac, "2024-06-18 11:30", func(s *strat.StratJob) { _ = s.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 5000}) })
+		add(aapl, "2024-06-18 14:30", func(s *strat.StratJob) { _ = s.Orders().Open(&strat.EnterReq{Tag: "rej", LegalCost: 100}) })
+		add(aapl, "2024-06-20 10:30", func(s *strat.StratJob) { _ = s.Orders().Close(&strat.ExitReq{Tag: "sell", Dirt: 0}) })
+		add(frac, "2024-06-21 10:30", func(s *strat.StratJob) { _ = s.Orders().Close(&strat.ExitReq{Tag: "sell", Dirt: 0}) })
 		ny, _ := time.LoadLocation("America/New_York")
 		cfg := fmt.Sprintf(`
 markets:

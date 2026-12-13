@@ -18,13 +18,15 @@ import (
 // the new contract before the price levels of the job are rescaled and EvtContractRoll is delivered.
 
 // Continuous reports whether the job runs on a continuous instrument.
-func (s *StratJob) Continuous() bool {
+func (v JobFacts) Continuous() bool {
+	s := v.j
 	return s != nil && s.Ins != nil && s.Ins.Combined
 }
 
 // Mapped returns the instrument the job's orders live on: the actual contract in effect for a continuous
 // instrument (nil until the first bar or roll told which), the job's own instrument otherwise.
-func (s *StratJob) Mapped() *orm.Instrument {
+func (v JobFacts) Mapped() *orm.Instrument {
+	s := v.j
 	if s == nil || s.Ins == nil {
 		return nil
 	}
@@ -39,7 +41,8 @@ func (s *StratJob) Mapped() *orm.Instrument {
 
 // RollPolicy is the policy of the job's strategy at a contract roll: config.RollPolicyAuto (default),
 // RollPolicyManual or RollPolicyCloseOnly.
-func (s *StratJob) RollPolicy() string {
+func (v JobFacts) RollPolicy() string {
+	s := v.j
 	if s == nil || s.Strat == nil {
 		return config.RollPolicyAuto
 	}
@@ -47,15 +50,16 @@ func (s *StratJob) RollPolicy() string {
 }
 
 // ContractSymbols lists the symbols of the contracts the job holds orders on, the one in effect first.
-func (s *StratJob) ContractSymbols() []string {
+func (v JobFacts) ContractSymbols() []string {
+	s := v.j
 	if s == nil || s.Ins == nil {
 		return nil
 	}
 	var out []string
-	if m := s.Mapped(); m != nil {
+	if m := s.Facts().Mapped(); m != nil {
 		out = append(out, m.Symbol)
 	}
-	if !s.Continuous() {
+	if !s.Facts().Continuous() {
 		return out
 	}
 	state := s.executionState()
@@ -71,16 +75,18 @@ func (s *StratJob) ContractSymbols() []string {
 	return out
 }
 
-// OrderLists returns copies of the job's open long and short order lists, read under the job's order lock.
-func (s *StratJob) OrderLists() (long, short []*ormo.InOutOrder) {
+// Lists returns copies of the job's open long and short order lists, read under the job's order lock.
+func (v JobOrders) Lists() (long, short []*ormo.InOutOrder) {
+	s := v.j
 	state := s.executionState()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
 	return append([]*ormo.InOutOrder(nil), s.LongOrders...), append([]*ormo.InOutOrder(nil), s.ShortOrders...)
 }
 
-// OrdersOn returns the job's open orders that live on the contract with symbol.
-func (s *StratJob) OrdersOn(symbol string) []*ormo.InOutOrder {
+// On returns the job's open orders that live on the contract with symbol.
+func (v JobOrders) On(symbol string) []*ormo.InOutOrder {
+	s := v.j
 	var out []*ormo.InOutOrder
 	state := s.executionState()
 	state.Mu.Lock()
@@ -100,7 +106,8 @@ func (s *StratJob) OrdersOn(symbol string) []*ormo.InOutOrder {
 // level by priceRatio (new price / old price). The entry is held until the first bar of the new contract has
 // priced it (TakeRollEntries), then goes through the normal admission (lot, minimum quantity, price limit, funds):
 // a refusal is delivered to the strategy as EvtOrderRejected with the entry's Tag, the old leg stays closed.
-func (s *StratJob) RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs.Error {
+func (v JobOrders) RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs.Error {
+	s := v.j
 	if s == nil || od == nil || !(qty > 0) {
 		return nil
 	}
@@ -113,7 +120,7 @@ func (s *StratJob) RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs
 	if tp := od.GetTakeProfit(); tp != nil && tp.Price > 0 && priceRatio > 0 {
 		req.TakeProfit = tp.Price * priceRatio
 	}
-	s.Eng().HoldRollEntry(req)
+	JobEngine{s}.HoldRollEntry(req)
 	return nil
 }
 

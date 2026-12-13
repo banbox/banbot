@@ -96,13 +96,13 @@ Strategy code reads the calendar through the job and needs no market checks; an 
 
 | Method | Description |
 | --- | --- |
-| `s.Cal() *calendar.Calendar` | The trading calendar of the instrument; `calendar.FullDay` around the clock |
-| `s.TradingDay() (int32, bool)` | The trading day (`YYYYMMDD`) the current bar belongs to; `ok=false` between trading days |
-| `s.IsOpen() bool` | Whether the market is inside a bar-forming session at the end of the current bar; always `true` around the clock |
+| `s.Facts().Cal() *calendar.Calendar` | The trading calendar of the instrument; `calendar.FullDay` around the clock |
+| `s.Facts().TradingDay() (int32, bool)` | The trading day (`YYYYMMDD`) the current bar belongs to; `ok=false` between trading days |
+| `s.Facts().IsOpen() bool` | Whether the market is inside a bar-forming session at the end of the current bar; always `true` around the clock |
 | `kit.MinutesSinceOpen(s) (float64, bool)` | Wall-clock minutes from the open of the trading day to the end of the current bar; `ok=false` around the clock and outside trading days |
 | `kit.MinutesToClose(s) (float64, bool)` | Minutes from the end of the current bar to the last close of the trading day (the early close on a half day), 0 on the closing bar; `ok=false` around the clock and outside trading days |
 
-The calendar returned by `s.Cal()` can also be queried directly: `Is24x7()`, `Zone()`, `IsOpen(ts)`, `TradingDay(ts)`, `NextOpen(ts)`, `PrevClose(ts)`, `Day(date)` (with the session list and `HalfDay`), `Covers(ts)`, `HolidaysKnown()`. Time arguments and results are UTC milliseconds.
+The calendar returned by `s.Facts().Cal()` can also be queried directly: `Is24x7()`, `Zone()`, `IsOpen(ts)`, `TradingDay(ts)`, `NextOpen(ts)`, `PrevClose(ts)`, `Day(date)` (with the session list and `HalfDay`), `Covers(ts)`, `HolidaysKnown()`. Time arguments and results are UTC milliseconds.
 
 Set `TradeStrat.OnEvent` to receive trading-day and session events:
 
@@ -152,7 +152,7 @@ Intraday tools that work from UTC anchors (opening range, previous-day levels) a
 
 ### Positions and trading days
 
-The sellable quantity under T+N and the today/yesterday split follow the trading-day roll of the instrument's calendar: in `s.Exposure()`, `Today` is what was opened since the last trading-day roll, `Yesterday` what was carried over it, and `Sellable` already excludes the quantity locked by T+N. See [Trading Rules](./trading_rules.md).
+The sellable quantity under T+N and the today/yesterday split follow the trading-day roll of the instrument's calendar: in `s.Facts().Exposure()`, `Today` is what was opened since the last trading-day roll, `Yesterday` what was carried over it, and `Sellable` already excludes the quantity locked by T+N. See [Trading Rules](./trading_rules.md).
 
 ### Report annualisation
 
@@ -167,8 +167,8 @@ See [Reports](./reports.md).
 
 ## Limits
 
-- **Outside the coverage**: a calendar only answers for the dates it covers. Queries outside return `ok=false` (`IsOpen` is `false`); use `s.Cal().Covers(ts)` to tell "closed" from "unknown". Week, month and multi-day buckets need the whole week, month or year they depend on inside the coverage, otherwise they have no result.
-- **Calendars without holidays**: a calendar expanded from session templates skips weekends only and reports `s.Cal().HolidaysKnown()` as `false`. Holidays are then treated as trading days: a whole day without bars is not a data hole, but `EvtSessionOpen`, `MinutesToClose` and the like do not reflect holidays or half days, and the annualisation factor comes out too high. Use a data venue that provides trading calendars when this matters.
+- **Outside the coverage**: a calendar only answers for the dates it covers. Queries outside return `ok=false` (`IsOpen` is `false`); use `s.Facts().Cal().Covers(ts)` to tell "closed" from "unknown". Week, month and multi-day buckets need the whole week, month or year they depend on inside the coverage, otherwise they have no result.
+- **Calendars without holidays**: a calendar expanded from session templates skips weekends only and reports `s.Facts().Cal().HolidaysKnown()` as `false`. Holidays are then treated as trading days: a whole day without bars is not a data hole, but `EvtSessionOpen`, `MinutesToClose` and the like do not reflect holidays or half days, and the annualisation factor comes out too high. Use a data venue that provides trading calendars when this matters.
 - **Missing calendar**: when the calendar an instrument names is neither loaded nor stored, the instrument falls back to the 24x7 calendar with one warning; a backtest fails the coverage check instead of running on.
 - **Fixed bar-forming sessions**: only `regular` and `night` form bars; trades of the pre-market, after-hours and auction sessions do not enter bar bucketing.
-- **Timestamp semantics**: the timestamp of a daily bar on a calendar with sessions is the local midnight of the trading day, not UTC midnight; compare daily bars of different markets by trading day (`s.TradingDay()`), not by timestamp.
+- **Timestamp semantics**: the timestamp of a daily bar on a calendar with sessions is the local midnight of the trading day, not UTC midnight; compare daily bars of different markets by trading day (`s.Facts().TradingDay()`), not by timestamp.

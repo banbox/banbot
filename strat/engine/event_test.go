@@ -64,13 +64,13 @@ func feedEvents(t *testing.T, live bool) []string {
 			b.Values["status"] = status
 		}
 		job.Env.TimeStop = b.EndMS
-		job.Eng().BeforeBar(b)
+		Of(job).Eng().BeforeBar(b)
 		log = append(log, "bar@"+start[len(start)-5:])
-		job.Eng().AfterBar(b)
+		Of(job).Eng().AfterBar(b)
 	}
 	bar("2024-03-07 14:30", "2024-03-07 15:00", "", true)
 	bar("2024-03-08 09:30", "2024-03-08 10:00", "", false)
-	job.Eng().QueueEvent(&strat.Event{Kind: strat.EvtOrderRejected, Reject: &strat.Rejection{Reason: "below_lot"}})
+	Of(job).Eng().QueueEvent(&strat.Event{Kind: strat.EvtOrderRejected, Reject: &strat.Rejection{Reason: "below_lot"}})
 	bar("2024-03-08 10:00", "2024-03-08 10:30", "", false)
 	bar("2024-03-08 10:30", "2024-03-08 11:00", "suspended", false)
 	bar("2024-03-08 11:00", "2024-03-08 11:30", "", false)
@@ -114,8 +114,8 @@ func TestRoundTheClockMarketHasDayRollsOnly(t *testing.T) {
 	for i := int64(-2); i < 3; i++ {
 		b := &orm.DataSeries{Sid: 12, TimeMS: midnight + i*hour, EndMS: midnight + (i+1)*hour, Values: map[string]any{}}
 		job.Env.TimeStop = b.EndMS
-		job.Eng().BeforeBar(b)
-		job.Eng().AfterBar(b)
+		Of(job).Eng().BeforeBar(b)
+		Of(job).Eng().AfterBar(b)
 	}
 	if want := []string{"day_roll:20240307", "day_roll:20240308"}; !reflect.DeepEqual(log, want) {
 		t.Fatalf("events %v, want %v", log, want)
@@ -129,9 +129,9 @@ func TestNoEventCallbackCostsNothing(t *testing.T) {
 		},
 	}, Ins: &orm.Instrument{ID: 12, Symbol: "BTC/USDT"}, Env: &ta.BarEnv{}}
 	b := &orm.DataSeries{Sid: 12, TimeMS: 0, EndMS: 60_000, Values: map[string]any{}}
-	job.Eng().BeforeBar(b)
-	job.Eng().QueueEvent(&strat.Event{Kind: strat.EvtOrderRejected})
-	if job.Eng().QueuedEvents() != 0 {
+	Of(job).Eng().BeforeBar(b)
+	Of(job).Eng().QueueEvent(&strat.Event{Kind: strat.EvtOrderRejected})
+	if Of(job).Eng().QueuedEvents() != 0 {
 		t.Fatal("a job without OnEvent must not queue events")
 	}
 }
@@ -203,7 +203,7 @@ func TestRejectionsAreCountedByReasonAndQueuedForTheJob(t *testing.T) {
 	if len(seen) != 0 {
 		t.Fatal("rejections are delivered at the next bar, not inside the order manager")
 	}
-	job.Eng().BeforeBar(&orm.DataSeries{Sid: 7, TimeMS: 0, EndMS: 86400_000, Values: map[string]any{}})
+	Of(job).Eng().BeforeBar(&orm.DataSeries{Sid: 7, TimeMS: 0, EndMS: 86400_000, Values: map[string]any{}})
 	if len(seen) != 3 || seen[0].Reason != "no_short" || seen[2].Reason != "insufficient_funds" || seen[0].OrderID != 5 ||
 		!seen[0].Short || seen[0].Cost != 250 || seen[0].Tag != "buy" {
 		t.Fatalf("delivered %+v", seen)

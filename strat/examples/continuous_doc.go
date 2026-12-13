@@ -24,7 +24,7 @@ func ContinuousDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				case strat.EvtContractRoll:
 					_ = evt.Corp.PrevSubIns
 					_ = evt.Corp.SubIns
-					_ = job.Mapped()
+					_ = job.Facts().Mapped()
 				case strat.EvtOrderRejected:
 					_ = evt.Reject
 				}

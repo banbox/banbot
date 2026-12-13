@@ -38,7 +38,7 @@ func TestScenarioAShareLotT1AndFees(t *testing.T) {
 
 	// A stake of CNY 10,550 at 10.00 is 1055 shares: the buy is rounded down to 1000 (lot 100).
 	env.feedWith(scnBar{At: "2024-03-04 10:00", C: 10}, func(s *strat.StratJob) {
-		if err := s.OpenOrder(&strat.EnterReq{Tag: "buy", LegalCost: 10_550}); err != nil {
+		if err := s.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 10_550}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -49,7 +49,7 @@ func TestScenarioAShareLotT1AndFees(t *testing.T) {
 	}
 	// One more bar of the same day passes; at its close the strategy asks to sell.
 	env.feedWith(scnBar{At: "2024-03-04 14:00", C: 10}, func(s *strat.StratJob) {
-		if err := s.CloseOrders(&strat.ExitReq{Tag: "same_day"}); err != nil {
+		if err := s.Orders().Close(&strat.ExitReq{Tag: "same_day"}); err != nil {
 			t.Fatalf("close: %v", err.Short())
 		}
 	})
@@ -82,7 +82,7 @@ func TestScenarioAShareLotT1AndFees(t *testing.T) {
 		if exp := env.Ledger().Exposure(1); exp.LongSellable != 1000 {
 			t.Errorf("sellable on T+1 = %v, want 1000", exp.LongSellable)
 		}
-		if err := s.CloseOrders(&strat.ExitReq{Tag: "next_day"}); err != nil {
+		if err := s.Orders().Close(&strat.ExitReq{Tag: "next_day"}); err != nil {
 			t.Fatalf("close: %v", err.Short())
 		}
 	})
@@ -177,7 +177,7 @@ func TestScenarioAShareLimitUpDividendSplit(t *testing.T) {
 	env := scnAShare(t)
 	env.feed(scnBar{At: "2024-03-06 10:00", C: 11})
 	env.feedWith(scnBar{At: "2024-03-06 13:00", C: 11, Values: map[string]any{"limit_up": 11.0, "limit_down": 9.0}}, func(s *strat.StratJob) {
-		if err := s.OpenOrder(&strat.EnterReq{Tag: "limit", Limit: 11, Amount: 600}); err != nil {
+		if err := s.Orders().Open(&strat.EnterReq{Tag: "limit", Limit: 11, Amount: 600}); err != nil {
 			t.Fatalf("open: %v", err.Short())
 		}
 	})
@@ -229,7 +229,7 @@ func TestScenarioAShareLimitUpDividendSplit(t *testing.T) {
 	env.deps.Strategies.ApplyAdjEvent(&orm.AdjEvent{Sid: sid, TimeMS: ex, Kind: orm.AdjEventCorpAction, PriceRatio: 0.5, ShareRatio: 2, LevelRatio: 0.5,
 		Actions: []*orm.CorpAction{{Sid: sid, ExMS: ex, Type: "split", Ratio: 2}}})
 	env.feedWith(scnBar{At: "2024-03-12 10:00", C: 5.60}, func(s *strat.StratJob) {
-		if err := s.CloseOrders(&strat.ExitReq{Tag: "after_split"}); err != nil {
+		if err := s.Orders().Close(&strat.ExitReq{Tag: "after_split"}); err != nil {
 			t.Fatalf("close: %v", err.Short())
 		}
 	})
