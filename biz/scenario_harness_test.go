@@ -253,9 +253,9 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		Accounts:      map[string]*config.AccountConfig{"default": account},
 		RunTimeframes: []string{setup.TF},
 		Pairs:         pairs,
-		RunPolicy:     []*config.RunPolicyConfig{{Name: stratName, Params: setup.Params}},
+		Policies:      []*config.RunPolicyConfig{{Name: stratName, Params: setup.Params}},
 	}
-	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
+	cfg := config.NewSpecWithDirs(cfgData, t.TempDir(), "")
 	set := &exg.Markets{}
 	simMarket := set.AddMarket(&exg.MarketCtx{Label: "sim", Profile: scnProfile(setup), Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
 	if setup.Rules != nil {

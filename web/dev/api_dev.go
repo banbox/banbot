@@ -54,13 +54,13 @@ func (s *DevServer) onWsDev(c *websocket.Conn) {
 	s.serveWs(c)
 }
 
-func (s *DevServer) loadBacktestRunSpec(paths []string) (*config.RunSpec, *config.Config, []byte, error) {
-	spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
+func (s *DevServer) loadBacktestRunSpec(paths []string) (*config.Spec, *config.Config, []byte, error) {
+	spec, err := config.LoadSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	u := spec.Config()
-	if len(u.RunPolicy) == 0 {
+	u := spec.View()
+	if len(u.Policies) == 0 {
 		return nil, nil, nil, errs.NewMsg(errs.CodeParamRequired, "run_policy is required")
 	}
 	if s.backtestPreflight != nil {

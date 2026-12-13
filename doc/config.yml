@@ -1,4 +1,6 @@
 # 配置参考：默认启用时序示例；可选场景位于文末，取消注释后替换对应根配置。
+# 键由配置结构体 tag 声明：未知键加载时报错（给出最接近的键），枚举/范围越界报错；以 x- 开头的根键被忽略，可存放 YAML 锚点。
+# 全部键的类型、默认值与约束见 doc/config.schema.json 与 bandoc 配置指南末尾的「配置键参考」（均由 tag 生成）。
 # 相对资源路径基于声明它的 YAML 文件。市场、场所、账户的五个完整示例见文末「市场配置示例」。
 name: local  # 机器人名称，用于在消息通知中区分不同机器人
 env: prod  # 运行环境，prod表示生产网络，test表示测试网络，dry_run表示模拟实盘交易
@@ -797,7 +799,7 @@ llm_models:
 # 订单价格是真实合约的原始价；策略看到的是按 markets.<label>.adjust 复权的拼接价。
 # >>> example continuous_future
 # name: continuous_future
-# env: backtest
+# env: dry_run
 # markets:
 #   cn_future:
 #     data: tushare

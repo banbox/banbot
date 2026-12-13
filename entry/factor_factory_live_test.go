@@ -74,7 +74,7 @@ func TestFactorLiveFactoryFailurePrecedesAllExecutionResources(t *testing.T) {
 	defer cancel()
 	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}}
 	defer session.close()
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
+	snapshot := config.NewSpecWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
 	if err := session.runFactorsLive(ctx, snapshot, []runner.Config{c}, binding, io.Discard); !errors.Is(err, want) {
 		t.Fatalf("live entry lost constructor failure: %v", err)
 	}

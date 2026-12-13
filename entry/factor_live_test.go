@@ -67,7 +67,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	}
 	name := t.Name()
 	var factories, funding atomic.Int32
-	if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error) {
+	if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 		factories.Add(1)
 		return FactorLiveBinding{}, errors.New("unexpected binding IO")
 	}); err != nil {
@@ -173,7 +173,7 @@ func TestFactorLiveRejectsMissingUntrackedExecutionUnitsBeforeIO(t *testing.T) {
 	defer cancel()
 	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}}
 	defer session.close()
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
+	snapshot := config.NewSpecWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
 	err = session.runFactorLive(ctx, snapshot, c, binding, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "execution live SID 2 has no instrument units") {
 		t.Fatal("missing investable-tradable units admitted", err)
@@ -532,7 +532,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	for sid, symbol := range c.Snapshot.SIDMap {
 		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}
 	}
-	if err = RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error) {
+	if err = RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 		return binding, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -543,7 +543,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), SpiderAddr: listener.Addr().String()}
-	snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
+	snapshot := config.NewSpecWithDirs(cfg, dir, "", nil)
 	binding, err = factory(ctx, exchange, snapshot, c)
 	if err != nil {
 		t.Fatal(err)

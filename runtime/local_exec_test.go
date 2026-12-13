@@ -104,7 +104,7 @@ func TestLegacyBindingFailedConstructionReleasesOnlyUnestablishedServices(t *tes
 	}
 	defer state.Close()
 	state.SetEnv(core.EnvProd)
-	rt := &Runtime{Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(opts.Config)}, Accounts: rtenv.NewAccountBook(opts.Config.Accounts), defaultAccount: "trade"}
+	rt := &Runtime{Env: &rtenv.Env{Core: state, Config: config.NewSpec(opts.Config)}, Accounts: rtenv.NewAccountBook(opts.Config.Accounts), defaultAccount: "trade"}
 	_, finishOne, err := p.bindLegacyExchange(rt, raw, *opts.LegacyExecution)
 	if err != nil {
 		t.Fatal(err)

@@ -32,7 +32,7 @@ type factorLiveState struct {
 
 // Plan validates the factor part of a command without touching any resource. A backtest plan carries the
 // resolved strategy configs; a trade plan the accounts the factor policies trade on.
-func (factorEngine) Plan(spec *config.RunSpec, cmd Command) (EnginePlan, error) {
+func (factorEngine) Plan(spec *config.Spec, cmd Command) (EnginePlan, error) {
 	plan := EnginePlan{Engine: config.EngineFactor, LogName: "factor"}
 	switch cmd {
 	case CommandBacktest:
@@ -42,8 +42,8 @@ func (factorEngine) Plan(spec *config.RunSpec, cmd Command) (EnginePlan, error) 
 		}
 		plan.data = configs
 	case CommandTrade:
-		u := spec.Config()
-		for _, policy := range u.RunPolicy {
+		u := spec.View()
+		for _, policy := range u.Policies {
 			if policy.Engine != config.EngineFactor {
 				continue
 			}
@@ -190,8 +190,8 @@ func (factorEngine) Live(ctx context.Context, env *LiveEnv, account string) erro
 }
 
 // rejectEmbeddedProvider refuses an account whose execution.live_provider is an embedded one in a Hub run.
-func rejectEmbeddedProvider(spec *config.RunSpec, account, message string) error {
-	provider, _ := accountExecutionFields(spec.Config(), account)["live_provider"].(string)
+func rejectEmbeddedProvider(spec *config.Spec, account, message string) error {
+	provider, _ := accountExecutionFields(spec.View(), account)["live_provider"].(string)
 	if provider != "" && provider != "banexg" && provider != "hub" {
 		return errors.New(message)
 	}
@@ -200,7 +200,7 @@ func rejectEmbeddedProvider(spec *config.RunSpec, account, message string) error
 
 // newRobotHubClient opens the Hub socket client of the account; the run closes it.
 func newRobotHubClient(env *LiveEnv, account string) (*hub.HubClient, error) {
-	socket, err := robotHubSocket(env.Spec, account, env.Snapshot.DataDir)
+	socket, err := robotHubSocket(env.Spec, account, env.Snapshot.DataDir())
 	if err != nil {
 		return nil, err
 	}

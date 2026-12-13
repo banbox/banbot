@@ -443,7 +443,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error) {
+		if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 			return binding, nil
 		}); err != nil {
 			t.Fatal(err)
@@ -468,7 +468,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 			}
 		}()
 		cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), Env: core.RunEnvProd, Accounts: map[string]*config.AccountConfig{"default": {}}, SpiderAddr: listener.Addr().String()}
-		snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
+		snapshot := config.NewSpecWithDirs(cfg, dir, "", nil)
 		bound, err := factory(ctx, exchange, snapshot, current)
 		if err != nil {
 			t.Fatal(err)

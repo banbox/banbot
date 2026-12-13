@@ -37,7 +37,7 @@ func TestDefaultFactorLiveBindingRejectsIncorrectEconomicUnitsAndRetainsFields(t
 	}
 	c := runner.Config{AccountID: "account", FundingSource: "funding", Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"kline": "v1", "funding": "v1"}}, Execution: runner.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
 	c.Manifest.Currency, c.Manifest.Costs.FundingPolicy = "USD", "required-stream"
-	snapshot := config.NewSnapshot(&config.Config{Env: "prod", Markets: config.SingleMarket("crypto", "venue", "linear")})
+	snapshot := config.NewSpec(&config.Config{Env: "prod", Markets: config.SingleMarket("crypto", "venue", "linear")})
 	factory, err := factorLiveFactory("")
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestDefaultFactorLiveBindingRejectsIncorrectEconomicUnitsAndRetainsFields(t
 	if row.Series.Values["text"] != "extra" {
 		t.Fatal("live mapper retained mutable caller map")
 	}
-	snapshot = config.NewSnapshot(&config.Config{Env: "test", Markets: config.SingleMarket("crypto", "venue", "linear")})
+	snapshot = config.NewSpec(&config.Config{Env: "test", Markets: config.SingleMarket("crypto", "venue", "linear")})
 	if _, err := factory(context.Background(), exchange, snapshot, c); err == nil {
 		t.Fatal("test environment admitted")
 	}

@@ -22,7 +22,7 @@ func TestEditorFileOperationsKeepDeployPrivate(t *testing.T) {
 		}
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, root)},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dataDir, root)},
 	}})
 	t.Cleanup(s.Stop)
 	if err := os.Symlink("data/deploy", filepath.Join(root, "alias")); err != nil {

@@ -25,7 +25,7 @@ Sorts all policy tasks in reverse score order of output.
 收集分析RunOptimize生成的日志
 将所有策略任务按分数倒序排列输出。
 */
-func CollectOptLog(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) *errs.Error {
+func CollectOptLog(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
 	if args.InPath == "" {
 		log.Warn("-in is required")
 		return nil
@@ -49,7 +49,7 @@ func CollectOptLog(args *config.CmdArgs, snapshot *config.Snapshot, runner *Tria
 		return nil
 	})
 	res, err := collectOptLogWithRuntime(paths, 0, args.Picker, args.PairPicker,
-		clonePolicies(snapshot.View().RunPolicy), nil, snapshot, runner)
+		clonePolicies(snapshot.View().TimeSeriesPolicies()), nil, snapshot, runner)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func collectOptLogWithHints(paths []string, minScore float64, picker, pairSel st
 }
 
 func collectOptLogWithRuntime(paths []string, minScore float64, picker, pairSel string, sources []*config.RunPolicyConfig,
-	sourceHints map[string]*config.RunPolicyConfig, snapshot *config.Snapshot, runner *TrialRunner) (string, *errs.Error) {
+	sourceHints map[string]*config.RunPolicyConfig, snapshot *config.Spec, runner *TrialRunner) (string, *errs.Error) {
 	res := make([]*OptGroup, 0)
 	detailDir := ""
 	for _, path := range paths {

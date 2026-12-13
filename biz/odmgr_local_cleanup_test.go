@@ -39,7 +39,7 @@ func setupLocalCleanupTest(t testing.TB, backtest, envReal bool) *SimBroker {
 	if envReal {
 		state.SetEnv(core.EnvProd)
 	}
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BTNetCost: 15,
+	cfg := config.NewSpecWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}}, BTNetCost: 15,
 		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000}}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
 		Env:            &rtenv.Env{Core: state, Clock: btime.NewClockState(backtest, nil), Config: cfg, Symbols: orm.NewCatalog(), Markets: marketsTyped(&cleanupTestExchange{}, banexg.MarketLinear)},
@@ -255,7 +255,7 @@ func TestRuntimeCleanupFiltersOnlyOwnedHistory(t *testing.T) {
 	secondUnfilled.Enter.Filled = 0
 	second.AddHistoricalOrder(secondUnfilled)
 	manager.bindRuntimeDeps(&RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: config.NewSnapshot(&config.Config{})},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: config.NewSpec(&config.Config{})},
 
 		Orders:         first,
 		Trading:        NewTradingState(),

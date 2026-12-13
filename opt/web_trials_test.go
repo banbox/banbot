@@ -64,9 +64,9 @@ func TestWorkbenchFailedGridTrialsAreWrittenByRunner(t *testing.T) {
 	}
 	defer file.Close()
 	policy := &config.RunPolicyConfig{Name: name}
-	snapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
+	snapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
 	calls := 0
-	runner := NewTrialRunner(func(*config.Snapshot, BacktestOptions) (*BackTest, func(), *errs.Error) {
+	runner := NewTrialRunner(func(*config.Spec, BacktestOptions) (*BackTest, func(), *errs.Error) {
 		calls++
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "invalid combination")
 	}, 1)

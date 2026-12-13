@@ -53,7 +53,7 @@ func TestYAMLCapabilitiesReachConfigAndExports(t *testing.T) {
 			t.Fatalf("%s missing value/origin: %+v", key, got)
 		}
 	}
-	raw, err := yaml.Marshal(spec.Config())
+	raw, err := yaml.Marshal(spec.View())
 	if err != nil {
 		t.Fatal(err)
 	}

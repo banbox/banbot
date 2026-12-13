@@ -23,7 +23,7 @@ import (
 func TestMCPNativeResearchResources(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer s.Stop()
-	s.backtestPreflight = func(*config.RunSpec) error { return nil }
+	s.backtestPreflight = func(*config.Spec) error { return nil }
 	r := s.MCPRegistry()
 	result := callMCP(t, r, mcp.Run, "submit_backtest", map[string]any{
 		"idempotency_key": "resource", "configs": map[string]string{"@config.yml": webFactorConfig},

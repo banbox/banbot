@@ -41,7 +41,7 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 	if !r.symbolsSynced {
 		var err *errs.Error
 		reports, err = r.Symbols.SyncMarkets(ctx, r.Markets, orm.MarketSyncOptions{
-			Config: cfg, DataDir: r.Config.DataDir, Core: r.Core, NowMS: r.Clock.TimeMS(),
+			Config: cfg, DataDir: r.Config.DataDir(), Core: r.Core, NowMS: r.Clock.TimeMS(),
 		})
 		if err != nil {
 			return reports, err
@@ -56,7 +56,7 @@ func (r *Runtime) SyncMarkets(ctx context.Context) ([]*orm.MarketSyncReport, *er
 	} else if cfg == nil {
 		return reports, nil
 	}
-	if err := r.Symbols.ResolveConfigSymbols(cfg); err != nil {
+	if err := r.Config.Resolve(r.Symbols.ResolveConfigSymbols); err != nil {
 		return reports, err
 	}
 	if r.pairsFromConfig {

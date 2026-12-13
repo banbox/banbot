@@ -79,7 +79,7 @@ func TestRuntimeExecutionAccountViewUsesOwnedConfig(t *testing.T) {
 	t.Cleanup(func() { testAccounts = oldAccounts })
 
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			Accounts: map[string]*config.AccountConfig{"runtime-only": {}},
 		})},
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"runtime-only": {}})}

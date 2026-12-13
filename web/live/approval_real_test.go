@@ -116,7 +116,7 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 		deps.Accounts.Map()["second"] = &config.AccountConfig{}
 	}
 	roles := map[string]string{"acc": "guest", "blocked": "guest"}
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name: "mcp-real-test", Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{
 			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: !opts.noEnforceRoles,
@@ -651,7 +651,7 @@ func TestRealKillSwitchSurvivesRestart(t *testing.T) {
 		// A second boot on the same data directory; realApprovalApp would reset first, so build it by hand.
 		deps := testHandlerDeps(t)
 		h := newAPIHandlers(deps)
-		deps.Config = config.NewSnapshotWithDirs(&config.Config{Accounts: deps.AccountConfigs(), APIServer: &config.APIServerConfig{}}, dir, "")
+		deps.Config = config.NewSpecWithDirs(&config.Config{Accounts: deps.AccountConfigs(), APIServer: &config.APIServerConfig{}}, dir, "")
 		h.initKillSwitch()
 		return nil, h, nil
 	}()

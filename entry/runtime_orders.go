@@ -78,7 +78,7 @@ func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareO
 // newRuntimeForOrderIdentity composes the runtime of ONE market on the venue (and venue market type) an order
 // command names or a stored instrument belongs to: the configured market of that identity, else a market derived
 // from the configuration (identityConfig).
-func newRuntimeForOrderIdentity(session *explicitEntrySession, snapshot *config.Snapshot, mode, name, market string) (*runtime.Runtime, *errs.Error) {
+func newRuntimeForOrderIdentity(session *explicitEntrySession, snapshot *config.Spec, mode, name, market string) (*runtime.Runtime, *errs.Error) {
 	if session == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "order runtime identity is required")
 	}
@@ -89,7 +89,7 @@ func newRuntimeForOrderIdentity(session *explicitEntrySession, snapshot *config.
 	return session.newRuntime(child, mode, btime.UTCStamp())
 }
 
-func snapshotForOrderIdentity(snapshot *config.Snapshot, name, market string) (*config.Snapshot, *errs.Error) {
+func snapshotForOrderIdentity(snapshot *config.Spec, name, market string) (*config.Spec, *errs.Error) {
 	if snapshot == nil || snapshot.View() == nil || name == "" {
 		return nil, errs.NewMsg(core.ErrBadConfig, "order runtime identity is required")
 	}
@@ -97,7 +97,7 @@ func snapshotForOrderIdentity(snapshot *config.Snapshot, name, market string) (*
 	if err != nil {
 		return nil, err
 	}
-	return config.NewSnapshotWithDirs(cfg, snapshot.DataDir, snapshot.StrategyDir, snapshot.Location()), nil
+	return config.NewSpecWithDirs(cfg, snapshot.DataDir(), snapshot.StrategyDir(), snapshot.Location()), nil
 }
 
 // lookupStoredSymbolByID reads a stored instrument and the venue it is reached through: the venue that aliases

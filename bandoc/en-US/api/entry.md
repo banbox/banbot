@@ -22,7 +22,7 @@ Strategy applications use `entry` to build their CLI. See the [command guide](..
 
 ## Unified strategy dispatch
 
-`config.LoadRunSpec` loads configuration first. `backtest` / `trade` select time-series, factor, or mixed execution from `run_policy[].engine`. The time-series subset in `RuntimeSnapshot` cannot replace the full policy list.
+`config.LoadSpec` loads configuration first. `backtest` / `trade` select time-series, factor, or mixed execution from `run_policy[].engine`. The time-series policies of `Config.TimeSeriesPolicies()` cannot replace the full policy list.
 
 | Command/option | Contract |
 | --- | --- |
@@ -34,7 +34,7 @@ Strategy applications use `entry` to build their CLI. See the [command guide](..
 | `research` | Factor research with mature labels and diagnostics, using the same YAML loading rules |
 | `optimize` / `bt-opt` | Time-series optimization, not factor-runner hyperparameter search |
 
-`ValidateBacktestRunSpec(spec *config.RunSpec) error` shares resource-free preflight with execution. `InspectBacktestRunSpec` provides Web preflight information; successful preflight does not prove database coverage or venue readiness. `RegisterFactorLiveBinding(name, factory FactorLiveBindingFactory) error` registers custom live-binding factories; an unregistered configured name fails. `NewBanexgLiveBinding` is the stock banexg account binding: registered under a custom name, it runs that account through the embedded execution path (`env: prod`, `execution.live_provider: <name>`) instead of Hub. See [factor API](./factor.md).
+`ValidateBacktestRunSpec(spec *config.Spec) error` shares resource-free preflight with execution. `InspectBacktestRunSpec` provides Web preflight information; successful preflight does not prove database coverage or venue readiness. `RegisterFactorLiveBinding(name, factory FactorLiveBindingFactory) error` registers custom live-binding factories; an unregistered configured name fails. `NewBanexgLiveBinding` is the stock banexg account binding: registered under a custom name, it runs that account through the embedded execution path (`env: prod`, `execution.live_provider: <name>`) instead of Hub. See [factor API](./factor.md).
 
 ## Resources and cancellation
 

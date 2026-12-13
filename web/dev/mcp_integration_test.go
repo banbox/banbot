@@ -100,8 +100,8 @@ func connectDevMCP(t *testing.T, url string, httpClient *http.Client) *protocol.
 func TestMCPDeploymentsRequireLocalAuthenticatedServer(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(s.Stop)
-	s.deployment.Base = &config.RunSpec{}
-	s.deployment.Inspect = func(context.Context, *config.RunSpec, string) []deploy.Check { return nil }
+	s.deployment.Base = config.NewSpec(nil)
+	s.deployment.Inspect = func(context.Context, *config.Spec, string) []deploy.Check { return nil }
 	s.deployment.Runs.Seed(deploy.Record{ID: "paper-1", Account: "paper", Status: deploy.Running, Port: 12345, Failure: "private-error", Journal: "private-journal"})
 	for _, tc := range []struct {
 		name, password, host string

@@ -234,7 +234,7 @@ func TestSharedEntryPreservesConfiguredDefaultsWithoutMutatingRequest(t *testing
 		t.Run(fmt.Sprint(explicit), func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			deps := f.rt.BizDeps()
-			deps.Config = config.NewSnapshot(&config.Config{StopEnterBars: 2, Leverage: 5, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 7}}})
+			deps.Config = config.NewSpec(&config.Config{StopEnterBars: 2, Leverage: 5, Accounts: map[string]*config.AccountConfig{"default": {Leverage: 7}}})
 			manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -276,7 +276,7 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				deps := f.rt.BizDeps()
-				deps.Config = config.NewSnapshot(&config.Config{OrderType: style, StopEnterBars: 2})
+				deps.Config = config.NewSpec(&config.Config{OrderType: style, StopEnterBars: 2})
 				manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -329,7 +329,7 @@ func TestSharedExitResolvesConfiguredStyleWithoutForceDowngrade(t *testing.T) {
 					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
 				}
 				deps := f.rt.BizDeps()
-				deps.Config = config.NewSnapshot(&config.Config{OrderType: style})
+				deps.Config = config.NewSpec(&config.Config{OrderType: style})
 				manager, err := biz.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 				if err != nil {
 					t.Fatal(err)

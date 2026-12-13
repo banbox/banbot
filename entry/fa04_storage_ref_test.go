@@ -51,7 +51,7 @@ run_policy:
         method: fixed
         weights: {trend_1d: 0.0, btc_beta: 1.0}
 `
-	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -59,7 +59,7 @@ run_policy:
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, snapshotErr := spec.RuntimeSnapshot()
+	snapshot, snapshotErr := spec.ForRuntime()
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}

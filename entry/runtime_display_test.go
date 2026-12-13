@@ -15,7 +15,7 @@ func TestExplicitEntryRuntimePreservesSnapshotLocation(t *testing.T) {
 	t.Cleanup(process.Close)
 	session := &explicitEntrySession{process: process, ctx: context.Background(), logArgs: config.CmdArgs{Logfile: "owned.log"}}
 	location := time.FixedZone("entry-display", -5*60*60)
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Env: core.RunEnvDryRun}, t.TempDir(), "", location)
+	snapshot := config.NewSpecWithDirs(&config.Config{Env: core.RunEnvDryRun}, t.TempDir(), "", location)
 	for _, mode := range []string{core.RunModeLive, core.RunModeBackTest, core.RunModeData} {
 		rt, err := session.newStorageRuntime(snapshot, mode, 0)
 		if err != nil {
@@ -34,7 +34,7 @@ func TestExplicitEntryRuntimeBindsEngineContext(t *testing.T) {
 	process := runtime.NewProcess()
 	t.Cleanup(process.Close)
 	session := &explicitEntrySession{process: process, ctx: context.Background()}
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Env: core.RunEnvDryRun}, t.TempDir(), "", nil)
+	snapshot := config.NewSpecWithDirs(&config.Config{Env: core.RunEnvDryRun}, t.TempDir(), "", nil)
 	ctx, cancel := context.WithCancel(session.ctx)
 	t.Cleanup(cancel)
 	rt, err := session.newStorageRuntimeContext(ctx, snapshot, core.RunModeLive, 0)

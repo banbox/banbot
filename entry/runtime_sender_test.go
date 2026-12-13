@@ -45,13 +45,13 @@ func (e *senderEntryExchange) CreateOrder(_, _, _ string, _, _ float64, p map[st
 }
 func (e *senderEntryExchange) Close() *errs.Error { e.closed.Add(1); return nil }
 
-func senderEntryFixture(t *testing.T, dir, env string, raw *senderEntryExchange) (*explicitEntrySession, *config.Snapshot) {
+func senderEntryFixture(t *testing.T, dir, env string, raw *senderEntryExchange) (*explicitEntrySession, *config.Spec) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	// the venue session of the process: owned by the caller of the session, shared by its runtimes
 	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, markets: map[string]*exg.Markets{senderEntryMarkets: exg.MarketsOf(raw)}}
 	t.Cleanup(session.close)
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Env: env, Markets: config.SingleMarket("crypto", "senderentry", banexg.MarketLinear), BaseCurrency: "USDT", Accounts: map[string]*config.AccountConfig{"trade": {}, "observe": {NoTrade: true}}}, dir, "", nil)
+	snapshot := config.NewSpecWithDirs(&config.Config{Env: env, Markets: config.SingleMarket("crypto", "senderentry", banexg.MarketLinear), BaseCurrency: "USDT", Accounts: map[string]*config.AccountConfig{"trade": {}, "observe": {NoTrade: true}}}, dir, "", nil)
 	return session, snapshot
 }
 
@@ -59,7 +59,7 @@ const senderEntryMarkets = "senderentry"
 
 // senderEntryRuntime composes a runtime the way explicitEntrySession.newRuntime does (composeRuntime), over the
 // fixture's venue session.
-func senderEntryRuntime(session *explicitEntrySession, snapshot *config.Snapshot, mode string) (*runtime.Runtime, *errs.Error) {
+func senderEntryRuntime(session *explicitEntrySession, snapshot *config.Spec, mode string) (*runtime.Runtime, *errs.Error) {
 	return session.composeRuntime(session.ctx, snapshot, mode, 0, session.markets[senderEntryMarkets])
 }
 

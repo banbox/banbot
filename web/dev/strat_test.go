@@ -32,7 +32,7 @@ func scaffoldTestProject(t *testing.T, root string) string {
 func TestNewStratAgentScaffold(t *testing.T) {
 	root := scaffoldTestProject(t, t.TempDir())
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, "", root)},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, "", root)},
 	}})
 	app := newWebApp()
 	app.Use(webBasicAuth("test-password"))

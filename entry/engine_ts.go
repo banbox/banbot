@@ -32,7 +32,7 @@ type tsLiveState struct {
 // Plan validates the time-series part of a command. Alone, a replay needs readable history and a live run the
 // explicit execution declarations; next to a factor engine the history is read through the factor storage and the
 // accounts are the factor accounts, so only the policies' accounts are planned.
-func (timeSeriesEngine) Plan(spec *config.RunSpec, cmd Command) (EnginePlan, error) {
+func (timeSeriesEngine) Plan(spec *config.Spec, cmd Command) (EnginePlan, error) {
 	plan := EnginePlan{Engine: config.EngineTimeSeries, LogName: "trade"}
 	standalone := len(spec.Engines()) <= 1
 	switch cmd {
@@ -43,13 +43,13 @@ func (timeSeriesEngine) Plan(spec *config.RunSpec, cmd Command) (EnginePlan, err
 			}
 		}
 	case CommandTrade:
-		u := spec.Config()
+		u := spec.View()
 		if standalone {
 			if err := timeSeriesLiveRoute(u); err != nil {
 				return plan, err
 			}
 		}
-		for _, policy := range u.RunPolicy {
+		for _, policy := range u.Policies {
 			if policy.Engine != config.EngineTimeSeries {
 				continue
 			}
@@ -67,15 +67,15 @@ func (timeSeriesEngine) Plan(spec *config.RunSpec, cmd Command) (EnginePlan, err
 
 // timeSeriesLiveRoute is the rule of a time-series-only live run: prod and dry_run with explicit execution
 // declarations (the legacy live sender is gone).
-func timeSeriesLiveRoute(u *config.UnifiedConfig) error {
-	live := u.Root.Env == core.RunEnvProd || u.Root.Env == core.RunEnvDryRun
+func timeSeriesLiveRoute(u *config.Config) error {
+	live := u.Env == core.RunEnvProd || u.Env == core.RunEnvDryRun
 	switch {
 	case live && (len(u.Execution) > 0 || len(u.AccountExecution) > 0):
 		return nil
 	case live:
 		return errors.New("time-series execution: prod/dry_run requires explicit execution ledger, risk, funding and protection declarations; the legacy live sender is disabled")
 	default:
-		return errors.New(config.UnsupportedLiveEnvMessage(u.Root.Env))
+		return errors.New(config.UnsupportedLiveEnvMessage(u.Env))
 	}
 }
 
@@ -107,7 +107,7 @@ func (timeSeriesEngine) PrepareLive(env *LiveEnv) error {
 	}
 	st := &tsLiveState{bindings: map[string]FactorLiveBinding{}, clients: map[string]*hub.HubClient{}}
 	env.SetState(config.EngineTimeSeries, st)
-	if !standalone && !env.Hub && env.Spec.Config().Root.Env != core.RunEnvProd {
+	if !standalone && !env.Hub && env.Spec.View().Env != core.RunEnvProd {
 		// an embedded dry_run has no account owner: BindLive refuses the accounts
 		return nil
 	}
@@ -134,7 +134,7 @@ func (timeSeriesEngine) PrepareLive(env *LiveEnv) error {
 		}
 		return nil
 	}
-	if env.Spec.Config().Root.Env == core.RunEnvDryRun {
+	if env.Spec.View().Env == core.RunEnvDryRun {
 		return errors.New("time-series execution: dry_run requires Hub paper execution; embedded live adapters are forbidden")
 	}
 	st.factories, err = resolveFactorLiveFactories(env.Spec, owned.Accounts, "")

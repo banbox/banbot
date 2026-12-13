@@ -54,7 +54,7 @@ func liveMCPTestAppInDir(t *testing.T, cfg config.LiveMCPConfig, dataDir string)
 	deps.Accounts.Map()["no-manager"] = &config.AccountConfig{}
 	deps.Accounts.Map()["foreign"] = &config.AccountConfig{}
 	roles := map[string]string{"acc": "guest", "blocked": "guest", "no-manager": "guest"}
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name: "mcp-test", Accounts: deps.AccountConfigs(),
 		Webhook: map[string]map[string]string{"webhook": {"url": "private-webhook"}},
 		APIServer: &config.APIServerConfig{

@@ -4,243 +4,218 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
 )
 
-// Advanced fields are configuration choices rather than runner structs.
-// Engine adapters additionally validate source capabilities and strategy DAGs.
+// The advanced sections (data, execution, the account execution overrides and the factor keys of a policy) are
+// open maps, not Go structs: engine adapters validate source capabilities and strategy DAGs. What the loader
+// itself checks is declared here as data: which keys each section accepts (advancedSections) and what a value
+// must look like (advancedRules). The same tables produce the JSON Schema and the reference documentation.
+
+// advKind is the value shape a key requires.
+type advKind int
+
+const (
+	advAny      advKind = iota // any non-null value
+	advString                  // nonempty string
+	advEnum                    // string from Enum
+	advPosInt                  // integer > 0
+	advNonNeg                  // integer >= 0
+	advIntRange                // integer in [Lo, Hi]
+	advNumber                  // finite number in [Lo, Hi] (nil bound = open)
+	advDecimal                 // nonnegative decimal (string or number)
+	advBool
+	advList     // list of anything
+	advStrList  // list of nonempty strings
+	advMap      // mapping (recursed into its own section)
+	advDuration // Go duration string
+	advRemoved  // removed key: always an error carrying Msg
+)
+
+// advRule is the declaration of one advanced key.
+type advRule struct {
+	Kind     advKind
+	Enum     []string
+	Lo, Hi   *float64
+	LoOpen   bool   // Lo is exclusive
+	HiOpen   bool   // Hi is exclusive
+	Msg      string // advEnum: format of the error (field, value); advRemoved: the message
+	Positive bool   // advNumber: strictly positive
+}
+
+func f64(v float64) *float64 { return &v }
+
+func advancedRules() map[string]advRule {
+	rules := map[string]advRule{
+		"order_mode":      {Kind: advEnum, Enum: []string{"local", "exchange_first"}, Msg: "%s must be local or exchange_first"},
+		"protection_mode": {Kind: advEnum, Enum: []string{"software", "native_preferred"}, Msg: "%s must be software or native_preferred"},
+		"ts_facade": {Kind: advRemoved, Msg: "%s was removed: the shared order facade no longer exists and the embedded production " +
+			"time-series robot always uses the Hub order manager; delete this key"},
+		"schedule":             {Kind: advEnum, Enum: []string{"daily", "weekly", "monthly"}, Msg: "%s has unsupported schedule %v"},
+		"unfilled_slot_policy": {Kind: advEnum, Enum: []string{"cash", "rescale"}, Msg: "%s must be cash or rescale"},
+		"top_n":                {Kind: advIntRange, Lo: f64(1), Hi: f64(10000)},
+		"lookback_days":        {Kind: advIntRange, Lo: f64(1), Hi: f64(10000)},
+		"lookback_bars":        {Kind: advIntRange, Lo: f64(1), Hi: f64(10000)},
+		"reconstitute_days":    {Kind: advIntRange, Lo: f64(1), Hi: f64(10000)},
+		"reconstitute_bars":    {Kind: advIntRange, Lo: f64(1), Hi: f64(10000)},
+		"min_listing_days":     {Kind: advIntRange, Lo: f64(-1), Hi: f64(10000)},
+		"min_age_bars":         {Kind: advIntRange, Lo: f64(-1), Hi: f64(10000)},
+		"always_include":       {Kind: advStrList},
+		"risk_window":          {Kind: advIntRange, Lo: f64(2), Hi: f64(10000)},
+		"shrinkage":            {Kind: advNumber, Lo: f64(0), Hi: f64(1)},
+		"risk_aversion":        {Kind: advNumber, Lo: f64(0), LoOpen: true},
+		"page_bytes":           {Kind: advNonNeg},
+		"every_bars":           {Kind: advPosInt}, "exit_steps": {Kind: advPosInt}, "period_bars": {Kind: advPosInt}, "entry_window_bars": {Kind: advPosInt},
+		"long_k": {Kind: advNonNeg}, "short_k": {Kind: advNonNeg}, "retain_rank": {Kind: advNonNeg}, "dropout": {Kind: advNonNeg},
+		"min_bars": {Kind: advNonNeg}, "max_bars": {Kind: advNonNeg}, "cooldown_bars": {Kind: advNonNeg}, "phase": {Kind: advNonNeg},
+		"anchor": {Kind: advNonNeg}, "min_samples": {Kind: advNonNeg}, "min_pairs": {Kind: advNonNeg},
+		"duration": {Kind: advDuration}, "min_duration": {Kind: advDuration}, "max_duration": {Kind: advDuration},
+		"page_rows": {Kind: advPosInt}, "prefetch_rows": {Kind: advPosInt}, "prefetch_concurrency": {Kind: advPosInt}, "max_records": {Kind: advPosInt},
+		"max_pending": {Kind: advPosInt}, "k": {Kind: advPosInt}, "interval_ms": {Kind: advPosInt}, "expiry_ms": {Kind: advPosInt},
+		"horizon": {Kind: advPosInt}, "schema_version": {Kind: advPosInt}, "max_age_ms": {Kind: advPosInt},
+		"from": {Kind: advNonNeg}, "to": {Kind: advNonNeg}, "delay_ms": {Kind: advNonNeg}, "latency_ms": {Kind: advNonNeg},
+		"label_wait_ms": {Kind: advNonNeg}, "grid_time": {Kind: advNonNeg}, "decision_time": {Kind: advNonNeg}, "replay_time": {Kind: advNonNeg},
+		"initial_nav": {Kind: advNumber, Lo: f64(0)}, "long_notional": {Kind: advNumber, Lo: f64(0)}, "short_notional": {Kind: advNumber, Lo: f64(0)},
+		"asset_cap": {Kind: advNumber, Lo: f64(0)}, "fee_rate": {Kind: advNumber, Lo: f64(0)}, "slippage_rate": {Kind: advNumber, Lo: f64(0)},
+		"funding_apr": {Kind: advNumber, Lo: f64(0)}, "periods_per_year": {Kind: advNumber, Lo: f64(0)},
+		"drift_threshold": {Kind: advNumber, Lo: f64(0), Hi: f64(1), HiOpen: true}, "stop_loss_pct": {Kind: advNumber, Lo: f64(0), Hi: f64(1), HiOpen: true},
+		"trailing_stop_pct": {Kind: advNumber, Lo: f64(0), Hi: f64(1), HiOpen: true},
+		"long_min_score":    {Kind: advNumber}, "short_max_score": {Kind: advNumber},
+		// 0 = default; pit_min_universe_ratio < 0 disables the PIT reduction (and must not exceed 1),
+		// pit_delist_penalty_bps < 0 switches the delist penalty off
+		"pit_min_universe_ratio": {Kind: advNumber, Hi: f64(1)}, "pit_delist_penalty_bps": {Kind: advNumber},
+		"margin_rate": {Kind: advDecimal}, "max_account_margin": {Kind: advDecimal}, "max_virtual_gross": {Kind: advDecimal}, "strategy_gross_limit": {Kind: advDecimal},
+		"static": {Kind: advBool}, "static_universe": {Kind: advBool}, "overlapping": {Kind: advBool}, "source_event_decisions": {Kind: advBool},
+		"columns": {Kind: advStrList},
+	}
+
+	for _, key := range strings.Fields("archive store history sender_lease_dir hub_socket path namespace live_provider funding_policy pit_policy " +
+		"source timeframe field version adjustment_version visibility_policy currency code_revision factor_plan_hash universe_version " +
+		"execution_mode latency_assumption name kind builder definition sampling option_expiry_source terminal_settlement_source " +
+		"paper_fill_model volatility_column beta_column") {
+		rules[key] = advRule{Kind: advString}
+	}
+	for _, key := range strings.Fields("chunks labels snapshots investable reference tradable evaluation tracked") {
+		rules[key] = advRule{Kind: advList}
+	}
+	for _, key := range strings.Fields("snapshot combo portfolio decision research manifest prices universe rolling_universe costs accounts weights " +
+		"parameters schemas source_versions sid_map instruments expressions bindings params lets outputs combine policy_params " +
+		"rebalance selection holding transition allocation by_asset") {
+		rules[key] = advRule{Kind: advMap}
+	}
+	return rules
+}
+
+// advSection is one nesting level of the advanced configuration: a path matcher and the keys it accepts.
+// Sections are matched in order; the first match wins (so `.snapshot.universe` precedes `.universe`).
+// Modes/Methods are the enums of the `mode` / `method` keys that differ per section.
+type advSection struct {
+	Name    string
+	Match   func(path string) bool
+	Keys    []string
+	Modes   []string
+	Methods []string
+}
+
+var (
+	accountExecutionKeys = strings.Fields("ts_facade mode store history sender_lease_dir hub_socket live_provider funding_policy protection_mode order_mode near_limit_bps paper_fill_model instruments margin_rate max_account_margin max_virtual_gross strategy_gross_limit")
+	factorPolicyKeys     = strings.Fields("archive chunks snapshot combo portfolio decision research manifest prices funding_source initial_nav max_records definition expressions option_expiry_source terminal_settlement_source pit_min_universe_ratio pit_delist_penalty_bps universe rolling_universe")
+
+	defaultModes     = strings.Fields("research weights events paper live trade backtest")
+	universeModes    = strings.Fields("rolling_liquid_top liquid_top static")
+	comboMethods     = strings.Fields("equal fixed history-ic history-rank-ic history-icir history-rank-icir history-ewma")
+	allocationMethod = strings.Fields("equal score fixed-notional inverse-volatility vol-target erc risk-parity hrp min-variance mean-variance")
+)
+
+func has(suffix string) func(string) bool {
+	return func(path string) bool { return strings.HasSuffix(path, suffix) }
+}
+
+func contains(part string) func(string) bool {
+	return func(path string) bool { return strings.Contains(path, part) }
+}
+
+func advancedSections() []advSection {
+	return []advSection{
+		{Name: "data", Match: func(p string) bool { return p == "data" }, Keys: strings.Fields("namespace page_rows prefetch_rows prefetch_concurrency page_bytes archive max_records pit_policy")},
+		{Name: "execution", Match: func(p string) bool { return p == "execution" }, Keys: append(slices.Clone(accountExecutionKeys), "accounts"), Modes: defaultModes},
+		{Name: "account", Match: func(p string) bool {
+			return strings.HasPrefix(p, "execution.accounts.") || strings.HasPrefix(p, "accounts.") && strings.Count(p, ".") == 1
+		}, Keys: accountExecutionKeys, Modes: defaultModes},
+		{Name: "factor", Match: func(p string) bool {
+			return strings.HasSuffix(p, ".factor") || strings.HasPrefix(p, "run_policy[") && strings.HasSuffix(p, "]") && !strings.Contains(p, ".")
+		}, Keys: factorPolicyKeys},
+		{Name: "expressions", Match: has(".expressions"), Keys: strings.Fields("schema_version timeframe bindings params lets outputs combine")},
+		{Name: "binding", Match: contains(".expressions.bindings."), Keys: strings.Fields("source timeframe sampling max_age_ms")},
+		{Name: "decision", Match: has(".decision"), Keys: strings.Fields("interval_ms delay_ms latency_ms expiry_ms max_pending source_event_decisions source timeframe")},
+		{Name: "prices", Match: has(".prices"), Keys: strings.Fields("source timeframe field")},
+		{Name: "combo", Match: func(p string) bool {
+			return strings.HasSuffix(p, ".combo") || strings.HasSuffix(p, ".expressions.combine")
+		},
+			Keys: strings.Fields("method columns weights min_samples min_pairs min_confidence decay direction fallback label"), Methods: comboMethods},
+		{Name: "portfolio", Match: has(".portfolio"), Keys: strings.Fields("builder k long_notional short_notional long_min_score short_max_score unfilled_slot_policy asset_cap drift_threshold mode policy policy_params rebalance selection holding transition allocation universe rolling_universe"), Modes: []string{"full", "patch"}},
+		{Name: "rebalance", Match: has(".rebalance"), Keys: strings.Fields("every_bars anchor phase duration calendar calendar_version timezone drift_threshold")},
+		{Name: "selection", Match: has(".selection"), Keys: strings.Fields("long_k short_k long_quantile short_quantile long_min_score short_max_score unfilled_slot_policy retain_rank dropout group_quota missing_scores")},
+		{Name: "holding", Match: has(".holding"), Keys: strings.Fields("min_bars max_bars min_duration max_duration stop_loss_pct trailing_stop_pct by_asset adopt cooldown_bars")},
+		{Name: "holding_asset", Match: contains(".holding.by_asset."), Keys: strings.Fields("min_bars max_bars min_duration max_duration stop_loss_pct trailing_stop_pct")},
+		{Name: "transition", Match: has(".transition"), Keys: strings.Fields("mode exit_steps basis period_bars startup sizing on_reselect ratio final_threshold alpha entry_window_bars by_asset"), Modes: strings.Fields("direct linear-exit cohort geometric target-step")},
+		{Name: "transition_asset", Match: contains(".transition.by_asset."), Keys: strings.Fields("exit_steps ratio")},
+		{Name: "allocation", Match: has(".allocation"), Keys: strings.Fields("method volatility_column beta_column risk_window shrinkage risk_aversion reserve_ratio fixed_notional vol_target asset_cap group_caps turnover_limit drift_threshold net_cap beta_cap"), Methods: allocationMethod},
+		{Name: "research", Match: has(".research"), Keys: strings.Fields("labels label_wait_ms panel")},
+		{Name: "snapshot", Match: has(".snapshot"), Keys: strings.Fields("grid_time decision_time replay_time universe sid_map schemas source_versions adjustment_version visibility_policy")},
+		{Name: "snapshot_universe", Match: has(".snapshot.universe"), Keys: strings.Fields("version investable reference tradable evaluation tracked static")},
+		{Name: "universe", Match: func(p string) bool {
+			return strings.HasSuffix(p, ".universe") || strings.HasSuffix(p, ".rolling_universe")
+		},
+			Keys: strings.Fields("mode top_n lookback_days lookback_bars min_listing_days min_age_bars reconstitute_days reconstitute_bars schedule always_include"), Modes: universeModes},
+		{Name: "manifest", Match: has(".manifest"), Keys: strings.Fields("currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs snapshots")},
+		{Name: "costs", Match: has(".costs"), Keys: strings.Fields("fee_rate slippage_rate funding_policy funding_apr")},
+		{Name: "chunk", Match: contains(".chunks["), Keys: strings.Fields("path from to")},
+		{Name: "label", Match: contains(".labels["), Keys: strings.Fields("name kind horizon overlapping periods_per_year")},
+	}
+}
+
+// advancedSectionOf is the first section whose matcher accepts path.
+func advancedSectionOf(path string) (advSection, bool) {
+	for _, section := range advancedSections() {
+		if section.Match(path) {
+			return section, true
+		}
+	}
+	return advSection{}, false
+}
+
+// validateAdvanced checks one advanced mapping against its section: every key must be declared, no value may be
+// null, and each value must satisfy its rule. A path no section matches is an open, adapter validated map.
 func validateAdvanced(path string, fields map[string]any) error {
-	var allowed string
-	switch {
-	case path == "data":
-		allowed = "namespace page_rows prefetch_rows prefetch_concurrency page_bytes archive max_records pit_policy"
-	case path == "execution":
-		allowed = strings.Join(accountExecutionKeys, " ") + " accounts"
-	case strings.HasPrefix(path, "execution.accounts."), strings.HasPrefix(path, "accounts.") && strings.Count(path, ".") == 1:
-		allowed = strings.Join(accountExecutionKeys, " ")
-	case strings.HasSuffix(path, ".factor"), strings.HasPrefix(path, "run_policy[") && strings.HasSuffix(path, "]") && !strings.Contains(path, "."):
-		allowed = strings.Join(factorPolicyKeys, " ")
-	case strings.HasSuffix(path, ".expressions"):
-		allowed = "schema_version timeframe bindings params lets outputs combine"
-	case strings.Contains(path, ".expressions.bindings."):
-		allowed = "source timeframe sampling max_age_ms"
-	case strings.HasSuffix(path, ".decision"):
-		allowed = "interval_ms delay_ms latency_ms expiry_ms max_pending source_event_decisions source timeframe"
-	case strings.HasSuffix(path, ".prices"):
-		allowed = "source timeframe field"
-	case strings.HasSuffix(path, ".combo"), strings.HasSuffix(path, ".expressions.combine"):
-		allowed = "method columns weights min_samples min_pairs min_confidence decay direction fallback label"
-	case strings.HasSuffix(path, ".portfolio"):
-		allowed = "builder k long_notional short_notional long_min_score short_max_score unfilled_slot_policy asset_cap drift_threshold mode policy policy_params rebalance selection holding transition allocation universe rolling_universe"
-	case strings.HasSuffix(path, ".rebalance"):
-		allowed = "every_bars anchor phase duration calendar calendar_version timezone drift_threshold"
-	case strings.HasSuffix(path, ".selection"):
-		allowed = "long_k short_k long_quantile short_quantile long_min_score short_max_score unfilled_slot_policy retain_rank dropout group_quota missing_scores"
-	case strings.HasSuffix(path, ".holding"):
-		allowed = "min_bars max_bars min_duration max_duration stop_loss_pct trailing_stop_pct by_asset adopt cooldown_bars"
-	case strings.Contains(path, ".holding.by_asset."):
-		allowed = "min_bars max_bars min_duration max_duration stop_loss_pct trailing_stop_pct"
-	case strings.HasSuffix(path, ".transition"):
-		allowed = "mode exit_steps basis period_bars startup sizing on_reselect ratio final_threshold alpha entry_window_bars by_asset"
-	case strings.Contains(path, ".transition.by_asset."):
-		allowed = "exit_steps ratio"
-	case strings.HasSuffix(path, ".allocation"):
-		allowed = "method volatility_column beta_column risk_window shrinkage risk_aversion reserve_ratio fixed_notional vol_target asset_cap group_caps turnover_limit drift_threshold net_cap beta_cap"
-	case strings.HasSuffix(path, ".research"):
-		allowed = "labels label_wait_ms panel"
-	case strings.HasSuffix(path, ".snapshot"):
-		allowed = "grid_time decision_time replay_time universe sid_map schemas source_versions adjustment_version visibility_policy"
-	case strings.HasSuffix(path, ".snapshot.universe"):
-		allowed = "version investable reference tradable evaluation tracked static"
-	case strings.HasSuffix(path, ".universe"), strings.HasSuffix(path, ".rolling_universe"):
-		allowed = "mode top_n lookback_days lookback_bars min_listing_days min_age_bars reconstitute_days reconstitute_bars schedule always_include"
-	case strings.HasSuffix(path, ".manifest"):
-		allowed = "currency code_revision factor_plan_hash universe_version visibility_policy execution_mode latency_assumption static_universe combo portfolio labels parameters costs snapshots"
-	case strings.HasSuffix(path, ".costs"):
-		allowed = "fee_rate slippage_rate funding_policy funding_apr"
-	case strings.Contains(path, ".chunks["):
-		allowed = "path from to"
-	case strings.Contains(path, ".labels["):
-		allowed = "name kind horizon overlapping periods_per_year"
-	default:
+	section, ok := advancedSectionOf(path)
+	if !ok {
 		return nil // Explicitly open source/SID/parameter maps are adapter validated.
 	}
+	rules := advancedRules()
 	for key, value := range fields {
 		field := path + "." + key
-		if !strings.Contains(" "+allowed+" ", " "+key+" ") {
+		if !slices.Contains(section.Keys, key) {
 			return fmt.Errorf("%s: unknown advanced field", field)
 		}
 		if value == nil {
 			return fmt.Errorf("%s cannot be null", field)
 		}
-		switch key {
-		case "order_mode":
-			if value != "local" && value != "exchange_first" {
-				return fmt.Errorf("%s must be local or exchange_first", field)
+		rule := rules[key]
+		if key == "mode" {
+			rule = advRule{Kind: advEnum, Enum: section.Modes, Msg: "%s has unsupported mode %v"}
+		} else if key == "method" {
+			rule = advRule{Kind: advEnum, Enum: section.Methods, Msg: "%s has unsupported combo method %v"}
+			if section.Name == "allocation" {
+				rule.Msg = "%s has unsupported allocation method %v"
 			}
-		case "ts_facade":
-			return fmt.Errorf("%s was removed: the shared order facade no longer exists and the embedded production time-series robot always uses the Hub order manager; delete this key", field)
-		case "protection_mode":
-			if value != "software" && value != "native_preferred" {
-				return fmt.Errorf("%s must be software or native_preferred", field)
-			}
-		case "archive", "store", "history", "sender_lease_dir", "hub_socket", "path", "namespace", "live_provider", "funding_policy", "pit_policy", "source", "timeframe", "field", "version", "adjustment_version", "visibility_policy", "currency", "code_revision", "factor_plan_hash", "universe_version", "execution_mode", "latency_assumption", "name", "kind", "builder", "definition", "sampling", "option_expiry_source", "terminal_settlement_source", "paper_fill_model", "volatility_column", "beta_column":
-			if text, ok := value.(string); !ok || strings.TrimSpace(text) == "" {
-				return fmt.Errorf("%s must be a nonempty string", field)
-			}
-		case "mode":
-			text, ok := value.(string)
-			valid := "research weights events paper live trade backtest"
-			if strings.HasSuffix(path, ".portfolio") {
-				valid = "full patch"
-			}
-			if strings.HasSuffix(path, ".transition") {
-				valid = "direct linear-exit cohort geometric target-step"
-			}
-			if strings.HasSuffix(path, ".universe") || strings.HasSuffix(path, ".rolling_universe") {
-				valid = "rolling_liquid_top liquid_top static"
-			}
-			if !ok || !strings.Contains(" "+valid+" ", " "+text+" ") {
-				return fmt.Errorf("%s has unsupported mode %v", field, value)
-			}
-		case "schedule":
-			text, ok := value.(string)
-			if !ok || !strings.Contains(" daily weekly monthly ", " "+strings.ToLower(strings.TrimSpace(text))+" ") {
-				return fmt.Errorf("%s has unsupported schedule %v", field, value)
-			}
-		case "top_n", "lookback_days", "lookback_bars", "reconstitute_days", "reconstitute_bars":
-			if !nonnegativeInteger(value) || numeric(value) <= 0 || numeric(value) > 10000 {
-				return fmt.Errorf("%s must be an integer in [1, 10000]", field)
-			}
-		case "min_listing_days", "min_age_bars":
-			if !signedIntegerInRange(value, -1, 10000) {
-				return fmt.Errorf("%s must be an integer in [-1, 10000]", field)
-			}
-		case "always_include":
-			if reflect.TypeOf(value).Kind() != reflect.Slice {
-				return fmt.Errorf("%s must be a list", field)
-			}
-			list := reflect.ValueOf(value)
-			for i := 0; i < list.Len(); i++ {
-				if text, ok := list.Index(i).Interface().(string); !ok || strings.TrimSpace(text) == "" {
-					return fmt.Errorf("%s[%d] must be a nonempty string", field, i)
-				}
-			}
-		case "method":
-			text, ok := value.(string)
-			if strings.HasSuffix(path, ".allocation") {
-				if !ok || !strings.Contains(" equal score fixed-notional inverse-volatility vol-target erc risk-parity hrp min-variance mean-variance ", " "+text+" ") {
-					return fmt.Errorf("%s has unsupported allocation method %v", field, value)
-				}
-			} else if !ok || !strings.Contains(" equal fixed history-ic history-rank-ic history-icir history-rank-icir history-ewma ", " "+text+" ") {
-				return fmt.Errorf("%s has unsupported combo method %v", field, value)
-			}
-		case "risk_window":
-			if !nonnegativeInteger(value) || numeric(value) < 2 || numeric(value) > 10000 {
-				return fmt.Errorf("%s must be an integer in [2, 10000]", field)
-			}
-		case "shrinkage":
-			number := numeric(value)
-			if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number > 1 {
-				return fmt.Errorf("%s must be a finite number in [0, 1]", field)
-			}
-		case "risk_aversion":
-			number := numeric(value)
-			if math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
-				return fmt.Errorf("%s must be a finite positive number", field)
-			}
-		case "page_bytes":
-			if !nonnegativeInteger(value) {
-				return fmt.Errorf("%s must be a nonnegative integer", field)
-			}
-			item := reflect.ValueOf(value)
-			if item.Kind() >= reflect.Uint && item.Kind() <= reflect.Uint64 && item.Uint() > math.MaxInt64 {
-				return fmt.Errorf("%s exceeds int64", field)
-			}
-		case "every_bars", "exit_steps", "period_bars", "entry_window_bars":
-			if !nonnegativeInteger(value) || numeric(value) <= 0 {
-				return fmt.Errorf("%s must be a positive integer", field)
-			}
-		case "long_k", "short_k", "retain_rank", "dropout", "min_bars", "max_bars", "cooldown_bars", "phase", "anchor", "min_samples", "min_pairs":
-			if !nonnegativeInteger(value) {
-				return fmt.Errorf("%s must be a nonnegative integer", field)
-			}
-		case "duration", "min_duration", "max_duration":
-			if _, err := ParseDurationOverride(value); err != nil {
-				return fmt.Errorf("%s: %w", field, err)
-			}
-		case "page_rows", "prefetch_rows", "prefetch_concurrency", "max_records", "max_pending", "k", "interval_ms", "expiry_ms", "horizon", "schema_version", "max_age_ms":
-			if !nonnegativeInteger(value) || numeric(value) <= 0 {
-				return fmt.Errorf("%s must be a positive integer", field)
-			}
-		case "from", "to", "delay_ms", "latency_ms", "label_wait_ms", "grid_time", "decision_time", "replay_time":
-			if !nonnegativeInteger(value) {
-				return fmt.Errorf("%s must be a nonnegative integer", field)
-			}
-		case "initial_nav", "long_notional", "short_notional", "asset_cap", "fee_rate", "slippage_rate", "funding_apr", "periods_per_year":
-			number := numeric(value)
-			if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
-				return fmt.Errorf("%s must be a finite nonnegative number", field)
-			}
-		case "drift_threshold", "stop_loss_pct", "trailing_stop_pct":
-			number := numeric(value)
-			if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number >= 1 {
-				return fmt.Errorf("%s must be a finite number in [0, 1)", field)
-			}
-		case "long_min_score", "short_max_score":
-			number := numeric(value)
-			if math.IsNaN(number) || math.IsInf(number, 0) {
-				return fmt.Errorf("%s must be a finite number", field)
-			}
-		case "unfilled_slot_policy":
-			if text, ok := value.(string); !ok || (text != "cash" && text != "rescale") {
-				return fmt.Errorf("%s must be cash or rescale", field)
-			}
-		case "pit_min_universe_ratio", "pit_delist_penalty_bps":
-			// 0 = default; pit_min_universe_ratio < 0 disables the PIT reduction (and must not exceed 1),
-			// pit_delist_penalty_bps < 0 switches the delist penalty off
-			number := numeric(value)
-			if math.IsNaN(number) || math.IsInf(number, 0) {
-				return fmt.Errorf("%s must be a finite number", field)
-			}
-			if key == "pit_min_universe_ratio" && number > 1 {
-				return fmt.Errorf("%s must be <= 1", field)
-			}
-		case "margin_rate", "max_account_margin", "max_virtual_gross", "strategy_gross_limit":
-			switch value.(type) {
-			case string, int, int64, uint64, float64:
-			default:
-				return fmt.Errorf("%s must be a decimal", field)
-			}
-			number, err := decimal.NewFromString(fmt.Sprint(value))
-			if err != nil || number.IsNegative() {
-				return fmt.Errorf("%s must be a nonnegative decimal", field)
-			}
-		case "static", "static_universe", "overlapping", "source_event_decisions":
-			if _, ok := value.(bool); !ok {
-				return fmt.Errorf("%s must be a boolean", field)
-			}
-		case "columns":
-			if reflect.TypeOf(value).Kind() != reflect.Slice {
-				return fmt.Errorf("%s must be a list", field)
-			}
-			list := reflect.ValueOf(value)
-			for i := 0; i < list.Len(); i++ {
-				if text, ok := list.Index(i).Interface().(string); !ok || text == "" {
-					return fmt.Errorf("%s[%d] must be a nonempty string", field, i)
-				}
-			}
-		case "chunks", "labels", "snapshots", "investable", "reference", "tradable", "evaluation", "tracked":
-			if reflect.TypeOf(value).Kind() != reflect.Slice {
-				return fmt.Errorf("%s must be a list", field)
-			}
-		case "snapshot", "combo", "portfolio", "decision", "research", "manifest", "prices", "universe", "rolling_universe", "costs", "accounts", "weights", "parameters", "schemas", "source_versions", "sid_map", "instruments", "expressions", "bindings", "params", "lets", "outputs", "combine", "policy_params", "rebalance", "selection", "holding", "transition", "allocation", "by_asset":
-			if reflect.TypeOf(value).Kind() != reflect.Map {
-				return fmt.Errorf("%s must be a mapping", field)
-			}
+		}
+		if err := rule.check(key, field, value); err != nil {
+			return err
 		}
 		if nested, ok := value.(map[string]any); ok {
 			if key == "accounts" || key == "by_asset" {
@@ -267,6 +242,121 @@ func validateAdvanced(path string, fields map[string]any) error {
 					return err
 				}
 			}
+		}
+	}
+	return nil
+}
+
+// check validates value against the rule; key is the bare key (some messages depend on it).
+func (r advRule) check(key, field string, value any) error {
+	switch r.Kind {
+	case advRemoved:
+		return fmt.Errorf(r.Msg, field)
+	case advString:
+		if text, ok := value.(string); !ok || strings.TrimSpace(text) == "" {
+			return fmt.Errorf("%s must be a nonempty string", field)
+		}
+	case advEnum:
+		text, ok := value.(string)
+		if key == "schedule" && ok {
+			text = strings.ToLower(strings.TrimSpace(text))
+		}
+		if !ok || !slices.Contains(r.Enum, text) {
+			if strings.Count(r.Msg, "%") == 1 {
+				return fmt.Errorf(r.Msg, field)
+			}
+			return fmt.Errorf(r.Msg, field, value)
+		}
+	case advPosInt:
+		if !nonnegativeInteger(value) || numeric(value) <= 0 {
+			return fmt.Errorf("%s must be a positive integer", field)
+		}
+	case advNonNeg:
+		if !nonnegativeInteger(value) {
+			return fmt.Errorf("%s must be a nonnegative integer", field)
+		}
+		if key == "page_bytes" {
+			item := reflect.ValueOf(value)
+			if item.Kind() >= reflect.Uint && item.Kind() <= reflect.Uint64 && item.Uint() > math.MaxInt64 {
+				return fmt.Errorf("%s exceeds int64", field)
+			}
+		}
+	case advIntRange:
+		if !signedIntegerInRange(value, *r.Lo, *r.Hi) {
+			return fmt.Errorf("%s must be an integer in [%v, %v]", field, *r.Lo, *r.Hi)
+		}
+	case advNumber:
+		return r.checkNumber(key, field, value)
+	case advDecimal:
+		switch value.(type) {
+		case string, int, int64, uint64, float64:
+		default:
+			return fmt.Errorf("%s must be a decimal", field)
+		}
+		number, err := decimal.NewFromString(fmt.Sprint(value))
+		if err != nil || number.IsNegative() {
+			return fmt.Errorf("%s must be a nonnegative decimal", field)
+		}
+	case advBool:
+		if _, ok := value.(bool); !ok {
+			return fmt.Errorf("%s must be a boolean", field)
+		}
+	case advList:
+		if reflect.TypeOf(value).Kind() != reflect.Slice {
+			return fmt.Errorf("%s must be a list", field)
+		}
+	case advStrList:
+		if reflect.TypeOf(value).Kind() != reflect.Slice {
+			return fmt.Errorf("%s must be a list", field)
+		}
+		list := reflect.ValueOf(value)
+		for i := 0; i < list.Len(); i++ {
+			text, ok := list.Index(i).Interface().(string)
+			if !ok || (key == "always_include" && strings.TrimSpace(text) == "") || text == "" {
+				return fmt.Errorf("%s[%d] must be a nonempty string", field, i)
+			}
+		}
+	case advMap:
+		if reflect.TypeOf(value).Kind() != reflect.Map {
+			return fmt.Errorf("%s must be a mapping", field)
+		}
+	case advDuration:
+		if _, err := ParseDurationOverride(value); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+	}
+	return nil
+}
+
+func (r advRule) checkNumber(key, field string, value any) error {
+	number := numeric(value)
+	switch key {
+	case "shrinkage":
+		if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number > 1 {
+			return fmt.Errorf("%s must be a finite number in [0, 1]", field)
+		}
+	case "risk_aversion":
+		if math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
+			return fmt.Errorf("%s must be a finite positive number", field)
+		}
+	case "drift_threshold", "stop_loss_pct", "trailing_stop_pct":
+		if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number >= 1 {
+			return fmt.Errorf("%s must be a finite number in [0, 1)", field)
+		}
+	case "long_min_score", "short_max_score":
+		if math.IsNaN(number) || math.IsInf(number, 0) {
+			return fmt.Errorf("%s must be a finite number", field)
+		}
+	case "pit_min_universe_ratio", "pit_delist_penalty_bps":
+		if math.IsNaN(number) || math.IsInf(number, 0) {
+			return fmt.Errorf("%s must be a finite number", field)
+		}
+		if key == "pit_min_universe_ratio" && number > 1 {
+			return fmt.Errorf("%s must be <= 1", field)
+		}
+	default:
+		if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
+			return fmt.Errorf("%s must be a finite nonnegative number", field)
 		}
 	}
 	return nil

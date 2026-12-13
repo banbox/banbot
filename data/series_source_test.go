@@ -566,7 +566,7 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 
 	clockA := btime.NewClockState(true, nil)
 	clockA.SetTimeMS(100)
-	configSnapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
+	configSnapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
 	providerA, providerErr := NewHistProvider(&RuntimeDeps{
 		Env: &rtenv.Env{Clock: clockA, Config: configSnapshot},
 
@@ -1321,7 +1321,7 @@ func initSeriesSourceTestApp(t *testing.T, cfgPath string) *orm.Storage {
 	var args config.CmdArgs
 	args.NoDefault = true
 	args.Configs = []string{cfgPath}
-	snapshot, err := config.LoadRuntimeSnapshot(&args)
+	snapshot, err := config.LoadRuntimeSpec(&args)
 	if err != nil {
 		t.Fatalf("LoadRuntimeSnapshot failed: %v", err)
 	}
@@ -1332,7 +1332,7 @@ func initSeriesSourceTestApp(t *testing.T, cfgPath string) *orm.Storage {
 	t.Cleanup(markets.Close)
 	cfg := snapshot.View()
 	ctx := context.Background()
-	storage, openErr := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	storage, openErr := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
 	if openErr != nil {
 		t.Fatalf("OpenStorage failed: %v", openErr)
 	}

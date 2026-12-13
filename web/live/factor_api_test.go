@@ -35,9 +35,9 @@ func (s *dashboardPairSource) DashboardFactorPairs() []runner.DashboardStrategyP
 func TestFactorStatePairSourceScopeAndOptOut(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Config = config.NewSnapshot(&config.Config{
-		Accounts:  deps.AccountConfigs(),
-		RunPolicy: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
+	deps.Config = config.NewSpec(&config.Config{
+		Accounts: deps.AccountConfigs(),
+		Policies: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
 	})
 	source := &dashboardPairSource{}
 	deps.Callbacks = source
@@ -152,9 +152,9 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	client := hubpkg.NewLocalHubPort(hub)
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = key.Account
-	deps.Config = config.NewSnapshot(&config.Config{
-		Accounts:  deps.AccountConfigs(),
-		RunPolicy: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
+	deps.Config = config.NewSpec(&config.Config{
+		Accounts: deps.AccountConfigs(),
+		Policies: []*config.RunPolicyConfig{{More: map[string]any{"engine": config.EngineFactor}}},
 	})
 	deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: key, Client: client}
 	read := func() factorDashboardState {

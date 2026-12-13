@@ -31,7 +31,7 @@ func settleCurrency(exchange banexg.BanExchange, market *banexg.Market) *banexg.
 }
 
 // The production binding consumes SDK capabilities, never venue-name branches.
-func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange, snapshot *config.Snapshot, c runner.Config) (FactorLiveBinding, error) {
+func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange, snapshot *config.Spec, c runner.Config) (FactorLiveBinding, error) {
 	var binding FactorLiveBinding
 	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 || exchange == nil {
 		return binding, errors.New("factor: live exchange configuration required")

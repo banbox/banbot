@@ -16,7 +16,7 @@ import (
 func TestBacktestPreflightChecksRegisteredTimeSeriesStrategy(t *testing.T) {
 	const name = "ma:demo"
 	dir := t.TempDir()
-	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir,
+	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir,
 		ConfigData: "time_start: '20250101'\ntime_end: '20250701'\nrun_policy: [{name: ma:demo, run_timeframes: [1h]}]\n"}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
@@ -88,7 +88,7 @@ func TestUIStaticPreflightUsesBacktestModesAndDefaults(t *testing.T) {
 			}
 		})
 	}
-	if _, err := InspectBacktestRunSpec((*config.RunSpec)(nil)); err == nil {
+	if _, err := InspectBacktestRunSpec((*config.Spec)(nil)); err == nil {
 		t.Fatal("nil spec accepted")
 	}
 }
@@ -119,7 +119,7 @@ func TestUIStaticPreflightRejectsMixedWeightsAndMultipleFactorPeriods(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: string(body)}, false)
+		spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: string(body)}, false)
 		if loadErr != nil {
 			t.Fatal(loadErr)
 		}
