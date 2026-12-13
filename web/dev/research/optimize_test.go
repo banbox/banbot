@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"bytes"
@@ -12,6 +12,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/web/dev/common"
+	wtask "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/rtenv"
 
@@ -37,19 +40,19 @@ run_policy:
   - name: wp2_test_strategy
 `
 
-func optimizeTestServer(t *testing.T) (*DevServer, *fiber.App) {
+func optimizeTestServer(t *testing.T) (*Handlers, *fiber.App) {
 	t.Helper()
 	strat.RegisterStrategy("wp2_test_strategy", func(pol *config.RunPolicyConfig) *strat.TradeStrat {
 		pol.DefInt("lookback", 3, core.PUniform(1, 8))
 		return &strat.TradeStrat{}
 	})
-	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+	server := newDevServer(testDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), "")},
 	}})
 	t.Cleanup(func() { server.Stop(); server.Join() })
 	app := newWebApp()
-	server.regOptimizeAPI(app.Group("/api/dev"))
-	server.regBtOps(app.Group("/api/dev"))
+	server.RegOptimizeAPI(app.Group("/api/dev"))
+	regAPI(server, app.Group("/api/dev"))
 	return server, app
 }
 
@@ -89,7 +92,7 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 	if id <= 0 || id != submit.TaskID {
 		t.Fatalf("retry returned %d, initial id=%d", submit.TaskID, id)
 	}
-	task, err := server.getOptimizeTask(context.Background(), id)
+	task, err := server.GetOptimizeTask(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +100,7 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 	if err := json.Unmarshal([]byte(task.Args), &launch); err != nil || launch.Expected != 4 || launch.Args[0] != "bt-opt" {
 		t.Fatalf("launch=%+v, err=%v", launch, err)
 	}
-	dir, err := server.optimizeDir(task)
+	dir, err := server.OptimizeDir(task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +112,7 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.Close()
-	path := filepath.Join(dir, optimizeResultsDir, "opt_2024.log"+opt.TrialFileSuffix)
+	path := filepath.Join(dir, common.OptimizeResultsDir, "opt_2024.log"+opt.TrialFileSuffix)
 	rows := "{\"id\":\"abcdefghijkl\",\"status\":\"ok\"}\n{\"id\":\"mnopqrstuvwx\",\"status\":\"failed\"}\n{\"id\":"
 	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
 		t.Fatal(err)
@@ -119,15 +122,15 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 		t.Fatalf("results=%+v err=%v", result, err)
 	}
 	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?task_id=1&trial=..%2Fconfig", nil, 400, nil)
-	if err := os.Mkdir(filepath.Join(dir, optimizeResultsDir, "detail"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, common.OptimizeResultsDir, "detail"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(dir, "config.yml"), filepath.Join(dir, optimizeResultsDir, "detail", "abcdefghijkl.json")); err != nil {
+	if err := os.Symlink(filepath.Join(dir, "config.yml"), filepath.Join(dir, common.OptimizeResultsDir, "detail", "abcdefghijkl.json")); err != nil {
 		t.Fatal(err)
 	}
 	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?task_id=1&trial=abcdefghijkl", nil, 404, nil)
 	task.Path = "../outside"
-	if _, err := server.optimizeDir(task); err == nil {
+	if _, err := server.OptimizeDir(task); err == nil {
 		t.Fatal("accepted escaped task directory")
 	}
 }
@@ -163,8 +166,8 @@ func TestOptimizeCancelQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	optimizeTestRequest(t, app, http.MethodPost, "cancel_optimize", map[string]int64{"id": queued}, 200, nil)
-	task, err := server.getOptimizeTask(context.Background(), queued)
-	if err != nil || task.Status != btStatusCancelled {
+	task, err := server.GetOptimizeTask(context.Background(), queued)
+	if err != nil || task.Status != wtask.StatusCancelled {
 		t.Fatalf("task=%+v err=%v", task, err)
 	}
 	optimizeTestRequest(t, app, http.MethodPost, "cancel_optimize", map[string]int64{"id": queued + 100}, http.StatusNotFound, nil)

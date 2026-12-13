@@ -1,23 +1,25 @@
-package dev
+package data
 
 import (
 	"fmt"
 	"net/http"
 	"testing"
 
+	"github.com/banbox/banbot/web/dev/common"
+
 	"github.com/banbox/banbot/orm/ormu"
 )
 
 func TestDownloadTaskDetails(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	q, conn, err := s.Conn()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	task, insertErr := q.AddTask(t.Context(), ormu.AddTaskParams{
-		Mode: mcpDownloadMode, Status: ormu.BtStatusRunning, Pairs: "BTC/USDT",
+		Mode: common.McpDownloadMode, Status: ormu.BtStatusRunning, Pairs: "BTC/USDT",
 		Periods: "5m", CreateAt: 20, StartAt: 10, StopAt: 15, Config: "private",
 	})
 	if insertErr != nil {

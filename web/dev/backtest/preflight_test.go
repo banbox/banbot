@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"fmt"
@@ -9,13 +9,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/web/op"
-	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/dev/common"
+	ddata "github.com/banbox/banbot/web/dev/data"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
+
+	"github.com/banbox/banbot/orm/ormu"
 )
+
+func TestFailedFactorTaskRetainsStartupErrorWithoutReport(t *testing.T) {
+	task := &ormu.Task{Config: webFactorConfig, Status: ormu.BtStatusFail, Info: "factor: archive file is missing"}
+	values := task.ToMap()
+	report.AppendMetadata(task, values)
+	if values["info"] != task.Info || !reflect.DeepEqual(values["engines"], []string{"factor"}) {
+		t.Fatalf("startup error hidden: %v", values)
+	}
+}
 
 func TestStaticPreflightPreservesFilesOriginsAndDoesNotQueue(t *testing.T) {
 	server := newTestDevServer(t.TempDir())
@@ -25,15 +37,15 @@ func TestStaticPreflightPreservesFilesOriginsAndDoesNotQueue(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	server.inspectBacktest = func(spec *config.RunSpec) (*BacktestInspection, error) {
+	server.inspectBacktest = func(spec *config.RunSpec) (*common.BacktestInspection, error) {
 		archive, err := spec.ResolvePath("run_policy[0].archive")
 		if err != nil || archive != filepath.Join(server.DataDir(), "fixtures", "history.jsonl") {
 			return nil, fmt.Errorf("wrong archive base: %s %v", archive, err)
 		}
-		return &BacktestInspection{Version: 1, Engines: spec.Engines(), ExecutionMode: "events"}, nil
+		return &common.BacktestInspection{Version: 1, Engines: spec.Engines(), ExecutionMode: "events"}, nil
 	}
 	app := fiber.New()
-	server.regBtOps(app)
+	regAPI(server, app)
 	status, result, err := editorRequest(app, http.MethodPost, "/backtest_preflight", map[string]any{"configs": map[string]string{"@config.yml": raw}, "paths": []string{"@config.yml"}})
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status=%d result=%v error=%v", status, result, err)
@@ -50,7 +62,7 @@ func TestStaticPreflightPreservesFilesOriginsAndDoesNotQueue(t *testing.T) {
 	if err != nil || string(got) != raw {
 		t.Fatal("static preflight modified source", err)
 	}
-	if len(server.notify) != 0 {
+	if len(server.Notify) != 0 {
 		t.Fatal("static preflight queued a task")
 	}
 	if _, err := os.Stat(server.BacktestDir()); !os.IsNotExist(err) {
@@ -61,11 +73,11 @@ func TestStaticPreflightPreservesFilesOriginsAndDoesNotQueue(t *testing.T) {
 func TestStaticPreflightErrorsAreStructured(t *testing.T) {
 	server := newTestDevServer(t.TempDir())
 	t.Cleanup(func() { server.Stop(); server.Join() })
-	server.inspectBacktest = func(*config.RunSpec) (*BacktestInspection, error) {
+	server.inspectBacktest = func(*config.RunSpec) (*common.BacktestInspection, error) {
 		return nil, fmt.Errorf("mixed backtest requires execution.mode: events")
 	}
 	app := fiber.New()
-	server.regBtOps(app)
+	regAPI(server, app)
 	status, result, err := editorRequest(app, http.MethodPost, "/backtest_preflight", map[string]any{"configs": map[string]string{"@config.yml": webFactorConfig}})
 	if err != nil || status != http.StatusBadRequest || !strings.Contains(fmt.Sprint(result), "mixed backtest") {
 		t.Fatalf("status=%d result=%v error=%v", status, result, err)
@@ -79,7 +91,7 @@ func TestStaticPreflightErrorsAreStructured(t *testing.T) {
 
 func TestStrategyCatalogAndPendingTaskMetadata(t *testing.T) {
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, (&DevServer{}).dataOps()[:1]...)
+	op.Fiber(app, op.FiberOptions{}, (&ddata.Handlers{}).DataOps()[:1]...)
 	status, result, err := editorRequest(app, http.MethodGet, "/strategy_catalog", nil)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("status=%d result=%v error=%v", status, result, err)
@@ -105,14 +117,5 @@ func TestStrategyCatalogAndPendingTaskMetadata(t *testing.T) {
 		if mode, _ := values["executionMode"].(string); mode != test.mode {
 			t.Fatalf("bad task mode metadata: %v", values)
 		}
-	}
-}
-
-func TestFailedFactorTaskRetainsStartupErrorWithoutReport(t *testing.T) {
-	task := &ormu.Task{Config: webFactorConfig, Status: ormu.BtStatusFail, Info: "factor: archive file is missing"}
-	values := task.ToMap()
-	report.AppendMetadata(task, values)
-	if values["info"] != task.Info || !reflect.DeepEqual(values["engines"], []string{"factor"}) {
-		t.Fatalf("startup error hidden: %v", values)
 	}
 }

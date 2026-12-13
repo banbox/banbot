@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"fmt"
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	wtask "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
@@ -17,7 +19,7 @@ import (
 
 const signalsHeader = "{\"version\":1}\n"
 
-func writeSignalsReport(t *testing.T, s *DevServer, dir, contents string) {
+func writeSignalsReport(t *testing.T, s *Handlers, dir, contents string) {
 	t.Helper()
 	path := filepath.Join(s.BacktestDir(), dir)
 	if err := os.MkdirAll(path, 0755); err != nil {
@@ -60,7 +62,7 @@ func TestBacktestSignalsHTTPAndMCP(t *testing.T) {
 		t.Fatalf("fill row = %+v", row)
 	}
 
-	reg := s.MCPRegistry()
+	reg := mcpRegistry(s)
 	args := btSignalsIn{TaskID: task.ID, Symbol: "BTC/USDT", Timeframe: "1m", StartMS: 100, EndMS: 120, PageIn: op.PageIn{Limit: 1}}
 	got := callMCP(t, reg, mcp.Read, "get_backtest_signals", args)
 	if got.Error != nil || !reflect.DeepEqual(mustData[backtestSignalPage](t, got), first) || got.Source.NextCursor != first.NextCursor ||
@@ -103,13 +105,13 @@ func TestBacktestSignalsUnavailableAndInvalid(t *testing.T) {
 	for _, query := range []string{"cursor=abc", "cursor=1", "cursor=" + op.IntCursor(1), "cursor=" + op.IntCursor(16), "cursor=" + op.IntCursor(9999), "start_ms=2&end_ms=1", "end_ms=-1", "limit=-1"} {
 		btExtRequest(t, s, http.MethodGet, path+"&"+query, nil, http.StatusBadRequest, nil)
 	}
-	got := callMCP(t, s.MCPRegistry(), mcp.Read, "get_backtest_signals", btSignalsIn{TaskID: task.ID, PageIn: op.PageIn{Cursor: "16"}})
+	got := callMCP(t, mcpRegistry(s), mcp.Read, "get_backtest_signals", btSignalsIn{TaskID: task.ID, PageIn: op.PageIn{Cursor: "16"}})
 	if got.Error == nil || got.Error.Stage != "validation" || got.Error.Field != "cursor" {
 		t.Fatalf("MCP invalid cursor = %+v", got)
 	}
 	btExtRequest(t, s, http.MethodGet, "bt_signals?task_id=0", nil, http.StatusBadRequest, nil)
 	btExtRequest(t, s, http.MethodGet, "bt_signals?task_id=9999", nil, http.StatusNotFound, nil)
-	cancelled := btExtAddTask(t, s, ormu.AddTaskParams{Path: "cancelled", Status: btStatusCancelled})
+	cancelled := btExtAddTask(t, s, ormu.AddTaskParams{Path: "cancelled", Status: wtask.StatusCancelled})
 	writeSignalsReport(t, s, cancelled.Path, signalsHeader)
 	btExtRequest(t, s, http.MethodGet, fmt.Sprintf("bt_signals?task_id=%d", cancelled.ID), nil, http.StatusConflict, nil)
 }

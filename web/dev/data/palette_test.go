@@ -1,9 +1,7 @@
-package dev
+package data
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/web/base"
-	wdata "github.com/banbox/banbot/web/workspace/data"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/web/dev/common"
+
+	"github.com/banbox/banbot/web/base"
+	wdata "github.com/banbox/banbot/web/workspace/data"
 
 	"github.com/banbox/banbot/rtenv"
 
@@ -57,18 +60,18 @@ func TestPaletteSourcesAndLiteralSearch(t *testing.T) {
 	if err := symbols.CacheChecked(&orm.Instrument{ID: 307, Symbol: "SIGNAL/USDT", Base: "SIGNAL", Quote: "USDT", Scope: "binance", Kind: orm.KindSpot}); err != nil {
 		t.Fatal(err)
 	}
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+	s := newServer(&data.RuntimeDeps{
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), root), Symbols: symbols},
-	}})
+	})
 	bindLabelledMarket(s, "crypto", fakeVenue("binance", banexg.MarketSpot))
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	q, conn, err := s.Conn()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	tasks := make(map[string]string)
-	for kind, mode := range map[string]string{"Backtest": "backtest", "Download": mcpDownloadMode, "Optimize": optimizeMode, "Hidden": "inner"} {
+	for kind, mode := range map[string]string{"Backtest": "backtest", "Download": common.McpDownloadMode, "Optimize": common.OptimizeMode, "Hidden": "inner"} {
 		task, err := q.AddTask(t.Context(), ormu.AddTaskParams{
 			Mode: mode, Path: "/private/signal", Args: "secret args", Config: "secret config",
 			Strats: "secret strategy", Note: "secret note", Pairs: "secret pair", Info: "secret info",
@@ -125,10 +128,10 @@ func TestPalettePartialAndBounded(t *testing.T) {
 	if err := os.WriteFile(brokenDataDir, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+	s := newServer(&data.RuntimeDeps{
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, brokenDataDir, root), Symbols: orm.NewCatalog()},
-	}})
-	t.Cleanup(s.Stop)
+	})
+	t.Cleanup(func() { s.Stop() })
 	var got base.PaletteOut
 	btExtRequest(t, s, http.MethodGet, "palette?q=signal", nil, http.StatusOK, &got)
 	if !got.Partial || len(got.Data) != wdata.PaletteLimit {
@@ -143,7 +146,7 @@ func TestPalettePartialAndBounded(t *testing.T) {
 
 func TestPaletteWorkspaceAuth(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	for _, tc := range []struct {
 		host, password, user, supplied string
 		status                         int
@@ -155,14 +158,14 @@ func TestPaletteWorkspaceAuth(t *testing.T) {
 		{"0.0.0.0", "secret", "banbot", "incorrect", http.StatusUnauthorized},
 		{"0.0.0.0", "secret", "banbot", "secret", http.StatusOK},
 	} {
-		if err := validateWebAuth(tc.host, tc.password); err != nil {
+		if err := common.ValidateWebAuth(tc.host, tc.password); err != nil {
 			t.Fatal(err)
 		}
 		app := newWebApp()
 		if tc.password != "" {
 			app.Use(webBasicAuth(tc.password))
 		}
-		s.RegAPI(app.Group("/api/dev"))
+		regAPI(s, app.Group("/api/dev"))
 		req := httptest.NewRequest(http.MethodGet, "/api/dev/palette?q=", nil)
 		if tc.user != "" {
 			req.SetBasicAuth(tc.user, tc.supplied)
@@ -179,7 +182,7 @@ func TestPaletteWorkspaceAuth(t *testing.T) {
 			t.Error("missing Basic Auth challenge")
 		}
 	}
-	if err := validateWebAuth("0.0.0.0", ""); err == nil {
+	if err := common.ValidateWebAuth("0.0.0.0", ""); err == nil {
 		t.Fatal("public workspace can listen without a password")
 	}
 }

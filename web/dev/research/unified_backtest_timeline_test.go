@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"encoding/json"
@@ -17,7 +17,7 @@ import (
 
 func TestFactorTimelineRouteReadsTaskArtifacts(t *testing.T) {
 	server := newTestDevServer(t.TempDir())
-	t.Cleanup(server.Stop)
+	t.Cleanup(func() { server.Stop() })
 	queries, conn, connErr := server.Conn()
 	if connErr != nil {
 		t.Fatal(connErr)
@@ -41,7 +41,7 @@ func TestFactorTimelineRouteReadsTaskArtifacts(t *testing.T) {
 		}
 	}
 	app := fiber.New()
-	server.RegAPI(app.Group("/api/dev"))
+	regAPI(server, app.Group("/api/dev"))
 	url := fmt.Sprintf("/api/dev/bt_factor_timeline?task_id=%d&line=1", task.ID)
 	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil))
 	if err != nil {

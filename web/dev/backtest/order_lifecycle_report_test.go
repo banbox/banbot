@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"encoding/json"
@@ -17,7 +17,7 @@ import (
 
 func TestBacktestOrderLifecycleRoute(t *testing.T) {
 	server := newTestDevServer(t.TempDir())
-	t.Cleanup(server.Stop)
+	t.Cleanup(func() { server.Stop() })
 	queries, conn, connErr := server.Conn()
 	if connErr != nil {
 		t.Fatal(connErr)
@@ -43,7 +43,7 @@ func TestBacktestOrderLifecycleRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := fiber.New()
-	server.RegAPI(app.Group("/api/dev"))
+	regAPI(server, app.Group("/api/dev"))
 	url := fmt.Sprintf("/api/dev/bt_order_lifecycle?task_id=%d&order_id=9007199254740993", task.ID)
 	for _, tc := range []struct {
 		query  string

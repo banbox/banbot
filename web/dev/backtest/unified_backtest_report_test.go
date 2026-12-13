@@ -1,12 +1,15 @@
-package dev
+package backtest
 
 import (
 	"encoding/json"
-	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/web/dev/common"
+
+	"github.com/banbox/banbot/web/workspace/runcfg"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
@@ -29,7 +32,7 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 				raw = strings.Replace(raw, "execution:\n", "  - name: trend\n    engine: time_series\n    id: trend-ts\n    capital_weight: 0.5\nexecution:\n", 1)
 				raw += "markets: {crypto: {venue: binance, type: linear}}\ntime_start: '2024-01-01'\ntime_end: '2024-01-02'\nwallet_amounts: {USDT: 10000}\nbase_currency: USDT\nstake_amount: 10\ndatabase: {url: postgres://local/test}\nrun_timeframes: [1m]\n"
 			}
-			requestDir, paths, err := runcfg.Prepare(server.parsePath, map[string]string{"@config.yml": raw}, []string{"@config.yml"})
+			requestDir, paths, err := runcfg.Prepare(server.ProjectPath, map[string]string{"@config.yml": raw}, []string{"@config.yml"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,14 +85,14 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 					if err := os.WriteFile(filepath.Join(runDir, "run.json"), body, 0600); err != nil {
 						t.Fatal(err)
 					}
-					collected, err := collectBtTaskResult(server.BacktestDir(), "task")
+					collected, err := common.CollectBtTaskResult(server.BacktestDir(), "task")
 					if err != nil || collected == nil || collected.Status != state.want || collected.Path != "task" {
 						t.Fatalf("collection=%+v error=%v, expected status=%d", collected, err, state.want)
 					}
 					if !strings.Contains(collected.Info, "actual-input-proof") || !strings.Contains(collected.Strats, "MomentumVol") || (mixed && !strings.Contains(collected.Strats, "trend")) {
 						t.Fatalf("collector lost unified strategy lineage: %+v", collected)
 					}
-					dirs, err := server.taskReportDirs(collected)
+					dirs, err := server.TaskReportDirs(collected)
 					if err != nil || len(dirs) != 2 || dirs[0] != runDir || dirs[1] != base {
 						t.Fatalf("unified report/log ownership = %v error=%v", dirs, err)
 					}
@@ -105,14 +108,14 @@ func TestWebUnifiedCollectorRejectsUnsupportedAndMissingArtifacts(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task, err := collectBtTaskResult(root, "task"); err != nil || task != nil {
+	if task, err := common.CollectBtTaskResult(root, "task"); err != nil || task != nil {
 		t.Fatalf("unpublished artifact marked finished: %+v error=%v", task, err)
 	}
 	for _, body := range []string{`{"Version":2,"Status":"complete"}`, `{"Version":1,"Status":"running"}`, `{bad-json`} {
 		if err := os.WriteFile(filepath.Join(base, "run.json"), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := collectBtTaskResult(root, "task"); err == nil {
+		if _, err := common.CollectBtTaskResult(root, "task"); err == nil {
 			t.Fatalf("accepted unsupported/corrupt artifact: %s", body)
 		}
 	}

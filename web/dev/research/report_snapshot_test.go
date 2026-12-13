@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"errors"
@@ -7,13 +7,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/dev/common"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func TestReportSnapshots(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	backtest := &ormu.Task{Path: "legacy", Info: `{"separate":true,"reportPaths":["policy_1"]}`}
 	trial := &ormu.Task{Path: "run-fixture"}
 	paths := []struct {
@@ -21,11 +23,11 @@ func TestReportSnapshots(t *testing.T) {
 		read      func() ([]byte, error)
 	}{
 		{"legacy backtest", filepath.Join(s.BacktestDir(), backtest.Path, "policy_1"), func() ([]byte, error) {
-			value, err := s.backtestSnapshot(backtest)
+			value, err := peersOf(s).bt.BacktestSnapshot(backtest)
 			return []byte(value), err
 		}},
-		{"optimization", filepath.Join(s.DataDir(), optimizeMode, trial.Path), func() ([]byte, error) {
-			return s.optimizeSnapshot(trial)
+		{"optimization", filepath.Join(s.DataDir(), common.OptimizeMode, trial.Path), func() ([]byte, error) {
+			return s.OptimizeSnapshot(trial)
 		}},
 	}
 	for _, tc := range paths {
@@ -70,7 +72,7 @@ func TestReportSnapshots(t *testing.T) {
 		})
 	}
 	backtest.Config = strings.Repeat("x", report.SnapshotLimit+1)
-	if _, err := s.backtestSnapshot(backtest); !errors.Is(err, report.ErrInvalidSnapshot) {
+	if _, err := peersOf(s).bt.BacktestSnapshot(backtest); !errors.Is(err, report.ErrInvalidSnapshot) {
 		t.Fatalf("oversized stored snapshot error = %v", err)
 	}
 }

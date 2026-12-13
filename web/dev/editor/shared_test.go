@@ -1,0 +1,149 @@
+package editor
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banexg"
+)
+
+// wireData returns a tool result as a client reads it: its JSON form.
+func wireData(t *testing.T, result mcp.Result) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(result.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("result is not an object: %s", raw)
+	}
+	return out
+}
+
+func callMCP(t *testing.T, r *mcp.Registry, level mcp.Level, name string, args any) mcp.Result {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := r.Call(t.Context(), level, name, raw)
+	// operations answer with serialized JSON; tests inspect it as generic values
+	if body, ok := result.Data.(json.RawMessage); ok {
+		var value any
+		if err := json.Unmarshal(body, &value); err != nil {
+			t.Fatal(err)
+		}
+		result.Data = value
+	}
+	return result
+}
+
+// resultData decodes the data of a tool result into T; operation results travel as raw JSON.
+func resultData[T any](t *testing.T, result mcp.Result) (T, bool) {
+	t.Helper()
+	var out T
+	raw, err := json.Marshal(result.Data)
+	if err != nil || result.Data == nil {
+		return out, false
+	}
+	return out, json.Unmarshal(raw, &out) == nil
+}
+
+// resultData decodes the data of a tool result into T; operation results travel as raw JSON.
+// mustData decodes the data of a tool result into T and fails the test when it is absent.
+func mustData[T any](t *testing.T, result mcp.Result) T {
+	t.Helper()
+	out, ok := resultData[T](t, result)
+	if !ok {
+		t.Fatalf("result has no %T data: %+v", out, result)
+	}
+	return out
+}
+
+const separateTestConfig = `name: separate-test
+markets:
+  crypto: {venue: binance, type: linear}
+time_start: "2024-01-01"
+time_end: "2024-01-02"
+base_currency: USDT
+stake_amount: 10
+pairs: [BTC/USDT:USDT]
+run_timeframes: [1m]
+run_policy:
+  - name: first
+  - name: second
+`
+
+func writeSeparateReport(t *testing.T, dir string, orderNum int) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(separateTestConfig), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets.html"), []byte("<html></html>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := json.Marshal(map[string]any{"orderNum": orderNum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "detail.json"), detail, 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const btExtTestConfig = `markets: {crypto: {venue: binance, type: linear}}
+time_start: '2024-01-01'
+time_end: '2024-01-02'
+wallet_amounts: {USDT: 10000}
+base_currency: USDT
+stake_amount: 10
+database: {url: 'postgres://local/test'}
+run_timeframes: [1m]
+pairs: [BTC/USDT:USDT]
+run_policy:
+  - name: first
+    params: {lookback: 5, risk: 0.1}
+`
+
+// fakeVenue is an adapter session with identity metadata only.
+func fakeVenue(id, marketType string) banexg.BanExchange {
+	return exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+}
+
+// fakeVenue is an adapter session with identity metadata only.
+// bindTestMarkets makes the exchanges the markets of the server's runtime (one market per exchange, labelled
+// "<venue>_<type>") and binds the catalog to them, as the composition root does.
+func bindTestMarkets(s *Handlers, exchanges ...banexg.BanExchange) *exg.Markets {
+	markets := exg.MarketsOf(exchanges...)
+	s.Data.Markets = markets
+	s.Data.Exchange, s.Data.ExchangeName, s.Data.MarketType = nil, "", ""
+	if s.Data.Symbols != nil {
+		s.Data.Symbols.BindMarkets(markets)
+	}
+	return markets
+}
+
+// bindLabelledMarket makes exchange the runtime's only market under a label chosen by the test (the label a
+// configuration fixture uses).
+func bindLabelledMarket(s *Handlers, label string, exchange banexg.BanExchange) *exg.Markets {
+	markets := &exg.Markets{}
+	markets.AddMarket(&exg.MarketCtx{Label: label, Type: exchange.Info().MarketType}, exchange, exchange)
+	s.Data.Markets = markets
+	if s.Data.Symbols != nil {
+		s.Data.Symbols.BindMarkets(markets)
+	}
+	return markets
+}
+
+// wireData returns a tool result as a client reads it: its JSON form.
+
+const devScriptSource = `const meta = {name: 'plain', slot: 'research'};
+function run(ctx) { return {columns: ['a'], rows: [[1]]}; }`

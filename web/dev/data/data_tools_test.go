@@ -1,4 +1,4 @@
-package dev
+package data
 
 import (
 	"context"
@@ -8,6 +8,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	wtask "github.com/banbox/banbot/web/workspace/task"
+
+	"github.com/banbox/banbot/web/dev/common"
 
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/web/op"
@@ -21,21 +25,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-func TestHandleDataToolsReleasesAdmissionAfterExchangeFailure(t *testing.T) {
-	app := fiber.New()
-	server := newDevServer(DevDeps{})
-	op.Fiber(app, op.FiberOptions{}, server.editorOps()...)
-	req := httptest.NewRequest("POST", "/data_tools", strings.NewReader(`{"action":"download","market":"missing-market","pairs":["BTC/USDT"],"periods":["1m"],"startMs":1,"endMs":2,"force":true}`))
-	req.Header.Set("Content-Type", "application/json")
-	if _, err := app.Test(req); err != nil {
-		t.Fatalf("data tools request failed: %v", err)
-	}
-
-	if server.dataTools.running {
-		t.Fatal("data tools admission remained claimed after synchronous failure")
-	}
-}
-
 func TestMaintenanceImportCancellation(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestDevServer(dir)
@@ -43,10 +32,10 @@ func TestMaintenanceImportCancellation(t *testing.T) {
 	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
 	started := make(chan struct{})
 	s.maintenance = func(ctx context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *cliui.StagedPrg) *errs.Error {
-		args.ReportMaintenanceStage(MaintenanceImporting)
+		args.ReportMaintenanceStage(common.MaintenanceImporting)
 		progress.SetProgress("kline", 0.5)
 		args.AddMaintenanceRecords(22)
-		args.ReportMaintenanceStage(MaintenanceUpdatingRanges)
+		args.ReportMaintenanceStage(common.MaintenanceUpdatingRanges)
 		close(started)
 		<-ctx.Done()
 		args.AddMaintenanceRecords(3)
@@ -65,29 +54,29 @@ func TestMaintenanceImportCancellation(t *testing.T) {
 	<-started
 
 	task := readMaintenanceTask(t, s, result.TaskID)
-	details := s.maintenanceTaskDetails(task)
-	if task.Mode != dataImportMode || task.Progress != 0.375 || details.Stage != "updating_ranges" ||
-		details.Records == nil || *details.Records != 22 || details.Archive != "task-archive" || !s.canCancelMaintenanceTask(task.ID) {
+	details := s.MaintenanceTaskDetails(task)
+	if task.Mode != common.DataImportMode || task.Progress != 0.375 || details.Stage != "updating_ranges" ||
+		details.Records == nil || *details.Records != 22 || details.Archive != "task-archive" || !s.CanCancelMaintenanceTask(task.ID) {
 		t.Fatalf("unexpected running task: %+v, details: %+v", task, details)
 	}
 	other := newTestDevServer(dir)
 	defer other.Stop()
-	if _, err := other.cancelMaintenanceTask(t.Context(), task.ID, dataImportMode); !hasFiberStatus(err, fiber.StatusConflict) {
+	if _, err := other.CancelMaintenanceTask(t.Context(), task.ID, common.DataImportMode); !hasFiberStatus(err, fiber.StatusConflict) {
 		t.Fatalf("foreign server cancelled an active task: %v", err)
 	}
-	if _, err := s.cancelMaintenanceTask(t.Context(), task.ID, mcpDownloadMode); !hasFiberStatus(err, fiber.StatusNotFound) {
+	if _, err := s.CancelMaintenanceTask(t.Context(), task.ID, common.McpDownloadMode); !hasFiberStatus(err, fiber.StatusNotFound) {
 		t.Fatalf("wrong mode matched: %v", err)
 	}
-	cancelled, err := s.cancelMaintenanceTask(t.Context(), task.ID, dataImportMode)
-	if err != nil || cancelled.Status != btStatusCancelled {
+	cancelled, err := s.CancelMaintenanceTask(t.Context(), task.ID, common.DataImportMode)
+	if err != nil || cancelled.Status != wtask.StatusCancelled {
 		t.Fatalf("cancel import: %+v, %v", cancelled, err)
 	}
 	s.Join()
-	task, err = other.cancelMaintenanceTask(t.Context(), task.ID, "")
-	if err != nil || task.Status != btStatusCancelled || other.canCancelMaintenanceTask(task.ID) {
+	task, err = other.CancelMaintenanceTask(t.Context(), task.ID, "")
+	if err != nil || task.Status != wtask.StatusCancelled || other.CanCancelMaintenanceTask(task.ID) {
 		t.Fatalf("replay cancellation: %+v, %v", task, err)
 	}
-	details = other.maintenanceTaskDetails(task)
+	details = other.MaintenanceTaskDetails(task)
 	if details.Records == nil || *details.Records != 25 || task.Progress != 0.375 || details.Failure != "" ||
 		!slices.Equal(details.Events, []string{"preparing", "importing", "updating_ranges", "cancelled"}) {
 		t.Fatalf("unexpected cancellation telemetry: %+v, details: %+v", task, details)
@@ -99,7 +88,7 @@ func TestMaintenanceDownloadFailure(t *testing.T) {
 	defer func() { s.Stop(); s.Join() }()
 	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
 	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *cliui.StagedPrg) *errs.Error {
-		args.ReportMaintenanceStage(MaintenanceDownloading)
+		args.ReportMaintenanceStage(common.MaintenanceDownloading)
 		progress.SetProgress("downKline", 0.2)
 		args.AddMaintenanceRecords(7)
 		return errs.NewMsg(core.ErrDbExecFail, "internal database diagnostic")
@@ -112,8 +101,8 @@ func TestMaintenanceDownloadFailure(t *testing.T) {
 	}
 	s.Join()
 	task := readMaintenanceTask(t, s, result.TaskID)
-	details := s.maintenanceTaskDetails(task)
-	if task.Mode != mcpDownloadMode || task.Status != ormu.BtStatusFail || task.Progress != 0.2 ||
+	details := s.MaintenanceTaskDetails(task)
+	if task.Mode != common.McpDownloadMode || task.Status != ormu.BtStatusFail || task.Progress != 0.2 ||
 		details.Stage != "downloading" || details.Records == nil || *details.Records != 7 ||
 		details.FailureCode != "storage" || details.Failure != "Market data storage operation failed" ||
 		!slices.Equal(details.Events, []string{"preparing", "downloading", "failed"}) {
@@ -127,7 +116,7 @@ func TestMaintenanceMCPDownloadPersistsSuccessAndIdempotency(t *testing.T) {
 	defer func() { s.Stop(); s.Join() }()
 	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
 	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, progress *cliui.StagedPrg) *errs.Error {
-		args.ReportMaintenanceStage(MaintenanceDownloading)
+		args.ReportMaintenanceStage(common.MaintenanceDownloading)
 		progress.SetProgress("downKline", 0.5)
 		args.AddMaintenanceRecords(7)
 		args.AddMaintenanceRecords(5)
@@ -152,7 +141,7 @@ func TestMaintenanceMCPDownloadPersistsSuccessAndIdempotency(t *testing.T) {
 		t.Fatal("MCP replay accepted changed arguments")
 	}
 	task := readMaintenanceTask(t, reopened, *source.TaskID)
-	details := reopened.maintenanceTaskDetails(task)
+	details := reopened.MaintenanceTaskDetails(task)
 	if task.Status != ormu.BtStatusDone || task.Progress != 1 || details.Stage != "completed" ||
 		details.Records == nil || *details.Records != 12 ||
 		!slices.Equal(details.Events, []string{"preparing", "downloading", "completed"}) {
@@ -160,15 +149,10 @@ func TestMaintenanceMCPDownloadPersistsSuccessAndIdempotency(t *testing.T) {
 	}
 }
 
-type maintenanceHTTPResult struct {
-	Code   int   `json:"code"`
-	TaskID int64 `json:"task_id"`
-}
-
-func submitMaintenanceHTTP(t *testing.T, s *DevServer, args map[string]any) maintenanceHTTPResult {
+func submitMaintenanceHTTP(t *testing.T, s *Handlers, args map[string]any) maintenanceHTTPResult {
 	t.Helper()
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, s.editorOps()...)
+	op.Fiber(app, op.FiberOptions{}, s.RunDataToolOp())
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +180,7 @@ func submitMaintenanceHTTP(t *testing.T, s *DevServer, args map[string]any) main
 	return result
 }
 
-func readMaintenanceTask(t *testing.T, s *DevServer, id int64) *ormu.Task {
+func readMaintenanceTask(t *testing.T, s *Handlers, id int64) *ormu.Task {
 	t.Helper()
 	q, conn, err := s.Conn()
 	if err != nil {
@@ -213,4 +197,24 @@ func readMaintenanceTask(t *testing.T, s *DevServer, id int64) *ormu.Task {
 func hasFiberStatus(err error, code int) bool {
 	fiberErr, ok := err.(*fiber.Error)
 	return ok && fiberErr.Code == code
+}
+
+type maintenanceHTTPResult struct {
+	Code   int   `json:"code"`
+	TaskID int64 `json:"task_id"`
+}
+
+func TestHandleDataToolsReleasesAdmissionAfterExchangeFailure(t *testing.T) {
+	app := fiber.New()
+	server := newServer(nil)
+	op.Fiber(app, op.FiberOptions{}, server.RunDataToolOp())
+	req := httptest.NewRequest("POST", "/data_tools", strings.NewReader(`{"action":"download","market":"missing-market","pairs":["BTC/USDT"],"periods":["1m"],"startMs":1,"endMs":2,"force":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	if _, err := app.Test(req); err != nil {
+		t.Fatalf("data tools request failed: %v", err)
+	}
+
+	if server.Tools.Running {
+		t.Fatal("data tools admission remained claimed after synchronous failure")
+	}
 }

@@ -1,4 +1,4 @@
-package dev
+package data
 
 import (
 	"net/http"

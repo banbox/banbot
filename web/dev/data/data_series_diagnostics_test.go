@@ -1,4 +1,4 @@
-package dev
+package data
 
 import (
 	"context"
@@ -40,7 +40,7 @@ func TestDataDiagnosticRoutesHonorWebAuthAndOrigin(t *testing.T) {
 			if tc.requirePassword {
 				app.Use(webBasicAuth("test-password"))
 			}
-			s.RegAPI(app.Group("/api/dev"))
+			regAPI(s, app.Group("/api/dev"))
 			req := httptest.NewRequest(http.MethodGet, "/api/dev/data_source_capabilities", nil)
 			req.Host = tc.host
 			if tc.origin != "" {
@@ -78,7 +78,7 @@ func TestDataSeriesDiagnosticsSchemaOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := newWebApp()
-	s.RegAPI(app.Group("/api/dev"))
+	regAPI(s, app.Group("/api/dev"))
 	for _, tc := range []struct {
 		query  string
 		status int
@@ -211,7 +211,7 @@ func TestDataSeriesDiagnosticsPostgres(t *testing.T) {
 	conn.Release()
 
 	app := newWebApp()
-	s.RegAPI(app.Group("/api/dev"))
+	regAPI(s, app.Group("/api/dev"))
 	get := func(sid int32) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf(

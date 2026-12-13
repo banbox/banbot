@@ -1,4 +1,4 @@
-package dev
+package data
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 
@@ -31,7 +32,7 @@ import (
 const testSeriesDownloadPath = "/api/dev/data_series_download"
 const testSeriesDownloadBody = `{"source":"kline","timeframe":"1m","sid":7,"start_ms":1704067200000,"end_ms":1704067320000,"idempotency_key":"series-1"}`
 
-func newSeriesDownloadTestServer(t *testing.T) (*DevServer, *fiber.App) {
+func newSeriesDownloadTestServer(t *testing.T) (*Handlers, *fiber.App) {
 	t.Helper()
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(func() { s.Stop(); s.Join() })
@@ -54,8 +55,8 @@ func newSeriesDownloadTestServer(t *testing.T) (*DevServer, *fiber.App) {
 		Has: map[string]map[string]int{banexg.MarketSpot: {banexg.ApiFetchOHLCV: banexg.HasOk}},
 	}))
 	app := fiber.New()
-	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Before: []fiber.Handler{limitBody(seriesDownloadBodyLimit)}}, s.seriesDownloadOp())
-	s.regBtOps(app.Group("/api/dev"))
+	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Before: []fiber.Handler{LimitBody(SeriesDownloadBodyLimit)}}, s.seriesDownloadOp())
+	common.MountOps(app.Group("/api/dev"), []op.Op{s.DownloadTaskOp()})
 	return s, app
 }
 
@@ -171,7 +172,7 @@ func TestSeriesDownloadCatalogCapability(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	adapter := s.markets().First().DataExchange()
+	adapter := s.Markets().First().DataExchange()
 	adapter.GetExg().MarketType = banexg.MarketLinear
 	scoped := *s.Data
 	scoped.Exchange = &exg.BotExchange{BanExchange: adapter}
@@ -220,12 +221,12 @@ func TestSeriesDownloadQueuesCatalogTask(t *testing.T) {
 	}
 	sidBody := strings.Replace(testSeriesDownloadBody, `"sid":7`, fmt.Sprintf(`"sid":%d`, sid), 1)
 	body := strings.Replace(sidBody, "kline", source, 1)
-	if code := s.claimMaintenance(); code != http.StatusOK {
+	if code := s.ClaimMaintenance(); code != http.StatusOK {
 		t.Fatalf("claim maintenance: %d", code)
 	}
 	callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, body, 409)
-	s.dataTools.EndTask()
-	s.wg.Done()
+	s.Tools.EndTask()
+	s.Wg.Done()
 	id := callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, body, 200)
 	s.Join()
 	if got := callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, body, 200); got != id {

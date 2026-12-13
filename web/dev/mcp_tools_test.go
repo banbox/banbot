@@ -1,21 +1,15 @@
 package dev
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 )
 
 // wireData returns a tool result as a client reads it: its JSON form.
@@ -52,9 +46,8 @@ func callMCP(t *testing.T, r *mcp.Registry, level mcp.Level, name string, args a
 
 func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 	dir := t.TempDir()
-	s := newTestDevServer(dir)
+	s := newTestDevServerWith(dir, func(d *DevDeps) { d.BacktestPreflight = func(*config.RunSpec) error { return nil } })
 	defer s.Stop()
-	s.backtestPreflight = func(*config.RunSpec) error { return nil }
 	r := s.MCPRegistry()
 	input := map[string]any{
 		"idempotency_key": "research-run-1",
@@ -81,17 +74,17 @@ func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 		}
 		id = *result.Source.TaskID
 	}
-	if len(s.notify) != 1 {
-		t.Fatalf("expected one queued task, got %d", len(s.notify))
+	if len(s.Notify) != 1 {
+		t.Fatalf("expected one queued task, got %d", len(s.Notify))
 	}
-	task := <-s.notify
+	task := <-s.Notify
 	if task.ID != id {
 		t.Fatalf("queue and MCP task IDs differ")
 	}
 	reopened := newTestDevServer(dir)
 	defer reopened.Stop()
 	replayed := callMCP(t, reopened.MCPRegistry(), mcp.Run, "submit_backtest", input)
-	if replayed.Error != nil || replayed.Source.TaskID == nil || *replayed.Source.TaskID != id || len(reopened.notify) != 0 {
+	if replayed.Error != nil || replayed.Source.TaskID == nil || *replayed.Source.TaskID != id || len(reopened.Notify) != 0 {
 		t.Fatalf("persisted retry: %+v", replayed)
 	}
 	found := callMCP(t, reopened.MCPRegistry(), mcp.Read, "get_task", map[string]any{"task_id": id})
@@ -124,11 +117,11 @@ func TestMCPDevPathsAndEditorWrite(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(original), 0600); err != nil {
 			t.Fatal(err)
 		}
-		path, err := server.mcpProjectPath("."+string(filepath.Separator)+name, true)
+		path, err := server.McpProjectPath("."+string(filepath.Separator)+name, true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resolved, err := server.parsePath(path); err != nil || resolved != filepath.Join(root, name) {
+		if resolved, err := server.ProjectPath(path); err != nil || resolved != filepath.Join(root, name) {
 			t.Fatalf("resolved project source = %q, %v", resolved, err)
 		}
 	}
@@ -161,36 +154,6 @@ func TestMCPDevPathsAndEditorWrite(t *testing.T) {
 	stale := callMCP(t, r, mcp.Edit, "save_strategy_source", args)
 	if stale.Error == nil || stale.Error.Field != "digest" {
 		t.Fatalf("stale write accepted: %+v", stale)
-	}
-}
-
-func TestMCPDownloadUsesSharedWorkerAndTaskID(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
-	defer func() { s.Stop(); s.Join() }()
-	bindTestMarkets(s, fakeVenue("fixture", banexg.MarketSpot))
-	var calls int
-	s.maintenance = func(_ context.Context, deps *data.RuntimeDeps, args *DataToolsArgs, _ *cliui.StagedPrg) *errs.Error {
-		calls++
-		if exg.VenueID(deps.Exchange) != "fixture" || deps.Symbols != s.Data.Symbols || args.Market != "fixture_spot" || args.Action != "download" || args.Pairs[0] != "BTC/USDT" || args.Periods[0] != "1m" {
-			return errs.NewMsg(errs.CodeParamInvalid, "incorrect maintenance arguments")
-		}
-		return nil
-	}
-	args := map[string]any{"idempotency_key": "download-1", "market": "fixture_spot",
-		"pairs": []string{"BTC/USDT"}, "periods": []string{"1m"}, "start_ms": 60000, "end_ms": 180000}
-	registry := s.MCPRegistry()
-	submitted := callMCP(t, registry, mcp.Run, "submit_data_download", args)
-	if submitted.Error != nil || submitted.Source.TaskID == nil {
-		t.Fatalf("submit download: %+v", submitted)
-	}
-	retried := callMCP(t, registry, mcp.Run, "submit_data_download", args)
-	if retried.Error != nil || retried.Source.TaskID == nil || *submitted.Source.TaskID != *retried.Source.TaskID {
-		t.Fatalf("retry download: %+v", retried)
-	}
-	s.Join()
-	found := callMCP(t, registry, mcp.Read, "get_task", map[string]any{"task_id": *submitted.Source.TaskID})
-	if found.Error != nil || found.Data.(map[string]any)["status"] != float64(ormu.BtStatusDone) || calls != 1 {
-		t.Fatalf("download result: %+v (worker calls: %d)", found, calls)
 	}
 }
 

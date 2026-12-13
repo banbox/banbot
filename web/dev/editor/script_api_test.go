@@ -1,4 +1,4 @@
-package dev
+package editor
 
 import (
 	"encoding/json"
@@ -29,12 +29,12 @@ func TestScriptRESTLifecycle(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer s.Stop()
 	app := fiber.New()
-	op.Fiber(app.Group("/api/dev"), op.FiberOptions{}, s.scriptOps()...)
+	op.Fiber(app.Group("/api/dev"), op.FiberOptions{}, s.ScriptOps()...)
 	const base = "/api/dev/script"
 	strat := `const meta = {name: 'strat', slot: 'strategy', capabilities: ['trade'], timeframes: ['1h']};
 function onBar(ctx) {}`
 	for name, src := range map[string]string{"plain": devScriptSource, "strat": strat} {
-		if r := callMCP(t, s.MCPRegistry(), 2, "put_script", map[string]any{"name": name, "source": src, "idempotency_key": "k-" + name}); r.Error != nil {
+		if r := callMCP(t, mcpRegistry(s), 2, "put_script", map[string]any{"name": name, "source": src, "idempotency_key": "k-" + name}); r.Error != nil {
 			t.Fatal(r.Error)
 		}
 	}

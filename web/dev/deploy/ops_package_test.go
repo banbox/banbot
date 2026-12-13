@@ -1,4 +1,4 @@
-package dev
+package deploy
 
 import (
 	"bytes"
@@ -68,7 +68,7 @@ run_policy:
     params: {period: 7}
 `
 
-func newPackageTestServer(t *testing.T) (*DevServer, *fiber.App, string) {
+func newPackageTestServer(t *testing.T) (*Handlers, *fiber.App, string) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(packageTestConfig), 0o600); err != nil {
@@ -80,7 +80,7 @@ func newPackageTestServer(t *testing.T) (*DevServer, *fiber.App, string) {
 	// is deleted (cleanups run last-in first-out).
 	t.Cleanup(s.packages.Wait)
 	app := fiber.New()
-	s.regPackageAPI(app.Group("/api/dev"))
+	s.RegPackageAPI(app.Group("/api/dev"))
 	return s, app, dir
 }
 

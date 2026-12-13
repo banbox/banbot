@@ -1,4 +1,4 @@
-package dev
+package data
 
 import (
 	"context"
@@ -27,7 +27,7 @@ func fakeVenue(id, marketType string) banexg.BanExchange {
 
 // bindTestMarkets makes the exchanges the markets of the server's runtime (one market per exchange, labelled
 // "<venue>_<type>") and binds the catalog to them, as the composition root does.
-func bindTestMarkets(s *DevServer, exchanges ...banexg.BanExchange) *exg.Markets {
+func bindTestMarkets(s *Handlers, exchanges ...banexg.BanExchange) *exg.Markets {
 	markets := exg.MarketsOf(exchanges...)
 	s.Data.Markets = markets
 	s.Data.Exchange, s.Data.ExchangeName, s.Data.MarketType = nil, "", ""
@@ -39,7 +39,7 @@ func bindTestMarkets(s *DevServer, exchanges ...banexg.BanExchange) *exg.Markets
 
 // bindLabelledMarket makes exchange the runtime's only market under a label chosen by the test (the label a
 // configuration fixture uses).
-func bindLabelledMarket(s *DevServer, label string, exchange banexg.BanExchange) *exg.Markets {
+func bindLabelledMarket(s *Handlers, label string, exchange banexg.BanExchange) *exg.Markets {
 	markets := &exg.Markets{}
 	markets.AddMarket(&exg.MarketCtx{Label: label, Type: exchange.Info().MarketType}, exchange, exchange)
 	s.Data.Markets = markets
@@ -51,7 +51,7 @@ func bindLabelledMarket(s *DevServer, label string, exchange banexg.BanExchange)
 
 // twoMarketServer is a dev server whose runtime has a spot market on venue "alpha" and a linear market on venue
 // "beta", each listing one instrument.
-func twoMarketServer(t *testing.T) (*DevServer, banexg.BanExchange, banexg.BanExchange) {
+func twoMarketServer(t *testing.T) (*Handlers, banexg.BanExchange, banexg.BanExchange) {
 	t.Helper()
 	symbols := orm.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
@@ -71,7 +71,7 @@ func twoMarketServer(t *testing.T) (*DevServer, banexg.BanExchange, banexg.BanEx
 
 func TestDevServerDataForSelectsMarketByLabel(t *testing.T) {
 	s, _, beta := twoMarketServer(t)
-	got, market, cleanup, err := s.dataFor(context.Background(), "beta_linear", "test")
+	got, market, cleanup, err := s.DataFor(context.Background(), "beta_linear", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,21 +82,21 @@ func TestDevServerDataForSelectsMarketByLabel(t *testing.T) {
 	if s.Data.Exchange != nil {
 		t.Fatal("selecting a market scoped the runtime's own dependencies")
 	}
-	if again, _, _, _ := s.dataFor(context.Background(), "beta_linear", "test"); again.Exchange != beta {
+	if again, _, _, _ := s.DataFor(context.Background(), "beta_linear", "test"); again.Exchange != beta {
 		t.Fatal("second selection lost the market's data venue")
 	}
 }
 
 func TestDevServerDataForRejectsUnknownAndAmbiguousMarket(t *testing.T) {
 	s, _, _ := twoMarketServer(t)
-	got, market, cleanup, err := s.dataFor(context.Background(), "gamma_spot", "test")
+	got, market, cleanup, err := s.DataFor(context.Background(), "gamma_spot", "test")
 	if err == nil || err.Code != errs.CodeParamInvalid || !strings.Contains(err.Message(), "alpha_spot, beta_linear") {
 		t.Fatalf("unknown market label error = %v", err)
 	}
 	if got != nil || market != nil || cleanup != nil {
 		t.Fatalf("unknown market returned deps=%#v market=%v cleanup=%v", got, market, cleanup != nil)
 	}
-	got, market, cleanup, err = s.dataFor(context.Background(), "", "data download")
+	got, market, cleanup, err = s.DataFor(context.Background(), "", "data download")
 	if err == nil || err.Code != errs.CodeNotSupport || !strings.Contains(err.Message(), "alpha_spot, beta_linear") {
 		t.Fatalf("several-markets error = %v", err)
 	}
@@ -108,7 +108,7 @@ func TestDevServerDataForRejectsUnknownAndAmbiguousMarket(t *testing.T) {
 	single.Data.Symbols = orm.NewCatalog()
 	only := fakeVenue("alpha", banexg.MarketSpot)
 	bindTestMarkets(single, only)
-	if deps, sole, _, soleErr := single.dataFor(context.Background(), "", "test"); soleErr != nil || sole.Label != "alpha_spot" || deps.Exchange != only {
+	if deps, sole, _, soleErr := single.DataFor(context.Background(), "", "test"); soleErr != nil || sole.Label != "alpha_spot" || deps.Exchange != only {
 		t.Fatalf("a one-market runtime needs no label: %v", soleErr)
 	}
 }
@@ -123,10 +123,10 @@ func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 		return nil
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	op.Fiber(app, op.FiberOptions{}, s.symbolOps()...)
-	op.Fiber(app, op.FiberOptions{}, s.editorOps()...)
+	op.Fiber(app, op.FiberOptions{}, s.SymbolOps()...)
+	op.Fiber(app, op.FiberOptions{}, s.RunDataToolOp())
 	app.Get("/need_one", func(c *fiber.Ctx) error {
-		_, _, _, err := s.dataFor(c.Context(), c.Query("market"), "venue probe")
+		_, _, _, err := s.DataFor(c.Context(), c.Query("market"), "venue probe")
 		if err != nil {
 			return err
 		}
@@ -200,7 +200,7 @@ func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 
 func TestDevServerMarketErrorsNameLabelsAndParameter(t *testing.T) {
 	s, _, _ := twoMarketServer(t)
-	_, err := s.market("", "kline gaps")
+	_, err := s.Market("", "kline gaps")
 	if err == nil || err.Code != errs.CodeNotSupport {
 		t.Fatalf("no label with two markets = %v", err)
 	}
@@ -209,7 +209,7 @@ func TestDevServerMarketErrorsNameLabelsAndParameter(t *testing.T) {
 			t.Fatalf("error %q lacks %q", err.Message(), part)
 		}
 	}
-	if market, err := s.market("beta_linear", "kline gaps"); err != nil || market.Label != "beta_linear" {
+	if market, err := s.Market("beta_linear", "kline gaps"); err != nil || market.Label != "beta_linear" {
 		t.Fatalf("labelled market = %v, %v", market, err)
 	}
 }

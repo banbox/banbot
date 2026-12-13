@@ -38,7 +38,7 @@ func TestDevLogsAPIUsesRuntimeLogFile(t *testing.T) {
 		Env: &rtenv.Env{Core: state, Config: config.NewSnapshotWithDirs(nil, dir, "")},
 	}})
 	t.Cleanup(server.Stop)
-	if err := server.collectBtResults(); err != nil {
+	if err := server.backtest.CollectBtResults(); err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(path)

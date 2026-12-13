@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"io"
@@ -16,14 +16,14 @@ import (
 func TestDevDownloadAttachment(t *testing.T) {
 	dir := t.TempDir()
 	server := newTestDevServer(dir)
-	t.Cleanup(server.Stop)
+	t.Cleanup(func() { server.Stop() })
 	name := `research "draft".txt`
 	const contents = "research output"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
 	app := fiber.New()
-	app.Get("/download", server.handleDownload)
+	app.Get("/download", server.HandleDownload)
 	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/download?path="+url.QueryEscape("$/"+name), nil))
 	if err != nil {
 		t.Fatal(err)

@@ -1,4 +1,4 @@
-package dev
+package data
 
 import (
 	"encoding/json"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/dev/common"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 
 	"github.com/banbox/banbot/config"
@@ -26,7 +27,7 @@ import (
 
 const derivedDiagnosticPath = "/api/dev/data_derived_diagnostics"
 
-func derivedDiagnosticFixture(t *testing.T) (*DevServer, *fiber.App, *orm.Instrument) {
+func derivedDiagnosticFixture(t *testing.T) (*Handlers, *fiber.App, *orm.Instrument) {
 	t.Helper()
 	symbol := &orm.Instrument{ID: 41, Scope: "binance", Kind: orm.KindPerp, Symbol: "ETH/USDT:USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"}
 	symbols := orm.NewCatalogForVenue(symbol.Scope)
@@ -36,12 +37,12 @@ func derivedDiagnosticFixture(t *testing.T) (*DevServer, *fiber.App, *orm.Instru
 		t.Fatal(err)
 	}
 	// One linear market on the venue: its spot instrument is outside the markets, i.e. reference data.
-	s := &DevServer{Data: &data.RuntimeDeps{
+	s := &Handlers{Core: &common.Core{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshotWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), "")},
-	}}
+	}}}
 	bindTestMarkets(s, fakeVenue(symbol.Scope, exg.MarketTypeOf(symbol.Kind, symbol.Inverse)))
 	app := fiber.New(fiber.Config{ReadBufferSize: 2 * wdata.MaxDerivedQuery})
-	mountStrictWith(app.Group("/api/dev"), s.auditOps())
+	MountStrictWith(app.Group("/api/dev"), s.AuditOps())
 	return s, app, symbol
 }
 
@@ -180,8 +181,8 @@ func TestDerivedDiagnosticsDoesNotRegisterRequestTimeframe(t *testing.T) {
 }
 
 // wantLabel is the market label a diagnostic leg reports: that of the market listing the instrument, "" outside.
-func wantLabel(s *DevServer, ins *orm.Instrument) string {
-	if market := s.symbols().MarketOf(ins); market != nil {
+func wantLabel(s *Handlers, ins *orm.Instrument) string {
+	if market := s.Symbols().MarketOf(ins); market != nil {
 		return market.Label
 	}
 	return ""

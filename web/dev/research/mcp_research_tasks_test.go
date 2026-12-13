@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"encoding/json"
@@ -8,19 +8,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/web/workspace/optimize"
+	"github.com/banbox/banbot/web/dev/common"
+	wtask "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/optimize"
 	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
-	r := s.MCPRegistry()
+	t.Cleanup(func() { s.Stop() })
+	r := mcpRegistry(s)
 	complete := make([]int64, 0, 2)
 	for i, path := range []string{"baseline", "improved"} {
 		writeSeparateReport(t, filepath.Join(s.BacktestDir(), path), i*4)
@@ -30,26 +31,26 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	}
 	queued := btExtAddTask(t, s, ormu.AddTaskParams{Path: "queued", Status: ormu.BtStatusInit, Config: btExtTestConfig})
 	for range 2 {
-		result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{queued.ID})
+		result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: queued.ID})
 		got, _ := resultData[map[string]any](t, result)
 		if result.Error != nil || result.Source.TaskID == nil || *result.Source.TaskID != queued.ID ||
 			got["stage"] != "cancelled" || got["terminal"] != true {
 			t.Fatalf("cancel queued: %+v", result)
 		}
 	}
-	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{complete[0]}); result.Error == nil || result.Error.Code != mcp.CodeConflict {
+	if result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: complete[0]}); result.Error == nil || result.Error.Code != mcp.CodeConflict {
 		t.Fatalf("cancel completed: %+v", result)
 	}
 	qu, conn, connErr := s.Conn()
 	if connErr != nil {
 		t.Fatal(connErr)
 	}
-	unsupported, err := qu.AddTask(t.Context(), ormu.AddTaskParams{Mode: mcpDownloadMode, Path: "download", Status: ormu.BtStatusInit})
+	unsupported, err := qu.AddTask(t.Context(), ormu.AddTaskParams{Mode: common.McpDownloadMode, Path: "download", Status: ormu.BtStatusInit})
 	conn.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{unsupported.ID}); result.Error == nil {
+	if result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: unsupported.ID}); result.Error == nil {
 		t.Fatalf("cancel download: %+v", result)
 	}
 	args := mcpCompareIn{TaskIDs: append(complete, queued.ID)}
@@ -81,7 +82,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 
 func TestMCPResearchOptimization(t *testing.T) {
 	s, _ := optimizeTestServer(t)
-	r := s.MCPRegistry()
+	r := mcpRegistry(s)
 	input := OptimizeRequest{IdempotencyKey: "wp9-opt", Sampler: "random", Configs: map[string]string{"@config.yml": optimizeTestConfig}}
 	if denied := callMCP(t, r, mcp.Read, "submit_optimize", input); denied.Error == nil || denied.Error.Code != mcp.CodeForbidden {
 		t.Fatalf("read-scoped submit: %+v", denied)
@@ -96,7 +97,7 @@ func TestMCPResearchOptimization(t *testing.T) {
 		retry.Source.TaskID == nil || *retry.Source.TaskID != id {
 		t.Fatalf("retry: %+v", retry)
 	}
-	if result := callMCP(t, r, mcp.Read, "get_task", mcpTaskArgs{id}); result.Error != nil || result.Data.(map[string]any)["mode"] != optimizeMode {
+	if result := callMCP(t, r, mcp.Read, "get_task", common.McpTaskArgs{TaskID: id}); result.Error != nil || result.Data.(map[string]any)["mode"] != common.OptimizeMode {
 		t.Fatalf("poll optimization task: %+v", result)
 	}
 	pathArgs := input
@@ -104,15 +105,15 @@ func TestMCPResearchOptimization(t *testing.T) {
 	if result := callMCP(t, r, mcp.Run, "submit_optimize", pathArgs); result.Error == nil || result.Error.Field != "paths" {
 		t.Fatalf("submit without inline path contents: %+v", result)
 	}
-	task, err := s.getOptimizeTask(t.Context(), id)
+	task, err := s.GetOptimizeTask(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := s.optimizeDir(task)
+	dir, err := s.OptimizeDir(task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := filepath.Join(dir, optimizeResultsDir, "sample"+opt.TrialFileSuffix)
+	name := filepath.Join(dir, common.OptimizeResultsDir, "sample"+opt.TrialFileSuffix)
 	if err := os.WriteFile(name, []byte("{\"id\":\"abcdefghijkl\",\"status\":\"ok\"}\n{\"id\":\"mnopqrstuvwx\",\"status\":\"failed\"}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -140,20 +141,8 @@ func TestMCPResearchOptimization(t *testing.T) {
 	if detail.Error == nil || detail.Error.Field != "trial" {
 		t.Fatalf("trial id: %+v", detail)
 	}
-	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{id}); result.Error != nil ||
-		func() int64 { out, _ := resultData[cancelOut](t, result); return out.Status }() != btStatusCancelled {
+	if result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: id}); result.Error != nil ||
+		func() int64 { out, _ := resultData[common.CancelOut](t, result); return out.Status }() != wtask.StatusCancelled {
 		t.Fatalf("cancel optimization: %+v", result)
-	}
-}
-
-func TestPageFactorTimelineCutsToLimit(t *testing.T) {
-	tl := report.FactorTimeline{Decisions: make([]report.FactorDecision, 5), More: true}
-	out := pageFactorTimeline(tl, 10, 2)
-	if len(out.Decisions) != 2 || !out.More || out.NextCursor != op.IntCursor(12) {
-		t.Fatalf("cut page: %+v", out)
-	}
-	last := pageFactorTimeline(report.FactorTimeline{Decisions: make([]report.FactorDecision, 2)}, 10, 50)
-	if last.More || last.NextCursor != "" {
-		t.Fatalf("last page: %+v", last)
 	}
 }

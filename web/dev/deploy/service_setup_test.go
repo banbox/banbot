@@ -1,4 +1,4 @@
-package dev
+package deploy
 
 import (
 	"encoding/json"
@@ -23,10 +23,10 @@ func setupTestApp(t *testing.T) (*fiber.App, string) {
 	t.Helper()
 	dir := t.TempDir()
 	server := newTestDevServer(dir)
-	server.setupOnly = true
-	t.Cleanup(server.Stop)
+	server.SetupOnly = true
+	t.Cleanup(func() { server.Stop() })
 	app := fiber.New()
-	server.regSetupAPI(app)
+	server.RegSetupAPI(app)
 	return app, dir
 }
 

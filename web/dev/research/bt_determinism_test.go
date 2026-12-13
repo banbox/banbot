@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"fmt"
@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/web/dev/backtest"
+
 	"github.com/banbox/banbot/opt/repro"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
@@ -14,7 +16,7 @@ import (
 
 func TestBacktestDeterminismHTTPAndMCP(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	writeTask := func(relative, equity string) int64 {
 		dir := filepath.Join(s.BacktestDir(), relative)
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -40,8 +42,8 @@ func TestBacktestDeterminismHTTPAndMCP(t *testing.T) {
 	if result.Equal || result.Difference == nil || result.Difference.Path != first {
 		t.Fatalf("HTTP result = %+v", result)
 	}
-	registry := s.MCPRegistry()
-	args := btDeterminismArgs{LeftTaskID: left, RightTaskID: right}
+	registry := mcpRegistry(s)
+	args := backtest.BtDeterminismArgs{LeftTaskID: left, RightTaskID: right}
 	response := callMCP(t, registry, mcp.Read, "compare_backtest_results", args)
 	comparison, ok := resultData[repro.Comparison](t, response)
 	if response.Error != nil || !ok || comparison.Equal || comparison.Difference == nil || comparison.Difference.Path != first {

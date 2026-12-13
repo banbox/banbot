@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"fmt"
@@ -55,7 +55,7 @@ func TestBacktestOrdersPageWithCursor(t *testing.T) {
 	if summary.Data == nil {
 		t.Fatal("summary is empty")
 	}
-	got := callMCP(t, s.MCPRegistry(), mcp.Read, "get_backtest_orders", btOrdersIn{TaskID: task.ID, PageIn: op.PageIn{Limit: 2}})
+	got := callMCP(t, mcpRegistry(s), mcp.Read, "get_backtest_orders", btOrdersIn{TaskID: task.ID, PageIn: op.PageIn{Limit: 2}})
 	if got.Error != nil || got.Source.TaskID == nil || *got.Source.TaskID != task.ID || got.Source.NextCursor == nil {
 		t.Fatalf("MCP page = %+v", got)
 	}

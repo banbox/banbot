@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"encoding/json"
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/dev/common"
+
 	"github.com/banbox/banbot/web/workspace/artifact"
 
 	"github.com/banbox/banbot/opt"
@@ -18,12 +20,12 @@ import (
 	"github.com/banbox/banbot/web/workspace/report"
 )
 
-func artifactTestRegistry(t *testing.T) (*DevServer, *mcp.Registry) {
+func artifactTestRegistry(t *testing.T) (*Handlers, *mcp.Registry) {
 	t.Helper()
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	r := mcp.NewRegistry("test", "UTC")
-	s.registerArtifactTools(r)
+	s.RegisterArtifactTools(r)
 	return s, r
 }
 
@@ -39,7 +41,7 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		t.Fatal(first.Error)
 	}
 	receipt := mustData[artifact.Receipt](t, first)
-	if receipt.BatchID == "" || len(receipt.TaskIDs) != 2 || len(s.notify) != 2 {
+	if receipt.BatchID == "" || len(receipt.TaskIDs) != 2 || len(s.Notify) != 2 {
 		t.Fatalf("invalid receipt: %+v", receipt)
 	}
 	for _, tool := range []string{"submit_backtest_grid", "get_backtest_batch"} {
@@ -48,7 +50,7 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 			args = artifactBatchLookupIn{BatchID: receipt.BatchID}
 		}
 		replay := callMCP(t, r, mcp.Run, tool, args)
-		if replay.Error != nil || !reflect.DeepEqual(mustData[artifact.Receipt](t, replay), receipt) || len(s.notify) != 2 {
+		if replay.Error != nil || !reflect.DeepEqual(mustData[artifact.Receipt](t, replay), receipt) || len(s.Notify) != 2 {
 			t.Fatalf("%s: %+v", tool, replay)
 		}
 	}
@@ -62,26 +64,26 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		t.Fatalf("grid limit: %+v", result)
 	}
 	batch := artifactBatchIn{Key: "batch-1", Runs: []artifact.Run{run, {Configs: map[string]string{"config.yml": "broken: ["}}}}
-	if result := callMCP(t, r, mcp.Run, "submit_backtest_batch", batch); result.Error == nil || result.Error.Code != mcp.CodeInvalidArgument || len(s.notify) != 2 {
+	if result := callMCP(t, r, mcp.Run, "submit_backtest_batch", batch); result.Error == nil || result.Error.Code != mcp.CodeInvalidArgument || len(s.Notify) != 2 {
 		t.Fatalf("invalid batch: %+v", result)
 	}
 	batch.Runs[1] = run
-	if result := callMCP(t, r, mcp.Run, "submit_backtest_batch", batch); result.Error != nil || len(s.notify) != 4 {
+	if result := callMCP(t, r, mcp.Run, "submit_backtest_batch", batch); result.Error != nil || len(s.Notify) != 4 {
 		t.Fatalf("corrected batch: %+v", result)
 	}
 	original := btExtAddTask(t, s, ormu.AddTaskParams{Path: "legacy", Config: btExtTestConfig,
 		Args: "--datadir /private/unused --separate --config /private/unused --out /private/unused", Status: ormu.BtStatusDone})
-	rerun := artifactRerunIn{mcpTaskArgs: mcpTaskArgs{TaskID: original.ID}, Key: "rerun-1"}
+	rerun := artifactRerunIn{McpTaskArgs: common.McpTaskArgs{TaskID: original.ID}, Key: "rerun-1"}
 	first = callMCP(t, r, mcp.Run, "rerun_backtest", rerun)
 	replay := callMCP(t, r, mcp.Run, "rerun_backtest", rerun)
 	if first.Error != nil || replay.Error != nil || first.Source.TaskID == nil || replay.Source.TaskID == nil ||
-		*first.Source.TaskID != *replay.Source.TaskID || len(s.notify) != 5 {
+		*first.Source.TaskID != *replay.Source.TaskID || len(s.Notify) != 5 {
 		t.Fatalf("rerun receipts: %+v, %+v", first, replay)
 	}
 	for range 4 {
-		<-s.notify
+		<-s.Notify
 	}
-	task := <-s.notify
+	task := <-s.Notify
 	want := "--separate --out $backtest/" + task.Path + " --prg uiPrg --no-default --config $backtest/" + task.Path + "/config.yml"
 	if task.Args != want {
 		t.Fatalf("unexpected rerun command %q", task.Args)
@@ -101,7 +103,7 @@ func artifactTestFile(t *testing.T, dir, name, contents string) {
 func TestMCPArtifactSnapshotsSanitizeAndConfine(t *testing.T) {
 	s, r := artifactTestRegistry(t)
 	done := btExtAddTask(t, s, ormu.AddTaskParams{Path: "done", Status: ormu.BtStatusDone})
-	args := mcpTaskArgs{TaskID: done.ID}
+	args := common.McpTaskArgs{TaskID: done.ID}
 	dir := filepath.Join(s.BacktestDir(), "done")
 	artifactTestFile(t, dir, "config.yml", strings.Replace(btExtTestConfig, "risk: 0.1", "risk: 0.1, apiToken: hide-token, nested: {1: ignored, password: hide-password}", 1)+
 		"accounts: {main: {api_key: hide-account}}\n")
@@ -121,7 +123,7 @@ func TestMCPArtifactSnapshotsSanitizeAndConfine(t *testing.T) {
 		}
 	}
 	running := btExtAddTask(t, s, ormu.AddTaskParams{Path: "running", Status: ormu.BtStatusRunning})
-	result := callMCP(t, r, mcp.Read, "get_backtest_report_snapshot", mcpTaskArgs{TaskID: running.ID})
+	result := callMCP(t, r, mcp.Read, "get_backtest_report_snapshot", common.McpTaskArgs{TaskID: running.ID})
 	if result.Error == nil || result.Error.Code != mcp.CodeInProgress || !result.Error.Retryable {
 		t.Fatalf("running report: %+v", result)
 	}
@@ -136,12 +138,12 @@ func TestMCPArtifactSnapshotsSanitizeAndConfine(t *testing.T) {
 	}
 	traversal := btExtAddTask(t, s, ormu.AddTaskParams{Path: "../done", Status: ormu.BtStatusDone})
 	for _, task := range []*ormu.Task{done, sibling, traversal} {
-		result := callMCP(t, r, mcp.Read, "get_backtest_report_snapshot", mcpTaskArgs{TaskID: task.ID})
+		result := callMCP(t, r, mcp.Read, "get_backtest_report_snapshot", common.McpTaskArgs{TaskID: task.ID})
 		if result.Error == nil || result.Error.Code != mcp.CodeForbidden {
 			t.Fatalf("report path %q: %+v", task.Path, result)
 		}
 	}
-	if result := callMCP(t, r, mcp.Read, "get_backtest_config_snapshot", mcpTaskArgs{TaskID: sibling.ID}); result.Error == nil || result.Error.Code != mcp.CodeForbidden {
+	if result := callMCP(t, r, mcp.Read, "get_backtest_config_snapshot", common.McpTaskArgs{TaskID: sibling.ID}); result.Error == nil || result.Error.Code != mcp.CodeForbidden {
 		t.Fatalf("config through task symlink: %+v", result)
 	}
 }

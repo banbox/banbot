@@ -1,9 +1,11 @@
-package dev
+package editor
 
 import (
 	"strconv"
 	"testing"
 	"time"
+
+	wtask "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/web/scriptmcp"
 
@@ -20,7 +22,7 @@ func compileScriptTask(t *testing.T, src string) *script.Program {
 	return prog
 }
 
-func waitScriptTask(t *testing.T, s *DevServer, id int64) *ScriptRunView {
+func waitScriptTask(t *testing.T, s *Handlers, id int64) *ScriptRunView {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -63,7 +65,7 @@ func TestScriptRunTaskPagesAndIsIdempotent(t *testing.T) {
 	}
 	// The row is visible through the task center with its reproduction record.
 	task, err := s.scriptRunTask(t.Context(), view.TaskID)
-	if err != nil || task.Config != prog.Source || task.Mode != scriptRunMode {
+	if err != nil || task.Config != prog.Source || task.Mode != ScriptRunMode {
 		t.Fatalf("task row: %+v %v", task, err)
 	}
 	total, offset := 0, 0
@@ -104,21 +106,21 @@ func TestScriptRunTaskFailureAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.canCancelScriptRun(spin.TaskID) {
+	if !s.CanCancelScriptRun(spin.TaskID) {
 		t.Fatal("running task must be cancellable")
 	}
 	cancelled, err := s.CancelScriptRun(t.Context(), spin.TaskID)
-	if err != nil || cancelled.Status != btStatusCancelled {
+	if err != nil || cancelled.Status != wtask.StatusCancelled {
 		t.Fatalf("cancel: %+v %v", cancelled, err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for s.canCancelScriptRun(spin.TaskID) && time.Now().Before(deadline) {
+	for s.CanCancelScriptRun(spin.TaskID) && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if s.canCancelScriptRun(spin.TaskID) {
+	if s.CanCancelScriptRun(spin.TaskID) {
 		t.Fatal("cancel did not interrupt the interpreter")
 	}
-	if v, _ := s.ScriptRunStatus(t.Context(), spin.TaskID); v.Status != btStatusCancelled {
+	if v, _ := s.ScriptRunStatus(t.Context(), spin.TaskID); v.Status != wtask.StatusCancelled {
 		t.Fatalf("status must stay cancelled: %+v", v)
 	}
 	if _, err = s.SubmitScriptRun(t.Context(), ScriptRunRequest{Key: "x", AsOfMS: 1,

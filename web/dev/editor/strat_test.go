@@ -1,4 +1,4 @@
-package dev
+package editor
 
 import (
 	"net/http"
@@ -31,12 +31,12 @@ func scaffoldTestProject(t *testing.T, root string) string {
 
 func TestNewStratAgentScaffold(t *testing.T) {
 	root := scaffoldTestProject(t, t.TempDir())
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+	s := newDevServer(testDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, "", root)},
 	}})
 	app := newWebApp()
 	app.Use(webBasicAuth("test-password"))
-	s.RegAPI(app.Group("/api/dev"))
+	regAPI(s, app.Group("/api/dev"))
 	post := func(body string, auth bool) int {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/api/dev/new_strat", strings.NewReader(body))

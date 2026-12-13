@@ -1,4 +1,4 @@
-package dev
+package data
 
 import (
 	"encoding/json"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/dev/common"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 
 	"github.com/banbox/banbot/audit"
@@ -26,11 +27,11 @@ const auditListURL = "/api/dev/data_audit_reports"
 const auditDetailURL = "/api/dev/data_audit_report"
 
 func dataAuditTestApp(dir string) *fiber.App {
-	server := &DevServer{Data: &data.RuntimeDeps{
+	server := &Handlers{Core: &common.Core{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Config: &config.Snapshot{DataDir: dir}},
-	}}
+	}}}
 	app := fiber.New()
-	mountStrictWith(app.Group("/api/dev"), server.auditOps())
+	MountStrictWith(app.Group("/api/dev"), server.AuditOps())
 	return app
 }
 

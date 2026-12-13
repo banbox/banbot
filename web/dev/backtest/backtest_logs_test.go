@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"encoding/json"
@@ -11,162 +11,17 @@ import (
 	"testing"
 	"time"
 
-	tasks "github.com/banbox/banbot/web/workspace/task"
+	wtask "github.com/banbox/banbot/web/workspace/task"
 
-	"github.com/banbox/banbot/web/workspace/report"
-
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
+
+	"github.com/banbox/banbot/config"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
-
-func TestBacktestLogsRoute(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
-	queries, conn, connErr := s.Conn()
-	if connErr != nil {
-		t.Fatal(connErr)
-	}
-	task, err := queries.AddTask(t.Context(), ormu.AddTaskParams{
-		Mode: "backtest", Path: "run", Status: ormu.BtStatusDone,
-		Info:   `{"separate":true,"reportPaths":["run/policy_1"]}`,
-		Config: "display_timezone: UTC\n",
-	})
-	conn.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	app := fiber.New()
-	s.RegAPI(app.Group("/api/dev"))
-	baseURL := fmt.Sprintf("/api/dev/bt_logs?task_id=%d", task.ID)
-	request := func(query string, status int) btLogOut {
-		t.Helper()
-		rsp, err := app.Test(httptest.NewRequest(http.MethodGet, baseURL+query, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rsp.Body.Close()
-		if rsp.StatusCode != status {
-			t.Fatalf("query %s returned %d, want %d", query, rsp.StatusCode, status)
-		}
-		var page btLogOut
-		if status == http.StatusOK {
-			if err := json.NewDecoder(rsp.Body).Decode(&page); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return page
-	}
-	if page := request("", http.StatusOK); page != (btLogOut{Data: "no logs", Status: "missing"}) {
-		t.Fatalf("missing raw log: %+v", page)
-	}
-	if page := request("&start_ms=1", http.StatusOK); page != (btLogOut{Status: "missing"}) {
-		t.Fatalf("missing filtered log: %+v", page)
-	}
-	dir := filepath.Join(s.BacktestDir(), "run")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "out.log")
-	if err := os.WriteFile(path, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if page := request("&start_ms=1", http.StatusOK); page.Status != "empty" || page.NextCursor != "" {
-		t.Fatalf("empty log: %+v", page)
-	}
-	if page := request("", http.StatusOK); page != (btLogOut{Status: "empty"}) {
-		t.Fatalf("empty raw log: %+v", page)
-	}
-	entry := "2026/12/05 12:00:00.000 +00:00 INFO opt/backtest.go:899 refreshed pairs at date=2020-01-01 12:00:00\n"
-	wall := "2026/12/05 12:00:01.000 +00:00 INFO opt/backtest.go:900 complete\n"
-	if err := os.WriteFile(path, []byte(entry+wall), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if page := request("&limit=8", http.StatusOK); page.Data != wall[len(wall)-8:] || page.NextCursor != op.IntCursor(int64(len(entry+wall)-8)) {
-		t.Fatalf("raw tail: %+v", page)
-	}
-	start := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
-	window := fmt.Sprintf("&start_ms=%d&end_ms=%d&limit=8", start, start+1)
-	page := request(window, http.StatusOK)
-	if page.Status != "unparseable" || page.NextCursor != op.IntCursor(int64(len(entry))) || page.Data != "" {
-		t.Fatalf("wall-clock page: %+v", page)
-	}
-	if older := request(fmt.Sprintf("%s&cursor=%s", window, page.NextCursor), http.StatusOK); older != (btLogOut{Data: entry, Status: "ok"}) {
-		t.Fatalf("older log page: %+v", older)
-	}
-	if page := request(fmt.Sprintf("&end_ms=%d", start), http.StatusOK); page != (btLogOut{Status: "no_match"}) {
-		t.Fatalf("exclusive end: %+v", page)
-	}
-	request("&start_ms=10&end_ms=9", http.StatusBadRequest)
-	request("&end_ms=-1", http.StatusBadRequest)
-
-	// A stored report can never use out.log to read a sibling task's data.
-	other := filepath.Join(s.BacktestDir(), "other.log")
-	if err := os.WriteFile(other, []byte("private log"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("../other.log", path); err != nil {
-		t.Fatal(err)
-	}
-	request("&start_ms=1", http.StatusInternalServerError)
-}
-
-func TestFailedBacktestLogsShowCommandErrorAlongsideReportLog(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
-	queries, conn, connErr := s.Conn()
-	if connErr != nil {
-		t.Fatal(connErr)
-	}
-	task, err := queries.AddTask(t.Context(), ormu.AddTaskParams{
-		Mode: "backtest", Path: "failed", Status: ormu.BtStatusFail,
-	})
-	conn.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(s.BacktestDir(), task.Path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	reportLine := "2026/12/06 06:56:40.000 INFO refreshed pairs at date=2025-01-01 12:00:00\n"
-	if err := os.WriteFile(filepath.Join(dir, "out.log"), []byte(reportLine), 0600); err != nil {
-		t.Fatal(err)
-	}
-	const failure = "strategy not found: ma:demo"
-	tasks.RecordFailureLog(s.DataDir(), task, "Error: [BadConfig] "+failure+" token=private-value\n")
-	if log, _ := s.researchTaskLog(task); !strings.Contains(log, failure) || strings.Contains(log, "private-value") {
-		t.Errorf("task center log = %q", log)
-	}
-	lines, _, err := s.searchBacktestLogs(task, failure, 0, 8192)
-	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "token=[redacted]") {
-		t.Errorf("MCP log = %v, error = %v", lines, err)
-	}
-	app := fiber.New()
-	s.RegAPI(app.Group("/api/dev"))
-	for _, check := range []struct{ query, want string }{
-		{"", failure},
-		{"&start_ms=1735689600000", reportLine},
-	} {
-		url := fmt.Sprintf("/api/dev/bt_logs?task_id=%d%s", task.ID, check.query)
-		resp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var page btLogOut
-		decodeErr := json.NewDecoder(resp.Body).Decode(&page)
-		resp.Body.Close()
-		if decodeErr != nil || resp.StatusCode != http.StatusOK || !strings.Contains(page.Data, check.want) || strings.Contains(page.Data, "private-value") {
-			t.Errorf("GET %s = %d, %+v, decode error %v", url, resp.StatusCode, page, decodeErr)
-		}
-	}
-}
 
 func TestBacktestLogReplayTimestamps(t *testing.T) {
 	location, err := time.LoadLocation("America/New_York")
@@ -249,5 +104,150 @@ func TestBacktestLogPageBounds(t *testing.T) {
 	}
 	if count != 2 || previous != 0 {
 		t.Fatalf("read %d matches in %d pages, stopped at %d", count, pages, previous)
+	}
+}
+
+func TestBacktestLogsRoute(t *testing.T) {
+	s := newTestDevServer(t.TempDir())
+	t.Cleanup(func() { s.Stop() })
+	queries, conn, connErr := s.Conn()
+	if connErr != nil {
+		t.Fatal(connErr)
+	}
+	task, err := queries.AddTask(t.Context(), ormu.AddTaskParams{
+		Mode: "backtest", Path: "run", Status: ormu.BtStatusDone,
+		Info:   `{"separate":true,"reportPaths":["run/policy_1"]}`,
+		Config: "display_timezone: UTC\n",
+	})
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	regAPI(s, app.Group("/api/dev"))
+	baseURL := fmt.Sprintf("/api/dev/bt_logs?task_id=%d", task.ID)
+	request := func(query string, status int) btLogOut {
+		t.Helper()
+		rsp, err := app.Test(httptest.NewRequest(http.MethodGet, baseURL+query, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rsp.Body.Close()
+		if rsp.StatusCode != status {
+			t.Fatalf("query %s returned %d, want %d", query, rsp.StatusCode, status)
+		}
+		var page btLogOut
+		if status == http.StatusOK {
+			if err := json.NewDecoder(rsp.Body).Decode(&page); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return page
+	}
+	if page := request("", http.StatusOK); page != (btLogOut{Data: "no logs", Status: "missing"}) {
+		t.Fatalf("missing raw log: %+v", page)
+	}
+	if page := request("&start_ms=1", http.StatusOK); page != (btLogOut{Status: "missing"}) {
+		t.Fatalf("missing filtered log: %+v", page)
+	}
+	dir := filepath.Join(s.BacktestDir(), "run")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "out.log")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if page := request("&start_ms=1", http.StatusOK); page.Status != "empty" || page.NextCursor != "" {
+		t.Fatalf("empty log: %+v", page)
+	}
+	if page := request("", http.StatusOK); page != (btLogOut{Status: "empty"}) {
+		t.Fatalf("empty raw log: %+v", page)
+	}
+	entry := "2026/12/05 12:00:00.000 +00:00 INFO opt/backtest.go:899 refreshed pairs at date=2020-01-01 12:00:00\n"
+	wall := "2026/12/05 12:00:01.000 +00:00 INFO opt/backtest.go:900 complete\n"
+	if err := os.WriteFile(path, []byte(entry+wall), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if page := request("&limit=8", http.StatusOK); page.Data != wall[len(wall)-8:] || page.NextCursor != op.IntCursor(int64(len(entry+wall)-8)) {
+		t.Fatalf("raw tail: %+v", page)
+	}
+	start := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
+	window := fmt.Sprintf("&start_ms=%d&end_ms=%d&limit=8", start, start+1)
+	page := request(window, http.StatusOK)
+	if page.Status != "unparseable" || page.NextCursor != op.IntCursor(int64(len(entry))) || page.Data != "" {
+		t.Fatalf("wall-clock page: %+v", page)
+	}
+	if older := request(fmt.Sprintf("%s&cursor=%s", window, page.NextCursor), http.StatusOK); older != (btLogOut{Data: entry, Status: "ok"}) {
+		t.Fatalf("older log page: %+v", older)
+	}
+	if page := request(fmt.Sprintf("&end_ms=%d", start), http.StatusOK); page != (btLogOut{Status: "no_match"}) {
+		t.Fatalf("exclusive end: %+v", page)
+	}
+	request("&start_ms=10&end_ms=9", http.StatusBadRequest)
+	request("&end_ms=-1", http.StatusBadRequest)
+
+	// A stored report can never use out.log to read a sibling task's data.
+	other := filepath.Join(s.BacktestDir(), "other.log")
+	if err := os.WriteFile(other, []byte("private log"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../other.log", path); err != nil {
+		t.Fatal(err)
+	}
+	request("&start_ms=1", http.StatusInternalServerError)
+}
+
+func TestFailedBacktestLogsShowCommandErrorAlongsideReportLog(t *testing.T) {
+	s := newTestDevServer(t.TempDir())
+	t.Cleanup(func() { s.Stop() })
+	queries, conn, connErr := s.Conn()
+	if connErr != nil {
+		t.Fatal(connErr)
+	}
+	task, err := queries.AddTask(t.Context(), ormu.AddTaskParams{
+		Mode: "backtest", Path: "failed", Status: ormu.BtStatusFail,
+	})
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.BacktestDir(), task.Path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	reportLine := "2026/12/06 06:56:40.000 INFO refreshed pairs at date=2025-01-01 12:00:00\n"
+	if err := os.WriteFile(filepath.Join(dir, "out.log"), []byte(reportLine), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const failure = "strategy not found: ma:demo"
+	wtask.RecordFailureLog(s.DataDir(), task, "Error: [BadConfig] "+failure+" token=private-value\n")
+	if log, _ := wtask.ResearchLog(s.DataDir(), task); !strings.Contains(log, failure) || strings.Contains(log, "private-value") {
+		t.Errorf("task center log = %q", log)
+	}
+	lines, _, err := s.searchBacktestLogs(task, failure, 0, 8192)
+	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "token=[redacted]") {
+		t.Errorf("MCP log = %v, error = %v", lines, err)
+	}
+	app := fiber.New()
+	regAPI(s, app.Group("/api/dev"))
+	for _, check := range []struct{ query, want string }{
+		{"", failure},
+		{"&start_ms=1735689600000", reportLine},
+	} {
+		url := fmt.Sprintf("/api/dev/bt_logs?task_id=%d%s", task.ID, check.query)
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page btLogOut
+		decodeErr := json.NewDecoder(resp.Body).Decode(&page)
+		resp.Body.Close()
+		if decodeErr != nil || resp.StatusCode != http.StatusOK || !strings.Contains(page.Data, check.want) || strings.Contains(page.Data, "private-value") {
+			t.Errorf("GET %s = %d, %+v, decode error %v", url, resp.StatusCode, page, decodeErr)
+		}
 	}
 }

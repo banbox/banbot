@@ -13,10 +13,10 @@ import (
 // Declared maxima answer 400 before any storage is touched.
 func TestDevListEndpointsRejectExcessiveLimit(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	app := newWebApp()
-	op.Fiber(app, op.FiberOptions{}, s.symbolOps()...)
-	op.Fiber(app, op.FiberOptions{}, s.btReportOps()...)
+	op.Fiber(app, op.FiberOptions{}, s.data.SymbolOps()...)
+	op.Fiber(app, op.FiberOptions{}, s.backtest.BtReportOps()...)
 	for _, tc := range []struct{ path string }{
 		{"/symbol_data?id=1&tf=1m&limit=5001"},
 		{"/symbol_data?id=1&tf=1m&limit=-1"},

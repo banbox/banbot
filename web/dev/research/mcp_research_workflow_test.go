@@ -1,18 +1,20 @@
-package dev
+package research
 
 import (
 	"encoding/json"
-	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	wresearch "github.com/banbox/banbot/web/workspace/research"
+
 	"github.com/banbox/banbot/web/mcp"
 )
 
 func TestMCPResearchRejectsUnsupportedRunSchema(t *testing.T) {
-	s := &DevServer{}
+	s := newDevServer(testDeps{})
+	defer s.Stop()
 	root := t.TempDir()
 	if err := s.SetResearchRoot(root); err != nil {
 		t.Fatal(err)
@@ -32,7 +34,7 @@ func TestMCPResearchRejectsUnsupportedRunSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := s.MCPRegistry()
+	registry := mcpRegistry(s)
 	for _, name := range []string{"research_check", "research_prune"} {
 		result := registry.Call(t.Context(), mcp.Edit, name, args)
 		if result.Error == nil || result.Error.Field != "run_dir" ||
@@ -48,7 +50,8 @@ func TestMCPResearchRejectsUnsupportedRunSchema(t *testing.T) {
 }
 
 func TestMCPResearchRunDirectoryBoundary(t *testing.T) {
-	s := &DevServer{}
+	s := newDevServer(testDeps{})
+	defer s.Stop()
 	allowed := t.TempDir()
 	outside := t.TempDir()
 	if err := s.SetResearchRoot(allowed); err != nil {
@@ -62,7 +65,7 @@ func TestMCPResearchRunDirectoryBoundary(t *testing.T) {
 		})
 		return args
 	}
-	r := s.MCPRegistry()
+	r := mcpRegistry(s)
 	if found := r.Call(t.Context(), mcp.Edit, "research_init", initArgs(filepath.Join(outside, "run"))); found.Error == nil {
 		t.Fatal("MCP initialized an outside run")
 	}

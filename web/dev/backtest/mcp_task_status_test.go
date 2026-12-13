@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"context"
@@ -17,11 +17,11 @@ import (
 
 func TestMCPTaskStatusLegacyAndErrors(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	writeSeparateReport(t, filepath.Join(s.BacktestDir(), "legacy"), 1)
 	old := btExtAddTask(t, s, ormu.AddTaskParams{Path: "legacy", Status: ormu.BtStatusDone, CreateAt: 123})
-	r := s.MCPRegistry()
-	result := callMCP(t, r, mcp.Read, "get_task", mcpTaskStatusArgs{TaskID: old.ID})
+	r := mcpRegistry(s)
+	result := callMCP(t, r, mcp.Read, "get_task", McpTaskStatusArgs{TaskID: old.ID})
 	if result.Error != nil {
 		t.Fatal(result.Error)
 	}
@@ -32,12 +32,12 @@ func TestMCPTaskStatusLegacyAndErrors(t *testing.T) {
 		t.Fatalf("legacy task: %+v", view)
 	}
 	for _, test := range []struct {
-		args mcpTaskStatusArgs
+		args McpTaskStatusArgs
 		code string
 	}{
-		{mcpTaskStatusArgs{TaskID: old.ID, WaitMS: -1}, mcp.CodeInvalidArgument},
-		{mcpTaskStatusArgs{TaskID: old.ID, WaitMS: mcpTaskMaxWaitMS + 1}, mcp.CodeInvalidArgument},
-		{mcpTaskStatusArgs{TaskID: old.ID + 1}, mcp.CodeNotFound},
+		{McpTaskStatusArgs{TaskID: old.ID, WaitMS: -1}, mcp.CodeInvalidArgument},
+		{McpTaskStatusArgs{TaskID: old.ID, WaitMS: mcpTaskMaxWaitMS + 1}, mcp.CodeInvalidArgument},
+		{McpTaskStatusArgs{TaskID: old.ID + 1}, mcp.CodeNotFound},
 	} {
 		result := callMCP(t, r, mcp.Read, "get_task", test.args)
 		if result.Error == nil || result.Error.Code != test.code {
@@ -49,9 +49,9 @@ func TestMCPTaskStatusLegacyAndErrors(t *testing.T) {
 func TestMCPTaskStatusProgressAndReconnect(t *testing.T) {
 	dir := t.TempDir()
 	first := newTestDevServer(dir)
-	t.Cleanup(first.Stop)
+	t.Cleanup(func() { first.Stop() })
 	task := btExtAddTask(t, first, ormu.AddTaskParams{Path: "progress", Status: ormu.BtStatusInit, CreateAt: 123, Config: btExtTestConfig})
-	httpServer := httptest.NewServer(first.MCPRegistry().HTTP(mcp.Read, ""))
+	httpServer := httptest.NewServer(mcpRegistry(first).HTTP(mcp.Read, ""))
 	defer httpServer.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
@@ -86,14 +86,14 @@ func TestMCPTaskStatusProgressAndReconnect(t *testing.T) {
 	shortCall, cancelShort := context.WithTimeout(ctx, 2*time.Second)
 	defer cancelShort()
 	immediate, err := session.CallTool(shortCall, &protocol.CallToolParams{
-		Name: "get_task", Arguments: mcpTaskStatusArgs{TaskID: task.ID, WaitMS: mcpTaskMaxWaitMS},
+		Name: "get_task", Arguments: McpTaskStatusArgs{TaskID: task.ID, WaitMS: mcpTaskMaxWaitMS},
 	})
 	if err != nil || immediate.IsError {
 		t.Fatalf("poll without a progress token: %v, %v", immediate, err)
 	}
 	expired, err := session.CallTool(shortCall, &protocol.CallToolParams{
 		Name: "get_task", Meta: protocol.Meta{"progressToken": "poll-1"},
-		Arguments: mcpTaskStatusArgs{TaskID: task.ID, WaitMS: 50},
+		Arguments: McpTaskStatusArgs{TaskID: task.ID, WaitMS: 50},
 	})
 	if err != nil || expired.IsError {
 		t.Fatalf("poll at the wait deadline: %v, %v", expired, err)
@@ -105,13 +105,13 @@ func TestMCPTaskStatusProgressAndReconnect(t *testing.T) {
 	finished := make(chan error, 1)
 	go func() {
 		_, err := session.CallTool(watchCtx, &protocol.CallToolParams{Name: "get_task",
-			Meta: protocol.Meta{"progressToken": "poll-1"}, Arguments: mcpTaskStatusArgs{TaskID: task.ID, WaitMS: 2000}})
+			Meta: protocol.Meta{"progressToken": "poll-1"}, Arguments: McpTaskStatusArgs{TaskID: task.ID, WaitMS: 2000}})
 		finished <- err
 	}()
 	nextEvent(0, "queued")
 
 	second := newTestDevServer(dir)
-	t.Cleanup(second.Stop)
+	t.Cleanup(func() { second.Stop() })
 	_, conn, openErr := second.Conn()
 	if openErr != nil {
 		t.Fatal(openErr)
@@ -141,11 +141,11 @@ func TestMCPTaskStatusProgressAndReconnect(t *testing.T) {
 	first.Stop()
 	update(ormu.BtStatusDone, 1)
 
-	reopened := httptest.NewServer(second.MCPRegistry().HTTP(mcp.Read, ""))
+	reopened := httptest.NewServer(mcpRegistry(second).HTTP(mcp.Read, ""))
 	defer reopened.Close()
 	reopenedSession := connect(reopened.URL)
 	defer reopenedSession.Close()
-	raw, err := reopenedSession.CallTool(ctx, &protocol.CallToolParams{Name: "get_task", Arguments: mcpTaskStatusArgs{TaskID: task.ID}})
+	raw, err := reopenedSession.CallTool(ctx, &protocol.CallToolParams{Name: "get_task", Arguments: McpTaskStatusArgs{TaskID: task.ID}})
 	if err != nil || raw.IsError {
 		t.Fatalf("poll after reconnect: %v, %v", raw, err)
 	}

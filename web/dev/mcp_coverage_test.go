@@ -98,9 +98,8 @@ func TestMCPKlineAndIndicatorValidation(t *testing.T) {
 
 func TestMCPNoteAndDeleteGuards(t *testing.T) {
 	dir := t.TempDir()
-	s := newTestDevServer(dir)
+	s := newTestDevServerWith(dir, func(d *DevDeps) { d.BacktestPreflight = func(*config.RunSpec) error { return nil } })
 	defer s.Stop()
-	s.backtestPreflight = func(*config.RunSpec) error { return nil }
 	r := s.MCPRegistry()
 	submit := callMCP(t, r, mcp.Run, "submit_backtest", map[string]any{
 		"idempotency_key": "note-run", "configs": map[string]string{"@config.yml": webFactorConfig}})
@@ -260,7 +259,7 @@ func TestMCPDeployControlsRequireLocalAuth(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer s.Stop()
 	r := s.MCPRegistry()
-	s.registerMCPDeployControls(r)
+	s.deploy.RegisterMCPDeployControls(r)
 	for name, args := range map[string]map[string]any{
 		"get_deploy_options": {},
 		"preview_deploy":     {"source": "strategy", "account": "paper", "port": 18000},
@@ -272,7 +271,7 @@ func TestMCPDeployControlsRequireLocalAuth(t *testing.T) {
 			t.Fatalf("%s ran without local deployment auth: %+v", name, result)
 		}
 	}
-	s.deployment.Enabled = true
+	s.deploy.Deployment().Enabled = true
 	if result := callMCP(t, r, mcp.Run, "preview_deploy", map[string]any{"source": "x", "account": "paper", "port": 18000}); result.Error == nil || result.Error.Code == mcp.CodeForbidden && result.Error.Field != "source" {
 		// Authorization is checked first; an unconfigured base still refuses.
 		t.Logf("preview with partial deployment config: %+v", result.Error)

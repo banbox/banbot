@@ -1,4 +1,4 @@
-package dev
+package deploy
 
 import (
 	"context"
@@ -63,7 +63,7 @@ run_policy:
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
 	t.Cleanup(func() { strat.UnregisterStrategy("deploy-test") })
-	s := newDevServer(DevDeps{DeploymentConfig: base, InspectPaper: func(_ context.Context, spec *config.RunSpec, account string) []deploy.Check {
+	s := newDevServer(testDeps{DeploymentConfig: base, InspectPaper: func(_ context.Context, spec *config.RunSpec, account string) []deploy.Check {
 		u := spec.Config()
 		if u.Root.Env != "dry_run" || u.Root.SpiderAddr != "127.0.0.1:19223" ||
 			account != "paper" || len(u.Root.Accounts) != 1 || u.Root.Accounts["paper"] == nil ||
@@ -76,7 +76,7 @@ run_policy:
 	s.deployment.Enabled = true
 	s.deployment.Runs.Revision = "sha256:previous-build"
 	optionsApp := fiber.New()
-	op.Fiber(optionsApp, op.FiberOptions{}, s.deployOps()[0])
+	op.Fiber(optionsApp, op.FiberOptions{}, s.DeployOps()[0])
 	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/deploy/options", nil))
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ run_policy:
 	s.deployment.Runs.Revision = revision
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	app.Use(webBasicAuth("dev-secret"))
-	s.regDeployAPI(app.Group("/api/dev"))
+	s.RegDeployAPI(app.Group("/api/dev"))
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -187,11 +187,11 @@ func TestDeployConfigCannotBeReadThroughEditor(t *testing.T) {
 	if err := os.Symlink(configPath, filepath.Join(dataDir, "alias")); err != nil {
 		t.Fatal(err)
 	}
-	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+	s := newDevServer(testDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "", time.UTC)},
 	}})
 	for _, path := range []string{"$/deploy/runs/test/config.yml", "$/alias"} {
-		if _, err := s.project().ReadText(path); err == nil {
+		if _, err := s.Project().ReadText(path); err == nil {
 			t.Errorf("editor allowed private path %s", path)
 		}
 	}

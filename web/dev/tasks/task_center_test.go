@@ -1,4 +1,4 @@
-package dev
+package tasks
 
 import (
 	"encoding/json"
@@ -11,30 +11,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/dev/common"
+	wtask "github.com/banbox/banbot/web/workspace/task"
+
 	tasks "github.com/banbox/banbot/web/workspace/task"
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/op"
 )
 
-func addCenterTask(t *testing.T, s *DevServer, params ormu.AddTaskParams) *ormu.Task {
-	t.Helper()
-	qu, conn, err := s.Conn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	task, addErr := qu.AddTask(t.Context(), params)
-	if addErr != nil {
-		t.Fatal(addErr)
-	}
-	return task
-}
-
 func TestTaskCenterFiltersPaginationAndWorkspace(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	first := addCenterTask(t, s, ormu.AddTaskParams{Mode: "backtest", Status: ormu.BtStatusInit, Config: "password: never-emit"})
-	addCenterTask(t, s, ormu.AddTaskParams{Mode: optimizeMode, Status: ormu.BtStatusDone})
+	addCenterTask(t, s, ormu.AddTaskParams{Mode: common.OptimizeMode, Status: ormu.BtStatusDone})
 	last := addCenterTask(t, s, ormu.AddTaskParams{Mode: "backtest", Status: ormu.BtStatusInit})
 	internal := addCenterTask(t, s, ormu.AddTaskParams{Mode: "inner", Status: ormu.BtStatusInit})
 
@@ -61,89 +50,8 @@ func TestTaskCenterFiltersPaginationAndWorkspace(t *testing.T) {
 	btExtRequest(t, newTestDevServer(t.TempDir()), "GET", url, nil, 404, nil)
 	btExtRequest(t, s, "POST", "cancel_task", map[string]int64{"task_id": first.ID}, 200, nil)
 	btExtRequest(t, s, "GET", url, nil, 200, &detail)
-	if detail.CanCancel || detail.Status != btStatusCancelled {
+	if detail.CanCancel || detail.Status != wtask.StatusCancelled {
 		t.Fatalf("cancelled task: %+v", detail)
-	}
-}
-
-func TestTaskCenterRequiresConfiguredWebAuthentication(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
-	app := newWebApp()
-	app.Use(webBasicAuth("workspace-auth"))
-	s.RegAPI(app.Group("/api/dev"))
-	for _, path := range []string{"tasks", "task?id=1", "task_artifact?id=1", "cancel_task", "bt_optimize_draft?task_id=1"} {
-		method := "GET"
-		if path == "cancel_task" {
-			method = "POST"
-		}
-		resp, err := app.Test(httptest.NewRequest(method, "/api/dev/"+path, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s returned %d without credentials", path, resp.StatusCode)
-		}
-	}
-	req := httptest.NewRequest("GET", "/api/dev/tasks", nil)
-	req.SetBasicAuth("banbot", "workspace-auth")
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("authorized list: %d", resp.StatusCode)
-	}
-}
-
-func TestDevCancellationRequiresJSONAndSameOrigin(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
-	app := newWebApp()
-	s.regTaskCenterAPI(app.Group("/api/dev"))
-	s.regBtOps(app.Group("/api/dev"))
-	s.regBtOps(app.Group("/api/dev"))
-	s.regOptimizeAPI(app.Group("/api/dev"))
-	for _, tc := range []struct {
-		path, field, mode string
-	}{
-		{"cancel_task", "task_id", "backtest"},
-		{"cancel_backtest", "task_id", "backtest"},
-		{"cancel_optimize", "id", optimizeMode},
-	} {
-		t.Run(tc.path, func(t *testing.T) {
-			task := addCenterTask(t, s, ormu.AddTaskParams{Mode: tc.mode, Status: ormu.BtStatusInit})
-			for _, check := range []struct {
-				origin, media, body string
-				status              int
-			}{
-				{"http://localhost:9999", "application/json", fmt.Sprintf(`{"%s":%d}`, tc.field, task.ID), 403},
-				{"http://localhost", "application/x-www-form-urlencoded", fmt.Sprintf("%s=%d", tc.field, task.ID), 415},
-				{"http://localhost", "application/json", "{", 400},
-				{"http://localhost", "application/json; charset=utf-8", fmt.Sprintf(`{"%s":%d}`, tc.field, task.ID), 200},
-			} {
-				req := httptest.NewRequest(http.MethodPost, "/api/dev/"+tc.path, strings.NewReader(check.body))
-				req.Host = "localhost"
-				req.Header.Set("Content-Type", check.media)
-				req.Header.Set("Origin", check.origin)
-				resp, err := app.Test(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				resp.Body.Close()
-				if resp.StatusCode != check.status {
-					t.Fatalf("status = %d, want %d", resp.StatusCode, check.status)
-				}
-				current, err := s.lookupCenterTask(t.Context(), task.ID)
-				want := int64(ormu.BtStatusInit)
-				if check.status == 200 {
-					want = btStatusCancelled
-				}
-				if err != nil || current.Status != want {
-					t.Fatalf("task after HTTP %d = %+v, want status %d, error %v", check.status, current, want, err)
-				}
-			}
-		})
 	}
 }
 
@@ -185,24 +93,98 @@ func TestTaskCenterLogBoundariesAndRedaction(t *testing.T) {
 	}
 }
 
-func TestBuildTaskRejectsInvalidCommandInputs(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
-	for _, args := range []editorBuildArgs{
-		{OS: "linux;invalid", Arch: "arm64"},
-		{OS: "linux", Arch: "arm64\nGOFLAGS=-x"},
-		{OS: "linux", Path: "$/../outside"},
-	} {
-		_, err := s.buildStrategy(t.Context(), &args)
-		if failure, ok := err.(*editorError); !ok || failure.Status != 400 {
-			t.Fatalf("unexpected result for %+v: %v", args, err)
-		}
-	}
-	symlink := filepath.Join(s.DataDir(), "external")
-	if err := os.Symlink(t.TempDir(), symlink); err != nil {
+func addCenterTask(t *testing.T, s *Handlers, params ormu.AddTaskParams) *ormu.Task {
+	t.Helper()
+	qu, conn, err := s.Conn()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.buildOutputPath("$/external/output", "linux"); err == nil {
-		t.Fatal("build accepted a symlink outside the data directory")
+	defer conn.Close()
+	task, addErr := qu.AddTask(t.Context(), params)
+	if addErr != nil {
+		t.Fatal(addErr)
+	}
+	return task
+}
+
+func TestTaskCenterRequiresConfiguredWebAuthentication(t *testing.T) {
+	s := newTestDevServer(t.TempDir())
+	app := newWebApp()
+	app.Use(webBasicAuth("workspace-auth"))
+	regAPI(s, app.Group("/api/dev"))
+	for _, path := range []string{"tasks", "task?id=1", "task_artifact?id=1", "cancel_task", "bt_optimize_draft?task_id=1"} {
+		method := "GET"
+		if path == "cancel_task" {
+			method = "POST"
+		}
+		resp, err := app.Test(httptest.NewRequest(method, "/api/dev/"+path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s returned %d without credentials", path, resp.StatusCode)
+		}
+	}
+	req := httptest.NewRequest("GET", "/api/dev/tasks", nil)
+	req.SetBasicAuth("banbot", "workspace-auth")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("authorized list: %d", resp.StatusCode)
+	}
+}
+
+func TestDevCancellationRequiresJSONAndSameOrigin(t *testing.T) {
+	s := newTestDevServer(t.TempDir())
+	app := newWebApp()
+	s.RegTaskCenterAPI(app.Group("/api/dev"))
+	regAPI(s, app.Group("/api/dev"))
+	regAPI(s, app.Group("/api/dev"))
+	peersOf(s).research.RegOptimizeAPI(app.Group("/api/dev"))
+	for _, tc := range []struct {
+		path, field, mode string
+	}{
+		{"cancel_task", "task_id", "backtest"},
+		{"cancel_backtest", "task_id", "backtest"},
+		{"cancel_optimize", "id", common.OptimizeMode},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			task := addCenterTask(t, s, ormu.AddTaskParams{Mode: tc.mode, Status: ormu.BtStatusInit})
+			for _, check := range []struct {
+				origin, media, body string
+				status              int
+			}{
+				{"http://localhost:9999", "application/json", fmt.Sprintf(`{"%s":%d}`, tc.field, task.ID), 403},
+				{"http://localhost", "application/x-www-form-urlencoded", fmt.Sprintf("%s=%d", tc.field, task.ID), 415},
+				{"http://localhost", "application/json", "{", 400},
+				{"http://localhost", "application/json; charset=utf-8", fmt.Sprintf(`{"%s":%d}`, tc.field, task.ID), 200},
+			} {
+				req := httptest.NewRequest(http.MethodPost, "/api/dev/"+tc.path, strings.NewReader(check.body))
+				req.Host = "localhost"
+				req.Header.Set("Content-Type", check.media)
+				req.Header.Set("Origin", check.origin)
+				resp, err := app.Test(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != check.status {
+					t.Fatalf("status = %d, want %d", resp.StatusCode, check.status)
+				}
+				current, err := s.LookupCenterTask(t.Context(), task.ID)
+				want := int64(ormu.BtStatusInit)
+				if check.status == 200 {
+					want = wtask.StatusCancelled
+				}
+				if err != nil || current.Status != want {
+					t.Fatalf("task after HTTP %d = %+v, want status %d, error %v", check.status, current, want, err)
+				}
+			}
+		})
 	}
 }
 
@@ -212,12 +194,12 @@ func TestBuildTaskArtifactExpiresAfterReplacement(t *testing.T) {
 	if err := os.WriteFile(path, []byte("binary"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	info := buildTaskInfo{BuildSummary: tasks.BuildSummary{OS: "linux", Arch: "arm64", Name: "bot_test"}, Target: "$/bot_test"}
-	task, err := s.registerBuildTask(t.Context(), &info)
+	info := common.BuildTaskInfo{BuildSummary: tasks.BuildSummary{OS: "linux", Arch: "arm64", Name: "bot_test"}, Target: "$/bot_test"}
+	task, err := s.RegisterBuildTask(t.Context(), &info)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.finishBuildTask(task.ID, &info, []byte("build log"), path, nil)
+	peersOf(s).editor.FinishBuildTask(task.ID, &info, []byte("build log"), path, nil)
 	detailPath := fmt.Sprintf("task?id=%d", task.ID)
 	var detail taskCenterDetail
 	btExtRequest(t, s, "GET", detailPath, nil, 200, &detail)
@@ -225,7 +207,7 @@ func TestBuildTaskArtifactExpiresAfterReplacement(t *testing.T) {
 		t.Fatalf("build detail: %+v", detail)
 	}
 	app := newWebApp()
-	s.RegAPI(app.Group("/api/dev"))
+	regAPI(s, app.Group("/api/dev"))
 	artifactPath := fmt.Sprintf("/api/dev/task_artifact?id=%d", task.ID)
 	rsp, err := app.Test(httptest.NewRequest("GET", artifactPath, nil))
 	if err != nil {

@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"encoding/json"
@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/dev/common"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/rtenv"
@@ -21,13 +23,13 @@ import (
 )
 
 func TestFactorCatalogAndMCPMatch(t *testing.T) {
-	catalog := strategyCatalog().FactorStrategies
+	catalog := common.StrategyCatalog().FactorStrategies
 	if len(catalog) == 0 {
 		t.Fatal("missing factor strategies")
 	}
-	registry := (&DevServer{}).MCPRegistry()
+	registry := mcpRegistry(&Handlers{})
 	for _, want := range catalog {
-		for _, args := range []mcpStrategyArgs{{Name: want.ID}, {Name: want.Name, Engine: config.EngineFactor}} {
+		for _, args := range []common.McpStrategyArgs{{Name: want.ID}, {Name: want.Name, Engine: config.EngineFactor}} {
 			got := callMCP(t, registry, mcp.Read, "get_strategy_params", args)
 			wantJSON, _ := json.Marshal(want)
 			var wantAny any
@@ -41,7 +43,7 @@ func TestFactorCatalogAndMCPMatch(t *testing.T) {
 
 func TestFactorWorkbenchCompilerDiagnostics(t *testing.T) {
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, (&DevServer{}).factorAuthOps()[0])
+	op.Fiber(app, op.FiberOptions{}, (&Handlers{}).factorAuthOps()[0])
 	spec := "schema_version: 1\ntimeframe: 1h\nbindings: {close: {source: kline, timeframe: 1h}}\n"
 	for _, tc := range []struct {
 		raw    string
@@ -68,13 +70,13 @@ func TestFactorWorkbenchCompilerDiagnostics(t *testing.T) {
 
 func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 	dir := t.TempDir()
-	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
+	server := newDevServer(testDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Config: &config.Snapshot{DataDir: dir}},
 	}})
 	defer server.Stop()
 	app := fiber.New()
 	app.Use(webBasicAuth("test-password"))
-	server.regFactorResearchAPI(app)
+	server.RegFactorResearchAPI(app)
 	request := func(method, path, origin string, auth bool, status int) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, nil)
@@ -115,7 +117,7 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 	}
 	request(http.MethodGet, "/factor_research/artifact?kind=panel&id="+id, "", true, 404)
 	openApp := fiber.New()
-	server.regFactorResearchAPI(openApp)
+	server.RegFactorResearchAPI(openApp)
 	for _, route := range []string{"/factor_research", "/factor_research/id?id=" + id} {
 		resp, err := openApp.Test(httptest.NewRequest(http.MethodGet, route, nil))
 		if err != nil {
@@ -130,7 +132,7 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 
 func TestFactorDraftHTTPAddsPolicyAndRespectsClearedOverlay(t *testing.T) {
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, (&DevServer{}).factorParamsOp())
+	op.Fiber(app, op.FiberOptions{}, (&Handlers{}).factorParamsOp())
 	body := map[string]any{
 		"configs": map[string]string{
 			"@config.yml":       "run_policy: [{engine: factor, name: momentum-vol}]",

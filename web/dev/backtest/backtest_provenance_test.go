@@ -1,4 +1,4 @@
-package dev
+package backtest
 
 import (
 	"fmt"
@@ -12,7 +12,7 @@ import (
 
 func TestBacktestResultSource(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
-	t.Cleanup(s.Stop)
+	t.Cleanup(func() { s.Stop() })
 	task := btExtAddTask(t, s, ormu.AddTaskParams{Path: "report", Status: ormu.BtStatusDone})
 	dir := filepath.Join(s.BacktestDir(), task.Path)
 	if err := os.MkdirAll(dir, 0700); err != nil {

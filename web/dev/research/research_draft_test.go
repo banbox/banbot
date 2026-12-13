@@ -1,4 +1,4 @@
-package dev
+package research
 
 import (
 	"fmt"
@@ -8,11 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	wresearch "github.com/banbox/banbot/web/workspace/research"
+	dbt "github.com/banbox/banbot/web/dev/backtest"
+	"github.com/banbox/banbot/web/dev/common"
 
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormu"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"github.com/banbox/banexg"
+
+	"github.com/banbox/banbot/orm/ormu"
 )
 
 func TestBacktestOptimizeDraftReadOnly(t *testing.T) {
@@ -75,7 +78,7 @@ llm_models:
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks, queryErr := qu.FindTasks(ctx, ormu.FindTasksParams{Mode: optimizeMode, Limit: 1})
+	tasks, queryErr := qu.FindTasks(ctx, ormu.FindTasksParams{Mode: common.OptimizeMode, Limit: 1})
 	conn.Close()
 	if queryErr != nil || len(tasks) != 0 {
 		t.Fatalf("reading a draft queued optimization: %v, %v", tasks, queryErr)
@@ -93,11 +96,11 @@ llm_models:
 	optimizeTestRequest(t, app, http.MethodPost, "run_optimize", input, 400, nil)
 	input["configs"] = map[string]string{configPath: strings.Replace(response.Config, "stake_amount: 10", "stake_amount: 25", 1)}
 	optimizeTestRequest(t, app, http.MethodPost, "run_optimize", input, 200, &submitted)
-	run, runErr := s.getOptimizeTask(ctx, submitted.TaskID)
+	run, runErr := s.GetOptimizeTask(ctx, submitted.TaskID)
 	if runErr != nil || run.StartAt != start || run.StopAt != end {
 		t.Fatalf("submitted draft did not retain the time window: %+v, %v", run, runErr)
 	}
-	dir, runErr := s.optimizeDir(run)
+	dir, runErr := s.OptimizeDir(run)
 	if runErr != nil {
 		t.Fatal(runErr)
 	}
@@ -126,7 +129,7 @@ func TestBacktestOptimizeDraftImportedWindow(t *testing.T) {
 
 func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 	s, app := optimizeTestServer(t)
-	s.regBtOps(app.Group("/api/dev"))
+	regAPI(s, app.Group("/api/dev"))
 	const secret = "trial-fixture-credential"
 	id, err := s.SubmitOptimize(t.Context(), OptimizeRequest{
 		Configs: map[string]string{"@config.yml": strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)},
@@ -134,16 +137,16 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := s.getOptimizeTask(t.Context(), id)
+	task, err := s.GetOptimizeTask(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := s.optimizeDir(task)
+	dir, err := s.OptimizeDir(task)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const trial = `{"id":"abcdefghijkl","status":"ok","group":"1 · wp2_test_strategy/1m/BTC/USDT:USDT","start_ms":1704067200123,"end_ms":1704153600456,"params":{"lookback":4}}` + "\n"
-	if err := os.WriteFile(filepath.Join(dir, optimizeResultsDir, "opt_2024.log.trials.jsonl"), []byte(trial), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, common.OptimizeResultsDir, "opt_2024.log.trials.jsonl"), []byte(trial), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var response trialDraftOut
@@ -158,7 +161,7 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 		t.Fatal("trial response did not replace the saved credential with a reference")
 	}
 	var submission runBtOut
-	optimizeTestRequest(t, app, http.MethodPost, "run_backtest", runBacktestArgs{
+	optimizeTestRequest(t, app, http.MethodPost, "run_backtest", dbt.RunBacktestArgs{
 		Configs: map[string]string{"@config.yml": strings.Replace(response.Config, "lookback: 4", "lookback: 5", 1)},
 		Paths:   []string{"@config.yml"},
 	}, 200, &submission)
@@ -176,7 +179,7 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	bindLabelledMarket(s, "crypto", fakeVenue("binance", banexg.MarketLinear))
-	s.regBtOps(app.Group("/api/dev"))
+	regAPI(s, app.Group("/api/dev"))
 	const secret = "data-fixture-credential"
 	config := strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)
 	if err := os.WriteFile(filepath.Join(s.DataDir(), "config.yml"), []byte(config), 0600); err != nil {
