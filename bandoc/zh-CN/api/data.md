@@ -42,11 +42,11 @@ type PagedHistorySource interface {
 
 ### 内置数据源
 
-`funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline`，以及日频参考序列 `yield_curve`、`swap_rate`、`fx_rate`，由 data 包在进程初始化时通过 `RegisterDataSourceFactory` 注册，自定义源不能使用这些名称。构造函数为 `NewFundingRateDataSource(deps *RuntimeDeps) *FundingRateDataSource`、`NewOpenInterestDataSource(deps) *OpenInterestDataSource`，以及返回 `*PriceKlineDataSource` 的 `NewMarkKlineDataSource`、`NewIndexKlineDataSource`、`NewPremiumKlineDataSource`；参考序列的类型为 `*RefSeriesSource`，只经注册表创建。`deps` 提供网络开关、市场与配置；实现 `RuntimeDepsBinder` 的源由 `(*DataSourceCatalog).BindRuntimeDeps(deps)` 绑定到所属任务。字段、周期和市场范围见[自定义时序数据](../guide/custom_data.md#内置数据源)。
+`funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline`，以及日频参考序列 `yield_curve`、`swap_rate`、`fx_rate`，由 data 包在进程初始化时通过 `RegisterDataSourceFactory` 注册，自定义源不能使用这些名称。构造函数为 `NewFundingRateDataSource(env Env) *FundingRateDataSource`、`NewOpenInterestDataSource(env) *OpenInterestDataSource`，以及返回 `*PriceKlineDataSource` 的 `NewMarkKlineDataSource`、`NewIndexKlineDataSource`、`NewPremiumKlineDataSource`；参考序列的类型为 `*RefSeriesSource`，只经注册表创建。`env`（`data.RuntimeDeps` 实现该接口）提供网络开关、市场与存储；实现 `EnvBinder` 的源由 `(*DataSourceCatalog).BindEnv(env)` 绑定到所属任务。字段、周期和市场范围见[自定义时序数据](../guide/custom_data.md#内置数据源)。
 
 ### SeriesRuntime / SeriesPlan
 
-传统 TS 任务使用 `NewSeriesRuntime(deps, sink)`、`Plan/Ensure/Apply/ActivateNew`，从 job 收集非主 K 线订阅，补齐覆盖范围并激活新增 source。`HistSeriesFeeder` 将独立历史序列与 K 线按可见时间一起回放。`ThirdPartySeriesBootstrap` 是 `SeriesPlan` 的兼容 alias。
+传统 TS 任务使用 `NewSeriesRuntime(env, sink)`、`Plan/Ensure/Apply/ActivateNew`，从 job 收集非主 K 线订阅，补齐覆盖范围并激活新增 source。`HistSeriesFeeder` 将独立历史序列与 K 线按可见时间一起回放。`ThirdPartySeriesBootstrap` 是 `SeriesPlan` 的兼容 alias。
 
 ### SubscriptionPlan
 
@@ -66,7 +66,7 @@ type SubscriptionPlanOptions struct {
 
 ### 实盘安装
 
-`(*DataSourceCatalog).PrepareLivePlan(ctx, plan, sink)` 准备独立订阅、预热和启动缓冲，返回 `*SubscriptionInstallation`；其方法 `Activate() error` 激活，`CommitPrepared(commit func() error) error` 提供提交回调边界；`(*DataSourceCatalog).InstallLivePlan(ctx, plan, sink)` 是准备并激活的入口。需要受管理的实盘源必须实现 `ManagedLiveSource.SubscribeManaged`，返回具有 `Stop()` 和 `Join() error` 的独立句柄；可用 `LiveSourceErrors` 报告异步失败。
+`live.PrepareLivePlan(ctx, catalog, plan, sink)` 准备独立订阅、预热和启动缓冲，返回 `*SubscriptionInstallation`；其方法 `Activate() error` 激活，`CommitPrepared(commit func() error) error` 提供提交回调边界；`live.InstallLivePlan(ctx, catalog, plan, sink)` 是准备并激活的入口。需要受管理的实盘源必须实现 `ManagedLiveSource.SubscribeManaged`，返回具有 `Stop()` 和 `Join() error` 的独立句柄；可用 `LiveSourceErrors` 报告异步失败。
 
 启动缓冲保留 Values 的字段、类型和 NULL/缺键区别；不要在交给 sink 后并发改写输入。必需源失败、预算不足或取消会导致安装失败；可选源失败可表现为降级，应检查安装状态。停止受管理订阅时先 `Stop`，再 `Join` 等待生产者和已接纳回调退出，不能在回调内等待自身退出。具体句柄签名为 `Stop()` / `Join() error`，与 `LiveProvider.Stop() *errs.Error` / `Join()` 不同。
 
@@ -91,13 +91,13 @@ NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
 NewLiveProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
 ```
 
-Provider、Feeder 和 Watcher 的构造器只接收 `*data.RuntimeDeps`，返回的初始化错误必须处理。Provider 的订阅以 sid 为键：`SubWarmPairs(items map[int32]map[string]int, delOther bool)`（sid → 周期 → 预热条数）、`UnSubPairs(sids ...int32)`，另有 `LoopMain`；实盘资源支持 `Stop/Join`。公开回调 `Feeder.CallBack`、`Feeder.OnEnvEnd` 的输入均是 DataSeries，待处理值保存在 `Feeder.WaitData`（`*orm.DataSeries`）字段中。
+Provider、Feeder 和 Watcher 的构造器只接收 `*data.RuntimeDeps`，返回的初始化错误必须处理。Provider 的订阅以 sid 为键：`SubWarmPairs(items map[int32]map[string]int, delOther bool)`（sid → 周期 → 预热条数）、`UnSubPairs(sids ...int32)`，另有 `LoopMain`；实盘资源支持 `Stop/Join`。公开回调 `Feeder.CallBack`、`Feeder.OnEnvEnd` 的输入均是 DataSeries，待处理值保存在 `pipeline.BarAssembler.WaitBar`（`*orm.DataSeries`，经 `Feeder.States` 访问）字段中。
 
 `RuntimeDeps` 内嵌任务共享的 `*rtenv.Env`（`Core`、`Clock`、`Config`、`Symbols`、`Storage`、`Markets`），再持有 `Market`、`Strategies`、`Catalog` 等；Runtime 用 `data.NewRuntimeDeps(env, ...)` 构造。数据按品种从其所在市场的行情场所读取：`deps.For(ins)`、`deps.ForSymbol(symbol)`、`deps.ForMarket(market)` 返回限定到该市场的依赖视图（`Exchange` 为该市场的行情场所），并共享同一任务的其余服务。`deps.IsReference(ins)` 表示品种不属于任务的任何市场：它只作参考数据读取，不驱动回测时钟，也不能交易。
 
 策略作者通常只需声明 `OnDataSubs` 和 `OnData`，无需手动创建 Provider。`DataHub` 位于 `strat` 包，由 job 持有，`data` 包没有 `DataHub` 类型。
 
-内置 K 线读取最小物理周期，再聚合派生周期；投影合并后扩展列经相同 Values 传递，存储补充只补缺键，显式 NULL 不被覆盖。聚合按字段规则执行；复权只修改框架支持的字段，自定义字段不被丢弃。分别需要不同起止范围时，可单独创建 Provider 或使用 SeriesStore/Queries.GetSeriesFields 等存取接口。
+内置 K 线读取最小物理周期，再聚合派生周期；投影合并后扩展列经相同 Values 传递，存储补充只补缺键，显式 NULL 不被覆盖。聚合按字段规则执行；复权只修改框架支持的字段，自定义字段不被丢弃。分别需要不同起止范围时，可单独创建 Provider 或使用 `orm/series` 的 `Store.GetSeriesFields` 等存取接口。
 
 ## Spider 与 Watcher
 

@@ -107,7 +107,7 @@ Check `bot <group> <command> --help` for input formats. Unless a positional argu
 | `tool cmp-orders` | Fetch an account's venue orders and compare them with backtest orders; requires `--bot-name`, `--account` and `--bt-path`; also `--amt-rate` (default 0.1) and `--skip-unhit` (default on) |
 | `tool data-audit refresh-review` / `funding` | Read-only data audits: compare typed archives and stage a proposed refresh (`--baseline --candidate --stage`) / compare account funding snapshots with committed events (`--venue --ledger`); neither writes to the database |
 | `tool calc-perfs` / `corr` / `merge-assets` | Performance metrics, correlation matrices, combined asset curves |
-| `data-server` | Serve gRPC data |
+| `tool data-server` | Serve gRPC data |
 | `tool bt-factor` | Rolling symbol selection over existing `orders.gob`, separate from native factor runner |
 | `live down-order` / `close-order` | Download account orders / close by account, symbol, or strategy |
 

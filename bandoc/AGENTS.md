@@ -1,7 +1,7 @@
 # BanBot 文档项目概述
 
 ## 项目整体概述
-BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提供全面的中英文技术和使用参考。文档内容涵盖了从快速入门、安装部署到核心API、高级功能和开发指南等各个方面，帮助用户更好地理解和使用BanBot。
+BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提供全面的中英文技术和使用参考。文档内容涵盖了从快速入门、安装部署到核心API、高级功能和开发指南等各个方面，帮助用户更好地理解和使用BanBot。`en-US/` 与 `zh-CN/` 文件结构、页面标题层级及代码标识符保持一致，修改一侧须同步另一侧。
 
 ## 文件索引
 
@@ -19,14 +19,18 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - biz.md: 核心业务逻辑包，包含订单、钱包和交易管理器等。
 - btime.md: 时间处理包，提供统一的时间接口，兼容回测与实盘模式。
 - config.md: 配置管理包，负责加载和解析项目的所有配置，包括命令行参数和YAML文件。
-- core.md: 核心类型包，定义项目运行模式、环境与核心数据结构；任务级可变状态由 Runtime 持有，旧全局接口仅保留兼容用途。
+- core.md: 核心类型包，定义项目运行模式、环境与核心数据结构；任务级可变状态由 Runtime 持有。
 - data.md: 数据处理包，提供数据提供者、数据喂食器和爬虫等功能，为回测和实盘提供统一的数据源。
 - entry.md: 程序入口包，提供命令行接口的入口方法。
 - exg.md: exg 包族（market 市场与场所会话、venue 能力访问、calendarsync 日历同步、rulemap 规则适配）。
+- factor.md: 因子与截面 API：因子图、表达式、组合与持仓生命周期、研究扩展、runner 的 replay/live 驱动与结果字段。
 - goods.md: 交易对筛选包，提供了多种过滤器用于筛选和管理交易对。
+- index.md: Go API 参考首页：按用途查找各包页面，说明 Runtime 依赖传递与嵌入约定。
 - live.md: 实盘交易包，提供了实时交易相关的功能，包括定时任务、交易器和Web API。
+- marketstate.md: 归属 Runtime 的市场状态包：按 sid 的价格、采集进度（PriceState/PairCopiedState/MarketState）。
 - opt.md: 回测与优化包，提供了策略回测和超参数优化的功能。
 - orm.md: 数据库交互包，提供了数据库访问和数据模型定义的功能。
+- runtime.md: Process/Runtime 生命周期、依赖注入与资源借用。
 - rpc.md: 远程过程调用包，用于消息通知和异常上报。
 - strat.md: 交易策略包，定义了策略的核心结构和管理逻辑。
 - utils.md: 原 utils 拆出的专职工具包（fsx/stats/textx/colls/sysx/cliui/banio/sched/notify/calendar）的主要导出 API。
@@ -45,6 +49,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - reports.md: 报告口径：交易日、基准货币换算与年化。
 - upgrade_0_4.md: 从 0.3.x 升级到 0.4.x：配置、策略 API、数据库表、载荷与命令行的变化。
 - strat_api_migration.md: 策略 API 迁移对照表（TradeStrat 拆为 Spec/Handlers、单一 OnData 入口、选项式 Enter/Exit、strat/kit 会话函数、引擎方法移到 engine.Of(job)，作者方法按分面 Orders/Feeds/Facts/Wallet 分组、JS 适配器移到 script/stratjs）。
+- workflow.md: 典型使用流程：从安装、初始化、回测、优化到实盘与 AI 协作的完整路径，每步给出入口页面。
 - basic.md: 介绍BanBot的基本概念、术语、核心组件和执行逻辑。
 - bot_usage.md: 指导如何使用编译后的`bot`可执行文件，涵盖了WebUI、回测、实盘交易和各种子命令的用法。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。

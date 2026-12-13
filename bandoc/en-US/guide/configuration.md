@@ -751,12 +751,12 @@ The tables below are generated from the configuration struct tags (`config/types
 | `name` | string |  |  | Robot name, used to tell robots apart in notifications. |
 | `env` | string | dry_run | `prod` / `test` / `dry_run` | Run environment: prod (production network), test (testnet), dry_run (simulated live trading). |
 | `leverage` | number |  | >= 0 | Leverage multiple; only margined (contract) markets use it. |
-| `margin_mode` | string |  |  | Contract margin mode: cross (default) or isolated; accounts.<name>.margin_mode and markets.<label>.margin_mode override it; spot ignores it. |
+| `margin_mode` | string |  |  | Contract margin mode: cross (default) or isolated; `accounts.<name>.margin_mode` and `markets.<label>.margin_mode` override it; spot ignores it. |
 | `limit_vol_secs` | integer | 10 | >= 0 | Expiry in seconds of the order-book price taken by volume. |
 | `put_limit_secs` | integer | 180 | >= 0 | Only limit orders expected to fill within this many seconds are sent to the venue (ignored by the execution live path). |
 | `account_pull_secs` | integer | 60 | >= 0 | Interval in seconds of the periodic account balance and position refresh. |
 | `markets` | map |  |  | Markets of the run, keyed by label (^[a-z][a-z0-9_]*$): where data comes from, where orders go, which rule profile applies. |
-| `venues` | map |  |  | Per-venue banexg options keyed by venue id (proxy, fees, timeouts ...); markets.<label>.options overlays them. |
+| `venues` | map |  |  | Per-venue banexg options keyed by venue id (proxy, fees, timeouts ...); `markets.<label>.options` overlays them. |
 | `base_currency` | string |  |  | Currency the account is denominated in; derived from the markets quote when all agree. |
 | `pegged_currencies` | list |  |  | Tokens priced 1:1 with base_currency (for example a stablecoin); only base_currency is par otherwise. |
 | `odbook_ttl` | integer | 500 | >= 0 | Order-book expiry in milliseconds (ignored by the execution live path). |
@@ -847,7 +847,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `margin_mode` | string |  |  | Overrides margin_mode (cross \| isolated) for the contracts of this market. |
 | `adjust` | string |  | `none` / `pre` / `post` | Price adjustment of the market bars at read time; empty = pre. Bars are always stored raw. |
 | `rules` | map |  |  | Rule patches of this market: class for every instrument, symbols per instrument. |
-| `options` | map |  |  | Options passed to the venue adapters on top of venues.<id> (proxy, fees, timeouts ...). |
+| `options` | map |  |  | Options passed to the venue adapters on top of `venues.<id>` (proxy, fees, timeouts ...). |
 | `roll` | map |  |  | Continuous futures roll settings of this market. |
 | `universe` | map |  |  | Instruments of this market for every policy that names no pairs or universe of its own. |
 
@@ -903,7 +903,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `sid_registry_url` | string |  |  | PostgreSQL registry for QuestDB multi-writer SID allocation. |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB memory usage ratio (0..1), default 0.3. |
 | `qdb_max_mem_mb` | integer |  | >= 0 | QuestDB maximum memory in MB, default 16384. |
-| `ilp_addr` | string |  |  | QuestDB HTTP endpoint for ILP bulk writes (host:port or http(s)://host:port); default <url host>:9000; "off" disables ILP. |
+| `ilp_addr` | string |  |  | QuestDB HTTP endpoint for ILP bulk writes (host:port or http(s)://host:port); default `<url host>:9000`; "off" disables ILP. |
 
 #### `run_policy[]`
 

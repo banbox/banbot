@@ -2,7 +2,7 @@
 
 本文记录性能优先的 `Process -> Runtime` 架构。typed state 和局部双实例测试不等同于完整的多 Runtime 业务并发隔离。
 
-运行状态只有一条显式路径：组合根 `entry` 构建 `runtime.Runtime`，Runtime 持有一个构造后只读的 `*rtenv.Env`（Core、Clock、Config 快照、Symbols、Storage、Markets），并直接构造各包的依赖：`Runtime.BizDeps()` 给 `*biz.RuntimeDeps`（带同一个 Env 与 `Data`），`DataDeps()` 给 `*data.RuntimeDeps`，品种筛选用 `goods.FilterContext`。每个依赖结构内嵌同一个 `*Env`，只增加本包独有的句柄，全部以指针传递，包与包之间没有 Deps 投影或值拷贝。一个 Runtime 持有一组市场（`deps.Markets *exg.Markets`，由配置 `markets` 创建），没有“当前交易所”：品种 = `deps.Symbols`（证券目录，已绑定市场），品种所在市场 = `deps.MarketOf(ins)`（`Env.MarketOf`：目录里的市场，单市场运行时回退到唯一市场），其行情场所 = `m.DataExchange()`、下单场所 = `m.TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、模拟成交规则场所 = `m.PaperExchange()`；账户的场所 = `deps.Markets.AccountExchange(account)`；市场身份的纯数据视图 = `deps.Core.Markets()`（`[]core.MarketRef`）；价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略 = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`。领域包没有包级运行状态或无依赖入口；依赖缺失时返回错误或中性值，不读进程级状态。
+运行状态只有一条显式路径：组合根 `entry` 构建 `runtime.Runtime`，Runtime 持有一个构造后只读的 `*rtenv.Env`（Core、Clock、Config 快照、Symbols、Storage、Markets），并直接构造各包的依赖：`Runtime.BizDeps()` 给 `*biz.RuntimeDeps`（带同一个 Env 与 `Data`），`DataDeps()` 给 `*data.RuntimeDeps`，品种筛选用 `goods.FilterContext`。每个依赖结构内嵌同一个 `*Env`，只增加本包独有的句柄，全部以指针传递，包与包之间没有 Deps 投影或值拷贝。一个 Runtime 持有一组市场（`deps.Markets *market.Markets`，由配置 `markets` 创建），没有“当前交易所”：品种 = `deps.Symbols`（证券目录，已绑定市场），品种所在市场 = `deps.MarketOf(ins)`（`Env.MarketOf`：目录里的市场，单市场运行时回退到唯一市场），其行情场所 = `m.DataExchange()`、下单场所 = `m.TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、模拟成交规则场所 = `m.PaperExchange()`；账户的场所 = `deps.Markets.AccountExchange(account)`；市场身份的纯数据视图 = `deps.Core.Markets()`（`[]core.MarketRef`）；价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略 = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`。领域包没有包级运行状态或无依赖入口；依赖缺失时返回错误或中性值，不读进程级状态。
 
 仍为进程级的内容见第 9 节「进程级状态」。
 
@@ -30,10 +30,10 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 
 | 字段 | 当前职责 |
 | --- | --- |
-| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Spec`：冻结的配置、来源与目录；Runtime 持有自己的一份拷贝，只有 `SyncMarkets` 经 `Spec.Resolve` 就地安装解析后的品种名）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`catalog.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`storage.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
+| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Spec`：冻结的配置、来源与目录；Runtime 持有自己的一份拷贝，只有 `SyncMarkets` 经 `Spec.Resolve` 就地安装解析后的品种名）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`catalog.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`storage.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`market.Markets`） |
 | `Market` | `marketstate.MarketState`：价格和复制进度 |
-| `Batch` | `strat.BatchState`：batch 队列和 `LastBatchMS` |
-| `Strategies` | `strat.State`：策略实例、jobs、订阅字段、性能状态与 pair hooks |
+| `Batch` | `engine.BatchState`（`strat/engine`）：batch 队列和 `LastBatchMS` |
+| `Strategies` | `engine.State`（`strat/engine`）：策略实例、jobs、订阅字段、性能状态与 pair hooks |
 | `Orders` | `ormo.OrderState`：任务、活动订单、历史订单与执行选项 |
 | `Trading` | `biz.TradingState`：订单管理器、钱包、快照调度状态 |
 | `Accounts` | `rtenv.AccountBook`：不可变的执行账户配置，加上唯一随运行变化的状态——按百分比开单的实时金额（`StakePctAmt/SetStakePctAmt/UpdateStakePctAmt`，book 自带锁）；Trader、钱包、策略按指针共享同一个 book |
@@ -43,11 +43,11 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 | `Notifications` | `rpc.Session`：实例通知通道和远程命令依赖；biz 经 `RuntimeDeps.Notifications`（`notify.Notifier`）、`ScriptCommands`、`NotificationTester` 使用，不导入 `rpc` |
 | `FactorState` | 可选因子组件，持有 replay 配置和输出/账户 sink 借用 |
 
-领域类型仍由原包定义，`runtime` 负责构造、组合和关闭。`Runtime.Close` 先停止调度、通知及注册的后台任务，等待 callback/join，再清空 `Market`、`Symbols`、`Batch`、`Strategies`、`Orders`、`Trading` 并关闭 `Core`。`Storage` 和 `Markets`（按标签排序的 `exg.MarketCtx` 及其共享的场所会话）是显式依赖，不能因为一个 Runtime 关闭就误关另一个 Runtime 共享的连接；创建资源的入口负责关闭，`Process.Close` 释放其持有的 SID registry。
+领域类型仍由原包定义，`runtime` 负责构造、组合和关闭。`Runtime.Close` 先停止调度、通知及注册的后台任务，等待 callback/join，再清空 `Market`、`Symbols`、`Batch`、`Strategies`、`Orders`、`Trading` 并关闭 `Core`。`Storage` 和 `Markets`（按标签排序的 `market.MarketCtx` 及其共享的场所会话）是显式依赖，不能因为一个 Runtime 关闭就误关另一个 Runtime 共享的连接；创建资源的入口负责关闭，`Process.Close` 释放其持有的 SID registry。
 
 ## 3. 显式入口、inspection 与因子状态
 
-entry 的根命令 backtest/trade 加载同一 Spec，根据 run_policy 的 engine 装配时序、因子或 mixed。因子回测 mode 依次取 CLI、execution.mode、默认 events，mixed 要求 events。Web/CLI 预检共享无资源的因子配置验证。runtimeplan.Inspect 创建局部 Core、Clock、Symbols 和 strat.State，只在这些局部状态上收集需求。
+entry 的根命令 backtest/trade 加载同一 Spec，根据 run_policy 的 engine 装配时序、因子或 mixed。因子回测 mode 依次取 CLI、execution.mode、默认 events，mixed 要求 events。Web/CLI 预检共享无资源的因子配置验证。runtimeplan.Inspect 创建局部 Core、Clock、Symbols 和 engine.State，只在这些局部状态上收集需求。
 
 Runtime 的可选 FactorState 通过 runner.CloneConfig 接管配置容器，不再 JSON 往返和手工恢复句柄。列表顺序、重复项、nil/空容器保留；Plan、ComputationGroup、PortfolioBuilder、HistoricalInput、ObserveBatch 保持借用身份。复制保留非法 NaN/Inf 拒绝，但不代替 runner.ValidateReplayConfig/ValidateLiveConfig。
 
@@ -67,18 +67,18 @@ live runner 当前建立了三层停机边界：
 
 ## 5. 交易所语义与热路径
 
-[`core.SplitSymbol`](../core/utils.go) 不读任何交易所身份，也没有按交易所的特判；它只服务测试夹具，运行时代码不解析符号文本（币种是 `orm.Instrument` 字段）。
+[`core.SplitSymbol`](../core/utils.go) 不读任何交易所身份，也没有按交易所的特判；非测试代码只有 `exg/venue` 的价格符号拆分兜底在用它（`MapMarket` 给出的 Base/Quote/Settle 优先），其余运行时代码不解析符号文本（币种是 `orm.Instrument` 字段）。
 
 交易所价格语义由 `banexg` 的 capability 和 `MapMarket` 提供。banbot 在构造边界绑定 adapter parser，不按交易所名称补写专属 quote/settle 或合约月份逻辑。价格表只存在于各 Runtime 的 `Market.Prices`（`*marketstate.PriceState`），`marketstate` 没有包级价格或进度函数。
 
 parser 使用并发缓存和 hot/warm 原子指针；exchange adapter 只在 cache miss 调用。价格和 runner 热路径继续使用具体 receiver、字段和局部变量，不通过 Context 查找服务。
 
-配置校验和 K 线导出不按场所名或市场名写分支：配置校验按能力接口查询 banexg 注册表，运行期经 `exg.Capability/Require/Supports` 询问包装层之下的适配器（包装层带有某方法不代表场所具备该能力），缺能力返回 `errs.CodeNotSupport` 类型错误；导出任务构造时把辅助字段格式能力固化到任务，避免进入 K 线循环后再次探测。adapter 未提供该能力时仍使用通用 slash-delimited pair 规则。
+配置校验和 K 线导出不按场所名或市场名写分支：配置校验按能力接口查询 banexg 注册表，运行期经 `venue.Capability/Require/Supports`（`exg/venue`）询问包装层之下的适配器（包装层带有某方法不代表场所具备该能力），缺能力返回 `errs.CodeNotSupport` 类型错误；导出任务构造时把辅助字段格式能力固化到任务，避免进入 K 线循环后再次探测。adapter 未提供该能力时仍使用通用 slash-delimited pair 规则。
 
 ### 市场与场所路由
 
-- `exg.NewMarkets(cfg, MarketOptions)` 为每个市场建立 `MarketCtx`（标签、profile、市场类型、品种过滤、行情场所 `Data`、下单场所 `Trade`、交易它的账户），同一（场所 id、参数、环境）只创建一个会话并由用到它的市场共享。
-- `Process.NewRuntime` 校验每个场所会话的适配器身份与场所 id 一致，把市场绑定到证券目录（`Symbols.BindMarkets`），并把 `Markets.Refs()` 写入 `Core.Markets`。
+- `market.NewMarkets(cfg, MarketOptions)` 为每个市场建立 `MarketCtx`（标签、profile、市场类型、品种过滤、行情场所 `Data`、下单场所 `Trade`、交易它的账户），同一（场所 id、参数、环境）只创建一个会话并由用到它的市场共享。
+- `Process.NewRuntime` 校验每个场所会话的适配器身份与场所 id 一致，把市场绑定到证券目录（`Symbols.BindMarkets`），并把 `Markets.Refs()` 写入 `Core` 的市场身份（`Core.Markets()`）。
 - `Runtime.SyncMarkets(ctx)` 是每个带市场的 Runtime 在选品与任何消费者启动之前执行一次的启动步骤：各市场从其行情场所同步证券主表（下单场所与行情场所不同时，下单场所是规则权威；回测、数据与离线运行不替换已存事实，只新增主表未知的品种并补齐无事实的品种），再把配置中的品种名（`pairs`、`run_policy[].pairs`、`pair_params` 的键）解析为规范代码写回该 Runtime 的配置快照，最后校验准入品种都属于某个市场。
 - 调用点规则：手头有品种（或 sid、规范代码）时取该品种的市场；绑定账户的代码取账户的场所；按市场执行的操作（选品、下载、订阅、同步）遍历 `Markets.List()` 或策略的 `Select(pol.Markets...)`；只有“针对某一个场所”的命令行维护工具、混合回放与未指定市场标签的 dev 接口用 `Markets.Sole(op)`（多市场时返回错误）。
 - 实盘与 dry_run 的下单路由按品种进行：执行账户绑定一个 broker 会话（`accounts.<name>.venue`），其 Runtime 持有全部市场而只交易该 broker 的市场；订单经 `Catalog.MarketOf(品种)` → `MarketCtx.TradeExchange()` 路由，品种不属于账户交易的市场或市场没有 broker 时在下单时返回 `errs.CodeNotSupport`（见 `doc/project/05_biz_orders_live.md` §5a）。
@@ -117,11 +117,11 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 | 状态 | 位置 | 内容 | 仍在读取的非测试代码 |
 | --- | --- | --- | --- |
-| 进程目录 | `config/types.go`：`DataDir`、`stratDir`；`config/biz.go`：`GetDataDir/GetDataDirSafe/GetStratDir` | 由 `-datadir`（`LoadOptions.Init`）或环境变量 `BanDataDir`/`BanStratDir` 得到的目录缓存；`config` 包仅有的包级配置值 | `GetDataDir*`：`orm`（默认存储路径、锁目录、品种表快照）；`GetStratDir`：`strat` |
+| 进程目录 | `config/types.go`：`DataDir`、`stratDir`；`config/paths.go`：`GetDataDir/GetDataDirSafe/GetStratDir` | 由 `--datadir`（`LoadOptions.Init`）或环境变量 `BanDataDir`/`BanStratDir` 得到的目录缓存；`config` 包仅有的包级配置值 | `GetDataDir*`：`orm/storage`（QuestDB 数据目录、K 线插入锁目录）、`web/ui`；`GetStratDir`：无非测试调用方（仅 `strat/common.go` 注释示例） |
 | 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `SysLang`、`Ctx`；`Version`/`UIVersion` | `SysLang`：`sysx.Setup`（由 `entry.SetupProcess` 调用）；`Ctx`：`core` |
 | 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态；订阅者（`biz.EnableKillSwitchPersistence` 的实例守卫、`ScriptPreAuthGuard`）各自持有通知器与状态，`core.OnKillSwitch` 无退订，守卫停止后变为空操作 | 订阅它的写入口 |
-| 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`banio`、`orm`、`rpc` |
-| 进程启动设置 | `entry/process_setup.go`：`SetupProcess` | 基础包没有 `init()` 副作用；各 main 与测试（`internal/testenv.Setup`）显式调用：`btime.Setup`（`time.Local=UTC`）、`calendar.RegisterTimeframes`（banexg 的 `ws` 周期）、`config.RegisterRuleCatalog`（配置校验用的 rule 端口）、`sysx.Setup`（`core.SysLang`） | `entry`、`scripts/mcp-smoke`、测试 |
+| 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm/archive`、`rpc`、`tools/dataio`、`web/live/common`；`UTCStamp/UTCTime`：`banio`、`cliui`、`config`、`entry`、`opt`、`orm`、`rpc` 等 |
+| 进程启动设置 | `entry/process_setup.go`：`SetupProcess` | 基础包没有 `init()` 副作用；各 main 与测试（`internal/testenv.Setup`）显式调用：`btime.Setup`（`time.Local=UTC`）、`ohlcv.RegisterTimeframes`（`calendar/ohlcv`，banexg 的 `ws` 周期）、`config.RegisterRuleCatalog`（配置校验用的 rule 端口）、`sysx.Setup`（`core.SysLang`） | `entry`、`scripts/mcp-smoke`、测试 |
 | 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 | 各自所属包 |
 
 `internal/archtest/globals_allowlist.txt`（`TestGlobals`，只许减少）登记全部包级可变状态，现 121 项。已迁入所有者并随其关闭的：`runtime` 的 live hooks、perf tracker、`Notifier`、signal pusher 及其测试替身是 `Runtime.svc`（`runtimeServices`，由各自的 `OnClose` 钩子清空）；`web/live/access` 的登录/策略限流、PoW 状态与 dummy bcrypt 哈希是 `Access` 字段；参考数据同步的“近期已同步”记忆是调用方持有的 `RefSyncMemo`；进程级邮件队列/发件人已删除（发件人属 rpc `Session`）。剩余项分类：

@@ -49,7 +49,7 @@
 
 ## sysx：系统
 
-`Setup()` 把系统语言写入 `core.SysLang`；`GetSystemLanguage()`；`IsDocker()`；`Check(err)`（非 nil 时 panic）；`DoHttp(client, req) *banexg.HttpRes`；`EncryptData(data, keyStr)` / `DecryptData(data, keyStr)`；`IntToBytes(n uint32)`；`ReadScanner(out io.ReadCloser) *bufio.Scanner`；`StartCpuProfile(path, port)` 与 `StartCpuProfileScoped(path, port) (stop func(), err)` 启动 CPU 剖析。
+`Setup()` 把系统语言写入 `core.SysLang`；`GetSystemLanguage()`；`IsDocker()`；`Check(err)`（非 nil 时 panic）；`DoHttp(client, req) *banexg.HttpRes`；`EncryptData(data, keyStr)` / `DecryptData(data, keyStr)`；`IntToBytes(n uint32)`；`ReadScanner(out io.ReadCloser) *bufio.Scanner`；`StartCpuProfileScoped(path, port) (stop func(), err)` 启动 CPU 剖析。
 
 ## cliui：终端交互
 

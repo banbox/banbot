@@ -66,12 +66,12 @@ Then create a `main.go` file in the project root directory and write the followi
 package main
 
 import (
-	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/cli"
 	_ "mystrats/ma"
 )
 
 func main() {
-	entry.RunCmd()
+	cli.RunCmd()
 }
 ```
 ::: tip Style Tips

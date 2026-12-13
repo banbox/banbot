@@ -10,7 +10,8 @@ Root `backtest` / `trade` dispatch factor, time-series or mixed policies from on
 | factor/expr | Spec, Compile, CloneSpec | Startup compilation and complete declaration validation |
 | factor/research | ComboSpec, ICHistory, LabelQueue, ManifestSpec, model/risk/experiment APIs | Matured research and artifacts separated from current inference |
 | factor/backtest | Book | Approximate quantity accounting with allocation support |
-| factor/runner | Config, Run, NewLive, ComputationGroup, AccountSink | Replay/live drivers and account targets |
+| factor/runner | Config, Run, NewLive, ComputationGroup | Replay/live drivers |
+| factor/account | AccountSink | Delivers targets to the shared account |
 
 ## Common technical indicators
 
@@ -150,9 +151,9 @@ ColumnMetrics.RankAutocorrelation compares adjacent reference sections; Decay() 
 | `fcore.RobustZScore` / `MADWinsorize` / `MultiResidual` / `WeightedResidual` | Reference-fitted robust transforms and multi-exposure OLS/WLS; see [expressions](../guide/factor.md#robust-expressions-and-research-extensions) |
 | `runner.ScanPortfolioTrials` | Bounded scans with isolated configuration/state; full-sample winners cannot be used in the past |
 | `research.SelectParameters` / `ResolveParameters` | Independent episodes, group/global shrinkage and PIT artifacts, including candidate parameters in the content hash |
-| `research.RegisterModel` / `FitModel` / `RestoreModel` | Private trainers per fit and feature-only Predictors; built-in ridge/OLS includes an unpenalized intercept |
+| `Register` / `Fit` / `Restore` of `research.Models` (`NewModels` / `DefaultModels`) | Private trainers per fit and feature-only Predictors; built-in ridge/OLS includes an unpenalized intercept |
 | `VisibleTrainingRows` / `RollingWindows` | Decision-visible features, mature labels, purge/embargo and bounded rolling windows |
-| `PublishModel` / `LoadModel` | Temporary file, Sync/Rename publication and hash/PIT recovery; no automatic online training service |
+| `Models.Publish` / `Models.Load` | Temporary file, Sync/Rename publication and hash/PIT recovery; no automatic online training service |
 | `runner.RegisterModelPortfolioBuilder` | Published-model selection builder with its config hash in StrategyHash; no visible model skips new targets |
 | `risk.EstimateCovariance` / `risk.Optimize` (`quant/risk`) | Diagonal/shrinkage covariance, PSD checks and bounded projected optimization; reports feasibility, convergence and violations separately |
 | `runner.RegisterRiskPortfolioBuilder` | Frozen risk builder configuration/hash; fitted matrices require SIDs, TrainingEnd and AvailableAt |
