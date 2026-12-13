@@ -272,15 +272,15 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 		zap.Int("num", len(klines)), zap.Time("start", time.UnixMilli(startMS)), zap.Time("end", time.UnixMilli(endMS)))
 	// K-line aggregation must preserve the zero-volume and sparse-bucket rules.
 	seriesRows := ormSeries.KLinesToSeries(exs, timeFrame, klines, nil, false, true)
-	num, err := ormSeries.On(sess).Insert(context.Background(), ormSeries.InsertRequest{TimeFrame: timeFrame, Ins: exs, Rows: seriesRows, AggBig: false})
+	num, err := ormSeries.On(sess).Insert(deps.Context, ormSeries.InsertRequest{TimeFrame: timeFrame, Ins: exs, Rows: seriesRows, AggBig: false})
 	if err == nil && num > 0 {
 		// insert data for big timeframes 插入更大周期
-		return aggBigSeriesWithSymbolState(deps.Symbols, sess, seriesRows, tfMSecs, exs, exchange)
+		return aggBigSeriesWithSymbolState(deps.Context, deps.Symbols, sess, seriesRows, tfMSecs, exs, exchange)
 	}
 	return err
 }
 
-func aggBigSeriesWithSymbolState(symbols *ormCatalog.Catalog, sess *ormStorage.Queries, rows []*orm.DataSeries, tfMSecs int64, exs *orm.Instrument,
+func aggBigSeriesWithSymbolState(ctx context.Context, symbols *ormCatalog.Catalog, sess *ormStorage.Queries, rows []*orm.DataSeries, tfMSecs int64, exs *orm.Instrument,
 	exchange banexg.Venue,
 ) *errs.Error {
 	if len(rows) == 0 {
@@ -300,7 +300,7 @@ func aggBigSeriesWithSymbolState(symbols *ormCatalog.Catalog, sess *ormStorage.Q
 		if len(aggRows) == 0 {
 			continue
 		}
-		num, err = ormSeries.On(sess).Insert(context.Background(), ormSeries.InsertRequest{TimeFrame: agg.TimeFrame, Ins: exs, Rows: aggRows, AggBig: false})
+		num, err = ormSeries.On(sess).Insert(ctx, ormSeries.InsertRequest{TimeFrame: agg.TimeFrame, Ins: exs, Rows: aggRows, AggBig: false})
 		if err != nil {
 			return err
 		}
@@ -432,14 +432,14 @@ func AggBigKlines(opts AggOptions, deps *KlineAggRuntimeDeps) *errs.Error {
 		pBar.Add(1)
 		curStartMS, curEndMS := startMS, firstEndMS
 		for curStartMS < endMS {
-			rows, err := ormSeries.On(sess).Read(context.Background(), ormSeries.ReadRequest{Ins: exs, TimeFrame: minTF, StartMS: curStartMS, EndMS: curEndMS, Limit: 0, WithUnfinished: false})
+			rows, err := ormSeries.On(sess).Read(deps.Context, ormSeries.ReadRequest{Ins: exs, TimeFrame: minTF, StartMS: curStartMS, EndMS: curEndMS, Limit: 0, WithUnfinished: false})
 			if err != nil {
 				return err
 			}
 			if len(rows) > 0 {
 				// the alignment offsets are those of the instrument's own data venue
 				exchange := biz.InstrumentMarket(deps.Symbols, deps.Markets, exs).DataExchange()
-				err = aggBigSeriesWithSymbolState(deps.Symbols, sess, rows, minMSecs, exs, exchange)
+				err = aggBigSeriesWithSymbolState(deps.Context, deps.Symbols, sess, rows, minMSecs, exs, exchange)
 				if err != nil {
 					return err
 				}

@@ -48,7 +48,7 @@ func ListenMCP(parent context.Context, port int, handler http.Handler, log *zap.
 	log.Info("MCP HTTP listening", zap.String("address", url))
 	return "http://" + url, func() {
 		cancel()
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
 		if server.Shutdown(ctx) != nil {
 			_ = server.Close()

@@ -238,11 +238,11 @@ func TestDataSourceCatalogIsolatesRuntimeLookupActivationAndHistory(t *testing.T
 	runtimeB := source.NewSeriesRuntimeWithCatalog(catalogB, stubDataSink{})
 	runtimeA.Repo = &stubSeriesRepo{}
 	runtimeB.Repo = &stubSeriesRepo{}
-	planA, err := runtimeA.Plan(engine.DataJobs([]*strat.StratJob{job("runtime_a")}), 100, 200)
+	planA, err := runtimeA.Plan(context.Background(), engine.DataJobs([]*strat.StratJob{job("runtime_a")}), 100, 200)
 	if err != nil {
 		t.Fatalf("plan catalog A: %v", err)
 	}
-	planB, err := runtimeB.Plan(engine.DataJobs([]*strat.StratJob{job("runtime_b")}), 100, 200)
+	planB, err := runtimeB.Plan(context.Background(), engine.DataJobs([]*strat.StratJob{job("runtime_b")}), 100, 200)
 	if err != nil {
 		t.Fatalf("plan catalog B: %v", err)
 	}
