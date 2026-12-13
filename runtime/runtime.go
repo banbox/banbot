@@ -867,11 +867,7 @@ func (r *Runtime) OnCloseWaitCtx(call shutdown.Hook) {
 	if done := r.life.lateWait(); done != nil {
 		<-done
 	}
-	ctx := r.Core.Context()
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := call(context.WithoutCancel(ctx)); err != nil {
+	if err := call(r.Core.ExitContext()); err != nil {
 		log.Warn("close wait hook failed", zap.Error(err))
 	}
 }

@@ -1138,6 +1138,9 @@ func (s *State) exitCtx() context.Context {
 	return context.WithoutCancel(s.ctx)
 }
 
+// ExitContext is the context shutdown and join hooks run on.
+func (s *State) ExitContext() context.Context { return s.exitCtx() }
+
 func (s *State) Close() {
 	if s == nil {
 		return
