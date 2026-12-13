@@ -564,7 +564,7 @@ The default prod / dry-run path (shared account and Hub) does not run the legacy
 - `pairlists`: reported only when no static `pairs` is set (root or any `run_policy`) or `pairmgr.force_filters` is on; pairs are fixed at startup and must be listed in the configuration.
 - `pairmgr.cron` (periodic pair refresh and rotation does not run), `min_open_rate` (other than 0.5), `charge_on_bomb`, `margin_add_rate` (other than 0.66), `put_limit_secs` (other than 180), `odbook_ttl` (other than 500), `account_pull_secs` (other than 60), and `bt_in_live` (with a `cron`).
 
-Related: live `env: test` (testnet) is refused at startup; `--out` (kline/API dump) is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
+Related: live `env: test` (testnet) is refused at startup; `--out` is rejected on this path with an error, and a strategy's dynamic `UpdatePairs` returns `pair updates are not available in this runtime`.
 
 #### Environment
 The optional values for `env` are:

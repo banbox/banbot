@@ -51,7 +51,6 @@ type RuntimeDeps struct {
 	Market     *marketstate.MarketState
 	Strategies series.StrategyState
 	Catalog    *source.DataSourceCatalog
-	Dump       *orm.DumpSink
 	Callbacks  CallbackTracker
 	// Exchange, ExchangeName and MarketType scope the dependencies to ONE market (its data venue). For sets
 	// them on the scoped view; a caller sets Exchange only to work on one venue directly.
@@ -144,12 +143,11 @@ func (d *RuntimeDeps) scopedTo(market *exgmarket.MarketCtx) *RuntimeDeps {
 
 // NewRuntimeDeps assembles the data-side dependencies of one runtime from its shared Env and the subsystem
 // handles the data package consumes. The composition root calls it once per runtime (or relay).
-func NewRuntimeDeps(env *rtenv.Env, market *marketstate.MarketState, strategies series.StrategyState, catalog *source.DataSourceCatalog,
-	dump *orm.DumpSink, callbacks CallbackTracker) *RuntimeDeps {
+func NewRuntimeDeps(env *rtenv.Env, market *marketstate.MarketState, strategies series.StrategyState, catalog *source.DataSourceCatalog, callbacks CallbackTracker) *RuntimeDeps {
 	if env == nil {
 		env = &rtenv.Env{}
 	}
-	deps := &RuntimeDeps{Env: env, Market: market, Strategies: strategies, Catalog: catalog, Dump: dump, Callbacks: callbacks}
+	deps := &RuntimeDeps{Env: env, Market: market, Strategies: strategies, Catalog: catalog, Callbacks: callbacks}
 	return deps.EnableScopes()
 }
 

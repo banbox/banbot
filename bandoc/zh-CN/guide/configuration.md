@@ -559,7 +559,7 @@ database:
 - `pairlists`：仅当没有静态 `pairs`（根级或任一 `run_policy`）或开启 `pairmgr.force_filters` 时才报告；品种在启动时固定，须写在配置里。
 - `pairmgr.cron`（定期选币刷新与轮动不会运行）、`min_open_rate`（非 0.5 时）、`charge_on_bomb`、`margin_add_rate`（非 0.66 时）、`put_limit_secs`（非 180 时）、`odbook_ttl`（非 500 时）、`account_pull_secs`（非 60 时），以及 `bt_in_live`（设置了 `cron` 时）。
 
-相关：实盘 `env: test`（测试网）在启动时被拒绝；该路径拒绝 `--out`（K 线/API 转储）并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
+相关：实盘 `env: test`（测试网）在启动时被拒绝；该路径拒绝 `--out` 并报错；策略动态调用 `UpdatePairs` 会返回 `pair updates are not available in this runtime`。
 
 #### 运行环境
 `env`的可选值：

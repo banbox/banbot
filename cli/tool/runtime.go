@@ -130,32 +130,6 @@ func NewCorr() *cobra.Command {
 		})
 }
 
-// LiveBarsOptions are the flags of `tool test-live-bars`. It deliberately exposes the normal runtime config
-// flags because its symbol identity and storage cannot be inferred from the dump alone.
-type LiveBarsOptions struct {
-	cmdkit.Common
-	cmdkit.Deadlock
-	cmdkit.MarketFlag
-}
-
-func (o *LiveBarsOptions) Bind(fs *pflag.FlagSet) {
-	o.Common.Bind(fs)
-	o.Deadlock.Bind(fs)
-	o.MarketFlag.Bind(fs)
-}
-
-func (o *LiveBarsOptions) Validate() error { return nil }
-
-// NewLiveBars is `tool test-live-bars`: it compares a recorded live dump with the configured runtime's local series.
-func NewLiveBars() *cobra.Command {
-	command := cmdkit.CommandArgs("test-live-bars DUMP_FILE", "compare live-trade klines with local data", cobra.ExactArgs(1), &LiveBarsOptions{},
-		func(_ context.Context, o *LiveBarsOptions, values []string) error {
-			return entry.RunKlineConsistency(o.Process(), o.Label, values[0])
-		})
-	command.Aliases = []string{"test_live_bars"}
-	return command
-}
-
 // MergeAssetsOptions are the flags of `tool merge-assets`.
 type MergeAssetsOptions struct {
 	Out     string

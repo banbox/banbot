@@ -28,7 +28,7 @@ type Process struct {
 // replay controls those commands share.
 type RunOptions struct {
 	Process
-	Out            string // back-test result directory; the kline/API dump of live runs (rejected by execution-backed runs)
+	Out            string // back-test result directory (rejected by execution-backed live runs)
 	Progress       string // prefix of the text progress lines a back-test prints; empty prints none
 	ProgressJSON   bool   // print JSON-lines progress events (cliui.ProgressEvent) instead of text lines
 	ProgressFD     int    // file descriptor the progress lines go to; 0 = stdout

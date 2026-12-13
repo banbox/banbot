@@ -8,20 +8,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-// PutOrderRes is the record of one CreateOrder call as written to live dumps.
-// Nothing produces it any more; the type stays registered with gob so dumps
-// recorded by earlier versions still decode.
-type PutOrderRes struct {
-	Symbol    string
-	OrderType string
-	Side      string
-	Amount    float64
-	Price     float64
-	Params    map[string]interface{}
-	Order     *banexg.Order
-	Err       *errs.Error
-}
-
 // unwrapOnce returns the venue one wrapper level below v, nil when v is not a wrapper. A wrapper that
 // intercepts calls (a sender fence, a recorder) exposes the venue it wraps through UnderlyingVenue.
 func unwrapOnce(v any) any {
@@ -135,17 +121,6 @@ func FetchFundingRateArchive(ctx context.Context, exchange banexg.Venue, symbol 
 		return nil, false, nil
 	}
 	return fetcher.FetchFundingRateArchive(ctx, symbol, startMS, endMS)
-}
-
-// FetchDerivativesMetricsArchive invokes the optional archive capability when
-// the underlying exchange adapter supports historical derivatives metrics files.
-func FetchDerivativesMetricsArchive(ctx context.Context, exchange banexg.Venue, symbol, timeframe string, startMS, endMS int64) (
-	[]*banexg.DerivativesMetric, bool, *errs.Error) {
-	fetcher, ok := getExchangeCapability[banexg.DerivativesMetricsArchiveFetcher](exchange)
-	if !ok {
-		return nil, false, nil
-	}
-	return fetcher.FetchDerivativesMetricsArchive(ctx, symbol, timeframe, startMS, endMS)
 }
 
 // FetchDerivativesMetrics invokes the optional derivatives metrics capability

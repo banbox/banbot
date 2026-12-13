@@ -63,43 +63,8 @@ func DecStdDev(values []decimal.Decimal) (decimal.Decimal, error) {
 	return resp, nil
 }
 
-// DecFinaGeomMean is a modified geometric average to assess
-// the negative returns of investments. It accepts It adds +1 to each
-// This does impact the final figures as it is modifying values
-// It is still ultimately calculating a geometric average
-// which should only be compared to other financial geometric averages
-func DecFinaGeomMean(values []decimal.Decimal) (decimal.Decimal, error) {
-	if len(values) == 0 {
-		return decimal.Zero, errZeroValue
-	}
-	product := 1.0
-	for i := range values {
-		if values[i].LessThan(decimal.NewFromInt(-1)) {
-			// cannot lose more than 100%, figures are incorrect
-			// losing exactly 100% will return a 0 value, but is not an error
-			return decimal.Zero, errNegativeValueOutOfRange
-		}
-		// as we cannot have negative or zero value geometric numbers
-		// adding a 1 to the percentage movements allows for differentiation between
-		// negative numbers (eg -0.1 translates to 0.9) and positive numbers (eg 0.1 becomes 1.1)
-		modVal := values[i].Add(decimal.NewFromInt(1)).InexactFloat64()
-		product *= modVal
-	}
-	prod := 1 / float64(len(values))
-	geometricPower := math.Pow(product, prod)
-	if geometricPower > 0 {
-		// we minus 1 because we manipulated the values to be non-zero/negative
-		geometricPower--
-	}
-	return decimal.NewFromFloat(geometricPower), nil
-}
-
 func SortinoRatioBy(moReturns []float64, riskFree float64, periods int, annualize bool) (float64, error) {
 	return SortinoRatioAdv(moReturns, riskFree, periods, annualize, false)
-}
-
-func SortinoRatioSmart(moReturns []float64, riskFree float64, periods int, annualize bool) (float64, error) {
-	return SortinoRatioAdv(moReturns, riskFree, periods, annualize, true)
 }
 
 func SortinoRatioAdv(moReturns []float64, riskFree float64, periods int, annualize, smart bool) (float64, error) {
@@ -145,10 +110,6 @@ func DecSortinoRatioAdv(moReturns []decimal.Decimal, riskFree decimal.Decimal, p
 
 func SharpeRatioBy(moReturns []float64, riskFree float64, periods int, annualize bool) (float64, error) {
 	return SharpeRatioAdv(moReturns, riskFree, periods, annualize, false)
-}
-
-func SharpeRatioSmart(moReturns []float64, riskFree float64, periods int, annualize bool) (float64, error) {
-	return SharpeRatioAdv(moReturns, riskFree, periods, annualize, true)
 }
 
 /*

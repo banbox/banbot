@@ -183,7 +183,7 @@ func planFactorLiveRun(opts RunOptions, spec *config.Spec, configs []runner.Conf
 	if err := rejectUnsupportedLiveEnv(spec); err != nil {
 		return nil, err
 	}
-	if err := rejectExecutionDump(opts); err != nil {
+	if err := rejectLiveOut(opts); err != nil {
 		return nil, err
 	}
 	plan := &factorLiveRunPlan{groups: map[string][]runner.Config{}, merged: map[string]runner.Config{}}

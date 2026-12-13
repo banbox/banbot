@@ -5,7 +5,7 @@
 ## 定位与职责
 
 - **exg/**：banbot 与 banexg 之间的薄适配层，按职责拆成四个子包（根目录 `exg/` 无 Go 代码）：
-  - `exg/venue`（能力访问）：诚实的能力检查 `Capability[T]`/`Supports[T]`/`Require[T]` 询问包装层之下的适配器，缺失时给出 `errs.CodeNotSupport` 类型错误（`NotSupported`、`IsNotSupported`）；会话只持有 `banexg.Venue` 核心接口，其余能力（下单、查询、订阅、资金费率 ...）都是 banexg 的可选小接口，调用点按需 `Require[T]`，没有全能接口与转发包装；通过**可选能力接口**获取交易所专有语义（符号解析、client order id、订单事件、归档 URL、账户导出、K 线日对齐），未实现时给出确定的降级或错误；精度换算（`PrecCost`；价格、数量与手续费精度由调用方直接用 `exchange.PrecPrice`/`PrecAmount`/`PrecFee`）；
+  - `exg/venue`（能力访问）：诚实的能力检查 `Capability[T]`/`Supports[T]`/`Require[T]` 询问包装层之下的适配器，缺失时给出 `errs.CodeNotSupport` 类型错误（`NotSupported`、`IsNotSupported`）；会话只持有 `banexg.Venue` 核心接口，其余能力（下单、查询、订阅、资金费率 ...）都是 banexg 的可选小接口，调用点按需 `Require[T]`，没有全能接口与转发包装；通过**可选能力接口**获取交易所专有语义（符号解析、client order id、订单事件、归档 URL、账户导出、K 线日对齐），未实现时给出确定的降级或错误；精度换算（价格、数量与手续费精度由调用方直接用 `exchange.PrecPrice`/`PrecAmount`/`PrecFee`）；
   - `exg/market`（装配）：为每个 Runtime 按配置 `markets` 创建 `MarketCtx` 与场所会话（`NewMarkets`，无进程级默认交易所与实例缓存），把 `venues.<id>` 参数、市场类型、账户凭证翻译为 banexg options，账户到场所的映射与规则补丁；
   - `exg/calendarsync`：banexg 日历到 `calendar.Calendar` 的转换（`calendar_id` 推导）、持久化接口与同步/装载；
   - `exg/rulemap`：`banexg.Market` 到 `rule.Spec` 的映射。
@@ -20,11 +20,10 @@
 
 | 文件 | 作用 |
 |------|------|
-| `capability.go` | `getExchangeCapability[T]` 泛型解包（按最内层适配器判定，返回带有该能力的最外层对象，使拦截能力的包装层留在调用路径上；包装层只需实现 `UnderlyingVenue() banexg.Venue`）及其导出形式 `Capability[T]`/`Supports[T]`/`Require[T]`、`Underlying`、`NotSupported`/`IsNotSupported`、`VenueID`、`PutOrderRes`（仅为旧 dump 的 gob 解码保留）、`FetchPriceOHLCVArchive`、`FetchFundingRateArchive`、`FetchDerivativesMetricsArchive`、`FetchDerivativesMetrics`（无能力时返回 `(nil, false, nil)`，调用方回退 REST）、`InitLeverageBrackets`（无默认档位的适配器为空操作）、`FetchAccountAccess`（无该能力时只按余额原始信息填充）、`FetchLastPrices`（经包装层解析适配器的 `LastPriceFetcher`，没有则回退 tickers；`banexg.LastPrices` 直接断言传入对象，包装层不可用）。市场与币种目录由 `Venue.AllMarkets()`/`Venue.CurrencyByCode()` 直接给出 |
-| `symbol.go` | 适配器拥有的符号校验：`PriceSymbolCapability`、`ResolvePriceSymbol`、`ResolveRuntimePriceSymbol`、`NewPriceSymbolParserWithError`、`ValidatePriceSymbolParser`（运行时构造边界用它确认配置的符号被适配器接受；币种不从结果读取，币种是 `orm.Instrument` 字段） |
+| `capability.go` | `getExchangeCapability[T]` 泛型解包（按最内层适配器判定，返回带有该能力的最外层对象，使拦截能力的包装层留在调用路径上；包装层只需实现 `UnderlyingVenue() banexg.Venue`）及其导出形式 `Capability[T]`/`Supports[T]`/`Require[T]`、`Underlying`、`NotSupported`/`IsNotSupported`、`VenueID`、`FetchPriceOHLCVArchive`、`FetchFundingRateArchive`、`FetchDerivativesMetrics`（无能力时返回 `(nil, false, nil)`，调用方回退 REST）、`InitLeverageBrackets`（无默认档位的适配器为空操作）、`FetchAccountAccess`（无该能力时只按余额原始信息填充）、`FetchLastPrices`（经包装层解析适配器的 `LastPriceFetcher`，没有则回退 tickers；`banexg.LastPrices` 直接断言传入对象，包装层不可用）。市场与币种目录由 `Venue.AllMarkets()`/`Venue.CurrencyByCode()` 直接给出 |
+| `symbol.go` | 适配器拥有的符号校验：`PriceSymbolCapability`、`ResolveRuntimePriceSymbol`、`NewPriceSymbolParserWithError`、`ValidatePriceSymbolParser`（运行时构造边界用它确认配置的符号被适配器接受；币种不从结果读取，币种是 `orm.Instrument` 字段） |
 | `client_order.go` | client order id：`BuildClientOrderID`（优先 adapter 能力，无能力或失败时回落本地通用格式 `namespace_orderID[_rand]_clientID`） |
 | `fee.go` | `OrderFee`：经规范化 SDK 接口计算已成交订单手续费（先把普通限价类型改写为 maker 形式）；`orders.SimBroker` 与 `ormo.InOutOrder.UpdateFee` 共用 |
-| `biz.go` | `precNum`（cost/price/amount/fee 四种精度换算）与导出的 `PrecCost` |
 | `account_download.go` | 账户导出（`StartAccountDownload` / `GetAccountDownload`）与归档 URL（`BuildArchiveURLForExchange`）的包级入口，能力接口 `banexg.AccountDownloadCapability`/`banexg.ArchiveURLCapability` 由 banexg 定义；适配器未实现时返回 `CodeNotSupport` |
 
 ### exg/market/
@@ -93,7 +92,6 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 ### exg
 
 - **会话（`exg/market/market.go`）**：`NewMarkets` 用 `bex.New` 得到 `banexg.Venue` 后原样放入 `*Venue`，不再包装；缺失的能力在调用点经 `Capability`/`Require` 暴露为 `CodeNotSupport`。
-- **`PutOrderRes`**（`exg/venue/capability.go`）：下单回调参数（Symbol/OrderType/Side/Amount/Price/Params/Order/Err）。
 - **可选能力接口**（adapter 实现即生效，未实现则走降级）：
 
 | 接口 | 定义位置 | 作用 | banexg 实际实现 |
@@ -111,7 +109,6 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 | `MarketHistoryProvider` | banexg/intf.go | `FetchMarketHistory(symbols, sinceMS, params)` 返回各品种按生效时间排序的历史 `banexg.Market` 版本（`banexg.MarketVersion{FromMS, Market}`）；`banbot instrument import-rules --from-venue` 与 `catalog.RuleVersionSpecsFromMarkets` 使用，转换为历史规则版本见 02 §10 | **未见任何实现**（交易所接口只给当前市场表） |
 | `MarketSetter` | banexg/intf.go | `SetMarkets(markets)` 替换场所已加载的市场表并重建索引；回测历史市场快照（`catalog.mergeHistoricalMarketSnapshot`）经它安装 | 所有基于 `*banexg.Exchange` 的适配器 |
 
-- **`PutOrderRes`** 类型与其 gob 注册（`orm/dump.go`、`tools/dataio/tools.go`）仅为旧 dump 的 gob 解码保留；
 
 ### goods
 
@@ -172,11 +169,11 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 ### 4. 精度换算
 
-`venue.PrecCost` → `precNum`（exg/venue/biz.go）；价格与数量精度没有 `exg` 包装，execution 适配器直接调用 `exchange.PrecPrice`/`PrecAmount`。对 `amount`：若 `market.Contract && ContractSize != 1`，先除以合约乘数再 `PrecAmount`，结果再乘回。`source` 不在 cost/price/amount/fee 中会 `panic`。
+价格与数量精度没有 `exg` 包装，execution 适配器直接调用 `exchange.PrecPrice`/`PrecAmount`。对 `amount`：若 `market.Contract && ContractSize != 1`，先除以合约乘数再 `PrecAmount`，结果再乘回。`source` 不在 cost/price/amount/fee 中会 `panic`。
 
 ### 5. 符号解析
 
-适配器有 `PriceSymbolCapability` 时调用它（panic 保护，错误直接返回），否则 `ResolvePriceSymbol` 用 `MapMarket` 的元数据、`ResolveRuntimePriceSymbol` 用 `core.SplitSymbol` 的通用分隔符切分，仅用于构造边界校验。banbot 的业务代码不解析符号文本：`Base/Quote/Settle` 是 `orm.Instrument` 的字段，来自场所的 `banexg.Market`；用户写的短名（如 `BTC`）由 `Catalog.MarketSymbol` 按市场的 quote 偏好在场所市场表里解析，`label@symbol` 用 `Catalog.Lookup/FindMarkets` 指定市场。
+适配器有 `PriceSymbolCapability` 时调用它（panic 保护，错误直接返回），否则 `ResolveRuntimePriceSymbol` 用 `core.SplitSymbol` 的通用分隔符切分，仅用于构造边界校验。banbot 的业务代码不解析符号文本：`Base/Quote/Settle` 是 `orm.Instrument` 的字段，来自场所的 `banexg.Market`；用户写的短名（如 `BTC`）由 `Catalog.MarketSymbol` 按市场的 quote 偏好在场所市场表里解析，`label@symbol` 用 `Catalog.Lookup/FindMarkets` 指定市场。
 
 ### 6. 时间对齐
 
@@ -385,7 +382,6 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 ### 注意事项与易踩坑
 
 - `exg` 没有包级交易所实例：需要交易所的函数都以 `banexg.Venue` 为参数，传入 nil 时返回错误或中性值。
-- `precNum` 对合约市场的 amount 会按 `ContractSize` 换算；新增交易所时要确认 banexg 返回的 `ContractSize` 语义。
 - 过滤器对象每次刷新都会重新构造（`GetPairFiltersWithConfig`），不跨刷新保留状态；跨刷新复用的参考数据放在 `FilterContext.Refs`。各入口组装 `goods.FilterContext` 时目前没有设置 `Refs`，因此每次刷新都会重新读取分组与基本面。
 - `MembershipFilter` 作为 producer 时，场所市场表中已不存在的成分（已退市）不会产出：刷新流程随后用场所市场表登记全部候选。
 - `OffsetFilter` / `ShuffleFilter` 先复制入参再处理，不会修改调用方切片。

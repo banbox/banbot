@@ -77,7 +77,7 @@ func completeTraderDepsForTest(overrides *biz.RuntimeDeps) *biz.RuntimeDeps {
 		overrides.Markets = exgmarket.MarketsOf(&banexg.Exchange{})
 	}
 	if overrides.Data == nil {
-		overrides.Data = data.NewRuntimeDeps(overrides.Env, overrides.Market, overrides.Strategies, overrides.Catalog, overrides.Dump, overrides.Callbacks)
+		overrides.Data = data.NewRuntimeDeps(overrides.Env, overrides.Market, overrides.Strategies, overrides.Catalog, overrides.Callbacks)
 	}
 	if err := BindRuntimeDeps(overrides); err != nil {
 		panic(err)
@@ -110,7 +110,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 		// CorpActions feeds the account ledger's ex-date catch-up (corpCatchup): an account-service dependency, not
 		// a data-provider one (providers read corporate actions through Storage).
 		"CorpActions", "Scheduler", "Notifications", "ScriptCommands", "NotificationTester",
-		"Dump", "DefaultAccount",
+		"DefaultAccount",
 		// Forker derives runtimes (Runtime.Fork): an assembly capability, not a data dependency.
 		"Forker",
 	}
@@ -120,7 +120,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	wantDataFields := []string{
 		// Generation preparation sets these only on an isolated provider copy.
 		"SubscriptionContext", "IsolatedSubscriptions",
-		"Env", "Market", "Strategies", "Catalog", "Dump",
+		"Env", "Market", "Strategies", "Catalog",
 		"Callbacks", "Exchange",
 		// scopes and limitGaps are the provider's own shared state: created by the data package for the root
 		// dependencies and shared by its market views, never supplied by the runtime projection.
@@ -138,7 +138,6 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	storage := &ormStorage.Storage{}
 	strategies := engine.NewState()
 	catalog := datasource.NewDataSourceCatalog()
-	dump := &orm.DumpSink{}
 	callbacks := runtimeDepsCallbackStub{}
 	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "runtime-exchange", MarketType: banexg.MarketSpot}}
 	deps := &biz.RuntimeDeps{
@@ -146,9 +145,9 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 
 		ExecBinding: biz.HubExec(&biz.HubOrderBridgeConfig{}, nil),
 		Market:      market,
-		Strategies:  strategies, Catalog: catalog, Dump: dump, Callbacks: callbacks,
+		Strategies:  strategies, Catalog: catalog, Callbacks: callbacks,
 	}
-	deps.Data = data.NewRuntimeDeps(deps.Env, market, strategies, catalog, dump, callbacks)
+	deps.Data = data.NewRuntimeDeps(deps.Env, market, strategies, catalog, callbacks)
 	projected := deps.DataDeps()
 	if projected.Env != deps.Env {
 		t.Fatal("data deps do not share the runtime Env")
@@ -158,7 +157,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	}
 	if projected.Core != coreState || projected.Clock != clock || projected.Config != snapshot ||
 		projected.Market != market || projected.Symbols != symbols || projected.Storage != storage ||
-		projected.Strategies != strategies || projected.Catalog != catalog || projected.Dump != dump ||
+		projected.Strategies != strategies || projected.Catalog != catalog ||
 		projected.Callbacks != callbacks || projected.Markets != deps.Markets ||
 		projected.ForMarket(deps.Markets.First()).Exchange != exchange {
 		t.Fatalf("data dependency projection dropped a sentinel: %#v", projected)
@@ -170,7 +169,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 }
 
 func TestRuntimeDepsDataProjectionPreservesIdentityFailures(t *testing.T) {
-	projected := data.NewRuntimeDeps(&rtenv.Env{Markets: exgmarket.MarketsOf(&panicInfoProjectionExchange{})}, nil, nil, nil, nil, nil)
+	projected := data.NewRuntimeDeps(&rtenv.Env{Markets: exgmarket.MarketsOf(&panicInfoProjectionExchange{})}, nil, nil, nil, nil)
 	// the adapter failure surfaces where the identity is asked for, never as an empty identity
 	if _, _, err := projected.ResolveIdentity(); err == nil || !strings.Contains(err.Error(), "projection identity") {
 		t.Fatalf("identity error = %v, want adapter panic", err)

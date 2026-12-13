@@ -273,14 +273,6 @@ func (tx *memRepo) indexRecord(index map[MemoryKey][]MemoryKey, owner, key Memor
 	index[owner] = append(previous, key)
 }
 
-func (tx *memRepo) lookupRecords(kind recordKind, key MemoryKey) []memoryRecord {
-	r, present := tx.memoryRecord(kind, key)
-	if !present {
-		return nil
-	}
-	return []memoryRecord{r}
-}
-
 func (tx *memRepo) activeRecords(kind recordKind, index map[MemoryKey]bool, predicate func(memoryRecord) bool) []memoryRecord {
 	var records []memoryRecord
 	for key, active := range index {
