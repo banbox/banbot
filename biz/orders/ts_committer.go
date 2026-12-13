@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution/ledger"
 )
 
 // tsCommitter is the commit/transport semantics of a TSOrderMgr. Everything else of the manager (order
@@ -64,9 +63,12 @@ type tsCapabilities struct {
 	// FailFast returns a transient hub failure to the caller instead of retrying it with wall-clock back-off. A
 	// replay is single-threaded on the simulated clock: waiting would block it, so the caller decides.
 	FailFast bool
-	// OrderChangedStates, when non-nil, restricts OdChgOrderChanged callbacks to these order states. nil reports
-	// every OrderState event of the lot (the live rule).
-	OrderChangedStates map[ledger.RealOrderState]bool
+	// AckedOrderChangesOnly restricts OdChgOrderChanged callbacks to the venue's acknowledged, partial, canceled and
+	// rejected states, like the backtest order. false reports every OrderState event of the lot (the live rule).
+	AckedOrderChangesOnly bool
+	// PageAdvance acknowledges a projection page to the owner once, after the page, instead of after every event:
+	// a replay never restarts, so the per-event cursor only costs store writes.
+	PageAdvance bool
 }
 
 // journalCommitter is the live committer: an exclusive single-process journal file, written atomically and
@@ -167,8 +169,7 @@ func (c replayCommitter) archives() bool              { return false }
 
 func (c replayCommitter) capabilities() tsCapabilities {
 	// the replay reports an order change when the venue acknowledges, fills partly, cancels or rejects it
-	return tsCapabilities{Relay: true, LeverageChange: true, FailFast: true, SettledLotsFrozen: true, OrderChangedStates: map[ledger.RealOrderState]bool{
-		ledger.OrderAcknowledged: true, ledger.OrderPartial: true, ledger.OrderCanceled: true, ledger.OrderRejected: true}}
+	return tsCapabilities{Relay: true, LeverageChange: true, FailFast: true, SettledLotsFrozen: true, AckedOrderChangesOnly: true, PageAdvance: true}
 }
 
 func (c replayCommitter) release() {}

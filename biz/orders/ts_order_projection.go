@@ -291,8 +291,10 @@ func (m *TSOrderMgr) pollOwned(restore bool) error {
 			if err = m.deliverPending(); err != nil {
 				return err
 			}
-			if err = m.Config.Client.AdvanceProjection(m.Ctx, m.Config.Account, name, event.Checkpoint); err != nil {
-				return err
+			if !m.committer().capabilities().PageAdvance {
+				if err = m.Config.Client.AdvanceProjection(m.Ctx, m.Config.Account, name, event.Checkpoint); err != nil {
+					return err
+				}
 			}
 		}
 		m.Mu.Lock()
@@ -1109,15 +1111,18 @@ func timeSeriesEventLots(event exacct.CommittedEvent) (map[exacct.TimeSeriesLotK
 	return keys, nil
 }
 
-// reportsOrderState applies the committer's OrderChangedStates rule to an OrderState event.
+// reportsOrderState applies the committer's AckedOrderChangesOnly rule to an OrderState event.
 func (m *TSOrderMgr) reportsOrderState(event exacct.CommittedEvent) bool {
-	states := m.committer().capabilities().OrderChangedStates
-	if states == nil {
+	if !m.committer().capabilities().AckedOrderChangesOnly {
 		return true
 	}
 	var changed exacct.OrderStateEvent
 	if err := json.Unmarshal(event.Payload, &changed); err != nil {
 		return true
 	}
-	return states[changed.State]
+	switch changed.State {
+	case ledger.OrderAcknowledged, ledger.OrderPartial, ledger.OrderCanceled, ledger.OrderRejected:
+		return true
+	}
+	return false
 }

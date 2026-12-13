@@ -176,6 +176,11 @@ func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callbac
 		commit = jc
 	}
 	ctx, cancel := context.WithCancel(deps.Core.Context())
+	if replay {
+		// No goroutine waits on this context in a replay, and a cancellable one makes every store query arm an
+		// interrupt watcher (allocations on the hot path): the replay's calls carry a context that cannot be cancelled.
+		ctx, cancel = context.WithoutCancel(deps.Core.Context()), func() {}
+	}
 	m := &TSOrderMgr{Deps: deps, Config: c, callback: callback, Jobs: map[TSJobIdentity]*strat.StratJob{}, Pending: map[string]ledger.PendingDefinition{}, Ctx: ctx, cancel: cancel, done: make(chan struct{}), sendWake: make(chan struct{}, 1), sendDone: make(chan struct{}), unknownLots: map[int64]bool{}, UnknownSince: map[string]int64{}, UnknownNotified: map[string]bool{}, commit: commit}
 	success := false
 	defer func() {
