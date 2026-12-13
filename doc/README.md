@@ -34,13 +34,14 @@ text, err := kb.GetKB("cn", "ts", "factor")
 
 | 文件 | 内容 |
 |------|------|
-| [multi_market_arch.md](multi_market_arch.md) | 多市场（加密、股票、期货、外汇、债券、期权）目标架构 |
-| [runtime_context.md](runtime_context.md) | `Process -> Runtime` 运行时所有权与生命周期 |
-| [db.md](db.md) | QuestDB / TimescaleDB 双后端、WAL 规则、表替换 |
-| [cn_markets/](cn_markets/readme.md) | 国内股票/期货的数据源、柜台接入与期货交易规则（纯参考资料） |
+| [architecture.md](architecture.md) | 当前架构摘要：分层、所有权与横切规则、守卫、有意保留的设计 |
+| [arch_review/](arch_review/progress.md) | 重构记录：各波任务与结果（`progress.md`；最终记录 `SUMMARY.md`） |
+| [integration/bansite_requests_status.md](integration/bansite_requests_status.md) | bansite 对接请求的处理状态（命令、接口与文档位置） |
+| [cn_markets/](cn_markets/readme.md) | 国内股票/期货的数据源、柜台接入与期货交易规则（参考资料） |
 | [banio.md](banio.md) | BanIO TCP 通信层 |
-| [help_ui.md](help_ui.md) | WebUI（SvelteKit）项目结构与风格 |
 | [contribute.md](contribute.md) | 贡献规范与常见开发问题 |
+
+WebUI（SvelteKit）的结构、路由与约定见 [web/ui/README.md](../web/ui/README.md)；QuestDB / TimescaleDB 双后端与 WAL 规则、运行时所有权、多市场架构见 [project/](project/README.md) 的 01–03 章。
 
 ## 时序数据
 
@@ -54,20 +55,18 @@ text, err := kb.GetKB("cn", "ts", "factor")
 | 文件 | 内容 |
 |------|------|
 | [factor_expression_guide.md](factor_expression_guide.md) | 表达式与 Go builder 使用指南 |
-| [factor_expression_architecture.md](factor_expression_architecture.md) | 表达式编译与执行的设计原理 |
-| [factor_indicators.md](factor_indicators.md) | 因子图内置技术指标 |
+| [factor_indicators.md](factor_indicators.md) | 因子图内置技术指标（`factor/expr` 测试校验其覆盖注册表） |
 | [factor_portfolio_guide.md](factor_portfolio_guide.md) | 组合、换仓与持仓生命周期 |
 | [factor_research_extensions.md](factor_research_extensions.md) | 研究扩展与原生 Go 接口 |
-| [factor_live_trading.md](factor_live_trading.md) | 因子策略实盘 |
-| [statarb_guide.md](statarb_guide.md) | 统计套利研究与运行指南 |
+
+表达式编译原理、因子实盘与统计套利运行见 [project/07_factor_engine.md](project/07_factor_engine.md) 与 bandoc 的因子、统计套利、共享账户指南。
 
 ## 配置、运维与参考
 
 | 文件 | 内容 |
 |------|------|
 | [config.yml](config.yml) | 完整配置参考模板 |
-| [config_compatibility.md](config_compatibility.md) | v0.5 配置键到当前配置（`markets`/`venues`/双引擎）的对照 |
-| [usage.md](usage.md) | 常见问题（滑点、实盘回测对比、邮件通知、优化器选择） |
+| [config.schema.json](config.schema.json) | 由配置结构体生成的 JSON Schema |
 | [check_bot.sh](check_bot.sh) | 机器人存活检查脚本（见实盘文档） |
 | [aifea.proto](aifea.proto) | AI 特征 gRPC 协议 |
 | [ulcer_metrics_sources.md](ulcer_metrics_sources.md) | Ulcer Index / UPI 公式依据 |
