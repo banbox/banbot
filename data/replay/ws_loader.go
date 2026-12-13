@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+
 	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
@@ -21,6 +22,7 @@ import (
 	"github.com/banbox/banbot/data"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -175,10 +177,10 @@ func NewWsDataLoader(deps *data.RuntimeDeps) (*WsDataLoader, *errs.Error) {
 	}
 	for range logicCpu {
 		loader.workerWait.Add(1)
-		go func() {
+		goroutine.Go(deps.Context(), "replay.NewWsDataLoader", func() {
 			defer loader.workerWait.Done()
 			loader.downloadWorker()
-		}()
+		})
 	}
 	physicalCounts, err_ := cpu.Counts(false)
 	if err_ != nil {
@@ -189,10 +191,10 @@ func NewWsDataLoader(deps *data.RuntimeDeps) (*WsDataLoader, *errs.Error) {
 	}
 	for range physicalCounts {
 		loader.workerWait.Add(1)
-		go func() {
+		goroutine.Go(deps.Context(), "replay.NewWsDataLoader#2", func() {
 			defer loader.workerWait.Done()
 			loader.splitWorker()
-		}()
+		})
 	}
 	log.Info("start hft data loader workers", zap.Int("download", logicCpu), zap.Int("split", physicalCounts))
 

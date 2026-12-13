@@ -2,6 +2,7 @@ package orders
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+
 	"github.com/banbox/banbot/strat/engine"
 
 	"bytes"
@@ -23,6 +24,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	rollspkg "github.com/banbox/banbot/biz/rolls"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -228,8 +230,8 @@ func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callbac
 	m.sendReady = true
 	m.Mu.Unlock()
 	if commit.background() {
-		go m.RunWithBotClose()
-		go m.sendLoop()
+		goroutine.Go(m.Ctx, "orders.NewTSOrderMgr", func() { m.RunWithBotClose() })
+		goroutine.Go(m.Ctx, "orders.NewTSOrderMgr#2", func() { m.sendLoop() })
 		m.wakeSender()
 	} else {
 		// inline commit: every public call sends and polls itself, no goroutine runs

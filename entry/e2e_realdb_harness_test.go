@@ -518,7 +518,7 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
 	b, dir := e2eIsolate(t, b, tag)
-	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, MaxPoolSize: 30}
+	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, Migrate: true, MaxPoolSize: 30}
 	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dir)
 	if err != nil {
 		t.Fatalf("open %s: %v", b.Name, err)
@@ -560,7 +560,7 @@ func (e *e2eEnv) configText(s *e2eSetup) string {
 	if root == nil {
 		root = map[string]any{}
 	}
-	root["database"] = map[string]any{"url": e.Backend.URL, "db_type": e.Backend.DBType, "auto_create": true, "max_pool_size": 30}
+	root["database"] = map[string]any{"url": e.Backend.URL, "db_type": e.Backend.DBType, "auto_create": true, "migrate": true, "max_pool_size": 30}
 	if _, ok := root["name"]; !ok {
 		root["name"] = "e2e"
 	}

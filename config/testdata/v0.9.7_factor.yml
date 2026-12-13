@@ -1,0 +1,130 @@
+account_pull_secs: 60
+bt_net_cost: 15
+bt_no_kline_download: true
+close_on_stuck: 20
+concur_num: 2
+contract_type: swap
+data:
+    max_records: 1500000
+    pit_policy: static-approximation
+database:
+    auto_create: false
+    max_pool_size: 50
+    retention: all
+draw_balance_over: 0
+env: prod
+exchange:
+    binance:
+        fees:
+            linear:
+                maker: 0.0002
+                taker: 0.0005
+    name: binance
+execution:
+    funding_policy: explicit-zero
+    mode: weights
+fatal_stop:
+    "30": 0.3
+    "180": 0.2
+    "1440": 0.1
+fatal_stop_hours: 8
+leverage: 2
+limit_vol_secs: 5
+low_cost_action: ignore
+margin_add_rate: 0.66
+market_type: linear
+max_stake_amt: 500
+min_open_rate: 0.5
+name: ban
+ntp_lang_code: none
+odbook_ttl: 1000
+order_bar_max: 500
+order_type: market
+pairlists:
+    - back_period: 7d
+      cache_secs: 7200
+      limit: 100
+      limit_rate: 1
+      min_value: 100000
+      name: VolumePairList
+    - max: 100000
+      max_unit_value: 100
+      min: 0.001
+      name: PriceFilter
+      precision: 0.0015
+    - back_days: 5
+      cache_secs: 1440
+      max: 10
+      min: 0.03
+      name: RateOfChangeFilter
+    - max_ratio: 0.005
+      name: SpreadFilter
+    - back_days: 10
+      max: 1
+      min: 0.05
+      name: VolatilityFilter
+    - min: 180
+      name: AgeFilter
+    - limit: 20
+      name: OffsetFilter
+      offset: 0
+      rate: 0.5
+      reverse: false
+    - name: ShuffleFilter
+      seed: 42
+pairs:
+    - BTC
+    - ETH
+    - XRP
+    - SOL
+    - DOGE
+prefire: 0
+put_limit_secs: 120
+relay_sim_unfinish: false
+run_policy:
+    - decision:
+        expiry_ms: 120000
+      engine: factor
+      id: s1
+      manifest:
+        costs:
+            fee_rate: 0.0005
+            funding_apr: 10
+            slippage_rate: 0.0002
+      name: demo
+      params:
+        skip: 1
+        window: 12
+      pit_delist_penalty_bps: 100
+      portfolio:
+        policy: lifecycle-v1
+        rebalance:
+            every_bars: 30
+        selection:
+            long_quantile: 0.1
+            short_quantile: 0.1
+      prices:
+        field: close
+        source: kline
+        timeframe: 1m
+      research:
+        panel: all
+      run_timeframes:
+        - 15m
+      universe:
+        lookback_days: 30
+        min_listing_days: 30
+        mode: rolling_liquid_top
+        reconstitute_days: 30
+        top_n: 60
+run_timeframes: []
+show_lang_code: en-US
+spider_addr: 127.0.0.1:6789
+stake_amount: 1000
+stake_currency:
+    - USDT
+stop_enter_bars: 20
+time_end: "20250907"
+time_start: "20250501"
+wallet_amounts:
+    USDT: 10000

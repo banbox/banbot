@@ -47,6 +47,10 @@ func robotTSHubBridge(snapshot *config.Spec, binding FactorLiveBinding, client *
 }
 
 func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
+	// a panic in a runtime goroutine (lifecycle.Go) cancels the runtime with its error: the run returns it
+	if fault := rt.Core.Fault(); fault != nil {
+		return fault
+	}
 	if manager, ok := biz.GetOdMgr(rt.Trading, account).(*orders.TSOrderMgr); ok {
 		if err := manager.LastError(); err != nil {
 			return err

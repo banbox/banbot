@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"io"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 	"gopkg.in/yaml.v3"
@@ -114,7 +116,7 @@ func (j *FactorJobs) Submit(config string) (FactorStatus, error) {
 	}
 	j.active = id
 	launched = true
-	go j.run(id, dir, release)
+	goroutine.Detached("research.FactorJobs.Submit", func() { j.run(id, dir, release) })
 	return FactorStatus{ID: id, Status: "running"}, nil
 }
 

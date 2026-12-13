@@ -193,9 +193,9 @@ func CheckCredentials(venue string, secret *ApiSecretConfig) error {
 	case 0:
 		return nil
 	case 1:
-		return fmt.Errorf("venue %s requires credential %s", venue, missing[0])
+		return invalidf("venue %s requires credential %s", venue, missing[0])
 	}
-	return fmt.Errorf("venue %s requires credentials %s", venue, strings.Join(missing, ", "))
+	return invalidf("venue %s requires credentials %s", venue, strings.Join(missing, ", "))
 }
 
 // checkCredentials validates the credential blocks of an account bound to a venue. An empty block is legal (paper
@@ -211,14 +211,14 @@ func (a *AccountConfig) checkCredentials(path string) error {
 		}
 		for _, key := range slices.Sorted(maps.Keys(block.secret.Extra)) {
 			if reservedCredentialOption(textx.SnakeToCamel(key)) {
-				return fmt.Errorf("%s.%s.extra.%s: this is a credential field of the block, not an extra", path, block.key, key)
+				return invalidf("%s.%s.extra.%s: this is a credential field of the block, not an extra", path, block.key, key)
 			}
 		}
 		if a.Venue == "" {
 			continue
 		}
 		if err := CheckCredentials(a.Venue, block.secret); err != nil {
-			return fmt.Errorf("%s.%s: %w", path, block.key, err)
+			return invalidf("%s.%s: %w", path, block.key, err)
 		}
 	}
 	return nil
@@ -233,15 +233,15 @@ func normalizeCredentialLayer(path string, value any) error {
 	}
 	block, ok := value.(map[string]any)
 	if !ok {
-		return fmt.Errorf("%s must be a mapping", path)
+		return invalidf("%s must be a mapping", path)
 	}
 	for _, key := range slices.Sorted(maps.Keys(block)) {
 		if !slices.Contains(credentialKeys, key) {
-			return fmt.Errorf("%s.%s is not a credential key (known: %s)", path, key, strings.Join(credentialKeys, ", "))
+			return invalidf("%s.%s is not a credential key (known: %s)", path, key, strings.Join(credentialKeys, ", "))
 		}
 		if key == "extra" {
 			if _, ok := block[key].(map[string]any); !ok && block[key] != nil {
-				return fmt.Errorf("%s.extra must be a mapping", path)
+				return invalidf("%s.extra must be a mapping", path)
 			}
 			continue
 		}
@@ -250,7 +250,7 @@ func normalizeCredentialLayer(path string, value any) error {
 		case int, int64, uint64:
 			block[key] = fmt.Sprint(item)
 		default:
-			return fmt.Errorf("%s.%s must be a string", path, key)
+			return invalidf("%s.%s must be a string", path, key)
 		}
 	}
 	return nil

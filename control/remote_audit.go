@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"io"
 	"maps"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -232,7 +234,7 @@ func (w *remoteAuditWriter) Enqueue(item RemoteAuditRecord) {
 		return
 	}
 	if !w.Started.Load() && w.Started.CompareAndSwap(false, true) {
-		go w.RunWithBotClose()
+		goroutine.Detached("control.remoteAuditWriter.Enqueue", func() { w.RunWithBotClose() })
 	}
 	select {
 	case w.Queue <- item:

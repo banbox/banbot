@@ -54,15 +54,18 @@ func ValidateBacktestRunSpec(spec *config.Spec) error {
 
 func validateBacktestStrategyNames(spec *config.Spec) error {
 	// Script strategies resolve against the active workspace store at runtime.
-	missing := spec.View().UnregisteredTimeSeries(func(name string) bool {
-		if strings.HasPrefix(name, stratjs.Prefix) {
-			return true
+	var issues []config.Issue
+	for i, policy := range spec.View().Policies {
+		if policy == nil || !policy.IsEngine(config.EngineTimeSeries) || strings.HasPrefix(policy.Name, stratjs.Prefix) {
+			continue
 		}
-		_, ok := strat.GetStrategyFactory(name)
-		return ok
-	})
-	if len(missing) > 0 {
-		return errs.NewMsg(core.ErrBadConfig, "strategy not found: %s (build and run the strategy project that registers it)", missing[0])
+		if _, ok := strat.GetStrategyFactory(policy.Name); !ok {
+			issues = append(issues, *config.NewIssue(CodeStrategyNotFound, fmt.Sprintf("run_policy[%d].name", i),
+				"strategy not found: %s (build and run the strategy project that registers it)", policy.Name))
+		}
+	}
+	if len(issues) > 0 {
+		return errs.New(core.ErrBadConfig, &config.IssueList{Issues: issues})
 	}
 	return nil
 }

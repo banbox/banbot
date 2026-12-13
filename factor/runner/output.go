@@ -18,6 +18,9 @@ type JSONOutput struct {
 	// NoPanel skips the per-decision panel rows (instruments x columns). Event lines are unchanged; the
 	// evaluation Summary is computed by the runner's accumulator and does not read written rows.
 	NoPanel bool
+	// StrategyID tags the evaluation events so that `tool factor-analysis` can tell the strategies of one
+	// events.jsonl apart; empty omits the field.
+	StrategyID string
 }
 
 func (o *JSONOutput) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, d []fportfolio.Diagnostic) error {
@@ -47,9 +50,10 @@ func (o *JSONOutput) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, d []
 }
 func (o *JSONOutput) Evaluation(r research.Report) error {
 	return json.NewEncoder(o.Writer).Encode(struct {
-		Kind   string
-		Report research.Report
-	}{"evaluation", r})
+		Kind       string
+		StrategyID string `json:",omitempty"`
+		Report     research.Report
+	}{"evaluation", o.StrategyID, r})
 }
 func (o *JSONOutput) Executed(p *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
 	return o.TargetAccepted(p, s, at)

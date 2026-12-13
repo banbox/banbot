@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -146,14 +147,24 @@ func ParallelRun[T any](items []T, concurNum int, handle func(int, T) *errs.Erro
 			break
 		}
 		wg.Add(1)
-		go func(i int, item T) {
+		i, item := i_, item_
+		goroutine.Detached("colls.ParallelRun", func() {
 			defer func() {
 				// Complete a task and pop up a pop-up from chan
 				// 完成一个任务，从chan弹出一个
 				<-guard
 				wg.Done()
 			}()
-			err := handle(i, item)
+			// a panicking handler fails the run with its error (and a logged stack) instead of ending the process
+			var err *errs.Error
+			var panicErr error
+			func() {
+				defer goroutine.Capture("colls.ParallelRun", &panicErr)
+				err = handle(i, item)
+			}()
+			if panicErr != nil {
+				err = errs.New(errs.CodeRunTime, panicErr)
+			}
 			if err != nil {
 				errLock.Lock()
 				if i < retErrIndex {
@@ -162,7 +173,7 @@ func ParallelRun[T any](items []T, concurNum int, handle func(int, T) *errs.Erro
 				}
 				errLock.Unlock()
 			}
-		}(i_, item_)
+		})
 	}
 	wg.Wait()
 	return retErr

@@ -771,7 +771,7 @@ func runFactorConfigs(ctx context.Context, root *Root, configs []runner.Config, 
 				}
 			}
 		}
-		outputs[i] = &runner.JSONOutput{Writer: writer, SIDs: c.Snapshot.Universe.Evaluation, NoPanel: c.Panel == "none"}
+		outputs[i] = &runner.JSONOutput{Writer: writer, SIDs: c.Snapshot.Universe.Evaluation, NoPanel: c.Panel == "none", StrategyID: c.StrategyID}
 	}
 	for index := range configs {
 		if configs[index].ComputationContext.DataNamespace == "" {

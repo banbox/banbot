@@ -96,7 +96,7 @@ func BindRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 		}
 		deps.Orders.BindExecutionOptions(ormo.ExecutionOptions{
 			StrictBacktest:     deps.StrictBacktest(),
-			LegacyOrderMetrics: deps.StrictHistoricalReplay() && cfg.BTLegacyOrderMetrics,
+			LegacyOrderMetrics: deps.StrictHistoricalReplay() && cfg.LegacyOrderMetrics(),
 		})
 	}
 	for account := range deps.Accounts.Map() {
@@ -807,6 +807,7 @@ func (b barCtx) feedAccounts(runs *accountRunSet, odMatch bool, accOrders accoun
 			fan.wg.Add(1)
 			go func(bar barCtx) {
 				defer fan.wg.Done()
+				defer fan.recoverFail(run.key)
 				if err := bar.runAccount(run, ods); err != nil {
 					fan.fail(run.key, err)
 				}
@@ -871,6 +872,7 @@ func (b barCtx) runAccount(run *accountRun, curOrders []*ormo.InOutOrder) *errs.
 		fan.wg.Add(1)
 		go func(key string, job *strat.StratJob, fields *strat.DataFields) {
 			defer fan.wg.Done()
+			defer fan.recoverFail(key)
 			if err := t.onAccountDataSeriesJob(run.mgr, job, evt, fields, b.expired); err != nil {
 				fan.fail(key, err)
 			}

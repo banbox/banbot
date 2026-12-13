@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+
 	"io"
 	"net/http"
 	httppprof "net/http/pprof"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/felixge/fgprof"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -205,13 +207,13 @@ func StartCpuProfileScoped(path string, port int) (func(), *errs.Error) {
 		return nil, errs.New(errs.CodeRunTime, err_)
 	}
 	server := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: ProfileHandler()}
-	go func() {
+	goroutine.Detached("sysx.StartCpuProfileScoped", func() {
 		log.Info("cpu profile http started", zap.Int("port", port))
 		serveErr := server.ListenAndServe()
 		if serveErr != nil && serveErr != http.ErrServerClosed {
 			log.Warn("serve fgprof fail", zap.Int("port", port), zap.Error(serveErr))
 		}
-	}()
+	})
 	var once sync.Once
 	cleanup := func() {
 		once.Do(func() {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,25 +14,9 @@ import (
 
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/entry"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/spf13/cobra"
 )
-
-func NewVersion() *cobra.Command {
-	cmd := &cobra.Command{
-		Use: "version", Short: "show the application and UI versions", Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), "banbot", core.Version)
-			return err
-		},
-	}
-	cmdkit.AddJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
-		return map[string]string{"banbot": core.Version, "ui": core.UIVersion}, nil
-	})
-	return cmd
-}
 
 func NewDoctor() *cobra.Command {
 	cmd := &cobra.Command{Use: "doctor", Short: "inspect local environment without loading credentials", Args: cobra.NoArgs}
@@ -64,34 +47,6 @@ func directoryStatus(dir string) string {
 	default:
 		return "present"
 	}
-}
-
-func NewValidateConfig() *cobra.Command {
-	cmd := &cobra.Command{Use: "validate-config", Short: "statically validate a backtest configuration", Args: cobra.NoArgs}
-	var load config.LoadOptions
-	var source cmdkit.ConfigSourceFlags
-	source.Bind(cmd.Flags())
-	cmd.Flags().StringVar(&load.ConfigData, "config-data", "", "inline YAML config")
-	cmdkit.AddJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
-		load.DataDir, load.Configs, load.NoDefault = source.DataDir, config.ArrString(source.Configs), source.NoDefault
-		spec, err := config.LoadSpec(&load, false)
-		if err != nil {
-			// Parser errors can quote values from inputs such as the DSN.
-			return nil, cmdkit.Fail("invalid_config", "Could not load configuration. Check the config sources and values.")
-		}
-		report, inspectErr := entry.InspectBacktestRunSpec(spec)
-		if inspectErr != nil {
-			return nil, cmdkit.Fail("preflight_failed", "Configuration did not pass static backtest validation.")
-		}
-		warnings := make([]string, 0, len(report.Warnings))
-		for _, warning := range report.Warnings {
-			warnings = append(warnings, warning.Code)
-		}
-		return map[string]any{
-			"valid": true, "engines": report.Engines, "strategy_count": len(report.Strategies), "warnings": warnings,
-		}, nil
-	})
-	return cmd
 }
 
 func NewListStrats() *cobra.Command {

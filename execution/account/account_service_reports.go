@@ -9,6 +9,8 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
@@ -199,12 +201,12 @@ func (s *SharedAccount) launchReportWorker(opened openedReports, journal *lifecy
 	s.ReportDone = make(chan struct{})
 	s.reportErrors = make(chan error, 1)
 	done := s.ReportDone
-	go func() {
+	goroutine.Go(opened.ctx, "account.SharedAccount.launchReportWorker", func() {
 		defer close(done)
 		borrow := s.Borrow()
 		defer borrow.Release()
 		newReportWorker(opened.ctx, opened.cancel, s, borrow, opened.stream, journal).run()
-	}()
+	})
 }
 
 func (b *SharedAccountBorrow) ReportErrors() (<-chan error, error) {

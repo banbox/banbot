@@ -66,7 +66,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --timerange 2025010
 bot backtest --datadir /path/to/data --config experiment.yml --separate
 ```
 
-`--separate` 仅用于把纯时序的策略条目分别回测；默认一起运行形成组合报告。还可使用 `--timestart` / `--timeend`（后者要求前者）、`--stake-amount`、`--prg` 和 `--bt-strict`；以 `bot backtest --help` 为准，不支持的其他子命令参数不能混用。
+`--separate` 仅用于把纯时序的策略条目分别回测；默认一起运行形成组合报告。还可使用 `--timestart` / `--timeend`（后者要求前者）、`--stake-amount`、`--prg`（或用 `--progress-format json` 输出 JSON 行进度，见 [CLI JSON 契约](./cli_json.md)）和 `--bt-strict`；以 `bot backtest --help` 为准，不支持的其他子命令参数不能混用。
 
 ## 数据准备与下载限制
 
@@ -155,11 +155,25 @@ run_policy:
 
 ## 严格回放与历史覆盖
 
-普通回测（包括优化试验）已采用稳定执行顺序，同一 bar 内多品种使用由时间、品种和 `bt_bar_order_seed`（默认 0）决定的哈希顺序。修改 seed 可检查资金竞争下的顺序敏感性；`bt_legacy_intrabar`、`bt_legacy_wallet_price`、`bt_legacy_order_metrics` 仅用于复现旧版回测结果；稳定顺序本身不证明无偏或无未来信息。`bt_strict: true` 用于严格历史覆盖校验，不是开启确定性顺序的必要条件，也不会冻结数据库内容。回测任务同时配置 `bt_no_kline_download: true` 和有效的 `historical_coverage`，才启用带覆盖合同的严格历史回放。缺失数据应在运行前准备，不能依赖回放时隐式下载。
+普通回测（包括优化试验）已采用稳定执行顺序，同一 bar 内多品种使用由时间、品种和 `bt_bar_order_seed`（默认 0）决定的哈希顺序。修改 seed 可检查资金竞争下的顺序敏感性；`bt_legacy_*` 仅用于复现旧版回测结果（见下文“复现旧引擎结果”）；稳定顺序本身不证明无偏或无未来信息。`bt_strict: true` 用于严格历史覆盖校验，不是开启确定性顺序的必要条件，也不会冻结数据库内容。回测任务同时配置 `bt_no_kline_download: true` 和有效的 `historical_coverage`，才启用带覆盖合同的严格历史回放。缺失数据应在运行前准备，不能依赖回放时隐式下载。
 
 `historical_coverage` 记录 `baseline_end_ms`、可选 `historical_result_end_ms`，以及按标的/周期分组的 `bars`、`physical_bars`、`listing_prefixes`。区间使用 `[start_ms, stop_ms)`；baseline 必须晚于回测起点且不晚于终点，result end 位于 baseline 与回测终点之间。不能把当前物理表所有数据直接视为历史时点已授权的覆盖。
 
 严格读取按当前任务的字段、区间和覆盖合同校验，不是整个数据库的只读开关。数据预备、source bootstrap 和回放是不同阶段。刷新品种/订阅会重新准备需求并初始化 loader；不能借刷新绕过授权覆盖去隐式补数据。因子 provider 还必须满足归档版本与可见性/PIT 合同，K 线的开关不能代替因子数据证明。
+
+### 复现旧引擎结果（`bt_compat`）
+
+需要让新构建复现 v0.9.x 时序引擎的结果时，设置预设：
+
+```yaml
+bt_compat: v0.9
+bt_strict: true               # 仅 bt_legacy_order_metrics 需要：严格历史回放
+bt_no_kline_download: true
+```
+
+`bt_compat: v0.9` 一次打开：`bt_legacy_intrabar`（旧 bar 内价格路径）、`bt_legacy_order_metrics`（旧订单回撤统计，仅严格历史回放下生效）、`bt_legacy_approx_funding`（`bt_funding_apr` 仅多头计费）、`bt_bar_order: symbol`（同 bar 品种按升序，而非 hash）、`bt_fresh_equity: false`（权益曲线用缓存浮盈，破产检查不变）。显式写出的单项键优先于预设，例如 `bt_compat: v0.9` 加 `bt_bar_order: hash` 只保留 hash 顺序。`bt_legacy_wallet_price` 已无效果，只为让旧配置可读。
+
+没有开关的差异（稳定遍历顺序、爆仓以 0 结束、资金费截止到回测结束、带日期的交易规则等）不会被预设撤销；`bt_rules_before_first: earliest` 可近似旧版单一规则。完整的开关与各 `BtFeatureLevel` 差异清单见项目文档 `doc/project/01_foundation.md`。旧版的 `orders.gob`、`detail.json` 和配置快照可被新版直接读取。
 
 ## 成本、权益与结果检查
 

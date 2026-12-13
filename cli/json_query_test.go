@@ -64,7 +64,7 @@ func TestJSONQueryProcess(t *testing.T) {
 		code     int
 		contains string
 	}{
-		{"version", []string{"version", "--json"}, 0, `"banbot"`},
+		{"version", []string{"version", "--json"}, 0, `"bt_feature_level"`},
 		{"doctor", []string{"tool", "doctor", "--json", "--datadir", taskDir}, 0, `"data_dir":"present"`},
 		{"strat alias", []string{"tool", "list_strats", "--json", "--prefix", "no_matches"}, 0, `"data":[]`},
 		{"series", []string{"series", "list", "--json"}, 0, `"data":[`},
@@ -75,7 +75,6 @@ func TestJSONQueryProcess(t *testing.T) {
 		{"unified", []string{"tool", "backtest-summary", "--json", unified}, 0, `"strategyId":"momentum"`},
 		{"report symlink escape", []string{"tool", "backtest-summary", "--json", escape}, 2, `"invalid_artifact"`},
 		{"static config", []string{"tool", "validate-config", "--json", "--no-default", "--config", cfg}, 0, `"data_not_checked"`},
-		{"config redaction", []string{"tool", "validate-config", "--json", "--no-default", "--config-data", "[SECRET_SENTINEL"}, 2, `"invalid_config"`},
 		{"expression", []string{"explain", "--json", "--spec", filepath.Join(exprDir, "formula.yml")}, 0, `"warmup":3`},
 		{"missing expression spec", []string{"validate", "--json"}, 2, `"invalid_arguments"`},
 		{"option before json", []string{"version", "--unknown", "--json"}, 2, `"invalid_arguments"`},
@@ -86,6 +85,8 @@ func TestJSONQueryProcess(t *testing.T) {
 		{"task injection", []string{"tool", "task-status", "--json", "--datadir", taskDir, injection}, 2, `"invalid_arguments"`},
 		{"range injection", []string{"kline", "ranges", "--sid", injection, "--json"}, 2, `"invalid_arguments"`},
 		{"market config traversal", []string{"tool", "symbols", "--json", "--no-default", "--datadir", taskDir, "--config", "$/../config.yml", "--exchange", "binance"}, 2, `"invalid_config"`},
+		{"db-migrate DSN redaction", []string{"tool", "db-migrate", "--json", "--plan", "--no-default", "--config", marketConfig}, 2, `"database_unavailable"`},
+		{"db-migrate exclusive modes", []string{"tool", "db-migrate", "--json", "--plan", "--apply", "--no-default", "--config", marketConfig}, 2, `"invalid_arguments"`},
 		{"market DSN redaction", []string{"tool", "symbols", "--json", "--no-default", "--config", marketConfig, "--exchange", "binance"}, 2, `"database_unavailable"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -62,6 +62,9 @@ func (s *Store) Atomically(ctx context.Context, fn func(context.Context) error) 
 // schemaVersion is the execution ledger schema this code reads and writes; OpenStore rejects any other version.
 const schemaVersion = 6
 
+// ExecSchemaVersion is the execution store schema version of this build (the `exec_schema` row it reads and writes).
+const ExecSchemaVersion = schemaVersion
+
 const executionSchema = `
 CREATE TABLE IF NOT EXISTS exec_schema(version INTEGER PRIMARY KEY);
 INSERT OR IGNORE INTO exec_schema VALUES(6);

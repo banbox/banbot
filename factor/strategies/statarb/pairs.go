@@ -147,16 +147,22 @@ const (
 	pairsFeaturePrefix = "feat:"
 )
 
-// RegisterPairs registers a statistical-arbitrage strategy in one call. The
-// build function reads params once per run and returns a declarative spec:
+// RegisterPairs registers a statistical-arbitrage strategy in one call. rg is the registry the strategy lives in:
+// a strategy package registers into the process-level default, runner.Default() (the registry every runner.Config
+// without an explicit Registry resolves names from, and the one bot backtest / live use); pass another registry
+// (runner.NewDefaultRegistry()) only to isolate a test, and set it as runner.Config.Registry. The build function
+// reads params once per run and returns a declarative spec:
 //
-//	runner.RegisterPairs("eth-btc", func(p *runner.Params) (runner.PairsSpec, error) {
-//	    return runner.PairsSpec{
-//	        Pairs:  []runner.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
-//	        Window: p.Int("window", 120),
-//	        Band:   stat.BandConfig{Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5), Stop: p.Float("stop", 4)},
-//	    }, p.Err()
-//	})
+//	func init() {
+//	    err := fstatarb.RegisterPairs(runner.Default(), "eth-btc", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+//	        return fstatarb.PairsSpec{
+//	            Pairs:  []fstatarb.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
+//	            Window: p.Int("window", 120),
+//	            Band:   stat.BandConfig{Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5), Stop: p.Float("stop", 4)},
+//	        }, p.Err()
+//	    })
+//	    if err != nil { panic(err) }
+//	}
 //
 // Both legs must be in the run's Tradable universe. Each run gets private
 // state: one SpreadEstimator and one BandTrader/CopulaTrader per pair, so replay

@@ -57,6 +57,7 @@
 | `config/migration.go` | 配置路径规范化与原子写回（`WriteConfigAtomic`，带路径锁、过期字节校验、临时文件 + rename） |
 | `config/migration_unix.go` / `migration_windows.go` | 文件锁（unix 为 `flock`，windows 为 `LockFileEx` 独占锁，锁文件为 `<path>.migration.lock`）、权限保留、目录 fsync 的平台实现 |
 | `config/runtime_config.go` | `(*Config).NormalizeRuntime`（tag 默认值、枚举/范围校验、`NormalizeMarkets`、保证金模式、`NormalizeRunPolicies`；`Spec.ForRuntime` 调用它并把默认值记为 `default` 来源） |
+| `config/issue.go` | 类型化配置问题：`Issue{Code, Field, Message, Severity}`、`IssueList`（一次校验的全部问题）、稳定规则码常量 `Code*`、`NewIssue`（消息经 `RedactText` 遮蔽连接串）、`IssuesOf`（从 `errs.Error` 链取问题）、`IssueOf`（无类型问题时按回退码生成，并用 `Scrub` 与 `Spec.SecretValues()` 抹去凭据）、`invalidf`/`ruleErrorf`（尚无专属码的规则，字段取自消息开头的路径）、`yamlIssue`（YAML 语法错只保留文件名与行号）、`decodeIssues`（mapstructure 类型错）。加载、schema、策略、市场、周期各层的校验函数返回这些类型，`validate-config --json` 与致命错误行据此给出规则码和字段路径 |
 | `config/schema.go` | 结构体 tag 引擎：`schema:"required enum= min= max= default= init hint"` 与 `doc`/`doc_zh`；`KnownKeys`、`collectUnknownKeys`（未知键报错并给出最接近的键，`x-` 前缀根键忽略）、`applyDefaults`、`validateSchema`、`LookupField` |
 | `config/schema_json.go` `config/schema_doc.go` | `JSONSchema()`/`JSONSchemaBytes()`（Web 编辑器与 MCP 的配置 schema，生成 `doc/config.schema.json`）；`ReferenceMarkdown(lang)` 生成 bandoc 配置指南中的键参考表（`<!-- config-reference:begin/end -->` 之间），`schema_docs_test.go` 的过期测试比对它们，`UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 |
 | `config/paths.go` | 目录解析：`ResolveDataDir`（显式 `--datadir` 优先于 `BanDataDir`）、`GetStratDir`；没有无参数据目录读取与包级目录缓存，路径解析用 `Spec.ParsePath` |
@@ -85,6 +86,7 @@
 | `notify/mail/email.go` | `MailSender`（SMTP、附件、multipart）；没有进程级发件人或队列，rpc `Session` 按配置 `mail` 创建 |
 | `fsx/yaml_merge.go` `fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `tools/xlsx.go`） |
 | `cliui/progress.go` `cliui/term.go` | `PrgBar`、`StagedPrg`（分阶段进度）；`ReadInput/ReadConfirm`、`OpenBrowser` |
+| `cliui/progress_sink.go` | `NewProgressSink(w, jsonLines, prefix, now)`：`StagedPrg.AddTrigger` 的回调，文本模式写 `<prefix>: <rate>`，JSON 模式写 `ProgressEvent{schema_version, ts, phase, done, total, pct, message}` 行（`total` 为 `core.StepTotal`，每 200ms 至多一行，末行必写） |
 | `calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
 | `calendar/ohlcv/` | `BuildOHLCV`（按 `Calendar` 把子周期合成粗周期）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用）。这些依赖 banexg 的函数不在纯包 `calendar` 内 |
 | `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession`/`SessionNames` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
@@ -95,6 +97,7 @@
 | `audit/market.go` | `StageRefresh`（候选行与基线行比对，写入 staged 版本记录）、`DetectFlatMarket`（同周期多标的 OHLC 相同且零量的告警） |
 | `audit/README.md` | 审计命令的使用说明与边界（只读，不 apply） |
 | `cmd/orderinspect/main.go` | 一次性排查工具（读取 gob 订单，打印固定下标的订单） |
+| `internal/goroutine/` | 后台 goroutine 唯一启动器（`Go`/`Detached`/`Capture`、`Sink`），见 §7.1 |
 | `internal/lifecycle/` | 机器人生命周期事件日志（`journal.go`，各平台文件锁 `lock_*.go`），见 [05](05_biz_orders_live.md)「实盘停机记录」 |
 | `internal/testenv/klinefx/all.go` | 测试共享的 K 线样本数据（包名 `klinefx`，带键字面量，L8 测试专用，无生产引用） |
 | `internal/testutil/integration.go` | `RequireIntegration(t)` 集成测试跳过门槛 |
@@ -279,6 +282,14 @@ run_policy:
 - `(*State).Close()`：等价于 `Stop()`，不清空 map。
 - 唯一的关停机制是 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等、panic 隔离、Run 之后注册立即执行；第二阶段 join 钩子：`TryAddJoin/AddJoin` 注册、`Join(ctx, drained)` 在 `Run` 之后按 LIFO 执行等待 goroutine 的钩子，期间新注册的钩子并入同一轮排空，`drained`（调度器停止信号）关闭且队列为空才结束，ctx 到期则不再等待 `drained`，错误合并、只执行一次，结束后注册的钩子由调用方决定何时执行；`core.State.TryOnExitWait/JoinExit` 暴露该阶段），由 `core.State` 持有；`Runtime.OnClose`、各组件的停止钩子与进程退出共用它（进程退出走 `runtime.StopAndWaitProcesses` → `Runtime.Close`）。没有进程级的 `ExitCalls`/`StopAll` 全局；`internal/lifecycle` 只是进程转换日志（journal），不是钩子注册表。`sysx.StartCpuProfileScoped` 返回清理函数，由调用方注册到 `OnExit`。
 
+### 7.1 后台 goroutine 启动策略（`internal/goroutine`）
+
+- 非测试代码的 goroutine 一律经 `goroutine.Go(ctx, name, fn)`（受所属运行管辖）或 `goroutine.Detached(name, fn)`（尽力而为/无属主：通知、web 辅助、CLI 小工具）启动；裸 `go` 仅限 `xc7_goroutine_allowlist.txt` 中写明原因的存量（只许减少），由 `TestGoroutineLauncher` 守卫。
+- 启动器 recover panic，用 `banexg/log` 记录 goroutine 名称、panic 值与堆栈，再交给 ctx 上绑定的 `Sink`（`WithSink`/`SinkOf`）；没有 Sink 时只记日志，不吞没也不杀进程。稳态只有 goroutine 自带的一次闭包分配（基准 `BenchmarkGo` 1 alloc/op，裸 `go func` 同为 1），不用于逐 bar 派生。
+- `core.NewState` 把 `State.Fail` 绑成其 ctx 的 Sink：panic 记为 `State.Fault()`（首个错误胜出）并取消运行时 ctx。实盘/模拟盘由持有该 ctx 的机器人循环（`entry.hubRobotRuntimeError`）走既有有序停止并返回该错误，状态落盘后进程非零退出（先持久化再发送，重启安全）；回测的 `BackTest.RunContext` 在循环后与收尾前检查 `Fault`，以 `ErrRunTime` 返回。`entry.runLive` 另在 run 级 ctx 上绑定 Sink（`bindRunFault`），覆盖不属于任何 Runtime 的 goroutine（行情、Hub、spider），取消 run 并把 panic 并入结果。
+- 汇合型 fork-join 工作者用 `goroutine.Capture(name, &err)` 把 panic 变成汇合方返回的错误（`colls.ParallelRun`、`factor/runner.RunMany`、`lab/afml.DispatchReduce`）；逐 bar 账户扇出（`biz/trader.fanOut.recoverFail`）同理，保持裸 `go` 以免每 bar 多一次闭包分配。
+- 回调租约里恢复策略 panic 的 recover（策略/脚本回调、通知逐条保护）语义不同，保留。
+
 ### 8. 审计（只读）
 
 `cli/tool/audit.go` 注册 `banbot tool data-audit` 子命令，调用：
@@ -341,6 +352,56 @@ run_policy:
 | 16 | 策略 API：`btime.BarInUTCWindow`、`btime.BarTouchesUTCWeekdays`（bar 重叠的时段与星期过滤）；回测行为同 15 |
 | 17 | 回放边界与记账：已存资金费止于 `TimeRange.EndMS`，报告 K 线曲线不读窗口之后；入场同 bar 的保护触发按整根 bar 计时；订单拆分不再留下带未实现盈亏的零成交余量；`run_policy[].min_tf_score` 覆盖 `TradeStrat.MinTfScore`（0 保持固定宇宙完整）；`detail.json` 的 `fundShortage` 记录被拒/缩减的入场与失败的保证金追加 |
 | 18 | 带日期的交易规则：回测按 bar 时间所处的规则版本检查与定量（库内品种版本）；早于最早版本的时间遵循 `bt_rules_before_first`（默认 relaxed：保留 tick/step 取整，`min_qty`/`min_notional` 去除或降至 `bt_rules_floor_qty`/`_notional`） |
+
+### 旧引擎等价（`bt_compat`）
+
+目标：让新构建在需要时复现 v0.9.x 时序引擎的回测结果。所有“只为对比旧结果”的开关归在这一组，其余 `bt_*` 键是新能力，不改变旧语义。组由一个预设键加五个单项键构成；预设 `bt_compat: v0.9` 等于把下表每一项都打开，**显式设置的单项键优先于预设**（`config/accessors.go`：`LegacyIntrabar`/`LegacyOrderMetrics`/`LegacyApproxFunding`/`BarOrderSymbol`/`FreshEquity`，调用点不再直接读字段）。平铺的旧键保留，因为 bansite 的已存配置使用它们；`config.ParseStored` 照常读取，无需映射。
+
+| 单项键 | 预设 v0.9 取值 | 恢复的旧行为 | 引入级别 |
+|---|---|---|---|
+| `bt_legacy_intrabar` | true | 旧版 bar 内价格路径：`SimMarketPrice/Rate`、止损入场触发、`OHLCProfile` 的切分（`execution/sim/ohlc_profile.go`）；仅回测生效，实盘/模拟盘不变 | 旧引擎路径，不属于级别体系 |
+| `bt_legacy_order_metrics` | true | 旧版订单回撤/最大浮盈统计（`ormo` `LegacyOrderMetrics`）；只在严格历史回放（`bt_strict` + `historical_coverage`，`StrictHistoricalReplay`）下生效 | 同上 |
+| `bt_legacy_approx_funding` | true | `bt_funding_apr` 仅多头单边计费（空头不付不收） | 15 |
+| `bt_bar_order` | `symbol` | 同一 bar 到期的品种按品种升序（旧顺序），而不是 hash(bar 时间, 品种, `bt_bar_order_seed`)；回放堆（`data/replay/driver_hist.go`）、批量任务排序与再平衡优先级（`strat/engine/batch_*.go`）三处一致。取值 `hash`（默认）/`symbol` | 6 |
+| `bt_fresh_equity` | false | 权益曲线/日权益/回撤/夏普/Ulcer 用钱包缓存的 UnrealizedPOL；破产检查不受影响，仍用新鲜权益 | 12 |
+| `bt_legacy_wallet_price` | 无 | 已无任何读取点（钱包估值不再依赖它）；字段仍被接受，使含该键的已存配置可读，不再有任何效果 | — |
+
+`bt_bar_order_seed` 不是旧引擎开关：它是 hash 顺序的盐（默认 0）。旧引擎没有 hash 顺序，等价运行用 `bt_bar_order: symbol`，此时盐不起作用。`bt_strict`、`bt_no_kline_download`、`historical_coverage` 控制重放覆盖而不改变撮合结果；`bt_legacy_order_metrics` 需要它们同时打开。
+
+每个 BtFeatureLevel 对旧结果的影响与恢复方式（级别 → 与 v0.9.x 的差异 → 恢复手段）：
+
+| 级别 | 对 v0.9.x 结果的影响 | 恢复手段 |
+|---|---|---|
+| 1 | 新增 `bt_slippage_bps`/`bt_funding_apr`/`bt_gap_bars`/退市退出，默认全关 | 不设置即与旧版相同；回测结束时的退市退出无开关 |
+| 2 | 退市/空洞成交价、回测内退市扫描、因子 PIT 宇宙 | 无开关（旧版此处失败或无定义） |
+| 3 | 空洞/退市退出价与 `bt_delist_penalty_bps`（默认 0）；`BTResult` 新增字段 | 退出价规则无开关；惩罚默认关 |
+| 4 | 因子 `manifest.costs.funding_apr`；生命周期策略未上市剔除 | 因子引擎新能力，旧版无对应 |
+| 5 | 有序回测：map/集合遍历用稳定键序 | 无开关；旧版顺序随机，无法复现 |
+| 6 | 同 bar 品种优先级由品种升序变为 hash | `bt_bar_order: symbol` |
+| 7 | `bt_no_kline_download` 不依赖 `bt_strict` | 与结果无关（只影响是否下载） |
+| 8–9、11、14 | 因子/统计套利 PIT、不可用品种剔除、聚合周期 | 因子引擎新能力，旧版无对应 |
+| 10 | 账户爆仓以退出码 0 结束并把权益记为 0 | 无开关；`charge_on_bomb: true` 的重置语义不变 |
+| 12 | 破产检查（`equity_depleted`）与新鲜权益曲线 | 曲线：`bt_fresh_equity: false`；破产检查无开关 |
+| 13 | 因子/统计套利资金费按净多头名义额 | 因子引擎，无开关 |
+| 15 | 时序 `bt_funding_apr` 双边对称；`RefineTF` 默认值与因果 `refine_tf` 补单 | 资金费：`bt_legacy_approx_funding`；`refine_tf` 补单无开关 |
+| 16 | `btime` 时段/星期过滤（仅策略 API） | 不影响结果 |
+| 17 | 已存资金费止于 `TimeRange.EndMS`、报告曲线不读窗口后 K 线、入场同 bar 保护触发按整根 bar、零成交余量修复、`min_tf_score` 覆盖 | 无开关（均为修正） |
+| 18 | 带日期的交易规则：回测按 bar 时间所在版本检查与定量；早于最早版本按 `bt_rules_before_first` | 近似旧行为：`bt_rules_before_first: earliest`（沿用最早已存版本；旧版用当时唯一的规则） |
+
+“等价”只承诺上表有开关的差异；无开关的行（5、10、17 等）要么不属于 v0.9 的结果路径，要么是修正，新旧结果可能因此不同。回归保护：`config/bt_compat_test.go`（预设与单项键等价、显式单项优先）、`data/replay/provider_test.go:TestRunHistFeedersBarOrderSymbolCompat`（回放顺序）、`biz/trader/bt_compat_test.go`（预设恢复 bar 内价格与单边资金费，且不设预设时是当前引擎）。
+
+### 历史结果文件兼容
+
+新构建读取旧引擎（v0.9.x 起，gob 形态自 v0.3.8 不变）写出的结果文件；夹具来自 v0.9.7 的真实回测输出（212 笔永续合约订单，时序引擎）：
+
+| 文件 | 读取入口 | 夹具与测试 | 覆盖 |
+|---|---|---|---|
+| `orders.gob` | `ormo.LoadOrdersGob` | `orm/ormo/testdata/v0.9.7/orders.gob`，`TestLoadOrdersGobV097Fixture`；`TestLoadOrdersGobV038Shape` 用 v0.3.8 的字段集（无 `OCOGroup`）现场编码 | 全部导出字段：`IOrder`（ID…Profit、`Info` 文本）、`Enter`/`Exit`（`ExOrder`）、`Info` 映射（`LegalCost`/`funding`）、`Dirty*` 标志（gob 会写出 json 为 `-` 的导出字段，读取方忽略）；未导出的 `idKey`/`state`/`infoHook`/`ledger` 不在文件里，`Key()` 由导出字段重建、`Info` 由 `IOrder.Info` 文本重建；v0.9.7 订单无 `Ledger()`；读后可 `Clone`、重写再读 |
+| `detail.json` | `opt.ParseBtResult` | `opt/testdata/v0.9.7/detail.json`，`TestParseBtResultV097Detail` | 指标（利润、手续费、回撤、夏普/索提诺/Ulcer）、计数与时间范围、`plots`、分组（pair/date/enter/exit/profit）、`dailyEquity`、`tfHits`；新版新增键（`liquidated*`、`fundShortage` 等）在旧文件上为零值 |
+| 配置快照 | `config.ParseStored`（宽松） | `config/testdata/v0.5.7.yml`（`TestParseStoredV057Template`；严格加载拒绝它，见 `TestShallow*`）、`config/testdata/v0.9.7_factor.yml`（`TestParseStoredV097Snapshot`）、`config/bt_compat_test.go` | 单场所 `exchange` 块、嵌套凭证、未知/已删除键、枚举越界以警告返回而不失败；`bt_legacy_*`（含无效果的 `bt_legacy_wallet_price`）、`bt_fresh_equity`、`bt_bar_order_seed`、`bt_compat`、`bt_bar_order` 全部可读；结构性错误（策略、预算、YAML 形态）仍报错 |
+| `engine_report.json` | 无 | — | 由 bansite 把因子/统计套利的 `run.json` 转换后写出，banbot 既不写也不读；banbot 一侧的来源是 `run.json`（`web/workspace/report.DecodeUnified`），其格式见 02 文档 |
+
+`DumpOrdersGobItems` 当前写出的字段集与 v0.3.8 相同，只多 `OCOGroup`；新增导出字段必须保持“旧读者忽略、旧文件零值”（gob 按字段名匹配），删除或改名导出字段会破坏旧文件的读取，须同时更新上述测试。
 
 ### 外部依赖
 

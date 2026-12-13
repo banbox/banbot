@@ -863,12 +863,33 @@
       ],
       "description": "Currency the account is denominated in; derived from the markets quote when all agree."
     },
+    "bt_bar_order": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Order of symbols due on the same bar: hash (default, neutral priority hash with bt_bar_order_seed) or symbol (ascending, the pre-level-6 order).",
+      "enum": [
+        "hash",
+        "symbol"
+      ]
+    },
     "bt_bar_order_seed": {
       "type": [
         "integer",
         "null"
       ],
       "description": "Salt of the neutral per-bar symbol priority hash used when several symbols are due on the same bar."
+    },
+    "bt_compat": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Old-engine equivalence preset: v0.9 switches on bt_legacy_intrabar, bt_legacy_order_metrics, bt_legacy_approx_funding, bt_bar_order=symbol and bt_fresh_equity=false unless the key is set explicitly.",
+      "enum": [
+        "v0.9"
+      ]
     },
     "bt_delist_penalty_bps": {
       "type": [
@@ -968,7 +989,7 @@
         "boolean",
         "null"
       ],
-      "description": "Keep the legacy margin valuation time when comparing with historical results."
+      "description": "Accepted for stored configs; it has no effect (wallet valuation no longer depends on it)."
     },
     "bt_net_cost": {
       "type": [
@@ -1145,6 +1166,13 @@
           ],
           "description": "Maximum pooled connections.",
           "minimum": 0
+        },
+        "migrate": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan)."
         },
         "qdb_max_mem_mb": {
           "type": [

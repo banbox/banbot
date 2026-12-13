@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -131,7 +132,7 @@ func (p *LiveProvider) startIngress() *ingressRing {
 	r.startOnce.Do(func() {
 		for _, w := range r.workers {
 			r.wg.Add(1)
-			go p.runIngress(r, w)
+			goroutine.Go(p.Deps.Context(), "live.LiveProvider.startIngress", func() { p.runIngress(r, w) })
 		}
 	})
 	return r

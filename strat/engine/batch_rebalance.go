@@ -140,7 +140,7 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 		return rb.res
 	}
 	rb.equity = equity
-	rb.barMS, rb.seed = batchJobsBarMSAndSeed(jobs)
+	rb.barMS, rb.seed, rb.symbolOrder = batchJobsBarMSAndSeed(jobs)
 
 	// Pass 1: full closes, opposite-side reversal closes, and same-side partial reductions.
 	seen := make(map[int32]struct{}, len(jobs))
@@ -160,15 +160,17 @@ func RebalanceBatchWeights(jobs []*strat.StratJob, targetWeights map[int32]float
 
 // rebalancer carries the state shared by the two RebalanceBatchWeights passes.
 type rebalancer struct {
-	opts    BatchRebalanceOpts
-	tag     string
-	drift   float64
-	scale   float64
-	equity  float64
-	barMS   int64
-	seed    uint64
-	res     BatchRebalanceResult
-	pending []pendingBatchOpen
+	opts   BatchRebalanceOpts
+	tag    string
+	drift  float64
+	scale  float64
+	equity float64
+	barMS  int64
+	seed   uint64
+	// symbolOrder: bt_bar_order symbol, no hash priority (ties fall to the symbol)
+	symbolOrder bool
+	res         BatchRebalanceResult
+	pending     []pendingBatchOpen
 }
 
 func normalizeRebalanceDrift(drift float64) float64 {
@@ -235,7 +237,7 @@ func (rb *rebalancer) pass1(job *strat.StratJob, targetW float64) {
 	}
 	wantShort := targetW < 0
 	var prio uint64
-	if rb.barMS > 0 {
+	if rb.barMS > 0 && !rb.symbolOrder {
 		prio = BarPriority(rb.barMS, sym, rb.seed)
 	}
 	// signed weights of the target-side and opposite legs: long > 0, short < 0
@@ -516,9 +518,10 @@ func jobCurrentNATR(env *ta.BarEnv, atrPeriod int) float64 {
 	return vals[len(vals)-1]
 }
 
-func batchJobsBarMSAndSeed(jobs []*strat.StratJob) (int64, uint64) {
+func batchJobsBarMSAndSeed(jobs []*strat.StratJob) (int64, uint64, bool) {
 	var barMS int64
 	var seed uint64
+	var symbolOrder bool
 	var resolvedSeed bool
 	for _, job := range jobs {
 		if job == nil {
@@ -536,12 +539,12 @@ func batchJobsBarMSAndSeed(jobs []*strat.StratJob) (int64, uint64) {
 		}
 		if !resolvedSeed && job.Strat != nil {
 			if cfg := job.Strat.RuntimeConfigFor(job); cfg != nil {
-				seed = cfg.BTBarOrderSeed
+				seed, symbolOrder = cfg.BTBarOrderSeed, cfg.BarOrderSymbol()
 				resolvedSeed = true
 			}
 		}
 	}
-	return barMS, seed
+	return barMS, seed, symbolOrder
 }
 
 func jobMarkPrice(job *strat.StratJob) float64 {

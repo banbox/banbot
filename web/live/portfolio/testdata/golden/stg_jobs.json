@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "jobs": [
+    {
+      "pair": "BTC/USDT",
+      "strategy": "demo",
+      "tf": "1h",
+      "price": 100.5,
+      "odNum": 1,
+      "lastBarMS": 1700000000000
+    }
+  ],
+  "strats": {
+    "demo": 3
+  }
+}

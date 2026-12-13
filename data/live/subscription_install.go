@@ -3,11 +3,13 @@ package live
 import (
 	"context"
 	"fmt"
+
 	"slices"
 	"sync"
 
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -445,7 +447,7 @@ func (s *SubscriptionInstallation) addManaged(group *liveSourceGroup, handle Liv
 	}
 	if reporter, ok := handle.(LiveSourceErrors); ok && reporter.Errors() != nil {
 		s.producers.Add(1)
-		go func() {
+		goroutine.Go(group.ctx, "live.SubscriptionInstallation.addManaged", func() {
 			defer s.producers.Done()
 			select {
 			case <-group.ctx.Done():
@@ -455,7 +457,7 @@ func (s *SubscriptionInstallation) addManaged(group *liveSourceGroup, handle Liv
 					s.reportGroup(group, err)
 				}
 			}
-		}()
+		})
 	}
 }
 

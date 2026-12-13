@@ -234,6 +234,7 @@ database:  # Database configuration, supports QuestDB and TimescaleDB
   retention: all
   max_pool_size: 50
   auto_create: true  # Whether to initialize/upgrade the banbot schema after connecting
+  migrate: false  # true allows upgrade steps that delete or rename data; see `banbot tool db-migrate --plan`
   db_type: questdb  # questdb or timescale
   # sid_registry_url: postgresql://...  # QuestDB multi-writer only: PostgreSQL registry used to allocate SIDs
   url: postgresql://admin:quest@127.0.0.1:8812/qdb?sslmode=disable
@@ -774,9 +775,11 @@ The tables below are generated from the configuration struct tags (`config/types
 | `open_vol_rate` | number | 1 | >= 0 | Maximum order quantity as a multiple of the average candle volume when no quantity is given. |
 | `min_open_rate` | number | 0.5 | >= 0 | An order is allowed when balance / stake amount is at least this ratio. |
 | `bt_net_cost` | number | 15 | >= 0 | Backtest order latency in seconds, usable to simulate slippage. |
+| `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 switches on bt_legacy_intrabar, bt_legacy_order_metrics, bt_legacy_approx_funding, bt_bar_order=symbol and bt_fresh_equity=false unless the key is set explicitly. |
+| `bt_bar_order` | string |  | `hash` / `symbol` | Order of symbols due on the same bar: hash (default, neutral priority hash with bt_bar_order_seed) or symbol (ascending, the pre-level-6 order). |
 | `bt_legacy_intrabar` | bool |  |  | Keep the legacy intra-bar price path when comparing with historical results. |
 | `bt_legacy_order_metrics` | bool |  |  | Keep the legacy order drawdown statistics when comparing with historical results. |
-| `bt_legacy_wallet_price` | bool |  |  | Keep the legacy margin valuation time when comparing with historical results. |
+| `bt_legacy_wallet_price` | bool |  |  | Accepted for stored configs; it has no effect (wallet valuation no longer depends on it). |
 | `bt_no_kline_download` | bool |  |  | Backtest: forbid implicit kline downloads; strict historical replay additionally needs historical_coverage. |
 | `bt_strict` | bool |  |  | Strict backtest mode (replay coverage / compatible wallet semantics). |
 | `bt_record_signals` | bool |  |  | Backtest: record every strategy signal in the report. |
@@ -899,6 +902,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `retention` | string |  |  | Data retention period. |
 | `max_pool_size` | integer |  | >= 0 | Maximum pooled connections. |
 | `auto_create` | bool |  |  | Create the database/schema when missing. |
+| `migrate` | bool |  |  | Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan). |
 | `db_type` | string |  | `questdb` / `timescale` | questdb or timescale; auto-detected when empty. |
 | `sid_registry_url` | string |  |  | PostgreSQL registry for QuestDB multi-writer SID allocation. |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB memory usage ratio (0..1), default 0.3. |

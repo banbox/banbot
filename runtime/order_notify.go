@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"sync"
 	"time"
 
 	ords "github.com/banbox/banbot/biz/orders"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rpc"
@@ -42,7 +44,7 @@ type Notifier struct {
 
 func newNotifier(prepare func() error, send func(map[string]interface{}), logger func() *zap.Logger) *Notifier {
 	n := &Notifier{send: send, prepare: prepare, logger: logger, queue: make(chan notifyItem, notifyQueueSize), stop: make(chan struct{}), done: make(chan struct{})}
-	go n.run()
+	goroutine.Detached("runtime.newNotifier", func() { n.run() })
 	return n
 }
 

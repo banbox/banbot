@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+
 	"os"
 	"regexp"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/sysx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -134,14 +136,14 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 
 	owner := res.lifecycleOwner()
 	if owner != nil && owner.startTask() {
-		go func() {
+		goroutine.Detached("rpc.initDashBot", func() {
 			defer owner.doneTask()
 			err := ioClient.RunForever()
 			if err != nil {
 				log.Warn("read client fail", zap.String("remote", ioClient.GetRemote()),
 					zap.String("error", err.Message()))
 			}
-		}()
+		})
 	}
 	return ioClient.WriteMsg(&banio.IOMsg{
 		Action:    "init",
@@ -261,19 +263,14 @@ func (t *Telegram) setupCommandHandlers() {
 			return
 		}
 	}
-	go func() {
+	goroutine.Detached("rpc.Telegram.setupCommandHandlers", func() {
 		if owner != nil {
 			defer owner.doneTask()
 		}
 		log.Info("Starting Telegram bot command listener", zap.Int64("chat_id", t.chatID()))
-		defer func() {
-			if r := recover(); r != nil {
-				log.Error("Telegram bot panic", zap.Any("panic", r))
-			}
-		}()
 		t.bot.Start(t.telegramContext())
 		log.Info("Telegram bot stopped")
-	}()
+	})
 }
 
 func (t *Telegram) routeUpdate(ctx context.Context, b *bot.Bot, update *models.Update) {

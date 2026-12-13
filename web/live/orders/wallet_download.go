@@ -8,11 +8,12 @@ import (
 	"github.com/banbox/banbot/core"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/web/live/common"
+	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/banbox/banexg/errs"
 )
 
 // refreshWalletCore re-reads the balances of an account from the exchange.
-func (h *Orders) refreshWalletCore(ctx context.Context, account string) (map[string]any, error) {
+func (h *Orders) refreshWalletCore(ctx context.Context, account string) (*portfolio.BalancePayload, error) {
 	if _, _, backed, _ := h.ExecutionAccount(account); backed {
 		return h.ReadBalance(ctx, account)
 	}

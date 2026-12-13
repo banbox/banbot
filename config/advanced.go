@@ -200,10 +200,10 @@ func validateAdvanced(path string, fields map[string]any) error {
 	for key, value := range fields {
 		field := path + "." + key
 		if !slices.Contains(section.Keys, key) {
-			return fmt.Errorf("%s: unknown advanced field", field)
+			return ruleErrorf(CodeAdvancedUnknownField, "%s: unknown advanced field", field)
 		}
 		if value == nil {
-			return fmt.Errorf("%s cannot be null", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s cannot be null", field)
 		}
 		rule := rules[key]
 		if key == "mode" {
@@ -222,7 +222,7 @@ func validateAdvanced(path string, fields map[string]any) error {
 				for account, item := range nested {
 					overrides, ok := item.(map[string]any)
 					if !ok {
-						return fmt.Errorf("%s.%s must be a mapping", field, account)
+						return ruleErrorf(CodeAdvancedInvalid, "%s.%s must be a mapping", field, account)
 					}
 					if err := validateAdvanced(field+"."+account, overrides); err != nil {
 						return err
@@ -236,7 +236,7 @@ func validateAdvanced(path string, fields map[string]any) error {
 			for i, item := range list {
 				nested, ok := item.(map[string]any)
 				if !ok {
-					return fmt.Errorf("%s[%d] must be a mapping", field, i)
+					return ruleErrorf(CodeAdvancedInvalid, "%s[%d] must be a mapping", field, i)
 				}
 				if err := validateAdvanced(fmt.Sprintf("%s[%d]", field, i), nested); err != nil {
 					return err
@@ -251,22 +251,22 @@ func validateAdvanced(path string, fields map[string]any) error {
 func (r advRule) check(key, field string, value any) error {
 	switch r.Kind {
 	case advRemoved:
-		return fmt.Errorf(r.Msg, field)
+		return ruleErrorf(CodeAdvancedInvalid, r.Msg, field)
 	case advString:
 		if text, ok := value.(string); !ok || strings.TrimSpace(text) == "" {
-			return fmt.Errorf("%s must be a nonempty string", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a nonempty string", field)
 		}
 	case advEnum:
 		return r.checkEnum(key, field, value)
 	case advPosInt:
 		if !nonnegativeInteger(value) || numeric(value) <= 0 {
-			return fmt.Errorf("%s must be a positive integer", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a positive integer", field)
 		}
 	case advNonNeg:
 		return checkNonNegInt(key, field, value)
 	case advIntRange:
 		if !signedIntegerInRange(value, *r.Lo, *r.Hi) {
-			return fmt.Errorf("%s must be an integer in [%v, %v]", field, *r.Lo, *r.Hi)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be an integer in [%v, %v]", field, *r.Lo, *r.Hi)
 		}
 	case advNumber:
 		return r.checkNumber(key, field, value)
@@ -274,21 +274,21 @@ func (r advRule) check(key, field string, value any) error {
 		return checkDecimal(field, value)
 	case advBool:
 		if _, ok := value.(bool); !ok {
-			return fmt.Errorf("%s must be a boolean", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a boolean", field)
 		}
 	case advList:
 		if reflect.TypeOf(value).Kind() != reflect.Slice {
-			return fmt.Errorf("%s must be a list", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a list", field)
 		}
 	case advStrList:
 		return checkStringList(key, field, value)
 	case advMap:
 		if reflect.TypeOf(value).Kind() != reflect.Map {
-			return fmt.Errorf("%s must be a mapping", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a mapping", field)
 		}
 	case advDuration:
 		if _, err := ParseDurationOverride(value); err != nil {
-			return fmt.Errorf("%s: %w", field, err)
+			return ruleErrorf(CodeAdvancedInvalid, "%s: %w", field, err)
 		}
 	}
 	return nil
@@ -301,21 +301,21 @@ func (r advRule) checkEnum(key, field string, value any) error {
 	}
 	if !ok || !slices.Contains(r.Enum, text) {
 		if strings.Count(r.Msg, "%") == 1 {
-			return fmt.Errorf(r.Msg, field)
+			return ruleErrorf(CodeAdvancedInvalid, r.Msg, field)
 		}
-		return fmt.Errorf(r.Msg, field, value)
+		return ruleErrorf(CodeAdvancedInvalid, r.Msg, field, value)
 	}
 	return nil
 }
 
 func checkNonNegInt(key, field string, value any) error {
 	if !nonnegativeInteger(value) {
-		return fmt.Errorf("%s must be a nonnegative integer", field)
+		return ruleErrorf(CodeAdvancedInvalid, "%s must be a nonnegative integer", field)
 	}
 	if key == "page_bytes" {
 		item := reflect.ValueOf(value)
 		if item.Kind() >= reflect.Uint && item.Kind() <= reflect.Uint64 && item.Uint() > math.MaxInt64 {
-			return fmt.Errorf("%s exceeds int64", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s exceeds int64", field)
 		}
 	}
 	return nil
@@ -325,24 +325,24 @@ func checkDecimal(field string, value any) error {
 	switch value.(type) {
 	case string, int, int64, uint64, float64:
 	default:
-		return fmt.Errorf("%s must be a decimal", field)
+		return ruleErrorf(CodeAdvancedInvalid, "%s must be a decimal", field)
 	}
 	number, err := decimal.NewFromString(fmt.Sprint(value))
 	if err != nil || number.IsNegative() {
-		return fmt.Errorf("%s must be a nonnegative decimal", field)
+		return ruleErrorf(CodeAdvancedInvalid, "%s must be a nonnegative decimal", field)
 	}
 	return nil
 }
 
 func checkStringList(key, field string, value any) error {
 	if reflect.TypeOf(value).Kind() != reflect.Slice {
-		return fmt.Errorf("%s must be a list", field)
+		return ruleErrorf(CodeAdvancedInvalid, "%s must be a list", field)
 	}
 	list := reflect.ValueOf(value)
 	for i := 0; i < list.Len(); i++ {
 		text, ok := list.Index(i).Interface().(string)
 		if !ok || (key == "always_include" && strings.TrimSpace(text) == "") || text == "" {
-			return fmt.Errorf("%s[%d] must be a nonempty string", field, i)
+			return ruleErrorf(CodeAdvancedInvalid, "%s[%d] must be a nonempty string", field, i)
 		}
 	}
 	return nil
@@ -353,30 +353,30 @@ func (r advRule) checkNumber(key, field string, value any) error {
 	switch key {
 	case "shrinkage":
 		if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number > 1 {
-			return fmt.Errorf("%s must be a finite number in [0, 1]", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a finite number in [0, 1]", field)
 		}
 	case "risk_aversion":
 		if math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
-			return fmt.Errorf("%s must be a finite positive number", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a finite positive number", field)
 		}
 	case "drift_threshold", "stop_loss_pct", "trailing_stop_pct":
 		if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number >= 1 {
-			return fmt.Errorf("%s must be a finite number in [0, 1)", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a finite number in [0, 1)", field)
 		}
 	case "long_min_score", "short_max_score":
 		if math.IsNaN(number) || math.IsInf(number, 0) {
-			return fmt.Errorf("%s must be a finite number", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a finite number", field)
 		}
 	case "pit_min_universe_ratio", "pit_delist_penalty_bps":
 		if math.IsNaN(number) || math.IsInf(number, 0) {
-			return fmt.Errorf("%s must be a finite number", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a finite number", field)
 		}
 		if key == "pit_min_universe_ratio" && number > 1 {
-			return fmt.Errorf("%s must be <= 1", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be <= 1", field)
 		}
 	default:
 		if math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
-			return fmt.Errorf("%s must be a finite nonnegative number", field)
+			return ruleErrorf(CodeAdvancedInvalid, "%s must be a finite nonnegative number", field)
 		}
 	}
 	return nil

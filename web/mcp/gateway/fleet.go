@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 )
@@ -134,7 +136,7 @@ func (g *Gateway) fanOut(ctx context.Context, subset []string, fn func(context.C
 	var wg sync.WaitGroup
 	for i, j := range jobs {
 		wg.Add(1)
-		go func() {
+		goroutine.Go(ctx, "gateway.Gateway.fanOut", func() {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -175,7 +177,7 @@ func (g *Gateway) fanOut(ctx context.Context, subset []string, fn func(context.C
 				}
 			}
 			items[i] = item
-		}()
+		})
 	}
 	wg.Wait()
 	result := fleetResult{Nodes: items}

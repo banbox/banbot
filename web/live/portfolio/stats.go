@@ -21,7 +21,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/live/common"
-	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -70,8 +69,8 @@ func (h *Portfolio) SyncWallet(wallet *acct.VenueBalances, force bool) error {
 
 // walletItems are the balance items of a real account: the venue's per-coin balance report (a simulated
 // account answers from its ledger instead, see walletBalance).
-func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []map[string]interface{} {
-	items := make([]map[string]interface{}, 0)
+func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []BalanceItem {
+	items := make([]BalanceItem, 0)
 	for coin, item := range wallet.Items {
 		total := item.Total(true)
 		totalFiat := float64(0)
@@ -81,13 +80,13 @@ func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []map[string]interfa
 				totalFiat = total * price
 			}
 		}
-		items = append(items, map[string]interface{}{
-			"symbol":     coin,
-			"total":      total,
-			"upol":       item.UnrealizedPOL,
-			"free":       item.Available,
-			"used":       item.Used(),
-			"total_fiat": totalFiat,
+		items = append(items, BalanceItem{
+			Symbol:    coin,
+			Total:     total,
+			Upol:      item.UnrealizedPOL,
+			Free:      item.Available,
+			Used:      item.Used(),
+			TotalFiat: totalFiat,
 		})
 	}
 	return items
@@ -95,11 +94,12 @@ func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []map[string]interfa
 
 // todayStats are the counts and base-currency profit of today's open and closed bot orders.
 type todayStats struct {
-	Running    bool    `json:"running"`
-	DayDoneNum int     `json:"dayDoneNum"`
-	DayDonePft float64 `json:"dayDonePft"`
-	DayOpenNum int     `json:"dayOpenNum"`
-	DayOpenPft float64 `json:"dayOpenPft"`
+	SchemaVersion int     `json:"schema_version"`
+	Running       bool    `json:"running"`
+	DayDoneNum    int     `json:"dayDoneNum"`
+	DayDonePft    float64 `json:"dayDonePft"`
+	DayOpenNum    int     `json:"dayOpenNum"`
+	DayOpenPft    float64 `json:"dayOpenPft"`
 	// FxUnavailable lists currencies without a rate; their profit is not in the sums.
 	FxUnavailable []string `json:"fxUnavailable,omitempty"`
 }
@@ -150,7 +150,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 		fxMissing = common.AddMissingCurrencies(fxMissing, doneMissing...)
 		dayDoneNum = len(today)
 	}
-	res := &todayStats{Running: taskId > 0, DayDoneNum: dayDoneNum, DayDonePft: dayDonePft, DayOpenNum: dayOpenNum, DayOpenPft: dayOpenPft}
+	res := &todayStats{SchemaVersion: common.SchemaTodayStats, Running: taskId > 0, DayDoneNum: dayDoneNum, DayDonePft: dayDonePft, DayOpenNum: dayOpenNum, DayOpenPft: dayOpenPft}
 	// profits are in the base currency; these currencies have no rate and are not in the sums
 	res.FxUnavailable = fxMissing
 	return res, nil
@@ -158,6 +158,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 
 // accountStatistics is the whole-history statistics of the bot orders of an account.
 type accountStatistics struct {
+	SchemaVersion     int              `json:"schema_version"`
 	FxUnavailable     []string         `json:"fxUnavailable,omitempty"`
 	DoneProfitMean    float64          `json:"doneProfitMean"`
 	DoneProfitPctMean float64          `json:"doneProfitPctMean"`
@@ -308,6 +309,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	}
 	fxUnavailable := common.AddMissingCurrencies(nil, fxMissing...)
 	return &accountStatistics{
+		SchemaVersion:     common.SchemaStatistics,
 		FxUnavailable:     fxUnavailable,
 		DoneProfitMean:    doneProfitMean,
 		DoneProfitPctMean: doneProfitRateSum / float64(max(1, doneNum)) * 100,
@@ -347,7 +349,8 @@ type taskPairsArgs struct {
 }
 
 type taskPairsOut struct {
-	Pairs any `json:"pairs"`
+	SchemaVersion int      `json:"schema_version"`
+	Pairs         []string `json:"pairs"`
 }
 
 func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPairsArgs) (*taskPairsOut, error) {
@@ -368,7 +371,7 @@ func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPair
 	if pairsErr != nil {
 		return nil, pairsErr
 	}
-	return &taskPairsOut{Pairs: pairs}, nil
+	return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs}, nil
 }
 
 type GroupItem struct {
@@ -460,14 +463,25 @@ func (h *Portfolio) groupStaWindow(data groupStatsIn) (startMS, endMS int64, err
 	return startMS, endMS, nil
 }
 
-func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStatsIn) (op.Page[*GroupSta], error) {
+// GroupStaPage is the reply of GET /group_sta: the groups with their sampled order series. It has the shape of
+// op.Page (items, next_cursor) plus the schema version; the list is never paged.
+type GroupStaPage struct {
+	SchemaVersion int         `json:"schema_version"`
+	Items         []*GroupSta `json:"items"`
+	NextCursor    string      `json:"next_cursor,omitempty"`
+}
+
+// Next implements op.Cursorer.
+func (p GroupStaPage) Next() string { return p.NextCursor }
+
+func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStatsIn) (*GroupStaPage, error) {
 	startMS, endMS, windowErr := h.groupStaWindow(data)
 	if windowErr != nil {
-		return op.Page[*GroupSta]{}, windowErr
+		return nil, windowErr
 	}
 	sess, conn, err := h.OrderConn(false)
 	if err != nil {
-		return op.Page[*GroupSta]{}, err
+		return nil, err
 	}
 	defer conn.Close()
 	taskId := h.TaskID(acc)
@@ -485,7 +499,7 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 		ExitTag:     data.ExitTag,
 	})
 	if err != nil {
-		return op.Page[*GroupSta]{}, err
+		return nil, err
 	}
 	groups := groupOrders(orders, func(od *ormo.InOutOrder) string {
 		if data.GroupBy == "strategy" {
@@ -507,5 +521,5 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 			MaxTime:   maxTime,
 		})
 	}
-	return op.Page[*GroupSta]{Items: staList}, nil
+	return &GroupStaPage{SchemaVersion: common.SchemaGroupStats, Items: staList}, nil
 }

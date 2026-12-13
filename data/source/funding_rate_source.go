@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"fmt"
+
 	"math"
 	"sort"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	utils2 "github.com/banbox/banexg/utils"
@@ -294,7 +296,7 @@ func (s *FundingRateDataSource) SubscribeLive(ctx context.Context, subs []*orm.S
 	for _, sub := range cloned {
 		lastEndBySID[sub.Ins.ID] = nowMS - nominalMS
 	}
-	go func() {
+	goroutine.Go(ctx, "source.FundingRateDataSource.SubscribeLive", func() {
 		ticker := time.NewTicker(fundingRateLivePollInterval)
 		defer ticker.Stop()
 		for {
@@ -333,6 +335,6 @@ func (s *FundingRateDataSource) SubscribeLive(ctx context.Context, subs []*orm.S
 				}
 			}
 		}
-	}()
+	})
 	return nil
 }

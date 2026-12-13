@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"io"
 	"os"
 	"os/signal"
@@ -29,6 +30,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/internal/goroutine"
 	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
 	"github.com/banbox/banbot/web"
 	"github.com/banbox/banexg/errs"
@@ -48,9 +50,14 @@ func (a *App) RunCmd() {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if badParam, ok := config.AsBadParamError(recovered); ok {
-				writeCommandError(os.Stderr, badParam.BanError())
+				exitCode := 1
+				if cmdkit.ErrorFormatJSON(os.Args[1:]) {
+					exitCode = cmdkit.WriteFatalJSON(os.Stderr, badParam.BanError())
+				} else {
+					writeCommandError(os.Stderr, badParam.BanError())
+				}
 				a.root.StopAndWaitProcesses()
-				os.Exit(1)
+				os.Exit(exitCode)
 			}
 			_, _ = fmt.Fprintf(os.Stderr, "banbot panic raw stack:\n%s", debug.Stack())
 			if err, ok := recovered.(*errs.Error); ok {
@@ -73,6 +80,7 @@ func (a *App) RunCmd() {
 	cobra.MousetrapHelpText = ""
 	if err := a.ExecuteContext(climcp.StdioContext(ctx, os.Args[1:]), os.Args[1:]); err != nil {
 		code := 1
+		jsonErrors := cmdkit.ErrorFormatJSON(os.Args[1:])
 		var exit cmdkit.ExitError
 		var jsonExit cmdkit.QueryExit
 		if errors.As(err, &jsonExit) {
@@ -80,8 +88,14 @@ func (a *App) RunCmd() {
 		} else if errors.As(err, &exit) {
 			code = exit.Code
 			if exit.Message != "" {
-				writeCommandError(os.Stderr, err)
+				if jsonErrors {
+					_, _ = cmdkit.WriteFatalLine(os.Stderr, "command_failed", exit.Message)
+				} else {
+					writeCommandError(os.Stderr, err)
+				}
 			}
+		} else if jsonErrors {
+			code = cmdkit.WriteFatalJSON(os.Stderr, err)
 		} else {
 			writeCommandError(os.Stderr, err)
 		}
@@ -177,6 +191,8 @@ func (a *App) NewRootCommand() *cobra.Command {
 		RunE:          func(command *cobra.Command, _ []string) error { return a.runDefaultWeb(command.Context()) },
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.PersistentFlags().String("error-format", "text", "failure output: text, or json (one {schema_version, code, message} line on stderr and a classified exit status)")
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &cmdkit.UsageError{Err: err} })
 	root.SetVersionTemplate("banbot {{.Version}}\n")
 
 	extraGroups, extraCommands := a.registrySnapshot()
@@ -211,7 +227,7 @@ func (a *App) installSignalHandler(cancel context.CancelFunc) func() {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	done := make(chan struct{})
-	go func() {
+	goroutine.Detached("cli.App.installSignalHandler", func() {
 		select {
 		case <-sigChan:
 		case <-done:
@@ -223,7 +239,7 @@ func (a *App) installSignalHandler(cancel context.CancelFunc) func() {
 		// would bypass the entry/session defers that close storage and exchange
 		// resources.
 		a.root.StopAndWaitProcesses()
-	}()
+	})
 	return func() { signal.Stop(sigChan); close(done) }
 }
 
@@ -243,10 +259,16 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("", clitool.NewVersion())
 	add("tool", clitool.NewCompareBacktests())
 	add("tool", clitool.NewBacktestSummary())
+	add("tool", clitool.NewFactorAnalysis())
 	add("tool", clitool.NewDoctor())
 	add("tool", clitool.NewTaskStatus())
 	add("tool", clitool.NewValidateConfig())
 	add("tool", clitool.NewSymbols())
+	add("tool", clitool.NewMarkets())
+	add("tool", clitool.NewCalendar())
+	add("tool", clitool.NewRanges())
+	add("tool", clitool.NewSid())
+	add("tool", clitool.NewDBMigrate())
 	add("", cliresearch.NewResearch())
 	cliresearch.AddExpressionCommands(root)
 	add("", clilive.NewHub())

@@ -21,6 +21,7 @@ export default defineConfig({
                         { text: 'Typical workflow', link: '/en-US/guide/workflow' },
                         { text: 'Banbot Basics', link: '/en-US/guide/basic' },
                         { text: 'Commands', link: '/en-US/guide/bot_usage' },
+                        { text: 'CLI JSON contracts', link: '/en-US/guide/cli_json' },
                         { text: 'Configuration', link: '/en-US/guide/configuration' },
                         { text: 'Database', link: '/en-US/guide/database' },
                         { text: 'Custom Time-Series Data', link: '/en-US/guide/custom_data' },
@@ -31,6 +32,7 @@ export default defineConfig({
                         { text: 'Symbol Manager', link: '/en-US/guide/pair_filters' },
                         { text: 'Live Trading', link: '/en-US/guide/live_trading' },
                         { text: 'Shared accounts and Hub', link: '/en-US/guide/execution' },
+                        { text: 'Dashboard and statistics API', link: '/en-US/guide/dashboard_api' },
                         { text: 'Notifications', link: '/en-US/guide/notifications' },
                         { text: 'Q & A', link: '/en-US/guide/faq' }
                     ]
@@ -40,6 +42,7 @@ export default defineConfig({
                         { text: 'Multi-market configuration', link: '/en-US/guide/multi_market' },
                         { text: 'Calendars and sessions', link: '/en-US/guide/calendar_sessions' },
                         { text: 'Trading rules', link: '/en-US/guide/trading_rules' },
+                        { text: 'Paper trading matrix', link: '/en-US/guide/paper_matrix' },
                         { text: 'Price adjustment', link: '/en-US/guide/adjustment' },
                         { text: 'Corporate actions', link: '/en-US/guide/corp_actions' },
                         { text: 'Fundamentals (PIT)', link: '/en-US/guide/fundamentals' },

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -27,7 +26,7 @@ func NormalizeMarginMode(v string) (string, error) {
 	case MarginIsolated:
 		return MarginIsolated, nil
 	default:
-		return "", fmt.Errorf("unknown margin mode %q (use %s or %s)", v, MarginCross, MarginIsolated)
+		return "", invalidf("unknown margin mode %q (use %s or %s)", v, MarginCross, MarginIsolated)
 	}
 }
 
@@ -85,20 +84,20 @@ func (c *Config) normalizeMarginModes() error {
 	// an unset mode stays empty (cross): the dumped configuration and its hash do not change
 	if c.MarginMode != "" {
 		if c.MarginMode, err = NormalizeMarginMode(c.MarginMode); err != nil {
-			return fmt.Errorf("margin_mode: %w", err)
+			return invalidf("margin_mode: %w", err)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Accounts)) {
 		if a := c.Accounts[name]; a != nil && a.MarginMode != "" {
 			if a.MarginMode, err = NormalizeMarginMode(a.MarginMode); err != nil {
-				return fmt.Errorf("accounts.%s.margin_mode: %w", name, err)
+				return invalidf("accounts.%s.margin_mode: %w", name, err)
 			}
 		}
 	}
 	for _, label := range slices.Sorted(maps.Keys(c.Markets)) {
 		if m := c.Markets[label]; m != nil && m.MarginMode != "" {
 			if m.MarginMode, err = NormalizeMarginMode(m.MarginMode); err != nil {
-				return fmt.Errorf("markets.%s.margin_mode: %w", label, err)
+				return invalidf("markets.%s.margin_mode: %w", label, err)
 			}
 		}
 	}
