@@ -21,7 +21,7 @@ import (
 )
 
 // hubViewTestLot builds a lot of one long BTC order (step 0.1, 1 BTC entered at 100).
-func hubViewTestLot(t *testing.T, m *HubOrderMgr, md func(*exacct.TimeSeriesMetadata)) *HubProjectedLot {
+func hubViewTestLot(t *testing.T, m *TSOrderMgr, md func(*exacct.TimeSeriesMetadata)) *HubProjectedLot {
 	t.Helper()
 	payload, _ := json.Marshal(TimeSeriesEntryPayload{QuantitySteps: 10, Request: strat.EnterReq{Amount: 1}, SID: 1, SourceInfo: map[string]any{"src": "request"}})
 	meta := exacct.TimeSeriesMetadata{OrderID: 7, StrategyName: "ts", Symbol: "BTC", TimeFrame: "ws", Payload: payload}
@@ -273,7 +273,7 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 			exitFill = od
 		}
 	}
-	m.Jobs[SharedJobIdentity{"ts", "BTC", "ws"}] = job
+	m.Jobs[TSJobIdentity{"ts", "BTC", "ws"}] = job
 	m.marks = map[string]float64{"BTC": 120}
 	if err = m.Poll(false); err != nil {
 		t.Fatal(err)

@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"time"
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -22,7 +21,7 @@ func (h *Hub) LossStopStatus(ctx context.Context, key ledger.AccountKey) (store.
 	var status store.LossStopStatus
 	err := h.Use(ctx, key, func(account *account.SharedAccountBorrow) error {
 		var err error
-		status, err = account.LossStopStatus(ctx, time.Now().UnixMilli())
+		status, err = account.LossStopStatus(ctx, h.nowMS())
 		return err
 	})
 	return status, err

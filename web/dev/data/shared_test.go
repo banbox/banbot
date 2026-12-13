@@ -1,30 +1,11 @@
 package data
 
 import (
-	"bytes"
 	"encoding/json"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/banbox/banbot/web/mcp"
-	"github.com/gofiber/fiber/v2"
 )
-
-// wireData returns a tool result as a client reads it: its JSON form.
-func wireData(t *testing.T, result mcp.Result) map[string]any {
-	t.Helper()
-	raw, err := json.Marshal(result.Data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("result is not an object: %s", raw)
-	}
-	return out
-}
 
 func callMCP(t *testing.T, r *mcp.Registry, level mcp.Level, name string, args any) mcp.Result {
 	t.Helper()
@@ -44,28 +25,6 @@ func callMCP(t *testing.T, r *mcp.Registry, level mcp.Level, name string, args a
 	return result
 }
 
-// resultData decodes the data of a tool result into T; operation results travel as raw JSON.
-func resultData[T any](t *testing.T, result mcp.Result) (T, bool) {
-	t.Helper()
-	var out T
-	raw, err := json.Marshal(result.Data)
-	if err != nil || result.Data == nil {
-		return out, false
-	}
-	return out, json.Unmarshal(raw, &out) == nil
-}
-
-// resultData decodes the data of a tool result into T; operation results travel as raw JSON.
-// mustData decodes the data of a tool result into T and fails the test when it is absent.
-func mustData[T any](t *testing.T, result mcp.Result) T {
-	t.Helper()
-	out, ok := resultData[T](t, result)
-	if !ok {
-		t.Fatalf("result has no %T data: %+v", out, result)
-	}
-	return out
-}
-
 const separateTestConfig = `name: separate-test
 markets:
   crypto: {venue: binance, type: linear}
@@ -79,26 +38,6 @@ run_policy:
   - name: first
   - name: second
 `
-
-func writeSeparateReport(t *testing.T, dir string, orderNum int) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(separateTestConfig), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "assets.html"), []byte("<html></html>"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	detail, err := json.Marshal(map[string]any{"orderNum": orderNum})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "detail.json"), detail, 0644); err != nil {
-		t.Fatal(err)
-	}
-}
 
 const btExtTestConfig = `markets: {crypto: {venue: binance, type: linear}}
 time_start: '2024-01-01'
@@ -125,27 +64,6 @@ execution:
 data:
   namespace: research-input
 `
-
-func editorRequest(app *fiber.App, method, path string, body any) (int, map[string]any, error) {
-	var raw []byte
-	if body != nil {
-		var err error
-		raw, err = json.Marshal(body)
-		if err != nil {
-			return 0, nil, err
-		}
-	}
-	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
-	req.Header.Set("Content-Type", "application/json")
-	response, err := app.Test(req, -1)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer response.Body.Close()
-	var result map[string]any
-	err = json.NewDecoder(response.Body).Decode(&result)
-	return response.StatusCode, result, err
-}
 
 // fakeVenue is an adapter session with identity metadata only.
 // fakeVenue is an adapter session with identity metadata only.

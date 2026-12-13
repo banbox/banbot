@@ -435,13 +435,13 @@ func (rp *sharedReplay) loadTSJobs(rt *runtimepkg.Runtime, ac *mixedAccountAssem
 		return err
 	}
 	biz.InitFakeWallets(rt.BizDeps())
-	ords.InitSharedOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	if _, _, err := rt.Strategies.LoadJobs(instruments, scores, rt.Orders); err != nil {
 		return err
 	}
-	manager, ok := biz.GetOdMgr(rt.Trading, ac.account).(*ords.SharedOrderMgr)
+	manager, ok := biz.GetOdMgr(rt.Trading, ac.account).(*ords.TSOrderMgr)
 	if !ok {
-		return errors.New("mixed replay: shared TS order manager is required")
+		return errors.New("mixed replay: TS order manager is required")
 	}
 	if err := manager.BindJobs(rt.Strategies.CollectJobs()); err != nil {
 		return err

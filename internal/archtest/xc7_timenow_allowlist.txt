@@ -2,9 +2,7 @@
 # Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')
 banio/wire.go 1  # rate limit of the drop warning log (5s window); a log throttle, not business time
 biz/account/wallet.go 3  # exchange balance-sync staleness (SyncMS stamp and its max-age check) of a real account; simulated accounts have no venue fetch, so no backtest time is read
-biz/orders/hub_order_ladder.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/hub_order_mgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/orders/hub_order_send.go 3  # pending cleanup: biz is being restructured, clean up after its split lands
+biz/orders/ts_committer.go 1  # journalCommitter.now: the live/dry-run journal committer stamps commands with wall-clock time; replayCommitter uses the simulated clock
 biz/orders/ts_order_archive.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/rolls/roll_live.go 1  # live venue snapshot: asks the venue for price limits of the last 48 wall-clock hours; the roll book is live-only
 control/killswitch_guard.go 1  # UpdatedAt audit stamp written into the kill-switch state file (operator-facing, real time)
@@ -24,14 +22,7 @@ entry/hub_registration.go 1  # contributor registration stamp of a live hub proc
 execution/account/clock.go 2  # WallClock is the production default of the injectable account Clock (ExecutionTiming.Clock); operationDeadline derives context deadlines, which are wall time by definition
 execution/account/quote_reuse.go 2  # wall-clock: quote reuse compares against venue quote stamps (AtMS/ValidUntilMS) and a real-time max age; live quote sources only
 execution/hub/embedded_hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub.go 4  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_contributor.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_feed.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_policy.go 3  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_policy_cancel.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_queries.go 3  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/hub_target_resume.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
-execution/hub/loss_stop.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/hub/hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/venue/banexg_adapter.go 1  # wallNow: the venue package's single wall-clock read; live venue stamps, quote freshness and ws pacing are wall time (BanexgAdapterConfig.NowMS injects a clock)
 fsx/file_util.go 1  # zip entry Modified header: the archive file mtime is real time
 internal/lifecycle/journal.go 4  # process lifecycle journal stamps (start, events, stop) of the real process, written for operators and crash forensics
@@ -67,7 +58,6 @@ script/store.go 2  # CreatedMS/ActivatedMS audit stamps of script versions in th
 strat/base.go 1  # wall-clock: output date stamp of a strategy with no bound runtime clock (a bound job always stamps with the runtime clock)
 web/approval/dispatch.go 4  # approval expiry, completion stamps and dispatch pause: approvals are an operator workflow in real time
 web/approval/flow.go 5  # approval verify/expiry/completion stamps: operator workflow in real time
-web/approval/policy.go 1  # approval policy window (time-of-day/daily rules) evaluated at the operator action time
 web/approval/reconcile.go 2  # approval reconcile cursor and expiry sweep at real time
 web/approval/store.go 2  # approval store expiry/usage windows at real time
 web/approval/view.go 3  # approval view expiry and daily-usage windows at real time

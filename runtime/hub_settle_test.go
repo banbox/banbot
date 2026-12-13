@@ -67,7 +67,7 @@ func TestHubRemoteSettleTransportIsCheckedAtStart(t *testing.T) {
 	}
 	cfg := *f.bridge
 	cfg.Client = oldHub{f.client}
-	restarted, err := orders.NewHubOrderMgr(f.rt.BizDeps(), &cfg, nil)
+	restarted, err := orders.NewTSOrderMgr(f.rt.BizDeps(), &cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,16 +70,6 @@ func (e *DBError) Is(target error) bool {
 	return ok && e != nil && k == e.Kind
 }
 
-// NewDBError wraps err as a *DBError inside the *errs.Error that the public APIs return. An err that already
-// is an *errs.Error keeps its own code and chain.
-func NewDBError(kind ErrKind, code int, err error) *errs.Error {
-	var ee *errs.Error
-	if errors.As(err, &ee) {
-		return ee
-	}
-	return errs.New(code, &DBError{Kind: kind, Code: code, Err: err})
-}
-
 // DBErrorf is NewDBError for a message-only failure.
 func DBErrorf(kind ErrKind, code int, format string, a ...any) *errs.Error {
 	return errs.New(code, &DBError{Kind: kind, Code: code, Err: fmt.Errorf(format, a...)})

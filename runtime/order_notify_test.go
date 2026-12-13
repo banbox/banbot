@@ -59,6 +59,10 @@ func TestHubFillSendsOneEntryAndOneExitMessage(t *testing.T) {
 	if err != nil || od == nil {
 		t.Fatal(od, err)
 	}
+	// an entry does not wait for the poll loop's callbacks: one blocking poll delivers everything committed so far
+	if err := f.manager.UpdateByDataSeries(nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	if !f.rt.Notifier().Flush(5 * time.Second) {
 		t.Fatal("flush timed out")
 	}
@@ -70,6 +74,9 @@ func TestHubFillSendsOneEntryAndOneExitMessage(t *testing.T) {
 	}
 	closedOd, err := f.manager.ExitOrder(od, &strat.ExitReq{CommandID: "close", Tag: "done"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.UpdateByDataSeries(nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.rt.Notifier().Flush(5 * time.Second)

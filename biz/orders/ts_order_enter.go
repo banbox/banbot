@@ -30,6 +30,7 @@ type hubEntry struct {
 	tf     string
 	req    *strat.EnterReq // as the strategy sent it
 	source map[string]any
+	relay  bool // a relayed remainder: repriced at the current quote, no default expiry
 
 	name       string
 	binding    biz.SharedStrategyBinding
@@ -40,7 +41,7 @@ type hubEntry struct {
 	quote      ledger.VisibleQuote
 	mid        dnum.Dec
 	snapshot   ledger.AccountSnapshot
-	state      sharedTSCheckpoint // admission scratch state
+	state      tsAdmissionState // admission scratch state
 	plan       *HubLotPlan
 	nav        dnum.Dec
 
@@ -52,8 +53,8 @@ type hubEntry struct {
 	command   exacct.PendingCommand
 }
 
-func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (int64, error) {
-	e := &hubEntry{exs: exs, tf: tf, req: req, source: source}
+func (m *TSOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any, relay bool) (int64, error) {
+	e := &hubEntry{exs: exs, tf: tf, req: req, source: source, relay: relay}
 	if id, replayed, err := m.validateEntryLocked(e); replayed || err != nil {
 		return id, err
 	}
@@ -71,7 +72,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.Ent
 
 // validateEntryLocked checks the request against this robot's declarations and replays a command ID it already
 // froze: replayed is true when id/err are the answer.
-func (m *HubOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool, err error) {
+func (m *TSOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool, err error) {
 	if m.lastError != nil {
 		return 0, true, m.lastError
 	}
@@ -107,7 +108,7 @@ func (m *HubOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool,
 				err = m.submitLocked(cmd)
 			}
 			if cmd.Rejected {
-				return 0, true, errSharedEntryRejected
+				return 0, true, errTSEntryRejected
 			}
 			return cmd.OrderID, true, err
 		}
@@ -116,14 +117,14 @@ func (m *HubOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool,
 }
 
 // normalizeEntryLocked applies the account's order defaults to a copy of the request and prices it.
-func (m *HubOrderMgr) normalizeEntryLocked(e *hubEntry) error {
+func (m *TSOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 	e.req2 = *e.req
 	e.req2.StratName = e.name
 	req := &e.req2
 	e.defaults = MakeRuntimeOrderConfig(m.Deps, m.Deps.DefaultAccount)
 	// Rejected in dry_run as in live: the owner trades one account leverage.
 	gate := EntryGate{RuntimeCfg: e.defaults}
-	if req.Leverage != 0 && req.Leverage != gate.accountLeverage() {
+	if req.Leverage != 0 && req.Leverage != gate.accountLeverage() && !m.committer().capabilities().LeverageChange {
 		return errors.New("biz: Hub leverage changes are unsupported")
 	}
 	if req.Leverage == 0 {
@@ -144,16 +145,30 @@ func (m *HubOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 		return err
 	}
 	e.mid = e.quote.Bid.Add(e.quote.Ask).Div(dnum.NewFromInt(2))
-	if defaultStyle && core.IsLimitOrder(req.OrderType) && req.Limit == 0 {
-		side := ledger.Buy
+	// An omitted limit is the passive side of the quote or, for a configured default style, the configured
+	// volume price. A relayed limit is repriced at the passive side of the current quote.
+	if core.IsLimitOrder(req.OrderType) && (e.relay && (req.Stop == 0 || req.Limit == 0) || defaultStyle && req.Limit == 0) {
+		price := e.quote.Bid
 		if req.Short {
-			side = ledger.Sell
+			price = e.quote.Ask
 		}
-		if req.Limit, err = m.Config.Bridge.DefaultLimitPrice(m.Ctx, e.instrument.ID, side, e.defaults.limitVolSecs); err != nil {
-			return err
+		if !e.relay && m.Config.Bridge.DefaultLimitPrice != nil {
+			side := ledger.Buy
+			if req.Short {
+				side = ledger.Sell
+			}
+			value, err := m.Config.Bridge.DefaultLimitPrice(m.Ctx, e.instrument.ID, side, e.defaults.limitVolSecs)
+			if err != nil {
+				return err
+			}
+			if value <= 0 {
+				return errors.New("biz: execution default limit price unavailable")
+			}
+			price = dnum.NewFromFloat(value)
 		}
+		req.Limit = price.InexactFloat64()
 	}
-	if req.Limit > 0 && req.StopBars == 0 {
+	if !e.relay && req.Limit > 0 && req.StopBars == 0 {
 		req.StopBars = e.defaults.stopEnterBars
 	}
 	roundEntryLimits(req, e.instrument.PriceTick)
@@ -162,7 +177,7 @@ func (m *HubOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 
 // admitEntryLocked runs the account/strategy/job admission against the owner's book, plans the take-profit ladder
 // and OCO group, and values the strategy for sizing.
-func (m *HubOrderMgr) admitEntryLocked(e *hubEntry) error {
+func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 	var err error
 	if e.snapshot, err = m.Config.Client.Snapshot(m.Ctx, m.Config.Account); err != nil {
 		return err
@@ -171,14 +186,14 @@ func (m *HubOrderMgr) admitEntryLocked(e *hubEntry) error {
 	if err != nil {
 		return err
 	}
-	e.state = sharedTSCheckpoint{Orders: map[string]*sharedTSOrder{}, Admission: m.Journal.Admission}
+	e.state = tsAdmissionState{Orders: map[string]*tsAdmissionOrder{}, Admission: m.Journal.Admission}
 	names := map[ledger.StrategyID]string{}
 	for n, b := range m.Config.Bridge.Strategies {
 		names[b.ID] = n
 	}
 	for _, p := range definitions {
 		if n := names[p.Order.Strategy]; n != "" {
-			e.state.Orders[hubLotKey(p.Order.Strategy, p.Order.Lot)] = &sharedTSOrder{PendingOrder: p.Order, StrategyName: n}
+			e.state.Orders[hubLotKey(p.Order.Strategy, p.Order.Lot)] = &tsAdmissionOrder{PendingOrder: p.Order, StrategyName: n}
 		}
 	}
 	if _, active, _ := timeSeriesLossStop(m.Deps); active {
@@ -200,7 +215,7 @@ func (m *HubOrderMgr) admitEntryLocked(e *hubEntry) error {
 		return err
 	}
 	if !allowed {
-		return errSharedEntryRejected
+		return errTSEntryRejected
 	}
 	// Ladder / OCO are orchestrated by the robot from the first rung and the
 	// group id; a request that cannot be expressed is refused, never dropped.
@@ -241,7 +256,7 @@ func hubFacadeOrderID() (int64, error) {
 
 // buildEntryLocked allocates the command identity, sizes the order and builds the owner command. An order below
 // the tradable minimum is dropped here, with its identity given back, before anything is frozen or sent.
-func (m *HubOrderMgr) buildEntryLocked(e *hubEntry) error {
+func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 	var err error
 	if e.commandID, e.epoch, e.sequence, err = m.nextLocked(e.binding.ID); err != nil {
 		return err
@@ -250,7 +265,7 @@ func (m *HubOrderMgr) buildEntryLocked(e *hubEntry) error {
 		e.req2.CommandID = e.commandID
 		e.key = string(e.binding.ID) + "/entry/" + e.commandID
 	}
-	if e.orderID, err = hubFacadeOrderID(); err != nil {
+	if e.orderID, err = m.committer().facadeOrderID(m.Journal.Serial); err != nil {
 		return err
 	}
 	e.lot = ledger.VirtualLotID("ts/" + m.Journal.Session + "/" + fmt.Sprint(m.Journal.Serial))
@@ -282,7 +297,7 @@ func (m *HubOrderMgr) buildEntryLocked(e *hubEntry) error {
 		if saveErr := m.queueRequestDropLocked(e.name, e.exs.Symbol, e.tf, int32(e.exs.ID), &e.req2, e.orderID, hubDropSize, "entry rejected: size below the tradable minimum or above the strategy allowance"); saveErr != nil {
 			return saveErr
 		}
-		return errSharedEntryRejected
+		return errTSEntryRejected
 	}
 	if err != nil {
 		return err
@@ -292,7 +307,7 @@ func (m *HubOrderMgr) buildEntryLocked(e *hubEntry) error {
 }
 
 // submitEntryLocked freezes the command in the journal (persist before send), then hands it to the sender.
-func (m *HubOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
+func (m *TSOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
 	frozen := &HubFrozenCommand{Hash: e.hash, Pending: &e.command, OrderID: e.orderID}
 	m.Journal.Commands[e.key] = frozen
 	if e.plan != nil {
@@ -308,7 +323,7 @@ func (m *HubOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
 	}
 	frozen.prevAdmission = &previousAdmission
 	err := m.submitLocked(frozen)
-	if errors.Is(err, errSharedEntryRejected) {
+	if errors.Is(err, errTSEntryRejected) {
 		// The owner refused the entry before committing anything: it must not
 		// use up this bar's open-order capacity.
 		m.Journal.Admission = previousAdmission

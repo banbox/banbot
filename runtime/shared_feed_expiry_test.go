@@ -31,11 +31,14 @@ func TestSharedSDKZeroBarStopBarsUsesOwnFeedAndRestoresCountdown(t *testing.T) {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return &feedRevisionAdapter{adapter}
 	})
-	original := f.bridge.Quote
-	f.bridge.Quote = func(id string, now int64) (ledger.VisibleQuote, error) {
-		q, err := original(id, now)
-		q.Bar = 0
-		return q, err
+	original := f.baseQuote
+	{
+		fn := func(id string, now int64) (ledger.VisibleQuote, error) {
+			q, err := original(id, now)
+			q.Bar = 0
+			return q, err
+		}
+		f.quote = fn
 	}
 	f.job.TimeFrame = "1m"
 	od := f.entry(t, &strat.EnterReq{Tag: "primary", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 100, StopBars: 2, StopLoss: 95})

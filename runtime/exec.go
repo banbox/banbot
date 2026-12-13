@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
+	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 )
 
@@ -16,7 +17,8 @@ import (
 // combinations of "owns a local ledger / borrows a shared account / talks to a Hub" are types, not flag sets:
 //
 //	localExec   orders run on this process's own ledger (backtest, dry-run, SDK-fenced production)
-//	sharedExec  the runtime borrows a process-owned SharedAccount (account owner, market data, SharedOrderMgr)
+//	sharedExec  the runtime borrows a process-owned SharedAccount (account owner, market data); a backtest with a
+//	            strategy bridge trades through a replay Hub port on that account (TSOrderMgr, replay committer)
 //	hubExec     orders go through a Hub port: remote (no account) or embedded (the borrowed account)
 type Exec interface {
 	// binding is the biz-facing view of the composition.
@@ -40,13 +42,17 @@ type Exec interface {
 type sharedExec struct {
 	handle     *exacct.AccountHandle
 	account    *exacct.SharedAccountBorrow  // nil: owner-only composition
-	orderBr    *biz.SharedOrderBridgeConfig // SharedOrderMgr bridge (backtest)
+	orderBr    *biz.SharedOrderBridgeConfig // strategy/instrument bridge of a backtest account
+	replay     *biz.HubOrderBridgeConfig    // backtest: the replay Hub port TSOrderMgr trades through (orderBr != nil)
 	marketData bool
 }
 
 func (e *sharedExec) binding() biz.ExecBinding {
 	if e.account == nil {
 		return biz.LocalExec()
+	}
+	if e.replay != nil {
+		return biz.HubExec(e.replay, e.account)
 	}
 	return biz.SharedExec(e.account, e.orderBr)
 }
@@ -128,7 +134,7 @@ func validateHubBridgeOptions(opts *Options) error {
 	if opts.HubOrderBridge != nil && opts.HubOrderBridge.LocalAccount {
 		// The only SharedExecution + HubOrderBridge composition: an embedded
 		// production robot whose Hub is an in-process port onto the very account
-		// this runtime borrows (ords.HubOrderMgr over hub.EmbeddedHub). Nothing else may differ.
+		// this runtime borrows (ords.TSOrderMgr over hub.EmbeddedHub). Nothing else may differ.
 		bridge := opts.HubOrderBridge
 		if opts.SharedExecution == nil || opts.AccountOwnerKey == nil || *opts.AccountOwnerKey != bridge.Account || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.HubMarketData || !opts.SharedMarketData || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive {
 			return fmt.Errorf("runtime: local-account Hub bridge requires one production runtime borrowing the bridged account")
@@ -171,10 +177,10 @@ func validateSharedBridgeOptions(opts *Options) error {
 		if opts.SharedExecution == nil {
 			return fmt.Errorf("runtime: shared legacy bridge requires shared execution")
 		}
-		// ords.SharedOrderMgr is the backtest order manager. Live and dry-run
-		// accounts trade through ords.HubOrderMgr (HubOrderBridge).
+		// ords.TSOrderMgr is the backtest order manager. Live and dry-run
+		// accounts trade through ords.TSOrderMgr (HubOrderBridge).
 		if opts.Mode != core.RunModeBackTest {
-			return fmt.Errorf("runtime: shared legacy bridge (SharedOrderMgr) is backtest-only; live accounts use a Hub order bridge")
+			return fmt.Errorf("runtime: shared order bridge (mixed replay) is backtest-only; live accounts use a Hub order bridge")
 		}
 		if err := opts.SharedOrderBridge.Validate(); err != nil {
 			return err
@@ -250,6 +256,11 @@ func (p *Process) acquireOwnedAccount(runtime *Runtime, opts *Options, bridge *b
 			return acct, err
 		}
 	}
+	if acct.orderBr != nil && opts.Mode == core.RunModeBackTest {
+		if acct.replay, err = replayBridge(runtime, acct.account, *opts.AccountOwnerKey, acct.orderBr); err != nil {
+			return acct, err
+		}
+	}
 	return acct, nil
 }
 
@@ -280,4 +291,16 @@ func registerBridgeOnAccount(runtime *Runtime, account *exacct.SharedAccountBorr
 		}
 		return bridge.Quote(id, now)
 	}, runtime.Clock.TimeMS)
+}
+
+// replayBridge builds the Hub bridge of a backtest account: an in-process replay Hub on the borrowed account,
+// driven by the runtime's simulated clock, closed with the runtime. The order manager built on it commits in memory
+// and sends inline (biz/orders ts_committer.go).
+func replayBridge(runtime *Runtime, account *exacct.SharedAccountBorrow, key ledger.AccountKey, bridge *biz.SharedOrderBridgeConfig) (*biz.HubOrderBridgeConfig, error) {
+	replay, err := hubpkg.NewReplayHub(context.Background(), account.Service(), runtime.Clock.TimeMS)
+	if err != nil {
+		return nil, err
+	}
+	runtime.OnClose(func() { replay.Close() })
+	return &biz.HubOrderBridgeConfig{Client: replay.Port(), Account: key, Bridge: *bridge, WriterID: "replay/" + key.Account, LocalAccount: true, Replay: true}, nil
 }

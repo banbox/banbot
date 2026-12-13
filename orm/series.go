@@ -499,10 +499,6 @@ func NewDataSeriesFromInfoKline(bar *InfoKline) *DataSeries {
 	return evt
 }
 
-func KlineToDataSeries(bar *InfoKline) *DataSeries {
-	return NewDataSeriesFromInfoKline(bar)
-}
-
 type seriesOHLCVFields struct {
 	open      float64
 	high      float64
@@ -605,6 +601,7 @@ func (evt *DataSeries) OHLCV(extras ...*Instrument) (*SeriesOHLCV, error) {
 	}, nil
 }
 
+// AsKline is the documented compatibility view of a bar series row (bandoc api/orm).
 func AsKline(evt *DataSeries, extras ...any) (*InfoKline, error) {
 	var extraExs *Instrument
 	for _, item := range extras {
@@ -618,10 +615,6 @@ func AsKline(evt *DataSeries, extras ...any) (*InfoKline, error) {
 		return nil, err
 	}
 	return view.ToInfoKline(), nil
-}
-
-func KlineToSeries(bar *InfoKline) *DataSeries {
-	return KlineToDataSeries(bar)
 }
 
 // ResampleSeriesRecords aggregates records into bars of toTFMS on the calendar cal (nil: around the clock).

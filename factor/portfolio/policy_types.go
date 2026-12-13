@@ -117,47 +117,6 @@ func ClonePositionEvidence(positions map[int32]PositionEvidence) map[int32]Posit
 	}
 	return owned
 }
-func ClonePortfolioEvidence(e PortfolioEvidence) PortfolioEvidence {
-	e.Positions = ClonePositionEvidence(e.Positions)
-	e.Marks = maps.Clone(e.Marks)
-	e.State = append(json.RawMessage(nil), e.State...)
-	return e
-}
-func ClonePortfolioContext(c PortfolioContext) PortfolioContext {
-	c.Frame = fcore.CloneFrame(c.Frame)
-	c.Universe = fcore.CloneUniverse(c.Universe)
-	c.Positions = ClonePositionEvidence(c.Positions)
-	c.Marks = maps.Clone(c.Marks)
-	c.BarClose = maps.Clone(c.BarClose)
-	c.BarHigh = maps.Clone(c.BarHigh)
-	c.BarLow = maps.Clone(c.BarLow)
-	c.Groups = maps.Clone(c.Groups)
-	c.Volatility = maps.Clone(c.Volatility)
-	c.Beta = maps.Clone(c.Beta)
-	if len(c.ReturnHistory) > 0 {
-		rows := make([]RiskReturnRow, len(c.ReturnHistory))
-		for i, r := range c.ReturnHistory {
-			rows[i] = RiskReturnRow{GridTime: r.GridTime, Returns: maps.Clone(r.Returns)}
-		}
-		c.ReturnHistory = rows
-	}
-	if c.Covariance != nil {
-		mat := make([][]float64, len(c.Covariance.Matrix))
-		for i, row := range c.Covariance.Matrix {
-			mat[i] = slices.Clone(row)
-		}
-		c.Covariance = &CovarianceMatrix{SIDs: slices.Clone(c.Covariance.SIDs), Matrix: mat}
-	}
-	c.AssetNames = maps.Clone(c.AssetNames)
-	c.ForceExit = maps.Clone(c.ForceExit)
-	c.HoldingRules = maps.Clone(c.HoldingRules)
-	c.TransitionRules = maps.Clone(c.TransitionRules)
-	if c.RebalanceDue != nil {
-		v := *c.RebalanceDue
-		c.RebalanceDue = &v
-	}
-	return c
-}
 
 type AssetLifecycle struct {
 	FirstFillTime  int64      `json:"first_fill_time,omitempty"`

@@ -84,7 +84,7 @@ func TestOHLCVSeriesUsesOnDataWithMainRole(t *testing.T) {
 		Sid:      11,
 		IsWarmUp: true,
 	}
-	evt := orm.KlineToDataSeries(bar)
+	evt := orm.NewDataSeriesFromInfoKline(bar)
 	evt.Values["signal"] = 2.5
 
 	trader := &Trader{}

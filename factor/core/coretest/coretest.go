@@ -3,7 +3,6 @@
 package coretest
 
 import (
-	"fmt"
 	"math"
 	"math/rand"
 	"sort"
@@ -44,28 +43,6 @@ func NewSnapshot(t testing.TB, event int64, values map[int32]map[string]any) *fc
 	return snapshot
 }
 
-func CompareNumeric(t *testing.T, want, got fcore.Numeric, where string) {
-	t.Helper()
-	if want.Validity != got.Validity {
-		t.Fatalf("%s validity: want %s got %s (%g/%g)", where, want.Validity, got.Validity, want.Value, got.Value)
-	}
-	if want.Validity == fcore.Valid && math.Abs(want.Value-got.Value) > 1e-10+1e-8*math.Abs(want.Value) {
-		t.Fatalf("%s value: want %.14g got %.14g", where, want.Value, got.Value)
-	}
-}
-
-func CompareFrames(t *testing.T, want, got fcore.Frame, where string) {
-	t.Helper()
-	for name, column := range want.Values {
-		if len(column) != len(got.Values[name]) {
-			t.Fatalf("%s/%s membership differs", where, name)
-		}
-		for sid, value := range column {
-			CompareNumeric(t, value, got.Values[name][sid], fmt.Sprintf("%s/%s/%d", where, name, sid))
-		}
-	}
-}
-
 func FinDate(y, m, d int) int64 {
 	return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).UnixMilli()
 }
@@ -95,22 +72,6 @@ func FinSnapshots(t testing.TB, sids []int32, n int) []*fcore.Snapshot {
 		out[i] = NewSnapshot(t, FinBase+int64(i+1)*FinHour, values)
 	}
 	return out
-}
-
-func SessionFrames(t testing.TB, plan *fcore.Plan, inputs fcore.SideInputs, snapshots []*fcore.Snapshot) []fcore.Frame {
-	t.Helper()
-	session, err := fcore.NewSession(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	session.SetSideInputs(inputs)
-	frames := make([]fcore.Frame, len(snapshots))
-	for i, snapshot := range snapshots {
-		if frames[i], err = session.Evaluate(snapshot); err != nil {
-			t.Fatalf("grid %d: %v", i, err)
-		}
-	}
-	return frames
 }
 
 // BruteFinAsOf answers a leaf from raw rows using only those published at or before tMS.
@@ -203,20 +164,6 @@ func RandomFinRows(rng *rand.Rand, from, to int64, quarters int) []*fin.FinRow {
 }
 
 func GridAt(i int) int64 { return FinBase + int64(i)*FinHour }
-
-// PriceSnapshots builds hourly snapshots 1..n whose close is given per grid and instrument.
-func PriceSnapshots(t testing.TB, n int, closeOf func(grid int, sid int32) float64, sids ...int32) []*fcore.Snapshot {
-	t.Helper()
-	out := make([]*fcore.Snapshot, n)
-	for i := range out {
-		values := make(map[int32]map[string]any, len(sids))
-		for _, sid := range sids {
-			values[sid] = map[string]any{"close": closeOf(i+1, sid)}
-		}
-		out[i] = NewSnapshot(t, GridAt(i+1), values)
-	}
-	return out
-}
 
 // ReferencePoolSnapshot builds a snapshot whose investable instruments are 1,2 while the fit reference pool
 // is the given instruments; sid 5 is evaluation-only.

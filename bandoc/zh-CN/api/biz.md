@@ -9,7 +9,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 | `biz` | 共享运行时状态：`RuntimeDeps`、`TradingState`、桥配置 |
 | `control` | 远程命令、审批、审计、脚本预授权、熔断、`CloseOrders` |
 | `biz/rolls` | 连续合约换月状态机 |
-| `biz/orders` | `SimBroker`、`SharedOrderMgr`、`HubOrderMgr`、时序投影与准入 |
+| `biz/orders` | `SimBroker`、`TSOrderMgr`、时序投影与准入 |
 | `biz/trader` | `Trader`、`NewTrader`、`BindRuntimeDeps`、任务刷新、权益曲线 |
 
 离线工具在 `tools/dataio`，gRPC 特征服务在 `data/feaserver`，数据目录初始化在 `entry/datadir`，启动前账户体检在 `preflight`。下文名称在归属不明显处标注所在包。
@@ -38,7 +38,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 - `OnEnvEnd`: 环境结束时的处理
 - `CleanUp`: 清理资源
 
-`SimBroker` 另实现 `RelayOrders(orders)`（接口 `SimOrderMgr`），把已有订单复制为当前管理器下的新订单；`SharedOrderMgr` 与 `HubOrderMgr` 另有 `EditOrder(od, action)`，提交订单修改（止损止盈、追踪止损变更），转为待发命令。
+`SimBroker` 另实现 `RelayOrders(orders)`（接口 `SimOrderMgr`），把已有订单复制为当前管理器下的新订单；`TSOrderMgr` 另有 `EditOrder(od, action)`，提交订单修改（止损止盈、追踪止损变更），转为待发命令。
 
 ### AccountLedger
 模拟账户（回测、没有下单场所的 dry_run）的现金、持仓与费用账本：一个内存 `execution/ledger.Book`，由品种的规则集驱动，是该账户的唯一事实来源。下单准入与数量换算、成交、账户估值和强平都经过它；`InOutOrder` 的数量、费用和币种取自账本返回的结果。它不支持并发调用，由模拟订单管理器串行访问。通过 `VenueBalances.Ledger()` 取得，真实账户返回 nil。
@@ -78,7 +78,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 
 `trader.NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error)` 构造交易器。`FeedDataSeries(evt *orm.DataSeries) *errs.Error` 驱动策略、指标与订单处理，DataSeries.Values 保留扩展字段及 NULL/类型；不要转换成固定 OHLCV 再喂入。
 
-连续合约换月时的持仓处理（`rolls.RollPositions`，由 `SimBroker`、`SharedOrderMgr` 与 `HubOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
+连续合约换月时的持仓处理（`rolls.RollPositions`，由 `SimBroker` 与 `TSOrderMgr` 的观察者调用，回测、内嵌与 Hub 托管的实盘/模拟盘使用同一函数）按 `run_policy[].roll`（`auto`/`manual`/`close_only`）执行，`auto` 与 `close_only` 以退出标签 `roll`（`core.ExitTagRoll`）平掉旧合约订单，`auto` 再在新合约按相同方向和数量重开，`manual` 只投递事件；`Trader` 把当前生效合约的原始 bar 交给订单管理器撮合，并对持仓中的定期期货在距到期不足 `guard_days` 个交易日时以标签 `expiry_guard`（`core.ExitTagExpiryGuard`）平仓。详见[连续合约](../guide/strat_custom.md#continuous)。
 
 
 ## 公开方法
@@ -170,6 +170,6 @@ CleanUp() *errs.Error
 
 Runtime.Accounts/AccountsMu 是 manager、wallet、job 共用的可变执行配置，Config 快照只读。
 
-实盘与 dry_run 的订单管理器一律由 execution 模块提供（`HubOrderMgr`、`SharedOrderMgr`）；各项实盘能力的支持情况见[实盘交易](../guide/live_trading.md)的支持矩阵。回测与没有下单场所的模拟账户由 `SimBroker` 和 `AccountLedger` 记账。本地回测/模拟钱包不能证明真实可成交余额。共享执行对结果不明确的发送保留 `Unknown` 等状态并阻止普通增减仓，不允许用新命令乱重试；应使用原命令 ID 与一致内容恢复并核实交易所证据。详见[共享账户与 Hub](../guide/execution.md)。
+实盘与 dry_run 的订单管理器一律由 execution 模块提供（`TSOrderMgr`）；各项实盘能力的支持情况见[实盘交易](../guide/live_trading.md)的支持矩阵。回测与没有下单场所的模拟账户由 `SimBroker` 和 `AccountLedger` 记账。本地回测/模拟钱包不能证明真实可成交余额。共享执行对结果不明确的发送保留 `Unknown` 等状态并阻止普通增减仓，不允许用新命令乱重试；应使用原命令 ID 与一致内容恢复并核实交易所证据。详见[共享账户与 Hub](../guide/execution.md)。
 
 见 [Runtime API](runtime.md) 与[策略指南](../guide/strat_custom.md)。

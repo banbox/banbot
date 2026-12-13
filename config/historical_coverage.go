@@ -113,20 +113,6 @@ func (c *HistoricalCoverageConfig) Clone() *HistoricalCoverageConfig {
 	return cloneConfigValue(c).(*HistoricalCoverageConfig)
 }
 
-func cloneHistoricalCoverageRanges(bars map[string]map[string][]HistoricalCoverageRange) map[string]map[string][]HistoricalCoverageRange {
-	if bars == nil {
-		return nil
-	}
-	clone := make(map[string]map[string][]HistoricalCoverageRange, len(bars))
-	for symbol, timeframes := range bars {
-		clone[symbol] = make(map[string][]HistoricalCoverageRange, len(timeframes))
-		for timeframe, ranges := range timeframes {
-			clone[symbol][timeframe] = slices.Clone(ranges)
-		}
-	}
-	return clone
-}
-
 func (c *HistoricalCoverageConfig) Allows(timeframe string, timeMS int64) bool {
 	return c.AllowsWithEnd(timeframe, timeMS, 0)
 }

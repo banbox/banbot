@@ -505,7 +505,7 @@ func TestLongShortTPPriceAndExgStopLossFalseLocalEnforcement(t *testing.T) {
 	}
 }
 
-func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
+func TestReplayOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	const symbol = "ETH/USDT:USDT"
 	key := ledger.AccountKey{VenueSessionIdentity: "shared-caps", Account: "default", SettlementDomain: "USDT"}
 	instrument := ledger.Instrument{
@@ -587,7 +587,13 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 		},
 		IntentTTLMS: 60_000,
 	}
-	mgr, err := orders.NewSharedOrderMgr(deps, borrow, bridgeCfg, nil)
+	replay, err := testkit.NewReplayHub(context.Background(), sharedAcc, clock.TimeMS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { replay.Close() })
+	deps.ExecBinding = biz.HubExec(&biz.HubOrderBridgeConfig{Client: replay.Port(), Account: key, Bridge: *bridgeCfg, WriterID: "replay/default", LocalAccount: true, Replay: true}, borrow)
+	mgr, err := orders.NewTSOrderMgr(deps, deps.HubOrderBridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +642,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	sellView := openMap[odSell.ID]
 	lock.Unlock()
 	if buyView == nil || buyView.Status != ormo.InOutStatusFullEnter {
-		t.Fatalf("expected Buy Stop-Limit filled in SharedOrderMgr, got %+v", buyView)
+		t.Fatalf("expected Buy Stop-Limit filled in the replay order manager, got %+v", buyView)
 	}
 	if sellView != nil && sellView.Enter.Filled > 0 {
 		t.Fatalf("expected Sell Stop OCO sibling canceled without fill, got %+v", sellView.Enter)

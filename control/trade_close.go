@@ -117,7 +117,7 @@ func closeLocalOrders(deps *biz.RuntimeDeps, account string, pairs, strategies m
 
 // closeExecutionManaged reports whether orders are owned by an execution
 // account: embedded (SharedExecution) or reached through a Hub bridge
-// (embedded HubOrderMgr, or a remote Hub robot).
+// (embedded TSOrderMgr, or a remote Hub robot).
 func closeExecutionManaged(deps *biz.RuntimeDeps) bool {
 	return deps.ExecKind() != biz.ExecLocal
 }

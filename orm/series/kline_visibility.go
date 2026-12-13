@@ -107,28 +107,6 @@ func questKlineWindowHolesAllowedWithExSymbol(exchange banexg.Venue, exs *orm.In
 	return len(filtered) == 0, nil
 }
 
-func waitForQuestKlineWindowVisible(ctx context.Context, q *storage.Queries, sid int32, timeframe string, startMS, endMS int64) (bool, *errs.Error) {
-	visible, err := q.WaitRead(ctx, func() (bool, error) {
-		ok, err := questKlineWindowVisible(ctx, q, sid, timeframe, startMS, endMS)
-		if err != nil {
-			if storage.IsNotFound(err) {
-				return false, nil
-			}
-			return false, err
-		}
-		return ok, nil
-	})
-	if err != nil {
-		return false, storage.NewDbErr(core.ErrDbReadFail, err)
-	}
-	if !visible {
-		return false, orm.NotVisibleTimeoutErr(
-			"questdb kline window not visible before timeout: sid=%d timeframe=%s start=%d end=%d",
-			sid, timeframe, startMS, endMS)
-	}
-	return true, nil
-}
-
 func questKlineCoverageVisible(ctx context.Context, q *storage.Queries, sid int32, timeframe string, startMS, endMS int64) (bool, error) {
 	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
 	if lockErr != nil {

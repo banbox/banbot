@@ -4,7 +4,6 @@ import (
 	_ "embed"
 	"math"
 	"os"
-	"strconv"
 	"strings"
 
 	utils2 "github.com/banbox/banexg/utils"
@@ -14,9 +13,6 @@ import (
 
 //go:embed lines.html
 var LineChartData []byte
-
-//go:embed barStat.html
-var BarStatChartData []byte
 
 /*
 DumpChart dump a chart html with datasets. draw line chart if tplData is nil
@@ -78,68 +74,6 @@ func (g *Chart) DumpFile(path string) *errs.Error {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
 	return nil
-}
-
-// DumpBarStat generate bar chart for data Distribution Statistics 生成数据分布的条形图
-func DumpBarStat(path, title string, maxNum int, data []float64) *errs.Error {
-	if len(data) == 0 {
-		return nil
-	}
-
-	minVal, maxVal := math.MaxFloat64, -math.MaxFloat64
-	for _, v := range data {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			continue
-		}
-		if v < minVal {
-			minVal = v
-		}
-		if v > maxVal {
-			maxVal = v
-		}
-	}
-
-	interval := (maxVal - minVal) / float64(maxNum)
-	if interval == 0 {
-		interval = 1
-	}
-
-	counts := make([]float64, maxNum)
-	labels := make([]string, maxNum)
-
-	// count for every range
-	for _, v := range data {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			continue
-		}
-		idx := int((v - minVal) / interval)
-		if idx >= maxNum {
-			idx = maxNum - 1
-		}
-		counts[idx]++
-	}
-
-	// 生成标签
-	for i := 0; i < maxNum; i++ {
-		start := minVal + float64(i)*interval
-		end := start + interval
-		labels[i] = strconv.FormatFloat((start+end)/2, 'g', 3, 64)
-	}
-
-	barStat := Chart{
-		TplData: BarStatChartData,
-		Title:   title,
-		Labels:  labels,
-		Datasets: []*ChartDs{
-			{
-				Label:           "Count",
-				Data:            counts,
-				BackgroundColor: "rgba(54, 162, 235)",
-			},
-		},
-	}
-
-	return barStat.DumpFile(path)
 }
 
 type Chart struct {

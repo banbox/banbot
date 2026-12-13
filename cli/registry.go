@@ -51,9 +51,6 @@ func NewApp() *App {
 	return &App{root: entry.NewRoot(), extraGroups: registry.New[string, commandGroup]("cli.command-group")}
 }
 
-// Root is the process owner of the App.
-func (a *App) Root() *entry.Root { return a.root }
-
 // AddGroup registers a Cobra command group for applications embedding banbot.
 func (a *App) AddGroup(name, help string) {
 	if name == "" {
@@ -94,12 +91,6 @@ func (a *App) AddCommandFactory(parent string, factory CommandFactory) {
 		panic(fmt.Sprintf("no command group found: %s", parent))
 	}
 	a.extra = append(a.extra, registeredCommand{parent: parent, factory: factory})
-}
-
-func (a *App) hasGroup(name string) bool {
-	a.registryMu.RLock()
-	defer a.registryMu.RUnlock()
-	return a.hasGroupLocked(name)
 }
 
 func (a *App) hasGroupLocked(name string) bool {

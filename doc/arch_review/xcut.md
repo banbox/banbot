@@ -172,7 +172,7 @@ README 把 `data` 放在“数据层”（L3）、`strat` 放在 L5；实际依�
 - 1395  biz/ledger.go
 - 1387  orm/tools.go
 - 1375  opt/tools.go
-- 1372  biz/hub_order_mgr.go
+- 1372  biz/ts_order_mgr.go
 - 1366  data/spider.go
 - 1355  orm/series_repo.go
 - 1344  web/live/biz.go
@@ -193,7 +193,7 @@ README 把 `data` 放在“数据层”（L3）、`strat` 放在 L5；实际依�
 - 399 行, cyc=108, newResidualStatArbBuilder (factor/runner/pca_statarb.go)
 - 385 行, cyc=97, downOHLCV2DBRangeWithOptions (orm/kdata.go)
 - 369 行, cyc=101, newTrackedBasketsBuilder (factor/runner/baskets.go)
-- 368 行, cyc=121, HubOrderMgr.poll (biz/hub_order_projection.go)
+- 368 行, cyc=121, TSOrderMgr.poll (biz/ts_order_projection.go)
 - 366 行, cyc=105, applyPairUpdate (strat/pair_update.go)
 - 352 行, cyc=143, compiler.indicatorCall (factor/expr/compile.go)
 - 331 行, cyc=86, loadStratJobsWithExchange (strat/main.go)
@@ -218,7 +218,7 @@ README 把 `data` 放在“数据层”（L3）、`strat` 放在 L5；实际依�
 - strat.StratJob  fields=42  methods=142
 - execution.Store  fields=17  methods=157
 - orm.Catalog  fields=31  methods=120
-- biz.HubOrderMgr  fields=33  methods=110
+- biz.TSOrderMgr  fields=33  methods=110
 - runtime.Runtime  fields=48  methods=68
 - config.Config  fields=80  methods=35
 - opt.BTResult  fields=71  methods=43
@@ -376,7 +376,7 @@ L8  app/        entry(CLI) + serve/{dev,live,mcp}：
 - 风险/工作量：M-L（逐子系统）；优先级 P1。
 
 ### XC-6 上帝函数与上帝对象：按状态机/表驱动拆分
-- 证据：`factor/runner.Run` 1191 行/圈复杂度 392；`LifecyclePolicy.Propose` 508 行/213；`NormalizePortfolioPolicyConfig` 262 行/185；`storeTxn.memoryRead` 517 行/181；`Process.NewRuntime` 413 行/149；`SharedOrderMgr.projectSnapshot` 463 行/143；`HubOrderMgr.poll` 368 行/121；`StratJob.openOrder` 289 行/121；`strat.State` 72 字段/117 方法；`StratJob` 42 字段/142 方法；`config.Config` 80 字段；`opt.BTResult` 71 字段。
+- 证据：`factor/runner.Run` 1191 行/圈复杂度 392；`LifecyclePolicy.Propose` 508 行/213；`NormalizePortfolioPolicyConfig` 262 行/185；`storeTxn.memoryRead` 517 行/181；`Process.NewRuntime` 413 行/149；`SharedOrderMgr.projectSnapshot` 463 行/143；`TSOrderMgr.poll` 368 行/121；`StratJob.openOrder` 289 行/121；`strat.State` 72 字段/117 方法；`StratJob` 42 字段/142 方法；`config.Config` 80 字段；`opt.BTResult` 71 字段。
 - 问题：无法单测、合并冲突集中、新增能力只能往里加分支；AGENTS 要求的“任意时序数据”路径上，这些函数同时处理 K 线与扩展列，修改风险高。
 - 建议方案：`runner.Run` 拆成 `plan -> prepare -> loop(step) -> finalize` 的阶段对象，每阶段独立输入输出；`memoryRead` 用“操作类型 -> handler”的表；`NormalizePortfolioPolicyConfig/validateAdvanced` 用声明式字段校验表（tag 或 schema）；`NewRuntime` 拆成子系统 builder 链（每个 builder 返回 `Close`）；`strat.State` 按 Facts/Outputs/Jobs/Subs 拆为组合结构；`StratJob` 的 142 个方法按“订单操作/数据访问/事件”拆接口并保留 facade。
 - 收益：圈复杂度峰值预期降到 <60；可独立测试。

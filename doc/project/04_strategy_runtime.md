@@ -15,7 +15,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `strat/types.go` | `TradeStrat`（内嵌 `Spec` 声明式配置与 `Handlers` 回调）、`StratJob`、`EnterReq`、`ExitReq`、`JobEnv`、`BatchMap`、`OdChg*` 常量 |
-| `strat/spec.go` | `Spec` 的类型化成员：`Timeframe`、`WsKind`/`WsSub`、`Refine`（`RefineTo/RefineSplit/RefineRange`、`Selector`、`ParseRefine`）、`Spec.Clone/Validate` |
+| `strat/spec.go` | `Spec` 的类型化成员：`Timeframe`、`WsKind`/`WsSub`、`Refine`（`RefineTo/RefineSplit/RefineRange`、`Selector`）、`Spec.Clone/Validate` |
 | `strat/order_opts.go` | 选项式下单：`Side`（`Long/Short/Both`）、值类型 `Opt` 与全部选项构造函数、`StratJob.Enter/Exit`（构建 `EnterReq/ExitReq` 后走 `Orders().Open/Close`；互斥选项组与作用域在 `optInfoTable`） |
 | `strat/facets.go` | 作者面分面：`StratJob.Orders()/Feeds()/Facts()/Wallet()` 返回持有 Job 指针的值视图（`JobOrders/JobFeeds/JobFacts/JobWallet`），访问器可内联、零分配；方法体在 `base.go`、`data_access.go`、`job_facts.go`、`job_roll.go`、`job_option_bond.go`、`account_state.go`、`derived.go`、`fin_*.go` |
 | `strat/job_engine.go` | `JobEngine`：`strat.Kernel(job, strathooks.Token{})` 返回的引擎侧入口（`internal/strathooks.Token` 只有本模块可构造，`engine.Job.Eng()` 是其唯一常规入口），只保留必须读 Job 未导出状态的逐 bar 步骤（`SetData`/`InitBar`/`UpdateOrders`/`BeforeBar`/`AfterBar`、`DeliverMain/DeliverData`、`FlushEvents`、数据 hub 初始化、派生流发布、基本面推进、`EnqueueEntry/Exit` 等诊断入口）与 `ExecutionSnapshot`；`strat/engine` 驱动，策略不使用 |
@@ -289,7 +289,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 - **RunPolicy（`config.RunPolicyConfig`）**：`stake_rate`（覆盖 `StakeRate`）、`min_tf_score`（覆盖 `MinTfScore`；`0` 保留所有有评分的品种，用于固定品种池；未设沿用策略值。低于阈值的品种不建 Job，并以 WARN 列出；`PickTimeFrame` 回调自行决定周期，不受此阈值约束）、`order_bar_max`、`stop_loss`（数值或 `"5%"`）、`run_timeframes`、`max_pair`、`pair_params`（触发 `PairDup` 重新实例化）、`refine_tf`、`filters`（`runtimeplan` 中会报 unsupported）。
 - **Config 快照与常量**：`OrderBarMax`（默认 500）、`BTLegacyIntrabar`（读 `State` 绑定的 Runtime 配置）、`PairMgr.PosOnRotation`（轮换时是否继续持仓）、`Database.SIDRegistryURL` / `Database.AutoCreate`（SID 权威）。
-- **Runtime Options**：`Storage`、`Markets`（场所会话为借用）、`Scheduler`/`SchedulerBorrowed`、`Catalog`、`SourcePlanOptions`、`StorageNamespace`、`DataDir`、`StrategyDir`、`Dump`、`LegacyExecution`、`SharedExecution`、`SharedOrderBridge`（仅 `Mode=backtest`，即混合回测的 `SharedOrderMgr`）、`HubOrderBridge`（实盘/dry_run 的时序订单桥，含混合账户）、`AccountOwnerKey`。
+- **Runtime Options**：`Storage`、`Markets`（场所会话为借用）、`Scheduler`/`SchedulerBorrowed`、`Catalog`、`SourcePlanOptions`、`StorageNamespace`、`DataDir`、`StrategyDir`、`Dump`、`LegacyExecution`、`SharedExecution`、`SharedOrderBridge`（仅 `Mode=backtest`，即混合回放：`TSOrderMgr` 经进程内 `ReplayHub` 运行，同步 committer）、`HubOrderBridge`（实盘/dry_run 的时序订单桥，含混合账户）、`AccountOwnerKey`。
 - **外部包**：`banta`（`ta.BarEnv`、`ta.Series`）、`banexg`（交易所接口与 `OdSide*`）、`orm`（`Catalog`、`Instrument`、`DataSeries`、`Subscription`、`SIDAllocator`、`SymbolSIDRegistry`）、`biz`（订单管理、Trader、`RuntimeDeps`）、`data`（`LiveProvider`、`DataSourceCatalog`、`SubscriptionPlan`）、`com`（`Scheduler`、`PriceState`、`MarketState`）、`btime`、`factor/runner`（FactorState）、`execution`（账户 owner、共享账户）。
 
 ## 与其他模块的交互边界

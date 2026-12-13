@@ -28,10 +28,6 @@ func ActionLevel(action string) mcp.Level {
 	}
 }
 
-func Allowed(rule *config.LiveMCPApprovalRule, p Preview) bool {
-	return Violation(rule, "", p, time.Now()) == ""
-}
-
 func Violation(rule *config.LiveMCPApprovalRule, action string, p Preview, now time.Time) string {
 	if rule == nil {
 		return "no_rule"

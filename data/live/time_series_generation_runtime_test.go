@@ -33,6 +33,13 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 		},
 	}}
 	job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
+	// The manager publishes a new immutable view for every state change, so the exit is read from its callback.
+	exitTag := ""
+	job.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, chg int) {
+		if chg == strat.OdChgExit && od.ExitTag != "" {
+			exitTag = od.ExitTag
+		}
+	}
 	job.Strat.OnData = func(job *strat.StratJob, event *strat.DataEvent) {
 		if event.IsWarmUp {
 			warm++
@@ -87,8 +94,8 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	if err != nil || len(snapshot.Lots) != 0 {
 		t.Fatalf("managed feeder environment end left exposure: %+v err=%v", snapshot.Lots, err)
 	}
-	if len(entered) != 1 || entered[0].ExitTag != core.ExitTagEnvEnd {
-		t.Fatalf("environment end exit not projected: %+v", entered)
+	if len(entered) != 1 || exitTag != core.ExitTagEnvEnd {
+		t.Fatalf("environment end exit not projected: %+v exit tag %q", entered, exitTag)
 	}
 	installation.Stop()
 	if err := installation.Join(); err != nil {
@@ -100,7 +107,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 	if err := harness.Emit(0, row); err == nil || live != 1 {
 		t.Fatal("stopped generation delivered a strategy callback")
 	}
-	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.SharedOrderMgr); !ok {
+	if _, ok := biz.GetOdMgr(rt.Trading, "default").(*ords.TSOrderMgr); !ok {
 		t.Fatal("managed generation installed legacy sender")
 	}
 }

@@ -6,7 +6,7 @@
 
 | 编号 | 状态 | 波次 / 分支 | 说明 |
 |---|---|---|---|
-| BIZ-1 | 部分完成 | W5-TSORDER / refactor/w5-tsorder | Shared/Hub 两套投影合并为共享纯投影内核 `ts_projection.go` 与单一 TP 阶梯 `tpLadder`，旧共享检查点导入已删除；未合成单一 `TSOrderMgr`：Shared 的同步检查点事务、无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
+| BIZ-1 | 已完成 | W5-TSORDER、W11-TSORDER / refactor/w11-tsorder | `SharedOrderMgr` 已删除，只剩一个 `TSOrderMgr`：生命周期/投影/阶梯/准入同一份，提交语义在 `tsCommitter` 之后（`journalCommitter` 实盘；`replayCommitter` + 进程内 `ReplayHub` 混合回放），模式差异只剩 `Relay`/`LeverageChange` 两个能力；规则合一（回测与实盘一套规则，实盘行为变更清单见 `doc/project/05_biz_orders_live.md` §10a）；TP 触发时机决定：阶梯每观察 bar 一档，入场 StopBars 按观察到的 feed bar 计数 |
 | BIZ-2 | 已完成 | W1-MATCH + W2-SIM / refactor/w2-sim | `LocalOrderMgr` 更名 `SimBroker` 并去掉实盘分支；撮合按 [match_decision.md](match_decision.md) 保持与 Paper 分离，这是有意决策 |
 | BIZ-3 | 已完成 | W4-EXEC / refactor/w4-exec；W7-WEBPKG、W8-BOUNDARY 续 | `biz.Account` + 可选钩子；web/live 改用 `DashboardLedger` 等抽象 |
 | BIZ-4 | 已完成 | W1-BIZ / refactor/w1-biz | 账户预解析 `accountRunSet`，每 bar 零 map 查找 |
@@ -27,10 +27,7 @@
 
 ## 总体判断
 
-biz 现在实际上有三套订单管理器，还带着一个多余的基类：
-- `LocalOrderMgr`（回测撮合 + 账本），内嵌 `OrderMgr` 基类。
-- `SharedOrderMgr`（共享账户，仅回测的混合因子 + 时序回放）。
-- `HubOrderMgr`（实盘 / dry_run，内嵌或远端 Hub）。
+（W11-TSORDER 后已解决）原先 biz 有三套订单管理器：`LocalOrderMgr`（回测撮合 + 账本，现 `SimBroker`）、`SharedOrderMgr`（已删除）、`TSOrderMgr`。现在只有 `SimBroker` 与唯一的 `TSOrderMgr`（committer 区分实盘/回放）。
 
 三者都是 `strat.EnterReq/ExitReq` 到 `execution` 命令的翻译层，各自带有投影和检查点，业务逻辑重复。
 `RuntimeDeps` 里的绑定形态判断 `HubOrderBridge/SharedExecution/SharedOrderBridge != nil` 散落在 14 处。
@@ -45,9 +42,9 @@ biz 现在实际上有三套订单管理器，还带着一个多余的基类：
 - `biz/orders/shared_order_mgr.go` 2377 行，其中 `projectSnapshot` 462 行、`exitOpenOrders` 308 行、`enterOrder` 172 行、`UpdateByDataSeries` 136 行。
 - `biz/hub_*.go` 合计 4796 行：`poll` 367 行、`enterLocked` 226 行、`viewLocked` 145 行、`eventCostsLocked` 127 行。
 - 两边各自实现了同一件事：把 execution 已提交事件流折叠为 facade 订单，包括手续费分摊、保护单/TP 阶梯、OCO 兄弟撤单。
-- TP 阶梯的重复有明文：`hub_order_ladder.go:106` 写着 "resolve mirrors resolveSharedTPLadder"。
-- `hub_order_ladder.go:144` 的 "exactly as sharedProtectionSpecsForOrder" 同样如此。
-- 命令哈希共用的 `sharedHash` 定义在 `hub_order_mgr.go:951`，名字叫 shared，实现却放在 hub 文件里，说明边界已经混了。
+- TP 阶梯的重复有明文：`ts_order_ladder.go:106` 写着 "resolve mirrors resolveSharedTPLadder"。
+- `ts_order_ladder.go:144` 的 "exactly as sharedProtectionSpecsForOrder" 同样如此。
+- 命令哈希共用的 `sharedHash` 定义在 `ts_order_mgr.go:951`，名字叫 shared，实现却放在 hub 文件里，说明边界已经混了。
 - 导入 SharedOrderMgr 旧命令的文件已删除；`SharedOrderMgr` 的投影名叫 `legacy-projection`。
 
 问题：同一语义有两份实现，修一个 bug 要改两处，两处行为只能靠测试对齐。
@@ -85,8 +82,8 @@ biz 现在实际上有三套订单管理器，还带着一个多余的基类：
 
 理想终态（已实施，见 `doc/project/05_biz_orders_live.md`；撮合不与 `PaperAdapter` 统一，见 `match_decision.md`）：
 - 删除基类，把 `LocalOrderMgr` 改名为 `SimBroker`，职责只有一个：回测/模拟撮合 + 账本接线。构造时就确定回测模式，没有 `isLive/isEnvReal` 分支。
-- `IOrderMgr` 按能力拆为 `OrderSubmitter`、`BarProcessor`（含 `OnEnvEnd`）、`OrderCloser`（`ExitAndFill`/`CleanUp`）；`ExitAndFill` 被 Trader/roll 在三种管理器上调用，故留在公共接口，`RelayOrders` 进入回测专用的 `OrderRelayer`/`SimOrderMgr`。实施中发现：原基类还被 Hub/Shared/时序准入当作“入场准入门”使用（`allowOrderEnterWithCounts`、`accountLeverage`），这部分抽为 `entryGate`（`biz/orders/entry_gate.go`），其实盘告警日志保留。
-- 工厂按账户种类拆为 `InitSimOrderMgr`、`InitHubOrderMgr`、`InitSharedOrderMgr`，实盘调用方用 `InitBridgeOrderMgr`（有 Hub 桥用 Hub，否则共享账户；两者皆无则 panic，不再静默回落到本地回测管理器）。
+- `IOrderMgr` 按能力拆为 `OrderSubmitter`、`BarProcessor`（含 `OnEnvEnd`）、`OrderCloser`（`ExitAndFill`/`CleanUp`）；`ExitAndFill` 被 Trader/roll 在三种管理器上调用，故留在公共接口，`RelayOrders` 进入回测专用的 `OrderRelayer`/`SimOrderMgr`。实施中发现：原基类还被 Hub/Shared/时序准入当作“入场准入门”使用（`allowOrderEnterWithCounts`、`accountLeverage`），这部分抽为 `entryGate`（`biz/entry_gate.go`），其实盘告警日志保留。
+- 工厂按账户种类拆为 `InitSimOrderMgr`、`InitTSOrderMgr`、`InitSharedOrderMgr`，实盘调用方用 `InitBridgeOrderMgr`（有 Hub 桥用 Hub，否则共享账户；两者皆无则 panic，不再静默回落到本地回测管理器）。
 - `exchangeFor` 取杠杆这类逻辑，改为在 `EnterReq` 入口前由 Account 层解析好杠杆再传入，SimBroker 内不碰交易所对象。
 
 收益：热路径少约 20 处条件判断和一层方法间接；代码约减 300 行；命名与职责一致。
@@ -99,8 +96,8 @@ biz 现在实际上有三套订单管理器，还带着一个多余的基类：
 ## BIZ-3 账户形态判断与具体类型断言散落各处，缺少 `Account` 抽象（P0，M）
 
 证据：
-- 判断 `HubOrderBridge/SharedExecution/SharedOrderBridge != nil` 在 14 处：`account_metrics.go:28,31,506,508,674,727,729`、`hub_account_reader.go:70`、`hub_order_mgr.go:197,198`、`odmgr_local.go:45,49`、`live/tools.go:121,125`。
-- 管理器类型断言 16 处：`trader.go:829,1010,1026`、`bar_gap.go:207`、`biz.go:176`、`determinism.go:226`、`backtest_lifecycle.go:23,38`、`remote_command_script.go:199`、`remote_command_approval.go:299`、`hub_account_reader.go:206` 等。
+- 判断 `HubOrderBridge/SharedExecution/SharedOrderBridge != nil` 在 14 处：`account_metrics.go:28,31,506,508,674,727,729`、`ts_account_reader.go:70`、`ts_order_mgr.go:197,198`、`odmgr_local.go:45,49`、`live/tools.go:121,125`。
+- 管理器类型断言 16 处：`trader.go:829,1010,1026`、`bar_gap.go:207`、`biz.go:176`、`determinism.go:226`、`backtest_lifecycle.go:23,38`、`remote_command_script.go:199`、`remote_command_approval.go:299`、`ts_account_reader.go:206` 等。
 - `account_metrics.go` 把"读权益"做成 4 种形态的 if 链：Shared、Hub、HubAccountReader、Wallet。其中 `readRuntimeAccountMetrics(deps RuntimeDeps, ...)` 以值传递方式拷贝整个 `RuntimeDeps`（约 30 个字段）。
 - `observeAccountsEquity` 每根 bar、每个账户都执行 `lookupHubAccountReader(*t.runtime)`：一次 struct 值拷贝加一次 `sync.Map.Load`。
 
@@ -171,8 +168,8 @@ biz 现在实际上有三套订单管理器，还带着一个多余的基类：
 ## BIZ-6 进程级全局注册表与"以 runtime 指针为键的 sync.Map"（P1，S-M）
 
 证据（违反"状态经显式 deps、无进程全局回退"的约定，且存在泄漏风险）：
-- `hub_account_reader.go:42 hubAccountReaders sync.Map // *TradingState`、`:162 hubTSReaders`。
-- `hub_settle.go:182 hubSettleManagers sync.Map // *TradingState`。
+- `ts_account_reader.go:42 hubAccountReaders sync.Map // *TradingState`、`:162 hubTSReaders`。
+- `ts_settle.go:182 hubSettleManagers sync.Map // *TradingState`。
 - `remote_command_script.go:111 scriptControllers sync.Map // *core.State`。
 - `dashboard_events.go:46 dashboardSubscriptions sync.Map`。
 - `remote_audit.go:77 remoteAuditWriters`。
@@ -242,7 +239,7 @@ biz 现在实际上有三套订单管理器，还带着一个多余的基类：
 ## BIZ-9 `AccountLedger` / `BanWallets` / `account_metrics` 的三层账户视图重叠（P2，M）
 
 证据：
-- `ledger.go` 1395 行、`wallet.go` 906 行、`account_metrics.go` 738 行、`account_view.go`、`hub_account_reader.go` 218 行，各自提供某种"账户权益/可用/敞口"读取。
+- `ledger.go` 1395 行、`wallet.go` 906 行、`account_metrics.go` 738 行、`account_view.go`、`ts_account_reader.go` 218 行，各自提供某种"账户权益/可用/敞口"读取。
 - `BanWallets` 是 ledger 的只读视图（文档承认），同时对真实账户读场所余额快照，一个类型两种语义。
 - `account_metrics.go` 里 `snapshotToAccountMetrics` 138 行把多种来源转成 `strat.AccountMetrics`。
 
@@ -259,7 +256,7 @@ biz 现在实际上有三套订单管理器，还带着一个多余的基类：
 
 ## BIZ-10 超长函数与可测性（P2，S-M，随 BIZ-1/2 顺带）
 
-证据（biz 非测试，行数）：`projectSnapshot` 462、`poll` 367、`exitOpenOrders`（Shared）308、`enterLocked`（Hub）226、`fillPendingOrdersPass` 200、`enterOrder`（OrderMgr）193、`tryFillTriggers` 188、`ExitOpenOrders`（OrderMgr）170、`remote_command.run` 159、`NewHubOrderMgr` 150。
+证据（biz 非测试，行数）：`projectSnapshot` 462、`poll` 367、`exitOpenOrders`（Shared）308、`enterLocked`（Hub）226、`fillPendingOrdersPass` 200、`enterOrder`（OrderMgr）193、`tryFillTriggers` 188、`ExitOpenOrders`（OrderMgr）170、`remote_command.run` 159、`NewTSOrderMgr` 150。
 
 问题：这些函数混合了校验、准入、命令构造、持久化和通知，难单测。
 
@@ -332,7 +329,7 @@ biz 现在实际上有三套订单管理器，还带着一个多余的基类：
 - `DataSeries.Values map[string]any`：不引入 typed OHLCV 快速路径（硬约束）；Trader 现有路径已遵守。
 - `ts_admission.go` 的 `admitTimeSeriesEntry`：Shared/Hub 已共用，保持（BIZ-1 里作为内核的一部分保留）。
 - `live/scriptsignal` 内核：边界干净，只依赖小接口。
-- `hub_order_lock_unix.go`、写者租约 fencing 和 journal 的 QuestDB 可见性处理：与 AGENTS.md 的 WAL 规则相关，重构时只能整体搬迁，不能顺手改语义。
+- `ts_order_lock_unix.go`/`_windows.go`、写者租约 fencing 和 journal 的 QuestDB 可见性处理：与 AGENTS.md 的 WAL 规则相关，重构时只能整体搬迁，不能顺手改语义。
 - `aifea*.pb.go` 生成文件：不手改，只在 BIZ-5 里整体迁移位置。
 
 ## 建议执行顺序

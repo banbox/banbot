@@ -116,12 +116,12 @@ func TestTradingStateResetReleasesServices(t *testing.T) {
 	state := biz.NewTradingState()
 	biz.SlotOf[orders.HubAccountReader](state).Store(&orders.HubAccountReader{})
 	biz.SlotOf[orders.HubTSReaderEntry](state).Store(&orders.HubTSReaderEntry{})
-	biz.SlotOf[orders.HubOrderMgr](state).Store(&orders.HubOrderMgr{})
+	biz.SlotOf[orders.TSOrderMgr](state).Store(&orders.TSOrderMgr{})
 	control.BindScriptController(state, newFakeScriptCtl())
 	_, stop := state.SubscribeDashboardChanges("acc", true, true)
 	defer stop()
 	state.Reset()
-	if biz.SlotOf[orders.HubAccountReader](state).Load() != nil || biz.SlotOf[orders.HubTSReaderEntry](state).Load() != nil || biz.SlotOf[orders.HubOrderMgr](state).Load() != nil || biz.SlotOf[control.ScriptBinding](state).Ensure().Get() != nil {
+	if biz.SlotOf[orders.HubAccountReader](state).Load() != nil || biz.SlotOf[orders.HubTSReaderEntry](state).Load() != nil || biz.SlotOf[orders.TSOrderMgr](state).Load() != nil || biz.SlotOf[control.ScriptBinding](state).Ensure().Get() != nil {
 		t.Fatal("Reset left runtime services bound")
 	}
 }

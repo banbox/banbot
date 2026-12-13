@@ -137,14 +137,6 @@ func excursionBucketStart(grid calendar.Grid, ts int64) (int64, bool) {
 	return start, ok
 }
 
-func measureOrderExcursion(args excursionArgs, rows []*orm.DataSeries, start, end, period int64) *orderExcursion {
-	var starts []int64
-	for ts := start; ts < end; ts += period {
-		starts = append(starts, ts)
-	}
-	return measureExcursionBars(args, rows, starts)
-}
-
 // measureExcursionBars measures the excursion over exactly the bars that start at starts.
 func measureExcursionBars(args excursionArgs, rows []*orm.DataSeries, starts []int64) *orderExcursion {
 	if len(rows) == 0 || len(rows) != len(starts) {

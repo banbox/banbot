@@ -281,18 +281,6 @@ func (q Store) InspectPhysicalKlineCoverage(ctx context.Context, exs *orm.Instru
 	return q.inspectPhysicalKlineCoverage(ctx, exs, requestedTF, startMS, stopMS, 0)
 }
 
-// InspectPhysicalKlineCoverageWithStorageStart permits an audited physical
-// storage prefix inside the first consumer bucket. It never changes ListMS or
-// the consumer coverage boundary.
-func (q Store) InspectPhysicalKlineCoverageWithStorageStart(ctx context.Context, exs *orm.Instrument,
-	requestedTF string, startMS, stopMS, storageStartMS int64,
-) (*PhysicalKlineManifest, *errs.Error) {
-	if storageStartMS <= 0 {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "audited physical K-line storage start is required")
-	}
-	return q.inspectPhysicalKlineCoverage(ctx, exs, requestedTF, startMS, stopMS, storageStartMS)
-}
-
 // physicalCoveragePlan is the audit window of one inspection: the manifest with everything known before the rows
 // are read, and the table to scan.
 type physicalCoveragePlan struct {
