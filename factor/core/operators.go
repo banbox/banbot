@@ -86,84 +86,9 @@ func crossSection(node compiledNode, index int, snapshot *Snapshot, rc *roundCol
 	case "zscore":
 		standardize(points, targets, result, true)
 	case "robust-zscore", "mad-winsorize":
-		median := percentile(points, .5)
-		deviations := sc.deviations[:0]
-		for _, p := range points {
-			deviations = append(deviations, point{p.sid, p.pos, math.Abs(p.value - median)})
-		}
-		slices.SortFunc(deviations, func(a, b point) int {
-			switch {
-			case a.value < b.value:
-				return -1
-			case a.value > b.value:
-				return 1
-			}
-			return 0
-		})
-		sc.deviations = deviations
-		scale := 1.4826 * percentile(deviations, .5)
-		for _, p := range targets {
-			value := 0.0
-			if node.spec.Operator == "robust-zscore" {
-				if scale > 0 {
-					value = (p.value - median) / scale
-				}
-			} else {
-				limit := node.spec.Parameters["multiple"] * scale
-				value = max(median-limit, min(median+limit, p.value))
-			}
-			result[p.pos] = numeric(value)
-		}
+		robustCS(node, points, targets, result, sc)
 	case "multi-residual", "weighted-residual":
-		first := 1
-		if node.spec.Operator == "weighted-residual" {
-			first = 2
-		}
-		rowFor := func(pos int32) ([]float64, Validity, bool) {
-			row := []float64{1}
-			for _, id := range node.inputs[first:] {
-				x := rc.cols[id][pos]
-				if x.Validity != Valid {
-					return nil, x.Validity, false
-				}
-				row = append(row, x.Value)
-			}
-			return row, Valid, true
-		}
-		var x [][]float64
-		var y, weights []float64
-		for _, p := range points {
-			row, _, ok := rowFor(p.pos)
-			if !ok {
-				continue
-			}
-			weight := 1.0
-			if first == 2 {
-				w := rc.cols[node.inputs[1]][p.pos]
-				if w.Validity != Valid || w.Value <= 0 {
-					continue
-				}
-				weight = w.Value
-			}
-			x, y, weights = append(x, row), append(y, p.value), append(weights, weight)
-		}
-		coef, _, err := risk.LeastSquares(x, y, weights)
-		for _, p := range targets {
-			row, reason, ok := rowFor(p.pos)
-			if !ok {
-				result[p.pos] = Numeric{math.NaN(), reason}
-				continue
-			}
-			if err != nil || len(x) < len(row) {
-				result[p.pos] = Numeric{math.NaN(), Warmup}
-				continue
-			}
-			fit := 0.0
-			for i, value := range row {
-				fit += coef[i] * value
-			}
-			result[p.pos] = numeric(p.value - fit)
-		}
+		multiResidualCS(node, rc, points, targets, result)
 	case "winsorize":
 		low := percentile(points, node.spec.Parameters["tail"])
 		high := percentile(points, 1-node.spec.Parameters["tail"])
@@ -188,91 +113,186 @@ func crossSection(node compiledNode, index int, snapshot *Snapshot, rc *roundCol
 			result[p.pos] = numeric(value)
 		}
 	case "group-demean", "group-zscore":
-		groups := make(map[string][]point)
-		groupTargets := make(map[string][]point)
-		keys := make(map[int32]string)
-		for _, p := range targets {
-			row, exists := snapshot.rows[StreamKey{p.sid, node.spec.Source, node.spec.SourceTimeFrame}]
-			if !exists {
-				result[p.pos] = missingNumeric
-				continue
-			}
-			raw, exists := row.Series.Values[node.spec.GroupField]
-			if !exists {
-				result[p.pos] = missingNumeric
-				continue
-			}
-			if raw == nil {
-				result[p.pos] = Numeric{math.NaN(), Null}
-				continue
-			}
-			key, err := fstore.ContentHash(raw)
-			if err != nil {
-				result[p.pos] = Numeric{math.NaN(), NotNumeric}
-				continue
-			}
-			keys[p.sid] = key
-			groupTargets[key] = append(groupTargets[key], p)
-		}
-		for _, p := range points {
-			if key, ok := keys[p.sid]; ok {
-				groups[key] = append(groups[key], p)
-			}
-		}
-		for key, targets := range groupTargets {
-			group := groups[key]
-			if len(group) == 0 {
-				for _, p := range targets {
-					result[p.pos] = missingNumeric
-				}
-				continue
-			}
-			standardize(group, targets, result, node.spec.Operator == "group-zscore")
-		}
+		groupCS(node, snapshot, points, targets, result)
 	case "residual":
-		xValues := rc.cols[node.inputs[1]]
-		paired := make([]point, 0, len(points))
-		meanX, meanY := 0.0, 0.0
-		for _, p := range points {
-			x := xValues[p.pos]
+		residualCS(node, rc, points, targets, result)
+	}
+}
+
+// robustCS: robust-zscore / mad-winsorize: scale by the median absolute deviation.
+func robustCS(node compiledNode, points, targets []point, result []Numeric, sc *opScratch) {
+	median := percentile(points, .5)
+	deviations := sc.deviations[:0]
+	for _, p := range points {
+		deviations = append(deviations, point{p.sid, p.pos, math.Abs(p.value - median)})
+	}
+	slices.SortFunc(deviations, func(a, b point) int {
+		switch {
+		case a.value < b.value:
+			return -1
+		case a.value > b.value:
+			return 1
+		}
+		return 0
+	})
+	sc.deviations = deviations
+	scale := 1.4826 * percentile(deviations, .5)
+	for _, p := range targets {
+		value := 0.0
+		if node.spec.Operator == "robust-zscore" {
+			if scale > 0 {
+				value = (p.value - median) / scale
+			}
+		} else {
+			limit := node.spec.Parameters["multiple"] * scale
+			value = max(median-limit, min(median+limit, p.value))
+		}
+		result[p.pos] = numeric(value)
+	}
+}
+
+// multiResidualCS: multi-residual / weighted-residual: least-squares residual against the extra input columns.
+func multiResidualCS(node compiledNode, rc *roundColumns, points, targets []point, result []Numeric) {
+	first := 1
+	if node.spec.Operator == "weighted-residual" {
+		first = 2
+	}
+	rowFor := func(pos int32) ([]float64, Validity, bool) {
+		row := []float64{1}
+		for _, id := range node.inputs[first:] {
+			x := rc.cols[id][pos]
 			if x.Validity != Valid {
-				result[p.pos] = Numeric{math.NaN(), x.Validity}
+				return nil, x.Validity, false
+			}
+			row = append(row, x.Value)
+		}
+		return row, Valid, true
+	}
+	var x [][]float64
+	var y, weights []float64
+	for _, p := range points {
+		row, _, ok := rowFor(p.pos)
+		if !ok {
+			continue
+		}
+		weight := 1.0
+		if first == 2 {
+			w := rc.cols[node.inputs[1]][p.pos]
+			if w.Validity != Valid || w.Value <= 0 {
 				continue
 			}
-			paired = append(paired, p)
-			meanX += x.Value
-			meanY += p.value
+			weight = w.Value
 		}
-		if len(paired) < 2 {
+		x, y, weights = append(x, row), append(y, p.value), append(weights, weight)
+	}
+	coef, _, err := risk.LeastSquares(x, y, weights)
+	for _, p := range targets {
+		row, reason, ok := rowFor(p.pos)
+		if !ok {
+			result[p.pos] = Numeric{math.NaN(), reason}
+			continue
+		}
+		if err != nil || len(x) < len(row) {
+			result[p.pos] = Numeric{math.NaN(), Warmup}
+			continue
+		}
+		fit := 0.0
+		for i, value := range row {
+			fit += coef[i] * value
+		}
+		result[p.pos] = numeric(p.value - fit)
+	}
+}
+
+// groupCS: group-demean / group-zscore: standardize within the group keyed by the snapshot field.
+func groupCS(node compiledNode, snapshot *Snapshot, points, targets []point, result []Numeric) {
+	groups := make(map[string][]point)
+	groupTargets := make(map[string][]point)
+	keys := make(map[int32]string)
+	for _, p := range targets {
+		row, exists := snapshot.rows[StreamKey{p.sid, node.spec.Source, node.spec.SourceTimeFrame}]
+		if !exists {
+			result[p.pos] = missingNumeric
+			continue
+		}
+		raw, exists := row.Series.Values[node.spec.GroupField]
+		if !exists {
+			result[p.pos] = missingNumeric
+			continue
+		}
+		if raw == nil {
+			result[p.pos] = Numeric{math.NaN(), Null}
+			continue
+		}
+		key, err := fstore.ContentHash(raw)
+		if err != nil {
+			result[p.pos] = Numeric{math.NaN(), NotNumeric}
+			continue
+		}
+		keys[p.sid] = key
+		groupTargets[key] = append(groupTargets[key], p)
+	}
+	for _, p := range points {
+		if key, ok := keys[p.sid]; ok {
+			groups[key] = append(groups[key], p)
+		}
+	}
+	for key, targets := range groupTargets {
+		group := groups[key]
+		if len(group) == 0 {
 			for _, p := range targets {
-				status := Warmup
-				if x := xValues[p.pos]; x.Validity != Valid {
-					status = x.Validity
-				}
-				result[p.pos] = Numeric{math.NaN(), status}
+				result[p.pos] = missingNumeric
 			}
-			return
+			continue
 		}
-		meanX /= float64(len(paired))
-		meanY /= float64(len(paired))
-		variance, covariance := 0.0, 0.0
-		for _, p := range paired {
-			x := xValues[p.pos].Value - meanX
-			variance += x * x
-			covariance += x * (p.value - meanY)
+		standardize(group, targets, result, node.spec.Operator == "group-zscore")
+	}
+}
+
+// residualCS: residual: single-regressor OLS residual.
+func residualCS(node compiledNode, rc *roundColumns, points, targets []point, result []Numeric) {
+	xValues := rc.cols[node.inputs[1]]
+	paired := make([]point, 0, len(points))
+	meanX, meanY := 0.0, 0.0
+	for _, p := range points {
+		x := xValues[p.pos]
+		if x.Validity != Valid {
+			result[p.pos] = Numeric{math.NaN(), x.Validity}
+			continue
 		}
-		beta := 0.0
-		if variance != 0 {
-			beta = covariance / variance
-		}
+		paired = append(paired, p)
+		meanX += x.Value
+		meanY += p.value
+	}
+	if len(paired) < 2 {
 		for _, p := range targets {
-			x := xValues[p.pos]
-			if x.Validity != Valid {
-				result[p.pos] = Numeric{math.NaN(), x.Validity}
-				continue
+			status := Warmup
+			if x := xValues[p.pos]; x.Validity != Valid {
+				status = x.Validity
 			}
-			result[p.pos] = numeric(p.value - meanY - beta*(x.Value-meanX))
+			result[p.pos] = Numeric{math.NaN(), status}
 		}
+		return
+	}
+	meanX /= float64(len(paired))
+	meanY /= float64(len(paired))
+	variance, covariance := 0.0, 0.0
+	for _, p := range paired {
+		x := xValues[p.pos].Value - meanX
+		variance += x * x
+		covariance += x * (p.value - meanY)
+	}
+	beta := 0.0
+	if variance != 0 {
+		beta = covariance / variance
+	}
+	for _, p := range targets {
+		x := xValues[p.pos]
+		if x.Validity != Valid {
+			result[p.pos] = Numeric{math.NaN(), x.Validity}
+			continue
+		}
+		result[p.pos] = numeric(p.value - meanY - beta*(x.Value-meanX))
 	}
 }
 

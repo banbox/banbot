@@ -971,44 +971,48 @@ func (t *CopulaTrader) Step(pYX, pXY float64) int {
 	if t.blocked && t.clearsBlock(pYX, pXY) {
 		t.blocked, t.blockedDir = false, 0
 	}
-	eb := t.copula.ExitBand
 	if t.pos != 0 {
-		prevDir := t.pos
-		t.held++
-		if t.band.isMomentum() {
-			switch {
-			case t.stopProb > 0 && ((prevDir > 0 && pYX <= t.stopProb && pXY >= 1.0-t.stopProb) || (prevDir < 0 && pYX >= 1.0-t.stopProb && pXY <= t.stopProb)):
-				t.close(true, prevDir, "stop")
-			case (prevDir > 0 && pYX <= 0.5+eb && pXY >= 0.5-eb) || (prevDir < 0 && pYX >= 0.5-eb && pXY <= 0.5+eb):
-				t.close(false, 0, "exit")
-			case t.band.MaxHold > 0 && t.held >= t.band.MaxHold:
-				t.close(true, prevDir, "maxhold")
-			}
-			return t.pos
-		}
-		switch {
-		case t.stopProb > 0 && ((prevDir > 0 && pYX <= t.stopProb && pXY >= 1.0-t.stopProb) || (prevDir < 0 && pYX >= 1.0-t.stopProb && pXY <= t.stopProb)):
-			t.close(true, prevDir, "stop")
-		case (prevDir > 0 && pYX >= 0.5-eb && pXY <= 0.5+eb) || (prevDir < 0 && pYX <= 0.5+eb && pXY >= 0.5-eb):
-			t.close(false, 0, "exit")
-		case t.band.MaxHold > 0 && t.held >= t.band.MaxHold:
-			t.close(true, prevDir, "maxhold")
-		}
-		return t.pos
+		return t.stepOpen(pYX, pXY)
 	}
-
 	if t.blocked {
 		return 0
 	}
 	if t.band.isMomentum() {
-		switch {
-		case pYX >= t.copula.UpperProb && pXY <= 1.0-t.copula.UpperProb && !t.band.ShortOnly:
-			t.pos, t.held = 1, 0
-		case pYX <= t.copula.LowerProb && pXY >= 1.0-t.copula.LowerProb && !t.band.LongOnly:
-			t.pos, t.held = -1, 0
-		}
-		return t.pos
+		return t.entryMomentum(pYX, pXY)
 	}
+	return t.entryReversion(pYX, pXY)
+}
+
+// stepOpen advances an open position: stop, exit-band, then max-hold checks in that order.
+func (t *CopulaTrader) stepOpen(pYX, pXY float64) int {
+	eb := t.copula.ExitBand
+	prevDir := t.pos
+	t.held++
+	momentum := t.band.isMomentum()
+	switch {
+	case t.stopProb > 0 && ((prevDir > 0 && pYX <= t.stopProb && pXY >= 1.0-t.stopProb) || (prevDir < 0 && pYX >= 1.0-t.stopProb && pXY <= t.stopProb)):
+		t.close(true, prevDir, "stop")
+	case momentum && ((prevDir > 0 && pYX <= 0.5+eb && pXY >= 0.5-eb) || (prevDir < 0 && pYX >= 0.5-eb && pXY <= 0.5+eb)):
+		t.close(false, 0, "exit")
+	case !momentum && ((prevDir > 0 && pYX >= 0.5-eb && pXY <= 0.5+eb) || (prevDir < 0 && pYX <= 0.5+eb && pXY >= 0.5-eb)):
+		t.close(false, 0, "exit")
+	case t.band.MaxHold > 0 && t.held >= t.band.MaxHold:
+		t.close(true, prevDir, "maxhold")
+	}
+	return t.pos
+}
+
+func (t *CopulaTrader) entryMomentum(pYX, pXY float64) int {
+	switch {
+	case pYX >= t.copula.UpperProb && pXY <= 1.0-t.copula.UpperProb && !t.band.ShortOnly:
+		t.pos, t.held = 1, 0
+	case pYX <= t.copula.LowerProb && pXY >= 1.0-t.copula.LowerProb && !t.band.LongOnly:
+		t.pos, t.held = -1, 0
+	}
+	return t.pos
+}
+
+func (t *CopulaTrader) entryReversion(pYX, pXY float64) int {
 	if t.stopProb > 0 {
 		if (pYX <= t.stopProb && pXY >= 1.0-t.stopProb) || (pYX >= 1.0-t.stopProb && pXY <= t.stopProb) {
 			return 0

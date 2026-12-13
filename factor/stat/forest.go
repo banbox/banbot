@@ -104,50 +104,9 @@ func trainAFMLForest(features [][]float64, labels []int, weights []float64, conf
 	if err != nil {
 		return nil, err
 	}
-	fitWeights := make([]float64, len(labels))
-	var active []int
-	for i, row := range features {
-		if len(row) != columns || (labels[i] != 0 && labels[i] != 1) {
-			return nil, errors.New("stat: forest needs consistent features and binary labels")
-		}
-		for _, x := range row {
-			if !stats.IsFinite(x) {
-				return nil, errors.New("stat: forest features must be finite")
-			}
-		}
-		w := 1.
-		if weights != nil {
-			w = weights[i]
-		}
-		if !stats.IsFinite(w) || w < 0 {
-			return nil, errors.New("stat: invalid forest sample weight")
-		}
-		fitWeights[i] = w * config.ClassWeights[labels[i]]
-		if w > 0 && fitWeights[i] == 0 {
-			return nil, errors.New("stat: forest effective weight underflow")
-		}
-		if !stats.IsFinite(fitWeights[i]) {
-			return nil, errors.New("stat: forest weight overflow")
-		}
-		if fitWeights[i] > 0 {
-			active = append(active, i)
-		}
-	}
-	if len(active) == 0 {
-		return nil, errors.New("stat: forest has no positive-weight samples")
-	}
-	// Normalize weights to bound accumulation. Reject ratios below floating-point
-	// resolution rather than leave positive-weight samples with zero bootstrap mass.
-	maxWeight := 0.
-	for _, w := range fitWeights {
-		maxWeight = math.Max(maxWeight, w)
-	}
-	for i := range fitWeights {
-		positive := fitWeights[i] > 0
-		fitWeights[i] /= maxWeight
-		if positive && fitWeights[i] == 0 {
-			return nil, errors.New("stat: forest normalized weight underflow")
-		}
+	fitWeights, active, err := afmlFitWeights(features, labels, weights, config, columns)
+	if err != nil {
+		return nil, err
 	}
 	model := &RandomForest{artifact: afmlForestArtifact{Version: "afml-rf-v2", Features: columns, Config: config}}
 	rng := rand.New(rand.NewSource(config.Seed))
@@ -175,100 +134,181 @@ func trainAFMLForest(features [][]float64, labels []int, weights []float64, conf
 		}
 		treeWeights := fitWeights
 		if config.BalancedSubsample {
-			counts := [2]int{}
-			for _, i := range rows {
-				counts[labels[i]]++
-			}
-			classes := 0
-			for _, count := range counts {
-				if count > 0 {
-					classes++
-				}
-			}
-			treeWeights = append([]float64(nil), fitWeights...)
-			for _, i := range active {
-				if count := counts[labels[i]]; count > 0 {
-					treeWeights[i] *= float64(len(rows)) / float64(classes*count)
-					if !stats.IsFinite(treeWeights[i]) || treeWeights[i] == 0 {
-						return nil, errors.New("stat: balanced forest weight overflow/underflow")
-					}
-				}
+			var err error
+			treeWeights, err = afmlBalancedWeights(fitWeights, labels, rows, active)
+			if err != nil {
+				return nil, err
 			}
 		}
-		var nodes []afmlForestNode
-		var build func([]int, int) int
-		build = func(rows []int, depth int) int {
-			mass, positive := 0., 0.
-			for _, i := range rows {
-				mass += treeWeights[i]
-				if labels[i] == 1 {
-					positive += treeWeights[i]
-				}
-			}
-			node := afmlForestNode{Feature: -1, Left: -1, Right: -1, Probability: positive / mass, Mass: mass, Impurity: afmlImpurity(positive/mass, config.Criterion)}
-			at := len(nodes)
-			nodes = append(nodes, node)
-			if depth >= config.MaxDepth || len(rows)/2 < config.MinSamplesLeaf || positive == 0 || positive == mass {
-				return at
-			}
-			candidates := rng.Perm(columns)[:config.MaxFeatures]
-			sort.Ints(candidates)
-			bestGain, bestFeature, bestThreshold := 0., -1, 0.
-			parentImpurity := afmlImpurity(positive/mass, config.Criterion)
-			for _, feature := range candidates {
-				ordered := append([]int(nil), rows...)
-				sort.SliceStable(ordered, func(a, b int) bool { return features[ordered[a]][feature] < features[ordered[b]][feature] })
-				leftMass, leftPositive := 0., 0.
-				for pos := 0; pos < len(ordered)-1; pos++ {
-					i := ordered[pos]
-					leftMass += treeWeights[i]
-					if labels[i] == 1 {
-						leftPositive += treeWeights[i]
-					}
-					if pos+1 < config.MinSamplesLeaf || len(ordered)-pos-1 < config.MinSamplesLeaf {
-						continue
-					}
-					a, b := features[i][feature], features[ordered[pos+1]][feature]
-					if a == b {
-						continue
-					}
-					rightMass, rightPositive := mass-leftMass, positive-leftPositive
-					if leftMass <= 0 || rightMass <= 0 {
-						continue
-					}
-					lp, rp := math.Max(0, math.Min(1, leftPositive/leftMass)), math.Max(0, math.Min(1, rightPositive/rightMass))
-					gain := parentImpurity - (leftMass/mass)*afmlImpurity(lp, config.Criterion) - (rightMass/mass)*afmlImpurity(rp, config.Criterion)
-					if gain > bestGain {
-						threshold := a/2 + b/2
-						if threshold >= b {
-							threshold = a
-						}
-						bestGain, bestFeature, bestThreshold = gain, feature, threshold
-					}
-				}
-			}
-			if bestFeature < 0 {
-				return at
-			}
-			var left, right []int
-			for _, i := range rows {
-				if features[i][bestFeature] <= bestThreshold {
-					left = append(left, i)
-				} else {
-					right = append(right, i)
-				}
-			}
-			li, ri := build(left, depth+1), build(right, depth+1)
-			nodes[at].Feature = bestFeature
-			nodes[at].Threshold = bestThreshold
-			nodes[at].Left = li
-			nodes[at].Right = ri
-			return at
-		}
-		build(rows, 0)
-		model.artifact.Trees = append(model.artifact.Trees, nodes)
+		tb := &afmlTreeBuilder{features: features, labels: labels, weights: treeWeights, config: config, columns: columns, rng: rng}
+		tb.build(rows, 0)
+		model.artifact.Trees = append(model.artifact.Trees, tb.nodes)
 	}
 	return model, nil
+}
+
+// afmlFitWeights validates the training rows and returns the per-row fit weights (sample weight times class
+// weight, normalized by the maximum) together with the indices of positive-weight rows.
+func afmlFitWeights(features [][]float64, labels []int, weights []float64, config RandomForestConfig, columns int) ([]float64, []int, error) {
+	fitWeights := make([]float64, len(labels))
+	var active []int
+	for i, row := range features {
+		if len(row) != columns || (labels[i] != 0 && labels[i] != 1) {
+			return nil, nil, errors.New("stat: forest needs consistent features and binary labels")
+		}
+		for _, x := range row {
+			if !stats.IsFinite(x) {
+				return nil, nil, errors.New("stat: forest features must be finite")
+			}
+		}
+		w := 1.
+		if weights != nil {
+			w = weights[i]
+		}
+		if !stats.IsFinite(w) || w < 0 {
+			return nil, nil, errors.New("stat: invalid forest sample weight")
+		}
+		fitWeights[i] = w * config.ClassWeights[labels[i]]
+		if w > 0 && fitWeights[i] == 0 {
+			return nil, nil, errors.New("stat: forest effective weight underflow")
+		}
+		if !stats.IsFinite(fitWeights[i]) {
+			return nil, nil, errors.New("stat: forest weight overflow")
+		}
+		if fitWeights[i] > 0 {
+			active = append(active, i)
+		}
+	}
+	if len(active) == 0 {
+		return nil, nil, errors.New("stat: forest has no positive-weight samples")
+	}
+	// Normalize weights to bound accumulation. Reject ratios below floating-point
+	// resolution rather than leave positive-weight samples with zero bootstrap mass.
+	maxWeight := 0.
+	for _, w := range fitWeights {
+		maxWeight = math.Max(maxWeight, w)
+	}
+	for i := range fitWeights {
+		positive := fitWeights[i] > 0
+		fitWeights[i] /= maxWeight
+		if positive && fitWeights[i] == 0 {
+			return nil, nil, errors.New("stat: forest normalized weight underflow")
+		}
+	}
+	return fitWeights, active, nil
+}
+
+// afmlBalancedWeights returns a copy of fitWeights rescaled so each class present in the bootstrap sample
+// carries equal total mass.
+func afmlBalancedWeights(fitWeights []float64, labels, rows, active []int) ([]float64, error) {
+	counts := [2]int{}
+	for _, i := range rows {
+		counts[labels[i]]++
+	}
+	classes := 0
+	for _, count := range counts {
+		if count > 0 {
+			classes++
+		}
+	}
+	treeWeights := append([]float64(nil), fitWeights...)
+	for _, i := range active {
+		if count := counts[labels[i]]; count > 0 {
+			treeWeights[i] *= float64(len(rows)) / float64(classes*count)
+			if !stats.IsFinite(treeWeights[i]) || treeWeights[i] == 0 {
+				return nil, errors.New("stat: balanced forest weight overflow/underflow")
+			}
+		}
+	}
+	return treeWeights, nil
+}
+
+// afmlTreeBuilder grows one decision tree depth-first into nodes.
+type afmlTreeBuilder struct {
+	features [][]float64
+	labels   []int
+	weights  []float64
+	config   RandomForestConfig
+	columns  int
+	rng      *rand.Rand
+	nodes    []afmlForestNode
+}
+
+func (tb *afmlTreeBuilder) build(rows []int, depth int) int {
+	config := tb.config
+	mass, positive := 0., 0.
+	for _, i := range rows {
+		mass += tb.weights[i]
+		if tb.labels[i] == 1 {
+			positive += tb.weights[i]
+		}
+	}
+	node := afmlForestNode{Feature: -1, Left: -1, Right: -1, Probability: positive / mass, Mass: mass, Impurity: afmlImpurity(positive/mass, config.Criterion)}
+	at := len(tb.nodes)
+	tb.nodes = append(tb.nodes, node)
+	if depth >= config.MaxDepth || len(rows)/2 < config.MinSamplesLeaf || positive == 0 || positive == mass {
+		return at
+	}
+	candidates := tb.rng.Perm(tb.columns)[:config.MaxFeatures]
+	sort.Ints(candidates)
+	bestFeature, bestThreshold := tb.bestSplit(rows, candidates, mass, positive)
+	if bestFeature < 0 {
+		return at
+	}
+	var left, right []int
+	for _, i := range rows {
+		if tb.features[i][bestFeature] <= bestThreshold {
+			left = append(left, i)
+		} else {
+			right = append(right, i)
+		}
+	}
+	li, ri := tb.build(left, depth+1), tb.build(right, depth+1)
+	tb.nodes[at].Feature = bestFeature
+	tb.nodes[at].Threshold = bestThreshold
+	tb.nodes[at].Left = li
+	tb.nodes[at].Right = ri
+	return at
+}
+
+// bestSplit scans the candidate features for the highest impurity gain and returns feature -1 when no split helps.
+func (tb *afmlTreeBuilder) bestSplit(rows, candidates []int, mass, positive float64) (int, float64) {
+	config, features, labels, treeWeights := tb.config, tb.features, tb.labels, tb.weights
+	bestGain, bestFeature, bestThreshold := 0., -1, 0.
+	parentImpurity := afmlImpurity(positive/mass, config.Criterion)
+	for _, feature := range candidates {
+		ordered := append([]int(nil), rows...)
+		sort.SliceStable(ordered, func(a, b int) bool { return features[ordered[a]][feature] < features[ordered[b]][feature] })
+		leftMass, leftPositive := 0., 0.
+		for pos := 0; pos < len(ordered)-1; pos++ {
+			i := ordered[pos]
+			leftMass += treeWeights[i]
+			if labels[i] == 1 {
+				leftPositive += treeWeights[i]
+			}
+			if pos+1 < config.MinSamplesLeaf || len(ordered)-pos-1 < config.MinSamplesLeaf {
+				continue
+			}
+			a, b := features[i][feature], features[ordered[pos+1]][feature]
+			if a == b {
+				continue
+			}
+			rightMass, rightPositive := mass-leftMass, positive-leftPositive
+			if leftMass <= 0 || rightMass <= 0 {
+				continue
+			}
+			lp, rp := math.Max(0, math.Min(1, leftPositive/leftMass)), math.Max(0, math.Min(1, rightPositive/rightMass))
+			gain := parentImpurity - (leftMass/mass)*afmlImpurity(lp, config.Criterion) - (rightMass/mass)*afmlImpurity(rp, config.Criterion)
+			if gain > bestGain {
+				threshold := a/2 + b/2
+				if threshold >= b {
+					threshold = a
+				}
+				bestGain, bestFeature, bestThreshold = gain, feature, threshold
+			}
+		}
+	}
+	return bestFeature, bestThreshold
 }
 
 func afmlImpurity(p float64, criterion string) float64 {

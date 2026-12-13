@@ -259,18 +259,33 @@ func ResolveDecisionPortfolio(c Config) (Config, error) {
 		}
 		c.Manifest.Portfolio.BuilderConfigHash = identity
 	}
+	if err := c.reconcileRollingUniverse(); err != nil {
+		return c, err
+	}
+	if err := c.resolvePortfolioPolicy(); err != nil {
+		return c, err
+	}
+	if err := c.resolvePortfolioBuilder(); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+// reconcileRollingUniverse normalizes the runner and portfolio rolling
+// universe configs and makes them agree (or both absent).
+func (c *Config) reconcileRollingUniverse() error {
 	if c.RollingUniverse != nil {
 		norm, err := finputs.NormalizeRollingUniverseConfig(*c.RollingUniverse)
 		if err != nil {
-			return c, err
+			return err
 		}
 		if c.Manifest.Portfolio.Universe != nil {
 			other, err := finputs.NormalizeRollingUniverseConfig(*c.Manifest.Portfolio.Universe)
 			if err != nil {
-				return c, err
+				return err
 			}
 			if norm.Enabled() != other.Enabled() || norm.TopN != other.TopN || norm.LookbackDays != other.LookbackDays || norm.LookbackBars != other.LookbackBars || norm.MinListingDays != other.MinListingDays || norm.MinAgeBars != other.MinAgeBars || norm.ReconstituteDays != other.ReconstituteDays || norm.ReconstituteBars != other.ReconstituteBars || norm.Schedule != other.Schedule || !sameSIDStrings(norm.AlwaysInclude, other.AlwaysInclude) {
-				return c, errors.New("runner: conflicting rolling universe configuration between runner and portfolio")
+				return errors.New("runner: conflicting rolling universe configuration between runner and portfolio")
 			}
 		}
 		if norm.Enabled() {
@@ -283,7 +298,7 @@ func ResolveDecisionPortfolio(c Config) (Config, error) {
 	} else if c.Manifest.Portfolio.Universe != nil {
 		norm, err := finputs.NormalizeRollingUniverseConfig(*c.Manifest.Portfolio.Universe)
 		if err != nil {
-			return c, err
+			return err
 		}
 		if norm.Enabled() {
 			c.Manifest.Portfolio.Universe = &norm
@@ -292,52 +307,63 @@ func ResolveDecisionPortfolio(c Config) (Config, error) {
 			c.Manifest.Portfolio.Universe = nil
 		}
 	}
+	return nil
+}
+
+// resolvePortfolioPolicy validates the portfolio policy and resolves its defaults.
+func (c *Config) resolvePortfolioPolicy() error {
 	if err := c.Manifest.Portfolio.ValidatePolicy(); err != nil {
-		return c, err
+		return err
 	}
 	if c.Manifest.Portfolio.EffectivePolicy() != "" {
 		policyConfig, err := c.Manifest.Portfolio.PolicyConfig()
 		if err != nil {
-			return c, err
+			return err
 		}
 		if _, err := c.registry().NewPortfolioPolicy(policyConfig); err != nil {
-			return c, err
+			return err
 		}
 		c.Manifest.Portfolio, err = c.Manifest.Portfolio.ResolvePolicy()
 		if err != nil {
-			return c, err
+			return err
 		}
 	}
+	return nil
+}
+
+// resolvePortfolioBuilder binds a registered custom builder when named and
+// validates builder, mode and notional consistency.
+func (c *Config) resolvePortfolioBuilder() error {
 	customBuilder := c.PortfolioBuilder != nil
 	if c.PortfolioBuilder == nil && c.Manifest.Portfolio.Builder != "" && c.Manifest.Portfolio.Builder != "top-bottom-k-v1" {
 		var ok bool
 		var err error
-		c.PortfolioBuilder, ok, err = c.registry().ValidatePortfolioBuilder(c.Manifest.Portfolio.Builder, c)
+		c.PortfolioBuilder, ok, err = c.registry().ValidatePortfolioBuilder(c.Manifest.Portfolio.Builder, *c)
 		if err != nil {
-			return c, err
+			return err
 		}
 		if !ok {
-			return c, fmt.Errorf("runner: unregistered portfolio builder %q%s", c.Manifest.Portfolio.Builder, scriptHookHint(c.Manifest.Portfolio.Builder, "js-"))
+			return fmt.Errorf("runner: unregistered portfolio builder %q%s", c.Manifest.Portfolio.Builder, scriptHookHint(c.Manifest.Portfolio.Builder, "js-"))
 		}
 		customBuilder = true
 	}
 	legacyBuilder := c.Manifest.Portfolio.EffectivePolicy() == "" || c.Manifest.Portfolio.Builder == "top-bottom-k-v1"
 	if !customBuilder && legacyBuilder && (c.Manifest.Portfolio.K <= 0 || c.Manifest.Portfolio.LongNotional+c.Manifest.Portfolio.ShortNotional <= 0) {
-		return c, errors.New("runner: top/bottom builder needs positive K and notional")
+		return errors.New("runner: top/bottom builder needs positive K and notional")
 	}
 	if c.PortfolioBuilder != nil && c.Manifest.Portfolio.Builder == "" {
-		return c, errors.New("runner: custom portfolio builder needs versioned manifest identity")
+		return errors.New("runner: custom portfolio builder needs versioned manifest identity")
 	}
 	if c.PortfolioBuilder == nil && c.Manifest.Portfolio.Builder == "" && c.Manifest.Portfolio.EffectivePolicy() == "" {
 		c.Manifest.Portfolio.Builder = "top-bottom-k-v1"
 	}
 	if !customBuilder && c.Manifest.Portfolio.Mode != fportfolio.Full && c.Manifest.Portfolio.Mode != fportfolio.Patch {
-		return c, errors.New("runner: invalid portfolio mode")
+		return errors.New("runner: invalid portfolio mode")
 	}
 	if c.Manifest.Portfolio.LongNotional < 0 || c.Manifest.Portfolio.ShortNotional < 0 || !stats.IsFinite(c.Manifest.Portfolio.LongNotional+c.Manifest.Portfolio.ShortNotional) {
-		return c, errors.New("runner: invalid portfolio notional fractions")
+		return errors.New("runner: invalid portfolio notional fractions")
 	}
-	return c, nil
+	return nil
 }
 
 func sameSIDStrings(a, b []string) bool {

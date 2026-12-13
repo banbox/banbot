@@ -85,44 +85,81 @@ func NormalizeRollingUniverseConfig(c RollingUniverseConfig) (RollingUniverseCon
 	mode := strings.ToLower(strings.TrimSpace(c.Mode))
 	liquidityFree := c.TopN == 0 && c.LookbackDays == 0 && c.LookbackBars == 0 && c.MinListingDays == 0 && c.MinAgeBars == 0 && c.ReconstituteDays == 0 && c.ReconstituteBars == 0 && strings.TrimSpace(c.Schedule) == ""
 	if mode == "members" || mode == "index_members" || (mode == "" && liquidityFree && c.MembershipFilter().Enabled()) {
-		if !c.MembershipFilter().Enabled() {
-			return c, errors.New("factor: members universe requires group or exclude_groups")
-		}
-		if !liquidityFree {
-			return c, errors.New("factor: members universe takes no liquidity parameters; use rolling_liquid_top with group to rank members")
-		}
-		c.Mode = "members"
-		return c, normalizeAlwaysInclude(&c)
+		err := normalizeMembersUniverse(&c, liquidityFree)
+		return c, err
 	}
 	switch mode {
 	case "static":
-		if c.MembershipFilter().Enabled() {
-			return c, errors.New("factor: static universe mode cannot declare membership groups")
-		}
-		if c.TopN != 0 || c.LookbackDays != 0 || c.LookbackBars != 0 || c.MinListingDays != 0 || c.MinAgeBars != 0 || c.ReconstituteDays != 0 || c.ReconstituteBars != 0 || strings.TrimSpace(c.Schedule) != "" || len(c.AlwaysInclude) > 0 {
-			return c, errors.New("factor: static universe mode cannot declare rolling parameters")
-		}
-		c.Mode = "static"
-		return c, nil
+		err := normalizeStaticUniverse(&c)
+		return c, err
 	case "", "rolling_liquid_top", "liquid_top":
-		if c.TopN <= 0 {
-			if mode == "" && c.LookbackDays == 0 && c.LookbackBars == 0 && c.MinListingDays == 0 && c.MinAgeBars == 0 && c.ReconstituteDays == 0 && c.ReconstituteBars == 0 && strings.TrimSpace(c.Schedule) == "" && len(c.AlwaysInclude) == 0 {
-				return RollingUniverseConfig{}, nil
-			}
-			return c, errors.New("factor: rolling universe requires positive top_n")
+		empty, err := enterRollingMode(&c, mode)
+		if empty {
+			return RollingUniverseConfig{}, nil
 		}
-		c.Mode = "rolling_liquid_top"
+		if err != nil {
+			return c, err
+		}
 	default:
 		return c, fmt.Errorf("factor: unknown rolling universe mode %q", c.Mode)
 	}
+	if err := normalizeRollingWindows(&c); err != nil {
+		return c, err
+	}
+	if err := normalizeRollingSchedule(&c); err != nil {
+		return c, err
+	}
+	err := normalizeAlwaysInclude(&c)
+	return c, err
+}
+
+// normalizeMembersUniverse validates and finalizes a membership-only universe.
+func normalizeMembersUniverse(c *RollingUniverseConfig, liquidityFree bool) error {
+	if !c.MembershipFilter().Enabled() {
+		return errors.New("factor: members universe requires group or exclude_groups")
+	}
+	if !liquidityFree {
+		return errors.New("factor: members universe takes no liquidity parameters; use rolling_liquid_top with group to rank members")
+	}
+	c.Mode = "members"
+	return normalizeAlwaysInclude(c)
+}
+
+// normalizeStaticUniverse validates a static universe, which declares no membership or rolling parameters.
+func normalizeStaticUniverse(c *RollingUniverseConfig) error {
+	if c.MembershipFilter().Enabled() {
+		return errors.New("factor: static universe mode cannot declare membership groups")
+	}
+	if c.TopN != 0 || c.LookbackDays != 0 || c.LookbackBars != 0 || c.MinListingDays != 0 || c.MinAgeBars != 0 || c.ReconstituteDays != 0 || c.ReconstituteBars != 0 || strings.TrimSpace(c.Schedule) != "" || len(c.AlwaysInclude) > 0 {
+		return errors.New("factor: static universe mode cannot declare rolling parameters")
+	}
+	c.Mode = "static"
+	return nil
+}
+
+// enterRollingMode canonicalizes the rolling mode. empty reports that an unset config with no rolling
+// parameters at all means "no rolling universe".
+func enterRollingMode(c *RollingUniverseConfig, mode string) (empty bool, err error) {
+	if c.TopN <= 0 {
+		if mode == "" && c.LookbackDays == 0 && c.LookbackBars == 0 && c.MinListingDays == 0 && c.MinAgeBars == 0 && c.ReconstituteDays == 0 && c.ReconstituteBars == 0 && strings.TrimSpace(c.Schedule) == "" && len(c.AlwaysInclude) == 0 {
+			return true, nil
+		}
+		return false, errors.New("factor: rolling universe requires positive top_n")
+	}
+	c.Mode = "rolling_liquid_top"
+	return false, nil
+}
+
+// normalizeRollingWindows validates top_n, the lookback and the minimum-age window and applies defaults.
+func normalizeRollingWindows(c *RollingUniverseConfig) error {
 	if c.TopN <= 0 || c.TopN > maxRollingBound {
-		return c, errors.New("factor: rolling universe top_n must be in [1, 10000]")
+		return errors.New("factor: rolling universe top_n must be in [1, 10000]")
 	}
 	if c.LookbackDays < 0 || c.LookbackBars < 0 || c.LookbackDays > maxRollingBound || c.LookbackBars > maxRollingBound {
-		return c, errors.New("factor: rolling universe lookback must be in [1, 10000]")
+		return errors.New("factor: rolling universe lookback must be in [1, 10000]")
 	}
 	if c.LookbackDays > 0 && c.LookbackBars > 0 {
-		return c, errors.New("factor: rolling universe lookback_days and lookback_bars conflict")
+		return errors.New("factor: rolling universe lookback_days and lookback_bars conflict")
 	}
 	barDriven := (c.LookbackBars > 0 || c.ReconstituteBars > 0) && c.LookbackDays == 0 && c.ReconstituteDays == 0 && strings.TrimSpace(c.Schedule) == ""
 	if c.LookbackDays == 0 && c.LookbackBars == 0 {
@@ -130,22 +167,27 @@ func NormalizeRollingUniverseConfig(c RollingUniverseConfig) (RollingUniverseCon
 	}
 
 	if c.MinListingDays < -1 || c.MinAgeBars < -1 || c.MinListingDays > maxRollingBound || c.MinAgeBars > maxRollingBound {
-		return c, errors.New("factor: invalid rolling universe min_listing_days/min_age_bars")
+		return errors.New("factor: invalid rolling universe min_listing_days/min_age_bars")
 	}
 	if c.MinListingDays != 0 && c.MinAgeBars != 0 {
-		return c, errors.New("factor: rolling universe min_listing_days and min_age_bars conflict")
+		return errors.New("factor: rolling universe min_listing_days and min_age_bars conflict")
 	}
 	if c.MinListingDays == 0 && c.MinAgeBars == 0 && !barDriven {
 		c.MinListingDays = DefaultRollingMinListingDays
 	}
+	return nil
+}
 
+// normalizeRollingSchedule validates the reconstitution cadence (days, bars or calendar schedule) and
+// defaults it when none is set.
+func normalizeRollingSchedule(c *RollingUniverseConfig) error {
 	if c.ReconstituteDays < 0 || c.ReconstituteBars < 0 || c.ReconstituteDays > maxRollingBound || c.ReconstituteBars > maxRollingBound {
-		return c, errors.New("factor: invalid rolling universe reconstitute_days/reconstitute_bars")
+		return errors.New("factor: invalid rolling universe reconstitute_days/reconstitute_bars")
 	}
 	sched := strings.ToLower(strings.TrimSpace(c.Schedule))
 	c.Schedule = sched
 	if sched != "" && sched != "daily" && sched != "weekly" && sched != "monthly" {
-		return c, fmt.Errorf("factor: unknown rolling universe schedule %q", c.Schedule)
+		return fmt.Errorf("factor: unknown rolling universe schedule %q", c.Schedule)
 	}
 	reconstCount := 0
 	for _, active := range []bool{c.ReconstituteDays > 0, c.ReconstituteBars > 0, sched != ""} {
@@ -154,13 +196,12 @@ func NormalizeRollingUniverseConfig(c RollingUniverseConfig) (RollingUniverseCon
 		}
 	}
 	if reconstCount > 1 {
-		return c, errors.New("factor: rolling universe reconstitute_days, reconstitute_bars and schedule conflict")
+		return errors.New("factor: rolling universe reconstitute_days, reconstitute_bars and schedule conflict")
 	}
 	if reconstCount == 0 {
 		c.ReconstituteDays = DefaultRollingReconstituteDays
 	}
-
-	return c, normalizeAlwaysInclude(&c)
+	return nil
 }
 
 func normalizeAlwaysInclude(c *RollingUniverseConfig) error {

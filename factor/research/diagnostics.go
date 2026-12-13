@@ -159,99 +159,12 @@ func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec E
 	if universe.Static {
 		report.Diagnostics = append(report.Diagnostics, fportfolio.Diagnostic{Code: "static-universe", Detail: "static membership may contain survivorship bias"})
 	}
-	byLabel := make(map[string]map[int32]fcore.Numeric)
-	labelKinds := make(map[string]LabelKind)
-	for _, label := range labels {
-		if label.Name == "" || label.SID <= 0 || label.DecisionTime <= 0 || label.BeginAt < label.DecisionTime || label.EndAt <= label.BeginAt || label.MatureAt < label.EndAt || label.AvailableAt <= 0 || (label.Resolved && label.AvailableAt < label.MatureAt) || (label.Kind != ExecutableReturn && label.Kind != CloseToClose) || (label.Kind == ExecutableReturn && label.BeginAt <= label.DecisionTime) || (label.Kind == CloseToClose && label.BeginAt != label.DecisionTime) {
-			return Report{}, errors.New("research: invalid diagnostic label chronology")
-		}
-		if label.Resolved && label.DecisionTime == frame.DecisionTime && label.MatureAt <= spec.AsOf && label.AvailableAt <= spec.AsOf {
-			if kind, ok := labelKinds[label.Name]; ok && kind != label.Kind {
-				return Report{}, errors.New("research: inconsistent label kind")
-			}
-			labelKinds[label.Name] = label.Kind
-			if byLabel[label.Name] == nil {
-				byLabel[label.Name] = make(map[int32]fcore.Numeric)
-			}
-			if _, exists := byLabel[label.Name][label.SID]; exists {
-				return Report{}, errors.New("research: duplicate diagnostic label")
-			}
-			byLabel[label.Name][label.SID] = label.Value
-		}
+	byLabel, labelKinds, err := visibleLabels(frame, labels, spec)
+	if err != nil {
+		return Report{}, err
 	}
 	for _, name := range names {
-		values := frame.Values[name]
-		m := ColumnMetrics{Expected: len(sids), Missing: make(map[fcore.Validity]int), Labels: make(map[string]LabelMetrics), RiskExposures: make(map[string]fcore.Numeric)}
-		var ordered []pair
-		for _, sid := range sids {
-			n, exists := values[sid]
-			if !exists {
-				n.Validity = fcore.Missing
-			}
-			if valid(n) {
-				m.Valid++
-				ordered = append(ordered, pair{sid, n.Value, 0})
-			} else {
-				kind := n.Validity
-				switch kind {
-				case fcore.Missing, fcore.Null, fcore.NonFinite, fcore.NotNumeric, fcore.Warmup:
-				default:
-					kind = fcore.NotNumeric
-				}
-				m.Missing[kind]++
-			}
-		}
-		if m.Expected > 0 {
-			m.Coverage = float64(m.Valid) / float64(m.Expected)
-		}
-		sort.Slice(ordered, func(i, j int) bool {
-			if ordered[i].x != ordered[j].x {
-				return ordered[i].x < ordered[j].x
-			}
-			return ordered[i].sid < ordered[j].sid
-		})
-		for label, returns := range byLabel {
-			p := paired(sids, values, returns)
-			lm := LabelMetrics{Pairs: len(p), IC: correlation(p, false), RankIC: correlation(p, true)}
-			for i := range lm.QuintileReturns {
-				lm.QuintileReturns[i] = invalid()
-			}
-			var sums [5]float64
-			var counts [5]int
-			for i, row := range ordered {
-				bucket := i * 5 / len(ordered)
-				if n := returns[row.sid]; valid(n) {
-					sums[bucket] += n.Value
-					counts[bucket]++
-				}
-			}
-			var monotonic []pair
-			for i, n := range counts {
-				if n > 0 {
-					lm.QuintileReturns[i] = fcore.Numeric{Value: sums[i] / float64(n), Validity: fcore.Valid}
-					monotonic = append(monotonic, pair{x: float64(i + 1), y: lm.QuintileReturns[i].Value})
-				}
-			}
-			lm.Monotonicity = correlation(monotonic, false)
-			m.Labels[label] = lm
-		}
-		if previous := spec.PreviousColumns[name]; previous != nil {
-			m.RankAutocorrelation = correlation(paired(sids, previous, values), true)
-			before, after := topQuintile(sids, previous), topQuintile(sids, values)
-			overlap := 0
-			for sid := range after {
-				if before[sid] {
-					overlap++
-				}
-			}
-			if size := max(len(before), len(after)); size > 0 {
-				m.TopQuintileTurnover = 1 - float64(overlap)/float64(size)
-			}
-		}
-		for exposure, xs := range spec.Exposures {
-			m.RiskExposures[exposure] = correlation(paired(sids, values, xs), false)
-		}
-		report.Columns[name] = m
+		report.Columns[name] = columnMetrics(name, frame.Values[name], sids, byLabel, spec)
 	}
 	for i, left := range names {
 		for _, right := range names[i+1:] {
@@ -259,6 +172,123 @@ func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec E
 			report.Correlations = append(report.Correlations, Correlation{left, right, len(p), correlation(p, false)})
 		}
 	}
+	if err := fillPerformance(&report, spec, byLabel, labelKinds); err != nil {
+		return Report{}, err
+	}
+	return report, nil
+}
+
+// visibleLabels validates label chronology and indexes the resolved labels
+// visible at spec.AsOf for the frame's decision time by label name and SID.
+func visibleLabels(frame fcore.Frame, labels []Label, spec EvaluationSpec) (map[string]map[int32]fcore.Numeric, map[string]LabelKind, error) {
+	byLabel := make(map[string]map[int32]fcore.Numeric)
+	labelKinds := make(map[string]LabelKind)
+	for _, label := range labels {
+		if label.Name == "" || label.SID <= 0 || label.DecisionTime <= 0 || label.BeginAt < label.DecisionTime || label.EndAt <= label.BeginAt || label.MatureAt < label.EndAt || label.AvailableAt <= 0 || (label.Resolved && label.AvailableAt < label.MatureAt) || (label.Kind != ExecutableReturn && label.Kind != CloseToClose) || (label.Kind == ExecutableReturn && label.BeginAt <= label.DecisionTime) || (label.Kind == CloseToClose && label.BeginAt != label.DecisionTime) {
+			return nil, nil, errors.New("research: invalid diagnostic label chronology")
+		}
+		if label.Resolved && label.DecisionTime == frame.DecisionTime && label.MatureAt <= spec.AsOf && label.AvailableAt <= spec.AsOf {
+			if kind, ok := labelKinds[label.Name]; ok && kind != label.Kind {
+				return nil, nil, errors.New("research: inconsistent label kind")
+			}
+			labelKinds[label.Name] = label.Kind
+			if byLabel[label.Name] == nil {
+				byLabel[label.Name] = make(map[int32]fcore.Numeric)
+			}
+			if _, exists := byLabel[label.Name][label.SID]; exists {
+				return nil, nil, errors.New("research: duplicate diagnostic label")
+			}
+			byLabel[label.Name][label.SID] = label.Value
+		}
+	}
+	return byLabel, labelKinds, nil
+}
+
+// columnMetrics computes coverage, label, autocorrelation and exposure
+// diagnostics of one factor column over the frozen evaluation SIDs.
+func columnMetrics(name string, values map[int32]fcore.Numeric, sids []int32, byLabel map[string]map[int32]fcore.Numeric, spec EvaluationSpec) ColumnMetrics {
+	m := ColumnMetrics{Expected: len(sids), Missing: make(map[fcore.Validity]int), Labels: make(map[string]LabelMetrics), RiskExposures: make(map[string]fcore.Numeric)}
+	var ordered []pair
+	for _, sid := range sids {
+		n, exists := values[sid]
+		if !exists {
+			n.Validity = fcore.Missing
+		}
+		if valid(n) {
+			m.Valid++
+			ordered = append(ordered, pair{sid, n.Value, 0})
+		} else {
+			kind := n.Validity
+			switch kind {
+			case fcore.Missing, fcore.Null, fcore.NonFinite, fcore.NotNumeric, fcore.Warmup:
+			default:
+				kind = fcore.NotNumeric
+			}
+			m.Missing[kind]++
+		}
+	}
+	if m.Expected > 0 {
+		m.Coverage = float64(m.Valid) / float64(m.Expected)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].x != ordered[j].x {
+			return ordered[i].x < ordered[j].x
+		}
+		return ordered[i].sid < ordered[j].sid
+	})
+	for label, returns := range byLabel {
+		m.Labels[label] = labelMetrics(sids, values, ordered, returns)
+	}
+	if previous := spec.PreviousColumns[name]; previous != nil {
+		m.RankAutocorrelation = correlation(paired(sids, previous, values), true)
+		before, after := topQuintile(sids, previous), topQuintile(sids, values)
+		overlap := 0
+		for sid := range after {
+			if before[sid] {
+				overlap++
+			}
+		}
+		if size := max(len(before), len(after)); size > 0 {
+			m.TopQuintileTurnover = 1 - float64(overlap)/float64(size)
+		}
+	}
+	for exposure, xs := range spec.Exposures {
+		m.RiskExposures[exposure] = correlation(paired(sids, values, xs), false)
+	}
+	return m
+}
+
+// labelMetrics computes IC, rank IC and quintile returns of one label against
+// the value-ordered column.
+func labelMetrics(sids []int32, values map[int32]fcore.Numeric, ordered []pair, returns map[int32]fcore.Numeric) LabelMetrics {
+	p := paired(sids, values, returns)
+	lm := LabelMetrics{Pairs: len(p), IC: correlation(p, false), RankIC: correlation(p, true)}
+	for i := range lm.QuintileReturns {
+		lm.QuintileReturns[i] = invalid()
+	}
+	var sums [5]float64
+	var counts [5]int
+	for i, row := range ordered {
+		bucket := i * 5 / len(ordered)
+		if n := returns[row.sid]; valid(n) {
+			sums[bucket] += n.Value
+			counts[bucket]++
+		}
+	}
+	var monotonic []pair
+	for i, n := range counts {
+		if n > 0 {
+			lm.QuintileReturns[i] = fcore.Numeric{Value: sums[i] / float64(n), Validity: fcore.Valid}
+			monotonic = append(monotonic, pair{x: float64(i + 1), y: lm.QuintileReturns[i].Value})
+		}
+	}
+	lm.Monotonicity = correlation(monotonic, false)
+	return lm
+}
+
+// fillPerformance computes turnover, costs and gross/net return of the
+// current weights against the primary label.
+func fillPerformance(report *Report, spec EvaluationSpec, byLabel map[string]map[int32]fcore.Numeric, labelKinds map[string]LabelKind) error {
 	weights := make(map[int32]bool)
 	for sid := range spec.CurrentWeights {
 		weights[sid] = true
@@ -273,7 +303,7 @@ func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec E
 	for _, sid := range slices.Sorted(maps.Keys(weights)) {
 		w, old := spec.CurrentWeights[sid], spec.PreviousWeights[sid]
 		if !stats.IsFinite(w) || !stats.IsFinite(old) {
-			return Report{}, errors.New("research: nonfinite performance weight")
+			return errors.New("research: nonfinite performance weight")
 		}
 		delta += math.Abs(w - old)
 		if w != 0 {
@@ -295,7 +325,7 @@ func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec E
 	} else {
 		report.Diagnostics = append(report.Diagnostics, fportfolio.Diagnostic{Code: "missing-performance-label", Detail: "a nonzero position has no matured visible realized return"})
 	}
-	return report, nil
+	return nil
 }
 
 type running struct {

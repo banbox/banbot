@@ -190,17 +190,8 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *fportfolio.TargetP
 	if sp.AccountID != s.AccountID || sp.StrategyID != s.StrategyID || sp.Budget.Currency != s.Currency {
 		return errors.New("runner: portfolio/account budget identity mismatch")
 	}
-	if recovery, ok := s.application().(TargetRecoveryApplication); ok {
-		recovered, err := recovery.ResumeStrategyTargetContext(ctx, ledger.StrategyID(s.StrategyID), p.ID(), p.ID())
-		if err != nil {
-			return err
-		}
-		if err := s.restoreTargetState(recovered.State); err != nil {
-			return err
-		}
-		if recovered.Found {
-			return nil
-		}
+	if recovered, err := s.resumeSnapshotTarget(ctx, p); err != nil || recovered {
+		return err
 	}
 	if now < sp.ExecutableAt || now >= sp.ExpireAt {
 		return errors.New("runner: portfolio/account budget identity or execution window mismatch")
@@ -227,84 +218,12 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *fportfolio.TargetP
 	var driftValNAV float64
 	if s.DriftThreshold > 0 && sp.Budget.NAV > 0 {
 		driftValNAV = sp.Budget.NAV
-		if snap, snapErr := s.application().Snapshot(ctx); snapErr == nil {
-			heldSteps = map[int32]int64{}
-			byID := map[string]int32{}
-			for sid, inst := range s.Instruments {
-				byID[inst.ID] = sid
-			}
-			for _, lot := range snap.Lots {
-				if lot.Strategy == ledger.StrategyID(s.StrategyID) {
-					if sid, ok := byID[lot.Instrument.ID]; ok {
-						heldSteps[sid] += lot.SignedSteps
-					}
-				}
-			}
-		}
+		heldSteps = s.heldStepsBySID(ctx)
 	}
 	for _, sid := range sids {
-		i, ok := s.Instruments[sid]
-		if !ok || i.SettlementCurrency != s.Currency {
-			return errors.New("runner: instrument/budget settlement mismatch")
-		}
-		if done, err := s.settledOption(ctx, i, now); err != nil {
-			return err
-		} else if done {
-			if targetsToExecute[sid] != 0 {
-				return errors.New("runner: target attempts to resurrect settled option")
-			}
-			continue
-		}
-		q, ok := quotes[sid]
-		if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || !stats.IsFinite(q.Price) {
-			return errors.New("runner: unavailable executable quote")
-		}
-		price := dnum.NewFromFloat(q.Price)
-		bid, ask := price, price
-		if q.Bid > 0 && q.Ask >= q.Bid && !math.IsInf(q.Bid, 0) && !math.IsInf(q.Ask, 0) {
-			bid, ask = dnum.NewFromFloat(q.Bid), dnum.NewFromFloat(q.Ask)
-		} else if s.Paper == nil && s.VisibleQuote == nil {
-			return errors.New("runner: live execution requires a visible bid/ask spread")
-		}
-		visible := ledger.VisibleQuote{Bid: bid, Ask: ask, AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: sp.ExpireAt, Bar: q.AtMS}
-		if s.VisibleQuote != nil {
-			if s.Clock == nil {
-				return errors.New("runner: live quote fetch requires a real completion clock")
-			}
-			// A reused account quote is refetched unless observed at or after
-			// the target's executable time (account.ReuseRecentQuotes).
-			visible, err = s.VisibleQuote(account.WithQuoteNotBefore(ctx, sp.ExecutableAt), i.ID, now)
-			if err != nil {
-				return err
-			}
-			now = max(now, s.Clock())
-			visible.ValidUntilMS = min(visible.ValidUntilMS, sp.ExpireAt)
-			if !visible.Bid.IsPositive() || visible.Ask.LessThan(visible.Bid) || visible.AtMS < sp.ExecutableAt || visible.AtMS > visible.ReceivedMS || visible.ReceivedMS > now || visible.ValidUntilMS <= now || now >= sp.ExpireAt {
-				return errors.New("runner: fetched bid/ask is stale, unavailable or outside target window")
-			}
-			ticks := visible.Bid.Add(visible.Ask).Mul(dnum.RequireFromString("0.5")).Div(i.PriceTick).Floor()
-			price = ticks.Mul(i.PriceTick)
-			if price.LessThan(visible.Bid) || price.GreaterThan(visible.Ask) {
-				return errors.New("runner: bid/ask has no compatible execution tick")
-			}
-			request.DecisionMS = now
-		}
-		wTarget := targetsToExecute[sid]
-		qty := dnum.NewFromFloat(wTarget).Mul(dnum.NewFromFloat(sp.Budget.NAV)).Div(price).Div(i.ContractSize)
-		steps, err := ledger.QuantitySteps(qty, i.QuantityStep)
-		if err != nil {
+		if now, err = s.snapshotRequest(ctx, sid, targetsToExecute[sid], sp, quotes, now, heldSteps, driftValNAV, &request); err != nil {
 			return err
 		}
-		if heldSteps != nil && wTarget != 0 {
-			if curSteps := heldSteps[sid]; curSteps != 0 {
-				curQty := dnum.NewFromInt(curSteps).Mul(i.QuantityStep).Mul(i.ContractSize).InexactFloat64()
-				wCur := curQty * price.InexactFloat64() / driftValNAV
-				if wCur*wTarget > 0 && math.Abs(wTarget-wCur) < s.DriftThreshold {
-					steps = curSteps
-				}
-			}
-		}
-		request.Requests = append(request.Requests, ledger.InstrumentRebalance{Instrument: i, Targets: []ledger.ExecutableTarget{{Strategy: ledger.StrategyID(s.StrategyID), Lot: ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid)), SignedSteps: steps}}, Quote: visible})
 	}
 	next, err := fportfolio.NewTargetPortfolio(sp, effective)
 	if err != nil {
@@ -322,6 +241,123 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *fportfolio.TargetP
 	}
 	s.Previous = next
 	return nil
+}
+
+// resumeSnapshotTarget restores target state from an application that supports recovery and reports
+// whether the target was already applied.
+func (s *AccountSink) resumeSnapshotTarget(ctx context.Context, p *fportfolio.TargetPortfolio) (bool, error) {
+	recovery, ok := s.application().(TargetRecoveryApplication)
+	if !ok {
+		return false, nil
+	}
+	recovered, err := recovery.ResumeStrategyTargetContext(ctx, ledger.StrategyID(s.StrategyID), p.ID(), p.ID())
+	if err != nil {
+		return false, err
+	}
+	if err := s.restoreTargetState(recovered.State); err != nil {
+		return false, err
+	}
+	return recovered.Found, nil
+}
+
+// heldStepsBySID sums this strategy's lot steps per SID; nil when the snapshot is unavailable.
+func (s *AccountSink) heldStepsBySID(ctx context.Context) map[int32]int64 {
+	snap, snapErr := s.application().Snapshot(ctx)
+	if snapErr != nil {
+		return nil
+	}
+	heldSteps := map[int32]int64{}
+	byID := map[string]int32{}
+	for sid, inst := range s.Instruments {
+		byID[inst.ID] = sid
+	}
+	for _, lot := range snap.Lots {
+		if lot.Strategy == ledger.StrategyID(s.StrategyID) {
+			if sid, ok := byID[lot.Instrument.ID]; ok {
+				heldSteps[sid] += lot.SignedSteps
+			}
+		}
+	}
+	return heldSteps
+}
+
+// snapshotRequest appends the executable target of one SID to request (settled options at zero are
+// skipped) and returns the possibly advanced clock.
+func (s *AccountSink) snapshotRequest(ctx context.Context, sid int32, wTarget float64, sp fportfolio.PortfolioSpec, quotes map[int32]backtest.Quote, now int64, heldSteps map[int32]int64, driftValNAV float64, request *account.StrategyRebalance) (int64, error) {
+	i, ok := s.Instruments[sid]
+	if !ok || i.SettlementCurrency != s.Currency {
+		return now, errors.New("runner: instrument/budget settlement mismatch")
+	}
+	if done, err := s.settledOption(ctx, i, now); err != nil {
+		return now, err
+	} else if done {
+		if wTarget != 0 {
+			return now, errors.New("runner: target attempts to resurrect settled option")
+		}
+		return now, nil
+	}
+	q, ok := quotes[sid]
+	visible, price, now, err := s.snapshotQuote(ctx, i, q, ok, sp, now, request)
+	if err != nil {
+		return now, err
+	}
+	qty := dnum.NewFromFloat(wTarget).Mul(dnum.NewFromFloat(sp.Budget.NAV)).Div(price).Div(i.ContractSize)
+	steps, err := ledger.QuantitySteps(qty, i.QuantityStep)
+	if err != nil {
+		return now, err
+	}
+	if heldSteps != nil && wTarget != 0 {
+		if curSteps := heldSteps[sid]; curSteps != 0 {
+			curQty := dnum.NewFromInt(curSteps).Mul(i.QuantityStep).Mul(i.ContractSize).InexactFloat64()
+			wCur := curQty * price.InexactFloat64() / driftValNAV
+			if wCur*wTarget > 0 && math.Abs(wTarget-wCur) < s.DriftThreshold {
+				steps = curSteps
+			}
+		}
+	}
+	request.Requests = append(request.Requests, ledger.InstrumentRebalance{Instrument: i, Targets: []ledger.ExecutableTarget{{Strategy: ledger.StrategyID(s.StrategyID), Lot: ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid)), SignedSteps: steps}}, Quote: visible})
+	return now, nil
+}
+
+// snapshotQuote validates the executable quote of a target and, when a live VisibleQuote source is
+// configured, replaces it with the fetched bid/ask (advancing now and request.DecisionMS). price is the
+// sizing price.
+func (s *AccountSink) snapshotQuote(ctx context.Context, i ledger.Instrument, q backtest.Quote, ok bool, sp fportfolio.PortfolioSpec, now int64, request *account.StrategyRebalance) (ledger.VisibleQuote, dnum.Dec, int64, error) {
+	if !ok || q.AtMS < sp.ExecutableAt || q.AtMS <= sp.DecisionTime || q.AvailableAt > now || q.AvailableAt < q.AtMS || q.AtMS > now || q.Price <= 0 || !stats.IsFinite(q.Price) {
+		return ledger.VisibleQuote{}, dnum.Dec{}, now, errors.New("runner: unavailable executable quote")
+	}
+	price := dnum.NewFromFloat(q.Price)
+	bid, ask := price, price
+	if q.Bid > 0 && q.Ask >= q.Bid && !math.IsInf(q.Bid, 0) && !math.IsInf(q.Ask, 0) {
+		bid, ask = dnum.NewFromFloat(q.Bid), dnum.NewFromFloat(q.Ask)
+	} else if s.Paper == nil && s.VisibleQuote == nil {
+		return ledger.VisibleQuote{}, dnum.Dec{}, now, errors.New("runner: live execution requires a visible bid/ask spread")
+	}
+	visible := ledger.VisibleQuote{Bid: bid, Ask: ask, AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: sp.ExpireAt, Bar: q.AtMS}
+	if s.VisibleQuote == nil {
+		return visible, price, now, nil
+	}
+	if s.Clock == nil {
+		return visible, price, now, errors.New("runner: live quote fetch requires a real completion clock")
+	}
+	// A reused account quote is refetched unless observed at or after
+	// the target's executable time (account.ReuseRecentQuotes).
+	visible, err := s.VisibleQuote(account.WithQuoteNotBefore(ctx, sp.ExecutableAt), i.ID, now)
+	if err != nil {
+		return visible, price, now, err
+	}
+	now = max(now, s.Clock())
+	visible.ValidUntilMS = min(visible.ValidUntilMS, sp.ExpireAt)
+	if !visible.Bid.IsPositive() || visible.Ask.LessThan(visible.Bid) || visible.AtMS < sp.ExecutableAt || visible.AtMS > visible.ReceivedMS || visible.ReceivedMS > now || visible.ValidUntilMS <= now || now >= sp.ExpireAt {
+		return visible, price, now, errors.New("runner: fetched bid/ask is stale, unavailable or outside target window")
+	}
+	ticks := visible.Bid.Add(visible.Ask).Mul(dnum.RequireFromString("0.5")).Div(i.PriceTick).Floor()
+	price = ticks.Mul(i.PriceTick)
+	if price.LessThan(visible.Bid) || price.GreaterThan(visible.Ask) {
+		return visible, price, now, errors.New("runner: bid/ask has no compatible execution tick")
+	}
+	request.DecisionMS = now
+	return visible, price, now, nil
 }
 
 // HasMarkOrActiveExposure reports whether sid already has an observed valuation

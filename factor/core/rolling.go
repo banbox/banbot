@@ -67,179 +67,211 @@ func centeredDeviations(w []float64) ([]float64, float64, bool) {
 }
 
 func evalRolling1(operator string, wx []float64) float64 {
-	period := len(wx)
 	switch operator {
 	case "ts-sum":
-		var sum float64
-		for _, v := range wx {
-			sum += v
-		}
-		if !stats.IsFinite(sum) {
-			return math.Inf(1)
-		}
-		if sum == 0 {
-			return 0
-		}
-		return sum
+		return rollSum(wx)
 	case "ts-product":
-		for _, v := range wx {
-			if v == 0 {
-				return 0
-			}
-		}
-		prod := 1.0
-		for _, v := range wx {
-			prod *= v
-		}
-		if !stats.IsFinite(prod) {
-			return math.Inf(1)
-		}
-		if prod == 0 {
-			return 0
-		}
-		return prod
+		return rollProduct(wx)
 	case "ts-rank":
-		if period == 1 {
-			return 0.5
-		}
-		cur := wx[period-1]
-		less, equal := 0, 0
-		for _, v := range wx {
-			if v < cur {
-				less++
-			} else if v == cur {
-				equal++
-			}
-		}
-		return (float64(less) + float64(equal-1)*0.5) / float64(period-1)
+		return rollRank(wx)
 	case "ts-zscore":
-		dx, s2, ok := centeredDeviations(wx)
-		if !ok {
-			return math.Inf(1)
-		}
-		if s2 == 0 {
-			return 0
-		}
-		std := math.Sqrt(s2 / float64(period))
-		if std == 0 {
-			return 0
-		}
-		z := dx[period-1] / std
-		if !stats.IsFinite(z) {
-			return math.Inf(1)
-		}
-		if z == 0 {
-			return 0
-		}
-		return z
+		return rollZscore(wx)
 	case "ts-skew":
-		dx, s2, ok := centeredDeviations(wx)
-		if !ok {
-			return math.Inf(1)
-		}
-		if s2 == 0 {
-			return 0
-		}
-		n := float64(period)
-		sigma := math.Sqrt(s2 / (n - 1))
-		if !stats.IsFinite(sigma) {
-			return math.Inf(1)
-		}
-		if sigma == 0 {
-			return 0
-		}
-		var sumZ3 float64
-		for _, d := range dx {
-			z := d / sigma
-			sumZ3 += z * z * z
-		}
-		if !stats.IsFinite(sumZ3) {
-			return math.Inf(1)
-		}
-		skew := (n / ((n - 1) * (n - 2))) * sumZ3
-		if !stats.IsFinite(skew) {
-			return math.Inf(1)
-		}
-		if skew == 0 {
-			return 0
-		}
-		return skew
+		return rollSkew(wx)
 	case "ts-kurt":
-		dx, s2, ok := centeredDeviations(wx)
-		if !ok {
-			return math.Inf(1)
-		}
-		if s2 == 0 {
-			return 0
-		}
-		n := float64(period)
-		sigma := math.Sqrt(s2 / (n - 1))
-		if !stats.IsFinite(sigma) {
-			return math.Inf(1)
-		}
-		if sigma == 0 {
-			return 0
-		}
-		var sumZ4 float64
-		for _, d := range dx {
-			z2 := (d / sigma) * (d / sigma)
-			sumZ4 += z2 * z2
-		}
-		if !stats.IsFinite(sumZ4) {
-			return math.Inf(1)
-		}
-		kurt := (n*(n+1)/((n-1)*(n-2)*(n-3)))*sumZ4 - (3*(n-1)*(n-1))/((n-2)*(n-3))
-		if !stats.IsFinite(kurt) {
-			return math.Inf(1)
-		}
-		if kurt == 0 {
-			return 0
-		}
-		return kurt
+		return rollKurt(wx)
 	case "ts-slope", "ts-rsquare":
-		if period <= 1 {
-			return 0
-		}
-		dy, syy, ok := centeredDeviations(wx)
-		if !ok {
-			return math.Inf(1)
-		}
-		if syy == 0 {
-			return 0
-		}
-		n := float64(period)
-		meanT := (n - 1) * 0.5
-		stt := n * (n*n - 1) / 12.0
-		var sty float64
-		for i, d := range dy {
-			sty += (float64(i) - meanT) * d
-		}
-		if operator == "ts-slope" {
-			slope := sty / stt
-			if !stats.IsFinite(slope) {
-				return math.Inf(1)
-			}
-			if slope == 0 {
-				return 0
-			}
-			return slope
-		}
-		denom := math.Sqrt(stt) * math.Sqrt(syy)
-		if denom == 0 {
-			return 0
-		}
-		r := sty / denom
-		if !stats.IsFinite(r) {
-			return math.Inf(1)
-		}
-		r2 := r * r
-		if r2 > 1 {
-			return 1
-		}
-		return r2
+		return rollSlopeRSquare(operator, wx)
 	default:
 		return math.NaN()
 	}
+}
+
+func rollSum(wx []float64) float64 {
+	var sum float64
+	for _, v := range wx {
+		sum += v
+	}
+	if !stats.IsFinite(sum) {
+		return math.Inf(1)
+	}
+	if sum == 0 {
+		return 0
+	}
+	return sum
+}
+
+func rollProduct(wx []float64) float64 {
+	for _, v := range wx {
+		if v == 0 {
+			return 0
+		}
+	}
+	prod := 1.0
+	for _, v := range wx {
+		prod *= v
+	}
+	if !stats.IsFinite(prod) {
+		return math.Inf(1)
+	}
+	if prod == 0 {
+		return 0
+	}
+	return prod
+}
+
+func rollRank(wx []float64) float64 {
+	period := len(wx)
+	if period == 1 {
+		return 0.5
+	}
+	cur := wx[period-1]
+	less, equal := 0, 0
+	for _, v := range wx {
+		if v < cur {
+			less++
+		} else if v == cur {
+			equal++
+		}
+	}
+	return (float64(less) + float64(equal-1)*0.5) / float64(period-1)
+}
+
+func rollZscore(wx []float64) float64 {
+	period := len(wx)
+	dx, s2, ok := centeredDeviations(wx)
+	if !ok {
+		return math.Inf(1)
+	}
+	if s2 == 0 {
+		return 0
+	}
+	std := math.Sqrt(s2 / float64(period))
+	if std == 0 {
+		return 0
+	}
+	z := dx[period-1] / std
+	if !stats.IsFinite(z) {
+		return math.Inf(1)
+	}
+	if z == 0 {
+		return 0
+	}
+	return z
+}
+
+func rollSkew(wx []float64) float64 {
+	period := len(wx)
+	dx, s2, ok := centeredDeviations(wx)
+	if !ok {
+		return math.Inf(1)
+	}
+	if s2 == 0 {
+		return 0
+	}
+	n := float64(period)
+	sigma := math.Sqrt(s2 / (n - 1))
+	if !stats.IsFinite(sigma) {
+		return math.Inf(1)
+	}
+	if sigma == 0 {
+		return 0
+	}
+	var sumZ3 float64
+	for _, d := range dx {
+		z := d / sigma
+		sumZ3 += z * z * z
+	}
+	if !stats.IsFinite(sumZ3) {
+		return math.Inf(1)
+	}
+	skew := (n / ((n - 1) * (n - 2))) * sumZ3
+	if !stats.IsFinite(skew) {
+		return math.Inf(1)
+	}
+	if skew == 0 {
+		return 0
+	}
+	return skew
+}
+
+func rollKurt(wx []float64) float64 {
+	period := len(wx)
+	dx, s2, ok := centeredDeviations(wx)
+	if !ok {
+		return math.Inf(1)
+	}
+	if s2 == 0 {
+		return 0
+	}
+	n := float64(period)
+	sigma := math.Sqrt(s2 / (n - 1))
+	if !stats.IsFinite(sigma) {
+		return math.Inf(1)
+	}
+	if sigma == 0 {
+		return 0
+	}
+	var sumZ4 float64
+	for _, d := range dx {
+		z2 := (d / sigma) * (d / sigma)
+		sumZ4 += z2 * z2
+	}
+	if !stats.IsFinite(sumZ4) {
+		return math.Inf(1)
+	}
+	kurt := (n*(n+1)/((n-1)*(n-2)*(n-3)))*sumZ4 - (3*(n-1)*(n-1))/((n-2)*(n-3))
+	if !stats.IsFinite(kurt) {
+		return math.Inf(1)
+	}
+	if kurt == 0 {
+		return 0
+	}
+	return kurt
+}
+
+func rollSlopeRSquare(operator string, wx []float64) float64 {
+	period := len(wx)
+	if period <= 1 {
+		return 0
+	}
+	dy, syy, ok := centeredDeviations(wx)
+	if !ok {
+		return math.Inf(1)
+	}
+	if syy == 0 {
+		return 0
+	}
+	n := float64(period)
+	meanT := (n - 1) * 0.5
+	stt := n * (n*n - 1) / 12.0
+	var sty float64
+	for i, d := range dy {
+		sty += (float64(i) - meanT) * d
+	}
+	if operator == "ts-slope" {
+		slope := sty / stt
+		if !stats.IsFinite(slope) {
+			return math.Inf(1)
+		}
+		if slope == 0 {
+			return 0
+		}
+		return slope
+	}
+	denom := math.Sqrt(stt) * math.Sqrt(syy)
+	if denom == 0 {
+		return 0
+	}
+	r := sty / denom
+	if !stats.IsFinite(r) {
+		return math.Inf(1)
+	}
+	r2 := r * r
+	if r2 > 1 {
+		return 1
+	}
+	return r2
 }
 
 func evalRolling2(operator string, first, second []float64) float64 {

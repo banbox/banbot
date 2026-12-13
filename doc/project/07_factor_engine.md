@@ -262,11 +262,11 @@
 
 ### 2. 在线增量计算（实盘与逐步回放）
 
-`NewSession`（`session.go:NewSession`）→ `Freeze`（`snapshot.go:Freeze`）→ `Warmup`（`session.go:Session.Warmup`）→ 每个决策网格 `Evaluate`（`session.go:Session.Evaluate`）→ `Session.evaluate` → `Plan.snapshotIdentity`：按 `Plan` 的拓扑阶段依次求值——`StageTS` 对每个活跃标的推进 `Session.evaluateTS` 与技术指标 `assetState.evaluateTechnical`（调用编译期绑定的 `compiledNode.step`），`StageCS` 调用 `crossSection`（`operators.go:crossSection`，写入稠密列；排名类算子对目标排序一次后与已排序参考点双指针扫描）；主决策周期仅为 `lag`、`return`、`ema` 和 `stddev` 的直接输入在 `assetState.nodes` 保留历史，其余节点通过当前网格的列传值。技术指标维护独立序列，子周期使用各自的状态槽与缓存；主决策周期的历史序列使用较小的缓冲区扩容步长；`Session.fork`/`Session.commit` 完整克隆各阶段序列与指标内部状态。
+`NewSession`（`session.go:NewSession`）→ `Freeze`（`snapshot.go:Freeze`）→ `Warmup`（`session.go:Session.Warmup`）→ 每个决策网格 `Evaluate`（`session.go:Session.Evaluate`）→ `Session.evaluate`（`admit` 准入检查 → `Plan.snapshotIdentity` → `syncAssets` → 逐阶段 `runTSStage`/`runCSStage` → `trimAssets`）：按 `Plan` 的拓扑阶段依次求值——`StageTS` 对每个活跃标的推进 `Session.evaluateTS` 与技术指标 `assetState.evaluateTechnical`（调用编译期绑定的 `compiledNode.step`），`StageCS` 调用 `crossSection`（`operators.go:crossSection`，写入稠密列；排名类算子对目标排序一次后与已排序参考点双指针扫描）；主决策周期仅为 `lag`、`return`、`ema` 和 `stddev` 的直接输入在 `assetState.nodes` 保留历史，其余节点通过当前网格的列传值。技术指标维护独立序列，子周期使用各自的状态槽与缓存；主决策周期的历史序列使用较小的缓冲区扩容步长；`Session.fork`/`Session.commit` 完整克隆各阶段序列与指标内部状态。
 
 ### 3. 整段历史计算
 
-`Plan.Batch`（`batch.go:Plan.Batch`）：校验上下文一致性、时间单调递增、宇宙版本与活跃标的身份连续性（与 `Session` 一致），提取各标的连续活跃时间区间（`buildActiveSIDSpans`），再按相同的拓扑阶段交替求值：`StageTS` 在每个标的连续活跃区间上调用 `banta/tav` 向量化算子与逐点求值器，`StageCS` 在每个时刻跨时点参考池调用 `crossSection` 产出二维结果矩阵供后续阶段继续按资产向量化求值。`Session` 路径在 `Warmup` 之后不再记录上一个 DecisionTime。
+`Plan.Batch`（`batch.go:Plan.Batch`；`validateBatchSnapshots` 做校验，`runBatchStage` 按阶段求值）：校验上下文一致性、时间单调递增、宇宙版本与活跃标的身份连续性（与 `Session` 一致），提取各标的连续活跃时间区间（`buildActiveSIDSpans`），再按相同的拓扑阶段交替求值：`StageTS` 在每个标的连续活跃区间上调用 `banta/tav` 向量化算子与逐点求值器，`StageCS` 在每个时刻跨时点参考池调用 `crossSection` 产出二维结果矩阵供后续阶段继续按资产向量化求值。`Session` 路径在 `Warmup` 之后不再记录上一个 DecisionTime。
 
 ### 4. 回放运行（archival / storage 输入）
 
