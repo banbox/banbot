@@ -49,10 +49,10 @@ const (
 
 // hubLotPlan carries the robot-side orchestration state of one lot.
 type hubLotPlan struct {
-	OCOGroup     string     `json:",omitempty"`
-	OCOCancelled bool       `json:",omitempty"` // cancel_entry accepted (or sibling already inactive)
+	OCOGroup     string    `json:",omitempty"`
+	OCOCancelled bool      `json:",omitempty"` // cancel_entry accepted (or sibling already inactive)
 	Ladder       *tpLadder `json:",omitempty"`
-	Cmd          string     `json:",omitempty"` // in-flight Followups key
+	Cmd          string    `json:",omitempty"` // in-flight Followups key
 }
 
 type hubFollowup struct {

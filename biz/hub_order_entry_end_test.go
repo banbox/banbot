@@ -36,7 +36,7 @@ func TestHubEntryEndCauseMapping(t *testing.T) {
 	lot := &hubProjectedLot{}
 	m.captureEntryEndLocked(lot, execution.StrategyAcceptedEvent{Kind: execution.ExitIntent, CommandID: "x" + hubFollowupEdit})
 	m.captureEntryEndLocked(lot, execution.StrategyAcceptedEvent{Kind: execution.EntryIntent, CommandID: "x" + hubFollowupLadder})
-	filled := &hubProjectedLot{Entered: 1}
+	filled := &hubProjectedLot{lotTotals: lotTotals{Entered: 1}}
 	m.captureEntryEndLocked(filled, execution.StrategyAcceptedEvent{Kind: execution.EntryIntent, CommandID: "oco-x-1", Rejected: "x"})
 	if lot.EndTag != "" || filled.EndTag != "" {
 		t.Fatal("edit/ladder/filled lots must not capture an end", lot.EndTag, filled.EndTag)

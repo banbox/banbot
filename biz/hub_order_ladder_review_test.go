@@ -24,7 +24,7 @@ func reviewMgr(t *testing.T) *HubOrderMgr {
 }
 
 func reviewLot() *hubProjectedLot {
-	lot := &hubProjectedLot{Entered: 10, EntryCost: dnum.NewFromInt(1000)}
+	lot := &hubProjectedLot{lotTotals: lotTotals{Entered: 10}, EntryCost: dnum.NewFromInt(1000)}
 	lot.Record.Metadata.Symbol = "BTC"
 	return lot
 }
@@ -123,7 +123,7 @@ func TestHubPruneDropsCancelledOCOLoser(t *testing.T) {
 	m := reviewMgr(t)
 	m.journal.Lots["a"] = &hubProjectedLot{}
 	m.journal.Lots["b"] = &hubProjectedLot{}
-	m.journal.Lots["c"] = &hubProjectedLot{Entered: 1}
+	m.journal.Lots["c"] = &hubProjectedLot{lotTotals: lotTotals{Entered: 1}}
 	m.journal.Lots["d"] = &hubProjectedLot{}
 	m.journal.Plans["a"] = &hubLotPlan{OCOGroup: "g", OCOCancelled: true}
 	m.journal.Plans["b"] = &hubLotPlan{OCOGroup: "g"}                                   // not yet cancelled

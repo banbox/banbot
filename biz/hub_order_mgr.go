@@ -730,7 +730,7 @@ func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.Ent
 		}
 		return 0, errors.New("biz: undeclared Hub symbol")
 	}
-	hash, err := sharedHash(struct {
+	hash, err := commandBody(struct {
 		Symbol, TF string
 		Request    strat.EnterReq
 		Source     map[string]any
@@ -932,13 +932,6 @@ func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.Ent
 	}
 	return orderID, err
 }
-func sharedHash(v any) (string, error) {
-	body, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	return string(body), nil
-}
 func (m *HubOrderMgr) order(id int64) *ormo.InOutOrder {
 	ods, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
 	lock.Lock()
@@ -1024,7 +1017,7 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 	if err != nil {
 		return nil, err
 	}
-	hash, err := sharedHash(struct {
+	hash, err := commandBody(struct {
 		Pairs, TF string
 		Request   strat.ExitReq
 	}{pairs, tf, *req})

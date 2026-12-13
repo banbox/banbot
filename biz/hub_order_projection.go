@@ -23,12 +23,12 @@ type hubProjectedLot struct {
 	// Provisional marks a lot the manager created itself right after submitting an entry (no replayed owner event
 	// yet). A page fetched before the submission may still be applied after it, and shows no pending definition for
 	// the lot; that is not an ended entry. The first replayed event of the lot clears the mark.
-	Provisional                                            bool `json:",omitempty"`
-	Terminal                                               bool
-	Record                                                 execution.TimeSeriesProjectionRecord
-	Entered, Exited                                        int64
-	EntryCost, ExitCost, Fees, ExitFees, Realized, Funding dnum.Dec
-	EntryMS, ExitMS                                        int64
+	Provisional                            bool `json:",omitempty"`
+	Terminal                               bool
+	Record                                 execution.TimeSeriesProjectionRecord
+	lotTotals                              // Entered, Exited, Fees, ExitFees
+	EntryCost, ExitCost, Realized, Funding dnum.Dec
+	EntryMS, ExitMS                        int64
 	// AutoExitTag is why the LAST reduction of the lot happened when the Hub
 	// owner's software/native protection (stop-loss, take-profit, ladder rung,
 	// trailing) executed it. It is captured from the owner's pending definition
@@ -348,31 +348,21 @@ func (m *HubOrderMgr) poll(restore bool) error {
 					if entry.Strategy != key.Strategy || entry.Lot != key.Lot {
 						continue
 					}
-					lot.Fees = lot.Fees.Add(entry.Fee)
+					leg := lot.fold(entry, lot.Record.Metadata.Short, m.journal.OrderKinds[fillOrderID][k])
 					lot.Realized = lot.Realized.Add(entry.RealizedPnL)
 					if entry.Kind == "Funding" {
 						lot.Funding = lot.Funding.Add(entry.CashDelta)
 					}
-					if entry.QuantityDelta == 0 {
-						if entry.Kind == "FeeCorrection" && m.journal.OrderKinds[fillOrderID][k] == execution.ExitIntent {
-							lot.ExitFees = lot.ExitFees.Add(entry.Fee)
-						}
+					if leg.Steps == 0 {
 						continue
 					}
-					steps := entry.QuantityDelta
-					if steps < 0 {
-						steps = -steps
-					}
-					isEnter := entry.QuantityDelta > 0 != lot.Record.Metadata.Short
+					isEnter := leg.Entry
 					notional := costs[entry.ID]
 					if isEnter {
-						lot.Entered += steps
 						lot.EntryCost = lot.EntryCost.Add(notional)
 						lot.EntryMS = entry.AtMS
 					} else {
-						lot.Exited += steps
 						lot.ExitCost = lot.ExitCost.Add(notional)
-						lot.ExitFees = lot.ExitFees.Add(entry.Fee)
 						lot.ExitMS = entry.AtMS
 						if event.Kind == "ExchangeFill" || event.Kind == "InternalFill" {
 							// Last reduction wins; an explicit exit resets it to "".
@@ -805,14 +795,9 @@ func (m *HubOrderMgr) viewLocked(lot *hubProjectedLot, latest bool) (*ormo.InOut
 	if r.Short {
 		od.Enter.Side = banexg.OdSideSell
 	}
-	if quantity.IsPositive() {
-		od.Enter.Status = ormo.OdStatusClosed
+	if status, enterStatus, ok := enterProgress(quantity.InexactFloat64(), amount); ok && quantity.IsPositive() {
+		od.Status, od.Enter.Status = status, enterStatus
 		od.Enter.Average = lot.EntryCost.Div(quantity.Mul(instrument.ContractSize)).InexactFloat64()
-		od.Status = ormo.InOutStatusFullEnter
-		if quantity.LessThan(dnum.NewFromFloat(amount)) {
-			od.Status = ormo.InOutStatusPartEnter
-			od.Enter.Status = ormo.OdStatusPartOK
-		}
 	}
 	if lot.Exited > 0 || r.ExitQuantitySteps > 0 || latest && p.Order.Exit != nil {
 		od.ExitAt = lot.ExitMS
@@ -835,10 +820,10 @@ func (m *HubOrderMgr) viewLocked(lot *hubProjectedLot, latest bool) (*ormo.InOut
 
 		if lot.Exited > 0 {
 			od.Exit.Average = lot.ExitCost.Div(dnum.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)).InexactFloat64()
-			od.Status = ormo.InOutStatusPartExit
-			if lot.Exited >= lot.Entered {
-				od.Status = ormo.InOutStatusFullExit
-				od.Exit.Status = ormo.OdStatusClosed
+			status, exitStatus, _ := exitProgress(lot.Entered, lot.Exited)
+			od.Status = status
+			if exitStatus == ormo.OdStatusClosed {
+				od.Exit.Status = exitStatus
 			}
 		}
 		if latest && p.Order.Exit != nil {
@@ -851,29 +836,16 @@ func (m *HubOrderMgr) viewLocked(lot *hubProjectedLot, latest bool) (*ormo.InOut
 	if latest && (p.Order.Canceled || lot.Terminal) && lot.Entered == 0 {
 		od.Status = ormo.InOutStatusDelete
 	}
-	for _, kind := range []string{"stop_loss", "take_profit"} {
-		price, limit, rate, tag, key := req.StopLoss, req.StopLossLimit, req.StopLossRate, req.StopLossTag, ormo.OdInfoStopLoss
-		if kind == "take_profit" {
-			price, limit, rate, tag, key = req.TakeProfit, req.TakeProfitLimit, req.TakeProfitRate, req.TakeProfitTag, ormo.OdInfoTakeProfit
-		}
-		if plan := m.journal.Plans[hubLotKey(lot.Record.Strategy, lot.Record.Lot)]; kind == "take_profit" && price == 0 && plan != nil && plan.Ladder != nil {
-			if spec := plan.Ladder.tpSpec(); spec.Level.IsPositive() {
-				price, limit, rate = spec.Level.InexactFloat64(), spec.Limit.InexactFloat64(), spec.Rate.InexactFloat64()
-			}
-		}
-		if latest {
-			if trigger, ok := p.Order.Protections[kind]; ok {
-				limit = trigger.Conditions.Limit.InexactFloat64()
-				if level, ok := p.Order.ProtectionLevels[kind]; ok {
-					price = level.InexactFloat64()
-				} else if trigger.Conditions.Stop.IsPositive() {
-					price = trigger.Conditions.Stop.InexactFloat64()
-				}
-			}
-		}
-		if price > 0 {
-			od.Info[key] = &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: price, Limit: limit, Rate: rate, Tag: tag}, Hit: latest && (p.Order.ProtectionDone[kind] || p.Order.Protections[kind].Triggered)}
-		}
+	var owner *execution.PendingOrder
+	if latest {
+		owner = &p.Order
+	}
+	var ladder *tpLadder
+	if plan := m.journal.Plans[hubLotKey(lot.Record.Strategy, lot.Record.Lot)]; plan != nil {
+		ladder = plan.Ladder
+	}
+	for key, trigger := range protectionInfo(&req, ladder, owner) {
+		od.Info[key] = trigger
 	}
 	od.Info[ormo.OdInfoCallbackPct], od.Info[ormo.OdInfoActivePrice] = req.CallbackPct, req.ActivationPrice
 	// A protection-closed lot is labelled with the reason of its last reduction.
