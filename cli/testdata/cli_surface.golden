@@ -958,6 +958,10 @@ use="doctor" short="inspect local environment without loading credentials" alias
 args=ok,no,no,no
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool factor-analysis
+use="factor-analysis DIR" short="single-factor analysis (IC, RankIC, quantile returns, turnover) of a factor run directory" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool list-strats
 use="list-strats" short="list registered strategies" aliases=[list_strats] hidden=false runnable=true
 args=ok,no,no,no
