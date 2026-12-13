@@ -8,14 +8,14 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 )
 
 // semanticMigrationAdapter records the intents submitted to the paper venue.
 type semanticMigrationAdapter struct {
-	*runner.PaperAdapter
+	*faccount.PaperAdapter
 	submits []ledger.OrderIntent
 }
 
@@ -28,7 +28,7 @@ func TestSharedDelayedFundingExternalActivityAndFeeOnlyBoundaries(t *testing.T) 
 	for _, activity := range []string{"external-ETH", "external-BTC", "fee-only-BTC"} {
 		t.Run(activity, func(t *testing.T) {
 			var adapter *semanticMigrationAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &semanticMigrationAdapter{PaperAdapter: p}
 				return adapter
 			})

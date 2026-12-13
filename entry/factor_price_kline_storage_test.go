@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
@@ -25,14 +25,14 @@ func ensureBasisCarryFactorRegistered(t *testing.T) {
 			// Combine negative/positive basis from Field("premium_kline", "close", tf)
 			// with mark-to-index relative basis (mark_kline 5m AsOfField - index_kline 1h) / index_kline 1h:
 			// Short high positive basis (rich perp) and Long negative basis (discounted perp) -> Neg(basis).
-			premClose := factor.Field(orm.SeriesSourcePremiumKline, "close", c.TimeFrame)
-			indexClose := factor.Positive(factor.Field(orm.SeriesSourceIndexKline, "close", c.TimeFrame))
-			markClose := factor.AsOfField(orm.SeriesSourceMarkKline, "close", "5m", c.TimeFrame, 2*3600*1000)
-			markIndexBasis := factor.Div(factor.Sub(markClose, indexClose), indexClose)
-			carrySignal := factor.Neg(factor.Add(premClose, markIndexBasis))
+			premClose := fcore.Field(orm.SeriesSourcePremiumKline, "close", c.TimeFrame)
+			indexClose := fcore.Positive(fcore.Field(orm.SeriesSourceIndexKline, "close", c.TimeFrame))
+			markClose := fcore.AsOfField(orm.SeriesSourceMarkKline, "close", "5m", c.TimeFrame, 2*3600*1000)
+			markIndexBasis := fcore.Div(fcore.Sub(markClose, indexClose), indexClose)
+			carrySignal := fcore.Neg(fcore.Add(premClose, markIndexBasis))
 			return runner.FactorSpec{
-				Outputs: map[string]*factor.Node{
-					"basis_carry": factor.ZScore(carrySignal),
+				Outputs: map[string]*fcore.Node{
+					"basis_carry": fcore.ZScore(carrySignal),
 				},
 			}, c.Params.Err()
 		})

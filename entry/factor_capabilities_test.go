@@ -8,8 +8,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/factor"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"gopkg.in/yaml.v3"
 )
 
@@ -110,7 +111,7 @@ func TestYAMLCapabilitiesRejectInvalidAndUnsupported(t *testing.T) {
 func TestYAMLSourceEventClockUsesExplicitIrregularStream(t *testing.T) {
 	path := capabilityYAML(t, "      decision: {source_event_decisions: true, source: information, timeframe: event}", "")
 	archive := strings.Replace(path, "factor.yml", "data.gob", 1)
-	store, err := factor.OpenVersionStore(archive, 100)
+	store, err := fstore.OpenVersionStore(archive, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestYAMLSourceEventClockUsesExplicitIrregularStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replacement, _ := factor.NewVersionStore(100)
+	replacement, _ := fstore.NewVersionStore(100)
 	for _, row := range rows {
 		if row.Series.Source == "kline" {
 			row.Series.Source, row.Series.TimeFrame = "information", "event"
@@ -156,7 +157,7 @@ func TestYAMLSourceEventClockUsesExplicitIrregularStream(t *testing.T) {
 }
 
 func TestYAMLNestedOptionDecoderPreservesExplicitContract(t *testing.T) {
-	var c runner.ExecutionConfig
+	var c faccount.ExecutionConfig
 	err := decodeFactorFields(map[string]any{"instruments": map[int]any{1: map[string]any{"option": map[string]any{"strike": "123.45"}}}}, &c)
 	if err != nil {
 		t.Fatal(err)

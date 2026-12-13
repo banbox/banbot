@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/fsx"
@@ -21,7 +23,7 @@ import (
 	"github.com/banbox/banbot/data"
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
@@ -100,7 +102,7 @@ func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *datalive.Live
 
 // cronLoadMarketsWithRuntime reloads the market table of every venue session of the runtime's markets. A venue
 // that fails is logged and does not stop the others.
-func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets, symbols *orm.Catalog,
+func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exgmarket.Markets, symbols *orm.Catalog,
 	snapshot *config.Spec, runtimeCore *core.State,
 ) {
 	if scheduler == nil || markets.Len() == 0 {
@@ -239,7 +241,7 @@ func cronKlineSummaryWithRuntime(scheduler sched.Scheduler, state *core.State, s
 	}
 }
 
-func cronDumpStratOutputsWithRuntime(scheduler sched.Scheduler, state *strat.State, cfg *config.Config, dataDir string) {
+func cronDumpStratOutputsWithRuntime(scheduler sched.Scheduler, state *engine.State, cfg *config.Config, dataDir string) {
 	if scheduler == nil || state == nil || cfg == nil || dataDir == "" {
 		return
 	}

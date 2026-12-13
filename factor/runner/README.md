@@ -40,7 +40,7 @@ Multiple strategies on one account declare their capital weights explicitly.
 Research needs no execution account; ordinary events and dry-run use MemoryStore.
 
 `banbot data archive --input records.jsonl --out chunk.gob --max-records 100000`
-freezes bounded `factor.VersionRecord` JSON lines. Declare field types with the
+freezes bounded `fstore.VersionRecord` JSON lines. Declare field types with the
 archive schema (`--schema fields.yml`) when concrete integer widths matter.
 Typed decoding preserves large integers; untyped integers outside float64's
 exact range are rejected rather than silently rounded. Conflicting types fail.

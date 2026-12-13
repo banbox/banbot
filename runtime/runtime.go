@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz/trader"
 
 	"github.com/banbox/banbot/biz"
@@ -21,7 +23,8 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -30,7 +33,6 @@ import (
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/series"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/bntp"
@@ -40,7 +42,7 @@ import (
 // defaultSymbolVenue is the venue bare symbols resolve on: the data venue every market of the set reads from.
 // Markets that read different venues have no common default, so it is "" and a bare symbol must be resolved
 // through its market (Catalog.BindMarkets) or named with its venue; nothing silently picks the first market.
-func defaultSymbolVenue(markets *exg.Markets) string {
+func defaultSymbolVenue(markets *exgmarket.Markets) string {
 	venue := ""
 	for _, market := range markets.List() {
 		id := market.DataVenueID()
@@ -59,7 +61,7 @@ const unconfiguredIdentity = "<runtime-unconfigured>"
 type Process struct {
 	schedulerInitMu sync.Mutex
 	nextID          atomic.Uint64
-	// scripts is the script wiring every Runtime of the process hands to its strat.State.
+	// scripts is the script wiring every Runtime of the process hands to its engine.State.
 	scripts atomic.Pointer[stratjs.Host]
 
 	runtimeMu           sync.Mutex
@@ -567,10 +569,10 @@ type Options struct {
 	// remains a recovery root and must not split allocators for the same DB.
 	StorageNamespace string
 	Storage          *orm.Storage
-	// Markets are the runtime's markets (exg.NewMarkets, or exg.MarketsOf for an existing venue session): the
+	// Markets are the runtime's markets (exgmarket.NewMarkets, or exgmarket.MarketsOf for an existing venue session): the
 	// venue sessions are created by the caller, shared between the markets that use them, and stay owned by
 	// the caller. nil = a venue-free runtime (non-symbol capabilities only).
-	Markets         *exg.Markets
+	Markets         *exgmarket.Markets
 	DisplayLocation *time.Location
 	SchedulerLang   string
 	NumTaCache      int
@@ -608,8 +610,8 @@ type Runtime struct {
 	// construction and handed to every package's Deps by pointer.
 	*rtenv.Env
 	Market     *marketstate.MarketState
-	Batch      *strat.BatchState
-	Strategies *strat.State
+	Batch      *engine.BatchState
+	Strategies *engine.State
 	// Accounts is the mutable execution account state (with its lock) shared by Trader, Wallet, and Strategy
 	// for this Runtime. Config remains an immutable snapshot.
 	Accounts          *rtenv.AccountBook
@@ -771,7 +773,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		// second time. With several markets the venue of a pair is known once the catalog is synced
 		// (SyncMarkets validates there).
 		for _, pair := range activePairs {
-			if _, err := exg.ResolveRuntimePriceSymbol(sole.DataExchange(), pair); err != nil {
+			if _, err := exgvenue.ResolveRuntimePriceSymbol(sole.DataExchange(), pair); err != nil {
 				return nil, fmt.Errorf("runtime: validate configured symbols: %w", err)
 			}
 		}
@@ -857,7 +859,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	runtimeAccounts := runtimeExecutionAccounts(prod, configuredAccounts, defaultAccount)
 	market := marketstate.NewMarketState()
 	market.Prices.SetParityCurrencies(snapshotConfig.ParityCurrencies()...)
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	stratjs.Attach(strategies, p.scripts.Load())
 	runtime := &Runtime{
 		sourcePlanOptions: opts.SourcePlanOptions,
@@ -868,7 +870,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			Storage: opts.Storage, Markets: opts.Markets,
 		},
 		Market:            market,
-		Batch:             strat.NewBatchState(),
+		Batch:             engine.NewBatchState(),
 		Strategies:        strategies,
 		Accounts:          rtenv.NewAccountBook(runtimeAccounts),
 		defaultAccount:    defaultAccount,
@@ -949,7 +951,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 
 // validateRuntimeMarkets rejects markets whose venue session cannot prove its identity: an adapter without
 // an id would pair instruments and routing metadata with another venue.
-func validateRuntimeMarkets(markets *exg.Markets) error {
+func validateRuntimeMarkets(markets *exgmarket.Markets) error {
 	for _, venue := range markets.Venues() {
 		info, err := runtimeExchangeInfo(venue.Exchange())
 		if err != nil {
@@ -966,7 +968,7 @@ func validateRuntimeMarkets(markets *exg.Markets) error {
 }
 
 // soleMarket returns the only market of a single-market runtime, else nil.
-func soleMarket(markets *exg.Markets) *exg.MarketCtx {
+func soleMarket(markets *exgmarket.Markets) *exgmarket.MarketCtx {
 	if markets.Len() == 1 {
 		return markets.First()
 	}

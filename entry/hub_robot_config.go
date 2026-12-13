@@ -15,9 +15,9 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/log"
 	"github.com/go-viper/mapstructure/v2"
@@ -71,7 +71,7 @@ func ensureRobotPublicExchange(session *explicitEntrySession, public *config.Spe
 // account key (broker session, account, settlement currency), the instruments the account trades and the ones
 // it refuses. c keeps the supported units and its settlement currency (bindingUnits); a time-series account is
 // completed by its caller before (completeTimeSeriesAccount).
-func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, snapshot *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
+func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgmarket.Markets, snapshot *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
 	var binding FactorLiveBinding
 	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 || venue == nil || venue.Exchange == nil || c == nil {
 		return binding, errors.New("hub robot: public exchange required")
@@ -88,9 +88,9 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.M
 	binding.Account = ledger.AccountKey{VenueSessionIdentity: venue.Identity(cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
 	binding.Symbols = symbols
 	binding.venue, binding.refused, binding.units = venue, refused, units
-	binding.Record = func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	binding.Record = func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		if series == nil || series.TimeMS < 0 || received < 0 {
-			return factor.VersionRecord{}, errors.New("factor: invalid live observation")
+			return fstore.VersionRecord{}, errors.New("factor: invalid live observation")
 		}
 		event := series.EndMS
 		if event == 0 || series.TimeFrame == "event" {
@@ -98,9 +98,9 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.M
 		}
 		version := c.Snapshot.SourceVersions[series.Source]
 		if version == "" || event > received {
-			return factor.VersionRecord{}, errors.New("factor: missing source lineage or future live observation")
+			return fstore.VersionRecord{}, errors.New("factor: missing source lineage or future live observation")
 		}
-		return factor.CloneVersionRecord(factor.VersionRecord{Series: *series, EventTime: event, Revision: uint64(received) + 1, AvailableAt: received, IngestedAt: received, SourceVersion: version})
+		return fstore.CloneVersionRecord(fstore.VersionRecord{Series: *series, EventTime: event, Revision: uint64(received) + 1, AvailableAt: received, IngestedAt: received, SourceVersion: version})
 	}
 	return binding, ctx.Err()
 }
@@ -108,7 +108,7 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.M
 // robotTSBinding is robotPublicBinding for a pure time-series account: once its instruments and settlement
 // currency are resolved, the declaration is completed with its capital and funding policy and the account key
 // is rebuilt for the completed declaration.
-func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, root *config.Config, public *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
+func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exgmarket.Markets, root *config.Config, public *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
 	binding, err := robotPublicBinding(ctx, venue, markets, public, c)
 	if err != nil {
 		return binding, err

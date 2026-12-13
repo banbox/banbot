@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
@@ -52,7 +52,7 @@ func finSyncTargets(deps *data.RuntimeDeps, instruments []*orm.Instrument) []fin
 		}
 		seen[ins.ID] = true
 		exchange := deps.For(ins).Venue()
-		if exchange == nil || !exg.Supports[banexg.FundamentalsFetcher](exchange) || exchange.GetNetDisable() {
+		if exchange == nil || !exgvenue.Supports[banexg.FundamentalsFetcher](exchange) || exchange.GetNetDisable() {
 			continue
 		}
 		targets = append(targets, finSyncTarget{ins: ins, exchange: exchange})
@@ -98,7 +98,7 @@ func ensureFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments
 			defer wg.Done()
 			sess, conn, err := storage.Conn(ctx)
 			if err != nil {
-				deps.Logger().Warn("sync fundamentals: no storage connection", zap.String("err", err.Short()))
+				deps.Logger().Warn("sync fundamentals: no storage connection", zap.String("error", err.Short()))
 				for range jobs {
 				}
 				return

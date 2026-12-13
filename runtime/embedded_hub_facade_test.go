@@ -16,7 +16,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -29,7 +29,7 @@ import (
 type embeddedHubFixture struct {
 	process *Process
 	key     ledger.AccountKey
-	adapter *runner.PaperAdapter
+	adapter *faccount.PaperAdapter
 	hub     *hub.EmbeddedHub
 	bridge  *biz.HubOrderBridgeConfig
 	rt      *Runtime
@@ -53,7 +53,7 @@ func newEmbeddedHubFixture(t testing.TB, mutate func(*biz.SharedOrderBridgeConfi
 	t.Cleanup(f.process.Close)
 	instrument := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	var err error
-	f.adapter, err = runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	f.adapter, err = faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

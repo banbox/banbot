@@ -29,9 +29,11 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	faccount "github.com/banbox/banbot/factor/account"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -81,7 +83,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if unitErr != nil {
 		t.Fatal(unitErr)
 	}
-	c := runner.Config{AccountID: "default", AccountInitialNAV: 1000, InitialNAV: 500, ExpiryMS: 60000, Manifest: research.ManifestSpec{Currency: "USD"}, Execution: runner.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)}}
+	c := runner.Config{AccountID: "default", AccountInitialNAV: 1000, InitialNAV: 500, ExpiryMS: 60000, Manifest: research.ManifestSpec{Currency: "USD"}, Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)}}
 	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "mixedfixture", Kind: orm.KindPerp}
 	binding := FactorLiveBinding{Symbols: map[int32]*orm.Instrument{1: symbol}}
 	session := &explicitEntrySession{runSpec: spec, live: fakeSoleVenue(ex), hooks: LaunchHooks{Verify: skipAccountVerify}}
@@ -102,7 +104,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	}
 	p := runtimepkg.NewProcess()
 	t.Cleanup(p.Close)
-	adapter, adapterErr := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	adapter, adapterErr := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if adapterErr != nil {
 		t.Fatal(adapterErr)
 	}
@@ -215,7 +217,7 @@ func TestMixedLiveUnknownTSFailsBeforeSessionIO(t *testing.T) {
 	c := configs[0]
 	c.Mode = runner.Trade
 	c.Chunks = nil
-	c.Execution = runner.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
+	c.Execution = faccount.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(10000), MaxVirtualGross: dnum.NewFromInt(20000), StrategyGrossLimit: dnum.NewFromInt(10000)}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
 	}
@@ -329,9 +331,9 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	c.Prices = runner.PriceStream{Source: name, TimeFrame: "event", Field: "close"}
 	c.Snapshot.SourceVersions = map[string]string{name: "v1"}
 	c.Snapshot.Schemas = map[string]string{name: "s1"}
-	c.Snapshot.Universe = factor.Universe{Version: "factor-only", Static: true, Tracked: []int32{2, 3}, Investable: []int32{2, 3}, Reference: []int32{2, 3}, Tradable: []int32{2, 3}, Evaluation: []int32{2, 3}}
+	c.Snapshot.Universe = fcore.Universe{Version: "factor-only", Static: true, Tracked: []int32{2, 3}, Investable: []int32{2, 3}, Reference: []int32{2, 3}, Tradable: []int32{2, 3}, Evaluation: []int32{2, 3}}
 	c.Snapshot.SIDMap = map[int32]string{2: "ASSET2/USD:USD", 3: "ASSET3/USD:USD"}
-	c.Plan, err = factor.New().Add("signal", factor.Field(name, "integer", "event")).Compile()
+	c.Plan, err = fcore.New().Add("signal", fcore.Field(name, "integer", "event")).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,8 +350,8 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 		c.Execution.Instruments[sid] = unit
 	}
 	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: "default", SettlementDomain: "USD"}
-	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, BootstrapCapital: true, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "flat-no-funding-fixture", nil }, Record: func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
-		return factor.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, BootstrapCapital: true, Symbols: map[int32]*orm.Instrument{}, VerifyFunding: func(context.Context, string) (string, error) { return "flat-no-funding-fixture", nil }, Record: func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
+		return fstore.VersionRecord{Series: *series, EventTime: series.EndMS, AvailableAt: series.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}}
 	for sid := int32(1); sid <= 3; sid++ {
 		binding.Symbols[sid] = &orm.Instrument{ID: sid, Symbol: fmt.Sprintf("ASSET%d/USD:USD", sid), Scope: "mixedfixture", Kind: orm.KindPerp}
@@ -530,7 +532,7 @@ func TestMixedLiveQuoteSourceIsFresh(t *testing.T) {
 	// Mixed accounts reuse account quotes (ReuseRecentQuotes); the factor runner
 	// must mark its reads with its executable time so a reused quote observed
 	// earlier is refetched (account.WithQuoteNotBefore).
-	src, err := os.ReadFile("../factor/runner/account_sink.go")
+	src, err := os.ReadFile("../factor/account/account_sink.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +545,7 @@ func TestMixedLiveQuoteSourceIsFresh(t *testing.T) {
 // legacy bridge outside backtest mode.
 func TestMixedLiveRejectsSharedOrderBridge(t *testing.T) {
 	dir := t.TempDir()
-	adapter, err := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	adapter, err := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}

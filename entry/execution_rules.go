@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	venuepkg "github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
@@ -52,7 +52,7 @@ func profileRules(venue, profile, calendar string, override *rule.Patch) venuepk
 
 // marketRules derives an instrument's rules from the market it is traded in: the market's rule profile and the
 // instrument's own trading calendar (a round-the-clock instrument keeps the account default "").
-func marketRules(venue string, market *exg.MarketCtx, ins *orm.Instrument) venuepkg.BanexgRules {
+func marketRules(venue string, market *exgmarket.MarketCtx, ins *orm.Instrument) venuepkg.BanexgRules {
 	profile, calendarID := "", ""
 	if market != nil {
 		profile = market.Profile
@@ -67,7 +67,7 @@ func marketRules(venue string, market *exg.MarketCtx, ins *orm.Instrument) venue
 // precedence of the catalog (orm.Catalog.RuleSet): the market's class patch, the instrument's stored
 // rule_overrides, then the market's patch for the symbol. nil = none. A stored patch that does not parse is
 // ignored here: the catalog reports it when it resolves the instrument.
-func marketRuleOverride(market *exg.MarketCtx, ins *orm.Instrument) *rule.Patch {
+func marketRuleOverride(market *exgmarket.MarketCtx, ins *orm.Instrument) *rule.Patch {
 	if ins == nil {
 		return nil
 	}

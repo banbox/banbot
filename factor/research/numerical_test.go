@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 func TestCorrelationNumericalScales(t *testing.T) {
@@ -14,7 +14,7 @@ func TestCorrelationNumericalScales(t *testing.T) {
 			points := []pair{{x: scale, y: 3 * scale}, {x: 2 * scale, y: 2 * scale}, {x: 3 * scale, y: scale}}
 			for _, rank := range []bool{false, true} {
 				got := correlation(points, rank)
-				if got.Validity != factor.Valid || !finiteValues(got.Value) || math.Abs(got.Value+1) > 1e-14 {
+				if got.Validity != fcore.Valid || !finiteValues(got.Value) || math.Abs(got.Value+1) > 1e-14 {
 					t.Fatalf("rank=%v correlation=%+v, want -1", rank, got)
 				}
 			}
@@ -25,7 +25,7 @@ func TestCorrelationNumericalScales(t *testing.T) {
 		{{x: 1e308, y: 1}, {x: math.Nextafter(1e308, math.Inf(1)), y: 2}, {x: math.Nextafter(math.Nextafter(1e308, math.Inf(1)), math.Inf(1)), y: 3}},
 	} {
 		got := correlation(points, false)
-		if got.Validity != factor.Valid || !finiteValues(got.Value) || math.Abs(got.Value-1) > 1e-14 {
+		if got.Validity != fcore.Valid || !finiteValues(got.Value) || math.Abs(got.Value-1) > 1e-14 {
 			t.Fatalf("extreme correlation=%+v, want 1", got)
 		}
 	}
@@ -34,13 +34,13 @@ func TestCorrelationNumericalScales(t *testing.T) {
 func TestCorrelationOrdinaryAndTranslation(t *testing.T) {
 	for _, shift := range []float64{0, 1e12} {
 		got := correlation([]pair{{x: 1 + shift, y: 1}, {x: 2 + shift, y: 3}, {x: 3 + shift, y: 2}}, false)
-		if got.Validity != factor.Valid || math.Abs(got.Value-.5) > 1e-14 || !finiteValues(got.Value) || math.Abs(got.Value) > 1 {
+		if got.Validity != fcore.Valid || math.Abs(got.Value-.5) > 1e-14 || !finiteValues(got.Value) || math.Abs(got.Value) > 1 {
 			t.Fatalf("translated correlation=%+v, want .5", got)
 		}
 	}
 	for _, points := range [][]pair{nil, {{x: 1, y: 2}}, {{x: 1, y: 1}, {x: 1, y: 2}}, {{x: math.NaN(), y: 1}, {x: 2, y: 2}}} {
 		for _, rank := range []bool{false, true} {
-			if got := correlation(points, rank); got.Validity == factor.Valid {
+			if got := correlation(points, rank); got.Validity == fcore.Valid {
 				t.Fatalf("undefined correlation marked valid: %+v", got)
 			}
 		}

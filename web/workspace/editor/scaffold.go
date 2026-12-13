@@ -335,7 +335,7 @@ func ensurePkgPack(root *os.Root, stratDir string) error {
 	// 读取 go.mod 文件
 	modContent, err := root.ReadFile("go.mod")
 	if err != nil {
-		return fmt.Errorf("failed to read go.mod: %v", err)
+		return fmt.Errorf("failed to read go.mod: %w", err)
 	}
 
 	// 查找模块名
@@ -359,7 +359,7 @@ func ensurePkgPack(root *os.Root, stratDir string) error {
 	const mainPath = "main.go"
 	mainContent, err := root.ReadFile(mainPath)
 	if err != nil {
-		return fmt.Errorf("failed to read main.go: %v", err)
+		return fmt.Errorf("failed to read main.go: %w", err)
 	}
 
 	lines := strings.Split(string(mainContent), "\n")

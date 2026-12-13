@@ -7,7 +7,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -15,7 +16,7 @@ import (
 // BindMarkets attaches the runtime's market contexts to the catalog. From then on an instrument reaches its
 // market with MarketOf (sid -> Instrument -> MarketCtx: venues, accounts, profile), Resolve looks symbols up in
 // the markets instead of one default venue, and the rule profile of an instrument is its market's profile.
-func (s *Catalog) BindMarkets(markets *exg.Markets) {
+func (s *Catalog) BindMarkets(markets *exgmarket.Markets) {
 	if s == nil {
 		return
 	}
@@ -25,7 +26,7 @@ func (s *Catalog) BindMarkets(markets *exg.Markets) {
 }
 
 // Markets returns the market contexts bound to the catalog, nil when none are.
-func (s *Catalog) Markets() *exg.Markets {
+func (s *Catalog) Markets() *exgmarket.Markets {
 	if s == nil {
 		return nil
 	}
@@ -43,7 +44,7 @@ func (s *Catalog) marketProfile(ins *Instrument) string {
 
 // InMarket reports whether an instrument belongs to a market: one of the market's venues lists it and the
 // market's instrument filter accepts it.
-func (s *Catalog) InMarket(ins *Instrument, market *exg.MarketCtx) bool {
+func (s *Catalog) InMarket(ins *Instrument, market *exgmarket.MarketCtx) bool {
 	if s == nil || ins == nil || market == nil {
 		return false
 	}
@@ -58,7 +59,7 @@ func (s *Catalog) InMarket(ins *Instrument, market *exg.MarketCtx) bool {
 // MarketOf returns the market an instrument belongs to: the first bound market, in label order, that lists and
 // accepts it. nil = no market is bound or none takes the instrument (a custom series, a reference instrument
 // outside the configured markets). The answer is cached per sid.
-func (s *Catalog) MarketOf(ins *Instrument) *exg.MarketCtx {
+func (s *Catalog) MarketOf(ins *Instrument) *exgmarket.MarketCtx {
 	if s == nil || ins == nil {
 		return nil
 	}
@@ -68,7 +69,7 @@ func (s *Catalog) MarketOf(ins *Instrument) *exg.MarketCtx {
 	}
 	if ins.ID > 0 {
 		if cached, ok := s.marketOf.Load(ins.ID); ok {
-			return cached.(*exg.MarketCtx)
+			return cached.(*exgmarket.MarketCtx)
 		}
 	}
 	for _, market := range markets.List() {
@@ -92,12 +93,12 @@ func (s *Catalog) MarketLabel(ins *Instrument) string {
 }
 
 // MarketOfSID is MarketOf for a sid.
-func (s *Catalog) MarketOfSID(sid int32) *exg.MarketCtx {
+func (s *Catalog) MarketOfSID(sid int32) *exgmarket.MarketCtx {
 	return s.MarketOf(s.BySID(sid))
 }
 
 // MarketOfSymbol returns the market of a canonical symbol of the runtime (Resolve), nil when it is unknown.
-func (s *Catalog) MarketOfSymbol(symbol string) *exg.MarketCtx {
+func (s *Catalog) MarketOfSymbol(symbol string) *exgmarket.MarketCtx {
 	if s == nil {
 		return nil
 	}
@@ -111,7 +112,7 @@ func (s *Catalog) MarketOfSymbol(symbol string) *exg.MarketCtx {
 // MarketFor is MarketOf with the single-market fallback: an instrument no market lists (a custom series, an
 // instrument the venue dropped) is served by the runtime's only market when it has exactly one. With several
 // markets it stays nil: nothing guesses a venue.
-func (s *Catalog) MarketFor(ins *Instrument) *exg.MarketCtx {
+func (s *Catalog) MarketFor(ins *Instrument) *exgmarket.MarketCtx {
 	if market := s.MarketOf(ins); market != nil {
 		return market
 	}
@@ -122,7 +123,7 @@ func (s *Catalog) MarketFor(ins *Instrument) *exg.MarketCtx {
 }
 
 // MarketForSymbol is MarketFor for a canonical symbol; an unknown symbol also falls back to the only market.
-func (s *Catalog) MarketForSymbol(symbol string) *exg.MarketCtx {
+func (s *Catalog) MarketForSymbol(symbol string) *exgmarket.MarketCtx {
 	if s == nil {
 		return nil
 	}
@@ -189,7 +190,7 @@ func insName(ins *Instrument) string {
 }
 
 // lookupMarket returns the instrument a market's venues know as symbol, when the market accepts it.
-func (s *Catalog) lookupMarket(market *exg.MarketCtx, symbol string) *Instrument {
+func (s *Catalog) lookupMarket(market *exgmarket.MarketCtx, symbol string) *Instrument {
 	if market == nil {
 		return nil
 	}
@@ -206,7 +207,7 @@ func (s *Catalog) lookupMarket(market *exg.MarketCtx, symbol string) *Instrument
 }
 
 // ResolveIn looks a canonical symbol up in one market.
-func (s *Catalog) ResolveIn(market *exg.MarketCtx, symbol string) (*Instrument, *errs.Error) {
+func (s *Catalog) ResolveIn(market *exgmarket.MarketCtx, symbol string) (*Instrument, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "instrument catalog is required")
 	}
@@ -220,7 +221,7 @@ func (s *Catalog) ResolveIn(market *exg.MarketCtx, symbol string) (*Instrument, 
 }
 
 // ListMarket returns the cached instruments of a market, by sid.
-func (s *Catalog) ListMarket(market *exg.MarketCtx) map[int32]*Instrument {
+func (s *Catalog) ListMarket(market *exgmarket.MarketCtx) map[int32]*Instrument {
 	res := make(map[int32]*Instrument)
 	if s == nil || market == nil {
 		return res
@@ -234,7 +235,7 @@ func (s *Catalog) ListMarket(market *exg.MarketCtx) map[int32]*Instrument {
 }
 
 // MarketSymbols is ListMarket keyed by symbol.
-func (s *Catalog) MarketSymbols(market *exg.MarketCtx) map[string]*Instrument {
+func (s *Catalog) MarketSymbols(market *exgmarket.MarketCtx) map[string]*Instrument {
 	res := make(map[string]*Instrument)
 	for _, ins := range s.ListMarket(market) {
 		res[ins.Symbol] = ins
@@ -255,7 +256,7 @@ type symbolCandidate struct {
 // USDT). The lookup uses the venue's market table and the instrument catalog: the base, quote and settle
 // currencies are the venue's fields, nothing is parsed from the name. prefer lists further quote currencies to
 // prefer (the base currency) after the market's own.
-func (s *Catalog) MarketSymbol(market *exg.MarketCtx, name string, prefer ...string) (string, *errs.Error) {
+func (s *Catalog) MarketSymbol(market *exgmarket.MarketCtx, name string, prefer ...string) (string, *errs.Error) {
 	if market == nil {
 		return "", errs.NewMsg(core.ErrBadConfig, "market is required to resolve %s", name)
 	}
@@ -269,7 +270,7 @@ func (s *Catalog) MarketSymbol(market *exg.MarketCtx, name string, prefer ...str
 	var table banexg.MarketMap
 	if exchange != nil {
 		info = exchange.Info()
-		table = exg.AllMarkets(exchange)
+		table = exgvenue.AllMarkets(exchange)
 	}
 	accepts := func(mar *banexg.Market) bool {
 		ins, err := NewInstrument(venueID, info, mar)
@@ -344,7 +345,7 @@ func (s *Catalog) MarketSymbol(market *exg.MarketCtx, name string, prefer ...str
 
 // ResolveMarketSymbols resolves a list of configured names with MarketSymbol, keeping order and dropping
 // duplicates.
-func (s *Catalog) ResolveMarketSymbols(market *exg.MarketCtx, names []string, prefer ...string) ([]string, *errs.Error) {
+func (s *Catalog) ResolveMarketSymbols(market *exgmarket.MarketCtx, names []string, prefer ...string) ([]string, *errs.Error) {
 	res := make([]string, 0, len(names))
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -404,7 +405,7 @@ type MarketSyncReport struct {
 //   - a catalog without storage registers the venue's instruments in memory.
 //
 // Only the instruments the market's filter accepts are touched.
-func (s *Catalog) SyncMarkets(ctx context.Context, markets *exg.Markets, opts MarketSyncOptions) ([]*MarketSyncReport, *errs.Error) {
+func (s *Catalog) SyncMarkets(ctx context.Context, markets *exgmarket.Markets, opts MarketSyncOptions) ([]*MarketSyncReport, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "instrument catalog is required")
 	}
@@ -449,7 +450,7 @@ func LiveSyncOptions(exchange banexg.BanExchange, runtimeCore *core.State, all b
 	if exchange.GetNetDisable() {
 		return SyncOptions{}, false
 	}
-	if _, scoped := exg.Capability[banexg.SymbolScopedMarketLoader](exchange); scoped {
+	if _, scoped := exgvenue.Capability[banexg.SymbolScopedMarketLoader](exchange); scoped {
 		return SyncOptions{}, false
 	}
 	current := exchange.GetCurMarkets()
@@ -458,14 +459,14 @@ func LiveSyncOptions(exchange banexg.BanExchange, runtimeCore *core.State, all b
 	}
 	marketType := exchange.Info().MarketType
 	return SyncOptions{Markets: current, Covers: func(ins *Instrument) bool {
-		if exg.MarketTypeOf(ins.Kind, ins.Inverse) != marketType {
+		if exgmarket.MarketTypeOf(ins.Kind, ins.Inverse) != marketType {
 			return false
 		}
 		return current[ins.Symbol] != nil || all[ins.Symbol] == nil
 	}}, true
 }
 
-func (s *Catalog) syncMarketVenue(ctx context.Context, market *exg.MarketCtx, venue *exg.Venue, role string,
+func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketCtx, venue *exgmarket.Venue, role string,
 	authority, keepCalendar bool, opts MarketSyncOptions,
 ) (*MarketSyncReport, *errs.Error) {
 	report := &MarketSyncReport{Market: market.Label, Role: role, Authority: authority}
@@ -592,7 +593,7 @@ func (s *Catalog) loadVenueMaster(venue string) *errs.Error {
 // FindMarket resolves a name written in the configuration to (market, canonical symbol): the first market, in
 // label order, among the bound markets named by labels (none = all) that reads the name. A name that two markets
 // list is not an error (it is two instruments): FindMarket answers with the first, FindMarkets with all of them.
-func (s *Catalog) FindMarket(name string, labels []string, prefer ...string) (*exg.MarketCtx, string, *errs.Error) {
+func (s *Catalog) FindMarket(name string, labels []string, prefer ...string) (*exgmarket.MarketCtx, string, *errs.Error) {
 	refs, err := s.FindMarkets(name, labels, prefer...)
 	if err != nil {
 		return nil, "", err

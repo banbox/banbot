@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
@@ -514,7 +516,7 @@ func TestLiveProviderSeriesAdmissionCarriesIntoAsyncHandler(t *testing.T) {
 }
 
 func TestLiveProviderStopJoinSealsCallbackBeforeStateReset(t *testing.T) {
-	batch := strat.NewBatchState()
+	batch := engine.NewBatchState()
 	batch.SetLastBatchMS(123)
 	entered := make(chan struct{})
 	var calls atomic.Int32
@@ -582,7 +584,7 @@ func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
 					<-release
 				}
 				job := &strat.StratJob{Strat: strategy}
-				strategies := strat.NewState()
+				strategies := engine.NewState()
 				strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 					msgType: {1: {job: true}},
 				})
@@ -650,7 +652,7 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 				states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
 			}},
 			NewFeeder: newFeeder,
-			WsSubs:    strat.NewState().WsJobs(nil),
+			WsSubs:    engine.NewState().WsJobs(nil),
 		},
 	}
 	var callbackCalls atomic.Int32
@@ -732,7 +734,7 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 			runtime.Gosched()
 		},
 	}}}
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	registry := strategies.WsJobs(nil)
 	setJobs := func(pair int32) {
 		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
@@ -786,7 +788,7 @@ func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 		OnData: func(*strat.StratJob, *strat.DataEvent) { callsB.Add(1) },
 	}}}
 	newRegistry := func(job *strat.StratJob) series.WsJobs {
-		strategies := strat.NewState()
+		strategies := engine.NewState()
 		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 			core.WsSubTrade: {1: {job: true}},
 		})

@@ -22,9 +22,11 @@ import (
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -48,7 +50,7 @@ type sharedReplay struct {
 	ctx           context.Context
 	spec          *config.Spec
 	snapshot      *config.Spec
-	markets       *exg.Markets
+	markets       *exgmarket.Markets
 	u             *config.Config
 	p             *runtimepkg.Process
 	exchange      banexg.BanExchange
@@ -77,7 +79,7 @@ type mixedAccountAssembly struct {
 }
 
 // planMixedReplay validates the configs and derives the single replay venue.
-func planMixedReplay(markets *exg.Markets, configs []runner.Config) (banexg.BanExchange, []runner.Config, error) {
+func planMixedReplay(markets *exgmarket.Markets, configs []runner.Config) (banexg.BanExchange, []runner.Config, error) {
 	if len(configs) == 0 || configs[0].Mode != runner.Events {
 		return nil, nil, errors.New("mixed backtest requires execution.mode: events")
 	}
@@ -112,7 +114,7 @@ func (rp *sharedReplay) closeAll(resultErr *error) {
 
 // replayMixedEngines replays factor and time-series strategies over one shared account owner. The shared
 // execution composition drives ONE trading venue: markets must be a single market (typed error of Markets.Sole).
-func replayMixedEngines(ctx context.Context, spec *config.Spec, snapshot *config.Spec, markets *exg.Markets, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
+func replayMixedEngines(ctx context.Context, spec *config.Spec, snapshot *config.Spec, markets *exgmarket.Markets, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
 	exchange, configs, err := planMixedReplay(markets, configs)
 	if err != nil {
 		return nil, err
@@ -481,7 +483,7 @@ func (rp *sharedReplay) wireExecution() error {
 			return err
 		}
 		configs[i].Execution.Instruments = units
-		sink := rp.sinks[i].(*runner.AccountSink)
+		sink := rp.sinks[i].(*faccount.AccountSink)
 		sink.Instruments = units
 		if err := sink.RegisterExecution(); err != nil {
 			return err
@@ -541,7 +543,7 @@ func (rp *sharedReplay) attachObservers() {
 			continue
 		}
 		observer, previous := rp.observeConsumers(selected), configs[i].ObserveBatch
-		configs[i].ObserveBatch = func(ctx context.Context, batch runner.HistoricalBatch) error {
+		configs[i].ObserveBatch = func(ctx context.Context, batch finput.HistoricalBatch) error {
 			if previous != nil {
 				if err := previous(ctx, batch); err != nil {
 					return err
@@ -552,8 +554,8 @@ func (rp *sharedReplay) attachObservers() {
 	}
 }
 
-func (rp *sharedReplay) observeConsumers(selected []mixedConsumer) func(context.Context, runner.HistoricalBatch) error {
-	return func(ctx context.Context, batch runner.HistoricalBatch) error {
+func (rp *sharedReplay) observeConsumers(selected []mixedConsumer) func(context.Context, finput.HistoricalBatch) error {
+	return func(ctx context.Context, batch finput.HistoricalBatch) error {
 		for _, consumer := range selected {
 			consumer.task.Clock.SetTimeMS(batch.AtMS)
 			if err := rp.observeQuotes(ctx, consumer, batch); err != nil {
@@ -575,7 +577,7 @@ func (rp *sharedReplay) observeConsumers(selected []mixedConsumer) func(context.
 }
 
 // observeQuotes records the visible quotes of the batch for the consumer and its paper sink.
-func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsumer, batch runner.HistoricalBatch) error {
+func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsumer, batch finput.HistoricalBatch) error {
 	for _, row := range batch.Records {
 		if row.Series.Source != consumer.base.Prices.Source || row.Series.TimeFrame != consumer.base.Prices.TimeFrame {
 			continue
@@ -584,11 +586,11 @@ func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsume
 		if symbol == nil {
 			continue
 		}
-		price := factor.Number(row.Series.Values, consumer.base.Prices.Field)
-		if price.Validity == factor.Valid && price.Value > 0 {
+		price := fcore.Number(row.Series.Values, consumer.base.Prices.Field)
+		if price.Validity == fcore.Valid && price.Value > 0 {
 			bid, ask := price.Value, price.Value
-			b, a := factor.Number(row.Series.Values, "bid"), factor.Number(row.Series.Values, "ask")
-			if b.Validity == factor.Valid && a.Validity == factor.Valid && b.Value > 0 && a.Value >= b.Value {
+			b, a := fcore.Number(row.Series.Values, "bid"), fcore.Number(row.Series.Values, "ask")
+			if b.Validity == fcore.Valid && a.Validity == fcore.Valid && b.Value > 0 && a.Value >= b.Value {
 				bid, ask = b.Value, a.Value
 			}
 			consumer.quotes[symbol.Symbol] = ledger.VisibleQuote{Bid: dnum.NewFromFloat(bid), Ask: dnum.NewFromFloat(ask), AtMS: row.EventTime, ReceivedMS: batch.AtMS, ValidUntilMS: batch.AtMS + consumer.base.DecisionInterval + consumer.base.ExpiryMS, Bar: row.EventTime / consumer.base.DecisionInterval}
@@ -603,7 +605,7 @@ func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsume
 }
 
 // observeFunding settles the required funding stream of the batch on the consumer's paper sink.
-func (rp *sharedReplay) observeFunding(ctx context.Context, consumer mixedConsumer, batch runner.HistoricalBatch) error {
+func (rp *sharedReplay) observeFunding(ctx context.Context, consumer mixedConsumer, batch finput.HistoricalBatch) error {
 	sink := rp.accounts[consumer.account].paperSink
 	if sink == nil || consumer.base.Manifest.Costs.FundingPolicy != "required-stream" {
 		return nil
@@ -612,8 +614,8 @@ func (rp *sharedReplay) observeFunding(ctx context.Context, consumer mixedConsum
 		if row.Series.IsWarmUp || row.Series.Source != consumer.base.FundingSource {
 			continue
 		}
-		rate := factor.Number(row.Series.Values, "rate")
-		if rate.Validity != factor.Valid {
+		rate := fcore.Number(row.Series.Values, "rate")
+		if rate.Validity != fcore.Valid {
 			return errors.New("mixed replay: invalid TS funding rate")
 		}
 		settlement := backtest.Funding{ID: fmt.Sprintf("%s:%d:%d", row.Series.Source, row.Series.Sid, row.EventTime), SID: row.Series.Sid, AtMS: row.EventTime, AvailableAt: row.AvailableAt, Rate: rate.Value}
@@ -625,7 +627,7 @@ func (rp *sharedReplay) observeFunding(ctx context.Context, consumer mixedConsum
 }
 
 // feedConsumer feeds the batch's DataSeries (Values map[string]any kept intact) to the consumer's order manager and trader.
-func feedConsumer(ctx context.Context, consumer mixedConsumer, batch runner.HistoricalBatch) error {
+func feedConsumer(ctx context.Context, consumer mixedConsumer, batch finput.HistoricalBatch) error {
 	for _, row := range batch.Records {
 		if err := ctx.Err(); err != nil {
 			return err

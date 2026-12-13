@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 )
 
 func TestSharedPaperFillModelRejectsBeforeInitialization(t *testing.T) {
@@ -21,7 +22,7 @@ func TestSharedPaperFillModelRejectsBeforeInitialization(t *testing.T) {
 		{"unknown", "unknown"},
 	} {
 		t.Run(string(models[0])+"/"+string(models[1]), func(t *testing.T) {
-			c := paperConfig(t, archiveConfig(t, false))
+			c := paperConfig(t, ArchiveConfig(t, false))
 			root := filepath.Join(t.TempDir(), "uninitialized")
 			c.Execution.StorePath = filepath.Join(root, "execution.db")
 			c.Execution.SenderLeaseDir = filepath.Join(root, "lease")
@@ -60,7 +61,7 @@ func TestSharedPaperFillModelCompatibleStrategiesShareAdapter(t *testing.T) {
 		{venue.PaperMidpoint, ""},
 	} {
 		t.Run(string(models[0])+"/"+string(models[1]), func(t *testing.T) {
-			c := paperConfig(t, archiveConfig(t, false))
+			c := paperConfig(t, ArchiveConfig(t, false))
 			c.Execution.PaperFillModel = models[0]
 			other := c
 			other.StrategyID += "-other"
@@ -74,7 +75,7 @@ func TestSharedPaperFillModelCompatibleStrategiesShareAdapter(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			first, second := sinks[0].(*AccountSink), sinks[1].(*AccountSink)
+			first, second := sinks[0].(*faccount.AccountSink), sinks[1].(*faccount.AccountSink)
 			if first.Paper != second.Paper || first.Account.Service() != second.Account.Service() {
 				t.Fatal("compatible strategies did not share execution owner and adapter")
 			}

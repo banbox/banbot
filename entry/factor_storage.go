@@ -19,8 +19,10 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	venuepkg "github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	finputs "github.com/banbox/banbot/factor/inputs"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
@@ -107,7 +109,7 @@ func preflightFactorStorageConfig(spec *config.Spec, c *runner.Config) error {
 // validateFactorKlineTimeframes rejects K-line timeframes the storage cannot
 // serve before any database is opened. Stored timeframes and exact multiples of
 // them (resampled at read time, as in the time-series engine) are accepted.
-func validateFactorKlineTimeframes(inputs []factor.InputSpec, prices runner.PriceStream) error {
+func validateFactorKlineTimeframes(inputs []fcore.InputSpec, prices runner.PriceStream) error {
 	check := func(source, timeframe, what string) error {
 		if timeframe == "" || timeframe == "event" {
 			return nil
@@ -135,7 +137,7 @@ func validateFactorKlineTimeframes(inputs []factor.InputSpec, prices runner.Pric
 }
 
 type factorStorageInput struct {
-	runner.HistoricalInputFactory
+	finput.HistoricalInputFactory
 	assembly      *factorStorageAssembly
 	plan          *datasource.SubscriptionPlan
 	bootstrapOnce sync.Once
@@ -144,7 +146,7 @@ type factorStorageInput struct {
 
 func (f *factorStorageInput) InputBudgetReport() any { return f.plan.BudgetReport() }
 
-func (f *factorStorageInput) Open(ctx context.Context, c runner.Config, chunk runner.Chunk) (runner.HistoricalInput, error) {
+func (f *factorStorageInput) Open(ctx context.Context, c finput.Rules, chunk finput.Chunk) (finput.HistoricalInput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -283,8 +285,8 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 			if market.Spot && settleCode == "" {
 				settleCode = market.Quote
 			}
-			currency := exg.CurrencyByCode(venue, settleCode)
-			unit, unitErr := venuepkg.InstrumentFromBanexgMarket(symbol.Symbol, market, currency, banexgRules(exg.VenueID(venue), market))
+			currency := exgvenue.CurrencyByCode(venue, settleCode)
+			unit, unitErr := venuepkg.InstrumentFromBanexgMarket(symbol.Symbol, market, currency, banexgRules(exgvenue.VenueID(venue), market))
 			unit = unit.Plain() // this replay path still uses the flat fee model
 			if unitErr != nil {
 				return nil, nil, nil, errors.Join(unitErr, cleanup())
@@ -338,7 +340,7 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.Spec, task *r
 		if len(c.Chunks) > 0 {
 			continue
 		}
-		c.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
+		c.Snapshot = fcore.CloneSnapshotSpec(c.Snapshot)
 		if err := resolveFactorStorageUniverse(task, c, policies[index], pairs); err != nil {
 			return nil, err
 		}
@@ -418,7 +420,7 @@ func resolveFactorStorageUniverse(task *runtimectx.Runtime, c *runner.Config, po
 		if !isStatic {
 			prefix = "storage-rolling:"
 		}
-		c.Snapshot.Universe = factor.Universe{Version: prefix + hex.EncodeToString(digest[:]), Investable: ids, Reference: ids, Tradable: ids, Evaluation: ids, Tracked: ids, Static: isStatic}
+		c.Snapshot.Universe = fcore.Universe{Version: prefix + hex.EncodeToString(digest[:]), Investable: ids, Reference: ids, Tradable: ids, Evaluation: ids, Tracked: ids, Static: isStatic}
 	}
 	return nil
 }
@@ -472,7 +474,7 @@ func bindFactorStorageSymbols(task *runtimectx.Runtime, c *runner.Config) error 
 	return nil
 }
 
-func bindFactorStorageReferenceSymbols(task *runtimectx.Runtime, c *runner.Config, plan *factor.Plan) error {
+func bindFactorStorageReferenceSymbols(task *runtimectx.Runtime, c *runner.Config, plan *fcore.Plan) error {
 	for _, refSym := range plan.ReferenceSymbols() {
 		symbol, refErr := task.Symbols.Resolve(refSym)
 		if refErr != nil {
@@ -499,17 +501,17 @@ func (a *factorStorageAssembly) addRequest(source, freq string, fields []string,
 }
 
 // addConfigRequests registers the factor inputs, rolling-universe volume, price and funding streams of one config.
-func (a *factorStorageAssembly) addConfigRequests(task *runtimectx.Runtime, c *runner.Config, plan *factor.Plan) error {
+func (a *factorStorageAssembly) addConfigRequests(task *runtimectx.Runtime, c *runner.Config, plan *fcore.Plan) error {
 	factorIDs := slices.Compact(append(slices.Clone(c.Snapshot.Universe.Reference), c.Snapshot.Universe.Investable...))
 	if err := a.addScopedInputRequests(c, plan, factorIDs); err != nil {
 		return err
 	}
 	if roll := c.EffectiveRollingUniverse(); roll != nil && roll.Enabled() {
-		norm, err := factor.NormalizeRollingUniverseConfig(*roll)
+		norm, err := finputs.NormalizeRollingUniverseConfig(*roll)
 		if err != nil {
 			return err
 		}
-		if _, err := factor.ResolveAlwaysIncludeSIDs(norm.AlwaysInclude, factorIDs, c.Snapshot.SIDMap); err != nil {
+		if _, err := finputs.ResolveAlwaysIncludeSIDs(norm.AlwaysInclude, factorIDs, c.Snapshot.SIDMap); err != nil {
 			return err
 		}
 		volTF := plan.TimeFrame()
@@ -558,7 +560,7 @@ func (a *factorStorageAssembly) addFundingRequests(task *runtimectx.Runtime, c *
 	return nil
 }
 
-func (a *factorStorageAssembly) addScopedInputRequests(c *runner.Config, plan *factor.Plan, factorIDs []int32) error {
+func (a *factorStorageAssembly) addScopedInputRequests(c *runner.Config, plan *fcore.Plan, factorIDs []int32) error {
 	needStopOHLC := c.Manifest.Portfolio.Holding != nil && c.Manifest.Portfolio.Holding.HasStopProtection()
 	scopedInputs := plan.ScopedInputs()
 	hasAsOfLookback := false
@@ -650,8 +652,8 @@ func (a *factorStorageAssembly) storageReadOptions(configs []runner.Config) (fac
 
 // storageStreams builds the runner streams of a compiled plan; one source identity is shared across every
 // timeframe of that source.
-func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *datasource.SubscriptionPlan) ([]runner.StorageStream, map[string]datasource.SubscriptionSourceMetadata, error) {
-	streams := []runner.StorageStream{}
+func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *datasource.SubscriptionPlan) ([]finput.StorageStream, map[string]datasource.SubscriptionSourceMetadata, error) {
+	streams := []finput.StorageStream{}
 	meta := plan.SourceMetadata()
 	if _, exists := meta[orm.SeriesSourceKline]; exists {
 		schema, err := a.klineSchemaHash(ctx, plan)
@@ -666,7 +668,7 @@ func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *dataso
 			identity.Version = "storage-latest:" + identity.SchemaHash
 		}
 		meta[stream.Subscription.Source] = identity
-		streams = append(streams, runner.StorageStream{Subscription: stream.Subscription, WarmupStartMS: stream.WarmupStartMS, SourceVersion: identity.Version, SchemaHash: identity.SchemaHash})
+		streams = append(streams, finput.StorageStream{Subscription: stream.Subscription, WarmupStartMS: stream.WarmupStartMS, SourceVersion: identity.Version, SchemaHash: identity.SchemaHash})
 	}
 	for i := range streams {
 		identity := meta[streams[i].Subscription.Source]
@@ -725,7 +727,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 		}
 		return rows, nil
 	}
-	factory, err := runner.NewStorageInputFactory(runner.StorageInputOptions{Namespace: namespace, PITPolicy: "static-approximation", FromMS: timeRange.StartMS, ToMS: timeRange.EndMS, PageRows: options.PageRows, PrefetchRows: options.PrefetchRows, PrefetchConcurrency: ro.concurrency, Streams: streams, QueryPage: queryPage, OwnedPages: true})
+	factory, err := finput.NewStorageInputFactory(finput.StorageInputOptions{Namespace: namespace, PITPolicy: "static-approximation", FromMS: timeRange.StartMS, ToMS: timeRange.EndMS, PageRows: options.PageRows, PrefetchRows: options.PrefetchRows, PrefetchConcurrency: ro.concurrency, Streams: streams, QueryPage: queryPage, OwnedPages: true})
 	if err != nil {
 		return nil, err
 	}
@@ -741,7 +743,7 @@ func attachFactorStorageInput(configs []runner.Config, input *factorStorageInput
 		if len(c.Chunks) > 0 {
 			continue
 		}
-		c.Snapshot = factor.CloneSnapshotSpec(c.Snapshot)
+		c.Snapshot = fcore.CloneSnapshotSpec(c.Snapshot)
 		if c.Snapshot.Schemas == nil {
 			c.Snapshot.Schemas = map[string]string{}
 		}

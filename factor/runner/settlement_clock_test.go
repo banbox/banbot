@@ -4,37 +4,39 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 type settlementClockFactory struct {
-	row       factor.VersionRecord
+	row       fstore.VersionRecord
 	reception *bool
 }
 
 func (f settlementClockFactory) Identity() string { return "received-settlement-clock-test" }
-func (f settlementClockFactory) Open(_ context.Context, _ StorageStream, _, _ int64, reception bool) (VersionPageReader, error) {
+func (f settlementClockFactory) Open(_ context.Context, _ finput.StorageStream, _, _ int64, reception bool) (finput.VersionPageReader, error) {
 	*f.reception = reception
-	return &strictFixtureReader{rows: []factor.VersionRecord{f.row}}, nil
+	return &strictFixtureReader{rows: []fstore.VersionRecord{f.row}}, nil
 }
 
 func TestSettlementSourcesScheduleReceivedPagedRows(t *testing.T) {
 	for _, option := range []bool{false, true} {
 		ctx := context.Background()
-		row := factor.VersionRecord{Series: orm.DataSeries{Source: "settlement", TimeFrame: "event", Sid: 1, TimeMS: 100, EndMS: 100, Closed: true, Values: map[string]any{"fixing": "110", "terminal_cash_value": "0", "null": nil}}, EventTime: 100, AvailableAt: 110, IngestedAt: 200, Revision: 1, SourceVersion: "v1"}
+		row := fstore.VersionRecord{Series: orm.DataSeries{Source: "settlement", TimeFrame: "event", Sid: 1, TimeMS: 100, EndMS: 100, Closed: true, Values: map[string]any{"fixing": "110", "terminal_cash_value": "0", "null": nil}}, EventTime: 100, AvailableAt: 110, IngestedAt: 200, Revision: 1, SourceVersion: "v1"}
 		reception := false
-		factory, err := NewStorageInputFactory(StorageInputOptions{Namespace: "settlement", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, Streams: []StorageStream{{Subscription: orm.Subscription{Source: "settlement", TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}}, VersionPages: settlementClockFactory{row, &reception}})
+		factory, err := finput.NewStorageInputFactory(finput.StorageInputOptions{Namespace: "settlement", PITPolicy: "strict", FromMS: 100, ToMS: 300, PageRows: 1, Streams: []finput.StorageStream{{Subscription: orm.Subscription{Source: "settlement", TimeFrame: "event", Ins: &orm.Instrument{ID: 1}}, SourceVersion: "v1", SchemaHash: "s1"}}, VersionPages: settlementClockFactory{row, &reception}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Config{MaxRecords: 10, Snapshot: factor.SnapshotSpec{VisibilityPolicy: "strict", SourceVersions: map[string]string{"settlement": "v1"}, Schemas: map[string]string{"settlement": "s1"}}}
+		c := Config{MaxRecords: 10, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", SourceVersions: map[string]string{"settlement": "v1"}, Schemas: map[string]string{"settlement": "s1"}}}
 		if option {
 			c.OptionExpirySource = "settlement"
 		} else {
 			c.TerminalSettlementSource = "settlement"
 		}
-		input, err := factory.Open(ctx, c, factory.Ranges()[0])
+		input, err := factory.Open(ctx, c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -34,7 +34,7 @@ func (e *legacyRuntimeExchange) CreateOrder(_, _, _ string, _, _ float64, _ map[
 func legacyRuntimeOptions(t *testing.T, raw *legacyRuntimeExchange) Options {
 	t.Helper()
 	dir := t.TempDir()
-	return Options{Config: &config.Config{Env: core.RunEnvProd, Markets: config.SingleMarket("legacytest_linear", "legacytest", banexg.MarketLinear), Accounts: map[string]*config.AccountConfig{"trade": {}}, BaseCurrency: "USDT"}, Mode: core.RunModeLive, Markets: exg.MarketsOf(raw), LegacyExecution: &LegacyExecutionOptions{VenueSessionIdentity: "legacytest:prod", SenderLeaseDir: filepath.Join(dir, "leases")}}
+	return Options{Config: &config.Config{Env: core.RunEnvProd, Markets: config.SingleMarket("legacytest_linear", "legacytest", banexg.MarketLinear), Accounts: map[string]*config.AccountConfig{"trade": {}}, BaseCurrency: "USDT"}, Mode: core.RunModeLive, Markets: exgmarket.MarketsOf(raw), LegacyExecution: &LegacyExecutionOptions{VenueSessionIdentity: "legacytest:prod", SenderLeaseDir: filepath.Join(dir, "leases")}}
 }
 func legacyTradeVenue(t *testing.T, rt *Runtime) banexg.BanExchange {
 	t.Helper()
@@ -62,7 +62,7 @@ func TestLegacyRuntimeSharesPhysicalSenderAndRetainsSibling(t *testing.T) {
 		t.Fatal("same physical account opened duplicate senders")
 	}
 	changed := opts
-	changed.Markets = exg.MarketsOf(&legacyRuntimeExchange{})
+	changed.Markets = exgmarket.MarketsOf(&legacyRuntimeExchange{})
 	if _, err := p.NewRuntime(changed); err == nil {
 		t.Fatal("physical sender rebound to another SDK")
 	}

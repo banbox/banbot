@@ -3,16 +3,15 @@ package source
 import (
 	"context"
 	"fmt"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg"
+	utils2 "github.com/banbox/banexg/utils"
 	"math"
 	"sort"
 	"strconv"
 	"sync"
 	"time"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
-	utils2 "github.com/banbox/banexg/utils"
 )
 
 const builtinFundingRateSourceVersion = "builtin-funding-rate-v1"
@@ -97,9 +96,6 @@ func (s *FundingRateDataSource) FetchHistory(ctx context.Context, sub *orm.Subsc
 	if startMS >= endMS {
 		return nil, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -141,7 +137,7 @@ func fetchExchangeFundingRates(ctx context.Context, exchange banexg.BanExchange,
 	archiveCutover := currentUTCMonthStartMS() - 1
 	if fetchFrom <= archiveCutover {
 		archEnd := min(endMS, archiveCutover)
-		archRates, available, archErr := exg.FetchFundingRateArchive(ctx, exchange, symbol, fetchFrom, archEnd)
+		archRates, available, archErr := exgvenue.FetchFundingRateArchive(ctx, exchange, symbol, fetchFrom, archEnd)
 		if archErr == nil && available {
 			collected = append(collected, archRates...)
 			fetchFrom = archEnd + 1
@@ -272,9 +268,6 @@ func parsePositiveInt64(raw any) int64 {
 func (s *FundingRateDataSource) SubscribeLive(ctx context.Context, subs []*orm.Subscription, sink DataSink) error {
 	if len(subs) == 0 || sink == nil {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	for _, sub := range subs {

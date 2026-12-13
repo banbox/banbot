@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -34,7 +36,7 @@ func initApp() (banexg.BanExchange, *orm.Storage, *errs.Error) {
 	}
 	args.SetLog(true)
 	cfg := snapshot.View()
-	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env})
+	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: cfg.Env})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -80,7 +82,7 @@ func TestStratRun(t *testing.T) {
 		"ARPA/USDT:USDT", "SOL/USDT:USDT", "1000XEC/USDT:USDT", "DOGE/USDT:USDT", "MANA/USDT:USDT",
 		"SAND/USDT:USDT", "BLUR/USDT:USDT", "1000LUNC/USDT:USDT", "BCH/USDT:USDT", "ID/USDT:USDT",
 		"SFP/USDT:USDT", "WAVES/USDT:USDT", "CHZ/USDT:USDT", "MASK/USDT:USDT", "BNB/USDT:USDT"}
-	stagy := strat.NewState().NewStrategy(&config.RunPolicyConfig{Name: "hammer"})
+	stagy := engine.NewState().NewStrategy(&config.RunPolicyConfig{Name: "hammer"})
 	if stagy == nil {
 		panic("load strategy fail")
 	}

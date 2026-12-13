@@ -11,9 +11,9 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	venuepkg "github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
@@ -42,7 +42,7 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 	}
 	// exchange is the session of the account's broker (accountVenue): the identity of the execution account is
 	// that session, whatever other markets the runtime reads.
-	venue := exg.VenueID(exchange)
+	venue := exgvenue.VenueID(exchange)
 	marketType := ""
 	if info := exchange.Info(); info != nil {
 		marketType = info.MarketType
@@ -110,9 +110,9 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 		}
 		binding.Sources = []datasource.DataSource{source}
 	}
-	binding.Record = func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
+	binding.Record = func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
 		if series == nil || series.TimeMS < 0 || received < 0 {
-			return factor.VersionRecord{}, errors.New("factor: invalid live observation")
+			return fstore.VersionRecord{}, errors.New("factor: invalid live observation")
 		}
 		event := series.EndMS
 		if event == 0 || series.TimeFrame == "event" {
@@ -120,11 +120,11 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 		}
 		version := c.Snapshot.SourceVersions[series.Source]
 		if version == "" || event > received {
-			return factor.VersionRecord{}, errors.New("factor: missing source lineage or future live observation")
+			return fstore.VersionRecord{}, errors.New("factor: missing source lineage or future live observation")
 		}
 		// Preserve every field and concrete type, including NULL; reception is
 		// conservative publication evidence for live observations and warmup.
-		return factor.CloneVersionRecord(factor.VersionRecord{Series: *series, EventTime: event, Revision: uint64(received) + 1, AvailableAt: received, IngestedAt: received, SourceVersion: version})
+		return fstore.CloneVersionRecord(fstore.VersionRecord{Series: *series, EventTime: event, Revision: uint64(received) + 1, AvailableAt: received, IngestedAt: received, SourceVersion: version})
 	}
 	return binding, ctx.Err()
 }

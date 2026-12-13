@@ -2,11 +2,12 @@ package strat
 
 import (
 	"fmt"
+	"testing"
+
 	testcom "github.com/banbox/banbot/_testcom"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/stats"
 	ta "github.com/banbox/banta"
-	"testing"
 )
 
 var env = &ta.BarEnv{

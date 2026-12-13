@@ -61,7 +61,7 @@ func (p *Project) RootDir() (string, error) {
 	if workDir == "" || err != nil {
 		execPath, err := os.Executable()
 		if err != nil {
-			return "", fmt.Errorf("get strategy root dir fail: %v", err)
+			return "", fmt.Errorf("get strategy root dir fail: %w", err)
 		}
 		workDir = filepath.Dir(execPath)
 	}

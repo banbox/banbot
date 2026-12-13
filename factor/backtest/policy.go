@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 )
 
 type bookAcceptance struct {
@@ -53,7 +53,7 @@ func (b *Book) recordFirstFill(sid int32, old, qty float64, at int64, fillPrice 
 
 // ExecuteAllocation keeps absolute asset units independent of changing NAV and
 // prices. Omitted Patch assets retain their actual absolute quantities.
-func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quote, now int64, fee, slip float64) error {
+func (b *Book) ExecuteAllocation(p *fportfolio.PortfolioTarget, quotes map[int32]Quote, now int64, fee, slip float64) error {
 	b.led.SettleFunding()
 	if p == nil || !ledger.ValidCosts(fee, slip) {
 		return errors.New("backtest: invalid allocation target/costs")
@@ -65,7 +65,7 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 	previous := b.previousAllocation
 	if previous == nil && b.previous != nil {
 		var err error
-		previous, err = factor.PortfolioTargetFromWeights(b.previous)
+		previous, err = fportfolio.PortfolioTargetFromWeights(b.previous)
 		if err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 		return err
 	}
 	targets := effective
-	if spec.Mode == factor.Patch {
+	if spec.Mode == fportfolio.Patch {
 		targets = p.Allocations()
 	}
 	valNAV := b.led.Valuation(quotes, spec.Budget.NAV)
@@ -96,12 +96,12 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 		}
 		qty := value
 		switch a.Basis {
-		case factor.NAVFraction:
+		case fportfolio.NAVFraction:
 			qty = value * spec.Budget.NAV / q.Price
 			if b.withinDriftBand(sid, value, q.Price, valNAV) {
 				qty = b.led.Quantity(sid)
 			}
-		case factor.AbsoluteQuantity:
+		case fportfolio.AbsoluteQuantity:
 		default:
 			return errors.New("backtest: unsupported allocation basis")
 		}
@@ -113,7 +113,7 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 		}
 		quantities[sid] = qty
 	}
-	next, err := factor.NewPortfolioTarget(spec, effective)
+	next, err := fportfolio.NewPortfolioTarget(spec, effective)
 	if err != nil {
 		return err
 	}
@@ -139,15 +139,15 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 	return nil
 }
 
-func (b *Book) PolicyEvidence(now int64) (factor.PortfolioEvidence, error) {
+func (b *Book) PolicyEvidence(now int64) (fportfolio.PortfolioEvidence, error) {
 	b.led.SettleFunding()
-	e := factor.PortfolioEvidence{Positions: map[int32]factor.PositionEvidence{}, Marks: map[int32]string{}, StateVersion: b.stateVersion, LedgerCursor: b.ledgerCursor, State: append(json.RawMessage(nil), b.policyState...)}
+	e := fportfolio.PortfolioEvidence{Positions: map[int32]fportfolio.PositionEvidence{}, Marks: map[int32]string{}, StateVersion: b.stateVersion, LedgerCursor: b.ledgerCursor, State: append(json.RawMessage(nil), b.policyState...)}
 	for sid, qty := range b.led.Positions() {
 		ep := ""
 		if qty != 0 && b.entryPrices[sid] > 0 {
 			ep = strconv.FormatFloat(b.entryPrices[sid], 'f', -1, 64)
 		}
-		e.Positions[sid] = factor.PositionEvidence{Quantity: strconv.FormatFloat(qty, 'f', -1, 64), PendingQuantity: "0", FirstFillTime: b.firstFill[sid], EntryPrice: ep}
+		e.Positions[sid] = fportfolio.PositionEvidence{Quantity: strconv.FormatFloat(qty, 'f', -1, 64), PendingQuantity: "0", FirstFillTime: b.firstFill[sid], EntryPrice: ep}
 	}
 	for sid, q := range b.led.Marks() {
 		if q.AvailableAt > now || q.AtMS > now {
@@ -160,13 +160,13 @@ func (b *Book) PolicyEvidence(now int64) (factor.PortfolioEvidence, error) {
 			continue
 		}
 		p := e.Positions[fill.sid]
-		p.FillEvents = append(p.FillEvents, factor.PositionFillEvidence{Quantity: strconv.FormatFloat(fill.quantity, 'f', -1, 64), LedgerCursor: fill.cursor, PlanSequence: fill.sequence, AtMS: fill.at})
+		p.FillEvents = append(p.FillEvents, fportfolio.PositionFillEvidence{Quantity: strconv.FormatFloat(fill.quantity, 'f', -1, 64), LedgerCursor: fill.cursor, PlanSequence: fill.sequence, AtMS: fill.at})
 		e.Positions[fill.sid] = p
 	}
 	if b.previousAllocation != nil {
 		e.PlanSequence = b.previousAllocation.Spec().PlanSequence
 		var err error
-		if e.Previous, err = factor.NewPortfolioTarget(b.previousAllocation.Spec(), b.previousAllocation.Allocations()); err != nil {
+		if e.Previous, err = fportfolio.NewPortfolioTarget(b.previousAllocation.Spec(), b.previousAllocation.Allocations()); err != nil {
 			return e, err
 		}
 	} else if b.previous != nil {
@@ -187,16 +187,16 @@ func (b *Book) RestorePolicy() (json.RawMessage, uint64, uint64) {
 
 // AcceptProposal is the local simulation of the account owner's atomic state
 // transaction. Invalid quotes and rejected evidence never advance exit steps.
-func (b *Book) AcceptProposal(proposal factor.PortfolioProposal, version, cursor uint64, quotes map[int32]Quote, now int64, fee, slip float64) (account.PolicyReceipt, error) {
+func (b *Book) AcceptProposal(proposal fportfolio.PortfolioProposal, version, cursor uint64, quotes map[int32]Quote, now int64, fee, slip float64) (account.PolicyReceipt, error) {
 	id := proposal.AcceptanceID
 	if proposal.Target != nil {
 		id = proposal.Target.ID()
 	}
-	if id == "" || !json.Valid(proposal.NextState) || len(proposal.NextState) > factor.MaxPortfolioStateBytes {
+	if id == "" || !json.Valid(proposal.NextState) || len(proposal.NextState) > fportfolio.MaxPortfolioStateBytes {
 		return account.PolicyReceipt{}, errors.New("backtest: invalid policy proposal")
 	}
 	body, err := json.Marshal(struct {
-		Proposal        factor.PortfolioProposal
+		Proposal        fportfolio.PortfolioProposal
 		Version, Cursor uint64
 	}{proposal, version, cursor})
 	if err != nil {

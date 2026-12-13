@@ -1,6 +1,6 @@
 # Strategy API migration (SDK and engine split)
 
-The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals moved to `job.Eng()`. Old strategies need the changes below; behavior is unchanged.
+The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals plus `State`, the registries and the batch pool moved to `strat/engine` (`engine.Of(job)`, `engine.State`); a few per-bar entry points stay on `job.Eng()`. Old strategies need the changes below; behavior is unchanged.
 
 | Old | New |
 | --- | --- |
@@ -15,7 +15,9 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | `s.CloseOrders(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
 | `s.OpeningRange(a, n)`, `SessionRange`, `PrevDayOHLC`, `PrevNDaysStats`, `DualThrustBands`, `RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` etc. (`github.com/banbox/banbot/strat/kit`) |
 | `s.MinutesSinceOpen()` / `s.MinutesToClose()` | `kit.MinutesSinceOpen(s)` / `kit.MinutesToClose(s)` |
-| `s.SetData`, `s.InitBar`, `s.BeginOrderProcessing` and other engine methods | `s.Eng().…` (for biz/runtime/opt only; strategies must not call them) |
+| `s.SetData`, `s.InitBar`, `s.BeginOrderProcessing` and other engine methods | `s.Eng().…` or `engine.Of(s).…` (for biz/runtime/opt only; strategies must not call them) |
+| `strat.State`, `strat.NewState`, `strat.NewBatchState`, `strat.FinalizePairRotation`, `strat.CheckPolicy`, `strat.DataJobs`, `(*TradeStrat).UpdatePairs` | `engine.State`, `engine.NewState`, `engine.NewBatchState`, `engine.FinalizePairRotation`, `engine.CheckPolicy`, `engine.DataJobs`, `engine.UpdatePairs(stgy, req)` (`github.com/banbox/banbot/strat/engine`) |
+| `s.BarHistory()`, `s.Local(key, mk)`, `s.JobKey()`, `s.LastBarEndMS()`, `s.OrderCounts()` | `s.Eng().BarHistory()`, `s.Eng().Local(key, mk)`; `engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `strat.ScriptHost`, `strat.NewScriptRegistrySource`, `state.SetScriptSource` | `stratjs.Host`, `stratjs.NewRegistrySource`, `stratjs.SetSource(state, src)` (`github.com/banbox/banbot/script/stratjs`; call `stratjs.Register()` first) |
 | `strat.ListStrats` / `NewListStratsCommand` | the `list-strats` command lives in `entry`; in code use `strat.SnapshotStrategyFactories()` |
 

@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -73,7 +73,7 @@ func syncRoute(deps *data.RuntimeDeps, route *contRoute, nowMS int64) {
 	}
 	res, syncErr := syncRollTable(ctx, deps, sess, cont, rule)
 	if syncErr != nil {
-		deps.Logger().Warn("roll sync fail", zap.String("pair", cont.Symbol), zap.String("err", syncErr.Short()))
+		deps.Logger().Warn("roll sync fail", zap.String("pair", cont.Symbol), zap.String("error", syncErr.Short()))
 		return
 	}
 	route.syncedDay = day.Date
@@ -90,7 +90,7 @@ func syncRollTable(ctx context.Context, deps *data.RuntimeDeps, sess *orm.Querie
 		return sess.SyncRollTable(ctx, cont, rule)
 	}
 	scoped := deps.For(cont)
-	fetcher, err := exg.Require[banexg.ContractChainFetcher](scoped.Venue())
+	fetcher, err := exgvenue.Require[banexg.ContractChainFetcher](scoped.Venue())
 	if err != nil {
 		return nil, errs.NewMsg(err.Code, "roll rule venue of %s: %s", cont.Symbol, err.Message())
 	}

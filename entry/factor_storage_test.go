@@ -14,7 +14,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	runtimectx "github.com/banbox/banbot/runtime"
@@ -72,7 +73,7 @@ func TestStorageEntryPageByteBudgetReachesInjectedQueryAndReport(t *testing.T) {
 	if report.PageBytes != 1000 || report.StreamCount != 2 || report.ActivePageBytesEstimate != 2000 {
 		t.Fatalf("compiled budget report missing: %+v", report)
 	}
-	reader, err := input.Open(context.Background(), prepared[0], input.Ranges()[0])
+	reader, err := input.Open(context.Background(), prepared[0].InputRules(), input.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 		return plan.Bootstrap(ctx, orm.NewSeriesRepo(nil))
 	}
 	gotTS := false
-	prepared[0].ObserveBatch = func(_ context.Context, b runner.HistoricalBatch) error {
+	prepared[0].ObserveBatch = func(_ context.Context, b finput.HistoricalBatch) error {
 		for _, r := range b.Records {
 			if r.Series.Source == "ts_only" {
 				gotTS = true
@@ -221,7 +222,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 		t.Fatalf("paged storage pipeline incomplete: rows=%+v calls=%d limit=%d TS=%v", results, calls, maxLimit, gotTS)
 	}
 	input := prepared[0].HistoricalInput
-	reader, err := input.Open(context.Background(), prepared[0], input.Ranges()[0])
+	reader, err := input.Open(context.Background(), prepared[0].InputRules(), input.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,16 +232,16 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 	previousCalls := calls
 	failure := errors.New("source bootstrap failed")
 	failedInput := &factorStorageInput{HistoricalInputFactory: input, plan: input.(*factorStorageInput).plan, assembly: &factorStorageAssembly{runtime: task, bootstrap: func(context.Context, *datasource.SubscriptionPlan) error { return failure }}}
-	if reader, err := failedInput.Open(context.Background(), prepared[0], input.Ranges()[0]); !errors.Is(err, failure) || reader != nil || calls != previousCalls {
+	if reader, err := failedInput.Open(context.Background(), prepared[0].InputRules(), input.Ranges()[0]); !errors.Is(err, failure) || reader != nil || calls != previousCalls {
 		t.Fatalf("source bootstrap failure allowed storage reader: reader=%v err=%v calls=%d/%d", reader != nil, err, calls, previousCalls)
 	}
 	sourceInfo.Binding.Fields = append(sourceInfo.Binding.Fields, orm.SeriesField{Name: "changed", Type: "int"})
-	if _, err = input.Open(context.Background(), prepared[0], input.Ranges()[0]); err == nil {
+	if _, err = input.Open(context.Background(), prepared[0].InputRules(), input.Ranges()[0]); err == nil {
 		t.Fatal("changed source metadata accepted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = input.Open(ctx, prepared[0], input.Ranges()[0]); err == nil || !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "changed") {
+	if _, err = input.Open(ctx, prepared[0].InputRules(), input.Ranges()[0]); err == nil || !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "changed") {
 		t.Fatal("canceled input accepted")
 	}
 }
@@ -248,16 +249,16 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 func TestValidateFactorKlineTimeframesAcceptsAggregatedAndExplainsTheRest(t *testing.T) {
 	prices := runner.PriceStream{Source: orm.SeriesSourceKline, TimeFrame: "1m", Field: "close"}
 	for _, tf := range []string{"15m", "1h", "1d", "2h", "4h", "8h", "12h", "3d"} {
-		if err := validateFactorKlineTimeframes([]factor.InputSpec{{Source: orm.SeriesSourceKline, TimeFrame: tf, Fields: []string{"close"}}}, prices); err != nil {
+		if err := validateFactorKlineTimeframes([]fcore.InputSpec{{Source: orm.SeriesSourceKline, TimeFrame: tf, Fields: []string{"close"}}}, prices); err != nil {
 			t.Fatalf("%s must be accepted (stored or aggregated at read time): %v", tf, err)
 		}
 	}
-	err := validateFactorKlineTimeframes([]factor.InputSpec{{Source: orm.SeriesSourceKline, TimeFrame: "90s", Fields: []string{"close"}}}, prices)
+	err := validateFactorKlineTimeframes([]fcore.InputSpec{{Source: orm.SeriesSourceKline, TimeFrame: "90s", Fields: []string{"close"}}}, prices)
 	if err == nil || !strings.Contains(err.Error(), "1m, 5m, 15m, 1h, 1d") {
 		t.Fatalf("an unsupported timeframe must name the supported set, got %v", err)
 	}
 	// non-kline sources and event streams are not K-line timeframes
-	if err := validateFactorKlineTimeframes([]factor.InputSpec{{Source: "funding", TimeFrame: "event"}}, runner.PriceStream{Source: orm.SeriesSourceKline, TimeFrame: "1m"}); err != nil {
+	if err := validateFactorKlineTimeframes([]fcore.InputSpec{{Source: "funding", TimeFrame: "event"}}, runner.PriceStream{Source: orm.SeriesSourceKline, TimeFrame: "1m"}); err != nil {
 		t.Fatal(err)
 	}
 }

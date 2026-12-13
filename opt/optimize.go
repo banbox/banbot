@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
@@ -21,7 +23,6 @@ import (
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/opt/search"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -430,7 +431,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, f
 	// 重置PairParams，避免影响传入参数
 	pol.PairParams = make(map[string]map[string]float64)
 	pol.Score = -998
-	if err := strat.CheckPolicy(pol); err != nil {
+	if err := engine.CheckPolicy(pol); err != nil {
 		return 0, err
 	}
 	params := defs.SchemaFromHyper(pol.HyperParams())
@@ -451,7 +452,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, f
 		}
 	}
 	if len(params) == 0 {
-		log.Warn("no hyper params, skip optimize", zap.String("strat", title))
+		log.Warn("no hyper params, skip optimize", zap.String("strategy", title))
 		return 0, nil
 	}
 	detailDir := flog.detail
@@ -536,7 +537,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, f
 		sampler.Tell(results)
 	}
 	if stopped, ok := sampler.(interface{ ExplorationErr() error }); ok && stopped.ExplorationErr() != nil {
-		log.Warn("bayes early stop", zap.String("err", stopped.ExplorationErr().Error()))
+		log.Warn("bayes early stop", zap.String("error", stopped.ExplorationErr().Error()))
 	}
 	if workbench != nil && len(resList) == 0 {
 		return 0, errs.NewMsg(errs.CodeRunTime, "optimization produced no successful trials for %s", title)

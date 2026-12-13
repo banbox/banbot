@@ -6,10 +6,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	orderspkg "github.com/banbox/banbot/biz/orders"
@@ -185,11 +186,11 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 	}
 	coreState.SetPairs([]int32{btc.ID}, nil)
 
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	orders := ormo.NewOrderState()
 	trading := biz.NewTradingState()
 	clock := btime.NewClockState(true, nil)
-	mockExg := exg.AsBanExchange(&banexg.Exchange{
+	mockExg := exgvenue.AsBanExchange(&banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: banexg.MarketLinear,
@@ -203,7 +204,7 @@ func TestTSDataSubFundingRateSignalAndStreamedRecording(t *testing.T) {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snap, Symbols: symbols, Markets: marketsTyped(mockExg, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
+		Batch:      engine.NewBatchState(),
 		Strategies: strategies,
 		Orders:     orders,
 		Trading:    trading,

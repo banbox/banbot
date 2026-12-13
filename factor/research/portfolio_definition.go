@@ -3,7 +3,8 @@ package research
 import (
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/factor"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/stats"
 )
@@ -24,22 +25,22 @@ func ClonePortfolioDefinition(d PortfolioDefinition) PortfolioDefinition {
 		d.Rebalance = &value
 	}
 	if d.Selection != nil {
-		value := factor.ClonePortfolioPolicyConfig(factor.PortfolioPolicyConfig{Selection: *d.Selection}).Selection
+		value := fportfolio.ClonePortfolioPolicyConfig(fportfolio.PortfolioPolicyConfig{Selection: *d.Selection}).Selection
 		d.Selection = &value
 	}
 	if d.Holding != nil {
-		value := factor.ClonePortfolioPolicyConfig(factor.PortfolioPolicyConfig{Holding: *d.Holding}).Holding
+		value := fportfolio.ClonePortfolioPolicyConfig(fportfolio.PortfolioPolicyConfig{Holding: *d.Holding}).Holding
 		d.Holding = &value
 	}
 	if d.Transition != nil {
-		value := factor.ClonePortfolioPolicyConfig(factor.PortfolioPolicyConfig{Transition: *d.Transition}).Transition
+		value := fportfolio.ClonePortfolioPolicyConfig(fportfolio.PortfolioPolicyConfig{Transition: *d.Transition}).Transition
 		d.Transition = &value
 	}
 	if d.Allocation != nil {
-		value := factor.ClonePortfolioPolicyConfig(factor.PortfolioPolicyConfig{Allocation: *d.Allocation}).Allocation
+		value := fportfolio.ClonePortfolioPolicyConfig(fportfolio.PortfolioPolicyConfig{Allocation: *d.Allocation}).Allocation
 		d.Allocation = &value
 	}
-	d.Universe = factor.CloneRollingUniverseConfig(d.Universe)
+	d.Universe = finputs.CloneRollingUniverseConfig(d.Universe)
 	return d
 }
 
@@ -55,8 +56,8 @@ func (d PortfolioDefinition) EffectivePolicy() string {
 	return ""
 }
 
-func (d PortfolioDefinition) PolicyConfig() (factor.PortfolioPolicyConfig, error) {
-	c := factor.PortfolioPolicyConfig{Policy: d.EffectivePolicy(), PolicyParams: d.PolicyParams, LongNotional: d.LongNotional, ShortNotional: d.ShortNotional}
+func (d PortfolioDefinition) PolicyConfig() (fportfolio.PortfolioPolicyConfig, error) {
+	c := fportfolio.PortfolioPolicyConfig{Policy: d.EffectivePolicy(), PolicyParams: d.PolicyParams, LongNotional: d.LongNotional, ShortNotional: d.ShortNotional}
 	if d.Rebalance != nil {
 		c.Rebalance = *d.Rebalance
 	}
@@ -96,7 +97,7 @@ func (d PortfolioDefinition) PolicyConfig() (factor.PortfolioPolicyConfig, error
 	if c.Allocation.DriftThreshold == 0 && c.Rebalance.DriftThreshold == 0 && d.DriftThreshold > 0 {
 		c.Allocation.DriftThreshold = d.DriftThreshold
 	}
-	return factor.NormalizePortfolioPolicyConfig(c)
+	return fportfolio.NormalizePortfolioPolicyConfig(c)
 }
 
 func (d PortfolioDefinition) EffectiveDriftThreshold() float64 {
@@ -123,7 +124,7 @@ func (d PortfolioDefinition) ValidatePolicy() error {
 		return errors.New("research: invalid portfolio asset_cap")
 	}
 	if d.Universe != nil {
-		if _, err := factor.NormalizeRollingUniverseConfig(*d.Universe); err != nil {
+		if _, err := finputs.NormalizeRollingUniverseConfig(*d.Universe); err != nil {
 			return err
 		}
 	}
@@ -150,7 +151,7 @@ func (d PortfolioDefinition) ResolvePolicy() (PortfolioDefinition, error) {
 	if ep == "" {
 		cp := ClonePortfolioDefinition(d)
 		if cp.Universe != nil {
-			norm, err := factor.NormalizeRollingUniverseConfig(*cp.Universe)
+			norm, err := finputs.NormalizeRollingUniverseConfig(*cp.Universe)
 			if err != nil {
 				return d, err
 			}
@@ -168,7 +169,7 @@ func (d PortfolioDefinition) ResolvePolicy() (PortfolioDefinition, error) {
 	}
 	d = ClonePortfolioDefinition(d)
 	if d.Universe != nil {
-		norm, err := factor.NormalizeRollingUniverseConfig(*d.Universe)
+		norm, err := finputs.NormalizeRollingUniverseConfig(*d.Universe)
 		if err != nil {
 			return d, err
 		}
@@ -190,7 +191,7 @@ func (d PortfolioDefinition) ResolvePolicy() (PortfolioDefinition, error) {
 }
 
 // PortfolioPolicyBuild turns a PortfolioDefinition into the policy configuration the portfolio engine runs.
-type PortfolioPolicyBuild func(PortfolioDefinition) (factor.PortfolioPolicyConfig, error)
+type PortfolioPolicyBuild func(PortfolioDefinition) (fportfolio.PortfolioPolicyConfig, error)
 
 // PortfolioPolicyDefinition is the shared Definition of a portfolio: its numeric knobs as a ParamSchema (which
 // drive validation and scans) and Build, the PortfolioDefinition -> policy config mapping. The schema covers the
@@ -206,7 +207,7 @@ func PortfolioPolicyDefinition() defs.Definition[PortfolioPolicyBuild] {
 			{Name: "asset_cap", Type: defs.Number, Path: "AssetCap", Default: 0.0, Minimum: &zero, Description: "Per-asset weight cap; 0 disables."},
 			{Name: "drift_threshold", Type: defs.Number, Path: "DriftThreshold", Default: 0.0, Minimum: &zero, Maximum: &one, Description: "Rebalance drift threshold in [0,1)."},
 		},
-		Build: func(d PortfolioDefinition) (factor.PortfolioPolicyConfig, error) { return d.PolicyConfig() },
+		Build: func(d PortfolioDefinition) (fportfolio.PortfolioPolicyConfig, error) { return d.PolicyConfig() },
 	}
 }
 

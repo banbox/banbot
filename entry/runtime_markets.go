@@ -8,7 +8,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
@@ -19,7 +19,7 @@ import (
 // marketForIdentity finds the market that reads venue with the given venue market type ("" = any), in label
 // order. Requests that still name data by (venue id, market type) - stored series, the spider protocol, the data
 // server, order tools - are mapped to a market of the runtime here.
-func marketForIdentity(markets *exg.Markets, venue, marketType string) *exg.MarketCtx {
+func marketForIdentity(markets *exgmarket.Markets, venue, marketType string) *exgmarket.MarketCtx {
 	for _, market := range markets.List() {
 		if market.DataVenueID() != venue {
 			continue
@@ -33,7 +33,7 @@ func marketForIdentity(markets *exg.Markets, venue, marketType string) *exg.Mark
 
 // marketTypeOf is the venue market type a market's data session works on: the configured `type`, else the
 // session's own default.
-func marketTypeOf(market *exg.MarketCtx) string {
+func marketTypeOf(market *exgmarket.MarketCtx) string {
 	if market == nil {
 		return ""
 	}
@@ -135,7 +135,7 @@ func (s *explicitEntrySession) identityRuntime(ctx context.Context, rt *runtime.
 
 // identityExchange returns the data venue session of a (venue id, market type) identity with its market table
 // loaded: the session of rt's market, else a session owned by this entry session.
-func (s *explicitEntrySession) identityExchange(markets *exg.Markets, parent *config.Spec, name, marketType string) (banexg.BanExchange, *errs.Error) {
+func (s *explicitEntrySession) identityExchange(markets *exgmarket.Markets, parent *config.Spec, name, marketType string) (banexg.BanExchange, *errs.Error) {
 	if market := marketForIdentity(markets, name, marketType); market != nil {
 		return market.DataExchange(), nil
 	}
@@ -182,7 +182,7 @@ func runtimeToolQueries(rt *runtime.Runtime, cfg *config.Config, operation, labe
 // (Hub robots, embedded account owners), loads the market table of every trading session and the contract margin
 // rules, and remembers them. Every market of the configuration is kept: an execution account trades the markets
 // of its own broker (accountVenue) and only reads the others.
-func (s *explicitEntrySession) ensureVenues(snapshot *config.Spec, mode string) (*exg.Markets, *errs.Error) {
+func (s *explicitEntrySession) ensureVenues(snapshot *config.Spec, mode string) (*exgmarket.Markets, *errs.Error) {
 	if s == nil || snapshot == nil || snapshot.View() == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime session is not configured")
 	}
@@ -208,7 +208,7 @@ func (s *explicitEntrySession) ensureVenues(snapshot *config.Spec, mode string) 
 }
 
 // liveMarkets are the venue sessions of ensureVenues, nil before it.
-func (s *explicitEntrySession) liveMarkets() *exg.Markets {
+func (s *explicitEntrySession) liveMarkets() *exgmarket.Markets {
 	if s == nil {
 		return nil
 	}
@@ -227,7 +227,7 @@ func (s *explicitEntrySession) accountVenue(cfg *config.Config, account string) 
 }
 
 // accountMarkets is the market set of the runtime of ONE execution account (accountMarketsView).
-func (s *explicitEntrySession) accountMarkets(venue *accountVenue) *exg.Markets {
+func (s *explicitEntrySession) accountMarkets(venue *accountVenue) *exgmarket.Markets {
 	markets := s.liveMarkets()
 	if markets == nil || venue == nil {
 		return nil
@@ -237,7 +237,7 @@ func (s *explicitEntrySession) accountMarkets(venue *accountVenue) *exg.Markets 
 
 // loadMarketVenues loads what the instrument master knows of every venue of the markets into the query's
 // catalog.
-func loadMarketVenues(q *orm.Queries, markets *exg.Markets) *errs.Error {
+func loadMarketVenues(q *orm.Queries, markets *exgmarket.Markets) *errs.Error {
 	for _, venue := range marketVenueIDs(markets) {
 		if err := q.LoadVenue(venue); err != nil {
 			return err
@@ -247,12 +247,12 @@ func loadMarketVenues(q *orm.Queries, markets *exg.Markets) *errs.Error {
 }
 
 // marketVenueIDs lists the distinct venue ids of the markets: data venues first, in label order.
-func marketVenueIDs(markets *exg.Markets) []string {
+func marketVenueIDs(markets *exgmarket.Markets) []string {
 	return venueIDsOf(markets.List())
 }
 
 // venueIDsOf lists the distinct data and trading venue ids of the markets, in market order.
-func venueIDsOf(markets []*exg.MarketCtx) []string {
+func venueIDsOf(markets []*exgmarket.MarketCtx) []string {
 	var ids []string
 	for _, market := range markets {
 		for _, id := range []string{market.DataVenueID(), market.TradeVenueID()} {

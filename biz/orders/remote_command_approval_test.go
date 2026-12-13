@@ -2,6 +2,7 @@ package orders
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"errors"
 	"os"
@@ -110,7 +111,7 @@ func TestApprovedMCPRejectsExpiredJobMutation(t *testing.T) {
 					return expired
 				})
 			if result != nil || err != expired || callbacks != 0 || manager.entries.Load() != 0 ||
-				job.Eng().PendingEntryCount() != 0 || job.Eng().ExecutionSnapshot().MaxOpenLong != 3 {
+				engine.Of(job).PendingEntryCount() != 0 || engine.Of(job).ExecutionSnapshot().MaxOpenLong != 3 {
 				t.Fatalf("expired dispatch changed job state: result=%+v err=%v callbacks=%d", result, err, callbacks)
 			}
 		})
@@ -210,7 +211,7 @@ func TestApprovedMCPMarkerReadAllowsTradingLock(t *testing.T) {
 					t.Fatalf("blocked close: result=%+v err=%v exits=%v", result, err, closeManager.closed)
 				}
 			} else if result != nil || err != denied || callbacks != 0 || manager.entries.Load() != 0 ||
-				job.Eng().PendingEntryCount() != 0 || job.Eng().ExecutionSnapshot().MaxOpenLong != 3 || service.EntryPauseUntil(cmd.Account) != 0 {
+				engine.Of(job).PendingEntryCount() != 0 || engine.Of(job).ExecutionSnapshot().MaxOpenLong != 3 || service.EntryPauseUntil(cmd.Account) != 0 {
 				t.Fatalf("blocked dispatch: result=%+v err=%v callbacks=%d", result, err, callbacks)
 			}
 		})

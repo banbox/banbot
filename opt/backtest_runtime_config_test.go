@@ -1,12 +1,12 @@
 package opt
 
 import (
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/rtenv"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -36,7 +36,7 @@ func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
 		Accounts:     map[string]*config.AccountConfig{"default": {}},
 	}, runtimeDir, "")
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: runtimeConfig, Symbols: orm.NewCatalogForVenue("test"), Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
+		Env: &rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: runtimeConfig, Symbols: orm.NewCatalogForVenue("test"), Markets: exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
 	}
 
 	trader := newBacktestTraderForTest(t, deps)
@@ -90,7 +90,7 @@ func TestExplicitBacktestUsesRuntimeDownloadPolicy(t *testing.T) {
 
 func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
+		Env: &rtenv.Env{Markets: exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot"))},
 	})
 	deps.Clock = nil
 	_, err := NewBackTestLite(deps, ModeTrial, nil, nil, nil)
@@ -101,7 +101,7 @@ func TestExplicitPairRefreshRequiresRuntimeClock(t *testing.T) {
 
 func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Markets: exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))},
+		Env: &rtenv.Env{Markets: exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))},
 	})
 	deps.Orders = nil
 	_, err := NewBackTestLite(deps, ModeTrial, nil, nil, nil)

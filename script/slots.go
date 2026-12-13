@@ -3,6 +3,7 @@ package script
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -38,15 +39,55 @@ const ctxCommonDoc = `通用 ctx 字段（所有 slot）：
 
 // StrategyEntries returns the callbacks of the strategy slot, the single list of entry names: the engine looks
 // them up in a program and the strategy adapter (script/stratjs) binds the ones a program defines.
-func StrategyEntries() []string {
-	return []string{"onData", "onBar", "onInfoBar", "onCheckExit", "onOrder", "migrate"}
-}
+func StrategyEntries() []string { return slices.Clone(strategyEntries) }
+
+var strategyEntries = []string{"onData", "onBar", "onInfoBar", "onCheckExit", "onOrder", "migrate"}
 
 var slotSpecs = buildSlotSpecs()
 
+// slotOrder is the stable listing order of slots (Specs, trailer probe list).
+var slotOrder = []Slot{SlotResearch, SlotUI, SlotFilter, SlotSignal, SlotStrategy, SlotEntryFilter, SlotPortfolio}
+
+// allEntries is the union of every slot's entry names in slotOrder order.
+var allEntries = func() []string {
+	var list []string
+	seen := map[string]bool{}
+	for _, sl := range slotOrder {
+		for _, n := range slotSpecs[sl].Entries() {
+			if !seen[n] {
+				seen[n] = true
+				list = append(list, n)
+			}
+		}
+	}
+	return list
+}()
+
+// Entries returns every entry function name a program of this slot may define:
+// the strategy callbacks for the strategy slot, otherwise the single Entry.
+func (s SlotSpec) Entries() []string {
+	if s.Slot == SlotStrategy {
+		return strategyEntries
+	}
+	return []string{s.Entry}
+}
+
+// IsEntry reports whether name is a valid entry of the slot.
+func (s SlotSpec) IsEntry(name string) bool {
+	if s.Slot == SlotStrategy {
+		return slices.Contains(strategyEntries, name)
+	}
+	return name == s.Entry
+}
+
 func buildSlotSpecs() map[Slot]SlotSpec {
 	m := map[Slot]SlotSpec{}
-	add := func(s SlotSpec) { m[s.Slot] = s }
+	add := func(s SlotSpec) {
+		for _, c := range s.Allowed {
+			s.allowMask |= capBit(c)
+		}
+		m[s.Slot] = s
+	}
 	add(SlotSpec{
 		Slot: SlotResearch, Entry: "run", Timeout: 10 * time.Second,
 		Allowed: []Capability{CapDataRead, CapQuery, CapKV},
@@ -130,21 +171,39 @@ func Spec(s Slot) (SlotSpec, bool) {
 
 // Specs returns all slot contracts in a stable order.
 func Specs() []SlotSpec {
-	order := []Slot{SlotResearch, SlotUI, SlotFilter, SlotSignal, SlotStrategy, SlotEntryFilter, SlotPortfolio}
-	out := make([]SlotSpec, 0, len(order))
-	for _, s := range order {
+	out := make([]SlotSpec, 0, len(slotOrder))
+	for _, s := range slotOrder {
 		out = append(out, slotSpecs[s])
 	}
 	return out
 }
 
 func (s SlotSpec) allows(c Capability) bool {
-	for _, a := range s.Allowed {
-		if a == c {
-			return true
-		}
+	return s.allowMask&capBit(c) != 0
+}
+
+// capMask is a bit set of Capabilities; the per-call effective set is a mask so
+// the hot path allocates no map.
+type capMask uint8
+
+func capBit(c Capability) capMask {
+	switch c {
+	case CapDataRead:
+		return 1 << 0
+	case CapQuery:
+		return 1 << 1
+	case CapNotify:
+		return 1 << 2
+	case CapTrade:
+		return 1 << 3
+	case CapUI:
+		return 1 << 4
+	case CapKV:
+		return 1 << 5
+	case CapNet:
+		return 1 << 6
 	}
-	return false
+	return 0
 }
 
 func outErr(msg, hint string) error {

@@ -2616,6 +2616,13 @@
       "description": "Strict historical replay coverage declaration (see historical_coverage in the reference).",
       "additionalProperties": false
     },
+    "ingress_workers": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Workers of the live data ingress; every instrument is processed by one of them, in arrival order (default: number of CPUs, at most 64)."
+    },
     "kline_source": {
       "type": [
         "string",

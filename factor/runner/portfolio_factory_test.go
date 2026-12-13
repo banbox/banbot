@@ -4,7 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -13,25 +14,25 @@ func TestPortfolioFactoryOwnsEachRunsStateAndConfig(t *testing.T) {
 	err := RegisterPortfolioFactory(name, func(c Config) (PortfolioBuilder, error) {
 		count := 0
 		c.Manifest.Parameters["window"] = 100
-		return func(_ factor.Frame, _ factor.Universe, _ factor.PortfolioSpec, _ research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error) {
+		return func(_ fcore.Frame, _ fcore.Universe, _ fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
 			count++
-			return nil, []factor.Diagnostic{{Code: "count", Detail: string(rune('0' + count))}}, nil
+			return nil, []fportfolio.Diagnostic{{Code: "count", Detail: string(rune('0' + count))}}, nil
 		}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := Config{Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 3}}}
-	a, ok, err := Default().newPortfolioBuilder(name, c)
+	a, ok, err := Default().NewPortfolioBuilder(name, c)
 	if !ok || err != nil {
 		t.Fatal(err)
 	}
-	b, ok, err := Default().newPortfolioBuilder(name, c)
+	b, ok, err := Default().NewPortfolioBuilder(name, c)
 	if !ok || err != nil {
 		t.Fatal(err)
 	}
 	call := func(builder PortfolioBuilder) string {
-		_, d, err := builder(factor.Frame{}, factor.Universe{}, factor.PortfolioSpec{}, research.PortfolioDefinition{})
+		_, d, err := builder(fcore.Frame{}, fcore.Universe{}, fportfolio.PortfolioSpec{}, research.PortfolioDefinition{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,14 +54,14 @@ func TestPortfolioFactoryPropagatesConstructionFailure(t *testing.T) {
 	if err := RegisterPortfolioFactory("test-factory-error-v1", func(Config) (PortfolioBuilder, error) { return nil, want }); err != nil {
 		t.Fatal(err)
 	}
-	_, ok, err := Default().newPortfolioBuilder("test-factory-error-v1", Config{})
+	_, ok, err := Default().NewPortfolioBuilder("test-factory-error-v1", Config{})
 	if !ok || !errors.Is(err, want) {
 		t.Fatal("lost factory error")
 	}
 	if err := RegisterPortfolioFactory("test-factory-nil-v1", func(Config) (PortfolioBuilder, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = Default().newPortfolioBuilder("test-factory-nil-v1", Config{}); err == nil {
+	if _, _, err = Default().NewPortfolioBuilder("test-factory-nil-v1", Config{}); err == nil {
 		t.Fatal("nil builder accepted")
 	}
 }

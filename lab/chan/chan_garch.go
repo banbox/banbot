@@ -173,7 +173,7 @@ func FitGARCH(returns []float64, s GARCHFitSpec) (GARCH, error) {
 	}
 	result, err := optimize.Minimize(optimize.Problem{Func: objective}, start, &optimize.Settings{FuncEvaluations: s.MaxEvaluations, MajorIterations: s.MaxIterations, Runtime: s.Runtime, Converger: &optimize.FunctionConverge{Absolute: 1e-8, Relative: 1e-9, Iterations: 40}}, &optimize.NelderMead{})
 	if err != nil || result == nil || result.Status.Early() || !finite(result.F) || result.F >= 1e99 {
-		return GARCH{}, fmt.Errorf("chan: GARCH optimizer did not converge: %v", err)
+		return GARCH{}, fmt.Errorf("chan: GARCH optimizer did not converge: %w", err)
 	}
 	m := decode(result.X)
 	m.Omega *= variance

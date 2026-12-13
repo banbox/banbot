@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -19,7 +21,6 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -154,7 +155,7 @@ func generationDataFixture(t *testing.T, timeframes ...string) (*FactorLiveGener
 	}
 	deps := &data.RuntimeDeps{
 		Env:          &rtenv.Env{Core: state, Clock: btime.NewClockState(true, time.UTC), Symbols: symbols},
-		ExchangeName: "fixture", MarketType: "linear", Strategies: strat.NewState(), Market: marketstate.NewMarketState(), Catalog: source.NewDataSourceCatalog()}
+		ExchangeName: "fixture", MarketType: "linear", Strategies: engine.NewState(), Market: marketstate.NewMarketState(), Catalog: source.NewDataSourceCatalog()}
 	deps.Clock.SetTimeMS(1_000_000)
 	var requests []source.SubscriptionRequest
 	for _, timeframe := range timeframes {
@@ -270,10 +271,14 @@ func TestLiveKlineGenerationRealHandlerFailureStopsInstallation(t *testing.T) {
 func TestLiveKlineGenerationRealIngressSerializesPairAndJoin(t *testing.T) {
 	_, p, plan, _, symbol := generationDataFixture(t, "1m")
 	entered, release := make(chan struct{}), make(chan struct{})
+	secondSeen := make(chan struct{})
 	sink := &generationSeriesSink{consume: func(row *orm.DataSeries) {
-		if row.TimeMS == 60_000 {
+		switch row.TimeMS {
+		case 60_000:
 			close(entered)
 			<-release
+		case 120_000:
+			close(secondSeen)
 		}
 	}}
 	installation, err := p.InstallSubscriptionPlan(context.Background(), plan, sink)
@@ -292,10 +297,10 @@ func TestLiveKlineGenerationRealIngressSerializesPairAndJoin(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("real handler did not enter")
 	}
-	second := make(chan struct{})
-	go func() { send(120_000); close(second) }()
+	// the mailbox takes the second message at once, but the feeder of the pair sees it only after the first
+	send(120_000)
 	select {
-	case <-second:
+	case <-secondSeen:
 		t.Fatal("same pair dispatch bypassed active feeder")
 	case <-time.After(30 * time.Millisecond):
 	}
@@ -313,7 +318,6 @@ func TestLiveKlineGenerationRealIngressSerializesPairAndJoin(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Join did not complete")
 	}
-	<-second
 }
 
 func TestLiveKlineGenerationCanceledDialUsesSubscriptionContext(t *testing.T) {

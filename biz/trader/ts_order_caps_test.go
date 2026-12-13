@@ -2,14 +2,14 @@ package trader
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"context"
 	"math"
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 
@@ -48,7 +48,7 @@ func newTSCapsMockExchange(symbol string) *tsCapsMockExchange {
 			Cost:   banexg.LimitRange{Min: 1, Max: 10_000_000},
 		},
 	}
-	baseEx := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: map[string]*banexg.Market{symbol: m}}})
+	baseEx := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: map[string]*banexg.Market{symbol: m}}})
 	return &tsCapsMockExchange{BanExchange: baseEx, market: m}
 }
 
@@ -127,8 +127,8 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*order
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 
@@ -174,8 +174,8 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*order
 		ExgStopLoss:   true,
 		ExgTakeProfit: true,
 	}
-	job.Eng().BindRuntimeState(deps.Strategies, coreState, clock)
-	job.Eng().BindRuntimeMarket(deps.Market.Prices, clock)
+	engine.Of(job).BindRuntimeState(deps.Strategies, coreState, clock)
+	engine.Of(job).BindRuntimeMarket(deps.Market.Prices, clock)
 	return mgr, exs, job
 }
 
@@ -572,7 +572,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols},
 
-		Orders: ormo.NewOrderState(), Trading: biz.NewTradingState(), Strategies: strat.NewState(),
+		Orders: ormo.NewOrderState(), Trading: biz.NewTradingState(), Strategies: engine.NewState(),
 		DefaultAccount: "default", ExecBinding: biz.SharedExec(borrow, nil),
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})

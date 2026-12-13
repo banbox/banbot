@@ -15,12 +15,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	orderspkg "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -192,7 +194,7 @@ func newBLExchangeFor(blSymbols []string, marketType string) *blExchange {
 			},
 		}
 	}
-	base := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: blMarketType()}, MarketStore: banexg.MarketStore{Markets: markets}})
+	base := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: blMarketType()}, MarketStore: banexg.MarketStore{Markets: markets}})
 	return &blExchange{BanExchange: base, markets: markets}
 }
 
@@ -472,8 +474,8 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, blMarketType())},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    biz.NewTradingState(),
 

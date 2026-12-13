@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/biz/trader"
 
@@ -23,7 +25,7 @@ func tsMetricsJob(rt *Runtime) *strat.StratJob {
 			Name: "ts-metrics",
 		},
 	}}
-	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
 	return job
 }
 

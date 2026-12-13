@@ -7,9 +7,12 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -25,18 +28,18 @@ func newFA06Capture() *fa06AllocCapture {
 	}
 }
 
-func (o *fa06AllocCapture) Decision(f factor.Frame, p *factor.TargetPortfolio, _ []factor.Diagnostic) error {
+func (o *fa06AllocCapture) Decision(f fcore.Frame, p *fportfolio.TargetPortfolio, _ []fportfolio.Diagnostic) error {
 	if p != nil {
 		o.decisions[f.DecisionTime] = p.Targets()
 	}
 	return nil
 }
 func (o *fa06AllocCapture) Evaluation(research.Report) error { return nil }
-func (o *fa06AllocCapture) Executed(_ *factor.TargetPortfolio, s backtest.State, at int64) error {
+func (o *fa06AllocCapture) Executed(_ *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
 	o.states[at] = s
 	return nil
 }
-func (o *fa06AllocCapture) DecisionAllocation(f factor.Frame, t *factor.PortfolioTarget, _ []factor.Diagnostic) error {
+func (o *fa06AllocCapture) DecisionAllocation(f fcore.Frame, t *fportfolio.PortfolioTarget, _ []fportfolio.Diagnostic) error {
 	if t != nil {
 		m := map[int32]float64{}
 		for sid, a := range t.Allocations() {
@@ -47,7 +50,7 @@ func (o *fa06AllocCapture) DecisionAllocation(f factor.Frame, t *factor.Portfoli
 	}
 	return nil
 }
-func (o *fa06AllocCapture) AllocationAccepted(_ *factor.PortfolioTarget, s backtest.State, at int64) error {
+func (o *fa06AllocCapture) AllocationAccepted(_ *fportfolio.PortfolioTarget, s backtest.State, at int64) error {
 	o.states[at] = s
 	return nil
 }
@@ -56,7 +59,7 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 	t.Helper()
 	const hour int64 = 3600000
 	nAssets := len(prices[0])
-	store, err := factor.NewVersionStore(max(4000, len(prices)*nAssets*3))
+	store, err := fstore.NewVersionStore(max(4000, len(prices)*nAssets*3))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +74,7 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 		at := int64(barIdx+1) * hour
 		for i, sid := range sids {
 			p := row[i]
-			if err := store.Put(factor.VersionRecord{
+			if err := store.Put(fstore.VersionRecord{
 				Series:        orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": p}},
 				EventTime:     at,
 				AvailableAt:   at,
@@ -81,7 +84,7 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.Put(factor.VersionRecord{
+			if err := store.Put(fstore.VersionRecord{
 				Series:        orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: at + 1, EndMS: at + 1, Closed: true, Values: map[string]any{"price": p}},
 				EventTime:     at + 1,
 				AvailableAt:   at + 1,
@@ -100,14 +103,14 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 	end := int64(len(prices))*hour + 2
 	return Config{
 		Mode:             Weights,
-		Chunks:           []Chunk{{Path: path, From: hour, To: end}},
+		Chunks:           []finput.Chunk{{Path: path, From: hour, To: end}},
 		MaxRecords:       max(4000, len(prices)*nAssets*3),
 		MaxPending:       16,
 		DecisionInterval: hour,
 		LatencyMS:        1,
 		ExpiryMS:         60000,
-		Snapshot: factor.SnapshotSpec{
-			Universe:          factor.Universe{Version: "u-fa06", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
+		Snapshot: fcore.SnapshotSpec{
+			Universe:          fcore.Universe{Version: "u-fa06", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
 			SIDMap:            symbols,
 			Schemas:           map[string]string{"kline": "s1", "tick": "s1"},
 			SourceVersions:    map[string]string{"kline": "v1", "tick": "v1"},
@@ -115,7 +118,7 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 			AdjustmentVersion: "raw",
 		},
 		Factor:     research.MomentumVolConfig{Source: "kline", Field: "close", TimeFrame: "1h", Window: 2},
-		Manifest:   research.ManifestSpec{CodeRevision: "test", Currency: "USDT", Portfolio: research.PortfolioDefinition{K: nAssets, LongNotional: 1.0, ShortNotional: 0, Mode: factor.Full}, Costs: research.CostSpec{FundingPolicy: "explicit-zero"}},
+		Manifest:   research.ManifestSpec{CodeRevision: "test", Currency: "USDT", Portfolio: research.PortfolioDefinition{K: nAssets, LongNotional: 1.0, ShortNotional: 0, Mode: fportfolio.Full}, Costs: research.CostSpec{FundingPolicy: "explicit-zero"}},
 		StrategyID: "fa06-strat",
 		AccountID:  "fa06-acc",
 		InitialNAV: 10000,
@@ -126,13 +129,13 @@ func buildOrthogonalArchive(t *testing.T, prices [][]float64) Config {
 func TestFA06RegisterFactorExplicitVolatilityAndBetaColumns(t *testing.T) {
 	if err := RegisterFactor("fa06-explicit-vol-beta-v1", func(c FactorContext) (FactorSpec, error) {
 		closeNode := c.Close()
-		ret1 := factor.Return(closeNode, 1)
+		ret1 := fcore.Return(closeNode, 1)
 		// Volatility proportional to close level? No, compute real rolling StdDev(ret1, 4, 1),
 		// plus cross-sectionally distinct deterministic volatility & beta outputs to verify exact binding!
-		return FactorSpec{Outputs: map[string]*factor.Node{
-			"mom":        factor.Return(closeNode, 1),
-			"volatility": factor.StdDev(ret1, 4, 1),
-			"beta":       factor.Constant(2.0, c.TimeFrame),
+		return FactorSpec{Outputs: map[string]*fcore.Node{
+			"mom":        fcore.Return(closeNode, 1),
+			"volatility": fcore.StdDev(ret1, 4, 1),
+			"beta":       fcore.Constant(2.0, c.TimeFrame),
 		}}, c.Params.Err()
 	}); err != nil {
 		t.Fatal(err)
@@ -175,7 +178,7 @@ func TestFA06RegisterFactorExplicitVolatilityAndBetaColumns(t *testing.T) {
 	invCfg := buildOrthogonalArchive(t, prices)
 	invCfg.Definition = "fa06-explicit-vol-beta-v1"
 	invCfg.Manifest.Portfolio.K = 3
-	invCfg.Manifest.Portfolio.Allocation = &factor.AllocationConfig{
+	invCfg.Manifest.Portfolio.Allocation = &fportfolio.AllocationConfig{
 		Method:  "inverse-volatility",
 		BetaCap: 0.5, // Since beta=2.0 for all 3 assets, total weight 1.0 has portfolio beta=2.0 -> scaled to total weight 0.25!
 	}
@@ -201,7 +204,7 @@ func TestFA06RegisterFactorExplicitVolatilityAndBetaColumns(t *testing.T) {
 	vtCfg := buildOrthogonalArchive(t, prices)
 	vtCfg.Definition = "fa06-explicit-vol-beta-v1"
 	vtCfg.Manifest.Portfolio.K = 3
-	vtCfg.Manifest.Portfolio.Allocation = &factor.AllocationConfig{
+	vtCfg.Manifest.Portfolio.Allocation = &fportfolio.AllocationConfig{
 		Method:    "vol-target",
 		VolTarget: 0.003,
 	}
@@ -219,8 +222,8 @@ func TestFA06ScoreOnlyRegisterFactorZeroCodeAllCovarianceAndVolMethods(t *testin
 	// Plain score-only strategy: NO "volatility" or "beta" output column!
 	if err := RegisterFactor("fa06-plain-score-only-v1", func(c FactorContext) (FactorSpec, error) {
 		// Deterministic distinct scores: close / lag(close, 4) - 1, plus tiny close tie-breaker
-		return FactorSpec{Outputs: map[string]*factor.Node{
-			"score": factor.Return(c.Close(), 4),
+		return FactorSpec{Outputs: map[string]*fcore.Node{
+			"score": fcore.Return(c.Close(), 4),
 		}}, c.Params.Err()
 	}); err != nil {
 		t.Fatal(err)
@@ -269,7 +272,7 @@ func TestFA06ScoreOnlyRegisterFactorZeroCodeAllCovarianceAndVolMethods(t *testin
 			cfg.Manifest.Portfolio.K = 4
 			cfg.Manifest.Portfolio.LongNotional = 1.0
 			cfg.Manifest.Portfolio.ShortNotional = 0.0
-			cfg.Manifest.Portfolio.Allocation = &factor.AllocationConfig{
+			cfg.Manifest.Portfolio.Allocation = &fportfolio.AllocationConfig{
 				Method:     method,
 				RiskWindow: 8,
 			}
@@ -327,7 +330,7 @@ func TestFA06ScoreOnlyRegisterFactorZeroCodeAllCovarianceAndVolMethods(t *testin
 	liveCfg.Manifest.Portfolio.K = 4
 	liveCfg.Manifest.Portfolio.LongNotional = 1.0
 	liveCfg.Manifest.Portfolio.ShortNotional = 0.0
-	liveCfg.Manifest.Portfolio.Allocation = &factor.AllocationConfig{Method: "hrp", RiskWindow: 8}
+	liveCfg.Manifest.Portfolio.Allocation = &fportfolio.AllocationConfig{Method: "hrp", RiskWindow: 8}
 
 	replayCap := newFA06Capture()
 	if _, err := Run(context.Background(), liveCfg, nil, replayCap); err != nil {
@@ -347,7 +350,7 @@ func TestFA06ScoreOnlyRegisterFactorZeroCodeAllCovarianceAndVolMethods(t *testin
 		now = at
 		for i, p := range row {
 			sid := int32(i + 1)
-			rec := factor.VersionRecord{
+			rec := fstore.VersionRecord{
 				Series:        orm.DataSeries{Source: "kline", TimeFrame: "1h", Sid: sid, TimeMS: at - hour, EndMS: at, Closed: true, Values: map[string]any{"close": p}},
 				EventTime:     at,
 				AvailableAt:   at,
@@ -365,7 +368,7 @@ func TestFA06ScoreOnlyRegisterFactorZeroCodeAllCovarianceAndVolMethods(t *testin
 		now = at + 1
 		for i, p := range row {
 			sid := int32(i + 1)
-			tick := factor.VersionRecord{
+			tick := fstore.VersionRecord{
 				Series:        orm.DataSeries{Source: "tick", TimeFrame: "event", Sid: sid, TimeMS: now, EndMS: now, Closed: true, Values: map[string]any{"price": p}},
 				EventTime:     now,
 				AvailableAt:   now,

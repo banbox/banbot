@@ -28,5 +28,5 @@ func (s *Handlers) CollectBtResults() error {
 		return err
 	}
 	defer conn.Close()
-	return tasks.CollectResults(context.Background(), qu, s.BacktestDir(), common.CollectBtTaskResult, s.Logger())
+	return tasks.CollectResults(context.WithoutCancel(s.Ctx), qu, s.BacktestDir(), common.CollectBtTaskResult, s.Logger())
 }

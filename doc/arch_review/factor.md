@@ -52,6 +52,7 @@
 - 收益：可测试性，职责清晰，回放与实盘一致性由结构保证而非测试。
 - 性能影响：0（结构重排；`computation.go` 的共享 lockstep 保持）。
 - 工作量 L；优先级 P1。
+- 状态（W8-FACTORPKG）：包拆分已落地。`runner` 保留 Engine/Run/Live/Config/Result/Sink/Registry；`factor/input`（归档/分页存储/摘要）、`factor/account`（sink/paper/hub）、`factor/strategies/statarb`（配对/篮子/残差/报告，经 `fstatarb.RegisterPairs(runner.Default(), …)` 显式注册）从 runner 拆出，`runner` 只被 `statarb` 与 `runnertest` import（`TestFactorLayering`）。`Config` 子结构拆分与 `Run` 的 Round 步进核共用不在本次范围。
 
 ## FAC-5 协方差/Cholesky/最小方差在三处各自实现，且手写线代而 `gonum` 已在依赖里
 - 证据：`policy_risk_alloc.go`：`sampleCovarianceShrunk:214`、`choleskyLower:272`、`solveCholeskyVec:525`、`standaloneMinVariance:546`、`simplexProjectedMinVariance:647`、`standaloneMeanVariance:756`；`research/risk.go:18 EstimateCovariance` 与 `OptimizePortfolio`（投影梯度，迭代上限 10000）；`statistics/afml_minvariance.go LongOnlyMinimumVariance`、`afml_stream_covariance.go`、`johansen.go:185`（用 gonum `mat`）；`runner/risk_alloc.go` 再做一层桥接。`factor/regression.go LeastSquares` 另有手写 QR。顶层 `factor` 包文档声明“只依赖标准库”，因此被迫自带线代。
@@ -100,6 +101,7 @@
 - 收益：依赖方向清晰（portfolio→core，不反向）；各包 <4k 行。
 - 性能影响：0（Go 跨包内联仍可行；热路径在 core 内部）。
 - 工作量 M-L；优先级 P2（建议在 FAC-2/3 之后做，避免两次大改）。
+- 状态（W8-FACTORPKG）：顶层 `factor` 已拆为 `factor/core`、`store`、`inputs`、`panel`、`portfolio`（依赖 `store ← core ← {inputs, portfolio, input}`，`panel` 在 core+inputs 之上），旧导入路径不再存在；加密赛道字典迁到 `data/sector`；`RoundBarrier` 留在 core（它提交 `Session` fork）。内容哈希的旧类型头映射在 `store/hash.go`，计划哈希/快照 ID/回放摘要逐位不变。
 
 ## FAC-11 Numeric 数据域有三套：`Values map[string]any`、`Numeric`、`float64 Panel`，转换与哈希多处重复
 - 证据：`value.go` 的 `contentHash`/`cloneValues`（反射与标量快路径）、`record_hash.go`（301 行，专门为绕开反射并要求“摘要与 ContentHash 逐位相同”，并带“字段名/类型不符自动退回反射”的回退）、`version_store.go` 的 `AdoptVersionRecord/CloneScalarRecord`；`snapshot.Numeric()` 每次读取从 `map[string]any` 做类型断言；面板另有 `float64` 矩阵。

@@ -1,12 +1,13 @@
 package goods
 
 import (
+	"context"
 	"errors"
 	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -32,7 +33,7 @@ type FilterContext struct {
 	*rtenv.Env
 	// Market and Exchange scope the dependencies to one market (its data venue). The package sets them while it
 	// walks the markets; a caller sets Exchange only to work on one venue directly.
-	Market   *exg.MarketCtx
+	Market   *exgmarket.MarketCtx
 	Exchange banexg.BanExchange
 	ShowLog  bool
 	// AllowRetiredPairs (factor Weights backtests only): static pairs the exchange no longer lists stay in the pool
@@ -278,4 +279,13 @@ func (f *BaseFilter) GetName() string {
 // errNoContext reports a filter applied without its FilterContext.
 func errNoContext(name string) *errs.Error {
 	return errs.NewMsg(core.ErrRunTime, "pair filter %s requires runtime dependencies", name)
+}
+
+// context is the runtime's cancellation context (see rtenv.Env.Context); a nil FilterContext has none.
+func (d *FilterContext) context() context.Context {
+	var env *rtenv.Env
+	if d != nil {
+		env = d.Env
+	}
+	return env.Context()
 }

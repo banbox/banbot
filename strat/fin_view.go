@@ -39,7 +39,7 @@ type FinView struct {
 // subscriptions shares finNone and pays one nil-slice check per event.
 type jobFin struct {
 	views  []FinView
-	store  *finStore
+	store  *FinStore
 	gen    uint64
 	lastMS int64 // the time the views are positioned at; MaxInt64 until the first event
 }
@@ -98,18 +98,19 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 		return finNone
 	}
 	st := &jobFin{lastMS: math.MaxInt64}
-	if state := s.jobState(); state != nil {
-		st.store = &state.fin
+	if host := s.host(); host != nil {
+		st.store = host.FinStore()
 		fromMS := tMS
 		if fromMS <= 0 {
 			fromMS = s.NowMS()
 		}
 		var ctx context.Context
-		if state.Core != nil {
-			ctx = state.Core.Context()
+		rtCore := s.effectiveCore()
+		if rtCore != nil {
+			ctx = rtCore.Context()
 		}
-		if err := st.store.ensure(ctx, state, subs, fromMS, state.finRunEndMS(), false); err != nil {
-			if state.Core != nil && state.Core.IsBacktest() {
+		if err := st.store.Ensure(ctx, s.rtSymbols(), subs, fromMS, host.FinRunEndMS(), false); err != nil {
+			if rtCore != nil && rtCore.IsBacktest() {
 				// a back-test that declared fundamentals must not run without them
 				panic(err)
 			}
@@ -147,14 +148,6 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 	}
 	s.fin = st
 	return st
-}
-
-// finRunEndMS is the last time a back-test asks about (0 = unknown or live: no upper bound).
-func (s *State) finRunEndMS() int64 {
-	if s == nil || s.Core == nil || !s.Core.IsBacktest() || s.ConfigView() == nil || s.ConfigView().TimeRange == nil {
-		return 0
-	}
-	return s.ConfigView().TimeRange.EndMS
 }
 
 func (st *jobFin) lookup(v *FinView) *orm.FinTimeline {
@@ -441,3 +434,6 @@ func (v *FinView) Instrument() *orm.Instrument {
 	}
 	return v.ins
 }
+
+// Timeline returns the fundamentals timeline the view reads, nil when none is loaded.
+func (v *FinView) Timeline() *orm.FinTimeline { return v.tl }

@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -19,7 +19,7 @@ type testEnv struct {
 	core     *core.State
 	clock    *btime.ClockState
 	cfg      *config.Spec
-	markets  *exg.Markets
+	markets  *exgmarket.Markets
 	exchange banexg.BanExchange
 	catalog  *DataSourceCatalog
 }
@@ -72,7 +72,7 @@ func (e *testEnv) DataVenue(*orm.Instrument) banexg.BanExchange {
 	return e.venue()
 }
 
-func (e *testEnv) DataVenues() []*exg.Venue { return e.markets.DataVenues() }
+func (e *testEnv) DataVenues() []*exgmarket.Venue { return e.markets.DataVenues() }
 
 func (e *testEnv) SourceCatalog() *DataSourceCatalog { return e.catalog }
 

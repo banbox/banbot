@@ -3,13 +3,12 @@ package source
 import (
 	"context"
 	"fmt"
-	"sync"
-	"time"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	"sync"
+	"time"
 )
 
 // Built-in data sources of the daily reference series: "yield_curve", "swap_rate" and "fx_rate". A strategy
@@ -103,7 +102,7 @@ func (s *RefSeriesSource) FetchHistory(ctx context.Context, sub *orm.Subscriptio
 	}
 	rows, err := s.fetch(s, sub.Ins, startMS, endMS)
 	if err != nil {
-		if exg.IsNotSupported(err) {
+		if exgvenue.IsNotSupported(err) {
 			return nil, nil // no venue of this runtime publishes the series: nothing to download
 		}
 		return nil, err
@@ -121,9 +120,6 @@ func (s *RefSeriesSource) FetchHistory(ctx context.Context, sub *orm.Subscriptio
 func (s *RefSeriesSource) SubscribeLive(ctx context.Context, subs []*orm.Subscription, sink DataSink) error {
 	if len(subs) == 0 || sink == nil {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	cloned := make([]*orm.Subscription, 0, len(subs))
 	lastEnd := make(map[int32]int64, len(subs))
@@ -197,10 +193,10 @@ func notSupported(what string) *errs.Error {
 
 func fetchYieldCurveHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, endMS int64) ([]*orm.DataRecord, *errs.Error) {
 	for _, exchange := range refDataVenues(s.runtimeEnv(), ins.Product) {
-		if ins.Product != "" && exg.VenueID(exchange) != ins.Product {
+		if ins.Product != "" && exgvenue.VenueID(exchange) != ins.Product {
 			break // the curve names its venue: another venue's curve of the same name is a different curve
 		}
-		if exg.Supports[banexg.YieldCurveFetcher](exchange) {
+		if exgvenue.Supports[banexg.YieldCurveFetcher](exchange) {
 			return orm.FetchYieldCurveRecords(exchange, ins, startMS, endMS)
 		}
 	}
@@ -226,7 +222,7 @@ func fetchSwapRateHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, endM
 // refFXVenue finds the venue and its symbol whose daily closes price the pair of ins.
 func refFXVenue(venues []banexg.BanExchange, ins *orm.Instrument) (banexg.BanExchange, string) {
 	for _, exchange := range venues {
-		if ins.Product != "" && exg.VenueID(exchange) != ins.Product {
+		if ins.Product != "" && exgvenue.VenueID(exchange) != ins.Product {
 			continue
 		}
 		if market, err := exchange.GetMarket(ins.Symbol); err == nil && market != nil && market.Base == ins.Base && market.Quote == ins.Quote {

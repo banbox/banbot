@@ -3,6 +3,8 @@ package orders
 import (
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -18,7 +20,7 @@ func TestLegacyAdmissionCountsExistingOrders(t *testing.T) {
 	orders := ormo.NewOrderState()
 	manager := &SimBroker{EntryGate: EntryGate{Account: "default", Clock: clock, RuntimeCore: core.NewStateWith(core.WithMode(core.ModeBacktest)), WalletDeps: &biz.RuntimeDeps{
 		Env:    &rtenv.Env{},
-		Orders: orders, Strategies: strat.NewState()}, RuntimeCfg: runtimeOrderConfig{maxOpenOrders: 1}}}
+		Orders: orders, Strategies: engine.NewState()}, RuntimeCfg: runtimeOrderConfig{maxOpenOrders: 1}}}
 	req := &strat.EnterReq{StratName: "legacy", Tag: "first"}
 	exs := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	allowed, _ := manager.allowOrderEnter(exs, "1m", []*strat.EnterReq{req})

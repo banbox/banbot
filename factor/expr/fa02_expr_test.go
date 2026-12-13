@@ -5,80 +5,81 @@ import (
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestFA02MultiStageCSToTSExpressionsAndGoParity(t *testing.T) {
-	c := factor.Field("prices", "close", "1h")
-	o := factor.Field("prices", "open", "1h")
-	v := factor.Field("prices", "volume", "1h")
-	sector := factor.Field("prices", "sector", "1h")
-	ret1 := factor.Return(c, 1)
+	c := fcore.Field("prices", "close", "1h")
+	o := fcore.Field("prices", "open", "1h")
+	v := fcore.Field("prices", "volume", "1h")
+	sector := fcore.Field("prices", "sector", "1h")
+	ret1 := fcore.Return(c, 1)
 
-	macdL, macdS, macdH := factor.MACD(factor.PctRank(c), 2, 5, 3)
-	bbU, bbM, bbL := factor.BBands(factor.ZScore(c), 4, 2.0, 1.5)
+	macdL, macdS, macdH := fcore.MACD(fcore.PctRank(c), 2, 5, 3)
+	bbU, bbM, bbL := fcore.BBands(fcore.ZScore(c), 4, 2.0, 1.5)
 
 	cases := []struct {
 		name       string
 		formula    string
-		node       *factor.Node
+		node       *fcore.Node
 		wantStages int
 		wantWarmup int
 	}{
 		{
 			name:       "smooth_pct_rank",
 			formula:    "ts.sma(cs.pct_rank(kline.volume), 5)",
-			node:       factor.SMA(factor.PctRank(v), 5),
+			node:       fcore.SMA(fcore.PctRank(v), 5),
 			wantStages: 3,
 			wantWarmup: 4,
 		},
 		{
 			name:       "decay_cs_zscore",
 			formula:    "ts.decay_linear(cs.zscore(kline.close), 5)",
-			node:       factor.DecayLinear(factor.ZScore(c), 5),
+			node:       fcore.DecayLinear(fcore.ZScore(c), 5),
 			wantStages: 3,
 			wantWarmup: 4,
 		},
 		{
 			name:       "ivol_demean_4stage",
 			formula:    "cs.zscore(ts.std(ts.return(kline.close, 1) - cs.mean(ts.return(kline.close, 1)), 6, 0))",
-			node:       factor.ZScore(factor.StdDev(factor.Sub(ret1, factor.CsMean(ret1)), 6, 0)),
+			node:       fcore.ZScore(fcore.StdDev(fcore.Sub(ret1, fcore.CsMean(ret1)), 6, 0)),
 			wantStages: 4,
 			wantWarmup: 6,
 		},
 		{
 			name:       "ivol_residual_4stage",
 			formula:    "cs.zscore(ts.std(group.residual(ts.return(kline.close, 1), kline.open), 6, 0))",
-			node:       factor.ZScore(factor.StdDev(factor.Residual(ret1, o), 6, 0)),
+			node:       fcore.ZScore(fcore.StdDev(fcore.Residual(ret1, o), 6, 0)),
 			wantStages: 4,
 			wantWarmup: 6,
 		},
 		{
 			name:       "residual_momentum_group_demean",
 			formula:    `ts.sum(group.demean(ts.return(kline.close, 1), "kline", "sector"), 5)`,
-			node:       factor.TsSum(factor.GroupDemeanByField(ret1, sector), 5),
+			node:       fcore.TsSum(fcore.GroupDemeanByField(ret1, sector), 5),
 			wantStages: 3,
 			wantWarmup: 5,
 		},
 		{
 			name:       "residual_ts_zscore_ols",
 			formula:    "ts.zscore(group.ols(ts.return(kline.close, 1), kline.open, kline.volume), 5)",
-			node:       factor.TsZScore(factor.MultiResidual(ret1, o, v), 5),
+			node:       fcore.TsZScore(fcore.MultiResidual(ret1, o, v), 5),
 			wantStages: 3,
 			wantWarmup: 5,
 		},
 		{
 			name:       "dual_cs_corr",
 			formula:    "ts.corr(cs.pct_rank(kline.close), cs.pct_rank(kline.volume), 6)",
-			node:       factor.TsCorr(factor.PctRank(c), factor.PctRank(v), 6),
+			node:       fcore.TsCorr(fcore.PctRank(c), fcore.PctRank(v), 6),
 			wantStages: 3,
 			wantWarmup: 5,
 		},
 		{
 			name:       "rsi_over_cs_then_pct_rank",
 			formula:    "cs.pct_rank(ts.rsi(cs.zscore(kline.close), 4))",
-			node:       factor.PctRank(factor.RSI(factor.ZScore(c), 4)),
+			node:       fcore.PctRank(fcore.RSI(fcore.ZScore(c), 4)),
 			wantStages: 4,
 			wantWarmup: 4,
 		},
@@ -132,12 +133,12 @@ func TestFA02MultiStageCSToTSExpressionsAndGoParity(t *testing.T) {
 		Bindings:      map[string]Binding{"kline": {Source: "prices", TimeFrame: "1h"}},
 		Outputs:       map[string]string{},
 	}
-	goOutputs := map[string]*factor.Node{}
+	goOutputs := map[string]*fcore.Node{}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dsl := mustCompile(t, specFor(tc.formula))
-			goPlan, err := factor.Compile(map[string]*factor.Node{"score": tc.node})
+			goPlan, err := fcore.Compile(map[string]*fcore.Node{"score": tc.node})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,13 +156,13 @@ func TestFA02MultiStageCSToTSExpressionsAndGoParity(t *testing.T) {
 	}
 
 	dslCombined := mustCompile(t, combinedSpec)
-	goCombined, err := factor.Compile(goOutputs)
+	goCombined, err := fcore.Compile(goOutputs)
 	if err != nil || dslCombined.Hash() != goCombined.Hash() {
 		t.Fatalf("combined multi-stage DSL/Go plan mismatch: err=%v %s vs %s", err, dslCombined.Hash(), goCombined.Hash())
 	}
 
 	// Execute across 24 steps with dynamic PIT asset joining at step 8 and missing data at step 11.
-	var snaps []*factor.Snapshot
+	var snaps []*fcore.Snapshot
 	for step := 0; step < 24; step++ {
 		at := int64(step+1) * 3600_000
 		sids := []int32{1, 2, 3, 4}
@@ -171,8 +172,8 @@ func TestFA02MultiStageCSToTSExpressionsAndGoParity(t *testing.T) {
 			ver = "u2"
 		}
 		sidMap := map[int32]string{}
-		var rows []factor.VersionRecord
-		var reqs []factor.Requirement
+		var rows []fstore.VersionRecord
+		var reqs []fcore.Requirement
 		for _, sid := range sids {
 			sidMap[sid] = fmt.Sprintf("S%d", sid)
 			s := float64(sid)
@@ -190,15 +191,15 @@ func TestFA02MultiStageCSToTSExpressionsAndGoParity(t *testing.T) {
 			if step == 11 && sid == 1 {
 				fields["close"] = nil
 			}
-			rows = append(rows, factor.Record(orm.DataSeries{
+			rows = append(rows, fcore.Record(orm.DataSeries{
 				Source: "prices", Sid: sid, TimeMS: at - 1, EndMS: at, Closed: true, TimeFrame: "1h", Values: fields,
 			}, 1, at, at, "prices-v1"))
-			reqs = append(reqs, factor.Requirement{SID: sid, Source: "prices", TimeFrame: "1h", EventTime: at})
+			reqs = append(reqs, fcore.Requirement{SID: sid, Source: "prices", TimeFrame: "1h", EventTime: at})
 		}
-		snap, err := factor.Freeze(factor.SnapshotSpec{
+		snap, err := fcore.Freeze(fcore.SnapshotSpec{
 			DecisionTime:     at,
 			ReplayTime:       at,
-			Universe:         factor.Universe{Version: ver, Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Static: false},
+			Universe:         fcore.Universe{Version: ver, Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Static: false},
 			SIDMap:           sidMap,
 			Schemas:          map[string]string{"prices": "s1"},
 			SourceVersions:   map[string]string{"prices": "prices-v1"},
@@ -214,7 +215,7 @@ func TestFA02MultiStageCSToTSExpressionsAndGoParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, err := factor.NewSession(dslCombined)
+	sess, err := fcore.NewSession(dslCombined)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestFA02MultiStageCSToTSExpressionsAndGoParity(t *testing.T) {
 		for name, col := range frame.Values {
 			for sid, got := range col {
 				want := batchFrames[i].Values[name][sid]
-				if got.Validity != want.Validity || (got.Validity == factor.Valid && math.Abs(got.Value-want.Value) > 1e-9*(1+math.Abs(want.Value))) {
+				if got.Validity != want.Validity || (got.Validity == fcore.Valid && math.Abs(got.Value-want.Value) > 1e-9*(1+math.Abs(want.Value))) {
 					t.Fatalf("%s t=%d sid=%d got %+v want %+v", name, i, sid, got, want)
 				}
 			}

@@ -8,12 +8,15 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/derive"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
@@ -94,7 +97,7 @@ func TestDerivedTraderDelivery(t *testing.T) {
 				},
 			}
 			job := &strat.StratJob{Account: account, TimeFrame: tf, Strat: tradeStrat, Ins: legs[3], Env: envs[4], DataHub: strat.NewDataHub()}
-			job.Eng().BindRuntimeState(deps.Strategies, state, clock)
+			engine.Of(job).BindRuntimeState(deps.Strategies, state, clock)
 			tradeStrat.OnData = strat.RouteData(strat.DataHandlers{
 				Main: func(_ *strat.StratJob, _ *strat.DataEvent) { order = append(order, "main:"+account) },
 				Info: func(_ *strat.StratJob, evt *strat.DataEvent) {
@@ -263,7 +266,7 @@ func registerDerivedTraderJob(t *testing.T, trader *Trader, account, name string
 				OnDataSubs: func(*strat.StratJob) []*series.DataSub { return subs },
 			},
 		}}
-	job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	resolved := strat.CollectDataSubsWithSymbolState(deps.Symbols, job)
 	job.DataHub.Configure(resolved)
 	if err := deps.Strategies.ConfigureDerivedJob(account, job, resolved); err != nil {
@@ -276,7 +279,7 @@ func registerDerivedTraderJob(t *testing.T, trader *Trader, account, name string
 			if jobs == nil {
 				jobs = make(map[strat.JobKey]*strat.StratJob)
 			}
-			jobs[job.JobKey()] = job
+			jobs[engine.Of(job).JobKey()] = job
 			deps.Strategies.SetInfoJobMap(account, key, slices.Collect(maps.Values(jobs))...)
 		}
 	}
@@ -434,8 +437,8 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 	}
 
 	deps := trader.RuntimeDependencies()
-	hidden.Eng().SetPairRemovalPending(true)
-	strat.FinalizePairRotation(deps.Strategies, deps.Core)
+	engine.Of(hidden).SetPairRemovalPending(true)
+	engine.FinalizePairRotation(deps.Strategies, deps.Core)
 	if jobs := deps.Strategies.JobMapView("default", strat.Key(legs[2], "1m")); jobs["hidden"] != nil {
 		t.Fatal("rotation did not remove the job")
 	}
@@ -457,11 +460,11 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 
 	different.Strat.Policy = &config.RunPolicyConfig{}
 	deps.Core.SetStrategyTimeFrame(different.Strat.Name, different.Ins.ID, different.TimeFrame)
-	deps.Strategies.SetPairUpdateHooks(strat.PairUpdateHooks{
+	deps.Strategies.SetPairUpdateHooks(engine.PairUpdateHooks{
 		Core: deps.Core, SymbolState: deps.Symbols,
 		SubWarmPairs: func(map[int32]map[string]int, bool) *errs.Error { return nil },
 	})
-	result, err := different.Strat.UpdatePairs(strat.PairUpdateReq{StrategyState: deps.Strategies,
+	result, err := engine.UpdatePairs(different.Strat, engine.PairUpdateReq{StrategyState: deps.Strategies,
 		Remove: []string{different.Ins.Symbol}, CloseOnRemove: true, ForceAdd: true})
 	if err != nil || !slices.Equal(result.Removed, []string{different.Ins.Symbol}) {
 		t.Fatalf("pair removal = %+v, %v", result, err)
@@ -487,6 +490,6 @@ func TestDerivedTraderSharingHiddenLegsAndRotation(t *testing.T) {
 }
 
 // derivedMarketsForTest is the spot market of the venue the fixture instruments are scoped to.
-func derivedMarketsForTest() *exg.Markets {
-	return marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}), banexg.MarketSpot)
+func derivedMarketsForTest() *exgmarket.Markets {
+	return marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}), banexg.MarketSpot)
 }

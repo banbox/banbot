@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
 	orderspkg "github.com/banbox/banbot/biz/orders"
@@ -13,7 +15,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -32,19 +35,19 @@ var (
 
 // marketsTyped is a one-market set over exchange whose venue market type is market (the adapter may report none).
 // It is traded by accounts, the paper account when none is given.
-func marketsTyped(exchange banexg.BanExchange, market string, accounts ...string) *exg.Markets {
+func marketsTyped(exchange banexg.BanExchange, market string, accounts ...string) *exgmarket.Markets {
 	if len(accounts) == 0 {
 		accounts = []string{config.DefAcc}
 	}
-	set := &exg.Markets{}
-	set.AddMarket(&exg.MarketCtx{Label: "binance_" + market, Type: market, Accounts: accounts}, exchange, exchange)
+	set := &exgmarket.Markets{}
+	set.AddMarket(&exgmarket.MarketCtx{Label: "binance_" + market, Type: market, Accounts: accounts}, exchange, exchange)
 	return set
 }
 
 // marketsForTest is a one-market set of the given venue market type over an adapter that only names the venue:
 // it has no market table, so every instrument lookup on it fails with the adapter's error.
-func marketsForTest(market string) *exg.Markets {
-	return marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: market}}), market)
+func marketsForTest(market string) *exgmarket.Markets {
+	return marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: market}}), market)
 }
 
 // explicitDepsForTest builds the explicit runtime dependencies of one test.
@@ -84,7 +87,7 @@ func explicitDepsForTest(t testing.TB, market string) *biz.RuntimeDeps {
 // exchange and market whose own catalog holds them.
 func bindWalletSymbolsForTest(t testing.TB, wallets *account.VenueBalances, symbols ...*orm.Instrument) *biz.RuntimeDeps {
 	t.Helper()
-	deps := explicitDepsForTest(t, exg.MarketTypeOf(symbols[0].Kind, symbols[0].Inverse))
+	deps := explicitDepsForTest(t, exgmarket.MarketTypeOf(symbols[0].Kind, symbols[0].Inverse))
 	deps.Symbols = orm.NewCatalogForVenue(symbols[0].Scope)
 	if err := deps.Symbols.SetInstruments(symbols); err != nil {
 		t.Fatal(err)
@@ -112,7 +115,7 @@ func processDepsForTest(t testing.TB) *biz.RuntimeDeps {
 func explicitTraderForTest(t testing.TB, symbols ...*orm.Instrument) (*Trader, *biz.RuntimeDeps) {
 	t.Helper()
 	deps := explicitDepsForTest(t, banexg.MarketSpot)
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	deps.Orders = ormo.NewOrderState()
 	deps.Trading = biz.NewTradingState()
 	deps.Symbols = orm.NewCatalog()
@@ -215,7 +218,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 			Type: market, Spot: market == banexg.MarketSpot, Contract: market != banexg.MarketSpot, Swap: market != banexg.MarketSpot,
 			Linear: market == banexg.MarketLinear, Inverse: market == banexg.MarketInverse, Active: true, ContractSize: 1}
 	}
-	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: market},
+	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: market},
 		MarketStore: banexg.MarketStore{Markets: markets}})
 	accounts := make(map[string]*config.AccountConfig, len(cfg.Accounts))
 	for name, acc := range cfg.Accounts {
@@ -226,7 +229,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSpecWithDirs(cfg, t.TempDir(), ""), Symbols: symbols, Markets: marketsTyped(exchange, market, "default")},
 
 		Market: marketstate.NewMarketState(),
-		Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),
+		Batch:  engine.NewBatchState(), Strategies: engine.NewState(), Orders: ormo.NewOrderState(),
 		Trading:        biz.NewTradingState(),
 		Accounts:       rtenv.NewAccountBook(accounts),
 		DefaultAccount: "default",

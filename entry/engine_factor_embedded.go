@@ -24,6 +24,7 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/live"
@@ -386,9 +387,9 @@ func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *exacct.SharedAcco
 }
 
 // newEmbeddedFactorSink is the account sink of one strategy.
-func newEmbeddedFactorSink(rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, cfg runner.Config) (*runner.AccountSink, error) {
+func newEmbeddedFactorSink(rt *runtimepkg.Runtime, account *exacct.SharedAccountBorrow, plan *factorLivePlan, binding *FactorLiveBinding, cfg runner.Config) (*faccount.AccountSink, error) {
 	e := cfg.Execution
-	sink := &runner.AccountSink{Account: account, AccountID: cfg.AccountID, StrategyID: cfg.StrategyID, Currency: cfg.Manifest.Currency, Instruments: e.Instruments, Clock: rt.Clock.TimeMS, AuthoritativeFunding: true,
+	sink := &faccount.AccountSink{Account: account, AccountID: cfg.AccountID, StrategyID: cfg.StrategyID, Currency: cfg.Manifest.Currency, Instruments: e.Instruments, Clock: rt.Clock.TimeMS, AuthoritativeFunding: true,
 		VisibleQuote: func(ctx context.Context, instrument string, _ int64) (ledger.VisibleQuote, error) {
 			return account.VisibleQuote(ctx, instrument, rt.Clock.TimeMS())
 		},

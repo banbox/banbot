@@ -3,6 +3,8 @@ package opt
 import (
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/cliui"
@@ -10,7 +12,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datareplay "github.com/banbox/banbot/data/replay"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
@@ -90,7 +92,7 @@ func TestNewBackTestLiteOwnsBatchState(t *testing.T) {
 }
 
 func TestBackTestLiteCanUseCompositionRootBatchState(t *testing.T) {
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	bt := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env:   &rtenv.Env{},
 		Batch: state}, ModeTrial, nil, nil, nil)
@@ -248,7 +250,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	bt := &BackTest{
 		BackTestLite: &BackTestLite{
 			Trader: newBacktestTraderForTest(t, &biz.RuntimeDeps{
-				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSpec(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
+				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSpec(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
 			}),
 			BTResult: &BTResult{lastTime: initialTime},
 		},

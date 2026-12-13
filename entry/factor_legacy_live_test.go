@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/series"
 
@@ -30,9 +32,11 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/factor"
+	faccount "github.com/banbox/banbot/factor/account"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
@@ -192,7 +196,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	c.DecisionInterval, c.LatencyMS = 100, 1
 	c.Execution.StorePath, c.Execution.SenderLeaseDir = filepath.Join(dir, "ledger.db"), filepath.Join(dir, "leases")
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
-	c.Snapshot.Universe = factor.Universe{Version: "eth-only", Static: true, Tracked: []int32{2, 3}, Investable: []int32{2, 3}, Reference: []int32{2, 3}, Tradable: []int32{2, 3}, Evaluation: []int32{2, 3}}
+	c.Snapshot.Universe = fcore.Universe{Version: "eth-only", Static: true, Tracked: []int32{2, 3}, Investable: []int32{2, 3}, Reference: []int32{2, 3}, Tradable: []int32{2, 3}, Evaluation: []int32{2, 3}}
 	c.Snapshot.SIDMap = map[int32]string{2: "ETH/USD", 3: "ETH-PERP/USD"}
 	basis := ledger.Instrument{ID: "BTC/USD", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	c.Execution.Instruments = map[int32]ledger.Instrument{}
@@ -208,7 +212,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	}}
 	symbol := &orm.Instrument{ID: 1, Symbol: basis.ID, Scope: "entrytest", Kind: orm.KindPerp}
 	seed := runtime.NewProcess()
-	paper, err := runner.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
+	paper, err := faccount.NewPaperAdapter(dnum.NewFromInt(1000), dnum.Zero, dnum.Zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +239,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 			Name: "legacy",
 		},
 	}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
-	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
+	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	engine.Of(job).BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, 100)
 	if err := job.OpenOrder(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)
@@ -296,7 +300,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		current.Prices = runner.PriceStream{Source: name, TimeFrame: "event", Field: "close"}
 		current.Snapshot.Schemas = map[string]string{name: "schema-v1"}
 		current.Snapshot.SourceVersions = map[string]string{name: "v1"}
-		plan, err := factor.New().Add("signal", factor.Field(name, "integer", "event")).Compile()
+		plan, err := fcore.New().Add("signal", fcore.Field(name, "integer", "event")).Compile()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -336,8 +340,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				callbackErr = errors.New("NULL field changed")
 			}
 		}
-		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []venue.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*series.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
-			return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
+		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []venue.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*series.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
+			return fstore.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 		}}
 		for sid, sym := range current.Snapshot.SIDMap {
 			binding.Symbols[sid] = &orm.Instrument{ID: sid, Symbol: sym, Scope: "entrytest", Kind: orm.KindPerp}

@@ -88,18 +88,27 @@ type BanConn struct {
 	ReInitConn   func()              // Initialize callback function after successful reconnection 重新连接成功后初始化回调函数
 	Fallback     ConnCB
 	BadMsgCB     func(err *errs.Error)
+	// FrameHandler receives the frames of the wire plane on the read loop of a client connection, in the order
+	// they were sent; it must only decode and hand over (see wire.go).
+	FrameHandler func(Frame)
+	wire         wireState
+	srv          *ServerIO // the server that accepted this connection (nil on a client)
 }
 
 type IOMsg struct {
 	Action    string      `json:"action"`
 	Data      interface{} `json:"data"`
 	NoEncrypt bool        `json:"no_encrypt"`
+	// NoCompress sends the payload without zlib (small binary payloads cost more to compress than they save).
+	NoCompress bool `json:"no_compress"`
 }
 
 type IOMsgRaw struct {
 	Action    string `json:"action"`
 	Data      []byte `json:"data"`
 	NoEncrypt bool   `json:"no_encrypt"`
+	// NoCompress marks a payload that is not compressed.
+	NoCompress bool `json:"no_compress"`
 }
 
 var (
@@ -228,9 +237,6 @@ func (c *BanConn) canReconnect() bool {
 // SetContext binds the connection to an owner lifecycle. It must be called
 // before starting RunForever, LoopPing, or any reconnecting operation.
 func (c *BanConn) SetContext(ctx context.Context) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	derived, cancel := context.WithCancel(ctx)
 	c.lockConnect.Lock()
 	oldCancel := c.cancel
@@ -270,9 +276,6 @@ func (c *BanConn) contextCancelled() *errs.Error {
 }
 
 func waitBanConnContext(ctx context.Context, delay time.Duration) bool {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
@@ -396,6 +399,13 @@ func (c *BanConn) runHandler(handle ConnCB, msg *IOMsgRaw) {
 	handle(msg)
 }
 
+// runWire handles a wire plane message inline: the read loop is the only reader of the connection, so the order
+// the messages are handled in is the order they arrived in.
+func (c *BanConn) runWire(body []byte) {
+	defer c.leaveHandler()
+	c.handleWire(body)
+}
+
 func (c *BanConn) runBadMsg(err *errs.Error) {
 	defer c.leaveHandler()
 	c.BadMsgCB(err)
@@ -431,7 +441,7 @@ func (c *BanConn) ReadMsg() (*IOMsgRaw, *errs.Error) {
 		if msg.NoEncrypt {
 			aesKey = ""
 		}
-		msg.Data, err = deConvertData(msg.Data, aesKey)
+		msg.Data, err = deConvertData(msg.Data, aesKey, msg.NoCompress)
 		if err != nil {
 			return nil, err
 		}
@@ -678,6 +688,12 @@ func (c *BanConn) runForever(runMode string) *errs.Error {
 			}
 			return err
 		}
+		if msg.Action == WireAction {
+			if c.beginHandler() {
+				c.runWire(msg.Data)
+			}
+			continue
+		}
 		if strings.HasPrefix(msg.Action, "__res__") {
 			requestID := msg.Action[7:]
 			if err_ := c.SetWaitResult(requestID, msg.Data); err_ != nil && strings.HasPrefix(err_.Error(), "wait chan full") {
@@ -771,9 +787,6 @@ func (c *BanConn) loopPing(ctx context.Context, intvSecs int) {
 		return
 	}
 	defer c.leaveHandler()
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	id := 0
 	failNum := 0
 	addrField := zap.String("addr", c.Remote)
@@ -801,7 +814,7 @@ func (c *BanConn) loopPing(ctx context.Context, intvSecs int) {
 			failNum += 1
 			if failNum >= 2 {
 				failNum = 0
-				log.Warn("write ping fail twice", addrField, zap.String("err", err.Short()))
+				log.Warn("write ping fail twice", addrField, zap.String("error", err.Short()))
 			}
 			// 客户端不应该因为ping失败就退出，网络问题会自动重连
 		} else {
@@ -923,8 +936,9 @@ func marshalAny(data interface{}) ([]byte, error) {
 
 func (msg *IOMsg) Marshal(aesKey string) (*IOMsgRaw, *errs.Error) {
 	msgRaw := &IOMsgRaw{
-		Action:    msg.Action,
-		NoEncrypt: msg.NoEncrypt,
+		Action:     msg.Action,
+		NoEncrypt:  msg.NoEncrypt,
+		NoCompress: msg.NoCompress,
 	}
 	if msg.Data == nil {
 		return msgRaw, nil
@@ -934,9 +948,11 @@ func (msg *IOMsg) Marshal(aesKey string) (*IOMsgRaw, *errs.Error) {
 		return nil, errs.New(core.ErrMarshalFail, err_)
 	}
 	var err *errs.Error
-	data, err = compress(data)
-	if err != nil {
-		return nil, err
+	if !msg.NoCompress {
+		data, err = compress(data)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if aesKey != "" && !msg.NoEncrypt {
 		data, err_ = sysx.EncryptData(data, aesKey)
@@ -948,13 +964,16 @@ func (msg *IOMsg) Marshal(aesKey string) (*IOMsgRaw, *errs.Error) {
 	return msgRaw, nil
 }
 
-func deConvertData(compressed []byte, aesKey string) ([]byte, *errs.Error) {
+func deConvertData(compressed []byte, aesKey string, noCompress bool) ([]byte, *errs.Error) {
 	if aesKey != "" {
 		var err_ error
 		compressed, err_ = sysx.DecryptData(compressed, aesKey)
 		if err_ != nil {
 			return nil, errs.New(core.ErrDecryptFail, err_)
 		}
+	}
+	if noCompress {
+		return compressed, nil
 	}
 	data, err := deCompress(compressed)
 	if err != nil {
@@ -1056,6 +1075,7 @@ type ServerIO struct {
 	stopped     bool
 	running     bool
 	workers     sync.WaitGroup
+	wire        wireRegistry // topic, market and field ids of the wire plane
 }
 
 type serverConnections struct {
@@ -1203,7 +1223,7 @@ func (s *ServerIO) RunForever(intvSecs, timeoutSecs int) *errs.Error {
 			err := conn.runForever(core.RunModeLive)
 			if err != nil {
 				log.Warn("read client fail", zap.String("remote", conn.GetRemote()),
-					zap.String("err", err.Message()))
+					zap.String("error", err.Message()))
 			}
 			s.RemoveConnection(conn)
 			conn.CloseAllWaits()
@@ -1418,6 +1438,7 @@ func (s *ServerIO) WrapConn(conn net.Conn) *BanConn {
 		Remote:      conn.RemoteAddr().String(),
 		aesKey:      s.aesKey,
 		heartBeatMs: btime.UTCStamp(), // Initialize heartbeat timestamp
+		srv:         s,
 	}
 	res.Listens["onGetVal"] = func(msg *IOMsgRaw) {
 		var key string
@@ -1468,9 +1489,6 @@ func NewClientIOWithContext(ctx context.Context, addr, aesKey string) (*ClientIO
 }
 
 func newClientIOWithContext(ctx context.Context, addr, aesKey string, installLegacy bool) (*ClientIO, *errs.Error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	dialer := net.Dialer{}
 	conn, err_ := dialer.DialContext(ctx, "tcp", addr)
 	if err_ != nil {
@@ -1575,7 +1593,7 @@ func (c *ClientIO) GetVal(key string, timeout int) (string, *errs.Error) {
 	if timeout == 0 {
 		timeout = readTimeout
 	}
-	res, err := c.WaitResult(context.Background(), key, time.Second*time.Duration(timeout))
+	res, err := c.WaitResult(c.context(), key, time.Second*time.Duration(timeout))
 	if err != nil {
 		return "", err
 	}

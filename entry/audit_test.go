@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/audit"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 )
@@ -19,8 +19,8 @@ func TestDataAuditRefreshStagesOnlyAndPreservesInputs(t *testing.T) {
 	dir := t.TempDir()
 	makeArchive := func(name string, close float64) string {
 		t.Helper()
-		store, _ := factor.NewVersionStore(10)
-		row := factor.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1m", Sid: 1, TimeMS: 60000, EndMS: 120000, Values: map[string]any{"open": close, "high": close, "low": close, "close": close, "volume": 0.0, "custom": int64(1<<53 + 1), "null": nil}}, Revision: 1, SourceVersion: name}
+		store, _ := fstore.NewVersionStore(10)
+		row := fstore.VersionRecord{Series: orm.DataSeries{Source: "kline", TimeFrame: "1m", Sid: 1, TimeMS: 60000, EndMS: 120000, Values: map[string]any{"open": close, "high": close, "low": close, "close": close, "volume": 0.0, "custom": int64(1<<53 + 1), "null": nil}}, Revision: 1, SourceVersion: name}
 		if err := store.Put(row); err != nil {
 			t.Fatal(err)
 		}
@@ -56,7 +56,7 @@ func TestDataAuditRefreshStagesOnlyAndPreservesInputs(t *testing.T) {
 	if !bytes.Equal(before, after) || !bytes.Equal(beforeCandidate, afterCandidate) {
 		t.Fatal("input archive overwritten")
 	}
-	store, err := factor.OpenVersionStore(stage, 10)
+	store, err := fstore.OpenVersionStore(stage, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

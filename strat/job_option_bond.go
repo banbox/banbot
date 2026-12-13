@@ -174,14 +174,6 @@ func (v *BondView) CarryPct(atMS int64, days int) float64 {
 	return carry
 }
 
-// SetBondLoader replaces how jobs read the stored terms of a bond instrument. The default reads the bond_info
-// series of the default series store.
-func (s *State) SetBondLoader(load func(ins *orm.Instrument) (BondFacts, bool, error)) {
-	if s != nil {
-		s.bondLoad.Store(&load)
-	}
-}
-
 // Bond returns the terms and analytics of the job's instrument when it is a bond with stored terms. A bond
 // whose terms were never synced (bond_info series) returns ok false with the reason.
 func (s *StratJob) Bond() (*BondView, bool, error) {
@@ -191,12 +183,8 @@ func (s *StratJob) Bond() (*BondView, bool, error) {
 	var facts BondFacts
 	var ok bool
 	var err error
-	if s.jobState() != nil {
-		if load := s.jobState().bondLoad.Load(); load != nil && *load != nil {
-			facts, ok, err = (*load)(s.Ins)
-		} else {
-			facts, ok, err = s.loadBondFacts()
-		}
+	if h := s.host(); h != nil && h.BondLoader() != nil {
+		facts, ok, err = h.BondLoader()(s.Ins)
 	} else {
 		facts, ok, err = s.loadBondFacts()
 	}
@@ -212,11 +200,7 @@ func (s *StratJob) Bond() (*BondView, bool, error) {
 
 // seriesStore is the series store of the job's runtime (the storage of its catalog).
 func (s *StratJob) seriesStore() *orm.SeriesStore {
-	var symbols *orm.Catalog
-	if s.jobState() != nil {
-		symbols = s.jobState().Symbols
-	}
-	return orm.SeriesStoreOf(symbols)
+	return orm.SeriesStoreOf(s.rtSymbols())
 }
 
 func (s *StratJob) loadBondFacts() (BondFacts, bool, error) {

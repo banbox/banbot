@@ -16,10 +16,10 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	ledgerpkg "github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/factor"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
-	"github.com/banbox/banbot/factor/runner"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"gopkg.in/yaml.v3"
@@ -73,7 +73,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	if cfg.Accounts[accountName] == nil || cfg.Accounts[accountName].NoTrade {
 		t.Fatal("unknown or nontrading smoke account")
 	}
-	smokeMarkets, sdkErr := exg.NewMarkets(&cfg, exg.MarketOptions{Env: cfg.Env, RealAccounts: true})
+	smokeMarkets, sdkErr := exgmarket.NewMarkets(&cfg, exgmarket.MarketOptions{Env: cfg.Env, RealAccounts: true})
 	if sdkErr != nil {
 		t.Fatal(sdkErr.Short())
 	}
@@ -202,8 +202,8 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 		t.Fatal("venue minimum cannot fit the 10 USDT smoke cap")
 	}
 	risk := ledgerpkg.PortfolioRisk{MarginRate: dnum.NewFromInt(1), MaxAccountMargin: dnum.NewFromInt(10), MaxVirtualGross: dnum.NewFromInt(20), StrategyGrossLimits: map[ledgerpkg.StrategyID]dnum.Dec{"smoke-long": dnum.NewFromInt(10), "smoke-short": dnum.NewFromInt(10)}}
-	makeSink := func(id string) *runner.AccountSink {
-		sink := &runner.AccountSink{Account: account, AccountID: accountName, StrategyID: id, Currency: "USDT", Instruments: map[int32]ledgerpkg.Instrument{1: unit}, Risk: risk, Clock: func() int64 { return time.Now().UnixMilli() }, VisibleQuote: func(ctx context.Context, id string, _ int64) (ledgerpkg.VisibleQuote, error) {
+	makeSink := func(id string) *faccount.AccountSink {
+		sink := &faccount.AccountSink{Account: account, AccountID: accountName, StrategyID: id, Currency: "USDT", Instruments: map[int32]ledgerpkg.Instrument{1: unit}, Risk: risk, Clock: func() int64 { return time.Now().UnixMilli() }, VisibleQuote: func(ctx context.Context, id string, _ int64) (ledgerpkg.VisibleQuote, error) {
 			return adapter.Observe(ctx, id)
 		}}
 		if err := sink.RegisterExecution(); err != nil {
@@ -213,7 +213,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	}
 	long := makeSink("smoke-long")
 	short := makeSink("smoke-short")
-	apply := func(sink *runner.AccountSink, sequence uint64, steps int64) {
+	apply := func(sink *faccount.AccountSink, sequence uint64, steps int64) {
 		now := time.Now().UnixMilli()
 		quote, err := adapter.Observe(ctx, unit.ID)
 		if err != nil {
@@ -228,7 +228,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 		if steps == 0 {
 			weight = 0
 		}
-		portfolio, err := factor.NewTargetPortfolio(factor.PortfolioSpec{StrategyID: sink.StrategyID, AccountID: accountName, DecisionTime: now - 2, ExecutableAt: now - 1, ExpireAt: now + 15000, PlanSequence: sequence, SnapshotID: fmt.Sprintf("smoke-%d", now), PlanHash: "production-smoke", FactorPlanHash: "production-smoke", UniverseVersion: "smoke-v1", Budget: factor.FrozenBudget{Version: "smoke-v1", Currency: "USDT", NAV: 10}, Mode: factor.Full}, map[int32]float64{1: weight})
+		portfolio, err := fportfolio.NewTargetPortfolio(fportfolio.PortfolioSpec{StrategyID: sink.StrategyID, AccountID: accountName, DecisionTime: now - 2, ExecutableAt: now - 1, ExpireAt: now + 15000, PlanSequence: sequence, SnapshotID: fmt.Sprintf("smoke-%d", now), PlanHash: "production-smoke", FactorPlanHash: "production-smoke", UniverseVersion: "smoke-v1", Budget: fportfolio.FrozenBudget{Version: "smoke-v1", Currency: "USDT", NAV: 10}, Mode: fportfolio.Full}, map[int32]float64{1: weight})
 		if err != nil {
 			t.Fatal(err)
 		}

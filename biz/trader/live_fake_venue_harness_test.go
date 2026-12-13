@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	exacct "github.com/banbox/banbot/execution/account"
 
 	"github.com/banbox/banbot/execution/hub"
@@ -27,7 +29,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	venuepkg "github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -632,7 +635,7 @@ type fvRuntime struct {
 	w        *fvWorld
 	env      *scnEnv
 	symbols  *orm.Catalog
-	markets  *exg.Markets
+	markets  *exgmarket.Markets
 	accounts map[string]*fvAccountRT
 	byIns    map[string]*orm.Instrument
 	stopped  bool
@@ -794,17 +797,17 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	if w.us != nil {
 		w.us.patchMarkets(mkts, inss)
 	}
-	dataEx := banexg.BanExchange(&fvDataVenue{BanExchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: dataVenue, MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: mkts}}), w: w})
+	dataEx := banexg.BanExchange(&fvDataVenue{BanExchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: dataVenue, MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: mkts}}), w: w})
 	rt.symbols = symbols
-	markets := &exg.Markets{}
+	markets := &exgmarket.Markets{}
 	if w.us != nil {
 		w.us.addMarket(markets, dataEx, w.venues[w.us.broker])
 	} else {
-		markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Settles: []string{"USDT"}, Accounts: []string{fvAccCrypt}},
+		markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Settles: []string{"USDT"}, Accounts: []string{fvAccCrypt}},
 			w.venues[crypto], w.venues[crypto])
-		markets.AddMarket(&exg.MarketCtx{Label: "cnfut", Profile: "cn_future", Type: banexg.MarketLinear, Assets: []string{banexg.AssetFuture}, Accounts: []string{fvAccFut}},
+		markets.AddMarket(&exgmarket.MarketCtx{Label: "cnfut", Profile: "cn_future", Type: banexg.MarketLinear, Assets: []string{banexg.AssetFuture}, Accounts: []string{fvAccFut}},
 			dataEx, w.venues[fut])
-		markets.AddMarket(&exg.MarketCtx{Label: "cnstock", Profile: "cn_stock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock}, Accounts: []string{fvAccStock}},
+		markets.AddMarket(&exgmarket.MarketCtx{Label: "cnstock", Profile: "cn_stock", Type: banexg.MarketSpot, Assets: []string{banexg.AssetStock}, Accounts: []string{fvAccStock}},
 			dataEx, w.venues[stock])
 	}
 	rt.markets = markets
@@ -830,7 +833,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: markets},
 
-		Market: marketstate.NewMarketState(), Batch: strat.NewBatchState(), Strategies: strat.NewState(),
+		Market: marketstate.NewMarketState(), Batch: engine.NewBatchState(), Strategies: engine.NewState(),
 		Orders: ormo.NewOrderState(), Trading: biz.NewTradingState(), Accounts: rtenv.NewAccountBook(accounts),
 		DefaultAccount: fvAccCrypt,
 		CorpActions: func(_ context.Context, sid int32, startMS, endMS int64) ([]*orm.CorpAction, error) {

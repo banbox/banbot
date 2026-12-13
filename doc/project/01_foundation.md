@@ -9,7 +9,7 @@
 基础层是所有业务包的地基，包括：
 
 - **core**：常量、错误码、进程级版本号、`core.State`（单个 Runtime 的可变运行状态）、`Mode`/`EnvKind` 枚举。运行模式与环境只存在于 `core.State`，没有进程级标志；市场身份（`State.Markets()`）、品种、周期、ban/no_enter、绩效与订单簿状态也只存在于 `core.State`。
-- **rtenv**（`rtenv/env.go`，位于 orm 同层）：`Env` 是一个 Runtime 构造一次、之后只读的共享句柄集合（`Core`、`Clock`、`Config *config.Spec`、`Symbols *orm.Catalog`、`Storage`、`Markets`），加 `ConfigView()`、`DataDir()`、`MarketOf(ins)`/`MarketOfSymbol`（品种所在市场，单市场回退，多市场且未命中返回 nil）和派生新 Env 的 `With(fn)`。`biz`、`data`、`goods`、`strat.State` 的依赖结构都内嵌同一个 `*Env`，只再加本包独有的句柄；`Env` 永不为 nil（空 Env 即“无依赖”）。
+- **rtenv**（`rtenv/env.go`，位于 orm 同层）：`Env` 是一个 Runtime 构造一次、之后只读的共享句柄集合（`Core`、`Clock`、`Config *config.Spec`、`Symbols *orm.Catalog`、`Storage`、`Markets`），加 `ConfigView()`、`DataDir()`、`MarketOf(ins)`/`MarketOfSymbol`（品种所在市场，单市场回退，多市场且未命中返回 nil）和派生新 Env 的 `With(fn)`。`biz`、`data`、`goods`、`engine.State` 的依赖结构都内嵌同一个 `*Env`，只再加本包独有的句柄；`Env` 永不为 nil（空 Env 即“无依赖”）。
 - **config**：配置体系，由两层构成：`Raw`（分层 YAML 合并出的一棵树，保留每个键的来源：文件/内联/CLI/环境变量/默认值）经校验冻结为 `Spec`（类型化的 `Config` 主体 + 来源 + 内容哈希 + 目录与展示时区）。所有引擎、Runtime 与工具都只持有 `*Spec`；引擎差异由 `Spec.View().Policies[i].Engine` 表达，没有独立的 TS 投影。键、枚举、范围、必填、默认值与文档全部由结构体 tag（`yaml` + `schema` + `doc`）声明，已知键校验、JSON Schema（`config.JSONSchema()` / `doc/config.schema.json`）与 bandoc 键参考表都由同一份 tag 生成。也负责 `markets`/`venues`/`base_currency` 与账户场所绑定的校验和默认值、run_policy 解析、账户/密钥、数据目录解析、原子写回。配置只存在于 `Config`/`Spec` 值中，包内没有保存配置的包级变量。
 - **btime**：时钟与时间解析。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；没有包级模拟时钟：包级只有读真实时间的 `UTCStamp/UTCTime`，回测时间只存在于各 Runtime 自己的 `ClockState`。会话/UTC 日历原语在 `calendar`，不在 `btime`。
 - **marketstate**（L2，依赖 `orm`）：实时价格缓存（`PriceState`）、爬虫进度（`PairCopiedState`）、Runtime 的 `MarketState`。价格与进度只有 `*PriceState` / `*PairCopiedState` / `*MarketState` 方法，没有包级读写函数。
@@ -122,7 +122,7 @@
 - **准入快照**：`admission atomic.Pointer[admissionSnapshot]`，写入时整体替换 map，热路径只做一次 atomic load。
 - **品种键**：运行期所有按品种登记的状态（价格、job/env、订单、ban、绩效、订阅、订单簿、成交）都以品种 sid（`orm.Instrument.ID`，int32）为键，同一代码可以同时出现在多个市场（各自是独立品种）。字符串只出现在配置与线协议边界：`Catalog.Lookup(symbol, market...)` 把名字解析为品种，同一代码在多个市场时返回 `symbol X is ambiguous: markets a, b; pass the market label`，写成 `label@symbol` 即指定市场；之后代码一直携带 `*Instrument`。
 - **进程级变量**（`core/data.go`）：只有 `SysLang`、`ExitCalls`、`Ctx`、`StopAll`、`Version`、`UIVersion`（运行模式/环境、`netDisable`、`concurNum`、`numTaCache`、`startAt` 等只存在于 `core.State`）。`core` 不再持有缓存（异常合并缓存属于 `rpc`）。市场身份、品种列表、周期、ban/no_enter、tf hits、Job 绩效、订单簿和撮合周期没有包级变量或包级函数，只有 `*State` 字段与方法。
-- **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `exg.MarketCtx`，由品种经 `orm.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
+- **`core.MarketRef`**（`core/market.go`）：一个已配置市场的纯数据身份，用于日志、报告与 Web 载荷；带场所会话与账户的市场上下文是 `market.MarketCtx`，由品种经 `orm.Catalog.MarketOf` 取得（见 [03](03_exchange_goods.md)）。
 - **常量**：`RunModeLive/BackTest/Data/Other`、`RunEnvProd/Test/DryRun`（线协议与配置里的名字，对应 `Mode`/`EnvKind`）；`EnterTag*`、`ExitTag*`；`OrderType*`；`DelayBatchMS=3000`；`PrefMinRate=0.001`；`AmtDust=1e-8`。
 - **错误码**（`core/errors.go`）：ErrRunTime(-100)、ErrBadConfig(-110)、ErrDb*(-120..-123)、ErrLiquidation/ErrLowFunds 等交易类(-130..)、ErrNet*(-140..)、ErrIO*(-150..)、ErrAuthFail(-200)、ErrRemoteError(-201)、ErrOutOfResource(-202)。
 
@@ -259,6 +259,15 @@ run_policy:
 - `btime` 在把 Go 的 `time.Local` 设为 UTC 前保留主机时区。运行时展示使用 `Spec.Location()`，优先级为 `--tz`、顶层 `display_timezone`、主机时区。值使用 IANA 名称，`Local` 显式跟随主机，`UTC` 固定为 UTC。没有配置快照的进程级入口使用 `btime.DisplayLocation()`。CLI 将解析出的展示时区设为 Banexg 与 Banta 诊断日志的进程默认值。运行时 logger 使用自己的配置快照，日志前缀与结构化时间字段包含 UTC 偏移。
 - K 线区间、内部时钟和运行时默认 cron 使用 UTC。无偏移的 YAML 时间按 UTC 解析。接收运行区间的 CLI 参数按展示时区解释无偏移输入，并转换为 Unix 毫秒。Unix 秒、Unix 毫秒与含偏移的 RFC3339 表示绝对时刻。区间支持紧凑日期的 `YYYYMMDD-YYYYMMDD` 写法，含连字符的时间可用 `..` 分隔。夏令时跳过或重复的本地时刻会被拒绝。有效配置导出将 CLI 区间边界固化为 UTC。
 
+### 横切约定：错误、context、时间、日志
+
+由 `internal/archtest/xc7_test.go`（AST 扫描非测试 Go 文件）守卫；存量违规登记在 `internal/archtest/xc7_<规则>_allowlist.txt`（`文件 次数  # 理由`），次数只能下降，清理后用 `UPDATE_XC7_ALLOWLIST=1 go test ./internal/archtest/ -run TestXC7` 重新生成。
+
+- **错误**：`fmt.Errorf` 带 error 操作数时必须用 `%w`（规则 `errorf`），保证 `errors.Is/As` 可用。包内函数返回 `error`，只在 API/协议边界转换为带码的 `*errs.Error`；`*errs.Error` 不得直接赋给 `error`（`./scripts` 的 typed-nil 守卫）。
+- **context**：`context.Background()/TODO()` 只允许出现在组合根（`main.go`、`entry/`、`cmd/`、`scripts/`、测试支撑包），下层接收并传递调用方 ctx（规则 `ctxbg`）。不再写 `if ctx == nil { ctx = context.Background() }`，nil ctx 是调用方错误。运行时内的代码取 `Env.Context()`（`rtenv`，未绑定运行时状态时的唯一兜底）；必须在取消后继续的收尾写入用 `context.WithoutCancel(ctx)`；自带生命周期的组件（连接、会话、服务器）在自己的构造/Start 处派生根 ctx 并在 allowlist 说明。
+- **时间**：业务/策略时间只经 `btime.ClockState`（`deps.Clock`），数据源用 `envNowMS(runtime clock)`；`time.Now()` 仅用于墙钟场景（超时、截止、看门狗、审计与日志时间戳、限流、实盘账户 hub/venue），并在 `xc7_timenow_allowlist.txt` 逐文件写明理由（规则 `timenow`）。
+- **日志**：唯一发射入口是 `github.com/banbox/banexg/log`（底层 zap）；`go.uber.org/zap` 只用于字段构造器与注入的 `*zap.Logger`，禁止 `zap.L()/zap.S()` 与标准库 `log`（规则 `logfacade`）。字段名统一：`error`（`zap.Error` 同键）、`account`、`strategy`、`symbol`、`sid`、`tf`、`pair`；不用 `err/acc/strat/sym/timeframe`。
+
 ### 6. 价格与爬虫进度
 
 - Runtime 持有 `marketstate.MarketState`，调用方经 `deps.Market.Prices` / `deps.Market.PairCopied` 直接调用 `PriceState`、`PairCopiedState` 方法（带时间戳参数，便于测试）；没有包级价格表或进度表。
@@ -274,7 +283,7 @@ run_policy:
 
 `entry/audit.go` 注册 `banbot tool data-audit` 子命令，调用：
 
-- `audit.StageRefresh(baseline, candidate)`：以 `factor.VersionStore` 归档形式输出 staged 结果，只写候选记录，不删除基线独有行，不覆盖已存在的 stage 文件。
+- `audit.StageRefresh(baseline, candidate)`：以 `fstore.VersionStore` 归档形式输出 staged 结果，只写候选记录，不删除基线独有行，不覆盖已存在的 stage 文件。
 - `audit.DetectFlatMarket(rows, policy)`：统计同一 `(source, timeframe, time)` 下 OHLC 全相同且成交量为 0 的标的比例。
 - `audit.AuditFunding(venue, ledger)`：比较交易所资金费与账本结算事件，输出差异报告。
 
@@ -328,8 +337,8 @@ run_policy:
 - **biz**：`datadir.InitDataDirAt(dir)` 在显式目录初始化数据目录与语言包；`biz.RuntimeDeps` 内嵌共享的 `*rtenv.Env`（`Core`/`Clock`/`Config`/`Symbols`/`Storage`/`Markets`），再加 `Market`/`Strategies`/`Orders`/`Trading` 等 biz 独有句柄。
 - **runtime / strat / orm / data / opt / live / web**：只通过显式传入的 `core.State`、`btime.ClockState`、`marketstate.MarketState`、`config.Spec` 获取 Runtime 资源；缺依赖时返回错误或中性值，不读包级状态。
 - **web**：`web/live/access/auth.go` 从 Runtime 的配置快照（`Accounts` 与 `APIServer.Users`）构造登录用户；`web/dev` 调 `config.WriteConfigAtomic`、`config.MergeConfigPaths`、`config.LoadSpec`/`GetConfig`（只解析，不安装）。
-- **banexg / banta / banstrats**：通过 `exg`（`exg.NewMarkets`）和 banexg 能力接口接入；策略仓库使用 `core.Param`（`PNorm` 等）和 `RunPolicyConfig.Def/DefInt`。
-- **execution / factor**：`audit` 依赖 `ledger.AccountKey`、`store.CommittedEvent` 与 `factor.VersionStore`；`config` 的 factor 段由 `config/advanced.go` 校验，编译在 `entry/factor_*`。
+- **banexg / banta / banstrats**：通过 `exg`（`market.NewMarkets`）和 banexg 能力接口接入；策略仓库使用 `core.Param`（`PNorm` 等）和 `RunPolicyConfig.Def/DefInt`。
+- **execution / factor**：`audit` 依赖 `ledger.AccountKey`、`store.CommittedEvent` 与 `fstore.VersionStore`；`config` 的 factor 段由 `config/advanced.go` 校验，编译在 `entry/factor_*`。
 - **llm**：`config/llm_models.go` 持有 `LLMModelConfig`、继承解析 `ResolveLLMModels` 与环境变量替换；`config` 不依赖 `llm`（`llm` 反向依赖 `config`）。
 
 ## 扩展与修改指南
@@ -376,7 +385,7 @@ run_policy:
 
 ### 新增交易所相关逻辑
 
-- 禁止在 banbot 中按交易所名写分支（参见 AGENTS.md）。应在 banexg 适配器补充能力接口或 `Info()` 元数据，banbot 经 `exg.Capability/Require/Supports` 按能力读取。
+- 禁止在 banbot 中按交易所名写分支（参见 AGENTS.md）。应在 banexg 适配器补充能力接口或 `Info()` 元数据，banbot 经 `venue.Capability/Require/Supports` 按能力读取。
 
 ### 版本与镜像
 

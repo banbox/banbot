@@ -5,36 +5,36 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 )
 
 type indicatorExpressionCase struct {
 	name string
 	args []string
-	node *factor.Node
+	node *fcore.Node
 }
 
 func indicatorExpressionCases() []indicatorExpressionCase {
-	c, h, l, v := factor.Field("prices", "close", "1h"), factor.Field("prices", "high", "1h"), factor.Field("prices", "low", "1h"), factor.Field("prices", "volume", "1h")
-	line, signal, hist := factor.MACD(c, 2, 5, 3)
-	upper, middle, lower := factor.BBands(c, 3, 2, 1.5)
+	c, h, l, v := fcore.Field("prices", "close", "1h"), fcore.Field("prices", "high", "1h"), fcore.Field("prices", "low", "1h"), fcore.Field("prices", "volume", "1h")
+	line, signal, hist := fcore.MACD(c, 2, 5, 3)
+	upper, middle, lower := fcore.BBands(c, 3, 2, 1.5)
 	return []indicatorExpressionCase{
-		{"sma", []string{"kline.close", "3"}, factor.SMA(c, 3)},
-		{"rma", []string{"kline.close", "3"}, factor.RMA(c, 3)},
-		{"wma", []string{"kline.close", "3"}, factor.WMA(c, 3)},
-		{"vwma", []string{"kline.close", "kline.volume", "3"}, factor.VWMA(c, v, 3)},
-		{"rsi", []string{"kline.close", "3"}, factor.RSI(c, 3)},
-		{"roc", []string{"kline.close", "3"}, factor.ROC(c, 3)},
-		{"mom", []string{"kline.close", "3"}, factor.MOM(c, 3)},
-		{"tr", []string{"kline.high", "kline.low", "kline.close"}, factor.TR(h, l, c)},
-		{"atr", []string{"kline.high", "kline.low", "kline.close", "3"}, factor.ATR(h, l, c, 3)},
-		{"cci", []string{"kline.close", "3"}, factor.CCI(c, 3)},
-		{"stoch", []string{"kline.high", "kline.low", "kline.close", "3"}, factor.Stoch(h, l, c, 3)},
-		{"willr", []string{"kline.high", "kline.low", "kline.close", "3"}, factor.WillR(h, l, c, 3)},
-		{"obv", []string{"kline.close", "kline.volume"}, factor.OBV(c, v)},
-		{"mfi", []string{"kline.high", "kline.low", "kline.close", "kline.volume", "3"}, factor.MFI(h, l, c, v, 3)},
-		{"highest", []string{"kline.high", "3"}, factor.Highest(h, 3)},
-		{"lowest", []string{"kline.low", "3"}, factor.Lowest(l, 3)},
+		{"sma", []string{"kline.close", "3"}, fcore.SMA(c, 3)},
+		{"rma", []string{"kline.close", "3"}, fcore.RMA(c, 3)},
+		{"wma", []string{"kline.close", "3"}, fcore.WMA(c, 3)},
+		{"vwma", []string{"kline.close", "kline.volume", "3"}, fcore.VWMA(c, v, 3)},
+		{"rsi", []string{"kline.close", "3"}, fcore.RSI(c, 3)},
+		{"roc", []string{"kline.close", "3"}, fcore.ROC(c, 3)},
+		{"mom", []string{"kline.close", "3"}, fcore.MOM(c, 3)},
+		{"tr", []string{"kline.high", "kline.low", "kline.close"}, fcore.TR(h, l, c)},
+		{"atr", []string{"kline.high", "kline.low", "kline.close", "3"}, fcore.ATR(h, l, c, 3)},
+		{"cci", []string{"kline.close", "3"}, fcore.CCI(c, 3)},
+		{"stoch", []string{"kline.high", "kline.low", "kline.close", "3"}, fcore.Stoch(h, l, c, 3)},
+		{"willr", []string{"kline.high", "kline.low", "kline.close", "3"}, fcore.WillR(h, l, c, 3)},
+		{"obv", []string{"kline.close", "kline.volume"}, fcore.OBV(c, v)},
+		{"mfi", []string{"kline.high", "kline.low", "kline.close", "kline.volume", "3"}, fcore.MFI(h, l, c, v, 3)},
+		{"highest", []string{"kline.high", "3"}, fcore.Highest(h, 3)},
+		{"lowest", []string{"kline.low", "3"}, fcore.Lowest(l, 3)},
 		{"macd", []string{"kline.close", "2", "5", "3"}, line},
 		{"macd_signal", []string{"kline.close", "2", "5", "3"}, signal},
 		{"macd_hist", []string{"kline.close", "2", "5", "3"}, hist},
@@ -49,7 +49,7 @@ func TestIndicatorDSLGoEquivalence(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			formula := "ts." + test.name + "(" + strings.Join(test.args, ",") + ")"
 			dsl := mustCompile(t, specFor(formula))
-			goPlan, err := factor.Compile(map[string]*factor.Node{"score": test.node})
+			goPlan, err := fcore.Compile(map[string]*fcore.Node{"score": test.node})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -123,7 +123,7 @@ func TestIndicatorDSLMultiInputSamplingAndPriceExpressions(t *testing.T) {
 	}
 	spec.Bindings["daily"] = Binding{Source: "daily-volumes", TimeFrame: "1d", Sampling: "asof", MaxAgeMS: 86_400_000}
 	dsl := mustCompile(t, spec)
-	goPlan, err := factor.Compile(map[string]*factor.Node{"score": factor.VWMA(factor.Field("prices", "close", "1h"), factor.AsOfField("daily-volumes", "volume", "1d", "1h", 86_400_000), 3)})
+	goPlan, err := fcore.Compile(map[string]*fcore.Node{"score": fcore.VWMA(fcore.Field("prices", "close", "1h"), fcore.AsOfField("daily-volumes", "volume", "1d", "1h", 86_400_000), 3)})
 	if err != nil || dsl.Hash() != goPlan.Hash() {
 		t.Fatalf("multi-input asof equivalence: %v", err)
 	}

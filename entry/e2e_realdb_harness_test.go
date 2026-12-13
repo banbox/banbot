@@ -60,7 +60,8 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/exg/calendarsync"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -184,10 +185,10 @@ func (e *e2eEnv) Venue(id, marketType string, markets ...*banexg.Market) *e2eVen
 	return v
 }
 
-// newOfflineVenue creates the real adapter with the options exg.NewMarkets would give it, network disabled.
+// newOfflineVenue creates the real adapter with the options exgmarket.NewMarkets would give it, network disabled.
 func newOfflineVenue(id, marketType string) (banexg.BanExchange, *errs.Error) {
 	cfg := &config.Config{Markets: map[string]*config.MarketConfig{"m": {Data: id, Type: marketType, Profile: "crypto"}}}
-	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{NetDisable: true})
+	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{NetDisable: true})
 	if err != nil {
 		return nil, err
 	}
@@ -212,13 +213,13 @@ func (e *e2eEnv) Seed(v *e2eVenue) map[string]*orm.Instrument {
 	return out
 }
 
-// SeedCalendar stores the trading days of the calendar a market belongs to (the id exg.CalendarRefOf derives) as a
+// SeedCalendar stores the trading days of the calendar a market belongs to (the id calendarsync.CalendarRefOf derives) as a
 // provider calendar through the production CalendarStore: the weekdays of the market's session templates between
 // from and to (YYYYMMDD) minus holidays, early closes (date -> local minute) marking half days. It returns the
 // calendar id. Seed the calendar before the instruments' bars: the bar labels follow it.
 func (e *e2eEnv) SeedCalendar(v *e2eVenue, m *banexg.Market, from, to int32, holidays []int32, early map[int32]int) string {
 	e.T.Helper()
-	ref, err := exg.CalendarRefOf(v.Exchange.Info(), m)
+	ref, err := calendarsync.CalendarRefOf(v.Exchange.Info(), m)
 	if err != nil {
 		e.T.Fatal(err)
 	}
@@ -229,7 +230,7 @@ func (e *e2eEnv) SeedCalendar(v *e2eVenue, m *banexg.Market, from, to int32, hol
 	if err != nil {
 		e.T.Fatal(err)
 	}
-	up := &exg.CalendarUpdate{ID: ref.ID, TZ: ref.TZ, Source: exg.CalendarSourceProvider, Template: ref.Template, From: from, To: to, Days: days}
+	up := &calendarsync.CalendarUpdate{ID: ref.ID, TZ: ref.TZ, Source: calendarsync.CalendarSourceProvider, Template: ref.Template, From: from, To: to, Days: days}
 	if _, serr := orm.NewCalendarStore(e.Storage).SaveCalendar(e.Ctx, up); serr != nil {
 		e.T.Fatalf("save calendar %s: %v", ref.ID, serr)
 	}

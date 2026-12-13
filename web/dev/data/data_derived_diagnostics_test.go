@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/dev/common"
 	wdata "github.com/banbox/banbot/web/workspace/data"
@@ -18,7 +20,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/derive"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	exgutils "github.com/banbox/banexg/utils"
@@ -40,7 +42,7 @@ func derivedDiagnosticFixture(t *testing.T) (*Handlers, *fiber.App, *orm.Instrum
 	s := &Handlers{Core: &common.Core{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSpecWithDirs(&config.Config{BaseCurrency: "USDT"}, t.TempDir(), "")},
 	}}}
-	bindTestMarkets(s, fakeVenue(symbol.Scope, exg.MarketTypeOf(symbol.Kind, symbol.Inverse)))
+	bindTestMarkets(s, fakeVenue(symbol.Scope, exgmarket.MarketTypeOf(symbol.Kind, symbol.Inverse)))
 	app := fiber.New(fiber.Config{ReadBufferSize: 2 * wdata.MaxDerivedQuery})
 	MountStrictWith(app.Group("/api/dev"), s.AuditOps())
 	return s, app, symbol
@@ -76,9 +78,9 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 	raw := `{"timeframe":"1h","fill":"skip","max_wait_ms":50,"legs":{"spot":{"symbol":"BTC/USDT","field":"custom"}},"outputs":[{"name":"spread","expr":"zscore(ma(_cur_.close-spot,4),8)"},{"name":"smoothed","expr":"ma(spread,3)"}]}`
 	query := url.Values{"spec": {raw}, "job_symbol": {symbol.Symbol}, "warmup_bars": {"10"}}
 	got := decodeDerivedDiagnostic(t, requestDerivedDiagnostic(t, app, query.Encode(), http.StatusOK))
-	state := strat.NewStateWithEnv(&rtenv.Env{Config: s.Data.Config, Symbols: s.Data.Symbols})
+	state := engine.NewStateWithEnv(&rtenv.Env{Config: s.Data.Config, Symbols: s.Data.Symbols})
 	job := strat.NewInspectionJob(nil, nil, symbol, spec.TimeFrame, "", func(string) {})
-	job.Eng().BindRuntimeState(state, nil, nil)
+	engine.Of(job).BindRuntimeState(state, nil, nil)
 	sub := strat.NewDeriveSub(&spec)
 	sub.WarmupNum = 10
 	bound, legs, err := job.Eng().ExpandDerivedSub(sub)

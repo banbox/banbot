@@ -10,7 +10,7 @@ import (
 	"strings"
 	"text/scanner"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -44,10 +44,10 @@ type compiler struct {
 	spec        Spec
 	definitions map[string]*expression
 	paths       map[string]string
-	nodes       map[string]*factor.Node
+	nodes       map[string]*fcore.Node
 	visiting    map[string]bool
 	depth       int
-	heights     map[*factor.Node]int
+	heights     map[*fcore.Node]int
 	tfOverride  string
 }
 
@@ -73,16 +73,16 @@ func identifier(name string) bool {
 
 // Compile validates every declaration, including unused lets. Only dependencies
 // reachable from Outputs are retained in the resulting execution plan.
-func Compile(spec Spec) (*factor.Plan, error) {
+func Compile(spec Spec) (*fcore.Plan, error) {
 	outputs, err := CompileNodes(spec)
 	if err != nil {
 		return nil, err
 	}
-	return factor.Compile(outputs)
+	return fcore.Compile(outputs)
 }
 
 // CompileNodes validates and lowers Spec into named *factor.Node outputs before plan compilation.
-func CompileNodes(spec Spec) (map[string]*factor.Node, error) {
+func CompileNodes(spec Spec) (map[string]*fcore.Node, error) {
 	if spec.SchemaVersion != 1 {
 		return nil, fmt.Errorf("schema_version: expected 1, got %d", spec.SchemaVersion)
 	}
@@ -121,7 +121,7 @@ func CompileNodes(spec Spec) (map[string]*factor.Node, error) {
 			return nil, fmt.Errorf("params.%s: finite numeric parameter with valid name required", name)
 		}
 	}
-	c := &compiler{spec: spec, definitions: map[string]*expression{}, paths: map[string]string{}, nodes: map[string]*factor.Node{}, visiting: map[string]bool{}, heights: map[*factor.Node]int{}}
+	c := &compiler{spec: spec, definitions: map[string]*expression{}, paths: map[string]string{}, nodes: map[string]*fcore.Node{}, visiting: map[string]bool{}, heights: map[*fcore.Node]int{}}
 	count, total := 0, 0
 	for _, section := range []struct {
 		name   string
@@ -154,11 +154,11 @@ func CompileNodes(spec Spec) (map[string]*factor.Node, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err = factor.Compile(map[string]*factor.Node{name: n}); err != nil {
+		if _, err = fcore.Compile(map[string]*fcore.Node{name: n}); err != nil {
 			return nil, c.error(c.paths[name], c.definitions[name], "%s", err)
 		}
 	}
-	outputs := make(map[string]*factor.Node, len(spec.Outputs))
+	outputs := make(map[string]*fcore.Node, len(spec.Outputs))
 	for _, name := range names(spec.Outputs) {
 		outputs[name] = c.nodes[name]
 	}
@@ -171,7 +171,7 @@ func (c *compiler) error(path string, e *expression, format string, args ...any)
 	}
 	return fmt.Errorf("%s:%d:%d: %s", path, pos.Line, pos.Column, fmt.Sprintf(format, args...))
 }
-func (c *compiler) named(name string) (*factor.Node, error) {
+func (c *compiler) named(name string) (*fcore.Node, error) {
 	key := c.scopedFactorKey(name)
 	if c.visiting[key] {
 		return nil, c.error(c.paths[name], c.definitions[name], "cyclic factor reference %q", name)
@@ -195,7 +195,7 @@ func (c *compiler) named(name string) (*factor.Node, error) {
 	return n, err
 }
 
-func (c *compiler) height(n *factor.Node) int {
+func (c *compiler) height(n *fcore.Node) int {
 	if depth, ok := c.heights[n]; ok {
 		return depth
 	}
@@ -237,7 +237,7 @@ func (c *compiler) number(path string, e *expression) (float64, error) {
 	}
 	return 0, c.error(path, e, "finite numeric literal or param.name required")
 }
-func (c *compiler) field(path string, e *expression, alias, name string) (*factor.Node, error) {
+func (c *compiler) field(path string, e *expression, alias, name string) (*fcore.Node, error) {
 	b, ok := c.spec.Bindings[alias]
 	if !ok {
 		return nil, c.error(path, e, "unknown binding %q", alias)
@@ -247,15 +247,15 @@ func (c *compiler) field(path string, e *expression, alias, name string) (*facto
 	}
 	activeTF := c.currentTF()
 	if b.Sampling == "asof" || b.Sampling == "asof-latest" {
-		return factor.AsOfField(b.Source, name, b.TimeFrame, activeTF, b.MaxAgeMS), nil
+		return fcore.AsOfField(b.Source, name, b.TimeFrame, activeTF, b.MaxAgeMS), nil
 	}
 	tf := b.TimeFrame
 	if c.tfOverride != "" {
 		tf = activeTF
 	}
-	return factor.Field(b.Source, name, tf), nil
+	return fcore.Field(b.Source, name, tf), nil
 }
-func (c *compiler) lower(path string, e *expression) (*factor.Node, error) {
+func (c *compiler) lower(path string, e *expression) (*fcore.Node, error) {
 	c.depth++
 	defer func() { c.depth-- }()
 	if c.depth > maxDepth {
@@ -267,14 +267,14 @@ func (c *compiler) lower(path string, e *expression) (*factor.Node, error) {
 		if err != nil {
 			return nil, err
 		}
-		return factor.Constant(v, c.currentTF()), nil
+		return fcore.Constant(v, c.currentTF()), nil
 	case 'r':
 		if !strings.Contains(e.text, ".") && isDefaultKlineField(e.text) {
 			if _, ok := c.spec.Bindings["kline"]; ok {
 				return c.field(path, e, "kline", e.text)
 			}
 			if len(c.spec.Bindings) == 0 {
-				return factor.Field("kline", e.text, c.currentTF()), nil
+				return fcore.Field("kline", e.text, c.currentTF()), nil
 			}
 			return nil, c.error(path, e, "%s shorthand requires a \"kline\" binding", e.text)
 		}
@@ -301,7 +301,7 @@ func (c *compiler) lower(path string, e *expression) (*factor.Node, error) {
 			if err != nil {
 				return nil, err
 			}
-			return factor.Constant(v, c.currentTF()), nil
+			return fcore.Constant(v, c.currentTF()), nil
 		default:
 			return c.field(path, e, parts[0], parts[1])
 		}
@@ -311,7 +311,7 @@ func (c *compiler) lower(path string, e *expression) (*factor.Node, error) {
 			return nil, err
 		}
 		if e.text == "-" {
-			return factor.Neg(n), nil
+			return fcore.Neg(n), nil
 		}
 		return n, nil
 	case '+', '-', '*', '/', '>', '<', tokGe, tokLe:
@@ -325,21 +325,21 @@ func (c *compiler) lower(path string, e *expression) (*factor.Node, error) {
 		}
 		switch e.kind {
 		case '+':
-			return factor.Add(a, b), nil
+			return fcore.Add(a, b), nil
 		case '-':
-			return factor.Sub(a, b), nil
+			return fcore.Sub(a, b), nil
 		case '*':
-			return factor.Mul(a, b), nil
+			return fcore.Mul(a, b), nil
 		case '/':
-			return factor.Div(a, b), nil
+			return fcore.Div(a, b), nil
 		case '>':
-			return factor.Gt(a, b), nil
+			return fcore.Gt(a, b), nil
 		case '<':
-			return factor.Lt(a, b), nil
+			return fcore.Lt(a, b), nil
 		case tokGe:
-			return factor.Ge(a, b), nil
+			return fcore.Ge(a, b), nil
 		default:
-			return factor.Le(a, b), nil
+			return fcore.Le(a, b), nil
 		}
 	case 'c':
 		return c.call(path, e)
@@ -348,7 +348,7 @@ func (c *compiler) lower(path string, e *expression) (*factor.Node, error) {
 	}
 }
 
-func (c *compiler) call(path string, e *expression) (*factor.Node, error) {
+func (c *compiler) call(path string, e *expression) (*fcore.Node, error) {
 	if n, handled, err := c.mtfOrRefCall(path, e); handled {
 		return n, err
 	}
@@ -386,9 +386,9 @@ func (c *compiler) call(path string, e *expression) (*factor.Node, error) {
 			return nil, err
 		}
 		if e.text == "group.demean" {
-			return factor.GroupDemeanByField(a, field), nil
+			return fcore.GroupDemeanByField(a, field), nil
 		}
-		return factor.GroupZScoreByField(a, field), nil
+		return fcore.GroupZScoreByField(a, field), nil
 	case "group.ols", "group.wls":
 		minimum := 2
 		if e.text == "group.wls" {
@@ -397,7 +397,7 @@ func (c *compiler) call(path string, e *expression) (*factor.Node, error) {
 		if len(e.args) < minimum {
 			return nil, c.error(path, e, "neutralization requires exposures")
 		}
-		nodes := make([]*factor.Node, len(e.args))
+		nodes := make([]*fcore.Node, len(e.args))
 		for i, arg := range e.args {
 			var err error
 			nodes[i], err = c.lower(path, arg)
@@ -406,17 +406,17 @@ func (c *compiler) call(path string, e *expression) (*factor.Node, error) {
 			}
 		}
 		if minimum == 3 {
-			return factor.WeightedResidual(nodes[0], nodes[1], nodes[2:]...), nil
+			return fcore.WeightedResidual(nodes[0], nodes[1], nodes[2:]...), nil
 		}
-		return factor.MultiResidual(nodes[0], nodes[1:]...), nil
+		return fcore.MultiResidual(nodes[0], nodes[1:]...), nil
 	}
 	return nil, c.error(path, e, "unknown function %q", e.text)
 }
 
 // operatorCall lowers a call to any operator that declares an expression form in the factor.OpDef registry:
 // node arguments first (or the kline shorthand), then numeric parameters validated by the declared kinds.
-func (c *compiler) operatorCall(path string, e *expression) (*factor.Node, bool, error) {
-	def, ok := factor.LookupExpr(e.text)
+func (c *compiler) operatorCall(path string, e *expression) (*fcore.Node, bool, error) {
+	def, ok := fcore.LookupExpr(e.text)
 	if !ok {
 		return nil, false, nil
 	}
@@ -425,7 +425,7 @@ func (c *compiler) operatorCall(path string, e *expression) (*factor.Node, bool,
 	if !shape.UseDefaults && len(e.args) != shape.Expected {
 		return nil, true, c.error(path, e, "%s expects %d arguments, got %d", e.text, shape.Expected, len(e.args))
 	}
-	var inputs []*factor.Node
+	var inputs []*fcore.Node
 	offset := shape.Inputs
 	if shape.UseDefaults {
 		var err error
@@ -434,7 +434,7 @@ func (c *compiler) operatorCall(path string, e *expression) (*factor.Node, bool,
 		}
 		offset = 0
 	} else {
-		inputs = make([]*factor.Node, shape.Inputs)
+		inputs = make([]*fcore.Node, shape.Inputs)
 		for i := range inputs {
 			n, err := c.lower(path, e.args[i])
 			if err != nil {
@@ -457,7 +457,7 @@ func (c *compiler) operatorCall(path string, e *expression) (*factor.Node, bool,
 	}
 	n, err := form.Build(inputs, params)
 	if err != nil {
-		var ee *factor.ExprError
+		var ee *fcore.ExprError
 		if errors.As(err, &ee) {
 			at := e
 			if ee.Arg >= 0 && ee.Arg < len(e.args) {
@@ -470,11 +470,11 @@ func (c *compiler) operatorCall(path string, e *expression) (*factor.Node, bool,
 	return n, true, nil
 }
 
-func (c *compiler) resolveDefaultKlineFields(path string, e *expression, fields ...string) ([]*factor.Node, error) {
+func (c *compiler) resolveDefaultKlineFields(path string, e *expression, fields ...string) ([]*fcore.Node, error) {
 	if _, ok := c.spec.Bindings["kline"]; !ok {
 		return nil, c.error(path, e, "%s shorthand requires a \"kline\" binding or explicit field arguments", e.text)
 	}
-	nodes := make([]*factor.Node, len(fields))
+	nodes := make([]*fcore.Node, len(fields))
 	for i, name := range fields {
 		n, err := c.field(path, e, "kline", name)
 		if err != nil {

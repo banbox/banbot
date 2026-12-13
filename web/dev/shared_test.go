@@ -1,7 +1,8 @@
 package dev
 
 import (
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 )
 
@@ -18,11 +19,11 @@ data:
 `
 
 func fakeVenue(id, marketType string) banexg.BanExchange {
-	return exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
 }
 
-func bindTestMarkets(s *DevServer, exchanges ...banexg.BanExchange) *exg.Markets {
-	markets := exg.MarketsOf(exchanges...)
+func bindTestMarkets(s *DevServer, exchanges ...banexg.BanExchange) *exgmarket.Markets {
+	markets := exgmarket.MarketsOf(exchanges...)
 	s.Data.Markets = markets
 	s.Data.Exchange, s.Data.ExchangeName, s.Data.MarketType = nil, "", ""
 	if s.Data.Symbols != nil {

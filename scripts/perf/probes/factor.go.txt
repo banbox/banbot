@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/backtest"
 )
 
@@ -19,11 +19,11 @@ type perfFactorOutput struct {
 	fills, marks   int
 }
 
-func (o *perfFactorOutput) Executed(p *factor.TargetPortfolio, s backtest.State, at int64) error {
+func (o *perfFactorOutput) Executed(p *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
 	return o.TargetAccepted(p, s, at)
 }
 
-func (o *perfFactorOutput) TargetAccepted(p *factor.TargetPortfolio, s backtest.State, at int64) error {
+func (o *perfFactorOutput) TargetAccepted(p *fportfolio.TargetPortfolio, s backtest.State, at int64) error {
 	o.fills++
 	return (&JSONOutput{Writer: o.orders}).TargetAccepted(p, s, at)
 }

@@ -5,14 +5,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -23,13 +24,13 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 	invSym := &orm.Instrument{ID: 3, Scope: "binance", Kind: orm.KindPerp, Inverse: true, Symbol: "BTC/USD:BTC", Base: "BTC", Quote: "USD", Settle: "BTC"}
 	foreignSym := &orm.Instrument{ID: 4, Scope: "okx", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 
-	strictSymbols := testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)), spotSym, perpSym)
+	strictSymbols := testMarketCatalog(exgmarket.MarketsOf(testVenue("binance", banexg.MarketLinear)), spotSym, perpSym)
 	strictDeps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{}, "", ""), Symbols: strictSymbols},
 
 		ExchangeName: "binance",
 		MarketType:   banexg.MarketLinear,
-		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
+		Exchange:     exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
 	}
 	if err := ValidateFeederRuntimeIdentity(strictDeps, perpSym); err != nil {
 		t.Fatalf("primary linear symbol rejected: %v", err)
@@ -41,9 +42,9 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 	// a runtime opts into the spot instruments of the venue by configuring a spot market next to the linear one
 	// the linear market lists USDT-settled contracts only: the inverse perp is no instrument of the runtime
 	linearVenue, spotVenue := testVenue("binance", banexg.MarketLinear), testVenue("binance", banexg.MarketSpot)
-	multiMarkets := &exg.Markets{}
-	multiMarkets.AddMarket(&exg.MarketCtx{Label: "linear", Type: banexg.MarketLinear, Settles: []string{"USDT"}}, linearVenue, linearVenue)
-	multiMarkets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, spotVenue, spotVenue)
+	multiMarkets := &exgmarket.Markets{}
+	multiMarkets.AddMarket(&exgmarket.MarketCtx{Label: "linear", Type: banexg.MarketLinear, Settles: []string{"USDT"}}, linearVenue, linearVenue)
+	multiMarkets.AddMarket(&exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, spotVenue, spotVenue)
 	multiSymbols := testMarketCatalog(multiMarkets, spotSym, perpSym, invSym, foreignSym)
 	multiDeps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{}, "", ""), Symbols: multiSymbols, Markets: multiMarkets},
@@ -78,7 +79,7 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 			Env: &rtenv.Env{Symbols: symbols},
 		},
 		Holders: make(map[int32]IDataFeeder),
-		WsSubs:  strat.NewState().WsJobs(nil),
+		WsSubs:  engine.NewState().WsJobs(nil),
 		NewFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			created = append(created, ins.Scope)
 			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil
@@ -119,7 +120,7 @@ func TestHistoricalWarmupDispatchesMixedMarketsInCloseOrder(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	// one linear market: the spot instrument is outside the runtime's markets = reference data
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("venue", banexg.MarketLinear)))},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exgmarket.MarketsOf(testVenue("venue", banexg.MarketLinear)))},
 	}
 	provider := &FeederSet{Deps: deps}
 	var closed []int64

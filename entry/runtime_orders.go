@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -62,7 +62,7 @@ func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareO
 	if err != nil {
 		return err
 	}
-	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, venue, exg.MarketTypeOf(identity.Kind, identity.Inverse))
+	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, venue, exgmarket.MarketTypeOf(identity.Kind, identity.Inverse))
 	if err != nil {
 		return err
 	}
