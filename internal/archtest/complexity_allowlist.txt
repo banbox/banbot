@@ -121,3 +121,4 @@ web/live/access/auth.go Access.postStratCall 47  # backlog: sequential validatio
 web/live/dashboard/events_ws.go Dashboard.runDashboardEvents 41  # backlog: sequential validation/normalisation; split into named stages when next touched
 web/live/gwlink/mcp_gateway_read.go RegisterGatewayRead 47  # backlog: sequential validation/normalisation; split into named stages when next touched
 web/workspace/research/coverage.go BacktestCoverage 43  # backlog: sequential validation/normalisation; split into named stages when next touched
+execution/ledger/book.go Book.Trade 77  # per-fill hot path: splitting it into stages made Trade/TradeResult escape to the heap (BookTrade 0 -> 3 allocs, +177%); keep it in one function
