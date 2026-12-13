@@ -93,7 +93,7 @@ func TestFetchLoopKlinesRequestsOnlyMissingBars(t *testing.T) {
 		},
 	}
 	miner.KLineApis.GetNewSubs([]string{"BTC/USDT", "ETH/USDT"})
-	if !miner.fetchLoopKlines(minute, "1m", "ohlcv_test_spot_") {
+	if !miner.fetchLoopKlines(minute, "1m") {
 		t.Fatal("loop reported a stopped spider")
 	}
 	// 4 only when the wall clock crosses a minute between the two reads
@@ -188,7 +188,7 @@ func TestKlineLoopIdlesOutsideSessions(t *testing.T) {
 		exchange.now = now
 		before, beforeCrypto := exchange.calls["600000"], exchange.calls["BTC/USDT"]
 		exchange.mu.Unlock()
-		if !miner.fetchLoopKlinesAt(now, minute, "1m", "ohlcv_test_spot_") {
+		if !miner.fetchLoopKlinesAt(now, minute, "1m") {
 			t.Fatal("loop reported a stopped spider")
 		}
 		// drain the write queue like the consumer does

@@ -74,6 +74,8 @@ export BanDataDir=/ban/data
 
 `hub` 同时托管公共行情与私有账户执行，`spider` 是它的别名。注册的自定义时序数据源可自行回填和订阅，不依赖公共 Spider；账户执行仍按所选 Hub/provider 路径运行。公共行情默认 `127.0.0.1:6789`，私有 socket 默认 `/ban/data/execution/hub.sock`，两者不能互相替代。
 
+行情服务（spider）与机器人之间使用带版本号的二进制帧协议，两端必须同时升级到同一版本；版本不符时连接会被拒绝并在日志中说明。实盘接入的并发度由配置 `ingress_workers` 控制（默认 CPU 核数）。
+
 先按共享账户指南准备完整 `hub.yml` 和 `live.yml`。首次启动在前台检查 Hub 监听、账户注册、恢复/对账和策略预热；通过后可转入进程管理器或后台运行并保留 stdout/stderr：
 
 ```sh

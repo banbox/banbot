@@ -51,9 +51,12 @@ type LiveProvider struct {
 	loopOnce              sync.Once
 	loopDone              chan struct{}
 	loopErr               *errs.Error
-	ingress               sync.Map // sid -> *ingressSlot, see live_ingress.go
-	revisions             liveSeriesRevisionLedger
-	revisionStreams       int
+	// IngressWorkers and IngressQueue size the ingress mailboxes (ingress_mailbox.go); 0 = configured/default.
+	IngressWorkers  int
+	IngressQueue    int
+	ingress         ingressRing
+	revisions       liveSeriesRevisionLedger
+	revisionStreams int
 	// cont holds the routes of locally stitched continuous instruments (live_continuous.go)
 	cont contRoutes
 }
@@ -385,86 +388,59 @@ func (p *LiveProvider) Join() {
 	}
 	p.joinContinuousLoop()
 	p.joinHandlers()
+	p.stopIngress()
 }
 
+// MakeOnSeriesMsg is the live ingress entry of a message of source bars: it admits the message into the mailbox of
+// its instrument (ingress_mailbox.go), where it is processed in arrival order.
 func MakeOnSeriesMsg(p *LiveProvider) func(msg *spider.SeriesMsg) {
 	return func(msg *spider.SeriesMsg) {
-		if !p.beginHandler() {
+		if msg == nil || len(msg.Rows) == 0 {
 			return
 		}
-		// a message is admitted for an instrument the runtime knows, and with the label of that instrument's market
-		exs := p.msgInstrument(msg)
-		if exs == nil || msg.Market != "" && msg.Market != p.marketLabel(exs) {
-			p.leaveHandler()
-			return
+		p.submitSeries(msg)
+	}
+}
+
+// ingestSeries processes one message on the worker that owns its instrument: the source bars are assembled into
+// the bars of the instrument's feeder, and every feeder the message is for gets them.
+func (p *LiveProvider) ingestSeries(msg *spider.SeriesMsg) {
+	// a message is admitted for an instrument the runtime knows, and with the label of that instrument's market
+	exs := p.msgInstrument(msg)
+	if exs == nil || msg.Market != "" && msg.Market != p.marketLabel(exs) {
+		return
+	}
+	if msg = p.assembleSource(exs, msg); msg == nil {
+		return
+	}
+	if msg.Interval < msg.TFSecs {
+		fireWsSeries(p, msg)
+	}
+	// the feeder of the instrument itself, and the feeder of every continuous instrument that trades from
+	// it at the time of the rows (relabelled, see live_continuous.go)
+	for _, target := range p.seriesTargets(exs, msg) {
+		if target.ins != exs && target.msg.Interval < target.msg.TFSecs {
+			fireWsSeries(p, target.msg)
 		}
-		if len(msg.Rows) == 0 {
-			p.leaveHandler()
-			return
-		}
-		if msg = p.assembleSource(exs, msg); msg == nil {
-			p.leaveHandler()
-			return
-		}
-		if msg.Interval < msg.TFSecs {
-			fireWsSeries(p, msg)
-		}
-		// the feeder of the instrument itself, and the feeder of every continuous instrument that trades from
-		// it at the time of the rows (relabelled, see live_continuous.go)
-		targets := p.seriesTargets(exs, msg)
-		if len(targets) == 0 {
-			p.leaveHandler()
-			return
-		}
-		for i, target := range targets {
-			if target.ins != exs && target.msg.Interval < target.msg.TFSecs {
-				fireWsSeries(p, target.msg)
-			}
-			// the first target takes over the admission of the message, each further one is admitted itself
-			p.deliverSeries(target, i == 0)
+		if target.ins == exs {
+			p.deliverSeries(target)
+		} else {
+			// the feeder of a continuous instrument is owned by the worker of that instrument
+			p.forwardSeries(target)
 		}
 	}
 }
 
 // deliverSeries hands a message to the feeder of one instrument: complete bars go on at once, an update of a bar
-// that is still open waits for the next update or for the bar's end.
-func (p *LiveProvider) deliverSeries(target seriesTarget, admittedAlready bool) {
-	if !admittedAlready && !p.beginHandler() {
-		return
-	}
-	admitted := true
-	defer func() {
-		if admitted {
-			p.leaveHandler()
-		}
-	}()
+// that is still open waits for the next update or for the bar's end. It runs on the worker that owns the
+// instrument, so it needs no lock and its feeder sees the messages in arrival order.
+func (p *LiveProvider) deliverSeries(target seriesTarget) {
 	exs, msg, hold := target.ins, target.msg, target.Hold
-	slot := p.ingressSlot(exs.ID)
-	ingressLock := &slot.lock
-	// Acquire before dispatch so socket arrival order is also feeder order.
-	ingressLock.Lock()
-	lockOwned := true
-	defer func() {
-		if lockOwned {
-			ingressLock.Unlock()
-		}
-	}()
 	tfMSecs := int64(msg.TFSecs * 1000)
-	handleNewRows := func(rows []*orm.DataSeries) {
-		// Transfer the admission token explicitly to the asynchronous callback.
-		// The callback is admitted before Stop seals the provider.
-		admitted = false
-		lockOwned = false
-		go func() {
-			defer p.leaveHandler()
-			defer ingressLock.Unlock()
-			p.runHandler(hold, tfMSecs, msg, rows)
-		}()
-	}
 	// The weighting factor has been calculated during the start-up or market break, and the weighting is automatically carried out internally
 	// 已在启动或休市期间计算复权因子，内部会自动进行复权
 	if msg.Interval >= msg.TFSecs {
-		handleNewRows(msg.Rows)
+		p.runHandler(hold, tfMSecs, msg, msg.Rows)
 		return
 	}
 	// The frequency of updates is lower than the bar cycle, and what is received may not be completed: the gate
@@ -475,6 +451,7 @@ func (p *LiveProvider) deliverSeries(target seriesTarget, admittedAlready bool) 
 	if msg.Interval <= 5 {
 		finestSecs = states[0].TFSecs
 	}
+	slot := p.ingressSlot(exs.ID)
 	done := slot.gate.Admit(pipeline.GateInput{
 		Rows:         msg.Rows,
 		IntervalSecs: msg.Interval,
@@ -485,7 +462,7 @@ func (p *LiveProvider) deliverSeries(target seriesTarget, admittedAlready bool) 
 		Ins:          exs,
 	})
 	if len(done) > 0 {
-		handleNewRows(done)
+		p.runHandler(hold, tfMSecs, msg, done)
 	}
 }
 
