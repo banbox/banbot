@@ -44,7 +44,7 @@ if orb.Applicable && orb.InPostRange && orb.BarCount == 6 &&
 }
 ```
 
-`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats` 提供已观察窗口，避免重建包含未来 bar 的日聚合。跨 DST 用 `time.LoadLocation` 及本地日历得到当天起止。固定 UTC 锚点不能代表跨 DST 的纽约自然时钟。可按本地日期建立 `strat.NewOpeningRangeTracker`。只在已覆盖完整 opening window 时开仓，明确节假日、缺 bar、跨夜、同根进出与期末强平。
+`SessionRange`、`PrevDayOHLC`、`PrevNDaysStats` 提供已观察窗口，避免重建包含未来 bar 的日聚合。跨 DST 用 `time.LoadLocation` 及本地日历得到当天起止。固定 UTC 锚点不能代表跨 DST 的纽约自然时钟。可按本地日期建立 `kit.NewOpeningRangeTracker`。只在已覆盖完整 opening window 时开仓，明确节假日、缺 bar、跨夜、同根进出与期末强平。
 
 ## 下单、出场与组合
 
