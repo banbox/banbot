@@ -223,7 +223,7 @@
 | W10-FACCFG | FAC-4 收尾：runner `Config` 拆为按阶段的子结构（input/policy/account/output）；FAC-13：同义 finite/统计小函数合并到 `stats` | FAC-4/13(续) | 进行中 | |
 | W10-BIZFIN | BIZ-12 `live` 包（外壳+cron+scriptsignal）并入 runtime/合适归属后删除；BIZ-6 `biz/orders`、`biz/trader`、`control` 剩余进程级互斥/池收进实例 | BIZ-6/12(续) | 进行中 | |
 | W10-ORMFIN | ORM-12 `*DBError` 错误码类型；orm 剩余 ctxbg（需改 strat/execution 调用方）透传 ctx；`syncMarketVenue`/`completeVenueMaster` 拆分；`awaitPeerInsert` 轮询回归测试 | ORM-10/12, XC-7(续) | 进行中 | |
-| W10-ENTFIN | ENT-8 子进程路径也改为显式参数传递（去掉 `BANBOT_LIFECYCLE`/工作台 spec 环境变量通道）；ENT-10 `llm` 根包并入 `web/agent/model` | ENT-8/10(续) | 进行中 | |
+| W10-ENTFIN | ENT-8 子进程路径也改为显式参数传递（去掉 `BANBOT_LIFECYCLE`/工作台 spec 环境变量通道）；ENT-10 `llm` 根包并入 `web/agent/model` | ENT-8/10(续) | 已完成 | 隐藏 flag `--no-lifecycle`（trade/hub，cli_surface golden 有意更新）；`--workbench-spec @workbench.json` 取代工作台环境变量；往返测试 `cli/opt` TestWorkbenchSpecRoundTrip |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 已合并 | refactor/w10-cli 1c385c17；98 条命令表面由 golden 测试锁定由 golden 测试锁定；顺带修复 kline 工具忽略 --pairs/--timeframes/--tables 的旧缺陷 |
 | W10-BARPOLICY | Trader 回测/实盘分叉改为注入 `BarPolicy`（BeforeBar/Delay/Parallelism/Logging），串行/并行共用同一 runAccount 流水线 | BIZ-8 | 已合并 | refactor/w10-barpolicy 4fa1ed40；`BarPolicy`（backtest/live/plain）构造时选定一次，串行/并行共用 `runAccount` 流水线、仅调度器不同（`fanOut` 按最小 key 报错，确定性）；删除 backtestMode/liveMode/parallelOnBar 等分叉；allocs 持平或更少 |
 | W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；合并后 A/B 发现 `Book.Trade` 拆分使每笔成交逃逸到堆（BookTrade 0→3 allocs、+177%），已恢复为单函数并在复杂度白名单注明原因（其余拆分保留） |

@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/llm"
+	agentmodel "github.com/banbox/banbot/web/agent/model"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -235,7 +235,7 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 }
 
 func streamReply(ctx context.Context, chat model.ToolCallingChatModel, history []*schema.Message, emit func(event) error) (*schema.Message, error) {
-	stream, err := chat.Stream(ctx, history, llm.WithToolStream(true), model.WithMaxTokens(2048))
+	stream, err := chat.Stream(ctx, history, agentmodel.WithToolStream(true), model.WithMaxTokens(2048))
 	if err != nil {
 		return nil, err
 	}

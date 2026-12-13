@@ -20,9 +20,9 @@
 | L3 | `data`、`execution` |
 | L2 | `derive`、`orm`、`rtenv`、`series`、`execution/dnum`、`marketstate`、`opt/metrics`、`opt/report`、`opt/tools` |
 | L1 | `quant`、`calendar`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`）、`pricing`、`rule` |
-| L0 | `orm/sqlitex`、`banio`、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`llm`、`sched`、`stats`、`sysx`、`textx`、`tools` |
+| L0 | `orm/sqlitex`、`banio`、`btime`、`cliui`、`colls`、`config`、`core`、`fsx`、`internal`、`notify`、`kb`、`sched`、`stats`、`sysx`、`textx`、`tools` |
 
-跨层之外，同层内另有这些被禁止的边：`config→llm`、`biz→rpc`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
+跨层之外，同层内另有这些被禁止的边：`biz→rpc`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
 
 ### 子树内部的方向
 
@@ -124,7 +124,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | `entry` → `cli/<group>` | 已完成（W10-CLI）。命令、flag、JSON 查询与 MCP 客户端工具在 `cli/*`；`entry` 只留组合根与类型化入口，`cli` 在 `entry` 之上 |
 | `utils` 解散 | 已完成（W4-EDGES） |
 | `exg` 拆 4 包 | **部分完成**（W8-EXG）。banbot 侧已拆；`VenueExchange` 兼容层由 `banexg.BanExchange` 全接口强制，须 banexg 联动，见 §6 |
-| `llm` 并入 `web/agent/model` | **未做**：`llm` 仍是独立根包，但 `config→llm` 反向边已消除 |
+| `llm` 并入 `web/agent/model` | 已完成（W10-ENTFIN）。无兼容包；`config` 不依赖它 |
 
 ### D. 注册表 + 编译期绑定
 

@@ -14,10 +14,8 @@ bot tool data-server --config strategy.yml
 
 历史训练与在线推理应使用相同字段、预热、缺失值和数据可见时间规则。自定义数据接入见[自定义时序数据](../guide/custom_data.md)。
 
-## LLM 模型管理库
+## LLM 模型配置
 
-`llm` 包提供模型配置继承、环境变量替换、并发限制、超时、统计和失败回退。配置位于 `llm_models`，完整字段见[配置](../guide/configuration.md)。
+配置位于 `llm_models`，支持配置继承、环境变量替换、超时与并发限制，完整字段见[配置](../guide/configuration.md)。模型由 Web 浏览器助手（`web/agent`）和 `tool inspect` 使用，按配置键排序取第一项有效配置。
 
-当前普通回测和实盘入口不会自动调用 LLM；仅添加配置不会让策略自动获得预测或交易信号。策略项目或工具需要显式调用 `llm.NewLLMManager(configProvider, getModels)`，再调用 `manager.Call(ctx, systemPrompt, userPrompt, options)`。`*config.Config` 实现模型配置访问接口，模型顺序由调用方提供。
-
-模型缓存是进程级资源，不提供不同任务同名模型配置的完全隔离。外部请求存在耗时和失败，应由调用方决定超时、重试及如何将结果传回策略；不要假定回测重跑会从外部模型得到相同结果。
+普通回测和实盘入口不会自动调用 LLM；仅添加配置不会让策略自动获得预测或交易信号。外部请求存在耗时和失败，应由调用方决定超时、重试及如何将结果传回策略；不要假定回测重跑会从外部模型得到相同结果。

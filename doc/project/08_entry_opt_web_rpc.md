@@ -1,6 +1,6 @@
-# 08 应用编排与接口模块：entry / opt / web / rpc / llm
+# 08 应用编排与接口模块：entry / opt / web / rpc
 
-> 本文描述 entry/opt/web/rpc/llm 的当前实现。
+> 本文描述 entry/opt/web/rpc（含 `web/agent/model`）的当前实现。
 
 ## 1. 定位与职责
 
@@ -42,10 +42,9 @@
 
 | 主题 | 文件 | 作用 |
 | --- | --- | --- |
-| 参数与会话入口 | `options.go` | `Process`（`config.LoadOptions` + `config.LogOptions` + `NetOff`/`CPUProfile`/`MemProfile`：命令的进程级输入）与 `RunOptions`（`Process` + `Out`/`Progress`/`Separate`/`OrderLifecycle`：回测、实盘、研究共用）。命令行层与嵌入宿主构造它们，`openExplicitEntrySession(p Process)` 以此装配会话。 |
+| 参数与会话入口 | `options.go` | `Process`（`config.LoadOptions` + `config.LogOptions` + `NetOff`/`CPUProfile`/`MemProfile`/`NoLifecycle`：命令的进程级输入；`NoLifecycle` 由隐藏的 `trade`/`hub --no-lifecycle` 设置，关闭机器人生命周期日志）与 `RunOptions`（`Process` + `Out`/`Progress`/`Separate`/`OrderLifecycle`：回测、实盘、研究共用）。命令行层与嵌入宿主构造它们，`openExplicitEntrySession(p Process)` 以此装配会话。 |
 | | `instrument_rules.go` | `RunImportRules(ctx, p, ImportRulesRequest, out)`：解析文件或经 `venue.MarketHistoryProvider` 取历史市场表，调用 `ImportRuleVersions` 写入历史规则版本，格式见 §4.1。 |
 | | `entry.go` | 类型化的运行入口，参数为 `Process` 与各工具自己的选项：kline 维护（`RunExportKlines`/`RunPurgeKlines`/`RunExportAdjFactors`/`RunKlineAdjFactors`/`RunKlineCorrect`/`RunVerifyData`/`AggKlineBigs`/`LoadKLinesToDB`，`market` 选择市场，选项为 `dataio`/`orm/series`/`orm/archive` 的 `*Options`）、`RunInit`；嵌入宿主使用的 `RunBackTest`、`RunTrade`/`RunTradeWith`（带启动回调）、`RunDownData`；`runtime_maintenance.go` 承担 `RunDataExport`/`RunDataImport`/`RunRepairKlineRanges`；已删除 `RunSpider*`。 |
-| | `process_env.go` | 控制面环境变量的唯一读取点：`BANBOT_OPT_WORKBENCH`（`resolveOptimizeEnv`，仅当没有 `--workbench-spec`）、`BANBOT_BT_ORDER_LIFECYCLE`（`orderLifecycleEnabled`）、`BANBOT_LIFECYCLE=off`（`robotLifecycleOff`）；读取后写入 `opt.Options`/`RunOptions` 的显式字段。 |
 | | `runtime_logger.go`、`buffered_log.go`、`runtime_tools.go`（`RunDataServer`/`RunCorrelation`/`RunKlineConsistency`）、`profiles.go`（`startProfilesFor`） | 日志装配（显式回测会话置 `config.LogOptions.Buffered`，经 `bufferedLogSyncer` 把日志行批量成 ≤4 KiB 的写入，行序与内容不变，满块、100 ms 定时、`Sync`（错误级日志、关闭）时落盘）。 |
 | | `inprocess_backtest.go` | `InProcessBacktests`（`sched.Executor` 的进程内实现）：解析任务 `Args`，按“市场/场所/数据目录/数据库”分组各开一个 session 与共享 `opt.TrialRunner`，每个回测在基础运行时的 fork 上运行（`opt.BacktestOptions.Logger` 提供任务自己的 logger，`openLogger(..., toStdout=false)` 只写任务 `out.log`）；`newBacktestExecutor` 按 `BANBOT_BACKTEST_EXECUTOR` 选择进程内（默认）或子进程。 |
 | 会话与运行时 | `runtime_entry.go` | `explicitEntrySession`；`openExplicitEntrySession*`；`marketsFor`（按配置的 `markets`/`venues`/`accounts`、环境与是否实盘账户调用 `market.NewMarkets`，相同指纹的 Runtime 共享同一组场所会话，会话由 session 关闭）；`newRuntime`（`composeRuntime` 后执行 `syncRuntime`：`Runtime.SyncMarkets` 与各场所杠杆档位初始化）/`newStorageRuntime`（不带场所，仅存储、目录与配置）；`openRuntime(Profile, snapshot)`/`withRuntime(Profile, snapshot, fn)`（按 Profile 取运行模式、是否带场所与起始时间，`withRuntime` 在 `fn` 返回后 `Runtime.Shutdown`；回测、报告、因子回测、下载、优化试验共用）；时序回测/实盘/下载/模拟/优化工厂（`runExplicitBackTest*`、`runExplicitTrade*`、`backtestFactory`）。 |
@@ -196,13 +195,13 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `exc_notify.go` | zap core 异常通知：每个 core 持有实例聚合器（`scopedExceptionState`，按调用位置聚合、60 秒节流、计时器回收），无包级缓存。 |
 | `exc_notify_sender.go` | `NewExcNotifyWithSender`：把聚合后的告警交给回调而非 `Session`（execution 机器人传入非阻塞队列，渠道故障不影响日志与交易）。 |
 
-### 2.5 llm
+### 2.5 web/agent/model
 
 | 文件 | 作用 |
 | --- | --- |
 | `model.go` | `ModelConfigProvider`/`ModelNamesProvider` 接口、`createChatModelFromConfig`（按 `api_type` 选择 OpenAI 兼容或 GLM 实现）。无进程级缓存，调用方自行持有模型实例。 |
 | `glm.go` | 智谱 GLM 的 `model.ToolCallingChatModel` 实现，流式接口传递工具调用增量及工具消息。 |
-| `tool_model.go` | `web/agent` 通过此入口按 Web 运行时创建 GLM 或 OpenAI 兼容模型。 |
+| `tool_model.go` | `NewToolCallingChatModel`：`web/agent` 与 `cli/tool/inspect.go` 通过此入口创建 GLM 或 OpenAI 兼容模型。 |
 
 ## 3. 核心类型与接口
 
@@ -307,7 +306,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 2. 因子引擎：`unifiedFactorBacktestOutputContext`（`engine_factor_backtest.go`）→ `prepareFactorStorageInputs`（`factor_storage.go`）→ 写 `config.yml`、`resolved.json`、`events.jsonl`（`O_EXCL`）→ 有 `ReplayGuest`（混合）走 `runMixedFactorConfigs`，纯因子走 `runFactorConfigs`（events.jsonl 一侧经 `bufferedEventFile` 1MiB 缓冲，stdout 一侧仍逐事件即时写出——bansite 依赖 stdout 的 decision 事件取进度与起算时间；缓冲在 `finishUnifiedFactorBacktest` 的 `Sync` 中先 flush 再关文件，覆盖正常/错误/panic 展开路径，字节与顺序不变） → `finishUnifiedFactorBacktest`写 `run.json`，状态为 `complete` 或 `incomplete`。`--separate` 与自定义 sink（`FactorSinkFactory`）对混合运行报错。
 3. 时序引擎：`runTimeSeriesBacktest`（`runtime_entry.go`）→ 若 `args.Separate` 则按 policy 逐个运行 → `runExplicitBackTestOnce`→ `session.withRuntime(ProfileBacktest)` → `opt.NewBackTest`（`backtest.go`）→ `BackTest.RunContext`（`backtest.go`）。
 
-纯时序回测可通过 `backtest --order-lifecycle`（或进程环境变量 `BANBOT_BT_ORDER_LIFECYCLE=1`，由 `entry/process_env.go` 读取一次）在报告目录生成 `order-lifecycle.jsonl`，开关落在 `BackTest.OrderLifecycle` 字段。每行包含订单 ID（字符串）、事件类型与可空的 Unix 毫秒时间戳。事件来自订单创建回调和模拟成交、终止回调。分拆订单按各自 ID 记录，只有实际观察到的事件才会出现。文件省略信号时间、数量与父子关联。写入使用 64 KiB 缓冲并在报告成功后发布。采集关闭时不访问诊断文件。启用后遇到诊断文件错误仅记告警，回测和主报告继续。回测结束时还原订单管理器回调并停用策略订阅，运行时关闭时回收订阅注册。
+纯时序回测可通过 `backtest --order-lifecycle`在报告目录生成 `order-lifecycle.jsonl`，开关落在 `BackTest.OrderLifecycle` 字段。每行包含订单 ID（字符串）、事件类型与可空的 Unix 毫秒时间戳。事件来自订单创建回调和模拟成交、终止回调。分拆订单按各自 ID 记录，只有实际观察到的事件才会出现。文件省略信号时间、数量与父子关联。写入使用 64 KiB 缓冲并在报告成功后发布。采集关闭时不访问诊断文件。启用后遇到诊断文件错误仅记告警，回测和主报告继续。回测结束时还原订单管理器回调并停用策略订阅，运行时关闭时回收订阅注册。
 
 开发 Web 的 `GET /api/dev/bt_order_lifecycle?task_id=&order_id=&result=` 按订单 ID 读取已完成的报告。`result` 是从 0 开始的报告索引，默认 0。订单列表查询传入 `include_result_index=true` 可取得同序的 `result_indices`。响应包含 `events` 和 `truncated`，最多返回 128 条事件。缺少文件、文件早于主报告或无匹配订单时返回 404。
 
@@ -358,7 +357,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 zip 顶层为 `banbot-live/`：二进制、`config.yml`、可选 `config.local.yml`、`data/`、Linux 的 `start.sh`、`banbot.service`、`install-service.sh`、`banbot.env.example` 或 Windows 的 `start.bat`、`install-service.ps1`、`env.bat.example`，中英文 README，`MANIFEST.json`（版本、时间、平台与文件哈希）和 `SHA256SUMS`。条目名为固定常量并经规范化校验，脚本 0755、配置 0600。包与构建临时目录位于数据目录 `deploy-packages/`（0700），启动与每次新建时清理超过 24 小时的内容。下载只接受内存任务表中 `ready` 状态且 ID 为 26 位小写字母数字的任务，文件路径取自任务而非请求，并复核位于该目录且为普通文件。
 
-受管子进程只接收服务端设置的 `BanStratDir`、`BANBOT_LIFECYCLE=on`，以及父进程已设置的 `LANG`、`LC_ALL`、`LC_CTYPE`、`LC_MESSAGES`、`TZ`。数据目录通过命令行传入。
+受管子进程只接收服务端设置的 `BanStratDir`，以及父进程已设置的 `LANG`、`LC_ALL`、`LC_CTYPE`、`LC_MESSAGES`、`TZ`。数据目录通过命令行传入。
 
 文件树隐藏数据目录中的 `deploy` 与 `deploy-packages`。文件编辑拒绝访问该目录及其别名。`file_op` 和 `new_strat` 将操作路径限制在策略根目录内并拒绝符号链接。移动、复制、重命名和删除也拒绝包含私有部署目录的路径。
 
@@ -778,7 +777,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ### 5.3 环境变量
 - `BanDataDir`、`BanStratDir`：Web 回测子进程继承（`workspace/task/sched`）。
-- `BANBOT_OPT_WORKBENCH`、`BANBOT_BT_ORDER_LIFECYCLE`、`BANBOT_LIFECYCLE`：控制面开关，只由 `entry/process_env.go` 读取并转成 `opt.Options`/`RunOptions` 字段；工作台 worker 经 `--workbench-spec` 参数取得设置。
+- 子进程不经环境变量传递控制面设置：工作台 worker 的参数由 `sched.OptimizeArgv` 生成，设置写入任务目录的 `workbench.json` 并以 `--workbench-spec @<path>`（隐藏）传入；机器人生命周期日志默认开启，`--no-lifecycle`（隐藏）关闭；订单生命周期用 `backtest --order-lifecycle`。`entry` 不读取这类环境变量。
 
 ### 5.4 外部服务
 - banbot 官网 token 接口 `https://www.banbot.site/api/banconn/token`（`rpc/telegram.go`），用于 Telegram 仪表盘模式。
@@ -794,7 +793,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - `web/dev` → `opt`（以子进程方式运行回测）、`orm/ormu`（任务、报告）、`config`、`data`（`RuntimeDeps`）。
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
 - `rpc` → `config`、`notify`、`banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
-- `llm` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `entry/inspect.go` 使用，`config` 不依赖 `llm`。
+- `web/agent/model` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `cli/tool/inspect.go` 使用，`config` 不依赖它。
 - 进程级状态与静态注册表（均为 `internal/registry`，重复注册报错、`MustRegister` 用于 init、需要时 `Unregister`）：`rpc` 的渠道注册表（`RegisterChannel`）与 webhook 客户端/企业微信凭据缓存（`GetOrCreate`）、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表与 `opt/search` 采样器/选择器、`entry` 的命令组（`extraGroups`）与 `factorLiveBindings`（`extraCommands` 是无键列表，仍由 `commandRegistryMu` 保护）。`entry` 的脚本主机状态（运行时依赖 `deps`、`allow_real_account`、预授权守卫及其锁）归 `scriptShared`，不再是包级变量；`scriptShared` 本身按数据目录进程内单例。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。
 
@@ -941,7 +940,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 - 前端 API 请求集中在 `src/lib/netio.ts`；路由对应关系见 `doc/help_ui.md`。
 
 ### 7.9 新增 LLM 提供方
-- 在 `createChatModelFromConfig`（`llm/model.go`）按 `api_type` 分支；非 OpenAI 兼容协议参考 `glm.go` 实现 `model.ToolCallingChatModel`。
+- 在 `createChatModelFromConfig`（`web/agent/model/model.go`）按 `api_type` 分支；非 OpenAI 兼容协议参考 `glm.go` 实现 `model.ToolCallingChatModel`。
 
 ### 7.10 易踩坑
 - 发布版本使用 `git tag`，先修改 `core/data.go` 的 `Version`。
