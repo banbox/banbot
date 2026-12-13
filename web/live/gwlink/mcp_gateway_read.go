@@ -23,13 +23,33 @@ import (
 
 const gatewayReadTimeout = 3 * time.Second
 
+// GatewayReadOption tunes one gateway read registration.
+type GatewayReadOption func(*gatewayReadOptions)
+
+type gatewayReadOptions struct{ timeout time.Duration }
+
+// WithReadTimeout replaces the node-side read deadline (3s by default). The deadline an upstream caller sends is
+// still honoured when it is earlier. Tests that read large result sets under -race use it so that the outcome
+// does not depend on machine load.
+func WithReadTimeout(d time.Duration) GatewayReadOption {
+	return func(o *gatewayReadOptions) {
+		if d > 0 {
+			o.timeout = d
+		}
+	}
+}
+
 // RegisterGatewayReadAPI mounts the dedicated gateway transport for one robot.
-func RegisterGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig) error {
-	return RegisterGatewayRead(router, deps, cfg, nil)
+func RegisterGatewayReadAPI(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig, opts ...GatewayReadOption) error {
+	return RegisterGatewayRead(router, deps, cfg, nil, opts...)
 }
 
 // RegisterGatewayRead is RegisterGatewayReadAPI with the dashboard market feed of the API server.
-func RegisterGatewayRead(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig, market *common.DashboardMarket) error {
+func RegisterGatewayRead(router fiber.Router, deps *biz.RuntimeDeps, cfg config.GatewayReadConfig, market *common.DashboardMarket, opts ...GatewayReadOption) error {
+	options := gatewayReadOptions{timeout: gatewayReadTimeout}
+	for _, opt := range opts {
+		opt(&options)
+	}
 	if deps == nil || !gateway.ValidIdentity(deps.DefaultAccount) {
 		return errors.New("gateway reads require a bound runtime account")
 	}
@@ -113,7 +133,7 @@ func RegisterGatewayRead(router fiber.Router, deps *biz.RuntimeDeps, cfg config.
 				return gatewayReadError(c, fiber.StatusTooManyRequests, "rate_limit", "node is busy")
 			}
 			dataAt := time.Now().UTC()
-			deadline := dataAt.Add(gatewayReadTimeout)
+			deadline := dataAt.Add(options.timeout)
 			if values := headers.PeekAll(gateway.DeadlineHeader); len(values) != 0 {
 				upstream, parseErr := time.Parse(time.RFC3339Nano, string(values[0]))
 				if len(values) != 1 || parseErr != nil {

@@ -253,7 +253,7 @@ func TestGatewayPerformanceRowLimit(t *testing.T) {
 	addOrders(1, gateway.MaxPerformanceRows, "BTC")
 	addOrders(2, 1, "BTC")
 	app := fiber.New()
-	if err := gwlink.RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t)); err != nil {
+	if err := gwlink.RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t), gwlink.WithReadTimeout(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 
