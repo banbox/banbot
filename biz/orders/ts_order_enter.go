@@ -123,7 +123,7 @@ func (m *TSOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 	e.defaults = MakeRuntimeOrderConfig(m.Deps, m.Deps.DefaultAccount)
 	// Rejected in dry_run as in live: the owner trades one account leverage.
 	gate := EntryGate{RuntimeCfg: e.defaults}
-	if req.Leverage != 0 && req.Leverage != gate.accountLeverage() {
+	if req.Leverage != 0 && req.Leverage != gate.accountLeverage() && !m.committer().capabilities().LeverageChange {
 		return errors.New("biz: Hub leverage changes are unsupported")
 	}
 	if req.Leverage == 0 {

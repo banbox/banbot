@@ -52,4 +52,3 @@ func tsBridgeError(err error) *errs.Error {
 	}
 	return errs.New(core.ErrBadConfig, err)
 }
-

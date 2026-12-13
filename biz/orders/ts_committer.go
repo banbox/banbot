@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 // tsCommitter is the commit/transport semantics of a TSOrderMgr. Everything else of the manager (order
@@ -35,8 +36,20 @@ type tsCommitter interface {
 	now() time.Time
 	// archives reports that closed orders are offered to the order-history archive.
 	archives() bool
+	// capabilities are the mode-dependent rules of the manager that are not about durability.
+	capabilities() tsCapabilities
 	// release frees what the committer holds (the journal lock).
 	release()
+}
+
+// tsCapabilities names every behaviour a TSOrderMgr takes from its mode instead of branching on the mode. The
+// zero value is the live Hub rule set; a committer opts into another rule by setting a field.
+type tsCapabilities struct {
+	// LeverageChange lets an entry request a leverage other than the account's; the Hub owner refuses it.
+	LeverageChange bool
+	// OrderChangedStates, when non-nil, restricts OdChgOrderChanged callbacks to these order states. nil reports
+	// every OrderState event of the lot (the live rule).
+	OrderChangedStates map[ledger.RealOrderState]bool
 }
 
 // journalCommitter is the live committer: an exclusive single-process journal file, written atomically and
@@ -108,9 +121,10 @@ func (c *journalCommitter) save(j *HubOrderJournal) error {
 	return err
 }
 
-func (c *journalCommitter) background() bool { return true }
-func (c *journalCommitter) now() time.Time   { return time.Now() }
-func (c *journalCommitter) archives() bool   { return true }
+func (c *journalCommitter) background() bool             { return true }
+func (c *journalCommitter) capabilities() tsCapabilities { return tsCapabilities{} }
+func (c *journalCommitter) now() time.Time               { return time.Now() }
+func (c *journalCommitter) archives() bool               { return true }
 func (c *journalCommitter) release() {
 	if c.lock != nil {
 		unlockHubJournal(c.lock)
@@ -129,7 +143,14 @@ func (c replayCommitter) save(*HubOrderJournal) error { return nil }
 func (c replayCommitter) background() bool            { return false }
 func (c replayCommitter) now() time.Time              { return time.UnixMilli(c.clock()) }
 func (c replayCommitter) archives() bool              { return false }
-func (c replayCommitter) release()                    {}
+
+func (c replayCommitter) capabilities() tsCapabilities {
+	// the replay reports an order change when the venue acknowledges, fills partly, cancels or rejects it
+	return tsCapabilities{OrderChangedStates: map[ledger.RealOrderState]bool{
+		ledger.OrderAcknowledged: true, ledger.OrderPartial: true, ledger.OrderCanceled: true, ledger.OrderRejected: true}}
+}
+
+func (c replayCommitter) release() {}
 
 // committer is the manager's committer. A manager assembled without NewTSOrderMgr (test fixtures) commits like a
 // live one, to the journal file named by its bridge config.

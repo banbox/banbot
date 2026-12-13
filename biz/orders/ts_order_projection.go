@@ -501,7 +501,7 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 	// An unfilled entry that ended is reported once, by its OdChgExitFill at
 	// the end of the page (as LocalOrderMgr does); its order-state events
 	// would only show a dead order.
-	if event.Kind == "OrderState" && !m.EntryEndedLocked(k, lot, 0) {
+	if event.Kind == "OrderState" && !m.EntryEndedLocked(k, lot, 0) && m.reportsOrderState(event) {
 		visible, e := m.viewLocked(lot, false)
 		if e != nil {
 			return nil, e
@@ -1038,4 +1038,17 @@ func timeSeriesEventLots(event exacct.CommittedEvent) (map[exacct.TimeSeriesLotK
 		}
 	}
 	return keys, nil
+}
+
+// reportsOrderState applies the committer's OrderChangedStates rule to an OrderState event.
+func (m *TSOrderMgr) reportsOrderState(event exacct.CommittedEvent) bool {
+	states := m.committer().capabilities().OrderChangedStates
+	if states == nil {
+		return true
+	}
+	var changed exacct.OrderStateEvent
+	if err := json.Unmarshal(event.Payload, &changed); err != nil {
+		return true
+	}
+	return states[changed.State]
 }
