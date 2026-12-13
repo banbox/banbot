@@ -41,7 +41,33 @@ type HubAccountReader struct {
 	// trust the cache". A changed stamp expires the cache before the TTL.
 	stamp   func() (v [2]int64, ok bool)
 	stampAt [2]int64
+	// nowFunc is the TTL clock: the owning runtime's clock, replaceable with SetClock. Nil means no clock, and
+	// then no read is cached.
 	nowFunc func() time.Time
+}
+
+// runtimeClock adapts the runtime clock (wall time in live, simulated time in a replay) to the TTL clock.
+func runtimeClock(deps *biz.RuntimeDeps) func() time.Time {
+	if deps.Clock == nil {
+		return nil
+	}
+	clock := deps.Clock
+	return func() time.Time { return time.UnixMilli(clock.TimeMS()) }
+}
+
+// SetClock replaces the clock that measures the cache TTL, so a cache hit or expiry does not depend on how fast
+// the caller runs.
+func (r *HubAccountReader) SetClock(now func() time.Time) {
+	r.mu.Lock()
+	r.nowFunc = now
+	r.mu.Unlock()
+}
+
+func (r *HubAccountReader) now() time.Time {
+	if r.nowFunc == nil {
+		return time.Time{}
+	}
+	return r.nowFunc()
 }
 
 // BindHubAccountReader registers a read-only Hub account binding for a runtime
@@ -73,7 +99,7 @@ func bindHubAccountReader(deps *biz.RuntimeDeps, client exacct.HubPort, account 
 	if deps.ExecKind() != biz.ExecLocal {
 		return nil, nil, errors.New("biz: runtime already has an execution account binding")
 	}
-	reader := &HubAccountReader{client: client, account: account, bridge: &biz.SharedOrderBridgeConfig{Risk: risk}, nowFunc: time.Now}
+	reader := &HubAccountReader{client: client, account: account, bridge: &biz.SharedOrderBridgeConfig{Risk: risk}, nowFunc: runtimeClock(deps)}
 	if !biz.SlotOf[HubAccountReader](deps.Trading).CompareAndSwap(nil, reader) {
 		return nil, nil, errors.New("biz: hub account reader already bound")
 	}
@@ -113,11 +139,11 @@ func (r *HubAccountReader) Read(deps *biz.RuntimeDeps) strat.AccountMetrics {
 	if r.stamp != nil {
 		cur, trusted = r.stamp()
 	}
-	if trusted && !r.at.IsZero() && r.nowFunc().Sub(r.at) < hubAccountReaderTTL && (r.stamp == nil || cur == r.stampAt) {
+	if trusted && !r.at.IsZero() && r.now().Sub(r.at) < hubAccountReaderTTL && (r.stamp == nil || cur == r.stampAt) {
 		return r.cached
 	}
 	r.cached = r.fetch(deps)
-	r.at, r.stampAt = r.nowFunc(), cur
+	r.at, r.stampAt = r.now(), cur
 	if !trusted {
 		r.at = time.Time{} // never serve a read taken while a command was in flight
 	}
@@ -126,9 +152,9 @@ func (r *HubAccountReader) Read(deps *biz.RuntimeDeps) strat.AccountMetrics {
 
 func (r *HubAccountReader) fetch(deps *biz.RuntimeDeps) strat.AccountMetrics {
 	r.calls++
-	parent := context.Background()
-	if deps.Core != nil && deps.Core.Context() != nil {
-		parent = deps.Core.Context()
+	parent := deps.Core.Context()
+	if parent == nil {
+		return strat.AccountMetrics{} // no runtime to own the request
 	}
 	ctx, cancel := context.WithTimeout(parent, hubAccountReaderTimeout)
 	defer cancel()
@@ -170,7 +196,7 @@ func HubTSAccountReader(deps *biz.RuntimeDeps) *HubAccountReader {
 		return nil
 	}
 	build := func() *HubAccountReader {
-		return &HubAccountReader{client: cfg.Client, account: cfg.Account, bridge: &cfg.Bridge, nowFunc: time.Now,
+		return &HubAccountReader{client: cfg.Client, account: cfg.Account, bridge: &cfg.Bridge, nowFunc: runtimeClock(deps),
 			stamp: func() ([2]int64, bool) { return hubOrderStamp(deps.Trading) }}
 	}
 	if deps.Trading == nil {

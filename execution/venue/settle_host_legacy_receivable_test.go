@@ -108,7 +108,7 @@ func TestSettleHostLegacyReceivableCorpFailureHoldsTheTick(t *testing.T) {
 	r.bar(h, "2024-03-08 11:00", 9.5)
 	fail := errors.New("corp store unavailable")
 	h = r.legacyHost(failingCorp{err: fail})
-	if err := h.ObserveBar("600000", r.at("2024-03-11 11:00"), map[string]any{"close": 9.5}); !errors.Is(err, fail) {
+	if err := h.ObserveBar(t.Context(), "600000", r.at("2024-03-11 11:00"), map[string]any{"close": 9.5}); !errors.Is(err, fail) {
 		t.Fatalf("tick = %v, want the store failure", err)
 	}
 	if len(h.Health().Warnings) != 0 {

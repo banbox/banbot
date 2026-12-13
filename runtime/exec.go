@@ -297,7 +297,7 @@ func registerBridgeOnAccount(runtime *Runtime, account *exacct.SharedAccountBorr
 // driven by the runtime's simulated clock, closed with the runtime. The order manager built on it commits in memory
 // and sends inline (biz/orders ts_committer.go).
 func replayBridge(runtime *Runtime, account *exacct.SharedAccountBorrow, key ledger.AccountKey, bridge *biz.SharedOrderBridgeConfig) (*biz.HubOrderBridgeConfig, error) {
-	replay, err := hubpkg.NewReplayHub(context.Background(), account.Service(), runtime.Clock.TimeMS)
+	replay, err := hubpkg.NewReplayHub(runtime.Core.Context(), account.Service(), runtime.Clock.TimeMS)
 	if err != nil {
 		return nil, err
 	}

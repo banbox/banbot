@@ -72,7 +72,7 @@ func (r *restartRig) host() *SettleHost {
 
 func (r *restartRig) bar(h *SettleHost, at string, close float64) {
 	r.t.Helper()
-	if err := h.ObserveBar("600000", r.at(at), map[string]any{"close": close}); err != nil {
+	if err := h.ObserveBar(r.t.Context(), "600000", r.at(at), map[string]any{"close": close}); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -247,7 +247,7 @@ func TestSettleHostSourceFailureHoldsTheTick(t *testing.T) {
 		}
 		return r.a.store.SettleState(context.Background())
 	})
-	if err := h.ObserveBar("600000", r.at("2024-03-04 11:00"), map[string]any{"close": 10.0}); !errors.Is(err, fail) {
+	if err := h.ObserveBar(t.Context(), "600000", r.at("2024-03-04 11:00"), map[string]any{"close": 10.0}); !errors.Is(err, fail) {
 		t.Fatalf("first tick error = %v, want the source failure", err)
 	}
 	if got := r.applied[string(ledger.EventRollDay)]; got != 0 {

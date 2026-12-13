@@ -45,7 +45,7 @@ type SettleUnit struct {
 // MarketStateSink receives the per-instrument market state (price band, status, session) a paper venue matches
 // against. *venue.PaperAdapter implements it; a real venue has none (nil).
 type MarketStateSink interface {
-	SetMarketState(instrument string, state ledger.MarketState) error
+	SetMarketState(ctx context.Context, instrument string, state ledger.MarketState) error
 }
 
 // Emitter exposes the settlement emitter for diagnostics and tests.
@@ -252,8 +252,8 @@ func (h *SettleHost) ObserveFunding(symbol string, atMS int64, rate, mark float6
 
 // ObserveBar feeds one closed bar row of a venue symbol: the settlement and last prices for the emitter, and for
 // a paper venue the day's price band (limit_up / limit_down columns), the instrument status column and the
-// calendar session at the bar's end. Events due at the bar's end are then applied.
-func (h *SettleHost) ObserveBar(symbol string, endMS int64, values map[string]any) error {
+// calendar session at the bar's end (set under ctx). Events due at the bar's end are then applied.
+func (h *SettleHost) ObserveBar(ctx context.Context, symbol string, endMS int64, values map[string]any) error {
 	h.mu.Lock()
 	id, ok := h.symbols[symbol]
 	if !ok {
@@ -273,7 +273,7 @@ func (h *SettleHost) ObserveBar(symbol string, endMS int64, values map[string]an
 		if status, isText := values["status"].(string); isText {
 			state.Status = status
 		}
-		if err := paper.SetMarketState(id, state.SessionState(cal, endMS)); err != nil {
+		if err := paper.SetMarketState(ctx, id, state.SessionState(cal, endMS)); err != nil {
 			return err
 		}
 	}

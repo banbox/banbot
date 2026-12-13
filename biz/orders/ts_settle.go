@@ -154,7 +154,7 @@ func (m *TSOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
 	if exs == nil || exs.Symbol == "" {
 		return nil
 	}
-	err := host.ObserveBar(exs.Symbol, evt.EndMS, evt.Values)
+	err := host.ObserveBar(m.Ctx, exs.Symbol, evt.EndMS, evt.Values)
 	if err != nil && !m.Config.LocalAccount && host.Health().Degraded {
 		return nil
 	}

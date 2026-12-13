@@ -100,15 +100,9 @@ func (a *PaperAdapter) SetCalendars(src ledger.CalendarSource) { a.cals.Set(src)
 // close-only one) is rejected; a fill that is outside the session, in a call auction or blocked by the
 // price band does not happen, and a limit order rests until a later quote under a state that allows it.
 // A market order that cannot fill now is rejected. Fills pay the rule set's itemised fees.
-// A durable paper venue journals the state like every other venue fact, so a replay matches identically.
-func (a *PaperAdapter) SetMarketState(instrument string, state ledger.MarketState) error {
-	// The settlement host feeds bar rows through ctx-less hub callbacks (SettleHost.ObserveBar), so this
-	// state change has no caller context to inherit; SetMarketStateContext is the ctx-carrying form.
-	return a.SetMarketStateContext(context.Background(), instrument, state)
-}
-
-// SetMarketStateContext is SetMarketState under the caller's ctx.
-func (a *PaperAdapter) SetMarketStateContext(ctx context.Context, instrument string, state ledger.MarketState) error {
+// A durable paper venue journals the state like every other venue fact, so a replay matches identically. It runs
+// under the caller's ctx.
+func (a *PaperAdapter) SetMarketState(ctx context.Context, instrument string, state ledger.MarketState) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	previous, had := a.market[instrument]

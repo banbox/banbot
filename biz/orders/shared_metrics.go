@@ -1,8 +1,6 @@
 package orders
 
 import (
-	"context"
-
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/execution/account"
 	exacct "github.com/banbox/banbot/execution/account"
@@ -26,7 +24,7 @@ func ReadSharedAccountMetrics(deps *biz.RuntimeDeps) strat.AccountMetrics {
 	}
 	err := deps.SharedExecution.WithState(func(sa *account.SharedAccount) error {
 		var snapErr error
-		snapshot, snapErr = sa.Records().Snapshot(context.Background())
+		snapshot, snapErr = sa.Records().Snapshot(deps.SharedExecution.Context())
 		if snapErr != nil {
 			return snapErr
 		}

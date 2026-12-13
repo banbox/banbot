@@ -379,6 +379,29 @@ func (o *SimBroker) peekProtectionMatch(od *ormo.InOutOrder, bar *orm.SeriesOHLC
 	return fill, true
 }
 
+const (
+	actTrigger = 1
+	actPending = 2
+	actOCO     = 3
+)
+
+// barActionItem is one fill planned for the bar being matched; the plan is sorted by fill position before it runs.
+type barActionItem struct {
+	kind          int
+	origIdx       int
+	od            *ormo.InOutOrder
+	exOrder       *ormo.ExOrder
+	matchTf       string
+	odTFSecs      int
+	price         float64
+	fillMS        int64
+	fillBarRate   float64
+	stopTriggered bool
+	ocoGroup      string
+}
+
+type ocoKey struct{ symbol, strategy, group string }
+
 func (o *SimBroker) FillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.DataSeries) (affectNum int,
 	newOrderCount int, resultErr *errs.Error) {
 	o.beginSimOrderMatch()
@@ -389,27 +412,25 @@ func (o *SimBroker) FillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.Da
 		newOrderCount = o.endSimOrderMatch()
 	}()
 	bar := seriesOHLCVCompat(evt)
-	const (
-		actTrigger = 1
-		actPending = 2
-		actOCO     = 3
-	)
-	type barActionItem struct {
-		kind          int
-		origIdx       int
-		od            *ormo.InOutOrder
-		exOrder       *ormo.ExOrder
-		matchTf       string
-		odTFSecs      int
-		price         float64
-		fillMS        int64
-		fillBarRate   float64
-		stopTriggered bool
-		ocoGroup      string
-	}
-	type ocoKey struct{ symbol, strategy, group string }
 	var actionsBuf [4]barActionItem
-	actions := actionsBuf[:0]
+	actions := o.planBarActions(actionsBuf[:0], orders, evt, bar)
+	if evt != nil && len(actions) > 1 && !preserveFrozenReplayExecutionOrder(o.ExecutionDeps()) {
+		sortBarActions(actions)
+	}
+	for i := range actions {
+		filled, err := o.runBarAction(&actions[i], orders, evt, bar)
+		if err != nil {
+			return 0, 0, err
+		}
+		affectNum += filled
+	}
+	o.expireStaleLimitEntries(orders)
+	return affectNum, 0, nil
+}
+
+// planBarActions appends the fills of the bar to actions: protections that hit, OCO groups and pending orders
+// that match. Orders that do not match are left as they are (a refused entry is rejected here).
+func (o *SimBroker) planBarActions(actions []barActionItem, orders []*ormo.InOutOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV) []barActionItem {
 	var handledBuf [2]ocoKey
 	handledOCO := handledBuf[:0]
 	for origIdx, od := range orders {
@@ -423,16 +444,7 @@ func (o *SimBroker) FillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.Da
 		exOrder := getPendingSub(od)
 		if exOrder == nil {
 			if od.ExitTag == "" && evt != nil {
-				if pFill, hit := o.peekProtectionMatch(od, bar, matchTf); hit {
-					sortMS := pFill.TimeMS
-					if !pFill.Ready {
-						sortMS = bar.Time
-					}
-					actions = append(actions, barActionItem{
-						kind: actTrigger, origIdx: origIdx, od: od, matchTf: matchTf,
-						fillMS: sortMS, fillBarRate: pFill.Rate,
-					})
-				}
+				actions = o.planProtectionAction(actions, od, origIdx, bar, matchTf)
 			}
 			continue
 		}
@@ -446,121 +458,154 @@ func (o *SimBroker) FillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.Da
 				continue
 			}
 			handledOCO = append(handledOCO, key)
-			odTFSecs := utils.TFToSecs(matchTf)
-			odType := o.orderType()
-			if exOrder.OrderType != "" {
-				odType = exOrder.OrderType
-			}
-			pFill, _, _ := o.matchPending(od, evt, bar, sim.OHLCOrder{
-				OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
-				Enter: true, Short: od.Short, Price: exOrder.Price,
-				Stop: od.Stop, CreateAt: exOrder.CreateAt,
-			}, odTFSecs)
-			actions = append(actions, barActionItem{
-				kind: actOCO, origIdx: origIdx, od: od, ocoGroup: od.OCOGroup,
-				matchTf: matchTf, fillMS: pFill.TimeMS, fillBarRate: pFill.Rate,
-			})
+			actions = o.planOCOAction(actions, od, origIdx, exOrder, evt, bar, matchTf)
 			continue
 		}
-		odType := o.orderType()
-		if exOrder.OrderType != "" {
-			odType = exOrder.OrderType
-		}
-		price := exOrder.Price
-		odTFSecs := utils.TFToSecs(matchTf)
-		fillMS := exOrder.CreateAt + int64(o.backtestNetCost()*1000)
-		var fillBarRate float64
-		var stopTriggered bool
-		if evt == nil {
-			if o.IsBacktest() {
-				price = o.lastBarPrice(int32(od.Sid))
-			} else {
-				price = o.priceSafeExp(int32(od.Sid), "", marketstate.Day10MSecs)
-			}
-			if price < 0 && !nonFiniteFillPrice(price) {
-				continue
-			}
+		actions = o.planPendingAction(actions, od, origIdx, exOrder, evt, bar, matchTf)
+	}
+	return actions
+}
+
+// The plan* helpers append to the plan themselves: returning the 120-byte item per order would cost a copy on
+// the (common) no-fill path of every order and bar.
+func (o *SimBroker) planProtectionAction(actions []barActionItem, od *ormo.InOutOrder, origIdx int, bar *orm.SeriesOHLCV, matchTf string) []barActionItem {
+	pFill, hit := o.peekProtectionMatch(od, bar, matchTf)
+	if !hit {
+		return actions
+	}
+	sortMS := pFill.TimeMS
+	if !pFill.Ready {
+		sortMS = bar.Time
+	}
+	return append(actions, barActionItem{
+		kind: actTrigger, origIdx: origIdx, od: od, matchTf: matchTf,
+		fillMS: sortMS, fillBarRate: pFill.Rate,
+	})
+}
+
+func (o *SimBroker) planOCOAction(actions []barActionItem, od *ormo.InOutOrder, origIdx int, exOrder *ormo.ExOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV, matchTf string) []barActionItem {
+	odTFSecs := utils.TFToSecs(matchTf)
+	odType := o.orderType()
+	if exOrder.OrderType != "" {
+		odType = exOrder.OrderType
+	}
+	pFill, _, _ := o.matchPending(od, evt, bar, sim.OHLCOrder{
+		OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
+		Enter: true, Short: od.Short, Price: exOrder.Price,
+		Stop: od.Stop, CreateAt: exOrder.CreateAt,
+	}, odTFSecs)
+	return append(actions, barActionItem{
+		kind: actOCO, origIdx: origIdx, od: od, ocoGroup: od.OCOGroup,
+		matchTf: matchTf, fillMS: pFill.TimeMS, fillBarRate: pFill.Rate,
+	})
+}
+
+func (o *SimBroker) planPendingAction(actions []barActionItem, od *ormo.InOutOrder, origIdx int, exOrder *ormo.ExOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV, matchTf string) []barActionItem {
+	odType := o.orderType()
+	if exOrder.OrderType != "" {
+		odType = exOrder.OrderType
+	}
+	price := exOrder.Price
+	odTFSecs := utils.TFToSecs(matchTf)
+	fillMS := exOrder.CreateAt + int64(o.backtestNetCost()*1000)
+	var fillBarRate float64
+	var stopTriggered bool
+	if evt == nil {
+		if o.IsBacktest() {
+			price = o.lastBarPrice(int32(od.Sid))
 		} else {
-			fill, matched, refused := o.matchPending(od, evt, bar, sim.OHLCOrder{
-				OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
-				Enter: exOrder.Enter, Short: od.Short, Price: exOrder.Price,
-				Stop: od.Stop, CreateAt: exOrder.CreateAt,
-			}, odTFSecs)
-			if !matched {
-				if fill.StopTriggered {
-					od.Stop = 0
-				}
-				if refused != "" && exOrder.Enter {
-					// the instrument cannot take the order at all (suspended, close-only): it is rejected
-					o.rejectEntry(od, refused, o.priceNow())
-				}
-				continue
-			}
-			price, fillMS, fillBarRate = fill.Price, fill.TimeMS, fill.Rate
-			stopTriggered = fill.StopTriggered
+			price = o.priceSafeExp(int32(od.Sid), "", marketstate.Day10MSecs)
 		}
-		actions = append(actions, barActionItem{
-			kind: actPending, origIdx: origIdx, od: od, exOrder: exOrder, matchTf: matchTf,
-			odTFSecs: odTFSecs, price: price, fillMS: fillMS, fillBarRate: fillBarRate, stopTriggered: stopTriggered,
-		})
-	}
-	if evt != nil && len(actions) > 1 && !preserveFrozenReplayExecutionOrder(o.ExecutionDeps()) {
-		slices.SortStableFunc(actions, func(a, b barActionItem) int {
-			if math.Abs(a.fillBarRate-b.fillBarRate) > 1e-12 {
-				return cmp.Compare(a.fillBarRate, b.fillBarRate)
-			}
-			if a.fillMS != b.fillMS {
-				return cmp.Compare(a.fillMS, b.fillMS)
-			}
-			return cmp.Compare(a.origIdx, b.origIdx)
-		})
-	}
-	for _, act := range actions {
-		od := act.od
-		if od == nil || od.Status >= ormo.InOutStatusFullExit {
-			continue
+		if price < 0 && !nonFiniteFillPrice(price) {
+			return actions
 		}
-		switch act.kind {
-		case actTrigger:
-			if od.ExitTag == "" && getPendingSub(od) == nil {
-				if err := o.TryFillTriggers(od, bar, act.matchTf, 0); err != nil {
-					return 0, 0, err
-				}
-			}
-		case actOCO:
-			filled, err := o.matchOCOPendingGroup(orders, od.Symbol, od.Strategy, act.ocoGroup, evt, bar, evt.TimeFrame)
-			if err != nil {
-				return 0, 0, err
-			}
-			affectNum += filled
-		case actPending:
-			if getPendingSub(od) != act.exOrder {
-				continue
-			}
-			if act.stopTriggered {
-				if err := validatePendingFillPrice(od.Symbol, act.price, act.fillMS, bar, act.fillBarRate); err != nil {
-					return 0, 0, err
-				}
+	} else {
+		fill, matched, refused := o.matchPending(od, evt, bar, sim.OHLCOrder{
+			OrderType: odType, IsBuy: exOrder.Side == banexg.OdSideBuy,
+			Enter: exOrder.Enter, Short: od.Short, Price: exOrder.Price,
+			Stop: od.Stop, CreateAt: exOrder.CreateAt,
+		}, odTFSecs)
+		if !matched {
+			if fill.StopTriggered {
 				od.Stop = 0
 			}
-			var err *errs.Error
-			if act.exOrder.Enter {
-				err = o.fillPendingEnterWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
-				if err == nil && evt != nil {
-					// 入场后可能立刻触发止损/止盈
-					err = o.TryFillTriggers(od, bar, act.matchTf, act.fillBarRate)
-				}
-			} else {
-				err = o.fillPendingExitWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
+			if refused != "" && exOrder.Enter {
+				// the instrument cannot take the order at all (suspended, close-only): it is rejected
+				o.rejectEntry(od, refused, o.priceNow())
 			}
-			if err != nil {
-				return 0, 0, err
-			}
-			affectNum += 1
+			return actions
 		}
+		price, fillMS, fillBarRate = fill.Price, fill.TimeMS, fill.Rate
+		stopTriggered = fill.StopTriggered
 	}
-	// Forced liquidation of limit entry orders that have not been executed within a timeout period
-	// 强制平仓超时未成交的限价入场单
+	return append(actions, barActionItem{
+		kind: actPending, origIdx: origIdx, od: od, exOrder: exOrder, matchTf: matchTf,
+		odTFSecs: odTFSecs, price: price, fillMS: fillMS, fillBarRate: fillBarRate, stopTriggered: stopTriggered,
+	})
+}
+
+// sortBarActions orders the plan by position inside the bar, ties by fill time and then by input order.
+func sortBarActions(actions []barActionItem) {
+	slices.SortStableFunc(actions, func(a, b barActionItem) int {
+		if math.Abs(a.fillBarRate-b.fillBarRate) > 1e-12 {
+			return cmp.Compare(a.fillBarRate, b.fillBarRate)
+		}
+		if a.fillMS != b.fillMS {
+			return cmp.Compare(a.fillMS, b.fillMS)
+		}
+		return cmp.Compare(a.origIdx, b.origIdx)
+	})
+}
+
+// runBarAction executes one planned fill and returns the number of orders it affected.
+func (o *SimBroker) runBarAction(act *barActionItem, orders []*ormo.InOutOrder, evt *orm.DataSeries, bar *orm.SeriesOHLCV) (int, *errs.Error) {
+	od := act.od
+	if od == nil || od.Status >= ormo.InOutStatusFullExit {
+		return 0, nil
+	}
+	switch act.kind {
+	case actTrigger:
+		if od.ExitTag == "" && getPendingSub(od) == nil {
+			return 0, o.TryFillTriggers(od, bar, act.matchTf, 0)
+		}
+	case actOCO:
+		return o.matchOCOPendingGroup(orders, od.Symbol, od.Strategy, act.ocoGroup, evt, bar, evt.TimeFrame)
+	case actPending:
+		return o.runPendingAction(act, evt, bar)
+	}
+	return 0, nil
+}
+
+func (o *SimBroker) runPendingAction(act *barActionItem, evt *orm.DataSeries, bar *orm.SeriesOHLCV) (int, *errs.Error) {
+	od := act.od
+	if getPendingSub(od) != act.exOrder {
+		return 0, nil
+	}
+	if act.stopTriggered {
+		if err := validatePendingFillPrice(od.Symbol, act.price, act.fillMS, bar, act.fillBarRate); err != nil {
+			return 0, err
+		}
+		od.Stop = 0
+	}
+	var err *errs.Error
+	if act.exOrder.Enter {
+		err = o.fillPendingEnterWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
+		if err == nil && evt != nil {
+			// 入场后可能立刻触发止损/止盈
+			err = o.TryFillTriggers(od, bar, act.matchTf, act.fillBarRate)
+		}
+	} else {
+		err = o.fillPendingExitWithBar(od, act.price, act.fillMS, bar, act.fillBarRate)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return 1, nil
+}
+
+// expireStaleLimitEntries force-exits limit entry orders that have not been executed within their timeout.
+// 强制平仓超时未成交的限价入场单
+func (o *SimBroker) expireStaleLimitEntries(orders []*ormo.InOutOrder) {
 	curMS := o.priceNow()
 	for _, od := range orders {
 		if od.Status > ormo.InOutStatusInit || od.Enter.Price == 0 ||
@@ -578,7 +623,6 @@ func (o *SimBroker) FillPendingOrdersPass(orders []*ormo.InOutOrder, evt *orm.Da
 			}
 		}
 	}
-	return affectNum, 0, nil
 }
 
 func StopEntryTriggeredWith(isBuy bool, trigger, low, high float64, legacyIntrabar bool) bool {
@@ -946,6 +990,16 @@ func (o *SimBroker) fillPendingExitWithBar(od *ormo.InOutOrder, price float64, f
 	return nil
 }
 
+// triggerScan is the part of the matching bar that TryFillTriggers still has to match. curStartRate is the
+// position of curBar's open inside origBar: without the legacy intrabar path the remainder of the bar is matched,
+// and the profile reports rates relative to that remainder.
+type triggerScan struct {
+	origBar, curBar                              *orm.SeriesOHLCV
+	tfSecs                                       float64
+	tfMSecs                                      int64
+	curAfterRate, origProgressRate, curStartRate float64
+}
+
 // tryFillTriggers matches the protections of od on the part of bar after afterRate. bar is always the complete
 // matching bar; fill times and rates are reported relative to it.
 func (o *SimBroker) TryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, tf string,
@@ -955,187 +1009,184 @@ func (o *SimBroker) TryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, t
 		return nil
 	}
 	tfSecs := float64(utils.TFToSecs(tf))
-	tfMSecs := int64(tfSecs * 1000)
-	origBar := bar
-	curBar := bar
-	curAfterRate := afterRate
-	origProgressRate := afterRate
-	// curStartRate is the position of curBar's open inside origBar. Without the legacy intrabar path the remainder
-	// of the bar is matched, and the profile reports rates relative to that remainder.
-	curStartRate := 0.0
-	if !o.LegacyIntrabarEnabled() && afterRate > 0 {
-		curBar = o.CutSeriesFromRate(origBar, tfMSecs, afterRate)
-		curStartRate, curAfterRate = afterRate, 0
+	sc := triggerScan{
+		origBar: bar, curBar: bar, tfSecs: tfSecs, tfMSecs: int64(tfSecs * 1000),
+		curAfterRate: afterRate, origProgressRate: afterRate,
 	}
-
+	if !o.LegacyIntrabarEnabled() && afterRate > 0 {
+		sc.curBar = o.CutSeriesFromRate(bar, sc.tfMSecs, afterRate)
+		sc.curStartRate, sc.curAfterRate = afterRate, 0
+	}
 	for step := 0; step < 32 && od != nil && od.Status < ormo.InOutStatusFullExit && od.ExitTag == ""; step++ {
-		sl := od.GetStopLoss()
-		rungIdx, rung, cutFrac := od.NextTakeProfitRung()
-		var tp *ormo.TriggerState
-		var tpView *sim.OHLCProtection
-		if rung != nil {
-			tpView = &sim.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
-		} else {
-			tp = od.GetTakeProfit()
-			tpView = ohlcProtectionView(tp)
-		}
-		if sl == nil && tpView == nil {
-			return nil
-		}
-		profile := o.ohlcProfile()
-		fill := profile.MatchProtection(
-			curBar, od.Short, ohlcProtectionView(sl), tpView, curAfterRate,
-			tfSecs, o.priceNow())
-		if fill.Ready && curStartRate > 0 {
-			nowMS := o.priceNow()
-			fill.Rate = curStartRate + (1-curStartRate)*fill.Rate
-			fill.TimeMS = profile.ProtectionTime(origBar, tfSecs, nowMS, fill.Rate)
-		}
-		if fill.Ready && od.Enter != nil && od.Enter.UpdateAt > fill.TimeMS {
-			// Entry times are truncated to seconds: a protection never fills before the entry it protects.
-			fill.TimeMS = od.Enter.UpdateAt
-		}
-		if sl != nil {
-			sl.Hit = fill.HitSL
-		}
-		if rung == nil && tp != nil {
-			tp.Hit = fill.HitTP
-		}
-		hitSL, hitTP := fill.HitSL, fill.HitTP
-		if !hitSL && !hitTP {
-			return nil
-		}
-		od.DirtyInfo = true
-		if !fill.Ready {
-			return nil
-		}
-		if !o.exitFillAllowed(od, fill.Price) {
-			// the market or the ledger cannot take the exit now: the protection stays armed
-			if sl != nil {
-				sl.Hit = false
-			}
-			if rung == nil && tp != nil {
-				tp.Hit = false
-			}
-			return nil
-		}
-		if !hitSL && rung != nil {
-			// Multi-stage take-profit ladder rung hit.
-			exitTag := rung.Tag
-			if exitTag == "" {
-				exitTag = core.ExitTagTakeProfit
-			}
-			moveBE := rung.MoveSLToBreakeven
-			od.CompleteTakeProfitRung(rungIdx)
-			isPartial := cutFrac > 0 && cutFrac < 0.99 && od.Enter != nil && od.Enter.Amount*(1-cutFrac) > core.AmtDust
-			var part *ormo.InOutOrder
-			if isPartial {
-				if part = o.CutOrder(od, cutFrac, 0); part == nil {
-					// the rung's share is below what the instrument can trade: the rung is done without a fill
-					if moveBE {
-						od.TightenSLToBreakeven(0)
-					}
-					continue
-				}
-				isPartial = part != od
-			}
-			if isPartial {
-				clearSplitPartProtections(part)
-				if moveBE {
-					od.TightenSLToBreakeven(0)
-				}
-				if err := od.Save(o.ctx()); err != nil {
-					o.Logger().Error("save cutPart parent order fail", zap.String("key", od.Key()), zap.Error(err))
-				}
-				err := o.LocalExit(part, fill.TimeMS, exitTag, fill.Price, "", fill.OrderType)
-				if err != nil && part.Exit == nil {
-					return err
-				}
-				_ = o.finishOrder(part)
-				o.withSimFillContext(part, fill.Price, fill.TimeMS, origBar, fill.Rate, func() {
-					o.CallBack(part, false)
-					o.fireOdChange(part, strat.OdChgExitFill)
-				})
-				if err != nil {
-					return err
-				}
-				if o.LegacyIntrabarEnabled() {
-					curAfterRate = fill.Rate
-				} else {
-					origProgressRate = profile.MarketRate(origBar, fill.TriggerPrice, od.Short, true, origProgressRate)
-					curBar = o.CutSeriesFromRate(origBar, tfMSecs, origProgressRate)
-					curStartRate, curAfterRate = origProgressRate, 0
-				}
-				continue
-			}
-			err := o.LocalExit(od, fill.TimeMS, exitTag, fill.Price, "", fill.OrderType)
-			if err != nil && od.Exit == nil {
-				return err
-			}
-			_ = o.finishOrder(od)
-			o.withSimFillContext(od, fill.Price, fill.TimeMS, origBar, fill.Rate, func() {
-				o.CallBack(od, false)
-				o.fireOdChange(od, strat.OdChgExitFill)
-			})
+		if done, err := o.triggerStep(od, &sc); done {
 			return err
 		}
-
-		var amtRate float64
-		var exitTag string
-		if hitSL {
-			amtRate = sl.Rate
-			if sl.Tag != "" {
-				exitTag = sl.Tag
-			} else {
-				exitTag = core.ExitTagStopLoss
-				if o.stopExitIsGain(od, fill.CandidatePrice) {
-					exitTag = core.ExitTagSLTake
-				}
-			}
-		} else {
-			amtRate = tp.Rate
-			if tp.Tag != "" {
-				exitTag = tp.Tag
-			} else {
-				exitTag = core.ExitTagTakeProfit
-			}
-		}
-		targetOd := od
-		var part *ormo.InOutOrder
-		if amtRate > 0 && amtRate <= 0.99 {
-			part = o.CutOrder(od, amtRate, 0)
-		}
-		if part != nil && part != od {
-			// Partial withdrawal
-			// 部分退出
-			clearSplitPartProtections(part)
-			if sl != nil && sl.Hit {
-				_ = od.SetStopLoss(nil)
-			} else {
-				_ = od.SetTakeProfit(nil)
-			}
-			err := od.Save(o.ctx())
-			if err != nil {
-				o.Logger().Error("save cutPart parent order fail", zap.String("key", od.Key()), zap.Error(err))
-			}
-			targetOd = part
-		}
-		if hitSL && hitTP {
-			targetOd.SetInfo(ormo.OdInfoSLTP, "yes")
-		}
-		err := o.LocalExit(targetOd, fill.TimeMS, exitTag, fill.Price, "", fill.OrderType)
-		if err != nil && targetOd.Exit == nil {
-			// localExit failed before the exit leg was built; continuing would panic on od.Exit
-			return err
-		}
-		_ = o.finishOrder(targetOd)
-		o.withSimFillContext(targetOd, fill.Price, fill.TimeMS, origBar, fill.Rate, func() {
-			o.CallBack(targetOd, false)
-			o.fireOdChange(targetOd, strat.OdChgExitFill)
-		})
-		return err
 	}
 	return nil
+}
+
+// triggerStep matches the protections once. done=false means a ladder rung filled and matching goes on with the
+// rest of the bar; otherwise err is the result of TryFillTriggers.
+func (o *SimBroker) triggerStep(od *ormo.InOutOrder, sc *triggerScan) (done bool, err *errs.Error) {
+	sl := od.GetStopLoss()
+	rungIdx, rung, cutFrac := od.NextTakeProfitRung()
+	var tp *ormo.TriggerState
+	var tpView *sim.OHLCProtection
+	if rung != nil {
+		tpView = &sim.OHLCProtection{Price: rung.Price, Limit: rung.Limit}
+	} else {
+		tp = od.GetTakeProfit()
+		tpView = ohlcProtectionView(tp)
+	}
+	if sl == nil && tpView == nil {
+		return true, nil
+	}
+	profile := o.ohlcProfile()
+	fill := profile.MatchProtection(
+		sc.curBar, od.Short, ohlcProtectionView(sl), tpView, sc.curAfterRate,
+		sc.tfSecs, o.priceNow())
+	if fill.Ready && sc.curStartRate > 0 {
+		fill.Rate = sc.curStartRate + (1-sc.curStartRate)*fill.Rate
+		fill.TimeMS = profile.ProtectionTime(sc.origBar, sc.tfSecs, o.priceNow(), fill.Rate)
+	}
+	if fill.Ready && od.Enter != nil && od.Enter.UpdateAt > fill.TimeMS {
+		// Entry times are truncated to seconds: a protection never fills before the entry it protects.
+		fill.TimeMS = od.Enter.UpdateAt
+	}
+	if sl != nil {
+		sl.Hit = fill.HitSL
+	}
+	if rung == nil && tp != nil {
+		tp.Hit = fill.HitTP
+	}
+	if !fill.HitSL && !fill.HitTP {
+		return true, nil
+	}
+	od.DirtyInfo = true
+	if !fill.Ready {
+		return true, nil
+	}
+	if !o.exitFillAllowed(od, fill.Price) {
+		// the market or the ledger cannot take the exit now: the protection stays armed
+		if sl != nil {
+			sl.Hit = false
+		}
+		if rung == nil && tp != nil {
+			tp.Hit = false
+		}
+		return true, nil
+	}
+	if !fill.HitSL && rung != nil {
+		return o.fillTakeProfitRung(od, sc, &fill, &profile, rungIdx, rung, cutFrac)
+	}
+	return true, o.fillProtection(od, sc, &fill, sl, tp)
+}
+
+// exitProtected exits order at the protection fill and reports it through the callbacks.
+func (o *SimBroker) exitProtected(target *ormo.InOutOrder, sc *triggerScan, fill *sim.OHLCProtectionFill, exitTag string) *errs.Error {
+	err := o.LocalExit(target, fill.TimeMS, exitTag, fill.Price, "", fill.OrderType)
+	if err != nil && target.Exit == nil {
+		// localExit failed before the exit leg was built; continuing would panic on od.Exit
+		return err
+	}
+	_ = o.finishOrder(target)
+	o.withSimFillContext(target, fill.Price, fill.TimeMS, sc.origBar, fill.Rate, func() {
+		o.CallBack(target, false)
+		o.fireOdChange(target, strat.OdChgExitFill)
+	})
+	return err
+}
+
+// fillTakeProfitRung fills a hit rung of the multi-stage take-profit ladder.
+func (o *SimBroker) fillTakeProfitRung(od *ormo.InOutOrder, sc *triggerScan, fill *sim.OHLCProtectionFill, profile *sim.OHLCProfile,
+	rungIdx int, rung *ormo.TPLadderRung, cutFrac float64) (bool, *errs.Error) {
+	exitTag := rung.Tag
+	if exitTag == "" {
+		exitTag = core.ExitTagTakeProfit
+	}
+	moveBE := rung.MoveSLToBreakeven
+	od.CompleteTakeProfitRung(rungIdx)
+	isPartial := cutFrac > 0 && cutFrac < 0.99 && od.Enter != nil && od.Enter.Amount*(1-cutFrac) > core.AmtDust
+	var part *ormo.InOutOrder
+	if isPartial {
+		if part = o.CutOrder(od, cutFrac, 0); part == nil {
+			// the rung's share is below what the instrument can trade: the rung is done without a fill
+			if moveBE {
+				od.TightenSLToBreakeven(0)
+			}
+			return false, nil
+		}
+		isPartial = part != od
+	}
+	if !isPartial {
+		return true, o.exitProtected(od, sc, fill, exitTag)
+	}
+	clearSplitPartProtections(part)
+	if moveBE {
+		od.TightenSLToBreakeven(0)
+	}
+	if err := od.Save(o.ctx()); err != nil {
+		o.Logger().Error("save cutPart parent order fail", zap.String("key", od.Key()), zap.Error(err))
+	}
+	if err := o.exitProtected(part, sc, fill, exitTag); err != nil {
+		return true, err
+	}
+	if o.LegacyIntrabarEnabled() {
+		sc.curAfterRate = fill.Rate
+	} else {
+		sc.origProgressRate = profile.MarketRate(sc.origBar, fill.TriggerPrice, od.Short, true, sc.origProgressRate)
+		sc.curBar = o.CutSeriesFromRate(sc.origBar, sc.tfMSecs, sc.origProgressRate)
+		sc.curStartRate, sc.curAfterRate = sc.origProgressRate, 0
+	}
+	return false, nil
+}
+
+// fillProtection fills a hit stop-loss or single take-profit, cutting a part off when its rate is partial.
+func (o *SimBroker) fillProtection(od *ormo.InOutOrder, sc *triggerScan, fill *sim.OHLCProtectionFill, sl, tp *ormo.TriggerState) *errs.Error {
+	hitSL := fill.HitSL
+	var amtRate float64
+	var exitTag string
+	if hitSL {
+		amtRate = sl.Rate
+		if sl.Tag != "" {
+			exitTag = sl.Tag
+		} else {
+			exitTag = core.ExitTagStopLoss
+			if o.stopExitIsGain(od, fill.CandidatePrice) {
+				exitTag = core.ExitTagSLTake
+			}
+		}
+	} else {
+		amtRate = tp.Rate
+		if tp.Tag != "" {
+			exitTag = tp.Tag
+		} else {
+			exitTag = core.ExitTagTakeProfit
+		}
+	}
+	targetOd := od
+	var part *ormo.InOutOrder
+	if amtRate > 0 && amtRate <= 0.99 {
+		part = o.CutOrder(od, amtRate, 0)
+	}
+	if part != nil && part != od {
+		// Partial withdrawal
+		// 部分退出
+		clearSplitPartProtections(part)
+		if sl != nil && sl.Hit {
+			_ = od.SetStopLoss(nil)
+		} else {
+			_ = od.SetTakeProfit(nil)
+		}
+		if err := od.Save(o.ctx()); err != nil {
+			o.Logger().Error("save cutPart parent order fail", zap.String("key", od.Key()), zap.Error(err))
+		}
+		targetOd = part
+	}
+	if hitSL && fill.HitTP {
+		targetOd.SetInfo(ormo.OdInfoSLTP, "yes")
+	}
+	return o.exitProtected(targetOd, sc, fill, exitTag)
 }
 
 func clearSplitPartProtections(part *ormo.InOutOrder) {

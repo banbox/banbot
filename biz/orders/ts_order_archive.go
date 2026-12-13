@@ -1,8 +1,6 @@
 package orders
 
 import (
-	"time"
-
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
@@ -32,10 +30,13 @@ func timeSeriesArchiveKey(account ledger.AccountKey, strategy ledger.StrategyID,
 }
 
 // orderArchiver writes closed projections and backs off after a failure so a
-// broken trades database is not retried on every projection poll.
+// broken trades database is not retried on every projection poll. The backoff is measured on the runtime clock
+// (wall time in live, simulated time in a replay).
 type orderArchiver struct {
-	retryAfter time.Time
+	retryAfterMS int64
 }
+
+const orderArchiveRetryMS = 30_000
 
 // archive is offered closed projections only. It reports whether nothing
 // remains to be done for od: it was written, already present, or is not
@@ -60,7 +61,7 @@ func (a *orderArchiver) archive(deps *biz.RuntimeDeps, od *ormo.InOutOrder, key 
 		return false
 	}
 	taskID := deps.Orders.GetTaskID(deps.DefaultAccount)
-	if taskID < 0 || time.Now().Before(a.retryAfter) {
+	if taskID < 0 || deps.Clock.TimeMS() < a.retryAfterMS {
 		return false
 	}
 	view := od.Clone()
@@ -70,7 +71,7 @@ func (a *orderArchiver) archive(deps *biz.RuntimeDeps, od *ormo.InOutOrder, key 
 		view.ProfitRate = view.Profit / notional
 	}
 	if _, err := deps.Orders.ArchiveOrder(deps.Context(), view, key); err != nil {
-		a.retryAfter = time.Now().Add(30 * time.Second)
+		a.retryAfterMS = deps.Clock.TimeMS() + orderArchiveRetryMS
 		deps.Logger().Warn("archive closed order failed; will retry", zap.String("key", key), zap.Error(err))
 		return false
 	}
