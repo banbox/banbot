@@ -136,7 +136,7 @@ func seriesTestPg(t *testing.T) (*ormStorage.Storage, int32) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cfg := &config.DatabaseConfig{Url: dsn, DbType: "timescale", AutoCreate: true, MaxPoolSize: 10}
+	cfg := &config.DatabaseConfig{Url: dsn, DbType: "timescale", AutoCreate: true, Migrate: true, MaxPoolSize: 10}
 	storage, err := ormStorage.OpenStorage(ctx, cfg, t.TempDir())
 	if err != nil {
 		t.Fatal(err)

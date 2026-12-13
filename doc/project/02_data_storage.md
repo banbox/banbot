@@ -67,6 +67,9 @@
 | kline_runtime.go | K 线运行时选项（回测/实盘/下载开关、时钟、StrictReplay） |
 | kline_insert_lock.go | K 线插入的文件锁（租约根在 `Storage.ProcessLockRoot()` 下）与等待完成 |
 | bar_schema.go | 由表族数据生成两端 DDL（`questBarTableDDL`、`pgBarTableDDL`、`pgBarHypertableSQL`），启动时建表（`ensureQuestBarTables`、`ensurePgBarTables`），`kline_*` → `bar_crypto_*` 迁移钩子（QuestDB version 8、PostgreSQL version 13） |
+| migration_steps.go | 迁移脚本的统一步骤模型：脚本解析成版本（`migrationVersion`），版本拆成单元（`migrationUnit`：一条 SQL 或该版本的 Go 钩子）；`Describe()` 给出静态分类（`StepInfo`：种类、表、是否破坏性）。两端执行器（PG `applyPgMigration`、QuestDB `applyQuestDBMigrations`）与计划都遍历同一份单元列表，计划因此与执行不会漂移。`splitPgStatements` 按 `$$`、引号与注释切分 PG 脚本；`legacyBarPairs` 是两端 `kline_*` → `bar_crypto_*` 钩子与计划共用的表名对 |
+| migration_plan.go | `Storage.PlanMigrations`：只读地列出 `EnsureSchema` 将执行的步骤（`MigrationPlan{schema_version, backend, current/target_version, pending_versions, steps, requires_migrate}`，`MigrationStep` 含 kind/tables/destructive/statement/affected_rows/requires_migrate），不执行、不写入；对破坏性步骤按 `tableProbe` 读行数（PG：`count(*)`；QuestDB：先等 WAL 应用完毕再数，超时或失败得到未知行数，按“有数据”处理）。钩子展开为实际存在的表的 RENAME/DROP 与 sranges 改写。`requireMigrateOptIn` 是 `EnsureSchema` 的破坏性步骤闸门 |
+| readonly.go | `ReadOnly()` 存储选项、`Storage.ReadOnly()`、`IsReadOnlySQL`（读语句判定，宁拒勿放）与 `SubQueries` 的写保护；`guard` 把只读存储的所有句柄（`NewQueries`/`WithTx`/`Conn`）包成带守卫的 `SubQueries` |
 | refseries_schema.go | 参考表建表步骤 `RefSchemaStep{Name, Quest, Pg}`：各组表以幂等 ensure 步骤在两端每次建库时执行（迁移与行情表之后），步骤由调用方经 `EnsureSchema` 传入 |
 | db.go | `Queries` 句柄（`DB`/`Store`/`SymbolSrc`/`Options`/`Exchange`）、`DBTX` 抽象、`WithTx`/`WithKlineRuntimeOptions`/`WithExchange` 绑定；不含领域方法，各领域方法在对应包的 `Store` 上 |
 | base.go | 连接池构造（`pgConnPoolForConfig`）、后端识别、QuestDB/PG 迁移入口（`RunQdbMigrations`/`runPgMigrations`）、分区修复、错误分类；市场加载 `LoadMarkets`（`MarketLoad` 显式传入配置/数据目录/Core）在 `orm/catalog/base.go` |
@@ -740,8 +743,15 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - `db_type`：`questdb` 或 `timescale`（别名 `timescaledb` / `postgres` / `postgresql` / `postgresql+timescale`）。未设置时按端口识别：8812 为 QuestDB，5432 为 PostgreSQL，其他端口探测。建议显式配置。
 - `url`：连接串，例如 `postgresql://banbot:...@127.0.0.1:5432/banbot?sslmode=disable`。
 - `max_pool_size`：默认 `max(40, NumCPU*4)`（`orm/storage/base.go`）。
-- `auto_create`：初始化/升级 banbot schema（不创建 PG 服务、账号或数据库）。
+- `auto_create`：初始化/升级 banbot schema（不创建 PG 服务、账号或数据库）。缺失即创建与增量步骤自动执行。
+- `migrate`（默认 false）：允许破坏性升级步骤（删除行、`DROP TABLE`、`TRUNCATE`、重命名数据）。`EnsureSchema` 先 `PlanMigrations`：待执行步骤中 `requires_migrate`（破坏性且触及行数，或行数未知）非空而 `migrate` 为 false 时，在执行任何语句之前返回 `orm.ErrMigrationRequired`；目标表不存在或为空的步骤（全新库）不拦截。测试夹具（`ormtest.RealDBConfig`、`testutil` 配置等）显式开启。CLI：`banbot tool db-migrate [--plan|--apply] --json`（`cli/tool/db_migrate.go`，输出 `schema_version` 1，golden 见 `cli/tool/testdata/db_migrate.golden.json`）；`--plan` 以只读存储打开且不自动拉起 QuestDB。
 - `sid_registry_url`、`qdb_mem_pct`、`qdb_max_mem_mb`、`retention`。
+
+### 只读存储与回退
+
+- `OpenStorage(..., storage.ReadOnly())`：`EnsureSchema`、`RunQdbMigrations`、`BulkInsert`（含 ILP）、压缩 worker 与所有写语句都以 `orm.ErrReadOnly`（`orm.ReadOnlyErr`）拒绝；`Queries.DB` 为 `SubQueries`，其 `Exec/Query/QueryRow/CopyFrom/SendBatch` 用 `IsReadOnlySQL` 检查。TimescaleDB 连接额外带 `default_transaction_read_only=on`（SQLSTATE 25006 归类为 `ErrReadOnly`），`NewTx` 开只读事务；QuestDB 无服务端开关，只靠应用层守卫，且只读打开连接失败时不自动启动 QuestDB。`PlanMigrations` 可在只读存储上运行。
+- 回退：`scripts/db_rollback_0_4.sh`（TimescaleDB/QuestDB）与 bandoc `upgrade_0_4.md` 的“回退升级”表逐项对应破坏性迁移（`kline_*` 改名、`DROP TABLE calendars`、`DELETE FROM adj_factors`/`TRUNCATE adj_factors_q`、`exsymbol_sid_seq`）；QuestDB 重建 `schema_migrations` 与改写 `sranges_q` 都先轮询/比对再删除。
+- 测试：`migration_plan_test.go`（分类、PG 脚本切分、QuestDB 计划与执行单元一致、闸门与行数、WAL 计数等待与超时仍拦截）、`readonly_test.go`、真实库 `migration_plan_realdb_test.go`（PG 计划与实际执行单元一致、拒绝后不删行不记版本、`migrate` 后执行）与 `readonly_realdb_test.go`（两端只读拒绝写、读与计划可用）。
 
 ### 其他配置与环境
 

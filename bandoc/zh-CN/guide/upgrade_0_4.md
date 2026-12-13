@@ -155,7 +155,7 @@ OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 
 ## 数据库 {#database}
 
-`database.auto_create: true` 时，新版本首次连接数据库会执行迁移；每个版本步骤成功后才记录到 `schema_migrations`，失败的步骤下次启动重试。`auto_create: false` 时不执行任何迁移，需要先用开启它的实例完成升级。迁移只有升级方向，没有回退步骤，升级前请备份数据库。
+`database.auto_create: true` 时，新版本首次连接数据库会执行迁移；每个版本步骤成功后才记录到 `schema_migrations`，失败的步骤下次启动重试。`auto_create: false` 时不执行任何迁移，需要先用开启它的实例完成升级。删除、丢弃或重命名既有数据的步骤（见[回退升级](#rollback)）会让启动停下，直到用 `database.migrate: true` 或 `banbot tool db-migrate --apply` 明确同意；先用 `banbot tool db-migrate --plan --json` 查看这些步骤及其行数。迁移只有升级方向，升级前请备份数据库。
 
 ### K 线表
 
@@ -192,6 +192,28 @@ QuestDB 的改名需要独占这些表：其他 banbot 进程正在使用时报 
 基本面、成分、汇率等参考数据表不走版本迁移，由各自的建表步骤在 schema 初始化时创建，见[基本面数据](./fundamentals.md)。
 
 K 线库中存的始终是未复权的原始价，复权在读取时进行，`markets.<标签>.adjust` 默认 `pre`。
+
+### 回退升级 {#rollback}
+
+迁移只有升级方向，最稳妥的回退是升级前的备份。没有备份时，`scripts/db_rollback_0_4.sh` 可为旧版二进制（v0.9.x）撤销下表的结构变更。停掉新版后运行，数据库 URL 放在 `BANBOT_DB_URL`；不带 `--apply` 只打印 SQL：
+
+```bash
+export BANBOT_DB_URL='postgresql://...'
+scripts/db_rollback_0_4.sh --backend timescale            # 打印 SQL
+scripts/db_rollback_0_4.sh --backend timescale --apply --reset-adj-factors
+banbot kline adj-calc --pairs BTC/USDT,ETH/USDT           # 用旧版二进制重建复权因子
+```
+
+| 步骤（TimescaleDB 版本 / QuestDB 版本） | 升级的影响 | 回退 |
+| --- | --- | --- |
+| K 线表（13 / 8） | `kline_<tf>` 改名为 `bar_crypto_<tf>`，`sranges` / `sranges_q` 同步改写 | 脚本改回表名并改写 `sranges` / `sranges_q`；QuestDB 等待改写可见后才继续 |
+| `DROP TABLE calendars` / `calendars_q`（12 / 7） | 旧日历区间表被删除 | 脚本重建空表，由旧版重新填充；要旧数据只能恢复备份 |
+| `DELETE FROM adj_factors` / `TRUNCATE adj_factors_q`（14 / 9） | 复权因子全部清除（属派生数据），新增 `share` 列 | 数据库里无法恢复旧行；`--reset-adj-factors` 清除新版写入的累计因子（旧版会把它们当作比值）。用旧版二进制重建：`banbot kline adj-calc --pairs <symbols>`。`share` 列保留，无害 |
+| 删除 `exsymbol_sid_seq`（15，TimescaleDB） | `exsymbol.id` 没有默认值 | 脚本重建序列与默认值，并推进到 `exsymbol` 与 `instrument` 的最大 sid 之后 |
+| 品种表（11 / 6）、日历表（10）、`corp_action`（14 / 9） | 新表 | 保留，旧版忽略 |
+| `schema_migrations` | TimescaleDB 9 / QuestDB 5 以上的标记 | 移除（QuestDB 重建该表，复制后行数一致才删除旧表），之后再升级会重新执行这些步骤 |
+
+新版登记了旧目录不认识的品种时，脚本拒绝执行（退出码 3），因为旧版找不到它们的序列；请恢复备份或加 `--force`。升级后写入新表的数据（新品种、公司行为、日历）不会带回旧表。
 
 ## 接口与命令行 {#payloads}
 
@@ -253,7 +275,7 @@ Web 接口载荷中，品种统一用 `sid`、`symbol`、`scope`、`asset`、`ki
 2. 停止使用同一数据库的全部旧版进程（爬虫、机器人、开发 Web、MCP 实例），再启动新版本；爬虫与机器人使用同一版本。
 3. 改写配置：删除 `exchange`、`market_type`、`contract_type`、`extra_markets`、`stake_currency`，增加 `markets`、`venues`、`base_currency`；把账户凭据改为 `venue` 加 `prod`/`test`。
 4. 修改策略代码：`s.Symbol` 改为 `s.Ins`；`Warms` 与 `OnBatchInfos` 改为 sid 键；移除对已删除的包级全局和函数的引用；需要感知拒单时实现 `OnEvent`。重新编译。
-5. 确认 `database.auto_create: true`，用新版本运行一次会连接数据库的命令（如回测）。QuestDB 每改名一张 K 线表输出一条 `bar table migrated` 日志。迁移报错时按错误信息处理后重新启动，未完成的步骤会重试。
+5. 运行 `banbot tool db-migrate --plan --json` 查看破坏性步骤；确认 `database.auto_create: true` 并设置 `database.migrate: true`（或运行 `banbot tool db-migrate --apply`），再用新版本运行一次会连接数据库的命令（如回测）。QuestDB 每改名一张 K 线表输出一条 `bar table migrated` 日志。迁移报错时按错误信息处理后重新启动，未完成的步骤会重试。
 6. 启动行情同步，使迁移过来的品种补全货币与规则信息、复权因子重建；需要基本面或汇率时运行 `series fin-down`、`series ref-sync`。
 7. 调用接口的外部程序按[接口与命令行](#payloads)调整字段：`exchange`/`exg_real` 改为 `venue`/`scope`，`market` 传市场标签，尽量用 `sid` 指定品种。
 8. 用同一区间重跑一次回测并核对报告：检查 `rejectCounts`、`fxUnavailable` 是否符合预期。实盘账户启动后核对订单列表与持仓。

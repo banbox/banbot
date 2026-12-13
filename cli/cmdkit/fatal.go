@@ -48,7 +48,7 @@ var FatalCodes = map[string]int{
 	"bad_config": ExitConfig, "invalid_path": ExitConfig, "invalid_timeframe": ExitConfig, "invalid_symbol": ExitConfig,
 	"invalid_bars": ExitConfig, "invalid_addr": ExitConfig, "invalid_cost": ExitConfig,
 	"db_backend": ExitDatabase, "db_not_found": ExitDatabase, "db_conflict": ExitDatabase, "db_not_visible": ExitDatabase,
-	"db_schema": ExitDatabase, "db_canceled": ExitCanceled,
+	"db_schema": ExitDatabase, "db_canceled": ExitCanceled, "db_read_only": ExitDatabase, "db_migration_required": ExitDatabase,
 	"db_conn_failed": ExitDatabase, "db_read_failed": ExitDatabase, "db_exec_failed": ExitDatabase, "db_unique_violation": ExitDatabase,
 	"net_error": ExitNetwork, "net_timeout": ExitNetwork, "remote_error": ExitNetwork,
 	"io_read_failed": ExitIO, "io_write_failed": ExitIO, "eof": ExitIO,
@@ -78,6 +78,7 @@ var coreCodes = map[int]string{
 var dbKindCodes = map[orm.ErrKind]string{
 	orm.ErrBackend: "db_backend", orm.ErrNotFound: "db_not_found", orm.ErrConflict: "db_conflict",
 	orm.ErrNotVisible: "db_not_visible", orm.ErrSchema: "db_schema", orm.ErrCanceled: "db_canceled",
+	orm.ErrReadOnly: "db_read_only", orm.ErrMigrationRequired: "db_migration_required",
 }
 
 // UsageError marks a command-line mistake (unknown flag, bad argument); the root command wraps flag errors in it.

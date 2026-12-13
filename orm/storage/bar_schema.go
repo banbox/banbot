@@ -247,14 +247,13 @@ var pgMigrationHooks = map[int64]func(context.Context, PgSchemaDB) error{
 // migratePgKlineToBarTables renames the former kline_<tf> tables to the tables of the default bar family and
 // rewrites the table names recorded in sranges. It runs in the migration transaction: all or nothing.
 func migratePgKlineToBarTables(ctx context.Context, db PgSchemaDB) error {
-	fam := orm.BarFamilyFor("", "")
 	exists := func(name string) (bool, error) {
 		var ok bool
 		err := db.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, "public."+QuoteIdent(name)).Scan(&ok)
 		return ok, err
 	}
-	for _, tf := range orm.StoredKlineTimeframes() {
-		source, target := legacyBarTable(tf), fam.Table(tf)
+	for _, pair := range legacyBarPairs() {
+		source, target := pair.Source, pair.Target
 		ok, err := exists(source)
 		if err != nil {
 			return err
@@ -308,9 +307,8 @@ var questMigrationHooks = map[int64]func(ctx context.Context, s *Storage, db com
 // migrateQuestKlineToBarTables turns the former kline_<tf> tables into the tables of the default bar family and
 // rewrites the table names recorded in sranges_q.
 func migrateQuestKlineToBarTables(ctx context.Context, s *Storage, db compactDB) error {
-	fam := orm.BarFamilyFor("", "")
-	for _, tf := range orm.StoredKlineTimeframes() {
-		source, target := legacyBarTable(tf), fam.Table(tf)
+	for _, pair := range legacyBarPairs() {
+		source, target := pair.Source, pair.Target
 		if err := s.renameQuestBarTable(ctx, db, source, target); err != nil {
 			return fmt.Errorf("migrate %s to %s: %w", source, target, err)
 		}

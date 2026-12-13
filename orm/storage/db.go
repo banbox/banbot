@@ -23,7 +23,7 @@ type DBTX interface {
 // remain allocation-free; the owner supplies the backend, the coordination identity and the tunables. Every
 // Queries has a Storage: there is no storage-less handle.
 func NewWithStorage(db DBTX, storage *Storage) *Queries {
-	return &Queries{DB: db, Store: storage}
+	return &Queries{DB: storage.guard(db), Store: storage}
 }
 
 type Queries struct {
@@ -64,7 +64,7 @@ func (q *Queries) Begin(ctx context.Context) (pgx.Tx, *Queries, error) {
 
 func (q *Queries) WithTx(tx pgx.Tx) *Queries {
 	return &Queries{
-		DB:        tx,
+		DB:        q.Store.guard(tx),
 		Store:     q.Store,
 		SymbolSrc: q.SymbolSrc,
 		Options:   q.Options,

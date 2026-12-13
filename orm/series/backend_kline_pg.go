@@ -322,6 +322,9 @@ func (pgSeries) TableColumns(ctx context.Context, q *storage.Queries, table stri
 func (pgSeries) PhysicalManifestSupport() *errs.Error { return nil }
 
 func (b pgSeries) EnsureCompression(ctx context.Context) *errs.Error {
+	if b.S.ReadOnly() {
+		return storage.NewDbErr(core.ErrDbExecFail, orm.ReadOnlyErr("ensure compression"))
+	}
 	return storage.EnsureTimescaleCompressionWithPool(ctx, b.S.Pool())
 }
 

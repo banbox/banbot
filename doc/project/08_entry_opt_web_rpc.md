@@ -35,7 +35,7 @@
 | `cli/live` | `live.go` | `trade`、`hub`（别名 `spider`）、`tool cmp-orders`、`live down-order`/`close-order`。 |
 | `cli/opt` | `opt.go` | `optimize`、`bt-opt`、`tool collect-opt/sim-bt/test-pickers/bt-result/bt-factor`；flag 组装配成 `opt.Options`。 |
 | `cli/research` | `research.go`、`expression.go`、`workflow.go` | `backtest`（`ParseBacktestTask` 供 Web 工作台进程内执行器解析持久化的任务参数）、`research`（含研究工作流子命令）、`validate`/`explain`。 |
-| `cli/tool` | `runtime.go`、`symbols.go`、`query_commands.go`、`validate_config.go`、`version.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/doctor/task-status/validate-config/compare-backtests/backtest-summary/data-audit/list-strats`。 |
+| `cli/tool` | `runtime.go`、`symbols.go`、`db_migrate.go`、`query_commands.go`、`validate_config.go`、`version.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/db-migrate/doctor/task-status/validate-config/compare-backtests/backtest-summary/data-audit/list-strats`。 |
 | `cli/mcp` | `mcp.go`、`mcp_{config,install,connect,doctor,gateway,skills}.go` | `mcp` stdio 服务与客户端配置安装、诊断、脚手架、远程连接与令牌、只读网关、技能安装（不依赖 `entry`）。 |
 
 ### 2.1 entry
@@ -267,6 +267,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | --- | --- |
 | `version` | `schema_version`、`version`、`ui_version`、`bt_feature_level`（`core.BtFeatureLevel`）、`wire_version`（`banio.WireVersion`）、`exec_schema`（`entry.ExecSchemaVersion`）、`migrations.{postgres,questdb}.{latest,versions}`（内嵌迁移脚本 `-- version N` 段）、`go_version/os/arch`、`build{module,vcs_revision,vcs_time,vcs_modified}`（`debug.ReadBuildInfo`）；全部为编译期常量，不连数据库（`cli/tool/version.go`）。 |
 | `tool doctor [--datadir DIR]` | Go 构建版本、OS、架构及数据和策略目录的存在状态。仅输出目录状态，省略路径和环境变量值。 |
+| `tool db-migrate [--plan\|--apply]` | 迁移计划（默认只读，`schema_version` 1）：待执行版本、每步 kind/tables/destructive/affected_rows/requires_migrate；`--apply` 以 `migrate=true` 执行。详见 02 配置节。 |
 | `tool validate-config --config FILE [--skip-strategy-names]` | `{schema_version, ok, engines, strategy_count, problems:[{code, field, message, severity}]}`；配置有问题时 `ok:false`、退出码 2，结果仍在 `data` 中。问题是已脱敏的 `config.Issue`：依次为加载（`LoadSpec`）、对副本执行 `NormalizeRuntime`（有 `markets` 或时序策略时）、回测预检（`InspectBacktestRunSpecWith`），前层有错则不运行后层；无类型的预检错误以 `preflight_failed` 回退，其文本用 `Spec.SecretValues()` 与连接串遮蔽清理，无类型的加载错误只给固定文本 `invalid_config`。`--skip-strategy-names` 跳过已注册策略名与因子 definition builder 检查（后者以警告 `factor_definition_not_checked` 代替）。配置来源遵循 `LoadSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。完整 schema 与规则码见 bandoc「CLI JSON 契约」。 |
 | `validate --spec FILE`、`explain --spec FILE` | 独立因子表达式编译结果。 |
 | `tool list-strats [--prefix PREFIX]` | 当前可执行文件已注册的时序策略名称。 |

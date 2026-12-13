@@ -6,6 +6,7 @@ Machine-readable CLI output is a versioned contract: every document carries a `s
 | --- | --- | --- | --- |
 | [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
+| [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
 | [Catalog and coverage queries](#catalog-and-coverage-queries) | `--json` | stdout (`data`) | 1 |
 | [Progress lines](#progress-lines) | `--progress-format json` | stdout or `--progress-fd` | 1 |
@@ -49,6 +50,32 @@ Codes (the list grows; unknown codes must be treated as an opaque `error`):
 | Policies | `policy_name_required`, `policy_engine_unsupported`, `policy_factor_override`, `policy_key_conflict`, `strategy_id_duplicate`, `capital_weight_invalid`, `capital_weight_missing`, `capital_weight_sum`, `policy_roll_unknown`, `account_unknown`, `account_not_tradable` |
 | Markets | `markets_required`, `market_label_invalid`, `market_venue_required`, `market_venue_conflict`, `venue_unknown`, `venue_no_klines`, `venue_no_trading`, `profile_required`, `profile_unknown`, `market_type_unknown`, `market_adjust_unknown`, `market_filter_unknown`, `market_unknown`, `base_currency_required`, `account_venue_invalid` |
 | Preflight | `run_policy_required`, `strategy_not_found`, `definition_not_found`, `preflight_failed` (a rule without its own code), `invalid_config` (a load failure whose text is withheld because it can quote input values) |
+
+## `bot tool db-migrate --json`
+
+Lists the schema steps a start-up would run, without executing or writing anything (`--plan`, the default). `--apply` runs them, destructive steps included, and returns the same shape with `mode: "apply"`. See [schema protection](./database.md#schema-protection).
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "mode":"plan", "applied":false, "resulting_version":13,
+  "plan":{"schema_version":1, "backend":"timescaledb", "current_version":13, "target_version":15,
+    "pending_versions":[14,15], "requires_migrate":true,
+    "steps":[{"version":14,"seq":2,"kind":"delete","tables":["adj_factors"],"destructive":true,
+      "description":"delete rows of adj_factors","statement":"DELETE FROM public.adj_factors",
+      "affected_rows":42,"requires_migrate":true}]}}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `mode`, `applied`, `resulting_version` | `plan` or `apply`; whether migrations ran; the schema version after the command (the current one for a plan) |
+| `plan.backend` | `timescaledb` or `questdb` |
+| `plan.requires_migrate` | `true` when a step needs `database.migrate: true` (or `--apply`) |
+| `steps[].version` | Migration version; `0` marks the create-if-missing passes that run at every start |
+| `steps[].kind` | `create`, `alter`, `rename`, `drop`, `delete`, `truncate`, `insert`, `update`, `other` |
+| `steps[].destructive` | The step removes rows or tables, or renames data |
+| `steps[].affected_rows` | Row count of the touched tables (an upper bound for conditional deletes); `null` when not counted or not readable in time |
+
+Failures are query errors (exit `2`): `database_unavailable`, `plan_failed`, `migration_failed`, `read_only`, `invalid_config`, `invalid_arguments`. Through `--error-format json` the database kinds `db_read_only` (a write on a read-only storage) and `db_migration_required` exit with status 4.
 
 ## `bot version --json`
 
@@ -113,7 +140,7 @@ With `--error-format json` (a root flag; `--progress-format json` and the enviro
 | 1 | Internal or unclassified failure | `internal_error`, `command_failed`, `out_of_resource`, `cache_error`, `codec_error` |
 | 2 | Invalid command line, or a failed `--json` query | `invalid_arguments`, `query_failed` and the query codes of the command |
 | 3 | Invalid configuration or input value | `bad_config`, `invalid_path`, `invalid_timeframe`, `invalid_symbol`, `invalid_bars`, `invalid_addr`, `invalid_cost` |
-| 4 | Database failure | `db_backend`, `db_not_found`, `db_conflict`, `db_not_visible`, `db_schema`, `db_conn_failed`, `db_read_failed`, `db_exec_failed`, `db_unique_violation` |
+| 4 | Database failure | `db_backend`, `db_not_found`, `db_conflict`, `db_not_visible`, `db_schema`, `db_read_only`, `db_migration_required`, `db_conn_failed`, `db_read_failed`, `db_exec_failed`, `db_unique_violation` |
 | 5 | Network or remote exchange failure | `net_error`, `net_timeout`, `remote_error` |
 | 6 | File system failure | `io_read_failed`, `io_write_failed`, `eof` |
 | 7 | Canceled or timed out | `canceled`, `timeout`, `db_canceled` |

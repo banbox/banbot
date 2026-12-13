@@ -6,6 +6,7 @@
 | --- | --- | --- | --- |
 | [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
 | [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
+| [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout（`data`） | 1 |
 | [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
 | [目录与覆盖查询](#目录与覆盖查询) | `--json` | stdout（`data`） | 1 |
 | [进度行](#进度行) | `--progress-format json` | stdout 或 `--progress-fd` | 1 |
@@ -49,6 +50,32 @@
 | 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
 | 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`account_venue_invalid` |
 | 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
+
+## `bot tool db-migrate --json`
+
+列出一次启动会执行的 schema 步骤，不执行、不写入（`--plan`，默认）。`--apply` 执行这些步骤（含破坏性步骤），返回同一结构，`mode` 为 `"apply"`。见 [Schema 保护](./database.md#schema-protection)。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "mode":"plan", "applied":false, "resulting_version":13,
+  "plan":{"schema_version":1, "backend":"timescaledb", "current_version":13, "target_version":15,
+    "pending_versions":[14,15], "requires_migrate":true,
+    "steps":[{"version":14,"seq":2,"kind":"delete","tables":["adj_factors"],"destructive":true,
+      "description":"delete rows of adj_factors","statement":"DELETE FROM public.adj_factors",
+      "affected_rows":42,"requires_migrate":true}]}}}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `mode`、`applied`、`resulting_version` | `plan` 或 `apply`；是否执行了迁移；命令之后的 schema 版本（plan 为当前版本） |
+| `plan.backend` | `timescaledb` 或 `questdb` |
+| `plan.requires_migrate` | 为 `true` 时有步骤需要 `database.migrate: true`（或 `--apply`） |
+| `steps[].version` | 迁移版本；`0` 表示每次启动都执行的缺失即创建环节 |
+| `steps[].kind` | `create`、`alter`、`rename`、`drop`、`delete`、`truncate`、`insert`、`update`、`other` |
+| `steps[].destructive` | 该步骤删除行或表，或重命名数据 |
+| `steps[].affected_rows` | 被触及表的行数（条件删除时为上界）；未统计或限时内读不到时为 `null` |
+
+失败是查询错误（退出码 `2`）：`database_unavailable`、`plan_failed`、`migration_failed`、`read_only`、`invalid_config`、`invalid_arguments`。经 `--error-format json` 时，数据库类别 `db_read_only`（只读存储上的写入）与 `db_migration_required` 退出码为 4。
 
 ## `bot version --json`
 
@@ -113,7 +140,7 @@
 | 1 | 内部或未分类失败 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
 | 2 | 命令行无效，或 `--json` 查询失败 | `invalid_arguments`、`query_failed` 及各命令自己的查询码 |
 | 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost` |
-| 4 | 数据库失败 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation` |
+| 4 | 数据库失败 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_read_only`、`db_migration_required`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation` |
 | 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error` |
 | 6 | 文件系统失败 | `io_read_failed`、`io_write_failed`、`eof` |
 | 7 | 已取消或超时 | `canceled`、`timeout`、`db_canceled` |

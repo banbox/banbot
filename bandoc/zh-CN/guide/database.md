@@ -46,7 +46,7 @@ database:
   auto_create: true
 ```
 
-`auto_create: true` 时，需要连接行情数据库的命令（如 `kline down`、`backtest`、`trade`、`web`）在连接成功后都会初始化或升级 banbot 所需的 schema（表、hypertable 和迁移版本），该过程幂等，可重复执行；它不会创建 PostgreSQL 服务、用户或数据库。若设为 `false`，请确保 schema 已由其他启用 `auto_create` 的实例初始化，否则会出现 `relation "instrument" does not exist` 等错误。生产环境请为 banbot 使用单独的数据库账号，并按您的部署要求设置 TLS、密码和网络访问控制。
+`auto_create: true` 时，需要连接行情数据库的命令（如 `kline down`、`backtest`、`trade`、`web`）在连接成功后都会初始化或升级 banbot 所需的 schema（表、hypertable 和迁移版本），该过程幂等，可重复执行；删除、丢弃或重命名既有数据的步骤另需 `database.migrate: true`（见 [Schema 保护](#schema-protection)）。它不会创建 PostgreSQL 服务、用户或数据库。若设为 `false`，请确保 schema 已由其他启用 `auto_create` 的实例初始化，否则会出现 `relation "instrument" does not exist` 等错误。生产环境请为 banbot 使用单独的数据库账号，并按您的部署要求设置 TLS、密码和网络访问控制。
 
 多个进程可以同时在同一个数据库上启动（例如并行运行多个回测）：schema 的初始化与升级在进程之间串行执行，后启动的进程等待先启动的完成；已是最新的数据库在启动时不执行任何 DDL。TimescaleDB/PostgreSQL 使用数据库级 advisory lock，对任意主机上的进程都有效；QuestDB 没有服务器端锁，只在同一台主机的进程之间互斥，多台主机共用一个 QuestDB 时请先让一个进程完成首次建库或升级。
 
@@ -77,6 +77,28 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 ```
 
 `bot init` 生成的 `config.yml` 默认使用 QuestDB。使用 TimescaleDB 时，请在 `config.local.yml` 中按上文配置 `database`，覆盖默认值。
+
+## Schema 保护 {#schema-protection}
+
+`auto_create: true` 时启动命令不会自行删除或重命名已有数据：
+
+- 缺失即创建的工作（表、索引、hypertable、参考表）与增量步骤（新增列、新表、带入行）自动执行。
+- 待执行的升级步骤若删除行、删除表或重命名数据，即为**破坏性步骤**。当它会触及数据行（或行数无法在限时内读到）时，启动在执行任何语句之前停止，并报 `schema upgrade needs destructive steps and was not run ...`。目标表不存在或为空的步骤（如全新数据库上的所有步骤）不计入。
+- 备份之后，设置 `database.migrate: true`（默认 `false`）或运行一次 `banbot tool db-migrate --apply` 表示同意。
+
+`banbot tool db-migrate` 列出一次启动会执行的内容而不执行任何东西（默认即 `--plan`；`--apply` 执行迁移，含破坏性步骤）：
+
+```bash
+banbot tool db-migrate --plan --json --datadir /path/to/data
+```
+
+JSON 结果含 `schema_version`（1）、`mode`、`applied`、`resulting_version` 与 `plan`：`backend`、`current_version`、`target_version`、`pending_versions`、`requires_migrate`、`steps`。每个步骤有 `version`（0 表示每次启动都执行的缺失即创建环节）、`seq`、`kind`（`create`、`alter`、`rename`、`drop`、`delete`、`truncate`、`insert`、`update`、`other`）、`tables`、`destructive`、`description`、`statement`、`affected_rows`（被触及表的行数；条件删除时为上界；读不到时为 `null`）、`requires_migrate`。计划由迁移执行器实际执行的同一批语句生成。QuestDB 上的行数在该表 WAL 应用完毕后才读取，仍在追赶的表报告为未知而不是空表。计划以只读方式打开数据库，不会启动本机 QuestDB，输出不含连接串。
+
+回退到旧版本见[回退升级](./upgrade_0_4.md#rollback)。
+
+### 只读访问
+
+不得修改数据库的工具或嵌入程序用 `storage.OpenStorage(ctx, dbCfg, dataDir, storage.ReadOnly())` 打开存储。只读存储拒绝 `EnsureSchema`、迁移、批量写入、压缩 worker 以及任何非读取语句，错误可用 `orm.ErrReadOnly` 匹配。TimescaleDB 的每条连接另以 `default_transaction_read_only=on` 启动，绕过 banbot 的写入也会被服务器拒绝。QuestDB 没有这个开关，防护只在 banbot 内，不可信工具的账号请同时在 QuestDB 侧限为只读。
 
 ## 连接池与多进程写入
 

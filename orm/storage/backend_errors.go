@@ -45,6 +45,8 @@ func (*PgBackend) ClassifyError(err error) orm.ErrKind {
 		return orm.ErrConflict
 	case "42P01", "42703", "3D000", "3F000": // undefined table / column, invalid catalog / schema
 		return orm.ErrSchema
+	case "25006": // read_only_sql_transaction
+		return orm.ErrReadOnly
 	case "57014": // query_canceled
 		return orm.ErrCanceled
 	}

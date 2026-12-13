@@ -265,6 +265,7 @@ func (a *App) registerBuiltInCommands(root *cobra.Command, groups map[string]*co
 	add("tool", clitool.NewCalendar())
 	add("tool", clitool.NewRanges())
 	add("tool", clitool.NewSid())
+	add("tool", clitool.NewDBMigrate())
 	add("", cliresearch.NewResearch())
 	cliresearch.AddExpressionCommands(root)
 	add("", clilive.NewHub())
