@@ -155,12 +155,26 @@ See [Multi-factor strategies](./factor.md) and [Factor API](../api/factor.md).
 
 ## Strict replay and historical coverage
 
-Ordinary backtests, including optimization trials, already use stable ordering. Within a bar, symbols follow a deterministic hash of time, symbol, and `bt_bar_order_seed` (default 0). Change the seed to examine capital-competition sensitivity. `bt_legacy_intrabar`, `bt_legacy_wallet_price` and `bt_legacy_order_metrics` only reproduce older backtest results. Stable ordering does not prove unbiased or lookahead-free results. `bt_strict: true` enables strict historical coverage checks; it is not required for deterministic ordering and does not freeze database contents. Strict historical replay also requires `bt_no_kline_download: true` and valid `historical_coverage`. Prepare missing data before replay.
+Ordinary backtests, including optimization trials, already use stable ordering. Within a bar, symbols follow a deterministic hash of time, symbol, and `bt_bar_order_seed` (default 0). Change the seed to examine capital-competition sensitivity. `bt_legacy_*` only reproduce older backtest results (see "Reproducing old-engine results" below). Stable ordering does not prove unbiased or lookahead-free results. `bt_strict: true` enables strict historical coverage checks; it is not required for deterministic ordering and does not freeze database contents. Strict historical replay also requires `bt_no_kline_download: true` and valid `historical_coverage`. Prepare missing data before replay.
 
 
 `historical_coverage` records `baseline_end_ms`, optional `historical_result_end_ms`, and symbol/timeframe maps named `bars`, `physical_bars` and `listing_prefixes`. Ranges are `[start_ms, stop_ms)`. Baseline must follow the run start and be no later than its end; result end must be between baseline and run end. Rows physically present today are not automatically authorized coverage at a historical cutoff.
 
 Strict reads validate the current task’s fields, ranges and coverage contract; this is not a database-wide read-only switch. Preparation, source bootstrap and replay are separate phases. Refreshing symbols/subscriptions prepares requirements and initializes loaders again; it must not bypass coverage authorization through implicit backfill. Factor providers also need archive-version and visibility/PIT evidence; K-line switches do not establish that evidence.
+
+### Reproducing old-engine results (`bt_compat`)
+
+To make a new build reproduce v0.9.x time-series results, set the preset:
+
+```yaml
+bt_compat: v0.9
+bt_strict: true               # only bt_legacy_order_metrics needs it: strict historical replay
+bt_no_kline_download: true
+```
+
+`bt_compat: v0.9` turns on: `bt_legacy_intrabar` (old intra-bar price path), `bt_legacy_order_metrics` (old order drawdown statistics; effective under strict historical replay only), `bt_legacy_approx_funding` (`bt_funding_apr` charges longs only), `bt_bar_order: symbol` (symbols due on the same bar run in ascending order instead of the hash order) and `bt_fresh_equity: false` (equity curve from cached P&L; bankruptcy detection unchanged). An explicit single key wins over the preset, e.g. `bt_compat: v0.9` plus `bt_bar_order: hash` keeps only the hash order. `bt_legacy_wallet_price` has no effect any more and is accepted only so old configs stay readable.
+
+Differences without a switch (stable iteration order, liquidation ending with exit 0, funding bounded by the backtest end, dated trading rules, ...) are not undone by the preset; `bt_rules_before_first: earliest` approximates the old single rule. The full list of switches and the differences per `BtFeatureLevel` is in the project document `doc/project/01_foundation.md`. Old `orders.gob`, `detail.json` and configuration snapshots are read by new builds directly.
 
 ## Costs, equity, and checking results
 

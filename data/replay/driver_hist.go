@@ -172,6 +172,7 @@ func histBarOrderFor(deps *data.RuntimeDeps) histBarOrder {
 	order := histBarOrder{hashed: true}
 	if cfg := deps.CfgView(); cfg != nil {
 		order.seed = cfg.BTBarOrderSeed
+		order.hashed = !cfg.BarOrderSymbol()
 	}
 	return order
 }

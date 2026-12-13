@@ -20,6 +20,8 @@ type BatchState struct {
 	lastMS  atomic.Int64
 	seed    atomic.Uint64
 	hasSeed atomic.Bool
+	// symOrder caches the bt_bar_order of the first valid task while a seed is pinned: 0 unknown, 1 hash, 2 symbol
+	symOrder atomic.Int32
 }
 
 // BarPriority returns the neutral, reproducible priority of a symbol within one bar time:
@@ -51,6 +53,7 @@ func (s *BatchState) SetBarOrderSeed(seed uint64) {
 	}
 	s.seed.Store(seed)
 	s.hasSeed.Store(true)
+	s.symOrder.Store(0)
 }
 
 // BarOrderSeed returns any explicit bar-order hash seed set on this BatchState.
@@ -222,8 +225,14 @@ func (s *BatchState) takeBatchReady(key string, tasks *strat.BatchMap, currMS in
 	}
 	first, second, _ := batchKeyParts(key)
 	if deterministic {
-		seed := s.resolveBarOrderSeed(tasks)
-		for _, taskKey := range sortedBatchJobKeysWithSeed(tasks, seed) {
+		seed, symbolOrder := s.resolveBarOrderSeed(tasks)
+		var keys []string
+		if symbolOrder {
+			keys = sortedBatchJobKeys(tasks.Map)
+		} else {
+			keys = sortedBatchJobKeysWithSeed(tasks, seed)
+		}
+		for _, taskKey := range keys {
 			addBatchTask(&item, tasks.Map[taskKey])
 		}
 	} else {
@@ -282,25 +291,42 @@ func (s *BatchState) Reset() {
 	s.restore(make(map[string]*strat.BatchMap), 0)
 	s.seed.Store(0)
 	s.hasSeed.Store(false)
+	s.symOrder.Store(0)
 }
 
-func (s *BatchState) resolveBarOrderSeed(tasks *strat.BatchMap) uint64 {
-	if s != nil && s.hasSeed.Load() {
-		return s.seed.Load()
-	}
-	if tasks == nil {
-		return 0
-	}
-	for _, task := range tasks.Map {
-		if !isValidBatchTask(task) {
-			continue
-		}
-		job := task.Job
-		if cfg := job.Strat.RuntimeConfigFor(job); cfg != nil {
-			return cfg.BTBarOrderSeed
+// resolveBarOrderSeed returns the bar-order hash seed and whether bt_bar_order selects the ascending symbol order.
+func (s *BatchState) resolveBarOrderSeed(tasks *strat.BatchMap) (uint64, bool) {
+	pinned := s != nil && s.hasSeed.Load()
+	if pinned {
+		if c := s.symOrder.Load(); c != 0 {
+			return s.seed.Load(), c == 2
 		}
 	}
-	return 0
+	var seed uint64
+	var symbolOrder, found bool
+	if tasks != nil {
+		for _, task := range tasks.Map {
+			if !isValidBatchTask(task) {
+				continue
+			}
+			job := task.Job
+			if cfg := job.Strat.RuntimeConfigFor(job); cfg != nil {
+				seed, symbolOrder, found = cfg.BTBarOrderSeed, cfg.BarOrderSymbol(), true
+				break
+			}
+		}
+	}
+	if pinned {
+		if found {
+			c := int32(1)
+			if symbolOrder {
+				c = 2
+			}
+			s.symOrder.Store(c)
+		}
+		return s.seed.Load(), symbolOrder
+	}
+	return seed, symbolOrder
 }
 
 func sortedBatchKeys(tasks map[string]*strat.BatchMap) []string {

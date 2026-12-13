@@ -557,13 +557,13 @@ func MakeRuntimeOrderConfig(deps *biz.RuntimeDeps, account string) runtimeOrderC
 	if result.backtestNetCost == 0 {
 		result.backtestNetCost = 15
 	}
-	result.LegacyIntrabar = cfg.BTLegacyIntrabar
+	result.LegacyIntrabar = cfg.LegacyIntrabar()
 	result.SlippageBps = cfg.BTSlippageBps
 	result.gapBars = cfg.BTGapBars
 	result.gapMinHours = cfg.BTGapMinHours
 	result.delistPenaltyBps = cfg.BTDelistPenaltyBps
 	result.fundingApr = cfg.BTFundingApr
-	result.legacyApproxFunding = cfg.BTLegacyApproxFunding
+	result.legacyApproxFunding = cfg.LegacyApproxFunding()
 	result.accountLeverage = cfg.Leverage
 	if acc := cfg.Accounts[account]; acc != nil {
 		if acc.Leverage > 0 {
