@@ -198,7 +198,8 @@
 | W7-ORMPKG | orm 内部拆子包（catalog/series/adjust/fin/refdata/calendarstore/roll/archive/storage），模型类型留 orm | ORM-3, ORM-10 | 进行中 | |
 | W7-DATAPKG | data 拆 source/replay/live/spider/fundamentals，tools 移出库包 | DATA-4, DATA-8, DATA-10 | 进行中 | |
 | W7-BIZPKG | biz 拆 trader/orders/account/rolls 与 control（远程命令/审批/审计/killswitch），tools 进 CLI，特征 gRPC 进 data/feaserver | BIZ-5, BIZ-12 | 进行中 | |
-| W7-WEBPKG | web/dev、web/live 按领域分子包，剩余 mcp.Register 迁 Operation，web/live 模式判断改用 Account | WEB-10, WEB-11(续), BIZ-3(续) | 进行中 | |
+| W7-WEBPKG | web/dev、web/live 按领域分子包，剩余 mcp.Register 迁 Operation，web/live 模式判断改用 Account | WEB-10, WEB-11(续), BIZ-3(续) | 已合并 | refactor/w7-webpkg f5c6cf38；web/dev 6 个、web/live 7 个领域子包（各 ≤3k 行，`TestWebAdapterPackagesStaySmall` 守护）；fleet 工具改 Operation、提示词嵌入文件；web/live 改用 `biz.DashboardLedger` 等抽象；顺带修复 2 处自递归包装方法 |
+| W8-DEFS | opt/factor/research 统一 `Definition{Name,Version,ParamSchema,Build}` 与 Trial 账本；opt 选择器/因子注册表、entry `factorLiveBindings` 改 `internal/registry`；清理这些包的进程级全局 | FAC-12, ENT-12(续), XC-5(部分) | 进行中 | |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 进行中 | |
 
 
