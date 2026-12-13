@@ -23,6 +23,7 @@ func parseTestBacktest(argv []string) (BacktestTask, error) {
 	flags.SetOutput(io.Discard)
 	var configs []string
 	var noDefault, netOff bool
+	flags.StringVar(&task.Options.Load.DataDir, "datadir", "", "")
 	flags.StringVar(&task.Options.Out, "out", "", "")
 	flags.StringArrayVar(&configs, "config", nil, "")
 	flags.BoolVar(&noDefault, "no-default", false, "")

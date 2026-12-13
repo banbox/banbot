@@ -47,6 +47,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	_ "github.com/banbox/banbot/strat/examples" // built-in strategies the e2e scenarios run
 	"math"
 	"os"
 	"path/filepath"
