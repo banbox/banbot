@@ -352,10 +352,6 @@ func (s *SubscriptionInstallation) emitRows(sub *orm.Subscription, rows []*orm.D
 	return s.deliverRows(sub, rows, series, group)
 }
 
-func (s *SubscriptionInstallation) deliver(sub *orm.Subscription, rows []*orm.DataRecord, group *liveSourceGroup) error {
-	return s.deliverRows(sub, rows, nil, group)
-}
-
 func (s *SubscriptionInstallation) deliverRows(sub *orm.Subscription, rows []*orm.DataRecord, series []*orm.DataSeries, group *liveSourceGroup) error {
 	s.mu.Lock()
 	if s.state == installClosed {

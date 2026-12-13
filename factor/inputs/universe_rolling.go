@@ -424,10 +424,6 @@ func NewRollingUniverseSelector(cfg RollingUniverseConfig, base fcore.Universe, 
 	}, nil
 }
 
-func (r *RollingUniverseSelector) Config() RollingUniverseConfig {
-	return *CloneRollingUniverseConfig(&r.cfg)
-}
-
 func (r *RollingUniverseSelector) Candidates() []int32 {
 	return slices.Clone(r.candidates)
 }

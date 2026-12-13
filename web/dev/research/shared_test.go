@@ -14,20 +14,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// wireData returns a tool result as a client reads it: its JSON form.
-func wireData(t *testing.T, result mcp.Result) map[string]any {
-	t.Helper()
-	raw, err := json.Marshal(result.Data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("result is not an object: %s", raw)
-	}
-	return out
-}
-
 func callMCP(t *testing.T, r *mcp.Registry, level mcp.Level, name string, args any) mcp.Result {
 	t.Helper()
 	raw, err := json.Marshal(args)
@@ -99,19 +85,6 @@ func editorRequest(app *fiber.App, method, path string, body any) (int, map[stri
 // fakeVenue is an adapter session with identity metadata only.
 func fakeVenue(id, marketType string) banexg.Venue {
 	return &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}
-}
-
-// fakeVenue is an adapter session with identity metadata only.
-// bindTestMarkets makes the exchanges the markets of the server's runtime (one market per exchange, labelled
-// "<venue>_<type>") and binds the catalog to them, as the composition root does.
-func bindTestMarkets(s *Handlers, exchanges ...banexg.Venue) *exgmarket.Markets {
-	markets := exgmarket.MarketsOf(exchanges...)
-	s.Data.Markets = markets
-	s.Data.Exchange, s.Data.ExchangeName, s.Data.MarketType = nil, "", ""
-	if s.Data.Symbols != nil {
-		s.Data.Symbols.BindMarkets(markets)
-	}
-	return markets
 }
 
 // bindLabelledMarket makes exchange the runtime's only market under a label chosen by the test (the label a

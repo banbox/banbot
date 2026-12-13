@@ -17,15 +17,20 @@ func TestOrderStateStorageIsolation(t *testing.T) {
 		if task == nil || task.ID <= 0 {
 			t.Fatal("live task was not persisted")
 		}
-		items := []*WalletSnapshotItem{{Coin: "USDT", Available: float64(index + 1)}}
-		if err := SaveWalletSnapshot(context.Background(), task.ID, "default", 1000, items, &WalletSnapshotSummary{}, state); err != nil {
+		snap := &EquitySnapshot{TaskID: task.ID, TsMS: 1000, BotEquity: float64(index + 1)}
+		if err := SaveEquitySnapshot(context.Background(), state, snap); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for index, state := range []*OrderState{first, second} {
-		items, _, err := LoadLatestWalletSnapshot(context.Background(), state.GetTaskID("default"), "default", state)
-		if err != nil || len(items) != 1 || items[0].Available != float64(index+1) {
-			t.Fatalf("runtime %d snapshot: %v, %v", index, items, err)
+		_, conn, err := state.Conn(context.Background(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := ListEquitySnapshots(context.Background(), conn, state.GetTaskID("default"), 0, 2000)
+		conn.Close()
+		if err != nil || len(rows) != 1 || rows[0].BotEquity != float64(index+1) {
+			t.Fatalf("runtime %d snapshot: %v, %v", index, rows, err)
 		}
 	}
 	if _, _, err := NewOrderState().Conn(context.Background(), true); err == nil {

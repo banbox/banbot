@@ -36,15 +36,6 @@ type TradeFeeder struct {
 	num       int
 }
 
-// NewTradeFeeder binds trade replay timing and loading to one
-// runtime.
-func NewTradeFeeder(deps *data.RuntimeDeps, exs *orm.Instrument, l *WsDataLoader) (*TradeFeeder, *errs.Error) {
-	if deps == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "trade feeder requires explicit runtime dependencies")
-	}
-	return newTradeFeeder(deps, deps.WsJobs(deps.Symbols), exs, l), nil
-}
-
 func newTradeFeeder(deps *data.RuntimeDeps, wsSubs series.WsJobs, exs *orm.Instrument, l *WsDataLoader) *TradeFeeder {
 	endMS := int64(0)
 	if timeRange := deps.TimeRange(); timeRange != nil {

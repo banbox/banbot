@@ -105,14 +105,6 @@ func bearerToken(r *http.Request) (string, bool) {
 	return raw, true
 }
 
-func (t tokenStore) authenticate(r *http.Request) (tokenRecord, bool) {
-	raw, ok := bearerToken(r)
-	if !ok {
-		return tokenRecord{}, false
-	}
-	return t.authenticateSecret(raw)
-}
-
 func (t tokenStore) authenticateSecret(raw string) (tokenRecord, bool) {
 	sum := sha256.Sum256([]byte(raw))
 	if t.nodeSecrets[sum] {

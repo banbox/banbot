@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
@@ -53,4 +54,8 @@ func TestResolveSeriesQueryInfoBuildsKlineMetadata(t *testing.T) {
 	if len(fields) != 2 || fields[0] != "close" || fields[1] != "trade_num" {
 		t.Fatalf("unexpected fields: %v", fields)
 	}
+}
+
+func resolveSeriesQueryInfoWithCatalog(catalog *datasource.DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
+	return data.ResolveSeriesQueryInfo(catalog, source, timeFrame, fields)
 }

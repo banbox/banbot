@@ -7,18 +7,12 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
-
-// RegApiSeries binds the series reads (data sources and series pages) to one runtime.
-func RegApiSeries(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) {
-	op.Fiber(api, opts, KlineSeriesOps(&deps)...)
-}
 
 // RegApiKline binds the read-only K-line routes to one runtime.
 // Indicator routes are pure and share the existing implementation.
@@ -35,10 +29,6 @@ func (h klineHandlers) queries(ins *orm.Instrument) (*storage.Queries, func(), *
 
 func (h klineHandlers) context() context.Context {
 	return h.deps.Context()
-}
-
-func (h klineHandlers) seriesStore() *series.SeriesStore {
-	return series.NewSeriesStore(series.NewSeriesRepo(h.deps.Storage))
 }
 
 // queriesWithContext returns a session whose venue is the data venue of the instrument's market (none for an

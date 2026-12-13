@@ -3,7 +3,6 @@ package download
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1069,69 +1068,6 @@ func (q Store) getAdjs(ctx context.Context, sid int32) ([]*orm.AdjInfo, *errs.Er
 		return nil, err
 	}
 	return line.Segments(core.AdjFront, options.Now(), options.Now()), nil
-}
-
-/*
-GetAdjOHLCV
-Obtain K-line and weighted information (returns K-line that has not been weighted yet, needs to call ApplyAdj for weighted)
-获取K线和复权信息（返回的是尚未复权的K线，需调用ApplyAdj复权）
-
-Deprecated: use GetAdjSeries, which returns DataSeries values, instead.
-*/
-func (q Store) GetAdjOHLCV(ctx context.Context, adjs []*orm.AdjInfo, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*banexg.Kline, *errs.Error) {
-	if len(adjs) == 0 {
-		return nil, nil
-	}
-	options, err := q.RequireKlineRuntimeOptions()
-	if err != nil {
-		return nil, err
-	}
-	if endMS == 0 {
-		endMS = options.Now()
-	}
-	revRead := startMS == 0 && limit > 0
-	var result []*banexg.Kline
-	if revRead {
-		slices.Reverse(adjs)
-		defer slices.Reverse(adjs)
-	}
-	for _, f := range adjs {
-		if f.StartMS >= endMS || f.StopMS <= startMS {
-			continue
-		}
-		start := max(f.StartMS, startMS)
-		stop := min(f.StopMS, endMS)
-		if revRead {
-			// Read in reverse order, from back to front, starting from 0
-			// 逆序读取，从后往前，开始置为0
-			start = 0
-		}
-		rows, err := series.On(q.Queries).Read(ctx, series.ReadRequest{Ins: f.Instrument, TimeFrame: timeFrame, StartMS: start, EndMS: stop, Limit: limit, WithUnfinished: withUnFinish})
-		if err != nil {
-			return nil, err
-		}
-		klines, projectErr := series.SeriesToKLines(rows, f.Instrument)
-		if projectErr != nil {
-			return nil, errs.New(core.ErrInvalidBars, projectErr)
-		}
-		if revRead {
-			result = append(klines, result...)
-		} else {
-			result = append(result, klines...)
-		}
-		withUnFinish = false
-		if limit > 0 && len(result) >= limit {
-			if len(result) > limit {
-				if revRead {
-					result = result[len(result)-limit:]
-				} else {
-					result = result[:limit]
-				}
-			}
-			break
-		}
-	}
-	return result, nil
 }
 
 /*

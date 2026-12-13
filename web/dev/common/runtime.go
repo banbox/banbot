@@ -14,12 +14,9 @@ import (
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
-	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/workspace/setup"
-	"github.com/banbox/banbot/web/workspace/symbols"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
 
@@ -58,10 +55,6 @@ func (s *Core) Symbols() *catalog.Catalog {
 		return s.Data.Symbols
 	}
 	return nil
-}
-
-func DataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*ormStorage.Queries, *pgxpool.Conn, *errs.Error) {
-	return symbols.Connect(ctx, deps)
 }
 
 // markets are the markets of the dev runtime (label order), nil for a setup-only server.

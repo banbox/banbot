@@ -237,43 +237,11 @@ func (s *explicitEntrySession) accountMarkets(venue *accountVenue) *exgmarket.Ma
 	return accountMarketsView(markets, venue)
 }
 
-// loadMarketVenues loads what the instrument master knows of every venue of the markets into the query's
-// catalog.
-func loadMarketVenues(ctx context.Context, q *ormStorage.Queries, markets *exgmarket.Markets) *errs.Error {
-	for _, venue := range marketVenueIDs(markets) {
-		if err := ormCatalog.On(q).LoadVenue(ctx, venue); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// marketVenueIDs lists the distinct venue ids of the markets: data venues first, in label order.
-func marketVenueIDs(markets *exgmarket.Markets) []string {
-	return venueIDsOf(markets.List())
-}
-
 // venueIDsOf lists the distinct data and trading venue ids of the markets, in market order.
 func venueIDsOf(markets []*exgmarket.MarketCtx) []string {
 	var ids []string
 	for _, market := range markets {
 		for _, id := range []string{market.DataVenueID(), market.TradeVenueID()} {
-			if id != "" && !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-	}
-	return ids
-}
-
-// configVenueIDs is marketVenueIDs for a configuration (commands that work on storage without venue sessions).
-func configVenueIDs(cfg *config.Config) []string {
-	var ids []string
-	if cfg == nil {
-		return nil
-	}
-	for _, label := range cfg.MarketLabels() {
-		for _, id := range []string{cfg.Markets[label].DataVenue(), cfg.Markets[label].TradeVenue()} {
 			if id != "" && !slices.Contains(ids, id) {
 				ids = append(ids, id)
 			}

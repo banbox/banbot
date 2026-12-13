@@ -121,16 +121,6 @@ func (r *dbSeriesRepo) InsertSeriesBatch(ctx context.Context, info *orm.SeriesIn
 	return r.insertSeriesBatchLocked(ctx, q, info, rows)
 }
 
-func (r *dbSeriesRepo) insertSeriesBatch(ctx context.Context, q *ormStorage.Queries, info *orm.SeriesInfo, rows []*orm.DataRecord) *errs.Error {
-	binding := orm.NormalizedSeriesBinding(info.Binding)
-	unlock, lockErr := q.Store.LockTableRead(ctx, binding.Table)
-	if lockErr != nil {
-		return ormStorage.NewDbErr(core.ErrDbExecFail, lockErr)
-	}
-	defer unlock()
-	return r.insertSeriesBatchLocked(ctx, q, info, rows)
-}
-
 func (r *dbSeriesRepo) insertSeriesBatchLocked(ctx context.Context, q *ormStorage.Queries, info *orm.SeriesInfo, rows []*orm.DataRecord) *errs.Error {
 	binding := orm.NormalizedSeriesBinding(info.Binding)
 	cols := []string{

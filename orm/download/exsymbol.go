@@ -295,15 +295,6 @@ func storedRetiredLookup(ctx context.Context, state *catalog.Catalog, exchangeNa
 	return nil, true, nil
 }
 
-func resolveEnsuredSymbol(allocator *catalog.SIDAllocator, state *catalog.Catalog, target *orm.Instrument) (*orm.Instrument, error) {
-	if allocator == nil && state != nil {
-		allocator = state.SidAllocator()
-	}
-	unlockEnsure := allocator.LockEnsure()
-	defer unlockEnsure()
-	return catalog.ResolveEnsuredSymbolLocked(allocator, state, target)
-}
-
 // InitListDatesWithExchange initializes listing metadata using an explicit
 // exchange, avoiding process-global exchange lookup for runtime-owned states.
 func InitListDatesWithExchange(ctx context.Context, state *catalog.Catalog, exchange banexg.Venue) *errs.Error {

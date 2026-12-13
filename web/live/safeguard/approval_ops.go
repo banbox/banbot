@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
-	"github.com/gofiber/fiber/v2"
 )
 
 // approvalPageMax bounds one page of approvals and operations.
@@ -43,12 +42,6 @@ func (h *Safeguard) checkPassword(expires time.Time, user, password string) erro
 		}
 	}
 	return &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authentication", Field: "password", Reason: "password is not correct"}
-}
-
-// authenticatePassword is checkPassword for Fiber handlers.
-func (h *Safeguard) authenticatePassword(c *fiber.Ctx, user, password string) error {
-	expires, _ := c.Locals(common.TokenExpiryKey{}).(time.Time)
-	return h.checkPassword(expires, user, password)
 }
 
 // approvalCaller is the dashboard login behind an approval operation and whether it administers the account.

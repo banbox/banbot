@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/banbox/banbot/core"
@@ -198,17 +197,6 @@ func ensureSpecs(ctx context.Context, b storage.Backend, db storage.QuestExecer,
 		}
 	}
 	return nil
-}
-
-func sqlIntList(sids []int32) string {
-	var b strings.Builder
-	for i, sid := range sids {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(strconv.FormatInt(int64(sid), 10))
-	}
-	return b.String()
 }
 
 // membershipFilter selects the rows of a read. Empty fields do not filter.

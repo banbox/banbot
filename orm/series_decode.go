@@ -66,10 +66,6 @@ func newCellBoxer() cellBoxer {
 	}
 }
 
-func (b *cellBoxer) float(v float64) any { return b.f.box(v) }
-
-func (b *cellBoxer) int(v int64) any { return b.i.box(v) }
-
 // Column kinds the raw decoder understands, with the dynamic type pgx's
 // Scan into *any would produce.
 const (

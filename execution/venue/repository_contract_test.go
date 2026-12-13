@@ -131,10 +131,10 @@ func TestRepositoryContractPlansOrdersAllocations(t *testing.T) {
 			if v, _ := r.IntentRuntime("i1"); v != "run" {
 				t.Fatal("runtime", v)
 			}
-			if v, _ := r.PlanIntent("p1", "i1"); v != "def" {
+			if v, _ := r.PlanIntentRuntime("p1", "i1"); v != "run" {
 				t.Fatal("plan intent", v)
 			}
-			_, err = r.PlanIntent("p2", "i1")
+			_, err = r.PlanIntentRuntime("p2", "i1")
 			noRows(t, err)
 			if err := r.InsertOrder("o1", "p1", "{}", "c1", ledger.OrderPrepared); err != nil {
 				return err
@@ -203,10 +203,10 @@ func TestRepositoryContractEventsPostingsCheckpoints(t *testing.T) {
 	eachRepository(t, func(t *testing.T, s *store.Store) {
 		err := s.Commit(context.Background(), func(tx *store.StoreTxn) error {
 			r := tx.Repo
-			if err := r.InsertEvent("e1", "Kind", "{}"); err != nil {
+			if err := r.InsertOrderEvent("e1", "Kind", "{}", ""); err != nil {
 				return err
 			}
-			if err := r.InsertEvent("e1", "Kind", "{}"); err == nil {
+			if err := r.InsertOrderEvent("e1", "Kind", "{}", ""); err == nil {
 				t.Fatal("duplicate event accepted")
 			}
 			if err := r.InsertOrderEvent("e1", "Kind", "{}", "o"); err == nil {
@@ -431,10 +431,10 @@ func TestRepositoryContractReadsSeeEarlierWritesOfTheTransaction(t *testing.T) {
 				t.Fatal("reserved must see the buffered order state and allocation", n)
 			}
 			// account cash and event checkpoints
-			if err := r.InsertEvent("ev1", "K", "{}"); err != nil {
+			if err := r.InsertOrderEvent("ev1", "K", "{}", ""); err != nil {
 				return err
 			}
-			if err := r.InsertEvent("ev2", "K", "{}"); err != nil {
+			if err := r.InsertOrderEvent("ev2", "K", "{}", ""); err != nil {
 				return err
 			}
 			if err := r.SetAccountCash(dnum.NewFromInt(3)); err != nil {
@@ -477,8 +477,11 @@ func TestRepositoryContractReadsSeeEarlierWritesOfTheTransaction(t *testing.T) {
 			if fee, fund, _ := r.StrategyTotals("a"); !fee.Equal(dnum.NewFromInt(1)) || !fund.Equal(dnum.NewFromInt(2)) {
 				t.Fatal("strategy totals", fee, fund)
 			}
-			if err := r.InsertStrategy("a", dnum.Zero); err == nil {
-				t.Fatal("InsertStrategy accepted an existing strategy")
+			if err := r.EnsureStrategy("a", dnum.Zero); err != nil {
+				return err
+			}
+			if cashes, _ := r.StrategyCashes(); len(cashes) != 1 || !cashes[0].Cash.Equal(dnum.NewFromInt(5)) {
+				t.Fatalf("EnsureStrategy rewrote an existing strategy %+v", cashes)
 			}
 			// postings in call order, readable by event and by lot
 			for i, ev := range []string{"ev1", "ev2", "ev1"} {

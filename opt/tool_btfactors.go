@@ -53,13 +53,6 @@ func RegisterFactor(name string, factor FactorFunc) error {
 	return factorFuncs.Register(name, factor)
 }
 
-// MustRegisterFactor is RegisterFactor for init-time registration; it panics on error.
-func MustRegisterFactor(name string, factor FactorFunc) {
-	if err := RegisterFactor(name, factor); err != nil {
-		panic(err)
-	}
-}
-
 // GetFactor returns a registered factor definition.
 func GetFactor(name string) (FactorFunc, bool) { return factorFuncs.Lookup(name) }
 

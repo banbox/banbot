@@ -172,3 +172,7 @@ func TestUnboundAPIHandlersNeverReadProcessState(t *testing.T) {
 		t.Fatalf("unbound log read = %v", err)
 	}
 }
+
+func newAPIServer(app *fiber.App, listen func() error) *apiServer {
+	return newAPIServerWithHub(app, listen, nil)
+}

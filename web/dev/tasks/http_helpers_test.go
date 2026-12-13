@@ -2,34 +2,16 @@ package tasks
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
 
 func newWebApp() *fiber.App                { return base.NewApp() }
 func webBasicAuth(pw string) fiber.Handler { return base.BasicAuth(pw) }
-
-// btExtAddTask inserts a backtest task row.
-func btExtAddTask(t *testing.T, server *Handlers, params ormu.AddTaskParams) *ormu.Task {
-	t.Helper()
-	qu, conn, err := server.Conn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	params.Mode = "backtest"
-	task, addErr := qu.AddTask(context.Background(), params)
-	if addErr != nil {
-		t.Fatal(addErr)
-	}
-	return task
-}
 
 // btExtRequest calls a dev route through the domain routes of regAPI and decodes the JSON response.
 func btExtRequest(t *testing.T, s *Handlers, method, path string, body any, status int, out any) {

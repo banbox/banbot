@@ -103,14 +103,6 @@ const (
 	No      Tri = -1
 )
 
-// TriOf converts a known boolean.
-func TriOf(v bool) Tri {
-	if v {
-		return Yes
-	}
-	return No
-}
-
 // Count is a small count whose zero is meaningful (T+0, same-day settlement). The zero value is unknown.
 type Count struct {
 	N     int
