@@ -34,10 +34,7 @@ func (h klineHandlers) queries(ins *orm.Instrument) (*storage.Queries, func(), *
 }
 
 func (h klineHandlers) context() context.Context {
-	if ctx := h.deps.Core.Context(); ctx != nil {
-		return ctx
-	}
-	return context.Background()
+	return h.deps.Context()
 }
 
 func (h klineHandlers) seriesStore() *series.SeriesStore {

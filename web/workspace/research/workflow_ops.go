@@ -52,18 +52,18 @@ func WorkflowOps(h Host) []op.Op {
 				return run.Stages()
 			}),
 		runOp(h, "research_stage", "Record a stage transition or save its narrative evidence", op.Edit, func(a *StageArgs) string { return a.RunDir },
-			func(_ Ctx, w W, run R, a StageArgs, _ string) (any, error) { return w.Stage(run, a) }),
+			func(ctx Ctx, w W, run R, a StageArgs, _ string) (any, error) { return w.Stage(ctx, run, a) }),
 		runOp(h, "research_protocol", "Read the active protocol, deviations, and revision history", op.Read, dir,
 			func(_ Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.ProtocolState, error) {
 				return run.Protocol()
 			}),
 		runOp(h, "research_set_protocol", "Replace a run protocol and record the reason", op.Edit, func(a *SetProtocolArgs) string { return a.RunDir },
-			func(_ Ctx, w W, run R, a SetProtocolArgs, _ string) (bresearch.ProtocolState, error) {
-				return w.SetProtocol(run, a)
+			func(ctx Ctx, w W, run R, a SetProtocolArgs, _ string) (bresearch.ProtocolState, error) {
+				return w.SetProtocol(ctx, run, a)
 			}),
 		runOp(h, "research_plan", "Append or generate trial rows, or withdraw an unsubmitted row with a reason", op.Edit, func(a *PlanArgs) string { return a.RunDir },
-			func(_ Ctx, _ W, run R, a PlanArgs, _ string) ([]bresearch.Trial, error) {
-				return run.Plan(a.Plan)
+			func(ctx Ctx, _ W, run R, a PlanArgs, _ string) ([]bresearch.Trial, error) {
+				return run.Plan(ctx, a.Plan)
 			}),
 		runOp(h, "research_advance", "Submit or poll one matrix trial. Repeat with the same run directory to resume.", op.Run, dir,
 			func(ctx Ctx, w W, run R, _ RunArgs, d string) (bresearch.Progress, error) {
@@ -79,22 +79,22 @@ func WorkflowOps(h Host) []op.Op {
 				return w.Audit(ctx, run, d, a)
 			}),
 		runOp(h, "research_check", "Verify the run directory offline and list skipped external checks", op.Read, dir,
-			func(_ Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.CheckResult, error) {
-				return run.Check()
+			func(ctx Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.CheckResult, error) {
+				return run.Check(ctx)
 			}),
 		runOp(h, "research_register_metrics", "Verify and register the current metrics and rating in the run", op.Edit, dir,
-			func(_ Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.CheckResult, error) {
-				return run.RegisterMetrics()
+			func(ctx Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.CheckResult, error) {
+				return run.RegisterMetrics(ctx)
 			}),
 		runOp(h, "research_summary", "Read screening metrics or the verified run registration", op.Read, func(a *SummaryArgs) string { return a.RunDir },
 			func(_ Ctx, w W, run R, a SummaryArgs, _ string) (any, error) { return w.Summary(run, a) }),
 		runOp(h, "research_prune_preview", "Verify a completed run and preview safe workspace cleanup", op.Read, dir,
-			func(_ Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.PrunePlan, error) {
-				return run.Prune(false)
+			func(ctx Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.PrunePlan, error) {
+				return run.Prune(ctx, false)
 			}),
 		runOp(h, "research_prune", "Apply or resume verified workspace cleanup", op.Edit, dir,
-			func(_ Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.PrunePlan, error) {
-				return run.Prune(true)
+			func(ctx Ctx, _ W, run R, _ RunArgs, _ string) (bresearch.PrunePlan, error) {
+				return run.Prune(ctx, true)
 			}),
 	}
 }

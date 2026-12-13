@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -224,7 +225,7 @@ func (g *ScriptPreAuthGuard) notify(level, account, name, hash, text string) {
 	if p := g.notifier.Load(); p != nil {
 		n = *p
 	}
-	notify.Send(n, notify.Message{Type: notify.MsgTypeScriptNotify, Account: account, Fields: map[string]any{
+	notify.Send(context.Background(), n, notify.Message{Type: notify.MsgTypeScriptNotify, Account: account, Fields: map[string]any{
 		"script": name, "version": "?", "hash": shortScriptHash(hash),
 		"symbol": "", "timeframe": "", "level": level, "text": text, "extra": "",
 	}})

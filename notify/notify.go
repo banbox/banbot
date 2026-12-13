@@ -73,13 +73,13 @@ type Func func(ctx context.Context, msg Message) error
 
 func (f Func) Notify(ctx context.Context, msg Message) error { return f(ctx, msg) }
 
-// Send delivers msg through n; a nil Notifier drops it.
-func Send(n Notifier, msg Message) {
+// Send delivers msg through n under ctx, dropping the delivery error; a nil Notifier drops the message.
+func Send(ctx context.Context, n Notifier, msg Message) {
 	if n == nil {
 		return
 	}
-	_ = n.Notify(context.Background(), msg)
+	_ = n.Notify(ctx, msg)
 }
 
 // SendMap is Send for the flat map form.
-func SendMap(n Notifier, values map[string]any) { Send(n, FromMap(values)) }
+func SendMap(ctx context.Context, n Notifier, values map[string]any) { Send(ctx, n, FromMap(values)) }
