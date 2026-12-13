@@ -217,10 +217,11 @@
 | W10-WSRACE | 修复 `web/wshub` `FiberConn.WriteText` 与 gofiber websocket `releaseConn` 的数据竞争（`TestDashboardWebSocketAuthenticationSubscriptionAndShutdown` 在 -race 全包运行时复现），加确定性回归测试 | 缺陷 | 已合并 | refactor/w10-wsrace 1bc0ee29；根因：`Hub.Serve` 在 handler 返回后未等 writer 协程退出，fiber 回收连接时仍在写；Serve 现关闭并等待 writer、关闭后的 FiberConn 拒写；kline/dashboard events/dev build 三个端点共用；确定性回归测试 |
 | W10-FACTORLIVE | 因子引擎 Live 与回放共用同一回合步进核（Live=推送源+屏障），消除两套循环；逐位一致（parity/摘要/opt repro） | FAC-4(续) | 已合并 | refactor/w10-factorlive；`factor/runner/step.go` `roundStep` 回合步进核，回放/实盘共用；基准持平，allocs 不增 |
 | W10-ORDERSTATE | execution/store：OrderState 事件改紧凑二进制、单笔 fill 的 SQL 语句数下降（合并/预编译/批量写派生行）；保持先落库后发送与恢复语义 | EXE-11(续) | 进行中 | |
-| W10-FENCEFLAKE | `TestHubPortParityFencedWriterFailsClosed` 在 bridge 上 60 次失败 2 次（`want one owner refusal, got 2`，stale/next 两个子用例），根因修复 + 回归测试 | 缺陷 | 进行中 | |
+| W10-FENCEFLAKE | `TestHubPortParityFencedWriterFailsClosed` 在 bridge 上 60 次失败 2 次（`want one owner refusal, got 2`，stale/next 两个子用例），根因修复 + 回归测试 | 缺陷 | 已合并 | refactor/w10-fenceflake 1cad13e8；测试夹具问题非产品缺陷：`SyncSend`（仅测试使用）下后台 sendLoop 仍按 250ms 重发被拒的冻结命令；`SyncSend` 现关闭后台重发，确定性回归测试；生产路径按命令退避，围栏写者仍失败关闭 |
 | W10-WEBFIN | WEB-5 live `wrapAccount` 默认拒绝逐项复核、WEB-12 剩余手写 handler 迁入 Operation、WEB-3 web/dev 收到 ≤5k 行 | WEB-3/5/12(续) | 进行中 | |
 | W10-LIFECYCLE | FND-12 独立 `PlanJob`（检查/规划不再复用 `StratJob`）；FND-13 统一 `internal/lifecycle` 与 `core.State.OnExit` 为一套关闭钩子 | FND-12/13(续) | 进行中 | |
 | W10-FACCFG | FAC-4 收尾：runner `Config` 拆为按阶段的子结构（input/policy/account/output）；FAC-13：同义 finite/统计小函数合并到 `stats` | FAC-4/13(续) | 进行中 | |
+| W10-BIZFIN | BIZ-12 `live` 包（外壳+cron+scriptsignal）并入 runtime/合适归属后删除；BIZ-6 `biz/orders`、`biz/trader`、`control` 剩余进程级互斥/池收进实例 | BIZ-6/12(续) | 进行中 | |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 已合并 | refactor/w10-cli 1c385c17；98 条命令表面由 golden 测试锁定由 golden 测试锁定；顺带修复 kline 工具忽略 --pairs/--timeframes/--tables 的旧缺陷 |
 | W10-BARPOLICY | Trader 回测/实盘分叉改为注入 `BarPolicy`（BeforeBar/Delay/Parallelism/Logging），串行/并行共用同一 runAccount 流水线 | BIZ-8 | 已合并 | refactor/w10-barpolicy 4fa1ed40；`BarPolicy`（backtest/live/plain）构造时选定一次，串行/并行共用 `runAccount` 流水线、仅调度器不同（`fanOut` 按最小 key 报错，确定性）；删除 backtestMode/liveMode/parallelOnBar 等分叉；allocs 持平或更少 |
 | W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；合并后 A/B 发现 `Book.Trade` 拆分使每笔成交逃逸到堆（BookTrade 0→3 allocs、+177%），已恢复为单函数并在复杂度白名单注明原因（其余拆分保留） |
