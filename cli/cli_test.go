@@ -59,15 +59,7 @@ func TestTickCommandsReturnOnInvalidArguments(t *testing.T) {
 }
 
 func TestAddCommandSupportsCommandLocalFlags(t *testing.T) {
-	commandRegistryMu.RLock()
-	before := len(extraCommands)
-	commandRegistryMu.RUnlock()
-	t.Cleanup(func() {
-		commandRegistryMu.Lock()
-		defer commandRegistryMu.Unlock()
-		extraCommands = extraCommands[:before]
-	})
-
+	app := NewApp()
 	var greeting string
 	command := &cobra.Command{
 		Use:  "hello",
@@ -80,9 +72,9 @@ func TestAddCommandSupportsCommandLocalFlags(t *testing.T) {
 		},
 	}
 	command.Flags().StringVar(&greeting, "greeting", "hello", "greeting text")
-	AddCommand("", command)
+	app.AddCommand("", command)
 
-	root := NewRootCommand()
+	root := app.NewRootCommand()
 	root.SetArgs([]string{"hello", "--greeting", "nihao"})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("custom command returned error: %v", err)
@@ -90,21 +82,13 @@ func TestAddCommandSupportsCommandLocalFlags(t *testing.T) {
 }
 
 func TestRegisteredCommandsAreNotWrapped(t *testing.T) {
-	commandRegistryMu.RLock()
-	before := len(extraCommands)
-	commandRegistryMu.RUnlock()
-	t.Cleanup(func() {
-		commandRegistryMu.Lock()
-		defer commandRegistryMu.Unlock()
-		extraCommands = extraCommands[:before]
-	})
-
+	app := NewApp()
 	command := &cobra.Command{Use: "extension", RunE: func(*cobra.Command, []string) error { return nil }}
 	runtimeCommand := &cobra.Command{Use: "runtime-extension", RunE: func(*cobra.Command, []string) error { return nil }}
-	AddCommand("", command)
-	AddCommand("", runtimeCommand)
+	app.AddCommand("", command)
+	app.AddCommand("", runtimeCommand)
 
-	root := NewRootCommand()
+	root := app.NewRootCommand()
 	registered, _, err := root.Find([]string{"extension"})
 	if err != nil {
 		t.Fatal(err)
@@ -122,30 +106,22 @@ func TestRegisteredCommandsAreNotWrapped(t *testing.T) {
 }
 
 func TestCommandRegistrySnapshotsConcurrentRegistration(t *testing.T) {
-	commandRegistryMu.RLock()
-	before := len(extraCommands)
-	commandRegistryMu.RUnlock()
-	t.Cleanup(func() {
-		commandRegistryMu.Lock()
-		extraCommands = extraCommands[:before]
-		commandRegistryMu.Unlock()
-	})
-
+	app := NewApp()
 	var wait sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wait.Add(1)
 		go func(i int) {
 			defer wait.Done()
 			name := fmt.Sprintf("concurrent-extension-%d", i)
-			AddCommandFactory("", func() *cobra.Command { return &cobra.Command{Use: name} })
+			app.AddCommandFactory("", func() *cobra.Command { return &cobra.Command{Use: name} })
 		}(i)
 	}
 	for i := 0; i < 16; i++ {
 		wait.Add(1)
-		go func() { defer wait.Done(); _ = NewRootCommand() }()
+		go func() { defer wait.Done(); _ = app.NewRootCommand() }()
 	}
 	wait.Wait()
-	root := NewRootCommand()
+	root := app.NewRootCommand()
 	for i := 0; i < 16; i++ {
 		if command, _, err := root.Find([]string{fmt.Sprintf("concurrent-extension-%d", i)}); err != nil || command == nil {
 			t.Fatalf("concurrent command %d missing: %v", i, err)
@@ -154,30 +130,22 @@ func TestCommandRegistrySnapshotsConcurrentRegistration(t *testing.T) {
 }
 
 func TestCommandFactoryDoesNotReparentCommandsAcrossRoots(t *testing.T) {
-	commandRegistryMu.RLock()
-	before := len(extraCommands)
-	commandRegistryMu.RUnlock()
-	t.Cleanup(func() {
-		commandRegistryMu.Lock()
-		extraCommands = extraCommands[:before]
-		commandRegistryMu.Unlock()
-	})
-
+	app := NewApp()
 	started := make(chan struct{})
 	release := make(chan struct{})
-	AddCommandFactory("", func() *cobra.Command {
+	app.AddCommandFactory("", func() *cobra.Command {
 		return &cobra.Command{Use: "factory-extension", RunE: func(*cobra.Command, []string) error {
 			close(started)
 			<-release
 			return nil
 		}}
 	})
-	first := NewRootCommand()
+	first := app.NewRootCommand()
 	first.SetArgs([]string{"factory-extension"})
 	done := make(chan error, 1)
 	go func() { done <- first.Execute() }()
 	<-started
-	second := NewRootCommand()
+	second := app.NewRootCommand()
 	command, _, err := second.Find([]string{"factory-extension"})
 	if err != nil || command == nil {
 		close(release)
@@ -190,42 +158,27 @@ func TestCommandFactoryDoesNotReparentCommandsAcrossRoots(t *testing.T) {
 }
 
 func TestAddCommandRejectsReattachment(t *testing.T) {
-	commandRegistryMu.RLock()
-	before := len(extraCommands)
-	commandRegistryMu.RUnlock()
-	t.Cleanup(func() {
-		commandRegistryMu.Lock()
-		extraCommands = extraCommands[:before]
-		commandRegistryMu.Unlock()
-	})
-	AddCommand("", &cobra.Command{Use: "single-root-extension"})
-	_ = NewRootCommand()
+	app := NewApp()
+	app.AddCommand("", &cobra.Command{Use: "single-root-extension"})
+	_ = app.NewRootCommand()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("building a second root with a shared command did not panic")
 		}
 	}()
-	_ = NewRootCommand()
+	_ = app.NewRootCommand()
 }
 
 func TestAddCommandCanInvokePublicRuntimeEntry(t *testing.T) {
-	commandRegistryMu.RLock()
-	before := len(extraCommands)
-	commandRegistryMu.RUnlock()
-	t.Cleanup(func() {
-		commandRegistryMu.Lock()
-		defer commandRegistryMu.Unlock()
-		extraCommands = extraCommands[:before]
-	})
-
+	app := NewApp()
 	command := &cobra.Command{
 		Use: "nested-runtime-entry",
 		RunE: func(_ *cobra.Command, _ []string) error {
 			return cmdkit.Err(entry.RunSeriesDown(entry.Process{Load: config.LoadOptions{DataDir: t.TempDir(), NoDefault: true, ConfigData: "invalid: ["}}, nil))
 		},
 	}
-	AddCommand("", command)
-	root := NewRootCommand()
+	app.AddCommand("", command)
+	root := app.NewRootCommand()
 	root.SetArgs([]string{"nested-runtime-entry"})
 
 	done := make(chan error, 1)

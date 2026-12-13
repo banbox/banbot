@@ -13,12 +13,13 @@ import (
 )
 
 func TestScriptTradeAuthorizerUsesPreAuthGuard(t *testing.T) {
-	g, err := control.OpenScriptPreAuthGuard(t.TempDir())
+	kill := core.NewKillSwitch()
+	g, err := control.OpenScriptPreAuthGuard(kill, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.AllowRealAccount = func() bool { return true }
-	t.Cleanup(func() { core.ResetKillSwitch("test"); g.Close() })
+	t.Cleanup(func() { g.Close() })
 	scriptTradeAuthorizer := scriptTradeAuthorizer(g)
 
 	req := stratjs.TradeRequest{Script: "s", Hash: "h", Account: "acc", Symbol: "BTC/USDT", Carrier: "js:s", Real: true, Notional: 40,
@@ -47,11 +48,11 @@ func TestScriptTradeAuthorizerUsesPreAuthGuard(t *testing.T) {
 	if _, err := scriptTradeAuthorizer(paper); err != nil {
 		t.Fatal(err)
 	}
-	core.TripKillSwitch("test", "admin")
+	kill.Trip("test", "admin")
 	if _, err := scriptTradeAuthorizer(paper); err == nil {
 		t.Fatal("kill switch must pause paper script trade too")
 	}
-	core.ResetKillSwitch("admin")
+	kill.Reset("admin")
 	if _, err := scriptTradeAuthorizer(paper); err == nil {
 		t.Fatal("reset alone must not resume script trade")
 	}
