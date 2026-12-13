@@ -139,10 +139,56 @@ func (c *Config) ShowPairs() string {
 	return showPairs
 }
 
+// Values of bt_compat and bt_bar_order.
+const (
+	BtCompatV09      = "v0.9"
+	BtBarOrderHash   = "hash"
+	BtBarOrderSymbol = "symbol"
+)
+
+func (c *Config) compatV09() bool {
+	return c != nil && c.BTCompat == BtCompatV09
+}
+
+// LegacyIntrabar reports bt_legacy_intrabar or the bt_compat preset (old-engine intra-bar price path).
+func (c *Config) LegacyIntrabar() bool {
+	return c != nil && (c.BTLegacyIntrabar || c.compatV09())
+}
+
+// LegacyOrderMetrics reports bt_legacy_order_metrics or the bt_compat preset (old order drawdown statistics;
+// effective only under strict historical replay).
+func (c *Config) LegacyOrderMetrics() bool {
+	return c != nil && (c.BTLegacyOrderMetrics || c.compatV09())
+}
+
+// LegacyApproxFunding reports bt_legacy_approx_funding or the bt_compat preset (unilateral long-only bt_funding_apr).
+func (c *Config) LegacyApproxFunding() bool {
+	return c != nil && (c.BTLegacyApproxFunding || c.compatV09())
+}
+
+// BarOrderSymbol reports whether symbols due on the same bar run in ascending symbol order (bt_bar_order: symbol or
+// the bt_compat preset) instead of the neutral priority hash.
+func (c *Config) BarOrderSymbol() bool {
+	if c == nil {
+		return false
+	}
+	if c.BTBarOrder != "" {
+		return c.BTBarOrder == BtBarOrderSymbol
+	}
+	return c.compatV09()
+}
+
 // FreshEquity reports whether the backtest equity (curve and bankruptcy check) is read from the open orders now
-// (BtFeatureLevel 12). Default on; only an explicit bt_fresh_equity: false selects the legacy cached-UnrealizedPOL curve.
+// (BtFeatureLevel 12). Default on; an explicit bt_fresh_equity wins, otherwise the bt_compat preset turns it off
+// (the legacy cached-UnrealizedPOL curve).
 func (c *Config) FreshEquity() bool {
-	return c == nil || c.BTFreshEquity == nil || *c.BTFreshEquity
+	if c == nil {
+		return true
+	}
+	if c.BTFreshEquity != nil {
+		return *c.BTFreshEquity
+	}
+	return !c.compatV09()
 }
 
 // Values of bt_rules_before_first.

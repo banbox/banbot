@@ -222,8 +222,12 @@ func (s *BatchState) takeBatchReady(key string, tasks *strat.BatchMap, currMS in
 	}
 	first, second, _ := batchKeyParts(key)
 	if deterministic {
-		seed := s.resolveBarOrderSeed(tasks)
-		for _, taskKey := range sortedBatchJobKeysWithSeed(tasks, seed) {
+		seed, symbolOrder := s.resolveBarOrderSeed(tasks)
+		keys := sortedBatchJobKeys(tasks.Map)
+		if !symbolOrder {
+			keys = sortedBatchJobKeysWithSeed(tasks, seed)
+		}
+		for _, taskKey := range keys {
 			addBatchTask(&item, tasks.Map[taskKey])
 		}
 	} else {
@@ -284,12 +288,13 @@ func (s *BatchState) Reset() {
 	s.hasSeed.Store(false)
 }
 
-func (s *BatchState) resolveBarOrderSeed(tasks *strat.BatchMap) uint64 {
-	if s != nil && s.hasSeed.Load() {
-		return s.seed.Load()
-	}
+// resolveBarOrderSeed returns the bar-order hash seed and whether bt_bar_order selects the ascending symbol order.
+func (s *BatchState) resolveBarOrderSeed(tasks *strat.BatchMap) (uint64, bool) {
 	if tasks == nil {
-		return 0
+		if s != nil && s.hasSeed.Load() {
+			return s.seed.Load(), false
+		}
+		return 0, false
 	}
 	for _, task := range tasks.Map {
 		if !isValidBatchTask(task) {
@@ -297,10 +302,16 @@ func (s *BatchState) resolveBarOrderSeed(tasks *strat.BatchMap) uint64 {
 		}
 		job := task.Job
 		if cfg := job.Strat.RuntimeConfigFor(job); cfg != nil {
-			return cfg.BTBarOrderSeed
+			if s != nil && s.hasSeed.Load() {
+				return s.seed.Load(), cfg.BarOrderSymbol()
+			}
+			return cfg.BTBarOrderSeed, cfg.BarOrderSymbol()
 		}
 	}
-	return 0
+	if s != nil && s.hasSeed.Load() {
+		return s.seed.Load(), false
+	}
+	return 0, false
 }
 
 func sortedBatchKeys(tasks map[string]*strat.BatchMap) []string {

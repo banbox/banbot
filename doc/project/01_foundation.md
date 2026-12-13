@@ -342,6 +342,56 @@ run_policy:
 | 17 | 回放边界与记账：已存资金费止于 `TimeRange.EndMS`，报告 K 线曲线不读窗口之后；入场同 bar 的保护触发按整根 bar 计时；订单拆分不再留下带未实现盈亏的零成交余量；`run_policy[].min_tf_score` 覆盖 `TradeStrat.MinTfScore`（0 保持固定宇宙完整）；`detail.json` 的 `fundShortage` 记录被拒/缩减的入场与失败的保证金追加 |
 | 18 | 带日期的交易规则：回测按 bar 时间所处的规则版本检查与定量（库内品种版本）；早于最早版本的时间遵循 `bt_rules_before_first`（默认 relaxed：保留 tick/step 取整，`min_qty`/`min_notional` 去除或降至 `bt_rules_floor_qty`/`_notional`） |
 
+### 旧引擎等价（`bt_compat`）
+
+目标：让新构建在需要时复现 v0.9.x 时序引擎的回测结果。所有“只为对比旧结果”的开关归在这一组，其余 `bt_*` 键是新能力，不改变旧语义。组由一个预设键加五个单项键构成；预设 `bt_compat: v0.9` 等于把下表每一项都打开，**显式设置的单项键优先于预设**（`config/accessors.go`：`LegacyIntrabar`/`LegacyOrderMetrics`/`LegacyApproxFunding`/`BarOrderSymbol`/`FreshEquity`，调用点不再直接读字段）。平铺的旧键保留，因为 bansite 的已存配置使用它们；`config.ParseStored` 照常读取，无需映射。
+
+| 单项键 | 预设 v0.9 取值 | 恢复的旧行为 | 引入级别 |
+|---|---|---|---|
+| `bt_legacy_intrabar` | true | 旧版 bar 内价格路径：`SimMarketPrice/Rate`、止损入场触发、`OHLCProfile` 的切分（`execution/sim/ohlc_profile.go`）；仅回测生效，实盘/模拟盘不变 | 旧引擎路径，不属于级别体系 |
+| `bt_legacy_order_metrics` | true | 旧版订单回撤/最大浮盈统计（`ormo` `LegacyOrderMetrics`）；只在严格历史回放（`bt_strict` + `historical_coverage`，`StrictHistoricalReplay`）下生效 | 同上 |
+| `bt_legacy_approx_funding` | true | `bt_funding_apr` 仅多头单边计费（空头不付不收） | 15 |
+| `bt_bar_order` | `symbol` | 同一 bar 到期的品种按品种升序（旧顺序），而不是 hash(bar 时间, 品种, `bt_bar_order_seed`)；回放堆（`data/replay/driver_hist.go`）、批量任务排序与再平衡优先级（`strat/engine/batch_*.go`）三处一致。取值 `hash`（默认）/`symbol` | 6 |
+| `bt_fresh_equity` | false | 权益曲线/日权益/回撤/夏普/Ulcer 用钱包缓存的 UnrealizedPOL；破产检查不受影响，仍用新鲜权益 | 12 |
+| `bt_legacy_wallet_price` | 无 | 已无任何读取点（钱包估值不再依赖它）；字段仍被接受，使含该键的已存配置可读，不再有任何效果 | — |
+
+`bt_bar_order_seed` 不是旧引擎开关：它是 hash 顺序的盐（默认 0）。旧引擎没有 hash 顺序，等价运行用 `bt_bar_order: symbol`，此时盐不起作用。`bt_strict`、`bt_no_kline_download`、`historical_coverage` 控制重放覆盖而不改变撮合结果；`bt_legacy_order_metrics` 需要它们同时打开。
+
+每个 BtFeatureLevel 对旧结果的影响与恢复方式（级别 → 与 v0.9.x 的差异 → 恢复手段）：
+
+| 级别 | 对 v0.9.x 结果的影响 | 恢复手段 |
+|---|---|---|
+| 1 | 新增 `bt_slippage_bps`/`bt_funding_apr`/`bt_gap_bars`/退市退出，默认全关 | 不设置即与旧版相同；回测结束时的退市退出无开关 |
+| 2 | 退市/空洞成交价、回测内退市扫描、因子 PIT 宇宙 | 无开关（旧版此处失败或无定义） |
+| 3 | 空洞/退市退出价与 `bt_delist_penalty_bps`（默认 0）；`BTResult` 新增字段 | 退出价规则无开关；惩罚默认关 |
+| 4 | 因子 `manifest.costs.funding_apr`；生命周期策略未上市剔除 | 因子引擎新能力，旧版无对应 |
+| 5 | 有序回测：map/集合遍历用稳定键序 | 无开关；旧版顺序随机，无法复现 |
+| 6 | 同 bar 品种优先级由品种升序变为 hash | `bt_bar_order: symbol` |
+| 7 | `bt_no_kline_download` 不依赖 `bt_strict` | 与结果无关（只影响是否下载） |
+| 8–9、11、14 | 因子/统计套利 PIT、不可用品种剔除、聚合周期 | 因子引擎新能力，旧版无对应 |
+| 10 | 账户爆仓以退出码 0 结束并把权益记为 0 | 无开关；`charge_on_bomb: true` 的重置语义不变 |
+| 12 | 破产检查（`equity_depleted`）与新鲜权益曲线 | 曲线：`bt_fresh_equity: false`；破产检查无开关 |
+| 13 | 因子/统计套利资金费按净多头名义额 | 因子引擎，无开关 |
+| 15 | 时序 `bt_funding_apr` 双边对称；`RefineTF` 默认值与因果 `refine_tf` 补单 | 资金费：`bt_legacy_approx_funding`；`refine_tf` 补单无开关 |
+| 16 | `btime` 时段/星期过滤（仅策略 API） | 不影响结果 |
+| 17 | 已存资金费止于 `TimeRange.EndMS`、报告曲线不读窗口后 K 线、入场同 bar 保护触发按整根 bar、零成交余量修复、`min_tf_score` 覆盖 | 无开关（均为修正） |
+| 18 | 带日期的交易规则：回测按 bar 时间所在版本检查与定量；早于最早版本按 `bt_rules_before_first` | 近似旧行为：`bt_rules_before_first: earliest`（沿用最早已存版本；旧版用当时唯一的规则） |
+
+“等价”只承诺上表有开关的差异；无开关的行（5、10、17 等）要么不属于 v0.9 的结果路径，要么是修正，新旧结果可能因此不同。回归保护：`config/bt_compat_test.go`（预设与单项键等价、显式单项优先）、`data/replay/provider_test.go:TestRunHistFeedersBarOrderSymbolCompat`（回放顺序）、`biz/trader/bt_compat_test.go`（预设恢复 bar 内价格与单边资金费，且不设预设时是当前引擎）。
+
+### 历史结果文件兼容
+
+新构建读取旧引擎（v0.9.x 起，gob 形态自 v0.3.8 不变）写出的结果文件；夹具来自 v0.9.7 的真实回测输出（212 笔永续合约订单，时序引擎）：
+
+| 文件 | 读取入口 | 夹具与测试 | 覆盖 |
+|---|---|---|---|
+| `orders.gob` | `ormo.LoadOrdersGob` | `orm/ormo/testdata/v0.9.7/orders.gob`，`TestLoadOrdersGobV097Fixture`；`TestLoadOrdersGobV038Shape` 用 v0.3.8 的字段集（无 `OCOGroup`）现场编码 | 全部导出字段：`IOrder`（ID…Profit、`Info` 文本）、`Enter`/`Exit`（`ExOrder`）、`Info` 映射（`LegalCost`/`funding`）、`Dirty*` 标志（gob 会写出 json 为 `-` 的导出字段，读取方忽略）；未导出的 `idKey`/`state`/`infoHook`/`ledger` 不在文件里，`Key()` 由导出字段重建、`Info` 由 `IOrder.Info` 文本重建；v0.9.7 订单无 `Ledger()`；读后可 `Clone`、重写再读 |
+| `detail.json` | `opt.ParseBtResult` | `opt/testdata/v0.9.7/detail.json`，`TestParseBtResultV097Detail` | 指标（利润、手续费、回撤、夏普/索提诺/Ulcer）、计数与时间范围、`plots`、分组（pair/date/enter/exit/profit）、`dailyEquity`、`tfHits`；新版新增键（`liquidated*`、`fundShortage` 等）在旧文件上为零值 |
+| 配置快照 | `config.ParseStored`（宽松） | `config/testdata/v0.5.7.yml`（`TestParseStoredV057Template`；严格加载拒绝它，见 `TestShallow*`）、`config/testdata/v0.9.7_factor.yml`（`TestParseStoredV097Snapshot`）、`config/bt_compat_test.go` | 单场所 `exchange` 块、嵌套凭证、未知/已删除键、枚举越界以警告返回而不失败；`bt_legacy_*`（含无效果的 `bt_legacy_wallet_price`）、`bt_fresh_equity`、`bt_bar_order_seed`、`bt_compat`、`bt_bar_order` 全部可读；结构性错误（策略、预算、YAML 形态）仍报错 |
+| `engine_report.json` | 无 | — | 由 bansite 把因子/统计套利的 `run.json` 转换后写出，banbot 既不写也不读；banbot 一侧的来源是 `run.json`（`web/workspace/report.DecodeUnified`），其格式见 02 文档 |
+
+`DumpOrdersGobItems` 当前写出的字段集与 v0.3.8 相同，只多 `OCOGroup`；新增导出字段必须保持“旧读者忽略、旧文件零值”（gob 按字段名匹配），删除或改名导出字段会破坏旧文件的读取，须同时更新上述测试。
+
 ### 外部依赖
 
 - banexg：场所注册表与能力查询（`bex.Find`/`bex.Supports`，用于市场配置校验）、价格符号语义（适配器能力 `PriceSymbolCapability`）、订单/K 线类型、`errs`、`log`（全局 logger）。
