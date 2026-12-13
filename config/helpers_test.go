@@ -34,7 +34,7 @@ func GetConfig(args *LoadOptions, showLog bool) (*Config, *errs.Error) {
 }
 
 func ParseConfig(path string) (*Config, *errs.Error) {
-	data, err := os.ReadFile(ParsePath(path))
+	data, err := os.ReadFile(NewSpecWithDirs(nil, ResolveDataDir(""), "").ParsePath(path))
 	if err != nil {
 		return nil, errs.NewFull(core.ErrIOReadFail, err, "Read %s Fail", path)
 	}

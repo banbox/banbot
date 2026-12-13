@@ -4,14 +4,19 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banexg/errs"
 )
 
-func UpdateLocal(configPaths []string, configData string, noDefault bool) *errs.Error {
+// UpdateLocal merges extra configs into <dataDir>/config.local.yml; dataDir is the resolved data directory of the run.
+func UpdateLocal(dataDir string, configPaths []string, configData string, noDefault bool) *errs.Error {
+	if dataDir == "" {
+		return errs.NewMsg(core.ErrBadConfig, "data directory is required")
+	}
 	// 对于docker中启动，且传入了额外yml配置的，合并写入到config.local.yml，方便WebUI启动回测时保留额外的yml配置
 	items := make([]string, 0, len(configPaths)+1)
-	localCfgPath := filepath.Join(GetDataDir(), "config.local.yml")
+	localCfgPath := filepath.Join(dataDir, "config.local.yml")
 	expected, readErr := os.ReadFile(localCfgPath)
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return errs.New(errs.CodeIOReadFail, readErr)
@@ -39,7 +44,7 @@ func UpdateLocal(configPaths []string, configData string, noDefault bool) *errs.
 	}
 	if len(configPaths) > 0 {
 		for _, item := range configPaths {
-			items = append(items, ParsePath(item))
+			items = append(items, NewSpecWithDirs(nil, dataDir, "").ParsePath(item))
 		}
 	}
 	if len(items) == rawNum {

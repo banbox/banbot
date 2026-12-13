@@ -59,13 +59,13 @@
 | `config/runtime_config.go` | `(*Config).NormalizeRuntime`（tag 默认值、枚举/范围校验、`NormalizeMarkets`、保证金模式、`NormalizeRunPolicies`；`Spec.ForRuntime` 调用它并把默认值记为 `default` 来源） |
 | `config/schema.go` | 结构体 tag 引擎：`schema:"required enum= min= max= default= init hint"` 与 `doc`/`doc_zh`；`KnownKeys`、`checkKnownKeys`（未知键报错并给出最接近的键，`x-` 前缀根键忽略）、`applyDefaults`、`validateSchema`、`LookupField` |
 | `config/schema_json.go` `config/schema_doc.go` | `JSONSchema()`/`JSONSchemaBytes()`（Web 编辑器与 MCP 的配置 schema，生成 `doc/config.schema.json`）；`ReferenceMarkdown(lang)` 生成 bandoc 配置指南中的键参考表（`<!-- config-reference:begin/end -->` 之间），`schema_docs_test.go` 的过期测试比对它们，`UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 |
-| `config/paths.go` | 目录解析：`GetDataDir/GetDataDirSafe/ResolveDataDir/GetLogsDir/GetStratDir`、`ParsePath` |
+| `config/paths.go` | 目录解析：`ResolveDataDir`（显式 `--datadir` 优先于 `BanDataDir`）、`GetStratDir`；没有无参数据目录读取与包级目录缓存，路径解析用 `Spec.ParsePath` |
 | `config/overrides.go` | CLI 覆盖与时间范围：`(*Config).Apply/applyArguments/applyTimeRange`、`applyCLIOrigins`（`Kind="cli"`） |
 | `config/policy.go` | 引擎常量 `time_series`/`factor`、`RunPolicyConfig` 的引擎字段（`Engine/StrategyID/Account/CapitalWeight/Factor`）与 `MarshalYAML`、`decodePolicy`、`(*Config).PoliciesOf/TimeSeriesPolicies/Engines/PolicyAccounts/validate/CheckTimeSeriesOnly` |
 | `config/policy_params.go` | `RunPolicyConfig` 的参数方法（`ID/Key/OdDirt/Param/Def/DefInt/Require/Requiref/HyperParams/MergeDefsFrom/KeepHyperOnly/ToYaml/PairDup`）与 `BadParamError` |
 | `config/accessors.go` | `Config` 的只读访问器（`StaticPairs/Strats/RunTimeFrames/ShowPairs/FreshEquity/RulesBeforeFirst`）、`DumpYaml/HashCode`、`SplitTimeFrames`、`StratPerfConfig.Validate` |
 | `config/clone.go` `config/desensitize.go` | 反射一次性深拷贝（`Config.Clone`、`CloneForRun` 去掉 `api_server/rpc_channels/mail`、`RunPolicyConfig.Clone` 另复制超参定义缓存）；`Config.Desensitize`（去掉凭据与密钥后的副本） |
-| `config/llm_section.go` `config/local_config.go` | `llm_models` 段读取与 `GetLLMModel(Names)`；`UpdateLocal`/`MergeConfigPaths`（docker 启动时把额外 YAML 合并写入 `config.local.yml`） |
+| `config/llm_section.go` `config/local_config.go` | `llm_models` 段读取与 `GetLLMModel(Names)`；`UpdateLocal(dataDir, …)`/`MergeConfigPaths`（docker 启动时把额外 YAML 合并写入 `config.local.yml`） |
 | `config/perf_io.go` `config/timerange.go` `config/export_config.go` | `LoadPerfsWithCoreState`；`ParseTimeRange`；`GetExportConfig/ExportConfig.Validate` |
 | `config/notify_runtime.go` | `(*Config).CopyNotifications`：`Config.CloneForRun` 有意不带通知段（`Desensitize` 与 Web 视图依赖这一点），按账户运行时配置经它把 `rpc_channels`、`mail`、`webhook` 及该账户的 `rpc_channels` 引用深拷贝进来；`inbound=false` 时去掉所有 `type: telegram` 渠道（会开 bot 监听或仪表盘连接）及账户对它们的引用，并返回被去掉的渠道名 |
 | `config/historical_coverage.go` | `HistoricalCoverageConfig`（回测历史覆盖声明的归一化与查询） |
@@ -395,7 +395,7 @@ run_policy:
 ### 常见易踩坑
 
 - 配置只经 `deps.Config` 快照读取；`config` 包没有保存配置的包级变量，不要新增。
-- `config.GetDataDir()` 只读环境变量 `BanDataDir`（没有包级缓存），未设置时直接 panic；Runtime 路径应使用 `ResolveDataDir` 或 `Spec.ResolvePath`。
+- 没有无参 `GetDataDir`：数据目录由 `ResolveDataDir(--datadir)`（显式值优先于环境变量 `BanDataDir`）解析一次，经 `Spec.DataDir()`/`OpenStorage` 参数传递；`config_flag_datadir` 回归测试（`config/flag_datadir_test.go`、`orm/storage/flag_datadir_test.go`）固定仅 `--datadir`、`BanDataDir` 为空时各路径使用该目录。
 - `colls.ParallelRun` 出错后不再启动新任务，但已启动的任务仍会执行完。
 - `GetPriceSafeExpAt` 的过期时间由调用方传入：`marketstate.PriceExpireMS`（60 秒）或 `marketstate.PriceStrictExpireMS`（10 秒），请按调用场景选择。
 - 币种价格 1 只属于 `PriceState` 的平价币种（`base_currency` 与 `pegged_currencies`）；`base_currency: CNY` 的账户里 USD 不是 1，`base_currency: USDT` 的账户里 USDC 需要写入 `pegged_currencies` 才按 1 计。`core.IsFiat` 仅用于判定币种代码是不是 ISO 4217 法币，不再产生价格。

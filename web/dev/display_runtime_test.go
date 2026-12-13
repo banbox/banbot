@@ -20,7 +20,7 @@ import (
 func TestDevWebUsesRuntimeUIDirectoryAndRecoversPanic(t *testing.T) {
 	previousLang := core.SysLang
 	t.Setenv("BanDataDir", t.TempDir())
-	processDir := config.GetDataDirSafe()
+	processDir := config.ResolveDataDir("")
 	core.SysLang = "legacy-language"
 	t.Cleanup(func() { core.SysLang = previousLang })
 	for _, content := range []string{"first runtime", "second runtime"} {

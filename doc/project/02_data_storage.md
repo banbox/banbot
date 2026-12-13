@@ -729,7 +729,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 ### 其他配置与环境
 
 - `Config` 的 `TimeRange`、`HistoricalCoverage`、`BTNoKlineDownload`、`BTStrict`、`SpiderAddr`、`PreFire`、`Venues`（data 侧经 `RuntimeDeps.Config` 读取；orm 不读进程默认配置）。
-- 数据目录：`config.GetDataDir()`；K 线插入锁文件位于 `<dataDir>/locks/kline_insert`（`orm/storage/kline_insert_lock.go`；租约根在 `Storage.ProcessLockRoot()` 下时为其下的 `kline_insert`）；逐笔缓存目录 `<dataDir>/wscache`（`data/replay/ws_loader.go`）。
+- 数据目录：`OpenStorage` 的 `dataDir` 参数（来自 `Spec.DataDir()`），QuestDB 自启动用其下的 `qdbdata`（缺目录时报错）；K 线插入锁文件位于 `Storage.ProcessLockRoot()` 下的 `kline_insert`（`orm/storage/kline_insert_lock.go`；没有 Storage 的 Queries 不加跨进程锁）；逐笔缓存目录 `<dataDir>/wscache`（`data/replay/ws_loader.go`）。
 - 环境变量：`BanDataDir`、`BanStratDir`（config/biz.go）。`QDB_JAVA_OPTS` 在 `orm/storage/questdb.go` 被无条件覆盖。
 - 默认值：序列分页 20000 行（`data/replay/series_prefetch.go`）；回放批大小：实盘 3000，回测 QuestDB 20000、PostgreSQL 4000（`BacktestPgBatchRows`，限制每个 feeder 驻留的已解码页）；`DirtyVers` 缓冲 5（`data/live/live_provider.go`）；ws 下载 worker 为 min(逻辑核数,8)、切分 worker 为 min(物理核数,8)（`data/replay/ws_loader.go`）；HTTP 超时 120s（同文件）。
 

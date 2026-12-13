@@ -1312,7 +1312,7 @@ func TestAddSymbolsStopsBeforeInsertWhenRecoveryDirectorySyncFails(t *testing.T)
 func TestExplicitSymbolStateRequiresRecoveryDirectoryBinding(t *testing.T) {
 	storage := storagetest.TestStorage(t, true)
 	t.Setenv("BanDataDir", t.TempDir())
-	marker := filepath.Join(config.GetDataDirSafe(), "recovery", "exsymbol-malformed.pending.json")
+	marker := filepath.Join(config.ResolveDataDir(""), "recovery", "exsymbol-malformed.pending.json")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
 	}

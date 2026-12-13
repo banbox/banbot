@@ -130,7 +130,7 @@ func OpenStorage(ctx context.Context, dbCfg *config.DatabaseConfig, dataDir stri
 	if dbCfg == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "database config is missing")
 	}
-	dbPool, questDB, err := pgConnPoolForConfig(ctx, dbCfg)
+	dbPool, questDB, err := pgConnPoolForConfig(ctx, dbCfg, dataDir)
 	if err != nil {
 		return nil, err
 	}

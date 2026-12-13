@@ -117,7 +117,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 | 状态 | 位置 | 内容 | 仍在读取的非测试代码 |
 | --- | --- | --- | --- |
-| 进程目录 | `config/paths.go`：`GetDataDir/GetDataDirSafe/GetStratDir` | 无缓存：每次读取环境变量 `BanDataDir`/`BanStratDir`（`--datadir` 经 `ResolveDataDir`/`Spec.ResolvePath` 显式传递）；`config` 没有包级目录变量 | `GetDataDir*`：`orm/storage`（QuestDB 数据目录、K 线插入锁目录）、`web/ui`；`GetStratDir`：无非测试调用方 |
+| 进程目录 | `config/paths.go`：`ResolveDataDir(explicit)`、`GetStratDir` | 无缓存、无无参读取：`ResolveDataDir` 取 `--datadir` 显式值，缺省再读 `BanDataDir`；解析结果由 `Spec.DataDir()`、`LoadOptions.DataDir`、`storage.OpenStorage(ctx, cfg, dataDir)`、`UpdateLocal(dataDir, …)`、`ServeStaticAt(app, dataDir, …)` 显式传递（QuestDB 自启动的 `qdbdata` 目录、`$`/`@` 路径、`config.local.yml` 都在其下）；K 线插入锁根只来自 `Storage.ProcessLockRoot()`；`GetStratDir` 只读 `BanStratDir`，无非测试调用方 | 无 |
 | 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `SysLang`、`Ctx`；`Version`/`UIVersion` | `SysLang`：`sysx.Setup`（由 `entry.SetupProcess` 调用）；`Ctx`：`core` |
 | 熔断开关 | `core/killswitch.go`：`KillSwitch` 实例 | 由进程根 `entry.Root` 创建，经 `runtime.Process`（`WithKillSwitch`）注入各 Runtime 的 `rtenv.Env.Kill`；订阅者（`control.EnableKillSwitchPersistence` 的实例守卫、`ScriptPreAuthGuard`）各自持有通知器与状态，`Subscribe` 无退订，守卫停止后变为空操作；不是包级状态 | 持有 `Env.Kill` 的写入口 |
 | 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm/archive`、`rpc`、`tools/dataio`、`web/live/common`；`UTCStamp/UTCTime`：`banio`、`cliui`、`config`、`entry`、`opt`、`orm`、`rpc` 等 |

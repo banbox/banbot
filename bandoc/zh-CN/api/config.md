@@ -112,9 +112,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 | API | 边界 |
 | --- | --- |
-| `GetDataDir()` / `GetDataDirSafe()` | 读取环境变量 `BanDataDir` 的数据目录（无缓存、无包级状态）；前者无目录时 panic（提示需 `BanDataDir` 或 `-datadir`），后者允许返回空字符串 |
-| `ResolveDataDir(explicit)` / `GetStratDir()` | 前者显式值优先于 `BanDataDir`，后者读取 `BanStratDir` |
-| `ParsePath(path)` | 旧数据目录前缀路径解析；新字段使用 `Spec.ResolvePath` |
+| `ResolveDataDir(explicit)` / `GetStratDir()` | 前者显式 `--datadir` 值优先于 `BanDataDir`（不读写包级状态，没有无参 `GetDataDir`；解析结果经 `Spec.DataDir()` 等传递），后者读取 `BanStratDir`；路径前缀解析用 `Spec.ParsePath` |
 | `(*Config).DumpYaml() ([]byte, *errs.Error)` / `(*Config).Desensitize() *Config` | 导出配置为 YAML / 返回屏蔽了凭据、场所参数等敏感信息的副本 |
 | `ParseTimeRange(raw)` | 返回起止毫秒时间戳和 error |
 | `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | 数据导出配置 / 把已保存的策略性能加载到指定任务状态 |

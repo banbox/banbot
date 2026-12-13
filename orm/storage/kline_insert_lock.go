@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/qdbx"
 )
 
@@ -65,19 +64,11 @@ func (q *Queries) heldInserts() *heldInsertLocks {
 	return Attached[heldInsertLocks](q.Store)
 }
 
-func klineInsertLockRoot() string {
-	dataDir := config.GetDataDirSafe()
-	if dataDir == "" {
-		return ""
-	}
-	return filepath.Join(dataDir, "locks", "kline_insert")
-}
-
 func (q *Queries) InsertLockRoot() string {
 	if q.Store != nil {
 		return filepath.Join(q.Store.ProcessLockRoot(), "kline_insert")
 	}
-	return klineInsertLockRoot()
+	return ""
 }
 
 func klineInsertLockPath(root string, sid int32, timeframe string) string {

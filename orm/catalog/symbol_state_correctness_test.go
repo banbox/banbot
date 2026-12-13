@@ -176,7 +176,7 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			storage := storagetest.TestStorage(t, questDB)
 			db := &ormtest.SidAllocDBStub{HideMax: true, QueryDelay: time.Millisecond, ExecDelay: time.Millisecond}
-			allocator := NewSIDAllocatorForStorage("test:"+t.Name(), config.GetDataDirSafe())
+			allocator := NewSIDAllocatorForStorage("test:"+t.Name(), config.ResolveDataDir(""))
 
 			const count = 16
 			var wg sync.WaitGroup
@@ -187,7 +187,7 @@ func TestAddSymbolsAllocatesUniqueSIDsAcrossStates(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					state := NewCatalogWithAllocator(allocator)
-					if err := BindExSymbolRecoveryDir(state, config.GetDataDirSafe()); err != nil {
+					if err := BindExSymbolRecoveryDir(state, config.ResolveDataDir("")); err != nil {
 						errs <- err
 						return
 					}

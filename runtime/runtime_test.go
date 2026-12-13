@@ -700,7 +700,7 @@ func TestRuntimeBindsSymbolRecoveryToOptionsDataDir(t *testing.T) {
 	t.Cleanup(rt.Close)
 
 	t.Setenv("BanDataDir", t.TempDir())
-	if err := ormCatalog.BindExSymbolRecoveryDir(rt.Symbols, config.GetDataDirSafe()); err == nil {
+	if err := ormCatalog.BindExSymbolRecoveryDir(rt.Symbols, config.ResolveDataDir("")); err == nil {
 		t.Fatal("runtime symbol recovery root followed the process data directory")
 	}
 	second, err := process.NewRuntime(Options{DataDir: runtimeDataDir})
