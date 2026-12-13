@@ -2,7 +2,11 @@ package deploy
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -10,110 +14,44 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// deployPreviewIn describes the paper deployment to build and check.
-type deployPreviewIn struct {
-	Source   string `json:"source" validate:"required,oneof=strategy backtest trial" jsonschema:"strategy, backtest or trial"`
-	Strategy string `json:"strategy,omitempty" validate:"max=128" jsonschema:"For strategy: registered strategy name"`
-	Revision string `json:"revision,omitempty" validate:"max=128" jsonschema:"For strategy: revision from get_deploy_options"`
-	TaskID   int64  `json:"task_id,omitempty" validate:"gte=0" jsonschema:"For backtest or trial: research task ID"`
-	Trial    string `json:"trial,omitempty" jsonschema:"For trial: trial ID of the optimization task"`
-	Account  string `json:"account" validate:"required" jsonschema:"A paper account from get_deploy_options"`
-	Port     int    `json:"port" validate:"gte=1024,lte=65535" jsonschema:"Local port, 1024 to 65535"`
-}
-
-func (in *deployPreviewIn) Validate() error {
-	switch {
-	case !deploy.AccountName.MatchString(in.Account):
-		return op.Invalid("account", "expected a paper account name")
-	case in.Source != "strategy" && in.TaskID <= 0:
-		return op.Invalid("task_id", "provide the strategy, or a task_id (and trial for source=trial)")
-	}
-	return nil
-}
-
-type deployIDIn struct {
-	ID string `json:"id" query:"id" validate:"required" jsonschema:"Preview ID for start, run ID for stop and get"`
-}
-
-type deployRunsOut struct {
-	Items []deploy.Run `json:"items"`
-}
-
-type deployLiveReviewIn struct {
-	ID      string `json:"id" validate:"required" jsonschema:"Paper preview ID"`
-	Account string `json:"account" validate:"required"`
-	Env     string `json:"env" validate:"required,oneof=prod test"`
-}
-
-func (in *deployLiveReviewIn) Validate() error {
-	if !deploy.AccountName.MatchString(in.Account) {
-		return op.Invalid("account", "expected a live account name")
-	}
-	return nil
-}
-
-// deployReady fails unless local paper deployment is enabled (the dev server was started with a password).
-func (s *Handlers) deployReady() error {
-	if !s.deployment.Ready() {
-		return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Reason: "paper deployment needs the local Web server started with a password"}
-	}
-	return nil
-}
-
-// DeployOps are the paper deployment operations under /api/dev/deploy; they sit behind guardDeploy.
+// DeployOps are the paper deployment operations under /api/dev/deploy; they sit behind Paper.Guard.
 // get_deploy_options and preview_deploy are also tools of the research MCP server (RegisterMCPDeployControls);
 // the other operations are REST only (NoMCP): the MCP server has its own start/stop with confirm gates and
 // a run view without logs (mcp_deployments.go).
 func (s *Handlers) DeployOps() []op.Op {
-	// m describes a route; ui marks the ones without an MCP tool, writes are POSTs.
-	m := func(name, path, summary string, level op.Level, ui bool) op.Meta {
-		meta := op.Meta{Name: name, Path: path, Summary: summary, Level: level, NoStore: true, NoMCP: ui, Idempotent: level == op.Read}
-		if level != op.Read {
-			meta.Method = "POST"
-		}
-		return meta
-	}
-	notFound := func() error {
-		return &op.APIError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "id", Reason: "deployment was not found"}
-	}
 	return []op.Op{
-		common.WsBind(s, m("get_deploy_options", "/deploy/options", "List strategies, paper accounts and the revision usable for a paper deployment. Use it before preview_deploy", op.Read, false),
+		common.WsBind(s, routeMeta("get_deploy_options", "/deploy/options", "List strategies, paper accounts and the revision usable for a paper deployment. Use it before preview_deploy", op.Read, false),
 			func(_ context.Context, s *Handlers, _ struct{}) (deploy.Options, error) {
-				if err := s.deployReady(); err != nil {
+				if err := s.deployment.Require(); err != nil {
 					return deploy.Options{}, err
 				}
 				return s.deployment.ListOptions()
 			}),
-		common.WsBind(s, m("preview_deploy", "/deploy/preview", "Build and check a paper deployment configuration (redacted) without starting it. Live accounts are refused", op.Run, false),
-			func(ctx context.Context, s *Handlers, in deployPreviewIn) (deploy.Preview, error) {
-				if err := s.deployReady(); err != nil {
+		common.WsBind(s, routeMeta("preview_deploy", "/deploy/preview", "Build and check a paper deployment configuration (redacted) without starting it. Live accounts are refused", op.Run, false),
+			func(ctx context.Context, s *Handlers, in deploy.PreviewIn) (deploy.Preview, error) {
+				if err := s.deployment.Require(); err != nil {
 					return deploy.Preview{}, err
 				}
-				return s.deployment.Build(ctx, deploy.Request{Source: in.Source, Strategy: in.Strategy, Revision: in.Revision,
-					TaskID: in.TaskID, Trial: in.Trial, Account: in.Account, Port: in.Port})
+				return s.deployment.Build(ctx, deploy.Request(in))
 			}),
-		common.WsBind(s, m("start_deploy_run", "/deploy/start", "Start a previewed paper deployment as a managed local process", op.Edit, true),
-			func(ctx context.Context, s *Handlers, in deployIDIn) (deploy.Run, error) {
+		common.WsBind(s, routeMeta("start_deploy_run", "/deploy/start", "Start a previewed paper deployment as a managed local process", op.Edit, true),
+			func(ctx context.Context, s *Handlers, in deploy.IDIn) (deploy.Run, error) {
 				return s.deployment.Start(ctx, in.ID)
 			}),
-		common.WsBind(s, m("list_deploy_runs", "/deploy/runs", "List the latest managed paper deployment runs", op.Read, true),
-			func(context.Context, *Handlers, struct{}) (deployRunsOut, error) {
-				return deployRunsOut{Items: append([]deploy.Run{}, s.deployment.Runs.List()...)}, nil
+		common.WsBind(s, routeMeta("list_deploy_runs", "/deploy/runs", "List the latest managed paper deployment runs", op.Read, true),
+			func(context.Context, *Handlers, struct{}) (deploy.RunsOut, error) {
+				return deploy.RunsOut{Items: append([]deploy.Run{}, s.deployment.Runs.List()...)}, nil
 			}),
-		common.WsBind(s, m("get_deploy_run", "/deploy/run", "Read one managed paper deployment run with its log tail", op.Read, true),
-			func(_ context.Context, s *Handlers, in deployIDIn) (deploy.Run, error) {
-				run, err := s.deployment.Runs.Get(in.ID)
-				if err != nil {
-					return deploy.Run{}, notFound()
-				}
-				return run, nil
+		common.WsBind(s, routeMeta("get_deploy_run", "/deploy/run", "Read one managed paper deployment run with its log tail", op.Read, true),
+			func(_ context.Context, s *Handlers, in deploy.IDIn) (deploy.Run, error) {
+				return s.deployment.Run(in.ID)
 			}),
-		common.WsBind(s, m("stop_deploy_run", "/deploy/stop", "Stop a managed paper deployment run", op.Edit, true),
-			func(_ context.Context, s *Handlers, in deployIDIn) (deploy.Run, error) {
+		common.WsBind(s, routeMeta("stop_deploy_run", "/deploy/stop", "Stop a managed paper deployment run", op.Edit, true),
+			func(_ context.Context, s *Handlers, in deploy.IDIn) (deploy.Run, error) {
 				return s.deployment.Stop(in.ID)
 			}),
-		common.WsBind(s, m("preview_live_deploy", "/deploy/live-preview", "Review the configuration diff that moves a previewed paper deployment to a live account", op.Run, true),
-			func(_ context.Context, s *Handlers, in deployLiveReviewIn) (deploy.LiveReview, error) {
+		common.WsBind(s, routeMeta("preview_live_deploy", "/deploy/live-preview", "Review the configuration diff that moves a previewed paper deployment to a live account", op.Run, true),
+			func(_ context.Context, s *Handlers, in deploy.LiveReviewIn) (deploy.LiveReview, error) {
 				return s.deployment.ReviewLive(in.ID, in.Account, in.Env)
 			}),
 	}
@@ -121,5 +59,103 @@ func (s *Handlers) DeployOps() []op.Op {
 
 // RegDeployAPI mounts the deploy operations behind the local-only guard.
 func (s *Handlers) RegDeployAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.guardDeploy}}, s.DeployOps()...)
+	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{s.deployment.Guard}}, s.DeployOps()...)
+}
+
+// deployResearchInput loads the research configuration of a completed backtest or a successful optimization
+// trial; deploy.Paper calls it for the non-strategy sources.
+func (s *Handlers) deployResearchInput(ctx context.Context, request deploy.Request) (*config.Config, error) {
+	var raw string
+	switch request.Source {
+	case "backtest":
+		q, conn, err := s.Conn()
+		if err != nil {
+			return nil, err
+		}
+		task, readErr := backtest.GetBacktestTask(ctx, q, request.TaskID)
+		conn.Close()
+		if readErr != nil || task.Status != ormu.BtStatusDone {
+			return nil, fmt.Errorf("backtest is unavailable")
+		}
+		if raw, readErr = s.bt.BacktestSnapshot(task); readErr != nil {
+			return nil, readErr
+		}
+	case "trial":
+		if !common.OptimizeTrialValid(request.Trial) {
+			return nil, fmt.Errorf("invalid trial id")
+		}
+		task, err := s.research.GetOptimizeTask(ctx, request.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		results, err := s.research.OptimizeTrials(ctx, task.ID, true)
+		if err != nil {
+			return nil, err
+		}
+		input, err := s.research.OptimizeSnapshot(task)
+		if err != nil {
+			return nil, err
+		}
+		if raw, err = deploy.TrialSnapshot(input, results.Trials, request.Trial); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("invalid research source")
+	}
+	return deploy.SnapshotConfig(raw, s.DataDir())
+}
+
+// controlOp is a start or stop tool of a managed run: ask describes the action for the user to approve (nil:
+// nothing to approve), the journal makes the confirmed call idempotent.
+func (s *Handlers) controlOp(name, summary string, ask func(id string) (map[string]any, error), do func(context.Context, string) (deploy.Run, error)) op.Op {
+	return common.Bind(s, op.Meta{Name: name, Level: op.Edit, Summary: summary},
+		func(ctx context.Context, args deploy.ControlIn) (any, error) {
+			if err := s.deployment.Require(); err != nil {
+				return nil, err
+			}
+			summary, err := ask(args.ID)
+			if err != nil {
+				return nil, err
+			}
+			if summary != nil {
+				if pending, need := common.McpNeedConfirm(args.Confirm, summary); need {
+					return pending, nil
+				}
+			}
+			keyed := args
+			keyed.Confirm = false
+			return s.McpWrites.Do(name, args.Key, keyed, func() (any, error) {
+				out, err := do(ctx, args.ID)
+				return out, common.WorkspaceError(err)
+			})
+		})
+}
+
+// RegisterMCPDeployControls exposes the paper deployment workflow. It only previews and starts managed paper
+// runs; live accounts are refused by the same preview service the Web UI uses. Options and preview are the
+// REST operations of DeployOps (the others are NoMCP); start and stop add the confirm gate and idempotency
+// journal an agent needs.
+func (s *Handlers) RegisterMCPDeployControls(r *mcp.Registry) {
+	op.MCP(r, s.DeployOps()...)
+	op.MCP(r,
+		s.controlOp("start_deploy", "Start a previewed paper deployment as a managed local process. Needs the preview ID and, after the user approved, confirm=true",
+			s.deployment.ConfirmStart, s.deployment.Start),
+		s.controlOp("stop_deploy", "Stop a managed paper deployment run. Needs confirm=true after the user approved",
+			s.deployment.ConfirmStop, func(_ context.Context, id string) (deploy.Run, error) { return s.deployment.Stop(id) }))
+}
+
+// RegisterMCPDeployments exposes the deployment controls and the managed run reads.
+func (s *Handlers) RegisterMCPDeployments(r *mcp.Registry) {
+	s.RegisterMCPDeployControls(r)
+	defer r.LabelDescriptions("[research]")
+	op.MCP(r,
+		common.Bind(s, op.Meta{Name: "list_deployments", Level: op.Read, Idempotent: true, Summary: "List the latest 50 managed paper deployments"},
+			func(context.Context, struct{}) ([]deploy.Summary, error) {
+				return deploy.Summaries(s.deployment.Runs.List()), nil
+			}),
+		common.Bind(s, op.Meta{Name: "get_deployment", Level: op.Read, Idempotent: true, Summary: "Read status for a managed paper deployment ID"},
+			func(_ context.Context, in deploy.RunIn) (deploy.Summary, error) {
+				run, err := s.deployment.Run(in.ID)
+				return run.Summary(), err
+			}))
 }
