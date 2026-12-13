@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-
 	ta "github.com/banbox/banta"
 )
 
@@ -70,7 +69,7 @@ func requests(t *testing.T, stg *strat.TradeStrat, tf string) (*strat.StratJob, 
 	}
 	cfg := &config.Config{BaseCurrency: "USDT", StakeAmount: 200, WalletAmounts: map[string]float64{"USDT": 10000},
 		Accounts: map[string]*config.AccountConfig{"default": {}}}
-	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSnapshot(cfg, ""), Symbols: catalog.NewCatalog()})
+	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSpec(cfg, ""), Symbols: catalog.NewCatalog()})
 	var tags []string
 	state.SetOrderRequestObserver(func(_ *strat.StratJob, _ int64, entry *strat.EnterReq, exit *strat.ExitReq, _ []*ormo.InOutOrder, _ string) {
 		if entry != nil {

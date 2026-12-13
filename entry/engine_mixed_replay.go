@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
@@ -40,10 +40,10 @@ type mixedConsumer struct {
 // sharedReplay carries the state of one replayMixedEngines call between plan, assemble, run and finalize.
 type sharedReplay struct {
 	ctx           context.Context
-	spec          *config.RunSpec
-	snapshot      *config.Snapshot
+	spec          *config.Spec
+	snapshot      *config.Spec
 	markets       *exg.Markets
-	u             *config.UnifiedConfig
+	u             *config.Config
 	p             *runtimepkg.Process
 	exchange      banexg.BanExchange
 	configs       []runner.Config
@@ -106,12 +106,12 @@ func (rp *sharedReplay) closeAll(resultErr *error) {
 
 // replayMixedEngines replays factor and time-series strategies over one shared account owner. The shared
 // execution composition drives ONE trading venue: markets must be a single market (typed error of Markets.Sole).
-func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *config.Snapshot, markets *exg.Markets, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
+func replayMixedEngines(ctx context.Context, spec *config.Spec, snapshot *config.Spec, markets *exg.Markets, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
 	exchange, configs, err := planMixedReplay(markets, configs)
 	if err != nil {
 		return nil, err
 	}
-	rp := &sharedReplay{ctx: ctx, guests: guests, spec: spec, snapshot: snapshot, markets: markets, u: spec.Config(), p: runtimepkg.NewProcess(), exchange: exchange, configs: configs,
+	rp := &sharedReplay{ctx: ctx, guests: guests, spec: spec, snapshot: snapshot, markets: markets, u: spec.View(), p: runtimepkg.NewProcess(), exchange: exchange, configs: configs,
 		accounts: map[string]replayAccount{}, tsUnits: map[int32]execution.Instrument{}, tsSymbols: map[int32]*orm.Instrument{}}
 	p := rp.p
 	rp.closers = append(rp.closers, func() error { p.Close(); return p.CloseError() })
@@ -130,7 +130,7 @@ func replayMixedEngines(ctx context.Context, spec *config.RunSpec, snapshot *con
 func (rp *sharedReplay) assemble() error {
 	// TS strategies in a mixed replay may be js: scripts; borrow the shared script wiring.
 	if rp.snapshot != nil {
-		scripts, scriptErr := installScriptHost(rp.snapshot.DataDir)
+		scripts, scriptErr := installScriptHost(rp.snapshot.DataDir())
 		if scriptErr != nil {
 			return scriptErr
 		}
@@ -163,7 +163,7 @@ func (rp *sharedReplay) assemble() error {
 }
 
 func (rp *sharedReplay) openTSOnlyAccounts() error {
-	for _, policy := range rp.u.RunPolicy {
+	for _, policy := range rp.u.Policies {
 		account := policyAccount(rp.u, policy)
 		if policy.Engine != config.EngineTimeSeries {
 			continue
@@ -191,13 +191,13 @@ func (rp *sharedReplay) openTSOnlyAccounts() error {
 }
 
 // tsOnlyAccountConfig derives the runner config seeding an account that only runs TS strategies.
-func (rp *sharedReplay) tsOnlyAccountConfig(policy *config.PolicyV2, account string) (runner.Config, error) {
+func (rp *sharedReplay) tsOnlyAccountConfig(policy *config.RunPolicyConfig, account string) (runner.Config, error) {
 	u := rp.u
 	base := rp.configs[0]
 	base.AccountID = account
-	base.StrategyID = policy.ID
+	base.StrategyID = policy.StrategyID
 	if base.StrategyID == "" {
-		base.StrategyID = policy.RunPolicyConfig.ID()
+		base.StrategyID = policy.ID()
 	}
 	capital := base.AccountInitialNAV
 	if capital == 0 {
@@ -226,11 +226,11 @@ func (rp *sharedReplay) tsOnlyAccountConfig(policy *config.PolicyV2, account str
 // newAccountAssembly clones the runtime config of one account and builds its quote-backed order bridge.
 func (rp *sharedReplay) newAccountAssembly(account string) *mixedAccountAssembly {
 	owner := rp.accounts[account]
-	cfg := rp.snapshot.View().Clone()
-	cfg.RunPolicy = nil
+	cfg := rp.snapshot.View().CloneForRun()
+	cfg.Policies = nil
 	cfg.Accounts = map[string]*config.AccountConfig{account: {}}
 	if original := rp.snapshot.View().Accounts[account]; original != nil {
-		cfg.Accounts = config.CloneAccountConfigsForRuntime(map[string]*config.AccountConfig{account: original})
+		cfg.Accounts = map[string]*config.AccountConfig{account: original.Clone()}
 	}
 	base := owner.base
 	for _, c := range rp.configs {
@@ -267,17 +267,17 @@ func (rp *sharedReplay) newAccountAssembly(account string) *mixedAccountAssembly
 // bindTSPolicies registers the account's TS policies in the bridge and funds their strategy allocations.
 func (rp *sharedReplay) bindTSPolicies(ac *mixedAccountAssembly) error {
 	u, cfg, base, bridge, owner := rp.u, ac.cfg, ac.base, ac.bridge, ac.owner
-	for _, policy := range u.RunPolicy {
+	for _, policy := range u.Policies {
 		if policy.Engine != config.EngineTimeSeries || policyAccount(u, policy) != ac.account {
 			continue
 		}
 		if _, registered := strat.GetStrategyFactory(policy.Name); !registered {
 			return fmt.Errorf("mixed replay: TS strategy %s is not registered", policy.Name)
 		}
-		cfg.RunPolicy = append(cfg.RunPolicy, policy.RunPolicyConfig.Clone())
-		id := policy.ID
+		cfg.Policies = append(cfg.Policies, policy.Clone())
+		id := policy.StrategyID
 		if id == "" {
-			id = policy.RunPolicyConfig.ID()
+			id = policy.ID()
 		}
 		capital := base.AccountInitialNAV
 		if capital == 0 {
@@ -291,7 +291,7 @@ func (rp *sharedReplay) bindTSPolicies(ac *mixedAccountAssembly) error {
 		if stake.IsZero() && cfg.StakeAmount > 0 {
 			stake = dnum.NewFromFloat(cfg.StakeAmount).Div(nav)
 		}
-		bridge.Strategies[policy.RunPolicyConfig.ID()] = biz.SharedStrategyBinding{ID: execution.StrategyID(id), StakeNAVFraction: stake, MaxNotional: base.Execution.StrategyGrossLimit}
+		bridge.Strategies[policy.ID()] = biz.SharedStrategyBinding{ID: execution.StrategyID(id), StakeNAVFraction: stake, MaxNotional: base.Execution.StrategyGrossLimit}
 		bridge.Risk.StrategyGrossLimits[execution.StrategyID(id)] = base.Execution.StrategyGrossLimit
 		borrow, err := rp.p.BorrowAccount(owner.key, owner.opts)
 		if err != nil {
@@ -311,7 +311,7 @@ func (rp *sharedReplay) bindTSPolicies(ac *mixedAccountAssembly) error {
 // admitBridgePairs adds the configured TS pair candidates to the bridge; runtime construction freezes it.
 func (rp *sharedReplay) admitBridgePairs(ac *mixedAccountAssembly) error {
 	pairs := append([]string(nil), ac.cfg.Pairs...)
-	for _, policy := range ac.cfg.RunPolicy {
+	for _, policy := range ac.cfg.Policies {
 		pairs = append(pairs, policy.Pairs...)
 	}
 	if len(pairs) == 0 {
@@ -341,7 +341,7 @@ func (rp *sharedReplay) assembleAccount(account string) (*mixedConsumer, error) 
 	if err := rp.bindTSPolicies(ac); err != nil {
 		return nil, err
 	}
-	if len(ac.cfg.RunPolicy) == 0 {
+	if len(ac.cfg.Policies) == 0 {
 		return nil, nil
 	}
 	if err := rp.admitBridgePairs(ac); err != nil {
@@ -371,7 +371,7 @@ func (rp *sharedReplay) newAccountRuntime(ac *mixedAccountAssembly) (*runtimepkg
 		start = rp.configs[0].HistoricalInput.Ranges()
 	}
 	owner := ac.owner
-	return rp.p.NewRuntime(runtimepkg.Options{Context: rp.ctx, Config: ac.cfg, DataDir: rp.snapshot.DataDir, StrategyDir: rp.snapshot.StrategyDir, Mode: core.RunModeBackTest, Env: core.RunEnvDryRun, StartAt: start[0].From, Markets: accountMarketsView(rp.markets, &accountVenue{Account: owner.key.Account, Markets: rp.markets.List()}), NetDisable: true, AccountOwnerKey: &owner.key, SharedExecution: &owner.opts, SharedOrderBridge: ac.bridge})
+	return rp.p.NewRuntime(runtimepkg.Options{Context: rp.ctx, Config: ac.cfg, DataDir: rp.snapshot.DataDir(), StrategyDir: rp.snapshot.StrategyDir(), Mode: core.RunModeBackTest, Env: core.RunEnvDryRun, StartAt: start[0].From, Markets: accountMarketsView(rp.markets, &accountVenue{Account: owner.key.Account, Markets: rp.markets.List()}), NetDisable: true, AccountOwnerKey: &owner.key, SharedExecution: &owner.opts, SharedOrderBridge: ac.bridge})
 }
 
 // cacheRuntimeSymbols seeds the runtime's symbol identities from the storage catalog and the archives' SIDMap,
@@ -461,7 +461,7 @@ func (rp *sharedReplay) loadTSJobs(rt *runtimepkg.Runtime, ac *mixedAccountAssem
 // Every factor reader consumes the immutable union stream. Its execution sink must recognize TS quotes/funding,
 // while its DAG universe stays intact.
 func (rp *sharedReplay) wireExecution() error {
-	var storageCatalog *data.DataSourceCatalog
+	var storageCatalog *datasource.DataSourceCatalog
 	for _, c := range rp.configs {
 		if input, ok := c.HistoricalInput.(*factorStorageInput); ok && input.assembly != nil && input.assembly.runtime != nil {
 			storageCatalog = input.assembly.runtime.Catalog

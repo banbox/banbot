@@ -6,18 +6,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -254,9 +255,9 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		Accounts:      map[string]*config.AccountConfig{"default": account},
 		RunTimeframes: []string{setup.TF},
 		Pairs:         pairs,
-		RunPolicy:     []*config.RunPolicyConfig{{Name: stratName, Params: setup.Params}},
+		Policies:      []*config.RunPolicyConfig{{Name: stratName, Params: setup.Params}},
 	}
-	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
+	cfg := config.NewSpecWithDirs(cfgData, t.TempDir(), "")
 	set := &exg.Markets{}
 	simMarket := set.AddMarket(&exg.MarketCtx{Label: "sim", Profile: scnProfile(setup), Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
 	if setup.Rules != nil {
@@ -517,5 +518,5 @@ func scnProfile(setup scnSetup) string {
 			return "cn_stock"
 		}
 	}
-	return "" // crypto, forex, bond: the asset class names its profile (orm.DefaultRuleProfile)
+	return "" // crypto, forex, bond: the asset class names its profile (catalog.DefaultRuleProfile)
 }

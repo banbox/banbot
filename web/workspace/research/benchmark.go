@@ -32,23 +32,24 @@ func Benchmark(parent context.Context, deps *data.RuntimeDeps, dataDir string, i
 	if start <= 0 || end <= start || end-start > maxDays*int64(24*time.Hour/time.Millisecond) {
 		return nil, fail.WithStatus(400, "benchmark requires a completed report with a supported time window")
 	}
-	cfg, parseErr := config.ParseUnifiedYAML([]byte(in.Snapshot), "task.yml")
-	if parseErr != nil || len(cfg.Root.Markets) == 0 {
+	spec, _, parseErr := config.ParseStored([]byte(in.Snapshot), "task.yml")
+	if parseErr != nil || len(spec.View().Markets) == 0 {
 		return nil, fail.WithStatus(400, "benchmark requires markets in the config snapshot")
 	}
+	cfg := spec.View()
 	symbolName := in.Symbol
 	if symbolName == "" {
-		for _, policy := range cfg.RunPolicy {
-			if policy.Engine == config.EngineTimeSeries && len(policy.Pairs) > 0 {
+		for _, policy := range cfg.TimeSeriesPolicies() {
+			if len(policy.Pairs) > 0 {
 				symbolName = policy.Pairs[0]
 				break
 			}
 		}
-		if symbolName == "" && len(cfg.Root.Pairs) > 0 {
-			symbolName = cfg.Root.Pairs[0]
+		if symbolName == "" && len(cfg.Pairs) > 0 {
+			symbolName = cfg.Pairs[0]
 		}
 	}
-	if deps == nil || deps.Storage == nil || deps.Storage.ValidateConfig(cfg.Root.Database, dataDir) != nil {
+	if deps == nil || deps.Storage == nil || deps.Storage.ValidateConfig(cfg.Database, dataDir) != nil {
 		return nil, fail.WithStatus(400, "report database does not match the local data runtime")
 	}
 	if deps.Symbols == nil {
@@ -56,7 +57,7 @@ func Benchmark(parent context.Context, deps *data.RuntimeDeps, dataDir string, i
 	}
 	// the benchmark symbol resolves in the report's markets, as far as this runtime has them
 	var labels []string
-	for _, label := range cfg.Root.MarketLabels() {
+	for _, label := range cfg.MarketLabels() {
 		if wdata.Markets(deps).Get(label) != nil {
 			labels = append(labels, label)
 		}
@@ -64,7 +65,7 @@ func Benchmark(parent context.Context, deps *data.RuntimeDeps, dataDir string, i
 	if len(labels) == 0 {
 		return nil, fail.WithStatus(400, "the report markets are not markets of the local data runtime")
 	}
-	market, canonical, findErr := deps.Symbols.FindMarket(symbolName, labels, cfg.Root.BaseCurrency)
+	market, canonical, findErr := deps.Symbols.FindMarket(symbolName, labels, cfg.BaseCurrency)
 	var symbol *orm.Instrument
 	if findErr == nil {
 		symbol, _ = deps.Symbols.ResolveIn(market, canonical)

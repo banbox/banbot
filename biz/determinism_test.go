@@ -1,10 +1,11 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"slices"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
@@ -79,7 +80,7 @@ func TestRuntimeExecutionAccountViewUsesOwnedConfig(t *testing.T) {
 	t.Cleanup(func() { testAccounts = oldAccounts })
 
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			Accounts: map[string]*config.AccountConfig{"runtime-only": {}},
 		})},
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"runtime-only": {}})}

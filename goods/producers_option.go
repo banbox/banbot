@@ -90,7 +90,7 @@ func newOptionChainProducer(args map[string]any) (*optionChainProducer, *errs.Er
 
 func (p *optionChainProducer) GetName() string { return OptionChainName + ":" + p.underlying }
 
-func (p *optionChainProducer) Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error) {
+func (p *optionChainProducer) Produce(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
 	if deps == nil || deps.Symbols == nil || deps.Market == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "an option chain needs the runtime catalog and a market")
 	}
@@ -135,7 +135,7 @@ func (p *optionChainProducer) Produce(deps *RuntimeDeps, timeMS int64) (*Product
 }
 
 // underlyingPrice is the close of the underlying's last bar that ended at or before tMS.
-func (p *optionChainProducer) underlyingPrice(deps *RuntimeDeps, symbol string, tMS int64) (float64, *errs.Error) {
+func (p *optionChainProducer) underlyingPrice(deps *FilterContext, symbol string, tMS int64) (float64, *errs.Error) {
 	var price float64
 	err := deps.loadBars([]string{symbol}, p.tf, 1, tMS, func(_ string, bars []*banexg.Kline) {
 		if n := len(bars); n > 0 {

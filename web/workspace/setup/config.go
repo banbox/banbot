@@ -31,16 +31,35 @@ type Field struct {
 	Running any      `json:"running,omitempty"`
 }
 
+// formSchemaPaths maps a form field to the configuration key it edits; the kind and the select options of the
+// field are declared by that key's struct tags (see TestFormFieldsMatchSchema).
+func formSchemaPaths() map[string]string {
+	return map[string]string{
+		"database.url": "database.url", "database.db_type": "database.db_type", "database.max_pool_size": "database.max_pool_size",
+		"database.auto_create": "database.auto_create", "market.venue": "markets.<label>.venue", "market.type": "markets.<label>.type",
+		"account.venue": "accounts.<name>.venue", "account.no_trade": "accounts.<name>.no_trade",
+		"account.api_key": "accounts.<name>.prod.api_key", "account.api_secret": "accounts.<name>.prod.api_secret",
+		"display_timezone": "display_timezone", "time_start": "time_start", "time_end": "time_end", "base_currency": "base_currency",
+		"stake_amount": "stake_amount", "bt_strict": "bt_strict", "bt_no_kline_download": "bt_no_kline_download",
+	}
+}
+
+// selectOptions lists the choices of a select field from its declared enum, led by the empty "unset" choice.
+func selectOptions(key string) []string {
+	decl, _ := config.LookupField(formSchemaPaths()[key])
+	return append([]string{""}, decl.Enum...)
+}
+
 func formFields() []Field {
 	return []Field{
 		{Key: "database.url", Kind: "secret", Group: "database", Effect: "restart"},
-		{Key: "database.db_type", Kind: "select", Group: "database", Effect: "restart", Options: []string{"", "questdb", "timescale"}},
+		{Key: "database.db_type", Kind: "select", Group: "database", Effect: "restart", Options: selectOptions("database.db_type")},
 		{Key: "database.max_pool_size", Kind: "number", Group: "database", Effect: "restart"},
 		{Key: "database.auto_create", Kind: "boolean", Group: "database", Effect: "restart"},
 		// market.label selects the entry of `markets` the market fields edit (as account.name does for accounts)
 		{Key: "market.label", Kind: "text", Group: "market", Effect: "restart"},
 		{Key: "market.venue", Kind: "text", Group: "market", Effect: "restart"},
-		{Key: "market.type", Kind: "select", Group: "market", Effect: "restart", Options: append([]string{""}, config.MarketTypes...)},
+		{Key: "market.type", Kind: "select", Group: "market", Effect: "restart", Options: selectOptions("market.type")},
 		{Key: "account.name", Kind: "text", Group: "account", Effect: "restart"},
 		{Key: "account.venue", Kind: "text", Group: "account", Effect: "restart"},
 		{Key: "account.no_trade", Kind: "boolean", Group: "account", Effect: "restart"},

@@ -2,8 +2,6 @@ package live
 
 import (
 	"context"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
 	"testing"
@@ -13,8 +11,10 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/cron/v3"
@@ -67,16 +67,16 @@ func (m *exitRecordingMgr) count() int {
 // non-empty (the monitor is a no-op without subscriptions). The registry is
 // unexported and only filled over the spider websocket, so tests set it via
 // reflection.
-func providerWithOHLCVJobs(t *testing.T) *data.LiveProvider {
+func providerWithOHLCVJobs(t *testing.T) *datalive.LiveProvider {
 	t.Helper()
-	watcher := &data.SeriesWatcher{}
+	watcher := &datalive.SeriesWatcher{}
 	field := reflect.ValueOf(watcher).Elem().FieldByName("jobs")
 	if !field.IsValid() {
 		t.Fatal("SeriesWatcher.jobs field not found; update the test helper")
 	}
-	jobs := map[string]map[int32]*data.WatchJob{"ohlcv": {1: &data.WatchJob{TimeFrame: "1m"}}}
+	jobs := map[string]map[int32]*datalive.WatchJob{"ohlcv": {1: &datalive.WatchJob{TimeFrame: "1m"}}}
 	reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Set(reflect.ValueOf(jobs))
-	provider := &data.LiveProvider{SeriesWatcher: watcher}
+	provider := &datalive.LiveProvider{SeriesWatcher: watcher}
 	if len(provider.GetJobs("ohlcv")) == 0 {
 		t.Fatal("fixture failed to install ohlcv jobs")
 	}
@@ -106,7 +106,7 @@ func newDelayMonitorFixture(t *testing.T, received *marketstate.PairCopiedState,
 	trading := biz.NewTradingState()
 	trading.SetOrderManager("acc", f.mgr)
 	f.deps = &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithLogger(zap.New(obsCore))), Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{Name: "t", CloseOnStuck: closeOnStuck}, dir, dir)},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithLogger(zap.New(obsCore))), Clock: btime.NewClockState(false, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "t", CloseOnStuck: closeOnStuck}, dir, dir)},
 
 		Orders:   orders,
 		Trading:  trading,
@@ -158,14 +158,14 @@ func TestKlineDelayMonitorNilReceivedIsNotRegistered(t *testing.T) {
 	// Same through the execution-robot entry point.
 	sched := &jobCapturingScheduler{}
 	deps := executionCronDeps()
-	registerExecutionRobotCrons(sched, deps, &data.LiveProvider{}, nil, nil, deps.Clock.TimeMS, ExecutionRobotCronOptions{})
+	registerExecutionRobotCrons(sched, deps, &datalive.LiveProvider{}, nil, nil, deps.Clock.TimeMS, ExecutionRobotCronOptions{})
 	for _, spec := range sched.specs {
 		if spec == delayMonitorSpec {
 			t.Fatalf("delay monitor registered with nil Received: %v", sched.specs)
 		}
 	}
 	sched = &jobCapturingScheduler{}
-	registerExecutionRobotCrons(sched, deps, &data.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
+	registerExecutionRobotCrons(sched, deps, &datalive.LiveProvider{}, nil, marketstate.NewPairCopiedState(), deps.Clock.TimeMS, ExecutionRobotCronOptions{})
 	if sched.jobs[delayMonitorSpec] == nil {
 		t.Fatalf("delay monitor missing with a Received state: %v", sched.specs)
 	}

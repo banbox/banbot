@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -262,9 +263,9 @@ func runtimeKlineDeps(t *testing.T, price int) data.RuntimeDeps {
 	clock := btime.NewClockState(true, time.UTC)
 	clock.SetTimeMS(runtimeKlineStartMS + 3600000)
 	deps := data.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSnapshot(&config.Config{BTNoKlineDownload: true}), Symbols: symbols, Storage: runtimeKlineStorage(t, price)},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSpec(&config.Config{BTNoKlineDownload: true}), Symbols: symbols, Storage: runtimeKlineStorage(t, price)},
 
-		Catalog:  data.NewDataSourceCatalog(),
+		Catalog:  datasource.NewDataSourceCatalog(),
 		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
 	}
 	return deps
@@ -333,7 +334,7 @@ func TestRuntimeKlineHTTPMissingDataUsesRuntimeAdapter(t *testing.T) {
 	for _, symbol := range []string{"BTC/USDT:USDT", "SNDK/USDT:USDT"} {
 		t.Run(symbol, func(t *testing.T) {
 			deps := runtimeKlineDeps(t, 100)
-			deps.Config = config.NewSnapshot(&config.Config{})
+			deps.Config = config.NewSpec(&config.Config{})
 			adapter := &runtimeKlineDownloadExchange{BanExchange: deps.Exchange}
 			deps.Exchange = adapter
 			app := fiber.New()

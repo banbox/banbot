@@ -17,7 +17,7 @@ import (
 	utils2 "github.com/banbox/banexg/utils"
 )
 
-// FinKey identifies one point-in-time timeline of a runtime: a statement view (orm.FinSource) of one instrument.
+// FinKey identifies one point-in-time timeline of a runtime: a statement view (fin.FinSource) of one instrument.
 type FinKey struct {
 	Source string
 	Sid    int32

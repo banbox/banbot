@@ -200,7 +200,7 @@ func TestMACrossAShareLotsAndT1(t *testing.T) {
 
 // ---- quality_stock with a fake fundamentals feed ----
 
-// finFake serves the valuation statement from rows held in memory, like orm.Queries.LoadFinTimelines.
+// finFake serves the valuation statement from rows held in memory, like storage.Queries.LoadFinTimelines.
 type finFake struct {
 	rows map[int32][]*ormFin.FinRow
 }

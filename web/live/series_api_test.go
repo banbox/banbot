@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
@@ -27,11 +28,11 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 	}
 	for _, source := range []string{"first_metric", "second_metric"} {
 		deps := testHandlerDeps(t)
-		deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{{Username: "reader", AccRoles: map[string]string{"acc": "reader"}}}}})
+		deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{{Username: "reader", AccRoles: map[string]string{"acc": "reader"}}}}})
 		deps.Symbols = catalog.NewCatalogForVenue("runtime-api")
 		deps.Storage = storage.NewStorage(nil, false, source)
 		bindTestMarket(deps, &apiExchangeStub{}, "acc")
-		deps.Catalog = data.NewDataSourceCatalog()
+		deps.Catalog = datasource.NewDataSourceCatalog()
 		info := &orm.SeriesInfo{Name: source, TimeFrame: "1d", Binding: orm.SeriesBinding{Table: source, TimeColumn: "time", EndColumn: "end_ms", Fields: []orm.SeriesField{{Name: "label", Type: "string"}, {Name: "flag", Type: "bool"}}}}
 		if err := deps.Catalog.RegisterFuncDataSource(info, func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 			t.Fatal(err)
@@ -39,7 +40,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 		h := newAPIHandlers(deps)
 		app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-		h.regApiBiz(app.Group("/api/bot", h.authMiddleware(secret)))
+		h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(secret)))
 		for _, test := range []struct {
 			name, path, account, bearer string
 			status                      int

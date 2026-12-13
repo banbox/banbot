@@ -36,7 +36,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Symbols: symbols, Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Core: state, Symbols: symbols, Config: config.NewSpec(&config.Config{
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
 			WalletAmounts: map[string]float64{"USDT": 1_000},
 			BaseCurrency:  "USDT",

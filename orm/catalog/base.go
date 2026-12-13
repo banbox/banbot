@@ -23,8 +23,8 @@ type MarketLoad struct {
 }
 
 // MarketLoadOf is the MarketLoad of a runtime: the configuration snapshot it runs on and its core state.
-func MarketLoadOf(snapshot *config.Snapshot, runtimeCore *core.State) MarketLoad {
-	return MarketLoad{Config: snapshot.View(), DataDir: snapshot.DataDir, Core: runtimeCore}
+func MarketLoadOf(snapshot *config.Spec, runtimeCore *core.State) MarketLoad {
+	return MarketLoad{Config: snapshot.View(), DataDir: snapshot.DataDir(), Core: runtimeCore}
 }
 
 // LoadMarkets loads the markets of exchange: from the configured market snapshot when the venue has one, else

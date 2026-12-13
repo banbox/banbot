@@ -10,8 +10,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/rtenv"
+
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -37,7 +38,7 @@ type ScriptFilterHost interface {
 	// without rebuilding filters.
 	Program(name string) (*script.Program, bool)
 	// Providers builds the read-only providers for one run. deps may be nil.
-	Providers(deps *RuntimeDeps, timeMS int64) script.Providers
+	Providers(deps *FilterContext, timeMS int64) script.Providers
 }
 
 var scriptFilterHost atomic.Pointer[ScriptFilterHost]
@@ -72,7 +73,7 @@ type scriptFilterMemo struct {
 }
 
 func init() {
-	RegisterFilter(ScriptFilterName, func(base BaseFilter) IFilter {
+	RegisterFilter(ScriptFilterName, func(base BaseFilter) Filter {
 		return &ScriptFilter{BaseFilter: base}
 	})
 }
@@ -85,20 +86,16 @@ func (f *ScriptFilter) LastError() string {
 	return ""
 }
 
-func (f *ScriptFilter) Filter(pairs []string, timeMS int64) ([]string, *errs.Error) {
-	return f.FilterRuntime(nil, pairs, timeMS)
-}
-
 func (f *ScriptFilter) FilterWithSymbolState(state *catalog.Catalog, exchange banexg.BanExchange, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if state == nil {
-		return f.FilterRuntime(nil, pairs, timeMS)
+		return f.Apply(nil, pairs, timeMS)
 	}
-	return f.FilterRuntime(&RuntimeDeps{
+	return f.Apply(&FilterContext{
 		Env:      &rtenv.Env{Symbols: state},
 		Exchange: exchange}, pairs, timeMS)
 }
 
-func (f *ScriptFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *ScriptFilter) Apply(deps *FilterContext, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	out, err := f.run(deps, pairs, timeMS)
 	if err == nil {
 		f.lastErr.Store(nil)
@@ -114,7 +111,7 @@ func (f *ScriptFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS i
 	return slices.Clone(pairs), nil
 }
 
-func (f *ScriptFilter) run(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, error) {
+func (f *ScriptFilter) run(deps *FilterContext, pairs []string, timeMS int64) ([]string, error) {
 	if f.Script == "" {
 		return nil, fmt.Errorf("ScriptFilter requires `script`")
 	}

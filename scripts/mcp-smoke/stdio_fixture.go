@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/entry"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/catalog"
@@ -70,7 +71,7 @@ func runStdioFixture(args []string) error {
 	if cfgErr := cfg.NormalizeMarkets(); cfgErr != nil {
 		return cfgErr
 	}
-	snapshot := config.NewSnapshotWithDirs(cfg, *dataDir, *project, time.UTC)
+	snapshot := config.NewSpecWithDirs(cfg, *dataDir, *project, time.UTC)
 	markets, exErr := exg.NewMarkets(cfg, exg.MarketOptions{NetDisable: true})
 	if exErr != nil {
 		return exErr
@@ -89,7 +90,7 @@ func runStdioFixture(args []string) error {
 		Data: &data.RuntimeDeps{
 			Env: &rtenv.Env{Config: snapshot, Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: storage.NewStorage(nil, false, ""), Symbols: symbols, Markets: markets},
 
-			Catalog: data.NewDataSourceCatalog(),
+			Catalog: datasource.NewDataSourceCatalog(),
 		},
 		BacktestPreflight: entry.ValidateBacktestRunSpec,
 	})

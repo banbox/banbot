@@ -6,16 +6,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	ormStorage "github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/rtenv"
 )
 
 func TestReportDepsProjectionCompleteness(t *testing.T) {
@@ -74,7 +75,7 @@ func replayReportDepsForTest(cfg *config.Config) *ReportDeps {
 	}
 	storage := ormStorage.NewStorage(nil, false, "report-replay-test")
 	return NewReportDeps(completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: config.NewSnapshot(cfg), Storage: storage, Symbols: catalog.NewCatalogWithStorage(storage, nil, "test")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Config: config.NewSpec(cfg), Storage: storage, Symbols: catalog.NewCatalogWithStorage(storage, nil, "test")},
 	}))
 }
 
@@ -119,16 +120,12 @@ func TestReplayStakeUpdateWritesTheRuntimeAccount(t *testing.T) {
 	source := &config.Config{
 		StakePct:      100,
 		WalletAmounts: map[string]float64{"USDT": 1_000},
-		Accounts:      map[string]*config.AccountConfig{"default": {StakePctAmt: 50}},
+		Accounts:      map[string]*config.AccountConfig{"default": {}},
 	}
 	deps := replayReportDepsForTest(source)
 	biz.InitFakeWallets(deps.bizRuntimeDeps())
-	if got := deps.Accounts.Get(deps.DefaultAccount).StakePctAmt; got != 1_000 {
+	if got := deps.Accounts.StakePctAmt(deps.DefaultAccount); got != 1_000 {
 		t.Fatalf("replay stake amount = %v, want 1000", got)
-	}
-	// the replay owns its account configs: the configuration it was built from is not written
-	if got := source.Accounts["default"].StakePctAmt; got != 50 {
-		t.Fatalf("source config stake amount = %v after replay update, want 50", got)
 	}
 }
 
@@ -167,7 +164,7 @@ func TestReportDepsRejectsUnboundSymbolsWithExplicitStorage(t *testing.T) {
 func TestRuntimeReportRejectsMissingOwnedDependencies(t *testing.T) {
 	accounts := map[string]*config.AccountConfig{"default": {}}
 	base := &ReportDeps{
-		Config:   config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""),
+		Config:   config.NewSpecWithDirs(&config.Config{}, t.TempDir(), ""),
 		Market:   marketstate.NewMarketState(),
 		Symbols:  catalog.NewCatalogForVenue("binance"),
 		Storage:  ormStorage.NewStorage(nil, false, "runtime-report"),
@@ -207,7 +204,7 @@ func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 	market := marketstate.NewMarketState()
 	market.Prices.SetCcyPricesAt(clock.TimeMS(), map[string]float64{"USDT": 1}, "")
 	runtimeDeps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: clock, Config: config.NewSnapshot(&config.Config{StakePct: 100, WalletAmounts: map[string]float64{"USDT": 1_000}})},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: clock, Config: config.NewSpec(&config.Config{StakePct: 100, WalletAmounts: map[string]float64{"USDT": 1_000}})},
 
 		Market: market,
 
@@ -220,7 +217,7 @@ func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 		t.Fatal("report projection lost runtime account ownership")
 	}
 	biz.InitFakeWallets(projected)
-	if got := accounts["report"].StakePctAmt; got != 1_000 {
+	if got := book.StakePctAmt("report"); got != 1_000 {
 		t.Fatalf("report stake amount = %v, want 1000", got)
 	}
 }
@@ -252,7 +249,7 @@ func TestReportDatesUseSnapshotLocation(t *testing.T) {
 	btime.LocShow = time.FixedZone("legacy", -8*60*60)
 	t.Cleanup(func() { btime.LocShow = previous })
 
-	snapshot := config.NewSnapshotWithDirs(&config.Config{
+	snapshot := config.NewSpecWithDirs(&config.Config{
 		Markets: config.SingleMarket("cn_stock", "china", ""),
 	}, t.TempDir(), "", time.FixedZone("run", 8*60*60))
 	deps := &ReportDeps{Config: snapshot}

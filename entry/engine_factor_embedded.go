@@ -15,7 +15,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
@@ -24,13 +24,13 @@ import (
 	runtimepkg "github.com/banbox/banbot/runtime"
 )
 
-func (s *explicitEntrySession) runFactorsLive(ctx context.Context, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding, out io.Writer, sourceOptions ...data.SubscriptionPlanOptions) (resultErr error) {
+func (s *explicitEntrySession) runFactorsLive(ctx context.Context, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding, out io.Writer, sourceOptions ...datasource.SubscriptionPlanOptions) (resultErr error) {
 	return s.runFactorsLiveWithStartup(ctx, snapshot, configs, binding, out, nil, sourceOptions...)
 }
 
 // runFactorsLiveWithStartup runs one embedded factor account owner: plan (validation), assemble (adapter,
 // bridges, runtime options), launch, run the engines.
-func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding, out io.Writer, startup live.ShellStartupFunc, sourceOptions ...data.SubscriptionPlanOptions) (resultErr error) {
+func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding, out io.Writer, startup live.ShellStartupFunc, sourceOptions ...datasource.SubscriptionPlanOptions) (resultErr error) {
 	c, venue, err := s.checkFactorLiveBinding(snapshot, configs, &binding)
 	if err != nil {
 		return err
@@ -41,7 +41,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 	if err != nil {
 		return err
 	}
-	var planOptions data.SubscriptionPlanOptions
+	var planOptions datasource.SubscriptionPlanOptions
 	if len(sourceOptions) > 0 {
 		planOptions = sourceOptions[0]
 	}
@@ -63,7 +63,7 @@ func (s *explicitEntrySession) runFactorsLiveWithStartup(ctx context.Context, sn
 
 // checkFactorLiveBinding is the resource-free validation of a factor live account: the configs, the verified
 // binding metadata and the account's venue.
-func (s *explicitEntrySession) checkFactorLiveBinding(snapshot *config.Snapshot, configs []runner.Config, binding *FactorLiveBinding) (runner.Config, *accountVenue, error) {
+func (s *explicitEntrySession) checkFactorLiveBinding(snapshot *config.Spec, configs []runner.Config, binding *FactorLiveBinding) (runner.Config, *accountVenue, error) {
 	for _, cfg := range configs {
 		if err := validateFactorLiveConfig(cfg); err != nil {
 			return runner.Config{}, nil, err
@@ -99,7 +99,7 @@ type factorLivePlan struct {
 
 // planFactorLive prepares the strategy configs, the mixed time-series binding, the funding evidence and the
 // account's instrument units. It creates no runtime resource.
-func (s *explicitEntrySession) planFactorLive(ctx context.Context, snapshot *config.Snapshot, c runner.Config, configs []runner.Config, binding *FactorLiveBinding, venue *accountVenue) (*factorLivePlan, error) {
+func (s *explicitEntrySession) planFactorLive(ctx context.Context, snapshot *config.Spec, c runner.Config, configs []runner.Config, binding *FactorLiveBinding, venue *accountVenue) (*factorLivePlan, error) {
 	plan := &factorLivePlan{c: c, venue: venue, configs: append([]runner.Config(nil), configs...), policy: c.Manifest.Costs.FundingPolicy}
 	for index, cfg := range plan.configs {
 		if err := runner.ValidateLiveConfig(cfg); err != nil {
@@ -193,7 +193,7 @@ type factorLiveAssembly struct {
 
 // assembleFactorLive wires the account owner: the venue adapter, the time-series bridge of a mixed account, the
 // shared execution options and, for a mixed account, the in-process Hub port its order manager trades through.
-func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot *config.Snapshot, plan *factorLivePlan, binding *FactorLiveBinding, planOptions data.SubscriptionPlanOptions) (asm *factorLiveAssembly, err error) {
+func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot *config.Spec, plan *factorLivePlan, binding *FactorLiveBinding, planOptions datasource.SubscriptionPlanOptions) (asm *factorLiveAssembly, err error) {
 	e := plan.c.Execution
 	asm = &factorLiveAssembly{release: func() error { return nil }}
 	for _, dir := range []string{filepath.Dir(e.StorePath), e.SenderLeaseDir} {

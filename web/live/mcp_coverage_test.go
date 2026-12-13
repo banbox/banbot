@@ -102,15 +102,15 @@ func TestLiveWriteJournalReplaysAndConflicts(t *testing.T) {
 	_, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
 	calls := 0
 	run := func() (any, error) { calls++; return map[string]any{"id": calls}, nil }
-	first, err := h.writeJournal().Do("tool:acc", "key-1", map[string]any{"a": 1}, run)
+	first, err := h.WriteJournal().Do("tool:acc", "key-1", map[string]any{"a": 1}, run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := h.writeJournal().Do("tool:acc", "key-1", map[string]any{"a": 1}, run)
+	again, err := h.WriteJournal().Do("tool:acc", "key-1", map[string]any{"a": 1}, run)
 	if err != nil || calls != 1 || again.(map[string]any)["id"] != first.(map[string]any)["id"] {
 		t.Fatalf("replay ran again: calls=%d err=%v", calls, err)
 	}
-	_, err = h.writeJournal().Do("tool:acc", "key-1", map[string]any{"a": 2}, run)
+	_, err = h.WriteJournal().Do("tool:acc", "key-1", map[string]any{"a": 2}, run)
 	if failure, ok := err.(*mcp.ToolError); !ok || failure.Code != mcp.CodeConflict {
 		t.Fatalf("changed parameters accepted: %v", err)
 	}

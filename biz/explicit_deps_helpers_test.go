@@ -6,16 +6,17 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -70,7 +71,7 @@ func explicitDepsForTest(t testing.TB, market string) *RuntimeDeps {
 	}
 	cfg := testCfg
 	return &RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshot(&cfg), Markets: marketsForTest(market)},
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSpec(&cfg), Markets: marketsForTest(market)},
 
 		Market: marketstate.NewMarketState(),
 
@@ -221,7 +222,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 		accounts[name] = &copied
 	}
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, t.TempDir(), ""), Symbols: symbols, Markets: marketsTyped(exchange, market, "default")},
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSpecWithDirs(cfg, t.TempDir(), ""), Symbols: symbols, Markets: marketsTyped(exchange, market, "default")},
 
 		Market: marketstate.NewMarketState(),
 		Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),

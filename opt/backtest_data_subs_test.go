@@ -7,23 +7,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
-func backtestTestCatalog(t *testing.T, sources ...string) *data.DataSourceCatalog {
+func backtestTestCatalog(t *testing.T, sources ...string) *datasource.DataSourceCatalog {
 	t.Helper()
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	for _, name := range sources {
-		source, err := data.NewFuncDataSource(
+		source, err := datasource.NewFuncDataSource(
 			orm.NewSeriesInfo(name, "1d", []orm.SeriesField{{Name: "value", Type: "float", Role: "value"}}),
 			func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil)
 		if err != nil {
@@ -51,7 +50,7 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 		},
 	}
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: 100_000, EndMS: 200_000},
 			Accounts:  map[string]*config.AccountConfig{"default": {}},
 		})},
@@ -59,8 +58,8 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 	steps := make([]string, 0, 3)
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"stg": job})
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
-	bt.seriesRuntime = data.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
-	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *data.ThirdPartySeriesBootstrap) *errs.Error {
+	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
+	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		steps = append(steps, fmt.Sprintf("ensure:%d:%d", plan.StartMS, plan.EndMS))
 		if len(plan.Subs) != 1 || plan.Subs[0].Source != "macro" {
 			t.Fatalf("unexpected bootstrap plan subs: %+v", plan.Subs)
@@ -85,7 +84,7 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 
 func TestBacktestKlineDownloadUsesRuntimeConfig(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
@@ -95,7 +94,7 @@ func TestBacktestKlineDownloadUsesRuntimeConfig(t *testing.T) {
 	if backtestKlineDownloadAllowed(ModeTrial, deps) {
 		t.Fatal("optimization backtests should not download klines")
 	}
-	deps.Config = config.NewSnapshot(&config.Config{BTNoKlineDownload: true, Accounts: map[string]*config.AccountConfig{"default": {}}})
+	deps.Config = config.NewSpec(&config.Config{BTNoKlineDownload: true, Accounts: map[string]*config.AccountConfig{"default": {}}})
 	if backtestKlineDownloadAllowed(ModeFull, deps) {
 		t.Fatal("bt_no_kline_download should disable implicit kline downloads")
 	}
@@ -103,7 +102,7 @@ func TestBacktestKlineDownloadUsesRuntimeConfig(t *testing.T) {
 
 func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: 500_000, EndMS: 800_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
@@ -121,8 +120,8 @@ func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) 
 
 	var gotStart, gotEnd int64
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
-	bt.seriesRuntime = data.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
-	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *data.ThirdPartySeriesBootstrap) *errs.Error {
+	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
+	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		gotStart, gotEnd = plan.StartMS, plan.EndMS
 		return nil
 	}
@@ -137,7 +136,7 @@ func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) 
 
 func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
@@ -153,8 +152,8 @@ func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 	}}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"macro": job})
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
-	bt.seriesRuntime = data.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
-	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *data.ThirdPartySeriesBootstrap) *errs.Error {
+	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro"), nil)
+	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		return errs.NewMsg(core.ErrRunTime, "bootstrap ensure source=macro sid=5 tf=1d phase=ensure: fail")
 	}
 	loopCalls := 0
@@ -175,7 +174,7 @@ func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 func TestBackTestBootstrapRangeSkipsWhenNoThirdPartySubs(t *testing.T) {
 	timeRange := &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}
 
-	plan, err := backtestBootstrapPlanWithCatalog(data.NewDataSourceCatalog(), nil, timeRange)
+	plan, err := backtestBootstrapPlanWithCatalog(datasource.NewDataSourceCatalog(), nil, timeRange)
 	if err != nil {
 		t.Fatalf("backtestBootstrapPlanWithCatalog returned error: %v", err)
 	}
@@ -186,8 +185,8 @@ func TestBackTestBootstrapRangeSkipsWhenNoThirdPartySubs(t *testing.T) {
 
 func TestBacktestBootstrapPlanWithCatalogUsesExplicitCatalog(t *testing.T) {
 	const sourceName = "opt_runtime_catalog_plan_test"
-	catalog := data.NewDataSourceCatalog()
-	source, err := data.NewFuncDataSource(
+	catalog := datasource.NewDataSourceCatalog()
+	source, err := datasource.NewFuncDataSource(
 		orm.NewSeriesInfo(sourceName, "1d", []orm.SeriesField{{Name: "runtime_field", Type: "float", Role: "value"}}),
 		func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 			return nil, nil
@@ -234,7 +233,7 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	}
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
-	snapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
+	snapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
 	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: snapshot},
 
@@ -253,9 +252,9 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	}
 	deps.Strategies.SetJobMap(deps.DefaultAccount, strat.Key(job.Ins, "1h"), map[string]*strat.StratJob{"test": job})
 	backtest := &BackTest{BackTestLite: &BackTestLite{Trader: trader}}
-	backtest.seriesRuntime = data.NewSeriesRuntimeWithCatalog(nil, nil)
+	backtest.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(nil, nil)
 	ensureCalls := 0
-	backtest.seriesRuntime.EnsureFunc = func(context.Context, *data.ThirdPartySeriesBootstrap) *errs.Error {
+	backtest.seriesRuntime.EnsureFunc = func(context.Context, *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		ensureCalls++
 		return nil
 	}
@@ -289,7 +288,7 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 			},
 		},
 	}
-	subs, err := data.NewDataSourceCatalog().CollectRuntimeDataSubs(strat.DataJobs([]*strat.StratJob{job}))
+	subs, err := datasource.NewDataSourceCatalog().CollectRuntimeDataSubs(strat.DataJobs([]*strat.StratJob{job}))
 	if err != nil {
 		t.Fatalf("CollectRuntimeDataSubs failed: %v", err)
 	}
@@ -303,7 +302,7 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 
 func TestBackTestEnsureThirdPartyUsesLoadedJobs(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: 10_000, EndMS: 20_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
@@ -332,8 +331,8 @@ func TestBackTestEnsureThirdPartyUsesLoadedJobs(t *testing.T) {
 
 	var calls int
 	bt := &BackTest{BackTestLite: &BackTestLite{Trader: newBacktestTraderForTest(t, deps)}}
-	bt.seriesRuntime = data.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro", "flow"), nil)
-	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *data.ThirdPartySeriesBootstrap) *errs.Error {
+	bt.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(backtestTestCatalog(t, "macro", "flow"), nil)
+	bt.seriesRuntime.EnsureFunc = func(ctx context.Context, plan *datasource.ThirdPartySeriesBootstrap) *errs.Error {
 		calls++
 		if len(plan.Subs) != 2 {
 			t.Fatalf("expected 2 runtime data subs, got %+v", plan.Subs)

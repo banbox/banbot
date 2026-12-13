@@ -2,7 +2,6 @@ package entry
 
 import (
 	"context"
-	"maps"
 	"slices"
 
 	"github.com/banbox/banbot/btime"
@@ -60,7 +59,7 @@ func identityConfig(cfg *config.Config, venue, marketType string) (*config.Confi
 	if cfg == nil || venue == "" {
 		return nil, errs.NewMsg(core.ErrBadConfig, "a venue is required")
 	}
-	child := cfg.Clone()
+	child := cfg.CloneForRun()
 	var keep string
 	var sibling *config.MarketConfig
 	for _, label := range child.MarketLabels() {
@@ -95,20 +94,15 @@ func identityConfig(cfg *config.Config, venue, marketType string) (*config.Confi
 		}
 	}
 	// drop what refers to the markets that were left out
-	// (Config.Clone shares the account map and the policies with the parent: copy before narrowing)
 	brokers := child.TradeVenues()
-	child.Accounts = maps.Clone(child.Accounts)
 	for name, account := range child.Accounts {
 		if account != nil && account.Venue != "" && !slices.Contains(brokers, account.Venue) {
 			delete(child.Accounts, name)
 		}
 	}
-	child.RunPolicy = slices.Clone(child.RunPolicy)
-	for i, policy := range child.RunPolicy {
+	for _, policy := range child.Policies {
 		if policy != nil {
-			policy = policy.Clone()
 			policy.Markets = slices.DeleteFunc(policy.Markets, func(label string) bool { return child.Markets[label] == nil })
-			child.RunPolicy[i] = policy
 		}
 	}
 	if err := child.NormalizeMarkets(); err != nil {
@@ -120,7 +114,7 @@ func identityConfig(cfg *config.Config, venue, marketType string) (*config.Confi
 // identityRuntime resolves the data runtime of a (venue id, market type) identity: the view of the market of rt
 // that reads that venue, else a child data runtime of the session composed like every other runtime (venue
 // sessions of the session, runtime, SyncMarkets).
-func (s *explicitEntrySession) identityRuntime(ctx context.Context, rt *runtime.Runtime, parent *config.Snapshot, name, marketType string) (*data.RuntimeDeps, func(), *errs.Error) {
+func (s *explicitEntrySession) identityRuntime(ctx context.Context, rt *runtime.Runtime, parent *config.Spec, name, marketType string) (*data.RuntimeDeps, func(), *errs.Error) {
 	if rt != nil {
 		if market := marketForIdentity(rt.Markets, name, marketType); market != nil {
 			return rt.DataDeps().ForMarket(market), func() {}, nil
@@ -133,7 +127,7 @@ func (s *explicitEntrySession) identityRuntime(ctx context.Context, rt *runtime.
 	if err != nil {
 		return nil, nil, err
 	}
-	snapshot := config.NewSnapshotWithDirs(cfg, parent.DataDir, parent.StrategyDir, parent.Location())
+	snapshot := config.NewSpecWithDirs(cfg, parent.DataDir(), parent.StrategyDir(), parent.Location())
 	child, err := s.newRuntimeContext(ctx, snapshot, core.RunModeData, btime.UTCStamp())
 	if err != nil {
 		return nil, nil, err
@@ -143,7 +137,7 @@ func (s *explicitEntrySession) identityRuntime(ctx context.Context, rt *runtime.
 
 // identityExchange returns the data venue session of a (venue id, market type) identity with its market table
 // loaded: the session of rt's market, else a session owned by this entry session.
-func (s *explicitEntrySession) identityExchange(markets *exg.Markets, parent *config.Snapshot, name, marketType string) (banexg.BanExchange, *errs.Error) {
+func (s *explicitEntrySession) identityExchange(markets *exg.Markets, parent *config.Spec, name, marketType string) (banexg.BanExchange, *errs.Error) {
 	if market := marketForIdentity(markets, name, marketType); market != nil {
 		return market.DataExchange(), nil
 	}
@@ -190,7 +184,7 @@ func runtimeToolQueries(rt *runtime.Runtime, cfg *config.Config, operation, labe
 // (Hub robots, embedded account owners), loads the market table of every trading session and the contract margin
 // rules, and remembers them. Every market of the configuration is kept: an execution account trades the markets
 // of its own broker (accountVenue) and only reads the others.
-func (s *explicitEntrySession) ensureVenues(snapshot *config.Snapshot, mode string) (*exg.Markets, *errs.Error) {
+func (s *explicitEntrySession) ensureVenues(snapshot *config.Spec, mode string) (*exg.Markets, *errs.Error) {
 	if s == nil || snapshot == nil || snapshot.View() == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime session is not configured")
 	}

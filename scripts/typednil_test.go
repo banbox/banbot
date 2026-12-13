@@ -41,8 +41,8 @@ import (
 )
 
 var typedNilAllowlist = map[string]string{
-	"config/biz.go|(*BadParamError).Unwrap|return: e.Err":                                            "preceded by `if e == nil || e.Err == nil { return nil }` (guard on a selector, which the checker does not track)",
-	"data/live_generation.go|(*LiveProvider).PrepareSubscriptionPlan|assign: err = warmErr":          "only executed inside `if warmErr := ...; warmErr != nil`",
+	"config/policy_params.go|(*BadParamError).Unwrap|return: e.Err":                                  "preceded by `if e == nil || e.Err == nil { return nil }` (guard on a selector, which the checker does not track)",
+	"data/live/live_generation.go|(*LiveProvider).PrepareSubscriptionPlan|assign: err = warmErr":     "only executed inside `if warmErr := ...; warmErr != nil`",
 	"entry/main.go|ExecuteContext|assign: execErr = badParam.BanError()":                             "BanError returns nil only for a nil receiver; badParam is non-nil when ok is true",
 	"entry/engine_factor_backtest.go|finishUnifiedFactorBacktestSkipped|assign: err = writeErr":      "only executed inside `if writeErr != nil`",
 	"entry/engine_factor_backtest.go|finishUnifiedFactorBacktestSkipped|assign: primary = resultErr": "only executed inside `if resultErr != nil`",

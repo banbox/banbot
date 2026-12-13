@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor/runner"
@@ -24,13 +24,13 @@ import (
 
 // These declarations describe an account, not a synthetic factor strategy.
 // All risk, capital and unit choices remain explicit configuration inputs.
-func buildTimeSeriesLiveConfigs(spec *config.RunSpec) (map[string]runner.Config, error) {
-	u := spec.Config()
-	if (u.Root.Env != core.RunEnvProd && u.Root.Env != core.RunEnvDryRun) || len(u.Root.Markets) == 0 {
+func buildTimeSeriesLiveConfigs(spec *config.Spec) (map[string]runner.Config, error) {
+	u := spec.View()
+	if (u.Env != core.RunEnvProd && u.Env != core.RunEnvDryRun) || len(u.Markets) == 0 {
 		return nil, errors.New("time-series execution: Hub execution requires a prod or dry_run account and configured markets")
 	}
 	result := map[string]runner.Config{}
-	for _, policy := range u.RunPolicy {
+	for _, policy := range u.Policies {
 		if policy.Engine != config.EngineTimeSeries {
 			continue
 		}
@@ -51,19 +51,19 @@ func buildTimeSeriesLiveConfigs(spec *config.RunSpec) (map[string]runner.Config,
 			// The account settles in one currency: the one its declared units share. A declaration that only
 			// names instruments (units derived from the venue) or mixes currencies is settled once the venue
 			// metadata is known (completeTimeSeriesAccount).
-			c.Manifest.Currency = declaredSettlement(e.Instruments, u.Root.BaseCurrency)
+			c.Manifest.Currency = declaredSettlement(e.Instruments, u.BaseCurrency)
 			if c.Manifest.Currency != "" {
-				nav := u.Root.WalletAmounts[c.Manifest.Currency]
+				nav := u.WalletAmounts[c.Manifest.Currency]
 				if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
 					return nil, fmt.Errorf("time-series execution: explicit positive wallet_amounts capital is required (wallet_amounts.%s)", c.Manifest.Currency)
 				}
 				c.InitialNAV, c.AccountInitialNAV = nav, nav
 			}
 			if policy := c.Manifest.Costs.FundingPolicy; policy != "" || declaresFunding(e.Instruments) {
-				if u.Root.Env == core.RunEnvDryRun && policy != "explicit-zero" {
+				if u.Env == core.RunEnvDryRun && policy != "explicit-zero" {
 					return nil, errors.New("time-series execution: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
 				}
-				if u.Root.Env == core.RunEnvProd && policy != "required-stream" {
+				if u.Env == core.RunEnvProd && policy != "required-stream" {
 					return nil, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
 				}
 			}
@@ -71,8 +71,8 @@ func buildTimeSeriesLiveConfigs(spec *config.RunSpec) (map[string]runner.Config,
 				return nil, fmt.Errorf("time-series execution: account %s requires a durable live ledger, explicit units, funding and positive risk limits", account)
 			}
 			c.Snapshot.SIDMap = map[int32]string{}
-			pairs := slices.Clone(u.Root.Pairs)
-			for _, configured := range u.RunPolicy {
+			pairs := slices.Clone(u.Pairs)
+			for _, configured := range u.Policies {
 				if configured.Engine == config.EngineTimeSeries && mixedLivePolicyAccount(u, configured, account) {
 					pairs = append(pairs, configured.Pairs...)
 				}
@@ -173,7 +173,7 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 
 // runTimeSeriesExecutionAccount runs one embedded time-series account owner: plan (validation), assemble
 // (adapter, bridge, runtime options), launch, run.
-func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, startup live.ShellStartupFunc) (result error) {
+func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, startup live.ShellStartupFunc) (result error) {
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	plan, err := s.planTimeSeriesExecution(ctx, snapshot, c, &binding)
@@ -215,7 +215,7 @@ type timeSeriesExecutionPlan struct {
 
 // planTimeSeriesExecution validates the account binding and resolves its instrument units. It creates no
 // resource apart from the funding evidence request.
-func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding) (timeSeriesExecutionPlan, error) {
+func (s *explicitEntrySession) planTimeSeriesExecution(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding) (timeSeriesExecutionPlan, error) {
 	var plan timeSeriesExecutionPlan
 	if binding.Legacy == nil || binding.Legacy.Bridge == nil || binding.Transport == nil || binding.Account.Account != c.AccountID || binding.Account.SettlementDomain != c.Manifest.Currency || binding.VerifyFunding == nil {
 		return plan, errors.New("time-series execution: complete verified account binding required")
@@ -262,7 +262,7 @@ type timeSeriesExecutionAssembly struct {
 // assembleTimeSeriesExecution wires the account owner of an embedded time-series robot: the venue adapter, the
 // strategy bridge, the shared execution options and the in-process Hub port the order manager trades through.
 // release closes the Hub port and the borrowed account after the runtime has shut down.
-func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding, plan timeSeriesExecutionPlan) (asm *timeSeriesExecutionAssembly, err error) {
+func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, plan timeSeriesExecutionPlan) (asm *timeSeriesExecutionAssembly, err error) {
 	asm = &timeSeriesExecutionAssembly{units: plan.units, release: func() error { return nil }}
 	asm.adapter, err = execution.NewBanexgAdapter(ctx, plan.venue.Exchange, execution.BanexgAdapterConfig{Account: binding.Account, Instruments: plan.units, Transport: binding.Transport, Absence: binding.Absence})
 	if err != nil {
@@ -291,7 +291,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 		return nil, err
 	}
 	cfg := s.liveAccountConfig(snapshot, c.AccountID)
-	sourceOptions, err := factorSourcePlanOptions(s.runSpec.Config().Data)
+	sourceOptions, err := factorSourcePlanOptions(s.runSpec.View().Data)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +390,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 // Funding is recovered by the account's private report worker (on demand after a cash mismatch and at least
 // every few minutes, tolerating transient venue errors). A separate 5s poll here exhausted the venue's income
 // rate limit and froze the account on the first transient failure.
-func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *execution.SharedAccountBorrow, installation *data.SubscriptionInstallation, reports <-chan error, accountID string) error {
+func waitTimeSeriesEmbedded(ctx context.Context, rt *runtimepkg.Runtime, account *execution.SharedAccountBorrow, installation *datalive.SubscriptionInstallation, reports <-chan error, accountID string) error {
 	runtimeDone := rt.Context().Done()
 	select {
 	case <-ctx.Done():

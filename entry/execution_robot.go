@@ -3,14 +3,14 @@ package entry
 import (
 	"errors"
 
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/live"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
@@ -54,13 +54,13 @@ func hourOnlySymbolsFromSubs(subs []*series.DataSub) func() map[int32]*orm.Instr
 // startExecutionRobotCrons starts the maintenance jobs of one execution-backed
 // runtime. They are auxiliary: a failure is logged and never stops trading.
 // subs are the runtime's legacy kline subscriptions (may be empty).
-func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.LiveShell, provider *data.LiveProvider, subs []*series.DataSub) {
+func startExecutionRobotCrons(rt *runtimepkg.Runtime, trader *live.LiveShell, provider *datalive.LiveProvider, subs []*series.DataSub) {
 	// The delay monitor must see the rows this runtime really feeds: the
 	// provider's own market state is isolated from the trader's. One observer
 	// serves both the dashboard chart and the monitor's progress state.
 	received := marketstate.NewPairCopiedState()
 	received.Touch(rt.Clock.TimeMS())
-	rt.SetSeriesObserver(func(msg *data.SeriesMsg) {
+	rt.SetSeriesObserver(func(msg *dataspider.SeriesMsg) {
 		trader.PublishSeries(msg)
 		if msg == nil || len(msg.Rows) == 0 || msg.TFSecs <= 0 {
 			return
@@ -113,7 +113,7 @@ func ignoredExecutionConfigKeys(cfg *config.Config) []string {
 	var keys []string
 	if len(cfg.PairFilters) > 0 {
 		static := len(cfg.Pairs) > 0
-		for _, policy := range cfg.RunPolicy {
+		for _, policy := range cfg.TimeSeriesPolicies() {
 			if policy != nil && len(policy.Pairs) > 0 {
 				static = true
 			}

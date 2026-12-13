@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -47,7 +47,7 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 	}
 	port := reservation.Addr().(*net.TCPAddr).Port
 	_ = reservation.Close()
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{APIServer: &config.APIServerConfig{
+	deps.Config = config.NewSpecWithDirs(&config.Config{APIServer: &config.APIServerConfig{
 		Enable: true, BindIPAddr: "127.0.0.1", Port: port, JWTSecretKey: wp12Secret,
 		Users: []*config.UserConfig{{Username: "reader"}},
 	}}, dataDir, "")
@@ -56,7 +56,7 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps.Storage = storage.NewStorage(nil, false, "runtime-api-test")
-	deps.Catalog = data.NewDataSourceCatalog()
+	deps.Catalog = datasource.NewDataSourceCatalog()
 	exchange := &apiExchangeStub{}
 	bindTestMarket(deps, exchange, "acc")
 	deps.Strategies = strat.NewState()

@@ -2,7 +2,7 @@
 
 本文记录性能优先的 `Process -> Runtime` 架构。typed state 和局部双实例测试不等同于完整的多 Runtime 业务并发隔离。
 
-运行状态只有一条显式路径：组合根 `entry` 构建 `runtime.Runtime`，Runtime 持有一个构造后只读的 `*rtenv.Env`（Core、Clock、Config 快照、Symbols、Storage、Markets），并直接构造各包的依赖：`Runtime.BizDeps()` 给 `*biz.RuntimeDeps`（带同一个 Env 与 `Data`），`DataDeps()` 给 `*data.RuntimeDeps`，品种筛选用 `goods.RuntimeDeps`。每个依赖结构内嵌同一个 `*Env`，只增加本包独有的句柄，全部以指针传递，包与包之间没有 Deps 投影或值拷贝。一个 Runtime 持有一组市场（`deps.Markets *exg.Markets`，由配置 `markets` 创建），没有“当前交易所”：品种 = `deps.Symbols`（证券目录，已绑定市场），品种所在市场 = `deps.MarketOf(ins)`（`Env.MarketOf`：目录里的市场，单市场运行时回退到唯一市场），其行情场所 = `m.DataExchange()`、下单场所 = `m.TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、模拟成交规则场所 = `m.PaperExchange()`；账户的场所 = `deps.Markets.AccountExchange(account)`；市场身份的纯数据视图 = `deps.Core.Markets()`（`[]core.MarketRef`）；价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略 = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`。领域包没有包级运行状态或无依赖入口；依赖缺失时返回错误或中性值，不读进程级状态。
+运行状态只有一条显式路径：组合根 `entry` 构建 `runtime.Runtime`，Runtime 持有一个构造后只读的 `*rtenv.Env`（Core、Clock、Config 快照、Symbols、Storage、Markets），并直接构造各包的依赖：`Runtime.BizDeps()` 给 `*biz.RuntimeDeps`（带同一个 Env 与 `Data`），`DataDeps()` 给 `*data.RuntimeDeps`，品种筛选用 `goods.FilterContext`。每个依赖结构内嵌同一个 `*Env`，只增加本包独有的句柄，全部以指针传递，包与包之间没有 Deps 投影或值拷贝。一个 Runtime 持有一组市场（`deps.Markets *exg.Markets`，由配置 `markets` 创建），没有“当前交易所”：品种 = `deps.Symbols`（证券目录，已绑定市场），品种所在市场 = `deps.MarketOf(ins)`（`Env.MarketOf`：目录里的市场，单市场运行时回退到唯一市场），其行情场所 = `m.DataExchange()`、下单场所 = `m.TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、模拟成交规则场所 = `m.PaperExchange()`；账户的场所 = `deps.Markets.AccountExchange(account)`；市场身份的纯数据视图 = `deps.Core.Markets()`（`[]core.MarketRef`）；价格 = `deps.Market.Prices`，订单 = `deps.Orders`，策略 = `deps.Strategies`，配置 = `deps.Config` 快照，时钟 = `deps.Clock`。领域包没有包级运行状态或无依赖入口；依赖缺失时返回错误或中性值，不读进程级状态。
 
 仍为进程级的内容见第 9 节「进程级状态」。
 
@@ -11,14 +11,14 @@
 - 不提供通用 typed Context key（无 `runctx.Key[T]`，btime 也没有 Context helper）：它会鼓励动态 service locator 和热路径查找。
 - 不实现 goroutine-local、`CurrentRuntime`、goroutine ID 映射或运行时 hack。
 - `context.Context` 只传递取消、deadline 和 I/O 生命周期。ORM series 的表锁由 repo 内部显式获取和释放，不通过 `Context.Value` 传递重入标记。
-- [`runtime.Process`](../runtime/runtime.go) 持有共享账户 registry/owner 服务、scheduler claims、Runtime ID 计数器、按存储身份共享的 `*catalog.SIDAllocator`，以及按 URL 复用的低频 `*catalog.SymbolSIDRegistry`；[`runtime.Runtime`](../runtime/runtime.go) 组合各领域包拥有的 typed state。
+- [`runtime.Process`](../runtime/runtime.go) 持有共享账户 registry/owner 服务、scheduler claims、Runtime ID 计数器、按存储身份共享的 `*orm.SIDAllocator`，以及按 URL 复用的低频 `*orm.SymbolSIDRegistry`；[`runtime.Runtime`](../runtime/runtime.go) 组合各领域包拥有的 typed state。
 - 没有进程级 gate 或全局状态安装步骤：Runtime 之间的隔离来自各自持有的 typed state，而不是互斥切换。
 
 ## 2. Process 与 Runtime 所有权
 
 同一 `Process` 创建的 Runtime 共享 `SIDAllocator`，避免某个 `Catalog.Reset` 后复用已分配 SID。allocator 只保存最大 SID、逻辑 identity（`scope` + `symbol`）到 SID 的 reservation，以及必要的分配串行区；它不保存品种元数据、订阅、recovery 目录、数据库连接或配置。
 
-Runtime 的 metadata lock root 与 allocator 的 storage identity 一致；没有存储身份的目录（`catalog.NewCatalog()`）不能落盘。一个 allocator 在已经产生本地 SID reservation 后不能再切换到 PostgreSQL registry；同一 registry URL 的 `AutoCreate` 策略也必须一致，避免构造顺序改变 authority 行为。
+Runtime 的 metadata lock root 与 allocator 的 storage identity 一致；没有存储身份的目录（`orm.NewCatalog()`）不能落盘。一个 allocator 在已经产生本地 SID reservation 后不能再切换到 PostgreSQL registry；同一 registry URL 的 `AutoCreate` 策略也必须一致，避免构造顺序改变 authority 行为。
 
 SID 权威按存储后端区分：Timescale/PostgreSQL 的 `instrument.sid` 取自 `instrument_sid_seq`，由 `(scope, symbol)` 唯一约束保证逻辑 identity；QuestDB 配置 `database.sid_registry_url` 时，独立 PostgreSQL registry（表 `instrument_sid_registry`、序列 `instrument_sid_registry_seq`，主键 `(scope, symbol)`，稳定 `write_ts`）是跨进程/跨主机权威，QuestDB 的 `instrument_q` 只保存物理目录。`SIDAllocator` 在这两种路径中都是进程内 reservation/fence 和 recovery 协调器，不是跨主机权威。
 
@@ -30,13 +30,13 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 
 | 字段 | 当前职责 |
 | --- | --- |
-| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Snapshot`：构造时深拷贝的配置与目录）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`catalog.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`storage.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
+| `Env`（内嵌 `*rtenv.Env`） | 共享只读句柄，字段经提升直接可用：`Core`（`core.State`：运行模式 `Mode`/`EnvKind`、pairs、订单匹配周期、运行和取消状态；模式与热读设置在构造期固定）、`Config`（`config.Spec`：冻结的配置、来源与目录；Runtime 持有自己的一份拷贝，只有 `SyncMarkets` 经 `Spec.Resolve` 就地安装解析后的品种名）、`Clock`（`btime.ClockState`：实时或模拟时间）、`Symbols`（`orm.Catalog`：品种索引、identity、市场绑定、订阅和 recovery root）、`Storage`（`orm.Storage`：显式连接池、数据库后端和存储协调身份）、`Markets`（`exg.Markets`） |
 | `Market` | `marketstate.MarketState`：价格和复制进度 |
 | `Batch` | `strat.BatchState`：batch 队列和 `LastBatchMS` |
 | `Strategies` | `strat.State`：策略实例、jobs、订阅字段、性能状态与 pair hooks |
 | `Orders` | `ormo.OrderState`：任务、活动订单、历史订单与执行选项 |
 | `Trading` | `biz.TradingState`：订单管理器、钱包、快照调度状态 |
-| `Accounts` | `rtenv.AccountBook`：执行账户配置的克隆与保护其运行期字段（`StakePctAmt`）的锁；Trader、钱包、策略按指针共享同一个 book |
+| `Accounts` | `rtenv.AccountBook`：不可变的执行账户配置，加上唯一随运行变化的状态——按百分比开单的实时金额（`StakePctAmt/SetStakePctAmt/UpdateStakePctAmt`，book 自带锁）；Trader、钱包、策略按指针共享同一个 book |
 | `exec`（`Exec`） | 执行组合，三选一：`localExec`（本进程账本：回测、dry_run、围栏 SDK 的生产本地账户）、`sharedExec`（借用进程拥有的 `SharedAccount`）、`hubExec`（经 Hub 端口下单：远端无账户，或内嵌 Hub 持有同一借用）。构造后不变；`BizDeps()` 取其 `binding()`（`biz.ExecBinding`） |
 | `life`（`lifecycle`） | 停止/关闭状态机：关闭相位、停止所有权、`OnCloseWait` 等待者、调度器停止记录、回调租约计数 |
 | `Cron` | 实例 scheduler（`sched.Scheduler`），构造时绑定语言和时区 |
@@ -47,7 +47,7 @@ registry 首次接管已有 `instrument_q` 目录时，新增逻辑 symbol 会�
 
 ## 3. 显式入口、inspection 与因子状态
 
-entry 的根命令 backtest/trade 加载同一 RunSpec，根据 run_policy 的 engine 装配时序、因子或 mixed。因子回测 mode 依次取 CLI、execution.mode、默认 events，mixed 要求 events。Web/CLI 预检共享无资源的因子配置验证。runtimeplan.Inspect 创建局部 Core、Clock、Symbols 和 strat.State，只在这些局部状态上收集需求。
+entry 的根命令 backtest/trade 加载同一 Spec，根据 run_policy 的 engine 装配时序、因子或 mixed。因子回测 mode 依次取 CLI、execution.mode、默认 events，mixed 要求 events。Web/CLI 预检共享无资源的因子配置验证。runtimeplan.Inspect 创建局部 Core、Clock、Symbols 和 strat.State，只在这些局部状态上收集需求。
 
 Runtime 的可选 FactorState 通过 runner.CloneConfig 接管配置容器，不再 JSON 往返和手工恢复句柄。列表顺序、重复项、nil/空容器保留；Plan、ComputationGroup、PortfolioBuilder、HistoricalInput、ObserveBatch 保持借用身份。复制保留非法 NaN/Inf 拒绝，但不代替 runner.ValidateReplayConfig/ValidateLiveConfig。
 
@@ -118,7 +118,6 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 状态 | 位置 | 内容 | 仍在读取的非测试代码 |
 | --- | --- | --- | --- |
 | 进程目录 | `config/types.go`：`DataDir`、`stratDir`；`config/biz.go`：`GetDataDir/GetDataDirSafe/GetStratDir` | 由 `-datadir`（`CmdArgs.Init`）或环境变量 `BanDataDir`/`BanStratDir` 得到的目录缓存；`config` 包仅有的包级配置值 | `GetDataDir*`：`orm`（默认存储路径、锁目录、品种表快照）；`GetStratDir`：`strat` |
-| 语言消息表 | `config/biz.go`：`langMsgs`（`LoadLangMessages`、`SetLangMsgs`、`GetLangMsgBy`） | 静态的多语言消息文本 | `live`、`rpc` |
 | 其他 `core` 包级变量 | `core/data.go`、`core/common.go` | `ExitCalls`、`SysLang`、`Ctx`、`StopAll`；`Version`/`UIVersion` | `SysLang`：`sysx.Setup`（由 `entry.SetupProcess` 调用）；`Ctx`：`core`；`StopAll`：`entry`；`ExitCalls` 由 `core.AddExitCall/RunExitCalls` 访问 |
 | 熔断开关 | `core/killswitch.go`：`TripKillSwitch` 等 | Agent 写操作的进程级熔断状态；订阅者（`biz.EnableKillSwitchPersistence` 的实例守卫、`ScriptPreAuthGuard`）各自持有通知器与状态，`core.OnKillSwitch` 无退订，守卫停止后变为空操作 | 订阅它的写入口 |
 | 展示时区 | `btime/main.go`：`LocShow`、`hostLocation` | 展示时区回退值；`btime` 没有包级模拟时钟，`UTCStamp/UTCTime` 始终是真实时间，回测时间只在各 Runtime 的 `ClockState` | `DisplayLocation`/`HostLocation`：`config`、`orm`、`biz`、`rpc`、`web`；`UTCStamp/UTCTime`：`banio`、`orm`、`rpc` |
@@ -127,7 +126,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 ## 10. 剩余风险
 
-- 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；`orm` 已没有进程级默认配置、默认运行模式与默认存储：连接池、表租约、压缩状态、写入/同步锁、建库标记、sranges 内存缓存、K 线插入的进程内/文件锁表属于各自的 `storage.Storage`；SQLite 连接池与建库标记属于 `sqlitex.Registry`（每个 `ormo.OrderState` 默认私有一个，Web 服务器各持有一个），没有进程级 SQLite 池；测试替身与 fsync 钩子经 `StorageHooks` 注入，不再有可被测试替换的包级函数变量。运行模式标志与模拟时钟已不存在于进程级，两个并行回测（不同市场、钱包、保证金模式、时钟起点、数据目录）与一个 live 模式实例同进程运行，结果与单独运行完全一致（`biz.TestBacktestRuntimesAreIsolated`，`-race` 通过）。
+- 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；`orm` 已没有进程级默认配置、默认运行模式与默认存储：连接池、表租约、压缩状态、写入/同步锁、建库标记、sranges 内存缓存、K 线插入的进程内/文件锁表属于各自的 `orm.Storage`；SQLite 连接池与建库标记属于 `sqlitex.Registry`（每个 `ormo.OrderState` 默认私有一个，Web 服务器各持有一个），没有进程级 SQLite 池；测试替身与 fsync 钩子经 `StorageHooks` 注入，不再有可被测试替换的包级函数变量。运行模式标志与模拟时钟已不存在于进程级，两个并行回测（不同市场、钱包、保证金模式、时钟起点、数据目录）与一个 live 模式实例同进程运行，结果与单独运行完全一致（`biz.TestBacktestRuntimesAreIsolated`，`-race` 通过）。
 - 生产 typed live 的主要 cron、订单/钱包循环与 Web 已接入实例生命周期；仍应对外部组件和自定义嵌入路径验证 stop/join，不能推断任意外部 goroutine 都自动归属 Runtime。
 - 未配置 registry 时，Process 内 allocator 和本地 lease 只协调同一主机的 single-writer；配置 registry 后 PostgreSQL 的 sequence/unique key 才是跨进程 SID 协调边界。
 - QuestDB snapshot 通过 schema、每 SID 行数和样本验证，不是逐单元格全表校验；WAL timeout、rename 中断和 backup 恢复仍需运维可见性。

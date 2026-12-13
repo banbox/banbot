@@ -1,0 +1,1 @@
+Use get_task and paginated get_optimize_trials for the given task ID. Compare the baseline and selected trials, check training and validation windows, costs, failed trials and sample coverage. Explain missing evidence and report the task ID and candidate parameters. Ask before starting another run.

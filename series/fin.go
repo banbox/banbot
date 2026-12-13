@@ -10,7 +10,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-// FinLoadFunc reads the timelines of one statement view (orm.Queries.LoadFinTimelines).
+// FinLoadFunc reads the timelines of one statement view (ormStorage.Queries.LoadFinTimelines).
 type FinLoadFunc func(ctx context.Context, opts fin.FinLoadOptions) (map[int32]*fin.FinTimeline, *errs.Error)
 
 // FinDemand is the fundamentals a runtime reads for one instrument.

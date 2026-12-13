@@ -647,7 +647,7 @@ func (s *Catalog) ResolveConfigSymbols(cfg *config.Config) *errs.Error {
 	if cfg.Pairs, err = resolve(cfg.Pairs, nil); err != nil {
 		return err
 	}
-	for _, policy := range cfg.RunPolicy {
+	for _, policy := range cfg.TimeSeriesPolicies() {
 		if policy == nil {
 			continue
 		}

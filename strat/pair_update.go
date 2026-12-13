@@ -87,7 +87,7 @@ func requirePairVenues(strategyState *State, symbols *catalog.Catalog, pairs []*
 }
 
 // resolvePairNames turns the names of a pair update into the instruments they mean in the policy's markets
-// through the catalog (orm.Catalog.ResolveNames): a full symbol, a short name expanded by the market's quote
+// through the catalog (catalog.Catalog.ResolveNames): a full symbol, a short name expanded by the market's quote
 // preference, or `label@name`. A name listed by two markets is two instruments.
 func resolvePairNames(state *State, pol *config.RunPolicyConfig, names ...string) ([]*orm.Instrument, *errs.Error) {
 	if state == nil {

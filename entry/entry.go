@@ -3,11 +3,6 @@ package entry
 import (
 	"bufio"
 	"context"
-
-	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/orm/series"
-	"github.com/banbox/banbot/orm/storage"
-
 	_ "embed"
 	"fmt"
 	"os"
@@ -19,10 +14,13 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -58,7 +56,7 @@ func RunRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 }
 
 func runExportData(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *storage.Queries, market *exg.MarketCtx) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.ExportKlines(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
@@ -67,7 +65,7 @@ func runExportData(args *config.CmdArgs) *errs.Error {
 }
 
 func runPurgeData(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *storage.Queries, market *exg.MarketCtx) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.PurgeKlines(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
@@ -76,7 +74,7 @@ func runPurgeData(args *config.CmdArgs) *errs.Error {
 }
 
 func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Snapshot, q *storage.Queries, market *exg.MarketCtx) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, snap *config.Spec, q *storage.Queries, market *exg.MarketCtx) *errs.Error {
 		return biz.ExportAdjFactors(args, &biz.KlineMaintenanceDeps{
 			Context: rt.Context(), Queries: q, Symbols: rt.Symbols, Config: snap.View(), Markets: rt.Markets, Market: market,
 			Logger: rt.Core.Log(), Location: snap.Location(),
@@ -84,7 +82,7 @@ func runExportAdjFactors(args *config.CmdArgs) *errs.Error {
 	})
 }
 
-func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *config.Snapshot, *storage.Queries, *exg.MarketCtx) *errs.Error) *errs.Error {
+func runKlineMaintenance(args *config.CmdArgs, run func(*runtime.Runtime, *config.Spec, *storage.Queries, *exg.MarketCtx) *errs.Error) *errs.Error {
 	s, snap, err := openExplicitEntrySession(args)
 	if err != nil {
 		return err
@@ -151,11 +149,11 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	symbols := catalog.NewCatalogWithAllocator(rt.Symbols.SIDAllocator())
+	symbols := ormCatalog.NewCatalogWithAllocator(rt.Symbols.SIDAllocator())
 	if err := symbols.SetInstruments(allSymbols); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
-	q = catalog.On(q).WithSeriesCatalog(symbols).WithKlineRuntimeOptions(
+	q = ormCatalog.On(q).WithSeriesCatalog(symbols).WithKlineRuntimeOptions(
 		storage.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage),
 	)
 	// the stored instruments of the selected market only: the market's venues list them (the catalog above is
@@ -170,13 +168,13 @@ func runKlineCorrect(args *config.CmdArgs) *errs.Error {
 }
 
 func loadStoredKlineSyncSymbols(ctx context.Context, q *storage.Queries) ([]*orm.Instrument, *errs.Error) {
-	exchanges, err := catalog.On(q).ListScopes(ctx)
+	exchanges, err := ormCatalog.On(q).ListScopes(ctx)
 	if err != nil {
 		return nil, errs.New(core.ErrDbReadFail, err)
 	}
 	items := make([]*orm.Instrument, 0)
 	for _, exchange := range exchanges {
-		symbols, err := catalog.On(q).ListInstruments(ctx, exchange)
+		symbols, err := ormCatalog.On(q).ListInstruments(ctx, exchange)
 		if err != nil {
 			return nil, errs.New(core.ErrDbReadFail, err)
 		}
@@ -199,7 +197,7 @@ func RunKlineAdjFactors(args *config.CmdArgs) *errs.Error {
 }
 
 func runKlineAdjFactors(args *config.CmdArgs) *errs.Error {
-	return runKlineMaintenance(args, func(rt *runtime.Runtime, _ *config.Snapshot, _ *storage.Queries, market *exg.MarketCtx) *errs.Error {
+	return runKlineMaintenance(args, func(rt *runtime.Runtime, _ *config.Spec, _ *storage.Queries, market *exg.MarketCtx) *errs.Error {
 		return series.CalcAdjFactorsWithExchange(args, market.DataExchange())
 	})
 }
@@ -235,7 +233,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	names, err := data.FindPathNames(args.InPath, ".zip")
+	names, err := fsx.FindPathNames(args.InPath, ".zip")
 	if err != nil {
 		return err
 	}
@@ -248,7 +246,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	}
 	for _, name := range names {
 		fileInPath := filepath.Join(dirPath, name)
-		err = data.ReadZipCSVs(fileInPath, pBar, biz.LoadZipSeries(deps), nil)
+		err = fsx.ReadZipCSVs(fileInPath, pBar, biz.LoadZipSeries(deps), nil)
 		if err != nil {
 			return err
 		}
@@ -308,7 +306,7 @@ func runInit(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	_, err = config.LoadRuntimeSnapshot(args)
+	_, err = config.LoadRuntimeSpec(args)
 	if err != nil {
 		return err
 	}

@@ -10,13 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
@@ -81,9 +82,9 @@ func TestEntryPropagatesStrategyBadConfigAndPreservesRuntimePanics(t *testing.T)
 			RunTimeframes: []string{"1h"},
 			Pairs:         []string{"BTC/USDT:USDT"},
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
-			RunPolicy:     []*config.RunPolicyConfig{pol},
+			Policies:      []*config.RunPolicyConfig{pol},
 		}
-		state := strat.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
+		state := strat.NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols})
 		if directNew {
 			_ = state.NewStrategy(pol)
 			return nil

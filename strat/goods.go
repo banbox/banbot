@@ -3,21 +3,19 @@ package strat
 import (
 	"cmp"
 	"fmt"
+	"math"
+	"slices"
 
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-
-	"math"
-	"slices"
-
 	utils2 "github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
 	"gonum.org/v1/gonum/floats"
@@ -51,7 +49,7 @@ func (state *State) RelayPolicyGroups() []*PolicyGroup {
 	return relayPolicyGroupsWithConfig(state, state.ConfigView(), state.Symbols, runtimeTimeMSFor(state))
 }
 
-func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbols *catalog.Catalog, currentMS int64) []*PolicyGroup {
+func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbols *ormCatalog.Catalog, currentMS int64) []*PolicyGroup {
 	tfScores := make(map[string]float64)
 	allowTfs := allAllowTFsForState(strategyState, cfg)
 	for _, tf := range allowTfs {
@@ -61,7 +59,7 @@ func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbo
 	polTFs := make(map[string]int)
 	var policies []*config.RunPolicyConfig
 	if cfg != nil {
-		policies = cfg.RunPolicy
+		policies = cfg.TimeSeriesPolicies()
 	}
 	for _, pol := range policies {
 		stgy := strategyState.NewStrategy(pol)
@@ -153,7 +151,7 @@ func (state *State) CalcPairTfScores(pairs []*orm.Instrument) (map[int32]map[str
 
 // pairScoreVenue returns the venue an instrument is scored on: the data venue of the market of the instrument
 // (the runtime's only market for an instrument no market lists).
-func pairScoreVenue(strategyState *State, symbols *catalog.Catalog, pair *orm.Instrument) (banexg.BanExchange, *errs.Error) {
+func pairScoreVenue(strategyState *State, symbols *ormCatalog.Catalog, pair *orm.Instrument) (banexg.BanExchange, *errs.Error) {
 	var venue banexg.BanExchange
 	if symbols != nil {
 		venue = symbols.SIDExchange(pair.ID)
@@ -168,7 +166,7 @@ func pairScoreVenue(strategyState *State, symbols *catalog.Catalog, pair *orm.In
 	return venue, nil
 }
 
-func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbols *catalog.Catalog, endMS int64, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
+func calcPairTfScoresWithConfig(strategyState *State, cfg *config.Config, symbols *ormCatalog.Catalog, endMS int64, pairs []*orm.Instrument) (map[int32]map[string]float64, *errs.Error) {
 	pairTfScores := make(map[int32]map[string]float64)
 	allowTfs, allowErr := allAllowTFsForStateChecked(strategyState, cfg)
 	if allowErr != nil {
@@ -332,7 +330,7 @@ func allAllowTFsForStateChecked(strategyState *State, cfg *config.Config) ([]str
 	var policies []*config.RunPolicyConfig
 	if cfg != nil {
 		runTimeframes = cfg.RunTimeframes
-		policies = cfg.RunPolicy
+		policies = cfg.TimeSeriesPolicies()
 	}
 	var groups = [][]string{runTimeframes}
 	for _, pol := range policies {

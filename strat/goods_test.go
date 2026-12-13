@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 )
 
@@ -18,7 +19,7 @@ import (
 func scoringStateForTest(cfg *config.Config, symbols *catalog.Catalog, exchange banexg.BanExchange) *State {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
-	return NewStateWithEnv(&rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols, Markets: exg.MarketsOf(exchange)})
+	return NewStateWithEnv(&rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols, Markets: exg.MarketsOf(exchange)})
 }
 
 func TestCalcPairTfScoresDoesNotSkipDiscoveryForFrozenStaticPairs(t *testing.T) {

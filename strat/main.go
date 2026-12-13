@@ -8,21 +8,20 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-
 	utils2 "github.com/banbox/banexg/utils"
-
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap"
 )
@@ -103,7 +102,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 	pairTfWarms := make(Warms)
 	// 记录每个账户下，每个策略的任务数量，防止超过账户要求数量
 	accLimits, maxJobNum := newAccStratLimitsForState(strategyState)
-	policies := runtimeConfigFor(strategyState).RunPolicy
+	policies := runtimeConfigFor(strategyState).TimeSeriesPolicies()
 	for _, pol := range policies {
 		stgy, err := strategyState.NewStrategyChecked(pol)
 		if err != nil {
@@ -403,7 +402,7 @@ func (strategyState *State) ExitJobs() {
 	}
 }
 
-func callSymbols(strategyState *State, state *core.State, symbols *catalog.Catalog,
+func callSymbols(strategyState *State, state *core.State, symbols *ormCatalog.Catalog,
 	stgy *TradeStrat, curPairs []*orm.Instrument, tfScores map[int32]map[string]float64) ([]*orm.Instrument, *errs.Error) {
 	if stgy.OnSymbols == nil {
 		return curPairs, nil
@@ -513,7 +512,7 @@ func initBarEnv(exs *orm.Instrument, tf string) *ta.BarEnv {
 // Historical K-line feeds use an unqualified symbol name as their key, so a K-line reference must be the instrument
 // its symbol names on the runtime's venue: the same symbol of another scope would be merged into that feed. A
 // reference of another market type must also be known to the catalog.
-func checkHistoricalReferenceSubscriptions(state *core.State, symbols *catalog.Catalog, subs []*DataSub) *errs.Error {
+func checkHistoricalReferenceSubscriptions(state *core.State, symbols *ormCatalog.Catalog, subs []*DataSub) *errs.Error {
 	if state == nil || !state.IsBacktest() || symbols == nil {
 		return nil
 	}
@@ -541,7 +540,7 @@ func checkHistoricalReferenceSubscriptions(state *core.State, symbols *catalog.C
 
 // marketsAccept reports whether an instrument is of a kind one of the runtime's markets takes (its instrument
 // filter), whether or not the catalog knows it. A catalog without markets accepts everything.
-func marketsAccept(symbols *catalog.Catalog, exs *orm.Instrument) bool {
+func marketsAccept(symbols *ormCatalog.Catalog, exs *orm.Instrument) bool {
 	markets := symbols.Markets()
 	if markets.Len() == 0 {
 		return true
@@ -556,7 +555,7 @@ func marketsAccept(symbols *catalog.Catalog, exs *orm.Instrument) bool {
 
 // checkBacktestTradingMarket rejects a trading instrument that no market of the runtime lists: it can only be
 // read as an auxiliary data subscription.
-func checkBacktestTradingMarket(state *core.State, symbols *catalog.Catalog, exs *orm.Instrument) *errs.Error {
+func checkBacktestTradingMarket(state *core.State, symbols *ormCatalog.Catalog, exs *orm.Instrument) *errs.Error {
 	if state == nil || !state.IsBacktest() || symbols == nil || exs == nil || exs.Kind == "" ||
 		marketsAccept(symbols, exs) {
 		return nil
@@ -657,7 +656,7 @@ func (strategyState *State) ensureJob(stgy *TradeStrat, tf string, exs *orm.Inst
 	return nil
 }
 
-func (strategyState *State) prepareJobs(state *core.State, symbols *catalog.Catalog, stgy *TradeStrat, tf string, exs *orm.Instrument, env *ta.BarEnv, dirt int,
+func (strategyState *State) prepareJobs(state *core.State, symbols *ormCatalog.Catalog, stgy *TradeStrat, tf string, exs *orm.Instrument, env *ta.BarEnv, dirt int,
 	logWarm func(sid int32, tf string, num int), accLimits accStratLimits) (publish, cancel func(), err *errs.Error) {
 	if strategyState == nil {
 		return nil, func() {}, errs.NewMsg(core.ErrRunTime, "strategy state is required")
@@ -1184,7 +1183,7 @@ func unRegWsJobLocked(strategyState *State, j *StratJob) map[string][]int32 {
 	return unwatches
 }
 
-func strategyStorage(symbols *catalog.Catalog) *storage.Storage {
+func strategyStorage(symbols *ormCatalog.Catalog) *storage.Storage {
 	if symbols == nil {
 		return nil
 	}
@@ -1194,7 +1193,7 @@ func strategyStorage(symbols *catalog.Catalog) *storage.Storage {
 // getPolicyPairs applies policy filters using the strategy
 // state's immutable configuration and clock. pairs are the instruments of the runtime; `run_policy[].pairs`
 // replaces them with the instruments those names mean in the policy's markets.
-func getPolicyPairs(strategyState *State, state *core.State, symbols *catalog.Catalog,
+func getPolicyPairs(strategyState *State, state *core.State, symbols *ormCatalog.Catalog,
 	pol *config.RunPolicyConfig, pairs []*orm.Instrument) ([]*orm.Instrument, *errs.Error) {
 	if strategyState == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "policy pair filters require an explicit strategy state")
@@ -1240,8 +1239,8 @@ func getPolicyPairs(strategyState *State, state *core.State, symbols *catalog.Ca
 	}
 	strategyState.policyMu.Unlock()
 	curMS := runtimeTimeMSFor(strategyState)
-	filterDeps := &goods.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: strategyState.Clock, Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Config: config.WrapSnapshot(cfg, "")},
+	filterDeps := &goods.FilterContext{
+		Env: &rtenv.Env{Core: state, Clock: strategyState.Clock, Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Config: config.WrapSpec(cfg, "")},
 	}
 	// The filters work on the symbols of one market (one venue); the same symbol of two markets is two
 	// instruments, so every market is filtered on its own and mapped back to its instruments.
@@ -1318,7 +1317,7 @@ func cfgOf(strategyState *State) *config.Config {
 
 // policyMarketPairs keeps the instruments of the markets a policy runs on (`run_policy[].markets`, default all).
 // An instrument no market lists stays: it is served by the runtime's only market.
-func policyMarketPairs(state *State, symbols *catalog.Catalog, pol *config.RunPolicyConfig, pairs []*orm.Instrument) []*orm.Instrument {
+func policyMarketPairs(state *State, symbols *ormCatalog.Catalog, pol *config.RunPolicyConfig, pairs []*orm.Instrument) []*orm.Instrument {
 	if state == nil || state.ConfigView() == nil || symbols == nil || pol == nil || len(pol.Markets) == 0 || symbols.Markets().Len() == 0 {
 		return pairs
 	}
@@ -1345,7 +1344,7 @@ func ensureSubTfSecs(tfSecs map[string]int, source, subKey, tf string) *errs.Err
 // pruneAccInfoJobs drops the cancelled jobs from accInfoJobs and records the timeframes of the remaining
 // subscriptions. The unlock is deferred: a panic inside must not leave the info-jobs lock held, or Runtime.Close
 // (deferred by the caller) would wait on it forever and hide the panic (the process hung with no output, issue 129).
-func pruneAccInfoJobs(strategyState *State, state *core.State, symbols *catalog.Catalog, exitJobs map[*StratJob]bool,
+func pruneAccInfoJobs(strategyState *State, state *core.State, symbols *ormCatalog.Catalog, exitJobs map[*StratJob]bool,
 	pairTfs Warms, envKeys map[EnvKey]bool, tfSecs map[string]int, strict bool) *errs.Error {
 	lockInfoJobsWrite(strategyState)
 	defer unlockInfoJobsWrite(strategyState)

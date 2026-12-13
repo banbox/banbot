@@ -5,21 +5,21 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-
 	ta "github.com/banbox/banta"
 )
 
@@ -211,10 +211,10 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		WalletAmounts: map[string]float64{"USDT": 10000},
 		RunTimeframes: []string{tf},
 		Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		RunPolicy:     []*config.RunPolicyConfig{{Name: stratName, RunTimeframes: []string{tf}}},
+		Policies:      []*config.RunPolicyConfig{{Name: stratName, RunTimeframes: []string{tf}}},
 	}
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSpec(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
 
 		Market:     market,
 		Batch:      strat.NewBatchState(),
@@ -238,7 +238,7 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 	deps.Strategies.SetEnv(strat.Key(exsA, tf), envA)
 	deps.Strategies.SetEnv(strat.Key(exsB, tf), envB)
 
-	stgy := deps.Strategies.NewStrategy(cfg.RunPolicy[0])
+	stgy := deps.Strategies.NewStrategy(cfg.Policies[0])
 	jobA := &strat.StratJob{
 		Strat: stgy, Env: envA, DataHub: strat.NewDataHub(), Ins: exsA,
 		TimeFrame: tf, Account: "default", TPMaxs: map[int64]float64{},
@@ -398,7 +398,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			t.Fatal(setErr)
 		}
 		deps := completeTraderDepsForTest(&RuntimeDeps{
-			Env: &rtenv.Env{Core: coreState, Clock: clock, Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT",
+			Env: &rtenv.Env{Core: coreState, Clock: clock, Symbols: symbols, Config: config.NewSpec(&config.Config{BaseCurrency: "USDT",
 				Accounts: map[string]*config.AccountConfig{"default": {}}}), Markets: marketsTyped(ex, banexg.MarketSpot)},
 
 			Market: market,

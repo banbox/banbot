@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datareplay "github.com/banbox/banbot/data/replay"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -16,7 +17,6 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-
 	ta "github.com/banbox/banta"
 )
 
@@ -194,12 +194,12 @@ func TestBackTestLiteOptimizationLiquidationDoesNotStopLiveRuntime(t *testing.T)
 	}
 }
 
-func newHistProviderForTest(t *testing.T) *data.HistProvider {
+func newHistProviderForTest(t *testing.T) *datareplay.HistProvider {
 	t.Helper()
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	})
-	provider, err := data.NewHistProvider(deps.DataDeps(), nil, nil, nil, false, nil)
+	provider, err := datareplay.NewHistProvider(deps.DataDeps(), nil, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("build historical provider: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	bt := &BackTest{
 		BackTestLite: &BackTestLite{
 			Trader: newBacktestTraderForTest(t, &biz.RuntimeDeps{
-				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSnapshot(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
+				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSpec(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
 			}),
 			BTResult: &BTResult{lastTime: initialTime},
 		},

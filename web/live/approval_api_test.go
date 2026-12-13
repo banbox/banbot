@@ -49,14 +49,14 @@ func liveApprovalTestConfig() config.LiveMCPConfig {
 }
 
 func seedLiveApprovalOrders(h *apiHandlers, manager *liveMCPOrderManager, ids ...int64) {
-	h.deps.Trading.SetOrderManager("acc", manager)
-	if h.deps.Symbols == nil {
-		h.deps.Symbols = catalog.NewCatalogForVenue("approval-test")
+	h.Deps.Trading.SetOrderManager("acc", manager)
+	if h.Deps.Symbols == nil {
+		h.Deps.Symbols = catalog.NewCatalogForVenue("approval-test")
 	}
-	eth := &orm.Instrument{ID: 7, Scope: h.deps.Symbols.Venue(), Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
-	h.deps.Symbols.Cache(eth)
-	h.deps.Market.Prices.SetPriceAt(h.nowMS(), eth, 25, 25)
-	orders, lock := h.openOrders("acc")
+	eth := &orm.Instrument{ID: 7, Scope: h.Deps.Symbols.Venue(), Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
+	h.Deps.Symbols.Cache(eth)
+	h.Deps.Market.Prices.SetPriceAt(h.NowMS(), eth, 25, 25)
+	orders, lock := h.OpenOrders("acc")
 	lock.Lock()
 	defer lock.Unlock()
 	for _, id := range ids {
@@ -200,11 +200,11 @@ func TestLiveApprovalDispatchFailsClosed(t *testing.T) {
 			}
 			id, _ := liveApprovalCreation(t, raw)
 			if tc.status == http.StatusForbidden {
-				if err := os.WriteFile(h.approvals.BlockFile(), nil, 0600); err != nil {
+				if err := os.WriteFile(h.Approvals.BlockFile(), nil, 0600); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				if _, err := h.approvals.Store.DB().Exec(`CREATE TRIGGER refuse_approval BEFORE UPDATE ON approvals
+				if _, err := h.Approvals.Store.DB().Exec(`CREATE TRIGGER refuse_approval BEFORE UPDATE ON approvals
 					WHEN NEW.status='dispatching' BEGIN SELECT RAISE(ABORT, 'test write failure'); END`); err != nil {
 					t.Fatal(err)
 				}
@@ -291,7 +291,7 @@ func TestLiveApprovalCloseLifecycle(t *testing.T) {
 	if exits := slices.Sorted(slices.Values(manager.exitIDs())); !slices.Equal(exits, []int64{1, 2, 3}) {
 		t.Fatalf("dispatched exits = %v, want [1 2 3]", exits)
 	}
-	rows, err := h.remote.RemoteAudit(biz.RemoteAuditFilter{Account: "acc", Source: biz.RemoteSourceMCP, Limit: 10})
+	rows, err := h.Remote.RemoteAudit(biz.RemoteAuditFilter{Account: "acc", Source: biz.RemoteSourceMCP, Limit: 10})
 	if err != nil || len(rows) != 1 || rows[0].Actor != "trader/test-client" || rows[0].Status != "ok" {
 		t.Fatalf("expected one successful dispatch in the MCP audit: %+v (%v)", rows, err)
 	}
@@ -326,7 +326,7 @@ func TestLiveApprovalRejectsLegacyConfirm(t *testing.T) {
 	if status != http.StatusOK || liveApprovalJSON(t, raw)["pending_count"] != float64(0) {
 		t.Fatalf("legacy confirmation left requests behind: %d %s", status, raw)
 	}
-	if len(manager.exitIDs()) != 0 || h.remote.EntryPauseUntil("acc") != 0 {
+	if len(manager.exitIDs()) != 0 || h.Remote.EntryPauseUntil("acc") != 0 {
 		t.Fatal("legacy confirmation changed trading state")
 	}
 }
@@ -374,7 +374,7 @@ func TestLiveApprovalTradingSwitch(t *testing.T) {
 			app, h := liveMCPTestApp(t, liveApprovalTestConfig())
 			seedLiveApprovalOrders(h, &liveMCPOrderManager{})
 			if tc.enabled {
-				_, err := h.remote.Run(biz.RemoteCommand{
+				_, err := h.Remote.Run(biz.RemoteCommand{
 					Source: biz.RemoteSourceWeb, Account: "acc", Action: biz.RemoteActionSetEntryPause, DisableHours: 2,
 				})
 				if err != nil {
@@ -382,7 +382,7 @@ func TestLiveApprovalTradingSwitch(t *testing.T) {
 				}
 			}
 			session, ctx := liveMCPSession(t, app, "trader", "acc")
-			before := h.remote.EntryPauseUntil("acc")
+			before := h.Remote.EntryPauseUntil("acc")
 			_, failed, raw := callLiveMCP(t, ctx, session, "set_trading_switch", map[string]any{
 				"idempotency_key": tc.action, "enabled": tc.enabled, "disable_hours": tc.hours,
 			})
@@ -393,7 +393,7 @@ func TestLiveApprovalTradingSwitch(t *testing.T) {
 			if record := getLiveApproval(t, app, id); record["action"] != tc.action || record["status"] != "pending" {
 				t.Fatalf("unexpected pending switch approval: %+v", record)
 			}
-			if after := h.remote.EntryPauseUntil("acc"); after != before {
+			if after := h.Remote.EntryPauseUntil("acc"); after != before {
 				t.Fatalf("preview changed entry pause from %d to %d", before, after)
 			}
 			status, body := liveApprovalRequest(t, app, http.MethodPost, "/"+id+"/approve", "approver", "acc", liveApprovalPassword)
@@ -404,8 +404,8 @@ func TestLiveApprovalTradingSwitch(t *testing.T) {
 			if record["status"] != "succeeded" {
 				t.Fatalf("unexpected completed switch approval: %+v", record)
 			}
-			until := h.remote.EntryPauseUntil("acc")
-			if tc.enabled && until != 0 || !tc.enabled && until <= h.nowMS() {
+			until := h.Remote.EntryPauseUntil("acc")
+			if tc.enabled && until != 0 || !tc.enabled && until <= h.NowMS() {
 				t.Fatalf("enabled=%t produced entry pause %d", tc.enabled, until)
 			}
 			result, _ := record["result"].(map[string]any)
@@ -504,13 +504,13 @@ func TestLiveApprovalStaleClose(t *testing.T) {
 		change func(*apiHandlers, *liveMCPOrderManager)
 	}{
 		{"missing order", "close_order", func(h *apiHandlers, _ *liveMCPOrderManager) {
-			orders, lock := h.openOrders("acc")
+			orders, lock := h.OpenOrders("acc")
 			lock.Lock()
 			defer lock.Unlock()
 			delete(orders, 1)
 		}},
 		{"changed fill", "close_order", func(h *apiHandlers, _ *liveMCPOrderManager) {
-			orders, lock := h.openOrders("acc")
+			orders, lock := h.OpenOrders("acc")
 			lock.Lock()
 			defer lock.Unlock()
 			orders[1].Enter.Filled++
@@ -620,10 +620,10 @@ func TestLiveApprovalRechecksEachCloseSubmission(t *testing.T) {
 				}
 				firstReq = *req
 				if change == "block" {
-					callbackErr = os.WriteFile(h.approvals.BlockFile(), nil, 0600)
+					callbackErr = os.WriteFile(h.Approvals.BlockFile(), nil, 0600)
 					return
 				}
-				orders, lock := h.openOrders("acc")
+				orders, lock := h.OpenOrders("acc")
 				lock.Lock()
 				if change == "quantity" {
 					orders[2].Enter.Filled++

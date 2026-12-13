@@ -16,9 +16,7 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-
 	utils2 "github.com/banbox/banexg/utils"
-
 	ta "github.com/banbox/banta"
 )
 
@@ -30,7 +28,7 @@ func initApp() (banexg.BanExchange, *ormStorage.Storage, *errs.Error) {
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
 		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
 	}
-	snapshot, err := config.LoadRuntimeSnapshot(&args)
+	snapshot, err := config.LoadRuntimeSpec(&args)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -45,7 +43,7 @@ func initApp() (banexg.BanExchange, *ormStorage.Storage, *errs.Error) {
 		return nil, nil, err
 	}
 	ctx := context.Background()
-	storage, err := ormStorage.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	storage, err := ormStorage.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
 	if err != nil {
 		return nil, nil, err
 	}

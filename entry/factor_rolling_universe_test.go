@@ -15,14 +15,13 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/expr"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/series"
-
 	runtimectx "github.com/banbox/banbot/runtime"
 )
 
@@ -396,7 +395,7 @@ run_policy:
       outputs:
         mom: 'ts.return(positive(kline.close), 3)'
 `
-	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: yamlBody}, false)
+	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: yamlBody}, false)
 	if loadErr != nil {
 		t.Fatalf("LoadRunSpec: %v", loadErr)
 	}
@@ -408,7 +407,7 @@ run_policy:
 	if err != nil || resolved[0]["rolling_universe"].Value == nil {
 		t.Fatalf("resolved rolling_universe missing: %v err=%v", resolved, err)
 	}
-	snapshot, snapshotErr := spec.RuntimeSnapshot()
+	snapshot, snapshotErr := spec.ForRuntime()
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}
@@ -518,7 +517,7 @@ run_policy:
 	if err != nil {
 		t.Fatalf("assembleFactorStorageInputs: %v", err)
 	}
-	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *data.SubscriptionPlan) error {
+	prepared[0].HistoricalInput.(*factorStorageInput).assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
 		return plan.Bootstrap(ctx, series.NewSeriesRepo(nil))
 	}
 	results, err := runFactorConfigs(context.Background(), prepared, nil, io.Discard)

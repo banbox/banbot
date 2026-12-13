@@ -5,14 +5,15 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -236,7 +237,7 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 		DataHub: strat.NewDataHub(),
 	})
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSpec(&config.Config{
 			Accounts: map[string]*config.AccountConfig{account: {}},
 		})},
 
@@ -315,7 +316,7 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 		},
 	)
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: symbols, Markets: marketsForTest(banexg.MarketLinear), Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: symbols, Markets: marketsForTest(banexg.MarketLinear), Config: config.NewSpec(&config.Config{
 			Markets:  config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 			Accounts: map[string]*config.AccountConfig{account: {}},
 		})},

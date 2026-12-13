@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
@@ -182,7 +182,7 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 
 	makeRuntimeAndPrepare := func(t *testing.T, yamlCfg string, mode runner.Mode, spotPriceFn, perpPriceFn func(ts int64) float64, fundingRate float64, fundingRequestedSIDs *map[int32]int) ([]runner.Config, *runtimectx.Runtime) {
 		t.Helper()
-		spec, err := config.LoadRunSpec(&config.CmdArgs{
+		spec, err := config.LoadSpec(&config.CmdArgs{
 			NoDefault:  true,
 			DataDir:    t.TempDir(),
 			ConfigData: yamlCfg,
@@ -194,11 +194,11 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 		if buildErr != nil {
 			t.Fatalf("buildFactorConfigs failed: %v", buildErr)
 		}
-		snapshot, snapErr := spec.RuntimeSnapshot()
+		snapshot, snapErr := spec.ForRuntime()
 		if snapErr != nil {
 			t.Fatal(snapErr)
 		}
-		cat, catErr := data.RuntimeCatalogFromRegisteredSources()
+		cat, catErr := datasource.RuntimeCatalogFromRegisteredSources()
 		if catErr != nil {
 			t.Fatal(catErr)
 		}

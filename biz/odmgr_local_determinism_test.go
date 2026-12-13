@@ -5,13 +5,14 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -267,13 +268,13 @@ func deterministicInstrument() *orm.Instrument {
 func deterministicAdmission(t testing.TB, costs map[int64]float64) (admit func(id int64) bool, available func() float64) {
 	t.Helper()
 	exs := deterministicInstrument()
-	symbols := catalog.NewCatalogForVenue("binance")
+	symbols := ormCatalog.NewCatalogForVenue("binance")
 	if err := symbols.CacheChecked(exs); err != nil {
 		t.Fatal(err)
 	}
 	wallets := newVenueBalances("admission")
 	wallets.bindRuntimeDeps(&RuntimeDeps{
-		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSpec(&config.Config{BaseCurrency: "USDT"})},
 	})
 	wallets.SetWallets(map[string]float64{"USDT": 100})
 	ledger := wallets.Ledger()
@@ -312,8 +313,8 @@ func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *ma
 	// the simulated account: a base currency and a catalog holding the fixture instrument
 	cfg := testCfg
 	cfg.BaseCurrency = "USDT"
-	deps.Config = config.NewSnapshot(&cfg)
-	deps.Symbols = catalog.NewCatalogForVenue("binance")
+	deps.Config = config.NewSpec(&cfg)
+	deps.Symbols = ormCatalog.NewCatalogForVenue("binance")
 	if err := deps.Symbols.CacheChecked(deterministicInstrument()); err != nil {
 		t.Fatal(err)
 	}

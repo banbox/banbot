@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -54,10 +55,10 @@ func completeTraderDepsForTest(overrides *RuntimeDeps) *RuntimeDeps {
 		overrides.Trading = NewTradingState()
 	}
 	if overrides.Config == nil {
-		overrides.Config = config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
+		overrides.Config = config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
 	}
 	if overrides.Accounts == nil {
-		overrides.Accounts = rtenv.NewAccountBook(config.CloneAccountConfigsForRuntime(overrides.Config.View().Accounts))
+		overrides.Accounts = rtenv.NewAccountBook(overrides.Config.View().Accounts)
 	}
 	if overrides.Accounts.Len() == 0 {
 		overrides.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
@@ -126,12 +127,12 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	}
 	coreState := &core.State{}
 	clock := btime.NewClockState(false, nil)
-	snapshot := config.NewSnapshot(&config.Config{})
+	snapshot := config.NewSpec(&config.Config{})
 	market := marketstate.NewMarketState()
 	symbols := ormCatalog.NewCatalog()
 	storage := &ormStorage.Storage{}
 	strategies := strat.NewState()
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	callbacks := runtimeDepsCallbackStub{}
 	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "runtime-exchange", MarketType: banexg.MarketSpot}})
@@ -208,8 +209,7 @@ func TestBindRuntimeDepsDoesNotLeaveStrategyHalfBound(t *testing.T) {
 func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 	source := map[string]*config.AccountConfig{
 		"runtime": {
-			StakeRate:   1.5,
-			StakePctAmt: 73,
+			StakeRate: 1.5,
 			RPCChannels: []map[string]interface{}{{
 				"options": map[string]interface{}{"format": "compact"},
 			}},
@@ -217,10 +217,12 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 			Venue:     "runtime-exchange", Prod: &config.ApiSecretConfig{APIKey: "key"},
 		},
 	}
+	book := rtenv.NewAccountBook(source)
+	book.SetStakePctAmt("runtime", 73)
 	trader := newCompleteTraderForTest(t, &RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive))},
 
-		Accounts: rtenv.NewAccountBook(source),
+		Accounts: book,
 	})
 	owned := trader.RuntimeDependencies().AccountConfigs()
 	if owned == nil || owned["runtime"] == nil {
@@ -229,11 +231,11 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 	if owned["runtime"] != source["runtime"] {
 		t.Fatal("trader did not retain the runtime-root account config")
 	}
-	if owned["runtime"].StakePctAmt != source["runtime"].StakePctAmt {
-		t.Fatalf("runtime StakePctAmt = %v, want %v", owned["runtime"].StakePctAmt, source["runtime"].StakePctAmt)
+	if got := trader.RuntimeDependencies().Accounts.StakePctAmt("runtime"); got != 73 {
+		t.Fatalf("runtime StakePctAmt = %v, want 73", got)
 	}
-	owned["runtime"].StakePctAmt = 11
-	if source["runtime"].StakePctAmt != 11 {
+	book.SetStakePctAmt("runtime", 11)
+	if got := trader.RuntimeDependencies().Accounts.StakePctAmt("runtime"); got != 11 {
 		t.Fatal("trader did not share root-owned execution state")
 	}
 }
@@ -241,7 +243,7 @@ func TestNewTraderWithRuntimeDepsBindsRootOwnedAccounts(t *testing.T) {
 func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
 	makeTrader := func(account string, balance float64) (Trader, *VenueBalances) {
 		trader := newCompleteTraderForTest(t, &RuntimeDeps{
-			Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSnapshot(&config.Config{StakePct: 100, Accounts: map[string]*config.AccountConfig{account: {}}})},
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSpec(&config.Config{StakePct: 100, Accounts: map[string]*config.AccountConfig{account: {}}})},
 
 			Accounts:       rtenv.NewAccountBook(map[string]*config.AccountConfig{account: {}}),
 			DefaultAccount: account,
@@ -266,10 +268,10 @@ func TestNewTraderWithRuntimeDepsOwnsAccountsForWalletUpdates(t *testing.T) {
 
 	firstWallet.TryUpdateStakePctAmt()
 	secondWallet.TryUpdateStakePctAmt()
-	if got := firstDeps.Accounts.Get("first").StakePctAmt; got != 1_000 {
+	if got := firstDeps.Accounts.StakePctAmt("first"); got != 1_000 {
 		t.Fatalf("first runtime stake amount = %v, want 1000", got)
 	}
-	if got := secondDeps.Accounts.Get("second").StakePctAmt; got != 2_000 {
+	if got := secondDeps.Accounts.StakePctAmt("second"); got != 2_000 {
 		t.Fatalf("second runtime stake amount = %v, want 2000", got)
 	}
 	if secondDeps.Accounts.Get("first") != nil || firstDeps.Accounts.Get("second") != nil {
@@ -307,7 +309,7 @@ func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
 func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.T) {
 	exchange := nonComparableRuntimeExchange{values: []string{"runtime"}}
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exg.MarketsOf(exchange)},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exg.MarketsOf(exchange)},
 
 		Market:     marketstate.NewMarketState(),
 		Batch:      strat.NewBatchState(),
@@ -334,7 +336,7 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 	orders := ormo.NewOrderState()
 	makeDeps := func(exchange banexg.BanExchange) *RuntimeDeps {
 		return &RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exg.MarketsOf(exchange)},
+			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exg.MarketsOf(exchange)},
 
 			Market:     marketstate.NewMarketState(),
 			Batch:      strat.NewBatchState(),

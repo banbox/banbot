@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
@@ -32,7 +33,7 @@ func (*outsidePoolFundingSource) Info() *orm.SeriesInfo {
 func (*outsidePoolFundingSource) FetchHistory(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 	return nil, nil
 }
-func (s *outsidePoolFundingSource) SubscribeLive(_ context.Context, subs []*series.DataSub, sink data.DataSink) error {
+func (s *outsidePoolFundingSource) SubscribeLive(_ context.Context, subs []*series.DataSub, sink datasource.DataSink) error {
 	s.subscribeCount++
 	s.subscriptions = subs
 	for _, sub := range subs {
@@ -104,7 +105,7 @@ func TestFactorLiveSourceSubscribesAndSettlesFundingOutsideFactorPool(t *testing
 		mapped++
 		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: s.EndMS, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}
-	_, err = f.rt.SubscribeFactorsLive(data.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{engine, secondEngine}, []runner.Config{c, secondCfg}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper, mapper})
+	_, err = f.rt.SubscribeFactorsLive(datalive.NewLiveSourceProvider(f.rt.Catalog), []*runner.Live{engine, secondEngine}, []runner.Config{c, secondCfg}, []func(*orm.DataSeries, int64) (factor.VersionRecord, error){mapper, mapper})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,15 +6,16 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -297,11 +298,11 @@ func TestCoarse1hBarWith5mRefineTFKlineGridAndReplenishment(t *testing.T) {
 		Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5, MaxOpenOrders: 20}},
 		RunTimeframes: []string{"1h"},
 		Pairs:         []string{symbol},
-		RunPolicy: []*config.RunPolicyConfig{
+		Policies: []*config.RunPolicyConfig{
 			{Name: stratKey}, // RefineTF intentionally omitted in YAML
 		},
 	}
-	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
+	cfg := config.NewSpecWithDirs(cfgData, t.TempDir(), "")
 	exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 	market := marketstate.NewMarketState()
 	deps := &RuntimeDeps{
@@ -524,11 +525,11 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 	t.Run("YAML refine_tf overrides TradeStrat.RefineTF", func(t *testing.T) {
 		coreState, _ := core.NewState(nil)
 		t.Cleanup(coreState.Close)
-		cfg := config.NewSnapshotWithDirs(&config.Config{
+		cfg := config.NewSpecWithDirs(&config.Config{
 			RunTimeframes: []string{"1h"},
 			Pairs:         []string{symbol},
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
-			RunPolicy:     []*config.RunPolicyConfig{{Name: stratKey, RefineTF: "5m"}},
+			Policies:      []*config.RunPolicyConfig{{Name: stratKey, RefineTF: "5m"}},
 		}, t.TempDir(), "")
 		symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), "binance")
 		refIns := ledgerInsForTest(1, symbol, orm.KindPerp)
@@ -563,12 +564,12 @@ func TestTradeStratRefineTFGracefulDegradationAndYAMLOverride(t *testing.T) {
 			t.Fatal(cErr)
 		}
 		coreState.SetPairs([]int32{exs.ID}, nil)
-		cfg := config.NewSnapshotWithDirs(&config.Config{
+		cfg := config.NewSpecWithDirs(&config.Config{
 			Name: "fallback-bt", Markets: config.SingleMarket("crypto", "binance", banexg.MarketLinear), BaseCurrency: "USDT", StakeAmount: 100, Leverage: 5,
 			WalletAmounts: map[string]float64{"USDT": 10_000},
 			Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
 			RunTimeframes: []string{"1h"}, Pairs: []string{symbol},
-			RunPolicy: []*config.RunPolicyConfig{{Name: stratKey}},
+			Policies: []*config.RunPolicyConfig{{Name: stratKey}},
 		}, t.TempDir(), "")
 		exgMock := newTSGridFundingMockExchange(banexg.MarketLinear, symbol)
 		deps := &RuntimeDeps{
@@ -641,7 +642,7 @@ func TestBilateralSymmetricApproxFundingAndDeltaNeutralHedge(t *testing.T) {
 			t.Fatal(cErr)
 		}
 
-		cfg := config.NewSnapshotWithDirs(&config.Config{
+		cfg := config.NewSpecWithDirs(&config.Config{
 			Name:                  "ts-funding-sym",
 			Markets:               config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 			BaseCurrency:          "USDT",

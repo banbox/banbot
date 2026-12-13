@@ -94,7 +94,7 @@ markets:
 
 ```yaml
 name: continuous_future
-env: backtest
+env: dry_run
 markets:
   cn_future:
     data: tushare

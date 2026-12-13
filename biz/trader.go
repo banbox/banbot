@@ -3,10 +3,6 @@ package biz
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
-	"github.com/banbox/banbot/series"
 	"math"
 	"path/filepath"
 	"sort"
@@ -19,9 +15,14 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -63,7 +64,7 @@ type RuntimeDeps struct {
 	// configurations and the lock of their mutable fields (StakePctAmt). Trader, wallet and strategy state
 	// share this pointer; Config remains immutable input.
 	Accounts  *rtenv.AccountBook
-	Catalog   *data.DataSourceCatalog
+	Catalog   *datasource.DataSourceCatalog
 	Callbacks data.CallbackTracker
 	// CorpActions reads the stored corporate actions of an instrument with ex time in [startMS, endMS); nil reads
 	// Storage. The embedded Hub account uses it to catch up ex-dates that passed while the process was stopped.
@@ -198,8 +199,8 @@ func BindRuntimeDeps(deps *RuntimeDeps) *errs.Error {
 		return err
 	}
 	if cfg := deps.ConfigView(); cfg != nil {
-		if deps.Config.DataDir != "" {
-			deps.Orders.BindTradesPath(filepath.Join(deps.Config.DataDir, fmt.Sprintf("orders_%s.db", cfg.Name)))
+		if deps.Config.DataDir() != "" {
+			deps.Orders.BindTradesPath(filepath.Join(deps.Config.DataDir(), fmt.Sprintf("orders_%s.db", cfg.Name)))
 		}
 		deps.Orders.BindExecutionOptions(ormo.ExecutionOptions{
 			StrictBacktest:     deps.StrictBacktest(),

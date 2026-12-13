@@ -4,7 +4,7 @@ Notifications and remote commands bind to a per-Runtime rpc.Session, preventing 
 
 ## Session
 
-`NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountConfig) *Session` derives a session from the snapshot and the execution accounts. Bind the `Core`, `Clock`, `Orders` and `Wallets` fields to the same task; messages and remote commands use these instance dependencies.
+`NewSession(snapshot *config.Spec, accounts map[string]*config.AccountConfig) *Session` derives a session from the snapshot and the execution accounts. Bind the `Core`, `Clock`, `Orders` and `Wallets` fields to the same task; messages and remote commands use these instance dependencies.
 
 `Session.Start() *errs.Error` constructs configured channels and starts consumers; `SendMsg(msg map[string]interface{})` sends a message and `SetScripts(provider)` binds the task's script command provider. `Stop/Join` (or `Close`) participate in Runtime shutdown, close admission and wait for admitted work. SMTP senders use session mail configuration rather than another task's global settings.
 

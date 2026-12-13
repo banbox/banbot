@@ -16,13 +16,14 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/orm/storage"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/sched"
@@ -171,9 +172,19 @@ func NewProcess() *Process {
 // runtimeExecutionAccounts selects and clones the mutable account state once
 // at the Runtime composition root. Downstream packages receive this owned map
 // directly and never infer it from an immutable config snapshot.
+// cloneRuntimeAccounts returns the accounts the runtime trades with. The configurations are immutable, so the
+// map is the only thing copied.
+func cloneRuntimeAccounts(accounts map[string]*config.AccountConfig) map[string]*config.AccountConfig {
+	res := make(map[string]*config.AccountConfig, len(accounts))
+	for name, account := range accounts {
+		res[name] = account
+	}
+	return res
+}
+
 func runtimeExecutionAccounts(prod bool, accounts map[string]*config.AccountConfig, defaultAccount string) map[string]*config.AccountConfig {
 	if prod {
-		return config.CloneAccountConfigsForRuntime(accounts)
+		return cloneRuntimeAccounts(accounts)
 	}
 	if defaultAccount == "" {
 		defaultAccount = "default"
@@ -182,7 +193,7 @@ func runtimeExecutionAccounts(prod bool, accounts map[string]*config.AccountConf
 		return map[string]*config.AccountConfig{defaultAccount: {}}
 	}
 	if account := accounts[defaultAccount]; account != nil && !account.NoTrade {
-		return config.CloneAccountConfigsForRuntime(map[string]*config.AccountConfig{defaultAccount: account})
+		return cloneRuntimeAccounts(map[string]*config.AccountConfig{defaultAccount: account})
 	}
 	names := make([]string, 0, len(accounts))
 	for name, account := range accounts {
@@ -195,7 +206,7 @@ func runtimeExecutionAccounts(prod bool, accounts map[string]*config.AccountConf
 	if len(names) == 0 {
 		return map[string]*config.AccountConfig{defaultAccount: {}}
 	}
-	return config.CloneAccountConfigsForRuntime(map[string]*config.AccountConfig{defaultAccount: accounts[names[0]]})
+	return cloneRuntimeAccounts(map[string]*config.AccountConfig{defaultAccount: accounts[names[0]]})
 }
 
 func runtimeDefaultAccount(prod bool, accounts map[string]*config.AccountConfig) string {
@@ -547,14 +558,14 @@ type Options struct {
 	Config            *config.Config
 	// SourcePlanOptions supplies typed data namespace and read/queue budgets.
 	// Runtime compilation owns anchors and managed-readiness requirements.
-	SourcePlanOptions data.SubscriptionPlanOptions
+	SourcePlanOptions datasource.SubscriptionPlanOptions
 	DataDir           string
 	StrategyDir       string
 	// StorageNamespace explicitly distinguishes allocator ownership. When empty,
 	// allocator ownership is derived from canonical database identity; DataDir
 	// remains a recovery root and must not split allocators for the same DB.
 	StorageNamespace string
-	Storage          *storage.Storage
+	Storage          *ormStorage.Storage
 	// Markets are the runtime's markets (exg.NewMarkets, or exg.MarketsOf for an existing venue session): the
 	// venue sessions are created by the caller, shared between the markets that use them, and stay owned by
 	// the caller. nil = a venue-free runtime (non-symbol capabilities only).
@@ -571,7 +582,7 @@ type Options struct {
 	// scheduler. Borrowed schedulers are never stopped by Runtime.Close; their
 	// owner is responsible for stopping them after all runtimes have joined.
 	SchedulerBorrowed bool
-	Catalog           *data.DataSourceCatalog
+	Catalog           *datasource.DataSourceCatalog
 	Dump              *orm.DumpSink
 	// SharedSymbols derives the runtime from an instrument catalog that is already synced (Runtime.Fork, the
 	// session sync cache): the runtime uses it instead of building its own, SyncMarkets skips the instrument
@@ -606,8 +617,8 @@ type Runtime struct {
 	Trading           *biz.TradingState
 	Cron              sched.Scheduler
 	Notifications     *rpc.Session
-	Catalog           *data.DataSourceCatalog
-	sourcePlanOptions data.SubscriptionPlanOptions
+	Catalog           *datasource.DataSourceCatalog
+	sourcePlanOptions datasource.SubscriptionPlanOptions
 	// pairsFromConfig: the active pairs are the configuration's `pairs` (re-published after SyncMarkets resolved
 	// them), not an explicit Options.Pairs list.
 	pairsFromConfig bool
@@ -669,7 +680,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 		opts.DisplayLocation = location
 	}
-	snapshot := config.NewSnapshotWithDirs(opts.Config, opts.DataDir, opts.StrategyDir, opts.DisplayLocation)
+	snapshot := config.NewSpecWithDirs(opts.Config, opts.DataDir, opts.StrategyDir, opts.DisplayLocation)
 	snapshotConfig := snapshot.View()
 	if snapshotConfig != nil {
 		if opts.Env == "" {
@@ -694,7 +705,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 	}
 	catalog := opts.Catalog
 	if catalog == nil {
-		catalog = data.NewDataSourceCatalog()
+		catalog = datasource.NewDataSourceCatalog()
 	}
 	if snapshotConfig != nil && snapshotConfig.Database != nil {
 		dbCfg := snapshotConfig.Database
@@ -702,7 +713,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			if opts.Storage == nil {
 				return nil, fmt.Errorf("runtime: storage is required when database configuration is provided")
 			}
-			if err := opts.Storage.ValidateConfig(dbCfg, snapshot.DataDir); err != nil {
+			if err := opts.Storage.ValidateConfig(dbCfg, snapshot.DataDir()); err != nil {
 				return nil, fmt.Errorf("runtime: storage/database mismatch: %w", err)
 			}
 		}
@@ -910,7 +921,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		return nil, fmt.Errorf("runtime: bind dependencies: %w", bindErr)
 	}
 	if runtime.Catalog != nil {
-		runtime.Catalog.BindRuntimeDeps(runtime.DataDeps())
+		runtime.Catalog.BindEnv(runtime.DataDeps())
 	}
 	runtime.Notifications = newNotificationSession(runtime.BizDeps())
 	runtime.OnClose(runtime.Notifications.Stop)
@@ -978,7 +989,7 @@ func runtimeExchangeInfo(exchange banexg.BanExchange) (info *banexg.ExgInfo, err
 	return info, nil
 }
 
-func runtimeStorageNamespace(opts Options, snapshot *config.Snapshot) string {
+func runtimeStorageNamespace(opts Options, snapshot *config.Spec) string {
 	if namespace := strings.TrimSpace(opts.StorageNamespace); namespace != "" {
 		return "explicit:" + namespace
 	}
@@ -986,15 +997,15 @@ func runtimeStorageNamespace(opts Options, snapshot *config.Snapshot) string {
 	if snapshot != nil {
 		cfg := snapshot.View()
 		if cfg != nil && cfg.Database != nil {
-			databaseIdentity = storage.CanonicalDatabaseIdentityForType(cfg.Database.Url, snapshot.DataDir, cfg.Database.DbType)
+			databaseIdentity = ormStorage.CanonicalDatabaseIdentityForType(cfg.Database.Url, snapshot.DataDir(), cfg.Database.DbType)
 		}
 	}
 	if databaseIdentity != "" {
 		return databaseIdentity
 	}
 	dataDir := strings.TrimSpace(opts.DataDir)
-	if snapshot != nil && strings.TrimSpace(snapshot.DataDir) != "" {
-		dataDir = strings.TrimSpace(snapshot.DataDir)
+	if snapshot != nil && strings.TrimSpace(snapshot.DataDir()) != "" {
+		dataDir = strings.TrimSpace(snapshot.DataDir())
 	}
 	if dataDir == "" {
 		return ""

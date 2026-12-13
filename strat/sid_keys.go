@@ -178,7 +178,7 @@ func (s *State) pairNameOf(sid int32) string {
 	return s.pairName(s.Symbols.BySID(sid))
 }
 
-// quotePrefs lists the quote currencies configured names prefer (see orm.Catalog.MarketSymbol).
+// quotePrefs lists the quote currencies configured names prefer (see catalog.Catalog.MarketSymbol).
 func (s *State) quotePrefs() []string {
 	if s == nil || s.ConfigView() == nil {
 		return nil
@@ -186,7 +186,7 @@ func (s *State) quotePrefs() []string {
 	return s.ConfigView().QuoteCurrencies()
 }
 
-// resolveNames turns configured pair names into instruments (orm.Catalog.ResolveNames); a catalog without
+// resolveNames turns configured pair names into instruments (catalog.Catalog.ResolveNames); a catalog without
 // markets looks each name up on its default venue.
 func (s *State) resolveNames(symbols *catalog.Catalog, names, labels []string) ([]*orm.Instrument, *errs.Error) {
 	if symbols == nil {

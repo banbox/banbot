@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -121,7 +121,7 @@ func TestFactorLiveProductionConsumerFlushesClosedGridWithoutEnvEnd(t *testing.T
 		}
 		return factor.VersionRecord{Series: *s, EventTime: s.EndMS, AvailableAt: received, IngestedAt: received, Revision: 1, SourceVersion: "v1"}, nil
 	}
-	if _, err := f.rt.SubscribeFactorLive(&data.LiveProvider{}, engine, c, mapper); err == nil || !strings.Contains(err.Error(), "tick is not registered") {
+	if _, err := f.rt.SubscribeFactorLive(&datalive.LiveProvider{}, engine, c, mapper); err == nil || !strings.Contains(err.Error(), "tick is not registered") {
 		t.Fatalf("missing execution price source accepted although factor DAG only requests kline: %v", err)
 	}
 	consume := f.rt.factorLiveConsumer(engine, mapper, c.DecisionInterval, func(err error) {

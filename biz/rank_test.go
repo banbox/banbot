@@ -7,16 +7,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
+
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/internal/testutil"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/goods"
-	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm/catalog"
 	ormStorage "github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -29,7 +31,7 @@ func TestPairRankings(t *testing.T) {
 		args = &config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
 	}
 
-	snapshot, err := config.LoadRuntimeSnapshot(args)
+	snapshot, err := config.LoadRuntimeSpec(args)
 	if err != nil {
 		t.Fatalf("load config failed: %v", err)
 	}
@@ -39,7 +41,7 @@ func TestPairRankings(t *testing.T) {
 		t.Fatalf("setup markets failed: %v", err)
 	}
 	defer markets.Close()
-	storage, err := ormStorage.OpenStorage(context.Background(), cfg.Database, snapshot.DataDir)
+	storage, err := ormStorage.OpenStorage(context.Background(), cfg.Database, snapshot.DataDir())
 	if err != nil {
 		t.Fatalf("open storage failed: %v", err)
 	}
@@ -55,7 +57,7 @@ func TestPairRankings(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	symbols := catalog.NewCatalogWithStorage(storage, nil, "")
 	symbols.BindMarkets(markets)
-	if _, err = symbols.SyncMarkets(context.Background(), markets, catalog.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir, Core: state}); err != nil {
+	if _, err = symbols.SyncMarkets(context.Background(), markets, catalog.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir(), Core: state}); err != nil {
 		if err.Code == errs.CodeNetFail || strings.Contains(err.Message(), "exchange request failed") {
 			t.Skipf("live exchange is not reachable from this host: %v", err)
 		}
@@ -69,8 +71,8 @@ func TestPairRankings(t *testing.T) {
 	// The pair list is refreshed from the pair manager only: drop the static pairs from the runtime config.
 	runCfg := snapshot.View()
 	runCfg.Pairs = nil
-	deps := &goods.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols, Markets: markets, Config: config.WrapSnapshot(runCfg, snapshot.DataDir)},
+	deps := &goods.FilterContext{
+		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols, Markets: markets, Config: config.WrapSpec(runCfg, snapshot.DataDir())},
 
 		ShowLog: false,
 	}

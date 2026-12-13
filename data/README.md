@@ -2,11 +2,11 @@
 
 [English API](../bandoc/en-US/api/data.md) / [中文 API](../bandoc/zh-CN/api/data.md)
 
-data 管理数据注册、订阅需求、历史回放和实盘采集。主链路使用 orm.DataSeries，默认 K 线和扩展字段统一放在 Values map[string]any；SeriesOHLCV 是兼容视图，不替代通用传输。
+data 管理数据注册、订阅需求、历史回放和实盘采集，按职责拆成子包：`source`（数据源框架与内置源，自定义数据的扩展点）、根包（`RuntimeDeps` 与 feeder 核心）、`replay`（回测回放）、`live`（实盘接入）、`spider`（采集进程）、`fundamentals`（基本面同步）、`pipeline`（bar 装配）；依赖方向由 `internal/archtest` 守卫，Tick/绩效等离线工具在 `tools`。主链路使用 orm.DataSeries，默认 K 线和扩展字段统一放在 Values map[string]any；SeriesOHLCV 是兼容视图，不替代通用传输。
 
 ## 接入与任务隔离
 
-简单源使用 RegisterFuncDataSource(info,fetch,subscribe)，复杂源使用 RegisterDataSourceFactory，每个显式 Runtime 创建独立 DataSourceCatalog/source/status。单独注册共享实例不能满足 Runtime 工厂合同。历史行用 DataRecord，实时批次经 DataSink.Emit，订阅由 orm.Subscription（strat.DataSub alias）声明。
+简单源使用 source.RegisterFuncDataSource(info,fetch,subscribe)，复杂源使用 source.RegisterDataSourceFactory，每个显式 Runtime 创建独立 DataSourceCatalog/source/status。单独注册共享实例不能满足 Runtime 工厂合同。历史行用 DataRecord，实时批次经 DataSink.Emit，订阅由 orm.Subscription（strat.DataSub alias）声明。
 
 SeriesRuntime/HistSeriesFeeder 支持 TS 自定义源；双引擎 SubscriptionPlan 合并字段、最大 warmup、consumer 必需性和新鲜度，支持 bar 与 event 声明。event计数预热需 ObservationWarmupSource 基于真实观测确定起点。合法声明不是 reader 支持的证明。
 

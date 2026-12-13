@@ -27,12 +27,12 @@ import (
 // (IProducer: VolumePairList, MembershipFilter) is a producer too.
 type Producer interface {
 	GetName() string
-	Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error)
+	Produce(deps *FilterContext, timeMS int64) (*Production, *errs.Error)
 }
 
 // IProducer is a pair filter that can also produce: the first entry of `pairlists`.
 type IProducer interface {
-	IFilter
+	Filter
 	Producer
 }
 
@@ -191,7 +191,7 @@ type symbolsProducer struct{ names []string }
 
 func (p *symbolsProducer) GetName() string { return "symbols" }
 
-func (p *symbolsProducer) Produce(deps *RuntimeDeps, _ int64) (*Production, *errs.Error) {
+func (p *symbolsProducer) Produce(deps *FilterContext, _ int64) (*Production, *errs.Error) {
 	if deps == nil || deps.Symbols == nil || deps.Market == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "universe symbols need the runtime catalog and a market")
 	}
@@ -210,7 +210,7 @@ func (p *symbolsProducer) Produce(deps *RuntimeDeps, _ int64) (*Production, *err
 
 // resolveName resolves a name written in a universe to the canonical symbol of the scoped market: an unknown
 // name is an error, never skipped. The name may carry the market label ("us_stock@AAPL").
-func (d *RuntimeDeps) resolveName(name string) (string, *errs.Error) {
+func (d *FilterContext) resolveName(name string) (string, *errs.Error) {
 	var prefer []string
 	if d.ConfigView() != nil {
 		prefer = d.ConfigView().QuoteCurrencies()
@@ -227,7 +227,7 @@ type indexProducer struct{ group string }
 
 func (p *indexProducer) GetName() string { return p.group }
 
-func (p *indexProducer) Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error) {
+func (p *indexProducer) Produce(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
 	flt := &MembershipFilter{BaseFilter: BaseFilter{Name: p.group}, Include: []string{p.group}}
 	return flt.Produce(deps, timeMS)
 }
@@ -245,7 +245,7 @@ type listedProducer struct{}
 
 func (listedProducer) GetName() string { return "listed" }
 
-func (listedProducer) Produce(deps *RuntimeDeps, _ int64) (*Production, *errs.Error) {
+func (listedProducer) Produce(deps *FilterContext, _ int64) (*Production, *errs.Error) {
 	if deps == nil || deps.Exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required to list the instruments of a market")
 	}
@@ -264,7 +264,7 @@ func (p *futureProducer) GetName() string { return "future:" + strings.Join(p.pr
 
 const dayMS = int64(86_400_000)
 
-func (p *futureProducer) Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error) {
+func (p *futureProducer) Produce(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
 	if deps == nil || deps.Market == nil || deps.Exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "a futures universe needs a market and its data venue")
 	}
@@ -314,7 +314,7 @@ func (p *futureProducer) Produce(deps *RuntimeDeps, timeMS int64) (*Production, 
 
 // continuousOf returns the symbol of the continuous instrument of a product in the market, "" when the catalog
 // holds none. Its roll table decides which contract it trades, in back-test, dry-run and live alike.
-func (p *futureProducer) continuousOf(deps *RuntimeDeps, product string) string {
+func (p *futureProducer) continuousOf(deps *FilterContext, product string) string {
 	if deps.Symbols == nil {
 		return ""
 	}
@@ -351,7 +351,7 @@ func contractOf(market *banexg.Market) Contract {
 }
 
 // fromVenue asks the data venue for the contracts listed now (live and dry-run).
-func (p *futureProducer) fromVenue(deps *RuntimeDeps, product string) ([]Contract, string, *errs.Error) {
+func (p *futureProducer) fromVenue(deps *FilterContext, product string) ([]Contract, string, *errs.Error) {
 	fetcher, err := exg.Require[banexg.ContractChainFetcher](deps.Exchange)
 	if err != nil {
 		return nil, "", errs.NewMsg(err.Code, "market %s: a futures universe needs a data venue with a contract chain: %s",
@@ -391,7 +391,7 @@ func (p *futureProducer) fromVenue(deps *RuntimeDeps, product string) ([]Contrac
 // fromCatalog rebuilds the chain at a past time from the stored instrument master (listing and expiry dates)
 // and names as dominant the contract with the largest turnover in the last session before the time; without
 // bars the nearest unexpired contract. A venue only lists what trades now, so a back-test never asks it.
-func (p *futureProducer) fromCatalog(deps *RuntimeDeps, product string, tMS int64) ([]Contract, string, *errs.Error) {
+func (p *futureProducer) fromCatalog(deps *FilterContext, product string, tMS int64) ([]Contract, string, *errs.Error) {
 	if deps.Symbols == nil {
 		return nil, "", errs.NewMsg(core.ErrRunTime, "runtime symbol state is required for a futures universe")
 	}

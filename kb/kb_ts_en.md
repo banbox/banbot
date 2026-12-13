@@ -637,8 +637,8 @@ v, err := rows[0].FloatValue("netflow")
 - QuestDB WAL tables are asynchronously visible after write: reading immediately after writing may not show the new rows; wait for visibility.
 
 ### 5.2 Data Source Registration (automatic backfill and push in backtest/live)
-- `data.RegisterFuncDataSource(info, fetchHistory, subscribeLive)`: `FetchHistoryFunc func(ctx, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)`; `SubscribeLiveFunc func(ctx, subs []*strat.DataSub, sink data.DataSink) error` (may be nil).
-- `data.RegisterDataSourceFactory(name, func() data.DataSource)`: `DataSource{Info(); FetchHistory(); SubscribeLive()}`.
+- `source.RegisterFuncDataSource(info, fetchHistory, subscribeLive)`: `FetchHistoryFunc func(ctx, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)`; `SubscribeLiveFunc func(ctx, subs []*strat.DataSub, sink source.DataSink) error` (may be nil).
+- `source.RegisterDataSourceFactory(name, func() source.DataSource)`: `DataSource{Info(); FetchHistory(); SubscribeLive()}`.
 - Sources without history fetching are unusable in backtest.
 
 ### 5.3 Strategy Consumption

@@ -13,6 +13,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/marketstate"
@@ -48,7 +50,7 @@ func runtimeConfig(deps *biz.RuntimeDeps) *config.Config {
 	return deps.Config.View()
 }
 
-func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *data.DataSourceCatalog) *data.RuntimeDeps {
+func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *datasource.DataSourceCatalog) *data.RuntimeDeps {
 	if deps == nil {
 		return nil
 	}
@@ -64,8 +66,8 @@ func runtimeDataDeps(deps *biz.RuntimeDeps, catalog *data.DataSourceCatalog) *da
 // source of the hour-only symbol set. The legacy path reads the runtime symbol
 // state; the execution-backed path isolates the provider's symbol state, so its
 // entries pass the set derived from their own subscriptions.
-func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *data.LiveProvider, deps *biz.RuntimeDeps,
-	catalog *data.DataSourceCatalog, hourOnly func() map[int32]*orm.Instrument) {
+func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *datalive.LiveProvider, deps *biz.RuntimeDeps,
+	catalog *datasource.DataSourceCatalog, hourOnly func() map[int32]*orm.Instrument) {
 	if scheduler == nil || dp == nil || deps == nil || deps.Symbols == nil || hourOnly == nil {
 		return
 	}
@@ -87,7 +89,7 @@ func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *data.LiveProv
 					delete(endMap, sid)
 				}
 			}
-			data.DownEmitHourKlines(runtimeDataDeps(deps, catalog), dp, endMap)
+			datalive.DownEmitHourKlines(runtimeDataDeps(deps, catalog), dp, endMap)
 		})
 	})
 	if err != nil {
@@ -98,7 +100,7 @@ func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *data.LiveProv
 // cronLoadMarketsWithRuntime reloads the market table of every venue session of the runtime's markets. A venue
 // that fails is logged and does not stop the others.
 func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets, symbols *ormCatalog.Catalog,
-	snapshot *config.Snapshot, runtimeCore *core.State,
+	snapshot *config.Spec, runtimeCore *core.State,
 ) {
 	if scheduler == nil || markets.Len() == 0 {
 		return
@@ -118,7 +120,7 @@ func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets,
 	}
 }
 
-func cronKlineDelaysWithRuntime(scheduler sched.Scheduler, dp *data.LiveProvider, copied *marketstate.PairCopiedState,
+func cronKlineDelaysWithRuntime(scheduler sched.Scheduler, dp *datalive.LiveProvider, copied *marketstate.PairCopiedState,
 	clock func() int64, deps *biz.RuntimeDeps) {
 	if scheduler == nil || dp == nil || copied == nil {
 		return
@@ -355,7 +357,7 @@ type ExecutionRobotCronOptions struct {
 //
 // Call it once per runtime after the provider is installed. A failure here is
 // auxiliary: callers log it and keep trading.
-func StartExecutionRobotCrons(trader *LiveShell, dp *data.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error {
+func StartExecutionRobotCrons(trader *LiveShell, dp *datalive.LiveProvider, opts ExecutionRobotCronOptions) *errs.Error {
 	if trader == nil || dp == nil {
 		return errs.NewMsg(core.ErrBadConfig, "execution robot crons require a trader and a live provider")
 	}
@@ -367,7 +369,7 @@ func StartExecutionRobotCrons(trader *LiveShell, dp *data.LiveProvider, opts Exe
 	if scheduler == nil {
 		return errs.NewMsg(core.ErrBadConfig, "execution robot crons require the runtime scheduler")
 	}
-	var catalog *data.DataSourceCatalog
+	var catalog *datasource.DataSourceCatalog
 	if trader.dataDeps != nil {
 		catalog = trader.dataDeps.Catalog
 	}
@@ -384,14 +386,14 @@ func StartExecutionRobotCrons(trader *LiveShell, dp *data.LiveProvider, opts Exe
 	return nil
 }
 
-func runExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDeps, dp *data.LiveProvider,
-	catalog *data.DataSourceCatalog, copied *marketstate.PairCopiedState, clock func() int64, opts ExecutionRobotCronOptions) {
+func runExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDeps, dp *datalive.LiveProvider,
+	catalog *datasource.DataSourceCatalog, copied *marketstate.PairCopiedState, clock func() int64, opts ExecutionRobotCronOptions) {
 	registerExecutionRobotCrons(scheduler, deps, dp, catalog, copied, clock, opts)
 	scheduler.Start()
 }
 
-func registerExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDeps, dp *data.LiveProvider,
-	catalog *data.DataSourceCatalog, copied *marketstate.PairCopiedState, clock func() int64, opts ExecutionRobotCronOptions) {
+func registerExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDeps, dp *datalive.LiveProvider,
+	catalog *datasource.DataSourceCatalog, copied *marketstate.PairCopiedState, clock func() int64, opts ExecutionRobotCronOptions) {
 	hourOnly := opts.HourOnlySymbols
 	if hourOnly == nil && deps.Symbols != nil {
 		hourOnly = deps.Symbols.GetHourOnlySymbols
@@ -404,7 +406,7 @@ func registerExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDep
 	if cfg := runtimeConfig(deps); cfg != nil {
 		dataDir := ""
 		if deps.Config != nil {
-			dataDir = deps.Config.DataDir
+			dataDir = deps.Config.DataDir()
 		}
 		cronDumpStratOutputsWithRuntime(scheduler, deps.Strategies, cfg, dataDir)
 	}

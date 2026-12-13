@@ -341,7 +341,7 @@ func newMergeAssetsCommand() *cobra.Command {
 			if dataDir == "" {
 				dataDir = "."
 			}
-			snapshot := config.NewSnapshotWithDirs(nil, dataDir, "")
+			snapshot := config.NewSpecWithDirs(nil, dataDir, "")
 			for _, file := range files {
 				filesMap[snapshot.ParsePath(file)] = ""
 			}

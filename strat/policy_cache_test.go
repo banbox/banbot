@@ -4,12 +4,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 )
 
@@ -93,7 +94,7 @@ func TestStatePolicyFiltersAreConcurrentSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	symbols.BindMarkets(markets)
-	state := NewStateWithEnv(&rtenv.Env{Core: &core.State{}, Config: config.WrapSnapshot(&config.Config{}, ""), Symbols: symbols, Markets: markets})
+	state := NewStateWithEnv(&rtenv.Env{Core: &core.State{}, Config: config.WrapSpec(&config.Config{}, ""), Symbols: symbols, Markets: markets})
 	pol := &config.RunPolicyConfig{
 		Name:    "state-policy-filter-concurrency",
 		Filters: []*config.CommonPairFilter{{Name: "ShuffleFilter"}},

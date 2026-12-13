@@ -28,7 +28,7 @@ func TestExplicitBacktestUsesRuntimeOutputConfig(t *testing.T) {
 	}
 	t.Cleanup(coreState.Close)
 	coreState.SetMode(core.ModeBacktest)
-	runtimeConfig := config.NewSnapshotWithDirs(&config.Config{
+	runtimeConfig := config.NewSpecWithDirs(&config.Config{
 		TimeRange:    &config.TimeTuple{StartMS: 100, EndMS: 200},
 		BaseCurrency: "USDT",
 		BTStrict:     true,
@@ -75,7 +75,7 @@ func TestExplicitBacktestUsesRuntimeDownloadPolicy(t *testing.T) {
 	}
 	t.Cleanup(coreState.Close)
 	coreState.SetMode(core.ModeBacktest)
-	runtimeConfig := config.NewSnapshotWithDirs(&config.Config{BTNoKlineDownload: true}, t.TempDir(), "")
+	runtimeConfig := config.NewSpecWithDirs(&config.Config{BTNoKlineDownload: true}, t.TempDir(), "")
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Config: runtimeConfig},
 	}

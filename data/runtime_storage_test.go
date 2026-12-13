@@ -4,10 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rtenv"
+
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 )
 
@@ -28,7 +29,7 @@ func TestExplicitRuntimeRequiresStorage(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{},
 	}
-	queries, conn, err := deps.conn()
+	queries, conn, err := deps.Conn()
 	if err == nil || queries != nil || conn != nil {
 		t.Fatal("explicit data dependencies must reject missing storage")
 	}
@@ -38,7 +39,7 @@ func TestExplicitRuntimeRequiresClockBeforeStorageConnection(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Storage: storage.NewStorage(nil, true, "runtime:no-clock")},
 	}
-	queries, conn, err := deps.conn()
+	queries, conn, err := deps.Conn()
 	if err == nil || queries != nil || conn != nil || !strings.Contains(err.Error(), "clock") {
 		t.Fatalf("explicit data dependencies without clock = (%v, %v, %v), want clock error", queries, conn, err)
 	}
@@ -47,14 +48,14 @@ func TestExplicitRuntimeRequiresClockBeforeStorageConnection(t *testing.T) {
 func TestExplicitRuntimeTimeRequiresClock(t *testing.T) {
 	if got := (&RuntimeDeps{
 		Env: &rtenv.Env{},
-	}).timeMS(); got != 0 {
+	}).TimeMS(); got != 0 {
 		t.Fatalf("missing explicit runtime clock returned %d, want 0", got)
 	}
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(123)
 	if got := (&RuntimeDeps{
 		Env: &rtenv.Env{Clock: clock},
-	}).timeMS(); got != 123 {
+	}).TimeMS(); got != 123 {
 		t.Fatalf("explicit runtime clock returned %d, want 123", got)
 	}
 }
@@ -62,7 +63,7 @@ func TestExplicitRuntimeTimeRequiresClock(t *testing.T) {
 func TestExplicitRuntimeLoggerWithoutCoreUsesFallback(t *testing.T) {
 	if logger := (&RuntimeDeps{
 		Env: &rtenv.Env{},
-	}).logger(); logger == nil {
+	}).Logger(); logger == nil {
 		t.Fatal("runtime logger returned nil without core state")
 	}
 }
@@ -75,7 +76,7 @@ func TestExplicitRuntimeIdentityRejectsAdapterMismatch(t *testing.T) {
 		MarketType:   banexg.MarketSpot,
 		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "adapter", MarketType: banexg.MarketSpot}}),
 	}
-	name, market := deps.identity()
+	name, market := deps.Identity()
 	if name != "" || market != "" {
 		t.Fatalf("mismatched runtime identity = %q/%q, want empty identity", name, market)
 	}
@@ -91,7 +92,7 @@ func TestExplicitRuntimeIdentityRejectsPartialIdentity(t *testing.T) {
 			MarketType: banexg.MarketSpot},
 	} {
 		t.Run(name, func(t *testing.T) {
-			gotName, gotMarket := deps.identity()
+			gotName, gotMarket := deps.Identity()
 			if gotName != "" || gotMarket != "" {
 				t.Fatalf("partial runtime identity = %q/%q, want empty identity", gotName, gotMarket)
 			}
@@ -116,7 +117,7 @@ func TestExplicitRuntimeIdentityRejectsUnavailableAdapterMetadata(t *testing.T) 
 				MarketType:   banexg.MarketSpot,
 				Exchange:     exchange,
 			}
-			gotName, gotMarket := deps.identity()
+			gotName, gotMarket := deps.Identity()
 			if gotName != "" || gotMarket != "" {
 				t.Fatalf("unavailable adapter identity = %q/%q, want empty identity", gotName, gotMarket)
 			}

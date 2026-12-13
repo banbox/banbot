@@ -30,7 +30,7 @@ import (
 // narrower than Runtime: report code binds only the config, market, wallet,
 // order, symbol, and storage owners it actually consumes.
 type ReportDeps struct {
-	Config         *config.Snapshot
+	Config         *config.Spec
 	Core           *core.State
 	Clock          *btime.ClockState
 	Market         *marketstate.MarketState

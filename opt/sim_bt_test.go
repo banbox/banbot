@@ -26,7 +26,7 @@ func TestSectionPairsUsesCanonicalOrderInStrictBacktest(t *testing.T) {
 }
 
 func TestDeriveSimulationSnapshotDisablesPairRotation(t *testing.T) {
-	source := config.NewSnapshot(&config.Config{PairMgr: &config.PairMgrConfig{
+	source := config.NewSpec(&config.Config{PairMgr: &config.PairMgrConfig{
 		Cron: "0 * * * * *", UseLatest: true,
 	}})
 	derived := deriveSimulationSnapshot(source, 1, 2, []string{"BTC/USDT"}, nil)
@@ -44,7 +44,7 @@ func TestDeriveSimulationSnapshotDisablesPairRotation(t *testing.T) {
 func TestSaveOrdersUsesReportLocation(t *testing.T) {
 	const startMS = int64(1704069000000) // 2024-01-01 00:30:00 UTC
 	path := t.TempDir() + "/orders"
-	deps := &ReportDeps{Config: config.NewSnapshotWithDirs(&config.Config{
+	deps := &ReportDeps{Config: config.NewSpecWithDirs(&config.Config{
 		Markets: config.SingleMarket("cn_stock", "china", ""),
 	}, t.TempDir(), "", time.FixedZone("display", 8*60*60))}
 	if err := saveOrders([]*ormo.InOutOrder{

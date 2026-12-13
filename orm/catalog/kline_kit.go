@@ -101,7 +101,7 @@ func InitApp() *errs.Error {
 		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
 		dataDir = dir
 	}
-	snapshot, err := config.LoadRuntimeSnapshot(&args)
+	snapshot, err := config.LoadRuntimeSpec(&args)
 	if err != nil {
 		return err
 	}

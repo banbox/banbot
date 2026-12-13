@@ -10,8 +10,8 @@ import (
 
 // FinSub declares a point-in-time view of a fundamentals statement in OnDataSubs.
 //
-// statement is orm.FinIncome, FinBalance, FinCashflow or FinValuation. period selects the view: "" is the
-// default (the latest published fiscal report; the daily snapshot for valuation), orm.FinPeriodTTM,
+// statement is fin.FinIncome, FinBalance, FinCashflow or FinValuation. period selects the view: "" is the
+// default (the latest published fiscal report; the daily snapshot for valuation), fin.FinPeriodTTM,
 // FinPeriodAnnual and FinPeriodQuarter the others. fields are the figures the strategy reads: standard
 // dictionary names or any field the source publishes; none = the statement's standard fields.
 //

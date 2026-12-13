@@ -6,16 +6,17 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -95,7 +96,7 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 	priceKlineCaptured = nil
 	priceKlineCaptureMu.Unlock()
 
-	spec, err := config.LoadRunSpec(&config.CmdArgs{
+	spec, err := config.LoadSpec(&config.CmdArgs{
 		NoDefault:  true,
 		DataDir:    t.TempDir(),
 		ConfigData: "config_version: 2\ntime_start: '20240101'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['BTC/USDT:USDT']\nbase_currency: USDT\nrun_policy:\n  - name: test_basis_sub:v1\n    run_timeframes: [1h]\n",
@@ -103,7 +104,7 @@ func TestTSDataSubPremiumAndIndexKlineZeroLookahead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := spec.RuntimeSnapshot()
+	snap, err := spec.ForRuntime()
 	if err != nil {
 		t.Fatal(err)
 	}

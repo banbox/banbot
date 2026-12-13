@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"io/fs"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -47,6 +49,16 @@ func resourceHandler(read ResourceReader) protocol.ResourceHandler {
 		}
 		return &protocol.ReadResourceResult{Contents: []*protocol.ResourceContents{{URI: uri, Text: content}}}, nil
 	}
+}
+
+// RegisterPromptFile registers the prompt whose instructions are the embedded file prompts/<name>.md of fsys.
+// A missing file panics at registration, so a typo fails at startup and in tests.
+func RegisterPromptFile(r *Registry, fsys fs.FS, name, description string, level Level) {
+	raw, err := fs.ReadFile(fsys, "prompts/"+name+".md")
+	if err != nil {
+		panic("MCP prompt " + name + ": " + err.Error())
+	}
+	RegisterPrompt(r, name, description, strings.TrimSpace(string(raw)), level)
 }
 
 func RegisterPrompt(r *Registry, name, description, instructions string, level Level) {

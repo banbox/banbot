@@ -71,8 +71,8 @@ func TestDashboardClientUsesSessionState(t *testing.T) {
 }
 
 func TestTelegramSessionStateIsolation(t *testing.T) {
-	first := NewSession(config.NewSnapshot(&config.Config{Name: "first"}), nil)
-	second := NewSession(config.NewSnapshot(&config.Config{Name: "second"}), nil)
+	first := NewSession(config.NewSpec(&config.Config{Name: "first"}), nil)
+	second := NewSession(config.NewSpec(&config.Config{Name: "second"}), nil)
 	defer first.Close()
 	defer second.Close()
 	first.Core = &core.State{}

@@ -185,7 +185,7 @@ func TestLoadMarketsWithRuntimeUsesOwnedSnapshot(t *testing.T) {
 			"binance": {"market_snapshot": "@runtime.json", "market_snapshot_sha256": hash},
 		},
 	}
-	runtimeSnapshot := config.NewSnapshotWithDirs(cfg, dataDir, "")
+	runtimeSnapshot := config.NewSpecWithDirs(cfg, dataDir, "")
 	runtimeCore, stateErr := core.NewState(nil)
 	if stateErr != nil {
 		t.Fatal(stateErr)

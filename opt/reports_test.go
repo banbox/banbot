@@ -60,7 +60,7 @@ func TestBTResultGroupMetricsUseReportDeps(t *testing.T) {
 	logCore, _ := observer.New(zap.WarnLevel)
 	result := &BTResult{reportDeps: &ReportDeps{
 		Core:   core.NewStateWith(core.WithLogger(zap.New(logCore))),
-		Config: config.NewSnapshot(&config.Config{WalletAmounts: map[string]float64{"USDT": 100}}),
+		Config: config.NewSpec(&config.Config{WalletAmounts: map[string]float64{"USDT": 100}}),
 	}}
 	err := result.groupByPairs([]*ormo.InOutOrder{{
 		IOrder: &ormo.IOrder{Symbol: "BTC/USDT", Leverage: 1, Profit: 1},
@@ -398,7 +398,7 @@ func TestCalcGroupEndProfitsIncludesAllProfitsAtFinalLabel(t *testing.T) {
 func TestCalcGroupEndProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T) {
 	const startMS = int64(1704069000000) // 2024-01-01 00:30:00 UTC
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(&config.Config{
 			Markets: config.SingleMarket("cn_stock", "china", ""),
 		}, t.TempDir(), "")},
 	}
@@ -466,7 +466,7 @@ func TestDumpEnterTagCumProfitsWithRuntimeDepsUsesSnapshotLocation(t *testing.T)
 	const startMS = int64(1704069000000) // 2024-01-01 00:30:00 UTC
 	path := t.TempDir() + "/enters.html"
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(&config.Config{
 			Markets: config.SingleMarket("cn_stock", "china", ""),
 		}, t.TempDir(), "", time.FixedZone("display", 8*60*60))},
 	}

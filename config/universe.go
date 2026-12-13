@@ -117,18 +117,7 @@ func (u *UniverseConfig) Clone() *UniverseConfig {
 	if u == nil {
 		return nil
 	}
-	res := *u
-	res.Symbols = slices.Clone(u.Symbols)
-	res.Args = cloneStringMap(u.Args)
-	res.More = cloneStringMap(u.More)
-	if u.Future != nil {
-		fut := *u.Future
-		fut.Products = slices.Clone(u.Future.Products)
-		fut.More = cloneStringMap(u.Future.More)
-		res.Future = &fut
-	}
-	res.Filters = clonePairFilters(u.Filters)
-	return &res
+	return cloneConfigValue(u).(*UniverseConfig)
 }
 
 // Normalize validates the universe and trims its names. path is the location in the configuration, e.g.
@@ -236,8 +225,8 @@ func (c *Config) normalizeUniverses() error {
 			}
 		}
 	}
-	for i, policy := range c.RunPolicy {
-		if policy == nil {
+	for i, policy := range c.Policies {
+		if policy == nil || !policy.IsEngine(EngineTimeSeries) {
 			continue
 		}
 		if err := policy.Universe.Normalize(fmt.Sprintf("run_policy[%d].universe", i)); err != nil {

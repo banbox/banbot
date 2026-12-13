@@ -5,17 +5,18 @@ import (
 	"fmt"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 )
 
 // InstallTimeSeriesLive runs the shared TS facade without a synthetic factor
 // engine. The subscription installation owns bounded warmup and stop/join.
-func (r *Runtime) InstallTimeSeriesLive(provider *data.LiveProvider) (*data.SubscriptionInstallation, error) {
+func (r *Runtime) InstallTimeSeriesLive(provider *datalive.LiveProvider) (*datalive.SubscriptionInstallation, error) {
 	if r == nil || provider == nil || r.execBridge() == nil || r.factorLegacyTrader == nil || len(r.factorLegacySubs) == 0 {
 		return nil, errors.New("runtime: bound shared time-series jobs and subscriptions required")
 	}
-	var requests []data.SubscriptionRequest
+	var requests []datasource.SubscriptionRequest
 	for _, sub := range r.factorLegacySubs {
 		if sub == nil || sub.Ins == nil {
 			return nil, errors.New("runtime: time-series live subscription requires symbol")
@@ -24,7 +25,7 @@ func (r *Runtime) InstallTimeSeriesLive(provider *data.LiveProvider) (*data.Subs
 		if symbol == nil || symbol != sub.Ins && !symbol.SameFacts(sub.Ins) {
 			return nil, fmt.Errorf("runtime: time-series live SID %d identity mismatch", sub.Ins.ID)
 		}
-		requests = append(requests, data.SubscriptionRequest{Subscription: *sub, Consumer: "time-series", Required: true})
+		requests = append(requests, datasource.SubscriptionRequest{Subscription: *sub, Consumer: "time-series", Required: true})
 	}
 	options := r.sourcePlanOptions
 	namespace := r.ID

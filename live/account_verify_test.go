@@ -1,9 +1,10 @@
 package live
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -37,7 +38,7 @@ func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) *biz.Ru
 	markets := &exg.Markets{}
 	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
 	return &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: markets, Config: config.NewSnapshot(&config.Config{})},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: markets, Config: config.NewSpec(&config.Config{})},
 
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": cfg}),
 	}

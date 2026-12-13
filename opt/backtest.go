@@ -19,15 +19,16 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datareplay "github.com/banbox/banbot/data/replay"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/orm/series"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
-
 	banutils "github.com/banbox/banexg/utils"
 	"github.com/banbox/cron/v3"
 	"go.uber.org/zap"
@@ -48,7 +49,7 @@ type liquidationInfo struct {
 type BackTestLite struct {
 	biz.Trader
 	*BTResult
-	dp           *data.HistProvider
+	dp           *datareplay.HistProvider
 	symbols      *ormCatalog.Catalog
 	mode         BacktestMode // Full (reported run) or Trial (hyper optimization evaluation)
 	runErr       *errs.Error
@@ -66,7 +67,7 @@ type BackTest struct {
 	OrderLifecycle       bool
 	nextRefresh          int64 // The time of the next refresh of the trading pair 下一次刷新交易对的时间
 	schedule             cron.Schedule
-	seriesRuntime        *data.SeriesRuntime
+	seriesRuntime        *datasource.SeriesRuntime
 	loopMainFn           func() *errs.Error
 	historicalCloseMS    []int64
 	historicalCloseIndex int
@@ -99,7 +100,7 @@ func (b *BackTestLite) runConfig() *config.Config {
 	return nil
 }
 
-func (b *BackTestLite) runSnapshot() *config.Snapshot {
+func (b *BackTestLite) runSnapshot() *config.Spec {
 	if b != nil && b.RuntimeDependencies() != nil {
 		return b.RuntimeDependencies().Config
 	}
@@ -231,7 +232,7 @@ func newBackTestLite(trader biz.Trader, symbols *ormCatalog.Catalog, mode Backte
 			b.FeedDataSeries(evt)
 		}
 	}
-	provider, providerErr := data.NewHistProvider(dataDeps, onBar, b.OnEnvEnd, getEnd, mode == ModeFull, pBar)
+	provider, providerErr := datareplay.NewHistProvider(dataDeps, onBar, b.OnEnvEnd, getEnd, mode == ModeFull, pBar)
 	if providerErr != nil {
 		b.runErr = providerErr
 		return b
@@ -615,7 +616,7 @@ func newBackTest(trader biz.Trader, symbols *ormCatalog.Catalog, mode BacktestMo
 		if snapshot == nil {
 			return nil, errs.NewMsg(core.ErrBadConfig, "backtest runtime configuration is required")
 		}
-		baseDir := filepath.Join(snapshot.DataDir, "backtest", hash)
+		baseDir := filepath.Join(snapshot.DataDir(), "backtest", hash)
 		allocatedDir, outputErr := config.AllocateOutputDir(baseDir)
 		if outputErr != nil {
 			return nil, errs.New(core.ErrIOWriteFail, outputErr)
@@ -629,7 +630,7 @@ func newBackTest(trader biz.Trader, symbols *ormCatalog.Catalog, mode BacktestMo
 	}
 	b.OutDir = snapshot.ParsePath(outDir)
 	if cfg := b.runConfig(); cfg != nil {
-		config.LoadPerfsWithCoreState(snapshot.DataDir, b.runtimeCore(), cfg.StratPerf)
+		config.LoadPerfsWithCoreState(snapshot.DataDir(), b.runtimeCore(), cfg.StratPerf)
 	}
 	return b, nil
 }
@@ -669,7 +670,7 @@ func (b *BackTest) Init() *errs.Error {
 	if snapshot == nil {
 		return errs.NewMsg(core.ErrBadConfig, "backtest runtime configuration is required")
 	}
-	dataDir := snapshot.DataDir
+	dataDir := snapshot.DataDir()
 	b.Logger().Info("backtest config summary",
 		zap.Bool("questdb", b.runtimeQuestDB()),
 		zap.String("data_dir", dataDir),
@@ -677,7 +678,7 @@ func (b *BackTest) Init() *errs.Error {
 		zap.String("time_start", cfg.TimeStart),
 		zap.String("time_end", cfg.TimeEnd),
 		zap.Int("pair_count", len(cfg.Pairs)),
-		zap.Int("run_policy_count", len(cfg.RunPolicy)),
+		zap.Int("run_policy_count", len(cfg.TimeSeriesPolicies())),
 		zap.Int("pair_filter_count", len(cfg.PairFilters)),
 		zap.Int("run_tf_count", len(cfg.RunTimeframes)),
 		zap.Float64("stake_amount", cfg.StakeAmount),
@@ -734,13 +735,13 @@ func (b *BackTest) Init() *errs.Error {
 	return nil
 }
 
-func (b *BackTest) syncThirdPartySeriesRange() (*data.SeriesPlan, *errs.Error) {
+func (b *BackTest) syncThirdPartySeriesRange() (*datasource.SeriesPlan, *errs.Error) {
 	jobs, collectErr := collectBacktestJobsForBacktest(b)
 	if collectErr != nil {
 		return nil, collectErr
 	}
 	seriesRuntime := b.thirdPartyRuntime()
-	var plan *data.SeriesPlan
+	var plan *datasource.SeriesPlan
 	var err error
 	plan, err = backtestBootstrapPlanWithCatalog(seriesRuntime.Catalog, jobs, b.runTimeRange())
 	if err != nil {
@@ -757,19 +758,19 @@ func (b *BackTest) syncThirdPartySeriesRange() (*data.SeriesPlan, *errs.Error) {
 	return plan, nil
 }
 
-func (b *BackTest) ensureThirdPartySeriesRange() (*data.SeriesPlan, *errs.Error) {
+func (b *BackTest) ensureThirdPartySeriesRange() (*datasource.SeriesPlan, *errs.Error) {
 	return b.syncThirdPartySeriesRange()
 }
 
-func (b *BackTest) thirdPartyRuntime() *data.SeriesRuntime {
+func (b *BackTest) thirdPartyRuntime() *datasource.SeriesRuntime {
 	if b.seriesRuntime == nil {
-		var catalog *data.DataSourceCatalog
+		var catalog *datasource.DataSourceCatalog
 		if b.dp != nil {
 			catalog = b.dp.DataSourceCatalog()
 		}
-		b.seriesRuntime = data.NewSeriesRuntimeWithCatalog(catalog, nil)
+		b.seriesRuntime = datasource.NewSeriesRuntimeWithCatalog(catalog, nil)
 		if deps := b.RuntimeDependencies(); deps != nil {
-			b.seriesRuntime.Repo = series.NewSeriesRepo(deps.Storage)
+			b.seriesRuntime.Repo = ormSeries.NewSeriesRepo(deps.Storage)
 		}
 	}
 	return b.seriesRuntime
@@ -839,7 +840,7 @@ func collectBacktestJobsFromMap(state *strat.State, jobsByEnv map[strat.EnvKey]m
 	return jobs
 }
 
-func backtestBootstrapPlanWithCatalog(catalog *data.DataSourceCatalog, jobs []*strat.StratJob, tr *config.TimeTuple) (*data.SeriesPlan, error) {
+func backtestBootstrapPlanWithCatalog(catalog *datasource.DataSourceCatalog, jobs []*strat.StratJob, tr *config.TimeTuple) (*datasource.SeriesPlan, error) {
 	if tr == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: time range is required")
 	}
@@ -849,7 +850,7 @@ func backtestBootstrapPlanWithCatalog(catalog *data.DataSourceCatalog, jobs []*s
 	if catalog == nil {
 		return nil, fmt.Errorf("bootstrap collect phase=collect: explicit data source catalog is required")
 	}
-	return data.NewSeriesPlanWithCatalog(catalog, strat.DataJobs(jobs), tr.StartMS, tr.EndMS)
+	return datasource.NewSeriesPlanWithCatalog(catalog, strat.DataJobs(jobs), tr.StartMS, tr.EndMS)
 }
 
 func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
@@ -1359,7 +1360,7 @@ func syncRuntimePairsWithConfig(state *core.State, symbols *ormCatalog.Catalog, 
 	}
 	additionalAllowed := make([]int32, 0)
 	if cfg != nil {
-		for _, policy := range cfg.RunPolicy {
+		for _, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil || len(policy.Pairs) == 0 {
 				continue
 			}
@@ -1440,12 +1441,12 @@ func newRelayRuntime(parent *biz.RuntimeDeps, symbols *ormCatalog.Catalog, group
 	if parent.Forker == nil {
 		return nil, nil, func() {}, errs.NewMsg(core.ErrRunTime, "relay requires a forkable runtime")
 	}
-	runConfig := parent.Config.Clone().View()
+	runConfig := parent.Config.View().Clone()
 	runConfig.TimeRange = &config.TimeTuple{StartMS: group.StartMS, EndMS: simEndMS}
-	runConfig.RunPolicy = make([]*config.RunPolicyConfig, len(group.Policies))
+	runConfig.Policies = make([]*config.RunPolicyConfig, len(group.Policies))
 	for i, policy := range group.Policies {
 		if policy != nil {
-			runConfig.RunPolicy[i] = policy.Clone()
+			runConfig.Policies[i] = policy.Clone()
 		}
 	}
 	forked, shutdown, err := parent.Forker.ForkDeps(biz.ForkSpec{Config: runConfig, StartAt: group.StartMS,

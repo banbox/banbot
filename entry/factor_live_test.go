@@ -16,10 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
@@ -28,6 +27,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -65,7 +65,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	}
 	name := t.Name()
 	var factories, funding atomic.Int32
-	if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error) {
+	if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 		factories.Add(1)
 		return FactorLiveBinding{}, errors.New("unexpected binding IO")
 	}); err != nil {
@@ -171,7 +171,7 @@ func TestFactorLiveRejectsMissingUntrackedExecutionUnitsBeforeIO(t *testing.T) {
 	defer cancel()
 	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}}
 	defer session.close()
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
+	snapshot := config.NewSpecWithDirs(&config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear")}, dir, "", nil)
 	err = session.runFactorLive(ctx, snapshot, c, binding, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "execution live SID 2 has no instrument units") {
 		t.Fatal("missing investable-tradable units admitted", err)
@@ -268,7 +268,7 @@ type liveEntryHandle struct {
 func (h *liveEntryHandle) Stop()                { h.cancel() }
 func (h *liveEntryHandle) Join() error          { <-h.done; return h.err }
 func (h *liveEntryHandle) Errors() <-chan error { return h.failures }
-func (s *liveEntrySource) SubscribeManaged(ctx context.Context, subs []*orm.Subscription, sink data.DataSink) (data.LiveSourceSubscription, error) {
+func (s *liveEntrySource) SubscribeManaged(ctx context.Context, subs []*orm.Subscription, sink datasource.DataSink) (datalive.LiveSourceSubscription, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	h := &liveEntryHandle{cancel: cancel, done: make(chan struct{}), failures: make(chan error, 1)}
 	go func() {
@@ -292,7 +292,7 @@ func (s *liveEntrySource) Info() *orm.SeriesInfo {
 func (*liveEntrySource) FetchHistory(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) {
 	return nil, nil
 }
-func (s *liveEntrySource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink data.DataSink) error {
+func (s *liveEntrySource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink datasource.DataSink) error {
 	defer close(s.joined)
 	if s.subscribed != nil {
 		if err := s.subscribed(subs); err != nil {
@@ -489,7 +489,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	}
 	var emitted, mapped atomic.Int32
 	joined := make(chan struct{})
-	if err = data.RegisterDataSourceFactory(name, func() data.DataSource {
+	if err = datasource.RegisterDataSourceFactory(name, func() datasource.DataSource {
 		return &liveEntrySource{name: name, cancel: cancel, emitted: &emitted, joined: joined, failure: failure, subscribed: subscribed, closed: scoped, mapped: &mapped, expectedMapped: expectedRows * int32(strategyCount)}
 	}); err != nil {
 		t.Fatal(err)
@@ -530,7 +530,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	for sid, symbol := range c.Snapshot.SIDMap {
 		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}
 	}
-	if err = RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error) {
+	if err = RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 		return binding, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -541,7 +541,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), SpiderAddr: listener.Addr().String()}
-	snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
+	snapshot := config.NewSpecWithDirs(cfg, dir, "", nil)
 	binding, err = factory(ctx, exchange, snapshot, c)
 	if err != nil {
 		t.Fatal(err)

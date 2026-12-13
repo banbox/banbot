@@ -24,7 +24,7 @@ func TestMCPReadOnlyStdio(t *testing.T) {
 		if args.StrategyDir != projectDir || args.MCPWrite {
 			t.Errorf("unexpected launch scope: %#v", args)
 		}
-		return &dev.DevServer{}, func() {}, nil
+		return dev.NewEmptyServer(), func() {}, nil
 	})
 	cmd.SetArgs([]string{"--read-only", "--project-dir", projectDir})
 	cmd.SetIn(serverSide)
@@ -86,7 +86,7 @@ func TestMCPDoctorResearchToolProfiles(t *testing.T) {
 			clientSide, serverSide := net.Pipe()
 			defer clientSide.Close()
 			defer serverSide.Close()
-			registry := (&dev.DevServer{}).MCPRegistry()
+			registry := dev.NewEmptyServer().MCPRegistry()
 			done := make(chan error, 1)
 			go func() { done <- registry.RunStdio(ctx, serverSide, serverSide, tc.level) }()
 

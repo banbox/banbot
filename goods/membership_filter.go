@@ -46,7 +46,7 @@ type MembershipFilter struct {
 }
 
 func init() {
-	RegisterFilter(MembershipFilterName, func(base BaseFilter) IFilter {
+	RegisterFilter(MembershipFilterName, func(base BaseFilter) Filter {
 		return &MembershipFilter{BaseFilter: base}
 	})
 }
@@ -68,10 +68,6 @@ func (f *MembershipFilter) Validate() *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "%s: unknown_group must be %q or %q, got %q", f.Name, UnknownGroupError, UnknownGroupIgnore, f.UnknownGroup)
 	}
 	return nil
-}
-
-func (f *MembershipFilter) Filter(pairs []string, timeMS int64) ([]string, *errs.Error) {
-	return nil, errNeedRuntime(f.Name)
 }
 
 func isGroupPrefix(group string) bool { return strings.HasSuffix(group, ":") }
@@ -96,7 +92,7 @@ func groupNames(stored []string, group string) []string {
 }
 
 // load returns the index of the configured groups for tMS, after checking that every group has stored rows.
-func (f *MembershipFilter) load(deps *RuntimeDeps, tMS int64) (*refdata.MembershipIndex, *errs.Error) {
+func (f *MembershipFilter) load(deps *FilterContext, tMS int64) (*refdata.MembershipIndex, *errs.Error) {
 	if err := f.Validate(); err != nil {
 		return nil, err
 	}
@@ -130,9 +126,9 @@ func memberOfAny(idx *refdata.MembershipIndex, groups []string, sid int32, tMS i
 	return false
 }
 
-func (f *MembershipFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *MembershipFilter) Apply(deps *FilterContext, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
-		return nil, errNeedRuntime(f.Name)
+		return nil, errNoContext(f.Name)
 	}
 	tMS, err := deps.evalTime(f.Name, timeMS)
 	if err != nil {
@@ -165,9 +161,9 @@ func (f *MembershipFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, time
 // Produce produces the members of the include groups at the evaluation time, without the
 // members of the exclude groups. Only instruments of the scoped market that its data venue lists are produced:
 // the refresh registers every produced symbol against the venue's market table.
-func (f *MembershipFilter) Produce(deps *RuntimeDeps, timeMS int64) (*Production, *errs.Error) {
+func (f *MembershipFilter) Produce(deps *FilterContext, timeMS int64) (*Production, *errs.Error) {
 	if deps == nil {
-		return nil, errNeedRuntime(f.Name)
+		return nil, errNoContext(f.Name)
 	}
 	if len(f.Include) == 0 {
 		return nil, errs.NewMsg(core.ErrBadConfig, "%s: include is required to produce the universe", f.Name)

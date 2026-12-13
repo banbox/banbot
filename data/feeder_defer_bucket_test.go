@@ -6,11 +6,12 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
+
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rtenv"
 )
 
 type deferBucketEvent struct {
@@ -35,12 +36,12 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 	var got []deferBucketEvent
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: exs,
-		deps:       deps,
+		Deps:       deps,
 		States: []*pipeline.BarAssembler{
 			{TimeFrame: "1h", TFSecs: 3600},
 			{TimeFrame: tf, TFSecs: tfSecs},
 		},
-		tfBars: make(map[string][]*orm.DataSeries),
+		TfBars: make(map[string][]*orm.DataSeries),
 		CallBack: func(evt *orm.DataSeries) {
 			values := make(map[string]any, len(evt.Values))
 			for k, v := range evt.Values {
@@ -49,7 +50,7 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 			got = append(got, deferBucketEvent{evt.TimeFrame, evt.TimeMS, evt.EndMS, evt.IsWarmUp, values})
 		},
 	}}
-	feeder.feedMode().policy.BatchSynthesis = enabled
+	feeder.FeedMode().Policy.BatchSynthesis = enabled
 	rng := rand.New(rand.NewSource(7))
 	const hourMS = int64(3600_000)
 	start := int64(1_700_000_000_000) / hourMS * hourMS
@@ -76,7 +77,7 @@ func replayDeferBucket(t *testing.T, tf string, tfSecs int, extra bool, enabled 
 			Source: orm.SeriesSourceKline, Sid: exs.ID, TimeMS: start + int64(i)*hourMS, EndMS: start + int64(i+1)*hourMS,
 			TimeFrame: "1h", Closed: true, Values: values, Ins: exs,
 		}
-		if _, err := feeder.onNewData(hourMS, []*orm.DataSeries{row}); err != nil {
+		if _, err := feeder.OnNewData(hourMS, []*orm.DataSeries{row}); err != nil {
 			t.Fatalf("bar %d: %v", i, err)
 		}
 		maxPend = max(maxPend, feeder.States[1].Pending())

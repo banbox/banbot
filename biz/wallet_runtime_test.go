@@ -4,14 +4,15 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -46,7 +47,7 @@ func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *conf
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(10_000)
 	deps := &RuntimeDeps{
-		Env:    &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols},
+		Env:    &rtenv.Env{Core: state, Clock: clock, Config: config.NewSpec(cfg), Symbols: symbols},
 		Market: &marketstate.MarketState{Prices: prices}}
 	if exchange != nil {
 		deps.Markets = exg.MarketsOf(exchange)
@@ -149,7 +150,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	state.SetEnv(core.EnvDryRun)
 	noBase := newVenueBalances("default")
 	noBase.bindRuntimeDeps(&RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{})},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{})},
 	})
 	noBase.SetWallets(map[string]float64{"USDT": 1000, "BTC": 1})
 	if _, lErr := noBase.ensureLedger(); lErr == nil || noBase.Ledger() != nil {
@@ -161,7 +162,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 
 	noCatalog := newVenueBalances("default")
 	noCatalog.bindRuntimeDeps(&RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{BaseCurrency: "USDT"})},
 	})
 	noCatalog.SetWallets(map[string]float64{"USDT": 1000})
 	if noCatalog.Ledger() == nil {
@@ -175,7 +176,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	state.SetEnv(core.EnvProd)
 	realAcc := newVenueBalances("default")
 	realAcc.bindRuntimeDeps(&RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{BaseCurrency: "USDT"})},
 	})
 	realAcc.SetWallets(map[string]float64{"USDT": 1000})
 	if _, lErr := realAcc.ensureLedger(); lErr == nil || realAcc.Ledger() != nil {

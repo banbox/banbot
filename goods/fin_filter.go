@@ -54,7 +54,7 @@ type FundamentalFilter struct {
 }
 
 func init() {
-	RegisterFilter(FundamentalFilterName, func(base BaseFilter) IFilter {
+	RegisterFilter(FundamentalFilterName, func(base BaseFilter) Filter {
 		return &FundamentalFilter{BaseFilter: base}
 	})
 }
@@ -125,10 +125,6 @@ func (f *FundamentalFilter) Validate() *errs.Error {
 	return err
 }
 
-func (f *FundamentalFilter) Filter(pairs []string, timeMS int64) ([]string, *errs.Error) {
-	return nil, errNeedRuntime(f.Name)
-}
-
 // finValue is the figure of one instrument at tMS: NaN when no report is visible yet, the visible one is older
 // than maxAgeMS, the timeline does not carry the field, or the figure is not stated or not finite.
 func finValue(line *fin.FinTimeline, ref fin.FinFieldRef, tMS, maxAgeMS int64) float64 {
@@ -149,9 +145,9 @@ func finValue(line *fin.FinTimeline, ref fin.FinFieldRef, tMS, maxAgeMS int64) f
 	return val
 }
 
-func (f *FundamentalFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *FundamentalFilter) Apply(deps *FilterContext, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
-		return nil, errNeedRuntime(f.Name)
+		return nil, errNoContext(f.Name)
 	}
 	plan, err := f.plan()
 	if err != nil {

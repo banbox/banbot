@@ -227,11 +227,11 @@ func TestPackageConfigLoadsWithSecretsFile(t *testing.T) {
 	if err := os.WriteFile(local, res.Local, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, Configs: []string{main, local}}, false)
+	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, Configs: []string{main, local}}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	root := spec.Config().Root
+	root := spec.View()
 	prod := root.Accounts["live"].Prod
 	if root.Env != "prod" || prod == nil || prod.APIKey != "live-api-key-1" || prod.APISecret != "live-api-secret-$1" ||
 		root.Database.Url != "postgresql://qdbuser:db-password-1@localhost:8812/qdb" {
@@ -260,11 +260,11 @@ func TestPackageConfigEnvPlaceholdersResolve(t *testing.T) {
 	if err := os.WriteFile(main, res.Config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, Configs: []string{main}}, false)
+	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, Configs: []string{main}}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	root := spec.Config().Root
+	root := spec.View()
 	if root.Accounts["live"].Prod.APIKey != "env-key" || root.Database.Url != "postgresql://u:p@h:1/db" {
 		t.Fatalf("environment placeholders not expanded: %+v", root.Accounts["live"])
 	}

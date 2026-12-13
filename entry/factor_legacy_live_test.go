@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/series"
 	"io"
 	"net"
 	"os"
@@ -21,7 +20,8 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
@@ -29,6 +29,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -105,7 +106,7 @@ func (e *legacyEntryExchange) FetchOrder(_ string, id string, _ map[string]any) 
 
 type legacyEntrySource struct {
 	liveEntrySource
-	run func(context.Context, []*series.DataSub, data.DataSink) error
+	run func(context.Context, []*series.DataSub, datasource.DataSink) error
 }
 
 type legacyEntryTransport struct {
@@ -129,7 +130,7 @@ func (p *legacyEntryTransport) Invoke(ctx context.Context, call func() error) er
 	return p.liveEntryTransport.Invoke(ctx, call)
 }
 
-func (s *legacyEntrySource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink data.DataSink) error {
+func (s *legacyEntrySource) SubscribeLive(ctx context.Context, subs []*series.DataSub, sink datasource.DataSink) error {
 	return s.run(ctx, subs, sink)
 }
 
@@ -152,7 +153,7 @@ func (s *legacyEntrySource) FetchHistory(_ context.Context, sub *orm.Subscriptio
 	return rows, nil
 }
 
-func (s *legacyEntrySource) SubscribeManaged(ctx context.Context, subs []*orm.Subscription, sink data.DataSink) (data.LiveSourceSubscription, error) {
+func (s *legacyEntrySource) SubscribeManaged(ctx context.Context, subs []*orm.Subscription, sink datasource.DataSink) (datalive.LiveSourceSubscription, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	h := &liveEntryHandle{cancel: cancel, done: make(chan struct{}), failures: make(chan error, 1)}
 	go func() {
@@ -346,8 +347,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		case "mismatched TS":
 			liveJob.Strat.Name = "undeclared"
 		}
-		if err := data.RegisterDataSourceFactory(name, func() data.DataSource {
-			return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*series.DataSub, sink data.DataSink) error {
+		if err := datasource.RegisterDataSourceFactory(name, func() datasource.DataSource {
+			return &legacyEntrySource{liveEntrySource: liveEntrySource{name: name}, run: func(sourceCtx context.Context, subs []*series.DataSub, sink datasource.DataSink) error {
 				bySID := map[int32]*series.DataSub{}
 				for _, sub := range subs {
 					bySID[sub.Ins.ID] = sub
@@ -440,7 +441,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error) {
+		if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 			return binding, nil
 		}); err != nil {
 			t.Fatal(err)
@@ -465,7 +466,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 			}
 		}()
 		cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), Env: core.RunEnvProd, Accounts: map[string]*config.AccountConfig{"default": {}}, SpiderAddr: listener.Addr().String()}
-		snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
+		snapshot := config.NewSpecWithDirs(cfg, dir, "", nil)
 		bound, err := factory(ctx, exchange, snapshot, current)
 		if err != nil {
 			t.Fatal(err)

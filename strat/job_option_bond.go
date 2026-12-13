@@ -83,7 +83,7 @@ func (s *StratJob) Option() (OptionFacts, bool) {
 
 // OptionChain lists the options of an underlying as listed at atMS (0 = the job's current time): by default of
 // the job's instrument, or of the underlying of the job's option. q.UnderlyingSid and q.AtMS override. The
-// chain is point-in-time (see orm.Catalog.OptionChain); pass q.UnderlyingPrice for a moneyness window.
+// chain is point-in-time (see catalog.Catalog.OptionChain); pass q.UnderlyingPrice for a moneyness window.
 func (s *StratJob) OptionChain(q catalog.OptionChainQuery) ([]catalog.OptionContract, error) {
 	symbols := s.effectiveSymbols()
 	if s == nil || s.Ins == nil || symbols == nil {
@@ -230,7 +230,7 @@ func (s *StratJob) loadBondFacts() (BondFacts, bool, error) {
 	return facts, ok, nil
 }
 
-// YieldCurve reads the curve of ins (orm.YieldCurveInstrument) published by atMS (0 = the job's time) with
+// YieldCurve reads the curve of ins (refdata.YieldCurveInstrument) published by atMS (0 = the job's time) with
 // linear interpolation between tenors: curve.AtTenor("7Y"), curve.At(years).
 func (s *StratJob) YieldCurve(ins *orm.Instrument, atMS int64) (*pricing.Curve, *errs.Error) {
 	if atMS == 0 {

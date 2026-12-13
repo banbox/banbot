@@ -15,8 +15,8 @@ import (
 
 // inspectManagedPaper uses the trade command's pure validation, the developer
 // data runtime, and the read side of the selected paper Hub account.
-func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.RunSpec, string) []deploy.Check {
-	return func(ctx context.Context, spec *config.RunSpec, account string) []deploy.Check {
+func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.Spec, string) []deploy.Check {
+	return func(ctx context.Context, spec *config.Spec, account string) []deploy.Check {
 		checks := make([]deploy.Check, 0, 6)
 		check := func(area, code string, pass bool) {
 			status := "fail"
@@ -25,9 +25,9 @@ func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.R
 			}
 			checks = append(checks, deploy.Check{Area: area, Code: code, Status: status})
 		}
-		u := spec.Config()
-		if u.Root.Env != core.RunEnvDryRun || !slices.Equal(spec.Engines(), []string{config.EngineTimeSeries}) ||
-			len(u.Root.Accounts) != 1 || u.Root.Accounts[account] == nil || len(u.Root.Markets) == 0 {
+		u := spec.View()
+		if u.Env != core.RunEnvDryRun || !slices.Equal(spec.Engines(), []string{config.EngineTimeSeries}) ||
+			len(u.Accounts) != 1 || u.Accounts[account] == nil || len(u.Markets) == 0 {
 			check("config", "deploy_paper_execution", false)
 			return checks
 		}
@@ -52,13 +52,13 @@ func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.R
 		}
 		sort.Slice(sids, func(i, j int) bool { return sids[i] < sids[j] })
 		// the deployed account trades the markets of its own broker among the dev node's markets
-		venue, venueErr := resolveAccountVenue(u.Root, deps.Markets, account)
+		venue, venueErr := resolveAccountVenue(u, deps.Markets, account)
 		marketsOK := venueErr == nil
 		var binding FactorLiveBinding
 		if marketsOK {
 			var bindErr error
 			binding, bindErr = robotPublicBinding(ctx, venue, deps.Markets,
-				config.NewSnapshotWithDirs(u.Root, deps.Config.DataDir, deps.Config.StrategyDir, spec.Location()), &c)
+				config.NewSpecWithDirs(u, deps.Config.DataDir(), deps.Config.StrategyDir(), spec.Location()), &c)
 			marketsOK = bindErr == nil
 		}
 		check("data", "deploy_market_symbols", marketsOK)
@@ -66,7 +66,7 @@ func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.R
 			check("account", "deploy_paper_hub", false)
 			return checks
 		}
-		socket, err := robotHubSocket(spec, account, deps.Config.DataDir)
+		socket, err := robotHubSocket(spec, account, deps.Config.DataDir())
 		if err != nil {
 			check("account", "deploy_paper_hub", false)
 			return checks

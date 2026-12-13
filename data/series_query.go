@@ -6,15 +6,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/orm/series"
-	"github.com/banbox/banbot/orm/storage"
+
+	"github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/orm"
+	ormSeries "github.com/banbox/banbot/orm/series"
+	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
 )
-
-// The time-series read service: one page of raw DataSeries values of any source (K-lines or a registered
-// series source), custom fields and NULLs included. Web handlers, MCP tools and scripts read through it.
 
 type SeriesArgs struct {
 	Source    string `query:"source" validate:"required"`
@@ -61,9 +60,9 @@ func validateSeriesRuntime(d *RuntimeDeps) error {
 	return nil
 }
 
-// seriesQueries returns a session whose venue is the data venue of the instrument's market (none for an
+// SeriesQueries returns a session whose venue is the data venue of the instrument's market (none for an
 // instrument outside every market: such a session only reads what is stored).
-func (d *RuntimeDeps) seriesQueries(ctx context.Context, ins *orm.Instrument) (*storage.Queries, func(), *errs.Error) {
+func (d *RuntimeDeps) SeriesQueries(ctx context.Context, ins *orm.Instrument) (*ormStorage.Queries, func(), *errs.Error) {
 	q, conn, err := d.Storage.Conn(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -100,18 +99,18 @@ func querySeries(ctx context.Context, deps *RuntimeDeps, args SeriesArgs) (*Seri
 
 	var rows []*orm.DataSeries
 	if info.Name == orm.SeriesSourceKline {
-		sess, release, err := deps.seriesQueries(ctx, target)
+		sess, release, err := deps.SeriesQueries(ctx, target)
 		if err != nil {
 			return nil, err
 		}
 		defer release()
-		rows, err = series.On(sess.WithReadContext(ctx)).Read(ctx, series.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: queryFields, StartMS: args.StartMS, EndMS: args.EndMS, Limit: args.Limit, WithUnfinished: false})
+		rows, err = ormSeries.On(sess.WithReadContext(ctx)).Read(ctx, ormSeries.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: queryFields, StartMS: args.StartMS, EndMS: args.EndMS, Limit: args.Limit, WithUnfinished: false})
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		var readErr *errs.Error
-		rows, readErr = series.NewSeriesStore(series.NewSeriesRepo(deps.Storage)).Read(ctx, info, target, args.StartMS, args.EndMS, args.Limit)
+		rows, readErr = ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(deps.Storage)).Read(ctx, info, target, args.StartMS, args.EndMS, args.Limit)
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -125,7 +124,7 @@ func querySeries(ctx context.Context, deps *RuntimeDeps, args SeriesArgs) (*Seri
 	}, nil
 }
 
-func ResolveSeriesQueryInfo(catalog *DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
+func ResolveSeriesQueryInfo(catalog *source.DataSourceCatalog, source, timeFrame string, fields []string) (*orm.SeriesInfo, []string, error) {
 	source = strings.TrimSpace(source)
 	if source == "" {
 		return nil, nil, fmt.Errorf("series source is required")

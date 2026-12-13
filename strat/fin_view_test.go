@@ -22,7 +22,7 @@ func finDate(y int, m time.Month, d int) int64 {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).UnixMilli()
 }
 
-// finFakeStore serves timelines from rows held in memory, like orm.Queries.LoadFinTimelines.
+// finFakeStore serves timelines from rows held in memory, like ormStorage.Queries.LoadFinTimelines.
 type finFakeStore struct {
 	rows  map[string]map[int32][]*ormFin.FinRow
 	calls []ormFin.FinLoadOptions

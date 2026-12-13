@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -63,7 +63,7 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 		"    prices: {source: kline, timeframe: 1m, field: close}\n" +
 		"    portfolio: {k: 1, long_notional: 0.5, short_notional: 0.5, mode: full}\n"
 
-	spec, err := config.LoadRunSpec(&config.CmdArgs{
+	spec, err := config.LoadSpec(&config.CmdArgs{
 		NoDefault:  true,
 		DataDir:    t.TempDir(),
 		ConfigData: yamlCfg,
@@ -76,11 +76,11 @@ func TestFactorPremiumIndexAndMarkKlineStorageReplay(t *testing.T) {
 		t.Fatalf("buildFactorConfigs failed: %v", buildErr)
 	}
 
-	snapshot, snapErr := spec.RuntimeSnapshot()
+	snapshot, snapErr := spec.ForRuntime()
 	if snapErr != nil {
 		t.Fatal(snapErr)
 	}
-	cat, catErr := data.RuntimeCatalogFromRegisteredSources()
+	cat, catErr := datasource.RuntimeCatalogFromRegisteredSources()
 	if catErr != nil {
 		t.Fatal(catErr)
 	}

@@ -5,18 +5,18 @@ import (
 	"math"
 	"testing"
 
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
-
 	ta "github.com/banbox/banta"
 )
 
@@ -125,10 +125,10 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		Pairs:         []string{tradeSym},
 		RunTimeframes: []string{mainTF},
 		Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		RunPolicy:     []*config.RunPolicyConfig{{Name: stratID, RunTimeframes: []string{mainTF}}},
+		Policies:      []*config.RunPolicyConfig{{Name: stratID, RunTimeframes: []string{mainTF}}},
 	}
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSpec(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
 
 		Market:     market,
 		Batch:      strat.NewBatchState(),

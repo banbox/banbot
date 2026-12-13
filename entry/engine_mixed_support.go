@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor/runner"
@@ -51,7 +51,7 @@ func mixedTimeFrameScores(rt *runtimepkg.Runtime, pairs []*orm.Instrument) (map[
 	for _, pair := range pairs {
 		scores[pair.ID] = map[string]float64{}
 	}
-	for _, policy := range rt.Config.View().RunPolicy {
+	for _, policy := range rt.Config.View().TimeSeriesPolicies() {
 		stgy, err := rt.Strategies.NewStrategyChecked(policy)
 		if err != nil {
 			return nil, err
@@ -70,8 +70,8 @@ func mixedTimeFrameScores(rt *runtimepkg.Runtime, pairs []*orm.Instrument) (map[
 
 // Mixed replay keeps the ordinary TS jobs and their callbacks. The historical
 // input advances both engines at one visibility boundary and one account owner.
-func runMixedFactorConfigs(ctx context.Context, spec *config.RunSpec, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
-	snapshot, err := spec.RuntimeSnapshot()
+func runMixedFactorConfigs(ctx context.Context, spec *config.Spec, configs []runner.Config, guests []ReplayGuest, writer io.Writer) (results []runner.Result, resultErr error) {
+	snapshot, err := spec.ForRuntime()
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func mergeMixedReplayUnits(base, extra map[int32]execution.Instrument) (map[int3
 	return units, nil
 }
 
-func mixedReplayExecutionSubscriptions(c runner.Config, catalog *data.DataSourceCatalog, symbol *orm.Instrument) []*orm.Subscription {
+func mixedReplayExecutionSubscriptions(c runner.Config, catalog *datasource.DataSourceCatalog, symbol *orm.Instrument) []*orm.Subscription {
 	subs := []*orm.Subscription{{Source: c.Prices.Source, TimeFrame: c.Prices.TimeFrame, Fields: []string{c.Prices.Field}, Ins: symbol}}
 	if c.Manifest.Costs.FundingPolicy == "required-stream" || c.Manifest.Costs.FundingPolicy == "storage" {
 		fundingTF := "event"

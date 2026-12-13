@@ -6,13 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 )
 
 func TestNewStrategyRequireReturnsBadConfigAndDoesNotPolluteCache(t *testing.T) {
@@ -85,13 +86,13 @@ func TestNewStrategyExplicitConstructorPanicBecomesBadConfig(t *testing.T) {
 
 func TestUnknownStrategyReturnsBadConfigDuringPairScoring(t *testing.T) {
 	const name = "ma:demo"
-	cfg := &config.Config{RunPolicy: []*config.RunPolicyConfig{{Name: name, RunTimeframes: []string{"1h"}}}}
+	cfg := &config.Config{Policies: []*config.RunPolicyConfig{{Name: name, RunTimeframes: []string{"1h"}}}}
 	state := NewState()
 	if _, err := calcPairTfScoresWithConfig(state, cfg, nil, 0, []*orm.Instrument{{ID: 1, Symbol: "BTC/USDT:USDT"}}); err == nil ||
 		err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "strategy not found: "+name) {
 		t.Fatalf("pair scoring error = %v, want BadConfig for %s", err, name)
 	}
-	if err := CheckPolicy(cfg.RunPolicy[0]); err == nil || err.Code != core.ErrBadConfig {
+	if err := CheckPolicy(cfg.Policies[0]); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("policy check error = %v, want BadConfig", err)
 	}
 }
@@ -222,12 +223,12 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 			RunTimeframes: []string{"1h"},
 			Pairs:         []string{"BTC/USDT:USDT"},
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
-			RunPolicy: []*config.RunPolicyConfig{{
+			Policies: []*config.RunPolicyConfig{{
 				Name:   name,
 				Params: map[string]float64{"fast": 40, "slow": 20},
 			}},
 		}
-		strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
+		strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols})
 		orders := ormo.NewOrderState()
 		strategyState.BindRuntimeOrders(orders)
 
@@ -261,7 +262,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 			RunTimeframes: []string{"1h"},
 			Pairs:         []string{"BTC/USDT:USDT", "ETH/USDT:USDT"},
 			Accounts:      map[string]*config.AccountConfig{"default": {}},
-			RunPolicy: []*config.RunPolicyConfig{{
+			Policies: []*config.RunPolicyConfig{{
 				Name:   name,
 				Params: map[string]float64{"fast": 10, "slow": 30},
 				PairParams: map[string]map[string]float64{
@@ -269,7 +270,7 @@ func TestLoadStratJobsAndCalcPairTfScoresPropagateBadConfigAndReleaseLocks(t *te
 				},
 			}},
 		}
-		strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
+		strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeCore, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols})
 		orders := ormo.NewOrderState()
 		strategyState.BindRuntimeOrders(orders)
 

@@ -44,7 +44,7 @@ func linkTestApp(t *testing.T) (*fiber.App, *apiHandlers) {
 	deps.Market = marketstate.NewMarketState()
 	deps.DefaultAccount = "acc"
 	roles := map[string]string{"acc": "guest"}
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name: "link-test", Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{
 			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: true,
@@ -55,14 +55,14 @@ func linkTestApp(t *testing.T) (*fiber.App, *apiHandlers) {
 		},
 	}, t.TempDir(), "")
 	h := newAPIHandlers(deps)
-	h.initApprovals(cfg)
-	if h.approvals == nil {
+	h.InitApprovals(cfg)
+	if h.Approvals == nil {
 		t.Fatal("approvals did not initialize")
 	}
-	t.Cleanup(h.approvals.Close)
+	t.Cleanup(h.Approvals.Close)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	auth := h.authMiddleware(liveMCPSecret)
-	h.regApiBiz(app.Group("/api/bot", auth))
+	auth := h.AuthMiddleware(liveMCPSecret)
+	h.RegApiBiz(app.Group("/api/bot", auth))
 	return app, h
 }
 
@@ -161,7 +161,7 @@ func TestGatewayLinkServesReadsAndReconnects(t *testing.T) {
 	lg := startLinkGateway(t, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := h.startGatewayLink(ctx, linkConfig(lg, t), nil); err != nil {
+	if err := h.StartGatewayLink(ctx, linkConfig(lg, t), nil); err != nil {
 		t.Fatal(err)
 	}
 	session := lg.client(t)
@@ -188,11 +188,11 @@ func TestGatewayLinkRequiresSingleBoundAccountAndSafeConfig(t *testing.T) {
 	_, h := linkTestApp(t)
 	lg := startLinkGateway(t, nil)
 	good := linkConfig(lg, t)
-	h.deps.DefaultAccount = ""
-	if _, err := h.newGatewayLink(good, nil); err == nil {
+	h.Deps.DefaultAccount = ""
+	if _, err := h.NewGatewayLink(good, nil); err == nil {
 		t.Fatal("link started without a bound account")
 	}
-	h.deps.DefaultAccount = "acc"
+	h.Deps.DefaultAccount = "acc"
 	for name, mutate := range map[string]func(*config.GatewayLinkConfig){
 		"plain ws remote":  func(c *config.GatewayLinkConfig) { c.URL = "ws://gateway.example.net" },
 		"path":             func(c *config.GatewayLinkConfig) { c.URL = "wss://gateway.example.net/x" },
@@ -206,13 +206,13 @@ func TestGatewayLinkRequiresSingleBoundAccountAndSafeConfig(t *testing.T) {
 	} {
 		cfg := good
 		mutate(&cfg)
-		if _, err := h.newGatewayLink(cfg, nil); err == nil {
+		if _, err := h.NewGatewayLink(cfg, nil); err == nil {
 			t.Fatalf("%s: accepted", name)
 		}
 	}
 	// A node token is mandatory; an unprefixed secret (for example the static pull credential) is refused.
 	t.Setenv(linkEnv, strings.Repeat("a", 40))
-	if _, err := h.newGatewayLink(good, nil); err == nil || strings.Contains(err.Error(), strings.Repeat("a", 40)) {
+	if _, err := h.NewGatewayLink(good, nil); err == nil || strings.Contains(err.Error(), strings.Repeat("a", 40)) {
 		t.Fatalf("an unprefixed credential was accepted or echoed: %v", err)
 	}
 }
@@ -231,12 +231,12 @@ func TestGatewayLinkRejectsReplaysAndOverreach(t *testing.T) {
 	lg := startLinkGateway(t, nil)
 	cfg := linkConfig(lg, t, "set_trading_switch")
 	cfg.Grants = map[string][]string{"agent": {"acc"}, "other": {"elsewhere"}}
-	l, err := h.newGatewayLink(cfg, nil)
+	l, err := h.NewGatewayLink(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	status := func(f gateway.Frame) (int, string) {
-		res := l.handle(t.Context(), f)
+		res := l.Handle(t.Context(), f)
 		var body struct {
 			Error *mcp.ToolError `json:"error"`
 		}
@@ -307,7 +307,7 @@ func TestGatewayLinkRejectsReplaysAndOverreach(t *testing.T) {
 	// The probe path confirms authorization without running anything.
 	probe := linkFrame("p1", "get_risk_summary", `{}`, false)
 	probe.AuthorizeOnly = true
-	if res := l.handle(t.Context(), probe); res.Status != http.StatusNoContent || !res.Ack {
+	if res := l.Handle(t.Context(), probe); res.Status != http.StatusNoContent || !res.Ack {
 		t.Fatalf("probe: %+v", res)
 	}
 }
@@ -319,12 +319,12 @@ func TestGatewayWritesStillNeedLocalAdministrator(t *testing.T) {
 	lg := startLinkGateway(t, []string{"set_trading_switch", "close_order"})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := h.startGatewayLink(ctx, linkConfig(lg, t, "set_trading_switch"), nil); err != nil {
+	if err := h.StartGatewayLink(ctx, linkConfig(lg, t, "set_trading_switch"), nil); err != nil {
 		t.Fatal(err)
 	}
 	session := lg.client(t)
 	lg.online(t, session, true)
-	before := h.remote.EntryPauseUntil("acc")
+	before := h.Remote.EntryPauseUntil("acc")
 
 	out, failed := linkCall(t, session, "set_trading_switch", map[string]any{"node": "robot", "account": "acc",
 		"idempotency_key": "gw-1", "enabled": false, "disable_hours": 2})
@@ -337,11 +337,11 @@ func TestGatewayWritesStillNeedLocalAdministrator(t *testing.T) {
 		!strings.Contains(fmt.Sprint(receipt["approval_notice"]), "dashboard") {
 		t.Fatalf("unexpected receipt: %v", receipt)
 	}
-	record, err := h.approvals.Store.Get(h.approvals.Policy.Node, "acc", id)
+	record, err := h.Approvals.Store.Get(h.Approvals.Policy.Node, "acc", id)
 	if err != nil || record.Applicant != "gateway:agent" || !strings.HasPrefix(record.Actor, "gateway:agent/") || record.Status != "pending" {
 		t.Fatalf("applicant must be the mapped local principal: %+v %v", record, err)
 	}
-	if h.remote.EntryPauseUntil("acc") != before {
+	if h.Remote.EntryPauseUntil("acc") != before {
 		t.Fatal("the request already changed the robot")
 	}
 	// The requester can read its own request through the gateway but cannot decide it.
@@ -349,7 +349,7 @@ func TestGatewayWritesStillNeedLocalAdministrator(t *testing.T) {
 		t.Fatalf("get_operation: %v", out)
 	}
 	status, _ := liveApprovalRequest(t, app, http.MethodPost, "/"+id+"/approve", "gateway:agent", "acc", "")
-	if status == http.StatusOK || status == http.StatusAccepted || h.remote.EntryPauseUntil("acc") != before {
+	if status == http.StatusOK || status == http.StatusAccepted || h.Remote.EntryPauseUntil("acc") != before {
 		t.Fatalf("the gateway principal approved its own request (%d)", status)
 	}
 	// An action the robot itself does not accept from the gateway is refused even if the gateway token allows it.
@@ -363,7 +363,7 @@ func TestGatewayWritesStillNeedLocalAdministrator(t *testing.T) {
 	if done := waitLiveApproval(t, app, id); done["status"] != "succeeded" {
 		t.Fatalf("approval did not complete: %v", done)
 	}
-	if h.remote.EntryPauseUntil("acc") <= h.nowMS() {
+	if h.Remote.EntryPauseUntil("acc") <= h.NowMS() {
 		t.Fatal("the approved pause did not take effect")
 	}
 }
@@ -372,13 +372,13 @@ func TestGatewayWriteWithoutLocalUserIsDenied(t *testing.T) {
 	_, h := linkTestApp(t)
 	lg := startLinkGateway(t, []string{"set_trading_switch"})
 	cfg := linkConfig(lg, t, "set_trading_switch")
-	l, err := h.newGatewayLink(cfg, nil)
+	l, err := h.NewGatewayLink(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := linkFrame("u1", "set_trading_switch", `{"idempotency_key":"k","enabled":false,"disable_hours":1}`, true)
 	f.Subject = "nobody" // no local user "gateway:nobody"
-	res := l.handle(t.Context(), f)
+	res := l.Handle(t.Context(), f)
 	var body mcp.Result
 	_ = json.Unmarshal(res.Body, &body)
 	if body.Error == nil || body.Error.Stage != "authorization" {

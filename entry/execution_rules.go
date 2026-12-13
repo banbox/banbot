@@ -15,7 +15,7 @@ import (
 
 // banexgRules is how this composition root turns venue market metadata into execution instruments: the
 // embedded rule profiles, the profile named by the instrument's asset class and currency
-// (orm.DefaultRuleProfile). The trading calendar id is left to the caller.
+// (catalog.DefaultRuleProfile). The trading calendar id is left to the caller.
 func banexgRules(venue string, market *banexg.Market) execution.BanexgRules {
 	return execution.BanexgRules{Venue: venue, Resolve: func(spec *rule.Spec) (*rule.RuleSet, error) {
 		resolver, err := catalog.EmbeddedRuleResolver()
@@ -64,7 +64,7 @@ func marketRules(venue string, market *exg.MarketCtx, ins *orm.Instrument) execu
 }
 
 // marketRuleOverride is the rule patch an instrument gets on top of its profile and the venue facts, in the
-// precedence of the catalog (orm.Catalog.RuleSet): the market's class patch, the instrument's stored
+// precedence of the catalog (catalog.Catalog.RuleSet): the market's class patch, the instrument's stored
 // rule_overrides, then the market's patch for the symbol. nil = none. A stored patch that does not parse is
 // ignored here: the catalog reports it when it resolves the instrument.
 func marketRuleOverride(market *exg.MarketCtx, ins *orm.Instrument) *rule.Patch {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
@@ -83,7 +83,7 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 				"    prices: {source: kline, timeframe: 1m, field: close}\n" +
 				"    portfolio: {k: 1, long_notional: 0.5, short_notional: 0.5, mode: full}\n"
 
-			spec, err := config.LoadRunSpec(&config.CmdArgs{
+			spec, err := config.LoadSpec(&config.CmdArgs{
 				NoDefault:  true,
 				DataDir:    t.TempDir(),
 				ConfigData: yamlCfg,
@@ -99,11 +99,11 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 				t.Fatalf("expected default FundingSource %q, got %q", orm.SeriesSourceFundingRate, configs[0].FundingSource)
 			}
 
-			snapshot, snapErr := spec.RuntimeSnapshot()
+			snapshot, snapErr := spec.ForRuntime()
 			if snapErr != nil {
 				t.Fatal(snapErr)
 			}
-			cat, catErr := data.RuntimeCatalogFromRegisteredSources()
+			cat, catErr := datasource.RuntimeCatalogFromRegisteredSources()
 			if catErr != nil {
 				t.Fatal(catErr)
 			}

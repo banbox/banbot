@@ -2,9 +2,6 @@ package biz
 
 import (
 	"embed"
-
-	"github.com/banbox/banbot/orm/catalog"
-
 	_ "embed"
 	"os"
 	"path"
@@ -13,16 +10,16 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+
+	"github.com/banbox/banbot/goods"
+	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-
 	utils2 "github.com/banbox/banexg/utils"
-
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap"
 )
@@ -80,7 +77,7 @@ func RefreshPairs(deps *RuntimeDeps, showLog bool, timeMS int64,
 	if deps == nil || deps.Markets.Len() == 0 || deps.Symbols == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "runtime markets and symbol state are required")
 	}
-	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
+	pairs, err := goods.RefreshPairList(&goods.FilterContext{
 		Env:     deps.Env,
 		ShowLog: showLog,
 	}, timeMS)
@@ -92,7 +89,7 @@ func RefreshPairs(deps *RuntimeDeps, showLog bool, timeMS int64,
 	}
 	allPairs := append([]*orm.Instrument(nil), pairs...)
 	if cfg := deps.ConfigView(); cfg != nil {
-		for _, policy := range cfg.RunPolicy {
+		for _, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil || len(policy.Pairs) == 0 {
 				continue
 			}

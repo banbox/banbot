@@ -93,7 +93,7 @@ func TestExcNotifyCloneSharesScopedState(t *testing.T) {
 }
 
 func TestExceptionEncoderUsesSessionLocationAfterClone(t *testing.T) {
-	snapshot := config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), "", time.FixedZone("test", 8*60*60))
+	snapshot := config.NewSpecWithDirs(&config.Config{}, t.TempDir(), "", time.FixedZone("test", 8*60*60))
 	notify := NewExcNotifyWithSession(NewSession(snapshot, nil)).clone()
 	entry := zapcore.Entry{Time: time.Date(2024, 1, 1, 23, 30, 0, 0, time.UTC), Message: "failure"}
 	buf, err := notify.enc.EncodeEntry(entry, nil)

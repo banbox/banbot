@@ -12,13 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/rtenv"
+
+	"github.com/banbox/banbot/exg"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
@@ -93,7 +95,7 @@ func TestRunHistSeriesRequiresOwnedDependencies(t *testing.T) {
 func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 	dir := t.TempDir()
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
 
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
@@ -112,7 +114,7 @@ func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 func exgOrderSetDepsForTest(t *testing.T, accounts map[string]*config.AccountConfig) *RuntimeDeps {
 	t.Helper()
 	return &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...)},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...)},
 
 		Accounts: rtenv.NewAccountBook(accounts),
 	}
@@ -136,7 +138,7 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsUnsafeCacheIdentity(t *testing.T) {
 
 func TestNewExgOrderSetWithRuntimeDepsRejectsWrongExchangeIdentity(t *testing.T) {
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
 
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "other", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
@@ -155,7 +157,7 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsCorruptCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSnapshotWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
 
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}

@@ -14,6 +14,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/safeguard"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
@@ -35,14 +37,14 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 		},
 		Database: &config.DatabaseConfig{Url: "must-not-leak"},
 	}
-	deps.Config = config.NewSnapshotWithDirs(cfg, dir, "")
+	deps.Config = config.NewSpecWithDirs(cfg, dir, "")
 	h := newAPIHandlers(deps)
-	path := h.configEditPath(cfg, "acc")
+	path := h.ConfigEditPath(cfg, "acc")
 	app := fiber.New()
-	h.regApiBiz(app.Group("/api/bot", h.authMiddleware(cfg.APIServer.JWTSecretKey)))
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(cfg.APIServer.JWTSecretKey)))
 	tokens := map[string]string{}
 	for _, u := range cfg.APIServer.Users {
-		token, err := CreateAuthToken(u.Username, cfg.APIServer.JWTSecretKey, 1)
+		token, err := access.CreateAuthToken(u.Username, cfg.APIServer.JWTSecretKey, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,11 +66,11 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 		t.Helper()
 		raw := call("/config_edit_preview", "operator", "acc", `{"changes":{"display_timezone":"`+value+`"}}`, 200)
 		var reply struct {
-			ID   string           `json:"preview_id"`
-			Diff []configEditDiff `json:"diff"`
+			ID   string                     `json:"preview_id"`
+			Diff []safeguard.ConfigEditDiff `json:"diff"`
 		}
 		if err := json.Unmarshal(raw, &reply); err != nil || reply.ID == "" ||
-			len(reply.Diff) != 1 || reply.Diff[0] != (configEditDiff{"display_timezone", "UTC", value}) {
+			len(reply.Diff) != 1 || reply.Diff[0] != (safeguard.ConfigEditDiff{Field: "display_timezone", Before: "UTC", After: value}) {
 			t.Fatalf("invalid preview: %s", raw)
 		}
 		return reply.ID
@@ -118,14 +120,14 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 	}
 	// A new handler has no in-memory preview. The committed receipt still deduplicates.
 	app = fiber.New()
-	h.regApiBiz(app.Group("/api/bot", h.authMiddleware(cfg.APIServer.JWTSecretKey)))
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(cfg.APIServer.JWTSecretKey)))
 	replay := call("/config_edit_apply", "operator", "acc", body(id, "config-edit-key"), 200)
 	if !bytes.Contains(replay, []byte(`"idempotent":true`)) {
 		t.Fatalf("replay did not return the existing receipt: %s", replay)
 	}
-	overlay, err := readConfigEditOverlay(path)
-	if err != nil || !bytes.Equal(overlay.raw, first) || len(overlay.audit) != 1 ||
-		overlay.audit[0].Actor != "operator" || overlay.audit[0].Account != "acc" || strings.Contains(string(first), "config-edit-key") {
+	overlay, err := safeguard.ReadConfigEditOverlay(path)
+	if err != nil || !bytes.Equal(overlay.Raw, first) || len(overlay.Audit) != 1 ||
+		overlay.Audit[0].Actor != "operator" || overlay.Audit[0].Account != "acc" || strings.Contains(string(first), "config-edit-key") {
 		t.Fatalf("unexpected committed overlay or audit: %s (%v)", first, err)
 	}
 	language := call("/config_edit_preview", "operator", "acc", `{"changes":{"show_lang_code":"en-US"}}`, 200)
@@ -141,14 +143,14 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 	if err := os.WriteFile(basePath, []byte(base), 0600); err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{
+	spec, loadErr := config.LoadSpec(&config.CmdArgs{
 		DataDir: dir, Configs: []string{"@" + filepath.Base(path)},
 	}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	if spec.Location().String() != "Asia/Shanghai" || spec.Config().Root.ShowLangCode != "en-US" ||
-		h.deps.Config.Location().String() != "UTC" || h.configView().ShowLangCode != "zh-CN" {
+	if spec.Location().String() != "Asia/Shanghai" || spec.View().ShowLangCode != "en-US" ||
+		h.Deps.Config.Location().String() != "UTC" || h.ConfigView().ShowLangCode != "zh-CN" {
 		t.Fatal("overlay must load at restart and preserve the running snapshot")
 	}
 	resolved, err := filepath.EvalSymlinks(path)
@@ -172,28 +174,28 @@ func TestConfigEditWriteFailureAndExpiredPreview(t *testing.T) {
 	if err := os.WriteFile(path, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	id := strings.Repeat("A", configPreviewIDSize)
-	editor := &configEditor{
-		previews: map[string]configEditPreview{
-			id: {actor: "admin", account: "acc", expires: time.Now().Add(time.Minute),
-				revision: sha256.Sum256(original),
-				diff:     []configEditDiff{{Field: "display_timezone", Before: "UTC", After: "Europe/London"}}},
+	id := strings.Repeat("A", safeguard.ConfigPreviewIDSize)
+	editor := &safeguard.ConfigEditor{
+		Previews: map[string]safeguard.ConfigEditPreview{
+			id: {Actor: "admin", Account: "acc", Expires: time.Now().Add(time.Minute),
+				Revision: sha256.Sum256(original),
+				Diff:     []safeguard.ConfigEditDiff{{Field: "display_timezone", Before: "UTC", After: "Europe/London"}}},
 		},
-		write: func(string, []byte, []byte) *errs.Error {
+		Write: func(string, []byte, []byte) *errs.Error {
 			return errs.NewMsg(errs.CodeIOWriteFail, "mock write failure (private path)")
 		},
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 	app.Post("/apply", func(c *fiber.Ctx) error {
-		overlay, err := readConfigEditOverlay(path)
+		overlay, err := safeguard.ReadConfigEditOverlay(path)
 		if err != nil {
 			return err
 		}
-		var in configEditApplyIn
+		var in safeguard.ConfigEditApplyIn
 		if err := json.Unmarshal(c.Body(), &in); err != nil {
 			return err
 		}
-		out, err := editor.apply(in, "admin", "acc", path, overlay)
+		out, err := editor.Apply(in, "admin", "acc", path, overlay)
 		if err != nil {
 			return err
 		}
@@ -204,13 +206,13 @@ func TestConfigEditWriteFailureAndExpiredPreview(t *testing.T) {
 	if bytes.Contains(failed, []byte("private path")) {
 		t.Fatal("internal storage error leaked")
 	}
-	overlay, err := readConfigEditOverlay(path)
-	if err != nil || !bytes.Equal(overlay.raw, original) || len(overlay.audit) != 0 {
-		t.Fatalf("failed write changed file or audit: %s (%v)", overlay.raw, err)
+	overlay, err := safeguard.ReadConfigEditOverlay(path)
+	if err != nil || !bytes.Equal(overlay.Raw, original) || len(overlay.Audit) != 0 {
+		t.Fatalf("failed write changed file or audit: %s (%v)", overlay.Raw, err)
 	}
-	preview := editor.previews[id]
-	preview.expires = time.Now().Add(-time.Minute)
-	editor.previews[id] = preview
+	preview := editor.Previews[id]
+	preview.Expires = time.Now().Add(-time.Minute)
+	editor.Previews[id] = preview
 	configEditTestRequest(t, app, fiber.MethodPost, "/apply", "acc", "", body, 409)
 }
 

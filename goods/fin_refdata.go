@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/orm/refdata"
 	ormStorage "github.com/banbox/banbot/orm/storage"
@@ -30,7 +30,7 @@ const (
 )
 
 // RefData holds the reference data pair filters read point-in-time: group memberships and fundamentals
-// timelines. One instance belongs to one runtime (RuntimeDeps.Refs) and serves every refresh of it, so the store
+// timelines. One instance belongs to one runtime (FilterContext.Refs) and serves every refresh of it, so the store
 // is read once per back-test window and, outside a back-test, again only when it changed. It is safe for
 // concurrent use; the indexes and timelines it hands out are immutable.
 type RefData struct {
@@ -101,11 +101,11 @@ func finKey(statement, period string) string {
 
 // catalogRefs holds the cache of every runtime whose dependency set names no Refs, keyed by the runtime's
 // instrument catalog (one per runtime). The key is weak and the entry is dropped when the catalog is collected.
-var catalogRefs sync.Map // weak.Pointer[orm.Catalog] -> *RefData
+var catalogRefs sync.Map // weak.Pointer[ormCatalog.Catalog] -> *RefData
 
-// refData returns the runtime's cache: RuntimeDeps.Refs when set, else the one bound to the runtime's catalog,
+// refData returns the runtime's cache: FilterContext.Refs when set, else the one bound to the runtime's catalog,
 // else one that lives for this call.
-func (d *RuntimeDeps) refData() *RefData {
+func (d *FilterContext) refData() *RefData {
 	if d.Refs != nil {
 		return d.Refs
 	}
@@ -118,18 +118,18 @@ func (d *RuntimeDeps) refData() *RefData {
 	}
 	refs, loaded := catalogRefs.LoadOrStore(key, NewRefData())
 	if !loaded {
-		runtime.AddCleanup(d.Symbols, func(k weak.Pointer[catalog.Catalog]) { catalogRefs.Delete(k) }, key)
+		runtime.AddCleanup(d.Symbols, func(k weak.Pointer[ormCatalog.Catalog]) { catalogRefs.Delete(k) }, key)
 	}
 	return refs.(*RefData)
 }
 
-func (d *RuntimeDeps) backTest() bool {
+func (d *FilterContext) backTest() bool {
 	return d.Core != nil && d.Core.IsBacktest()
 }
 
 // evalTime is the time a point-in-time filter answers for: the time of the refresh (the back-test clock in a
 // back-test), else the runtime clock. A filter never falls back to the wall clock on its own.
-func (d *RuntimeDeps) evalTime(name string, timeMS int64) (int64, *errs.Error) {
+func (d *FilterContext) evalTime(name string, timeMS int64) (int64, *errs.Error) {
 	if timeMS <= 0 && d.Clock != nil {
 		timeMS = d.Clock.TimeMS()
 	}
@@ -140,7 +140,7 @@ func (d *RuntimeDeps) evalTime(name string, timeMS int64) (int64, *errs.Error) {
 }
 
 // withQueries runs fn on a connection of the runtime's storage.
-func (d *RuntimeDeps) withQueries(name string, fn func(q *ormStorage.Queries) *errs.Error) *errs.Error {
+func (d *FilterContext) withQueries(name string, fn func(q *ormStorage.Queries) *errs.Error) *errs.Error {
 	storage := d.Storage
 	if storage == nil && d.Symbols != nil {
 		storage = d.Symbols.Storage()
@@ -158,7 +158,7 @@ func (d *RuntimeDeps) withQueries(name string, fn func(q *ormStorage.Queries) *e
 
 // instrument resolves a pair of the list being filtered: in the scoped market, else on the scoped venue, else
 // in the runtime's markets.
-func (d *RuntimeDeps) instrument(pair string) (*orm.Instrument, *errs.Error) {
+func (d *FilterContext) instrument(pair string) (*orm.Instrument, *errs.Error) {
 	if d.Symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime symbol state is required to resolve %s", pair)
 	}
@@ -172,7 +172,7 @@ func (d *RuntimeDeps) instrument(pair string) (*orm.Instrument, *errs.Error) {
 }
 
 // pairSids resolves every pair to its sid, in input order.
-func (d *RuntimeDeps) pairSids(pairs []string) ([]int32, *errs.Error) {
+func (d *FilterContext) pairSids(pairs []string) ([]int32, *errs.Error) {
 	sids := make([]int32, len(pairs))
 	for i, pair := range pairs {
 		ins, err := d.instrument(pair)
@@ -193,7 +193,7 @@ func absDiff(a, b int64) int64 {
 
 // membership returns an index of groups (group ids, or prefixes ending with ":") that is valid at tMS. A
 // back-test reads the store once per group list; otherwise the index is reloaded when older than refRecheckMS.
-func (r *RefData) membership(deps *RuntimeDeps, name string, groups []string, tMS int64) (*refdata.MembershipIndex, *errs.Error) {
+func (r *RefData) membership(deps *FilterContext, name string, groups []string, tMS int64) (*refdata.MembershipIndex, *errs.Error) {
 	groups = slices.Clone(groups)
 	slices.Sort(groups)
 	groups = slices.Compact(groups)
@@ -255,7 +255,7 @@ func (e *finEntry) printFrom(statement, period string) int64 {
 // LoadFinTimelines for all instruments when the cached rows do not cover the request: another field or
 // instrument, an evaluation time outside the loaded window, or, outside a back-test, a changed fingerprint
 // (checked at most every refRecheckMS). A reload carries the fields and instruments of the previous load along.
-func (r *RefData) fin(deps *RuntimeDeps, name string, req finRequest) (map[int32]*ormFin.FinTimeline, *errs.Error) {
+func (r *RefData) fin(deps *FilterContext, name string, req finRequest) (map[int32]*ormFin.FinTimeline, *errs.Error) {
 	key := finKey(req.statement, req.period)
 	r.mu.Lock()
 	defer r.mu.Unlock()

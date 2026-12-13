@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
@@ -23,17 +23,16 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/download"
 	"github.com/banbox/banbot/orm/refdata"
-	"github.com/banbox/banbot/orm/series"
+	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/rtenv"
-
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/utils"
 )
 
 // Preflight is side-effect free: neither a database nor execution account is
 // opened before the definition, range, budgets and PIT policy are accepted.
-func preflightFactorStorageConfig(spec *config.RunSpec, c *runner.Config) error {
-	u := spec.Config()
+func preflightFactorStorageConfig(spec *config.Spec, c *runner.Config) error {
+	u := spec.View()
 	pit, _ := u.Data["pit_policy"].(string)
 	if pit != "static-approximation" && pit != "strict" {
 		return errors.New("factor: ordinary historical storage requires explicit data.pit_policy: static-approximation; strict requires an immutable revision reader")
@@ -41,7 +40,7 @@ func preflightFactorStorageConfig(spec *config.RunSpec, c *runner.Config) error 
 	if pit == "strict" {
 		return errors.New("factor: strict PIT cannot be proven by the ordinary latest-value storage adapter; use an immutable revision archive or an attested HistoricalInputFactory")
 	}
-	snapshot, err := spec.RuntimeSnapshot()
+	snapshot, err := spec.ForRuntime()
 	if err != nil {
 		return err
 	}
@@ -123,7 +122,7 @@ func validateFactorKlineTimeframes(inputs []factor.InputSpec, prices runner.Pric
 		if source != orm.SeriesSourceKline {
 			return nil
 		}
-		if err := series.ValidateKlineTimeframe(timeframe); err != nil {
+		if err := ormSeries.ValidateKlineTimeframe(timeframe); err != nil {
 			return fmt.Errorf("factor: %s: %w", what, err)
 		}
 		return nil
@@ -139,7 +138,7 @@ func validateFactorKlineTimeframes(inputs []factor.InputSpec, prices runner.Pric
 type factorStorageInput struct {
 	runner.HistoricalInputFactory
 	assembly      *factorStorageAssembly
-	plan          *data.SubscriptionPlan
+	plan          *datasource.SubscriptionPlan
 	bootstrapOnce sync.Once
 	bootstrapErr  error
 }
@@ -177,18 +176,18 @@ func (f *factorStorageInput) Open(ctx context.Context, c runner.Config, chunk ru
 }
 
 type factorStorageAssembly struct {
-	spec      *config.RunSpec
+	spec      *config.Spec
 	runtime   *runtimectx.Runtime
-	requests  []data.SubscriptionRequest
+	requests  []datasource.SubscriptionRequest
 	query     func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)
-	bootstrap func(context.Context, *data.SubscriptionPlan) error
+	bootstrap func(context.Context, *datasource.SubscriptionPlan) error
 }
 
 // weightsOnlyFactorRun reports whether the run is factor Weights replay only (no time-series policy, no Events/Trade
 // strategy): the one path validated for static pairs the exchange no longer lists.
-func weightsOnlyFactorRun(spec *config.RunSpec, configs []runner.Config) bool {
-	for _, policy := range spec.Config().RunPolicy {
-		if policy.Engine != config.EngineFactor {
+func weightsOnlyFactorRun(spec *config.Spec, configs []runner.Config) bool {
+	for _, policy := range spec.View().Policies {
+		if !policy.IsEngine(config.EngineFactor) {
 			return false
 		}
 	}
@@ -202,14 +201,14 @@ func weightsOnlyFactorRun(spec *config.RunSpec, configs []runner.Config) bool {
 
 // prepareFactorStorageInputs keeps the source session alive until all replay
 // consumers have stopped and joined. It never exports a temporary archive.
-func prepareFactorStorageInputs(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config) ([]runner.Config, func() error, error) {
+func prepareFactorStorageInputs(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, error) {
 	out, cleanup, _, err := prepareFactorStorageInputsReport(ctx, args, spec, configs)
 	return out, cleanup, err
 }
 
 // prepareFactorStorageInputsReport is prepareFactorStorageInputs that also returns the pool members the pair refresh left
 // out because they have no stored data inside the backtest window (run.json skipped_pairs; nil when none).
-func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config) ([]runner.Config, func() error, []download.SkippedPair, error) {
+func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, []download.SkippedPair, error) {
 	var skippedOut []download.SkippedPair
 	if ctx == nil {
 		return nil, nil, nil, errors.New("factor: historical storage context is required")
@@ -239,7 +238,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	if err != nil {
 		return nil, nil, nil, errors.Join(err, cleanup())
 	}
-	pairDeps := &goods.RuntimeDeps{
+	pairDeps := &goods.FilterContext{
 		Env:               &rtenv.Env{Core: task.Core, Clock: task.Clock, Symbols: task.Symbols, Storage: task.Storage, Markets: task.Markets, Config: snapshot},
 		AllowRetiredPairs: weightsOnlyFactorRun(spec, configs)}
 	pairs, pairErr := goods.RefreshPairList(pairDeps, task.Clock.TimeMS())
@@ -250,7 +249,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	if len(pairs) == 0 {
 		return nil, nil, nil, errors.Join(errors.New("factor: historical storage universe has no ordinary pairs"), cleanup())
 	}
-	repo := series.NewSeriesRepo(task.Storage)
+	repo := ormSeries.NewSeriesRepo(task.Storage)
 	query := func(readCtx context.Context, sub orm.Subscription, start, end int64, limit int) ([]*orm.DataSeries, error) {
 		return task.Catalog.ReadRuntimePage(readCtx, repo, task.DataDeps(), sub, start, end, limit)
 	}
@@ -311,14 +310,14 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	return prepared, cleanup, skippedOut, nil
 }
 
-func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task *runtimectx.Runtime, configs []runner.Config, pairs []*orm.Instrument, query func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)) ([]runner.Config, error) {
+func assembleFactorStorageInputs(ctx context.Context, spec *config.Spec, task *runtimectx.Runtime, configs []runner.Config, pairs []*orm.Instrument, query func(context.Context, orm.Subscription, int64, int64, int) ([]*orm.DataSeries, error)) ([]runner.Config, error) {
 	if task == nil || task.Catalog == nil || task.Symbols == nil || query == nil {
 		return nil, errors.New("factor: storage runtime, source catalog, symbols and page reader required")
 	}
 	configs = slices.Clone(configs)
-	u := spec.Config()
-	policies := []*config.PolicyV2{}
-	for _, policy := range u.RunPolicy {
+	u := spec.View()
+	policies := []*config.RunPolicyConfig{}
+	for _, policy := range u.Policies {
 		if policy.Engine == config.EngineFactor {
 			policies = append(policies, policy)
 		}
@@ -328,8 +327,8 @@ func assembleFactorStorageInputs(ctx context.Context, spec *config.RunSpec, task
 	}
 	assembly := &factorStorageAssembly{spec: spec, runtime: task, query: query}
 	if task.Storage != nil {
-		assembly.bootstrap = func(ctx context.Context, plan *data.SubscriptionPlan) error {
-			return plan.Bootstrap(ctx, series.NewSeriesRepo(task.Storage))
+		assembly.bootstrap = func(ctx context.Context, plan *datasource.SubscriptionPlan) error {
+			return plan.Bootstrap(ctx, ormSeries.NewSeriesRepo(task.Storage))
 		}
 	}
 	if err := attachFactorStorageSideInputs(ctx, task, configs); err != nil {
@@ -389,7 +388,7 @@ func attachFactorStorageSideInputs(ctx context.Context, task *runtimectx.Runtime
 }
 
 // resolveFactorStorageUniverse derives the default storage universe for a config whose snapshot names none.
-func resolveFactorStorageUniverse(task *runtimectx.Runtime, c *runner.Config, policy *config.PolicyV2, pairs []*orm.Instrument) error {
+func resolveFactorStorageUniverse(task *runtimectx.Runtime, c *runner.Config, policy *config.RunPolicyConfig, pairs []*orm.Instrument) error {
 	selected := pairs
 	if len(policy.Pairs) > 0 {
 		// a policy names its pairs in each of its own markets
@@ -495,7 +494,7 @@ func (a *factorStorageAssembly) addRequest(source, freq string, fields []string,
 		if symbol == nil {
 			return fmt.Errorf("factor: storage SID %d missing source identity", sid)
 		}
-		a.requests = append(a.requests, data.SubscriptionRequest{Subscription: orm.Subscription{Source: source, TimeFrame: freq, Fields: fields, WarmupNum: warm, Ins: symbol}, Consumer: consumer, Required: true, MaxAgeMS: maxAge})
+		a.requests = append(a.requests, datasource.SubscriptionRequest{Subscription: orm.Subscription{Source: source, TimeFrame: freq, Fields: fields, WarmupNum: warm, Ins: symbol}, Consumer: consumer, Required: true, MaxAgeMS: maxAge})
 	}
 	return nil
 }
@@ -619,7 +618,7 @@ type factorStorageReadOptions struct {
 
 // storageReadOptions decodes the page/prefetch tuning keys of the run's data section.
 func (a *factorStorageAssembly) storageReadOptions(configs []runner.Config) (factorStorageReadOptions, error) {
-	u := a.spec.Config()
+	u := a.spec.View()
 	o := factorStorageReadOptions{page: 20000}
 	if value, ok := u.Data["page_rows"]; ok {
 		if err := decodeFactorFields(map[string]any{"PageRows": value}, &struct{ PageRows *int }{&o.page}); err != nil {
@@ -652,7 +651,7 @@ func (a *factorStorageAssembly) storageReadOptions(configs []runner.Config) (fac
 
 // storageStreams builds the runner streams of a compiled plan; one source identity is shared across every
 // timeframe of that source.
-func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *data.SubscriptionPlan) ([]runner.StorageStream, map[string]data.SubscriptionSourceMetadata, error) {
+func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *datasource.SubscriptionPlan) ([]runner.StorageStream, map[string]datasource.SubscriptionSourceMetadata, error) {
 	streams := []runner.StorageStream{}
 	meta := plan.SourceMetadata()
 	if _, exists := meta[orm.SeriesSourceKline]; exists {
@@ -660,7 +659,7 @@ func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *data.S
 		if err != nil {
 			return nil, nil, err
 		}
-		meta[orm.SeriesSourceKline] = data.SubscriptionSourceMetadata{Version: "storage-latest:" + schema, SchemaHash: schema}
+		meta[orm.SeriesSourceKline] = datasource.SubscriptionSourceMetadata{Version: "storage-latest:" + schema, SchemaHash: schema}
 	}
 	for _, stream := range plan.Streams() {
 		identity := meta[stream.Subscription.Source]
@@ -679,8 +678,8 @@ func (a *factorStorageAssembly) storageStreams(ctx context.Context, plan *data.S
 }
 
 func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Config, extra []*orm.Subscription) ([]runner.Config, error) {
-	u := a.spec.Config()
-	snapshot, snapshotErr := a.spec.RuntimeSnapshot()
+	u := a.spec.View()
+	snapshot, snapshotErr := a.spec.ForRuntime()
 	if snapshotErr != nil {
 		return nil, snapshotErr
 	}
@@ -688,7 +687,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 	requests := slices.Clone(a.requests)
 	for _, sub := range extra {
 		if sub != nil {
-			requests = append(requests, data.SubscriptionRequest{Subscription: *sub, Consumer: "legacy-time-series", Required: true})
+			requests = append(requests, datasource.SubscriptionRequest{Subscription: *sub, Consumer: "legacy-time-series", Required: true})
 		}
 	}
 	namespace := a.runtime.ID
@@ -702,7 +701,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 	if err != nil {
 		return nil, err
 	}
-	plan, err := a.runtime.Catalog.CompileSubscriptionPlan(ctx, requests, data.SubscriptionPlanOptions{Namespace: namespace, AnchorMS: timeRange.StartMS, EndMS: timeRange.EndMS, PageRows: ro.page, PrefetchRows: ro.prefetch, PageBytes: ro.pageBytes})
+	plan, err := a.runtime.Catalog.CompileSubscriptionPlan(ctx, requests, datasource.SubscriptionPlanOptions{Namespace: namespace, AnchorMS: timeRange.StartMS, EndMS: timeRange.EndMS, PageRows: ro.page, PrefetchRows: ro.prefetch, PageBytes: ro.pageBytes})
 	if err != nil {
 		return nil, err
 	}
@@ -736,7 +735,7 @@ func (a *factorStorageAssembly) install(ctx context.Context, configs []runner.Co
 }
 
 // attachFactorStorageInput clones configs and stamps source identities, the shared input and the namespace.
-func attachFactorStorageInput(configs []runner.Config, input *factorStorageInput, meta map[string]data.SubscriptionSourceMetadata, namespace string) []runner.Config {
+func attachFactorStorageInput(configs []runner.Config, input *factorStorageInput, meta map[string]datasource.SubscriptionSourceMetadata, namespace string) []runner.Config {
 	configs = slices.Clone(configs)
 	for i := range configs {
 		c := &configs[i]
@@ -763,7 +762,7 @@ func attachFactorStorageInput(configs []runner.Config, input *factorStorageInput
 // klineSchemaHash identifies the physical K-line projection the plan reads. Bars are stored per bar family, so
 // the projection is described per (timeframe, family of the subscribed instruments). The default family keeps
 // the bare timeframe as its projection key; other families are keyed "<family>:<timeframe>".
-func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *data.SubscriptionPlan) (string, error) {
+func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *datasource.SubscriptionPlan) (string, error) {
 	type projection struct {
 		key, tf string
 		ins     *orm.Instrument // one instrument of the family: it selects the bar table
@@ -800,7 +799,7 @@ func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *data.
 		}
 		return famOrder[order[i].ins.BarFamily().Name] < famOrder[order[j].ins.BarFamily().Name]
 	})
-	schemas := make([]series.KlineProjectionSchema, 0, len(fields))
+	schemas := make([]ormSeries.KlineProjectionSchema, 0, len(fields))
 	prefix := "projection-metadata-only:"
 	if a.runtime.Storage != nil && len(fields) > 0 {
 		session, conn, err := a.runtime.Storage.Conn(ctx)
@@ -809,7 +808,7 @@ func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *data.
 		}
 		defer conn.Release()
 		for _, item := range order {
-			schema, err := series.On(session).ReadBarProjectionSchema(ctx, item.ins, item.tf, fields[item.key])
+			schema, err := ormSeries.On(session).ReadBarProjectionSchema(ctx, item.ins, item.tf, fields[item.key])
 			if err != nil {
 				return "", err
 			}
@@ -820,7 +819,7 @@ func (a *factorStorageAssembly) klineSchemaHash(ctx context.Context, plan *data.
 	raw, err := json.Marshal(struct {
 		Namespace, Source string
 		Projection        map[string][]string
-		Schemas           []series.KlineProjectionSchema
+		Schemas           []ormSeries.KlineProjectionSchema
 	}{plan.Options().Namespace, orm.SeriesSourceKline, fields, schemas})
 	if err != nil {
 		return "", err

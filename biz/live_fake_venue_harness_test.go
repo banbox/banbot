@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
@@ -19,11 +22,9 @@ import (
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -822,12 +823,12 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	cfgData := &config.Config{
 		Name: "fake-venue-live", BaseCurrency: "CNY", FxRates: map[string]float64{"USDT/CNY": 7.2}, StakeAmount: 1000, OpenVolRate: 1,
 		MaxOpenOrders: 60, MaxSimulOpen: 60, Accounts: accounts, RunTimeframes: []string{fvTF}, Pairs: pairs,
-		RunPolicy: []*config.RunPolicyConfig{{Name: fvStrat}},
+		Policies: []*config.RunPolicyConfig{{Name: fvStrat}},
 	}
 	if w.us != nil {
 		cfgData.BaseCurrency, cfgData.FxRates = w.us.currency, nil
 	}
-	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
+	cfg := config.NewSpecWithDirs(cfgData, t.TempDir(), "")
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: markets},
 

@@ -13,7 +13,7 @@ import (
 // gateway's lists only seed it, so a tool the robot does not register can never be forwarded.
 func TestGatewayExposureComesFromTheRegistry(t *testing.T) {
 	_, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
-	registry := h.liveMCPRegistry(nil)
+	registry := h.LiveMCPRegistry(nil)
 	reads := registry.Exposed(mcp.ExposeGateway)
 	contract := gateway.NewContract()
 	want := slices.Sorted(slices.Values(contract.AccountReads()))
@@ -44,7 +44,7 @@ func TestGatewayExposureComesFromTheRegistry(t *testing.T) {
 // read-level.
 func TestGatewayContractToolsAreRegisteredAtTheRightLevel(t *testing.T) {
 	_, h := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
-	registry := h.liveMCPRegistry(nil)
+	registry := h.LiveMCPRegistry(nil)
 	contract := gateway.NewContract()
 	for _, name := range contract.AccountReads() {
 		tool, ok := registry.Lookup(name)

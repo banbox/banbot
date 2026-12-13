@@ -7,6 +7,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/web/live/common"
 )
 
 func shanghaiCal(t testing.TB) *calendar.Calendar {
@@ -36,26 +37,26 @@ func shMS(t testing.TB, s string) int64 {
 func TestOnCurrentTradingDayRollsAtTheInstrumentsDay(t *testing.T) {
 	cn := shanghaiCal(t)
 	now := shMS(t, "2024-02-05 10:00")
-	if !onCurrentTradingDay(cn, shMS(t, "2024-02-05 09:31"), now) {
+	if !common.OnCurrentTradingDay(cn, shMS(t, "2024-02-05 09:31"), now) {
 		t.Fatal("same trading day")
 	}
-	if onCurrentTradingDay(cn, shMS(t, "2024-02-02 14:59"), now) {
+	if common.OnCurrentTradingDay(cn, shMS(t, "2024-02-02 14:59"), now) {
 		t.Fatal("Friday is the previous trading day")
 	}
 	// at 15:00:00 sharp the day has not rolled yet; a fill at the close belongs to the day
-	if !onCurrentTradingDay(cn, shMS(t, "2024-02-05 15:00"), shMS(t, "2024-02-05 15:00")) {
+	if !common.OnCurrentTradingDay(cn, shMS(t, "2024-02-05 15:00"), shMS(t, "2024-02-05 15:00")) {
 		t.Fatal("closing instant is part of the day")
 	}
 	// on the weekend "today" is the last trading day: Friday's close still counts, Thursday's does not
 	sat := shMS(t, "2024-02-03 11:00")
-	if !onCurrentTradingDay(cn, shMS(t, "2024-02-02 14:00"), sat) || onCurrentTradingDay(cn, shMS(t, "2024-02-01 14:00"), sat) {
+	if !common.OnCurrentTradingDay(cn, shMS(t, "2024-02-02 14:00"), sat) || common.OnCurrentTradingDay(cn, shMS(t, "2024-02-01 14:00"), sat) {
 		t.Fatal("weekend shows the last trading day")
 	}
 	// 24x7: the UTC day. 2024-02-05 00:30 Shanghai is still 2024-02-04 in UTC.
-	if !onCurrentTradingDay(calendar.FullDay, shMS(t, "2024-02-04 20:00"), shMS(t, "2024-02-05 07:00")) {
+	if !common.OnCurrentTradingDay(calendar.FullDay, shMS(t, "2024-02-04 20:00"), shMS(t, "2024-02-05 07:00")) {
 		t.Fatal("crypto day is the UTC day")
 	}
-	if onCurrentTradingDay(calendar.FullDay, shMS(t, "2024-02-04 20:00"), shMS(t, "2024-02-05 09:00")) {
+	if common.OnCurrentTradingDay(calendar.FullDay, shMS(t, "2024-02-04 20:00"), shMS(t, "2024-02-05 09:00")) {
 		t.Fatal("crypto day rolls at 00:00 UTC (08:00 Shanghai)")
 	}
 }
@@ -73,11 +74,11 @@ func TestDayPnLBaseCurrencyAndUnavailable(t *testing.T) {
 		return 0, false
 	}}
 	at := func(*ormo.InOutOrder) int64 { return 1 }
-	sum, miss := dayPnL([]*ormo.InOutOrder{mk(5, "USD"), mk(100, "CNY")}, conv, at)
+	sum, miss := common.DayPnL([]*ormo.InOutOrder{mk(5, "USD"), mk(100, "CNY")}, conv, at)
 	if sum != 15 || len(miss) != 0 {
 		t.Fatalf("sum %v miss %v", sum, miss)
 	}
-	sum, miss = dayPnL([]*ormo.InOutOrder{mk(5, "USD"), mk(7, "HKD"), mk(8, "HKD")}, conv, at)
+	sum, miss = common.DayPnL([]*ormo.InOutOrder{mk(5, "USD"), mk(7, "HKD"), mk(8, "HKD")}, conv, at)
 	if sum != 5 || !slices.Equal(miss, []string{"HKD"}) {
 		t.Fatalf("unavailable must be flagged, not 0: sum %v miss %v", sum, miss)
 	}

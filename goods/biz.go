@@ -10,8 +10,8 @@ import (
 
 // GetPairFiltersWithConfig creates filter instances using the supplied
 // runtime configuration.
-func GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]IFilter, *errs.Error) {
-	fts := make([]IFilter, 0, len(items))
+func GetPairFiltersWithConfig(items []*config.CommonPairFilter, withInvalid bool, cfg *config.Config) ([]Filter, *errs.Error) {
+	fts := make([]Filter, 0, len(items))
 	// 未启用定期刷新，则允许成交量为空的品种
 	allowEmpty := true
 	if cfg != nil && cfg.PairMgr != nil {
@@ -42,7 +42,7 @@ RefreshPairList
 // RefreshPairList refreshes one runtime's pair universe: RefreshSelection chooses the instruments
 // of every (policy, market), their union becomes the runtime's pairs. It only updates the supplied core state;
 // explicit runners never overwrite the process-wide pair and ban registries.
-func RefreshPairList(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.Error) {
+func RefreshPairList(deps *FilterContext, timeMS int64) ([]*orm.Instrument, *errs.Error) {
 	sel, err := RefreshSelection(deps, timeMS)
 	if err != nil {
 		return nil, err
@@ -53,7 +53,7 @@ func RefreshPairList(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.
 	// Names configured by policies (`run_policy[].pairs`) stay eligible for order admission.
 	var labels []string
 	additional := make([]int32, 0)
-	for _, policy := range cfg.RunPolicy {
+	for _, policy := range cfg.TimeSeriesPolicies() {
 		if policy == nil || len(policy.Pairs) == 0 {
 			continue
 		}
@@ -84,7 +84,7 @@ func RefreshPairList(deps *RuntimeDeps, timeMS int64) ([]*orm.Instrument, *errs.
 }
 
 // instruments turns the symbols selected in the market of deps into its instruments, in order.
-func (d *RuntimeDeps) instruments(symbols []string) ([]*orm.Instrument, *errs.Error) {
+func (d *FilterContext) instruments(symbols []string) ([]*orm.Instrument, *errs.Error) {
 	res := make([]*orm.Instrument, 0, len(symbols))
 	for _, symbol := range symbols {
 		var item *orm.Instrument
@@ -104,7 +104,7 @@ func (d *RuntimeDeps) instruments(symbols []string) ([]*orm.Instrument, *errs.Er
 
 // FilterPairs applies an already-instantiated filter chain to
 // one runtime's symbols and state.
-func FilterPairs(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func FilterPairs(filters []Filter, deps *FilterContext, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "runtime dependencies are required for pair filtering")
 	}
@@ -119,7 +119,7 @@ func FilterPairs(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS in
 	}
 	if !deps.scoped() {
 		// every market filters its own pairs against its own data venue
-		return deps.eachMarket(pairs, func(scoped *RuntimeDeps, part []string) ([]string, *errs.Error) {
+		return deps.eachMarket(pairs, func(scoped *FilterContext, part []string) ([]string, *errs.Error) {
 			return FilterPairs(filters, scoped, part, timeMS)
 		})
 	}
@@ -128,11 +128,7 @@ func FilterPairs(filters []IFilter, deps *RuntimeDeps, pairs []string, timeMS in
 		if flt == nil || flt.IsDisable() {
 			continue
 		}
-		if runtimeFilter, ok := flt.(RuntimeFilter); ok {
-			pairs, err = runtimeFilter.FilterRuntime(deps, pairs, timeMS)
-		} else {
-			pairs, err = flt.Filter(pairs, timeMS)
-		}
+		pairs, err = flt.Apply(deps, pairs, timeMS)
 		if err != nil {
 			return nil, err
 		}
@@ -159,15 +155,15 @@ func pairMgrForceFilters(cfg *config.Config) bool {
 	return mgr != nil && mgr.ForceFilters
 }
 
-func runtimeShowLog(deps *RuntimeDeps) bool {
+func runtimeShowLog(deps *FilterContext) bool {
 	return deps != nil && deps.ShowLog
 }
 
 // keepRetiredStaticPairs re-admits static pairs that the min-cost filter dropped only because the exchange no longer
 // lists them. Only with deps.AllowRetiredPairs (factor Weights backtests, which need no exchange market metadata:
 // quantities are unrounded floats, costs come from the manifest) and only for symbols whose stored data overlaps the
-// backtest window (orm.RetiredSymbolReplayable); the order is that of vols.
-func keepRetiredStaticPairs(deps *RuntimeDeps, vols []*SymbolVol, kept []string) []string {
+// backtest window (download.RetiredSymbolReplayable); the order is that of vols.
+func keepRetiredStaticPairs(deps *FilterContext, vols []*SymbolVol, kept []string) []string {
 	if deps == nil || !deps.AllowRetiredPairs || deps.Symbols == nil || deps.Exchange == nil || deps.ConfigView() == nil {
 		return kept
 	}

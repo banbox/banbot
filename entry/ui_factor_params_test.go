@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
@@ -38,9 +39,9 @@ func TestFactorFormSubmissionMatchesCLI(t *testing.T) {
 	t.Cleanup(state.Stop)
 	server, serverErr := dev.NewDevServer(dev.DevDeps{
 		Data: &data.RuntimeDeps{
-			Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &storage.Storage{}, Symbols: &catalog.Catalog{}, Markets: exg.MarketsOf(&mixedReplayExchange{})},
+			Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dir, ""), Core: state, Clock: btime.NewClockState(false, time.UTC), Storage: &storage.Storage{}, Symbols: &catalog.Catalog{}, Markets: exg.MarketsOf(&mixedReplayExchange{})},
 
-			Catalog: &data.DataSourceCatalog{},
+			Catalog: &datasource.DataSourceCatalog{},
 		},
 		BacktestPreflight: ValidateBacktestRunSpec,
 		InspectBacktest:   InspectBacktestRunSpec,

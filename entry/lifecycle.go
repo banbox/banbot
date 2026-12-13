@@ -12,14 +12,14 @@ import (
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
-func openRobotLifecycle(snapshot *config.Snapshot, account execution.AccountKey) *lifecycle.Journal {
-	if snapshot == nil || snapshot.View() == nil || snapshot.DataDir == "" || robotLifecycleOff() {
+func openRobotLifecycle(snapshot *config.Spec, account execution.AccountKey) *lifecycle.Journal {
+	if snapshot == nil || snapshot.View() == nil || snapshot.DataDir() == "" || robotLifecycleOff() {
 		return nil
 	}
 	cfg := snapshot.View()
 	identity, _ := json.Marshal([]string{cfg.Name, cfg.Env, account.VenueSessionIdentity, account.Account, account.SettlementDomain})
 	name := fmt.Sprintf("%x.json", sha256.Sum256(identity))
-	dir := filepath.Join(snapshot.DataDir, "execution", "robot-lifecycle")
+	dir := filepath.Join(snapshot.DataDir(), "execution", "robot-lifecycle")
 	if os.MkdirAll(dir, 0700) != nil {
 		return nil
 	}

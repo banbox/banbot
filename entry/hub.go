@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -31,30 +32,30 @@ func RunHub(args *config.CmdArgs) *errs.Error { return runHubWith(args, "", nil)
 
 // publicHubSnapshot deliberately does not inherit account credentials or
 // arbitrary SDK options from hub YAML. Private clients are request-owned.
-func publicHubSnapshot(snapshot *config.Snapshot) (*config.Snapshot, error) {
+func publicHubSnapshot(snapshot *config.Spec) (*config.Spec, error) {
 	if snapshot == nil || snapshot.View() == nil {
 		return nil, errors.New("hub: configuration is required")
 	}
-	public := snapshot.Clone()
-	cfg := public.View()
+	cfg := snapshot.View()
 	if cfg.Env != core.RunEnvProd && cfg.Env != core.RunEnvDryRun {
 		return nil, errors.New("hub: only prod and dry_run environments are supported; backtests execute in process")
 	}
 	if len(cfg.Markets) == 0 {
 		return nil, errors.New("hub: `markets` is required")
 	}
-	cfg.Accounts = nil
-	cfg.Venues = nil
-	for _, market := range cfg.Markets {
-		if market != nil {
-			market.Options = nil
+	return snapshot.Derive(func(public *config.Config) {
+		public.Accounts = nil
+		public.Venues = nil
+		for _, market := range public.Markets {
+			if market != nil {
+				market.Options = nil
+			}
 		}
-	}
-	cfg.RunPolicy = nil
-	return public, nil
+		public.Policies = nil
+	}), nil
 }
 
-func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupFunc) (result *errs.Error) {
+func runHubWith(args *config.CmdArgs, socket string, startup dataspider.SpiderStartupFunc) (result *errs.Error) {
 	session, original, err := openExplicitEntrySession(args, "hub")
 	if err != nil {
 		return err
@@ -70,10 +71,10 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 		return err
 	}
 	defer func() { rt.Shutdown() }()
-	runtimeFactory := data.SpiderRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
+	runtimeFactory := dataspider.SpiderRuntimeFactory(func(ctx context.Context, name, market string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return session.identityRuntime(ctx, rt, snapshot, name, market)
 	})
-	root := filepath.Join(snapshot.DataDir, "execution")
+	root := filepath.Join(snapshot.DataDir(), "execution")
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
@@ -81,7 +82,7 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 		socket = filepath.Join(root, "hub.sock")
 	}
 	var leaseDir string
-	if configured, _ := session.runSpec.Config().Execution["sender_lease_dir"].(string); configured != "" {
+	if configured, _ := session.runSpec.View().Execution["sender_lease_dir"].(string); configured != "" {
 		var pathErr error
 		leaseDir, pathErr = session.runSpec.ResolvePath("execution.sender_lease_dir")
 		if pathErr != nil {
@@ -133,7 +134,7 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 	if addr == "" {
 		addr = "127.0.0.1:6789"
 	}
-	hubStartup := func(ctx context.Context, spider *data.LiveSpider) error {
+	hubStartup := func(ctx context.Context, spider *dataspider.LiveSpider) error {
 		if startup != nil {
 			if err := startup(ctx, spider); err != nil {
 				return err
@@ -141,5 +142,5 @@ func runHubWith(args *config.CmdArgs, socket string, startup data.SpiderStartupF
 		}
 		return feeds.start(ctx, spider, private)
 	}
-	return data.RunLiveSpider(rt.Context(), addr, rt.DataDeps(), runtimeFactory, hubStartup)
+	return dataspider.RunLiveSpider(rt.Context(), addr, rt.DataDeps(), runtimeFactory, hubStartup)
 }

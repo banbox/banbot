@@ -1,0 +1,79 @@
+package source
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/banbox/banbot/orm"
+)
+
+func TestSubscriptionDefaultProjectionSurvivesUnion(t *testing.T) {
+	catalog := NewDataSourceCatalog()
+	src := newStubRegistrySource("contract_macro")
+	src.info.Binding.Fields = []orm.SeriesField{{Name: "value", Type: "float"}, {Name: "label", Type: "string"}, {Name: "flag", Type: "bool"}}
+	if err := catalog.RegisterDataSource(src); err != nil {
+		t.Fatal(err)
+	}
+	exs := &orm.Instrument{ID: 7, Symbol: "CPI"}
+	for _, subs := range [][]Subscription{
+		{{Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"label"}}, {Source: src.info.Name, Ins: exs, TimeFrame: "1d", WarmupNum: 9}},
+		{{Source: src.info.Name, Ins: exs, TimeFrame: "1d", WarmupNum: 9}, {Source: src.info.Name, Ins: exs, TimeFrame: "1d", Fields: []string{"label"}}},
+	} {
+		got, err := catalog.NormalizeSubscriptions(subs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].WarmupNum != 9 || !fieldsContain(got[0].Fields, []string{"value", "label", "flag"}) {
+			t.Fatalf("default projection was narrowed: %+v", got)
+		}
+		if !reflect.DeepEqual(got[0].SeriesFields, []string{"value"}) {
+			t.Fatalf("numeric view changed: %v", got[0].SeriesFields)
+		}
+	}
+}
+
+func TestSubscriptionRejectsInvalidFrequencyWithoutPanic(t *testing.T) {
+	catalog := NewDataSourceCatalog()
+	exs := &orm.Instrument{ID: 7}
+	for _, tf := range []string{"", "nonsense", "0h", "-1h", "9999999999999999999999h", "9223372036854775807h"} {
+		t.Run(tf, func(t *testing.T) {
+			if _, err := catalog.NormalizeSubscriptions([]Subscription{{Ins: exs, TimeFrame: tf}}); err == nil {
+				t.Fatal("accepted invalid frequency")
+			}
+		})
+	}
+	for _, sub := range []Subscription{
+		{Ins: exs, TimeFrame: "1h", Frequency: "tick"},
+		{Ins: exs, TimeFrame: "1h", Frequency: orm.FrequencyEvent},
+		{Ins: exs, TimeFrame: "event"},
+		{Ins: exs, TimeFrame: "1h", WarmupNum: -1},
+		{Ins: exs, TimeFrame: "1h", WarmupNum: int(^uint(0) >> 1)},
+		{Ins: exs, TimeFrame: "1h", Projection: orm.ProjectionSelected},
+		{Ins: exs, TimeFrame: "1h", Projection: "unknown"},
+	} {
+		if _, err := catalog.NormalizeSubscriptions([]Subscription{sub}); err == nil {
+			t.Fatalf("accepted invalid subscription: %+v", sub)
+		}
+	}
+}
+
+func TestSubscriptionExplicitProjectionAndCatalogTimeFrame(t *testing.T) {
+	catalog := NewDataSourceCatalog()
+	src := newStubRegistrySource("contract_all")
+	src.info.Binding.Fields = []orm.SeriesField{{Name: "value", Type: "float"}, {Name: "label", Type: "string"}}
+	if err := catalog.RegisterDataSource(src); err != nil {
+		t.Fatal(err)
+	}
+	sub := Subscription{Source: src.info.Name, Ins: &orm.Instrument{ID: 7}, TimeFrame: "1d", Projection: orm.ProjectionAll}
+	got, err := catalog.NormalizeSubscriptions([]Subscription{sub})
+	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0].Fields, []string{"value", "label"}) {
+		t.Fatalf("all projection: %+v %v", got, err)
+	}
+	if _, err := catalog.NormalizeSubscriptions(got); err != nil {
+		t.Fatalf("normalized plan is not reusable: %v", err)
+	}
+	sub.TimeFrame = "1h"
+	if _, err := catalog.NormalizeSubscriptions([]Subscription{sub}); err == nil {
+		t.Fatal("accepted source timeframe mismatch")
+	}
+}

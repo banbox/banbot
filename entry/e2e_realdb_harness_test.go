@@ -38,8 +38,8 @@ import (
 // plus `venues.<id>.market_snapshot`) -> instrument master and calendars read from the database -> bars read from
 // the database -> feeder -> strategy -> order manager -> ledger -> report files in OutPath.
 //
-// Nothing is mocked below the entry: the seeding uses the production writers (orm.Catalog.SyncVenue for the
-// instrument master, orm.CalendarStore for calendars, Queries.InsertSeries for bars, Queries.SaveAdjFactors,
+// Nothing is mocked below the entry: the seeding uses the production writers (catalog.Catalog.SyncVenue for the
+// instrument master, calendarstore.CalendarStore for calendars, Queries.InsertSeries for bars, Queries.SaveAdjFactors,
 // Queries.SaveCorpActions ...) and, on QuestDB, waits until the written rows are visible before the run
 // (AGENTS.md: a WAL table is write-then-read-async).
 //

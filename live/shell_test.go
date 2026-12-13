@@ -10,16 +10,16 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banexg/errs"
-
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
 type testRuntimeLifecycle struct {
@@ -58,10 +58,10 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Trading = biz.NewTradingState()
 	}
 	if deps.Config == nil {
-		deps.Config = config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
+		deps.Config = config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
 	}
 	if deps.Accounts == nil {
-		deps.Accounts = rtenv.NewAccountBook(config.CloneAccountConfigsForRuntime(deps.Config.View().Accounts))
+		deps.Accounts = rtenv.NewAccountBook(deps.Config.View().Accounts)
 	}
 	if deps.Accounts.Len() == 0 {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
@@ -181,12 +181,12 @@ func TestLiveShellExplicitRuntimeRejectsIncompleteWebAPIDeps(t *testing.T) {
 		BaseCurrency: "USDT",
 		APIServer:    &config.APIServerConfig{Enable: true},
 	}
-	snapshot := config.NewSnapshotWithDirs(cfg, t.TempDir(), "")
+	snapshot := config.NewSpecWithDirs(cfg, t.TempDir(), "")
 	trader := newLiveShellForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: snapshot},
 	})
 	// The starter receives the shell's runtime dependencies and its refusal is returned unchanged.
-	var got *config.Snapshot
+	var got *config.Spec
 	err = trader.StartWebAPI(func(_ ShellLifecycle, deps *biz.RuntimeDeps) (SeriesPublisher, *errs.Error) {
 		got = deps.Config
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime api requires core")
@@ -247,7 +247,7 @@ func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 
 func TestLiveShellRuntimeDepsRetainOneSymbolState(t *testing.T) {
 	symbols := ormCatalog.NewCatalog()
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	callbacks := runtimeDepsCallbackTracker{}
 	trader := newLiveShellForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{Symbols: symbols},

@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
@@ -21,9 +21,9 @@ import (
 	"go.uber.org/zap"
 )
 
-func timeSeriesUsesHub(spec *config.RunSpec, accounts []string) bool {
+func timeSeriesUsesHub(spec *config.Spec, accounts []string) bool {
 	for _, account := range accounts {
-		provider, _ := accountExecutionFields(spec.Config(), account)["live_provider"].(string)
+		provider, _ := accountExecutionFields(spec.View(), account)["live_provider"].(string)
 		if provider == "" || provider == "banexg" || provider == "hub" {
 			return true
 		}
@@ -31,7 +31,7 @@ func timeSeriesUsesHub(spec *config.RunSpec, accounts []string) bool {
 	return false
 }
 
-func robotTSHubBridge(snapshot *config.Snapshot, binding FactorLiveBinding, client *execution.HubClient) (*biz.HubOrderBridgeConfig, error) {
+func robotTSHubBridge(snapshot *config.Spec, binding FactorLiveBinding, client *execution.HubClient) (*biz.HubOrderBridgeConfig, error) {
 	if snapshot == nil || client == nil || binding.Legacy == nil || binding.Legacy.Bridge == nil {
 		return nil, errors.New("time-series execution: Hub client and explicit strategy bridge required")
 	}
@@ -41,7 +41,7 @@ func robotTSHubBridge(snapshot *config.Snapshot, binding FactorLiveBinding, clie
 	}
 	slices.Sort(strategies)
 	identity := fmt.Sprintf("%s/%s/%s/%q", binding.Account.VenueSessionIdentity, binding.Account.Account, binding.Account.SettlementDomain, strategies)
-	path := filepath.Join(snapshot.DataDir, "execution", "robots", fmt.Sprintf("ts-%x.json", sha256.Sum256([]byte(identity))))
+	path := filepath.Join(snapshot.DataDir(), "execution", "robots", fmt.Sprintf("ts-%x.json", sha256.Sum256([]byte(identity))))
 	return &biz.HubOrderBridgeConfig{Client: client, Account: binding.Account, Bridge: *binding.Legacy.Bridge, Refused: binding.refused, WriterID: fmt.Sprintf("ts-%x", sha256.Sum256([]byte(path))), StatePath: path}, nil
 }
 
@@ -55,7 +55,7 @@ func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
 }
 
 // runTimeSeriesHubAccount runs one Hub-owned time-series robot: assemble the launch, start it, run the loop.
-func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, client *execution.HubClient, startup live.ShellStartupFunc) (result error) {
+func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, client *execution.HubClient, startup live.ShellStartupFunc) (result error) {
 	journal := openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	robot, err := s.timeSeriesHubRobot(ctx, snapshot, c, &binding, client, journal, startup)
@@ -80,7 +80,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 // timeSeriesHubRobot assembles the launch of a Hub time-series robot: public market data and the Hub order
 // bridge only. The SDK has public capabilities only; private account lifecycle stays behind the Hub socket, so no
 // SharedExecution owner is created.
-func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding, client *execution.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc) (LiveRobot, error) {
+func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding, client *execution.HubClient, journal *lifecycle.Journal, startup live.ShellStartupFunc) (LiveRobot, error) {
 	bridge, err := robotTSHubBridge(snapshot, *binding, client)
 	if err != nil {
 		return LiveRobot{}, err
@@ -93,7 +93,7 @@ func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot 
 	if err != nil {
 		return LiveRobot{}, err
 	}
-	sourceOptions, err := factorSourcePlanOptions(s.runSpec.Config().Data)
+	sourceOptions, err := factorSourcePlanOptions(s.runSpec.View().Data)
 	if err != nil {
 		return LiveRobot{}, err
 	}
@@ -106,7 +106,7 @@ func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot 
 
 // installTimeSeriesData starts the market data of a started time-series robot: the live provider, its
 // subscription installation and the maintenance jobs. The caller stops and joins the installation.
-func installTimeSeriesData(launcher *Launcher, handle *LiveHandle, binding *FactorLiveBinding) (*data.SubscriptionInstallation, error) {
+func installTimeSeriesData(launcher *Launcher, handle *LiveHandle, binding *FactorLiveBinding) (*datalive.SubscriptionInstallation, error) {
 	rt := handle.Runtime
 	// NewFactorLiveProvider returns *errs.Error: assigning it to the function's
 	// error variable would turn a nil pointer into a non-nil error and end the
@@ -124,7 +124,7 @@ func installTimeSeriesData(launcher *Launcher, handle *LiveHandle, binding *Fact
 }
 
 // waitTimeSeriesHub ends with the context, the runtime or the market data subscription of a Hub robot.
-func waitTimeSeriesHub(ctx context.Context, rt *runtimepkg.Runtime, installation *data.SubscriptionInstallation, account string) error {
+func waitTimeSeriesHub(ctx context.Context, rt *runtimepkg.Runtime, installation *datalive.SubscriptionInstallation, account string) error {
 	select {
 	case <-ctx.Done():
 	case <-rt.Context().Done():

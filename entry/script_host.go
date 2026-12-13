@@ -96,10 +96,10 @@ func scriptReadProviders(asOfMS int64) script.Providers {
 // the script environment. Returns a plain error (no typed nil).
 func startScriptHost(trader *live.LiveShell) error {
 	deps := trader.RuntimeDependencies()
-	if deps == nil || deps.Config == nil || deps.Config.DataDir == "" {
+	if deps == nil || deps.Config == nil || deps.Config.DataDir() == "" {
 		return nil // not runtime-bound (legacy path): scripts stay disabled
 	}
-	sh, err := installScriptHost(deps.Config.DataDir)
+	sh, err := installScriptHost(deps.Config.DataDir())
 	if err != nil || sh == nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func (h scriptFilterHost) Program(name string) (*script.Program, bool) {
 	return p, p != nil
 }
 
-func (h scriptFilterHost) Providers(deps *goods.RuntimeDeps, timeMS int64) script.Providers {
+func (h scriptFilterHost) Providers(deps *goods.FilterContext, timeMS int64) script.Providers {
 	return scriptReadProviders(timeMS)
 }
 
@@ -176,7 +176,7 @@ func installScriptPreAuth(sh *scriptShared, deps *biz.RuntimeDeps, host *stratjs
 	defer scriptPreAuthMu.Unlock()
 	g := sh.preauth
 	if g == nil {
-		dir, err := filepath.Abs(filepath.Join(cfg.DataDir, "scripts"))
+		dir, err := filepath.Abs(filepath.Join(cfg.DataDir(), "scripts"))
 		if err != nil {
 			return err
 		}

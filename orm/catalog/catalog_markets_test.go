@@ -475,7 +475,7 @@ func TestCatalogResolveConfigSymbols(t *testing.T) {
 
 	cfg := newConfig()
 	cfg.Pairs = []string{"BTC", "ETH/USDT", "BTC/USDT:USDT", "SOL"}
-	cfg.RunPolicy = []*config.RunPolicyConfig{
+	cfg.Policies = []*config.RunPolicyConfig{
 		{Name: "on_spot", Markets: []string{"spot"}, Pairs: []string{"BTC", "ETH", "BTC/USDT"},
 			PairParams: map[string]map[string]float64{"ETH": {"len": 7}, "BTC/USDC": {"len": 9}}},
 		{Name: "everywhere", Pairs: []string{"ETH", "BTC/USDC"}, PairParams: map[string]map[string]float64{"SOL": {"len": 3}}},
@@ -489,22 +489,22 @@ func TestCatalogResolveConfigSymbols(t *testing.T) {
 	if want := []string{"BTC/USDT:USDT", "BTC/USDT", "ETH/USDT", "SOL/USDT:USDT"}; !slices.Equal(cfg.Pairs, want) {
 		t.Fatalf("pairs = %v, want %v", cfg.Pairs, want)
 	}
-	spotPolicy := cfg.RunPolicy[0]
+	spotPolicy := cfg.Policies[0]
 	if want := []string{"BTC/USDT", "ETH/USDT"}; !slices.Equal(spotPolicy.Pairs, want) {
 		t.Fatalf("policy pairs in its own market = %v, want %v", spotPolicy.Pairs, want)
 	}
 	if want := map[string]map[string]float64{"ETH/USDT": {"len": 7}, "BTC/USDC": {"len": 9}}; !reflect.DeepEqual(spotPolicy.PairParams, want) {
 		t.Fatalf("policy pair_params = %v, want %v", spotPolicy.PairParams, want)
 	}
-	all := cfg.RunPolicy[1]
+	all := cfg.Policies[1]
 	if want := []string{"ETH/USDT:USDT", "ETH/USDT", "BTC/USDC"}; !slices.Equal(all.Pairs, want) {
 		t.Fatalf("policy pairs over every market = %v, want %v", all.Pairs, want)
 	}
 	if want := map[string]map[string]float64{"SOL/USDT:USDT": {"len": 3}}; !reflect.DeepEqual(all.PairParams, want) {
 		t.Fatalf("pair_params over every market = %v, want %v", all.PairParams, want)
 	}
-	if len(cfg.RunPolicy[3].Pairs) != 0 || cfg.RunPolicy[3].PairParams != nil {
-		t.Fatalf("a policy without names was changed: %+v", cfg.RunPolicy[3])
+	if len(cfg.Policies[3].Pairs) != 0 || cfg.Policies[3].PairParams != nil {
+		t.Fatalf("a policy without names was changed: %+v", cfg.Policies[3])
 	}
 	// resolving twice changes nothing
 	before := slices.Clone(cfg.Pairs)
@@ -521,13 +521,13 @@ func TestCatalogResolveConfigSymbols(t *testing.T) {
 		t.Fatalf("unknown pair = %v", err)
 	}
 	bad = newConfig()
-	bad.RunPolicy = []*config.RunPolicyConfig{{Name: "p1", Markets: []string{"spot"}, Pairs: []string{"SOL"}}}
+	bad.Policies = []*config.RunPolicyConfig{{Name: "p1", Markets: []string{"spot"}, Pairs: []string{"SOL"}}}
 	if err := c.ResolveConfigSymbols(bad); err == nil || err.Code != core.ErrInvalidSymbol ||
 		!strings.Contains(err.Short(), "run_policy p1: ") || !strings.Contains(err.Short(), "SOL is not an instrument of market spot") {
 		t.Fatalf("policy pair outside the policy's market = %v", err)
 	}
 	bad = newConfig()
-	bad.RunPolicy = []*config.RunPolicyConfig{{Name: "p2", Markets: []string{"perp"}, PairParams: map[string]map[string]float64{"BTC/USDC": {"len": 1}}}}
+	bad.Policies = []*config.RunPolicyConfig{{Name: "p2", Markets: []string{"perp"}, PairParams: map[string]map[string]float64{"BTC/USDC": {"len": 1}}}}
 	if err := c.ResolveConfigSymbols(bad); err == nil || err.Code != core.ErrInvalidSymbol ||
 		!strings.Contains(err.Short(), "run_policy p2 pair_params: ") || !strings.Contains(err.Short(), "BTC/USDC is not an instrument of market perp") {
 		t.Fatalf("pair_params key outside the policy's market = %v", err)

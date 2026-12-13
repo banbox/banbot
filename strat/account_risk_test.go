@@ -5,15 +5,15 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
-
 	ta "github.com/banbox/banta"
 	"go.uber.org/zap/zapcore"
 )
@@ -109,7 +109,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 	defer emptyCore.Close()
 	emptyCore.SetMode(core.ModeBacktest)
 	emptyClock := btime.NewClockState(true, nil)
-	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(&config.Config{}, ""), Symbols: catalog.NewCatalog()})
+	emptyState := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(&config.Config{}, ""), Symbols: catalog.NewCatalog()})
 	zeroJob := &StratJob{Strat: &TradeStrat{
 		runtimeExplicit: true,
 		Spec: Spec{
@@ -134,7 +134,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		WalletAmounts: map[string]float64{"USDT": 10000},
 		Accounts:      map[string]*config.AccountConfig{"default": {}},
 	}
-	stateWithWallet := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(cfgWithWallet, ""), Symbols: catalog.NewCatalog()})
+	stateWithWallet := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(cfgWithWallet, ""), Symbols: catalog.NewCatalog()})
 	job := &StratJob{
 		Strat: &TradeStrat{
 			runtimeConfig:   cfgWithWallet,
@@ -158,7 +158,7 @@ func TestStratJobAccountAPIsFallbackAndDrawdown(t *testing.T) {
 		StakeAmount: 350,
 		Accounts:    map[string]*config.AccountConfig{"default": {}},
 	}
-	stateStake := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSnapshot(cfgStakeOnly, ""), Symbols: catalog.NewCatalog()})
+	stateStake := NewStateWithEnv(&rtenv.Env{Core: emptyCore, Clock: emptyClock, Config: config.WrapSpec(cfgStakeOnly, ""), Symbols: catalog.NewCatalog()})
 	stakeJob := &StratJob{
 		Strat: &TradeStrat{
 			runtimeConfig:   cfgStakeOnly,
@@ -275,7 +275,7 @@ func newRiskSizingTestJob(t *testing.T, market string, cfg *config.Config, equit
 		}
 	}
 
-	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSnapshot(cfg, ""), Symbols: symbols})
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: clock, Config: config.WrapSpec(cfg, ""), Symbols: symbols})
 	metrics := &AccountMetrics{Equity: equity, Available: equity, Valid: true}
 	owner := new(int)
 	if bindErr := state.BindAccountMetrics(owner, "default", func(string) AccountMetrics {

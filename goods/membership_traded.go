@@ -39,7 +39,7 @@ type TradedFilter struct {
 }
 
 func init() {
-	RegisterFilter(TradedFilterName, func(base BaseFilter) IFilter {
+	RegisterFilter(TradedFilterName, func(base BaseFilter) Filter {
 		return &TradedFilter{BaseFilter: base}
 	})
 }
@@ -53,10 +53,6 @@ func (f *TradedFilter) Validate() *errs.Error {
 		return errs.NewMsg(core.ErrBadConfig, "%s: bad timeframe %q", f.Name, f.Timeframe)
 	}
 	return nil
-}
-
-func (f *TradedFilter) Filter(pairs []string, timeMS int64) ([]string, *errs.Error) {
-	return nil, errNeedRuntime(f.Name)
 }
 
 // lastBar is the latest bar of an instrument before the evaluation time.
@@ -85,9 +81,9 @@ func tradedLastSession(pairs []string, bars map[string]lastBar) []string {
 	return res
 }
 
-func (f *TradedFilter) FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error) {
+func (f *TradedFilter) Apply(deps *FilterContext, pairs []string, timeMS int64) ([]string, *errs.Error) {
 	if deps == nil {
-		return nil, errNeedRuntime(f.Name)
+		return nil, errNoContext(f.Name)
 	}
 	if err := f.Validate(); err != nil {
 		return nil, err

@@ -15,15 +15,15 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPNativeResearchResources(t *testing.T) {
-	s := newTestDevServer(t.TempDir())
+	s := newTestDevServerWith(t.TempDir(), func(d *DevDeps) { d.BacktestPreflight = func(*config.Spec) error { return nil } })
 	defer s.Stop()
-	s.backtestPreflight = func(*config.RunSpec) error { return nil }
 	r := s.MCPRegistry()
 	result := callMCP(t, r, mcp.Run, "submit_backtest", map[string]any{
 		"idempotency_key": "resource", "configs": map[string]string{"@config.yml": webFactorConfig},
@@ -31,7 +31,7 @@ func TestMCPNativeResearchResources(t *testing.T) {
 	if result.Error != nil {
 		t.Fatal(result.Error)
 	}
-	trialsDir := filepath.Join(s.DataDir(), optimizeMode, "run-fixture", optimizeResultsDir)
+	trialsDir := filepath.Join(s.DataDir(), common.OptimizeMode, "run-fixture", common.OptimizeResultsDir)
 	if err := os.MkdirAll(trialsDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -42,13 +42,13 @@ func TestMCPNativeResearchResources(t *testing.T) {
 	if openErr != nil {
 		t.Fatal(openErr)
 	}
-	optTask, addErr := q.AddTask(t.Context(), ormu.AddTaskParams{Path: "run-fixture", Mode: optimizeMode, Status: ormu.BtStatusDone})
+	optTask, addErr := q.AddTask(t.Context(), ormu.AddTaskParams{Path: "run-fixture", Mode: common.OptimizeMode, Status: ormu.BtStatusDone})
 	conn.Close()
 	if addErr != nil {
 		t.Fatal(addErr)
 	}
-	trialsURI := fmt.Sprintf("%s%d/trials", mcpOptimizeResourceBase, optTask.ID)
-	taskResult := callMCP(t, r, mcp.Read, "get_task", mcpTaskArgs{TaskID: optTask.ID})
+	trialsURI := fmt.Sprintf("%s%d/trials", common.McpOptimizeResourceBase, optTask.ID)
+	taskResult := callMCP(t, r, mcp.Read, "get_task", common.McpTaskArgs{TaskID: optTask.ID})
 	if taskResult.Error != nil || !strings.Contains(fmt.Sprint(taskResult.Data.(map[string]any)["artifacts"]), trialsURI) {
 		t.Fatalf("optimization artifact link: %+v", taskResult)
 	}
@@ -83,13 +83,13 @@ func TestMCPNativeResearchResources(t *testing.T) {
 		t.Fatalf("prompt: %v, %v", prompt, err)
 	}
 	for _, uri := range []string{"banbot://knowledge/v1/cn/factor", "banbot://config/v1/schema",
-		fmt.Sprintf("%s%d/config", mcpBacktestResourceBase, *result.Source.TaskID)} {
+		fmt.Sprintf("%s%d/config", common.McpBacktestResourceBase, *result.Source.TaskID)} {
 		read, err := session.ReadResource(ctx, &protocol.ReadResourceParams{URI: uri})
 		if err != nil || len(read.Contents) != 1 || read.Contents[0].Text == "" || read.Contents[0].URI != uri {
 			t.Fatalf("read %s: %v, %v", uri, read, err)
 		}
 	}
-	_, err = session.ReadResource(ctx, &protocol.ReadResourceParams{URI: mcpBacktestResourceBase + "299/config"})
+	_, err = session.ReadResource(ctx, &protocol.ReadResourceParams{URI: common.McpBacktestResourceBase + "299/config"})
 	var rpcErr *jsonrpc.Error
 	var failure mcp.Result
 	if !errors.As(err, &rpcErr) || json.Unmarshal(rpcErr.Data, &failure) != nil ||
@@ -97,7 +97,7 @@ func TestMCPNativeResearchResources(t *testing.T) {
 		t.Fatalf("unknown task resource: %v", err)
 	}
 	_, err = session.ReadResource(ctx, &protocol.ReadResourceParams{
-		URI: fmt.Sprintf("%s%d/trials", mcpOptimizeResourceBase, *result.Source.TaskID),
+		URI: fmt.Sprintf("%s%d/trials", common.McpOptimizeResourceBase, *result.Source.TaskID),
 	})
 	if !errors.As(err, &rpcErr) || json.Unmarshal(rpcErr.Data, &failure) != nil ||
 		failure.Error == nil || failure.Error.Code != mcp.CodeNotFound {
@@ -106,7 +106,7 @@ func TestMCPNativeResearchResources(t *testing.T) {
 	for _, path := range []string{"../1/config", "%2e%2e/config", "1%2f../config", "1/config?other=2", "file:///etc/passwd"} {
 		uri := path
 		if !strings.HasPrefix(uri, "file:") {
-			uri = mcpBacktestResourceBase + uri
+			uri = common.McpBacktestResourceBase + uri
 		}
 		if _, err := session.ReadResource(ctx, &protocol.ReadResourceParams{URI: uri}); err == nil {
 			t.Errorf("accepted invalid report URI %q", uri)

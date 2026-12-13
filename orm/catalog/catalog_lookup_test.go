@@ -121,7 +121,7 @@ func TestCatalogResolveNamesAndConfigSymbolsSameSymbol(t *testing.T) {
 	cfg := &config.Config{
 		Markets: map[string]*config.MarketConfig{"a": {Venue: "brokera"}, "b": {Venue: "brokerb"}},
 		Pairs:   []string{"b@AAA", "BBB", "AAA"},
-		RunPolicy: []*config.RunPolicyConfig{
+		Policies: []*config.RunPolicyConfig{
 			{Name: "only_b", Markets: []string{"b"}, Pairs: []string{"AAA"}, PairParams: map[string]map[string]float64{"AAA": {"len": 5}}},
 		},
 	}
@@ -131,7 +131,7 @@ func TestCatalogResolveNamesAndConfigSymbolsSameSymbol(t *testing.T) {
 	if want := []string{"b@AAA", "BBB", "a@AAA"}; !slices.Equal(cfg.Pairs, want) {
 		t.Fatalf("pairs = %v, want %v", cfg.Pairs, want)
 	}
-	policy := cfg.RunPolicy[0]
+	policy := cfg.Policies[0]
 	if want := []string{"b@AAA"}; !slices.Equal(policy.Pairs, want) {
 		t.Fatalf("policy pairs = %v, want %v", policy.Pairs, want)
 	}

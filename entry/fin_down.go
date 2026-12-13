@@ -10,9 +10,9 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datafund "github.com/banbox/banbot/data/fundamentals"
 	"github.com/banbox/banbot/goods"
-	"github.com/banbox/banbot/orm/fin"
+	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
@@ -42,23 +42,23 @@ func newFinDownCommand() *cobra.Command {
 	bindCommonFlags(args, options, command.Flags(), true)
 	bindPairs(args, command.Flags())
 	flags := command.Flags()
-	flags.StringVar(&statements, "statements", "", "comma-separated statements: "+strings.Join(fin.FinStatements(), ", ")+" (default all)")
+	flags.StringVar(&statements, "statements", "", "comma-separated statements: "+strings.Join(ormFin.FinStatements(), ", ")+" (default all)")
 	flags.StringVar(&since, "since", "", "earliest fiscal period end to request for symbols never synced (default: all the source has)")
 	flags.BoolVar(&force, "force", false, "request again even when the last sync is recent")
 	return command
 }
 
 // finDownOptions turns the flags of fin-down into download options.
-func finDownOptions(statements, since string, force bool, location *time.Location, nowMS int64) (data.FinDownOptions, *errs.Error) {
-	opts := data.FinDownOptions{Force: force, NowMS: nowMS}
+func finDownOptions(statements, since string, force bool, location *time.Location, nowMS int64) (datafund.FinDownOptions, *errs.Error) {
+	opts := datafund.FinDownOptions{Force: force, NowMS: nowMS}
 	for _, name := range strings.Split(statements, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
 		}
 		name = strings.TrimPrefix(name, "fin_")
-		if !fin.IsFinStatement(name) {
-			return opts, errs.NewMsg(core.ErrBadConfig, "unknown statement %q, use %s", name, strings.Join(fin.FinStatements(), ", "))
+		if !ormFin.IsFinStatement(name) {
+			return opts, errs.NewMsg(core.ErrBadConfig, "unknown statement %q, use %s", name, strings.Join(ormFin.FinStatements(), ", "))
 		}
 		opts.Statements = append(opts.Statements, name)
 	}
@@ -87,7 +87,7 @@ func runFinDown(ctx context.Context, args *config.CmdArgs, statements, since str
 		return err
 	}
 	defer func() { rt.Shutdown() }()
-	pairs, err := goods.RefreshPairList(&goods.RuntimeDeps{
+	pairs, err := goods.RefreshPairList(&goods.FilterContext{
 		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: snapshot},
 	}, rt.Clock.TimeMS())
 	if err != nil {
@@ -100,7 +100,7 @@ func runFinDown(ctx context.Context, args *config.CmdArgs, statements, since str
 	if ctx == nil {
 		ctx = rt.Context()
 	}
-	report, err := data.DownFundamentals(ctx, rt.DataDeps(), instruments, opts)
+	report, err := datafund.DownFundamentals(ctx, rt.DataDeps(), instruments, opts)
 	if report != nil {
 		_, _ = fmt.Fprint(out, report.String())
 	}

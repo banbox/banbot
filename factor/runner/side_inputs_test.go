@@ -343,7 +343,7 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 	}
 }
 
-// The TestRealDB* tests run the production fundamentals access of the factor engine (OrmFin over *orm.Queries)
+// The TestRealDB* tests run the production fundamentals access of the factor engine (OrmFin over *ormStorage.Queries)
 // against real servers through the production schema path:
 //
 //	BANBOT_TEST_INTEGRATION=1 BANBOT_TEST_QDB_URL=... BANBOT_TEST_PG_URL=... go test -count=1 -run TestRealDB ./factor/runner/

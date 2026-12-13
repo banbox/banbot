@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -12,7 +14,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/refdata"
-	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -33,13 +34,13 @@ func refCatalog(t *testing.T, sids map[string]int32) *ormCatalog.Catalog {
 }
 
 // refDeps are back-test dependencies whose reference data is pinned in memory.
-func refDeps(catalog *ormCatalog.Catalog, refs *RefData) *RuntimeDeps {
-	return &RuntimeDeps{
-		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Config: config.WrapSnapshot(&config.Config{}, "")},
+func refDeps(catalog *ormCatalog.Catalog, refs *RefData) *FilterContext {
+	return &FilterContext{
+		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Config: config.WrapSpec(&config.Config{}, "")},
 		Refs: refs}
 }
 
-func newTestFilter[T IFilter](t *testing.T, name string, items map[string]interface{}) T {
+func newTestFilter[T Filter](t *testing.T, name string, items map[string]interface{}) T {
 	t.Helper()
 	flt, err := CreateFilter(&config.CommonPairFilter{Name: name, Items: items}, true)
 	if err != nil {
@@ -49,7 +50,7 @@ func newTestFilter[T IFilter](t *testing.T, name string, items map[string]interf
 }
 
 // produced runs a producer and returns its symbols.
-func produced(p Producer, deps *RuntimeDeps, timeMS int64) ([]string, *errs.Error) {
+func produced(p Producer, deps *FilterContext, timeMS int64) ([]string, *errs.Error) {
 	prod, err := p.Produce(deps, timeMS)
 	if err != nil {
 		return nil, err
@@ -95,12 +96,12 @@ func TestMembershipFilterIndexMembersAsOf(t *testing.T) {
 	all := []string{"D.SH", "C.SH", "B.SH", "A.SH"}
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"include": []string{testIndex}})
 
-	got, err := flt.FilterRuntime(deps, all, 9*refDay)
+	got, err := flt.Apply(deps, all, 9*refDay)
 	wantPairs(t, "before the index history", got, err)
 	// the day before the change: the instrument added at day 50 is absent, the removed one still present
-	got, err = flt.FilterRuntime(deps, all, 50*refDay-1)
+	got, err = flt.Apply(deps, all, 50*refDay-1)
 	wantPairs(t, "members before the change", got, err, "C.SH", "A.SH")
-	got, err = flt.FilterRuntime(deps, all, 50*refDay)
+	got, err = flt.Apply(deps, all, 50*refDay)
 	wantPairs(t, "members at the change", got, err, "B.SH", "A.SH")
 	// the input is not modified and keeps its order
 	if !slices.Equal(all, []string{"D.SH", "C.SH", "B.SH", "A.SH"}) {
@@ -116,19 +117,19 @@ func TestMembershipFilterExcludesFlagsAsOf(t *testing.T) {
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
 		"exclude": []string{refdata.GroupRiskWarning, refdata.GroupSuspended}})
 
-	got, err := flt.FilterRuntime(deps, all, 30*refDay-1)
+	got, err := flt.Apply(deps, all, 30*refDay-1)
 	wantPairs(t, "before the risk warning", got, err, "A.SH", "B.SH", "C.SH", "D.SH")
-	got, err = flt.FilterRuntime(deps, all, 30*refDay)
+	got, err = flt.Apply(deps, all, 30*refDay)
 	wantPairs(t, "under risk warning", got, err, "B.SH", "C.SH", "D.SH")
-	got, err = flt.FilterRuntime(deps, all, 60*refDay)
+	got, err = flt.Apply(deps, all, 60*refDay)
 	wantPairs(t, "risk warning lifted", got, err, "A.SH", "B.SH", "C.SH", "D.SH")
-	got, err = flt.FilterRuntime(deps, all, 71*refDay)
+	got, err = flt.Apply(deps, all, 71*refDay)
 	wantPairs(t, "suspended", got, err, "A.SH", "C.SH", "D.SH")
 
 	// include and exclude together: index members that are not under risk warning
 	both := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
 		"include": []string{testIndex}, "exclude": []string{refdata.GroupRiskWarning}})
-	got, err = both.FilterRuntime(deps, all, 45*refDay)
+	got, err = both.Apply(deps, all, 45*refDay)
 	wantPairs(t, "index without risk warning", got, err, "C.SH")
 }
 
@@ -140,13 +141,13 @@ func TestMembershipFilterSectorPrefixAndGroups(t *testing.T) {
 	prefix := refdata.SectorPrefix("SW2021")
 
 	classified := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"include": []string{prefix}})
-	got, err := classified.FilterRuntime(deps, all, 20*refDay)
+	got, err := classified.Apply(deps, all, 20*refDay)
 	wantPairs(t, "instruments with a sector", got, err, "A.SH", "B.SH")
 
 	noBank := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"exclude": []string{testBank}})
-	got, err = noBank.FilterRuntime(deps, all, 40*refDay-1)
+	got, err = noBank.Apply(deps, all, 40*refDay-1)
 	wantPairs(t, "banks dropped before the reclassification", got, err, "B.SH", "C.SH", "D.SH")
-	got, err = noBank.FilterRuntime(deps, all, 40*refDay)
+	got, err = noBank.Apply(deps, all, 40*refDay)
 	wantPairs(t, "banks dropped after the reclassification", got, err, "C.SH", "D.SH")
 }
 
@@ -158,17 +159,17 @@ func TestMembershipFilterUnknownGroup(t *testing.T) {
 	ghost := refdata.FlagGroup("ghost")
 
 	strict := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"exclude": []string{ghost}})
-	if _, err := strict.FilterRuntime(deps, all, 20*refDay); err == nil || err.Code != core.ErrBadConfig ||
+	if _, err := strict.Apply(deps, all, 20*refDay); err == nil || err.Code != core.ErrBadConfig ||
 		!strings.Contains(err.Short(), ghost+" has no stored rows") {
 		t.Fatalf("group without rows = %v, want a config error naming it", err)
 	}
 	if _, err := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
-		"include": []string{"sector:NONE:"}}).FilterRuntime(deps, all, 20*refDay); err == nil {
+		"include": []string{"sector:NONE:"}}).Apply(deps, all, 20*refDay); err == nil {
 		t.Fatal("a prefix without any stored group must be an error")
 	}
 	lenient := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
 		"exclude": []string{ghost}, "unknown_group": "ignore"})
-	got, err := lenient.FilterRuntime(deps, all, 20*refDay)
+	got, err := lenient.Apply(deps, all, 20*refDay)
 	wantPairs(t, "ignored unknown group", got, err, "A.SH", "B.SH")
 }
 
@@ -182,20 +183,20 @@ func TestMembershipFilterUsesTheEvaluationTime(t *testing.T) {
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"include": []string{testIndex}})
 
 	// the wall clock is decades after the test data: a filter reading "now" would return A and B
-	got, err := flt.FilterRuntime(deps, all, 20*refDay)
+	got, err := flt.Apply(deps, all, 20*refDay)
 	wantPairs(t, "historical refresh", got, err, "A.SH", "C.SH")
 
-	if _, err = flt.FilterRuntime(deps, all, 0); err == nil || err.Code != core.ErrRunTime {
+	if _, err = flt.Apply(deps, all, 0); err == nil || err.Code != core.ErrRunTime {
 		t.Fatalf("refresh without a time = %v, want an error", err)
 	}
 	// without a refresh time the back-test clock is the evaluation time
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(55 * refDay)
 	deps.Clock = clock
-	got, err = flt.FilterRuntime(deps, all, 0)
+	got, err = flt.Apply(deps, all, 0)
 	wantPairs(t, "back-test clock", got, err, "A.SH", "B.SH")
 	// an explicit refresh time wins over the clock
-	got, err = flt.FilterRuntime(deps, all, 20*refDay)
+	got, err = flt.Apply(deps, all, 20*refDay)
 	wantPairs(t, "refresh time over clock", got, err, "A.SH", "C.SH")
 }
 
@@ -218,7 +219,7 @@ func TestMembershipFilterConfigErrors(t *testing.T) {
 	}
 	// a filter that needs runtime state says so on the dependency-free entry points
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"include": []string{testIndex}})
-	if _, err := flt.Filter(nil, 1); err == nil {
+	if _, err := flt.Apply(nil, nil, 1); err == nil {
 		t.Fatal("Filter without runtime dependencies must fail")
 	}
 	if _, err := flt.Produce(nil, 1); err == nil {
@@ -264,8 +265,8 @@ func TestMembershipFilterProducesTheUniverse(t *testing.T) {
 		{Group: group, Sid: 999_999, StartMS: 10 * refDay},              // unknown to this runtime
 		{Group: refdata.GroupRiskWarning, Sid: sid("AAPL"), StartMS: 60 * refDay},
 	}))
-	deps := &RuntimeDeps{
-		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(&config.Config{}, "")},
+	deps := &FilterContext{
+		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSpec(&config.Config{}, "")},
 		Refs: refs}
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
 		"include": []string{group}, "exclude": []string{refdata.GroupRiskWarning}})
@@ -296,7 +297,7 @@ func TestMembershipFilterProducesTheUniverse(t *testing.T) {
 	}
 
 	// the filter chain reaches the filter per market, and instruments of every market resolve in their own
-	chain := []IFilter{newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"include": []string{group}})}
+	chain := []Filter{newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{"include": []string{group}})}
 	got, err = FilterPairs(chain, deps, []string{"TSLA", "MSFT", "BTC/USDT:USDT", "AAPL"}, 20*refDay)
 	wantPairs(t, "chain over two markets", got, err, "BTC/USDT:USDT", "MSFT", "AAPL")
 }
@@ -317,7 +318,7 @@ func TestTradedLastSession(t *testing.T) {
 		t.Fatal("a bad timeframe must be a config error")
 	}
 	flt := newTestFilter[*TradedFilter](t, TradedFilterName, map[string]interface{}{"timeframe": "1d"})
-	if _, err := flt.FilterRuntime(refDeps(refCatalog(t, testSids), nil), []string{"A.SH"}, refDay); err == nil || err.Code != core.ErrExgNotInit {
+	if _, err := flt.Apply(refDeps(refCatalog(t, testSids), nil), []string{"A.SH"}, refDay); err == nil || err.Code != core.ErrExgNotInit {
 		t.Fatalf("traded filter without a venue = %v", err)
 	}
 }

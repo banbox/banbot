@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -33,8 +33,8 @@ type processTrackingScheduler struct {
 func TestRuntimeOwnsIndependentDataSourceCatalogs(t *testing.T) {
 	process := NewProcess()
 	defer process.Close()
-	catalogA := data.NewDataSourceCatalog()
-	catalogB := data.NewDataSourceCatalog()
+	catalogA := datasource.NewDataSourceCatalog()
+	catalogB := datasource.NewDataSourceCatalog()
 	first, err := process.NewRuntime(Options{Catalog: catalogA})
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 	source := &config.Config{
 		Env: core.RunEnvProd,
 		Accounts: map[string]*config.AccountConfig{
-			"live": {StakePctAmt: 73},
+			"live": {StakeRate: 1},
 		},
 	}
 	rt, err := process.NewRuntime(Options{Config: source, Env: core.RunEnvProd, Markets: bareMarkets("test", banexg.MarketSpot)})
@@ -97,8 +97,8 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close()
-	if rt.Accounts.Get("live") == nil || rt.Accounts.Get("live").StakePctAmt != 73 {
-		t.Fatalf("runtime account state = %#v, want preserved StakePctAmt", rt.Accounts.Map())
+	if rt.Accounts.Get("live") == nil {
+		t.Fatalf("runtime account state = %#v, want the configured account", rt.Accounts.Map())
 	}
 	deps := rt.BizDeps()
 	if deps.Accounts != rt.Accounts {
@@ -112,8 +112,8 @@ func TestRuntimeSharesOwnedAccountExecutionStateWithTrader(t *testing.T) {
 	if traderDeps == nil || traderDeps.Accounts.Get("live") != rt.Accounts.Get("live") {
 		t.Fatal("Trader did not retain the Runtime-owned account execution state")
 	}
-	rt.Accounts.Get("live").StakePctAmt = 11
-	if got := traderDeps.Accounts.Get("live").StakePctAmt; got != 11 {
+	rt.Accounts.SetStakePctAmt("live", 11)
+	if got := traderDeps.Accounts.StakePctAmt("live"); got != 11 {
 		t.Fatalf("Trader account state = %v, want shared value 11", got)
 	}
 }
@@ -138,7 +138,7 @@ func TestRuntimeBizDepsProjectsAllRuntimeOwners(t *testing.T) {
 	defer process.Close()
 	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})
 	markets := exg.MarketsOf(exchange)
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	rt, err := process.NewRuntime(Options{
 		Config:  &config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}},
@@ -497,8 +497,8 @@ func TestRuntimeAllocatorUsesCanonicalDatabaseIdentityNotRecoveryRoot(t *testing
 	if first.Symbols.NextSID() != 1 || second.Symbols.NextSID() != 2 {
 		t.Fatal("same database did not share SID allocation across recovery roots")
 	}
-	if first.Config.DataDir != firstDir || second.Config.DataDir != secondDir || first.Config.DataDir == second.Config.DataDir {
-		t.Fatalf("recovery roots were not kept per runtime: %q/%q", first.Config.DataDir, second.Config.DataDir)
+	if first.Config.DataDir() != firstDir || second.Config.DataDir() != secondDir || first.Config.DataDir() == second.Config.DataDir() {
+		t.Fatalf("recovery roots were not kept per runtime: %q/%q", first.Config.DataDir(), second.Config.DataDir())
 	}
 }
 
@@ -658,16 +658,16 @@ func TestRuntimeSnapshotUsesExplicitDirectories(t *testing.T) {
 	}
 	t.Cleanup(rt.Close)
 
-	if rt.Config.DataDir != "/runtime/data" || rt.Config.StrategyDir != "/runtime/strategy" {
-		t.Fatalf("runtime snapshot directories = %q/%q", rt.Config.DataDir, rt.Config.StrategyDir)
+	if rt.Config.DataDir() != "/runtime/data" || rt.Config.StrategyDir() != "/runtime/strategy" {
+		t.Fatalf("runtime snapshot directories = %q/%q", rt.Config.DataDir(), rt.Config.StrategyDir())
 	}
 	if rt.Config.View().ConcurNum != 4 || rt.Config.View().Pairs[0] != "CFG/USDT" {
 		t.Fatalf("runtime snapshot lost config values: %#v", rt.Config.View())
 	}
 
 	config.DataDir = "/changed/data"
-	if rt.Config.DataDir != "/runtime/data" || rt.Config.StrategyDir != "/runtime/strategy" {
-		t.Fatalf("runtime snapshot changed with legacy directory: %q/%q", rt.Config.DataDir, rt.Config.StrategyDir)
+	if rt.Config.DataDir() != "/runtime/data" || rt.Config.StrategyDir() != "/runtime/strategy" {
+		t.Fatalf("runtime snapshot changed with legacy directory: %q/%q", rt.Config.DataDir(), rt.Config.StrategyDir())
 	}
 
 	withoutConfig, err := NewProcess().NewRuntime(Options{DataDir: "/runtime/without-config"})
@@ -675,7 +675,7 @@ func TestRuntimeSnapshotUsesExplicitDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(withoutConfig.Close)
-	if withoutConfig.Config == nil || withoutConfig.Config.DataDir != "/runtime/without-config" {
+	if withoutConfig.Config == nil || withoutConfig.Config.DataDir() != "/runtime/without-config" {
 		t.Fatalf("runtime without config lost explicit data directory: %#v", withoutConfig.Config)
 	}
 
@@ -684,7 +684,7 @@ func TestRuntimeSnapshotUsesExplicitDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(withoutDirs.Close)
-	if withoutDirs.Config == nil || withoutDirs.Config.DataDir != "" || withoutDirs.Config.StrategyDir != "" {
+	if withoutDirs.Config == nil || withoutDirs.Config.DataDir() != "" || withoutDirs.Config.StrategyDir() != "" {
 		t.Fatalf("runtime without explicit directories read legacy state: %#v", withoutDirs.Config)
 	}
 }
