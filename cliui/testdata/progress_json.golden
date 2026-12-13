@@ -1,0 +1,3 @@
+{"schema_version":1,"ts":1700000000000,"phase":"init","done":250,"total":1000,"pct":0.25,"message":"init 25.0%"}
+{"schema_version":1,"ts":1700000000350,"phase":"listMs","done":500,"total":1000,"pct":0.5,"message":"listMs 50.0%"}
+{"schema_version":1,"ts":1700000000351,"phase":"run","done":1000,"total":1000,"pct":1,"message":"run 100.0%"}

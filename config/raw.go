@@ -53,7 +53,9 @@ func (r *Raw) Origins() map[string]FieldOrigin {
 // LoadRaw reads and merges the configuration sources named by args (default files, --config files, inline
 // ConfigData) without validating them as a whole. Layer-level problems (duplicate keys, removed keys, malformed
 // advanced sections) are already errors here.
-func LoadRaw(args *LoadOptions, showLog bool) (*Raw, *errs.Error) { return loadRaw(args, showLog, false) }
+func LoadRaw(args *LoadOptions, showLog bool) (*Raw, *errs.Error) {
+	return loadRaw(args, showLog, false)
+}
 
 func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 	if args == nil {
@@ -67,7 +69,7 @@ func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 	var paths []string
 	if !input.NoDefault {
 		if dir == "" {
-			return nil, errs.NewMsg(core.ErrBadConfig, "-datadir or env BanDataDir is required")
+			return nil, errs.New(core.ErrBadConfig, NewIssue(CodeDataDirRequired, "", "-datadir or env BanDataDir is required"))
 		}
 		for _, name := range []string{"config.yml", "config.local.yml"} {
 			path := filepath.Join(dir, name)
@@ -143,14 +145,14 @@ func configDocument(raw []byte) error {
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("configuration must contain one YAML document")
+		return invalidf("configuration must contain one YAML document")
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Tag == "!!null" {
 		return nil
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode {
-		return fmt.Errorf("configuration root must be a mapping")
+		return invalidf("configuration root must be a mapping")
 	}
 	// Node decoding retains syntax; map decoding additionally rejects duplicates.
 	var values map[string]any
@@ -166,15 +168,15 @@ func configDocument(raw []byte) error {
 			"mode", "chunks", "maxrecords", "maxpending", "decisioninterval", "decisiondelayms",
 			"latencyms", "expiryms", "labelwaitms", "snapshot", "factor", "combo", "manifest",
 			"strategyid", "accountid", "initialnav", "accountinitialnav", "prices", "fundingsource":
-			return fmt.Errorf("%s is not a configuration key at the root; factor settings belong in run_policy[] or execution", key)
+			return NewIssue(CodeUnknownKey, key, "%s is not a configuration key at the root; factor settings belong in run_policy[] or execution", key)
 		}
 	}
 	if version := nodeValue(root, "config_version"); version != nil {
 		if version.Kind != yaml.ScalarNode || version.Tag != "!!int" || (version.Value != "1" && version.Value != "2") {
-			return fmt.Errorf("config_version must be the integer 1 or 2")
+			return invalidf("config_version must be the integer 1 or 2")
 		}
 	} else if _, exists := values["config_version"]; exists {
-		return fmt.Errorf("config_version must be an explicit root scalar, not a YAML merge")
+		return invalidf("config_version must be an explicit root scalar, not a YAML merge")
 	}
 	return nil
 }
@@ -210,10 +212,13 @@ func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Er
 	declaredAccounts, aliasedAccounts := make(map[string]bool), make(map[string]bool)
 	for i, raw := range raws {
 		if strings.EqualFold(filepath.Ext(paths[i]), ".json") {
-			return nil, errs.NewMsg(core.ErrBadConfig, "%s: configuration must use YAML", paths[i])
+			return nil, errs.New(core.ErrBadConfig, NewIssue(CodeConfigNotYAML, "", "%s: configuration must use YAML", filepath.Base(paths[i])))
 		}
 		if err := configDocument(raw); err != nil {
-			return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
+			if len(IssuesOf(err)) > 0 {
+				return nil, errs.New(core.ErrBadConfig, layerIssue(err, paths[i]))
+			}
+			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
 		section, err := extractLLMSection(raw)
 		if err != nil {
@@ -223,7 +228,7 @@ func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Er
 		var layer map[string]any
 		expanded := os.ExpandEnv(string(raw))
 		if err := yaml.Unmarshal([]byte(expanded), &layer); err != nil {
-			return nil, errs.New(core.ErrBadConfig, err)
+			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
 		var envPaths map[string]bool
 		if expanded != string(raw) {
@@ -239,14 +244,14 @@ func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Er
 		}
 		aliases, err := normalizeConfigLayer(layer, configVersionIsV2(raw))
 		if err != nil {
-			return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
+			return nil, errs.New(core.ErrBadConfig, layerIssue(err, paths[i]))
 		}
 		for _, name := range aliases {
 			aliasedAccounts[name] = true
 		}
 		if err := validateLayerSections(layer); err != nil {
 			if !lenient {
-				return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
+				return nil, errs.New(core.ErrBadConfig, layerIssue(err, paths[i]))
 			}
 			warnings = append(warnings, paths[i]+": "+err.Error())
 		}
@@ -255,7 +260,7 @@ func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Er
 	}
 	for name := range aliasedAccounts {
 		if !declaredAccounts[name] {
-			return nil, errs.NewMsg(core.ErrBadConfig, "execution.accounts.%s refers to an unknown account", name)
+			return nil, errs.New(core.ErrBadConfig, NewIssue(CodeAccountUnknown, "execution.accounts."+name, "execution.accounts.%s refers to an unknown account", name))
 		}
 	}
 	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: warnings}, nil
@@ -491,23 +496,25 @@ func (r *Raw) decode() (*Config, *errs.Error) {
 		}
 		return ""
 	}
-	var unknown []string
+	var unknown []Issue
 	collectUnknownKeys(reflect.TypeFor[Config](), root, "", where, &unknown)
 	if r.lenient {
-		r.warnings = append(r.warnings, unknown...)
+		for _, issue := range unknown {
+			r.warnings = append(r.warnings, issue.Message)
+		}
 	} else if len(unknown) > 0 {
-		return nil, errs.New(core.ErrBadConfig, fmt.Errorf("%s", strings.Join(unknown, "; ")))
+		return nil, errs.New(core.ErrBadConfig, &IssueList{Issues: unknown})
 	}
 	delete(root, "run_policy")
 	if err := decodeInto(root, cfg); err != nil {
-		return nil, errs.New(core.ErrBadConfig, err)
+		return nil, errs.New(core.ErrBadConfig, decodeIssues(err))
 	}
 	if policies, ok := r.fields["run_policy"].([]any); ok {
 		cfg.Policies = make([]*RunPolicyConfig, 0, len(policies))
 		for _, value := range policies {
 			policy, err := decodePolicy(value.(map[string]any))
 			if err != nil {
-				return nil, errs.New(core.ErrBadConfig, err)
+				return nil, errs.New(core.ErrBadConfig, decodeIssues(err))
 			}
 			cfg.Policies = append(cfg.Policies, policy)
 		}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -158,7 +159,7 @@ func (c *Config) validateSections() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.AccountExecution)) {
 		if c.Accounts[name] == nil {
-			return fmt.Errorf("account execution override %q refers to an unknown account", name)
+			return NewIssue(CodeAccountUnknown, "accounts."+name, "account execution override %q refers to an unknown account", name)
 		}
 		if err := validateAdvanced("accounts."+name, c.AccountExecution[name]); err != nil {
 			return err
@@ -174,11 +175,11 @@ func (c *Config) validatePolicies() error {
 	ids := make(map[string]bool)
 	for i, policy := range c.Policies {
 		if policy == nil || strings.TrimSpace(policy.Name) == "" {
-			return fmt.Errorf("run_policy[%d] requires a strategy name", i)
+			return NewIssue(CodePolicyNameRequired, fmt.Sprintf("run_policy[%d].name", i), "run_policy[%d] requires a strategy name", i)
 		}
 		engine := policy.EngineKind()
 		if engine != EngineTimeSeries && engine != EngineFactor {
-			return fmt.Errorf("run_policy[%d]: unsupported engine %q", i, policy.Engine)
+			return NewIssue(CodePolicyEngine, fmt.Sprintf("run_policy[%d].engine", i), "run_policy[%d]: unsupported engine %q", i, policy.Engine)
 		}
 		if err := validateAdvanced(fmt.Sprintf("run_policy[%d]", i), policy.Factor); err != nil {
 			return err
@@ -186,24 +187,27 @@ func (c *Config) validatePolicies() error {
 		if policy.ExplicitEngine {
 			for _, key := range policyEngineKeys {
 				if _, exists := policy.More[key]; exists {
-					return fmt.Errorf("run_policy[%d].More.%s conflicts with an engine field", i, key)
+					return NewIssue(CodePolicyKeyConflict, fmt.Sprintf("run_policy[%d].%s", i, key), "run_policy[%d].More.%s conflicts with an engine field", i, key)
 				}
 			}
 		}
 		if engine != EngineFactor && policy.Factor != nil {
-			return fmt.Errorf("run_policy[%d]: factor overrides require engine: factor", i)
+			return NewIssue(CodePolicyFactorOverride, fmt.Sprintf("run_policy[%d].engine", i), "run_policy[%d]: factor overrides require engine: factor", i)
 		}
 		if policy.StrategyID != "" {
 			if ids[policy.StrategyID] {
-				return fmt.Errorf("duplicate strategy id %q", policy.StrategyID)
+				return NewIssue(CodeStrategyIDDuplicate, fmt.Sprintf("run_policy[%d].id", i), "duplicate strategy id %q", policy.StrategyID)
 			}
 			ids[policy.StrategyID] = true
 		}
 		if w := policy.CapitalWeight; w != nil && (math.IsNaN(*w) || math.IsInf(*w, 0) || *w < 0 || *w > 1) {
-			return fmt.Errorf("run_policy[%d].capital_weight must be finite and between 0 and 1", i)
+			return NewIssue(CodeCapitalWeightInvalid, fmt.Sprintf("run_policy[%d].capital_weight", i), "run_policy[%d].capital_weight must be finite and between 0 and 1", i)
 		}
 		accounts, err := c.PolicyAccounts(policy)
 		if err != nil {
+			if issue := (*Issue)(nil); errors.As(err, &issue) {
+				return NewIssue(issue.Code, fmt.Sprintf("run_policy[%d].account", i), "run_policy[%d]: %s", i, issue.Message)
+			}
 			return fmt.Errorf("run_policy[%d]: %w", i, err)
 		}
 		for _, account := range accounts {
@@ -222,7 +226,7 @@ func (c *Config) validatePolicies() error {
 		for _, policy := range policies {
 			if policy.CapitalWeight == nil {
 				if len(policies) > 1 {
-					return fmt.Errorf("account %q: all participating strategies require explicit capital_weight", account)
+					return NewIssue(CodeCapitalWeightMissing, "run_policy.capital_weight", "account %q: all participating strategies require explicit capital_weight", account)
 				}
 				sum.Add(sum, big.NewRat(1, 1)) // One budgeted strategy defaults to the available capital.
 			} else {
@@ -231,7 +235,7 @@ func (c *Config) validatePolicies() error {
 			}
 		}
 		if sum.Cmp(big.NewRat(1, 1)) > 0 {
-			return fmt.Errorf("account %q: capital_weight sum exceeds 1", account)
+			return NewIssue(CodeCapitalWeightSum, "run_policy.capital_weight", "account %q: capital_weight sum exceeds 1", account)
 		}
 	}
 	return nil
@@ -243,7 +247,7 @@ func (c *Config) PolicyAccounts(policy *RunPolicyConfig) ([]string, error) {
 	if policy.Account != "" {
 		account := c.Accounts[policy.Account]
 		if account == nil || account.NoTrade {
-			return nil, fmt.Errorf("account %q is missing or not tradable", policy.Account)
+			return nil, NewIssue(CodeAccountNotTradable, "accounts."+policy.Account, "account %q is missing or not tradable", policy.Account)
 		}
 		return []string{policy.Account}, nil
 	}

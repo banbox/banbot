@@ -28,7 +28,7 @@ func (c *Config) normalizeRuntime(record func(path string)) *errs.Error {
 		return err
 	}
 	if err := c.normalizeMarginModes(); err != nil {
-		return errs.NewMsg(core.ErrBadConfig, "%s", err.Error())
+		return errs.New(core.ErrBadConfig, err)
 	}
 	c.StratPerf.Validate()
 	c.SpiderAddr = strings.ReplaceAll(c.SpiderAddr, "host.docker.internal", "127.0.0.1")
@@ -51,7 +51,7 @@ func (c *Config) NormalizeRunPolicies() *errs.Error {
 		}
 		policy.Roll = strings.ToLower(strings.TrimSpace(policy.Roll))
 		if policy.Roll != "" && !slices.Contains(RollPolicies, policy.Roll) {
-			return errs.NewMsg(core.ErrBadConfig, "run_policy %s: roll %q is unknown, expected one of: %s", policy.Name, policy.Roll, strings.Join(RollPolicies, ", "))
+			return errs.New(core.ErrBadConfig, NewIssue(CodePolicyRollUnknown, "run_policy."+policy.Name+".roll", "run_policy %s: roll %q is unknown, expected one of: %s", policy.Name, policy.Roll, strings.Join(RollPolicies, ", ")))
 		}
 		if policy.Params == nil {
 			policy.Params = make(map[string]float64)

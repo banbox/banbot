@@ -41,13 +41,13 @@ func (o *BacktestOptions) Bind(fs *pflag.FlagSet) {
 	fs.StringVar(&o.Mode, "mode", "", "override factor execution.mode: weights or events (default: YAML mode, then events)")
 }
 
-func (o *BacktestOptions) Validate() error { return nil }
+func (o *BacktestOptions) Validate() error { return o.ProgressFlag.Validate() }
 
 // Run is the typed run the flags describe.
 func (o *BacktestOptions) Run() entry.RunOptions {
 	return entry.RunOptions{
 		Process: cmdkit.Build(&o.Common, &o.TimeRangeFlags, &o.StakeFlags, &o.PairFlags, &o.BTStrictFlag),
-		Out:     o.Out, Progress: o.Prefix, Separate: o.Separate, OrderLifecycle: o.OrderLifecycle,
+		Out:     o.Out, Progress: o.Prefix, ProgressJSON: o.JSON(), ProgressFD: o.FD, Separate: o.Separate, OrderLifecycle: o.OrderLifecycle,
 	}
 }
 

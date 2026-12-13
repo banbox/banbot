@@ -25,18 +25,20 @@ Available Commands:
   tool        run maintenance and analysis tools
   trade       trade time-series and factor strategies from run_policy
   validate    compile a standalone YAML expression spec
-  version     show the application and UI versions
+  version     show the application version and the compiled-in schema versions
   web         run the Web UI
 
 Flags:
-  -h, --help      help for banbot
-  -v, --version   version for banbot
+      --error-format string   failure output: text, or json (one {schema_version, code, message} line on stderr and a classified exit status) (default "text")
+  -h, --help                  help for banbot
+  -v, --version               version for banbot
 
 Use "banbot [command] --help" for more information about a command.
 
 ## banbot
 use="banbot" short="Banbot quantitative trading and data tools" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
+  --error-format short="" type=string default="text" hidden=false noopt="" usage="failure output: text, or json (one {schema_version, code, message} line on stderr and a classified exit status)"
   --help short="h" type=bool default="false" hidden=false noopt="true" usage="help for banbot"
   --version short="v" type=bool default="false" hidden=false noopt="true" usage="version for banbot"
 ## banbot backtest
@@ -58,7 +60,9 @@ args=ok,no,no,no
   --order-lifecycle short="" type=bool default="false" hidden=false noopt="true" usage="write order-lifecycle.jsonl next to a time-series backtest report"
   --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
-  --prg short="" type=string default="" hidden=false noopt="" usage="prefix for progress output"
+  --prg short="" type=string default="" hidden=false noopt="" usage="prefix for text progress lines (`<prefix>: <fraction>`)"
+  --progress-fd short="" type=int default="1" hidden=false noopt="" usage="file descriptor the progress lines are written to (1 = stdout, 2 = stderr, or an inherited pipe)"
+  --progress-format short="" type=string default="text" hidden=false noopt="" usage="progress output format: text (needs --prg) or json (JSON lines {schema_version, ts, phase, done, total, pct, message})"
   --separate short="" type=bool default="false" hidden=false noopt="true" usage="backtest each policy separately"
   --stake-amount short="" type=float64 default="0" hidden=false noopt="" usage="override stake_amount in config"
   --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
@@ -1050,6 +1054,7 @@ args=ok,no,no,no
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --skip-strategy-names short="" type=bool default="false" hidden=false noopt="true" usage="do not require the strategies to be compiled into this binary"
 ## banbot trade
 use="trade" short="trade time-series and factor strategies from run_policy" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -1077,7 +1082,7 @@ args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --spec short="" type=string default="" hidden=false noopt="" usage="standalone YAML expressions mapping"
 ## banbot version
-use="version" short="show the application and UI versions" aliases=[] hidden=false runnable=true
+use="version" short="show the application version and the compiled-in schema versions" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot web

@@ -1,0 +1,17 @@
+.arch string
+.bt_feature_level float64
+.build.module string
+.build.vcs_modified bool
+.build.vcs_revision string
+.build.vcs_time string
+.exec_schema float64
+.go_version string
+.migrations.postgres.latest float64
+.migrations.postgres.versions array
+.migrations.questdb.latest float64
+.migrations.questdb.versions array
+.os string
+.schema_version float64
+.ui_version string
+.version string
+.wire_version float64

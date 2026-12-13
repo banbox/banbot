@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
@@ -612,7 +612,7 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 		keepOutput = true
 		return nil
 	}
-	_, err = runExplicitBackTestOnce(session, snapshot, outPath, opts.Progress, orderLifecycle)
+	_, err = runExplicitBackTestOnce(session, snapshot, outPath, opts.progressSink(), orderLifecycle)
 	if err == nil {
 		keepOutput = true
 	}
@@ -636,7 +636,7 @@ func writeDesensitizedBacktestConfig(outDir string, cfg *config.Config) *errs.Er
 	return nil
 }
 
-func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Spec, outDir, prgOut string, orderLifecycle bool) (string, *errs.Error) {
+func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Spec, outDir string, progress cliui.FnTaskPrg, orderLifecycle bool) (string, *errs.Error) {
 	var result string
 	err := session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
 		logger, logErr := session.configureRuntimeLogger(rt.Notifications)
@@ -652,16 +652,8 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Spe
 		if profileErr := session.commandLauncher(CommandBacktest).StartProfiles(); profileErr != nil {
 			return profileErr
 		}
-		if prgOut != "" {
-			lastSave := btime.UTCStamp()
-			b.PBar.AddTrigger("", func(_ string, rate float64) {
-				cur := btime.UTCStamp()
-				if cur-lastSave < 200 && rate < 1 {
-					return
-				}
-				lastSave = cur
-				fmt.Printf("%s: %v\n", prgOut, rate)
-			})
+		if progress != nil {
+			b.PBar.AddTrigger("", progress)
 		}
 		var runErr *errs.Error
 		result, runErr = executeBackTest(b.OutDir, func() *errs.Error { return b.RunContext(session.ctx) })

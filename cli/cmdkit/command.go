@@ -67,7 +67,7 @@ func runWith[O Options](cmd *cobra.Command, opts O, run func(ctx context.Context
 		rt.Base().root = entry.RootFrom(cmd.Context())
 	}
 	if err := opts.Validate(); err != nil {
-		return err
+		return &UsageError{Err: err}
 	}
 	return run(cmd.Context(), opts)
 }

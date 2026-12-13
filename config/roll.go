@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -83,14 +82,14 @@ func (r *RollConfig) CloseRetries() int {
 func (r *RollConfig) Normalize(path string) error {
 	r.Rule = strings.ToLower(strings.TrimSpace(r.Rule))
 	if r.Rule != "" && !slices.Contains(RollKinds, r.Rule) {
-		return fmt.Errorf("%s.rule: unknown roll rule %q, expected one of: %s", path, r.Rule, strings.Join(RollKinds, ", "))
+		return invalidf("%s.rule: unknown roll rule %q, expected one of: %s", path, r.Rule, strings.Join(RollKinds, ", "))
 	}
 	r.OnCloseFail = strings.ToLower(strings.TrimSpace(r.OnCloseFail))
 	if r.OnCloseFail != "" && !slices.Contains(OnCloseFails, r.OnCloseFail) {
-		return fmt.Errorf("%s.on_close_fail: unknown value %q, expected one of: %s", path, r.OnCloseFail, strings.Join(OnCloseFails, ", "))
+		return invalidf("%s.on_close_fail: unknown value %q, expected one of: %s", path, r.OnCloseFail, strings.Join(OnCloseFails, ", "))
 	}
 	if r.Rank < 0 || r.LeadDays < 0 || r.ExpiryDays < 0 {
-		return fmt.Errorf("%s: rank, lead_days and expiry_days cannot be negative", path)
+		return invalidf("%s: rank, lead_days and expiry_days cannot be negative", path)
 	}
 	return nil
 }
