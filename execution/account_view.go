@@ -116,7 +116,7 @@ func (b *Book) AccountView(marks Marks, fx FXRates) AccountView {
 			continue
 		}
 		row := PositionView{Instrument: id, Currency: bi.SettlementCurrency, BucketsAssumed: p.BucketsAssumed,
-			Long: sideView(bi.Instrument, &p.Long), Short: sideView(bi.Instrument, &p.Short)}
+			Long: buildSideView(bi.Instrument, &p.Long), Short: buildSideView(bi.Instrument, &p.Short)}
 		var mark dnum.Dec
 		ok := false
 		if marks != nil {
@@ -196,7 +196,7 @@ func (b *Book) AccountView(marks Marks, fx FXRates) AccountView {
 	return view
 }
 
-func sideView(inst Instrument, sp *SidePosition) SideView {
+func buildSideView(inst Instrument, sp *SidePosition) SideView {
 	if sp.Total() == 0 {
 		return SideView{Cost: sp.Cost.InexactFloat64()}
 	}
@@ -282,7 +282,7 @@ func SnapshotAccountView(snapshot AccountSnapshot, marks Marks) AccountView {
 			steps = -steps
 		}
 		sp := SidePosition{Today: steps, Cost: lot.CostBasis}
-		*side = sideView(inst, &sp)
+		*side = buildSideView(inst, &sp)
 		side.Sellable, side.Today, side.Yesterday, side.Frozen, side.Locked = 0, 0, 0, 0, 0
 		if marks != nil {
 			if mark, ok := marks.Mark(inst.ID); ok && inst.ValidMark(mark) {

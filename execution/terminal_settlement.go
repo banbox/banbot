@@ -349,7 +349,7 @@ func (b *SharedAccountBorrow) ApplyTerminalSettlement(event TerminalSettlement) 
 	var applied bool
 	err := b.use(func(s *SharedAccount) error {
 		return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {
-			paper, ok := simulatedVenue(s.opts.Adapter)
+			paper, ok := asSimulated(s.opts.Adapter)
 			if !ok {
 				return errors.New("execution: cash terminal instruments require a paper adapter")
 			}

@@ -29,7 +29,7 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 	}
 	applied := false
 	err := b.use(func(s *SharedAccount) error {
-		paper, ok := simulatedVenue(s.opts.Adapter)
+		paper, ok := asSimulated(s.opts.Adapter)
 		if !ok {
 			return errors.New("execution: paper funding requires a simulated account")
 		}

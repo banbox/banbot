@@ -325,7 +325,7 @@ func (b *SharedAccountBorrow) ApplyBookEvent(ev BookEvent) (bool, error) {
 	err := b.use(func(s *SharedAccount) error {
 		return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {
 			commit := func(ctx context.Context) (bool, error) { return s.store.ApplyBookEvent(ctx, ev) }
-			paper, simulated := simulatedVenue(s.opts.Adapter)
+			paper, simulated := asSimulated(s.opts.Adapter)
 			if !simulated {
 				var err error
 				applied, err = commit(ctx)
@@ -375,7 +375,7 @@ func (b *SharedAccountBorrow) applyTerminalBookEvent(ev BookEvent) (bool, error)
 	var inst Instrument
 	var simulated bool
 	err := b.use(func(s *SharedAccount) error {
-		_, simulated = simulatedVenue(s.opts.Adapter)
+		_, simulated = asSimulated(s.opts.Adapter)
 		known, ok := s.store.boundByID(ev.Instrument)
 		if !ok {
 			return fmt.Errorf("%w: %s (BindInstruments first)", ErrUnknownInstrument, ev.Instrument)

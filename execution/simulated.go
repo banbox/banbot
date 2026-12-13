@@ -26,9 +26,9 @@ type SimulatedVenue interface {
 	ApplyFundingWith(ctx context.Context, commit func(ctx context.Context, delta *dnum.Dec) (bool, error)) (bool, error)
 }
 
-// simulatedVenue returns the adapter as a simulated venue when it is exactly a bound paper venue (not a wrapper
+// asSimulated returns the adapter as a simulated venue when it is exactly a bound paper venue (not a wrapper
 // around one, and not a nil pointer).
-func simulatedVenue(a ExecutionAdapter) (SimulatedVenue, bool) {
+func asSimulated(a ExecutionAdapter) (SimulatedVenue, bool) {
 	sv, ok := a.(SimulatedVenue)
 	if !ok {
 		return nil, false

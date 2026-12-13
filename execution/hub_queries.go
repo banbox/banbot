@@ -23,7 +23,7 @@ func (h *Hub) DefaultLimitPrice(ctx context.Context, key AccountKey, instrument 
 				price, err = s.ReadLimitPrice(ctx, provider.DefaultLimitPrice, instrument, side, seconds)
 				return err
 			}
-			if _, paper := simulatedVenue(s.opts.Adapter); !paper {
+			if _, paper := asSimulated(s.opts.Adapter); !paper {
 				return errors.New("execution: owner limit-price provider unavailable")
 			}
 			now := time.Now().UnixMilli()

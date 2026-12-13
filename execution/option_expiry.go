@@ -313,7 +313,7 @@ func (b *SharedAccountBorrow) ApplyOptionExpiry(event OptionExpiry) (bool, error
 	var applied bool
 	err := b.use(func(s *SharedAccount) error {
 		return s.owner.DoLocal(s.owner.Token(), func(ctx context.Context) error {
-			paper, ok := simulatedVenue(s.opts.Adapter)
+			paper, ok := asSimulated(s.opts.Adapter)
 			if !ok {
 				return errors.New("execution: cash options require a paper adapter")
 			}
