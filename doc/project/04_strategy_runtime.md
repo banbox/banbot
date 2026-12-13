@@ -127,7 +127,7 @@
 ### 1. 策略注册与实例化
 1. 工厂注册：`RegisterStrategy` / `AddStratGroup`（`strat/common.go:945-958`），快照用 `snapshotStratFactories`。
 2. 运行期 `State.NewStrategy` / `State.NewStrategyChecked`（`state.go`）：按 `pol.ID()+ToYaml` 缓存；经 `invokeStratFactory` 调用工厂 → `cloneTradeStrat` → `validateDataCallbacks` → 默认值（`MinTfScore=0.75`、`StopLoss`、`RunTimeFrames`、`OdBarMax`）→ 绑定 runtime 依赖（`runtimeConfig/Accounts/Core/Clock/runtimeExplicit`）。找不到策略工厂（包括未激活的 `js:` 策略），或工厂通过 `pol.Require`/`Requiref` 或显式非 `runtime.Error` panic 拒绝参数时，归一为 `*config.BadParamError`（`core.ErrBadConfig`）：`*Checked` 返回 `*errs.Error` 且不写入策略缓存，无后缀 `NewStrategy` 抛出 `*config.BadParamError`。真正的 Go `runtime.Error`（空指针、越界、除零、类型断言失败等）原样向上 panic。
-3. 没有 Runtime 时用 `strat.CheckPolicy(pol)`（`common.go`）校验 policy：在一次性 `State` 上构造策略，把工厂声明的超参定义 `MergeDefsFrom` 到调用方 pol（保证 `HyperParams()` 可用），并在 pol 未设 `RefineTF` 时写入策略默认值。
+3. 没有 Runtime 时用 `engine.CheckPolicy(pol)`（`common.go`）校验 policy：在一次性 `State` 上构造策略，把工厂声明的超参定义 `MergeDefsFrom` 到调用方 pol（保证 `HyperParams()` 可用），并在 pol 未设 `RefineTF` 时写入策略默认值。
 4. `State.CalcPairTfScores`（`goods.go:allAllowTFsForStateChecked`）与 `State.LoadJobs`（`main.go:loadJobs`，含 `PairDup` 专属参数）均调用 `NewStrategyChecked` 向上透传 `core.ErrBadConfig`；`runtimeplan/inspect.go:makeStrategy` 调用 `NewStrategyChecked`，参数约束错误以 `[BadConfig] <msg>` 记入 `Unsupported`（`constructor_panic`），真实 `runtime.Error` 仍由 `recover` 保留原始 `runtime error:` 文本。
 
 ### 脚本策略（`js:<name>`，`script/stratjs/adapter.go`）
@@ -138,7 +138,7 @@
 - **失败保护**：调用失败 → 实盘 `stratjs.Source.ReportFailure`（Registry 连续 N 次自动回滚）；回测中调用失败直接 panic 中止本次回测（不上报、不回滚）；成功 → `ReportSuccess`；`onCheckExit` 失败返回 nil 走默认止损。
 - `DataFields.RawValues()` 提供事件字段 map 的浅拷贝，供脚本 `ctx.bar` 使用。
 
-### 2. 加载 Job（`strat/main.go` `State.LoadJobs` → `loadJobs`）
+### 2. 加载 Job（`strat/engine/main.go` `State.LoadJobs` → `loadJobs`）
 `LoadJobs` 要求非空的 `*State` 与 `*ormo.OrderState`，否则返回错误；`core.State`/`orm.Catalog` 一律取 `State` 绑定的 Env，不再作为参数传入，也没有“指定交易所”参数：品种的场所由其所在市场（`exchangeOf`）决定。
 1. 整体持有 `lockJobsWriteForState`，结束后再回调 `OnShutDown` 与 WS 退订（`main.go:105-120` 附近的 defer），避免回调在锁内执行。
 2. 备份并重建周期映射（`ReplaceTimeFrameState`）并清空撮合周期表（`ReplaceOrderMatchTfs`）；`resetJobsLocked` 将旧 Job 设为禁开。
@@ -185,7 +185,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 1. 同批中早于 T 的 bar 先按旧锚点投递。
 2. 换月事件不再触发 `OnEnvEnd`：持仓处理由订单管理器的换月处理器完成（`05`§5b），顺序为价位换算之后、`EvtContractRoll` 与预热重放之前。
-3. 每个因子点生成一个 `orm.AdjEvent`（`Sid`、`TimeMS`、`Kind`=corp_action/roll、`PrevFactor`/`Factor`、`PriceRatio`=旧/新、`ShareRatio`、`Actions`=该除权时刻的 `corp_action` 行、`PrevSubID`/`SubID`、`Mode`、`LevelRatio`、`Replayed`），交给 `strat.State.ApplyAdjEvent`：
+3. 每个因子点生成一个 `orm.AdjEvent`（`Sid`、`TimeMS`、`Kind`=corp_action/roll、`PrevFactor`/`Factor`、`PriceRatio`=旧/新、`ShareRatio`、`Actions`=该除权时刻的 `corp_action` 行、`PrevSubID`/`SubID`、`Mode`、`LevelRatio`、`Replayed`），交给 `engine.State.ApplyAdjEvent`：
    - 该品种 job 的价位（`StratJob.RescaleLevels`：默认止损/止盈价、`TPMaxs`、未提交的入场/出场请求的限价、触发价、止损止盈价与距离）与该品种未平订单的挂起价位（`ormo.InOutOrder.RescalePriceLevels`：未成交入场的 `Stop`/`InitPrice`/`Enter.Price`、未成交出场价、止损止盈触发状态、阶梯止盈未完成档、追踪止损的激活价与最优价）乘 `LevelRatio`。规则对拆分、分红、换月相同：价位保持与价格序列的相对位置，即乘 旧因子/新因子（2 拆 1 为 0.5，现金分红为 (收盘−每股现金)/收盘，换月为新旧合约价比）；post 下价格空间不动，`LevelRatio`=1。数量、已成交价、资金不动，由执行账本依据同一事件重述。
    - `Replayed` 为真时清空所有 job 中该品种的 DataHub K 线视图（`DataHub.ResetSid`，含其他品种 job 对它的订阅）。
    - 通知 `State.AddAdjEventSub` 注册的观察者；随后调用 feeder 的 `OnAdjEvent`。
@@ -250,9 +250,9 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 1. `beginRuntimeConstruction`（与 `Process.Close` 互斥）→ 校验 `Options`（Hub/Shared/Legacy 组合规则；`validateRuntimeMarkets` 要求每个场所会话的适配器给出非空 id 且与场所 id 一致）。
 2. 确定存储 namespace（`runtimeStorageNamespace`）、SID registry（`initSIDRegistryOwned`，仅在 `Database.SIDRegistryURL` 配置时）、`initSymbolAllocator`（按 namespace 复用 `SIDAllocator`）。
 3. 构造 `core.State`、`btime.ClockState`、`orm.Catalog`（`NewCatalogWithAllocatorForVenue`、`BindStorage`、`BindExSymbolRecoveryDir`；有市场时 `BindMarkets(opts.Markets)`）、`scheduler`（`claimScheduler`）；`core.State.Markets = opts.Markets.Refs()`。未显式给出 `Options.Pairs` 时活动品种取配置 `pairs` 的原始写法，待 `SyncMarkets` 解析后重新发布。
-4. 构造 `Runtime{...}`：`Accounts` 为 `rtenv.NewAccountBook(runtimeAccounts)`（账户配置克隆与其锁），`Strategies: strat.NewState()`、`Batch: strat.NewBatchState()`、`Orders: ormo.NewOrderState()`、`Trading: biz.NewTradingState()`。
+4. 构造 `Runtime{...}`：`Accounts` 为 `rtenv.NewAccountBook(runtimeAccounts)`（账户配置克隆与其锁），`Strategies: engine.NewState()`、`Batch: strat.NewBatchState()`、`Orders: ormo.NewOrderState()`、`Trading: biz.NewTradingState()`。
 5. 可选：围栏执行（`bindLegacyVenues`：按场所会话包装并用 `Markets.Rebind` 换入）；随后 `composeExec` 按选项选出唯一的 `Exec`——无 owner 且无 Hub 为 `localExec`；`AccountOwnerKey`（`accountOwners.Acquire`）与可选共享执行（`acquireSharedAccount` + 风控/报价注册）为 `sharedExec`；`HubOrderBridge`/`HubMarketData` 为 `hubExec`（嵌入式 Hub 的 `embedded` 持有同一个 owner 与借用）。
-6. `biz.BindRuntimeDeps(runtime.BizDeps())`（`biz/trader.go`）：这是 `strat.State` 绑定 Runtime 的 `Env` 与 `Accounts/Orders` 的实际位置，并由 `biz/job_orders.go:30` 绑定订单处理器。
+6. `biz.BindRuntimeDeps(runtime.BizDeps())`（`biz/trader.go`）：这是 `engine.State` 绑定 Runtime 的 `Env` 与 `Accounts/Orders` 的实际位置，并由 `biz/job_orders.go:30` 绑定订单处理器。
 7. 登记到 `p.runtimes` 并注册活动 Process；`Process` 已关闭则回滚。
 
 ### 9-fork. 派生运行时（`runtime/fork.go` `Runtime.Fork`）
@@ -267,7 +267,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 3. 活动品种来自配置时用解析后的 `pairs` 重新 `Core.SetPairs`。
 4. 校验每个准入品种都属于某个市场（`Symbols.SymbolExchange`），并能被该场所解析（`exg.ResolveRuntimePriceSymbol`）。
 
-运行期的品种更新（`strat/pair_update.go` `resolvePairNames`）同样在策略的各个市场内解析名字（`label@symbol` 指定市场），`PairUpdateReq.Add/Remove` 是名字，内部按品种 sid 增删，`PairUpdateHooks.SubWarmPairs` 接收 `map[int32]map[string]int`；运行时的价格、ban、订阅、订单簿等状态同样按 sid（`core.State`、`com.PriceState`、`orm` 的 `Sub1mSymbol(ins)`、`data.Provider.holders`、`SeriesWatcher.jobs`）。订单身份 `InOutOrder.key()` 在 `Sid>0` 时追加 `|sid`，同代码在两个市场的订单互不相同。轮动加入的品种在打分前必须有场所（`requirePairVenues`/`pairScoreVenue`：显式场所、品种所属市场的行情场所或唯一市场），否则返回 `ErrExgNotInit`。
+运行期的品种更新（`strat/engine/pair_update.go` `resolvePairNames`）同样在策略的各个市场内解析名字（`label@symbol` 指定市场），`PairUpdateReq.Add/Remove` 是名字，内部按品种 sid 增删，`PairUpdateHooks.SubWarmPairs` 接收 `map[int32]map[string]int`；运行时的价格、ban、订阅、订单簿等状态同样按 sid（`core.State`、`com.PriceState`、`orm` 的 `Sub1mSymbol(ins)`、`data.Provider.holders`、`SeriesWatcher.jobs`）。订单身份 `InOutOrder.key()` 在 `Sid>0` 时追加 `|sid`，同代码在两个市场的订单互不相同。轮动加入的品种在打分前必须有场所（`requirePairVenues`/`pairScoreVenue`：显式场所、品种所属市场的行情场所或唯一市场），否则返回 `ErrExgNotInit`。
 
 ### 10. 时序实时订阅安装（`runtime/time_series_live.go:14 InstallTimeSeriesLive`）
 1. 前置：`BindFactorLegacyJobs`（`ts_jobs.go`）已绑定 Job 与订阅，且 `Exec.bridge()` 非空。Job 绑定时将 `BindRuntimeState/BindRuntimeMarket` 写入 Job，并把 Job 放入 `Strategies` 的 `jobMap/infoJobMap`。
@@ -277,7 +277,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 ### 11. 数据计划编译（`runtimeplan/inspect.go:42 Inspect`）
 1. `validateRequest` → `NormalizeRunPolicies` → 用 `InitialSymbols` 与时间范围构造 `config.Snapshot`。
-2. 局部 `core.State`（`WithMode(ModeBacktest)`、`WithNetDisable(true)`）、`btime.ClockState`、从 `MarketUniverse` 冻结的 `orm.Catalog`（`NewCatalogForVenue(按标签第一个市场的行情场所)` + `SetInstruments`）；`MarketSymbolV1` 带可选的 `base/quote/settle`（回填到品种字段，参考符号的短名据此按 job 的计价币种解析，非空时计入 universe 哈希）；请求配置须带 `markets` 并通过 `NormalizeMarkets`，`core.State.Markets()` 由配置直接填充；`strat.NewStateWithEnv` 的 Env 不带场所会话。配置中的品种名对应按标签顺序第一个“行情场所与市场类型同冻结 universe 条目一致”的市场下的品种。
+2. 局部 `core.State`（`WithMode(ModeBacktest)`、`WithNetDisable(true)`）、`btime.ClockState`、从 `MarketUniverse` 冻结的 `orm.Catalog`（`NewCatalogForVenue(按标签第一个市场的行情场所)` + `SetInstruments`）；`MarketSymbolV1` 带可选的 `base/quote/settle`（回填到品种字段，参考符号的短名据此按 job 的计价币种解析，非空时计入 universe 哈希）；请求配置须带 `markets` 并通过 `NormalizeMarkets`，`core.State.Markets()` 由配置直接填充；`engine.NewStateWithEnv` 的 Env 不带场所会话。配置中的品种名对应按标签顺序第一个“行情场所与市场类型同冻结 universe 条目一致”的市场下的品种。
 3. `collectSemanticPlan`：对每个 policy 调用 `makeStrategy`（panic 捕获）→ `OnSymbols` → 校验品种与周期 → 对每个 Job 调用 `collectJob`：`NewInspectionJob`（构造时设定 `inspect` 钩子并把 `fin` 固定为 `finNone`；钩子记录被禁止的 `OpenOrder/CloseOrders/UpdateOrders/InitBar` 等调用，只在这些订单类入口与冷路径的参考品种/基本面绑定上被检查，`SetData` 事件路径不含检查分支；真实 Job 的 `inspect` 恒为 nil）→ `OnStartUp`/`OnPairInfos`/`OnDataSubs` → 生成 `RequirementV1`。
 4. `collectFrameworkRequirements` 补充框架级需求（pair 列表等）；`canonicalizePlan` 排序去重；计算三类 SHA256。
 5. 存在 `Unsupported` 时返回 output 与错误。
@@ -295,7 +295,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 - **runtime -> biz**：`Runtime.BizDeps()` 用同一个 `Env` 直接构造 `*biz.RuntimeDeps`；`biz.BindRuntimeDeps` 完成一次性绑定；`NewTrader`、`NewRuntimeNotifications`、`GetOdMgr`。
 - **runtime -> data**：`DataDeps()`（`data.NewRuntimeDeps(r.Env, ...)`）、`LiveProvider`、订阅计划。
 - **live / entry / opt -> runtime**：构造与关闭由调用方负责（`entry` 先关 Process 再释放自建 Storage 与场所会话；`opt` 每轮创建并释放 Runtime；回测的 `biz.RefreshJobs` 调用 `State.LoadJobs`/`State.ExitJobs`/`FinalizePairRotation`）。
-- **runtimeplan <- entry/web**：只读 Inspect；不得依赖其副作用，`Inspect` 只读写自己创建的局部 `core.State`/`ClockState`/`orm.Catalog`/`strat.State`。
+- **runtimeplan <- entry/web**：只读 Inspect；不得依赖其副作用，`Inspect` 只读写自己创建的局部 `core.State`/`ClockState`/`orm.Catalog`/`engine.State`。
 - **进程级内容**：只有静态注册表是进程级的（`RegisterStrategy`/`AddStratGroup`/`RegisterStrategyResolver` 的工厂与解析器），不含运行状态；每个 `State` 创建时取工厂快照。策略实例、Job、Env、订单订阅、版本号与 `core.State` 的周期/撮合状态都按 Runtime 隔离，只能经显式传入的 `State` 访问。
 
 ## 扩展与修改指南

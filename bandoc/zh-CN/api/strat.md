@@ -89,7 +89,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 - `kit.DualThrustBands(s *StratJob, anchorMinutesUTC, nDays int, k1, k2 float64) (upper, lower, dayOpen float64, ok bool)`
 - `kit.RBreakerLevels(s *StratJob, anchorMinutesUTC int) (RBreakerSnap, bool)`、`kit.RBreakerLevelsBy(s *StratJob, anchorMinutesUTC int, f1, f2, f3 float64) (RBreakerSnap, bool)`
 - `IsWarmUpState() bool`、`OrderCounts() (orderNum, enteredNum int)`
-- 引擎侧方法（`ProcessRuntimeOrders`、`ExecutionSnapshot`、`PendingEntryCount`、`SetData`、`InitBar`、`BeginOrderProcessing` 等）不在 `StratJob` 上，由 biz/runtime 通过 `job.Eng()` 调用，策略不应使用
+- 引擎侧方法（`ProcessRuntimeOrders`、`ExecutionSnapshot`、`PendingEntryCount`、`SetData`、`InitBar`、`BeginOrderProcessing` 等）不在 `StratJob` 上，由 biz/runtime 通过 `engine.Of(job)`（`github.com/banbox/banbot/strat/engine`）调用，少数逐 bar 步骤在 `job.Eng()`，策略不应使用
 
 日内方法的锚点为UTC当日分钟数，状态按任务独立、无未来函数：区间在`Ready`/`Completed`之前`High/Low`等为0；`Applicable=false`表示周期不适用（1d及以上、与区间未对齐，或周期粗于区间且未开启`AllowSingleBarFallback`）。
 
@@ -245,7 +245,7 @@ strat 包提供了交易策略相关的功能定义和实现。
 
 ## 策略管理相关方法
 
-策略实例、任务、订单订阅和评分都属于任务的 `*strat.State`（`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`NewState()` 在创建时对已注册工厂取快照。`NewStateWithEnv(env *rtenv.Env)` 创建并绑定任务共享的 Env；`LoadJobs`、`ExitJobs`、`FireOdChange`、`CalcPairTfScores` 等入口是 `*State` 的方法，核心状态与品种目录取自 Env，品种的场所由其所在市场决定。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
+策略实例、任务、订单订阅和评分都属于任务的 `*engine.State`（`github.com/banbox/banbot/strat/engine`，`Runtime.Strategies`，依赖中为 `deps.Strategies`）；包级只有策略注册表（`RegisterStrategy`/`AddStratGroup`），`engine.NewState()` 在创建时对已注册工厂取快照。`engine.NewStateWithEnv(env *rtenv.Env)` 创建并绑定任务共享的 Env；`LoadJobs`、`ExitJobs`、`FireOdChange`、`CalcPairTfScores` 等入口是 `*State` 的方法，核心状态与品种目录取自 Env，品种的场所由其所在市场决定。任务与指标环境以 `EnvKey{Sid int32, TF string}` 为键（`Key(ins, tf)` 构造），辅助任务以 `JobKey{Strat, Sid, TF}` 为键；同一代码在两个市场是两个 sid。
 
 ### State.NewStrategy
 `(state *State) NewStrategy(pol *config.RunPolicyConfig) *TradeStrat` 在该状态的缓存中创建交易策略实例；状态为 nil 或策略参数被拒绝时 panic。`NewStrategyChecked(pol) (*TradeStrat, *errs.Error)` 改为返回 BadConfig 错误。`CheckPolicy(pol *config.RunPolicyConfig) *errs.Error` 只校验配置。
@@ -410,7 +410,7 @@ OnStratExit   func()
 `RegisterStrategy(name, factory)` 注册完整名称，`AddStratGroup` 注册分组。运行中任务从 `rt.Strategies.CollectJobs()` 或 `LookupJob(account string, key EnvKey, strategy string)` 获取。动态修改品种时必须在 `PairUpdateReq.StrategyState` 传入所属 `rt.Strategies`；参见[策略指南](../guide/strat_custom.md)。
 
 ### UpdatePairs
-`func (s *TradeStrat) UpdatePairs(req PairUpdateReq) (*PairUpdateResult, *errs.Error)` 在运行中增删品种。`PairUpdateReq{Strat, StrategyState, Core, Exchange, Add, Remove, CloseOnRemove, ForceAdd, Reason}`；`Add`/`Remove` 为品种代码（在该策略的每个市场中查找）或 `label@symbol`（指定市场）；`Strat`为空时取接收者，不等于接收者则返回错误。`PairUpdateResult{Added, Removed, Skipped, ExitOrders, Warnings}`。仅回测可用：实盘与 dry_run 的 execution 路径中品种在启动时固定，调用返回 `pair updates are not available in this runtime…` 错误。
+`engine.UpdatePairs(s *TradeStrat, req PairUpdateReq) (*PairUpdateResult, *errs.Error)` 在运行中增删品种。`PairUpdateReq{Strat, StrategyState, Core, Exchange, Add, Remove, CloseOnRemove, ForceAdd, Reason}`；`Add`/`Remove` 为品种代码（在该策略的每个市场中查找）或 `label@symbol`（指定市场）；`Strat`为空时取接收者，不等于接收者则返回错误。`PairUpdateResult{Added, Removed, Skipped, ExitOrders, Warnings}`。仅回测可用：实盘与 dry_run 的 execution 路径中品种在启动时固定，调用返回 `pair updates are not available in this runtime…` 错误。
 
 ### 批量调仓
 `RebalanceBatchWeights(jobs []*StratJob, targetWeights map[int32]float64, opts BatchRebalanceOpts) BatchRebalanceResult` 在 `OnBatchJobs` 中把各任务的持仓调整到目标权重（键为 sid，值为占 `AccountEquity()` 的带符号名义比例：正为多、负为空、0 或缺省为平仓）：先平仓/减仓释放保证金，再按金额从大到小开仓/加仓。`BatchRebalanceOpts{Tag, DriftThreshold, MaxGrossExposure, StopLossRate, TakeProfitRate, CallbackPct, Leverage, MinCost}`，`MinCost` 为账户基础货币金额。`InverseVolWeights(jobs []*StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64` 按 `1/NATR` 把方向信号换算为 `Σ|w| == targetGross` 的权重。

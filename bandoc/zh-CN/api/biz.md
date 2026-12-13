@@ -87,11 +87,11 @@ biz 包提供了业务逻辑层的功能实现。
 - 用于实时监控订单状态变化
 
 ### AddBatchJob
-`AddBatchJob(deps *RuntimeDeps, state *strat.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
+`AddBatchJob(deps *RuntimeDeps, state *engine.BatchState, account, tf string, job *strat.StratJob, infoEnv *ta.BarEnv)` 添加批量任务。
 
 参数：
 - `deps`: *RuntimeDeps - 所属任务依赖
-- `state`: *strat.BatchState - 所属任务的批量队列
+- `state`: *engine.BatchState - 所属任务的批量队列
 - `account`: string - 账户名
 - `tf`: string - 时间周期
 - `job`: *strat.StratJob - 策略任务
@@ -99,7 +99,7 @@ biz 包提供了业务逻辑层的功能实现。
 
 ### TryFireBatches
 
-`TryFireBatches(deps *RuntimeDeps, state *strat.BatchState, currMS int64, isWarmUp bool) int`
+`TryFireBatches(deps *RuntimeDeps, state *engine.BatchState, currMS int64, isWarmUp bool) int`
 尝试触发批量任务。
 
 参数：
