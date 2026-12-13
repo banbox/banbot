@@ -81,9 +81,9 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 既有的专题文档（保持独立）：
 
-- 架构流程：[../multi_market_arch.md](../multi_market_arch.md)（目标架构）、[../runtime_context.md](../runtime_context.md)、[../db.md](../db.md)、[../banio.md](../banio.md)、[../help_ui.md](../help_ui.md)
+- 架构流程：[../multi_market_arch.md](../multi_market_arch.md)（目标架构）、[../runtime_context.md](../runtime_context.md)、[../db.md](../db.md)、[../banio.md](../banio.md)、[../../web/ui/README.md](../../web/ui/README.md)
 - 时序数据：[../series_usage.md](../series_usage.md)、[../custom_data.md](../custom_data.md)
-- 因子/统计套利：`../factor_*.md`、[../statarb_guide.md](../statarb_guide.md)
+- 因子/统计套利：`../factor_*.md`、[bandoc 统计套利指南](../../bandoc/zh-CN/guide/statarb.md)
 - 策略编写知识库：[../../kb/](../../kb/)（`kb_{ts,factor,statarb}_{cn,en}.md`；代码中用 `kb.GetKB("cn"|"en", "ts"|"factor"|"statarb")`，见 [../README.md](../README.md)）
 - execution 各包自带 `doc.go`（职责与不变式）及：`execution/hub/HUB.md`、`execution/account/RECOVERY.md`、`execution/account/TS_MIGRATION.md`、`execution/venue/CROSSVENUE.md`、`execution/ledger/OPTIONS.md`
 
@@ -135,7 +135,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | 改订单/钱包/平仓逻辑 | [05](05_biz_orders_live.md) 与 [06](06_execution.md) |
 | 新增命令/回测流程/优化器 | [08](08_entry_opt_web_rpc.md) |
 | 新增配置项 | [01](01_foundation.md)（配置加载链路），同步 `doc/config.yml` |
-| 新增 Web API / 前端页面 | [08](08_entry_opt_web_rpc.md)，`help_ui.md` |
+| 新增 Web API / 前端页面 | [08](08_entry_opt_web_rpc.md)，[web/ui/README.md](../../web/ui/README.md) |
 | 改数据库表/迁移 | [02](02_data_storage.md)，`db.md` |
 
 ## 7. 已知限制

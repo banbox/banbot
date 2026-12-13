@@ -437,7 +437,7 @@ run_policy:
 5. 默认值用 `schema:"default=…"`；需要把 nil 子结构分配出来的用 `init`。接受拼写变体的枚举（如 `markets.<label>.type`）加 `hint`，只作文档与 Schema，由各自的 normalizer 强制。市场、场所、账户绑定相关的跨字段校验写在 `NormalizeMarkets`。
 6. 若是高级覆盖（data/execution/accounts/factor），在 `config/advanced.go` 的 `advancedSections`（允许键）与 `advancedRules`（值规则）中登记，并在 `accountExecutionKeys` / `factorPolicyKeys` 中保持一致。
 7. 改完运行 `UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 `doc/config.schema.json` 与 bandoc 配置指南的键参考表（过期测试会在漏掉时失败），并检查 `DumpYaml` / `HashCode` / `EffectiveYAML` 的输出是否仍可回读（`config/shallow_test.go` 有往返测试）。
-8. 删除或改名的键：在 `shallow.go` 的 `removedRootKeys` 写明替代写法，未知键错误会给出最接近的键，另在 `doc/config_compatibility.md` 记录。
+8. 删除或改名的键：在 `shallow.go` 的 `removedRootKeys` 写明替代写法，未知键错误会给出最接近的键，另在 `bandoc/zh-CN/guide/upgrade_0_4.md` 的键对照表记录。
 
 ### 新增 CLI 参数
 

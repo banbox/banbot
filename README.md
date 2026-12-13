@@ -111,4 +111,4 @@ Choose run_policy.engine: time_series (default) for per-symbol callbacks or fact
 
 Factor live needs application-registered verified transport, instrument/revision/funding evidence and startup reconciliation. Missing capabilities fail explicitly; SDK support alone does not prove real factor venue readiness. Paper/dry-run is separate historical simulation.
 
-Configuration retains v0.5 root keys without requiring a version marker, and ordinary loading leaves YAML unchanged. Explicit `run_policy[].engine` enables new engine options; factor fields belong directly to each policy and account execution overrides to root `accounts.<name>`. See the [compatibility comparison](doc/config_compatibility.md) and [configuration guide](bandoc/en-US/guide/configuration.md).
+Configuration retains v0.5 root keys without requiring a version marker, and ordinary loading leaves YAML unchanged. Explicit `run_policy[].engine` enables new engine options; factor fields belong directly to each policy and account execution overrides to root `accounts.<name>`. See the [upgrade guide](bandoc/en-US/guide/upgrade_0_4.md) and [configuration guide](bandoc/en-US/guide/configuration.md).

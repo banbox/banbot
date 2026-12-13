@@ -1,6 +1,6 @@
 banbot有非常丰富的配置选项，默认情况下，这些都是通过`yaml`配置文件配置的。
 
-完整字段参考及可选的因子、账户、历史回放示例统一维护在 [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml)。各 key 的变化见[配置兼容性对比](https://github.com/banbox/banbot/blob/main/doc/config_compatibility.md)。可选示例需按运行模式选择，并填入实际资源。
+完整字段参考及可选的因子、账户、历史回放示例统一维护在 [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml)。各 key 的变化见[升级指南](./upgrade_0_4.md)。可选示例需按运行模式选择，并填入实际资源。
 
 ## 数据目录
 

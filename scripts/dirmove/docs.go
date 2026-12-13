@@ -18,7 +18,7 @@ func (p *plan) docScope(rel string) bool {
 	if !p.Docs || strings.HasPrefix(rel, "bandoc/") || strings.HasPrefix(rel, "doc/arch_review/") {
 		return false
 	}
-	return rel != "doc/architecture_refactor_plan.md"
+	return true
 }
 
 func (p *plan) rewriteDocs() error {

@@ -2,7 +2,7 @@
 
 > 读者：要修改、增删 `factor/` 功能的开发者或 AI。
 > 依据：当前工作区源码（非测试 `.go`，不含 `lab/` 研究工具箱）。文档按源码分组整理，修改前请以源码为准。
-> 配套阅读：`doc/factor_expression_architecture.md`（表达式架构原理）、`doc/factor_expression_guide.md`（使用指南）、`doc/factor_portfolio_guide.md`（组合与持仓生命周期）、`doc/factor_live_trading.md`（实盘）、`doc/statarb_guide.md`（统计套利）。
+> 配套阅读：`doc/factor_expression_architecture.md`（表达式架构原理）、`doc/factor_expression_guide.md`（使用指南）、`doc/factor_portfolio_guide.md`（组合与持仓生命周期）、`bandoc/zh-CN/guide/factor.md`（含实盘）、`bandoc/zh-CN/guide/statarb.md`（统计套利）。
 
 ## 定位与职责
 

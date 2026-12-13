@@ -14,7 +14,7 @@
 | `notify` | 叶子端口包：`Notifier`、`Message`、消息类型常量与 bot 命令端口（订单、钱包、脚本）、`SignalOrderMsg`；biz 只依赖它，不导入 `rpc`。 |
 | `web/agent/model` | OpenAI 兼容与 GLM 聊天模型客户端（`model.ToolCallingChatModel`）。模型配置类型与继承、环境变量替换位于 `config/llm_models.go`，`web/agent/model` 依赖 `config`，`config` 不依赖它。 |
 
-前端 `web/ui` 使用 SvelteKit 3、Vite 8、TypeScript 6、Svelte 5、Tailwind 4、DaisyUI 5 和 klinecharts，构建要求 Node.js 22.17 或更高版本。`vite.config.ts` 配置 SvelteKit、`$lib` 别名和静态适配器，`npm run build` 将中英文页面预渲染到 `dist/`。设计约定见 `doc/help_ui.md`。
+前端 `web/ui` 使用 SvelteKit 3、Vite 8、TypeScript 6、Svelte 5、Tailwind 4、DaisyUI 5 和 klinecharts，构建要求 Node.js 22.17 或更高版本。`vite.config.ts` 配置 SvelteKit、`$lib` 别名和静态适配器，`npm run build` 将中英文页面预渲染到 `dist/`。设计约定见 `web/ui/README.md`。
 
 前端 `package.json` 为 `@typescript-eslint/typescript-estree` 单独指定 `minimatch` 11.0.7 或更高的 11.x 版本。
 
@@ -765,7 +765,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 默认关闭交易数据外发。关闭时，服务端将订单、余额、持仓、风险、日志、时序、报告及操作预览等工具结果保留在浏览器。模型侧可接收已审核的配置、目录、知识、覆盖结果和任务状态等字段。实盘页面上下文也留在浏览器。用户输入的聊天消息仍发送给模型。需共享时，在实际选用的 `llm_models.<模型>.agent_share_trading_data` 设为 `true` 并重启。状态接口和面板显示当前设定，浏览器在设定切换时分开保存对话；旧对话保留在开启外发的历史中。
 
-页面 UI 通道：聊天请求可带 `ui:{v:1,ops:[...]}`，表示页面能执行 `ui_cmd`。仅在协商成功时，`web/agent` 才向模型提供 `ui_navigate`、`ui_set_watchlist`、`ui_add_overlay`、`ui_highlight`、`ui_clear` 与 `agent_result_page`；这些工具不进 MCP 注册表。旧页面不带 `ui`，模型看不到这些工具，若强行调用则返回 `{applied:false,reason:"no_ui_session"}`。调用时服务端校验参数（只接受已知键、`tf` 格式、最多 500 项、参数不超过 32KB），发出 SSE 事件 `ui_cmd{id,op,args}`（`id` 为随机 128 位，op 为 `navigate`、`setWatchlist`、`addOverlay`、`highlight`、`clear`、`openPage`、`focusItem`、`prefillForm`、`openTaskPanel`），等待页面经 `POST /agent/ui_result {id,applied,reason,detail}` 回传，最长 10 秒，超时为 `ui_timeout`。结果接口按账户匹配待决命令，未知或他人账户的 `id` 返回 404。命令只做展示，从不下单、提交或批准；实盘页拒绝 `ui_set_watchlist`、`ui_prefill_form`、`ui_open_task_panel`（`readonly_live`，实盘端不向模型提供这些工具）。导航类工具：`ui_open_page{route,id}` 只接受固定路由名（研究端 `backtest_item`（须数字 `id`）、`backtest`、`backtest_new`、`tasks`、`strategy`、`data`、`optimize`、`factor`、`deploy`、`script`、`setting`；实盘端 `order`（可选数字 `id`）、`approvals`（可选 `[A-Za-z0-9_-]{1,64}` 的 `id`）、`script`、`setting`），不接受 URL 或路径，页面再经 `lib/agent/uiroutes.ts` 映射为应用内路径并用 `goto` 打开；`ui_focus_item{kind,id}` 在当前页高亮一行（`opt_trial`、`order`、`approval`、`bt_task`、`factor_draft`、`symbol`），页面用 `registerFocusTarget` 登记，未登记返回 `no_target`；`ui_prefill_form{form,fields}` 只把草稿填入当前页已打开的表单（`backtest_new` 的 `yaml`、`factor` 的 `config`，其余表单页面未登记时返回 `form_not_open`），`fields` 至多 32 个标量（字符串、数字、布尔），键为 `[a-z][a-z0-9_.]{0,63}`，不提交；`ui_open_task_panel` 打开 `/tasks`。无页面处理器时返回 `ui_op_unsupported`，无会话时仍为 `no_ui_session`。模型只收到 `applied` 与 `reason`，页面返回的 `detail` 仅在开启交易数据外发时才给模型。模型可见的工具结果超过 64KB 时，服务端按单次对话暂存（单项最多 4MB、最多 4 项），返回首页和 `ref`，模型用 `agent_result_page{ref,offset,limit}` 以 UTF-8 边界分页读取（单页最多 16KB）；浏览器事件仍受 64KB 上限。页面侧的 `{markers,overlays,series,symbols,table}` 结果协议与 K 线映射见 `doc/help_ui.md`。
+页面 UI 通道：聊天请求可带 `ui:{v:1,ops:[...]}`，表示页面能执行 `ui_cmd`。仅在协商成功时，`web/agent` 才向模型提供 `ui_navigate`、`ui_set_watchlist`、`ui_add_overlay`、`ui_highlight`、`ui_clear` 与 `agent_result_page`；这些工具不进 MCP 注册表。旧页面不带 `ui`，模型看不到这些工具，若强行调用则返回 `{applied:false,reason:"no_ui_session"}`。调用时服务端校验参数（只接受已知键、`tf` 格式、最多 500 项、参数不超过 32KB），发出 SSE 事件 `ui_cmd{id,op,args}`（`id` 为随机 128 位，op 为 `navigate`、`setWatchlist`、`addOverlay`、`highlight`、`clear`、`openPage`、`focusItem`、`prefillForm`、`openTaskPanel`），等待页面经 `POST /agent/ui_result {id,applied,reason,detail}` 回传，最长 10 秒，超时为 `ui_timeout`。结果接口按账户匹配待决命令，未知或他人账户的 `id` 返回 404。命令只做展示，从不下单、提交或批准；实盘页拒绝 `ui_set_watchlist`、`ui_prefill_form`、`ui_open_task_panel`（`readonly_live`，实盘端不向模型提供这些工具）。导航类工具：`ui_open_page{route,id}` 只接受固定路由名（研究端 `backtest_item`（须数字 `id`）、`backtest`、`backtest_new`、`tasks`、`strategy`、`data`、`optimize`、`factor`、`deploy`、`script`、`setting`；实盘端 `order`（可选数字 `id`）、`approvals`（可选 `[A-Za-z0-9_-]{1,64}` 的 `id`）、`script`、`setting`），不接受 URL 或路径，页面再经 `lib/agent/uiroutes.ts` 映射为应用内路径并用 `goto` 打开；`ui_focus_item{kind,id}` 在当前页高亮一行（`opt_trial`、`order`、`approval`、`bt_task`、`factor_draft`、`symbol`），页面用 `registerFocusTarget` 登记，未登记返回 `no_target`；`ui_prefill_form{form,fields}` 只把草稿填入当前页已打开的表单（`backtest_new` 的 `yaml`、`factor` 的 `config`，其余表单页面未登记时返回 `form_not_open`），`fields` 至多 32 个标量（字符串、数字、布尔），键为 `[a-z][a-z0-9_.]{0,63}`，不提交；`ui_open_task_panel` 打开 `/tasks`。无页面处理器时返回 `ui_op_unsupported`，无会话时仍为 `no_ui_session`。模型只收到 `applied` 与 `reason`，页面返回的 `detail` 仅在开启交易数据外发时才给模型。模型可见的工具结果超过 64KB 时，服务端按单次对话暂存（单项最多 4MB、最多 4 项），返回首页和 `ref`，模型用 `agent_result_page{ref,offset,limit}` 以 UTF-8 边界分页读取（单页最多 16KB）；浏览器事件仍受 64KB 上限。页面侧的 `{markers,overlays,series,symbols,table}` 结果协议与 K 线映射见 `web/ui/README.md`。
 
 聊天请求的 `context` 除页面、任务、品种和时间窗外，还可带 `selection{kind,id}` 与 `draft{kind,summary}`。`selection.kind` 为 `opt_trial`、`factor_draft`、`order`、`approval`、`compare_batch`、`data_source`、`symbol`、`bt_task`、`bt_draft`，`id` 匹配 `[A-Za-z0-9_.:/@,+-]{1,128}`；`draft.kind` 为 `backtest_yaml`、`optimize`、`factor`、`deploy`，`summary` 不超过 2000 字节，非法值使整个请求返回 400。未开启交易数据外发时，实盘端整个页面上下文（含选中项）不进入模型，研究端保留选中项但去掉 `draft.summary`。前端 `lib/agent/context.ts` 在上报前裁剪，优化页上报所选 trial，回测新建页上报 YAML 草稿摘要，因子页上报所选策略序号与配置摘要，对比页上报批次或任务 ID，实盘订单与审批页上报所选 ID。
 
@@ -844,7 +844,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 时序账户复用同一绑定结构（`prepareMixedLiveBinding`），新增字段需同时考虑 `runTimeSeriesExecutionAccount` 的校验（`engine_ts_embedded.go` 起）。
 
 ### 7.3 新增优化采样器
-- 在 `opt/search` 用 `RegisterSampler(name, factory)` 注册（实现 `Sampler`：`Ask(n)`/`Tell`，结果按 ask 顺序告知）；`cli/opt` 中 `--sampler` 的帮助文本和 `doc/usage.md` 同步更新。
+- 在 `opt/search` 用 `RegisterSampler(name, factory)` 注册（实现 `Sampler`：`Ask(n)`/`Tell`，结果按 ask 顺序告知）；`cli/opt` 中 `--sampler` 的帮助文本和 `bandoc/*/guide/hyperopt.md` 同步更新。
 - 不要用 `panic` 处理非法名称。
 
 ### 7.4 新增回测报告指标
@@ -969,7 +969,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 - Dashboard 导航在 `dry_run` 账户下显示订单和配置，隐藏返佣和工具。订单页 `/dash/order` 在此模式下仅显示机器人订单。
 - 前端修改后需编译打包，并更新 `core/data.go` 中的 `UIVersion`（AGENTS 通用要求），否则已部署的 `uidist` 不会被替换。
 - 提交前 `npm run lint`（prettier + eslint，0 错误）、`npm run check`、`npm run build` 与 `node --test` 的纯函数/脚本测试（`src/**/*.test.mjs`、`scripts/*.test.*`）须全部通过；eslint 禁用须带理由并限定到行。
-- 前端 API 请求集中在 `src/lib/netio.ts`；路由对应关系见 `doc/help_ui.md`。
+- 前端 API 请求集中在 `src/lib/netio.ts`；路由对应关系见 `web/ui/README.md`。
 
 ### 7.9 新增 LLM 提供方
 - 在 `createChatModelFromConfig`（`web/agent/model/model.go`）按 `api_type` 分支；非 OpenAI 兼容协议参考 `glm.go` 实现 `model.ToolCallingChatModel`。

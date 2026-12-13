@@ -1,6 +1,6 @@
 banbot has a wide range of configuration options. By default, these are configured through the `yaml` configuration file.
 
-The maintained field reference, including optional factor, account and historical replay examples, is [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml). See the [configuration compatibility comparison](https://github.com/banbox/banbot/blob/main/doc/config_compatibility.md) for exact key changes. Optional example blocks must be selected for the intended mode and filled with actual resources.
+The maintained field reference, including optional factor, account and historical replay examples, is [doc/config.yml](https://github.com/banbox/banbot/blob/main/doc/config.yml). See the [upgrade guide](./upgrade_0_4.md) for exact key changes. Optional example blocks must be selected for the intended mode and filled with actual resources.
 
 ## Data Directory
 
