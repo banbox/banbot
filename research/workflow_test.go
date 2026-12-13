@@ -36,7 +36,7 @@ func newTestRun(t *testing.T, preset string) *Run {
 
 func stage(t *testing.T, r *Run, name, action, note string) {
 	t.Helper()
-	if _, err := r.Stage(name, action, note); err != nil {
+	if _, err := r.Stage(context.Background(), name, action, note); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -65,14 +65,14 @@ func beginProbe(t *testing.T, r *Run) {
 
 func TestResearchStagesAndProtocol(t *testing.T) {
 	r := newTestRun(t, "default")
-	if _, err := r.Stage("compile", "start", ""); err == nil {
+	if _, err := r.Stage(context.Background(), "compile", "start", ""); err == nil {
 		t.Fatal("stage order was not enforced")
 	}
 	stage(t, r, "conversion", "start", "")
-	if _, err := r.Stage("conversion", "done", ""); err == nil {
+	if _, err := r.Stage(context.Background(), "conversion", "done", ""); err == nil {
 		t.Fatal("missing evidence accepted")
 	}
-	if _, err := r.Stage("conversion", "blocked", "no source"); err == nil {
+	if _, err := r.Stage(context.Background(), "conversion", "blocked", "no source"); err == nil {
 		t.Fatal("bare blocked reason accepted")
 	}
 	saveFixture(t, r, "conversion.md", "conversion")
@@ -81,14 +81,14 @@ func TestResearchStagesAndProtocol(t *testing.T) {
 	stage(t, r, "conversion", "reopen", "options data supplied")
 	stage(t, r, "conversion", "done", "")
 	p, _ := Preset("light")
-	if _, err := r.SetProtocol(p, ""); err == nil {
+	if _, err := r.SetProtocol(context.Background(), p, ""); err == nil {
 		t.Fatal("revision with no reason accepted")
 	}
-	state, err := r.SetProtocol(p, "one probe requested")
+	state, err := r.SetProtocol(context.Background(), p, "one probe requested")
 	if err != nil || len(state.History) != 1 || !slices.Contains(state.Deviations, "stage_disabled:optimize") {
 		t.Fatalf("revision: %+v, %v", state, err)
 	}
-	if _, err := r.Stage("optimize", "start", ""); err == nil {
+	if _, err := r.Stage(context.Background(), "optimize", "start", ""); err == nil {
 		t.Fatal("disabled stage accepted")
 	}
 }
@@ -163,18 +163,18 @@ func assertProgress(t *testing.T, r *Run, f *fakeBacktests, want string) {
 func TestResearchAdvanceResume(t *testing.T) {
 	r := newTestRun(t, "light")
 	beginProbe(t, r)
-	if _, err := r.Plan(MatrixPlan{Trials: []Trial{probeTrial()}}); err != nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Trials: []Trial{probeTrial()}}); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakeBacktests{task: BacktestTask{ID: 1}, submitErr: context.DeadlineExceeded}
 	assertProgress(t, r, f, "timeout")
 	withdraw := MatrixPlan{Withdraw: &PlannedTrialWithdrawal{ID: "probe", Reason: "reduce trials"}}
-	if _, err := r.Plan(withdraw); err == nil || !strings.Contains(err.Error(), "trial artifacts") {
+	if _, err := r.Plan(context.Background(), withdraw); err == nil || !strings.Contains(err.Error(), "trial artifacts") {
 		t.Fatalf("withdrawal accepted an interrupted submission: %v", err)
 	}
 	f.submitErr = nil
 	assertProgress(t, r, f, "submitted")
-	if _, err := r.Plan(withdraw); err == nil || !strings.Contains(err.Error(), "trial artifacts") {
+	if _, err := r.Plan(context.Background(), withdraw); err == nil || !strings.Contains(err.Error(), "trial artifacts") {
 		t.Fatalf("withdrawal accepted a submitted trial: %v", err)
 	}
 	if f.calls != 2 || f.keys[0] != f.keys[1] {
@@ -187,20 +187,20 @@ func TestResearchAdvanceResume(t *testing.T) {
 	assertProgress(t, r, f, "failed")
 	altered := probeTrial()
 	altered.Config["time_end"] = "2024-03-01"
-	if _, err := r.Plan(MatrixPlan{Trials: []Trial{altered}}); err == nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Trials: []Trial{altered}}); err == nil {
 		t.Fatal("trial ID was reusable with different inputs")
 	}
 	altered.ID = "probe-replacement"
 	req := MatrixPlan{ReplaceFailed: &FailedTrialReplacement{ID: "probe", Trial: altered}}
-	if _, err := r.Plan(req); err == nil {
+	if _, err := r.Plan(context.Background(), req); err == nil {
 		t.Fatal("failed trial replacement exceeded the light budget")
 	}
 	p, _ := Preset("light")
 	p.TrialMax = 2
-	if _, err := r.SetProtocol(p, "allow one replacement"); err != nil {
+	if _, err := r.SetProtocol(context.Background(), p, "allow one replacement"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := r.Plan(req)
+	rows, err := r.Plan(context.Background(), req)
 	if err != nil || len(rows) != 1 || rows[0].ID != "probe-replacement" {
 		t.Fatalf("replacement: %+v, %v", rows, err)
 	}
@@ -211,12 +211,12 @@ func TestResearchAdvanceResume(t *testing.T) {
 	if err := r.saveJSON("trials/probe.json", archived); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Plan(req); err != nil {
+	if _, err := r.Plan(context.Background(), req); err != nil {
 		t.Fatalf("repeat replacement after interruption: %v", err)
 	}
 	f.task = BacktestTask{ID: 2}
 	assertProgress(t, r, f, "submitted")
-	if _, err := r.Plan(MatrixPlan{Trials: []Trial{probeTrial()}}); err == nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Trials: []Trial{probeTrial()}}); err == nil {
 		t.Fatal("archived trial ID was reusable")
 	}
 }
@@ -226,7 +226,7 @@ func TestResearchWithdrawPlanned(t *testing.T) {
 	beginProbe(t, r)
 	p, _ := Preset("light")
 	p.TrialMax, p.OptionalPhases = 3, []string{"screen"}
-	if _, err := r.SetProtocol(p, "allow two screens"); err != nil {
+	if _, err := r.SetProtocol(context.Background(), p, "allow two screens"); err != nil {
 		t.Fatal(err)
 	}
 	e := Experiment{TrainStart: "2024-01-01", TrainEnd: "2024-02-01"}
@@ -238,11 +238,11 @@ func TestResearchWithdrawPlanned(t *testing.T) {
 		return Trial{ID: "screen-" + tf, Phase: "screen", Config: cfg}
 	}
 	first, second := screen("5m"), screen("1h")
-	if _, err := r.Plan(MatrixPlan{Experiment: &e, Trials: []Trial{probe, first, second}}); err != nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Experiment: &e, Trials: []Trial{probe, first, second}}); err != nil {
 		t.Fatal(err)
 	}
 	p.TrialMax, p.OptionalPhases = 2, nil
-	if _, err := r.SetProtocol(p, "disable screens and reduce budget"); err != nil {
+	if _, err := r.SetProtocol(context.Background(), p, "disable screens and reduce budget"); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakeBacktests{task: BacktestTask{ID: 1}, summary: json.RawMessage(`{}`)}
@@ -257,13 +257,13 @@ func TestResearchWithdrawPlanned(t *testing.T) {
 	wantWithdrawalHint("trial budget")
 	reason := "screen disabled"
 	withdrawSecond := MatrixPlan{Withdraw: &PlannedTrialWithdrawal{ID: second.ID, Reason: reason}}
-	if _, err := r.Plan(MatrixPlan{Withdraw: &PlannedTrialWithdrawal{ID: second.ID, Reason: "  "}}); err == nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Withdraw: &PlannedTrialWithdrawal{ID: second.ID, Reason: "  "}}); err == nil {
 		t.Fatal("withdrawal accepted an empty reason")
 	}
-	if _, err := r.Plan(MatrixPlan{Withdraw: withdrawSecond.Withdraw, Screen: true}); err == nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Withdraw: withdrawSecond.Withdraw, Screen: true}); err == nil {
 		t.Fatal("withdrawal accepted a mixed request")
 	}
-	if rows, err := r.Plan(withdrawSecond); err != nil || len(rows) != 2 || rows[1].ID != first.ID {
+	if rows, err := r.Plan(context.Background(), withdrawSecond); err != nil || len(rows) != 2 || rows[1].ID != first.ID {
 		t.Fatalf("withdrew %s: %+v, %v", second.ID, rows, err)
 	}
 	assertProgress(t, r, f, "submitted")
@@ -273,11 +273,11 @@ func TestResearchWithdrawPlanned(t *testing.T) {
 	if f.calls != 1 {
 		t.Fatalf("invalid trial reached submission: %d calls", f.calls)
 	}
-	if _, err := r.Plan(MatrixPlan{Withdraw: &PlannedTrialWithdrawal{ID: probe.ID, Reason: reason}}); err == nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Withdraw: &PlannedTrialWithdrawal{ID: probe.ID, Reason: reason}}); err == nil {
 		t.Fatal("withdrawal accepted a completed trial")
 	}
 	withdrawFirst := MatrixPlan{Withdraw: &PlannedTrialWithdrawal{ID: first.ID, Reason: reason}}
-	if rows, err := r.Plan(withdrawFirst); err != nil || len(rows) != 1 || rows[0].ID != probe.ID {
+	if rows, err := r.Plan(context.Background(), withdrawFirst); err != nil || len(rows) != 1 || rows[0].ID != probe.ID {
 		t.Fatalf("withdrew %s: %+v, %v", first.ID, rows, err)
 	}
 	var history []matrixWithdrawal
@@ -287,10 +287,10 @@ func TestResearchWithdrawPlanned(t *testing.T) {
 		t.Fatalf("withdrawal history: %+v, %v", history, err)
 	}
 	p.OptionalPhases = []string{"screen"}
-	if _, err := r.SetProtocol(p, "restore one screen"); err != nil {
+	if _, err := r.SetProtocol(context.Background(), p, "restore one screen"); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := r.Plan(MatrixPlan{Trials: []Trial{first}}); err != nil || len(rows) != 2 {
+	if rows, err := r.Plan(context.Background(), MatrixPlan{Trials: []Trial{first}}); err != nil || len(rows) != 2 {
 		t.Fatalf("withdrew row should free budget and allow replanning: %+v, %v", rows, err)
 	}
 }
@@ -313,7 +313,7 @@ func TestResearchWithdrawalRecovery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newTestRun(t, "light")
 			row := probeTrial()
-			rows, err := r.Plan(MatrixPlan{Trials: []Trial{row}})
+			rows, err := r.Plan(context.Background(), MatrixPlan{Trials: []Trial{row}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -327,7 +327,7 @@ func TestResearchWithdrawalRecovery(t *testing.T) {
 				}
 			}
 			req := MatrixPlan{Withdraw: &PlannedTrialWithdrawal{ID: row.ID, Reason: reason}}
-			if rows, err := r.Plan(req); err != nil || len(rows) != 0 {
+			if rows, err := r.Plan(context.Background(), req); err != nil || len(rows) != 0 {
 				t.Fatalf("retry: %+v, %v", rows, err)
 			}
 			var history []matrixWithdrawal
@@ -380,7 +380,7 @@ func TestResearchFrozenRevalidationResume(t *testing.T) {
 	p, _ := Preset("light")
 	p.OptionalPhases = []string{"screen", "holdout"}
 	p.TrialMax = 3
-	if _, err := r.SetProtocol(p, "test frozen windows"); err != nil {
+	if _, err := r.SetProtocol(context.Background(), p, "test frozen windows"); err != nil {
 		t.Fatal(err)
 	}
 	e := Experiment{
@@ -390,13 +390,13 @@ func TestResearchFrozenRevalidationResume(t *testing.T) {
 	}
 	probe := probeTrial()
 	train := Trial{"screen", "screen", maps.Clone(probe.Config)}
-	if _, err := r.Plan(MatrixPlan{Experiment: &e, Trials: []Trial{probe, train}, Holdout: true}); err == nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Experiment: &e, Trials: []Trial{probe, train}, Holdout: true}); err == nil {
 		t.Fatal("holdout cannot be generated before the frozen row is planned")
 	}
-	if _, err := r.Plan(MatrixPlan{Experiment: &e, Trials: []Trial{probe, train}}); err != nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Experiment: &e, Trials: []Trial{probe, train}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Plan(MatrixPlan{Holdout: true}); err != nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Holdout: true}); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakeBacktests{summary: json.RawMessage("{}")}
@@ -406,7 +406,7 @@ func TestResearchFrozenRevalidationResume(t *testing.T) {
 		assertProgress(t, r, f, "completed")
 	}
 	p.OptionalPhases = nil
-	state, err := r.SetProtocol(p, "preserve frozen evidence and stop planning additional screen and holdout trials")
+	state, err := r.SetProtocol(context.Background(), p, "preserve frozen evidence and stop planning additional screen and holdout trials")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,11 +416,11 @@ func TestResearchFrozenRevalidationResume(t *testing.T) {
 	plan := RevalidationPlan{Primary: "holdout", Windows: []RevalidationWindow{
 		{ID: "later", Pairs: []string{"BTC/USDT"}, Start: "2024-02-15", End: "2024-04-01"},
 	}}
-	if err := r.SetRevalidation(plan); err == nil {
+	if err := r.SetRevalidation(context.Background(), plan); err == nil {
 		t.Fatal("same-symbol overlapping frozen window accepted")
 	}
 	plan.Windows[0].Start = "2024-03-01"
-	if err := r.SetRevalidation(plan); err != nil {
+	if err := r.SetRevalidation(context.Background(), plan); err != nil {
 		t.Fatal(err)
 	}
 	f.task.ID = 4
@@ -440,7 +440,7 @@ func TestResearchFrozenRevalidationResume(t *testing.T) {
 		t.Fatal("revalidation changed the submission key on resume")
 	}
 	plan.Windows[0].End = "2024-05-01"
-	if err := r.SetRevalidation(plan); err == nil {
+	if err := r.SetRevalidation(context.Background(), plan); err == nil {
 		t.Fatal("changed submitted frozen plan accepted")
 	}
 	saveFixture(t, r, "workspace/"+BinaryName(), "changed binary")
@@ -495,7 +495,7 @@ func TestResearchOfflineCheckAndPruneRecovery(t *testing.T) {
 	r := newTestRun(t, "light")
 	beginProbe(t, r)
 	trial := probeTrial()
-	if _, err := r.Plan(MatrixPlan{Trials: []Trial{trial}}); err != nil {
+	if _, err := r.Plan(context.Background(), MatrixPlan{Trials: []Trial{trial}}); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := trial.window()
@@ -521,23 +521,23 @@ func TestResearchOfflineCheckAndPruneRecovery(t *testing.T) {
 	stage(t, r, "backtest", "done", "")
 	stage(t, r, "report", "start", "")
 	saveFixture(t, r, "report.md", "report\n[Evidence](report-evidence.md)")
-	if _, err := r.AuditRun("probe", "faithful", nil); err != nil {
+	if _, err := r.AuditRun(context.Background(), "probe", "faithful", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.RegisterMetrics(); err != nil {
+	if _, err := r.RegisterMetrics(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	stage(t, r, "report", "done", "")
-	result, err := r.Check()
+	result, err := r.Check(context.Background())
 	if err != nil || result.Rating.Grade != "C" || !slices.Contains(result.Metrics.Deviations, "no_holdout") {
 		t.Fatalf("check: %+v, %v", result, err)
 	}
 	saveFixture(t, r, dir+"signals.jsonl", "{\"version\":1}\n\n")
-	if _, err := r.Check(); err == nil {
+	if _, err := r.Check(context.Background()); err == nil {
 		t.Fatal("tampered signal evidence accepted")
 	}
 	saveFixture(t, r, dir+"signals.jsonl", "{\"version\":1}\n")
-	plan, err := r.Prune(false)
+	plan, err := r.Prune(context.Background(), false)
 	if err != nil || len(plan.Pending) != 1 {
 		t.Fatalf("preview: %+v %v", plan, err)
 	}
@@ -550,11 +550,11 @@ func TestResearchOfflineCheckAndPruneRecovery(t *testing.T) {
 	if err := r.root.Remove(plan.Pending[0].Path); err != nil {
 		t.Fatal(err)
 	}
-	plan, err = r.Prune(true)
+	plan, err = r.Prune(context.Background(), true)
 	if err != nil || len(plan.Deleted) != 1 || len(plan.Pending) != 0 {
 		t.Fatalf("resume: %+v %v", plan, err)
 	}
-	if result, err = r.Check(); err != nil || !slices.Contains(result.Skipped, "workspace executable digest against file") {
+	if result, err = r.Check(context.Background()); err != nil || !slices.Contains(result.Skipped, "workspace executable digest against file") {
 		t.Fatalf("check without executable: %+v %v", result, err)
 	}
 }

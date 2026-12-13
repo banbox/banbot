@@ -101,7 +101,7 @@ type CheckResult struct {
 	protocol   Protocol
 }
 
-func (r *Run) checkStageEvidence(stage string, state ProtocolState) error {
+func (r *Run) checkStageEvidence(ctx context.Context, stage string, state ProtocolState) error {
 	switch stage {
 	case "backtest":
 		records, err := r.records("trials")
@@ -120,7 +120,7 @@ func (r *Run) checkStageEvidence(stage string, state ProtocolState) error {
 		_, _, _, err := r.completedMatrix(state)
 		return err
 	case "report":
-		_, err := r.Check()
+		_, err := r.Check(ctx)
 		if err != nil {
 			return err
 		}
@@ -164,13 +164,9 @@ func (r *Run) completedMatrix(state ProtocolState) (Experiment, []Trial, map[str
 	return e, rows, records, nil
 }
 
-func (r *Run) AuditRun(primary, fidelity string, source BarSource) (CheckResult, error) {
-	return r.AuditRunContext(context.Background(), primary, fidelity, source)
-}
-
-func (r *Run) AuditRunContext(ctx context.Context, primary, fidelity string, source BarSource) (CheckResult, error) {
+func (r *Run) AuditRun(ctx context.Context, primary, fidelity string, source BarSource) (CheckResult, error) {
 	var result CheckResult
-	err := r.mutate(func() error {
+	err := r.mutate(ctx, func() error {
 		var err error
 		result, err = r.assess(ctx, primary, fidelity, source)
 		if err != nil {
@@ -198,12 +194,12 @@ func (r *Run) AuditRunContext(ctx context.Context, primary, fidelity string, sou
 	return result, err
 }
 
-func (r *Run) Check() (CheckResult, error) {
+func (r *Run) Check(ctx context.Context) (CheckResult, error) {
 	var published Assessment
 	if err := r.readJSON("metrics.json", &published); err != nil {
 		return CheckResult{}, err
 	}
-	result, err := r.assess(context.Background(), published.Primary, published.Fidelity, nil)
+	result, err := r.assess(ctx, published.Primary, published.Fidelity, nil)
 	if err != nil {
 		return result, err
 	}
@@ -568,11 +564,11 @@ func compareSlippage(baseID, stressID string, base, stress auditedTrial) Slippag
 	return s
 }
 
-func (r *Run) RegisterMetrics() (CheckResult, error) {
+func (r *Run) RegisterMetrics(ctx context.Context) (CheckResult, error) {
 	var result CheckResult
-	err := r.mutate(func() error {
+	err := r.mutate(ctx, func() error {
 		var err error
-		result, err = r.Check()
+		result, err = r.Check(ctx)
 		if err != nil {
 			return err
 		}

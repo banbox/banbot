@@ -616,7 +616,7 @@ func runBTOnce(runner *TrialRunner, snapshot *config.Spec, policies []*config.Ru
 	if cleanup != nil {
 		defer cleanup()
 	}
-	if err = bt.Run(); err != nil {
+	if err = bt.RunContext(bt.backtestSeriesContext()); err != nil {
 		return nil, 0, err
 	}
 	var loss = -bt.Score()

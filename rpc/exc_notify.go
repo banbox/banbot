@@ -1,12 +1,14 @@
 package rpc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -31,12 +33,17 @@ func newExcNotify() *ExcNotify {
 }
 
 // NewExcNotifyWithSession creates an exception core whose aggregation state
-// and delivery target belong to one runtime notification session.
-func NewExcNotifyWithSession(session *Session) *ExcNotify {
+// and delivery target belong to one runtime notification session. Log entries reach the core through the
+// ctx-less zapcore.Core.Write, so delivery runs under ctx, the session owner's lifecycle ctx.
+func NewExcNotifyWithSession(ctx context.Context, session *Session) *ExcNotify {
 	if session == nil {
 		return NewExcNotifyWithSender(nil)
 	}
-	return NewExcNotifyWithSender(session.SendMsg, session.displayLocation())
+	return NewExcNotifyWithSender(func(msg map[string]interface{}) {
+		if err := session.Notify(ctx, notify.FromMap(msg)); err != nil && !errors.Is(err, notify.ErrClosed) {
+			log.Error("send exception notification: " + err.Error())
+		}
+	}, session.displayLocation())
 }
 
 func newExcNotifyWithSender(sender func(map[string]interface{})) *ExcNotify {

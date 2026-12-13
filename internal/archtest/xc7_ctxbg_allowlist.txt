@@ -1,4 +1,4 @@
-# context.Background()/TODO() outside composition roots (see xc7_test.go). Counts may only shrink.
+# context.Background()/TODO()/WithoutCancel outside composition roots (see xc7_test.go). Counts may only shrink.
 # Format: <file> <count>  # reason
 banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
 biz/orders/hub_account_reader.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
@@ -8,10 +8,9 @@ biz/orders/shared_order_mgr.go 8  # pending cleanup: biz is being restructured, 
 biz/orders/shared_projection.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
 config/common.go 1  # bounded host probe at config load, no runtime exists yet
 control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
-core/runtime_state.go 3  # core.State is the runtime composition root: the root ctx is born here; exitCtx falls back to TODO only for a State built without NewState (shutdown hooks otherwise inherit the state ctx values via WithoutCancel)
+control/script_preauth.go 1  # ScriptPreAuthGuard has no lifecycle ctx (it is a process-scoped store guard): denial and kill-switch notices are best-effort detached deliveries
+core/runtime_state.go 4  # core.State is the runtime composition root: the root ctx is born here; exitCtx falls back to TODO only for a State built without NewState, and WithoutCancel(s.ctx) is the shutdown ctx that keeps the state ctx values after cancellation
 data/replay/hist_provider.go 1  # carries only a byte-limit value, never blocks or cancels
-data/replay/ws_loader.go 1  # loader lifecycle fallback when no ctx was bound
-data/runtime_deps.go 1  # RuntimeDeps.Context fallback for a deps without a bound State (rtenv.Env.Context covers the rest)
 data/spider/spider.go 2  # spider process lifecycle root (no parent: standalone data server)
 execution/account/account_owner.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/account/account_service.go 10  # pending cleanup: execution/account is being restructured, clean up after its split lands
@@ -23,36 +22,44 @@ execution/account/settle_transport.go 2  # bounded settlement RPC owned by the r
 execution/account/strategy_rebalance.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/hub/hub.go 1  # hub owner lifecycle root
 execution/hub/hub_policy_cancel.go 1  # bounded freeze write that must run after the request ctx is canceled
+execution/store/archive.go 1  # WithoutCancel: the archive checkpoint read must complete once the history archive is committed, even when the request ctx is canceled
+execution/store/repository_sql.go 2  # WithoutCancel: prepared statements are cached per connection and the repo bg ctx finishes in-flight persist steps after the request ctx is canceled (persist-before-send must not be cut mid-transaction)
+execution/store/storage_history.go 4  # WithoutCancel: history lookups/stats run inside a transaction that must finish consistently after the request ctx is canceled
 execution/store/storage_schema.go 1  # schema boundary transaction outside any request
 execution/store/store.go 2  # ctx-less store convenience methods (callers use the *Context variants)
 execution/venue/paper.go 3  # paper venue ctx-less convenience methods
 execution/venue/paper_book.go 2  # paper venue ctx-less convenience methods
 execution/venue/paper_persistence.go 2  # paper persistence runs detached from callers
 factor/runner/script_hooks.go 1  # pure script call inside the ctx-less PortfolioBuilder/EntryFilter frame callbacks: deterministic, no I/O to cancel
-notify/notify.go 1  # Send is the fire-and-forget convenience; use Notifier.Notify with a ctx otherwise
-opt/backtest.go 2  # BackTest.Run is the ctx-less entry for CLI callers; RunContext takes the caller ctx
-opt/pairpicker_script.go 1  # script call outside a runtime ctx (CLI pair picker)
+opt/backtest.go 1  # backtestSeriesContext fallback of a BackTest without a bound runtime (Core ctx), library/test use only
+opt/report_deps.go 1  # WithoutCancel: some runtime paths cancel the feeder ctx before the final report queries run; the report reacquires its connection detached so a completed replay can still persist detail and order evidence
 orm/calendars.go 1  # lazy calendar load runs from the synchronous CalRef accessors (per-bar hot path, no ctx at the call sites) of a Calendars the catalog builds lazily and the catalog owns no lifecycle ctx; one bounded read per id
-orm/download/kdata.go 1  # downloadContext: every production caller builds options with NewKlineRuntimeOptions(core) which binds the core ctx; only literal options (tests, tools without a core) leave DownloadContext nil and download uncancellable
-research/assessment.go 2  # ctx-less convenience wrappers; the *Context variants take the caller ctx
-research/run.go 1  # local sqlite cache transaction, no caller ctx
+orm/download/kdata.go 2  # downloadContext: every production caller builds options with NewKlineRuntimeOptions(core) which binds the core ctx; only literal options (tests, tools without a core) leave DownloadContext nil and download uncancellable. WithoutCancel: writeCtx lets in-flight writes of a download finish after the task ctx is canceled
+orm/ormo/order_persist.go 1  # WithoutCancel: saveToDb finishes an order state write once started, whatever the caller ctx does (persist-before-send)
+orm/qdbx/swap.go 1  # recoveryContext: WithoutCancel (bounded by recoveryTimeout) so a half-finished table swap is undone or finished even when the starting operation was cancelled
+orm/series/bar_enrich_gap.go 1  # WithoutCancel: the enrich-gap marker of bars about to be stored must not be lost to a download cancel
+orm/series/kline.go 1  # WithoutCancel: the pending-insert (ins_kline) row is removed after the coverage wait even when ctx was canceled meanwhile, so no stale marker remains
+orm/series/ohlcv_series.go 2  # WithoutCancel: bounded (5s) transaction rollback/cleanup after a canceled OHLCV write
+orm/storage/ilp.go 1  # WithoutCancel: the ILP sender is closed (flushing its buffer) even when the write ctx is canceled
+orm/storage/schema_lock.go 2  # WithoutCancel: the advisory schema lock is released with a bounded ctx even when the holder ctx is canceled, otherwise the lock would leak until the connection dies
 rpc/channel.go 2  # channel lifecycle root
-rpc/session.go 3  # session lifecycle root and ctx-less SendMsg convenience
+rpc/session.go 2  # session lifecycle root (Start/Close bounded cancel)
 rpc/telegram.go 2  # telegram lifecycle root
 rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime State
 runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root
-script/stratjs/adapter.go 1  # JS call without a bound runtime ctx
 web/agent/model/model.go 1  # model construction, no I/O
-web/base/api_kline.go 1  # handler fallback for a deps without a bound State
+web/dev/backtest/common.go 1  # WithoutCancel: collecting the results of a finished backtest task must survive the server ctx being canceled
 web/dev/common/core.go 1  # web server lifecycle root
-web/live/common/ledger.go 1  # dashboard fallback when no runtime State is bound
+web/dev/common/task_build.go 1  # WithoutCancel: the final build status row must be written after the server ctx is canceled
 web/live/dashboard/events_ws.go 2  # websocket session lifecycle root
 web/live/gwlink/agent_api.go 1  # agent server lifecycle root
 web/live/main.go 1  # gateway link lifecycle root
+web/mcp/gateway/gateway.go 1  # bounded 5s shutdown (WithoutCancel of the serving ctx that was just canceled)
 web/workspace/deploy/deploy_process_output.go 1  # bounded external-process wait
+web/workspace/devapi/listen.go 1  # bounded 5s shutdown (WithoutCancel of the listener ctx that was just canceled)
 web/workspace/pkg/service.go 1  # service lifecycle root
-web/workspace/scriptrun/runner.go 1  # script run lifecycle root and bounded final save
+web/workspace/scriptrun/runner.go 2  # script run lifecycle root and the bounded 5s final save (WithoutCancel of the run ctx, which is canceled on stop)
 web/workspace/task/sched/backtest.go 1  # scheduler worker lifecycle root
 web/workspace/task/sched/maintenance.go 1  # bounded maintenance task
