@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -237,7 +239,7 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: snapshot},
 
-		Strategies: strat.NewState(),
+		Strategies: engine.NewState(),
 	})
 	deps := trader.RuntimeDependencies()
 	job := &strat.StratJob{
@@ -288,7 +290,7 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 			},
 		},
 	}
-	subs, err := datasource.NewDataSourceCatalog().CollectRuntimeDataSubs(strat.DataJobs([]*strat.StratJob{job}))
+	subs, err := datasource.NewDataSourceCatalog().CollectRuntimeDataSubs(engine.DataJobs([]*strat.StratJob{job}))
 	if err != nil {
 		t.Fatalf("CollectRuntimeDataSubs failed: %v", err)
 	}

@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/biz/rolls"
@@ -20,7 +22,7 @@ type intentMgr struct {
 	pending []*strat.EnterReq
 }
 
-func (m *intentMgr) PendingRollEntries(*strat.StratJob, *strat.State) []*strat.EnterReq {
+func (m *intentMgr) PendingRollEntries(*strat.StratJob, *engine.State) []*strat.EnterReq {
 	return m.pending
 }
 
@@ -50,7 +52,7 @@ func TestReconcileRollsAfterRestart(t *testing.T) {
 	// the entry the manager recorded for the same leg is the one the roll holds
 	mgr.pending = []*strat.EnterReq{strat.RollEntryRequest(job.Strat.Name, od.ID, od.EnterTag, od.Short, 2, 0, 0, 0, 1)}
 	rolls.ReconcileRolls(st, mgrOf, inss[0].ID, zap.NewNop())
-	if !job.Eng().TakeRollEntries() || len(job.Entrys) != 1 {
+	if !engine.Of(job).TakeRollEntries() || len(job.Entrys) != 1 {
 		t.Fatalf("held entries: %+v", job.Entrys)
 	}
 	if job.Entrys[0].CommandID != strat.RollEntryCommandID(od.ID) {

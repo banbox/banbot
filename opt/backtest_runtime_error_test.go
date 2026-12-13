@@ -3,6 +3,8 @@ package opt
 import (
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	trd "github.com/banbox/banbot/biz/trader"
 	"github.com/banbox/banbot/cliui"
@@ -90,7 +92,7 @@ func TestNewBackTestLiteOwnsBatchState(t *testing.T) {
 }
 
 func TestBackTestLiteCanUseCompositionRootBatchState(t *testing.T) {
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	bt := newBackTestLiteForTest(t, &biz.RuntimeDeps{
 		Env:   &rtenv.Env{},
 		Batch: state}, ModeTrial, nil, nil, nil)

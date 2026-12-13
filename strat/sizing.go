@@ -48,30 +48,11 @@ type AccountBridge interface {
 	Exposure(account string, sid int32) (Exposure, bool)
 }
 
-type bridgeBox struct{ b AccountBridge }
-
-// BindAccountBridge installs the account view jobs use for pre-checks and Exposure.
-func (s *State) BindAccountBridge(b AccountBridge) {
-	if s != nil {
-		s.bridge.Store(&bridgeBox{b: b})
-	}
-}
-
-func (s *State) accountBridge() AccountBridge {
-	if s == nil {
-		return nil
-	}
-	if box := s.bridge.Load(); box != nil {
-		return box.b
-	}
-	return nil
-}
-
 // unitBase is the base-currency value of one quantity unit at price: the notional per unit when the runtime
 // can convert it, else the price itself (a framework without account ledger values one unit at its price).
 func (s *StratJob) unitBase(price float64) float64 {
-	if s != nil && s.jobState() != nil && s.Ins != nil {
-		if b := s.jobState().accountBridge(); b != nil {
+	if h := s.host(); h != nil && s.Ins != nil {
+		if b := h.AccountBridge(); b != nil {
 			if v, ok := b.UnitValue(s.effectiveAccountKey(), s.Ins.ID, price, s.ev.factor); ok && v > 0 {
 				return v
 			}
@@ -83,10 +64,10 @@ func (s *StratJob) unitBase(price float64) float64 {
 // probeEntry runs the account pre-check of an entry; it returns the typed reason, "" when the entry passes or
 // when nothing can be checked.
 func (s *StratJob) probeEntry(req *EnterReq, price float64) (reason string, qty float64) {
-	if s == nil || s.jobState() == nil || s.Ins == nil || s.IsWarmUpState() {
+	if s == nil || s.host() == nil || s.Ins == nil || s.IsWarmUpState() {
 		return "", 0
 	}
-	b := s.jobState().accountBridge()
+	b := s.host().AccountBridge()
 	if b == nil {
 		return "", 0
 	}

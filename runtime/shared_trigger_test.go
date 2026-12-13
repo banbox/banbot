@@ -2,6 +2,7 @@ package runtime
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"context"
 	"path/filepath"
@@ -81,8 +82,8 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*faccount.PaperA
 			Name: "legacy",
 		},
 	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true}
-	f.job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	f.job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	engine.Of(f.job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(f.job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 100)
 	return f
 }

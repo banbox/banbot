@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	datalive "github.com/banbox/banbot/data/live"
 
 	"github.com/banbox/banbot/btime"
@@ -24,7 +26,6 @@ import (
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
 )
 
 type providerFactorOutput struct {
@@ -96,7 +97,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 	}
 	deps := &data.RuntimeDeps{
 		Env:        &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive)), Clock: clock, Symbols: state},
-		Strategies: strat.NewState(), ExchangeName: "fixture", MarketType: "linear"}
+		Strategies: engine.NewState(), ExchangeName: "fixture", MarketType: "linear"}
 	out := &providerFactorOutput{}
 	live, err := runner.NewLive(c, sink, clock.TimeMS, out)
 	if err != nil {

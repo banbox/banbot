@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/opt"
@@ -113,7 +115,7 @@ func PrepareLaunch(req Request, cfg *config.Config) (sched.OptimizeLaunch, error
 		}
 		probe := policy.Clone()
 		probe.PairParams = nil
-		if err := strat.CheckPolicy(probe); err != nil {
+		if err := engine.CheckPolicy(probe); err != nil {
 			return launch, err
 		}
 		space := defs.SchemaFromHyper(probe.HyperParams())

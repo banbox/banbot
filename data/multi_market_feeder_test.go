@@ -1,18 +1,19 @@
 package data
 
 import (
-	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strings"
 	"testing"
+
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -78,7 +79,7 @@ func TestProviderKeepsSameSymbolOfTwoMarketsAsTwoHolders(t *testing.T) {
 			Env: &rtenv.Env{Symbols: symbols},
 		},
 		Holders: make(map[int32]IDataFeeder),
-		WsSubs:  strat.NewState().WsJobs(nil),
+		WsSubs:  engine.NewState().WsJobs(nil),
 		NewFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			created = append(created, ins.Scope)
 			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil

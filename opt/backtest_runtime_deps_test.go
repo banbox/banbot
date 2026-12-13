@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	trd "github.com/banbox/banbot/biz/trader"
 
 	"github.com/banbox/banbot/data"
@@ -19,7 +21,6 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
 
@@ -42,10 +43,10 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Market = marketstate.NewMarketState()
 	}
 	if deps.Batch == nil {
-		deps.Batch = strat.NewBatchState()
+		deps.Batch = engine.NewBatchState()
 	}
 	if deps.Strategies == nil {
-		deps.Strategies = strat.NewState()
+		deps.Strategies = engine.NewState()
 	}
 	if deps.Orders == nil {
 		deps.Orders = ormo.NewOrderState()

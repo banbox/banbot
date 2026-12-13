@@ -3,6 +3,8 @@ package control
 import (
 	"fmt"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
@@ -215,10 +217,10 @@ func (s *RemoteCommandService) MCPApprovalJobState(account string, id RemoteJobI
 
 func (s *RemoteCommandService) mcpApprovalJobStateLocked(account string, id RemoteJobID, state *remoteJobState) (RemoteJobControl, bool) {
 	job := state.job
-	if job.Env == nil || job.IsWarmUpState() || job.Eng().PairRemovalPending() || s.remoteJob(account, id) != job {
+	if job.Env == nil || job.IsWarmUpState() || engine.Of(job).PairRemovalPending() || s.remoteJob(account, id) != job {
 		return RemoteJobControl{}, false
 	}
-	snap := job.Eng().ExecutionSnapshot()
+	snap := engine.Of(job).ExecutionSnapshot()
 	enabled := !state.paused && (snap.MaxOpenLong >= 0 || snap.MaxOpenShort >= 0)
 	params := remoteJobParams(job, state.params)
 	return RemoteJobControl{RemoteJobID: id, Enabled: enabled, CanToggle: enabled || state.paused,

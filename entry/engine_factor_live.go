@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/internal/registry"
 	"io"
 	"path/filepath"
 	"slices"
 	"sync"
+
+	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/banbox/banbot/series"
 

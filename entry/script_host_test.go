@@ -3,10 +3,11 @@ package entry
 import (
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/stratjs"
-	"github.com/banbox/banbot/strat"
 )
 
 const wiringStrategy = `const meta = {name:"wire_t", version:1, slot:"strategy", timeframes:["1h"], warmup:10, capabilities:["data.read"]};
@@ -24,7 +25,7 @@ func TestInstallScriptHostResolvesActivatedStrategy(t *testing.T) {
 	if err != nil || again != sh {
 		t.Fatalf("installScriptHost must be idempotent per dir: %v %v", again, err)
 	}
-	state := strat.NewState()
+	state := engine.NewState()
 	stratjs.Attach(state, sh.host)
 	resolves := func() bool {
 		_, bad := state.NewStrategyChecked(&config.RunPolicyConfig{Name: "js:wire_t"})

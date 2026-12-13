@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/rtenv"
@@ -70,7 +72,7 @@ func (f *stubDataFeeder) WarmTfs(_ int64, tfNums map[string]int, _ *cliui.PrgBar
 // A provider without a websocket registry exposes no subscriptions: there is
 // no process-wide job table to inherit from another runtime.
 func TestProviderWithoutWsRegistryHasNoSubscriptions(t *testing.T) {
-	other := strat.NewState()
+	other := engine.NewState()
 	other.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 		core.WsSubTrade: {1: {&strat.StratJob{}: true}},
 	})
@@ -84,7 +86,7 @@ func TestProviderWithoutWsRegistryHasNoSubscriptions(t *testing.T) {
 	if got := WsPairs(provider.WsRegistry(), core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider without a registry saw websocket pairs: %v", got)
 	}
-	bound := &FeederSet{WsSubs: strat.NewState().WsJobs(nil)}
+	bound := &FeederSet{WsSubs: engine.NewState().WsJobs(nil)}
 	if got := bound.WsRegistry().Pairs(core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider inherited another runtime's websocket pairs: %v", got)
 	}
@@ -99,7 +101,7 @@ func TestSubWarmPairsUsesStablePairOrder(t *testing.T) {
 			Env: &rtenv.Env{Symbols: catalog},
 		},
 		Holders: make(map[int32]IDataFeeder),
-		WsSubs:  strat.NewState().WsJobs(nil),
+		WsSubs:  engine.NewState().WsJobs(nil),
 		NewFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			created = append(created, ins.Symbol)
 			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil
@@ -130,7 +132,7 @@ func TestProviderSubWarmPairsSerializesWarmups(t *testing.T) {
 			Env: &rtenv.Env{Symbols: catalog},
 		},
 		Holders: make(map[int32]IDataFeeder),
-		WsSubs:  strat.NewState().WsJobs(nil),
+		WsSubs:  engine.NewState().WsJobs(nil),
 		NewFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			feeder := &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol}
 			if ins.Symbol == "BTC/USDT" {

@@ -2,6 +2,7 @@ package portfolio
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"context"
 	"errors"
@@ -396,7 +397,7 @@ func (h *Portfolio) readStratJobs(ctx context.Context, acc string) (*stratJobs, 
 				Strategy:  stgName,
 				Price:     price,
 				OdNum:     counts[orderKey{arr[0], arr[1], stgName}],
-				LastBarMS: job.LastBarEndMS(),
+				LastBarMS: engine.Of(job).LastBarEndMS(),
 			}
 			items = append(items, item)
 		}

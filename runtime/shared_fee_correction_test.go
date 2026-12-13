@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	ords "github.com/banbox/banbot/biz/orders"
 
 	"github.com/banbox/banbot/biz"
@@ -125,8 +127,8 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	}
 	ords.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
 	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.SharedOrderMgr)
-	f.job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	f.job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	engine.Of(f.job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(f.job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {
 		t.Fatal(err)
 	}
