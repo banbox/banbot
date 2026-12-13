@@ -95,8 +95,36 @@ var (
 	_ Exec = (*hubExec)(nil)
 )
 
-// validateExecOptions rejects execution options that do not form one legal composition.
+// validateExecOptions rejects execution options that do not form one legal composition. Each composition
+// (Hub bridge, Hub public data, legacy, shared) is checked by its own rule in a fixed order.
 func validateExecOptions(opts *Options, hasMarkets bool) error {
+	if err := validateHubBridgeOptions(opts); err != nil {
+		return err
+	}
+	if err := validateHubMarketDataOptions(opts, hasMarkets); err != nil {
+		return err
+	}
+	if opts.SharedExecution != nil && opts.AccountOwnerKey == nil {
+		return fmt.Errorf("runtime: shared execution requires AccountOwnerKey")
+	}
+	if err := validateLegacyExecOptions(opts, hasMarkets); err != nil {
+		return err
+	}
+	if opts.SharedExecution != nil {
+		if err := opts.SharedExecution.Validate(); err != nil {
+			return err
+		}
+	}
+	if opts.SharedMarketData && opts.SharedExecution == nil {
+		return fmt.Errorf("runtime: shared market data requires shared execution composition")
+	}
+	if err := validateSharedBridgeOptions(opts); err != nil {
+		return err
+	}
+	return validateOwnerFoundationOptions(opts, hasMarkets)
+}
+
+func validateHubBridgeOptions(opts *Options) error {
 	if opts.HubOrderBridge != nil && opts.HubOrderBridge.LocalAccount {
 		// The only SharedExecution + HubOrderBridge composition: an embedded
 		// production robot whose Hub is an in-process port onto the very account
@@ -116,12 +144,17 @@ func validateExecOptions(opts *Options, hasMarkets bool) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func validateHubMarketDataOptions(opts *Options, hasMarkets bool) error {
 	if opts.HubMarketData && (!hasMarkets || opts.SharedExecution != nil || opts.SharedOrderBridge != nil || opts.LegacyExecution != nil || opts.AccountOwnerKey != nil || opts.SharedMarketData || (opts.Env != core.RunEnvProd && opts.Env != core.RunEnvDryRun) || (opts.Mode != core.RunModeLive && opts.Mode != core.RunModeData)) {
 		return fmt.Errorf("runtime: Hub public market data requires remote live/dry-run composition without local execution")
 	}
-	if opts.SharedExecution != nil && opts.AccountOwnerKey == nil {
-		return fmt.Errorf("runtime: shared execution requires AccountOwnerKey")
-	}
+	return nil
+}
+
+func validateLegacyExecOptions(opts *Options, hasMarkets bool) error {
 	if opts.LegacyExecution != nil {
 		if opts.SharedExecution != nil || opts.AccountOwnerKey != nil || !hasMarkets || opts.Env != core.RunEnvProd || opts.Mode != core.RunModeLive && opts.Mode != core.RunModeOther {
 			return fmt.Errorf("runtime: legacy execution requires one production TS exchange and no shared ledger")
@@ -130,14 +163,10 @@ func validateExecOptions(opts *Options, hasMarkets bool) error {
 			return err
 		}
 	}
-	if opts.SharedExecution != nil {
-		if err := opts.SharedExecution.Validate(); err != nil {
-			return err
-		}
-	}
-	if opts.SharedMarketData && opts.SharedExecution == nil {
-		return fmt.Errorf("runtime: shared market data requires shared execution composition")
-	}
+	return nil
+}
+
+func validateSharedBridgeOptions(opts *Options) error {
 	if opts.SharedOrderBridge != nil {
 		if opts.SharedExecution == nil {
 			return fmt.Errorf("runtime: shared legacy bridge requires shared execution")
@@ -151,6 +180,10 @@ func validateExecOptions(opts *Options, hasMarkets bool) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func validateOwnerFoundationOptions(opts *Options, hasMarkets bool) error {
 	if opts.AccountOwnerKey != nil {
 		if err := opts.AccountOwnerKey.Validate(); err != nil {
 			return err

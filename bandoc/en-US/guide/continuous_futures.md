@@ -80,12 +80,12 @@ Any dated futures contract with an open position (not the continuous contract it
 
 | API | Description |
 | --- | --- |
-| `job.Ins` | The continuous contract (`job.Ins.Combined` is true); `job.Continuous()` tells whether the job runs on a continuous contract |
-| `job.Mapped()` | The actual contract in effect; `job.Ins` for an instrument that is not continuous; `nil` before the first bar |
-| `job.RollPolicy()` | Roll policy of the strategy: `auto` / `manual` / `close_only` |
-| `job.ContractSymbols()` | Symbols of the contracts the job holds orders on, the one in effect first |
-| `job.OrdersOn(symbol)` | Open orders of the job on one contract |
-| `od.SignalSid()` / `od.SignalSymbol()` | Signal source of an order, i.e. the continuous contract; `od.Symbol` is the actual contract. A job owns its orders by signal source, `CloseOrders` and `ExitReq.SignalSid` filter by it |
+| `job.Ins` | The continuous contract (`job.Ins.Combined` is true); `job.Facts().Continuous()` tells whether the job runs on a continuous contract |
+| `job.Facts().Mapped()` | The actual contract in effect; `job.Ins` for an instrument that is not continuous; `nil` before the first bar |
+| `job.Facts().RollPolicy()` | Roll policy of the strategy: `auto` / `manual` / `close_only` |
+| `job.Facts().ContractSymbols()` | Symbols of the contracts the job holds orders on, the one in effect first |
+| `job.Orders().On(symbol)` | Open orders of the job on one contract |
+| `od.SignalSid()` / `od.SignalSymbol()` | Signal source of an order, i.e. the continuous contract; `od.Symbol` is the actual contract. A job owns its orders by signal source, `Orders().Close` and `ExitReq.SignalSid` filter by it |
 | `EvtContractRoll` | Received by `TradeStrat.OnEvent` before the bar that crosses the roll; in `evt.Corp` (`*orm.AdjEvent`, `Kind` is `orm.AdjEventRoll`) `PrevSubIns` / `SubIns` are the old and new contracts and `PriceRatio` is new contract price ÷ old contract price |
 
 ## Complete example
@@ -137,7 +137,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
             OnEvent: func(job *strat.StratJob, evt *strat.Event) {
                 switch evt.Kind {
                 case strat.EvtContractRoll:
-                    // evt.Corp.PrevSubIns / SubIns are the old and new contracts; job.Mapped() is already the new one
+                    // evt.Corp.PrevSubIns / SubIns are the old and new contracts; job.Facts().Mapped() is already the new one
                     // auto: the framework closed the old leg and opened the new one; manual: move the position yourself
                 case strat.EvtOrderRejected:
                     // the new leg was refused (lot / price limit / funds): the old contract is closed, the job is flat; evt.Reject.Tag is the entry tag
@@ -152,7 +152,7 @@ Under `manual` the strategy moves the position itself, for example by closing in
 
 ```go
 OnBar: func(job *strat.StratJob) {
-    m := job.Mapped()
+    m := job.Facts().Mapped()
     if m == nil {
         return
     }
@@ -162,7 +162,7 @@ OnBar: func(job *strat.StratJob) {
             return
         }
     }
-    // normal entry logic: new orders live on job.Mapped()
+    // normal entry logic: new orders live on job.Facts().Mapped()
 },
 ```
 
@@ -186,6 +186,6 @@ In back-test reports the orders produced by rolls and the expiry guard can be to
 - Only multiplicative (ratio) stitching is supported, no panama/additive adjustment.
 - The `venue` rule has no local historical derivation: a live run reads the dominant contract the data venue names after the close of each trading day and appends a roll point (the venue must support a contract chain, otherwise a warning is logged and the sync is retried); a download only seeds an empty table with the `lead` rule. A venue only names its current dominant contract, there is no history, so it cannot be used for historical back-tests.
 - With `rank >= 2` the roll is decided day by day.
-- In live there is an exposure gap between the legs: until the old leg is confirmed closed the position stays on the old contract (`job.Mapped()` already points at the new one, and the strategy receives `EvtContractRoll` once); the new leg opens only after the confirmation, and during a lock or suspension the exposure stays on the old contract. The price-limit pre-check relies on `limit_up`/`limit_down` in the market data or the venue snapshot; when neither has them the limits are unknown and the close is sent. Not yet verified against a real broker.
+- In live there is an exposure gap between the legs: until the old leg is confirmed closed the position stays on the old contract (`job.Facts().Mapped()` already points at the new one, and the strategy receives `EvtContractRoll` once); the new leg opens only after the confirmation, and during a lock or suspension the exposure stays on the old contract. The price-limit pre-check relies on `limit_up`/`limit_down` in the market data or the venue snapshot; when neither has them the limits are unknown and the close is sent. Not yet verified against a real broker.
 - The roll table is append-only: stored roll points are not recomputed after the rule parameters change.
 - A Hub account selects the orders to exit by contract and strategy, not by `SignalSid`.

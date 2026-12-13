@@ -85,7 +85,7 @@
 
 - `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Patches(path)` 经 `profile.ParsePatch` 校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错，`config/shallow.go`、`NormalizeMarkets`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
 - `market.NewMarkets` 把补丁解析进 `MarketCtx`（`SetRulePatches`/`RulePatches(symbol)`，`Rebind` 保留）。
-- 生效路径一致：`catalog.Catalog.RuleSet`（回测、`s.Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；Hub/执行路径 `entry.marketRuleOverride`（`marketRules`/`profileRules`）按同一顺序合成并传给 `BanexgRules.Override`，机器人经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）把补丁发给宿主，宿主按它重新推导并比对规则版本。Hub 路径没有目录，读不到存储的 `rule_overrides`，只应用配置补丁。
+- 生效路径一致：`catalog.Catalog.RuleSet`（回测、`s.Facts().Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；Hub/执行路径 `entry.marketRuleOverride`（`marketRules`/`profileRules`）按同一顺序合成并传给 `BanexgRules.Override`，机器人经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）把补丁发给宿主，宿主按它重新推导并比对规则版本。Hub 路径没有目录，读不到存储的 `rule_overrides`，只应用配置补丁。
 - 不提供自定义 profile 文件的配置键；叠加 profile 仍只能在 Go 侧用 `profile.Load`。
 
 用户 YAML 通过 `profile.Load(resolver, yaml)`（解码为 `ProfileDoc` 后 `Resolver.Load`）加载：与已有 profile 同名即叠加（`default` 合并、`rules` 追加）；带 `extends: <基础 profile>` 则以基础 profile 的副本为起点定义新的 profile。

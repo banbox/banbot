@@ -32,6 +32,39 @@ func BenchmarkStoreFill(b *testing.B) {
 	}
 }
 
+// BenchmarkStoreFillGroup is the group commit: one transaction of 8 fills against 8 single-fill transactions.
+func BenchmarkStoreFillGroup(b *testing.B) {
+	for _, group := range []int{1, 8} {
+		b.Run(fmt.Sprintf("group%d", group), func(b *testing.B) {
+			store, orderID, _ := benchmarkStoreSteps(b, "SQLite", int64(b.N)*8+8)
+			ctx := context.Background()
+			price, fee := intentPrice("100"), intentPrice("0.01")
+			b.ReportAllocs()
+			b.ResetTimer()
+			for n := 0; n < b.N; n++ {
+				reports := make([]ledger.FillReport, 8)
+				for i := range reports {
+					reports[i] = ledger.FillReport{EventID: fmt.Sprintf("fill-%09d-%d", n, i), OrderID: orderID, Steps: 1, Price: price, Cost: intentPrice("10"), Fee: fee, AtMS: 20}
+				}
+				for i := 0; i < 8; i += group {
+					if _, err := applyGroup(store, ctx, reports[i:i+group]); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func applyGroup(store *storepkg.Store, ctx context.Context, reports []ledger.FillReport) ([]bool, error) {
+	if len(reports) == 1 {
+		ok, err := store.ApplyFill(ctx, reports[0])
+		return []bool{ok}, err
+	}
+	return store.ApplyFills(ctx, reports)
+}
+
+
 func benchmarkStoreSteps(b *testing.B, backend string, steps int64) (*storepkg.Store, string, int64) {
 	b.Helper()
 	key := testIntent(ledger.Buy).Account

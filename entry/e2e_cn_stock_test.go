@@ -168,13 +168,13 @@ func TestE2EAShares(t *testing.T) {
 			do      func(s *strat.StratJob)
 		}
 		steps := []step{
-			{t1.Symbol, "2024-03-04 10:30", func(s *strat.StratJob) { _ = s.OpenOrder(&strat.EnterReq{Tag: "buy", LegalCost: 10_550}) }},
-			{t1.Symbol, "2024-03-04 14:00", func(s *strat.StratJob) { _ = s.CloseOrders(&strat.ExitReq{Tag: "same_day", Dirt: 0}) }},
-			{t1.Symbol, "2024-03-05 10:30", func(s *strat.StratJob) { _ = s.CloseOrders(&strat.ExitReq{Tag: "next_day", Dirt: 0}) }},
+			{t1.Symbol, "2024-03-04 10:30", func(s *strat.StratJob) { _ = s.Orders().Open(&strat.EnterReq{Tag: "buy", LegalCost: 10_550}) }},
+			{t1.Symbol, "2024-03-04 14:00", func(s *strat.StratJob) { _ = s.Orders().Close(&strat.ExitReq{Tag: "same_day", Dirt: 0}) }},
+			{t1.Symbol, "2024-03-05 10:30", func(s *strat.StratJob) { _ = s.Orders().Close(&strat.ExitReq{Tag: "next_day", Dirt: 0}) }},
 			{lu.Symbol, "2024-03-06 11:30", func(s *strat.StratJob) {
-				_ = s.OpenOrder(&strat.EnterReq{Tag: "limit", Limit: 11, Amount: 600})
+				_ = s.Orders().Open(&strat.EnterReq{Tag: "limit", Limit: 11, Amount: 600})
 			}},
-			{lu.Symbol, "2024-03-12 10:30", func(s *strat.StratJob) { _ = s.CloseOrders(&strat.ExitReq{Tag: "after_split", Dirt: 0}) }},
+			{lu.Symbol, "2024-03-12 10:30", func(s *strat.StratJob) { _ = s.Orders().Close(&strat.ExitReq{Tag: "after_split", Dirt: 0}) }},
 		}
 		cfg := fmt.Sprintf(`
 markets:

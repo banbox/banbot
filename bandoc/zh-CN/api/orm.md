@@ -44,7 +44,7 @@ orm 包提供了数据库访问和数据模型定义的功能。
 - `AggRules string` - 自定义字段聚合规则 JSON
 - `Rules InsRules`、`Fees InsFees`、`Margin rule.SpecMargin` - 其余规则、费用、保证金事实（JSON 列）
 
-方法：`Key()` 返回 `scope:symbol`；`IsContract()` 判断是否为合约（perp/future/option）；`Spec()` 还原 `rule.Spec`；`ToShort()` 返回展示名；`BarFamily()`、`BarTable(timeFrame)` 返回所属行情表族与物理表；`Calendar()` 返回交易日历；`VerTime()` 返回版本时间；`Clone()`、`SameFacts(o)`；需要市场类型字符串时只在 banexg 边界用 `exg.MarketTypeOf(kind, inverse)`；其余使用 `Asset`、`Kind`、`Inverse` 与市场标签（`Catalog.MarketLabel(ins)`）。
+方法：`Key()` 返回 `scope:symbol`；`IsContract()` 判断是否为合约（perp/future/option）；`Spec()` 还原 `rule.Spec`；`ToShort()` 返回展示名；`BarFamily()`、`BarTable(timeFrame)` 返回所属行情表族与物理表；`Calendar()` 返回交易日历；`VerTime()` 返回版本时间；`Clone()`、`SameFacts(o)`；需要市场类型字符串时只在 banexg 边界用 `market.MarketTypeOf(kind, inverse)`；其余使用 `Asset`、`Kind`、`Inverse` 与市场标签（`Catalog.MarketLabel(ins)`）。
 
 主表按版本追加：只有落库事实变化时才写入新版本，sid 不变。`NewInstrument(venueID string, info *banexg.ExgInfo, market *banexg.Market) (*Instrument, error)` 由交易所市场构建品种（`ID`、`Ver` 未设置）。
 
@@ -376,7 +376,7 @@ INSERT/CTAS 完成后数据仍可能不可读。依赖新数据的流程必须�
 `(s *Catalog) Resolve(symbol string) (*Instrument, *errs.Error)` 等同于不带市场标签的 `Lookup`。
 
 ### 配置里的品种名
-`(s *Catalog) FindMarkets(name string, labels []string, prefer ...string) ([]MarketSymbolRef, *errs.Error)` 在 `labels` 列出的市场（空 = 全部）中，按市场标签顺序解析配置里的名字（完整符号、按 quote 优先级展开的简写、或 `label@name`），同一符号在两个市场各得一个引用；`ResolveNames(names, labels, prefer...)` 返回对应的 `[]*Instrument`（保持名字顺序、去重 sid）。`SplitPairName(name) (label, symbol)` / `JoinPairName(label, symbol)` 拆分与拼写 `label@symbol`；`PairName(ins)` 是品种的配置写法（仅当多个市场列出该符号时带标签）；`MarketOf(ins)` / `MarketOfSID(sid)` 返回列出该品种的市场（`*exg.MarketCtx`，`.Label` 是市场标签）。
+`(s *Catalog) FindMarkets(name string, labels []string, prefer ...string) ([]MarketSymbolRef, *errs.Error)` 在 `labels` 列出的市场（空 = 全部）中，按市场标签顺序解析配置里的名字（完整符号、按 quote 优先级展开的简写、或 `label@name`），同一符号在两个市场各得一个引用；`ResolveNames(names, labels, prefer...)` 返回对应的 `[]*Instrument`（保持名字顺序、去重 sid）。`SplitPairName(name) (label, symbol)` / `JoinPairName(label, symbol)` 拆分与拼写 `label@symbol`；`PairName(ins)` 是品种的配置写法（仅当多个市场列出该符号时带标签）；`MarketOf(ins)` / `MarketOfSID(sid)` 返回列出该品种的市场（`*market.MarketCtx`，`.Label` 是市场标签）。
 
 ### Catalog.ResolveVenue
 `(s *Catalog) ResolveVenue(venue, symbol string) *Instrument` 返回某场所以该符号交易或报价的品种：先查该场所的别名，再查 scope 为该场所的品种；不存在返回 nil。
@@ -514,7 +514,7 @@ target := items[0] // target.ID 即 sid
 - `endMS int64` - 结束时间(毫秒)
 - `limit int` - 限制数量
 - `withUnFinish bool` - 是否包含未完成K线
-- `pBar *utils.PrgBar` - 进度条
+- `pBar *cliui.PrgBar` - 进度条
 
 返回：
 - `[]*AdjInfo` - 价格调整信息
@@ -547,7 +547,7 @@ target := items[0] // target.ID 即 sid
 - `startMS int64` - 开始时间(毫秒)
 - `endMS int64` - 结束时间(毫秒)
 - `limit int` - 限制数量
-- `prg utils.PrgCB` - 进度回调
+- `prg cliui.PrgCB` - 进度回调
 
 返回：
 - `*errs.Error` - 错误信息
@@ -637,7 +637,7 @@ target := items[0] // target.ID 即 sid
 `KDataTransferDeps` 传入所属的 `Context`、`Storage`、`Symbols`、`Logger`、`KlineOptions` 和 `OnImportStage`。
 
 ### ExportKDataWithDeps
-`ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *utils.StagedPrg) *errs.Error` 导出物理 K 线表的全部列（含 `KLineSeriesStore` 写入的扩展列）及其类型、NULL、时间间隙和品种 `Combined`/`AggRules` 到 protobuf；独立时序表不在范围内。旧版固定字段归档仍可导入。
+`ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` 导出物理 K 线表的全部列（含 `KLineSeriesStore` 写入的扩展列）及其类型、NULL、时间间隙和品种 `Combined`/`AggRules` 到 protobuf；独立时序表不在范围内。旧版固定字段归档仍可导入。
 
 参数：
 - `configFile string` - 配置文件路径
@@ -650,7 +650,7 @@ target := items[0] // target.ID 即 sid
 - `*errs.Error` - 错误信息
 
 ### ImportDataWithDeps
-`ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *utils.StagedPrg) *errs.Error` 导入 protobuf K 线，将导出标的 ID 映射到目标库 ID。
+`ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` 导入 protobuf K 线，将导出标的 ID 映射到目标库 ID。
 
 参数：
 - `dataDir string` - 数据目录

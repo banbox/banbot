@@ -61,13 +61,13 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 			},
 			OnBar: func(s *strat.StratJob) {
 				st := stateOf(s)
-				view := s.Fin(valuation)
+				view := s.Feeds().Fin(valuation)
 				roe, pe := view.Float("roe"), view.Float("pe_ttm")
 				good := view.OK() && !math.IsNaN(roe) && !math.IsNaN(pe) && roe >= minROE && pe > 0 && pe <= maxPE
 				toClose, hasClose := kit.MinutesToClose(s)
 				closing := hasClose && toClose <= exitBefore
 
-				if x, ok := s.Exposure(); ok && x.Long.Sellable > 0 && (!good || closing) {
+				if x, ok := s.Facts().Exposure(); ok && x.Long.Sellable > 0 && (!good || closing) {
 					tag := "quality_lost"
 					if closing {
 						tag = "pre_close"

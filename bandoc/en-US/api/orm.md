@@ -44,7 +44,7 @@ Fields:
 - `AggRules string` - JSON aggregation rules for custom fields
 - `Rules InsRules`, `Fees InsFees`, `Margin rule.SpecMargin` - Remaining rule, fee, and margin facts (JSON columns)
 
-Methods: `Key()` returns `scope:symbol`; `IsContract()` reports whether it is a contract (perp/future/option); `Spec()` rebuilds the `rule.Spec`; `ToShort()` returns the display name; `BarFamily()` and `BarTable(timeFrame)` return the bar family and physical table; `Calendar()` returns the trading calendar; `VerTime()` returns the version time; `Clone()`, `SameFacts(o)`; the market type string is needed only at the banexg boundary (`exg.MarketTypeOf(kind, inverse)`); everything else uses `Asset`, `Kind`, `Inverse` and the market label (`Catalog.MarketLabel(ins)`).
+Methods: `Key()` returns `scope:symbol`; `IsContract()` reports whether it is a contract (perp/future/option); `Spec()` rebuilds the `rule.Spec`; `ToShort()` returns the display name; `BarFamily()` and `BarTable(timeFrame)` return the bar family and physical table; `Calendar()` returns the trading calendar; `VerTime()` returns the version time; `Clone()`, `SameFacts(o)`; the market type string is needed only at the banexg boundary (`market.MarketTypeOf(kind, inverse)`); everything else uses `Asset`, `Kind`, `Inverse` and the market label (`Catalog.MarketLabel(ins)`).
 
 The master is append-only by version: a new version is written only when a persisted fact changes, and the sid stays the same. `NewInstrument(venueID string, info *banexg.ExgInfo, market *banexg.Market) (*Instrument, error)` builds an instrument from an exchange market (`ID` and `Ver` unset).
 
@@ -376,7 +376,7 @@ The instrument catalog exists only on a task's `*Catalog` (`Runtime.Symbols`; `d
 `(s *Catalog) Resolve(symbol string) (*Instrument, *errs.Error)` is `Lookup` without a market label.
 
 ### Pair names in the configuration
-`(s *Catalog) FindMarkets(name string, labels []string, prefer ...string) ([]MarketSymbolRef, *errs.Error)` resolves a configured name (full symbol, a short name expanded by the quote preference, or `label@name`) in the markets of `labels` (none = all), in label order; the same symbol in two markets yields one reference each. `ResolveNames(names, labels, prefer...)` returns the matching `[]*Instrument` (name order, sids de-duplicated). `SplitPairName(name) (label, symbol)` / `JoinPairName(label, symbol)` split and write `label@symbol`; `PairName(ins)` is the configured spelling of an instrument (with the label only when several markets list the symbol); `MarketOf(ins)` / `MarketOfSID(sid)` return the market (`*exg.MarketCtx`, `.Label` is the market label) that lists it.
+`(s *Catalog) FindMarkets(name string, labels []string, prefer ...string) ([]MarketSymbolRef, *errs.Error)` resolves a configured name (full symbol, a short name expanded by the quote preference, or `label@name`) in the markets of `labels` (none = all), in label order; the same symbol in two markets yields one reference each. `ResolveNames(names, labels, prefer...)` returns the matching `[]*Instrument` (name order, sids de-duplicated). `SplitPairName(name) (label, symbol)` / `JoinPairName(label, symbol)` split and write `label@symbol`; `PairName(ins)` is the configured spelling of an instrument (with the label only when several markets list the symbol); `MarketOf(ins)` / `MarketOfSID(sid)` return the market (`*market.MarketCtx`, `.Label` is the market label) that lists it.
 
 ### Catalog.ResolveVenue
 `(s *Catalog) ResolveVenue(venue, symbol string) *Instrument` returns the instrument a venue trades or quotes under that symbol: the venue's alias first, then the instrument scoped to the venue; nil when absent.
@@ -514,7 +514,7 @@ Parameters:
 - `endMS int64` - End time (milliseconds)
 - `limit int` - Limit count
 - `withUnFinish bool` - Whether to include unfinished candlesticks
-- `pBar *utils.PrgBar` - Progress bar
+- `pBar *cliui.PrgBar` - Progress bar
 
 Returns:
 - `[]*AdjInfo` - Price adjustment information
@@ -547,7 +547,7 @@ Parameters:
 - `startMS int64` - Start time (milliseconds)
 - `endMS int64` - End time (milliseconds)
 - `limit int` - Limit count
-- `prg utils.PrgCB` - Progress callback
+- `prg cliui.PrgCB` - Progress callback
 
 Returns:
 - `*errs.Error` - Error information
@@ -637,7 +637,7 @@ Returns:
 `KDataTransferDeps` carries the owning `Context`, `Storage`, `Symbols`, `Logger`, `KlineOptions`, and `OnImportStage`.
 
 ### ExportKDataWithDeps
-`ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *utils.StagedPrg) *errs.Error` exports all columns of the physical K-line tables (including extension columns written by `KLineSeriesStore`) with their types, NULLs, time gaps, and instrument `Combined`/`AggRules` to protobuf; independent series tables are not included. Archives in the older fixed-field format can still be imported.
+`ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` exports all columns of the physical K-line tables (including extension columns written by `KLineSeriesStore`) with their types, NULLs, time gaps, and instrument `Combined`/`AggRules` to protobuf; independent series tables are not included. Archives in the older fixed-field format can still be imported.
 
 Parameters:
 - `configFile string` - Configuration file path
@@ -650,7 +650,7 @@ Returns:
 - `*errs.Error` - Error information
 
 ### ImportDataWithDeps
-`ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *utils.StagedPrg) *errs.Error` imports protobuf K-lines and maps exported instrument IDs to the IDs of the target database.
+`ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error` imports protobuf K-lines and maps exported instrument IDs to the IDs of the target database.
 
 Parameters:
 - `dataDir string` - Data directory

@@ -13,6 +13,9 @@
 //     in-process AccountRegistry owner.
 //   - A fill, its allocation, lot update, cash, fee, ledger entry and checkpoint commit together or not at
 //     all; replaying a fill by trade id is a no-op.
+//   - Writes are serialized on one connection; read-only queries (Store.ReadRecord) run on a pool of WAL
+//     snapshot connections and never wait for the writer. Several fills of one owner step commit as one
+//     transaction (Store.ApplyFills), never across a send.
 //   - The in-memory backend rolls back with an undo log and, like SQLite, never exposes a half-applied event.
 //   - Store reads the Book and domain plans from execution/ledger and holds no market data: FX, calendars and
 //     marks arrive through ledger.LedgerEnv (Store.UseEnv).

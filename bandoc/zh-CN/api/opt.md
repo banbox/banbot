@@ -11,7 +11,7 @@ func NewBackTest(
 
 func NewBackTestLite(
     deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
-    getEnd data.FnGetInt64, pBar *utils.StagedPrg,
+    getEnd data.FnGetInt64, pBar *cliui.StagedPrg,
 ) (*BackTestLite, *errs.Error)
 ```
 

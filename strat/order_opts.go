@@ -360,7 +360,7 @@ func (s *StratJob) Enter(side Side, opts ...Opt) *errs.Error {
 	if err != nil {
 		return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s", err.Error())
 	}
-	return s.OpenOrder(req)
+	return s.Orders().Open(req)
 }
 
 // Exit closes orders of the job. Without options it exits every order of both directions; options narrow it:
@@ -374,5 +374,5 @@ func (s *StratJob) Exit(opts ...Opt) *errs.Error {
 	if err != nil {
 		return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s", err.Error())
 	}
-	return s.CloseOrders(req)
+	return s.Orders().Close(req)
 }

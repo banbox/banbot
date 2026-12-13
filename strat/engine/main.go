@@ -714,8 +714,8 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *ormCatalog.C
 				ExgStopLoss:   true,
 				ExgTakeProfit: true,
 			}
-			job.Eng().SetRuntime(jobRT)
-			job.Eng().InitDataHub()
+			Of(job).Eng().SetRuntime(jobRT)
+			Of(job).Eng().InitDataHub()
 			if stgy.OnStartUp != nil {
 				stgy.OnStartUp(job)
 				started = append(started, job)
@@ -723,9 +723,9 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *ormCatalog.C
 		} else {
 			// an existing job keeps its prices; the rest of its context follows this pass
 			rebound := jobRT
-			rebound.Prices = job.Eng().Runtime().Prices
-			job.Eng().SetRuntime(rebound)
-			job.Eng().RaiseDataHubCache()
+			rebound.Prices = Of(job).Eng().Runtime().Prices
+			Of(job).Eng().SetRuntime(rebound)
+			Of(job).Eng().RaiseDataHubCache()
 		}
 		var subs []*strat.DataSub
 		if stgy.OnPairInfos != nil || stgy.OnDataSubs != nil {
@@ -807,16 +807,16 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *ormCatalog.C
 					defer unlockInfoJobsWrite(strategyState)
 					infoJobs := strategyState.infoJobsLocked(account)
 					jobKey := strat.JobKey{Strat: stgy.Name, Sid: exs.ID, TF: tf}
-					if job.Eng().HasDerivedSubscriptions() {
+					if Of(job).Eng().HasDerivedSubscriptions() {
 						for key, items := range infoJobs {
-							if strings.HasPrefix(key, orm.SeriesSourceDerived+":") || job.Eng().HiddenDataSub(key) {
+							if strings.HasPrefix(key, orm.SeriesSourceDerived+":") || Of(job).Eng().HiddenDataSub(key) {
 								if items[jobKey] == job {
 									delete(items, jobKey)
 								}
 							}
 						}
 					}
-					if job.Eng().ReplaceDerived(subs) {
+					if Of(job).Eng().ReplaceDerived(subs) {
 						strategyState.derivedDirty.Store(true)
 					}
 					for _, s := range subs {
@@ -881,7 +881,7 @@ func (strategyState *State) resetJobsLocked(state *core.State, orderState *ormo.
 			jobs := accJobs[envKey]
 			for name := range colls.MapKeys(jobs, strict) {
 				job := jobs[name]
-				job.Eng().InitBar(odList)
+				Of(job).Eng().InitBar(odList)
 				snapshot := Of(job).ExecutionSnapshot()
 				if job.Strat.OrderOnRotation != "open" || snapshot.OrderNum == 0 {
 					Of(job).SetOpenLimits(-1, -1)

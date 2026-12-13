@@ -75,7 +75,7 @@ OnEvent: func(job *strat.StratJob, evt *strat.Event) {
         }
     }
     // 除权后的持仓数量以账本为准
-    if exp, ok := job.Exposure(); ok {
+    if exp, ok := job.Facts().Exposure(); ok {
         _ = exp.Long.Qty
     }
 },

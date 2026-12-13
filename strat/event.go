@@ -187,7 +187,7 @@ func (e JobEngine) BeforeBar(bar *orm.DataSeries) {
 		s.flushEvents()
 	}
 	end := s.barEndMS(bar)
-	cal := s.Cal()
+	cal := s.Facts().Cal()
 	ev := &s.ev
 	if day, ok := cal.TradingDay(end - 1); ok && day != ev.day {
 		ev.day = day
@@ -230,7 +230,7 @@ func (e JobEngine) AfterBar(bar *orm.DataSeries) {
 	if ev.day == 0 || ev.closedDay == ev.day {
 		return
 	}
-	cal := s.Cal()
+	cal := s.Facts().Cal()
 	if cal.Is24x7() {
 		return
 	}
@@ -260,7 +260,7 @@ func (s *StratJob) deliverAdjEvent(adj *orm.AdjEvent) {
 
 // rejectEntry refuses an entry request of the job during OpenOrder: counted and queued as EvtOrderRejected.
 func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64, msg string) {
-	if s.IsWarmUpState() {
+	if s.isWarmUp() {
 		return // a warm-up places no orders: nothing is refused, nothing is delivered
 	}
 	if h := s.host(); h != nil {

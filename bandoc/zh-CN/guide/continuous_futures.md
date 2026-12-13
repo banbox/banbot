@@ -80,12 +80,12 @@ markets:
 
 | 接口 | 说明 |
 | --- | --- |
-| `job.Ins` | 连续合约（`job.Ins.Combined` 为真）；`job.Continuous()` 判断任务是否运行在连续合约上 |
-| `job.Mapped()` | 当前生效的真实合约；非连续合约时即 `job.Ins`；第一根 K 线之前为 `nil` |
-| `job.RollPolicy()` | 策略的移仓策略：`auto` / `manual` / `close_only` |
-| `job.ContractSymbols()` | 任务持有订单的合约代码，当前生效的排在最前 |
-| `job.OrdersOn(symbol)` | 任务在某个合约上的未平订单 |
-| `od.SignalSid()` / `od.SignalSymbol()` | 订单的信号来源，即连续合约；`od.Symbol` 是真实合约。任务按信号来源拥有订单，`CloseOrders` 与 `ExitReq.SignalSid` 按它过滤 |
+| `job.Ins` | 连续合约（`job.Ins.Combined` 为真）；`job.Facts().Continuous()` 判断任务是否运行在连续合约上 |
+| `job.Facts().Mapped()` | 当前生效的真实合约；非连续合约时即 `job.Ins`；第一根 K 线之前为 `nil` |
+| `job.Facts().RollPolicy()` | 策略的移仓策略：`auto` / `manual` / `close_only` |
+| `job.Facts().ContractSymbols()` | 任务持有订单的合约代码，当前生效的排在最前 |
+| `job.Orders().On(symbol)` | 任务在某个合约上的未平订单 |
+| `od.SignalSid()` / `od.SignalSymbol()` | 订单的信号来源，即连续合约；`od.Symbol` 是真实合约。任务按信号来源拥有订单，`Orders().Close` 与 `ExitReq.SignalSid` 按它过滤 |
 | `EvtContractRoll` | `TradeStrat.OnEvent` 在跨越换月点的那根 K 线之前收到；`evt.Corp`（`*orm.AdjEvent`，`Kind` 为 `orm.AdjEventRoll`）中 `PrevSubIns` / `SubIns` 是旧、新合约，`PriceRatio` 是新合约价 ÷ 旧合约价 |
 
 ## 完整示例
@@ -137,7 +137,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
             OnEvent: func(job *strat.StratJob, evt *strat.Event) {
                 switch evt.Kind {
                 case strat.EvtContractRoll:
-                    // evt.Corp.PrevSubIns / SubIns 是旧、新合约；job.Mapped() 已是新合约
+                    // evt.Corp.PrevSubIns / SubIns 是旧、新合约；job.Facts().Mapped() 已是新合约
                     // auto 下框架已平旧开新；manual 下应在此自行移仓
                 case strat.EvtOrderRejected:
                     // 新合约一侧被拒（手数/价格限制/资金）：旧合约已平，此时空仓；evt.Reject.Tag 是入场标签
@@ -152,7 +152,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 ```go
 OnBar: func(job *strat.StratJob) {
-    m := job.Mapped()
+    m := job.Facts().Mapped()
     if m == nil {
         return
     }
@@ -162,7 +162,7 @@ OnBar: func(job *strat.StratJob) {
             return
         }
     }
-    // 正常的入场逻辑：新订单落在 job.Mapped()
+    // 正常的入场逻辑：新订单落在 job.Facts().Mapped()
 },
 ```
 
@@ -186,6 +186,6 @@ Hub 托管账户同样运行移仓处理。账户的执行品种声明（`execut
 - 只支持乘法（比例）拼接，不支持 panama/加法复权。
 - `venue` 规则没有本地历史推导：实盘在每个交易日收盘后读取数据场所公布的主力合约并追加换月点（场所必须支持合约链，否则记警告并重试）；下载只在换月表为空时按 `lead` 规则播种。场所只公布当前的主力合约，没有历史，无法用于历史回测。
 - `rank >= 2` 的换月按日决定。
-- 实盘的旧腿与新腿之间存在敞口空档：旧腿确认平仓前持仓仍在旧合约（`job.Mapped()` 已指向新合约，策略只收到一次 `EvtContractRoll`），确认后才在新合约开仓；封板或停牌期间敞口停留在旧合约。涨跌停预检依赖行情中的 `limit_up`/`limit_down` 或场所快照，两者都没有时按未知处理并照常发送。尚未在真实券商上验证。
+- 实盘的旧腿与新腿之间存在敞口空档：旧腿确认平仓前持仓仍在旧合约（`job.Facts().Mapped()` 已指向新合约，策略只收到一次 `EvtContractRoll`），确认后才在新合约开仓；封板或停牌期间敞口停留在旧合约。涨跌停预检依赖行情中的 `limit_up`/`limit_down` 或场所快照，两者都没有时按未知处理并照常发送。尚未在真实券商上验证。
 - 换月表只追加：规则参数修改后，已保存的换月点不会重算。
 - Hub 账户退出订单时按合约与策略选择，不按 `SignalSid` 过滤。

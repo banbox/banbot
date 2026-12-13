@@ -82,7 +82,7 @@ func (r *WsSubJobRegistry) Refresh() {
 		for pair, jobMap := range pairMap {
 			jobs := make([]*strat.StratJob, 0, len(jobMap))
 			for job := range jobMap {
-				if job == nil || r.symbols != nil && job.Eng().Runtime().Symbols != r.symbols {
+				if job == nil || r.symbols != nil && Of(job).Eng().Runtime().Symbols != r.symbols {
 					continue
 				}
 				jobs = append(jobs, job)

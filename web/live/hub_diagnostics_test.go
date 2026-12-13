@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/gofiber/fiber/v2"
@@ -83,7 +83,7 @@ func TestHubDiagnosticsAccountAccess(t *testing.T) {
 }
 
 type diagnosticsHubPort struct {
-	hub.HubPort
+	account.HubPort
 	err   error
 	reads int
 }
@@ -106,8 +106,8 @@ func TestHubDiagnosticsUsesBoundLedger(t *testing.T) {
 	}{
 		{"other", "", nil, http.StatusForbidden},
 		{"acc", "ready", nil, http.StatusOK},
-		{"acc", "offline", hub.ErrHubRequestFailed, http.StatusOK},
-		{"acc", "missing", hub.ErrHubOperationFailed, http.StatusOK},
+		{"acc", "offline", account.ErrHubRequestFailed, http.StatusOK},
+		{"acc", "missing", account.ErrHubOperationFailed, http.StatusOK},
 	} {
 		t.Run(tc.account+"/"+tc.state, func(t *testing.T) {
 			port := &diagnosticsHubPort{err: tc.err}

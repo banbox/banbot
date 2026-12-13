@@ -232,7 +232,7 @@ accounts:
 
 ## 只改配置切换市场
 
-策略只使用通用 API（基准货币金额、`s.Rules()`、`s.Cal()`、`OnEvent`）时，同一份代码可以原样运行在任何市场，市场差异由规则与日历承担。写法约定见[跨市场通用策略](./strat_custom.md#multi_market)。
+策略只使用通用 API（基准货币金额、`s.Facts().Rules()`、`s.Facts().Cal()`、`OnEvent`）时，同一份代码可以原样运行在任何市场，市场差异由规则与日历承担。写法约定见[跨市场通用策略](./strat_custom.md#multi_market)。
 
 下面的配置让内置示例 `examples:ma_cross` 同时运行在加密货币、美股和 A 股三个市场，`examples:quality_stock` 只运行在两个股票市场：
 

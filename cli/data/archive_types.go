@@ -73,6 +73,7 @@ func restoreArchiveRecordTypes(row *fstore.VersionRecord, schema archiveFieldTyp
 	return nil
 }
 
+// restoreArchiveValue converts one decoded archive JSON value back to the Go type its schema kind names.
 func restoreArchiveValue(value any, kind string) (any, error) {
 	if value == nil {
 		return nil, nil
@@ -85,85 +86,101 @@ func restoreArchiveValue(value any, kind string) (any, error) {
 	}
 	if number, ok := value.(json.Number); ok {
 		if strings.HasPrefix(kind, "int") || strings.HasPrefix(kind, "uint") {
-			unsigned := strings.HasPrefix(kind, "uint")
-			bits := strconv.IntSize
-			prefix := "int"
-			if unsigned {
-				prefix = "uint"
-			}
-			if suffix := strings.TrimPrefix(kind, prefix); suffix != "" {
-				bits, _ = strconv.Atoi(suffix)
-			}
-			var result reflect.Value
-			if unsigned {
-				n, err := strconv.ParseUint(string(number), 10, bits)
-				if err != nil {
-					return nil, err
-				}
-				switch kind {
-				case "uint":
-					result = reflect.ValueOf(uint(n))
-				case "uint8":
-					result = reflect.ValueOf(uint8(n))
-				case "uint16":
-					result = reflect.ValueOf(uint16(n))
-				case "uint32":
-					result = reflect.ValueOf(uint32(n))
-				default:
-					result = reflect.ValueOf(n)
-				}
-			} else {
-				n, err := strconv.ParseInt(string(number), 10, bits)
-				if err != nil {
-					return nil, err
-				}
-				switch kind {
-				case "int":
-					result = reflect.ValueOf(int(n))
-				case "int8":
-					result = reflect.ValueOf(int8(n))
-				case "int16":
-					result = reflect.ValueOf(int16(n))
-				case "int32":
-					result = reflect.ValueOf(int32(n))
-				default:
-					result = reflect.ValueOf(n)
-				}
-			}
-			return result.Interface(), nil
+			return restoreArchiveInteger(number, kind)
 		}
-		if kind != "" && kind != "json" && kind != "float" && kind != "float32" && kind != "float64" {
-			return nil, fmt.Errorf("expected %s, got number", kind)
-		}
-		if kind == "json" && !strings.ContainsAny(string(number), ".eE") {
-			n, err := number.Int64()
-			if err != nil {
-				return nil, err
-			}
-			return n, nil
-		}
-		bits := 64
-		if kind == "float32" {
-			bits = 32
-		}
-		n, err := strconv.ParseFloat(string(number), bits)
-		if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
-			return nil, fmt.Errorf("invalid finite %s number %s", kind, number)
-		}
-		if kind == "" && !strings.ContainsAny(string(number), ".eE") {
-			i, err := number.Int64()
-			if err != nil || i > 9007199254740992 || i < -9007199254740992 {
-				return nil, fmt.Errorf("integer %s requires an explicit archive schema to preserve its type and value", number)
-			}
-		}
-		if bits == 32 {
-			return float32(n), nil
-		}
-		return n, nil
+		return restoreArchiveFloat(number, kind)
 	}
 	if kind != "" && kind != "json" {
 		return nil, fmt.Errorf("expected %s, got %T", kind, value)
 	}
+	return restoreArchiveContainer(value)
+}
+
+// restoreArchiveInteger parses an integer number into the exact (u)int kind, range-checked by its width.
+func restoreArchiveInteger(number json.Number, kind string) (any, error) {
+	unsigned := strings.HasPrefix(kind, "uint")
+	bits := strconv.IntSize
+	prefix := "int"
+	if unsigned {
+		prefix = "uint"
+	}
+	if suffix := strings.TrimPrefix(kind, prefix); suffix != "" {
+		bits, _ = strconv.Atoi(suffix)
+	}
+	var result reflect.Value
+	if unsigned {
+		n, err := strconv.ParseUint(string(number), 10, bits)
+		if err != nil {
+			return nil, err
+		}
+		switch kind {
+		case "uint":
+			result = reflect.ValueOf(uint(n))
+		case "uint8":
+			result = reflect.ValueOf(uint8(n))
+		case "uint16":
+			result = reflect.ValueOf(uint16(n))
+		case "uint32":
+			result = reflect.ValueOf(uint32(n))
+		default:
+			result = reflect.ValueOf(n)
+		}
+	} else {
+		n, err := strconv.ParseInt(string(number), 10, bits)
+		if err != nil {
+			return nil, err
+		}
+		switch kind {
+		case "int":
+			result = reflect.ValueOf(int(n))
+		case "int8":
+			result = reflect.ValueOf(int8(n))
+		case "int16":
+			result = reflect.ValueOf(int16(n))
+		case "int32":
+			result = reflect.ValueOf(int32(n))
+		default:
+			result = reflect.ValueOf(n)
+		}
+	}
+	return result.Interface(), nil
+}
+
+// restoreArchiveFloat parses a number for an untyped, json or float kind. An integer literal in an
+// untyped column must be exactly representable as a float64, else the schema has to name its type.
+func restoreArchiveFloat(number json.Number, kind string) (any, error) {
+	if kind != "" && kind != "json" && kind != "float" && kind != "float32" && kind != "float64" {
+		return nil, fmt.Errorf("expected %s, got number", kind)
+	}
+	if kind == "json" && !strings.ContainsAny(string(number), ".eE") {
+		n, err := number.Int64()
+		if err != nil {
+			return nil, err
+		}
+		return n, nil
+	}
+	bits := 64
+	if kind == "float32" {
+		bits = 32
+	}
+	n, err := strconv.ParseFloat(string(number), bits)
+	if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
+		return nil, fmt.Errorf("invalid finite %s number %s", kind, number)
+	}
+	if kind == "" && !strings.ContainsAny(string(number), ".eE") {
+		i, err := number.Int64()
+		if err != nil || i > 9007199254740992 || i < -9007199254740992 {
+			return nil, fmt.Errorf("integer %s requires an explicit archive schema to preserve its type and value", number)
+		}
+	}
+	if bits == 32 {
+		return float32(n), nil
+	}
+	return n, nil
+}
+
+// restoreArchiveContainer restores the children of a JSON object or array in place.
+func restoreArchiveContainer(value any) (any, error) {
 	switch item := value.(type) {
 	case map[string]any:
 		for key, child := range item {

@@ -11,13 +11,13 @@ import (
 )
 
 func (s *State) removeDerivedJob(account string, job *strat.StratJob) {
-	if !job.Eng().HasDerivedSubscriptions() {
+	if !Of(job).Eng().HasDerivedSubscriptions() {
 		return
 	}
 	lockInfoJobsWrite(s)
 	defer unlockInfoJobsWrite(s)
 	for key, jobs := range s.accInfoJobs[account] {
-		if !strings.HasPrefix(key, orm.SeriesSourceDerived+":") && !job.Eng().HiddenDataSub(key) {
+		if !strings.HasPrefix(key, orm.SeriesSourceDerived+":") && !Of(job).Eng().HiddenDataSub(key) {
 			continue
 		}
 		for name, registered := range jobs {
@@ -35,14 +35,14 @@ func (s *State) removeDerivedJob(account string, job *strat.StratJob) {
 func (s *State) ConfigureDerivedJob(account string, job *strat.StratJob, subs []*strat.DataSub) error {
 	lockInfoJobsWrite(s)
 	defer unlockInfoJobsWrite(s)
-	any, err := job.Eng().SetDerived(subs)
+	any, err := Of(job).Eng().SetDerived(subs)
 	if err != nil || !any {
 		return err
 	}
 	s.derivedDirty.Store(true)
 	infos := s.infoJobsLocked(account)
 	jobKey := Of(job).JobKey()
-	for _, sub := range job.Eng().DerivedSubs() {
+	for _, sub := range Of(job).Eng().DerivedSubs() {
 		key := sub.Stream.String()
 		if infos[key] == nil {
 			infos[key] = make(map[strat.JobKey]*strat.StratJob)
@@ -77,7 +77,7 @@ func (s *State) rebuildDerivedRegistryLocked() {
 			}
 			for name := range orderedJobKeys(s, jobs, true) {
 				job := jobs[name]
-				for _, sub := range job.Eng().DerivedSubs() {
+				for _, sub := range Of(job).Eng().DerivedSubs() {
 					if sub.Stream.String() != key {
 						continue
 					}

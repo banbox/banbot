@@ -171,16 +171,17 @@ func (s *StratJob) fallbackAccountEquity() float64 {
 	return core.AmtDust
 }
 
-// AccountEquity returns the real-time total equity (in pricing fiat currency,
+// Equity returns the real-time total equity (in pricing fiat currency,
 // cash balance + unrealized PnL) of the account owning s. During warmup or
 // before a wallet/ledger is initialized, it falls back to configured initial
 // capital or GetStakeAmount(s) (and at minimum core.AmtDust), never
 // panicking or returning 0/NaN/Inf.
-func (s *StratJob) AccountEquity() float64 {
+func (v JobWallet) Equity() float64 {
+	s := v.j
 	if s == nil {
 		return core.AmtDust
 	}
-	if s.IsWarmUpState() {
+	if s.isWarmUp() {
 		return s.fallbackAccountEquity()
 	}
 	metrics := s.readAccountMetrics()
@@ -200,13 +201,14 @@ func (s *StratJob) AccountEquity() float64 {
 	return s.fallbackAccountEquity()
 }
 
-// AvailableBalance returns the current available balance / available margin of
+// Available returns the current available balance / available margin of
 // the account owning s in the pricing fiat currency.
-func (s *StratJob) AvailableBalance() float64 {
+func (v JobWallet) Available() float64 {
+	s := v.j
 	if s == nil {
 		return 0
 	}
-	if s.IsWarmUpState() {
+	if s.isWarmUp() {
 		return s.fallbackAccountEquity()
 	}
 	metrics := s.readAccountMetrics()
@@ -225,10 +227,11 @@ func (s *StratJob) AvailableBalance() float64 {
 	return metrics.Available
 }
 
-// AccountDrawdown returns the current drawdown ratio in [0, 1] relative to the
+// Drawdown returns the current drawdown ratio in [0, 1] relative to the
 // account's High-Water Mark since run start (0 when at peak or during warmup).
-func (s *StratJob) AccountDrawdown() float64 {
-	if s == nil || s.IsWarmUpState() {
+func (v JobWallet) Drawdown() float64 {
+	s := v.j
+	if s == nil || s.isWarmUp() {
 		return 0
 	}
 	metrics := s.readAccountMetrics()
@@ -259,7 +262,7 @@ func (s *StratJob) effectiveMaxLeverage(req *EnterReq) float64 {
 	if s == nil {
 		return 1
 	}
-	if !s.Rules().AdjustableLeverage {
+	if !s.Facts().Rules().AdjustableLeverage {
 		return 1
 	}
 	if req != nil && isFinitePositive(req.Leverage) {
@@ -288,11 +291,12 @@ func (s *StratJob) effectiveMaxLeverage(req *EnterReq) float64 {
 // its margin) or "cross" (positions share the equity, AvailableBalance = equity less initial margin). It is
 // config margin_mode (markets.<m> over accounts.<a> over the root, default cross). Fully paid instruments
 // (spot, stocks) have no margin: "" is returned for them.
-func (s *StratJob) MarginMode() string {
+func (v JobWallet) MarginMode() string {
+	s := v.j
 	if s == nil || s.Ins == nil {
 		return ""
 	}
-	if rules := s.Rules(); rules.Known && !rules.Margined {
+	if rules := s.Facts().Rules(); rules.Known && !rules.Margined {
 		return ""
 	}
 	cfg, book := s.runtimeConfigAndAccounts()

@@ -33,7 +33,7 @@ func (p *flushProbe) hook(t *testing.T, limit float64) func(*strat.StratJob, *or
 		p.mu.Lock()
 		p.fills++
 		p.mu.Unlock()
-		if err := job.CloseOrders(&strat.ExitReq{OrderID: od.ID, Tag: "tp", Limit: limit}); err != nil {
+		if err := job.Orders().Close(&strat.ExitReq{OrderID: od.ID, Tag: "tp", Limit: limit}); err != nil {
 			t.Error(err)
 		}
 	}
@@ -229,7 +229,7 @@ func TestSharedCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		fills++
-		if err := job.CloseOrders(&strat.ExitReq{OrderID: od.ID, Tag: "tp", ExitRate: .5}); err != nil {
+		if err := job.Orders().Close(&strat.ExitReq{OrderID: od.ID, Tag: "tp", ExitRate: .5}); err != nil {
 			t.Error(err)
 			return
 		}
@@ -255,7 +255,7 @@ func TestSharedCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 		t.Fatal("requests left queued", r)
 	}
 	// Redelivery of the event regenerates the same command: no second exit.
-	if err := f.job.CloseOrders(gen); err != nil {
+	if err := f.job.Orders().Close(gen); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := f.manager.ProcessOrders(f.job); err != nil {

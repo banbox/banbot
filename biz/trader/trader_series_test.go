@@ -2,7 +2,6 @@ package trader
 
 import (
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/banbox/banbot/strat/engine"
@@ -23,27 +22,27 @@ import (
 	ta "github.com/banbox/banta"
 )
 
-func TestParallelErrorSelectionIsDeterministic(t *testing.T) {
-	results := []parallelError{
-		{key: "z-job", err: errs.NewMsg(errs.CodeRunTime, "z")},
-		{key: "a-job", err: errs.NewMsg(errs.CodeRunTime, "a")},
-		{key: "m-job", err: errs.NewMsg(errs.CodeRunTime, "m")},
+func TestFanOutKeepsSmallestKeyFailure(t *testing.T) {
+	results := map[string]*errs.Error{
+		"z-job": errs.NewMsg(errs.CodeRunTime, "z"),
+		"a-job": errs.NewMsg(errs.CodeRunTime, "a"),
+		"m-job": errs.NewMsg(errs.CodeRunTime, "m"),
 	}
 	for run := 0; run < 20; run++ {
-		errCh := make(chan parallelError, len(results))
-		var wg sync.WaitGroup
-		for _, result := range results {
-			wg.Add(1)
-			go func(result parallelError) {
-				defer wg.Done()
-				errCh <- result
-			}(result)
+		fan := newFanOut(true)
+		for key, err := range results {
+			fan.wg.Add(1)
+			go func() {
+				defer fan.wg.Done()
+				fan.fail(key, err)
+			}()
 		}
-		wg.Wait()
-		close(errCh)
-		if err := selectParallelError(errCh); err == nil || err.Message() != "a" {
+		if err := fan.wait(); err == nil || err.Message() != "a" {
 			t.Fatalf("run %d selected error = %v, want a", run, err)
 		}
+	}
+	if newFanOut(false) != nil {
+		t.Fatal("a serial policy must not create a scheduler")
 	}
 }
 
@@ -90,7 +89,7 @@ func TestOHLCVSeriesUsesOnDataWithMainRole(t *testing.T) {
 	evt.Values["signal"] = 2.5
 
 	trader := &Trader{}
-	fields := job.Eng().SetData(evt)
+	fields := engine.Of(job).Eng().SetData(evt)
 	if err := trader.onAccountDataSeriesJob(nil, job, evt, fields, false); err != nil {
 		t.Fatalf("onAccountDataSeriesJob returned error: %v", err)
 	}
@@ -161,7 +160,7 @@ func TestPrimaryAndSideSubscriptionDoesNotDuplicateMainDelivery(t *testing.T) {
 	deps.Strategies.SetJobMap(config.DefAcc, strat.Key(exs, "1m"), map[string]*strat.StratJob{"job": job})
 	deps.Strategies.SetInfoJobMap(config.DefAcc, series.DataSubKey("kline", exs.ID, "1m"), job)
 	evt := orm.NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: 60_000, Close: 1}, nil, true, true)
-	if err := trader.onAccountDataSeries(&accountRun{key: config.DefAcc, name: config.DefAcc, mgr: trader.orderManager(config.DefAcc)}, env, evt, nil, false); err != nil {
+	if err := (barCtx{t: trader, pol: trader.policy(), evt: evt, env: env}).runAccount(&accountRun{key: config.DefAcc, name: config.DefAcc, mgr: trader.orderManager(config.DefAcc)}, nil); err != nil {
 		t.Fatalf("onAccountDataSeries returned error: %v", err)
 	}
 	if dataCalls != 0 || barCalls != 1 {

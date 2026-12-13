@@ -49,7 +49,7 @@ Orders are constrained by available funds, `max_open_orders`, account limits and
 Inside a strategy callback:
 
 ```go
-s.CloseOrders(&strat.ExitReq{Tag: "close", ExitRate: 0.5, FilledOnly: true})
+s.Orders().Close(&strat.ExitReq{Tag: "close", ExitRate: 0.5, FilledOnly: true})
 ```
 
 Use `OrderID` to restrict the request to one order. See [Strategy API](../api/strat.md) for fields and return values.

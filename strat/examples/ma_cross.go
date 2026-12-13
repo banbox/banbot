@@ -67,7 +67,7 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
 						_ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake))
 					}
 				case -1:
-					if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
+					if s.Facts().Rules().ShortAllowed && len(s.ShortOrders) == 0 {
 						_ = s.Enter(strat.Short, strat.Tag("ma_down"), strat.Notional(stake))
 					}
 				}

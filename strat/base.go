@@ -228,7 +228,8 @@ func (s *TradeStrat) OrderBarMax() int {
 /*
 *****************************  StratJob的成员方法   ****************************************
  */
-func (s *StratJob) CanOpen(short bool) bool {
+func (v JobOrders) CanOpen(short bool) bool {
+	s := v.j
 	disable := false
 	state := s.executionState()
 	state.Mu.Lock()
@@ -247,14 +248,15 @@ func (s *StratJob) CanOpen(short bool) bool {
 // shortAllowed reports whether the job's instrument can be sold short: the rule set of the instrument decides
 // (Rules().ShortAllowed); an instrument without rule set is short-able unless it is spot.
 func (s *StratJob) shortAllowed() bool {
-	return s.Rules().ShortAllowed
+	return s.Facts().Rules().ShortAllowed
 }
 
-func (s *StratJob) OpenOrder(req *EnterReq) *errs.Error {
+func (v JobOrders) Open(req *EnterReq) *errs.Error {
+	s := v.j
 	if s.recordInspectEffect("OpenOrder") {
 		return errs.NewMsg(core.ErrRunTime, "OpenOrder is forbidden during strategy inspection")
 	}
-	doLog := !s.IsWarmUpState() && req != nil && req.Log
+	doLog := !s.isWarmUp() && req != nil && req.Log
 	var q *EnterReq
 	if doLog {
 		q = req.Clone()
@@ -290,7 +292,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		s.addFailOpen(FailOpenBadDirtOrLimit)
 		return nil
 	}
-	if !s.CanOpen(req.Short) {
+	if !s.Orders().CanOpen(req.Short) {
 		if isLiveMode {
 			s.rtCore().Log().Warn("open order disabled",
 				zap.String("strategy", s.Strat.Name),
@@ -336,7 +338,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		odSide = banexg.OdSideSell
 	}
 	var curPrice float64
-	isWarmUp := s.IsWarmUpState()
+	isWarmUp := s.isWarmUp()
 	if isWarmUp {
 		curPrice = s.Env.Close.Get(0)
 	} else {
@@ -392,7 +394,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 			}
 			slDistRate := math.Abs(enterPrice-curSLPrice) / enterPrice
 			if slDistRate > 0 {
-				equity := s.AccountEquity()
+				equity := s.Wallet().Equity()
 				req.LegalCost = (equity * req.RiskRate) / slDistRate
 				if maxLvg := s.effectiveMaxLeverage(req); maxLvg > 0 {
 					if maxCost := equity * maxLvg; maxCost > 0 && req.LegalCost > maxCost {
@@ -435,7 +437,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 			return nil
 		}
 	}
-	if !s.Rules().AdjustableLeverage && s.Rules().Known {
+	if !s.Facts().Rules().AdjustableLeverage && s.Facts().Rules().Known {
 		req.Leverage = 0 // leverage is the caller's choice only where the rule set has an adjustable one
 	}
 	if reason, qty := s.probeEntry(req, enterPrice); reason != "" {
@@ -622,11 +624,12 @@ func (s *StratJob) resolveTakeProfitPrice(req *EnterReq, enterPrice, dirFlag flo
 	return curTPPrice
 }
 
-func (s *StratJob) CloseOrders(req *ExitReq) *errs.Error {
+func (v JobOrders) Close(req *ExitReq) *errs.Error {
+	s := v.j
 	if s.recordInspectEffect("CloseOrders") {
 		return errs.NewMsg(core.ErrRunTime, "CloseOrders is forbidden during strategy inspection")
 	}
-	doLog := !s.IsWarmUpState() && req != nil && req.Log
+	doLog := !s.isWarmUp() && req != nil && req.Log
 	var q *ExitReq
 	if doLog {
 		q = req.Clone()
@@ -646,7 +649,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 	if req == nil {
 		return errs.NewMsgNoStack(errs.CodeParamRequired, "req cannot be nil")
 	}
-	if s.GetOrderNum(float64(req.Dirt)) == 0 {
+	if s.Orders().Count(float64(req.Dirt)) == 0 {
 		s.observeOrderRequest(nil, req, nil, "no_position")
 		return nil
 	}
@@ -677,7 +680,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 		if !core.IsLimitOrder(req.OrderType) {
 			return errs.NewMsgNoStack(errs.CodeParamInvalid, "`ExitReq.Limit` is invalid for Market order")
 		}
-		snapshot := s.Eng().ExecutionSnapshot()
+		snapshot := JobEngine{s}.ExecutionSnapshot()
 		hasLong := len(snapshot.LongOrders) > 0
 		hasShort := len(snapshot.ShortOrders) > 0
 		if req.Dirt == core.OdDirtBoth {
@@ -884,7 +887,7 @@ func (s *StratJob) customExit(od *ormo.InOutOrder) (*ExitReq, *errs.Error) {
 	}
 	var err *errs.Error
 	if req != nil {
-		err = s.CloseOrders(req)
+		err = s.Orders().Close(req)
 	}
 	return req, err
 }
@@ -898,7 +901,7 @@ enterTag 入场标签，可为空
 */
 func (s *StratJob) Position(dirt float64, enterTag string) float64 {
 	var totalCost float64
-	orders := s.GetOrders(dirt)
+	orders := s.Orders().List(dirt)
 	for _, od := range orders {
 		if enterTag != "" && od.EnterTag != enterTag {
 			continue
@@ -908,12 +911,13 @@ func (s *StratJob) Position(dirt float64, enterTag string) float64 {
 	return totalCost / s.Strat.GetStakeAmount(s)
 }
 
-func (s *StratJob) PositionAvgPrice(dirt float64, enterTag string) float64 {
+func (v JobOrders) AvgPrice(dirt float64, enterTag string) float64 {
+	s := v.j
 	var totalCost, totalAmount float64
 	if dirt == core.OdDirtBoth {
 		panic("`dirt` for PositionAvgPrice must be core.OdDirtLong/OdDirtShort")
 	}
-	orders := s.GetOrders(dirt)
+	orders := s.Orders().List(dirt)
 	for _, od := range orders {
 		if enterTag != "" && od.EnterTag != enterTag {
 			continue
@@ -927,8 +931,9 @@ func (s *StratJob) PositionAvgPrice(dirt float64, enterTag string) float64 {
 	return 0
 }
 
-func (s *StratJob) GetOrders(dirt float64) []*ormo.InOutOrder {
-	snapshot := s.Eng().ExecutionSnapshot()
+func (v JobOrders) List(dirt float64) []*ormo.InOutOrder {
+	s := v.j
+	snapshot := JobEngine{s}.ExecutionSnapshot()
 	if dirt < 0 {
 		return snapshot.ShortOrders
 	} else if dirt > 0 {
@@ -941,8 +946,9 @@ func (s *StratJob) GetOrders(dirt float64) []*ormo.InOutOrder {
 	}
 }
 
-func (s *StratJob) GetOrderNum(dirt float64) int {
-	snapshot := s.Eng().ExecutionSnapshot()
+func (v JobOrders) Count(dirt float64) int {
+	s := v.j
+	snapshot := JobEngine{s}.ExecutionSnapshot()
 	if dirt > 0 {
 		return len(snapshot.LongOrders)
 	} else if dirt < 0 {
@@ -952,7 +958,7 @@ func (s *StratJob) GetOrderNum(dirt float64) int {
 	}
 }
 
-func (s *StratJob) GetAvgCostPrice(odList ...*ormo.InOutOrder) float64 {
+func (JobOrders) AvgCost(odList ...*ormo.InOutOrder) float64 {
 	if len(odList) == 0 {
 		return 0
 	}
@@ -968,7 +974,8 @@ func (s *StratJob) GetAvgCostPrice(odList ...*ormo.InOutOrder) float64 {
 	return totalCost / totalAmt
 }
 
-func (s *StratJob) GetTmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float64, tradeNum int64) *ta.BarEnv {
+func (f JobFeeds) TmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float64, tradeNum int64) *ta.BarEnv {
+	s := f.j
 	envKey := Key(s.Ins, s.TimeFrame)
 	var e *ta.BarEnv
 	host := s.host()
@@ -1010,14 +1017,14 @@ func (s *StratJob) GetTmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float6
 }
 
 func (s *StratJob) setAllExitTrigger(dirt float64, key string, args *ormo.ExitTrigger) *errs.Error {
-	if s.GetOrderNum(dirt) == 0 {
+	if s.Orders().Count(dirt) == 0 {
 		return nil
 	}
-	snapshot := s.Eng().ExecutionSnapshot()
+	snapshot := JobEngine{s}.ExecutionSnapshot()
 	if dirt == 0 && len(snapshot.LongOrders) > 0 && len(snapshot.ShortOrders) > 0 {
 		panic(fmt.Sprintf("%v SetAll%s.dirt should be 1/-1 when both long/short orders exists!", s.Strat.Name, key))
 	}
-	odList := s.GetOrders(dirt)
+	odList := s.Orders().List(dirt)
 	if args == nil {
 		// 取消所有止盈或止损
 		for _, od := range odList {
@@ -1089,14 +1096,16 @@ func (s *StratJob) setAllExitTrigger(dirt float64, key string, args *ormo.ExitTr
 	return nil
 }
 
-func (s *StratJob) SetAllStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error {
+func (v JobOrders) SetStopLoss(dirt float64, args *ormo.ExitTrigger) *errs.Error {
+	s := v.j
 	if s.recordInspectEffect("SetAllStopLoss") {
 		return errs.NewMsg(core.ErrRunTime, "SetAllStopLoss is forbidden during strategy inspection")
 	}
 	return s.setAllExitTrigger(dirt, ormo.OdInfoStopLoss, args)
 }
 
-func (s *StratJob) SetAllTakeProfit(dirt float64, args *ormo.ExitTrigger) *errs.Error {
+func (v JobOrders) SetTakeProfit(dirt float64, args *ormo.ExitTrigger) *errs.Error {
+	s := v.j
 	if s.recordInspectEffect("SetAllTakeProfit") {
 		return errs.NewMsg(core.ErrRunTime, "SetAllTakeProfit is forbidden during strategy inspection")
 	}
@@ -1133,7 +1142,7 @@ func (s *StratJob) observesRequests() bool {
 
 // observeOrderRequest hands a resolved request to the engine's observer (back-test recorders); warm-up requests are not observed.
 func (s *StratJob) observeOrderRequest(entry *EnterReq, exit *ExitReq, orders []*ormo.InOutOrder, rejection string) {
-	if h := s.host(); h != nil && h.ObservesRequests() && !s.IsWarmUpState() {
+	if h := s.host(); h != nil && h.ObservesRequests() && !s.isWarmUp() {
 		h.ObserveRequest(s, entry, exit, orders, rejection)
 	}
 }

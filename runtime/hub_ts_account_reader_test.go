@@ -45,7 +45,7 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	// ledger cursor and legitimately refreshes the cache): wait for quiet.
 	for quiet := 0; quiet < 5; {
 		before := reader.RPCRounds()
-		job.AccountEquity()
+		job.Wallet().Equity()
 		if reader.RPCRounds() == before {
 			quiet++
 		} else {
@@ -53,7 +53,7 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	eq, av := job.AccountEquity(), job.AvailableBalance()
+	eq, av := job.Wallet().Equity(), job.Wallet().Available()
 	if eq <= 0 || av >= eq {
 		t.Fatalf("open position not reflected: equity=%v available=%v", eq, av)
 	}
@@ -64,7 +64,7 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	}
 	base := reader.RPCRounds()
 	for i := 0; i < 200; i++ {
-		job.AccountEquity()
+		job.Wallet().Equity()
 		trader.ExecutionAccountBalance(deps, "default")
 	}
 	if n := reader.RPCRounds(); n != base {
@@ -74,13 +74,13 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	if od, e := f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "open2", Tag: "y"}); e != nil || od == nil {
 		t.Fatal(od, e)
 	}
-	job.AccountEquity()
+	job.Wallet().Equity()
 	if n := reader.RPCRounds(); n <= base {
 		t.Fatalf("rounds after own order = %d, want > %d", n, base)
 	}
 	for quiet := 0; quiet < 5; {
 		before := reader.RPCRounds()
-		job.AccountEquity()
+		job.Wallet().Equity()
 		if reader.RPCRounds() == before {
 			quiet++
 		} else {
@@ -91,7 +91,7 @@ func TestHubTSAccountMetricsCachedAndMatchFreshRead(t *testing.T) {
 	// After the TTL a new round happens even though nothing else changed.
 	base = reader.RPCRounds()
 	time.Sleep(1100 * time.Millisecond)
-	job.AccountEquity()
+	job.Wallet().Equity()
 	if n := reader.RPCRounds(); n != base+1 {
 		t.Fatalf("rounds after TTL = %d, want %d", n, base+1)
 	}

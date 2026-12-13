@@ -111,7 +111,7 @@ func (s *State) NotifyOrderRejected(account string, od *ormo.InOutOrder, code st
 	s.rejects.add(od.Symbol, code)
 	s.observeReject(account, od, code, enter)
 	job := s.jobFor(jobIndexKey{account: account, strategy: od.Strategy, tf: od.Timeframe, sid: od.SignalSid()})
-	if job == nil || !job.Eng().WantsEvents() {
+	if job == nil || !Of(job).Eng().WantsEvents() {
 		return
 	}
 	rej := &strat.Rejection{Reason: code, Enter: enter, Short: od.Short, Tag: od.EnterTag, OrderID: od.ID,
@@ -119,7 +119,7 @@ func (s *State) NotifyOrderRejected(account string, od *ormo.InOutOrder, code st
 	if od.Enter != nil {
 		rej.Qty, rej.Price = od.Enter.Amount, od.InitPrice
 	}
-	job.Eng().QueueEvent(&strat.Event{Kind: strat.EvtOrderRejected, TimeMS: s.nowMS(), Reject: rej})
+	Of(job).Eng().QueueEvent(&strat.Event{Kind: strat.EvtOrderRejected, TimeMS: s.nowMS(), Reject: rej})
 }
 
 // NotifyRequestRejected is NotifyOrderRejected for an entry request refused before an order existed.
@@ -133,9 +133,9 @@ func (s *State) NotifyRequestRejected(account string, ins *orm.Instrument, strat
 		sid = req.SignalSid
 	}
 	job := s.jobFor(jobIndexKey{account: account, strategy: strategy, tf: tf, sid: sid})
-	if job == nil || !job.Eng().WantsEvents() {
+	if job == nil || !Of(job).Eng().WantsEvents() {
 		return
 	}
-	job.Eng().QueueEvent(&strat.Event{Kind: strat.EvtOrderRejected, TimeMS: s.nowMS(), Reject: &strat.Rejection{Reason: code, Enter: true,
+	Of(job).Eng().QueueEvent(&strat.Event{Kind: strat.EvtOrderRejected, TimeMS: s.nowMS(), Reject: &strat.Rejection{Reason: code, Enter: true,
 		Short: req.Short, Tag: req.Tag, Cost: req.LegalCost, Qty: req.Amount, Msg: msg}})
 }

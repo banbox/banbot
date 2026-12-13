@@ -118,31 +118,18 @@ func (j *FactorJobs) Submit(config string) (FactorStatus, error) {
 	return FactorStatus{ID: id, Status: "running"}, nil
 }
 
+// prepareFactorResearch validates the submitted YAML, snapshots every referenced archive into the job
+// directory and writes the private run configuration.
 func prepareFactorResearch(dataDir, dir, raw string) error {
 	var src map[string]any
 	if err := decodeFactorWorkbenchYAML(raw, &src, false); err != nil {
 		return err
 	}
-	if src["accounts"] != nil {
-		return fmt.Errorf("research configuration must use the isolated default account")
+	policies, err := validateResearchSource(src)
+	if err != nil {
+		return err
 	}
-	if value, exists := src["execution"]; exists {
-		execution, ok := value.(map[string]any)
-		funding, _ := execution["funding_policy"].(string)
-		if !ok || len(execution) != 1 || (funding != "explicit-zero" && funding != "required-stream") {
-			return fmt.Errorf("research execution accepts only funding_policy: explicit-zero or required-stream")
-		}
-	}
-	policies, ok := src["run_policy"].([]any)
-	if !ok || len(policies) == 0 || len(policies) > 8 {
-		return fmt.Errorf("research configuration requires 1–8 factor policies")
-	}
-	run := map[string]any{"run_policy": policies}
-	for _, key := range []string{"config_version", "time_range", "run_timeframes", "wallet_amounts", "base_currency", "data", "execution"} {
-		if value, ok := src[key]; ok {
-			run[key] = value
-		}
-	}
+	run := researchRunConfig(src, policies)
 	data, _ := run["data"].(map[string]any)
 	for key := range data {
 		if key != "archive" && key != "pit_policy" && key != "max_records" {
@@ -161,85 +148,15 @@ func prepareFactorResearch(dataDir, dir, raw string) error {
 		return fmt.Errorf("cannot open factor-archives")
 	}
 	defer archives.Close()
-	var bytesCopied int64
-	copies := make(map[string]string)
-	copyArchive := func(raw any) (string, error) {
-		name, ok := raw.(string)
-		if !ok || !filepath.IsLocal(name) || HasParentComponent(name) || strings.ContainsAny(name, "\\$@\x00") {
-			return "", fmt.Errorf("archives require relative paths inside factor-archives")
-		}
-		name = filepath.Clean(name)
-		if path, ok := copies[name]; ok {
-			return path, nil
-		}
-		path := filepath.Join(dir, fmt.Sprintf("archive-%d.gob", len(copies)))
-		n, err := snapshotFactorArchive(archives, name, path, factorArchiveLimit-bytesCopied)
-		if err != nil {
-			return "", err
-		}
-		bytesCopied += n
-		copies[name] = path
-		return path, nil
-	}
+	snap := &archiveSnapshotter{root: archives, dir: dir, copies: make(map[string]string)}
 	rootArchive := data["archive"]
 	for i, value := range policies {
-		policy, ok := value.(map[string]any)
-		if !ok || policy["engine"] != config.EngineFactor || policy["account"] != nil && policy["account"] != "default" {
-			return fmt.Errorf("run_policy[%d] must be a factor policy on the isolated default account", i)
-		}
-		legacy, _ := policy["factor"].(map[string]any)
-		pathSet := false
-		for _, fields := range []map[string]any{policy, legacy} {
-			if err := checkFactorMaxRecords(fields); err != nil {
-				return err
-			}
-			if err := checkResearchBuilder(policy, fields); err != nil {
-				return err
-			}
-			if path, ok := fields["archive"]; ok {
-				if pathSet {
-					return fmt.Errorf("select one archive source per policy")
-				}
-				pathSet = true
-				snapshot, err := copyArchive(path)
-				if err != nil {
-					return err
-				}
-				fields["archive"] = snapshot
-			}
-			if value, ok := fields["chunks"]; ok {
-				if pathSet {
-					return fmt.Errorf("select one archive source per policy")
-				}
-				pathSet = true
-				chunks, ok := value.([]any)
-				if !ok || len(chunks) == 0 || len(chunks) > 32 {
-					return fmt.Errorf("chunks must contain 1–32 archive slices")
-				}
-				for _, chunk := range chunks {
-					item, ok := chunk.(map[string]any)
-					if !ok {
-						return fmt.Errorf("invalid archive slice")
-					}
-					for key := range item {
-						if key != "path" && key != "from" && key != "to" {
-							return fmt.Errorf("archive slices support path, from and to")
-						}
-					}
-					snapshot, err := copyArchive(item["path"])
-					if err != nil {
-						return err
-					}
-					item["path"] = snapshot
-				}
-			}
-		}
-		if !pathSet && rootArchive == nil {
-			return fmt.Errorf("run_policy[%d] requires an archive or archive slices", i)
+		if err := snap.rewritePolicy(i, value, rootArchive != nil); err != nil {
+			return err
 		}
 	}
 	if rootArchive != nil {
-		snapshot, err := copyArchive(rootArchive)
+		snapshot, err := snap.copy(rootArchive)
 		if err != nil {
 			return err
 		}
@@ -251,6 +168,132 @@ func prepareFactorResearch(dataDir, dir, raw string) error {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "config.yml"), body, 0600); err != nil {
 		return fmt.Errorf("cannot save private research configuration")
+	}
+	return nil
+}
+
+// validateResearchSource checks the account/execution sections and returns the 1-8 factor policies.
+func validateResearchSource(src map[string]any) ([]any, error) {
+	if src["accounts"] != nil {
+		return nil, fmt.Errorf("research configuration must use the isolated default account")
+	}
+	if value, exists := src["execution"]; exists {
+		execution, ok := value.(map[string]any)
+		funding, _ := execution["funding_policy"].(string)
+		if !ok || len(execution) != 1 || (funding != "explicit-zero" && funding != "required-stream") {
+			return nil, fmt.Errorf("research execution accepts only funding_policy: explicit-zero or required-stream")
+		}
+	}
+	policies, ok := src["run_policy"].([]any)
+	if !ok || len(policies) == 0 || len(policies) > 8 {
+		return nil, fmt.Errorf("research configuration requires 1–8 factor policies")
+	}
+	return policies, nil
+}
+
+// researchRunConfig keeps only the whitelisted sections of the submitted configuration.
+func researchRunConfig(src map[string]any, policies []any) map[string]any {
+	run := map[string]any{"run_policy": policies}
+	for _, key := range []string{"config_version", "time_range", "run_timeframes", "wallet_amounts", "base_currency", "data", "execution"} {
+		if value, ok := src[key]; ok {
+			run[key] = value
+		}
+	}
+	return run
+}
+
+// archiveSnapshotter copies referenced archives into the job directory once each, within the byte limit.
+type archiveSnapshotter struct {
+	root        *os.Root
+	dir         string
+	bytesCopied int64
+	copies      map[string]string
+}
+
+// copy snapshots one archive reference (a relative path inside factor-archives) and returns the copy.
+func (c *archiveSnapshotter) copy(raw any) (string, error) {
+	name, ok := raw.(string)
+	if !ok || !filepath.IsLocal(name) || HasParentComponent(name) || strings.ContainsAny(name, "\\$@\x00") {
+		return "", fmt.Errorf("archives require relative paths inside factor-archives")
+	}
+	name = filepath.Clean(name)
+	if path, ok := c.copies[name]; ok {
+		return path, nil
+	}
+	path := filepath.Join(c.dir, fmt.Sprintf("archive-%d.gob", len(c.copies)))
+	n, err := snapshotFactorArchive(c.root, name, path, factorArchiveLimit-c.bytesCopied)
+	if err != nil {
+		return "", err
+	}
+	c.bytesCopied += n
+	c.copies[name] = path
+	return path, nil
+}
+
+// rewritePolicy validates one factor policy and replaces its archive references by job-local copies.
+// A policy needs exactly one archive source unless the root data section provides one.
+func (c *archiveSnapshotter) rewritePolicy(i int, value any, hasRootArchive bool) error {
+	policy, ok := value.(map[string]any)
+	if !ok || policy["engine"] != config.EngineFactor || policy["account"] != nil && policy["account"] != "default" {
+		return fmt.Errorf("run_policy[%d] must be a factor policy on the isolated default account", i)
+	}
+	legacy, _ := policy["factor"].(map[string]any)
+	pathSet := false
+	for _, fields := range []map[string]any{policy, legacy} {
+		if err := checkFactorMaxRecords(fields); err != nil {
+			return err
+		}
+		if err := checkResearchBuilder(policy, fields); err != nil {
+			return err
+		}
+		if path, ok := fields["archive"]; ok {
+			if pathSet {
+				return fmt.Errorf("select one archive source per policy")
+			}
+			pathSet = true
+			snapshot, err := c.copy(path)
+			if err != nil {
+				return err
+			}
+			fields["archive"] = snapshot
+		}
+		if value, ok := fields["chunks"]; ok {
+			if pathSet {
+				return fmt.Errorf("select one archive source per policy")
+			}
+			pathSet = true
+			if err := c.rewriteChunks(value); err != nil {
+				return err
+			}
+		}
+	}
+	if !pathSet && !hasRootArchive {
+		return fmt.Errorf("run_policy[%d] requires an archive or archive slices", i)
+	}
+	return nil
+}
+
+// rewriteChunks validates the archive slices of a policy and points each at its job-local copy.
+func (c *archiveSnapshotter) rewriteChunks(value any) error {
+	chunks, ok := value.([]any)
+	if !ok || len(chunks) == 0 || len(chunks) > 32 {
+		return fmt.Errorf("chunks must contain 1–32 archive slices")
+	}
+	for _, chunk := range chunks {
+		item, ok := chunk.(map[string]any)
+		if !ok {
+			return fmt.Errorf("invalid archive slice")
+		}
+		for key := range item {
+			if key != "path" && key != "from" && key != "to" {
+				return fmt.Errorf("archive slices support path, from and to")
+			}
+		}
+		snapshot, err := c.copy(item["path"])
+		if err != nil {
+			return err
+		}
+		item["path"] = snapshot
 	}
 	return nil
 }

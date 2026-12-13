@@ -28,8 +28,8 @@ func TestJobsRunInParallelWithoutSharingState(t *testing.T) {
 				if s.Env.Close.Len() > 0 {
 					_ = ta.SMA(s.Env.Close, 5)
 				}
-				_ = s.Rules()
-				_ = s.AccountEquity()
+				_ = s.Facts().Rules()
+				_ = s.Wallet().Equity()
 				_ = s.Position(1, "")
 			},
 			OnData: func(s *strat.StratJob, ev *strat.DataEvent) {
@@ -65,7 +65,7 @@ func TestJobsRunInParallelWithoutSharingState(t *testing.T) {
 				if err := job.Env.OnBar(at, price, price+1, price-1, price, 10, 0, 0, 0); err != nil {
 					panic(err)
 				}
-				job.Eng().DeliverMain(nil)
+				Of(job).Eng().DeliverMain(nil)
 				Of(job).OnWsTrades(job.Ins.Symbol, []*banexg.Trade{{Price: price}})
 			}
 		}(job)

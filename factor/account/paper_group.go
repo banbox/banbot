@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/stats"
 )
 
@@ -44,14 +44,14 @@ func newPaperSinks(ctx context.Context, configs []Spec) ([]*AccountSink, func() 
 func NewPaperSinksWithAccounts(ctx context.Context, configs []Spec, factory PaperAccountFactory) ([]*AccountSink, func() error, error) {
 	sinks := make([]*AccountSink, len(configs))
 	groups := map[string][]int{}
-	fillModels := map[string]venue.PaperFillModel{}
+	fillModels := map[string]account.PaperFillModel{}
 	for i, c := range configs {
 		model := c.Execution.PaperFillModel
 		if err := model.Validate(); err != nil {
 			return nil, nil, fmt.Errorf("runner: shared paper account %s strategy %s: %w", c.AccountID, c.StrategyID, err)
 		}
 		if model == "" {
-			model = venue.PaperMidpoint
+			model = account.PaperMidpoint
 		}
 		if prior, ok := fillModels[c.AccountID]; ok && prior != model {
 			return nil, nil, fmt.Errorf("runner: incompatible shared paper account %s fill models: %s and %s", c.AccountID, prior, model)

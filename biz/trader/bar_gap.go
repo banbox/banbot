@@ -16,10 +16,10 @@ import (
 // guardBarGap implements the backtest data-gap guard (config bt_gap_bars). It must run before the new bar's price
 // is registered: open orders of the symbol are closed at the last known bar price (the bar before the hole), so
 // a position never "earns" the price jump across missing data (e.g. LUNA -> LUNA2 re-listing). Live trading is
-// ignored (live has its own lack warning).
+// not run under the live policy (live has its own lack warning).
 func (t *Trader) guardBarGap(cal *calendar.Calendar, timeMS int64, tf, symbol string, prevStopMS, tfMS int64, nextOpen float64) *errs.Error {
 	cfg := t.RuntimeDependencies().ConfigView()
-	if cfg == nil || cfg.BTGapBars <= 0 || t.liveMode() {
+	if cfg == nil || cfg.BTGapBars <= 0 {
 		return nil
 	}
 	miss, hit := orders.BarGapExceededOn(cal, prevStopMS, timeMS, tfMS, cfg.BTGapBars, cfg.BTGapMinHours)
@@ -63,7 +63,7 @@ func (t *Trader) guardBarGap(cal *calendar.Calendar, timeMS int64, tf, symbol st
 // sweepDelistedAll runs the in-run delist sweep (066) on every local order manager of the trader.
 func (t *Trader) sweepDelistedAll(timeMS int64) *errs.Error {
 	cfg := t.RuntimeDependencies().ConfigView()
-	if cfg == nil || cfg.BTGapBars <= 0 || t.liveMode() {
+	if cfg == nil || cfg.BTGapBars <= 0 {
 		return nil
 	}
 	runs := t.accountRuns().runs

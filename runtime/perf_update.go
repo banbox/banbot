@@ -61,35 +61,30 @@ type perfTracker struct {
 	calcs atomic.Int64            // completed score updates
 }
 
-var (
-	perfTrackersMu sync.Mutex
-	perfTrackers   = map[*Runtime]*perfTracker{}
-)
-
 func lookupPerfTracker(r *Runtime) *perfTracker {
-	perfTrackersMu.Lock()
-	defer perfTrackersMu.Unlock()
-	return perfTrackers[r]
+	r.svc.mu.Lock()
+	defer r.svc.mu.Unlock()
+	return r.svc.perf
 }
 
 func (r *Runtime) perfTracker() *perfTracker {
-	perfTrackersMu.Lock()
-	if t := perfTrackers[r]; t != nil {
-		perfTrackersMu.Unlock()
+	r.svc.mu.Lock()
+	if t := r.svc.perf; t != nil {
+		r.svc.mu.Unlock()
 		return t
 	}
 	t := &perfTracker{r: r, queue: make(chan perfItem, perfQueueSize), stop: make(chan struct{}), jobs: map[string]*perfJobHist{}}
-	perfTrackers[r] = t
-	perfTrackersMu.Unlock()
+	r.svc.perf = t
+	r.svc.mu.Unlock()
 	go t.run()
 	// Registered outside the lock: OnClose runs at once on a stopped runtime.
 	r.OnClose(func() {
 		t.once.Do(func() { close(t.stop) })
-		perfTrackersMu.Lock()
-		if perfTrackers[r] == t {
-			delete(perfTrackers, r)
+		r.svc.mu.Lock()
+		if r.svc.perf == t {
+			r.svc.perf = nil
 		}
-		perfTrackersMu.Unlock()
+		r.svc.mu.Unlock()
 	})
 	return t
 }

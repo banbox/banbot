@@ -52,7 +52,7 @@ func CloseSideOrders(s *strat.StratJob, isShort bool) {
 	if len(closeList) > 0 {
 		for _, o := range closeList {
 			if o.Status >= ormo.InOutStatusPartEnter && o.Status <= ormo.InOutStatusPartExit {
-				_ = s.CloseOrders(&strat.ExitReq{
+				_ = s.Orders().Close(&strat.ExitReq{
 					Tag:     core.ExitTagHedgeOff,
 					OrderID: o.ID,
 					Force:   true,

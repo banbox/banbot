@@ -28,35 +28,9 @@ func grade(p Protocol, e Experiment, m Assessment, a Audit, main auditedTrial, r
 	d := main.detail
 	obj := metric(d, p.Objective)
 	profitable := positive(obj) && d.Return > 0
-	frozen := TrialMetrics{}
-	var stress []TrialMetrics
-	noPositiveDefaults, activeDefaults := true, 0
-	groupCount := 0
-	objectives := make(map[string]*float64)
-	for _, t := range m.Trials {
-		value := t.UPI
-		switch p.Objective {
-		case "sharpe":
-			value = &t.Sharpe
-		case "return":
-			value = &t.Return
-		}
-		objectives[t.ID] = value
-		if t.ID == e.FrozenTrial {
-			frozen = t
-		}
-		switch t.Phase {
-		case "screen":
-			if t.Orders > 0 {
-				activeDefaults++
-				noPositiveDefaults = noPositiveDefaults && !positive(value)
-			}
-		case "stress":
-			stress = append(stress, t)
-		case "tune":
-			groupCount++
-		}
-	}
+	scan := scanTrials(p, e, m)
+	frozen, stress, objectives := scan.frozen, scan.stress, scan.objectives
+	noPositiveDefaults, activeDefaults, groupCount := scan.noPositiveDefaults, scan.activeDefaults, scan.groupCount
 	train, trainErr := window(e.TrainStart, e.TrainEnd)
 	hasHoldout := records[m.Primary].Phase == "holdout"
 	flag("short_holdout", hasHoldout && d.End-d.Start < int64(settings.ShortHoldoutDays)*dayMS, false)
@@ -84,21 +58,7 @@ func grade(p Protocol, e Experiment, m Assessment, a Audit, main auditedTrial, r
 		adequateStress = adequateStress && v != nil
 	}
 	flag("negative_after_cost_stress", costFlip, profitable)
-	var validation []float64
-	adequateWindows := 0
-	for _, t := range m.Revalidation {
-		v := t.UPI
-		switch p.Objective {
-		case "sharpe":
-			v = &t.Sharpe
-		case "return":
-			v = &t.Return
-		}
-		if v != nil && t.Orders >= settings.MinTrades && hasMonths(t.Start, t.End, p.HoldoutMonths) {
-			adequateWindows++
-			validation = append(validation, *v)
-		}
-	}
+	validation, adequateWindows := walkForwardSamples(p, m.Revalidation)
 	slices.Sort(validation)
 	nonpositive := len(validation) > 0 && validation[0] <= 0
 	medianNonpositive := len(validation) > 0 && (validation[(len(validation)-1)/2]+validation[len(validation)/2])/2 <= 0
@@ -142,17 +102,79 @@ func grade(p Protocol, e Experiment, m Assessment, a Audit, main auditedTrial, r
 	if len(r.Reasons) > 0 {
 		r.Confidence = "低"
 	}
+	r.Grade = gradeLetter(r, settings.DeviationMaxGrade, len(m.Deviations) > 0, profitable && len(validation) > 0 && !nonpositive && allStressPositive && neighbors != "unstable")
+	return r
+}
+
+// gradeLetter maps the collected risks/reasons to the final letter; the default is B.
+func gradeLetter(r Rating, deviationMax string, deviated, clean bool) string {
 	switch {
 	case len(r.Risks) > 0:
-		r.Grade = "D"
-	case len(m.Deviations) > 0:
-		r.Grade = settings.DeviationMaxGrade
+		return "D"
+	case deviated:
+		return deviationMax
 	case len(r.Reasons) > 0:
-		r.Grade = "C"
-	case profitable && len(validation) > 0 && !nonpositive && allStressPositive && neighbors != "unstable":
-		r.Grade = "A"
+		return "C"
+	case clean:
+		return "A"
 	}
-	return r
+	return r.Grade
+}
+
+// objectiveValue selects the protocol objective from a trial's metrics.
+func objectiveValue(objective string, t TrialMetrics) *float64 {
+	switch objective {
+	case "sharpe":
+		return &t.Sharpe
+	case "return":
+		return &t.Return
+	}
+	return t.UPI
+}
+
+// trialScan is the per-trial aggregate used by grade.
+type trialScan struct {
+	frozen             TrialMetrics
+	stress             []TrialMetrics
+	noPositiveDefaults bool
+	activeDefaults     int
+	groupCount         int
+	objectives         map[string]*float64
+}
+
+func scanTrials(p Protocol, e Experiment, m Assessment) trialScan {
+	sc := trialScan{noPositiveDefaults: true, objectives: make(map[string]*float64)}
+	for _, t := range m.Trials {
+		value := objectiveValue(p.Objective, t)
+		sc.objectives[t.ID] = value
+		if t.ID == e.FrozenTrial {
+			sc.frozen = t
+		}
+		switch t.Phase {
+		case "screen":
+			if t.Orders > 0 {
+				sc.activeDefaults++
+				sc.noPositiveDefaults = sc.noPositiveDefaults && !positive(value)
+			}
+		case "stress":
+			sc.stress = append(sc.stress, t)
+		case "tune":
+			sc.groupCount++
+		}
+	}
+	return sc
+}
+
+// walkForwardSamples returns the objective of each adequate revalidation window and their count.
+func walkForwardSamples(p Protocol, rows []TrialMetrics) (validation []float64, adequate int) {
+	for _, t := range rows {
+		v := objectiveValue(p.Objective, t)
+		if v != nil && t.Orders >= p.Rating.MinTrades && hasMonths(t.Start, t.End, p.HoldoutMonths) {
+			adequate++
+			validation = append(validation, *v)
+		}
+	}
+	return validation, adequate
 }
 
 func neighborhoodStatus(e Experiment, rows map[string]TrialRecord, objectives map[string]*float64, steps int) string {

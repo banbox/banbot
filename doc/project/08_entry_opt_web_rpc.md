@@ -247,7 +247,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `web/live/safeguard` | 审批 REST/MCP 适配（`approval_ops.go`、`approval.go`）、熔断（`killswitch_api.go`、`mcp_killswitch.go`）、脚本预授权与提案、脚本 MCP 工具与只读页（`mcp_script*.go`、`script_*.go`）、重启期配置编辑（`config_edit.go`）、设置诊断 |
 | `web/live/portfolio` | 账户读取：余额、账户快照、权益曲线、收益统计与分组（`stats.go`）、策略任务、持仓、日志、因子持仓状态、通知状态 |
 | `web/live/orders` | 订单读取（列表、详情、交易所订单/持仓/收益）、写操作（平仓、延迟入场、行情下载、钱包刷新）、平仓预览、远程控制（`ops_remote.go`、`ops_control.go`）、下单熔断读取、Agent 下单 |
-| `web/live/dashboard` | 仪表盘状态与诊断（`status_api.go`）、事件 WebSocket（`events_ws.go`）、`ops_status.go`/`ops_read.go`/`ops_mcp.go` 的操作列表、巡检结果、命令面板、Hub 诊断 |
+| `web/live/dashboard` | 仪表盘状态与诊断（`status_api.go`）、事件 WebSocket（`events_ws.go`）、`ops_status.go`/`ops_read.go`/`ops_mcp.go` 的操作列表、巡检结果、命令面板、Hub 诊断；恢复状态经 `account.RecoveryReporter`，不导入 `execution/hub` |
 | `web/live/gwlink` | 网关链路（`gateway_link.go`）、网关只读端点（`mcp_gateway_read.go`）、网关契约检查、`LiveMCPRegistry`（`mcp_tools.go`）与提示文本（`prompts/*.md`，`go:embed`）、Agent 对话、`mounts.go` 的路由与 OpenAPI 装配、`NewLink` 组合 |
 
 执行模式（嵌入式共享账户、Hub、仅因子的 Hub 读取器）只在 `biz.DashboardLedger`（`biz/ledger_binding.go`）判断，`web/live*` 不读取 `SharedExecution`/`HubOrderBridge`/`SharedOrderBridge`：处理器经 `Embedded`/`Hub` 模式、`OrderHalt`、`ResetOrderHalt`、`Targets`、`OwnerStatus` 及 `RuntimeDeps.ExecutionBacked/RemoteLedger/LedgerBridge` 取得能力。
@@ -748,7 +748,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 基础货币：订单结算币取 `InOutOrder.Currency()`（账本 `OrderLedger.Currency`），`ormo.BaseConv{Base, Rate}`（`biz.RuntimeDeps.BaseConv` 构造：固定 `fx_rates` → 存储的 FX 序列在订单时刻的汇率 → 钱包当前汇率）。每单按其出场时刻汇率折算；基础币或无币种订单不折算。报表的初始权益（`wallet_amounts` 折算）先取运行时价格（基准币与 `pegged_currencies` 为 1），无价格再用同一 `BaseConv` 在首单时刻折算（含固定 `fx_rates`），仍无汇率则报 `no valid runtime price for wallet currency`。**缺汇率不按 0、也不静默跳过**：该币种订单被排除出金额合计并记入 `BTResult.FXUnavailable` / `RowPart.FXUnavailable` / `TradeSummary.FXUnavailable` / `getTodayNum`、`getStatistics` 的 `fxUnavailable`，文本报告多一行 `FX Unavailable (excluded)`。`SummarizeTrades` 不再解析符号字符串，须传 `SummarizeTradesIn(orders, conv)` 或订单同币种。
 - 年化因子（唯一入口 `opt/metrics.AnnualFactor(endMS, cals...)` → `calendar.DaysPerYear`）：**组合的日频序列建立在所有涉及品种交易日的并集上，因子 = 并集每年的日期数（过去 365 个日期内至少一个日历开市的日期数，按 365 折算）**；只有一个市场时等于该市场每年交易日数（美股约 252、A 股约 243），含 24x7 品种恒为 365（与旧行为逐位一致）。`utils` 不再提供默认 252 的 `SharpeRatio`/`SortinoRatio`（及 `Dec*`）：调用方必须经 `*Adv`/`*By` 显式给出周期数；`data.CalcFilePerfs` 用文件自身的采样（观测数 / 已过年数）年化，采样未知时输出未年化的逐期比率。它用于 `CalcMeasuresByReal(.., "1d", factor, ..)`（`BTResult.AnnualDays` 输出，非 365 时指标表显示 `Trading Days / Year`）、`measuresByOrderCurve(curve, factor)` 的 Sharpe/Sortino。
 - Ulcer：`dailyEquity` 仍逐 UTC 日采集；含非 24x7 品种时，`collectUlcer` 经 `calendarUlcer` 只保留 UTC 日期是并集交易日的收盘（初始权益总计入），周末/假日的重复收盘不稀释指数。`UlcerPerformanceIndex` 的年数是日历时间（365.2425 天/年），不随市场变化。
-- 拒单：`BTResult.RejectCounts`（`detail.json` 的 `rejectCounts`）按类型化原因码（`below_lot`、`no_short`、`insufficient_funds`…）计数，优先取策略状态的计数器（`OpenOrder` 预检、账本拒绝、Hub 丢弃），其次订单管理器的 `RejectCounts()`（键 `symbol code`，按 code 汇总），都没有时退化为历史订单的 `Info[Reject]`；文本报告 `Rejections` 行。
+- 拒单：`BTResult.RejectCounts`（`detail.json` 的 `rejectCounts`）按类型化原因码（`below_lot`、`no_short`、`insufficient_funds`…）计数，优先取策略状态的计数器（`Orders().Open` 预检、账本拒绝、Hub 丢弃），其次订单管理器的 `RejectCounts()`（键 `symbol code`，按 code 汇总），都没有时退化为历史订单的 `Info[Reject]`；文本报告 `Rejections` 行。
 - `web/base/order_excursion.go`：非 24x7 品种的 K 线网格取 `Grid.NextBucket`（`cal.Bind(周期毫秒)`）（跳过午休/休市日），24x7 仍为 epoch 对齐。
 
 ## 5. 配置项与外部依赖

@@ -65,7 +65,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | 原则 | 现状 | 守卫 |
 |---|---|---|
 | 依赖只向下，反向通过端口 | `series` 契约层、`notify`、`strat.Host`、`execution/account` 能力接口、窄 `source.Env` 取代了原先的反向边与全局钩子；`allowedViolations` 为空 | `TestLayerRules` 及上表各子树测试 |
-| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 144 项，分布在 42 个包） |
+| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 123 项，分布在 39 个包） |
 | Env 不可变、Deps 窄化 | `rtenv.Env{Core, Clock, Config, Symbols, Storage, Markets}` 由 `biz/data/goods` 的 `RuntimeDeps` 与 `engine.State` 嵌入同一指针；值拷贝后要改 Env 字段必须先 `Env.With(nil)` 派生 | `TestNoEnvMutationThroughValueCopies` |
 | 配置 Spec 只读 | 运行时持不可变 `*config.Spec`，`View()` 返回的共享视图不得被写；要改须 `Derive`/`CloneForRun` | `TestSpecViewIsReadOnly` |
 | 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 3 处、logfacade 1 处、ctxbg 259 处、timenow 278 处，后两者含逐处写明原因的墙钟/生命周期根） |
@@ -95,7 +95,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | 账本 | 已完成（方案调整）。`execution.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
 | 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现共用契约测试；**保留内存实现**，因为 SQLite `:memory:` 慢约 7×，会让回测回退。实盘读写分离/组提交（EXE-11）由 W8-STORE 进行中 |
 | 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；**回放 `Run` 与实盘 `Live` 的 Round 步进核没有合并**（仍是两个循环，`Config` 也保持单一结构，因其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，**未改为“Batch 重放 Step”的单一语义核**（FAC-9） |
-| 运行模式分叉 | **未做**（BIZ-8）：`biz/trader` 仍有 `backtestMode()/liveMode()` 分支和串行/并行两条分发，`BarPolicy` 未引入 |
+| 运行模式分叉 | 已完成（BIZ-8）。`biz/trader` 的 bar 流水线只有一条，模式差异收进 `BarPolicy`（`backtestPolicy`/`livePolicy`/`plainPolicy`：BeforeBar 空洞/退市、粗周期回退撮合、换月对账、过期/延迟、日志、并行度），`NewTrader` 一次选定；串行与并行共用 `runAccount`，只差调度（`for` 对 `fanOut`，失败取最小 key）；回测永远串行且按 key 排序 |
 | 引擎组合 | 已完成。`Engine` + `RegisterEngine`，mixed 为 factor 宿主 + TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内 |
 
 ### B. 显式依赖与状态模型
@@ -104,7 +104,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 |---|---|
 | `Env` + 窄 Deps | 已完成（W3-ENV）。`core.State` 拆分，`Mode` 枚举替代冗余字段，约 168 个 `With*` 迁移后缀移除 |
 | 执行模式类型化 | 已完成（W4-EXEC）。`runtime.Exec`(local/shared/hub)、`lifecycle`、`rtenv.AccountBook`、`biz.Account`+可选钩子；legacy 文件因仍承载独有行为，折叠重命名而非删除 |
-| 清除包级可变状态 | **部分完成**。评审时 188 个在函数内被写的包级变量，现登记 144 项且只许减少；`runtime` 中 `liveHooks/notifiers/perfTrackers/signalPush` 仍是以 Runtime 为键的进程级 map，`entry` 脚本全局归入 `scriptShared`。未引入自定义 analyzer，改用 AST 白名单测试 |
+| 清除包级可变状态 | **部分完成**。评审时 188 个在函数内被写的包级变量，现登记 123 项且只许减少；`runtime` 中 `liveHooks/Notifier/perfTracker/signalPusher` 已改为 `Runtime.svc` 字段，`web/live/access` 的限流与 PoW 状态归 `Access`，参考数据同步记忆归调用方，进程邮件队列已删除，`entry` 脚本全局归入 `scriptShared`。剩余项的归类与理由见 [runtime_context.md](runtime_context.md)「进程级状态」。未引入自定义 analyzer，改用 AST 白名单测试 |
 | 横切统一（XC-7） | **部分完成**。规则已有测试，strat/factor/exg/execution(ledger,hub,venue) 与非 orm 树已清理；orm/biz 树余下的白名单项由 W9-ORMKIT 与后续清理 |
 | `CmdArgs` | 已完成（W10-CLI）。删除；`config` 只留 `LoadOptions`（加载器覆盖项）与 `LogOptions`，每个命令在 `cli/<group>` 有自己的 `Options`（`Bind/Validate`） |
 | 配置 | 已完成（W6-CONFIG）。`Raw → Spec` 两层，结构体 tag 驱动校验、默认值、JSON Schema 与键参考；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除 |
@@ -207,12 +207,10 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
    - `Venue` 暴露市场/币种目录（替代经 `GetExg()` 的 `GetMarketStore`/`AllMarkets`/`CurrencyByCode`）；
    - `LastPriceFetcher` 的 tickers 回退；
    - `RuleSource`（场所直接给出 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则。
-2. **BIZ-8 运行模式分叉**：是否引入 `BarPolicy`（把 `biz/trader` 的 `backtestMode()/liveMode()` 与串行/并行两条分发收成一条流水线）。收益是消重复，风险在回测热路径；当前未排期。
-3. **ENT-6 CLI 结构**：已由 W10-CLI 完成，不再待决。
-4. **`TSOrderMgr` 统一（BIZ-1）**：目前保留 Shared 与 Hub 两种提交语义；若要统一，需要先决定混合回放中 TP 触发时机允许改变，以及回放热路径是否接受 journal 写。
-5. **进程级状态的最后一批**：`runtime` 中以 Runtime 为键的 map（`liveHooks/notifiers/perfTrackers/signalPush`）是否改为 Runtime 字段，以及 `globals_allowlist.txt` 其余 144 项的清理节奏。
-6. **进行中、完成后需回填的项**：W8-STORE（EXE-11）、W8-LONGFN（复杂度门禁 + 长函数）、W9-SDKFACET（StratJob 作者面 facet 重组）、W9-BOUNDARY2（剩余直接依赖 execution 内部类型的调用方）、W9-ORMKIT（orm 测试夹具移出生产包、WAL 敏感长函数、orm 树 XC-7 清理）。完成后更新 [progress.md](arch_review/progress.md) 与对应模块的状态表。
-7. **bandoc API 参考页**：`bandoc/*/api/utils.md`、`exg.md` 等描述的仍是重构前的包划分，是否随下一次文档版本整体重写。
+2. **`TSOrderMgr` 统一（BIZ-1）**：目前保留 Shared 与 Hub 两种提交语义；若要统一，需要先决定混合回放中 TP 触发时机允许改变，以及回放热路径是否接受 journal 写。
+3. **进程级状态的最后一批**：`globals_allowlist.txt` 余下 123 项中，只读查表 49 项，其余是进程级单例（见 runtime_context.md 第 9 节）；`orm`（聚合/复权规则）、`strat`、`entry`、`biz/trader` 子树内的项待各自包拆分完成后处理。
+4. **进行中、完成后需回填的项**：W8-STORE（EXE-11）、W8-LONGFN（复杂度门禁 + 长函数）、W9-SDKFACET（StratJob 作者面 facet 重组）、W9-BOUNDARY2（剩余直接依赖 execution 内部类型的调用方）、W9-ORMKIT（orm 测试夹具移出生产包、WAL 敏感长函数、orm 树 XC-7 清理）。完成后更新 [progress.md](arch_review/progress.md) 与对应模块的状态表。
+5. **bandoc API 参考页**：`bandoc/*/api/utils.md`、`exg.md` 等描述的仍是重构前的包划分，是否随下一次文档版本整体重写。
 
 ---
 

@@ -592,7 +592,7 @@ func (b *RollBook) emitClose(job *strat.StratJob, od *ormo.InOutOrder, leg RollL
 	if job == nil {
 		return
 	}
-	job.Eng().NotifyRollClose(&strat.RollClose{Stage: stage, Reason: reason, Try: leg.Tries, Bars: retries, OrderID: leg.From,
+	engine.Of(job).Eng().NotifyRollClose(&strat.RollClose{Stage: stage, Reason: reason, Try: leg.Tries, Bars: retries, OrderID: leg.From,
 		From: leg.FromSymbol, To: leg.ToSymbol, Tag: leg.Tag, Short: leg.Short, Qty: max(leg.Qty-leg.ClosedQty, 0)})
 }
 
@@ -607,7 +607,7 @@ func (b *RollBook) release(leg RollLeg, job *strat.StratJob, bar *orm.DataSeries
 		return
 	}
 	mgr := b.env.Mgr()
-	if mgr == nil || job.Mapped() == nil {
+	if mgr == nil || job.Facts().Mapped() == nil {
 		return
 	}
 	if bar != nil {
@@ -615,7 +615,7 @@ func (b *RollBook) release(leg RollLeg, job *strat.StratJob, bar *orm.DataSeries
 			if why != ledger.GuardOutOfSession {
 				retries, _ := b.closeBounds(b.OldInstrument(&leg))
 				l := b.mutate(leg.Key, func(l *RollLeg) { l.OpenTries++ })
-				b.logger().Warn("roll: the new contract cannot take the entry now, deferred", zap.String("to", job.Mapped().Symbol), zap.String("why", why), zap.Int("tries", l.OpenTries))
+				b.logger().Warn("roll: the new contract cannot take the entry now, deferred", zap.String("to", job.Facts().Mapped().Symbol), zap.String("why", why), zap.Int("tries", l.OpenTries))
 				if l.OpenTries <= retries {
 					return
 				}

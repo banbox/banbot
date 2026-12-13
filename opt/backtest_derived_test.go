@@ -78,7 +78,7 @@ func TestBacktestDerivedHandlerProcessesEntry(t *testing.T) {
 						t.Fatalf("derived event at %d with value %v, backtest clock %d",
 							event.DoneMS, event.Float64("value"), lite.TimeMS())
 					}
-					if err := job.OpenOrder(&strat.EnterReq{Tag: tag, Amount: 1, OrderType: core.OrderTypeMarket}); err != nil {
+					if err := job.Orders().Open(&strat.EnterReq{Tag: tag, Amount: 1, OrderType: core.OrderTypeMarket}); err != nil {
 						t.Fatal(err)
 					}
 					entered, exited, err := ords.ProcessJobOrders(job)

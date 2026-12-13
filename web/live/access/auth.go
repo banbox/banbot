@@ -7,9 +7,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/strat/engine"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/core"
@@ -196,7 +196,7 @@ func (h *Access) postStratCall(c *fiber.Ctx) error {
 			seen := make(map[int32]bool)
 			for _, jobMap := range jobs {
 				for _, job := range jobMap {
-					if job == nil || job.IsWarmUpState() {
+					if job == nil || engine.Of(job).IsWarmUpState() {
 						continue
 					}
 					symbol := job.Ins.Symbol
@@ -262,14 +262,9 @@ func VerifyAPIPassword(user *config.UserConfig, supplied string) bool {
 	return user.Password != "" && SecureEqual(user.Password, supplied)
 }
 
-var (
-	dummyHashMu sync.Mutex
-	dummyHashes = map[int][]byte{}
-)
-
 // dummyBcrypt burns one bcrypt comparison (at the cost used by configured users) so that unknown
 // usernames cost the same as wrong passwords.
-func dummyBcrypt(users []*config.UserConfig, supplied string) {
+func (h *Access) dummyBcrypt(users []*config.UserConfig, supplied string) {
 	cost := 0
 	for _, u := range users {
 		if u != nil && u.PasswordHash != "" {
@@ -282,13 +277,16 @@ func dummyBcrypt(users []*config.UserConfig, supplied string) {
 	if cost == 0 {
 		return
 	}
-	dummyHashMu.Lock()
-	hash, ok := dummyHashes[cost]
+	h.dummyHashMu.Lock()
+	hash, ok := h.dummyHashes[cost]
 	if !ok {
 		hash, _ = bcrypt.GenerateFromPassword([]byte("banbot-dummy-password"), cost)
-		dummyHashes[cost] = hash
+		if h.dummyHashes == nil {
+			h.dummyHashes = map[int][]byte{}
+		}
+		h.dummyHashes[cost] = hash
 	}
-	dummyHashMu.Unlock()
+	h.dummyHashMu.Unlock()
 	if len(supplied) > 72 {
 		supplied = supplied[:72]
 	}
@@ -365,7 +363,7 @@ func (h *Access) login(ctx context.Context, req loginIn) (loginOut, error) {
 		return loginOut{Name: cfg.Name, Token: token, Env: h.RunEnv(), Markets: h.MarketRefs(), Accounts: accRoles}, nil
 	}
 	if !matched {
-		dummyBcrypt(users, req.Password)
+		h.dummyBcrypt(users, req.Password)
 	}
 	lock := guard.Fail(guardCfg, clientIP, req.Username)
 	log.Warn("login failed", zap.String("ip", clientIP), zap.String("user", req.Username), zap.Int("lock_sec", lock))

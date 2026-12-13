@@ -232,7 +232,7 @@ An empty or omitted `prod`/`test` block is always legal, so backtests and `dry_r
 
 ## Switching markets by configuration only
 
-A strategy that uses only the generic API (base-currency amounts, `s.Rules()`, `s.Cal()`, `OnEvent`) runs unchanged on any market; rules and calendars carry the differences. The conventions are described in [Strategies that run on every market](./strat_custom.md#multi_market).
+A strategy that uses only the generic API (base-currency amounts, `s.Facts().Rules()`, `s.Facts().Cal()`, `OnEvent`) runs unchanged on any market; rules and calendars carry the differences. The conventions are described in [Strategies that run on every market](./strat_custom.md#multi_market).
 
 The configuration below runs the built-in example `examples:ma_cross` on crypto, US stocks and A-shares at once, and `examples:quality_stock` on the two stock markets only:
 

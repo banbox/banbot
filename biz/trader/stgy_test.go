@@ -144,7 +144,7 @@ func TestStratRun(t *testing.T) {
 			prices.SetBarPriceAt(bar.Time, pairIns, bar.Close)
 			jobs, _ := accJobs[envKey]
 			for _, job := range jobs {
-				job.Eng().InitBar(nil)
+				engine.Of(job).Eng().InitBar(nil)
 				job.Strat.OnBar(job)
 			}
 		}

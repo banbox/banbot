@@ -198,7 +198,7 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
                 Main: func(s *strat.StratJob, data *strat.DataEvent) {
                     fast, slow := ta.SMA(s.Env.Close, 5), ta.SMA(s.Env.Close, 20)
                     cross := ta.Cross(fast, slow)
-                    if s.IsWarmUpState() { return }
+                    if s.IsWarmUp { return }
                     if cross == 1 {
                         _ = s.Enter(strat.Long, strat.Tag("cross_up"))
                     } else if cross == -1 {
@@ -452,12 +452,12 @@ The auxiliary K-line event is solely intended for consuming additional candlesti
 
 ## Reference data: other symbols or timeframes {#ref_kline}
 
-Strategies that use `OnData` can declare read-only K-line reference subscriptions with `RefKlineSub`; no trading job is created for the referenced symbol.
+Strategies that use `OnData` can declare read-only K-line reference subscriptions with `Feeds().Ref`; no trading job is created for the referenced symbol.
 
 | Method | Description |
 | --- | --- |
-| `s.RefKlineSub(symbol, timeframe string, warmupNum ...int) *DataSub` | An empty `symbol` or `_cur_` means another timeframe of the current symbol; `BTC` or `BTC/USDT:USDT` are also accepted and resolved in the market of the current instrument first and then in the runtime's other markets; `label@symbol` (for example `us_stock@AAPL`) names the market and is required when the name is ambiguous. When `warmupNum` is omitted, `TradeStrat.WarmupNum` is used |
-| `s.RefEnv(symbol, timeframe string) *ta.BarEnv` | The synchronized K-line environment of that subscription; `nil` until its first bar arrives, after which `Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum` are all available |
+| `s.Feeds().Ref(symbol, timeframe string, warmupNum ...int) *DataSub` | An empty `symbol` or `_cur_` means another timeframe of the current symbol; `BTC` or `BTC/USDT:USDT` are also accepted and resolved in the market of the current instrument first and then in the runtime's other markets; `label@symbol` (for example `us_stock@AAPL`) names the market and is required when the name is ambiguous. When `warmupNum` is omitted, `TradeStrat.WarmupNum` is used |
+| `s.Feeds().Env(symbol, timeframe string) *ta.BarEnv` | The synchronized K-line environment of that subscription; `nil` until its first bar arrives, after which `Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum` are all available |
 | `s.Data(sub *DataSub) *DataFields` | The data view of a subscription; a nil `sub.Ins` means the current symbol |
 
 Each reference bar arrives as an auxiliary (`Info`) event. Calculate indicators in that event and let the main callback only read the result:
@@ -473,16 +473,16 @@ func RefDemo(pol *config.RunPolicyConfig) *strat.TradeStrat {
         Handlers: strat.Handlers{
             OnStartUp: func(s *strat.StratJob) { s.More = &refState{} },
             OnDataSubs: func(s *strat.StratJob) []*strat.DataSub {
-                return []*strat.DataSub{s.RefKlineSub("BTC/USDT:USDT", "1h", 100)}
+                return []*strat.DataSub{s.Feeds().Ref("BTC/USDT:USDT", "1h", 100)}
             },
             OnData: strat.RouteData(strat.DataHandlers{
                 Info: func(s *strat.StratJob, d *strat.DataEvent) {
-                    env := s.RefEnv("BTC/USDT:USDT", "1h")
+                    env := s.Feeds().Env("BTC/USDT:USDT", "1h")
                     if env == nil { return }
                     s.More.(*refState).btcUp = env.Close.Get(0) > ta.SMA(env.Close, 20).Get(0)
                 },
                 Main: func(s *strat.StratJob, d *strat.DataEvent) {
-                    if s.IsWarmUpState() || !s.More.(*refState).btcUp { return }
+                    if s.IsWarmUp || !s.More.(*refState).btcUp { return }
                     _ = s.Enter(strat.Long, strat.Tag("btc_trend"))
                 },
             }),
@@ -534,7 +534,7 @@ Notes:
 ```go
 Main: func(s *strat.StratJob, _ *strat.DataEvent) {
     orb := kit.OpeningRange(s, btime.NewYorkOpenMinutes, 30) // call on every bar
-    if !orb.Ready || !orb.InPostRange || s.GetOrderNum(0) > 0 { return }
+    if !orb.Ready || !orb.InPostRange || s.Orders().Count(0) > 0 { return }
     if c := s.Env.Close.Get(0); c > orb.High {
         // Stop at the range midpoint, size by risk rate
         _ = s.Enter(strat.Long, strat.Tag("orb_long"), strat.StopLoss(orb.Mid), strat.TakeProfitDist(orb.Width * 2), strat.Risk(0.005))
@@ -548,16 +548,16 @@ The run timeframe must not be larger than the range (e.g. `run_timeframes: [15m]
 One strategy source can run on crypto, US stocks, A-shares and futures: the markets are chosen by the configuration (`markets`, `run_policy[].markets`, `base_currency`, `fx_rates`), the strategy has no market branches. The conventions:
 
 - **Instrument**: `s.Ins` (`*orm.Instrument`) is the current instrument and `s.Ins.ID` its sid; the same symbol in two markets is two instruments and two jobs. In the configuration `label@symbol` (e.g. `us_stock@AAPL`) names the market; in code use `Catalog.Lookup(symbol, market...)`, which returns an "ambiguous" error when several markets list the symbol and no label was given.
-- **Amounts are in the base currency**: `EnterReq.LegalCost/CostRate/RiskRate` and `stake_amount` are amounts in the account `base_currency`, whatever the instrument is quoted in; the framework converts them with the FX rates, multiplier, margin and lot rules into a quantity. The minimum order is decided by the rule set of the instrument (100-share board lot for A-shares, step and minimum notional for crypto); a request below it is rejected (`below_lot`, ...), there is no global minimum amount. `Amount` is a quantity and must still lie on the lot/step grid. `Leverage` only matters for instruments with adjustable leverage (`s.Rules().AdjustableLeverage`).
-- **Rules**: `s.Rules()` gives `ShortAllowed`, `SellLockDays`, `Lot`, `MinNotional`, ...; open a short only when `s.Rules().ShortAllowed` is true.
-- **Calendar and session**: `s.Cal()`, `s.TradingDay()`, `s.IsOpen()`, `kit.MinutesSinceOpen(s)`, `kit.MinutesToClose(s)` (`ok=false` around the clock), e.g. no entry in the first 30 minutes after the open and flat in the last 10:
+- **Amounts are in the base currency**: `EnterReq.LegalCost/CostRate/RiskRate` and `stake_amount` are amounts in the account `base_currency`, whatever the instrument is quoted in; the framework converts them with the FX rates, multiplier, margin and lot rules into a quantity. The minimum order is decided by the rule set of the instrument (100-share board lot for A-shares, step and minimum notional for crypto); a request below it is rejected (`below_lot`, ...), there is no global minimum amount. `Amount` is a quantity and must still lie on the lot/step grid. `Leverage` only matters for instruments with adjustable leverage (`s.Facts().Rules().AdjustableLeverage`).
+- **Rules**: `s.Facts().Rules()` gives `ShortAllowed`, `SellLockDays`, `Lot`, `MinNotional`, ...; open a short only when `s.Facts().Rules().ShortAllowed` is true.
+- **Calendar and session**: `s.Facts().Cal()`, `s.Facts().TradingDay()`, `s.Facts().IsOpen()`, `kit.MinutesSinceOpen(s)`, `kit.MinutesToClose(s)` (`ok=false` around the clock), e.g. no entry in the first 30 minutes after the open and flat in the last 10:
   ```go
   if m, ok := kit.MinutesSinceOpen(s); ok && m < 30 { return }
   if m, ok := kit.MinutesToClose(s); ok && m <= 10 { /* close */ }
   ```
-- **Position**: `s.Exposure()` reads long/short quantity, `Sellable` (T+1 lock and working orders deducted), today/yesterday quantity, average cost and open profit (settlement and base currency) from the account ledger; `LongOrders/GetOrders` are the strategy's order view.
-- **Events**: set `TradeStrat.OnEvent`; one callback receives every non-market event: `EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`. A refusal (`evt.Reject.Reason`: `below_lot`, `no_short`, `not_sellable`, `suspended`, `limit_up`, `fx_unavailable`, `insufficient_funds`, `rounds_to_zero`, ...) does not make `OpenOrder`/`CloseOrders` return an error; it is delivered as `EvtOrderRejected` and counted in the report's `rejectCounts`. Nothing is delivered during warm-up. Fields and order: [strat API](../api/strat.md#facts).
-- **Fundamentals**: declare `strat.FinSub(fin.FinValuation, "", "roe", "pe_ttm")` in `OnDataSubs` and read `s.Fin(sub).Float("roe")`: the latest report that was public at the end of the bar, no look-ahead.
+- **Position**: `s.Facts().Exposure()` reads long/short quantity, `Sellable` (T+1 lock and working orders deducted), today/yesterday quantity, average cost and open profit (settlement and base currency) from the account ledger; `LongOrders/Orders().List` are the strategy's order view.
+- **Events**: set `TradeStrat.OnEvent`; one callback receives every non-market event: `EvtSessionOpen/SessionClose/DayRoll/CorpAction/ContractRoll/Suspend/Resume/OrderRejected`. A refusal (`evt.Reject.Reason`: `below_lot`, `no_short`, `not_sellable`, `suspended`, `limit_up`, `fx_unavailable`, `insufficient_funds`, `rounds_to_zero`, ...) does not make `Orders().Open`/`Orders().Close` return an error; it is delivered as `EvtOrderRejected` and counted in the report's `rejectCounts`. Nothing is delivered during warm-up. Fields and order: [strat API](../api/strat.md#facts).
+- **Fundamentals**: declare `strat.FinSub(fin.FinValuation, "", "roe", "pe_ttm")` in `OnDataSubs` and read `s.Feeds().Fin(sub).Float("roe")`: the latest report that was public at the end of the bar, no look-ahead.
 
 Built-in examples (`strat/examples`, strategy names `examples:ma_cross`, `examples:quality_stock`). `ma_cross` uses only the generic API:
 
@@ -583,7 +583,7 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
                 case 1:
                     if len(s.LongOrders) == 0 { _ = s.Enter(strat.Long, strat.Tag("ma_up"), strat.Notional(stake)) }
                 case -1:
-                    if s.Rules().ShortAllowed && len(s.ShortOrders) == 0 {
+                    if s.Facts().Rules().ShortAllowed && len(s.ShortOrders) == 0 {
                         _ = s.Enter(strat.Short, strat.Tag("ma_down"), strat.Notional(stake))
                     }
                 }
@@ -600,4 +600,4 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 ## Continuous futures and automatic rolls {#continuous}
 
-A strategy runs on the continuous instrument: bars, indicators and signals are the stitched, adjusted series of the roll table, while orders, positions and fills live on the actual contracts at raw prices. `job.Mapped()` returns the contract in effect, `run_policy[].roll` (`auto` / `close_only` / `manual`) decides how positions are handled at a roll, and the strategy learns of a roll and of a rejected new leg through `EvtContractRoll` and `EvtOrderRejected`. Instrument selection, the roll table configuration, roll policies, the expiry guard, the strategy API and examples are in [Continuous futures and automatic rolls](./continuous_futures.md).
+A strategy runs on the continuous instrument: bars, indicators and signals are the stitched, adjusted series of the roll table, while orders, positions and fills live on the actual contracts at raw prices. `job.Facts().Mapped()` returns the contract in effect, `run_policy[].roll` (`auto` / `close_only` / `manual`) decides how positions are handled at a roll, and the strategy learns of a roll and of a rejected new leg through `EvtContractRoll` and `EvtOrderRejected`. Instrument selection, the roll table configuration, roll policies, the expiry guard, the strategy API and examples are in [Continuous futures and automatic rolls](./continuous_futures.md).

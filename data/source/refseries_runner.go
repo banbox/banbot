@@ -55,6 +55,9 @@ type RefSyncOptions struct {
 	// SwapRates stores today's overnight financing rates of the instruments of every market whose data venue
 	// publishes them.
 	SwapRates bool
+	// Memo remembers what earlier runs of the same caller synced, so an item fresher than MaxAgeMS is skipped. nil
+	// remembers only within the one run; StartReferenceSync keeps one for its whole loop.
+	Memo *RefSyncMemo
 }
 
 // RefSyncItem is the outcome of one item of a run.
@@ -93,13 +96,14 @@ const (
 	refSyncKindMembership  = "membership"
 )
 
-// refSeriesSynced remembers when a series item of a storage was last synced by this process: a series has no
-// stored "asked through" time apart from its coverage, which ends at the last published day.
-var refSeriesSynced sync.Map
+// RefSyncMemo remembers when a series item of a storage was last synced by its owner: a series has no stored
+// "asked through" time apart from its coverage, which ends at the last published day. The owner is the caller
+// of SyncReferenceData (StartReferenceSync's loop); its lifetime is the memo's.
+type RefSyncMemo struct{ synced sync.Map }
 
-func refSeriesFresh(storage *ormStorage.Storage, kind, name string, nowMS, maxAgeMS int64) (key string, fresh bool) {
+func (m *RefSyncMemo) fresh(storage *ormStorage.Storage, kind, name string, nowMS, maxAgeMS int64) (key string, fresh bool) {
 	key = storage.Identity() + "\x00" + kind + "\x00" + name
-	if last, ok := refSeriesSynced.Load(key); ok && nowMS >= last.(int64) && nowMS-last.(int64) < maxAgeMS {
+	if last, ok := m.synced.Load(key); ok && nowMS >= last.(int64) && nowMS-last.(int64) < maxAgeMS {
 		return key, true
 	}
 	return key, false
@@ -122,6 +126,9 @@ func SyncReferenceData(ctx context.Context, storage *ormStorage.Storage, catalog
 	}
 	if opts.HistoryStartMS <= 0 {
 		opts.HistoryStartMS = max(opts.NowMS-refSyncDefaultHistory, 1)
+	}
+	if opts.Memo == nil {
+		opts.Memo = &RefSyncMemo{}
 	}
 	report := &RefSyncReport{NowMS: opts.NowMS}
 	run := &refSyncRun{ctx: ctx, storage: storage, catalog: catalog, opts: opts, report: report,
@@ -208,13 +215,13 @@ func (r *refSyncRun) memberships(exchange banexg.BanExchange) *errs.Error {
 			continue
 		}
 		// A venue that does not serve the group leaves no watermark: remember its answer for this process.
-		unservedKey, unserved := refSeriesFresh(r.storage, refSyncKindMembership, source+"\x00"+group, r.opts.NowMS, r.opts.MaxAgeMS)
+		unservedKey, unserved := r.opts.Memo.fresh(r.storage, refSyncKindMembership, source+"\x00"+group, r.opts.NowMS, r.opts.MaxAgeMS)
 		if unserved {
 			continue
 		}
 		res, err := refdata.SyncMembership(r.ctx, q, exchange, r.catalog, group, r.opts.NowMS)
 		if exgvenue.IsNotSupported(err) {
-			refSeriesSynced.Store(unservedKey, r.opts.NowMS)
+			r.opts.Memo.synced.Store(unservedKey, r.opts.NowMS)
 			continue // another venue serves this group
 		}
 		if res != nil {
@@ -229,11 +236,11 @@ func (r *refSyncRun) memberships(exchange banexg.BanExchange) *errs.Error {
 // series runs one series item unless it was synced recently by this process.
 func (r *refSyncRun) series(kind, name, source string, sync func() (int, *errs.Error)) {
 	item := &RefSyncItem{Kind: kind, Name: name, Source: source}
-	key, fresh := refSeriesFresh(r.storage, kind, name, r.opts.NowMS, r.opts.MaxAgeMS)
+	key, fresh := r.opts.Memo.fresh(r.storage, kind, name, r.opts.NowMS, r.opts.MaxAgeMS)
 	if fresh {
 		item.Skipped = true
 	} else if item.Written, item.Err = sync(); item.Err == nil {
-		refSeriesSynced.Store(key, r.opts.NowMS)
+		r.opts.Memo.synced.Store(key, r.opts.NowMS)
 	}
 	r.add(item)
 }
@@ -305,6 +312,7 @@ func StartReferenceSync(ctx context.Context, storage *ormStorage.Storage, catalo
 		interval = time.Hour
 	}
 	ctx, cancel := context.WithCancel(ctx)
+	memo := &RefSyncMemo{}
 	go func() {
 		timer := time.NewTimer(0)
 		defer timer.Stop()
@@ -313,7 +321,11 @@ func StartReferenceSync(ctx context.Context, storage *ormStorage.Storage, catalo
 			case <-ctx.Done():
 				return
 			case <-timer.C:
-				report, err := SyncReferenceData(ctx, storage, catalog, markets, opts())
+				o := opts()
+				if o.Memo == nil {
+					o.Memo = memo
+				}
+				report, err := SyncReferenceData(ctx, storage, catalog, markets, o)
 				if onReport != nil {
 					onReport(report, err)
 				}

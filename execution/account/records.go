@@ -13,22 +13,35 @@ import (
 // event/checkpoint/policy value types the order projection kernel (biz/orders) folds and the loss-stop/admission
 // configuration it sends. They are aliases: one definition, owned by store.
 type (
-	CommittedEvent        = store.CommittedEvent
-	StrategyAcceptedEvent = store.StrategyAcceptedEvent
-	OrderStateEvent       = store.OrderStateEvent
-	TerminalSettlement    = store.TerminalSettlement
-	OptionExpiry          = store.OptionExpiry
-	TimeSeriesMetadata    = store.TimeSeriesMetadata
-	PendingFeedProgress   = store.PendingFeedProgress
-	StrategyCheckpoint    = store.StrategyCheckpoint
-	LegacySourceMapping   = store.LegacySourceMapping
-	MemoryHistoryStats    = store.MemoryHistoryStats
-	AdmissionPolicy       = store.AdmissionPolicy
-	AdmissionStatus       = store.AdmissionStatus
-	LossStopPolicy        = store.LossStopPolicy
-	LossStopWindow        = store.LossStopWindow
-	LossStopStatus        = store.LossStopStatus
-	OrderHalt             = store.OrderHalt
+	CommittedEvent         = store.CommittedEvent
+	StrategyAcceptedEvent  = store.StrategyAcceptedEvent
+	OrderStateEvent        = store.OrderStateEvent
+	TerminalSettlement     = store.TerminalSettlement
+	OptionExpiry           = store.OptionExpiry
+	TimeSeriesMetadata     = store.TimeSeriesMetadata
+	PendingFeedProgress    = store.PendingFeedProgress
+	StrategyCheckpoint     = store.StrategyCheckpoint
+	LegacySourceMapping    = store.LegacySourceMapping
+	MemoryHistoryStats     = store.MemoryHistoryStats
+	AdmissionPolicy        = store.AdmissionPolicy
+	AdmissionStatus        = store.AdmissionStatus
+	LossStopPolicy         = store.LossStopPolicy
+	LossStopWindow         = store.LossStopWindow
+	LossStopStatus         = store.LossStopStatus
+	OrderHalt              = store.OrderHalt
+	StrategyTotals         = store.StrategyTotals
+	FundingSettlement      = store.FundingSettlement
+	HubPolicyEntriesCancel = store.HubPolicyEntriesCancel
+	AccountReconciliation  = store.AccountReconciliation
+)
+
+// RejectVenueRefused is the refusal reason of a venue that declined an order; ErrReconciliation* are the
+// settlement-reconciliation disagreements. Same values as in store.
+const RejectVenueRefused = store.RejectVenueRefused
+
+var (
+	ErrReconciliationCashMismatch     = store.ErrReconciliationCashMismatch
+	ErrReconciliationPositionMismatch = store.ErrReconciliationPositionMismatch
 )
 
 // PendingBookCheckpoint packs the pending-order definitions into the checkpoint that persists them.
