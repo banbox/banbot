@@ -250,7 +250,7 @@ func TestPairsDriftBandSuppressesChurnAndReconcilesLedger(t *testing.T) {
 
 	// 2. Full Weights backtest via Run(): DriftBand reduces ledger fees & turnover while keeping Attribution/PairsResidual reconciled.
 	runWithBand := func(name string, driftBand float64) Result {
-		err := RegisterPairs(name, func(p *Params) (PairsSpec, error) {
+		err := RegisterPairs(Default(), name, func(p *Params) (PairsSpec, error) {
 			return PairsSpec{
 				Pairs:     []Pair{{Y: "ETH", X: "BTC"}},
 				Window:    20,

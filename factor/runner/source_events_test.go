@@ -186,12 +186,12 @@ func TestSourceEventClockConfigurationAndIdentitySeparation(t *testing.T) {
 	if sameReplayTimeline(c, different) {
 		t.Fatal("different source clocks shared a timeline")
 	}
-	input, err := openArchiveInput(context.Background(), c, c.Chunks[0])
+	input, err := openArchiveInput(context.Background(), c.InputRules(), c.Chunks[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer input.Close()
-	driver := newReplayInput(input, c, c.Chunks[0])
+	driver := newReplayInput(input, c.InputRules(), c.Chunks[0])
 	batch, err := driver.Next(context.Background())
 	if err != nil || batch.AtMS != 100 {
 		t.Fatal(batch, err)

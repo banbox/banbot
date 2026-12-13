@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -42,19 +43,15 @@ func (s *AccountSink) settledOption(ctx context.Context, i ledger.Instrument, no
 	return s.application().OptionSettled(ctx, i)
 }
 
-// optionQuoteExempt uses committed account settlement, never an elapsed clock
+// OptionQuoteExempt uses committed account settlement, never an elapsed clock
 // or absent quote, to release a zero allocation's execution quote requirement.
 // The serialized sink checks the same evidence again during admission.
-func optionQuoteExempt(ctx context.Context, sink Sink, sid int32, zero bool, now int64) (bool, error) {
-	account, ok := sink.(*AccountSink)
+func (s *AccountSink) OptionQuoteExempt(ctx context.Context, sid int32, zero bool, now int64) (bool, error) {
+	i, ok := s.Instruments[sid]
 	if !ok {
 		return false, nil
 	}
-	i, ok := account.Instruments[sid]
-	if !ok {
-		return false, nil
-	}
-	settled, err := account.settledOption(ctx, i, now)
+	settled, err := s.settledOption(ctx, i, now)
 	if err != nil || !settled {
 		return false, err
 	}

@@ -111,8 +111,8 @@ func PreparePortfolioConfig(c Config) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	if c.observe == nil {
-		c.observe = &runObservers{} // builder state reports into the Result of the run that uses this Config
+	if c.Observers == nil {
+		c.Observers = &RunObservers{} // builder state reports into the Result of the run that uses this Config
 	}
 	name := c.Manifest.Portfolio.Builder
 	if c.PortfolioBuilder == nil && name != "" && name != "top-bottom-k-v1" {
@@ -204,4 +204,53 @@ func (rg *Registry) DefinitionCatalog() (builders, portfolios []string) {
 	portfolios = append(portfolios, registry.Names(rg.factories)...)
 	slices.Sort(portfolios)
 	return builders, portfolios
+}
+
+// Registration bundles a factor-plan DefinitionBuilder with its per-run
+// PortfolioFactory and parameter PortfolioValidator so callers can inspect or
+// unit-test a compiled statistical-arbitrage assembly before installing it in
+// a Registry.
+type Registration struct {
+	Name        string
+	BuilderName string
+	Definition  DefinitionBuilder
+	Factory     PortfolioFactory
+	Validator   PortfolioValidator
+	// Schema optionally declares the run parameters (params.<name>) of the definition; Install registers the
+	// definition at version "1" with it.
+	Schema defs.Schema
+}
+
+// declaredSchema probes build with default parameters and returns the parameters it reads.
+func declaredSchema[S any](build func(*Params) (S, error)) defs.Schema {
+	p := Config{}.Params()
+	_, _ = build(p)
+	return p.Declared()
+}
+
+// Register installs the definition, portfolio factory, and default builder
+// binding in a Registry.
+// Install registers reg in rg.
+func (rg *Registry) Install(r Registration) error {
+	if r.Name == "" || r.BuilderName == "" || r.Definition == nil || r.Factory == nil {
+		return errors.New("runner: incomplete strategy registration")
+	}
+	def := defs.Definition[DefinitionBuilder]{Name: r.Name, Build: r.Definition}
+	if len(r.Schema) > 0 {
+		def.Version, def.Schema = "1", r.Schema
+	}
+	if err := rg.RegisterDefinitionSpec(def); err != nil {
+		return err
+	}
+	var err error
+	if r.Validator != nil {
+		err = rg.RegisterPortfolioFactory(r.BuilderName, r.Factory, r.Validator)
+	} else {
+		err = rg.RegisterPortfolioFactory(r.BuilderName, r.Factory)
+	}
+	if err != nil {
+		return err
+	}
+	rg.bindDefinitionBuilder(r.Name, r.BuilderName)
+	return nil
 }

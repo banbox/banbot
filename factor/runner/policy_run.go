@@ -239,7 +239,7 @@ func proposalReady(ctx context.Context, sink Sink, p *pendingProposal, previous 
 	if sp.Mode == fportfolio.Patch {
 		allocations = p.proposal.Target.Allocations()
 	}
-	omitted := FullZeroOmissions(p.proposal.Target, previous, declared)
+	omitted := fportfolio.FullZeroOmissions(p.proposal.Target, previous, declared)
 	for sid := range allocations {
 		var book *backtest.Book
 		if len(books) > 0 {

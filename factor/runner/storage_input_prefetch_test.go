@@ -46,7 +46,7 @@ func prefetchOpenN(t *testing.T, concurrency int, wrap func(orm.Subscription, in
 	}
 	c.Chunks = nil
 	c.Snapshot.VisibilityPolicy = "static-approximation"
-	in, err := f2.Open(context.Background(), c, f2.Ranges()[0])
+	in, err := f2.Open(context.Background(), c.InputRules(), f2.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}

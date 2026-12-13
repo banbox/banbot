@@ -46,7 +46,7 @@ type factorOwnedInput struct{}
 
 func (*factorOwnedInput) Identity() string       { return "borrowed" }
 func (*factorOwnedInput) Ranges() []runner.Chunk { return nil }
-func (*factorOwnedInput) Open(context.Context, runner.Config, runner.Chunk) (runner.HistoricalInput, error) {
+func (*factorOwnedInput) Open(context.Context, runner.Rules, runner.Chunk) (runner.HistoricalInput, error) {
 	return nil, nil
 }
 

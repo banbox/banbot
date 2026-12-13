@@ -269,7 +269,7 @@ func TestAccountFullReleasesSettledSyntheticZeroWithoutOldQuote(t *testing.T) {
 		t.Fatal(err)
 	}
 	proposal := fportfolio.PortfolioProposal{Target: target(3, 2, "1"), NextState: json.RawMessage(`{"done":true}`), PlanSequence: 3}
-	if !FullZeroOmissions(proposal.Target, e.Previous, []int32{2})[1] {
+	if !fportfolio.FullZeroOmissions(proposal.Target, e.Previous, []int32{2})[1] {
 		t.Fatal("settled prior zero did not qualify for omission")
 	}
 	receipt, err := fresh.AcceptProposal(ctx, proposal, e.StateVersion, e.LedgerCursor, map[int32]backtest.Quote{2: q}, 13)
@@ -286,7 +286,7 @@ func TestAccountFullReleasesSettledSyntheticZeroWithoutOldQuote(t *testing.T) {
 	// Even an explicitly supplied zero cannot bypass execution metadata/quotes.
 	explicit := target(4, 1, "0")
 	proposal = fportfolio.PortfolioProposal{Target: explicit, NextState: json.RawMessage(`{"done":true}`), PlanSequence: 4}
-	if FullZeroOmissions(explicit, e.Previous, []int32{2})[1] {
+	if fportfolio.FullZeroOmissions(explicit, e.Previous, []int32{2})[1] {
 		t.Fatal("explicit zero was pruned")
 	}
 	if _, err := fresh.AcceptProposal(ctx, proposal, e.StateVersion, e.LedgerCursor, map[int32]backtest.Quote{2: q}, 13); err == nil || !strings.Contains(err.Error(), "instrument") {

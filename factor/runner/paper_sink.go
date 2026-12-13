@@ -5,27 +5,28 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/stats"
-	"maps"
-	"os"
-	"path/filepath"
 )
 
 // NewPaperSink defaults to an in-memory ledger and local simulated venue.
 // Explicit disk paths opt into a fresh durable diagnostic ledger.
 type PaperAccountFactory func(ledger.AccountKey, account.SharedExecutionOptions) (*account.SharedAccountBorrow, error)
 
-func NewPaperSink(ctx context.Context, c Config) (*AccountSink, func() error, error) {
-	return NewPaperSinkWithAccount(ctx, c, nil)
+func newPaperSink(ctx context.Context, c Spec) (*AccountSink, func() error, error) {
+	return newPaperSinkWithAccount(ctx, c, nil)
 }
 
 // NewPaperSinkWithAccount lets the outer process retain account ownership;
 // standalone callers use the same logic with a run-local registry.
-func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccountFactory) (*AccountSink, func() error, error) {
+func newPaperSinkWithAccount(ctx context.Context, c Spec, factory PaperAccountFactory) (*AccountSink, func() error, error) {
 	e := c.Execution
 	accountNAV := c.AccountInitialNAV
 	if accountNAV == 0 {
@@ -72,7 +73,7 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 			return nil, nil, err
 		}
 	}
-	adapter, err := venue.NewPaperAdapterWithFillModel(dnum.NewFromFloat(accountNAV), dnum.NewFromFloat(c.Manifest.Costs.FeeRate), dnum.NewFromFloat(c.Manifest.Costs.SlippageRate), c.Execution.PaperFillModel)
+	adapter, err := venue.NewPaperAdapterWithFillModel(dnum.NewFromFloat(accountNAV), dnum.NewFromFloat(c.Costs.FeeRate), dnum.NewFromFloat(c.Costs.SlippageRate), c.Execution.PaperFillModel)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,7 +82,7 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 	if _, err = rand.Read(runID[:]); err != nil {
 		return nil, nil, err
 	}
-	key := ledger.AccountKey{VenueSessionIdentity: "factor-paper:" + hex.EncodeToString(runID[:]), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	key := ledger.AccountKey{VenueSessionIdentity: "factor-paper:" + hex.EncodeToString(runID[:]), Account: c.AccountID, SettlementDomain: c.Currency}
 	opts := account.SharedExecutionOptions{Memory: memory, HistoryPath: e.HistoryPath, StorePath: path, SenderLeaseDir: lease, Adapter: adapter, AuthoritativeSnapshot: true}
 	var service *account.SharedAccount
 	var borrow *account.SharedAccountBorrow
@@ -126,12 +127,12 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 	if err = borrow.Reconcile("paper-initial-reconciliation", 0); err != nil {
 		return nil, nil, errors.Join(err, cleanup())
 	}
-	sink := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: adapter, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
+	sink := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Currency, Instruments: e.Instruments, Paper: adapter, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
 	// Archive valuation uses the last visible observation through one decision
 	// interval plus the configured arrival window. Execution still requires a
 	// strictly later quote; older valuation observations fail closed.
 	sink.QuoteTTLMS = c.DecisionInterval + c.ExpiryMS
-	sink.PolicySIDMap = maps.Clone(c.Snapshot.SIDMap)
+	sink.PolicySIDMap = maps.Clone(c.SIDMap)
 	if err := sink.RegisterExecution(); err != nil {
 		return nil, nil, errors.Join(err, cleanup())
 	}

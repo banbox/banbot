@@ -28,10 +28,6 @@ const (
 	Trade    Mode = "trade"
 )
 
-type Chunk struct {
-	Path     string
-	From, To int64
-}
 type PriceStream struct{ Source, TimeFrame, Field string }
 
 // Config is the single replay/live run configuration. It stays one flat struct
@@ -104,8 +100,8 @@ type Config struct {
 	FinLoader finputs.FinLoader `json:"-"`
 	// Membership supplies as-of group membership: member leaves, sector schemes and the universe group filter.
 	Membership fcore.MembershipSource `json:"-"`
-	// observe collects state of strategy builders created for this run (see runObservers).
-	observe *runObservers
+	// Observers collects state of strategy builders created for this run (see RunObservers).
+	Observers *RunObservers `json:"-"`
 	// Registry resolves definitions, portfolio builders and policies; nil selects Default().
 	Registry *Registry `json:"-"`
 }
@@ -342,4 +338,17 @@ func barGridOrigin(intervalMS int64) int64 {
 	}
 	_, offsetSecs := utils.GetTfAlignOrigin(int(intervalMS / 1000))
 	return int64(offsetSecs) * 1000
+}
+
+// InputRules derives what an input needs from the run configuration.
+func (c Config) InputRules() Rules {
+	return Rules{
+		Snapshot: c.Snapshot, MaxRecords: c.MaxRecords,
+		AllSources:           c.ObserveBatch != nil || c.timeline != nil && c.timeline.allSourceEvents,
+		SourceEventDecisions: c.SourceEventDecisions, RequiredFundingStream: c.Manifest.Costs.FundingPolicy == "required-stream",
+		FundingSource: c.FundingSource, FactorSource: c.Factor.Source, FactorTimeFrame: c.Factor.TimeFrame, PriceSource: c.Prices.Source,
+		OptionExpirySource: c.OptionExpirySource, TerminalSettlementSource: c.TerminalSettlementSource,
+		DecisionInterval: c.DecisionInterval, DecisionDelayMS: c.DecisionDelayMS,
+		IsOption: func(sid int32) bool { return c.Execution.Instruments[sid].IsOption() }, IsSpot: c.isSpotSID,
+	}
 }

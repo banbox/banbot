@@ -253,10 +253,10 @@ func TestBasketsBacktestPnLReconciliationDriftBandAndNoLookahead(t *testing.T) {
 		}
 	}
 
-	if err := RegisterBaskets("test-baskets-drift-0", makeSpec(0)); err != nil {
+	if err := RegisterBaskets(Default(), "test-baskets-drift-0", makeSpec(0)); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterBaskets("test-baskets-drift-pos", makeSpec(0.05)); err != nil {
+	if err := RegisterBaskets(Default(), "test-baskets-drift-pos", makeSpec(0.05)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -337,7 +337,7 @@ func TestBasketsBacktestPnLReconciliationDriftBandAndNoLookahead(t *testing.T) {
 
 	// Mid-run PIT leg delisting check on a 2-basket run (basket 1 loses a leg mid-run, basket 2 keeps trading).
 	sidMap4 := map[int32]string{1: "SOL/USDT:USDT", 2: "ETH/USDT:USDT", 3: "BTC/USDT:USDT", 4: "AVAX/USDT:USDT"}
-	if err := RegisterBaskets("test-baskets-pit-delist", BasketsSpec{
+	if err := RegisterBaskets(Default(), "test-baskets-pit-delist", BasketsSpec{
 		Baskets: []BasketDef{
 			{Name: "B1", Symbols: []string{"SOL/USDT:USDT", "ETH/USDT:USDT", "BTC/USDT:USDT"}},
 			{Name: "B2", Symbols: []string{"AVAX/USDT:USDT", "ETH/USDT:USDT", "BTC/USDT:USDT"}},

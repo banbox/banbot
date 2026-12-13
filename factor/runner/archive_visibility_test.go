@@ -48,7 +48,7 @@ func archiveVisibilityFixture(t *testing.T, reception bool) (HistoricalInput, *f
 	if reception {
 		c.Snapshot.ReplayTime = 1
 	}
-	input, err := openArchiveInput(context.Background(), c, Chunk{Path: path, From: 1, To: 100})
+	input, err := openArchiveInput(context.Background(), c.InputRules(), Chunk{Path: path, From: 1, To: 100})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/stats"
-	"sync"
 )
 
 type paperMarket struct {
@@ -36,12 +37,12 @@ func (m *paperMarket) observe(id string, q ledger.VisibleQuote) {
 
 // NewPaperSinks creates one account owner/venue per account within this run,
 // allocates each strategy's budget and retains any unallocated account cash.
-func NewPaperSinks(ctx context.Context, configs []Config) ([]Sink, func() error, error) {
-	return NewPaperSinksWithAccounts(ctx, configs, nil)
+func newPaperSinks(ctx context.Context, configs []Spec) ([]*AccountSink, func() error, error) {
+	return newPaperSinksWithAccounts(ctx, configs, nil)
 }
 
-func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory PaperAccountFactory) ([]Sink, func() error, error) {
-	sinks := make([]Sink, len(configs))
+func newPaperSinksWithAccounts(ctx context.Context, configs []Spec, factory PaperAccountFactory) ([]*AccountSink, func() error, error) {
+	sinks := make([]*AccountSink, len(configs))
 	groups := map[string][]int{}
 	fillModels := map[string]venue.PaperFillModel{}
 	for i, c := range configs {
@@ -80,7 +81,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 				return nil, nil, errors.Join(fmt.Errorf("runner: duplicate simulated strategy %s", c.StrategyID), cleanup())
 			}
 			ids[c.StrategyID] = true
-			if c.Manifest.Currency != first.Manifest.Currency || c.Manifest.Costs != first.Manifest.Costs || !e.MarginRate.Equal(base.MarginRate) || !e.MaxAccountMargin.Equal(base.MaxAccountMargin) || !e.MaxVirtualGross.Equal(base.MaxVirtualGross) || e.StorePath != base.StorePath || e.SenderLeaseDir != base.SenderLeaseDir || e.HistoryPath != base.HistoryPath {
+			if c.Currency != first.Currency || c.Costs != first.Costs || !e.MarginRate.Equal(base.MarginRate) || !e.MaxAccountMargin.Equal(base.MaxAccountMargin) || !e.MaxVirtualGross.Equal(base.MaxVirtualGross) || e.StorePath != base.StorePath || e.SenderLeaseDir != base.SenderLeaseDir || e.HistoryPath != base.HistoryPath {
 				return nil, nil, errors.Join(errors.New("runner: incompatible shared paper account policy"), cleanup())
 			}
 			total = total.Add(dnum.NewFromFloat(c.InitialNAV))
@@ -98,7 +99,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 			return nil, nil, errors.Join(errors.New("runner: strategy allocations exceed account capital"), cleanup())
 		}
 		first.AccountInitialNAV = capital
-		sink, close, err := NewPaperSinkWithAccount(ctx, first, factory)
+		sink, close, err := newPaperSinkWithAccount(ctx, first, factory)
 		if err != nil {
 			return nil, nil, errors.Join(err, cleanup())
 		}
@@ -115,7 +116,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 			if err = borrow.CashEvent(ledger.CashEvent{ID: "paper-strategy-allocation:" + c.StrategyID, Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: nav.Neg()}, {Strategy: ledger.StrategyID(c.StrategyID), Amount: nav}}}); err != nil {
 				return nil, nil, errors.Join(err, cleanup())
 			}
-			other := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: sink.Paper, paperMarket: market, QuoteTTLMS: c.DecisionInterval + c.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
+			other := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Currency, Instruments: e.Instruments, Paper: sink.Paper, paperMarket: market, QuoteTTLMS: c.DecisionInterval + c.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
 			if err = other.RegisterExecution(); err != nil {
 				return nil, nil, errors.Join(err, cleanup())
 			}

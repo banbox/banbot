@@ -69,7 +69,7 @@ type validationInputFactory struct {
 
 func (*validationInputFactory) Identity() string  { return "validation-input" }
 func (f *validationInputFactory) Ranges() []Chunk { return f.ranges }
-func (f *validationInputFactory) Open(context.Context, Config, Chunk) (HistoricalInput, error) {
+func (f *validationInputFactory) Open(context.Context, Rules, Chunk) (HistoricalInput, error) {
 	f.opened = true
 	return nil, errors.New("validation must not open input")
 }

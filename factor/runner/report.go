@@ -1,21 +1,13 @@
 package runner
 
 import (
-	"github.com/banbox/banbot/stats"
 	"math"
 	"strconv"
 
+	"github.com/banbox/banbot/stats"
+
 	"github.com/banbox/banbot/factor/backtest"
 )
-
-// Episode lists in Result.Pairs are bounded by a total budget shared by all pairs (each pair keeps at least
-// minPairEpisodes); further episodes are only counted in EpisodeCount.
-const (
-	totalPairEpisodes = 400
-	minPairEpisodes   = 10
-)
-
-func pairEpisodeCap(pairs int) int { return max(minPairEpisodes, totalPairEpisodes/max(pairs, 1)) }
 
 // maxTopSymbols bounds Attribution.TopSymbols.
 const maxTopSymbols = 20
@@ -137,9 +129,9 @@ func buildAttribution(r *backtest.AttributionReport, symbols map[int32]string) *
 	return a
 }
 
-// runObservers exposes private portfolio builder state to the run that owns it.
-type runObservers struct {
-	pairs          func(initialNAV float64) []PairResult
-	reset          func() // clears the pairs bookkeeping at the start of a Run
-	dashboardPairs func() []DashboardPair
+// RunObservers exposes private portfolio builder state to the run that owns it.
+type RunObservers struct {
+	Pairs          func(initialNAV float64) []PairResult
+	Reset          func() // clears the pairs bookkeeping at the start of a Run
+	DashboardPairs func() []DashboardPair
 }

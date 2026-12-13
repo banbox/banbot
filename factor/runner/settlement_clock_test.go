@@ -35,7 +35,7 @@ func TestSettlementSourcesScheduleReceivedPagedRows(t *testing.T) {
 		} else {
 			c.TerminalSettlementSource = "settlement"
 		}
-		input, err := factory.Open(ctx, c, factory.Ranges()[0])
+		input, err := factory.Open(ctx, c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			t.Fatal(err)
 		}

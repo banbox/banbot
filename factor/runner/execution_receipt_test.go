@@ -64,7 +64,7 @@ func TestExecutionReceiptPagedStreamsAndRawPublication(t *testing.T) {
 	c.Manifest.Costs.FundingPolicy = "required-stream"
 	flags := map[string]bool{}
 	c = receiptPagedConfig(t, c, rows, flags)
-	input, err := c.HistoricalInput.Open(context.Background(), c, c.HistoricalInput.Ranges()[0])
+	input, err := c.HistoricalInput.Open(context.Background(), c.InputRules(), c.HistoricalInput.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestExecutionReceiptRawVisibilityRetainsPendingReceipt(t *testing.T) {
 	c.SourceEventDecisions = false
 	c = receiptPagedConfig(t, c, rows, map[string]bool{})
 	ctx := context.Background()
-	input, err := c.HistoricalInput.Open(ctx, c, c.HistoricalInput.Ranges()[0])
+	input, err := c.HistoricalInput.Open(ctx, c.InputRules(), c.HistoricalInput.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}

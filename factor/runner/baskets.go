@@ -3,67 +3,18 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/internal/defs"
-	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/stat"
 )
-
-// Registration bundles a factor-plan DefinitionBuilder with its per-run
-// PortfolioFactory and parameter PortfolioValidator so callers can inspect or
-// unit-test a compiled statistical-arbitrage assembly before installing it in
-// a Registry.
-type Registration struct {
-	Name        string
-	BuilderName string
-	Definition  DefinitionBuilder
-	Factory     PortfolioFactory
-	Validator   PortfolioValidator
-	// Schema optionally declares the run parameters (params.<name>) of the definition; Install registers the
-	// definition at version "1" with it.
-	Schema defs.Schema
-}
-
-// declaredSchema probes build with default parameters and returns the parameters it reads.
-func declaredSchema[S any](build func(*Params) (S, error)) defs.Schema {
-	p := Config{}.Params()
-	_, _ = build(p)
-	return p.Declared()
-}
-
-// Register installs the definition, portfolio factory, and default builder
-// binding in a Registry.
-// Install registers reg in rg.
-func (rg *Registry) Install(r Registration) error {
-	if r.Name == "" || r.BuilderName == "" || r.Definition == nil || r.Factory == nil {
-		return errors.New("runner: incomplete strategy registration")
-	}
-	def := defs.Definition[DefinitionBuilder]{Name: r.Name, Build: r.Definition}
-	if len(r.Schema) > 0 {
-		def.Version, def.Schema = "1", r.Schema
-	}
-	if err := rg.RegisterDefinitionSpec(def); err != nil {
-		return err
-	}
-	var err error
-	if r.Validator != nil {
-		err = rg.RegisterPortfolioFactory(r.BuilderName, r.Factory, r.Validator)
-	} else {
-		err = rg.RegisterPortfolioFactory(r.BuilderName, r.Factory)
-	}
-	if err != nil {
-		return err
-	}
-	rg.bindDefinitionBuilder(r.Name, r.BuilderName)
-	return nil
-}
 
 // BasketDef defines one multi-leg cointegrated basket of 2..12 distinct symbols.
 type BasketDef struct {
@@ -134,9 +85,9 @@ func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, erro
 		},
 		Factory: func(c Config) (PortfolioBuilder, error) {
 			builder, tracker, err := newTrackedBasketsBuilder(norm, c.Snapshot.SIDMap, c.UnavailableSymbols)
-			if err == nil && c.observe != nil {
-				c.observe.pairs, c.observe.reset = tracker.report, tracker.resetStats
-				c.observe.dashboardPairs = tracker.dashboardPairs
+			if err == nil && c.Observers != nil {
+				c.Observers.Pairs, c.Observers.Reset = tracker.report, tracker.resetStats
+				c.Observers.DashboardPairs = tracker.dashboardPairs
 			}
 			return builder, err
 		},
@@ -148,7 +99,7 @@ func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, erro
 
 // RegisterBaskets validates and registers a multi-leg cointegrated basket strategy
 // under definition `name` and bound portfolio factory `<name>-baskets-v1`.
-func (rg *Registry) RegisterBaskets(name string, spec BasketsSpec) error {
+func RegisterBaskets(rg *Registry, name string, spec BasketsSpec) error {
 	reg, err := BuildBasketsRegistration(name, spec)
 	if err != nil {
 		return err
@@ -195,9 +146,9 @@ func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpe
 				return nil, err
 			}
 			builder, tracker, err := newTrackedBasketsBuilder(norm, c.Snapshot.SIDMap, c.UnavailableSymbols)
-			if err == nil && c.observe != nil {
-				c.observe.pairs, c.observe.reset = tracker.report, tracker.resetStats
-				c.observe.dashboardPairs = tracker.dashboardPairs
+			if err == nil && c.Observers != nil {
+				c.Observers.Pairs, c.Observers.Reset = tracker.report, tracker.resetStats
+				c.Observers.DashboardPairs = tracker.dashboardPairs
 			}
 			return builder, err
 		},
@@ -210,7 +161,7 @@ func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpe
 
 // RegisterBasketsParams validates default parameters and registers a parameterized
 // multi-leg cointegrated basket strategy under `<name>` and `<name>-baskets-v1`.
-func (rg *Registry) RegisterBasketsParams(name string, build func(*Params) (BasketsSpec, error)) error {
+func RegisterBasketsParams(rg *Registry, name string, build func(*Params) (BasketsSpec, error)) error {
 	reg, err := BuildBasketsParamsRegistration(name, build)
 	if err != nil {
 		return err

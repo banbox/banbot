@@ -33,7 +33,7 @@ func ensureSpotCarryStrategiesRegistered(t *testing.T) {
 	registerSpotCarryStrategiesOnce.Do(func() {
 		// 1. RegisterPairs Cash-and-Carry strategy: Y = BTC/USDT:USDT (perp), X = BTC/USDT (spot).
 		// Shorting the spread (-1) when perp trades at a premium goes Short Y (perp) + Long X (spot).
-		regErr = runner.RegisterPairs("test-spot-perp-pairs-d05", func(p *runner.Params) (runner.PairsSpec, error) {
+		regErr = runner.RegisterPairs(runner.Default(), "test-spot-perp-pairs-d05", func(p *runner.Params) (runner.PairsSpec, error) {
 			return runner.PairsSpec{
 				Pairs:        []runner.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
 				Window:       p.Int("window", 4),

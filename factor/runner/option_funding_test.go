@@ -42,7 +42,7 @@ func TestOptionFundingRejectedWithoutCashMutation(t *testing.T) {
 	if err != nil || before.Checkpoint != after.Checkpoint || !before.AccountSettledCash.Equal(after.AccountSettledCash) {
 		t.Fatal("rejected funding mutated account", err)
 	}
-	if _, err = openArchiveInput(ctx, c, c.Chunks[0]); err == nil {
+	if _, err = openArchiveInput(ctx, c.InputRules(), c.Chunks[0]); err == nil {
 		t.Fatal("archived option perpetual funding stream accepted")
 	}
 }
@@ -79,7 +79,7 @@ func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 		i.Option = &ledger.EuropeanOption{UnderlyingID: "underlying", Right: "put", Strike: dnum.NewFromInt(100), ExpiryMS: 1000000000, UnderlyingStressMax: dnum.NewFromInt(200)}
 		c.Execution.Instruments[sid] = i
 	}
-	input, err := openArchiveInput(ctx, c, c.Chunks[0])
+	input, err := openArchiveInput(ctx, c.InputRules(), c.Chunks[0])
 	if err != nil {
 		t.Fatal("option-only book required perpetual payments", err)
 	}
@@ -88,7 +88,7 @@ func TestOptionFundingCompletenessOnlyRequiresPerpetualSIDs(t *testing.T) {
 	i.Valuation = "linear_perpetual"
 	i.Option = nil
 	c.Execution.Instruments[2] = i
-	if _, err = openArchiveInput(ctx, c, c.Chunks[0]); err == nil {
+	if _, err = openArchiveInput(ctx, c.InputRules(), c.Chunks[0]); err == nil {
 		t.Fatal("mixed book lost actual perpetual completeness requirement")
 	}
 }

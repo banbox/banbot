@@ -1,8 +1,10 @@
 package runner
 
 import (
-	"github.com/banbox/banbot/stats"
 	"math"
+	"slices"
+
+	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/factor/stat"
 )
@@ -124,17 +126,17 @@ func (t *pairsTracker) report(initialNAV float64) []PairResult {
 func buildPairResult(name Pair, s *pairStats, unavailable string, epCap int, lastMS int64, initialNAV float64) PairResult {
 	scale := func(v float64) float64 {
 		if initialNAV > 0 {
-			return fin(v / initialNAV)
+			return finite0(v / initialNAV)
 		}
 		return 0
 	}
 	r := PairResult{Y: name.Y, X: name.X, EpisodeCount: s.episodeCount, Trades: s.trades, Wins: s.wins,
-		InMarketBars: s.inMarket, Bars: s.bars, PausedBars: s.paused, LastBeta: fin(s.lastBeta), Turnover: fin(s.turnover), PnL: scale(s.pnl)}
+		InMarketBars: s.inMarket, Bars: s.bars, PausedBars: s.paused, LastBeta: finite0(s.lastBeta), Turnover: finite0(s.turnover), PnL: scale(s.pnl)}
 	for _, ep := range s.episodes {
 		if len(r.Episodes) >= epCap {
 			break
 		}
-		ep.PnL, ep.EntryZ, ep.ExitZ, ep.Beta = scale(ep.PnL), fin(ep.EntryZ), fin(ep.ExitZ), fin(ep.Beta)
+		ep.PnL, ep.EntryZ, ep.ExitZ, ep.Beta = scale(ep.PnL), finite0(ep.EntryZ), finite0(ep.ExitZ), finite0(ep.Beta)
 		r.Episodes = append(r.Episodes, ep)
 	}
 	if ep := s.open; ep != nil {
@@ -146,7 +148,7 @@ func buildPairResult(name Pair, s *pairStats, unavailable string, epCap int, las
 		if len(r.Episodes) < epCap {
 			o := *ep
 			o.EndMS, o.Reason = lastMS, "end"
-			o.PnL, o.EntryZ, o.Beta = scale(o.PnL), fin(o.EntryZ), fin(o.Beta)
+			o.PnL, o.EntryZ, o.Beta = scale(o.PnL), finite0(o.EntryZ), finite0(o.Beta)
 			r.Episodes = append(r.Episodes, o)
 		}
 	}
@@ -158,4 +160,57 @@ func buildPairResult(name Pair, s *pairStats, unavailable string, epCap int, las
 		r.Unavailable, r.UnavailableLeg = "leg_unavailable", unavailable
 	}
 	return r
+}
+
+func (t *pairsTracker) dashboardPairs() []DashboardPair {
+	rows := make([]DashboardPair, len(t.states))
+	for i, state := range t.states {
+		rows[i] = dashboardPair("static", t.names[i], state.pos, false, state.unavailable)
+	}
+	return rows
+}
+
+func dashboardPair(kind string, pair Pair, position int, exitOnly bool, unavailableLeg string) DashboardPair {
+	row := DashboardPair{
+		Kind: kind, ID: pair.Y + " / " + pair.X, Symbols: []string{pair.Y, pair.X},
+		Position: position, ExitOnly: exitOnly,
+	}
+	if unavailableLeg != "" {
+		row.Unavailable = "leg_unavailable"
+		row.UnavailableLeg = unavailableLeg
+	}
+	return row
+}
+
+func (t *basketsTracker) dashboardPairs() []DashboardPair {
+	rows := make([]DashboardPair, len(t.states))
+	for i, state := range t.states {
+		row := DashboardPair{
+			Kind: "basket", ID: state.def.Name, Symbols: slices.Clone(state.def.Symbols),
+			Position: state.pos,
+		}
+		if state.unavailable != "" {
+			row.Unavailable = "leg_unavailable"
+			row.UnavailableLeg = state.unavailable
+		}
+		rows[i] = row
+	}
+	return rows
+}
+
+// Episode lists in Result.Pairs are bounded by a total budget shared by all pairs (each pair keeps at least
+// minPairEpisodes); further episodes are only counted in EpisodeCount.
+const (
+	totalPairEpisodes = 400
+	minPairEpisodes   = 10
+)
+
+func pairEpisodeCap(pairs int) int { return max(minPairEpisodes, totalPairEpisodes/max(pairs, 1)) }
+
+// finite0 maps NaN/Inf to 0 for reported statistics.
+func finite0(v float64) float64 {
+	if !stats.IsFinite(v) {
+		return 0
+	}
+	return v
 }

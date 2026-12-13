@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/stats"
+	"maps"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
@@ -250,7 +252,7 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal fportfolio.Po
 		for sid := range s.Instruments {
 			declared = append(declared, sid)
 		}
-		omissions := FullZeroOmissions(p, s.previousAllocation, declared)
+		omissions := fportfolio.FullZeroOmissions(p, s.previousAllocation, declared)
 		if len(omissions) > 0 {
 			ownerEvidence, err := s.application().PolicyEvidenceContext(ctx, ledger.StrategyID(s.StrategyID))
 			if err != nil {
@@ -406,3 +408,42 @@ func (s *AccountSink) AcceptProposal(ctx context.Context, proposal fportfolio.Po
 	}
 	return receipt, err
 }
+
+// LoadPolicyCheckpoint reads the committed policy evidence of strategy and the policy checkpoint inside it
+// (the zero checkpoint when none exists).
+func (s *AccountSink) LoadPolicyCheckpoint(ctx context.Context, strategy string) (policySinkCheckpoint, account.PolicyEvidence, error) {
+	var checkpoint policySinkCheckpoint
+	evidence, err := s.application().PolicyEvidenceContext(ctx, ledger.StrategyID(strategy))
+	if err != nil {
+		return checkpoint, evidence, err
+	}
+	if evidence.State.Version > 0 {
+		if err := json.Unmarshal(evidence.State.Payload, &checkpoint); err != nil {
+			return checkpoint, evidence, err
+		}
+		if checkpoint.Version != 1 {
+			return checkpoint, evidence, errors.New("runner: unsupported policy scope checkpoint")
+		}
+	}
+	return checkpoint, evidence, nil
+}
+
+// CopyForScope returns an independent sink for a successor generation: it shares the account and venue but not
+// the accepted-policy cache, and owns copies of the instrument maps.
+func (s *AccountSink) CopyForScope() *AccountSink {
+	c := *s
+	c.acceptedPolicy = nil
+	c.acceptedPolicyOrder = nil
+	c.Instruments = maps.Clone(s.Instruments)
+	if c.Instruments == nil {
+		c.Instruments = map[int32]ledger.Instrument{}
+	}
+	c.FundingInstruments = maps.Clone(s.FundingInstruments)
+	if c.FundingInstruments == nil {
+		c.FundingInstruments = map[int32]ledger.Instrument{}
+	}
+	return &c
+}
+
+// InheritPrevious seeds the previous target a successor generation reconciles against.
+func (s *AccountSink) InheritPrevious(p *fportfolio.TargetPortfolio) { s.previous = p }

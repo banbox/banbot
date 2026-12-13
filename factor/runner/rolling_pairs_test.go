@@ -61,7 +61,7 @@ func TestRollingPairsSpecValidation(t *testing.T) {
 			t.Fatalf("case %d accepted invalid spec: %+v", i, spec)
 		}
 	}
-	if err := RegisterRollingPairs("", nil); err == nil {
+	if err := RegisterRollingPairs(Default(), "", nil); err == nil {
 		t.Fatal("expected registration error on empty name/nil build")
 	}
 }
@@ -208,7 +208,7 @@ func TestRollingPairsRegimeShiftSwitchesFromABToCD(t *testing.T) {
 	}
 
 	const stratName = "test-rolling-regime-shift"
-	err := RegisterRollingPairs(stratName, func(p *Params) (RollingPairsSpec, error) {
+	err := RegisterRollingPairs(Default(), stratName, func(p *Params) (RollingPairsSpec, error) {
 		return RollingPairsSpec{
 			FormationBars:   60,
 			ReselectBars:    60,
@@ -644,7 +644,7 @@ func TestRollingPairsPITMissingLegClosesPairAndContinues(t *testing.T) {
 	}
 
 	const stratName = "test-rolling-pit-delist"
-	err := RegisterRollingPairs(stratName, func(p *Params) (RollingPairsSpec, error) {
+	err := RegisterRollingPairs(Default(), stratName, func(p *Params) (RollingPairsSpec, error) {
 		return RollingPairsSpec{
 			FormationBars:   50,
 			ReselectBars:    25,
@@ -768,7 +768,7 @@ func TestRollingPairsNoLookaheadAndDeterminism(t *testing.T) {
 	}
 
 	const stratName = "test-rolling-pit-determinism"
-	err := RegisterRollingPairs(stratName, func(p *Params) (RollingPairsSpec, error) {
+	err := RegisterRollingPairs(Default(), stratName, func(p *Params) (RollingPairsSpec, error) {
 		return RollingPairsSpec{
 			FormationBars:   40,
 			ReselectBars:    20,

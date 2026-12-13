@@ -71,7 +71,7 @@ func TestStorageEntryPageByteBudgetReachesInjectedQueryAndReport(t *testing.T) {
 	if report.PageBytes != 1000 || report.StreamCount != 2 || report.ActivePageBytesEstimate != 2000 {
 		t.Fatalf("compiled budget report missing: %+v", report)
 	}
-	reader, err := input.Open(context.Background(), prepared[0], input.Ranges()[0])
+	reader, err := input.Open(context.Background(), prepared[0].InputRules(), input.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 		t.Fatalf("paged storage pipeline incomplete: rows=%+v calls=%d limit=%d TS=%v", results, calls, maxLimit, gotTS)
 	}
 	input := prepared[0].HistoricalInput
-	reader, err := input.Open(context.Background(), prepared[0], input.Ranges()[0])
+	reader, err := input.Open(context.Background(), prepared[0].InputRules(), input.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,16 +230,16 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 	previousCalls := calls
 	failure := errors.New("source bootstrap failed")
 	failedInput := &factorStorageInput{HistoricalInputFactory: input, plan: input.(*factorStorageInput).plan, assembly: &factorStorageAssembly{runtime: task, bootstrap: func(context.Context, *datasource.SubscriptionPlan) error { return failure }}}
-	if reader, err := failedInput.Open(context.Background(), prepared[0], input.Ranges()[0]); !errors.Is(err, failure) || reader != nil || calls != previousCalls {
+	if reader, err := failedInput.Open(context.Background(), prepared[0].InputRules(), input.Ranges()[0]); !errors.Is(err, failure) || reader != nil || calls != previousCalls {
 		t.Fatalf("source bootstrap failure allowed storage reader: reader=%v err=%v calls=%d/%d", reader != nil, err, calls, previousCalls)
 	}
 	sourceInfo.Binding.Fields = append(sourceInfo.Binding.Fields, orm.SeriesField{Name: "changed", Type: "int"})
-	if _, err = input.Open(context.Background(), prepared[0], input.Ranges()[0]); err == nil {
+	if _, err = input.Open(context.Background(), prepared[0].InputRules(), input.Ranges()[0]); err == nil {
 		t.Fatal("changed source metadata accepted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = input.Open(ctx, prepared[0], input.Ranges()[0]); err == nil || !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "changed") {
+	if _, err = input.Open(ctx, prepared[0].InputRules(), input.Ranges()[0]); err == nil || !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "changed") {
 		t.Fatal("canceled input accepted")
 	}
 }

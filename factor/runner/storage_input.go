@@ -129,7 +129,7 @@ func (f *storageInputFactory) Identity() string { return f.identity }
 func (f *storageInputFactory) Ranges() []Chunk {
 	return []Chunk{{From: f.options.FromMS, To: f.options.ToMS}}
 }
-func (f *storageInputFactory) Open(ctx context.Context, c Config, chunk Chunk) (HistoricalInput, error) {
+func (f *storageInputFactory) Open(ctx context.Context, c Rules, chunk Chunk) (HistoricalInput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ type storageInput struct {
 	pcancel  context.CancelFunc
 	pwg      sync.WaitGroup
 	factory  *storageInputFactory
-	config   Config
+	config   Rules
 	cursors  []*storageCursor
 	assembly []*storageCursor // cursors in batch-record order
 	latest   map[fcore.StreamKey]*latestStream

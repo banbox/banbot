@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/factor/backtest"
@@ -35,19 +36,15 @@ func (s *AccountSink) ObserveTerminalSettlementRecord(ctx context.Context, r fst
 	_, err = s.Account.ApplyTerminalSettlement(store.TerminalSettlement{Source: e.Source, SourceVersion: e.SourceVersion, Instrument: i, CashValue: e.CashValue, EventMS: e.EventMS, PublishedMS: e.PublishedMS, ReceivedMS: e.ReceivedMS, AtMS: now})
 	return err
 }
-func terminalQuoteExempt(ctx context.Context, sink Sink, book *backtest.Book, sid int32, zero bool) (bool, error) {
-	if book != nil {
-		return book.TerminalQuoteExempt(sid, zero)
-	}
-	account, ok := sink.(*AccountSink)
+
+// TerminalQuoteExempt reports whether committed account evidence settled sid's terminal instrument, which
+// releases a zero allocation's quote requirement.
+func (s *AccountSink) TerminalQuoteExempt(ctx context.Context, sid int32, zero bool) (bool, error) {
+	i, ok := s.Instruments[sid]
 	if !ok {
 		return false, nil
 	}
-	i, ok := account.Instruments[sid]
-	if !ok {
-		return false, nil
-	}
-	done, err := account.application().TerminalSettled(ctx, i)
+	done, err := s.application().TerminalSettled(ctx, i)
 	if err != nil || !done {
 		return false, err
 	}

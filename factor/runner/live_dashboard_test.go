@@ -23,7 +23,7 @@ func TestLiveDashboardPairs(t *testing.T) {
 		Version: "u", Investable: []int32{1, 2}, Tradable: []int32{1, 2},
 		Reference: []int32{1, 2}, Tracked: []int32{1, 2}, Static: true,
 	}
-	err := RegisterPairs(cfg.Definition, func(*Params) (PairsSpec, error) {
+	err := RegisterPairs(Default(), cfg.Definition, func(*Params) (PairsSpec, error) {
 		return PairsSpec{
 			Pairs: []Pair{{Y: "asset1", X: "asset2"}}, Window: 6,
 			Band: stat.BandConfig{Entry: 1.0, Exit: 0.2},
@@ -98,7 +98,7 @@ func TestLiveDashboardPairsBusyAndUnsupported(t *testing.T) {
 	if rows, ok := live.DashboardPairs(); ok || rows != nil {
 		t.Fatalf("unsupported snapshot = %+v, %t", rows, ok)
 	}
-	live.c.observe = &runObservers{dashboardPairs: func() []DashboardPair { return []DashboardPair{} }}
+	live.c.Observers = &RunObservers{DashboardPairs: func() []DashboardPair { return []DashboardPair{} }}
 	if rows, ok := live.DashboardPairs(); !ok || rows == nil || len(rows) != 0 {
 		t.Fatalf("available empty snapshot = %+v, %t", rows, ok)
 	}
@@ -151,7 +151,7 @@ func BenchmarkLiveDashboardPairsPolling(b *testing.B) {
 		tracker.states[i] = &pairState{}
 		tracker.names[i] = Pair{Y: fmt.Sprintf("Y%d", i), X: fmt.Sprintf("X%d", i)}
 	}
-	live := &Live{ctx: context.Background(), c: Config{observe: &runObservers{dashboardPairs: tracker.dashboardPairs}}}
+	live := &Live{ctx: context.Background(), c: Config{Observers: &RunObservers{DashboardPairs: tracker.dashboardPairs}}}
 	b.Run("16_pairs", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {

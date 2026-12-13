@@ -145,7 +145,7 @@ func TestPairsRawOLSNotionalHedgeAndPnLReconciliation(t *testing.T) {
 
 	// Full Weights replay reconciliation at 60,000 / 3,000 price scale.
 	const stratName = "test-pairs-raw-ols-btc-eth"
-	if err := RegisterPairs(stratName, func(p *Params) (PairsSpec, error) {
+	if err := RegisterPairs(Default(), stratName, func(p *Params) (PairsSpec, error) {
 		return PairsSpec{
 			Pairs:       []Pair{{Y: "ETH", X: "BTC"}},
 			Window:      20,
@@ -545,7 +545,7 @@ func TestPairsMomentumModeBreakoutAndReconciliation(t *testing.T) {
 
 	// Full Run() Weights backtest on a regime-trending pair with BandConfig{Mode: "momentum"} + DriftBand.
 	const stratName = "test-pairs-momentum-run"
-	if err := RegisterPairs(stratName, func(p *Params) (PairsSpec, error) {
+	if err := RegisterPairs(Default(), stratName, func(p *Params) (PairsSpec, error) {
 		return PairsSpec{
 			Pairs:       []Pair{{Y: "SOL", X: "ETH"}},
 			Window:      20,
@@ -611,7 +611,7 @@ func TestRollingPairsWithKalmanAndTLSModels(t *testing.T) {
 	}
 
 	const stratName = "test-rolling-kalman-tls"
-	if err := RegisterRollingPairs(stratName, func(p *Params) (RollingPairsSpec, error) {
+	if err := RegisterRollingPairs(Default(), stratName, func(p *Params) (RollingPairsSpec, error) {
 		return RollingPairsSpec{
 			FormationBars:      50,
 			ReselectBars:       40,

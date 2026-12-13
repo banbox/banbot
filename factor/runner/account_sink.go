@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"sort"
+
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
@@ -12,11 +15,21 @@ import (
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/backtest"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	"github.com/banbox/banbot/factor/research"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/stats"
-	"math"
-	"sort"
 )
+
+// Spec is the part of a run's configuration an account sink needs: execution units and limits, identities, the
+// strategy and account capital, costs and the quote validity window.
+type Spec struct {
+	Execution                       ExecutionConfig
+	AccountID, StrategyID, Currency string
+	InitialNAV, AccountInitialNAV   float64
+	Costs                           research.CostSpec
+	DecisionInterval, ExpiryMS      int64
+	SIDMap                          map[int32]string
+}
 
 type ExecutionConfig struct {
 	OrderMode                                                         ledger.OrderMode

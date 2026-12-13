@@ -86,7 +86,7 @@ func TestFactorYAMLResearchPanelSwitch(t *testing.T) {
 
 // The production entry path prepares the portfolio config before Run; the pairs result must still be reported.
 func TestFactorYAMLPairsStrategyReportsPairs(t *testing.T) {
-	err := runner.RegisterPairs("test-entry-pairs", func(p *runner.Params) (runner.PairsSpec, error) {
+	err := runner.RegisterPairs(runner.Default(), "test-entry-pairs", func(p *runner.Params) (runner.PairsSpec, error) {
 		return runner.PairsSpec{Pairs: []runner.Pair{{Y: "sid:1", X: "sid:2"}}, Window: 3, Band: stat.BandConfig{Entry: 1, Exit: .2}}, p.Err()
 	})
 	if err != nil {

@@ -67,7 +67,7 @@ func TestParamsDeclareSchemaFromReads(t *testing.T) {
 
 func TestStatArbParamsRegistrationExposesDeclaredSchema(t *testing.T) {
 	rg := NewDefaultRegistry()
-	err := rg.RegisterResidualStatArbParams("schema-statarb", func(p *Params) (ResidualStatArbSpec, error) {
+	err := RegisterResidualStatArbParams(rg, "schema-statarb", func(p *Params) (ResidualStatArbSpec, error) {
 		return ResidualStatArbSpec{Window: p.Int("window", 60), EntryS: p.Float("entry_s", 1.25)}, p.Err()
 	})
 	if err != nil {

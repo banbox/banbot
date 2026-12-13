@@ -144,7 +144,7 @@ type factorStorageInput struct {
 
 func (f *factorStorageInput) InputBudgetReport() any { return f.plan.BudgetReport() }
 
-func (f *factorStorageInput) Open(ctx context.Context, c runner.Config, chunk runner.Chunk) (runner.HistoricalInput, error) {
+func (f *factorStorageInput) Open(ctx context.Context, c runner.Rules, chunk runner.Chunk) (runner.HistoricalInput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

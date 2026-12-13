@@ -14,6 +14,36 @@ import (
 
 // HistoricalBatch groups observations by their effective visibility time.
 // Quotes and funding in a batch are reconciled before ObserveBatch is called.
+
+// Chunk is one bounded replay range, optionally backed by an archive file.
+type Chunk struct {
+	Path     string
+	From, To int64
+}
+
+// Rules is the part of a run's configuration that decides which stored records an input delivers and when.
+// The engine derives it from Config; inputs never see the rest of the run.
+type Rules struct {
+	Snapshot   fcore.SnapshotSpec
+	MaxRecords int
+	// AllSources delivers every stream instead of only the price, funding, settlement and clock sources.
+	AllSources           bool
+	SourceEventDecisions bool
+	// RequiredFundingStream is set when the funding policy demands a funding stream for every perpetual SID.
+	RequiredFundingStream bool
+	FundingSource         string
+	FactorSource          string
+	FactorTimeFrame       string
+	PriceSource           string
+	OptionExpirySource    string
+	// TerminalSettlementSource streams terminal settlements.
+	TerminalSettlementSource string
+	DecisionInterval         int64
+	DecisionDelayMS          int64
+	// IsOption and IsSpot classify an instrument SID for the funding-stream checks; nil means false.
+	IsOption, IsSpot func(sid int32) bool
+}
+
 type HistoricalBatch struct {
 	AtMS    int64
 	Records []fstore.VersionRecord
@@ -56,7 +86,7 @@ func sortHistoricalRecords(rows []fstore.VersionRecord) {
 type HistoricalInputFactory interface {
 	Identity() string
 	Ranges() []Chunk
-	Open(context.Context, Config, Chunk) (HistoricalInput, error)
+	Open(context.Context, Rules, Chunk) (HistoricalInput, error)
 }
 type HistoricalInput interface {
 	Next(context.Context) (HistoricalBatch, error)
@@ -110,7 +140,7 @@ func newerArchiveRecord(row, old fstore.VersionRecord) bool {
 	return row.EventTime > old.EventTime || row.EventTime == old.EventTime && row.Revision > old.Revision
 }
 
-func openArchiveInput(ctx context.Context, c Config, chunk Chunk) (HistoricalInput, error) {
+func openArchiveInput(ctx context.Context, c Rules, chunk Chunk) (HistoricalInput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -133,18 +163,18 @@ func openArchiveInput(ctx context.Context, c Config, chunk Chunk) (HistoricalInp
 	})
 	groups := map[int64][]fstore.VersionRecord{}
 	funding := map[int32]bool{}
-	all := c.ObserveBatch != nil || c.timeline != nil && c.timeline.allSourceEvents
+	all := c.AllSources
 	for _, r := range rows {
-		if r.Series.Source == c.FundingSource && c.Manifest.Costs.FundingPolicy == "required-stream" {
-			if c.Execution.Instruments[r.Series.Sid].IsOption() {
+		if r.Series.Source == c.FundingSource && c.RequiredFundingStream {
+			if c.isOption(r.Series.Sid) {
 				return nil, errors.New("runner: option SID cannot have a perpetual funding stream")
 			}
-			if c.isSpotSID(r.Series.Sid) {
+			if c.isSpot(r.Series.Sid) {
 				return nil, errors.New("runner: spot SID cannot have a perpetual funding stream")
 			}
 		}
-		clockSource := c.SourceEventDecisions && r.Series.Source == c.Factor.Source && r.Series.TimeFrame == c.Factor.TimeFrame
-		if !all && !clockSource && r.Series.Source != c.Prices.Source && r.Series.Source != c.FundingSource && r.Series.Source != c.OptionExpirySource && r.Series.Source != c.TerminalSettlementSource {
+		clockSource := c.SourceEventDecisions && r.Series.Source == c.FactorSource && r.Series.TimeFrame == c.FactorTimeFrame
+		if !all && !clockSource && r.Series.Source != c.PriceSource && r.Series.Source != c.FundingSource && r.Series.Source != c.OptionExpirySource && r.Series.Source != c.TerminalSettlementSource {
 			continue
 		}
 		at := max(r.EventTime, r.AvailableAt)
@@ -159,9 +189,9 @@ func openArchiveInput(ctx context.Context, c Config, chunk Chunk) (HistoricalInp
 			funding[r.Series.Sid] = true
 		}
 	}
-	if c.Manifest.Costs.FundingPolicy == "required-stream" {
+	if c.RequiredFundingStream {
 		for _, sid := range c.Snapshot.Universe.Investable {
-			if c.Execution.Instruments[sid].IsOption() || c.isSpotSID(sid) {
+			if c.isOption(sid) || c.isSpot(sid) {
 				continue
 			}
 			if !funding[sid] {
@@ -179,10 +209,10 @@ func openArchiveInput(ctx context.Context, c Config, chunk Chunk) (HistoricalInp
 // Execution and settlement streams must be delivered at observable receipt even when the
 // general replay policy uses publication clocks. Source-event decisions also
 // consume receipt clocks. This policy applies to archive and paged inputs.
-func receiptScheduledSource(c Config, source string) bool {
+func receiptScheduledSource(c Rules, source string) bool {
 	return c.Snapshot.ReplayTime != 0 || c.SourceEventDecisions ||
-		(c.Prices.Source != "" && source == c.Prices.Source) ||
-		(c.Manifest.Costs.FundingPolicy == "required-stream" && c.FundingSource != "" && source == c.FundingSource) ||
+		(c.PriceSource != "" && source == c.PriceSource) ||
+		(c.RequiredFundingStream && c.FundingSource != "" && source == c.FundingSource) ||
 		(c.OptionExpirySource != "" && source == c.OptionExpirySource) ||
 		(c.TerminalSettlementSource != "" && source == c.TerminalSettlementSource)
 }
@@ -292,7 +322,7 @@ type replayInput struct {
 	sourceEvents              bool
 }
 
-func newReplayInput(input HistoricalInput, c Config, chunk Chunk) *replayInput {
+func newReplayInput(input HistoricalInput, c Rules, chunk Chunk) *replayInput {
 	from := chunk.From
 	if warmup, ok := input.(HistoricalWarmupInput); ok && warmup.WarmupFrom() < from {
 		lookback := from - warmup.WarmupFrom()
@@ -353,3 +383,6 @@ func (r *replayInput) Next(ctx context.Context) (HistoricalBatch, error) {
 	}
 	return result, nil
 }
+
+func (r Rules) isOption(sid int32) bool { return r.IsOption != nil && r.IsOption(sid) }
+func (r Rules) isSpot(sid int32) bool   { return r.IsSpot != nil && r.IsSpot(sid) }

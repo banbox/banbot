@@ -280,16 +280,16 @@ func TestRegisterScriptPairsNamesByIdentityAndAndsNativeFilter(t *testing.T) {
 		return PairsSpec{Pairs: []Pair{{Y: "Y", X: "X"}}, Window: 20, Band: stat.BandConfig{Entry: 1.5, Exit: 0.3},
 			EntryFilter: func(PairFilterContext) bool { native++; return false }}, nil
 	}
-	name, audit, err := RegisterScriptPairs("script-pairs-test", ref, ScriptHookOptions{}, build)
+	name, audit, err := RegisterScriptPairs(Default(), "script-pairs-test", ref, ScriptHookOptions{}, build)
 	if err != nil || !strings.HasPrefix(name, "script-pairs-test-js-") {
 		t.Fatal(name, err)
 	}
 	ref2, _ := fakeRef("gate", ScriptSlotEntryFilter, hashB, func(ScriptCall) (any, error) { return true, nil })
-	name2, _, err := RegisterScriptPairs("script-pairs-test", ref2, ScriptHookOptions{}, build)
+	name2, _, err := RegisterScriptPairs(Default(), "script-pairs-test", ref2, ScriptHookOptions{}, build)
 	if err != nil || name2 == name {
 		t.Fatal("new script version must register a new strategy name", err)
 	}
-	if _, _, err = RegisterScriptPairs("script-pairs-test", ref, ScriptHookOptions{}, build); err != nil {
+	if _, _, err = RegisterScriptPairs(Default(), "script-pairs-test", ref, ScriptHookOptions{}, build); err != nil {
 		t.Fatalf("same identity must be idempotent: %v", err)
 	}
 	spec, err := resolvePairsSpec(func(p *Params) (PairsSpec, error) { return build(p) }, Config{})

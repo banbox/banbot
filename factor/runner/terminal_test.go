@@ -26,7 +26,7 @@ func TestTerminalArchiveSourcePublicationReceiptAndIdentity(t *testing.T) {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	input, err := openArchiveInput(context.Background(), c, Chunk{Path: path, From: 1, To: 40})
+	input, err := openArchiveInput(context.Background(), c.InputRules(), Chunk{Path: path, From: 1, To: 40})
 	if err != nil {
 		t.Fatal(err)
 	}

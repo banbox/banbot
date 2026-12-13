@@ -3,11 +3,12 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
@@ -123,7 +124,7 @@ type RollingPairsSpec struct {
 // RegisterRollingPairs registers a rolling formation-and-trading pairs strategy
 // that periodically re-selects pairs from the run's universe without hardcoding
 // symbol literals in Go code.
-func (rg *Registry) RegisterRollingPairs(name string, build func(*Params) (RollingPairsSpec, error)) error {
+func RegisterRollingPairs(rg *Registry, name string, build func(*Params) (RollingPairsSpec, error)) error {
 	if name == "" || build == nil {
 		return errors.New("runner: rolling pairs strategy needs name and build function")
 	}
@@ -144,9 +145,9 @@ func (rg *Registry) RegisterRollingPairs(name string, build func(*Params) (Rolli
 			return nil, err
 		}
 		builder, tracker, err := newTrackedRollingPairsBuilder(spec, c.Snapshot.Universe, c.Snapshot.SIDMap, c.UnavailableSymbols)
-		if err == nil && c.observe != nil {
-			c.observe.pairs, c.observe.reset = tracker.report, tracker.resetStats
-			c.observe.dashboardPairs = tracker.dashboardPairs
+		if err == nil && c.Observers != nil {
+			c.Observers.Pairs, c.Observers.Reset = tracker.report, tracker.resetStats
+			c.Observers.DashboardPairs = tracker.dashboardPairs
 		}
 		return builder, err
 	}, func(c Config) error {
@@ -760,7 +761,7 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u fcore.Universe, sidM
 					return
 				}
 				if spec.HandoffMode == "immediate" {
-					ap.rec.stats.closeEpisode(frame.DecisionTime, fin(ap.stepZ), "reselect")
+					ap.rec.stats.closeEpisode(frame.DecisionTime, finite0(ap.stepZ), "reselect")
 					ap.state.pos, ap.state.beta, ap.state.modelBeta = 0, 0, 0
 					ap.state.resetTrader()
 					recordZeroWeight(ap)

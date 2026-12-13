@@ -62,7 +62,7 @@ func TestStorageStrictRevisionsDelayAndBoundedOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := Config{MaxRecords: 5, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"source": "v1"}, Schemas: map[string]string{"source": "s1"}}}
-	input, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+	input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestStorageStrictRevisionsDelayAndBoundedOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.MaxRecords = 2
-	input, err = factory.Open(context.Background(), c, factory.Ranges()[0])
+	input, err = factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestStorageStrictRevisionsDelayAndBoundedOwnership(t *testing.T) {
 
 func TestReplayInputDelayedDecisionAndMaxTimestamp(t *testing.T) {
 	input := &archiveInput{batches: []HistoricalBatch{{AtMS: 100}, {AtMS: 103}, {AtMS: 110}}}
-	driver := newReplayInput(input, Config{DecisionInterval: 10, DecisionDelayMS: 3}, Chunk{From: 100, To: 115})
+	driver := newReplayInput(input, Rules{DecisionInterval: 10, DecisionDelayMS: 3}, Chunk{From: 100, To: 115})
 	var times []int64
 	for {
 		batch, err := driver.Next(context.Background())
@@ -135,7 +135,7 @@ func TestReplayInputDelayedDecisionAndMaxTimestamp(t *testing.T) {
 	if !reflect.DeepEqual(times, []int64{100, 103, 110, 113}) {
 		t.Fatalf("wrong delayed timeline %v", times)
 	}
-	driver = newReplayInput(&archiveInput{}, Config{DecisionInterval: 10, DecisionDelayMS: 3}, Chunk{From: math.MaxInt64 - 1, To: math.MaxInt64})
+	driver = newReplayInput(&archiveInput{}, Rules{DecisionInterval: 10, DecisionDelayMS: 3}, Chunk{From: math.MaxInt64 - 1, To: math.MaxInt64})
 	if _, err := driver.Next(context.Background()); !errors.Is(err, io.EOF) {
 		t.Fatal("decision overflow")
 	}
@@ -305,7 +305,7 @@ func TestStoragePolicyIdentityCancellationAndFinalPage(t *testing.T) {
 	factory, total := storageFixture(t, c, 2)
 	c.Chunks = nil
 	c.Snapshot.VisibilityPolicy = "static-approximation"
-	input, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+	input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestStoragePolicyIdentityCancellationAndFinalPage(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = factory.Open(ctx, c, factory.Ranges()[0]); !errors.Is(err, context.Canceled) {
+	if _, err = factory.Open(ctx, c.InputRules(), factory.Ranges()[0]); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	bad := factory.(*storageInputFactory).options
@@ -419,7 +419,7 @@ func TestStorageRejectsUnorderedForeignAndOverBudgetPages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input, err := f.Open(context.Background(), c, f.Ranges()[0])
+			input, err := f.Open(context.Background(), c.InputRules(), f.Ranges()[0])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -442,7 +442,7 @@ func TestStorageOpenClosesEarlierReadersOnMetadataMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := Config{MaxRecords: 10, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "strict", ReplayTime: 1, SourceVersions: map[string]string{"a": "v1", "b": "other"}, Schemas: map[string]string{"a": "s1", "b": "s1"}}}
-	if _, err = factory.Open(context.Background(), c, factory.Ranges()[0]); err == nil {
+	if _, err = factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0]); err == nil {
 		t.Fatal("metadata mismatch accepted")
 	}
 	if !closed {
@@ -488,7 +488,7 @@ func TestStorageOwnedPagesMatchCopiedPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := Config{MaxRecords: 100, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
-		input, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+		input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -553,7 +553,7 @@ func TestStoragePruneMatchesFullHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := Config{MaxRecords: 100000, DecisionDelayMS: delay, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
-		in, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+		in, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -103,7 +103,7 @@ func logFrame(y, x float64) fcore.Frame {
 
 func registerTestPairs(t *testing.T, name string) {
 	t.Helper()
-	err := RegisterPairs(name, func(p *Params) (PairsSpec, error) {
+	err := RegisterPairs(Default(), name, func(p *Params) (PairsSpec, error) {
 		return PairsSpec{
 			Pairs:  []Pair{{Y: "ETH", X: "BTC"}},
 			Window: p.Int("window", 30),
@@ -226,7 +226,7 @@ func TestPairsRunsHavePrivateStateAndValidateInput(t *testing.T) {
 	if err = validatePairsForTest(pairsTestConfig("test-pairs-state", map[string]float64{"entry": 0.1, "exit": 1})); err == nil {
 		t.Fatal("invalid band accepted")
 	}
-	if RegisterPairs("test-pairs-state", func(*Params) (PairsSpec, error) { return PairsSpec{}, nil }) == nil {
+	if RegisterPairs(Default(), "test-pairs-state", func(*Params) (PairsSpec, error) { return PairsSpec{}, nil }) == nil {
 		t.Fatal("duplicate accepted")
 	}
 }

@@ -38,7 +38,7 @@ func BenchmarkStorageReplay1m(b *testing.B) {
 	c := Config{MaxRecords: 100000, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		input, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+		input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			b.Fatal(err)
 		}

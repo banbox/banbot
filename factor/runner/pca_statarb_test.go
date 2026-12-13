@@ -390,7 +390,7 @@ func TestResidualStatArbBenchmarksModePITDropoutAndNoLookahead(t *testing.T) {
 
 	// 2. Full Weights backtest with PIT mid-run delisting of SOL (sid=3) at delistBar + No-Lookahead verification!
 	const stratName = "test-res-statarb-bench-pit"
-	if err := RegisterResidualStatArb(stratName, spec); err != nil {
+	if err := RegisterResidualStatArb(Default(), stratName, spec); err != nil {
 		t.Fatal(err)
 	}
 

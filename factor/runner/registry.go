@@ -41,7 +41,7 @@ type Registry struct {
 	portfolios  *registry.Registry[string, PortfolioBuilder]
 	factories   *registry.Registry[string, portfolioFactoryRegistration]
 	policies    *registry.Registry[string, PortfolioPolicyFactory]
-	pairLegs    *registry.Registry[string, func(*Params) (PairsSpec, error)]
+	pairLegs    *registry.Registry[string, func(Config) [][2]int32] // pairs strategy builder -> leg SIDs of a run
 	// Models holds the research model factories used by model portfolio builders.
 	Models *research.Models
 
@@ -59,7 +59,7 @@ func NewRegistry(b Builtins) *Registry {
 		portfolios:  registry.New[string, PortfolioBuilder]("runner.portfolio"),
 		factories:   registry.New[string, portfolioFactoryRegistration]("runner.portfolio-factory"),
 		policies:    registry.New[string, PortfolioPolicyFactory]("runner.policy"),
-		pairLegs:    registry.New[string, func(*Params) (PairsSpec, error)]("runner.pairs"),
+		pairLegs:    registry.New[string, func(Config) [][2]int32]("runner.pairs"),
 		identity:    map[string]string{},
 		bound:       map[string]string{},
 		scripts:     map[string]scriptRegistration{},
@@ -93,4 +93,23 @@ func (c Config) registry() *Registry {
 		return c.Registry
 	}
 	return defaultRegistry
+}
+
+// RegisterPairLegs records how to resolve the (Y, X) leg SIDs of the pairs strategy bound to builderName; the
+// engine uses them to reduce the point-in-time universe by pair.
+func (rg *Registry) RegisterPairLegs(builderName string, resolve func(Config) [][2]int32) error {
+	return rg.pairLegs.Register(builderName, resolve)
+}
+
+// registeredPairLegs returns the (Y, X) SIDs of the run's pairs strategy, nil when the run is not a pairs one.
+func registeredPairLegs(c Config) [][2]int32 {
+	name := c.Manifest.Portfolio.Builder
+	if name == "" {
+		name = c.registry().boundDefinitionBuilder(c.Definition)
+	}
+	resolve, ok := c.registry().pairLegs.Lookup(name)
+	if !ok || resolve == nil {
+		return nil
+	}
+	return resolve(c)
 }

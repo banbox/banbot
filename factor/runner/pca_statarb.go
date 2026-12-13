@@ -94,7 +94,7 @@ func BuildResidualStatArbRegistration(name string, spec ResidualStatArbSpec) (Re
 // RegisterResidualStatArb validates and registers a cross-sectional PCA or
 // benchmark-residual s-score stat-arb strategy under definition `name` and bound
 // portfolio factory `<name>-residual-statarb-v1`.
-func (rg *Registry) RegisterResidualStatArb(name string, spec ResidualStatArbSpec) error {
+func RegisterResidualStatArb(rg *Registry, name string, spec ResidualStatArbSpec) error {
 	reg, err := BuildResidualStatArbRegistration(name, spec)
 	if err != nil {
 		return err
@@ -151,7 +151,7 @@ func BuildResidualStatArbParamsRegistration(name string, build func(*Params) (Re
 
 // RegisterResidualStatArbParams validates default parameters and registers a parameterized
 // cross-sectional PCA or benchmark-residual stat-arb strategy under `<name>` and `<name>-residual-statarb-v1`.
-func (rg *Registry) RegisterResidualStatArbParams(name string, build func(*Params) (ResidualStatArbSpec, error)) error {
+func RegisterResidualStatArbParams(rg *Registry, name string, build func(*Params) (ResidualStatArbSpec, error)) error {
 	reg, err := BuildResidualStatArbParamsRegistration(name, build)
 	if err != nil {
 		return err

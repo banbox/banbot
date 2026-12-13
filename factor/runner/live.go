@@ -4,16 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/backtest"
-	fcore "github.com/banbox/banbot/factor/core"
-	fportfolio "github.com/banbox/banbot/factor/portfolio"
-	fstore "github.com/banbox/banbot/factor/store"
 	"maps"
 	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
+
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 )
 
 // Live consumes provider records and flushes completed decision barriers using
@@ -74,8 +75,8 @@ func NewLive(c Config, sink Sink, clock func() int64, out Output) (*Live, error)
 	}
 	c.Manifest.ExecutionMode = "trade"
 	c.Manifest.LatencyAssumption = fmt.Sprintf("live completion clock; observable event after decision+%dms", c.LatencyMS)
-	if c.observe == nil {
-		c.observe = &runObservers{}
+	if c.Observers == nil {
+		c.Observers = &RunObservers{}
 	}
 	if c.Fin, err = resolveFinSource(context.Background(), c, plan, true); err != nil {
 		return nil, err
@@ -199,7 +200,7 @@ func (l *Live) InheritAdmission(previous *Live) error {
 					return errors.New("runner: execution scope removal requires a fresh AccountSink wrapper")
 				}
 			} else {
-				nextAccount.previous = inherited
+				nextAccount.InheritPrevious(inherited)
 			}
 		}
 		l.previous = inherited

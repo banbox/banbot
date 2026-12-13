@@ -13,23 +13,6 @@ import (
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
-// FullZeroOmissions names synthetic zero declarations that need no new quote
-// after their SID leaves execution membership. Explicit targets are retained;
-// consumers must still verify flat settled owner evidence before omitting them.
-func FullZeroOmissions(target, previous *fportfolio.PortfolioTarget, declaredSIDs []int32) map[int32]bool {
-	result := map[int32]bool{}
-	if target == nil || previous == nil || target.Spec().Mode != fportfolio.Full {
-		return result
-	}
-	explicit := target.Allocations()
-	for sid, a := range previous.Allocations() {
-		if _, supplied := explicit[sid]; !supplied && a.Value == "0" && !slices.Contains(declaredSIDs, sid) {
-			result[sid] = true
-		}
-	}
-	return result
-}
-
 // RetainPolicyScope prepares a fresh generation's execution-only membership.
 // It does not inherit accepted policy state or alter ranking/data membership.
 // The returned owned config must also be used by the subscription planner.
@@ -63,18 +46,9 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 	if !ok {
 		return Config{}, errors.New("runner: automatic policy scope requires native account evidence")
 	}
-	evidence, err := account.application().PolicyEvidenceContext(context.Background(), ledger.StrategyID(config.StrategyID))
+	checkpoint, evidence, err := account.LoadPolicyCheckpoint(context.Background(), config.StrategyID)
 	if err != nil {
 		return Config{}, err
-	}
-	var checkpoint policySinkCheckpoint
-	if evidence.State.Version > 0 {
-		if err := json.Unmarshal(evidence.State.Payload, &checkpoint); err != nil {
-			return Config{}, err
-		}
-		if checkpoint.Version != 1 {
-			return Config{}, errors.New("runner: unsupported policy scope checkpoint")
-		}
 	}
 	metadata := maps.Clone(checkpoint.Instruments)
 	if metadata == nil {
@@ -186,17 +160,7 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 	if config.Execution.Instruments == nil {
 		config.Execution.Instruments = map[int32]ledger.Instrument{}
 	}
-	copyAccount := *account
-	copyAccount.acceptedPolicy = nil
-	copyAccount.acceptedPolicyOrder = nil
-	copyAccount.Instruments = maps.Clone(account.Instruments)
-	if copyAccount.Instruments == nil {
-		copyAccount.Instruments = map[int32]ledger.Instrument{}
-	}
-	copyAccount.FundingInstruments = maps.Clone(account.FundingInstruments)
-	if copyAccount.FundingInstruments == nil {
-		copyAccount.FundingInstruments = map[int32]ledger.Instrument{}
-	}
+	copyAccount := account.CopyForScope()
 	for sid := range selected {
 		symbol := symbols[sid]
 		instrument, present := metadata[sid]
@@ -226,6 +190,6 @@ func (l *Live) RetainPolicyScope(previous *Live, snapshot ledger.AccountSnapshot
 	config.Snapshot.Universe.Tracked = slices.Compact(config.Snapshot.Universe.Tracked)
 	copyAccount.PolicySIDMap = maps.Clone(config.Snapshot.SIDMap)
 	l.c = config
-	l.sink = &copyAccount
+	l.sink = copyAccount
 	return CloneConfig(config)
 }

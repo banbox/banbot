@@ -3,12 +3,13 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"maps"
 	"math"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/stats"
 
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/expr"
@@ -163,7 +164,7 @@ const (
 //
 // The strategy binds its own portfolio builder, so YAML only needs
 // `name: <name>`. Wire it with `run_timeframes` for the decision bar.
-func (rg *Registry) RegisterPairs(name string, build func(*Params) (PairsSpec, error)) error {
+func RegisterPairs(rg *Registry, name string, build func(*Params) (PairsSpec, error)) error {
 	if name == "" || build == nil {
 		return errors.New("runner: pairs strategy needs name and build function")
 	}
@@ -188,9 +189,9 @@ func (rg *Registry) RegisterPairs(name string, build func(*Params) (PairsSpec, e
 			spotSet[sid] = true
 		}
 		builder, tracker, err := newTrackedPairsBuilderWithSpots(spec, c.Snapshot.SIDMap, c.UnavailableSymbols, spotSet)
-		if err == nil && c.observe != nil {
-			c.observe.pairs, c.observe.reset = tracker.report, tracker.resetStats
-			c.observe.dashboardPairs = tracker.dashboardPairs
+		if err == nil && c.Observers != nil {
+			c.Observers.Pairs, c.Observers.Reset = tracker.report, tracker.resetStats
+			c.Observers.DashboardPairs = tracker.dashboardPairs
 		}
 		return builder, err
 	}, func(c Config) error {
@@ -210,7 +211,7 @@ func (rg *Registry) RegisterPairs(name string, build func(*Params) (PairsSpec, e
 	if err != nil {
 		return err
 	}
-	if err = rg.pairLegs.Register(builderName, build); err != nil {
+	if err = rg.RegisterPairLegs(builderName, pairLegsResolver(build)); err != nil {
 		return err
 	}
 	rg.bindDefinitionBuilder(name, builderName)
@@ -1177,31 +1178,25 @@ func newTrackedPairsBuilderWithSpots(spec PairsSpec, sidMap map[int32]string, un
 	return build, tracker, nil
 }
 
-// registeredPairLegs returns the (Y, X) SIDs of the run's pairs strategy, nil when the run is not a pairs one.
-func registeredPairLegs(c Config) [][2]int32 {
-	name := c.Manifest.Portfolio.Builder
-	if name == "" {
-		name = c.registry().boundDefinitionBuilder(c.Definition)
-	}
-	build, ok := c.registry().pairLegs.Lookup(name)
-	if !ok || build == nil {
-		return nil
-	}
-	spec, err := resolvePairsSpec(build, c)
-	if err != nil {
-		return nil
-	}
-	sids := make(map[string]int32, len(c.Snapshot.SIDMap))
-	for sid, symbol := range c.Snapshot.SIDMap {
-		sids[symbol] = sid
-	}
-	var out [][2]int32
-	for _, p := range spec.Pairs {
-		y, okY := sids[p.Y]
-		x, okX := sids[p.X]
-		if okY && okX {
-			out = append(out, [2]int32{y, x})
+// pairLegsResolver returns the (Y, X) SIDs of a registered pairs strategy for the run's snapshot.
+func pairLegsResolver(build func(*Params) (PairsSpec, error)) func(Config) [][2]int32 {
+	return func(c Config) [][2]int32 {
+		spec, err := resolvePairsSpec(build, c)
+		if err != nil {
+			return nil
 		}
+		sids := make(map[string]int32, len(c.Snapshot.SIDMap))
+		for sid, symbol := range c.Snapshot.SIDMap {
+			sids[symbol] = sid
+		}
+		var out [][2]int32
+		for _, p := range spec.Pairs {
+			y, okY := sids[p.Y]
+			x, okX := sids[p.X]
+			if okY && okX {
+				out = append(out, [2]int32{y, x})
+			}
+		}
+		return out
 	}
-	return out
 }

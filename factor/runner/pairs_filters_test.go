@@ -104,7 +104,7 @@ func TestPairsCopulaAllFamiliesAndPnLReconciliation(t *testing.T) {
 	for _, fam := range families {
 		stratName := fmt.Sprintf("test-pairs-copula-%s", fam)
 		famCopy := fam
-		if err := RegisterPairs(stratName, func(p *Params) (PairsSpec, error) {
+		if err := RegisterPairs(Default(), stratName, func(p *Params) (PairsSpec, error) {
 			return PairsSpec{
 				Pairs:       []Pair{{Y: "ETH", X: "BTC"}},
 				Window:      24,
@@ -150,7 +150,7 @@ func TestPairsCopulaAllFamiliesAndPnLReconciliation(t *testing.T) {
 		solPrices[bar] = math.Exp(lSol)
 	}
 	const rollName = "test-rolling-copula-auto"
-	if err := RegisterRollingPairs(rollName, func(p *Params) (RollingPairsSpec, error) {
+	if err := RegisterRollingPairs(Default(), rollName, func(p *Params) (RollingPairsSpec, error) {
 		return RollingPairsSpec{
 			FormationBars: 40,
 			ReselectBars:  30,
@@ -424,7 +424,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 	}
 	runWithFutureScale := func(stratName string, futureMult float64, gateLowVol bool) (Result, []filterObs, map[int64]map[int32]float64) {
 		var observed []filterObs
-		err := RegisterPairs(stratName, func(p *Params) (PairsSpec, error) {
+		err := RegisterPairs(Default(), stratName, func(p *Params) (PairsSpec, error) {
 			return PairsSpec{
 				Pairs:  []Pair{{Y: "ETH", X: "BTC"}},
 				Window: 16,
@@ -581,7 +581,7 @@ func TestPairsExtraFeaturesAndEntryFilterZeroLookahead(t *testing.T) {
 	// 3. Also verify ExtraFeatures + EntryFilter on RegisterRollingPairs.
 	var rollFilterCalls int
 	const rollFeatStrat = "test-rolling-pairs-extra-feat"
-	if err := RegisterRollingPairs(rollFeatStrat, func(p *Params) (RollingPairsSpec, error) {
+	if err := RegisterRollingPairs(Default(), rollFeatStrat, func(p *Params) (RollingPairsSpec, error) {
 		return RollingPairsSpec{
 			FormationBars: 24,
 			ReselectBars:  12,

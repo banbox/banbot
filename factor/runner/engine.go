@@ -205,12 +205,12 @@ func (rt *replayRun) prepareConfig(ctx context.Context) error {
 	}
 	var prepareErr error
 	// A Config prepared by the caller (PreparePortfolioConfig) already carries the observers its builder reports to.
-	if rt.c.observe == nil {
-		rt.c.observe = &runObservers{}
+	if rt.c.Observers == nil {
+		rt.c.Observers = &RunObservers{}
 	}
 	rt.c, prepareErr = PreparePortfolioConfig(rt.c)
-	if prepareErr == nil && rt.c.observe != nil && rt.c.observe.reset != nil {
-		rt.c.observe.reset() // result bookkeeping is per Run even when a prepared Config is run again
+	if prepareErr == nil && rt.c.Observers != nil && rt.c.Observers.Reset != nil {
+		rt.c.Observers.Reset() // result bookkeeping is per Run even when a prepared Config is run again
 	}
 	if prepareErr != nil {
 		return prepareErr
@@ -468,9 +468,9 @@ func (rt *replayRun) settleLabels(now int64) error {
 func (rt *replayRun) replayChunk(ctx context.Context, chunk Chunk) (err error) {
 	var input HistoricalInput
 	if rt.c.HistoricalInput != nil {
-		input, err = rt.c.HistoricalInput.Open(ctx, rt.c, chunk)
+		input, err = rt.c.HistoricalInput.Open(ctx, rt.c.InputRules(), chunk)
 	} else {
-		input, err = openArchiveInput(ctx, rt.c, chunk)
+		input, err = openArchiveInput(ctx, rt.c.InputRules(), chunk)
 	}
 	if err != nil {
 		return err
@@ -486,7 +486,7 @@ func (rt *replayRun) replayChunk(ctx context.Context, chunk Chunk) (err error) {
 			sharer.ShareBatchRecords()
 		}
 	}
-	driver := newReplayInput(input, rt.c, chunk)
+	driver := newReplayInput(input, rt.c.InputRules(), chunk)
 	for {
 		batch, nextErr := driver.Next(ctx)
 		if errors.Is(nextErr, io.EOF) {
@@ -1504,8 +1504,8 @@ func (rt *replayRun) finalizeResult(ctx context.Context) (err error) {
 	if rt.acc != nil {
 		rt.result.Summary = rt.acc.Summary()
 	}
-	if rt.c.observe != nil && rt.c.observe.pairs != nil {
-		rt.result.Pairs = rt.c.observe.pairs(rt.c.InitialNAV)
+	if rt.c.Observers != nil && rt.c.Observers.Pairs != nil {
+		rt.result.Pairs = rt.c.Observers.Pairs(rt.c.InitialNAV)
 		allSkipped := len(rt.result.Pairs) > 0
 		for _, p := range rt.result.Pairs {
 			rt.result.PairsGrossPnL += p.PnL
