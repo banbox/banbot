@@ -176,7 +176,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
    `hub/hub_policy.go:AcceptPolicyBatch` → `account/policy_acceptance.go:AcceptPolicyBatchContext`（证据校验、计划接受、状态与检查点同事务，报价冻结）；重放使用 `PolicyEvidence`/`ResumePolicy`；入场撤销 `account/policy_reconcile.go:CancelPolicyEntriesContext`，Hub 侧经 `hub/hub_policy_cancel.go` 持久化后再撤。
 
 10. **亏损熔断（`store/loss_stop.go`）**
-    owner 在私有报告循环每个周期（及每次 `LossStopStatus` 查询）采样一次账户权益，样本按 `max(1 分钟, 最长窗口/360)` 分桶并只保留最长窗口内的历史，与策略状态同存于 `account-risk/loss-stop-v1` 检查点。对每个窗口取"窗口起点之前最近的样本"作基准；该样本过旧或不存在时改用窗口内最早的样本（度量区间只会缩短，不会超出配置窗口）。`(基准权益 - 当前权益)/基准权益` 达到阈值即写入 `PausedUntilMS = now + PauseMS`；暂停期间不重复触发、不延长。任一持仓缺少有效标记价时跳过本次采样，既不触发也不解除。熔断只暂停新开仓：owner 持久化并对所有机器人给出同一状态，机器人侧在准入时据此拒绝（见下方限制）。
+    owner 在私有报告循环每个周期（及每次 `LossStopStatus` 查询）采样一次账户权益，样本按 `max(1 分钟, 最长窗口/360)` 分桶并只保留最长窗口内的历史，与策略状态同存于 `account-risk/loss-stop-v1` 检查点。对每个窗口取"窗口起点之前最近的样本"作基准；该样本过旧或不存在时改用窗口内最早的样本（度量区间只会缩短，不会超出配置窗口）。`(基准权益 - 当前权益)/基准权益` 达到阈值即写入 `PausedUntilMS = now + PauseMS`；暂停期间不重复触发、不延长。任一持仓缺少有效标记价时跳过本次采样，既不触发也不解除。熔断只暂停新开仓：owner 持久化并对所有机器人给出同一状态，机器人侧在准入时据此拒绝（见下方限制）。模拟账户的每次 `LossStopStatus`（含报告循环）还做维持保证金检查（`execution/account/maintenance.go`）：`ledger.AccountValue.LiquidationDue`（中间价权益 < 各持仓 `Rules.MaintMargin` 之和）成立时即使没有配置 `fatal_stop` 也写入 10 分钟的开仓暂停（持续触发则顺延，状态写入至多约 5 分钟一次），`LossStopStatus.Reason` 为 `maintenance_margin`（亏损熔断为 `loss_stop`），首次触发记 ERROR；不平仓，缺报价或结算币不一致时不作判定。
 
 10. **到期与结算**
     `store/option_expiry.go:ApplyOptionExpiry`、`store/terminal_settlement.go:ApplyTerminalSettlement`：在同一账户串行边界内关闭全部归属与实际仓位（共享实现：`settleLeg` 关闭单个虚拟/外部仓位、`settlementBook` 加载并校验对账、`settledEvent` 判定持久化的结算身份；期权记名义金额、终结结算记已实现盈亏为现金）；存在未决订单时拒绝结算（避免"已结算仓位被迟到成交复活"）。
@@ -265,7 +265,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 
 ### 远程 Hub 结算事件（P12-2）
 
-- **发射器位置**：留在有日历、K 线、结算价与除权库的策略/数据进程，仍是同一个 `SettleHost`（与内嵌账户同一逻辑、同一事件 ID、同一顺序），远程只增加传输：`RemoteSettle.Apply` 把每个 `BookEvent` 经 `/v1/settle-event` 交给 Hub 账户，`/v1/settle-state` 读账本持久化的结算状态（最后换日、未付应收）供 `SetSource` 续接，`/v1/settle-status` 读送达记录。理由：Hub 没有日历/行情/除权库，复制一份会产生第二条数据通路；事件是 (账本状态, 数据) 的纯函数，任何进程算出的事件相同。`BookEvent` 原样携带，新增事件类型无需改协议。
+- **发射器位置**：留在有日历、K 线、结算价与除权库的策略/数据进程，仍是同一个 `SettleHost`（与内嵌账户同一逻辑、同一事件 ID、同一顺序），远程只增加传输：`RemoteSettle.Apply` 把每个 `BookEvent` 经 `/v1/settle-event` 交给 Hub 账户（dry_run 另有 `/v1/settle-market`：`RemoteSettle.MarketSink()` 把纸面成交守卫用的价格带/状态/时段交给 Hub 的模拟场，同一协议版本、旧 Hub 返回 `ErrSettleUnsupported` 时只告警），`/v1/settle-state` 读账本持久化的结算状态（最后换日、未付应收）供 `SetSource` 续接，`/v1/settle-status` 读送达记录。理由：Hub 没有日历/行情/除权库，复制一份会产生第二条数据通路；事件是 (账本状态, 数据) 的纯函数，任何进程算出的事件相同。`BookEvent` 原样携带，新增事件类型无需改协议。
 - **幂等与多发送者**：事件 ID 由发射器确定（品种+类型+交易日/时间，账户即 Hub 账户），落在 `Store` 事件表（SQLite 与内存），不含发送者；`Store.ApplyBookEvent` 重复即空操作，同 ID 内容不同给 `event_reused` 码，不适用给 `not_applicable` 码（`SettleOutcome.Err()` 还原为宿主原有的分类，行为与内嵌一致）。多个机器人各跑一个宿主，每个事件只应用一次；`SettleStatus.Duplicates` 计数、`Senders` 记录诊断用发送者。
 - **顺序**：Hub 在账户串行段内按到达顺序应用；单个宿主逐条同步发送且按时间排序，账本拒绝倒退的 `RollDay`。成交与日切同在串行段：晚于日切才上报的成交记入新交易日（T+N 锁从上报算起，只会晚解锁，不会早解锁）。
 - **补发与有界**：宿主恢复时从 Hub 读 `SettleState`，错过的交易日逐日补发、未付应收按 `PayAtMS` 补排（无付款日的旧应收先由 `resolvePayTime` 解析：股息按除权日到除权库取付款日，票息仅当债券票息表列有该日期；解析不了的不入账、不按猜测日期支付，以 `SettleWarning{Code: receivable_no_pay_time}` 记入 `SettleHealth.Warnings`，状态接口 `settlement.warnings` 与 WARN 日志可见；除权库读取失败则暂停结算 tick）、除权库补载；每次 tick 最多 2000 条（`SettleTickBudget`），余量留到下一次 tick（`SettleHealth.Backlog`）。
@@ -332,16 +332,16 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 | 国内/美国期货 | 手 1、步长 1、最小 1、不含零股（`cn_future.yml:17-21`、`us_future.yml:13-17`）；tick 与乘数来自场所，缺 tick 时构造品种失败（`instrument.go:118-120`） | 同规则 |
 | 加密 | 步长、tick、`min_qty`、`min_notional` 来自场所精度与限制（`rulespec.go:57-58,111`） | 同，另在开仓时 `CheckNotional`（`ruleset.go:660`）；历史 bar 时点的规则按 `bt_rules_before_first`（`config/types.go:72`） |
 
-**涨跌停**：A 股 profile 为 `price_limit: lock`（`cn_stock.yml:17`），限价取自 bar 的 `limit_up/limit_down` 列（`orm/bar_family.go:165`），封板时买在涨停/卖在跌停及越界价都不成交（`rule/ruleset.go:830-847`）。回测在 `MatchPendingGuarded` 中执行并推迟成交（`execution/sim/guard.go:13-33`、`odmgr_local.go:707,726-732`）。**纸面不执行**：`PaperAdapter` 的守卫（`paper.go:381,573`）只读 `SetMarketState` 写入的状态，其唯一调用点 `SettleHost.ObserveBar`（`execution/account/settle_host.go:276`）只在宿主带模拟场时才写，而策略侧宿主以 `paper=nil` 构造（`biz/orders/ts_settle.go:74`）、Hub 自带宿主没有 K 线馈送（`entry/hub_account.go:440`）；零值状态恒为 `FillAllowed`（`execution/ledger/market_guard.go:80-100`）。港股、加密 `none`（`hk_stock.yml:9`、`crypto.yml:17`）；期货 profile 为 `lock`（`cn_future.yml:13`、`us_future.yml:10`），但期货 K 线族没有限价列（`orm/bar_family.go:177-183`），回测与纸面都不会触发。场所百分比涨跌幅（`Spec.LimitUpPct`）只用于校验与策略可见事实，不进入成交判断（`ruleset.go:281`、`strat/job_facts.go:48`）。
+**涨跌停**：A 股 profile 为 `price_limit: lock`（`cn_stock.yml:17`）。带区间来自 `ledger.BarBand(inst, values)`（`execution/ledger/market_guard.go`，回测与纸面共用）：bar 行的 `limit_up/limit_down` 列优先（`orm/bar_family.go`，逐侧）；缺失的一侧在规则集声明了百分比（`Spec.LimitUpPct/LimitDownPct`，场所给出：banexg 的 A 股板块规则与 china 期货的 `LimitChgPct`）且行带参考价（期货 `pre_settle`，股票 `pre_close`）时，按 `RuleSet.PriceBand(ref)` 推导 `ref×(1±pct)`，每侧四舍五入到最近 tick；无百分比或无参考价则该侧未知（0）——这是数据缺口，不虚构数值（美国期货没有百分比数据，CME 动态限价未建模）。封板时买在涨停/卖在跌停及越界价都不成交（`rule/ruleset.go:830-847`）。回测在 `MatchPendingGuarded` 中执行并推迟成交（`execution/sim/guard.go`、`odmgr_local.go:707,726-732`）。纸面同一个 `Instrument.GuardFill`：`PaperAdapter` 的守卫（`paper.go:381,573`）读 `SetMarketState` 写入的状态，状态由策略侧结算宿主 `SettleHost.ObserveBar` 在每根已收盘 bar 经 `paperMarketSink` 送入（内嵌账户直接调用，Hub 端口走路由 `settle-market`，见“账本时间事件”），Hub 自带宿主没有 K 线馈送；`TestPaperAndBacktestAgreeOnMarketGuards`、`TestBacktestPaperPriceBandParity`（`execution/sim/paper_parity_test.go`）用同一 bar 行与订单断言两种模式同成交/同不成交。差异：被推迟的市价单在纸面直接被拒、在回测保持挂单（限价单两边都保持挂单）。港股、加密 `none`（`hk_stock.yml:9`、`crypto.yml:17`）；期货 profile 为 `lock`（`cn_future.yml:13`、`us_future.yml:10`），期货 K 线族没有限价列，带区间只来自“百分比 + `pre_settle`”推导。
 
 **交易时段与日历**：
 
 | 市场 | 纸面 | 回测 |
 |---|---|---|
-| A 股 | tushare 日历只含 09:30–11:30、13:00–15:00，无集合竞价与半日市（banexg `exchanges/tushare/biz_equity.go:105-108`）；时段/竞价守卫在纸面成交上不生效（见上），仅换月预检读取日历（`biz/rolls/roll_live.go:71,136`） | 非连续时段或竞价时成交推迟（`execution/ledger/market_guard.go:87-95`、`odmgr_local.go:707`、`odmgr_ledger.go:395-409`）；止损同守卫（`odmgr_local.go:717`） |
-| 港股 | 备用时段 09:30–12:00、13:00–16:00（banexg `mic.go:71`），longbridge 提供节假日与半日（`exchanges/longbridge/biz_ticker.go:324`）；是否列竞价 `UNVERIFIED`；纸面不守卫 | 同 A 股的守卫 |
-| 国内期货 | 夜盘归属其结算的交易日（banexg `tqsdk/calendar.go:107-112`、`calendar/calendar.go:26,34-38`、`settle_emitter.go:421`）；纸面不守卫 | 同 A 股的守卫；夜盘算成 bar 时段（`calendar/calendar.go:118`） |
-| 美国期货 | profile 仅 `continuous`（`us_future.yml:11-12`）；CME 时段来源 `UNVERIFIED`（banexg `mic.go:70-75` 无期货交易所），无时段时日历 id 为交易所（`exg/calendarsync/calendar.go:187-189`）；纸面不守卫 | 日历范围不足时 `Ensure` 报错（`orm/calendars.go:263-265`） |
+| A 股 | tushare 日历只含 09:30–11:30、13:00–15:00，无集合竞价与半日市（banexg `exchanges/tushare/biz_equity.go:105-108`）；时段/竞价由纸面成交的 `GuardFill` 守卫（状态由策略侧宿主按 bar 结束时刻的日历时段送入，见“涨跌停”），换月预检也读取日历（`biz/rolls/roll_live.go:71,136`） | 非连续时段或竞价时成交推迟（`execution/ledger/market_guard.go:87-95`、`odmgr_local.go:707`、`odmgr_ledger.go:395-409`）；止损同守卫（`odmgr_local.go:717`） |
+| 港股 | 备用时段 09:30–12:00、13:00–16:00（banexg `mic.go:71`），longbridge 提供节假日与半日（`exchanges/longbridge/biz_ticker.go:324`）；是否列竞价 `UNVERIFIED` | 同 A 股的守卫 |
+| 国内期货 | 夜盘归属其结算的交易日（banexg `tqsdk/calendar.go:107-112`、`calendar/calendar.go:26,34-38`、`settle_emitter.go:421`）  | 同 A 股的守卫；夜盘算成 bar 时段（`calendar/calendar.go:118`） |
+| 美国期货 | profile 仅 `continuous`（`us_future.yml:11-12`）；CME 时段来源 `UNVERIFIED`（banexg `mic.go:70-75` 无期货交易所），无时段时日历 id 为交易所（`exg/calendarsync/calendar.go:187-189`）  | 日历范围不足时 `Ensure` 报错（`orm/calendars.go:263-265`） |
 | 加密 | 7×24（`calendarsync/calendar.go:186`），无时段状态 | `sessionState` 对 7×24 日历无状态（`odmgr_ledger.go:396`） |
 
 通用：时段外的行情行不会被丢弃，`Grid.Slot` 把它并入收盘/下一根 bar（`calendar/grid.go:231-236`），节假日不记为缺口（`biz/orders/bar_gap.go:50`）。`CheckOrder` 的 `session_closed` 只在 `OrderRequest.Session` 非空时触发，生产路径没有调用方设置它（`book_view.go:323`、`biz/account/ledger.go:815,939,969`）。交易日切换用同一个 `SettleEmitter`（`settle_emitter.go:493`）：回测在 `advanceLedger`（`odmgr_ledger.go:415`），纸面由 bar 驱动的 `observeLedgerBar`（`ts_settle.go:157`），Hub 墙钟宿主落后 15 分钟且只覆盖全天候品种（`entry/ledger_host.go:22`）。
@@ -353,11 +353,11 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 | 市场 | 纸面 | 回测 |
 |---|---|---|
 | A 股、港股、加密现货 | 现金账户（`cn_stock.yml:65-66`、`hk_stock.yml:101-102`、`crypto.yml:31-32`） | 同；现金品种不强平（`biz/account/ledger.go:95`） |
-| 国内期货 | 固定保证金率 12%、逐日盯市（`cn_future.yml:32-40`）；profile 无维持保证金率 | 同规则；强平判定 `LiquidationDue` 需维持保证金为正（`execution/ledger/book_view.go:95`、`rule/ruleset.go:753-766`），期货 profile 没有，仅 NAV≤0 终止回测（`opt/backtest.go:506-524`） |
-| 美国期货 | 10%（`us_future.yml:47-50`），同上 | 同上 |
+| 国内期货 | 固定保证金率 12%、逐日盯市（`cn_future.yml:32-40`）；`margin.maint_is_init: true`：未声明维持保证金时维持＝初始（交易所只有一档保证金，权益低于占用保证金即强平）；`LossStopStatus` 对模拟账户同时做 `LiquidationDue` 检查（`execution/account/maintenance.go`，权益取中间价估值，维持保证金取各持仓 `Rules.MaintMargin` 之和），触发时写入 10 分钟的开仓暂停（持续触发则顺延，状态写入至多约 5 分钟一次，原因 `maintenance_margin`，首次 ERROR 日志），不平仓；缺报价或结算币不一致时不作判定 | 同规则；强平判定 `LiquidationDue` 需维持保证金为正（`execution/ledger/book_view.go:95`、`rule/ruleset.go` `MaintMargin`），期货现在有（`maint_is_init`），回测终止于 `ErrLiquidation`（`opt/backtest.go:506-524`） |
+| 美国期货 | 10%（`us_future.yml:47-50`）；维持保证金低于初始且按品种而异，profile 不虚构数值：仅取场所事实 `MarginSpec.MaintLong/MaintShort`（banexg 中 tiger、alpaca 提供，tradovate 与 china 适配器不提供）；无数据即无维持要求，**数据缺口** | 同左；无维持要求时仅 NAV≤0 终止回测 |
 | 加密永续 | `mode: leverage`，默认 1×、最大 20×、维持 0.5%（`crypto.yml:49-53`）；杠杆按账户固定、注册时设置（`entry/hub_robot_config.go:268-282`） | 全仓默认；权益低于维持保证金即爆仓并终止（`biz/orders/odmgr_ledger.go:619-633`），`charge_on_bomb` 重置钱包继续（`opt/backtest.go:435-465`），逐仓支持（`odmgr_ledger.go:638-664`） |
 
-纸面的统一约束：准入用账户声明的 `margin_rate`、`max_account_margin`、`max_virtual_gross`，不用 profile 的保证金率（`execution/ledger/coordinator.go:114-118`、`execution/account/risk.go:63`；`entry/hub_account.go:109` 要求必填）；`execution/` 没有强平路径，`charge_on_bomb` 告警后忽略（`entry/execution_robot.go:133-134`）；非 prod 拒绝逐仓（`entry/hub_robot_config.go:204-208`）；prod 注册拒绝对冲持仓（`execution/venue/banexg_adapter.go:187`），纸面本身支持开平标志桶（`paper.go:436`、`paper_book.go:161-181`）。
+纸面的统一约束：准入用账户声明的 `margin_rate`、`max_account_margin`、`max_virtual_gross`，不用 profile 的保证金率（`execution/ledger/coordinator.go:114-118`、`execution/account/risk.go:63`；`entry/hub_account.go:109` 要求必填）；`charge_on_bomb` 告警后忽略（`entry/execution_robot.go:133-134`）；纸面没有强平成交：模拟账户由亏损熔断路径做维持保证金检查（见上“国内期货”行与亏损熔断一节），触发时只暂停开仓，不平仓；非 prod 拒绝逐仓（`entry/hub_robot_config.go:204-208`）；prod 注册拒绝对冲持仓（`execution/venue/banexg_adapter.go:187`），纸面本身支持开平标志桶（`paper.go:436`、`paper_book.go:161-181`）。
 
 **资金费、换月、到期**：
 
@@ -365,7 +365,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 |---|---|---|
 | A 股、港股 | 无资金费/换月；退市按最后收盘价现金了结（`biz/orders/ts_settle.go:66-77`、`settle_emitter.go:739`） | 目录 `DelistMs` 与数据空洞清扫（`biz/account/ledger.go:368`、`biz/orders/bar_gap.go:72,110`） |
 | 国内/美国期货 | 逐日盯市取 bar 的 `settle` 列，缺失回退收盘价（`settle_emitter.go:220-230,474-478`）；到期按结算价了结，实物交割为 `Unsupported`（`settle_emitter.go:739-748`、`book_events.go:531`）；换月复用 `RollPositions`，实盘/纸面旧腿先预检时段与涨跌停（`biz/rolls/roll_live.go:71`），至多重试 `close_retry_bars` 根（默认 5，`config/roll.go:30`），失败保留旧仓并发 `EvtRollClose`；到期保护默认提前 1 个交易日（`biz/trader/trader.go:1008`） | 同发射器与盯市；换月旧腿重试用尽则按旧合约最后价强平（`biz/orders/roll_close.go:142-147`）；到期保护同样运行（`trader.go:605`） |
-| 加密永续 | **资金费不记账**：`SettleHost.ObserveFunding` 没有非测试调用方（`settle_host.go:245`），`dry_run` 强制 `explicit-zero`（`config/run_plan.go:84-87`）；`ApplyPaperFunding` 只被因子 sink 使用（`factor/account/account_sink.go:400-428`） | 真实 `funding_rate` 序列，缺失时才用 `bt_funding_apr` 近似（`biz/orders/odmgr.go:280,314-350`、`odmgr_ledger.go:329-340`） |
+| 加密永续 | 取场所真实资金费率（`funding_policy: venue-rate`，dry_run 默认；`explicit-zero` 为显式的零资金费选择）：Hub 的 `paperFundingFeed`（`entry/hub_paper_funding.go`，仅 dry_run）每 60 秒经 banexg `FundingFetcher` 读 `FetchFundingRateHistory`（已结算费率）与 `FetchFundingRate.MarkPrice`（缺失回退纸面报价中间价），每笔新结算生成与回测相同的 `ledger.BookEvent`（id `ledger.FundingEventID`＝`fund:<品种>:<毫秒>`、`EventFunding`、Rate、Price＝标记价），经 `SharedAccountBorrow.ApplyBookEvent` 同时记入模拟场与账本（`Book.applyFunding`，回测同一实现；事件 id 保证幂等）。游标从 Hub 启动时刻起，停机期间错过的结算不补记（当时持仓未知），按观察到结算时持有的仓位计费，滞后至多一个轮询周期；场所没有资金费率能力时回退为零并记一条 WARN（账户、场所、策略），写 `explicit-zero` 则只记一条 INFO。因子引擎在 dry_run Hub 上仍须 `explicit-zero`（`config/run_plan.go`）。`ApplyPaperFunding` 仍只被因子 sink 使用 | 真实 `funding_rate` 序列，缺失时才用 `bt_funding_apr` 近似（`biz/orders/odmgr.go:280,314-350`、`odmgr_ledger.go:329-340`） |
 | 加密交割 | 到期/退市经 `Track`（`settle_emitter.go:166,181`），无资金费与日盯市 | 同 |
 | 外汇隔夜掉期 | `forex` profile 声明了掉期（`forex.yml:30`），但 `SetSwap` 没有生产调用方（`settle_emitter.go:296`），两种模式都不计掉期 | 同 |
 
@@ -373,13 +373,13 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
 
 **纸面与回测的已知差异（核对中发现）**：
 
-1. 纸面成交不执行时段、集合竞价、涨跌停与停牌守卫（回测执行），原因见上；仅换月预检使用日历。
+1. 纸面与回测经同一 `GuardFill` 守卫时段、集合竞价、涨跌停与停牌；纸面状态由运行策略的进程按已收盘 bar 送入（回测按 bar 起点取时段，纸面按已收盘 bar 的结束时刻），只有收到 bar 的品种才有守卫，Hub 墙钟兜底宿主不送。
 2. 纸面市价单被守卫推迟时直接拒绝，回测保持挂单。
 3. 纸面 A 股按 1 股步长取整，准入把偏离手数的数量拒为 `below_lot`；回测向下取整到手数（代码阅读，未运行）。
 4. 纸面价格按港股最细档 tick 取整，回测用分档 tick。
 5. 纸面场所不查 T+1 与逐笔资金，准入是唯一闸门；回测在撮合侧查购买力。
-6. `dry_run` 永续资金费恒为 0；回测按真实或近似资金费计。
-7. 期货 profile 的涨跌停与维持保证金在两种模式下都不触发（K 线族无限价列；profile 无维持保证金率）。
+6. `dry_run` 永续资金费按场所真实费率记账（`venue-rate`），不补记 Hub 停机期间错过的结算、按观察到结算时的持仓计费；回测按历史或近似资金费计。
+7. 期货涨跌停带在两种模式经同一推导（行情列优先，否则 `pre_settle×(1±百分比)`）；维持保证金：国内期货＝初始（`maint_is_init`），回测强平终止、纸面暂停开仓不平仓；美国期货没有涨跌幅百分比与维持保证金数据（数据缺口）。
 8. 隔夜掉期、外汇以及加密以外的资金费没有接入任何模式。
 9. 纸面保证金准入用账户声明的 `margin_rate`，不反映 profile 的 12%/10%。
 10. 文档已核对修正：`bandoc/*/guide/trading_rules.md` 的涨跌停列、`06_execution.md` 的 `ObserveBar → SetMarketState` 描述与 `session_closed` 说明（见上文对应行）。
