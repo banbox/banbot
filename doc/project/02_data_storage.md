@@ -54,7 +54,6 @@
 | adjust.go | 因子线运行时模型：`FactorLine`/`AdjPoint`、`Segments`、`Adjust`、`AdjEvent` |
 | corp_action.go / corp_action_store.go | 公司行为模型 `CorpAction`/`CorpActionKey`（`Key`/`SameFacts`/`Validate`）；表 `corp_action(_q)` 的读写在 `orm/adjust` |
 | types.go / models.go | `AdjInfo`、`InfoKline`、`SeriesOHLCV`、`SRange` 等结构 |
-| dump.go | gob 调试转储（`DumpSink`；`NewDumpSink` 无树内调用，由嵌入方创建并经运行时选项的 `Dump` 传入） |
 | instrument.go | 证券主表的行类型 `Instrument`（及 `InsRules`/`InsFees`、`SymbolAlias`）、`NewInstrument`（由 `banexg.Market` 构建）、`Spec()`（还原 `rule.Spec`）、列清单 `instrumentColumns` 与行编解码 |
 | subscription.go | `orm.Subscription` 规范化、`StreamKey`、warmup 起点 |
 

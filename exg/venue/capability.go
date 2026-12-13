@@ -8,20 +8,6 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-// PutOrderRes is the record of one CreateOrder call as written to live dumps.
-// Nothing produces it any more; the type stays registered with gob so dumps
-// recorded by earlier versions still decode.
-type PutOrderRes struct {
-	Symbol    string
-	OrderType string
-	Side      string
-	Amount    float64
-	Price     float64
-	Params    map[string]interface{}
-	Order     *banexg.Order
-	Err       *errs.Error
-}
-
 // unwrapOnce returns the venue one wrapper level below v, nil when v is not a wrapper. A wrapper that
 // intercepts calls (a sender fence, a recorder) exposes the venue it wraps through UnderlyingVenue.
 func unwrapOnce(v any) any {

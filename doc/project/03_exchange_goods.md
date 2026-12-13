@@ -20,7 +20,7 @@
 
 | 文件 | 作用 |
 |------|------|
-| `capability.go` | `getExchangeCapability[T]` 泛型解包（按最内层适配器判定，返回带有该能力的最外层对象，使拦截能力的包装层留在调用路径上；包装层只需实现 `UnderlyingVenue() banexg.Venue`）及其导出形式 `Capability[T]`/`Supports[T]`/`Require[T]`、`Underlying`、`NotSupported`/`IsNotSupported`、`VenueID`、`PutOrderRes`（仅为旧 dump 的 gob 解码保留）、`FetchPriceOHLCVArchive`、`FetchFundingRateArchive`、`FetchDerivativesMetricsArchive`、`FetchDerivativesMetrics`（无能力时返回 `(nil, false, nil)`，调用方回退 REST）、`InitLeverageBrackets`（无默认档位的适配器为空操作）、`FetchAccountAccess`（无该能力时只按余额原始信息填充）、`FetchLastPrices`（经包装层解析适配器的 `LastPriceFetcher`，没有则回退 tickers；`banexg.LastPrices` 直接断言传入对象，包装层不可用）。市场与币种目录由 `Venue.AllMarkets()`/`Venue.CurrencyByCode()` 直接给出 |
+| `capability.go` | `getExchangeCapability[T]` 泛型解包（按最内层适配器判定，返回带有该能力的最外层对象，使拦截能力的包装层留在调用路径上；包装层只需实现 `UnderlyingVenue() banexg.Venue`）及其导出形式 `Capability[T]`/`Supports[T]`/`Require[T]`、`Underlying`、`NotSupported`/`IsNotSupported`、`VenueID`、`FetchPriceOHLCVArchive`、`FetchFundingRateArchive`、`FetchDerivativesMetricsArchive`、`FetchDerivativesMetrics`（无能力时返回 `(nil, false, nil)`，调用方回退 REST）、`InitLeverageBrackets`（无默认档位的适配器为空操作）、`FetchAccountAccess`（无该能力时只按余额原始信息填充）、`FetchLastPrices`（经包装层解析适配器的 `LastPriceFetcher`，没有则回退 tickers；`banexg.LastPrices` 直接断言传入对象，包装层不可用）。市场与币种目录由 `Venue.AllMarkets()`/`Venue.CurrencyByCode()` 直接给出 |
 | `symbol.go` | 适配器拥有的符号校验：`PriceSymbolCapability`、`ResolvePriceSymbol`、`ResolveRuntimePriceSymbol`、`NewPriceSymbolParserWithError`、`ValidatePriceSymbolParser`（运行时构造边界用它确认配置的符号被适配器接受；币种不从结果读取，币种是 `orm.Instrument` 字段） |
 | `client_order.go` | client order id：`BuildClientOrderID`（优先 adapter 能力，无能力或失败时回落本地通用格式 `namespace_orderID[_rand]_clientID`） |
 | `fee.go` | `OrderFee`：经规范化 SDK 接口计算已成交订单手续费（先把普通限价类型改写为 maker 形式）；`orders.SimBroker` 与 `ormo.InOutOrder.UpdateFee` 共用 |
@@ -93,7 +93,6 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 ### exg
 
 - **会话（`exg/market/market.go`）**：`NewMarkets` 用 `bex.New` 得到 `banexg.Venue` 后原样放入 `*Venue`，不再包装；缺失的能力在调用点经 `Capability`/`Require` 暴露为 `CodeNotSupport`。
-- **`PutOrderRes`**（`exg/venue/capability.go`）：下单回调参数（Symbol/OrderType/Side/Amount/Price/Params/Order/Err）。
 - **可选能力接口**（adapter 实现即生效，未实现则走降级）：
 
 | 接口 | 定义位置 | 作用 | banexg 实际实现 |
@@ -111,7 +110,6 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 | `MarketHistoryProvider` | banexg/intf.go | `FetchMarketHistory(symbols, sinceMS, params)` 返回各品种按生效时间排序的历史 `banexg.Market` 版本（`banexg.MarketVersion{FromMS, Market}`）；`banbot instrument import-rules --from-venue` 与 `catalog.RuleVersionSpecsFromMarkets` 使用，转换为历史规则版本见 02 §10 | **未见任何实现**（交易所接口只给当前市场表） |
 | `MarketSetter` | banexg/intf.go | `SetMarkets(markets)` 替换场所已加载的市场表并重建索引；回测历史市场快照（`catalog.mergeHistoricalMarketSnapshot`）经它安装 | 所有基于 `*banexg.Exchange` 的适配器 |
 
-- **`PutOrderRes`** 类型与其 gob 注册（`orm/dump.go`、`tools/dataio/tools.go`）仅为旧 dump 的 gob 解码保留；
 
 ### goods
 

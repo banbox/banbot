@@ -39,7 +39,6 @@ type SimBroker struct {
 	AfterExit       FuncHandleIOrder
 	Prices          *marketstate.PriceState
 	Markets         *exgmarket.Markets
-	dump            *orm.DumpSink
 	Symbols         *catalog.Catalog
 	Wallet          *accountpkg.VenueBalances
 	seenSeriesMu    sync.RWMutex

@@ -492,7 +492,6 @@ func (o *SimBroker) BindRuntimeDeps(deps *biz.RuntimeDeps) {
 	}
 	o.Clock = deps.Clock
 	o.Markets = deps.Markets
-	o.dump = deps.Dump
 	o.Symbols = deps.Symbols
 	if deps.Market != nil {
 		o.Prices = deps.Market.Prices
@@ -521,7 +520,7 @@ func (o *SimBroker) BindRuntimeDeps(deps *biz.RuntimeDeps) {
 		deps.Market.Prices = o.Prices
 	}
 	if deps.Data == nil {
-		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
+		deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Callbacks)
 	}
 	o.WalletDeps = deps
 	o.Backtest = o.RuntimeCore.IsBacktest()

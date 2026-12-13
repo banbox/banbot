@@ -109,7 +109,6 @@ bot research --datadir /path/to/data --config factor.yml
 | `tool list-strats [--prefix P]` | 查看编译进程序的策略，可按名称前缀过滤 |
 | `tool collect-opt` / `test-pickers` | 收集搜索结果 / 滚动比较挑选器 |
 | `tool sim-bt` / `bt-result` | 从报告模拟 / 从订单重建报告 |
-| `tool test-live-bars DUMP_FILE` | 将实盘 K 线 dump 与本地数据比较 |
 | `tool cmp-orders` | 拉取账户的交易所订单并与回测订单对比，需 `--bot-name`、`--account`、`--bt-path`，另有 `--amt-rate`（默认 0.1）、`--skip-unhit`（默认开启） |
 | `tool data-audit refresh-review` / `funding` | 只读数据审计：对比类型化归档并生成待审核刷新（`--baseline --candidate --stage`）/ 对比账户资金费快照与已提交事件（`--venue --ledger`）；均不写数据库 |
 | `tool calc-perfs` / `corr` / `merge-assets` | 收益指标、相关矩阵、资产曲线合并 |
@@ -122,7 +121,7 @@ bot live down-order --datadir /path/to/data --account user1 --timestart 20250401
 bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path/to/orders.gob --out /path/to/rebuilt
 ```
 
-`kline load/agg/export/purge/adj-calc/adj-export` 与 `tool corr/test-live-bars` 在配置了多个市场时须用 `--market <标签>` 指定一个市场（单市场无需）。`live down-order` 另支持 `--exchange`、`--market`（`spot`、`linear`、`inverse`、`option`）和 `--force`。`live close-order` 的 `--account`、`--pair`、`--strat` 为空表示不限制相应维度；`--exg` 表示直接平交易所持仓。执行前明确筛选范围。`tool bt-factor` 的自定义因子注册接口是 `opt.RegisterFactor`，不能使用不存在的 `strat.FactorMap`。
+`kline load/agg/export/purge/adj-calc/adj-export` 与 `tool corr` 在配置了多个市场时须用 `--market <标签>` 指定一个市场（单市场无需）。`live down-order` 另支持 `--exchange`、`--market`（`spot`、`linear`、`inverse`、`option`）和 `--force`。`live close-order` 的 `--account`、`--pair`、`--strat` 为空表示不限制相应维度；`--exg` 表示直接平交易所持仓。执行前明确筛选范围。`tool bt-factor` 的自定义因子注册接口是 `opt.RegisterFactor`，不能使用不存在的 `strat.FactorMap`。
 
 独立表达式检查使用根命令 `bot validate --spec formula.yml` / `bot explain --spec formula.yml`。更多因子配置和数据要求见[因子指南](./factor.md)。
 
