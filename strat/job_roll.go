@@ -2,6 +2,7 @@ package strat
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
@@ -15,47 +16,6 @@ import (
 // opened by the job lives on it and remembers the continuous instrument as its signal source
 // (ormo.InOutOrder.SignalSid), which is what the job owns it by. At a roll (orm.AdjEventRoll) the mapping moves to
 // the new contract before the price levels of the job are rescaled and EvtContractRoll is delivered.
-
-// mappedContract is the contract a continuous series trades from atMS.
-type mappedContract struct {
-	ins  *orm.Instrument
-	atMS int64
-}
-
-// NoteMapped records that the continuous instrument sid trades from contract ins since atMS. A note older than
-// the recorded one is ignored: the replay of a warm-up window after a roll reads bars of earlier contracts.
-func (s *State) NoteMapped(sid int32, ins *orm.Instrument, atMS int64) {
-	if s == nil || sid <= 0 || ins == nil {
-		return
-	}
-	s.mappedMu.Lock()
-	if s.mapped == nil {
-		s.mapped = make(map[int32]mappedContract)
-	}
-	if cur, ok := s.mapped[sid]; !ok || atMS >= cur.atMS {
-		s.mapped[sid] = mappedContract{ins: ins, atMS: atMS}
-	}
-	s.mappedMu.Unlock()
-}
-
-// NoteBar records the contract a bar of a continuous series was read from (the segment of the roll table in
-// DataSeries.Adj). Bars of other instruments and bars without a segment change nothing.
-func (s *State) NoteBar(bar *orm.DataSeries) {
-	if s == nil || bar == nil || bar.Ins == nil || !bar.Ins.Combined || bar.Adj == nil || bar.Adj.Instrument == nil {
-		return
-	}
-	s.NoteMapped(bar.Ins.ID, bar.Adj.Instrument, bar.TimeMS)
-}
-
-// MappedOf returns the contract a continuous instrument trades from now, nil when it is not known.
-func (s *State) MappedOf(sid int32) *orm.Instrument {
-	if s == nil {
-		return nil
-	}
-	s.mappedMu.RLock()
-	defer s.mappedMu.RUnlock()
-	return s.mapped[sid].ins
-}
 
 // Continuous reports whether the job runs on a continuous instrument.
 func (s *StratJob) Continuous() bool {
@@ -71,7 +31,10 @@ func (s *StratJob) Mapped() *orm.Instrument {
 	if !s.Ins.Combined {
 		return s.Ins
 	}
-	return s.jobState().MappedOf(s.Ins.ID)
+	if h := s.host(); h != nil {
+		return h.MappedOf(s.Ins.ID)
+	}
+	return nil
 }
 
 // RollPolicy is the policy of the job's strategy at a contract roll: config.RollPolicyAuto (default),
@@ -96,8 +59,8 @@ func (s *StratJob) ContractSymbols() []string {
 		return out
 	}
 	state := s.executionState()
-	state.mu.Lock()
-	defer state.mu.Unlock()
+	state.Mu.Lock()
+	defer state.Mu.Unlock()
 	for _, list := range [][]*ormo.InOutOrder{s.LongOrders, s.ShortOrders} {
 		for _, od := range list {
 			if od != nil && !slices.Contains(out, od.Symbol) {
@@ -111,8 +74,8 @@ func (s *StratJob) ContractSymbols() []string {
 // OrderLists returns copies of the job's open long and short order lists, read under the job's order lock.
 func (s *StratJob) OrderLists() (long, short []*ormo.InOutOrder) {
 	state := s.executionState()
-	state.mu.Lock()
-	defer state.mu.Unlock()
+	state.Mu.Lock()
+	defer state.Mu.Unlock()
 	return append([]*ormo.InOutOrder(nil), s.LongOrders...), append([]*ormo.InOutOrder(nil), s.ShortOrders...)
 }
 
@@ -120,8 +83,8 @@ func (s *StratJob) OrderLists() (long, short []*ormo.InOutOrder) {
 func (s *StratJob) OrdersOn(symbol string) []*ormo.InOutOrder {
 	var out []*ormo.InOutOrder
 	state := s.executionState()
-	state.mu.Lock()
-	defer state.mu.Unlock()
+	state.Mu.Lock()
+	defer state.Mu.Unlock()
 	for _, list := range [][]*ormo.InOutOrder{s.LongOrders, s.ShortOrders} {
 		for _, od := range list {
 			if od != nil && od.Symbol == symbol && od.Status < ormo.InOutStatusFullExit {
@@ -154,23 +117,29 @@ func (s *StratJob) RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs
 	return nil
 }
 
-// TakeRollEntries moves the held roll entries into the job's entry requests and reports whether there were any;
-// the order manager then places them with ProcessOrders.
-func (e JobEngine) TakeRollEntries() bool {
-	s := e.job
-	if s == nil {
-		return false
+// RollEntryCommandID is the command identity of the entry leg that continues the order orderID at a roll
+// (StratJob.RollEntry). It is derived from the old leg alone, so an order manager that persists commands (the Hub)
+// answers a replayed roll with the entry it already holds instead of a second one.
+func RollEntryCommandID(orderID int64) string {
+	return "roll-enter-" + strconv.FormatInt(orderID, 10)
+}
+
+// RollExitCommandID is the command identity of the exit of the old leg orderID at a roll or an expiry guard exit
+// (tag is core.ExitTagRoll / core.ExitTagExpiryGuard).
+func RollExitCommandID(tag string, orderID int64) string {
+	return tag + "-exit-" + strconv.FormatInt(orderID, 10)
+}
+
+// RollEntryRequest builds the entry that continues a position on the contract in effect: same direction, quantity
+// and entry tag, the protective levels of the old leg (raw prices of the old contract) converted by ratio. It is
+// what StratJob.RollEntry holds, for callers that rebuild a roll from a record (a restart).
+func RollEntryRequest(strategy string, orderID int64, tag string, short bool, qty, leverage, stopLoss, takeProfit, ratio float64) *EnterReq {
+	req := &EnterReq{Tag: tag, Short: short, Amount: qty, Leverage: leverage, StratName: strategy, Rolled: true, CommandID: RollEntryCommandID(orderID)}
+	if stopLoss > 0 && ratio > 0 {
+		req.StopLoss = stopLoss * ratio
 	}
-	state := s.executionState()
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if len(s.rollEntries) == 0 {
-		return false
+	if takeProfit > 0 && ratio > 0 {
+		req.TakeProfit = takeProfit * ratio
 	}
-	for _, req := range s.rollEntries {
-		s.Entrys = append(s.Entrys, req)
-		s.OrderNum++
-	}
-	s.rollEntries = nil
-	return true
+	return req
 }

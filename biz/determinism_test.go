@@ -1,10 +1,12 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"slices"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
@@ -121,7 +123,7 @@ func TestTryFireBatchesUsesStableTaskOrderWhenDeterministic(t *testing.T) {
 	deps.Orders, deps.Trading = ormo.NewOrderState(), NewTradingState()
 
 	for shift := 0; shift < 3; shift++ {
-		state := strat.NewBatchState()
+		state := engine.NewBatchState()
 		var got []string
 		strategy := &strat.TradeStrat{
 			Spec: strat.Spec{
@@ -152,7 +154,7 @@ func TestTryFireBatchesUsesStableTaskOrderWhenDeterministic(t *testing.T) {
 func TestAddBatchJobReusesPendingPairTask(t *testing.T) {
 	deps := processDepsForTest(t)
 	deps.Orders, deps.Trading = ormo.NewOrderState(), NewTradingState()
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	var got []*strat.StratJob
 	strategy := &strat.TradeStrat{
 		Spec: strat.Spec{
@@ -187,7 +189,7 @@ func TestDataOnlySeriesUsesStableAccountAndJobOrderWhenDeterministic(t *testing.
 		testAccounts, testEnvReal = oldAccounts, oldEnvReal
 	})
 	deps := processDepsForTest(t)
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 
 	evt := &orm.DataSeries{Source: "macro", Sid: 1, TimeFrame: "1d", Values: map[string]interface{}{"value": 1.0}}
 	subKey := series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)

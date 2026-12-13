@@ -1,13 +1,15 @@
 package biz
 
 import (
+	"reflect"
+	"strings"
+	"testing"
+
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"reflect"
-	"strings"
-	"testing"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -40,10 +42,10 @@ func completeTraderDepsForTest(overrides *RuntimeDeps) *RuntimeDeps {
 		overrides.Market = marketstate.NewMarketState()
 	}
 	if overrides.Batch == nil {
-		overrides.Batch = strat.NewBatchState()
+		overrides.Batch = engine.NewBatchState()
 	}
 	if overrides.Strategies == nil {
-		overrides.Strategies = strat.NewState()
+		overrides.Strategies = engine.NewState()
 	}
 	if overrides.Orders == nil {
 		overrides.Orders = ormo.NewOrderState()
@@ -128,7 +130,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	market := marketstate.NewMarketState()
 	symbols := orm.NewCatalog()
 	storage := &orm.Storage{}
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	catalog := data.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	callbacks := runtimeDepsCallbackStub{}
@@ -178,7 +180,7 @@ func structFieldNames(typ reflect.Type) []string {
 }
 
 func TestBindRuntimeDepsDoesNotLeaveStrategyHalfBound(t *testing.T) {
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	orders := ormo.NewOrderState()
 	first := completeTraderDepsForTest(&RuntimeDeps{
 		Env: &rtenv.Env{},
@@ -308,8 +310,8 @@ func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.
 		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(exchange)},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
@@ -328,14 +330,14 @@ func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.
 }
 
 func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	orders := ormo.NewOrderState()
 	makeDeps := func(exchange banexg.BanExchange) *RuntimeDeps {
 		return &RuntimeDeps{
 			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(exchange)},
 
 			Market:     marketstate.NewMarketState(),
-			Batch:      strat.NewBatchState(),
+			Batch:      engine.NewBatchState(),
 			Strategies: strategies,
 			Orders:     orders,
 			Trading:    NewTradingState(),
@@ -368,7 +370,7 @@ func TestTraderWithoutStrategyStateDispatchesNoJobs(t *testing.T) {
 	testAccounts = map[string]*config.AccountConfig{config.DefAcc: {}}
 	t.Cleanup(func() { testAccounts = oldAccounts })
 	called := 0
-	other := strat.NewState()
+	other := engine.NewState()
 	other.SetInfoJobMap(config.DefAcc, series.DataSubKey("macro", 1, "1d"), &strat.StratJob{
 		Strat: &strat.TradeStrat{
 			Handlers: strat.Handlers{

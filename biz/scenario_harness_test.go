@@ -9,14 +9,16 @@ package biz
 // are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
@@ -68,7 +70,7 @@ type scnSetup struct {
 	Kinds []string
 	// Rules are the market's own rule patches (`markets.<label>.rules`).
 	Rules *config.MarketRules
-	// FinLoader serves fundamentals to the strategies (strat.State.SetFinLoader).
+	// FinLoader serves fundamentals to the strategies (engine.State.SetFinLoader).
 	FinLoader series.FinLoadFunc
 }
 
@@ -270,8 +272,8 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: set},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 

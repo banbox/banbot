@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -44,8 +46,8 @@ func (p *flushProbe) count() int {
 
 func hubFlushJob(f *hubTSFixture, stg *strat.TradeStrat) *strat.StratJob {
 	job := &strat.StratJob{Strat: stg, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "1m", Account: "default", CloseLong: true, CloseShort: true}
-	job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-	job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+	engine.Of(job).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+	engine.Of(job).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	return job
 }
 
@@ -91,7 +93,7 @@ func TestHubCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 	if limit != 120 {
 		t.Fatalf("exit queued in OnOrderChange was not flushed promptly: limit %v", limit)
 	}
-	if r := job.Eng().ExecutionSnapshot(); len(r.Exits) != 0 || len(r.Entrys) != 0 {
+	if r := engine.Of(job).ExecutionSnapshot(); len(r.Exits) != 0 || len(r.Entrys) != 0 {
 		t.Fatal("requests left queued", r)
 	}
 	// Further polls must neither redeliver nor resubmit.
@@ -204,7 +206,7 @@ func TestHubRestoreReplayDoesNotFlushFollowups(t *testing.T) {
 	if probe.count() != 0 {
 		t.Fatal("historical fill reached the strategy", probe.count())
 	}
-	if r := job.Eng().ExecutionSnapshot(); len(r.Exits) != 0 {
+	if r := engine.Of(job).ExecutionSnapshot(); len(r.Exits) != 0 {
 		t.Fatal("historical replay queued requests")
 	}
 	if limit, _ := hubExitLimit(t, f, view); limit != 0 {
@@ -230,7 +232,7 @@ func TestSharedCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if r := job.Eng().ExecutionSnapshot().Exits; len(r) == 1 {
+		if r := engine.Of(job).ExecutionSnapshot().Exits; len(r) == 1 {
 			generated = r[0].Clone()
 		}
 	}
@@ -248,7 +250,7 @@ func TestSharedCallbackQueuedExitFlushedWithoutNextBar(t *testing.T) {
 	if got := f.steps(t); got != 5 {
 		t.Fatal("exit queued in OnOrderChange was not flushed without another bar", got)
 	}
-	if r := f.job.Eng().ExecutionSnapshot(); len(r.Exits) != 0 || len(r.Entrys) != 0 {
+	if r := engine.Of(f.job).ExecutionSnapshot(); len(r.Exits) != 0 || len(r.Entrys) != 0 {
 		t.Fatal("requests left queued", r)
 	}
 	// Redelivery of the event regenerates the same command: no second exit.

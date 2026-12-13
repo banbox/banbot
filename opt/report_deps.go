@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/colls"
@@ -17,7 +19,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -34,7 +35,7 @@ type ReportDeps struct {
 	Market         *marketstate.MarketState
 	Symbols        *orm.Catalog
 	Storage        *orm.Storage
-	Strategies     *strat.State
+	Strategies     *engine.State
 	Orders         *ormo.OrderState
 	Trading        *biz.TradingState
 	Markets        *exg.Markets // an instrument is read through the data venue of its market

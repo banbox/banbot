@@ -1,18 +1,19 @@
 package data
 
 import (
+	"reflect"
+	"slices"
+	"testing"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
-	"reflect"
-	"slices"
-	"testing"
 )
 
 type projectedLiveFeeder struct {
@@ -41,7 +42,7 @@ func TestLiveKlineSubscriptionsInstallDeclaredFieldsBeforeWarming(t *testing.T) 
 	}
 	deps := &RuntimeDeps{
 		Env:        &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive)), Clock: btime.NewClockState(false, nil), Symbols: state},
-		Strategies: strat.NewState(), ExchangeName: "fixture", MarketType: "linear"}
+		Strategies: engine.NewState(), ExchangeName: "fixture", MarketType: "linear"}
 	var callbacks []*orm.DataSeries
 	feeder := &projectedLiveFeeder{SeriesFeeder: &SeriesFeeder{Feeder: Feeder{Instrument: symbol, deps: deps, symbols: state, tfBars: make(map[string][]*orm.DataSeries), subscriptionFields: map[string][]string{"1h": {"legacy"}}, CallBack: func(row *orm.DataSeries) { callbacks = append(callbacks, row) }}}}
 	fields := []string{"integer", "label", "flag", "nullable"}

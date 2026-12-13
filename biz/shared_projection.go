@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
@@ -417,7 +419,7 @@ func (p *sharedProjectionPass) bindJobs() {
 				}
 			}
 		}
-		job.Eng().SetProjectedOrders(long, short)
+		engine.Of(job).SetProjectedOrders(long, short)
 	}
 }
 

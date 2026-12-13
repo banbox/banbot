@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/stats"
@@ -161,7 +163,7 @@ func (r *BTResult) strategyDir() string {
 	return ""
 }
 
-func (r *BTResult) strategyState() *strat.State {
+func (r *BTResult) strategyState() *engine.State {
 	return r.reportRuntimeDeps().Strategies
 }
 

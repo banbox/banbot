@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
@@ -79,8 +81,8 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 			Name: "legacy",
 		},
 	}, Ins: &orm.Instrument{ID: 1, Symbol: instrument.ID}, TimeFrame: "1m", Account: "default"}
-	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
+	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	engine.Of(job).BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	job.ExgStopLoss = true
 	rt.Market.Prices.SetBarPriceAt(100, job.Ins, 100)
 	job.Strat.OnBar = func(s *strat.StratJob) {

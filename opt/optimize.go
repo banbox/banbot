@@ -14,13 +14,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/opt/search"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -429,7 +430,7 @@ func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Snapsho
 	// 重置PairParams，避免影响传入参数
 	pol.PairParams = make(map[string]map[string]float64)
 	pol.Score = -998
-	if err := strat.CheckPolicy(pol); err != nil {
+	if err := engine.CheckPolicy(pol); err != nil {
 		return 0, err
 	}
 	params := pol.HyperParams()

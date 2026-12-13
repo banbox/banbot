@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// The runtime dependency structs (biz/data/goods RuntimeDeps, strat.State) embed a shared *rtenv.Env, so a
+// The runtime dependency structs (biz/data/goods RuntimeDeps, engine.State) embed a shared *rtenv.Env, so a
 // value copy still points at the same Env: `c := *deps; c.Core = x` silently rewrites the original's Core
 // too. A copy that overrides an Env field must first derive its own Env (`c.Env = deps.Env.With(nil)`).
 var (

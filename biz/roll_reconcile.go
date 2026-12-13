@@ -3,6 +3,7 @@ package biz
 import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"go.uber.org/zap"
 )
 
@@ -12,7 +13,7 @@ import (
 //
 //   - an order still open on a contract other than the one in effect had its roll decided but not carried out
 //     (restart between the decision and the exit, or after a deferred close): the same roll handler runs with an
-//     event rebuilt from the roll table (strat.State.RollPath), exactly as the live event would have;
+//     event rebuilt from the roll table (engine.State.RollPath), exactly as the live event would have;
 //   - a manager with a roll state machine (roll_state.go) resumes its persisted records by itself on the first
 //     bar: the leg state says whether the close or the entry is still due. A manager without one holds the entry
 //     leg it recorded and never placed (see HubOrderMgr.PendingRollEntries) again.
@@ -23,7 +24,7 @@ import (
 
 // rollIntentStore is implemented by order managers that persist the entry leg of a roll.
 type rollIntentStore interface {
-	PendingRollEntries(job *strat.StratJob, state *strat.State) []*strat.EnterReq
+	PendingRollEntries(job *strat.StratJob, state *engine.State) []*strat.EnterReq
 }
 
 // jobPublisher is implemented by order managers that hand the open orders to the strategy jobs themselves.
@@ -32,7 +33,7 @@ type jobPublisher interface {
 }
 
 // reconcileRolls repairs the rolls of the continuous series sid that a restart interrupted, see above. Live only.
-func reconcileRolls(strategies *strat.State, mgrOf func(account string) IOrderMgr, sid int32, log *zap.Logger) {
+func reconcileRolls(strategies *engine.State, mgrOf func(account string) IOrderMgr, sid int32, log *zap.Logger) {
 	if strategies == nil {
 		return
 	}
@@ -52,7 +53,7 @@ func reconcileRolls(strategies *strat.State, mgrOf func(account string) IOrderMg
 		if store, ok := mgr.(rollIntentStore); ok {
 			for _, req := range store.PendingRollEntries(job, strategies) {
 				log.Warn("resuming a roll entry interrupted by a restart", zap.String("pair", job.Ins.Symbol), zap.String("command", req.CommandID))
-				job.Eng().HoldRollEntry(req)
+				engine.Of(job).HoldRollEntry(req)
 			}
 		}
 		done := map[string]bool{}

@@ -3,9 +3,6 @@ package data
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/banio"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"net"
 	"reflect"
 	"strings"
@@ -13,10 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/banio"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -149,7 +150,7 @@ func generationDataFixture(t *testing.T, timeframes ...string) (*FactorLiveGener
 	}
 	deps := &RuntimeDeps{
 		Env:          &rtenv.Env{Core: state, Clock: btime.NewClockState(true, time.UTC), Symbols: symbols},
-		ExchangeName: "fixture", MarketType: "linear", Strategies: strat.NewState(), Market: marketstate.NewMarketState(), Catalog: NewDataSourceCatalog()}
+		ExchangeName: "fixture", MarketType: "linear", Strategies: engine.NewState(), Market: marketstate.NewMarketState(), Catalog: NewDataSourceCatalog()}
 	deps.Clock.SetTimeMS(1_000_000)
 	var requests []SubscriptionRequest
 	for _, timeframe := range timeframes {

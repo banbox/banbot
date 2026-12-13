@@ -19,9 +19,6 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
 	"os"
@@ -31,6 +28,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -483,8 +485,8 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, blMarketType())},
 
 		Market:     marketstate.NewMarketState(),
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 

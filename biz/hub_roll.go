@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
@@ -138,7 +140,7 @@ func (m *HubOrderMgr) markRollDoneLocked(req *strat.EnterReq, err error) {
 
 // PendingRollEntries returns the entry legs of rolled orders of the job that were recorded and never placed,
 // converted to the contract in effect (see rollIntentStore, roll_reconcile.go).
-func (m *HubOrderMgr) PendingRollEntries(job *strat.StratJob, state *strat.State) []*strat.EnterReq {
+func (m *HubOrderMgr) PendingRollEntries(job *strat.StratJob, state *engine.State) []*strat.EnterReq {
 	if job == nil || !job.Continuous() || state == nil {
 		return nil
 	}

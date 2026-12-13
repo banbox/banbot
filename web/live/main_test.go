@@ -1,17 +1,18 @@
 package live
 
 import (
-	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -107,7 +108,7 @@ func startableAPIDeps(t *testing.T) *biz.RuntimeDeps {
 	deps.Catalog = data.NewDataSourceCatalog()
 	exchange := &apiExchangeStub{}
 	bindTestMarket(deps, exchange, "acc")
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	deps.Market = marketstate.NewMarketState()
 	deps.Data = data.NewRuntimeDeps(deps.Env, deps.Market, deps.Strategies, deps.Catalog, deps.Dump, deps.Callbacks)
 	return deps

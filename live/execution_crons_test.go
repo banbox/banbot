@@ -2,11 +2,13 @@ package live
 
 import (
 	"context"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -15,7 +17,6 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/cron/v3"
 )
@@ -48,7 +49,7 @@ func executionCronDeps() *biz.RuntimeDeps {
 	return &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(fakeCronExchange{})},
 
-		Strategies: strat.NewState(),
+		Strategies: engine.NewState(),
 	}
 }
 

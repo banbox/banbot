@@ -1,12 +1,14 @@
 package data
 
 import (
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/series"
 
@@ -209,8 +211,8 @@ func TestMergeKlineFieldRowsPreservesExplicitNull(t *testing.T) {
 func TestRuntimeKlineProjectionUsesOwnedStrategyState(t *testing.T) {
 	const sid int32 = 88
 	const tf = "1m"
-	makeState := func(field string) *strat.State {
-		state := strat.NewState()
+	makeState := func(field string) *engine.State {
+		state := engine.NewState()
 		job := &strat.StratJob{
 			Ins: &orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"},
 			Strat: &strat.TradeStrat{
@@ -229,7 +231,7 @@ func TestRuntimeKlineProjectionUsesOwnedStrategyState(t *testing.T) {
 	second := makeState("open_interest_b")
 	makeState("global_field")
 
-	check := func(name string, state *strat.State, field string, value any) {
+	check := func(name string, state *engine.State, field string, value any) {
 		t.Helper()
 		var requested []string
 		got, err := enrichStoredKlineFieldsWithRuntimeDepsAndReader(&RuntimeDeps{

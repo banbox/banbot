@@ -2,11 +2,13 @@ package biz
 
 import (
 	"context"
+	"math"
+	"testing"
+
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"math"
-	"testing"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -129,8 +131,8 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 

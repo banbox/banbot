@@ -2,13 +2,15 @@ package runtime
 
 import (
 	"context"
+	"testing"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"testing"
+	"github.com/banbox/banbot/strat/engine"
 )
 
 func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.T) {
@@ -21,8 +23,8 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 					Name: "legacy",
 				},
 			}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: tf, Account: "default", CloseLong: true, CloseShort: true}
-			j.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
-			j.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
+			engine.Of(j).BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
+			engine.Of(j).BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 			j.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, kind int) {
 				if kind != strat.OdChgEnterFill && kind != strat.OdChgExitFill {
 					return
@@ -56,7 +58,7 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacksAndRestore(t *testing.
 	enter(slow, &strat.EnterReq{Tag: "slow", Amount: 1})
 	check := func(j *strat.StratJob, want int) {
 		t.Helper()
-		snapshot := j.Eng().ExecutionSnapshot()
+		snapshot := engine.Of(j).ExecutionSnapshot()
 		if len(snapshot.LongOrders) != want {
 			t.Fatalf("%s projection count=%d want%d", j.TimeFrame, len(snapshot.LongOrders), want)
 		}

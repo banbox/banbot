@@ -1,10 +1,12 @@
 package biz
 
 import (
-	"github.com/banbox/banexg/errs"
-	"go.uber.org/zap"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/strat/engine"
+	"github.com/banbox/banexg/errs"
+	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
@@ -298,7 +300,7 @@ func TestRollPositionsAskTheManagerForBothLegs(t *testing.T) {
 	if fake.process != 0 {
 		t.Fatalf("the new leg was placed before the new contract had a price")
 	}
-	if !job.Eng().TakeRollEntries() || len(job.Entrys) != 1 || job.Entrys[0].Amount != 2 || job.Entrys[0].Tag != "long" || !job.Entrys[0].Rolled {
+	if !engine.Of(job).TakeRollEntries() || len(job.Entrys) != 1 || job.Entrys[0].Amount != 2 || job.Entrys[0].Tag != "long" || !job.Entrys[0].Rolled {
 		t.Fatalf("held entry: %+v", job.Entrys)
 	}
 	// a warm-up event moves nothing

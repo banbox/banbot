@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 )
@@ -36,7 +37,7 @@ import (
 //
 // A manager without a state machine (a minimal IOrderMgr) gets the direct path: ExitAndFill, the entry held for
 // placeRollEntries.
-func rollPositions(strategies *strat.State, ours func(*strat.StratJob) bool, mgr IOrderMgr, evt *orm.AdjEvent, log *zap.Logger) {
+func rollPositions(strategies *engine.State, ours func(*strat.StratJob) bool, mgr IOrderMgr, evt *orm.AdjEvent, log *zap.Logger) {
 	if strategies == nil || mgr == nil || evt == nil || evt.Kind != orm.AdjEventRoll || evt.Warmup || evt.PrevSubIns == nil {
 		return
 	}
@@ -103,7 +104,7 @@ func rejectRoll(log *zap.Logger, job *strat.StratJob, err *errs.Error) {
 
 // placeRollEntries places the entries held for managers without a roll state machine once bar, the first bar of
 // a contract after a roll, has priced the new contract. (Managers with one release their entries themselves.)
-func placeRollEntries(strategies *strat.State, mgrOf func(account string) IOrderMgr, sid int32, log *zap.Logger) {
+func placeRollEntries(strategies *engine.State, mgrOf func(account string) IOrderMgr, sid int32, log *zap.Logger) {
 	for _, job := range strategies.CollectJobs() {
 		if job == nil || job.Ins == nil || job.Ins.ID != sid {
 			continue
@@ -112,7 +113,7 @@ func placeRollEntries(strategies *strat.State, mgrOf func(account string) IOrder
 		if mgr == nil || rollBookOf(mgr) != nil {
 			continue
 		}
-		if !job.Eng().TakeRollEntries() {
+		if !engine.Of(job).TakeRollEntries() {
 			continue
 		}
 		if _, _, err := mgr.ProcessOrders(job); err != nil {

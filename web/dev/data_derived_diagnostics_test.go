@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/rtenv"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 
@@ -75,9 +77,9 @@ func TestDerivedDiagnosticsRuntimeParity(t *testing.T) {
 	raw := `{"timeframe":"1h","fill":"skip","max_wait_ms":50,"legs":{"spot":{"symbol":"BTC/USDT","field":"custom"}},"outputs":[{"name":"spread","expr":"zscore(ma(_cur_.close-spot,4),8)"},{"name":"smoothed","expr":"ma(spread,3)"}]}`
 	query := url.Values{"spec": {raw}, "job_symbol": {symbol.Symbol}, "warmup_bars": {"10"}}
 	got := decodeDerivedDiagnostic(t, requestDerivedDiagnostic(t, app, query.Encode(), http.StatusOK))
-	state := strat.NewStateWithEnv(&rtenv.Env{Config: s.Data.Config, Symbols: s.Data.Symbols})
+	state := engine.NewStateWithEnv(&rtenv.Env{Config: s.Data.Config, Symbols: s.Data.Symbols})
 	job := strat.NewInspectionJob(nil, nil, symbol, spec.TimeFrame, "", func(string) {})
-	job.Eng().BindRuntimeState(state, nil, nil)
+	engine.Of(job).BindRuntimeState(state, nil, nil)
 	sub := strat.NewDeriveSub(&spec)
 	sub.WarmupNum = 10
 	bound, legs, err := job.Eng().ExpandDerivedSub(sub)

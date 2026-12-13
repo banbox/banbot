@@ -2,16 +2,18 @@ package live
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -235,7 +237,7 @@ func cronKlineSummaryWithRuntime(scheduler sched.Scheduler, state *core.State, s
 	}
 }
 
-func cronDumpStratOutputsWithRuntime(scheduler sched.Scheduler, state *strat.State, cfg *config.Config, dataDir string) {
+func cronDumpStratOutputsWithRuntime(scheduler sched.Scheduler, state *engine.State, cfg *config.Config, dataDir string) {
 	if scheduler == nil || state == nil || cfg == nil || dataDir == "" {
 		return
 	}

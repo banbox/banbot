@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/series"
 	"io"
 	"net"
 	"os"
@@ -17,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -229,8 +231,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 			Name: "legacy",
 		},
 	}, Ins: symbol, TimeFrame: "1m", Account: "default", ExgStopLoss: true, CloseLong: true, CloseShort: true}
-	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
+	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	engine.Of(job).BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	rt.Market.Prices.SetBarPriceAt(rt.Clock.TimeMS(), symbol, 100)
 	if err := job.OpenOrder(&strat.EnterReq{Tag: "seeded", Amount: 1, StopLoss: 95}); err != nil {
 		t.Fatal(err)

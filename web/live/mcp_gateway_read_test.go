@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/core"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -160,7 +162,7 @@ func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	deps.Core.SetEnv(core.EnvProd)
 	bindTestMarket(deps, &apiExchangeStub{}, "acc") // FetchBalance would fail via the embedded nil exchange.
 	deps.Trading.Wallet("acc").Items["USDT"] = &biz.ItemWallet{Coin: "USDT", Available: 17}
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	if deps.Symbols == nil {
 		deps.Symbols = orm.NewCatalogForVenue("test")
 	}
@@ -372,7 +374,7 @@ func (h *gatewayTestHub) Snapshot(context.Context, execution.AccountKey) (execut
 func TestGatewayReadAPIExecutionStatusAndRiskUseLedgerWithoutQuotes(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	instrument := execution.Instrument{ID: "BTC", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1)}
 	position := execution.VirtualLot{Instrument: instrument, SignedSteps: 2}
 	hub := &gatewayTestHub{snapshot: execution.AccountSnapshot{ActualPositions: []execution.VirtualLot{position}}}
@@ -402,7 +404,7 @@ func TestGatewayReadAPIExecutionStatusAndRiskUseLedgerWithoutQuotes(t *testing.T
 func TestGatewayReadAPIConcurrentLimit(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	started, release := make(chan struct{}, 4), make(chan struct{})
 	hub := &gatewayTestHub{
 		started: started, release: release,

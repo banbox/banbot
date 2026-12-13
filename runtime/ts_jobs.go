@@ -2,9 +2,11 @@ package runtime
 
 import (
 	"errors"
-	"github.com/banbox/banbot/series"
 	"maps"
 	"slices"
+
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm"
@@ -49,8 +51,8 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 		if symbol == nil || symbol.Symbol != job.Ins.Symbol {
 			return errors.New("runtime: legacy job symbol not bound")
 		}
-		job.Eng().BindRuntimeState(r.Strategies, r.Core, r.Clock)
-		job.Eng().BindRuntimeMarket(r.Market.Prices, r.Clock)
+		engine.Of(job).BindRuntimeState(r.Strategies, r.Core, r.Clock)
+		engine.Of(job).BindRuntimeMarket(r.Market.Prices, r.Clock)
 		key := strat.Key(job.Ins, job.TimeFrame)
 		if groups[key] == nil {
 			groups[key] = map[string]*strat.StratJob{}

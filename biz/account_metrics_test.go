@@ -2,11 +2,13 @@ package biz
 
 import (
 	"context"
+	"math"
+	"testing"
+
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
-	"math"
-	"testing"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -215,8 +217,8 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
@@ -247,8 +249,8 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		TimeFrame: tf, Account: "default", TPMaxs: map[int64]float64{},
 		CloseLong: true, CloseShort: true, ExgStopLoss: true, ExgTakeProfit: true,
 	}
-	jobA.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
-	jobB.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	engine.Of(jobA).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+	engine.Of(jobB).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	deps.Strategies.SetJobMap("default", strat.Key(exsA, tf), map[string]*strat.StratJob{stgy.Name: jobA})
 	deps.Strategies.SetJobMap("default", strat.Key(exsB, tf), map[string]*strat.StratJob{stgy.Name: jobB})
 	coreState.SetOrderMatchEnabled(tf, true)
@@ -357,7 +359,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 				Name: "live",
 			},
 		}}
-		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-10500) > 1e-9 || math.Abs(ava-7000) > 1e-9 || dd != 0 {
 			t.Fatalf("live initial metrics = (%v, %v, %v), want (10500, 7000, 0)", eq, ava, dd)
@@ -437,7 +439,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 				Name: "spot",
 			},
 		}}
-		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		// Equity = 4000 USDT + 1 BTC * 7000 = 11000 (order Profit=+1000 is NOT double-counted).
 		// AvailableBalance = 4000 USDT (the 1 BTC held by open spot order is excluded from free cash).
@@ -503,7 +505,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 				Name: "shared",
 			},
 		}}
-		job.Eng().BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
+		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
 		if eq, ava, dd := job.AccountEquity(), job.AvailableBalance(), job.AccountDrawdown(); math.Abs(eq-20000) > 1e-9 || math.Abs(ava-20000) > 1e-9 || dd != 0 {
 			t.Fatalf("execution.SharedAccount initial metrics = (%v, %v, %v), want (20000, 20000, 0)", eq, ava, dd)

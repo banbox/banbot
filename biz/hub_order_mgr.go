@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
@@ -1004,13 +1006,13 @@ func (m *HubOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 }
 
 func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	if job == nil || !job.Eng().BeginOrderProcessing() {
+	if job == nil || !engine.Of(job).BeginOrderProcessing() {
 		return nil, nil, nil
 	}
 	finished := false
 	defer func() {
 		if !finished {
-			job.Eng().EndOrderProcessing()
+			engine.Of(job).EndOrderProcessing()
 		}
 	}()
 	if job.Strat != nil && job.Ins != nil {
@@ -1028,9 +1030,9 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 	// for it and exits on every contract it holds (hub_roll.go).
 	exs, source, pairs := hubJobTarget(job)
 	for {
-		ent, ext := job.Eng().DrainOrderRequests()
+		ent, ext := engine.Of(job).DrainOrderRequests()
 		if len(ent) == 0 && len(ext) == 0 {
-			if job.Eng().FinishOrderProcessing() {
+			if engine.Of(job).FinishOrderProcessing() {
 				finished = true
 				break
 			}
@@ -1077,7 +1079,7 @@ func (m *HubOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []
 // frozen into the journal without sending and a restart resends them. Entries
 // are dropped with a warning: a fresh entry after a failure would be stale.
 func (m *HubOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
-	qe, qx := job.Eng().DrainOrderRequests()
+	qe, qx := engine.Of(job).DrainOrderRequests()
 	ent, ext = append(ent, qe...), append(ext, qx...)
 	for _, r := range ent {
 		if r == nil {

@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go.uber.org/zap"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/banbox/banbot/strat/engine"
+	"go.uber.org/zap"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
@@ -1465,7 +1467,7 @@ func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, event
 		}
 	}
 	if job != nil {
-		job.Eng().WithOrderEvent(eventID, dispatch)
+		engine.Of(job).WithOrderEvent(eventID, dispatch)
 		// Flush requests queued by the callback now; their command IDs derive
 		// from eventID, so replay before AdvanceProjection stays idempotent.
 		flushCallbackOrders(m.deps, job, m.ProcessOrders)
@@ -1475,13 +1477,13 @@ func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, event
 }
 
 func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
-	if job == nil || !job.Eng().BeginOrderProcessing() {
+	if job == nil || !engine.Of(job).BeginOrderProcessing() {
 		return nil, nil, nil
 	}
 	finished := false
 	defer func() {
 		if !finished {
-			job.Eng().EndOrderProcessing()
+			engine.Of(job).EndOrderProcessing()
 		}
 	}()
 	if job.Strat != nil && job.Ins != nil {
@@ -1491,9 +1493,9 @@ func (m *SharedOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder,
 	}
 	var entries, exits []*ormo.InOutOrder
 	for {
-		entReqs, exitReqs := job.Eng().DrainOrderRequests()
+		entReqs, exitReqs := engine.Of(job).DrainOrderRequests()
 		if len(entReqs) == 0 && len(exitReqs) == 0 {
-			if job.Eng().FinishOrderProcessing() {
+			if engine.Of(job).FinishOrderProcessing() {
 				finished = true
 				break
 			}

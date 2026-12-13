@@ -5,6 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -222,7 +224,7 @@ func newRollBook(env rollEnv, store rollStore, exec rollExec) *rollBook {
 
 func (b *rollBook) logger() *zap.Logger { return b.env.deps.Logger() }
 
-func (b *rollBook) strategies() *strat.State {
+func (b *rollBook) strategies() *engine.State {
 	if b.env.deps == nil {
 		return nil
 	}
@@ -652,8 +654,8 @@ func (b *rollBook) release(leg rollLeg, job *strat.StratJob, bar *orm.DataSeries
 		ratio = 1
 	}
 	req := strat.RollEntryRequest(leg.Strategy, leg.From, leg.Tag, leg.Short, leg.ClosedQty, leg.Leverage, leg.StopLoss, leg.TakeProfit, ratio)
-	job.Eng().HoldRollEntry(req)
-	if !job.Eng().TakeRollEntries() {
+	engine.Of(job).HoldRollEntry(req)
+	if !engine.Of(job).TakeRollEntries() {
 		return
 	}
 	ents, _, err := mgr.ProcessOrders(job)

@@ -2,11 +2,6 @@ package data
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/banio"
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"math"
 	"net"
 	"reflect"
@@ -17,6 +12,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/banio"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -512,7 +514,7 @@ func TestLiveProviderSeriesAdmissionCarriesIntoAsyncHandler(t *testing.T) {
 }
 
 func TestLiveProviderStopJoinSealsCallbackBeforeStateReset(t *testing.T) {
-	batch := strat.NewBatchState()
+	batch := engine.NewBatchState()
 	batch.SetLastBatchMS(123)
 	entered := make(chan struct{})
 	var calls atomic.Int32
@@ -580,7 +582,7 @@ func TestLiveProviderCloseJoinsWsCallbacksAndStopsAdmission(t *testing.T) {
 					<-release
 				}
 				job := &strat.StratJob{Strat: strategy}
-				strategies := strat.NewState()
+				strategies := engine.NewState()
 				strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 					msgType: {1: {job: true}},
 				})
@@ -648,7 +650,7 @@ func TestProviderHoldersConcurrentWithSeriesRotation(t *testing.T) {
 				states: []*pipeline.BarAssembler{{TimeFrame: "1m", TFSecs: 60, SubNextMS: 1}},
 			}},
 			newFeeder: newFeeder,
-			wsSubs:    strat.NewState().WsJobs(nil),
+			wsSubs:    engine.NewState().WsJobs(nil),
 		},
 	}
 	var callbackCalls atomic.Int32
@@ -730,7 +732,7 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 			runtime.Gosched()
 		},
 	}}}
-	strategies := strat.NewState()
+	strategies := engine.NewState()
 	registry := strategies.WsJobs(nil)
 	setJobs := func(pair int32) {
 		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
@@ -784,7 +786,7 @@ func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 		OnData: func(*strat.StratJob, *strat.DataEvent) { callsB.Add(1) },
 	}}}
 	newRegistry := func(job *strat.StratJob) series.WsJobs {
-		strategies := strat.NewState()
+		strategies := engine.NewState()
 		strategies.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 			core.WsSubTrade: {1: {job: true}},
 		})
@@ -822,7 +824,7 @@ func TestLiveProviderCallbacksUseInstanceWsRegistries(t *testing.T) {
 // A provider without a websocket registry exposes no subscriptions: there is
 // no process-wide job table to inherit from another runtime.
 func TestProviderWithoutWsRegistryHasNoSubscriptions(t *testing.T) {
-	other := strat.NewState()
+	other := engine.NewState()
 	other.SetWsSubJobs(map[string]map[int32]map[*strat.StratJob]bool{
 		core.WsSubTrade: {1: {&strat.StratJob{}: true}},
 	})
@@ -836,7 +838,7 @@ func TestProviderWithoutWsRegistryHasNoSubscriptions(t *testing.T) {
 	if got := wsPairs(provider.wsRegistry(), core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider without a registry saw websocket pairs: %v", got)
 	}
-	bound := &FeederSet{wsSubs: strat.NewState().WsJobs(nil)}
+	bound := &FeederSet{wsSubs: engine.NewState().WsJobs(nil)}
 	if got := bound.wsRegistry().Pairs(core.WsSubTrade); len(got) != 0 {
 		t.Fatalf("provider inherited another runtime's websocket pairs: %v", got)
 	}
@@ -851,7 +853,7 @@ func TestSubWarmPairsUsesStablePairOrder(t *testing.T) {
 			Env: &rtenv.Env{Symbols: catalog},
 		},
 		holders: make(map[int32]IDataFeeder),
-		wsSubs:  strat.NewState().WsJobs(nil),
+		wsSubs:  engine.NewState().WsJobs(nil),
 		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			created = append(created, ins.Symbol)
 			return &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol, warmLog: &warmed}, nil
@@ -882,7 +884,7 @@ func TestProviderSubWarmPairsSerializesWarmups(t *testing.T) {
 			Env: &rtenv.Env{Symbols: catalog},
 		},
 		holders: make(map[int32]IDataFeeder),
-		wsSubs:  strat.NewState().WsJobs(nil),
+		wsSubs:  engine.NewState().WsJobs(nil),
 		newFeeder: func(ins *orm.Instrument, _ []string) (IDataFeeder, *errs.Error) {
 			feeder := &stubDataFeeder{sid: ins.ID, symbol: ins.Symbol}
 			if ins.Symbol == "BTC/USDT" {

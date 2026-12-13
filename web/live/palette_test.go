@@ -3,12 +3,14 @@ package live
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/web/base"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"testing"
+
+	"github.com/banbox/banbot/strat/engine"
+	"github.com/banbox/banbot/web/base"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -101,7 +103,7 @@ func TestPaletteScopedLiteralSearch(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.Core.SetMode(core.ModeLive)
 	deps.Core.SetEnv(core.EnvProd)
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	deps.Symbols = orm.NewCatalogForVenue("test")
 	job := &strat.StratJob{}
 	deps.Strategies.SetJobMap("acc", testJobKey(deps.Symbols, "test", "BTC/USD:USD", "1m"), map[string]*strat.StratJob{"Trend": job, "ignored": nil})
@@ -157,7 +159,7 @@ func TestPaletteScopedLiteralSearch(t *testing.T) {
 
 func TestPaletteLimitAndPrivatePageCapabilities(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	deps.Symbols = orm.NewCatalogForVenue("test")
 	members := make(map[string]*strat.StratJob)
 	for i := paletteLimit + 2; i >= 0; i-- {

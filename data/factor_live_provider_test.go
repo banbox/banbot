@@ -3,6 +3,10 @@ package data_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -14,10 +18,7 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/strat"
-	"path/filepath"
-	"testing"
-	"time"
+	"github.com/banbox/banbot/strat/engine"
 )
 
 type providerFactorOutput struct {
@@ -87,7 +88,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 	}
 	deps := &data.RuntimeDeps{
 		Env:        &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive)), Clock: clock, Symbols: state},
-		Strategies: strat.NewState(), ExchangeName: "fixture", MarketType: "linear"}
+		Strategies: engine.NewState(), ExchangeName: "fixture", MarketType: "linear"}
 	out := &providerFactorOutput{}
 	live, err := runner.NewLive(c, sink, clock.TimeMS, out)
 	if err != nil {

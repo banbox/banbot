@@ -3,10 +3,12 @@ package data
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/web/workspace/fail"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/banbox/banbot/strat/engine"
+	"github.com/banbox/banbot/web/workspace/fail"
 
 	"github.com/banbox/banbot/core"
 	bdata "github.com/banbox/banbot/data"
@@ -184,10 +186,10 @@ func bindDerived(deps *bdata.RuntimeDeps, result *DerivedResult, spec *derive.Sp
 		}
 		jobSymbol = &orm.Instrument{Scope: market.DataVenueID()}
 	}
-	state := strat.NewStateWithEnv(&rtenv.Env{Config: deps.Config, Symbols: symbols, Markets: markets})
+	state := engine.NewStateWithEnv(&rtenv.Env{Config: deps.Config, Symbols: symbols, Markets: markets})
 	// A non-nil inspection effect hook disables symbol creation and loading on cache misses.
 	job := strat.NewInspectionJob(nil, nil, jobSymbol, spec.TimeFrame, "", func(string) {})
-	job.Eng().BindRuntimeState(state, nil, nil)
+	engine.Of(job).BindRuntimeState(state, nil, nil)
 	// Leg resolution is timeframe independent. Expansion validates subscriptions
 	// through a global timeframe cache, so use a fixed interval for catalog binding.
 	bindingSpec := *spec

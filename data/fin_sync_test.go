@@ -3,7 +3,6 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"os"
@@ -13,6 +12,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/series"
 
@@ -364,7 +366,7 @@ func TestFinSchedulerRunsAfterSessionClose(t *testing.T) {
 }
 
 func TestInstallFundamentalsOncePerState(t *testing.T) {
-	state := strat.NewState()
+	state := engine.NewState()
 	InstallFundamentals(&RuntimeDeps{
 		Env:        &rtenv.Env{},
 		Strategies: state, IsolatedSubscriptions: true})
@@ -411,12 +413,12 @@ func TestFinSubsNeedNoDataSource(t *testing.T) {
 		},
 	}
 	job := strat.NewInspectionJob(stgy, nil, ins, "1d", "", nil)
-	subs, err := catalog.CollectRuntimeDataSubs(strat.DataJobs([]*strat.StratJob{job}))
+	subs, err := catalog.CollectRuntimeDataSubs(engine.DataJobs([]*strat.StratJob{job}))
 	if err != nil || len(subs) != 0 {
 		t.Fatalf("runtime data subs = %+v err=%v", subs, err)
 	}
 	runtime := NewSeriesRuntimeWithCatalog(catalog, nil)
-	seriesPlan, err := runtime.Plan(strat.DataJobs([]*strat.StratJob{job}), finTestDate(2024, 1, 1), finTestDate(2024, 2, 1))
+	seriesPlan, err := runtime.Plan(engine.DataJobs([]*strat.StratJob{job}), finTestDate(2024, 1, 1), finTestDate(2024, 2, 1))
 	if err != nil || seriesPlan.HasSubs() {
 		t.Fatalf("series plan: %+v %v", seriesPlan, err)
 	}
@@ -502,7 +504,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 		}
 		conn.Release()
 
-		state := strat.NewState()
+		state := engine.NewState()
 		state.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
 		deps := &RuntimeDeps{
 			Env:        &rtenv.Env{Core: state.Core, Storage: storage},
@@ -537,11 +539,11 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			strat.NewInspectionJob(stgy, nil, blank, "1d", "", nil),
 		}
 		for _, job := range jobs {
-			job.Eng().BindRuntimeState(state, state.Core, nil)
+			engine.Of(job).BindRuntimeState(state, state.Core, nil)
 		}
 		// the batch path of a run start: plan + ensure, as the back-test does before its first bar
 		runtime := NewSeriesRuntime(deps, nil)
-		plan, planErr := runtime.Plan(strat.DataJobs(jobs), finTestDate(2023, 4, 10), finTestDate(2023, 5, 30))
+		plan, planErr := runtime.Plan(engine.DataJobs(jobs), finTestDate(2023, 4, 10), finTestDate(2023, 5, 30))
 		if planErr != nil {
 			t.Fatal(planErr)
 		}
@@ -559,7 +561,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 			for _, job := range jobs {
 				evt := finRealBar(job.Ins, day, false)
 				fields := job.Eng().SetData(evt)
-				job.Eng().SetWarmUp(evt.IsWarmUp)
+				engine.Of(job).SetWarmUp(evt.IsWarmUp)
 				if job.Ins == ins {
 					job.Strat.OnData(job, &strat.DataEvent{DataFields: fields, Role: strat.DataRoleMain, Symbol: evt.Ins})
 				}
@@ -601,7 +603,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 		sid := finRealDBSid()
 		ins := &orm.Instrument{ID: sid, Scope: "XFINT", Symbol: fmt.Sprintf("FS%d", sid)}
 		fake := &finFakeVenue{reports: finFakeReports()}
-		state := strat.NewState()
+		state := engine.NewState()
 		state.Core = core.NewStateWith(core.WithMode(core.ModeLive))
 		deps := &RuntimeDeps{
 			Env:        &rtenv.Env{Core: state.Core, Storage: storage},
@@ -693,7 +695,7 @@ func TestRealDBEnsureFundamentals(t *testing.T) {
 			},
 		}
 		job := strat.NewInspectionJob(stgy, nil, ins2, "1d", "", nil)
-		job.Eng().BindRuntimeState(state, state.Core, nil)
+		engine.Of(job).BindRuntimeState(state, state.Core, nil)
 		calls = fake.callCount()
 		job.Eng().SetData(finRealBar(ins2, finTestDate(2023, 4, 19), true))
 		if fake.callCount() != calls+3 {

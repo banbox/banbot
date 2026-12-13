@@ -3,10 +3,6 @@ package biz
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/sched"
-	"github.com/banbox/banbot/series"
 	"math"
 	"path/filepath"
 	"sort"
@@ -14,6 +10,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/sched"
+	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -55,8 +57,8 @@ type RuntimeDeps struct {
 	// Data is the data-side dependency set the runtime built from the same Env (see DataDeps).
 	Data       *data.RuntimeDeps
 	Market     *marketstate.MarketState
-	Batch      *strat.BatchState
-	Strategies *strat.State
+	Batch      *engine.BatchState
+	Strategies *engine.State
 	Orders     *ormo.OrderState
 	Trading    *TradingState
 	// Accounts is the execution-facing account book owned by the runtime root: the cloned account
@@ -285,7 +287,7 @@ func (t *Trader) RuntimeDependencies() *RuntimeDeps {
 	return t.runtime
 }
 
-func (t *Trader) strategyState() *strat.State {
+func (t *Trader) strategyState() *engine.State {
 	if t == nil || t.runtime == nil {
 		return nil
 	}
@@ -323,18 +325,18 @@ func (t *Trader) openOrders(account string) (map[int64]*ormo.InOutOrder, *deadlo
 	return map[int64]*ormo.InOutOrder{}, &deadlock.Mutex{}
 }
 
-func (t *Trader) BatchState() *strat.BatchState {
+func (t *Trader) BatchState() *engine.BatchState {
 	if t == nil {
 		return nil
 	}
-	if state := (*strat.BatchState)(atomic.LoadPointer(&t.batchState)); state != nil {
+	if state := (*engine.BatchState)(atomic.LoadPointer(&t.batchState)); state != nil {
 		return state
 	}
-	state := strat.NewBatchState()
+	state := engine.NewBatchState()
 	if atomic.CompareAndSwapPointer(&t.batchState, nil, unsafe.Pointer(state)) {
 		return state
 	}
-	return (*strat.BatchState)(atomic.LoadPointer(&t.batchState))
+	return (*engine.BatchState)(atomic.LoadPointer(&t.batchState))
 }
 
 func (t *Trader) coreState() *core.State {
@@ -366,7 +368,7 @@ func (t *Trader) bindJobRuntime(job *strat.StratJob) {
 	if t.runtime.Market != nil {
 		prices = t.runtime.Market.Prices
 	}
-	job.Eng().BindRuntimeMarket(prices, t.runtime.Clock)
+	engine.Of(job).BindRuntimeMarket(prices, t.runtime.Clock)
 }
 
 func (t *Trader) TimeMS() int64 {
@@ -716,7 +718,7 @@ func deliverDataOnlyJob(job *strat.StratJob, evt *orm.DataSeries, exs *orm.Instr
 		return nil
 	}
 	fields := job.Eng().SetData(evt)
-	job.Eng().SetWarmUp(evt.IsWarmUp)
+	engine.Of(job).SetWarmUp(evt.IsWarmUp)
 	job.Eng().DeliverData(role, fields, exs, nil)
 	return fields
 }
@@ -1134,7 +1136,7 @@ func (t *Trader) onAccountDataSeriesSerial(run *accountRun, env *ta.BarEnv, evt 
 		if job.Strat.OnData != nil {
 			fields = job.Eng().SetData(evt)
 		}
-		job.Eng().SetWarmUp(isWarmup)
+		engine.Of(job).SetWarmUp(isWarmup)
 		job.Eng().InitBar(curOrders)
 		if err := t.onAccountDataSeriesJob(odMgr, job, evt, fields, barExpired); err != nil {
 			return err
@@ -1153,7 +1155,7 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 			continue
 		}
 		fields := job.Eng().SetData(evt)
-		job.Eng().SetWarmUp(isWarmup)
+		engine.Of(job).SetWarmUp(isWarmup)
 		job.Eng().DeliverData(strat.DataRoleInfo, fields, evt.Ins, env)
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
 			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, env)
@@ -1231,7 +1233,7 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 		if job.Strat.OnData != nil {
 			fields = job.Eng().SetData(evt)
 		}
-		job.Eng().SetWarmUp(isWarmup)
+		engine.Of(job).SetWarmUp(isWarmup)
 		job.Eng().InitBar(curOrders)
 		if !parallelOnBar {
 			if err := t.onAccountDataSeriesJob(odMgr, job, evt, fields, barExpired); err != nil {
@@ -1260,7 +1262,7 @@ func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, ev
 		}
 		t.bindJobRuntime(job)
 		fields := job.Eng().SetData(evt)
-		job.Eng().SetWarmUp(isWarmup)
+		engine.Of(job).SetWarmUp(isWarmup)
 		job.Eng().DeliverData(strat.DataRoleInfo, fields, evt.Ins, env)
 		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
 			AddBatchJob(t.runtime, t.BatchState(), run.key, evt.TimeFrame, job, env)
@@ -1303,7 +1305,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 			AddBatchJob(t.runtime, t.BatchState(), account, evt.TimeFrame, job, nil)
 		}
 	} else {
-		entryNum := job.Eng().PendingEntryCount()
+		entryNum := engine.Of(job).PendingEntryCount()
 		if t.liveMode() && !isWarmup && entryNum > 0 {
 			t.Logger().Info("skip open orders by bar expired", zap.String("acc", account),
 				zap.String("pair", t.seriesSymbol(evt)), zap.String("tf", evt.TimeFrame),
@@ -1311,7 +1313,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr IOrderMgr, job *strat.StratJob, ev
 			if strategyState := t.strategyState(); strategyState != nil {
 				strategyState.AddAccFailOpens(account, strat.FailOpenBarTooLate, entryNum)
 			}
-			_ = job.Eng().DropEntryRequests()
+			_ = engine.Of(job).DropEntryRequests()
 		}
 	}
 	if !isWarmup {

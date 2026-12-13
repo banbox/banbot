@@ -1,11 +1,13 @@
 package data
 
 import (
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -98,7 +100,7 @@ type adjRec struct {
 type adjRun struct {
 	t       *testing.T
 	deps    *RuntimeDeps
-	state   *strat.State
+	state   *engine.State
 	jobs    map[int32]*strat.StratJob
 	feeders map[int32]*SeriesFeeder
 	recs    map[int32][]adjRec
@@ -111,7 +113,7 @@ type adjRun struct {
 }
 
 func newAdjRun(t *testing.T, live bool) *adjRun {
-	state := strat.NewState()
+	state := engine.NewState()
 	state.BindRuntimeOrders(ormo.NewOrderState())
 	coreState := core.NewStateWith(core.WithMode(core.ModeBy(!live, live)))
 	r := &adjRun{t: t, state: state, jobs: map[int32]*strat.StratJob{}, feeders: map[int32]*SeriesFeeder{},

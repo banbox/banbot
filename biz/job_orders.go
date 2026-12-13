@@ -4,6 +4,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -13,7 +14,7 @@ func ProcessJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrd
 	if job == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "strategy job is required")
 	}
-	if entered, exited, err, bound := job.Eng().ProcessRuntimeOrders(); bound {
+	if entered, exited, err, bound := engine.Of(job).ProcessRuntimeOrders(); bound {
 		return entered, exited, err
 	}
 	return nil, nil, errs.NewMsg(core.ErrBadConfig, "strategy job of account %s is not bound to a runtime order processor", job.Account)

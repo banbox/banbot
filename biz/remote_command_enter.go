@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -45,7 +47,7 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if err != nil {
 		return nil, err
 	}
-	if job.IsWarmUpState() || job.Eng().PairRemovalPending() || s.EntryPauseUntil(cmd.Account) > s.clockMS() {
+	if job.IsWarmUpState() || engine.Of(job).PairRemovalPending() || s.EntryPauseUntil(cmd.Account) > s.clockMS() {
 		state.mu.Unlock()
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task or account is paused or not ready for entry")
 	}

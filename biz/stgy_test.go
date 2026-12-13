@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/exg"
@@ -78,7 +80,7 @@ func TestStratRun(t *testing.T) {
 		"ARPA/USDT:USDT", "SOL/USDT:USDT", "1000XEC/USDT:USDT", "DOGE/USDT:USDT", "MANA/USDT:USDT",
 		"SAND/USDT:USDT", "BLUR/USDT:USDT", "1000LUNC/USDT:USDT", "BCH/USDT:USDT", "ID/USDT:USDT",
 		"SFP/USDT:USDT", "WAVES/USDT:USDT", "CHZ/USDT:USDT", "MASK/USDT:USDT", "BNB/USDT:USDT"}
-	stagy := strat.NewState().NewStrategy(&config.RunPolicyConfig{Name: "hammer"})
+	stagy := engine.NewState().NewStrategy(&config.RunPolicyConfig{Name: "hammer"})
 	if stagy == nil {
 		panic("load strategy fail")
 	}

@@ -2,11 +2,13 @@ package biz
 
 import (
 	"context"
+	"math"
+	"testing"
+
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
-	"math"
-	"testing"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -119,8 +121,8 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exgMock, banexg.MarketLinear)},
 
 		Market:     market,
-		Batch:      strat.NewBatchState(),
-		Strategies: strat.NewState(),
+		Batch:      engine.NewBatchState(),
+		Strategies: engine.NewState(),
 		Orders:     ormo.NewOrderState(),
 		Trading:    NewTradingState(),
 
@@ -166,8 +168,8 @@ func setupTSCapsBacktest(t *testing.T, symbol string, initPrice float64) (*SimBr
 		ExgStopLoss:   true,
 		ExgTakeProfit: true,
 	}
-	job.Eng().BindRuntimeState(deps.Strategies, coreState, clock)
-	job.Eng().BindRuntimeMarket(deps.Market.Prices, clock)
+	engine.Of(job).BindRuntimeState(deps.Strategies, coreState, clock)
+	engine.Of(job).BindRuntimeMarket(deps.Market.Prices, clock)
 	return mgr, exs, job
 }
 
@@ -564,7 +566,7 @@ func TestSharedOrderMgrStopLimitAndOCOGroup(t *testing.T) {
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols},
 
-		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Strategies: strat.NewState(),
+		Orders: ormo.NewOrderState(), Trading: NewTradingState(), Strategies: engine.NewState(),
 		DefaultAccount: "default", ExecBinding: SharedExec(borrow, nil),
 	}
 	deps.Orders.SetTask("default", &ormo.BotTask{ID: 1})

@@ -155,53 +155,41 @@ func (s *StratJob) Data(sub *DataSub) *DataFields {
 }
 
 func (s *StratJob) effectiveSymbols() *orm.Catalog {
-	if s == nil {
-		return nil
+	if c := s.rtSymbols(); c != nil {
+		return c
 	}
-	if s.rtSymbols() != nil {
-		return s.rtSymbols()
-	}
-	if s.jobState() != nil {
-		return s.jobState().Symbols
+	if h := s.host(); h != nil {
+		return h.SymbolCatalog()
 	}
 	return nil
 }
 
 func (s *StratJob) effectiveExchange() banexg.BanExchange {
-	if s == nil {
+	if s == nil || s.rt == nil {
 		return nil
 	}
-	if s.rt != nil && s.rt.exchange != nil {
-		return s.rt.exchange
+	if s.rt.Exchange != nil {
+		return s.rt.Exchange
 	}
-	if s.jobState() != nil {
-		if exchange := s.jobState().exchangeOf(s.Ins); exchange != nil {
-			return exchange
-		}
-		return nil
+	if s.rt.Host != nil {
+		return s.rt.Host.Exchange(s.Ins)
 	}
 	return nil
 }
 
 func (s *StratJob) effectiveConfig() *config.Config {
-	if s == nil {
-		return nil
-	}
-	if s.jobState() != nil {
-		return s.jobState().ConfigView()
+	if h := s.host(); h != nil {
+		return h.ConfigView()
 	}
 	return nil
 }
 
 func (s *StratJob) effectiveCore() *core.State {
-	if s == nil {
-		return nil
+	if c := s.rtCore(); c != nil {
+		return c
 	}
-	if s.rtCore() != nil {
-		return s.rtCore()
-	}
-	if s.jobState() != nil {
-		return s.jobState().Core
+	if h := s.host(); h != nil {
+		return h.CoreState()
 	}
 	return nil
 }

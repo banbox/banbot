@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,12 +11,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
 	"github.com/gofiber/fiber/v2"
 )
@@ -119,7 +120,7 @@ func TestAPIHandlersUseOwnedRuntimeState(t *testing.T) {
 
 func TestAPIHandlersStrategyVersionsAreSnapshot(t *testing.T) {
 	deps := testHandlerDeps(t)
-	deps.Strategies = strat.NewState()
+	deps.Strategies = engine.NewState()
 	deps.Strategies.SetVersion("owned", 1)
 	handler := newAPIHandlers(deps)
 

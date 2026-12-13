@@ -1,14 +1,15 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/strat"
 )
 
 // The embedded execution account (live, dry-run) receives the ex-date events of the data layer through the same
@@ -45,7 +46,7 @@ func TestSharedOrderMgrObservesExDateEvents(t *testing.T) {
 	}
 	m := &SharedOrderMgr{deps: &RuntimeDeps{
 		Env:        &rtenv.Env{Symbols: symbols},
-		Strategies: strat.NewState()}}
+		Strategies: engine.NewState()}}
 	m.settleOnce.Do(func() {})
 	m.settle = host
 	m.deps.Strategies.AddAdjEventSub(m.observeAdjEvent)

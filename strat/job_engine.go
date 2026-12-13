@@ -1,8 +1,15 @@
 package strat
 
-// JobEngine is the engine-facing method set of a StratJob: order-processing locks, queue draining, bar
-// delivery, runtime binding and registry hooks. Strategy code never calls it; biz, runtime and opt reach it
-// through StratJob.Eng. Keeping these methods off StratJob leaves the type with the strategy-author API only.
+import (
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banexg"
+	ta "github.com/banbox/banta"
+)
+
+// JobEngine is the engine-facing kernel of a StratJob: the per-bar steps that read the job's unexported state (data
+// hub, fundamentals views, event tracker, reusable event). Strategy code never calls it; strat/engine drives it
+// through StratJob.Eng. The registries, execution bookkeeping, rotation and batch handling live in strat/engine.
 type JobEngine struct{ job *StratJob }
 
 // Eng returns the engine-facing view of the job.
@@ -10,3 +17,175 @@ func (s *StratJob) Eng() JobEngine { return JobEngine{s} }
 
 // Job returns the underlying job.
 func (e JobEngine) Job() *StratJob { return e.job }
+
+// DrainOrderRequests atomically takes the pending entry and exit requests.
+func (e JobEngine) DrainOrderRequests() ([]*EnterReq, []*ExitReq) {
+	s := e.job
+	if s == nil {
+		return nil, nil
+	}
+	state := s.executionState()
+	state.Mu.Lock()
+	enters, exits := s.Entrys, s.Exits
+	s.Entrys, s.Exits = nil, nil
+	state.Mu.Unlock()
+	return enters, exits
+}
+
+// HoldRollEntry holds an entry built by RollEntryRequest like RollEntry does, unless the job already holds one
+// with the same command identity.
+func (e JobEngine) HoldRollEntry(req *EnterReq) {
+	s := e.job
+	if s == nil || req == nil {
+		return
+	}
+	state := s.executionState()
+	state.Mu.Lock()
+	defer state.Mu.Unlock()
+	for _, held := range state.RollHeld {
+		if held.CommandID != "" && held.CommandID == req.CommandID {
+			return
+		}
+	}
+	state.RollHeld = append(state.RollHeld, req)
+}
+
+// WantsEvents reports whether the strategy has an OnEvent callback.
+func (e JobEngine) WantsEvents() bool { return e.job.wantsEvents() }
+
+// QueueEvent keeps an event produced outside the bar callbacks until the job's next delivery point.
+func (e JobEngine) QueueEvent(evt *Event) { e.job.queueEvent(evt) }
+
+// ExecutionSnapshot is a coherent, short-lived view of a job's mutable
+// execution state. The order pointers are borrowed; the slices themselves are
+// copied so callers can inspect them after the job advances to the next bar.
+type ExecutionSnapshot struct {
+	IsWarmUp           bool
+	MaxOpenLong        int
+	MaxOpenShort       int
+	LongOrders         []*ormo.InOutOrder
+	ShortOrders        []*ormo.InOutOrder
+	EnteredNum         int
+	OrderNum           int
+	Entrys             []*EnterReq
+	Exits              []*ExitReq
+	PairRemovalPending bool
+}
+
+// ExecutionSnapshot returns a coherent copy of the job's mutable execution
+// state. Returned order/request slices are independent from the job slice
+// headers, while their elements remain owned by the order manager/strategy.
+func (e JobEngine) ExecutionSnapshot() ExecutionSnapshot {
+	s := e.job
+	if s == nil {
+		return ExecutionSnapshot{}
+	}
+	state := s.executionState()
+	state.Mu.Lock()
+	snapshot := ExecutionSnapshot{
+		IsWarmUp:           s.IsWarmUp,
+		MaxOpenLong:        s.MaxOpenLong,
+		MaxOpenShort:       s.MaxOpenShort,
+		LongOrders:         append([]*ormo.InOutOrder(nil), s.LongOrders...),
+		ShortOrders:        append([]*ormo.InOutOrder(nil), s.ShortOrders...),
+		EnteredNum:         s.EnteredNum,
+		OrderNum:           s.OrderNum,
+		Entrys:             append([]*EnterReq(nil), s.Entrys...),
+		Exits:              append([]*ExitReq(nil), s.Exits...),
+		PairRemovalPending: state.PairRemovalPending,
+	}
+	state.Mu.Unlock()
+	return snapshot
+}
+
+// DeliverAdjEvent hands a data-layer adjustment event to the job (see State.ApplyAdjEvent).
+func (e JobEngine) DeliverAdjEvent(adj *orm.AdjEvent) { e.job.deliverAdjEvent(adj) }
+
+// InitDataHub gives the job its data hub, sized for the job's strategy and runtime.
+func (e JobEngine) InitDataHub() { e.job.DataHub = newJobDataHub(e.job) }
+
+// RaiseDataHubCache raises the hub's cache floor to what the job's strategy and runtime need.
+func (e JobEngine) RaiseDataHubCache() {
+	if s := e.job; s.DataHub != nil {
+		s.DataHub.raiseMinCache(s.defaultDataHubLimit())
+	}
+}
+
+// ReplaceDerived replaces the derived streams of the job by those of subs (none clears them) and reports whether
+// the job has any.
+func (e JobEngine) ReplaceDerived(subs []*DataSub) bool {
+	var derived *derivedJobSubs
+	for _, sub := range subs {
+		if bound, ok := sub.Derived.(*DerivedSubscription); ok {
+			if derived == nil {
+				derived = &derivedJobSubs{make(map[string]*DerivedSubscription), make(map[string]bool)}
+			}
+			derived.byDeclaration[bound.declarationID] = bound
+		}
+	}
+	if derived != nil {
+		for _, sub := range subs {
+			if sub.Hidden {
+				derived.hidden[sub.Key().String()] = true
+			}
+		}
+	}
+	e.job.derivedSubs.Store(derived)
+	return derived != nil
+}
+
+// CurrentPrice is the last price of the job's instrument on a side (core order side, "" = the last trade), 0 when
+// the runtime has no price.
+func (e JobEngine) CurrentPrice(side string) float64 { return e.job.currentPrice(side) }
+
+// EnqueueEntry and EnqueueExit queue a request exactly like OpenOrder / CloseOrders do after their admission checks.
+func (e JobEngine) EnqueueEntry(req *EnterReq) bool { return e.job.enqueueEntry(req) }
+func (e JobEngine) EnqueueExit(req *ExitReq) bool   { return e.job.enqueueExit(req) }
+
+// AdvanceFin moves the job's fundamentals views to time tMS (see SetData).
+func (e JobEngine) AdvanceFin(tMS int64, warmUp bool) { e.job.advanceFin(tMS, warmUp) }
+
+// FinViews is the number of fundamentals views the job bound (0 for a job without any); FinUnbound reports whether
+// the job shares the empty state of jobs without fundamentals.
+func (e JobEngine) FinViews() int {
+	if e.job.fin == nil {
+		return 0
+	}
+	return len(e.job.fin.views)
+}
+func (e JobEngine) FinUnbound() bool { return e.job.fin == finNone }
+func (e JobEngine) FinBound() bool   { return e.job.fin != nil }
+
+// Flags reports the fast-path flags settled by the first SetData: whether the job is bound and has OnEvent.
+func (e JobEngine) Flags() (bound, events bool) {
+	f := e.job.flags.Load()
+	return f&jobFlagBound != 0, f&jobFlagEvents != 0
+}
+
+// Inspecting reports whether the job is an inert startup-inspection job.
+func (e JobEngine) Inspecting() bool { return e.job.inspect != nil }
+
+// QueuedEvents is the number of events waiting for the job's next delivery point.
+func (e JobEngine) QueuedEvents() int {
+	e.job.ev.mu.Lock()
+	defer e.job.ev.mu.Unlock()
+	return len(e.job.ev.queue)
+}
+
+// ResetFacts drops the cached rule view of the job.
+func (e JobEngine) ResetFacts() { e.job.facts = jobFacts{} }
+
+// EffectiveExchange and EffectiveSymbols are the exchange and catalog the job resolves through, with the
+// host's fallbacks applied.
+func (e JobEngine) EffectiveExchange() banexg.BanExchange { return e.job.effectiveExchange() }
+func (e JobEngine) EffectiveSymbols() *orm.Catalog        { return e.job.effectiveSymbols() }
+
+// ResolveRef resolves a reference symbol the way RefKlineSub does (ensure creates a missing instrument).
+func (e JobEngine) ResolveRef(symbol string, ensure bool) *orm.Instrument {
+	return e.job.resolveRefExSymbol(symbol, ensure)
+}
+
+// NewEvent resets and returns the job's reusable OnData payload.
+func (e JobEngine) NewEvent(role DataRole, fields *DataFields, ins *orm.Instrument, env *ta.BarEnv) *DataEvent {
+	return e.job.event(role, fields, ins, env)
+}

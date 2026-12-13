@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -98,8 +100,8 @@ func (f *hubTakeoverFixture) robot(t *testing.T, takeover, strategy string) (*Ru
 			Name: strategy,
 		},
 	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC"}, TimeFrame: "ws", Account: "default", CloseLong: true, CloseShort: true}
-	job.Eng().BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
-	job.Eng().BindRuntimeMarket(rt.Market.Prices, rt.Clock)
+	engine.Of(job).BindRuntimeState(rt.Strategies, rt.Core, rt.Clock)
+	engine.Of(job).BindRuntimeMarket(rt.Market.Prices, rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{job}); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +113,7 @@ func TestHubTakeoverRendersAdoptedLotSurvivesRestartAndCloses(t *testing.T) {
 	ctx := context.Background()
 	fills := f.owner.adapter.Metrics().Fills
 	_, manager, job := f.robot(t, "legacy", "legacy")
-	orders := job.Eng().ExecutionSnapshot().LongOrders
+	orders := engine.Of(job).ExecutionSnapshot().LongOrders
 	if len(orders) != 1 || orders[0].Enter.Filled != .3 || orders[0].EnterTag != core.EnterTagThird || orders[0].Enter.Average != 100 || orders[0].EnterAt != 101 || orders[0].Strategy != "legacy" || orders[0].Timeframe != "ws" || orders[0].Status != ormo.InOutStatusFullEnter {
 		t.Fatalf("adopted lot not rendered as a strategy order: %+v", orders)
 	}
@@ -127,7 +129,7 @@ func TestHubTakeoverRendersAdoptedLotSurvivesRestartAndCloses(t *testing.T) {
 		t.Fatal(e)
 	}
 	rt, manager, job := f.robot(t, "legacy", "legacy")
-	orders = job.Eng().ExecutionSnapshot().LongOrders
+	orders = engine.Of(job).ExecutionSnapshot().LongOrders
 	if len(orders) != 1 || orders[0].ID != id || orders[0].Enter.Filled != .3 || f.owner.adapter.Metrics().Fills != fills {
 		t.Fatalf("restart changed the adopted order or sent again: %+v", orders)
 	}
@@ -146,7 +148,7 @@ func TestHubTakeoverRendersAdoptedLotSurvivesRestartAndCloses(t *testing.T) {
 	if od == nil || od.Status != ormo.InOutStatusFullExit || od.ExitTag != "adopted-close" || od.Exit == nil || od.Exit.Filled != .3 || od.EnterTag != core.EnterTagThird {
 		t.Fatalf("closed adopted order: %+v", od)
 	}
-	if len(job.Eng().ExecutionSnapshot().LongOrders) != 0 {
+	if len(engine.Of(job).ExecutionSnapshot().LongOrders) != 0 {
 		t.Fatal("closed adopted order still open on the job")
 	}
 	sess, conn, connErr := rt.Orders.Conn(false)
@@ -163,7 +165,7 @@ func TestHubTakeoverRendersAdoptedLotSurvivesRestartAndCloses(t *testing.T) {
 		t.Fatal(e)
 	}
 	_, _, job = f.robot(t, "legacy", "legacy")
-	if len(job.Eng().ExecutionSnapshot().LongOrders) != 0 {
+	if len(engine.Of(job).ExecutionSnapshot().LongOrders) != 0 {
 		t.Fatal("flat adopted lot re-rendered after restart")
 	}
 }
@@ -182,7 +184,7 @@ func TestHubTakeoverIgnoredByRobotWithOtherStrategy(t *testing.T) {
 	f := newHubTakeoverFixture(t)
 	// Not configured: default projection requests stay unchanged.
 	_, manager, job := f.robot(t, "", "legacy")
-	if orders := job.Eng().ExecutionSnapshot().LongOrders; len(orders) != 0 {
+	if orders := engine.Of(job).ExecutionSnapshot().LongOrders; len(orders) != 0 {
 		t.Fatalf("robot without take_over_strat rendered an adopted lot: %+v", orders)
 	}
 	// Configured for a strategy this robot does not declare.
@@ -190,7 +192,7 @@ func TestHubTakeoverIgnoredByRobotWithOtherStrategy(t *testing.T) {
 		t.Fatal(e)
 	}
 	_, _, job = f.robot(t, "other", "legacy")
-	if orders := job.Eng().ExecutionSnapshot().LongOrders; len(orders) != 0 {
+	if orders := engine.Of(job).ExecutionSnapshot().LongOrders; len(orders) != 0 {
 		t.Fatalf("robot with a foreign take_over_strat rendered an adopted lot: %+v", orders)
 	}
 }

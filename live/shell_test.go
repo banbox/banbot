@@ -2,11 +2,13 @@ package live
 
 import (
 	"context"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banexg/errs"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
+	"github.com/banbox/banexg/errs"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -17,7 +19,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	runtimepkg "github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
 
@@ -45,10 +46,10 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Market = marketstate.NewMarketState()
 	}
 	if deps.Batch == nil {
-		deps.Batch = strat.NewBatchState()
+		deps.Batch = engine.NewBatchState()
 	}
 	if deps.Strategies == nil {
-		deps.Strategies = strat.NewState()
+		deps.Strategies = engine.NewState()
 	}
 	if deps.Orders == nil {
 		deps.Orders = ormo.NewOrderState()
