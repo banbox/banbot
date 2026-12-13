@@ -1,8 +1,6 @@
 package data
 
 import (
-	"context"
-
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
@@ -34,7 +32,7 @@ func EnrichStoredKlineFieldsWithRuntimeDepsAndReader(deps *RuntimeDeps, exs *orm
 			if symbols != nil {
 				sess = sess.WithSeriesCatalog(symbols)
 			}
-			return sess.Read(context.Background(), orm.ReadRequest{Ins: exs, TimeFrame: tf, Fields: fields, StartMS: startMS, EndMS: endMS, Limit: 0, WithUnfinished: false})
+			return sess.Read(deps.Context(), orm.ReadRequest{Ins: exs, TimeFrame: tf, Fields: fields, StartMS: startMS, EndMS: endMS, Limit: 0, WithUnfinished: false})
 		}
 	}
 	return enrichStoredKlineFields(strategies, symbols, exs, tf, rows, reader, extraFields...)

@@ -234,7 +234,7 @@ func (h *Access) postStratCall(c *fiber.Ctx) error {
 				for _, job := range jobMap {
 					_, _, err := odMgr.ProcessOrders(job)
 					if err != nil {
-						log.Error("process orders fail", zap.String("acc", acc), zap.Error(err))
+						log.Error("process orders fail", zap.String("account", acc), zap.Error(err))
 						return err
 					}
 				}

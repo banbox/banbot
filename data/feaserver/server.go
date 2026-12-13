@@ -145,9 +145,6 @@ func (s *DataServer) Serve(ctx context.Context) *errs.Error {
 	s.listener, s.server = lis, server
 	s.lifecycle.Unlock()
 	s.logger.Info("data server ready", zap.String("address", lis.Addr().String()))
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	go func() {
 		select {
 		case <-ctx.Done():

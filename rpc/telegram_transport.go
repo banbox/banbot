@@ -139,7 +139,7 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 			err := ioClient.RunForever()
 			if err != nil {
 				log.Warn("read client fail", zap.String("remote", ioClient.GetRemote()),
-					zap.String("err", err.Message()))
+					zap.String("error", err.Message()))
 			}
 		}()
 	}

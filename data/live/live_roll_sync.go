@@ -73,7 +73,7 @@ func syncRoute(deps *data.RuntimeDeps, route *contRoute, nowMS int64) {
 	}
 	res, syncErr := syncRollTable(ctx, deps, sess, cont, rule)
 	if syncErr != nil {
-		deps.Logger().Warn("roll sync fail", zap.String("pair", cont.Symbol), zap.String("err", syncErr.Short()))
+		deps.Logger().Warn("roll sync fail", zap.String("pair", cont.Symbol), zap.String("error", syncErr.Short()))
 		return
 	}
 	route.syncedDay = day.Date

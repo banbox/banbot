@@ -207,7 +207,7 @@ func TestInitializeExplicitExchangeMissingCredsIsDebug(t *testing.T) {
 		t.Fatalf("default brackets not initialized, init=%d", stub.initCalls)
 	}
 	text := output.String()
-	if !strings.Contains(text, "debug") || strings.Contains(text, "warn") || strings.Contains(text, "error") {
+	if !strings.Contains(text, "debug") || strings.Contains(text, "warn") || strings.Contains(text, "\terror\t") {
 		t.Fatalf("missing creds should log at debug level only: %s", text)
 	}
 }
