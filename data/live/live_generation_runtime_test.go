@@ -140,7 +140,7 @@ func TestLiveKlineGenerationUpdateKeepsFixedLegacyWarmupAndRevisions(t *testing.
 					live++
 				}
 			}
-			if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
+			if err := rt.BindFactorTSJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 				t.Fatal(err)
 			}
 			harness, provider := datalive.NewFactorLiveGenerationHarness(rt.DataDeps())
@@ -287,7 +287,7 @@ func TestLiveKlineGenerationLegacyOnlyStreamRejectsStaleRawRevision(t *testing.T
 	sub := &series.DataSub{Source: "kline", TimeFrame: "1m", Ins: symbol, Fields: []string{"close"}}
 	job.Strat.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{sub} }
 	job.Strat.OnData = func(*strat.StratJob, *strat.DataEvent) { live++ }
-	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
+	if err := rt.BindFactorTSJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
 	h, p := datalive.NewFactorLiveGenerationHarness(rt.DataDeps())

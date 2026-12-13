@@ -57,7 +57,7 @@ func TestTimeSeriesManagedGenerationWarmupFillEnvironmentEndAndJoin(t *testing.T
 			entered = append(entered, orders...)
 		}
 	}
-	if err := rt.BindFactorLegacyJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
+	if err := rt.BindFactorTSJobs([]*strat.StratJob{job}, []*series.DataSub{sub}); err != nil {
 		t.Fatal(err)
 	}
 	harness, provider := datalive.NewFactorLiveGenerationHarness(rt.DataDeps())

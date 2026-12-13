@@ -150,7 +150,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 
 熔断状态（含跳闸时间与原因）在拒绝触发订单之前写入账户存储，进程重启、崩溃重启或部署后账户仍处于熔断，`restored: true` 标出它来自上一个进程；存储读不出来时账户启动失败，不会默认可发送。只有显式重置才恢复发送：管理员调用 `POST /api/bot/order_halt`（请求体 `{"action":"reset"}`，`GET /api/bot/order_halt` 读取状态），Hub 账户用 Hub 协议的 `/v1/reset-order-halt`（`HubClient.ResetOrderHalt`）；重置先写存储、再恢复发送，并记入远程审计（`order_halt`/`reset`）。限流退避（`throttle_*`）与发送窗口计数不落盘：退避只是一次提交内至多 `throttle_total_ms` 的等待，场所未创建订单，重启后订单要么仍是 Prepared（以全新预算重发）、要么已是 Sending/Unknown（永不重发，按 client order id 对账）；窗口只统计最近 `window_secs` 的发送，熔断状态本身已落盘。内存账户（模拟、无存储路径）的熔断只在进程内有效。
 
-配置键 `order_guard`（均可省略，取默认值）：`max_orders`（窗口内最大下单数，默认 300，负数关闭）、`window_secs`（60）、`throttle_attempts`（4）、`throttle_base_ms`（250）、`throttle_cap_ms`（4000）、`throttle_total_ms`（10000）、`protection_retry_secs`（60）、`protection_attempts`（3）、`unknown_deadline_secs`（900）。遗留发送器（`legacy_sender.go`）不重试（`retry=0`），也不在速率保护之内。
+配置键 `order_guard`（均可省略，取默认值）：`max_orders`（窗口内最大下单数，默认 300，负数关闭）、`window_secs`（60）、`throttle_attempts`（4）、`throttle_base_ms`（250）、`throttle_cap_ms`（4000）、`throttle_total_ms`（10000）、`protection_retry_secs`（60）、`protection_attempts`（3）、`unknown_deadline_secs`（900）。遗留发送器（`fenced_sender.go`）不重试（`retry=0`），也不在速率保护之内。
 
 ## 实盘能力支持矩阵
 
