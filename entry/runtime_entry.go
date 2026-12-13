@@ -43,6 +43,7 @@ type explicitEntrySession struct {
 	cancel      context.CancelFunc
 	storage     *ormStorage.Storage
 	netDisable  bool
+	noLifecycle bool
 	cpuProfile  bool
 	memProfile  bool
 	logOptions  config.LogOptions
@@ -140,6 +141,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, p Process, 
 		cancel:      cancel,
 		storage:     storage,
 		netDisable:  p.NetOff,
+		noLifecycle: p.NoLifecycle,
 		cpuProfile:  p.CPUProfile,
 		memProfile:  p.MemProfile,
 		logOptions:  logOptions,
@@ -560,7 +562,7 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 		outPath = allocatedPath
 		allocatedOutput = true
 	}
-	orderLifecycle := orderLifecycleEnabled(opts)
+	orderLifecycle := opts.OrderLifecycle
 	keepOutput := !allocatedOutput
 	defer func() {
 		if allocatedOutput && !keepOutput {
@@ -797,7 +799,6 @@ func RunOptimization(p Process, o opt.Options, run func(*opt.Options, *config.Sp
 	defer session.close()
 	o.In = snapshot.ParsePath(o.In)
 	o.Out = snapshot.ParsePath(o.Out)
-	resolveOptimizeEnv(&o)
 	if err := session.commandLauncher(CommandOptimize).StartProfiles(); err != nil {
 		return err
 	}

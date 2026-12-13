@@ -191,7 +191,7 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 // runTimeSeriesExecutionAccount runs one embedded time-series account owner: plan (validation), assemble
 // (adapter, bridge, runtime options), launch, run.
 func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, startup live.ShellStartupFunc) (result error) {
-	journal := openRobotLifecycle(snapshot, binding.Account)
+	journal := s.openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	plan, err := s.planTimeSeriesExecution(ctx, snapshot, c, &binding)
 	if err != nil {

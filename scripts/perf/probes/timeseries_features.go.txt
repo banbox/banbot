@@ -16,7 +16,7 @@ func perfRunTimeSeriesFeatures(t *testing.T) {
 	var closeSignals func(bool)
 	var lifecycle *backtestLifecycle
 	start := func(trader biz.Trader) {
-		bt := &BackTest{BackTestLite: &BackTestLite{Trader: trader, BTResult: &BTResult{OutDir: dir}}, OrderLifecycle: os.Getenv("BANBOT_BT_ORDER_LIFECYCLE") == "1"}
+		bt := &BackTest{BackTestLite: &BackTestLite{Trader: trader, BTResult: &BTResult{OutDir: dir}}, OrderLifecycle: os.Getenv("PERF_ORDER_LIFECYCLE") == "1"}
 		lifecycle = bt.startOrderLifecycle()
 		biz.InitOdSubsWithRuntimeDeps(trader.RuntimeDependencies())
 		closeSignals = bt.startSignalLog()

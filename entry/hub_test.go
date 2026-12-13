@@ -93,7 +93,7 @@ func TestHubProductionRequiresSharedLeaseDomainBeforeSDKCreation(t *testing.T) {
 	c.PaperCash = dnum.Zero
 	c.Credential = &config.AccountConfig{Venue: "example", Prod: &config.ApiSecretConfig{APIKey: "request-key", APISecret: "request-secret"}}
 	r.Configuration, _ = json.Marshal(c)
-	_, err := newHubAccountFactory(t.TempDir(), "", true)(context.Background(), r)
+	_, err := newHubAccountFactory(t.TempDir(), "", true, false)(context.Background(), r)
 	if err == nil || !strings.Contains(err.Error(), "sender lease directory") || strings.Contains(err.Error(), "request-secret") {
 		t.Fatalf("missing cutover fence before SDK construction: %v", err)
 	}
