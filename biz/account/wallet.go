@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -65,7 +65,7 @@ type VenueBalances struct {
 	fx              *ledgerFX
 	base            string
 	runtimeSymbols  *orm.Catalog
-	RuntimeMarkets  *exg.Markets
+	RuntimeMarkets  *exgmarket.Markets
 	runtimeContract bool
 	RuntimeCore     *core.State
 	runtimeDash     *dashboardpkg.Hub
@@ -114,7 +114,7 @@ func (w *VenueBalances) nowMS() int64 {
 // dashboard it publishes balance changes to. The runtime builds it (see bindWalletOf).
 type WalletEnv struct {
 	Symbols  *orm.Catalog
-	Markets  *exg.Markets
+	Markets  *exgmarket.Markets
 	Contract bool // the account's wallet follows the contract model (see accountTradesContracts)
 	Core     *core.State
 	Dash     *dashboardpkg.Hub
@@ -191,7 +191,7 @@ func (w *VenueBalances) logLedger(msg string, fields ...any) {
 	for i := 0; i+1 < len(fields); i += 2 {
 		zf = append(zf, zap.Any(fmt.Sprint(fields[i]), fields[i+1]))
 	}
-	w.RuntimeCore.Log().Warn(msg, append(zf, zap.String("account", w.Account))...)
+	w.RuntimeCore.Log().Warn(msg, append(zf, zap.String("acc", w.Account))...)
 }
 
 func (w *VenueBalances) EnvReal() bool {
@@ -467,7 +467,7 @@ func (w *VenueBalances) Equity() (float64, bool) {
 func (w *VenueBalances) warnUnpriced(currency string) {
 	if _, loaded := w.skipWarned.LoadOrStore(currency, struct{}{}); !loaded && w.RuntimeCore != nil {
 		w.RuntimeCore.Log().Warn("wallet currency has no conversion rate to the base currency and is not valued (add the pair's data or fx_rates)",
-			zap.String("account", w.Account), zap.String("currency", currency), zap.String("base", w.base))
+			zap.String("acc", w.Account), zap.String("currency", currency), zap.String("base", w.base))
 	}
 }
 
@@ -876,6 +876,6 @@ func (w *VenueBalances) RefreshIfStaleWith(exchange banexg.BanExchange, maxAgeMS
 	if _, err := w.syncBalancesLocked(exchange); err != nil {
 		return err
 	}
-	log.Info("refreshed stale wallet balances", zap.String("account", w.Account))
+	log.Info("refreshed stale wallet balances", zap.String("acc", w.Account))
 	return nil
 }

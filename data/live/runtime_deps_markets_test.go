@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -37,7 +37,7 @@ func testVenue(id, marketType string) *marketTestVenue {
 }
 
 // testMarketCatalog returns a catalog that holds the instruments and is bound to the markets.
-func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *orm.Catalog {
+func testMarketCatalog(markets *exgmarket.Markets, instruments ...*orm.Instrument) *orm.Catalog {
 	symbols := orm.NewCatalog()
 	if len(instruments) > 0 {
 		if err := symbols.SetInstruments(instruments); err != nil {
@@ -50,7 +50,7 @@ func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *or
 
 type twoMarketFixture struct {
 	alpha, beta                *marketTestVenue
-	markets                    *exg.Markets
+	markets                    *exgmarket.Markets
 	symbols                    *orm.Catalog
 	deps                       *data.RuntimeDeps
 	alphaIns, betaIns, outside *orm.Instrument
@@ -67,7 +67,7 @@ func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 		betaIns:  &orm.Instrument{ID: 2, Scope: "beta", Kind: orm.KindPerp, Symbol: "BBB/USDT:USDT", Base: "BBB", Quote: "USDT", Settle: "USDT"},
 		outside:  &orm.Instrument{ID: 3, Scope: "gamma", Kind: orm.KindSpot, Symbol: "CCC/USDT", Base: "CCC", Quote: "USDT"},
 	}
-	f.markets = exg.MarketsOf(f.alpha, f.beta)
+	f.markets = exgmarket.MarketsOf(f.alpha, f.beta)
 	f.symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
 	f.alphaIns, f.betaIns, f.outside = f.symbols.BySID(1), f.symbols.BySID(2), f.symbols.BySID(3)
 	f.deps = (&data.RuntimeDeps{

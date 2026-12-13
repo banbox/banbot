@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -352,7 +352,7 @@ func contractOf(market *banexg.Market) Contract {
 
 // fromVenue asks the data venue for the contracts listed now (live and dry-run).
 func (p *futureProducer) fromVenue(deps *FilterContext, product string) ([]Contract, string, *errs.Error) {
-	fetcher, err := exg.Require[banexg.ContractChainFetcher](deps.Exchange)
+	fetcher, err := exgvenue.Require[banexg.ContractChainFetcher](deps.Exchange)
 	if err != nil {
 		return nil, "", errs.NewMsg(err.Code, "market %s: a futures universe needs a data venue with a contract chain: %s",
 			deps.Market.Label, err.Message())

@@ -266,7 +266,7 @@ func (s *StratJob) OpenOrder(req *EnterReq) *errs.Error {
 		s.observeOrderRequest(req, nil, nil, err.Short())
 	}
 	if err != nil && q != nil {
-		fields := append(q.GetZapFields(s), zap.String("error", err.Short()))
+		fields := append(q.GetZapFields(s), zap.String("err", err.Short()))
 		s.rtCore().Log().Warn("OpenOrder fail", fields...)
 	}
 	return err
@@ -638,7 +638,7 @@ func (s *StratJob) CloseOrders(req *ExitReq) *errs.Error {
 		s.observeOrderRequest(nil, req, nil, err.Short())
 	}
 	if err != nil && q != nil {
-		fields := append(q.GetZapFields(s), zap.String("error", err.Short()))
+		fields := append(q.GetZapFields(s), zap.String("err", err.Short()))
 		s.rtCore().Log().Warn("CloseOrders fail", fields...)
 	}
 	return err

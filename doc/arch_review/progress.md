@@ -205,8 +205,9 @@
 | W8-FACTORPKG | factor/runner 拆 input/account/strategies(statarb)；顶层 factor 拆 core/panel/inputs/portfolio/store；赛道字典迁数据层 | FAC-4(续), FAC-10 | 进行中 | |
 | W8-SCRIPT | JS 策略热路径：预编译 goja Callable、复用 Runtime、每 bar 不建 map；JS vs 原生 DualMA 基准与倍数门禁；script 引擎整理 | FND-11(续) | 已合并 | refactor/w8-script bd37c0d4..；JS DualMA 9.2→2.3µs/bar、分配 180→41，JS/原生比约 15×→4×；`TestJSDualMAOverheadBound`（比值≤6×、分配≤65，交替成对取最小比值抗负载）；`ctx.ta` 参数错误改为可捕获 TypeError |
 | W8-BOUNDARY | biz↔execution 边界收敛为能力接口（biz 不再直接依赖 hub/venue/store 具体类型）、`strat.AccountMetrics` 转换集中到 execution `AccountSnapshot`、排查 `TestMixedLiveBuildsRealJobsOnSharedAccount` 偶发失败 | EXE-6, BIZ-9(续) | 进行中 | |
-| W8-EXG | exg 拆 venue（能力获取）/market（Markets/MarketCtx）/calendarsync/rulemap（banbot 侧，不改 banexg）；`VenueExchange` 兼容层瘦身 | DATA-11(banbot 侧) | 进行中 | |
+| W8-EXG | exg 拆 venue（能力获取）/market（Markets/MarketCtx）/calendarsync/rulemap（banbot 侧，不改 banexg）；`VenueExchange` 兼容层瘦身 | DATA-11(banbot 侧) | 已合并 | refactor/w8-exg；根 `exg/` 无 Go 文件，调用方全仓迁移；`exgMayImport` 守卫（venue ← market，calendarsync/rulemap 为叶子）；本地 `PriceSymbolCapability`/`leverageBracketInitializer` 改用 banexg 原有接口；回测基线持平（A/B 约 −3%）。`VenueExchange` 的 ~30 个转发/NotSupported 方法由 `banexg.BanExchange` 全接口强制，banbot 签名仍以其传递，无法在 banbot 侧删除。banexg 侧应原生提供（需用户批准）：弃用 `BanExchange` 全接口改以 `Venue`+能力接口；`AccountDownloadCapability`、`ArchiveURLCapability`、`MarketHistoryProvider`；`Venue` 暴露市场/币种目录（替代 `GetMarketStore`/`AllMarkets`/`CurrencyByCode` 经 `GetExg()`）；`LastPriceFetcher` 的 tickers 回退；`RuleSource`（场所直给 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则 |
 | W8-XC7 | 横切一致性（避开 orm/strat/factor/biz/exg）：`fmt.Errorf` 一律 `%w`、`context.Background()` 只在组合根、业务时间走 Clock、日志统一门面；加 lint 规则 | XC-7, ORM-12(非 orm 部分) | 进行中 | |
+| W8-STORE | execution/store：实盘读写分离（WAL 快照读连接池）、同 tick 多笔 fill 组提交、payload 紧凑编码（热点列保留） | EXE-11 | 进行中 | |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 进行中 | |
 
 

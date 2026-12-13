@@ -2,8 +2,7 @@ package source
 
 import (
 	"context"
-
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -23,7 +22,7 @@ type Env interface {
 	// DataVenue is the venue the history of an instrument is read from: the data venue of its market.
 	DataVenue(ins *orm.Instrument) banexg.BanExchange
 	// DataVenues lists the data venues of every market of the runtime.
-	DataVenues() []*exg.Venue
+	DataVenues() []*exgmarket.Venue
 	// SourceCatalog is the catalog of data sources of the runtime.
 	SourceCatalog() *DataSourceCatalog
 	// Store is the storage of the runtime (nil when it has none).

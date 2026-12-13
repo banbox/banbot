@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"io"
 	"net"
 	"regexp"
@@ -13,8 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/banbox/banbot/exg"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
@@ -407,7 +406,7 @@ func LoadMarkets(state *Catalog, exchange banexg.BanExchange, reload bool, load 
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
 	cfg := load.Config
-	if hasConfiguredMarketSnapshotForConfig(cfg, exg.VenueID(exchange), load.Core) {
+	if hasConfiguredMarketSnapshotForConfig(cfg, exgvenue.VenueID(exchange), load.Core) {
 		markets := make(banexg.MarketMap)
 		if err := applyConfiguredMarketSnapshotForConfig(cfg, load.DataDir, load.Core, exchange, markets); err != nil {
 			return nil, err
@@ -447,14 +446,14 @@ func symbolScopedMarketLoader(exchange banexg.BanExchange) banexg.SymbolScopedMa
 	if exchange == nil {
 		return nil
 	}
-	loader, _ := exg.Capability[banexg.SymbolScopedMarketLoader](exchange)
+	loader, _ := exgvenue.Capability[banexg.SymbolScopedMarketLoader](exchange)
 	return loader
 }
 
 func initializeLeverageBrackets(exchange banexg.BanExchange, account string, marketSnapshot bool) {
 	if marketSnapshot {
-		if err := exg.InitLeverageBrackets(exchange); err != nil {
-			log.Warn("InitLeverageBrackets fail", zap.String("error", err.Short()))
+		if err := exgvenue.InitLeverageBrackets(exchange); err != nil {
+			log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
 		}
 		return
 	}
@@ -465,13 +464,13 @@ func initializeLeverageBrackets(exchange banexg.BanExchange, account string, mar
 		return
 	}
 	if err.Code == errs.CodeCredsRequired {
-		log.Warn("no API credentials, use default leverage brackets for maint margin", zap.String("error", err.Short()))
+		log.Warn("no API credentials, use default leverage brackets for maint margin", zap.String("err", err.Short()))
 	} else {
 		log.Error("LoadLeverageBrackets fail, skip, maint margin calculation may have large deviation",
-			zap.String("error", err.Short()))
+			zap.String("err", err.Short()))
 	}
-	if err = exg.InitLeverageBrackets(exchange); err != nil {
-		log.Warn("InitLeverageBrackets fail", zap.String("error", err.Short()))
+	if err = exgvenue.InitLeverageBrackets(exchange); err != nil {
+		log.Warn("InitLeverageBrackets fail", zap.String("err", err.Short()))
 	}
 }
 

@@ -1132,7 +1132,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.S
 	} else {
 		entryNum := job.Eng().PendingEntryCount()
 		if t.liveMode() && !isWarmup && entryNum > 0 {
-			t.Logger().Info("skip open orders by bar expired", zap.String("account", account),
+			t.Logger().Info("skip open orders by bar expired", zap.String("acc", account),
 				zap.String("pair", t.seriesSymbol(evt)), zap.String("tf", evt.TimeFrame),
 				zap.Int("num", entryNum))
 			if strategyState := t.strategyState(); strategyState != nil {
@@ -1180,7 +1180,7 @@ func (t *Trader) OnEnvEnd(evt *orm.DataSeries) {
 	}
 	for _, m := range t.accountRuns().managers {
 		if err := m.mgr.OnEnvEnd(evt); err != nil {
-			t.Logger().Warn("close orders on env end fail", zap.String("account", m.name), zap.Error(err))
+			t.Logger().Warn("close orders on env end fail", zap.String("acc", m.name), zap.Error(err))
 		}
 	}
 	if evt == nil {

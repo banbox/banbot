@@ -2,8 +2,7 @@ package orm
 
 import (
 	"context"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -67,7 +66,7 @@ func SyncFinReports(ctx context.Context, q *Queries, exchange banexg.BanExchange
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync fundamentals: a stored instrument is required")
 	}
-	fetcher, err := exg.Require[banexg.FundamentalsFetcher](exchange)
+	fetcher, err := exgvenue.Require[banexg.FundamentalsFetcher](exchange)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +79,7 @@ func SyncFinReports(ctx context.Context, q *Queries, exchange banexg.BanExchange
 	}
 	source := opts.Source
 	if source == "" {
-		source = exg.VenueID(exchange)
+		source = exgvenue.VenueID(exchange)
 	}
 	minInterval := opts.MinIntervalMS
 	if minInterval == 0 {
@@ -168,7 +167,7 @@ func SyncFinReports(ctx context.Context, q *Queries, exchange banexg.BanExchange
 // FinSyncIntervalMS per instrument, enforced by the stored watermark across processes): the hook is called
 // where a run needs fundamentals (see data.EnsureFundamentals), not on bar downloads.
 func SyncFundamentalsDue(ctx context.Context, q *Queries, exchange banexg.BanExchange, ins *Instrument, opts FinSyncOptions) bool {
-	if ins == nil || ins.ID <= 0 || ins.Combined || !exg.Supports[banexg.FundamentalsFetcher](exchange) {
+	if ins == nil || ins.ID <= 0 || ins.Combined || !exgvenue.Supports[banexg.FundamentalsFetcher](exchange) {
 		return false
 	}
 	seen := &q.storage.finSeen // when this process last ran SyncFundamentalsDue per instrument: the watermark rows are not even read more than once per interval
@@ -183,7 +182,7 @@ func SyncFundamentalsDue(ctx context.Context, q *Queries, exchange banexg.BanExc
 	res, err := SyncFinReports(ctx, q, exchange, ins, opts)
 	if err != nil {
 		seen.Forget(ins.ID)
-		log.Warn("sync fundamentals fail", zap.String("symbol", ins.Symbol), zap.Int32("sid", ins.ID), zap.String("error", err.Short()))
+		log.Warn("sync fundamentals fail", zap.String("symbol", ins.Symbol), zap.Int32("sid", ins.ID), zap.String("err", err.Short()))
 	}
 	if res != nil && res.Written > 0 {
 		log.Info("fundamentals extended", zap.String("symbol", ins.Symbol), zap.Int32("sid", ins.ID),

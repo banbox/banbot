@@ -3,15 +3,15 @@ package deploy
 import (
 	"bytes"
 	"encoding/json"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banexg"
+	"github.com/gofiber/fiber/v2"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banexg"
-	"github.com/gofiber/fiber/v2"
 )
 
 // wireData returns a tool result as a client reads it: its JSON form.
@@ -151,14 +151,14 @@ func editorRequest(app *fiber.App, method, path string, body any) (int, map[stri
 
 // fakeVenue is an adapter session with identity metadata only.
 func fakeVenue(id, marketType string) banexg.BanExchange {
-	return exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
 }
 
 // fakeVenue is an adapter session with identity metadata only.
 // bindTestMarkets makes the exchanges the markets of the server's runtime (one market per exchange, labelled
 // "<venue>_<type>") and binds the catalog to them, as the composition root does.
-func bindTestMarkets(s *Handlers, exchanges ...banexg.BanExchange) *exg.Markets {
-	markets := exg.MarketsOf(exchanges...)
+func bindTestMarkets(s *Handlers, exchanges ...banexg.BanExchange) *exgmarket.Markets {
+	markets := exgmarket.MarketsOf(exchanges...)
 	s.Data.Markets = markets
 	s.Data.Exchange, s.Data.ExchangeName, s.Data.MarketType = nil, "", ""
 	if s.Data.Symbols != nil {
@@ -169,9 +169,9 @@ func bindTestMarkets(s *Handlers, exchanges ...banexg.BanExchange) *exg.Markets 
 
 // bindLabelledMarket makes exchange the runtime's only market under a label chosen by the test (the label a
 // configuration fixture uses).
-func bindLabelledMarket(s *Handlers, label string, exchange banexg.BanExchange) *exg.Markets {
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: label, Type: exchange.Info().MarketType}, exchange, exchange)
+func bindLabelledMarket(s *Handlers, label string, exchange banexg.BanExchange) *exgmarket.Markets {
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: label, Type: exchange.Info().MarketType}, exchange, exchange)
 	s.Data.Markets = markets
 	if s.Data.Symbols != nil {
 		s.Data.Symbols.BindMarkets(markets)

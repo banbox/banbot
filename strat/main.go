@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -145,7 +145,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 				}
 			}
 			if len(codes) > 0 {
-				log.Error("old job num exceed limit", zap.String("account", acc), zap.String("strategy", polID),
+				log.Error("old job num exceed limit", zap.String("acc", acc), zap.String("strat", polID),
 					zap.Strings("pairs", codes))
 			}
 		}
@@ -416,7 +416,7 @@ func callSymbols(strategyState *State, state *core.State, symbols *orm.Catalog,
 	modified := stgy.OnSymbols(names)
 	adds, removes := colls.GetAddsRemoves(modified, names)
 	if len(adds) > 0 || len(removes) > 0 {
-		log.Info("strategy change symbols", zap.String("strategy", stgy.Name),
+		log.Info("strategy change symbols", zap.String("strat", stgy.Name),
 			zap.Int("add", len(adds)), zap.Int("remove", len(removes)))
 		if len(adds) > 0 {
 			var labels []string
@@ -613,13 +613,13 @@ func markStratJob(strategyState *State, tf, polID string, exs *orm.Instrument, d
 		envJobs, ok := jobs[envKey]
 		if !ok {
 			// 对于多账户且品种数不一样时，忽略未配置的账户
-			log.Info("AccJobs not found, skip", zap.String("account", acc), zap.String("env", envKey.String(strategyState)))
+			log.Info("AccJobs not found, skip", zap.String("acc", acc), zap.String("env", envKey.String(strategyState)))
 			continue
 		}
 		job, ok := envJobs[polID]
 		if !ok {
-			log.Info("StratJob not found, skip", zap.String("account", acc), zap.String("env", envKey.String(strategyState)),
-				zap.String("strategy", polID))
+			log.Info("StratJob not found, skip", zap.String("acc", acc), zap.String("env", envKey.String(strategyState)),
+				zap.String("strat", polID))
 			continue
 		}
 		snapshot := job.Eng().ExecutionSnapshot()
@@ -1243,7 +1243,7 @@ func getPolicyPairs(strategyState *State, state *core.State, symbols *orm.Catalo
 	// The filters work on the symbols of one market (one venue); the same symbol of two markets is two
 	// instruments, so every market is filtered on its own and mapped back to its instruments.
 	type group struct {
-		market *exg.MarketCtx
+		market *exgmarket.MarketCtx
 		items  []*orm.Instrument
 	}
 	var groups []*group

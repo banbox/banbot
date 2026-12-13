@@ -101,7 +101,7 @@ func CollectEquityInputs(ctx context.Context, deps *biz.RuntimeDeps, account str
 			if wallet := deps.Trading.LookupWallet(account); wallet != nil {
 				// nil = the trading venue of the wallet's account
 				if e := wallet.RefreshIfStaleWith(nil, accountpkg.WalletStaleMS); e != nil {
-					log.Warn("equity curve: refresh stale wallet fail", zap.String("account", account), zap.Error(e))
+					log.Warn("equity curve: refresh stale wallet fail", zap.String("acc", account), zap.Error(e))
 				}
 			}
 		}
@@ -175,7 +175,7 @@ func (r *EquityRecorder) RecordAll(refresh bool) {
 	now := r.clock()
 	for _, acc := range r.accounts() {
 		if err := r.recordAccount(acc, now, refresh); err != nil {
-			log.Warn("record equity snapshot fail", zap.String("account", acc), zap.Error(err))
+			log.Warn("record equity snapshot fail", zap.String("acc", acc), zap.Error(err))
 		}
 	}
 }

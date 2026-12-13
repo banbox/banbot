@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
@@ -88,7 +88,7 @@ func (d *RuntimeDeps) Scoped() bool {
 	return d != nil && d.Exchange != nil
 }
 
-func (d *RuntimeDeps) MarketSet() *exg.Markets {
+func (d *RuntimeDeps) MarketSet() *exgmarket.Markets {
 	if d == nil {
 		return nil
 	}
@@ -103,7 +103,7 @@ func (d *RuntimeDeps) MarketSet() *exg.Markets {
 
 // marketOf returns the market that serves an instrument: its market in the catalog, else the runtime's only
 // market. nil = the runtime has several markets and none lists the instrument.
-func (d *RuntimeDeps) ServingMarket(ins *orm.Instrument) *exg.MarketCtx {
+func (d *RuntimeDeps) ServingMarket(ins *orm.Instrument) *exgmarket.MarketCtx {
 	if d == nil {
 		return nil
 	}
@@ -118,7 +118,7 @@ func (d *RuntimeDeps) ServingMarket(ins *orm.Instrument) *exg.MarketCtx {
 
 // ForMarket returns the dependency view scoped to one market: Exchange is the market's data venue. The view
 // shares every runtime service with d; it is cached per market.
-func (d *RuntimeDeps) ForMarket(market *exg.MarketCtx) *RuntimeDeps {
+func (d *RuntimeDeps) ForMarket(market *exgmarket.MarketCtx) *RuntimeDeps {
 	if d == nil || market == nil || d.Exchange != nil {
 		return d
 	}
@@ -133,7 +133,7 @@ func (d *RuntimeDeps) ForMarket(market *exg.MarketCtx) *RuntimeDeps {
 	return cached.(*RuntimeDeps)
 }
 
-func (d *RuntimeDeps) scopedTo(market *exg.MarketCtx) *RuntimeDeps {
+func (d *RuntimeDeps) scopedTo(market *exgmarket.MarketCtx) *RuntimeDeps {
 	scoped := *d
 	scoped.Exchange = market.DataExchange()
 	scoped.ExchangeName, scoped.MarketType = "", ""

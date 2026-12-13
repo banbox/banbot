@@ -244,7 +244,7 @@ func (b *barBatchEnricher) rows(batch []*banexg.Kline) ([]*DataSeries, *errs.Err
 		b.warned = true
 		b.storage.warnBarEnrich("bar enrichment fail, bars are stored without it and retried by the next download",
 			zap.String("symbol", b.exs.Symbol), zap.Int32("sid", b.exs.ID), zap.String("tf", b.timeFrame),
-			zap.Strings("kinds", kinds), zap.String("error", enrichErr.Short()))
+			zap.Strings("kinds", kinds), zap.String("err", enrichErr.Short()))
 	}
 	first, last := batch[0].Time, batch[len(batch)-1].Time
 	startMS, stopMS := min(first, last), b.cal.Bind(b.tfMS).Next(max(first, last))
@@ -357,7 +357,7 @@ func (q *Queries) confirmBarEnrichGapsQuest(ctx context.Context, b *barBatchEnri
 		// Batches in between may have been enriched: only the first recorded bar is certain to be pending.
 		if err := confirmBarEnrichGap(ctx, q, b.exs.ID, b.timeFrame, kind, hull.Start, hull.Start+1, true); err != nil {
 			q.storage.warnBarEnrich("bar enrichment gap is recorded but not visible yet", zap.String("symbol", b.exs.Symbol),
-				zap.Int32("sid", b.exs.ID), zap.String("tf", b.timeFrame), zap.String("kind", kind), zap.String("error", err.Short()))
+				zap.Int32("sid", b.exs.ID), zap.String("tf", b.timeFrame), zap.String("kind", kind), zap.String("err", err.Short()))
 		}
 	}
 }

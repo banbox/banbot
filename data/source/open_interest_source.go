@@ -3,15 +3,14 @@ package source
 import (
 	"context"
 	"fmt"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg"
+	utils2 "github.com/banbox/banexg/utils"
 	"math"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banexg"
-	utils2 "github.com/banbox/banexg/utils"
 )
 
 const builtinOpenInterestSourceVersion = "builtin-open-interest-v1"
@@ -193,7 +192,7 @@ func (s *OpenInterestDataSource) fetchHistoryBounded(ctx context.Context, sub *o
 			"fields": append([]string(nil), sub.Fields...),
 		}
 	}
-	items, supported, fetchErr := exg.FetchDerivativesMetrics(ctx, exchange, symbol, tf, queryStartMS, queryEndMS, limit, params)
+	items, supported, fetchErr := exgvenue.FetchDerivativesMetrics(ctx, exchange, symbol, tf, queryStartMS, queryEndMS, limit, params)
 	if fetchErr != nil {
 		return nil, fetchErr
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
 	venuepkg "github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
@@ -31,7 +31,7 @@ type accountVenue struct {
 	Type     string
 	Exchange banexg.BanExchange
 	// Markets are the markets of the runtime the account trades, in label order.
-	Markets []*exg.MarketCtx
+	Markets []*exgmarket.MarketCtx
 	// Paper is true when the account is simulated (dry_run): the ledger fills orders itself and never reaches
 	// the venue, so what only a real venue session cannot carry (options) is admitted.
 	Paper bool
@@ -52,7 +52,7 @@ func (v *accountVenue) Identity(env string) string {
 }
 
 // Trades reports whether the account trades market.
-func (v *accountVenue) Trades(market *exg.MarketCtx) bool {
+func (v *accountVenue) Trades(market *exgmarket.MarketCtx) bool {
 	if v == nil || market == nil {
 		return false
 	}
@@ -85,7 +85,7 @@ func accountBroker(cfg *config.Config, account string) (string, *errs.Error) {
 
 // resolveAccountVenue binds an account to its broker session among the runtime's markets. cfg is the configuration
 // that declares the account (a robot's public session carries no accounts); markets are the venue sessions.
-func resolveAccountVenue(cfg *config.Config, markets *exg.Markets, account string) (*accountVenue, *errs.Error) {
+func resolveAccountVenue(cfg *config.Config, markets *exgmarket.Markets, account string) (*accountVenue, *errs.Error) {
 	broker, err := accountBroker(cfg, account)
 	sessions := markets.TradeVenues()
 	if err != nil && len(sessions) == 1 {
@@ -124,7 +124,7 @@ func resolveAccountVenue(cfg *config.Config, markets *exg.Markets, account strin
 
 // accountMarketsView is the market set of the runtime of ONE account: the same venue sessions (not owned), every
 // market of the configuration kept for its data, and only the account's own markets traded by it.
-func accountMarketsView(markets *exg.Markets, venue *accountVenue) *exg.Markets {
+func accountMarketsView(markets *exgmarket.Markets, venue *accountVenue) *exgmarket.Markets {
 	view := markets.Rebind(nil, nil)
 	for _, market := range view.List() {
 		if venue.Trades(market) {
@@ -144,7 +144,7 @@ func errNotTraded(format string, args ...any) error {
 // accountUnit is one instrument an execution account registers.
 type accountUnit struct {
 	SID    int32
-	Market *exg.MarketCtx
+	Market *exgmarket.MarketCtx
 	Symbol *orm.Instrument
 	Unit   venuepkg.BanexgInstrument
 }
@@ -163,7 +163,7 @@ type accountUnit struct {
 //     other than the account's).
 //
 // domain is the account's settlement currency ("" = take it from the instruments, see settlementDomain).
-func accountUnits(venue *accountVenue, all *exg.Markets, declared map[int32]ledger.Instrument, sidMap map[int32]string, domain string) (units []accountUnit, refused map[string]error, err error) {
+func accountUnits(venue *accountVenue, all *exgmarket.Markets, declared map[int32]ledger.Instrument, sidMap map[int32]string, domain string) (units []accountUnit, refused map[string]error, err error) {
 	refused = make(map[string]error)
 	sids := make([]int32, 0, len(sidMap))
 	for sid := range sidMap {
@@ -184,7 +184,7 @@ func accountUnits(venue *accountVenue, all *exg.Markets, declared map[int32]ledg
 			return nil, nil, insErr
 		}
 		ins.ID = sid
-		var owner *exg.MarketCtx
+		var owner *exgmarket.MarketCtx
 		for _, candidate := range venue.Markets {
 			if candidate.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) {
 				owner = candidate
@@ -241,7 +241,7 @@ func derivedUnit(unit ledger.Instrument) bool {
 
 // notTradedHere explains why an account cannot trade a symbol: a market without a broker, a market of another
 // broker, or no market at all.
-func notTradedHere(venue *accountVenue, all *exg.Markets, symbol string) error {
+func notTradedHere(venue *accountVenue, all *exgmarket.Markets, symbol string) error {
 	for _, market := range all.List() {
 		if venue.Trades(market) {
 			continue
@@ -327,7 +327,7 @@ func logRefused(account string, refused map[string]error) {
 // bindingUnits applies an account's resolved instruments to its declaration: c keeps the supported units only
 // (so every later consumer registers what the account really trades) and the result lists them with their
 // catalog identities.
-func bindingUnits(venue *accountVenue, all *exg.Markets, c *runner.Config, base string) (symbols map[int32]*orm.Instrument, units []accountUnit, refused map[string]error, err error) {
+func bindingUnits(venue *accountVenue, all *exgmarket.Markets, c *runner.Config, base string) (symbols map[int32]*orm.Instrument, units []accountUnit, refused map[string]error, err error) {
 	units, refused, err = accountUnits(venue, all, c.Execution.Instruments, c.Snapshot.SIDMap, "")
 	if err != nil {
 		return nil, nil, nil, err

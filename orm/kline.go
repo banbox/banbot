@@ -18,7 +18,8 @@ import (
 	"github.com/banbox/banbot/calendar/ohlcv"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -409,7 +410,7 @@ func getUnFinish(sess *Queries, sid int32, timeFrame string, startMS, endMS int6
 		stopMS = nowMS
 	}
 	if err2 := sess.SetUnfinish(sid, timeFrame, stopMS, bar); err2 != nil {
-		log.Warn("set unfinish fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("error", err2.Short()))
+		log.Warn("set unfinish fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("err", err2.Short()))
 	}
 	return bar, stopMS, nil
 }
@@ -1420,7 +1421,7 @@ func (q *Queries) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *er
 
 	var totalFixed int
 	for tf, sids := range tfGroups {
-		log.Info("fixing sranges zeros", zap.String("tf", tf), zap.Int("count", len(sids)))
+		log.Info("fixing sranges zeros", zap.String("timeframe", tf), zap.Int("count", len(sids)))
 		ranges, err := q.CalcKLineRanges(tf, sids)
 		if err != nil {
 			return err
@@ -1546,7 +1547,7 @@ func prepareKlineSyncExchanges(ctx context.Context, catalog *Catalog, symbols []
 			continue
 		}
 		// The factory contract is (scope, banexg market type): the session type of the instrument's contract form.
-		marketType := exg.MarketTypeOf(item.Kind, item.Inverse)
+		marketType := exgmarket.MarketTypeOf(item.Kind, item.Inverse)
 		key := item.Scope + ":" + marketType
 		exchange, ok := made[key]
 		if !ok {
@@ -1861,7 +1862,7 @@ func CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchang
 	if exchange == nil {
 		return errs.NewMsg(core.ErrExgNotInit, "exchange is required")
 	}
-	if capability, ok := exg.Capability[adjFactorCapability](exchange); ok && capability != nil {
+	if capability, ok := exgvenue.Capability[adjFactorCapability](exchange); ok && capability != nil {
 		return capability.CalcAdjFactors(args)
 	}
 	exchangeID := "unknown"

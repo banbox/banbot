@@ -76,7 +76,7 @@ func RollPositions(strategies *strat.State, ours func(*strat.StratJob) bool, mgr
 		req := &strat.ExitReq{Tag: core.ExitTagRoll, StratName: job.Strat.Name, Force: true}
 		err := mgr.ExitAndFill(old, req)
 		if err != nil {
-			log.Error("close the old contract at the roll failed", zap.String("symbol", evt.PrevSubIns.Symbol), zap.Error(err))
+			log.Error("close the old contract at the roll failed", zap.String("sym", evt.PrevSubIns.Symbol), zap.Error(err))
 			continue
 		}
 		if policy != config.RollPolicyAuto {
@@ -84,7 +84,7 @@ func RollPositions(strategies *strat.State, ours func(*strat.StratJob) bool, mgr
 		}
 		for _, l := range legs {
 			if err := job.RollEntry(l.od, l.qty, evt.PriceRatio); err != nil {
-				log.Warn("open the new contract at the roll failed", zap.String("symbol", job.Ins.Symbol), zap.Error(err))
+				log.Warn("open the new contract at the roll failed", zap.String("sym", job.Ins.Symbol), zap.Error(err))
 			}
 		}
 	}
@@ -99,7 +99,7 @@ func RollBookOf(mgr accountpkg.IOrderMgr) *RollBook {
 }
 
 func rejectRoll(log *zap.Logger, job *strat.StratJob, err *errs.Error) {
-	log.Warn("roll entry rejected", zap.String("symbol", job.Ins.Symbol), zap.Error(err))
+	log.Warn("roll entry rejected", zap.String("sym", job.Ins.Symbol), zap.Error(err))
 }
 
 // placeRollEntries places the entries held for managers without a roll state machine once bar, the first bar of

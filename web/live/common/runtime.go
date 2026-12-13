@@ -15,7 +15,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -69,7 +69,7 @@ func (h *Core) AccountExchange(account string) (banexg.BanExchange, *errs.Error)
 }
 
 // symbolMarket is the market that serves a canonical symbol, nil when no market of the runtime does.
-func (h *Core) SymbolMarket(symbol string) *exg.MarketCtx {
+func (h *Core) SymbolMarket(symbol string) *exgmarket.MarketCtx {
 	if h.Deps.Symbols == nil {
 		return nil
 	}

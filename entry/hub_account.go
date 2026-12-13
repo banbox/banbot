@@ -20,7 +20,7 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
@@ -211,9 +211,9 @@ func planHubAccount(ctx context.Context, root, leaseDir string, customVenue bool
 // openHubVenue builds the markets and the trade exchange. One Hub account owns the session of ONE broker: a
 // single market on the registered venue with the session's market type, labelled by the venue id. A
 // registration names the venue only, so the market is not validated by Config.NormalizeMarkets; the venue
-// itself is validated by exg.NewMarkets. The owner needs no kline source (TradeOnly): it reads the broker's
+// itself is validated by exgmarket.NewMarkets. The owner needs no kline source (TradeOnly): it reads the broker's
 // own books.
-func openHubVenue(request hub.HubAccountRegistration, c HubAccountConfig, netDisabled bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) (*exg.Markets, banexg.BanExchange, error) {
+func openHubVenue(request hub.HubAccountRegistration, c HubAccountConfig, netDisabled bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) (*exgmarket.Markets, banexg.BanExchange, error) {
 	marketType, _ := sessionMarketType(request.Account.VenueSessionIdentity, c.Exchange, request.Env)
 	cfg := &config.Config{Env: request.Env, Markets: map[string]*config.MarketConfig{c.Exchange: {Venue: c.Exchange, Type: marketType}}, BaseCurrency: request.Account.SettlementDomain}
 	if c.Credential != nil {
@@ -221,7 +221,7 @@ func openHubVenue(request hub.HubAccountRegistration, c HubAccountConfig, netDis
 		credential.Venue = c.Exchange
 		cfg.Accounts = map[string]*config.AccountConfig{request.Account.Account: &credential}
 	}
-	markets, exErr := exg.NewMarkets(cfg, exg.MarketOptions{Env: request.Env, RealAccounts: request.Env == core.RunEnvProd, NetDisable: netDisabled, TradeOnly: true, New: newVenue})
+	markets, exErr := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: request.Env, RealAccounts: request.Env == core.RunEnvProd, NetDisable: netDisabled, TradeOnly: true, New: newVenue})
 	if exErr != nil {
 		return nil, nil, exErr
 	}
@@ -235,7 +235,7 @@ func openHubVenue(request hub.HubAccountRegistration, c HubAccountConfig, netDis
 
 // hubSession owns the resources whose close order Shutdown fixes.
 type hubSession struct {
-	markets    *exg.Markets
+	markets    *exgmarket.Markets
 	registry   account.AccountRegistry
 	account    *account.SharedAccount
 	market     *venue.AccountMarketStream

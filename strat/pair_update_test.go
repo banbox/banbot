@@ -1,14 +1,13 @@
 package strat
 
 import (
+	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -66,7 +65,7 @@ func newPairUpdateRuntime(t *testing.T) (*core.State, *State) {
 	}
 	t.Cleanup(coreState.Close)
 	coreState.EnsureRuntimeMaps()
-	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSpec(&config.Config{RunTimeframes: []string{"1s"}}, ""), Symbols: newPairUpdateCatalog(), Markets: exg.MarketsOf(&pairUpdateTestExchange{})})
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSpec(&config.Config{RunTimeframes: []string{"1s"}}, ""), Symbols: newPairUpdateCatalog(), Markets: exgmarket.MarketsOf(&pairUpdateTestExchange{})})
 	state.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	state.SetPairUpdateHooks(testPairUpdateHooks())
 	return coreState, state
@@ -265,8 +264,8 @@ func TestUpdatePairsExplicitStrategyStateWinsOverHookState(t *testing.T) {
 	})
 	firstCore.EnsureRuntimeMaps()
 	secondCore.EnsureRuntimeMaps()
-	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Symbols: newPairUpdateCatalog(), Markets: exg.MarketsOf(&pairUpdateTestExchange{})})
-	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Symbols: newPairUpdateCatalog(), Markets: exg.MarketsOf(&pairUpdateTestExchange{})})
+	first := NewStateWithEnv(&rtenv.Env{Core: firstCore, Symbols: newPairUpdateCatalog(), Markets: exgmarket.MarketsOf(&pairUpdateTestExchange{})})
+	second := NewStateWithEnv(&rtenv.Env{Core: secondCore, Symbols: newPairUpdateCatalog(), Markets: exgmarket.MarketsOf(&pairUpdateTestExchange{})})
 	first.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	second.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	// The hooks name another runtime; the request's own state and core win.
@@ -393,8 +392,8 @@ func TestCallStratSymbolsExplicitRuntimeUsesGivenExchange(t *testing.T) {
 
 	// OnSymbols names are resolved through the markets of the catalog.
 	venue := marketsJobsVenue("runtime", banexg.MarketSpot, "BASE/USDT", "ADDED/USDT")
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{config.DefAcc}}, venue, venue)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{config.DefAcc}}, venue, venue)
 	symbols.BindMarkets(markets)
 
 	tfScores := map[int32]map[string]float64{}
@@ -433,7 +432,7 @@ func TestPairUpdateRejectsAmbiguousReferenceBeforePublishingJob(t *testing.T) {
 	}
 	strategies := NewState()
 	strategies.Symbols = symbols
-	strategies.Markets = exg.MarketsOf(&pairUpdateTestExchange{})
+	strategies.Markets = exgmarket.MarketsOf(&pairUpdateTestExchange{})
 	strategies.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	warmed := false
 	var started, stopped []string

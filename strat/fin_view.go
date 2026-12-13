@@ -113,8 +113,8 @@ func (s *StratJob) bindFinSubs(subs []*DataSub, tMS int64) *jobFin {
 				// a back-test that declared fundamentals must not run without them
 				panic(err)
 			}
-			log.Error("load fundamentals fail, retry on the next event", zap.String("strategy", s.Strat.Name),
-				zap.String("error", err.Short()))
+			log.Error("load fundamentals fail, retry on the next event", zap.String("strat", s.Strat.Name),
+				zap.String("err", err.Short()))
 			return finNone
 		}
 		st.gen = st.store.gen.Load()

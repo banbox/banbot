@@ -10,7 +10,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
@@ -51,7 +51,7 @@ func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *conf
 		Env:    &rtenv.Env{Core: state, Clock: clock, Config: config.NewSpec(cfg), Symbols: symbols},
 		Market: &marketstate.MarketState{Prices: prices}}
 	if exchange != nil {
-		deps.Markets = exg.MarketsOf(exchange)
+		deps.Markets = exgmarket.MarketsOf(exchange)
 	}
 	wallet := accountpkg.NewVenueBalances("default")
 	biz.BindWalletOf(wallet, deps)

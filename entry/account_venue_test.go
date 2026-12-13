@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg/errs"
@@ -43,14 +43,14 @@ func TestAccountsOfOneRuntimeRouteToTheirOwnBrokers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exg.Underlying(perp.Exchange) != any(f.crypto) || perp.Identity(f.cfg.Env) != "fxc/linear/dry_run" {
+	if exgvenue.Underlying(perp.Exchange) != any(f.crypto) || perp.Identity(f.cfg.Env) != "fxc/linear/dry_run" {
 		t.Fatalf("perp account venue = %s", perp.Identity(f.cfg.Env))
 	}
-	if exg.Underlying(stock.Exchange) != any(f.brk) || stock.Identity(f.cfg.Env) != "fxbrk/dry_run" {
+	if exgvenue.Underlying(stock.Exchange) != any(f.brk) || stock.Identity(f.cfg.Env) != "fxbrk/dry_run" {
 		t.Fatalf("stock account venue = %s", stock.Identity(f.cfg.Env))
 	}
 	// data venue != broker
-	if own := stock.Markets[0]; own.DataVenueID() != "fxfeed" || own.TradeVenueID() != "fxbrk" || exg.Underlying(own.DataExchange()) != any(f.feed) {
+	if own := stock.Markets[0]; own.DataVenueID() != "fxfeed" || own.TradeVenueID() != "fxbrk" || exgvenue.Underlying(own.DataExchange()) != any(f.feed) {
 		t.Fatalf("stock market data/broker = %s/%s", own.DataVenueID(), own.TradeVenueID())
 	}
 	// each account's runtime keeps every market for its data and trades only its own

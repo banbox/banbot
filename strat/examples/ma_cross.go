@@ -77,7 +77,7 @@ func MACross(pol *config.RunPolicyConfig) *strat.TradeStrat {
 					return
 				}
 				r := evt.Reject
-				log.Warn("order rejected", zap.String("strategy", "ma_cross"), zap.String("pair", s.Ins.Symbol),
+				log.Warn("order rejected", zap.String("strat", "ma_cross"), zap.String("pair", s.Ins.Symbol),
 					zap.String("reason", r.Reason), zap.Bool("enter", r.Enter), zap.Bool("short", r.Short),
 					zap.String("tag", r.Tag), zap.Float64("cost", r.Cost), zap.Float64("qty", r.Qty))
 			},

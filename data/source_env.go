@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -56,7 +56,7 @@ func (d *RuntimeDeps) DataVenue(ins *orm.Instrument) banexg.BanExchange {
 }
 
 // DataVenues lists the data venues of every market of the runtime.
-func (d *RuntimeDeps) DataVenues() []*exg.Venue {
+func (d *RuntimeDeps) DataVenues() []*exgmarket.Venue {
 	return d.MarketSet().DataVenues()
 }
 

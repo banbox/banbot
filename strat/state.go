@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -307,7 +307,7 @@ func (s *State) exchangeOf(exs *orm.Instrument) banexg.BanExchange {
 }
 
 // marketOf returns the market of an instrument (see exchangeOf for the single-market fallback).
-func (s *State) marketOf(exs *orm.Instrument) *exg.MarketCtx {
+func (s *State) marketOf(exs *orm.Instrument) *exgmarket.MarketCtx {
 	if s == nil {
 		return nil
 	}

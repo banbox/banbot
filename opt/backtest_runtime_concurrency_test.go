@@ -11,7 +11,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	runtimepkg "github.com/banbox/banbot/runtime"
@@ -56,7 +56,7 @@ func newR1BacktestRunner(t *testing.T, process *runtimepkg.Process, id string, s
 		Env:     core.RunEnvDryRun,
 		StartAt: startMS,
 		Config:  runtimeConfig,
-		Markets: exg.MarketsOf(exchange),
+		Markets: exgmarket.MarketsOf(exchange),
 	})
 	if err != nil {
 		t.Fatalf("create runtime %s: %v", id, err)

@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banexg"
 )
 
@@ -28,8 +28,8 @@ func TestOptionChainProducerIsPointInTime(t *testing.T) {
 	feed := &lookupVenue{newPairVenue("feed", "", sharePair("AAPL", "XNAS", 0.01), sharePair("MSFT", "XNAS", 0.01),
 		optMarket("AAPL-C90", 90, "call", 40, 0), optMarket("AAPL-C100", 100, "call", 40, 0), optMarket("AAPL-P100", 100, "put", 40, 0),
 		optMarket("AAPL-C110", 110, "call", 40, 0), optMarket("AAPL-C100-FAR", 100, "call", 200, 0), optMarket("AAPL-C100-NEW", 100, "call", 45, 35))}
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, feed)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, feed)
 	catalog := syncedCatalog(t, markets)
 	bars := &fakeBars{bars: map[string][]*banexg.Kline{"AAPL": dailyBars(30, 10, 1_000, 10, 100)}}
 	cfg := &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{"us_stock": {Venue: "feed"}},

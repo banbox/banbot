@@ -196,7 +196,7 @@ func verifyTFRanges(sess *Queries, sid int32, timeFrame string, ranges []*SRange
 		}
 		times, err := sess.getKLineTimes(sid, timeFrame, curStart, curEnd)
 		if err != nil {
-			log.Warn("read kline times fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("error", err.Short()))
+			log.Warn("read kline times fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("err", err.Short()))
 			break
 		}
 		batchIssues, newLast := checkTimestamps(times, lastTime, tfMSecs, dataRanges, holeRanges)

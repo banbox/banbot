@@ -5,7 +5,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
@@ -28,7 +28,7 @@ func TestDataServerResolvesRequestWithOwnedRuntime(t *testing.T) {
 	if err := state.SetInstruments([]*orm.Instrument{{ID: 7, Scope: "test-exchange", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
+	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
 		ID: "test-exchange", MarketType: banexg.MarketSpot,
 	}, MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{"BTC/USDT": {Symbol: "BTC/USDT", Type: banexg.MarketSpot, Spot: true}}}})
 	var gotName, gotMarket string
@@ -66,7 +66,7 @@ func TestDataServerReleasesRuntimeWhenTaskIsUnknown(t *testing.T) {
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {
 		return &data.RuntimeDeps{
 			Env:      &rtenv.Env{Symbols: orm.NewCatalog()},
-			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}, func() { cleaned++ }, nil
+			Exchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}, func() { cleaned++ }, nil
 	}, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestDataServerRejectsMismatchedRuntimeIdentity(t *testing.T) {
 		return &data.RuntimeDeps{
 			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("other")},
 
-			Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "other", MarketType: banexg.MarketSpot}}),
+			Exchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "other", MarketType: banexg.MarketSpot}}),
 		}, func() { cleaned = true }, nil
 	}, zap.NewNop(), Options{Address: "127.0.0.1:0"})
 	if err != nil {
@@ -126,7 +126,7 @@ func TestDataServerServesOwnedRuntimeAndStops(t *testing.T) {
 	if err := state.SetInstruments([]*orm.Instrument{{ID: 8, Scope: "serve-exchange", Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
+	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
 		ID: "serve-exchange", MarketType: banexg.MarketSpot,
 	}, MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{"ETH/USDT": {Symbol: "ETH/USDT", Type: banexg.MarketSpot, Spot: true}}}})
 	cleaned := make(chan struct{}, 1)
@@ -183,7 +183,7 @@ func TestDataServerStopAndJoinWaitForActiveHandler(t *testing.T) {
 	if err := state.SetInstruments([]*orm.Instrument{{ID: 9, Scope: "stop-exchange", Kind: orm.KindSpot, Symbol: "SOL/USDT", Base: "SOL", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
 	}
-	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
+	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{
 		ID: "stop-exchange", MarketType: banexg.MarketSpot,
 	}, MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{"SOL/USDT": {Symbol: "SOL/USDT", Type: banexg.MarketSpot, Spot: true}}}})
 	server, err := NewDataServer(func(context.Context, string, string) (*data.RuntimeDeps, func(), *errs.Error) {

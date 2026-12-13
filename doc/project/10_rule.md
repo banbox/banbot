@@ -25,7 +25,7 @@
 
 ## 输入：`Spec`
 
-`Spec` 是规则需要的品种事实，由调用方从交易所元数据填入（banbot 中为 `exg.RuleSpec`，映射见 `03_exchange_goods.md` §6b；这些事实随证券主表的版本落库，`orm.Instrument.Spec()` 原样还原，`orm.Catalog.RuleSet(sid)` 据此与 profile 解析并缓存 `RuleSet`，见 `02_data_storage.md` "SID 与证券主表"）。品种使用哪个 profile 由其市场决定：目录绑定市场（`Catalog.BindMarkets`）后取品种所属市场的 `Profile`，即配置 `markets.<label>.profile`（省略时为标签本身）；品种不属于任何市场时回退 `orm.DefaultRuleProfile`：只认资产类别（`crypto`/`forex`+`cfd`/`bond` 各只有一个 profile），股票、ETF、指数、期货没有默认值（返回 `""`，`Catalog.RuleSet` 报 `no rule profile`），必须由其市场的 `profile` 指定；不再按计价币猜市场（同一币种跨多个市场，同一市场也有多种币种）。配置校验（`Config.NormalizeMarkets`）只接受 `profile.NewResolver().Profiles()` 列出的内嵌 profile 名。**零值一律表示"未知"**，此时用 profile 的值；0 本身有意义的事实用能区分的类型表达：
+`Spec` 是规则需要的品种事实，由调用方从交易所元数据填入（banbot 中为 `rulemap.RuleSpec`，映射见 `03_exchange_goods.md` §6b；这些事实随证券主表的版本落库，`orm.Instrument.Spec()` 原样还原，`orm.Catalog.RuleSet(sid)` 据此与 profile 解析并缓存 `RuleSet`，见 `02_data_storage.md` "SID 与证券主表"）。品种使用哪个 profile 由其市场决定：目录绑定市场（`Catalog.BindMarkets`）后取品种所属市场的 `Profile`，即配置 `markets.<label>.profile`（省略时为标签本身）；品种不属于任何市场时回退 `orm.DefaultRuleProfile`：只认资产类别（`crypto`/`forex`+`cfd`/`bond` 各只有一个 profile），股票、ETF、指数、期货没有默认值（返回 `""`，`Catalog.RuleSet` 报 `no rule profile`），必须由其市场的 `profile` 指定；不再按计价币猜市场（同一币种跨多个市场，同一市场也有多种币种）。配置校验（`Config.NormalizeMarkets`）只接受 `profile.NewResolver().Profiles()` 列出的内嵌 profile 名。**零值一律表示"未知"**，此时用 profile 的值；0 本身有意义的事实用能区分的类型表达：
 
 | 类别 | 字段 |
 |---|---|
@@ -47,7 +47,7 @@
 
 - `margin.option`（`OptionMargin{Rate, Floor}`）：空头期权保证金，每单位 = 权利金 + max(Rate×标的价 − 虚值额, Floor×(看涨取标的价、看跌取行权价))，Rate/Floor 在 [0,1]。`us_stock.yml` 的 `kind: option` 规则给出 `{rate: 0.2, floor: 0.1}`，即 FINRA 4210(f)(2)(E) 与 Cboe 策略保证金表的上市股票期权公式（宽基指数期权的 20% 为 15%，此处不区分；券商另有自定要求，场所给出的 `Spec.Margin` 优先），已核实（见“来源表”）。`crypto.yml` 的期权沿用同一公式，只是占位近似（加密场所按组合或自有表计保证金），**未核实**；未声明时 `Known()` 为 false，账本拒绝空头而不是按 0 计。
 - `settlement.exercise_policy`：`auto_close`（默认：实物交割期权到期前按最近价平仓）或 `exercise`（行权入标的）；`settlement.coupon_record_days`：债券票息登记日早于付息日的天数（0 = 付息日当天，任何 profile 均未设置）；`settlement.accrued`：净价报价标志。`us_stock.yml` 的期权类规则含每张 0.65 美元佣金、最低 1 美元（IBKR Pro 固定费率，券商默认值，非交易所规则）和按张收取的 FINRA 期权 TAF（仅卖出、无单笔封顶，带生效日期）。
-- `specFacts` 把 `Spec.Accrued` 映射为 `settlement.accrued`；`exg.RuleSpec` 从 banexg 的 `Market.Exercise/Underlying/Rules.Delivery` 与 `BondInfo.QtyUnit/QuoteMode` 填写这些事实；债券数量单位给出乘数（`face` → 0.01，`bonds` → Face/100）。
+- `specFacts` 把 `Spec.Accrued` 映射为 `settlement.accrued`；`rulemap.RuleSpec` 从 banexg 的 `Market.Exercise/Underlying/Rules.Delivery` 与 `BondInfo.QtyUnit/QuoteMode` 填写这些事实；债券数量单位给出乘数（`face` → 0.01，`bonds` → Face/100）。
 
 ## 分层解析
 
@@ -84,7 +84,7 @@
 ### 配置覆盖：`markets.<label>.rules`
 
 - `config.MarketRules{Class map, Symbols map[symbol]map}`（`config/market_rules.go`）：补丁写法同 `set`，`Patches(path)` 经 `profile.ParsePatch` 校验（未知键/非法值/空的品种补丁/`class`、`symbols` 之外的键均在配置加载时报错，`config/shallow.go`、`NormalizeMarkets`）。`symbols` 的键是 `Instrument.Symbol`（区分大小写）。
-- `exg.NewMarkets` 把补丁解析进 `MarketCtx`（`SetRulePatches`/`RulePatches(symbol)`，`Rebind` 保留）。
+- `market.NewMarkets` 把补丁解析进 `MarketCtx`（`SetRulePatches`/`RulePatches(symbol)`，`Rebind` 保留）。
 - 生效路径一致：`orm.Catalog.RuleSet`（回测、`s.Rules()`）在 `item.Spec()` 之后令 `Spec.Override = MergePatches(class, 存储 rule_overrides, symbol)`；Hub/执行路径 `entry.marketRuleOverride`（`marketRules`/`profileRules`）按同一顺序合成并传给 `BanexgRules.Override`，机器人经 `HubInstrumentMarket.Override`（`Patch.String()` 的单行 YAML 流式文档，键有序）把补丁发给宿主，宿主按它重新推导并比对规则版本。Hub 路径没有目录，读不到存储的 `rule_overrides`，只应用配置补丁。
 - 不提供自定义 profile 文件的配置键；叠加 profile 仍只能在 Go 侧用 `profile.Load`。
 
@@ -226,7 +226,7 @@ profile 只是兜底：交易所的公开规则（各板块的买入最小量与
 
 - **新增市场**：在 `rule/profile/profiles/` 加一个 YAML 文件即可，无需改 Go 代码；文件名不参与解析，以 `name` 为准。内嵌后即可作为 `markets` 的标签或 `profile` 值使用。
 - **调整**（Go 侧；`markets.<label>.profile` 只接受内嵌 profile 名，配置没有加载 profile YAML 的键）：在 YAML 中写同名 profile 叠加，或用 `extends` 派生新 profile；单个品种用 `match.symbol` 规则或 `Spec.Override`（`profile.ParsePatch` 接受 YAML/JSON）。
-- **新增规则字段**：在 `types.go` 的组件类型加字段（带 `rule` 标签），在 `ruleset.go` 的 `validate` 校验、`expand` 编译为 `RuleSet` 的私有字段，同步更新本文与 profile。若场所元数据能提供它，再给 `Spec` 加对应事实（0 有意义时用 `Tri`/`Count`/`Rate`）、在 `profile.go` 的 `specFacts` 写入事实层、在 `types.go` 的 `specScalarsOf` 加入比较，并在 `exg.RuleSpec` 填值。
+- **新增规则字段**：在 `types.go` 的组件类型加字段（带 `rule` 标签），在 `ruleset.go` 的 `validate` 校验、`expand` 编译为 `RuleSet` 的私有字段，同步更新本文与 profile。若场所元数据能提供它，再给 `Spec` 加对应事实（0 有意义时用 `Tri`/`Count`/`Rate`）、在 `profile.go` 的 `specFacts` 写入事实层、在 `types.go` 的 `specScalarsOf` 加入比较，并在 `rulemap.RuleSpec` 填值。
 - **新增费用计费方式**：扩展 `fee.go` 的 `basis` 枚举与 `Fee` 中的分支。
 
 ## 已知限制与设计取舍

@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banexg/errs"
 )
@@ -73,7 +73,7 @@ func (h *Orders) startDownTradeCore(_ context.Context, acc string, data download
 	if exgErr != nil {
 		return nil, exgErr
 	}
-	rsp, err := exg.StartAccountDownload(exchange, data.Source, acc, startMS, endMS, h.NowMS())
+	rsp, err := exgvenue.StartAccountDownload(exchange, data.Source, acc, startMS, endMS, h.NowMS())
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func (h *Orders) downTradeCore(_ context.Context, acc string, data downloadReadA
 	if exgErr != nil {
 		return nil, exgErr
 	}
-	rsp, err := exg.GetAccountDownload(exchange, data.Source, acc, data.ID, h.NowMS())
+	rsp, err := exgvenue.GetAccountDownload(exchange, data.Source, acc, data.ID, h.NowMS())
 	if err != nil {
 		return nil, err
 	}
