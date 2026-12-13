@@ -62,7 +62,6 @@ factor/runner/live.go Live.Warmup 46  # pending cleanup: tree is being restructu
 factor/runner/policy_scope.go Live.RetainPolicyScope 71  # pending cleanup: tree is being restructured, split after its package work lands
 factor/runner/risk_builder.go Registry.RegisterRiskPortfolioBuilder 47  # pending cleanup: tree is being restructured, split after its package work lands
 factor/runner/validate.go ResolveDecisionPortfolio 52  # pending cleanup: tree is being restructured, split after its package work lands
-factor/runner/validate.go validateReplayConfig 108  # pending cleanup: tree is being restructured, split after its package work lands
 factor/stat/copula.go CopulaTrader.Step 60  # pending cleanup: tree is being restructured, split after its package work lands
 factor/stat/forest.go trainAFMLForest 59  # pending cleanup: tree is being restructured, split after its package work lands
 factor/stat/johansen.go Johansen 52  # pending cleanup: tree is being restructured, split after its package work lands

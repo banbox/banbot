@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -36,7 +38,7 @@ func MeanDecreaseImpurity(f *stat.RandomForest) ([]FeatureImportance, error) {
 	total := 0.
 	for j, v := range values {
 		result[j] = afmlImportanceSummary(v)
-		if afmlFinite(result[j].Mean) {
+		if stats.IsFinite(result[j].Mean) {
 			total += result[j].Mean
 		}
 	}
@@ -59,12 +61,12 @@ type BiasVarianceDiagnostic struct{ MeanPrediction, BiasSquared, Variance, Noise
 // mean((prediction-truth)^2)=bias^2+variance exact up to floating-point rounding.
 func PredictionBiasVariance(predictions []float64, truth, noiseVariance float64) (BiasVarianceDiagnostic, error) {
 	r := BiasVarianceDiagnostic{}
-	if len(predictions) == 0 || !afmlFinite(truth) || !afmlFinite(noiseVariance) || noiseVariance < 0 {
+	if len(predictions) == 0 || !stats.IsFinite(truth) || !stats.IsFinite(noiseVariance) || noiseVariance < 0 {
 		return r, errors.New("afml: invalid bias variance inputs")
 	}
 	mean, m2 := 0., 0.
 	for i, v := range predictions {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return r, errors.New("afml: nonfinite prediction")
 		}
 		d := v - mean
@@ -76,7 +78,7 @@ func PredictionBiasVariance(predictions []float64, truth, noiseVariance float64)
 	r.Variance = m2 / float64(len(predictions))
 	r.NoiseVariance = noiseVariance
 	r.ExpectedMSE = r.BiasSquared + r.Variance + noiseVariance
-	if !afmlFinite(r.ExpectedMSE) {
+	if !stats.IsFinite(r.ExpectedMSE) {
 		return BiasVarianceDiagnostic{}, errors.New("afml: bias variance overflow")
 	}
 	return r, nil
@@ -96,7 +98,7 @@ type BaggingAccuracyDiagnostic struct {
 // automatically satisfy that assumption. Work is bounded to one million votes.
 func IndependentBaggingAccuracy(n, classes int, p float64) (BaggingAccuracyDiagnostic, error) {
 	r := BaggingAccuracyDiagnostic{}
-	if n < 1 || n > 1000000 || classes < 2 || !afmlFinite(p) || p < 0 || p > 1 {
+	if n < 1 || n > 1000000 || classes < 2 || !stats.IsFinite(p) || p < 0 || p > 1 {
 		return r, errors.New("afml: invalid independent bagging diagnostic")
 	}
 	r.ExpectedCorrect = float64(n) * p

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"sort"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // ReturnEncoder retains only fitted training boundaries. Equal quantiles may
@@ -21,7 +23,7 @@ func FitQuantileEncoder(training []float64, letters int) (ReturnEncoder, error) 
 	}
 	x := append([]float64(nil), training...)
 	for _, v := range x {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return ReturnEncoder{}, errors.New("afml: nonfinite encoder training")
 		}
 	}
@@ -34,7 +36,7 @@ func FitQuantileEncoder(training []float64, letters int) (ReturnEncoder, error) 
 		if j+1 < len(x) {
 			b[i] = x[j]*(1-(h-float64(j))) + x[j+1]*(h-float64(j))
 		}
-		if !afmlFinite(b[i]) {
+		if !stats.IsFinite(b[i]) {
 			return ReturnEncoder{}, errors.New("afml: quantile overflow")
 		}
 	}
@@ -44,12 +46,12 @@ func FitQuantileEncoder(training []float64, letters int) (ReturnEncoder, error) 
 // FitSigmaEncoder follows section18.5.3's fixed-width [min+k*s,min+(k+1)*s)
 // intervals. The caller chooses sigma from training data only.
 func FitSigmaEncoder(training []float64, sigma float64) (ReturnEncoder, error) {
-	if len(training) == 0 || !afmlFinite(sigma) || sigma <= 0 {
+	if len(training) == 0 || !stats.IsFinite(sigma) || sigma <= 0 {
 		return ReturnEncoder{}, errors.New("afml: invalid sigma encoding fit")
 	}
 	low := math.Inf(1)
 	for _, v := range training {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return ReturnEncoder{}, errors.New("afml: nonfinite encoder training")
 		}
 		low = math.Min(low, v)
@@ -63,12 +65,12 @@ func (e ReturnEncoder) Encode(values []float64) ([]int, error) {
 	}
 	out := make([]int, len(values))
 	for i, v := range values {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return nil, errors.New("afml: nonfinite encoding input")
 		}
 		if e.sigma {
 			q := math.Floor((v - e.origin) / e.step)
-			if !afmlFinite(q) || q >= float64(math.MaxInt) || q <= float64(math.MinInt) {
+			if !stats.IsFinite(q) || q >= float64(math.MaxInt) || q <= float64(math.MinInt) {
 				return nil, errors.New("afml: encoding code overflow")
 			}
 			out[i] = int(q)
@@ -82,7 +84,7 @@ func (e ReturnEncoder) Encode(values []float64) ([]int, error) {
 // SignEncoding removes zero returns, retaining source indices for alignment.
 func SignEncoding(values []float64) (codes, indices []int, err error) {
 	for i, v := range values {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return nil, nil, errors.New("afml: nonfinite sign encoding")
 		}
 		if v == 0 {
@@ -151,7 +153,7 @@ func KLDivergence(p, q []float64) (float64, error) {
 	}
 	a, b, result := 0., 0., 0.
 	for i, v := range p {
-		if !afmlFinite(v) || v < 0 || !afmlFinite(q[i]) || q[i] < 0 {
+		if !stats.IsFinite(v) || v < 0 || !stats.IsFinite(q[i]) || q[i] < 0 {
 			return 0, errors.New("afml: invalid KL probability")
 		}
 		a += v
@@ -181,7 +183,7 @@ func HillDiversity(probabilities []float64, q float64) (float64, error) {
 	mass, maxP, entropy := 0., 0., 0.
 	logs := []float64{}
 	for _, p := range probabilities {
-		if !afmlFinite(p) || p < 0 || p > 1 {
+		if !stats.IsFinite(p) || p < 0 || p > 1 {
 			return 0, errors.New("afml: invalid diversity probability")
 		}
 		mass += p
@@ -217,7 +219,7 @@ func HillDiversity(probabilities []float64, q float64) (float64, error) {
 // GaussianDifferentialEntropy returns the continuous normal entropy in nats.
 // It can be negative; it is not the entropy of a discretized price message.
 func GaussianDifferentialEntropy(sigma float64) (float64, error) {
-	if !afmlFinite(sigma) || sigma <= 0 {
+	if !stats.IsFinite(sigma) || sigma <= 0 {
 		return 0, errors.New("afml: invalid Gaussian sigma")
 	}
 	return .5*math.Log(2*math.Pi*math.E) + math.Log(sigma), nil
@@ -234,7 +236,7 @@ func GeneralizedWeightedMean(values, weights []float64, q float64) (float64, err
 	logs, ws := []float64{}, []float64{}
 	for i, v := range values {
 		w := weights[i]
-		if !afmlFinite(v) || v <= 0 || !afmlFinite(w) || w < 0 {
+		if !stats.IsFinite(v) || v <= 0 || !stats.IsFinite(w) || w < 0 {
 			return 0, errors.New("afml: invalid generalized mean value/mass")
 		}
 		mass += w
@@ -269,7 +271,7 @@ func GeneralizedWeightedMean(values, weights []float64, q float64) (float64, err
 		sum += ws[i] * math.Exp(q*(l-shift))
 	}
 	out := math.Exp(shift + math.Log(sum)/q)
-	if !afmlFinite(out) || out <= 0 {
+	if !stats.IsFinite(out) || out <= 0 {
 		return 0, errors.New("afml: mean overflow")
 	}
 	return out, nil

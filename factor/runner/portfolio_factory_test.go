@@ -22,7 +22,11 @@ func TestPortfolioFactoryOwnsEachRunsStateAndConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Config{Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 3}}}
+	c := Config{
+		OutputConfig: OutputConfig{
+			Manifest: research.ManifestSpec{Parameters: map[string]float64{"window": 3}},
+		},
+	}
 	a, ok, err := Default().NewPortfolioBuilder(name, c)
 	if !ok || err != nil {
 		t.Fatal(err)

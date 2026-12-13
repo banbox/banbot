@@ -9,7 +9,7 @@
 | FAC-1 | 已完成 | W2-FACTOR / refactor/w2-factor | `factor/stat`（约 4.1k 行生产内核）+ `lab/*`（`TestLabIsolated`） |
 | FAC-2 | 已完成 | W1-FACTOR、W3-FACTOR | `OpDef` 注册表；expr 读算子注册表；81 个算子 Batch==增量性质测试 |
 | FAC-3 | 已完成 | W1-FACTOR、W3-FACTOR | `Validity uint8`、稠密列、写时复制改为保留窗口复制（逐资产 COW 无收益且有并发风险）；500 资产基准 −35% |
-| FAC-4 | 部分完成 | W2-FACTOR、W8-FACTORPKG、W10-FACTORLIVE | `runner.Run` 拆 Engine 阶段；runner 拆 input/account/strategies；`TestFactorLayering`；W10-FACTORLIVE：回放与实盘共用 `runner/step.go` 的 `roundStep` 回合步进核（就绪/提交/提案接纳/计划/监控），`Live.execute`、`executePolicy` 与 policy 提案镜像逻辑删除；输入喂入、快照形成、锁与过期检查留在驱动层；`Config` 子结构未拆（JSON 形状被配置与哈希依赖） |
+| FAC-4 | 已完成 | W2-FACTOR、W8-FACTORPKG、W10-FACTORLIVE | `runner.Run` 拆 Engine 阶段；runner 拆 input/account/strategies；`TestFactorLayering`；W10-FACTORLIVE：回放与实盘共用 `runner/step.go` 的 `roundStep` 回合步进核（就绪/提交/提案接纳/计划/监控），`Live.execute`、`executePolicy` 与 policy 提案镜像逻辑删除；输入喂入、快照形成、锁与过期检查留在驱动层；W10-FACCFG：`Config` 拆为内嵌的 `InputConfig`/`DecisionConfig`/`AccountConfig`/`OutputConfig`，字面量按子结构构造，校验与 clone 按子结构分发，阶段函数只收自己的切片；死字段 `PolicySIDMappingVersion` 删除 |
 | FAC-5 | 已完成 | W2-FACTOR | `quant/risk` 统一协方差/分配器 |
 | FAC-6 | 已完成 | W3-FACTOR、W8-DEFS | 显式 `Registry` 值 |
 | FAC-7 | 已完成 | W5-FLEDGER / refactor/w5-fledger | `execution.Ledger`：float64 `Sleeve` + dnum `BookLedger`，共用资金费/爆仓规则（未合并成单一 Book，保留 float64 快速路径） |
@@ -18,7 +18,7 @@
 | FAC-10 | 已完成 | W8-FACTORPKG | 拆 `factor/{core,store,inputs,panel,portfolio}`；赛道字典迁 `data/sector` |
 | FAC-11 | 部分完成 | W1-FACTOR、W3-FACTOR | Batch 稠密列已做；三套数据域与 `RecordHasher` 快/慢路径并存（为保持摘要逐位不变，保留 `store/hash.go` 类型头映射） |
 | FAC-12 | 已完成 | W8-DEFS / refactor/w8-defs | `internal/defs` Definition + `internal/trial`（`trials.jsonl` 格式不变） |
-| FAC-13 | 部分完成 | W1-FACTOR | 无引用导出函数已清理；同义 finite helper 未全部合并（`stats.IsFinite` 已存在，`factor/stat`、`quant/risk`、`lab` 仍各有本地小函数） |
+| FAC-13 | 已完成 | W1-FACTOR | 无引用导出函数已清理；W10-FACCFG：`factor/stat`、`quant/risk`（`finiteAll`→`stats.AllFinite`）、`lab/chan`、`lab/afml`、`derive`、`research`、`execution/ledger` 的同义 finite 本地副本全部改用 `stats.IsFinite`/`AllFinite`（语义逐位相同）；`orm/ormo.finite`（返回 float64）语义不同保留 |
 
 范围：`factor/`（非测试 ≈ 33k 行：顶层 13.8k、runner 14.6k、statistics 18.5k（含 README/测试另计）、research 2.9k、expr 1.6k、backtest 1.1k）。
 按用户最新口径：不考虑兼容/改动大小，只描述理想终态。硬约束：`DataSeries.Values map[string]any` 不动；性能损失 ≤10%（倾向收益）。
@@ -73,7 +73,7 @@
 - 性能影响：0（结构重排；`computation.go` 的共享 lockstep 保持）。
 - 工作量 L；优先级 P1。
 - 状态（W8-FACTORPKG）：包拆分已落地。`runner` 保留 Engine/Run/Live/Config/Result/Sink/Registry；`factor/input`（归档/分页存储/摘要）、`factor/account`（sink/paper/hub）、`factor/strategies/statarb`（配对/篮子/残差/报告，经 `fstatarb.RegisterPairs(runner.Default(), …)` 显式注册）从 runner 拆出，`runner` 只被 `statarb` 与 `runnertest` import（`TestFactorLayering`）。`Config` 子结构拆分与 `Run` 的 Round 步进核共用不在本次范围。
-- 状态（W10-FACTORLIVE）：Round 步进核已落地为 `factor/runner/step.go` 的 `roundStep`；`replayRun.settleTargets/settlePolicy/buildDecision/monitorIncomplete` 与 `Live.settle/settlePolicy/FlushAt/monitorPolicy` 都调用它，Live 的 `execute`/`executePolicy` 重复循环删除。驱动差异（喂入、快照/屏障、锁、实时钟过期）保留在驱动层。Config 子结构仍未拆。
+- 状态（W10-FACTORLIVE）：Round 步进核已落地为 `factor/runner/step.go` 的 `roundStep`；`replayRun.settleTargets/settlePolicy/buildDecision/monitorIncomplete` 与 `Live.settle/settlePolicy/FlushAt/monitorPolicy` 都调用它，Live 的 `execute`/`executePolicy` 重复循环删除。驱动差异（喂入、快照/屏障、锁、实时钟过期）保留在驱动层。
 
 ## FAC-5 协方差/Cholesky/最小方差在三处各自实现，且手写线代而 `gonum` 已在依赖里
 - 证据：`policy_risk_alloc.go`：`sampleCovarianceShrunk:214`、`choleskyLower:272`、`solveCholeskyVec:525`、`standaloneMinVariance:546`、`simplexProjectedMinVariance:647`、`standaloneMeanVariance:756`；`research/risk.go:18 EstimateCovariance` 与 `OptimizePortfolio`（投影梯度，迭代上限 10000）；`statistics/afml_minvariance.go LongOnlyMinimumVariance`、`afml_stream_covariance.go`、`johansen.go:185`（用 gonum `mat`）；`runner/risk_alloc.go` 再做一层桥接。`factor/regression.go LeastSquares` 另有手写 QR。顶层 `factor` 包文档声明“只依赖标准库”，因此被迫自带线代。

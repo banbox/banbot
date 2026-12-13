@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"math/big"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // CSCVMetric scores one trial's time-ordered synchronous performance samples;
@@ -42,7 +44,7 @@ func CombinatorialSymmetricCV(performance [][]float64, groups, maxSplits int, me
 			return CSCVResult{}, errors.New("afml: CSCV needs a synchronous rectangular matrix")
 		}
 		for _, value := range row {
-			if !afmlFinite(value) {
+			if !stats.IsFinite(value) {
 				return CSCVResult{}, errors.New("afml: CSCV performance must be finite")
 			}
 		}
@@ -82,7 +84,7 @@ func CombinatorialSymmetricCV(performance [][]float64, groups, maxSplits int, me
 			if err != nil {
 				return CSCVResult{}, err
 			}
-			if !afmlFinite(trainScores[trial]) || !afmlFinite(testScores[trial]) {
+			if !stats.IsFinite(trainScores[trial]) || !stats.IsFinite(testScores[trial]) {
 				return CSCVResult{}, errors.New("afml: CSCV metric produced nonfinite score")
 			}
 		}
@@ -130,18 +132,18 @@ func CSCVSharpe(values []float64) (float64, error) {
 	}
 	mean, m2 := 0., 0.
 	for i, value := range values {
-		if !afmlFinite(value) {
+		if !stats.IsFinite(value) {
 			return 0, errors.New("afml: CSCV Sharpe needs finite observations")
 		}
 		delta := value - mean
 		mean += delta / float64(i+1)
 		m2 += delta * (value - mean)
 	}
-	if !afmlFinite(m2) || m2 <= 0 {
+	if !stats.IsFinite(m2) || m2 <= 0 {
 		return 0, errors.New("afml: CSCV Sharpe variance is invalid or zero")
 	}
 	sharpe := mean / math.Sqrt(m2/float64(len(values)-1))
-	if !afmlFinite(sharpe) {
+	if !stats.IsFinite(sharpe) {
 		return 0, errors.New("afml: CSCV Sharpe overflow")
 	}
 	return sharpe, nil

@@ -77,7 +77,11 @@ func TestExpressionYAMLResearchAndBacktest(t *testing.T) {
 }
 
 func TestExpressionsNeverUseFactorFieldAsPrice(t *testing.T) {
-	c := runner.Config{Expressions: &expr.Spec{TimeFrame: "1h"}}
+	c := runner.Config{
+		DecisionConfig: runner.DecisionConfig{
+			Expressions: &expr.Spec{TimeFrame: "1h"},
+		},
+	}
 	c.Factor.Source, c.Factor.Field = "funding", "rate"
 	c.Snapshot.Schemas = map[string]string{"funding": "v1"}
 	if err := deriveArchivePrice(&c); err == nil {

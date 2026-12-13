@@ -1,6 +1,10 @@
 package chanlab
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/banbox/banbot/stats"
+)
 
 // ForecastVEC0 rewrites unrestricted VAR(1) as delta y=c+(A-I)y.
 // This is algebraic equivalence, not a separately fitted rank-constrained VECM.
@@ -23,7 +27,7 @@ func (m VAR) ForecastVEC0(previous []float64) ([]float64, error) {
 			delta += coefficient * value
 		}
 		out[j] = previous[j] + delta
-		if !finite(out[j]) {
+		if !stats.IsFinite(out[j]) {
 			return nil, fmt.Errorf("chan: VEC0 overflow")
 		}
 	}

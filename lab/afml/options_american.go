@@ -3,13 +3,15 @@ package afml
 import (
 	"fmt"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // AmericanOptionPrice uses a bounded Cox-Ross-Rubinstein tree, continuous
 // dividend yield and early exercise at every node. Steps controls convergence;
 // discrete cash dividends and volatility smiles require a different model.
 func AmericanOptionPrice(s EuropeanOptionSpec, steps int) (float64, error) {
-	if steps < 1 || steps > 5000 || !finite(s.Spot) || s.Spot <= 0 || !finite(s.Strike) || s.Strike <= 0 || !finite(s.Years) || s.Years < 0 || !finite(s.Volatility) || s.Volatility < 0 || !finite(s.Rate) || !finite(s.DividendYield) {
+	if steps < 1 || steps > 5000 || !stats.IsFinite(s.Spot) || s.Spot <= 0 || !stats.IsFinite(s.Strike) || s.Strike <= 0 || !stats.IsFinite(s.Years) || s.Years < 0 || !stats.IsFinite(s.Volatility) || s.Volatility < 0 || !stats.IsFinite(s.Rate) || !stats.IsFinite(s.DividendYield) {
 		return 0, fmt.Errorf("afml: invalid American option tree specification")
 	}
 	intrinsic := func(spot float64) float64 {
@@ -27,7 +29,7 @@ func AmericanOptionPrice(s EuropeanOptionSpec, steps int) (float64, error) {
 			t := s.Years * float64(i) / float64(steps)
 			spot := s.Spot * math.Exp((s.Rate-s.DividendYield)*t)
 			payoff := math.Exp(-s.Rate*t) * intrinsic(spot)
-			if !finite(payoff) {
+			if !stats.IsFinite(payoff) {
 				return 0, fmt.Errorf("afml: deterministic option overflow")
 			}
 			best = math.Max(best, payoff)
@@ -40,13 +42,13 @@ func AmericanOptionPrice(s EuropeanOptionSpec, steps int) (float64, error) {
 	growth := math.Exp((s.Rate - s.DividendYield) * dt)
 	prob := (growth - d) / (u - d)
 	discount := math.Exp(-s.Rate * dt)
-	if !finite(prob) || prob < 0 || prob > 1 || !finite(discount) {
+	if !stats.IsFinite(prob) || prob < 0 || prob > 1 || !stats.IsFinite(discount) {
 		return 0, fmt.Errorf("afml: CRR tree probability inadmissible; increase steps")
 	}
 	values := make([]float64, steps+1)
 	for j := 0; j <= steps; j++ {
 		spot := s.Spot * math.Exp(float64(2*j-steps)*logU)
-		if !finite(spot) {
+		if !stats.IsFinite(spot) {
 			return 0, fmt.Errorf("afml: CRR terminal overflow")
 		}
 		values[j] = intrinsic(spot)
@@ -56,7 +58,7 @@ func AmericanOptionPrice(s EuropeanOptionSpec, steps int) (float64, error) {
 			spot := s.Spot * math.Exp(float64(2*j-i)*logU)
 			continuation := discount * (prob*values[j+1] + (1-prob)*values[j])
 			values[j] = math.Max(continuation, intrinsic(spot))
-			if !finite(values[j]) {
+			if !stats.IsFinite(values[j]) {
 				return 0, fmt.Errorf("afml: CRR backward overflow")
 			}
 		}
@@ -68,7 +70,7 @@ func AmericanOptionPrice(s EuropeanOptionSpec, steps int) (float64, error) {
 // bracket. A price in a flat immediate-exercise plateau is unidentifiable and
 // rejected rather than reporting an arbitrary zero volatility.
 func AmericanImpliedVolatility(s EuropeanOptionSpec, premium, low, high float64, steps, iterations int, tolerance float64) (float64, error) {
-	if !finite(premium) || premium < 0 || !finite(low) || !finite(high) || low <= 0 || high <= low || high > 10 || iterations < 1 || iterations > 1000 || !finite(tolerance) || tolerance <= 0 || s.Years <= 0 {
+	if !stats.IsFinite(premium) || premium < 0 || !stats.IsFinite(low) || !stats.IsFinite(high) || low <= 0 || high <= low || high > 10 || iterations < 1 || iterations > 1000 || !stats.IsFinite(tolerance) || tolerance <= 0 || s.Years <= 0 {
 		return 0, fmt.Errorf("afml: invalid American IV bracket/budget")
 	}
 	// Each evaluation visits a triangular tree. Bound combined work before

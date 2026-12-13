@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"math"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	gstat "gonum.org/v1/gonum/stat"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 type PoleTurningPointSpec struct {
@@ -33,17 +36,17 @@ func PoleConfirmedTurningPoints(prices []float64, s PoleTurningPointSpec) ([]Pol
 	if s.Fraction == 0 {
 		s.Fraction = .30
 	}
-	if s.Window < 2 || s.Window > 1000000 || s.StartIndex < s.Window || s.StartIndex >= len(prices) || s.StartKind != -1 && s.StartKind != 1 || !finite(s.Annualization) || s.Annualization <= 0 || !finite(s.Fraction) || s.Fraction <= 0 {
+	if s.Window < 2 || s.Window > 1000000 || s.StartIndex < s.Window || s.StartIndex >= len(prices) || s.StartKind != -1 && s.StartKind != 1 || !stats.IsFinite(s.Annualization) || s.Annualization <= 0 || !stats.IsFinite(s.Fraction) || s.Fraction <= 0 {
 		return nil, fmt.Errorf("chan: invalid Pole turning seed/calibration")
 	}
 	returns := make([]float64, len(prices)-1)
 	for i, p := range prices {
-		if !finite(p) || p <= 0 {
+		if !stats.IsFinite(p) || p <= 0 {
 			return nil, fmt.Errorf("chan: positive turning prices required")
 		}
 		if i > 0 {
 			returns[i-1] = p/prices[i-1] - 1
-			if !finite(returns[i-1]) {
+			if !stats.IsFinite(returns[i-1]) {
 				return nil, fmt.Errorf("chan: turning return overflow")
 			}
 		}
@@ -61,7 +64,7 @@ func PoleConfirmedTurningPoints(prices []float64, s PoleTurningPointSpec) ([]Pol
 		}
 		annual := sigma * s.Annualization
 		reversal := prices[i]/prices[extreme] - 1
-		if !finite(annual) {
+		if !stats.IsFinite(annual) {
 			return nil, fmt.Errorf("chan: turning volatility overflow")
 		}
 		confirmed := kind == 1 && -reversal > s.Fraction*annual || kind == -1 && reversal > s.Fraction*annual
@@ -92,7 +95,7 @@ func PoleIntereventCorrelation(a, b []float64, boundaries []int) (float64, error
 	}
 	x, y := make([]float64, len(boundaries)-1), make([]float64, len(boundaries)-1)
 	for j, i := range boundaries {
-		if i < 0 || i >= len(a) || j > 0 && i <= boundaries[j-1] || !finite(a[i]) || !finite(b[i]) || a[i] <= 0 || b[i] <= 0 {
+		if i < 0 || i >= len(a) || j > 0 && i <= boundaries[j-1] || !stats.IsFinite(a[i]) || !stats.IsFinite(b[i]) || a[i] <= 0 || b[i] <= 0 {
 			return 0, fmt.Errorf("chan: invalid common event boundary/price")
 		}
 		if j > 0 {
@@ -112,14 +115,14 @@ func PoleIntereventCorrelation(a, b []float64, boundaries []int) (float64, error
 		return 0, fmt.Errorf("chan: constant interevent returns have undefined correlation")
 	}
 	corr := gstat.Correlation(x, y, nil)
-	if !finite(corr) {
+	if !stats.IsFinite(corr) {
 		return 0, fmt.Errorf("chan: interevent correlation overflow")
 	}
 	return max(-1, min(1, corr)), nil
 }
 
 func PoleRevealedNormal(sigma float64) (float64, error) {
-	if !finite(sigma) || sigma < 0 {
+	if !stats.IsFinite(sigma) || sigma < 0 {
 		return 0, fmt.Errorf("chan: nonnegative normal sigma required")
 	}
 	return sigma * math.Sqrt(2/math.Pi), nil
@@ -128,14 +131,14 @@ func PoleRevealedNormal(sigma float64) (float64, error) {
 // PoleRevealedLognormal is E[X | X > median(X)] - E[X]. The source's
 // f140-05 subtraction drops a factor; corrected expression is mean*(2Phi(s)-1).
 func PoleRevealedLognormal(mu, sigma float64) (float64, error) {
-	if !finite(mu) || !finite(sigma) || sigma < 0 {
+	if !stats.IsFinite(mu) || !stats.IsFinite(sigma) || sigma < 0 {
 		return 0, fmt.Errorf("chan: invalid lognormal moments")
 	}
 	if sigma == 0 {
 		return 0, nil
 	}
 	out := math.Exp(mu+sigma*sigma/2) * math.Erf(sigma/math.Sqrt2)
-	if !finite(out) {
+	if !stats.IsFinite(out) {
 		return 0, fmt.Errorf("chan: revealed lognormal overflow")
 	}
 	return out, nil
@@ -181,13 +184,13 @@ func FitPoleVolumeLogistic(days []PoleVolumeDay, asOf int64, window int) (PoleVo
 	var x [][]float64
 	var y []float64
 	for _, day := range eligible {
-		if !finite(day.Total) || day.Total <= 0 || len(day.Fractions) != len(day.Cumulative) || len(day.Fractions) < 3 {
+		if !stats.IsFinite(day.Total) || day.Total <= 0 || len(day.Fractions) != len(day.Cumulative) || len(day.Fractions) < 3 {
 			return PoleVolumeLogistic{}, fmt.Errorf("chan: invalid volume day")
 		}
 		previousT, previousV := -1.0, -1.0
 		for i, t := range day.Fractions {
 			v := day.Cumulative[i]
-			if !finite(t) || t < 0 || t > 1 || t <= previousT || !finite(v) || v < previousV || v < 0 || v > day.Total {
+			if !stats.IsFinite(t) || t < 0 || t > 1 || t <= previousT || !stats.IsFinite(v) || v < previousV || v < 0 || v > day.Total {
 				return PoleVolumeLogistic{}, fmt.Errorf("chan: invalid cumulative volume curve")
 			}
 			previousT, previousV = t, v
@@ -215,7 +218,7 @@ func FitPoleVolumeLogistic(days []PoleVolumeDay, asOf int64, window int) (PoleVo
 }
 
 func (m PoleVolumeLogistic) Proportion(sessionFraction float64) (float64, error) {
-	if !finite(m.Intercept) || !finite(m.Slope) || m.Slope <= 0 || !finite(sessionFraction) || sessionFraction < 0 || sessionFraction > 1 {
+	if !stats.IsFinite(m.Intercept) || !stats.IsFinite(m.Slope) || m.Slope <= 0 || !stats.IsFinite(sessionFraction) || sessionFraction < 0 || sessionFraction > 1 {
 		return 0, fmt.Errorf("chan: invalid volume forecast")
 	}
 	// Exact observed session endpoints; fitted logistic applies only inside.
@@ -234,11 +237,11 @@ func (m PoleVolumeLogistic) Proportion(sessionFraction float64) (float64, error)
 }
 
 func PoleConditionalVolume(observed, fractionNow, fractionLater float64) (float64, error) {
-	if !finite(observed) || observed < 0 || !finite(fractionNow) || !finite(fractionLater) || fractionNow <= 0 || fractionNow > 1 || fractionLater < fractionNow || fractionLater > 1 {
+	if !stats.IsFinite(observed) || observed < 0 || !stats.IsFinite(fractionNow) || !stats.IsFinite(fractionLater) || fractionNow <= 0 || fractionNow > 1 || fractionLater < fractionNow || fractionLater > 1 {
 		return 0, fmt.Errorf("chan: invalid conditional volume fractions")
 	}
 	out := observed * (fractionLater/fractionNow - 1)
-	if !finite(out) {
+	if !stats.IsFinite(out) {
 		return 0, fmt.Errorf("chan: conditional volume overflow")
 	}
 	return out, nil

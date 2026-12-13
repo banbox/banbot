@@ -5,8 +5,11 @@ import (
 	"math"
 	"time"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/optimize"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 // ARMA uses y_t = Intercept + sum(AR_i*y_{t-i}) +
@@ -34,7 +37,7 @@ type ARMAFilter struct {
 func (m ARMA) Filter(values []float64) (*ARMAFilter, error) {
 	filter := &ARMAFilter{Model: m}
 	for _, v := range append(append([]float64{m.Intercept}, m.AR...), m.MA...) {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return nil, fmt.Errorf("chan: nonfinite ARMA coefficients")
 		}
 	}
@@ -58,13 +61,13 @@ func (f *ARMAFilter) Forecast() (float64, error) {
 			v += c * f.errors[len(f.errors)-j-1]
 		}
 	}
-	if !finite(v) {
+	if !stats.IsFinite(v) {
 		return 0, fmt.Errorf("chan: ARMA filter overflow")
 	}
 	return v, nil
 }
 func (f *ARMAFilter) Observe(value float64) error {
-	if !finite(value) {
+	if !stats.IsFinite(value) {
 		return fmt.Errorf("chan: nonfinite ARMA filter observation")
 	}
 	innovation := 0.0
@@ -74,7 +77,7 @@ func (f *ARMAFilter) Observe(value float64) error {
 			return err
 		}
 		innovation = value - prediction
-		if !finite(innovation) {
+		if !stats.IsFinite(innovation) {
 			return fmt.Errorf("chan: ARMA innovation overflow")
 		}
 	}
@@ -106,11 +109,11 @@ func armaStable(parameters []float64) []float64 {
 	return coefficients
 }
 func (m ARMA) innovations(values []float64) ([]float64, error) {
-	if len(values) <= len(m.AR) || !finite(m.Intercept) {
+	if len(values) <= len(m.AR) || !stats.IsFinite(m.Intercept) {
 		return nil, fmt.Errorf("chan: insufficient ARMA history")
 	}
 	for _, v := range values {
-		if !finite(v) {
+		if !stats.IsFinite(v) {
 			return nil, fmt.Errorf("chan: nonfinite ARMA history")
 		}
 	}
@@ -126,7 +129,7 @@ func (m ARMA) innovations(values []float64) ([]float64, error) {
 			}
 		}
 		e[t] = values[t] - forecast
-		if !finite(e[t]) {
+		if !stats.IsFinite(e[t]) {
 			return nil, fmt.Errorf("chan: ARMA innovation overflow")
 		}
 	}
@@ -147,7 +150,7 @@ func (m ARMA) Forecast(values []float64) (float64, error) {
 	for j, v := range m.MA {
 		forecast += v * e[len(e)-j-1]
 	}
-	if !finite(forecast) {
+	if !stats.IsFinite(forecast) {
 		return 0, fmt.Errorf("chan: ARMA forecast overflow")
 	}
 	return forecast, nil
@@ -187,7 +190,7 @@ func fitARMA(values []float64, s ARMAFitSpec, burn int) (ARMA, error) {
 			sse += v * v
 		}
 		variance := sse / float64(n)
-		if !finite(variance) || variance <= 0 {
+		if !stats.IsFinite(variance) || variance <= 0 {
 			return 1e100
 		}
 		return float64(n) / 2 * (1 + math.Log(2*math.Pi*variance))
@@ -208,7 +211,7 @@ func fitARMA(values []float64, s ARMAFitSpec, burn int) (ARMA, error) {
 		}
 	}
 	result, err := optimize.Minimize(optimize.Problem{Func: objective}, start, &optimize.Settings{FuncEvaluations: s.MaxEvaluations, MajorIterations: s.MaxIterations, Runtime: s.Runtime, Converger: &optimize.FunctionConverge{Absolute: 1e-9, Relative: 1e-9, Iterations: 40}}, &optimize.NelderMead{})
-	if err != nil || result == nil || result.Status.Early() || !finite(result.F) || result.F >= 1e99 {
+	if err != nil || result == nil || result.Status.Early() || !stats.IsFinite(result.F) || result.F >= 1e99 {
 		return ARMA{}, fmt.Errorf("chan: conditional ARMA optimizer did not converge: %w", err)
 	}
 	m := decode(result.X)

@@ -3,6 +3,8 @@ package afml
 import (
 	"errors"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type ActivityTick struct {
@@ -38,7 +40,7 @@ func afmlValidateTicks(ticks []ActivityTick) error {
 		return errors.New("afml: empty tick stream")
 	}
 	for i, tick := range ticks {
-		if !afmlFinite(tick.Price) || tick.Price <= 0 || !afmlFinite(tick.Volume) || tick.Volume < 0 || !afmlFinite(tick.Price*tick.Volume) || (tick.Side != 0 && tick.Side != 1 && tick.Side != -1) || (i > 0 && tick.Timestamp < ticks[i-1].Timestamp) {
+		if !stats.IsFinite(tick.Price) || tick.Price <= 0 || !stats.IsFinite(tick.Volume) || tick.Volume < 0 || !stats.IsFinite(tick.Price*tick.Volume) || (tick.Side != 0 && tick.Side != 1 && tick.Side != -1) || (i > 0 && tick.Timestamp < ticks[i-1].Timestamp) {
 			return errors.New("afml: invalid activity tick")
 		}
 	}
@@ -54,7 +56,7 @@ func afmlAddTick(bar *ActivityBar, tick ActivityTick, index int) error {
 	bar.Ticks++
 	bar.Volume += tick.Volume
 	bar.DollarVolume += tick.Price * tick.Volume
-	if !afmlFinite(bar.Volume) || !afmlFinite(bar.DollarVolume) {
+	if !stats.IsFinite(bar.Volume) || !stats.IsFinite(bar.DollarVolume) {
 		return errors.New("afml: activity bar accumulation overflow")
 	}
 	if bar.Volume > 0 {
@@ -72,7 +74,7 @@ func StandardActivityBars(ticks []ActivityTick, clock string, threshold float64,
 	if err := afmlValidateTicks(ticks); err != nil {
 		return nil, err
 	}
-	if !afmlFinite(threshold) || threshold <= 0 {
+	if !stats.IsFinite(threshold) || threshold <= 0 {
 		return nil, errors.New("afml: activity threshold must be positive finite")
 	}
 	var bars []ActivityBar
@@ -86,7 +88,7 @@ func StandardActivityBars(ticks []ActivityTick, clock string, threshold float64,
 			return nil, err
 		}
 		activity += v
-		if !afmlFinite(activity) {
+		if !stats.IsFinite(activity) {
 			return nil, errors.New("afml: activity threshold accumulation overflow")
 		}
 		if activity >= threshold {
@@ -126,7 +128,7 @@ func InformationActivityBars(ticks []ActivityTick, config InformationBarConfig) 
 	if _, err := afmlTickActivity(ticks[0], config.Clock); err != nil {
 		return nil, err
 	}
-	if !afmlFinite(config.ExpectedTicks) || config.ExpectedTicks <= 0 || !afmlFinite(config.ExpectedSignedActivity) || !afmlFinite(config.BuyProbability) || config.BuyProbability < 0 || config.BuyProbability > 1 || !afmlFinite(config.BuyActivity) || config.BuyActivity <= 0 || !afmlFinite(config.SellActivity) || config.SellActivity <= 0 || !afmlFinite(config.LengthAlpha) || config.LengthAlpha <= 0 || config.LengthAlpha > 1 || !afmlFinite(config.ActivityAlpha) || config.ActivityAlpha <= 0 || config.ActivityAlpha > 1 {
+	if !stats.IsFinite(config.ExpectedTicks) || config.ExpectedTicks <= 0 || !stats.IsFinite(config.ExpectedSignedActivity) || !stats.IsFinite(config.BuyProbability) || config.BuyProbability < 0 || config.BuyProbability > 1 || !stats.IsFinite(config.BuyActivity) || config.BuyActivity <= 0 || !stats.IsFinite(config.SellActivity) || config.SellActivity <= 0 || !stats.IsFinite(config.LengthAlpha) || config.LengthAlpha <= 0 || config.LengthAlpha > 1 || !stats.IsFinite(config.ActivityAlpha) || config.ActivityAlpha <= 0 || config.ActivityAlpha > 1 {
 		return nil, errors.New("afml: invalid information-bar priors/decay")
 	}
 	if config.Clock == "tick" && (config.BuyActivity != 1 || config.SellActivity != 1 || math.Abs(config.ExpectedSignedActivity) > 1) {
@@ -170,7 +172,7 @@ func InformationActivityBars(ticks []ActivityTick, config InformationBarConfig) 
 		if config.Kind == "runs" {
 			information = math.Max(buy, sell)
 		}
-		if !afmlFinite(bar.Threshold) || !afmlFinite(information) {
+		if !stats.IsFinite(bar.Threshold) || !stats.IsFinite(information) {
 			return nil, errors.New("afml: information threshold overflow")
 		}
 		if information >= bar.Threshold {

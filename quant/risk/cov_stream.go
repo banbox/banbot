@@ -1,6 +1,10 @@
 package risk
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/banbox/banbot/stats"
+)
 
 // CovarianceStream retains only count, mean and centered cross-products O(p2).
 // Add owns its inputs; invalid chunks do not change the accumulated state.
@@ -30,7 +34,7 @@ func (s *CovarianceStream) Add(rows [][]float64) error {
 			return errors.New("risk: ragged covariance chunk")
 		}
 		for _, x := range row {
-			if !finiteScalar(x) {
+			if !stats.IsFinite(x) {
 				return errors.New("risk: nonfinite covariance chunk")
 			}
 		}
@@ -44,7 +48,7 @@ func (s *CovarianceStream) Add(rows [][]float64) error {
 		for i := range p {
 			for j := 0; j <= i; j++ {
 				chunk.m2[i][j] += delta[i] * (row[j] - chunk.mean[j])
-				if !finiteScalar(chunk.m2[i][j]) {
+				if !stats.IsFinite(chunk.m2[i][j]) {
 					return errors.New("risk: covariance overflow")
 				}
 			}
@@ -84,7 +88,7 @@ func (s *CovarianceStream) Merge(other *CovarianceStream) error {
 		}
 		delta := other.mean[i] - base
 		mean[i] = base + delta*(b/n)
-		if !finiteScalar(mean[i]) {
+		if !stats.IsFinite(mean[i]) {
 			return errors.New("risk: covariance mean overflow")
 		}
 		for j := 0; j <= i; j++ {
@@ -94,7 +98,7 @@ func (s *CovarianceStream) Merge(other *CovarianceStream) error {
 				oldMean = s.mean[j]
 			}
 			m2[i][j] = prior + other.m2[i][j] + delta*(other.mean[j]-oldMean)*(a*(b/n))
-			if !finiteScalar(m2[i][j]) {
+			if !stats.IsFinite(m2[i][j]) {
 				return errors.New("risk: covariance merge overflow")
 			}
 		}
@@ -119,5 +123,3 @@ func (s *CovarianceStream) Covariance() ([]float64, [][]float64, error) {
 	}
 	return append([]float64(nil), s.mean...), cov, nil
 }
-
-func finiteScalar(x float64) bool { return finiteAll(x) }

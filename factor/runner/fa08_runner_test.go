@@ -83,37 +83,45 @@ func TestRunnerDriftThresholdAndHybridStopLifecycleReplay(t *testing.T) {
 
 	makeBase := func() Config {
 		return Config{
-			Mode:             Weights,
-			Chunks:           []finput.Chunk{{Path: archivePath, From: hour, To: 8*hour + 2}},
-			MaxRecords:       2000,
-			MaxPending:       10,
-			DecisionInterval: hour,
-			LatencyMS:        1,
-			ExpiryMS:         60_000,
-			StrategyID:       "fa08-strat",
-			AccountID:        "fa08-acct",
-			InitialNAV:       10_000,
-			Prices:           PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
-			Snapshot: fcore.SnapshotSpec{
-				Universe:          fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
-				SIDMap:            sidMap,
-				Schemas:           map[string]string{"kline": "s1", "tick": "s1"},
-				SourceVersions:    map[string]string{"kline": "v1", "tick": "v1"},
-				VisibilityPolicy:  "available-at",
-				AdjustmentVersion: "raw",
+			Mode: Weights,
+			AccountConfig: AccountConfig{
+				StrategyID: "fa08-strat",
+				AccountID:  "fa08-acct",
+				InitialNAV: 10_000,
 			},
-			Expressions: &expr.Spec{
-				SchemaVersion: 1,
-				TimeFrame:     "1h",
-				Bindings:      map[string]expr.Binding{"kline": {Source: "kline", TimeFrame: "1h"}},
-				Outputs: map[string]string{
-					"mom": "ts.return(positive(kline.close), 1)",
+			DecisionConfig: DecisionConfig{
+				DecisionInterval: hour,
+				LatencyMS:        1,
+				ExpiryMS:         60_000,
+				Expressions: &expr.Spec{
+					SchemaVersion: 1,
+					TimeFrame:     "1h",
+					Bindings:      map[string]expr.Binding{"kline": {Source: "kline", TimeFrame: "1h"}},
+					Outputs: map[string]string{
+						"mom": "ts.return(positive(kline.close), 1)",
+					},
 				},
 			},
-			Manifest: research.ManifestSpec{
-				CodeRevision: "test",
-				Currency:     "USDT",
-				Costs:        research.CostSpec{FeeRate: 0.001, SlippageRate: 0, FundingPolicy: "explicit-zero"},
+			InputConfig: InputConfig{
+				Chunks: []finput.Chunk{{Path: archivePath, From: hour, To: 8*hour + 2}},
+				Prices: PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
+				Snapshot: fcore.SnapshotSpec{
+					Universe:          fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
+					SIDMap:            sidMap,
+					Schemas:           map[string]string{"kline": "s1", "tick": "s1"},
+					SourceVersions:    map[string]string{"kline": "v1", "tick": "v1"},
+					VisibilityPolicy:  "available-at",
+					AdjustmentVersion: "raw",
+				},
+			},
+			OutputConfig: OutputConfig{
+				MaxRecords: 2000,
+				MaxPending: 10,
+				Manifest: research.ManifestSpec{
+					CodeRevision: "test",
+					Currency:     "USDT",
+					Costs:        research.CostSpec{FeeRate: 0.001, SlippageRate: 0, FundingPolicy: "explicit-zero"},
+				},
 			},
 		}
 	}

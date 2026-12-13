@@ -6,6 +6,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/optimize"
 )
 
@@ -26,7 +28,7 @@ type PINFit struct {
 }
 
 func (m PINModel) validate() error {
-	if !afmlFinite(m.Alpha) || m.Alpha < 0 || m.Alpha > 1 || !afmlFinite(m.Delta) || m.Delta < 0 || m.Delta > 1 || !afmlFinite(m.Mu) || m.Mu < 0 || !afmlFinite(m.Epsilon) || m.Epsilon <= 0 || !afmlFinite(m.Mu+m.Epsilon) {
+	if !stats.IsFinite(m.Alpha) || m.Alpha < 0 || m.Alpha > 1 || !stats.IsFinite(m.Delta) || m.Delta < 0 || m.Delta > 1 || !stats.IsFinite(m.Mu) || m.Mu < 0 || !stats.IsFinite(m.Epsilon) || m.Epsilon <= 0 || !stats.IsFinite(m.Mu+m.Epsilon) {
 		return errors.New("afml: invalid PIN parameters")
 	}
 	return nil
@@ -80,7 +82,7 @@ func (m PINModel) LogLikelihood(counts []PINCounts) (float64, error) {
 		}
 		ll += logSumPIN(v)
 	}
-	if !afmlFinite(ll) {
+	if !stats.IsFinite(ll) {
 		return 0, errors.New("afml: nonfinite PIN likelihood")
 	}
 	return ll, nil
@@ -147,7 +149,7 @@ func FitPIN(counts []PINCounts, spec PINFitSpec) (PINFit, error) {
 			return -ll / float64(len(counts))
 		}
 		fit, err := optimize.Minimize(optimize.Problem{Func: objective}, x, &optimize.Settings{FuncEvaluations: spec.MaxEvaluations / 4, MajorIterations: spec.MaxIterations, Runtime: remaining, Converger: &optimize.FunctionConverge{Absolute: 1e-9, Relative: 1e-10, Iterations: 30}}, &optimize.NelderMead{})
-		if err != nil || fit == nil || fit.Status.Early() || !afmlFinite(fit.F) || fit.F >= 1e99 {
+		if err != nil || fit == nil || fit.Status.Early() || !stats.IsFinite(fit.F) || fit.F >= 1e99 {
 			continue
 		}
 		result.ConvergedStarts++
@@ -181,7 +183,7 @@ func (p PINPosterior) Update(c PINCounts, elapsed float64) (PINPosterior, error)
 	if err := p.Model.validate(); err != nil {
 		return PINPosterior{}, err
 	}
-	if c.Buys < 0 || c.Sells < 0 || c.Buys > 1000000000 || c.Sells > 1000000000 || !afmlFinite(elapsed) || elapsed <= 0 {
+	if c.Buys < 0 || c.Sells < 0 || c.Buys > 1000000000 || c.Sells > 1000000000 || !stats.IsFinite(elapsed) || elapsed <= 0 {
 		return PINPosterior{}, errors.New("afml: invalid PIN posterior observation")
 	}
 	for _, v := range p.LogProbabilities {
@@ -189,7 +191,7 @@ func (p PINPosterior) Update(c PINCounts, elapsed float64) (PINPosterior, error)
 			return PINPosterior{}, errors.New("afml: invalid PIN posterior state")
 		}
 	}
-	if z := logSumPIN(p.LogProbabilities); !afmlFinite(z) || math.Abs(z) > 1e-10 {
+	if z := logSumPIN(p.LogProbabilities); !stats.IsFinite(z) || math.Abs(z) > 1e-10 {
 		return PINPosterior{}, errors.New("afml: PIN posterior is not normalized")
 	}
 	likelihood := p.Model.regimeLogs(c, elapsed)
@@ -197,7 +199,7 @@ func (p PINPosterior) Update(c PINCounts, elapsed float64) (PINPosterior, error)
 		p.LogProbabilities[i] += likelihood[i]
 	}
 	z := logSumPIN(p.LogProbabilities)
-	if !afmlFinite(z) {
+	if !stats.IsFinite(z) {
 		return PINPosterior{}, errors.New("afml: impossible PIN posterior observation")
 	}
 	for i := range p.LogProbabilities {
@@ -211,11 +213,11 @@ func (p PINPosterior) Quotes(bad, neutral, good float64) (bid, ask, expected flo
 	if err = p.Model.validate(); err != nil {
 		return
 	}
-	if !afmlFinite(bad) || !afmlFinite(neutral) || !afmlFinite(good) || bad > neutral || neutral > good {
+	if !stats.IsFinite(bad) || !stats.IsFinite(neutral) || !stats.IsFinite(good) || bad > neutral || neutral > good {
 		return 0, 0, 0, errors.New("afml: invalid PIN security values")
 	}
 	z := logSumPIN(p.LogProbabilities)
-	if !afmlFinite(z) || math.Abs(z) > 1e-10 {
+	if !stats.IsFinite(z) || math.Abs(z) > 1e-10 {
 		return 0, 0, 0, errors.New("afml: invalid PIN quote posterior")
 	}
 	w := [3]float64{}
@@ -229,7 +231,7 @@ func (p PINPosterior) Quotes(bad, neutral, good float64) (bid, ask, expected flo
 	badRate, goodRate := w[1]*p.Model.Mu, w[2]*p.Model.Mu
 	bid = expected - badRate/(p.Model.Epsilon+badRate)*(expected-bad)
 	ask = expected + goodRate/(p.Model.Epsilon+goodRate)*(good-expected)
-	if !afmlFinite(bid) || !afmlFinite(ask) || !afmlFinite(expected) {
+	if !stats.IsFinite(bid) || !stats.IsFinite(ask) || !stats.IsFinite(expected) {
 		return 0, 0, 0, errors.New("afml: PIN quote overflow")
 	}
 	return

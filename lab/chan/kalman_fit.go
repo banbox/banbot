@@ -6,8 +6,11 @@ import (
 	"math"
 	"time"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/optimize"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 // KalmanLikelihood is the Gaussian innovation negative log likelihood for
@@ -25,7 +28,7 @@ func KalmanLikelihood(x, y []float64, initial stat.KalmanPair) (float64, error) 
 		}
 		scaled := o.Error / math.Sqrt(o.Variance)
 		nll += .5 * (math.Log(2*math.Pi) + math.Log(o.Variance) + scaled*scaled)
-		if !finite(nll) {
+		if !stats.IsFinite(nll) {
 			return 0, errors.New("chan: likelihood overflow")
 		}
 	}
@@ -76,7 +79,7 @@ func FitKalmanNoise(ctx context.Context, x, y []float64, spec KalmanFitSpec) (Ka
 	l11 := math.Sqrt(q[0][0])
 	l21 := q[1][0] / l11
 	l22sq := q[1][1] - l21*l21
-	if l22sq <= 0 || !finite(l22sq) {
+	if l22sq <= 0 || !stats.IsFinite(l22sq) {
 		return KalmanNoiseFit{}, errors.New("chan: singular initial process covariance")
 	}
 	start := []float64{math.Log(l11), l21, math.Log(math.Sqrt(l22sq)), math.Log(spec.Initial.ObservationVariance)}
@@ -126,7 +129,7 @@ func FitKalmanNoise(ctx context.Context, x, y []float64, spec KalmanFitSpec) (Ka
 	if result == nil {
 		return KalmanNoiseFit{}, err
 	}
-	out := KalmanNoiseFit{Initial: decode(result.X), InitialNegativeLogLikelihood: initialNLL, NegativeLogLikelihood: result.F, Evaluations: result.FuncEvaluations, Status: result.Status.String(), Converged: err == nil && !result.Status.Early() && finite(result.F) && result.F <= initialNLL+1e-8}
+	out := KalmanNoiseFit{Initial: decode(result.X), InitialNegativeLogLikelihood: initialNLL, NegativeLogLikelihood: result.F, Evaluations: result.FuncEvaluations, Status: result.Status.String(), Converged: err == nil && !result.Status.Early() && stats.IsFinite(result.F) && result.F <= initialNLL+1e-8}
 	if err != nil {
 		return out, err
 	}

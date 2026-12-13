@@ -84,7 +84,28 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 		instruments[sid] = ledger.Instrument{ID: name, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	dir := t.TempDir()
-	c := runner.Config{Mode: runner.Trade, StrategyID: "s", AccountID: "a", InitialNAV: 10000, LatencyMS: 1, ExpiryMS: 2 * minute, DecisionInterval: hour, Prices: runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"}, Factor: research.DefaultMomentumVolConfig(), Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"}, Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 1, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "explicit-zero"}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}}, Execution: faccount.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: instruments, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}}
+	c := runner.Config{
+		Mode: runner.Trade,
+		AccountConfig: runner.AccountConfig{
+			StrategyID: "s",
+			AccountID:  "a",
+			InitialNAV: 10000,
+			Execution:  faccount.ExecutionConfig{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: instruments, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)},
+		},
+		DecisionConfig: runner.DecisionConfig{
+			LatencyMS:        1,
+			ExpiryMS:         2 * minute,
+			DecisionInterval: hour,
+			Factor:           research.DefaultMomentumVolConfig(),
+		},
+		InputConfig: runner.InputConfig{
+			Prices:   runner.PriceStream{Source: "kline", TimeFrame: "1m", Field: "close"},
+			Snapshot: fcore.SnapshotSpec{Universe: fcore.Universe{Version: "u", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true}, SIDMap: sidMap, Schemas: map[string]string{"kline": "s1"}, SourceVersions: map[string]string{"kline": "v1"}, VisibilityPolicy: "available-at", AdjustmentVersion: "raw"},
+		},
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{CodeRevision: "test", Currency: "USD", Portfolio: research.PortfolioDefinition{K: 1, LongNotional: .5, ShortNotional: .5, Mode: fportfolio.Full}, Costs: research.CostSpec{FeeRate: .001, SlippageRate: .001, FundingPolicy: "explicit-zero"}, Labels: []research.LabelSpec{{Name: "1h", Kind: research.ExecutableReturn, Horizon: hour, PeriodsPerYear: 8760, Overlapping: true}}},
+		},
+	}
 	sink, closeSink, err := runner.NewPaperSink(ctx, c)
 	if err != nil {
 		t.Fatal(err)

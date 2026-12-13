@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -43,7 +45,7 @@ func EuropeanParityDisagreement(call, put ParityOptionQuote, spot ParitySpotQuot
 	}
 	minTime, maxTime := cutoffMS, int64(0)
 	check := func(t, a, r int64, bid, ask float64) bool {
-		if t < 0 || a < t || r < a || r > cutoffMS || cutoffMS-t > maxAgeMS || !afmlFinite(bid) || bid < 0 || !afmlFinite(ask) || ask < bid {
+		if t < 0 || a < t || r < a || r > cutoffMS || cutoffMS-t > maxAgeMS || !stats.IsFinite(bid) || bid < 0 || !stats.IsFinite(ask) || ask < bid {
 			return false
 		}
 		if t < minTime {
@@ -58,7 +60,7 @@ func EuropeanParityDisagreement(call, put ParityOptionQuote, spot ParitySpotQuot
 		return true
 	}
 	for _, q := range []ParityOptionQuote{call, put} {
-		if q.Exercise != "European" || !afmlFinite(q.Strike) || q.Strike <= 0 || !afmlFinite(q.Multiplier) || q.Multiplier <= 0 || !check(q.QuoteMS, q.AvailableMS, q.ReceivedMS, q.Bid, q.Ask) {
+		if q.Exercise != "European" || !stats.IsFinite(q.Strike) || q.Strike <= 0 || !stats.IsFinite(q.Multiplier) || q.Multiplier <= 0 || !check(q.QuoteMS, q.AvailableMS, q.ReceivedMS, q.Bid, q.Ask) {
 			return fail()
 		}
 	}
@@ -87,7 +89,7 @@ func EuropeanParityDisagreement(call, put ParityOptionQuote, spot ParitySpotQuot
 	if spot.Ask < out.Lower {
 		out.OutsideRange = spot.Ask - out.Lower
 	}
-	if !afmlFinite(out.MidpointDifference) || !afmlFinite(out.OutsideRange) {
+	if !stats.IsFinite(out.MidpointDifference) || !stats.IsFinite(out.OutsideRange) {
 		return fail()
 	}
 	return out, nil
@@ -159,7 +161,7 @@ type MicroInformationScore struct {
 }
 
 func microLosses(rows []MatureOOSPrediction, cutoff int64, cfg MicroInformationConfig) ([]float64, error) {
-	if len(rows) < 1 || cutoff < 0 || len(cfg.Classes) != 2 || cfg.Classes[0] != 0 || cfg.Classes[1] != 1 || !afmlFinite(cfg.MinBandwidth) || cfg.MinBandwidth <= 0 || cfg.MaxWork < 1 {
+	if len(rows) < 1 || cutoff < 0 || len(cfg.Classes) != 2 || cfg.Classes[0] != 0 || cfg.Classes[1] != 1 || !stats.IsFinite(cfg.MinBandwidth) || cfg.MinBandwidth <= 0 || cfg.MaxWork < 1 {
 		return nil, errors.New("afml: invalid information configuration")
 	}
 	out := make([]float64, len(rows))
@@ -190,7 +192,7 @@ func microKDE(values []float64, floor float64) (float64, error) {
 		return 0, err
 	}
 	h := math.Max(floor, sd*math.Pow(float64(len(values)), -.2))
-	if !afmlFinite(h) {
+	if !stats.IsFinite(h) {
 		return 0, errors.New("afml: invalid KDE bandwidth")
 	}
 	return h, nil

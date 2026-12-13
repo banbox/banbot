@@ -3,6 +3,8 @@ package chanlab
 import (
 	"math"
 	"testing"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func TestChanCARTSSEAndGiniLeaves(t *testing.T) {
@@ -53,7 +55,7 @@ func TestChanEnsemblesAndCV(t *testing.T) {
 	}
 	c := CARTConfig{MinLeaf: 3, MaxDepth: 3, MaxSplits: 20, MaxFeatures: 2, Criterion: "sse", Seed: 3}
 	selected, loss, err := SelectCARTFold(x, y, c, 5)
-	if err != nil || selected == nil || !finite(loss) {
+	if err != nil || selected == nil || !stats.IsFinite(loss) {
 		t.Fatalf("CV %v", err)
 	}
 	for _, boost := range []bool{false, true} {

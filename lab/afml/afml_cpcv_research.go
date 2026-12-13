@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -64,7 +66,7 @@ type CPCVResearchResult struct {
 // remain explicit and are omitted from the finite empirical distribution.
 func RunCPCVResearch(spans []stat.EventSpan, labels, classes []int, weights []float64, execution []CPCVExecution, config CPCVResearchConfig, fit WeightedFoldPredictor) (CPCVResearchResult, error) {
 	out := CPCVResearchResult{ResearchOnly: true, Config: config}
-	if fit == nil || len(labels) != len(spans) || len(execution) != len(spans) || (weights != nil && len(weights) != len(spans)) || !afmlFinite(config.TurnoverCost) || config.TurnoverCost < 0 {
+	if fit == nil || len(labels) != len(spans) || len(execution) != len(spans) || (weights != nil && len(weights) != len(spans)) || !stats.IsFinite(config.TurnoverCost) || config.TurnoverCost < 0 {
 		return out, errors.New("afml: invalid CPCV research inputs")
 	}
 	for _, c := range classes {
@@ -80,7 +82,7 @@ func RunCPCVResearch(spans []stat.EventSpan, labels, classes []int, weights []fl
 			uniform[i][j] = 1 / float64(len(classes))
 		}
 		e := execution[i]
-		if e.DecisionBar != spans[i].Start || e.FillBar <= e.DecisionBar || e.ExitBar <= e.FillBar || (i > 0 && e.FillBar < execution[i-1].ExitBar) || !afmlFinite(e.AssetReturn) || e.AssetReturn <= -1 {
+		if e.DecisionBar != spans[i].Start || e.FillBar <= e.DecisionBar || e.ExitBar <= e.FillBar || (i > 0 && e.FillBar < execution[i-1].ExitBar) || !stats.IsFinite(e.AssetReturn) || e.AssetReturn <= -1 {
 			return out, errors.New("afml: invalid or overlapping CPCV execution")
 		}
 	}
@@ -116,7 +118,7 @@ func RunCPCVResearch(spans []stat.EventSpan, labels, classes []int, weights []fl
 				future = true
 			}
 		}
-		if mass <= 0 || !afmlFinite(mass) {
+		if mass <= 0 || !stats.IsFinite(mass) {
 			return out, errors.New("afml: invalid CPCV train weight mass")
 		}
 		p, err := fit(append([]int(nil), split.Train...), append([]int(nil), split.Test...), tw, append([]int(nil), classes...))
@@ -163,7 +165,7 @@ func RunCPCVResearch(spans []stat.EventSpan, labels, classes []int, weights []fl
 				path.Turnover[row] += math.Abs(float64(position))
 			}
 			path.Returns[row] = float64(position)*execution[row].AssetReturn - config.TurnoverCost*path.Turnover[row]
-			if !afmlFinite(path.Returns[row]) {
+			if !stats.IsFinite(path.Returns[row]) {
 				return out, errors.New("afml: CPCV portfolio return overflow")
 			}
 			previous = position
@@ -202,7 +204,7 @@ func cpcvCorrelation(a, b []float64) (float64, bool) {
 		return 0, false
 	}
 	r := (cov / math.Sqrt(va)) / math.Sqrt(vb)
-	if !afmlFinite(r) {
+	if !stats.IsFinite(r) {
 		return 0, false
 	}
 	return math.Max(-1, math.Min(1, r)), true

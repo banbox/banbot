@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/banbox/banbot/stats"
+
 	afml "github.com/banbox/banbot/lab/afml"
 )
 
@@ -61,7 +63,7 @@ func ChanCalendarImpliedQuotes(hID, mID, spreadID string, h, m, spread []Calenda
 			if q.EventMS > asOfMS || q.AvailableMS > asOfMS || q.ReceivedMS > asOfMS {
 				continue
 			}
-			if q.Instrument != id || q.LiquidityID == "" || !afmlFinite(q.Bid) || !afmlFinite(q.Ask) || !afmlFinite(q.BidQty) || !afmlFinite(q.AskQty) || q.BidQty < 0 || q.AskQty < 0 || q.BidQty+q.AskQty == 0 || (q.BidQty > 0 && q.AskQty > 0 && q.Bid > q.Ask) {
+			if q.Instrument != id || q.LiquidityID == "" || !stats.IsFinite(q.Bid) || !stats.IsFinite(q.Ask) || !stats.IsFinite(q.BidQty) || !stats.IsFinite(q.AskQty) || q.BidQty < 0 || q.AskQty < 0 || q.BidQty+q.AskQty == 0 || (q.BidQty > 0 && q.AskQty > 0 && q.Bid > q.Ask) {
 				return nil, fmt.Errorf("chan: malformed calendar quote %s at %d", id, i)
 			}
 			copy := q
@@ -88,7 +90,7 @@ func ChanCalendarImpliedQuotes(hID, mID, spreadID string, h, m, spread []Calenda
 		return out, errors.New("chan: shared calendar book identity")
 	}
 	makeSide := func(price, qty float64, a, b *CalendarBBO, aSide, bSide string, bid bool, target *CalendarBBO) (*CalendarQuoteSide, error) {
-		if !afmlFinite(price) {
+		if !stats.IsFinite(price) {
 			return nil, errors.New("chan: nonfinite implied price")
 		}
 		side := &CalendarQuoteSide{Price: price, Quantity: qty, EventMS: max(a.EventMS, b.EventMS), AvailableMS: max(a.AvailableMS, b.AvailableMS), ReceivedMS: max(a.ReceivedMS, b.ReceivedMS), Dependencies: [2]string{a.LiquidityID + ":" + aSide, b.LiquidityID + ":" + bSide}}

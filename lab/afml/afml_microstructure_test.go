@@ -3,6 +3,8 @@ package afml
 import (
 	"math"
 	"testing"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func TestAFMLRollMomentsAndValidity(t *testing.T) {
@@ -110,7 +112,7 @@ func TestAFMLHighLowValidationAndExtremePrices(t *testing.T) {
 		t.Fatal("accepted zero window")
 	}
 	est, err := CorwinSchultz([]float64{1e300, 1e300}, []float64{1e-300, 1e-300}, 1)
-	if err != nil || !afmlFinite(est.Spread[1]) || !afmlFinite(est.Sigma[1]) {
+	if err != nil || !stats.IsFinite(est.Spread[1]) || !stats.IsFinite(est.Sigma[1]) {
 		t.Fatalf("valid extreme prices overflowed: %+v %v", est, err)
 	}
 	afmlMicroNear(t, est.Spread[1], 2, 1e-12)
@@ -118,7 +120,7 @@ func TestAFMLHighLowValidationAndExtremePrices(t *testing.T) {
 
 func afmlMicroNear(t *testing.T, got, want, tolerance float64) {
 	t.Helper()
-	if !afmlFinite(got) || math.Abs(got-want) > tolerance {
+	if !stats.IsFinite(got) || math.Abs(got-want) > tolerance {
 		t.Fatalf("got %.16g want %.16g tolerance %.3g", got, want, tolerance)
 	}
 }

@@ -1,6 +1,10 @@
 package chanlab
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/banbox/banbot/stats"
+)
 
 // MatchedTradeQuote contains an actual trade and a caller-matched historical
 // BBO, in explicit sequence order. The source specifies no universal quote lag.
@@ -41,7 +45,7 @@ func ClassifyMatchedTrades(rows []MatchedTradeQuote, initialSign int, quoteLagMS
 			out.PendingPrefix = true
 			break
 		}
-		if r.Sequence < 0 || r.EventMS < 0 || r.AvailableMS < r.EventMS || r.ReceivedMS < r.AvailableMS || r.QuoteEventMS < 0 || r.QuoteAvailableMS < r.QuoteEventMS || r.QuoteReceivedMS < r.QuoteAvailableMS || r.QuoteEventMS > r.EventMS || r.EventMS-r.QuoteEventMS < quoteLagMS || r.EventMS-r.QuoteEventMS > maxQuoteAgeMS || !finite(r.Price) || !finite(r.Quantity) || r.Quantity <= 0 || !finite(r.Bid) || !finite(r.Ask) || r.Bid > r.Ask || (i > 0 && (r.Sequence <= rows[i-1].Sequence || r.Sequence-rows[i-1].Sequence != 1 || r.EventMS < rows[i-1].EventMS)) {
+		if r.Sequence < 0 || r.EventMS < 0 || r.AvailableMS < r.EventMS || r.ReceivedMS < r.AvailableMS || r.QuoteEventMS < 0 || r.QuoteAvailableMS < r.QuoteEventMS || r.QuoteReceivedMS < r.QuoteAvailableMS || r.QuoteEventMS > r.EventMS || r.EventMS-r.QuoteEventMS < quoteLagMS || r.EventMS-r.QuoteEventMS > maxQuoteAgeMS || !stats.IsFinite(r.Price) || !stats.IsFinite(r.Quantity) || r.Quantity <= 0 || !stats.IsFinite(r.Bid) || !stats.IsFinite(r.Ask) || r.Bid > r.Ask || (i > 0 && (r.Sequence <= rows[i-1].Sequence || r.Sequence-rows[i-1].Sequence != 1 || r.EventMS < rows[i-1].EventMS)) {
 			return TradeClassificationReport{}, errors.New("chan: invalid trade or matched quote chronology")
 		}
 		if i > 0 {

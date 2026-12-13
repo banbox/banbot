@@ -3,11 +3,8 @@ package stat
 import (
 	"context"
 	"errors"
-	"math"
 	"math/rand"
 )
-
-func afmlFinite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 
 // EventSpan uses inclusive bar indices, matching the source indicator matrix.
 // Spans and labels are research outcomes: never feed their future End into inference.

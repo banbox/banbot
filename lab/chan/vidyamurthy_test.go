@@ -4,6 +4,8 @@ import (
 	"math"
 	"reflect"
 	"testing"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func TestVidyamurthyFactorExampleAndSpecificRiskExclusion(t *testing.T) {
@@ -116,7 +118,7 @@ func TestVidyamurthyLagOneRetainsStateCovarianceAndLagTwoMinimumVariance(t *test
 		filter, _ := NewLaggedSpreadFilter(lag, .001, .1, 0)
 		for i := 0; i < 50; i++ {
 			o, e := filter.Observe(float64(i)*.01+.1*math.Sin(float64(i)), .01)
-			if e != nil || o.Variance < 0 || !finite(o.PredictionVariance) {
+			if e != nil || o.Variance < 0 || !stats.IsFinite(o.PredictionVariance) {
 				t.Fatal("lagged filter unstable", lag, i, o, e)
 			}
 		}

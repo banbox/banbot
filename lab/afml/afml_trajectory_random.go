@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/rand"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -13,7 +15,7 @@ import (
 // generally restores full rank. Homoscedastic=false draws source per-column
 // scales sigma*(Uniform(0,1)+.5). A seed makes experiments reproducible.
 func GaussianMatrixWithRank(samples, columns, rank int, sigma float64, homoscedastic bool, seed int64) ([][]float64, error) {
-	if samples < 1 || columns < 1 || columns > 256 || rank < 1 || rank > columns || rank > samples || samples > 2000000/columns || !afmlFinite(sigma) || sigma < 0 {
+	if samples < 1 || columns < 1 || columns > 256 || rank < 1 || rank > columns || rank > samples || samples > 2000000/columns || !stats.IsFinite(sigma) || sigma < 0 {
 		return nil, errors.New("afml: invalid Gaussian rank experiment")
 	}
 	rng := rand.New(rand.NewSource(seed))
@@ -47,7 +49,7 @@ func GaussianMatrixWithRank(samples, columns, rank int, sigma float64, homosceda
 	for i := range out {
 		for j := range out[i] {
 			out[i][j] += scales[j] * rng.NormFloat64()
-			if !afmlFinite(out[i][j]) {
+			if !stats.IsFinite(out[i][j]) {
 				return nil, errors.New("afml: Gaussian experiment overflow")
 			}
 		}

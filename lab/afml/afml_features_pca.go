@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -12,7 +14,7 @@ import (
 // (source8.5, conventionally .95). Eigenvalues here are sample-covariance values,
 // source Z'Z values divided by n-1; projections and retention ratios are equal.
 func FitOrthogonalFeatures(training [][]float64, varianceShare float64) (stat.PCAModel, error) {
-	if len(training) == 0 || !afmlFinite(varianceShare) || varianceShare <= 0 || varianceShare > 1 {
+	if len(training) == 0 || !stats.IsFinite(varianceShare) || varianceShare <= 0 || varianceShare > 1 {
 		return stat.PCAModel{}, errors.New("afml: invalid PCA variance threshold")
 	}
 	model, err := stat.FitPCA(training, len(training[0]), true)
@@ -23,7 +25,7 @@ func FitOrthogonalFeatures(training [][]float64, varianceShare float64) (stat.PC
 	for _, v := range model.Eigenvalues {
 		total += v
 	}
-	if !afmlFinite(total) || total <= 0 {
+	if !stats.IsFinite(total) || total <= 0 {
 		return stat.PCAModel{}, errors.New("afml: invalid PCA variance mass")
 	}
 	sum, keep := 0., 0
@@ -60,7 +62,7 @@ func HyperbolicWeightedKendall(x, y []float64, ranks []int, maxPairs int) (float
 	}
 	seen := make([]bool, n)
 	for i, v := range x {
-		if !afmlFinite(v) || !afmlFinite(y[i]) || ranks[i] < 0 || ranks[i] >= n || seen[ranks[i]] {
+		if !stats.IsFinite(v) || !stats.IsFinite(y[i]) || ranks[i] < 0 || ranks[i] >= n || seen[ranks[i]] {
 			return 0, errors.New("afml: invalid Kendall value/rank")
 		}
 		seen[ranks[i]] = true

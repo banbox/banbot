@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 	"math/rand"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type OUExitConfig struct {
@@ -26,12 +28,12 @@ type OUExitResult struct {
 // maxHolding+1 innovations. Std is population std (numpy default ddof=0).
 // MaxDraws bounds the worst-case total innovations before any simulation runs.
 func SimulateOUExitGrid(config OUExitConfig) ([]OUExitResult, error) {
-	if !afmlFinite(config.InitialPrice) || !afmlFinite(config.Forecast) || !afmlFinite(config.HalfLife) || config.HalfLife <= 0 || !afmlFinite(config.Sigma) || config.Sigma <= 0 || config.Trials < 2 || config.MaxHolding < 1 || config.MaxHolding == math.MaxInt || config.MaxDraws < 1 || len(config.ProfitTaking) == 0 || len(config.StopLoss) == 0 {
+	if !stats.IsFinite(config.InitialPrice) || !stats.IsFinite(config.Forecast) || !stats.IsFinite(config.HalfLife) || config.HalfLife <= 0 || !stats.IsFinite(config.Sigma) || config.Sigma <= 0 || config.Trials < 2 || config.MaxHolding < 1 || config.MaxHolding == math.MaxInt || config.MaxDraws < 1 || len(config.ProfitTaking) == 0 || len(config.StopLoss) == 0 {
 		return nil, errors.New("afml: invalid OU exit simulation configuration")
 	}
 	for _, thresholds := range [][]float64{config.ProfitTaking, config.StopLoss} {
 		for _, v := range thresholds {
-			if !afmlFinite(v) || v < 0 {
+			if !stats.IsFinite(v) || v < 0 {
 				return nil, errors.New("afml: OU exit thresholds must be finite nonnegative")
 			}
 		}
@@ -54,7 +56,7 @@ func SimulateOUExitGrid(config OUExitConfig) ([]OUExitResult, error) {
 				for hp := 1; hp <= config.MaxHolding+1; hp++ {
 					p = (1-phi)*config.Forecast + phi*p + config.Sigma*rng.NormFloat64()
 					payout = p - config.InitialPrice
-					if !afmlFinite(payout) {
+					if !stats.IsFinite(payout) {
 						return nil, errors.New("afml: OU simulation price overflow")
 					}
 					if payout > profit || payout < -stop {
@@ -66,13 +68,13 @@ func SimulateOUExitGrid(config OUExitConfig) ([]OUExitResult, error) {
 				m2 += delta * (payout - mean)
 			}
 			std := math.Sqrt(math.Max(0, m2/float64(config.Trials)))
-			if !afmlFinite(mean) || !afmlFinite(std) {
+			if !stats.IsFinite(mean) || !stats.IsFinite(std) {
 				return nil, errors.New("afml: OU simulation moments overflow")
 			}
 			result := OUExitResult{ProfitTaking: profit, StopLoss: stop, Mean: mean, Std: std}
 			if std > 0 {
 				result.Sharpe = mean / std
-				result.SharpeValid = afmlFinite(result.Sharpe)
+				result.SharpeValid = stats.IsFinite(result.Sharpe)
 				if !result.SharpeValid {
 					result.Sharpe = 0
 				}

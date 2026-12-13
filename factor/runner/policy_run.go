@@ -117,10 +117,7 @@ func (p *policyRun) propose(ctx context.Context, c Config, frame fcore.Frame, un
 		}
 	}
 	// Mapping identity is independent of ordinary Universe membership revisions.
-	mappingVersion := c.PolicySIDMappingVersion
-	if mappingVersion == "" {
-		mappingVersion = "sid-v1"
-	}
+	const mappingVersion = "sid-v1"
 	context := fportfolio.PortfolioContext{Frame: fcore.CloneFrame(frame), Universe: fcore.CloneUniverse(universe), Ideal: ideal, Spec: spec, GridTime: grid, BarMillis: c.DecisionInterval, ScoreName: "score", Positions: fportfolio.ClonePositionEvidence(evidence.Positions), Marks: marks, AssetNames: names, SIDMappingVersion: mappingVersion, StateVersion: evidence.StateVersion, LedgerCursor: evidence.LedgerCursor, Previous: p.previous}
 	if !riskOnly && p.lastBarGrid == grid {
 		context.BarClose = maps.Clone(p.lastBarClose)

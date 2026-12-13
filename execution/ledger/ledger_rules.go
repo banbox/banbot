@@ -1,10 +1,8 @@
 package ledger
 
 import (
-	"math"
+	"github.com/banbox/banbot/stats"
 )
-
-func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 // Funding, fill-cost and write-off rules of a strategy sleeve. Both Ledger implementations (the float64 Sleeve
 // and the dnum BookLedger) call these functions for every decision that is not arithmetic: which interval an
@@ -60,7 +58,7 @@ func SlipDirection(delta float64) int {
 
 // ValidCosts reports whether a fee rate and a slippage fraction are usable.
 func ValidCosts(fee, slip float64) bool {
-	return fee >= 0 && slip >= 0 && slip < 1 && isFinite(fee) && isFinite(slip)
+	return fee >= 0 && slip >= 0 && slip < 1 && stats.IsFinite(fee) && stats.IsFinite(slip)
 }
 
 // WriteOffNAV is the NAV of a liquidated sleeve: limited liability, the part of a negative NAV below zero is not

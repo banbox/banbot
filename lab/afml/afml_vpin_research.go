@@ -5,6 +5,8 @@ import (
 	"math"
 	"sort"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -29,7 +31,7 @@ func VPINBarsFromTrades(trades []VPINTrade, capacity PITScalar) ([]VPINVolumeBar
 	}
 	ticks := make([]ActivityTick, len(trades))
 	for i, t := range trades {
-		if t.EventMS < 0 || t.AvailableMS < t.EventMS || t.ReceivedMS < t.AvailableMS || !afmlFinite(t.Volume) || t.Volume <= 0 {
+		if t.EventMS < 0 || t.AvailableMS < t.EventMS || t.ReceivedMS < t.AvailableMS || !stats.IsFinite(t.Volume) || t.Volume <= 0 {
 			return nil, errors.New("afml: invalid VPIN trade chronology/volume")
 		}
 		ticks[i] = ActivityTick{Timestamp: t.EventMS, Price: t.Price, Volume: t.Volume}
@@ -57,13 +59,13 @@ func VPINBarsFromTrades(trades []VPINTrade, capacity PITScalar) ([]VPINVolumeBar
 // close, VWAP, or a median of OHLC. No trade splitting is fabricated.
 func VPINBarFromTrades(trades []VPINTrade, volume float64) (VPINVolumeBar, error) {
 	var b VPINVolumeBar
-	if len(trades) == 0 || !afmlFinite(volume) || volume <= 0 {
+	if len(trades) == 0 || !stats.IsFinite(volume) || volume <= 0 {
 		return b, errors.New("afml: unknown VPIN source volume")
 	}
 	prices := make([]float64, len(trades))
 	b.StartMS = trades[0].EventMS
 	for i, t := range trades {
-		if t.EventMS < 0 || (i > 0 && t.EventMS < trades[i-1].EventMS) || t.AvailableMS < t.EventMS || t.ReceivedMS < t.AvailableMS || !afmlFinite(t.Price) || t.Price <= 0 || !afmlFinite(t.Volume) || t.Volume <= 0 {
+		if t.EventMS < 0 || (i > 0 && t.EventMS < trades[i-1].EventMS) || t.AvailableMS < t.EventMS || t.ReceivedMS < t.AvailableMS || !stats.IsFinite(t.Price) || t.Price <= 0 || !stats.IsFinite(t.Volume) || t.Volume <= 0 {
 			return b, errors.New("afml: invalid VPIN constituent trade")
 		}
 		prices[i] = t.Price
@@ -72,7 +74,7 @@ func VPINBarFromTrades(trades []VPINTrade, volume float64) (VPINVolumeBar, error
 		b.AvailableMS = max(b.AvailableMS, t.AvailableMS)
 		b.ReceivedMS = max(b.ReceivedMS, t.ReceivedMS)
 	}
-	if !afmlFinite(b.Volume) || math.Abs(b.Volume/volume-1) > 1e-10 {
+	if !stats.IsFinite(b.Volume) || math.Abs(b.Volume/volume-1) > 1e-10 {
 		return b, errors.New("afml: incomplete/unequal VPIN source volume")
 	}
 	sort.Float64s(prices)
@@ -137,7 +139,7 @@ func RunVPINResearch(bars []VPINVolumeBar, priorChanges []PITScalar, outcomes []
 	fail := func() (VPINResearchReport, error) {
 		return VPINResearchReport{}, errors.New("afml: invalid VPIN research chronology/config/input")
 	}
-	if len(bars) == 0 || len(bars) > 2000000 || len(priorChanges) < 2 || c.BarsPerBucket < 1 || c.BarsPerBucket > 10000 || c.BucketsPerDay < 1 || c.SupportBuckets < 1 || c.EventBuckets < 1 || !afmlFinite(c.SourceBarVolume) || c.SourceBarVolume <= 0 || !afmlFinite(c.DegreesOfFreedom) || c.DegreesOfFreedom <= 0 || !afmlFinite(c.CDFThreshold) || c.CDFThreshold <= 0 || c.CDFThreshold > 1 || c.SigmaFitMS < 0 || c.StartMS <= c.SigmaFitMS || c.CDFFitMS <= c.StartMS || c.HoldoutStartMS <= c.CDFFitMS || c.EvaluationMS < c.HoldoutStartMS || !ValidScalar(c.PreviousPrice) || c.PreviousPrice.Value <= 0 || c.PreviousPrice.ReceivedMS > c.SigmaFitMS {
+	if len(bars) == 0 || len(bars) > 2000000 || len(priorChanges) < 2 || c.BarsPerBucket < 1 || c.BarsPerBucket > 10000 || c.BucketsPerDay < 1 || c.SupportBuckets < 1 || c.EventBuckets < 1 || !stats.IsFinite(c.SourceBarVolume) || c.SourceBarVolume <= 0 || !stats.IsFinite(c.DegreesOfFreedom) || c.DegreesOfFreedom <= 0 || !stats.IsFinite(c.CDFThreshold) || c.CDFThreshold <= 0 || c.CDFThreshold > 1 || c.SigmaFitMS < 0 || c.StartMS <= c.SigmaFitMS || c.CDFFitMS <= c.StartMS || c.HoldoutStartMS <= c.CDFFitMS || c.EvaluationMS < c.HoldoutStartMS || !ValidScalar(c.PreviousPrice) || c.PreviousPrice.Value <= 0 || c.PreviousPrice.ReceivedMS > c.SigmaFitMS {
 		return fail()
 	}
 	changes := make([]float64, len(priorChanges))
@@ -148,7 +150,7 @@ func RunVPINResearch(bars []VPINVolumeBar, priorChanges []PITScalar, outcomes []
 		changes[i] = v.Value
 	}
 	_, sigma, err := stat.MeanStd(changes, 1)
-	if err != nil || sigma <= 0 || !afmlFinite(sigma) {
+	if err != nil || sigma <= 0 || !stats.IsFinite(sigma) {
 		return fail()
 	}
 	r.Sigma = sigma
@@ -157,7 +159,7 @@ func RunVPINResearch(bars []VPINVolumeBar, priorChanges []PITScalar, outcomes []
 	}
 	previous := c.PreviousPrice.Value
 	for i, b := range bars {
-		if !b.Complete || b.StartMS < c.StartMS || b.EndMS < b.StartMS || b.AvailableMS < b.EndMS || b.ReceivedMS < b.AvailableMS || !afmlFinite(b.Median) || b.Median <= 0 || !afmlFinite(b.Volume) || math.Abs(b.Volume/c.SourceBarVolume-1) > 1e-10 || (i > 0 && (b.StartMS <= bars[i-1].EndMS || b.ReceivedMS < bars[i-1].ReceivedMS)) {
+		if !b.Complete || b.StartMS < c.StartMS || b.EndMS < b.StartMS || b.AvailableMS < b.EndMS || b.ReceivedMS < b.AvailableMS || !stats.IsFinite(b.Median) || b.Median <= 0 || !stats.IsFinite(b.Volume) || math.Abs(b.Volume/c.SourceBarVolume-1) > 1e-10 || (i > 0 && (b.StartMS <= bars[i-1].EndMS || b.ReceivedMS < bars[i-1].ReceivedMS)) {
 			return fail()
 		}
 		if i%c.BarsPerBucket == 0 {
