@@ -2,7 +2,6 @@ package research
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/banbox/banbot/opt/repro"
@@ -16,18 +15,8 @@ import (
 	"github.com/banbox/banbot/web/workspace/report"
 )
 
-type mcpCompareIn struct {
-	TaskIDs []int64 `json:"task_ids" validate:"required,min=2,max=8,unique,dive,gt=0" jsonschema:"Two to eight distinct backtest IDs, in comparison order"`
-}
-
-// btComparisonOut is a comparison with each metric's delta against the first task.
-type btComparisonOut struct {
-	*report.Comparison
-	MetricDeltas []map[string]*float64 `json:"metric_deltas"`
-}
-
 // mcpOptimizeIn queues an optimization over the current configuration or inline YAML.
-type mcpOptimizeIn struct{ OptimizeRequest }
+type mcpOptimizeIn struct{ optimize.Request }
 
 func (in *mcpOptimizeIn) Validate() error {
 	if strings.TrimSpace(in.IdempotencyKey) == "" || len(in.IdempotencyKey) > 128 {
@@ -37,16 +26,6 @@ func (in *mcpOptimizeIn) Validate() error {
 		return backtest.ArtifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
 	}
 	return nil
-}
-
-type optimizeTrialsIn struct {
-	TaskID int64 `json:"task_id" query:"task_id" validate:"required,gt=0" jsonschema:"Optimization task ID"`
-	op.PageIn
-}
-
-type optimizeTrialDetailIn struct {
-	TaskID int64  `json:"task_id" query:"task_id" validate:"required,gt=0" jsonschema:"Optimization task ID"`
-	Trial  string `json:"trial" query:"trial" validate:"required,len=12,alphanum" jsonschema:"12 character trial ID from get_optimize_trials"`
 }
 
 func (s *Handlers) RegisterMCPResearchTasks(r *mcp.Registry) { op.MCP(r, s.researchTaskOps()...) }
@@ -63,31 +42,19 @@ func (s *Handlers) researchTaskOps() []op.Op {
 				return comparison, nil
 			}),
 		common.Bind(s, common.McpMeta("compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", op.Read),
-			func(ctx context.Context, in mcpCompareIn) (btComparisonOut, error) {
+			func(ctx context.Context, in report.CompareIn) (report.DeltaComparison, error) {
 				comparison, err := s.bt.CompareBacktests(ctx, in.TaskIDs)
 				if err != nil {
-					return btComparisonOut{}, common.McpResearchTaskError(err, "comparison", "task_ids")
+					return report.DeltaComparison{}, common.McpResearchTaskError(err, "comparison", "task_ids")
 				}
-				deltas := make([]map[string]*float64, len(comparison.Tasks))
-				baseline := comparison.Tasks[0].Metrics
-				for i, row := range comparison.Tasks {
-					deltas[i] = make(map[string]*float64, len(row.Metrics))
-					for name, value := range row.Metrics {
-						deltas[i][name] = nil
-						if first := baseline[name]; first != nil && value != nil {
-							delta := *value - *first
-							deltas[i][name] = &delta
-						}
-					}
-				}
-				return btComparisonOut{comparison, deltas}, nil
+				return comparison.WithDeltas(), nil
 			}),
 		common.Bind(s, common.McpMeta("submit_optimize", "Queue an optimization from the current configuration or inline YAML", op.Run),
 			func(ctx context.Context, in mcpOptimizeIn) (map[string]any, error) {
 				if err := s.bt.PrepareMCPTaskStatus(ctx); err != nil {
 					return nil, common.McpResearchTaskError(err, "submission", "configs")
 				}
-				id, err := s.SubmitOptimize(ctx, in.OptimizeRequest)
+				id, err := s.SubmitOptimize(ctx, in.Request)
 				if err != nil {
 					return nil, common.McpResearchTaskError(err, "submission", "configs")
 				}
@@ -105,16 +72,12 @@ func (s *Handlers) optimizeTrialOps() []op.Op {
 			Summary: "Read optimization progress and a bounded page of trials and rolling windows"}, 500, 100), s.optimizeTrialsPage),
 		common.Bind(s, op.Meta{Name: "get_opt_trial_detail", Path: "/opt_trial_detail", Level: op.Read, Idempotent: true, MaxBytes: common.McpToolMaxBytes,
 			Summary: "Read the stored detail of one optimization trial, including its parameters and per-window metrics. Use it after get_optimize_trials to examine a promising trial"},
-			func(ctx context.Context, in optimizeTrialDetailIn) (trialDetailOut, error) {
+			func(ctx context.Context, in optimize.TrialDetailIn) (optimize.TrialDetailOut, error) {
 				if err := s.checkOptimizeTask(ctx, in.TaskID); err != nil {
-					return trialDetailOut{}, err
+					return optimize.TrialDetailOut{}, err
 				}
-				out, err := s.getOptimizeDetailCore(ctx, in.TaskID, in.Trial)
-				if err != nil {
-					return trialDetailOut{}, common.FiberToolError(err)
-				}
-				raw, _ := out["data"].(json.RawMessage)
-				return trialDetailOut{Data: raw}, nil
+				raw, err := s.OptimizeDetail(ctx, in.TaskID, in.Trial)
+				return optimize.TrialDetailOut{Data: raw}, common.FiberToolError(err)
 			}),
 	}
 }
@@ -122,20 +85,17 @@ func (s *Handlers) optimizeTrialOps() []op.Op {
 // checkOptimizeTask fails unless id is a readable optimization task, and records it as the result's task.
 func (s *Handlers) checkOptimizeTask(ctx context.Context, id int64) error {
 	task, err := s.McpTask(ctx, id, op.SourceFrom(ctx), false)
-	if err != nil {
-		return err
+	if err == nil && task.Mode != common.OptimizeMode {
+		err = common.McpError("lookup", "task_id", "optimization task was not found")
 	}
-	if task.Mode != common.OptimizeMode {
-		return common.McpError("lookup", "task_id", "optimization task was not found")
-	}
-	return nil
+	return err
 }
 
-func (s *Handlers) optimizeTrialsPage(ctx context.Context, in optimizeTrialsIn) (optimize.Page, error) {
+func (s *Handlers) optimizeTrialsPage(ctx context.Context, in optimize.TrialsIn) (optimize.Page, error) {
 	if err := s.checkOptimizeTask(ctx, in.TaskID); err != nil {
 		return optimize.Page{}, err
 	}
-	result, err := s.GetOptimizeTrials(ctx, in.TaskID)
+	result, err := s.OptimizeTrials(ctx, in.TaskID, false)
 	if err != nil {
 		return optimize.Page{}, common.McpResearchTaskError(err, "results", "task_id")
 	}
@@ -148,7 +108,7 @@ func (s *Handlers) optimizeTrialsPage(ctx context.Context, in optimizeTrialsIn) 
 
 // McpOptimizeTrialsResource is the first page of an optimization's trials for the resource template.
 func (s *Handlers) McpOptimizeTrialsResource(ctx context.Context, id int64, source *mcp.Source) (any, error) {
-	page, err := s.optimizeTrialsPage(ctx, optimizeTrialsIn{TaskID: id, PageIn: op.PageIn{Limit: 100}})
+	page, err := s.optimizeTrialsPage(ctx, optimize.TrialsIn{TaskID: id, PageIn: op.PageIn{Limit: 100}})
 	if err != nil {
 		return nil, err
 	}

@@ -98,7 +98,7 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 	request(http.MethodGet, "/factor_research", "", false, 401)
 	request(http.MethodPost, "/factor_validate", "", false, 401)
 	request(http.MethodPost, "/factor_research", "", true, 403)
-	server.factorResearch.enabled = true
+	server.factorResearch.Enabled = true
 	request(http.MethodPost, "/factor_research", "http://different-origin", true, 403)
 	request(http.MethodGet, "/factor_research/id?id=../../outside", "", true, 400)
 	request(http.MethodGet, "/factor_research/artifact?kind=../../outside", "", true, 400)

@@ -53,7 +53,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	if result := callMCP(t, r, mcp.Run, "cancel_task", common.McpTaskArgs{TaskID: unsupported.ID}); result.Error == nil {
 		t.Fatalf("cancel download: %+v", result)
 	}
-	args := mcpCompareIn{TaskIDs: append(complete, queued.ID)}
+	args := report.CompareIn{TaskIDs: append(complete, queued.ID)}
 	result := callMCP(t, r, mcp.Read, "compare_backtests", args)
 	if result.Error != nil {
 		t.Fatalf("compare: %+v", result)
@@ -75,7 +75,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 		wire.MetricDeltas[1]["sharpe"] != nil || wire.MetricDeltas[2]["orderNum"] != nil {
 		t.Fatalf("unexpected comparison: %s", raw)
 	}
-	if result := callMCP(t, r, mcp.Read, "compare_backtests", mcpCompareIn{[]int64{queued.ID, queued.ID}}); result.Error == nil || result.Error.Stage != "validation" {
+	if result := callMCP(t, r, mcp.Read, "compare_backtests", report.CompareIn{TaskIDs: []int64{queued.ID, queued.ID}}); result.Error == nil || result.Error.Stage != "validation" {
 		t.Fatalf("compare duplicate: %+v", result)
 	}
 }
@@ -83,7 +83,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 func TestMCPResearchOptimization(t *testing.T) {
 	s, _ := optimizeTestServer(t)
 	r := mcpRegistry(s)
-	input := OptimizeRequest{IdempotencyKey: "wp9-opt", Sampler: "random", Configs: map[string]string{"@config.yml": optimizeTestConfig}}
+	input := optimize.Request{IdempotencyKey: "wp9-opt", Sampler: "random", Configs: map[string]string{"@config.yml": optimizeTestConfig}}
 	if denied := callMCP(t, r, mcp.Read, "submit_optimize", input); denied.Error == nil || denied.Error.Code != mcp.CodeForbidden {
 		t.Fatalf("read-scoped submit: %+v", denied)
 	}

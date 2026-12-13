@@ -1,3 +1,5 @@
+// Package research serves the developer Web research domain: optimization runs and trials, drafts, the
+// research workflow, the factor research service and the matching MCP tools.
 package research
 
 import (
@@ -7,8 +9,25 @@ import (
 	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 )
+
+// Handlers serves the research domain over the shared core and the backtest domain.
+type Handlers struct {
+	*common.Core
+	bt             *backtest.Handlers
+	factorResearch wresearch.FactorService
+	researchRoot   string
+}
+
+// New binds the research domain.
+func New(c *common.Core, bt *backtest.Handlers) *Handlers {
+	return &Handlers{Core: c, bt: bt}
+}
+
+// EnableFactorResearch switches the factor research jobs of the Web UI on.
+func (s *Handlers) EnableFactorResearch() { s.factorResearch.Enabled = true }
 
 // SetResearchRoot allows research runs below root in addition to the run that owns this server's workspace.
 func (s *Handlers) SetResearchRoot(root string) error {
@@ -56,11 +75,7 @@ func (s *Handlers) ResearchBackend() research.BacktestBackend {
 		},
 		SummaryFn: func(ctx context.Context, id int64) (any, string, error) {
 			report, err := s.bt.BacktestSummary(ctx, &backtest.BacktestTaskArgs{TaskID: id, Research: true})
-			if err != nil {
-				return nil, "", err
-			}
-			source, _ := report["result_source"].(string)
-			return report["detail"], source, nil
+			return report["detail"], wresearch.ResultSource(report), err
 		},
 	}
 }
@@ -75,3 +90,7 @@ func (s *Handlers) StartResearchBacktests() error {
 }
 
 func (s *Handlers) ResearchBarSource() research.BarSource { return wresearch.BarSource(s.Data) }
+
+func (s *Handlers) RegisterResearchWorkflow(registry *mcp.Registry) {
+	op.MCP(registry, wresearch.WorkflowOps(wresearch.Host{Workflow: s.researchWorkflow, Fail: common.WorkspaceError})...)
+}
