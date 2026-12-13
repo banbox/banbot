@@ -81,15 +81,14 @@ func TestHubResumeStaleCreateIsDroppedAndResendLogged(t *testing.T) {
 	}
 }
 
-// Without time-series metadata the line still names the command; Done and
-// Imported commands are not logged because they are not resent.
+// Without time-series metadata the line still names the command; Done
+// commands are not logged because they are not resent.
 func TestHubResumeLogsOnlyResentCommands(t *testing.T) {
 	port := &staleOwnerPort{}
 	m, logs := resumeMgr(t, port)
 	noMeta := &hubFrozenCommand{OrderID: 5, Pending: &execution.PendingCommand{ID: "c2", Lot: "lot-y", Action: execution.PendingSetProtections}}
 	m.journal.Commands = map[string]*hubFrozenCommand{"c2": noMeta,
-		"c3": {OrderID: 6, Done: true, Pending: &execution.PendingCommand{ID: "c3"}},
-		"c4": {OrderID: 7, Imported: true, Pending: &execution.PendingCommand{ID: "c4"}}}
+		"c3": {OrderID: 6, Done: true, Pending: &execution.PendingCommand{ID: "c3"}}}
 	if err := m.resumeCommands(); err != nil {
 		t.Fatal(err)
 	}

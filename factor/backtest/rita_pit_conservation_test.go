@@ -16,7 +16,8 @@ func TestRitaPITNAVConservation(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	for iter := 0; iter < 200; iter++ {
 		b, _ := NewBook(10000)
-		b.SetPITDelistPenaltyBps(float64(rng.Intn(300)))
+		penaltyBps := float64(rng.Intn(300))
+		b.SetPITDelistPenaltyBps(penaltyBps)
 		fee, slip := rng.Float64()*0.002, rng.Float64()*0.002
 		type pos struct {
 			qty, px, next float64
@@ -31,9 +32,9 @@ func TestRitaPITNAVConservation(t *testing.T) {
 				p.next = p.px * (0.99 + rng.Float64()*0.02)
 			}
 			ps[sid] = p
-			b.quantities[sid] = p.qty
-			b.marks[sid] = Quote{AtMS: 10, AvailableAt: 10, Price: p.px}
-			b.cash -= p.qty * p.px
+			b.led.Positions()[sid] = p.qty
+			b.led.Marks()[sid] = Quote{AtMS: 10, AvailableAt: 10, Price: p.px}
+			b.led.AdjustCash(-(p.qty * p.px))
 		}
 		nav0 := b.State().NAV
 		if math.Abs(nav0-10000) > 1e-6 {
@@ -52,7 +53,7 @@ func TestRitaPITNAVConservation(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				neverBack += math.Abs(p.qty) * p.px * b.pitPenaltyBps / 10000
+				neverBack += math.Abs(p.qty) * p.px * penaltyBps / 10000
 			}
 		}
 		st = b.State()

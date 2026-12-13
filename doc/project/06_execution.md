@@ -89,7 +89,6 @@
 |---|---|
 | `policy_acceptance.go` | `PolicyAcceptance`/`PolicyReceipt`/`PolicyEvidence`；原子接受与恢复（`AcceptPolicyBatchContext`、`ResumePolicyContext`） |
 | `policy_reconcile.go` | `CancelPolicyEntriesContext`：先结算入场单再冻结退出锚点 |
-| `time_series_legacy.go` | `SharedAccountBorrow.BindTimeSeriesLegacy`：给由 `SharedOrderMgr`（直接写挂单账本、无 create 命令）创建的 lot 补上机器人 create 命令本应提交的时序元数据，使 Hub 机器人可选中、投影并退出它；幂等，不改变归属、数量、成本与保护（`TimeSeriesLegacyBinding`，含 OCO 组与未成交入场的 `TimeSeriesLegacyEntryClock`） |
 | `time_series_takeover.go` | `BindTimeSeriesTakeover`（借用者、`Hub`、`HubClient` 同名）：自动接管的 lot 获得与机器人 create 命令相同的展示元数据，可被时序出场选中并投影 |
 | `time_series_command.go` | `TimeSeriesExitCommand`、`TimeSeriesMetadata`（`RoundMS`：机器人按品种时段日历给出的开仓轮次标签，全天候为 0）、`ApplyTimeSeriesExit`（账户内统一分配数量预算） |
 | `admission_policy.go` | 账户级开仓准入（`max_open_orders`、`max_simul_open`），各机器人以写入者 id 登记、owner 取最严；`admissionRound` 给出 `max_simul_open` 的计数轮次：有 `RoundMS` 用它（owner 不持有日历），否则按 `CreatedMS` 落在周期的 epoch 网格上 |
@@ -125,6 +124,10 @@
 | 文件 | 作用 |
 |---|---|
 | `ledger_fill.go` | `planFill`（一笔场所成交在冻结分配间的纯计划：成本/费用/应计利息拆分、lot 更新、已实现盈亏、现金与按提交顺序排列的过账 `Entries`）、`planAccountFill`（Book 记账之后真实账户仓位、重分类与过账的纯计划）、`lotAccrued`；只依赖输入与 lot 加载回调，不接触存储 |
+| `ledger_rules.go` | 策略 sleeve 账本的共用规则（非算术部分）：资金费计息窗口 `FundingAccrualMS`（上限 `MaxFundingAccrualMS`、年长 `FundingYearMS`）、净额取下限判定 `FundingNetUnfloored`、现货免资金费/禁空 `FundingExempt`/`ShortForbidden`、滑点方向 `SlipDirection`、费率校验 `ValidCosts`、爆仓核销净值 `WriteOffNAV`；两个 `Ledger` 实现只在数值类型上不同 |
+| `ledger_funding.go` | `fundingAccrual`：资金费近似（BtFeatureLevel 13 净多头口径，按计费步归并、带符号项对 0 取下限、缺 bar 腿在持空头时补项）；项一律以 float64 计，返回应记的现金增量，由各 `Ledger` 以自己的数值类型入账 |
+| `ledger_sleeve.go` | `Ledger` 接口（`Mark`/`Trade`/`Funding`/`Liquidate`/`State`）与 `LedgerState`；`Sleeve`：float64 快速实现（因子回放的账本，含现货守卫、PIT 退市平仓与惩罚/退款/缺口损失、终局清算 `CloseTerminal`、`SleeveObserver` 归因钩子） |
+| `ledger_book.go` | `BookLedger`：以 `Book`（dnum、整数步长 1e-8、8 位小数）承载同一 `Ledger` 语义；规则与资金费累加与 `Sleeve` 共用，两者对同一脚本的 NAV/费用/资金费一致到十进制舍入（`ledger_parity_test.go`） |
 | `ledger_env.go` | `LedgerEnv`：账户层注入的行情端口（FX 汇率、交易日历、标的行情）；`Store` 只通过 `UseEnv`/`Env()` 持有一个引用，不再自带 FX/日历/行情回调；`NewSharedAccount` 创建并按 `SharedExecutionOptions` 装配 |
 | `instrument_model.go` | 每品种策略接口 `Valuation`（估值/盈亏/成交现金）、`MarginModel`（保证金、风险总量、空头准入）、`SettlementModel`（结算周期、默认做空/资金费、债券应计）、`Lifecycle`（有效期、终结事件），由 `Instrument.model()` 按估值类型与条款选择（零大小值，无分配）；`bookInst` 在登记时缓存 `cashSettled/spot/inverse`，`Book.trade` 保持线性/现货快路径 |
 | `option_admission.go` | `ShortAdmission` 与 `optionMargin.AdmitShort`：空头期权准入的纯判定 |

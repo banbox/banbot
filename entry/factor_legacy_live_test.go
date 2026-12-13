@@ -28,7 +28,6 @@ import (
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -281,7 +280,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	exchange := &legacyEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}, positions: map[string]float64{basis.ID: 1}, orders: map[string]*banexg.Order{seedReceipt.ID: seedReceipt}, prices: map[string]float64{basis.ID: 100, "ETH/USD": 100, "ETH-PERP/USD": 100}, books: map[string]int{}, cash: 1000}
 
 	launchSerial := 0
-	launch := func(t *testing.T, mutation string, exit bool) {
+	launch := func(t *testing.T, mutation string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -312,7 +311,6 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		var callbackErr error
 		callbacks := 0
 		warmupCallbacks := 0
-		exitCommitted := make(chan struct{}, 1)
 		completed := false
 		liveJob := &strat.StratJob{Strat: &strat.TradeStrat{
 			Spec: strat.Spec{
@@ -328,32 +326,8 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				return
 			}
 			callbacks++
-			orders, ok := s.Eng().OpenOrdersSnapshot()
-			var held, waiting *ormo.InOutOrder
-			for _, od := range orders {
-				if od.ID == entries[0].ID {
-					held = od
-				}
-				if od.ID == pending[0].ID {
-					waiting = od
-				}
-			}
-			if !ok || held == nil || held.Enter.Filled != 1 || held.GetStopLoss() == nil || held.GetStopLoss().Price != 95 {
-				callbackErr = fmt.Errorf("restored TS facade/protection: %v %v", ok, orders)
-			}
-			if waiting == nil && callbackErr == nil {
-				callbackErr = errors.New("legacy resting entry was not imported into the Hub journal")
-			}
 			if event.Raw("nullable") != nil {
 				callbackErr = errors.New("NULL field changed")
-			}
-		}
-		liveJob.Strat.OnOrderChange = func(_ *strat.StratJob, od *ormo.InOutOrder, _ int) {
-			if od.Exit != nil && od.Exit.Filled == 1 {
-				select {
-				case exitCommitted <- struct{}{}:
-				default:
-				}
 			}
 		}
 		binding := FactorLiveBinding{Account: key, Transport: transport, Symbols: map[int32]*orm.Instrument{1: symbol}, AccountInstruments: []execution.BanexgInstrument{{Symbol: basis.ID, Instrument: basis}}, Legacy: &FactorLegacyLiveBinding{Bridge: bridge, Jobs: []*strat.StratJob{liveJob}, Subscriptions: []*series.DataSub{{Source: name, TimeFrame: "event", Ins: symbol, Fields: []string{"close", "nullable"}, WarmupNum: 3}}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-no-funding", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
@@ -458,50 +432,6 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 				if output.Len() == 0 || !csFilled || btc != 1 || books == 0 {
 					return fmt.Errorf("CS publication/execution did not preserve marked outside TS: output=%d cs=%v btc=%v books=%d", output.Len(), csFilled, btc, books)
 				}
-				if exit {
-					exchange.mu.Lock()
-					exchange.prices[basis.ID] = 94
-					exchange.mu.Unlock()
-					liveJob.Strat.OnData = func(*strat.StratJob, *strat.DataEvent) { callbacks++ }
-					if err := emit(1, time.Now().UnixMilli()-1, false); err != nil {
-						return err
-					}
-					// The Hub order manager's pending execution (a 1s ticker on the
-					// account's fresh quotes) fires the restored stop-loss.
-					var remaining float64
-					var csPreserved bool
-					var report *banexg.MyTrade
-					for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-						exchange.mu.Lock()
-						remaining = exchange.positions[basis.ID]
-						csPreserved = exchange.positions["ETH/USD"] != 0 && exchange.positions["ETH-PERP/USD"] != 0
-						report = nil
-						for _, od := range exchange.orders {
-							if od.Symbol == basis.ID && od.Side == banexg.OdSideSell {
-								report = &banexg.MyTrade{Trade: banexg.Trade{Order: od.ID}, ClientID: od.ClientOrderID}
-							}
-						}
-						exchange.mu.Unlock()
-						if remaining == 0 && report != nil || time.Now().After(deadline) {
-							break
-						}
-					}
-					if remaining != 0 || report == nil || !csPreserved {
-						return fmt.Errorf("restored software stop: btc=%v report=%v cs=%v", remaining, report, csPreserved)
-					}
-					// SDK create acknowledgements carry identity only. A private
-					// report must recover the authoritative fill before its callback.
-					select {
-					case exchange.trades <- report:
-					case <-sourceCtx.Done():
-						return sourceCtx.Err()
-					}
-					select {
-					case <-exitCommitted:
-					case <-sourceCtx.Done():
-						return fmt.Errorf("software exit callback not committed: %w", sourceCtx.Err())
-					}
-				}
 				completed = true
 				cancel()
 				<-sourceCtx.Done()
@@ -580,21 +510,12 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("provider socket not joined")
 		}
-		// The seeded SharedOrderMgr checkpoint of this mixed (factor + TS) account
-		// was imported once into the TS Hub journal.
-		journals, globErr := filepath.Glob(filepath.Join(dir, "execution", "robots", "ts-local-*.json"))
-		if globErr != nil || len(journals) != 1 {
-			t.Fatalf("expected one TS Hub journal: %v %v", journals, globErr)
-		}
-		if body, readErr := os.ReadFile(journals[0]); readErr != nil || !bytes.Contains(body, []byte(`"Migrated"`)) {
-			t.Fatalf("legacy checkpoint import did not run for the mixed account: %v", readErr)
-		}
 	}
 	for _, mutation := range []string{"missing mapping", "mismatched mapping", "missing TS", "mismatched TS"} {
-		t.Run(strings.ReplaceAll(mutation, " ", "_"), func(t *testing.T) { launch(t, mutation, false) })
+		t.Run(strings.ReplaceAll(mutation, " ", "_"), func(t *testing.T) { launch(t, mutation) })
 	}
-	t.Run("blocked_quote_callback_joins_on_cancel", func(t *testing.T) { launch(t, "blocked quote", false) })
-	t.Run("blocked_private_setup_joins_on_request_cancel", func(t *testing.T) { launch(t, "blocked setup", false) })
-	t.Run("restored_TS_and_CS", func(t *testing.T) { launch(t, "", false) })
-	t.Run("repeat_startup_and_software_exit", func(t *testing.T) { launch(t, "", true) })
+	t.Run("blocked_quote_callback_joins_on_cancel", func(t *testing.T) { launch(t, "blocked quote") })
+	t.Run("blocked_private_setup_joins_on_request_cancel", func(t *testing.T) { launch(t, "blocked setup") })
+	t.Run("restored_TS_and_CS", func(t *testing.T) { launch(t, "") })
+	t.Run("repeat_startup", func(t *testing.T) { launch(t, "") })
 }

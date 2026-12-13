@@ -130,7 +130,7 @@ func (m *HubOrderMgr) adoptTakeoversLocked(page execution.TimeSeriesProjectionPa
 			record = execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: request.Strategy, Lot: request.Lot}, Metadata: metadata}
 		}
 		entered := absSharedSteps(request.ExpectedSignedSteps)
-		m.journal.Lots[k] = &hubProjectedLot{Record: record, Entered: entered, EntryCost: adopted.Position.CostBasis, Fees: adopted.Position.Fees, EntryMS: request.AtMS}
+		m.journal.Lots[k] = &hubProjectedLot{Record: record, lotTotals: lotTotals{Entered: entered, Fees: adopted.Position.Fees}, EntryCost: adopted.Position.CostBasis, EntryMS: request.AtMS}
 	}
 	return m.saveLocked()
 }

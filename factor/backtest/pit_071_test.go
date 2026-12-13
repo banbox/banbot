@@ -11,9 +11,9 @@ func pitBook(t *testing.T, qty float64) *Book {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.quantities[1] = qty
-	b.marks[1] = Quote{AtMS: 10, AvailableAt: 10, Price: 100}
-	b.cash -= qty * 100 // paid for the position
+	b.led.Positions()[1] = qty
+	b.led.Marks()[1] = Quote{AtMS: 10, AvailableAt: 10, Price: 100}
+	b.led.AdjustCash(-(qty * 100)) // paid for the position
 	b.SetPITDelistPenaltyBps(100)
 	return b
 }

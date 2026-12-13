@@ -3,7 +3,6 @@ package backtest
 import (
 	"errors"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/stats"
 )
 
 // TerminalSettlement is explicit permanent retirement; CashValue is per share.
@@ -15,7 +14,7 @@ type TerminalSettlement struct {
 }
 
 func (b *Book) ApplyTerminalSettlement(e TerminalSettlement, now int64) (bool, error) {
-	b.settleFunding()
+	b.led.SettleFunding()
 	if e.Source == "" || e.SourceVersion == "" || e.SID <= 0 || e.CashValue.IsNegative() || e.EventMS <= 0 || e.PublishedMS < e.EventMS || e.ReceivedMS < e.PublishedMS || now < e.ReceivedMS {
 		return false, errors.New("backtest: invalid/unobservable terminal settlement")
 	}
@@ -25,21 +24,13 @@ func (b *Book) ApplyTerminalSettlement(e TerminalSettlement, now int64) (bool, e
 		}
 		return false, nil
 	}
-	value := e.CashValue.InexactFloat64()
-	amount := b.quantities[e.SID] * value
-	if !stats.IsFinite(value) || !stats.IsFinite(amount) || !stats.IsFinite(b.cash+amount) {
-		return false, errors.New("backtest: unrepresentable terminal cash")
-	}
 	if b.terminals == nil {
 		b.terminals = map[int32]TerminalSettlement{}
 	}
-	if m, ok := b.marks[e.SID]; ok {
-		b.attr.move(e.SID, b.quantities[e.SID], m.Price, value)
+	if err := b.led.CloseTerminal(e.SID, e.CashValue.InexactFloat64()); err != nil {
+		return false, errors.New("backtest: unrepresentable terminal cash")
 	}
-	b.cash += amount
-	delete(b.quantities, e.SID)
 	delete(b.firstFill, e.SID)
-	delete(b.marks, e.SID)
 	remaining := b.fillFacts[:0]
 	for _, fill := range b.fillFacts {
 		if fill.sid != e.SID {

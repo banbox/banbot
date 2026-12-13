@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,7 +17,6 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -87,13 +86,6 @@ type hubFrozenCommand struct {
 	Rejected bool `json:",omitempty"`
 	// Attempts counts the failed sends of an edit command (see sendLocked).
 	Attempts int `json:",omitempty"`
-	// Imported marks a command carried over from the legacy SharedOrderMgr
-	// checkpoint (hub_order_legacy_import.go). It is finished history: a retry
-	// with the same ID replays OrderIDs without comparing hashes (the facades
-	// hash different encodings) and without sending, and resumeCommands never
-	// resends it. OrderIDs are the legacy record's orders.
-	Imported bool    `json:",omitempty"`
-	OrderIDs []int64 `json:",omitempty"`
 
 	// Memory only: the asynchronous sender (hub_order_send.go) is applying the command, how often the owner
 	// could not take it, when it is offered again, and the admission state to give back if the entry is refused.
@@ -125,9 +117,6 @@ type hubOrderJournal struct {
 	// (hub_order_ladder.go). Additive: journals without them load unchanged.
 	Plans     map[string]*hubLotPlan  `json:",omitempty"`
 	Followups map[string]*hubFollowup `json:",omitempty"`
-	// Migrated records the one-time import of the SharedOrderMgr checkpoint
-	// (hub_order_legacy_import.go). Additive and informational.
-	Migrated *hubLegacyMigration `json:",omitempty"`
 	// RollIntents are the entry legs of positions closed at a contract roll, recorded before the old leg is
 	// sent (hub_roll.go): a restart between the two legs places the missing one, once.
 	RollIntents map[string]*hubRollIntent `json:",omitempty"`
@@ -229,83 +218,18 @@ func NewHubOrderMgr(deps *RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdC
 			lock.Close()
 		}
 	}()
-	body, err := os.ReadFile(c.StatePath)
-	fresh := errors.Is(err, os.ErrNotExist)
-	if err == nil {
-		err = json.Unmarshal(body, &m.journal)
-		if err == nil && (m.journal.Version != c.Bridge.Version || m.journal.Account != c.Account || m.journal.WriterID != c.WriterID || m.journal.Session == "" || m.journal.Writers == nil || m.journal.Commands == nil || m.journal.Lots == nil) {
-			err = errors.New("biz: Hub robot journal identity mismatch")
-		}
-	} else if errors.Is(err, os.ErrNotExist) {
-		session, e := hubRandomID()
-		err = e
-		m.journal = hubOrderJournal{Version: c.Bridge.Version, Account: c.Account, WriterID: c.WriterID, Session: session, EndNotifyInit: true, Writers: map[execution.StrategyID]*hubWriter{}, Commands: map[string]*hubFrozenCommand{}, Lots: map[string]*hubProjectedLot{}}
-		for _, b := range c.Bridge.Strategies {
-			expected, explicit := c.ExpectedEpoch[b.ID]
-			if !explicit {
-				current, e := c.Client.WriterLease(ctx, c.Account, b.ID)
-				if e != nil {
-					cancel()
-					return nil, e
-				}
-				expected = current.Epoch
-			}
-			m.journal.Writers[b.ID] = &hubWriter{Expected: expected}
-		}
-		if err == nil {
-			// First start of an embedded account: import the legacy facade state
-			// before the journal exists on disk (see hub_order_legacy_import.go).
-			err = m.importLegacyCheckpoint(ctx)
-		}
-		if err == nil {
-			err = m.saveLocked()
-		}
-	}
+	fresh, err := m.loadJournal(ctx)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	for _, b := range c.Bridge.Strategies {
-		writer := m.journal.Writers[b.ID]
-		if writer == nil {
-			cancel()
-			return nil, errors.New("biz: Hub journal strategy scope changed")
-		}
-		lease, e := c.Client.ClaimStrategyWriter(ctx, c.Account, execution.StrategyWriterClaim{Strategy: b.ID, WriterID: c.WriterID + "/" + m.journal.Session, ExpectedEpoch: writer.Expected})
-		if e != nil {
-			cancel()
-			return nil, e
-		}
-		if writer.Lease.Epoch != 0 && writer.Lease != lease {
-			cancel()
-			return nil, errors.New("biz: Hub writer claim changed across restart")
-		}
-		current, e := c.Client.WriterLease(ctx, c.Account, b.ID)
-		if e != nil {
-			cancel()
-			return nil, e
-		}
-		if current.Epoch != lease.Epoch || current.Sequence > writer.Sequence {
-			cancel()
-			return nil, errors.New("biz: Hub journal writer was fenced or lost commands")
-		}
-		writer.Lease = lease
-	}
-	if policy, active, e := timeSeriesLossStop(deps); e != nil {
+	if err = m.claimWriters(ctx); err != nil {
 		cancel()
-		return nil, e
-	} else if active {
-		if e = c.Client.SetLossStopPolicy(ctx, c.Account, policy); e != nil {
-			cancel()
-			return nil, e
-		}
+		return nil, err
 	}
-	// Account-level admission limits are authoritative in the owner; each robot
-	// registers its own under its stable writer id and the owner keeps the most
-	// restrictive of all registrants (see execution/admission_policy.go).
-	if e := c.Client.SetAdmissionPolicy(ctx, c.Account, c.WriterID, timeSeriesAdmissionPolicy(deps)); e != nil {
+	if err = m.registerPolicies(ctx, deps); err != nil {
 		cancel()
-		return nil, e
+		return nil, err
 	}
 	if m.journal.OrderKinds == nil {
 		m.journal.OrderKinds = map[string]map[string]execution.IntentKind{}
@@ -338,6 +262,93 @@ func NewHubOrderMgr(deps *RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdC
 	m.wakeSender()
 	bindSettleManager(m)
 	return m, nil
+}
+
+// loadJournal reads the robot journal, or creates it with the writers' expected epochs on a first start. It
+// reports whether the journal is new (its history is then replayed from the first event, without callbacks).
+func (m *HubOrderMgr) loadJournal(ctx context.Context) (bool, error) {
+	c := m.config
+	body, err := os.ReadFile(c.StatePath)
+	fresh := errors.Is(err, os.ErrNotExist)
+	if err == nil && (bytes.Contains(body, []byte(`"Imported":true`)) || bytes.Contains(body, []byte(`"Migrated":`))) {
+		// Journals seeded by the removed SharedOrderMgr checkpoint import: flatten the account and delete the journal.
+		err = errors.New("biz: Hub robot journal was imported from a legacy shared checkpoint, which is no longer supported: flatten the account (close positions, cancel pending orders) and remove the journal")
+	}
+	if err == nil {
+		err = json.Unmarshal(body, &m.journal)
+		if err == nil && (m.journal.Version != c.Bridge.Version || m.journal.Account != c.Account || m.journal.WriterID != c.WriterID || m.journal.Session == "" || m.journal.Writers == nil || m.journal.Commands == nil || m.journal.Lots == nil) {
+			err = errors.New("biz: Hub robot journal identity mismatch")
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		session, e := hubRandomID()
+		err = e
+		m.journal = hubOrderJournal{Version: c.Bridge.Version, Account: c.Account, WriterID: c.WriterID, Session: session, EndNotifyInit: true, Writers: map[execution.StrategyID]*hubWriter{}, Commands: map[string]*hubFrozenCommand{}, Lots: map[string]*hubProjectedLot{}}
+		for _, b := range c.Bridge.Strategies {
+			expected, explicit := c.ExpectedEpoch[b.ID]
+			if !explicit {
+				current, e := c.Client.WriterLease(ctx, c.Account, b.ID)
+				if e != nil {
+					return false, e
+				}
+				expected = current.Epoch
+			}
+			m.journal.Writers[b.ID] = &hubWriter{Expected: expected}
+		}
+		if err == nil {
+			err = m.saveLocked()
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	return fresh, nil
+}
+
+// claimWriters claims every strategy's writer lease and checks it against what the journal remembers: a fenced
+// writer or a lease that lost commands stops the robot.
+func (m *HubOrderMgr) claimWriters(ctx context.Context) error {
+	c := m.config
+	for _, b := range c.Bridge.Strategies {
+		writer := m.journal.Writers[b.ID]
+		if writer == nil {
+			return errors.New("biz: Hub journal strategy scope changed")
+		}
+		lease, e := c.Client.ClaimStrategyWriter(ctx, c.Account, execution.StrategyWriterClaim{Strategy: b.ID, WriterID: c.WriterID + "/" + m.journal.Session, ExpectedEpoch: writer.Expected})
+		if e != nil {
+			return e
+		}
+		if writer.Lease.Epoch != 0 && writer.Lease != lease {
+			return errors.New("biz: Hub writer claim changed across restart")
+		}
+		current, e := c.Client.WriterLease(ctx, c.Account, b.ID)
+		if e != nil {
+			return e
+		}
+		if current.Epoch != lease.Epoch || current.Sequence > writer.Sequence {
+			return errors.New("biz: Hub journal writer was fenced or lost commands")
+		}
+		writer.Lease = lease
+	}
+	return nil
+}
+
+// registerPolicies hands the owner this robot's loss-stop and admission policies.
+func (m *HubOrderMgr) registerPolicies(ctx context.Context, deps *RuntimeDeps) error {
+	c := m.config
+	if policy, active, e := timeSeriesLossStop(deps); e != nil {
+		return e
+	} else if active {
+		if e = c.Client.SetLossStopPolicy(ctx, c.Account, policy); e != nil {
+			return e
+		}
+	}
+	// Account-level admission limits are authoritative in the owner; each robot
+	// registers its own under its stable writer id and the owner keeps the most
+	// restrictive of all registrants (see execution/admission_policy.go).
+	if e := c.Client.SetAdmissionPolicy(ctx, c.Account, c.WriterID, timeSeriesAdmissionPolicy(deps)); e != nil {
+		return e
+	}
+	return nil
 }
 
 func (m *HubOrderMgr) saveLocked() error {
@@ -444,7 +455,7 @@ func (m *HubOrderMgr) resumeCommands() error {
 	// can be pending after exits were frozen without sending).
 	pending := make([]*hubFrozenCommand, 0, len(m.journal.Commands))
 	for _, command := range m.journal.Commands {
-		if !command.Done && !command.Imported {
+		if !command.Done {
 			pending = append(pending, command)
 		}
 	}
@@ -721,240 +732,6 @@ func (m *HubOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq,
 	}
 	return od, nil
 }
-func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (int64, error) {
-	if m.lastError != nil {
-		return 0, m.lastError
-	}
-	name, b, err := m.strategy(req.StratName)
-	if err != nil {
-		return 0, err
-	}
-	// The order goes to the broker of the instrument's own market, and only when this account trades it.
-	if err := m.routeLocked(exs); err != nil {
-		return 0, err
-	}
-	instrument, ok := m.config.Bridge.Instruments[exs.Symbol]
-	if !ok {
-		if exs.Kind == orm.KindFuture && !exs.Combined && source[ormo.OdInfoSignalSymbol] != nil {
-			return 0, errs.NewMsg(errs.CodeNotSupport, "contract %s of continuous instrument %v is not declared by this account: declare every contract of the product in the account's execution instruments", exs.Symbol, source[ormo.OdInfoSignalSymbol])
-		}
-		return 0, errors.New("biz: undeclared Hub symbol")
-	}
-	hash, err := sharedHash(struct {
-		Symbol, TF string
-		Request    strat.EnterReq
-		Source     map[string]any
-	}{exs.Symbol, tf, *req, source})
-	if err != nil {
-		return 0, err
-	}
-	key := string(b.ID) + "/entry/" + req.CommandID
-	if req.CommandID != "" {
-		if cmd := m.journal.Commands[key]; cmd != nil {
-			if cmd.Imported {
-				if len(cmd.OrderIDs) == 0 {
-					return 0, errSharedEntryRejected
-				}
-				return cmd.OrderIDs[0], nil
-			}
-			if cmd.Hash != hash {
-				return 0, errors.New("biz: Hub command ID reused")
-			}
-			if !cmd.Done {
-				err = m.submitLocked(cmd)
-			}
-			if cmd.Rejected {
-				return 0, errSharedEntryRejected
-			}
-			return cmd.OrderID, err
-		}
-	}
-	copy := *req
-	copy.StratName = name
-	defaults := makeRuntimeOrderConfig(m.deps, m.deps.DefaultAccount)
-	// Rejected in dry_run as in live: the owner trades one account leverage.
-	gate := entryGate{runtimeCfg: defaults}
-	if copy.Leverage != 0 && copy.Leverage != gate.accountLeverage() {
-		return 0, errors.New("biz: Hub leverage changes are unsupported")
-	}
-	if copy.Leverage == 0 {
-		copy.Leverage = gate.accountLeverage()
-	}
-	// A stop entry (trigger, no limit) keeps the empty type like LocalOrderMgr's
-	// request: a default limit near the market would turn it into a stop-limit
-	// whose limit can no longer fill after the trigger.
-	defaultStyle := copy.OrderType == core.OrderTypeEmpty && defaults.orderType != "" && !(copy.Stop > 0 && copy.Limit == 0)
-	if defaultStyle {
-		copy.OrderType = slices.Index(core.OrderTypeEnums, defaults.orderType)
-	}
-	if copy.OrderType < core.OrderTypeEmpty || copy.OrderType > core.OrderTypeLimitMaker {
-		return 0, errors.New("biz: unsupported Hub order type")
-	}
-	q, err := m.config.Client.VisibleQuote(m.ctx, m.config.Account, instrument.ID)
-	if err != nil {
-		return 0, err
-	}
-	if defaultStyle && core.IsLimitOrder(copy.OrderType) && copy.Limit == 0 {
-		side := execution.Buy
-		if copy.Short {
-			side = execution.Sell
-		}
-		copy.Limit, err = m.config.Bridge.DefaultLimitPrice(m.ctx, instrument.ID, side, defaults.limitVolSecs)
-		if err != nil {
-			return 0, err
-		}
-	}
-	if copy.Limit > 0 && copy.StopBars == 0 {
-		copy.StopBars = defaults.stopEnterBars
-	}
-	roundEntryLimits(&copy, instrument.PriceTick)
-	snapshot, err := m.config.Client.Snapshot(m.ctx, m.config.Account)
-	if err != nil {
-		return 0, err
-	}
-	definitions, err := m.config.Client.PendingOrders(m.ctx, m.config.Account)
-	if err != nil {
-		return 0, err
-	}
-	state := sharedTSCheckpoint{Orders: map[string]*sharedTSOrder{}, Admission: m.journal.Admission}
-	names := map[execution.StrategyID]string{}
-	for n, b := range m.config.Bridge.Strategies {
-		names[b.ID] = n
-	}
-	for _, p := range definitions {
-		n := names[p.Order.Strategy]
-		if n != "" {
-			state.Orders[hubLotKey(p.Order.Strategy, p.Order.Lot)] = &sharedTSOrder{PendingOrder: p.Order, StrategyName: n}
-		}
-	}
-	if _, active, _ := timeSeriesLossStop(m.deps); active {
-		status, err := m.config.Client.LossStopStatus(m.ctx, m.config.Account)
-		if err != nil {
-			return 0, err
-		}
-		if err = applyLossStopPause(m.deps, status); err != nil {
-			return 0, err
-		}
-	}
-	// the job that owns the order: the continuous instrument that signalled it, else the instrument itself
-	policySymbol := exs.Symbol
-	if sym, _ := source[ormo.OdInfoSignalSymbol].(string); sym != "" {
-		policySymbol = sym
-	}
-	allowed, err := admitTimeSeriesEntryAdopting(m.deps, timeSeriesJobPolicies(m.jobs, policySymbol, tf), &state, snapshot, exs, tf, &copy)
-	if err != nil {
-		return 0, err
-	}
-	if !allowed {
-		return 0, errSharedEntryRejected
-	}
-	// Ladder / OCO are orchestrated by the robot from the first rung and the
-	// group id; a request that cannot be expressed is refused, never dropped.
-	plan, err := newHubLotPlan(&copy, q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)).InexactFloat64())
-	if err != nil {
-		rejected := hubRejectLadderPlan(m, name, exs.Symbol, req.Tag, err)
-		if saveErr := m.queueRequestDropLocked(name, exs.Symbol, tf, int32(exs.ID), &copy, 0, hubDropLadder, "entry rejected: take-profit ladder / OCO group cannot be expressed on the Hub path: "+err.Error()); saveErr != nil {
-			return 0, saveErr
-		}
-		return 0, rejected
-	}
-	nav := snapshot.SyntheticStrategyCash[b.ID]
-	for _, lot := range snapshot.Lots {
-		if lot.Strategy == b.ID && lot.SignedSteps != 0 {
-			mark, err := m.config.Client.VisibleQuote(m.ctx, m.config.Account, lot.Instrument.ID)
-			if err != nil {
-				return 0, err
-			}
-			nav = nav.Add(lot.EquityValue(mark.Bid.Add(mark.Ask).Div(dnum.NewFromInt(2))))
-		}
-	}
-	commandID, epoch, sequence, err := m.nextLocked(b.ID)
-	if err != nil {
-		return 0, err
-	}
-	if copy.CommandID == "" {
-		copy.CommandID = commandID
-		key = string(b.ID) + "/entry/" + commandID
-	}
-	// Positive random facade IDs avoid collisions between robots sharing an account.
-	// 52 bits keep them exact in JSON consumers that read numbers as float64
-	// (browsers): a larger ID is rounded there and no longer names the order.
-	random, err := hubRandomID()
-	if err != nil {
-		return 0, err
-	}
-	var orderID int64
-	for _, c := range []byte(random[:13]) {
-		orderID = orderID*16 + int64(slices.Index([]byte("0123456789abcdef"), c))
-	}
-	orderID++
-	lot := execution.VirtualLotID("ts/" + m.journal.Session + "/" + fmt.Sprint(m.journal.Serial))
-	c := IntentBridgeContext{Account: m.config.Account, Strategy: b.ID, StrategyName: name, Lot: lot, Intent: execution.VirtualIntentID(commandID), Instrument: instrument.ID, QuantityStep: instrument.QuantityStep, ContractSize: instrument.ContractSize, ReferencePrice: q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)), StrategyNAV: nav, StakeNAVFraction: b.StakeNAVFraction, MaxNotional: b.MaxNotional, NowMS: m.deps.Clock.TimeMS()}
-	info := map[string]any{}
-	for k, v := range req.Infos {
-		info[k] = v
-	}
-	for k, v := range source {
-		info[k] = v
-	}
-	command, err := BridgeTimeSeriesEntryCommand(c, exs, tf, orderID, &copy, m.config.Bridge.OrderPolicy, info)
-	if err == nil && command.Create != nil {
-		// The owner refuses an order below the venue minimum, and a refused
-		// frozen command stops this robot. Size is a property of the request,
-		// not of the account, so it is checked here before anything is frozen.
-		steps := command.Create.QuantitySteps
-		if steps < instrument.MinSteps || instrument.Notional(steps, c.ReferencePrice).LessThan(instrument.MinNotional) {
-			err = errEntrySizeRejected
-		}
-	}
-	if errors.Is(err, errEntrySizeRejected) {
-		// Nothing was frozen or sent: give the unused command identity back.
-		m.journal.Writers[b.ID].Sequence--
-		m.journal.Serial--
-		m.deps.Logger().Warn("entry rejected: size below the tradable minimum or above the strategy allowance",
-			zap.String("strategy", name), zap.String("symbol", exs.Symbol), zap.String("tag", req.Tag),
-			zap.String("reference_price", c.ReferencePrice.String()), zap.String("min_notional", instrument.MinNotional.String()), zap.Int64("min_steps", instrument.MinSteps))
-		if saveErr := m.queueRequestDropLocked(name, exs.Symbol, tf, int32(exs.ID), &copy, orderID, hubDropSize, "entry rejected: size below the tradable minimum or above the strategy allowance"); saveErr != nil {
-			return 0, saveErr
-		}
-		return 0, errSharedEntryRejected
-	}
-	if err != nil {
-		return 0, err
-	}
-	command.StrategyEpoch, command.StrategySequence = epoch, sequence
-	frozen := &hubFrozenCommand{Hash: hash, Pending: &command, OrderID: orderID}
-	m.journal.Commands[key] = frozen
-	if plan != nil {
-		if m.journal.Plans == nil {
-			m.journal.Plans = map[string]*hubLotPlan{}
-		}
-		m.journal.Plans[hubLotKey(b.ID, lot)] = plan
-	}
-	previousAdmission := m.journal.Admission
-	m.journal.Admission = state.Admission
-	if err = m.saveLocked(); err != nil {
-		return 0, err
-	}
-	frozen.prevAdmission = &previousAdmission
-	err = m.submitLocked(frozen)
-	if errors.Is(err, errSharedEntryRejected) {
-		// The owner refused the entry before committing anything: it must not
-		// use up this bar's open-order capacity.
-		m.journal.Admission = previousAdmission
-		if saveErr := m.saveLocked(); saveErr != nil {
-			return 0, saveErr
-		}
-	}
-	return orderID, err
-}
-func sharedHash(v any) (string, error) {
-	body, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	return string(body), nil
-}
 func (m *HubOrderMgr) order(id int64) *ormo.InOutOrder {
 	ods, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
 	lock.Lock()
@@ -1040,7 +817,7 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 	if err != nil {
 		return nil, err
 	}
-	hash, err := sharedHash(struct {
+	hash, err := commandBody(struct {
 		Pairs, TF string
 		Request   strat.ExitReq
 	}{pairs, tf, *req})
@@ -1050,13 +827,6 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 	key := string(b.ID) + "/exit/" + req.CommandID
 	if req.CommandID != "" {
 		if cmd := m.journal.Commands[key]; cmd != nil {
-			if cmd.Imported {
-				results := make([]execution.TimeSeriesExitResult, 0, len(cmd.OrderIDs))
-				for _, id := range cmd.OrderIDs {
-					results = append(results, execution.TimeSeriesExitResult{OrderID: id})
-				}
-				return results, nil
-			}
 			if cmd.Hash != hash {
 				return nil, errors.New("biz: Hub exit ID reused")
 			}

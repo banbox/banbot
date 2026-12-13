@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -89,6 +90,7 @@ type RemoteCommandService struct {
 	jobsMu  sync.Mutex
 	jobs    map[remoteJobKey]*remoteJobState
 	scripts RemoteScriptController
+	actions *registry.Registry[string, remoteAction]
 	// realApprovals is set by the API layer only when allow_real_account and every prerequisite hold.
 	realApprovals atomic.Bool
 }
@@ -128,6 +130,7 @@ func NewRemoteCommandService(deps *RuntimeDeps) *RemoteCommandService {
 		lastHit: make(map[string]time.Time),
 		now:     time.Now,
 		jobs:    make(map[remoteJobKey]*remoteJobState),
+		actions: newRemoteActionTable(),
 	}
 	if deps.Config != nil {
 		path := remoteAuditPathForConfig(deps.Config.DataDir, deps.ConfigView())
@@ -140,112 +143,87 @@ func (s *RemoteCommandService) Run(cmd RemoteCommand) (*RemoteCommandResult, *er
 	return s.run(cmd, false)
 }
 
+// remoteAction is one row of the remote command table: the handler that runs the action and, for actions that
+// accept an idempotency key, the digest of the payload a replay must repeat unchanged.
+type remoteAction struct {
+	run    func(s *RemoteCommandService, cmd RemoteCommand, botClose bool) (*RemoteCommandResult, *errs.Error)
+	digest func(cmd RemoteCommand, botClose bool) ([32]byte, *errs.Error) // nil: no payload comparison
+}
+
+func closePayloadDigest(cmd RemoteCommand, botClose bool) ([32]byte, *errs.Error) {
+	encoded, _ := json.Marshal(struct {
+		OrderID   int64
+		All       bool
+		Confirmed bool
+		ExitTag   string
+		BotOrders bool
+	}{cmd.OrderID, cmd.All, cmd.Confirmed, cmd.ExitTag, botClose})
+	return sha256.Sum256(encoded), nil
+}
+
+func jobPayloadDigest(cmd RemoteCommand, _ bool) ([32]byte, *errs.Error) {
+	encoded, err := json.Marshal(struct {
+		Job          RemoteJobID
+		Entry        RemoteEntry
+		Params       map[string]float64
+		Confirmed    bool
+		Enable       bool
+		DisableHours int
+		UntilMS      int64
+	}{cmd.Job, cmd.Entry, cmd.Params, cmd.Confirmed, cmd.Enable, cmd.DisableHours, cmd.UntilMS})
+	if err != nil {
+		return [32]byte{}, errs.NewMsg(errs.CodeParamInvalid, "invalid command payload")
+	}
+	return sha256.Sum256(encoded), nil
+}
+
+func scriptDigest(cmd RemoteCommand, _ bool) ([32]byte, *errs.Error) {
+	return scriptPayloadDigest(cmd), nil
+}
+
+// newRemoteActionTable builds the command table; the key is the RemoteCommand.Action name.
+func newRemoteActionTable() *registry.Registry[string, remoteAction] {
+	t := registry.New[string, remoteAction]("remote command")
+	plain := func(fn func(*RemoteCommandService, RemoteCommand) (*RemoteCommandResult, *errs.Error)) func(*RemoteCommandService, RemoteCommand, bool) (*RemoteCommandResult, *errs.Error) {
+		return func(s *RemoteCommandService, cmd RemoteCommand, _ bool) (*RemoteCommandResult, *errs.Error) {
+			return fn(s, cmd)
+		}
+	}
+	t.MustRegister(RemoteActionCloseOrder, remoteAction{run: (*RemoteCommandService).runClose, digest: closePayloadDigest})
+	t.MustRegister(RemoteActionTradingSwitch, remoteAction{run: plain((*RemoteCommandService).runTradingSwitch)})
+	t.MustRegister(RemoteActionForceEnter, remoteAction{run: plain((*RemoteCommandService).runForceEnter), digest: jobPayloadDigest})
+	t.MustRegister(RemoteActionSetJobParams, remoteAction{run: plain((*RemoteCommandService).runJobControl), digest: jobPayloadDigest})
+	t.MustRegister(RemoteActionSetJobEnabled, remoteAction{run: plain((*RemoteCommandService).runJobControl), digest: jobPayloadDigest})
+	t.MustRegister(RemoteActionSetEntryPause, remoteAction{run: plain((*RemoteCommandService).runEntryPause), digest: jobPayloadDigest})
+	t.MustRegister(RemoteActionTestNotifications, remoteAction{run: plain((*RemoteCommandService).runNotificationTest)})
+	for _, name := range []string{RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback} {
+		t.MustRegister(name, remoteAction{run: plain((*RemoteCommandService).runScriptControl), digest: scriptDigest})
+	}
+	for _, name := range []string{RemoteActionScriptEnter, RemoteActionScriptExit} {
+		t.MustRegister(name, remoteAction{run: plain((*RemoteCommandService).runScriptIntent), digest: scriptDigest})
+	}
+	t.Freeze()
+	return t
+}
+
+// run is validate -> admit (idempotency, rate limit) -> approve -> execute -> record.
 func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCommandResult, *errs.Error) {
-	if cmd.Source == RemoteSourceMCP && cmd.approval == nil {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "server approval required")
-	}
-	if cmd.Source == "" || cmd.Action == "" || cmd.Account == "" {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "source/action/account required")
-	}
-	if cmd.Actor == "" {
-		cmd.Actor = cmd.Source
-	}
-	if err := CheckKillSwitch(cmd.Source); err != nil {
-		s.mu.Lock()
-		s.auditLocked(cmd, "rejected", nil, err)
-		s.mu.Unlock()
+	if err := s.validateCommand(&cmd); err != nil {
 		return nil, err
 	}
-	if err := s.checkAccount(cmd.Account); err != nil {
-		s.mu.Lock()
-		s.auditLocked(cmd, "rejected", nil, err)
-		s.mu.Unlock()
-		return nil, err
-	}
-	if isScriptAction(cmd.Action) && cmd.Idempotency == "" {
-		cmd.Idempotency = s.scriptDefaultKey(cmd)
-	}
-	hasIdempotency := cmd.Idempotency != "" || (cmd.Action == RemoteActionCloseOrder && cmd.OrderID > 0)
-	if hasIdempotency && cmd.Idempotency == "" {
-		cmd.Idempotency = cmd.defaultKey()
-	}
+	action, known := s.actions.Lookup(cmd.Action)
+	hasIdempotency := s.resolveIdempotency(&cmd)
 	key := remoteCommandKey{cmd.Source, cmd.commandPrincipal(), cmd.Account, cmd.Action, cmd.Idempotency}
 	var payload [32]byte
-	if hasIdempotency {
-		switch cmd.Action {
-		case RemoteActionCloseOrder:
-			encoded, _ := json.Marshal(struct {
-				OrderID   int64
-				All       bool
-				Confirmed bool
-				ExitTag   string
-				BotOrders bool
-			}{cmd.OrderID, cmd.All, cmd.Confirmed, cmd.ExitTag, botClose})
-			payload = sha256.Sum256(encoded)
-		case RemoteActionForceEnter, RemoteActionSetJobParams, RemoteActionSetJobEnabled, RemoteActionSetEntryPause:
-			encoded, err := json.Marshal(struct {
-				Job          RemoteJobID
-				Entry        RemoteEntry
-				Params       map[string]float64
-				Confirmed    bool
-				Enable       bool
-				DisableHours int
-				UntilMS      int64
-			}{cmd.Job, cmd.Entry, cmd.Params, cmd.Confirmed, cmd.Enable, cmd.DisableHours, cmd.UntilMS})
-			if err != nil {
-				return nil, errs.NewMsg(errs.CodeParamInvalid, "invalid command payload")
-			}
-			payload = sha256.Sum256(encoded)
-		case RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback,
-			RemoteActionScriptEnter, RemoteActionScriptExit:
-			payload = scriptPayloadDigest(cmd)
-		}
-	}
-
-	s.mu.Lock()
-	if hasIdempotency {
-		outcome, seen := s.seen[key]
-		pending, inProgress := s.pending[key]
-		if seen && outcome.payload != payload || inProgress && pending != payload {
-			err := errs.NewMsg(errs.CodeParamInvalid, "idempotency key already used with a different payload")
-			s.auditLocked(cmd, "rejected", nil, err)
-			s.mu.Unlock()
+	if hasIdempotency && known && action.digest != nil {
+		var err *errs.Error
+		if payload, err = action.digest(cmd, botClose); err != nil {
 			return nil, err
 		}
-		if seen {
-			s.auditLocked(cmd, "idempotent", &outcome.result, outcome.err)
-			s.mu.Unlock()
-			cp := outcome.result
-			cp.Notifications = slices.Clone(cp.Notifications)
-			cp.Idempotent = true
-			return &cp, outcome.err
-		}
-		if inProgress {
-			// the same command is still executing; never run it twice concurrently
-			s.auditLocked(cmd, "in_progress", nil, nil)
-			s.mu.Unlock()
-			return nil, errs.NewMsg(core.ErrOutOfResource, "remote command already in progress")
-		}
 	}
-	now := s.now()
-	rateKey, minGap := cmd.rateLimit()
-	if last, ok := s.lastHit[rateKey]; minGap > 0 && ok && now.Sub(last) < minGap {
-		s.auditLocked(cmd, "rate_limited", nil, nil)
-		s.mu.Unlock()
-		return nil, errs.NewMsg(core.ErrOutOfResource, "remote command rate limited")
+	if res, err, done := s.admit(cmd, &key, payload, hasIdempotency); done {
+		return res, err
 	}
-	if minGap > 0 {
-		s.lastHit[rateKey] = now
-	}
-	if hasIdempotency {
-		// Web callers can pass strings backed by a pooled request buffer.
-		key.actor = strings.Clone(key.actor)
-		key.account = strings.Clone(key.account)
-		key.key = strings.Clone(key.key)
-		s.pending[key] = payload
-	}
-	s.mu.Unlock()
-
 	if hasIdempotency {
 		defer func() {
 			s.mu.Lock()
@@ -263,28 +241,103 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 	}
 	var res *RemoteCommandResult
 	var err *errs.Error
-	switch cmd.Action {
-	case RemoteActionCloseOrder:
-		res, err = s.runClose(cmd, botClose)
-	case RemoteActionTradingSwitch:
-		res, err = s.runTradingSwitch(cmd)
-	case RemoteActionForceEnter:
-		res, err = s.runForceEnter(cmd)
-	case RemoteActionSetJobParams, RemoteActionSetJobEnabled:
-		res, err = s.runJobControl(cmd)
-	case RemoteActionSetEntryPause:
-		res, err = s.runEntryPause(cmd)
-	case RemoteActionTestNotifications:
-		res, err = s.runNotificationTest(cmd)
-	case RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback:
-		res, err = s.runScriptControl(cmd)
-	case RemoteActionScriptEnter, RemoteActionScriptExit:
-		res, err = s.runScriptIntent(cmd)
-	default:
+	if known {
+		res, err = action.run(s, cmd, botClose)
+	} else {
 		err = errs.NewMsg(errs.CodeParamInvalid, "invalid remote action: %s", cmd.Action)
 	}
+	s.record(cmd, key, payload, hasIdempotency, res, err)
+	return res, err
+}
 
+func (s *RemoteCommandService) reject(cmd RemoteCommand, err *errs.Error) *errs.Error {
 	s.mu.Lock()
+	s.auditLocked(cmd, "rejected", nil, err)
+	s.mu.Unlock()
+	return err
+}
+
+// validateCommand checks the envelope, the kill switch and the account.
+func (s *RemoteCommandService) validateCommand(cmd *RemoteCommand) *errs.Error {
+	if cmd.Source == RemoteSourceMCP && cmd.approval == nil {
+		return errs.NewMsg(errs.CodeParamInvalid, "server approval required")
+	}
+	if cmd.Source == "" || cmd.Action == "" || cmd.Account == "" {
+		return errs.NewMsg(errs.CodeParamRequired, "source/action/account required")
+	}
+	if cmd.Actor == "" {
+		cmd.Actor = cmd.Source
+	}
+	if err := CheckKillSwitch(cmd.Source); err != nil {
+		return s.reject(*cmd, err)
+	}
+	if err := s.checkAccount(cmd.Account); err != nil {
+		return s.reject(*cmd, err)
+	}
+	return nil
+}
+
+// resolveIdempotency fills the default idempotency key and reports whether the command is replay-protected.
+func (s *RemoteCommandService) resolveIdempotency(cmd *RemoteCommand) bool {
+	if isScriptAction(cmd.Action) && cmd.Idempotency == "" {
+		cmd.Idempotency = s.scriptDefaultKey(*cmd)
+	}
+	has := cmd.Idempotency != "" || (cmd.Action == RemoteActionCloseOrder && cmd.OrderID > 0)
+	if has && cmd.Idempotency == "" {
+		cmd.Idempotency = cmd.defaultKey()
+	}
+	return has
+}
+
+// admit applies the idempotency replay/in-progress checks and the rate limit, then marks the key pending.
+// done is true when the command was answered without running (replay, conflict, in progress, rate limited).
+func (s *RemoteCommandService) admit(cmd RemoteCommand, key *remoteCommandKey, payload [32]byte, hasIdempotency bool) (res *RemoteCommandResult, err *errs.Error, done bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if hasIdempotency {
+		outcome, seen := s.seen[*key]
+		pending, inProgress := s.pending[*key]
+		if seen && outcome.payload != payload || inProgress && pending != payload {
+			err := errs.NewMsg(errs.CodeParamInvalid, "idempotency key already used with a different payload")
+			s.auditLocked(cmd, "rejected", nil, err)
+			return nil, err, true
+		}
+		if seen {
+			s.auditLocked(cmd, "idempotent", &outcome.result, outcome.err)
+			cp := outcome.result
+			cp.Notifications = slices.Clone(cp.Notifications)
+			cp.Idempotent = true
+			return &cp, outcome.err, true
+		}
+		if inProgress {
+			// the same command is still executing; never run it twice concurrently
+			s.auditLocked(cmd, "in_progress", nil, nil)
+			return nil, errs.NewMsg(core.ErrOutOfResource, "remote command already in progress"), true
+		}
+	}
+	now := s.now()
+	rateKey, minGap := cmd.rateLimit()
+	if last, ok := s.lastHit[rateKey]; minGap > 0 && ok && now.Sub(last) < minGap {
+		s.auditLocked(cmd, "rate_limited", nil, nil)
+		return nil, errs.NewMsg(core.ErrOutOfResource, "remote command rate limited"), true
+	}
+	if minGap > 0 {
+		s.lastHit[rateKey] = now
+	}
+	if hasIdempotency {
+		// Web callers can pass strings backed by a pooled request buffer.
+		key.actor = strings.Clone(key.actor)
+		key.account = strings.Clone(key.account)
+		key.key = strings.Clone(key.key)
+		s.pending[*key] = payload
+	}
+	return nil, nil, false
+}
+
+// record caches the outcome of an idempotent command and writes the audit row.
+func (s *RemoteCommandService) record(cmd RemoteCommand, key remoteCommandKey, payload [32]byte, hasIdempotency bool, res *RemoteCommandResult, err *errs.Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if hasIdempotency && res != nil && (err == nil || res.Submitted || cmd.Action == RemoteActionCloseOrder) {
 		// Close results start at the dispatch boundary. An error there can
 		// follow submission even when the manager reports zero successes.
@@ -297,8 +350,6 @@ func (s *RemoteCommandService) run(cmd RemoteCommand, botClose bool) (*RemoteCom
 	} else {
 		s.auditLocked(cmd, "error", res, err)
 	}
-	s.mu.Unlock()
-	return res, err
 }
 
 func (cmd RemoteCommand) commandPrincipal() string {

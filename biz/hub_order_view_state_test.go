@@ -24,7 +24,7 @@ func hubViewTestLot(t *testing.T, m *HubOrderMgr, md func(*execution.TimeSeriesM
 	if md != nil {
 		md(&meta)
 	}
-	lot := &hubProjectedLot{Record: execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: meta}, Entered: 10, EntryCost: dnum.NewFromInt(100)}
+	lot := &hubProjectedLot{Record: execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: meta}, lotTotals: lotTotals{Entered: 10}, EntryCost: dnum.NewFromInt(100)}
 	m.journal.Lots[hubLotKey("a", "lot")] = lot
 	return lot
 }

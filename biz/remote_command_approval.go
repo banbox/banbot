@@ -321,11 +321,6 @@ func (hub *HubOrderMgr) mcpApprovalEvidence(strategy, commandID string, orderID 
 		return RemoteApprovalEvidence{}, false
 	}
 	switch {
-	case command.Imported:
-		orderID = acceptedApprovalOrder(command.OrderIDs, orderID)
-		if orderID == 0 {
-			return RemoteApprovalEvidence{}, false
-		}
 	case orderID == 0:
 		entry := command.Pending
 		if entry == nil || entry.Action != execution.PendingCreate || entry.ID != commandID ||
@@ -352,14 +347,4 @@ func (hub *HubOrderMgr) mcpApprovalEvidence(strategy, commandID string, orderID 
 		}
 	}
 	return RemoteApprovalEvidence{CommandID: commandID, OrderID: orderID, Status: status}, true
-}
-
-func acceptedApprovalOrder(orders []int64, orderID int64) int64 {
-	if orderID == 0 && len(orders) == 1 && orders[0] > 0 {
-		return orders[0]
-	}
-	if orderID > 0 && slices.Contains(orders, orderID) {
-		return orderID
-	}
-	return 0
 }

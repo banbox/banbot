@@ -52,7 +52,8 @@ func SummarizeLifecycles(trades []TradeLifecycle) (LifecycleReport, error) {
 	}
 	summarize := func(rows []TradeLifecycle) LifecycleSummary {
 		var s LifecycleSummary
-		peak, pnl := 0.0, 0.0
+		// the PnL path starts at 0 (the pre-trade NAV), so a leading loss is a drawdown too
+		path := make([]float64, 1, len(rows)+1)
 		for _, row := range rows {
 			s.Trades++
 			s.Gross += row.GrossReturn
@@ -62,9 +63,10 @@ func SummarizeLifecycles(trades []TradeLifecycle) (LifecycleReport, error) {
 			s.Funding += row.Funding
 			s.MeanHoldingMS += float64(row.ExitAt - row.EntryAt)
 			s.MeanExitDelayMS += float64(row.ExitAt - row.ExitRequestedAt)
-			pnl += row.GrossReturn - row.Fees - row.Slippage - row.Impact - row.Funding
-			peak = max(peak, pnl)
-			s.MaxDrawdown = max(s.MaxDrawdown, peak-pnl)
+			path = append(path, row.GrossReturn-row.Fees-row.Slippage-row.Impact-row.Funding)
+		}
+		if len(rows) > 0 {
+			_, s.MaxDrawdown, _, _, _, _ = stats.CalcMaxDrawDown(path, 0)
 		}
 		s.Net = s.Gross - s.Fees - s.Slippage - s.Impact - s.Funding
 		if s.Trades > 0 {

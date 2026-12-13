@@ -24,12 +24,7 @@ type bookFillFact struct {
 	at               int64
 }
 
-func (b *Book) recordFirstFill(sid int32, qty float64, at int64, fillPrices ...float64) {
-	old := b.quantities[sid]
-	fillPrice := 0.0
-	if len(fillPrices) > 0 {
-		fillPrice = fillPrices[0]
-	}
+func (b *Book) recordFirstFill(sid int32, old, qty float64, at int64, fillPrice float64) {
 	if qty == 0 {
 		delete(b.firstFill, sid)
 		delete(b.entryPrices, sid)
@@ -58,8 +53,8 @@ func (b *Book) recordFirstFill(sid int32, qty float64, at int64, fillPrices ...f
 // ExecuteAllocation keeps absolute asset units independent of changing NAV and
 // prices. Omitted Patch assets retain their actual absolute quantities.
 func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quote, now int64, fee, slip float64) error {
-	b.settleFunding()
-	if p == nil || fee < 0 || slip < 0 || slip >= 1 || !stats.IsFinite(fee) || !stats.IsFinite(slip) {
+	b.led.SettleFunding()
+	if p == nil || !execution.ValidCosts(fee, slip) {
 		return errors.New("backtest: invalid allocation target/costs")
 	}
 	spec := p.Spec()
@@ -82,7 +77,7 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 	if spec.Mode == factor.Patch {
 		targets = p.Allocations()
 	}
-	valNAV := b.executionValuationNAV(quotes, spec.Budget.NAV)
+	valNAV := b.led.Valuation(quotes, spec.Budget.NAV)
 	quantities := map[int32]float64{}
 	for sid, a := range targets {
 		if done, err := b.TerminalQuoteExempt(sid, a.Value == "0"); err != nil {
@@ -103,7 +98,7 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 		case factor.NAVFraction:
 			qty = value * spec.Budget.NAV / q.Price
 			if b.withinDriftBand(sid, value, q.Price, valNAV) {
-				qty = b.quantities[sid]
+				qty = b.led.Quantity(sid)
 			}
 		case factor.AbsoluteQuantity:
 		default:
@@ -112,7 +107,7 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 		if !stats.IsFinite(qty) {
 			return errors.New("backtest: unrepresentable executable quantity")
 		}
-		if b.IsSpot(sid) && qty < 0 {
+		if execution.ShortForbidden(b.IsSpot(sid), qty) {
 			return errors.New("backtest: shorting is not allowed on spot instrument")
 		}
 		quantities[sid] = qty
@@ -129,26 +124,14 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 	for _, sid := range sids {
 		qty := quantities[sid]
 		q := quotes[sid]
-		b.attrRevalue(sid, q.Price)
-		delta := qty - b.quantities[sid]
-		if delta != 0 {
+		cur := b.led.Quantity(sid)
+		if delta := qty - cur; delta != 0 {
 			b.fillFacts = append(b.fillFacts, bookFillFact{sid: sid, quantity: delta, cursor: b.ledgerCursor + 1, sequence: spec.PlanSequence, at: q.AtMS})
 		}
-		price := q.Price
-		if delta > 0 {
-			price *= 1 + slip
-		} else if delta < 0 {
-			price *= 1 - slip
+		b.recordFirstFill(sid, cur, qty, q.AtMS, q.Price)
+		if err := b.led.Trade(sid, qty, q, fee, slip); err != nil {
+			return err
 		}
-		cost := math.Abs(delta*price) * fee
-		b.cash -= delta*price + cost
-		b.fees += cost
-		b.slippage += math.Abs(delta * (price - q.Price))
-		b.turnover += math.Abs(delta * q.Price)
-		b.attr.trade(sid, b.quantities[sid], qty, q.Price, cost, math.Abs(delta*(price-q.Price)))
-		b.recordFirstFill(sid, qty, q.AtMS, q.Price)
-		b.quantities[sid] = qty
-		b.marks[sid] = q
 	}
 	b.previousAllocation = next
 	b.ledgerCursor++
@@ -156,16 +139,16 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 }
 
 func (b *Book) PolicyEvidence(now int64) (factor.PortfolioEvidence, error) {
-	b.settleFunding()
+	b.led.SettleFunding()
 	e := factor.PortfolioEvidence{Positions: map[int32]factor.PositionEvidence{}, Marks: map[int32]string{}, StateVersion: b.stateVersion, LedgerCursor: b.ledgerCursor, State: append(json.RawMessage(nil), b.policyState...)}
-	for sid, qty := range b.quantities {
+	for sid, qty := range b.led.Positions() {
 		ep := ""
 		if qty != 0 && b.entryPrices[sid] > 0 {
 			ep = strconv.FormatFloat(b.entryPrices[sid], 'f', -1, 64)
 		}
 		e.Positions[sid] = factor.PositionEvidence{Quantity: strconv.FormatFloat(qty, 'f', -1, 64), PendingQuantity: "0", FirstFillTime: b.firstFill[sid], EntryPrice: ep}
 	}
-	for sid, q := range b.marks {
+	for sid, q := range b.led.Marks() {
 		if q.AvailableAt > now || q.AtMS > now {
 			return e, errors.New("backtest: unavailable policy mark")
 		}

@@ -16,9 +16,9 @@ func TestRitaFundingNAVConservationAcrossSteps(t *testing.T) {
 		b, _ := NewBook(10000)
 		b.SetFundingApr(10)
 		qty, px := 20.0, 100.0
-		b.quantities[1] = qty
-		b.marks[1] = Quote{AtMS: 0, AvailableAt: 0, Price: px}
-		b.cash -= qty * px
+		b.led.Positions()[1] = qty
+		b.led.Marks()[1] = Quote{AtMS: 0, AvailableAt: 0, Price: px}
+		b.led.AdjustCash(-(qty * px))
 		var want float64
 		at := int64(0)
 		for i := 0; i < 2000; i++ {
@@ -45,9 +45,9 @@ func TestRitaFundingPITExitStopsAccrualAndNoDoubleCount(t *testing.T) {
 	b, _ := NewBook(10000)
 	b.SetFundingApr(10)
 	b.SetPITDelistPenaltyBps(100)
-	b.quantities[1] = 10
-	b.marks[1] = Quote{AtMS: 0, AvailableAt: 0, Price: 100}
-	b.cash -= 1000
+	b.led.Positions()[1] = 10
+	b.led.Marks()[1] = Quote{AtMS: 0, AvailableAt: 0, Price: 100}
+	b.led.AdjustCash(-(1000))
 	day := int64(86400000)
 	_ = b.Mark(1, Quote{AtMS: day, AvailableAt: day, Price: 100}, day)
 	f1 := b.State().Funding
@@ -70,9 +70,9 @@ func TestRitaFundingHoleCapUndercharges(t *testing.T) {
 	const year = 365.25 * 24 * 3600 * 1000
 	b, _ := NewBook(10000)
 	b.SetFundingApr(10)
-	b.quantities[1] = 10
-	b.marks[1] = Quote{AtMS: 0, AvailableAt: 0, Price: 100}
-	b.cash -= 1000
+	b.led.Positions()[1] = 10
+	b.led.Marks()[1] = Quote{AtMS: 0, AvailableAt: 0, Price: 100}
+	b.led.AdjustCash(-(1000))
 	day := int64(86400000)
 	_ = b.Mark(1, Quote{AtMS: 10 * day, AvailableAt: 10 * day, Price: 100}, 10*day)
 	got := b.State().Funding

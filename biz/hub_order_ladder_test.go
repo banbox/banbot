@@ -11,7 +11,7 @@ import (
 )
 
 func TestHubLadderRatesMatchSharedCutFraction(t *testing.T) {
-	l, err := newHubLadder(&strat.EnterReq{TakeProfits: []strat.TakeProfitTarget{{Price: 110, ExitRate: 0.3}, {Price: 105, ExitRate: 0.3}, {Price: 120, ExitRate: 0.4}}}, 100)
+	l, err := newTPLadder(&strat.EnterReq{TakeProfits: []strat.TakeProfitTarget{{Price: 110, ExitRate: 0.3}, {Price: 105, ExitRate: 0.3}, {Price: 120, ExitRate: 0.4}}}, 100)
 	if err != nil || l.Rungs[0].Price != 105 || l.Rungs[2].Price != 120 {
 		t.Fatal(l, err)
 	}
@@ -26,7 +26,7 @@ func TestHubLadderRatesMatchSharedCutFraction(t *testing.T) {
 	if l.tpSpec().Level.IsPositive() {
 		t.Fatal("finished ladder must not install a take-profit")
 	}
-	if _, err = newHubLadder(&strat.EnterReq{Short: true, TakeProfits: []strat.TakeProfitTarget{{Rate: 1.5}}}, 100); err == nil {
+	if _, err = newTPLadder(&strat.EnterReq{Short: true, TakeProfits: []strat.TakeProfitTarget{{Rate: 1.5}}}, 100); err == nil {
 		t.Fatal("non-positive resolved rung must be refused")
 	}
 }
