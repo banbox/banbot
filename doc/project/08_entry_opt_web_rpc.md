@@ -35,7 +35,7 @@
 | `cli/live` | `live.go` | `trade`、`hub`（别名 `spider`）、`tool cmp-orders`、`live down-order`/`close-order`。 |
 | `cli/opt` | `opt.go` | `optimize`、`bt-opt`、`tool collect-opt/sim-bt/test-pickers/bt-result/bt-factor`；flag 组装配成 `opt.Options`。 |
 | `cli/research` | `research.go`、`expression.go`、`workflow.go` | `backtest`（`ParseBacktestTask` 供 Web 工作台进程内执行器解析持久化的任务参数）、`research`（含研究工作流子命令）、`validate`/`explain`。 |
-| `cli/tool` | `runtime.go`、`symbols.go`、`db_migrate.go`、`query_commands.go`、`validate_config.go`、`version.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/db-migrate/doctor/task-status/validate-config/compare-backtests/backtest-summary/data-audit/list-strats`。 |
+| `cli/tool` | `runtime.go`、`symbols.go`、`db_migrate.go`、`query_commands.go`、`validate_config.go`、`version.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go`、`factor_analysis.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/db-migrate/doctor/task-status/validate-config/compare-backtests/backtest-summary/factor-analysis/data-audit/list-strats`。 |
 | `cli/mcp` | `mcp.go`、`mcp_{config,install,connect,doctor,gateway,skills}.go` | `mcp` stdio 服务与客户端配置安装、诊断、脚手架、远程连接与令牌、只读网关、技能安装（不依赖 `entry`）。 |
 
 ### 2.1 entry
@@ -225,7 +225,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `DevDeps` | `web/dev/runtime.go` | 构造 `DevServer` 的依赖集合。 |
 | `WsHub` | `web/base/ws_hub.go`、`web/base/websocket.go` | 订阅管理（按 sid），`Publish(*spider.SeriesMsg)` 按首行 `Sid` 广播，帧为一次性拼接的 `{topic:"series",data:{series,secs,upd}}` JSON；`SeriesMsg.Market` 在运行时观察者消息中是品种所属市场标签。 |
 | `wshub.Hub[K]` / `Client[K]` / `Topic[M]` | `web/wshub` | 泛型 WebSocket 扇出，见「WebSocket Hub」。 |
-| `accountSnapshotPayload` | `web/live/portfolio/account_snapshot.go` | `GET /account_snapshot` 与 MCP `get_account_snapshot` 的响应：按账本来源（模拟账本/内嵌 execution/Hub 快照/场所余额）给出每币种现金与每品种持仓，`instruments`（持仓品种在 catalog 中的 `base.SymbolView` 事实：asset、kind、market 标签、venue，按持仓的 `instrument` 键；`web/live/portfolio/account_facts.go`，品种不在 catalog 时缺省），`balanceItems` 把现金行渲染为 `/balance` 的 `items`。 |
+| `AccountSnapshotPayload` | `web/live/portfolio/account_snapshot.go` | `GET /account_snapshot` 与 MCP `get_account_snapshot` 的响应：按账本来源（模拟账本/内嵌 execution/Hub 快照/场所余额）给出每币种现金与每品种持仓，`instruments`（持仓品种在 catalog 中的 `base.SymbolView` 事实：asset、kind、market 标签、venue，按持仓的 `instrument` 键；`web/live/portfolio/account_facts.go`，品种不在 catalog 时缺省），`balanceItems` 把现金行渲染为 `/balance` 的 `items`。 |
 | `apiHandlers` | `web/live/handlers.go` | 实盘 API 处理器：内嵌 `common.Core` 与各领域处理器（`access`、`dashboard`、`gwlink`、`portfolio`、`safeguard`），绑定 `biz.RuntimeDeps`（钱包、订单、策略任务、配置）。 |
 | `apiServer` | `web/live/main.go` | 实盘 API 服务器，实现 `ServerLifecycle`的 Stop/Join。 |
 | `AuthClaims` | `web/live/access/auth.go` | JWT 载荷（`user` + 注册声明），HS256 签名。 |
@@ -248,6 +248,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `web/live/orders` | 订单读取（列表、详情、交易所订单/持仓/收益）、写操作（平仓、延迟入场、行情下载、钱包刷新）、平仓预览、远程控制（`ops_remote.go`、`ops_control.go`）、下单熔断读取、Agent 下单 |
 | `web/live/dashboard` | 仪表盘状态与诊断（`status_api.go`）、事件 WebSocket（`events_ws.go`）、`ops_status.go`/`ops_read.go`/`ops_mcp.go` 的操作列表、巡检结果、命令面板、Hub 诊断；恢复状态经 `account.RecoveryReporter`，不导入 `execution/hub` |
 | `web/live/gwlink` | 网关链路（`gateway_link.go`）、网关只读端点（`mcp_gateway_read.go`）、网关契约检查、`LiveMCPRegistry`（`mcp_tools.go`）与提示文本（`prompts/*.md`，`go:embed`）、Agent 对话、`mounts.go` 的路由与 OpenAPI 装配、`NewLink` 组合 |
+
+**Dashboard / 统计载荷契约**（bansite 与外部程序读取；字段表见 bandoc `dashboard_api.md`）。`POST /api/login` 与 `GET /api/bot/{bot_info,balance,account_snapshot,stg_jobs,today_num,statistics,task_pairs,group_sta,performance}`（`balance` 与 `refresh_wallet` 同载荷）的响应都是类型化结构体，顶层带整数 `schema_version`、不套信封；版本常量集中在 `web/live/common/schema.go`（`SchemaLogin`…`SchemaPerformance`，当前均为 1），同一版本内只增补字段，重命名/删除/改义才加一。类型：`loginOut`（`access/auth.go`）、`botInfo`/`stratJobs`/`performance`（`portfolio/service_reads.go`）、`BalancePayload`/`BalanceItem`（`portfolio/account_snapshot.go`；账本账户的 `frozen/unsettled/receivable/rate` 为指针字段，真实账户只有六个基础字段，无汇率时 `rate` 省略）、`AccountSnapshotPayload`、`todayStats`/`accountStatistics`/`taskPairsOut`/`GroupStaPage`（`portfolio/stats.go`；`GroupStaPage` 为 `op.Page` 同形加 `schema_version`，`next_cursor` 恒省略）。字段名保持原写法（`web/ui` 依赖），`web/ui/src/lib/api.gen.ts` 由 `go generate ./web/opgen` 重新生成（`/balance` 与 `/refresh_wallet` 输出从 `Record<string, unknown>` 变为具体类型，仅类型层变化，不改 `UIVersion`）。golden：`portfolio/payload_golden_test.go` 对 `portfolio/testdata/golden/*.json`、`access/login_golden_test.go` 对 `access/testdata/golden/login.json`（`UPDATE_GOLDEN=1` 重写），`web/live/account_snapshot_test.go` 断言路由级 `schema_version`。站点实际调用的是 `/api/login` 与 `/api/bot/today_num`；`web/dev` 的接口属研究端 UI，不在契约内。
 
 执行模式（嵌入式共享账户、Hub、仅因子的 Hub 读取器）只在 `biz.DashboardLedger`（`biz/ledger_binding.go`）判断，`web/live*` 不读取 `SharedExecution`/`HubOrderBridge`/`SharedOrderBridge`：处理器经 `Embedded`/`Hub` 模式、`OrderHalt`、`ResetOrderHalt`、`Targets`、`OwnerStatus` 及 `RuntimeDeps.ExecutionBacked/RemoteLedger/LedgerBridge` 取得能力。
 
@@ -281,6 +283,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `kline ranges --sid ID` | 数据库中该 SID 的时序覆盖元数据（含缺口）。返回 `items` 和 `total`，使用 `--limit`（1–500，默认 100）和 `--offset` 翻页。 |
 | `tool task-status ID [--datadir DIR]` | `banpub.db` 中的开发任务 ID、模式、状态、进度和毫秒时间。状态 1–4 分别表示待运行、运行中、完成、失败。 |
 | `tool backtest-summary DIR` | 从现有 `detail.json`（含 `policy_N`）或 `run.json`（含 `run/run.json`）读取摘要。时序指标缺失时返回 `null`。每份报告最多 64 MiB，统一回测返回阶段、策略计数和错误条数。 |
+| `tool factor-analysis RUN_DIR` | 单因子分析：流式读取 `RUN_DIR`（或 `RUN_DIR/run`）`events.jsonl` 里的 `evaluation` 事件（只解析以 `{"Kind":"evaluation"` 开头的行），按 `StrategyID` 分组调用 `research.BuildStrategyAnalysis`，输出 `research.Analysis`（`data.schema_version` = 1，`quantiles` 5，逐策略/因子列/标签的 IC、Rank IC、IR、五分位收益、逐决策序列与最高分位换手）。不连库、不重算；没有评估事件（`research.labels: []`）时 `strategies` 为空数组；缺 `events.jsonl` 或事件损坏为 `invalid_artifact`。形状由 `cli/tool/testdata/factor_analysis.golden.json`（浮点取 9 位小数）固定，字段表见 bandoc `cli_json.md`。 |
 | `tool compare-backtests LEFT_DIR RIGHT_DIR` | `equal` 与可选的 `difference`。 |
 
 `tool symbols`、`markets`、`calendar`、`ranges`、`sid` 与 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。它们经 `cmdkit.QueryCatalog` 直连数据库（TimescaleDB 会话为 `default_transaction_read_only`），不启动 QuestDB、不初始化 schema、不跑迁移、不初始化交易所，读错误只返回固定文案（不含 URL）。`tool symbols/markets/calendar/ranges/sid` 的 `data` 均带 `schema_version`（读模型契约版本，见 [02 §15](02_data_storage.md)）与 `backend`（`questdb`/`timescale`），列表永不为 `null`；JSON 形状由 `cli/tool/testdata/catalog_payloads.golden.json` 的黄金测试固定，变更须评估 `schema_version`。额外错误码：`not_found`、`invalid_arguments`（含非法 `--cursor`、未配置的 `--market`）。

@@ -19,8 +19,8 @@ profile 只是兜底：场所报告了的事实优先于 profile 的默认值。
 | `us_stock` | 美股与 ETF（现金账户） | America/New_York | T+0 | 不可 | 无 | 全额 | 净持仓 |
 | `hk_stock` | 港股与 ETF | Asia/Hong_Kong | T+0 | 不可 | 无 | 全额 | 净持仓 |
 | `cn_stock` | A 股、ETF、交易所债券 | Asia/Shanghai | T+1 | 不可 | 封板不成交 | 全额 | 净持仓 |
-| `cn_future` | 国内商品与金融期货 | Asia/Shanghai | T+0 | 可以 | 封板不成交 | 固定保证金率 12% | 双向持仓 |
-| `us_future` | 美国期货 | America/Chicago | T+0 | 可以 | 行情带涨跌停价时封板不成交 | 固定保证金率 10% | 净持仓 |
+| `cn_future` | 国内商品与金融期货 | Asia/Shanghai | T+0 | 可以 | 封板不成交（须行情带涨跌停价；期货 K 线族目前没有该列，实际不触发） | 固定保证金率 12% | 双向持仓 |
+| `us_future` | 美国期货 | America/Chicago | T+0 | 可以 | 行情带涨跌停价时封板不成交（期货 K 线族目前没有该列，实际不触发） | 固定保证金率 10% | 净持仓 |
 | `forex` | 保证金外汇与 CFD | America/New_York | T+0 | 可以 | 无 | 固定保证金率 3.33%（CFD 5%） | 净持仓 |
 | `bond` | 经券商交易的现券 | America/New_York | T+0 | 不可 | 无 | 全额 | 净持仓 |
 
@@ -156,7 +156,7 @@ OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 
 账户账本在成交时刻还可能给出：`session_closed`（该时段不接受订单）、`price_off_tick`（限价不在价位网格上）、`expired`（合约已到期）、`position_closed`、`unknown_instrument`，以及期权空头的 `no_margin_model`、`underlying_unavailable`。
 
-规则检查由回测与 `dry_run` 的账户账本执行；真实账户没有本地账本，`Enter` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
+规则检查在回测中由账户账本执行，在 `dry_run` 中由 Hub 准入执行（做空、手数、可卖量等；`dry_run` 的纸面成交不执行时段与涨跌停守卫，见[模拟盘能力矩阵](./paper_matrix.md)）；真实账户没有本地账本，`Enter` 仍按规则集检查能否做空，其余以场所的实际回报为准。被拒的平仓不会自动重试：按状态写退出条件（如"快线在慢线下方且仍有多单就平仓"），下一根 bar 会再次尝试，A 股 T+1 锁定的部分因此顺延到次日卖出。
 
 ## 调整规则
 

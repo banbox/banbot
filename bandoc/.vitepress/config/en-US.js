@@ -32,6 +32,7 @@ export default defineConfig({
                         { text: 'Symbol Manager', link: '/en-US/guide/pair_filters' },
                         { text: 'Live Trading', link: '/en-US/guide/live_trading' },
                         { text: 'Shared accounts and Hub', link: '/en-US/guide/execution' },
+                        { text: 'Dashboard and statistics API', link: '/en-US/guide/dashboard_api' },
                         { text: 'Notifications', link: '/en-US/guide/notifications' },
                         { text: 'Q & A', link: '/en-US/guide/faq' }
                     ]
@@ -41,6 +42,7 @@ export default defineConfig({
                         { text: 'Multi-market configuration', link: '/en-US/guide/multi_market' },
                         { text: 'Calendars and sessions', link: '/en-US/guide/calendar_sessions' },
                         { text: 'Trading rules', link: '/en-US/guide/trading_rules' },
+                        { text: 'Paper trading matrix', link: '/en-US/guide/paper_matrix' },
                         { text: 'Price adjustment', link: '/en-US/guide/adjustment' },
                         { text: 'Corporate actions', link: '/en-US/guide/corp_actions' },
                         { text: 'Fundamentals (PIT)', link: '/en-US/guide/fundamentals' },
