@@ -703,12 +703,12 @@ K 线只存原始价；复权全部由因子线在读取后计算。
   - 缓存：每个货币对一组按时间排序的数组，二分查找，另有单调游标（回测按时间顺序查询时命中当前或下一位置）；货币对首次使用时经 `Loader` 加载并保留（没有汇率的也记为空，直到 `Refresh`）；`Refresh` 重读所有用过的货币对后整体替换，`Put` 追加一条实时值，`Set` 直接给定。查询已加载的货币对不加锁、无分配。
   - 存储加载器 `NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})`：优先读自定义品种 `BASE/QUOTE` 的 `fx_rate` 序列；仅当该货币对一行 `fx_rate` 都没有时才用 `Bars`（通常是某市场已存的 `BASE/QUOTE` 品种日线收盘，`FXBarPoints` 转换）。同一货币对不混用两种来源。
 
-### 14a. 债券与期权数据（orm/refdata/bond_info.go、opt_greeks.go、yield_curve_at.go，orm/catalog/opt_chain.go，orm/bar_family.go）
+### 14a. 债券与期权数据（orm/refdata/bond_info.go、yield_curve_at.go，orm/catalog/opt_chain.go，orm/bar_family.go）
 
 - **行情表族**：债券资产使用独立的 `bond` 族（`bar_bond_<tf>`）：股票族的列（`amount`、`pre_close`、`limit_up`、`limit_down`）加可选列 `yield`（报价收益率，小数）与 `accrued`（每 100 面值应计利息），二者缺省为 NULL、聚合取 `last`、不随复权缩放。股票/ETF/指数期权沿用 `future` 族（持仓量/结算价），加密期权沿用 `crypto` 族（没有持仓量列）。两个后端的建表与分区见 `orm/bar_family.go` 与 `orm/storage/bar_schema_test.go`。从 v0.4 之前以债券资产写入 `bar_stock_*` 的数据不会自动迁到 `bar_bond_*`。
-- **`bond_info` 序列**：每个债券品种一行的普通序列（`SeriesSourceBondInfo`，`NewBondInfoSeriesInfo`；列 `face/coupon/freq/issue_ms/maturity_ms/day_count/qty_unit/quote_mode/bond_type/currency/isin`），行从发行日起、可由 `SyncBondInfo(ctx, store, exchange, symbol, ins)`（banexg `BondInfoFetcher`）重复同步，`LoadBondFacts` 读回 `BondFacts`（`Clean()` 区分净/全价报价，`QtyUnit`/`QuoteMode` 空表示数据源未声明，不做假设）。两个后端都经通用序列存储。
+- **`bond_info` 序列**：每个债券品种一行的普通序列（`SeriesSourceBondInfo`，`NewBondInfoSeriesInfo`；列 `face/coupon/freq/issue_ms/maturity_ms/day_count/qty_unit/quote_mode/bond_type/currency/isin`），行从发行日起、可由 `SyncBondInfo(ctx, store, exchange, symbol, ins)`（banexg `BondInfoFetcher`）重复同步，入口是 `series ref-sync --bonds`（`RefSyncOptions.Bonds`：对每个行情场所支持该能力的市场，同步其目录里全部债券品种，场所符号取品种 `Symbol`；每只债券一项，未知债券只让该项失败；与其他参考项共用 `MaxAgeMS` 新鲜度跳过），`LoadBondFacts` 读回 `BondFacts`（`Clean()` 区分净/全价报价，`QtyUnit`/`QuoteMode` 空表示数据源未声明，不做假设）。两个后端都经通用序列存储。
 - **期权**：`Instrument.Rules` 的 `exercise`/`underlying`/`accrued`/`qty_unit` 存在 `rules` JSON 列（无需迁移）。`Catalog.UnderlyingOf(ins)` 由 `UnderlyingSid` 或标的原始 id（同 scope 或场所别名）解析标的；`SyncVenue` 在别名保存后把解析结果写回 `underlying_sid`（`SyncReport.Linked`）。`Catalog.OptionChain(OptionChainQuery)` 是时点一致的期权链：只含 `AtMS` 时已上市（`ListMs`）、未退市、未到期的合约，按到期区间、行权价窗口、moneyness（需调用方给 `UnderlyingPrice`）与 call/put 过滤，按到期、行权价排序。
-- **`opt_greeks` 序列**：场所 greeks（banexg `GreeksFetcher`）为 1m 序列，`SyncOptGreeks` 写入当前快照（历史靠定期同步积累），列 `delta/gamma/vega/theta/rho/mark_iv/bid_iv/ask_iv/mark_price/underlying_price`，NaN 存为 NULL，读出为 `DataSeries.Values`。
+- **期权 greeks**：不存库。曾有的 `opt_greeks` 序列没有读取方，已移除（不再建表；已存在的 `opt_greeks_1m` 表若有用户数据原样保留，不做 DROP 迁移）；模型 greeks 由 `pricing`/策略 `opt.Greeks` 现算。
 - **收益率曲线**：`LoadYieldCurve(ctx, store, ins, atMS)` 返回 `atMS` 前已结束的最新曲线（当日曲线当日不可见）为 `pricing.Curve`（按期限线性插值，`AtTenor("7Y")`）。
 
 ### 15. 只读读模型（orm/readmodel）

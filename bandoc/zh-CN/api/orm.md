@@ -239,7 +239,7 @@ func (q Store) GetSeriesFields(ctx context.Context, exs *Instrument, timeframe s
 | --- | --- |
 | `SeriesSourceKline`、`SeriesSourceMarkKline`、`SeriesSourceIndexKline`、`SeriesSourcePremiumKline`、`SeriesSourceFundingRate`、`SeriesSourceOpenInterest` | source 名称：`kline`、`mark_kline`、`index_kline`、`premium_kline`、`funding_rate`、`open_interest` |
 | `DefaultPriceKlineTF`、`DefaultFundingRateTF`、`DefaultOpenInterestTF` | 默认周期 `1m`、`8h`、`5m` |
-| `SeriesSourceBondInfo`、`SeriesSourceOptGreeks`、`SeriesSourceFXRate`、`SeriesSourceYieldCurve`、`SeriesSourceSwapRate` | 参考序列 source：`bond_info`、`opt_greeks`、`fx_rate`、`yield_curve`、`swap_rate` |
+| `SeriesSourceBondInfo`、`SeriesSourceFXRate`、`SeriesSourceYieldCurve`、`SeriesSourceSwapRate` | 参考序列 source：`bond_info`、`fx_rate`、`yield_curve`、`swap_rate` |
 | `SeriesSourceFinIncome`、`SeriesSourceFinBalance`、`SeriesSourceFinCashflow`、`SeriesSourceFinValuation` | 基本面 source：`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation` |
 | `FieldOpenInterest`、`FieldOpenInterestValue`、`FieldTopLSPosRatio`、`FieldTopLSAccRatio`、`FieldGlobalLSRatio`、`FieldTakerLSVolRatio` | `open_interest` 字段名 `oi`、`oi_value`、`top_ls_pos_ratio`、`top_ls_acc_ratio`、`global_ls_ratio`、`taker_ls_vol_ratio` |
 
@@ -253,7 +253,6 @@ NewMarkKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewPremiumKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewBondInfoSeriesInfo() *SeriesInfo
-NewOptGreeksSeriesInfo() *SeriesInfo
 NewFXRateSeriesInfo() *SeriesInfo
 NewYieldCurveSeriesInfo() *SeriesInfo
 NewSwapRateSeriesInfo() *SeriesInfo
@@ -693,7 +692,6 @@ target := items[0] // target.ID 即 sid
 
 - `Catalog.UnderlyingOf(ins)`：期权的标的（`UnderlyingSid`，或由场所的标的原始 id 解析）。`Catalog.OptionChain(OptionChainQuery{UnderlyingSid, AtMS, ExpiryFromMS/ExpiryToMS, StrikeLow/StrikeHigh, MoneynessLow/MoneynessHigh, UnderlyingPrice, Right})`：时点一致的期权链（只含 `AtMS` 时已上市、未退市、未到期的合约）。
 - `NewBondInfoSeriesInfo()`、`SyncBondInfo(ctx, store, exchange, symbol, ins)`、`LoadBondFacts(ctx, store, ins) (facts, ok, err)`：债券条款序列 `bond_info`（`BondFacts`：面值、票息、频率、发行/到期、日算法、`QtyUnit`、`QuoteMode`）。
-- `NewOptGreeksSeriesInfo()`、`SyncOptGreeks(ctx, store, exchange, options)`：场所 greeks 序列 `opt_greeks`（1m）。
 - `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`：`atMS` 时已发布的最新收益率曲线（在已发布期限之间线性插值），`asOfMS` 为该行的起始时间。
 - 债券的行情表族为 `bond`（`bar_bond_<tf>`，在股票族列之外有可选列 `yield`、`accrued`）。
 

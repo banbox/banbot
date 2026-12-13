@@ -239,7 +239,7 @@ The built-in sources expose their source names, default timeframes, and fields a
 | --- | --- |
 | `SeriesSourceKline`, `SeriesSourceMarkKline`, `SeriesSourceIndexKline`, `SeriesSourcePremiumKline`, `SeriesSourceFundingRate`, `SeriesSourceOpenInterest` | Source names: `kline`, `mark_kline`, `index_kline`, `premium_kline`, `funding_rate`, `open_interest` |
 | `DefaultPriceKlineTF`, `DefaultFundingRateTF`, `DefaultOpenInterestTF` | Default timeframes `1m`, `8h`, `5m` |
-| `SeriesSourceBondInfo`, `SeriesSourceOptGreeks`, `SeriesSourceFXRate`, `SeriesSourceYieldCurve`, `SeriesSourceSwapRate` | Reference series sources: `bond_info`, `opt_greeks`, `fx_rate`, `yield_curve`, `swap_rate` |
+| `SeriesSourceBondInfo`, `SeriesSourceFXRate`, `SeriesSourceYieldCurve`, `SeriesSourceSwapRate` | Reference series sources: `bond_info`, `fx_rate`, `yield_curve`, `swap_rate` |
 | `SeriesSourceFinIncome`, `SeriesSourceFinBalance`, `SeriesSourceFinCashflow`, `SeriesSourceFinValuation` | Fundamentals sources: `fin_income`, `fin_balance`, `fin_cashflow`, `fin_valuation` |
 | `FieldOpenInterest`, `FieldOpenInterestValue`, `FieldTopLSPosRatio`, `FieldTopLSAccRatio`, `FieldGlobalLSRatio`, `FieldTakerLSVolRatio` | `open_interest` field names `oi`, `oi_value`, `top_ls_pos_ratio`, `top_ls_acc_ratio`, `global_ls_ratio`, `taker_ls_vol_ratio` |
 
@@ -253,7 +253,6 @@ NewMarkKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewPremiumKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewBondInfoSeriesInfo() *SeriesInfo
-NewOptGreeksSeriesInfo() *SeriesInfo
 NewFXRateSeriesInfo() *SeriesInfo
 NewYieldCurveSeriesInfo() *SeriesInfo
 NewSwapRateSeriesInfo() *SeriesInfo
@@ -693,7 +692,6 @@ Returns:
 
 - `Catalog.UnderlyingOf(ins)`: the underlying of an option (`UnderlyingSid`, or resolved from the venue's raw underlying id). `Catalog.OptionChain(OptionChainQuery{UnderlyingSid, AtMS, ExpiryFromMS/ExpiryToMS, StrikeLow/StrikeHigh, MoneynessLow/MoneynessHigh, UnderlyingPrice, Right})`: the point-in-time option chain (only contracts listed, not delisted and not expired at `AtMS`).
 - `NewBondInfoSeriesInfo()`, `SyncBondInfo(ctx, store, exchange, symbol, ins)`, `LoadBondFacts(ctx, store, ins) (facts, ok, err)`: the bond terms series `bond_info` (`BondFacts`: face value, coupon, frequency, issue/maturity, day count, `QtyUnit`, `QuoteMode`).
-- `NewOptGreeksSeriesInfo()`, `SyncOptGreeks(ctx, store, exchange, options)`: the venue greeks series `opt_greeks` (1m).
 - `LoadYieldCurve(ctx, store, ins, atMS) (curve *pricing.Curve, asOfMS int64, err *errs.Error)`: the newest yield curve published as of `atMS` (linear interpolation between the published tenors); `asOfMS` is the start of that row.
 - Bonds are stored in the `bond` bar family (`bar_bond_<tf>`: the stock family's columns plus optional `yield` and `accrued`).
 
