@@ -8,18 +8,18 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 )
 
 // twoMarketCatalog binds two markets of different venues that both list the symbol AAA (two sids) and one that
 // only market "a" lists (BBB).
-func twoMarketCatalog(t *testing.T) (*Catalog, *exg.MarketCtx, *exg.MarketCtx) {
+func twoMarketCatalog(t *testing.T) (*Catalog, *exgmarket.MarketCtx, *exgmarket.MarketCtx) {
 	t.Helper()
 	venueA := newMarketVenue("brokera", "", listedStockMarket("AAA", "", 0.01), listedStockMarket("BBB", "", 0.01))
 	venueB := newMarketVenue("brokerb", "", listedStockMarket("AAA", "", 0.01))
-	markets := &exg.Markets{}
-	a := markets.AddMarket(&exg.MarketCtx{Label: "a"}, venueA, venueA)
-	b := markets.AddMarket(&exg.MarketCtx{Label: "b"}, venueB, venueB)
+	markets := &exgmarket.Markets{}
+	a := markets.AddMarket(&exgmarket.MarketCtx{Label: "a"}, venueA, venueA)
+	b := markets.AddMarket(&exgmarket.MarketCtx{Label: "b"}, venueB, venueB)
 	c := NewCatalogWithAllocator(nil)
 	c.BindMarkets(markets)
 	if _, err := c.SyncMarkets(context.Background(), markets, MarketSyncOptions{}); err != nil {

@@ -1,4 +1,4 @@
-package exg
+package market
 
 import (
 	"github.com/banbox/banbot/rule"

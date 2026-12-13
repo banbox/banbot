@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -15,7 +15,7 @@ type marketPairs struct {
 }
 
 // forMarket scopes the dependencies to one market: filters then read that market's data venue.
-func (d *FilterContext) forMarket(market *exg.MarketCtx) *FilterContext {
+func (d *FilterContext) forMarket(market *exgmarket.MarketCtx) *FilterContext {
 	scoped := *d
 	scoped.Market = market
 	scoped.Exchange = market.DataExchange()
@@ -29,7 +29,7 @@ func (d *FilterContext) scoped() bool {
 }
 
 // marketList returns the markets pair selection runs over.
-func (d *FilterContext) marketList() ([]*exg.MarketCtx, *errs.Error) {
+func (d *FilterContext) marketList() ([]*exgmarket.MarketCtx, *errs.Error) {
 	markets := d.Markets
 	if markets.Len() == 0 && d.Symbols != nil {
 		markets = d.Symbols.Markets()

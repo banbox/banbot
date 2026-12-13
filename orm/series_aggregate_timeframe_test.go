@@ -3,14 +3,13 @@ package orm
 import (
 	"context"
 	"fmt"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"math"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/banbox/banbot/exg"
 
 	"github.com/banbox/banexg"
 	utils2 "github.com/banbox/banexg/utils"
@@ -158,7 +157,7 @@ func aggQueries(t *testing.T, quest bool, hours []aggFakeBar) (*Queries, *Instru
 	t.Helper()
 	exs := &Instrument{ID: 7, Scope: "runtime", Kind: KindPerp, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
 	db := &aggFakeDB{quest: quest, hours: hours}
-	exchange := &localReadExchange{info: &banexg.ExgInfo{ID: exs.Scope, MarketType: exg.MarketTypeOf(exs.Kind, exs.Inverse)}, market: &banexg.Market{Symbol: exs.Symbol}}
+	exchange := &localReadExchange{info: &banexg.ExgInfo{ID: exs.Scope, MarketType: exgmarket.MarketTypeOf(exs.Kind, exs.Inverse)}, market: &banexg.Market{Symbol: exs.Symbol}}
 	endMS := hours[len(hours)-1].timeMS + aggHourMS
 	q := NewWithStorage(db, NewStorage(nil, quest, t.Name())).WithExchange(exchange).
 		WithKlineRuntimeOptions(KlineRuntimeOptions{Backtest: true, NowMS: endMS, ClockValid: true})

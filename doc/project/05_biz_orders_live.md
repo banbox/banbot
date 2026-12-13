@@ -208,7 +208,7 @@
 
 ### 1. 启动与运行时绑定
 
-1. 组合根在 `entry`：`openExplicitEntrySession`（`entry/runtime_entry.go`）由 `Spec`（`ForRuntime()` 归一化后）创建 `runtime.Process`，用 `exg.NewMarkets` 创建该运行的市场与场所会话，再由 `Process.NewRuntime` 构造 `Runtime` 并执行 `Runtime.SyncMarkets`（`Core`/`Clock`/`Market`/`Symbols`/`Strategies`/`Orders`/`Trading`…）。biz 没有进程级装配函数；`datadir.InitDataDirAt(dir)` 只初始化数据目录。
+1. 组合根在 `entry`：`openExplicitEntrySession`（`entry/runtime_entry.go`）由 `Spec`（`ForRuntime()` 归一化后）创建 `runtime.Process`，用 `market.NewMarkets` 创建该运行的市场与场所会话，再由 `Process.NewRuntime` 构造 `Runtime` 并执行 `Runtime.SyncMarkets`（`Core`/`Clock`/`Market`/`Symbols`/`Strategies`/`Orders`/`Trading`…）。biz 没有进程级装配函数；`datadir.InitDataDirAt(dir)` 只初始化数据目录。
 2. `runtime/runtime.go` 调 `trader.BindRuntimeDeps`，绑定后设置订单 trades 路径 `orders_<name>.db`。
 3. 实盘与 dry_run：由 `entry` 构造 execution 机器人（`HubOrderMgr` / 内嵌 `LocalAccount` 桥），`live.NewShell` 只提供外壳；订单对账与恢复属于 execution 账户 owner（见 `06_execution.md`）。`env: test` 与非 linear 市场在启动时被拒绝（见「支持矩阵」）。
 4. 选币与任务（回测）：`biz/trader/jobs.go:RefreshPairs` → `goods.RefreshPairList` → `strat.CalcPairTfScores`；`RefreshJobs` → `strat.LoadStratJobs`。轮出的 pair 经 `odMgr.ExitAndFill` 平仓。execution 实盘路径的 pair 在启动时固定，不做轮动。
@@ -465,7 +465,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **运行时快照**：`runtimeOrderConfig`（含 `slippageBps/gapBars/gapMinHours/fundingApr/legacyApproxFunding/delistPenaltyBps`） 与 `RuntimeDeps.Config.View()`；biz 不读 `config` 包级变量。
 - **策略级**：`RunPolicyConfig.MaxOpen` / `MaxSimulOpen`（`strat.TradeStrat.Policy`）。
 - **环境变量**：数据目录 `BanDataDir`（由 `config.ResolveDataDir` 解析后传给 `datadir.InitDataDirAt(dir)`）。`biz/*`、`control`、`tools/dataio` 中其余文件无 Getenv。
-- **交易所（banexg）**：execution 适配器（`execution/account/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchAccountPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。exg 适配层仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。`exg.PutOrderRes` 类型仅为旧 dump 的 gob 解码保留。
+- **交易所（banexg）**：execution 适配器（`execution/account/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchAccountPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。exg 适配层仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。`venue.PutOrderRes` 类型仅为旧 dump 的 gob 解码保留。
 - **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save()` 返回错误）；钱包快照表（`ormo.SaveWalletSnapshot` 存储层保留，当前无写入方）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`tools/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
 - **通知/远控**：Telegram（`rpc/telegram.go`，secret 需为 UUID4；`config/biz.go` 公开配置剔除 token）；i18n：`entry/datadir` 嵌入并合并文案，`rpc/telegram_runtime.go` 的 `langMsg` 取用。
 - **gRPC**：`data/feaserver/server.go`，`Options{Address, MaxMsgBytes}`，默认 `:6789`、收发上限 100MB；`data-server` 命令的 `--listen`、`--max-msg-mb` 覆盖（CmdArgs `Listen`/`MaxMsgMB`）。

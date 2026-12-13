@@ -17,7 +17,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -351,7 +351,7 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}
-	results, err := replayMixedEngines(context.Background(), spec, snapshot, exg.MarketsOf(&mixedReplayExchange{}), configs, []ReplayGuest{timeSeriesEngine{}}, io.Discard)
+	results, err := replayMixedEngines(context.Background(), spec, snapshot, exgmarket.MarketsOf(&mixedReplayExchange{}), configs, []ReplayGuest{timeSeriesEngine{}}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -32,7 +32,7 @@ type FilterContext struct {
 	*rtenv.Env
 	// Market and Exchange scope the dependencies to one market (its data venue). The package sets them while it
 	// walks the markets; a caller sets Exchange only to work on one venue directly.
-	Market   *exg.MarketCtx
+	Market   *exgmarket.MarketCtx
 	Exchange banexg.BanExchange
 	ShowLog  bool
 	// AllowRetiredPairs (factor Weights backtests only): static pairs the exchange no longer lists stay in the pool

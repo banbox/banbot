@@ -9,7 +9,8 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -35,8 +36,8 @@ func (e accessExchange) FetchAccountPositions([]string, map[string]interface{}) 
 func verifyDeps(access *banexg.AccountAccess, cfg *config.AccountConfig) *biz.RuntimeDeps {
 	// one linear market whose broker is the stub, traded by the account under test
 	exchange := accessExchange{access: access}
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
 	return &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Markets: markets, Config: config.NewSpec(&config.Config{})},
 
@@ -80,15 +81,15 @@ type positionlessExchange struct {
 
 func (e *positionlessExchange) FetchAccountPositions([]string, map[string]interface{}) ([]*banexg.Position, *errs.Error) {
 	e.posCalls++
-	return nil, exg.NotSupported(e, "PositionFetcher")
+	return nil, exgvenue.NotSupported(e, "PositionFetcher")
 }
 
 // A venue that cannot report positions degrades the account check: the margin mode stays unknown and the account
 // is not failed for the missing capability.
 func TestVerifyLiveAccountsDegradesWithoutPositionCapability(t *testing.T) {
 	exchange := &positionlessExchange{accessExchange: accessExchange{access: &banexg.AccountAccess{TradeKnown: true, TradeAllowed: true}}}
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Accounts: []string{"acc"}}, exchange, exchange)
 	deps := verifyDeps(nil, &config.AccountConfig{})
 	deps.Markets = markets
 	if err := VerifyLiveAccounts(deps); err != nil {
@@ -106,11 +107,11 @@ func TestVerifyLiveAccountsDegradesWithoutPositionCapability(t *testing.T) {
 // and nothing dereferences a missing exchange.
 func TestVerifyLiveAccountsSkipsAccountWithoutTradingVenue(t *testing.T) {
 	data := accessExchange{access: &banexg.AccountAccess{TradeKnown: true, TradeAllowed: false}}
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "research"}, data, nil)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "research"}, data, nil)
 	deps := verifyDeps(nil, &config.AccountConfig{})
 	deps.Markets = markets
-	if _, err := markets.AccountExchange("acc"); !exg.IsNotSupported(err) {
+	if _, err := markets.AccountExchange("acc"); !exgvenue.IsNotSupported(err) {
 		t.Fatalf("account venue = %v, want not supported", err)
 	}
 	if err := VerifyLiveAccounts(deps); err != nil {

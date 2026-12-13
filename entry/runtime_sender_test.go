@@ -16,7 +16,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -49,7 +49,7 @@ func senderEntryFixture(t *testing.T, dir, env string, raw *senderEntryExchange)
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	// the venue session of the process: owned by the caller of the session, shared by its runtimes
-	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, markets: map[string]*exg.Markets{senderEntryMarkets: exg.MarketsOf(raw)}}
+	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, cancel: cancel, markets: map[string]*exgmarket.Markets{senderEntryMarkets: exgmarket.MarketsOf(raw)}}
 	t.Cleanup(session.close)
 	snapshot := config.NewSpecWithDirs(&config.Config{Env: env, Markets: config.SingleMarket("crypto", "senderentry", banexg.MarketLinear), BaseCurrency: "USDT", Accounts: map[string]*config.AccountConfig{"trade": {}, "observe": {NoTrade: true}}}, dir, "", nil)
 	return session, snapshot

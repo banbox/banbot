@@ -21,7 +21,7 @@ import (
 	"github.com/banbox/banbot/data"
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
@@ -100,7 +100,7 @@ func fetchHourKlinesFromWithRuntime(scheduler sched.Scheduler, dp *datalive.Live
 
 // cronLoadMarketsWithRuntime reloads the market table of every venue session of the runtime's markets. A venue
 // that fails is logged and does not stop the others.
-func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exg.Markets, symbols *orm.Catalog,
+func cronLoadMarketsWithRuntime(scheduler sched.Scheduler, markets *exgmarket.Markets, symbols *orm.Catalog,
 	snapshot *config.Spec, runtimeCore *core.State,
 ) {
 	if scheduler == nil || markets.Len() == 0 {

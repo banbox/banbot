@@ -9,7 +9,8 @@ import (
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -82,7 +83,7 @@ func sharePair(symbol, mic string, tick float64) *banexg.Market {
 }
 
 // syncedCatalog is a storage-less catalog bound to markets with every venue's instruments registered.
-func syncedCatalog(t *testing.T, markets *exg.Markets) *orm.Catalog {
+func syncedCatalog(t *testing.T, markets *exgmarket.Markets) *orm.Catalog {
 	t.Helper()
 	catalog := orm.NewCatalogWithAllocator(nil)
 	catalog.BindMarkets(markets)
@@ -101,7 +102,7 @@ type marketGroup struct {
 func groupsOf(groups []*marketPairs) []marketGroup {
 	res := make([]marketGroup, 0, len(groups))
 	for _, group := range groups {
-		res = append(res, marketGroup{group.deps.Market.Label, exg.VenueID(group.deps.Exchange), group.pairs})
+		res = append(res, marketGroup{group.deps.Market.Label, exgvenue.VenueID(group.deps.Exchange), group.pairs})
 	}
 	return res
 }
@@ -114,9 +115,9 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 		perpPair("BTC/USDT:USDT", "BTC", "USDT"), perpPair("ETH/USDT:USDT", "ETH", "USDT"), spotPair("BTC/USDT", "BTC", "USDT"))
 	feed := newPairVenue("feed", "", sharePair("AAPL", "XNAS", 0.0001), sharePair("NVDA", "XNAS", 0.0001))
 	broker := newPairVenue("brk", "", sharePair("AAPL", "XNAS", 0.01), sharePair("MSFT", "XNAS", 0.01))
-	markets := &exg.Markets{}
-	crypto := markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
-	stocks := markets.AddMarket(&exg.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, broker)
+	markets := &exgmarket.Markets{}
+	crypto := markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
+	stocks := markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, broker)
 	catalog := syncedCatalog(t, markets)
 	deps := &FilterContext{
 		Env: &rtenv.Env{Core: &core.State{}, Symbols: catalog, Markets: markets},
@@ -129,7 +130,7 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	scoped := deps.forMarket(stocks)
 	if !scoped.scoped() || scoped.Market != stocks || scoped.Exchange != banexg.BanExchange(feed) || scoped.SkippedPairs != nil {
 		t.Fatalf("forMarket = market %v venue %s skipped %v; want the market's data venue and a clean skip list",
-			scoped.Market, exg.VenueID(scoped.Exchange), scoped.SkippedPairs)
+			scoped.Market, exgvenue.VenueID(scoped.Exchange), scoped.SkippedPairs)
 	}
 	if deps.Exchange != nil || deps.Market != nil || len(deps.SkippedPairs) != 1 || scoped.Symbols != catalog || scoped.Markets != markets {
 		t.Fatal("forMarket must scope a copy and leave the caller's dependencies alone")
@@ -160,7 +161,7 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	// eachMarket runs per market on its own venue and joins in market order
 	var calls []string
 	joined, err := deps.eachMarket([]string{"AAPL", "BTC/USDT:USDT", "NVDA"}, func(scoped *FilterContext, pairs []string) ([]string, *errs.Error) {
-		calls = append(calls, scoped.Market.Label+"@"+exg.VenueID(scoped.Exchange)+"="+strings.Join(pairs, ","))
+		calls = append(calls, scoped.Market.Label+"@"+exgvenue.VenueID(scoped.Exchange)+"="+strings.Join(pairs, ","))
 		return pairs[:1], nil
 	})
 	if err != nil || !slices.Equal(joined, []string{"BTC/USDT:USDT", "AAPL"}) {
@@ -190,8 +191,8 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 		}
 	}
 	// a pair of a market that is not part of this selection
-	only := &exg.Markets{}
-	only.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
+	only := &exgmarket.Markets{}
+	only.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
 	_, err = (&FilterContext{
 		Env: &rtenv.Env{Symbols: catalog, Markets: only},
 	}).splitByMarket([]string{"BTC/USDT:USDT", "AAPL"})

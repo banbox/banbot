@@ -14,7 +14,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -1311,7 +1311,7 @@ func syncAdjustmentsAfterDownload(ctx context.Context, sess *Queries, exchange b
 	if exs == nil || exs.ID <= 0 || exs.Combined {
 		return
 	}
-	if !exg.Supports[banexg.CorpActionFetcher](exchange) && !exg.Supports[banexg.AdjFactorFetcher](exchange) {
+	if !exgvenue.Supports[banexg.CorpActionFetcher](exchange) && !exgvenue.Supports[banexg.AdjFactorFetcher](exchange) {
 		return
 	}
 	seen := &sess.storage.adjSeen // ms of the last attempt per instrument

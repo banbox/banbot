@@ -2,9 +2,8 @@ package orm
 
 import (
 	"context"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"testing"
-
-	"github.com/banbox/banbot/exg"
 )
 
 // Two storage-less runtimes of one process share a sid allocator: the second must reuse the sid the first
@@ -13,7 +12,7 @@ func TestSyncMarketsSharesReservedSIDsAcrossCatalogs(t *testing.T) {
 	allocator := NewSIDAllocatorForNamespace("")
 	sync := func() int32 {
 		venue := newMarketVenue("fxa", "", stockAt("AAA", "XNAS", 0.01, "America/New_York"))
-		markets := exg.MarketsOf(venue)
+		markets := exgmarket.MarketsOf(venue)
 		catalog := NewCatalogWithAllocatorForVenue(allocator, "fxa")
 		catalog.BindMarkets(markets)
 		if _, err := catalog.SyncMarkets(context.Background(), markets, MarketSyncOptions{}); err != nil {

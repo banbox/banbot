@@ -4,12 +4,11 @@ import (
 	exacct "github.com/banbox/banbot/execution/account"
 
 	"context"
-	"math"
-	"testing"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
+	"math"
+	"testing"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/account"
@@ -63,7 +62,7 @@ func newRiskSizingMockExchange(marketType string, symbols ...string) *riskSizing
 			},
 		}
 	}
-	ex := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
+	ex := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
 	return &riskSizingMockExchange{BanExchange: ex, markets: markets}
 }
 

@@ -3,13 +3,13 @@ package orm
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
-	"time"
-
-	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/exg/calendarsync"
+	"github.com/banbox/banbot/exg/rulemap"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
+	"reflect"
+	"time"
 )
 
 // Contract forms of Instrument.Kind (orthogonal to Asset).
@@ -30,7 +30,7 @@ const ScopeCustom = "custom"
 // parsed from the symbol.
 //
 // Every fact of rule.Spec is persisted, in the scalar columns and in Rules, Fees and Margin, so that Spec()
-// of a stored row equals exg.RuleSpec of the market it was built from. A new version (Ver) is written only when
+// of a stored row equals rulemap.RuleSpec of the market it was built from. A new version (Ver) is written only when
 // a persisted fact changes.
 type Instrument struct {
 	ID  int32 `json:"id"`  // sid: stable, allocated once per (Scope, Symbol)
@@ -193,7 +193,7 @@ func (s *Instrument) VerTime() time.Time {
 	return time.UnixMicro(s.Ver).UTC()
 }
 
-// Spec rebuilds the rule facts of the instrument: the same rule.Spec exg.RuleSpec returns for the market the
+// Spec rebuilds the rule facts of the instrument: the same rule.Spec rulemap.RuleSpec returns for the market the
 // version was stored from, plus the instrument's own RuleOverrides as Spec.Override.
 func (s *Instrument) Spec() (rule.Spec, error) {
 	spec := rule.Spec{
@@ -245,10 +245,10 @@ func (s *Instrument) setSpec(spec *rule.Spec) {
 }
 
 // NewInstrument builds the instrument a venue's market describes (ID and Ver unset). Scope is the listing MIC
-// when the market is exchange-listed, else the venue id (exg.RuleScope); the rule facts are exg.RuleSpec; the
-// calendar id and time zone come from exg.CalendarRefOf. info may be nil (no calendar is derived then).
+// when the market is exchange-listed, else the venue id (rulemap.RuleScope); the rule facts are rulemap.RuleSpec; the
+// calendar id and time zone come from calendarsync.CalendarRefOf. info may be nil (no calendar is derived then).
 func NewInstrument(venueID string, info *banexg.ExgInfo, market *banexg.Market) (*Instrument, error) {
-	spec, err := exg.RuleSpec(venueID, market)
+	spec, err := rulemap.RuleSpec(venueID, market)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +256,7 @@ func NewInstrument(venueID string, info *banexg.ExgInfo, market *banexg.Market) 
 		Strike: market.Strike, OptType: market.OptionType, Combined: market.Combined}
 	ins.setSpec(&spec)
 	if info != nil {
-		ref, err := exg.CalendarRefOf(info, market)
+		ref, err := calendarsync.CalendarRefOf(info, market)
 		if err != nil {
 			return nil, err
 		}

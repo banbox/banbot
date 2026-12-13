@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
@@ -1172,7 +1172,7 @@ func initSeriesSourceTestApp(t *testing.T, cfgPath string) *orm.Storage {
 	if err != nil {
 		t.Fatalf("LoadRuntimeSnapshot failed: %v", err)
 	}
-	markets, err := exg.NewMarkets(snapshot.View(), exg.MarketOptions{})
+	markets, err := exgmarket.NewMarkets(snapshot.View(), exgmarket.MarketOptions{})
 	if err != nil {
 		t.Fatalf("markets setup failed: %v", err)
 	}

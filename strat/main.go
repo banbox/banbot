@@ -13,7 +13,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -1243,7 +1243,7 @@ func getPolicyPairs(strategyState *State, state *core.State, symbols *orm.Catalo
 	// The filters work on the symbols of one market (one venue); the same symbol of two markets is two
 	// instruments, so every market is filtered on its own and mapped back to its instruments.
 	type group struct {
-		market *exg.MarketCtx
+		market *exgmarket.MarketCtx
 		items  []*orm.Instrument
 	}
 	var groups []*group
