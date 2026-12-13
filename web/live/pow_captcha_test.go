@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/live/access"
 )
 
 const (
@@ -27,26 +28,26 @@ const (
 )
 
 func TestPowVectors(t *testing.T) {
-	secret := powSecret(powVecJWT)
+	secret := access.PowSecret(powVecJWT)
 	if hex.EncodeToString(secret) != powVecSecret {
 		t.Fatalf("secret %x", secret)
 	}
-	if got := powHash(powVecSalt, powVecNumber); got != powVecChallenge {
+	if got := access.PowHash(powVecSalt, powVecNumber); got != powVecChallenge {
 		t.Fatalf("challenge %s", got)
 	}
-	if got := powSign(secret, powVecChallenge); got != powVecSignature {
+	if got := access.PowSign(secret, powVecChallenge); got != powVecSignature {
 		t.Fatalf("signature %s", got)
 	}
-	r := powNewChallenge(secret, "00112233445566778899aabbccddeeff", time.Unix(1700000120, 0), powVecNumber, 10000)
+	r := access.PowNewChallenge(secret, "00112233445566778899aabbccddeeff", time.Unix(1700000120, 0), powVecNumber, 10000)
 	if r.Salt != powVecSalt || r.Challenge != powVecChallenge || r.Signature != powVecSignature {
 		t.Fatalf("challenge %+v", r)
 	}
-	if _, _, err := verifyPowToken(secret, powVecToken, time.Unix(1700000000, 0)); err != nil {
+	if _, _, err := access.VerifyPowToken(secret, powVecToken, time.Unix(1700000000, 0)); err != nil {
 		t.Fatalf("vector token: %v", err)
 	}
 	// the same token with Go's own JSON escaping (&) is equivalent
 	esc := base64.StdEncoding.EncodeToString([]byte(strings.ReplaceAll(mustB64(t, powVecToken), "&", `&`)))
-	if _, _, err := verifyPowToken(secret, esc, time.Unix(1700000000, 0)); err != nil {
+	if _, _, err := access.VerifyPowToken(secret, esc, time.Unix(1700000000, 0)); err != nil {
 		t.Fatalf("escaped token: %v", err)
 	}
 }
@@ -59,10 +60,10 @@ func mustB64(t *testing.T, s string) string {
 	return string(b)
 }
 
-func powSolve(t *testing.T, ch powChallengeResp) int64 {
+func powSolve(t *testing.T, ch access.PowChallengeResp) int64 {
 	t.Helper()
 	for n := int64(0); n <= int64(ch.MaxNumber); n++ {
-		if powHash(ch.Salt, n) == ch.Challenge {
+		if access.PowHash(ch.Salt, n) == ch.Challenge {
 			return n
 		}
 	}
@@ -70,8 +71,8 @@ func powSolve(t *testing.T, ch powChallengeResp) int64 {
 	return 0
 }
 
-func powMakeToken(ch powChallengeResp, number int64) string {
-	raw, _ := json.Marshal(powToken{Algorithm: ch.Algorithm, Challenge: ch.Challenge, Number: number, Salt: ch.Salt, Signature: ch.Signature})
+func powMakeToken(ch access.PowChallengeResp, number int64) string {
+	raw, _ := json.Marshal(access.PowToken{Algorithm: ch.Algorithm, Challenge: ch.Challenge, Number: number, Salt: ch.Salt, Signature: ch.Signature})
 	return base64.StdEncoding.EncodeToString(raw)
 }
 
@@ -82,11 +83,11 @@ func powFixture(t *testing.T, mut func(*config.APIServerConfig)) *guardFixture {
 			mut(c)
 		}
 	})
-	f.h.powState().now = func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
+	f.h.PowState().Now = func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
 	return f
 }
 
-func (f *guardFixture) challenge(hdr map[string]string) (int, powChallengeResp, http.Header, string) {
+func (f *guardFixture) challenge(hdr map[string]string) (int, access.PowChallengeResp, http.Header, string) {
 	f.t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/captcha_challenge", nil)
 	for k, v := range hdr {
@@ -98,7 +99,7 @@ func (f *guardFixture) challenge(hdr map[string]string) (int, powChallengeResp, 
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	var ch powChallengeResp
+	var ch access.PowChallengeResp
 	if resp.StatusCode == 200 {
 		if err := json.Unmarshal(raw, &ch); err != nil {
 			f.t.Fatal(err, string(raw))
@@ -141,20 +142,20 @@ func TestPowChallengeIssueSolveVerify(t *testing.T) {
 	if !strings.HasPrefix(ch.Salt, strings.Split(ch.Salt, "?")[0]+"?expires=") || !strings.HasSuffix(ch.Salt, "&") || len(strings.Split(ch.Salt, "?")[0]) != 32 {
 		t.Fatalf("salt %q", ch.Salt)
 	}
-	exp, ok := powExpires(ch.Salt)
+	exp, ok := access.PowExpires(ch.Salt)
 	if !ok || exp.Unix() != f.now.Unix()+120 {
 		t.Fatalf("expires %v %v", exp, ok)
 	}
 	n := powSolve(t, ch)
-	secret := powSecret(wp12Secret)
-	if _, _, err := verifyPowToken(secret, powMakeToken(ch, n), f.now); err != nil {
+	secret := access.PowSecret(wp12Secret)
+	if _, _, err := access.VerifyPowToken(secret, powMakeToken(ch, n), f.now); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestPowTamperedAndInvalidTokens(t *testing.T) {
 	f := powFixture(t, nil)
-	secret := powSecret(wp12Secret)
+	secret := access.PowSecret(wp12Secret)
 	_, ch, _, _ := f.challenge(nil)
 	n := powSolve(t, ch)
 	now := f.now
@@ -167,49 +168,52 @@ func TestPowTamperedAndInvalidTokens(t *testing.T) {
 		}
 		return string(b)
 	}
-	good := powToken{powAlgorithm, ch.Challenge, n, ch.Salt, ch.Signature}
-	enc := func(tk powToken) string { raw, _ := json.Marshal(tk); return base64.StdEncoding.EncodeToString(raw) }
-	if _, _, err := verifyPowToken(secret, enc(good), now); err != nil {
+	good := access.PowToken{Algorithm: access.PowAlgorithm, Challenge: ch.Challenge, Number: n, Salt: ch.Salt, Signature: ch.Signature}
+	enc := func(tk access.PowToken) string {
+		raw, _ := json.Marshal(tk)
+		return base64.StdEncoding.EncodeToString(raw)
+	}
+	if _, _, err := access.VerifyPowToken(secret, enc(good), now); err != nil {
 		t.Fatal(err)
 	}
-	mut := map[string]func(*powToken){
-		"number+1":  func(x *powToken) { x.Number++ },
-		"negative":  func(x *powToken) { x.Number = -1 },
-		"too big":   func(x *powToken) { x.Number = powHardMaxNumber + 1 },
-		"salt":      func(x *powToken) { x.Salt = flip(x.Salt) },
-		"signature": func(x *powToken) { x.Signature = flip(x.Signature) },
-		"challenge": func(x *powToken) { x.Challenge = flip(x.Challenge) },
-		"algorithm": func(x *powToken) { x.Algorithm = "SHA-512" },
-		"no expiry": func(x *powToken) { x.Salt = strings.Split(x.Salt, "?")[0] },
-		"extended expiry": func(x *powToken) {
+	mut := map[string]func(*access.PowToken){
+		"number+1":  func(x *access.PowToken) { x.Number++ },
+		"negative":  func(x *access.PowToken) { x.Number = -1 },
+		"too big":   func(x *access.PowToken) { x.Number = access.PowHardMaxNumber + 1 },
+		"salt":      func(x *access.PowToken) { x.Salt = flip(x.Salt) },
+		"signature": func(x *access.PowToken) { x.Signature = flip(x.Signature) },
+		"challenge": func(x *access.PowToken) { x.Challenge = flip(x.Challenge) },
+		"algorithm": func(x *access.PowToken) { x.Algorithm = "SHA-512" },
+		"no expiry": func(x *access.PowToken) { x.Salt = strings.Split(x.Salt, "?")[0] },
+		"extended expiry": func(x *access.PowToken) {
 			x.Salt = strings.Split(x.Salt, "?")[0] + "?expires=9999999999&"
 		},
 	}
 	for name, fn := range mut {
 		tk := good
 		fn(&tk)
-		if _, _, err := verifyPowToken(secret, enc(tk), now); err == nil {
+		if _, _, err := access.VerifyPowToken(secret, enc(tk), now); err == nil {
 			t.Fatalf("%s must fail", name)
 		}
 	}
 	// wrong key
-	if _, _, err := verifyPowToken(powSecret("another-secret-another-secret-12345"), enc(good), now); err == nil {
+	if _, _, err := access.VerifyPowToken(access.PowSecret("another-secret-another-secret-12345"), enc(good), now); err == nil {
 		t.Fatal("wrong key must fail")
 	}
 	// bad encodings and size
 	for name, raw := range map[string]string{
 		"empty": "", "not base64": "!!!", "not json": base64.StdEncoding.EncodeToString([]byte("nope")),
-		"too long": strings.Repeat("A", powMaxTokenLen+4),
+		"too long": strings.Repeat("A", access.PowMaxTokenLen+4),
 	} {
-		if _, _, err := verifyPowToken(secret, raw, now); err == nil {
+		if _, _, err := access.VerifyPowToken(secret, raw, now); err == nil {
 			t.Fatalf("%s must fail", name)
 		}
 	}
 	// expiry is enforced with the injectable clock
-	if _, _, err := verifyPowToken(secret, enc(good), now.Add(121*time.Second)); err == nil {
+	if _, _, err := access.VerifyPowToken(secret, enc(good), now.Add(121*time.Second)); err == nil {
 		t.Fatal("expired token must fail")
 	}
-	if _, _, err := verifyPowToken(secret, enc(good), now.Add(119*time.Second)); err != nil {
+	if _, _, err := access.VerifyPowToken(secret, enc(good), now.Add(119*time.Second)); err != nil {
 		t.Fatalf("token within ttl: %v", err)
 	}
 }
@@ -327,17 +331,17 @@ func TestPowChallengeDisabledAndStateless(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		f.challenge(nil)
 	}
-	if n := len(f.h.powState().used); n != 0 {
+	if n := len(f.h.PowState().Used); n != 0 {
 		t.Fatalf("issuing must not store state, got %d", n)
 	}
 }
 
 func TestPowAdaptiveDifficulty(t *testing.T) {
-	if powDifficulty(300000, 0) != 300000 || powDifficulty(300000, 1) != 600000 || powDifficulty(300000, 2) != 1200000 ||
-		powDifficulty(300000, 3) != 2400000 || powDifficulty(300000, 9) != 2400000 {
+	if access.PowDifficulty(300000, 0) != 300000 || access.PowDifficulty(300000, 1) != 600000 || access.PowDifficulty(300000, 2) != 1200000 ||
+		access.PowDifficulty(300000, 3) != 2400000 || access.PowDifficulty(300000, 9) != 2400000 {
 		t.Fatal("multiplier table")
 	}
-	if powDifficulty(4_000_000, 3) != powHardMaxNumber || powDifficulty(5_000_000, 0) != powHardMaxNumber {
+	if access.PowDifficulty(4_000_000, 3) != access.PowHardMaxNumber || access.PowDifficulty(5_000_000, 0) != access.PowHardMaxNumber {
 		t.Fatal("hard cap")
 	}
 	f := powFixture(t, func(c *config.APIServerConfig) {
@@ -390,58 +394,58 @@ func TestPowAdaptiveDifficulty(t *testing.T) {
 }
 
 func TestPowReplaySetIsBounded(t *testing.T) {
-	st := newPowState()
+	st := access.NewPowState()
 	now := time.Unix(1_700_000_000, 0)
-	st.now = func() time.Time { return now }
+	st.Now = func() time.Time { return now }
 	exp := now.Add(time.Minute)
-	for i := 0; i < powMaxReplay+500; i++ {
-		if !st.markUsed(fmt.Sprintf("sig-%d", i), exp) {
+	for i := 0; i < access.PowMaxReplay+500; i++ {
+		if !st.MarkUsed(fmt.Sprintf("sig-%d", i), exp) {
 			t.Fatalf("fresh signature %d rejected", i)
 		}
-		if len(st.used) > powMaxReplay || len(st.queue) > powMaxReplay+1 {
-			t.Fatalf("unbounded: %d/%d", len(st.used), len(st.queue))
+		if len(st.Used) > access.PowMaxReplay || len(st.Queue) > access.PowMaxReplay+1 {
+			t.Fatalf("unbounded: %d/%d", len(st.Used), len(st.Queue))
 		}
 	}
 	// oldest were evicted, newest are still remembered
-	if st.markUsed(fmt.Sprintf("sig-%d", powMaxReplay+499), exp) {
+	if st.MarkUsed(fmt.Sprintf("sig-%d", access.PowMaxReplay+499), exp) {
 		t.Fatal("recent signature must be a replay")
 	}
-	if !st.markUsed("sig-0", exp) {
+	if !st.MarkUsed("sig-0", exp) {
 		t.Fatal("evicted signature is accepted again (documented trade-off)")
 	}
 	// expired entries are dropped before live ones
-	st = newPowState()
-	st.now = func() time.Time { return now }
-	st.markUsed("old", now.Add(-time.Hour))
-	for i := 0; i < powMaxReplay-1; i++ {
-		st.markUsed(fmt.Sprintf("live-%d", i), exp)
+	st = access.NewPowState()
+	st.Now = func() time.Time { return now }
+	st.MarkUsed("old", now.Add(-time.Hour))
+	for i := 0; i < access.PowMaxReplay-1; i++ {
+		st.MarkUsed(fmt.Sprintf("live-%d", i), exp)
 	}
-	st.markUsed("trigger", exp)
-	if _, ok := st.used["old"]; ok || len(st.used) != powMaxReplay {
-		t.Fatalf("expired entry must be purged first: %d", len(st.used))
+	st.MarkUsed("trigger", exp)
+	if _, ok := st.Used["old"]; ok || len(st.Used) != access.PowMaxReplay {
+		t.Fatalf("expired entry must be purged first: %d", len(st.Used))
 	}
-	if st.markUsed("live-0", exp) {
+	if st.MarkUsed("live-0", exp) {
 		t.Fatal("live entry must survive")
 	}
 	// a flood cannot lock legitimate users out: the next fresh signature is always accepted
-	if !st.markUsed("legit", exp) {
+	if !st.MarkUsed("legit", exp) {
 		t.Fatal("legit signature rejected")
 	}
 	// entries expire by clock
 	now = now.Add(2 * time.Minute)
-	if !st.markUsed("live-1", now.Add(time.Minute)) {
+	if !st.MarkUsed("live-1", now.Add(time.Minute)) {
 		t.Fatal("expired replay entry must be reusable")
 	}
 }
 
 func TestPowIPWindowsAreBounded(t *testing.T) {
-	st := newPowState()
+	st := access.NewPowState()
 	now := time.Unix(1_700_000_000, 0)
-	st.now = func() time.Time { return now }
-	for i := 0; i < powMaxIPWindows+300; i++ {
-		st.allowIssue(fmt.Sprintf("10.%d.%d.%d", i>>16, (i>>8)&255, i&255), 30)
-		if len(st.ips) > powMaxIPWindows {
-			t.Fatalf("unbounded %d", len(st.ips))
+	st.Now = func() time.Time { return now }
+	for i := 0; i < access.PowMaxIPWindows+300; i++ {
+		st.AllowIssue(fmt.Sprintf("10.%d.%d.%d", i>>16, (i>>8)&255, i&255), 30)
+		if len(st.Ips) > access.PowMaxIPWindows {
+			t.Fatalf("unbounded %d", len(st.Ips))
 		}
 	}
 }

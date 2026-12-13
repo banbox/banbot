@@ -1,0 +1,59 @@
+package data
+
+import (
+	"context"
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/data"
+	wdata "github.com/banbox/banbot/web/workspace/data"
+	"github.com/banbox/banbot/web/workspace/task/sched"
+	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
+)
+
+type DataToolsArgs struct {
+	Action string `json:"action" validate:"required"`
+	Folder string `json:"folder"`
+	// Market is the label of the runtime market a download / purge / correct works on. It may be empty when the
+	// runtime has one market.
+	Market string `json:"market"`
+	// Exg is the data venue of that market; the server sets it.
+	Exg         banexg.BanExchange `json:"-"`
+	Pairs       []string           `json:"pairs"`
+	Periods     []string           `json:"periods"`
+	StartMs     int64              `json:"startMs"`
+	EndMs       int64              `json:"endMs"`
+	Force       bool               `json:"force"`
+	Concurrency int                `json:"concurrency"`
+	Config      string             `json:"config"`
+	run         *sched.MaintenanceRun
+}
+
+// ReportMaintenanceStage updates the task center independently of the legacy
+// WebSocket progress stages.
+func (args *DataToolsArgs) ReportMaintenanceStage(stage string) {
+	if args.run != nil {
+		args.run.Stage(stage)
+	}
+}
+
+// AddMaintenanceRecords counts rows accepted by a successful storage write.
+func (args *DataToolsArgs) AddMaintenanceRecords(count int64) {
+	if args.run != nil {
+		args.run.Records(count)
+	}
+}
+
+func (s *Handlers) runDataTools(ctx context.Context, deps *data.RuntimeDeps, args *DataToolsArgs) *errs.Error {
+	if s.maintenance == nil {
+		return errs.NewMsg(errs.CodeParamRequired, "dev server maintenance runner is required")
+	}
+	tasks, weights := wdata.ToolProgress(args.Action)
+	pBar := cliui.NewStagedPrg(tasks, weights)
+	pBar.AddTrigger("", func(task string, progress float64) {
+		if args.run != nil {
+			args.run.Progress(progress)
+		}
+		s.PublishHeavy(task, progress)
+	})
+	return s.maintenance(ctx, deps, args, pBar)
+}

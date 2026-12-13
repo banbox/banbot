@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -20,6 +21,7 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/access"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -32,7 +34,7 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-		newAPIHandlers(deps).mountDashboardOps(app.Group("", func(c *fiber.Ctx) error {
+		newAPIHandlers(deps).MountDashboardOps(app.Group("", func(c *fiber.Ctx) error {
 			c.Locals("accounts", map[string]string{"acc": "admin"})
 			return c.Next()
 		}))
@@ -74,7 +76,7 @@ func TestRuntimeLogAPIUsesOwnedFile(t *testing.T) {
 
 func TestRegApiBizRegistersRoutes(t *testing.T) {
 	app := fiber.New()
-	newAPIHandlers(testHandlerDeps(t)).regApiBiz(app)
+	newAPIHandlers(testHandlerDeps(t)).RegApiBiz(app)
 
 	for _, path := range []string{"/version", "/balance", "/kline/data_sources", "/kline/series"} {
 		found := false
@@ -96,8 +98,8 @@ func TestAPIHandlersUseOwnedRuntimeState(t *testing.T) {
 	firstHandler := newAPIHandlers(first)
 	secondHandler := newAPIHandlers(second)
 
-	firstWallet := firstHandler.wallet("acc")
-	secondWallet := secondHandler.wallet("acc")
+	firstWallet := firstHandler.Wallet("acc")
+	secondWallet := secondHandler.Wallet("acc")
 	if firstWallet == secondWallet {
 		t.Fatal("handlers shared runtime wallet")
 	}
@@ -106,8 +108,8 @@ func TestAPIHandlersUseOwnedRuntimeState(t *testing.T) {
 		t.Fatal("wallet mutation crossed runtime boundary")
 	}
 
-	firstOrders, firstLock := firstHandler.openOrders("acc")
-	secondOrders, secondLock := secondHandler.openOrders("acc")
+	firstOrders, firstLock := firstHandler.OpenOrders("acc")
+	secondOrders, secondLock := secondHandler.OpenOrders("acc")
 	if firstOrders == nil || firstLock == nil || secondOrders == nil || secondLock == nil {
 		t.Fatal("runtime order state was not resolved")
 	}
@@ -123,7 +125,7 @@ func TestAPIHandlersStrategyVersionsAreSnapshot(t *testing.T) {
 	deps.Strategies.SetVersion("owned", 1)
 	handler := newAPIHandlers(deps)
 
-	versions := handler.strategyVersions()
+	versions := handler.StrategyVersions()
 	versions["caller"] = 1
 	if _, ok := deps.Strategies.Version("caller"); ok {
 		t.Fatal("strategy API returned the mutable version registry")
@@ -138,7 +140,7 @@ func TestAPIHandlersRemoteSwitchUsesOwnedCore(t *testing.T) {
 		t.Fatal(stateErr)
 	}
 	const untilMS = int64(123456)
-	_, err := handler.remote.Run(biz.RemoteCommand{
+	_, err := handler.Remote.Run(biz.RemoteCommand{
 		Source: "test", Actor: "test", Account: "acc",
 		Action: biz.RemoteActionTradingSwitch, UntilMS: untilMS,
 	})
@@ -163,13 +165,13 @@ func TestAPIHandlersLoginUsesOwnedAccounts(t *testing.T) {
 		},
 	})
 	handler := newAPIHandlers(deps)
-	users := handler.apiUsers()
+	users := handler.ApiUsers()
 	if len(users) != 1 || users[0].Username != "runtime-account" {
 		t.Fatalf("runtime users = %#v, want only runtime account", users)
 	}
 
 	app := fiber.New()
-	handler.regApiPub(app)
+	handler.RegApiPub(app)
 	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"username":"runtime-account","password":"runtime-password"}`))
 	req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 	resp, err := app.Test(req)
@@ -202,13 +204,13 @@ func TestAPIHandlersAuthRejectsUnknownUserAndUnauthorizedAccount(t *testing.T) {
 	})
 	handler := newAPIHandlers(deps)
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	handler.mountDashboardOps(app.Group("", handler.authMiddleware("runtime-secret")))
+	handler.MountDashboardOps(app.Group("", handler.AuthMiddleware("runtime-secret")))
 
-	validToken, err := CreateAuthToken("allowed", "runtime-secret", 1)
+	validToken, err := access.CreateAuthToken("allowed", "runtime-secret", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	unknownToken, err := CreateAuthToken("removed-user", "runtime-secret", 1)
+	unknownToken, err := access.CreateAuthToken("removed-user", "runtime-secret", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

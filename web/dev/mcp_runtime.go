@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/web/dev/common"
+	"github.com/banbox/banbot/web/mcp"
+	"go.uber.org/zap"
 	"io"
 	"net"
 	"net/http"
 	"time"
-
-	"github.com/banbox/banbot/web/mcp"
-	"go.uber.org/zap"
 )
 
 func mcpLevel(write bool) mcp.Level {
@@ -24,9 +24,9 @@ func (s *DevServer) RunMCPStdio(ctx context.Context, in io.ReadCloser, out io.Wr
 	if err := s.RecoverTaskExecutions(); err != nil {
 		return err
 	}
-	s.sched.Start()
+	s.Sched.Start()
 	if s.Data != nil && s.Data.Storage != nil {
-		s.sched.StartOptimize()
+		s.Sched.StartOptimize()
 	}
 	err := s.MCPRegistry().RunStdio(ctx, in, out, mcpLevel(write))
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
@@ -35,7 +35,7 @@ func (s *DevServer) RunMCPStdio(ctx context.Context, in io.ReadCloser, out io.Wr
 	return err
 }
 
-func (s *DevServer) listenMCP(args *CmdArgs) (func(), error) {
+func (s *DevServer) listenMCP(args *common.CmdArgs) (func(), error) {
 	if args.MCPPort <= 0 || args.MCPPort > 65535 {
 		return nil, fmt.Errorf("MCP port must be between 1 and 65535")
 	}
@@ -43,10 +43,10 @@ func (s *DevServer) listenMCP(args *CmdArgs) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen for MCP HTTP: %w", err)
 	}
-	s.mcpURL = "http://" + listener.Addr().String() + mcp.HTTPPath
-	ctx, cancel := context.WithCancel(s.ctx)
+	s.McpURL = "http://" + listener.Addr().String() + mcp.HTTPPath
+	ctx, cancel := context.WithCancel(s.Ctx)
 	server := &http.Server{
-		Handler:           s.connectService().WithExchange(s.mcpHTTPHandler(mcpLevel(args.MCPWrite), args.Password)),
+		Handler:           s.deploy.ConnectService().WithExchange(s.mcpHTTPHandler(mcpLevel(args.MCPWrite), args.Password)),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -55,10 +55,10 @@ func (s *DevServer) listenMCP(args *CmdArgs) (func(), error) {
 	go func() {
 		defer close(done)
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			s.logger().Error("MCP HTTP listener stopped", zap.Error(err))
+			s.Logger().Error("MCP HTTP listener stopped", zap.Error(err))
 		}
 	}()
-	s.logger().Info("MCP HTTP listening", zap.String("address", listener.Addr().String()+mcp.HTTPPath))
+	s.Logger().Info("MCP HTTP listening", zap.String("address", listener.Addr().String()+mcp.HTTPPath))
 	return func() {
 		cancel()
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
