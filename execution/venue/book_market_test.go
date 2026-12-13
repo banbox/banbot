@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 
@@ -15,7 +16,7 @@ func bd(s string) dnum.Dec { return dnum.RequireFromString(s) }
 
 
 var bookResolver = func() *rule.Resolver {
-	r, err := rule.NewResolver()
+	r, err := profile.NewResolver()
 	if err != nil {
 		panic(err)
 	}

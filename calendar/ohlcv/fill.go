@@ -1,4 +1,4 @@
-package calendar
+package ohlcv
 
 import (
 	"github.com/banbox/banexg"

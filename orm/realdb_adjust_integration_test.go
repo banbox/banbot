@@ -112,7 +112,7 @@ func realDBAdjustments(t *testing.T, storage *Storage) {
 	var rows []*DataSeries
 	for i, day := range days {
 		ts := ms(day + " 00:00")
-		rows = append(rows, &DataSeries{Source: SeriesSourceKline, Sid: sid, TimeMS: ts, EndMS: ins.Calendar().BarEnd(86400000, ts),
+		rows = append(rows, &DataSeries{Source: SeriesSourceKline, Sid: sid, TimeMS: ts, EndMS: ins.Calendar().Bind(86400000).BarEnd(ts),
 			TimeFrame: "1d", Closed: true, Ins: ins, Values: map[string]any{
 				"open": closes[i], "high": closes[i] + 0.2, "low": closes[i] - 0.2, "close": closes[i], "volume": 1000.0}})
 	}

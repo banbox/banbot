@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 
@@ -141,7 +142,7 @@ func TestBondSaleCarriesAccrued(t *testing.T) {
 // A market whose holder of record is fixed before the pay date: the coupon is declared as a receivable and paid
 // on the pay date.
 func TestBondCouponRecordDate(t *testing.T) {
-	patch, err := rule.ParsePatch([]byte(`{settlement: {coupon_record_days: 7}}`))
+	patch, err := profile.ParsePatch([]byte(`{settlement: {coupon_record_days: 7}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +408,7 @@ func TestOptionPhysicalAutoCloseAndExercise(t *testing.T) {
 			t.Fatal("the close is journaled with its own event")
 		}
 	})
-	exercise, err := rule.ParsePatch([]byte(`{settlement: {exercise_policy: exercise}}`))
+	exercise, err := profile.ParsePatch([]byte(`{settlement: {exercise_policy: exercise}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +583,7 @@ func TestInstrumentFactsRoundTrip(t *testing.T) {
 
 // The Book state of a coupon receivable and carried accrued interest survives a snapshot and restore.
 func TestBondStateSnapshotRoundTrip(t *testing.T) {
-	patch, _ := rule.ParsePatch([]byte(`{settlement: {coupon_record_days: 7}}`))
+	patch, _ := profile.ParsePatch([]byte(`{settlement: {coupon_record_days: 7}}`))
 	x, inst := bondFixture(t, patch)
 	x.buyBond(inst, 100000, "99.5", "2024-03-04 00:00")
 	x.advance("2024-07-08 00:00") // declared, not yet paid
@@ -615,7 +616,7 @@ func of(lines []string, kind string) []string {
 
 func mustPatch(t testing.TB, doc string) *rule.Patch {
 	t.Helper()
-	p, err := rule.ParsePatch([]byte(doc))
+	p, err := profile.ParsePatch([]byte(doc))
 	if err != nil {
 		t.Fatal(err)
 	}

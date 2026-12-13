@@ -35,4 +35,4 @@ func currentRuleCatalog() RuleCatalog {
 	return nil
 }
 
-var errNoRuleCatalog = fmt.Errorf("no rule catalog registered: call config.RegisterRuleCatalog(rule.NewCatalog()) at startup")
+var errNoRuleCatalog = fmt.Errorf("no rule catalog registered: call config.RegisterRuleCatalog(profile.NewCatalog()) at startup")

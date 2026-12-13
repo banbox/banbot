@@ -160,7 +160,7 @@ calendar_id, tz, status, rule_overrides(json), combined, agg_rules, is_deleted
 | Settlement | 资金 T+N、期货逐日盯市、资金费、隔夜掉期、分红、应计利息 |
 | PositionMode | 净持仓 / 双向持仓（今昨仓、平今模式） |
 
-- 规则值优先取自 banexg `Market`；profile 只作兜底，以 YAML 数据文件随版本发布（`rule/profiles/*.yml`，embed）。
+- 规则值优先取自 banexg `Market`；profile 只作兜底，以 YAML 数据文件随版本发布（`rule/profile/profiles/*.yml`，embed）。
 - 开平标志对策略不可见：策略只表达"减仓"，`execution` 按今/昨仓与平今模式自动拆分。
 
 ## 7. 执行与账户

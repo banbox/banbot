@@ -19,38 +19,18 @@ type Resolver struct {
 	cache    map[Key]*RuleSet
 }
 
-// NewResolver returns a resolver holding the embedded profiles.
-func NewResolver() (*Resolver, error) {
-	r := NewEmptyResolver()
-	files, err := profileFS.ReadDir("profiles")
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range files {
-		data, err := profileFS.ReadFile("profiles/" + f.Name())
-		if err != nil {
-			return nil, err
-		}
-		if err = r.Load(data); err != nil {
-			return nil, fmt.Errorf("%s: %w", f.Name(), err)
-		}
-	}
-	return r, nil
-}
-
 // NewEmptyResolver returns a resolver without any profile.
 func NewEmptyResolver() *Resolver {
 	return &Resolver{profiles: map[string]*profile{}, cache: map[Key]*RuleSet{}}
 }
 
-// Load adds one profile document (YAML). A document naming an existing profile is an
-// overlay: its default merges over the existing one and its rules are appended, winning
-// over earlier rules of the same specificity. With "extends", the document instead defines
-// its profile as a copy of the named base plus its own content. Rule sets resolved earlier
-// are dropped from the cache; pointers already handed out keep their old rules.
-func (r *Resolver) Load(data []byte) error {
-	f, err := parseProfile(data)
-	if err != nil {
+// Load adds one parsed profile document (package rule/profile reads them from YAML). A document naming an
+// existing profile is an overlay: its default merges over the existing one and its rules are appended, winning
+// over earlier rules of the same specificity. With "extends", the document instead defines its profile as a
+// copy of the named base plus its own content. Rule sets resolved earlier are dropped from the cache; pointers
+// already handed out keep their old rules.
+func (r *Resolver) Load(f *ProfileDoc) error {
+	if err := validateDoc(f); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -61,7 +41,7 @@ func (r *Resolver) Load(data []byte) error {
 			return fmt.Errorf("rule: profile %q extends unknown profile %q", f.Name, f.Extends)
 		}
 	}
-	p, err := f.build(base)
+	p, err := expandDoc(f, base)
 	if err != nil {
 		return err
 	}

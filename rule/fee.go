@@ -241,7 +241,7 @@ func feeTypeOf(d *FeeDef) string {
 	switch {
 	case d.Type != "":
 		return d.Type
-	case strList(feeTypes).has(d.Name):
+	case has(feeTypes, d.Name):
 		return d.Name
 	}
 	return FeeOther

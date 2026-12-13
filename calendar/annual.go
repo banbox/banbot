@@ -118,8 +118,8 @@ func PeriodsPerYear(endMS, intervalMS int64, cals ...*Calendar) (periods float64
 	for _, c := range cals {
 		rs, re := c.Range()
 		from, to := max(winStart, rs), min(winEnd, re)
-		bars, ok1 := c.ExpectedBars(int(intervalMS/1000), from, to)
-		tradingDays, ok2 := c.ExpectedBars(86400, from, to)
+		bars, ok1 := c.Bind(intervalMS).Expected(from, to)
+		tradingDays, ok2 := c.Bind(msDay).Expected(from, to)
 		if !ok1 || !ok2 || tradingDays <= 0 {
 			continue
 		}

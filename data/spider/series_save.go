@@ -52,12 +52,12 @@ func (p *periodSta) alignAndLast(sess *orm.Queries, sid int32, tf string, curMS 
 	if lastMS == 0 {
 		_, kinfoEnd := sess.GetKlineRange(sid, tf)
 		if kinfoEnd > 0 {
-			lastMS = cal.PrevBar(msecs, kinfoEnd)
+			lastMS = cal.Bind(msecs).Prev(kinfoEnd)
 		}
 	}
-	hourAlign := cal.Align(msecs, curMS)
+	hourAlign := cal.Bind(msecs).Align(curMS)
 	if lastMS == 0 {
-		lastMS = cal.PrevBar(msecs, hourAlign)
+		lastMS = cal.Bind(msecs).Prev(hourAlign)
 	}
 	if hourAlign > lastMS {
 		p.stamps[sid] = hourAlign
@@ -172,7 +172,7 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 					// The stored range ends at the label of the next expected bar: across a break or a close
 					// it is the next open, so the next session does not look like a gap.
 					last := addRows[len(addRows)-1]
-					storedEnd = cal.NextBar(max(last.EndMS-last.TimeMS, 60000), last.TimeMS)
+					storedEnd = cal.Bind(max(last.EndMS-last.TimeMS, 60000)).Next(last.TimeMS)
 				}
 				mntSta.reset(sid, storedEnd)
 			}
@@ -261,7 +261,7 @@ func EnsureSeriesTo(deps *data.RuntimeDeps, sess *orm.Queries, sid int32, tf str
 		if len(saveRows) > 0 {
 			last = saveRows[len(saveRows)-1]
 			lastMS = last.TimeMS
-			newEndMS = exs.Calendar().NextBar(tfMSecs, lastMS)
+			newEndMS = exs.Calendar().Bind(tfMSecs).Next(lastMS)
 		}
 		if newEndMS >= toEndMS {
 			break

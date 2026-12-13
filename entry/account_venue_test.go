@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -205,7 +206,7 @@ func TestAccountUnitsApplyMarketRuleOverrides(t *testing.T) {
 	}
 	baseLot := base[0].Unit.Instrument.Rules.Sizing().Lot
 	patch := func(text string) *rule.Patch {
-		p, perr := rule.ParsePatch([]byte(text))
+		p, perr := profile.ParsePatch([]byte(text))
 		if perr != nil {
 			t.Fatal(perr)
 		}

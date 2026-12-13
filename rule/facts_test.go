@@ -1,6 +1,8 @@
-package rule
+package rule_test
 
 import (
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"strings"
 	"testing"
 )
@@ -29,7 +31,7 @@ func TestRoundQtyMinBuyAndIncrement(t *testing.T) {
 	mainVenue.Symbol, mainVenue.Lot, mainVenue.MinQty, mainVenue.MinBuyQty, mainVenue.BuyQtyStep, mainVenue.OddLot = "600000.SH", 100, 100, 100, 100, "close_all"
 	r := NewEmptyResolver()
 	// A minimum that is not a multiple of the increment anchors the grid: 250, 300, 350 ...
-	if err := r.Load([]byte("name: p\ndefault: {sizing: {lot: 100, qty_step: 1, min_buy_qty: 250, buy_qty_step: 50, odd_lot: close_all}}")); err != nil {
+	if err := profile.Load(r, []byte("name: p\ndefault: {sizing: {lot: 100, qty_step: 1, min_buy_qty: 250, buy_qty_step: 50, odd_lot: close_all}}")); err != nil {
 		t.Fatal(err)
 	}
 	anchored, err := r.Resolve("p", &Spec{Symbol: "A"})
@@ -109,11 +111,11 @@ func TestSpecTradabilityAndSettlementFacts(t *testing.T) {
 	}
 	// An instrument rule and the instrument override still win over the venue facts.
 	r := newResolver(t)
-	if err := r.Load([]byte("name: cn_stock\nrules:\n  - {match: {symbol: 688981.SH}, set: {tradability: {sell_lock_days: 0}, sizing: {min_buy_qty: 300}}}")); err != nil {
+	if err := profile.Load(r, []byte("name: cn_stock\nrules:\n  - {match: {symbol: 688981.SH}, set: {tradability: {sell_lock_days: 0}, sizing: {min_buy_qty: 300}}}")); err != nil {
 		t.Fatal(err)
 	}
 	over := starShare
-	if over.Override, _ = ParsePatch([]byte("{tradability: {short_allowed: true}}")); over.Override == nil {
+	if over.Override, _ = profile.ParsePatch([]byte("{tradability: {short_allowed: true}}")); over.Override == nil {
 		t.Fatal("patch")
 	}
 	got, err := r.Resolve("cn_stock", &over)
@@ -256,7 +258,7 @@ func TestVenueFeeItems(t *testing.T) {
 	}
 	// An override written against the profile's name still patches the venue-supplied component.
 	a.Symbol = "600004.SH"
-	a.Override, _ = ParsePatch([]byte("{fees: [{name: stamp_duty, rate: 0.001}, {name: commission, disabled: false, rate: 0.0003}]}"))
+	a.Override, _ = profile.ParsePatch([]byte("{fees: [{name: stamp_duty, rate: 0.001}, {name: commission, disabled: false, rate: 0.0003}]}"))
 	if got = feeItems(resolve(t, "cn_stock", a).Fee(sell, nil)); !near(got["stamp_duty"], 100) || !near(got["commission"], 30) {
 		t.Errorf("override over venue items = %v", got)
 	}
