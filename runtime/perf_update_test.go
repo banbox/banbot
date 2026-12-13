@@ -2,11 +2,12 @@ package runtime
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"path/filepath"
 
@@ -57,7 +58,7 @@ func enablePerf(t *testing.T, rt *Runtime, cfg *config.StratPerfConfig) {
 		next = &cp
 	}
 	next.StratPerf = cfg
-	rt.Strategies.BindEnv(oldEnv.With(func(e *rtenv.Env) { e.Config = config.WrapSnapshot(next, oldEnv.DataDir()) }))
+	rt.Strategies.BindEnv(oldEnv.With(func(e *rtenv.Env) { e.Config = config.WrapSpec(next, oldEnv.DataDir()) }))
 	t.Cleanup(func() { rt.Strategies.BindEnv(oldEnv) })
 }
 

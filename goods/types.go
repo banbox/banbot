@@ -25,7 +25,7 @@ type Filter interface {
 // FilterContext binds pair filters to one runtime's typed state. Filters use
 // these concrete fields directly; there is no package-level selection state.
 type FilterContext struct {
-	// Env is the runtime's shared handles; Env.Config.DataDir is the data directory. Pair selection runs per
+	// Env is the runtime's shared handles; Env.Config.DataDir() is the data directory. Pair selection runs per
 	// market (Env.Markets): each market produces and filters its own instruments from its data venue, and the
 	// results are joined in label order.
 	*rtenv.Env

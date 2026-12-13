@@ -199,8 +199,8 @@ func BindRuntimeDeps(deps *RuntimeDeps) *errs.Error {
 		return err
 	}
 	if cfg := deps.ConfigView(); cfg != nil {
-		if deps.Config.DataDir != "" {
-			deps.Orders.BindTradesPath(filepath.Join(deps.Config.DataDir, fmt.Sprintf("orders_%s.db", cfg.Name)))
+		if deps.Config.DataDir() != "" {
+			deps.Orders.BindTradesPath(filepath.Join(deps.Config.DataDir(), fmt.Sprintf("orders_%s.db", cfg.Name)))
 		}
 		deps.Orders.BindExecutionOptions(ormo.ExecutionOptions{
 			StrictBacktest:     deps.StrictBacktest(),

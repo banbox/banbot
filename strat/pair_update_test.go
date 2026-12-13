@@ -1,13 +1,14 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -65,7 +66,7 @@ func newPairUpdateRuntime(t *testing.T) (*core.State, *State) {
 	}
 	t.Cleanup(coreState.Close)
 	coreState.EnsureRuntimeMaps()
-	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSnapshot(&config.Config{RunTimeframes: []string{"1s"}}, ""), Symbols: newPairUpdateCatalog(), Markets: exg.MarketsOf(&pairUpdateTestExchange{})})
+	state := NewStateWithEnv(&rtenv.Env{Core: coreState, Config: config.WrapSpec(&config.Config{RunTimeframes: []string{"1s"}}, ""), Symbols: newPairUpdateCatalog(), Markets: exg.MarketsOf(&pairUpdateTestExchange{})})
 	state.accJobs[config.DefAcc] = map[EnvKey]map[string]*StratJob{}
 	state.SetPairUpdateHooks(testPairUpdateHooks())
 	return coreState, state
@@ -381,7 +382,7 @@ func TestCallStratSymbolsExplicitRuntimeUsesGivenExchange(t *testing.T) {
 		},
 	}
 
-	strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeState, Config: config.WrapSnapshot(&config.Config{RunTimeframes: []string{"1s"}}, ""), Symbols: symbols})
+	strategyState := NewStateWithEnv(&rtenv.Env{Core: runtimeState, Config: config.WrapSpec(&config.Config{RunTimeframes: []string{"1s"}}, ""), Symbols: symbols})
 
 	// New symbols must be scored, which needs a venue: neither a market nor the given exchange serves them, and there
 	// is no process-wide exchange to fall back to.

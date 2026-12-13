@@ -101,7 +101,7 @@ type scriptSignalParts struct {
 func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSignalParts) (*ScriptSignal, error) {
 	dir := opts.Dir
 	if dir == "" {
-		dir = filepath.Join(deps.Config.DataDir, "scripts", "signal")
+		dir = filepath.Join(deps.Config.DataDir(), "scripts", "signal")
 	}
 	acts, err := scriptsignal.OpenActivationStore(filepath.Join(dir, "activations.json"))
 	if err != nil {

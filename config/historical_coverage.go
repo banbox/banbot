@@ -81,13 +81,7 @@ func (c *HistoricalCoverageConfig) Clone() *HistoricalCoverageConfig {
 	if c == nil {
 		return nil
 	}
-	clone := &HistoricalCoverageConfig{
-		BaselineEndMS: c.BaselineEndMS, HistoricalResultEndMS: c.HistoricalResultEndMS,
-	}
-	clone.Bars = cloneHistoricalCoverageRanges(c.Bars)
-	clone.PhysicalBars = cloneHistoricalCoverageRanges(c.PhysicalBars)
-	clone.ListingPrefixes = cloneHistoricalCoverageRanges(c.ListingPrefixes)
-	return clone
+	return cloneConfigValue(c).(*HistoricalCoverageConfig)
 }
 
 func cloneHistoricalCoverageRanges(bars map[string]map[string][]HistoricalCoverageRange) map[string]map[string][]HistoricalCoverageRange {

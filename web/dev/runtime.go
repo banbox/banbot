@@ -2,13 +2,14 @@ package dev
 
 import (
 	"context"
-	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
@@ -60,8 +61,8 @@ type DevServer struct {
 	}
 
 	maintenance       DataToolsRunner
-	backtestPreflight func(*config.RunSpec) error
-	inspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
+	backtestPreflight func(*config.Spec) error
+	inspectBacktest   func(*config.Spec) (*BacktestInspection, error)
 	deployment        deploy.Paper
 	packages          pkg.Service
 	mcpWrites         mcpIdem
@@ -96,16 +97,16 @@ type DevDeps struct {
 	SetupArgs   *config.CmdArgs
 	Maintenance DataToolsRunner
 	// BacktestPreflight validates engine configuration without opening services.
-	BacktestPreflight func(*config.RunSpec) error
-	InspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
-	DeploymentConfig  *config.RunSpec
-	InspectPaper      func(context.Context, *config.RunSpec, string) []deploy.Check
+	BacktestPreflight func(*config.Spec) error
+	InspectBacktest   func(*config.Spec) (*BacktestInspection, error)
+	DeploymentConfig  *config.Spec
+	InspectPaper      func(context.Context, *config.Spec, string) []deploy.Check
 	// BacktestExecutor runs queued backtests inside the server process; nil keeps one child process per backtest.
 	BacktestExecutor sched.Executor
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
-	if deps.Data == nil || deps.Data.Config == nil || deps.Data.Config.DataDir == "" {
+	if deps.Data == nil || deps.Data.Config == nil || deps.Data.Config.DataDir() == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "dev runtime configuration and data directory are required")
 	}
 	if !deps.SetupOnly && (deps.Data.Storage == nil || deps.Data.Symbols == nil || deps.Data.Core == nil || deps.Data.Clock == nil || deps.Data.Catalog == nil || deps.Data.Markets.Len() == 0) {
@@ -150,21 +151,21 @@ func (s *DevServer) PubDBPath() string {
 	if s == nil || s.Data == nil || s.Data.Config == nil {
 		return ""
 	}
-	return filepath.Join(s.Data.Config.DataDir, ormu.DBName+".db")
+	return filepath.Join(s.Data.Config.DataDir(), ormu.DBName+".db")
 }
 
 func (s *DevServer) DataDir() string {
 	if s == nil || s.Data == nil || s.Data.Config == nil {
 		return ""
 	}
-	return s.Data.Config.DataDir
+	return s.Data.Config.DataDir()
 }
 
 func (s *DevServer) StrategyDir() string {
 	if s == nil || s.Data == nil || s.Data.Config == nil {
 		return ""
 	}
-	return s.Data.Config.StrategyDir
+	return s.Data.Config.StrategyDir()
 }
 
 func (s *DevServer) BacktestDir() string { return filepath.Join(s.DataDir(), "backtest") }

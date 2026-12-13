@@ -25,7 +25,7 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 
 	strictSymbols := testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)), spotSym, perpSym)
 	strictDeps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, "", ""), Symbols: strictSymbols},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{}, "", ""), Symbols: strictSymbols},
 
 		ExchangeName: "binance",
 		MarketType:   banexg.MarketLinear,
@@ -46,7 +46,7 @@ func TestValidateFeederRuntimeIdentityMultiMarketOptIn(t *testing.T) {
 	multiMarkets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot}, spotVenue, spotVenue)
 	multiSymbols := testMarketCatalog(multiMarkets, spotSym, perpSym, invSym, foreignSym)
 	multiDeps := &RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, "", ""), Symbols: multiSymbols, Markets: multiMarkets},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{}, "", ""), Symbols: multiSymbols, Markets: multiMarkets},
 	}
 	if err := ValidateFeederRuntimeIdentity(multiDeps, perpSym); err != nil {
 		t.Fatalf("multi-market feeder rejected linear symbol: %v", err)

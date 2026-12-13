@@ -190,8 +190,8 @@ func RefreshSelection(deps *FilterContext, timeMS int64) (*Selection, *errs.Erro
 			scopes = append(scopes, deps.forMarket(market))
 		}
 	}
-	policies := make([]*config.RunPolicyConfig, 0, len(cfg.RunPolicy))
-	for _, policy := range cfg.RunPolicy {
+	policies := make([]*config.RunPolicyConfig, 0, len(cfg.TimeSeriesPolicies()))
+	for _, policy := range cfg.TimeSeriesPolicies() {
 		if policy != nil {
 			policies = append(policies, policy)
 		}

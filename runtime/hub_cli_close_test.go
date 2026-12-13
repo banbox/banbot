@@ -1,8 +1,9 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -14,7 +15,7 @@ import (
 )
 
 func hubCloseDeps(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
-	deps.Config = config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})
+	deps.Config = config.NewSpec(&config.Config{BaseCurrency: "USDT"})
 	deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	return deps
 }

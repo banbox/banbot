@@ -98,15 +98,15 @@ func calendarLabelPeriods(labels []research.LabelSpec, endMS int64, cals []*cale
 
 // buildFactorConfigs derives ordinary defaults once from the single policy
 // list. Each runner receives a private config and account budget.
-func buildFactorConfigs(spec *config.RunSpec, mode runner.Mode) ([]runner.Config, error) {
+func buildFactorConfigs(spec *config.Spec, mode runner.Mode) ([]runner.Config, error) {
 	return buildFactorConfigsWithArchiveInspection(spec, mode, true)
 }
 
-func buildFactorConfigsWithArchiveInspection(spec *config.RunSpec, mode runner.Mode, inspectArchive bool) ([]runner.Config, error) {
-	u := spec.Config()
+func buildFactorConfigsWithArchiveInspection(spec *config.Spec, mode runner.Mode, inspectArchive bool) ([]runner.Config, error) {
+	u := spec.View()
 	var result []runner.Config
 	identities := map[string]bool{}
-	for index, policy := range u.RunPolicy {
+	for index, policy := range u.Policies {
 		if policy.Engine != config.EngineFactor {
 			continue
 		}
@@ -123,7 +123,7 @@ func buildFactorConfigsWithArchiveInspection(spec *config.RunSpec, mode runner.M
 }
 
 // buildOneFactorConfig runs the plan -> assemble stages for one factor policy.
-func buildOneFactorConfig(spec *config.RunSpec, u *config.UnifiedConfig, mode runner.Mode, inspectArchive bool, index int, policy *config.PolicyV2, identities map[string]bool) (runner.Config, error) {
+func buildOneFactorConfig(spec *config.Spec, u *config.Config, mode runner.Mode, inspectArchive bool, index int, policy *config.RunPolicyConfig, identities map[string]bool) (runner.Config, error) {
 	var zero runner.Config
 	c := newFactorBaseConfig(u, policy, mode)
 	timeframe, err := applyFactorTimeframe(u, policy, &c)
@@ -156,27 +156,27 @@ func buildOneFactorConfig(spec *config.RunSpec, u *config.UnifiedConfig, mode ru
 }
 
 // newFactorBaseConfig builds the default runner config of a policy before any override applies.
-func newFactorBaseConfig(u *config.UnifiedConfig, policy *config.PolicyV2, mode runner.Mode) runner.Config {
+func newFactorBaseConfig(u *config.Config, policy *config.RunPolicyConfig, mode runner.Mode) runner.Config {
 	c := runner.Config{Mode: mode, MaxRecords: defaultFactorMaxRecords, MaxPending: 64, LatencyMS: 1, ExpiryMS: 60000, InitialNAV: 10000, Definition: policy.Name, Factor: research.DefaultMomentumVolConfig()}
 	if c.Definition == "MomentumVol" {
 		c.Definition = "momentum-vol"
 	}
 	c.Manifest = research.ManifestSpec{CodeRevision: core.Version, Currency: "USD", Portfolio: research.PortfolioDefinition{K: 10, LongNotional: .5, ShortNotional: .5, Mode: factor.Full}}
-	if u.Root.BaseCurrency != "" {
-		c.Manifest.Currency = u.Root.BaseCurrency
+	if u.BaseCurrency != "" {
+		c.Manifest.Currency = u.BaseCurrency
 	}
-	if nav := u.Root.WalletAmounts[c.Manifest.Currency]; nav > 0 {
+	if nav := u.WalletAmounts[c.Manifest.Currency]; nav > 0 {
 		c.InitialNAV = nav
 	}
 	return c
 }
 
 // applyFactorTimeframe derives the decision timeframe, default label and strategy/account ids.
-func applyFactorTimeframe(u *config.UnifiedConfig, policy *config.PolicyV2, c *runner.Config) (string, error) {
+func applyFactorTimeframe(u *config.Config, policy *config.RunPolicyConfig, c *runner.Config) (string, error) {
 	timeframe := "1h"
 	frames := policy.RunTimeframes
 	if len(frames) == 0 {
-		frames = u.Root.RunTimeframes
+		frames = u.RunTimeframes
 	}
 	if len(frames) > 1 {
 		return "", fmt.Errorf("factor %s: one decision timeframe is required", policy.Name)
@@ -190,7 +190,7 @@ func applyFactorTimeframe(u *config.UnifiedConfig, policy *config.PolicyV2, c *r
 	}
 	c.DecisionInterval, c.Factor.TimeFrame = int64(seconds)*1000, timeframe
 	c.Manifest.Labels = []research.LabelSpec{{Name: timeframe, Kind: research.ExecutableReturn, Horizon: c.DecisionInterval, PeriodsPerYear: wallClockPeriodsPerYear(c.DecisionInterval)}}
-	c.StrategyID, c.AccountID = policy.ID, policyAccount(u, policy)
+	c.StrategyID, c.AccountID = policy.StrategyID, policyAccount(u, policy)
 	if c.StrategyID == "" {
 		c.StrategyID = policy.Name
 	}
@@ -201,7 +201,7 @@ func applyFactorTimeframe(u *config.UnifiedConfig, policy *config.PolicyV2, c *r
 }
 
 // applyFactorPolicySettings applies params, factor fields, universe, portfolio, decision and research sections in order.
-func applyFactorPolicySettings(policy *config.PolicyV2, c *runner.Config) error {
+func applyFactorPolicySettings(policy *config.RunPolicyConfig, c *runner.Config) error {
 	if err := applyFactorParams(policy, c); err != nil {
 		return err
 	}
@@ -228,7 +228,7 @@ func applyFactorPolicySettings(policy *config.PolicyV2, c *runner.Config) error 
 	return applyFactorResearch(policy, c)
 }
 
-func applyFactorParams(policy *config.PolicyV2, c *runner.Config) error {
+func applyFactorParams(policy *config.RunPolicyConfig, c *runner.Config) error {
 	for key, value := range policy.Params {
 		switch key {
 		case "window":
@@ -249,7 +249,7 @@ func applyFactorParams(policy *config.PolicyV2, c *runner.Config) error {
 	return nil
 }
 
-func applyFactorUniverse(policy *config.PolicyV2, c *runner.Config) error {
+func applyFactorUniverse(policy *config.RunPolicyConfig, c *runner.Config) error {
 	if policy.Factor["universe"] != nil && policy.Factor["rolling_universe"] != nil {
 		return fmt.Errorf("factor %s: universe and rolling_universe cannot both be set", policy.Name)
 	}
@@ -265,7 +265,7 @@ func applyFactorUniverse(policy *config.PolicyV2, c *runner.Config) error {
 	return nil
 }
 
-func applyFactorPortfolio(policy *config.PolicyV2, c *runner.Config) error {
+func applyFactorPortfolio(policy *config.RunPolicyConfig, c *runner.Config) error {
 	portfolio, ok := policy.Factor["portfolio"].(map[string]any)
 	if !ok {
 		return nil
@@ -287,7 +287,7 @@ func applyFactorPortfolio(policy *config.PolicyV2, c *runner.Config) error {
 	return c.Manifest.Portfolio.ValidatePolicy()
 }
 
-func applyFactorDecision(policy *config.PolicyV2, c *runner.Config) error {
+func applyFactorDecision(policy *config.RunPolicyConfig, c *runner.Config) error {
 	decision, ok := policy.Factor["decision"].(map[string]any)
 	if !ok {
 		return nil
@@ -317,7 +317,7 @@ func applyFactorDecision(policy *config.PolicyV2, c *runner.Config) error {
 	return nil
 }
 
-func applyFactorResearch(policy *config.PolicyV2, c *runner.Config) error {
+func applyFactorResearch(policy *config.RunPolicyConfig, c *runner.Config) error {
 	researchFields, ok := policy.Factor["research"].(map[string]any)
 	if !ok {
 		return nil
@@ -353,7 +353,7 @@ func applyFactorResearch(policy *config.PolicyV2, c *runner.Config) error {
 }
 
 // applyFactorExpressions reconciles inline expressions with the decision timeframe and compiles them.
-func applyFactorExpressions(index int, policy *config.PolicyV2, timeframe string, c *runner.Config) error {
+func applyFactorExpressions(index int, policy *config.RunPolicyConfig, timeframe string, c *runner.Config) error {
 	if c.Expressions == nil {
 		return nil
 	}
@@ -378,15 +378,15 @@ func applyFactorExpressions(index int, policy *config.PolicyV2, timeframe string
 }
 
 // applyFactorIdentity finalises parameters, ids, capital weight and checks the account/strategy identity is unique.
-func applyFactorIdentity(u *config.UnifiedConfig, policy *config.PolicyV2, identities map[string]bool, c *runner.Config) error {
+func applyFactorIdentity(u *config.Config, policy *config.RunPolicyConfig, identities map[string]bool, c *runner.Config) error {
 	if c.Manifest.Parameters == nil {
 		c.Manifest.Parameters = make(map[string]float64)
 	}
 	for key, value := range policy.Params {
 		c.Manifest.Parameters[key] = value
 	}
-	if policy.ID != "" {
-		c.StrategyID = policy.ID
+	if policy.StrategyID != "" {
+		c.StrategyID = policy.StrategyID
 	}
 	if policy.Account != "" {
 		c.AccountID = policy.Account
@@ -404,7 +404,7 @@ func applyFactorIdentity(u *config.UnifiedConfig, policy *config.PolicyV2, ident
 }
 
 // applyFactorDataAndExecution resolves archive paths and applies account execution and data section overrides.
-func applyFactorDataAndExecution(spec *config.RunSpec, u *config.UnifiedConfig, index int, policy *config.PolicyV2, c *runner.Config) error {
+func applyFactorDataAndExecution(spec *config.Spec, u *config.Config, index int, policy *config.RunPolicyConfig, c *runner.Config) error {
 	for chunkIndex := range c.Chunks {
 		field := fmt.Sprintf("run_policy[%d].chunks[%d].path", index, chunkIndex)
 		if _, ok := policy.Factor["archive"]; ok {
@@ -449,7 +449,7 @@ func applyFactorDataAndExecution(spec *config.RunSpec, u *config.UnifiedConfig, 
 }
 
 // inspectFactorStorage picks the funding source and inspects the archive or storage subscription.
-func inspectFactorStorage(spec *config.RunSpec, mode runner.Mode, inspectArchive bool, policy *config.PolicyV2, c *runner.Config) error {
+func inspectFactorStorage(spec *config.Spec, mode runner.Mode, inspectArchive bool, policy *config.RunPolicyConfig, c *runner.Config) error {
 	explicitFundingSource := false
 	for key := range policy.Factor {
 		if strings.EqualFold(strings.ReplaceAll(key, "_", ""), "fundingsource") {
@@ -469,7 +469,7 @@ func inspectFactorStorage(spec *config.RunSpec, mode runner.Mode, inspectArchive
 }
 
 // validateFactorConfig applies the live or static runner validation to the assembled config.
-func validateFactorConfig(mode runner.Mode, policy *config.PolicyV2, c *runner.Config) error {
+func validateFactorConfig(mode runner.Mode, policy *config.RunPolicyConfig, c *runner.Config) error {
 	if mode != runner.Trade {
 		if err := runner.ValidateStaticConfig(*c); err != nil {
 			return fmt.Errorf("factor %s: %w", policy.Name, err)
@@ -491,15 +491,15 @@ func validateFactorConfig(mode runner.Mode, policy *config.PolicyV2, c *runner.C
 	return err
 }
 
-func policyAccount(u *config.UnifiedConfig, policy *config.PolicyV2) string {
+func policyAccount(u *config.Config, policy *config.RunPolicyConfig) string {
 	if policy.Account != "" {
 		return policy.Account
 	}
-	if u.Root.Accounts["default"] != nil {
+	if u.Accounts["default"] != nil {
 		return "default"
 	}
 	var names []string
-	for name, account := range u.Root.Accounts {
+	for name, account := range u.Accounts {
 		if account != nil && !account.NoTrade {
 			names = append(names, name)
 		}
@@ -513,7 +513,7 @@ func policyAccount(u *config.UnifiedConfig, policy *config.PolicyV2) string {
 
 // Shared tasks validate explicit allocations before assembly. An exclusive
 // strategy retains the account's full capital and its existing sizing.
-func policyCapitalWeight(u *config.UnifiedConfig, policy *config.PolicyV2, account string) float64 {
+func policyCapitalWeight(u *config.Config, policy *config.RunPolicyConfig, account string) float64 {
 	if policy.CapitalWeight != nil {
 		return *policy.CapitalWeight
 	}

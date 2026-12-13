@@ -33,7 +33,7 @@ import (
 
 type explicitEntrySession struct {
 	process     *runtime.Process
-	runSpec     *config.RunSpec
+	runSpec     *config.Spec
 	ctx         context.Context
 	cancel      context.CancelFunc
 	storage     *orm.Storage
@@ -65,7 +65,7 @@ type explicitEntrySession struct {
 	profileStop    func()
 }
 
-func openExplicitEntrySession(args *config.CmdArgs, commands ...string) (*explicitEntrySession, *config.Snapshot, *errs.Error) {
+func openExplicitEntrySession(args *config.CmdArgs, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
 	if args == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "command arguments are required")
 	}
@@ -76,11 +76,11 @@ func openExplicitEntrySession(args *config.CmdArgs, commands ...string) (*explic
 	return openExplicitEntrySessionFromSpec(args, spec, commands...)
 }
 
-func openExplicitEntrySessionFromSpec(args *config.CmdArgs, spec *config.RunSpec, commands ...string) (*explicitEntrySession, *config.Snapshot, *errs.Error) {
+func openExplicitEntrySessionFromSpec(args *config.CmdArgs, spec *config.Spec, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
 	return openExplicitEntrySessionFromSpecContext(context.Background(), args, spec, commands...)
 }
 
-func openExplicitEntrySessionFromSpecContext(parent context.Context, args *config.CmdArgs, spec *config.RunSpec, commands ...string) (*explicitEntrySession, *config.Snapshot, *errs.Error) {
+func openExplicitEntrySessionFromSpecContext(parent context.Context, args *config.CmdArgs, spec *config.Spec, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
 	if parent == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "session context is required")
 	}
@@ -90,7 +90,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 	if args == nil || spec == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "command arguments and RunSpec are required")
 	}
-	snapshot, err := spec.RuntimeSnapshot()
+	snapshot, err := spec.ForRuntime()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -100,7 +100,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 	}
 	// Scripts (js: strategies, ScriptFilter) resolve from the shared registry
 	// in every command: backtest, optimize, dev server and live.
-	scripts, scriptErr := installScriptHost(snapshot.DataDir)
+	scripts, scriptErr := installScriptHost(snapshot.DataDir())
 	if scriptErr != nil {
 		return nil, nil, errs.New(core.ErrRunTime, scriptErr)
 	}
@@ -116,7 +116,7 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 		}
 	}()
 	ctx, cancel := context.WithCancel(parent)
-	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
 	if err != nil {
 		cancel()
 		return nil, nil, err
@@ -221,7 +221,7 @@ func (s *explicitEntrySession) syncRuntime(ctx context.Context, rt *runtime.Runt
 // its data venue) once per venue session. A venue whose adapter has no leverage brackets, or whose session is
 // not a contract session, is skipped. Offline replays and runs on a configured market snapshot use the adapter's
 // deterministic defaults; networked runs first load the rules of the account bound to the venue.
-func initLeverageBrackets(markets *exg.Markets, snapshot *config.Snapshot, mode string, netDisabled bool, logger *zap.Logger, done map[banexg.BanExchange]bool) *errs.Error {
+func initLeverageBrackets(markets *exg.Markets, snapshot *config.Spec, mode string, netDisabled bool, logger *zap.Logger, done map[banexg.BanExchange]bool) *errs.Error {
 	for _, market := range markets.List() {
 		exchange := market.PaperExchange()
 		if exchange == nil || done[exchange] {
@@ -272,7 +272,7 @@ func initLeverageBrackets(markets *exg.Markets, snapshot *config.Snapshot, mode 
 
 // hasExplicitMarketSnapshot reports whether `venues.<venue>.market_snapshot` replaces the venue's market table
 // in this run mode.
-func hasExplicitMarketSnapshot(snapshot *config.Snapshot, mode, venue string) bool {
+func hasExplicitMarketSnapshot(snapshot *config.Spec, mode, venue string) bool {
 	if mode != core.RunModeBackTest && mode != core.RunModeData {
 		return false
 	}
@@ -355,14 +355,14 @@ func (s *explicitEntrySession) close() {
 
 // newRuntime is the one composition of a runtime with markets: the session's venue sessions of the
 // configuration, the runtime, then the start-up sync (syncRuntime).
-func (s *explicitEntrySession) newRuntime(snapshot *config.Snapshot, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
+func (s *explicitEntrySession) newRuntime(snapshot *config.Spec, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
 	}
 	return s.newRuntimeContext(s.ctx, snapshot, mode, startAt)
 }
 
-func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
+func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *config.Spec, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
 	if s == nil || snapshot == nil || snapshot.View() == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
 	}
@@ -392,12 +392,12 @@ func (s *explicitEntrySession) newRuntimeContext(ctx context.Context, snapshot *
 // symbolsKey fingerprints what decides the synced instrument catalog of a back-test or data runtime: the venue
 // sessions (marketsKey), the run mode, the data directory and the rule-history policy. "" = not cacheable (live
 // runtimes refresh the instrument master).
-func symbolsKey(snapshot *config.Snapshot, mode string, netDisable bool) string {
+func symbolsKey(snapshot *config.Spec, mode string, netDisable bool) string {
 	cfg := snapshot.View()
 	if cfg == nil || (mode != core.RunModeBackTest && mode != core.RunModeData) {
 		return ""
 	}
-	return fmt.Sprintf("%s|%s|%s|%s|%v|%v", marketsKey(cfg, realAccounts(cfg.Env, mode), netDisable), mode, snapshot.DataDir,
+	return fmt.Sprintf("%s|%s|%s|%s|%v|%v", marketsKey(cfg, realAccounts(cfg.Env, mode), netDisable), mode, snapshot.DataDir(),
 		cfg.RulesBeforeFirst(), cfg.BTRulesFloorNotional, cfg.BTRulesFloorQty)
 }
 
@@ -424,18 +424,18 @@ func (s *explicitEntrySession) storeSymbols(key string, catalog *orm.Catalog) {
 
 // newStorageRuntime composes a venue-free runtime (storage, catalog and configuration only) for commands that
 // never reach a venue.
-func (s *explicitEntrySession) newStorageRuntime(snapshot *config.Snapshot, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
+func (s *explicitEntrySession) newStorageRuntime(snapshot *config.Spec, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
 	}
 	return s.newStorageRuntimeContext(s.ctx, snapshot, mode, startAt)
 }
 
-func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
+func (s *explicitEntrySession) newStorageRuntimeContext(ctx context.Context, snapshot *config.Spec, mode string, startAt int64) (*runtime.Runtime, *errs.Error) {
 	return s.composeRuntime(ctx, snapshot, mode, startAt, nil)
 }
 
-func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Snapshot, mode string, startAt int64, markets *exg.Markets, adjust ...func(*runtime.Options)) (*runtime.Runtime, *errs.Error) {
+func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *config.Spec, mode string, startAt int64, markets *exg.Markets, adjust ...func(*runtime.Options)) (*runtime.Runtime, *errs.Error) {
 	if ctx == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime context is required")
 	}
@@ -453,9 +453,9 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 	var legacy *runtime.LegacyExecutionOptions
 	if cfg.Env == core.RunEnvProd && (mode == core.RunModeLive || mode == core.RunModeOther) && markets.Len() > 0 {
 		// The legacy order sender fences every trading venue session of the markets (runtime.bindLegacyVenues).
-		leaseDir := filepath.Join(snapshot.DataDir, "execution", "leases")
+		leaseDir := filepath.Join(snapshot.DataDir(), "execution", "leases")
 		if s.runSpec != nil {
-			if path, ok := s.runSpec.Config().Execution["sender_lease_dir"].(string); ok && path != "" {
+			if path, ok := s.runSpec.View().Execution["sender_lease_dir"].(string); ok && path != "" {
 				var pathErr error
 				leaseDir, pathErr = s.runSpec.ResolvePath("execution.sender_lease_dir")
 				if pathErr != nil {
@@ -476,8 +476,8 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 		Context:         ctx,
 		Logger:          s.logger,
 		Config:          cfg,
-		DataDir:         snapshot.DataDir,
-		StrategyDir:     snapshot.StrategyDir,
+		DataDir:         snapshot.DataDir(),
+		StrategyDir:     snapshot.StrategyDir(),
 		Mode:            mode,
 		Env:             cfg.Env,
 		StartAt:         startAt,
@@ -516,7 +516,7 @@ func runExplicitBackTestContext(ctx context.Context, args *config.CmdArgs) *errs
 
 // runExplicitBackTestSpecContext replays the RunSpec with its strategy engine (a Composite when several share
 // the run).
-func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec) *errs.Error {
+func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.Spec) *errs.Error {
 	err := runBacktestEngines(ctx, &BacktestEnv{Args: args, Spec: spec})
 	if err == nil {
 		return nil
@@ -530,7 +530,7 @@ func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, s
 
 // runTimeSeriesBacktest is the time-series engine's replay: the policies run on opt.BackTest, results in the
 // output directory.
-func runTimeSeriesBacktest(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec) *errs.Error {
+func runTimeSeriesBacktest(ctx context.Context, args *config.CmdArgs, spec *config.Spec) *errs.Error {
 	sessionArgs := args
 	if args != nil {
 		copied := *args
@@ -569,20 +569,20 @@ func runTimeSeriesBacktest(ctx context.Context, args *config.CmdArgs, spec *conf
 			_ = os.RemoveAll(outPath)
 		}
 	}()
-	if args.Separate && len(cfg.RunPolicy) > 1 {
-		session.logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.RunPolicy)))
+	if args.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
+		session.logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
 		// the policies run one after another on forks of one base runtime: markets and venues are synced once
 		// and the bars of the shared pairs are read once
 		runner := session.trialRunner(1)
 		defer runner.Close()
-		for i, policy := range cfg.RunPolicy {
+		for i, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil {
 				return errs.NewMsg(core.ErrBadConfig, "nil run policy")
 			}
 			session.logger.Info("start backtest", zap.Int("id", i+1), zap.String("name", policy.Name))
-			policyCfg := cfg.Clone()
-			policyCfg.RunPolicy = []*config.RunPolicyConfig{policy.Clone()}
-			policySnapshot := config.NewSnapshotWithDirs(policyCfg, snapshot.DataDir, snapshot.StrategyDir, snapshot.Location())
+			policyCfg := cfg.CloneForRun()
+			policyCfg.Policies = []*config.RunPolicyConfig{policy.Clone()}
+			policySnapshot := config.NewSpecWithDirs(policyCfg, snapshot.DataDir(), snapshot.StrategyDir(), snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
 			policyOut, runErr := runForkedBackTest(session, runner, policySnapshot, policyOut, orderLifecycle)
 			if runErr != nil {
@@ -619,7 +619,7 @@ func writeDesensitizedBacktestConfig(outDir string, cfg *config.Config) *errs.Er
 	return nil
 }
 
-func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Snapshot, outDir, prgOut string, orderLifecycle bool) (string, *errs.Error) {
+func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Spec, outDir, prgOut string, orderLifecycle bool) (string, *errs.Error) {
 	var result string
 	err := session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
 		logger, logErr := session.configureRuntimeLogger(rt.Notifications)
@@ -654,7 +654,7 @@ func runExplicitBackTestOnce(session *explicitEntrySession, snapshot *config.Sna
 }
 
 // runForkedBackTest runs one full back-test on a fork of the runner's base runtime.
-func runForkedBackTest(session *explicitEntrySession, runner *opt.TrialRunner, snapshot *config.Snapshot, outDir string, orderLifecycle bool) (string, *errs.Error) {
+func runForkedBackTest(session *explicitEntrySession, runner *opt.TrialRunner, snapshot *config.Spec, outDir string, orderLifecycle bool) (string, *errs.Error) {
 	b, cleanup, err := runner.Backtest(snapshot, opt.BacktestOptions{Mode: opt.ModeFull, OutDir: outDir})
 	if err != nil {
 		return "", err
@@ -684,11 +684,11 @@ func unsupportedLiveEnvMessage(env string) string { return config.UnsupportedLiv
 // rejectUnsupportedLiveEnv refuses, at startup, the live environments only the removed legacy order stack
 // served: anything but prod and dry_run (testnet). Market types are not refused here: every instrument is
 // accepted or refused on its own when its account registers it (accountUnits).
-func rejectUnsupportedLiveEnv(spec *config.RunSpec) *errs.Error {
-	if spec == nil || spec.Config() == nil {
+func rejectUnsupportedLiveEnv(spec *config.Spec) *errs.Error {
+	if spec == nil || spec.View() == nil {
 		return nil
 	}
-	if err := config.ValidateLiveEnv(spec.Config().Root.Env); err != nil {
+	if err := config.ValidateLiveEnv(spec.View().Env); err != nil {
 		return errs.NewMsg(core.ErrBadConfig, "%s", err.Error())
 	}
 	return nil
@@ -714,10 +714,10 @@ func runExplicitDownData(args *config.CmdArgs) *errs.Error {
 }
 
 // downloadRunPairs downloads the klines of the run's pairs and timeframes from the data venue of each pair.
-func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Snapshot, logger *zap.Logger) *errs.Error {
+func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Spec, logger *zap.Logger) *errs.Error {
 	cfg := snapshot.View()
 	pairs, err := goods.RefreshPairList(&goods.FilterContext{
-		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSnapshot(cfg, snapshot.DataDir)},
+		Env: &rtenv.Env{Core: rt.Core, Clock: rt.Clock, Symbols: rt.Symbols, Storage: rt.Storage, Markets: rt.Markets, Config: config.WrapSpec(cfg, snapshot.DataDir())},
 
 		ShowLog: true,
 	}, rt.Clock.TimeMS())
@@ -757,7 +757,7 @@ func downloadRunPairs(rt *runtime.Runtime, snapshot *config.Snapshot, logger *za
 // openTrialBase opens the base runtime of a trial run: the markets of the snapshot are synced once, and every
 // trial forks it (opt.TrialRunner), so process resources stay shared while each trial owns its strategy, order,
 // wallet and clock state.
-func (s *explicitEntrySession) openTrialBase(snapshot *config.Snapshot) (*biz.RuntimeDeps, func(), *errs.Error) {
+func (s *explicitEntrySession) openTrialBase(snapshot *config.Spec) (*biz.RuntimeDeps, func(), *errs.Error) {
 	if snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "backtest time range is required")
 	}
@@ -789,7 +789,7 @@ func runExplicitSimulation(args *config.CmdArgs) *errs.Error {
 	return runExplicitOptimization(&input, opt.RunSimBT)
 }
 
-func runExplicitOptimization(args *config.CmdArgs, run func(*config.CmdArgs, *config.Snapshot, *opt.TrialRunner) *errs.Error) *errs.Error {
+func runExplicitOptimization(args *config.CmdArgs, run func(*config.CmdArgs, *config.Spec, *opt.TrialRunner) *errs.Error) *errs.Error {
 	session, snapshot, err := openExplicitEntrySession(args)
 	if err != nil {
 		return err

@@ -99,7 +99,7 @@ func (s *fakeSpiderStorage) Prepare(context.Context, *data.RuntimeDeps) *errs.Er
 
 func testSpiderDeps() *data.RuntimeDeps {
 	return &data.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshot(&config.Config{}), Symbols: orm.NewCatalog(), Storage: orm.NewStorage(nil, true, "spider:test")},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpec(&config.Config{}), Symbols: orm.NewCatalog(), Storage: orm.NewStorage(nil, true, "spider:test")},
 	}
 }
 

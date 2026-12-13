@@ -1,9 +1,10 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -86,7 +87,7 @@ func TestOrderFillRequiresAccountLedger(t *testing.T) {
 	state.SetMode(core.ModeBacktest)
 	mgr := &SimBroker{entryGate: entryGate{Account: "default"}, callBack: func(*ormo.InOutOrder, bool) {}, zeroAmts: map[string]int{}}
 	mgr.bindRuntimeDeps(&RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{}), Markets: exg.MarketsOf(orderExchange)},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{}), Markets: exg.MarketsOf(orderExchange)},
 	})
 	od := &ormo.InOutOrder{
 		IOrder: &ormo.IOrder{ID: 1, Sid: 1, Symbol: "FEE/USDT", Timeframe: "1m"},

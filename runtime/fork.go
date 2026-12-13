@@ -79,8 +79,8 @@ func (r *Runtime) Fork(opts ForkOptions) (*Runtime, error) {
 	child.ID = ""
 	child.Markets = r.Markets
 	child.Storage = r.Storage
-	child.DataDir = r.Config.DataDir
-	child.StrategyDir = r.Config.StrategyDir
+	child.DataDir = r.Config.DataDir()
+	child.StrategyDir = r.Config.StrategyDir()
 	child.DisplayLocation = r.Config.Location()
 	child.Scheduler = nil
 	child.SchedulerBorrowed = false

@@ -346,7 +346,7 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 	}}
 	exchange := &klineEntryExchange{liveEntryExchange: liveEntryExchange{trades: make(chan *banexg.MyTrade)}}
 	cfg := &config.Config{Markets: config.SingleMarket("crypto", "entrytest", "linear"), SpiderAddr: spider.Addr().String()}
-	snapshot := config.NewSnapshotWithDirs(cfg, dir, "", nil)
+	snapshot := config.NewSpecWithDirs(cfg, dir, "", nil)
 	sessionCtx, sessionCancel := context.WithCancel(context.Background())
 	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionCtx, cancel: sessionCancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}, storage: storage}
 	defer session.close()

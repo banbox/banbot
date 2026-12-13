@@ -20,13 +20,13 @@ import (
 	"github.com/banbox/banexg"
 )
 
-func storageEntrySpec(t *testing.T, pit string, pageBytes ...int64) *config.RunSpec {
+func storageEntrySpec(t *testing.T, pit string, pageBytes ...int64) *config.Spec {
 	t.Helper()
 	body := "config_version: 2\ntime_start: '20240101'\ntime_end: '20240102'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['A/USDT:USDT', 'B/USDT:USDT']\nbase_currency: USDT\nexecution: {funding_policy: explicit-zero}\ndata: {pit_policy: " + pit + ", page_rows: 2, prefetch_rows: 10, max_records: 30}\nrun_policy:\n  - name: momentum-vol\n    engine: factor\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n"
 	if len(pageBytes) > 0 {
 		body = strings.Replace(body, "max_records: 30}", "max_records: 30, page_bytes: "+strconv.FormatInt(pageBytes[0], 10)+"}", 1)
 	}
-	spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestStorageEntryPageByteBudgetReachesInjectedQueryAndReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, snapshotErr := spec.RuntimeSnapshot()
+	snapshot, snapshotErr := spec.ForRuntime()
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}
@@ -120,7 +120,7 @@ func TestStorageEntryAssemblyPagesTypedRowsAndExtendsActualTSNeeds(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, snapshotErr := spec.RuntimeSnapshot()
+	snapshot, snapshotErr := spec.ForRuntime()
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}

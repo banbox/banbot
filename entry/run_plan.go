@@ -115,12 +115,12 @@ func (e *PlanError) Error() string { return e.Msg }
 
 // NewRunPlan derives the plan of a command from a RunSpec. It applies the run-plan rules shared with the Web
 // preflight (config.ValidateLiveEnv and config.ValidateLiveTopology) and never touches storage or venues.
-func NewRunPlan(spec *config.RunSpec, command Command) (RunPlan, error) {
-	if spec == nil || spec.Config() == nil {
+func NewRunPlan(spec *config.Spec, command Command) (RunPlan, error) {
+	if spec == nil || spec.View() == nil {
 		return RunPlan{}, &PlanError{"run plan requires a RunSpec"}
 	}
-	u := spec.Config()
-	plan := RunPlan{Command: command, Env: u.Root.Env, Engines: spec.Engines()}
+	u := spec.View()
+	plan := RunPlan{Command: command, Env: u.Env, Engines: spec.Engines()}
 	switch command {
 	case CommandBacktest:
 		plan.Profile, plan.Services = ProfileBacktest, Services{Profiles: true}
@@ -138,10 +138,10 @@ func NewRunPlan(spec *config.RunSpec, command Command) (RunPlan, error) {
 	return plan, nil
 }
 
-func planTrade(spec *config.RunSpec, plan RunPlan) (RunPlan, error) {
-	u := spec.Config()
+func planTrade(spec *config.Spec, plan RunPlan) (RunPlan, error) {
+	u := spec.View()
 	plan.Profile = ProfileLive
-	if err := config.ValidateLiveEnv(u.Root.Env); err != nil {
+	if err := config.ValidateLiveEnv(u.Env); err != nil {
 		return RunPlan{}, err
 	}
 	engine, err := engineForSpec(spec)
@@ -163,7 +163,7 @@ func planTrade(spec *config.RunSpec, plan RunPlan) (RunPlan, error) {
 	if err != nil {
 		return RunPlan{}, err
 	}
-	if err := config.ValidateLiveTopology(u.Root.Env, hub); err != nil {
+	if err := config.ValidateLiveTopology(u.Env, hub); err != nil {
 		return RunPlan{}, err
 	}
 	plan.Topology = TopologyEmbedded
@@ -175,9 +175,9 @@ func planTrade(spec *config.RunSpec, plan RunPlan) (RunPlan, error) {
 }
 
 // planAccounts lists, sorted, the accounts the run policies trade on.
-func planAccounts(u *config.UnifiedConfig) ([]string, error) {
+func planAccounts(u *config.Config) ([]string, error) {
 	var accounts []string
-	for _, policy := range u.RunPolicy {
+	for _, policy := range u.Policies {
 		names, err := u.PolicyAccounts(policy)
 		if err != nil {
 			return nil, err
@@ -189,10 +189,10 @@ func planAccounts(u *config.UnifiedConfig) ([]string, error) {
 }
 
 // planVenues lists, sorted, the broker venues the plan's accounts declare.
-func planVenues(u *config.UnifiedConfig, accounts []string) []string {
+func planVenues(u *config.Config, accounts []string) []string {
 	var venues []string
 	for _, name := range accounts {
-		if account := u.Root.Accounts[name]; account != nil && account.Venue != "" {
+		if account := u.Accounts[name]; account != nil && account.Venue != "" {
 			venues = append(venues, account.Venue)
 		}
 	}
@@ -202,7 +202,7 @@ func planVenues(u *config.UnifiedConfig, accounts []string) []string {
 
 // liveProviderTopology reports whether the accounts trade through the Hub. name is an explicit provider
 // ("" = each account's execution.live_provider). Hub and embedded providers cannot mix in one robot.
-func liveProviderTopology(u *config.UnifiedConfig, accounts []string, name string) (bool, error) {
+func liveProviderTopology(u *config.Config, accounts []string, name string) (bool, error) {
 	if name != "" {
 		return name == "banexg" || name == "hub", nil
 	}

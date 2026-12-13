@@ -165,7 +165,7 @@ func TestHubEditRefusedByOwnerIsDroppedNotFatal(t *testing.T) {
 func TestHubStopEntryKeepsNoLimitAndLeverageRejected(t *testing.T) {
 	f := newHubTSFixture(t, nil)
 	deps := f.rt.BizDeps()
-	deps.Config = config.NewSnapshot(&config.Config{OrderType: "limit"})
+	deps.Config = config.NewSpec(&config.Config{OrderType: "limit"})
 	f.manager.CleanUp()
 	manager, err := biz.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
@@ -189,7 +189,7 @@ func TestHubStopEntryKeepsNoLimitAndLeverageRejected(t *testing.T) {
 // An entry that passes admission but is then refused (here: below the tradable
 // minimum) must not consume the strategy's simultaneous-open slot of the bar.
 func TestHubAdmissionRejectedEntryKeepsStrategySlot(t *testing.T) {
-	r := newHubAdmissionRig(t, &config.Config{RunPolicy: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 2}}})
+	r := newHubAdmissionRig(t, &config.Config{Policies: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 2}}})
 	if !r.enter(t, "1m", "first") {
 		t.Fatal("first entry refused")
 	}
@@ -209,7 +209,7 @@ func TestHubAdmissionRejectedEntryKeepsStrategySlot(t *testing.T) {
 // Limits saved in the journal must not brick entries after a config change:
 // the Hub adopts the configured account and policy limits.
 func TestHubAdmissionConfigChangeIsAdopted(t *testing.T) {
-	r := newHubAdmissionRig(t, &config.Config{MaxSimulOpen: 1, RunPolicy: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 1}}})
+	r := newHubAdmissionRig(t, &config.Config{MaxSimulOpen: 1, Policies: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 1}}})
 	if !r.enter(t, "1m", "first") {
 		t.Fatal("first entry refused")
 	}
@@ -220,7 +220,7 @@ func TestHubAdmissionConfigChangeIsAdopted(t *testing.T) {
 		t.Fatal(e)
 	}
 	deps := r.f.rt.BizDeps()
-	deps.Config = config.NewSnapshot(&config.Config{MaxSimulOpen: 3, RunPolicy: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 3}}})
+	deps.Config = config.NewSpec(&config.Config{MaxSimulOpen: 3, Policies: []*config.RunPolicyConfig{{Name: "legacy", MaxSimulOpen: 3}}})
 	restarted, err := biz.NewHubOrderMgr(deps, r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)

@@ -214,7 +214,7 @@ func startAPIServer(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps
 	if deps.Core != nil {
 		sysLang = sysx.GetSystemLanguage()
 	}
-	err_ = ui.ServeStaticAt(app, deps.Config.DataDir, sysLang)
+	err_ = ui.ServeStaticAt(app, deps.Config.DataDir(), sysLang)
 	if err_ != nil {
 		handlers.approvals.Close()
 		if hub != nil {

@@ -26,7 +26,7 @@ func TestDashboardSeriesAliasesAuthenticateAccountsAndUseRuntimeCatalog(t *testi
 	}
 	for _, source := range []string{"first_metric", "second_metric"} {
 		deps := testHandlerDeps(t)
-		deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{{Username: "reader", AccRoles: map[string]string{"acc": "reader"}}}}})
+		deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{{Username: "reader", AccRoles: map[string]string{"acc": "reader"}}}}})
 		deps.Symbols = orm.NewCatalogForVenue("runtime-api")
 		deps.Storage = orm.NewStorage(nil, false, source)
 		bindTestMarket(deps, &apiExchangeStub{}, "acc")

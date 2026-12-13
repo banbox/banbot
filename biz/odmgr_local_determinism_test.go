@@ -1,11 +1,12 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -272,7 +273,7 @@ func deterministicAdmission(t testing.TB, costs map[int64]float64) (admit func(i
 	}
 	wallets := newVenueBalances("admission")
 	wallets.bindRuntimeDeps(&RuntimeDeps{
-		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSpec(&config.Config{BaseCurrency: "USDT"})},
 	})
 	wallets.SetWallets(map[string]float64{"USDT": 100})
 	ledger := wallets.Ledger()
@@ -311,7 +312,7 @@ func deterministicLocalMgr(t testing.TB, exchange banexg.BanExchange, prices *ma
 	// the simulated account: a base currency and a catalog holding the fixture instrument
 	cfg := testCfg
 	cfg.BaseCurrency = "USDT"
-	deps.Config = config.NewSnapshot(&cfg)
+	deps.Config = config.NewSpec(&cfg)
 	deps.Symbols = orm.NewCatalogForVenue("binance")
 	if err := deps.Symbols.CacheChecked(deterministicInstrument()); err != nil {
 		t.Fatal(err)

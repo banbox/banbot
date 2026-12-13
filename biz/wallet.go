@@ -2,7 +2,6 @@ package biz
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"math"
 	"slices"
@@ -10,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/marketstate"
@@ -71,7 +72,7 @@ type VenueBalances struct {
 	runtimeTrading  *TradingState
 	runtimeClock    *btime.ClockState
 	runtimePrices   *marketstate.PriceState
-	runtimeConfig   *config.Snapshot
+	runtimeConfig   *config.Spec
 	runtimeAccounts *rtenv.AccountBook
 	runtimeBacktest bool
 	// itemsVer is the ledger version Items was derived from.
@@ -731,23 +732,21 @@ func (w *VenueBalances) TryUpdateStakePctAmt() {
 	// Round to the nearest tenth place
 	// 四舍五入到十位
 	pctAmt := math.Round(legalValue*cfg.StakePct/1000) * 10
-	w.runtimeAccounts.Lock()
-	defer w.runtimeAccounts.Unlock()
-	acc := w.runtimeAccounts.Get(w.Account)
-	if acc == nil {
-		return
-	}
-	if acc.StakePctAmt == 0 {
-		w.runtimeCore.Log().Debug("set runtime StakePctAmt by stake_pct", zap.Float64("totalLegal", rawLegal),
-			zap.Float64("amount", pctAmt))
-		acc.StakePctAmt = pctAmt
-	} else if math.Abs(pctAmt/acc.StakePctAmt-1) >= 0.2 {
-		// Update only if total assets change by more than 20%
-		// 总资产变化超过20%才更新
-		w.runtimeCore.Log().Debug("runtime stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(w.nowMS())),
-			zap.Float64("old", acc.StakePctAmt), zap.Float64("new", pctAmt))
-		acc.StakePctAmt = pctAmt
-	}
+	w.runtimeAccounts.UpdateStakePctAmt(w.Account, func(current float64) float64 {
+		if current == 0 {
+			w.runtimeCore.Log().Debug("set runtime StakePctAmt by stake_pct", zap.Float64("totalLegal", rawLegal),
+				zap.Float64("amount", pctAmt))
+			return pctAmt
+		}
+		if math.Abs(pctAmt/current-1) >= 0.2 {
+			// Update only if total assets change by more than 20%
+			// 总资产变化超过20%才更新
+			w.runtimeCore.Log().Debug("runtime stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(w.nowMS())),
+				zap.Float64("old", current), zap.Float64("new", pctAmt))
+			return pctAmt
+		}
+		return current
+	})
 }
 
 func UpdateWalletByBalances(wallets *VenueBalances, item *banexg.Balances) {

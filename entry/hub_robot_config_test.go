@@ -36,7 +36,7 @@ func TestRobotPublicBindingHasNoPrivateExecutionAndPreservesFields(t *testing.T)
 		t.Fatal(err)
 	}
 	unit = unit.Plain() // a declaration read from YAML carries explicit units and no rule set
-	snapshot := config.NewSnapshotWithDirs(&config.Config{Env: "dry_run", Markets: config.SingleMarket("crypto", "fixture", "linear"), Venues: map[string]map[string]any{"private": {"secret": "must-not-leak"}}, Accounts: map[string]*config.AccountConfig{"a": {}}}, t.TempDir(), "")
+	snapshot := config.NewSpecWithDirs(&config.Config{Env: "dry_run", Markets: config.SingleMarket("crypto", "fixture", "linear"), Venues: map[string]map[string]any{"private": {"secret": "must-not-leak"}}, Accounts: map[string]*config.AccountConfig{"a": {}}}, t.TempDir(), "")
 	public, err := robotPublicSnapshot(snapshot)
 	if err != nil {
 		t.Fatal(err)
@@ -81,10 +81,10 @@ func TestFactorDefaultHubSelectorProdAndDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := spec.Config()
+	u := spec.View().Clone()
 	configs := []runner.Config{{AccountID: "default"}, {AccountID: "second"}}
 	for _, env := range []string{"prod", "dry_run"} {
-		u.Root.Env = env
+		u.Env = env
 		for _, provider := range []string{"", "banexg", "hub"} {
 			u.Execution["live_provider"] = provider
 			hub, err := factorLiveUsesHub(u, configs, "")

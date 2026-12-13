@@ -108,7 +108,7 @@ func TestWatchOhlcv(t *testing.T) {
 }
 
 // initApp loads the configuration of an integration test, creates its markets and opens its storage.
-func initApp() (*config.Snapshot, *exg.Markets, *orm.Storage, *errs.Error) {
+func initApp() (*config.Spec, *exg.Markets, *orm.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	errs.PrintErr = textx.PrintErr
@@ -118,7 +118,7 @@ func initApp() (*config.Snapshot, *exg.Markets, *orm.Storage, *errs.Error) {
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
 		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
 	}
-	snapshot, err := config.LoadRuntimeSnapshot(&args)
+	snapshot, err := config.LoadRuntimeSpec(&args)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -128,7 +128,7 @@ func initApp() (*config.Snapshot, *exg.Markets, *orm.Storage, *errs.Error) {
 		return nil, nil, nil, err
 	}
 	cfg := snapshot.View()
-	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	storage, err := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
 	if err != nil {
 		markets.Close()
 		return nil, nil, nil, err

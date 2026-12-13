@@ -1,9 +1,10 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -96,7 +97,7 @@ func TestLocalOrderMgrIntrabarHelpersUseRuntimeMode(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			state := core.NewStateWith(core.WithMode(core.ModeBy(test.backtest, false)))
-			runtimeConfig := config.NewSnapshot(&config.Config{
+			runtimeConfig := config.NewSpec(&config.Config{
 				BTLegacyIntrabar: test.legacy,
 				Accounts:         map[string]*config.AccountConfig{config.DefAcc: {}},
 			})

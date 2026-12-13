@@ -1182,7 +1182,7 @@ func initSeriesSourceTestApp(t *testing.T, cfgPath string) *orm.Storage {
 	var args config.CmdArgs
 	args.NoDefault = true
 	args.Configs = []string{cfgPath}
-	snapshot, err := config.LoadRuntimeSnapshot(&args)
+	snapshot, err := config.LoadRuntimeSpec(&args)
 	if err != nil {
 		t.Fatalf("LoadRuntimeSnapshot failed: %v", err)
 	}
@@ -1193,7 +1193,7 @@ func initSeriesSourceTestApp(t *testing.T, cfgPath string) *orm.Storage {
 	t.Cleanup(markets.Close)
 	cfg := snapshot.View()
 	ctx := context.Background()
-	storage, openErr := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir)
+	storage, openErr := orm.OpenStorage(ctx, cfg.Database, snapshot.DataDir())
 	if openErr != nil {
 		t.Fatalf("OpenStorage failed: %v", openErr)
 	}

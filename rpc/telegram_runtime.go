@@ -53,7 +53,7 @@ func (t *Telegram) readLangFile(name string) (string, error) {
 	if s == nil {
 		return "", errNoSession
 	}
-	return config.ReadLangFileFrom(s.dataDir, s.config.ShowLangCode, name)
+	return readLangFileFrom(s.dataDir, s.config.ShowLangCode, name)
 }
 
 func (t *Telegram) nowMS() int64 {

@@ -1075,7 +1075,7 @@ type ExgOrderSet struct {
 // without a broker yields the typed not-supported error); exgName and market
 // default to that venue's identity and must match it when given.
 func NewExgOrderSet(deps *RuntimeDeps, account, exgName, market string) (*ExgOrderSet, *errs.Error) {
-	if deps.Config == nil || deps.Config.DataDir == "" || deps.Markets.Len() == 0 || deps.Core == nil {
+	if deps.Config == nil || deps.Config.DataDir() == "" || deps.Markets.Len() == 0 || deps.Core == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime config, markets, and core are required")
 	}
 	if deps.AccountConfigs()[account] == nil {
@@ -1108,7 +1108,7 @@ func NewExgOrderSet(deps *RuntimeDeps, account, exgName, market string) (*ExgOrd
 	if err := validateOrderCacheSegment("API key prefix", apiKey); err != nil {
 		return nil, err
 	}
-	orderDir := filepath.Join(deps.Config.DataDir, "exgOrders")
+	orderDir := filepath.Join(deps.Config.DataDir(), "exgOrders")
 	if err := fsx.EnsureDir(orderDir, 0755); err != nil {
 		return nil, errs.New(errs.CodeIOWriteFail, err)
 	}

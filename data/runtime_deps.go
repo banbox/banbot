@@ -427,7 +427,7 @@ func (d *RuntimeDeps) Context() context.Context {
 
 func (d *RuntimeDeps) DataDirPath() string {
 	if d != nil && d.Config != nil {
-		return d.Config.DataDir
+		return d.Config.DataDir()
 	}
 	return ""
 }

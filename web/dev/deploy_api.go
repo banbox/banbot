@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"slices"
+
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
@@ -17,7 +18,7 @@ import (
 
 // deployDeps connects the paper deployment service to this server's data directory, the paper check of the
 // binary that embeds the server and the research sources of the dev workspace.
-func (s *DevServer) initDeployment(base *config.RunSpec, inspect func(context.Context, *config.RunSpec, string) []deploy.Check) {
+func (s *DevServer) initDeployment(base *config.Spec, inspect func(context.Context, *config.Spec, string) []deploy.Check) {
 	s.deployment.Base, s.deployment.Inspect = base, inspect
 	s.deployment.DataDir, s.deployment.StrategyDir = s.DataDir, s.StrategyDir
 	s.deployment.Research = s.deployResearchInput
@@ -53,7 +54,7 @@ func fiberToolError(err error) error {
 
 // deployResearchInput loads the research configuration of a completed backtest or a successful optimization
 // trial; deploy.Paper calls it for the non-strategy sources.
-func (s *DevServer) deployResearchInput(ctx context.Context, request deploy.Request) (*config.UnifiedConfig, error) {
+func (s *DevServer) deployResearchInput(ctx context.Context, request deploy.Request) (*config.Config, error) {
 	var raw string
 	switch request.Source {
 	case "backtest":
@@ -101,9 +102,9 @@ func (s *DevServer) deployResearchInput(ctx context.Context, request deploy.Requ
 	if len(raw) == 0 || len(raw) > report.SnapshotLimit {
 		return nil, fmt.Errorf("invalid source snapshot size")
 	}
-	spec, err := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, ConfigData: raw, DataDir: s.DataDir()}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, ConfigData: raw, DataDir: s.DataDir()}, false)
 	if err != nil {
 		return nil, err
 	}
-	return spec.Config(), nil
+	return spec.View(), nil
 }

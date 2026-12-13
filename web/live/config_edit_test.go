@@ -35,7 +35,7 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 		},
 		Database: &config.DatabaseConfig{Url: "must-not-leak"},
 	}
-	deps.Config = config.NewSnapshotWithDirs(cfg, dir, "")
+	deps.Config = config.NewSpecWithDirs(cfg, dir, "")
 	h := newAPIHandlers(deps)
 	path := h.configEditPath(cfg, "acc")
 	app := fiber.New()
@@ -141,13 +141,13 @@ func TestConfigEditPreviewAndCommit(t *testing.T) {
 	if err := os.WriteFile(basePath, []byte(base), 0600); err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{
+	spec, loadErr := config.LoadSpec(&config.CmdArgs{
 		DataDir: dir, Configs: []string{"@" + filepath.Base(path)},
 	}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	if spec.Location().String() != "Asia/Shanghai" || spec.Config().Root.ShowLangCode != "en-US" ||
+	if spec.Location().String() != "Asia/Shanghai" || spec.View().ShowLangCode != "en-US" ||
 		h.deps.Config.Location().String() != "UTC" || h.configView().ShowLangCode != "zh-CN" {
 		t.Fatal("overlay must load at restart and preserve the running snapshot")
 	}

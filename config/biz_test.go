@@ -22,7 +22,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.StakeAmount != 200 || len(cfg.RunPolicy) != 1 {
+	if cfg.StakeAmount != 200 || len(cfg.Policies) != 1 {
 		t.Fatal("ordinary loading lost overlay values")
 	}
 	if len(configBackups(t, path)) != 0 {
@@ -173,15 +173,15 @@ func TestRunPolicyToYamlRoundTrip(t *testing.T) {
 		t.Fatalf("runtime fields leaked into policy YAML:\n%s", text)
 	}
 	var wrapper struct {
-		RunPolicy []*RunPolicyConfig `yaml:"run_policy"`
+		Policies []*RunPolicyConfig `yaml:"run_policy"`
 	}
 	if err := yaml.Unmarshal([]byte("run_policy:\n"+text), &wrapper); err != nil {
 		t.Fatal(err)
 	}
-	if len(wrapper.RunPolicy) != 1 {
-		t.Fatalf("round trip policy count = %d", len(wrapper.RunPolicy))
+	if len(wrapper.Policies) != 1 {
+		t.Fatalf("round trip policy count = %d", len(wrapper.Policies))
 	}
-	got := wrapper.RunPolicy[0]
+	got := wrapper.Policies[0]
 	got.Index, got.Score = want.Index, want.Score
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("policy YAML lost fields:\n got: %#v\nwant: %#v\nYAML:\n%s", got, want, text)
@@ -391,24 +391,19 @@ func TestAccountSecretUsesExplicitVenueAndEnvironment(t *testing.T) {
 
 func TestRuntimeAccountUpdatesDoNotRaceWithConfigDump(t *testing.T) {
 	runtimeAccount := &AccountConfig{
-		StakePctAmt: 42,
 		RPCChannels: []map[string]interface{}{{"options": map[string]interface{}{"format": "compact"}}},
 		APIServer:   &AccPwdRole{Pwd: "password", Role: "admin"},
 		Venue:       "binance",
 		Prod:        &ApiSecretConfig{APIKey: "key", APISecret: "secret"},
 		Test:        &ApiSecretConfig{APIKey: "test-key", APISecret: "test-secret"},
 	}
-	runtimeAccounts := map[string]*AccountConfig{"primary": runtimeAccount}
-	snapshot := &Config{Accounts: cloneAccountConfigs(runtimeAccounts)}
+	snapshot := &Config{Accounts: map[string]*AccountConfig{"primary": runtimeAccount.Clone()}}
 
 	snapshotAccount := snapshot.Accounts["primary"]
 	if snapshotAccount == runtimeAccount || snapshotAccount.APIServer == runtimeAccount.APIServer ||
 		snapshotAccount.Prod == runtimeAccount.Prod || snapshotAccount.Test == runtimeAccount.Test ||
 		!reflect.DeepEqual(snapshotAccount.Prod, runtimeAccount.Prod) || !reflect.DeepEqual(snapshotAccount.Test, runtimeAccount.Test) {
 		t.Fatal("config snapshot shares account secrets with runtime state")
-	}
-	if snapshotAccount.StakePctAmt != 0 {
-		t.Fatalf("legacy config snapshot retained runtime StakePctAmt: %v", snapshotAccount.StakePctAmt)
 	}
 	snapshotAccount.RPCChannels[0]["options"].(map[string]interface{})["format"] = "verbose"
 	if runtimeAccount.RPCChannels[0]["options"].(map[string]interface{})["format"] != "compact" {
@@ -426,7 +421,6 @@ func TestRuntimeAccountUpdatesDoNotRaceWithConfigDump(t *testing.T) {
 				return
 			default:
 				runtimeAccount.NoTrade = !runtimeAccount.NoTrade
-				runtimeAccount.StakePctAmt++
 			}
 		}
 	}()
@@ -437,23 +431,6 @@ func TestRuntimeAccountUpdatesDoNotRaceWithConfigDump(t *testing.T) {
 	}
 	close(done)
 	wg.Wait()
-}
-
-func TestGetLangMsgByDeterministicFallback(t *testing.T) {
-	old := langMsgs
-	defer func() { langMsgs = old }()
-	langMsgs = map[string]map[string]string{
-		"c1": {"ja-JP": "ja", "de-DE": "de", "zh-CN": "zh"},
-		"c2": {"ja-JP": "ja", "de-DE": "de"},
-	}
-	for i := 0; i < 50; i++ {
-		if got := GetLangMsgBy("fr-FR", "c1", ""); got != "zh" {
-			t.Fatalf("c1 got %q", got)
-		}
-		if got := GetLangMsgBy("fr-FR", "c2", ""); got != "de" {
-			t.Fatalf("c2 got %q", got)
-		}
-	}
 }
 
 func TestParseYmlConfigBTGapGuard(t *testing.T) {
@@ -473,13 +450,6 @@ func TestParseYmlConfigBTSlippage(t *testing.T) {
 	cfg, err := ParseYmlConfig([]byte("bt_slippage_bps: 5\n"), "")
 	if err != nil || cfg.BTSlippageBps != 5 || cfg.Clone().BTSlippageBps != 5 {
 		t.Fatalf("bt_slippage_bps: %v %v", cfg, err)
-	}
-}
-
-func TestWarnUnknownBtKeys(t *testing.T) {
-	got := warnUnknownBtKeys([]byte("bt_slippage_bps: 5\nbt_gap_bars: 3\nbt_future_knob: 1\nbt_other: 2\nname: x\n"), "t.yml")
-	if len(got) != 2 || got[0] != "bt_future_knob" || got[1] != "bt_other" {
-		t.Fatalf("unknown bt keys: %v", got)
 	}
 }
 

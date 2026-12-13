@@ -14,7 +14,7 @@ Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.
 | [goods](goods.md) | Symbol filters and refresh |
 | [exg](exg.md) | Markets and venue sessions (Markets/MarketCtx/Venue), unified banexg interfaces |
 | [btime](btime.md) | Simulation/live clocks and time conversion |
-| [config](config.md) | YAML, RunSpec, snapshots and path resolution |
+| [config](config.md) | YAML, Spec, snapshots and path resolution |
 | [runtime](runtime.md) | Process/Runtime lifecycle and dependency injection |
 | [core](core.md) | Run state, constants and parameter types |
 | [marketstate](marketstate.md) | Sid-keyed market prices, crawler progress and schedulers |

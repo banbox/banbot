@@ -93,7 +93,7 @@ func (r *Runtime) bindLiveHooks(jobs []*strat.StratJob) {
 	// is inert unless strat_perf.enable is set and the file exists.
 	deps := r.BizDeps()
 	if cfg := deps.ConfigView(); cfg != nil && deps.Config != nil {
-		config.LoadPerfsWithCoreState(deps.Config.DataDir, deps.Core, cfg.StratPerf)
+		config.LoadPerfsWithCoreState(deps.Config.DataDir(), deps.Core, cfg.StratPerf)
 	}
 	h := r.liveHooks()
 	h.mu.Lock()

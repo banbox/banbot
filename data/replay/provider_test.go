@@ -199,7 +199,7 @@ func TestRunHistFeedersWithRuntimeDepsRejectsNilDeps(t *testing.T) {
 // same-bar symbols with the configured seed, other modes keep symbol order.
 func barOrderTestDeps(backtest bool, seed uint64) *data.RuntimeDeps {
 	return &data.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(backtest, false))), Config: config.NewSnapshotWithDirs(&config.Config{BTBarOrderSeed: seed}, "", "")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBy(backtest, false))), Config: config.NewSpecWithDirs(&config.Config{BTBarOrderSeed: seed}, "", "")},
 	}
 }
 

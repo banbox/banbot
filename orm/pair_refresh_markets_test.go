@@ -2,11 +2,12 @@ package orm_test
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -37,7 +38,9 @@ type venueProducer struct {
 	calls []string
 }
 
-func (p *venueProducer) Apply(_ *goods.FilterContext, pairs []string, _ int64) ([]string, *errs.Error) { return pairs, nil }
+func (p *venueProducer) Apply(_ *goods.FilterContext, pairs []string, _ int64) ([]string, *errs.Error) {
+	return pairs, nil
+}
 
 func (p *venueProducer) Produce(deps *goods.FilterContext, _ int64) (*goods.Production, *errs.Error) {
 	if deps.Market == nil || deps.Exchange == nil {
@@ -106,7 +109,7 @@ func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 			},
 			// written the way a user does: short names, in no market order
 			Pairs: []string{"NVDA", "ETH", "AAPL"},
-			RunPolicy: []*config.RunPolicyConfig{
+			Policies: []*config.RunPolicyConfig{
 				{Name: "perps", Markets: []string{"crypto"}, Pairs: []string{"BTC"}},
 				// "BTC" in the stock market is the share the data vendor lists under that code
 				{Name: "shares", Markets: []string{"us_stock"}, Pairs: []string{"BTC"}},
@@ -120,15 +123,15 @@ func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 		if want := []string{"NVDA", "ETH/USDT:USDT", "AAPL"}; !slices.Equal(cfg.Pairs, want) {
 			t.Fatalf("resolved pairs = %v, want %v", cfg.Pairs, want)
 		}
-		if cfg.RunPolicy[0].Pairs[0] != "BTC/USDT:USDT" || cfg.RunPolicy[1].Pairs[0] != "BTC" {
-			t.Fatalf("policy pairs = %v / %v, want each resolved in its own market", cfg.RunPolicy[0].Pairs, cfg.RunPolicy[1].Pairs)
+		if cfg.Policies[0].Pairs[0] != "BTC/USDT:USDT" || cfg.Policies[1].Pairs[0] != "BTC" {
+			t.Fatalf("policy pairs = %v / %v, want each resolved in its own market", cfg.Policies[0].Pairs, cfg.Policies[1].Pairs)
 		}
 
 		coreState := core.NewStateWith(core.WithMode(core.ModeData))
 		coreState.SetPairBanUntil(9999, 1) // a ban of an instrument that is not selected
 		binanceLoads, feedLoads, brokerLoads := binance.Loads(), feed.Loads(), broker.Loads()
 		deps := &goods.FilterContext{
-			Env: &rtenv.Env{Core: coreState, Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: coreState, Symbols: catalog, Markets: markets, Config: config.WrapSpec(cfg, "")},
 		}
 		pairs, err := goods.RefreshPairList(deps, 1000)
 		if err != nil {
@@ -170,13 +173,13 @@ func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 		}
 
 		// every market decides for itself: crypto has no pair and no universe, which is an error
-		cfg.Pairs, cfg.RunPolicy = []string{"AAPL"}, nil
+		cfg.Pairs, cfg.Policies = []string{"AAPL"}, nil
 		_, err = goods.RefreshPairList(deps, 2000)
 		if err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Short(), "market crypto has no pairs or universe") {
 			t.Fatalf("a market without pairs or universe = %v", err)
 		}
 		// a policy that runs on the stock market only needs nothing from crypto
-		cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "shares", Markets: []string{"us_stock"}}}
+		cfg.Policies = []*config.RunPolicyConfig{{Name: "shares", Markets: []string{"us_stock"}}}
 		if pairs, err = goods.RefreshPairList(deps, 2000); err != nil || !slices.Equal(symbolsOf(pairs), []string{"AAPL"}) {
 			t.Fatalf("pairs with one static share = %v, %v", pairs, err)
 		}
@@ -184,7 +187,7 @@ func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 			t.Fatal("a pair of the previous selection stayed enabled")
 		}
 		// a static pair in one market does not switch the other market to static pairs: crypto produces from its universe
-		cfg.RunPolicy = nil
+		cfg.Policies = nil
 		cfg.Markets = map[string]*config.MarketConfig{"crypto": {Venue: "binance", Universe: &config.UniverseConfig{Symbols: []string{"BTC"}}}}
 		if pairs, err = goods.RefreshPairList(deps, 2500); err != nil || !slices.Equal(symbolsOf(pairs), []string{"BTC/USDT:USDT", "AAPL"}) {
 			t.Fatalf("static share next to a crypto universe = %v, %v", pairs, err)
@@ -206,7 +209,7 @@ func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 		only.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
 		cfg.Pairs = []string{"BTC/USDT:USDT", "AAPL"}
 		_, err = goods.RefreshPairList(&goods.FilterContext{
-			Env: &rtenv.Env{Core: coreState, Symbols: catalog, Markets: only, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: coreState, Symbols: catalog, Markets: only, Config: config.WrapSpec(cfg, "")},
 		}, 4000)
 		if err == nil || err.Code != core.ErrInvalidSymbol || !strings.Contains(err.Short(), "AAPL belongs to market us_stock, which is not part of this pair selection") {
 			t.Fatalf("static pair of another market = %v", err)
@@ -215,7 +218,7 @@ func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 		// the catalog's markets are used when the dependencies name none
 		cfg.Pairs = []string{"NVDA", "BTC/USDT:USDT"}
 		pairs, err = goods.RefreshPairList(&goods.FilterContext{
-			Env: &rtenv.Env{Core: coreState, Symbols: catalog, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: coreState, Symbols: catalog, Config: config.WrapSpec(cfg, "")},
 		}, 5000)
 		if err != nil || !slices.Equal(symbolsOf(pairs), []string{"BTC/USDT:USDT", "NVDA"}) {
 			t.Fatalf("pairs through the catalog's markets = %v, %v", pairs, err)
@@ -238,7 +241,7 @@ func TestRefreshPairListKeepsTheBrokersFacts(t *testing.T) {
 		}
 		cfg := &config.Config{BaseCurrency: "USD", Pairs: []string{"AAPL"}}
 		deps := &goods.FilterContext{
-			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeData)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeData)), Symbols: catalog, Markets: markets, Config: config.WrapSpec(cfg, "")},
 		}
 		if pairs, err := goods.RefreshPairList(deps, 2000); err != nil || !slices.Equal(symbolsOf(pairs), []string{"AAPL"}) {
 			t.Fatalf("pairs = %v, %v", pairs, err)
@@ -280,7 +283,7 @@ func TestRefreshPairListProducesPerMarketAndKeepsSharedSymbolsApart(t *testing.T
 		coreState := &core.State{}
 		catalog := storedCatalog(t, quest, markets)
 		deps := &goods.FilterContext{
-			Env: &rtenv.Env{Core: coreState, Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: coreState, Symbols: catalog, Markets: markets, Config: config.WrapSpec(cfg, "")},
 		}
 		pairs, err := goods.RefreshPairList(deps, 1000)
 		if err != nil {
@@ -301,7 +304,7 @@ func TestRefreshPairListProducesPerMarketAndKeepsSharedSymbolsApart(t *testing.T
 		disjoint.AddMarket(&exg.MarketCtx{Label: "usdc", Type: banexg.MarketSpot, Quotes: []string{"USDC"}}, binance, binance)
 		disjoint.AddMarket(&exg.MarketCtx{Label: "usdt", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, binance, binance)
 		deps = &goods.FilterContext{
-			Env: &rtenv.Env{Core: coreState, Symbols: storedCatalog(t, quest, disjoint), Markets: disjoint, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: coreState, Symbols: storedCatalog(t, quest, disjoint), Markets: disjoint, Config: config.WrapSpec(cfg, "")},
 		}
 		if pairs, err = goods.RefreshPairList(deps, 2000); err != nil || !slices.Equal(symbolsOf(pairs), []string{"BTC/USDC", "BTC/USDT", "ETH/USDT"}) {
 			t.Fatalf("pairs of disjoint markets = %v, %v", pairs, err)
@@ -312,7 +315,7 @@ func TestRefreshPairListProducesPerMarketAndKeepsSharedSymbolsApart(t *testing.T
 		overlap.AddMarket(&exg.MarketCtx{Label: "all", Type: banexg.MarketSpot}, binance, binance)
 		overlap.AddMarket(&exg.MarketCtx{Label: "usdt", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, binance, binance)
 		deps = &goods.FilterContext{
-			Env: &rtenv.Env{Core: coreState, Symbols: storedCatalog(t, quest, overlap), Markets: overlap, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: coreState, Symbols: storedCatalog(t, quest, overlap), Markets: overlap, Config: config.WrapSpec(cfg, "")},
 		}
 		if pairs, err = goods.RefreshPairList(deps, 3000); err != nil || len(pairs) != 3 {
 			t.Fatalf("overlapping markets = %v, %v; want three distinct instruments", symbolsOf(pairs), err)
@@ -324,7 +327,7 @@ func TestRefreshPairListProducesPerMarketAndKeepsSharedSymbolsApart(t *testing.T
 		cross.AddMarket(&exg.MarketCtx{Label: "a_binance", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, binance, binance)
 		cross.AddMarket(&exg.MarketCtx{Label: "b_okx", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, second, second)
 		deps = &goods.FilterContext{
-			Env: &rtenv.Env{Core: coreState, Symbols: storedCatalog(t, quest, cross), Markets: cross, Config: config.WrapSnapshot(cfg, "")},
+			Env: &rtenv.Env{Core: coreState, Symbols: storedCatalog(t, quest, cross), Markets: cross, Config: config.WrapSpec(cfg, "")},
 		}
 		if pairs, err = goods.RefreshPairList(deps, 4000); err != nil || !slices.Equal(symbolsOf(pairs), []string{"BTC/USDT", "ETH/USDT", "BTC/USDT"}) || pairs[0].ID == pairs[2].ID {
 			t.Fatalf("one symbol on two venues = %v, %v; want two distinct instruments", symbolsOf(pairs), err)
@@ -334,7 +337,7 @@ func TestRefreshPairListProducesPerMarketAndKeepsSharedSymbolsApart(t *testing.T
 		single := exg.MarketsOf(okx)
 		market := single.First()
 		deps = &goods.FilterContext{
-			Env:    &rtenv.Env{Core: coreState, Symbols: storedCatalog(t, quest, single), Config: config.WrapSnapshot(cfg, "")},
+			Env:    &rtenv.Env{Core: coreState, Symbols: storedCatalog(t, quest, single), Config: config.WrapSpec(cfg, "")},
 			Market: market, Exchange: okx}
 		if pairs, err = goods.RefreshPairList(deps, 5000); err != nil || !slices.Equal(symbolsOf(pairs), []string{"SOL/USDT", "XRP/BTC"}) {
 			t.Fatalf("pairs of a directly scoped venue = %v, %v", pairs, err)

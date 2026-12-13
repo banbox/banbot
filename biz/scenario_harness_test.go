@@ -9,14 +9,15 @@ package biz
 // are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 import (
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/series"
 	"math"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/calendar"
@@ -253,9 +254,9 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 		Accounts:      map[string]*config.AccountConfig{"default": account},
 		RunTimeframes: []string{setup.TF},
 		Pairs:         pairs,
-		RunPolicy:     []*config.RunPolicyConfig{{Name: stratName, Params: setup.Params}},
+		Policies:      []*config.RunPolicyConfig{{Name: stratName, Params: setup.Params}},
 	}
-	cfg := config.NewSnapshotWithDirs(cfgData, t.TempDir(), "")
+	cfg := config.NewSpecWithDirs(cfgData, t.TempDir(), "")
 	set := &exg.Markets{}
 	simMarket := set.AddMarket(&exg.MarketCtx{Label: "sim", Profile: scnProfile(setup), Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
 	if setup.Rules != nil {

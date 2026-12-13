@@ -19,9 +19,6 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
 	"os"
@@ -31,6 +28,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -475,9 +476,9 @@ func blRunWith(tb testing.TB, blCur blVariant, blSymbols []string, bars []blBar,
 		Accounts:           map[string]*config.AccountConfig{"default": account},
 		RunTimeframes:      []string{blTF},
 		Pairs:              blSymbols,
-		RunPolicy:          policies,
+		Policies:           policies,
 	}
-	cfg := config.NewSnapshotWithDirs(cfgData, tb.TempDir(), "")
+	cfg := config.NewSpecWithDirs(cfgData, tb.TempDir(), "")
 	exchange := newBLExchangeFor(blSymbols, blMarketType())
 	deps := &RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: cfg, Symbols: symbols, Markets: marketsTyped(exchange, blMarketType())},

@@ -83,7 +83,7 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 				"    prices: {source: kline, timeframe: 1m, field: close}\n" +
 				"    portfolio: {k: 1, long_notional: 0.5, short_notional: 0.5, mode: full}\n"
 
-			spec, err := config.LoadRunSpec(&config.CmdArgs{
+			spec, err := config.LoadSpec(&config.CmdArgs{
 				NoDefault:  true,
 				DataDir:    t.TempDir(),
 				ConfigData: yamlCfg,
@@ -99,7 +99,7 @@ func TestFactorAsOfFundingRateAndRealStorageFundingSettlement(t *testing.T) {
 				t.Fatalf("expected default FundingSource %q, got %q", orm.SeriesSourceFundingRate, configs[0].FundingSource)
 			}
 
-			snapshot, snapErr := spec.RuntimeSnapshot()
+			snapshot, snapErr := spec.ForRuntime()
 			if snapErr != nil {
 				t.Fatal(snapErr)
 			}

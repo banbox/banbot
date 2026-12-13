@@ -3,12 +3,13 @@ package strat
 import (
 	"cmp"
 	"fmt"
-	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/series"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/colls"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -99,7 +100,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 	pairTfWarms := make(Warms)
 	// 记录每个账户下，每个策略的任务数量，防止超过账户要求数量
 	accLimits, maxJobNum := newAccStratLimitsForState(strategyState)
-	policies := runtimeConfigFor(strategyState).RunPolicy
+	policies := runtimeConfigFor(strategyState).TimeSeriesPolicies()
 	for _, pol := range policies {
 		stgy, err := strategyState.NewStrategyChecked(pol)
 		if err != nil {
@@ -1237,7 +1238,7 @@ func getPolicyPairs(strategyState *State, state *core.State, symbols *orm.Catalo
 	strategyState.policyMu.Unlock()
 	curMS := runtimeTimeMSFor(strategyState)
 	filterDeps := &goods.FilterContext{
-		Env: &rtenv.Env{Core: state, Clock: strategyState.Clock, Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Config: config.WrapSnapshot(cfg, "")},
+		Env: &rtenv.Env{Core: state, Clock: strategyState.Clock, Symbols: symbols, Storage: strategyStorage(symbols), Markets: strategyState.Markets, Config: config.WrapSpec(cfg, "")},
 	}
 	// The filters work on the symbols of one market (one venue); the same symbol of two markets is two
 	// instruments, so every market is filtered on its own and mapped back to its instruments.

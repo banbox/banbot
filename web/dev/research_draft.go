@@ -2,10 +2,11 @@ package dev
 
 import (
 	"context"
-	wresearch "github.com/banbox/banbot/web/workspace/research"
-	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"slices"
+
+	wresearch "github.com/banbox/banbot/web/workspace/research"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
@@ -118,7 +119,7 @@ func (s *DevServer) getDataBacktestDraft(ctx context.Context, args dataDraftArgs
 		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "could not read data draft configuration")
 	}
 	defer os.RemoveAll(dir)
-	spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
+	spec, specErr := config.LoadSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
 	if specErr != nil {
 		return draftOut{}, fiber.NewError(fiber.StatusBadRequest, "invalid data draft configuration")
 	}
@@ -137,7 +138,7 @@ func (s *DevServer) getDataBacktestDraft(ctx context.Context, args dataDraftArgs
 	source := wresearch.DraftSource{SID: args.SID, Pair: symbol.Symbol, Timeframe: args.Timeframe,
 		StartMS: args.StartMS, EndMS: args.EndMS, DataSource: map[string]any{
 			"market": market.Label, "venue": market.DataVenueID(), "series": "kline",
-			"namespace": wresearch.Evidence(spec.Config().Data)["namespace"],
+			"namespace": wresearch.Evidence(spec.View().Data)["namespace"],
 		}}
 	return draftOut{Config: string(draft), Source: source}, nil
 }
@@ -174,8 +175,9 @@ func (s *DevServer) getOptimizeTrialDraft(ctx context.Context, in optTrialIn) (t
 	}
 	source := wresearch.DraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
 		ConfigFingerprint: fingerprint}
-	if cfg, err := config.ParseUnifiedYAML(raw, "config.yml"); err == nil {
-		data := configDataSource(cfg.Root, wresearch.Evidence(cfg.Data)["namespace"])
+	if spec, _, err := config.ParseStored(raw, "config.yml"); err == nil {
+		cfg := spec.View()
+		data := configDataSource(cfg, wresearch.Evidence(cfg.Data)["namespace"])
 		source.DataSource = data
 	}
 	return trialDraftOut{draftOut: draftOut{Config: string(draft), Source: source}, Legacy: trial.ReplayPolicy == ""}, nil

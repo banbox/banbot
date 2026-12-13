@@ -2,13 +2,14 @@ package strat
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -413,7 +414,7 @@ func runtimeTimeMSFor(state *State) int64 {
 
 func runtimePoliciesFor(state *State) []*config.RunPolicyConfig {
 	if cfg := runtimeConfigFor(state); cfg != nil {
-		return cfg.RunPolicy
+		return cfg.TimeSeriesPolicies()
 	}
 	return nil
 }

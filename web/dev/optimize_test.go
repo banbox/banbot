@@ -44,7 +44,7 @@ func optimizeTestServer(t *testing.T) (*DevServer, *fiber.App) {
 		return &strat.TradeStrat{}
 	})
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, t.TempDir(), "")},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, t.TempDir(), "")},
 	}})
 	t.Cleanup(func() { server.Stop(); server.Join() })
 	app := newWebApp()

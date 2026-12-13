@@ -3,10 +3,11 @@ package strat
 import (
 	"cmp"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/stats"
@@ -83,16 +84,14 @@ func runtimeStakeAmount(cfg *config.Config, book *rtenv.AccountBook, account str
 	if cfg == nil {
 		return 0
 	}
-	book.RLock()
-	defer book.RUnlock()
 	amount := cfg.StakeAmount
 	accounts := book.Map()
 	if accounts == nil {
 		accounts = cfg.Accounts
 	}
 	if acc, ok := accounts[account]; ok && acc != nil {
-		if acc.StakePctAmt > 0 {
-			amount = acc.StakePctAmt
+		if pct := book.StakePctAmt(account); pct > 0 {
+			amount = pct
 		}
 		if acc.StakeRate > 0 {
 			amount *= acc.StakeRate

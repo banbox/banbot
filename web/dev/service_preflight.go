@@ -3,10 +3,11 @@ package dev
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"slices"
 	"sort"
+
+	"github.com/banbox/banbot/web/workspace/runcfg"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/workspace/report"
@@ -31,7 +32,7 @@ func (s *DevServer) backtestPreflightInspection(ctx context.Context, args *prefl
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	spec, specErr := config.LoadRunSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
+	spec, specErr := config.LoadSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
 	if specErr != nil {
 		return nil, specErr
 	}

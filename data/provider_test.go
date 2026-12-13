@@ -221,7 +221,7 @@ func TestSubTfsReusesStableMinimumAlias(t *testing.T) {
 func TestDBSeriesFeederPhysicalConsumerAuthorization(t *testing.T) {
 	symbol := &orm.Instrument{Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	deps := feederTestExchangeDeps("binance", banexg.MarketSpot)
-	deps.Config = config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{EndMS: 24 * 60 * 60 * 1000}})
+	deps.Config = config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{EndMS: 24 * 60 * 60 * 1000}})
 	feeder := &DBSeriesFeeder{
 		SeriesFeeder:   SeriesFeeder{Feeder: Feeder{Instrument: symbol, Deps: deps}},
 		TfSeriesLoader: &TfSeriesLoader{EndMS: 1_700_000_000_000},

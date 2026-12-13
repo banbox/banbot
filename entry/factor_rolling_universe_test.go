@@ -394,7 +394,7 @@ run_policy:
       outputs:
         mom: 'ts.return(positive(kline.close), 3)'
 `
-	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: yamlBody}, false)
+	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: yamlBody}, false)
 	if loadErr != nil {
 		t.Fatalf("LoadRunSpec: %v", loadErr)
 	}
@@ -406,7 +406,7 @@ run_policy:
 	if err != nil || resolved[0]["rolling_universe"].Value == nil {
 		t.Fatalf("resolved rolling_universe missing: %v err=%v", resolved, err)
 	}
-	snapshot, snapshotErr := spec.RuntimeSnapshot()
+	snapshot, snapshotErr := spec.ForRuntime()
 	if snapshotErr != nil {
 		t.Fatal(snapshotErr)
 	}

@@ -24,7 +24,7 @@ func emailSessionConfig() *config.Config {
 
 func TestSessionRendersTemplateWithOwnedConfigSnapshot(t *testing.T) {
 	cfg := emailSessionConfig()
-	session := NewSession(config.NewSnapshot(cfg), nil)
+	session := NewSession(config.NewSpec(cfg), nil)
 	t.Cleanup(session.Close)
 	sent := make(chan string, 1)
 	session.mu.Lock()
@@ -62,7 +62,7 @@ func TestSessionRendersTemplateWithOwnedConfigSnapshot(t *testing.T) {
 }
 
 func TestSessionNotifyAfterCloseReportsClosed(t *testing.T) {
-	session := NewSession(config.NewSnapshot(&config.Config{}), nil)
+	session := NewSession(config.NewSpec(&config.Config{}), nil)
 	session.Close()
 	if err := session.Notify(context.Background(), notify.Message{Type: MsgTypeStatus}); !errors.Is(err, notify.ErrClosed) {
 		t.Fatalf("Notify after Close = %v, want ErrClosed", err)
@@ -94,7 +94,7 @@ func TestChannelRegistryBuildsByTypeAndRejectsUnknown(t *testing.T) {
 }
 
 func TestSessionTemplateSelectionAndDefaults(t *testing.T) {
-	session := NewSession(config.NewSnapshot(&config.Config{Name: "bot"}), nil)
+	session := NewSession(config.NewSpec(&config.Config{Name: "bot"}), nil)
 	payload, ok := session.render(notify.Message{Type: MsgTypeApprovalNotify, Account: "acc",
 		Fields: map[string]any{"event": "e", "text": "t"}})
 	if !ok || payload["content"] != "bot/acc [approval e]\nt" {

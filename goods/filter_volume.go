@@ -249,9 +249,6 @@ func filterByMinCostWithRuntime(exchange banexg.BanExchange, symbols []*SymbolVo
 
 func stakeAmount(cfg *config.Config, name string, account *config.AccountConfig) float64 {
 	amount := cfg.StakeAmount
-	if account != nil && account.StakePctAmt > 0 {
-		amount = account.StakePctAmt
-	}
 	if account != nil && account.StakeRate > 0 {
 		amount *= account.StakeRate
 	}

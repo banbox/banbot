@@ -178,12 +178,14 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 		configPath = filepath.Join(btPath, "config.yml")
 	}
 	var cfg *config.Config
+	var configWarnings []string
 	if fsx.Exists(configPath) {
-		spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: []string{configPath}, NoDefault: true, DataDir: layout.DataDir}, false)
+		// the stored configuration of a finished run is read, not run: removed keys are warnings
+		spec, warnings, err := config.LoadStored(&config.CmdArgs{Configs: []string{configPath}, NoDefault: true, DataDir: layout.DataDir})
 		if err != nil {
 			return nil, err
 		}
-		cfg = TaskConfig(spec)
+		cfg, configWarnings = TaskConfig(spec), warnings
 	}
 	detailPath := filepath.Join(btPath, "detail.json")
 	var detail *opt.BTResult
@@ -201,6 +203,9 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 		symbols = s.SymbolViews(cfg)
 	}
 	result := map[string]any{"path": btPath, "detail": detail, "task": taskMap, "exsMap": symbols}
+	if len(configWarnings) > 0 {
+		result["config_warnings"] = configWarnings
+	}
 	if research {
 		result["research"] = s.RunInfo(task)
 		result["result_source"] = source

@@ -18,7 +18,7 @@ import (
 type testEnv struct {
 	core     *core.State
 	clock    *btime.ClockState
-	cfg      *config.Snapshot
+	cfg      *config.Spec
 	markets  *exg.Markets
 	exchange banexg.BanExchange
 	catalog  *DataSourceCatalog

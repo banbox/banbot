@@ -143,9 +143,26 @@ run_policy:
 
 最新值存储研究需明确 `data.pit_policy: static-approximation`，严格 PIT 使用版本归档或具备证明的 provider。explicit-zero 是忽略 funding 的模拟假设，不是实际账户没有费用的证明。完整要求见[因子指南](../bandoc/zh-CN/guide/factor.md)。
 
-## 6. 实现依据
+## 6. 配置分层与键校验的变化（Raw → Spec）
 
-- [浅层兼容边界](../config/shallow.go)、[统一模型与导出](../config/unified.go)、[原字段和合并集合](../config/types.go)
-- [来源和路径](../config/run_spec.go)、[只读加载与原子编辑](../config/migration.go)
+配置内部由 `UnifiedConfig → Config → RunSpec → Snapshot` 四个形态收敛为 `Raw → Spec` 两层（见 [01 基础层](project/01_foundation.md)）。对**合法的配置**行为不变；以下是用户可见的变化：
+
+| 变化 | 说明 / 迁移 |
+| --- | --- |
+| 未知键报错 | 根键、`markets.<label>`、`accounts.<名>`（含 `prod`/`test`）、`database`、`api_server`、`run_policy[]` 的已声明字段、`strat_perf`、`pairmgr` 等所有结构化段中，没有声明的键都会在加载时报错，并给出最接近的已知键（`database.urll is not a configuration key (did you mean "url"?)`）。此前它们被静默忽略（只有 `bt_*` 会告警）。`run_policy[]` 的策略参数（`More`）、`venues`、`options`、`rpc_channels`、`pairlists` 的条目等开放 map 不受影响 |
+| `x-` 前缀根键 | 以 `x-` 开头的根键被忽略，用来存放 YAML 锚点或注释（`x-common: &common {...}`）。把原来用自定义根键放锚点的写法改成 `x-` 前缀 |
+| 取值校验 | `env` 只接受 `prod/test/dry_run`；`show_lang_code` 只接受 `zh-CN/en-US`；`run_policy[].dirt` 只接受 `long/short/any`（此前非法值在策略初始化时 panic）；`stake_amount`、`stake_pct`、`leverage`、`limit_vol_secs`、`concur_num`、`bt_slippage_bps` 等声明了 `min=0` 的键拒绝负数；`api_server.port` 须在 0..65535 |
+| 默认值时机 | `limit_vol_secs` 等默认值由 tag 声明，在 `Spec.ForRuntime()` 生效并记入来源（`Kind=default`）；只做规划/预检的读取（`LoadSpec`）仍看到“未设置”，与此前 `RunSpec` 一致 |
+| 历史快照 | 只读已存配置的读取路径（报告详情/列表、对比、任务元数据、收集、研究草稿、基准）使用宽松解析 `config.ParseStored`/`LoadStored`/`Raw.SpecLenient`：已删除键、未知键、凭据旧写法与取值越界降为警告（`Spec.Warnings()`；对比行的 `configWarnings`、报告详情的 `config_warnings`，其余写日志），结构性错误仍失败。回测/优化的重跑与提交走严格的 `LoadSpec`，一次列出所有需要修改的键 |
+| 来源记录 | `FieldOrigin` 增加 `Env`：值来自 `${VAR}` 展开；Web 预检的 `origins` 载荷多一个可省略的 `Env` 字段 |
+| 已删除 | 语言包全局（`config.LoadLangMessages/SetLangMsgs/GetLangMsgBy`，从未被装载）、`config.GetConfig/ParseConfigs/ParseYmlConfig`、`UnifiedConfig`、`PolicyV2`、`RunSpec`、`Snapshot`；`AccountConfig.StakePctAmt` 改由 `rtenv.AccountBook` 持有 |
+| 文档示例 | `env: backtest` 不是合法的运行环境，已改为 `dry_run`（回测由 `backtest` 命令决定，不由 `env` 决定） |
+
+键声明、校验、默认值与文档的唯一来源是配置结构体的 tag：`doc/config.schema.json`（JSON Schema）和 bandoc 配置指南末尾的“配置键参考”由它们生成，过期会让测试失败（`UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成）。
+
+## 7. 实现依据
+
+- [浅层兼容边界](../config/shallow.go)、[原字段和合并集合](../config/types.go)、[标签引擎](../config/schema.go)
+- [来源和路径](../config/spec.go)、[分层读取](../config/raw.go)、[只读加载与原子编辑](../config/migration.go)
 - [统一 YAML 因子装配](../entry/factor_config.go)、[最终值来源](../entry/factor_resolved.go)、[Web 私有副本](../web/dev/api_dev.go)
 - 回归测试：[v0.5 原模板及浅层回归](../config/shallow_test.go)、[entry 回放回归](../entry/factor_unified_test.go)、[Web 编辑与回测回归](../web/dev/config_editor_test.go)

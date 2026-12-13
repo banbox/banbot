@@ -12,21 +12,21 @@ import (
 )
 
 func TestDeriveBacktestSnapshotDoesNotMutateSource(t *testing.T) {
-	source := config.NewSnapshot(&config.Config{
+	source := config.NewSpec(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200},
 		Pairs:     []string{"SOURCE/USDT"},
-		RunPolicy: []*config.RunPolicyConfig{{Name: "source"}},
+		Policies:  []*config.RunPolicyConfig{{Name: "source"}},
 	})
 	derived := deriveBacktestSnapshot(source, 300, 400, []string{"RUN/USDT"}, []*config.RunPolicyConfig{{Name: "run"}})
 	if derived == source {
 		t.Fatal("derived snapshot reused source")
 	}
 	if got := derived.View(); got.TimeRange.StartMS != 300 || got.TimeRange.EndMS != 400 ||
-		len(got.Pairs) != 1 || got.Pairs[0] != "RUN/USDT" || len(got.RunPolicy) != 1 || got.RunPolicy[0].Name != "run" {
+		len(got.Pairs) != 1 || got.Pairs[0] != "RUN/USDT" || len(got.Policies) != 1 || got.Policies[0].Name != "run" {
 		t.Fatalf("derived config = %+v", got)
 	}
 	if got := source.View(); got.TimeRange.StartMS != 100 || got.TimeRange.EndMS != 200 ||
-		len(got.Pairs) != 1 || got.Pairs[0] != "SOURCE/USDT" || len(got.RunPolicy) != 1 || got.RunPolicy[0].Name != "source" {
+		len(got.Pairs) != 1 || got.Pairs[0] != "SOURCE/USDT" || len(got.Policies) != 1 || got.Policies[0].Name != "source" {
 		t.Fatalf("source config mutated: %+v", got)
 	}
 }
@@ -70,18 +70,18 @@ func TestRollingResultHandoffRebindsCurrentOrderStateAfterCleanup(t *testing.T) 
 }
 
 func TestRunBTOnceUsesDistinctOwnedSnapshots(t *testing.T) {
-	source := config.NewSnapshot(&config.Config{
+	source := config.NewSpec(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200},
 		Pairs:     []string{"BTC/USDT"},
-		RunPolicy: []*config.RunPolicyConfig{{Name: "source", Params: map[string]float64{"period": 10}}},
+		Policies:  []*config.RunPolicyConfig{{Name: "source", Params: map[string]float64{"period": 10}}},
 	})
-	var received []*config.Snapshot
-	factory := func(snapshot *config.Snapshot, opts BacktestOptions) (*BackTest, func(), *errs.Error) {
+	var received []*config.Spec
+	factory := func(snapshot *config.Spec, opts BacktestOptions) (*BackTest, func(), *errs.Error) {
 		if opts.Mode != ModeTrial || opts.OutDir != "" {
 			t.Fatalf("factory inputs = %+v", opts)
 		}
 		received = append(received, snapshot)
-		snapshot.View().RunPolicy[0].Params["period"] = 999
+		snapshot.View().Policies[0].Params["period"] = 999
 		return nil, nil, errs.NewMsg(errs.CodeRunTime, "stop after factory capture")
 	}
 	for _, period := range []float64{20, 30} {
@@ -94,11 +94,11 @@ func TestRunBTOnceUsesDistinctOwnedSnapshots(t *testing.T) {
 		t.Fatalf("factory snapshots = %#v", received)
 	}
 	for i, snapshot := range received {
-		if snapshot == source || snapshot.View().RunPolicy[0].Name != "trial" {
+		if snapshot == source || snapshot.View().Policies[0].Name != "trial" {
 			t.Fatalf("factory trial %d did not receive derived policy snapshot", i)
 		}
 	}
-	if got := source.View().RunPolicy[0].Params["period"]; got != 10 {
+	if got := source.View().Policies[0].Params["period"]; got != 10 {
 		t.Fatalf("trial mutation leaked into source snapshot: %v", got)
 	}
 }

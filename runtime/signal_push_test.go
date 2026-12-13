@@ -1,10 +1,11 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/core"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/core"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -46,7 +47,7 @@ func TestSignalPushOnFill(t *testing.T) {
 	signalPushMu.Lock()
 	signalPushSink[f.rt] = sink.send
 	signalPushMu.Unlock()
-	f.rt.Config = config.NewSnapshot(&config.Config{SignalPush: &config.SignalPushConfig{Enable: true, Secret: "sec", MaxDelaySecs: 30}})
+	f.rt.Config = config.NewSpec(&config.Config{SignalPush: &config.SignalPushConfig{Enable: true, Secret: "sec", MaxDelaySecs: 30}})
 	f.rt.Core.SetEnv(core.EnvProd)
 
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
@@ -73,7 +74,7 @@ func TestSignalPushDisabledOrNotLive(t *testing.T) {
 	signalPushMu.Lock()
 	signalPushSink[f.rt] = sink.send
 	signalPushMu.Unlock()
-	f.rt.Config = config.NewSnapshot(&config.Config{SignalPush: &config.SignalPushConfig{Enable: true, Secret: "sec"}})
+	f.rt.Config = config.NewSpec(&config.Config{SignalPush: &config.SignalPushConfig{Enable: true, Secret: "sec"}})
 	f.rt.Core.SetEnv(core.EnvDryRun) // dry run / backtest never pushes
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}
 	if _, err := f.manager.EnterOrder(symbol, "ws", &strat.EnterReq{CommandID: "open", Tag: "remote"}); err != nil {

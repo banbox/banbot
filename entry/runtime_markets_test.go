@@ -101,7 +101,7 @@ type entryMarketsFixture struct {
 	crypto, feed, brk   *entryFakeVenue
 	calls               []string
 	cfg                 *config.Config
-	snapshot            *config.Snapshot
+	snapshot            *config.Spec
 	ctx                 context.Context
 	usdtPerp, usdcPerp  string
 	feedOnly, brkShared string
@@ -129,7 +129,7 @@ func newEntryMarketsFixture(t *testing.T, env string, mod func(*config.Config)) 
 	if mod != nil {
 		mod(f.cfg)
 	}
-	f.snapshot = config.NewSnapshotWithDirs(f.cfg, t.TempDir(), "")
+	f.snapshot = config.NewSpecWithDirs(f.cfg, t.TempDir(), "")
 	ctx, cancel := context.WithCancel(context.Background())
 	f.ctx = ctx
 	f.session = &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, netDisable: true,
@@ -235,7 +235,7 @@ func TestEntryBacktestAndLiveRuntimesRunSyncMarkets(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f := newEntryMarketsFixture(t, core.RunEnvDryRun, func(cfg *config.Config) {
 				cfg.Pairs = []string{"ETH", "NVDA"}
-				cfg.RunPolicy = []*config.RunPolicyConfig{{Name: "fixture", Markets: []string{"crypto_usdc"}, Pairs: []string{"BTC"}}}
+				cfg.Policies = []*config.RunPolicyConfig{{Name: "fixture", Markets: []string{"crypto_usdc"}, Pairs: []string{"BTC"}}}
 			})
 			rt := f.runtime(t, mode)
 			if f.crypto.loads == 0 || f.feed.loads == 0 || f.brk.loads == 0 {
@@ -261,7 +261,7 @@ func TestEntryBacktestAndLiveRuntimesRunSyncMarkets(t *testing.T) {
 			if got := rt.Core.AdmissionPairs(); !slices.Equal(got, wantSids) {
 				t.Fatalf("published pairs after the start-up = %v, want %v", got, wantSids)
 			}
-			if got := rt.Config.View().RunPolicy[0].Pairs; !slices.Equal(got, []string{"BTC/USDC:USDC"}) {
+			if got := rt.Config.View().Policies[0].Pairs; !slices.Equal(got, []string{"BTC/USDC:USDC"}) {
 				t.Fatalf("policy pairs after the start-up = %v", got)
 			}
 			// the caller's configuration is not the runtime's snapshot

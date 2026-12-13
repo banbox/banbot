@@ -78,7 +78,7 @@ func newValidateConfigCommand() *cobra.Command {
 	bindQueryConfig(&args, cmd.Flags())
 	cmd.Flags().StringVar(&args.ConfigData, "config-data", "", "inline YAML config")
 	addJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
-		spec, err := config.LoadRunSpec(&args, false)
+		spec, err := config.LoadSpec(&args, false)
 		if err != nil {
 			// Parser errors can quote values from inputs such as the DSN.
 			return nil, &queryError{"invalid_config", "Could not load configuration. Check the config sources and values."}

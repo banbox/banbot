@@ -50,7 +50,7 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 		},
 	}
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: 100_000, EndMS: 200_000},
 			Accounts:  map[string]*config.AccountConfig{"default": {}},
 		})},
@@ -84,7 +84,7 @@ func TestBackTestInitEnsuresThirdPartyBeforeLoop(t *testing.T) {
 
 func TestBacktestKlineDownloadUsesRuntimeConfig(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
@@ -94,7 +94,7 @@ func TestBacktestKlineDownloadUsesRuntimeConfig(t *testing.T) {
 	if backtestKlineDownloadAllowed(ModeTrial, deps) {
 		t.Fatal("optimization backtests should not download klines")
 	}
-	deps.Config = config.NewSnapshot(&config.Config{BTNoKlineDownload: true, Accounts: map[string]*config.AccountConfig{"default": {}}})
+	deps.Config = config.NewSpec(&config.Config{BTNoKlineDownload: true, Accounts: map[string]*config.AccountConfig{"default": {}}})
 	if backtestKlineDownloadAllowed(ModeFull, deps) {
 		t.Fatal("bt_no_kline_download should disable implicit kline downloads")
 	}
@@ -102,7 +102,7 @@ func TestBacktestKlineDownloadUsesRuntimeConfig(t *testing.T) {
 
 func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: 500_000, EndMS: 800_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
@@ -136,7 +136,7 @@ func TestBackTestEnsureThirdPartyRangeUsesWarmupDepthAndRunWindow(t *testing.T) 
 
 func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})
@@ -233,7 +233,7 @@ func TestExplicitBacktestSeriesSyncDoesNotUseLegacyCatalog(t *testing.T) {
 	}
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
-	snapshot := config.NewSnapshot(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
+	snapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 100, EndMS: 200}})
 	trader := newBacktestTraderForTest(t, &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: snapshot},
 
@@ -302,7 +302,7 @@ func TestBackTestCollectRuntimeSubsExcludeKlineWarmPath(t *testing.T) {
 
 func TestBackTestEnsureThirdPartyUsesLoadedJobs(t *testing.T) {
 	deps := completeBacktestDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Config: config.NewSpec(&config.Config{
 			TimeRange: &config.TimeTuple{StartMS: 10_000, EndMS: 20_000}, Accounts: map[string]*config.AccountConfig{"default": {}},
 		})},
 	})

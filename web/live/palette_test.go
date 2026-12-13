@@ -3,12 +3,13 @@ package live
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/web/base"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"testing"
+
+	"github.com/banbox/banbot/web/base"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -22,7 +23,7 @@ const paletteTestSecret = "palette-test-secret"
 
 func paletteTestAPI(t *testing.T, deps *biz.RuntimeDeps) *fiber.App {
 	t.Helper()
-	deps.Config = config.NewSnapshot(&config.Config{
+	deps.Config = config.NewSpec(&config.Config{
 		Accounts: deps.AccountConfigs(),
 		APIServer: &config.APIServerConfig{
 			Users: []*config.UserConfig{

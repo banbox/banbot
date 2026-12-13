@@ -36,14 +36,6 @@ func (a *CmdArgs) Init() {
 	a.Inited = true
 }
 
-func (a *CmdArgs) hasTimeRange() bool {
-	return a.TimeRange != "" || a.ExplicitFlags["timerange"]
-}
-
-func (a *CmdArgs) hasTimeStart() bool {
-	return a.TimeStart != "" || a.ExplicitFlags["timestart"]
-}
-
 // ResolveDisplayLocation resolves an optional CLI override followed by the YAML setting.
 func (c *Config) ResolveDisplayLocation(override string) (*time.Location, error) {
 	name := strings.TrimSpace(override)

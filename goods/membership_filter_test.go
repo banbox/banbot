@@ -34,7 +34,7 @@ func refCatalog(t *testing.T, sids map[string]int32) *orm.Catalog {
 // refDeps are back-test dependencies whose reference data is pinned in memory.
 func refDeps(catalog *orm.Catalog, refs *RefData) *FilterContext {
 	return &FilterContext{
-		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Config: config.WrapSpec(&config.Config{}, "")},
 		Refs: refs}
 }
 
@@ -264,7 +264,7 @@ func TestMembershipFilterProducesTheUniverse(t *testing.T) {
 		{Group: orm.GroupRiskWarning, Sid: sid("AAPL"), StartMS: 60 * refDay},
 	}))
 	deps := &FilterContext{
-		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(&config.Config{}, "")},
+		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSpec(&config.Config{}, "")},
 		Refs: refs}
 	flt := newTestFilter[*MembershipFilter](t, MembershipFilterName, map[string]interface{}{
 		"include": []string{group}, "exclude": []string{orm.GroupRiskWarning}})

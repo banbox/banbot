@@ -2,11 +2,12 @@ package dev
 
 import (
 	"encoding/json"
-	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/web/workspace/runcfg"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
@@ -23,7 +24,7 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := newTestDevServer(t.TempDir())
 			t.Cleanup(func() { server.Stop(); server.Join() })
-			server.backtestPreflight = func(*config.RunSpec) error { return nil }
+			server.backtestPreflight = func(*config.Spec) error { return nil }
 			raw := webFactorConfig
 			if mixed {
 				raw = strings.Replace(raw, "execution:\n", "  - name: trend\n    engine: time_series\n    id: trend-ts\n    capital_weight: 0.5\nexecution:\n", 1)

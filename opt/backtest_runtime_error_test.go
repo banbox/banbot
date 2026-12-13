@@ -247,7 +247,7 @@ func TestBacktestReferenceBarLeavesPrimaryAccountingPending(t *testing.T) {
 	bt := &BackTest{
 		BackTestLite: &BackTestLite{
 			Trader: newBacktestTraderForTest(t, &biz.RuntimeDeps{
-				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSnapshot(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
+				Env: &rtenv.Env{Core: state, Symbols: symbols, Markets: exg.MarketsOf(newBacktestRuntimeExchangeStub("test", banexg.MarketLinear)), Config: config.NewSpec(&config.Config{Markets: config.SingleMarket("crypto", "test", banexg.MarketLinear)})},
 			}),
 			BTResult: &BTResult{lastTime: initialTime},
 		},
