@@ -494,18 +494,6 @@ func (a *AccountConfig) Secret(venue, env string) *ApiSecretConfig {
 	return &ApiSecretConfig{}
 }
 
-// cloneMarketConfigs deep-copies the markets section.
-func cloneMarketConfigs(src map[string]*MarketConfig) map[string]*MarketConfig {
-	if src == nil {
-		return nil
-	}
-	res := make(map[string]*MarketConfig, len(src))
-	for label, market := range src {
-		res[label] = market.Clone()
-	}
-	return res
-}
-
 // IsRuleProfile reports whether name is an embedded rule profile (a market label that is one needs no `profile`).
 func IsRuleProfile(name string) bool {
 	return slices.Contains(ruleProfileNames(), name)

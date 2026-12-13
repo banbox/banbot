@@ -57,7 +57,7 @@
 | `config/migration.go` | 配置路径规范化与原子写回（`WriteConfigAtomic`，带路径锁、过期字节校验、临时文件 + rename） |
 | `config/migration_unix.go` / `migration_windows.go` | 文件锁（unix 为 `flock`，windows 为 `LockFileEx` 独占锁，锁文件为 `<path>.migration.lock`）、权限保留、目录 fsync 的平台实现 |
 | `config/runtime_config.go` | `(*Config).NormalizeRuntime`（tag 默认值、枚举/范围校验、`NormalizeMarkets`、保证金模式、`NormalizeRunPolicies`；`Spec.ForRuntime` 调用它并把默认值记为 `default` 来源） |
-| `config/schema.go` | 结构体 tag 引擎：`schema:"required enum= min= max= default= init hint"` 与 `doc`/`doc_zh`；`KnownKeys`、`checkKnownKeys`（未知键报错并给出最接近的键，`x-` 前缀根键忽略）、`applyDefaults`、`validateSchema`、`LookupField` |
+| `config/schema.go` | 结构体 tag 引擎：`schema:"required enum= min= max= default= init hint"` 与 `doc`/`doc_zh`；`KnownKeys`、`collectUnknownKeys`（未知键报错并给出最接近的键，`x-` 前缀根键忽略）、`applyDefaults`、`validateSchema`、`LookupField` |
 | `config/schema_json.go` `config/schema_doc.go` | `JSONSchema()`/`JSONSchemaBytes()`（Web 编辑器与 MCP 的配置 schema，生成 `doc/config.schema.json`）；`ReferenceMarkdown(lang)` 生成 bandoc 配置指南中的键参考表（`<!-- config-reference:begin/end -->` 之间），`schema_docs_test.go` 的过期测试比对它们，`UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 |
 | `config/paths.go` | 目录解析：`ResolveDataDir`（显式 `--datadir` 优先于 `BanDataDir`）、`GetStratDir`；没有无参数据目录读取与包级目录缓存，路径解析用 `Spec.ParsePath` |
 | `config/overrides.go` | CLI 覆盖与时间范围：`(*Config).Apply/applyArguments/applyTimeRange`、`applyCLIOrigins`（`Kind="cli"`） |
@@ -186,7 +186,7 @@
    - `normalizeConfigLayer`（`config/shallow.go`）：去掉 `config_version`，展开 `factor` 块为扁平键，处理 `execution.accounts` 别名，规范密码为文本。
    - `validateLayerSections`：data/execution/accounts/run_policy 的结构与允许键校验（`advanced.go` 的声明式表）。
    - `recordLayerOrigins` 记录每个字段的来源；`mergeConfigLayer` 合并（`noExtends` 键整块替换，`timerange` 与 `time_start/time_end` 互斥）。
-5. `Raw.decode`：拆出 `accountExecutionKeys`，忽略 `x-` 前缀根键，用 `checkKnownKeys` 按 tag 拒绝未知键（报出来源文件与最接近的已知键；带 inline map 的结构如策略的 `More` 保持开放），根键经 mapstructure 解码到 `Config`，`run_policy` 逐项经 `decodePolicy` 解码（显式 engine 的因子键进 `Factor`，无 engine 的策略把 `id/account/...` 留在 `More`）。
+5. `Raw.decode`：拆出 `accountExecutionKeys`，忽略 `x-` 前缀根键，用 `collectUnknownKeys` 按 tag 拒绝未知键（报出来源文件与最接近的已知键；带 inline map 的结构如策略的 `More` 保持开放），根键经 mapstructure 解码到 `Config`，`run_policy` 逐项经 `decodePolicy` 解码（显式 engine 的因子键进 `Factor`，无 engine 的策略把 `id/account/...` 留在 `More`）。
 6. `applyLLMConfig`、`ResolveLLMModels`、`(*Config).validate`（账户执行覆盖的账户存在、engine 合法、ID 唯一、capital_weight 合计不超过 1 等）。
 7. `applyUnifiedArguments`：仅当存在 time_series 策略或显式时间范围时才解析时间范围（`ParseSpec` 这类无命令行的解析不要求也不解析时间范围）。
 8. `applyCLIOrigins`：把显式 CLI 覆盖写入 effective 与 origins（`Kind="cli"`），未设来源的策略引擎记 `default`；最后 `validateSchema` 检查 tag 声明的枚举与范围。

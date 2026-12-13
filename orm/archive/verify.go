@@ -339,10 +339,6 @@ func (q Store) listSRangeSids(ctx context.Context, tables []string) ([]int32, *e
 	return sids, nil
 }
 
-func PrintVerifyResults(results []*VerifyTFResult) {
-	PrintVerifyResultsWithLocation(results, btime.DisplayLocation())
-}
-
 func PrintVerifyResultsWithLocation(results []*VerifyTFResult, location *time.Location) {
 	if location == nil {
 		location = btime.HostLocation()

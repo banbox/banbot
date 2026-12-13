@@ -37,7 +37,7 @@
 
 **克隆合并**：orm 内的重复实现已收为单一实现——`reconcileSIDMaps`（SID 预留一致性检查，`reserveSIDBatchState` 与缓存预留共用）、`rewriteMarkerWithoutRows`（恢复标记与共享 SID 预留标记的“只删已验证行、冲突/缺失不改文件、删空才删文件”）、`seriesBucketer`（`ResampleSeriesRecords` 与带来源行的重采样共用）、`scanRecordFields`（两张序列表的行扫描）、`writeFetchedRecords`（`SyncOptGreeks`/`SyncSwapRates`）、`planSRangesUpdate`（QuestDB 与 TimescaleDB 的 sranges 更新计划，`UpdateSRangesPg` 只负责读行与落库）、`scanUnfinishBar`（`kline_un`/`kline_un_q` 未完成 bar 行）、`qdbx` 的 `columnLayout` 表、`ormu.scanTask`；覆盖区间的排序合并与按品种投影在 `config.MergeCoverageRanges`/`HistoricalCoverageConfig.ForSymbol`，`orm/series` 与 `data.RuntimeDeps.Coverage` 共用。
 
-**错误模型**：数据库失败的类型化表示是根包 `orm.DBError{Kind, Code, Op, Retry, Err}`（`orm/dberror.go`）。`Kind`（`orm.ErrBackend`/`ErrNotFound`/`ErrConflict`/`ErrNotVisible`/`ErrSchema`/`ErrCanceled`）同时是 `errors.Is` 的哨兵：`errors.Is(err, orm.ErrNotVisible)`；`Code` 仍是面向用户的 `core.ErrDb*`/`ErrTimeout`，`DBError.Error()` 等于被包装错误的文本，所以展示给用户的消息不变。公开 API 仍返回 `*errs.Error`（链上带 `*DBError`，`errors.As` 取得）。驱动错误到 Kind 的映射在 Backend 层：`Dialect.ClassifyError`（`PgBackend` 按 SQLSTATE：23505/42P07/42701→Conflict，42P01/42703/3D000→Schema，57014→Canceled；`QuestBackend` 按消息：duplicate column/already exists→Conflict，table does not exist/invalid column→Schema；共有 `context` 取消→Canceled、`pgx.ErrNoRows`→NotFound），`storage.NewDbErr(code, err)` 包装并保持瞬时连接错误为 `ErrDbConnFail` + `Retry`；调用方用 `storage.IsNotFound/IsNotVisible/IsConflict/IsSchemaErr/IsCanceled`、`orm.IsRetryable`，不再比较 `pgx.ErrNoRows`、错误码或消息文本。写后读可见性超时一律用 `orm.NotVisibleErr`（`ErrDbReadFail`）/`orm.NotVisibleTimeoutErr`（`ErrTimeout`）构造，`recoverPendingInsQuest` 以 `storage.IsNotVisible` 判断“保留恢复标记”。
+**错误模型**：数据库失败的类型化表示是根包 `orm.DBError{Kind, Code, Op, Retry, Err}`（`orm/dberror.go`）。`Kind`（`orm.ErrBackend`/`ErrNotFound`/`ErrConflict`/`ErrNotVisible`/`ErrSchema`/`ErrCanceled`）同时是 `errors.Is` 的哨兵：`errors.Is(err, orm.ErrNotVisible)`；`Code` 仍是面向用户的 `core.ErrDb*`/`ErrTimeout`，`DBError.Error()` 等于被包装错误的文本，所以展示给用户的消息不变。公开 API 仍返回 `*errs.Error`（链上带 `*DBError`，`errors.As` 取得）。驱动错误到 Kind 的映射在 Backend 层：`Dialect.ClassifyError`（`PgBackend` 按 SQLSTATE：23505/42P07/42701→Conflict，42P01/42703/3D000→Schema，57014→Canceled；`QuestBackend` 按消息：duplicate column/already exists→Conflict，table does not exist/invalid column→Schema；共有 `context` 取消→Canceled、`pgx.ErrNoRows`→NotFound），`storage.NewDbErr(code, err)` 包装并保持瞬时连接错误为 `ErrDbConnFail` + `Retry`；调用方用 `storage.IsNotFound/IsNotVisible/IsConflict`、`orm.IsRetryable`，不再比较 `pgx.ErrNoRows`、错误码或消息文本。写后读可见性超时一律用 `orm.NotVisibleErr`（`ErrDbReadFail`）/`orm.NotVisibleTimeoutErr`（`ErrTimeout`）构造，`recoverPendingInsQuest` 以 `storage.IsNotVisible` 判断“保留恢复标记”。
 
 #### orm（根包）
 
@@ -53,7 +53,7 @@
 | adjust.go | 因子线运行时模型：`FactorLine`/`AdjPoint`、`Segments`、`Adjust`、`AdjEvent` |
 | corp_action.go / corp_action_store.go | 公司行为模型 `CorpAction`/`CorpActionKey`（`Key`/`SameFacts`/`Validate`）；表 `corp_action(_q)` 的读写在 `orm/adjust` |
 | types.go / models.go | `AdjInfo`、`InfoKline`、`SeriesOHLCV`、`SRange` 等结构 |
-| dump.go | gob 调试转储（`DumpSink`） |
+| dump.go | gob 调试转储（`DumpSink`；`NewDumpSink` 无树内调用，由嵌入方创建并经运行时选项的 `Dump` 传入） |
 | instrument.go | 证券主表的行类型 `Instrument`（及 `InsRules`/`InsFees`、`SymbolAlias`）、`NewInstrument`（由 `banexg.Market` 构建）、`Spec()`（还原 `rule.Spec`）、列清单 `instrumentColumns` 与行编解码 |
 | subscription.go | `orm.Subscription` 规范化、`StreamKey`、warmup 起点 |
 
@@ -156,7 +156,7 @@ K 线与通用序列：
 
 | 文件 | 作用 |
 |---|---|
-| kdata.go | 历史 K 线下载（`DownOHLCV2DB*`、`BulkDownOHLCVWithOptions`、`downOHLCV2DBRangeWithOptions`）、历史读取（`GetOHLCV`/`GetAdjOHLCV`）、`GetAdjs`（因子线的分段）、`ApplyAdj` 复权计算、`DelKData`、`FastBulkOHLCVWithSymbolStateAndOptions`、`RepairKlineRangesWithQueries` |
+| kdata.go | 历史 K 线下载（`DownOHLCV2DB*`、`BulkDownOHLCVWithOptions`、`downOHLCV2DBRangeWithOptions`）、历史读取（`GetOHLCV`）、`GetAdjs`（因子线的分段）、`ApplyAdj` 复权计算、`DelKData`、`FastBulkOHLCVWithSymbolStateAndOptions`、`RepairKlineRangesWithQueries` |
 | corp_action_sync.go | 从数据源同步公司行为与因子：`SyncCorpActions`/`SyncAdjFactors`/`SyncAdjustments` |
 | exsymbol.go | 按配置确保品种：`EnsureCurSymbolsWithRuntimeConfig`/`EnsureCurSymbolsWithRuntimeConfigRetired`/`EnsureCurSymbolsSkippingUnavailable`、退市品种判断 `RetiredSymbolReplayable`、上市日探测 `InitListDatesWithExchange`/`EnsureListDatesWithStateAndOptions`、`LookupVenueMarket`；品种读写只有 `*Catalog` 方法与显式接收 catalog/exchange 的函数，没有包级默认品种目录 |
 | ohlcv_series.go | `Store.AutoFetchSeries(WithOptions)`：缺失区间自动下载后读取 |
@@ -229,7 +229,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | source_catalog.go | `DataSourceCatalog`：数据源注册、工厂、状态；按 Runtime 生成独立实例并经 `BindEnv(Env)` 绑定运行时（`EnvBinder`、`HistoryDownloadController`）；`IsolateDefinitions`（测试隔离静态定义表） |
 | funding_rate_source.go | 内置永续合约资金费率数据源 `FundingRateDataSource`（`funding_rate`，默认 `8h`，表 `funding_rate_8h`，字段 `rate`）：优先通过 `venue.FetchFundingRateArchive` 拉取月度归档、近月回退 `FetchFundingRateHistory`，以 `EndMS=结算时刻` 落库避免前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | refseries_sources.go | 内置数据源 `yield_curve`/`swap_rate`/`fx_rate`（`RefSeriesSource`）：按能力在运行时的数据场所中选源，走通用补齐 |
-| refseries_runner.go | 参考数据的定时同步：`SyncReferenceData`（成分、收益率曲线、汇率、隔夜利息）与 `StartReferenceSync`；“近期已同步”记忆是调用方持有的 `RefSyncMemo`（`RefSyncOptions.Memo`，缺省则只在单次运行内记忆，`StartReferenceSync` 为其循环持有一个） |
+| refseries_runner.go | 参考数据同步：`SyncReferenceData`（成分、收益率曲线、汇率、隔夜利息）；“近期已同步”记忆是调用方持有的 `RefSyncMemo`（`RefSyncOptions.Memo`，缺省则只在单次运行内记忆） |
 | open_interest_source.go | 内置合约持仓量与多空比数据源 `OpenInterestDataSource`（`open_interest`，默认 `5m`，支持 `5m/15m/30m/1h/2h/4h/6h/12h/1d`，表 `open_interest_<tf>`，字段 `oi`/`oi_value`/`top_ls_pos_ratio`/`top_ls_acc_ratio`/`global_ls_ratio`/`taker_ls_vol_ratio`）：经 `venue.FetchDerivativesMetrics` 衔接归档与近端 REST，缺失列存显式 `NULL`，区间 `[T-tfMS, T)`、`EndMS=T` 无前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | price_kline_source.go | 内置合约价格指数 OHLC 数据源 `PriceKlineDataSource`（`mark_kline` / `index_kline` / `premium_kline`，默认 `1m`，支持 `1m..1M` 多周期，表 `<source>_<tf>`，字段 `open`/`high`/`low`/`close`）：优先经 `venue.FetchPriceOHLCVArchive` 拉取归档、近端衔接 `FetchOHLCV(params["price"])`，保留零成交量与负溢价率极值，区间 `[TimeMS, TimeMS+tfMS)`、`EndMS=TimeMS+tfMS` 无前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | func_source.go | 用函数回调注册数据源（`FuncDataSource`，`RegisterFuncDataSource`） |
@@ -291,7 +291,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | subscription_install.go | `SubscriptionInstallation` 状态机（Planned→Warming→Verified→Active→Closed，每个转移一个函数）、源分组、emit/pending/activate、Stop/Join |
 | install_plan.go | `InstallLivePlan`/`PrepareLivePlan`/`prepareLivePlan`：在数据源目录上安装计划（函数，不是目录方法） |
 | subscription_warmup.go | 安装的预热阶段：`warmupLive`（读闭合历史）、`verifiedLiveWarmup`（边界与连续性）、`warmupReady` |
-| live_deps.go | `LiveProvider.pairIdentity` 与实盘 feeder 的准入检查 |
+| live_deps.go | 实盘 feeder 的准入检查 |
 | down_emit.go | `DownEmitHourKlines`：小时级修复推送 |
 
 #### data/spider 采集进程
@@ -389,7 +389,7 @@ K 线按资产模式分表，全部存原始价（不复权）。表名 `bar_<fa
 | `bar_future_*` | open, high, low, close, volume, amount, oi, settle, pre_settle | future，以及非加密资产的期权 |
 | `bar_fx_*` | open, high, low, close, volume | forex / cfd |
 
-- 选表规则：持有 `*Instrument` 的函数用 `ins.BarTable(tf)`；只有 sid 的函数经查询句柄的目录解析（`series.Store.BarTable(sid, tf)` → `SymbolByID`），目录里没有的品种落在默认族。跨品种操作按族分组或遍历全部族：`CalcKLineRanges`、`GetKlineRanges`、`QuerySeriesBatch*`（一族一条 SQL，结果仍按 sid 升序回调）、`DelKLines`（目录已不认识的 sid 从所有族删除）、`FixKInfoZeros`、校验、物理清单、压缩策略、sranges 来源分类（`IsBarTable`）。
+- 选表规则：持有 `*Instrument` 的函数用 `ins.BarTable(tf)`；只有 sid 的函数经查询句柄的目录解析（`series.Store.BarTable(sid, tf)` → `SymbolByID`），目录里没有的品种落在默认族。跨品种操作按族分组或遍历全部族：`CalcKLineRanges`、`GetKlineRanges`、`QuerySeriesBatch*`（一族一条 SQL，结果仍按 sid 升序回调）、`DelKLines`（目录已不认识的 sid 从所有族删除）、校验、物理清单、压缩策略、sranges 来源分类（`IsBarTable`）。
 - 运行时模型不变：每行仍是 `DataSeries.Values`，key 为列名。读取投影由 `BarFamily.ResolveFields` 得到：空列表 = 该族全部列；请求的名字若不是该族的列、却是默认族由 Kline 成员供给的列（`quote`/`buy_volume`/`trade_num`，即上层默认请求的 `DefaultKlineFields()`），则换成该族由同一 Kline 成员供给的列（`quote`→`amount`），该族没有对应列则丢弃；其余名字按扩展列原样查询。因此非默认族的表上不能有名为 `quote`/`buy_volume`/`trade_num` 的扩展列。
 - 列的可空性与写入 NULL 语义（`BarFamily.writeValue`，orm/bar_family.go）：`Values` 里存在的 key 原样写入（nil 即 NULL）；缺失的 `ZeroFill` 列（仅 crypto 的 quote、buy_volume、trade_num）写 0，其余缺失列写 NULL。TimescaleDB 上 OHLCV 为 `NOT NULL`，`ZeroFill` 列 `NOT NULL DEFAULT 0`，其余可空；QuestDB 所有数据列可空。读取时 NULL 以 key 存在、值为 nil 的形式保留。
 - 扩展列按表添加（`KLineSeriesStore`、`ensureQuestKlineExtraColumns`、归档导入）：加在 `bar_stock_1m` 上的列不要求 `bar_crypto_1m` 也有。扩展列 = 不属于该行所在表族、也不是 `sid/ts/time/end_ms` 的任意 key（`BarFamily.reserved`）。
@@ -422,7 +422,7 @@ K 线按资产模式分表，全部存原始价（不复权）。表名 `bar_<fa
 ### 3. 复权与聚合
 
 - 数据序列路径不改价格：只把 `AdjInfo` 挂到每行的 `Adj` 上（orm/series/ohlcv_series.go）。
-- 旧接口复权：`GetOHLCV` → `getAdjs` → `GetAdjOHLCV` → `ApplyAdj`。`ApplyAdj(adjs, klines, adj, cutEnd, limit)` 由分段的 `Factor/Share` 计算比例：前复权以**传入的最后一根 bar** 为锚点（该 bar 等于原始价），后复权价格乘 `Factor`、成交量除以 `Share`；不改写入参的 bar 与分段。`AdjInfo.Apply` 用分段自带比例（前复权 `CumFactor/VolFactor`，后复权 `Factor`、`1/Share`）。
+- 旧接口复权：`GetOHLCV` → `getAdjs` → `ApplyAdj`。`ApplyAdj(adjs, klines, adj, cutEnd, limit)` 由分段的 `Factor/Share` 计算比例：前复权以**传入的最后一根 bar** 为锚点（该 bar 等于原始价），后复权价格乘 `Factor`、成交量除以 `Share`；不改写入参的 bar 与分段。`AdjInfo.Apply` 用分段自带比例（前复权 `CumFactor/VolFactor`，后复权 `Factor`、`1/Share`）。
 - feeder 复权（data 侧，`data/feeder_adjust.go`）：按市场的 `adjust`（none/pre/post，默认 pre）在 bar 进入 feeder 时用 `FactorLine.Adjust` 调整，比例为 1 的行原样返回（无拷贝、无分配）；被调整的行是拷贝，字段按类别换算（价格类 × 价格比，数量类 × 股本比，金额类与其余字段不变；类别来自 `BarField.Adj` 与 `RegisterFieldAdjRule`），`Values["factor"]` 记录已应用的价格比。因子变化时的事件、价位换算与预热重放见 04_strategy_runtime §6a。
 - 下载后同步：`downOHLCV2DBRangeWithOptions`（orm/download/kdata.go）成功写入后调用 `syncAdjustmentsAfterDownload`：场所具备 `CorpActionFetcher` 或 `AdjFactorFetcher` 能力时对该品种执行 `SyncAdjustments`（每品种至多每 6 小时一次，失败只记日志并由下次下载重试；连续合约与无能力的场所不请求）。
 - 聚合规则：`seriesAggRule`（orm/series.go）。OHLC 序列源（`IsOHLCSeriesSource`：`kline`、`mark_kline`、`index_kline`、`premium_kline`）默认规则取自表族列定义（open=first、high=max、low=min、close=last，volume/quote/buy_volume/trade_num/amount=sum，pre_close/pre_settle=first，limit_up/limit_down/oi/settle=last），其他字段 last；非 `kline` 的价格指数源不经过跳过零成交量行的 `mergeOHLCVCore`，从而保留无成交量与负基差极值。`Instrument.AggRules`（JSON）可覆盖；`orm.RegisterFieldAggRule` 为指定字段注册默认规则（内置 `oi`、`oi_value`、`top_ls_pos_ratio`、`top_ls_acc_ratio`、`global_ls_ratio`、`taker_ls_vol_ratio` 均注册为 `last`）；`orm.RegisterAggRule` 可注册自定义聚合函数；未配置或非法默认 last。
@@ -693,12 +693,12 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 - **下载** `SyncYieldCurve`/`SyncFXRates`/`SyncSwapRates`，前两者经 `SyncRefSeries`：以序列已存的覆盖范围为水位：尾部 `[已存数据终点 - 7 天, 终点)` 每次都请求（来源常晚一天公布并修正最近几天，重写是 upsert），且只把有行的日子记为已覆盖，迟公布的一天由之后的同步补上；尾部之前只请求 `[起点, 尾部)` 中从未问过的部分，问过即记为已回答（来源首日之前的历史只问一次）。
 - **数据源**（data/source/refseries_sources.go）三个序列都注册为内置数据源，策略可像其他序列一样订阅并由通用补齐下载：`yield_curve` 选 `Product` 指明的数据场所，`fx_rate` 选第一个挂有该货币对的数据场所（`Product` 非空时限定该场所），`swap_rate` 用品种所在市场的数据场所且只能取到当日值。场所没有相应能力时返回空而不报错。通用补齐会把请求过的范围记为已回答，即使来源尚未公布最新一天；该日由定时同步的 7 天回看补上。
-- **定时同步**（data/source/refseries_runner.go）`SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions)` 对各市场的数据场所按能力同步配置的分组（`Groups`，或 `GroupKinds` 列出的某类全部分组）、曲线、货币对与隔夜利息，逐项给出 `RefSyncItem`；单项失败不影响其余项。分组以库内水位判断是否在 `MaxAgeMS`（默认 20 小时）内已同步，序列项以进程内的上次同步时间判断。`StartReferenceSync` 立即执行一次并按间隔重复。参考数据有自己的节奏，不挂在 K 线下载上。
+- **参考数据同步**（data/source/refseries_runner.go）`SyncReferenceData(ctx, storage, catalog, markets, RefSyncOptions)` 对各市场的数据场所按能力同步配置的分组（`Groups`，或 `GroupKinds` 列出的某类全部分组）、曲线、货币对与隔夜利息，逐项给出 `RefSyncItem`；单项失败不影响其余项。分组以库内水位判断是否在 `MaxAgeMS`（默认 20 小时）内已同步，序列项以进程内的上次同步时间判断。由调用方按自己的节奏重复调用。参考数据有自己的节奏，不挂在 K 线下载上。
 - **汇率读接口** `FXRates`（orm/refdata/refseries_fx.go），函数形式 `FXRateFunc = func(from, to string, tsMS int64) (rate float64, ok bool)`：
   - 语义：取时间不晚于 `tsMS` 的最新汇率（可设 `MaxStaleMS` 拒绝过旧的值）；`from == to` 为 `1, true`；依次尝试直接报价、反向报价（取倒数）、经 `Base` 再经 `Pivots` 中各货币的三角换算（两腿同一时刻）；都没有则 `0, false`，绝不返回 `0, true` 或默认 1。
   - 等值货币（稳定币与其锚定币）不写死：`FXOptions.Aliases`（货币 → 视同的货币）由组合根从配置填入，默认为空。
   - 缓存：每个货币对一组按时间排序的数组，二分查找，另有单调游标（回测按时间顺序查询时命中当前或下一位置）；货币对首次使用时经 `Loader` 加载并保留（没有汇率的也记为空，直到 `Refresh`）；`Refresh` 重读所有用过的货币对后整体替换，`Put` 追加一条实时值，`Set` 直接给定。查询已加载的货币对不加锁、无分配。
-  - 存储加载器 `NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})`：优先读自定义品种 `BASE/QUOTE` 的 `fx_rate` 序列；仅当该货币对一行 `fx_rate` 都没有时才用 `Bars`（通常是某市场已存的 `BASE/QUOTE` 品种日线收盘，`FXBarInstrument` 选品种，`FXBarPoints` 转换）。同一货币对不混用两种来源。
+  - 存储加载器 `NewFXStoreLoader(store, catalog, FXStoreOptions{Bars})`：优先读自定义品种 `BASE/QUOTE` 的 `fx_rate` 序列；仅当该货币对一行 `fx_rate` 都没有时才用 `Bars`（通常是某市场已存的 `BASE/QUOTE` 品种日线收盘，`FXBarPoints` 转换）。同一货币对不混用两种来源。
 
 ### 14a. 债券与期权数据（orm/refdata/bond_info.go、opt_greeks.go、yield_curve_at.go，orm/catalog/opt_chain.go，orm/bar_family.go）
 

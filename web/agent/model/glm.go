@@ -21,12 +21,6 @@ type glmImplOptions struct {
 	ToolStream      bool
 }
 
-func WithReasoningEffort(e string) model.Option {
-	return model.WrapImplSpecificOptFn(func(o *glmImplOptions) {
-		o.ReasoningEffort = e
-	})
-}
-
 func WithToolStream(enable bool) model.Option {
 	return model.WrapImplSpecificOptFn(func(o *glmImplOptions) {
 		o.ToolStream = enable

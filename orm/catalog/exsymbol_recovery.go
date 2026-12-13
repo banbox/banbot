@@ -3,8 +3,6 @@ package catalog
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -89,11 +87,6 @@ func BindExSymbolRecoveryDir(state *Catalog, dataDir string) error {
 	return nil
 }
 
-func storageIdentityDigest(identity string) string {
-	digest := sha256.Sum256([]byte(strings.TrimSpace(identity)))
-	return hex.EncodeToString(digest[:])
-}
-
 func exSymbolRecoveryRoot(state *Catalog) (string, error) {
 	if state == nil {
 		return "", fmt.Errorf("cannot persist exsymbol recovery marker: explicit symbol state is nil")
@@ -108,6 +101,10 @@ func exSymbolRecoveryRoot(state *Catalog) (string, error) {
 	return root, nil
 }
 
+// WritePendingExSymbolMarker persists a recovery marker in the default
+// namespace. Production code uses the namespaced variant; this wrapper is the
+// entry point of cross-package recovery tests (orm/download) and so cannot live
+// in a _test file.
 func WritePendingExSymbolMarker(rs storage.RecoverySync, root string, rows []ExSymbolRecoveryRow) (string, error) {
 	return writePendingExSymbolMarkerForNamespace(rs, root, "", rows)
 }
@@ -332,27 +329,6 @@ func readSharedSIDReservationMarker(allocator *SIDAllocator) (string, exSymbolRe
 	return "", exSymbolRecoveryMarker{}, nil
 }
 
-func sharedSIDReservationRows(allocator *SIDAllocator) ([]ExSymbolRecoveryRow, error) {
-	_, marker, err := readSharedSIDReservationMarker(allocator)
-	if err != nil {
-		return nil, err
-	}
-	if len(marker.Rows) == 0 {
-		return nil, nil
-	}
-	reservations := make([]sidReservation, 0, len(marker.Rows))
-	for _, row := range marker.Rows {
-		reservations = append(reservations, sidReservation{
-			key: orm.InstrumentKey(row.Scope, row.Symbol),
-			id:  row.ID,
-		})
-	}
-	if err := allocator.reservePendingSIDBatch(reservations); err != nil {
-		return nil, fmt.Errorf("reserve shared SID reservation marker: %w", err)
-	}
-	return append([]ExSymbolRecoveryRow(nil), marker.Rows...), nil
-}
-
 // reconcileSharedSIDReservations promotes visible rows and removes the shared
 // ledger only after every row has been verified. A visible SID with different
 // metadata is a hard conflict: continuing could allocate another logical
@@ -516,31 +492,6 @@ func rewriteMarkerWithoutRows(rs storage.RecoverySync, path string, marker exSym
 	return err
 }
 
-// pendingExSymbolMarkerSIDs returns the unresolved reservations published by
-// this recovery root. The allocator is process/database scoped, while marker
-// ownership is root scoped; callers use this distinction to reject a retry
-// from a different root before it can issue a duplicate INSERT.
-func pendingExSymbolMarkerSIDs(root, namespace string) (map[string]int32, error) {
-	markers, err := readPendingExSymbolMarkers(root)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[string]int32)
-	for _, pending := range markers {
-		if pending.marker.Namespace != "" && pending.marker.Namespace != namespace {
-			return nil, fmt.Errorf("exsymbol recovery marker %s belongs to storage namespace %q, current namespace is %q", pending.path, pending.marker.Namespace, namespace)
-		}
-		for _, row := range pending.marker.Rows {
-			key := orm.InstrumentKey(row.Scope, row.Symbol)
-			if current, ok := result[key]; ok && current != row.ID {
-				return nil, fmt.Errorf("exsymbol recovery markers reserve logical symbol %s as both sid %d and sid %d", key, current, row.ID)
-			}
-			result[key] = row.ID
-		}
-	}
-	return result, nil
-}
-
 func recoveryRootsForAllocator(allocator *SIDAllocator, current string) []string {
 	roots := make([]string, 0, 1)
 	seen := make(map[string]struct{})
@@ -700,16 +651,6 @@ func mergeExSymbolRecoveryRows(existing, requested []ExSymbolRecoveryRow) ([]ExS
 		bySID[row.ID] = row
 	}
 	return merged, overlap, nil
-}
-
-func reconcilePendingExSymbolMarkers(ctx context.Context, q *storage.Queries, state *Catalog, root string) error {
-	if state == nil {
-		return fmt.Errorf("reconcile exsymbol recovery markers: symbol state is nil")
-	}
-	allocator := state.SidAllocator()
-	unlockEnsure := allocator.LockEnsure()
-	defer unlockEnsure()
-	return reconcilePendingExSymbolMarkersLocked(ctx, q, state, root)
 }
 
 func waitForExSymbolRecoveryRows(ctx context.Context, q *storage.Queries, rows []ExSymbolRecoveryRow) (bool, error) {

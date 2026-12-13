@@ -35,7 +35,7 @@ func TestMemoryHistoryBoundsInactiveRecordsAndReadsOldFacts(t *testing.T) {
 			if err := tx.Repo.PutLot("a", ledger.VirtualLotID(id), 0, lotBody); err != nil {
 				return err
 			}
-			if err := tx.Repo.InsertEvent(id, "Audit", fmt.Sprintf(`{"n":%d}`, n)); err != nil {
+			if err := tx.Repo.InsertOrderEvent(id, "Audit", fmt.Sprintf(`{"n":%d}`, n), ""); err != nil {
 				return err
 			}
 			if err := s.Ledger(tx, ledger.LedgerEntry{EventID: id, Kind: "Audit", AtMS: int64(n), CashDelta: intentPrice("0")}); err != nil {

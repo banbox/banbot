@@ -20,9 +20,6 @@ func RegisterPortfolioBuilderIdentity(name, hash string) error {
 func RegisterDefinition(name string, builder DefinitionBuilder) error {
 	return defaultRegistry.RegisterDefinition(name, builder)
 }
-func RegisterDefinitionMetadata(name string, metadata DefinitionMetadata) error {
-	return defaultRegistry.RegisterDefinitionMetadata(name, metadata)
-}
 func RegisterPortfolioPolicy(name string, factory PortfolioPolicyFactory) error {
 	return defaultRegistry.RegisterPortfolioPolicy(name, factory)
 }
@@ -49,4 +46,3 @@ func DescribeDefinition(name string) (DefinitionMetadata, bool) {
 func NewPortfolioPolicy(c fportfolio.PortfolioPolicyConfig) (fportfolio.PortfolioPolicy, error) {
 	return defaultRegistry.NewPortfolioPolicy(c)
 }
-func PortfolioPolicyCatalog() []string { return defaultRegistry.PortfolioPolicyCatalog() }

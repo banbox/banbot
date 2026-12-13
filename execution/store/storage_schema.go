@@ -12,9 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 )
 
-const migrationSchema = `CREATE TABLE IF NOT EXISTS exec_migration(account TEXT NOT NULL,id TEXT NOT NULL,source_hash TEXT NOT NULL,source_version TEXT NOT NULL,schema_version INTEGER NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,id));
-CREATE TABLE IF NOT EXISTS exec_legacy_source(account TEXT NOT NULL,migration_id TEXT NOT NULL,strategy TEXT NOT NULL,lot TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(account,strategy,lot),FOREIGN KEY(account,migration_id) REFERENCES exec_migration(account,id));`
-
 // Projection cursors and strategy snapshots share physical storage, while
 // their typed APIs keep highwater/monotonicity and JSON snapshot rules separate.
 const checkpointSchema = `CREATE TABLE IF NOT EXISTS exec_checkpoint(

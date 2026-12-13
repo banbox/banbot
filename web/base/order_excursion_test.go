@@ -1,11 +1,12 @@
 package base
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
@@ -114,4 +115,12 @@ func TestExcursionBarStartsFollowTheCalendar(t *testing.T) {
 	if !ok || len(starts) != 3 { // Feb 1(entry midnight bucket), Feb 2, Feb 5
 		t.Fatalf("daily starts %v ok %v", starts, ok)
 	}
+}
+
+func measureOrderExcursion(args excursionArgs, rows []*orm.DataSeries, start, end, period int64) *orderExcursion {
+	var starts []int64
+	for ts := start; ts < end; ts += period {
+		starts = append(starts, ts)
+	}
+	return measureExcursionBars(args, rows, starts)
 }

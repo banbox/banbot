@@ -47,7 +47,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	_ "github.com/banbox/banbot/strat/examples" // built-in strategies the e2e scenarios run
 	"math"
 	"net/url"
 	"os"
@@ -59,6 +58,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	_ "github.com/banbox/banbot/strat/examples" // built-in strategies the e2e scenarios run
 
 	"github.com/banbox/banbot/orm/schemas"
 
@@ -194,18 +195,6 @@ type e2eVenue struct {
 	Type     string
 	Exchange banexg.Venue
 	Markets  banexg.MarketMap
-}
-
-// Base returns the run-unique base currency/code of a scenario name: the stored symbol of "BTC/USDT:USDT" is
-// "BTC<tag>/USDT:USDT" so that repeated runs never share an instrument. Dumps normalize the tag away.
-func (e *e2eEnv) Base(name string) string { return name + e.Tag }
-
-// Sym rewrites the base part of a symbol ("BTC/USDT:USDT" -> "BTC<tag>/USDT:USDT"; "AAPL" -> "AAPL<tag>").
-func (e *e2eEnv) Sym(symbol string) string {
-	if i := strings.IndexAny(symbol, "/."); i > 0 {
-		return symbol[:i] + e.Tag + symbol[i:]
-	}
-	return symbol + e.Tag
 }
 
 // Venue registers the markets of one venue (symbol -> market, the run tag is applied to every symbol by the caller

@@ -268,8 +268,8 @@
 |---|---|---|---|---|
 | W12-FACTOR | FAC-11 冻结期列式提取；factor/quant 超复杂度函数拆分（36+3 项） | FAC-11 / XC-6 | 已完成 | refactor/w12-factor；FAC-11 评估后保留（剖面显示 `loadFields`/`Number` <0.3%，列式抽取只会把同样次数的读取移到 `Freeze`），数据写入 factor.md；39 项复杂度条目全部拆分并删除（factor 36 + quant 3），无保留项；热路径（`Session.evaluate`、`crossSection`、`evalRolling1`、`Freeze`、`CopulaTrader.Step`、statarb 构建器、`RegisterRiskPortfolioBuilder`、`risk.Optimize`）做过 -benchmem A/B，allocs 不升 |
 | W12-BIZ | biz/account、biz/trader、biz/rolls 的 xc7 pending 条目（timenow 5 处、ctxbg 2 处） | XC-7 | 已完成 | refactor/w12-biz；`EquityRecorder` 去掉墙钟兜底（无时钟则构造失败，快照只用运行时时钟）并改用运行时 ctx（`WithoutCancel` 分离点登记一处，停机终态快照不被取消）；账本债券条款读取改用 `Bind` 传入的运行时 ctx，未绑定则拒绝；钱包 `SyncMS` 与 roll 实盘场景快照是真实墙钟（仅实盘交易所拉取，回测不触达），保留并写明精确原因；回测输出无变化（无回测路径读墙钟）；热路径（钱包/账本逐笔）未改动，无需 A/B；新增模拟时钟回归测试 |
-| W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 已完成待合并 | refactor/w12-exec；复杂度 23→2（余 `Book.Trade`、`OHLCProfile.MatchPending`：拆分后 BenchmarkMatchKernelBars +13~39%，已回退并注明）；ctxbg：account 8 文件降至 4 处根/分离点（`detachedPersist` 单点），store/venue ctx 无 ctx 包装删除；timenow：account 注入 `Clock`（`ExecutionTiming.Clock`，nil=墙钟），venue 经 `BanexgAdapterConfig.NowMS`/`wallNow`；A/B 见报告：BookTrade/StoreFill/回测基线/信号回放 allocs 不增 |
-| W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 进行中 | |
+| W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 已合并 | refactor/w12-exec；复杂度 23→2（余 `Book.Trade`、`OHLCProfile.MatchPending`：拆分后 BenchmarkMatchKernelBars +13~39%，已回退并注明）；ctxbg：account 8 文件降至 4 处根/分离点（`detachedPersist` 单点），store/venue ctx 无 ctx 包装删除；timenow：account 注入 `Clock`（`ExecutionTiming.Clock`，nil=墙钟），venue 经 `BanexgAdapterConfig.NowMS`/`wallNow`；A/B 见报告：BookTrade/StoreFill/回测基线/信号回放 allocs 不增 |
+| W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 已合并（结论：有意保留两个实现） | refactor/w12-exe2；实测：StoreFill 内存约 40µs/321 allocs、SQLite 约 370µs/897 allocs，SQLite `synchronous=OFF` 仅 −9%（成本在语句执行而非 fsync），单一核心写穿会让实盘失去并发只读快照，均不取；实际收敛：删两实现中无生产调用的 15 个方法与旧版导入写入路径，新增逐方法对拍测试 `store/repository_parity_test.go`（反射覆盖检查，约 130 步两实现结果一致）与重开持久化测试；基准（interleaved ×6）：回测/CoreSignalsReplay 持平（噪声内）、allocs 不变、StoreFill 内存 321→321 |
 | W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 已完成 | 43 项全部拆分移除（lab 16、strat 6、web 6、tools 3、opt 3、entry 3、research 2、config 2、runtimeplan 1、rule 1），白名单 114→71；strat 热路径 A/B（BacktestBaseline、CoreSignalsReplay、strat/engine、strat 基准）allocs 不增 |
 | W12-CLOCKCTX | web/orm/data/rpc/script 等 xc7 ctxbg 与 timenow 白名单收缩（注入时钟与调用方 ctx） | XC-7 | 已完成 | 守卫结构化放行纯耗时/截止算术的 `time.Now()`（含分类器测试），timenow 约 -30 处；ctxbg 将 series plan、dataio、auth、关停路径改为传调用方 ctx（`WithoutCancel` 用于关停/终态落库）；其余条目理由全部改写为精确原因；后续：删除 ctx-less 便捷包装（notify.Send/SendMap 带 ctx、Session.SendMsg、BackTest.Run、research.Run 全部方法、PairPicker 带 ctx），守卫同时登记 `WithoutCancel`（ctxbg 65 处/122 点） |
 
@@ -278,7 +278,7 @@
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
 | W13-CIFIX | CI 工作流运行守卫与测试（含 QuestDB/Timescale 服务）；rpc 渠道配置错误返回错误而非 panic；清理无理由跳过的测试 | 复审 F1/F6/F7 | 进行中 | |
-| W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 进行中 | |
-| W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 进行中 | |
-| W13-DEAD-APP | web/cli/entry/data/exg/goods/script 等死代码清理 | 复审 F3 | 进行中 | |
+| W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 已合并 | 删 `ormo/wallet_snapshot.go`（SQLite 表，无写入方）及 29 个 `deadcode -test` 不可达函数；`deadcode -test` orm 不可达 45→5（余 `NewDumpSink`、`registerDumpTypes`、3 个 bandoc 记载的 SDK 构造器）；9 个仅测试使用的函数移入 `*_test.go` |
+| W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 已合并 | 按 `deadcode -test` 删除 49 个不可达函数及孤立的 `barStat.html` 嵌入（约 620 行）；有 bandoc/kb 文档或 banstrats 引用的 SDK 面（`strat` 选项、`colls`/`textx`/`stats` 工具函数、`SubTFContext`、`RegisterBasketsParams` 等）保留 |
+| W13-DEAD-APP | web/cli/entry/data/exg/goods/script 等死代码清理 | 复审 F3 | 已合并 | 删除 23 个真死函数（banio `Dec.Rest`、cli `App.Root`/`hasGroup`、data `pairIdentity`/`deliver`/`NewTradeFeeder`/`StartReferenceSync`、entry 市场场所辅助 3 个、`goods.marketsByLabel`、`Telegram.noEnterUntil`、`stratjs.SetNotifier`、web 12 个）与 49 个未被调用的测试辅助；5 个仅测试使用的函数移入 `_test.go`；保留 18 个 bandoc 已文档化的公开 API（`cli.Execute`、`entry.RunBackTest/RunTrade/RunTradeWith`、`web.RunDev/NewCommand`、`venue.PrecCost` 等）；删除 xc7 timenow 白名单 1 项 |
 

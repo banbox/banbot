@@ -1,9 +1,6 @@
 package config
 
 import (
-	"os"
-
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -31,12 +28,4 @@ func ParseConfigs(paths []string, showLog bool) (*Config, *errs.Error) {
 
 func GetConfig(args *LoadOptions, showLog bool) (*Config, *errs.Error) {
 	return timeSeriesConfig(LoadSpec(args, showLog))
-}
-
-func ParseConfig(path string) (*Config, *errs.Error) {
-	data, err := os.ReadFile(NewSpecWithDirs(nil, ResolveDataDir(""), "").ParsePath(path))
-	if err != nil {
-		return nil, errs.NewFull(core.ErrIOReadFail, err, "Read %s Fail", path)
-	}
-	return ParseYmlConfig(data, path)
 }
