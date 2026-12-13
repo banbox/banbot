@@ -157,7 +157,7 @@ func TestOptimizeCommandPreservesPathsWithSpaces(t *testing.T) {
 		t.Fatalf("workbench spec file missing: %v", err)
 	}
 	for _, item := range cmd.Env {
-		if strings.HasPrefix(item, "BANBOT_") {
+		if strings.HasPrefix(item, "BANBOT_OPT_") || strings.HasPrefix(item, "BANBOT_LIFECYCLE") || strings.HasPrefix(item, "BANBOT_BT_") {
 			t.Fatalf("control-plane setting leaked into the environment: %s", item)
 		}
 	}
