@@ -88,7 +88,7 @@ func TestOHLCProfileStopAndProtectionFixedFacts(t *testing.T) {
 }
 
 type ohlcSDKExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	market    *banexg.Market
 	orderType *string
 	feeErr    *errs.Error

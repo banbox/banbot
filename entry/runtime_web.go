@@ -108,7 +108,7 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool, parse BacktestArgsP
 		return setup(snapshot, session)
 	}
 	// the instrument master of the venues is loaded by the runtime's start-up sync (newRuntime)
-	exchangeFor := dataspider.SpiderExchangeFactory(func(name, market string) (banexg.BanExchange, *errs.Error) {
+	exchangeFor := dataspider.SpiderExchangeFactory(func(name, market string) (banexg.Venue, *errs.Error) {
 		return session.identityExchange(rt.Markets, snapshot, name, market)
 	})
 	executor, closeExecutor := newBacktestExecutor(snapshot, session.logger, parse)
@@ -268,7 +268,7 @@ func devMaintenanceRunner(exchangeFor dataspider.SpiderExchangeFactory) dev.Data
 			if scoped {
 				all = marketInstrumentsOf(deps.Symbols, market, all)
 			}
-			return series.SyncKlineTFsWithDeps(syncOpts, series.KlineSyncDeps{Context: ctx, Queries: q, Symbols: all, Scoped: scoped, Logger: deps.Core.Log(), ConfirmAll: func(context.Context) (bool, error) { return true, nil }, ExchangeFactory: func(_ context.Context, name, market string) (banexg.BanExchange, *errs.Error) {
+			return series.SyncKlineTFsWithDeps(syncOpts, series.KlineSyncDeps{Context: ctx, Queries: q, Symbols: all, Scoped: scoped, Logger: deps.Core.Log(), ConfirmAll: func(context.Context) (bool, error) { return true, nil }, ExchangeFactory: func(_ context.Context, name, market string) (banexg.Venue, *errs.Error) {
 				return exchangeFor(name, market)
 			}}, pb)
 		}

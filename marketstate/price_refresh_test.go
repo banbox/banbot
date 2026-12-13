@@ -10,7 +10,7 @@ import (
 )
 
 type priceTickerExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	calls int
 	price float64
 }
@@ -45,4 +45,8 @@ func TestPriceRefreshIsolationAndThrottle(t *testing.T) {
 	if first.GetPriceSafeExpAt(11_000, btc.ID, "", 60_000) != 100 || second.GetPriceSafeExpAt(11_000, btc.ID, "", 60_000) != 200 {
 		t.Fatal("runtime price caches interfered")
 	}
+}
+
+func (exchange *priceTickerExchange) FetchTicker(string, map[string]interface{}) (*banexg.Ticker, *errs.Error) {
+	return nil, nil
 }

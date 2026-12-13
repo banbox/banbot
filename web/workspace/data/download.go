@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/web/workspace/fail"
 
 	bdata "github.com/banbox/banbot/data"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
@@ -71,32 +72,19 @@ func DownloadAvailable(deps *bdata.RuntimeDeps, source string) bool {
 	}
 }
 
-func builtinDownloadAvailable(exchange banexg.BanExchange, market, source string) bool {
+func builtinDownloadAvailable(exchange banexg.Venue, market, source string) bool {
 	if market != banexg.MarketLinear && market != banexg.MarketInverse {
 		return false
 	}
-	// The wrapper forwards optional methods even when its adapter lacks them.
-	adapter := exchange
-	for {
-		wrapper, ok := adapter.(interface{ UnderlyingExchange() banexg.BanExchange })
-		if !ok {
-			break
-		}
-		adapter = wrapper.UnderlyingExchange()
-	}
 	switch source {
 	case orm.SeriesSourceFundingRate:
-		// The SDK's mandatory history method can be a stub. Its optional
-		// archive interface gives us affirmative capability metabdata.
-		_, ok := adapter.(banexg.FundingRateArchiveFetcher)
-		return ok
+		// Only the optional archive interface is affirmative capability metadata.
+		return exgvenue.Supports[banexg.FundingRateArchiveFetcher](exchange)
 	case orm.SeriesSourceOpenInterest:
-		_, ok := adapter.(banexg.DerivativesMetricsFetcher)
-		return ok
+		return exgvenue.Supports[banexg.DerivativesMetricsFetcher](exchange)
 	default:
 		// Plain OHLCV support alone says nothing about alternate prices.
-		_, ok := adapter.(banexg.PriceOHLCVArchiveFetcher)
-		return ok && exchange.HasApi(banexg.ApiFetchOHLCV, market)
+		return exgvenue.Supports[banexg.PriceOHLCVArchiveFetcher](exchange) && exchange.HasApi(banexg.ApiFetchOHLCV, market)
 	}
 }
 
@@ -224,7 +212,7 @@ func downloadSupportsTimeframe(src datasource.DataSource, timeframe string) bool
 	return ok && info != nil && info.TimeFrame == timeframe && ormSeries.ValidateSeriesInfo(info) == nil
 }
 
-func DownloadSupportsSymbol(exchange banexg.BanExchange, source string, symbol *orm.Instrument) bool {
+func DownloadSupportsSymbol(exchange banexg.Venue, source string, symbol *orm.Instrument) bool {
 	switch source {
 	case orm.SeriesSourceFundingRate, orm.SeriesSourceOpenInterest, orm.SeriesSourceMarkKline,
 		orm.SeriesSourceIndexKline, orm.SeriesSourcePremiumKline:

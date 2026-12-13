@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func precNum(exchange banexg.BanExchange, symbol string, num float64, source string) (float64, *errs.Error) {
+func precNum(exchange banexg.Venue, symbol string, num float64, source string) (float64, *errs.Error) {
 	if exchange == nil {
 		return 0, errs.NewMsg(core.ErrExgNotInit, "exchange is required")
 	}
@@ -40,6 +40,6 @@ func precNum(exchange banexg.BanExchange, symbol string, num float64, source str
 	return res, err
 }
 
-func PrecCost(exchange banexg.BanExchange, symbol string, cost float64) (float64, *errs.Error) {
+func PrecCost(exchange banexg.Venue, symbol string, cost float64) (float64, *errs.Error) {
 	return precNum(exchange, symbol, cost, "cost")
 }

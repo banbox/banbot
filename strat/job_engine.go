@@ -195,7 +195,7 @@ func (e JobEngine) ResetFacts() { e.job.facts = jobFacts{} }
 
 // EffectiveExchange and EffectiveSymbols are the exchange and catalog the job resolves through, with the
 // host's fallbacks applied.
-func (e JobEngine) EffectiveExchange() banexg.BanExchange { return e.job.effectiveExchange() }
+func (e JobEngine) EffectiveExchange() banexg.Venue       { return e.job.effectiveExchange() }
 func (e JobEngine) EffectiveSymbols() *ormCatalog.Catalog { return e.job.effectiveSymbols() }
 
 // ResolveRef resolves a reference symbol the way RefKlineSub does (ensure creates a missing instrument).

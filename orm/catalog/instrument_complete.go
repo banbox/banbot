@@ -21,7 +21,7 @@ import (
 // read by the venue's own parser when the adapter has one, else as a unified banexg symbol
 // (exgvenue.ResolveRuntimePriceSymbol); a contract whose symbol names no settle currency settles in its quote
 // currency, an inverse one in its base currency. nil = the symbol names no currency pair.
-func symbolCurrencies(exchange banexg.BanExchange, ins *orm.Instrument) *orm.Instrument {
+func symbolCurrencies(exchange banexg.Venue, ins *orm.Instrument) *orm.Instrument {
 	parts, err := exgvenue.ResolveRuntimePriceSymbol(exchange, ins.Symbol)
 	if err != nil || parts[0] == "" || parts[1] == "" {
 		return nil
@@ -49,7 +49,7 @@ func symbolCurrencies(exchange banexg.BanExchange, ins *orm.Instrument) *orm.Ins
 //
 // Instruments that already have facts are left alone: refreshing them is SyncVenue's job on a live run.
 func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.MarketCtx, venueID string,
-	exchange banexg.BanExchange, all banexg.MarketMap, add bool, report *MarketSyncReport,
+	exchange banexg.Venue, all banexg.MarketMap, add bool, report *MarketSyncReport,
 ) *errs.Error {
 	plan := s.planVenueCompletion(market, venueID, exchange, all, add)
 	return s.executeVenueCompletion(ctx, market.Label, venueID, plan, report)
@@ -64,7 +64,7 @@ type venueCompletion struct {
 
 // planVenueCompletion decides from the catalog's in-memory view (no storage access) what the venue table (all)
 // adds to or completes in the master of venueID; add=false plans no additions.
-func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID string, exchange banexg.BanExchange,
+func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID string, exchange banexg.Venue,
 	all banexg.MarketMap, add bool) venueCompletion {
 	info := exchange.Info()
 	symbols := make([]string, 0, len(all))

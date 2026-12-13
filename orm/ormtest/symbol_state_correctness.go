@@ -16,7 +16,7 @@ import (
 )
 
 type ListDateExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX   *banexg.ExgInfo
 	Calls   atomic.Int32
 	Started chan struct{}

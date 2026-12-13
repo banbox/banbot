@@ -12,7 +12,7 @@ import (
 // fills the adapter-owned market store (exgvenue.AllMarkets) and GetCurMarkets is the part of the session's market
 // type. Any other exchange call panics (nil interface).
 type MarketVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX   *banexg.ExgInfo
 	base    *banexg.Exchange
 	Table   banexg.MarketMap
@@ -71,4 +71,10 @@ func SymbolsOf(items map[int32]*orm.Instrument) []string {
 	}
 	slices.Sort(res)
 	return res
+}
+
+func (v *MarketVenue) AllMarkets() banexg.MarketMap { return v.GetExg().AllMarkets() }
+
+func (v *MarketVenue) CurrencyByCode(code string) *banexg.Currency {
+	return v.GetExg().CurrencyByCode(code)
 }

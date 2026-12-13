@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 )
 
-func venueOf(id, marketType string) banexg.BanExchange {
-	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+func venueOf(id, marketType string) banexg.Venue {
+	return &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}
 }
 
 func TestDefaultSymbolVenueIsCommonDataVenueOnly(t *testing.T) {

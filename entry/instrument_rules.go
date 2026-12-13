@@ -18,7 +18,7 @@ import (
 )
 
 // ImportRulesRequest are the inputs of `instrument import-rules`: exactly one of File (YAML or CSV rule history)
-// and FromVenue (a venue adapter that implements exgvenue.MarketHistoryProvider).
+// and FromVenue (a venue adapter that implements banexg.MarketHistoryProvider).
 type ImportRulesRequest struct {
 	File      string
 	Format    string // yaml or csv; empty = by file extension
@@ -105,7 +105,7 @@ func RunImportRules(ctx context.Context, p Process, req ImportRulesRequest, out 
 
 // marketHistorySpecs asks the adapter of venue for its dated market info.
 func marketHistorySpecs(markets *exgmarket.Markets, venue string, sinceMS int64) ([]ormCatalog.RuleVersionSpec, *errs.Error) {
-	var exchange banexg.BanExchange
+	var exchange banexg.Venue
 	for _, market := range markets.List() {
 		if market.DataVenueID() == venue {
 			exchange = market.DataExchange()
@@ -119,9 +119,9 @@ func marketHistorySpecs(markets *exgmarket.Markets, venue string, sinceMS int64)
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "venue %q is not a venue of the configured markets", venue)
 	}
-	provider, ok := exgvenue.Capability[exgvenue.MarketHistoryProvider](exchange)
+	provider, ok := exgvenue.Capability[banexg.MarketHistoryProvider](exchange)
 	if !ok {
-		return nil, errs.NewMsg(core.ErrBadConfig, "venue %q offers no historical market info (its adapter does not implement exgvenue.MarketHistoryProvider); use --in with a rule history file", venue)
+		return nil, errs.NewMsg(core.ErrBadConfig, "venue %q offers no historical market info (its adapter does not implement banexg.MarketHistoryProvider); use --in with a rule history file", venue)
 	}
 	history, err := provider.FetchMarketHistory(nil, sinceMS, nil)
 	if err != nil {

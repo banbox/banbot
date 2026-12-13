@@ -16,7 +16,7 @@ import (
 )
 
 type robotPublicExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	market   *banexg.Market
 	currency *banexg.Currency
 }
@@ -125,4 +125,10 @@ func TestFactorDefaultHubSelectorProdAndDryRun(t *testing.T) {
 		}
 		delete(u.AccountExecution, "second")
 	}
+}
+
+func (e *robotPublicExchange) AllMarkets() banexg.MarketMap { return e.GetExg().AllMarkets() }
+
+func (e *robotPublicExchange) CurrencyByCode(code string) *banexg.Currency {
+	return e.GetExg().CurrencyByCode(code)
 }

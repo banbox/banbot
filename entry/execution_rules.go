@@ -83,7 +83,7 @@ func marketRuleOverride(market *exgmarket.MarketCtx, ins *orm.Instrument) *rule.
 // withUnderlying names the ledger instrument an option is written on: the market the venue's raw underlying
 // identifier resolves to on the same exchange (its symbol is the ledger id). An underlying the venue does not
 // list stays unresolved, and the option is refused with a typed unsupported error (never guessed).
-func withUnderlying(exchange banexg.BanExchange, market *banexg.Market, rules venuepkg.BanexgRules) venuepkg.BanexgRules {
+func withUnderlying(exchange banexg.Venue, market *banexg.Market, rules venuepkg.BanexgRules) venuepkg.BanexgRules {
 	if market == nil || !market.Option || market.Underlying == "" || exchange == nil {
 		return rules
 	}

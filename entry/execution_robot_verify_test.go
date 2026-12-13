@@ -19,7 +19,7 @@ import (
 // live package tests.
 func skipAccountVerify(*biz.RuntimeDeps) error { return nil }
 
-type deniedAccessExchange struct{ banexg.BanExchange }
+type deniedAccessExchange struct{ banexg.Venue }
 
 func (deniedAccessExchange) FetchBalance(map[string]interface{}) (*banexg.Balances, *errs.Error) {
 	return &banexg.Balances{}, nil

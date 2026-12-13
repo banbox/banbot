@@ -163,7 +163,7 @@ func runKlineCorrect(p Process, marketLabel string, opts series.KlineSyncOptions
 	scoped := marketInstrumentsOf(rt.Symbols, market, allSymbols)
 	return series.SyncKlineTFsWithDeps(opts, series.KlineSyncDeps{
 		Context: rt.Context(), Queries: q, Symbols: scoped, Scoped: true, Logger: rt.Core.Log(), ConfirmAll: confirmKlineCorrect,
-		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.BanExchange, *errs.Error) {
+		ExchangeFactory: func(_ context.Context, exchange, market string) (banexg.Venue, *errs.Error) {
 			return session.identityExchange(rt.Markets, snapshot, exchange, market)
 		},
 	}, nil)

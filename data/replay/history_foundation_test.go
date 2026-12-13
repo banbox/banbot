@@ -40,7 +40,7 @@ func (f *subscriptionKlineStub) SetSeek(since int64) {
 	f.Caches = make([]*orm.DataSeries, f.BatchRows)
 }
 
-func (f *subscriptionKlineStub) DownIfNeed(*storage.Queries, banexg.BanExchange, *cliui.PrgBar) *errs.Error {
+func (f *subscriptionKlineStub) DownIfNeed(*storage.Queries, banexg.Venue, *cliui.PrgBar) *errs.Error {
 	return nil
 }
 

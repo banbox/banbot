@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 )
 
@@ -17,20 +18,13 @@ type banexgTransport struct{}
 
 func NewBanexgTransport() BanexgExecutionTransport { return banexgTransport{} }
 
-func (banexgTransport) Verify(ctx context.Context, exchange banexg.BanExchange, account ledger.AccountKey) (BanexgExecutionProof, error) {
+func (banexgTransport) Verify(ctx context.Context, exchange banexg.Venue, account ledger.AccountKey) (BanexgExecutionProof, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return BanexgExecutionProof{}, err
 	}
-	for {
-		wrapped, ok := exchange.(interface{ UnderlyingExchange() banexg.BanExchange })
-		if !ok {
-			break
-		}
-		exchange = wrapped.UnderlyingExchange()
-	}
-	capability, ok := exchange.(banexg.ExecutionCapability)
+	capability, ok := exgvenue.Capability[banexg.ExecutionCapability](exchange)
 	if !ok {
 		return BanexgExecutionProof{}, errors.New("execution: exchange has no verified execution capability")
 	}

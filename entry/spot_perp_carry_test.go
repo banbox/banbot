@@ -93,7 +93,7 @@ func ensureSpotCarryStrategiesRegistered(t *testing.T) {
 }
 
 type carryMultiMarketExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	info *banexg.ExgInfo
 	base *banexg.Exchange
 }
@@ -400,7 +400,7 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 			if mkt.Spot && settleCode == "" {
 				settleCode = mkt.Quote
 			}
-			cur := exgvenue.CurrencyByCode(venue, settleCode)
+			cur := venue.CurrencyByCode(settleCode)
 			inst, iErr := venuepkg.InstrumentFromBanexgMarket(sym.Symbol, mkt, cur, banexgRules(exgvenue.VenueID(venue), mkt))
 			inst = inst.Plain() // this replay path still uses the flat fee model
 			if iErr != nil {
@@ -521,4 +521,10 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 			t.Fatalf("expected profitable basis convergence + funding NAV > 10000, got %.6f", res.Book.NAV)
 		}
 	})
+}
+
+func (e *carryMultiMarketExchange) AllMarkets() banexg.MarketMap { return e.GetExg().AllMarkets() }
+
+func (e *carryMultiMarketExchange) CurrencyByCode(code string) *banexg.Currency {
+	return e.GetExg().CurrencyByCode(code)
 }

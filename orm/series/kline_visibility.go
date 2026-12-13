@@ -76,7 +76,7 @@ ORDER BY ts`, tblName)
 	return questKlineWindowHolesAllowedWithExSymbol(q.Exchange, exs, timeframe, startMS, endMS, tfMSecs, holes)
 }
 
-func questKlineWindowHolesAllowedWithExSymbol(exchange banexg.BanExchange, exs *orm.Instrument, timeframe string, startMS, endMS, tfMSecs int64, holes []orm.MSRange) (bool, error) {
+func questKlineWindowHolesAllowedWithExSymbol(exchange banexg.Venue, exs *orm.Instrument, timeframe string, startMS, endMS, tfMSecs int64, holes []orm.MSRange) (bool, error) {
 	// A missing catalog entry cannot prove that a gap is non-trading time, so
 	// fail closed and retain the pending marker for a later recovery pass.
 	if exs == nil {

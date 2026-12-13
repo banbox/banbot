@@ -22,7 +22,7 @@ import (
 // fills the adapter-owned market store and GetCurMarkets is the part of the session's market type. It parses
 // its own symbols (PriceSymbolParts) and counts what it is asked. Any other exchange call panics (nil interface).
 type fakeVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	info  *banexg.ExgInfo
 	base  *banexg.Exchange
 	table banexg.MarketMap
@@ -557,7 +557,7 @@ func TestLegacySenderFencesEveryTradingVenue(t *testing.T) {
 		if account == "trade" {
 			other = "stock"
 		}
-		if _, writeErr := fenced.CreateOrder("X", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: other}); writeErr == nil || writeErr.Code != errs.CodeParamInvalid {
+		if _, writeErr := fenced.(banexg.OrderTrader).CreateOrder("X", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: other}); writeErr == nil || writeErr.Code != errs.CodeParamInvalid {
 			t.Fatalf("account %s wrote on the venue of market %s: %v", other, label, writeErr)
 		}
 	}
@@ -641,4 +641,19 @@ func TestRuntimePriceStateKeysPairsBySid(t *testing.T) {
 	if got := prices.GetPriceSafeExpAt(now, f.instrument(t, "ETH/USDT:USDT").ID, "", 1000); got >= 0 {
 		t.Fatalf("price of an unpriced instrument = %v, want unknown", got)
 	}
+}
+
+func (v *fakeVenue) AllMarkets() banexg.MarketMap { return v.GetExg().AllMarkets() }
+
+func (v *fakeVenue) CurrencyByCode(code string) *banexg.Currency {
+	return v.GetExg().CurrencyByCode(code)
+}
+
+// FetchOHLCV and CancelOrder make the fake a data venue and a broker (banexg.OHLCVFetcher, banexg.OrderTrader).
+func (v *fakeVenue) FetchOHLCV(string, string, int64, int, map[string]interface{}) ([]*banexg.Kline, *errs.Error) {
+	return nil, nil
+}
+
+func (v *fakeVenue) CancelOrder(id, symbol string, _ map[string]interface{}) (*banexg.Order, *errs.Error) {
+	return &banexg.Order{ID: id, Symbol: symbol}, nil
 }

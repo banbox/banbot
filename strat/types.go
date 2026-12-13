@@ -197,7 +197,7 @@ type Runtime struct {
 	Clock    *btime.ClockState
 	Prices   *marketstate.PriceState
 	Symbols  *catalog.Catalog
-	Exchange banexg.BanExchange
+	Exchange banexg.Venue
 	// Plan is set only on the jobs of a PlanJob (startup planning); nil on every real job.
 	Plan *PlanJob
 }

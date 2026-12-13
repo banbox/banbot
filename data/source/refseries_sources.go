@@ -173,8 +173,8 @@ func (s *RefSeriesSource) SubscribeLive(ctx context.Context, subs []*orm.Subscri
 }
 
 // refDataVenues lists the distinct data venues of the runtime, the one with id prefer first.
-func refDataVenues(env Env, prefer string) []banexg.BanExchange {
-	var first, rest []banexg.BanExchange
+func refDataVenues(env Env, prefer string) []banexg.Venue {
+	var first, rest []banexg.Venue
 	for _, venue := range env.DataVenues() {
 		exchange := venue.Exchange()
 		if exchange == nil {
@@ -222,7 +222,7 @@ func fetchSwapRateHistory(s *RefSeriesSource, ins *orm.Instrument, startMS, endM
 }
 
 // refFXVenue finds the venue and its symbol whose daily closes price the pair of ins.
-func refFXVenue(venues []banexg.BanExchange, ins *orm.Instrument) (banexg.BanExchange, string) {
+func refFXVenue(venues []banexg.Venue, ins *orm.Instrument) (banexg.Venue, string) {
 	for _, exchange := range venues {
 		if ins.Product != "" && exgvenue.VenueID(exchange) != ins.Product {
 			continue

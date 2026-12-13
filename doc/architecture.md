@@ -213,12 +213,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 
 ## 6. 待用户决定的事项
 
-1. **banexg 侧能力接口（DATA-11，需用户批准后才改 banexg）**：banbot 内已把能力访问集中到 `exg/venue`，但 `VenueExchange` 兼容层的约 30 个转发/NotSupported 方法由 `banexg.BanExchange` 全接口强制，banbot 侧无法单独删除。banexg 应原生提供：
-   - 弃用 `BanExchange` 全接口，改以 `Venue` + 能力接口；
-   - `AccountDownloadCapability`、`ArchiveURLCapability`、`MarketHistoryProvider`；
-   - `Venue` 暴露市场/币种目录（替代经 `GetExg()` 的 `GetMarketStore`/`AllMarkets`/`CurrencyByCode`）；
-   - `LastPriceFetcher` 的 tickers 回退；
-   - `RuleSource`（场所直接给出 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则。
+1. ~~**banexg 侧能力接口（DATA-11）**~~ **已完成**（W11-BANEXG）：banexg 删除 `BanExchange` 全接口，`Venue` 为核心（身份、市场/币种目录 `AllMarkets`/`CurrencyByCode`、精度与手续费、录制回放），其余能力是适配器按需实现的小接口，调用方类型断言（`banexg.As[T]`、`exg/venue` 的 `Capability`/`Require`）；`AccountDownloadCapability`、`ArchiveURLCapability`、`MarketHistoryProvider`、`MarketSetter` 迁入 banexg；`Venue.GetExg()` 删除；`banexg.LastPrices` 给出 tickers 回退。banbot 删除 `VenueExchange`/`BotExchange`（约 30 个转发方法）与 `GetExg()` 后门，`internal/archtest` 新增守卫禁止断言具体交易所类型。`RuleSource` 与 `calendar_id` 规则有意不迁入 banexg：`rule.Spec`/`calendar.Template` 是 banbot 类型，banexg 已以中性事实（`Market` 字段）提供，`rulemap.RuleSpec`/`CalendarRefOf` 是唯一映射层。
 2. **`TSOrderMgr` 统一（BIZ-1）**：Shared 与 Hub 两套投影已共用纯投影内核与单一 TP 阶梯，但仍是两种提交语义。若要合成一个，需要先决定：混合回放中 TP 触发时机允许改变；回放热路径是否接受 journal 写。
 3. **有意保留、无需决定但需知晓**：回测撮合与 dry_run 本地撮合分离（统一会让回测内存 +27%、带 journal 约 16× 慢，见 [match_decision.md](arch_review/match_decision.md)）；执行库保留内存实现（SQLite `:memory:` 约慢 7×，EXE-2）；因子 Batch 不改为全量重放 Step（Step 已是单一语义、Batch 缺省重放，43 个 tav 向量化覆盖由性质测试守护；全量重放实测 +87% 时间、allocs ×24，FAC-9）；全局白名单余 29 项均为进程唯一资源、启动期端口、脚本宿主共享、命令注册、身份计数器与性能池（runtime_context.md §9）。
 
@@ -231,7 +226,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 模块报告 | 已完成 | 部分完成 | 未做 | 不做 |
 |---|---:|---:|---:|---:|
 | [biz/live](arch_review/biz.md)（BIZ，13 条） | 12 | 1 | 0 | 0 |
-| [data/exg/goods/calendar/rule](arch_review/data.md)（DATA，13 条） | 12 | 1 | 0 | 0 |
+| [data/exg/goods/calendar/rule](arch_review/data.md)（DATA，13 条） | 13 | 0 | 0 | 0 |
 | [entry/opt/rpc/llm](arch_review/entry.md)（ENT，12 条） | 12 | 0 | 0 | 0 |
 | [execution](arch_review/execution.md)（EXE，12 条） | 11 | 1 | 0 | 0 |
 | [factor](arch_review/factor.md)（FAC，13 条） | 11 | 2 | 0 | 0 |
@@ -239,9 +234,9 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | [orm/derive](arch_review/orm.md)（ORM，13 条） | 13 | 0 | 0 | 0 |
 | [web](arch_review/web.md)（WEB，12 条） | 12 | 0 | 0 | 0 |
 | [横切](arch_review/xcut.md)（XC，12 条） | 11 | 1 | 0 | 0 |
-| **合计（113 条）** | **107** | **6** | **0** | **0** |
+| **合计（113 条）** | **108** | **5** | **0** | **0** |
 
-余下的“部分完成”全部是第 6 节列出的两项待决事项（DATA-11、BIZ-1）或有意保留的设计（EXE-2、FAC-9、FAC-11、XC-5 的进程级单例），没有未排期的工作。
+余下的“部分完成”全部是第 6 节列出的待决事项（BIZ-1）或有意保留的设计（EXE-2、FAC-9、FAC-11、XC-5 的进程级单例），没有未排期的工作。
 
 ---
 

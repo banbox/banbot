@@ -18,7 +18,7 @@ func Eq(a, b []string) bool {
 }
 
 type GreekVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	List []*banexg.OptionGreeks
 }
 

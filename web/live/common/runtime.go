@@ -61,7 +61,7 @@ func (h *Core) OrderReadConn(ctx context.Context) (*ormo.Queries, *sqlitex.Track
 
 // accountExchange is the trading venue of an account (the broker of the markets it trades). An account without a
 // broker market, or one that trades several venues, yields the typed not-supported error.
-func (h *Core) AccountExchange(account string) (banexg.BanExchange, *errs.Error) {
+func (h *Core) AccountExchange(account string) (banexg.Venue, *errs.Error) {
 	if h.Deps.Markets.Len() == 0 {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime markets are required")
 	}

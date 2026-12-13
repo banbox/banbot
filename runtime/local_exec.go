@@ -124,7 +124,7 @@ func (p *Process) bindLegacyVenues(runtime *Runtime, markets *exgmarket.Markets,
 
 type legacySenderBinding struct {
 	sender      *venue.LegacySender
-	exchange    banexg.BanExchange
+	exchange    banexg.Venue
 	options     LegacyExecutionOptions
 	domains     []string
 	pending     int
@@ -132,13 +132,13 @@ type legacySenderBinding struct {
 }
 
 // bindLegacyExchange fences one venue session for every trading account of the runtime.
-func (p *Process) bindLegacyExchange(runtime *Runtime, exchange banexg.BanExchange, options LegacyExecutionOptions) (*venue.LegacyExchange, func(bool), error) {
+func (p *Process) bindLegacyExchange(runtime *Runtime, exchange banexg.Venue, options LegacyExecutionOptions) (*venue.LegacyExchange, func(bool), error) {
 	return p.bindLegacyAccounts(runtime, exchange, options, nil)
 }
 
 // bindLegacyAccounts fences one venue session for the named accounts of the runtime (nil = every trading
 // account).
-func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchange, options LegacyExecutionOptions, only map[string]bool) (*venue.LegacyExchange, func(bool), error) {
+func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.Venue, options LegacyExecutionOptions, only map[string]bool) (*venue.LegacyExchange, func(bool), error) {
 	if options.VenueSessionIdentity == "" {
 		return nil, nil, errors.New("runtime: legacy sender requires stable session identity and absolute shared lease directory")
 	}

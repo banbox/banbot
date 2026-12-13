@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 
 	"github.com/banbox/banbot/strat"
 
@@ -18,7 +17,7 @@ import (
 )
 
 type refTestExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	markets map[string]*banexg.Market
 }
 
@@ -38,8 +37,8 @@ func newRefTestExchange(marketType string, symbols ...string) *refTestExchange {
 			ContractSize: 1,
 		}
 	}
-	ex := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
-	return &refTestExchange{BanExchange: ex, markets: markets}
+	ex := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}}
+	return &refTestExchange{Venue: ex, markets: markets}
 }
 
 func (e *refTestExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {

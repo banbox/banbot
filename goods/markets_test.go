@@ -21,7 +21,7 @@ import (
 // fills the adapter-owned market store and GetCurMarkets is the part of the session's market type. Any other
 // exchange call panics (nil interface).
 type pairVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	info  *banexg.ExgInfo
 	base  *banexg.Exchange
 	table banexg.MarketMap
@@ -129,7 +129,7 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 		t.Fatal("dependencies with markets only are not scoped to a venue")
 	}
 	scoped := deps.forMarket(stocks)
-	if !scoped.scoped() || scoped.Market != stocks || scoped.Exchange != banexg.BanExchange(feed) || scoped.SkippedPairs != nil {
+	if !scoped.scoped() || scoped.Market != stocks || scoped.Exchange != banexg.Venue(feed) || scoped.SkippedPairs != nil {
 		t.Fatalf("forMarket = market %v venue %s skipped %v; want the market's data venue and a clean skip list",
 			scoped.Market, exgvenue.VenueID(scoped.Exchange), scoped.SkippedPairs)
 	}
@@ -212,4 +212,10 @@ func TestRuntimeDepsSplitPairsByMarket(t *testing.T) {
 	}).splitByMarket(nil); err == nil || err.Code != core.ErrExgNotInit {
 		t.Fatalf("split without markets = %v, want ErrExgNotInit", err)
 	}
+}
+
+func (v *pairVenue) AllMarkets() banexg.MarketMap { return v.GetExg().AllMarkets() }
+
+func (v *pairVenue) CurrencyByCode(code string) *banexg.Currency {
+	return v.GetExg().CurrencyByCode(code)
 }

@@ -65,7 +65,7 @@ func TestKlineLoopLimitCoversMissingBars(t *testing.T) {
 }
 
 type klineLimitExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	mu     sync.Mutex
 	limits map[string]int
 }
@@ -108,7 +108,7 @@ func TestFetchLoopKlinesRequestsOnlyMissingBars(t *testing.T) {
 // sessionLoopExchange returns the closed 1m bars of [since, now) that its calendar expects, plus the unfinished
 // one, and counts the requests per symbol.
 type sessionLoopExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	mu    sync.Mutex
 	cal   *calendar.Calendar
 	now   int64

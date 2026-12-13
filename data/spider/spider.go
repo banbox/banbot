@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/download"
@@ -163,7 +164,7 @@ type Miner struct {
 	cleanupOnce  sync.Once
 	ExgName      string
 	Market       string
-	exchange     banexg.BanExchange
+	exchange     banexg.Venue
 	Fetchs       map[string]*FetchJob
 	KLineApis    *PairSubs
 	KLines       *PairSubs
@@ -392,7 +393,7 @@ type SpiderStartupFunc func(ctx context.Context, spider *LiveSpider) error
 // SpiderExchangeFactory remains the entry-owned adapter constructor used while
 // composing child runtimes. LiveSpider itself accepts only SpiderRuntimeFactory
 // and never turns this exchange-only factory into runtime state.
-type SpiderExchangeFactory func(exchange, market string) (banexg.BanExchange, *errs.Error)
+type SpiderExchangeFactory func(exchange, market string) (banexg.Venue, *errs.Error)
 
 // SpiderRuntimeFactory creates the complete identity owner for one miner. A
 // child runtime owns an adapter, symbol state, and storage for its market.
@@ -572,7 +573,11 @@ func (m *Miner) UnSubPairs(jobType string, pairs ...string) *errs.Error {
 		removes := m.Depths.Remove(pairs...)
 		if len(removes) > 0 {
 			log.Info("UnSubPairs Depth", zap.Strings("pairs", removes))
-			return m.exchange.UnWatchOrderBooks(removes, nil)
+			watcher, err := exgvenue.Require[banexg.OrderBookWatcher](m.exchange)
+			if err != nil {
+				return err
+			}
+			return watcher.UnWatchOrderBooks(removes, nil)
 		}
 		return nil
 	} else if jobType == "ohlcv" {
@@ -601,17 +606,29 @@ func (m *Miner) UnSubPairs(jobType string, pairs ...string) *errs.Error {
 		}
 		if len(jobs) > 0 {
 			log.Info("UnSubPairs "+jobType, zap.Strings("pairs", items))
-			return m.exchange.UnWatchOHLCVs(jobs, nil)
+			watcher, err := exgvenue.Require[banexg.OHLCVWatcher](m.exchange)
+			if err != nil {
+				return err
+			}
+			return watcher.UnWatchOHLCVs(jobs, nil)
 		}
 		return nil
 	} else if jobType == "price" {
 		log.Info("UnSubPairs all pairs price", zap.Strings("pairs", pairs))
-		return m.exchange.UnWatchMarkPrices(nil, nil)
+		watcher, err := exgvenue.Require[banexg.MarkPriceWatcher](m.exchange)
+		if err != nil {
+			return err
+		}
+		return watcher.UnWatchMarkPrices(nil, nil)
 	} else if jobType == core.WsSubTrade {
 		items := m.Trades.Remove(pairs...)
 		if len(items) > 0 {
 			log.Info("UnSubPairs trades", zap.Strings("pairs", items))
-			return m.exchange.UnWatchTrades(items, nil)
+			watcher, err := exgvenue.Require[banexg.TradeWatcher](m.exchange)
+			if err != nil {
+				return err
+			}
+			return watcher.UnWatchTrades(items, nil)
 		}
 		return nil
 	} else {
@@ -822,7 +839,12 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF string) bool 
 			log.Debug("try fetch kline", zap.Int32("sid", sta.Sid), zap.String("pair", p),
 				zap.Int64("time", sta.ExpectMS))
 			cal := m.Deps.Symbols.CalendarBySID(sta.Sid)
-			bars, err := m.exchange.FetchOHLCV(p, curTF, sta.ExpectMS, klineLoopLimit(curTimeMS, sta.ExpectMS, mntMSecs, cal), nil)
+			fetcher, err := exgvenue.Require[banexg.OHLCVFetcher](m.exchange)
+			if err != nil {
+				log.Error("FetchOHLCV unsupported", zap.String("exg", m.ExgName), zap.Error(err))
+				return nil
+			}
+			bars, err := fetcher.FetchOHLCV(p, curTF, sta.ExpectMS, klineLoopLimit(curTimeMS, sta.ExpectMS, mntMSecs, cal), nil)
 			if err != nil {
 				code := fmt.Sprintf("%s.%s.%s", m.ExgName, m.Market, p)
 				log.Error("FetchOHLCV fail", zap.String("exg", code), zap.Error(err))

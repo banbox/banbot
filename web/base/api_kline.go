@@ -57,7 +57,7 @@ func (h klineHandlers) queriesWithContext(ctx context.Context, ins *orm.Instrume
 
 // exchange returns the data venue of the market an instrument belongs to; an instrument outside the runtime's
 // markets has none.
-func (h klineHandlers) exchange(ins *orm.Instrument) (banexg.BanExchange, *errs.Error) {
+func (h klineHandlers) exchange(ins *orm.Instrument) (banexg.Venue, *errs.Error) {
 	if exchange := h.deps.For(ins).Exchange; exchange != nil {
 		return exchange, nil
 	}

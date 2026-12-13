@@ -8,7 +8,6 @@ import (
 	"math"
 	"testing"
 
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 
@@ -32,7 +31,7 @@ import (
 )
 
 type riskSizingMockExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	markets map[string]*banexg.Market
 }
 
@@ -65,8 +64,8 @@ func newRiskSizingMockExchange(marketType string, symbols ...string) *riskSizing
 			},
 		}
 	}
-	ex := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
-	return &riskSizingMockExchange{BanExchange: ex, markets: markets}
+	ex := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}}
+	return &riskSizingMockExchange{Venue: ex, markets: markets}
 }
 
 func (e *riskSizingMockExchange) GetMarket(symbol string) (*banexg.Market, *errs.Error) {

@@ -22,7 +22,7 @@ import (
 // marketsJobsFixture is a runtime with two markets on two fake venues: market "a" (spot, venue alpha, traded by
 // account accA) and market "b" (linear, venue beta, traded by account accB).
 type marketsJobsFixture struct {
-	alpha, beta banexg.BanExchange
+	alpha, beta banexg.Venue
 	markets     *exgmarket.Markets
 	symbols     *ormCatalog.Catalog
 	core        *core.State
@@ -34,7 +34,7 @@ const (
 	marketsJobsPairB = "BBB/USDT:USDT"
 )
 
-func marketsJobsVenue(id, marketType string, symbols ...string) banexg.BanExchange {
+func marketsJobsVenue(id, marketType string, symbols ...string) banexg.Venue {
 	table := make(map[string]*banexg.Market, len(symbols))
 	for _, symbol := range symbols {
 		base, quote, settle, _ := core.SplitSymbol(symbol)
@@ -44,10 +44,10 @@ func marketsJobsVenue(id, marketType string, symbols ...string) banexg.BanExchan
 			Swap: banexg.IsContract(marketType), Linear: marketType == banexg.MarketLinear, ContractSize: 1,
 		}
 	}
-	return exgvenue.AsBanExchange(&banexg.Exchange{
+	return &banexg.Exchange{
 		ExgInfo:     &banexg.ExgInfo{ID: id, MarketType: marketType},
 		MarketStore: banexg.MarketStore{Markets: table},
-	})
+	}
 }
 
 func newMarketsJobsFixture(t *testing.T) *marketsJobsFixture {
@@ -191,7 +191,7 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 	// each job works on the venue of its instrument's market
 	for account, c := range map[string]struct {
 		pair  *orm.Instrument
-		venue banexg.BanExchange
+		venue banexg.Venue
 		label string
 	}{"accA": {cfgPairs[0], f.alpha, "a"}, "accB": {cfgPairs[1], f.beta, "b"}} {
 		job := state.JobMapView(account, strat.Key(c.pair, "1h"))[everywhere]

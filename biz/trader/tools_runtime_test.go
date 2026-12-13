@@ -16,7 +16,6 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
@@ -96,7 +95,7 @@ func TestRunHistSeriesRequiresOwnedDependencies(t *testing.T) {
 func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 	dir := t.TempDir()
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}, banexg.MarketSpot, "owned")},
 
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
@@ -115,7 +114,7 @@ func TestNewExgOrderSetWithRuntimeDepsUsesOwnedState(t *testing.T) {
 func exgOrderSetDepsForTest(t *testing.T, accounts map[string]*config.AccountConfig) *biz.RuntimeDeps {
 	t.Helper()
 	return &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...)},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketSpot}}, banexg.MarketSpot, slices.Collect(maps.Keys(accounts))...)},
 
 		Accounts: rtenv.NewAccountBook(accounts),
 	}
@@ -139,7 +138,7 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsUnsafeCacheIdentity(t *testing.T) {
 
 func TestNewExgOrderSetWithRuntimeDepsRejectsWrongExchangeIdentity(t *testing.T) {
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), ""), Markets: marketsTyped(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "primary", MarketType: banexg.MarketSpot}}, banexg.MarketSpot, "owned")},
 
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "other", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
@@ -158,7 +157,7 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsCorruptCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}), banexg.MarketSpot, "owned")},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd)), Config: config.NewSpecWithDirs(&config.Config{}, dir, ""), Markets: marketsTyped(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned", MarketType: banexg.MarketSpot}}, banexg.MarketSpot, "owned")},
 
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"owned": {Venue: "owned", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
@@ -168,7 +167,7 @@ func TestNewExgOrderSetWithRuntimeDepsRejectsCorruptCache(t *testing.T) {
 }
 
 func TestPurgeKlinesWithRuntimeDepsDeclinesBeforeQuery(t *testing.T) {
-	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned-exchange", MarketType: banexg.MarketSpot}})
+	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owned-exchange", MarketType: banexg.MarketSpot}}
 	symbols := catalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{{ID: 1, Scope: "owned-exchange", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}}); err != nil {
 		t.Fatal(err)
@@ -192,8 +191,8 @@ func TestPurgeKlinesWithRuntimeDepsDeclinesBeforeQuery(t *testing.T) {
 }
 
 func TestLoadZipSeriesNeedsOneMarketWhenSeveralAreConfigured(t *testing.T) {
-	venue := func(id, marketType string) banexg.BanExchange {
-		return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+	venue := func(id, marketType string) banexg.Venue {
+		return &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}
 	}
 	deps := &dataio.KlineLoadRuntimeDeps{
 		Queries: &storage.Queries{}, Symbols: catalog.NewCatalog(),
@@ -206,8 +205,8 @@ func TestLoadZipSeriesNeedsOneMarketWhenSeveralAreConfigured(t *testing.T) {
 }
 
 func TestKlineToolsWorkOnTheSelectedMarketOnly(t *testing.T) {
-	venue := func(id string) banexg.BanExchange {
-		return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: banexg.MarketSpot}})
+	venue := func(id string) banexg.Venue {
+		return &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: banexg.MarketSpot}}
 	}
 	markets := exgmarket.MarketsOf(venue("alpha"), venue("beta"))
 	symbols := catalog.NewCatalog()

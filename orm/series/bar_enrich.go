@@ -41,7 +41,7 @@ type BarEnricher struct {
 // NewBarEnricher returns the enricher of an instrument's bars of timeFrame fetched from exchange, nil when
 // there is nothing to enrich: the family has no fed columns (no capability lookup, no allocation), or the venue
 // has none of the capabilities its columns need. cal is the instrument's calendar (nil: Instrument.Calendar).
-func NewBarEnricher(exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string, cal *calendar.Calendar) *BarEnricher {
+func NewBarEnricher(exchange banexg.Venue, exs *orm.Instrument, timeFrame string, cal *calendar.Calendar) *BarEnricher {
 	fam := exs.BarFamily()
 	if !fam.NeedsEnrich() || exchange == nil || exs == nil {
 		return nil
@@ -123,7 +123,7 @@ func (e *BarEnricher) Err() *errs.Error {
 
 // EnrichBars fills the fed columns of rows (bars of exs for timeFrame, ascending or not) in place. It is a
 // no-op for a family without fed columns and for a venue without the capabilities.
-func EnrichBars(exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string, rows []*orm.DataSeries, cal *calendar.Calendar) *errs.Error {
+func EnrichBars(exchange banexg.Venue, exs *orm.Instrument, timeFrame string, rows []*orm.DataSeries, cal *calendar.Calendar) *errs.Error {
 	return NewBarEnricher(exchange, exs, timeFrame, cal).Enrich(rows)
 }
 

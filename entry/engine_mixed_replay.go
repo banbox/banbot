@@ -53,7 +53,7 @@ type sharedReplay struct {
 	markets       *exgmarket.Markets
 	u             *config.Config
 	p             *runtimepkg.Process
-	exchange      banexg.BanExchange
+	exchange      banexg.Venue
 	configs       []runner.Config
 	guests        []ReplayGuest
 	sinks         []runner.Sink
@@ -79,7 +79,7 @@ type mixedAccountAssembly struct {
 }
 
 // planMixedReplay validates the configs and derives the single replay venue.
-func planMixedReplay(markets *exgmarket.Markets, configs []runner.Config) (banexg.BanExchange, []runner.Config, error) {
+func planMixedReplay(markets *exgmarket.Markets, configs []runner.Config) (banexg.Venue, []runner.Config, error) {
 	if len(configs) == 0 || configs[0].Mode != runner.Events {
 		return nil, nil, errors.New("mixed backtest requires execution.mode: events")
 	}

@@ -25,7 +25,7 @@ type FinDownOptions struct {
 	// NowMS is the wall-clock time of the download.
 	NowMS int64
 	// Sync replaces fin.SyncFinReports.
-	Sync func(ctx context.Context, exchange banexg.BanExchange, ins *orm.Instrument, opts fin.FinSyncOptions) (*fin.FinSyncResult, *errs.Error)
+	Sync func(ctx context.Context, exchange banexg.Venue, ins *orm.Instrument, opts fin.FinSyncOptions) (*fin.FinSyncResult, *errs.Error)
 }
 
 // FinDownStat is what a download did for one statement, summed over the instruments.
@@ -145,7 +145,7 @@ func DownFundamentals(ctx context.Context, deps *data.RuntimeDeps, instruments [
 					return
 				}
 				defer conn.Release()
-				syncOne = func(ctx context.Context, exchange banexg.BanExchange, ins *orm.Instrument, o fin.FinSyncOptions) (*fin.FinSyncResult, *errs.Error) {
+				syncOne = func(ctx context.Context, exchange banexg.Venue, ins *orm.Instrument, o fin.FinSyncOptions) (*fin.FinSyncResult, *errs.Error) {
 					return fin.SyncFinReports(ctx, sess, exchange, ins, o)
 				}
 			}

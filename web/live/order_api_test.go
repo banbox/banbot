@@ -16,7 +16,7 @@ import (
 )
 
 type closePreviewExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	calls       int
 	lastAccount any
 }
@@ -131,4 +131,8 @@ func TestOrderClosePreviewUsesRemainingShortQuantityAtMark(t *testing.T) {
 	if impact.PnL == nil || *impact.PnL != 0 {
 		t.Fatalf("known zero P&L was lost: %+v", impact)
 	}
+}
+
+func (e *closePreviewExchange) FetchAccountPositions(symbols []string, params map[string]interface{}) ([]*banexg.Position, *errs.Error) {
+	return e.FetchPositions(symbols, params)
 }

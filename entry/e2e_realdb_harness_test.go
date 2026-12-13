@@ -192,7 +192,7 @@ type e2eEnv struct {
 type e2eVenue struct {
 	ID       string
 	Type     string
-	Exchange banexg.BanExchange
+	Exchange banexg.Venue
 	Markets  banexg.MarketMap
 }
 
@@ -245,7 +245,7 @@ func (e *e2eEnv) Venue(id, marketType string, markets ...*banexg.Market) *e2eVen
 }
 
 // newOfflineVenue creates the real adapter with the options exgmarket.NewMarkets would give it, network disabled.
-func newOfflineVenue(id, marketType string) (banexg.BanExchange, *errs.Error) {
+func newOfflineVenue(id, marketType string) (banexg.Venue, *errs.Error) {
 	cfg := &config.Config{Markets: map[string]*config.MarketConfig{"m": {Data: id, Type: marketType, Profile: "crypto"}}}
 	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{NetDisable: true})
 	if err != nil {

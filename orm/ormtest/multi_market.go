@@ -8,7 +8,7 @@ import (
 )
 
 type MultiMarketStubExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX        *banexg.ExgInfo
 	Markets      banexg.MarketMap
 	ArchiveCalls int
@@ -60,4 +60,10 @@ func (e *MultiMarketStubExchange) FetchOHLCV(symbol, _ string, since int64, _ in
 		price = 50000.0
 	}
 	return []*banexg.Kline{{Time: since, Open: price, High: price, Low: price, Close: price, Volume: 1}}, nil
+}
+
+func (e *MultiMarketStubExchange) AllMarkets() banexg.MarketMap { return e.GetExg().AllMarkets() }
+
+func (e *MultiMarketStubExchange) CurrencyByCode(code string) *banexg.Currency {
+	return e.GetExg().CurrencyByCode(code)
 }

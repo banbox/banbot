@@ -12,7 +12,7 @@ import (
 
 // EnsureListDates keeps listing-date discovery on the state bound to this
 // adapter, with the K-line runtime options bound to the query handle.
-func EnsureListDates(ctx context.Context, q *catalog.CatalogQueries, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument) *errs.Error {
+func EnsureListDates(ctx context.Context, q *catalog.CatalogQueries, exchange banexg.Venue, exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
 	}
