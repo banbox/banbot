@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/script"
 )
 
@@ -19,10 +20,10 @@ function filter(ctx){ return ctx.pairs.filter(p=>p.profitSum>0).map(p=>({symbol:
 	if !ok {
 		t.Fatal("picker not registered")
 	}
-	res := &BTResult{PairGrps: []*RowItem{
-		{Title: "A/USDT", RowPart: RowPart{ProfitSum: 1}},
-		{Title: "B/USDT", RowPart: RowPart{ProfitSum: -1}},
-		{Title: "C/USDT", RowPart: RowPart{ProfitSum: 5}},
+	res := &BTResult{PairGrps: []*report.RowItem{
+		{Title: "A/USDT", RowPart: report.RowPart{ProfitSum: 1}},
+		{Title: "B/USDT", RowPart: report.RowPart{ProfitSum: -1}},
+		{Title: "C/USDT", RowPart: report.RowPart{ProfitSum: 5}},
 	}}
 	if got := pick(res); !slices.Equal(got, []string{"C/USDT", "A/USDT"}) {
 		t.Fatalf("got %v", got)

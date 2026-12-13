@@ -1,11 +1,9 @@
 package opt
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	_ "embed"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"maps"
@@ -22,14 +20,12 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/stats"
-	"github.com/banbox/banbot/textx"
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
-	"github.com/olekukonko/tablewriter/renderer"
-	"github.com/olekukonko/tablewriter/tw"
 	"gonum.org/v1/gonum/floats"
 
 	"github.com/banbox/banbot/biz"
@@ -43,7 +39,6 @@ import (
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/olekukonko/tablewriter"
 	"go.uber.org/zap"
 )
 
@@ -70,18 +65,18 @@ type BTResult struct {
 	donePftLegal          float64                // 已完成订单利润
 	Plots                 *PlotData              `json:"plots"`
 	EntLabels             []string               `json:"entLabels"`
-	EntDatasets           []*ChartDs             `json:"entDatasets"`
+	EntDatasets           []*report.ChartDs      `json:"entDatasets"`
 	CreateMS              int64                  `json:"createMS"`
 	StartMS               int64                  `json:"startMS"`
 	EndMS                 int64                  `json:"endMS"`
 	PlotEvery             int                    `json:"plotEvery"`
 	TotalInvest           float64                `json:"totalInvest"`
 	OutDir                string                 `json:"outDir"`
-	PairGrps              []*RowItem             `json:"pairGrps"`
-	DateGrps              []*RowItem             `json:"dateGrps"`
-	EnterGrps             []*RowItem             `json:"enterGrps"`
-	ExitGrps              []*RowItem             `json:"exitGrps"`
-	ProfitGrps            []*RowItem             `json:"profitGrps"`
+	PairGrps              []*report.RowItem      `json:"pairGrps"`
+	DateGrps              []*report.RowItem      `json:"dateGrps"`
+	EnterGrps             []*report.RowItem      `json:"enterGrps"`
+	ExitGrps              []*report.RowItem      `json:"exitGrps"`
+	ProfitGrps            []*report.RowItem      `json:"profitGrps"`
 	DrawDowns             []*core.TimeValueRange `json:"drawDowns"`
 	TmpDrawDown           *core.TimeValueRange   `json:"-"`
 	TotProfit             float64                `json:"totProfit"`
@@ -493,39 +488,16 @@ func (d *ReportDeps) bizRuntimeDeps() *biz.RuntimeDeps {
 }
 
 type PlotData struct {
-	Labels        []string   `json:"labels"`
-	OdNum         []int      `json:"odNum"`
-	JobNum        []int      `json:"jobNum"`
-	Real          []float64  `json:"real"`
-	Available     []float64  `json:"available"`
-	Profit        []float64  `json:"profit"`
-	UnrealizedPOL []float64  `json:"unrealizedPOL"`
-	WithDraw      []float64  `json:"withDraw"`
-	More          []*ChartDs `json:"more"`
+	Labels        []string          `json:"labels"`
+	OdNum         []int             `json:"odNum"`
+	JobNum        []int             `json:"jobNum"`
+	Real          []float64         `json:"real"`
+	Available     []float64         `json:"available"`
+	Profit        []float64         `json:"profit"`
+	UnrealizedPOL []float64         `json:"unrealizedPOL"`
+	WithDraw      []float64         `json:"withDraw"`
+	More          []*report.ChartDs `json:"more"`
 	tmpOdNum      int
-}
-
-type RowPart struct {
-	WinCount              int                `json:"winCount"`
-	OrderNum              int                `json:"orderNum"`
-	ProfitSum             float64            `json:"profitSum"`
-	ProfitPctSum          float64            `json:"profitPctSum"`
-	CostSum               float64            `json:"costSum"`
-	Durations             []int              `json:"-"`
-	Orders                []*ormo.InOutOrder `json:"-"`
-	Sharpe                float64            `json:"sharpe"` // 夏普比率
-	Sortino               float64            `json:"sortino"`
-	UlcerIndex            *float64           `json:"ulcerIndex"`
-	UlcerPerformanceIndex *float64           `json:"ulcerPerformanceIndex"`
-	UlcerSource           string             `json:"ulcerSource,omitempty"`
-	// FXUnavailable lists the settlement currencies of the group without an FX rate to the base currency: their
-	// orders are not in the money sums (ProfitSum, CostSum) and not in the measures.
-	FXUnavailable []string `json:"fxUnavailable,omitempty"`
-}
-
-type RowItem struct {
-	Title string `json:"title"`
-	RowPart
 }
 
 type PairPicker func(r *BTResult) []string
@@ -751,36 +723,17 @@ func (r *BTResult) printBtResult(reset bool) *errs.Error {
 }
 
 func (r *BTResult) cmdReports(orders []*ormo.InOutOrder) string {
-	var b strings.Builder
-	var tblText string
-	if len(orders) > 0 {
-		items := []struct {
-			Title  string
-			Handle func(*BTResult) string
-		}{
-			{Title: " Pair Profits ", Handle: textGroupPairs},
-			{Title: " Date Profits ", Handle: textGroupDays},
-			{Title: " Profit Ranges ", Handle: textGroupProfitRanges},
-			{Title: " Enter Tag ", Handle: textGroupEntTags},
-			{Title: " Exit Tag ", Handle: textGroupExitTags},
-			{Title: " Drawdowns Top 10 ", Handle: textDrawdowns},
-		}
-		for _, item := range items {
-			tblText = item.Handle(r)
-			if tblText != "" {
-				width := strings.Index(tblText, "\n")
-				head := textx.PadCenter(item.Title, width, "=")
-				b.WriteString(head)
-				b.WriteString("\n")
-				b.WriteString(tblText)
-				b.WriteString("\n")
-			}
-		}
-	} else {
-		b.WriteString("No Orders Found\n")
+	if len(orders) == 0 {
+		return report.Compose(nil, "No Orders Found\n"+r.textMetrics(orders))
 	}
-	b.WriteString(r.textMetrics(orders))
-	return b.String()
+	return report.Compose([]report.Section{
+		{Title: " Pair Profits ", Text: textGroupPairs(r)},
+		{Title: " Date Profits ", Text: textGroupDays(r)},
+		{Title: " Profit Ranges ", Text: textGroupProfitRanges(r)},
+		{Title: " Enter Tag ", Text: textGroupEntTags(r)},
+		{Title: " Exit Tag ", Text: textGroupExitTags(r)},
+		{Title: " Drawdowns Top 10 ", Text: textDrawdowns(r)},
+	}, r.textMetrics(orders))
 }
 
 func (r *BTResult) dumpBtFiles(reset bool) *errs.Error {
@@ -947,106 +900,38 @@ func (r *BTResult) collect() *errs.Error {
 }
 
 func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
-
-	totProfitPct := strconv.FormatFloat(r.TotProfitPct, 'f', 1, 64)
-	avfProfit := strconv.FormatFloat(r.TotProfitPct*100/float64(len(orders)), 'f', 2, 64)
-	avgCost := r.TotCost / float64(len(orders))
 	slices.SortFunc(orders, func(a, b *ormo.InOutOrder) int {
 		if order := cmp.Compare(a.Profit, b.Profit); order != 0 {
 			return order
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	drawDownRate := strconv.FormatFloat(r.ShowDrawDownPct, 'f', 2, 64) + "%"
-	realDrawDown := strconv.FormatFloat(r.MaxDrawDownPct, 'f', 2, 64) + "%"
-	drawDownVal := strconv.FormatFloat(r.ShowDrawDownVal, 'f', 0, 64)
-	realDrawVal := strconv.FormatFloat(r.MaxDrawDownVal, 'f', 0, 64)
-	sharpeStr := strconv.FormatFloat(r.SharpeRatio, 'f', 2, 64)
-	sortinoStr := strconv.FormatFloat(r.SortinoRatio, 'f', 2, 64)
-	rows := [][]string{
-		{"Backtest From", r.dateStr(r.StartMS, "")},
-		{"Backtest To", r.dateStr(r.EndMS, "")},
-		{"Max Open Orders", strconv.Itoa(r.MaxOpenOrders)},
-		{"Total Orders/BarNum", fmt.Sprintf("%v/%v", len(orders), r.BarNum)},
-		{"Total Investment", strconv.FormatFloat(r.TotalInvest, 'f', 0, 64)},
-		{"Final Balance", strconv.FormatFloat(r.FinBalance, 'f', 2, 64)},
-		{"Final WithDraw", strconv.FormatFloat(r.FinWithdraw, 'f', 2, 64)},
-		{"Absolute Profit", strconv.FormatFloat(r.TotProfit, 'f', 2, 64)},
-		{"Total Profit %", totProfitPct + "%"},
-		{"Total Fee", strconv.FormatFloat(r.TotFee, 'f', 2, 64)},
-		{"Avg Profit %%", avfProfit + "%%"},
-		{"Total Cost", strconv.FormatFloat(r.TotCost, 'f', 2, 64)},
-		{"Avg Cost", strconv.FormatFloat(avgCost, 'f', 2, 64)},
-	}
-	rows2 := [][]string{
-		{"Max Assets", strconv.FormatFloat(r.MaxReal, 'f', 1, 64)},
-		{"Min Assets", strconv.FormatFloat(r.MinReal, 'f', 1, 64)},
-		{"Max DrawDown", fmt.Sprintf("%v / %v", drawDownRate, realDrawDown)},
-		{"Max DrawDown", fmt.Sprintf("%v / %v", drawDownVal, realDrawVal)},
-		{"Max Fund Occupy", strconv.FormatFloat(r.MaxFundOccup, 'f', 0, 64)},
-		{"Max Occupy by Pair", strconv.FormatFloat(r.MaxOccupForPair, 'f', 0, 64)},
-		{"TimeFrames", sortTfMap(r.TfHits)},
-		{"Win Rate", strconv.FormatFloat(r.WinRatePct, 'f', 1, 64) + "%"},
-		{"Sharpe/Sortino", sharpeStr + " / " + sortinoStr},
-		{"Ulcer Index / UPI", formatUlcer(r.UlcerIndex, true) + " / " + formatUlcer(r.UlcerPerformanceIndex, false)},
+	sum := report.Summary{
+		From: r.dateStr(r.StartMS, ""), To: r.dateStr(r.EndMS, ""),
+		MaxOpenOrders: r.MaxOpenOrders, Orders: len(orders), BarNum: r.BarNum,
+		TotalInvest: r.TotalInvest, FinBalance: r.FinBalance, FinWithdraw: r.FinWithdraw,
+		TotProfit: r.TotProfit, TotProfitPct: r.TotProfitPct, TotFee: r.TotFee, TotCost: r.TotCost,
+		MaxReal: r.MaxReal, MinReal: r.MinReal,
+		ShowDrawDownPct: r.ShowDrawDownPct, MaxDrawDownPct: r.MaxDrawDownPct,
+		ShowDrawDownVal: r.ShowDrawDownVal, MaxDrawDownVal: r.MaxDrawDownVal,
+		MaxFundOccup: r.MaxFundOccup, MaxOccupForPair: r.MaxOccupForPair,
+		TfHits: r.TfHits, WinRatePct: r.WinRatePct, Sharpe: r.SharpeRatio, Sortino: r.SortinoRatio,
+		UlcerIndex: r.UlcerIndex, UlcerPerformance: r.UlcerPerformanceIndex,
+		Liquidated: r.Liquidated, LiquidatedSymbol: r.LiquidatedSymbol,
+		AnnualDays: r.AnnualDays, FXUnavailable: r.FXUnavailable, RejectCounts: r.RejectCounts,
 	}
 	if short := r.FundShortage; short != nil {
-		rows2 = append(rows2, []string{"Fund Shortage (rej/cut)", fmt.Sprintf("%d / %d",
-			short.EntryRejects, short.EntryReduced)})
+		sum.FundShortage = fmt.Sprintf("%d / %d", short.EntryRejects, short.EntryReduced)
 	}
 	if r.Liquidated {
-		rows2 = append(rows2, []string{"Liquidated", fmt.Sprintf("%s at %s", r.LiquidatedSymbol, r.dateStr(r.LiquidatedAtMS, ""))})
-	}
-	if r.AnnualDays != 0 && r.AnnualDays != calendar.AnnualWindowDays {
-		rows2 = append(rows2, []string{"Trading Days / Year", strconv.FormatFloat(r.AnnualDays, 'f', 1, 64)})
-	}
-	if len(r.FXUnavailable) > 0 {
-		rows2 = append(rows2, []string{"FX Unavailable (excluded)", strings.Join(r.FXUnavailable, ",")})
-	}
-	if len(r.RejectCounts) > 0 {
-		codes := colls.KeysOfMap(r.RejectCounts)
-		slices.Sort(codes)
-		parts := make([]string, 0, len(codes))
-		for _, code := range codes {
-			parts = append(parts, fmt.Sprintf("%s=%d", code, r.RejectCounts[code]))
-		}
-		rows2 = append(rows2, []string{"Rejections", strings.Join(parts, " ")})
+		sum.LiquidatedAt = r.dateStr(r.LiquidatedAtMS, "")
 	}
 	if len(orders) > 0 {
-		worstVal := strconv.FormatFloat(orders[0].Profit, 'f', 1, 64)
-		worstPct := strconv.FormatFloat(orders[0].ProfitRate*100, 'f', 1, 64)
-		bestVal := strconv.FormatFloat(orders[len(orders)-1].Profit, 'f', 1, 64)
-		bestPct := strconv.FormatFloat(orders[len(orders)-1].ProfitRate*100, 'f', 1, 64)
-		rows = append(rows, []string{"Best Order", bestVal + "  " + bestPct + "%"})
-		rows = append(rows, []string{"Worst Order", worstVal + "  " + worstPct + "%"})
+		worst, best := orders[0], orders[len(orders)-1]
+		sum.Worst = &report.OrderExtreme{Profit: worst.Profit, Rate: worst.ProfitRate}
+		sum.Best = &report.OrderExtreme{Profit: best.Profit, Rate: best.ProfitRate}
 	}
-	rows = append(rows, rows2...)
-	return renderTable([]string{"Metric", "Value"}, rows, tw.AlignRight)
-}
-
-func renderTable(heads []string, rows [][]string, align tw.Align) string {
-	var b bytes.Buffer
-	cfg := tw.Rendition{
-		Borders: tw.Border{Left: tw.On, Top: tw.Off, Right: tw.On, Bottom: tw.Off},
-	}
-	table := tablewriter.NewTable(&b,
-		tablewriter.WithRenderer(renderer.NewMarkdown(cfg)),
-		tablewriter.WithConfig(tablewriter.Config{
-			Header: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: align},
-			},
-			Row: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: align},
-			},
-			Footer: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: align},
-			},
-		}),
-	)
-	table.Header(heads)
-	table.Bulk(rows)
-	table.Render()
-	return b.String()
+	return sum.Table()
 }
 
 func (r *BTResult) groupByPairs(orders []*ormo.InOutOrder) *errs.Error {
@@ -1067,7 +952,7 @@ func (r *BTResult) groupByPairs(orders []*ormo.InOutOrder) *errs.Error {
 }
 
 func textGroupPairs(r *BTResult) string {
-	return printGroups(r.PairGrps, "Pair", true, nil, nil)
+	return report.PrintGroups(r.PairGrps, "Pair", true, nil, nil)
 }
 
 func (r *BTResult) groupByEnters(orders []*ormo.InOutOrder) *errs.Error {
@@ -1085,7 +970,7 @@ func (r *BTResult) groupByEnters(orders []*ormo.InOutOrder) *errs.Error {
 }
 
 func textGroupEntTags(r *BTResult) string {
-	return printGroups(r.EnterGrps, "Enter Tag", true, nil, nil)
+	return report.PrintGroups(r.EnterGrps, "Enter Tag", true, nil, nil)
 }
 
 func (r *BTResult) groupByExits(orders []*ormo.InOutOrder) *errs.Error {
@@ -1103,30 +988,15 @@ func (r *BTResult) groupByExits(orders []*ormo.InOutOrder) *errs.Error {
 }
 
 func textGroupExitTags(r *BTResult) string {
-	return printGroups(r.ExitGrps, "Exit Tag", true, nil, nil)
+	return report.PrintGroups(r.ExitGrps, "Exit Tag", true, nil, nil)
 }
 
 func textDrawdowns(r *BTResult) string {
-	if len(r.DrawDowns) == 0 {
-		return ""
-	}
-	heads := []string{"Start Time", "Start Value", "Lowest Time", "Lowest Value", "Drawdown Value"}
-	var rows [][]string
+	rows := make([]report.DrawdownRow, 0, len(r.DrawDowns))
 	for _, dd := range r.DrawDowns {
-		if dd.ValueChg >= 0 {
-			continue
-		}
-		startTime := r.dateStr(dd.StartMS, core.DefaultDateFmt)
-		startVal := strconv.FormatFloat(dd.StartValue, 'f', 2, 64)
-		stopTime := r.dateStr(dd.StopMS, core.DefaultDateFmt)
-		stopVal := strconv.FormatFloat(dd.StopValue, 'f', 2, 64)
-		ddVal := strconv.FormatFloat(dd.ValueChg, 'f', 2, 64)
-		rows = append(rows, []string{startTime, startVal, stopTime, stopVal, ddVal})
+		rows = append(rows, report.DrawdownRow{StartMS: dd.StartMS, StopMS: dd.StopMS, StartValue: dd.StartValue, StopValue: dd.StopValue, Change: dd.ValueChg})
 	}
-	if len(rows) == 0 {
-		return ""
-	}
-	return renderTable(heads, rows, tw.AlignCenter)
+	return report.DrawdownTable(rows, r.dateStr)
 }
 
 func (r *BTResult) groupByProfits(orders []*ormo.InOutOrder) {
@@ -1169,7 +1039,7 @@ func (r *BTResult) groupByProfits(orders []*ormo.InOutOrder) {
 }
 
 func textGroupProfitRanges(r *BTResult) string {
-	return printGroups(r.ProfitGrps, "Profit Range", false, []string{"Enter Tags", "Exit Tags"}, makeEnterExits)
+	return report.PrintGroups(r.ProfitGrps, "Profit Range", false, []string{"Enter Tags", "Exit Tags"}, makeEnterExits)
 }
 
 func (r *BTResult) groupByDates(orders []*ormo.InOutOrder) {
@@ -1225,7 +1095,7 @@ func (r *BTResult) groupByDates(orders []*ormo.InOutOrder) {
 }
 
 func textGroupDays(r *BTResult) string {
-	return printGroups(r.DateGrps, "Date", false, []string{"Enter Tags", "Exit Tags"}, makeEnterExits)
+	return report.PrintGroups(r.DateGrps, "Date", false, []string{"Enter Tags", "Exit Tags"}, makeEnterExits)
 }
 
 func makeEnterExits(orders []*ormo.InOutOrder) []string {
@@ -1259,11 +1129,11 @@ func makeEnterExits(orders []*ormo.InOutOrder) []string {
 }
 
 // groupItemsWithDeps calculates report groups from one report dependency owner.
-func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od *ormo.InOutOrder, i int) string, deps *ReportDeps) ([]*RowItem, *errs.Error) {
+func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od *ormo.InOutOrder, i int) string, deps *ReportDeps) ([]*report.RowItem, *errs.Error) {
 	if len(orders) == 0 {
 		return nil, nil
 	}
-	groups := make(map[string]*RowItem)
+	groups := make(map[string]*report.RowItem)
 	conv := deps.baseConv(orders)
 	fxMissing := make(map[string][]string)
 	for i, od := range orders {
@@ -1280,9 +1150,9 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 		duration := max(0, int((od.RealExitMS()-od.RealEnterMS())/1000))
 		isWin := od.Profit >= 0
 		if !ok {
-			sta = &RowItem{
+			sta = &report.RowItem{
 				Title: tag,
-				RowPart: RowPart{
+				RowPart: report.RowPart{
 					OrderNum:     1,
 					ProfitSum:    pft,
 					ProfitPctSum: od.ProfitRate,
@@ -1346,39 +1216,6 @@ func groupItemsWithDeps(orders []*ormo.InOutOrder, measure bool, getTag func(od 
 		}
 	}
 	return colls.ValsOfMap(groups), nil
-}
-
-func printGroups(groups []*RowItem, title string, measure bool, extHeads []string, prcGrp func([]*ormo.InOutOrder) []string) string {
-	heads := []string{title, "Count", "Avg Profit %", "Tot Profit %", "Sum Profit", "Duration(h'm)", "Win Rate"}
-	if measure {
-		heads = append(heads, "Sharpe/Sortino", "Ulcer Index / UPI (daily order equity)")
-	}
-	if len(extHeads) > 0 {
-		heads = append(heads, extHeads...)
-	}
-	var rows [][]string
-	for _, sta := range groups {
-		grpCount := len(sta.Orders)
-		numText := strconv.Itoa(grpCount)
-		avgProfit := strconv.FormatFloat(sta.ProfitPctSum*100/float64(grpCount), 'f', 2, 64)
-		totProfit := strconv.FormatFloat(sta.ProfitSum*100/sta.CostSum, 'f', 2, 64)
-		sumProfit := strconv.FormatFloat(sta.ProfitSum, 'f', 2, 64)
-		duraText := kMeansDurations(sta.Durations, 3)
-		winRate := strconv.FormatFloat(float64(sta.WinCount)*100/float64(grpCount), 'f', 1, 64) + "%"
-		row := []string{sta.Title, numText, avgProfit, totProfit, sumProfit, duraText, winRate}
-		if measure {
-			sharpeStr := strconv.FormatFloat(sta.Sharpe, 'f', 2, 64)
-			sortinoStr := strconv.FormatFloat(sta.Sortino, 'f', 2, 64)
-			row = append(row, sharpeStr+" / "+sortinoStr)
-			row = append(row, formatUlcer(sta.UlcerIndex, true)+" / "+formatUlcer(sta.UlcerPerformanceIndex, false))
-		}
-		if prcGrp != nil {
-			cols := prcGrp(sta.Orders)
-			row = append(row, cols...)
-		}
-		rows = append(rows, row)
-	}
-	return renderTable(heads, rows, tw.AlignCenter)
 }
 
 // CalcMeasureByOrders calculates order metrics using only the
@@ -1492,147 +1329,10 @@ func calcMeasures(returns []float64, periods int, riskFree float64) (float64, fl
 	return sharpeFlt, sortineFlt, nil
 }
 
-func kMeansDurations(durations []int, num int) string {
-	slices.Sort(durations)
-	diffNum := 1
-	for i, val := range durations[1:] {
-		if val != durations[i] {
-			diffNum += 1
-		}
-	}
-	if diffNum < num {
-		if len(durations) == 0 {
-			return ""
-		}
-		num = diffNum
-	}
-	var d = make([]float64, 0, len(durations))
-	for _, dura := range durations {
-		d = append(d, float64(dura))
-	}
-	var res = stats.KMeansVals(d, num)
-	if res == nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, grp := range res.Clusters {
-		grpNum := len(grp.Items)
-		var coord int
-		if grpNum == 1 {
-			coord = int(math.Round(grp.Items[0]))
-		} else {
-			coord = int(math.Round(grp.Center))
-		}
-		if coord < 60 {
-			b.WriteString(strconv.Itoa(coord))
-			b.WriteString("s")
-		} else {
-			mins := coord / 60
-			hours := mins / 60
-			lmins := mins % 60
-			b.WriteString(strconv.Itoa(hours))
-			if hours <= 99 {
-				b.WriteString("'")
-				b.WriteString(strconv.Itoa(lmins))
-			}
-		}
-		b.WriteString("/")
-		b.WriteString(strconv.Itoa(grpNum))
-		b.WriteString("  ")
-	}
-	return b.String()
-}
-
 // DumpOrdersCSV uses the run's timezone and configuration, so
 // reports from sibling runtimes do not borrow process-global settings.
 func DumpOrdersCSV(orders []*ormo.InOutOrder, outPath string, deps *biz.RuntimeDeps) error {
 	return dumpOrdersCSV(orders, outPath, NewReportDeps(deps))
-}
-
-func dumpOrdersCSV(orders []*ormo.InOutOrder, outPath string, deps *ReportDeps) (resultErr error) {
-	sort.Slice(orders, func(i, j int) bool {
-		var a, b = orders[i], orders[j]
-		var ta, tb = a.RealEnterMS(), b.RealEnterMS()
-		if ta != tb {
-			return ta < tb
-		}
-		if a.Symbol != b.Symbol {
-			return a.Symbol < b.Symbol
-		}
-		if a.Strategy != b.Strategy {
-			return a.Strategy < b.Strategy
-		}
-		if a.EnterTag != b.EnterTag {
-			return a.EnterTag < b.EnterTag
-		}
-		if a.Enter.Amount != b.Enter.Amount {
-			return a.Enter.Amount < b.Enter.Amount
-		}
-		return a.ID < b.ID
-	})
-	dateStr := func(timestamp int64) string { return deps.dateStr(timestamp, "") }
-	file, err_ := os.Create(outPath)
-	if err_ != nil {
-		return err_
-	}
-	writer := csv.NewWriter(file)
-	defer func() {
-		writer.Flush()
-		resultErr = errors.Join(resultErr, writer.Error(), file.Close())
-	}()
-	heads := []string{"sid", "symbol", "timeframe", "direction", "leverage", "entAt", "entTag", "entPrice",
-		"entAmount", "entCost", "entFee", "exitAt", "exitTag", "exitPrice", "exitAmount", "exitGot",
-		"exitFee", "maxPftRate", "maxDrawDown", "profitRate", "profit", "strategy", "funding"}
-	if err_ = writer.Write(heads); err_ != nil {
-		return err_
-	}
-	colNum := len(heads)
-	for _, od := range orders {
-		row := make([]string, colNum)
-		row[0] = fmt.Sprintf("%v", od.Sid)
-		row[1] = od.Symbol
-		row[2] = od.Timeframe
-		row[3] = "long"
-		if od.Short {
-			row[3] = "short"
-		}
-		row[4] = fmt.Sprintf("%v", od.Leverage)
-		row[5] = dateStr(od.RealEnterMS())
-		row[6] = od.EnterTag
-		if od.Enter != nil {
-			row[7], row[8], row[9], row[10] = calcExOrder(od.Enter)
-		}
-		row[11] = dateStr(od.RealExitMS())
-		row[12] = od.ExitTag
-		if od.Exit != nil {
-			row[13], row[14], row[15], row[16] = calcExOrder(od.Exit)
-		}
-		// funding is the ledger's own entry of the order (positive = paid), not part of the exit fee
-		funding := od.GetInfoFloat64("funding")
-		row[22] = strconv.FormatFloat(funding, 'f', 8, 64)
-		row[17] = strconv.FormatFloat(od.MaxPftRate, 'f', 4, 64)
-		row[18] = strconv.FormatFloat(od.MaxDrawDown, 'f', 4, 64)
-		row[19] = strconv.FormatFloat(od.ProfitRate, 'f', 4, 64)
-		row[20] = strconv.FormatFloat(od.Profit, 'f', 8, 64)
-		row[21] = od.Strategy
-		if err_ = writer.Write(row); err_ != nil {
-			return err_
-		}
-	}
-	return nil
-}
-
-func calcExOrder(od *ormo.ExOrder) (string, string, string, string) {
-	price := od.Average
-	if price == 0 {
-		price = od.Price
-	}
-	exitGot := price * od.Filled
-	priceStr := strconv.FormatFloat(price, 'f', 8, 64)
-	amtStr := strconv.FormatFloat(od.Filled, 'f', 8, 64)
-	valStr := strconv.FormatFloat(exitGot, 'f', 4, 64)
-	feeStr := strconv.FormatFloat(od.FeeQuote, 'f', 8, 64)
-	return priceStr, amtStr, valStr, feeStr
 }
 
 func (r *BTResult) dumpConfig() {
@@ -1726,7 +1426,7 @@ func (r *BTResult) DumpCharts() {
 	title := "Real-time Assets/Balances/Unrealized P&L/Withdrawals/Concurrent Orders"
 	tplPath := filepath.Join(r.dataDir(), "lines.html")
 	tplData, _ := os.ReadFile(tplPath)
-	dataList := []*ChartDs{
+	dataList := []*report.ChartDs{
 		{Label: "Real", Data: r.Plots.Real},
 		{Label: "Available", Data: r.Plots.Available},
 		{Label: "Profit", Data: r.Plots.Profit, Hidden: true},
@@ -1738,10 +1438,10 @@ func (r *BTResult) DumpCharts() {
 	if len(r.Plots.More) > 0 {
 		dataList = append(dataList, r.Plots.More...)
 	}
-	err := DumpChart(outPath, title, r.Plots.Labels, 5, tplData, dataList)
+	err := report.DumpChart(outPath, title, r.Plots.Labels, 5, tplData, dataList)
 	if err != nil {
 		r.logger().Error("save assets.html fail", zap.Error(err))
-	} else if cerr := WriteCard(r.OutDir, NewCard(dataList[0].Data, dataList[1].Data)); cerr != nil {
+	} else if cerr := report.WriteCard(r.OutDir, report.NewCard(dataList[0].Data, dataList[1].Data)); cerr != nil {
 		r.logger().Warn("save card.json fail", zap.Error(cerr))
 	}
 	// Draw cumulative profit curves for each entry tag separately
@@ -1749,7 +1449,7 @@ func (r *BTResult) DumpCharts() {
 	if len(r.EntLabels) > 0 {
 		outPath = fmt.Sprintf("%s/enters.html", r.OutDir)
 		title = "Strategy Enter Tag Cum Profits"
-		err = DumpChart(outPath, title, r.EntLabels, 5, nil, r.EntDatasets)
+		err = report.DumpChart(outPath, title, r.EntLabels, 5, nil, r.EntDatasets)
 		if err != nil {
 			r.logger().Error("Dump EnterTag CumProfits fail", zap.Error(err))
 		}
@@ -1769,20 +1469,13 @@ func (r *BTResult) dumpDetail(outPath string) *errs.Error {
 	if r.CreateMS == 0 {
 		r.CreateMS = btime.UTCStamp()
 	}
-	data, err_ := utils2.Marshal(r)
-	if err_ != nil {
-		r.logger().Error("marshal backtest detail fail", zap.Error(err_))
-		return errs.New(errs.CodeMarshalFail, err_)
-	}
-	tmpPath := outPath + ".tmp"
-	err_ = os.WriteFile(tmpPath, data, 0644)
-	if err_ == nil {
-		err_ = os.Rename(tmpPath, outPath)
-	}
-	if err_ != nil {
-		_ = os.Remove(tmpPath)
-		r.logger().Error("write backtest detail fail", zap.String("path", outPath), zap.Error(err_))
-		return errs.New(errs.CodeIOWriteFail, err_)
+	if err := report.WriteDetail(outPath, r); err != nil {
+		if err.Code == errs.CodeMarshalFail {
+			r.logger().Error("marshal backtest detail fail", zap.Error(err))
+		} else {
+			r.logger().Error("write backtest detail fail", zap.String("path", outPath), zap.Error(err))
+		}
+		return err
 	}
 	return nil
 }
@@ -1791,24 +1484,13 @@ func (r *BTResult) dumpDetail(outPath string) *errs.Error {
 DelBigObjects 删除大对象引用，避免内存泄露
 */
 func (r *BTResult) DelBigObjects() {
-	grpList := [][]*RowItem{r.PairGrps, r.DateGrps, r.EnterGrps, r.ExitGrps, r.ProfitGrps}
+	grpList := [][]*report.RowItem{r.PairGrps, r.DateGrps, r.EnterGrps, r.ExitGrps, r.ProfitGrps}
 	for _, gp := range grpList {
 		for _, p := range gp {
 			p.Orders = nil
 			p.Durations = nil
 		}
 	}
-}
-
-func formatUlcer(value *float64, percent bool) string {
-	if value == nil {
-		return "N/A"
-	}
-	text := strconv.FormatFloat(*value, 'f', 3, 64)
-	if percent {
-		text += "%"
-	}
-	return text
 }
 
 // Daily UTC closes are collected before chart decimation. TotalLegal already
@@ -2255,7 +1937,7 @@ func dumpEnterTagCumProfitsWithDeps(path string, odList []*ormo.InOutOrder, xNum
 		return nil
 	}
 	title := "Strategy Enter Tag Cum Profits"
-	err := DumpChart(path, title, labels, 5, nil, dsList)
+	err := report.DumpChart(path, title, labels, 5, nil, dsList)
 	return err
 }
 
@@ -2269,11 +1951,11 @@ calculate cumulative profit curve data for orders (directly using profit accumul
 
 // CalcGroupEndProfits calculates closed-order profit curves
 // with the supplied runtime's display configuration.
-func CalcGroupEndProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*ChartDs) {
+func CalcGroupEndProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*report.ChartDs) {
 	return calcGroupEndProfitsWithDeps(odList, genKey, xNum, NewReportDeps(deps))
 }
 
-func calcGroupEndProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *ReportDeps) ([]string, []*ChartDs) {
+func calcGroupEndProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *ReportDeps) ([]string, []*report.ChartDs) {
 	if len(odList) == 0 {
 		return nil, nil
 	}
@@ -2323,7 +2005,7 @@ func calcGroupEndProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.
 	for i := range labels {
 		labels[i] = deps.dateStr(sampleTime(i), "")
 	}
-	var res []*ChartDs
+	var res []*report.ChartDs
 	for _, tag := range groupOrder {
 		items := tagMap[tag]
 		arr := make([]float64, xNum+1)
@@ -2337,7 +2019,7 @@ func calcGroupEndProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.
 			}
 			arr[j] = curVal
 		}
-		res = append(res, &ChartDs{
+		res = append(res, &report.ChartDs{
 			Label: tag,
 			Data:  arr,
 		})
@@ -2355,11 +2037,11 @@ calculate cumulative profit curve data for orders (obtain K-line and calculate r
 
 // CalcGroupCumProfits calculates cumulative profit curves from
 // one runtime's symbol catalog, storage owner, and display configuration.
-func CalcGroupCumProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*ChartDs, *errs.Error) {
+func CalcGroupCumProfits(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *biz.RuntimeDeps) ([]string, []*report.ChartDs, *errs.Error) {
 	return calcGroupCumProfitsWithDeps(odList, genKey, xNum, NewReportDeps(deps))
 }
 
-func calcGroupCumProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *ReportDeps) ([]string, []*ChartDs, *errs.Error) {
+func calcGroupCumProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.InOutOrder) string, xNum int, deps *ReportDeps) ([]string, []*report.ChartDs, *errs.Error) {
 	if len(odList) == 0 {
 		return nil, nil, nil
 	}
@@ -2387,7 +2069,7 @@ func calcGroupCumProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
 	startMS := utils2.AlignTfMSecs(minTimeMS, tfMSecs)
 	endMS := utils2.AlignTfMSecs(maxTimeMS, tfMSecs) + tfMSecs
-	var result []*ChartDs
+	var result []*report.ChartDs
 	maxXNum := 0
 	for _, key := range groupOrder {
 		pairMap := groups[key]
@@ -2396,7 +2078,7 @@ func calcGroupCumProfitsWithDeps(odList []*ormo.InOutOrder, genKey func(o *ormo.
 			return nil, nil, err
 		}
 		maxXNum = max(maxXNum, len(cumRets))
-		result = append(result, &ChartDs{
+		result = append(result, &report.ChartDs{
 			Label: key,
 			Data:  cumRets,
 		})
@@ -2852,22 +2534,7 @@ func SampleOdNums(odList []*ormo.InOutOrder, num int) ([]int, int64, int64) {
 	return nums, minTimeMS, maxTimeMS
 }
 
-func sortTfMap(intMap map[string]int) string {
-	arr := make([]*core.StrInt64, 0, len(intMap))
-	for k, v := range intMap {
-		arr = append(arr, &core.StrInt64{
-			Str: k, Int: int64(v),
-		})
-	}
-	sort.Slice(arr, func(i, j int) bool {
-		if arr[i].Int != arr[j].Int {
-			return arr[i].Int > arr[j].Int
-		}
-		return arr[i].Str < arr[j].Str
-	})
-	tfArr := make([]string, len(arr))
-	for i, v := range arr {
-		tfArr[i] = v.Str
-	}
-	return strings.Join(tfArr, "/")
+// dumpOrdersCSV writes orders.csv with the dates formatted in the run's timezone.
+func dumpOrdersCSV(orders []*ormo.InOutOrder, outPath string, deps *ReportDeps) error {
+	return report.WriteOrdersCSV(orders, outPath, func(ms int64) string { return deps.dateStr(ms, "") })
 }

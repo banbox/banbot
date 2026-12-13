@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/fsx"
-	"github.com/banbox/banbot/opt"
+	optreport "github.com/banbox/banbot/opt/report"
 	utils2 "github.com/banbox/banexg/utils"
 )
 
@@ -26,7 +26,7 @@ type chartData struct {
 // cached as card.json.
 func LoadCard(reportDirs []string) (reals, used []float64) {
 	for _, dir := range reportDirs {
-		if card, err := opt.ReadCard(dir); err == nil && len(card.Reals) > 0 {
+		if card, err := optreport.ReadCard(dir); err == nil && len(card.Reals) > 0 {
 			return card.Reals, card.Used
 		}
 	}
@@ -35,11 +35,11 @@ func LoadCard(reportDirs []string) (reals, used []float64) {
 	if reportDir == "" || !fsx.Exists(assetPath) {
 		return nil, nil
 	}
-	reals, used, err := readAssetLines(assetPath, opt.CardPoints)
+	reals, used, err := readAssetLines(assetPath, optreport.CardPoints)
 	if err != nil || len(reals) == 0 {
 		return nil, nil
 	}
-	_ = opt.WriteCard(reportDir, opt.Card{Reals: reals, Used: used})
+	_ = optreport.WriteCard(reportDir, optreport.Card{Reals: reals, Used: used})
 	return reals, used
 }
 
@@ -85,5 +85,5 @@ func readAssetLines(file string, maxPoints int) ([]float64, []float64, error) {
 	if len(reals) == 0 && len(data.Datasets) > 0 {
 		reals = data.Datasets[0].Data
 	}
-	return opt.DownsampleSeries(reals, maxPoints), opt.DownsampleSeries(used, maxPoints), nil
+	return optreport.DownsampleSeries(reals, maxPoints), optreport.DownsampleSeries(used, maxPoints), nil
 }

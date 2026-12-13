@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/opt/report"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
@@ -580,10 +581,10 @@ func buildExgOrders(ods []*banexg.Order, clientPrefix string) map[string][]*ormo
 }
 
 type AssetData struct {
-	Title    string     `json:"title"`
-	Labels   []string   `json:"labels"`
-	Datasets []*ChartDs `json:"datasets"`
-	Times    []int64    // 存储解析后的时间戳
+	Title    string            `json:"title"`
+	Labels   []string          `json:"labels"`
+	Datasets []*report.ChartDs `json:"datasets"`
+	Times    []int64           // 存储解析后的时间戳
 }
 
 /*
@@ -647,7 +648,7 @@ func MergeAssetsHtml(outPath string, files map[string]string, tags []string, use
 	labels = append(labels, btime.ToDateStr(maxTime, dateLay))
 
 	// 合并数据集
-	var datasets []*ChartDs
+	var datasets []*report.ChartDs
 	for _, data := range allData {
 		for _, ds := range data.Datasets {
 			if _, ok := linesMap[ds.Label]; !ok {
@@ -672,7 +673,7 @@ func MergeAssetsHtml(outPath string, files map[string]string, tags []string, use
 
 			// 添加到最终数据集
 			label := fmt.Sprintf("%s_%s", data.Title, ds.Label)
-			datasets = append(datasets, &ChartDs{
+			datasets = append(datasets, &report.ChartDs{
 				Label: label,
 				Data:  values,
 			})
@@ -681,7 +682,7 @@ func MergeAssetsHtml(outPath string, files map[string]string, tags []string, use
 
 	// 生成最终的图表
 	title := "Merged Assets Comparison"
-	return DumpChart(outPath, title, labels, 5, nil, datasets)
+	return report.DumpChart(outPath, title, labels, 5, nil, datasets)
 }
 
 // readAssetHtml 读取assets.html文件并解析数据
