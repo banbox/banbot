@@ -35,7 +35,7 @@ func TestFactorYAMLEmptyLabelsDisablesResearch(t *testing.T) {
 		t.Fatal("explicit empty labels did not override the default")
 	}
 	out := filepath.Join(dir, "result")
-	if err := runExplicitBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: out}); err != nil {
+	if err := runExplicitBackTest(RunOptions{Process: Process{Load: config.LoadOptions{Configs: config.ArrString{path}, NoDefault: true}}, Out: out}); err != nil {
 		t.Fatal(err)
 	}
 	artifact, err := os.ReadFile(filepath.Join(out, "strategy-1.json"))
@@ -104,7 +104,7 @@ func TestFactorYAMLPairsStrategyReportsPairs(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "result")
-	if err := runExplicitBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: out}); err != nil {
+	if err := runExplicitBackTest(RunOptions{Process: Process{Load: config.LoadOptions{Configs: config.ArrString{path}, NoDefault: true}}, Out: out}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(out, "run.json"))

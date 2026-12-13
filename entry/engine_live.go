@@ -28,10 +28,7 @@ type liveOptions struct {
 // runTrade is the engine-agnostic live run: plan the engines of the RunSpec, open the session, bind every
 // account with its engine and run one robot per account until the first ends. Embedded account owners and Hub
 // robots share this driver; the engine decides what a binding and a robot are.
-func runTrade(ctx context.Context, args *config.CmdArgs, spec *config.Spec, startup live.ShellStartupFunc, options liveOptions) error {
-	if args == nil {
-		args = &config.CmdArgs{}
-	}
+func runTrade(ctx context.Context, opts RunOptions, spec *config.Spec, startup live.ShellStartupFunc, options liveOptions) error {
 	engine, err := engineForSpec(spec)
 	if err != nil {
 		return err
@@ -40,7 +37,7 @@ func runTrade(ctx context.Context, args *config.CmdArgs, spec *config.Spec, star
 	if err != nil {
 		return err
 	}
-	return runLive(ctx, &LiveEnv{Args: args, Spec: spec, Plan: plan, Provider: options.Provider, Out: options.Out, Startup: startup, engine: engine, configs: options.Configs})
+	return runLive(ctx, &LiveEnv{Options: opts, Spec: spec, Plan: plan, Provider: options.Provider, Out: options.Out, Startup: startup, engine: engine, configs: options.Configs})
 }
 
 func runLive(ctx context.Context, env *LiveEnv) (result error) {
@@ -55,7 +52,7 @@ func runLive(ctx context.Context, env *LiveEnv) (result error) {
 	if env.Plan.LogName != "" {
 		commands = append(commands, env.Plan.LogName)
 	}
-	session, snapshot, openErr := openExplicitEntrySessionFromSpecContext(ctx, env.Args, env.Spec, commands...)
+	session, snapshot, openErr := openExplicitEntrySessionFromSpecContext(ctx, env.Options.Process, env.Spec, commands...)
 	if openErr != nil {
 		return openErr
 	}
@@ -158,7 +155,7 @@ func (e *LiveEnv) start(ctx context.Context, cancel context.CancelFunc, engine L
 }
 
 // runExplicitTradeSpecContext plans the live run of a RunSpec and runs it.
-func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.Spec, startup live.ShellStartupFunc) *errs.Error {
+func runExplicitTradeSpecContext(ctx context.Context, opts RunOptions, spec *config.Spec, startup live.ShellStartupFunc) *errs.Error {
 	if _, planErr := NewRunPlan(spec, CommandTrade); planErr != nil {
 		// Only an unset env reaches the generic refusal (normalized configs default to dry_run). Keep the
 		// history check first so a cold-history declaration is still reported before the refusal.
@@ -169,7 +166,7 @@ func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec
 		}
 		return errs.NewMsg(core.ErrBadConfig, "%s", planErr.Error())
 	}
-	if err := runTrade(ctx, args, spec, startup, liveOptions{Out: os.Stdout}); err != nil {
+	if err := runTrade(ctx, opts, spec, startup, liveOptions{Out: os.Stdout}); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
 	return nil
@@ -177,13 +174,10 @@ func runExplicitTradeSpecContext(ctx context.Context, args *config.CmdArgs, spec
 
 // runLiveEngine runs the live driver with an explicit engine: embedders and tests that bring their own strategies
 // (options.Configs) instead of the RunSpec's policies.
-func runLiveEngine(ctx context.Context, args *config.CmdArgs, spec *config.Spec, engine Engine, startup live.ShellStartupFunc, options liveOptions) error {
-	if args == nil {
-		args = &config.CmdArgs{}
-	}
+func runLiveEngine(ctx context.Context, opts RunOptions, spec *config.Spec, engine Engine, startup live.ShellStartupFunc, options liveOptions) error {
 	plan, err := engine.Plan(spec, CommandTrade)
 	if err != nil {
 		return err
 	}
-	return runLive(ctx, &LiveEnv{Args: args, Spec: spec, Plan: plan, Provider: options.Provider, Out: options.Out, Startup: startup, engine: engine, configs: options.Configs})
+	return runLive(ctx, &LiveEnv{Options: opts, Spec: spec, Plan: plan, Provider: options.Provider, Out: options.Out, Startup: startup, engine: engine, configs: options.Configs})
 }

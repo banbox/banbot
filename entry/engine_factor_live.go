@@ -176,14 +176,14 @@ type factorLiveRunPlan struct {
 }
 
 // planFactorLiveRun validates a factor live run against the run-plan rules and groups its strategies by account.
-func planFactorLiveRun(args *config.CmdArgs, spec *config.Spec, configs []runner.Config, name string) (*factorLiveRunPlan, error) {
+func planFactorLiveRun(opts RunOptions, spec *config.Spec, configs []runner.Config, name string) (*factorLiveRunPlan, error) {
 	if len(configs) == 0 || spec == nil {
 		return nil, errors.New("factor: live strategies are required")
 	}
 	if err := rejectUnsupportedLiveEnv(spec); err != nil {
 		return nil, err
 	}
-	if err := rejectExecutionDump(args); err != nil {
+	if err := rejectExecutionDump(opts); err != nil {
 		return nil, err
 	}
 	plan := &factorLiveRunPlan{groups: map[string][]runner.Config{}, merged: map[string]runner.Config{}}

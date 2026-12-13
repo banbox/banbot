@@ -8,18 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
 func TestRealDBQuestMembership(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBMembership(t, storage)
 }
 
 func TestRealDBTimescaleMembership(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBMembership(t, storage)
 }
 
@@ -50,17 +51,17 @@ func realDBMembership(t *testing.T, storage *ormStorage.Storage) {
 	if quest {
 		table, syncTable = membershipTableQ, membershipSyncTableQ
 	}
-	cols := ormStorage.RealDBTableColumns(t, ctx, q, table)
+	cols := storagetest.RealDBTableColumns(t, ctx, q, table)
 	for _, name := range []string{"grp", "sid", "start_ms", "end_ms", "weight"} {
 		if !cols[name] {
 			t.Fatalf("%s lacks column %s: %v", table, name, cols)
 		}
 	}
-	if cols := ormStorage.RealDBTableColumns(t, ctx, q, syncTable); !cols["through_ms"] || !cols["snapshot_ms"] || !cols["source"] {
+	if cols := storagetest.RealDBTableColumns(t, ctx, q, syncTable); !cols["through_ms"] || !cols["snapshot_ms"] || !cols["source"] {
 		t.Fatalf("%s columns = %v", syncTable, cols)
 	}
 
-	run := orm.RealDBRunID()
+	run := ormtest.RealDBRunID()
 	index, sector, other := IndexGroup("RDB"+run+".SH"), SectorGroup("T"+run, "801010.SI"), SectorGroup("T"+run, "801020.SI")
 	day := int64(86_400_000)
 
@@ -161,9 +162,9 @@ func realDBMembership(t *testing.T, storage *ormStorage.Storage) {
 	}
 
 	// 5. incremental sync of a snapshot source: the second sync asks only for the tail
-	src := &orm.MemFakeSource{Snapshot: true, Snaps: []*banexg.GroupSnapshot{
-		orm.MemSnap(100*day, "A", 0.5, "B", 0.5),
-		orm.MemSnap(130*day, "A", 0.6, "C", 0.4),
+	src := &ormtest.MemFakeSource{Snapshot: true, Snaps: []*banexg.GroupSnapshot{
+		ormtest.MemSnap(100*day, "A", 0.5, "B", 0.5),
+		ormtest.MemSnap(130*day, "A", 0.6, "C", 0.4),
 	}}
 	sids := map[string]int32{"A": 21, "B": 22, "C": 23, "D": 24}
 	resolve := func(symbol string) int32 { return sids[symbol] }
@@ -185,7 +186,7 @@ func realDBMembership(t *testing.T, storage *ormStorage.Storage) {
 	if err != nil || state == nil || state.ThroughMS != 140*day || state.SnapshotMS != 130*day {
 		t.Fatalf("watermark = %+v err=%v", state, err)
 	}
-	src.Snaps = append(src.Snaps, orm.MemSnap(160*day, "A", 0.6, "D", 0.4, "ZZ", 0.1))
+	src.Snaps = append(src.Snaps, ormtest.MemSnap(160*day, "A", 0.6, "D", 0.4, "ZZ", 0.1))
 	res, err = syncMembership(ctx, q, src, "fake"+run, resolve, synced, 170*day)
 	if err != nil || res.SinceMS != 130*day+1 || res.Fetched != 3 || res.Written != 2 || !slices.Equal(res.Unknown, []string{"ZZ"}) {
 		t.Fatalf("second sync = %+v err=%v", res, err)

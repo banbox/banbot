@@ -45,7 +45,14 @@ func archiveVisibilityFixture(t *testing.T, reception bool) (finput.HistoricalIn
 	if _, err = store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 20, ObserveBatch: func(context.Context, finput.HistoricalBatch) error { return nil }}
+	c := Config{
+		InputConfig: InputConfig{
+			ObserveBatch: func(context.Context, finput.HistoricalBatch) error { return nil },
+		},
+		OutputConfig: OutputConfig{
+			MaxRecords: 20,
+		},
+	}
 	if reception {
 		c.Snapshot.ReplayTime = 1
 	}

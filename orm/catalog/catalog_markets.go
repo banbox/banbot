@@ -496,7 +496,7 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 			sync.MarketSnapshot = true
 		}
 		if !live {
-			if err := s.loadVenueMaster(venue.ID); err != nil {
+			if err := s.loadVenueMaster(ctx, venue.ID); err != nil {
 				return nil, err
 			}
 		} else {
@@ -588,8 +588,8 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 
 // loadVenueMaster reads what the master knows of a venue (its own scope and every instrument it aliases) into
 // the catalog without writing anything.
-func (s *Catalog) loadVenueMaster(venue string) *errs.Error {
-	return s.loadScopes(venue)
+func (s *Catalog) loadVenueMaster(ctx context.Context, venue string) *errs.Error {
+	return s.loadScopes(ctx, venue)
 }
 
 // FindMarket resolves a name written in the configuration to (market, canonical symbol): the first market, in

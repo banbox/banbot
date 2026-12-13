@@ -26,8 +26,8 @@ func OpenAt(ctx context.Context, reg *sqlitex.Registry, path string, write bool,
 }
 
 // ConnAt opens the banpub SQLite file at path for writing through reg.
-func ConnAt(reg *sqlitex.Registry, path string) (*Queries, *sqlitex.TrackedDB, *errs.Error) {
-	db, err := OpenAt(context.Background(), reg, path, true, 10000)
+func ConnAt(ctx context.Context, reg *sqlitex.Registry, path string) (*Queries, *sqlitex.TrackedDB, *errs.Error) {
+	db, err := OpenAt(ctx, reg, path, true, 10000)
 	if err != nil {
 		return nil, nil, err
 	}

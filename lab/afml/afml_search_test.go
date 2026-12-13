@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -22,7 +24,7 @@ func TestAFMLLogUniformAndSampling(t *testing.T) {
 		t.Fatal(p)
 	}
 	x, err = LogUniformQuantile(math.SmallestNonzeroFloat64, math.MaxFloat64, .5)
-	if err != nil || !afmlFinite(x) || x <= 0 {
+	if err != nil || !stats.IsFinite(x) || x <= 0 {
 		t.Fatal(x, err)
 	}
 	a, _ := UniformDownsample(100, 15, 42)

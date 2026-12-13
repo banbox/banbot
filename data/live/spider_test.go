@@ -114,20 +114,20 @@ func TestWatchOhlcv(t *testing.T) {
 
 // initApp loads the configuration of an integration test, creates its markets and opens its storage.
 func initApp() (*config.Spec, *exgmarket.Markets, *ormStorage.Storage, *errs.Error) {
-	var args config.CmdArgs
+	var args config.LoadOptions
 	args.Init()
 	errs.PrintErr = textx.PrintErr
 	ctx, cancel := context.WithCancel(context.Background())
 	core.Ctx = ctx
 	core.StopAll = cancel
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
-		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+		args = config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: text}
 	}
 	snapshot, err := config.LoadRuntimeSpec(&args)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	args.SetLog(true)
+	config.LogOptions{}.Install(true)
 	markets, err := exgmarket.NewMarkets(snapshot.View(), exgmarket.MarketOptions{})
 	if err != nil {
 		return nil, nil, nil, err
@@ -300,8 +300,8 @@ func TestSaveKlines(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		_ = ormSeries.On(sess).DelKLineUn(sid, timeFrame)
-		_ = ormSeries.On(sess).DelKInfo(sid, timeFrame)
+		_ = ormSeries.On(sess).DelKLineUn(context.Background(), sid, timeFrame)
+		_ = ormSeries.On(sess).DelKInfo(context.Background(), sid, timeFrame)
 		conn.Release()
 	}
 	symbols := ormCatalog.NewCatalogWithStorage(storage, nil, "")
@@ -315,7 +315,7 @@ func TestSaveKlines(t *testing.T) {
 			panic(listErr)
 		}
 		for _, exgID := range exchanges {
-			if err = ormCatalog.On(sess).WithCatalog(symbols).LoadVenue(exgID); err != nil {
+			if err = ormCatalog.On(sess).WithCatalog(symbols).LoadVenue(context.Background(), exgID); err != nil {
 				panic(err)
 			}
 		}
@@ -330,7 +330,7 @@ func TestSaveKlines(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
-		_, err = ormSeries.On(sess).InsertKLinesAuto(timeFrame, exs, []*banexg.Kline{bar}, true)
+		_, err = ormSeries.On(sess).InsertKLinesAuto(context.Background(), timeFrame, exs, []*banexg.Kline{bar}, true)
 		conn.Release()
 		if i == 8 {
 			break

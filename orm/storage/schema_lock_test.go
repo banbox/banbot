@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/qdbx"
 )
 
-func runSchemaLockSession(s *orm.SchemaLockSession, fn func() error) error {
+func runSchemaLockSession(s *ormtest.SchemaLockSession, fn func() error) error {
 	return withPgSchemaLockSession(context.Background(), func(context.Context) (pgLockSession, error) { return s, nil }, fn)
 }
 
 func TestPgSchemaLockWrapsSetup(t *testing.T) {
 	// free lock: taken, setup runs inside, unlocked, session returned to the pool
-	s := &orm.SchemaLockSession{TryLocked: true, Unlocked: true}
+	s := &ormtest.SchemaLockSession{TryLocked: true, Unlocked: true}
 	setupErr := errors.New("setup failed")
 	err := runSchemaLockSession(s, func() error {
 		s.Calls = append(s.Calls, "setup")
@@ -29,7 +29,7 @@ func TestPgSchemaLockWrapsSetup(t *testing.T) {
 	}
 
 	// lock held by another process: this one waits for it before the setup
-	s = &orm.SchemaLockSession{TryLocked: false, Unlocked: true}
+	s = &ormtest.SchemaLockSession{TryLocked: false, Unlocked: true}
 	if err := runSchemaLockSession(s, func() error { s.Calls = append(s.Calls, "setup"); return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -41,14 +41,14 @@ func TestPgSchemaLockWrapsSetup(t *testing.T) {
 
 func TestPgSchemaLockNeverLeaksTheLock(t *testing.T) {
 	// a failed (cancelled) wait: the setup does not run and the session is closed, a late grant dies with it
-	s := &orm.SchemaLockSession{LockErr: context.Canceled}
+	s := &ormtest.SchemaLockSession{LockErr: context.Canceled}
 	ran := false
 	err := runSchemaLockSession(s, func() error { ran = true; return nil })
 	if !errors.Is(err, context.Canceled) || ran || s.Destroyed == nil || !*s.Destroyed {
 		t.Fatalf("err=%v ran=%v destroyed=%v", err, ran, s.Destroyed)
 	}
 	// an unlock that fails or reports "not held": the session is closed instead of going back to the pool
-	for _, s := range []*orm.SchemaLockSession{
+	for _, s := range []*ormtest.SchemaLockSession{
 		{TryLocked: true, UnlockErr: errors.New("connection lost")},
 		{TryLocked: true, Unlocked: false},
 	} {
@@ -62,7 +62,7 @@ func TestPgSchemaLockNeverLeaksTheLock(t *testing.T) {
 }
 
 func TestQuestSchemaSetupLeaseIsExclusive(t *testing.T) {
-	storage := TestStorage(t, true)
+	storage := newTestStorage(t, true)
 	root := t.TempDir()
 	unlock, err := lockQuestSchemaSetup(context.Background(), root)
 	if err != nil {
@@ -121,21 +121,21 @@ func TestQuestSchemaSetupLeaseIsExclusive(t *testing.T) {
 // process) only once they can be read; a timeout or a read failure is an error, never "nothing to wait for".
 func TestQuestSchemaVersionVisibilityWait(t *testing.T) {
 	v := func(n int64) *int64 { return &n }
-	storage := TestStorage(t, true, CompactWaitScript(4))
+	storage := newTestStorage(t, true, CompactWaitScript(4))
 
 	// empty table, then an older version, then the written one
-	db := &orm.SchemaVersionDB{Reads: []*int64{nil, v(7), v(9)}}
+	db := &ormtest.SchemaVersionDB{Reads: []*int64{nil, v(7), v(9)}}
 	if err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9); err != nil || db.Calls != 3 {
 		t.Fatalf("visible on the third read: err=%v reads=%d", err, db.Calls)
 	}
 	// never visible within the timeout
-	db = &orm.SchemaVersionDB{Reads: []*int64{v(7)}}
+	db = &ormtest.SchemaVersionDB{Reads: []*int64{v(7)}}
 	err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9)
 	if err == nil || !strings.Contains(err.Error(), "schema version 9 is not visible") || db.Calls != 4 {
 		t.Fatalf("timeout: err=%v reads=%d", err, db.Calls)
 	}
 	// a failing probe is reported, not treated as visible
-	db = &orm.SchemaVersionDB{Reads: []*int64{nil}, Err: errors.New("table is suspended")}
+	db = &ormtest.SchemaVersionDB{Reads: []*int64{nil}, Err: errors.New("table is suspended")}
 	if err := storage.waitQuestSchemaVersionVisible(context.Background(), db, 9); err == nil || !strings.Contains(err.Error(), "suspended") {
 		t.Fatalf("probe failure: %v", err)
 	}

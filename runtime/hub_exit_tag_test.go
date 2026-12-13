@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -50,7 +51,7 @@ func (r *exitTagRig) bind(t *testing.T) {
 
 func (r *exitTagRig) history(t *testing.T) []*ormo.InOutOrder {
 	t.Helper()
-	sess, conn, err := r.f.rt.Orders.Conn(false)
+	sess, conn, err := r.f.rt.Orders.Conn(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

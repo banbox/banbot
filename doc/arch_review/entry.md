@@ -11,7 +11,7 @@
 | ENT-3 | 部分完成 | W3-LAUNCH；W8-LONGFN 进行中 | 计划/校验/装配三段已分离；仍有函数超过 80 行，由 W8-LONGFN 继续 |
 | ENT-4 | 已完成 | W5-ENGINE / refactor/w5-engine | `Engine` + `RegisterEngine`，mixed 为 Composite |
 | ENT-5 | 已完成 | W2-NOTIFY / refactor/w2-notify | 注入式 `Notifier` + 渠道注册，Telegram 拆分 |
-| ENT-6 | 未做 | 未排期 | `cli/<group>` 拆分与 MCP 安装工具移出 entry 未做（`entry/mcp_*.go` 仍在）；`CmdArgs` 保留在 `config`，因为 data/orm/biz/opt 也消费它，只是不再是 entry 私有；仅抽出 `entry/datadir` |
+| ENT-6 | 已完成 | W10-CLI | 命令按 `cli/<group>` 拆子包（每命令自有 `Options`：`Bind/Validate`），`config.CmdArgs` 删除（仅留 `LoadOptions`/`LogOptions`），MCP 安装/诊断移入 `cli/mcp`；`entry` 只留组合根；golden 测试锁定 CLI 表面 |
 | ENT-7 | 已完成 | W1-ENTRY、W4-TRIAL、W5-ENGINE | `trials.jsonl` 取代文本日志；`opt/search` 采样器注册表；opt 拆 `metrics/report/tools`，报告由 golden 测试保证逐字节一致 |
 | ENT-8 | 部分完成 | W1-ENTRY、W4-TRIAL | 进程内 trial 不再经环境变量；`BANBOT_LIFECYCLE`、工作台 spec 环境变量在 `entry/process_env.go` 一处读取并写入显式字段（子进程路径仍使用） |
 | ENT-9 | 已完成 | W4-TRIAL | `Runtime.Fork`，仅接受纯本地基底，独立 Exec/AccountBook |

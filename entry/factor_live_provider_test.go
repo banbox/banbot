@@ -34,7 +34,7 @@ func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	spec, err := config.LoadSpec(&config.CmdArgs{Configs: config.ArrString{path}, DataDir: dir}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{Configs: config.ArrString{path}, DataDir: dir}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,19 @@ func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range []runner.Config{{AccountID: "a"}, {AccountID: "a"}, {AccountID: "b"}} {
+		for _, c := range []runner.Config{{
+			AccountConfig: runner.AccountConfig{
+				AccountID: "a",
+			},
+		}, {
+			AccountConfig: runner.AccountConfig{
+				AccountID: "a",
+			},
+		}, {
+			AccountConfig: runner.AccountConfig{
+				AccountID: "b",
+			},
+		}} {
 			if _, err := factories[c.AccountID](context.Background(), nil, nil, c); err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +73,11 @@ func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, account := range []string{"a", "b"} {
-			_, _ = factories[account](context.Background(), nil, nil, runner.Config{AccountID: account})
+			_, _ = factories[account](context.Background(), nil, nil, runner.Config{
+				AccountConfig: runner.AccountConfig{
+					AccountID: account,
+				},
+			})
 		}
 		if got := fmt.Sprint(calls); got != "[test-cli:a test-cli:b]" {
 			t.Fatalf("CLI provider routing = %s", got)
@@ -73,7 +89,7 @@ func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 		if err := os.WriteFile(bad, []byte("accounts: {a: {live_provider: missing-provider}}\nrun_policy: [{name: one, engine: factor, account: a}]\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		badSpec, err := config.LoadSpec(&config.CmdArgs{Configs: config.ArrString{bad}, DataDir: dir}, false)
+		badSpec, err := config.LoadSpec(&config.LoadOptions{Configs: config.ArrString{bad}, DataDir: dir}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

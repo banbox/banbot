@@ -28,7 +28,7 @@ func DropTable(ctx context.Context, db Execer, table string) error {
 // CleanupFailure drops a temporary table after a failed rewrite step and reports cause (plus any cleanup error).
 func CleanupFailure(ctx context.Context, db Execer, table string, cause error) error {
 	if cleanupErr := DropTable(ctx, db, table); cleanupErr != nil {
-		return fmt.Errorf("%w; %v", cause, cleanupErr)
+		return fmt.Errorf("%w; %w", cause, cleanupErr)
 	}
 	return cause
 }
@@ -45,6 +45,9 @@ func RenameTable(ctx context.Context, db Execer, from, to string) error {
 	_, err := db.Exec(ctx, fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(from), quoteIdent(to)))
 	return err
 }
+
+// errText formats a possibly nil error the way %v does.
+func errText(err error) string { return fmt.Sprint(err) }
 
 // Stage names the step of a swap that failed.
 type Stage uint8
@@ -166,6 +169,62 @@ type Swapper struct {
 	Vis     *Visibility
 }
 
+// swapState names which of the three tables of an interrupted swap exist.
+type swapState uint8
+
+const (
+	swapStateAmbiguous  swapState = iota // none exists, nothing to decide from
+	swapSourceTemp                       // source + temp: crashed after the temp was built, before the first rename
+	swapTempBackup                       // temp + backup: source renamed to backup, temp not yet activated
+	swapSourceBackup                     // source + backup: temp activated, backup not yet dropped
+	swapBackupOnly                       // only the backup is left
+	swapTempOnly                         // only the temp is left
+	swapSourceOnly                       // only the source is left
+	swapStateImpossible                  // source + temp + backup all exist
+)
+
+// classifySwapState maps the existence of the swap's tables to the recovery case. It is pure.
+func classifySwapState(sourceExists, tempExists, backupExists bool) swapState {
+	switch {
+	case sourceExists && tempExists && !backupExists:
+		return swapSourceTemp
+	case !sourceExists && tempExists && backupExists:
+		return swapTempBackup
+	case sourceExists && !tempExists && backupExists:
+		return swapSourceBackup
+	case !sourceExists && !tempExists && backupExists:
+		return swapBackupOnly
+	case !sourceExists && tempExists && !backupExists:
+		return swapTempOnly
+	case sourceExists && !tempExists && !backupExists:
+		return swapSourceOnly
+	case sourceExists && tempExists && backupExists:
+		return swapStateImpossible
+	default:
+		return swapStateAmbiguous
+	}
+}
+
+// swapRecovery is one reconcile run: the stored intent and the recovery-scoped handles every case uses. Every
+// DROP or RENAME it issues is preceded by a verification of the table that stays or becomes the source.
+type swapRecovery struct {
+	ctx    context.Context
+	db     SwapDB
+	vis    *Visibility
+	expect Expectation
+	intent *Intent
+	remove func(source string) error
+}
+
+func (r *swapRecovery) verify(name string, sourceView bool) error {
+	return r.expect.verify(r.ctx, r.vis, r.db, name, sourceView)
+}
+func (r *swapRecovery) drop(name string) error { return DropTable(r.ctx, r.db, name) }
+func (r *swapRecovery) rename(from, to string) error {
+	return RenameTable(r.ctx, r.db, from, to)
+}
+func (r *swapRecovery) finish() error { return r.remove(r.intent.Source) }
+
 // Reconcile finishes or rolls back an interrupted swap of table, if its intent exists.
 func (s *Swapper) Reconcile(ctx context.Context, db SwapDB, table string) error {
 	intent, err := s.Intents.Load(table)
@@ -191,103 +250,135 @@ func (s *Swapper) Reconcile(ctx context.Context, db SwapDB, table string) error 
 	if err != nil {
 		return fmt.Errorf("inspect rewrite backup %s: %w", intent.Backup, err)
 	}
-
-	verify := func(name string, sourceView bool) error {
-		return expect.verify(recoveryCtx, s.Vis, db, name, sourceView)
-	}
-	drop := func(name string) error { return DropTable(recoveryCtx, db, name) }
-	finish := func() error { return s.Intents.Remove(intent.Source) }
-
-	switch {
-	case sourceExists && tempExists && !backupExists:
-		if err := verify(intent.Source, true); err != nil {
-			return fmt.Errorf("reconcile rewrite source before temporary cleanup: %w", err)
-		}
-		if err := drop(intent.Temp); err != nil {
-			return err
-		}
-		return finish()
-	case !sourceExists && tempExists && backupExists:
-		if err := verify(intent.Temp, false); err == nil {
-			if err := RenameTable(recoveryCtx, db, intent.Temp, intent.Source); err != nil {
-				return fmt.Errorf("resume rewrite activation: %w", err)
-			}
-			if err := verify(intent.Source, false); err != nil {
-				return fmt.Errorf("verify resumed rewrite activation: %w", err)
-			}
-			if err := drop(intent.Backup); err != nil {
-				return err
-			}
-			return finish()
-		}
-		if err := verify(intent.Backup, true); err != nil {
-			return fmt.Errorf("neither rewrite temp nor backup is verified: %w", err)
-		}
-		if err := RenameTable(recoveryCtx, db, intent.Backup, intent.Source); err != nil {
-			return fmt.Errorf("restore rewrite backup: %w", err)
-		}
-		if err := verify(intent.Source, true); err != nil {
-			return fmt.Errorf("verify restored rewrite source: %w", err)
-		}
-		if err := drop(intent.Temp); err != nil {
-			return err
-		}
-		return finish()
-	case sourceExists && !tempExists && backupExists:
-		if err := verify(intent.Source, false); err == nil {
-			if err := drop(intent.Backup); err != nil {
-				return err
-			}
-			return finish()
-		}
-		if err := verify(intent.Backup, true); err != nil {
-			return fmt.Errorf("activated rewrite and backup are both unverified: %w", err)
-		}
-		if err := RenameTable(recoveryCtx, db, intent.Source, intent.Temp); err != nil {
-			return fmt.Errorf("preserve invalid rewrite source: %w", err)
-		}
-		if err := RenameTable(recoveryCtx, db, intent.Backup, intent.Source); err != nil {
-			return fmt.Errorf("restore rewrite backup: %w", err)
-		}
-		if err := verify(intent.Source, true); err != nil {
-			return fmt.Errorf("verify restored rewrite source: %w", err)
-		}
-		if err := drop(intent.Temp); err != nil {
-			return err
-		}
-		return finish()
-	case !sourceExists && !tempExists && backupExists:
-		if err := verify(intent.Backup, true); err != nil {
-			return fmt.Errorf("verify lone rewrite backup: %w", err)
-		}
-		if err := RenameTable(recoveryCtx, db, intent.Backup, intent.Source); err != nil {
-			return fmt.Errorf("restore lone rewrite backup: %w", err)
-		}
-		if err := verify(intent.Source, true); err != nil {
-			return fmt.Errorf("verify restored lone rewrite source: %w", err)
-		}
-		return finish()
-	case !sourceExists && tempExists && !backupExists:
-		if err := verify(intent.Temp, false); err != nil {
-			return fmt.Errorf("verify lone rewrite temp: %w", err)
-		}
-		if err := RenameTable(recoveryCtx, db, intent.Temp, intent.Source); err != nil {
-			return fmt.Errorf("activate lone rewrite temp: %w", err)
-		}
-		if err := verify(intent.Source, false); err != nil {
-			return fmt.Errorf("verify activated lone rewrite temp: %w", err)
-		}
-		return finish()
-	case sourceExists && !tempExists && !backupExists:
-		if targetErr := verify(intent.Source, false); targetErr != nil {
-			if sourceErr := verify(intent.Source, true); sourceErr != nil {
-				return fmt.Errorf("lone rewrite source is unverified: target=%v source=%v", targetErr, sourceErr)
-			}
-		}
-		return finish()
+	r := &swapRecovery{ctx: recoveryCtx, db: db, vis: s.Vis, expect: expect, intent: intent, remove: s.Intents.Remove}
+	switch classifySwapState(sourceExists, tempExists, backupExists) {
+	case swapSourceTemp:
+		return r.sourceAndTemp()
+	case swapTempBackup:
+		return r.tempAndBackup()
+	case swapSourceBackup:
+		return r.sourceAndBackup()
+	case swapBackupOnly:
+		return r.backupOnly()
+	case swapTempOnly:
+		return r.tempOnly()
+	case swapSourceOnly:
+		return r.sourceOnly()
 	default:
 		return fmt.Errorf("ambiguous QuestDB rewrite state for %s: source=%t temp=%t backup=%t", intent.Source, sourceExists, tempExists, backupExists)
 	}
+}
+
+// sourceAndTemp: the swap never renamed anything. The source must still match its snapshot before the temp goes.
+func (r *swapRecovery) sourceAndTemp() error {
+	in := r.intent
+	if err := r.verify(in.Source, true); err != nil {
+		return fmt.Errorf("reconcile rewrite source before temporary cleanup: %w", err)
+	}
+	if err := r.drop(in.Temp); err != nil {
+		return err
+	}
+	return r.finish()
+}
+
+// tempAndBackup: the source was moved to the backup. A verified temp is activated, otherwise a verified backup
+// is restored; with neither verified nothing is dropped.
+func (r *swapRecovery) tempAndBackup() error {
+	in := r.intent
+	if err := r.verify(in.Temp, false); err == nil {
+		if err := r.rename(in.Temp, in.Source); err != nil {
+			return fmt.Errorf("resume rewrite activation: %w", err)
+		}
+		if err := r.verify(in.Source, false); err != nil {
+			return fmt.Errorf("verify resumed rewrite activation: %w", err)
+		}
+		if err := r.drop(in.Backup); err != nil {
+			return err
+		}
+		return r.finish()
+	}
+	if err := r.verify(in.Backup, true); err != nil {
+		return fmt.Errorf("neither rewrite temp nor backup is verified: %w", err)
+	}
+	if err := r.rename(in.Backup, in.Source); err != nil {
+		return fmt.Errorf("restore rewrite backup: %w", err)
+	}
+	if err := r.verify(in.Source, true); err != nil {
+		return fmt.Errorf("verify restored rewrite source: %w", err)
+	}
+	if err := r.drop(in.Temp); err != nil {
+		return err
+	}
+	return r.finish()
+}
+
+// sourceAndBackup: the temp was activated. A verified activation drops the backup; otherwise the invalid source
+// is kept as the temp and a verified backup is restored.
+func (r *swapRecovery) sourceAndBackup() error {
+	in := r.intent
+	if err := r.verify(in.Source, false); err == nil {
+		if err := r.drop(in.Backup); err != nil {
+			return err
+		}
+		return r.finish()
+	}
+	if err := r.verify(in.Backup, true); err != nil {
+		return fmt.Errorf("activated rewrite and backup are both unverified: %w", err)
+	}
+	if err := r.rename(in.Source, in.Temp); err != nil {
+		return fmt.Errorf("preserve invalid rewrite source: %w", err)
+	}
+	if err := r.rename(in.Backup, in.Source); err != nil {
+		return fmt.Errorf("restore rewrite backup: %w", err)
+	}
+	if err := r.verify(in.Source, true); err != nil {
+		return fmt.Errorf("verify restored rewrite source: %w", err)
+	}
+	if err := r.drop(in.Temp); err != nil {
+		return err
+	}
+	return r.finish()
+}
+
+// backupOnly: restore the backup once it verifies.
+func (r *swapRecovery) backupOnly() error {
+	in := r.intent
+	if err := r.verify(in.Backup, true); err != nil {
+		return fmt.Errorf("verify lone rewrite backup: %w", err)
+	}
+	if err := r.rename(in.Backup, in.Source); err != nil {
+		return fmt.Errorf("restore lone rewrite backup: %w", err)
+	}
+	if err := r.verify(in.Source, true); err != nil {
+		return fmt.Errorf("verify restored lone rewrite source: %w", err)
+	}
+	return r.finish()
+}
+
+// tempOnly: activate the temp once it verifies.
+func (r *swapRecovery) tempOnly() error {
+	in := r.intent
+	if err := r.verify(in.Temp, false); err != nil {
+		return fmt.Errorf("verify lone rewrite temp: %w", err)
+	}
+	if err := r.rename(in.Temp, in.Source); err != nil {
+		return fmt.Errorf("activate lone rewrite temp: %w", err)
+	}
+	if err := r.verify(in.Source, false); err != nil {
+		return fmt.Errorf("verify activated lone rewrite temp: %w", err)
+	}
+	return r.finish()
+}
+
+// sourceOnly: the intent is stale; it is cleared only when the source verifies against the new or old snapshot.
+func (r *swapRecovery) sourceOnly() error {
+	in := r.intent
+	if targetErr := r.verify(in.Source, false); targetErr != nil {
+		if sourceErr := r.verify(in.Source, true); sourceErr != nil {
+			return fmt.Errorf("lone rewrite source is unverified: target=%w source=%w", targetErr, sourceErr)
+		}
+	}
+	return r.finish()
 }
 
 // Verify reconciles any interrupted swap of the plan's source, then verifies that the source still matches the
@@ -311,10 +402,10 @@ func (s *Swapper) Verify(ctx context.Context, db SwapDB, plan Plan) (VerifiedPla
 // when the drop fails, so recovery can still find the temporary table.
 func (s *Swapper) Abort(ctx context.Context, db Execer, source, temporary string, cause error) error {
 	if err := DropTable(ctx, db, temporary); err != nil {
-		return fmt.Errorf("%w; temporary cleanup failed: %v; recovery intent retained for %s", cause, err, source)
+		return fmt.Errorf("%w; temporary cleanup failed: %w; recovery intent retained for %s", cause, err, source)
 	}
 	if err := s.Intents.Remove(source); err != nil {
-		return fmt.Errorf("%w; clear swap intent: %v", cause, err)
+		return fmt.Errorf("%w; clear swap intent: %w", cause, err)
 	}
 	return cause
 }
@@ -344,10 +435,10 @@ func (s *Swapper) Replace(ctx context.Context, db SwapDB, vp VerifiedPlan) error
 			return swapErr(StageActivate, false, fmt.Errorf("activate %s: %w; restore source failed: %w; backup=%s temp=%s", p.Label, err, restoreErr, p.Backup, p.Temp))
 		}
 		if cleanupErr := DropTable(ctx, db, p.Temp); cleanupErr != nil {
-			return swapErr(StageActivate, false, fmt.Errorf("activate %s: %w; source restored; temporary cleanup failed: %v; temp=%s", p.Label, err, cleanupErr, p.Temp))
+			return swapErr(StageActivate, false, fmt.Errorf("activate %s: %w; source restored; temporary cleanup failed: %w; temp=%s", p.Label, err, cleanupErr, p.Temp))
 		}
 		if clearErr := s.Intents.Remove(p.Source); clearErr != nil {
-			return swapErr(StageActivate, false, fmt.Errorf("activate %s: %w; source restored; clear swap intent: %v", p.Label, err, clearErr))
+			return swapErr(StageActivate, false, fmt.Errorf("activate %s: %w; source restored; clear swap intent: %w", p.Label, err, clearErr))
 		}
 		return swapErr(StageActivate, false, fmt.Errorf("activate %s: %w; source restored; temp=%s", p.Label, err, p.Temp))
 	}
@@ -357,13 +448,13 @@ func (s *Swapper) Replace(ctx context.Context, db SwapDB, vp VerifiedPlan) error
 		restoreErr := RenameTable(recoveryCtx, db, p.Backup, p.Source)
 		cancel()
 		if moveErr != nil || restoreErr != nil {
-			return swapErr(StageVerifyActivated, false, fmt.Errorf("verify activated %s: %w; restore failed: move=%v restore=%v; backup=%s temp=%s", p.Label, err, moveErr, restoreErr, p.Backup, p.Temp))
+			return swapErr(StageVerifyActivated, false, fmt.Errorf("verify activated %s: %w; restore failed: move=%s restore=%s; backup=%s temp=%s", p.Label, err, errText(moveErr), errText(restoreErr), p.Backup, p.Temp))
 		}
 		if cleanupErr := DropTable(ctx, db, p.Temp); cleanupErr != nil {
-			return swapErr(StageVerifyActivated, false, fmt.Errorf("verify activated %s: %w; source restored; temporary cleanup failed: %v; temp=%s", p.Label, err, cleanupErr, p.Temp))
+			return swapErr(StageVerifyActivated, false, fmt.Errorf("verify activated %s: %w; source restored; temporary cleanup failed: %w; temp=%s", p.Label, err, cleanupErr, p.Temp))
 		}
 		if clearErr := s.Intents.Remove(p.Source); clearErr != nil {
-			return swapErr(StageVerifyActivated, false, fmt.Errorf("verify activated %s: %w; source restored; clear swap intent: %v", p.Label, err, clearErr))
+			return swapErr(StageVerifyActivated, false, fmt.Errorf("verify activated %s: %w; source restored; clear swap intent: %w", p.Label, err, clearErr))
 		}
 		return swapErr(StageVerifyActivated, true, fmt.Errorf("verify activated %s: %w; source restored; temp=%s", p.Label, err, p.Temp))
 	}

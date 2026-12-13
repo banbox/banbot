@@ -1,4 +1,4 @@
-package storage
+package storage_test
 
 import (
 	"context"
@@ -8,17 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestKlineInsertFileLockHelper(t *testing.T) {
-	q := TestQueries(t, nil, false)
-	root := os.Getenv(orm.KlineLockHelperRoot)
+	q := storagetest.TestQueries(t, nil, false)
+	root := os.Getenv(ormtest.KlineLockHelperRoot)
 	if root == "" {
 		t.Skip("subprocess helper")
 	}
-	tf := os.Getenv(orm.KlineLockHelperTF)
-	want, err := strconv.ParseBool(os.Getenv(orm.KlineLockHelperWant))
+	tf := os.Getenv(ormtest.KlineLockHelperTF)
+	want, err := strconv.ParseBool(os.Getenv(ormtest.KlineLockHelperWant))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +32,7 @@ func TestKlineInsertFileLockHelper(t *testing.T) {
 	if claimed != want {
 		t.Fatalf("claim mismatch: want=%v got=%v", want, claimed)
 	}
-	if claimed && os.Getenv(orm.KlineLockHelperCrash) == "1" {
+	if claimed && os.Getenv(ormtest.KlineLockHelperCrash) == "1" {
 		return
 	}
 	if claimed {
@@ -41,14 +43,14 @@ func TestKlineInsertFileLockHelper(t *testing.T) {
 }
 
 func TestKlineInsertFileLockReleasedOnProcessExit(t *testing.T) {
-	q := TestQueries(t, nil, false)
+	q := storagetest.TestQueries(t, nil, false)
 	root := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestKlineInsertFileLockHelper$")
 	cmd.Env = append(os.Environ(),
-		orm.KlineLockHelperRoot+"="+root,
-		orm.KlineLockHelperTF+"=15m",
-		orm.KlineLockHelperWant+"=true",
-		orm.KlineLockHelperCrash+"=1",
+		ormtest.KlineLockHelperRoot+"="+root,
+		ormtest.KlineLockHelperTF+"=15m",
+		ormtest.KlineLockHelperWant+"=true",
+		ormtest.KlineLockHelperCrash+"=1",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("crash helper failed: %v\n%s", err, out)
@@ -64,7 +66,7 @@ func TestKlineInsertFileLockReleasedOnProcessExit(t *testing.T) {
 }
 
 func TestKlineInsertFileLockAcrossProcesses(t *testing.T) {
-	q := TestQueries(t, nil, false)
+	q := storagetest.TestQueries(t, nil, false)
 	root := t.TempDir()
 	ts := time.Unix(1_700_000_000, 123_456_000).UTC()
 	claimed, err := q.AcquireInsertFileLock(root, 42, "15m", ts)
@@ -76,9 +78,9 @@ func TestKlineInsertFileLockAcrossProcesses(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(os.Args[0], "-test.run=^TestKlineInsertFileLockHelper$")
 		cmd.Env = append(os.Environ(),
-			orm.KlineLockHelperRoot+"="+root,
-			orm.KlineLockHelperTF+"="+tf,
-			orm.KlineLockHelperWant+"="+strconv.FormatBool(want),
+			ormtest.KlineLockHelperRoot+"="+root,
+			ormtest.KlineLockHelperTF+"="+tf,
+			ormtest.KlineLockHelperWant+"="+strconv.FormatBool(want),
 		)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("helper failed: %v\n%s", err, out)
@@ -95,7 +97,7 @@ func TestKlineInsertFileLockAcrossProcesses(t *testing.T) {
 
 func TestWaitForKlineInsertCompletionPollsUntilCovered(t *testing.T) {
 	checks := 0
-	complete, err := WaitForKlineInsertCompletion(context.Background(), time.Millisecond, time.Millisecond,
+	complete, err := storage.WaitForKlineInsertCompletion(context.Background(), time.Millisecond, time.Millisecond,
 		func() (bool, error) {
 			checks++
 			return checks >= 3, nil
@@ -110,7 +112,7 @@ func TestWaitForKlineInsertCompletionPollsUntilCovered(t *testing.T) {
 }
 
 func TestWaitForKlineInsertCompletionRetriesAfterInactiveGrace(t *testing.T) {
-	complete, err := WaitForKlineInsertCompletion(context.Background(), time.Millisecond, time.Millisecond,
+	complete, err := storage.WaitForKlineInsertCompletion(context.Background(), time.Millisecond, time.Millisecond,
 		func() (bool, error) { return false, nil },
 		func() (bool, error) { return false, nil })
 	if err != nil {

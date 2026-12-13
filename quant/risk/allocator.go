@@ -3,6 +3,8 @@ package risk
 import (
 	"errors"
 
+	"github.com/banbox/banbot/stats"
+
 	"github.com/banbox/banbot/internal/registry"
 )
 
@@ -120,7 +122,7 @@ func SimplexMinVariance(cov [][]float64) ([]float64, error) {
 	}
 	scale := 0.0
 	for i := 0; i < n; i++ {
-		if len(cov[i]) != n || !finiteScalar(cov[i][i]) || cov[i][i] <= 0 {
+		if len(cov[i]) != n || !stats.IsFinite(cov[i][i]) || cov[i][i] <= 0 {
 			return nil, errors.New("risk: min-variance requires square positive-diagonal covariance")
 		}
 		scale = max(scale, cov[i][i])

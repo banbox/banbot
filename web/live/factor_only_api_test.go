@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +23,7 @@ func factorOnlyHubDeps(t *testing.T) *apiHandlers {
 	deps.Core.SetMode(core.ModeData)
 	deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
 	// Create the trades database the way a started runtime has it.
-	if _, conn, err := deps.Orders.Conn(true); err != nil {
+	if _, conn, err := deps.Orders.Conn(context.Background(), true); err != nil {
 		t.Fatal(err)
 	} else {
 		conn.Close()

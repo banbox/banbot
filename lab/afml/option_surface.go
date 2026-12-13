@@ -3,6 +3,8 @@ package afml
 import (
 	"fmt"
 	"math"
+
+	"github.com/banbox/banbot/stats"
 )
 
 // SurfaceOption is an already published implied volatility, not an assumption
@@ -26,7 +28,7 @@ func OpenInterestWeightedIVSpread(quotes []SurfaceOption) (float64, error) {
 	}
 	for i := range quotes {
 		q := &quotes[i]
-		if !finite(q.Strike) || q.Strike <= 0 || q.ExpiryMS <= 0 || !finite(q.IV) || q.IV <= 0 || !finite(q.OpenInterest) || q.OpenInterest < 0 {
+		if !stats.IsFinite(q.Strike) || q.Strike <= 0 || q.ExpiryMS <= 0 || !stats.IsFinite(q.IV) || q.IV <= 0 || !stats.IsFinite(q.OpenInterest) || q.OpenInterest < 0 {
 			return 0, fmt.Errorf("afml: invalid option IV/OI identity")
 		}
 		k := key{q.ExpiryMS, q.Strike}
@@ -69,7 +71,7 @@ func OpenInterestWeightedIVSpread(quotes []SurfaceOption) (float64, error) {
 		weight += w
 	}
 	value := sum / weight
-	if !finite(value) {
+	if !stats.IsFinite(value) {
 		return 0, fmt.Errorf("afml: IV spread overflow")
 	}
 	return value, nil
@@ -78,14 +80,14 @@ func OpenInterestWeightedIVSpread(quotes []SurfaceOption) (float64, error) {
 // VolatilitySmirk follows MT ch2:10..60-day tenor, OTM put moneyness(.8,.95),
 // ATM call [.95,1.05]; choose call closest1 and put closest.95 separately.
 func VolatilitySmirk(spot float64, quotes []SurfaceOption) (float64, error) {
-	if !finite(spot) || spot <= 0 || len(quotes) > 10000 {
+	if !stats.IsFinite(spot) || spot <= 0 || len(quotes) > 10000 {
 		return 0, fmt.Errorf("afml: invalid smirk surface")
 	}
 	var call, put *SurfaceOption
 	callDistance, putDistance := math.Inf(1), math.Inf(1)
 	for i := range quotes {
 		q := &quotes[i]
-		if !finite(q.Strike) || q.Strike <= 0 || !finite(q.TenorDays) || q.TenorDays < 0 || !finite(q.IV) || q.IV <= 0 || q.ExpiryMS <= 0 {
+		if !stats.IsFinite(q.Strike) || q.Strike <= 0 || !stats.IsFinite(q.TenorDays) || q.TenorDays < 0 || !stats.IsFinite(q.IV) || q.IV <= 0 || q.ExpiryMS <= 0 {
 			return 0, fmt.Errorf("afml: invalid smirk quote")
 		}
 		if q.TenorDays < 10 || q.TenorDays > 60 {

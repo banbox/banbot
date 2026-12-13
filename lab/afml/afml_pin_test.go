@@ -5,6 +5,8 @@ import (
 	"math/rand"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/stats"
 )
 
 func TestPINLikelihoodAndBayesianQuotes(t *testing.T) {
@@ -56,7 +58,7 @@ func TestPINLikelihoodAndBayesianQuotes(t *testing.T) {
 
 func TestPINStableCountsFitAndBudgets(t *testing.T) {
 	m := PINModel{.4, .3, 20, 8}
-	if ll, err := m.LogLikelihood([]PINCounts{{10000, 12000}}); err != nil || !afmlFinite(ll) {
+	if ll, err := m.LogLikelihood([]PINCounts{{10000, 12000}}); err != nil || !stats.IsFinite(ll) {
 		t.Fatal(ll, err)
 	}
 	rng := rand.New(rand.NewSource(196))

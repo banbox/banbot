@@ -162,7 +162,22 @@ func buildOneFactorConfig(spec *config.Spec, u *config.Config, mode runner.Mode,
 
 // newFactorBaseConfig builds the default runner config of a policy before any override applies.
 func newFactorBaseConfig(u *config.Config, policy *config.RunPolicyConfig, mode runner.Mode) runner.Config {
-	c := runner.Config{Mode: mode, MaxRecords: defaultFactorMaxRecords, MaxPending: 64, LatencyMS: 1, ExpiryMS: 60000, InitialNAV: 10000, Definition: policy.Name, Factor: research.DefaultMomentumVolConfig()}
+	c := runner.Config{
+		Mode: mode,
+		AccountConfig: runner.AccountConfig{
+			InitialNAV: 10000,
+		},
+		DecisionConfig: runner.DecisionConfig{
+			LatencyMS:  1,
+			ExpiryMS:   60000,
+			Definition: policy.Name,
+			Factor:     research.DefaultMomentumVolConfig(),
+		},
+		OutputConfig: runner.OutputConfig{
+			MaxRecords: defaultFactorMaxRecords,
+			MaxPending: 64,
+		},
+	}
 	if c.Definition == "MomentumVol" {
 		c.Definition = "momentum-vol"
 	}

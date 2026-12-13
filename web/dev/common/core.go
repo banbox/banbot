@@ -26,7 +26,7 @@ type Core struct {
 	ConfigPaths []string
 	AgentWrite  bool
 	SetupOnly   bool
-	SetupArgs   *config.CmdArgs
+	SetupArgs   *config.LoadOptions
 	WebBasic    bool
 	McpURL      string
 	BtExecutor  sched.Executor
@@ -59,7 +59,7 @@ type Core struct {
 }
 
 // NewCore builds the shared state around the data runtime. The scheduler is attached by the backtest domain.
-func NewCore(deps *data.RuntimeDeps, configPaths []string, setupOnly bool, setupArgs *config.CmdArgs, executor sched.Executor) *Core {
+func NewCore(deps *data.RuntimeDeps, configPaths []string, setupOnly bool, setupArgs *config.LoadOptions, executor sched.Executor) *Core {
 	parent := context.Background()
 	if deps != nil && deps.Core != nil {
 		parent = deps.Core.Context()

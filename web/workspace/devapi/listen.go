@@ -66,7 +66,7 @@ func McpLevel(write bool) mcp.Level {
 }
 
 // CloneSetupArgs copies the setup command arguments so the server owns them.
-func CloneSetupArgs(a *config.CmdArgs) *config.CmdArgs {
+func CloneSetupArgs(a *config.LoadOptions) *config.LoadOptions {
 	if a == nil {
 		return nil
 	}
@@ -75,7 +75,6 @@ func CloneSetupArgs(a *config.CmdArgs) *config.CmdArgs {
 	c.ExplicitFlags = maps.Clone(c.ExplicitFlags)
 	c.Pairs = slices.Clone(c.Pairs)
 	c.TimeFrames = slices.Clone(c.TimeFrames)
-	c.Tables = slices.Clone(c.Tables)
 	return &c
 }
 

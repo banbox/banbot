@@ -9,55 +9,34 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/spf13/cobra"
 )
 
-// newImportRulesCommand is `banbot instrument import-rules`: it writes dated rule versions (tick, lot, minimum
-// quantity and notional, fees, leverage, ...) of instruments into the instrument master from a YAML or CSV file
-// (see ormCatalog.ParseRuleVersions) or from a venue that implements exgvenue.MarketHistoryProvider, so that a backtest applies
-// the rules in force at each bar's time.
-func newImportRulesCommand() *cobra.Command {
-	args := &config.CmdArgs{}
-	options := &runtimeCommandFlags{}
-	var file, format, venue, fromVenue string
-	var since string
-	var dryRun bool
-	command := &cobra.Command{
-		Use:   "import-rules",
-		Short: "import dated rule versions of instruments (tick, lot, min_qty, min_notional, fees, leverage) into the master",
-		Args:  cobra.NoArgs,
-		RunE: func(command *cobra.Command, _ []string) error {
-			args.ExplicitFlags = explicitCommandFlags(command)
-			args.NetDisable, args.CPUProfile, args.MemProfile = options.netDisable, options.cpuProfile, options.memProfile
-			if err := runImportRules(command.Context(), args, file, format, venue, fromVenue, since, dryRun, command.OutOrStdout()); err != nil {
-				return err
-			}
-			return nil
-		},
-	}
-	bindCommonFlags(args, options, command.Flags(), true)
-	flags := command.Flags()
-	flags.StringVar(&file, "in", "", "rule history file (YAML or CSV)")
-	flags.StringVar(&format, "format", "", "yaml or csv (default: by file extension)")
-	flags.StringVar(&venue, "venue", "", "venue id of the rows that name none")
-	flags.StringVar(&fromVenue, "from-venue", "", "ask this venue's adapter for its market history (needs exgvenue.MarketHistoryProvider)")
-	flags.StringVar(&since, "since", "", "with --from-venue: only versions effective at or after this time")
-	flags.BoolVar(&dryRun, "dry-run", false, "report what would be written without writing")
-	return command
+// ImportRulesRequest are the inputs of `instrument import-rules`: exactly one of File (YAML or CSV rule history)
+// and FromVenue (a venue adapter that implements exgvenue.MarketHistoryProvider).
+type ImportRulesRequest struct {
+	File      string
+	Format    string // yaml or csv; empty = by file extension
+	Venue     string // venue id of the rows that name none
+	FromVenue string
+	Since     string // with FromVenue: only versions effective at or after this time
+	DryRun    bool
 }
 
-func runImportRules(ctx context.Context, args *config.CmdArgs, file, format, venue, fromVenue, since string, dryRun bool, out io.Writer) *errs.Error {
+// RunImportRules writes dated rule versions (tick, lot, minimum quantity and notional, fees, leverage, ...) of
+// instruments into the instrument master (see ormCatalog.ParseRuleVersions), so that a backtest applies the
+// rules in force at each bar's time.
+func RunImportRules(ctx context.Context, p Process, req ImportRulesRequest, out io.Writer) *errs.Error {
+	file, format, venue, fromVenue, since, dryRun := req.File, req.Format, req.Venue, req.FromVenue, req.Since, req.DryRun
 	if (file == "") == (fromVenue == "") {
 		return errs.NewMsg(core.ErrBadConfig, "give exactly one of --in <file> and --from-venue <venue>")
 	}
-	session, snapshot, err := openExplicitEntrySession(args)
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}

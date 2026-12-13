@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"github.com/banbox/banbot/orm/archive"
+	"github.com/banbox/banbot/tools/dataio"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -97,8 +99,41 @@ func newToolMarketEnv(t *testing.T, b e2eBackend) *toolMarketEnv {
 	return te
 }
 
-func (te *toolMarketEnv) args(market string) *config.CmdArgs {
-	return &config.CmdArgs{NoDefault: true, DataDir: te.DataDir, ConfigData: te.config, NetDisable: true, Market: market}
+// toolArgs is one invocation of a market tool: the process, the market label and the tool selections.
+type toolArgs struct {
+	Process
+	Market, Out string
+	Pairs, TFs  []string
+	Force       bool
+}
+
+func (te *toolMarketEnv) args(market string) *toolArgs {
+	return &toolArgs{Process: Process{Load: config.LoadOptions{NoDefault: true, DataDir: te.DataDir, ConfigData: te.config}, NetOff: true}, Market: market}
+}
+
+func (a *toolArgs) export() *errs.Error {
+	return RunExportKlines(a.Process, a.Market, dataio.ExportOptions{Out: a.Out, Pairs: a.Pairs, TimeFrames: a.TFs})
+}
+func (a *toolArgs) purge() *errs.Error {
+	return RunPurgeKlines(a.Process, a.Market, dataio.PurgeOptions{Pairs: a.Pairs, TimeFrames: a.TFs})
+}
+func (a *toolArgs) agg() *errs.Error {
+	return AggKlineBigs(a.Process, a.Market, dataio.AggOptions{Pairs: a.Pairs, TimeFrames: a.TFs})
+}
+func (a *toolArgs) adjExport() *errs.Error {
+	return RunExportAdjFactors(a.Process, a.Market, dataio.AdjExportOptions{Out: a.Out, Pairs: a.Pairs})
+}
+func (a *toolArgs) adjCalc() *errs.Error {
+	return RunKlineAdjFactors(a.Process, a.Market, series.AdjFactorOptions{OutPath: a.Out})
+}
+func (a *toolArgs) correct() *errs.Error {
+	return RunKlineCorrect(a.Process, a.Market, series.KlineSyncOptions{Pairs: a.Pairs, Force: a.Force})
+}
+func (a *toolArgs) repair() *errs.Error {
+	return RunRepairKlineRanges(a.Process, a.Market, a.TFs)
+}
+func (a *toolArgs) verify() *errs.Error {
+	return RunVerifyData(a.Process, a.Market, archive.VerifyOptions{Pairs: a.Pairs})
 }
 
 // count polls until the stored bars of an instrument/timeframe number want (WAL tables are write-then-read-async;
@@ -133,7 +168,7 @@ func (te *toolMarketEnv) waitGone(ins *orm.Instrument, tf string) {
 	defer release()
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		start, stop := series.On(q).GetKlineRange(ins.ID, tf)
+		start, stop := series.On(q).GetKlineRange(context.Background(), ins.ID, tf)
 		if start == 0 && stop == 0 {
 			return
 		}
@@ -169,24 +204,24 @@ func TestKlineToolsActOnTheSelectedMarketRealDB(t *testing.T) {
 
 			// several markets and no --market: a typed error, nothing is touched
 			out := t.TempDir()
-			mkArgs := func(market string) *config.CmdArgs {
+			mkArgs := func(market string) *toolArgs {
 				a := te.args(market)
-				a.OutPath, a.Pairs, a.TimeFrames = out, []string{sym}, []string{"1m"}
+				a.Out, a.Pairs, a.TFs = out, []string{sym}, []string{"1m"}
 				return a
 			}
-			toolMarketTyped(t, "export", runExportData(mkArgs("")))
-			toolMarketTyped(t, "purge", runPurgeData(mkArgs("")))
-			toolMarketTyped(t, "agg", aggKlineBigs(mkArgs("")))
-			toolMarketTyped(t, "adj-export", runExportAdjFactors(mkArgs("")))
-			toolMarketTyped(t, "adj-calc", runKlineAdjFactors(mkArgs("")))
+			toolMarketTyped(t, "export", mkArgs("").export())
+			toolMarketTyped(t, "purge", mkArgs("").purge())
+			toolMarketTyped(t, "agg", mkArgs("").agg())
+			toolMarketTyped(t, "adj-export", mkArgs("").adjExport())
+			toolMarketTyped(t, "adj-calc", mkArgs("").adjCalc())
 			forced := mkArgs("")
 			forced.Force = true
-			toolMarketTyped(t, "correct", runKlineCorrect(forced))
-			toolMarketTyped(t, "repair-ranges", runExplicitRepairKlineRanges(mkArgs("")))
-			toolMarketTyped(t, "verify", runExplicitVerifyData(mkArgs("")))
+			toolMarketTyped(t, "correct", forced.correct())
+			toolMarketTyped(t, "repair-ranges", mkArgs("").repair())
+			toolMarketTyped(t, "verify", mkArgs("").verify())
 			te.settled(te.insA, "1m", toolMarketBars)
 			te.settled(te.insB, "1m", toolMarketBars)
-			if err := runExportData(mkArgs("c")); err == nil || err.Code != errs.CodeParamInvalid {
+			if err := mkArgs("c").export(); err == nil || err.Code != errs.CodeParamInvalid {
 				t.Fatalf("unknown market = %v, want a param error", err)
 			}
 
@@ -197,8 +232,8 @@ func TestKlineToolsActOnTheSelectedMarketRealDB(t *testing.T) {
 			}{{"a", 100}, {"b", 200}} {
 				dir := filepath.Join(out, c.market)
 				a := mkArgs(c.market)
-				a.OutPath = dir
-				if err := runExportData(a); err != nil {
+				a.Out = dir
+				if err := a.export(); err != nil {
 					t.Fatalf("export market %s: %v", c.market, err)
 				}
 				rows := readToolCSV(t, filepath.Join(dir, strings.ReplaceAll(sym, "/", "_")+"_1m.zip"))
@@ -214,19 +249,19 @@ func TestKlineToolsActOnTheSelectedMarketRealDB(t *testing.T) {
 			}
 			// export without pairs: the market's whole instrument list, not the other market's same symbol
 			all := mkArgs("b")
-			all.Pairs, all.OutPath = nil, filepath.Join(out, "all_b")
-			if err := runExportData(all); err != nil {
+			all.Pairs, all.Out = nil, filepath.Join(out, "all_b")
+			if err := all.export(); err != nil {
 				t.Fatalf("export all of market b: %v", err)
 			}
-			rows := readToolCSV(t, filepath.Join(all.OutPath, strings.ReplaceAll(sym, "/", "_")+"_1m.zip"))
+			rows := readToolCSV(t, filepath.Join(all.Out, strings.ReplaceAll(sym, "/", "_")+"_1m.zip"))
 			if len(rows) != toolMarketBars || !strings.HasPrefix(rows[0][1], "20") {
 				t.Fatalf("export all of market b = %d rows %v", len(rows), rows[0])
 			}
 
 			// agg: only market a's instrument gets the coarser bars
 			agg := mkArgs("a")
-			agg.TimeFrames = []string{"1m"}
-			if err := aggKlineBigs(agg); err != nil {
+			agg.TFs = []string{"1m"}
+			if err := agg.agg(); err != nil {
 				t.Fatalf("agg market a: %v", err)
 			}
 			te.waitCount(te.insA, "5m", toolMarketBars/5)
@@ -237,7 +272,7 @@ func TestKlineToolsActOnTheSelectedMarketRealDB(t *testing.T) {
 			// correct (timeframe synchronization): only market b's instrument is brought up to date
 			cor := mkArgs("b")
 			cor.Force = true
-			if err := runKlineCorrect(cor); err != nil {
+			if err := cor.correct(); err != nil {
 				t.Fatalf("correct market b: %v", err)
 			}
 			te.waitCount(te.insB, "5m", toolMarketBars/5)
@@ -245,9 +280,9 @@ func TestKlineToolsActOnTheSelectedMarketRealDB(t *testing.T) {
 
 			// purge: market a's rows go, market b's rows of the same symbol stay
 			purge := mkArgs("a")
-			purge.Pairs, purge.TimeFrames = nil, []string{"1m", "5m"}
+			purge.Pairs, purge.TFs = nil, []string{"1m", "5m"}
 			answerStdin(t, "y\n", func() {
-				if err := runPurgeData(purge); err != nil {
+				if err := purge.purge(); err != nil {
 					t.Fatalf("purge market a: %v", err)
 				}
 			})

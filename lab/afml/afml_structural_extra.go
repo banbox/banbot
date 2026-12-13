@@ -5,8 +5,11 @@ import (
 	"math"
 	"sort"
 
-	stat "github.com/banbox/banbot/factor/stat"
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
+
+	stat "github.com/banbox/banbot/factor/stat"
 )
 
 type RecursiveCUSUMResult struct {
@@ -26,11 +29,11 @@ func RecursiveResidualCUSUM(y []float64, x [][]float64, initial int) (RecursiveC
 	}
 	k := len(x[0])
 	for i, row := range x {
-		if len(row) != k || !afmlFinite(y[i]) {
+		if len(row) != k || !stats.IsFinite(y[i]) {
 			return r, errors.New("afml: invalid RLS CUSUM row")
 		}
 		for _, v := range row {
-			if !afmlFinite(v) {
+			if !stats.IsFinite(v) {
 				return r, errors.New("afml: nonfinite RLS design")
 			}
 		}
@@ -73,12 +76,12 @@ func RecursiveResidualCUSUM(y []float64, x [][]float64, initial int) (RecursiveC
 		for a := 0; a < k; a++ {
 			denom += row[a] * px[a]
 		}
-		if denom < 1 || !afmlFinite(denom) || !afmlFinite(prediction) {
+		if denom < 1 || !stats.IsFinite(denom) || !stats.IsFinite(prediction) {
 			return RecursiveCUSUMResult{}, errors.New("afml: invalid RLS leverage")
 		}
 		innovation := y[t] - prediction
 		w := innovation / math.Sqrt(denom)
-		if !afmlFinite(w) {
+		if !stats.IsFinite(w) {
 			return RecursiveCUSUMResult{}, errors.New("afml: RLS residual overflow")
 		}
 		r.Residuals[t] = w
@@ -94,14 +97,14 @@ func RecursiveResidualCUSUM(y []float64, x [][]float64, initial int) (RecursiveC
 		}
 	}
 	r.Scale = math.Sqrt(m2 / (n - 1))
-	if !afmlFinite(r.Scale) || r.Scale <= 0 {
+	if !stats.IsFinite(r.Scale) || r.Scale <= 0 {
 		return RecursiveCUSUMResult{}, errors.New("afml: undefined recursive residual scale")
 	}
 	sum := 0.
 	for t := initial; t < len(y); t++ {
 		sum += r.Residuals[t] / r.Scale
 		r.CUSUM[t] = sum
-		if !afmlFinite(sum) {
+		if !stats.IsFinite(sum) {
 			return RecursiveCUSUMResult{}, errors.New("afml: CUSUM overflow")
 		}
 	}
@@ -118,12 +121,12 @@ type LevelCUSUMResult struct {
 // b=4.6 is the cited Monte Carlo 5% constant, not a universal calibration.
 func LevelCUSUM(logValues []float64, minLag int, b float64) (LevelCUSUMResult, error) {
 	r := LevelCUSUMResult{Statistic: math.Inf(-1), Reference: -1}
-	if len(logValues) < 3 || minLag < 1 || minLag >= len(logValues) || !afmlFinite(b) || b <= 0 {
+	if len(logValues) < 3 || minLag < 1 || minLag >= len(logValues) || !stats.IsFinite(b) || b <= 0 {
 		return r, errors.New("afml: invalid level CUSUM")
 	}
 	sq := 0.
 	for i, v := range logValues {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return r, errors.New("afml: nonfinite CUSUM levels")
 		}
 		if i > 0 {
@@ -133,7 +136,7 @@ func LevelCUSUM(logValues []float64, minLag int, b float64) (LevelCUSUMResult, e
 	}
 	end := len(logValues) - 1
 	sigma := math.Sqrt(sq / float64(end))
-	if !afmlFinite(sigma) || sigma <= 0 {
+	if !stats.IsFinite(sigma) || sigma <= 0 {
 		return r, errors.New("afml: undefined CUSUM innovation scale")
 	}
 	for n := 0; n <= end-minLag; n++ {
@@ -154,7 +157,7 @@ func ChowDickeyFuller(values []float64, breakIndex int) (float64, error) {
 		return 0, errors.New("afml: invalid Chow break")
 	}
 	for _, v := range values {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return 0, errors.New("afml: nonfinite Chow input")
 		}
 	}
@@ -209,12 +212,12 @@ type RobustADFResult struct {
 // continuous distribution integrals, not tie/interpolation conventions.
 func RobustADF(statistics []float64, q, v float64) (RobustADFResult, error) {
 	r := RobustADFResult{}
-	if len(statistics) == 0 || !afmlFinite(q) || q < 0 || q > 1 || !afmlFinite(v) || v <= 0 || v > math.Min(q, 1-q) {
+	if len(statistics) == 0 || !stats.IsFinite(q) || q < 0 || q > 1 || !stats.IsFinite(v) || v <= 0 || v > math.Min(q, 1-q) {
 		return r, errors.New("afml: invalid robust ADF quantile/dispersion")
 	}
 	x := append([]float64(nil), statistics...)
 	for _, s := range x {
-		if !afmlFinite(s) {
+		if !stats.IsFinite(s) {
 			return r, errors.New("afml: invalid ADF population")
 		}
 	}
@@ -243,7 +246,7 @@ func RobustADF(statistics []float64, q, v float64) (RobustADFResult, error) {
 	r.TailCount = int(n)
 	r.TailMean = mean
 	r.TailStd = math.Sqrt(m2 / n)
-	if !afmlFinite(r.QuantileDispersion) || !afmlFinite(r.TailMean) || !afmlFinite(r.TailStd) {
+	if !stats.IsFinite(r.QuantileDispersion) || !stats.IsFinite(r.TailMean) || !stats.IsFinite(r.TailStd) {
 		return RobustADFResult{}, errors.New("afml: robust ADF overflow")
 	}
 	return r, nil
@@ -262,13 +265,13 @@ type MartingaleTrendResult struct {
 // is applied to each window before taking its supremum. Criticals are external.
 func SupMartingaleTrend(values []float64, minLength int, model string, phi float64, maxFits int) (MartingaleTrendResult, error) {
 	r := MartingaleTrendResult{Statistic: math.Inf(-1), BestStart: -1}
-	if minLength < 4 || len(values) < minLength || !afmlFinite(phi) || phi < 0 || phi > 1 || maxFits < len(values)-minLength+1 || (model != "poly1" && model != "poly2" && model != "exp" && model != "power") {
+	if minLength < 4 || len(values) < minLength || !stats.IsFinite(phi) || phi < 0 || phi > 1 || maxFits < len(values)-minLength+1 || (model != "poly1" && model != "poly2" && model != "exp" && model != "power") {
 		return r, errors.New("afml: invalid martingale trend specification/budget")
 	}
 	y := make([]float64, len(values))
 	x := make([][]float64, len(values))
 	for i, v := range values {
-		if !afmlFinite(v) || (model != "poly1" && v <= 0) {
+		if !stats.IsFinite(v) || (model != "poly1" && v <= 0) {
 			return r, errors.New("afml: invalid martingale level")
 		}
 		t := float64(i + 1)
@@ -291,7 +294,7 @@ func SupMartingaleTrend(values []float64, minLength int, model string, phi float
 			return MartingaleTrendResult{}, err
 		}
 		score := math.Abs(stat) / math.Pow(float64(len(values)-start), phi)
-		if !afmlFinite(score) {
+		if !stats.IsFinite(score) {
 			return MartingaleTrendResult{}, errors.New("afml: martingale statistic overflow")
 		}
 		r.Statistics = append(r.Statistics, score)

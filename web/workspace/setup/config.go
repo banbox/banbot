@@ -513,7 +513,7 @@ type Deps struct {
 	// ConfigPaths are the --config override files, layered over the two files.
 	ConfigPaths []string
 	// Args carries the --config-data and --tz overrides; nil when none was given.
-	Args *config.CmdArgs
+	Args *config.LoadOptions
 	// SetupOnly marks a server started without a usable configuration.
 	SetupOnly bool
 	// Storage is the running database; nil when none is open (setup-only servers).

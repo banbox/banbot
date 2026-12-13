@@ -154,7 +154,7 @@ func SnapshotConfig(raw, dataDir string) (*config.Config, error) {
 	if len(raw) == 0 || len(raw) > report.SnapshotLimit {
 		return nil, fmt.Errorf("invalid source snapshot size")
 	}
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, ConfigData: raw, DataDir: dataDir}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, ConfigData: raw, DataDir: dataDir}, false)
 	if err != nil {
 		return nil, err
 	}

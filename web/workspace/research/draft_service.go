@@ -116,7 +116,7 @@ func (d DataDraftDeps) DataDraft(args DataDraftArgs) (DraftOut, error) {
 		return DraftOut{}, badDraft("could not read data draft configuration")
 	}
 	defer os.RemoveAll(dir)
-	spec, specErr := config.LoadSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: d.DataDir}, false)
+	spec, specErr := config.LoadSpec(&config.LoadOptions{Configs: paths, NoDefault: true, DataDir: d.DataDir}, false)
 	if specErr != nil {
 		return DraftOut{}, badDraft("invalid data draft configuration")
 	}

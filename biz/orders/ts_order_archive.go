@@ -22,7 +22,7 @@ func EnsureTimeSeriesOrderTask(deps *biz.RuntimeDeps) {
 	if deps.Config != nil && deps.Config.View() != nil && deps.Config.View().Name != "" {
 		name = deps.Config.View().Name
 	}
-	if err := ormo.InitLiveTasksWithState(deps.Orders, []string{deps.DefaultAccount}, name, deps.Core.IsReal()); err != nil {
+	if err := ormo.InitLiveTasksWithState(deps.Context(), deps.Orders, []string{deps.DefaultAccount}, name, deps.Core.IsReal()); err != nil {
 		deps.Logger().Warn("order history disabled: trades database task unavailable", zap.String("account", deps.DefaultAccount), zap.Error(err))
 	}
 }
@@ -69,7 +69,7 @@ func (a *orderArchiver) archive(deps *biz.RuntimeDeps, od *ormo.InOutOrder, key 
 	if notional := view.Enter.Average * view.Enter.Filled; notional > 0 && view.ProfitRate == 0 {
 		view.ProfitRate = view.Profit / notional
 	}
-	if _, err := deps.Orders.ArchiveOrder(view, key); err != nil {
+	if _, err := deps.Orders.ArchiveOrder(deps.Context(), view, key); err != nil {
 		a.retryAfter = time.Now().Add(30 * time.Second)
 		deps.Logger().Warn("archive closed order failed; will retry", zap.String("key", key), zap.Error(err))
 		return false

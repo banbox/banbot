@@ -17,6 +17,8 @@ import (
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -26,7 +28,7 @@ import (
 
 func storedCatalog(t *testing.T, quest bool, markets *exgmarket.Markets) *ormCatalog.Catalog {
 	t.Helper()
-	catalog := ormCatalog.NewMemCatalogForTest(t, quest)
+	catalog := catalogtest.NewMemCatalogForTest(t, quest)
 	catalog.BindMarkets(markets)
 	if _, err := catalog.SyncMarkets(context.Background(), markets, ormCatalog.MarketSyncOptions{NowMS: 1000}); err != nil {
 		t.Fatal(err)
@@ -92,13 +94,13 @@ func eachMaster(t *testing.T, run func(t *testing.T, quest bool)) {
 // result is joined in market label order.
 func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 	eachMaster(t, func(t *testing.T, quest bool) {
-		binance := orm.NewMarketVenueForTest("binance", banexg.MarketLinear,
-			orm.CryptoPerpMarketForTest("BTC/USDT:USDT", "BTC", "USDT"), orm.CryptoPerpMarketForTest("ETH/USDT:USDT", "ETH", "USDT"),
-			orm.CryptoSpotMarketForTest("BTC/USDT", "BTC", "USDT"))
+		binance := ormtest.NewMarketVenueForTest("binance", banexg.MarketLinear,
+			ormtest.CryptoPerpMarketForTest("BTC/USDT:USDT", "BTC", "USDT"), ormtest.CryptoPerpMarketForTest("ETH/USDT:USDT", "ETH", "USDT"),
+			ormtest.CryptoSpotMarketForTest("BTC/USDT", "BTC", "USDT"))
 		// the vendor lists a share under a code that is a base currency of the crypto market
-		feed := orm.NewMarketVenueForTest("feed", "", orm.StockMarketForTest("AAPL", "XNAS", 0.0001, "America/New_York"),
-			orm.StockMarketForTest("NVDA", "XNAS", 0.0001, "America/New_York"), orm.StockMarketForTest("BTC", "XNAS", 0.0001, "America/New_York"))
-		broker := orm.NewMarketVenueForTest("brk", "", orm.StockMarketForTest("AAPL", "XNAS", 0.01, ""), orm.StockMarketForTest("NVDA", "XNAS", 0.01, ""))
+		feed := ormtest.NewMarketVenueForTest("feed", "", ormtest.StockMarketForTest("AAPL", "XNAS", 0.0001, "America/New_York"),
+			ormtest.StockMarketForTest("NVDA", "XNAS", 0.0001, "America/New_York"), ormtest.StockMarketForTest("BTC", "XNAS", 0.0001, "America/New_York"))
+		broker := ormtest.NewMarketVenueForTest("brk", "", ormtest.StockMarketForTest("AAPL", "XNAS", 0.01, ""), ormtest.StockMarketForTest("NVDA", "XNAS", 0.01, ""))
 		markets := &exgmarket.Markets{}
 		crypto := markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, binance, binance)
 		stocks := markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, broker)
@@ -233,8 +235,8 @@ func TestRefreshPairListSelectsStaticPairsPerMarket(t *testing.T) {
 // venue's facts back over the broker's.
 func TestRefreshPairListKeepsTheBrokersFacts(t *testing.T) {
 	eachMaster(t, func(t *testing.T, quest bool) {
-		feed := orm.NewMarketVenueForTest("feed", "", orm.StockMarketForTest("AAPL", "XNAS", 0.0001, "America/New_York"))
-		broker := orm.NewMarketVenueForTest("brk", "", orm.StockMarketForTest("AAPL", "XNAS", 0.01, ""))
+		feed := ormtest.NewMarketVenueForTest("feed", "", ormtest.StockMarketForTest("AAPL", "XNAS", 0.0001, "America/New_York"))
+		broker := ormtest.NewMarketVenueForTest("brk", "", ormtest.StockMarketForTest("AAPL", "XNAS", 0.01, ""))
 		markets := &exgmarket.Markets{}
 		markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock"}, feed, broker)
 		catalog := storedCatalog(t, quest, markets)
@@ -274,11 +276,11 @@ func TestRefreshPairListProducesPerMarketAndKeepsSharedSymbolsApart(t *testing.T
 			BaseCurrency: "USDT",
 			PairFilters:  []*config.CommonPairFilter{{Name: "orm-test-venue-producer"}},
 		}
-		binance := orm.NewMarketVenueForTest("binance", banexg.MarketSpot,
-			orm.CryptoSpotMarketForTest("BTC/USDT", "BTC", "USDT"), orm.CryptoSpotMarketForTest("ETH/USDT", "ETH", "USDT"),
-			orm.CryptoSpotMarketForTest("BTC/USDC", "BTC", "USDC"))
-		okx := orm.NewMarketVenueForTest("okx", banexg.MarketSpot,
-			orm.CryptoSpotMarketForTest("SOL/USDT", "SOL", "USDT"), orm.CryptoSpotMarketForTest("XRP/BTC", "XRP", "BTC"))
+		binance := ormtest.NewMarketVenueForTest("binance", banexg.MarketSpot,
+			ormtest.CryptoSpotMarketForTest("BTC/USDT", "BTC", "USDT"), ormtest.CryptoSpotMarketForTest("ETH/USDT", "ETH", "USDT"),
+			ormtest.CryptoSpotMarketForTest("BTC/USDC", "BTC", "USDC"))
+		okx := ormtest.NewMarketVenueForTest("okx", banexg.MarketSpot,
+			ormtest.CryptoSpotMarketForTest("SOL/USDT", "SOL", "USDT"), ormtest.CryptoSpotMarketForTest("XRP/BTC", "XRP", "BTC"))
 
 		// two venues: each market's pairs come from its own venue
 		markets := &exgmarket.Markets{}
@@ -326,7 +328,7 @@ func TestRefreshPairListProducesPerMarketAndKeepsSharedSymbolsApart(t *testing.T
 		}
 
 		// the same symbol listed by two different venues is two instruments, both selected
-		second := orm.NewMarketVenueForTest("okx", banexg.MarketSpot, orm.CryptoSpotMarketForTest("BTC/USDT", "BTC", "USDT"))
+		second := ormtest.NewMarketVenueForTest("okx", banexg.MarketSpot, ormtest.CryptoSpotMarketForTest("BTC/USDT", "BTC", "USDT"))
 		cross := &exgmarket.Markets{}
 		cross.AddMarket(&exgmarket.MarketCtx{Label: "a_binance", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, binance, binance)
 		cross.AddMarket(&exgmarket.MarketCtx{Label: "b_okx", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, second, second)

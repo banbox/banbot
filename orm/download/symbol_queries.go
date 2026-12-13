@@ -1,6 +1,8 @@
 package download
 
 import (
+	"context"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -10,7 +12,7 @@ import (
 
 // EnsureListDates keeps listing-date discovery on the state bound to this
 // adapter, with the K-line runtime options bound to the query handle.
-func EnsureListDates(q *catalog.CatalogQueries, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument) *errs.Error {
+func EnsureListDates(ctx context.Context, q *catalog.CatalogQueries, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument) *errs.Error {
 	if q == nil {
 		return errs.NewMsg(core.ErrBadConfig, "symbol query is required")
 	}
@@ -22,5 +24,5 @@ func EnsureListDates(q *catalog.CatalogQueries, exchange banexg.BanExchange, exs
 	if err != nil {
 		return err
 	}
-	return EnsureListDatesWithStateAndOptions(q.Queries, state, exchange, exsMap, exsList, options)
+	return EnsureListDatesWithStateAndOptions(ctx, q.Queries, state, exchange, exsMap, exsList, options)
 }

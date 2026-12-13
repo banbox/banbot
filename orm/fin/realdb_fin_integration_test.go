@@ -13,28 +13,31 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
 func TestRealDBQuestFundamentals(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBFundamentals(t, storage)
 }
 
 func TestRealDBTimescaleFundamentals(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBFundamentals(t, storage)
 }
 
 func TestRealDBQuestFinAsOfRandomized(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBFinAsOfRandomized(t, storage)
 }
 
 func TestRealDBTimescaleFinAsOfRandomized(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBFinAsOfRandomized(t, storage)
 }
 
@@ -45,14 +48,14 @@ type finFakeVenue struct {
 	banexg.BanExchange
 	info    *banexg.ExgInfo
 	reports map[string][]*banexg.FinReport // statement -> every version, any order
-	calls   []orm.FinFakeCall
+	calls   []ormtest.FinFakeCall
 	fail    *errs.Error
 }
 
 func (v *finFakeVenue) Info() *banexg.ExgInfo { return v.info }
 
 func (v *finFakeVenue) FetchFinReports(symbol, statement, period string, since int64, limit int, params map[string]interface{}) ([]*banexg.FinReport, *errs.Error) {
-	v.calls = append(v.calls, orm.FinFakeCall{Statement: statement, Period: period, Since: since})
+	v.calls = append(v.calls, ormtest.FinFakeCall{Statement: statement, Period: period, Since: since})
 	if v.fail != nil {
 		return nil, v.fail
 	}
@@ -114,8 +117,8 @@ func realDBFundamentals(t *testing.T, storage *ormStorage.Storage) {
 	quest := storage.IsQuestDB()
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	sid := int32(1_200_000_000 + rng.Intn(800_000_000))
-	run := orm.RealDBRunID()
-	catalog, q, release := ormCatalog.RealDBFinQueries(t, storage, orm.FinTestMS(2024, 6, 1))
+	run := ormtest.RealDBRunID()
+	catalog, q, release := catalogtest.RealDBFinQueries(t, storage, ormtest.FinTestMS(2024, 6, 1))
 	defer release()
 	ins := &orm.Instrument{ID: sid, Scope: "XP8" + run, Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: "P8" + run + ".SH", Base: "P8", Quote: "CNY"}
 	catalog.Cache(ins)
@@ -123,7 +126,7 @@ func realDBFundamentals(t *testing.T, storage *ormStorage.Storage) {
 
 	// ---- schema ----
 	for _, statement := range FinStatements() {
-		cols := ormStorage.RealDBTableColumns(t, ctx, q, FinTable(statement))
+		cols := storagetest.RealDBTableColumns(t, ctx, q, FinTable(statement))
 		for _, name := range append([]string{"sid", "ts", "end_ms", "period_end", "period", "currency", "extra"}, FinStdFields(statement)...) {
 			if !cols[name] {
 				t.Fatalf("%s lacks column %s: %v", FinTable(statement), name, cols)
@@ -131,7 +134,7 @@ func realDBFundamentals(t *testing.T, storage *ormStorage.Storage) {
 		}
 	}
 	if quest {
-		tables := ormStorage.RealDBQuestTables(t, storage)
+		tables := storagetest.RealDBQuestTables(t, storage)
 		for _, statement := range FinStatements() {
 			if state, ok := tables[FinTable(statement)]; !ok || !state[0] || !state[1] {
 				t.Fatalf("%s: exists=%v wal/dedup=%v, want a WAL table with DEDUP UPSERT KEYS", FinTable(statement), ok, state)
@@ -145,8 +148,8 @@ func realDBFundamentals(t *testing.T, storage *ormStorage.Storage) {
 	}
 
 	// ---- storage round trip: standard columns and long-tail fields, append-only versions ----
-	q1, q2 := orm.FinQuarterEnd(2020, 1), orm.FinQuarterEnd(2020, 2)
-	pub1, pub2 := orm.FinTestMS(2020, 4, 28), orm.FinTestMS(2020, 8, 27)
+	q1, q2 := ormtest.FinQuarterEnd(2020, 1), ormtest.FinQuarterEnd(2020, 2)
+	pub1, pub2 := ormtest.FinTestMS(2020, 4, 28), ormtest.FinTestMS(2020, 8, 27)
 	orig := []*FinRow{
 		{PubMS: pub1, PeriodEnd: q1, Period: FinPeriodQuarter, Currency: "CNY",
 			Items: map[string]float64{banexg.FinTotalAssets: 1.5e9, banexg.FinCash: 2.25e8, "oth_assets": 12345.5, "Weird Name": -3}},
@@ -155,7 +158,7 @@ func realDBFundamentals(t *testing.T, storage *ormStorage.Storage) {
 		// published at the same instant as the second quarter: another period of the same key prefix
 		{PubMS: pub2, PeriodEnd: q1, Period: FinPeriodAnnual, Currency: "CNY", Items: map[string]float64{banexg.FinTotalAssets: 1.4e9}},
 	}
-	now := orm.FinTestMS(2020, 9, 1)
+	now := ormtest.FinTestMS(2020, 9, 1)
 	res, err := On(q).SaveFinReports(ctx, FinBalance, sid, orig, now)
 	if err != nil || res.Written != 3 || res.Unchanged != 0 || res.LastPubMS != pub2 {
 		t.Fatalf("first save: %+v err=%v", res, err)
@@ -183,25 +186,25 @@ func realDBFundamentals(t *testing.T, storage *ormStorage.Storage) {
 		t.Fatalf("repeated save: %+v err=%v", res, err)
 	}
 	// a dated restatement is a new row; the original stays
-	restatePub := orm.FinTestMS(2021, 3, 15)
+	restatePub := ormtest.FinTestMS(2021, 3, 15)
 	restated := &FinRow{PubMS: restatePub, PeriodEnd: q1, Period: FinPeriodQuarter, Currency: "CNY",
 		Items: map[string]float64{banexg.FinTotalAssets: 1.45e9, banexg.FinCash: 2.25e8, "oth_assets": 12345.5, "Weird Name": -3}}
-	if res, err = On(q).SaveFinReports(ctx, FinBalance, sid, []*FinRow{restated}, orm.FinTestMS(2021, 3, 16)); err != nil || res.Written != 1 || res.Restated != 0 {
+	if res, err = On(q).SaveFinReports(ctx, FinBalance, sid, []*FinRow{restated}, ormtest.FinTestMS(2021, 3, 16)); err != nil || res.Written != 1 || res.Restated != 0 {
 		t.Fatalf("dated restatement: %+v err=%v", res, err)
 	}
 	// the same figures announced again later are not a new version
 	again := *restated
-	again.PubMS = orm.FinTestMS(2021, 6, 1)
-	if res, err = On(q).SaveFinReports(ctx, FinBalance, sid, []*FinRow{&again}, orm.FinTestMS(2021, 6, 2)); err != nil || res.Written != 0 || res.Unchanged != 1 {
+	again.PubMS = ormtest.FinTestMS(2021, 6, 1)
+	if res, err = On(q).SaveFinReports(ctx, FinBalance, sid, []*FinRow{&again}, ormtest.FinTestMS(2021, 6, 2)); err != nil || res.Written != 0 || res.Unchanged != 1 {
 		t.Fatalf("re-announcement: %+v err=%v", res, err)
 	}
 	// a source that changes figures under an already stored publication time: stored as published "now"
-	silentNow := orm.FinTestMS(2021, 9, 9)
+	silentNow := ormtest.FinTestMS(2021, 9, 9)
 	silent := &FinRow{PubMS: pub2, PeriodEnd: q2, Period: FinPeriodQuarter, Currency: "CNY", Items: map[string]float64{banexg.FinTotalAssets: 1.66e9, "oth_assets": 777}}
 	if res, err = On(q).SaveFinReports(ctx, FinBalance, sid, []*FinRow{silent}, silentNow); err != nil || res.Written != 1 || res.Restated != 1 || res.LastPubMS != silentNow {
 		t.Fatalf("undated restatement: %+v err=%v", res, err)
 	}
-	if res, err = On(q).SaveFinReports(ctx, FinBalance, sid, []*FinRow{silent}, silentNow+orm.FinTestDay); err != nil || res.Written != 0 || res.Unchanged != 1 {
+	if res, err = On(q).SaveFinReports(ctx, FinBalance, sid, []*FinRow{silent}, silentNow+ormtest.FinTestDay); err != nil || res.Written != 0 || res.Unchanged != 1 {
 		t.Fatalf("undated restatement saved twice: %+v err=%v", res, err)
 	}
 	// invalid rows are counted, not stored
@@ -240,7 +243,7 @@ func realDBFundamentals(t *testing.T, storage *ormStorage.Storage) {
 		}
 		for _, c := range cases {
 			m := asOf(mode, FinPeriodQuarter, c.at, banexg.FinTotalAssets, "oth_assets")
-			if !orm.FinSameValue(m.At(0, 0, 1), c.assets) || m.PeriodEnd[1] != c.end || m.PubMS[1] != c.pub {
+			if !ormtest.FinSameValue(m.At(0, 0, 1), c.assets) || m.PeriodEnd[1] != c.end || m.PubMS[1] != c.pub {
 				t.Fatalf("mode %d at %d: assets=%v end=%d pub=%d, want %+v", mode, c.at, m.At(0, 0, 1), m.PeriodEnd[1], m.PubMS[1], c)
 			}
 			if !math.IsNaN(m.At(0, 0, 0)) || m.PubMS[0] != 0 {
@@ -293,10 +296,10 @@ func realDBFundamentals(t *testing.T, storage *ormStorage.Storage) {
 	if err != nil || fpAll.Rows < 5 || fpAll.LastPubMS < silentNow {
 		t.Fatalf("fingerprint %+v err=%v", fpAll, err)
 	}
-	if sids, err := On(q).FinPublishedBetween(ctx, FinBalance, silentNow, silentNow+1); err != nil || !orm.ContainsSid(sids, sid) {
+	if sids, err := On(q).FinPublishedBetween(ctx, FinBalance, silentNow, silentNow+1); err != nil || !ormtest.ContainsSid(sids, sid) {
 		t.Fatalf("published between: %v err=%v", sids, err)
 	}
-	if sids, err := On(q).FinPublishedBetween(ctx, FinBalance, silentNow+1, silentNow+2); err != nil || orm.ContainsSid(sids, sid) {
+	if sids, err := On(q).FinPublishedBetween(ctx, FinBalance, silentNow+1, silentNow+2); err != nil || ormtest.ContainsSid(sids, sid) {
 		t.Fatalf("nothing was published after the last version: %v err=%v", sids, err)
 	}
 
@@ -323,14 +326,14 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 	// following first quarter.
 	cumRevenue := map[int64]float64{}
 	addReport := func(year, quarter int) *banexg.FinReport {
-		end := orm.FinQuarterEnd(year, quarter)
+		end := ormtest.FinQuarterEnd(year, quarter)
 		period, lag := FinPeriodQuarter, int64(30)
 		if quarter == 4 {
 			period, lag = FinPeriodAnnual, 125
 		}
 		revenue := float64(quarter) * float64(100+10*(year-2021)) // YTD: Q1 = x, H1 = 2x, ...
 		cumRevenue[end] = revenue
-		rep := &banexg.FinReport{Symbol: ins.Symbol, Statement: FinIncome, Period: period, EndTime: end, PubTime: end + lag*orm.FinTestDay, Currency: "CNY",
+		rep := &banexg.FinReport{Symbol: ins.Symbol, Statement: FinIncome, Period: period, EndTime: end, PubTime: end + lag*ormtest.FinTestDay, Currency: "CNY",
 			Items: map[string]float64{banexg.FinRevenue: revenue, banexg.FinNetIncome: revenue / 10, "oth_income": float64(year*10 + quarter)}}
 		venue.reports[FinIncome] = append(venue.reports[FinIncome], rep)
 		return rep
@@ -341,18 +344,18 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 		}
 	}
 	q1y3 := addReport(2023, 1)
-	fy2022Pub := orm.FinQuarterEnd(2022, 4) + 125*orm.FinTestDay
+	fy2022Pub := ormtest.FinQuarterEnd(2022, 4) + 125*ormtest.FinTestDay
 	if fy2022Pub <= q1y3.PubTime {
 		t.Fatal("the test needs the fiscal year published after the next first quarter")
 	}
 	// valuation snapshots, public in the evening of their day
 	for d := 0; d < 5; d++ {
-		day := orm.FinTestMS(2023, 5, 8) + int64(d)*orm.FinTestDay
+		day := ormtest.FinTestMS(2023, 5, 8) + int64(d)*ormtest.FinTestDay
 		venue.reports[FinValuation] = append(venue.reports[FinValuation], &banexg.FinReport{Symbol: ins.Symbol, Statement: FinValuation,
 			EndTime: day, PubTime: day + 17*3600000, Currency: "CNY", Items: map[string]float64{banexg.FinPETTM: 20 + float64(d), "dv_ratio": 1.5}})
 	}
 
-	now1 := orm.FinTestMS(2023, 5, 20)
+	now1 := ormtest.FinTestMS(2023, 5, 20)
 	opts := FinSyncOptions{NowMS: now1, Statements: []string{FinIncome, FinBalance, FinValuation}}
 	res, err := SyncFinReports(ctx, q, venue, ins, opts)
 	if err != nil {
@@ -388,8 +391,8 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 	}
 	// TTM pub-time rule: the TTM ending with Q1 2023 needs the 2022 fiscal-year report, which is published
 	// later than Q1 2023 itself. It is visible only from the later of the two.
-	ttmQ1 := income[FinKey{orm.FinQuarterEnd(2023, 1), FinPeriodTTM}][0]
-	wantTTM := cumRevenue[orm.FinQuarterEnd(2023, 1)] + cumRevenue[orm.FinQuarterEnd(2022, 4)] - cumRevenue[orm.FinQuarterEnd(2022, 1)]
+	ttmQ1 := income[FinKey{ormtest.FinQuarterEnd(2023, 1), FinPeriodTTM}][0]
+	wantTTM := cumRevenue[ormtest.FinQuarterEnd(2023, 1)] + cumRevenue[ormtest.FinQuarterEnd(2022, 4)] - cumRevenue[ormtest.FinQuarterEnd(2022, 1)]
 	if ttmQ1.PubMS != fy2022Pub || ttmQ1.Items[banexg.FinRevenue] != wantTTM {
 		t.Fatalf("ttm of Q1 2023: pub=%d (want %d) revenue=%v (want %v)", ttmQ1.PubMS, fy2022Pub, ttmQ1.Items[banexg.FinRevenue], wantTTM)
 	}
@@ -400,10 +403,10 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 		}
 		return m.PeriodEnd[0], m.At(0, 0, 0)
 	}
-	if end, _ := ttmView(q1y3.PubTime); end != orm.FinQuarterEnd(2022, 3) {
+	if end, _ := ttmView(q1y3.PubTime); end != ormtest.FinQuarterEnd(2022, 3) {
 		t.Fatalf("when Q1 2023 is published its TTM is not complete yet: current ttm period end = %d", end)
 	}
-	if end, v := ttmView(fy2022Pub); end != orm.FinQuarterEnd(2023, 1) || v != wantTTM {
+	if end, v := ttmView(fy2022Pub); end != ormtest.FinQuarterEnd(2023, 1) || v != wantTTM {
 		t.Fatalf("ttm at the fiscal-year publication: end=%d value=%v", end, v)
 	}
 	// the report view right after Q1 2023: the fiscal year 2022 is not public yet
@@ -412,11 +415,11 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.PeriodEnd[0] != orm.FinQuarterEnd(2023, 1) || rep.At(1, 0, 0) != 20231 || rep.At(2, 0, 0) != cumRevenue[orm.FinQuarterEnd(2022, 1)] || rep.PeriodEnd[1] != orm.FinQuarterEnd(2023, 1) {
+	if rep.PeriodEnd[0] != ormtest.FinQuarterEnd(2023, 1) || rep.At(1, 0, 0) != 20231 || rep.At(2, 0, 0) != cumRevenue[ormtest.FinQuarterEnd(2022, 1)] || rep.PeriodEnd[1] != ormtest.FinQuarterEnd(2023, 1) {
 		t.Fatalf("report view: ends=%v oth=%v yoy=%v", rep.PeriodEnd, rep.At(1, 0, 0), rep.At(2, 0, 0))
 	}
 	val, err := On(q).FinAsOf(ctx, FinAsOfQuery{Statement: FinValuation, Sids: []int32{sid}, Fields: []string{banexg.FinPETTM, "dv_ratio"},
-		Times: []int64{orm.FinTestMS(2023, 5, 9) + 16*3600000, orm.FinTestMS(2023, 5, 9) + 17*3600000}, Mode: FinAsOfSQL})
+		Times: []int64{ormtest.FinTestMS(2023, 5, 9) + 16*3600000, ormtest.FinTestMS(2023, 5, 9) + 17*3600000}, Mode: FinAsOfSQL})
 	if err != nil || val.At(0, 0, 0) != 20 || val.At(0, 1, 0) != 21 || val.At(1, 1, 0) != 1.5 {
 		t.Fatalf("valuation as-of: %v err=%v", val, err)
 	}
@@ -447,10 +450,10 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 	restate := &banexg.FinReport{Symbol: ins.Symbol, Statement: FinIncome, Period: FinPeriodQuarter, EndTime: q1y3.EndTime, PubTime: h1.PubTime,
 		Currency: "CNY", Items: map[string]float64{banexg.FinRevenue: 125, banexg.FinNetIncome: 12.5, "oth_income": 20231}}
 	venue.reports[FinIncome] = append(venue.reports[FinIncome], restate)
-	newDay := orm.FinTestMS(2023, 8, 1)
+	newDay := ormtest.FinTestMS(2023, 8, 1)
 	venue.reports[FinValuation] = append(venue.reports[FinValuation], &banexg.FinReport{Symbol: ins.Symbol, Statement: FinValuation,
 		EndTime: newDay, PubTime: newDay + 17*3600000, Currency: "CNY", Items: map[string]float64{banexg.FinPETTM: 30}})
-	now2 := orm.FinTestMS(2023, 8, 5)
+	now2 := ormtest.FinTestMS(2023, 8, 5)
 	opts.NowMS = now2
 	if res, err = SyncFinReports(ctx, q, venue, ins, opts); err != nil {
 		t.Fatalf("incremental sync: %v", err)
@@ -476,7 +479,7 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 	if got := income[FinKey{q1y3.EndTime, FinPeriodTTM}]; len(got) != 2 || got[0].PubMS != fy2022Pub || got[1].PubMS != h1.PubTime {
 		t.Fatalf("ttm versions of the restated quarter = %+v", got)
 	}
-	if end, v := ttmView(h1.PubTime - 1); end != orm.FinQuarterEnd(2023, 1) || v != wantTTM {
+	if end, v := ttmView(h1.PubTime - 1); end != ormtest.FinQuarterEnd(2023, 1) || v != wantTTM {
 		t.Fatalf("before the restatement the old ttm is the known one: end=%d v=%v", end, v)
 	}
 	if cov, err = On(q).GetFinCoverage(ctx, FinIncome, FinPeriodQuarter, source, sid); err != nil || cov.ThroughMS != now2 {
@@ -485,7 +488,7 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 
 	// a source that silently changes a published figure: stored as published at the sync time
 	h1.Items[banexg.FinNetIncome] = 99
-	now3 := orm.FinTestMS(2023, 8, 20)
+	now3 := ormtest.FinTestMS(2023, 8, 20)
 	opts.NowMS, opts.Statements = now3, []string{FinIncome}
 	if res, err = SyncFinReports(ctx, q, venue, ins, opts); err != nil || res.Restated == 0 || res.Written != res.Restated {
 		t.Fatalf("silent restatement sync: %+v err=%v", res, err)
@@ -497,7 +500,7 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 
 	// a failing source leaves the watermark where it was
 	venue.fail = errs.NewMsg(errs.CodeNetFail, "down")
-	opts.NowMS = now3 + 2*orm.FinTestDay
+	opts.NowMS = now3 + 2*ormtest.FinTestDay
 	if _, err = SyncFinReports(ctx, q, venue, ins, opts); err == nil {
 		t.Fatal("a source error must be returned")
 	}
@@ -512,7 +515,7 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 	if SyncFundamentalsDue(ctx, q, venue, ins, FinSyncOptions{NowMS: now3 + 3600000, Statements: []string{FinIncome}}) || len(venue.calls) != 0 {
 		t.Fatalf("hook inside the stored interval fetched: %v", venue.calls)
 	}
-	if SyncFundamentalsDue(ctx, q, &orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "nofin"}}, ins, FinSyncOptions{NowMS: now3 + 30*orm.FinTestDay}) {
+	if SyncFundamentalsDue(ctx, q, &ormtest.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "nofin"}}, ins, FinSyncOptions{NowMS: now3 + 30*ormtest.FinTestDay}) {
 		t.Fatal("a venue without the capability must be skipped")
 	}
 
@@ -522,7 +525,7 @@ func realDBFinSync(t *testing.T, ctx context.Context, q *ormStorage.Queries, cat
 		t.Fatalf("timelines: %d err=%v", len(tls), err)
 	}
 	cur := tls[sid].At(fy2022Pub)
-	if cur.PeriodEnd() != orm.FinQuarterEnd(2023, 1) || cur.Float(0) != wantTTM {
+	if cur.PeriodEnd() != ormtest.FinQuarterEnd(2023, 1) || cur.Float(0) != wantTTM {
 		t.Fatalf("timeline cursor: end=%d v=%v", cur.PeriodEnd(), cur.Float(0))
 	}
 }
@@ -534,7 +537,7 @@ func realDBFinAsOfRandomized(t *testing.T, storage *ormStorage.Storage) {
 	seed := time.Now().UnixNano()
 	rng := rand.New(rand.NewSource(seed))
 	base := int32(1_200_000_000 + rng.Intn(700_000_000))
-	_, q, release := ormCatalog.RealDBFinQueries(t, storage, orm.FinTestMS(2024, 6, 1))
+	_, q, release := catalogtest.RealDBFinQueries(t, storage, ormtest.FinTestMS(2024, 6, 1))
 	defer release()
 	const nSid = 40
 	sids := make([]int32, nSid)
@@ -564,13 +567,13 @@ func realDBFinAsOfRandomized(t *testing.T, storage *ormStorage.Storage) {
 	// valuation: one snapshot per day, some days missing
 	var daily []*FinRow
 	dayBy := map[int32][]*FinRow{}
-	valStart := orm.FinTestMS(2023, 1, 2)
+	valStart := ormtest.FinTestMS(2023, 1, 2)
 	for _, sid := range sids[:10] {
 		for d := 0; d < 120; d++ {
 			if rng.Intn(6) == 0 {
 				continue
 			}
-			day := valStart + int64(d)*orm.FinTestDay
+			day := valStart + int64(d)*ormtest.FinTestDay
 			row := &FinRow{Sid: sid, PubMS: day + 17*3600000, PeriodEnd: day, Period: FinPeriodDaily, Currency: "CNY",
 				Items: map[string]float64{banexg.FinPETTM: float64(rng.Intn(5000)) / 100, banexg.FinMarketCap: float64(rng.Intn(1e6)) * 1e4}}
 			daily = append(daily, row)
@@ -627,7 +630,7 @@ func realDBFinAsOfRandomized(t *testing.T, storage *ormStorage.Storage) {
 						m.PeriodEnd[cell], m.PubMS[cell], wantEnd, wantPub)
 				}
 				for f, name := range names {
-					if got, exp := m.At(f, ti, si), finItem(want.cur, name); !orm.FinSameValue(got, exp) {
+					if got, exp := m.At(f, ti, si), finItem(want.cur, name); !ormtest.FinSameValue(got, exp) {
 						t.Fatalf("seed %d %s/%s mode %d sid %d t=%d %s: %v want %v", seed, statement, view, mode, sid, tMS, name, got, exp)
 					}
 				}
@@ -647,21 +650,21 @@ func realDBFinAsOfRandomized(t *testing.T, storage *ormStorage.Storage) {
 		return times
 	}
 	for _, view := range []string{FinPeriodReport, FinPeriodQuarter, FinPeriodAnnual, FinPeriodTTM} {
-		times := randTimes(6, orm.FinTestMS(2012, 1, 1), int64(9*365)*orm.FinTestDay, all)
+		times := randTimes(6, ormtest.FinTestMS(2012, 1, 1), int64(9*365)*ormtest.FinTestDay, all)
 		check(FinIncome, view, FinAsOfSQL, times, 0, bySid, fields)
 		check(FinIncome, view, FinAsOfScan, times, 0, bySid, fields)
-		check(FinIncome, view, FinAsOfSQL, times[:3], 200*orm.FinTestDay, bySid, fields)
-		check(FinIncome, view, FinAsOfScan, randTimes(60, orm.FinTestMS(2012, 1, 1), int64(9*365)*orm.FinTestDay, all), 200*orm.FinTestDay, bySid, fields)
+		check(FinIncome, view, FinAsOfSQL, times[:3], 200*ormtest.FinTestDay, bySid, fields)
+		check(FinIncome, view, FinAsOfScan, randTimes(60, ormtest.FinTestMS(2012, 1, 1), int64(9*365)*ormtest.FinTestDay, all), 200*ormtest.FinTestDay, bySid, fields)
 	}
 	valFields := []string{banexg.FinPETTM, banexg.FinMarketCap}
-	valTimes := randTimes(8, valStart, 125*orm.FinTestDay, daily)
-	for _, maxAge := range []int64{0, 3 * orm.FinTestDay} {
+	valTimes := randTimes(8, valStart, 125*ormtest.FinTestDay, daily)
+	for _, maxAge := range []int64{0, 3 * ormtest.FinTestDay} {
 		check(FinValuation, "", FinAsOfSQL, valTimes, maxAge, dayBy, valFields)
 		check(FinValuation, "", FinAsOfScan, valTimes, maxAge, dayBy, valFields)
 	}
 	// derived views by scan equal the cursor over the same rows
 	m, err := On(q).FinAsOf(ctx, FinAsOfQuery{Statement: FinIncome, Sids: sids, Fields: []string{"revenue@prev", "revenue@yoy", "net_income@yoy_growth"},
-		Times: randTimes(40, orm.FinTestMS(2013, 1, 1), int64(8*365)*orm.FinTestDay, all)})
+		Times: randTimes(40, ormtest.FinTestMS(2013, 1, 1), int64(8*365)*ormtest.FinTestDay, all)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +674,7 @@ func realDBFinAsOfRandomized(t *testing.T, storage *ormStorage.Storage) {
 			exp := []float64{finItem(want.prev, banexg.FinRevenue), finItem(want.yoy, banexg.FinRevenue),
 				finGrowth(finItem(want.cur, banexg.FinNetIncome), finItem(want.yoy, banexg.FinNetIncome))}
 			for f := range exp {
-				if got := m.At(f, ti, si); !orm.FinSameValue(got, exp[f]) {
+				if got := m.At(f, ti, si); !ormtest.FinSameValue(got, exp[f]) {
 					t.Fatalf("seed %d sid %d t=%d %s: %v want %v", seed, sid, tMS, m.Fields[f], got, exp[f])
 				}
 			}
@@ -685,26 +688,26 @@ func finBenchOpen(b *testing.B, env, dbType string) (*ormStorage.Queries, []int3
 		b.Skipf("set BANBOT_TEST_INTEGRATION=1 and %s to run this benchmark against a real %s", env, dbType)
 	}
 	ctx := context.Background()
-	storage := ormStorage.FinBenchStorage(b, env, dbType)
+	storage := storagetest.FinBenchStorage(b, env, dbType)
 	base, conn, connErr := storage.Conn(ctx)
 	if connErr != nil {
 		b.Fatal(connErr)
 	}
 	b.Cleanup(conn.Release)
-	q := ormCatalog.On(base).WithSeriesCatalog(ormCatalog.NewCatalog()).WithKlineRuntimeOptions(ormStorage.NewKlineRuntimeOptions(nil, nil, orm.FinTestMS(2024, 1, 1), storage))
-	sids := make([]int32, orm.FinBenchSids)
+	q := ormCatalog.On(base).WithSeriesCatalog(ormCatalog.NewCatalog()).WithKlineRuntimeOptions(ormStorage.NewKlineRuntimeOptions(nil, nil, ormtest.FinTestMS(2024, 1, 1), storage))
+	sids := make([]int32, ormtest.FinBenchSids)
 	for i := range sids {
-		sids[i] = orm.FinBenchSidBase + int32(i)
+		sids[i] = ormtest.FinBenchSidBase + int32(i)
 	}
 	var have int64
-	countSQL := fmt.Sprintf("SELECT count(*) FROM fin_income WHERE sid >= %d AND sid < %d", orm.FinBenchSidBase, orm.FinBenchSidBase+orm.FinBenchSids)
+	countSQL := fmt.Sprintf("SELECT count(*) FROM fin_income WHERE sid >= %d AND sid < %d", ormtest.FinBenchSidBase, ormtest.FinBenchSidBase+ormtest.FinBenchSids)
 	if err := q.DB.QueryRow(ctx, countSQL).Scan(&have); err != nil {
 		b.Fatal(err)
 	}
 	rng := rand.New(rand.NewSource(42))
 	var rows []*FinRow
 	for _, sid := range sids {
-		rows = append(rows, finRandomRows(rng, sid, orm.FinBenchYears)...)
+		rows = append(rows, finRandomRows(rng, sid, ormtest.FinBenchYears)...)
 	}
 	keys := make(map[string]bool, len(rows))
 	uniq := rows[:0]
@@ -734,7 +737,7 @@ func finBenchOpen(b *testing.B, env, dbType string) (*ormStorage.Queries, []int3
 		}
 		b.Logf("seeded %d rows in %s", len(uniq), time.Since(start).Round(time.Millisecond))
 	}
-	b.Logf("%s: %d fin_income rows for %d sids", dbType, have, orm.FinBenchSids)
+	b.Logf("%s: %d fin_income rows for %d sids", dbType, have, ormtest.FinBenchSids)
 	return q, sids
 }
 
@@ -742,12 +745,12 @@ func benchFinAsOf(b *testing.B, env, dbType string, mode FinAsOfMode, view strin
 	q, sids := finBenchOpen(b, env, dbType)
 	ctx := context.Background()
 	times := make([]int64, nTimes)
-	start, span := orm.FinTestMS(2013, 1, 1), int64(9*365)*orm.FinTestDay
+	start, span := ormtest.FinTestMS(2013, 1, 1), int64(9*365)*ormtest.FinTestDay
 	for i := range times {
 		times[i] = start + span*int64(i+1)/int64(nTimes+1)
 	}
 	if nTimes == 1 {
-		times[0] = orm.FinTestMS(2020, 6, 30)
+		times[0] = ormtest.FinTestMS(2020, 6, 30)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -772,33 +775,33 @@ func benchFinAsOf(b *testing.B, env, dbType string, mode FinAsOfMode, view strin
 }
 
 func BenchmarkRealDBFinAsOfQuestSQL1(b *testing.B) {
-	benchFinAsOf(b, orm.RealDBQuestEnv, "questdb", FinAsOfSQL, FinPeriodReport, 1, banexg.FinRevenue, banexg.FinNetIncome)
+	benchFinAsOf(b, ormtest.RealDBQuestEnv, "questdb", FinAsOfSQL, FinPeriodReport, 1, banexg.FinRevenue, banexg.FinNetIncome)
 }
 
 func BenchmarkRealDBFinAsOfQuestScan1(b *testing.B) {
-	benchFinAsOf(b, orm.RealDBQuestEnv, "questdb", FinAsOfScan, FinPeriodReport, 1, banexg.FinRevenue, banexg.FinNetIncome)
+	benchFinAsOf(b, ormtest.RealDBQuestEnv, "questdb", FinAsOfScan, FinPeriodReport, 1, banexg.FinRevenue, banexg.FinNetIncome)
 }
 
 func BenchmarkRealDBFinAsOfQuestScanMonthly(b *testing.B) {
-	benchFinAsOf(b, orm.RealDBQuestEnv, "questdb", FinAsOfScan, FinPeriodReport, 108, banexg.FinRevenue, "net_income@yoy_growth")
+	benchFinAsOf(b, ormtest.RealDBQuestEnv, "questdb", FinAsOfScan, FinPeriodReport, 108, banexg.FinRevenue, "net_income@yoy_growth")
 }
 
 func BenchmarkRealDBFinAsOfQuestScanDaily(b *testing.B) {
-	benchFinAsOf(b, orm.RealDBQuestEnv, "questdb", FinAsOfScan, FinPeriodTTM, 2268, banexg.FinRevenue, banexg.FinNetIncome)
+	benchFinAsOf(b, ormtest.RealDBQuestEnv, "questdb", FinAsOfScan, FinPeriodTTM, 2268, banexg.FinRevenue, banexg.FinNetIncome)
 }
 
 func BenchmarkRealDBFinAsOfTimescaleSQL1(b *testing.B) {
-	benchFinAsOf(b, orm.RealDBPgEnv, "timescale", FinAsOfSQL, FinPeriodReport, 1, banexg.FinRevenue, banexg.FinNetIncome)
+	benchFinAsOf(b, ormtest.RealDBPgEnv, "timescale", FinAsOfSQL, FinPeriodReport, 1, banexg.FinRevenue, banexg.FinNetIncome)
 }
 
 func BenchmarkRealDBFinAsOfTimescaleScan1(b *testing.B) {
-	benchFinAsOf(b, orm.RealDBPgEnv, "timescale", FinAsOfScan, FinPeriodReport, 1, banexg.FinRevenue, banexg.FinNetIncome)
+	benchFinAsOf(b, ormtest.RealDBPgEnv, "timescale", FinAsOfScan, FinPeriodReport, 1, banexg.FinRevenue, banexg.FinNetIncome)
 }
 
 func BenchmarkRealDBFinAsOfTimescaleScanMonthly(b *testing.B) {
-	benchFinAsOf(b, orm.RealDBPgEnv, "timescale", FinAsOfScan, FinPeriodReport, 108, banexg.FinRevenue, "net_income@yoy_growth")
+	benchFinAsOf(b, ormtest.RealDBPgEnv, "timescale", FinAsOfScan, FinPeriodReport, 108, banexg.FinRevenue, "net_income@yoy_growth")
 }
 
 func BenchmarkRealDBFinAsOfTimescaleScanDaily(b *testing.B) {
-	benchFinAsOf(b, orm.RealDBPgEnv, "timescale", FinAsOfScan, FinPeriodTTM, 2268, banexg.FinRevenue, banexg.FinNetIncome)
+	benchFinAsOf(b, ormtest.RealDBPgEnv, "timescale", FinAsOfScan, FinPeriodTTM, 2268, banexg.FinRevenue, banexg.FinNetIncome)
 }

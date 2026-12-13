@@ -205,14 +205,14 @@ func weightsOnlyFactorRun(spec *config.Spec, configs []runner.Config) bool {
 
 // prepareFactorStorageInputs keeps the source session alive until all replay
 // consumers have stopped and joined. It never exports a temporary archive.
-func prepareFactorStorageInputs(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, error) {
-	out, cleanup, _, err := prepareFactorStorageInputsReport(ctx, args, spec, configs)
+func prepareFactorStorageInputs(ctx context.Context, p Process, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, error) {
+	out, cleanup, _, err := prepareFactorStorageInputsReport(ctx, p, spec, configs)
 	return out, cleanup, err
 }
 
 // prepareFactorStorageInputsReport is prepareFactorStorageInputs that also returns the pool members the pair refresh left
 // out because they have no stored data inside the backtest window (run.json skipped_pairs; nil when none).
-func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, []download.SkippedPair, error) {
+func prepareFactorStorageInputsReport(ctx context.Context, p Process, spec *config.Spec, configs []runner.Config) ([]runner.Config, func() error, []download.SkippedPair, error) {
 	var skippedOut []download.SkippedPair
 	if ctx == nil {
 		return nil, nil, nil, errors.New("factor: historical storage context is required")
@@ -232,7 +232,7 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 	if !needed {
 		return configs, func() error { return nil }, nil, nil
 	}
-	session, snapshot, openErr := openExplicitEntrySessionFromSpecContext(ctx, args, spec, "factor", "historical")
+	session, snapshot, openErr := openExplicitEntrySessionFromSpecContext(ctx, p, spec, "factor", "historical")
 	if openErr != nil {
 		return nil, nil, nil, openErr
 	}

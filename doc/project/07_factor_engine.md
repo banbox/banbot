@@ -140,11 +140,12 @@
 
 | 文件 | 作用 |
 |---|---|
-| `runner.go` | `Config`、`Result`、`Mode`（Research/Weights/Events/Trade）；输出接口 `Sink`/`Output` |
-| `engine.go` | 回放入口 `Run` 与状态机 `replayRun`：`init`（`prepareConfig`→`buildEngine`→`buildAccounting`）→ 每个 chunk `replayChunk` → 每批 `begin`→`step`（`feed`→`checkLiquidation`→`settle`〔`settlePolicy`/`settleTargets`/`settleLabels`〕→`decisionGrid`→`snapshotStage`〔`rollingUniverse`/`freezeSnapshot`/`reducePIT`/`monitorIncomplete`〕→`decide`〔`buildDecision`/`recordDecision`/`trackEvaluations`〕）→ `finalizeResult` → `finalize`（产物与输入摘要）。关闭动作登记在 `closers`，按登记逆序执行以保持原 `defer` 语义。`Config` 保持单一结构（JSON 形状被配置与哈希依赖），字段按 Replay/Live/Policy/Output 注释分组 |
-| `live.go` | 实盘 `Live`：`NewLive`、`Warmup`、`Observe`、`FlushAt`、`prepareRound`、`process`、`execute`、`Stop`/`Join` |
+| `runner.go` | `Config`（`Mode` + 四个内嵌阶段子结构 `InputConfig`〔归档/存储输入、价格/资金费/期权到期/终局结算源、快照、PIT 宇宙、Fin/Membership〕/`DecisionConfig`〔定义/表达式/组合 builder/决策间隔/延迟与过期窗口/PIT 规则〕/`AccountConfig`〔策略与账户标识、资金、纸面执行单元、现货 SID〕/`OutputConfig`〔Manifest、产物路径、`MaxRecords`/`MaxPending`、`Panel`〕，另有 `Observers`/`Registry`）、`Result`、`Mode`（Research/Weights/Events/Trade）；输出接口 `Sink`/`Output`。内嵌字段被提升，读取写 `c.Chunks` 即可，构造字面量须写 `Config{InputConfig: InputConfig{...}}`；每个子结构自带 `clone`（`config.go`）与校验方法（`validate.go` 回放、`live_validate.go` 实盘），阶段函数只接收自己的切片（如 `resolveFinSource(InputConfig)`、`AccountConfig.isSpotSID`） |
+| `engine.go` | 回放入口 `Run` 与状态机 `replayRun`：`init`（`prepareConfig`→`buildEngine`→`buildAccounting`）→ 每个 chunk `replayChunk` → 每批 `begin`→`step`（`feed`→`checkLiquidation`→`settle`〔`settlePolicy`/`settleTargets`/`settleLabels`〕→`decisionGrid`→`snapshotStage`〔`rollingUniverse`/`freezeSnapshot`/`reducePIT`/`monitorIncomplete`〕→`decide`〔`buildDecision`/`recordDecision`/`trackEvaluations`〕）→ `finalizeResult` → `finalize`（产物与输入摘要）。关闭动作登记在 `closers`，按登记逆序执行以保持原 `defer` 语义。`Config` 由 `InputConfig`/`DecisionConfig`/`AccountConfig`/`OutputConfig` 四个内嵌子结构组成（JSON 形状保持扁平；配置文件格式由 `config.Spec` 决定，不受影响） |
+| `step.go` | 回放与实盘共用的回合步进核 `roundStep`：`targetsReady`/`commitTargets`/`targetAccepted`（待执行目标的就绪判定、提交、回报）、`acceptProposal`/`proposalAccepted`/`receiptError`（策略提案接纳与回报）、`plan`/`spec`（证据、计划序号、理想组合与冻结 `PortfolioSpec`）、`navAt`、`monitor`（不完整轮次的仅风控提案）。核不持有可变回合状态，不加锁、不读时钟；回放与实盘各自拥有状态并决定何时、在什么锁下调用 |
+| `live.go` | 实盘 `Live`（推送源+屏障驱动）：`NewLive`、`Warmup`、`Observe`、`FlushAt`、`prepareRound`、`process`（喂入报价/资金费）、`settle`（普通策略，调 `roundStep`）、`Stop`/`Join` |
 | `live_dashboard.go` | `Live.DashboardPairs` 按需读取配对与篮子模型状态 |
-| `live_policy.go` | 实盘组合策略路径：`proposePolicyRound`、`monitorPolicy`、`executePolicy` |
+| `live_policy.go` | 实盘组合策略路径：`proposePolicyRound`、`monitorPolicy`、`settlePolicy`（均调 `roundStep`，其余为锁、过期/代际检查与屏障） |
 | `policy_run.go` / `risk_alloc.go` | 组合策略运行态 `policyRun`：`propose`、`refresh`、`proposalReady`、待提案 `pendingProposal`；PIT 决策网格滚动收益率/波动率/市场 Beta 缓冲 `riskHistoryTracker`，保留风险列绑定，；协方差组合分配统一走 `quant/risk` 的 `Allocator`（`PortfolioContext.RiskOptimizer` 仅作可选覆盖） |
 | `policy_scope.go` | `Live.RetainPolicyScope`（保留旧 SID 的代际切换）、`FullZeroOmissions` |
 | `registry.go` | 显式 `Registry` 值：definition（`internal/defs.Registry`：名称、版本、`ParamSchema`、构造函数）、portfolio builder/factory、默认数据要求、组合策略、配对腿解析器（均为 `internal/registry` 值）与绑定/身份/脚本名映射、`Models`（`research.Models`）。`NewRegistry(DefaultBuiltins())` 以内置 `momentum-vol`、`lifecycle-v1` 与内置模型播种；`Config.Registry` 指定解析所用注册表，为 nil 时用进程级 `Default()`（仅供 CLI 入口）。互不共享状态，同进程多引擎/测试互相隔离，无需清理钩子 |
@@ -202,7 +203,7 @@
 
 ### factor/stat（生产统计内核）
 
-文件（约 4k 行，不含测试）：`johansen.go`（`Johansen` VECM、匹配确定性项的渐近临界值、秩检验）、`stationarity.go`（ADF 与 EngleGranger，非 p 值）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair`、`MeanStd`）、`pair_signal.go`（`BandTrader` z 分数滞回，`reversion`/`momentum`；`RollingSpread`）、`spread_model.go`（`SpreadEstimator`：`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`，`HurstExponent`、`WilderRSI`、`RollingReturnCorr`）、`copula.go`（滚动中位秩变换、二元 Copula 条件概率、`CopulaTrader`）、`pca.go`（`FitPCA`）、`neutral_allocation.go`（`FactorNeutralWeights`）、`forest.go`（随机森林，`ImpurityGains` 供 `lab` 计算 MDI）、`events.go`（`EventSpan`、`EventUniqueness`、`SequentialBootstrap`）。`pairs.go` 内保留 `finite` 副本，其余 factor 子包统一用 `utils.IsFinite`；最小二乘来自 `quant/risk`。
+文件（约 4k 行，不含测试）：`johansen.go`（`Johansen` VECM、匹配确定性项的渐近临界值、秩检验）、`stationarity.go`（ADF 与 EngleGranger，非 p 值）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair`、`MeanStd`）、`pair_signal.go`（`BandTrader` z 分数滞回，`reversion`/`momentum`；`RollingSpread`）、`spread_model.go`（`SpreadEstimator`：`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`，`HurstExponent`、`WilderRSI`、`RollingReturnCorr`）、`copula.go`（滚动中位秩变换、二元 Copula 条件概率、`CopulaTrader`）、`pca.go`（`FitPCA`）、`neutral_allocation.go`（`FactorNeutralWeights`）、`forest.go`（随机森林，`ImpurityGains` 供 `lab` 计算 MDI）、`events.go`（`EventSpan`、`EventUniqueness`、`SequentialBootstrap`）。有限值判断统一用 `stats.IsFinite`/`stats.AllFinite`（本包与 `quant/risk`、`lab/*`、`derive`、`research`、`execution/ledger` 的本地副本已删除；`orm/ormo` 的 `finite` 返回 float64 语义不同，保留）；最小二乘来自 `quant/risk`。
 
 ### quant/risk（协方差、线代与分配）
 
@@ -239,6 +240,7 @@
 | `Trainer` / `Predictor` / `ModelArtifact` | `research/model.go` | 模型训练接口与内容寻址产物 |
 | `Label` / `LabelQueue` | `research/labels.go` | 标签与延迟解析队列 |
 | `Runner` 配置与模式 | `runner/runner.go`（`Config`、`Mode`） | Research / Weights / Events / Trade |
+| `roundStep` | `runner/step.go` | 回放与实盘共用的回合步进核（无状态，借用驱动的 sink/out/engine/policy/book）|
 | `Live` | `runner/live.go` | 实盘驱动；`mu`/`workMu` 双锁，持有 rows、quotes、pending、policyPending、barrier |
 | `AccountSink` | `account/account_sink.go` | 账户视图与下单接纳，依赖 `AccountApplication` |
 | `AccountApplication` | `account/account_application.go` | 查询 + 命令接口；本地与 hub 两种实现 |
@@ -304,7 +306,9 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ### 6. 实盘 Live
 
-`NewLive`（`live.go`）→ `Warmup`（加载历史）→ `Observe`（provider 推送，在调用方 goroutine 同步 `process`）→ `FlushAt`（外部 provider 驱动决策）→ `prepareRound` → `process` → `execute`（普通策略）或 `executePolicy`（`live_policy.go`，组合策略）。唯一自起 goroutine 的是 `Join`；时间来自注入的 `clock`，没有内部定时器。`Stop`结束运行。
+`NewLive`（`live.go`）→ `Warmup`（加载历史）→ `Observe`（provider 推送，在调用方 goroutine 同步 `process`）→ `FlushAt`（外部 provider 驱动决策）→ `prepareRound` → `process` → `settle`（普通策略）或 `settlePolicy`（`live_policy.go`，组合策略）。
+
+回放与实盘共用同一回合步进核 `roundStep`（`step.go`）：回放 = 归档输入源 + 循环（`replayRun.step`：feed→settle→decide），实盘 = 推送源 + 屏障（`Observe` 喂入、`FlushAt` 触发决策）。回合语义由核统一，驱动层保留的差异：输入喂入（回放按批次、实盘按记录经 `process`）；快照形成（回放 `freezeSnapshot`+PIT，实盘 `RoundBarrier`）；状态与并发（回放单 goroutine 无锁，实盘在 `Live.mu` 下转移状态，并在每步用真实时钟检查过期、`Stop`/代际检查陈旧）；`roundStep.live` 决定报价是否已是调用方快照（回放交给 sink 前再拷贝）以及输出状态是否必须来自对账的 `StateSource`（回放可回退到 `Book`）。就绪判定对所有待执行标的求值（含豁免检查的错误），实盘与回放一致。唯一自起 goroutine 的是 `Join`；时间来自注入的 `clock`，没有内部定时器。`Stop`结束运行。
 
 `Live.DashboardPairs` 按需复制固定配对、滚动配对或篮子的模型方向（`-1` 空、`0` 平、`1` 多）。滚动配对列出当期入选配对和仍在退场的配对。读请求尝试取得已有的状态锁，正在计算或提交决策、已停止或策略未提供配对时返回不可用。形成期可返回可用的空列表。
 

@@ -14,7 +14,11 @@ import (
 )
 
 func TestParamsDefaultsValidationAndUnused(t *testing.T) {
-	c := runner.Config{Manifest: research.ManifestSpec{Parameters: map[string]float64{"len": 20, "frac": 1.5, "flag": 1, "windw": 9, "window": 5}}}
+	c := runner.Config{
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{Parameters: map[string]float64{"len": 20, "frac": 1.5, "flag": 1, "windw": 9, "window": 5}},
+		},
+	}
 	p := c.Params()
 	if p.Int("len", 1) != 20 || p.Int("absent", 7) != 7 || !p.Bool("flag", false) || p.Float("frac", 0) != 1.5 {
 		t.Fatal("wrong values")
@@ -31,7 +35,11 @@ func TestParamsDefaultsValidationAndUnused(t *testing.T) {
 	if c.Manifest.Parameters["len"] != 20 || len(c.Manifest.Parameters) != 5 {
 		t.Fatal("config changed by reading")
 	}
-	bad := (runner.Config{Manifest: research.ManifestSpec{Parameters: map[string]float64{"b": 2, "n": math.NaN()}}}).Params()
+	bad := (runner.Config{
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{Parameters: map[string]float64{"b": 2, "n": math.NaN()}},
+		},
+	}).Params()
 	bad.Bool("b", false)
 	if bad.Err() == nil {
 		t.Fatal("non 0/1 bool accepted")
@@ -58,7 +66,12 @@ func TestRegisterFactorBuildsEqualComboByDefault(t *testing.T) {
 	if runner.RegisterFactor("", nil) == nil {
 		t.Fatal("empty registration accepted")
 	}
-	c := runner.Config{Definition: "test-simple-factor", Factor: research.MomentumVolConfig{TimeFrame: "1h"}}
+	c := runner.Config{
+		DecisionConfig: runner.DecisionConfig{
+			Definition: "test-simple-factor",
+			Factor:     research.MomentumVolConfig{TimeFrame: "1h"},
+		},
+	}
 	plan, combo, err := runner.CompileDefinition(c)
 	if err != nil {
 		t.Fatal(err)
@@ -73,17 +86,27 @@ func TestRegisterFactorBuildsEqualComboByDefault(t *testing.T) {
 	if err = runner.RegisterFactor("test-simple-empty", func(runner.FactorContext) (runner.FactorSpec, error) { return runner.FactorSpec{}, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = runner.CompileDefinition(runner.Config{Definition: "test-simple-empty"}); err == nil {
+	if _, _, err = runner.CompileDefinition(runner.Config{
+		DecisionConfig: runner.DecisionConfig{
+			Definition: "test-simple-empty",
+		},
+	}); err == nil {
 		t.Fatal("empty outputs accepted")
 	}
 }
 
 func pairsTestConfig(name string, params map[string]float64) runner.Config {
 	return runner.Config{
-		Definition: name,
-		Factor:     research.MomentumVolConfig{TimeFrame: "1h"},
-		Snapshot:   fcore.SnapshotSpec{SIDMap: map[int32]string{1: "ETH", 2: "BTC", 3: "SOL"}},
-		Manifest:   research.ManifestSpec{Parameters: params},
+		DecisionConfig: runner.DecisionConfig{
+			Definition: name,
+			Factor:     research.MomentumVolConfig{TimeFrame: "1h"},
+		},
+		InputConfig: runner.InputConfig{
+			Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: "ETH", 2: "BTC", 3: "SOL"}},
+		},
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{Parameters: params},
+		},
 	}
 }
 
@@ -246,7 +269,12 @@ func TestRegisterFactorChecksParamErrorsItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := runner.Config{Definition: "test-simple-unchecked-param", Factor: research.MomentumVolConfig{TimeFrame: "1h"}}
+	c := runner.Config{
+		DecisionConfig: runner.DecisionConfig{
+			Definition: "test-simple-unchecked-param",
+			Factor:     research.MomentumVolConfig{TimeFrame: "1h"},
+		},
+	}
 	c.Manifest.Parameters = map[string]float64{"window": 1.5}
 	if _, _, err = runner.CompileDefinition(c); err == nil {
 		t.Fatal("unchecked param error silently ignored")

@@ -40,6 +40,7 @@ type Live struct {
 	policyPending           *pendingProposal
 	policyScope             atomic.Pointer[[]int32]
 	barrier                 fcore.RoundBarrier
+	k                       roundStep // the round-step kernel shared with replay
 	rows                    map[fcore.StreamKey]fstore.VersionRecord
 	quotes                  map[int32]backtest.Quote
 	pending, previous       *fportfolio.TargetPortfolio
@@ -79,7 +80,7 @@ func NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out O
 	if c.Observers == nil {
 		c.Observers = &RunObservers{}
 	}
-	if c.Fin, err = resolveFinSource(ctx, c, plan, true); err != nil {
+	if c.Fin, err = resolveFinSource(ctx, c.InputConfig, plan, true); err != nil {
 		return nil, err
 	}
 	engine, err := newDecisionEngine(c, plan, combo)
@@ -105,7 +106,15 @@ func NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out O
 		}
 	}
 	life, cancel := context.WithCancel(ctx)
-	return &Live{c: c, sink: sink, out: out, clock: clock, engine: engine, policy: policy, rows: map[fcore.StreamKey]fstore.VersionRecord{}, quotes: map[int32]backtest.Quote{}, ctx: life, cancel: cancel, joined: make(chan struct{})}, nil
+	l := &Live{c: c, sink: sink, out: out, clock: clock, engine: engine, policy: policy, rows: map[fcore.StreamKey]fstore.VersionRecord{}, quotes: map[int32]backtest.Quote{}, ctx: life, cancel: cancel, joined: make(chan struct{})}
+	l.bindStep()
+	return l, nil
+}
+
+// bindStep wires the shared round-step kernel to this Live's configuration,
+// sink, output and decision engine.
+func (l *Live) bindStep() {
+	l.k = roundStep{c: &l.c, sink: l.sink, out: l.out, engine: l.engine, policy: l.policy, live: true}
 }
 func (l *Live) Inputs() []fcore.InputSpec             { return l.engine.plan.Inputs() }
 func (l *Live) ScopedInputs() []fcore.ScopedInputSpec { return l.engine.plan.ScopedInputs() }
@@ -537,22 +546,26 @@ func (l *Live) process(ctx context.Context) error {
 		l.funding = l.funding[1:]
 		l.mu.Unlock()
 	}
-	return l.execute(ctx, l.clock())
+	return l.settle(ctx, l.clock())
 }
-func (l *Live) execute(ctx context.Context, now int64) error {
+
+// settle executes the pending target or policy proposal against the quotes
+// visible now: the live counterpart of replayRun.settle, with state transitions
+// under mu and a stale check after the account was touched.
+func (l *Live) settle(ctx context.Context, now int64) error {
 	if l.policy != nil {
-		return l.executePolicy(ctx, now)
+		return l.settlePolicy(ctx, now)
 	}
 	l.mu.Lock()
 	if l.stopped {
 		l.mu.Unlock()
 		return fcore.ErrRoundStale
 	}
-	if l.pending == nil {
+	p := l.pending
+	if p == nil {
 		l.mu.Unlock()
 		return nil
 	}
-	p := l.pending
 	sp := p.Spec()
 	if now >= sp.ExpireAt {
 		l.pending = nil
@@ -563,48 +576,22 @@ func (l *Live) execute(ctx context.Context, now int64) error {
 		l.mu.Unlock()
 		return nil
 	}
-	targets, err := p.EffectiveTargets(l.previous)
-	if err != nil {
-		l.mu.Unlock()
-		return err
-	}
-	required := targets
-	if sp.Mode == fportfolio.Patch {
-		required = p.Targets()
-	}
+	previous := l.previous
 	quotes := copyQuotes(l.quotes)
 	l.mu.Unlock()
-	// Settled terminal/option instruments need no fresh quote when flattened,
-	// mirroring the replay path; the exemption reads account state, so it runs
-	// outside l.mu.
-	for sid := range required {
-		settled, err := terminalQuoteExempt(ctx, l.sink, nil, sid, targets[sid] == 0)
-		if !settled && err == nil {
-			settled, err = optionQuoteExempt(ctx, l.sink, sid, targets[sid] == 0, now)
-		}
-		if err != nil {
-			return err
-		}
-		if settled {
-			continue
-		}
-		q, ok := quotes[sid]
-		if !ok || q.AtMS < sp.ExecutableAt || q.AvailableAt > now {
-			return nil
-		}
+	effective, ready, err := l.k.targetsReady(ctx, p, previous, quotes, now)
+	if err != nil || !ready {
+		return err
 	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = l.sink.ProcessSnapshot(ctx, p, quotes, now); err != nil {
-		return err
-	}
-	previous, err := fportfolio.NewTargetPortfolio(sp, targets)
+	executed, err := l.k.commitTargets(ctx, p, effective, quotes, now)
 	if err != nil {
 		return err
 	}
 	l.mu.Lock()
-	l.previous = previous
+	l.previous = executed
 	if l.pending == p {
 		l.pending = nil
 	}
@@ -613,18 +600,7 @@ func (l *Live) execute(ctx context.Context, now int64) error {
 	if stopped {
 		return fcore.ErrRoundStale
 	}
-	if l.out != nil {
-		source, ok := l.sink.(StateSource)
-		if !ok {
-			return errors.New("runner: live output needs reconciled state")
-		}
-		state, err := source.StrategyState(ctx, now)
-		if err != nil {
-			return err
-		}
-		return emitTargetAccepted(l.out, p, state, now)
-	}
-	return nil
+	return l.k.targetAccepted(ctx, p, now)
 }
 
 // Flush is called after the provider drains the timestamp. An incomplete
@@ -743,14 +719,15 @@ func (l *Live) FlushAt(ctx context.Context, decision, cutoff int64) error {
 	sequence := l.sequence
 	l.dashboardBuilderBusy = true
 	l.mu.Unlock()
-	if l.policy != nil {
-		return l.proposePolicyRound(ctx, frame, spec.Universe, sequence, nav, completed, decision, token, diag)
-	}
-	p, pdiag, err := l.engine.buildPortfolio(frame, spec.Universe, sequence, nav, completed+l.c.LatencyMS, decision+l.c.ExpiryMS)
+	pl, err := l.k.plan(ctx, frame, spec.Universe, sequence, nav, completed, decision+l.c.ExpiryMS)
 	if err != nil {
 		return err
 	}
-	diag = append(diag, pdiag...)
+	if l.policy != nil {
+		return l.proposePolicyRound(ctx, frame, spec.Universe, pl, completed, decision, token, diag)
+	}
+	p := pl.ideal
+	diag = append(diag, pl.diags...)
 	if l.clock() >= decision+l.c.ExpiryMS {
 		return fcore.ErrRoundExpired
 	}

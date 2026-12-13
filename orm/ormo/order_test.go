@@ -185,7 +185,7 @@ func useTempTradeDB(t *testing.T) *OrderState {
 
 func TestGetOrders(t *testing.T) {
 	state := useTempTradeDB(t)
-	sess, conn, err := state.Conn(true)
+	sess, conn, err := state.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatalf("open trade database: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestGetOrders(t *testing.T) {
 
 func TestSaveToDbRestoresIDsWhenEnterInsertFails(t *testing.T) {
 	state := useTempTradeDB(t)
-	_, conn, err := state.Conn(true)
+	_, conn, err := state.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatalf("open trade database: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestSaveToDbRestoresIDsWhenEnterInsertFails(t *testing.T) {
 		t.Fatalf("failed insert must remain retryable, dirty info=%v main=%v enter=%v", od.DirtyInfo, od.DirtyMain, od.DirtyEnter)
 	}
 
-	_, conn, err = state.Conn(true)
+	_, conn, err = state.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatalf("reopen trade database: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestSaveToDbPersistsRemovalOfLastInfoValue(t *testing.T) {
 		t.Fatalf("save removed info: %v", err)
 	}
 
-	sess, conn, err := state.Conn(true)
+	sess, conn, err := state.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatalf("open trade database: %v", err)
 	}
@@ -281,7 +281,7 @@ func TestSaveToDbRollsBackMainWhenEnterUpdateFails(t *testing.T) {
 		t.Fatalf("save initial order: %v", err)
 	}
 
-	_, conn, err := state.Conn(true)
+	_, conn, err := state.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatalf("open trade database: %v", err)
 	}
@@ -307,7 +307,7 @@ func TestSaveToDbRollsBackMainWhenEnterUpdateFails(t *testing.T) {
 		t.Fatalf("failed save must remain retryable, dirty main=%v enter=%v", od.DirtyMain, od.DirtyEnter)
 	}
 
-	_, conn, err = state.Conn(true)
+	_, conn, err = state.Conn(context.Background(), true)
 	if err != nil {
 		t.Fatalf("reopen trade database: %v", err)
 	}

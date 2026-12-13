@@ -21,7 +21,7 @@ var ErrPreflightUnavailable = errors.New("static preflight is not configured")
 // LoadRunSpec loads config files into a run spec, its task-list config and effective YAML. preflight
 // is the unified backtest preflight; the factor engine cannot run without it.
 func LoadRunSpec(dataDir string, paths []string, preflight func(*config.Spec) error) (*config.Spec, *config.Config, []byte, error) {
-	spec, err := config.LoadSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: dataDir}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{Configs: paths, NoDefault: true, DataDir: dataDir}, false)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -58,7 +58,7 @@ func InspectBacktest(ctx context.Context, deps *data.RuntimeDeps, dataDir string
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	spec, specErr := config.LoadSpec(&config.CmdArgs{Configs: files, NoDefault: true, DataDir: dataDir}, false)
+	spec, specErr := config.LoadSpec(&config.LoadOptions{Configs: files, NoDefault: true, DataDir: dataDir}, false)
 	if specErr != nil {
 		return nil, specErr
 	}

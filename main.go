@@ -1,7 +1,7 @@
 package main
 
-import "github.com/banbox/banbot/entry"
+import "github.com/banbox/banbot/cli"
 
 func main() {
-	entry.RunCmd()
+	cli.RunCmd()
 }

@@ -223,7 +223,7 @@ func TestReportDepsPreservesRuntimeAccountStateForStakePct(t *testing.T) {
 }
 
 func TestBtFactorsWithRuntimeDepsRejectsMissingOwnedDependencies(t *testing.T) {
-	if err := BtFactors(nil, &biz.RuntimeDeps{
+	if err := BtFactors(BtFactorsOptions{}, &biz.RuntimeDeps{
 		Env: &rtenv.Env{},
 	}); err == nil || !strings.Contains(err.Error(), "config") {
 		t.Fatalf("missing factor runtime dependency error = %v, want config", err)

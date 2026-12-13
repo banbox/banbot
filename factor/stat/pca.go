@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -25,7 +27,7 @@ func FitPCA(rows [][]float64, components int, standardize bool) (PCAModel, error
 			return PCAModel{}, errors.New("stat: ragged PCA matrix")
 		}
 		for j, x := range row {
-			if !finite(x) {
+			if !stats.IsFinite(x) {
 				return PCAModel{}, errors.New("stat: nonfinite PCA training")
 			}
 			model.Mean[j] += (x - model.Mean[j]) / float64(i+1)
@@ -51,7 +53,7 @@ func FitPCA(rows [][]float64, components int, standardize bool) (PCAModel, error
 	for i := range p {
 		for j := 0; j <= i; j++ {
 			v := cov.At(i, j) / model.Scale[i] / model.Scale[j]
-			if !finite(v) {
+			if !stats.IsFinite(v) {
 				return PCAModel{}, errors.New("stat: PCA covariance overflow")
 			}
 			cov.SetSym(i, j, v)
@@ -99,12 +101,12 @@ func (m PCAModel) Transform(values []float64) ([]float64, error) {
 			return nil, errors.New("stat: ragged PCA model")
 		}
 		for j, x := range values {
-			if !finite(x) || !finite(m.Mean[j]) || !finite(m.Scale[j]) || m.Scale[j] <= 0 || !finite(loading[j]) {
+			if !stats.IsFinite(x) || !stats.IsFinite(m.Mean[j]) || !stats.IsFinite(m.Scale[j]) || m.Scale[j] <= 0 || !stats.IsFinite(loading[j]) {
 				return nil, errors.New("stat: invalid PCA inference/model")
 			}
 			scores[k] += (x - m.Mean[j]) / m.Scale[j] * loading[j]
 		}
-		if !finite(scores[k]) {
+		if !stats.IsFinite(scores[k]) {
 			return nil, errors.New("stat: PCA score overflow")
 		}
 	}
@@ -123,7 +125,7 @@ func (m PCAModel) Residual(values []float64) ([]float64, error) {
 			fit += s * m.Loadings[k][j] * m.Scale[j]
 		}
 		r[j] = x - fit
-		if !finite(r[j]) {
+		if !stats.IsFinite(r[j]) {
 			return nil, errors.New("stat: PCA residual overflow")
 		}
 	}

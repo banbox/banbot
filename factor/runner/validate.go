@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/execution/dnum"
+	fcore "github.com/banbox/banbot/factor/core"
 	finputs "github.com/banbox/banbot/factor/inputs"
 	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
@@ -32,49 +33,29 @@ func isStreamFundingPolicy(policy string) bool {
 }
 
 func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) error {
-	if err := c.Execution.PaperFillModel.Validate(); err != nil {
+	if err := c.AccountConfig.validatePaperModel(c.Mode); err != nil {
 		return err
-	}
-	if c.Execution.PaperFillModel != "" && c.Mode != Events {
-		return errors.New("runner: explicit paper fill model requires Events mode")
 	}
 	if c.Mode != Research && c.Mode != Weights && c.Mode != Events && c.Mode != Trade {
 		return errors.New("runner: unsupported mode")
 	}
-	if c.SourceEventDecisions && (c.Mode == Trade || c.DecisionDelayMS != 0 || c.Factor.Source == "" || c.Factor.TimeFrame == "") {
-		return errors.New("runner: source-event decisions require historical Research/Weights/Events, an explicit factor source/timeframe and zero decision delay")
+	if err := c.DecisionConfig.validateSourceEvents(c.Mode, c.SourceEventDecisions); err != nil {
+		return err
 	}
-	if c.MaxRecords <= 0 || c.MaxPending <= 0 || c.DecisionInterval <= 0 || c.DecisionDelayMS < 0 || c.LatencyMS <= 0 || c.ExpiryMS <= c.LatencyMS || c.LabelWaitMS < 0 || checkInputs && (c.Prices.Source == "" || c.Prices.TimeFrame == "" || c.Prices.Field == "") {
+	if !c.OutputConfig.boundsValid() || !c.DecisionConfig.windowValid() || !c.InputConfig.pricesValid(checkInputs) {
 		return errors.New("runner: incomplete bounded replay/price configuration")
 	}
-	if (c.Mode == Events || c.Mode == Trade) && c.Prices.TimeFrame != "" && c.Prices.TimeFrame != "event" && c.Prices.TimeFrame != "1m" {
-		return errors.New("runner: events/trade require tick or 1m observable prices")
+	if err := c.InputConfig.validateReplay(c.Mode, c.Manifest.Costs, checkInputs); err != nil {
+		return err
 	}
-	archiveFundingPending := !checkInputs && len(c.Chunks) > 0 && c.Manifest.Costs.FundingPolicy == ""
-	if !archiveFundingPending && c.Manifest.Costs.FundingPolicy != "explicit-zero" && !isStreamFundingPolicy(c.Manifest.Costs.FundingPolicy) {
-		return errors.New("runner: funding must be required-stream, storage or explicit-zero")
+	if err := c.OutputConfig.validateLabels(); err != nil {
+		return err
 	}
-	if c.Manifest.Costs.FundingPolicy == "storage" && len(c.Chunks) > 0 && c.HistoricalInput == nil {
-		return errors.New("runner: storage funding policy requires historical storage input")
+	if err := c.AccountConfig.validateCapital(); err != nil {
+		return err
 	}
-	if isStreamFundingPolicy(c.Manifest.Costs.FundingPolicy) && c.FundingSource == "" {
-		return errors.New("runner: required funding stream absent")
-	}
-	for _, label := range c.Manifest.Labels {
-		if label.Kind != research.ExecutableReturn {
-			return errors.New("runner: archival pipeline requires executable-return horizons")
-		}
-	}
-	if len(c.Manifest.Labels) > 0 {
-		if _, err := research.NewLabelQueue(c.Manifest.Labels, 1, 1); err != nil {
-			return err
-		}
-	}
-	if c.InitialNAV <= 0 || !stats.IsFinite(c.InitialNAV) || c.AccountInitialNAV < 0 || !stats.IsFinite(c.AccountInitialNAV) {
-		return errors.New("runner: invalid replay capital")
-	}
-	if c.Manifest.Currency == "" || c.Manifest.CodeRevision == "" || c.Manifest.Costs.FeeRate < 0 || c.Manifest.Costs.SlippageRate < 0 || !stats.IsFinite(c.Manifest.Costs.FeeRate+c.Manifest.Costs.SlippageRate) {
-		return errors.New("runner: invalid replay currency, revision or costs")
+	if err := c.OutputConfig.validateIdentity(); err != nil {
+		return err
 	}
 	_, combo, err := compileDecision(c)
 	if err != nil {
@@ -86,12 +67,160 @@ func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) 
 	if _, err := ResolveDecisionPortfolio(c); err != nil {
 		return err
 	}
-	ranges := c.Chunks
-	if c.HistoricalInput != nil {
-		if len(c.Chunks) != 0 || c.HistoricalInput.Identity() == "" {
+	if err := c.InputConfig.validateRanges(checkInputs); err != nil {
+		return err
+	}
+	if err := c.AccountConfig.validateOptions(c.Mode); err != nil {
+		return err
+	}
+	if err := c.InputConfig.validateSettlement(c.Mode); err != nil {
+		return err
+	}
+	return c.AccountConfig.validateExecution(c.Mode, requireExecutionMetadata, c.Manifest.Currency, c.Snapshot)
+}
+
+// validatePaperModel rejects an explicit paper fill model outside Events mode.
+func (a AccountConfig) validatePaperModel(mode Mode) error {
+	if err := a.Execution.PaperFillModel.Validate(); err != nil {
+		return err
+	}
+	if a.Execution.PaperFillModel != "" && mode != Events {
+		return errors.New("runner: explicit paper fill model requires Events mode")
+	}
+	return nil
+}
+
+// validateCapital checks the strategy and account capital values.
+func (a AccountConfig) validateCapital() error {
+	if a.InitialNAV <= 0 || !stats.IsFinite(a.InitialNAV) || a.AccountInitialNAV < 0 || !stats.IsFinite(a.AccountInitialNAV) {
+		return errors.New("runner: invalid replay capital")
+	}
+	return nil
+}
+
+// validateOptions allows cash options only under paper Events accounting.
+func (a AccountConfig) validateOptions(mode Mode) error {
+	for _, i := range a.Execution.Instruments {
+		if i.IsOption() && mode != Events {
+			return errors.New("runner: cash options require Events paper accounting; Weights and live Trade unsupported")
+		}
+	}
+	return nil
+}
+
+// validateExecution checks the paper execution units and risk limits of Events/Trade replays against the
+// manifest currency and the snapshot SID map and universe.
+func (a AccountConfig) validateExecution(mode Mode, requireExecutionMetadata bool, currency string, snap fcore.SnapshotSpec) error {
+	if mode != Events && mode != Trade {
+		return nil
+	}
+	e := a.Execution
+	if e.HistoryPath != "" && (mode == Trade || e.StorePath != "" || e.SenderLeaseDir != "" || !filepath.IsAbs(e.HistoryPath)) {
+		return errors.New("runner: cold history requires simulated memory execution and an absolute path")
+	}
+	if (e.StorePath == "") != (e.SenderLeaseDir == "") {
+		return errors.New("runner: durable paper replay needs both store and lease paths")
+	}
+	if !requireExecutionMetadata && len(e.Instruments) == 0 {
+		return nil
+	}
+	if a.AccountInitialNAV > 0 && a.AccountInitialNAV < a.InitialNAV {
+		return errors.New("runner: account capital is smaller than strategy capital")
+	}
+	if len(e.Instruments) == 0 || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() {
+		return errors.New("runner: paper execution requires instrument units and risk limits")
+	}
+	seen := map[string]bool{}
+	for sid, unit := range e.Instruments {
+		if err := unit.Validate(); err != nil {
+			return err
+		}
+		if sid <= 0 || seen[unit.ID] || unit.SettlementCurrency != currency || snap.SIDMap[sid] != "" && snap.SIDMap[sid] != unit.ID {
+			return fmt.Errorf("runner: execution SID %d has conflicting instrument identity or currency", sid)
+		}
+		seen[unit.ID] = true
+	}
+	for _, sids := range [][]int32{snap.Universe.Investable, snap.Universe.Tracked} {
+		for _, sid := range sids {
+			if _, exists := e.Instruments[sid]; !exists {
+				return fmt.Errorf("runner: missing execution instrument SID %d", sid)
+			}
+		}
+	}
+	return nil
+}
+
+// validateSourceEvents checks source-event decisions against mode, cadence delay and the factor source.
+func (d DecisionConfig) validateSourceEvents(mode Mode, sourceEvents bool) error {
+	if sourceEvents && (mode == Trade || d.DecisionDelayMS != 0 || d.Factor.Source == "" || d.Factor.TimeFrame == "") {
+		return errors.New("runner: source-event decisions require historical Research/Weights/Events, an explicit factor source/timeframe and zero decision delay")
+	}
+	return nil
+}
+
+// windowValid reports whether the decision cadence and execution window are usable.
+func (d DecisionConfig) windowValid() bool {
+	return d.DecisionInterval > 0 && d.DecisionDelayMS >= 0 && d.LatencyMS > 0 && d.ExpiryMS > d.LatencyMS && d.LabelWaitMS >= 0
+}
+
+// boundsValid reports whether the retention bounds are positive.
+func (o OutputConfig) boundsValid() bool { return o.MaxRecords > 0 && o.MaxPending > 0 }
+
+// validateLabels requires executable-return labels that a queue can hold.
+func (o OutputConfig) validateLabels() error {
+	for _, label := range o.Manifest.Labels {
+		if label.Kind != research.ExecutableReturn {
+			return errors.New("runner: archival pipeline requires executable-return horizons")
+		}
+	}
+	if len(o.Manifest.Labels) > 0 {
+		if _, err := research.NewLabelQueue(o.Manifest.Labels, 1, 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateIdentity checks manifest currency, code revision and cost rates.
+func (o OutputConfig) validateIdentity() error {
+	m := o.Manifest
+	if m.Currency == "" || m.CodeRevision == "" || m.Costs.FeeRate < 0 || m.Costs.SlippageRate < 0 || !stats.IsFinite(m.Costs.FeeRate+m.Costs.SlippageRate) {
+		return errors.New("runner: invalid replay currency, revision or costs")
+	}
+	return nil
+}
+
+// pricesValid reports whether the price stream is complete when inputs are checked.
+func (in InputConfig) pricesValid(checkInputs bool) bool {
+	return !checkInputs || in.Prices.Source != "" && in.Prices.TimeFrame != "" && in.Prices.Field != ""
+}
+
+// validateReplay checks price timeframe and the funding policy against the input sources.
+func (in InputConfig) validateReplay(mode Mode, costs research.CostSpec, checkInputs bool) error {
+	if (mode == Events || mode == Trade) && in.Prices.TimeFrame != "" && in.Prices.TimeFrame != "event" && in.Prices.TimeFrame != "1m" {
+		return errors.New("runner: events/trade require tick or 1m observable prices")
+	}
+	archiveFundingPending := !checkInputs && len(in.Chunks) > 0 && costs.FundingPolicy == ""
+	if !archiveFundingPending && costs.FundingPolicy != "explicit-zero" && !isStreamFundingPolicy(costs.FundingPolicy) {
+		return errors.New("runner: funding must be required-stream, storage or explicit-zero")
+	}
+	if costs.FundingPolicy == "storage" && len(in.Chunks) > 0 && in.HistoricalInput == nil {
+		return errors.New("runner: storage funding policy requires historical storage input")
+	}
+	if isStreamFundingPolicy(costs.FundingPolicy) && in.FundingSource == "" {
+		return errors.New("runner: required funding stream absent")
+	}
+	return nil
+}
+
+// validateRanges checks that the replay ranges of the archive or historical input are ordered.
+func (in InputConfig) validateRanges(checkInputs bool) error {
+	ranges := in.Chunks
+	if in.HistoricalInput != nil {
+		if len(in.Chunks) != 0 || in.HistoricalInput.Identity() == "" {
 			return errors.New("runner: historical input requires a stable identity and cannot also use archives")
 		}
-		ranges = c.HistoricalInput.Ranges()
+		ranges = in.HistoricalInput.Ranges()
 		if len(ranges) == 0 {
 			return errors.New("runner: historical input requires replay ranges")
 		}
@@ -106,50 +235,16 @@ func validateReplayConfig(c Config, requireExecutionMetadata, checkInputs bool) 
 		}
 		lastTo = chunk.To
 	}
-	for _, i := range c.Execution.Instruments {
-		if i.IsOption() && c.Mode != Events {
-			return errors.New("runner: cash options require Events paper accounting; Weights and live Trade unsupported")
-		}
-	}
-	if c.TerminalSettlementSource != "" && (c.Mode != Events && c.Mode != Weights || c.TerminalSettlementSource == c.Prices.Source || c.TerminalSettlementSource == c.FundingSource || c.TerminalSettlementSource == c.OptionExpirySource) {
+	return nil
+}
+
+// validateSettlement checks the terminal-settlement and option-expiry sources.
+func (in InputConfig) validateSettlement(mode Mode) error {
+	if in.TerminalSettlementSource != "" && (mode != Events && mode != Weights || in.TerminalSettlementSource == in.Prices.Source || in.TerminalSettlementSource == in.FundingSource || in.TerminalSettlementSource == in.OptionExpirySource) {
 		return errors.New("runner: terminal settlement requires distinct explicit source and paper Events or Weights mode")
 	}
-	if c.OptionExpirySource != "" && (c.Mode != Events || c.OptionExpirySource == c.Prices.Source || c.OptionExpirySource == c.FundingSource) {
+	if in.OptionExpirySource != "" && (mode != Events || in.OptionExpirySource == in.Prices.Source || in.OptionExpirySource == in.FundingSource) {
 		return errors.New("runner: option expiry needs a distinct explicit source and Events mode")
-	}
-	if c.Mode == Events || c.Mode == Trade {
-		if c.Execution.HistoryPath != "" && (c.Mode == Trade || c.Execution.StorePath != "" || c.Execution.SenderLeaseDir != "" || !filepath.IsAbs(c.Execution.HistoryPath)) {
-			return errors.New("runner: cold history requires simulated memory execution and an absolute path")
-		}
-		if (c.Execution.StorePath == "") != (c.Execution.SenderLeaseDir == "") {
-			return errors.New("runner: durable paper replay needs both store and lease paths")
-		}
-		if requireExecutionMetadata || len(c.Execution.Instruments) > 0 {
-			if c.AccountInitialNAV > 0 && c.AccountInitialNAV < c.InitialNAV {
-				return errors.New("runner: account capital is smaller than strategy capital")
-			}
-			e := c.Execution
-			if len(e.Instruments) == 0 || !e.MarginRate.IsPositive() || e.MarginRate.GreaterThan(dnum.NewFromInt(1)) || !e.MaxAccountMargin.IsPositive() || !e.MaxVirtualGross.IsPositive() || !e.StrategyGrossLimit.IsPositive() {
-				return errors.New("runner: paper execution requires instrument units and risk limits")
-			}
-			seen := map[string]bool{}
-			for sid, unit := range e.Instruments {
-				if err := unit.Validate(); err != nil {
-					return err
-				}
-				if sid <= 0 || seen[unit.ID] || unit.SettlementCurrency != c.Manifest.Currency || c.Snapshot.SIDMap[sid] != "" && c.Snapshot.SIDMap[sid] != unit.ID {
-					return fmt.Errorf("runner: execution SID %d has conflicting instrument identity or currency", sid)
-				}
-				seen[unit.ID] = true
-			}
-			for _, sids := range [][]int32{c.Snapshot.Universe.Investable, c.Snapshot.Universe.Tracked} {
-				for _, sid := range sids {
-					if _, exists := e.Instruments[sid]; !exists {
-						return fmt.Errorf("runner: missing execution instrument SID %d", sid)
-					}
-				}
-			}
-		}
 	}
 	return nil
 }

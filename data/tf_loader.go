@@ -235,11 +235,11 @@ func (f *TfSeriesLoader) readPage(fields []string, endMS int64, batchSize int, w
 			}
 			sess = sess.WithKlineRuntimeOptions(f.Deps.KlineOptions())
 			if f.AllowPhysicalRead {
-				_, rows, err = ormSeries.On(sess).GetPhysicalSeriesFieldsForConsumer(f.Instrument, f.Timeframe, fields,
+				_, rows, err = ormSeries.On(sess).GetPhysicalSeriesFieldsForConsumer(f.context(), f.Instrument, f.Timeframe, fields,
 					f.PhysicalConsumerTimeframe,
 					f.OffsetMS, endMS, batchSize, withUnFinish)
 			} else {
-				_, rows, err = ormSeries.On(sess).GetSeriesFields(f.Instrument, f.Timeframe, fields,
+				_, rows, err = ormSeries.On(sess).GetSeriesFields(f.context(), f.Instrument, f.Timeframe, fields,
 					f.OffsetMS, endMS, batchSize, withUnFinish)
 			}
 			conn.Release()

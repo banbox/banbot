@@ -8,24 +8,25 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // barMigrationStorage is a QuestDB storage whose visibility waits check four times and never sleep.
 func barMigrationStorage(t *testing.T) *Storage {
 	t.Helper()
-	return TestStorage(t, true, WithVisibilityPoll(orm.AdjPollScript(4)))
+	return newTestStorage(t, true, WithVisibilityPoll(ormtest.ScriptedPoll(4)))
 }
 
 func TestQuestBarMigrationRenamesKlineTablesAndCoverage(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.LegacyQuestBarDB()
+	db := ormtest.LegacyQuestBarDB()
 	db.Lag["kline_1m"] = 2 // the source WAL is still applying: the hook must wait before counting
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err != nil || got != 8 || !slices.Equal(db.Versions, []int64{8}) {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.Versions, err)
 	}
-	orm.AssertQuestBarMigrated(t, db)
+	ormtest.AssertQuestBarMigrated(t, db)
 	if db.Count("DROP TABLE") != 0 {
 		t.Fatalf("migration dropped a table: %v", db.Execs)
 	}
@@ -38,18 +39,18 @@ func TestQuestBarMigrationRenamesKlineTablesAndCoverage(t *testing.T) {
 			t.Fatalf("%s missing after the ensure pass", table)
 		}
 	}
-	orm.AssertQuestBarMigrated(t, db)
+	ormtest.AssertQuestBarMigrated(t, db)
 	// replaying an applied version is a no-op
 	execs := len(db.Execs)
-	if got, err = storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 8); err != nil || got != 8 || len(db.Execs) != execs {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 8); err != nil || got != 8 || len(db.Execs) != execs {
 		t.Fatalf("applied version replayed: version=%d err=%v", got, err)
 	}
 }
 
 func TestQuestBarMigrationFreshDatabaseHasNothingToRename(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.NewMemQuestBarDB()
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	db := ormtest.NewMemQuestBarDB()
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err != nil || got != 8 || db.Count("RENAME TABLE") != 0 || db.Count("DROP TABLE") != 0 {
 		t.Fatalf("fresh database: version=%d err=%v execs=%v", got, err, db.Execs)
 	}
@@ -57,7 +58,7 @@ func TestQuestBarMigrationFreshDatabaseHasNothingToRename(t *testing.T) {
 
 func TestQuestBarMigrationRetriesAfterPartialFailure(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.LegacyQuestBarDB()
+	db := ormtest.LegacyQuestBarDB()
 	want := errors.New("rename interrupted")
 	db.ExecErr = func(sql string) error {
 		if strings.HasPrefix(sql, `RENAME TABLE "kline_15m"`) {
@@ -65,7 +66,7 @@ func TestQuestBarMigrationRetriesAfterPartialFailure(t *testing.T) {
 		}
 		return nil
 	}
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if !errors.Is(err, want) || got != 7 || len(db.Versions) != 0 {
 		t.Fatalf("interrupted migration recorded: version=%d versions=%v err=%v", got, db.Versions, err)
 	}
@@ -73,19 +74,19 @@ func TestQuestBarMigrationRetriesAfterPartialFailure(t *testing.T) {
 		t.Fatalf("partial state lost rows: %v", db.Tables)
 	}
 	db.ExecErr = nil
-	got, err = storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err = storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err != nil || got != 8 || !slices.Equal(db.Versions, []int64{8}) {
 		t.Fatalf("retry: version=%d versions=%v err=%v", got, db.Versions, err)
 	}
-	orm.AssertQuestBarMigrated(t, db)
+	ormtest.AssertQuestBarMigrated(t, db)
 }
 
 // The source WAL never catches up: nothing is renamed, the version stays unrecorded and a later start succeeds.
 func TestQuestBarMigrationSourceWalTimeoutLeavesEverythingRetryable(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.LegacyQuestBarDB()
+	db := ormtest.LegacyQuestBarDB()
 	db.Lag["kline_1m"] = 1000
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "WAL not fully applied") || got != 7 || len(db.Versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.Versions, err)
 	}
@@ -96,24 +97,24 @@ func TestQuestBarMigrationSourceWalTimeoutLeavesEverythingRetryable(t *testing.T
 		t.Fatalf("source changed: %v %v", db.Tables, db.Sranges)
 	}
 	db.Lag["kline_1m"] = 0
-	if got, err = storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7); err != nil || got != 8 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7); err != nil || got != 8 {
 		t.Fatalf("retry: version=%d err=%v", got, err)
 	}
-	orm.AssertQuestBarMigrated(t, db)
+	ormtest.AssertQuestBarMigrated(t, db)
 }
 
 // The renamed table does not show the source's rows in time: the step fails without recording the version and
 // without dropping anything. The retry finds the source gone and completes.
 func TestQuestBarMigrationRenameVisibilityTimeout(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.LegacyQuestBarDB()
+	db := ormtest.LegacyQuestBarDB()
 	db.ExecErr = func(sql string) error {
 		if strings.HasPrefix(sql, `RENAME TABLE "kline_1m"`) {
 			db.Lag["kline_1m"] = 1000 // carried over to the renamed table: its rows stay invisible
 		}
 		return nil
 	}
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "does not show the rows") || got != 7 || len(db.Versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.Versions, err)
 	}
@@ -122,18 +123,18 @@ func TestQuestBarMigrationRenameVisibilityTimeout(t *testing.T) {
 	}
 	db.ExecErr = nil
 	db.Lag["bar_crypto_1m"] = 0
-	if got, err = storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7); err != nil || got != 8 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7); err != nil || got != 8 {
 		t.Fatalf("retry: version=%d err=%v", got, err)
 	}
-	orm.AssertQuestBarMigrated(t, db)
+	ormtest.AssertQuestBarMigrated(t, db)
 }
 
 // A target that already holds rows is never dropped: the migration stops with both tables intact.
 func TestQuestBarMigrationRefusesNonEmptyTarget(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.LegacyQuestBarDB()
+	db := ormtest.LegacyQuestBarDB()
 	db.Tables["bar_crypto_5m"] = map[int32]int64{9: 1}
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "bar_crypto_5m already exists and holds rows") || got != 7 || len(db.Versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.Versions, err)
 	}
@@ -146,16 +147,16 @@ func TestQuestBarMigrationRefusesNonEmptyTarget(t *testing.T) {
 // hook waits for the WAL, then sees the rows and refuses.
 func TestQuestBarMigrationDoesNotTrustEmptyReadOfLaggingTarget(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.LegacyQuestBarDB()
+	db := ormtest.LegacyQuestBarDB()
 	db.Tables["bar_crypto_1m"] = map[int32]int64{9: 4}
 	db.Lag["bar_crypto_1m"] = 2
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "already exists and holds rows") || got != 7 || db.Count("DROP TABLE") != 0 {
 		t.Fatalf("version=%d err=%v execs=%v", got, err, db.Execs)
 	}
 	// and when the target WAL never applies, the hook times out instead of dropping
 	db.Lag["bar_crypto_1m"] = 1000
-	got, err = storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err = storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "WAL not fully applied") || got != 7 || db.Count("DROP TABLE") != 0 ||
 		db.Tables["bar_crypto_1m"][9] != 4 || db.Tables["kline_1m"][1] != 100 {
 		t.Fatalf("version=%d err=%v execs=%v tables=%v", got, err, db.Execs, db.Tables)
@@ -166,15 +167,15 @@ func TestQuestBarMigrationDoesNotTrustEmptyReadOfLaggingTarget(t *testing.T) {
 // source takes its name.
 func TestQuestBarMigrationReplacesVerifiedEmptyTarget(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.LegacyQuestBarDB()
+	db := ormtest.LegacyQuestBarDB()
 	db.Tables["bar_crypto_1h"] = map[int32]int64{}
 	db.Lag["bar_crypto_1h"] = 1
 	db.DropLag["bar_crypto_1h"] = 2
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err != nil || got != 8 || db.Count(`DROP TABLE "bar_crypto_1h"`) != 1 || db.Count("DROP TABLE") != 1 {
 		t.Fatalf("version=%d err=%v execs=%v", got, err, db.Execs)
 	}
-	orm.AssertQuestBarMigrated(t, db)
+	ormtest.AssertQuestBarMigrated(t, db)
 	drop := slices.Index(db.Execs, `DROP TABLE "bar_crypto_1h"`)
 	if drop < 0 || !strings.HasPrefix(db.Execs[drop+1], `RENAME TABLE "kline_1h" TO "bar_crypto_1h"`) {
 		t.Fatalf("drop and rename order: %v", db.Execs)
@@ -185,10 +186,10 @@ func TestQuestBarMigrationReplacesVerifiedEmptyTarget(t *testing.T) {
 // is not done, a timeout leaves the version unrecorded, and the retry re-issues the idempotent UPDATE.
 func TestQuestBarMigrationCoverageRewriteWaitsAndTimesOut(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := orm.LegacyQuestBarDB()
+	db := ormtest.LegacyQuestBarDB()
 	visible := false
-	stuck := &orm.StuckSRangesDB{MemQuestBarDB: db, Stuck: func() bool { return !visible }}
-	got, err := storage.applyQuestDBMigrations(context.Background(), stuck, orm.QuestBarMigrationDDL, 7)
+	stuck := &ormtest.StuckSRangesDB{MemQuestBarDB: db, Stuck: func() bool { return !visible }}
+	got, err := storage.applyQuestDBMigrations(context.Background(), stuck, ormtest.QuestBarMigrationDDL, 7)
 	if err == nil || !strings.Contains(err.Error(), "sranges_q still shows 3 rows of kline_1m") || got != 7 || len(db.Versions) != 0 {
 		t.Fatalf("version=%d versions=%v err=%v", got, db.Versions, err)
 	}
@@ -197,34 +198,34 @@ func TestQuestBarMigrationCoverageRewriteWaitsAndTimesOut(t *testing.T) {
 	}
 	visible = true
 	updates := db.Count("UPDATE sranges_q")
-	if got, err = storage.applyQuestDBMigrations(context.Background(), stuck, orm.QuestBarMigrationDDL, 7); err != nil || got != 8 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), stuck, ormtest.QuestBarMigrationDDL, 7); err != nil || got != 8 {
 		t.Fatalf("retry: version=%d err=%v", got, err)
 	}
 	if db.Count("UPDATE sranges_q") != updates+len(orm.StoredKlineTimeframes()) {
 		t.Fatalf("retry did not re-issue the coverage UPDATE: %v", db.Execs)
 	}
-	orm.AssertQuestBarMigrated(t, db)
+	ormtest.AssertQuestBarMigrated(t, db)
 	// the coverage wait also requires the sranges_q WAL to be applied before it trusts a zero count
-	db2 := orm.LegacyQuestBarDB()
+	db2 := ormtest.LegacyQuestBarDB()
 	db2.Lag["sranges_q"] = 2
-	if got, err = storage.applyQuestDBMigrations(context.Background(), db2, orm.QuestBarMigrationDDL, 7); err != nil || got != 8 || db2.Lag["sranges_q"] != 0 {
+	if got, err = storage.applyQuestDBMigrations(context.Background(), db2, ormtest.QuestBarMigrationDDL, 7); err != nil || got != 8 || db2.Lag["sranges_q"] != 0 {
 		t.Fatalf("lagging sranges_q: version=%d err=%v lag=%d", got, err, db2.Lag["sranges_q"])
 	}
 }
 
 func TestQuestMigrationHookNeedsQueryableConnection(t *testing.T) {
 	storage := barMigrationStorage(t)
-	db := &orm.RewriteExecStub{ExecX: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	db := &ormtest.RewriteExecStub{ExecX: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 		return pgconn.CommandTag{}, nil
 	}}
-	got, err := storage.applyQuestDBMigrations(context.Background(), db, orm.QuestBarMigrationDDL, 7)
+	got, err := storage.applyQuestDBMigrations(context.Background(), db, ormtest.QuestBarMigrationDDL, 7)
 	if err == nil || got != 7 {
 		t.Fatalf("hook ran without a queryable connection: version=%d err=%v", got, err)
 	}
 }
 
 func TestPgBarMigrationHookStatements(t *testing.T) {
-	db := &orm.PgBarMigrationDB{Tables: map[string]bool{"kline_1m": true, "kline_1h": true, "bar_crypto_1h": false}}
+	db := &ormtest.PgBarMigrationDB{Tables: map[string]bool{"kline_1m": true, "kline_1h": true, "bar_crypto_1h": false}}
 	if err := migratePgKlineToBarTables(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +250,7 @@ func TestPgBarMigrationHookStatements(t *testing.T) {
 		t.Fatalf("tables = %v", db.Tables)
 	}
 	// a target that holds rows stops the migration before anything is dropped or renamed
-	db = &orm.PgBarMigrationDB{Tables: map[string]bool{"kline_1m": true, "bar_crypto_1m": true}}
+	db = &ormtest.PgBarMigrationDB{Tables: map[string]bool{"kline_1m": true, "bar_crypto_1m": true}}
 	if err := migratePgKlineToBarTables(context.Background(), db); err == nil || len(db.Execs) != 0 {
 		t.Fatalf("non-empty target: err=%v execs=%v", err, db.Execs)
 	}
@@ -268,7 +269,7 @@ func TestPgBarMigrationHookStatements(t *testing.T) {
 func TestQuestMigrationWaitsForAlterToApply(t *testing.T) {
 	storage := barMigrationStorage(t)
 	const ddl = "-- version 20\nALTER TABLE probe_q ADD COLUMN extra INT;\nINSERT INTO probe_q (extra) VALUES (1);\n"
-	db := orm.NewMemQuestBarDB()
+	db := ormtest.NewMemQuestBarDB()
 	db.Tables["probe_q"] = map[int32]int64{}
 	lagAtInsert := -1
 	db.ExecErr = func(sql string) error {
@@ -284,7 +285,7 @@ func TestQuestMigrationWaitsForAlterToApply(t *testing.T) {
 	if err != nil || got != 20 || lagAtInsert != 0 {
 		t.Fatalf("version=%d err=%v WAL lag when the next statement ran=%d", got, err, lagAtInsert)
 	}
-	db = orm.NewMemQuestBarDB()
+	db = ormtest.NewMemQuestBarDB()
 	db.Tables["probe_q"] = map[int32]int64{}
 	db.ExecErr = func(sql string) error {
 		if strings.HasPrefix(sql, "ALTER TABLE probe_q") {
@@ -304,7 +305,7 @@ func TestQuestMigrationWaitsForAlterToApply(t *testing.T) {
 func TestQuestMigrationWaitsForInsertToApply(t *testing.T) {
 	storage := barMigrationStorage(t)
 	const ddl = "-- version 20\nINSERT INTO probe_q (extra) VALUES (1);\nDROP TABLE IF EXISTS after_q;\n"
-	db := orm.NewMemQuestBarDB()
+	db := ormtest.NewMemQuestBarDB()
 	db.Tables["probe_q"] = map[int32]int64{}
 	lagAtNext := -1
 	db.ExecErr = func(sql string) error {
@@ -321,7 +322,7 @@ func TestQuestMigrationWaitsForInsertToApply(t *testing.T) {
 		t.Fatalf("version=%d err=%v WAL lag when the next statement ran=%d", got, err, lagAtNext)
 	}
 
-	db = orm.NewMemQuestBarDB()
+	db = ormtest.NewMemQuestBarDB()
 	db.Tables["probe_q"] = map[int32]int64{}
 	db.ExecErr = func(sql string) error {
 		if strings.HasPrefix(sql, "INSERT INTO probe_q") {
@@ -353,7 +354,7 @@ func TestQuestInstrumentCarryOverWaitsForItsWal(t *testing.T) {
 		t.Fatal("version 6 is missing from the QuestDB migrations")
 	}
 	body, _, _ := strings.Cut(tail, "-- version 7\n")
-	db := orm.NewMemQuestBarDB()
+	db := ormtest.NewMemQuestBarDB()
 	db.Tables["instrument_q"], db.Tables["symbol_alias_q"] = map[int32]int64{}, map[int32]int64{}
 	db.ExecErr = func(sql string) error {
 		if strings.HasPrefix(sql, "INSERT INTO symbol_alias_q") {

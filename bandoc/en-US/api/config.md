@@ -5,7 +5,7 @@ See [configuration](../guide/configuration.md) for user workflows. Embedded prog
 ## Load unified configuration
 
 ```go
-args := &config.CmdArgs{
+args := &config.LoadOptions{
     DataDir: "/path/to/data",
     Configs: config.ArrString{"experiment.yml"},
 }
@@ -20,17 +20,17 @@ if yamlErr != nil {
 _ = effective
 ```
 
-`LoadSpec(args *CmdArgs, showLog bool) (*Spec, *errs.Error)` reads default files, explicit files, inline YAML, and explicit CLI overrides. `LoadRaw` returns the merged YAML tree and per-key origins before validation (`Raw.Spec()` validates and freezes it); `ParseSpec(data, path)` and `ParseSpecFiles(paths, showLog)` parse documents without CLI arguments. Ordinary loading does not migrate, back up, or rewrite user files. Unknown configuration keys are errors that name the closest known key; root keys starting with `x-` are ignored (YAML anchors).
+`LoadSpec(args *LoadOptions, showLog bool) (*Spec, *errs.Error)` reads default files, explicit files, inline YAML, and explicit CLI overrides. `LoadRaw` returns the merged YAML tree and per-key origins before validation (`Raw.Spec()` validates and freezes it); `ParseSpec(data, path)` and `ParseSpecFiles(paths, showLog)` parse documents without CLI arguments. Ordinary loading does not migrate, back up, or rewrite user files. Unknown configuration keys are errors that name the closest known key; root keys starting with `x-` are ignored (YAML anchors).
 
 | Type | Contract |
 | --- | --- |
-| `CmdArgs` | CLI inputs including `Configs`, `ConfigData`, `DataDir`, `NoDefault`, time/symbol and optimization options; a field does not imply every subcommand exposes its flag |
+| `LoadOptions` | CLI overrides for the loader: `Configs`, `ConfigData`, `DataDir`, `NoDefault`, time/symbol/timeframe/stake overrides. Command-specific parameters live in each `cli/<group>` `Options`, not here. `LogOptions` holds log file/level/timezone and `Install`s the logger |
 | `Raw` | Parsed YAML layers merged into one tree with the origin (file / inline / CLI / env / default) of every key; `Spec()` validates it |
 | `Config` | The typed configuration body. `Policies []*RunPolicyConfig` is the single policy list; `Policies[i].Engine` selects the engine, and `TimeSeriesPolicies()` / `PoliciesOf(engine)` filter it. Keys, enums, ranges, defaults and docs are declared by struct tags (`yaml`, `schema`, `doc`) |
 | `RunPolicyConfig` | Strategy name, `Engine` (`time_series` default / `factor`), `StrategyID`, `Account`, `CapitalWeight`, `Factor` (factor engine keys), `Markets` (market labels it runs on, empty for every market), timeframes, `refine_tf`, direction, pairs, `Universe`, `Roll`, `Params map[string]float64`, `PairParams`, sizing/filter options; `Def` / `DefInt` declare search parameters, and `PairDup(market, symbol)` returns the policy with one instrument's parameters (`pair_params` keyed `market@symbol` or by the symbol) |
 | `Spec` | The validated, frozen configuration of one run: `View() *Config` (shared, read-only), origins, content hash, directories and display location. Engines and runtimes all hold a `*Spec`; changes derive a new one |
 
-`CmdArgs.ExplicitFlags` records flags actually supplied. Go callers overriding YAML with zero/empty values must also set the relevant marker. `RawPairs` and `RawTimeFrames` are comma-separated CLI strings corresponding to parsed `Pairs` and `TimeFrames`.
+`LoadOptions.ExplicitFlags` records flags actually supplied. Go callers overriding YAML with zero/empty values must also set the relevant marker. `Pairs` and `TimeFrames` are comma-separated string lists split by `Init()`.
 
 ## Spec API
 
@@ -48,7 +48,7 @@ _ = effective
 
 For example, `spec.ResolvePath("data.archive")` follows the file actually supplying that field. Inline/CLI layers use the data directory or, when absent, the working directory. Missing fields, empty paths, or required path bases return errors.
 
-`LoadRuntimeSpec(args *CmdArgs)` loads a process data directory and returns the normalized spec. `Config.CheckTimeSeriesOnly()` is the guard of time-series-only tools (the optimizer): it refuses factor policies, `data`/`execution` overrides and the `capital_weight` / `account` / `id` fields.
+`LoadRuntimeSpec(args *LoadOptions)` loads a process data directory and returns the normalized spec. `Config.CheckTimeSeriesOnly()` is the guard of time-series-only tools (the optimizer): it refuses factor policies, `data`/`execution` overrides and the `capital_weight` / `account` / `id` fields.
 
 ## Structure and validation
 

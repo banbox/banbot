@@ -184,7 +184,7 @@ func keepRetiredStaticPairs(deps *FilterContext, vols []*SymbolVol, kept []strin
 		if _, err := download.LookupVenueMarket(deps.Exchange, item.Symbol); err == nil {
 			continue // listed, dropped by the cost filter
 		}
-		if download.RetiredSymbolReplayable(deps.Symbols, info.ID, item.Symbol, deps.ConfigView()) {
+		if download.RetiredSymbolReplayable(deps.context(), deps.Symbols, info.ID, item.Symbol, deps.ConfigView()) {
 			out = append(out, item.Symbol)
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -19,7 +21,7 @@ func TestChanVARRecoversCoupledSystem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Lags != 1 || !finite(bic) {
+	if v.Lags != 1 || !stats.IsFinite(bic) {
 		t.Fatalf("lag selection %d %g", v.Lags, bic)
 	}
 	pred, err := v.Forecast([][]float64{{3, 5}})

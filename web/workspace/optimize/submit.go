@@ -46,7 +46,7 @@ func (src Source) Spec(req Request) (*config.Spec, error) {
 		defer os.RemoveAll(dir)
 		paths, noDefault = resolved, true
 	}
-	spec, err := config.LoadSpec(&config.CmdArgs{Configs: paths, DataDir: src.DataDir, NoDefault: noDefault}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{Configs: paths, DataDir: src.DataDir, NoDefault: noDefault}, false)
 	if err != nil {
 		return nil, invalid(err.Short())
 	}

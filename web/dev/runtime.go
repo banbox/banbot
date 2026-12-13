@@ -35,7 +35,7 @@ type DevDeps struct {
 	Data        *data.RuntimeDeps
 	ConfigPaths []string
 	SetupOnly   bool
-	SetupArgs   *config.CmdArgs
+	SetupArgs   *config.LoadOptions
 	Maintenance ddata.DataToolsRunner
 	// BacktestPreflight validates engine configuration without opening services.
 	BacktestPreflight func(*config.Spec) error

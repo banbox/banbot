@@ -5,6 +5,8 @@ import (
 	"math"
 	"sort"
 	"time"
+
+	"github.com/banbox/banbot/stats"
 )
 
 type BoundaryFlowPeriod struct {
@@ -20,13 +22,13 @@ type TWRRReport struct {
 }
 
 func linkTWRR(returns []float64, years float64) (TWRRReport, error) {
-	if len(returns) == 0 || len(returns) > 1000000 || !afmlFinite(years) || years <= 0 {
+	if len(returns) == 0 || len(returns) > 1000000 || !stats.IsFinite(years) || years <= 0 {
 		return TWRRReport{}, errors.New("afml: invalid TWRR sample/elapsed years")
 	}
 	logwealth := 0.
 	bankrupt := false
 	for _, r := range returns {
-		if !afmlFinite(r) || r < -1 {
+		if !stats.IsFinite(r) || r < -1 {
 			return TWRRReport{}, errors.New("afml: invalid TWRR subperiod return")
 		}
 		if r == -1 {
@@ -44,7 +46,7 @@ func linkTWRR(returns []float64, years float64) (TWRRReport, error) {
 	out.Wealth = math.Exp(logwealth)
 	out.TotalReturn = math.Expm1(logwealth)
 	out.AnnualizedReturn = math.Expm1(logwealth / years)
-	if !afmlFinite(out.Wealth) || !afmlFinite(out.AnnualizedReturn) {
+	if !stats.IsFinite(out.Wealth) || !stats.IsFinite(out.AnnualizedReturn) {
 		return TWRRReport{}, errors.New("afml: TWRR accumulation overflow")
 	}
 	return out, nil
@@ -64,13 +66,13 @@ func BoundaryFlowTWRR(periods []BoundaryFlowPeriod, years float64, cutoffMS int6
 			return TWRRReport{}, errors.New("afml: discontinuous or unavailable TWRR valuation")
 		}
 		for _, v := range []float64{p.BeginNAV, p.EndNAV, p.StartInflow, p.EndOutflow} {
-			if !afmlFinite(v) || v < 0 {
+			if !stats.IsFinite(v) || v < 0 {
 				return TWRRReport{}, errors.New("afml: invalid TWRR NAV/flow")
 			}
 		}
 		capital := p.BeginNAV + p.StartInflow
 		end := p.EndNAV + p.EndOutflow
-		if capital <= 0 || !afmlFinite(capital) || !afmlFinite(end) {
+		if capital <= 0 || !stats.IsFinite(capital) || !stats.IsFinite(end) {
 			return TWRRReport{}, errors.New("afml: invalid TWRR invested capital")
 		}
 		returns[i] = end/capital - 1
@@ -90,14 +92,14 @@ type SourceTWRRLeg struct {
 // by max(0,sum(transacted_dirty*deltaHolding)), not max per instrument. Broker
 // costs must be provided separately in dollars to subtract from the period PnL.
 func SourceTWRRSubperiod(legs []SourceTWRRLeg, executionCosts float64) (returnRate, pnl, capital float64, err error) {
-	if len(legs) == 0 || len(legs) > 10000 || !afmlFinite(executionCosts) || executionCosts < 0 {
+	if len(legs) == 0 || len(legs) > 10000 || !stats.IsFinite(executionCosts) || executionCosts < 0 {
 		return 0, 0, 0, errors.New("afml: invalid source TWRR holdings/costs")
 	}
 	purchases := 0.
 	pnl = -executionCosts
 	for _, l := range legs {
 		for _, v := range []float64{l.PreviousHolding, l.Holding, l.PreviousClean, l.Clean, l.PreviousDirty, l.Accrual, l.TransactedClean, l.TransactedDirty} {
-			if !afmlFinite(v) {
+			if !stats.IsFinite(v) {
 				return 0, 0, 0, errors.New("afml: nonfinite source TWRR leg")
 			}
 		}
@@ -107,11 +109,11 @@ func SourceTWRRSubperiod(legs []SourceTWRRLeg, executionCosts float64) (returnRa
 		purchases += l.TransactedDirty * delta
 	}
 	capital += math.Max(0, purchases)
-	if capital <= 0 || !afmlFinite(capital) || !afmlFinite(pnl) {
+	if capital <= 0 || !stats.IsFinite(capital) || !stats.IsFinite(pnl) {
 		return 0, 0, 0, errors.New("afml: undefined source TWRR capital")
 	}
 	returnRate = pnl / capital
-	if !afmlFinite(returnRate) || returnRate < -1 {
+	if !stats.IsFinite(returnRate) || returnRate < -1 {
 		return 0, 0, 0, errors.New("afml: undefined source TWRR return")
 	}
 	return
@@ -131,7 +133,7 @@ type ExecutionCostReport struct {
 // cost has undefined return-on-costs, indicated by its flag.
 func ExecutionCostMetrics(netPnL, turnovers, fees, slippage float64) (ExecutionCostReport, error) {
 	r := ExecutionCostReport{NetPnL: netPnL, Turnovers: turnovers, Fees: fees, Slippage: slippage, TotalExecutionCosts: fees + slippage}
-	if !afmlFinite(netPnL) || !afmlFinite(turnovers) || turnovers < 0 || !afmlFinite(fees) || fees < 0 || !afmlFinite(slippage) || !afmlFinite(r.TotalExecutionCosts) {
+	if !stats.IsFinite(netPnL) || !stats.IsFinite(turnovers) || turnovers < 0 || !stats.IsFinite(fees) || fees < 0 || !stats.IsFinite(slippage) || !stats.IsFinite(r.TotalExecutionCosts) {
 		return ExecutionCostReport{}, errors.New("afml: invalid execution-cost report")
 	}
 	if turnovers > 0 {
@@ -145,7 +147,7 @@ func ExecutionCostMetrics(netPnL, turnovers, fees, slippage float64) (ExecutionC
 		r.ReturnOnExecutionCosts = netPnL / r.TotalExecutionCosts
 	}
 	for _, v := range []float64{r.FeesPerTurnover, r.SlippagePerTurnover, r.NetPnLPerTurnover, r.ReturnOnExecutionCosts} {
-		if !afmlFinite(v) {
+		if !stats.IsFinite(v) {
 			return ExecutionCostReport{}, errors.New("afml: execution-cost ratio overflow")
 		}
 	}
@@ -171,7 +173,7 @@ func LifecycleConcentration(betTimes []int64, betReturns []float64, equityTimes 
 	pos, neg := []float64{}, []float64{}
 	months := map[int64]float64{}
 	for i, v := range betReturns {
-		if betTimes[i] < 0 || (i > 0 && betTimes[i] < betTimes[i-1]) || !afmlFinite(v) {
+		if betTimes[i] < 0 || (i > 0 && betTimes[i] < betTimes[i-1]) || !stats.IsFinite(v) {
 			return r, errors.New("afml: invalid lifecycle chronology/return")
 		}
 		if v > 0 {
@@ -200,9 +202,9 @@ func LifecycleConcentration(betTimes []int64, betReturns []float64, equityTimes 
 	if err != nil {
 		return r, err
 	}
-	r.HasPositiveHHI = afmlFinite(r.PositiveHHI)
-	r.HasNegativeHHI = afmlFinite(r.NegativeHHI)
-	r.HasMonthlyCountHHI = afmlFinite(r.MonthlyCountHHI)
+	r.HasPositiveHHI = stats.IsFinite(r.PositiveHHI)
+	r.HasNegativeHHI = stats.IsFinite(r.NegativeHHI)
+	r.HasMonthlyCountHHI = stats.IsFinite(r.MonthlyCountHHI)
 	if !r.HasPositiveHHI {
 		r.PositiveHHI = 0
 	}

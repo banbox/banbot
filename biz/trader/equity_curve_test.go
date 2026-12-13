@@ -16,7 +16,7 @@ func equityRecorderFixture(t *testing.T) (*EquityRecorder, *ormo.OrderState, int
 	t.Helper()
 	state := ormo.NewOrderState()
 	state.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	if err := ormo.InitLiveTasksWithState(state, []string{"acc"}, "bot", true); err != nil {
+	if err := ormo.InitLiveTasksWithState(context.Background(), state, []string{"acc"}, "bot", true); err != nil {
 		t.Fatal(err)
 	}
 	task := state.GetTaskID("acc")
@@ -99,7 +99,7 @@ func TestEquityRecorderSkipsUnrecordedTasksAndPrunesHourly(t *testing.T) {
 	in.TaskID, in.Equity, in.EquityValid = task, 100, true
 	// An old full-resolution burst gets thinned by the next record.
 	*now = ormo.EquityFullResMS + 3*3600*1000
-	_, conn, _ := state.Conn(true)
+	_, conn, _ := state.Conn(context.Background(), true)
 	_ = ormo.EnsureEquitySnapshotTable(context.Background(), conn)
 	for ts := int64(1); ts <= 12; ts++ {
 		_ = ormo.InsertEquitySnapshot(context.Background(), conn, &ormo.EquitySnapshot{TaskID: task, TsMS: ts * 60000})

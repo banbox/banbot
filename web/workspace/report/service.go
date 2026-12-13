@@ -184,7 +184,7 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 	var configWarnings []string
 	if fsx.Exists(configPath) {
 		// the stored configuration of a finished run is read, not run: removed keys are warnings
-		spec, warnings, err := config.LoadStored(&config.CmdArgs{Configs: []string{configPath}, NoDefault: true, DataDir: layout.DataDir})
+		spec, warnings, err := config.LoadStored(&config.LoadOptions{Configs: []string{configPath}, NoDefault: true, DataDir: layout.DataDir})
 		if err != nil {
 			return nil, err
 		}

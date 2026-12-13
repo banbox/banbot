@@ -6,6 +6,8 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 )
 
@@ -13,10 +15,10 @@ import (
 // resolves in the market, and the retired-member registration (back-tests that replay retired symbols) accepts
 // it from its stored history without changing what the master holds.
 func TestDelistedCarriedOverInstrumentResolvesForBacktest(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
-		db := catalog.NewMemInstrumentDB(quest)
-		catalog.SeedLegacyMaster(db, orm.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 100, 0), orm.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 100, 5000))
-		run, err := catalog.SyncPerpRun(t, db, orm.BacktestCore(), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
+		db := ormtest.NewMemInstrumentDB(quest)
+		ormtest.SeedLegacyMaster(db, ormtest.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 100, 0), ormtest.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 100, 5000))
+		run, err := catalogtest.SyncPerpRun(t, db, ormtest.BacktestCore(), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,7 +37,7 @@ func TestDelistedCarriedOverInstrumentResolvesForBacktest(t *testing.T) {
 			return 0, 0, nil
 		}
 		writes := db.InsWrites
-		skipped, ensErr := EnsureCurSymbolsSkippingUnavailable(run.Catalog, run.Venue, cfg.Pairs, cfg, "", orm.BacktestCore())
+		skipped, ensErr := EnsureCurSymbolsSkippingUnavailable(run.Catalog, run.Venue, cfg.Pairs, cfg, "", ormtest.BacktestCore())
 		if ensErr != nil || len(skipped) != 0 {
 			t.Fatalf("retired registration = %v, %v", skipped, ensErr)
 		}

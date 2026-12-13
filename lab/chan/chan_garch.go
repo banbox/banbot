@@ -6,6 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/banbox/banbot/stats"
+
 	"gonum.org/v1/gonum/optimize"
 )
 
@@ -30,13 +32,13 @@ type GARCHFilter struct {
 }
 
 func (m GARCH) Filter() (*GARCHFilter, error) {
-	if !finite(m.Omega) || m.Omega <= 0 || !finite(m.InitialVariance) || m.InitialVariance <= 0 || len(m.ReturnCoefficients)+len(m.VarianceCoefficients) == 0 || len(m.ReturnCoefficients) > 10 || len(m.VarianceCoefficients) > 10 {
+	if !stats.IsFinite(m.Omega) || m.Omega <= 0 || !stats.IsFinite(m.InitialVariance) || m.InitialVariance <= 0 || len(m.ReturnCoefficients)+len(m.VarianceCoefficients) == 0 || len(m.ReturnCoefficients) > 10 || len(m.VarianceCoefficients) > 10 {
 		return nil, fmt.Errorf("chan: invalid GARCH model")
 	}
 	sum := 0.
 	for _, coefficients := range [][]float64{m.ReturnCoefficients, m.VarianceCoefficients} {
 		for _, v := range coefficients {
-			if !finite(v) || v < 0 {
+			if !stats.IsFinite(v) || v < 0 {
 				return nil, fmt.Errorf("chan: invalid GARCH coefficients")
 			}
 			sum += v
@@ -68,14 +70,14 @@ func (f *GARCHFilter) Forecast() (float64, error) {
 	for j, b := range f.model.VarianceCoefficients {
 		h += b * f.variances[len(f.variances)-j-1]
 	}
-	if !finite(h) || h <= 0 {
+	if !stats.IsFinite(h) || h <= 0 {
 		return 0, fmt.Errorf("chan: GARCH variance overflow")
 	}
 	return h, nil
 }
 
 func (f *GARCHFilter) Observe(r float64) error {
-	if !finite(r) || !finite(r*r) {
+	if !stats.IsFinite(r) || !stats.IsFinite(r*r) {
 		return fmt.Errorf("chan: invalid GARCH return")
 	}
 	h, err := f.Forecast()
@@ -111,7 +113,7 @@ func (m GARCH) ConditionalVariances(returns []float64) ([]float64, float64, erro
 		}
 		ll -= .5 * (math.Log(2*math.Pi*h) + r*r/h)
 	}
-	if !finite(ll) {
+	if !stats.IsFinite(ll) {
 		return nil, 0, fmt.Errorf("chan: GARCH likelihood overflow")
 	}
 	return values, ll, nil
@@ -123,12 +125,12 @@ func FitGARCH(returns []float64, s GARCHFitSpec) (GARCH, error) {
 	}
 	variance := 0.
 	for _, r := range returns {
-		if !finite(r) || !finite(r*r) {
+		if !stats.IsFinite(r) || !stats.IsFinite(r*r) {
 			return GARCH{}, fmt.Errorf("chan: nonfinite GARCH data")
 		}
 		variance += r * r / float64(len(returns))
 	}
-	if !finite(variance) || variance <= 0 {
+	if !stats.IsFinite(variance) || variance <= 0 {
 		return GARCH{}, fmt.Errorf("chan: zero GARCH return scale")
 	}
 	data := make([]float64, len(returns))
@@ -172,7 +174,7 @@ func FitGARCH(returns []float64, s GARCHFitSpec) (GARCH, error) {
 		start[1+s.Q+j] = math.Log(.8 / float64(s.P) / .1)
 	}
 	result, err := optimize.Minimize(optimize.Problem{Func: objective}, start, &optimize.Settings{FuncEvaluations: s.MaxEvaluations, MajorIterations: s.MaxIterations, Runtime: s.Runtime, Converger: &optimize.FunctionConverge{Absolute: 1e-8, Relative: 1e-9, Iterations: 40}}, &optimize.NelderMead{})
-	if err != nil || result == nil || result.Status.Early() || !finite(result.F) || result.F >= 1e99 {
+	if err != nil || result == nil || result.Status.Early() || !stats.IsFinite(result.F) || result.F >= 1e99 {
 		return GARCH{}, fmt.Errorf("chan: GARCH optimizer did not converge: %w", err)
 	}
 	m := decode(result.X)

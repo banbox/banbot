@@ -64,7 +64,7 @@ func (d *RuntimeDeps) BaseConv(account string, orders []*ormo.InOutOrder) *ormo.
 	}
 	var rates *refdata.FXRates
 	if d != nil && d.Storage != nil && d.Symbols != nil {
-		rates = refdata.NewFXRates(refdata.FXOptions{Base: base, Loader: refdata.NewFXStoreLoader(
+		rates = refdata.NewFXRates(d.Context(), refdata.FXOptions{Base: base, Loader: refdata.NewFXStoreLoader(
 			ormSeries.NewSeriesStore(ormSeries.NewSeriesRepo(d.Storage)), d.Symbols, refdata.FXStoreOptions{})})
 	}
 	return &ormo.BaseConv{Base: base, Rate: func(from, to string, tsMS int64) (float64, bool) {

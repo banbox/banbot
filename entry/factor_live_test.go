@@ -43,7 +43,11 @@ func TestFactorLiveUnsupportedBindingFailsClosedBeforeRuntimeIO(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `binding "unsupported-binding" is not registered`) {
 		t.Fatalf("unsupported binding: %v", err)
 	}
-	err = validateFactorLiveConfig(runner.Config{Chunks: []finput.Chunk{{Path: "archive.gob"}}})
+	err = validateFactorLiveConfig(runner.Config{
+		InputConfig: runner.InputConfig{
+			Chunks: []finput.Chunk{{Path: "archive.gob"}},
+		},
+	})
 	if err == nil || !strings.Contains(err.Error(), "refuses archive") {
 		t.Fatalf("real archive execution admitted: %v", err)
 	}
@@ -93,7 +97,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			invalid := c
 			test.change(&invalid)
-			if err := runLiveEngine(context.Background(), &config.CmdArgs{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{invalid}, Provider: name, Out: io.Discard}); err == nil || !strings.Contains(err.Error(), test.reason) {
+			if err := runLiveEngine(context.Background(), RunOptions{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{invalid}, Provider: name, Out: io.Discard}); err == nil || !strings.Contains(err.Error(), test.reason) {
 				t.Fatalf("invalid config reached session initialization: %v", err)
 			}
 			if err := (&explicitEntrySession{}).runFactorLive(context.Background(), nil, invalid, binding, io.Discard); err == nil || !strings.Contains(err.Error(), test.reason) {
@@ -104,7 +108,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	other := c
 	other.StrategyID += "-other"
 	other.Execution.MaxVirtualGross = dnum.NewFromInt(30000)
-	if err := runLiveEngine(context.Background(), &config.CmdArgs{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c, other}, Provider: name, Out: io.Discard}); err == nil || !strings.Contains(err.Error(), "incompatible shared live") {
+	if err := runLiveEngine(context.Background(), RunOptions{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c, other}, Provider: name, Out: io.Discard}); err == nil || !strings.Contains(err.Error(), "incompatible shared live") {
 		t.Fatal("group incompatibility checked after session initialization", err)
 	}
 	if factories.Load() != 0 || funding.Load() != 0 {
@@ -604,13 +608,11 @@ func TestFactorCommandPreservesRunnerAndCleanupErrors(t *testing.T) {
 	}
 	primaryErr := errors.New("execution sink failed")
 	cleanupErr := errors.New("ledger close failed")
-	cmd := newStrategyBacktestCommand(func(context.Context, runner.Config, bool) (runner.Sink, func() error, error) {
+	factory := func(context.Context, runner.Config, bool) (runner.Sink, func() error, error) {
 		return &failingEntryFactorSink{primaryErr}, func() error { return cleanupErr }, nil
-	})
-	cmd.SetArgs([]string{"--no-default", "--config", path})
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	err := cmd.Execute()
+	}
+	process := Process{Load: config.LoadOptions{NoDefault: true, Configs: config.ArrString{path}}}
+	err := Backtest(context.Background(), RunOptions{Process: process}, "", factory, io.Discard)
 	if !errors.Is(err, cleanupErr) || !errors.Is(err, primaryErr) {
 		t.Fatalf("primary/cleanup error lost: %v", err)
 	}

@@ -723,7 +723,7 @@ func (b *BackTest) Init() *errs.Error {
 	}
 	// listing dates come from the data venue of every market
 	for _, venue := range deps.Markets.DataVenues() {
-		if err = download.InitListDatesWithExchange(b.symbols, venue.Exchange()); err != nil {
+		if err = download.InitListDatesWithExchange(b.backtestSeriesContext(), b.symbols, venue.Exchange()); err != nil {
 			return err
 		}
 	}

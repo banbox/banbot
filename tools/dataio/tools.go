@@ -250,7 +250,7 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 		}
 		klines = newKlines
 	}
-	oldStart, oldEnd := ormSeries.On(sess).GetKlineRange(exs.ID, timeFrame)
+	oldStart, oldEnd := ormSeries.On(sess).GetKlineRange(deps.Context, exs.ID, timeFrame)
 	if oldStart <= startMS && endMS <= oldEnd {
 		// 都已存在，无需写入
 		return nil
@@ -378,16 +378,23 @@ func resolveInMarkets(symbols *ormCatalog.Catalog, markets []*exgmarket.MarketCt
 	return nil, nil, errs.NewMsg(core.ErrInvalidSymbol, "%s is not an instrument of market %s", symbol, strings.Join(labels, ", "))
 }
 
-func AggBigKlines(args *config.CmdArgs, deps *KlineAggRuntimeDeps) *errs.Error {
-	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 {
+// AggOptions select what AggBigKlines aggregates: the timeframes above TimeFrames[0] (default 1m) of Pairs
+// (empty = every instrument of the market, after a confirmation).
+type AggOptions struct {
+	Pairs      []string
+	TimeFrames []string
+}
+
+func AggBigKlines(opts AggOptions, deps *KlineAggRuntimeDeps) *errs.Error {
+	if deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 {
 		return errs.NewMsg(core.ErrBadConfig, "kline aggregate runtime dependencies are required")
 	}
 	minTF := "1m"
-	if len(args.TimeFrames) > 0 {
-		minTF = args.TimeFrames[0]
+	if len(opts.TimeFrames) > 0 {
+		minTF = opts.TimeFrames[0]
 	}
 	log.Info("try agg timeFrames above " + minTF)
-	pairs := args.Pairs
+	pairs := opts.Pairs
 	scope, scopeErr := ScopeMarkets(deps.Markets, deps.Market, "kline aggregation")
 	if scopeErr != nil {
 		return scopeErr
@@ -465,37 +472,47 @@ type KlineMaintenanceDeps struct {
 	Confirm  func([]string, string, string, bool) bool
 }
 
-func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg cliui.PrgCB) *errs.Error {
-	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
+// ExportOptions select the klines ExportKlines writes to CSV files in Out: Pairs (empty = every instrument of
+// the market) by TimeFrames, with Adj one of pre/post/none.
+type ExportOptions struct {
+	Out        string
+	Pairs      []string
+	TimeFrames []string
+	Adj        string
+}
+
+func ExportKlines(opts ExportOptions, deps *KlineMaintenanceDeps, prg cliui.PrgCB) *errs.Error {
+	if deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline export runtime dependencies are required")
 	}
-	if args.OutPath == "" {
+	if opts.Out == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
 	scope, scopeErr := ScopeMarkets(deps.Markets, deps.Market, "kline export")
 	if scopeErr != nil {
 		return scopeErr
 	}
-	if len(args.Pairs) == 0 {
+	pairs := slices.Clone(opts.Pairs)
+	if len(pairs) == 0 {
 		// No target is provided, export every instrument of the selected market
 		// 未提供标的，导出所选市场的全部品种
 		for symbol := range marketInstruments(deps.Symbols, scope) {
-			args.Pairs = append(args.Pairs, symbol)
+			pairs = append(pairs, symbol)
 		}
-		if len(args.Pairs) == 0 {
+		if len(pairs) == 0 {
 			return errs.NewMsg(errs.CodeParamRequired, "--pairs is required")
 		}
-		sort.Strings(args.Pairs)
+		sort.Strings(pairs)
 	}
-	if len(args.TimeFrames) == 0 {
+	if len(opts.TimeFrames) == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "--timeframes is required")
 	}
-	adjVal, adjValid := adjMap[args.AdjType]
+	adjVal, adjValid := adjMap[opts.Adj]
 	if !adjValid {
 		return errs.NewMsg(errs.CodeParamRequired, "--adj should be pre/post/none")
 	}
 	sess := deps.Queries
-	err_ := fsx.EnsureDir(args.OutPath, 0755)
+	err_ := fsx.EnsureDir(opts.Out, 0755)
 	if err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
@@ -505,9 +522,9 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg cliui.Pr
 	}
 	startStr := time.UnixMilli(start).In(deps.Location).Format(core.DefaultDateFmt)
 	endStr := time.UnixMilli(stop).In(deps.Location).Format(core.DefaultDateFmt)
-	deps.Logger.Info("export kline", zap.Strings("tf", args.TimeFrames), zap.String("dt", startStr+" - "+endStr),
-		zap.String("adj", args.AdjType), zap.Int("num", len(args.Pairs)))
-	names, err := fsx.FindPathNames(args.OutPath, ".zip")
+	deps.Logger.Info("export kline", zap.Strings("tf", opts.TimeFrames), zap.String("dt", startStr+" - "+endStr),
+		zap.String("adj", opts.Adj), zap.Int("num", len(pairs)))
+	names, err := fsx.FindPathNames(opts.Out, ".zip")
 	if err != nil {
 		return err
 	}
@@ -516,13 +533,13 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg cliui.Pr
 		parts := strings.Split(strings.ReplaceAll(n, ".zip", ""), "_")
 		handles[strings.Join(parts[:len(parts)-1], "_")] = true
 	}
-	tfNum := len(args.TimeFrames)
-	pBar := cliui.NewPrgBar(len(args.Pairs)*tfNum, "Export")
+	tfNum := len(opts.TimeFrames)
+	pBar := cliui.NewPrgBar(len(pairs)*tfNum, "Export")
 	if prg != nil {
 		pBar.PrgCbs = append(pBar.PrgCbs, prg)
 	}
 	defer pBar.Close()
-	for _, symbol := range args.Pairs {
+	for _, symbol := range pairs {
 		clean := strings.ReplaceAll(strings.ReplaceAll(symbol, "/", "_"), ":", "_")
 		if _, ok := handles[clean]; ok {
 			pBar.Add(tfNum)
@@ -536,14 +553,14 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg cliui.Pr
 			deps.Logger.Warn("export fail", zap.String("symbol", symbol), zap.Error(err))
 			continue
 		}
-		for _, tf := range args.TimeFrames {
+		for _, tf := range opts.TimeFrames {
 			adjs, klines, err := download.On(sess).GetOHLCV(exs, tf, start, stop, 0, false)
 			if err != nil {
 				return err
 			}
 			klines = download.ApplyAdj(adjs, klines, adjVal, 0, 0)
 			csvRows := fsx.KlineToStr(klines, deps.Location)
-			path := filepath.Join(args.OutPath, fmt.Sprintf("%s_%s.csv", clean, tf))
+			path := filepath.Join(opts.Out, fmt.Sprintf("%s_%s.csv", clean, tf))
 			err = fsx.WriteCsvFile(path, csvRows, true)
 			if err != nil {
 				return err
@@ -555,8 +572,16 @@ func ExportKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps, prg cliui.Pr
 	return nil
 }
 
-func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
-	if args == nil || deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil {
+// PurgeOptions select what PurgeKlines deletes: Pairs (empty = every instrument of the market, or those of
+// ExgReal when set) by TimeFrames (empty = every timeframe).
+type PurgeOptions struct {
+	Pairs      []string
+	TimeFrames []string
+	ExgReal    string
+}
+
+func PurgeKlines(opts PurgeOptions, deps *KlineMaintenanceDeps) *errs.Error {
+	if deps == nil || deps.Queries == nil || deps.Symbols == nil || deps.Config == nil || deps.Markets.Len() == 0 || deps.Logger == nil {
 		return errs.NewMsg(core.ErrBadConfig, "kline purge runtime dependencies are required")
 	}
 	sess := deps.Queries
@@ -567,8 +592,8 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	// 搜索需要删除的标的
 	// Search for the target to be deleted
 	exsList := make([]*orm.Instrument, 0)
-	if len(args.Pairs) > 0 {
-		for _, symbol := range args.Pairs {
+	if len(opts.Pairs) > 0 {
+		for _, symbol := range opts.Pairs {
 			exs, _, err := resolveInMarkets(deps.Symbols, scope, symbol)
 			if err != nil {
 				return err
@@ -580,10 +605,10 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 			exsList = append(exsList, exs)
 		}
 	}
-	if args.ExgReal != "" {
+	if opts.ExgReal != "" {
 		filtered := make([]*orm.Instrument, 0, len(exsList))
 		for _, exs := range exsList {
-			if exs.Scope == args.ExgReal {
+			if exs.Scope == opts.ExgReal {
 				filtered = append(filtered, exs)
 			}
 		}
@@ -598,7 +623,7 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	for _, exs := range exsList {
 		pairs = append(pairs, exs.Symbol)
 	}
-	tfList := args.TimeFrames
+	tfList := opts.TimeFrames
 	if len(tfList) == 0 {
 		aggs := ormSeries.GetKlineAggs()
 		for _, a := range aggs {
@@ -610,7 +635,7 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 		confirm = cliui.ReadConfirm
 	}
 	isOk := confirm([]string{
-		fmt.Sprintf("markets: %s, exg_real: %s", marketNames(scope), args.ExgReal),
+		fmt.Sprintf("markets: %s, exg_real: %s", marketNames(scope), opts.ExgReal),
 		fmt.Sprintf("date range: all"),
 		fmt.Sprintf("timeFrames: %s", strings.Join(tfList, ", ")),
 		fmt.Sprintf("symbols(%v): %s", len(exsList), strings.Join(pairs, ", ")),
@@ -621,7 +646,7 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	}
 	// 删除符合要求的数据
 	// Delete the data that meets the requirements
-	err := download.On(sess).DelKData(exsList, tfList, 0, 0)
+	err := download.On(sess).DelKData(deps.Context, exsList, tfList, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -629,17 +654,23 @@ func PurgeKlines(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
 	return nil
 }
 
-func ExportAdjFactors(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Error {
-	if args == nil || deps == nil || deps.Context == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
+// AdjExportOptions select the adjustment factors ExportAdjFactors writes to Out for Pairs.
+type AdjExportOptions struct {
+	Out   string
+	Pairs []string
+}
+
+func ExportAdjFactors(opts AdjExportOptions, deps *KlineMaintenanceDeps) *errs.Error {
+	if deps == nil || deps.Context == nil || deps.Queries == nil || deps.Symbols == nil || deps.Markets.Len() == 0 || deps.Logger == nil || deps.Location == nil {
 		return errs.NewMsg(core.ErrBadConfig, "adjustment export runtime dependencies are required")
 	}
-	if args.OutPath == "" {
+	if opts.Out == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
-	if len(args.Pairs) == 0 {
+	if len(opts.Pairs) == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "--pairs is required")
 	}
-	err_ := fsx.EnsureDir(args.OutPath, 0755)
+	err_ := fsx.EnsureDir(opts.Out, 0755)
 	if err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
@@ -648,7 +679,7 @@ func ExportAdjFactors(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Er
 	if scopeErr != nil {
 		return scopeErr
 	}
-	for _, symbol := range args.Pairs {
+	for _, symbol := range opts.Pairs {
 		deps.Logger.Info("handle", zap.String("symbol", symbol))
 		exs, _, err := resolveInMarkets(deps.Symbols, scope, symbol)
 		if err != nil {
@@ -679,7 +710,7 @@ func ExportAdjFactors(args *config.CmdArgs, deps *KlineMaintenanceDeps) *errs.Er
 			rows = append(rows, row)
 		}
 		cleanSymbol := strings.ReplaceAll(strings.ReplaceAll(symbol, "/", "_"), ":", "_")
-		path := filepath.Join(args.OutPath, cleanSymbol+"_adj.csv")
+		path := filepath.Join(opts.Out, cleanSymbol+"_adj.csv")
 		err = fsx.WriteCsvFile(path, rows, false)
 		if err != nil {
 			return err
@@ -700,7 +731,17 @@ type CorrelationRuntimeDeps struct {
 	Logger *zap.Logger
 }
 
-func CalcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.Error {
+// CorrelationOptions configure CalcCorrelation: TimeFrames[0] is the kline timeframe, BatchSize the number
+// of klines per window, RunEvery the interval between windows, OutType "csv" or an image, Out the directory.
+type CorrelationOptions struct {
+	Out        string
+	OutType    string
+	TimeFrames []string
+	BatchSize  int
+	RunEvery   string
+}
+
+func CalcCorrelation(opts CorrelationOptions, deps *CorrelationRuntimeDeps) *errs.Error {
 	if deps == nil || deps.Queries == nil || deps.Runtime == nil || deps.Runtime.ConfigView() == nil ||
 		deps.Runtime.Symbols == nil || deps.Runtime.Clock == nil {
 		return errs.NewMsg(core.ErrBadConfig, "correlation runtime dependencies are required")
@@ -708,23 +749,20 @@ func CalcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	if deps.Logger == nil {
 		deps.Logger = zap.NewNop()
 	}
-	return calcCorrelation(args, deps)
+	return calcCorrelation(opts, deps)
 }
 
-func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.Error {
-	if args == nil {
-		return errs.NewMsg(core.ErrBadConfig, "correlation arguments are required")
-	}
-	if len(args.TimeFrames) == 0 {
+func calcCorrelation(opts CorrelationOptions, deps *CorrelationRuntimeDeps) *errs.Error {
+	if len(opts.TimeFrames) == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "--timeframes is required")
 	}
-	if args.BatchSize <= 1 {
+	if opts.BatchSize <= 1 {
 		return errs.NewMsg(errs.CodeParamRequired, "--batch-size is required")
 	}
-	if args.RunEveryTF == "" {
+	if opts.RunEvery == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--run-every is required")
 	}
-	if args.OutPath == "" {
+	if opts.Out == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
 	var pairs []*orm.Instrument
@@ -751,13 +789,13 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	tf := args.TimeFrames[0]
+	tf := opts.TimeFrames[0]
 	tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
-	gapTFMSecs := int64(utils2.TFToSecs(args.RunEveryTF) * 1000)
+	gapTFMSecs := int64(utils2.TFToSecs(opts.RunEvery) * 1000)
 	if tfMSecs <= 0 || gapTFMSecs <= 0 {
-		return errs.NewMsg(errs.CodeParamInvalid, "invalid --timeframes or --run-every: %s, %s", tf, args.RunEveryTF)
+		return errs.NewMsg(errs.CodeParamInvalid, "invalid --timeframes or --run-every: %s, %s", tf, opts.RunEvery)
 	}
-	if int(gapTFMSecs/tfMSecs) < args.BatchSize {
+	if int(gapTFMSecs/tfMSecs) < opts.BatchSize {
 		return errs.NewMsg(errs.CodeParamInvalid, "run-every is too small for current batch-size and timeframe")
 	}
 	var startMs, endMS int64
@@ -766,7 +804,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 	} else {
 		return errs.NewMsg(core.ErrBadConfig, "correlation time range is required")
 	}
-	klineNum := args.BatchSize + 1
+	klineNum := opts.BatchSize + 1
 	pBar := cliui.NewPrgBar(int((endMS-startMs)/gapTFMSecs)+1, "Corr")
 	defer pBar.Close()
 	var csvRows [][]string
@@ -803,7 +841,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 		var lacks []string
 		for i, exs := range exsList {
 			var rows []*orm.DataSeries
-			_, rows, err = ormSeries.On(deps.Queries).GetSeries(exs, tf, startMs, startMs+gapTFMSecs, klineNum, false)
+			_, rows, err = ormSeries.On(deps.Queries).GetSeries(deps.Runtime.DataDeps().Context(), exs, tf, startMs, startMs+gapTFMSecs, klineNum, false)
 			if err != nil {
 				deps.Logger.Warn("get kline fail, skip", zap.String("code", exs.Symbol), zap.Error(err))
 				continue
@@ -842,7 +880,7 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 		if err_ != nil {
 			return errs.New(errs.CodeRunTime, err_)
 		}
-		if args.OutType == "csv" {
+		if opts.OutType == "csv" {
 			row := make(map[string]string)
 			for k, v := range emptyRow {
 				row[k] = v
@@ -866,15 +904,15 @@ func calcCorrelation(args *config.CmdArgs, deps *CorrelationRuntimeDeps) *errs.E
 			if err_ != nil {
 				return errs.New(errs.CodeRunTime, err_)
 			}
-			err = fsx.WriteFile(filepath.Join(args.OutPath, dateStr+".png"), imgData)
+			err = fsx.WriteFile(filepath.Join(opts.Out, dateStr+".png"), imgData)
 			if err != nil {
 				return err
 			}
 		}
 	}
-	if args.OutType == "csv" {
-		outName := fmt.Sprintf("corr_%s_every_%s.csv", tf, args.RunEveryTF)
-		return fsx.WriteCsvFile(filepath.Join(args.OutPath, outName), csvRows, false)
+	if opts.OutType == "csv" {
+		outName := fmt.Sprintf("corr_%s_every_%s.csv", tf, opts.RunEvery)
+		return fsx.WriteCsvFile(filepath.Join(opts.Out, outName), csvRows, false)
 	}
 	return nil
 }

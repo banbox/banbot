@@ -1,6 +1,10 @@
 package chanlab
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/banbox/banbot/stats"
+)
 
 // ARIMA supports integration orders0/1 using the existing conditional Gaussian
 // ARMA likelihood. Integration does not introduce an independent drift term:
@@ -16,12 +20,12 @@ func differenceOnce(values []float64) ([]float64, error) {
 	}
 	out := make([]float64, len(values)-1)
 	for i := range values {
-		if !finite(values[i]) {
+		if !stats.IsFinite(values[i]) {
 			return nil, fmt.Errorf("chan: nonfinite integrated series")
 		}
 		if i > 0 {
 			out[i-1] = values[i] - values[i-1]
-			if !finite(out[i-1]) {
+			if !stats.IsFinite(out[i-1]) {
 				return nil, fmt.Errorf("chan: integrated difference overflow")
 			}
 		}
@@ -74,7 +78,7 @@ func (m ARIMA) Filter(values []float64) (*ARIMAFilter, error) {
 }
 
 func (f *ARIMAFilter) Observe(level float64) error {
-	if f == nil || f.filter == nil || !finite(level) {
+	if f == nil || f.filter == nil || !stats.IsFinite(level) {
 		return fmt.Errorf("chan: invalid ARIMA observation/filter")
 	}
 	value := level
@@ -99,7 +103,7 @@ func (f *ARIMAFilter) Forecast() (float64, error) {
 	if f.integration == 1 {
 		prediction += f.lastLevel
 	}
-	if !finite(prediction) {
+	if !stats.IsFinite(prediction) {
 		return 0, fmt.Errorf("chan: integrated forecast overflow")
 	}
 	return prediction, nil

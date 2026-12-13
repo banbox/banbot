@@ -56,7 +56,7 @@ func TestMixedLiveAccountConfigScopesPoliciesAndAccounts(t *testing.T) {
 func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	dir := t.TempDir()
 	body := "config_version: 2\nenv: prod\ntime_start: '20240101'\ntime_end: '20240102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\npairs: ['ASSET/USD:USD']\naccounts: {default: {}}\nrun_policy:\n  - name: mixed-live-ts\n    capital_weight: 0.5\n    run_timeframes: [1m]\n"
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,20 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	if unitErr != nil {
 		t.Fatal(unitErr)
 	}
-	c := runner.Config{AccountID: "default", AccountInitialNAV: 1000, InitialNAV: 500, ExpiryMS: 60000, Manifest: research.ManifestSpec{Currency: "USD"}, Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)}}
+	c := runner.Config{
+		AccountConfig: runner.AccountConfig{
+			AccountID:         "default",
+			AccountInitialNAV: 1000,
+			InitialNAV:        500,
+			Execution:         faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(2000), StrategyGrossLimit: dnum.NewFromInt(1000)},
+		},
+		DecisionConfig: runner.DecisionConfig{
+			ExpiryMS: 60000,
+		},
+		OutputConfig: runner.OutputConfig{
+			Manifest: research.ManifestSpec{Currency: "USD"},
+		},
+	}
 	symbol := &orm.Instrument{ID: 1, Symbol: unit.ID, Scope: "mixedfixture", Kind: orm.KindPerp}
 	binding := FactorLiveBinding{Symbols: map[int32]*orm.Instrument{1: symbol}}
 	session := &explicitEntrySession{runSpec: spec, live: fakeSoleVenue(ex), hooks: LaunchHooks{Verify: skipAccountVerify}}
@@ -206,7 +219,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 
 func TestMixedLiveUnknownTSFailsBeforeSessionIO(t *testing.T) {
 	dir, path := factorYAMLFixture(t)
-	factorSpec, err := config.LoadSpec(&config.CmdArgs{Configs: []string{path}, NoDefault: true}, false)
+	factorSpec, err := config.LoadSpec(&config.LoadOptions{Configs: []string{path}, NoDefault: true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,11 +235,11 @@ func TestMixedLiveUnknownTSFailsBeforeSessionIO(t *testing.T) {
 		c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol, Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), PriceTick: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), MoneyScale: 8}
 	}
 	body := "config_version: 2\ntime_start: '20240101'\ntime_end: '20240102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\naccounts: {default: {}}\nrun_policy:\n  - name: definitely-unregistered-mixed-live-ts\n    run_timeframes: [1m]\n"
-	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}, false)
+	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: body}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	runErr := runLiveEngine(context.Background(), &config.CmdArgs{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: io.Discard})
+	runErr := runLiveEngine(context.Background(), RunOptions{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: io.Discard})
 	if runErr == nil || !strings.Contains(runErr.Error(), "TS strategy definitely-unregistered-mixed-live-ts is not registered") {
 		t.Fatalf("expected resource-free TS validation, got %v", runErr)
 	}
@@ -301,7 +314,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	if factoryFrames {
 		body = strings.Replace(body, "    run_timeframes: [1m]\n", "", 1)
 	}
-	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}, false)
+	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: body}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -485,7 +498,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 
 func TestMixedLiveUnspecifiedTSPolicyRunsAllProductionAccounts(t *testing.T) {
 	body := "config_version: 2\ntime_start: '20240101'\ntime_end: '20240102'\nenv: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\naccounts: {a: {}, b: {}, disabled: {no_trade: true}}\nrun_policy:\n  - name: automatic-account-ts\n    run_timeframes: [1m]\n"
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,12 +525,12 @@ func TestMixedLiveUnspecifiedTSPolicyRunsAllProductionAccounts(t *testing.T) {
 func TestLiveRunPrecancelledOpensNoResources(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: timeSeriesExecutionYAML()}, false)
+	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: timeSeriesExecutionYAML()}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
 	started := false
-	runErr := runTrade(ctx, nil, spec, func(context.Context, *live.LiveShell) error { started = true; return nil }, liveOptions{})
+	runErr := runTrade(ctx, RunOptions{}, spec, func(context.Context, *live.LiveShell) error { started = true; return nil }, liveOptions{})
 	if runErr == nil || !strings.Contains(runErr.Error(), context.Canceled.Error()) || started {
 		t.Fatalf("cancelled run allocated account resources or started source: %v", runErr)
 	}

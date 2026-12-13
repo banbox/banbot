@@ -6,6 +6,7 @@ import (
 
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/exg/rulemap"
+	"github.com/banbox/banbot/orm/ormtest"
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
@@ -20,7 +21,7 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := NewCatalog()
-	for i, fx := range orm.InstrumentFixtures() {
+	for i, fx := range ormtest.InstrumentFixtures() {
 		t.Run(fx.Name, func(t *testing.T) {
 			want, err := rulemap.RuleSpec(fx.Venue, fx.Market)
 			if err != nil {
@@ -58,7 +59,7 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 			}
 			ins.ID, ins.Ver = int32(i+1), 1_750_000_000_123_456+int64(i)
 			for _, quest := range []bool{false, true} {
-				got := orm.StoredInstrument(t, ins, quest)
+				got := ormtest.StoredInstrument(t, ins, quest)
 				if !reflect.DeepEqual(got, ins) {
 					t.Fatalf("quest=%v: stored row differs\n got  %+v\n want %+v", quest, got, ins)
 				}
@@ -72,7 +73,7 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 			}
 
 			// the catalog resolves the stored row to the rules the market itself resolves to
-			if err := catalog.CacheChecked(orm.StoredInstrument(t, ins, true)); err != nil {
+			if err := catalog.CacheChecked(ormtest.StoredInstrument(t, ins, true)); err != nil {
 				t.Fatal(err)
 			}
 			fromMarket, err := resolver.Resolve(fx.Profile, &want)

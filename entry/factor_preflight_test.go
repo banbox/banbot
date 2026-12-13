@@ -71,11 +71,11 @@ func TestBacktestPreflightRejectsInvalidYAMLReplayBeforeResources(t *testing.T) 
 			}
 			out := filepath.Join(dir, "rejected-output")
 			if spec != nil {
-				if err := runExplicitBackTestSpecContext(context.Background(), &config.CmdArgs{OutPath: out}, spec); err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Error(), preflightErr.Error()) {
+				if err := runExplicitBackTestSpecContext(context.Background(), RunOptions{Out: out}, spec); err == nil || err.Code != core.ErrBadConfig || !strings.Contains(err.Error(), preflightErr.Error()) {
 					t.Fatalf("execution and preflight differ: %v; preflight=%v", err, preflightErr)
 				}
 			}
-			if err := runExplicitBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: out}); err == nil || !strings.Contains(err.Error(), test.reason) {
+			if err := runExplicitBackTest(RunOptions{Process: Process{Load: config.LoadOptions{Configs: config.ArrString{path}, NoDefault: true}}, Out: out}); err == nil || !strings.Contains(err.Error(), test.reason) {
 				t.Fatalf("CLI bypassed preflight: %v expected=%s", err, test.reason)
 			}
 			for _, resource := range []string{"rejected.db", "rejected-leases", "rejected-output"} {
@@ -90,7 +90,7 @@ func TestBacktestPreflightRejectsInvalidYAMLReplayBeforeResources(t *testing.T) 
 func TestUnifiedBacktestCancellationPrecedesInvalidConfig(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := runExplicitBackTestSpecContext(ctx, &config.CmdArgs{}, nil); err == nil || err.Code != core.ErrRunTime || !strings.Contains(err.Error(), context.Canceled.Error()) {
+	if err := runExplicitBackTestSpecContext(ctx, RunOptions{}, nil); err == nil || err.Code != core.ErrRunTime || !strings.Contains(err.Error(), context.Canceled.Error()) {
 		t.Fatalf("cancellation not returned first: %v", err)
 	}
 }

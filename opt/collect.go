@@ -25,24 +25,24 @@ Sorts all policy tasks in reverse score order of output.
 收集分析RunOptimize生成的日志
 将所有策略任务按分数倒序排列输出。
 */
-func CollectOptLog(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
-	if args.InPath == "" {
+func CollectOptLog(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
+	if args.In == "" {
 		log.Warn("-in is required")
 		return nil
 	}
 	if snapshot == nil || snapshot.View() == nil || runner == nil {
 		return errs.NewMsg(errs.CodeParamInvalid, "optimization result collection requires a runtime snapshot and trial runner")
 	}
-	info, err_ := os.Stat(args.InPath)
+	info, err_ := os.Stat(args.In)
 	if err_ != nil {
 		return errs.New(errs.CodeIOReadFail, err_)
 	}
 	if !info.IsDir() {
-		sortOptLogs(args.InPath)
+		sortOptLogs(args.In)
 		return nil
 	}
 	paths := make([]string, 0)
-	filepath.WalkDir(args.InPath, func(path string, d fs.DirEntry, err error) error {
+	filepath.WalkDir(args.In, func(path string, d fs.DirEntry, err error) error {
 		if strings.HasSuffix(path, ".log") {
 			paths = append(paths, path)
 		}

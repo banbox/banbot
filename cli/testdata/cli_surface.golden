@@ -1,0 +1,1097 @@
+# banbot --help
+Banbot quantitative trading and data tools
+
+Usage:
+  banbot [flags]
+  banbot [command]
+
+Available Commands:
+  backtest    backtest time-series and factor strategies from run_policy
+  bt-opt      run rolling backtests with hyperparameter optimization
+  data        export, import and archive data
+  explain     compile a standalone YAML expression spec
+  help        Help about any command
+  hub         host public market data and request-owned execution accounts
+  init        initialize config.yml/config.local.yml in the data directory
+  inspect     poll read-only live dashboard diagnostics
+  instrument  manage the instrument master
+  kline       manage kline data
+  live        manage live orders
+  mcp         serve developer research tools over MCP stdio
+  optimize    run hyperparameter optimization
+  research    research factor policies with immutable historical input
+  series      manage custom series data
+  tick        manage tick data
+  tool        run maintenance and analysis tools
+  trade       trade time-series and factor strategies from run_policy
+  validate    compile a standalone YAML expression spec
+  version     show the application and UI versions
+  web         run the Web UI
+
+Flags:
+  -h, --help      help for banbot
+  -v, --version   version for banbot
+
+Use "banbot [command] --help" for more information about a command.
+
+## banbot
+use="banbot" short="Banbot quantitative trading and data tools" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --help short="h" type=bool default="false" hidden=false noopt="true" usage="help for banbot"
+  --version short="v" type=bool default="false" hidden=false noopt="true" usage="version for banbot"
+## banbot backtest
+use="backtest" short="backtest time-series and factor strategies from run_policy" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --bt-strict short="" type=bool default="false" hidden=false noopt="true" usage="enable strict backtest mode"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --mode short="" type=string default="" hidden=false noopt="" usage="override factor execution.mode: weights or events (default: YAML mode, then events)"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --order-lifecycle short="" type=bool default="false" hidden=false noopt="true" usage="write order-lifecycle.jsonl next to a time-series backtest report"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --prg short="" type=string default="" hidden=false noopt="" usage="prefix for progress output"
+  --separate short="" type=bool default="false" hidden=false noopt="true" usage="backtest each policy separately"
+  --stake-amount short="" type=float64 default="0" hidden=false noopt="" usage="override stake_amount in config"
+  --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
+  --timerange short="" type=string default="" hidden=false noopt="" usage="time range"
+  --timestart short="" type=string default="" hidden=false noopt="" usage="start time in a supported time format"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot bt-opt
+use="bt-opt" short="run rolling backtests with hyperparameter optimization" aliases=[bt_opt] hidden=false runnable=true
+args=ok,no,no,no
+  --alpha short="" type=float64 default="1" hidden=false noopt="" usage="EMA smoothing factor for hyperparameter optimization"
+  --bt-strict short="" type=bool default="false" hidden=false noopt="true" usage="enable strict backtest mode"
+  --concur short="" type=int default="1" hidden=false noopt="" usage="number of policy groups optimized at the same time"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --each-pairs short="" type=bool default="false" hidden=false noopt="true" usage="run once for each pair"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --opt-rounds short="" type=int default="30" hidden=false noopt="" usage="rounds per optimization job"
+  --pair-picker short="" type=string default="" hidden=false noopt="" usage="pair picker for hyperparameter optimization"
+  --parallel short="" type=int default="0" hidden=false noopt="" usage="number of trials evaluated at the same time in this process (0 = min(cpu cores, 8)); trials of all groups share these slots"
+  --picker short="" type=string default="good3" hidden=false noopt="" usage="method for selecting targets from optimization results"
+  --review-period short="" type=string default="3y" hidden=false noopt="" usage="optimization review period"
+  --run-period short="" type=string default="6M" hidden=false noopt="" usage="effective run period after optimization"
+  --sampler short="" type=string default="bayes" hidden=false noopt="" usage="optimization method: tpe, bayes, random, cmaes, ipop-cmaes, or bipop-cmaes"
+  --sampler-seed short="" type=int64 default="0" hidden=false noopt="" usage="random seed of the samplers (bayes, random, cmaes, tpe); a run is reproducible for a given seed and --parallel"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+  --workbench-spec short="" type=string default="" hidden=true noopt="" usage="Web optimization workbench settings: JSON, or @file"
+## banbot data
+use="data" short="export, import and archive data" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+## banbot data archive
+use="archive" short="freeze version-record JSON lines into an immutable typed archive" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --input short="" type=string default="" hidden=false noopt="" usage="version records JSON lines"
+  --max-records short="" type=int default="100000" hidden=false noopt="" usage="hard archive record limit"
+  --out short="" type=string default="" hidden=false noopt="" usage="new immutable gob archive path"
+  --schema short="" type=string default="" hidden=false noopt="" usage="YAML source-to-field type map; required for exact large integers"
+## banbot data export
+use="export" short="export data from the database to protobuf files" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --concur short="" type=int default="1" hidden=false noopt="" usage="number of policy groups optimized at the same time"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot data import
+use="import" short="import protobuf files into the database" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --concur short="" type=int default="1" hidden=false noopt="" usage="number of policy groups optimized at the same time"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --in short="" type=string default="" hidden=false noopt="" usage="input file or directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot explain
+use="explain" short="compile a standalone YAML expression spec" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --spec short="" type=string default="" hidden=false noopt="" usage="standalone YAML expressions mapping"
+## banbot help
+use="help [command]" short="Help about any command" aliases=[] hidden=false runnable=true
+long="Help provides help for any command in the application.\nSimply type banbot help [path to command] for full details." example=""
+## banbot hub
+use="hub" short="host public market data and request-owned execution accounts" aliases=[spider] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --execution-socket short="" type=string default="" hidden=false noopt="" usage="private local execution socket (default: <datadir>/execution/hub.sock)"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot init
+use="init" short="initialize config.yml/config.local.yml in the data directory" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot inspect
+use="inspect" short="poll read-only live dashboard diagnostics" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=string default="" hidden=false noopt="" usage="path to the inspector YAML"
+  --once short="" type=bool default="false" hidden=false noopt="true" usage="take one snapshot per target without sending notifications"
+  --services-config short="" type=string default="" hidden=false noopt="" usage="optional isolated RPC channel and model YAML"
+  --summary-model short="" type=string default="" hidden=false noopt="" usage="optional model for summarizing finding counts"
+## banbot instrument
+use="instrument" short="manage the instrument master" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+## banbot instrument import-rules
+use="import-rules" short="import dated rule versions of instruments (tick, lot, min_qty, min_notional, fees, leverage) into the master" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="report what would be written without writing"
+  --format short="" type=string default="" hidden=false noopt="" usage="yaml or csv (default: by file extension)"
+  --from-venue short="" type=string default="" hidden=false noopt="" usage="ask this venue's adapter for its market history (needs exgvenue.MarketHistoryProvider)"
+  --in short="" type=string default="" hidden=false noopt="" usage="rule history file (YAML or CSV)"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --since short="" type=string default="" hidden=false noopt="" usage="with --from-venue: only versions effective at or after this time"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+  --venue short="" type=string default="" hidden=false noopt="" usage="venue id of the rows that name none"
+## banbot internal
+use="internal" short="" aliases=[] hidden=true runnable=false
+args=ok,no,no,no
+## banbot internal inspect-data-plan
+use="inspect-data-plan" short="inspect a compiled strategy's canonical runtime data plan" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --output short="" type=string default="" hidden=false noopt="" usage="canonical output JSON path"
+  --request short="" type=string default="" hidden=false noopt="" usage="canonical request JSON path"
+## banbot kline
+use="kline" short="manage kline data" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+## banbot kline adj-calc
+use="adj-calc" short="recalculate adjustment factors" aliases=[adj_calc] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline adj-export
+use="adj-export" short="export adjustment factors to CSV" aliases=[adj_export] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline agg
+use="agg" short="aggregate kline data into larger timeframes" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --timeframes short="" type=string default="" hidden=false noopt="" usage="comma-separated timeframes"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline correct
+use="correct" short="synchronize klines between timeframes" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline down
+use="down" short="download kline data from an exchange" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --medium short="" type=string default="" hidden=false noopt="" usage="data medium: db or file"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
+  --timeframes short="" type=string default="" hidden=false noopt="" usage="comma-separated timeframes"
+  --timerange short="" type=string default="" hidden=false noopt="" usage="time range"
+  --timestart short="" type=string default="" hidden=false noopt="" usage="start time in a supported time format"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline export
+use="export" short="export kline data from the database to CSV files" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --adj short="" type=string default="" hidden=false noopt="" usage="kline adjustment: pre, post, or none"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --timeframes short="" type=string default="" hidden=false noopt="" usage="comma-separated timeframes"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline load
+use="load" short="load kline data from zip or CSV files" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --in short="" type=string default="" hidden=false noopt="" usage="input file or directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline purge
+use="purge" short="delete matching kline data" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --exg-real short="" type=string default="" hidden=false noopt="" usage="listing scope (exchange identifier) of the instruments to purge; empty matches every scope"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --timeframes short="" type=string default="" hidden=false noopt="" usage="comma-separated timeframes"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline ranges
+use="ranges" short="read persisted coverage metadata for a SID" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --limit short="" type=int default="100" hidden=false noopt="" usage="maximum segments (1 to 500)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --offset short="" type=int default="0" hidden=false noopt="" usage="number of segments to skip"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument ID from tool symbols"
+## banbot kline repair-ranges
+use="repair-ranges" short="rebuild kline range metadata from stored bars" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
+  --timeframes short="" type=string default="" hidden=false noopt="" usage="comma-separated timeframes"
+  --timerange short="" type=string default="" hidden=false noopt="" usage="time range"
+  --timestart short="" type=string default="" hidden=false noopt="" usage="start time in a supported time format"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot kline verify
+use="verify" short="verify kline data against series-range metadata" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --batch-size short="" type=int default="0" hidden=false noopt="" usage="task batch size"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --tables short="" type=string default="" hidden=false noopt="" usage="comma-separated database tables"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot live
+use="live" short="manage live orders" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+## banbot live close-order
+use="close-order" short="close orders by account, pair, or strategy" aliases=[close_order] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="comma-separated accounts; empty means all"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --exg short="" type=bool default="false" hidden=false noopt="true" usage="close exchange positions directly"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pair short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs; empty means all"
+  --strat short="" type=string default="" hidden=false noopt="" usage="comma-separated strategies; empty means all"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot live down-order
+use="down-order" short="download exchange orders for an account" aliases=[down_order] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="account whose API key will fetch orders"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --exchange short="" type=string default="" hidden=false noopt="" usage="venue identifier; default: the broker of the configuration's only market"
+  --force short="" type=bool default="false" hidden=false noopt="true" usage="force checking from the order timestamp"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="venue market type: spot, linear, inverse, or option; default: the market's `type`"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated symbols"
+  --timeend short="" type=string default="" hidden=false noopt="" usage="end time in a supported time format"
+  --timestart short="" type=string default="" hidden=false noopt="" usage="start time in a supported time format"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot mcp
+use="mcp" short="serve developer research tools over MCP stdio" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --mcp-write short="" type=bool default="false" hidden=false noopt="true" usage="enable MCP source editing and builds"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory"
+  --read-only short="" type=bool default="false" hidden=false noopt="true" usage="only expose read-only research tools"
+  --research-root short="" type=string default="" hidden=false noopt="" usage="explicit root for external strategy research runs"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display timezone; defaults to the host timezone"
+## banbot mcp config
+use="config" short="print a Banbot MCP client configuration" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="remote live entry account (X-Account)"
+  --allow-research-run short="" type=bool default="false" hidden=false noopt="true" usage="allow research task submission, download and cancellation"
+  --binary short="" type=string default="" hidden=false noopt="" usage="compiled strategy binary (defaults to this executable)"
+  --client short="" type=string default="" hidden=false noopt="" usage="MCP client to configure"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="research YAML file path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
+  --name short="" type=string default="" hidden=false noopt="" usage="remote live entry robot name"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+  --role short="" type=string default="research" hidden=false noopt="" usage="remote entry role: research, live or fleet"
+  --token-env short="" type=string default="BANBOT_MCP_TOKEN" hidden=false noopt="" usage="environment variable the snippet references"
+  --url short="" type=string default="" hidden=false noopt="" usage="print a remote HTTP entry for this MCP endpoint instead of stdio"
+## banbot mcp connect
+use="connect <code|URL>" short="pair this machine's Agent client with a Banbot server using a one-time code" aliases=[] hidden=false runnable=true
+long="Exchange a one-time pairing code (created by a person in the Banbot UI) for an access token,\nwrite the MCP entry into the Agent client's configuration, and verify it.\nWithout --apply (or --yes) it only previews and does NOT consume the code." example=""
+args=no,ok,no,no
+  --allow-insecure-http short="" type=bool default="false" hidden=false noopt="true" usage="allow sending the code over plain http to a non-local host"
+  --apply short="" type=bool default="false" hidden=false noopt="true" usage="redeem the code and write the configuration"
+  --client short="" type=string default="auto" hidden=false noopt="" usage="claude-code, codex, cursor, claude-desktop, vscode, gemini-cli, windsurf, generic or auto"
+  --force short="" type=bool default="false" hidden=false noopt="true" usage="allow a plaintext token in a project-level config"
+  --from short="" type=string default="" hidden=false noopt="" usage="server base URL that issued the code (default http://127.0.0.1:8001 or $BANBOT_CONNECT_URL)"
+  --no-doctor short="" type=bool default="false" hidden=false noopt="true" usage="skip the connection check after applying"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="project directory for project-scope configs"
+  --scope short="" type=string default="" hidden=false noopt="" usage="user or project (default: user; vscode: project)"
+  --skills short="" type=bool default="false" hidden=false noopt="true" usage="also install the Banbot skills for the client"
+  --token-env short="" type=string default="" hidden=false noopt="" usage="reference this environment variable in the client config instead of writing the token"
+  --yes short="" type=bool default="false" hidden=false noopt="true" usage="same as --apply"
+## banbot mcp doctor
+use="doctor" short="check the strategy binary, research paths, MCP handshake and permissions" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="live account sent as X-Account"
+  --allow-research-run short="" type=bool default="false" hidden=false noopt="true" usage="allow research task submission, download and cancellation"
+  --binary short="" type=string default="" hidden=false noopt="" usage="compiled strategy binary (defaults to this executable)"
+  --client short="" type=string default="" hidden=false noopt="" usage="also check that this client's configuration contains the saved connection (with --name)"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="research YAML file path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
+  --name short="" type=string default="" hidden=false noopt="" usage="check a saved connection (created by `bot mcp connect`)"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+  --strategy short="" type=string default="" hidden=false noopt="" usage="also require a specific registered strategy name"
+  --timeout short="" type=duration default="20s" hidden=false noopt="" usage="maximum time for MCP checks"
+  --token-env short="" type=string default="" hidden=false noopt="" usage="environment variable holding the bearer token"
+  --token-file short="" type=string default="" hidden=false noopt="" usage="file holding the bearer token"
+  --url short="" type=string default="" hidden=false noopt="" usage="check a remote Streamable HTTP endpoint instead of the stdio binary"
+## banbot mcp gateway
+use="gateway" short="serve MCP tools for authorized robot nodes (pull and reverse-registered)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=string default="" hidden=false noopt="" usage="path to the gateway JSON configuration"
+## banbot mcp gateway node-token
+use="node-token" short="issue or revoke robot registration tokens" aliases=[] hidden=false runnable=false
+## banbot mcp gateway node-token issue
+use="issue" short="create a node token bound to a node ID and accounts; the secret is printed once" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=stringSlice default="[]" hidden=false noopt="" usage="account the node may serve (repeatable)"
+  --dashboard-url short="" type=string default="" hidden=false noopt="" usage="robot dashboard origin used in approval links"
+  --days short="" type=int default="90" hidden=false noopt="" usage="token lifetime in days (1 to 366)"
+  --file short="" type=string default="" hidden=false noopt="" usage="node token registry file"
+  --label short="" type=string default="" hidden=false noopt="" usage="display name shown by list_nodes"
+  --node-id short="" type=string default="" hidden=false noopt="" usage="node ID the token is bound to"
+## banbot mcp gateway node-token revoke
+use="revoke" short="revoke every token of a node; a connected node is disconnected within seconds" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --file short="" type=string default="" hidden=false noopt="" usage="node token registry file"
+  --node-id short="" type=string default="" hidden=false noopt="" usage="node ID to revoke"
+## banbot mcp gateway pair
+use="pair" short="create a one-time pairing code for a fleet MCP client" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --client short="" type=string default="generic" hidden=false noopt="" usage="claude-code, codex, cursor, claude-desktop, vscode, gemini or generic"
+  --config short="" type=string default="" hidden=false noopt="" usage="path to the gateway JSON configuration"
+  --label short="" type=string default="" hidden=false noopt="" usage="label of the issued token"
+  --lang short="" type=string default="en" hidden=false noopt="" usage="prompt language, zh or en"
+  --level short="" type=string default="read" hidden=false noopt="" usage="read, operate or trade (operate and trade allow forwarding approval requests)"
+  --node short="" type=stringSlice default="[]" hidden=false noopt="" usage="restrict the token to these node IDs (repeatable)"
+  --ttl-hours short="" type=float64 default="0" hidden=false noopt="" usage="token lifetime in hours; 0 selects the default"
+## banbot mcp install
+use="install" short="preview, install or remove the managed Banbot MCP entry" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: live account sent as X-Account"
+  --allow-research-run short="" type=bool default="false" hidden=false noopt="true" usage="allow research task submission, download and cancellation"
+  --apply short="" type=bool default="false" hidden=false noopt="true" usage="apply changes after backing up any existing config"
+  --binary short="" type=string default="" hidden=false noopt="" usage="compiled strategy binary (defaults to this executable)"
+  --client short="" type=string default="" hidden=false noopt="" usage="claude-code, codex, cursor, claude-desktop, vscode, gemini, windsurf, generic or auto"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="research YAML file path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
+  --dry-run short="" type=bool default="true" hidden=false noopt="true" usage="preview without modifying files"
+  --force short="" type=bool default="false" hidden=false noopt="true" usage="remote HTTP entry: allow a plaintext token in a project-level config"
+  --name short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: robot name for live (entry banbot-live-NAME)"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+  --role short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: research, live or fleet (see also --url)"
+  --scope short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: user or project"
+  --token-env short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: environment variable holding the token (preferred)"
+  --token-file short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: file holding the token (written into the client config)"
+  --uninstall short="" type=bool default="false" hidden=false noopt="true" usage="remove the managed Banbot entry"
+  --url short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: MCP endpoint URL"
+  --yes short="" type=bool default="false" hidden=false noopt="true" usage="same as --apply (never prompts)"
+## banbot mcp scaffold
+use="scaffold" short="add agent guidance and a read-only MCP example to a strategy project" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --apply short="" type=bool default="false" hidden=false noopt="true" usage="write missing scaffold files"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+## banbot mcp skills
+use="skills" short="install the Banbot Agent Skills for a client" aliases=[] hidden=false runnable=false
+## banbot mcp skills install
+use="install" short="write the built-in Banbot skills into the client's skills directory" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --client short="" type=string default="claude-code" hidden=false noopt="" usage="claude-code or codex (others need --dir)"
+  --dir short="" type=string default="" hidden=false noopt="" usage="skills directory to write"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="project directory for project scope"
+  --scope short="" type=string default="user" hidden=false noopt="" usage="user or project (claude-code)"
+  --uninstall short="" type=bool default="false" hidden=false noopt="true" usage="remove skills installed by this command"
+## banbot mcp token
+use="token" short="manage local research API tokens (a person at the keyboard only)" aliases=[] hidden=false runnable=false
+  --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
+## banbot mcp token create
+use="create" short="create a research API token and print it once" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --label short="" type=string default="cli" hidden=false noopt="" usage="label shown in the token list"
+  --level short="" type=string default="read" hidden=false noopt="" usage="read or operate"
+  --ttl short="" type=duration default="0s" hidden=false noopt="" usage="lifetime, e.g. 24h (default: 7d for read, 24h for operate)"
+## banbot mcp token list
+use="list" short="list tokens (redacted)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+## banbot mcp token revoke
+use="revoke <id>" short="revoke a token" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+## banbot optimize
+use="optimize" short="run hyperparameter optimization" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --bt-strict short="" type=bool default="false" hidden=false noopt="true" usage="enable strict backtest mode"
+  --concur short="" type=int default="1" hidden=false noopt="" usage="number of policy groups optimized at the same time"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --each-pairs short="" type=bool default="false" hidden=false noopt="true" usage="run once for each pair"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --opt-rounds short="" type=int default="30" hidden=false noopt="" usage="rounds per optimization job"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --parallel short="" type=int default="0" hidden=false noopt="" usage="number of trials evaluated at the same time in this process (0 = min(cpu cores, 8)); trials of all groups share these slots"
+  --picker short="" type=string default="good3" hidden=false noopt="" usage="method for selecting targets from optimization results"
+  --sampler short="" type=string default="bayes" hidden=false noopt="" usage="optimization method: tpe, bayes, random, cmaes, ipop-cmaes, or bipop-cmaes"
+  --sampler-seed short="" type=int64 default="0" hidden=false noopt="" usage="random seed of the samplers (bayes, random, cmaes, tpe); a run is reproducible for a given seed and --parallel"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+  --workbench-spec short="" type=string default="" hidden=true noopt="" usage="Web optimization workbench settings: JSON, or @file"
+## banbot research
+use="research" short="research factor policies with immutable historical input" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --stake-amount short="" type=float64 default="0" hidden=false noopt="" usage="override stake_amount in config"
+  --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
+  --timerange short="" type=string default="" hidden=false noopt="" usage="time range"
+  --timestart short="" type=string default="" hidden=false noopt="" usage="start time in a supported time format"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot research advance
+use="advance RUN_DIR" short="run one matrix trial to completion with the workspace binary" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+## banbot research audit
+use="audit RUN_DIR PRIMARY" short="write audit, report evidence, rating and metrics" aliases=[] hidden=false runnable=true
+args=no,no,ok,no
+  --fidelity short="" type=string default="faithful" hidden=false noopt="" usage="strategy fidelity: faithful or adapted"
+  --offline short="" type=bool default="false" hidden=false noopt="true" usage="verify local evidence without querying K-lines"
+## banbot research check
+use="check RUN_DIR" short="independently verify run evidence offline" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+## banbot research init
+use="init SOURCE RUN_DIR" short="freeze external strategy source and create a private research workspace" aliases=[] hidden=false runnable=true
+args=no,no,ok,no
+  --banbot-source short="" type=string default="" hidden=false noopt="" usage="optional local Banbot source checkout"
+  --config short="" type=string default="" hidden=false noopt="" usage="self-contained YAML pointing to local research data"
+  --id short="" type=string default="" hidden=false noopt="" usage="run ID (defaults to the run directory name)"
+  --markets short="" type=string default="" hidden=false noopt="" usage="Banbot JSON market snapshot"
+  --protocol short="" type=string default="" hidden=false noopt="" usage="preset (default, smoke, light) or complete protocol JSON file"
+## banbot research install
+use="install SKILLS_DIR" short="export the strategy-research skill, references and tools" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+## banbot research plan
+use="plan RUN_DIR PLAN.json" short="append matrix rows or withdraw an unsubmitted trial with a reason" aliases=[] hidden=false runnable=true
+args=no,no,ok,no
+## banbot research protocol
+use="protocol RUN_DIR" short="read protocol, deviations and revision history" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+## banbot research prune
+use="prune RUN_DIR" short="preview or apply verified cleanup" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+  --apply short="" type=bool default="false" hidden=false noopt="true" usage="apply or resume the saved cleanup plan"
+## banbot research register-metrics
+use="register-metrics RUN_DIR" short="verify and register trial metrics and rating" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+## banbot research revalidate
+use="revalidate RUN_DIR [PLAN.json]" short="save a frozen plan or run one frozen trial" aliases=[] hidden=false runnable=true
+args=no,ok,ok,no
+## banbot research set-protocol
+use="set-protocol RUN_DIR PRESET_OR_FILE" short="replace protocol and record the reason" aliases=[] hidden=false runnable=true
+args=no,no,ok,no
+  --reason short="" type=string default="" hidden=false noopt="" usage="reason for the revision"
+## banbot research stage
+use="stage RUN_DIR STAGE ACTION" short="record a stage transition or save its narrative" aliases=[] hidden=false runnable=true
+args=no,no,no,ok
+  --file short="" type=string default="" hidden=false noopt="" usage="narrative evidence to publish with save_text"
+  --note short="" type=string default="" hidden=false noopt="" usage="reason for failed, blocked, or reopen"
+## banbot research status
+use="status RUN_DIR" short="read stage state and history" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+## banbot research summary
+use="summary RUN_DIR [RUN_DIR...]" short="compare default-timeframe trials or aggregate registered runs" aliases=[] hidden=false runnable=true
+args=no,ok,ok,ok
+  --registered short="" type=bool default="false" hidden=false noopt="true" usage="aggregate run registrations by run ID"
+## banbot series
+use="series" short="manage custom series data" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+## banbot series down
+use="down" short="download registered custom series" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --tables short="" type=string default="" hidden=false noopt="" usage="comma-separated registered source names"
+  --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
+  --timerange short="" type=string default="" hidden=false noopt="" usage="time range"
+  --timestart short="" type=string default="" hidden=false noopt="" usage="start time in a supported time format"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot series fin-down
+use="fin-down" short="download fundamentals (financial statements, valuation) of the configured or given symbols" aliases=[sync-fin fin_down] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --force short="" type=bool default="false" hidden=false noopt="true" usage="request again even when the last sync is recent"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --since short="" type=string default="" hidden=false noopt="" usage="earliest fiscal period end to request for symbols never synced (default: all the source has)"
+  --statements short="" type=string default="" hidden=false noopt="" usage="comma-separated statements: income, balance, cashflow, valuation (default all)"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot series list
+use="list" short="list registered custom series as JSON" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot series ref-sync
+use="ref-sync" short="sync reference data: group memberships, FX rates, yield curves, swap rates" aliases=[sync-ref ref_sync] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --curves short="" type=stringSlice default="[]" hidden=false noopt="" usage="yield curves as venue:curve:currency"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --force short="" type=bool default="false" hidden=false noopt="true" usage="request again even when the last sync is recent"
+  --fx short="" type=stringSlice default="[]" hidden=false noopt="" usage="currency pairs BASE/QUOTE, optionally BASE/QUOTE@venue"
+  --group-kinds short="" type=stringSlice default="[]" hidden=false noopt="" usage="sync every group of these kinds that a venue lists, e.g. sector"
+  --group-param short="" type=stringToString default="[]" hidden=false noopt="" usage="key=value passed to the venue's group listing (e.g. the classification scheme)"
+  --groups short="" type=stringSlice default="[]" hidden=false noopt="" usage="membership groups, e.g. index:000300.SH,flag:risk_warning"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --swap short="" type=bool default="false" hidden=false noopt="true" usage="store today's overnight financing rates of the venues that publish them"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tick
+use="tick" short="manage tick data" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+## banbot tick convert
+use="convert" short="convert tick data formats" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --in short="" type=string default="" hidden=false noopt="" usage="input file or directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tick to-kline
+use="to-kline" short="build klines from tick data" aliases=[to_kline] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --in short="" type=string default="" hidden=false noopt="" usage="input file or directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool
+use="tool" short="run maintenance and analysis tools" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+## banbot tool backtest-summary
+use="backtest-summary DIR" short="read summary metrics from existing backtest artifacts" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool bt-factor
+use="bt-factor" short="backtest factors with orders" aliases=[bt_factor] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --down short="" type=bool default="false" hidden=false noopt="true" usage="download missing klines"
+  --factor short="" type=string default="" hidden=false noopt="" usage="factor to test"
+  --in short="" type=string default="" hidden=false noopt="" usage="orders file containing all pairs"
+  --interval short="" type=string default="4M" hidden=false noopt="" usage="interval between refreshes"
+  --max-back short="" type=string default="2y" hidden=false noopt="" usage="maximum lookback period"
+  --min-back short="" type=string default="1y" hidden=false noopt="" usage="minimum lookback period"
+  --out short="" type=string default="" hidden=false noopt="" usage="output directory"
+## banbot tool bt-result
+use="bt-result" short="build a backtest result from orders.gob and config" aliases=[bt_result] hidden=false runnable=true
+args=ok,no,no,no
+  --bt-strict short="" type=bool default="false" hidden=false noopt="true" usage="enable strict backtest mode"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --in short="" type=string default="" hidden=false noopt="" usage="input file or directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool calc-perfs
+use="calc-perfs" short="calculate Sharpe, Sortino, Ulcer Index and UPI for input data" aliases=[calc_perfs] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --in short="" type=string default="" hidden=false noopt="" usage="input file or directory"
+  --in-type short="" type=string default="" hidden=false noopt="" usage="input data type"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool cmp-orders
+use="cmp-orders" short="compare exchange orders with a backtest" aliases=[cmp_orders] hidden=false runnable=true
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="account whose API key will fetch orders"
+  --amt-rate short="" type=float64 default="0.1" hidden=false noopt="" usage="amount difference threshold from 0 to 1"
+  --bot-name short="" type=string default="" hidden=false noopt="" usage="bot name used for live trading"
+  --bt-path short="" type=string default="" hidden=false noopt="" usage="backtest order file"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --skip-unhit short="" type=bool default="true" hidden=false noopt="true" usage="skip backtest pairs with no exchange orders"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool collect-opt
+use="collect-opt" short="collect and rank optimization results" aliases=[collect_opt] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --in short="" type=string default="" hidden=false noopt="" usage="input file or directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --picker short="" type=string default="good3" hidden=false noopt="" usage="method for selecting targets from optimization results"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool compare-backtests
+use="compare-backtests LEFT_DIR RIGHT_DIR" short="Compare completed backtest artifacts (exit 0 equal, 1 different, 2 invalid)" aliases=[] hidden=false runnable=true
+args=ok,ok,ok,ok
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool corr
+use="corr" short="calculate a symbol correlation matrix" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --batch-size short="" type=int default="0" hidden=false noopt="" usage="task batch size"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --out-type short="" type=string default="" hidden=false noopt="" usage="output data type"
+  --run-every short="" type=string default="" hidden=false noopt="" usage="interval between runs"
+  --timeframes short="" type=string default="" hidden=false noopt="" usage="comma-separated timeframes"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool data-audit
+use="data-audit" short="build read-only data-quality and funding review artifacts" aliases=[] hidden=false runnable=false
+## banbot tool data-audit funding
+use="funding" short="compare account-scoped venue and committed-event snapshots without repairs" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --ledger short="" type=string default="" hidden=false noopt="" usage="same-account FundingLedgerSnapshot JSON containing committed source events"
+  --venue short="" type=string default="" hidden=false noopt="" usage="account-scoped FundingSnapshot JSON with complete bounded venue evidence"
+## banbot tool data-audit refresh-review
+use="refresh-review" short="compare typed archives and stage a proposed refresh without database writes" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --baseline short="" type=string default="" hidden=false noopt="" usage="existing typed factor archive (same SID registry as candidate)"
+  --candidate short="" type=string default="" hidden=false noopt="" usage="freshly fetched typed factor archive"
+  --max-records short="" type=int default="100000" hidden=false noopt="" usage="maximum records per input and staged archive"
+  --min-fraction short="" type=float64 default="0" hidden=false noopt="" usage="explicit minimum flat fraction of observed symbols (0,1]"
+  --min-symbols short="" type=int default="0" hidden=false noopt="" usage="explicit minimum simultaneous flat symbols (at least 2)"
+  --stage short="" type=string default="" hidden=false noopt="" usage="new immutable proposed-refresh archive; never imported automatically"
+## banbot tool data-server
+use="data-server" short="serve a gRPC data feeder" aliases=[data_server] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --listen short="" type=string default="" hidden=false noopt="" usage="gRPC listen address of the data server (default :6789)"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-msg-mb short="" type=int default="0" hidden=false noopt="" usage="gRPC message size limit of the data server in MiB (default 100)"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool doctor
+use="doctor" short="inspect local environment without loading credentials" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool list-strats
+use="list-strats" short="list registered strategies" aliases=[list_strats] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --prefix short="" type=string default="" hidden=false noopt="" usage="strategy name prefix"
+## banbot tool merge-assets
+use="merge-assets FILE FILE [FILE...]" short="merge multiple assets.html files" aliases=[merge_assets] hidden=false runnable=true
+args=no,no,ok,ok
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path used to resolve @/$ file paths"
+  --lines short="" type=string default="Real,Available" hidden=false noopt="" usage="comma-separated line names to extract"
+  --out short="" type=string default="merged_assets.html" hidden=false noopt="" usage="output HTML file"
+## banbot tool sim-bt
+use="sim-bt" short="run a backtest simulation from a report" aliases=[sim_bt] hidden=false runnable=true
+args=ok,no,no,no
+  --bt-strict short="" type=bool default="false" hidden=false noopt="true" usage="enable strict backtest mode"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --in short="" type=string default="" hidden=false noopt="" usage="input file or directory"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool symbols
+use="symbols" short="list persisted instruments by SID" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --after-id short="" type=int32 default="0" hidden=false noopt="" usage="return SIDs greater than this cursor"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --exchange short="" type=string default="" hidden=false noopt="" usage="exchange identifier"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --kind short="" type=string default="" hidden=false noopt="" usage="filter by contract form: spot, perp, future or option"
+  --limit short="" type=int default="100" hidden=false noopt="" usage="maximum rows (1 to 500)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --symbol short="" type=string default="" hidden=false noopt="" usage="filter by case-insensitive symbol substring"
+## banbot tool task-status
+use="task-status ID" short="read a development task's persisted status" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot tool test-live-bars
+use="test-live-bars DUMP_FILE" short="compare live-trade klines with local data" aliases=[test_live_bars] hidden=false runnable=true
+args=no,ok,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --market short="" type=string default="" hidden=false noopt="" usage="market label to act on; required when the configuration has several markets"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool test-pickers
+use="test-pickers" short="test pickers in rolling backtests" aliases=[test_pickers] hidden=false runnable=true
+args=ok,no,no,no
+  --bt-strict short="" type=bool default="false" hidden=false noopt="true" usage="enable strict backtest mode"
+  --concur short="" type=int default="1" hidden=false noopt="" usage="number of policy groups optimized at the same time"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
+  --each-pairs short="" type=bool default="false" hidden=false noopt="true" usage="run once for each pair"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --opt-rounds short="" type=int default="30" hidden=false noopt="" usage="rounds per optimization job"
+  --pair-picker short="" type=string default="" hidden=false noopt="" usage="pair picker for hyperparameter optimization"
+  --parallel short="" type=int default="0" hidden=false noopt="" usage="number of trials evaluated at the same time in this process (0 = min(cpu cores, 8)); trials of all groups share these slots"
+  --picker short="" type=string default="good3" hidden=false noopt="" usage="method for selecting targets from optimization results"
+  --review-period short="" type=string default="3y" hidden=false noopt="" usage="optimization review period"
+  --run-period short="" type=string default="6M" hidden=false noopt="" usage="effective run period after optimization"
+  --sampler short="" type=string default="bayes" hidden=false noopt="" usage="optimization method: tpe, bayes, random, cmaes, ipop-cmaes, or bipop-cmaes"
+  --sampler-seed short="" type=int64 default="0" hidden=false noopt="" usage="random seed of the samplers (bayes, random, cmaes, tpe); a run is reproducible for a given seed and --parallel"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+  --workbench-spec short="" type=string default="" hidden=true noopt="" usage="Web optimization workbench settings: JSON, or @file"
+## banbot tool validate-config
+use="validate-config" short="statically validate a backtest configuration" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+## banbot trade
+use="trade" short="trade time-series and factor strategies from run_policy" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --cpu-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable CPU profiling"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="replay factor and mixed policies with historical input and simulated execution"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --live-provider short="" type=string default="" hidden=false noopt="" usage="override the registered factor live binding"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"
+  --max-pool-size short="" type=int default="0" hidden=false noopt="" usage="maximum database pool size"
+  --mem-profile short="" type=bool default="false" hidden=false noopt="true" usage="enable memory profiling"
+  --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
+  --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
+  --spider short="" type=bool default="false" hidden=false noopt="true" usage="start the spider if it is not running"
+  --stake-amount short="" type=float64 default="0" hidden=false noopt="" usage="override stake_amount in config"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot validate
+use="validate" short="compile a standalone YAML expression spec" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --spec short="" type=string default="" hidden=false noopt="" usage="standalone YAML expressions mapping"
+## banbot version
+use="version" short="show the application and UI versions" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+## banbot web
+use="web" short="run the Web UI" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --factor-research short="" type=bool default="false" hidden=false noopt="true" usage="enable archive research jobs in the developer Web UI (requires --password)"
+  --host short="" type=string default="127.0.0.1" hidden=false noopt="" usage="host IP to bind"
+  --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
+  --logfile short="" type=string default="" hidden=false noopt="" usage="log file path; defaults to the system temp directory"
+  --mcp short="" type=bool default="true" hidden=false noopt="true" usage="serve the developer MCP HTTP endpoint (use --mcp=false to disable)"
+  --mcp-port short="" type=int default="8001" hidden=false noopt="" usage="MCP HTTP port on 127.0.0.1"
+  --mcp-write short="" type=bool default="true" hidden=false noopt="true" usage="allow MCP source editing and builds (use --mcp-write=false for read/run only)"
+  --open short="" type=bool default="true" hidden=false noopt="true" usage="open the Web UI in the default browser after startup (loopback hosts on a desktop only; use --open=false to disable)"
+  --password short="" type=string default="" hidden=false noopt="" usage="password required to access the Web UI"
+  --port short="" type=int default="8000" hidden=false noopt="" usage="port to listen on"
+  --tz short="" type=string default="" hidden=false noopt="" usage="IANA display timezone; defaults to the host timezone"

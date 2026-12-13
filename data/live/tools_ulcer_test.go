@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banbot/tools"
@@ -26,7 +25,7 @@ func TestFilePerformanceUlcerMetrics(t *testing.T) {
 			if err := fsx.WriteCsvFile(input, rows, false); err != nil {
 				t.Fatal(err)
 			}
-			args := &config.CmdArgs{InPath: input, OutPath: output, InType: kind}
+			args := tools.PerfOptions{In: input, Out: output, InType: kind}
 			if err := tools.CalcFilePerfsWithLogger(args, zap.NewNop()); err != nil {
 				t.Fatal(err)
 			}

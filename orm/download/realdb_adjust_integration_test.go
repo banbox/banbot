@@ -9,19 +9,23 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
+	"github.com/banbox/banbot/orm/adjust/adjusttest"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
 func TestRealDBQuestAdjustments(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBAdjustments(t, storage)
 }
 
 func TestRealDBTimescaleAdjustments(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBAdjustments(t, storage)
 }
 
@@ -40,10 +44,10 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	if quest {
 		factorTable, actionTable = adjust.AdjFactorTableQ, ormStorage.CorpActionTableQ
 	}
-	if cols := ormStorage.RealDBTableColumns(t, ctx, base, factorTable); !cols["share"] || !cols["factor"] || !cols["sub_id"] {
+	if cols := storagetest.RealDBTableColumns(t, ctx, base, factorTable); !cols["share"] || !cols["factor"] || !cols["sub_id"] {
 		t.Fatalf("%s columns = %v", factorTable, cols)
 	}
-	cols := ormStorage.RealDBTableColumns(t, ctx, base, actionTable)
+	cols := storagetest.RealDBTableColumns(t, ctx, base, actionTable)
 	for _, name := range []string{"sid", "ex_ms", "type", "ratio", "cash", "currency", "pay_ms", "is_deleted"} {
 		if !cols[name] {
 			t.Fatalf("%s lacks column %s: %v", actionTable, name, cols)
@@ -51,20 +55,20 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	}
 
 	sid := int32(1_200_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(800_000_000))
-	run := orm.RealDBRunID()
+	run := ormtest.RealDBRunID()
 	const tz = "Asia/Shanghai"
-	ms := func(text string) int64 { return orm.TestCalMS(t, tz, text) }
+	ms := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
 	nowMS := ms("2024-04-20 00:00")
 	newRuntime := func() (*ormCatalog.Catalog, *ormStorage.Queries) {
 		catalog := ormCatalog.NewCatalog()
 		options := ormStorage.NewKlineRuntimeOptions(nil, nil, nowMS, storage)
 		options.Live = true
 		return catalog, ormCatalog.On(base).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(options).
-			WithExchange(&orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "p52", Min1mHole: 0}})
+			WithExchange(&ormtest.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "p52", Min1mHole: 0}})
 	}
 	catalog, q := newRuntime()
-	ins := ormCatalog.TestBindCalendar(catalog, &orm.Instrument{ID: sid, Scope: "XP52", Asset: banexg.AssetStock, Kind: orm.KindSpot,
-		Symbol: "P52" + run + ".SH", Base: "P52", Quote: "CNY"}, "XP52"+run, orm.TestAShareCalendar(t, 20240101, 20241231, 20240404, 20240405))
+	ins := catalogtest.TestBindCalendar(catalog, &orm.Instrument{ID: sid, Scope: "XP52", Asset: banexg.AssetStock, Kind: orm.KindSpot,
+		Symbol: "P52" + run + ".SH", Base: "P52", Quote: "CNY"}, "XP52"+run, ormtest.TestAShareCalendar(t, 20240101, 20241231, 20240404, 20240405))
 
 	// 1. corporate actions: idempotent upsert, range read, tombstones
 	exSplit, exDiv, exLate := ms("2024-04-10 00:00"), ms("2024-04-12 00:00"), ms("2024-06-03 00:00")
@@ -76,7 +80,7 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	if n, err := adjust.On(q).SaveCorpActions(ctx, actions); err != nil || n != 3 {
 		t.Fatalf("save: n=%d err=%v", n, err)
 	}
-	got := adjust.ListActions(t, q, sid, 0, 0)
+	got := adjusttest.ListActions(t, q, sid, 0, 0)
 	if len(got) != 3 || got[0] != *actions[0] || got[1] != *actions[1] || got[2] != *actions[2] {
 		t.Fatalf("read back %+v", got)
 	}
@@ -88,13 +92,13 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	if n, err := adjust.On(q).SaveCorpActions(ctx, []*orm.CorpAction{&changed}); err != nil || n != 1 {
 		t.Fatalf("correction: n=%d err=%v", n, err)
 	}
-	if got = adjust.ListActions(t, q, sid, exDiv, exLate); len(got) != 1 || got[0].Cash != 0.6 {
+	if got = adjusttest.ListActions(t, q, sid, exDiv, exLate); len(got) != 1 || got[0].Cash != 0.6 {
 		t.Fatalf("range read after a correction = %+v", got)
 	}
 	if n, err := adjust.On(q).DelCorpActions(ctx, sid, actions[2].Key()); err != nil || n != 1 {
 		t.Fatalf("delete: n=%d err=%v", n, err)
 	}
-	if got = adjust.ListActions(t, q, sid, 0, 0); len(got) != 2 {
+	if got = adjusttest.ListActions(t, q, sid, 0, 0); len(got) != 2 {
 		t.Fatalf("after a delete: %+v", got)
 	}
 	if n, err := adjust.On(q).DelCorpActions(ctx, sid, actions[2].Key()); err != nil || n != 0 {
@@ -120,7 +124,7 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	if n, err := series.On(q).Insert(context.Background(), series.InsertRequest{TimeFrame: "1d", Ins: ins, Rows: rows, AggBig: true}); err != nil || n != int64(len(rows)) {
 		t.Fatalf("insert 1d bars: n=%d err=%v", n, err)
 	}
-	venue := &orm.AdjActionVenue{AdjVenueCalls: &orm.AdjVenueCalls{}}
+	venue := &ormtest.AdjActionVenue{AdjVenueCalls: &ormtest.AdjVenueCalls{}}
 	for _, a := range actions {
 		venue.Actions = append(venue.Actions, &banexg.CorpAction{Type: a.Type, ExTime: a.ExMS, Ratio: a.Ratio, Cash: a.Cash,
 			Currency: a.Currency, PayTime: a.PayMS})
@@ -133,11 +137,11 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Actions.Written != 0 || res.Factors.Source != AdjSourceActions || !orm.AdjPointsNear(res.Factors.Added, want) ||
+	if res.Actions.Written != 0 || res.Factors.Source != AdjSourceActions || !ormtest.AdjPointsNear(res.Factors.Added, want) ||
 		len(res.Factors.Pending)+len(res.Factors.Conflicts) != 0 {
 		t.Fatalf("sync = %+v / %+v", res.Actions, res.Factors)
 	}
-	if got := adjust.StoredPoints(t, q, sid); !orm.AdjPointsNear(got, want) {
+	if got := adjusttest.StoredPoints(t, q, sid); !ormtest.AdjPointsNear(got, want) {
 		t.Fatalf("stored line = %+v", got)
 	}
 	if res, err = SyncAdjustments(ctx, q, venue, ins, nowMS); err != nil || len(res.Factors.Added) != 0 {
@@ -145,20 +149,20 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	}
 
 	// 3. the line as runtimes see it: the writer at once, a runtime that never saw the write from the database
-	line := adjust.FactorLine(t, q, sid)
-	if line == nil || !orm.AdjPointsNear(line.Points, want) || line.Continuous() {
+	line := adjusttest.FactorLine(t, q, sid)
+	if line == nil || !ormtest.AdjPointsNear(line.Points, want) || line.Continuous() {
 		t.Fatalf("writer's line = %+v", line)
 	}
 	_, otherQ := newRuntime()
-	if other := adjust.FactorLine(t, otherQ, sid); other == nil || !orm.AdjPointsNear(other.Points, want) {
+	if other := adjusttest.FactorLine(t, otherQ, sid); other == nil || !ormtest.AdjPointsNear(other.Points, want) {
 		t.Fatalf("a fresh runtime's line = %+v", other)
 	}
-	if none := adjust.FactorLine(t, otherQ, sid+1); none != nil && len(none.Points) != 0 {
+	if none := adjusttest.FactorLine(t, otherQ, sid+1); none != nil && len(none.Points) != 0 {
 		t.Fatalf("an instrument without factors has a line: %+v", none)
 	}
 
 	// 4. stored bars are raw; the segments returned with them adjust them
-	adjs, read, err := series.On(q).GetSeriesFields(ins, "1d", nil, ms(days[0]+" 00:00"), nowMS, 0, false)
+	adjs, read, err := series.On(q).GetSeriesFields(context.Background(), ins, "1d", nil, ms(days[0]+" 00:00"), nowMS, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +180,7 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	}
 	pre := ApplyAdj(adjs, bars, core.AdjFront, 0, 0)
 	end := want[1].Factor
-	if !orm.AdjNear(pre[1].Close, 20/end) || !orm.AdjNear(pre[1].Volume, 2000) || !orm.AdjNear(pre[3].Close, 10*2/end) || pre[5] != bars[5] {
+	if !ormtest.AdjNear(pre[1].Close, 20/end) || !ormtest.AdjNear(pre[1].Volume, 2000) || !ormtest.AdjNear(pre[3].Close, 10*2/end) || pre[5] != bars[5] {
 		t.Fatalf("pre-adjusted closes = %v %v %v", pre[1].Close, pre[3].Close, pre[5].Close)
 	}
 
@@ -185,7 +189,7 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	if err != nil || len(app.Added) != 0 || len(app.Conflicts) != 1 {
 		t.Fatalf("conflicting append = %+v err=%v", app, err)
 	}
-	if got := adjust.StoredPoints(t, q, sid); !orm.AdjPointsNear(got, want) {
+	if got := adjusttest.StoredPoints(t, q, sid); !ormtest.AdjPointsNear(got, want) {
 		t.Fatalf("a conflict changed the stored line: %+v", got)
 	}
 
@@ -196,13 +200,13 @@ func realDBAdjustments(t *testing.T, storage *ormStorage.Storage) {
 	if _, err = adjust.On(q).PurgeCorpActions(ctx, sid, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if got := adjust.GetFactors(t, q, sid); len(got) != 0 {
+	if got := adjusttest.GetFactors(t, q, sid); len(got) != 0 {
 		t.Fatalf("factors after a purge: %+v", got)
 	}
-	if got := adjust.ListActions(t, q, sid, 0, 0); len(got) != 0 {
+	if got := adjusttest.ListActions(t, q, sid, 0, 0); len(got) != 0 {
 		t.Fatalf("actions after a purge: %+v", got)
 	}
-	if line := adjust.FactorLine(t, q, sid); line != nil && len(line.Points) != 0 {
+	if line := adjusttest.FactorLine(t, q, sid); line != nil && len(line.Points) != 0 {
 		t.Fatalf("line after a purge: %+v", line)
 	}
 }

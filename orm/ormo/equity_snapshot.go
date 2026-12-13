@@ -60,13 +60,12 @@ func isMissingTable(err error) bool {
 
 // SaveEquitySnapshot inserts a snapshot; a row with the same (task_id, ts_ms)
 // is replaced so a retry never duplicates.
-func SaveEquitySnapshot(state *OrderState, snap *EquitySnapshot) *errs.Error {
-	_, conn, err := state.Conn(true)
+func SaveEquitySnapshot(ctx context.Context, state *OrderState, snap *EquitySnapshot) *errs.Error {
+	_, conn, err := state.Conn(ctx, true)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	ctx := context.Background()
 	if err := EnsureEquitySnapshotTable(ctx, conn); err != nil {
 		return err
 	}
@@ -188,13 +187,12 @@ func PruneEquitySnapshots(ctx context.Context, db DBTX, taskID, nowMS int64) (in
 }
 
 // PruneEquitySnapshotsFor opens a writable connection and prunes one task.
-func PruneEquitySnapshotsFor(state *OrderState, taskID, nowMS int64) (int64, *errs.Error) {
-	_, conn, err := state.Conn(true)
+func PruneEquitySnapshotsFor(ctx context.Context, state *OrderState, taskID, nowMS int64) (int64, *errs.Error) {
+	_, conn, err := state.Conn(ctx, true)
 	if err != nil {
 		return 0, err
 	}
 	defer conn.Close()
-	ctx := context.Background()
 	if err := EnsureEquitySnapshotTable(ctx, conn); err != nil {
 		return 0, err
 	}

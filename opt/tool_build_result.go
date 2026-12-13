@@ -1,10 +1,8 @@
 package opt
 
 import (
-	"path/filepath"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/errs"
@@ -13,7 +11,7 @@ import (
 // BuildBtResult builds a report from an explicit runtime. The
 // path does not install or restore process-wide config, wallet, order, price,
 // or core state.
-func BuildBtResult(args *config.CmdArgs, deps *biz.RuntimeDeps) *errs.Error {
+func BuildBtResult(args *Options, deps *biz.RuntimeDeps) *errs.Error {
 	if args == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "build backtest result args are required")
 	}
@@ -23,17 +21,16 @@ func BuildBtResult(args *config.CmdArgs, deps *biz.RuntimeDeps) *errs.Error {
 	}
 	cfg := reportDeps.configView()
 	parsePath := reportDeps.Config.ParsePath
-	if args.InPath == "" {
+	if args.In == "" {
 		return errs.NewMsg(errs.CodeRunTime, "-in for orders.gob is required")
 	}
-	outDir := parsePath(args.OutPath)
+	outDir := parsePath(args.Out)
 	if outDir != "" {
 		if err := fsx.EnsureDir(outDir, 0755); err != nil {
 			return errs.New(errs.CodeIOWriteFail, err)
 		}
-		args.Logfile = filepath.Join(outDir, "out.log")
 	}
-	orders, err := ormo.LoadOrdersGob(parsePath(args.InPath))
+	orders, err := ormo.LoadOrdersGob(parsePath(args.In))
 	if err != nil {
 		return err
 	}

@@ -14,7 +14,7 @@ var launchOpenStages = []Stage{StageCompose, StageAttach, StageVerify, StageSync
 
 func planSpec(t *testing.T, body string) *config.Spec {
 	t.Helper()
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestRunPlanRefusals(t *testing.T) {
 		{"testnet", strings.Replace(prod, "env: prod", "env: test", 1), "testnet"},
 		{"prod without execution", noExecution, "requires explicit execution ledger"},
 	} {
-		spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: tc.body}, false)
+		spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: tc.body}, false)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

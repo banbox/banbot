@@ -56,36 +56,27 @@ lab/chan/chan_garch.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (n
 live/script_signal.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 live/scriptsignal/runner.go 3  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 opt/backtest_lifecycle.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
-orm/adjust/adj_factor_store.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/adjust/adjust_fake_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/bar_realdb_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/calendarstore/calendar_store.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/backend_catalog_pg.go 3  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/exsymbol_recovery.go 6  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/instrument_fake_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/kline_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/catalog/pg_queries.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/download/roll_sync.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/ormo/state.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/qdbx/visibility.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/realdb_bar_integration_kit.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/realdb_integration_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/refdata/membership_sync.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/backend_kline_pg.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/pub_kline_queries.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/series_repo.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series/srange.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/series_repo_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/sqlitex/sqlitex.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/base.go 4  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/compact.go 5  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/ilp.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/kline_insert_lock.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/metadata_migration.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/metadata_version.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/questdb.go 2  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/storage/storage_fixture_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
-orm/symbol_state_correctness_kit.go 1  # pending cleanup: orm is being restructured, clean up after its split lands
+orm/adjust/adj_factor_store.go 1  # wall-clock: valid-until stamp of a purge; storage versions are physical write times, not strategy time
+orm/calendarstore/calendar_store.go 1  # wall-clock: UpdatedMS audit stamp of a stored calendar coverage row
+orm/catalog/backend_catalog_pg.go 3  # wall-clock: instrument version = physical write time in UTC microseconds (kept monotonic with cur.Ver+1), identical across run modes
+orm/catalog/exsymbol_recovery.go 6  # wall-clock: CreatedAt stamps of on-disk recovery markers and the replay fallback timestamp of old markers
+orm/catalog/pg_queries.go 2  # wall-clock: instrument row version = physical write time in UTC microseconds
+orm/download/roll_sync.go 1  # fallback only when the options carry no runtime clock: the roll table needs some end bound
+orm/ormo/state.go 2  # OrderState.TimeMS: an unbound state (no runtime clock; library/test use) falls back to wall time, a bound one uses its ClockState
+orm/qdbx/visibility.go 2  # wall-clock: poll deadline of the WAL visibility wait
+orm/refdata/membership_sync.go 1  # UpdatedMS is the wall-clock stamp of the last membership sync (audit stamp), not business time
+orm/series/backend_kline_pg.go 1  # wall-clock: version stamp of a pending-insert (ins_kline) row; stamps are physical write times, not market time
+orm/series/pub_kline_queries.go 1  # wall-clock: row version of the soft-delete rows appended to the versioned sranges_q table (physical write order, not market time)
+orm/series/series_repo.go 2  # wall-clock: uniqueness suffix of the rewrite/backup table names of a QuestDB table swap
+orm/series/srange.go 1  # wall-clock: row version of the segments appended to the versioned sranges_q table (physical write order, not market time)
+orm/sqlitex/sqlitex.go 1  # wall-clock: acquire time of a pooled handle, used for the held-too-long monitor
+orm/storage/base.go 4  # wall-clock: elapsed-time measurement of slow-query logging
+orm/storage/compact.go 5  # wall-clock: compact scheduling (next check, lease), table-name uniqueness suffix and elapsed-time logs
+orm/storage/ilp.go 2  # wall-clock: ILP sender backoff deadline
+orm/storage/kline_insert_lock.go 1  # wall-clock: staleness of an insert lock file (inactivity measured against file mtimes)
+orm/storage/metadata_migration.go 1  # wall-clock: applied_ts stamp of a schema_migrations row
+orm/storage/metadata_version.go 1  # wall-clock: QuestDB metadata version = physical write time in UTC microseconds, floor-raised by the allocator
+orm/storage/questdb.go 2  # wall-clock: deadline of the QuestDB readiness wait
 research/matrix.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 research/protocol.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)
 research/stages.go 1  # wall-clock: timeouts, deadlines, audit/log stamps (not strategy time)

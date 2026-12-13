@@ -1,6 +1,10 @@
 package chanlab
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/banbox/banbot/stats"
+)
 
 // BipartiteEdge identifies an allowed left/right allocation, independently of
 // any monotone price ordering. Quantities use the caller's common unit.
@@ -34,13 +38,13 @@ func MaximumBipartiteFlow(left, right []float64, allowed []BipartiteEdge) (Bipar
 		return index
 	}
 	for i, capacity := range left {
-		if !finite(capacity) || capacity < 0 {
+		if !stats.IsFinite(capacity) || capacity < 0 {
 			return BipartiteFlow{}, fmt.Errorf("chan: invalid left capacity")
 		}
 		add(source, i, capacity)
 	}
 	for i, capacity := range right {
-		if !finite(capacity) || capacity < 0 {
+		if !stats.IsFinite(capacity) || capacity < 0 {
 			return BipartiteFlow{}, fmt.Errorf("chan: invalid right capacity")
 		}
 		add(len(left)+i, sink, capacity)
@@ -100,7 +104,7 @@ func MaximumBipartiteFlow(left, right []float64, allowed []BipartiteEdge) (Bipar
 				break
 			}
 			result.Quantity += flow
-			if !finite(result.Quantity) {
+			if !stats.IsFinite(result.Quantity) {
 				return BipartiteFlow{}, fmt.Errorf("chan: network flow overflow")
 			}
 		}

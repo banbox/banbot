@@ -4,6 +4,8 @@ import (
 	"errors"
 	"math"
 
+	"github.com/banbox/banbot/stats"
+
 	stat "github.com/banbox/banbot/factor/stat"
 )
 
@@ -33,18 +35,18 @@ func FitAR(values []float64, lags int) (ARModel, error) {
 	return ARModel{f.Intercept, f.Beta}, nil
 }
 func (m ARModel) Forecast(history []float64) (float64, error) {
-	if len(m.Coefficients) == 0 || len(history) < len(m.Coefficients) || !finite(m.Intercept) {
+	if len(m.Coefficients) == 0 || len(history) < len(m.Coefficients) || !stats.IsFinite(m.Intercept) {
 		return 0, errors.New("chan: invalid AR forecast")
 	}
 	y := m.Intercept
 	for i, coef := range m.Coefficients {
 		x := history[len(history)-i-1]
-		if !finite(coef) || !finite(x) {
+		if !stats.IsFinite(coef) || !stats.IsFinite(x) {
 			return 0, errors.New("chan: nonfinite AR state")
 		}
 		y += coef * x
 	}
-	if !finite(y) {
+	if !stats.IsFinite(y) {
 		return 0, errors.New("chan: AR overflow")
 	}
 	return y, nil
@@ -56,7 +58,7 @@ type LocalLevel struct{ Mean, Variance, ProcessVariance, ObservationVariance flo
 type LevelObservation struct{ Prediction, PredictionVariance, Innovation, Gain float64 }
 
 func (k *LocalLevel) Observe(value float64) (LevelObservation, error) {
-	if !finite(value) || !finite(k.Mean) || !finite(k.Variance) || !finite(k.ProcessVariance) || !finite(k.ObservationVariance) || k.Variance < 0 || k.ProcessVariance < 0 || k.ObservationVariance <= 0 {
+	if !stats.IsFinite(value) || !stats.IsFinite(k.Mean) || !stats.IsFinite(k.Variance) || !stats.IsFinite(k.ProcessVariance) || !stats.IsFinite(k.ObservationVariance) || k.Variance < 0 || k.ProcessVariance < 0 || k.ObservationVariance <= 0 {
 		return LevelObservation{}, errors.New("chan: invalid local-level state")
 	}
 	p := k.Variance + k.ProcessVariance
@@ -65,7 +67,7 @@ func (k *LocalLevel) Observe(value float64) (LevelObservation, error) {
 	gain := p / s
 	next := k.Mean + gain*e
 	v := (1-gain)*(1-gain)*p + gain*gain*k.ObservationVariance
-	if !finite(s) || !finite(e) || !finite(next) || !finite(v) {
+	if !stats.IsFinite(s) || !stats.IsFinite(e) || !stats.IsFinite(next) || !stats.IsFinite(v) {
 		return LevelObservation{}, errors.New("chan: local-level overflow")
 	}
 	out := LevelObservation{k.Mean, p, e, gain}
@@ -82,12 +84,12 @@ type Cuscore struct {
 }
 
 func (q *Cuscore) Observe(value, drift float64) (float64, error) {
-	if !finite(value) || !finite(drift) || !finite(q.Score) || q.Time < 0 || q.Time == math.MaxInt {
+	if !stats.IsFinite(value) || !stats.IsFinite(drift) || !stats.IsFinite(q.Score) || q.Time < 0 || q.Time == math.MaxInt {
 		return 0, errors.New("chan: invalid Cuscore state")
 	}
 	t := q.Time + 1
 	score := q.Score + (value-drift*float64(t))*float64(t)
-	if !finite(score) {
+	if !stats.IsFinite(score) {
 		return 0, errors.New("chan: Cuscore overflow")
 	}
 	q.Time, q.Score = t, score
@@ -96,11 +98,11 @@ func (q *Cuscore) Observe(value, drift float64) (float64, error) {
 
 // ARCH1 predicts variance BEFORE observing the next innovation (Pole ch3).
 func ARCH1(intercept, coefficient, previousError float64) (float64, error) {
-	if !finite(intercept) || !finite(coefficient) || !finite(previousError) || intercept <= 0 || coefficient < 0 || coefficient >= 1 {
+	if !stats.IsFinite(intercept) || !stats.IsFinite(coefficient) || !stats.IsFinite(previousError) || intercept <= 0 || coefficient < 0 || coefficient >= 1 {
 		return 0, errors.New("chan: invalid stationary ARCH(1)")
 	}
 	v := intercept + coefficient*previousError*previousError
-	if !finite(v) {
+	if !stats.IsFinite(v) {
 		return 0, errors.New("chan: ARCH overflow")
 	}
 	return v, nil

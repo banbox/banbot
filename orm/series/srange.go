@@ -425,14 +425,11 @@ func (q Store) UpdateSRangesWithHoles(ctx context.Context, sid int32, table, tim
 	return q.SeriesBackend().UpdateSRangesWithHoles(ctx, q.Queries, sid, table, timeframe, startMs, stopMs, holes)
 }
 
-func (q Store) updateSRangesWithHolesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, holes []orm.MSRange) error {
-	unlock := q.LockCompactTableRead("sranges_q")
-	defer unlock()
-
-	// Sort holes ascending by Start so the cur-pointer sweep below is correct.
-	// Callers are expected to pass non-overlapping holes, but ordering is not guaranteed.
-	sort.Slice(holes, func(i, j int) bool { return holes[i].Start < holes[j].Start })
-
+// planSRangesWithHoles is the pure plan of updateSRangesWithHolesQuest: the sranges rows of the window
+// [startMs, stopMs) after the update, given the spans read from the table. Everything inside the window is
+// has_data=true unless it falls in a hole; the parts of read spans that overhang the window are kept as they
+// were. holes must be sorted ascending by Start.
+func planSRangesWithHoles(startMs, stopMs int64, holes []orm.MSRange, spans []srangeSpan) []srangeSpan {
 	// Build the complete desired seg list in memory first:
 	// everything inside [startMs, stopMs) is has_data=true unless it falls in a hole.
 	type seg struct {
@@ -468,15 +465,6 @@ func (q Store) updateSRangesWithHolesQuest(ctx context.Context, sid int32, table
 	}
 	wantSegs = merged
 
-	// Read existing spans that overlap [startMs, stopMs) from DB.
-	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
-	if err != nil {
-		return err
-	}
-
-	now := time.Now().UTC()
-	microOff := 0
-
 	// Recover parts of overlapping spans that extend beyond [startMs, stopMs).
 	// The SQL query includes spans that touch the window boundaries so adjacent
 	// same-state spans can be merged; portions outside the window are reinserted
@@ -491,6 +479,25 @@ func (q Store) updateSRangesWithHolesQuest(ctx context.Context, sid int32, table
 		}
 	}
 
+	// Build the final insert list: window segments + overhang segments from outside the window.
+	newSpansFromWant := make([]srangeSpan, len(wantSegs)+len(overhangSegs))
+	for i, s := range wantSegs {
+		newSpansFromWant[i] = srangeSpan{StartMs: s.StartMs, StopMs: s.StopMs, HasData: s.HasData}
+	}
+	for i, s := range overhangSegs {
+		newSpansFromWant[len(wantSegs)+i] = s
+	}
+	sort.Slice(newSpansFromWant, func(i, j int) bool { return newSpansFromWant[i].StartMs < newSpansFromWant[j].StartMs })
+	return mergeSRangeSpans(newSpansFromWant)
+}
+
+// applySRangeSpans writes a planned sranges update: logical-delete markers for the stored rows that overlap the
+// window, then the new spans, then the in-process cache. spans are the spans the plan was made from. The cache
+// is updated synchronously so reads in this process are not affected by the QuestDB WAL commit lag.
+func (q Store) applySRangeSpans(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, spans, newSpans []srangeSpan) error {
+	now := time.Now().UTC()
+	microOff := 0
+
 	// Logically delete all existing rows that overlap the window in one batch INSERT.
 	// Markers must address stored row keys, not the normalized span view.
 	delList, err := q.loadSRangeDeleteList(ctx, sid, table, timeframe, startMs, stopMs, spans)
@@ -502,32 +509,37 @@ func (q Store) updateSRangesWithHolesQuest(ctx context.Context, sid int32, table
 			return fmt.Errorf("logical delete srange: %w", err)
 		}
 	}
-
-	// Build the final insert list: window segments + overhang segments from outside the window.
-	newSpansFromWant := make([]srangeSpan, len(wantSegs)+len(overhangSegs))
-	for i, s := range wantSegs {
-		newSpansFromWant[i] = srangeSpan{StartMs: s.StartMs, StopMs: s.StopMs, HasData: s.HasData}
-	}
-	for i, s := range overhangSegs {
-		newSpansFromWant[len(wantSegs)+i] = s
-	}
-	sort.Slice(newSpansFromWant, func(i, j int) bool { return newSpansFromWant[i].StartMs < newSpansFromWant[j].StartMs })
-	newSpansFromWant = mergeSRangeSpans(newSpansFromWant)
-	if len(newSpansFromWant) == 0 {
+	if len(newSpans) == 0 {
 		// Nothing to insert; update cache to remove the window interior only.
 		q.sranges().clearWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs)
 		q.MarkTableForCompact("sranges_q", len(delList))
 		return nil
 	}
-
-	if err = batchInsertSranges(ctx, q.Queries, sid, table, timeframe, newSpansFromWant, now, &microOff); err != nil {
+	if err = batchInsertSranges(ctx, q.Queries, sid, table, timeframe, newSpans, now, &microOff); err != nil {
 		return fmt.Errorf("insert srange seg: %w", err)
 	}
 	q.MarkTableForCompact("sranges_q", len(delList))
 
-	// Update in-process cache: replace the window interior while keeping spans outside.
-	q.sranges().replaceWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs, newSpansFromWant)
+	// Update in-process cache: keep spans outside [startMs, stopMs), replace the window interior.
+	q.sranges().replaceWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs, newSpans)
 	return nil
+}
+
+func (q Store) updateSRangesWithHolesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, holes []orm.MSRange) error {
+	unlock := q.LockCompactTableRead("sranges_q")
+	defer unlock()
+
+	// Sort holes ascending by Start so the cur-pointer sweep of the plan is correct.
+	// Callers are expected to pass non-overlapping holes, but ordering is not guaranteed.
+	sort.Slice(holes, func(i, j int) bool { return holes[i].Start < holes[j].Start })
+
+	// Read existing spans that overlap [startMs, stopMs) from DB.
+	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
+	if err != nil {
+		return err
+	}
+	return q.applySRangeSpans(ctx, sid, table, timeframe, startMs, stopMs, spans,
+		planSRangesWithHoles(startMs, stopMs, holes, spans))
 }
 
 // coveredAt returns true if point a falls inside any span described by the sorted
@@ -554,14 +566,10 @@ func (q Store) UpdateSRanges(ctx context.Context, sid int32, table, timeframe st
 	return q.SeriesBackend().UpdateSRanges(ctx, q.Queries, sid, table, timeframe, startMs, stopMs, hasData)
 }
 
-func (q Store) updateSRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, hasData bool) error {
-	unlock := q.LockCompactTableRead("sranges_q")
-	defer unlock()
-
-	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
-	if err != nil {
-		return err
-	}
+// planSRangesUpdate is the pure plan of updateSRangesQuest: the sranges rows covering [startMs, stopMs) and the
+// spans read from the table after marking the window hasData. Spans outside the window keep their state; a
+// window part no span covered takes hasData.
+func planSRangesUpdate(startMs, stopMs int64, hasData bool, spans []srangeSpan) []srangeSpan {
 	points := make([]int64, 0, 64)
 	points = append(points, startMs, stopMs)
 	for _, s := range spans {
@@ -572,7 +580,7 @@ func (q Store) updateSRangesQuest(ctx context.Context, sid int32, table, timefra
 	points = storage.DeduplicateInt64(points)
 
 	// Build per-hasData sorted start/stop arrays for O(log N) coverage lookup.
-	// spans are sorted by StartMs (ORDER BY start_ms in the query above).
+	// spans are sorted by StartMs (ORDER BY start_ms in the query that read them).
 	var trueStarts, trueStops, falseStarts, falseStops []int64
 	for _, s := range spans {
 		if s.HasData {
@@ -584,12 +592,7 @@ func (q Store) updateSRangesQuest(ctx context.Context, sid int32, table, timefra
 		}
 	}
 
-	type seg struct {
-		StartMs int64
-		StopMs  int64
-		HasData bool
-	}
-	segs := make([]seg, 0, len(points))
+	segs := make([]srangeSpan, 0, len(points))
 	for i := 0; i+1 < len(points); i++ {
 		a, b := points[i], points[i+1]
 		if b <= a {
@@ -613,42 +616,21 @@ func (q Store) updateSRangesQuest(ctx context.Context, sid int32, table, timefra
 			segs[len(segs)-1].StopMs = b
 			continue
 		}
-		segs = append(segs, seg{StartMs: a, StopMs: b, HasData: *state})
+		segs = append(segs, srangeSpan{StartMs: a, StopMs: b, HasData: *state})
 	}
+	return segs
+}
 
-	now := time.Now().UTC()
-	microOff := 0
+func (q Store) updateSRangesQuest(ctx context.Context, sid int32, table, timeframe string, startMs, stopMs int64, hasData bool) error {
+	unlock := q.LockCompactTableRead("sranges_q")
+	defer unlock()
 
-	delList, err := q.loadSRangeDeleteList(ctx, sid, table, timeframe, startMs, stopMs, spans)
+	spans, err := q.loadSRangesSpans(ctx, sid, table, timeframe, startMs, stopMs)
 	if err != nil {
 		return err
 	}
-	if len(delList) > 0 {
-		if err = batchInsertSrangesDeleted(ctx, q.Queries, sid, table, timeframe, delList, now, &microOff); err != nil {
-			return fmt.Errorf("logical delete srange: %w", err)
-		}
-	}
-
-	if len(segs) == 0 {
-		q.sranges().clearWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs)
-		q.MarkTableForCompact("sranges_q", len(delList))
-		return nil
-	}
-
-	segSpans := make([]srangeSpan, len(segs))
-	for i, s := range segs {
-		segSpans[i] = srangeSpan{StartMs: s.StartMs, StopMs: s.StopMs, HasData: s.HasData}
-	}
-	if err = batchInsertSranges(ctx, q.Queries, sid, table, timeframe, segSpans, now, &microOff); err != nil {
-		return fmt.Errorf("insert srange seg: %w", err)
-	}
-	q.MarkTableForCompact("sranges_q", len(delList))
-
-	// Synchronously update in-process cache so subsequent reads in the same
-	// process are not affected by QuestDB WAL commit lag (<100 ms).
-	// Keep existing spans outside [startMs, stopMs), replace interior with newly computed segs.
-	q.sranges().replaceWindow(srangesCacheKey{sid: sid, tbl: table, timeframe: timeframe}, startMs, stopMs, segSpans)
-	return nil
+	return q.applySRangeSpans(ctx, sid, table, timeframe, startMs, stopMs, spans,
+		planSRangesUpdate(startMs, stopMs, hasData, spans))
 }
 
 func mergeSRangeSpans(spans []srangeSpan) []srangeSpan {

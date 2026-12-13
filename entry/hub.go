@@ -14,21 +14,12 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
-	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
 
-func newHubCommand() *cobra.Command {
-	var socket string
-	command := newRuntimeConfigCommand("hub", "host public market data and request-owned execution accounts", func(args *config.CmdArgs) *errs.Error {
-		return runHubWith(args, socket, nil)
-	}, false)
-	command.Aliases = []string{"spider"}
-	command.Flags().StringVar(&socket, "execution-socket", "", "private local execution socket (default: <datadir>/execution/hub.sock)")
-	return command
-}
-
-func RunHub(args *config.CmdArgs) *errs.Error { return runHubWith(args, "", nil) }
+// RunHub hosts public market data and request-owned execution accounts. socket is the private local execution
+// socket ("" = <datadir>/execution/hub.sock).
+func RunHub(p Process, socket string) *errs.Error { return runHubWith(p, socket, nil) }
 
 // publicHubSnapshot deliberately does not inherit account credentials or
 // arbitrary SDK options from hub YAML. Private clients are request-owned.
@@ -55,8 +46,8 @@ func publicHubSnapshot(snapshot *config.Spec) (*config.Spec, error) {
 	}), nil
 }
 
-func runHubWith(args *config.CmdArgs, socket string, startup dataspider.SpiderStartupFunc) (result *errs.Error) {
-	session, original, err := openExplicitEntrySession(args, "hub")
+func runHubWith(p Process, socket string, startup dataspider.SpiderStartupFunc) (result *errs.Error) {
+	session, original, err := openExplicitEntrySession(p, "hub")
 	if err != nil {
 		return err
 	}

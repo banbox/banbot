@@ -66,13 +66,13 @@ func TestIgnoredExecutionConfigKeys(t *testing.T) {
 }
 
 func TestRejectExecutionDump(t *testing.T) {
-	if err := rejectExecutionDump(nil); err != nil {
+	if err := rejectExecutionDump(RunOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rejectExecutionDump(&config.CmdArgs{}); err != nil {
+	if err := rejectExecutionDump(RunOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := rejectExecutionDump(&config.CmdArgs{OutPath: "x.dump"}); err == nil {
+	if err := rejectExecutionDump(RunOptions{Out: "x.dump"}); err == nil {
 		t.Fatal("--out must be rejected on the execution-backed path")
 	}
 }

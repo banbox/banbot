@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -24,14 +25,14 @@ import (
 //	logfacade logging goes through github.com/banbox/banexg/log (zap is imported for field constructors only):
 //	         zap.L()/zap.S() and the standard "log" package are forbidden.
 //
-// Composition roots (ctxRoots) are exempt from ctxbg. Every other violation must be listed in the matching
+// The orm test-support packages (see isTestSupport) are test code and not scanned. Composition roots (ctxRoots) are exempt from ctxbg. Every other violation must be listed in the matching
 // xc7_<rule>_allowlist.txt as "<file> <count>  # reason": counts may only shrink, and stale entries must be
 // removed. Regenerate counts (keeping the reasons) after a cleanup with:
 //
 //	UPDATE_XC7_ALLOWLIST=1 go test ./internal/archtest/ -run TestXC7
 
 // ctxRoots lists path prefixes where creating a root context is legitimate.
-var ctxRoots = []string{"main.go", "entry/", "cmd/", "scripts/", "internal/testutil/", "internal/testenv/", "internal/archtest/"}
+var ctxRoots = []string{"main.go", "cli/", "entry/", "cmd/", "scripts/", "internal/testutil/", "internal/testenv/", "internal/archtest/"}
 
 // excludedTrees are skipped when scanning (vendored/scratch/worktrees).
 var xc7Skip = map[string]bool{".worktrees": true, "tmp": true, "_testcom": true, ".git": true, "node_modules": true, "ui": true}
@@ -57,7 +58,11 @@ func xc7Files(t *testing.T) []string {
 		}
 		if strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
 			r, _ := filepath.Rel(root, p)
-			files = append(files, filepath.ToSlash(r))
+			r = filepath.ToSlash(r)
+			if strings.HasPrefix(r, "orm/") && isTestSupport(path.Dir(r)) {
+				return nil // orm test-support packages are test code
+			}
+			files = append(files, r)
 		}
 		return nil
 	})

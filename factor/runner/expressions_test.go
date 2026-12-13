@@ -17,7 +17,12 @@ func expressionConfig() *expr.Spec {
 }
 
 func TestExpressionDefinitionAndComboValidation(t *testing.T) {
-	c := Config{Expressions: expressionConfig(), DecisionInterval: 3600000}
+	c := Config{
+		DecisionConfig: DecisionConfig{
+			Expressions:      expressionConfig(),
+			DecisionInterval: 3600000,
+		},
+	}
 	plan, combo, err := CompileDefinition(c)
 	if err != nil || plan == nil || !reflect.DeepEqual(combo.Columns, []string{"momentum"}) {
 		t.Fatalf("expression definition: %v, %+v", err, combo)
@@ -32,7 +37,12 @@ func TestExpressionDefinitionAndComboValidation(t *testing.T) {
 		},
 		func(c *Config) { c.Expressions.Combine.Weights["typo"] = 1 },
 	} {
-		bad := Config{Expressions: expressionConfig(), DecisionInterval: 3600000}
+		bad := Config{
+			DecisionConfig: DecisionConfig{
+				Expressions:      expressionConfig(),
+				DecisionInterval: 3600000,
+			},
+		}
 		change(&bad)
 		if _, _, err := CompileDefinition(bad); err == nil {
 			t.Fatal("invalid expression config accepted")

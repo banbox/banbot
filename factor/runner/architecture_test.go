@@ -33,7 +33,11 @@ func TestRegisteredDefinitionBypassesPreset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Config{Definition: name}
+	c := Config{
+		DecisionConfig: DecisionConfig{
+			Definition: name,
+		},
+	}
 	if p, combo, err := CompileDefinition(c); err != nil || p == nil || combo.Method != research.Fixed {
 		t.Fatalf("registered definition: %v", err)
 	}
@@ -121,7 +125,11 @@ func TestRunManySharesActualComputationAndIsolatesConsumers(t *testing.T) {
 }
 
 func TestCanceledRunArtifactPreservesFailure(t *testing.T) {
-	c := Config{ArtifactPath: filepath.Join(t.TempDir(), "run.json")}
+	c := Config{
+		OutputConfig: OutputConfig{
+			ArtifactPath: filepath.Join(t.TempDir(), "run.json"),
+		},
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := Run(ctx, c, nil, nil)

@@ -10,7 +10,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -23,22 +22,27 @@ import (
 	"go.uber.org/zap"
 )
 
+// VerifyOptions name what a verification covers: Pairs are symbols or `sid:N` ids (empty = the caller's
+// default scope), Tables the sranges table prefixes and BatchSize the timestamps read per batch.
+type VerifyOptions struct {
+	Pairs     []string
+	Tables    []string
+	BatchSize int
+}
+
 // ParseVerifyArgsWithSymbolState resolves configured symbols from one runtime
 // catalog instead of package-level exchange and symbol state.
-func ParseVerifyArgsWithSymbolState(args *config.CmdArgs, symbols *catalog.Catalog, exchange, market string) (*VerifyArgs, *errs.Error) {
-	if args == nil {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "verify arguments are required")
-	}
+func ParseVerifyArgsWithSymbolState(opts VerifyOptions, symbols *catalog.Catalog, exchange, market string) (*VerifyArgs, *errs.Error) {
 	if symbols == nil {
 		return nil, errs.NewMsg(core.ErrRunTime, "verify symbol state is required")
 	}
 	vArgs := &VerifyArgs{
-		BatchSize: args.BatchSize,
+		BatchSize: opts.BatchSize,
 	}
-	if len(args.Tables) > 0 {
-		vArgs.Tables = args.Tables
+	if len(opts.Tables) > 0 {
+		vArgs.Tables = opts.Tables
 	}
-	for _, pair := range args.Pairs {
+	for _, pair := range opts.Pairs {
 		if strings.HasPrefix(pair, "sid:") {
 			sidStr := pair[4:]
 			sid, err_ := strconv.Atoi(sidStr)
@@ -81,7 +85,7 @@ type VerifyArgs struct {
 
 // VerifyDataRangesWithQueries reads range metadata through the supplied
 // storage-bound handle and resolves labels from the supplied runtime catalog.
-func VerifyDataRangesWithQueries(sess *storage.Queries, symbols *catalog.Catalog, args *VerifyArgs) ([]*VerifyTFResult, *errs.Error) {
+func VerifyDataRangesWithQueries(ctx context.Context, sess *storage.Queries, symbols *catalog.Catalog, args *VerifyArgs) ([]*VerifyTFResult, *errs.Error) {
 	if sess == nil {
 		return nil, errs.NewMsg(core.ErrDbConnFail, "verify queries are required")
 	}
@@ -100,7 +104,7 @@ func VerifyDataRangesWithQueries(sess *storage.Queries, symbols *catalog.Catalog
 	}
 	sids := args.Sids
 	if len(sids) == 0 {
-		allSids, err := On(sess).listSRangeSids(tables)
+		allSids, err := On(sess).listSRangeSids(ctx, tables)
 		if err != nil {
 			return nil, err
 		}
@@ -125,7 +129,7 @@ func VerifyDataRangesWithQueries(sess *storage.Queries, symbols *catalog.Catalog
 		}
 		for _, tblPrefix := range tables {
 			pBar.Add(1)
-			allRanges, err_ := series.On(sess).ListSRangesBySid(context.Background(), sid)
+			allRanges, err_ := series.On(sess).ListSRangesBySid(ctx, sid)
 			if err_ != nil {
 				return results, storage.NewDbErr(core.ErrDbReadFail, err_)
 			}
@@ -138,7 +142,7 @@ func VerifyDataRangesWithQueries(sess *storage.Queries, symbols *catalog.Catalog
 				tfRanges[r.Timeframe] = append(tfRanges[r.Timeframe], r)
 			}
 			for tf, ranges := range tfRanges {
-				issues := verifyTFRanges(sess, sid, tf, ranges, args.BatchSize)
+				issues := verifyTFRanges(ctx, sess, sid, tf, ranges, args.BatchSize)
 				if len(issues) > 0 {
 					results = append(results, &VerifyTFResult{
 						Sid: sid, Symbol: symbol, TimeFrame: tf, Issues: issues,
@@ -151,7 +155,7 @@ func VerifyDataRangesWithQueries(sess *storage.Queries, symbols *catalog.Catalog
 }
 
 // verifyTFRanges 对单个sid+timeframe的所有sranges和实际k线做逐bar比较
-func verifyTFRanges(sess *storage.Queries, sid int32, timeFrame string, ranges []*orm.SRange, batchSize int) []*VerifyIssue {
+func verifyTFRanges(ctx context.Context, sess *storage.Queries, sid int32, timeFrame string, ranges []*orm.SRange, batchSize int) []*VerifyIssue {
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	if tfMSecs <= 0 {
 		return []*VerifyIssue{{Type: "error", StartMs: 0, StopMs: 0, Count: 0}}
@@ -167,7 +171,7 @@ func verifyTFRanges(sess *storage.Queries, sid int32, timeFrame string, ranges [
 			maxStop = r.StopMs
 		}
 	}
-	realMin, realMax, rangeErr := series.On(sess).GetKLineTimeRange(sid, timeFrame)
+	realMin, realMax, rangeErr := series.On(sess).GetKLineTimeRange(ctx, sid, timeFrame)
 	if rangeErr == nil && realMin > 0 {
 		if realMin < minStart {
 			minStart = realMin
@@ -199,7 +203,7 @@ func verifyTFRanges(sess *storage.Queries, sid int32, timeFrame string, ranges [
 		if curEnd > maxStop {
 			curEnd = maxStop
 		}
-		times, err := series.On(sess).GetKLineTimes(sid, timeFrame, curStart, curEnd)
+		times, err := series.On(sess).GetKLineTimes(ctx, sid, timeFrame, curStart, curEnd)
 		if err != nil {
 			log.Warn("read kline times fail", zap.Int32("sid", sid), zap.String("tf", timeFrame), zap.String("err", err.Short()))
 			break
@@ -309,13 +313,12 @@ func mergeIssues(issues []*VerifyIssue) []*VerifyIssue {
 	return merged
 }
 
-func (q Store) listSRangeSids(tables []string) ([]int32, *errs.Error) {
+func (q Store) listSRangeSids(ctx context.Context, tables []string) ([]int32, *errs.Error) {
 	if q.Queries == nil || q.DB == nil {
 		return nil, errs.NewMsg(core.ErrDbConnFail, "verify queries are required")
 	}
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
-	ctx := context.Background()
 	sqlText, args := series.On(q.Queries).SeriesBackend().SRangeSidsSQL(tables)
 	rows, err_ := q.DB.Query(ctx, sqlText, args...)
 	if err_ != nil {

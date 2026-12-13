@@ -21,42 +21,27 @@ import (
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/errs"
-	"github.com/spf13/cobra"
 )
 
-type runtimeCompareOrdersOptions struct {
-	backtest, botName, account string
-	amountRate                 float64
-	skipUnhit                  bool
+// CompareOrdersRequest are the inputs of `tool cmp-orders`. The exchange identity is taken from the first
+// persisted backtest SID, never from the command's primary config by accident.
+type CompareOrdersRequest struct {
+	Backtest, BotName, Account string
+	AmountRate                 float64
+	SkipUnhit                  bool
 }
 
-// NewRuntimeCompareExgBTOrdersCommand creates the explicit-runtime order
-// comparison CLI. Its exchange identity is taken from the first persisted
-// backtest SID, never from the command's primary config by accident.
-func NewRuntimeCompareExgBTOrdersCommand() *cobra.Command {
-	options := &runtimeCompareOrdersOptions{}
-	command := newRuntimeConfigCommand("cmp-orders", "compare exchange orders with a backtest", func(args *config.CmdArgs) *errs.Error {
-		return runRuntimeCompareExgBTOrders(args, options)
-	}, false)
-	command.Aliases = []string{"cmp_orders"}
-	command.Flags().StringVar(&options.botName, "bot-name", "", "bot name used for live trading")
-	command.Flags().StringVar(&options.account, "account", "", "account whose API key will fetch orders")
-	command.Flags().StringVar(&options.backtest, "bt-path", "", "backtest order file")
-	command.Flags().Float64Var(&options.amountRate, "amt-rate", 0.1, "amount difference threshold from 0 to 1")
-	command.Flags().BoolVar(&options.skipUnhit, "skip-unhit", true, "skip backtest pairs with no exchange orders")
-	return command
-}
-
-func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareOrdersOptions) *errs.Error {
-	if options == nil || options.account == "" || options.backtest == "" || options.botName == "" {
+// RunCompareOrders compares the exchange orders of an account with a backtest.
+func RunCompareOrders(p Process, options CompareOrdersRequest) *errs.Error {
+	if options.Account == "" || options.Backtest == "" || options.BotName == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "account, bt-path, and bot-name are required")
 	}
-	session, snapshot, err := openExplicitEntrySession(args)
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
 	defer session.close()
-	sid, err := opt.ReadBacktestOrderSID(snapshot.ParsePath(options.backtest))
+	sid, err := opt.ReadBacktestOrderSID(snapshot.ParsePath(options.Backtest))
 	if err != nil {
 		return err
 	}
@@ -70,8 +55,8 @@ func runRuntimeCompareExgBTOrders(args *config.CmdArgs, options *runtimeCompareO
 	}
 	defer func() { rt.Shutdown() }()
 	if compareErr := opt.CompareExgBTOrders(opt.CompareOrdersOptions{
-		Backtest: snapshot.ParsePath(options.backtest), BotName: options.botName, Account: options.account,
-		AmountRate: options.amountRate, SkipUnhit: options.skipUnhit,
+		Backtest: snapshot.ParsePath(options.Backtest), BotName: options.BotName, Account: options.Account,
+		AmountRate: options.AmountRate, SkipUnhit: options.SkipUnhit,
 	}, opt.CompareOrdersDeps{Runtime: rt.BizDeps(), Identity: identity, Logger: rt.Core.Log()}); compareErr != nil {
 		return errs.New(errs.CodeRunTime, compareErr)
 	}
@@ -133,41 +118,27 @@ func lookupStoredSymbolByID(ctx context.Context, storage *ormStorage.Storage, si
 	return items[0], catalog.VenueOf(items[0]), nil
 }
 
-type runtimeDownOrdersOptions struct {
-	account, exchange, market, pairs, start, end string
-	force                                        bool
+// DownOrdersRequest are the inputs of `live down-order`: Start and End bound the exchange download range
+// independently of the runtime's YAML range; Pairs is a comma-separated symbol list (empty = the configured pairs).
+type DownOrdersRequest struct {
+	Account, Exchange, Market, Pairs, Start, End string
+	Force                                        bool
 }
 
-func NewRuntimeDownExgOrdersCommand() *cobra.Command {
-	options := &runtimeDownOrdersOptions{}
-	command := newRuntimeConfigCommand("down-order", "download exchange orders for an account", func(args *config.CmdArgs) *errs.Error {
-		return runRuntimeDownExgOrders(args, options)
-	}, false)
-	command.Aliases = []string{"down_order"}
-	command.Flags().StringVar(&options.account, "account", "", "account whose API key will fetch orders")
-	command.Flags().StringVar(&options.exchange, "exchange", "", "venue identifier; default: the broker of the configuration's only market")
-	command.Flags().StringVar(&options.market, "market", "", "venue market type: spot, linear, inverse, or option; default: the market's `type`")
-	command.Flags().StringVar(&options.start, "timestart", "", "start time in a supported time format")
-	command.Flags().StringVar(&options.end, "timeend", "", "end time in a supported time format")
-	command.Flags().StringVar(&options.pairs, "pairs", "", "comma-separated symbols")
-	command.Flags().BoolVar(&options.force, "force", false, "force checking from the order timestamp")
-	return command
-}
-
-func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOptions) *errs.Error {
-	if options == nil || options.account == "" || options.start == "" || options.end == "" {
+// RunDownOrders downloads the exchange orders of an account.
+func RunDownOrders(p Process, options DownOrdersRequest) *errs.Error {
+	if options.Account == "" || options.Start == "" || options.End == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "account, timestart, and timeend are required")
 	}
-	configArgs := *args
 	// These flags provide the exchange download range independently of the runtime's YAML range.
-	configArgs.ExplicitFlags = maps.Clone(args.ExplicitFlags)
-	delete(configArgs.ExplicitFlags, "timestart")
-	session, snapshot, err := openExplicitEntrySession(&configArgs)
+	p.Load.ExplicitFlags = maps.Clone(p.Load.ExplicitFlags)
+	delete(p.Load.ExplicitFlags, "timestart")
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
 	defer session.close()
-	if options.exchange == "" {
+	if options.Exchange == "" {
 		// default: the broker of the configuration's only market
 		cfg := snapshot.View()
 		labels := cfg.MarketLabels()
@@ -178,73 +149,57 @@ func runRuntimeDownExgOrders(args *config.CmdArgs, options *runtimeDownOrdersOpt
 		if market.TradeVenue() == "" {
 			return errs.NewMsg(errs.CodeNotSupport, "market %s has no broker: there are no exchange orders to download", labels[0])
 		}
-		options.exchange = market.TradeVenue()
-		if options.market == "" {
-			options.market = market.Type
+		options.Exchange = market.TradeVenue()
+		if options.Market == "" {
+			options.Market = market.Type
 		}
 	}
-	if options.pairs == "" && len(snapshot.View().Pairs) == 0 {
+	if options.Pairs == "" && len(snapshot.View().Pairs) == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "pairs is required")
 	}
-	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, options.exchange, options.market)
+	rt, err := newRuntimeForOrderIdentity(session, snapshot, core.RunModeLive, options.Exchange, options.Market)
 	if err != nil {
 		return err
 	}
 	defer func() { rt.Shutdown() }()
-	if options.pairs == "" {
+	if options.Pairs == "" {
 		// the configured pairs, as canonical symbols (Runtime.SyncMarkets resolved them)
-		options.pairs = strings.Join(rt.Config.View().Pairs, ",")
+		options.Pairs = strings.Join(rt.Config.View().Pairs, ",")
 	}
-	if options.market == "" {
+	if options.Market == "" {
 		// the venue's default market type
 		market, marketErr := rt.Markets.Sole("exchange order download")
 		if marketErr != nil {
 			return marketErr
 		}
-		options.market = marketTypeOf(market)
+		options.Market = marketTypeOf(market)
 	}
 	deps := rt.BizDeps()
-	startMS, parseErr := btime.ParseTimeMSInLocation(options.start, snapshot.Location())
+	startMS, parseErr := btime.ParseTimeMSInLocation(options.Start, snapshot.Location())
 	if parseErr != nil {
 		return errs.New(errs.CodeParamInvalid, parseErr)
 	}
-	endMS, parseErr := btime.ParseTimeMSInLocation(options.end, snapshot.Location())
+	endMS, parseErr := btime.ParseTimeMSInLocation(options.End, snapshot.Location())
 	if parseErr != nil {
 		return errs.New(errs.CodeParamInvalid, parseErr)
 	}
-	set, err := dataio.NewExgOrderSet(deps, options.account, options.exchange, options.market)
+	set, err := dataio.NewExgOrderSet(deps, options.Account, options.Exchange, options.Market)
 	if err != nil {
 		return err
 	}
-	return set.Download(startMS, endMS, strings.Split(options.pairs, ","), options.force)
+	return set.Download(startMS, endMS, strings.Split(options.Pairs, ","), options.Force)
 }
 
-type runtimeTradeCloseOptions struct {
-	accounts   string
-	pairs      string
-	strategies string
-	exchange   bool
+// CloseOrdersRequest are the inputs of `live close-order`: comma-separated accounts, pairs and strategies
+// (empty = all); Exchange closes the exchange positions directly.
+type CloseOrdersRequest struct {
+	Accounts, Pairs, Strategies string
+	Exchange                    bool
 }
 
-// NewRuntimeTradeCloseCommand creates the explicit-runtime close-order CLI.
-func NewRuntimeTradeCloseCommand() *cobra.Command {
-	options := &runtimeTradeCloseOptions{}
-	command := newRuntimeConfigCommand("close-order", "close orders by account, pair, or strategy", func(args *config.CmdArgs) *errs.Error {
-		return runRuntimeTradeClose(args, options)
-	}, false)
-	command.Aliases = []string{"close_order"}
-	command.Flags().StringVar(&options.accounts, "account", "", "comma-separated accounts; empty means all")
-	command.Flags().StringVar(&options.pairs, "pair", "", "comma-separated pairs; empty means all")
-	command.Flags().StringVar(&options.strategies, "strat", "", "comma-separated strategies; empty means all")
-	command.Flags().BoolVar(&options.exchange, "exg", false, "close exchange positions directly")
-	return command
-}
-
-func runRuntimeTradeClose(args *config.CmdArgs, options *runtimeTradeCloseOptions) *errs.Error {
-	if options == nil {
-		return errs.NewMsg(core.ErrBadConfig, "close-order options are required")
-	}
-	session, snapshot, err := openExplicitEntrySession(args)
+// RunCloseOrders closes orders by account, pair or strategy.
+func RunCloseOrders(p Process, options CloseOrdersRequest) *errs.Error {
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -255,7 +210,7 @@ func runRuntimeTradeClose(args *config.CmdArgs, options *runtimeTradeCloseOption
 	}
 	defer func() { rt.Shutdown() }()
 	deps := rt.BizDeps()
-	if !options.exchange {
+	if !options.Exchange {
 		accounts := make([]string, 0, len(deps.AccountConfigs()))
 		for account, accountCfg := range deps.AccountConfigs() {
 			if accountCfg != nil && !accountCfg.NoTrade {
@@ -263,13 +218,13 @@ func runRuntimeTradeClose(args *config.CmdArgs, options *runtimeTradeCloseOption
 			}
 		}
 		sort.Strings(accounts)
-		if initErr := ormo.InitLiveTasksWithState(deps.Orders, accounts, snapshot.View().Name, deps.Core.IsReal()); initErr != nil {
+		if initErr := ormo.InitLiveTasksWithState(deps.Context(), deps.Orders, accounts, snapshot.View().Name, deps.Core.IsReal()); initErr != nil {
 			return initErr
 		}
 	}
 	_, err = control.CloseOrders(deps, control.TradeCloseRequest{
-		Accounts: []string{options.accounts}, Pairs: []string{options.pairs}, Strategies: []string{options.strategies},
-		Exchange: options.exchange, Confirmed: true,
+		Accounts: []string{options.Accounts}, Pairs: []string{options.Pairs}, Strategies: []string{options.Strategies},
+		Exchange: options.Exchange, Confirmed: true,
 	})
 	return err
 }

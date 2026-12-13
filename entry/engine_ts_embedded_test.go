@@ -36,14 +36,14 @@ import (
 
 func TestTimeSeriesExecutionRequiresExplicitLivePolicyBeforeIO(t *testing.T) {
 	body := "time_start: '20240101'\ntime_end: '20240102'\nenv: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\nwallet_amounts: {USDT: 1000}\naccounts: {default: {}}\nrun_policy:\n  - name: ts-fixture\n    run_timeframes: [1m]\nexecution: {store: ledger.db}\n"
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := buildTimeSeriesLiveConfigs(spec); err == nil {
 		t.Fatal("incomplete shared policy accepted")
 	}
-	err = runExplicitTradeSpecContext(context.Background(), &config.CmdArgs{}, spec, nil)
+	err = runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil)
 	if err == nil || !strings.Contains(err.Error(), "time-series execution") {
 		t.Fatalf("shared preflight did not precede database/session I/O: %v", err)
 	}
@@ -77,7 +77,7 @@ execution:
 
 func TestTimeSeriesExecutionBuildsExplicitAccountWithoutFactor(t *testing.T) {
 	dir := t.TempDir()
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: timeSeriesExecutionYAML()}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: timeSeriesExecutionYAML()}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestTimeSeriesExecutionRejectsUnmigratedChoices(t *testing.T) {
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			body := strings.Replace(timeSeriesExecutionYAML(), change.from, change.to, 1)
-			spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+			spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 			if err != nil {
 				if change.name == "native" && strings.Contains(err.Error(), "protection_mode") {
 					return
@@ -117,7 +117,7 @@ func TestTimeSeriesExecutionRejectsUnmigratedChoices(t *testing.T) {
 
 func TestTimeSeriesExecutionDoesNotGuessCapital(t *testing.T) {
 	body := "time_start: '20240101'\ntime_end: '20240102'\nenv: prod\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\naccounts: {default: {}}\nrun_policy:\n  - name: ts-fixture\n    run_timeframes: [1m]\nexecution: {store: ledger.db, sender_lease_dir: leases, margin_rate: '0.1', max_account_margin: '100', max_virtual_gross: '1000', strategy_gross_limit: '100', funding_policy: required-stream}\n"
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestTimeSeriesExecutionOrderModeAndDefaultProtection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := strings.Replace(timeSeriesExecutionYAML(), "  protection_mode: software\n", tc.fields, 1)
-			spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+			spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 			if loadErr != nil {
 				if tc.invalid {
 					return
@@ -178,11 +178,11 @@ func TestTimeSeriesExecutionOrderModeAndDefaultProtection(t *testing.T) {
 
 func TestTimeSeriesProductionHasNoLegacyFallback(t *testing.T) {
 	body := strings.Split(timeSeriesExecutionYAML(), "execution:")[0]
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = runExplicitTradeSpecContext(context.Background(), &config.CmdArgs{}, spec, nil)
+	err = runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil)
 	if err == nil || !strings.Contains(err.Error(), "legacy live sender is disabled") {
 		t.Fatalf("missing shared policy reached old sender or session I/O: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestTimeSeriesDryRunRequiresHubDeclarationsWithoutLegacyFallback(t *testing
 	for _, funding := range []string{"required-stream", "explicit-zero"} {
 		body := strings.Replace(timeSeriesExecutionYAML(), "env: prod", "env: dry_run", 1)
 		body = strings.Replace(body, "funding_policy: required-stream", "funding_policy: "+funding, 1)
-		spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+		spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,33 +207,37 @@ func TestTimeSeriesDryRunRequiresHubDeclarationsWithoutLegacyFallback(t *testing
 			t.Fatalf("dry_run did not select Hub: configs=%v err=%v", configs, buildErr)
 		}
 		embeddedBody := strings.Replace(body, "execution:\n", "execution:\n  live_provider: test-embedded-private\n", 1)
-		embeddedSpec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: embeddedBody}, false)
+		embeddedSpec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: embeddedBody}, false)
 		if loadErr != nil {
 			t.Fatal(loadErr)
 		}
-		if err := runTrade(context.Background(), nil, embeddedSpec, nil, liveOptions{}); err == nil || !strings.Contains(err.Error(), "embedded live adapters are forbidden") {
+		if err := runTrade(context.Background(), RunOptions{}, embeddedSpec, nil, liveOptions{}); err == nil || !strings.Contains(err.Error(), "embedded live adapters are forbidden") {
 			t.Fatalf("dry_run reached a private embedded factory: %v", err)
 		}
 	}
 	body := strings.Replace(strings.Split(timeSeriesExecutionYAML(), "execution:")[0], "env: prod", "env: dry_run", 1)
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runExplicitTradeSpecContext(context.Background(), &config.CmdArgs{}, spec, nil); err == nil || !strings.Contains(err.Error(), "legacy live sender is disabled") {
+	if err := runExplicitTradeSpecContext(context.Background(), RunOptions{}, spec, nil); err == nil || !strings.Contains(err.Error(), "legacy live sender is disabled") {
 		t.Fatalf("dry_run reached legacy runtime: %v", err)
 	}
 }
 
 func TestFactorHubDryRunRejectsUnimplementedFundingBeforeIO(t *testing.T) {
 	body := strings.Replace(timeSeriesExecutionYAML(), "env: prod", "env: dry_run", 1)
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := runner.Config{AccountID: "default"}
+	c := runner.Config{
+		AccountConfig: runner.AccountConfig{
+			AccountID: "default",
+		},
+	}
 	c.Manifest.Costs.FundingPolicy = "required-stream"
-	if err := runLiveEngine(context.Background(), nil, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: nil}); err == nil || !strings.Contains(err.Error(), "simulated funding") {
+	if err := runLiveEngine(context.Background(), RunOptions{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: nil}); err == nil || !strings.Contains(err.Error(), "simulated funding") {
 		t.Fatalf("dry_run silently dropped funding or reached IO: %v", err)
 	}
 }
@@ -245,7 +249,7 @@ func TestMixedSharedAccountRejectsUnmigratedTSChoicesBeforeBinding(t *testing.T)
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			body := strings.Replace(timeSeriesExecutionYAML(), change.from, change.to, 1)
-			spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+			spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -254,7 +258,11 @@ func TestMixedSharedAccountRejectsUnmigratedTSChoicesBeforeBinding(t *testing.T)
 			// must fail before those resources or a custom binding are touched.
 			// Declared leverage is applied by the Hub owner only: an embedded
 			// provider (one that brings its own transport) must still refuse it.
-			_, prepareErr := session.prepareMixedLiveBinding(nil, runner.Config{AccountID: "default"}, &FactorLiveBinding{Transport: venue.NewBanexgTransport(), Legacy: &FactorLegacyLiveBinding{}})
+			_, prepareErr := session.prepareMixedLiveBinding(nil, runner.Config{
+				AccountConfig: runner.AccountConfig{
+					AccountID: "default",
+				},
+			}, &FactorLiveBinding{Transport: venue.NewBanexgTransport(), Legacy: &FactorLegacyLiveBinding{}})
 			if prepareErr == nil || !strings.Contains(prepareErr.Error(), change.reason) {
 				t.Fatalf("unsafe mixed TS configuration reached binding: %v", prepareErr)
 			}
@@ -266,7 +274,7 @@ func timeSeriesAccountStartupFixture(t *testing.T) (*explicitEntrySession, *conf
 	t.Helper()
 	dir := t.TempDir()
 	body := strings.ReplaceAll(timeSeriesExecutionYAML(), "USDT", "USD")
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +539,7 @@ func TestTimeSeriesExecutionAccountValidatesRestoredBindingsBeforeRecovery(t *te
 // entry must accept it instead of rejecting it as an unmigrated choice.
 func TestTimeSeriesExecutionAcceptsFatalStop(t *testing.T) {
 	body := strings.Replace(timeSeriesExecutionYAML(), "env: prod", "env: prod\nfatal_stop: {'60': 0.1}\nfatal_stop_hours: 4", 1)
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +552,7 @@ func TestTimeSeriesExecutionAcceptsFatalStop(t *testing.T) {
 // accepts it and the robot declares it on every account instrument.
 func TestTimeSeriesExecutionDeclaresAccountLeverage(t *testing.T) {
 	body := strings.Replace(timeSeriesExecutionYAML(), "env: prod", "env: prod\nleverage: 5", 1)
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +560,7 @@ func TestTimeSeriesExecutionDeclaresAccountLeverage(t *testing.T) {
 		t.Fatalf("declared leverage must be accepted: %v", err)
 	}
 	body = strings.Replace(timeSeriesExecutionYAML(), "accounts: {default: {}}", "accounts: {default: {leverage: 5}}", 1)
-	if spec, err = config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false); err != nil {
+	if spec, err = config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := buildTimeSeriesLiveConfigs(spec); err != nil {

@@ -14,12 +14,15 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/series/seriestest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestTransferExportNeedsNoExchangeAdapter(t *testing.T) {
-	db := &ormStorage.TransferReadDB{}
+	db := &storagetest.TransferReadDB{}
 	q := ormStorage.NewWithStorage(db, &ormStorage.Storage{})
 	p := cliui.NewPrgBar(1, "test")
 	defer p.Close()
@@ -112,7 +115,7 @@ func TestTransferImportUsesGenericTransactionalWriter(t *testing.T) {
 	if err := encodeTransferBlock(block, fields, []*orm.DataSeries{{TimeMS: 1735689600000, EndMS: 1735776000000, Values: values}}, series.ArchiveDialect(false)); err != nil {
 		t.Fatal(err)
 	}
-	db := &series.TransferWriteTx{Schema: fields}
+	db := &seriestest.TransferWriteTx{Schema: fields}
 	storage := &ormStorage.Storage{}
 	q := ormStorage.NewWithStorage(db, storage).WithKlineRuntimeOptions(ormStorage.KlineRuntimeOptions{Storage: storage, ClockValid: true, NowMS: 1736294400000})
 	if err := importKlines(q, context.Background(), 10001, block); err != nil {
@@ -135,7 +138,7 @@ func TestTransferImportUsesGenericTransactionalWriter(t *testing.T) {
 }
 
 func TestTransferPropagatesShortWrite(t *testing.T) {
-	if err := dumpProto(transferLegacyBlock(), orm.TransferShortWriter{}); err == nil || !strings.Contains(err.Error(), io.ErrShortWrite.Error()) {
+	if err := dumpProto(transferLegacyBlock(), ormtest.TransferShortWriter{}); err == nil || !strings.Contains(err.Error(), io.ErrShortWrite.Error()) {
 		t.Fatalf("short write swallowed: %v", err)
 	}
 }
@@ -213,7 +216,7 @@ func TestTransferSparseRowsUseSeparateWriteBatches(t *testing.T) {
 	if err := encodeTransferBlock(block, fields, []*orm.DataSeries{{TimeMS: 1735689600000, EndMS: 1735776000000, Values: values}, {TimeMS: 1735862400000, EndMS: 1735948800000, Values: values}}, series.ArchiveDialect(false)); err != nil {
 		t.Fatal(err)
 	}
-	db := &series.TransferWriteTx{Schema: fields}
+	db := &seriestest.TransferWriteTx{Schema: fields}
 	q := ormStorage.NewWithStorage(db, &ormStorage.Storage{}).WithKlineRuntimeOptions(ormStorage.KlineRuntimeOptions{ClockValid: true, NowMS: 1736294400000})
 	if err := importKlines(q, context.Background(), 99, block); err != nil {
 		t.Fatal(err)
@@ -236,8 +239,8 @@ func TestTransferZeroLengthFrameRejected(t *testing.T) {
 func TestTransferContextThroughRetryAndCommit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	tx := &series.TransferContextTx{Duplicate: true}
-	root := &series.TransferContextRoot{Tx: tx}
+	tx := &seriestest.TransferContextTx{Duplicate: true}
+	root := &seriestest.TransferContextRoot{Tx: tx}
 	var accepted int64
 	q := ormStorage.NewWithStorage(&ormStorage.SubQueries{Db: root}, &ormStorage.Storage{}).WithKlineRuntimeOptions(ormStorage.KlineRuntimeOptions{
 		ClockValid: true, NowMS: 1736294400000, OnWriteRecords: func(count int64) { accepted += count },
@@ -268,8 +271,8 @@ func TestTransferActiveCopyCancellationAndBoundedCleanup(t *testing.T) {
 		t.Run(fmt.Sprint(outer), func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			tx := &series.TransferContextTx{Block: make(chan struct{})}
-			root := &series.TransferContextRoot{Tx: tx}
+			tx := &seriestest.TransferContextTx{Block: make(chan struct{})}
+			root := &seriestest.TransferContextRoot{Tx: tx}
 			var db ormStorage.DBTX = root
 			if outer {
 				db = tx
@@ -324,8 +327,8 @@ func TestTransferActiveCopyCancellationAndBoundedCleanup(t *testing.T) {
 func TestTransferCommitCancellationRollsBackOwnedTransaction(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	tx := &series.TransferContextTx{CancelCommit: cancel}
-	root := &series.TransferContextRoot{Tx: tx}
+	tx := &seriestest.TransferContextTx{CancelCommit: cancel}
+	root := &seriestest.TransferContextRoot{Tx: tx}
 	var accepted int64
 	q := ormStorage.NewWithStorage(root, &ormStorage.Storage{}).WithKlineRuntimeOptions(ormStorage.KlineRuntimeOptions{
 		ClockValid: true, NowMS: 1736294400000, OnWriteRecords: func(count int64) { accepted += count },

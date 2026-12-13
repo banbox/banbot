@@ -95,27 +95,35 @@ func buildRegimeArchive(t *testing.T, priceTable [][4]float64) Config {
 	}
 	end := int64(len(priceTable))*hour + 2
 	return Config{
-		Mode:             Weights,
-		Chunks:           []finput.Chunk{{Path: path, From: hour, To: end}},
-		MaxRecords:       2000,
-		MaxPending:       16,
-		DecisionInterval: hour,
-		LatencyMS:        1,
-		ExpiryMS:         60000,
-		Snapshot: fcore.SnapshotSpec{
-			Universe:          fcore.Universe{Version: "u-4", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
-			SIDMap:            symbols,
-			Schemas:           map[string]string{"kline": "s1", "tick": "s1"},
-			SourceVersions:    map[string]string{"kline": "v1", "tick": "v1"},
-			VisibilityPolicy:  "available-at",
-			AdjustmentVersion: "raw",
+		Mode: Weights,
+		AccountConfig: AccountConfig{
+			StrategyID: "s",
+			AccountID:  "a",
+			InitialNAV: 10000,
 		},
-		Factor:     research.MomentumVolConfig{Source: "kline", Field: "close", TimeFrame: "1h", Window: 1},
-		Manifest:   research.ManifestSpec{CodeRevision: "test", Currency: "USDT", Portfolio: research.PortfolioDefinition{K: 2, LongNotional: 1.0, ShortNotional: 0, Mode: fportfolio.Full}, Costs: research.CostSpec{FundingPolicy: "explicit-zero"}},
-		StrategyID: "s",
-		AccountID:  "a",
-		InitialNAV: 10000,
-		Prices:     PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
+		DecisionConfig: DecisionConfig{
+			DecisionInterval: hour,
+			LatencyMS:        1,
+			ExpiryMS:         60000,
+			Factor:           research.MomentumVolConfig{Source: "kline", Field: "close", TimeFrame: "1h", Window: 1},
+		},
+		InputConfig: InputConfig{
+			Chunks: []finput.Chunk{{Path: path, From: hour, To: end}},
+			Snapshot: fcore.SnapshotSpec{
+				Universe:          fcore.Universe{Version: "u-4", Investable: sids, Reference: sids, Tradable: sids, Evaluation: sids, Tracked: sids, Static: true},
+				SIDMap:            symbols,
+				Schemas:           map[string]string{"kline": "s1", "tick": "s1"},
+				SourceVersions:    map[string]string{"kline": "v1", "tick": "v1"},
+				VisibilityPolicy:  "available-at",
+				AdjustmentVersion: "raw",
+			},
+			Prices: PriceStream{Source: "tick", TimeFrame: "event", Field: "price"},
+		},
+		OutputConfig: OutputConfig{
+			MaxRecords: 2000,
+			MaxPending: 16,
+			Manifest:   research.ManifestSpec{CodeRevision: "test", Currency: "USDT", Portfolio: research.PortfolioDefinition{K: 2, LongNotional: 1.0, ShortNotional: 0, Mode: fportfolio.Full}, Costs: research.CostSpec{FundingPolicy: "explicit-zero"}},
+		},
 	}
 }
 
@@ -210,12 +218,22 @@ func TestRegisterFactorDynamicExposureScaleBreadthAndSideScales(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := CompileDefinition(Config{Definition: "fa05-only-scale-bad", Factor: research.MomentumVolConfig{TimeFrame: "1h"}}); err == nil {
+	if _, _, err := CompileDefinition(Config{
+		DecisionConfig: DecisionConfig{
+			Definition: "fa05-only-scale-bad",
+			Factor:     research.MomentumVolConfig{TimeFrame: "1h"},
+		},
+	}); err == nil {
 		t.Fatal("accepted factor with only exposure_scale and no score columns")
 	}
 
 	// Verify combo.Columns excludes exposure_scale automatically.
-	_, combo, err := CompileDefinition(Config{Definition: "fa05-breadth-mom-v1", Factor: research.MomentumVolConfig{TimeFrame: "1h"}})
+	_, combo, err := CompileDefinition(Config{
+		DecisionConfig: DecisionConfig{
+			Definition: "fa05-breadth-mom-v1",
+			Factor:     research.MomentumVolConfig{TimeFrame: "1h"},
+		},
+	})
 	if err != nil || len(combo.Columns) != 1 || combo.Columns[0] != "score" {
 		t.Fatalf("expected combo.Columns=[score], got %+v err=%v", combo, err)
 	}

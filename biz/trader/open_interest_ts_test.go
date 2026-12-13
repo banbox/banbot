@@ -98,7 +98,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	oiSubCaptured = nil
 	oiSubCaptureMu.Unlock()
 
-	spec, err := config.LoadSpec(&config.CmdArgs{
+	spec, err := config.LoadSpec(&config.LoadOptions{
 		NoDefault:  true,
 		DataDir:    t.TempDir(),
 		ConfigData: "config_version: 2\ntime_start: '20240101'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['BTC/USDT:USDT']\nbase_currency: USDT\nrun_policy:\n  - name: test_oi_sub:v1\n    run_timeframes: [1h]\n",

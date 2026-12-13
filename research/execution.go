@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/banbox/banbot/stats"
+
 	"github.com/banbox/banexg/utils"
 )
 
@@ -195,7 +197,7 @@ func matchFillBar(ctx context.Context, event signalEvent, sid int64, slippageBPS
 		if bar == nil {
 			continue
 		}
-		if bar.BarKey != key || !finite(bar.Low) || !finite(bar.High) || bar.Low <= 0 || bar.High < bar.Low {
+		if bar.BarKey != key || !stats.IsFinite(bar.Low) || !stats.IsFinite(bar.High) || bar.Low <= 0 || bar.High < bar.Low {
 			return false, fmt.Errorf("invalid execution evidence bar")
 		}
 		if !used[key] {
@@ -203,7 +205,7 @@ func matchFillBar(ctx context.Context, event signalEvent, sid int64, slippageBPS
 			result.Bars = append(result.Bars, *bar)
 		}
 		low, high := slippageBounds(bar.Low, bar.High, slippageBPS, (event.Action == "entry") == (event.Direction == "long"))
-		if !finite(event.Price) || event.Price < low-1e-8 || event.Price > high+1e-8 {
+		if !stats.IsFinite(event.Price) || event.Price < low-1e-8 || event.Price > high+1e-8 {
 			result.OutsideRange++
 		}
 		eventSeconds, err := utils.TFToSecSafe(event.Timeframe)

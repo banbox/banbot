@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banexg/errs"
 
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -117,7 +119,7 @@ func TestPhysicalKlineCollectorDetectsWholeMissingArchiveDay(t *testing.T) {
 		if timestamp >= missingStart && timestamp < missingStart+day {
 			continue
 		}
-		if err := collector.addRow(timestamp, orm.CryptoFam, orm.PhysicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
+		if err := collector.addRow(timestamp, ormtest.CryptoFam, ormtest.PhysicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -131,7 +133,7 @@ func TestPhysicalKlineCollectorDetectsWholeMissingArchiveDay(t *testing.T) {
 func TestPhysicalKlineCollectorFlatZeroVolumeIsOnlyPhysicalCoverage(t *testing.T) {
 	collector := newPhysicalKlineCollector(0, 3*60_000, 60_000)
 	for timestamp := int64(0); timestamp < 3*60_000; timestamp += 60_000 {
-		if err := collector.addRow(timestamp, orm.CryptoFam, orm.PhysicalRowForTest(10, 10, 10, 10, 0, 0, 0, 0)); err != nil {
+		if err := collector.addRow(timestamp, ormtest.CryptoFam, ormtest.PhysicalRowForTest(10, 10, 10, 10, 0, 0, 0, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -145,10 +147,10 @@ func TestPhysicalKlineCollectorFlatZeroVolumeIsOnlyPhysicalCoverage(t *testing.T
 func TestPhysicalKlineCollectorDataHashDetectsOHLCVChanges(t *testing.T) {
 	first := newPhysicalKlineCollector(100, 200, 100)
 	second := newPhysicalKlineCollector(100, 200, 100)
-	if err := first.addRow(100, orm.CryptoFam, orm.PhysicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
+	if err := first.addRow(100, ormtest.CryptoFam, ormtest.PhysicalRowForTest(1, 2, 0.5, 1.5, 10, 15, 4, 3)); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.addRow(100, orm.CryptoFam, orm.PhysicalRowForTest(1, 2, 0.5, 1.6, 10, 15, 4, 3)); err != nil {
+	if err := second.addRow(100, ormtest.CryptoFam, ormtest.PhysicalRowForTest(1, 2, 0.5, 1.6, 10, 15, 4, 3)); err != nil {
 		t.Fatal(err)
 	}
 	_, _, _, _, firstTimestamp, firstData := first.finish()
@@ -254,5 +256,37 @@ func TestPhysicalKlineBoundsSkipPartialListingBucket(t *testing.T) {
 		5*minute, 0, 5*minute, 0)
 	if bounds.consumerStart != 5*minute || bounds.storageStart != 5*minute {
 		t.Fatalf("listed 5m bounds=%#v", bounds)
+	}
+}
+
+// planPhysicalKlineCoverage is the pure part of InspectPhysicalKlineCoverage: it maps the request to the stored
+// timeframe and the epoch-grid window, rejects what the manifest cannot audit, and finishes a window without
+// tradable range itself.
+func TestPlanPhysicalKlineCoverage(t *testing.T) {
+	const hour = int64(3_600_000)
+	exs := &orm.Instrument{ID: 9, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	plan, err := planPhysicalKlineCoverage(exs, "4h", hour, 12*hour, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.base.StorageTF != "1h" || plan.storageStepMS != hour || plan.base.StartMS != 4*hour || plan.base.StopMS != 12*hour ||
+		plan.base.Table != plan.fam.Table("1h") || plan.base.NonApplicable {
+		t.Fatalf("4h plan = %+v", plan.base)
+	}
+	if _, err = planPhysicalKlineCoverage(exs, "4h", hour, 12*hour, 0, false); err == nil || err.Code != errs.CodeNotSupport {
+		t.Fatalf("a session-calendar instrument must be refused: %v", err)
+	}
+	if _, err = planPhysicalKlineCoverage(exs, "7x", hour, 12*hour, 0, true); err == nil {
+		t.Fatal("an invalid timeframe must be refused")
+	}
+	// Delisted before the window opens: nothing is tradable, the manifest is complete without reading rows.
+	delisted := *exs
+	delisted.DelistMs = 2 * hour
+	plan, err = planPhysicalKlineCoverage(&delisted, "1h", 5*hour, 9*hour, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.base.NonApplicable || plan.base.BoundaryReason != "no_tradable_range" || plan.base.TimestampSHA256 == "" || plan.base.DataSHA256 == "" {
+		t.Fatalf("empty window plan = %+v", plan.base)
 	}
 }
