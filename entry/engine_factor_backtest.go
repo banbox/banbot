@@ -41,11 +41,11 @@ func ValidateBacktestRunSpec(spec *config.RunSpec) error {
 	if spec == nil {
 		return errors.New("backtest RunSpec is required")
 	}
-	if !slices.Contains(spec.Engines(), config.EngineFactor) {
-		if err := validateLegacyHistory(spec); err != nil {
-			return err
-		}
-	} else if _, err := validatedFactorBacktestConfigs(spec); err != nil {
+	engine, err := engineForSpec(spec)
+	if err != nil {
+		return err
+	}
+	if _, err := engine.Plan(spec, CommandBacktest); err != nil {
 		return err
 	}
 	return validateBacktestStrategyNames(spec)
@@ -95,21 +95,19 @@ func validateFactorReplayConfigs(configs []runner.Config) error {
 	return nil
 }
 
-func unifiedFactorBacktest(args *config.CmdArgs, spec *config.RunSpec) (resultErr *errs.Error) {
-	return unifiedFactorBacktestContext(context.Background(), args, spec)
-}
-
-func unifiedFactorBacktestContext(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec) (resultErr *errs.Error) {
-	return unifiedFactorBacktestOutputContext(ctx, args, spec, nil)
-}
-
-func unifiedFactorBacktestOutputContext(ctx context.Context, args *config.CmdArgs, spec *config.RunSpec, out io.Writer) (resultErr *errs.Error) {
+// unifiedFactorBacktestOutputContext replays the factor strategies of the environment, optionally with the
+// time-series guests of a Composite on the shared account and clock. configs are the validated strategies of the
+// plan (nil = validated here).
+func unifiedFactorBacktestOutputContext(ctx context.Context, env *BacktestEnv, configs []runner.Config) (resultErr *errs.Error) {
+	args, spec, out := env.Args, env.Spec, env.Out
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	configs, err := validatedFactorBacktestConfigs(spec)
-	if err != nil {
-		return errs.New(core.ErrBadConfig, err)
+	if configs == nil {
+		var err error
+		if configs, err = validatedFactorBacktestConfigs(spec); err != nil {
+			return errs.New(core.ErrBadConfig, err)
+		}
 	}
 	stopProfiles, profileErr := startProfilesFor(args.CPUProfile, args.MemProfile)
 	if profileErr != nil {
@@ -199,8 +197,8 @@ func unifiedFactorBacktestOutputContext(ctx context.Context, args *config.CmdArg
 	if out != nil {
 		writer = io.MultiWriter(events, out)
 	}
-	if slices.Contains(spec.Engines(), config.EngineTimeSeries) {
-		results, err = runMixedFactorConfigs(ctx, spec, configs, writer)
+	if len(env.guests) > 0 {
+		results, err = runMixedFactorConfigs(ctx, spec, configs, env.guests, writer)
 	} else {
 		results, err = runFactorConfigs(ctx, configs, nil, writer)
 	}

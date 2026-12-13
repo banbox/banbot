@@ -165,7 +165,7 @@ func (r *TrialRunner) backtestLocked(snapshot *config.Snapshot, opts BacktestOpt
 		return r.factory(snapshot, opts)
 	}
 	shared := r.shared
-	deps, shutdown, err := shared.base.Forker.ForkDeps(biz.ForkSpec{Config: snapshot.View(), StartAt: snapshot.View().TimeRange.StartMS})
+	deps, shutdown, err := shared.base.Forker.ForkDeps(biz.ForkSpec{Config: snapshot.View(), StartAt: snapshot.View().TimeRange.StartMS, Logger: opts.Logger})
 	if err != nil {
 		return nil, nil, errs.New(core.ErrRunTime, err)
 	}

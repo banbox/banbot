@@ -47,6 +47,7 @@ type DevServer struct {
 	webBasic     bool
 	mcpURL       string
 	researchRoot string
+	btExecutor   sched.Executor
 
 	// lazy holds per-server state built on first use (no process-wide caches).
 	lazy struct {
@@ -99,6 +100,8 @@ type DevDeps struct {
 	InspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
 	DeploymentConfig  *config.RunSpec
 	InspectPaper      func(context.Context, *config.RunSpec, string) []deploy.Check
+	// BacktestExecutor runs queued backtests inside the server process; nil keeps one child process per backtest.
+	BacktestExecutor sched.Executor
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
@@ -134,6 +137,7 @@ func newDevServer(deps DevDeps) *DevServer {
 		maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
 		inspectBacktest: deps.InspectBacktest,
 		wsHub:           wshub.New[string](wshub.Options{})}
+	s.btExecutor = deps.BacktestExecutor
 	s.packages.Deps = s.packageDeps()
 	s.initDeployment(deps.DeploymentConfig, deps.InspectPaper)
 	s.sched = s.newScheduler()

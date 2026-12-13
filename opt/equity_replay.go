@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/stats"
 	utils2 "github.com/banbox/banexg/utils"
 )
@@ -219,7 +220,7 @@ func ReplayEquity(p ReplayParams) (*ReplayResult, error) {
 		minEq    = math.Inf(1)
 		stepReal []float64
 		res      = &ReplayResult{}
-		ulcer    = &BTResult{TotalInvest: p.Init, StartMS: p.StartMS, EndMS: p.EndMS}
+		ulcer    = &metrics.DailyUlcer{}
 		plotAt   = map[int64]float64{}
 	)
 	for _, t := range ordered {
@@ -270,26 +271,26 @@ func ReplayEquity(p ReplayParams) (*ReplayResult, error) {
 		minEq = math.Min(minEq, eq)
 		if t.step {
 			stepReal = append(stepReal, eq)
-			ulcer.recordUlcer(T, eq)
+			ulcer.Record(T, eq, p.StartMS, p.Init)
 		}
 		if t.plot {
 			plotAt[T] = eq
 		}
 	}
 	// the engine's final logState (all positions closed) always lands on the end time
-	ulcer.recordUlcer(p.EndMS, p.Init+totalPft)
+	ulcer.Record(p.EndMS, p.Init+totalPft, p.StartMS, p.Init)
 	res.Steps = len(stepReal)
 	res.MinEquity = minEq
 	if minEq <= 0 {
 		res.NeedsRerun, res.Reason = true, fmt.Sprintf("replayed equity %.2f <= 0", minEq)
 		return res, nil
 	}
-	ulcer.collectUlcer()
-	if ulcer.UlcerPerformanceIndex == nil && ulcer.ulcerDaily.Invalid() {
+	ulcerIndex, upi, _ := ulcer.Summary(p.StartMS, p.EndMS, nil, false)
+	if upi == nil && ulcer.Invalid() {
 		res.NeedsRerun, res.Reason = true, "daily equity <= 0"
 		return res, nil
 	}
-	res.UlcerIndex, res.UPI, res.DailyEquity = ulcer.UlcerIndex, ulcer.UlcerPerformanceIndex, ulcer.DailyEquity
+	res.UlcerIndex, res.UPI, res.DailyEquity = ulcerIndex, upi, ulcer.DailyEquity
 	rate, val := stats.CalcDrawDown(stepReal, 0)
 	res.MaxDrawDownPct, res.MaxDrawDownVal = rate*100, val
 	plotTimes := append([]int64(nil), p.PlotTimes...)
@@ -299,7 +300,7 @@ func ReplayEquity(p ReplayParams) (*ReplayResult, error) {
 	}
 	rate, val = stats.CalcDrawDown(res.PlotReal, 0)
 	res.ShowDrawDownPct, res.ShowDrawDownVal = rate*100, val
-	sharpe, sortino, err := CalcMeasuresByReal(res.PlotReal, (p.EndMS-p.StartMS)/1000, "1d", factorPeriods(cmp.Or(p.AnnualDays, float64(calendar.AnnualWindowDays))), 0)
+	sharpe, sortino, err := metrics.CalcMeasuresByReal(res.PlotReal, (p.EndMS-p.StartMS)/1000, "1d", metrics.FactorPeriods(cmp.Or(p.AnnualDays, float64(calendar.AnnualWindowDays))), 0)
 	if err != nil {
 		return nil, err
 	}

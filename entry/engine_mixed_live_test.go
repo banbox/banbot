@@ -199,7 +199,7 @@ func TestMixedLiveUnknownTSFailsBeforeSessionIO(t *testing.T) {
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	runErr := runFactorLiveSpecWithArgs(context.Background(), &config.CmdArgs{}, spec, []runner.Config{c}, "", io.Discard, nil)
+	runErr := runLiveEngine(context.Background(), &config.CmdArgs{}, spec, factorEngine{}, nil, liveOptions{Configs: []runner.Config{c}, Provider: "", Out: io.Discard})
 	if runErr == nil || !strings.Contains(runErr.Error(), "TS strategy definitely-unregistered-mixed-live-ts is not registered") {
 		t.Fatalf("expected resource-free TS validation, got %v", runErr)
 	}
@@ -473,14 +473,17 @@ func TestMixedLiveUnspecifiedTSPolicyRunsAllProductionAccounts(t *testing.T) {
 	}
 }
 
-func TestMixedLiveTSAccountPrecancelledGroupOpensNoResources(t *testing.T) {
+func TestLiveRunPrecancelledOpensNoResources(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	session := &explicitEntrySession{}
+	spec, loadErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: timeSeriesExecutionYAML()}, false)
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
 	started := false
-	err := session.runMixedLiveTSAccount(ctx, nil, "default", func(context.Context, *live.LiveShell) error { started = true; return nil })
-	if !errors.Is(err, context.Canceled) || started || session.process != nil || session.storage != nil || session.live != nil {
-		t.Fatalf("cancelled group allocated account resources or started source: %v", err)
+	runErr := runTrade(ctx, nil, spec, func(context.Context, *live.LiveShell) error { started = true; return nil }, liveOptions{})
+	if runErr == nil || !strings.Contains(runErr.Error(), context.Canceled.Error()) || started {
+		t.Fatalf("cancelled run allocated account resources or started source: %v", runErr)
 	}
 }
 
