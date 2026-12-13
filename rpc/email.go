@@ -30,15 +30,18 @@ type Email struct {
 
 func init() {
 	factory := func(deps Deps, name string, item map[string]interface{}) (Channel, error) {
-		return NewEmail(name, item, deps.Mailer), nil
+		return NewEmail(name, item, deps.Mailer)
 	}
 	RegisterChannel("mail", factory)
 	RegisterChannel("email", factory)
 }
 
 // NewEmail 构造函数，基于通用 WebHook 创建 Email 发送实例；mailer 为空时发送返回“未配置 SMTP”错误
-func NewEmail(name string, item map[string]interface{}, mailer Mailer) *Email {
-	hook := NewWebHook(name, item)
+func NewEmail(name string, item map[string]interface{}, mailer Mailer) (*Email, error) {
+	hook, err := NewWebHook(name, item)
+	if err != nil {
+		return nil, err
+	}
 	if mailer == nil {
 		mailer = func(string, string, string) error { return fmt.Errorf("runtime SMTP is not configured") }
 	}
@@ -48,10 +51,10 @@ func NewEmail(name string, item map[string]interface{}, mailer Mailer) *Email {
 		send:    mailer,
 	}
 	if res.toUser == "" {
-		panic(name + ": `touser` is required")
+		return nil, fmt.Errorf("rpc_channels.%s: `touser` is required", name)
 	}
 	res.doSendMsgs = makeDoSendMsgEmail(res)
-	return res
+	return res, nil
 }
 
 // makeDoSendMsgEmail 返回批量邮件发送函数，符合 WebHook.doSendMsgs 的签名要求

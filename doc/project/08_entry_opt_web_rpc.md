@@ -185,7 +185,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 | 文件 | 作用 |
 | --- | --- |
-| `channel.go` | `Channel` 接口（`Send`、`Start(ctx)`、`Close(ctx)`）、`Deps`（`Session`、`Mailer`）、渠道注册表（`RegisterChannel(type, factory)`，`internal/registry`）、`buildChannels`（合并账户级覆盖，工厂 panic 转为配置错误）。没有包级通知状态与包级 `SendMsg`。 |
+| `channel.go` | `Channel` 接口（`Send`、`Start(ctx)`、`Close(ctx)`）、`Deps`（`Session`、`Mailer`）、渠道注册表（`RegisterChannel(type, factory)`，`internal/registry`）、`buildChannels`（合并账户级覆盖；各渠道构造函数 `NewWebHook`/`NewWeWork`/`NewEmail`/`newTelegram` 对非法 `rpc_channels` 项返回带 `rpc_channels.<名>` 前缀的错误，启动因此以明确信息失败；`buildChannel` 仍把第三方工厂的 panic 兜底成同类错误）。没有包级通知状态与包级 `SendMsg`。 |
 | `session.go` | `Session`：唯一的 `notify.Notifier` 实现与一次运行的生命周期 owner；`Start(ctx)` 惰性构建渠道，`Notify(ctx, msg)`（模板渲染 `render` 只此一处：`webhook[type]` 或 `DefaultWebhook`，写入 `name`；扁平 map 用 `notify.FromMap`）、`Stop`（只发停止信号）/`Join`、`SetScripts`。 |
 | `notification_check.go`、`notification_test_delivery.go` | 账户渠道投影和独立的同步测试投递。由启动配置选择目标，使用固定消息、最多四个并发投递和 8 秒共享期限，返回渠道编号、状态和固定原因码。 |
 | `webhook.go` | `WebHook`：按 `msg_types`/`accounts`/`keywords` 过滤，队列发送，`min_intv_secs` 限速，`retry_delay` 重试，代理客户端缓存。 |

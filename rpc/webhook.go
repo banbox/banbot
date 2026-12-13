@@ -196,11 +196,12 @@ func DefaultWebhook(msgType string) (map[string]string, bool) {
 // clientMap caches one HTTP client per proxy setting for the process.
 var clientMap = registry.New[string, *http.Client]("rpc.webhook-client")
 
-func NewWebHook(name string, item map[string]interface{}) *WebHook {
+// NewWebHook decodes one rpc_channels item; a malformed item returns an error.
+func NewWebHook(name string, item map[string]interface{}) (*WebHook, error) {
 	var cfg webHookItem
 	err_ := mapstructure.Decode(item, &cfg)
 	if err_ != nil {
-		panic(fmt.Sprintf("rpc_channels.%v is invalid: %v", name, err_))
+		return nil, fmt.Errorf("rpc_channels.%v is invalid: %w", name, err_)
 	}
 	res := &WebHook{
 		webHookItem: cfg,
@@ -221,7 +222,7 @@ func NewWebHook(name string, item map[string]interface{}) *WebHook {
 			res.Accounts[val] = true
 		}
 	}
-	return res
+	return res, nil
 }
 
 func (h *WebHook) GetName() string {

@@ -277,7 +277,7 @@
 
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
-| W13-CIFIX | CI 工作流运行守卫与测试（含 QuestDB/Timescale 服务）；rpc 渠道配置错误返回错误而非 panic；清理无理由跳过的测试 | 复审 F1/F6/F7 | 进行中 | |
+| W13-CIFIX | CI 工作流运行守卫与测试（含 QuestDB/Timescale 服务）；rpc 渠道配置错误返回错误而非 panic；清理无理由跳过的测试 | 复审 F1/F6/F7 | 已完成 | refactor/w13-cifix；新增 `.github/workflows/test.yml`（quality + 真库 test）与复合动作 `setup-banbot`（CI 内改写 banexg 本地 replace），mcp-smoke 复用；rpc 四个渠道构造函数返回错误并带测试；删除无生产接缝的 `TestRealDBPlainPostgresBarFamilies`，`rita_round5_paused` 与 shared_borrow 的跳过改为返回/失败；biz/orders 与 runtime 的 `hub_settle_test.go:55` 跳过留给 W11-TSORDER |
 | W13-DEAD-ORM | orm 树死代码清理（deadcode 报告） | 复审 F3 | 已合并 | 删 `ormo/wallet_snapshot.go`（SQLite 表，无写入方）及 29 个 `deadcode -test` 不可达函数；`deadcode -test` orm 不可达 45→5（余 `NewDumpSink`、`registerDumpTypes`、3 个 bandoc 记载的 SDK 构造器）；9 个仅测试使用的函数移入 `*_test.go` |
 | W13-DEAD-LIB | stats/colls/factor/opt/config/quant/pkg 等死代码清理 | 复审 F3 | 已合并 | 按 `deadcode -test` 删除 49 个不可达函数及孤立的 `barStat.html` 嵌入（约 620 行）；有 bandoc/kb 文档或 banstrats 引用的 SDK 面（`strat` 选项、`colls`/`textx`/`stats` 工具函数、`SubTFContext`、`RegisterBasketsParams` 等）保留 |
 | W13-DEAD-APP | web/cli/entry/data/exg/goods/script 等死代码清理 | 复审 F3 | 已合并 | 删除 23 个真死函数（banio `Dec.Rest`、cli `App.Root`/`hasGroup`、data `pairIdentity`/`deliver`/`NewTradeFeeder`/`StartReferenceSync`、entry 市场场所辅助 3 个、`goods.marketsByLabel`、`Telegram.noEnterUntil`、`stratjs.SetNotifier`、web 12 个）与 49 个未被调用的测试辅助；5 个仅测试使用的函数移入 `_test.go`；保留 18 个 bandoc 已文档化的公开 API（`cli.Execute`、`entry.RunBackTest/RunTrade/RunTradeWith`、`web.RunDev/NewCommand`、`venue.PrecCost` 等）；删除 xc7 timenow 白名单 1 项 |

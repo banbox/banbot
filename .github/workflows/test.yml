@@ -1,0 +1,89 @@
+name: Test
+
+# Quality gate: formatting report, build, vet, architecture guards and the full
+# unit/integration suite against real TimescaleDB and QuestDB service containers.
+#
+# banexg: go.mod keeps a local absolute `replace github.com/banbox/banexg => ...`
+# while the refactor is in flight, so CI cannot resolve it. The composite action
+# .github/actions/setup-banbot detects a local-path replace, clones
+# github.com/banbox/banexg (branch/tag from BANEXG_REF; override with the repo
+# variable BANEXG_REF) next to the checkout and rewrites the replace with
+# `go mod edit` inside CI only. Once banexg is tagged and the replace removed,
+# the step is a no-op.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BANEXG_REF: ${{ vars.BANEXG_REF || 'main' }}
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-banbot
+      - name: gofmt (report only)
+        # Informative until the tree is formatted in a separate pass.
+        continue-on-error: true
+        run: |
+          files="$(gofmt -l . | grep -v '^web/ui/' || true)"
+          if [ -n "$files" ]; then
+            echo "::warning::gofmt would change $(wc -l <<<"$files") files"
+            echo "$files"
+            exit 1
+          fi
+      - run: go build ./...
+      - run: go vet ./...
+      - name: Architecture guards
+        run: go test -count=1 ./internal/archtest/ ./scripts/
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      timescaledb:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      questdb:
+        image: questdb/questdb:latest
+        ports:
+          - 8812:8812
+          - 9000:9000
+          - 9009:9009
+    env:
+      BANBOT_TEST_INTEGRATION: "1"
+      BANBOT_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      BANBOT_TEST_QDB_URL: postgres://admin:quest@localhost:8812/qdb?sslmode=disable
+      # BANBOT_TEST_QDB_WIPE_URL is never set: it authorises destructive wipes.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-banbot
+      - name: Wait for QuestDB
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:9000/exec?query=select%201 >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          echo "QuestDB did not become ready" >&2
+          exit 1
+      - name: Full suite
+        run: go test -count=1 -p 4 -timeout 60m ./...

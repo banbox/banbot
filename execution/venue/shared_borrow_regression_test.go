@@ -62,7 +62,7 @@ func TestBorrowApplyTradePropagatesBorrowerCancellation(t *testing.T) {
 	}
 	// Establish cumulative report mode for the order.
 	if _, err := s.ApplyFill(ctx, ledger.FillReport{EventID: "f1", OrderID: order.ID, Steps: 1, Price: intentPrice("100"), Cost: intentPrice("10"), Fee: intentPrice("0.01"), Cumulative: true, AtMS: 12}); err != nil {
-		t.Skip("cannot seed cumulative mode:", err)
+		t.Fatalf("cannot seed cumulative mode: %v", err)
 	}
 	service := &account.SharedAccount{Ctx: ctx, AccountStore: s, Owner: h, Executor: &account.OwnerExecutor{Store: s, Handle: h, Token: h.Token(), Adapter: a}, Opts: account.SharedExecutionOptions{Adapter: a}}
 	borrow := service.Borrow()
