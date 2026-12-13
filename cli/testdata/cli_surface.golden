@@ -859,6 +859,18 @@ args=ok,no,no,no
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool calendar
+use="calendar" short="list stored trading calendars or show the sessions of one" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --from short="" type=int32 default="0" hidden=false noopt="" usage="first trading day, YYYYMMDD (default: start of the calendar)"
+  --id short="" type=string default="" hidden=false noopt="" usage="calendar id"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --limit short="" type=int default="400" hidden=false noopt="" usage="maximum trading days returned (1 to 5000)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="use the calendar of this instrument"
+  --to short="" type=int32 default="0" hidden=false noopt="" usage="last trading day, YYYYMMDD (default: end of the calendar)"
 ## banbot tool cmp-orders
 use="cmp-orders" short="compare exchange orders with a backtest" aliases=[cmp_orders] hidden=false runnable=true
 args=ok,no,no,no
@@ -953,6 +965,15 @@ args=ok,no,no,no
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
+## banbot tool db-migrate
+use="db-migrate" short="plan or apply the database schema migrations" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --apply short="" type=bool default="false" hidden=false noopt="true" usage="run the migrations, including steps that delete, drop or rename data; back up first"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --plan short="" type=bool default="false" hidden=false noopt="true" usage="list the migration steps that would run, with affected row counts, and execute nothing (default)"
 ## banbot tool doctor
 use="doctor" short="inspect local environment without loading credentials" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
@@ -963,12 +984,55 @@ use="list-strats" short="list registered strategies" aliases=[list_strats] hidde
 args=ok,no,no,no
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --prefix short="" type=string default="" hidden=false noopt="" usage="strategy name prefix"
+## banbot tool markets
+use="markets" short="list configured markets, database scopes and the read-model table contract" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --tables short="" type=bool default="false" hidden=false noopt="true" usage="include the stable table and column contract"
 ## banbot tool merge-assets
 use="merge-assets FILE FILE [FILE...]" short="merge multiple assets.html files" aliases=[merge_assets] hidden=false runnable=true
 args=no,no,ok,ok
   --datadir short="" type=string default="" hidden=false noopt="" usage="path used to resolve @/$ file paths"
   --lines short="" type=string default="Real,Available" hidden=false noopt="" usage="comma-separated line names to extract"
   --out short="" type=string default="merged_assets.html" hidden=false noopt="" usage="output HTML file"
+## banbot tool ranges
+use="ranges" short="show the stored data coverage of instruments" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --cursor short="" type=string default="" hidden=false noopt="" usage="next of the previous page"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --has-data short="" type=string default="" hidden=false noopt="" usage="true: spans with data, false: checked-empty spans"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --limit short="" type=int default="100" hidden=false noopt="" usage="maximum rows (1 to 500)"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --segments short="" type=bool default="false" hidden=false noopt="true" usage="list the individual spans of --sid instead of the summary"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="instrument sid"
+  --source short="" type=string default="" hidden=false noopt="" usage="series source; kline selects every bar table"
+  --table short="" type=string default="" hidden=false noopt="" usage="physical table, for example bar_stock_1d"
+  --timeframe short="" type=string default="" hidden=false noopt="" usage="stored timeframe"
+## banbot tool sid
+use="sid" short="export and verify the (scope, symbol) to sid mapping" aliases=[] hidden=false runnable=false
+## banbot tool sid export
+use="export" short="export the (scope, symbol) to sid mapping of the database or of the SID registry" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --from short="" type=string default="instrument" hidden=false noopt="" usage="instrument (live instruments) or registry (database.sid_registry_url)"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
+  --out short="" type=string default="" hidden=false noopt="" usage="write the mapping to this file instead of the command output"
+  --scope short="" type=string default="" hidden=false noopt="" usage="export one scope only"
+## banbot tool sid verify
+use="verify" short="verify an exported mapping against this database (exit 1 when it differs)" aliases=[] hidden=false runnable=true
+args=ok,no,no,no
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --mapping short="" type=string default="" hidden=false noopt="" usage="mapping file written by `tool sid export` (a bare envelope or its data); - reads stdin"
+  --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
 ## banbot tool sim-bt
 use="sim-bt" short="run a backtest simulation from a report" aliases=[sim_bt] hidden=false runnable=true
 args=ok,no,no,no
@@ -987,17 +1051,21 @@ args=ok,no,no,no
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
 ## banbot tool symbols
-use="symbols" short="list persisted instruments by SID" aliases=[] hidden=false runnable=true
+use="symbols" short="search persisted instruments or show one by sid" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
-  --after-id short="" type=int32 default="0" hidden=false noopt="" usage="return SIDs greater than this cursor"
+  --asset short="" type=stringSlice default="[]" hidden=false noopt="" usage="asset class: crypto, stock, etf, index, future, forex, cfd or bond; may be repeated"
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
+  --cursor short="" type=string default="" hidden=false noopt="" usage="next of the previous page"
   --datadir short="" type=string default="" hidden=false noopt="" usage="path to the data directory"
-  --exchange short="" type=string default="" hidden=false noopt="" usage="exchange identifier"
+  --exchange short="" type=stringSlice default="[]" hidden=false noopt="" usage="same as --scope"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
-  --kind short="" type=string default="" hidden=false noopt="" usage="filter by contract form: spot, perp, future or option"
+  --kind short="" type=stringSlice default="[]" hidden=false noopt="" usage="contract form: spot, perp, future or option; may be repeated"
   --limit short="" type=int default="100" hidden=false noopt="" usage="maximum rows (1 to 500)"
+  --market short="" type=string default="" hidden=false noopt="" usage="configured market label (markets.<label> of the config)"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
-  --symbol short="" type=string default="" hidden=false noopt="" usage="filter by case-insensitive symbol substring"
+  --q short="" type=string default="" hidden=false noopt="" usage="case-insensitive keyword of the symbol, base, product or source id"
+  --scope short="" type=stringSlice default="[]" hidden=false noopt="" usage="scope (listing exchange MIC or venue id); may be repeated"
+  --sid short="" type=int32 default="0" hidden=false noopt="" usage="show the detail of one instrument by sid"
 ## banbot tool task-status
 use="task-status ID" short="read a development task's persisted status" aliases=[] hidden=false runnable=true
 args=no,ok,no,no

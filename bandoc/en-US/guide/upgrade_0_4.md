@@ -155,7 +155,7 @@ OnEvent: func(s *strat.StratJob, evt *strat.Event) {
 
 ## Database {#database}
 
-With `database.auto_create: true` the new version runs its migrations the first time it connects to the database; a version step is recorded in `schema_migrations` only after it succeeded, and a failed step is retried at the next start. With `auto_create: false` no migration runs, so upgrade the schema first with an instance that enables it. Migrations only go forward and there is no downgrade step: back up the database before upgrading.
+With `database.auto_create: true` the new version runs its migrations the first time it connects to the database; a version step is recorded in `schema_migrations` only after it succeeded, and a failed step is retried at the next start. With `auto_create: false` no migration runs, so upgrade the schema first with an instance that enables it. Steps that delete, drop or rename existing data (listed in [Rolling back](#rollback)) stop the start-up until you opt in with `database.migrate: true` or `banbot tool db-migrate --apply`; `banbot tool db-migrate --plan --json` shows them with their row counts first. Migrations only go forward: back up the database before upgrading.
 
 ### Bar tables
 
@@ -192,6 +192,28 @@ On QuestDB the rename needs exclusive use of the tables: while another banbot pr
 Reference tables such as fundamentals, memberships and FX rates are not created by numbered migrations: each has its own idempotent create step that runs at schema setup, see [fundamentals](./fundamentals.md).
 
 Bars are always stored as raw unadjusted prices and adjusted when read; `markets.<label>.adjust` defaults to `pre`.
+
+### Rolling back an upgrade {#rollback}
+
+Migrations only go forward, so the safest way back is the backup taken before the upgrade. When no backup is at hand, `scripts/db_rollback_0_4.sh` reverses the schema changes below for the old binary (v0.9.x). Run it with the new version stopped and with the database URL in `BANBOT_DB_URL`; without `--apply` it only prints the SQL:
+
+```bash
+export BANBOT_DB_URL='postgresql://...'
+scripts/db_rollback_0_4.sh --backend timescale            # print the SQL
+scripts/db_rollback_0_4.sh --backend timescale --apply --reset-adj-factors
+banbot kline adj-calc --pairs BTC/USDT,ETH/USDT           # with the OLD binary: rebuild the adjustment factors
+```
+
+| Step (TimescaleDB version / QuestDB version) | Effect of the upgrade | Rollback |
+| --- | --- | --- |
+| Bar tables (13 / 8) | `kline_<tf>` renamed to `bar_crypto_<tf>`, `sranges` / `sranges_q` rewritten | The script renames them back and rewrites `sranges` / `sranges_q`; QuestDB waits until the rewrite is visible before it continues |
+| `DROP TABLE calendars` / `calendars_q` (12 / 7) | The old calendar range table is gone | The script recreates it empty; the old binary refills it. Restore a backup to get the old rows |
+| `DELETE FROM adj_factors` / `TRUNCATE adj_factors_q` (14 / 9) | All adjustment factors removed (they are derived data); a `share` column is added | The old rows cannot be restored from the database; `--reset-adj-factors` removes the cumulative rows the new version wrote, since the old binary reads them as ratios. Rebuild them with the old binary: `banbot kline adj-calc --pairs <symbols>`. The `share` column stays and is harmless |
+| `exsymbol_sid_seq` dropped (15, TimescaleDB) | `exsymbol.id` has no default | The script recreates the sequence and the default, advanced past the largest sid of `exsymbol` and `instrument` |
+| Instrument tables (11 / 6), calendar tables (10), `corp_action` (14 / 9) | New tables | Left in place; the old binary ignores them |
+| `schema_migrations` | Markers above 9 (TimescaleDB) / 5 (QuestDB) | Removed (QuestDB: the table is rebuilt and the old one dropped only after the copy shows the same row count), so a later upgrade runs the steps again |
+
+The script refuses (exit 3) when the new version registered instruments the old catalog does not know, because the old binary cannot find their series; restore the backup instead or pass `--force`. Data written after the upgrade through the new tables (new instruments, corporate actions, calendars) is not carried back.
 
 ## APIs and command line {#payloads}
 
@@ -253,7 +275,7 @@ A request that needs one market answers 400 on a runtime with several markets wh
 2. Stop every old process that uses the same database (spider, bots, dev Web, MCP instances) before starting the new version; run the spider and the bots on the same version.
 3. Rewrite the configuration: remove `exchange`, `market_type`, `contract_type`, `extra_markets`, `stake_currency`; add `markets`, `venues`, `base_currency`; change account credentials to `venue` with `prod`/`test`.
 4. Change strategy code: `s.Symbol` becomes `s.Ins`; `Warms` and `OnBatchInfos` use sid keys; remove references to the deleted package globals and functions; implement `OnEvent` where rejections matter. Rebuild.
-5. Make sure `database.auto_create: true` and run one command of the new version that connects to the database (a backtest, for example). QuestDB logs one `bar table migrated` line per renamed bar table. When a migration fails, act on the error message and start again; unfinished steps are retried.
+5. Run `banbot tool db-migrate --plan --json` and read the destructive steps. Make sure `database.auto_create: true` and `database.migrate: true` (or run `banbot tool db-migrate --apply`), then run one command of the new version that connects to the database (a backtest, for example). QuestDB logs one `bar table migrated` line per renamed bar table. When a migration fails, act on the error message and start again; unfinished steps are retried.
 6. Start market data sync so that migrated instruments receive their currency and rule facts and adjustment factors are rebuilt; run `series fin-down` and `series ref-sync` when fundamentals or FX rates are needed.
 7. Adjust external programs that call the APIs as described in [APIs and command line](#payloads): `exchange`/`exg_real` become `venue`/`scope`, `market` carries a market label, and `sid` is the preferred way to name an instrument.
 8. Rerun a backtest over a known range and check the report: `rejectCounts` and `fxUnavailable` should match expectations. After a live account starts, check its order list and positions.

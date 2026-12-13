@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,40 +15,17 @@ import (
 // (questMigrationHooks) runs after its SQL statements and before its marker, so a hook that fails or times out
 // leaves the version unrecorded and is retried at the next start.
 func (s *Storage) applyQuestDBMigrations(ctx context.Context, db QuestExecer, ddl string, current int64) (int64, error) {
-	for _, migration := range strings.Split(ddl, "-- version") {
-		lines := strings.SplitN(strings.TrimSpace(migration), "\n", 2)
-		if len(lines) != 2 {
+	for _, migration := range questMigrationVersions(ddl) {
+		version := migration.Version
+		if version <= current {
 			continue
 		}
-		version, err := strconv.ParseInt(strings.TrimSpace(lines[0]), 10, 64)
-		if err != nil || version <= current {
-			continue
-		}
-		for _, statement := range SplitQuestDBStatements(lines[1]) {
-			_, err := db.Exec(ctx, statement, pgx.QueryExecModeSimpleProtocol)
-			upper := strings.ToUpper(statement)
-			if err != nil {
-				if !strings.HasPrefix(upper, "ALTER TABLE ") || !strings.Contains(upper, " ADD COLUMN ") || !IsQuestDuplicateColumnErr(err) {
-					return current, fmt.Errorf("questdb migration %d: %w", version, err)
-				}
+		for _, unit := range migration.Units {
+			if err := s.applyQuestUnit(ctx, db, unit); err != nil {
+				return current, err
 			}
-			if strings.HasPrefix(upper, "ALTER TABLE ") || strings.HasPrefix(upper, "INSERT INTO ") {
-				// A WAL table applies a structural change or an insert asynchronously: later statements that
-				// name the new column must not run before it is visible, and rows a migration carries over
-				// must be readable before its version is recorded (the start-up that follows reads them, and
-				// would take an instrument it cannot see yet for a new one).
-				if err := s.waitQuestMigrationAlterApplied(ctx, db, statement); err != nil {
-					return current, fmt.Errorf("questdb migration %d: %w", version, err)
-				}
-			}
-		}
-		if hook := questMigrationHooks[version]; hook != nil {
-			hookDB, ok := db.(compactDB)
-			if !ok {
-				return current, fmt.Errorf("questdb migration %d needs a queryable connection", version)
-			}
-			if err := hook(ctx, s, hookDB); err != nil {
-				return current, fmt.Errorf("questdb migration %d: %w", version, err)
+			if observe := s.Opts.Hooks.MigrationUnitApplied; observe != nil {
+				observe(unit.Version, unit.Seq)
 			}
 		}
 		if _, err := db.Exec(ctx, `insert into schema_migrations (version, applied_ts) values ($1,$2)`, version, time.Now().UTC()); err != nil {
@@ -58,6 +34,40 @@ func (s *Storage) applyQuestDBMigrations(ctx context.Context, db QuestExecer, dd
 		current = version
 	}
 	return current, nil
+}
+
+// applyQuestUnit runs one unit of a QuestDB migration version.
+func (s *Storage) applyQuestUnit(ctx context.Context, db QuestExecer, unit migrationUnit) error {
+	version := unit.Version
+	if unit.Hook != "" {
+		hook := questMigrationHooks[version]
+		hookDB, ok := db.(compactDB)
+		if hook == nil || !ok {
+			return fmt.Errorf("questdb migration %d needs a queryable connection", version)
+		}
+		if err := hook(ctx, s, hookDB); err != nil {
+			return fmt.Errorf("questdb migration %d: %w", version, err)
+		}
+		return nil
+	}
+	statement := unit.SQL
+	_, err := db.Exec(ctx, statement, pgx.QueryExecModeSimpleProtocol)
+	upper := strings.ToUpper(statement)
+	if err != nil {
+		if !strings.HasPrefix(upper, "ALTER TABLE ") || !strings.Contains(upper, " ADD COLUMN ") || !IsQuestDuplicateColumnErr(err) {
+			return fmt.Errorf("questdb migration %d: %w", version, err)
+		}
+	}
+	if strings.HasPrefix(upper, "ALTER TABLE ") || strings.HasPrefix(upper, "INSERT INTO ") {
+		// A WAL table applies a structural change or an insert asynchronously: later statements that
+		// name the new column must not run before it is visible, and rows a migration carries over
+		// must be readable before its version is recorded (the start-up that follows reads them, and
+		// would take an instrument it cannot see yet for a new one).
+		if err := s.waitQuestMigrationAlterApplied(ctx, db, statement); err != nil {
+			return fmt.Errorf("questdb migration %d: %w", version, err)
+		}
+	}
+	return nil
 }
 
 // waitQuestMigrationAlterApplied waits until the WAL of the table altered or written by statement (`ALTER TABLE

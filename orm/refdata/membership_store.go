@@ -433,3 +433,9 @@ func (q Store) writeMemberships(ctx context.Context, group string, plan func(map
 	}
 	return membershipTable.Write(ctx, q.Queries, group, plan)
 }
+
+// MembershipSpecs are the table declarations of the membership and membership sync tables, for the read-model
+// contract that lists their columns.
+func MembershipSpecs() (membership, sync *storage.TableSpec) {
+	return membershipSpec, membershipSyncSpec
+}

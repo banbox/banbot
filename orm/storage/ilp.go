@@ -122,6 +122,9 @@ func (s *Storage) ilpEnabled() bool {
 // questBulkInsert writes req through ILP when it is configured and the values allow it, else (or when the
 // ILP request fails and the write is idempotent) through parameterized INSERT.
 func (s *Storage) questBulkInsert(ctx context.Context, q *Queries, req *BulkInsert) (int64, error) {
+	if err := s.errIfReadOnly("bulk insert"); err != nil {
+		return 0, err
+	}
 	if err := req.Validate(); err != nil {
 		return 0, err
 	}

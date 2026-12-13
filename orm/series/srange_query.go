@@ -53,15 +53,16 @@ func (q Store) ListSeriesRangeSummaries(ctx context.Context, args ListSeriesRang
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	params = append(params, args.Offset, limit)
+	page, pageArgs := q.SeriesBackend().PageSQL(len(params), args.Offset, limit)
+	params = append(params, pageArgs...)
 	dataSQL := fmt.Sprintf(`SELECT sid, tbl, CASE WHEN `+barTablesPredicate("tbl")+` THEN 'kline' ELSE tbl END AS source, timeframe, start_ms, stop_ms, has_data, segments
 FROM (
   SELECT sid, tbl, timeframe, has_data, min(start_ms) AS start_ms, max(stop_ms) AS stop_ms, count(*) AS segments
   %s
   GROUP BY sid, tbl, timeframe, has_data
 )
-ORDER BY stop_ms DESC
-OFFSET $%d LIMIT $%d`, fromSQL, len(params)-1, len(params))
+ORDER BY stop_ms DESC, sid, tbl, timeframe, has_data
+%s`, fromSQL, page)
 	rows, err := q.DB.Query(ctx, dataSQL, params...)
 	if err != nil {
 		return nil, 0, storage.NewDbErr(core.ErrDbReadFail, err)
