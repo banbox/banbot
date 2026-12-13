@@ -1,10 +1,10 @@
 # 重构执行进度
 
-按原始目标态方案（见 git 历史中的 `doc/architecture_refactor_plan.md`，结果汇总见 [../architecture.md](../architecture.md)）分波次执行。每个任务在 `.worktrees/w1-<name>`（分支 `refactor/w1-<name>`，基于 `bridge`，不得基于 `main`）完成并自测，经主控 review 后合并到 `bridge`。中断后从本表恢复。
+分波次执行；最终结果见 [SUMMARY.md](SUMMARY.md)，当前架构见 [../architecture.md](../architecture.md)。每个任务在 `.worktrees/w1-<name>`（分支 `refactor/w1-<name>`，基于 `bridge`，不得基于 `main`）完成并自测，经主控 review 后合并到 `bridge`。中断后从本表恢复。
 
 ## 撮合统一决策
 
-- 状态：已决策（W1-MATCH，见 [match_decision.md](match_decision.md)）：保持回测专用撮合与 dry_run Paper 撮合分离；第 2 波只做 `execution/sim` 纯搬迁与 `SimBroker` 去实盘分支。
+- 状态：已决策（W1-MATCH，见 [SUMMARY.md](SUMMARY.md) §3）：保持回测专用撮合与 dry_run Paper 撮合分离；第 2 波只做 `execution/sim` 纯搬迁与 `SimBroker` 去实盘分支。
 - 约束：回测效率优先；模拟实盘用本地撮合；若统一会损害回测性能，保持回测专用撮合与订单管理分离。
 
 ## 第 1 波（阶段 0 + 独立热路径）
@@ -244,9 +244,15 @@
 
 ## 收尾验证（全部波次合并后）
 
-- 累计性能：串行交替 A/B 8 轮，基线 `18c8f67` → bridge，17 个基准 43 个子项无一回退超过 2%（最大 TS 32 列热路径 +2.0%、`SeriesToKLines` +1.1%）；回测 −3.6%～−7%，因子截面/混合热路径 −10%～−19%，500 资产动量 −36%～−38%，成交落库约 −12%。完整表见 [architecture.md](../architecture.md) 第 4 节。
+- 累计性能（第 10 波收尾时测量，代表项如下；结论摘要见 [../architecture.md](../architecture.md) §4）：
+
+方法：串行交替 A/B（同一机器、两侧二进制轮流先后），8 轮中位数；基线为重构前提交 `18c8f67`，候选为全部波次合并后的 `bridge`（第 10 波收尾，机器空闲时测量）。全量 17 个基准、43 个子项全部运行，下表摘取代表项。`scripts/perf/compare.py` 的基线 fixture 依赖旧 banexg/core API，无法在当前代码编译，所以改用上述脚本。预算：回退 ≤5%（硬上限 10%）。
+
+| benchmark | base ns/op | cand ns/op | Δ time | base allocs | cand allocs |
+|
+
 - 全量测试：冻结快照 `5bbb85b6` 真库（TimescaleDB + QuestDB）全量 156 包全部通过，无 FAIL。
-- 评审条目：113 条中 108 条已完成；余 5 条为待用户决定（DATA-11）或有意保留（EXE-2、FAC-9、FAC-11、XC-5 进程级单例）。
+- 评审条目：第 10 波收尾时 113 条中 108 条已完成；后续波次完成其余条目，最终为 114 条中 111 条已完成、3 条有意保留（EXE-2、FAC-9、FAC-11），见 [SUMMARY.md](SUMMARY.md)。
 
 ## 第 11 波（用户批准 banexg 改造与订单管理器合并）
 
@@ -256,7 +262,7 @@
 | W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 已合并 | refactor/w11-tsorder；`SharedOrderMgr` 删除，`TSOrderMgr` + `tsCommitter`（journal/replay）+ `ReplayHub`；能力 `Relay`/`LeverageChange`；规则合一，实盘行为变更清单见 05 §10a |
 | W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 已完成（FAC-9 保留现状） | refactor/w11-faccore；FAC-11：`store/hash.go` 单一 `appendCanonical` 编码器，`RecordHasher` 与反射路径共用写入原语/标量/键序缓存，摘要逐位不变，`ContentHash(record)` allocs 3→2；FAC-9：全量重放 Step 实测 Batch +87%/allocs ×24（超 ≤2% 门槛），保留 tav 向量化覆盖，新增 `BenchmarkBatchOperators`，证据写入 factor.md |
 | W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 已合并 | refactor/w11-singletons；全局守卫按结构识别字面量只读查表与 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量（不再登记），聚合/复权/TA 规则并入 `internal/registry`（新增 `Set`），`orm` 表族索引包初始化构建，`storage.CompactMeta`、`orm.IsAggTimeframe`、`web/base` 指标目录、`sysx` 探测与私有 profile mux、`goods` RefData 挂 `Catalog.Attachment`；白名单 116→29（14 个包），剩余项逐项原因见 runtime_context.md §9（未做：kill switch/`activeProcesses`/BanIO/脚本宿主接线需要从 `cli` 贯穿到 `entry`/`web` 的显式进程根对象，留作后续）|
-| W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [directory_plan.md](directory_plan.md)；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
+| W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 已合并 | 方案见 [SUMMARY.md](SUMMARY.md) §2 目录重组与 `scripts/dirmove/moves.txt`；`scripts/dirmove` 机械迁移工具（幂等，试跑 52→35 个顶层目录，build/vet/archtest 通过）；正式迁移放在第 11 波最后执行 |
 | W11-SERIESPKG | `series`（164 行）并入合适的契约包（rtenv 或 data），`_testcom` 的 60 处无键 `banta.Kline` 字面量改为带键，使其可移动 | 目录 | 已完成：`series` 复核后保留根部（见 directory_plan §2.3）；`_testcom` 带键后移到 `internal/testenv/klinefx` | |
 | W11-EXPR | 评估并收敛两套表达式编译器（`derive` 标量派生程序与 `factor/expr` 因子 DAG）：统一解析/类型检查/AST 与算子语义，保留各自执行器；不达性能门槛则保留并给出证据 | 目录/FAC | 已完成（前端统一，函数目录保留各自语义） | refactor/w11-expr；W11-EXPR：词法/解析/AST/限额/元数检查/常量折叠收敛为 `pkg/exprlang`，`derive` 与 `factor/expr` 各自只剩引用解析、函数目录与降级；文法取并集（`|| && == != < <= > >= + - * / 一元 + - ! ^`，`ns.name(...)` 点名调用，`"符号".字段`），因子语言对 `^ == != && || !` 与带引号符号在降级时报明确错误。**目录/执行器不合并**：两种语言的函数语义在 NaN 上互不兼容——derive 严格传播 NaN、滚动窗口须整窗有效、`std` 为总体差、`ema` 遇 NaN 重新播种；factor 用 Missing/Null/NonFinite 有效性并在窗口内跳过无效观察、`ts.std` 带 ddof、`where` 惰性选择分支，另有 cs/group/mtf/fin 等 derive 没有的阶段。把二者的函数目录并成一份语义会改变任一方的既有结果（违反“结果逐位一致”门槛），因此只共享前端并以属性测试守住重叠区（`factor/expr/derive_overlap_test.go`：32 个固定表达式 + 150 个随机表达式同时经 derive 逐 bar 求值与 factor `Plan.Batch`，有限数据上有效性与数值一致）。基准（-benchmem，交错 A/B）：derive `BenchmarkCompile` 16.6→11.5µs（−30%）、allocs 199→82；`BenchmarkEval` 0 allocs 不变、`Aligner/AlignerMulti` allocs 3/5 不变（执行器未改，时间差在噪声内）；factor/expr `BenchmarkCompile` 149.9→148.0µs（−1.2%）、allocs 1373→1284。 |
 | W11-PROCROOT | 剩余进程级单例（kill switch、activeProcesses、banio、脚本宿主共享、DataDir 等）收归显式进程根对象，从 cli 根命令向下传递；全局白名单继续收缩 | XC-5 | 已完成待合并 | refactor/w11-procroot；`cli.App` 创建 `entry.Root`（熔断开关、`runtime.ProcessSet`、`script.SharedSet`、脚本宿主接线、展示所有权），经 cobra 上下文与 `entry.Process.Root` 向下传递，无隐藏默认 Process；`core.KillSwitch` 实例经 `rtenv.Env.Kill` 到 `control`/`approval`/`safeguard`；过滤宿主挂 `Catalog.Attachment`，`scriptmcp` 实时环境用 `biz.SlotOf`；删除 banio 进程级连接（无生产安装方）、`config.DataDir/stratDir`/`LoadOptions.Init`、`config.RuleCatalog` 端口（`rule` 上移 L0）、包级 cli 注册表；`strat.outputStateInitMu` 改 CAS 发布；白名单 29→6（4 个包，仅身份计数器与性能池/类型记忆）；新增双 Root 并存测试（`entry/root_test.go`）、`core`/`script`/`goods`/`strat` 隔离测试；XC-5 关闭 |
