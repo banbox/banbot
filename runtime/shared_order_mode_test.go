@@ -73,6 +73,7 @@ func TestSharedOrdinaryLimitSubmissionModes(t *testing.T) {
 				t.Fatalf("limit submission: orders=%d want=%d filled=%v venue=%+v", len(snapshot.Orders), wantOrders, od.Enter.Filled, f.adapter.Metrics())
 			}
 			f.observe(t, 90, 2)
+			od = f.view(t, od)
 			if f.steps(t) != 10 || od.Enter.Filled != 1 || f.adapter.Metrics().Fills != 1 {
 				t.Fatalf("later visible quote did not hydrate facade fill: steps=%d filled=%v venue=%+v", f.steps(t), od.Enter.Filled, f.adapter.Metrics())
 			}

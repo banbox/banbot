@@ -25,17 +25,9 @@ func (m *TSOrderMgr) advanceReplay(evt *orm.DataSeries) error {
 		return err
 	}
 	return account.WithState(func(s *exacct.SharedAccount) error {
-		now := m.Deps.Clock.TimeMS()
-		for _, instrument := range m.Config.Bridge.Instruments {
-			quote, err := s.ReadQuote(ctx, instrument.ID, now)
-			if err != nil {
-				return err
-			}
-			if err := s.AdvancePaperQuote(ctx, instrument.ID, quote, s.SendTime(now)); err != nil {
-				return err
-			}
-		}
-		return s.AdvancePendingExecution(ctx, s.SendTime(now))
+		// The tick expires due entries first (SetReplay), then advances the simulated venue with the quote of
+		// every instrument that has a pending definition and plans.
+		return s.AdvancePendingExecution(ctx, s.SendTime(m.Deps.Clock.TimeMS()))
 	})
 }
 

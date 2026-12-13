@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 
 	"github.com/banbox/banbot/biz"
@@ -154,12 +155,14 @@ func NewTSOrderMgr(deps *biz.RuntimeDeps, cfg *biz.HubOrderBridgeConfig, callbac
 	c.Bridge.QuoteContext = func(ctx context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		return c.Client.VisibleQuote(ctx, c.Account, id)
 	}
-	c.Bridge.DefaultLimitPrice = func(ctx context.Context, id string, side ledger.OrderSide, secs int) (float64, error) {
-		return c.Client.DefaultLimitPrice(ctx, c.Account, id, side, secs)
+	if !replay { // a replay keeps the declaration's own price callback (none: the quote's passive side)
+		c.Bridge.DefaultLimitPrice = func(ctx context.Context, id string, side ledger.OrderSide, secs int) (float64, error) {
+			return c.Client.DefaultLimitPrice(ctx, c.Account, id, side, secs)
+		}
 	}
 	var commit tsCommitter
 	if replay {
-		if err := deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error { s.SetPendingPruning(true); return nil }); err != nil {
+		if err := deps.SharedExecution.WithState(func(s *exacct.SharedAccount) error { s.SetReplay(true); return nil }); err != nil {
 			return nil, err
 		}
 		c.SyncSend = true
@@ -806,6 +809,9 @@ func (m *TSOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send b
 			copy.Limit = roundToTick(copy.Limit, tick)
 		}
 	}
+	if err = m.exitDefaultStyleLocked(pairs, &copy); err != nil {
+		return nil, err
+	}
 	command, err := BridgeTimeSeriesExitCommand(b.ID, name, pairs, tf, &copy)
 	if err != nil {
 		return nil, err
@@ -820,6 +826,70 @@ func (m *TSOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send b
 		err = deferred
 	}
 	return frozen.Results, err
+}
+
+// exitDefaultStyleLocked gives an exit that names no order type the configured default style (order_type), as the
+// entry gets it. A limit style without a price takes the passive side of the quote (or the configured volume
+// price) of the instrument the exit closes; an exit that spans instruments or sides has no single price and
+// stays a market exit.
+func (m *TSOrderMgr) exitDefaultStyleLocked(pairs string, req *strat.ExitReq) error {
+	defaults := MakeRuntimeOrderConfig(m.Deps, m.Deps.DefaultAccount)
+	if req.OrderType != core.OrderTypeEmpty || defaults.orderType == "" {
+		return nil
+	}
+	style := slices.Index(core.OrderTypeEnums, defaults.orderType)
+	if style < core.OrderTypeEmpty || style > core.OrderTypeLimitMaker {
+		return errors.New("biz: unsupported configured Hub exit style")
+	}
+	if !core.IsLimitOrder(style) || req.Limit != 0 {
+		if !core.IsLimitOrder(style) || req.Limit > 0 {
+			req.OrderType = style
+		}
+		return nil
+	}
+	targets := m.exitTargets(pairs, req)
+	if len(targets) == 0 {
+		return nil
+	}
+	short, symbol := targets[0].Short, targets[0].Symbol
+	for _, od := range targets[1:] {
+		if od.Short != short || od.Symbol != symbol {
+			return nil
+		}
+	}
+	instrument, ok := m.Config.Bridge.Instruments[symbol]
+	if !ok {
+		return nil
+	}
+	quote, err := m.Config.Client.VisibleQuote(m.Ctx, m.Config.Account, instrument.ID)
+	if err != nil {
+		return err
+	}
+	price := quote.Ask
+	if short {
+		price = quote.Bid
+	}
+	if m.Config.Bridge.DefaultLimitPrice != nil {
+		side := ledger.Sell
+		if short {
+			side = ledger.Buy
+		}
+		value, err := m.Config.Bridge.DefaultLimitPrice(m.Ctx, instrument.ID, side, defaults.limitVolSecs)
+		if err != nil {
+			return err
+		}
+		if value <= 0 {
+			return errors.New("biz: execution default exit limit price unavailable")
+		}
+		price = dnum.NewFromFloat(value)
+	}
+	if tick, ok := exitTick(m.Config.Bridge.Instruments, pairs, symbol); ok {
+		req.Limit = roundToTick(price.InexactFloat64(), tick)
+	} else {
+		req.Limit = price.InexactFloat64()
+	}
+	req.OrderType = style
+	return nil
 }
 
 func (m *TSOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {

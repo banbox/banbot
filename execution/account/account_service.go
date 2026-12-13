@@ -103,7 +103,7 @@ type SharedAccount struct {
 	Executor             *OwnerExecutor         `json:"-"`
 	Opts                 SharedExecutionOptions `json:"-"`
 	Ready                bool                   `json:"-"`
-	pruneFinishedPending bool                   // replay: a pending tick drops definitions of finished lots from the book
+	replayPending        bool                   // replay: see SetReplay
 	PolicyCancellationID string                 `json:"-"` // only set while the serialized cancellation is executing
 	closed               bool
 	closeErr             error
@@ -738,7 +738,6 @@ func (b *SharedAccountBorrow) Recover(id string) error {
 func (b *SharedAccountBorrow) ApplyTrades(reports []ledger.FillReport) error {
 	return b.Use(func(s *SharedAccount) error { return s.executorFor(b.Ctx).ApplyTrades(reports) })
 }
-
 
 func (b *SharedAccountBorrow) ApplyTrade(report ledger.FillReport) error {
 	return b.Use(func(s *SharedAccount) error { return s.executorFor(b.Ctx).ApplyTrade(report) })

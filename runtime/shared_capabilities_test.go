@@ -320,7 +320,7 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 				}
 				f.observe(t, laterPrice, 4)
 				if f.steps(t) != 0 || f.adapter.Metrics().Fills != 0 {
-					t.Fatal("configured default limit ignored stop_enter_bars")
+				t.Fatal("configured default limit ignored stop_enter_bars", f.steps(t), f.adapter.Metrics())
 				}
 				market := &strat.EnterReq{StratName: "legacy", Tag: "explicit-market", Short: short, Amount: 1, OrderType: core.OrderTypeMarket}
 				row, marketErr := manager.EnterOrder(f.job.Ins, f.job.TimeFrame, market)

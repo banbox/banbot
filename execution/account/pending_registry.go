@@ -60,13 +60,16 @@ func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitio
 		}
 		return err
 	}
-	if s.pruneFinishedPending {
+	if s.replayPending {
 		var err error
 		if definitions, err = s.withoutFinishedPending(ctx, definitions); err != nil {
 			return err
 		}
 		if len(definitions) == 0 {
 			return nil
+		}
+		if err = s.expireDueEntries(ctx, definitions, now); err != nil {
+			return err
 		}
 	}
 	t := &pendingTick{s: s, ctx: ctx, all: definitions, now: now, commandPlanID: commandPlanID, expires: math.MaxInt64}
@@ -372,10 +375,67 @@ func (s *SharedAccount) holdStaleMarks(ids []string, cache *pendingQuoteState, n
 	}
 }
 
-// SetPendingPruning makes every pending tick drop the definitions of finished lots (flat, no desired size, no
-// entry that can still fill, no live order) from the persisted book. The live owner keeps them (the book is its
-// recovery record); a replay never recovers and would otherwise re-read an ever-growing book on every bar.
-func (s *SharedAccount) SetPendingPruning(on bool) { s.pruneFinishedPending = on }
+// SetReplay marks the account as driven by a simulated clock (a backtest replay). A pending tick then
+//
+//   - drops the definitions of finished lots (flat, no desired size, no entry that can still fill, no live order)
+//     from the persisted book: the live owner keeps them as its recovery record, a replay never recovers and would
+//     re-read an ever-growing book on every bar;
+//   - expires an entry whose bar deadline has passed, and cancels its venue order, before the tick's quotes advance
+//     the simulated venue: a replayed quote stands for the close of the bar that completed the deadline, so a
+//     resting order must not fill at it.
+func (s *SharedAccount) SetReplay(on bool) { s.replayPending = on }
+
+// expireDueEntries expires the entries whose feed deadline has passed and cancels their venue orders (replay).
+func (s *SharedAccount) expireDueEntries(ctx context.Context, definitions []ledger.PendingDefinition, now int64) error {
+	due := false
+	for n := range definitions {
+		if definitions[n].Order.EntryFeedExpiry != nil {
+			due = true
+			break
+		}
+	}
+	if !due {
+		return nil
+	}
+	if err := s.ExpirePendingFeeds(ctx, definitions); err != nil {
+		return err
+	}
+	var snapshot ledger.AccountSnapshot
+	loaded := false
+	for n := range definitions {
+		definition := &definitions[n]
+		od := &definition.Order
+		if od.Entry.State != ledger.Expired || od.Canceled {
+			continue
+		}
+		if !loaded {
+			var err error
+			if snapshot, err = s.AccountStore.Snapshot(ctx); err != nil {
+				return err
+			}
+			loaded = true
+		}
+		if err := s.cancelPendingEntries(ctx, snapshot, od, definition.Instrument.ID, now, false); err != nil {
+			return err
+		}
+		var err error
+		if snapshot, err = s.AccountStore.Snapshot(ctx); err != nil {
+			return err
+		}
+		var filled int64
+		for _, lot := range snapshot.Lots {
+			if lot.Strategy == od.Strategy && lot.ID == od.Lot {
+				filled = lot.SignedSteps
+			}
+		}
+		od.Entry.FilledSteps = filled
+		if filled < 0 {
+			od.Entry.FilledSteps = -filled
+		}
+		od.Canceled, od.Desired = true, filled
+	}
+	return nil
+}
 
 // withoutFinishedPending is the book without the definitions of finished lots.
 func (s *SharedAccount) withoutFinishedPending(ctx context.Context, definitions []ledger.PendingDefinition) ([]ledger.PendingDefinition, error) {
