@@ -596,7 +596,7 @@ OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 
 **Exchange-side conditional orders**:
 - Backtest, `dry_run`: triggered by local simulation, no exchange access.
-- Live (`prod`) and live simulation (`dry_run`): protections are handled by the execution path; `execution.protection_mode: software` (default) lets the engine monitor prices, `native_preferred` prefers exchange conditional orders when the adapter supports them; trailing stops (`CallbackPct`/`ActivationPrice`) are currently monitored by the engine.
+- Live (`prod`) and live simulation (`dry_run`): protections are handled by the execution path; `execution.protection_mode: software` lets the engine monitor prices (when unset it follows `order_mode`: `local` → `software`, `exchange_first` → `native_preferred`), `native_preferred` prefers exchange conditional orders when the adapter supports them; trailing stops (`CallbackPct`/`ActivationPrice`) are currently monitored by the engine.
 - banexg adaptation: Binance (spot/margin STOP_LOSS(_LIMIT)/TAKE_PROFIT(_LIMIT); futures STOP_MARKET/STOP/TAKE_PROFIT_MARKET/TAKE_PROFIT/TRAILING_STOP_MARKET), OKX (algo), Bybit (conditional) are all implemented; unsupported categories/types error on order placement.
 - Failure and retry: handled by execution pending commands and recovery. `Orders().SetStopLoss/SetTakeProfit`/`od.SetStopLoss` changes are sent as edit commands.
 - `Spec.LocalStopLoss/LocalTakeProfit=true` marks orders for local monitoring: no exchange conditional order is pre-placed and prices are monitored locally (same in backtest and live); otherwise placement is decided by `execution.protection_mode` (see the live trading guide).
