@@ -1,6 +1,6 @@
-# Upgrading from 0.3.x to 0.4.x
+# Upgrading from v0.9.x to v1.0
 
-0.4 turns banbot from "one exchange, one market type" into a runtime that trades several markets at once (crypto, stocks, futures, forex and more). Configuration, the strategy API, database tables and API payloads all change incompatibly. This page lists the changes in the order you meet them during an upgrade and ends with a checklist.
+v1.0 turns banbot from "one exchange, one market type" into a runtime that trades several markets at once (crypto, stocks, futures, forex and more). Configuration, the strategy API, database tables and API payloads all change incompatibly. This page lists the changes in the order you meet them during an upgrade and ends with a checklist.
 
 The new model is described in full in [multi-market configuration](./multi_market.md), the [configuration guide](./configuration.md), [database](./database.md) and [price adjustment](./adjustment.md).
 
@@ -102,6 +102,8 @@ pairs: ['perp@BTC/USDT:USDT']
 The other keys (`stake_amount`, `wallet_amounts`, `run_policy`, `pairs`, `pairlists`, `database`, `api_server`, `rpc_channels` and so on) stay where they were. Amounts such as `stake_amount` are now `base_currency` amounts.
 
 ## Strategy API {#strategy}
+
+This section covers the instrument object, sid keys, removed globals and order semantics. The `Spec`/`Handlers` split of `TradeStrat`, the `OnData` entry and option-style `Enter/Exit` are listed row by row in [Strategy API migration](./strat_api_migration.md).
 
 ### The instrument object
 

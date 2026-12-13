@@ -53,3 +53,7 @@ Validate fully in paper trading before considering a small live amount.
 - **Connect**: click **Connect AI** in the research Web UI or the live Dashboard, copy the one sentence and paste it into Claude Code, Codex, Cursor or another assistant to pair, with no manual config editing. See [Operating Banbot with AI](../advanced/ai_operate.md).
 - **Three permission tiers**: read (default), operate (small changes) and trade (anything that moves money). A token never exceeds its creator's permissions, and real accounts add their own switch and approvals.
 - **Three kinds of MCP endpoint**: developer (`bot web` serves `127.0.0.1:8001/api/mcp` by default; `bot mcp` also offers stdio), a single live robot (`api_server.mcp`), and a read/request gateway across robots (`banbot-fleet`). See the [MCP guide](../advanced/mcp.md).
+
+## 10. Upgrading from an older version
+
+When upgrading from v0.9.x, start with [Upgrading from v0.9.x](./upgrade_0_4.md) (configuration, database migration and rollback, API payloads, checklist); strategy code changes are in [Strategy API migration](./strat_api_migration.md).

@@ -46,7 +46,7 @@ if !exists {
 
 ## 内置数据源
 
-以下 5 个数据源随 banbot 提供，无需注册，策略直接按名称订阅即可。`bot series list` 会列出它们；自定义数据源不能使用这些名称，否则注册会报 `already registered`。
+以下 8 个数据源随 banbot 提供，无需注册，策略直接按名称订阅即可。`bot series list` 会列出它们；自定义数据源不能使用这些名称，否则注册会报 `already registered`。
 
 | source | 默认周期 | 可订阅周期 | 字段（均为 float） | 适用市场 |
 | --- | --- | --- | --- | --- |
@@ -55,6 +55,9 @@ if !exists {
 | `mark_kline` | `1m` | `1m` `3m` `5m` `15m` `30m` `1h` `2h` `4h` `6h` `8h` `12h` `1d` `3d` `1w` `1M` | `open`、`high`、`low`、`close` | 合约（含交割、期权）；不含现货 |
 | `index_kline` | `1m` | 同 `mark_kline` | 同 `mark_kline` | 永续与交割合约；不含现货、期权 |
 | `premium_kline` | `1m` | 同 `mark_kline` | 同 `mark_kline`（基差可为负） | 永续合约；不含现货、交割合约、期权 |
+| `yield_curve` | `1d` | 仅 `1d` | `y1m`、`y3m`、`y6m`、`y1y`、`y2y`、`y3y`、`y5y`、`y7y`、`y10y`、`y20y`、`y30y`（float）、`tenors`（json） | 参考数据：目标为 `refdata.YieldCurveInstrument` 品种 |
+| `swap_rate` | `1d` | 仅 `1d` | `long`、`short`（float） | 参考数据：目标为场所品种；只发布当前值，历史靠累积 |
+| `fx_rate` | `1d` | 仅 `1d` | `rate`（float） | 参考数据：目标为 `BASE/QUOTE` 汇率品种 |
 
 - 订阅时 `TimeFrame` 必须是该源支持的周期，否则启动失败。对不适用市场的标的，这些源不返回数据。
 - 每条记录按闭合时刻对策略可见：资金费率在结算时刻可见；`open_interest` 缺失的指标以 NULL 保存，`Series()` 中为 NaN。
@@ -94,7 +97,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-`series down` 对每个源只下载其默认周期（`funding_rate` 8h、`open_interest` 5m、价格 K 线 1m）；省略 `--tables` 会处理所有已注册源，包括全部内置源。其他周期在策略订阅时回填。
+`series down` 对每个源只下载其默认周期（`funding_rate` 8h、`open_interest` 5m、价格 K 线 1m、参考序列 1d）；省略 `--tables` 会处理所有已注册源，包括全部内置源。其他周期在策略订阅时回填。
 
 ### 回测资金费结算
 
@@ -233,7 +236,7 @@ bot series list
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-先确认 `list` 的 JSON 中包含 source 定义；它只列出编译进可执行文件的源，不扫描数据库。`down --tables` 按 source 名（逗号分隔）筛选，不是 `funding_rate_8h` 物理表名；省略时处理所有已注册源，包括内置的 `funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline`，需要限定范围时请指定 `--tables`。每个源只下载其默认周期。当前 CLI 仅支持规则周期，会将结束时间裁到不晚于当前时间的已闭合边界；`event` 需使用具备相应能力的数据源/运行时接口。
+先确认 `list` 的 JSON 中包含 source 定义；它只列出编译进可执行文件的源，不扫描数据库。`down --tables` 按 source 名（逗号分隔）筛选，不是 `funding_rate_8h` 物理表名；省略时处理所有已注册源，包括内置的 `funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline`、`yield_curve`、`swap_rate`、`fx_rate`，需要限定范围时请指定 `--tables`。每个源只下载其默认周期。当前 CLI 仅支持规则周期，会将结束时间裁到不晚于当前时间的已闭合边界；`event` 需使用具备相应能力的数据源/运行时接口。
 
 ## 查看数据
 

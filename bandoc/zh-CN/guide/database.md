@@ -1,6 +1,6 @@
 # 数据库
 
-banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 TimescaleDB 存储。两者都通过 PostgreSQL 协议连接，策略、回测、K 线工具和自定义时序数据的使用方式相同；只需在配置中选择一个后端。从 0.3.x 升级时的表结构变化见[升级到 0.4.x · 数据库](./upgrade_0_4.md#database)。
+banbot 的行情、时序数据和相关元数据可使用 QuestDB 或 TimescaleDB 存储。两者都通过 PostgreSQL 协议连接，策略、回测、K 线工具和自定义时序数据的使用方式相同；只需在配置中选择一个后端。从 v0.9.x 升级时的表结构变化见[从 v0.9.x 升级 · 数据库](./upgrade_0_4.md#database)。
 
 ## 选择后端
 

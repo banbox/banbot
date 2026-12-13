@@ -174,7 +174,7 @@ func (p *topGainers) Produce(deps *goods.FilterContext, timeMS int64) (*goods.Pr
 }
 
 func init() {
-	goods.RegisterProducer("top_gainers", func(args map[string]any) (goods.Producer, *errs.Error) {
+	goods.MustRegisterProducer("top_gainers", func(args map[string]any) (goods.Producer, *errs.Error) {
 		n, _ := args["n"].(int)
 		return &topGainers{n: n}, nil
 	})

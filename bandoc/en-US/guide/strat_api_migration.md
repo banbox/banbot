@@ -1,5 +1,7 @@
 # Strategy API migration (v0.9.6 and later)
 
+Configuration, database and payload upgrade steps are in [Upgrading from v0.9.x](./upgrade_0_4.md); this page covers only strategy code.
+
 The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals plus `State`, the registries and the batch pool moved to `strat/engine` (`engine.Of(job)`, `engine.State`); a few per-bar entry points stay on `job.Eng()`. Old strategies need the changes below; behavior is unchanged except where a row says otherwise.
 
 **Order of application.** The tables are chained: a strategy written for v0.9.6 applies Step 1, then Step 2, then Step 3, and ends on the API of the last table. Each row is a mechanical rewrite unless its New column starts with `manual:` (a human decision is needed; the reason follows). A row quotes the call or field form before and after; `…` stands for unchanged arguments. The last section lists the common v0.9.6 forms end to end.
