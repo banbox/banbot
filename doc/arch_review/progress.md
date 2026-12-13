@@ -289,7 +289,7 @@
 
 | 任务 | 内容 | 请求编号 | 状态 | 备注 |
 |---|---|---|---|---|
-| W14-COMPAT | 旧引擎等价开关归组（`bt_legacy_*`、`bt_bar_order_seed` 等）并文档化/测试；各 BtFeatureLevel 差异清单；旧结果文件（orders.gob/detail.json/engine_report.json）与旧配置快照读取兼容 + 夹具测试 | #11 #14 | 进行中 | |
+| W14-COMPAT | 旧引擎等价开关归组（`bt_legacy_*`、`bt_bar_order_seed` 等）并文档化/测试；各 BtFeatureLevel 差异清单；旧结果文件（orders.gob/detail.json/engine_report.json）与旧配置快照读取兼容 + 夹具测试 | #11 #14 | 完成 | `bt_compat: v0.9` 预设 + `bt_bar_order`；开关/级别差异清单与历史文件兼容清单见 01_foundation；v0.9.7 夹具；engine_report.json 属 bansite，banbot 不读写 |
 | W14-CLI | `tool validate-config --json` 结构化问题列表 + `--skip-strategy-names`；`version --json`；JSON lines 进度与结构化致命错误 | #2 #3 #6 | 进行中 | |
 | W14-DBSAFE | Storage 只读打开（`storage.ReadOnly()`，PG `default_transaction_read_only` + 应用层守卫，拒绝写/EnsureSchema/迁移，`orm.ErrReadOnly`）；迁移改为统一步骤列表（Describe/Apply，计划与执行共用）+ `tool db-migrate --plan/--apply --json`（含行数估计）；`database.migrate` 闸门（破坏性步骤须显式同意，`orm.ErrMigrationRequired`）；回滚指南与 `scripts/db_rollback_0_4.sh`（bandoc 两种语言 + doc/project/02） | #10 | 已完成 | refactor/w14-dbsafe |
 | W14-UPGRADE | `config upgrade --json` 旧→新配置转换；官方策略源码迁移器（实现 strat_api_migration 机械改写表） | #7 #19 | 进行中 | |

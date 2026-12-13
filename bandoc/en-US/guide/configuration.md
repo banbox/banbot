@@ -775,9 +775,11 @@ The tables below are generated from the configuration struct tags (`config/types
 | `open_vol_rate` | number | 1 | >= 0 | Maximum order quantity as a multiple of the average candle volume when no quantity is given. |
 | `min_open_rate` | number | 0.5 | >= 0 | An order is allowed when balance / stake amount is at least this ratio. |
 | `bt_net_cost` | number | 15 | >= 0 | Backtest order latency in seconds, usable to simulate slippage. |
+| `bt_compat` | string |  | `v0.9` | Old-engine equivalence preset: v0.9 switches on bt_legacy_intrabar, bt_legacy_order_metrics, bt_legacy_approx_funding, bt_bar_order=symbol and bt_fresh_equity=false unless the key is set explicitly. |
+| `bt_bar_order` | string |  | `hash` / `symbol` | Order of symbols due on the same bar: hash (default, neutral priority hash with bt_bar_order_seed) or symbol (ascending, the pre-level-6 order). |
 | `bt_legacy_intrabar` | bool |  |  | Keep the legacy intra-bar price path when comparing with historical results. |
 | `bt_legacy_order_metrics` | bool |  |  | Keep the legacy order drawdown statistics when comparing with historical results. |
-| `bt_legacy_wallet_price` | bool |  |  | Keep the legacy margin valuation time when comparing with historical results. |
+| `bt_legacy_wallet_price` | bool |  |  | Accepted for stored configs; it has no effect (wallet valuation no longer depends on it). |
 | `bt_no_kline_download` | bool |  |  | Backtest: forbid implicit kline downloads; strict historical replay additionally needs historical_coverage. |
 | `bt_strict` | bool |  |  | Strict backtest mode (replay coverage / compatible wallet semantics). |
 | `bt_record_signals` | bool |  |  | Backtest: record every strategy signal in the report. |
