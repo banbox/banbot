@@ -1,5 +1,24 @@
 # banbot 跨模块架构评审（全系统视角）
 
+## 状态总览
+
+状态口径：已完成 / 部分完成 / 未做（未排期或进行中，写明原因）/ 不做（有意决策）。波次与分支见 [progress.md](progress.md)，目标态与现状见 [../architecture.md](../architecture.md)。
+
+| 编号 | 状态 | 波次 / 分支 | 说明 |
+|---|---|---|---|
+| XC-1 | 已完成 | W2-SERIES / refactor/w2-series | `series` 契约包，data→strat 边消除 |
+| XC-2 | 已完成 | W4-EDGES / refactor/w4-edges | `allowedViolations` 清空 |
+| XC-3 | 已完成 | W2-SERIES、W2-NOTIFY、W3-LAUNCH | biz→rpc、live→web、script/hosts→web|opt 全部经端口 |
+| XC-4 | 已完成 | W2-FACTOR、W7-ORMPKG、W7-EXE、W7-DATAPKG、W7-BIZPKG、W7-WEBPKG、W8-FACTORPKG | orm/execution/biz/data/web/factor 全部拆包并有层级守卫 |
+| XC-5 | 部分完成 | W1-*、W2-NOTIFY、W3-ENV、W8-DEFS | 评审时 188 个函数内被写的包级变量，现登记 144 项（`globals_allowlist.txt`，只许减少）；`runtime` 的 Runtime 键 map 仍在 |
+| XC-6 | 部分完成 | W2-FACTOR、W3-LEDGER、W4-EXECORE、W5-TSORDER；W8-LONGFN 进行中 | 上帝函数已按阶段拆分；复杂度门禁与剩余函数由 W8-LONGFN 完成 |
+| XC-7 | 部分完成 | W8-XC7、W9-XC7B；W9-ORMKIT 进行中 | `internal/archtest` 4 条 AST 规则：errorf 白名单 2 文件 3 处，logfacade 1 处，ctxbg/timenow 逐处分类并只许减少；orm/biz 树清理待完成 |
+| XC-8 | 已完成 | W2-WEBOP … W4-WEB | 由 `web/op` + `web/workspace/*` 实现（未采用 `web/svc` 名称） |
+| XC-9 | 已完成 | W5-FLEDGER | `execution.Ledger` 接口 + float64 Sleeve（见 FAC-7） |
+| XC-10 | 已完成 | W3-BACKEND、W4-ORM | `Backend` + `VersionedTable`；ormo/ormu db.go 样板并入 `sqlitex` |
+| XC-11 | 部分完成 | W1-INFRA、W8-BOUNDARY | archtest 守卫与消费方小接口已建；仍有测试依赖真实库（需 PG/QuestDB 的集成测试） |
+| XC-12 | 部分完成 | 随 XC-4/XC-10 | 克隆族随拆包顺带合并，未单独核对每一对 |
+
 范围：仓库 `/Volumes/Ti600/orca/workspaces/banbot/bridge`，分支 `bridge`，61 个 Go 包，源码约 33 万行（不含 `web/ui`、`tmp`），2377 个 .go 文件（含测试）。只读评审，原始产物在 `（评审时的临时分析目录，未入库）`（metrics.md、violations.txt、edges.txt、bigfuncs.txt、cyc.txt、structs.txt、mutglobals.txt、dupl.txt、tool/、tool2/ 为分析脚本）。
 
 约束遵守：`orm.DataSeries.Values map[string]any` 保留；banbot 内不出现交易所专属逻辑；QuestDB 与 TimescaleDB 同等维护；性能损失 <=10%（目标 <=5%）。按协调者的范围更新，不把遗留包袱、兼容性、改动大小当约束，目标是理想架构。

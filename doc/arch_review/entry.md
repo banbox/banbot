@@ -1,5 +1,24 @@
 # entry / opt / rpc / llm / research 架构审查（目标态视角）
 
+## 状态总览
+
+状态口径：已完成 / 部分完成 / 未做（未排期或进行中，写明原因）/ 不做（有意决策）。波次与分支见 [progress.md](progress.md)，目标态与现状见 [../architecture.md](../architecture.md)。
+
+| 编号 | 状态 | 波次 / 分支 | 说明 |
+|---|---|---|---|
+| ENT-1 | 已完成 | W4-TRIAL / refactor/w4-trial | `TrialRunner` + `Runtime.Fork` + `BarWindowCache` + 进程内并行 trial（并行 4 约 3.5×） |
+| ENT-2 | 已完成 | W3-LAUNCH / refactor/w3-launch | `RunPlan` + `Launcher`，live 启动序列去重 |
+| ENT-3 | 部分完成 | W3-LAUNCH；W8-LONGFN 进行中 | 计划/校验/装配三段已分离；仍有函数超过 80 行，由 W8-LONGFN 继续 |
+| ENT-4 | 已完成 | W5-ENGINE / refactor/w5-engine | `Engine` + `RegisterEngine`，mixed 为 Composite |
+| ENT-5 | 已完成 | W2-NOTIFY / refactor/w2-notify | 注入式 `Notifier` + 渠道注册，Telegram 拆分 |
+| ENT-6 | 未做 | 未排期 | `cli/<group>` 拆分与 MCP 安装工具移出 entry 未做（`entry/mcp_*.go` 仍在）；`CmdArgs` 保留在 `config`，因为 data/orm/biz/opt 也消费它，只是不再是 entry 私有；仅抽出 `entry/datadir` |
+| ENT-7 | 已完成 | W1-ENTRY、W4-TRIAL、W5-ENGINE | `trials.jsonl` 取代文本日志；`opt/search` 采样器注册表；opt 拆 `metrics/report/tools`，报告由 golden 测试保证逐字节一致 |
+| ENT-8 | 部分完成 | W1-ENTRY、W4-TRIAL | 进程内 trial 不再经环境变量；`BANBOT_LIFECYCLE`、工作台 spec 环境变量在 `entry/process_env.go` 一处读取并写入显式字段（子进程路径仍使用） |
+| ENT-9 | 已完成 | W4-TRIAL | `Runtime.Fork`，仅接受纯本地基底，独立 Exec/AccountBook |
+| ENT-10 | 部分完成 | W1-ENTRY、W4-TRIAL、W5-ENGINE | `LLMManager` 删除，research 默认进程内；`llm` 仍为独立根包（未并入 `web/agent/model`），但 config→llm 反向边已消除 |
+| ENT-11 | 已完成 | W1-ENTRY、W4-WEB | `RunSpider`、`normalizeLegacyFlags` 等已删 |
+| ENT-12 | 已完成 | W1-INFRA、W8-DEFS | 扩展点统一 `internal/registry` |
+
 范围：entry 16.0k、opt 9.7k（repro 另计）、rpc 4.2k、llm 1.2k、research 4.2k LOC（非测试）。`go vet` 对这五个包通过。以下按优先级排序。性能数字为代码推断的定性估计，未实测。
 
 整体印象：显式依赖的方向是对的。`explicitEntrySession` + `composeRuntime` 已经是单一的 Runtime 装配点，没有进程级全局时钟或运行模式。主要问题有四个：

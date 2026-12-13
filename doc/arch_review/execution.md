@@ -1,5 +1,24 @@
 # execution/ 架构评审（只读，目标架构口径）
 
+## 状态总览
+
+状态口径：已完成 / 部分完成 / 未做（未排期或进行中，写明原因）/ 不做（有意决策）。波次与分支见 [progress.md](progress.md)，目标态与现状见 [../architecture.md](../architecture.md)。
+
+| 编号 | 状态 | 波次 / 分支 | 说明 |
+|---|---|---|---|
+| EXE-1 | 已完成 | W7-EXE / refactor/w7-exe | `dnum ← ledger ← store ← account ← {hub, venue}`，`sim` 并列；`TestExecutionLayering`，根包无文件 |
+| EXE-2 | 部分完成 | W3-LEDGER / refactor/w3-ledger | 收敛为类型化 `Repository`，内存与 SQLite 两实现共用契约测试；未删除内存实现：SQLite `:memory:` 慢约 7×，回测会回退 |
+| EXE-3 | 已完成 | W3-LEDGER、W4-EXECORE | `ledger.Apply` 纯函数 + 单次提交；Store 移出行情/日历/FX（`LedgerEnv`） |
+| EXE-4 | 已完成 | W2-SIM / refactor/w2-sim | 回测撮合迁入 `execution/sim`，execution 不再依赖 orm |
+| EXE-5 | 已完成 | W2-HUB / refactor/w2-hub | 泛型类型化 RPC，同进程直通（本地调用 2–6×）；线协议变更 |
+| EXE-6 | 部分完成 | W8-BOUNDARY；W9-BOUNDARY2 进行中 | biz 非测试代码不再 import `execution/{store,hub,venue}`（`TestBizDoesNotImportExecutionInternals`）；factor/account、audit、web/live 等仍有直接依赖，W9-BOUNDARY2 处理 |
+| EXE-7 | 已完成 | W3-LEDGER、W4-EXECORE | `orderfsm` 全状态×事件表 + 穷举测试；validate→plan→commit；被拒后迟到成交的人工重开命令 |
+| EXE-8 | 已完成 | W2-SIM | 包级全局入实例 |
+| EXE-9 | 已完成 | W4-EXECORE | `dnum.Dec` 去指针 |
+| EXE-10 | 已完成 | W4-EXECORE | `Instrument` 估值/保证金/结算策略接口，线性/现货保留快速路径 |
+| EXE-11 | 未做 | W8-STORE 进行中 | 实盘读写分离、同 tick 组提交、紧凑 payload 尚未合并 |
+| EXE-12 | 已完成 | W7-EXE | 各包 `doc.go` 与 06_execution.md 按包维护 |
+
 范围口径：不受向后兼容/改动大小约束，可破坏 API、持久化格式、包布局。硬约束不变：单写者、先持久化后发送、banbot 内无交易所特定逻辑、性能损失 ≤10%（倾向提升）。
 
 ## 基线数据

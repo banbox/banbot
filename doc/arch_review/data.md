@@ -1,5 +1,25 @@
 # data/ exg/ goods/ calendar/ rule/ pricing/ 架构评审（只读）
 
+## 状态总览
+
+状态口径：已完成 / 部分完成 / 未做（未排期或进行中，写明原因）/ 不做（有意决策）。波次与分支见 [progress.md](progress.md)，目标态与现状见 [../architecture.md](../architecture.md)。
+
+| 编号 | 状态 | 波次 / 分支 | 说明 |
+|---|---|---|---|
+| DATA-1 | 已完成 | W3-PIPE / refactor/w3-pipe | `data/pipeline.BarAssembler` 回测/实盘共用，等价性测试；1m→最细周期组装保留在实盘 ingress（同一 BarAssembler 类型） |
+| DATA-2 | 已完成 | W1-DATA / refactor/w1-data | feeder 热路径克隆与接口调用收敛；`syncSymbolState` 仍在 SetSeek/SubTfs |
+| DATA-3 | 已完成 | W8-WIRE / refactor/w8-wire | 按 sid 哈希的固定 mailbox；spider↔bot 二进制帧 |
+| DATA-4 | 已完成 | W7-DATAPKG / refactor/w7-datapkg | `data/{source,replay,live,spider,fundamentals,pipeline,sector,feaserver}`，tools 移出；根包保留 `RuntimeDeps` 与 feeder 核心（白盒耦合） |
+| DATA-5 | 已完成 | W3-PIPE | `FeederSet` + `Driver`，去掉泛型 Provider |
+| DATA-6 | 部分完成 | W1-DATA、W3-ENV | 多数已实例化；`data/source.refSeriesSynced`、`goods.catalogRefs` 仍为进程级（globals 白名单） |
+| DATA-7 | 已完成 | W1-DATA / W1-INFRA | `internal/lock`：生产 `sync.Mutex`，`-tags deadlock` 切 go-deadlock |
+| DATA-8 | 已完成 | W7-DATAPKG | spider `stream[T]` + `gapMonitor` |
+| DATA-9 | 已完成 | W3-PIPE | 订阅安装状态机 |
+| DATA-10 | 已完成 | W7-DATAPKG | goods 单一 `Filter.Apply(*FilterContext)` |
+| DATA-11 | 部分完成 | W8-EXG / refactor/w8-exg | banbot 侧拆为 `exg/{venue,market,calendarsync,rulemap}` 并有守卫；`VenueExchange` 兼容层的约 30 个转发方法由 `banexg.BanExchange` 全接口强制，须 banexg 联动才能删除，见 [architecture.md](../architecture.md) 待决事项 |
+| DATA-12 | 已完成 | W8-CAL / refactor/w8-cal | `Calendar.Bind(tf) Grid`，ms 单口径，24x7 算术快路径 |
+| DATA-13 | 已完成 | W8-CAL | `rule` 解析→校验→展开→冻结，YAML 移 `rule/profile`；`TestPurePackagesImportStdlibOnly` |
+
 范围规模：data 非测试约 15.9k 行（provider.go 1733、feeder.go 1560、spider.go 1366、subscription_plan.go 1181、tools.go 954），测试 13k 行；exg 3.0k；goods 4.0k；calendar 1.7k；rule 2.4k；pricing 1.1k。
 依赖核查：calendar、pricing 仅用标准库，rule 仅多一个 yaml.v3，三者均未导入 banbot 其他包，这一约束目前成立。exg/goods/data 内除 exg/biz.go:25 的一条 OKX 注释外，没有交易所特化逻辑。
 评审口径：按用户最新指示，不把兼容性和改动大小当约束，每条给出理想终态。硬约束仍是 DataSeries.Values map[string]any、双库对等、banbot 内不放交易所逻辑、calendar/rule/pricing 保持纯净，以及性能损失 ≤10%。
