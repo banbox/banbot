@@ -7,19 +7,21 @@ import (
 	"slices"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/venue"
 )
 
 // A second robot may add contributors, but cannot replace the host credentials,
 // valuation universe or account-wide safety limits of an already active owner.
-func hubAdditionalRegistration(account *execution.SharedAccount, initial HubAccountConfig) func(context.Context, execution.HubAccountRegistration) error {
-	return func(ctx context.Context, request execution.HubAccountRegistration) error {
+func hubAdditionalRegistration(account *accountpkg.SharedAccount, initial HubAccountConfig) func(context.Context, hub.HubAccountRegistration) error {
+	return func(ctx context.Context, request hub.HubAccountRegistration) error {
 		incoming, err := decodeHubAccountConfig(request)
 		if err != nil {
 			return err
 		}
 		for _, unit := range incoming.Instruments {
-			if !slices.ContainsFunc(initial.Instruments, func(host execution.BanexgInstrument) bool {
+			if !slices.ContainsFunc(initial.Instruments, func(host venue.BanexgInstrument) bool {
 				return host.Symbol == unit.Symbol && sameFactorInstrument(host.Instrument, unit.Instrument)
 			}) {
 				return errors.New("hub: additional robot requires host instrument expansion")
@@ -40,7 +42,7 @@ func hubAdditionalRegistration(account *execution.SharedAccount, initial HubAcco
 		if err != nil || string(want) != string(got) {
 			return errors.New("hub: immutable account registration baseline mismatch")
 		}
-		var additions []execution.HubContributorRegistration
+		var additions []accountpkg.HubContributorRegistration
 		var ids []string
 		for _, unit := range incoming.Instruments {
 			ids = append(ids, unit.Instrument.ID)
@@ -52,12 +54,12 @@ func hubAdditionalRegistration(account *execution.SharedAccount, initial HubAcco
 				}
 				continue
 			}
-			additions = append(additions, execution.HubContributorRegistration{Strategy: strategy, PolicyVersion: "hub-v1", Capital: capital, GrossLimit: incoming.Risk.StrategyGrossLimits[strategy], Instruments: ids})
+			additions = append(additions, accountpkg.HubContributorRegistration{Strategy: strategy, PolicyVersion: "hub-v1", Capital: capital, GrossLimit: incoming.Risk.StrategyGrossLimits[strategy], Instruments: ids})
 		}
 		if len(additions) == 0 {
 			return nil
 		}
-		slices.SortFunc(additions, func(a, b execution.HubContributorRegistration) int {
+		slices.SortFunc(additions, func(a, b accountpkg.HubContributorRegistration) int {
 			if a.Strategy < b.Strategy {
 				return -1
 			}

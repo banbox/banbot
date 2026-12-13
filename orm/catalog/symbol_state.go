@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -893,15 +894,15 @@ func (s *Catalog) MarketCount(venue string) int {
 	return count
 }
 
-var embeddedRuleResolver = sync.OnceValues(rule.NewResolver)
+var embeddedRuleResolver = sync.OnceValues(profile.NewResolver)
 
 // EmbeddedRuleResolver is the process-wide resolver of the embedded rule profiles, built once (parsing every
 // profile costs milliseconds per runtime otherwise). It is shared between catalogs: never Load into it, build a
-// resolver of its own (rule.NewResolver) for overlays and pass it to SetRuleProfiles.
+// resolver of its own (profile.NewResolver) for overlays and pass it to SetRuleProfiles.
 func EmbeddedRuleResolver() (*rule.Resolver, error) { return embeddedRuleResolver() }
 
 // SetRuleProfiles sets how RuleSet resolves rules: the resolver holding the profiles and the function that
-// names the profile of an instrument. nil keeps the default of either (rule.NewResolver with the embedded
+// names the profile of an instrument. nil keeps the default of either (profile.NewResolver with the embedded
 // profiles, DefaultRuleProfile). Cached rule sets are dropped.
 func (s *Catalog) SetRuleProfiles(resolver *rule.Resolver, profileOf func(*orm.Instrument) string) {
 	if s == nil {

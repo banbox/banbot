@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/web/workspace/fail"
 	"io"
 	"io/fs"
 	"math"
@@ -20,8 +19,10 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/banbox/banbot/web/workspace/fail"
+
 	"github.com/banbox/banbot/audit"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banexg"
 )
 
@@ -304,7 +305,7 @@ func (r *AuditDetail) decode(raw []byte) bool {
 		return true
 	}
 	var artifact struct {
-		Account *execution.AccountKey `json:"account"`
+		Account *ledger.AccountKey `json:"account"`
 		auditFundingEvidence
 	}
 	if decoder.Decode(&artifact) != nil || artifact.Account == nil || artifact.Account.Validate() != nil ||

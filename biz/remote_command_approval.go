@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
@@ -323,7 +323,7 @@ func (hub *HubOrderMgr) mcpApprovalEvidence(strategy, commandID string, orderID 
 	switch {
 	case orderID == 0:
 		entry := command.Pending
-		if entry == nil || entry.Action != execution.PendingCreate || entry.ID != commandID ||
+		if entry == nil || entry.Action != account.PendingCreate || entry.ID != commandID ||
 			entry.Strategy != binding.ID || command.OrderID <= 0 {
 			return RemoteApprovalEvidence{}, false
 		}
@@ -333,7 +333,7 @@ func (hub *HubOrderMgr) mcpApprovalEvidence(strategy, commandID string, orderID 
 		if exit == nil || exit.ID != commandID || exit.Strategy != binding.ID || exit.OrderID != orderID {
 			return RemoteApprovalEvidence{}, false
 		}
-		if command.Done && !command.Rejected && !slices.ContainsFunc(command.Results, func(result execution.TimeSeriesExitResult) bool {
+		if command.Done && !command.Rejected && !slices.ContainsFunc(command.Results, func(result account.TimeSeriesExitResult) bool {
 			return result.OrderID == orderID
 		}) {
 			return RemoteApprovalEvidence{}, false

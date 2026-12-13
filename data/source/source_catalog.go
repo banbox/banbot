@@ -5,6 +5,8 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/banbox/banbot/internal/registry"
+
 	"github.com/banbox/banbot/orm/series"
 )
 
@@ -44,10 +46,7 @@ func NewDataSourceCatalog() *DataSourceCatalog {
 // init-time RegisterDataSourceFactory / RegisterFuncDataSource calls. It holds
 // only factories (definitions); provider instances, status and subscriptions
 // live in the DataSourceCatalog owned by each Runtime.
-var sourceDefinitions = struct {
-	mu        sync.RWMutex
-	factories map[string]DataSourceFactory
-}{factories: make(map[string]DataSourceFactory)}
+var sourceDefinitions = registry.New[string, DataSourceFactory]("data.source")
 
 // RegisterDataSourceFactory registers a data source definition for every
 // Runtime created afterwards. The factory must return a fresh provider on each
@@ -63,12 +62,9 @@ func RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
 	if src == nil || src.Info() == nil || src.Info().Name != name {
 		return fmt.Errorf("data source factory returned nil source")
 	}
-	sourceDefinitions.mu.Lock()
-	defer sourceDefinitions.mu.Unlock()
-	if _, exists := sourceDefinitions.factories[name]; exists {
-		return fmt.Errorf("data source %q already registered", name)
+	if err := sourceDefinitions.Register(name, factory); err != nil {
+		return fmt.Errorf("data source %q already registered: %w", name, err)
 	}
-	sourceDefinitions.factories[name] = factory
 	return nil
 }
 
@@ -78,15 +74,8 @@ func RegisterDataSourceFactory(name string, factory DataSourceFactory) error {
 // instances and status state.
 func RuntimeCatalogFromRegisteredSources() (*DataSourceCatalog, error) {
 	catalog := NewDataSourceCatalog()
-	sourceDefinitions.mu.RLock()
-	names := make([]string, 0, len(sourceDefinitions.factories))
-	factories := make(map[string]DataSourceFactory, len(sourceDefinitions.factories))
-	for name, factory := range sourceDefinitions.factories {
-		names = append(names, name)
-		factories[name] = factory
-	}
-	sourceDefinitions.mu.RUnlock()
-	sort.Strings(names)
+	factories := sourceDefinitions.Snapshot()
+	names := registry.Names(sourceDefinitions)
 	for _, name := range names {
 		source := factories[name]()
 		if source == nil || source.Info() == nil || source.Info().Name != name {
@@ -254,13 +243,17 @@ func (c *DataSourceCatalog) markDataSourceSubscription(name string, status DataS
 // IsolateDefinitions empties the static definition table and returns the function that restores it. Tests that
 // register process-level factories use it to stay independent of each other.
 func IsolateDefinitions() (restore func()) {
-	sourceDefinitions.mu.Lock()
-	old := sourceDefinitions.factories
-	sourceDefinitions.factories = make(map[string]DataSourceFactory)
-	sourceDefinitions.mu.Unlock()
+	old := sourceDefinitions.Snapshot()
+	clear := func() {
+		for name := range sourceDefinitions.Snapshot() {
+			_ = sourceDefinitions.Unregister(name)
+		}
+	}
+	clear()
 	return func() {
-		sourceDefinitions.mu.Lock()
-		sourceDefinitions.factories = old
-		sourceDefinitions.mu.Unlock()
+		clear()
+		for name, factory := range old {
+			_ = sourceDefinitions.Register(name, factory)
+		}
 	}
 }

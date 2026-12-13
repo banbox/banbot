@@ -18,7 +18,7 @@ import (
 	"github.com/banbox/banbot/audit"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banexg"
 	"github.com/gofiber/fiber/v2"
 )
@@ -77,7 +77,7 @@ func dataAuditTestDir(t *testing.T, instance string) string {
 
 func dataAuditTestFunding() audit.FundingReport {
 	return audit.FundingReport{
-		Account: execution.AccountKey{VenueSessionIdentity: "private-session", Account: "private-account", SettlementDomain: "USDT"},
+		Account: ledger.AccountKey{VenueSessionIdentity: "private-session", Account: "private-account", SettlementDomain: "USDT"},
 		StartMS: 100, StopMS: 200, Matched: 5,
 		Missing: []banexg.FundingCash{{ID: "event", AtMS: 120, Amount: "9007199254740993.01"}},
 	}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -548,7 +548,7 @@ func TestLegacySenderFencesEveryTradingVenue(t *testing.T) {
 	for label, account := range map[string]string{"crypto": "trade", "us_stock": "stock"} {
 		market := rt.Markets.Get(label)
 		fenced, tradeErr := market.TradeExchange()
-		if tradeErr != nil || !execution.IsLegacyExchange(fenced) {
+		if tradeErr != nil || !venue.IsLegacyExchange(fenced) {
 			t.Fatalf("market %s trades through an unfenced session: %v", label, tradeErr)
 		}
 		// the other account has no sender on this venue: the write is refused before it reaches the venue

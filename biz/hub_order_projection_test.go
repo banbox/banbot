@@ -3,7 +3,6 @@ package biz
 import (
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
 	"net"
 	"net/http"
 	"os"
@@ -11,9 +10,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -21,28 +25,28 @@ import (
 
 func hubProjectionTestManager(t *testing.T) *HubOrderMgr {
 	t.Helper()
-	i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	i := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	return &HubOrderMgr{deps: &RuntimeDeps{
 		Env:    &rtenv.Env{Clock: btime.NewClockState(true, nil)},
-		Orders: ormo.NewOrderState(), Strategies: strat.NewState(), DefaultAccount: "robot"}, config: HubOrderBridgeConfig{StatePath: filepath.Join(t.TempDir(), "robot.json"), Bridge: SharedOrderBridgeConfig{Instruments: map[string]execution.Instrument{"BTC": i}, Strategies: map[string]SharedStrategyBinding{"ts": {ID: "a"}}}}, journal: hubOrderJournal{Session: "session", Lots: map[string]*hubProjectedLot{}, FillTotals: map[string]hubFillTotal{}, OrderKinds: map[string]map[string]execution.IntentKind{}}, jobs: map[sharedJobIdentity]*strat.StratJob{}, pending: map[string]execution.PendingDefinition{}, ctx: context.Background()}
+		Orders: ormo.NewOrderState(), Strategies: strat.NewState(), DefaultAccount: "robot"}, config: HubOrderBridgeConfig{StatePath: filepath.Join(t.TempDir(), "robot.json"), Bridge: SharedOrderBridgeConfig{Instruments: map[string]ledger.Instrument{"BTC": i}, Strategies: map[string]SharedStrategyBinding{"ts": {ID: "a"}}}}, journal: hubOrderJournal{Session: "session", Lots: map[string]*hubProjectedLot{}, FillTotals: map[string]hubFillTotal{}, OrderKinds: map[string]map[string]ledger.IntentKind{}}, jobs: map[sharedJobIdentity]*strat.StratJob{}, pending: map[string]ledger.PendingDefinition{}, ctx: context.Background()}
 }
 func TestHubProjectionExactCumulativeNotionalExcludesAccountPostings(t *testing.T) {
 	m := hubProjectionTestManager(t)
-	records := map[string]execution.TimeSeriesProjectionRecord{hubLotKey("a", "lot"): {TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: execution.TimeSeriesMetadata{Symbol: "BTC"}}}
-	cost := func(report execution.FillReport, a, b int64) map[int64]dnum.Dec {
+	records := map[string]account.TimeSeriesProjectionRecord{hubLotKey("a", "lot"): {TimeSeriesLotKey: account.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: store.TimeSeriesMetadata{Symbol: "BTC"}}}
+	cost := func(report ledger.FillReport, a, b int64) map[int64]dnum.Dec {
 		body, _ := json.Marshal(report)
-		event := execution.CommittedEvent{Kind: "ExchangeFill", Payload: body, Ledger: []execution.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: a}, {ID: 2, Strategy: "factor", Lot: "other", QuantityDelta: b}, {ID: 3, Kind: "RealAccountFill", QuantityDelta: a + b}}}
+		event := store.CommittedEvent{Kind: "ExchangeFill", Payload: body, Ledger: []ledger.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: a}, {ID: 2, Strategy: "factor", Lot: "other", QuantityDelta: b}, {ID: 3, Kind: "RealAccountFill", QuantityDelta: a + b}}}
 		got, err := m.eventCostsLocked(event, records)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	first := cost(execution.FillReport{OrderID: "venue", Steps: 5, Price: dnum.NewFromInt(100)}, 3, 2)
+	first := cost(ledger.FillReport{OrderID: "venue", Steps: 5, Price: dnum.NewFromInt(100)}, 3, 2)
 	if !first[1].Equal(dnum.NewFromInt(30)) || !first[2].Equal(dnum.NewFromInt(20)) || !first[3].IsZero() {
 		t.Fatal("actual position posting counted twice", first)
 	}
-	next := cost(execution.FillReport{OrderID: "venue", Steps: 10, Cumulative: true, Price: dnum.NewFromInt(120), Cost: dnum.NewFromInt(120)}, 2, 3)
+	next := cost(ledger.FillReport{OrderID: "venue", Steps: 10, Cumulative: true, Price: dnum.NewFromInt(120), Cost: dnum.NewFromInt(120)}, 2, 3)
 	if !next[1].Equal(dnum.NewFromInt(28)) || !next[2].Equal(dnum.NewFromInt(42)) {
 		t.Fatal("cumulative report treated lifetime average as incremental fill", next)
 	}
@@ -52,7 +56,7 @@ func TestHubProjectionExactCumulativeNotionalExcludesAccountPostings(t *testing.
 		t.Fatal(err)
 	}
 	m.journal = restored
-	final := cost(execution.FillReport{OrderID: "venue", Steps: 12, Cumulative: true, Price: dnum.NewFromInt(130), Cost: dnum.NewFromInt(156)}, 1, 1)
+	final := cost(ledger.FillReport{OrderID: "venue", Steps: 12, Cumulative: true, Price: dnum.NewFromInt(130), Cost: dnum.NewFromInt(156)}, 1, 1)
 	if !final[1].Equal(dnum.NewFromInt(18)) || !final[2].Equal(dnum.NewFromInt(18)) {
 		t.Fatal("cumulative highwater lost on restart", final)
 	}
@@ -65,21 +69,21 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 	dashboard, stopDashboard := m.deps.Trading.SubscribeDashboardChanges(m.deps.DefaultAccount, true, true)
 	defer stopDashboard()
 	payload, _ := json.Marshal(TimeSeriesEntryPayload{QuantitySteps: 10, Request: strat.EnterReq{Amount: 1}, SID: 1})
-	entry := execution.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "1m", Payload: payload}
+	entry := store.TimeSeriesMetadata{OrderID: 1, StrategyName: "ts", Symbol: "BTC", TimeFrame: "1m", Payload: payload}
 	exit := entry
 	exit.ExitTag = "exit"
 	exit.ExitQuantitySteps = 5
-	exit.ExitConditions = &execution.IntentConditions{Limit: dnum.NewFromInt(110)}
+	exit.ExitConditions = &ledger.IntentConditions{Limit: dnum.NewFromInt(110)}
 	latest := exit
 	latest.ExitQuantitySteps = 3
-	latest.ExitConditions = &execution.IntentConditions{Limit: dnum.NewFromInt(120)}
-	record := execution.TimeSeriesProjectionRecord{TimeSeriesLotKey: execution.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: latest}
-	acceptEntry, _ := json.Marshal(execution.StrategyAcceptedEvent{Strategy: "a", Lot: "lot", Kind: execution.EntryIntent, Metadata: &entry})
-	acceptExit, _ := json.Marshal(execution.StrategyAcceptedEvent{Strategy: "a", Lot: "lot", Kind: execution.ExitIntent, Metadata: &exit})
-	fillEntry, _ := json.Marshal(execution.FillReport{OrderID: "entry", Steps: 10, Price: dnum.NewFromInt(100)})
-	fillExit, _ := json.Marshal(execution.FillReport{OrderID: "exit", Steps: 5, Price: dnum.NewFromInt(110)})
-	events := []execution.CommittedEvent{{ID: "accepted-entry", Kind: "StrategyAccepted", Checkpoint: 1, Payload: acceptEntry}, {ID: "filled-entry", Kind: "ExchangeFill", Checkpoint: 2, Payload: fillEntry, Ledger: []execution.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: 10}}}, {ID: "accepted-exit", Kind: "StrategyAccepted", Checkpoint: 3, Payload: acceptExit}, {ID: "filled-exit", Kind: "ExchangeFill", Checkpoint: 4, Payload: fillExit, Ledger: []execution.LedgerEntry{{ID: 2, Strategy: "a", Lot: "lot", QuantityDelta: -5, RealizedPnL: dnum.NewFromInt(5)}}}}
-	page := execution.TimeSeriesProjectionPage{Snapshot: execution.AccountSnapshot{Checkpoint: 4}, Records: []execution.TimeSeriesProjectionRecord{record}, Events: events, Pending: []execution.PendingDefinition{{Order: execution.PendingOrder{Strategy: "a", Lot: "lot", Entry: execution.EligibleIntent{QuantitySteps: 10}, Exit: &execution.EligibleIntent{QuantitySteps: 3, Conditions: execution.IntentConditions{Limit: dnum.NewFromInt(120)}}}}}}
+	latest.ExitConditions = &ledger.IntentConditions{Limit: dnum.NewFromInt(120)}
+	record := account.TimeSeriesProjectionRecord{TimeSeriesLotKey: account.TimeSeriesLotKey{Strategy: "a", Lot: "lot"}, Metadata: latest}
+	acceptEntry, _ := json.Marshal(store.StrategyAcceptedEvent{Strategy: "a", Lot: "lot", Kind: ledger.EntryIntent, Metadata: &entry})
+	acceptExit, _ := json.Marshal(store.StrategyAcceptedEvent{Strategy: "a", Lot: "lot", Kind: ledger.ExitIntent, Metadata: &exit})
+	fillEntry, _ := json.Marshal(ledger.FillReport{OrderID: "entry", Steps: 10, Price: dnum.NewFromInt(100)})
+	fillExit, _ := json.Marshal(ledger.FillReport{OrderID: "exit", Steps: 5, Price: dnum.NewFromInt(110)})
+	events := []store.CommittedEvent{{ID: "accepted-entry", Kind: "StrategyAccepted", Checkpoint: 1, Payload: acceptEntry}, {ID: "filled-entry", Kind: "ExchangeFill", Checkpoint: 2, Payload: fillEntry, Ledger: []ledger.LedgerEntry{{ID: 1, Strategy: "a", Lot: "lot", QuantityDelta: 10}}}, {ID: "accepted-exit", Kind: "StrategyAccepted", Checkpoint: 3, Payload: acceptExit}, {ID: "filled-exit", Kind: "ExchangeFill", Checkpoint: 4, Payload: fillExit, Ledger: []ledger.LedgerEntry{{ID: 2, Strategy: "a", Lot: "lot", QuantityDelta: -5, RealizedPnL: dnum.NewFromInt(5)}}}}
+	page := account.TimeSeriesProjectionPage{Snapshot: ledger.AccountSnapshot{Checkpoint: 4}, Records: []account.TimeSeriesProjectionRecord{record}, Events: events, Pending: []ledger.PendingDefinition{{Order: ledger.PendingOrder{Strategy: "a", Lot: "lot", Entry: ledger.EligibleIntent{QuantitySteps: 10}, Exit: &ledger.EligibleIntent{QuantitySteps: 3, Conditions: ledger.IntentConditions{Limit: dnum.NewFromInt(120)}}}}}}
 	dir, err := os.MkdirTemp("", "hub-project-")
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +117,7 @@ func TestHubProjectionEventTimeExitMetadataAndLostAcknowledgement(t *testing.T) 
 	})}
 	go server.Serve(listener)
 	defer server.Close()
-	client := execution.NewHubClient(filepath.Join(dir, "s"))
+	client := hub.NewHubClient(filepath.Join(dir, "s"))
 	defer client.Close()
 	m.config.Client = client
 	var callbacks []*ormo.InOutOrder

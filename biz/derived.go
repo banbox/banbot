@@ -99,7 +99,7 @@ func (t *Trader) feedDerived(h *derivedHub, evt *orm.DataSeries) {
 	// next incoming event. Values are never retained by the aligner.
 	row := *evt
 	if row.EndMS <= row.TimeMS {
-		row.EndMS = row.Ins.Calendar().BarEnd(int64(utils.TFToSecs(row.TimeFrame))*1000, row.TimeMS)
+		row.EndMS = row.Ins.Calendar().Bind(int64(utils.TFToSecs(row.TimeFrame)) * 1000).BarEnd(row.TimeMS)
 	}
 	for _, leg := range legs {
 		var out [2]orm.DataSeries

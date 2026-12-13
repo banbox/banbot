@@ -3,12 +3,13 @@ package runner
 import (
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/quant/risk"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/quant/risk"
+	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
@@ -126,6 +127,7 @@ func BuildResidualStatArbParamsRegistration(name string, build func(*Params) (Re
 	return Registration{
 		Name:        name,
 		BuilderName: builderName,
+		Schema:      declaredSchema(build),
 		Definition: func(c Config) (*factor.Plan, research.ComboSpec, error) {
 			norm, err := resolveResidualStatArbSpec(build, c)
 			if err != nil {

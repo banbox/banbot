@@ -2,6 +2,8 @@ package rpc
 
 import (
 	"fmt"
+
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/sasha-s/go-deadlock"
 
 	"github.com/banbox/banbot/btime"
@@ -38,9 +40,8 @@ const (
 	urlBase = "https://qyapi.weixin.qq.com"
 )
 
-var (
-	creds = make(map[string]*WeCred)
-)
+// creds caches one credential (and its access token) per agent id for the process.
+var creds = registry.New[string, *WeCred]("rpc.wework-cred")
 
 func init() {
 	RegisterChannel("wework", func(_ Deps, name string, item map[string]interface{}) (Channel, error) {
@@ -67,15 +68,13 @@ func NewWeWork(name string, item map[string]interface{}) *WeWork {
 
 func getWeCred(item map[string]interface{}) *WeCred {
 	itemKey := utils.GetMapVal(item, "agent_id", "")
-	cred, ok := creds[itemKey]
-	if !ok {
-		cred = &WeCred{
+	cred, _ := creds.GetOrCreate(itemKey, func() *WeCred {
+		return &WeCred{
 			corpId:     utils.GetMapVal(item, "corp_id", ""),
 			corpSecret: utils.GetMapVal(item, "corp_secret", ""),
 			lock:       &deadlock.Mutex{},
 		}
-		creds[itemKey] = cred
-	}
+	})
 	return cred
 }
 

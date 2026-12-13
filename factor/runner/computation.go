@@ -6,11 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/factor"
 	"io"
 	"os"
 	"sync"
+
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/factor"
 )
 
 // ComputationGroup is explicitly owned by one compatible clock/data context.
@@ -172,7 +173,7 @@ func RunMany(ctx context.Context, configs []Config, sinks []Sink, outputs []Outp
 		return nil, errors.New("runner: mismatched replay consumers")
 	}
 	configs = append([]Config(nil), configs...)
-	accounts := map[*execution.SharedAccount][]int{}
+	accounts := map[*account.SharedAccount][]int{}
 	for i, sink := range sinks {
 		if account, ok := sink.(*AccountSink); ok {
 			accounts[account.Account.Service()] = append(accounts[account.Account.Service()], i)

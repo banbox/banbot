@@ -4,18 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/stats"
 	"sync"
+
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/stats"
 )
 
 type paperMarket struct {
 	mu     sync.Mutex
-	quotes map[string]execution.VisibleQuote
+	quotes map[string]ledger.VisibleQuote
 }
 
-func (m *paperMarket) quote(_ context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+func (m *paperMarket) quote(_ context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	q, ok := m.quotes[id]
@@ -24,7 +26,7 @@ func (m *paperMarket) quote(_ context.Context, id string, _ int64) (execution.Vi
 	}
 	return q, nil
 }
-func (m *paperMarket) observe(id string, q execution.VisibleQuote) {
+func (m *paperMarket) observe(id string, q ledger.VisibleQuote) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	old, ok := m.quotes[id]
@@ -42,14 +44,14 @@ func NewPaperSinks(ctx context.Context, configs []Config) ([]Sink, func() error,
 func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory PaperAccountFactory) ([]Sink, func() error, error) {
 	sinks := make([]Sink, len(configs))
 	groups := map[string][]int{}
-	fillModels := map[string]execution.PaperFillModel{}
+	fillModels := map[string]venue.PaperFillModel{}
 	for i, c := range configs {
 		model := c.Execution.PaperFillModel
 		if err := model.Validate(); err != nil {
 			return nil, nil, fmt.Errorf("runner: shared paper account %s strategy %s: %w", c.AccountID, c.StrategyID, err)
 		}
 		if model == "" {
-			model = execution.PaperMidpoint
+			model = venue.PaperMidpoint
 		}
 		if prior, ok := fillModels[c.AccountID]; ok && prior != model {
 			return nil, nil, fmt.Errorf("runner: incompatible shared paper account %s fill models: %s and %s", c.AccountID, prior, model)
@@ -102,7 +104,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 			return nil, nil, errors.Join(err, cleanup())
 		}
 		cleanups = append(cleanups, close)
-		market := &paperMarket{quotes: map[string]execution.VisibleQuote{}}
+		market := &paperMarket{quotes: map[string]ledger.VisibleQuote{}}
 		sink.paperMarket = market
 		sinks[indexes[0]] = sink
 		for _, i := range indexes[1:] {
@@ -111,10 +113,10 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory Pa
 			borrow := sink.Account.Service().Borrow()
 			cleanups = append(cleanups, func() error { borrow.Release(); return nil })
 			nav := dnum.NewFromFloat(c.InitialNAV)
-			if err = borrow.CashEvent(execution.CashEvent{ID: "paper-strategy-allocation:" + c.StrategyID, Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: nav.Neg()}, {Strategy: execution.StrategyID(c.StrategyID), Amount: nav}}}); err != nil {
+			if err = borrow.CashEvent(ledger.CashEvent{ID: "paper-strategy-allocation:" + c.StrategyID, Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: nav.Neg()}, {Strategy: ledger.StrategyID(c.StrategyID), Amount: nav}}}); err != nil {
 				return nil, nil, errors.Join(err, cleanup())
 			}
-			other := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: sink.Paper, paperMarket: market, QuoteTTLMS: c.DecisionInterval + c.ExpiryMS, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{execution.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
+			other := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: sink.Paper, paperMarket: market, QuoteTTLMS: c.DecisionInterval + c.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
 			if err = other.RegisterExecution(); err != nil {
 				return nil, nil, errors.Join(err, cleanup())
 			}

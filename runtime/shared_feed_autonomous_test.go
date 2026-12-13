@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -16,9 +18,9 @@ func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T)
 	original := f.bridge.Quote
 	quoteFailure := errors.New("feed quote unavailable")
 	failQuote := false
-	f.bridge.Quote = func(id string, now int64) (execution.VisibleQuote, error) {
+	f.bridge.Quote = func(id string, now int64) (ledger.VisibleQuote, error) {
 		if failQuote {
-			return execution.VisibleQuote{}, quoteFailure
+			return ledger.VisibleQuote{}, quoteFailure
 		}
 		quote, err := original(id, now)
 		quote.Bar = 0
@@ -26,10 +28,10 @@ func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T)
 	}
 	f.job.TimeFrame = "1m"
 	f.entry(t, &strat.EnterReq{Tag: "autonomous-feed", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2})
-	feed := execution.PendingFeedID("1/1m")
+	feed := ledger.PendingFeedID("1/1m")
 	// Use the execution binding to avoid coupling this test to the opaque
 	// facade SID/timeframe key encoding.
-	if err := f.rt.SharedExecution().WithState(func(account *execution.SharedAccount) error {
+	if err := f.rt.SharedExecution().WithState(func(account *account.SharedAccount) error {
 		book, err := account.Store().LoadPendingBook(ctx)
 		if err == nil && len(book) == 1 && book[0].Order.EntryFeedExpiry != nil {
 			feed = book[0].Order.EntryFeedExpiry.Feed
@@ -40,7 +42,7 @@ func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if accepted, err := f.rt.SharedExecution().ObservePendingFeed(ctx, execution.PendingFeedObservation{Feed: feed, EndMS: 101, Closed: true}); err != nil || !accepted {
+	if accepted, err := f.rt.SharedExecution().ObservePendingFeed(ctx, account.PendingFeedObservation{Feed: feed, EndMS: 101, Closed: true}); err != nil || !accepted {
 		t.Fatal(accepted, err)
 	}
 	f.process.Close()
@@ -57,7 +59,7 @@ func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T)
 	}
 	// No facade manager is initialized after restart. Duplicate and unrelated
 	// feed observations must not consume the remaining entry lifetime.
-	for _, observation := range []execution.PendingFeedObservation{
+	for _, observation := range []account.PendingFeedObservation{
 		{Feed: feed, EndMS: 101, Closed: true},
 		{Feed: feed, EndMS: 100, Closed: true},
 		{Feed: feed, EndMS: 102, Closed: true, WarmUp: true},
@@ -67,7 +69,7 @@ func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T)
 			t.Fatal("replayed or nonclosed feed consumed lifetime", observation, accepted, err)
 		}
 	}
-	if accepted, err := rt.SharedExecution().ObservePendingFeed(ctx, execution.PendingFeedObservation{Feed: "unrelated/5m", EndMS: 102, Closed: true}); err != nil || !accepted {
+	if accepted, err := rt.SharedExecution().ObservePendingFeed(ctx, account.PendingFeedObservation{Feed: "unrelated/5m", EndMS: 102, Closed: true}); err != nil || !accepted {
 		t.Fatal(accepted, err)
 	}
 	if err := rt.SharedExecution().AdvancePendingExecution(ctx, 102); err != nil {
@@ -75,7 +77,7 @@ func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T)
 	}
 	checkBook := func(canceled bool) {
 		t.Helper()
-		if err := rt.SharedExecution().WithState(func(account *execution.SharedAccount) error {
+		if err := rt.SharedExecution().WithState(func(account *account.SharedAccount) error {
 			book, err := account.Store().LoadPendingBook(ctx)
 			if err == nil && (len(book) != 1 || book[0].Order.Canceled != canceled) {
 				t.Fatalf("unexpected autonomous entry lifetime: %+v", book)
@@ -87,15 +89,15 @@ func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T)
 	}
 	checkBook(false)
 	failQuote = true
-	if accepted, err := rt.SharedExecution().ObservePendingFeed(ctx, execution.PendingFeedObservation{Feed: feed, EndMS: 103, Closed: true}); err != nil || !accepted {
+	if accepted, err := rt.SharedExecution().ObservePendingFeed(ctx, account.PendingFeedObservation{Feed: feed, EndMS: 103, Closed: true}); err != nil || !accepted {
 		t.Fatal("quote-independent feed observation failed", accepted, err)
 	}
 	if err := rt.SharedExecution().AdvancePendingExecution(ctx, 103); !errors.Is(err, quoteFailure) {
 		t.Fatal("quote failure was not propagated", err)
 	}
-	if err := rt.SharedExecution().WithState(func(account *execution.SharedAccount) error {
+	if err := rt.SharedExecution().WithState(func(account *account.SharedAccount) error {
 		feeds, err := account.Store().LoadPendingFeeds(ctx)
-		if err == nil && feeds[feed] != (execution.PendingFeedProgress{EndMS: 103, Bars: 2}) {
+		if err == nil && feeds[feed] != (store.PendingFeedProgress{EndMS: 103, Bars: 2}) {
 			t.Fatalf("failed account tick lost accepted feed observation: %+v", feeds)
 		}
 		return err
@@ -103,7 +105,7 @@ func TestSharedFeedAccountOnlyExpirySurvivesRestartAndQuoteFailure(t *testing.T)
 		t.Fatal(err)
 	}
 	failQuote = false
-	if accepted, err := rt.SharedExecution().ObservePendingFeed(ctx, execution.PendingFeedObservation{Feed: feed, EndMS: 103, Closed: true}); err != nil || accepted {
+	if accepted, err := rt.SharedExecution().ObservePendingFeed(ctx, account.PendingFeedObservation{Feed: feed, EndMS: 103, Closed: true}); err != nil || accepted {
 		t.Fatal("failed quote caused accepted feed fact to replay", accepted, err)
 	}
 	if err := rt.SharedExecution().AdvancePendingExecution(ctx, 104); err != nil {

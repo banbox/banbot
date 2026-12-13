@@ -5,22 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/execution"
+	"math"
+	"sort"
+
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/stats"
-	"math"
-	"sort"
 )
 
 type ExecutionConfig struct {
-	OrderMode                                                         execution.OrderMode
-	ProtectionMode                                                    execution.ProtectionMode
+	OrderMode                                                         ledger.OrderMode
+	ProtectionMode                                                    ledger.ProtectionMode
 	NearLimitBPS                                                      dnum.Dec
-	PaperFillModel                                                    execution.PaperFillModel
+	PaperFillModel                                                    venue.PaperFillModel
 	StorePath, SenderLeaseDir, HistoryPath                            string
-	Instruments                                                       map[int32]execution.Instrument
+	Instruments                                                       map[int32]ledger.Instrument
 	MarginRate, MaxAccountMargin, MaxVirtualGross, StrategyGrossLimit dnum.Dec
 }
 
@@ -30,20 +34,20 @@ type ExecutionConfig struct {
 type AccountSink struct {
 	// Account is used only by in-process paper/lifecycle integration. Strategy
 	// queries and commands use Application when executing through the hub.
-	Account                         *execution.SharedAccountBorrow
+	Account                         *account.SharedAccountBorrow
 	Application                     AccountApplication
 	AccountID, StrategyID, Currency string
-	Instruments                     map[int32]execution.Instrument
-	FundingInstruments              map[int32]execution.Instrument
+	Instruments                     map[int32]ledger.Instrument
+	FundingInstruments              map[int32]ledger.Instrument
 	PolicySIDMap                    map[int32]string
-	Risk                            execution.PortfolioRisk
+	Risk                            ledger.PortfolioRisk
 	Paper                           *PaperAdapter
-	VisibleQuote                    func(context.Context, string, int64) (execution.VisibleQuote, error)
+	VisibleQuote                    func(context.Context, string, int64) (ledger.VisibleQuote, error)
 	Clock                           func() int64
 	AuthoritativeFunding            bool
 	QuoteTTLMS                      int64
 	DriftThreshold                  float64
-	observed                        map[string]execution.VisibleQuote
+	observed                        map[string]ledger.VisibleQuote
 	marks                           map[string]dnum.Dec
 	previous                        *factor.TargetPortfolio
 	previousAllocation              *factor.PortfolioTarget
@@ -59,20 +63,20 @@ func (s *AccountSink) RegisterExecution() error {
 	if s.Application != nil {
 		return nil // Account policies and public/private streams belong to the hub.
 	}
-	cap, ok := s.Risk.StrategyGrossLimits[execution.StrategyID(s.StrategyID)]
+	cap, ok := s.Risk.StrategyGrossLimits[ledger.StrategyID(s.StrategyID)]
 	if !ok || !cap.IsPositive() {
 		return errors.New("runner: explicit factor strategy policy required")
 	}
 	risk := s.Risk
-	risk.StrategyGrossLimits = map[execution.StrategyID]dnum.Dec{execution.StrategyID(s.StrategyID): cap}
+	risk.StrategyGrossLimits = map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(s.StrategyID): cap}
 	if err := s.Account.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
 		return err
 	}
-	instruments := make([]execution.Instrument, 0, len(s.Instruments))
+	instruments := make([]ledger.Instrument, 0, len(s.Instruments))
 	for _, i := range s.Instruments {
 		instruments = append(instruments, i)
 	}
-	return s.Account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, now int64) (execution.VisibleQuote, error) {
+	return s.Account.RegisterAccountQuotes(instruments, func(ctx context.Context, id string, now int64) (ledger.VisibleQuote, error) {
 		if s.paperMarket != nil {
 			return s.paperMarket.quote(ctx, id, now)
 		}
@@ -96,7 +100,7 @@ func (s *AccountSink) ObserveQuote(ctx context.Context, sid int32, q backtest.Qu
 		return fmt.Errorf("runner: missing instrument SID %d", sid)
 	}
 	spreadValid := q.Bid > 0 && q.Ask >= q.Bid && stats.IsFinite(q.Bid) && stats.IsFinite(q.Ask)
-	if s.Paper != nil && (s.Paper.FillModel() == execution.PaperBidAsk || s.Paper.FillModel() == execution.PaperMidEntryMarketExit) && !spreadValid {
+	if s.Paper != nil && (s.Paper.FillModel() == venue.PaperBidAsk || s.Paper.FillModel() == venue.PaperMidEntryMarketExit) && !spreadValid {
 		return errors.New("runner: chosen paper fill model requires an explicitly observed finite bid/ask")
 	}
 	if s.marks == nil {
@@ -104,13 +108,13 @@ func (s *AccountSink) ObserveQuote(ctx context.Context, sid int32, q backtest.Qu
 	}
 	s.marks[i.ID] = dnum.NewFromFloat(q.Price)
 	if s.observed == nil {
-		s.observed = map[string]execution.VisibleQuote{}
+		s.observed = map[string]ledger.VisibleQuote{}
 	}
 	bid, ask := q.Price, q.Price
 	if spreadValid {
 		bid, ask = q.Bid, q.Ask
 	}
-	s.observed[i.ID] = execution.VisibleQuote{Bid: dnum.NewFromFloat(bid), Ask: dnum.NewFromFloat(ask), AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: q.AtMS + s.QuoteTTLMS, Bar: q.AtMS}
+	s.observed[i.ID] = ledger.VisibleQuote{Bid: dnum.NewFromFloat(bid), Ask: dnum.NewFromFloat(ask), AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: q.AtMS + s.QuoteTTLMS, Bar: q.AtMS}
 	if s.paperMarket != nil {
 		s.paperMarket.observe(i.ID, s.observed[i.ID])
 	}
@@ -132,7 +136,7 @@ func (s *AccountSink) StrategyState(ctx context.Context, now int64) (backtest.St
 	if err != nil {
 		return backtest.State{}, err
 	}
-	id := execution.StrategyID(s.StrategyID)
+	id := ledger.StrategyID(s.StrategyID)
 	cash := snap.SyntheticStrategyCash[id]
 	nav := cash
 	state := backtest.State{Cash: cash.InexactFloat64(), Quantities: map[int32]float64{}}
@@ -176,7 +180,7 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 		return errors.New("runner: portfolio/account budget identity mismatch")
 	}
 	if recovery, ok := s.application().(TargetRecoveryApplication); ok {
-		recovered, err := recovery.ResumeStrategyTargetContext(ctx, execution.StrategyID(s.StrategyID), p.ID(), p.ID())
+		recovered, err := recovery.ResumeStrategyTargetContext(ctx, ledger.StrategyID(s.StrategyID), p.ID(), p.ID())
 		if err != nil {
 			return err
 		}
@@ -199,9 +203,9 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 		// Carry omitted absolute targets below; never resize them using this budget.
 		targetsToExecute = p.Targets()
 	}
-	request := execution.StrategyRebalance{Strategy: execution.StrategyID(s.StrategyID), PlanID: p.ID(), DecisionMS: now, ExpiresMS: sp.ExpireAt, Mode: execution.StrategyTargetsFull}
+	request := account.StrategyRebalance{Strategy: ledger.StrategyID(s.StrategyID), PlanID: p.ID(), DecisionMS: now, ExpiresMS: sp.ExpireAt, Mode: account.StrategyTargetsFull}
 	if sp.Mode == factor.Patch {
-		request.Mode = execution.StrategyTargetsPatch
+		request.Mode = account.StrategyTargetsPatch
 	}
 	sids := make([]int32, 0, len(targetsToExecute))
 	for sid := range targetsToExecute {
@@ -219,7 +223,7 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 				byID[inst.ID] = sid
 			}
 			for _, lot := range snap.Lots {
-				if lot.Strategy == execution.StrategyID(s.StrategyID) {
+				if lot.Strategy == ledger.StrategyID(s.StrategyID) {
 					if sid, ok := byID[lot.Instrument.ID]; ok {
 						heldSteps[sid] += lot.SignedSteps
 					}
@@ -251,14 +255,14 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 		} else if s.Paper == nil && s.VisibleQuote == nil {
 			return errors.New("runner: live execution requires a visible bid/ask spread")
 		}
-		visible := execution.VisibleQuote{Bid: bid, Ask: ask, AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: sp.ExpireAt, Bar: q.AtMS}
+		visible := ledger.VisibleQuote{Bid: bid, Ask: ask, AtMS: q.AtMS, ReceivedMS: q.AvailableAt, ValidUntilMS: sp.ExpireAt, Bar: q.AtMS}
 		if s.VisibleQuote != nil {
 			if s.Clock == nil {
 				return errors.New("runner: live quote fetch requires a real completion clock")
 			}
 			// A reused account quote is refetched unless observed at or after
-			// the target's executable time (execution.ReuseRecentQuotes).
-			visible, err = s.VisibleQuote(execution.WithQuoteNotBefore(ctx, sp.ExecutableAt), i.ID, now)
+			// the target's executable time (account.ReuseRecentQuotes).
+			visible, err = s.VisibleQuote(account.WithQuoteNotBefore(ctx, sp.ExecutableAt), i.ID, now)
 			if err != nil {
 				return err
 			}
@@ -276,7 +280,7 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 		}
 		wTarget := targetsToExecute[sid]
 		qty := dnum.NewFromFloat(wTarget).Mul(dnum.NewFromFloat(sp.Budget.NAV)).Div(price).Div(i.ContractSize)
-		steps, err := execution.QuantitySteps(qty, i.QuantityStep)
+		steps, err := ledger.QuantitySteps(qty, i.QuantityStep)
 		if err != nil {
 			return err
 		}
@@ -289,7 +293,7 @@ func (s *AccountSink) ProcessSnapshot(ctx context.Context, p *factor.TargetPortf
 				}
 			}
 		}
-		request.Requests = append(request.Requests, execution.InstrumentRebalance{Instrument: i, Targets: []execution.ExecutableTarget{{Strategy: execution.StrategyID(s.StrategyID), Lot: execution.VirtualLotID(fmt.Sprintf("factor:%d", sid)), SignedSteps: steps}}, Quote: visible})
+		request.Requests = append(request.Requests, ledger.InstrumentRebalance{Instrument: i, Targets: []ledger.ExecutableTarget{{Strategy: ledger.StrategyID(s.StrategyID), Lot: ledger.VirtualLotID(fmt.Sprintf("factor:%d", sid)), SignedSteps: steps}}, Quote: visible})
 	}
 	next, err := factor.NewTargetPortfolio(sp, effective)
 	if err != nil {
@@ -374,7 +378,7 @@ func (s *AccountSink) ObserveFunding(ctx context.Context, f backtest.Funding, no
 	if !visible || quote.AtMS < 0 || quote.AtMS > f.AtMS || quote.ReceivedMS < quote.AtMS || quote.ReceivedMS > now || f.AvailableAt < f.AtMS || !stats.IsFinite(f.Rate) {
 		return errors.New("runner: invalid funding chronology or rate")
 	}
-	_, err := s.Account.ApplyPaperFunding(ctx, execution.PaperFundingObservation{ID: f.ID, Instrument: i, Mark: mark, Rate: dnum.NewFromFloat(f.Rate), AtMS: f.AtMS, AvailableAt: f.AvailableAt}, now)
+	_, err := s.Account.ApplyPaperFunding(ctx, account.PaperFundingObservation{ID: f.ID, Instrument: i, Mark: mark, Rate: dnum.NewFromFloat(f.Rate), AtMS: f.AtMS, AvailableAt: f.AvailableAt}, now)
 	return err
 }
 
@@ -423,6 +427,6 @@ func (s *AccountSink) ObserveFundingRecord(ctx context.Context, r factor.Version
 	if err != nil {
 		return err
 	}
-	_, err = s.Account.ApplyFunding(execution.FundingSettlement{ID: id, Instrument: i, Mark: mark, Rate: rate, AccountAmount: amount, AtMS: r.EventTime})
+	_, err = s.Account.ApplyFunding(store.FundingSettlement{ID: id, Instrument: i, Mark: mark, Rate: rate, AccountAmount: amount, AtMS: r.EventTime})
 	return err
 }

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/registry"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/notify"
@@ -191,10 +193,8 @@ func DefaultWebhook(msgType string) (map[string]string, bool) {
 	return nil, false
 }
 
-var (
-	clientMap   = make(map[string]*http.Client)
-	clientMutex sync.RWMutex
-)
+// clientMap caches one HTTP client per proxy setting for the process.
+var clientMap = registry.New[string, *http.Client]("rpc.webhook-client")
 
 func NewWebHook(name string, item map[string]interface{}) *WebHook {
 	var cfg webHookItem
@@ -502,17 +502,9 @@ func request(method, reqURL, body string) *banexg.HttpRes {
 
 func prepareRequest(method, reqURL, body, proxy string) (*http.Client, *http.Request, error) {
 	// 根据proxy获取对应的client
-	clientMutex.RLock()
-	client, exists := clientMap[proxy]
-	clientMutex.RUnlock()
-	if !exists {
-		clientMutex.Lock()
-		client, exists = clientMap[proxy]
-		if !exists {
-			client = createWebHookClient(proxy)
-			clientMap[proxy] = client
-		}
-		clientMutex.Unlock()
+	client, err := clientMap.GetOrCreate(proxy, func() *http.Client { return createWebHookClient(proxy) })
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var reqBody io.Reader

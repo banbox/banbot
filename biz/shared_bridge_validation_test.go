@@ -1,17 +1,18 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
 	"testing"
+
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 func TestSharedBridgeRejectsAmbiguousInstrumentAndStrategyIdentities(t *testing.T) {
-	i := execution.Instrument{ID: "opaque-btc", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
+	i := ledger.Instrument{ID: "opaque-btc", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 	quoted := false
-	cfg := &SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{"BTC/USD": i}, Strategies: map[string]SharedStrategyBinding{"first": {ID: "ts", MaxNotional: dnum.NewFromInt(1000)}}, Risk: execution.PortfolioRisk{StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, IntentTTLMS: 1000, Quote: func(string, int64) (execution.VisibleQuote, error) {
+	cfg := &SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{"BTC/USD": i}, Strategies: map[string]SharedStrategyBinding{"first": {ID: "ts", MaxNotional: dnum.NewFromInt(1000)}}, Risk: ledger.PortfolioRisk{StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, IntentTTLMS: 1000, Quote: func(string, int64) (ledger.VisibleQuote, error) {
 		quoted = true
-		return execution.VisibleQuote{}, nil
+		return ledger.VisibleQuote{}, nil
 	}}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)

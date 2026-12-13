@@ -58,7 +58,7 @@ func RealDBBarRows(ins *Instrument, tf string, times []int64, ext bool) []*DataS
 		if ext {
 			values[RealDBBarExt] = float64(i) * 2
 		}
-		rows = append(rows, &DataSeries{Source: SeriesSourceKline, Sid: ins.ID, TimeMS: ts, EndMS: cal.BarEnd(tfMS, ts),
+		rows = append(rows, &DataSeries{Source: SeriesSourceKline, Sid: ins.ID, TimeMS: ts, EndMS: cal.Bind(tfMS).BarEnd(ts),
 			TimeFrame: tf, Closed: true, Values: values, Ins: ins})
 	}
 	return rows

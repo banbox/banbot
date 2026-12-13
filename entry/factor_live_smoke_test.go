@@ -12,8 +12,10 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	ledgerpkg "github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
@@ -91,16 +93,16 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	if sdkErr != nil {
 		t.Fatal(sdkErr.Short())
 	}
-	unit, err := execution.InstrumentFromBanexgMarket(symbol, market, exchange.GetExg().CurrenciesByCode[market.Settle], banexgRules("test", market))
+	unit, err := venue.InstrumentFromBanexgMarket(symbol, market, exchange.GetExg().CurrenciesByCode[market.Settle], banexgRules("test", market))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if unit.SettlementCurrency != "USDT" {
 		t.Fatal("smoke limits are denominated in USDT")
 	}
-	key := execution.AccountKey{VenueSessionIdentity: fmt.Sprintf("%s/%s/prod", smokeMarket.TradeVenue(), smokeMarket.Type), Account: accountName, SettlementDomain: "USDT"}
-	newAdapter := func() *execution.BanexgAdapter {
-		adapter, err := execution.NewBanexgAdapter(ctx, exchange, execution.BanexgAdapterConfig{Account: key, Instruments: []execution.BanexgInstrument{{Symbol: symbol, Instrument: unit}}, Transport: execution.NewBanexgTransport()})
+	key := ledgerpkg.AccountKey{VenueSessionIdentity: fmt.Sprintf("%s/%s/prod", smokeMarket.TradeVenue(), smokeMarket.Type), Account: accountName, SettlementDomain: "USDT"}
+	newAdapter := func() *venue.BanexgAdapter {
+		adapter, err := venue.NewBanexgAdapter(ctx, exchange, venue.BanexgAdapterConfig{Account: key, Instruments: []venue.BanexgInstrument{{Symbol: symbol, Instrument: unit}}, Transport: venue.NewBanexgTransport()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,12 +119,12 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	var process *runtime.Process
-	var account *execution.SharedAccountBorrow
-	var adapter *execution.BanexgAdapter
+	var account *accountpkg.SharedAccountBorrow
+	var adapter *venue.BanexgAdapter
 	open := func() {
 		adapter = newAdapter()
 		process = runtime.NewProcess()
-		borrow, err := process.BorrowAccount(key, execution.SharedExecutionOptions{StorePath: ledger, SenderLeaseDir: filepath.Join(filepath.Dir(ledger), "leases"), Adapter: adapter, AuthoritativeSnapshot: true})
+		borrow, err := process.BorrowAccount(key, accountpkg.SharedExecutionOptions{StorePath: ledger, SenderLeaseDir: filepath.Join(filepath.Dir(ledger), "leases"), Adapter: adapter, AuthoritativeSnapshot: true})
 		if err != nil {
 			process.Close()
 			t.Fatal(err)
@@ -143,14 +145,14 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 		// A failed restart must not leave cleanup using the previous closed
 		// borrow. Reacquire the same durable ledger with the cleanup deadline.
 		if _, err := account.Snapshot(cleanCtx); err != nil {
-			fresh, err := execution.NewBanexgAdapter(cleanCtx, exchange, execution.BanexgAdapterConfig{Account: key, Instruments: []execution.BanexgInstrument{{Symbol: symbol, Instrument: unit}}, Transport: execution.NewBanexgTransport()})
+			fresh, err := venue.NewBanexgAdapter(cleanCtx, exchange, venue.BanexgAdapterConfig{Account: key, Instruments: []venue.BanexgInstrument{{Symbol: symbol, Instrument: unit}}, Transport: venue.NewBanexgTransport()})
 			if err != nil {
 				t.Errorf("LIVE CLEANUP reconnect failed; retain ledger %s: %v", ledger, err)
 				return
 			}
 			process.Close()
 			process = runtime.NewProcess()
-			borrow, err := process.BorrowAccount(key, execution.SharedExecutionOptions{StorePath: ledger, SenderLeaseDir: filepath.Join(filepath.Dir(ledger), "leases"), Adapter: fresh, AuthoritativeSnapshot: true})
+			borrow, err := process.BorrowAccount(key, accountpkg.SharedExecutionOptions{StorePath: ledger, SenderLeaseDir: filepath.Join(filepath.Dir(ledger), "leases"), Adapter: fresh, AuthoritativeSnapshot: true})
 			if err != nil {
 				t.Errorf("LIVE CLEANUP ledger reopen failed: %v", err)
 				return
@@ -164,7 +166,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 			t.Log("production cleanup verified: no orders or positions")
 		}
 	})
-	capital := map[execution.StrategyID]dnum.Dec{"smoke-long": dnum.NewFromInt(10), "smoke-short": dnum.NewFromInt(10)}
+	capital := map[ledgerpkg.StrategyID]dnum.Dec{"smoke-long": dnum.NewFromInt(10), "smoke-short": dnum.NewFromInt(10)}
 	if err := account.BootstrapCapital(ctx, capital, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
@@ -199,9 +201,9 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	if unit.Notional(steps, quote.Ask).GreaterThan(dnum.NewFromInt(10)) || unit.Notional(steps, quote.Bid).LessThan(unit.MinNotional) {
 		t.Fatal("venue minimum cannot fit the 10 USDT smoke cap")
 	}
-	risk := execution.PortfolioRisk{MarginRate: dnum.NewFromInt(1), MaxAccountMargin: dnum.NewFromInt(10), MaxVirtualGross: dnum.NewFromInt(20), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"smoke-long": dnum.NewFromInt(10), "smoke-short": dnum.NewFromInt(10)}}
+	risk := ledgerpkg.PortfolioRisk{MarginRate: dnum.NewFromInt(1), MaxAccountMargin: dnum.NewFromInt(10), MaxVirtualGross: dnum.NewFromInt(20), StrategyGrossLimits: map[ledgerpkg.StrategyID]dnum.Dec{"smoke-long": dnum.NewFromInt(10), "smoke-short": dnum.NewFromInt(10)}}
 	makeSink := func(id string) *runner.AccountSink {
-		sink := &runner.AccountSink{Account: account, AccountID: accountName, StrategyID: id, Currency: "USDT", Instruments: map[int32]execution.Instrument{1: unit}, Risk: risk, Clock: func() int64 { return time.Now().UnixMilli() }, VisibleQuote: func(ctx context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+		sink := &runner.AccountSink{Account: account, AccountID: accountName, StrategyID: id, Currency: "USDT", Instruments: map[int32]ledgerpkg.Instrument{1: unit}, Risk: risk, Clock: func() int64 { return time.Now().UnixMilli() }, VisibleQuote: func(ctx context.Context, id string, _ int64) (ledgerpkg.VisibleQuote, error) {
 			return adapter.Observe(ctx, id)
 		}}
 		if err := sink.RegisterExecution(); err != nil {
@@ -260,7 +262,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 	t.Logf("production factor intents/restart verified; entry notional below 10 USDT, quantity steps=%d", steps)
 }
 
-func cleanupFactorSmoke(ctx context.Context, account *execution.SharedAccountBorrow, adapter *execution.BanexgAdapter, exchange banexg.BanExchange, symbol string, unit execution.Instrument) error {
+func cleanupFactorSmoke(ctx context.Context, account *accountpkg.SharedAccountBorrow, adapter *venue.BanexgAdapter, exchange banexg.BanExchange, symbol string, unit ledgerpkg.Instrument) error {
 	// Cancel only persisted identities belonging to this test ledger.
 	_ = account.RecoverPersisted(ctx)
 	local, err := account.Snapshot(ctx)
@@ -268,7 +270,7 @@ func cleanupFactorSmoke(ctx context.Context, account *execution.SharedAccountBor
 		return err
 	}
 	for _, order := range local.Orders {
-		if order.ExchangeID != "" && (order.State == execution.OrderAcknowledged || order.State == execution.OrderPartial || order.State == execution.OrderCancelPending || order.State == execution.OrderUnknown) {
+		if order.ExchangeID != "" && (order.State == ledgerpkg.OrderAcknowledged || order.State == ledgerpkg.OrderPartial || order.State == ledgerpkg.OrderCancelPending || order.State == ledgerpkg.OrderUnknown) {
 			if err := account.Cancel(order.Intent.ID, time.Now().UnixMilli()); err != nil {
 				return err
 			}

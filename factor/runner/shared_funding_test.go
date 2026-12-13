@@ -2,12 +2,13 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/backtest"
 	"path/filepath"
 	"testing"
+
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/factor/backtest"
 )
 
 func TestSharedFundingSameTickPendingReplay(t *testing.T) {
@@ -89,8 +90,8 @@ func TestSharedFundingRequiresVisibleMark(t *testing.T) {
 	}
 	i := sink.Instruments[1]
 	sink.marks = map[string]dnum.Dec{i.ID: dnum.NewFromInt(100)}
-	for _, quote := range []execution.VisibleQuote{{AtMS: 13, ReceivedMS: 13}, {AtMS: 11, ReceivedMS: 13}, {AtMS: 11, ReceivedMS: 10}} {
-		sink.observed = map[string]execution.VisibleQuote{i.ID: quote}
+	for _, quote := range []ledger.VisibleQuote{{AtMS: 13, ReceivedMS: 13}, {AtMS: 11, ReceivedMS: 13}, {AtMS: 11, ReceivedMS: 10}} {
+		sink.observed = map[string]ledger.VisibleQuote{i.ID: quote}
 		if err := sink.ObserveFunding(ctx, f, 12); err == nil {
 			t.Fatal("unavailable mark accepted", quote)
 		}
@@ -99,7 +100,7 @@ func TestSharedFundingRequiresVisibleMark(t *testing.T) {
 	if before.Checkpoint != after.Checkpoint || !before.AccountSettledCash.Equal(after.AccountSettledCash) {
 		t.Fatal("invalid mark mutated funding")
 	}
-	sink.observed = map[string]execution.VisibleQuote{i.ID: {AtMS: 11, ReceivedMS: 11}}
+	sink.observed = map[string]ledger.VisibleQuote{i.ID: {AtMS: 11, ReceivedMS: 11}}
 	if err := sink.ObserveFunding(ctx, f, 12); err != nil {
 		t.Fatal("visible preceding quote rejected", err)
 	}

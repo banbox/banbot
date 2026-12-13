@@ -8,13 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/execution"
+	"sort"
+
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/expr"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banexg/utils"
-	"sort"
 )
 
 type Mode string
@@ -144,7 +145,7 @@ type Result struct {
 	TargetsAccepted                                                    int
 	Fills                                                              int
 	AccountFills                                                       int
-	Account                                                            *execution.AccountSnapshot
+	Account                                                            *ledger.AccountSnapshot
 	Decisions, Executions, Skipped, Incomplete, Unresolved             int
 	ManifestID, StrategyHash                                           string
 	Book                                                               backtest.State

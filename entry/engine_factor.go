@@ -7,7 +7,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banexg/errs"
 )
@@ -27,7 +27,7 @@ type factorLiveState struct {
 	factories map[string]FactorLiveBindingFactory
 	writer    *factorLiveWriter
 	bindings  map[string]FactorLiveBinding
-	clients   map[string]*execution.HubClient
+	clients   map[string]*hub.HubClient
 }
 
 // Plan validates the factor part of a command without touching any resource. A backtest plan carries the
@@ -109,7 +109,7 @@ func (factorEngine) PrepareLive(env *LiveEnv) error {
 	}
 	env.decideHub(plan.hub)
 	env.claimAccounts(config.EngineFactor, plan.accounts)
-	st := &factorLiveState{plan: plan, bindings: map[string]FactorLiveBinding{}, clients: map[string]*execution.HubClient{}, writer: &factorLiveWriter{Writer: env.Out}}
+	st := &factorLiveState{plan: plan, bindings: map[string]FactorLiveBinding{}, clients: map[string]*hub.HubClient{}, writer: &factorLiveWriter{Writer: env.Out}}
 	if !plan.hub {
 		if st.factories, err = resolveFactorLiveFactories(env.Spec, plan.accounts, env.Provider); err != nil {
 			return err
@@ -199,12 +199,12 @@ func rejectEmbeddedProvider(spec *config.Spec, account, message string) error {
 }
 
 // newRobotHubClient opens the Hub socket client of the account; the run closes it.
-func newRobotHubClient(env *LiveEnv, account string) (*execution.HubClient, error) {
+func newRobotHubClient(env *LiveEnv, account string) (*hub.HubClient, error) {
 	socket, err := robotHubSocket(env.Spec, account, env.Snapshot.DataDir())
 	if err != nil {
 		return nil, err
 	}
-	client := execution.NewHubClient(socket)
+	client := hub.NewHubClient(socket)
 	env.addClient(client)
 	return client, nil
 }

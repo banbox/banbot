@@ -2,9 +2,11 @@ package runner
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"slices"
+
+	"github.com/banbox/banbot/internal/defs"
+	"github.com/banbox/banbot/stats"
 )
 
 // Params reads the numeric `params:` of one run_policy item with defaults,
@@ -18,11 +20,13 @@ type Params struct {
 	values map[string]float64
 	used   map[string]bool
 	errs   []error
+	schema map[string]defs.Param // declared by reads: name -> type and default
+	order  []string
 }
 
 // Params returns an accessor over this Config's parameters.
 func (c Config) Params() *Params {
-	p := &Params{values: make(map[string]float64, len(c.Manifest.Parameters)), used: map[string]bool{}}
+	p := &Params{values: make(map[string]float64, len(c.Manifest.Parameters)), used: map[string]bool{}, schema: map[string]defs.Param{}}
 	for k, v := range c.Manifest.Parameters {
 		p.values[k] = v
 	}
@@ -31,6 +35,43 @@ func (c Config) Params() *Params {
 
 // Float returns the parameter or def when it is absent.
 func (p *Params) Float(name string, def float64) float64 {
+	return p.read(name, defs.Number, def)
+}
+
+// declare records the type and default of a parameter the first time it is read.
+func (p *Params) declare(name, typ string, def float64) {
+	if _, ok := p.schema[name]; ok {
+		return
+	}
+	if p.schema == nil {
+		p.schema = map[string]defs.Param{}
+	}
+	var dv any = def
+	switch typ {
+	case defs.Integer:
+		dv = int(def)
+	case defs.Boolean:
+		dv = def != 0
+	}
+	p.schema[name] = defs.Param{Name: name, Type: typ, Path: "params." + name, Default: dv}
+	p.order = append(p.order, name)
+}
+
+// Declared returns the schema of everything read so far, in read order: the ParamSchema a definition built from
+// Params exposes (name, type and default of each read, at path params.<name>).
+func (p *Params) Declared() defs.Schema {
+	out := make(defs.Schema, len(p.order))
+	for i, name := range p.order {
+		out[i] = p.schema[name]
+	}
+	return out
+}
+
+// Validate checks the supplied values against a schema (unknown names, bounds, integrality, booleans).
+func (p *Params) Validate(schema defs.Schema) error { return schema.Validate(p.values) }
+
+func (p *Params) read(name, typ string, def float64) float64 {
+	p.declare(name, typ, def)
 	p.used[name] = true
 	v, ok := p.values[name]
 	if !ok {
@@ -45,7 +86,7 @@ func (p *Params) Float(name string, def float64) float64 {
 
 // Int returns an integer parameter; fractional values are an error, not a truncation.
 func (p *Params) Int(name string, def int) int {
-	v := p.Float(name, float64(def))
+	v := p.read(name, defs.Integer, float64(def))
 	if v != math.Trunc(v) {
 		p.errs = append(p.errs, fmt.Errorf("runner: param %q must be an integer, got %v", name, v))
 		return def
@@ -60,7 +101,7 @@ func (p *Params) Bool(name string, def bool) bool {
 	if def {
 		d = 1
 	}
-	switch v := p.Float(name, d); v {
+	switch v := p.read(name, defs.Boolean, d); v {
 	case 0:
 		return false
 	case 1:

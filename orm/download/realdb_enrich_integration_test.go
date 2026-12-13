@@ -166,7 +166,7 @@ func realDBBarEnrichGap(t *testing.T, storage *ormStorage.Storage) {
 		t.Fatalf("one warning per download, got %v", *warnings)
 	}
 	checkStock("1m", 480, false)
-	wantGap := orm.MSRange{Start: start, Stop: stockCal.NextBar(orm.TestMinMS, bars[len(bars)-1].Time)}
+	wantGap := orm.MSRange{Start: start, Stop: stockCal.Bind(orm.TestMinMS).Next(bars[len(bars)-1].Time)}
 	if gaps := gapsOf(stock, "1m", orm.BarEnrichLimit); len(gaps) != 1 || gaps[0] != wantGap {
 		t.Fatalf("1m gap = %+v, want %+v", gaps, wantGap)
 	}

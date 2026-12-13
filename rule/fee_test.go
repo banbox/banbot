@@ -1,8 +1,11 @@
-package rule
+package rule_test
 
 import (
 	"strings"
 	"testing"
+
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 func TestFee(t *testing.T) {
@@ -213,7 +216,7 @@ rules:
 
 func TestFeeComponents(t *testing.T) {
 	r := NewEmptyResolver()
-	if err := r.Load([]byte(feeProfile)); err != nil {
+	if err := profile.Load(r, []byte(feeProfile)); err != nil {
 		t.Fatal(err)
 	}
 	spot, err := r.Resolve("f", &Spec{Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT", Settle: "USDT"})
@@ -288,7 +291,7 @@ func TestFeeErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		r := NewEmptyResolver()
-		if err := r.Load([]byte("name: p\ndefault:\n  fees: " + c.fees)); err != nil {
+		if err := profile.Load(r, []byte("name: p\ndefault:\n  fees: "+c.fees)); err != nil {
 			t.Errorf("%s: Load: %v", c.name, err)
 			continue
 		}

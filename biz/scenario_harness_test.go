@@ -1,5 +1,13 @@
 package biz
 
+// Harness of the back-test scenario tests (scenario_*_test.go).
+//
+// Every scenario runs through the real back-test path: a registered strategy issues EnterReq / ExitReq from
+// its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), SimBroker matches the working
+// orders against the next bar and books every fill, fee and settlement event in the account ledger
+// (AccountLedger over ledger.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
+// are computed by hand from the rule profiles (rule/profile/profiles/*.yml), not read back from the program.
+
 import (
 	"math"
 	"sync"
@@ -8,7 +16,7 @@ import (
 
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/btime"
@@ -17,20 +25,12 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
-
-// Harness of the back-test scenario tests (scenario_*_test.go).
-//
-// Every scenario runs through the real back-test path: a registered strategy issues EnterReq / ExitReq from
-// its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), SimBroker matches the working
-// orders against the next bar and books every fill, fee and settlement event in the account ledger
-// (AccountLedger over execution.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
-// are computed by hand from the rule profiles (rule/profiles/*.yml), not read back from the program.
 
 const (
 	scnVenue = "simvenue"
@@ -218,7 +218,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 
 	clock := btime.NewClockState(true, nil)
 
-	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), scnVenue)
+	symbols := ormCatalog.NewCatalogWithAllocatorForVenue(ormCatalog.NewSIDAllocator(), scnVenue)
 	for id, cal := range setup.Calendars {
 		symbols.Calendars().Set(id, cal)
 	}
@@ -262,7 +262,7 @@ func newScenario(t testing.TB, setup scnSetup) *scnEnv {
 	simMarket := set.AddMarket(&exg.MarketCtx{Label: "sim", Profile: scnProfile(setup), Type: setup.Market, Kinds: setup.Kinds, Accounts: []string{"default"}}, exchange, exchange)
 	if setup.Rules != nil {
 		rawClass, rawOwn := setup.Rules.Raw()
-		class, own, ruleErr := rule.ParseMarketPatches("markets.sim.rules", rawClass, rawOwn)
+		class, own, ruleErr := profile.ParseMarketPatches("markets.sim.rules", rawClass, rawOwn)
 		if ruleErr != nil {
 			t.Fatal(ruleErr)
 		}
@@ -518,5 +518,5 @@ func scnProfile(setup scnSetup) string {
 			return "cn_stock"
 		}
 	}
-	return "" // crypto, forex, bond: the asset class names its profile (catalog.DefaultRuleProfile)
+	return "" // crypto, forex, bond: the asset class names its profile (ormCatalog.DefaultRuleProfile)
 }

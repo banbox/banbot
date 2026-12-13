@@ -23,13 +23,13 @@ func TestBarHolesAndExpectedCountsFollowCalendar(t *testing.T) {
 		return out
 	}
 	// 04-01..03, 04-08, 04-09: five trading days.
-	if got := known.BarCount(TestMinMS, start, end); got != 5*240 {
+	if got := known.Bind(TestMinMS).Count(start, end); got != 5*240 {
 		t.Fatalf("expected 1m bars = %d, want %d", got, 5*240)
 	}
-	if got := known.BarCount(TestHourMS, start, end); got != 5*4 {
+	if got := known.Bind(TestHourMS).Count(start, end); got != 5*4 {
 		t.Fatalf("expected 1h bars = %d, want 20", got)
 	}
-	if got := known.BarCount(TestDayMS, start, end); got != 5 {
+	if got := known.Bind(TestDayMS).Count(start, end); got != 5 {
 		t.Fatalf("expected 1d bars = %d, want 5", got)
 	}
 	if holes := BarHoles(known, times(known, nil), TestMinMS, start, end); len(holes) != 0 {
@@ -67,8 +67,8 @@ func TestBarHolesAndExpectedCountsFollowCalendar(t *testing.T) {
 			{Kind: calendar.KindRegular, Start: 13 * 60, End: 15 * 60},
 		},
 	}, false)
-	if template.HolidaysKnown() || template.BarCount(TestDayMS, start, end) != 7 {
-		t.Fatalf("template calendar: holidays known=%v days=%d", template.HolidaysKnown(), template.BarCount(TestDayMS, start, end))
+	if template.HolidaysKnown() || template.Bind(TestDayMS).Count(start, end) != 7 {
+		t.Fatalf("template calendar: holidays known=%v days=%d", template.HolidaysKnown(), template.Bind(TestDayMS).Count(start, end))
 	}
 	if holes = BarHoles(template, times(known, nil), TestMinMS, start, end); len(holes) != 0 {
 		t.Fatalf("unlisted holidays are holes on a template calendar: %+v", holes)

@@ -9,7 +9,10 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -19,16 +22,16 @@ import (
 // sessions are wrapped by the per-account SDK senders (LegacyExecutionOptions).
 type localExec struct{ fenced bool }
 
-func (e *localExec) binding() biz.ExecBinding               { return biz.LocalExec() }
-func (e *localExec) bridge() *biz.SharedOrderBridgeConfig   { return nil }
-func (e *localExec) borrow() *execution.SharedAccountBorrow { return nil }
-func (e *localExec) owner() *execution.AccountHandle        { return nil }
-func (e *localExec) liveData() bool                         { return false }
-func (e *localExec) holdsAccounts() bool                    { return e.fenced }
-func (e *localExec) stop()                                  {}
+func (e *localExec) binding() biz.ExecBinding             { return biz.LocalExec() }
+func (e *localExec) bridge() *biz.SharedOrderBridgeConfig { return nil }
+func (e *localExec) borrow() *account.SharedAccountBorrow { return nil }
+func (e *localExec) owner() *account.AccountHandle        { return nil }
+func (e *localExec) liveData() bool                       { return false }
+func (e *localExec) holdsAccounts() bool                  { return e.fenced }
+func (e *localExec) stop()                                {}
 
 // LegacyExecutionOptions (the fenced localExec) fences the SDK writes of a production runtime: every trading venue session of the
-// runtime's markets is wrapped (execution.LegacyExchange) and each of its accounts gets one owned sender.
+// runtime's markets is wrapped (venue.LegacyExchange) and each of its accounts gets one owned sender.
 type LegacyExecutionOptions struct {
 	// VenueSessionIdentity is the stable identity of the trading session of a runtime that trades on ONE venue
 	// session. Empty = derived per session as "<venue id>:<env>", which a runtime with several trading venues
@@ -64,7 +67,7 @@ func (o LegacyExecutionOptions) sessionIdentity(venue *exg.Venue, env string, se
 // bindLegacyVenues wraps every trading venue session of the runtime's markets with the senders of the accounts
 // bound to it, and returns the runtime's own view of the markets with the fenced sessions in place of the shared
 // ones. An account trades through the session of its own broker only: its `venue`, or the only trading session.
-func (p *Process) bindLegacyVenues(runtime *Runtime, markets *exg.Markets, options LegacyExecutionOptions) (*exg.Markets, []*execution.LegacyExchange, func(bool), error) {
+func (p *Process) bindLegacyVenues(runtime *Runtime, markets *exg.Markets, options LegacyExecutionOptions) (*exg.Markets, []*venue.LegacyExchange, func(bool), error) {
 	sessions := markets.TradeVenues()
 	if len(sessions) == 0 {
 		for _, market := range markets.List() {
@@ -75,7 +78,7 @@ func (p *Process) bindLegacyVenues(runtime *Runtime, markets *exg.Markets, optio
 		}
 		return nil, nil, nil, errs.NewMsg(errs.CodeNotSupport, "the legacy order sender needs a market with a broker: no market of this runtime can trade")
 	}
-	var wrappers []*execution.LegacyExchange
+	var wrappers []*venue.LegacyExchange
 	var finishers []func(bool)
 	finish := func(success bool) {
 		for _, done := range finishers {
@@ -120,7 +123,7 @@ func (p *Process) bindLegacyVenues(runtime *Runtime, markets *exg.Markets, optio
 }
 
 type legacySenderBinding struct {
-	sender      *execution.LegacySender
+	sender      *venue.LegacySender
 	exchange    banexg.BanExchange
 	options     LegacyExecutionOptions
 	domains     []string
@@ -129,13 +132,13 @@ type legacySenderBinding struct {
 }
 
 // bindLegacyExchange fences one venue session for every trading account of the runtime.
-func (p *Process) bindLegacyExchange(runtime *Runtime, exchange banexg.BanExchange, options LegacyExecutionOptions) (*execution.LegacyExchange, func(bool), error) {
+func (p *Process) bindLegacyExchange(runtime *Runtime, exchange banexg.BanExchange, options LegacyExecutionOptions) (*venue.LegacyExchange, func(bool), error) {
 	return p.bindLegacyAccounts(runtime, exchange, options, nil)
 }
 
 // bindLegacyAccounts fences one venue session for the named accounts of the runtime (nil = every trading
 // account).
-func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchange, options LegacyExecutionOptions, only map[string]bool) (*execution.LegacyExchange, func(bool), error) {
+func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchange, options LegacyExecutionOptions, only map[string]bool) (*venue.LegacyExchange, func(bool), error) {
 	if options.VenueSessionIdentity == "" {
 		return nil, nil, errors.New("runtime: legacy sender requires stable session identity and absolute shared lease directory")
 	}
@@ -173,7 +176,7 @@ func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchan
 	}
 	p.sharedAccountMu.Lock()
 	defer p.sharedAccountMu.Unlock()
-	senders := make(map[string]*execution.LegacySender)
+	senders := make(map[string]*venue.LegacySender)
 	var borrowed []string
 	finishLocked := func(success bool) {
 		for _, identity := range borrowed {
@@ -186,7 +189,7 @@ func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchan
 			}
 		}
 	}
-	rollback := func(err error) (*execution.LegacyExchange, func(bool), error) {
+	rollback := func(err error) (*venue.LegacyExchange, func(bool), error) {
 		finishLocked(false)
 		return nil, nil, err
 	}
@@ -194,13 +197,13 @@ func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchan
 		if config == nil || config.NoTrade || only != nil && !only[account] {
 			continue
 		}
-		key := execution.AccountKey{VenueSessionIdentity: options.VenueSessionIdentity, Account: account, SettlementDomain: settlements[0]}
+		key := ledger.AccountKey{VenueSessionIdentity: options.VenueSessionIdentity, Account: account, SettlementDomain: settlements[0]}
 		if err := key.Validate(); err != nil {
 			return rollback(err)
 		}
-		identity := execution.SenderIdentity(key)
+		identity := store.SenderIdentity(key)
 		for sharedKey := range p.sharedAccounts {
-			if execution.SenderIdentity(sharedKey) == identity {
+			if store.SenderIdentity(sharedKey) == identity {
 				return rollback(fmt.Errorf("runtime: physical account already owns shared execution"))
 			}
 		}
@@ -217,7 +220,7 @@ func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchan
 		if err != nil {
 			return rollback(err)
 		}
-		sender, err := execution.NewLegacySender(keeper, settlements, options.SenderLeaseDir)
+		sender, err := venue.NewLegacySender(keeper, settlements, options.SenderLeaseDir)
 		if err != nil {
 			keeper.Release()
 			return rollback(fmt.Errorf("runtime: physical account sender lease unavailable: %w", err))
@@ -234,7 +237,7 @@ func (p *Process) bindLegacyAccounts(runtime *Runtime, exchange banexg.BanExchan
 	if only != nil && senders[defaultAccount] == nil {
 		defaultAccount = ""
 	}
-	wrapped, err := execution.NewLegacyExchange(runtime.Core.Context(), exchange, defaultAccount, senders)
+	wrapped, err := venue.NewLegacyExchange(runtime.Core.Context(), exchange, defaultAccount, senders)
 	if err != nil {
 		return rollback(err)
 	}

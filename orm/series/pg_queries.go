@@ -215,8 +215,8 @@ func (q Store) refreshAggPg(fam *orm.BarFamily, item *orm.KlineAgg, sid int32, a
 	}
 	// SQL bucketing is the fixed-length epoch grid: only round-the-clock instruments come here (refreshAgg sends
 	// session calendars to refreshAggSessionPg).
-	alignedStart := calendar.FullDay.Align(tfMSecs, aggStart)
-	alignedEnd := calendar.FullDay.Align(tfMSecs, endMS)
+	alignedStart := calendar.FullDay.Bind(tfMSecs).Align(aggStart)
+	alignedEnd := calendar.FullDay.Bind(tfMSecs).Align(endMS)
 	if alignedStart >= alignedEnd {
 		return 0, 0, nil
 	}
@@ -321,7 +321,7 @@ WHERE sid = $1 AND timeframe = $2 AND start_ms >= $3`,
 
 func (q Store) setUnfinishPg(sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
 	// The cache entry expires at the next wall-clock minute: unrelated to any market's sessions.
-	expireMS := calendar.FullDay.Align(60000, options.Now()) + 60000
+	expireMS := calendar.FullDay.Bind(60000).Align(options.Now()) + 60000
 	ctx := context.Background()
 	_, err := q.DB.Exec(ctx, `INSERT INTO kline_un (sid, timeframe, start_ms, stop_ms, expire_ms,
 open, high, low, close, volume, quote, buy_volume, trade_num)

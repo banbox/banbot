@@ -14,8 +14,10 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
@@ -32,7 +34,7 @@ import (
 type mixedConsumer struct {
 	task    *runtimepkg.Runtime
 	trader  biz.Trader
-	quotes  map[string]execution.VisibleQuote
+	quotes  map[string]ledger.VisibleQuote
 	base    runner.Config
 	account string
 }
@@ -53,7 +55,7 @@ type sharedReplay struct {
 	accountNames  []string
 	consumers     []mixedConsumer
 	subscriptions []*orm.Subscription
-	tsUnits       map[int32]execution.Instrument
+	tsUnits       map[int32]ledger.Instrument
 	tsSymbols     map[int32]*orm.Instrument
 	// closers run in reverse registration order, like the defers they replace
 	closers []func() error
@@ -65,7 +67,7 @@ type mixedAccountAssembly struct {
 	owner   replayAccount
 	cfg     *config.Config
 	base    runner.Config
-	quotes  map[string]execution.VisibleQuote
+	quotes  map[string]ledger.VisibleQuote
 	bridge  *biz.SharedOrderBridgeConfig
 	pairs   []string
 }
@@ -112,7 +114,7 @@ func replayMixedEngines(ctx context.Context, spec *config.Spec, snapshot *config
 		return nil, err
 	}
 	rp := &sharedReplay{ctx: ctx, guests: guests, spec: spec, snapshot: snapshot, markets: markets, u: spec.View(), p: runtimepkg.NewProcess(), exchange: exchange, configs: configs,
-		accounts: map[string]replayAccount{}, tsUnits: map[int32]execution.Instrument{}, tsSymbols: map[int32]*orm.Instrument{}}
+		accounts: map[string]replayAccount{}, tsUnits: map[int32]ledger.Instrument{}, tsSymbols: map[int32]*orm.Instrument{}}
 	p := rp.p
 	rp.closers = append(rp.closers, func() error { p.Close(); return p.CloseError() })
 	defer rp.closeAll(&resultErr)
@@ -138,7 +140,7 @@ func (rp *sharedReplay) assemble() error {
 			rp.p.SetScriptHost(scripts.host)
 		}
 	}
-	sinks, cleanup, err := runner.NewPaperSinksWithAccounts(rp.ctx, rp.configs, func(key execution.AccountKey, opts execution.SharedExecutionOptions) (*execution.SharedAccountBorrow, error) {
+	sinks, cleanup, err := runner.NewPaperSinksWithAccounts(rp.ctx, rp.configs, func(key ledger.AccountKey, opts account.SharedExecutionOptions) (*account.SharedAccountBorrow, error) {
 		rp.accounts[key.Account] = replayAccount{key: key, opts: opts}
 		return rp.p.BorrowAccount(key, opts)
 	})
@@ -175,7 +177,7 @@ func (rp *sharedReplay) openTSOnlyAccounts() error {
 		if err != nil {
 			return err
 		}
-		paperSink, close, err := runner.NewPaperSinkWithAccount(rp.ctx, base, func(key execution.AccountKey, opts execution.SharedExecutionOptions) (*execution.SharedAccountBorrow, error) {
+		paperSink, close, err := runner.NewPaperSinkWithAccount(rp.ctx, base, func(key ledger.AccountKey, opts accountpkg.SharedExecutionOptions) (*accountpkg.SharedAccountBorrow, error) {
 			rp.accounts[account] = replayAccount{key: key, opts: opts, base: base, seededStrategy: base.StrategyID}
 			return rp.p.BorrowAccount(key, opts)
 		})
@@ -241,10 +243,10 @@ func (rp *sharedReplay) newAccountAssembly(account string) *mixedAccountAssembly
 	}
 	owner.base = base
 	rp.accounts[account] = owner
-	quotes := map[string]execution.VisibleQuote{}
-	risk := execution.PortfolioRisk{MarginRate: base.Execution.MarginRate, MaxAccountMargin: base.Execution.MaxAccountMargin, MaxVirtualGross: base.Execution.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{}}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]execution.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, Risk: risk, IntentTTLMS: base.ExpiryMS,
-		Quote: func(id string, _ int64) (execution.VisibleQuote, error) {
+	quotes := map[string]ledger.VisibleQuote{}
+	risk := ledger.PortfolioRisk{MarginRate: base.Execution.MarginRate, MaxAccountMargin: base.Execution.MaxAccountMargin, MaxVirtualGross: base.Execution.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{}}
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{}, Strategies: map[string]biz.SharedStrategyBinding{}, Risk: risk, IntentTTLMS: base.ExpiryMS,
+		Quote: func(id string, _ int64) (ledger.VisibleQuote, error) {
 			q, ok := quotes[id]
 			if !ok {
 				return q, fmt.Errorf("mixed replay: no visible quote for %s", id)
@@ -291,14 +293,14 @@ func (rp *sharedReplay) bindTSPolicies(ac *mixedAccountAssembly) error {
 		if stake.IsZero() && cfg.StakeAmount > 0 {
 			stake = dnum.NewFromFloat(cfg.StakeAmount).Div(nav)
 		}
-		bridge.Strategies[policy.ID()] = biz.SharedStrategyBinding{ID: execution.StrategyID(id), StakeNAVFraction: stake, MaxNotional: base.Execution.StrategyGrossLimit}
-		bridge.Risk.StrategyGrossLimits[execution.StrategyID(id)] = base.Execution.StrategyGrossLimit
+		bridge.Strategies[policy.ID()] = biz.SharedStrategyBinding{ID: ledger.StrategyID(id), StakeNAVFraction: stake, MaxNotional: base.Execution.StrategyGrossLimit}
+		bridge.Risk.StrategyGrossLimits[ledger.StrategyID(id)] = base.Execution.StrategyGrossLimit
 		borrow, err := rp.p.BorrowAccount(owner.key, owner.opts)
 		if err != nil {
 			return err
 		}
 		if id != owner.seededStrategy {
-			err = borrow.CashEvent(execution.CashEvent{ID: "paper-ts-allocation:" + id, Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: nav.Neg()}, {Strategy: execution.StrategyID(id), Amount: nav}}})
+			err = borrow.CashEvent(ledger.CashEvent{ID: "paper-ts-allocation:" + id, Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: nav.Neg()}, {Strategy: ledger.StrategyID(id), Amount: nav}}})
 		}
 		borrow.Release()
 		if err != nil {
@@ -585,7 +587,7 @@ func (rp *sharedReplay) observeQuotes(ctx context.Context, consumer mixedConsume
 			if b.Validity == factor.Valid && a.Validity == factor.Valid && b.Value > 0 && a.Value >= b.Value {
 				bid, ask = b.Value, a.Value
 			}
-			consumer.quotes[symbol.Symbol] = execution.VisibleQuote{Bid: dnum.NewFromFloat(bid), Ask: dnum.NewFromFloat(ask), AtMS: row.EventTime, ReceivedMS: batch.AtMS, ValidUntilMS: batch.AtMS + consumer.base.DecisionInterval + consumer.base.ExpiryMS, Bar: row.EventTime / consumer.base.DecisionInterval}
+			consumer.quotes[symbol.Symbol] = ledger.VisibleQuote{Bid: dnum.NewFromFloat(bid), Ask: dnum.NewFromFloat(ask), AtMS: row.EventTime, ReceivedMS: batch.AtMS, ValidUntilMS: batch.AtMS + consumer.base.DecisionInterval + consumer.base.ExpiryMS, Bar: row.EventTime / consumer.base.DecisionInterval}
 			if sink := rp.accounts[consumer.account].paperSink; sink != nil {
 				if err := sink.ObserveQuote(ctx, row.Series.Sid, backtest.Quote{Price: price.Value, Bid: bid, Ask: ask, AtMS: row.EventTime, AvailableAt: batch.AtMS}, batch.AtMS); err != nil {
 					return err

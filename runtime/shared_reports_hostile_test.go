@@ -3,24 +3,26 @@ package runtime
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/strat"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/core"
+	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/strat"
 )
 
 // This hostile source owns an inert channel, not an external goroutine. Close
 // proves the core barrier; real adapters must additionally join their transport.
 type neverClosingReportAdapter struct {
 	*partialRuntimeAdapter
-	reports chan execution.BanexgStreamReport
+	reports chan accountpkg.BanexgStreamReport
 	closed  atomic.Int32
 }
 
-func (a *neverClosingReportAdapter) Reports(context.Context) (<-chan execution.BanexgStreamReport, error) {
+func (a *neverClosingReportAdapter) Reports(context.Context) (<-chan accountpkg.BanexgStreamReport, error) {
 	return a.reports, nil
 }
 func (a *neverClosingReportAdapter) Close() error { a.closed.Add(1); return nil }
@@ -37,8 +39,8 @@ func TestSharedPrivateNeverClosingSourceHasBoundedCloseAndRecoveryMarker(t *test
 
 func testSharedPrivateNeverClosingSource(t *testing.T, processClose bool) {
 	var adapter *neverClosingReportAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) execution.ExecutionAdapter {
-		adapter = &neverClosingReportAdapter{partialRuntimeAdapter: &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}, reports: make(chan execution.BanexgStreamReport, 1)}
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+		adapter = &neverClosingReportAdapter{partialRuntimeAdapter: &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}, reports: make(chan accountpkg.BanexgStreamReport, 1)}
 		return adapter
 	})
 	f.entry(t, &strat.EnterReq{Tag: "partial", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 100})
@@ -64,7 +66,7 @@ func testSharedPrivateNeverClosingSource(t *testing.T, processClose bool) {
 	}()
 	// A cancellation-time recovery hint never releases the durable uncertain
 	// remainder without an accepted authoritative cumulative query.
-	adapter.reports <- execution.BanexgStreamReport{OrderID: orderID}
+	adapter.reports <- accountpkg.BanexgStreamReport{OrderID: orderID}
 	select {
 	case err := <-result:
 		if !errors.Is(err, context.DeadlineExceeded) {

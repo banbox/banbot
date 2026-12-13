@@ -3,16 +3,17 @@ package runner
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/backtest"
-	"github.com/banbox/banbot/factor/research"
-	"github.com/banbox/banbot/orm"
 	"math"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/factor/backtest"
+	"github.com/banbox/banbot/factor/research"
+	"github.com/banbox/banbot/orm"
 )
 
 type capture struct {
@@ -137,9 +138,9 @@ func TestRejectAbsentSinkFundingAndBounds(t *testing.T) {
 func paperConfig(t *testing.T, c Config) Config {
 	t.Helper()
 	dir := t.TempDir()
-	c.Execution = ExecutionConfig{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: map[int32]execution.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}
+	c.Execution = ExecutionConfig{StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: filepath.Join(dir, "lease"), Instruments: map[int32]ledger.Instrument{}, MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(100000), MaxVirtualGross: dnum.NewFromInt(100000), StrategyGrossLimit: dnum.NewFromInt(20000)}
 	for _, sid := range c.Snapshot.Universe.Investable {
-		c.Execution.Instruments[sid] = execution.Instrument{ID: c.Snapshot.SIDMap[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
+		c.Execution.Instruments[sid] = ledger.Instrument{ID: c.Snapshot.SIDMap[sid], Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.RequireFromString("0.01"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.RequireFromString("0.01"), MoneyScale: 8}
 	}
 	return c
 }
@@ -302,8 +303,8 @@ func TestAccountSinkPreservesUntouchedUnfilledTargets(t *testing.T) {
 	}
 	defer done()
 	ctx := context.Background()
-	other := execution.StrategyID("other")
-	if err = sink.Account.CashEvent(execution.CashEvent{ID: "other-capital", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: execution.StrategyID(c.StrategyID), Amount: dnum.NewFromInt(-2000)}, {Strategy: other, Amount: dnum.NewFromInt(2000)}}}); err != nil {
+	other := ledger.StrategyID("other")
+	if err = sink.Account.CashEvent(ledger.CashEvent{ID: "other-capital", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Strategy: ledger.StrategyID(c.StrategyID), Amount: dnum.NewFromInt(-2000)}, {Strategy: other, Amount: dnum.NewFromInt(2000)}}}); err != nil {
 		t.Fatal(err)
 	}
 	sink.Risk.StrategyGrossLimits[other] = dnum.NewFromInt(20000)
@@ -317,7 +318,7 @@ func TestAccountSinkPreservesUntouchedUnfilledTargets(t *testing.T) {
 	}
 	risk := sink.Risk
 	risk.Marks = map[string]dnum.Dec{c.Execution.Instruments[1].ID: dnum.NewFromInt(100), c.Execution.Instruments[2].ID: dnum.NewFromInt(100)}
-	request := execution.CombinedRebalance{PlanID: "pending-instrument-2", Sequence: 1, DecisionMS: 11, ExpiresMS: 100, Risk: risk, Requests: []execution.InstrumentRebalance{{Instrument: c.Execution.Instruments[2], Quote: execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: 11, ReceivedMS: 11, ValidUntilMS: 100, Bar: 11}, Targets: []execution.ExecutableTarget{{Strategy: execution.StrategyID(c.StrategyID), Lot: "factor:2", SignedSteps: 100}, {Strategy: other, Lot: "other:2", SignedSteps: 200}}}}}
+	request := ledger.CombinedRebalance{PlanID: "pending-instrument-2", Sequence: 1, DecisionMS: 11, ExpiresMS: 100, Risk: risk, Requests: []ledger.InstrumentRebalance{{Instrument: c.Execution.Instruments[2], Quote: ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: 11, ReceivedMS: 11, ValidUntilMS: 100, Bar: 11}, Targets: []ledger.ExecutableTarget{{Strategy: ledger.StrategyID(c.StrategyID), Lot: "factor:2", SignedSteps: 100}, {Strategy: other, Lot: "other:2", SignedSteps: 200}}}}}
 	prepared, err := sink.Account.PrepareRebalance(request)
 	if err != nil {
 		t.Fatal(err)
@@ -336,13 +337,13 @@ func TestAccountSinkPreservesUntouchedUnfilledTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[execution.StrategyID]int64{}
+	seen := map[ledger.StrategyID]int64{}
 	for _, target := range latest.Targets {
 		if target.Instrument == c.Execution.Instruments[2].ID {
 			seen[target.Strategy] = target.SignedSteps
 		}
 	}
-	if seen[execution.StrategyID(c.StrategyID)] != 100 || seen[other] != 200 || latest.Sequence <= prepared.Plan.Sequence {
+	if seen[ledger.StrategyID(c.StrategyID)] != 100 || seen[other] != 200 || latest.Sequence <= prepared.Plan.Sequence {
 		t.Fatalf("untouched source targets or shared sequence lost: %+v", latest)
 	}
 	if len(latest.CarriedIntents) < 2 {

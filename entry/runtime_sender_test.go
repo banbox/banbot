@@ -11,8 +11,11 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
@@ -69,8 +72,8 @@ func senderEntryVenue(t *testing.T, rt *runtime.Runtime) banexg.BanExchange {
 	}
 	return exchange
 }
-func senderEntryKey() execution.AccountKey {
-	return execution.AccountKey{VenueSessionIdentity: "senderentry:" + core.RunEnvProd, Account: "trade", SettlementDomain: "USDT"}
+func senderEntryKey() ledger.AccountKey {
+	return ledger.AccountKey{VenueSessionIdentity: "senderentry:" + core.RunEnvProd, Account: "trade", SettlementDomain: "USDT"}
 }
 
 func TestEntryProductionConstructorFencesPhysicalSender(t *testing.T) {
@@ -83,7 +86,7 @@ func TestEntryProductionConstructorFencesPhysicalSender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !execution.IsLegacyExchange(senderEntryVenue(t, rt)) || rt.BizDeps().Markets != rt.Markets {
+			if !venue.IsLegacyExchange(senderEntryVenue(t, rt)) || rt.BizDeps().Markets != rt.Markets {
 				t.Fatal("entry passed an unfenced exchange")
 			}
 			if _, err := senderEntryVenue(t, rt).CreateOrder("BTC", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: "observe"}); err == nil {
@@ -91,7 +94,7 @@ func TestEntryProductionConstructorFencesPhysicalSender(t *testing.T) {
 			}
 			key := senderEntryKey()
 			key.SettlementDomain = "USD"
-			if store, err := execution.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "other.db"), key, filepath.Join(dir, "execution", "leases")); err == nil {
+			if store, err := store.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "other.db"), key, filepath.Join(dir, "execution", "leases")); err == nil {
 				store.Close()
 				t.Fatal("shared sender bypassed actual entry lease")
 			}
@@ -107,12 +110,12 @@ func TestEntryProductionConstructorFencesPhysicalSender(t *testing.T) {
 			if raw.closed.Load() != 0 {
 				t.Fatal("runtime closed process SDK")
 			}
-			if store, err := execution.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "retained.db"), key, filepath.Join(dir, "execution", "leases")); err == nil {
+			if store, err := store.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "retained.db"), key, filepath.Join(dir, "execution", "leases")); err == nil {
 				store.Close()
 				t.Fatal("borrower close released process sender")
 			}
 			session.process.Close()
-			store, openErr := execution.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "joined.db"), key, filepath.Join(dir, "execution", "leases"))
+			store, openErr := store.OpenStoreWithLeaseDir(filepath.Join(t.TempDir(), "joined.db"), key, filepath.Join(dir, "execution", "leases"))
 			if openErr != nil {
 				t.Fatal("process did not release joined sender", openErr)
 			}
@@ -126,7 +129,7 @@ func TestEntrySenderLeaseChild(t *testing.T) {
 	}
 	key := senderEntryKey()
 	key.SettlementDomain = "USD"
-	if store, err := execution.OpenStoreWithLeaseDir(os.Getenv("BAN_ENTRY_LEASE_DB"), key, os.Getenv("BAN_ENTRY_LEASE_DIR")); err == nil {
+	if store, err := store.OpenStoreWithLeaseDir(os.Getenv("BAN_ENTRY_LEASE_DB"), key, os.Getenv("BAN_ENTRY_LEASE_DIR")); err == nil {
 		store.Close()
 		t.Fatal("another process bypassed physical account lease")
 	}
@@ -135,11 +138,11 @@ func TestEntrySenderLeaseChild(t *testing.T) {
 func TestEntryProductionConstructorRejectsExistingSharedSender(t *testing.T) {
 	dir := t.TempDir()
 	session, snapshot := senderEntryFixture(t, dir, core.RunEnvProd, &senderEntryExchange{})
-	paper, err := execution.NewPaperAdapter(dnum.NewFromInt(100), dnum.NewFromInt(0), dnum.NewFromInt(0))
+	paper, err := venue.NewPaperAdapter(dnum.NewFromInt(100), dnum.NewFromInt(0), dnum.NewFromInt(0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = session.process.BorrowAccount(senderEntryKey(), execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "shared.db"), SenderLeaseDir: filepath.Join(dir, "execution", "leases"), Adapter: paper, AuthoritativeSnapshot: true})
+	_, err = session.process.BorrowAccount(senderEntryKey(), account.SharedExecutionOptions{StorePath: filepath.Join(dir, "shared.db"), SenderLeaseDir: filepath.Join(dir, "execution", "leases"), Adapter: paper, AuthoritativeSnapshot: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +199,7 @@ func TestEntryHistoricalDataAndDryRunDoNotLeaseSender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if execution.IsLegacyExchange(senderEntryVenue(t, rt)) {
+			if venue.IsLegacyExchange(senderEntryVenue(t, rt)) {
 				t.Fatal("nonproduction sender fenced")
 			}
 			if _, err := os.Stat(filepath.Join(dir, "execution", "leases")); !os.IsNotExist(err) {

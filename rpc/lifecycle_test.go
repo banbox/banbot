@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/internal/registry"
+
 	"github.com/go-telegram/bot"
 )
 
@@ -16,15 +18,9 @@ func newLifecycleWebHook() *WebHook {
 }
 
 func TestPrepareRequestConcurrentCacheMiss(t *testing.T) {
-	clientMutex.Lock()
 	previousClients := clientMap
-	clientMap = make(map[string]*http.Client)
-	clientMutex.Unlock()
-	t.Cleanup(func() {
-		clientMutex.Lock()
-		clientMap = previousClients
-		clientMutex.Unlock()
-	})
+	clientMap = registry.New[string, *http.Client]("rpc.webhook-client")
+	t.Cleanup(func() { clientMap = previousClients })
 
 	const requests = 64
 	start := make(chan struct{})
@@ -51,9 +47,7 @@ func TestPrepareRequestConcurrentCacheMiss(t *testing.T) {
 		}
 	}
 
-	clientMutex.RLock()
-	count := len(clientMap)
-	clientMutex.RUnlock()
+	count := clientMap.Len()
 	if count != 1 {
 		t.Fatalf("expected one cached client, got %d", count)
 	}

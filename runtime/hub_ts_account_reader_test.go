@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 )
@@ -124,7 +124,7 @@ func TestHubTSAccountMetricsHungHubBounded(t *testing.T) {
 			c.Close()
 		}
 	})
-	hung := execution.NewHubClient(sock)
+	hung := hub.NewHubClient(sock)
 	t.Cleanup(func() { hung.Close() })
 	bridge := &biz.HubOrderBridgeConfig{Client: hung, Account: f.owner.key, Bridge: *f.owner.bridge, WriterID: "hung", StatePath: filepath.Join(dir, "r.json"), SyncSend: true}
 	rt2, err := f.owner.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: bridge})

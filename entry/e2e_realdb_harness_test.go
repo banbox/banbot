@@ -247,7 +247,7 @@ func (e *e2eEnv) SessionBars(ins *orm.Instrument, tf string, fromMS, toMS int64,
 	cal := ins.Calendar()
 	tfMS := int64(tfSecs(tf)) * 1000
 	var bars []e2eBar
-	for ms := cal.FirstBar(tfMS, fromMS); ms < toMS; ms = cal.NextBar(tfMS, ms) {
+	for ms := cal.Bind(tfMS).First(fromMS); ms < toMS; ms = cal.Bind(tfMS).Next(ms) {
 		o, h, l, c := price(ms)
 		bars = append(bars, e2eBar{MS: ms, O: o, H: h, L: l, C: c})
 	}
@@ -278,7 +278,7 @@ func (e *e2eEnv) InsertBars(ins *orm.Instrument, tf string, bars []e2eBar) {
 		}
 		kl := &banexg.Kline{Time: b.MS, Open: b.O, High: b.H, Low: b.L, Close: b.C, Volume: vol, Quote: b.C * vol}
 		row := orm.NewDataSeriesFromKline(ins, tf, kl, nil, false, true)
-		row.EndMS = ins.Calendar().BarEnd(tfMS, b.MS)
+		row.EndMS = ins.Calendar().Bind(tfMS).BarEnd(b.MS)
 		for k, v := range b.Extra {
 			row.Values[k] = v
 		}

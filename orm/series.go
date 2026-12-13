@@ -474,7 +474,7 @@ func NewDataSeriesFromKline(exs *Instrument, tf string, bar *banexg.Kline, adj *
 		Source:    SeriesSourceKline,
 		Sid:       sid,
 		TimeMS:    bar.Time,
-		EndMS:     cal.BarEnd(int64(utils2.TFToSecs(tf))*1000, bar.Time),
+		EndMS:     cal.Bind(int64(utils2.TFToSecs(tf)) * 1000).BarEnd(bar.Time),
 		TimeFrame: tf,
 		Closed:    closed,
 		IsWarmUp:  isWarmUp,
@@ -666,11 +666,12 @@ func ResampleSeriesRecords(info *SeriesInfo, exs *Instrument, rows []*DataRecord
 		bucket = nil
 		return nil
 	}
+	toGrid := cal.Bind(toTFMS)
 	for _, row := range rows {
 		if row == nil {
 			continue
 		}
-		timeAlign, timeEnd := cal.Slot(toTFMS, shiftMS, row.TimeMS)
+		timeAlign, timeEnd := toGrid.Slot(shiftMS, row.TimeMS)
 		if len(bucket) > 0 && timeAlign != bucketTime {
 			if err := flush(); err != nil {
 				return nil, err
@@ -751,7 +752,7 @@ func ResampleDataSeriesWithSymbolState(state SymbolSource, exs *Instrument, tf s
 	}
 	lastFinished := false
 	if fromTFMS > 0 && len(result) > 0 {
-		lastFinished = cal.SlotDone(toTFMS, fromTFMS, shiftMS, rows[len(rows)-1].TimeMS, result[len(result)-1].TimeMS)
+		lastFinished = cal.Bind(toTFMS).SlotDone(cal.Bind(fromTFMS), shiftMS, rows[len(rows)-1].TimeMS, result[len(result)-1].TimeMS)
 	}
 	for i, row := range result {
 		if i < len(result)-1 || lastFinished {
@@ -815,6 +816,7 @@ func resampleSeriesWithSources(info *SeriesInfo, exs *Instrument, rows []*DataSe
 		bucketSources = nil
 		return nil
 	}
+	toGrid := cal.Bind(toTFMS)
 	for _, row := range rows {
 		if row == nil {
 			return nil, nil, fmt.Errorf("series event is nil")
@@ -823,7 +825,7 @@ func resampleSeriesWithSources(info *SeriesInfo, exs *Instrument, rows []*DataSe
 		if record == nil {
 			continue
 		}
-		timeAlign, timeEnd := cal.Slot(toTFMS, shiftMS, row.TimeMS)
+		timeAlign, timeEnd := toGrid.Slot(shiftMS, row.TimeMS)
 		if len(bucket) > 0 && timeAlign != bucketTime {
 			if err := flush(); err != nil {
 				return nil, nil, err

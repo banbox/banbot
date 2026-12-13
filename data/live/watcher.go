@@ -471,7 +471,7 @@ func (w *SeriesWatcher) watchGroup(exgName, marketType, jobType string, jobs []W
 		if j.Since > 0 {
 			// 尽早启动延迟监听，避免spider始终未发送k线
 			tfMSecs := int64(tfSecs * 1000)
-			alignBarMs := exs.Calendar().Align(tfMSecs, w.nowMS())
+			alignBarMs := exs.Calendar().Bind(tfMSecs).Align(w.nowMS())
 			w.setPairMS(exs.ID, alignBarMs, tfMSecs)
 		}
 	}
@@ -605,7 +605,7 @@ func (w *SeriesWatcher) onSpiderSeries(raw *banio.IOMsgRaw) {
 	lastRowMS := series.Rows[len(series.Rows)-1].TimeMS
 	tfMSecs := int64(series.TFSecs * 1000)
 	// The label of the next bar the instrument's calendar expects (the next open across a break or a close).
-	nextBarMS := job.Ins.Calendar().NextBar(tfMSecs, lastRowMS)
+	nextBarMS := job.Ins.Calendar().Bind(tfMSecs).Next(lastRowMS)
 	w.setPairMS(sid, nextBarMS, tfMSecs)
 	var msg = &spider.SeriesMsg{
 		NotifySeries: series,

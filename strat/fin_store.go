@@ -321,7 +321,7 @@ func loadStateFundamentals(ctx context.Context, state *State, jobs []*StratJob, 
 		if job.Ins != nil {
 			cal = job.Ins.Calendar()
 		}
-		fromMS = min(fromMS, cal.BarsBack(int64(secs)*1000, startMS, job.Strat.WarmupNum))
+		fromMS = min(fromMS, cal.Bind(int64(secs)*1000).Back(startMS, job.Strat.WarmupNum))
 	}
 	return state.LoadFundamentals(ctx, jobs, fromMS, toMS)
 }

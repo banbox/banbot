@@ -252,14 +252,14 @@ default:
     - {name: commission, rate: 0, min: 0}
 ```
 
-Loading it:
+Loading it (`profile` is `github.com/banbox/banbot/rule/profile`, the only package that decodes YAML):
 
 ```go
-resolver, err := rule.NewResolver() // a resolver of its own holding every embedded profile
+resolver, err := profile.NewResolver() // a resolver of its own holding every embedded profile
 if err != nil {
 	return err
 }
-if err = resolver.Load(overlayYAML); err != nil { // overlay by name, or derive with extends
+if err = profile.Load(resolver, overlayYAML); err != nil { // overlay by name, or derive with extends
 	return err
 }
 catalog.SetRuleProfiles(resolver, nil) // catalog is the runtime's *catalog.Catalog
@@ -267,7 +267,7 @@ catalog.SetRuleProfiles(resolver, nil) // catalog is the runtime's *catalog.Cata
 
 Notes:
 
-- Build the resolver with `rule.NewResolver()`; `catalog.EmbeddedRuleResolver()` is shared by the whole process and must never be loaded into.
+- Build the resolver with `profile.NewResolver()`; `catalog.EmbeddedRuleResolver()` is shared by the whole process and must never be loaded into.
 - The second argument of `SetRuleProfiles` chooses the profile of an instrument; `nil` keeps "the `profile` of the instrument's market". Because the configuration accepts embedded profile names only, a profile derived with `extends` can only be used through a selection function you pass yourself; an overlay by name has no such restriction.
 - This only affects the paths that resolve rules through the instrument catalog.
 

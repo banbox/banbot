@@ -3,7 +3,9 @@ package research
 import (
 	"encoding/json"
 	"errors"
+
 	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/internal/defs"
 	"github.com/banbox/banbot/stats"
 )
 
@@ -184,6 +186,55 @@ func (d PortfolioDefinition) ResolvePolicy() (PortfolioDefinition, error) {
 		d.Holding = &c.Holding
 		d.Transition = &c.Transition
 		d.Allocation = &c.Allocation
+	}
+	return d, nil
+}
+
+// PortfolioPolicyBuild turns a PortfolioDefinition into the policy configuration the portfolio engine runs.
+type PortfolioPolicyBuild func(PortfolioDefinition) (factor.PortfolioPolicyConfig, error)
+
+// PortfolioPolicyDefinition is the shared Definition of a portfolio: its numeric knobs as a ParamSchema (which
+// drive validation and scans) and Build, the PortfolioDefinition -> policy config mapping. The schema covers the
+// flat knobs; nested Selection/Holding/Transition/Allocation blocks stay structured fields.
+func PortfolioPolicyDefinition() defs.Definition[PortfolioPolicyBuild] {
+	zero, one := 0.0, 1.0
+	return defs.Definition[PortfolioPolicyBuild]{
+		Name: "portfolio-policy", Version: "1",
+		Schema: defs.Schema{
+			{Name: "k", Type: defs.Integer, Path: "K", Default: 0, Minimum: &zero, Description: "Positions per side."},
+			{Name: "long_notional", Type: defs.Number, Path: "LongNotional", Default: 0.0, Minimum: &zero, Description: "Long book notional."},
+			{Name: "short_notional", Type: defs.Number, Path: "ShortNotional", Default: 0.0, Minimum: &zero, Description: "Short book notional."},
+			{Name: "asset_cap", Type: defs.Number, Path: "AssetCap", Default: 0.0, Minimum: &zero, Description: "Per-asset weight cap; 0 disables."},
+			{Name: "drift_threshold", Type: defs.Number, Path: "DriftThreshold", Default: 0.0, Minimum: &zero, Maximum: &one, Description: "Rebalance drift threshold in [0,1)."},
+		},
+		Build: func(d PortfolioDefinition) (factor.PortfolioPolicyConfig, error) { return d.PolicyConfig() },
+	}
+}
+
+// WithParams returns a copy of the definition with the named knobs of PortfolioPolicyDefinition's schema
+// replaced. Unknown names, out-of-range or non-integer values are rejected by the schema.
+func (d PortfolioDefinition) WithParams(values map[string]float64) (PortfolioDefinition, error) {
+	schema := PortfolioPolicyDefinition().Schema
+	if err := schema.Validate(values); err != nil {
+		return d, err
+	}
+	d = ClonePortfolioDefinition(d)
+	for name, v := range values {
+		switch name {
+		case "k":
+			d.K = int(v)
+		case "long_notional":
+			d.LongNotional = v
+		case "short_notional":
+			d.ShortNotional = v
+		case "asset_cap":
+			d.AssetCap = v
+		case "drift_threshold":
+			if v >= 1 {
+				return d, errors.New("research: portfolio drift_threshold must be in [0,1)")
+			}
+			d.DriftThreshold = v
+		}
 	}
 	return d, nil
 }

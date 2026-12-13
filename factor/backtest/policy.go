@@ -4,18 +4,20 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"github.com/banbox/banbot/stats"
 	"math"
 	"sort"
 	"strconv"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/stats"
+
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 )
 
 type bookAcceptance struct {
 	hash    [32]byte
-	receipt execution.PolicyReceipt
+	receipt account.PolicyReceipt
 }
 type bookFillFact struct {
 	sid              int32
@@ -54,7 +56,7 @@ func (b *Book) recordFirstFill(sid int32, old, qty float64, at int64, fillPrice 
 // prices. Omitted Patch assets retain their actual absolute quantities.
 func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quote, now int64, fee, slip float64) error {
 	b.led.SettleFunding()
-	if p == nil || !execution.ValidCosts(fee, slip) {
+	if p == nil || !ledger.ValidCosts(fee, slip) {
 		return errors.New("backtest: invalid allocation target/costs")
 	}
 	spec := p.Spec()
@@ -107,7 +109,7 @@ func (b *Book) ExecuteAllocation(p *factor.PortfolioTarget, quotes map[int32]Quo
 		if !stats.IsFinite(qty) {
 			return errors.New("backtest: unrepresentable executable quantity")
 		}
-		if execution.ShortForbidden(b.IsSpot(sid), qty) {
+		if ledger.ShortForbidden(b.IsSpot(sid), qty) {
 			return errors.New("backtest: shorting is not allowed on spot instrument")
 		}
 		quantities[sid] = qty
@@ -186,44 +188,44 @@ func (b *Book) RestorePolicy() (json.RawMessage, uint64, uint64) {
 
 // AcceptProposal is the local simulation of the account owner's atomic state
 // transaction. Invalid quotes and rejected evidence never advance exit steps.
-func (b *Book) AcceptProposal(proposal factor.PortfolioProposal, version, cursor uint64, quotes map[int32]Quote, now int64, fee, slip float64) (execution.PolicyReceipt, error) {
+func (b *Book) AcceptProposal(proposal factor.PortfolioProposal, version, cursor uint64, quotes map[int32]Quote, now int64, fee, slip float64) (account.PolicyReceipt, error) {
 	id := proposal.AcceptanceID
 	if proposal.Target != nil {
 		id = proposal.Target.ID()
 	}
 	if id == "" || !json.Valid(proposal.NextState) || len(proposal.NextState) > factor.MaxPortfolioStateBytes {
-		return execution.PolicyReceipt{}, errors.New("backtest: invalid policy proposal")
+		return account.PolicyReceipt{}, errors.New("backtest: invalid policy proposal")
 	}
 	body, err := json.Marshal(struct {
 		Proposal        factor.PortfolioProposal
 		Version, Cursor uint64
 	}{proposal, version, cursor})
 	if err != nil {
-		return execution.PolicyReceipt{}, err
+		return account.PolicyReceipt{}, err
 	}
 	hash := sha256.Sum256(body)
 	if accepted, ok := b.acceptedProposals[id]; ok {
 		if accepted.hash != hash {
-			return execution.PolicyReceipt{}, errors.New("backtest: proposal identity reused with different checkpoint")
+			return account.PolicyReceipt{}, errors.New("backtest: proposal identity reused with different checkpoint")
 		}
 		return cloneBookReceipt(accepted.receipt), nil
 	}
 	if version != b.stateVersion || cursor != b.ledgerCursor {
-		return execution.PolicyReceipt{}, execution.ErrPolicyEvidenceChanged
+		return account.PolicyReceipt{}, account.ErrPolicyEvidenceChanged
 	}
 	sequence := b.policySequence
 	if b.previousAllocation != nil {
 		sequence = max(sequence, b.previousAllocation.Spec().PlanSequence)
 	}
 	if proposal.PlanSequence > 0 && proposal.PlanSequence <= sequence {
-		return execution.PolicyReceipt{}, errors.New("backtest: stale policy target sequence")
+		return account.PolicyReceipt{}, errors.New("backtest: stale policy target sequence")
 	}
 	if proposal.Target == nil && proposal.ExpireAt > 0 && (now < proposal.DecisionTime || now >= proposal.ExpireAt) {
-		return execution.PolicyReceipt{}, errors.New("backtest: state-only proposal outside acceptance window")
+		return account.PolicyReceipt{}, errors.New("backtest: state-only proposal outside acceptance window")
 	}
 	if proposal.Target != nil {
 		if err := b.ExecuteAllocation(proposal.Target, quotes, now, fee, slip); err != nil {
-			return execution.PolicyReceipt{}, err
+			return account.PolicyReceipt{}, err
 		}
 	}
 	b.policyState = append(json.RawMessage(nil), proposal.NextState...)
@@ -237,16 +239,16 @@ func (b *Book) AcceptProposal(proposal factor.PortfolioProposal, version, cursor
 		}
 	}
 	b.fillFacts = remaining
-	strategy := execution.StrategyID("")
+	strategy := ledger.StrategyID("")
 	if proposal.Target != nil {
-		strategy = execution.StrategyID(proposal.Target.Spec().StrategyID)
+		strategy = ledger.StrategyID(proposal.Target.Spec().StrategyID)
 	}
-	receipt := execution.PolicyReceipt{Accepted: true, PlanID: id, Versions: map[execution.StrategyID]uint64{strategy: b.stateVersion}}
+	receipt := account.PolicyReceipt{Accepted: true, PlanID: id, Versions: map[ledger.StrategyID]uint64{strategy: b.stateVersion}}
 	b.acceptedProposals[id] = bookAcceptance{hash: hash, receipt: cloneBookReceipt(receipt)}
 	return receipt, nil
 }
-func cloneBookReceipt(receipt execution.PolicyReceipt) execution.PolicyReceipt {
-	versions := map[execution.StrategyID]uint64{}
+func cloneBookReceipt(receipt account.PolicyReceipt) account.PolicyReceipt {
+	versions := map[ledger.StrategyID]uint64{}
 	for id, v := range receipt.Versions {
 		versions[id] = v
 	}

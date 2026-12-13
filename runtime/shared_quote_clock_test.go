@@ -1,19 +1,20 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/strat"
 	"testing"
+
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/strat"
 )
 
 func TestSharedLegacyEntryAndExplicitExitUseQuoteCompletionClock(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	calls := 0
-	f.bridge.Quote = func(_ string, now int64) (execution.VisibleQuote, error) {
+	f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
 		calls++
 		completion := max(now, f.rt.Clock.TimeMS()) + 1
 		f.rt.Clock.SetTimeMS(completion)
-		return execution.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: completion, ReceivedMS: completion, ValidUntilMS: completion + 1000, Bar: f.bar}, nil
+		return ledger.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: completion, ReceivedMS: completion, ValidUntilMS: completion + 1000, Bar: f.bar}, nil
 	}
 	od := f.entry(t, &strat.EnterReq{Tag: "delayed-quote", Amount: 1})
 	if f.steps(t) != 10 {

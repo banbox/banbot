@@ -8,7 +8,9 @@ import (
 
 	"github.com/banbox/banbot/config"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
@@ -45,8 +47,8 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 	if info := exchange.Info(); info != nil {
 		marketType = info.MarketType
 	}
-	binding.Account = execution.AccountKey{VenueSessionIdentity: venueSessionIdentity(venue, marketType, cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
-	binding.Transport = execution.NewBanexgTransport()
+	binding.Account = ledger.AccountKey{VenueSessionIdentity: venueSessionIdentity(venue, marketType, cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	binding.Transport = venuepkg.NewBanexgTransport()
 	binding.BootstrapCapital = true
 	binding.Symbols = map[int32]*orm.Instrument{}
 	funded := false
@@ -74,7 +76,7 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 				return binding, fmt.Errorf("factor: SID %d requires matching normalized venue metadata", sid)
 			}
 			funded = funded || unit.HasPerpetualFunding()
-			expected, err := execution.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, banexgRules(venue, market)))
+			expected, err := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, banexgRules(venue, market)))
 			if err != nil {
 				return binding, err
 			}
@@ -188,7 +190,7 @@ func newFactorFundingSource(capability banexg.FundingCashCapability, c runner.Co
 				end := time.Now().UnixMilli() + 1
 				rows, err := fetchAll(ctx, max(0, cursor-60000), end)
 				if err != nil {
-					if ctx.Err() == nil && execution.TransientVenueReadError(err) {
+					if ctx.Err() == nil && account.TransientVenueReadError(err) {
 						// Keep the cursor: the next poll covers this window again.
 						log.Warn("factor funding poll failed transiently; retrying", zap.Error(err))
 						continue

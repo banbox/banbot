@@ -7,12 +7,13 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 // Every fact of rule.Spec survives persistence: for each asset class, the spec rebuilt from a stored row equals
 // exg.RuleSpec of the market the row was built from, on both backends, and resolves to the same rules.
 func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
-	resolver, err := rule.NewResolver()
+	resolver, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}

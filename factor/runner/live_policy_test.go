@@ -3,14 +3,15 @@ package runner
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/orm"
-	"path/filepath"
-	"reflect"
-	"testing"
 )
 
 type bookPolicySink struct {
@@ -33,7 +34,7 @@ func (s *bookPolicySink) StrategyState(context.Context, int64) (backtest.State, 
 func (s *bookPolicySink) PolicyEvidence(_ context.Context, now int64) (factor.PortfolioEvidence, error) {
 	return s.book.PolicyEvidence(now)
 }
-func (s *bookPolicySink) AcceptProposal(_ context.Context, p factor.PortfolioProposal, v, cursor uint64, q map[int32]backtest.Quote, now int64) (execution.PolicyReceipt, error) {
+func (s *bookPolicySink) AcceptProposal(_ context.Context, p factor.PortfolioProposal, v, cursor uint64, q map[int32]backtest.Quote, now int64) (account.PolicyReceipt, error) {
 	receipt, err := s.book.AcceptProposal(p, v, cursor, q, now, 0, 0)
 	if receipt.Accepted && p.Target != nil {
 		s.targets = append(s.targets, p.Target)

@@ -77,7 +77,7 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 		startMS, endMS = endMS, startMS
 	}
 	// 交易所返回的最后一个可能是未完成bar，需要过滤掉
-	endMS = cal.Align(tfMSecs, min(endMS, options.Now()))
+	endMS = cal.Bind(tfMSecs).Align(min(endMS, options.Now()))
 	// The request size is counted on the fixed-length grid: an upper bound for a session calendar.
 	fetchNum := int((endMS - startMS) / tfMSecs)
 	if fetchNum <= 0 {
@@ -100,7 +100,7 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 		// Greenwich): ask one day earlier, the label filter below drops what is outside the range.
 		curSince = startMS - 86_400_000
 	}
-	archiveEnd := calendar.FullDay.Align(tfMSecs, options.Now()-int64(48*time.Hour/time.Millisecond))
+	archiveEnd := calendar.FullDay.Bind(tfMSecs).Align(options.Now() - int64(48*time.Hour/time.Millisecond))
 	archiveEnd = min(archiveEnd, endMS)
 	if useArchive && !crossMarketFetch && archiveEnd > curSince {
 		if archive, ok := exchange.(banexg.OHLCVArchiveFetcher); ok {
@@ -635,7 +635,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 	// Unfinished bar (best-effort).
 	curMS := options.Now()
 	cal := catalog.On(sess).CalendarOf(exs)
-	curAlignMS := cal.Align(tfMSecs, curMS)
+	curAlignMS := cal.Bind(tfMSecs).Align(curMS)
 	// Only a market that is trading has a forming bar.
 	if endMS > curAlignMS && cal.IsOpenAt(curMS) {
 		data, fetchErr := exchange.FetchOHLCV(exs.Symbol, timeFrame, curAlignMS, 1, nil)
@@ -654,7 +654,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 			clearInsJob = false
 			return saveNum, waitErr
 		}
-		realStop := cal.NextBar(tfMSecs, realEnd)
+		realStop := cal.Bind(tfMSecs).Next(realEnd)
 		updErr := series.On(sess).UpdateKRange(exs, timeFrame, realStart, realStop, false, true)
 		if updErr != nil {
 			clearInsJob = false

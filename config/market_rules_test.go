@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 const marketRulesYAML = `
@@ -30,7 +30,7 @@ func TestMarketRulesLoadAndClone(t *testing.T) {
 		t.Fatal("rules were not loaded")
 	}
 	rawClass, rawSymbols := market.Rules.Raw()
-	class, symbols, perr := rule.ParseMarketPatches("markets.cn_stock.rules", rawClass, rawSymbols)
+	class, symbols, perr := profile.ParseMarketPatches("markets.cn_stock.rules", rawClass, rawSymbols)
 	if perr != nil || class == nil || symbols["600519.SH"] == nil || len(symbols) != 1 {
 		t.Fatalf("patches = %v %v %v", class, symbols, perr)
 	}
@@ -40,7 +40,7 @@ func TestMarketRulesLoadAndClone(t *testing.T) {
 	clone := market.Clone()
 	clone.Rules.Class["sizing"].(map[string]interface{})["lot"] = 1
 	rawClass, rawSymbols = market.Rules.Raw()
-	if got, _, _ := rule.ParseMarketPatches("x", rawClass, rawSymbols); !strings.Contains(got.String(), "lot: 200") {
+	if got, _, _ := profile.ParseMarketPatches("x", rawClass, rawSymbols); !strings.Contains(got.String(), "lot: 200") {
 		t.Fatal("Clone shares the rules maps")
 	}
 }

@@ -1,13 +1,13 @@
 package biz
 
 import (
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 // AccountView reads the account's cash per currency and its positions from the ledger, valued with the ledger's
 // marks and FX provider. Margin and the open profit of margined positions are the ledger's own (they depend on
 // the leverage each position was opened with).
-func (l *AccountLedger) AccountView() execution.AccountView {
+func (l *AccountLedger) AccountView() ledger.AccountView {
 	view := l.book.AccountView(l, l.fx)
 	balances := l.Balances()
 	unmarked := map[string]bool{} // currencies with a position whose mark is missing: their margin is unknown
@@ -32,7 +32,7 @@ func (l *AccountLedger) AccountView() execution.AccountView {
 
 // AccountView is the ledger view of a simulated account (nil for a real account, whose money is the venue's
 // balance report and which has no per-position ledger).
-func (w *VenueBalances) AccountView() *execution.AccountView {
+func (w *VenueBalances) AccountView() *ledger.AccountView {
 	l := w.Ledger()
 	if l == nil {
 		return nil

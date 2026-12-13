@@ -1,5 +1,14 @@
 package biz
 
+// Harness of the live / dry-run end-to-end tests over a FAKE VENUE (live_fake_venue_*_test.go).
+//
+// Real: HubOrderMgr, the embedded Hub port, the execution Store (sqlite file), the SharedAccount owner/executor,
+// venue.BanexgAdapter, the data layer's SourceSeriesFeeder (rolls, ex-date events), the Trader, strat jobs,
+// exg.Markets and the instrument catalog. Fake: the broker sessions (fvVenue, a banexg.BanExchange: create / fetch
+// / cancel order, balances, positions, open orders) and the market-data venues (they only name themselves).
+// Nothing touches the network. A "restart" tears the whole runtime (hub, account, manager, strategy state) down and
+// builds it again over the same store, journal and venue.
+
 import (
 	"context"
 	"errors"
@@ -19,11 +28,14 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/catalog"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -33,15 +45,6 @@ import (
 	"go.uber.org/zap/zaptest"
 	"go.uber.org/zap/zaptest/observer"
 )
-
-// Harness of the live / dry-run end-to-end tests over a FAKE VENUE (live_fake_venue_*_test.go).
-//
-// Real: HubOrderMgr, the embedded Hub port, the execution Store (sqlite file), the SharedAccount owner/executor,
-// execution.BanexgAdapter, the data layer's SourceSeriesFeeder (rolls, ex-date events), the Trader, strat jobs,
-// exg.Markets and the instrument catalog. Fake: the broker sessions (fvVenue, a banexg.BanExchange: create / fetch
-// / cancel order, balances, positions, open orders) and the market-data venues (they only name themselves).
-// Nothing touches the network. A "restart" tears the whole runtime (hub, account, manager, strategy state) down and
-// builds it again over the same store, journal and venue.
 
 // fvMode is what the fake venue does with the next CreateOrder.
 type fvMode int
@@ -475,12 +478,12 @@ func (v *fvVenue) queryLog() []string {
 
 // fvTransport is the verified SDK binding a real session proves; the fake venue vouches for what it implements.
 type fvTransport struct {
-	key        execution.AccountKey
+	key        ledger.AccountKey
 	absentIsAs bool // a missing order is an authoritative absence
 }
 
-func (p *fvTransport) Verify(context.Context, banexg.BanExchange, execution.AccountKey) (execution.BanexgExecutionProof, error) {
-	return execution.BanexgExecutionProof{Account: p.key, EvidenceID: "fake-venue-verified", ContextBound: true, StableClientID: true,
+func (p *fvTransport) Verify(context.Context, banexg.BanExchange, ledger.AccountKey) (venuepkg.BanexgExecutionProof, error) {
+	return venuepkg.BanexgExecutionProof{Account: p.key, EvidenceID: "fake-venue-verified", ContextBound: true, StableClientID: true,
 		QueryClientID: true, AuthoritativeNotFound: p.absentIsAs, CompleteCumulativeReports: true, CompleteAccountSnapshot: true,
 		SettledCash: true, NetLinearPositions: true, TwoSidedPositions: true}, nil
 }
@@ -535,7 +538,7 @@ type fvWorld struct {
 	funded  map[string]bool
 	loc     *time.Location
 	// guard is the submit policy of every account (zero = defaults)
-	guard execution.SubmitGuardConfig
+	guard account.SubmitGuardConfig
 	// us switches the world to the US equity profile (underlying, options, bond): see fvUSProfile
 	us *fvUSProfile
 }
@@ -617,14 +620,14 @@ func (w *fvWorld) venueOf(account string) *fvVenue {
 // fvAccountRT is one account of a started runtime.
 type fvAccountRT struct {
 	spec     fvAccountSpec
-	key      execution.AccountKey
-	registry *execution.AccountRegistry
-	service  *execution.SharedAccount
-	borrow   *execution.SharedAccountBorrow
-	hub      *execution.EmbeddedHub
+	key      ledger.AccountKey
+	registry *account.AccountRegistry
+	service  *account.SharedAccount
+	borrow   *account.SharedAccountBorrow
+	hub      *hub.EmbeddedHub
 	bridge   *HubOrderBridgeConfig
 	mgr      *HubOrderMgr
-	units    []execution.BanexgInstrument
+	units    []venuepkg.BanexgInstrument
 	deps     *RuntimeDeps
 	jobs     []*strat.StratJob
 }
@@ -633,7 +636,7 @@ type fvAccountRT struct {
 type fvRuntime struct {
 	w        *fvWorld
 	env      *scnEnv
-	symbols  *catalog.Catalog
+	symbols  *ormCatalog.Catalog
 	markets  *exg.Markets
 	accounts map[string]*fvAccountRT
 	byIns    map[string]*orm.Instrument
@@ -732,8 +735,8 @@ func fvInstruments(t *testing.T) []*orm.Instrument {
 	}
 }
 
-func fvBTC() execution.Instrument {
-	return execution.Instrument{ID: "BTC/USDT:USDT", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT",
+func fvBTC() ledger.Instrument {
+	return ledger.Instrument{ID: "BTC/USDT:USDT", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT",
 		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 3}
 }
 
@@ -771,7 +774,7 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	w.clockMu.Lock()
 	w.clock = clock.TimeMS
 	w.clockMu.Unlock()
-	symbols := catalog.NewCatalogWithAllocatorForVenue(catalog.NewSIDAllocator(), dataVenue)
+	symbols := ormCatalog.NewCatalogWithAllocatorForVenue(ormCatalog.NewSIDAllocator(), dataVenue)
 	symbols.Calendars().Set("SHFE", shfe)
 	symbols.Calendars().Set("XSHG", xshg)
 	inss := fvInstruments(t)
@@ -900,13 +903,13 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 
 // fvUnits builds the execution units an account declares from the catalog: rule-bound instruments come from the
 // instrument's rule set (calendar, offsets, fees, settlement), the crypto perp is a plain linear unit.
-func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []execution.BanexgInstrument {
+func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []venuepkg.BanexgInstrument {
 	t := rt.w.t
-	var units []execution.BanexgInstrument
+	var units []venuepkg.BanexgInstrument
 	for _, symbol := range spec.Symbols {
 		ins := rt.byIns[symbol]
 		if ins.Kind == orm.KindPerp {
-			units = append(units, execution.BanexgInstrument{Symbol: symbol, Instrument: fvBTC()})
+			units = append(units, venuepkg.BanexgInstrument{Symbol: symbol, Instrument: fvBTC()})
 			continue
 		}
 		rs, err := rt.symbols.RuleSet(ins.ID)
@@ -917,15 +920,15 @@ func (rt *fvRuntime) fvUnits(spec fvAccountSpec) []execution.BanexgInstrument {
 		if cal := rt.symbols.Calendar(ins); cal == nil || cal.Is24x7() {
 			calID = ledgerFullDayCalendar
 		}
-		spec := execution.InstrumentSpec{ID: symbol, Rules: rs, MoneyScale: moneyScaleOf(rs), ExpiryMS: ins.Expiry, Calendar: calID}
+		spec := ledger.InstrumentSpec{ID: symbol, Rules: rs, MoneyScale: moneyScaleOf(rs), ExpiryMS: ins.Expiry, Calendar: calID}
 		if rt.w.us != nil {
 			rt.w.us.patchSpec(ins, &spec)
 		}
-		inst, err := execution.NewInstrument(spec)
+		inst, err := ledger.NewInstrument(spec)
 		if err != nil {
 			t.Fatalf("execution unit of %s: %v", symbol, err)
 		}
-		units = append(units, execution.BanexgInstrument{Symbol: symbol, Instrument: inst})
+		units = append(units, venuepkg.BanexgInstrument{Symbol: symbol, Instrument: inst})
 	}
 	return units
 }
@@ -944,7 +947,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *RuntimeDeps) *fvAcco
 			t.Fatal(err)
 		}
 	}
-	a.key = execution.AccountKey{VenueSessionIdentity: spec.Venue + "/fake/prod", Account: spec.Name, SettlementDomain: spec.Currency}
+	a.key = ledger.AccountKey{VenueSessionIdentity: spec.Venue + "/fake/prod", Account: spec.Name, SettlementDomain: spec.Currency}
 	for _, u := range a.units {
 		if u.Instrument.IsCashSettled() {
 			venue.markCashSettled(u.Symbol)
@@ -953,48 +956,48 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *RuntimeDeps) *fvAcco
 			venue.markHedged(u.Symbol)
 		}
 	}
-	adapter, err := execution.NewBanexgAdapter(context.Background(), venue, execution.BanexgAdapterConfig{Account: a.key, Instruments: a.units,
+	adapter, err := venuepkg.NewBanexgAdapter(context.Background(), venue, venuepkg.BanexgAdapterConfig{Account: a.key, Instruments: a.units,
 		Transport: &fvTransport{key: a.key, absentIsAs: spec.Absence}, Absence: fvAbsent})
 	if err != nil {
 		t.Fatalf("%s adapter: %v", spec.Name, err)
 	}
-	var bound []execution.Instrument
-	instruments := map[string]execution.Instrument{}
+	var bound []ledger.Instrument
+	instruments := map[string]ledger.Instrument{}
 	for _, u := range a.units {
 		instruments[u.Symbol] = u.Instrument
 		if u.Instrument.RuleBound() && u.Instrument.Rules != nil {
 			bound = append(bound, u.Instrument)
 		}
 	}
-	opts := execution.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter,
+	opts := account.SharedExecutionOptions{StorePath: filepath.Join(dir, "ledger.db"), SenderLeaseDir: filepath.Join(dir, "leases"), Adapter: adapter,
 		AuthoritativeSnapshot: true, Instruments: bound, SubmitGuard: w.guard, Calendars: rt.calendarSource()}
-	a.registry = &execution.AccountRegistry{}
+	a.registry = &account.AccountRegistry{}
 	handle, err := a.registry.Acquire(a.key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.service, err = execution.NewSharedAccount(handle, opts); err != nil {
+	if a.service, err = account.NewSharedAccount(handle, opts); err != nil {
 		t.Fatalf("%s account: %v", spec.Name, err)
 	}
 	a.borrow = a.service.Borrow()
-	if a.hub, err = execution.NewEmbeddedHub(context.Background(), a.service, 20*time.Millisecond); err != nil {
+	if a.hub, err = hub.NewEmbeddedHub(context.Background(), a.service, 20*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	a.hub.Port().SetErrorObserver(func(path string, err error) {
 		t.Logf("hub %s error on %s: %v", spec.Name, path, err)
 	})
 	nav := dnum.NewFromFloat(spec.Cash)
-	risk := execution.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: nav.Mul(dnum.NewFromInt(10)),
-		StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"ts": nav.Mul(dnum.NewFromInt(10))}}
+	risk := ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: nav, MaxVirtualGross: nav.Mul(dnum.NewFromInt(10)),
+		StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": nav.Mul(dnum.NewFromInt(10))}}
 	if err := a.borrow.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
 		t.Fatal(err)
 	}
 	now := w.nowMS()
 	if !w.funded[spec.Name] {
 		cash := dnum.NewFromFloat(spec.Cash)
-		for _, ev := range []execution.CashEvent{
-			{ID: "deposit", Kind: execution.ExternalCashChange, AccountDelta: cash, Postings: []execution.CashPosting{{Amount: cash}}, AtMS: now},
-			{ID: "allocate", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: cash.Neg()}, {Strategy: "ts", Amount: cash}}, AtMS: now},
+		for _, ev := range []ledger.CashEvent{
+			{ID: "deposit", Kind: ledger.ExternalCashChange, AccountDelta: cash, Postings: []ledger.CashPosting{{Amount: cash}}, AtMS: now},
+			{ID: "allocate", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: cash.Neg()}, {Strategy: "ts", Amount: cash}}, AtMS: now},
 		} {
 			if err := a.borrow.CashEvent(ev); err != nil {
 				t.Fatal(err)
@@ -1017,18 +1020,18 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *RuntimeDeps) *fvAcco
 		}
 		t.Fatalf("%s reconcile: %v ledger=%v venue=%v long=%v short=%v changed=%v now=%d", spec.Name, err, led, venue.pos, venue.long, venue.short, venue.changed, w.nowMS())
 	}
-	var quoteUnits []execution.Instrument
+	var quoteUnits []ledger.Instrument
 	for _, u := range a.units {
 		quoteUnits = append(quoteUnits, u.Instrument)
 	}
-	quote := func(_ context.Context, id string, _ int64) (execution.VisibleQuote, error) {
+	quote := func(_ context.Context, id string, _ int64) (ledger.VisibleQuote, error) {
 		p := venue.price(id)
 		if p <= 0 {
-			return execution.VisibleQuote{}, fmt.Errorf("fake venue has no price for %s", id)
+			return ledger.VisibleQuote{}, fmt.Errorf("fake venue has no price for %s", id)
 		}
 		at := w.nowMS()
 		d := dnum.NewFromFloat(p)
-		return execution.VisibleQuote{Bid: d, Ask: d, AtMS: at, ReceivedMS: at, ValidUntilMS: at + 3_600_000}, nil
+		return ledger.VisibleQuote{Bid: d, Ask: d, AtMS: at, ReceivedMS: at, ValidUntilMS: at + 3_600_000}, nil
 	}
 	if err := a.borrow.RegisterAccountQuotes(quoteUnits, quote, w.nowMS); err != nil {
 		t.Fatal(err)

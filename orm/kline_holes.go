@@ -20,7 +20,7 @@ func BarHoles(cal *calendar.Calendar, barTimes []int64, tfMS, startMS, endMS int
 		if barTime > cur {
 			holes = append(holes, MSRange{Start: cur, Stop: barTime})
 		}
-		cur = cal.NextBar(tfMS, barTime)
+		cur = cal.Bind(tfMS).Next(barTime)
 	}
 	if cur < endMS {
 		holes = append(holes, MSRange{Start: cur, Stop: endMS})
@@ -48,7 +48,7 @@ func ExpectedHoles(cal *calendar.Calendar, tfMS int64, holes []MSRange) []MSRang
 	}
 	tolerant := !cal.HolidaysKnown()
 	for _, hole := range holes {
-		first := cal.FirstBar(tfMS, hole.Start)
+		first := cal.Bind(tfMS).First(hole.Start)
 		if first >= hole.Stop {
 			continue
 		}
@@ -61,16 +61,16 @@ func ExpectedHoles(cal *calendar.Calendar, tfMS int64, holes []MSRange) []MSRang
 			continue
 		}
 		for first < hole.Stop {
-			open, cls, ok := cal.DayOf(tfMS, first)
+			open, cls, ok := cal.Bind(tfMS).DayOf(first)
 			if !ok {
 				add(first, hole.Stop)
 				break
 			}
-			if first > open || cal.BarCount(tfMS, hole.Stop, cls) > 0 {
+			if first > open || cal.Bind(tfMS).Count(hole.Stop, cls) > 0 {
 				// The day has bars before or after the hole: a real in-session gap.
 				add(first, min(hole.Stop, cls))
 			}
-			first = cal.FirstBar(tfMS, cls)
+			first = cal.Bind(tfMS).First(cls)
 		}
 	}
 	return out
@@ -95,7 +95,7 @@ func MissingBars(cal *calendar.Calendar, tfMS, startMS, endMS int64) int {
 	}
 	num := 0
 	for _, hole := range ExpectedHoles(cal, tfMS, []MSRange{{Start: startMS, Stop: endMS}}) {
-		num += cal.BarCount(tfMS, hole.Start, hole.Stop)
+		num += cal.Bind(tfMS).Count(hole.Start, hole.Stop)
 	}
 	return num
 }

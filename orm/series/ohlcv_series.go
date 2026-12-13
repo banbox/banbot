@@ -211,11 +211,11 @@ func (q Store) readStoredCore(req ReadRequest, revRead bool) ([]*orm.DataSeries,
 	cal := catalog.On(q.Queries).CalendarOf(exs)
 	startMs, endMs = ParseDownArgsCal(cal, tfMSecs, startMs, endMs, limit, withUnFinish, options.Now())
 	maxEndMs := endMs
-	finishEndMS := cal.Align(tfMSecs, endMs)
+	finishEndMS := cal.Bind(tfMSecs).Align(endMs)
 	unFinishMS := int64(0)
 	if withUnFinish {
 		curMs := options.Now()
-		unFinishMS = cal.Align(tfMSecs, curMs)
+		unFinishMS = cal.Bind(tfMSecs).Align(curMs)
 		if finishEndMS > unFinishMS {
 			finishEndMS = unFinishMS
 		}
@@ -294,8 +294,8 @@ func (q Store) readStoredCore(req ReadRequest, revRead bool) ([]*orm.DataSeries,
 		next := req
 		next.Fields, next.StartMS, next.EndMS = fields, endMs, maxEndMs
 		return q.readStored(next, revRead)
-	} else if withUnFinish && len(rows) > 0 && cal.NextBar(tfMSecs, rows[len(rows)-1].TimeMS) == unFinishMS {
-		unbar, _, _ := getUnFinish(q.Queries, exs.ID, timeframe, unFinishMS, cal.BarEnd(tfMSecs, unFinishMS), "query")
+	} else if withUnFinish && len(rows) > 0 && cal.Bind(tfMSecs).Next(rows[len(rows)-1].TimeMS) == unFinishMS {
+		unbar, _, _ := getUnFinish(q.Queries, exs.ID, timeframe, unFinishMS, cal.Bind(tfMSecs).BarEnd(unFinishMS), "query")
 		if unbar != nil {
 			rows = append(rows, orm.NewDataSeriesFromKline(exs, timeframe, unbar, nil, false, false, cal))
 		}
@@ -403,10 +403,10 @@ func (q Store) querySeriesBatchFamily(fam *orm.BarFamily, exsMap map[int32]*orm.
 	startMs, endMs = ParseDownArgsAt(tfMSecs, startMs, endMs, limit, false, options.Now())
 	// One time window serves every instrument of the batch: it is bounded on the epoch grid, which is never
 	// earlier than a session bar's own bound, and each instrument drops its unfinished bar after resampling.
-	finishEndMS := calendar.FullDay.Align(tfMSecs, endMs)
+	finishEndMS := calendar.FullDay.Bind(tfMSecs).Align(endMs)
 	if options.Live {
 		curMs := options.Now()
-		unFinishMS := calendar.FullDay.Align(tfMSecs, curMs)
+		unFinishMS := calendar.FullDay.Bind(tfMSecs).Align(curMs)
 		if finishEndMS > unFinishMS {
 			finishEndMS = unFinishMS
 		}
@@ -836,7 +836,7 @@ func handleSeriesBatchFieldsWithQuery(q *storage.Queries, fam *orm.BarFamily, ex
 		}
 		ins := exsMap[sid]
 		grouped[sid] = append(grouped[sid], &orm.DataSeries{
-			Source: orm.SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: catalog.On(q).CalendarOf(ins).BarEnd(readTFMS, timeMS),
+			Source: orm.SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: catalog.On(q).CalendarOf(ins).Bind(readTFMS).BarEnd(timeMS),
 			TimeFrame: timeframe, Closed: true, Values: valueMap, Ins: ins,
 		})
 	}
@@ -929,7 +929,7 @@ func MapToSeriesFieldsWithContext(ctx context.Context, exs *orm.Instrument, time
 		rowBlock = rowBlock[1:]
 		endMS := timeMS + tfMSecs
 		if !full {
-			endMS = cal.BarEnd(tfMSecs, timeMS)
+			endMS = cal.Bind(tfMSecs).BarEnd(timeMS)
 		}
 		*row = orm.DataSeries{
 			Source: orm.SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: endMS,
@@ -1008,7 +1008,7 @@ func (q Store) insertRegistered(ctx context.Context, req InsertRequest) (int64, 
 	lastMS := values[len(values)-1].TimeMS
 	// The written range ends at the label of the next bar, so that consecutive writes of a session market
 	// (across a break, a night or a weekend) record one contiguous range.
-	endMS := catalog.On(q.Queries).CalendarOf(exs).NextBar(tfMSecs, lastMS)
+	endMS := catalog.On(q.Queries).CalendarOf(exs).Bind(tfMSecs).Next(lastMS)
 	insTs, addErr := q.AddInsKline(ctx, AddInsKlineParams{
 		Sid:       exs.ID,
 		Timeframe: timeFrame,

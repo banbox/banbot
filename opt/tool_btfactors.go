@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
+
+	"github.com/banbox/banbot/internal/registry"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/cliui"
@@ -42,49 +43,31 @@ type FacArgs struct {
 
 type FactorFunc func(FacArgs) ([]string, error)
 
-var (
-	factorRegistry   = make(map[string]FactorFunc)
-	factorRegistryMu sync.RWMutex
-)
+var factorFuncs = registry.New[string, FactorFunc]("opt.factor")
 
-// RegisterFactor registers a process-wide factor definition.
-func RegisterFactor(name string, factor FactorFunc) {
-	if name == "" {
-		panic("factor name must not be empty")
+// RegisterFactor registers a process-wide factor definition; a duplicate or empty name, or a nil function, is an error.
+func RegisterFactor(name string, factor FactorFunc) error {
+	if name == "" || factor == nil {
+		return errors.New("factor name and function are required")
 	}
-	if factor == nil {
-		panic("factor function must not be nil")
+	return factorFuncs.Register(name, factor)
+}
+
+// MustRegisterFactor is RegisterFactor for init-time registration; it panics on error.
+func MustRegisterFactor(name string, factor FactorFunc) {
+	if err := RegisterFactor(name, factor); err != nil {
+		panic(err)
 	}
-	factorRegistryMu.Lock()
-	factorRegistry[name] = factor
-	factorRegistryMu.Unlock()
 }
 
 // GetFactor returns a registered factor definition.
-func GetFactor(name string) (FactorFunc, bool) {
-	factorRegistryMu.RLock()
-	factor, ok := factorRegistry[name]
-	factorRegistryMu.RUnlock()
-	return factor, ok
-}
+func GetFactor(name string) (FactorFunc, bool) { return factorFuncs.Lookup(name) }
 
 // UnregisterFactor removes a process-wide factor definition.
-func UnregisterFactor(name string) {
-	factorRegistryMu.Lock()
-	delete(factorRegistry, name)
-	factorRegistryMu.Unlock()
-}
+func UnregisterFactor(name string) { _ = factorFuncs.Unregister(name) }
 
 // SnapshotFactors returns a detached view of the factor registry.
-func SnapshotFactors() map[string]FactorFunc {
-	factorRegistryMu.RLock()
-	defer factorRegistryMu.RUnlock()
-	result := make(map[string]FactorFunc, len(factorRegistry))
-	for name, factor := range factorRegistry {
-		result[name] = factor
-	}
-	return result
-}
+func SnapshotFactors() map[string]FactorFunc { return factorFuncs.Snapshot() }
 
 // BtFactors evaluates rolling factors with state owned by one
 // runtime. It does not initialize, reset, or restore process-wide state.

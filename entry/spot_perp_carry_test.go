@@ -10,8 +10,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
@@ -380,10 +381,10 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 			t.Fatalf("Weights Attribution = %+v, want LongPnL=%.4f ShortPnL=%.4f", resW.Attribution, wantLongPnL, wantShortPnL)
 		}
 
-		// 2. Events mode (PaperAdapter + execution.Store):
+		// 2. Events mode (PaperAdapter + store.Store):
 		fundingQueriedE := map[int32]int{}
 		preparedE, taskE := makeRuntimeAndPrepare(t, baseYAML, runner.Events, spotPx, perpPx, 0.002, &fundingQueriedE)
-		units := map[int32]execution.Instrument{}
+		units := map[int32]ledger.Instrument{}
 		for _, sid := range []int32{sidSpot, sidPerp} {
 			sym := taskE.Symbols.BySID(sid)
 			// exactly as the production path builds the missing execution units (prepareFactorStorageConfigs
@@ -402,7 +403,7 @@ func TestSpotPerpCashAndCarryBacktestWeightsEventsAndShortRejection(t *testing.T
 				settleCode = mkt.Quote
 			}
 			cur := exg.CurrencyByCode(venue, settleCode)
-			inst, iErr := execution.InstrumentFromBanexgMarket(sym.Symbol, mkt, cur, banexgRules(exg.VenueID(venue), mkt))
+			inst, iErr := venuepkg.InstrumentFromBanexgMarket(sym.Symbol, mkt, cur, banexgRules(exg.VenueID(venue), mkt))
 			inst = inst.Plain() // this replay path still uses the flat fee model
 			if iErr != nil {
 				t.Fatal(iErr)

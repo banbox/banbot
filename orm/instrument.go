@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 )
 
@@ -66,7 +67,7 @@ type Instrument struct {
 	CalendarID string `json:"calendar_id"`
 	TZ         string `json:"tz"`
 	Status     string `json:"status"`
-	// RuleOverrides is the instrument's own rule patch (rule.ParsePatch), applied above every other rule layer.
+	// RuleOverrides is the instrument's own rule patch (profile.ParsePatch), applied above every other rule layer.
 	RuleOverrides string `json:"rule_overrides"`
 	Combined      bool   `json:"combined"`
 	AggRules      string `json:"agg_rules"`
@@ -216,7 +217,7 @@ func (s *Instrument) Spec() (rule.Spec, error) {
 		spec.Fees = append([]rule.SpecFee(nil), s.Fees.Items...)
 	}
 	if s.RuleOverrides != "" {
-		patch, err := rule.ParsePatch([]byte(s.RuleOverrides))
+		patch, err := profile.ParsePatch([]byte(s.RuleOverrides))
 		if err != nil {
 			return rule.Spec{}, fmt.Errorf("instrument %s rule_overrides: %w", s.Key(), err)
 		}

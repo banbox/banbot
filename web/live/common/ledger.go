@@ -9,8 +9,8 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	dataspider "github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 	"github.com/gofiber/fiber/v2"
 )
@@ -76,7 +76,7 @@ func FiniteNumber(value float64) *float64 {
 	return &value
 }
 
-func (h *Core) DashboardMetrics(account string, snapshot *execution.AccountSnapshot) strat.AccountMetrics {
+func (h *Core) DashboardMetrics(account string, snapshot *ledger.AccountSnapshot) strat.AccountMetrics {
 	if h.GatewayRead {
 		return h.GatewayExecutionMetrics(snapshot)
 	}
@@ -94,7 +94,7 @@ func (h *Core) DashboardInstrumentSymbols() map[string]string {
 	return instrumentSymbols
 }
 
-func (h *Core) DashboardLocalMark(symbols map[string]string, inst execution.Instrument) dnum.Dec {
+func (h *Core) DashboardLocalMark(symbols map[string]string, inst ledger.Instrument) dnum.Dec {
 	for _, symbol := range []string{symbols[inst.ID], inst.ID} {
 		if symbol != "" {
 			if price := h.Price(symbol); price > 0 && FiniteNumber(price) != nil {

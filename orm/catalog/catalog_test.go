@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 )
 
@@ -480,7 +481,7 @@ func TestCatalogSetRuleProfilesUsesCustomProfileFunction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolver, err := rule.NewResolver()
+	resolver, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +555,7 @@ func TestDefaultRuleProfileTable(t *testing.T) {
 		t.Fatal("nil instrument")
 	}
 	// every profile the table names is embedded
-	resolver, err := rule.NewResolver()
+	resolver, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}

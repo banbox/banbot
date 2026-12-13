@@ -5,7 +5,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -17,7 +18,7 @@ import (
 // Live and dry-run executor of the roll state machine (roll_state.go): the Hub and shared-account managers.
 //
 // One attempt to close the old leg, in order:
-//  1. Pre-check against what is known (execution.Instrument.PreCheck): the latest bar's limit_up / limit_down of
+//  1. Pre-check against what is known (ledger.Instrument.PreCheck): the latest bar's limit_up / limit_down of
 //     the old contract, else the venue's snapshot (banexg Ticker limits, PriceLimitFetcher, cached per trading
 //     day), the latest price, the status and the calendar session. Known-locked against the closing side or
 //     suspended: nothing is sent, the bar counts as one attempt. Outside a tradable session: nothing is sent and
@@ -26,7 +27,7 @@ import (
 //     from the old leg, later ones add the attempt number), as a market order, or as a marketable limit priced
 //     inside the known band on the tick grid when the band is known.
 //  3. Wait up to rollConfirmWait for the venue's answer: flat -> tryClosed (the caller then releases the entry in
-//     the same bar), refused -> deferred / fatal by execution.RollCloseRetryable, otherwise pending (settled by
+//     the same bar), refused -> deferred / fatal by account.RollCloseRetryable, otherwise pending (settled by
 //     the next bar).
 
 // rollMarketableTicks is how many ticks beyond the reference price a marketable-limit roll leg is priced.
@@ -42,20 +43,20 @@ type liveRoll struct {
 	mgr        func() IOrderMgr
 	isWorking  func(od *ormo.InOutOrder) bool
 	settle     func(wait time.Duration)
-	instrument func(symbol string) (execution.Instrument, bool)
+	instrument func(symbol string) (ledger.Instrument, bool)
 	// quote overrides the default market view of an old contract (tests, custom sources).
-	quote func(old *orm.Instrument, atMS int64) execution.LiveQuote
+	quote func(old *orm.Instrument, atMS int64) ledger.LiveQuote
 }
 
 func (x *liveRoll) begin(*rollBook, *strat.StratJob, []*ormo.InOutOrder, *orm.AdjEvent) {}
 
 func (x *liveRoll) opened(*rollBook, []*ormo.InOutOrder, *orm.DataSeries) {}
 
-func closingSide(od *ormo.InOutOrder) execution.OrderSide {
+func closingSide(od *ormo.InOutOrder) ledger.OrderSide {
 	if od.Short {
-		return execution.Buy
+		return ledger.Buy
 	}
-	return execution.Sell
+	return ledger.Sell
 }
 
 // exitCommand is the command identity of the attempt-th close of an old leg.
@@ -73,7 +74,7 @@ func (x *liveRoll) try(b *rollBook, leg *rollLeg, od *ormo.InOutOrder, job *stra
 	}
 	old := b.oldInstrument(leg)
 	now := b.now()
-	var q execution.LiveQuote
+	var q ledger.LiveQuote
 	if old != nil {
 		q = b.quoteOf(x, old, now)
 	}
@@ -81,15 +82,15 @@ func (x *liveRoll) try(b *rollBook, leg *rollLeg, od *ormo.InOutOrder, job *stra
 	side := closingSide(od)
 	if hasInst && old != nil {
 		switch verdict, code := inst.PreCheck(side, false, q, b.env.deps.Symbols.Calendar(old), now); verdict {
-		case execution.FillDeferred, execution.FillRefused:
-			return rollTry{Kind: tryDeferred, Reason: code, NoCount: code == execution.GuardOutOfSession}
+		case ledger.FillDeferred, ledger.FillRefused:
+			return rollTry{Kind: tryDeferred, Reason: code, NoCount: code == ledger.GuardOutOfSession}
 		}
 	}
 	attempt := leg.Sends
 	b.mutate(leg.Key, func(l *rollLeg) { l.Sends++; l.Sent = true })
 	req := &strat.ExitReq{Tag: core.ExitTagRoll, StratName: job.Strat.Name, Force: true, OrderID: od.ID, CommandID: rollExitCommand(od.ID, attempt)}
 	if hasInst {
-		if price, ok := execution.MarketableLimit(side, firstPositive(q.Last), inst.PriceTick, rollMarketableTicks, q.LimitUp, q.LimitDown); ok && (q.LimitUp > 0 || q.LimitDown > 0) {
+		if price, ok := ledger.MarketableLimit(side, firstPositive(q.Last), inst.PriceTick, rollMarketableTicks, q.LimitUp, q.LimitDown); ok && (q.LimitUp > 0 || q.LimitDown > 0) {
 			req.Limit = price
 		}
 	}
@@ -117,7 +118,7 @@ func (x *liveRoll) await(b *rollBook, leg *rollLeg) rollTry {
 		}
 		if !x.working(od) {
 			if code := b.takeRefusal(leg.From); code != "" {
-				if !execution.RollCloseRetryable(code) {
+				if !account.RollCloseRetryable(code) {
 					return rollTry{Kind: tryFatal, Reason: code}
 				}
 				return rollTry{Kind: tryDeferred, Reason: code}
@@ -139,13 +140,13 @@ func (x *liveRoll) canOpen(b *rollBook, leg *rollLeg, job *strat.StratJob, bar *
 	if !ok {
 		return true, ""
 	}
-	side := execution.Buy
+	side := ledger.Buy
 	if leg.Short {
-		side = execution.Sell
+		side = ledger.Sell
 	}
 	now := b.now()
 	q := b.quoteOf(x, mapped, now)
-	if verdict, code := inst.PreCheck(side, true, q, b.env.deps.Symbols.Calendar(mapped), now); verdict != execution.FillAllowed {
+	if verdict, code := inst.PreCheck(side, true, q, b.env.deps.Symbols.Calendar(mapped), now); verdict != ledger.FillAllowed {
 		return false, code
 	}
 	return true, ""
@@ -160,11 +161,11 @@ func firstPositive(v float64) float64 {
 
 // quoteOf is the market view of a contract for a pre-check: the last raw bar the process saw of it, completed with
 // the venue's snapshot where the bar says nothing about the band.
-func (b *rollBook) quoteOf(x *liveRoll, ins *orm.Instrument, atMS int64) execution.LiveQuote {
+func (b *rollBook) quoteOf(x *liveRoll, ins *orm.Instrument, atMS int64) ledger.LiveQuote {
 	if x != nil && x.quote != nil {
 		return x.quote(ins, atMS)
 	}
-	var q execution.LiveQuote
+	var q ledger.LiveQuote
 	day := b.dayOf(ins, atMS)
 	if st := b.strategies(); st != nil {
 		if cq, ok := st.ContractQuoteOf(ins.Symbol); ok {

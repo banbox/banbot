@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -41,7 +42,7 @@ func fvOpenOrders(rt *fvRuntime, account string) []*ormo.InOutOrder {
 
 // fvWaitSnapshot recovers the account's persisted orders (the fills come from a complete query of the venue) and
 // polls its ledger snapshot until ok holds.
-func fvWaitSnapshot(t *testing.T, a *fvAccountRT, ok func(execution.AccountSnapshot) bool) execution.AccountSnapshot {
+func fvWaitSnapshot(t *testing.T, a *fvAccountRT, ok func(ledger.AccountSnapshot) bool) ledger.AccountSnapshot {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -159,8 +160,8 @@ func TestLiveFakeVenueTwoMarketsRouteToTheirOwnBroker(t *testing.T) {
 	if ca.key == sa.key || ca.key.SettlementDomain != "USDT" || sa.key.SettlementDomain != "CNY" {
 		t.Fatalf("account keys: %+v %+v", ca.key, sa.key)
 	}
-	csnap := fvWaitSnapshot(t, ca, func(s execution.AccountSnapshot) bool { return len(s.ActualPositions) == 1 })
-	ssnap := fvWaitSnapshot(t, sa, func(s execution.AccountSnapshot) bool { return len(s.ActualPositions) == 1 })
+	csnap := fvWaitSnapshot(t, ca, func(s ledger.AccountSnapshot) bool { return len(s.ActualPositions) == 1 })
+	ssnap := fvWaitSnapshot(t, sa, func(s ledger.AccountSnapshot) bool { return len(s.ActualPositions) == 1 })
 	if len(csnap.ActualPositions) != 1 || csnap.ActualPositions[0].Instrument.ID != "BTC/USDT:USDT" || csnap.ActualPositions[0].SignedSteps != 10 ||
 		len(ssnap.ActualPositions) != 1 || ssnap.ActualPositions[0].Instrument.ID != "600000" || ssnap.ActualPositions[0].SignedSteps != 1000 {
 		t.Fatalf("ledgers: crypto %+v stock %+v", csnap.ActualPositions, ssnap.ActualPositions)
@@ -199,7 +200,7 @@ func TestLiveFakeVenueTwoMarketsRouteToTheirOwnBroker(t *testing.T) {
 	}
 }
 
-func fvStoreOrders(t *testing.T, a *fvAccountRT) []execution.StoredOrder {
+func fvStoreOrders(t *testing.T, a *fvAccountRT) []ledger.StoredOrder {
 	t.Helper()
 	snap, err := a.borrow.Snapshot(context.Background())
 	if err != nil {
@@ -244,8 +245,8 @@ func fvRetryLogs(rt *fvRuntime) int {
 	return len(rt.logs.FilterMessage("hub operation failed, retrying").All())
 }
 
-func fvOrderStates(t *testing.T, a *fvAccountRT) []execution.RealOrderState {
-	var out []execution.RealOrderState
+func fvOrderStates(t *testing.T, a *fvAccountRT) []ledger.RealOrderState {
+	var out []ledger.RealOrderState
 	for _, o := range fvStoreOrders(t, a) {
 		out = append(out, o.State)
 	}
@@ -260,7 +261,7 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 	hubRetryBase = 15 * time.Millisecond
 	t.Cleanup(func() { hubRetryBase = prev })
 	var feedErr error
-	var unknown execution.StoredOrder
+	var unknown ledger.StoredOrder
 	run := func(t *testing.T, mode fvMode, absence bool) (*fvRuntime, *fvVenue, *fvAccountRT, <-chan struct{}) {
 		feedErr = nil
 		specs := fvSpecs()
@@ -284,7 +285,7 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 		// the request was sent once and the outcome is unknown
 		fvEventually(t, "the unknown order in the store", func() bool {
 			s, err := a.borrow.Snapshot(context.Background())
-			if err == nil && len(s.Orders) == 1 && s.Orders[0].State == execution.OrderUnknown {
+			if err == nil && len(s.Orders) == 1 && s.Orders[0].State == ledger.OrderUnknown {
 				unknown = s.Orders[0]
 				return true
 			}
@@ -328,12 +329,12 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 		if !a.mgr.FlushSends(60 * time.Second) {
 			t.Fatal("the sender never completed the frozen command after recovery")
 		}
-		snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return len(s.ActualPositions) == 1 })
+		snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return len(s.ActualPositions) == 1 })
 		if snap.ActualPositions[0].SignedSteps != 10 {
 			t.Fatalf("after recovery: positions=%+v", snap.ActualPositions)
 		}
 		stored, err := a.service.Store().Order(context.Background(), unknown.Intent.ID)
-		if err != nil || stored.State != execution.OrderFilled || stored.FilledSteps != 10 {
+		if err != nil || stored.State != ledger.OrderFilled || stored.FilledSteps != 10 {
 			t.Fatalf("the unknown order must end filled: %+v %v", stored, err)
 		}
 		if q := v.queryLog(); len(q) == 0 || q[0] != stored.ClientID {
@@ -360,7 +361,7 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 		}
 		// the first send is proven absent by a query by its client id: it never existed, so it is not filled
 		stored, err := a.service.Store().Order(context.Background(), unknown.Intent.ID)
-		if err != nil || stored.State == execution.OrderUnknown || stored.State == execution.OrderFilled || stored.FilledSteps != 0 {
+		if err != nil || stored.State == ledger.OrderUnknown || stored.State == ledger.OrderFilled || stored.FilledSteps != 0 {
 			t.Fatalf("the lost order after recovery: %+v %v", stored, err)
 		}
 		if q := v.queryLog(); len(q) == 0 || q[0] != unknown.ClientID {
@@ -381,7 +382,7 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 		if len(creates) != 2 || v.position("BTC/USDT:USDT") != 1 {
 			t.Fatalf("after the replacement: creates=%d position=%v", len(creates), v.position("BTC/USDT:USDT"))
 		}
-		snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return len(s.ActualPositions) == 1 })
+		snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return len(s.ActualPositions) == 1 })
 		if snap.ActualPositions[0].SignedSteps != 10 {
 			t.Fatalf("ledger: %+v", snap.ActualPositions)
 		}
@@ -393,7 +394,7 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			_ = fvRecover(t, a, rt.w.nowMS())
 		}
-		if st := fvOrderStates(t, a); len(st) != 1 || st[0] != execution.OrderUnknown || st[0] == execution.OrderFilled {
+		if st := fvOrderStates(t, a); len(st) != 1 || st[0] != ledger.OrderUnknown || st[0] == ledger.OrderFilled {
 			t.Fatalf("an unprovable absence must stay unknown, got %v", st)
 		}
 		if got := v.createLog(); len(got) != 1 {
@@ -415,7 +416,7 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 		// the strategy hears of it with its next bar, once
 		fvBar(rt, "BTC/USDT:USDT", "2030-03-06 10:00", 100, nil)
 		got := fvRejections(rt)
-		if len(got) != 1 || got[0].Reason != execution.RejectVenueUnknownDeadline || !got[0].Enter {
+		if len(got) != 1 || got[0].Reason != account.RejectVenueUnknownDeadline || !got[0].Enter {
 			t.Fatalf("the unknown-outcome failure must be delivered once, typed: %+v", got)
 		}
 		if got := v.createLog(); len(got) != 1 {
@@ -505,7 +506,7 @@ func fvOrderByID(rt *fvRuntime, account string, id int64) *ormo.InOutOrder {
 	return nil
 }
 
-func fvSteps(s execution.AccountSnapshot, instrument string) int64 {
+func fvSteps(s ledger.AccountSnapshot, instrument string) int64 {
 	for _, p := range s.ActualPositions {
 		if p.Instrument.ID == instrument {
 			return p.SignedSteps
@@ -599,7 +600,7 @@ func TestLiveFakeVenueContinuousSignalRollsBothLegs(t *testing.T) {
 	if nw.SignalSid() != cont.ID || nw.EnterTag != "long" || nw.Short {
 		t.Fatalf("new leg: signal=%d tag=%q short=%v", nw.SignalSid(), nw.EnterTag, nw.Short)
 	}
-	snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, "ag2405") == 2 })
+	snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, "ag2405") == 2 })
 	if fvSteps(snap, "ag2404") != 0 || fvSteps(snap, "ag2405") != 2 {
 		t.Fatalf("ledger: %+v", snap.ActualPositions)
 	}
@@ -717,7 +718,7 @@ func TestLiveFakeVenueRollRestartSendsOnlyTheMissingLeg(t *testing.T) {
 		t.Fatalf("restart after both legs sent orders: %v -> %v", keys, got)
 	}
 	a = rt.account(fvAccFut)
-	snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, "ag2405") == 2 })
+	snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, "ag2405") == 2 })
 	if fvSteps(snap, "ag2404") != 0 {
 		t.Fatalf("ledger: %+v", snap.ActualPositions)
 	}
@@ -748,7 +749,7 @@ func TestLiveFakeVenueRestartBeforeRollThenRollsOnce(t *testing.T) {
 	}
 }
 
-func fvReceivable(s execution.AccountSnapshot) float64 {
+func fvReceivable(s ledger.AccountSnapshot) float64 {
 	var sum float64
 	for _, r := range s.Receivables {
 		sum += r.Amount.InexactFloat64()
@@ -795,11 +796,11 @@ func TestLiveFakeVenueCorpActionsRestateTheLedgerOnce(t *testing.T) {
 	a := rt.account(fvAccStock)
 	step(r, "2030-03-06 10:00", 10, fvOpenLong(t, "stk", 1000))
 	step(r, "2030-03-06 13:00", 10, nil)
-	fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, "600000") == 1000 })
+	fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, "600000") == 1000 })
 
 	// dividend ex 03-07: 0.5 per share declared, paid 03-11
 	step(r, "2030-03-07 10:00", 9.5, nil)
-	snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvReceivable(s) > 0 })
+	snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvReceivable(s) > 0 })
 	if got := fvReceivable(snap); got != 500 || fvSteps(snap, "600000") != 1000 {
 		t.Fatalf("after the dividend ex-date: receivable=%v steps=%d", got, fvSteps(snap, "600000"))
 	}
@@ -808,7 +809,7 @@ func TestLiveFakeVenueCorpActionsRestateTheLedgerOnce(t *testing.T) {
 	// split ex 03-08: the broker restates its own position before the ex-date bar
 	v.split("600000", 2)
 	step(r, "2030-03-08 10:00", 4.75, nil)
-	snap = fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, "600000") == 2000 })
+	snap = fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, "600000") == 2000 })
 	step(r, "2030-03-08 13:00", 4.75, nil)
 	// the same event delivered twice changes nothing
 	var corp []*orm.AdjEvent
@@ -821,7 +822,7 @@ func TestLiveFakeVenueCorpActionsRestateTheLedgerOnce(t *testing.T) {
 		t.Fatalf("corp action events from the feeder: %d, want 2 (dividend, split)", len(corp))
 	}
 	rt.env.deps.Strategies.ApplyAdjEvent(corp[1])
-	snap = fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return true })
+	snap = fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return true })
 	if fvSteps(snap, "600000") != 2000 || fvReceivable(snap) != 500 {
 		t.Fatalf("after the split: steps=%d receivable=%v", fvSteps(snap, "600000"), fvReceivable(snap))
 	}
@@ -837,7 +838,7 @@ func TestLiveFakeVenueCorpActionsRestateTheLedgerOnce(t *testing.T) {
 	v.cash += 500 // the broker pays the dividend
 	v.mu.Unlock()
 	step(r, "2030-03-11 10:00", 4.75, nil)
-	snap = fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvReceivable(s) == 0 })
+	snap = fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvReceivable(s) == 0 })
 	cashAfterPay := snap.AccountSettledCash
 	step(r, "2030-03-11 13:00", 4.75, nil)
 
@@ -899,9 +900,9 @@ func TestLiveFakeVenueDividendPaidAfterRestartBetweenExAndPay(t *testing.T) {
 	a := rt.account(fvAccStock)
 	step(r, "2030-03-06 10:00", 10, fvOpenLong(t, "stk", 1000))
 	step(r, "2030-03-06 13:00", 10, nil)
-	fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, "600000") == 1000 })
+	fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, "600000") == 1000 })
 	step(r, "2030-03-07 10:00", 9.5, nil)
-	snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvReceivable(s) > 0 })
+	snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvReceivable(s) > 0 })
 	if got := fvReceivable(snap); got != 500 {
 		t.Fatalf("after the ex-date: receivable=%v, want 500", got)
 	}
@@ -929,7 +930,7 @@ func TestLiveFakeVenueDividendPaidAfterRestartBetweenExAndPay(t *testing.T) {
 	v.cash += 500
 	v.mu.Unlock()
 	step(r, "2030-03-11 10:00", 9.5, nil)
-	snap = fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvReceivable(s) == 0 })
+	snap = fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvReceivable(s) == 0 })
 	if want := cashBefore.Add(dnum.NewFromInt(500)); !snap.AccountSettledCash.Equal(want) {
 		t.Fatalf("cash after the pay date = %v, want %v", snap.AccountSettledCash, want)
 	}
@@ -981,7 +982,7 @@ func TestLiveFakeVenueDividendExDateInsideDowntime(t *testing.T) {
 	a := rt.account(fvAccStock)
 	step(r, "2030-03-06 10:00", 10, fvOpenLong(t, "stk", 1000))
 	step(r, "2030-03-06 13:00", 10, nil)
-	snap := fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvSteps(s, "600000") == 1000 })
+	snap := fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvSteps(s, "600000") == 1000 })
 	cashBefore := snap.AccountSettledCash
 
 	// stopped over the ex-date 03-07
@@ -993,7 +994,7 @@ func TestLiveFakeVenueDividendExDateInsideDowntime(t *testing.T) {
 	r.feed.warm("2030-03-08 10:00", 8)
 	a = rt.account(fvAccStock)
 	step(r, "2030-03-08 10:00", 9.5, nil)
-	snap = fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvReceivable(s) > 0 })
+	snap = fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvReceivable(s) > 0 })
 	if got := fvReceivable(snap); got != 500 || fvSteps(snap, "600000") != 1000 || !snap.AccountSettledCash.Equal(cashBefore) {
 		t.Fatalf("after the restart: receivable=%v steps=%d cash=%v want 500, 1000, %v", got, fvSteps(snap, "600000"), snap.AccountSettledCash, cashBefore)
 	}
@@ -1002,7 +1003,7 @@ func TestLiveFakeVenueDividendExDateInsideDowntime(t *testing.T) {
 	v.cash += 500
 	v.mu.Unlock()
 	step(r, "2030-03-11 10:00", 9.5, nil)
-	snap = fvWaitSnapshot(t, a, func(s execution.AccountSnapshot) bool { return fvReceivable(s) == 0 })
+	snap = fvWaitSnapshot(t, a, func(s ledger.AccountSnapshot) bool { return fvReceivable(s) == 0 })
 	if want := cashBefore.Add(dnum.NewFromInt(500)); !snap.AccountSettledCash.Equal(want) {
 		t.Fatalf("cash after the pay date = %v, want %v", snap.AccountSettledCash, want)
 	}

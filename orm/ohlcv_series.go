@@ -59,7 +59,7 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 		if row == nil {
 			return nil, false, fmt.Errorf("series event is nil")
 		}
-		timeAlign, timeEnd := cal.Slot(toTFMS, shiftMS, row.TimeMS)
+		timeAlign, timeEnd := cal.Bind(toTFMS).Slot(shiftMS, row.TimeMS)
 		if big != nil && big.TimeMS == timeAlign {
 			bucketRows = append(bucketRows, row)
 			if err := mergeOHLCVCore(big, row); err != nil {
@@ -98,7 +98,7 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 	}
 	lastFinished := false
 	if fromTFMS > 0 && len(result) > 0 {
-		lastFinished = cal.SlotDone(toTFMS, fromTFMS, shiftMS, rows[len(rows)-1].TimeMS, result[len(result)-1].TimeMS)
+		lastFinished = cal.Bind(toTFMS).SlotDone(cal.Bind(fromTFMS), shiftMS, rows[len(rows)-1].TimeMS, result[len(result)-1].TimeMS)
 	}
 	for i, row := range result {
 		if i < len(result)-1 || lastFinished {
@@ -113,13 +113,13 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 // start of the target bucket and finishes tells whether the bar closes that
 // bucket. ok is false when the bar is not a valid OHLCV row, in which case the
 // caller must take the regular resample path (which reports the error).
-func OHLCVBucketStep(row *DataSeries, toTFMS int64, preFire float64, fromTFMS int64, cal *calendar.Calendar) (bucketStart int64, finishes, ok bool) {
-	if row == nil || toTFMS <= 0 || fromTFMS <= 0 || ValidateOHLCVSeries(row) != nil {
+func OHLCVBucketStep(row *DataSeries, preFire float64, to, from calendar.Grid) (bucketStart int64, finishes, ok bool) {
+	if row == nil || to.TF() <= 0 || from.TF() <= 0 || ValidateOHLCVSeries(row) != nil {
 		return 0, false, false
 	}
-	shiftMS := int64(float64(toTFMS) * preFire)
-	bucketStart, _ = cal.Slot(toTFMS, shiftMS, row.TimeMS)
-	return bucketStart, cal.SlotDone(toTFMS, fromTFMS, shiftMS, row.TimeMS, bucketStart), true
+	shiftMS := int64(float64(to.TF()) * preFire)
+	bucketStart, _ = to.Slot(shiftMS, row.TimeMS)
+	return bucketStart, to.SlotDone(from, shiftMS, row.TimeMS, bucketStart), true
 }
 
 func cloneOHLCVSeries(state SymbolSource, row *DataSeries, exs *Instrument, tf string, toTFMS int64, isWarmUp bool) (*DataSeries, error) {

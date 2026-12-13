@@ -2,12 +2,15 @@ package runner
 
 import (
 	"context"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/backtest"
 	"path/filepath"
 	"testing"
+
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/factor/backtest"
 )
 
 func patchPortfolio(t *testing.T, sequence uint64, mode factor.PortfolioMode, nav float64, weights map[int32]float64) *factor.TargetPortfolio {
@@ -91,19 +94,19 @@ func TestAccountPatchKeepsDriftedQuantityAndAbsoluteTarget(t *testing.T) {
 }
 
 func TestPaperLimitRestsAcrossSlippageAndTickCrossingWithoutMutation(t *testing.T) {
-	for _, side := range []execution.OrderSide{execution.Buy, execution.Sell} {
+	for _, side := range []ledger.OrderSide{ledger.Buy, ledger.Sell} {
 		for _, slip := range []string{"0.01", "0"} {
 			t.Run(string(side)+slip, func(t *testing.T) {
 				a, _ := NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.01"), dnum.RequireFromString(slip))
 				price, limit := "100", "100"
 				if slip == "0" {
-					if side == execution.Buy {
+					if side == ledger.Buy {
 						price, limit = "100.1", "100.2"
 					} else {
 						price, limit = "99.9", "99.8"
 					}
 				}
-				o := execution.OrderIntent{ID: "o", Instrument: execution.Instrument{ID: "i", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 8}, Side: side, Steps: 1, Limit: dnum.RequireFromString(limit), Observation: execution.ExecutionObservation{Price: dnum.RequireFromString(price), AtMS: 11}, SubmitAtMS: 11}
+				o := ledger.OrderIntent{ID: "o", Instrument: ledger.Instrument{ID: "i", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 8}, Side: side, Steps: 1, Limit: dnum.RequireFromString(limit), Observation: ledger.ExecutionObservation{Price: dnum.RequireFromString(price), AtMS: 11}, SubmitAtMS: 11}
 				r, err := a.Submit(context.Background(), o, "c")
 				if err != nil {
 					t.Fatal(err)
@@ -120,7 +123,7 @@ func TestPaperLimitRestsAcrossSlippageAndTickCrossingWithoutMutation(t *testing.
 				}
 				if slip == "0" {
 					bound := dnum.RequireFromString(limit)
-					ids, err := a.AdvanceQuote(context.Background(), "i", execution.VisibleQuote{Bid: bound, Ask: bound, AtMS: 12, ReceivedMS: 12, ValidUntilMS: 100}, 12)
+					ids, err := a.AdvanceQuote(context.Background(), "i", ledger.VisibleQuote{Bid: bound, Ask: bound, AtMS: 12, ReceivedMS: 12, ValidUntilMS: 100}, 12)
 					if err != nil || len(ids) != 0 || a.Metrics().Fills != 0 {
 						t.Fatalf("fractional-bound quote filled before executable tick: ids=%v metrics=%+v err=%v", ids, a.Metrics(), err)
 					}
@@ -131,7 +134,7 @@ func TestPaperLimitRestsAcrossSlippageAndTickCrossingWithoutMutation(t *testing.
 				}
 				// A wider limit accepts the same tick-rounded price and charges fees.
 				fillPrice := dnum.NewFromInt(101)
-				if side == execution.Sell {
+				if side == ledger.Sell {
 					fillPrice = dnum.NewFromInt(99)
 				}
 				o.Limit = fillPrice
@@ -145,7 +148,7 @@ func TestPaperLimitRestsAcrossSlippageAndTickCrossingWithoutMutation(t *testing.
 					t.Fatalf("tick/fee changed: %+v", r.Fills[0])
 				}
 				visible := dnum.NewFromInt(100)
-				ids, err := a.AdvanceQuote(context.Background(), "i", execution.VisibleQuote{Bid: visible, Ask: visible, AtMS: 13, ReceivedMS: 13, ValidUntilMS: 100}, 13)
+				ids, err := a.AdvanceQuote(context.Background(), "i", ledger.VisibleQuote{Bid: visible, Ask: visible, AtMS: 13, ReceivedMS: 13, ValidUntilMS: 100}, 13)
 				if err != nil || len(ids) != 1 || ids[0] != "o" {
 					t.Fatalf("later limit-touch quote did not fill original resting order: %v %v", ids, err)
 				}
@@ -160,30 +163,30 @@ func TestPaperLimitRestsAcrossSlippageAndTickCrossingWithoutMutation(t *testing.
 
 func TestPaperLimitRestingAndCancellationPersistWithoutLedgerFill(t *testing.T) {
 	ctx := context.Background()
-	key := execution.AccountKey{VenueSessionIdentity: "paper-limit", Account: "a", SettlementDomain: "USD"}
-	store, err := execution.OpenStore(filepath.Join(t.TempDir(), "ledger.db"), key)
+	key := ledger.AccountKey{VenueSessionIdentity: "paper-limit", Account: "a", SettlementDomain: "USD"}
+	store, err := store.OpenStore(filepath.Join(t.TempDir(), "ledger.db"), key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	registry := &execution.AccountRegistry{}
+	registry := &account.AccountRegistry{}
 	handle, err := registry.Acquire(key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer registry.Close()
 	a, _ := NewPaperAdapter(dnum.NewFromInt(1000), dnum.RequireFromString("0.01"), dnum.RequireFromString("0.01"))
-	i := execution.Instrument{ID: "i", Version: "v", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 8}
-	intent := execution.EligibleIntent{ID: "intent", Account: key, Strategy: "s", Lot: "lot", Instrument: i.ID, Side: execution.Buy, Kind: execution.EntryIntent, QuantitySteps: 1, State: execution.Eligible, Conditions: execution.IntentConditions{Limit: dnum.NewFromInt(100)}}
-	plan := execution.Plan{ID: "plan", Sequence: 1, DecisionMS: 10, ExpiresMS: 100, Intents: []execution.EligibleIntent{intent}}
-	order := execution.OrderIntent{ID: "order", PlanID: plan.ID, Instrument: i, Side: execution.Buy, Steps: 1, Limit: dnum.NewFromInt(100), Observation: execution.ExecutionObservation{Price: dnum.NewFromInt(100), AtMS: 11, ValidUntilMS: 100}, Allocations: []execution.FillAllocation{{ID: "allocation", IntentID: intent.ID, Strategy: intent.Strategy, Lot: intent.Lot, Side: intent.Side, Kind: intent.Kind, Steps: 1}}}
+	i := ledger.Instrument{ID: "i", Version: "v", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 8}
+	intent := ledger.EligibleIntent{ID: "intent", Account: key, Strategy: "s", Lot: "lot", Instrument: i.ID, Side: ledger.Buy, Kind: ledger.EntryIntent, QuantitySteps: 1, State: ledger.Eligible, Conditions: ledger.IntentConditions{Limit: dnum.NewFromInt(100)}}
+	plan := ledger.Plan{ID: "plan", Sequence: 1, DecisionMS: 10, ExpiresMS: 100, Intents: []ledger.EligibleIntent{intent}}
+	order := ledger.OrderIntent{ID: "order", PlanID: plan.ID, Instrument: i, Side: ledger.Buy, Steps: 1, Limit: dnum.NewFromInt(100), Observation: ledger.ExecutionObservation{Price: dnum.NewFromInt(100), AtMS: 11, ValidUntilMS: 100}, Allocations: []ledger.FillAllocation{{ID: "allocation", IntentID: intent.ID, Strategy: intent.Strategy, Lot: intent.Lot, Side: intent.Side, Kind: intent.Kind, Steps: 1}}}
 	if err = store.SavePlan(ctx, plan); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.PrepareOrder(ctx, order, 11); err != nil {
 		t.Fatal(err)
 	}
-	owner := &execution.OwnerExecutor{Store: store, Handle: handle, Token: handle.Token(), Adapter: a}
+	owner := &account.OwnerExecutor{Store: store, Handle: handle, Token: handle.Token(), Adapter: a}
 	if err = owner.Send(order.ID, 11); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +194,7 @@ func TestPaperLimitRestingAndCancellationPersistWithoutLedgerFill(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.State != execution.OrderAcknowledged || stored.FilledSteps != 0 || !stored.ReportedFee.IsZero() {
+	if stored.State != ledger.OrderAcknowledged || stored.FilledSteps != 0 || !stored.ReportedFee.IsZero() {
 		t.Fatalf("phantom fill: %+v", stored)
 	}
 	snap, err := store.Snapshot(ctx)
@@ -205,7 +208,7 @@ func TestPaperLimitRestingAndCancellationPersistWithoutLedgerFill(t *testing.T) 
 		t.Fatal(err)
 	}
 	stored, err = store.Order(ctx, order.ID)
-	if err != nil || stored.State != execution.OrderCanceled || stored.FilledSteps != 0 || !stored.ReportedFee.IsZero() {
+	if err != nil || stored.State != ledger.OrderCanceled || stored.FilledSteps != 0 || !stored.ReportedFee.IsZero() {
 		t.Fatalf("resting limit cancellation did not persist without fills: %+v %v", stored, err)
 	}
 	snap, err = store.Snapshot(ctx)
@@ -217,12 +220,12 @@ func TestPaperLimitRestingAndCancellationPersistWithoutLedgerFill(t *testing.T) 
 func TestPaperRestingLimitRoundsHighPrecisionBoundsExactly(t *testing.T) {
 	for _, test := range []struct {
 		name, limit, executable string
-		side                    execution.OrderSide
+		side                    ledger.OrderSide
 	}{
-		{"buy-below-first-tick", "0.999999999999999999", "0", execution.Buy},
-		{"buy-below-second-tick", "1.999999999999999999", "1", execution.Buy},
-		{"sell-above-first-tick", "1.000000000000000001", "2", execution.Sell},
-		{"sell-above-second-tick", "2.000000000000000001", "3", execution.Sell},
+		{"buy-below-first-tick", "0.999999999999999999", "0", ledger.Buy},
+		{"buy-below-second-tick", "1.999999999999999999", "1", ledger.Buy},
+		{"sell-above-first-tick", "1.000000000000000001", "2", ledger.Sell},
+		{"sell-above-second-tick", "2.000000000000000001", "3", ledger.Sell},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -231,16 +234,16 @@ func TestPaperRestingLimitRoundsHighPrecisionBoundsExactly(t *testing.T) {
 				t.Fatal(err)
 			}
 			price := dnum.NewFromInt(3)
-			if test.side == execution.Sell {
+			if test.side == ledger.Sell {
 				price = dnum.NewFromInt(1)
 			}
 			bound := dnum.RequireFromString(test.limit)
-			order := execution.OrderIntent{ID: "precision", Instrument: execution.Instrument{ID: "i", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 8}, Side: test.side, Steps: 1, Limit: bound, Observation: execution.ExecutionObservation{Price: price, AtMS: 10}, SubmitAtMS: 10}
+			order := ledger.OrderIntent{ID: "precision", Instrument: ledger.Instrument{ID: "i", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USD", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1), MoneyScale: 8}, Side: test.side, Steps: 1, Limit: bound, Observation: ledger.ExecutionObservation{Price: price, AtMS: 10}, SubmitAtMS: 10}
 			receipt, err := adapter.Submit(ctx, order, "precision-client")
 			if err != nil || receipt.Rejected || len(receipt.Fills) != 0 {
 				t.Fatalf("limit did not rest: %+v %v", receipt, err)
 			}
-			ids, err := adapter.AdvanceQuote(ctx, "i", execution.VisibleQuote{Bid: bound, Ask: bound, AtMS: 11, ReceivedMS: 11, ValidUntilMS: 100}, 11)
+			ids, err := adapter.AdvanceQuote(ctx, "i", ledger.VisibleQuote{Bid: bound, Ask: bound, AtMS: 11, ReceivedMS: 11, ValidUntilMS: 100}, 11)
 			if err != nil || len(ids) != 0 {
 				t.Fatalf("fractional boundary filled before inward tick: %v %v", ids, err)
 			}
@@ -250,13 +253,13 @@ func TestPaperRestingLimitRoundsHighPrecisionBoundsExactly(t *testing.T) {
 			}
 			executable := dnum.RequireFromString(test.executable)
 			if !executable.IsPositive() {
-				ids, err = adapter.AdvanceQuote(ctx, "i", execution.VisibleQuote{Bid: dnum.NewFromInt(1), Ask: dnum.NewFromInt(1), AtMS: 12, ReceivedMS: 12, ValidUntilMS: 100}, 12)
+				ids, err = adapter.AdvanceQuote(ctx, "i", ledger.VisibleQuote{Bid: dnum.NewFromInt(1), Ask: dnum.NewFromInt(1), AtMS: 12, ReceivedMS: 12, ValidUntilMS: 100}, 12)
 				if err != nil || len(ids) != 0 || adapter.Metrics().Fills != 0 {
 					t.Fatal("sub-tick buy limit executed above original bound", ids, err)
 				}
 				return
 			}
-			ids, err = adapter.AdvanceQuote(ctx, "i", execution.VisibleQuote{Bid: executable, Ask: executable, AtMS: 12, ReceivedMS: 12, ValidUntilMS: 100}, 12)
+			ids, err = adapter.AdvanceQuote(ctx, "i", ledger.VisibleQuote{Bid: executable, Ask: executable, AtMS: 12, ReceivedMS: 12, ValidUntilMS: 100}, 12)
 			if err != nil || len(ids) != 1 || ids[0] != order.ID {
 				t.Fatal("inward executable tick did not fill", ids, err)
 			}

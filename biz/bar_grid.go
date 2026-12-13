@@ -30,7 +30,7 @@ func sessionCalendar(ins *orm.Instrument) *calendar.Calendar {
 func barRoundMS(ins *orm.Instrument, tf string, nowMS int64) int64 {
 	tfMS := int64(utils.TFToSecs(tf) * 1000)
 	if cal := sessionCalendar(ins); cal != nil {
-		return cal.Align(tfMS, nowMS)
+		return cal.Bind(tfMS).Align(nowMS)
 	}
 	return utils.AlignTfMSecs(nowMS, tfMS)
 }
@@ -43,11 +43,12 @@ func barsAheadEndMS(ins *orm.Instrument, tf string, nowMS int64, n int) int64 {
 	if cal == nil || n <= 0 || tfMS <= 0 {
 		return nowMS + int64(n)*tfMS
 	}
-	first := cal.Align(tfMS, nowMS)
-	if barTradeOpen(cal, tfMS, first) < nowMS {
-		first = cal.NextBar(tfMS, first)
+	grid := cal.Bind(tfMS)
+	first := grid.Align(nowMS)
+	if barTradeOpen(grid, first) < nowMS {
+		first = grid.Next(first)
 	}
-	return cal.BarEnd(tfMS, cal.BarsAhead(tfMS, first, n-1))
+	return grid.BarEnd(grid.Ahead(first, n-1))
 }
 
 // barsElapsed is the number of bars of tf that traded between fromMS and toMS, with the bars holding the two
@@ -64,17 +65,19 @@ func barsElapsed(ins *orm.Instrument, tf string, fromMS, toMS int64) float64 {
 	if toMS <= fromMS {
 		return 0
 	}
-	from, to := cal.Align(tfMS, fromMS), cal.Align(tfMS, toMS)
-	return float64(cal.BarCount(tfMS, from, to)) - barProgress(cal, tfMS, from, fromMS) + barProgress(cal, tfMS, to, toMS)
+	grid := cal.Bind(tfMS)
+	from, to := grid.Align(fromMS), grid.Align(toMS)
+	return float64(grid.Count(from, to)) - barProgress(grid, from, fromMS) + barProgress(grid, to, toMS)
 }
 
-// barTradeOpen is the first instant the bar labelled label trades at. Calendar.BarOpen is the label itself for
+// barTradeOpen is the first instant the bar labelled label trades at. Grid.Open is the label itself for
 // an intraday bar and for a daily bar that begins with a day session (its midnight); the first session then
 // begins after the closed stretch that follows it.
-func barTradeOpen(cal *calendar.Calendar, tfMS, label int64) int64 {
-	open := cal.BarOpen(tfMS, label)
+func barTradeOpen(grid calendar.Grid, label int64) int64 {
+	cal := grid.Calendar()
+	open := grid.Open(label)
 	if !cal.IsOpen(open) {
-		if next, ok := cal.NextOpen(open); ok && next < cal.BarEnd(tfMS, label) {
+		if next, ok := cal.NextOpen(open); ok && next < grid.BarEnd(label) {
 			return next
 		}
 	}
@@ -82,8 +85,8 @@ func barTradeOpen(cal *calendar.Calendar, tfMS, label int64) int64 {
 }
 
 // barProgress is the share of the trading time of the bar labelled label that has passed at ts.
-func barProgress(cal *calendar.Calendar, tfMS, label, ts int64) float64 {
-	open, end := barTradeOpen(cal, tfMS, label), cal.BarEnd(tfMS, label)
+func barProgress(grid calendar.Grid, label, ts int64) float64 {
+	open, end := barTradeOpen(grid, label), grid.BarEnd(label)
 	if ts <= open || end <= open {
 		return 0
 	}
@@ -91,7 +94,7 @@ func barProgress(cal *calendar.Calendar, tfMS, label, ts int64) float64 {
 		return 1
 	}
 	total, done := end-open, ts-open
-	for _, g := range cal.ClosedRanges(open, end) {
+	for _, g := range grid.Calendar().ClosedRanges(open, end) {
 		total -= g[1] - g[0]
 		if ts > g[0] {
 			done -= min(ts, g[1]) - g[0]
@@ -107,7 +110,7 @@ func barProgress(cal *calendar.Calendar, tfMS, label, ts int64) float64 {
 // longer session-grid bar.
 func seriesBarOpenMS(evt *orm.DataSeries) int64 {
 	if cal := sessionCalendar(evt.Ins); cal != nil && evt.TimeFrame != "" {
-		return barTradeOpen(cal, int64(utils.TFToSecs(evt.TimeFrame))*1000, evt.TimeMS)
+		return barTradeOpen(cal.Bind(int64(utils.TFToSecs(evt.TimeFrame))*1000), evt.TimeMS)
 	}
 	return evt.TimeMS
 }

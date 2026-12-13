@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/factor"
-	"github.com/banbox/banbot/factor/backtest"
 	"maps"
 	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
+
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/factor"
+	"github.com/banbox/banbot/factor/backtest"
 )
 
 // Live consumes provider records and flushes completed decision barriers using
@@ -226,7 +227,7 @@ func (l *Live) HasFundingSID(sid int32) bool { return slices.Contains(l.FundingS
 
 // InstrumentForSID resolves the actual execution identity, which may differ
 // from the market-data symbol. Account-level funding SIDs use their own map.
-func (l *Live) InstrumentForSID(sid int32) (execution.Instrument, bool) {
+func (l *Live) InstrumentForSID(sid int32) (ledger.Instrument, bool) {
 	if account, ok := l.sink.(*AccountSink); ok {
 		if instrument, exists := account.FundingInstruments[sid]; exists {
 			return instrument, true

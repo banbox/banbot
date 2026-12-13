@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/live"
@@ -103,7 +103,7 @@ type LiveEnv struct {
 	configs    []runner.Config
 	hubDecided bool
 	closers    []func() error
-	clients    []*execution.HubClient
+	clients    []*hub.HubClient
 	state      map[string]any
 }
 

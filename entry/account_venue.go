@@ -9,7 +9,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -37,7 +38,7 @@ type accountVenue struct {
 }
 
 // venueSessionIdentity is the stable, non-secret identity of a trading venue session in an environment: the first
-// field of an execution.AccountKey.
+// field of an ledger.AccountKey.
 func venueSessionIdentity(venue, marketType, env string) string {
 	if marketType == "" {
 		return venue + "/" + env
@@ -45,7 +46,7 @@ func venueSessionIdentity(venue, marketType, env string) string {
 	return venue + "/" + marketType + "/" + env
 }
 
-// Identity is the venue-session identity of the account's execution.AccountKey.
+// Identity is the venue-session identity of the account's ledger.AccountKey.
 func (v *accountVenue) Identity(env string) string {
 	return venueSessionIdentity(v.VenueID, v.Type, env)
 }
@@ -145,7 +146,7 @@ type accountUnit struct {
 	SID    int32
 	Market *exg.MarketCtx
 	Symbol *orm.Instrument
-	Unit   execution.BanexgInstrument
+	Unit   venuepkg.BanexgInstrument
 }
 
 // accountUnits resolves the instruments one execution account registers from its declaration (sid -> canonical
@@ -153,16 +154,16 @@ type accountUnit struct {
 //
 //   - an instrument is the account's when the broker lists it and one of the account's markets accepts it;
 //   - its ledger descriptor is derived from the broker's metadata and the market's rule profile
-//     (execution.InstrumentFromBanexgMarket). A declaration that carries explicit units is cross-checked
+//     (venue.InstrumentFromBanexgMarket). A declaration that carries explicit units is cross-checked
 //     against it and used as declared (a plain descriptor); a declaration that only names the instrument takes
 //     the derived, rule-bound descriptor;
 //   - what the account cannot trade is refused per instrument and never blocks the others: an instrument of a
 //     market the account does not trade, of a market without a broker (typed errs.CodeNotSupport), or one the
-//     ledger does not support (*execution.UnsupportedError: options, physical delivery, a settlement currency
+//     ledger does not support (*ledger.UnsupportedError: options, physical delivery, a settlement currency
 //     other than the account's).
 //
 // domain is the account's settlement currency ("" = take it from the instruments, see settlementDomain).
-func accountUnits(venue *accountVenue, all *exg.Markets, declared map[int32]execution.Instrument, sidMap map[int32]string, domain string) (units []accountUnit, refused map[string]error, err error) {
+func accountUnits(venue *accountVenue, all *exg.Markets, declared map[int32]ledger.Instrument, sidMap map[int32]string, domain string) (units []accountUnit, refused map[string]error, err error) {
 	refused = make(map[string]error)
 	sids := make([]int32, 0, len(sidMap))
 	for sid := range sidMap {
@@ -200,9 +201,9 @@ func accountUnits(venue *accountVenue, all *exg.Markets, declared map[int32]exec
 			units = append(units, accountUnit{SID: sid, Market: owner, Symbol: ins})
 			continue
 		}
-		expected, deriveErr := execution.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, marketRules(venue.VenueID, owner, ins)))
+		expected, deriveErr := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, marketRules(venue.VenueID, owner, ins)))
 		if deriveErr != nil {
-			if errors.Is(deriveErr, execution.ErrUnsupported) {
+			if errors.Is(deriveErr, ledger.ErrUnsupported) {
 				refused[symbol] = deriveErr
 				continue
 			}
@@ -228,13 +229,13 @@ func accountUnits(venue *accountVenue, all *exg.Markets, declared map[int32]exec
 			refused[symbol] = supportErr
 			continue
 		}
-		units = append(units, accountUnit{SID: sid, Market: owner, Symbol: ins, Unit: execution.BanexgInstrument{Symbol: symbol, Instrument: unit}})
+		units = append(units, accountUnit{SID: sid, Market: owner, Symbol: ins, Unit: venuepkg.BanexgInstrument{Symbol: symbol, Instrument: unit}})
 	}
 	return units, refused, nil
 }
 
 // derivedUnit reports whether a declaration only names the instrument: its units come from the venue.
-func derivedUnit(unit execution.Instrument) bool {
+func derivedUnit(unit ledger.Instrument) bool {
 	return unit.Valuation == "" && unit.Version == "" && unit.QuantityStep.IsZero() && unit.PriceTick.IsZero()
 }
 
@@ -263,19 +264,19 @@ func notTradedHere(venue *accountVenue, all *exg.Markets, symbol string) error {
 	return errNotTraded("instrument %s belongs to no market account %s trades on %s", symbol, venue.Account, venue.VenueID)
 }
 
-// ledgerSupports refuses, with the typed *execution.UnsupportedError, an instrument the account ledger cannot
+// ledgerSupports refuses, with the typed *ledger.UnsupportedError, an instrument the account ledger cannot
 // carry. Single-leg options and bonds are carried by the account store on a real venue session and on a
 // simulated (dry_run) one alike; what stays refused is physical delivery of a futures contract and an
 // instrument settled in a currency other than the account's. Multi-leg orders, portfolio margin and inverse
 // options are refused where they are built (InstrumentFromBanexgMarket, the order path).
-func ledgerSupports(unit execution.Instrument, market *banexg.Market, domain string, paper bool) error {
-	if unit.Rules != nil && unit.Rules.Settlement().Delivery == "physical" && unit.Valuation != execution.ValuationSpot && !unit.IsOption() {
-		return &execution.UnsupportedError{Feature: "physical delivery of a contract (the ledger settles contracts in cash)", Instrument: unit.ID}
+func ledgerSupports(unit ledger.Instrument, market *banexg.Market, domain string, paper bool) error {
+	if unit.Rules != nil && unit.Rules.Settlement().Delivery == "physical" && unit.Valuation != ledger.ValuationSpot && !unit.IsOption() {
+		return &ledger.UnsupportedError{Feature: "physical delivery of a contract (the ledger settles contracts in cash)", Instrument: unit.ID}
 	}
 	if domain != "" && unit.SettlementCurrency != domain {
 		// strategy attribution, the risk budget and the venue cash reconciliation of an account run in one
 		// currency
-		return &execution.UnsupportedError{Feature: "instrument settled in " + unit.SettlementCurrency + " on an account whose settlement currency is " + domain, Instrument: unit.ID}
+		return &ledger.UnsupportedError{Feature: "instrument settled in " + unit.SettlementCurrency + " on an account whose settlement currency is " + domain, Instrument: unit.ID}
 	}
 	return nil
 }
@@ -337,7 +338,7 @@ func bindingUnits(venue *accountVenue, all *exg.Markets, c *runner.Config, base 
 			return nil, nil, nil, fmt.Errorf("account %s: %w", c.AccountID, err)
 		}
 	}
-	kept := make(map[int32]execution.Instrument, len(units))
+	kept := make(map[int32]ledger.Instrument, len(units))
 	symbols = make(map[int32]*orm.Instrument, len(units))
 	accepted := units[:0]
 	for _, unit := range units {

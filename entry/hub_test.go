@@ -10,8 +10,10 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 )
 
 func TestHubCommandAndSpiderCompatibility(t *testing.T) {
@@ -55,27 +57,27 @@ func TestHubPublicSnapshotDoesNotInheritPrivateAccounts(t *testing.T) {
 	}
 }
 
-func hubConfigFixture() (execution.HubAccountRegistration, HubAccountConfig) {
+func hubConfigFixture() (hub.HubAccountRegistration, HubAccountConfig) {
 	d := dnum.RequireFromString
-	c := HubAccountConfig{Exchange: "example", Instruments: []execution.BanexgInstrument{{Symbol: "BTC/USDT:USDT", Instrument: execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: d("0.01"), PriceTick: d("0.1"), ContractSize: d("1"), MoneyScale: 8}}}, Capital: map[execution.StrategyID]dnum.Dec{"s": d("100")}, PaperCash: d("1000"), Risk: execution.PortfolioRisk{MarginRate: d("0.1"), MaxAccountMargin: d("100"), MaxVirtualGross: d("1000"), StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{"s": d("500")}}}
-	return execution.HubAccountRegistration{Account: execution.AccountKey{VenueSessionIdentity: "example/linear/dry_run", Account: "default", SettlementDomain: "USDT"}, Env: core.RunEnvDryRun}, c
+	c := HubAccountConfig{Exchange: "example", Instruments: []venue.BanexgInstrument{{Symbol: "BTC/USDT:USDT", Instrument: ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: d("0.01"), PriceTick: d("0.1"), ContractSize: d("1"), MoneyScale: 8}}}, Capital: map[ledger.StrategyID]dnum.Dec{"s": d("100")}, PaperCash: d("1000"), Risk: ledger.PortfolioRisk{MarginRate: d("0.1"), MaxAccountMargin: d("100"), MaxVirtualGross: d("1000"), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"s": d("500")}}}
+	return hub.HubAccountRegistration{Account: ledger.AccountKey{VenueSessionIdentity: "example/linear/dry_run", Account: "default", SettlementDomain: "USDT"}, Env: core.RunEnvDryRun}, c
 }
 
 func TestHubAccountConfigurationIsExplicitAndEnvironmentIsolated(t *testing.T) {
-	for name, mutate := range map[string]func(*execution.HubAccountRegistration, *HubAccountConfig){
-		"valid":             func(_ *execution.HubAccountRegistration, _ *HubAccountConfig) {},
-		"wrong-environment": func(r *execution.HubAccountRegistration, _ *HubAccountConfig) { r.Env = "backtest" },
-		"wrong-identity": func(r *execution.HubAccountRegistration, _ *HubAccountConfig) {
+	for name, mutate := range map[string]func(*hub.HubAccountRegistration, *HubAccountConfig){
+		"valid":             func(_ *hub.HubAccountRegistration, _ *HubAccountConfig) {},
+		"wrong-environment": func(r *hub.HubAccountRegistration, _ *HubAccountConfig) { r.Env = "backtest" },
+		"wrong-identity": func(r *hub.HubAccountRegistration, _ *HubAccountConfig) {
 			r.Account.VenueSessionIdentity = "example/linear/prod"
 		},
-		"paper-with-credentials": func(_ *execution.HubAccountRegistration, c *HubAccountConfig) { c.Credential = &config.AccountConfig{} },
-		"paper-with-takeover":    func(_ *execution.HubAccountRegistration, c *HubAccountConfig) { c.Takeover = "s" },
-		"missing-capital":        func(_ *execution.HubAccountRegistration, c *HubAccountConfig) { c.Capital = nil },
-		"missing-risk":           func(_ *execution.HubAccountRegistration, c *HubAccountConfig) { c.Risk.StrategyGrossLimits = nil },
-		"duplicate-instrument": func(_ *execution.HubAccountRegistration, c *HubAccountConfig) {
+		"paper-with-credentials": func(_ *hub.HubAccountRegistration, c *HubAccountConfig) { c.Credential = &config.AccountConfig{} },
+		"paper-with-takeover":    func(_ *hub.HubAccountRegistration, c *HubAccountConfig) { c.Takeover = "s" },
+		"missing-capital":        func(_ *hub.HubAccountRegistration, c *HubAccountConfig) { c.Capital = nil },
+		"missing-risk":           func(_ *hub.HubAccountRegistration, c *HubAccountConfig) { c.Risk.StrategyGrossLimits = nil },
+		"duplicate-instrument": func(_ *hub.HubAccountRegistration, c *HubAccountConfig) {
 			c.Instruments = append(c.Instruments, c.Instruments[0])
 		},
-		"production-without-credentials": func(r *execution.HubAccountRegistration, c *HubAccountConfig) {
+		"production-without-credentials": func(r *hub.HubAccountRegistration, c *HubAccountConfig) {
 			r.Env, r.Account.VenueSessionIdentity = core.RunEnvProd, "example/linear/prod"
 			c.PaperCash = dnum.Zero
 		},

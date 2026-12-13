@@ -95,7 +95,7 @@ stop_ms int8 NOT NULL, has_data boolean NOT NULL DEFAULT true, UNIQUE (sid, tbl,
 	if _, err := On(q).insertOHLCVRowsLocked(stock.BarFamily(), "1m", rows); err != nil {
 		t.Fatal(err)
 	}
-	if err := On(q).RepairKlineRangeFromPhysical(stock.ID, "1m", start, cal.NextBar(orm.TestMinMS, rows[len(rows)-1].TimeMS)); err != nil {
+	if err := On(q).RepairKlineRangeFromPhysical(stock.ID, "1m", start, cal.Bind(orm.TestMinMS).Next(rows[len(rows)-1].TimeMS)); err != nil {
 		t.Fatal(err)
 	}
 	if err := On(q).UpdateBigHyper(stock, "1m", rows[0].TimeMS, rows[len(rows)-1].EndMS); err != nil {

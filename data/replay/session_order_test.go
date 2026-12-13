@@ -50,7 +50,7 @@ func sessionTestSeries(t *testing.T, exs *orm.Instrument, cal *calendar.Calendar
 	t.Helper()
 	const minute = int64(60000)
 	var bars []*banexg.Kline
-	for label := cal.FirstBar(minute, startMS); label < endMS; label = cal.NextBar(minute, label) {
+	for label := cal.Bind(minute).First(startMS); label < endMS; label = cal.Bind(minute).Next(label) {
 		bars = append(bars, &banexg.Kline{Time: label, Open: 1, High: 2, Low: 1, Close: 2, Volume: 1})
 	}
 	rows, _, err := orm.ResampleDataSeries(exs, tf, ormSeries.KLinesToSeries(exs, "1m", bars, nil, false, true), nil, tfMS, 0, minute, cal, false)

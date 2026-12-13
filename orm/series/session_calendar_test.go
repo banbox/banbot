@@ -258,10 +258,10 @@ func TestRequestWindowAndWrittenRangeOnSessionCalendar(t *testing.T) {
 		t.Fatalf("round-the-clock window = %d..%d", start, end)
 	}
 	// The stop of a written range: the next expected label.
-	if got := cal.NextBar(orm.TestMinMS, at("2024-03-08 14:59")); got != at("2024-03-11 09:30") {
+	if got := cal.Bind(orm.TestMinMS).Next(at("2024-03-08 14:59")); got != at("2024-03-11 09:30") {
 		t.Fatalf("range stop after Friday's last bar = %d", got)
 	}
-	if got := cal.NextBar(orm.TestMinMS, at("2024-03-08 11:29")); got != at("2024-03-08 13:00") {
+	if got := cal.Bind(orm.TestMinMS).Next(at("2024-03-08 11:29")); got != at("2024-03-08 13:00") {
 		t.Fatalf("range stop before lunch = %d", got)
 	}
 }

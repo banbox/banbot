@@ -1,6 +1,10 @@
-package rule
+package rule_test
 
-import "testing"
+import (
+	"testing"
+
+	. "github.com/banbox/banbot/rule"
+)
 
 // Values below were checked against primary sources (exchange/regulator rulebooks and fee tables);
 // doc/project/10_rule.md "Source table" lists the source and effective date of each. A failing case

@@ -283,7 +283,7 @@ func (d *DataHub) AllReady() bool {
 					if tfMS == 0 {
 						tfMS = int64(utils2.TFToSecs(tf)) * 1000
 					}
-					closes = tfMS <= 0 || cal.ClosesAt(tfMS, d.curMS)
+					closes = tfMS <= 0 || cal.Bind(tfMS).ClosesAt(d.curMS)
 				}
 				if closes && fields.DoneMS < d.curMS {
 					return false
@@ -770,7 +770,7 @@ func dataEndMS(evt *orm.DataSeries) int64 {
 		return evt.TimeMS
 	}
 	// The end of the bar on the instrument's calendar (TimeMS + timeframe around the clock).
-	return evt.Ins.Calendar().BarEnd(int64(secs)*1000, evt.TimeMS)
+	return evt.Ins.Calendar().Bind(int64(secs) * 1000).BarEnd(evt.TimeMS)
 }
 
 func timeFrameClosesAt(tf string, curMS int64) bool {

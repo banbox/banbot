@@ -8,7 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/execution"
+	accountpkg "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/fsx"
 
 	"github.com/banbox/banbot/biz"
@@ -255,7 +256,7 @@ func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string
 		if ledger.Mode != "" {
 			data, err := executionBalanceData(ledger.Currency, h.GatewayExecutionMetrics(ledger.Snapshot))
 			if err == nil && ledger.Snapshot != nil {
-				data["items"] = executionCashItems(data, execution.SnapshotAccountView(*ledger.Snapshot, nil), h.GatewayExecutionMetrics(ledger.Snapshot))
+				data["items"] = executionCashItems(data, accountpkg.SnapshotAccountView(*ledger.Snapshot, nil), h.GatewayExecutionMetrics(ledger.Snapshot))
 			}
 			return data, err
 		}
@@ -294,7 +295,7 @@ func (h *Portfolio) ReadBalance(ctx context.Context, account string) (map[string
 
 // executionCashItems are the balance items of an execution account: one per currency of its ledger, or the
 // settlement row of data when the ledger holds no cash.
-func executionCashItems(data map[string]any, view execution.AccountView, metrics strat.AccountMetrics) any {
+func executionCashItems(data map[string]any, view ledger.AccountView, metrics strat.AccountMetrics) any {
 	if metrics.Valid {
 		impliedBaseMargin(&view, metrics.Available)
 	}

@@ -52,7 +52,7 @@ Account export (`StartAccountDownload` / `GetAccountDownload`) and archive URLs 
 
 ## Trading calendars
 
-Bar alignment comes from the instrument's trading calendar: `Align` / `BarEnd` / `NextBar` of `orm.Instrument.Calendar()`. exg obtains calendars from venues and stores them:
+Bar alignment comes from the instrument's trading calendar: `Align` / `BarEnd` / `Next` of `orm.Instrument.Calendar().Bind(tfMS)`. exg obtains calendars from venues and stores them:
 
 - `CalendarRefOf(info *banexg.ExgInfo, market *banexg.Market) (CalendarRef, error)`: which calendar a market uses (`ID`, `TZ`, `Sessions`, `Exchange`, `ExchangeWide` and more); a market that is always open uses `calendar.FullDayID`. `CalendarID(info, market)` returns only the id
 - `CalendarStore`: the calendar persistence interface (`GetCalendarCoverage`, `ListCalendarCoverage`, `GetCalendarDays`, `SaveCalendar`); `calendarstore.CalendarStore` is the database implementation

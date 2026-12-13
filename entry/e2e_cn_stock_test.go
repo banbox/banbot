@@ -1,21 +1,6 @@
 package entry
 
-import (
-	"fmt"
-	"math"
-	"strings"
-	"testing"
-	"time"
-
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/adjust"
-	ormFin "github.com/banbox/banbot/orm/fin"
-	"github.com/banbox/banbot/orm/ormo"
-	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg"
-)
-
-// Scenario (c): China A-shares end to end on both databases (profile rule/profiles/cn_stock.yml).
+// Scenario (c): China A-shares end to end on both databases (profile rule/profile/profiles/cn_stock.yml).
 //
 // The venue is the data-only tushare adapter (the paper venue fills), the market `cn` has the A-share calendar
 // (Asia/Shanghai 09:30-11:30 + 13:00-15:00, stored as a provider calendar). 1h bars therefore carry the labels
@@ -47,6 +32,22 @@ import (
 //
 // Report: profit 384.60 + 406.50 + 584.70 = 1,375.80, fees 15.40 + 13.50 + 15.30 = 44.20; the wallet CNY 1,000,000
 // ends at 1,001,375.80 (all sales are settled by the end).
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/orm/adjust"
+
+	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
+)
 
 func e2eCNStock(env *e2eEnv, base string) *banexg.Market {
 	return &banexg.Market{ID: base + env.Tag, Symbol: base + env.Tag, Base: base + env.Tag, Quote: "CNY", Settle: "CNY",

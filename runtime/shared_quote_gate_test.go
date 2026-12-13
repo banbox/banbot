@@ -3,10 +3,11 @@ package runtime
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 func TestAccountVisibleQuoteCancellationIsJoinedBeforeAdapterClose(t *testing.T) {
@@ -19,13 +20,13 @@ func TestAccountVisibleQuoteCancellationIsJoinedBeforeAdapterClose(t *testing.T)
 		t.Fatal(err)
 	}
 	started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
-	if err := rt.SharedExecution().RegisterAccountQuotes([]execution.Instrument{i}, func(ctx context.Context, _ string, _ int64) (execution.VisibleQuote, error) {
+	i := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
+	if err := rt.SharedExecution().RegisterAccountQuotes([]ledger.Instrument{i}, func(ctx context.Context, _ string, _ int64) (ledger.VisibleQuote, error) {
 		close(started)
 		<-ctx.Done()
 		close(canceled)
 		<-release
-		return execution.VisibleQuote{}, ctx.Err()
+		return ledger.VisibleQuote{}, ctx.Err()
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -81,14 +82,14 @@ func TestBorrowerQuoteCancellationStopsIOAndPreservesSibling(t *testing.T) {
 				t.Fatal(err)
 			}
 			started := make(chan struct{})
-			i := execution.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
-			if err := rt.SharedExecution().RegisterAccountQuotes([]execution.Instrument{i}, func(ctx context.Context, _ string, now int64) (execution.VisibleQuote, error) {
+			i := ledger.Instrument{ID: "BTC", Version: "v1", Valuation: "linear_perpetual", SettlementCurrency: "USDT", QuantityStep: dnum.NewFromInt(1), ContractSize: dnum.NewFromInt(1), PriceTick: dnum.NewFromInt(1)}
+			if err := rt.SharedExecution().RegisterAccountQuotes([]ledger.Instrument{i}, func(ctx context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
 				if now == 2 {
-					return execution.VisibleQuote{AtMS: 2}, nil
+					return ledger.VisibleQuote{AtMS: 2}, nil
 				}
 				close(started)
 				<-ctx.Done()
-				return execution.VisibleQuote{}, ctx.Err()
+				return ledger.VisibleQuote{}, ctx.Err()
 			}, nil); err != nil {
 				t.Fatal(err)
 			}

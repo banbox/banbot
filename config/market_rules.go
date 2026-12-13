@@ -11,7 +11,7 @@ package config
 //	      class: {sizing: {lot: 200}}                       # every instrument of the market
 //	      symbols: {"600519": {tradability: {short_allowed: true}}}   # one instrument, wins over class
 //
-// The instrument's own stored `rule_overrides` (rule.ParsePatch) sits between the two: class < stored < symbol.
+// The instrument's own stored `rule_overrides` (profile.ParsePatch) sits between the two: class < stored < symbol.
 type MarketRules struct {
 	// Class is the patch of every instrument of the market.
 	Class map[string]interface{} `yaml:"class,omitempty" mapstructure:"class"`
@@ -28,7 +28,7 @@ func (r *MarketRules) Clone() *MarketRules {
 }
 
 // Raw returns the class patch and the symbol patches as written (nil-safe); the `rule` package parses them
-// (rule.ParseMarketPatches).
+// (profile.ParseMarketPatches).
 func (r *MarketRules) Raw() (class map[string]interface{}, symbols map[string]map[string]interface{}) {
 	if r == nil {
 		return nil, nil

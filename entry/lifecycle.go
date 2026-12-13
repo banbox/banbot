@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
-func openRobotLifecycle(snapshot *config.Spec, account execution.AccountKey) *lifecycle.Journal {
+func openRobotLifecycle(snapshot *config.Spec, account ledger.AccountKey) *lifecycle.Journal {
 	if snapshot == nil || snapshot.View() == nil || snapshot.DataDir() == "" || robotLifecycleOff() {
 		return nil
 	}

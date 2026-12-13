@@ -2,16 +2,17 @@ package runtime
 
 import (
 	"context"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
 	"testing"
+
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 func TestSharedFactorUpdatePreservesPreparedLegacyConditions(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	a := f.rt.SharedExecution()
 	i := f.bridge.Instruments["BTC"]
-	if err := a.CashEvent(execution.CashEvent{ID: "split", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
+	if err := a.CashEvent(ledger.CashEvent{ID: "split", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Strategy: "ts", Amount: dnum.NewFromInt(-500)}, {Strategy: "cs", Amount: dnum.NewFromInt(500)}}, AtMS: 101}); err != nil {
 		t.Fatal(err)
 	}
 	risk := f.bridge.Risk
@@ -20,13 +21,13 @@ func TestSharedFactorUpdatePreservesPreparedLegacyConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	risk.Marks = map[string]dnum.Dec{"BTC": dnum.NewFromInt(90)}
-	quote := execution.VisibleQuote{Bid: dnum.NewFromInt(90), Ask: dnum.NewFromInt(90), AtMS: 101, ReceivedMS: 101, ValidUntilMS: 301, Bar: 1}
-	source := execution.EligibleIntent{ID: "original-limit", Account: f.key, Strategy: "ts", Lot: "pending", Instrument: "BTC", Side: execution.Buy, Kind: execution.EntryIntent, QuantitySteps: 10, Conditions: execution.IntentConditions{Limit: dnum.NewFromInt(90), CreatedBar: 1, StopBars: 5, ExpiresAtMS: 150}}
-	old, err := a.PrepareRebalance(execution.CombinedRebalance{PlanID: "legacy-prepared", DecisionMS: 101, ExpiresMS: 150, Requests: []execution.InstrumentRebalance{{Instrument: i, Quote: quote, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: "pending", SignedSteps: 10}}, IntentConstraints: []execution.EligibleIntent{source}}}, Risk: risk})
+	quote := ledger.VisibleQuote{Bid: dnum.NewFromInt(90), Ask: dnum.NewFromInt(90), AtMS: 101, ReceivedMS: 101, ValidUntilMS: 301, Bar: 1}
+	source := ledger.EligibleIntent{ID: "original-limit", Account: f.key, Strategy: "ts", Lot: "pending", Instrument: "BTC", Side: ledger.Buy, Kind: ledger.EntryIntent, QuantitySteps: 10, Conditions: ledger.IntentConditions{Limit: dnum.NewFromInt(90), CreatedBar: 1, StopBars: 5, ExpiresAtMS: 150}}
+	old, err := a.PrepareRebalance(ledger.CombinedRebalance{PlanID: "legacy-prepared", DecisionMS: 101, ExpiresMS: 150, Requests: []ledger.InstrumentRebalance{{Instrument: i, Quote: quote, Targets: []ledger.ExecutableTarget{{Strategy: "ts", Lot: "pending", SignedSteps: 10}}, IntentConstraints: []ledger.EligibleIntent{source}}}, Risk: risk})
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := execution.CombinedRebalance{PlanID: "factor-next", DecisionMS: 102, ExpiresMS: 200, Requests: []execution.InstrumentRebalance{{Instrument: i, Quote: quote, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: "pending", SignedSteps: 10}, {Strategy: "cs", Lot: "cs", SignedSteps: 2}}}}, Risk: risk}
+	request := ledger.CombinedRebalance{PlanID: "factor-next", DecisionMS: 102, ExpiresMS: 200, Requests: []ledger.InstrumentRebalance{{Instrument: i, Quote: quote, Targets: []ledger.ExecutableTarget{{Strategy: "ts", Lot: "pending", SignedSteps: 10}, {Strategy: "cs", Lot: "cs", SignedSteps: 2}}}}, Risk: risk}
 	request.Requests[0].Quote.Bid = dnum.NewFromInt(91)
 	request.Requests[0].Quote.Ask = dnum.NewFromInt(91)
 	if _, err := a.PrepareRebalance(request); err == nil {
@@ -71,8 +72,8 @@ func TestSharedSendUsesCurrentAccountClockAfterQuoteCollection(t *testing.T) {
 	a := f.rt.SharedExecution()
 	i := f.bridge.Instruments["BTC"]
 	f.rt.Clock.SetTimeMS(101)
-	q := execution.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: 101, ReceivedMS: 101, ValidUntilMS: 150, Bar: 1}
-	prepared, err := a.PrepareRebalance(execution.CombinedRebalance{PlanID: "clock-expiry", DecisionMS: 101, ExpiresMS: 150, Requests: []execution.InstrumentRebalance{{Instrument: i, Quote: q, Targets: []execution.ExecutableTarget{{Strategy: "ts", Lot: "clock-lot", SignedSteps: 10}}}}})
+	q := ledger.VisibleQuote{Bid: dnum.NewFromInt(100), Ask: dnum.NewFromInt(100), AtMS: 101, ReceivedMS: 101, ValidUntilMS: 150, Bar: 1}
+	prepared, err := a.PrepareRebalance(ledger.CombinedRebalance{PlanID: "clock-expiry", DecisionMS: 101, ExpiresMS: 150, Requests: []ledger.InstrumentRebalance{{Instrument: i, Quote: q, Targets: []ledger.ExecutableTarget{{Strategy: "ts", Lot: "clock-lot", SignedSteps: 10}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,9 +1,12 @@
-package rule
+package rule_test
 
 import (
 	"strings"
 	"sync"
 	"testing"
+
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 const layered = `
@@ -34,7 +37,7 @@ func loaded(t *testing.T, docs ...string) *Resolver {
 	t.Helper()
 	r := NewEmptyResolver()
 	for _, d := range docs {
-		if err := r.Load([]byte(d)); err != nil {
+		if err := profile.Load(r, []byte(d)); err != nil {
 			t.Fatalf("Load: %v", err)
 		}
 	}
@@ -43,7 +46,7 @@ func loaded(t *testing.T, docs ...string) *Resolver {
 
 func patch(t *testing.T, s string) *Patch {
 	t.Helper()
-	p, err := ParsePatch([]byte(s))
+	p, err := profile.ParsePatch([]byte(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +174,7 @@ rules:
 // A user file overlays an embedded profile: here a zero-commission US broker.
 func TestOverlayEmbedded(t *testing.T) {
 	r := newResolver(t)
-	if err := r.Load([]byte("name: us_stock\ndefault:\n  fees:\n    - {name: commission, rate: 0, min: 0}\n  tradability: {short_allowed: true}\n  margin: {mode: rate, rate: 0.5}")); err != nil {
+	if err := profile.Load(r, []byte("name: us_stock\ndefault:\n  fees:\n    - {name: commission, rate: 0, min: 0}\n  tradability: {short_allowed: true}\n  margin: {mode: rate, rate: 0.5}")); err != nil {
 		t.Fatal(err)
 	}
 	rs, err := r.Resolve("us_stock", &usStock)
@@ -199,7 +202,7 @@ func TestLoadAndResolveErrors(t *testing.T) {
 		{"not yaml", "name: [", "parse"},
 	}
 	for _, c := range load {
-		if err := NewEmptyResolver().Load([]byte(c.doc)); err == nil || !strings.Contains(err.Error(), c.want) {
+		if err := profile.Load(NewEmptyResolver(), []byte(c.doc)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("Load %s: error = %v, want it to mention %q", c.name, err, c.want)
 		}
 	}
@@ -228,7 +231,7 @@ func TestLoadAndResolveErrors(t *testing.T) {
 	if _, err := newResolver(t).Resolve("moon_stock", &aShare); err == nil || !strings.Contains(err.Error(), "unknown profile") {
 		t.Errorf("unknown profile: %v", err)
 	}
-	if _, err := ParsePatch([]byte(`{sizing: {lots: 1}}`)); err == nil {
+	if _, err := profile.ParsePatch([]byte(`{sizing: {lots: 1}}`)); err == nil {
 		t.Error("ParsePatch accepted an unknown key")
 	}
 }
@@ -258,7 +261,7 @@ func TestResolverCache(t *testing.T) {
 		t.Fatal("old and new rule sets are not independent")
 	}
 	// Loading a profile drops cached results.
-	if err := r.Load([]byte("name: cn_stock\ndefault: {sizing: {lot: 300}}")); err != nil {
+	if err := profile.Load(r, []byte("name: cn_stock\ndefault: {sizing: {lot: 300}}")); err != nil {
 		t.Fatal(err)
 	}
 	if r.Lookup(key) != nil {
@@ -340,7 +343,7 @@ func TestConcurrentUse(t *testing.T) {
 				rs.RoundQty(true, 150, 0)
 				r.Lookup(Key{c.profile, c.spec.Scope, c.spec.Symbol})
 				if g == 0 && i%50 == 0 {
-					if err := r.Load([]byte("name: scratch\ndefault: {}")); err != nil {
+					if err := profile.Load(r, []byte("name: scratch\ndefault: {}")); err != nil {
 						t.Error(err)
 					}
 				}

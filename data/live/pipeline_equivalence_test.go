@@ -60,7 +60,7 @@ func eqSource(sc eqScenario, ins *orm.Instrument, seed int64) (rows []*orm.DataS
 	rng := rand.New(rand.NewSource(seed))
 	const minute = int64(60000)
 	cal := sc.cal
-	label := cal.FirstBar(minute, sc.first+int64(rng.Intn(180))*minute)
+	label := cal.Bind(minute).First(sc.first + int64(rng.Intn(180))*minute)
 	price := 100.0
 	stored = make(map[int64]*orm.DataSeries)
 	for i := 0; i < sc.bars; i++ {
@@ -78,7 +78,7 @@ func eqSource(sc eqScenario, ins *orm.Instrument, seed int64) (rows []*orm.DataS
 			values["oi"] = rng.Float64() * 1000
 		}
 		row := &orm.DataSeries{
-			Source: orm.SeriesSourceKline, Sid: ins.ID, TimeMS: label, EndMS: cal.BarEnd(minute, label),
+			Source: orm.SeriesSourceKline, Sid: ins.ID, TimeMS: label, EndMS: cal.Bind(minute).BarEnd(label),
 			TimeFrame: "1m", Closed: true, Values: values, Ins: ins,
 		}
 		stored[label] = row
@@ -86,7 +86,7 @@ func eqSource(sc eqScenario, ins *orm.Instrument, seed int64) (rows []*orm.DataS
 		if rng.Float64() >= sc.holes || i == 0 {
 			rows = append(rows, row)
 		}
-		label = cal.NextBar(minute, label)
+		label = cal.Bind(minute).Next(label)
 	}
 	return rows, stored
 }
@@ -112,7 +112,7 @@ func eqReader(stored map[int64]*orm.DataSeries, cal *calendar.Calendar) func(tf 
 			return nil, errs.NewMsg(core.ErrBadConfig, "equivalence reader serves 1m only, got %s", tf)
 		}
 		var out []*orm.DataSeries
-		for label := cal.FirstBar(minute, startMS); label < endMS; label = cal.NextBar(minute, label) {
+		for label := cal.Bind(minute).First(startMS); label < endMS; label = cal.Bind(minute).Next(label) {
 			if row := stored[label]; row != nil {
 				out = append(out, eqClone([]*orm.DataSeries{row})[0])
 			}
@@ -186,7 +186,7 @@ func eqRuns(rows []*orm.DataSeries, cal *calendar.Calendar) [][]*orm.DataSeries 
 	const minute = int64(60000)
 	var runs [][]*orm.DataSeries
 	for i, row := range rows {
-		if i == 0 || cal.NextBar(minute, rows[i-1].TimeMS) != row.TimeMS {
+		if i == 0 || cal.Bind(minute).Next(rows[i-1].TimeMS) != row.TimeMS {
 			runs = append(runs, nil)
 		}
 		runs[len(runs)-1] = append(runs[len(runs)-1], row)

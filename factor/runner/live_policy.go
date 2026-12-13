@@ -3,9 +3,10 @@ package runner
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/factor"
 	"slices"
+
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/factor"
 )
 
 func (l *Live) proposePolicyRound(ctx context.Context, frame factor.Frame, universe factor.Universe, sequence uint64, nav float64, completed, decision int64, token factor.RoundToken, diagnostics []factor.Diagnostic) error {
@@ -203,7 +204,7 @@ func (l *Live) executePolicy(ctx context.Context, now int64) error {
 			}
 		}
 	}
-	if errors.Is(err, execution.ErrPolicyEvidenceChanged) {
+	if errors.Is(err, account.ErrPolicyEvidenceChanged) {
 		return nil
 	}
 	if err != nil {

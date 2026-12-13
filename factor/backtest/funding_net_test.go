@@ -1,9 +1,10 @@
 package backtest
 
 import (
-	"github.com/banbox/banbot/execution"
 	"math"
 	"testing"
+
+	"github.com/banbox/banbot/execution/ledger"
 )
 
 // netBook holds the given quantities (instrument 1.. in order) bought at 100, all last marked at atMS 0.
@@ -34,7 +35,7 @@ func markAll(t *testing.T, b *Book, at int64, n int) {
 }
 
 func wantFunding(notional float64, dtMS int64, apr float64) float64 {
-	return notional * apr / 100 * float64(dtMS) / execution.FundingYearMS
+	return notional * apr / 100 * float64(dtMS) / ledger.FundingYearMS
 }
 
 // Funding is charged on the net long notional of the book, floored at 0.
@@ -118,7 +119,7 @@ func TestFundingNetPureLongBitwiseSameAsPerLeg(t *testing.T) {
 		at += 3600000
 		for sid := int32(1); sid <= 3; sid++ {
 			qty := b.led.Positions()[sid]
-			legacy += qty * b.led.Marks()[sid].Price * 10 / 100 * float64(at-prev) / execution.FundingYearMS
+			legacy += qty * b.led.Marks()[sid].Price * 10 / 100 * float64(at-prev) / ledger.FundingYearMS
 			if err := b.Mark(sid, Quote{AtMS: at, AvailableAt: at, Price: 100 + float64(i%5)}, at); err != nil {
 				t.Fatal(err)
 			}
@@ -206,7 +207,7 @@ func TestFundingNetPureLongMissingBarBitwiseSameAsPerLeg(t *testing.T) {
 			if sid == 2 && i%4 == 0 {
 				continue
 			}
-			legacy += b.led.Positions()[sid] * 100 * 10 / 100 * float64(i*hour-last[sid]) / execution.FundingYearMS
+			legacy += b.led.Positions()[sid] * 100 * 10 / 100 * float64(i*hour-last[sid]) / ledger.FundingYearMS
 			last[sid] = i * hour
 			if err := b.Mark(sid, Quote{AtMS: i * hour, AvailableAt: i * hour, Price: 100}, i*hour); err != nil {
 				t.Fatal(err)

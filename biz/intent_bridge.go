@@ -6,8 +6,8 @@ import (
 	"reflect"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -16,11 +16,11 @@ import (
 // quantity*ContractSize*ReferencePrice in the strategy NAV currency. Leverage
 // is retained for later risk validation; it does not multiply LegalCost.
 type IntentBridgeContext struct {
-	Account          execution.AccountKey
-	Strategy         execution.StrategyID
+	Account          ledger.AccountKey
+	Strategy         ledger.StrategyID
 	StrategyName     string
-	Lot              execution.VirtualLotID
-	Intent           execution.VirtualIntentID
+	Lot              ledger.VirtualLotID
+	Intent           ledger.VirtualIntentID
 	Instrument       string
 	QuantityStep     dnum.Dec
 	ContractSize     dnum.Dec
@@ -33,7 +33,7 @@ type IntentBridgeContext struct {
 }
 
 type EntryIntentBridge struct {
-	Intent              execution.EligibleIntent
+	Intent              ledger.EligibleIntent
 	Original            strat.EnterReq
 	DeferredProtections []string // retained, not yet executable or venue-native
 }
@@ -64,8 +64,8 @@ func validateLegacyNumbers(req any) error {
 	return nil
 }
 
-func (c IntentBridgeContext) intent(kind execution.IntentKind, side execution.OrderSide, steps int64, conditions execution.IntentConditions) execution.EligibleIntent {
-	return execution.EligibleIntent{ID: c.Intent, Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, Kind: kind, Side: side, QuantitySteps: steps, Conditions: conditions}
+func (c IntentBridgeContext) intent(kind ledger.IntentKind, side ledger.OrderSide, steps int64, conditions ledger.IntentConditions) ledger.EligibleIntent {
+	return ledger.EligibleIntent{ID: c.Intent, Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, Kind: kind, Side: side, QuantitySteps: steps, Conditions: conditions}
 }
 
 // BridgeEntryReq accepts market/limit semantics. Unsupported order styles are
@@ -127,7 +127,7 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 	var err error
 	unitNotional := c.QuantityStep.Mul(c.ContractSize).Mul(c.ReferencePrice)
 	if amount.IsPositive() {
-		steps, err = execution.QuantitySteps(amount, c.QuantityStep)
+		steps, err = ledger.QuantitySteps(amount, c.QuantityStep)
 	} else {
 		cost := dnum.NewFromFloat(req.LegalCost)
 		if cost.IsZero() {
@@ -138,7 +138,7 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 			cost = c.StrategyNAV.Mul(c.StakeNAVFraction).Mul(rate)
 		}
 		units, _ := cost.QuoRem(unitNotional, 0)
-		steps, err = execution.QuantitySteps(units, dnum.NewFromInt(1))
+		steps, err = ledger.QuantitySteps(units, dnum.NewFromInt(1))
 	}
 	if err != nil {
 		return nil, err
@@ -146,12 +146,12 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 	if steps <= 0 || unitNotional.Mul(dnum.NewFromInt(steps)).GreaterThan(c.MaxNotional) {
 		return nil, errEntrySizeRejected
 	}
-	side := execution.Buy
+	side := ledger.Buy
 	if req.Short {
-		side = execution.Sell
+		side = ledger.Sell
 	}
-	conditions := execution.IntentConditions{Limit: dnum.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, Stop: dnum.NewFromFloat(req.Stop), CreatedBar: c.Bar, StopBars: int64(req.StopBars)}
-	result := &EntryIntentBridge{Intent: c.intent(execution.EntryIntent, side, steps, conditions), Original: *req.Clone()}
+	conditions := ledger.IntentConditions{Limit: dnum.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, Stop: dnum.NewFromFloat(req.Stop), CreatedBar: c.Bar, StopBars: int64(req.StopBars)}
+	result := &EntryIntentBridge{Intent: c.intent(ledger.EntryIntent, side, steps, conditions), Original: *req.Clone()}
 	if req.StopLoss != 0 || req.StopLossVal != 0 || req.StopLossLimit != 0 || req.StopLossRate != 0 || req.StopLossTag != "" {
 		result.DeferredProtections = append(result.DeferredProtections, "stop_loss")
 	}
@@ -168,7 +168,7 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 }
 
 type LegacyIntentLot struct {
-	Selection execution.LotSelection
+	Selection ledger.LotSelection
 	OrderID   int64
 	EnterTag  string
 	Short     bool
@@ -176,7 +176,7 @@ type LegacyIntentLot struct {
 
 type ExitIntentBridge struct {
 	Original         strat.ExitReq
-	Reduction        *execution.EligibleIntent
+	Reduction        *ledger.EligibleIntent
 	CancelEntrySteps int64
 	Matched          bool
 }
@@ -204,7 +204,7 @@ func BridgeExitReq(c IntentBridgeContext, req *strat.ExitReq, lot LegacyIntentLo
 	if req.ExitRate > 1 || req.OrderID < 0 || (core.IsLimitOrder(req.OrderType) && req.Limit <= 0) || (req.Dirt != core.OdDirtBoth && req.Dirt != core.OdDirtLong && req.Dirt != core.OdDirtShort) {
 		return nil, errors.New("biz: invalid exit request")
 	}
-	selection := execution.ExitSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledOnly: req.FilledOnly, UnFillOnly: req.UnFillOnly}
+	selection := ledger.ExitSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledOnly: req.FilledOnly, UnFillOnly: req.UnFillOnly}
 	reduce, cancel, err := selection.Select(lot.Selection)
 	if err != nil {
 		return nil, err
@@ -215,7 +215,7 @@ func BridgeExitReq(c IntentBridgeContext, req *strat.ExitReq, lot LegacyIntentLo
 	}
 	result.Matched = true
 	if req.Amount > 0 {
-		units, err := execution.QuantitySteps(dnum.NewFromFloat(req.Amount), c.QuantityStep)
+		units, err := ledger.QuantitySteps(dnum.NewFromFloat(req.Amount), c.QuantityStep)
 		if err != nil {
 			return nil, err
 		}
@@ -227,16 +227,16 @@ func BridgeExitReq(c IntentBridgeContext, req *strat.ExitReq, lot LegacyIntentLo
 		if rate.IsZero() {
 			rate = dnum.NewFromInt(1)
 		}
-		reduce, _ = execution.QuantitySteps(dnum.NewFromInt(reduce).Mul(rate), dnum.NewFromInt(1))
-		cancel, _ = execution.QuantitySteps(dnum.NewFromInt(cancel).Mul(rate), dnum.NewFromInt(1))
+		reduce, _ = ledger.QuantitySteps(dnum.NewFromInt(reduce).Mul(rate), dnum.NewFromInt(1))
+		cancel, _ = ledger.QuantitySteps(dnum.NewFromInt(cancel).Mul(rate), dnum.NewFromInt(1))
 	}
 	result.CancelEntrySteps = cancel
 	if reduce > 0 {
-		side := execution.Sell
+		side := ledger.Sell
 		if lot.Short {
-			side = execution.Buy
+			side = ledger.Buy
 		}
-		intent := c.intent(execution.ExitIntent, side, reduce, execution.IntentConditions{Limit: dnum.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, CreatedBar: c.Bar})
+		intent := c.intent(ledger.ExitIntent, side, reduce, ledger.IntentConditions{Limit: dnum.NewFromFloat(req.Limit), PostOnly: req.OrderType == core.OrderTypeLimitMaker, CreatedBar: c.Bar})
 		if _, err := intent.Evaluate(c.ReferencePrice, c.NowMS, c.Bar); err != nil {
 			return nil, err
 		}

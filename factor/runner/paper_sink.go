@@ -5,17 +5,20 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/stats"
 	"maps"
 	"os"
 	"path/filepath"
+
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
+	"github.com/banbox/banbot/stats"
 )
 
 // NewPaperSink defaults to an in-memory ledger and local simulated venue.
 // Explicit disk paths opt into a fresh durable diagnostic ledger.
-type PaperAccountFactory func(execution.AccountKey, execution.SharedExecutionOptions) (*execution.SharedAccountBorrow, error)
+type PaperAccountFactory func(ledger.AccountKey, account.SharedExecutionOptions) (*account.SharedAccountBorrow, error)
 
 func NewPaperSink(ctx context.Context, c Config) (*AccountSink, func() error, error) {
 	return NewPaperSinkWithAccount(ctx, c, nil)
@@ -70,26 +73,26 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 			return nil, nil, err
 		}
 	}
-	adapter, err := execution.NewPaperAdapterWithFillModel(dnum.NewFromFloat(accountNAV), dnum.NewFromFloat(c.Manifest.Costs.FeeRate), dnum.NewFromFloat(c.Manifest.Costs.SlippageRate), c.Execution.PaperFillModel)
+	adapter, err := venue.NewPaperAdapterWithFillModel(dnum.NewFromFloat(accountNAV), dnum.NewFromFloat(c.Manifest.Costs.FeeRate), dnum.NewFromFloat(c.Manifest.Costs.SlippageRate), c.Execution.PaperFillModel)
 	if err != nil {
 		return nil, nil, err
 	}
-	registry := &execution.AccountRegistry{}
+	registry := &account.AccountRegistry{}
 	var runID [16]byte
 	if _, err = rand.Read(runID[:]); err != nil {
 		return nil, nil, err
 	}
-	key := execution.AccountKey{VenueSessionIdentity: "factor-paper:" + hex.EncodeToString(runID[:]), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
-	opts := execution.SharedExecutionOptions{Memory: memory, HistoryPath: e.HistoryPath, StorePath: path, SenderLeaseDir: lease, Adapter: adapter, AuthoritativeSnapshot: true}
-	var service *execution.SharedAccount
-	var borrow *execution.SharedAccountBorrow
+	key := ledger.AccountKey{VenueSessionIdentity: "factor-paper:" + hex.EncodeToString(runID[:]), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+	opts := account.SharedExecutionOptions{Memory: memory, HistoryPath: e.HistoryPath, StorePath: path, SenderLeaseDir: lease, Adapter: adapter, AuthoritativeSnapshot: true}
+	var service *account.SharedAccount
+	var borrow *account.SharedAccountBorrow
 	if factory != nil {
 		borrow, err = factory(key, opts)
 	} else {
-		var handle *execution.AccountHandle
+		var handle *account.AccountHandle
 		handle, err = registry.Acquire(key)
 		if err == nil {
-			service, err = execution.NewSharedAccount(handle, opts)
+			service, err = account.NewSharedAccount(handle, opts)
 		}
 		if err == nil {
 			borrow = service.Borrow()
@@ -112,10 +115,10 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 	}
 	nav := dnum.NewFromFloat(c.InitialNAV)
 	capital := dnum.NewFromFloat(accountNAV)
-	if err = borrow.CashEvent(execution.CashEvent{ID: "paper-initial-capital", Kind: execution.ExternalCashChange, AccountDelta: capital, Postings: []execution.CashPosting{{Amount: capital}}}); err != nil {
+	if err = borrow.CashEvent(ledger.CashEvent{ID: "paper-initial-capital", Kind: ledger.ExternalCashChange, AccountDelta: capital, Postings: []ledger.CashPosting{{Amount: capital}}}); err != nil {
 		return nil, nil, errors.Join(err, cleanup())
 	}
-	if err = borrow.CashEvent(execution.CashEvent{ID: "paper-strategy-allocation", Kind: execution.CapitalTransfer, Postings: []execution.CashPosting{{Amount: nav.Neg()}, {Strategy: execution.StrategyID(c.StrategyID), Amount: nav}}}); err != nil {
+	if err = borrow.CashEvent(ledger.CashEvent{ID: "paper-strategy-allocation", Kind: ledger.CapitalTransfer, Postings: []ledger.CashPosting{{Amount: nav.Neg()}, {Strategy: ledger.StrategyID(c.StrategyID), Amount: nav}}}); err != nil {
 		return nil, nil, errors.Join(err, cleanup())
 	}
 	if err = ctx.Err(); err != nil {
@@ -124,7 +127,7 @@ func NewPaperSinkWithAccount(ctx context.Context, c Config, factory PaperAccount
 	if err = borrow.Reconcile("paper-initial-reconciliation", 0); err != nil {
 		return nil, nil, errors.Join(err, cleanup())
 	}
-	sink := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: adapter, Risk: execution.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[execution.StrategyID]dnum.Dec{execution.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
+	sink := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Manifest.Currency, Instruments: e.Instruments, Paper: adapter, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
 	// Archive valuation uses the last visible observation through one decision
 	// interval plus the configured arrival window. Execution still requires a
 	// strictly later quote; older valuation observations fail closed.

@@ -7,8 +7,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -517,13 +518,13 @@ func readSharedAccountMetrics(deps *RuntimeDeps) strat.AccountMetrics {
 	if deps.SharedExecution == nil {
 		return strat.AccountMetrics{}
 	}
-	var snapshot execution.AccountSnapshot
+	var snapshot ledger.AccountSnapshot
 	marks := make(map[string]dnum.Dec)
 	var nowMS int64
 	if deps.Clock != nil {
 		nowMS = deps.Clock.TimeMS()
 	}
-	err := deps.SharedExecution.WithState(func(sa *execution.SharedAccount) error {
+	err := deps.SharedExecution.WithState(func(sa *account.SharedAccount) error {
 		var snapErr error
 		snapshot, snapErr = sa.Store().Snapshot(context.Background())
 		if snapErr != nil {
@@ -551,7 +552,7 @@ func readSharedAccountMetrics(deps *RuntimeDeps) strat.AccountMetrics {
 	return snapshotToAccountMetrics(deps, snapshot, marks, deps.ExecBridge())
 }
 
-func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot execution.AccountSnapshot, marks map[string]dnum.Dec, bridge *SharedOrderBridgeConfig) strat.AccountMetrics {
+func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot ledger.AccountSnapshot, marks map[string]dnum.Dec, bridge *SharedOrderBridgeConfig) strat.AccountMetrics {
 	hasActivity := !snapshot.AccountSettledCash.IsZero() ||
 		len(snapshot.ActualPositions) > 0 ||
 		len(snapshot.Lots) > 0 ||
@@ -565,7 +566,7 @@ func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot execution.AccountSnaps
 			instrumentToSymbol[inst.ID] = sym
 		}
 	}
-	fillInstrumentMark := func(inst execution.Instrument, costBasis dnum.Dec, steps int64) dnum.Dec {
+	fillInstrumentMark := func(inst ledger.Instrument, costBasis dnum.Dec, steps int64) dnum.Dec {
 		if m, ok := marks[inst.ID]; ok && inst.ValidMark(m) {
 			return m
 		}
@@ -641,7 +642,7 @@ func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot execution.AccountSnaps
 	}
 
 	netSteps := make(map[string]int64)
-	instruments := make(map[string]execution.Instrument)
+	instruments := make(map[string]ledger.Instrument)
 	for _, pos := range snapshot.ActualPositions {
 		if pos.SignedSteps != 0 {
 			netSteps[pos.Instrument.ID] = pos.SignedSteps
@@ -649,7 +650,7 @@ func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot execution.AccountSnaps
 		}
 	}
 	for _, order := range snapshot.Orders {
-		if order.State != execution.OrderAcknowledged && order.State != execution.OrderPartial {
+		if order.State != ledger.OrderAcknowledged && order.State != ledger.OrderPartial {
 			continue
 		}
 		if order.Intent.Conditional != nil {
@@ -659,7 +660,7 @@ func snapshotToAccountMetrics(deps *RuntimeDeps, snapshot execution.AccountSnaps
 		if rem <= 0 {
 			continue
 		}
-		if order.Intent.Side == execution.Sell {
+		if order.Intent.Side == ledger.Sell {
 			rem = -rem
 		}
 		id := order.Intent.Instrument.ID

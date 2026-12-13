@@ -20,7 +20,7 @@ import (
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/config"
 	dataspider "github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
@@ -327,7 +327,7 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"integer"}, Weights: map[string]float64{"integer": 1}}
-	key := execution.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
+	key := ledger.AccountKey{VenueSessionIdentity: dir, Account: c.AccountID, SettlementDomain: "USD"}
 	binding := FactorLiveBinding{Account: key, Transport: &liveEntryTransport{key: key}, Symbols: map[int32]*orm.Instrument{1: {ID: 1, Symbol: "asset-1", Scope: "entrytest", Kind: orm.KindPerp, Combined: true}}, VerifyFunding: func(context.Context, string) (string, error) { return "fixture-explicit-zero", nil }, Record: func(s *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 		if s.Values["integer"] != int64(17) || s.Values["label"] != "typed" || s.Values["flag"] != true {
 			return factor.VersionRecord{}, fmt.Errorf("typed projection lost: %#v", s.Values)

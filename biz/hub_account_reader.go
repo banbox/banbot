@@ -6,8 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -23,8 +24,8 @@ const (
 // no time-series order manager (a factor-only Hub robot). It never sends
 // commands, claims writers or keeps a journal. Metrics reads use a short TTL.
 type HubAccountReader struct {
-	client  execution.HubPort
-	account execution.AccountKey
+	client  hub.HubPort
+	account ledger.AccountKey
 	bridge  *SharedOrderBridgeConfig // only Risk is used (margin rate, marks)
 
 	mu     sync.Mutex
@@ -43,7 +44,7 @@ type HubAccountReader struct {
 // (keyed by its trading state, the same owner used for strategy account
 // metrics). The returned release function removes it. It changes nothing about
 // how orders flow.
-func BindHubAccountReader(deps *RuntimeDeps, client execution.HubPort, account execution.AccountKey, risk execution.PortfolioRisk) (func(), error) {
+func BindHubAccountReader(deps *RuntimeDeps, client hub.HubPort, account ledger.AccountKey, risk ledger.PortfolioRisk) (func(), error) {
 	release, _, err := bindHubAccountReader(deps, client, account, risk)
 	return release, err
 }
@@ -58,7 +59,7 @@ func BoundHubAccountReader(deps *RuntimeDeps) *HubAccountReader {
 	return hubTSAccountReader(deps)
 }
 
-func bindHubAccountReader(deps *RuntimeDeps, client execution.HubPort, account execution.AccountKey, risk execution.PortfolioRisk) (func(), *HubAccountReader, error) {
+func bindHubAccountReader(deps *RuntimeDeps, client hub.HubPort, account ledger.AccountKey, risk ledger.PortfolioRisk) (func(), *HubAccountReader, error) {
 	if deps.Trading == nil || hubPortNil(client) {
 		return nil, nil, errors.New("biz: hub account reader requires a trading state and Hub client")
 	}
@@ -100,12 +101,12 @@ func (r *HubAccountReader) Currency() string { return r.account.SettlementDomain
 // HubDashboardReader exposes ledger and mark reads. Newer ports can also
 // implement the optional DashboardStatus, DashboardTargets and recovery reads.
 type HubDashboardReader interface {
-	Snapshot(context.Context, execution.AccountKey) (execution.AccountSnapshot, error)
-	VisibleQuote(context.Context, execution.AccountKey, string) (execution.VisibleQuote, error)
+	Snapshot(context.Context, ledger.AccountKey) (ledger.AccountSnapshot, error)
+	VisibleQuote(context.Context, ledger.AccountKey, string) (ledger.VisibleQuote, error)
 }
 
 // DashboardAccount returns the account and its read-only dashboard transport.
-func (r *HubAccountReader) DashboardAccount() (execution.AccountKey, HubDashboardReader) {
+func (r *HubAccountReader) DashboardAccount() (ledger.AccountKey, HubDashboardReader) {
 	return r.account, r.client
 }
 

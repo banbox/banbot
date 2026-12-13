@@ -213,11 +213,11 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 
 	// The bars of the instrument's calendar that are complete inside [startMS, endMS).
 	cal := sub.Ins.Calendar()
-	firstOpen := cal.FirstBar(tfMS, startMS)
-	if cal.BarEnd(tfMS, firstOpen) > endMS {
+	firstOpen := cal.Bind(tfMS).First(startMS)
+	if cal.Bind(tfMS).BarEnd(firstOpen) > endMS {
 		return nil, nil
 	}
-	closedEndMS := cal.Align(tfMS, endMS)
+	closedEndMS := cal.Bind(tfMS).Align(endMS)
 	if closedEndMS <= firstOpen {
 		return nil, nil
 	}
@@ -229,7 +229,7 @@ func (s *PriceKlineDataSource) fetchHistoryBounded(ctx context.Context, sub *orm
 			if bar == nil || bar.Time < startMS || bar.Time >= closedEndMS {
 				continue
 			}
-			endBarMS := cal.BarEnd(tfMS, bar.Time)
+			endBarMS := cal.Bind(tfMS).BarEnd(bar.Time)
 			if endBarMS > endMS || bar.Time <= 0 {
 				continue
 			}

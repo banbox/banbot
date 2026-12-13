@@ -64,7 +64,7 @@ func NewTfSeriesLoader(deps *RuntimeDeps, symbols *catalog.Catalog, exs *orm.Ins
 		// 实时模式下，EndMS截取为当前对齐时间
 		endMS = deps.UTCStamp()
 		if tfMSecs > 0 {
-			endMS = exs.Calendar().Align(tfMSecs, endMS)
+			endMS = exs.Calendar().Bind(tfMSecs).Align(endMS)
 		}
 	}
 	return &TfSeriesLoader{
@@ -96,7 +96,7 @@ func (f *TfSeriesLoader) SetTimeFrame(tf string) {
 	}
 	f.Timeframe = tf
 	f.TFMSecs = int64(utils2.TFToSecs(tf) * 1000)
-	f.EndMS = f.Calendar().Align(f.TFMSecs, f.EndMS)
+	f.EndMS = f.Calendar().Bind(f.TFMSecs).Align(f.EndMS)
 	f.Reset(0)
 }
 
@@ -117,7 +117,7 @@ func (f *TfSeriesLoader) ReadTo(end int64, force bool) []*orm.DataSeries {
 	// Around the clock it is end aligned down to the timeframe, and bars are compared against it. On a session
 	// calendar bars end where their sessions end, so they are compared against end itself.
 	cal := f.Calendar()
-	limit := cal.Align(f.TFMSecs, end)
+	limit := cal.Bind(f.TFMSecs).Align(end)
 	if cal.Full() {
 		end = limit
 	}

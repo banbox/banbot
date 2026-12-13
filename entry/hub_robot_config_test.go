@@ -5,7 +5,8 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -31,7 +32,7 @@ func TestRobotPublicBindingHasNoPrivateExecutionAndPreservesFields(t *testing.T)
 	market := &banexg.Market{ID: "BTCUSDTPERP", Symbol: "BTC/USDT:USDT", Contract: true, Linear: true, Swap: true, Settle: "USDT", ContractSize: 1, Precision: &banexg.Precision{Amount: 0.001, ModeAmount: banexg.PrecModeTickSize, Price: 2, ModePrice: banexg.PrecModeDecimalPlace}, Limits: banexg.MarketLimits{Amount: banexg.LimitRange{Min: 0.001}, Cost: banexg.LimitRange{Min: 5}}}
 	currency := &banexg.Currency{Code: "USDT", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}
 	exchange := &robotPublicExchange{market: market, currency: currency}
-	unit, err := execution.InstrumentFromBanexgMarket("BTC", market, currency, banexgRules("fixture", market))
+	unit, err := venue.InstrumentFromBanexgMarket("BTC", market, currency, banexgRules("fixture", market))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,7 @@ func TestRobotPublicBindingHasNoPrivateExecutionAndPreservesFields(t *testing.T)
 	if public.View().Accounts != nil || public.View().Venues != nil || snapshot.View().Accounts == nil || snapshot.View().Venues == nil {
 		t.Fatal("credentials retained or original snapshot mutated")
 	}
-	c := runner.Config{AccountID: "a", Manifest: runner.Config{}.Manifest, Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"custom": "v1"}}, Execution: runner.ExecutionConfig{Instruments: map[int32]execution.Instrument{1: unit}}}
+	c := runner.Config{AccountID: "a", Manifest: runner.Config{}.Manifest, Snapshot: factor.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}, SourceVersions: map[string]string{"custom": "v1"}}, Execution: runner.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit}}}
 	c.Manifest.Currency = "USDT"
 	markets := fakeAccountMarkets(exchange, "linear", "a")
 	venue, venueErr := resolveAccountVenue(snapshot.View(), markets, "a")

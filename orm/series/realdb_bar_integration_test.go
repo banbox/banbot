@@ -126,7 +126,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 			}
 			rows := orm.RealDBBarRows(ins, "1m", times, ext)
 			lastMS := times[len(times)-1]
-			stopMS := insCal.NextBar(orm.TestMinMS, lastMS)
+			stopMS := insCal.Bind(orm.TestMinMS).Next(lastMS)
 			options := ormStorage.NewKlineRuntimeOptions(nil, nil, lastMS+orm.TestMinMS, storage)
 			options.Live = true
 			sess := ormCatalog.On(q).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(options).WithExchange(exchange)
@@ -214,7 +214,7 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 				wantBars := map[int64][]*orm.DataSeries{}
 				var order []int64
 				for _, row := range rows {
-					label := insCal.Align(tfMS, row.TimeMS)
+					label := insCal.Bind(tfMS).Align(row.TimeMS)
 					if _, ok := wantBars[label]; !ok {
 						order = append(order, label)
 					}
@@ -235,8 +235,8 @@ func realDBBarFamilies(t *testing.T, storage *ormStorage.Storage) {
 						}
 					}
 				}
-				if s, e := On(sess).GetKlineRange(ins.ID, tf); s != order[0] || e != insCal.NextBar(tfMS, order[len(order)-1]) {
-					t.Fatalf("%s range = %d-%d, want %d-%d", tf, s, e, order[0], insCal.NextBar(tfMS, order[len(order)-1]))
+				if s, e := On(sess).GetKlineRange(ins.ID, tf); s != order[0] || e != insCal.Bind(tfMS).Next(order[len(order)-1]) {
+					t.Fatalf("%s range = %d-%d, want %d-%d", tf, s, e, order[0], insCal.Bind(tfMS).Next(order[len(order)-1]))
 				}
 			}
 			if !c.Session {

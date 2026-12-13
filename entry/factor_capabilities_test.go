@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"gopkg.in/yaml.v3"
@@ -41,14 +41,14 @@ func TestYAMLCapabilitiesReachConfigAndExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := configs[0]
-	if !c.SourceEventDecisions || c.Factor.Source != "kline" || c.Factor.TimeFrame != "1h" || c.OptionExpirySource != "expiry" || c.TerminalSettlementSource != "terminal" || c.Execution.PaperFillModel != execution.PaperBidAsk {
+	if !c.SourceEventDecisions || c.Factor.Source != "kline" || c.Factor.TimeFrame != "1h" || c.OptionExpirySource != "expiry" || c.TerminalSettlementSource != "terminal" || c.Execution.PaperFillModel != venue.PaperBidAsk {
 		t.Fatalf("capabilities lost: %+v", c)
 	}
 	resolved, err := resolvedFactorValues(spec, configs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]any{"source_event_decisions": true, "decision_source": "kline", "decision_timeframe": "1h", "option_expiry_source": "expiry", "terminal_settlement_source": "terminal", "paper_fill_model": execution.PaperBidAsk} {
+	for key, want := range map[string]any{"source_event_decisions": true, "decision_source": "kline", "decision_timeframe": "1h", "option_expiry_source": "expiry", "terminal_settlement_source": "terminal", "paper_fill_model": venue.PaperBidAsk} {
 		if got := resolved[0][key]; got.Value != want || got.Origin.Source != path {
 			t.Fatalf("%s missing value/origin: %+v", key, got)
 		}

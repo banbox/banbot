@@ -11,7 +11,7 @@ import (
 
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -74,7 +74,7 @@ func (g *factorLiveGeneration) EmitSeries(sub *orm.Subscription, rows []*orm.Dat
 					// On a session calendar progress is the label of the next expected bar (the next open
 					// across a break or a close), and the wait is one timeframe, not the span of the sessions.
 					if tfMS := int64(utils2.TFToSecs(sub.TimeFrame)) * 1000; tfMS > 0 {
-						step, endMS = tfMS, cal.NextBar(tfMS, last.TimeMS)
+						step, endMS = tfMS, cal.Bind(tfMS).Next(last.TimeMS)
 					}
 				}
 				market.PairCopied.SetPairMsAt(g.owner.runtime.Clock.TimeMS(), sub.Ins.ID, max(previous[0], endMS), step)
@@ -308,7 +308,7 @@ func (r *Runtime) InstallFactorsLive(provider *datalive.LiveProvider, engines []
 	if err := validateLiveMappers(engines, cfgs, mappers); err != nil {
 		return nil, err
 	}
-	var snapshot execution.AccountSnapshot
+	var snapshot ledger.AccountSnapshot
 	if account := r.SharedExecution(); account != nil {
 		var err error
 		snapshot, err = account.Snapshot(r.Context())
@@ -387,13 +387,13 @@ func replacementConsumers(previous, next *factorLiveGeneration) (map[string]*fac
 	return old, nil
 }
 
-func protectAccountSubscriptions(snapshot execution.AccountSnapshot, g *factorLiveGeneration) error {
+func protectAccountSubscriptions(snapshot ledger.AccountSnapshot, g *factorLiveGeneration) error {
 	prices, funding := map[string]bool{}, map[string]bool{}
-	strategyPrices, strategyFunding := map[execution.StrategyID]map[string]bool{}, map[execution.StrategyID]map[string]bool{}
-	strategyNeedsFunding := map[execution.StrategyID]bool{}
+	strategyPrices, strategyFunding := map[ledger.StrategyID]map[string]bool{}, map[ledger.StrategyID]map[string]bool{}
+	strategyNeedsFunding := map[ledger.StrategyID]bool{}
 	requiresFunding := false
 	for _, consumer := range g.sink.consumers {
-		strategy := execution.StrategyID(consumer.cfg.StrategyID)
+		strategy := ledger.StrategyID(consumer.cfg.StrategyID)
 		strategyPrices[strategy], strategyFunding[strategy] = map[string]bool{}, map[string]bool{}
 		for _, sid := range consumer.engine.ExecutionSIDs() {
 			if instrument, ok := consumer.engine.InstrumentForSID(sid); ok {
@@ -418,14 +418,14 @@ func protectAccountSubscriptions(snapshot execution.AccountSnapshot, g *factorLi
 			}
 		}
 	}
-	checkStrategy := func(strategy execution.StrategyID, instrument string) error {
+	checkStrategy := func(strategy ledger.StrategyID, instrument string) error {
 		if ownPrices, owned := strategyPrices[strategy]; owned && (!ownPrices[instrument] || strategyNeedsFunding[strategy] && !strategyFunding[strategy][instrument]) {
 			return fmt.Errorf("runtime: update cannot remove strategy %s active instrument %s execution/funding membership", strategy, instrument)
 		}
 		return nil
 	}
 	protected := map[string]bool{}
-	for _, lots := range [][]execution.VirtualLot{snapshot.Lots, snapshot.ActualPositions, snapshot.ExternalPositions} {
+	for _, lots := range [][]ledger.VirtualLot{snapshot.Lots, snapshot.ActualPositions, snapshot.ExternalPositions} {
 		for _, lot := range lots {
 			if lot.SignedSteps != 0 {
 				if err := checkStrategy(lot.Strategy, lot.Instrument.ID); err != nil {
@@ -436,7 +436,7 @@ func protectAccountSubscriptions(snapshot execution.AccountSnapshot, g *factorLi
 		}
 	}
 	for _, order := range snapshot.Orders {
-		if order.State != execution.OrderFilled && order.State != execution.OrderCanceled {
+		if order.State != ledger.OrderFilled && order.State != ledger.OrderCanceled {
 			for _, allocation := range order.Intent.Allocations {
 				if allocation.Steps != 0 {
 					if err := checkStrategy(allocation.Strategy, order.Intent.Instrument.ID); err != nil {
@@ -533,7 +533,7 @@ func (s *FactorLiveSubscription) Update(ctx context.Context, engines []*runner.L
 		return false, err
 	}
 	s.boundary.Lock()
-	err = s.runtime.SharedExecution().AtSnapshot(next.ctx, func(snapshot execution.AccountSnapshot) error {
+	err = s.runtime.SharedExecution().AtSnapshot(next.ctx, func(snapshot ledger.AccountSnapshot) error {
 		if err := next.ctx.Err(); err != nil {
 			return err
 		}
@@ -599,7 +599,7 @@ func (s *FactorLiveSubscription) Update(ctx context.Context, engines []*runner.L
 
 // Prepare only fresh candidate metadata; admission and policy state stay with
 // the current generation until the existing callback-boundary commit below.
-func retainPolicyConsumers(engines []*runner.Live, cfgs []runner.Config, previous *factorLiveGeneration, snapshot execution.AccountSnapshot) ([]runner.Config, error) {
+func retainPolicyConsumers(engines []*runner.Live, cfgs []runner.Config, previous *factorLiveGeneration, snapshot ledger.AccountSnapshot) ([]runner.Config, error) {
 	owned := append([]runner.Config(nil), cfgs...)
 	old := map[string]*runner.Live{}
 	if previous != nil {

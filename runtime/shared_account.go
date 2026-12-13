@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 )
 
 // BorrowAccount assembles an account service at the process boundary. Engines
 // release their borrow; Process remains responsible for the final stop/join.
-func (p *Process) BorrowAccount(key execution.AccountKey, opts execution.SharedExecutionOptions) (*execution.SharedAccountBorrow, error) {
+func (p *Process) BorrowAccount(key ledger.AccountKey, opts account.SharedExecutionOptions) (*account.SharedAccountBorrow, error) {
 	if p == nil {
 		return nil, errors.New("runtime: process is required")
 	}
@@ -33,14 +35,14 @@ func (p *Process) BorrowAccount(key execution.AccountKey, opts execution.SharedE
 	return borrow, err
 }
 
-func (p *Process) acquireSharedAccount(key execution.AccountKey, opts execution.SharedExecutionOptions) (*execution.SharedAccountBorrow, error) {
+func (p *Process) acquireSharedAccount(key ledger.AccountKey, opts account.SharedExecutionOptions) (*account.SharedAccountBorrow, error) {
 	p.sharedAccountMu.Lock()
 	defer p.sharedAccountMu.Unlock()
-	if p.legacySenders[execution.SenderIdentity(key)] != nil {
+	if p.legacySenders[store.SenderIdentity(key)] != nil {
 		return nil, fmt.Errorf("runtime: physical account already has a legacy TS sender")
 	}
 	for existingKey := range p.sharedAccounts {
-		if existingKey != key && execution.SenderIdentity(existingKey) == execution.SenderIdentity(key) {
+		if existingKey != key && store.SenderIdentity(existingKey) == store.SenderIdentity(key) {
 			return nil, fmt.Errorf("runtime: physical account cannot own independent settlement senders")
 		}
 	}
@@ -54,13 +56,13 @@ func (p *Process) acquireSharedAccount(key execution.AccountKey, opts execution.
 	if err != nil {
 		return nil, err
 	}
-	service, err := execution.NewSharedAccount(keeper, opts)
+	service, err := account.NewSharedAccount(keeper, opts)
 	if err != nil {
 		keeper.Release()
 		return nil, err
 	}
 	if p.sharedAccounts == nil {
-		p.sharedAccounts = make(map[execution.AccountKey]*execution.SharedAccount)
+		p.sharedAccounts = make(map[ledger.AccountKey]*account.SharedAccount)
 	}
 	p.sharedAccounts[key] = service
 	return service.Borrow(), nil
@@ -96,7 +98,7 @@ func (p *Process) CloseError() error {
 
 // SharedExecution returns this runtime's borrowed facade. Service identity is
 // shared by AccountKey; releasing one Runtime does not close that service.
-func (r *Runtime) SharedExecution() *execution.SharedAccountBorrow {
+func (r *Runtime) SharedExecution() *account.SharedAccountBorrow {
 	if r == nil || r.exec == nil {
 		return nil
 	}

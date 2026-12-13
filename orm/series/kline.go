@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/calendar/ohlcv"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/config"
@@ -172,7 +173,7 @@ func (q Store) UpdateKHoles(sid int32, timeFrame string, startMS, endMS int64, i
 		}
 		prevTime := barTimes[0]
 		for _, t := range barTimes[1:] {
-			next := cal.NextBar(tfMSecs, prevTime)
+			next := cal.Bind(tfMSecs).Next(prevTime)
 			if t > next {
 				holes = append(holes, orm.MSRange{Start: next, Stop: t})
 			} else if t < next {
@@ -183,9 +184,9 @@ func (q Store) UpdateKHoles(sid int32, timeFrame string, startMS, endMS int64, i
 		}
 		// The newest bars may not be published yet: a trailing hole is only recorded when the last stored bar
 		// is more than five bars behind the last closed one.
-		next := cal.NextBar(tfMSecs, prevTime)
-		maxEnd := cal.PrevBar(tfMSecs, cal.Align(tfMSecs, options.Now()))
-		if cal.BarCount(tfMSecs, next, maxEnd) >= 5 && endMS > next {
+		next := cal.Bind(tfMSecs).Next(prevTime)
+		maxEnd := cal.Bind(tfMSecs).Prev(cal.Bind(tfMSecs).Align(options.Now()))
+		if cal.Bind(tfMSecs).Count(next, maxEnd) >= 5 && endMS > next {
 			holes = append(holes, orm.MSRange{Start: next, Stop: min(endMS, maxEnd)})
 		}
 	}
@@ -216,7 +217,7 @@ func (q Store) UpdateKHoles(sid int32, timeFrame string, startMS, endMS int64, i
 		exInfo := exchange.Info()
 		hs := holes[:0]
 		for _, h := range holes {
-			if cal.BarCount(tfMSecs, h.Start, h.Stop) <= exInfo.Min1mHole {
+			if cal.Bind(tfMSecs).Count(h.Start, h.Stop) <= exInfo.Min1mHole {
 				continue
 			}
 			hs = append(hs, h)
@@ -344,7 +345,7 @@ func getUnFinish(sess *storage.Queries, sid int32, timeFrame string, startMS, en
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	barEndMS := endMS
 	if barEndMS <= startMS && tfMSecs > 0 {
-		barEndMS = ormCatalog.On(sess).CalendarOf(sess.SymbolByID(sid)).BarEnd(tfMSecs, startMS)
+		barEndMS = ormCatalog.On(sess).CalendarOf(sess.SymbolByID(sid)).Bind(tfMSecs).BarEnd(startMS)
 	}
 
 	nowMS := sess.KlineRuntimeOptions().Now()
@@ -472,7 +473,7 @@ order by ts`, klineSelectProjection(fam.Names, false), sid, startMS*1000, endMS*
 	fromTfMSecs := int64(utils2.TFToSecs(subTF) * 1000)
 	exs := sess.SymbolByID(sid)
 	var lastFinish bool
-	klines, lastFinish = calendar.BuildOHLCV(klines, toTfMSecs, 0, nil, fromTfMSecs, ormCatalog.On(sess).CalendarOf(exs))
+	klines, lastFinish = ohlcv.BuildOHLCV(klines, toTfMSecs, 0, nil, fromTfMSecs, ormCatalog.On(sess).CalendarOf(exs))
 	if !lastFinish && len(klines) > 0 {
 		klines = klines[:len(klines)-1]
 	}
@@ -491,7 +492,7 @@ func calcUnfinishFromSubs(sess *storage.Queries, sid int32, timeFrame string, st
 
 	for _, tf := range chain {
 		tfMSecs := int64(utils2.TFToSecs(tf) * 1000)
-		winEnd := cal.Align(tfMSecs, nowMS)
+		winEnd := cal.Bind(tfMSecs).Align(nowMS)
 		if winEnd <= curStart {
 			continue
 		}
@@ -504,8 +505,8 @@ func calcUnfinishFromSubs(sess *storage.Queries, sid int32, timeFrame string, st
 		}
 		parts = append(parts, klines...)
 		// Sub-bars are consumed up to the real end of the last one; the next chain link starts at its next bar.
-		lastToMS = max(lastToMS, cal.BarEnd(tfMSecs, klines[len(klines)-1].Time))
-		curStart = cal.NextBar(tfMSecs, klines[len(klines)-1].Time)
+		lastToMS = max(lastToMS, cal.Bind(tfMSecs).BarEnd(klines[len(klines)-1].Time))
+		curStart = cal.Bind(tfMSecs).Next(klines[len(klines)-1].Time)
 		if curStart >= nowMS {
 			break
 		}
@@ -514,7 +515,7 @@ func calcUnfinishFromSubs(sess *storage.Queries, sid int32, timeFrame string, st
 	// Include the unfinished bar of the smallest timeframe (typically 1m) if present.
 	smallTF := chain[len(chain)-1]
 	smallMSecs := int64(utils2.TFToSecs(smallTF) * 1000)
-	unStart := cal.Align(smallMSecs, nowMS)
+	unStart := cal.Bind(smallMSecs).Align(nowMS)
 	if unStart >= curStart && unStart < endMS {
 		unbar, unTo, _, err := On(sess).queryUnfinish(sid, smallTF, unStart)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -562,7 +563,7 @@ func (q Store) setUnfinishQuest(sid int32, tf string, endMS int64, bar *banexg.K
 	unlock := q.LockCompactTableRead("kline_un_q")
 	defer unlock()
 	// The cache entry expires at the next wall-clock minute: unrelated to any market's sessions.
-	expireMS := calendar.FullDay.Align(60000, options.Now()) + 60000
+	expireMS := calendar.FullDay.Bind(60000).Align(options.Now()) + 60000
 	ctx := context.Background()
 	ts, err := q.ReserveMetadataVersions(ctx, "kline_un_q", 1, time.Time{})
 	if err != nil {
@@ -656,7 +657,7 @@ func (q Store) InsertKLinesAuto(timeFrame string, exs *orm.Instrument, arr []*ba
 	defer unlock()
 	startMS := arr[0].Time
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
-	endMS := ormCatalog.On(q.Queries).CalendarOf(exs).NextBar(tfMSecs, arr[len(arr)-1].Time)
+	endMS := ormCatalog.On(q.Queries).CalendarOf(exs).Bind(tfMSecs).Next(arr[len(arr)-1].Time)
 	insTs, addErr := q.AddInsKline(context.Background(), AddInsKlineParams{
 		Sid:       exs.ID,
 		Timeframe: timeFrame,
@@ -826,8 +827,8 @@ func (q Store) UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, en
 			//跳过过小维度；跳过无关的连续聚合
 			continue
 		}
-		startAlignMS := cal.Align(item.MSecs, startMS)
-		endAlignMS := cal.Align(item.MSecs, endMS)
+		startAlignMS := cal.Bind(item.MSecs).Align(startMS)
+		endAlignMS := cal.Bind(item.MSecs).Align(endMS)
 		if _, ok := aggTfs[item.AggSource(cal)]; ok && startAlignMS < endAlignMS {
 			// startAlign < endAlign说明：插入的数据所属bar刚好完成
 			aggTfs[item.TimeFrame] = true
@@ -849,17 +850,17 @@ func (q Store) refreshAgg(item *orm.KlineAgg, sid int32, orgStartMS, orgEndMS in
 	tfMSecs := item.MSecs
 	exs := q.SymbolByID(sid)
 	cal := ormCatalog.On(q.Queries).CalendarOf(exs)
-	startMS := cal.Align(tfMSecs, orgStartMS)
-	endMS := cal.Align(tfMSecs, orgEndMS)
+	startMS := cal.Bind(tfMSecs).Align(orgStartMS)
+	endMS := cal.Bind(tfMSecs).Align(orgEndMS)
 	delistMS, delistErr := q.SeriesBackend().DelistMS(q.Queries, sid, exs)
 	if delistErr != nil {
 		return delistErr
 	}
 	if cal.Full() {
 		endMS = aggregateEndForTerminalDelist(orgEndMS, endMS, delistMS, tfMSecs)
-	} else if orgEndMS >= delistMS && delistMS > endMS && delistMS < cal.BarEnd(tfMSecs, endMS) {
+	} else if orgEndMS >= delistMS && delistMS > endMS && delistMS < cal.Bind(tfMSecs).BarEnd(endMS) {
 		// The market ended inside this bar: its partial last bar is real data.
-		endMS = cal.NextBar(tfMSecs, endMS)
+		endMS = cal.Bind(tfMSecs).Next(endMS)
 	}
 	if startMS == endMS && endMS < orgStartMS {
 		// 没有出现新的完成的bar数据，无需更新
@@ -869,7 +870,7 @@ func (q Store) refreshAgg(item *orm.KlineAgg, sid int32, orgStartMS, orgEndMS in
 	}
 	// It is possible that startMs happens to be the beginning of the next bar, and the previous one requires -1
 	// 有可能startMs刚好是下一个bar的开始，前一个需要-1
-	aggStart := cal.PrevBar(tfMSecs, startMS)
+	aggStart := cal.Bind(tfMSecs).Prev(startMS)
 	oldStart, oldEnd := q.GetKlineRange(sid, item.TimeFrame)
 	if oldStart > 0 && oldEnd > oldStart {
 		// Avoid voids or data errors
@@ -955,7 +956,7 @@ func (q Store) refreshAggQuest(job *aggJob) *errs.Error {
 	// Use actual inserted bar range for srange update
 	// 使用实际插入的bar范围更新srange
 	saveStart := aggBars[0].TimeMS
-	saveEnd := cal.NextBar(tfMSecs, aggBars[len(aggBars)-1].TimeMS)
+	saveEnd := cal.Bind(tfMSecs).Next(aggBars[len(aggBars)-1].TimeMS)
 	if err := waitForQuestKlineTimestampVisible(ctx, q.Queries, sid, item.TimeFrame, aggBars[len(aggBars)-1].TimeMS); err != nil {
 		return err
 	}
@@ -992,7 +993,7 @@ func completeAggBars(exs *orm.Instrument, cal *calendar.Calendar, item *orm.Klin
 		if b.TimeMS < aggStart {
 			continue
 		}
-		if cal.NextBar(tfMSecs, b.TimeMS) > endMS {
+		if cal.Bind(tfMSecs).Next(b.TimeMS) > endMS {
 			break
 		}
 		cut = append(cut, b)
@@ -1030,7 +1031,7 @@ func (q Store) refreshAggSessionPg(item *orm.KlineAgg, exs *orm.Instrument, cal 
 	if _, err = q.insertOHLCVRowsLocked(fam, item.TimeFrame, values); err != nil {
 		return err
 	}
-	saveEnd := cal.NextBar(item.MSecs, aggBars[len(aggBars)-1].TimeMS)
+	saveEnd := cal.Bind(item.MSecs).Next(aggBars[len(aggBars)-1].TimeMS)
 	return q.RepairKlineRangeFromPhysical(exs.ID, item.TimeFrame, aggBars[0].TimeMS, saveEnd)
 }
 
@@ -1607,7 +1608,7 @@ func (q Store) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *err
 			}
 			// maxT is the last bar's open time; stop_ms convention requires adding one tfMSecs.
 			tfMSecs := int64(utils2.TFToSecs(agg.TimeFrame) * 1000)
-			rg = [2]int64{minT, cal.NextBar(tfMSecs, maxT)}
+			rg = [2]int64{minT, cal.Bind(tfMSecs).Next(maxT)}
 		}
 		newStart, newEnd := rg[0], rg[1]
 		tfRanges[agg.TimeFrame] = rg
@@ -1637,8 +1638,8 @@ func (q Store) syncKlineSid(sid int32, calcs map[string]map[int32][2]int64) *err
 			continue
 		}
 		tfMSecs := int64(utils2.TFToSecs(agg.TimeFrame) * 1000)
-		subAlignStart := cal.Align(tfMSecs, subStart)
-		subAlignEnd := cal.Align(tfMSecs, subEnd)
+		subAlignStart := cal.Bind(tfMSecs).Align(subStart)
+		subAlignEnd := cal.Bind(tfMSecs).Align(subEnd)
 		subAggregateEnd := subAlignEnd
 		if cal.Full() {
 			subAggregateEnd = aggregateEndForTerminalDelist(subEnd, subAlignEnd, delistMS, tfMSecs)

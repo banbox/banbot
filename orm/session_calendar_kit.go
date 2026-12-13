@@ -18,7 +18,7 @@ const (
 // the epoch of the label, so every source bar is identifiable in an aggregated bar.
 func TestCalBars(cal *calendar.Calendar, tfMS, startMS, endMS int64) []*banexg.Kline {
 	var out []*banexg.Kline
-	for label := cal.FirstBar(tfMS, startMS); label < endMS; label = cal.NextBar(tfMS, label) {
+	for label := cal.Bind(tfMS).First(startMS); label < endMS; label = cal.Bind(tfMS).Next(label) {
 		price := float64(label / TestMinMS)
 		out = append(out, &banexg.Kline{Time: label, Open: price, High: price + 2, Low: price - 2, Close: price + 1, Volume: 1})
 	}

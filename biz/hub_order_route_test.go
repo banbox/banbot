@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -32,7 +32,7 @@ func TestHubOrderRoutesByInstrumentMarket(t *testing.T) {
 	catalog := ormCatalog.NewCatalog()
 	catalog.BindMarkets(markets)
 	m.deps.Symbols, m.deps.Markets = catalog, markets
-	m.config.Account = execution.AccountKey{VenueSessionIdentity: "a/dry_run", Account: "perp", SettlementDomain: "USDT"}
+	m.config.Account = ledger.AccountKey{VenueSessionIdentity: "a/dry_run", Account: "perp", SettlementDomain: "USDT"}
 	m.config.Bridge.Strategies = map[string]SharedStrategyBinding{"s": {}}
 	own := &orm.Instrument{Symbol: "BTC", Scope: "a"}
 	foreign := &orm.Instrument{Symbol: "AAPL", Scope: "brk"}
@@ -54,9 +54,9 @@ func TestHubOrderRoutesByInstrumentMarket(t *testing.T) {
 		}
 	}
 	// an instrument the account's ledger refused when it registered its units
-	m.config.Refused = map[string]error{"BTC-OPT": &execution.UnsupportedError{Feature: "live option execution", Instrument: "BTC-OPT"}}
+	m.config.Refused = map[string]error{"BTC-OPT": &ledger.UnsupportedError{Feature: "live option execution", Instrument: "BTC-OPT"}}
 	_, err := m.EnterOrder(&orm.Instrument{Symbol: "BTC-OPT", Scope: "a"}, "1m", &strat.EnterReq{StratName: "s", Tag: "t"})
-	var unsupported *execution.UnsupportedError
+	var unsupported *ledger.UnsupportedError
 	if err == nil || err.Code != errs.CodeNotSupport || !errors.As(err, &unsupported) || unsupported.Instrument != "BTC-OPT" {
 		t.Fatalf("ledger refusal = %v", err)
 	}

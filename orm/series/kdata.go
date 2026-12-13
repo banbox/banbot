@@ -16,27 +16,27 @@ func ParseDownArgsAt(tfMSecs int64, startMS, endMS int64, limit int, withUnFinis
 // trading bars forward from start or back from end.
 func ParseDownArgsCal(cal *calendar.Calendar, tfMSecs int64, startMS, endMS int64, limit int, withUnFinish bool, nowMS int64) (int64, int64) {
 	if startMS > 0 && startMS != core.MSMinStamp {
-		startMS = cal.FirstBar(tfMSecs, startMS)
+		startMS = cal.Bind(tfMSecs).First(startMS)
 		if limit > 0 && endMS == 0 {
-			endMS = cal.BarsAhead(tfMSecs, startMS, limit)
+			endMS = cal.Bind(tfMSecs).Ahead(startMS, limit)
 		}
 	}
 	if endMS == 0 {
 		endMS = nowMS
 	}
-	alignEndMS := cal.Align(tfMSecs, endMS)
+	alignEndMS := cal.Bind(tfMSecs).Align(endMS)
 	if withUnFinish {
 		if cal.Full() {
 			if endMS%tfMSecs > 0 {
 				alignEndMS += tfMSecs
 			}
 		} else if alignEndMS < endMS {
-			alignEndMS = cal.NextBar(tfMSecs, alignEndMS)
+			alignEndMS = cal.Bind(tfMSecs).Next(alignEndMS)
 		}
 	}
 	endMS = alignEndMS
 	if startMS == 0 && limit > 0 {
-		startMS = cal.BarsBack(tfMSecs, endMS, limit)
+		startMS = cal.Bind(tfMSecs).Back(endMS, limit)
 	}
 	return startMS, endMS
 }
