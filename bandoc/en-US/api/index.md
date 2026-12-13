@@ -20,7 +20,7 @@ Start with [strat](strat.md) to write strategies, [orm](orm.md) and [data](data.
 | [marketstate](marketstate.md) | Sid-keyed market prices, crawler progress and schedulers |
 | [opt](opt.md) | Backtesting, optimization, rolling replay and reports |
 | [live](live.md) | Live shell (`runtime.LiveShell`), maintenance cron jobs and remote-control boundaries |
-| [rpc](rpc.md) | Task notification sessions, channels and templates |
+| [notify/channel](rpc.md) | Task notification sessions, channels and templates |
 | [web](web.md) | Development server, live monitoring and authentication |
 | [entry](entry.md) | Command extensions, engine routing and resource setup |
 | [utils](utils.md) | Packages split out of the former `utils`: fsx, stats, textx, colls, sysx, cliui, banio, sched, notify, calendar |

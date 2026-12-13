@@ -20,7 +20,7 @@ and no production package may import `lab/`.
 ## Numerical boundaries
 
 Read each function's Go comment and its adjacent `_test.go` before combining it
-with another estimator. Regressions use rows of observations (`quant/risk.LeastSquares`
+with another estimator. Regressions use rows of observations (`pkg/stats/risk.LeastSquares`
 does the QR solve); covariance and feature columns must preserve a stable order.
 Nonfinite inputs, unidentified fits, invalid dimensions and unsupported domains
 return errors. Warmup/NULL values must be excluded deliberately rather than

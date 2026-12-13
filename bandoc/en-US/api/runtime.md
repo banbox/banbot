@@ -52,4 +52,4 @@ Task state is reachable only through explicitly passed dependencies: `entry` bui
 
 What stays process-level: core `Ctx` and the version constants (the run mode lives on `core.State` only and there is no package-level simulated clock), the config data directory and language message table, the static registration tables for strategies, data sources and pair pickers, and the kill switch.
 
-See [entry](entry.md), [biz](biz.md), [marketstate](marketstate.md), [rpc](rpc.md), [web](web.md) and [factor](factor.md). Local/default/race tests do not certify real database/venue sessions.
+See [entry](entry.md), [biz](biz.md), [marketstate](marketstate.md), [notify/channel](rpc.md), [web](web.md) and [factor](factor.md). Local/default/race tests do not certify real database/venue sessions.

@@ -207,7 +207,7 @@
 
 文件（约 4k 行，不含测试）：`johansen.go`（`Johansen` VECM、匹配确定性项的渐近临界值、秩检验）、`stationarity.go`（ADF 与 EngleGranger，非 p 值）、`pairs.go`（`Regress`、`FitOU`、`KalmanPair`、`MeanStd`）、`pair_signal.go`（`BandTrader` z 分数滞回，`reversion`/`momentum`；`RollingSpread`）、`spread_model.go`（`SpreadEstimator`：`log_ols`/`raw_ols`/`tls`/`kalman`/`ratio`/`return_diff`/`copula`，`HurstExponent`、`WilderRSI`、`RollingReturnCorr`）、`copula.go`（滚动中位秩变换、二元 Copula 条件概率、`CopulaTrader`）、`pca.go`（`FitPCA`）、`neutral_allocation.go`（`FactorNeutralWeights`）、`forest.go`（随机森林，`ImpurityGains` 供 `lab` 计算 MDI）、`events.go`（`EventSpan`、`EventUniqueness`、`SequentialBootstrap`）。有限值判断统一用 `stats.IsFinite`/`stats.AllFinite`；最小二乘来自 `pkg/stats/risk`。
 
-### quant/risk（协方差、线代与分配）
+### pkg/stats/risk（协方差、线代与分配）
 
 `cov.go`（`EstimateCovariance(returns, CovOptions{Kind, Shrinkage})`，经 `CenterScaled` 做 2 的幂缩放，不可表示的协方差报错）、`cov_stream.go`（`CovarianceStream`，并行可合并）、`linalg.go`（`Cholesky` 在最大对角归一化后判定，枢轴阈值 1e-13；`SolveCholesky`、`IsPositiveDefinite`、`ShrinkOffDiagonal`）、`regression.go`（`LeastSquares`：二次重正交 QR，相关列按声明顺序剔除，权重须严格为正）、`allocator.go`（`Input`/`Allocator`、`NewAllocators()`、`Allocate(method, in)`）、`weights.go`（`EqualRiskContribution`、`SimplexMinVariance`、均值方差投影梯度）、`hrp.go`（`HierarchicalRiskParity`）、`minvar.go`（`LongOnlyMinVariance` 有效集 + KKT 校验，n≤128）、`optimize.go`（`Optimize`：带 gross/单名/净/Beta/波动/换手/分组约束的投影梯度基线，不可行结果保留 violations）。最小方差分配器先用 `LongOnlyMinVariance`，失败或 n>128 回退 `SimplexMinVariance`。
 
@@ -472,7 +472,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 | `orm` | `DataSeries` 与版本记录（`store/version_store.go`、`input/storage_input.go`） |
 | `web/dev/research`、`web/workspace/research` | 开发端 `/factor` 工作台的预览编译与研究任务（`factor_jobs.go`，见第 8 节）；`web/live/portfolio` 的因子面板读取 |
 
-依赖方向（应保持，`TestFactorLayering` 强制）：`store ← core ← {inputs, portfolio, input}`；`panel → core, inputs`；`expr → core`；`research → core, portfolio`；`factor/stat` 与 `pkg/stats/risk` 不依赖 `factor/core`（`core → pkg/stats/risk`）；`lab → factor/stat、quant/risk`（反向禁止）；`backtest → core, execution`；`account → portfolio, research, backtest`；`runner → 以上全部`；`strategies/statarb → runner`。`core` 永不 import `portfolio`/`inputs`/`panel`；`runner` 只被 `statarb` 与 `runnertest` import；`research`、`stat`、`backtest`、`expr` 不依赖 `runner`，`backtest` 与 `expr` 互不依赖。
+依赖方向（应保持，`TestFactorLayering` 强制）：`store ← core ← {inputs, portfolio, input}`；`panel → core, inputs`；`expr → core`；`research → core, portfolio`；`factor/stat` 与 `pkg/stats/risk` 不依赖 `factor/core`（`core → pkg/stats/risk`）；`lab → factor/stat、pkg/stats/risk`（反向禁止）；`backtest → core, execution`；`account → portfolio, research, backtest`；`runner → 以上全部`；`strategies/statarb → runner`。`core` 永不 import `portfolio`/`inputs`/`panel`；`runner` 只被 `statarb` 与 `runnertest` import；`research`、`stat`、`backtest`、`expr` 不依赖 `runner`，`backtest` 与 `expr` 互不依赖。
 
 ## 扩展与修改指南
 

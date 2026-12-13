@@ -582,8 +582,8 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 func (m FactorAnalysisModel) FactorScores(row []float64, posterior bool) (FactorScoreResult, error)   // Scores, Residuals
 func VarimaxLoadings(rows [][]float64, kaiser bool, maxIterations int, tolerance float64) ([][]float64, error)   // rows 为载荷矩阵(资产×因子)，资产<=256，因子<=资产；旋转保持 LL'
 func WinnerMinusLoserReturn(previous, current, lookback []float64) (float64, error)
-func HierarchicalRiskParity(cov [][]float64) (HRPResult, error)   // quant/risk   // HRPResult{Weights []float64; Order []int}；边际方差>0，对称 PSD
-func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) (MinVarianceResult, error)   // quant/risk; MinVarianceResult{Weights []float64; Variance, Lambda, KKTResidual float64; Iterations int}
+func HierarchicalRiskParity(cov [][]float64) (HRPResult, error)   // pkg/stats/risk   // HRPResult{Weights []float64; Order []int}；边际方差>0，对称 PSD
+func LongOnlyMinVariance(cov [][]float64, maxIterations int, tolerance float64) (MinVarianceResult, error)   // pkg/stats/risk; MinVarianceResult{Weights []float64; Variance, Lambda, KKTResidual float64; Iterations int}
 func ChanLongOnlyFrontier(mean []float64, cov [][]float64) (ChanFrontierResult, error)   // 2..12 资产；21 个目标点；cov 须正定；结果含 Tangency、MinimumVariance 索引
 func ChanInverseRiskWeights(risk []float64) ([]float64, error)
 func ChanSignedTangency(mean []float64, cov [][]float64) ([]float64, error)

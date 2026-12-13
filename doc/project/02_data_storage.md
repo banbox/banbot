@@ -6,7 +6,7 @@
 
 - **orm/**：数据持久化与运行时数据模型。负责 `DataSeries` / `DataRecord` / `SeriesInfo` 等统一数据结构；QuestDB 与 TimescaleDB（PostgreSQL 协议）双后端的建表、读写、删除、覆盖范围（sranges）、K 线与复权因子；证券主表（`Instrument` 版本、别名 `SymbolAlias`、内存目录 `Catalog`）与 SID 注册表；压缩与表替换；历史覆盖计算。
 - **data/**：数据接入与流转，按职责拆成编译期隔离的子包（见“data/ 数据接入与流转”）。负责数据源接口（`DataSource`，`data/source`）与注册目录；历史补齐；回测回放（`data/replay` 的 `HistProvider` + 根包 feeder）；实盘接入（`data/live` 的 `LiveProvider`、`data/spider` 的 `LiveSpider` 采集进程）；逐笔成交归档下载与缓存；订阅计划编译（`data/source`）与 Live 安装生命周期（`data/live`）；基本面同步（`data/fundamentals`）。
-- **derive/**：内存派生序列。将标量表达式（由共享前端 `pkg/exprlang` 解析为 AST，`derive` 只做腿/字段引用解析、标量函数目录与降级）编译为共享操作槽，按闭合 K 线对齐后计算。输出使用 `DataSeries.Values map[string]any`，每个 Runtime 独立持有滚动状态。
+- **orm/derive/**：内存派生序列。将标量表达式（由共享前端 `pkg/exprlang` 解析为 AST，`derive` 只做腿/字段引用解析、标量函数目录与降级）编译为共享操作槽，按闭合 K 线对齐后计算。输出使用 `DataSeries.Values map[string]any`，每个 Runtime 独立持有滚动状态。
 - 两者的边界：orm 只管“怎么存、怎么查、怎么替换表”；data 管“数据从哪来、按什么顺序喂给策略”。交易所相关逻辑全部经 banexg 接口，不在本模块内写交易所专属分支（符合 AGENTS.md 开发规约）。
 - 不属于本模块：`orm/ormo`（订单与钱包的 SQLite）、`orm/ormu`（UI 任务的 SQLite）。它们位于 orm 目录下但职责独立，只依赖 SQLite 基础设施包 `orm/sqlitex`，不依赖 `orm`，仅在本文末尾说明。
 

@@ -22,7 +22,7 @@ const modPath = "github.com/banbox/banbot"
 // Longest-prefix match applies, so "web/live" falls back to the "web" entry
 // unless listed explicitly.
 //
-// rule and rule/profile are layer-0 pure packages (stdlib and the YAML parser only): config validates the
+// rule and market/rule/profile are layer-0 pure packages (stdlib and the YAML parser only): config validates the
 // markets section through them directly, so they must not sit above config.
 //
 //	L0 foundation  L1 market facts  L2 data base  L3 data/execution
@@ -60,7 +60,7 @@ var sidewaysForbidden = map[edge]bool{
 
 // bizDirection is the dependency order inside the business layer (lowest first). A biz package must not
 // import a package listed after it: dashboard < account < biz (shared runtime state) < control < rolls <
-// orders < trader. control and orders are independent of each other, as are tools/dataio and the rest above biz.
+// orders < trader. control and orders are independent of each other, as are biz/dataio and the rest above biz.
 var bizDirection = [][]string{
 	{"biz/dashboard"},
 	{"biz/account"},
@@ -72,7 +72,7 @@ var bizDirection = [][]string{
 }
 
 // bizUpward reports the forbidden edges of bizDirection: a package importing one of a higher rank, and the
-// pairs of the same rank (control, tools/dataio) importing each other.
+// pairs of the same rank (control, biz/dataio) importing each other.
 func bizUpward(from, to string) bool {
 	rank := func(p string) int {
 		for i, group := range bizDirection {
@@ -404,11 +404,11 @@ func TestFactorLayering(t *testing.T) {
 // pricing import the standard library alone (the compiler verifies "pure"), and the packages that bridge them to
 // the outside world carry the external dependencies.
 //
-//	calendar          trading calendars and bar grids: stdlib only (calendar/ohlcv builds banexg klines on top)
-//	rule              the market rule engine on plain Go structures: stdlib only (rule/profile reads YAML for it)
+//	calendar          trading calendars and bar grids: stdlib only (market/calendar/ohlcv builds banexg klines on top)
+//	rule              the market rule engine on plain Go structures: stdlib only (market/rule/profile reads YAML for it)
 //	pricing           pricing models: stdlib only
-//	rule/profile      the YAML reader and embedded profiles of rule: rule and the YAML parser
-//	calendar/ohlcv    kline aggregation: calendar and banexg
+//	market/rule/profile      the YAML reader and embedded profiles of rule: rule and the YAML parser
+//	market/calendar/ohlcv    kline aggregation: calendar and banexg
 var pureAllowed = map[string][]string{
 	"market/calendar":       {},
 	"market/rule":           {},

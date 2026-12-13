@@ -1,20 +1,20 @@
 # Utility packages
 
-The former `utils` package no longer exists; its functions live in the focused packages below. Call sites qualify with the package name, for example `fsx.Exists(path)`. This page lists the main exported items only; the source is authoritative for full signatures. Most error returns are `*errs.Error` (`github.com/banbox/banexg/errs`).
+The former `utils` package no longer exists; its functions live in the focused packages below (the generic libraries sit under `pkg/` and keep their bare package names; `notify` is in `notify/`, calendars in `market/calendar/`). Call sites qualify with the package name, for example `fsx.Exists(path)`. This page lists the main exported items only; the source is authoritative for full signatures. Most error returns are `*errs.Error` (`github.com/banbox/banexg/errs`).
 
 | Package | Role |
 | --- | --- |
-| `fsx` | Files, directories, CSV, gob, fonts, zip, YAML merge |
-| `stats` | Return/risk metrics, numeric helpers, clustering, asset scores |
-| `stats/corr` | Correlation matrix and heat map |
-| `textx` | Strings, hashes, text checks |
-| `colls` | Generic slices and maps, parallel execution |
-| `sysx` | System, network, encryption, profiling |
-| `cliui` | Terminal interaction and progress bars |
-| `banio` | Encrypted TCP connections, server/client, key-value store and net locks, market wire protocol |
-| `sched` | Cron expressions and the scheduler interface |
+| `pkg/fsx` | Files, directories, CSV, gob, fonts, zip, YAML merge |
+| `pkg/stats` | Return/risk metrics, numeric helpers, clustering, asset scores |
+| `pkg/stats/corr` | Correlation matrix and heat map |
+| `pkg/textx` | Strings, hashes, text checks |
+| `pkg/colls` | Generic slices and maps, parallel execution |
+| `pkg/sysx` | System, network, encryption, profiling |
+| `pkg/cliui` | Terminal interaction and progress bars |
+| `pkg/banio` | Encrypted TCP connections, server/client, key-value store and net locks, market wire protocol |
+| `pkg/sched` | Cron expressions and the scheduler interface |
 | `notify`, `notify/mail` | Notification messages and port interfaces; SMTP mail |
-| `calendar`, `calendar/ohlcv` | Pure calendar package; K-line aggregation on calendars |
+| `calendar`, `market/calendar/ohlcv` | Pure calendar package; K-line aggregation on calendars |
 
 ## fsx: files
 
@@ -33,7 +33,7 @@ The former `utils` package no longer exists; its functions live in the focused p
 - Clustering: `KMeansVals(vals, num) *ClusterRes`
 - Asset scores: `CalcAssetStabilityScore`, `CalcAssetLinearScore`, `CalcAssetDrawDownScore`
 
-`stats/corr`: `CalcCorrMat(arrLen, dataArr [][]float64, useChgRate) (*mat.SymDense, []float64, error)` computes a correlation matrix; `GenCorrImg(m, title, names, fontName, fontSize) ([]byte, error)` renders a heat map to image bytes.
+`pkg/stats/corr`: `CalcCorrMat(arrLen, dataArr [][]float64, useChgRate) (*mat.SymDense, []float64, error)` computes a correlation matrix; `GenCorrImg(m, title, names, fontName, fontSize) ([]byte, error)` renders a heat map to image bytes.
 
 ## textx: text
 
@@ -75,12 +75,12 @@ Long tasks in data, opt and orm report progress through these types; pass nil to
 
 ## notify and notify/mail
 
-`notify` defines notification messages and ports: `Message` (`FromMap`, `Values`), the `Notifier` interface, the `Func` adapter, `Send(n, msg)` / `SendMap(n, values)`, the interfaces channels use to read orders, wallets and script state (`OrderManagerInterface`, `WalletInfoProvider`, `ScriptCommandProvider`, `ScriptBinder`) and `SignalOrderMsg`. Channel implementations are in [rpc](rpc.md).
+`notify` defines notification messages and ports: `Message` (`FromMap`, `Values`), the `Notifier` interface, the `Func` adapter, `Send(n, msg)` / `SendMap(n, values)`, the interfaces channels use to read orders, wallets and script state (`OrderManagerInterface`, `WalletInfoProvider`, `ScriptCommandProvider`, `ScriptBinder`) and `SignalOrderMsg`. Channel implementations are in [notify/channel](rpc.md).
 
 `notify/mail`: `NewMailSender(host, port, username, password) *MailSender`, `SendMail(from, to []string, subject, body string, attachments []Attachment, isHTML bool) error`.
 
-## calendar and calendar/ohlcv
+## market/calendar and market/calendar/ohlcv
 
 `calendar` depends only on the standard library; see [trading calendars and sessions](../guide/calendar_sessions.md): `New(days, tz, opt) (*Calendar, error)`, `NewFromTemplates(spec, opt)`, `ExpandTemplates`, `NewRegistry()` (`Get/Set/Delete/IDs`); on `Calendar`: `IsOpen`, `NextOpen`, `PrevClose`, `TradingDay`, `SessionAt`, `Days(from, to)`, `Is24x7`; `Calendar.Bind(tfMS) Grid` gives the per-timeframe `Grid` (`Align`, `BarEnd`, `Next`, `Prev`, `Count`, `Bucket`, ...); annualization helpers `DaysPerYear`, `PeriodsPerYear`, `UnionTradingDay`; UTC date and session helpers (`NamedSession`, `InUTCWindow`, `NthWeekdayOfMonthUTC`, ...); timeframe rounding `RoundSecsTF(secs) string` and `SecsToTfNum(secs) (string, int)`.
 
-`calendar/ohlcv` (depends on banexg): `BuildOHLCV(arr, toTFMSecs, preFire, resOHLCV, fromTFMS, cal *calendar.Calendar)` aggregates small-timeframe K-lines into a larger one on a calendar; `FillOHLCVLacks(bars, startMS, endMS, tfMSecs)` fills missing K-lines and returns the number filled; `RegisterTimeframes()` adds the banbot-specific timeframe `ws` (5 seconds) to the banexg timeframe table.
+`market/calendar/ohlcv` (depends on banexg): `BuildOHLCV(arr, toTFMSecs, preFire, resOHLCV, fromTFMS, cal *calendar.Calendar)` aggregates small-timeframe K-lines into a larger one on a calendar; `FillOHLCVLacks(bars, startMS, endMS, tfMSecs)` fills missing K-lines and returns the number filled; `RegisterTimeframes()` adds the banbot-specific timeframe `ws` (5 seconds) to the banexg timeframe table.

@@ -205,7 +205,7 @@ pairlists:  # Filters for trading pairs, applied sequentially in top-down order
   - name: ShuffleFilter  # Random shuffle
     seed: 42  # Random seed, optional
 accounts:
-  user1:  # Account name, can be any name, used in rpc messages
+  user1:  # Account name, can be any name, used in notification messages
     no_trade: false  # whether to forbid trading in this account
     stake_rate: 1  # stake amount multiplier, based on default
     leverage: 0  # contract leverage, overwrite the default

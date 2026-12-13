@@ -1,6 +1,6 @@
-# 08 应用编排与接口模块：entry / opt / web / rpc
+# 08 应用编排与接口模块：entry / opt / web / notify/channel
 
-> 本文描述 entry/opt/web/rpc（含 `web/agent/model`）的当前实现。
+> 本文描述 entry/opt/web/notify/channel（含 `web/agent/model`）的当前实现。
 
 ## 1. 定位与职责
 
@@ -10,8 +10,8 @@
 | `entry` | 组合根：显式会话装配（`explicitEntrySession` 持有 Process/Runtime/存储/交易所）、按 `run_policy.engine` 把请求分派到时序或因子路径、Hub 守护进程、因子与混合策略的回测/实盘装配。对外接收类型化的 `Process`/`RunOptions` 与各工具的请求结构；不读 flag，也没有全局参数结构。 |
 | `opt` | 回测引擎 `BackTest` / `BackTestLite`、超参优化（bayes / goptuna 系列）、滚动优化（bt-opt）、回测报告 `BTResult`、工具命令（订单对比、bt-factor、资产报告合并、回放）。 |
 | `web` | `web/base` 共享 API（K 线、CSV、指标、WebSocket、HTTP 守卫）；`web/wshub` 泛型 WebSocket Hub；`web/op` 操作层与 OpenAPI；`web/mcp` MCP 注册表与传输；`web/dev/{common,data,editor,backtest,research,tasks,deploy}` 开发 Web UI（领域包共享 `common.Core`）；`web/live/{common,access,safeguard,portfolio,orders,dashboard,gwlink}` 实盘 API（JWT、账户/订单/收益/配置接口）；`web/workspace/*` 与传输无关的工作区业务包；`web/approval` 实盘审批；`web/agent`（含 `model`）浏览器助手；`web/scriptmcp` 脚本 MCP 工具；`web/inspect` 巡检；`web/ui` 前端静态资源下载与服务。 |
-| `rpc` | 通知会话（`Session` 实现 `notify.Notifier`）、渠道注册表、Webhook 渠道（企业微信、通用 Webhook）、Email、Telegram（通知 + 远程命令）、异常日志通知。 |
-| `notify` | 叶子端口包：`Notifier`、`Message`、消息类型常量与 bot 命令端口（订单、钱包、脚本）、`SignalOrderMsg`；biz 只依赖它，不导入 `rpc`。 |
+| `notify/channel` | 通知会话（包名 `channel`；`Session` 实现 `notify.Notifier`）、渠道注册表、Webhook 渠道（企业微信、通用 Webhook）、Email、Telegram（通知 + 远程命令）、异常日志通知。 |
+| `notify` | 叶子端口包：`Notifier`、`Message`、消息类型常量与 bot 命令端口（订单、钱包、脚本）、`SignalOrderMsg`；biz 只依赖它，不导入 `notify/channel`。 |
 | `web/agent/model` | OpenAI 兼容与 GLM 聊天模型客户端（`model.ToolCallingChatModel`）。模型配置类型与继承、环境变量替换位于 `config/llm_models.go`，`web/agent/model` 依赖 `config`，`config` 不依赖它。 |
 
 前端 `web/ui` 使用 SvelteKit 3、Vite 8、TypeScript 6、Svelte 5、Tailwind 4、DaisyUI 5 和 klinecharts，构建要求 Node.js 22.17 或更高版本。`vite.config.ts` 配置 SvelteKit、`$lib` 别名和静态适配器，`npm run build` 将中英文页面预渲染到 `dist/`。设计约定见 `web/ui/README.md`。
@@ -187,7 +187,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 `web/live/portfolio/factor_api.go` 在账户鉴权下提供 `GET /api/bot/factor_state`。`/dash/factor` 由接口的 `enabled` 控制菜单项。内嵌 execution、带订单桥的 Hub 和仅绑定账户读取器的 Hub 使用最新已接受计划里的 `Targets` 与执行账本 `Lots`，按策略、品种和 SID 对齐。目标、实际和差值用有符号步数表示，JSON 用字符串保留整数精度。账本不可读或缺少对应计划数据时，相关字段为空。`pair_states` 按策略报告固定配对、滚动配对和篮子的成员与模型方向。菜单查询可用 `include_pairs=0` 跳过配对读取。`hub` 标记表示该机器人使用 Hub，页面说明私有交易所数据需从 Hub 账户所有者获取。
 
-### 2.4 rpc
+### 2.4 notify/channel
 
 | 文件 | 作用 |
 | --- | --- |
@@ -356,7 +356,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 1. 启动前：`rejectLiveOut` 拒绝 `--out`（实盘路径不写结果目录，接受它只会静默无产物）；`warnIgnoredExecutionConfig` 对 `ignoredExecutionConfigKeys` 列出的键各记一条告警，不使启动失败（现有配置常带这些键）。
 2. 被忽略的键（仅当值被用户改动时报告，零值与加载器填入的默认值不报）：`pairlists`（仅当旧路径下它会选品，即没有静态 `pairs`（根级或任一 `run_policy`）或 `pairmgr.force_filters` 为真）、`pairmgr.cron`、`min_open_rate`（≠0.5）、`charge_on_bomb`、`margin_add_rate`（≠0.66）、`put_limit_secs`（≠180）、`odbook_ttl`（≠500）、`account_pull_secs`（≠60）、`bt_in_live`（`cron` 非空）。它们在 execution 路径上不起作用，完整清单见 `05_biz_orders_live.md`「支持矩阵」。
 3. 账户体检：内嵌 provider 的机器人在 `Launcher` 的 verify 阶段失败时终止启动（`Services.VerifyAccounts`）；Hub 机器人没有凭据，该阶段按计划跳过，体检在 Hub 侧账户注册时进行（见 `05_biz_orders_live.md`）。这是显式决定：Hub 路径的“无体检”不是遗漏。
-4. 通知：`attachRuntimeNotifications` 在 runtime 建立后后台启动 rpc 渠道（使 Telegram 命令从启动起可用）并把异常告警 core 并入 logger，`NotifyStarted` 发启动状态消息，返回的函数须在 runtime 的 Close/Join defer 之后 defer（先执行），以 3 秒上限等待 `bot stop` 消息入会话。通知前端是 `runtime.Notifier`：容量 256 的队列，满则丢弃并告警，单 worker 独占对 rpc `Session` 的全部调用（含可能慢或 panic 的渠道启动）；渠道启动失败只告警并禁用通知。成交通知由订单管理器回调 `Runtime.OrderNotifyCallback` 构建（`orders.NewOrderMessage`）并入队，非阻塞，故在管理器锁下调用也安全。信号推送挂在同一回调：`Runtime.pushSignalOrder`（`runtime/signal_push.go`；`buildSignalMsg` 在 `NewSignalOrderMsg` 之后用 `Symbols.BySID` 与 `MarketFor` 经 `ApplySignalInstrument` 补齐品种身份字段，格式见 05 文档与 bandoc「通知」）仅在 `Core.EnvReal` 且 `signal_push.enable` 有 secret、账户/策略命中过滤时，用 `orders.NewSignalOrderMsg` 构造并入队 `channel.SignalPusher`。`local_id` 按腿：入场 `base+"#enter"`，出场 `base+"#exit#"+ExitAt`（`base` = `orders.signalOrderBase`：`symbol|sid|策略|方向|入场标签|入场创建时间`，含 sid，同一符号在两个市场不会撞 id）（部分平仓与母单同 `Key()`，靠 `ExitAt` 区分），出场带 `entry_local_id`；仅 leg 已 `Closed` 且 `Filled>0`。`max_delay_secs` 优先级：`strat.Info("max_delay_secs", …)`（请求字段 `EnterReq.Infos`）> `TradeStrat.SignalMaxDelaySecs` > `signal_push.max_delay_secs` > 0（`orders.ResolveSignalMaxDelay`）。`margin_mode`（""/cross/isolated）来自 `strat.Info("margin_mode", …)`（请求字段 `EnterReq.Infos["margin_mode"]`）（`orders.SignalMarginMode` 归一化，订单本身不记录保证金模式，未声明或非法则为空串，不猜测）。`NotifyStarted` 会重发未平仓订单的入场腿。
+4. 通知：`attachRuntimeNotifications` 在 runtime 建立后后台启动通知渠道（使 Telegram 命令从启动起可用）并把异常告警 core 并入 logger，`NotifyStarted` 发启动状态消息，返回的函数须在 runtime 的 Close/Join defer 之后 defer（先执行），以 3 秒上限等待 `bot stop` 消息入会话。通知前端是 `runtime.Notifier`：容量 256 的队列，满则丢弃并告警，单 worker 独占对 rpc `Session` 的全部调用（含可能慢或 panic 的渠道启动）；渠道启动失败只告警并禁用通知。成交通知由订单管理器回调 `Runtime.OrderNotifyCallback` 构建（`orders.NewOrderMessage`）并入队，非阻塞，故在管理器锁下调用也安全。信号推送挂在同一回调：`Runtime.pushSignalOrder`（`runtime/signal_push.go`；`buildSignalMsg` 在 `NewSignalOrderMsg` 之后用 `Symbols.BySID` 与 `MarketFor` 经 `ApplySignalInstrument` 补齐品种身份字段，格式见 05 文档与 bandoc「通知」）仅在 `Core.EnvReal` 且 `signal_push.enable` 有 secret、账户/策略命中过滤时，用 `orders.NewSignalOrderMsg` 构造并入队 `channel.SignalPusher`。`local_id` 按腿：入场 `base+"#enter"`，出场 `base+"#exit#"+ExitAt`（`base` = `orders.signalOrderBase`：`symbol|sid|策略|方向|入场标签|入场创建时间`，含 sid，同一符号在两个市场不会撞 id）（部分平仓与母单同 `Key()`，靠 `ExitAt` 区分），出场带 `entry_local_id`；仅 leg 已 `Closed` 且 `Filled>0`。`max_delay_secs` 优先级：`strat.Info("max_delay_secs", …)`（请求字段 `EnterReq.Infos`）> `TradeStrat.SignalMaxDelaySecs` > `signal_push.max_delay_secs` > 0（`orders.ResolveSignalMaxDelay`）。`margin_mode`（""/cross/isolated）来自 `strat.Info("margin_mode", …)`（请求字段 `EnterReq.Infos["margin_mode"]`）（`orders.SignalMarginMode` 归一化，订单本身不记录保证金模式，未声明或非法则为空串，不猜测）。`NotifyStarted` 会重发未平仓订单的入场腿。
 5. 多账户：每个账户有自己的 runtime 配置；`mixedLiveAccountConfig` 经 `config.CopyNotifications` 带入通知段，`type: telegram` 渠道（一个 bot token 在一个进程内只能有一个命令监听）只保留给「第一个可交易账户」（`NoTrade` 之外按账户名排序最小者；只有一个账户时即该账户），其他账户去掉并告警；wework、mail 等仅出站渠道对每个账户都启用。
 6. 维护任务：`startExecutionRobotCrons`（见 `05_biz_orders_live.md`「execution 路径的维护任务」）。同时把 `rt.SetSeriesObserver` 接到 `(*LiveShell).PublishSeries`（仪表盘实时图表；无 API server 时空操作）和延迟监控的收数状态。
 
@@ -668,7 +668,7 @@ MCP `research_*` 调用与 CLI 共用 schema 3 清单校验及阶段、矩阵、
 
 CLI：`bot mcp connect <code|URL> [--client auto|…] [--from BASE] [--apply|--yes] [--token-env V] [--scope user|project] [--skills]` 先预览（不消耗配对码），应用时先对所有目标做预检再兑换，令牌写入用户级客户端配置（0600）与 `~/.banbot/mcp/<name>.token`，并记录 `connections/<name>.json`（不含令牌）；服务端返回的 MCP 主机必须与签发主机一致，非本机明文 http 须 `--allow-insecure-http`。`bot mcp install --role/--name/--url/--token-env/--token-file/--scope --client auto|vscode|gemini|windsurf|…` 复用同一安全编辑器（拒绝符号链接、锁文件、备份、原子替换），HTTP 条目仅在名称为 `banbot-*` 且 URL 以 `/api/mcp` 结尾时视为受管，其它同名条目保留并报错；Codex 用 `# BEGIN/END BANBOT MCP <name>` 标记块；项目级配置写明文令牌须 `--force`。客户端格式：Claude Code `{type:http,url,headers}`（用户级 `~/.claude.json`、项目级 `.mcp.json`）、Cursor `{url,headers}`、VS Code `.vscode/mcp.json` 的 `servers`（`type:http`，已核实）、Gemini CLI `~/.gemini/settings.json` 的 `httpUrl`+`headers`（已核实，headers 中环境变量展开未核实）、Windsurf `~/.codeium/windsurf/mcp_config.json` 的 `serverUrl`+`headers`（未核实）、Claude Desktop 经 `npx mcp-remote` 桥接（未核实）、Codex `url`+`bearer_token_env_var`/`http_headers`。`bot mcp doctor --url/--name` 检查 HTTP 握手、服务名前缀 `banbot`、工具集（非只读白名单工具计入可写）和令牌有效期。`bot mcp token create|list|revoke` 管理本机研究端令牌，提升到 `operate` 需要交互式终端。`bot mcp skills install` 把内嵌 skills 写入 Claude Code/Codex 的 skills 目录（其它客户端需 `--dir`），不覆盖手写目录。安装脚本在 `scripts/install/`（`install.sh`、`install.ps1`，支持 dry-run、校验 `checksums.txt`、不默认使用 sudo），依赖 Release 附带 `banbot_<tag>_<os>_<arch>.tar.gz`（Windows `.zip`）与 `checksums.txt`，由 `.github/workflows/release-binaries.yml` 在推送 `v*` 标签时构建上传（可手动触发补发）；Release 缺少这些资产时安装脚本会 404。
 
-每个 MCP 工具在 `cli/tool/offline/list` 里带 `annotations.readOnlyHint`（等于其权限级别是否为 `read`），客户端和 `bot mcp doctor` 据此区分只读与可变更工具；旧服务端没有该声明时 doctor 回退到只读白名单。`bot mcp doctor --name <条目> --client <客户端>` 在握手通过后还会确认该客户端自己的配置文件里确实包含该条目（`generic`/`auto` 无固定文件则跳过）。
+每个 MCP 工具在 `tools/list` 里带 `annotations.readOnlyHint`（等于其权限级别是否为 `read`），客户端和 `bot mcp doctor` 据此区分只读与可变更工具；旧服务端没有该声明时 doctor 回退到只读白名单。`bot mcp doctor --name <条目> --client <客户端>` 在握手通过后还会确认该客户端自己的配置文件里确实包含该条目（`generic`/`auto` 无固定文件则跳过）。
 
 `mcp scaffold --apply` 在含普通文件 `main.go` 和 `go.mod` 的策略项目中补齐 `AGENTS.md` 与只读 `.mcp.json.example`。已鉴权的 `POST /api/dev/new_strat` 可通过 `agent_scaffold: true` 启用同一行为。开发 UI 默认不勾选。脚手架保留已有普通文件，拒绝符号链接及其它特殊文件。
 
@@ -819,13 +819,13 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 
 ## 6. 与其他模块的交互边界
 
-- `entry` → `config`（Spec、Snapshot）、`runtime`（Process、Runtime）、`biz`、`strat`、`data`、`live`、`opt`、`execution`、`factor/runner`、`web`、`rpc`。`entry` 是唯一做装配的地方，下游组件通过 `RuntimeDeps` 接收依赖。
+- `entry` → `config`（Spec、Snapshot）、`runtime`（Process、Runtime）、`biz`、`strat`、`data`、`live`、`opt`、`execution`、`factor/runner`、`web`、`notify/channel`。`entry` 是唯一做装配的地方，下游组件通过 `RuntimeDeps` 接收依赖。
 - `opt` → `biz`（订单管理、钱包）、`strat`（任务与策略状态）、`data`（第三方序列）、`orm/ormo`（订单）、`config`。`opt` 通过 `BacktestFactory` 与 `entry` 解耦。
 - `web/dev` → `opt`（以子进程方式运行回测）、`orm/ormu`（任务、报告）、`config`、`data`（`RuntimeDeps`）。
 - `web/live` → `biz.RuntimeDeps`、`strat`、`orm/ormo`、`exg`（下载交易记录）、`base`（K 线与 WebSocket 复用）。
-- `rpc` → `config`、`notify`、`banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
+- `notify/channel` → `config`、`notify`、`pkg/banio`（仪表盘 ClientIO）、`btime`；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
 - `web/agent/model` → `config`（`config.LLMModelConfig`）；仅 `web/agent` 与 `cli/tool/inspect.go` 使用，`config` 不依赖它。
-- 进程级状态与静态注册表（均为 `internal/registry`，重复注册报错、`MustRegister` 用于 init、需要时 `Unregister`）：`rpc` 的渠道注册表（`RegisterChannel`）与 webhook 客户端/企业微信凭据缓存（`GetOrCreate`）、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表与 `opt/search` 采样器/选择器与 `entry` 的 `factorLiveBindings`。命令组/命令属于 `cli.App`，熔断开关、进程登记、脚本注册表（`script.SharedSet`，同一 `Root` 内按数据目录共享）属于 `entry.Root`；`entry` 的脚本主机状态（运行时依赖 `deps`、`allow_real_account`、预授权守卫及其锁）归 `scriptShared`，由 `Root` 持有，不再是包级变量。
+- 进程级状态与静态注册表（均为 `internal/registry`，重复注册报错、`MustRegister` 用于 init、需要时 `Unregister`）：`notify/channel` 的渠道注册表（`RegisterChannel`）与 webhook 客户端/企业微信凭据缓存（`GetOrCreate`）、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表与 `opt/search` 采样器/选择器与 `entry` 的 `factorLiveBindings`。命令组/命令属于 `cli.App`，熔断开关、进程登记、脚本注册表（`script.SharedSet`，同一 `Root` 内按数据目录共享）属于 `entry.Root`；`entry` 的脚本主机状态（运行时依赖 `deps`、`allow_real_account`、预授权守卫及其锁）归 `scriptShared`，由 `Root` 持有，不再是包级变量。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。
 
 ## 7. 扩展与修改指南
@@ -979,7 +979,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 - Web 回测任务通过 `strings.Split(task.Args, " ")` 构造子进程参数（`workspace/task/sched/backtest.go`），路径中不能含空格。
 - QuestDB WAL 为写后读模型。`entry/series.go` 已使用 `series.WaitForSeriesCoverageVisible` 等待可见性，新增“写入后立即判断/删除/重命名”的逻辑必须同样等待。
 - 实盘路径不应绕过订单管理器与 `account.SharedAccount`，否则会破坏账户归属与对账。
-- `cli`、`entry`、`web`、`rpc` 的后台 goroutine 经 `internal/goroutine`（`Go` 受运行管辖，`Detached` 尽力而为，`Capture`，`Sink` 汇报 panic）启动；`context.Background()`/`TODO()` 只出现在组合根（`main.go`、`cli/`、`entry/`），`web`、`rpc` 等下层沿用调用方的 ctx；时间走 `btime` 或注入的函数值，直接 `time.Now` 须在 `internal/archtest/xc7_timenow_allowlist.txt` 登记（`TestGoroutineLauncher`、`xc7_test.go` 守卫）。
+- `cli`、`entry`、`web`、`notify/channel` 的后台 goroutine 经 `internal/goroutine`（`Go` 受运行管辖，`Detached` 尽力而为，`Capture`，`Sink` 汇报 panic）启动；`context.Background()`/`TODO()` 只出现在组合根（`main.go`、`cli/`、`entry/`），`web`、`notify/channel` 等下层沿用调用方的 ctx；时间走 `btime` 或注入的函数值，直接 `time.Now` 须在 `internal/archtest/xc7_timenow_allowlist.txt` 登记（`TestGoroutineLauncher`、`xc7_test.go` 守卫）。
 - **`*errs.Error` 与 `error` 不可混用**（仓库级门禁 `scripts/typednil_test.go` 见 `01_foundation.md`「常见易踩坑」；新增违规必须修复或登记白名单）：`rt.NewFactorLiveProvider`、`live.NewShell`、`shell.StartWebAPI` 返回 `*errs.Error`。把它的结果赋给 `error` 类型变量（例如函数里已有的 `err`）会把 nil 指针变成非 nil 的 `error` 接口，机器人在启动后立即以空错误退出。必须用专用变量（如 `providerErr`、`traderErr`、`apiErr`）接收；`entry/typed_nil_error_test.go` 对 `engine_ts_hub.go`、`engine_ts_embedded.go` 中 `NewFactorLiveProvider` 的赋值做了静态检查。
 - 时序机器人的运行循环（`runTimeSeriesHubAccount`）返回前会记录原因告警 `time-series robot stopping: ...`：`entry context ended`（入口 context 取消）、`runtime ended`（runtime 结束，带 `hubRobotRuntimeError`）或 `market data subscription ended`（行情订阅出错）。取消会被上游当作正常停止，排查退出原因看这条日志。
 
@@ -991,7 +991,7 @@ MCP 申请人可用 `list_operations` 发现同一节点与账户内自己最近
 
 - `/api/kline`、`/api/csv/upload`、`/api/ws` 位于 JWT 鉴权分组之外（内置 UI 不携带认证头）。部署时应绑定 `127.0.0.1` 或在反向代理处认证；不要把需要登录的接口挂到这些分组下。
 - Telegram 授权依赖上游通道，没有 banbot 内部白名单。
-- 进程级状态：`rpc` 的渠道注册表、`opt` 的注册表与 `entry` 的 `factorLiveBindings`（`internal/registry`）；命令注册表属于 `cli.App`，熔断开关、进程登记与脚本接线属于 `entry.Root`（`entry/root.go`）。
+- 进程级状态：`notify/channel` 的渠道注册表、`opt` 的注册表与 `entry` 的 `factorLiveBindings`（`internal/registry`）；命令注册表属于 `cli.App`，熔断开关、进程登记与脚本接线属于 `entry.Root`（`entry/root.go`）。
 - 在 macOS 上临时目录经 `/var`→`/private/var` 符号链接，路径比较类测试需先做 `EvalSymlinks`。
 - 因子-only 的 Hub 机器人（没有时序任务，`HubOrderBridge` 未设置）在 `entry/engine_factor_hub.go` 绑定只读的 `orders.HubAccountReader`（`05_biz_orders_live.md`），`ExecutionAccountBalance` 因此判定为 execution 账本支持：`/balance`、`/refresh_wallet` 返回账本每币种现金与账户权益。`web/live/common/runtime.go` 的 `Core.UnboundAccount` 仅在 data 模式运行时既无订单管理器、也无 execution 绑定（含读取器）时为真，余额、订单、交易所数据类接口才返回 `ErrNoAccountBinding`。读取器只读、不提供订单管理器；运行时没有订单管理器时 `/exit_order` 返回 `ErrNoOrderManager`。
 - **仪表盘在 execution 路径上的行为**（`web/live/common`、`web/live/portfolio`，`trader.ExecutionAccountBalance` 判定）：

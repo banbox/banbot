@@ -44,7 +44,7 @@ func lookupAllocator(method string) (Allocator, string, error) {
 	return a, method, nil
 }
 
-// covarianceAllocator delegates to the solver hook (quant/risk by default) through allocateSideCovariance.
+// covarianceAllocator delegates to the solver hook (pkg/stats/risk by default) through allocateSideCovariance.
 type covarianceAllocator struct{ method string }
 
 func (a covarianceAllocator) AllocateSide(req SideRequest) ([]float64, error) {

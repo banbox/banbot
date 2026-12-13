@@ -12,7 +12,7 @@ biz 包族提供业务逻辑层，依赖只向下（由 `internal/archtest` 强�
 | `biz/orders` | `SimBroker`、`TSOrderMgr`、时序投影与准入 |
 | `biz/trader` | `Trader`、`NewTrader`、`BindRuntimeDeps`、任务刷新、权益曲线 |
 
-离线工具在 `tools/dataio`，gRPC 特征服务在 `data/feaserver`，数据目录初始化在 `entry/datadir`，启动前账户体检在 `preflight`。下文名称在归属不明显处标注所在包。
+离线工具在 `biz/dataio`，gRPC 特征服务在 `data/feaserver`，数据目录初始化在 `entry/datadir`，启动前账户体检在 `entry/preflight`。下文名称在归属不明显处标注所在包。
 
 ## 任务依赖
 

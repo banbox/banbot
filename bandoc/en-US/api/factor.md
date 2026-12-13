@@ -157,7 +157,7 @@ ColumnMetrics.RankAutocorrelation compares adjacent reference sections; Decay() 
 | `VisibleTrainingRows` / `RollingWindows` | Decision-visible features, mature labels, purge/embargo and bounded rolling windows |
 | `Models.Publish` / `Models.Load` | Temporary file, Sync/Rename publication and hash/PIT recovery; no automatic online training service |
 | `runner.RegisterModelPortfolioBuilder` | Published-model selection builder with its config hash in StrategyHash; no visible model skips new targets |
-| `risk.EstimateCovariance` / `risk.Optimize` (`quant/risk`) | Diagonal/shrinkage covariance, PSD checks and bounded projected optimization; reports feasibility, convergence and violations separately |
+| `risk.EstimateCovariance` / `risk.Optimize` (`pkg/stats/risk`) | Diagonal/shrinkage covariance, PSD checks and bounded projected optimization; reports feasibility, convergence and violations separately |
 | `runner.RegisterRiskPortfolioBuilder` | Frozen risk builder configuration/hash; fitted matrices require SIDs, TrainingEnd and AvailableAt |
 | `SummarizeLifecycles` / `SummarizeCapital` / `EstimateCapacityCost` / `Attribute` | Holding/exit delay, capital, cost and benchmark/stage attribution from caller-supplied verifiable events |
 | `FactorRegistry` / `OpenTrialLedger` / `CompareTrials` / `RandomBaselineScores` | Versioned metadata, JSONL trials, separate training/out-of-sample metrics and repeatable random baselines |

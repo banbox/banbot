@@ -15,7 +15,7 @@ import (
 )
 
 // Scenario (d): China futures with a night session and a continuous contract that rolls automatically, end to end
-// on both databases (profile rule/profile/profiles/cn_future.yml).
+// on both databases (profile market/rule/profile/profiles/cn_future.yml).
 //
 // The venue is the data-only tushare adapter, the exchange calendar has the night session 21:00-23:00 (it belongs to
 // the NEXT trading day) and the day sessions 09:00-10:15, 10:30-11:30, 13:30-15:00; 1h bars count trading time, so

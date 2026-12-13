@@ -1,4 +1,4 @@
-# 09 交易日历与分桶（calendar/）模块介绍
+# 09 交易日历与分桶（market/calendar/）模块介绍
 
 > 读者：要修改 `market/calendar/` 或在上层接入日历分桶的开发者或 AI。
 > 依据：当前工作区源码。日历的取数、`calendar_id` 推导与装载见 [03](03_exchange_goods.md) §6a，持久化与运行时日历服务见 [02](02_data_storage.md)「运行时日历服务」。

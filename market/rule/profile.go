@@ -25,7 +25,7 @@ type ruleDef struct {
 
 // Tree is the decoded form of a rule body: nested map[string]any, []any and scalars (string, bool, float64 or
 // an integer type, nil), as a YAML or JSON document decodes. The package merges and decodes trees; turning
-// text into a tree is the job of package rule/profile.
+// text into a tree is the job of package market/rule/profile.
 type Tree = map[string]any
 
 // ProfileDoc is a parsed profile document, before any validation across layers.

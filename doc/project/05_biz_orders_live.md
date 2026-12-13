@@ -6,18 +6,18 @@
 
 ## 定位与职责
 
-- **业务层按依赖方向拆成编译器强制的包**（`internal/archtest` 的 `bizDirection` 锁定，向下依赖、同级互不依赖）：`biz/dashboard` < `biz/account` < `biz`（共享运行时状态）< `control` | `biz/dataio` < `biz/rolls` < `biz/orders` < `biz/trader`。
+- **业务层按依赖方向拆成编译器强制的包**（`internal/archtest` 的 `bizDirection` 锁定，向下依赖、同级互不依赖）：`biz/dashboard` < `biz/account` < `biz`（共享运行时状态）< `biz/control` | `biz/dataio` < `biz/rolls` < `biz/orders` < `biz/trader`。
   - `biz/dashboard`：按运行时和账户分发只读的订单/余额变动流（`Hub`/`Stream`/`Change`），不依赖其他业务包。
   - `biz/account`：账户的记账与估值层——`AccountLedger`（模拟账户账本，每账户一个 `ledger.Book`）、`VenueBalances` 读视图、`Account`（订单管理器 + 钱包 + 估值来源 + 可选钩子）、订单管理器契约 `IOrderMgr` 与审批证据类型；只依赖 `biz/dashboard`，不认识 `RuntimeDeps`（钱包经 `WalletEnv` 取运行时句柄，账户经 `OpenOrderSource`/`AccountValuation` 取未平订单与权益来源）。
   - `biz`（根包，共享运行时状态）：`RuntimeDeps`、`TradingState`（按账户的管理器/钱包注册表与泛型服务槽 `SlotOf[T]`）、`ExecBinding` 与 Hub/Shared 桥配置、`Forker`、`NotificationTester`、批量平单 `CloseAccOrders`；不包含任何订单管理器或策略分发。
-  - `control`：控制面——远程命令、审批、审计、脚本预授权、熔断守卫、Telegram 订单管理器、CLI 平仓 `CloseOrders`；只依赖 `biz` 与 `biz/account` 的接口，不导入 `biz/orders`。
+  - `biz/control`：控制面——远程命令、审批、审计、脚本预授权、熔断守卫、Telegram 订单管理器、CLI 平仓 `CloseOrders`；只依赖 `biz` 与 `biz/account` 的接口，不导入 `biz/orders`。
   - `biz/rolls`：连续合约换月状态机（`RollBook` 与 `RollExec`/`rollStore` 接口、`LiveRoll`、对账与状态查询），不依赖具体订单管理器。
   - `biz/orders`：订单管理器与订单内核——`SimBroker`（回测/模拟）、`TSOrderMgr`（唯一的时序订单管理器）、时序投影/阶梯止盈/准入（`ts_*`、`EntryGate`）、意图桥、检查点与接管、回测确定性辅助、回测换月旧腿 `localRoll`。
   - `biz/trader`：`Trader`（K 线/数据系列分发、派生序列、批量回调、每 bar 账户快照 `accountRunSet`、估值来源选择）、任务刷新与批量任务、权益曲线、回测订单生命周期采集；依赖以上全部。
-  - 离线工具与 gRPC 服务已移出运行时包：`biz/dataio`（K 线导入导出、清理、聚合、相关性、历史回放、交易所订单缓存）、`data/feaserver`（gRPC 特征服务，监听地址与消息上限可配置）、`entry/datadir`（数据目录初始化与嵌入的默认配置/文案）、`preflight`（实盘启动前账户体检）。
+  - 离线工具与 gRPC 服务已移出运行时包：`biz/dataio`（K 线导入导出、清理、聚合、相关性、历史回放、交易所订单缓存）、`data/feaserver`（gRPC 特征服务，监听地址与消息上限可配置）、`entry/datadir`（数据目录初始化与嵌入的默认配置/文案）、`entry/preflight`（实盘启动前账户体检）。
 - **biz**（上述包合称）：交易执行核心。包括 `Trader`、订单管理器（`odmgr` 系列：本地回测 `SimBroker`、实盘/dry_run/混合因子+时序回放的 `TSOrderMgr`（内嵌或 Hub 远端；混合回放经进程内 `ReplayHub` + 同步 committer）；实盘与 dry_run 一律经 execution 模块）、模拟账户账本 `AccountLedger`（每账户一个 `ledger.Book`，回测记账的唯一入口，见「9. 账本与钱包视图」）与只读钱包视图 `VenueBalances`、共享账户检查点/接管/迁移、连续合约移仓与到期保护（`biz/rolls`、`biz/orders/roll_close.go`）、远程命令（web/telegram/cli/mcp/script 平仓、入场、任务控制与交易开关）、审计、时序命令桥与投影、回测确定性辅助。
-- **runtime 中的 live 部分**（包 `live` 已并入 `runtime`）：execution 机器人借用的外壳 `LiveShell`（仪表盘 API、scheduler、关停相位，`runtime/live_shell.go`）、运行时定时任务与 execution 机器人任务注册表（`runtime/live_crons.go`）、脚本信号接入（`runtime/script_signal*.go`；内核在 `script/signal/`）。启动前账户体检在 `preflight`，平仓工具在 `control`。不再有行情循环、订单管理器注册与账户同步。
-- 边界原则：biz 只有一条显式路径，状态经 `biz.RuntimeDeps`（`Core`、`Clock`、`Market`、`Strategies`、`Orders`、`Trading`、`Config`、`Symbols`、`Exchange`、`Notifications` 等）传入；没有包级订单管理器、钱包或任务注册表，缺依赖时返回错误或中性值。运行时服务（Hub 读取器、结算管理器、仪表盘流、脚本控制器、审计写入器、脚本预授权守卫）挂在 `TradingState` 上随运行时释放：由拥有该服务的包经 `biz.SlotOf[T](trading)` 取槽（`orders` 的 Hub 账户读取器与结算管理器、`control` 的脚本控制器/审计写入器/预授权守卫），`TradingState` 本身不引用上层类型，`Reset` 清空全部槽；每 bar 账户快照由 `trader` 经 `TradingState.Snapshot/SetSnapshot` 缓存。通知经 `RuntimeDeps.Notifications`（`notify.Notifier` 端口，biz 不导入 `rpc`）注入；脚本预授权守卫经 `control.ScriptPreAuthOf(trading)` / `control.BindScriptPreAuth` 存取。熔断开关 `core.KillSwitch` 属于进程根（见「真实账户审批与熔断」），经 `rtenv.Env.Kill` 到达 biz；订阅它的 `EnableKillSwitchPersistence` 守卫与 `ScriptPreAuthGuard` 是实例，`KillSwitch.Subscribe` 无退订，停止后守卫变为惰性。
+- **runtime 中的 live 部分**（包 `live` 已并入 `runtime`）：execution 机器人借用的外壳 `LiveShell`（仪表盘 API、scheduler、关停相位，`runtime/live_shell.go`）、运行时定时任务与 execution 机器人任务注册表（`runtime/live_crons.go`）、脚本信号接入（`runtime/script_signal*.go`；内核在 `script/signal/`）。启动前账户体检在 `entry/preflight`，平仓工具在 `biz/control`。不再有行情循环、订单管理器注册与账户同步。
+- 边界原则：biz 只有一条显式路径，状态经 `biz.RuntimeDeps`（`Core`、`Clock`、`Market`、`Strategies`、`Orders`、`Trading`、`Config`、`Symbols`、`Exchange`、`Notifications` 等）传入；没有包级订单管理器、钱包或任务注册表，缺依赖时返回错误或中性值。运行时服务（Hub 读取器、结算管理器、仪表盘流、脚本控制器、审计写入器、脚本预授权守卫）挂在 `TradingState` 上随运行时释放：由拥有该服务的包经 `biz.SlotOf[T](trading)` 取槽（`orders` 的 Hub 账户读取器与结算管理器、`biz/control` 的脚本控制器/审计写入器/预授权守卫），`TradingState` 本身不引用上层类型，`Reset` 清空全部槽；每 bar 账户快照由 `trader` 经 `TradingState.Snapshot/SetSnapshot` 缓存。通知经 `RuntimeDeps.Notifications`（`notify.Notifier` 端口，biz 不导入 `notify/channel`）注入；脚本预授权守卫经 `control.ScriptPreAuthOf(trading)` / `control.BindScriptPreAuth` 存取。熔断开关 `core.KillSwitch` 属于进程根（见「真实账户审批与熔断」），经 `rtenv.Env.Kill` 到达 biz；订阅它的 `EnableKillSwitchPersistence` 守卫与 `ScriptPreAuthGuard` 是实例，`KillSwitch.Subscribe` 无退订，停止后守卫变为惰性。
 - 跨包可实现的钩子必须是导出方法：管理器的可选能力（`account.BarObserver`、`KindedMgr`、`OrderObservable`、`PositionCloser`、`OrderStamper`、`ApprovalEvidencer`、`ApprovedCloser`、`IdentityExiter`）由 `account.NewAccountOf` 在构造时一次解出，Trader 与远程命令只调接口，不断言具体管理器类型。
 
 ## 目录/文件地图
@@ -65,7 +65,7 @@
 | `biz/ledger_binding.go` | `DashboardLedger`（`RuntimeDeps.DashboardLedger`）：仪表盘读取的执行账本绑定——借用的共享账户、Hub 账户或因子-only Hub 读取器（`HubReaderBinding`，由 `orders.HubAccountReader` 绑定时发布到 `TradingState` 槽），以及 `ExecutionBacked`/`RemoteLedger`/`LedgerBridge` 能力查询，handler 不再自己检查 `SharedExecution`/`HubOrderBridge` |
 | `biz/fork.go` / `biz/notification_tester.go` | `Forker`/`ForkSpec`（派生独立运行时的端口）与设置页通知测试端口 `NotificationTester` |
 
-### control/
+### biz/control/
 
 | 文件 | 作用 |
 |---|---|
@@ -492,7 +492,7 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 - **配置键**（`config/types.go`，默认值见 `config/runtime_config.go`）：`base_currency`、`take_over_strat`、`order_type`、`limit_vol_secs`（默认 10）、`stop_enter_bars`、`max_open_orders`、`max_simul_open`、`bt_net_cost`（秒，`odmgr_local.go` 乘 1000）、`bt_legacy_intrabar`、`bt_legacy_approx_funding`、`bt_slippage_bps`、`bt_funding_apr`、`bt_gap_bars`、`bt_gap_min_hours`、`bt_delist_penalty_bps`、`fatal_stop_hours`（默认 8）、`leverage`、`wallet_amounts`、`accounts[*].leverage/margin_mode/max_open_orders/no_trade`、`markets.<标签>.margin_mode`、`margin_mode`、`close_on_stuck`。`put_limit_secs`、`odbook_ttl`、`account_pull_secs`、`margin_add_rate`、`charge_on_bomb`、`min_open_rate`、`pairlists`、`pairmgr.cron`、`bt_in_live` 在 execution 路径被忽略并告警，见「支持矩阵」。
 - **运行时快照**：`runtimeOrderConfig`（含 `SlippageBps/gapBars/gapMinHours/fundingApr/legacyApproxFunding/delistPenaltyBps`） 与 `RuntimeDeps.Config.View()`；biz 不读 `config` 包级变量。
 - **策略级**：`RunPolicyConfig.MaxOpen` / `MaxSimulOpen`（`strat.TradeStrat.Policy`）。
-- **环境变量**：数据目录 `BanDataDir`（由 `config.ResolveDataDir` 解析后传给 `datadir.InitDataDirAt(dir)`）。`biz/*`、`control`、`biz/dataio` 中其余文件无 Getenv。
+- **环境变量**：数据目录 `BanDataDir`（由 `config.ResolveDataDir` 解析后传给 `datadir.InitDataDirAt(dir)`）。`biz/*`、`biz/control`、`biz/dataio` 中其余文件无 Getenv。
 - **交易所（banexg）**：execution 适配器（`execution/venue/banexg_adapter.go`）使用 `FetchOpenOrders`、`FetchPositions`、`CreateOrder`、`CancelOrder`、`SetLeverage`、`FetchBalance` 等；参数 `ParamAccount`、`ParamClientOrderId` 等。`exg/venue` 仅保留 `BuildClientOrderID`（经 banexg 能力接口，回退 legacy 格式）。
 - **存储**：K 线与 QuestDB/Timescale（`orm`）；交易订单 `(*ormo.OrderState).Conn(write)`（SQLite `ormo.DBName`，`orm/ormo/base.go`，连接池由 `OrderState` 的 `sqlitex.Registry` 持有；订单只能经所属 `OrderState` 读写，未绑定 `OrderState` 的 `InOutOrder.Save(ctx)` 返回错误；实盘写库在 ctx 的值下执行但不随其取消（订单行先于下单落库，须写完），回测只改内存；`SimBroker` 用绑定的运行时 ctx）；交易所订单缓存 gob 文件 `{DataDir}/exgOrders/{exg}_{market}_{account}_{apiKey前5位}.gob`（`biz/dataio/tools.go`）；Hub journal JSON 文件（绝对路径 `StatePath`）。
 - **通知/远控**：Telegram（`notify/channel/telegram.go`，secret 需为 UUID4；`config/desensitize.go` 的公开配置剔除 token）；i18n：`entry/datadir` 嵌入并合并文案，`notify/channel/telegram_runtime.go` 的 `langMsg` 取用。
@@ -503,9 +503,9 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 
 - **被调用方**：`entry/runtime_tools.go`（`feaserver.NewDataServer`）、`entry/engine_mixed_support.go`、`runtime/runtime.go`、`runtime/shared_live.go`、`runtime/live_crons.go`、`biz/control/trade_close.go`（`CloseAccOrders`）、`opt/backtest.go`、`web/live/*`、`notify/channel/telegram.go`（经 OrderManagerInterface）。
 - **依赖方**：`execution/account` 的能力接口与记录词汇（`HubPort`、`SettlePort`、`RecordStore`、`SettleHost`、`ValueSnapshot`、`CommittedEvent` 等；biz 不导入 `execution/store|hub|venue`，由 archtest 守卫）与 `execution/ledger`/`dnum`（EligibleIntent、PendingCommand、ExitSelection、OHLCProfile、SharedAccountBorrow）、`strat`（StratJob 的 DrainOrderRequests / FinishOrderProcessing、FireOdChange、CalcJobScores）、`orm` / `orm/ormo`（订单与钱包快照）、`data`（DataDeps、DataSeries）、`goods`、`exg`、`com`（PriceState）、`btime`（ClockState）、`core`（State、常量、ExitTag）、`banexg`。
-- **runtime(live 外壳) → biz**：`LiveShell` 只做装配与编排，不含订单状态机。通过 `trader.Trader`/`RuntimeDeps`、`biz.CloseAccOrders`、`control.NewRemoteCommandService` 调用；启动前体检在 `preflight`。
+- **runtime(live 外壳) → biz**：`LiveShell` 只做装配与编排，不含订单状态机。通过 `trader.Trader`/`RuntimeDeps`、`biz.CloseAccOrders`、`control.NewRemoteCommandService` 调用；启动前体检在 `entry/preflight`。
 - **live → strat/data**：`strat.DrainOutputs`；`data/live.DownEmitHourKlines`（小时线补齐）、`dp.GetJobs("ohlcv")`。
-- **entry → web / live → rpc**：`entry/launcher.go:startDashboardAPI` 调用 `web.StartApi` 启动 API，`LiveShell` 只持有 `SeriesPublisher`（`PublishSeries`）；消息经 `sendRuntimeMessage`（`runtime/live_crons.go`）发往 `deps.Notifications`。
+- **entry → web / live → notify/channel**：`entry/launcher.go:startDashboardAPI` 调用 `web.StartApi` 启动 API，`LiveShell` 只持有 `SeriesPublisher`（`PublishSeries`）；消息经 `sendRuntimeMessage`（`runtime/live_crons.go`）发往 `deps.Notifications`。
 - **依赖 runtime 的契约**：`RuntimeLifecycle`（Context、OnClose、OnCloseWait）与 `data.CallbackTracker`（EnterCallback/LeaveCallback）。这两者由 `runtime.Runtime` 提供；
 - **交易所差异**：生产代码中未发现按交易所名的 `switch` 分支（已对 biz/ 与 runtime/live_* 检索 binance/okx/bybit 等）。
 

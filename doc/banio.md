@@ -1,6 +1,6 @@
 # BanIO 数据通信
 
-BanIO 是 banio/banio.go 中的 TCP 服务器/客户端通信层，支持消息读写、订阅广播、请求结果等待、断线重连、压缩及可选加密。ServerIO 管理连接，ClientIO 嵌入 BanConn；创建资源的 owner 负责停止与等待退出。
+BanIO 是 pkg/banio/banio.go 中的 TCP 服务器/客户端通信层，支持消息读写、订阅广播、请求结果等待、断线重连、压缩及可选加密。ServerIO 管理连接，ClientIO 嵌入 BanConn；创建资源的 owner 负责停止与等待退出。
 
 ## 消息和序列化
 

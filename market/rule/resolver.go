@@ -24,7 +24,7 @@ func NewEmptyResolver() *Resolver {
 	return &Resolver{profiles: map[string]*profile{}, cache: map[Key]*RuleSet{}}
 }
 
-// Load adds one parsed profile document (package rule/profile reads them from YAML). A document naming an
+// Load adds one parsed profile document (package market/rule/profile reads them from YAML). A document naming an
 // existing profile is an overlay: its default merges over the existing one and its rules are appended, winning
 // over earlier rules of the same specificity. With "extends", the document instead defines its profile as a
 // copy of the named base plus its own content. Rule sets resolved earlier are dropped from the cache; pointers

@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banexg"
 )
 
-// Listed US equity options on the us_stock profile's option class (rule/profile/profiles/us_stock.yml): contract
+// Listed US equity options on the us_stock profile's option class (market/rule/profile/profiles/us_stock.yml): contract
 // multiplier 100, premium quoted per share, commission USD 0.65 per contract (minimum USD 1.00 per order), cash
 // settled at expiry at the intrinsic value of the underlying's close. The expiry of the scenario is Friday
 // 2024-06-14 16:00 New York.
@@ -154,7 +154,7 @@ func mustTime(t *testing.T, loc *time.Location, at string) time.Time {
 	return v
 }
 
-// A US Treasury note on the bond profile (rule/profile/profiles/bond.yml): quantity in units of face value, price per
+// A US Treasury note on the bond profile (market/rule/profile/profiles/bond.yml): quantity in units of face value, price per
 // 100 of face (multiplier 0.01), commission 0.2 basis points of the trade value with a USD 5 minimum, cash
 // settlement T+1, the buyer pays the accrued interest on top of the clean price.
 //

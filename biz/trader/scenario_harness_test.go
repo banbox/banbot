@@ -6,7 +6,7 @@ package trader
 // its OnBar, the Trader feeds hand-made bars (orm.DataSeries with Values), SimBroker matches the working
 // orders against the next bar and books every fill, fee and settlement event in the account ledger
 // (AccountLedger over ledger.Book, driven by the instrument's rule.RuleSet). The expectations in the tests
-// are computed by hand from the rule profiles (rule/profile/profiles/*.yml), not read back from the program.
+// are computed by hand from the rule profiles (market/rule/profile/profiles/*.yml), not read back from the program.
 
 import (
 	"math"
