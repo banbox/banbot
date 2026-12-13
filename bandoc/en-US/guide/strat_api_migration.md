@@ -4,7 +4,7 @@ Configuration, database and payload upgrade steps are in [Upgrading from v0.9.x]
 
 The strategy SDK is separated from the engine: strategy authors face `TradeStrat` (`Spec` + `Handlers`), the single data entry `OnData`, option-style `Enter/Exit` and the `strat/kit` session functions; engine internals plus `State`, the registries and the batch pool moved to `strat/engine` (`engine.Of(job)`, `engine.State`); a few per-bar entry points stay on `job.Eng()`. Old strategies need the changes below; behavior is unchanged except where a row says otherwise.
 
-**Order of application.** The tables are chained: a strategy written for v0.9.6 applies Step 1, then Step 2, then Step 3, and ends on the API of the last table. Each row is a mechanical rewrite unless its New column starts with `manual:` (a human decision is needed; the reason follows). A row quotes the call or field form before and after; `…` stands for unchanged arguments. The last section lists the common v0.9.6 forms end to end.
+**Order of application.** The tables are chained: a strategy written for v0.9.6 applies Step 1, then Step 2, then Step 3, and ends on the API of the last table. Each row is a mechanical rewrite unless its New column starts with `manual:` (a human decision is needed; the reason follows) or `info:` (a behavior note, nothing to rewrite). `banbot tool migrate-strategy <dir>` applies every mechanical row and lists each `manual:` site it can detect, with `file:line` (see [Upgrade guide](./upgrade_guide.md)). A row quotes the call or field form before and after; `…` stands for unchanged arguments. The last section lists the common v0.9.6 forms end to end.
 
 ## Step 1: SDK and engine split
 
@@ -14,9 +14,9 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | `RefineTF: "5m"` / `12` / `"3-6"` | `RefineTF: strat.RefineTo("5m")` / `strat.RefineSplit(12)` / `strat.RefineRange(3, 6)` |
 | `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code> (empty `Pairs` is the current symbol; `Kind` is `WsTrade/WsDepth/WsKline`) |
 | `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`; the event is reused by the job and valid only during the callback |
-| `OnInfoBar(s, e, pair, tf)` | `ev.Role == strat.DataRoleInfo` in `OnData`: `ev.Env`, `ev.Symbol.Symbol`, `ev.TimeFrame` |
-| `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | in `OnData`: `DataRoleTrades` (`ev.Trades`), `DataRoleDepth` (`ev.Depth`), `DataRoleLive` (`ev.Row`, `ev.LiveBar()`) |
-| `OnData` and `OnBar` were exclusive | both may be set: main events go to `OnBar`, the rest to `OnData` |
+| `OnInfoBar(s, e, pair, tf)` | manual: `ev.Role == strat.DataRoleInfo` in `OnData`: `ev.Env`, `ev.Symbol.Symbol`, `ev.TimeFrame` |
+| `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | manual: in `OnData`: `DataRoleTrades` (`ev.Trades`), `DataRoleDepth` (`ev.Depth`), `DataRoleLive` (`ev.Row`, `ev.LiveBar()`) |
+| `OnData` and `OnBar` were exclusive | info: both may be set: main events go to `OnBar`, the rest to `OnData` |
 | `s.Orders().Open(&strat.EnterReq{Tag: "x", CostRate: 1.5, StopLoss: p})` | `s.Enter(strat.Long, strat.Tag("x"), strat.Cost(1.5), strat.StopLoss(p))` (`Orders().Open` is removed in Step 3) |
 | `s.Orders().Close(&strat.ExitReq{Tag: "y", Dirt: core.OdDirtLong})` | `s.Exit(strat.Tag("y"), strat.OnSide(strat.Long))` |
 | `s.OpeningRange(a, n)`, `SessionRange`, `PrevDayOHLC`, `PrevNDaysStats`, `DualThrustBands`, `RBreakerLevels(By)` | `kit.OpeningRange(s, a, n)` etc. (`github.com/banbox/banbot/strat/kit`) |
@@ -24,8 +24,8 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | `s.SetData`, `s.InitBar`, `s.BeginOrderProcessing` and other engine methods | `engine.Of(s).…` (for biz/runtime/opt only; the kernel behind `engine.Of(s).Eng()` is reachable only from this module; strategies must not call them) |
 | `strat.State`, `strat.NewState`, `strat.NewBatchState`, `strat.FinalizePairRotation`, `strat.CheckPolicy`, `strat.DataJobs`, `(*TradeStrat).UpdatePairs` | `engine.State`, `engine.NewState`, `engine.NewBatchState`, `engine.FinalizePairRotation`, `engine.CheckPolicy`, `engine.DataJobs`, `engine.UpdatePairs(stgy, req)` (`github.com/banbox/banbot/strat/engine`) |
 | `s.BarHistory()`, `s.Local(key, mk)`, `s.JobKey()`, `s.LastBarEndMS()`, `s.OrderCounts()` | `strat.Bars(s)`, `strat.Local(s, key, mk)` (for SDK extension packages such as `strat/kit`); `engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
-| `strat.ScriptHost`, `strat.NewScriptRegistrySource`, `state.SetScriptSource` | `stratjs.Host`, `stratjs.NewRegistrySource`, `stratjs.SetSource(state, src)` (`github.com/banbox/banbot/script/stratjs`; call `stratjs.Register()` first) |
-| `strat.ListStrats` / `NewListStratsCommand` | the `tool list-strats` command lives in `cli/tool`; in code use `strat.SnapshotStrategyFactories()` |
+| `strat.ScriptHost`, `strat.NewScriptRegistrySource`, `state.SetScriptSource` | manual: `stratjs.Host`, `stratjs.NewRegistrySource`, `stratjs.SetSource(state, src)` (`github.com/banbox/banbot/script/stratjs`; call `stratjs.Register()` first) |
+| `strat.ListStrats` / `NewListStratsCommand` | manual: the `tool list-strats` command lives in `cli/tool`; in code use `strat.SnapshotStrategyFactories()` |
 
 ## Step 2: facet API
 
@@ -51,7 +51,7 @@ The author-facing methods of `StratJob` are grouped into four value views (no al
 | `s.Orders().Close(&strat.ExitReq{K1: v1, ...})` (literal with keyed fields) | `s.Exit(opt1, opt2, ...)`: each keyed field becomes one option (table 3.3); add `strat.Quiet()` when the literal does not set `Log: true` |
 | `s.Orders().Open(req)` / `s.Orders().Close(req)` where `req` is a variable, a function result or a mutated struct | manual: the request is built dynamically; rebuild it as an option list (`opts := []strat.Opt{...}` then `s.Enter(side, opts...)`) |
 | `&strat.EnterReq{...}` / `&strat.ExitReq{...}` stored, returned or passed anywhere except directly into `Orders().Open/Close` | manual: use `[]strat.Opt` instead of the struct |
-| `engine.Of(s).…`-side code (remote commands, tests, host code) calling `s.Orders().Open(req)` / `s.Orders().Close(req)` with a prebuilt request | `engine.Of(s).SubmitEnter(req)` / `engine.Of(s).SubmitExit(req)` (engine ingress; strategies must not call it) |
+| `engine.Of(s).…`-side code (remote commands, tests, host code) calling `s.Orders().Open(req)` / `s.Orders().Close(req)` with a prebuilt request | manual: `engine.Of(s).SubmitEnter(req)` / `engine.Of(s).SubmitExit(req)` (engine ingress; strategies must not call it) |
 | `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) *strat.ExitReq { ...; return &strat.ExitReq{Tag: t, ...}; ...; return nil }` | `OnCheckExit: func(s *strat.StratJob, od *ormo.InOutOrder) []strat.Opt { ...; return []strat.Opt{strat.Tag(t), ...}; ...; return nil }`; fields map by table 3.3; drop `OrderID` and `Dirt` (the engine sets both to the checked order) |
 
 ### 3.2 `EnterReq` field → `Enter` option
@@ -59,6 +59,7 @@ The author-facing methods of `StratJob` are grouped into four value views (no al
 | Old | New |
 | --- | --- |
 | `Short: true` / `Short: false` | side argument `strat.Short` / `strat.Long` |
+| `Short: expr` (not a literal bool) | manual: pick the side before the call (`side := strat.Long; if expr { side = strat.Short }`) |
 | `Tag: x` | `strat.Tag(x)` |
 | `Amount: x` | `strat.Amount(x)` |
 | `CostRate: x` | `strat.Cost(x)` |
@@ -122,11 +123,11 @@ Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`
 | `s.EnteredNum` (read) | manual: count `od.Enter != nil && od.Enter.Filled > 0` over `s.Orders().List(strat.Both)` |
 | `s.CheckMS` (read) | `s.NowMS()` |
 | `s.LastBarMS` (read) | `s.Env.TimeStop` |
-| `s.MaxOpenLong` / `s.MaxOpenShort` (read) | `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)` where the code tested for a disabled direction; manual otherwise |
+| `s.MaxOpenLong` / `s.MaxOpenShort` (read) | manual: `s.Orders().CanOpen(false)` / `s.Orders().CanOpen(true)` where the code tested for a disabled direction; manual otherwise |
 | `s.MaxOpenLong = n` / `s.MaxOpenShort = n` (write) | manual: set `Spec.EachMaxLong` / `Spec.EachMaxShort` (`-1` disables a direction, `0` is unlimited) in the strategy declaration |
 | `s.Entrys` / `s.Exits` / `s.TPMaxs` | manual: engine-owned queues and drawdown bookkeeping, no author equivalent |
-| `s.ExgStopLoss = false` (or `ExgStopLoss: false` in a job literal) | `Spec.LocalStopLoss: true` in the strategy declaration |
-| `s.ExgTakeProfit = false` (or `ExgTakeProfit: false`) | `Spec.LocalTakeProfit: true` in the strategy declaration |
+| `s.ExgStopLoss = false` (or `ExgStopLoss: false` in a job literal) | manual: `Spec.LocalStopLoss: true` in the strategy declaration |
+| `s.ExgTakeProfit = false` (or `ExgTakeProfit: false`) | manual: `Spec.LocalTakeProfit: true` in the strategy declaration |
 | `s.ExgStopLoss = true` / `s.ExgTakeProfit = true` / `s.CloseLong = true` / `s.CloseShort = true` (or the same in a job literal) | delete (these were the defaults) |
 | `s.CloseLong = false` / `s.CloseShort = false` | manual: closing can no longer be switched off per job; guard the `Exit` calls instead |
 | `s.LongSLPrice = p` / `s.ShortSLPrice = p` | manual: an absolute default stop price per job has no equivalent; use `Spec.StopLoss` (ratio of the entry price) or pass `strat.StopLoss(p)` to each `Enter` |
@@ -144,9 +145,9 @@ Option exclusion rules are unchanged: at most one of `Amount/Cost/Notional/Risk`
 | `OnStratExit: f` together with `OnShutDown: g` | manual: merge both bodies into one `OnShutDown` (per-job work first, then `f`'s work) |
 | `OnPairInfos: func(s *strat.StratJob) []*strat.PairSub { return []*strat.PairSub{ {Pair: p, TimeFrame: tf, WarmupNum: w}, ... } }` (no `OnDataSubs`) | `OnDataSubs: func(s *strat.StratJob) []*strat.DataSub { return []*strat.DataSub{ s.Feeds().Ref(p, tf, w), ... } }`; an omitted `WarmupNum` is `0`, pass it explicitly (an omitted `Ref` warm-up would default to `Spec.WarmupNum`); `Market: m` becomes the pair `m + "@" + p` |
 | `OnPairInfos: f` together with `OnDataSubs: g` | manual: one `OnDataSubs` returning the `Ref` subscriptions first, then `g`'s result (`append(refs, g(s)...)`) |
-| `PairSub` values built outside `OnPairInfos` | `s.Feeds().Ref(pair, tf, warmup)` |
+| `PairSub` values built outside `OnPairInfos` | manual: `s.Feeds().Ref(pair, tf, warmup)` |
 | <code v-pre>Spec{WsSubs: []strat.WsSub{ {Kind: K, Pairs: []string{p1, p2}} }}</code> | delete the field; in `OnDataSubs` return `s.Feeds().Ws(K, p1), s.Feeds().Ws(K, p2)` (merge into an existing `OnDataSubs` body); `Pairs` empty or `_cur_` becomes `s.Feeds().Ws(K, "")` |
-| `strat.WsSub{...}` values | `s.Feeds().Ws(kind, pair)` |
+| `strat.WsSub{...}` values | manual: `s.Feeds().Ws(kind, pair)` |
 
 ### 3.6 Side-typed order queries
 

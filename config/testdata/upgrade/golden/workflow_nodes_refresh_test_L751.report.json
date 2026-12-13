@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "changed": true,
+  "valid": false,
+  "applied": [
+    {
+      "rule": "exchange-name-to-venue",
+      "from": "exchange.name",
+      "to": "markets.\u003clabel\u003e.venue: binance"
+    },
+    {
+      "rule": "market-type-to-type",
+      "from": "market_type",
+      "to": "markets.\u003clabel\u003e.type: linear"
+    },
+    {
+      "rule": "contract-type-to-kind",
+      "from": "contract_type",
+      "to": "markets.\u003clabel\u003e.kind: perp"
+    }
+  ],
+  "removed": [],
+  "review": [
+    {
+      "key": "base_currency",
+      "reason": "the old configuration has no stake_currency, so base_currency (the currency of stake amounts, wallets and equity) is unknown: set it by hand"
+    },
+    {
+      "key": "base_currency",
+      "reason": "still invalid after the upgrade (base_currency_required): `base_currency` is required: the currency stake amounts, wallets and account equity are expressed in (e.g. USD, USDT, CNY)"
+    }
+  ]
+}

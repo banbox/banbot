@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "changed": true,
+  "valid": true,
+  "applied": [
+    {
+      "rule": "env-backtest-to-dry-run",
+      "from": "env",
+      "to": "env: dry_run"
+    }
+  ],
+  "removed": [],
+  "review": []
+}

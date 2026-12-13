@@ -1,0 +1,12 @@
+# 来源: workflow/nodes/refresh_db_test.go:77 (Go 测试里的 YAML 字面量)
+exchange: {name: binance}
+market_type: linear
+contract_type: swap
+wallet_amounts: {USDT: 3000}
+pairs: [BTC/USDT:USDT]
+time_start: "20240101"
+time_end: "20240121"
+run_policy:
+  - name: demo
+    run_timeframes: [1d]
+    params: {}

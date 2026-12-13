@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "changed": true,
+  "valid": true,
+  "applied": [
+    {
+      "rule": "exchange-name-to-venue",
+      "from": "exchange.name",
+      "to": "markets.\u003clabel\u003e.venue: binance"
+    },
+    {
+      "rule": "exchange-items-to-venues",
+      "from": "exchange.binance",
+      "to": "venues.binance"
+    },
+    {
+      "rule": "market-type-to-type",
+      "from": "market_type",
+      "to": "markets.\u003clabel\u003e.type: spot"
+    },
+    {
+      "rule": "stake-currency-to-base-quote",
+      "from": "stake_currency",
+      "to": "base_currency: USDT; markets.\u003clabel\u003e.quote: USDT, TUSD"
+    },
+    {
+      "rule": "account-credentials-to-venue",
+      "from": "accounts.user1.binance",
+      "to": "accounts.user1.venue: binance"
+    }
+  ],
+  "removed": [
+    {
+      "key": "contract_type",
+      "reason": "only linear/inverse markets take kind from contract_type; spot has no equivalent"
+    },
+    {
+      "key": "low_cost_action",
+      "reason": "the minimum order size comes from the instrument rule set"
+    }
+  ],
+  "review": [
+    {
+      "key": "stake_currency",
+      "reason": "stake_currency has 2 currencies: only the first (USDT) became base_currency and all became quote; add the others to pegged_currencies when they trade 1:1 with the base currency, otherwise they need FX rates; stake_amount/stake_pct are now base_currency amounts"
+    }
+  ]
+}

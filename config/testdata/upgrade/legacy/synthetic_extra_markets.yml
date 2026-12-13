@@ -1,0 +1,12 @@
+# 合成夹具:旧版 extra_markets(主市场 linear,附加 spot)
+exchange: {name: binance}
+market_type: linear
+contract_type: swap
+extra_markets: [spot]
+stake_currency: [USDT]
+time_start: "20240101"
+time_end: "20240301"
+pairs: [BTC/USDT:USDT, ETH/USDT]
+run_policy:
+  - name: demo
+    run_timeframes: [1h]
