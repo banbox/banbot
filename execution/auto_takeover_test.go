@@ -106,7 +106,7 @@ func TestAutoTakeoverExternalQuarantinesAmbiguousAndActiveBooks(t *testing.T) {
 				}
 				if scenario == "missing-source" {
 					if err := s.commit(ctx, func(tx *storeTxn) error {
-						return s.recordOnlyTakeoverTestEvent(tx)
+						return recordOnlyTakeoverTestEvent(s, tx)
 					}); err != nil {
 						t.Fatal(err)
 					}
@@ -124,7 +124,7 @@ func TestAutoTakeoverExternalQuarantinesAmbiguousAndActiveBooks(t *testing.T) {
 	}
 }
 
-func (s *Store) recordOnlyTakeoverTestEvent(tx *storeTxn) error {
+func recordOnlyTakeoverTestEvent(s *Store, tx *storeTxn) error {
 	// A raw external descriptor without its source trades is not sufficient.
 	body, err := tx.repo.ExternalPosition("BTC")
 	if err != nil {
