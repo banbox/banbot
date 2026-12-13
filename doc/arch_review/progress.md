@@ -213,6 +213,7 @@
 | W9-BOUNDARY2 | factor/account、audit、web/live 状态接口等剩余直接依赖 execution 内部类型的调用方改用 account 能力接口；biz 测试替身改走接口 | EXE-6(续) | 进行中 | |
 | W9-ORMKIT | orm `*_kit.go` 测试夹具（约 4.4k 行）移出生产包到测试支撑包；WAL 敏感长函数在保留规则与回归测试前提下拆分；orm 树 xc7 待清理项 | ORM-10(续), XC-7(续) | 进行中 | |
 | W9-DOCS | `architecture_refactor_plan.md` 改写为 [architecture.md](../architecture.md)“当前架构与结果”、各模块评审条目标注状态、README §3 补全与死链修复 | 文档 | 已完成（待合并） | refactor/w9-docs |
+| W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 进行中 | |
 | W8-LONGFN | 圈复杂度最高的函数拆分为 校验→纯计划→提交（不在活跃 agent 的树内：entry/opt/runtime/web/live/data/execution(hub,venue)/rpc），复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 进行中 | |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 已合并 | refactor/w7-stratengine 4d9a5334；`State`/注册表/派发表/轮换/批量池/系列端口迁 `strat/engine`（strat 不得 import engine），`strat.Host` 接口；StratJob 导出方法 54→45（未到 25–30，见 W9-SDKFACET） |
 
