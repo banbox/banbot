@@ -32,10 +32,8 @@ config: venueCredsLock  # sync.Mutex,mutated
 control: notificationTestBatch  # sync.Mutex,mutated
 control: remoteAuditFileMu  # sync.Mutex,mutated
 
-core: ExitCalls  # mutated
 core: OdTypeMap  # map
 core: WsSubMap  # map
-core: exitCallsLock  # sync.Mutex,mutated
 core: iso4217  # map
 core: killMu  # sync.RWMutex,mutated
 core: killOn  # atomic.Bool,mutated

@@ -180,8 +180,8 @@ func (e JobEngine) Flags() (bound, events bool) {
 	return f&jobFlagBound != 0, f&jobFlagEvents != 0
 }
 
-// Inspecting reports whether the job is an inert startup-inspection job.
-func (e JobEngine) Inspecting() bool { return e.job.inspect != nil }
+// Planning reports whether the job belongs to a PlanJob.
+func (e JobEngine) Planning() bool { return e.job.planning() }
 
 // QueuedEvents is the number of events waiting for the job's next delivery point.
 func (e JobEngine) QueuedEvents() int {

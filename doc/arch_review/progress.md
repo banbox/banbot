@@ -219,7 +219,7 @@
 | W10-ORDERSTATE | execution/store：OrderState 事件改紧凑二进制、单笔 fill 的 SQL 语句数下降（合并/预编译/批量写派生行）；保持先落库后发送与恢复语义 | EXE-11(续) | 进行中 | |
 | W10-FENCEFLAKE | `TestHubPortParityFencedWriterFailsClosed` 在 bridge 上 60 次失败 2 次（`want one owner refusal, got 2`，stale/next 两个子用例），根因修复 + 回归测试 | 缺陷 | 已合并 | refactor/w10-fenceflake 1cad13e8；测试夹具问题非产品缺陷：`SyncSend`（仅测试使用）下后台 sendLoop 仍按 250ms 重发被拒的冻结命令；`SyncSend` 现关闭后台重发，确定性回归测试；生产路径按命令退避，围栏写者仍失败关闭 |
 | W10-WEBFIN | WEB-5 live `wrapAccount` 默认拒绝逐项复核、WEB-12 剩余手写 handler 迁入 Operation、WEB-3 web/dev 收到 ≤5k 行 | WEB-3/5/12(续) | 进行中 | |
-| W10-LIFECYCLE | FND-12 独立 `PlanJob`（检查/规划不再复用 `StratJob`）；FND-13 统一 `internal/lifecycle` 与 `core.State.OnExit` 为一套关闭钩子 | FND-12/13(续) | 进行中 | |
+| W10-LIFECYCLE | FND-12 独立 `PlanJob`（检查/规划不再复用 `StratJob`）；FND-13 统一 `internal/lifecycle` 与 `core.State.OnExit` 为一套关闭钩子 | FND-12/13(续) | 已合并 | refactor/w10-lifecycle；`strat.PlanJob`、`internal/shutdown.Stack`，删除 `core.ExitCalls/StopAll` 全局 |
 | W10-FACCFG | FAC-4 收尾：runner `Config` 拆为按阶段的子结构（input/policy/account/output）；FAC-13：同义 finite/统计小函数合并到 `stats` | FAC-4/13(续) | 已合并 | refactor/w10-faccfg 99f54fcc；`runner.Config` = Mode + 嵌入 `InputConfig/DecisionConfig/AccountConfig/OutputConfig`（JSON/YAML 形状不变，squash 标签）；按子结构校验；同义 finite 合并为 `stats.IsFinite/AllFinite`（ormo 语义不同保留）；基准持平、allocs 不变 |
 | W10-BIZFIN | BIZ-12 `live` 包（外壳+cron+scriptsignal）并入 runtime/合适归属后删除；BIZ-6 `biz/orders`、`biz/trader`、`control` 剩余进程级互斥/池收进实例 | BIZ-6/12(续) | 进行中 | |
 | W10-ORMFIN | ORM-12 `*DBError` 错误码类型；orm 剩余 ctxbg（需改 strat/execution 调用方）透传 ctx；`syncMarketVenue`/`completeVenueMaster` 拆分；`awaitPeerInsert` 轮询回归测试 | ORM-10/12, XC-7(续) | 进行中 | |

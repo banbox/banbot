@@ -307,9 +307,6 @@ func (q *ExitReq) GetZapFields(s *StratJob, fields ...zap.Field) []zap.Field {
 
 func (e JobEngine) UpdateOrders(curOrders []*ormo.InOutOrder) {
 	s := e.job
-	if s.recordInspectEffect("UpdateOrders") {
-		return
-	}
 	state := s.executionState()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
@@ -343,9 +340,6 @@ func (e JobEngine) UpdateOrders(curOrders []*ormo.InOutOrder) {
 
 func (e JobEngine) InitBar(curOrders []*ormo.InOutOrder) {
 	s := e.job
-	if s.recordInspectEffect("InitBar") {
-		return
-	}
 	s.observeBars()
 	checkMS := s.NowMS()
 	lastBarMS := s.Env.TimeStop
