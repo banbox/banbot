@@ -20,7 +20,7 @@ func TestLiveComputationGroupReleasesJoinedGenerationsAndKeepsOtherBorrowers(t *
 	const grid int64 = 3600000
 	newLive := func() *Live {
 		t.Helper()
-		live, err := NewLive(c, &LiveSink{}, func() int64 { return grid + 1 }, nil)
+		live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return grid + 1 }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +69,7 @@ func TestLiveComputationBorrowRemainsOwnedUntilActualJoin(t *testing.T) {
 	c.Manifest.Portfolio.K = 1
 	c.ComputationGroup = NewComputationGroup()
 	c.ComputationContext = ComputationContext{DataNamespace: "fixture", ClockDomain: "clock", SamplingIdentity: "closed-hour"}
-	live, err := NewLive(c, &LiveSink{}, func() int64 { return 3600001 }, nil)
+	live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return 3600001 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -381,7 +381,7 @@ func TestFinPanelCacheHitInvalidationAndDisk(t *testing.T) {
 	scratch := func() *Panel {
 		t.Helper()
 		timelines, _ := (&fakeFinDB{t: t, rows: db.rows}).LoadFin(ctx, fin.FinLoadOptions{Statement: fin.FinIncome, Period: fin.FinPeriodQuarter, Sids: sids, Fields: []string{"net_income"}})
-		panel, err := BuildFinPanel(spec, grid, sids, timelines)
+		panel, err := BuildFinPanel(context.Background(), spec, grid, sids, timelines)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -619,7 +619,7 @@ func TestPanelFromFramesMatchesFinPanel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct, err := BuildFinPanel(FinPanelSpec{Statement: fin.FinIncome, Period: fin.FinPeriodQuarter, Field: "net_income@growth"}, grid, sids, timelines)
+	direct, err := BuildFinPanel(context.Background(), FinPanelSpec{Statement: fin.FinIncome, Period: fin.FinPeriodQuarter, Field: "net_income@growth"}, grid, sids, timelines)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -691,7 +691,7 @@ func BenchmarkFinPanelBuild5000x2500(b *testing.B) {
 	var panel *Panel
 	for i := 0; i < b.N; i++ {
 		var err error
-		if panel, err = BuildFinPanel(spec, grid, sids, timelines); err != nil {
+		if panel, err = BuildFinPanel(context.Background(), spec, grid, sids, timelines); err != nil {
 			b.Fatal(err)
 		}
 	}

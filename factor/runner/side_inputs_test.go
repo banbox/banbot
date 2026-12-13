@@ -289,7 +289,7 @@ func TestLiveRefreshFundamentalsSwapsAtomically(t *testing.T) {
 	c.FinLoader = NewOrmFin(db)
 	now := sideHour + 2
 	out := &Capture{Targets: map[int64]map[int32]float64{}}
-	live, err := NewLive(c, &scopedQuoteSink{}, func() int64 { return now }, out)
+	live, err := NewLive(context.Background(), c, &scopedQuoteSink{}, func() int64 { return now }, out)
 	if err != nil {
 		t.Fatal(err)
 	}

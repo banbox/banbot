@@ -1,6 +1,7 @@
 package strat
 
 import (
+	"context"
 	"strings"
 
 	"github.com/banbox/banbot/config"
@@ -8,6 +9,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/download"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -194,6 +196,17 @@ func (s *StratJob) effectiveCore() *core.State {
 		return h.CoreState()
 	}
 	return nil
+}
+
+// jobContext is the cancellation context of the job's runtime: the effective core's, else the bound env's
+// (rtenv.Env.Context is the one sanctioned fallback for an unbound handle).
+func (s *StratJob) jobContext() context.Context {
+	if c := s.effectiveCore(); c != nil {
+		if ctx := c.Context(); ctx != nil {
+			return ctx
+		}
+	}
+	return new(rtenv.Env).Context()
 }
 
 // refSymbol is the catalog's current version of the job's instrument (the job's own copy when the catalog does not

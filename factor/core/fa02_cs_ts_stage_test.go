@@ -1,6 +1,7 @@
 package fcore
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"reflect"
@@ -395,7 +396,7 @@ func TestFA02DynamicPITUniverseMissingBarsWarmupAndForkCommitIsolation(t *testin
 				rows = append(rows, r)
 				reqs = append(reqs, Requirement{SID: sid, Source: "prices", TimeFrame: "1h", EventTime: snaps[i].Spec().GridTime})
 			}
-			tok, err := barrier.Begin(plan.Hash(), snaps[i].Spec(), reqs, now()+1000)
+			tok, err := barrier.Begin(context.Background(), plan.Hash(), snaps[i].Spec(), reqs, now()+1000)
 			if err != nil {
 				t.Fatal(err)
 			}

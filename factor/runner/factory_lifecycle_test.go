@@ -125,7 +125,7 @@ func TestFactoryLifecyclePreparedLiveAndStatelessCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	live, err := NewLive(prepared, &LiveSink{}, func() int64 { return 3600001 }, nil)
+	live, err := NewLive(context.Background(), prepared, &LiveSink{}, func() int64 { return 3600001 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

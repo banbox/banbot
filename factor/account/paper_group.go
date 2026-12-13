@@ -117,7 +117,7 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Spec, factory Pape
 				return nil, nil, errors.Join(err, cleanup())
 			}
 			other := &AccountSink{Account: borrow, AccountID: c.AccountID, StrategyID: c.StrategyID, Currency: c.Currency, Instruments: e.Instruments, Paper: sink.Paper, paperMarket: market, QuoteTTLMS: c.DecisionInterval + c.ExpiryMS, Risk: ledger.PortfolioRisk{MarginRate: e.MarginRate, MaxAccountMargin: e.MaxAccountMargin, MaxVirtualGross: e.MaxVirtualGross, StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{ledger.StrategyID(c.StrategyID): e.StrategyGrossLimit}}}
-			if err = other.RegisterExecution(); err != nil {
+			if err = other.RegisterExecution(ctx); err != nil {
 				return nil, nil, errors.Join(err, cleanup())
 			}
 			sinks[i] = other

@@ -58,12 +58,12 @@ func NewPaperSinksWithAccounts(ctx context.Context, configs []Config, factory fa
 
 // NewHubAccountSink binds a strategy to an already registered hub contributor.
 // Account credentials, risk registration and data/private streams stay at hub.
-func NewHubAccountSink(ctx context.Context, client *hub.HubClient, accountKey ledger.AccountKey, claim account.StrategyWriterClaim, config Config) (*faccount.AccountSink, error) {
+func NewHubAccountSink(ctx context.Context, client *hub.HubClient, accountKey ledger.AccountKey, claim account.StrategyWriterClaim, config Config, clock func() int64) (*faccount.AccountSink, error) {
 	cloned, err := CloneConfig(config)
 	if err != nil {
 		return nil, err
 	}
-	return faccount.NewHubAccountSink(ctx, client, accountKey, claim, cloned.AccountSpec())
+	return faccount.NewHubAccountSink(ctx, client, accountKey, claim, cloned.AccountSpec(), clock)
 }
 
 // optionQuoteExempt uses committed account settlement, never an elapsed clock or absent quote, to release a

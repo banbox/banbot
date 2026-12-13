@@ -206,7 +206,7 @@ func TestFactorLiveProductionSmoke(t *testing.T) {
 		sink := &faccount.AccountSink{Account: account, AccountID: accountName, StrategyID: id, Currency: "USDT", Instruments: map[int32]ledgerpkg.Instrument{1: unit}, Risk: risk, Clock: func() int64 { return time.Now().UnixMilli() }, VisibleQuote: func(ctx context.Context, id string, _ int64) (ledgerpkg.VisibleQuote, error) {
 			return adapter.Observe(ctx, id)
 		}}
-		if err := sink.RegisterExecution(); err != nil {
+		if err := sink.RegisterExecution(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		return sink

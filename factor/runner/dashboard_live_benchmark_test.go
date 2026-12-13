@@ -37,7 +37,7 @@ func BenchmarkLiveFactorBarAndTick(b *testing.B) {
 	c.Plan = plan
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	var now, grid int64
-	live, err := NewLive(c, dashboardBenchSink{}, func() int64 { return now }, nil)
+	live, err := NewLive(context.Background(), c, dashboardBenchSink{}, func() int64 { return now }, nil)
 	if err != nil {
 		b.Fatal(err)
 	}

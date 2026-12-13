@@ -13,7 +13,7 @@ import (
 func TestLiveRejectsColdExecutionHistory(t *testing.T) {
 	c := ArchiveConfig(t, false)
 	c.Execution.HistoryPath = "cold-history"
-	if live, err := NewLive(c, &LiveSink{}, func() int64 { return 100 }, nil); live != nil || err == nil || !strings.Contains(err.Error(), "only by simulated replay") {
+	if live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return 100 }, nil); live != nil || err == nil || !strings.Contains(err.Error(), "only by simulated replay") {
 		t.Fatalf("live cold history accepted: %v %v", live, err)
 	}
 }
@@ -23,7 +23,7 @@ func TestLiveWarmupBoundsSIDMajorHistoryAndNeverAdmitsHistoricalTargets(t *testi
 	c.Factor.Window = 2
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
 	clock := int64(1000000000)
-	live, err := NewLive(c, &LiveSink{}, func() int64 { return clock }, nil)
+	live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return clock }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestLiveWarmupReadinessRequiresCompleteDecisionSnapshots(t *testing.T) {
 			step := c.DecisionInterval
 			clock := 3*step + 2
 			sink := &LiveSink{}
-			live, err := NewLive(c, sink, func() int64 { return clock }, nil)
+			live, err := NewLive(context.Background(), c, sink, func() int64 { return clock }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

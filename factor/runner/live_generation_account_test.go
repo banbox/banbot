@@ -64,7 +64,7 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 			t.Fatal("old SID did not settle")
 		}
 	}
-	old, err := NewLive(c, sink, func() int64 { return 30 }, nil)
+	old, err := NewLive(context.Background(), c, sink, func() int64 { return 30 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestLiveGenerationSettledScopeRemovalFillsThroughFreshAccountSink(t *testin
 	fresh := *sink
 	fresh.Instruments = nextCfg.Execution.Instruments
 	fresh.Previous = nil
-	next, err := NewLive(nextCfg, &fresh, func() int64 { return 30 }, nil)
+	next, err := NewLive(context.Background(), nextCfg, &fresh, func() int64 { return 30 }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

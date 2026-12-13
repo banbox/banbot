@@ -1,6 +1,7 @@
 package fcore
 
 import (
+	"context"
 	"testing"
 
 	fstore "github.com/banbox/banbot/factor/store"
@@ -68,7 +69,7 @@ func TestBarrierCannotFreezeFutureVisibilityCutoff(t *testing.T) {
 	spec.GridTime, spec.DecisionTime, spec.ReplayTime = 10, 13, 13
 	var barrier RoundBarrier
 	needs := []Requirement{{SID: 1, Source: "prices", TimeFrame: "1h", EventTime: 10}}
-	token, err := barrier.Begin("plan", spec, needs, 20)
+	token, err := barrier.Begin(context.Background(), "plan", spec, needs, 20)
 	if err != nil {
 		t.Fatal(err)
 	}

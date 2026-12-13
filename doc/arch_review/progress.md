@@ -209,7 +209,7 @@
 | W8-XC7 | 横切一致性（避开 orm/strat/factor/biz/exg）：`fmt.Errorf` 一律 `%w`、`context.Background()` 只在组合根、业务时间走 Clock、日志统一门面；加 lint 规则 | XC-7, ORM-12(非 orm 部分) | 已合并 | refactor/w8-xc7 23ffc298；范围内 `%w` 包装、调用方 ctx 透传（`rtenv.Env.Context()` 为唯一兜底）、time.Now 逐处分类（无回测业务时间）、日志单一门面 banexg/log 且字段名统一；`xc7_test.go` 4 条 AST 规则，排除树（orm/strat/factor/biz/exg/execution/account）列入待清理白名单 |
 | W8-STORE | execution/store：实盘读写分离（WAL 快照读连接池）、同 tick 多笔 fill 组提交、payload 紧凑编码（热点列保留） | EXE-11 | 进行中 | |
 | W9-SDKFACET | StratJob 作者面按 facet 重组（如 `job.Orders()`/`job.Data()`/`job.Facts()`/`job.Events()`），作者可见方法降到约 25–30，迁移文档与示例同步 | FND-10(续) | 进行中 | |
-| W9-XC7B | 清理 strat/factor/exg 树内 xc7 待清理白名单（%w、调用方 ctx、业务时间走 Clock） | XC-7(续) | 进行中 | |
+| W9-XC7B | 清理 strat/factor/exg 树内 xc7 待清理白名单（%w、调用方 ctx、业务时间走 Clock） | XC-7(续) | 待合并 | refactor/w9-xc7b；ctxbg 9→1 条（factor/runner/script_hooks.go 为无 ctx 的 PortfolioBuilder/EntryFilter 回调）、timenow 2→1（strat 无时钟输出戳）、errorf 1→0；`NewLive/BuildFinPanel/RoundBarrier.Begin/RegisterExecution/SequentialBootstrap/NewHubAccountSink(clock)` 改为接收调用方 ctx/clock；strat/factor/exg 日志字段统一为 error/account/strategy |
 | W9-BOUNDARY2 | factor/account、audit、web/live 状态接口等剩余直接依赖 execution 内部类型的调用方改用 account 能力接口；biz 测试替身改走接口 | EXE-6(续) | 进行中 | |
 | W8-LONGFN | 圈复杂度最高的函数拆分为 校验→纯计划→提交（不在活跃 agent 的树内：entry/opt/runtime/web/live/data/execution(hub,venue)/rpc），复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 进行中 | |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 已合并 | refactor/w7-stratengine 4d9a5334；`State`/注册表/派发表/轮换/批量池/系列端口迁 `strat/engine`（strat 不得 import engine），`strat.Host` 接口；StratJob 导出方法 54→45（未到 25–30，见 W9-SDKFACET） |

@@ -100,7 +100,7 @@ func testLiveProviderFactorPipeline(t *testing.T, observePrices, historicalWarmu
 		Env:        &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeLive)), Clock: clock, Symbols: state},
 		Strategies: engine.NewState(), ExchangeName: "fixture", MarketType: "linear"}
 	out := &providerFactorOutput{}
-	live, err := runner.NewLive(c, sink, clock.TimeMS, out)
+	live, err := runner.NewLive(context.Background(), c, sink, clock.TimeMS, out)
 	if err != nil {
 		t.Fatal(err)
 	}

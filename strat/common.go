@@ -175,10 +175,10 @@ func (q *EnterReq) GetZapFields(s *StratJob, fields ...zap.Field) []zap.Field {
 	if stgName == "" && s != nil {
 		stgName = s.Strat.Name
 	}
-	fields = append(fields, zap.String("strat", stgName), zap.String("tag", q.Tag),
+	fields = append(fields, zap.String("strategy", stgName), zap.String("tag", q.Tag),
 		zap.String("dirt", dirt))
 	if s != nil {
-		fields = append(fields, zap.String("acc", s.Account),
+		fields = append(fields, zap.String("account", s.Account),
 			zap.String("pair", s.Ins.Symbol), zap.String("tf", s.TimeFrame))
 	}
 	if q.OrderType != core.OrderTypeEmpty {
@@ -263,9 +263,9 @@ func (q *ExitReq) GetZapFields(s *StratJob, fields ...zap.Field) []zap.Field {
 	if stgName == "" && s != nil {
 		stgName = s.Strat.Name
 	}
-	fields = append(fields, zap.String("strat", stgName), zap.String("tag", q.Tag))
+	fields = append(fields, zap.String("strategy", stgName), zap.String("tag", q.Tag))
 	if s != nil {
-		fields = append(fields, zap.String("acc", s.Account),
+		fields = append(fields, zap.String("account", s.Account),
 			zap.String("pair", s.Ins.Symbol), zap.String("tf", s.TimeFrame))
 	}
 

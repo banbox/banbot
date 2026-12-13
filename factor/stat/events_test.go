@@ -1,6 +1,7 @@
 package stat
 
 import (
+	"context"
 	"math"
 	"reflect"
 	"testing"
@@ -23,11 +24,11 @@ func TestAFMLUniquenessPrintedMatrixAndBootstrap(t *testing.T) {
 	afmlNear(t, u[0], 5./6)
 	afmlNear(t, u[1], .75)
 	afmlNear(t, u[2], 1)
-	draws, err := SequentialBootstrap(6, spans, 100, 42)
+	draws, err := SequentialBootstrap(context.Background(), 6, spans, 100, 42)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := SequentialBootstrap(6, spans, 100, 42)
+	again, _ := SequentialBootstrap(context.Background(), 6, spans, 100, 42)
 	if !reflect.DeepEqual(draws, again) {
 		t.Fatal("seed not deterministic")
 	}
@@ -37,7 +38,7 @@ func TestAFMLUniquenessPrintedMatrixAndBootstrap(t *testing.T) {
 		}
 	}
 	// One event's repeated draws remain valid rather than being suppressed.
-	one, _ := SequentialBootstrap(3, []EventSpan{{0, 2}}, 4, 1)
+	one, _ := SequentialBootstrap(context.Background(), 3, []EventSpan{{0, 2}}, 4, 1)
 	if !reflect.DeepEqual(one, []int{0, 0, 0, 0}) {
 		t.Fatal(one)
 	}

@@ -45,7 +45,7 @@ func TestFactorLiveProductionConsumerMergesHistoricalWarmupWithoutExpiredAdmissi
 	sink := &closedGridSink{}
 	const hour int64 = 3600000
 	f.rt.Clock.SetTimeMS(25*hour + 2)
-	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestFactorLiveProductionConsumerFlushesClosedGridWithoutEnvEnd(t *testing.T
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	sink := &closedGridSink{}
 	f.rt.Clock.SetTimeMS(3600002)
-	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

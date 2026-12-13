@@ -42,7 +42,7 @@ func TestPolicyScopeRetainsOpaqueCustomCheckpoint(t *testing.T) {
 			if receipt, err := sink.AcceptProposal(context.Background(), proposal, e.StateVersion, e.LedgerCursor, nil, 11); err != nil || !receipt.Accepted {
 				t.Fatal(receipt, err)
 			}
-			engine, err := NewLive(c, sink, func() int64 { return 11 }, nil)
+			engine, err := NewLive(context.Background(), c, sink, func() int64 { return 11 }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

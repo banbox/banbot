@@ -64,7 +64,7 @@ type RoundBarrier struct {
 	work       sync.WaitGroup
 }
 
-func (b *RoundBarrier) Begin(planHash string, spec SnapshotSpec, requirements []Requirement, deadlineMS int64) (RoundToken, error) {
+func (b *RoundBarrier) Begin(parent context.Context, planHash string, spec SnapshotSpec, requirements []Requirement, deadlineMS int64) (RoundToken, error) {
 	if planHash == "" || deadlineMS <= spec.DecisionTime {
 		return RoundToken{}, errors.New("factor: round requires plan hash and deadline after decision")
 	}
@@ -87,7 +87,7 @@ func (b *RoundBarrier) Begin(planHash string, spec SnapshotSpec, requirements []
 		b.active.cancel()
 	}
 	b.generation++
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	grid := spec.GridTime
 	if grid == 0 {
 		grid = spec.DecisionTime

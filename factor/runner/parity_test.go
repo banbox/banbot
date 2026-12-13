@@ -75,7 +75,7 @@ func TestArchiveDecisionDelayMatchesLiveVisibilityAndRejectsFutureRevision(t *te
 	}
 	clock := grid + 2
 	lo := &parityOutput{Capture: Capture{Targets: map[int64]map[int32]float64{}}}
-	live, err := NewLive(c, &LiveSink{}, func() int64 { return clock }, lo)
+	live, err := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return clock }, lo)
 	if err != nil {
 		t.Fatal(err)
 	}

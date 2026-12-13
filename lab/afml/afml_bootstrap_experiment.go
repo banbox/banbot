@@ -103,7 +103,7 @@ func RunBootstrapExperiment(ctx context.Context, c BootstrapExperimentConfig) (B
 			if err != nil {
 				return nil, err
 			}
-			seq, err := stat.SequentialBootstrapContext(ctx, c.Bars+c.MaxHorizon, spans, len(spans), rng.Int63())
+			seq, err := stat.SequentialBootstrap(ctx, c.Bars+c.MaxHorizon, spans, len(spans), rng.Int63())
 			if err != nil {
 				return nil, err
 			}

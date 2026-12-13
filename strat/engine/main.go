@@ -148,7 +148,7 @@ func (strategyState *State) loadJobs(pairs []*orm.Instrument, tfScores map[int32
 				}
 			}
 			if len(codes) > 0 {
-				log.Error("old job num exceed limit", zap.String("acc", acc), zap.String("strat", polID),
+				log.Error("old job num exceed limit", zap.String("account", acc), zap.String("strategy", polID),
 					zap.Strings("pairs", codes))
 			}
 		}
@@ -419,7 +419,7 @@ func callSymbols(strategyState *State, state *core.State, symbols *ormCatalog.Ca
 	modified := stgy.OnSymbols(names)
 	adds, removes := colls.GetAddsRemoves(modified, names)
 	if len(adds) > 0 || len(removes) > 0 {
-		log.Info("strategy change symbols", zap.String("strat", stgy.Name),
+		log.Info("strategy change symbols", zap.String("strategy", stgy.Name),
 			zap.Int("add", len(adds)), zap.Int("remove", len(removes)))
 		if len(adds) > 0 {
 			var labels []string
@@ -616,13 +616,13 @@ func markStratJob(strategyState *State, tf, polID string, exs *orm.Instrument, d
 		envJobs, ok := jobs[envKey]
 		if !ok {
 			// 对于多账户且品种数不一样时，忽略未配置的账户
-			log.Info("AccJobs not found, skip", zap.String("acc", acc), zap.String("env", EnvKeyString(strategyState, envKey)))
+			log.Info("AccJobs not found, skip", zap.String("account", acc), zap.String("env", EnvKeyString(strategyState, envKey)))
 			continue
 		}
 		job, ok := envJobs[polID]
 		if !ok {
-			log.Info("StratJob not found, skip", zap.String("acc", acc), zap.String("env", EnvKeyString(strategyState, envKey)),
-				zap.String("strat", polID))
+			log.Info("StratJob not found, skip", zap.String("account", acc), zap.String("env", EnvKeyString(strategyState, envKey)),
+				zap.String("strategy", polID))
 			continue
 		}
 		snapshot := Of(job).ExecutionSnapshot()

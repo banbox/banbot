@@ -939,12 +939,12 @@ func (rt *replayRun) snapshotStage(ctx context.Context, rd *round) error {
 	if err != nil || rd.skip {
 		return err
 	}
-	snapshot, freezeErr, err := rt.freezeSnapshot(spec, grid, now, visible)
+	snapshot, freezeErr, err := rt.freezeSnapshot(ctx, spec, grid, now, visible)
 	if err != nil {
 		return err
 	}
 	at := &snapshotAttempt{spec: spec, snapshot: snapshot, err: freezeErr}
-	if err = rt.reducePIT(rd, at, visible); err != nil {
+	if err = rt.reducePIT(ctx, rd, at, visible); err != nil {
 		return err
 	}
 	if at.paused {
@@ -1029,7 +1029,7 @@ func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *fcore
 					if reqErr != nil {
 						return nil, reqErr
 					}
-					warmToken, wErr := rt.barrier.Begin(rt.plan.Hash(), warmSpec, warmReq, now+rt.c.ExpiryMS)
+					warmToken, wErr := rt.barrier.Begin(ctx, rt.plan.Hash(), warmSpec, warmReq, now+rt.c.ExpiryMS)
 					if wErr == nil {
 						warmReqSet := make(map[fcore.StreamKey]bool, len(warmReq))
 						for _, r := range warmReq {
@@ -1060,7 +1060,7 @@ func (rt *replayRun) rollingUniverse(ctx context.Context, rd *round, spec *fcore
 // freezeSnapshot opens a barrier round for spec, feeds the visible records and
 // freezes it. freezeErr is the soft freeze outcome (for example an incomplete
 // snapshot); err reports hard failures.
-func (rt *replayRun) freezeSnapshot(spec fcore.SnapshotSpec, grid, now int64, visible []fstore.VersionRecord) (snapshot *fcore.Snapshot, freezeErr, err error) {
+func (rt *replayRun) freezeSnapshot(ctx context.Context, spec fcore.SnapshotSpec, grid, now int64, visible []fstore.VersionRecord) (snapshot *fcore.Snapshot, freezeErr, err error) {
 	req, reqErr := requirements(rt.plan, spec, grid)
 	if reqErr != nil {
 		return nil, nil, reqErr
@@ -1069,7 +1069,7 @@ func (rt *replayRun) freezeSnapshot(spec fcore.SnapshotSpec, grid, now int64, vi
 	for _, r := range req {
 		requested[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
 	}
-	token, err := rt.barrier.Begin(rt.plan.Hash(), spec, req, now+rt.c.ExpiryMS)
+	token, err := rt.barrier.Begin(ctx, rt.plan.Hash(), spec, req, now+rt.c.ExpiryMS)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1091,7 +1091,7 @@ func (rt *replayRun) freezeSnapshot(spec fcore.SnapshotSpec, grid, now int64, vi
 // reducePIT handles an incomplete freeze in weights mode: instruments without
 // input are dropped from the decision universe (or the whole period is paused)
 // and the snapshot is re-frozen over the survivors.
-func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []fstore.VersionRecord) error {
+func (rt *replayRun) reducePIT(ctx context.Context, rd *round, at *snapshotAttempt, visible []fstore.VersionRecord) error {
 	now, grid, decisionWarming := rd.now, rd.grid, rd.decisionWarming
 	spec, snapshot, err := at.spec, at.snapshot, at.err
 	var pitDiag *fportfolio.Diagnostic
@@ -1174,7 +1174,7 @@ func (rt *replayRun) reducePIT(rd *round, at *snapshotAttempt, visible []fstore.
 				if pitReqErr != nil {
 					return pitReqErr
 				}
-				pitToken, beginErr := rt.barrier.Begin(rt.plan.Hash(), pitSpec, pitReqs, now+rt.c.ExpiryMS)
+				pitToken, beginErr := rt.barrier.Begin(ctx, rt.plan.Hash(), pitSpec, pitReqs, now+rt.c.ExpiryMS)
 				if beginErr != nil {
 					return beginErr
 				}

@@ -86,7 +86,7 @@ func TestLivePreflightManifestParityWithoutResourceBorrow(t *testing.T) {
 			if len(c.ComputationGroup.sessions) != before {
 				t.Fatal("preflight borrowed Session")
 			}
-			live, actual := NewLive(c, &LiveSink{}, func() int64 { return 3600001 }, nil)
+			live, actual := NewLive(context.Background(), c, &LiveSink{}, func() int64 { return 3600001 }, nil)
 			if fmt.Sprint(preflight) != fmt.Sprint(actual) {
 				t.Fatalf("preflight=%v construct=%v", preflight, actual)
 			}

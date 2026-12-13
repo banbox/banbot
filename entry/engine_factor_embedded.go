@@ -372,12 +372,12 @@ func newEmbeddedFactorEngines(rt *runtimepkg.Runtime, account *exacct.SharedAcco
 		if err != nil {
 			return f, err
 		}
-		if err := sink.RegisterExecution(); err != nil {
+		if err := sink.RegisterExecution(rt.Context()); err != nil {
 			return f, err
 		}
 		f.configs[index].ComputationGroup = group
 		f.configs[index].ComputationContext = runner.ComputationContext{DataNamespace: rt.ID, ClockDomain: rt.ID, SamplingIdentity: "live-publication-v1"}
-		engine, err := runner.NewLive(f.configs[index], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: writer, SIDs: cfg.Snapshot.Universe.Evaluation, NoPanel: cfg.Panel == "none"})
+		engine, err := runner.NewLive(rt.Context(), f.configs[index], sink, rt.Clock.TimeMS, &runner.JSONOutput{Writer: writer, SIDs: cfg.Snapshot.Universe.Evaluation, NoPanel: cfg.Panel == "none"})
 		if err != nil {
 			return f, err
 		}

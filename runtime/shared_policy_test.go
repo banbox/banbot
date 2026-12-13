@@ -43,7 +43,7 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 	if err := sink.ProcessSnapshot(ctx, portfolio(1), map[int32]backtest.Quote{2: q}, 102); err == nil || !strings.Contains(err.Error(), "policy missing: cs") {
 		t.Fatalf("unknown factor policy not refused: %v", err)
 	}
-	if err := sink.RegisterExecution(); err != nil {
+	if err := sink.RegisterExecution(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := sink.Risk.StrategyGrossLimits["ts"]; ok {
@@ -83,7 +83,7 @@ func TestProductionMixedAccountPolicyAndOutsideUniverseMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := sinkFor(rt)
-	if err := restarted.RegisterExecution(); err != nil {
+	if err := restarted.RegisterExecution(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if err := restarted.ObserveQuote(ctx, 2, q, 102); err != nil {

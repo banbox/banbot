@@ -212,7 +212,7 @@ func registerReplacementSources(t *testing.T, f *sharedTriggerFixture, sources .
 }
 func replacementEngine(t *testing.T, f *sharedTriggerFixture, c runner.Config, sink *closedGridSink) *runner.Live {
 	t.Helper()
-	engine, err := runner.NewLive(c, sink, f.rt.Clock.TimeMS, nil)
+	engine, err := runner.NewLive(context.Background(), c, sink, f.rt.Clock.TimeMS, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
