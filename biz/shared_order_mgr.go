@@ -3,7 +3,6 @@ package biz
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,7 +22,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/utils"
 )
@@ -99,9 +97,8 @@ type sharedTSOrder struct {
 	ExitTag          string
 	FeedExpiry       bool
 	CreatedFeedBar   int64
-	TPLadderIndex    int     `json:",omitempty"`
-	TPRemainingShare float64 `json:",omitempty"`
-	TPResolved       bool    `json:",omitempty"`
+	// Ladder is the take-profit ladder progress (ts_ladder.go); nil until the first protection build.
+	Ladder *tpLadder `json:",omitempty"`
 }
 type sharedTSCheckpoint struct {
 	Version        string
@@ -135,11 +132,11 @@ func sharedCommand(state *sharedTSCheckpoint, id string, request any) (sharedTSC
 	if id == "" {
 		return sharedTSCommand{}, nil
 	}
-	body, err := json.Marshal(request)
+	body, err := commandBody(request)
 	if err != nil {
 		return sharedTSCommand{}, err
 	}
-	hash := sha256.Sum256(body)
+	hash := sha256.Sum256([]byte(body))
 	command := sharedTSCommand{Hash: hex.EncodeToString(hash[:])}
 	previous, found, err := state.loadCommand(id)
 	if err != nil {
@@ -181,80 +178,49 @@ type sharedJobIdentity struct{ Strategy, Symbol, TimeFrame string }
 
 func sharedFeedKey(sid int32, tf string) string { return fmt.Sprintf("%d/%s", sid, tf) }
 
+// sharedProtectionSpecsForOrder is the protection set of a bridge order. With a take-profit ladder the take-profit
+// is the active rung of the order's tpLadder, resolved against the lot's real fill price once it is known.
 func sharedProtectionSpecsForOrder(od *sharedTSOrder, fillPrice float64) []execution.PositionProtection {
 	if od == nil {
 		return nil
 	}
-	req := od.Request
-	if len(req.TakeProfits) > 0 {
-		resolveSharedTPLadder(od, fillPrice)
-		if od.TPLadderIndex >= 0 && od.TPLadderIndex < len(od.Request.TakeProfits) && od.TPRemainingShare > 1e-9 {
-			rung := od.Request.TakeProfits[od.TPLadderIndex]
-			cutFrac := rung.ExitRate / od.TPRemainingShare
-			if cutFrac >= 0.999 || od.TPLadderIndex == len(od.Request.TakeProfits)-1 && sharedTPTotalRate(od.Request.TakeProfits) >= 0.999 {
-				cutFrac = 1.0
-			}
-			req.TakeProfit = rung.Price
-			req.TakeProfitVal = 0
-			req.TakeProfitLimit = rung.Limit
-			req.TakeProfitRate = cutFrac
-			req.TakeProfitTag = rung.Tag
-		}
+	specs := protectionSpecs(od.Request)
+	if len(od.Request.TakeProfits) == 0 {
+		return specs
 	}
-	return sharedProtectionSpecs(req)
-}
-
-func sharedTPTotalRate(tps []strat.TakeProfitTarget) float64 {
-	total := 0.0
-	for _, tp := range tps {
-		if tp.ExitRate == 0 && len(tps) == 1 {
-			total += 1
-		} else {
-			total += tp.ExitRate
-		}
+	if !od.ensureLadder().Resolved && od.Ladder.resolve(fillPrice) {
+		od.Ladder.Resolved = true
 	}
-	return total
-}
-
-func resolveSharedTPLadder(od *sharedTSOrder, fillPrice float64) {
-	if od == nil || len(od.Request.TakeProfits) == 0 || od.TPResolved || fillPrice <= 0 {
-		return
-	}
-	dirFlag := 1.0
-	if od.Request.Short {
-		dirFlag = -1.0
-	}
-	for i := range od.Request.TakeProfits {
-		tp := &od.Request.TakeProfits[i]
-		if tp.ExitRate == 0 && len(od.Request.TakeProfits) == 1 {
-			tp.ExitRate = 1
-		}
-		if tp.Price <= 0 {
-			if tp.Val > 0 {
-				tp.Price = fillPrice + tp.Val*dirFlag
-			} else if tp.Rate > 0 {
-				tp.Price = fillPrice * (1 + tp.Rate*dirFlag)
+	if od.Ladder.Resolved && od.Ladder.Remaining > 1e-9 && od.Ladder.Index < len(od.Ladder.Rungs) {
+		for i := range specs {
+			if specs[i].Kind == execution.TakeProfitProtection {
+				specs[i] = od.Ladder.tpSpec()
 			}
 		}
 	}
-	sort.SliceStable(od.Request.TakeProfits, func(a, b int) bool {
-		if od.Request.Short {
-			return od.Request.TakeProfits[a].Price > od.Request.TakeProfits[b].Price
-		}
-		return od.Request.TakeProfits[a].Price < od.Request.TakeProfits[b].Price
-	})
-	if od.TPRemainingShare <= 0 {
-		od.TPRemainingShare = 1.0
-	}
-	od.TPResolved = true
+	return specs
 }
 
-func sharedProtectionSpecs(req strat.EnterReq) []execution.PositionProtection {
-	return []execution.PositionProtection{
-		{Kind: execution.StopLossProtection, Level: dnum.NewFromFloat(req.StopLoss), Distance: dnum.NewFromFloat(req.StopLossVal), Limit: dnum.NewFromFloat(req.StopLossLimit), Rate: dnum.NewFromFloat(req.StopLossRate)},
-		{Kind: execution.TakeProfitProtection, Level: dnum.NewFromFloat(req.TakeProfit), Distance: dnum.NewFromFloat(req.TakeProfitVal), Limit: dnum.NewFromFloat(req.TakeProfitLimit), Rate: dnum.NewFromFloat(req.TakeProfitRate)},
-		{Kind: execution.TrailingProtection, TrailingPercent: dnum.NewFromFloat(req.CallbackPct), ActivationPrice: dnum.NewFromFloat(req.ActivationPrice)},
+func (od *sharedTSOrder) ensureLadder() *tpLadder {
+	if od.Ladder == nil {
+		od.Ladder = &tpLadder{Raw: slices.Clone(od.Request.TakeProfits), Remaining: 1, Short: od.Request.Short}
 	}
+	return od.Ladder
+}
+
+// activeRung is the take-profit rung the order is waiting on; false when it has no ladder or the ladder is done.
+func (od *sharedTSOrder) activeRung() (strat.TakeProfitTarget, bool) {
+	rungs, index := od.Request.TakeProfits, 0
+	if od.Ladder != nil {
+		index = od.Ladder.Index
+		if od.Ladder.Resolved {
+			rungs = od.Ladder.Rungs
+		}
+	}
+	if index < 0 || index >= len(rungs) {
+		return strat.TakeProfitTarget{}, false
+	}
+	return rungs[index], true
 }
 
 // SharedOrderMgr is the BACKTEST order manager of time-series strategies that
@@ -553,126 +519,11 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.E
 			return nil, sharedBridgeError(err)
 		}
 	}
-	var id int64
+	e := &sharedEntry{exs: exs, tf: tf, req: req, sourceInfo: sourceInfo, relay: relay, instrument: instrument}
 	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
-		name := req.StratName
-		if name == "" && len(m.config.Strategies) == 1 {
-			for n := range m.config.Strategies {
-				name = n
-			}
-		}
-		binding, ok := m.config.Strategies[name]
-		if !ok {
-			return errors.New("biz: ambiguous shared entry strategy")
-		}
-		copy := *req
-		copy.StratName = name
-		commandKey := ""
-		if req.CommandID != "" {
-			commandKey = string(binding.ID) + "/entry/" + req.CommandID
-		}
-		command, err := sharedCommand(state, commandKey, struct {
-			Symbol, TimeFrame string
-			Request           strat.EnterReq
-			SourceInfo        map[string]any
-		}{exs.Symbol, tf, copy, sourceInfo})
-		if errors.Is(err, errSharedCommandReplay) {
-			id = command.Orders[0]
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		defaults := makeRuntimeOrderConfig(m.deps, m.deps.DefaultAccount)
-		if copy.Limit > 0 && copy.OrderType == core.OrderTypeEmpty {
-			copy.OrderType = core.OrderTypeLimit
-		}
-		defaultStyle := copy.OrderType == core.OrderTypeEmpty && defaults.orderType != ""
-		if defaultStyle {
-			copy.OrderType = slices.Index(core.OrderTypeEnums, defaults.orderType)
-			if copy.OrderType < core.OrderTypeEmpty || copy.OrderType > core.OrderTypeLimitMaker {
-				return errors.New("biz: unsupported configured shared order style")
-			}
-		}
-		if copy.Leverage == 0 {
-			gate := entryGate{runtimeCfg: defaults}
-			copy.Leverage = gate.accountLeverage()
-		}
-		allowed, err := m.allowEntry(state, snapshot, exs, tf, &copy)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return errSharedEntryRejected
-		}
-		id = serial
-		lot := execution.VirtualLotID(fmt.Sprintf("legacy/%s/%d", binding.ID, id))
-		q, err := m.quote(s, instrument.ID, now)
-		if err != nil {
-			return err
-		}
-		if core.IsLimitOrder(copy.OrderType) && (relay && (copy.Stop == 0 || copy.Limit == 0) || defaultStyle && copy.Limit == 0) {
-			// Relay and omitted configured limits use the current passive side.
-			// Observe inside the owner and after the command replay check so a
-			// retry retains the first committed limit and request identity.
-			price := q.Bid
-			if copy.Short {
-				price = q.Ask
-			}
-			if !relay && m.config.DefaultLimitPrice != nil {
-				side := execution.Buy
-				if copy.Short {
-					side = execution.Sell
-				}
-				value, err := s.ReadLimitPrice(m.account.Context(), m.config.DefaultLimitPrice, instrument.ID, side, defaults.limitVolSecs)
-				if err != nil {
-					return err
-				}
-				if value <= 0 {
-					return errors.New("biz: execution default limit price unavailable")
-				}
-				price = dnum.NewFromFloat(value)
-			}
-			copy.Limit = price.InexactFloat64()
-		}
-		if !relay && copy.Limit > 0 && copy.StopBars == 0 {
-			copy.StopBars = defaults.stopEnterBars
-		}
-		roundEntryLimits(&copy, instrument.PriceTick)
-		c, err := m.contextFor(s, snapshot, name, instrument, lot, execution.VirtualIntentID(fmt.Sprintf("legacy-entry/%s/%d", binding.ID, id)), now, q.Bar)
-		if err != nil {
-			return err
-		}
-		bridge, err := BridgeEntryReq(c, &copy)
-		if err != nil {
-			return err
-		}
-		state.Orders[sharedOrderKey(binding.ID, id)] = &sharedTSOrder{ID: id, StrategyName: name, PendingOrder: execution.PendingOrder{Strategy: binding.ID, Lot: lot, Entry: bridge.Intent, Protections: map[string]execution.EligibleIntent{}, ProtectionDone: map[string]bool{}}, Symbol: exs.Symbol, SID: exs.ID, TimeFrame: tf, Request: bridge.Original}
-		record := state.Orders[sharedOrderKey(binding.ID, id)]
-		if q.Bar == 0 && copy.StopBars > 0 {
-			if err := s.BindPendingFeedExpiry(m.account.Context(), &record.PendingOrder, execution.PendingFeedID(sharedFeedKey(exs.ID, tf)), int64(copy.StopBars)); err != nil {
-				return err
-			}
-		}
-		record.CreatedMS, record.InitPrice = c.NowMS, q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)).InexactFloat64()
-		record.SourceInfo = map[string]any{}
-		for key, value := range req.Infos {
-			record.SourceInfo[key] = value
-		}
-		for key, value := range sourceInfo {
-			record.SourceInfo[key] = value
-		}
-		if commandKey != "" {
-			command.Orders = []int64{id}
-			state.Commands[commandKey] = command
-		}
-		acceptedID := req.CommandID
-		if acceptedID == "" {
-			acceptedID = fmt.Sprintf("legacy-entry/%d", serial)
-		}
-		state.Accepted = append(state.Accepted, execution.StrategyAcceptedEvent{Strategy: binding.ID, Lot: lot, Kind: execution.EntryIntent, CommandID: acceptedID, AtMS: now})
-		return nil
+		return m.recordEntry(e, s, state, snapshot, now, serial)
 	})
+	id := e.id
 	if errors.Is(err, errSharedEntryRejected) {
 		return nil, nil
 	}
@@ -704,6 +555,170 @@ func (m *SharedOrderMgr) enterOrder(exs *orm.Instrument, tf string, req *strat.E
 	return od, nil
 }
 
+// sharedEntry carries one entry request through the stages of recordEntry (inside the account mutation):
+// resolve and replay-check -> normalize -> admit -> price -> build the order record.
+type sharedEntry struct {
+	exs        *orm.Instrument
+	tf         string
+	req        *strat.EnterReq
+	sourceInfo map[string]any
+	relay      bool
+	instrument execution.Instrument
+
+	name         string
+	binding      SharedStrategyBinding
+	copy         strat.EnterReq
+	defaults     runtimeOrderConfig
+	defaultStyle bool
+	commandKey   string
+	command      sharedTSCommand
+	id           int64
+}
+
+// recordEntry runs the stages of an entry against the checkpoint; errSharedCommandReplay answers a repeated
+// command ID with the first order, errSharedEntryRejected refuses the entry without recording anything.
+func (m *SharedOrderMgr) recordEntry(e *sharedEntry, s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+	if err := m.resolveEntry(e, state); err != nil {
+		return err
+	}
+	if err := m.normalizeEntry(e); err != nil {
+		return err
+	}
+	allowed, err := m.allowEntry(state, snapshot, e.exs, e.tf, &e.copy)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return errSharedEntryRejected
+	}
+	e.id = serial
+	lot := execution.VirtualLotID(fmt.Sprintf("legacy/%s/%d", e.binding.ID, e.id))
+	q, err := m.quote(s, e.instrument.ID, now)
+	if err != nil {
+		return err
+	}
+	if err := m.priceEntry(e, s, q); err != nil {
+		return err
+	}
+	c, err := m.contextFor(s, snapshot, e.name, e.instrument, lot, execution.VirtualIntentID(fmt.Sprintf("legacy-entry/%s/%d", e.binding.ID, e.id)), now, q.Bar)
+	if err != nil {
+		return err
+	}
+	bridge, err := BridgeEntryReq(c, &e.copy)
+	if err != nil {
+		return err
+	}
+	record := &sharedTSOrder{ID: e.id, StrategyName: e.name, PendingOrder: execution.PendingOrder{Strategy: e.binding.ID, Lot: lot, Entry: bridge.Intent, Protections: map[string]execution.EligibleIntent{}, ProtectionDone: map[string]bool{}}, Symbol: e.exs.Symbol, SID: e.exs.ID, TimeFrame: e.tf, Request: bridge.Original}
+	state.Orders[sharedOrderKey(e.binding.ID, e.id)] = record
+	if q.Bar == 0 && e.copy.StopBars > 0 {
+		if err := s.BindPendingFeedExpiry(m.account.Context(), &record.PendingOrder, execution.PendingFeedID(sharedFeedKey(e.exs.ID, e.tf)), int64(e.copy.StopBars)); err != nil {
+			return err
+		}
+	}
+	record.CreatedMS, record.InitPrice = c.NowMS, q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2)).InexactFloat64()
+	record.SourceInfo = map[string]any{}
+	for key, value := range e.req.Infos {
+		record.SourceInfo[key] = value
+	}
+	for key, value := range e.sourceInfo {
+		record.SourceInfo[key] = value
+	}
+	if e.commandKey != "" {
+		e.command.Orders = []int64{e.id}
+		state.Commands[e.commandKey] = e.command
+	}
+	acceptedID := e.req.CommandID
+	if acceptedID == "" {
+		acceptedID = fmt.Sprintf("legacy-entry/%d", serial)
+	}
+	state.Accepted = append(state.Accepted, execution.StrategyAcceptedEvent{Strategy: e.binding.ID, Lot: lot, Kind: execution.EntryIntent, CommandID: acceptedID, AtMS: now})
+	return nil
+}
+
+// resolveEntry binds the request to its strategy and replays a command ID already accepted.
+func (m *SharedOrderMgr) resolveEntry(e *sharedEntry, state *sharedTSCheckpoint) error {
+	e.name = e.req.StratName
+	if e.name == "" && len(m.config.Strategies) == 1 {
+		for n := range m.config.Strategies {
+			e.name = n
+		}
+	}
+	binding, ok := m.config.Strategies[e.name]
+	if !ok {
+		return errors.New("biz: ambiguous shared entry strategy")
+	}
+	e.binding = binding
+	e.copy = *e.req
+	e.copy.StratName = e.name
+	if e.req.CommandID != "" {
+		e.commandKey = string(binding.ID) + "/entry/" + e.req.CommandID
+	}
+	command, err := sharedCommand(state, e.commandKey, struct {
+		Symbol, TimeFrame string
+		Request           strat.EnterReq
+		SourceInfo        map[string]any
+	}{e.exs.Symbol, e.tf, e.copy, e.sourceInfo})
+	e.command = command
+	if errors.Is(err, errSharedCommandReplay) {
+		e.id = command.Orders[0]
+	}
+	return err
+}
+
+// normalizeEntry applies the account's default order style and leverage.
+func (m *SharedOrderMgr) normalizeEntry(e *sharedEntry) error {
+	e.defaults = makeRuntimeOrderConfig(m.deps, m.deps.DefaultAccount)
+	req := &e.copy
+	if req.Limit > 0 && req.OrderType == core.OrderTypeEmpty {
+		req.OrderType = core.OrderTypeLimit
+	}
+	e.defaultStyle = req.OrderType == core.OrderTypeEmpty && e.defaults.orderType != ""
+	if e.defaultStyle {
+		req.OrderType = slices.Index(core.OrderTypeEnums, e.defaults.orderType)
+		if req.OrderType < core.OrderTypeEmpty || req.OrderType > core.OrderTypeLimitMaker {
+			return errors.New("biz: unsupported configured shared order style")
+		}
+	}
+	if req.Leverage == 0 {
+		gate := entryGate{runtimeCfg: e.defaults}
+		req.Leverage = gate.accountLeverage()
+	}
+	return nil
+}
+
+// priceEntry fills an omitted limit from the passive side (or the configured default) and rounds the entry
+// prices. The limit is read inside the owner and after the command replay check so a retry retains the first
+// committed limit and request identity.
+func (m *SharedOrderMgr) priceEntry(e *sharedEntry, s *execution.SharedAccount, q execution.VisibleQuote) error {
+	req := &e.copy
+	if core.IsLimitOrder(req.OrderType) && (e.relay && (req.Stop == 0 || req.Limit == 0) || e.defaultStyle && req.Limit == 0) {
+		price := q.Bid
+		if req.Short {
+			price = q.Ask
+		}
+		if !e.relay && m.config.DefaultLimitPrice != nil {
+			side := execution.Buy
+			if req.Short {
+				side = execution.Sell
+			}
+			value, err := s.ReadLimitPrice(m.account.Context(), m.config.DefaultLimitPrice, e.instrument.ID, side, e.defaults.limitVolSecs)
+			if err != nil {
+				return err
+			}
+			if value <= 0 {
+				return errors.New("biz: execution default limit price unavailable")
+			}
+			price = dnum.NewFromFloat(value)
+		}
+		req.Limit = price.InexactFloat64()
+	}
+	if !e.relay && req.Limit > 0 && req.StopBars == 0 {
+		req.StopBars = e.defaults.stopEnterBars
+	}
+	roundEntryLimits(req, e.instrument.PriceTick)
+	return nil
+}
+
 func (m *SharedOrderMgr) allowEntry(state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, exs *orm.Instrument, tf string, req *strat.EnterReq) (bool, error) {
 	m.mu.Lock()
 	jobPolicies := timeSeriesJobPolicies(m.jobs, exs.Symbol, tf)
@@ -716,14 +731,52 @@ func (m *SharedOrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*or
 }
 
 func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timeframe string) ([]*ormo.InOutOrder, *errs.Error) {
-	if req == nil {
-		return nil, sharedBridgeError(errors.New("biz: missing shared exit request"))
-	}
-	if err := validateLegacyNumbers(req); err != nil {
+	req, err := m.validateExit(pairs, req)
+	if err != nil {
 		return nil, sharedBridgeError(err)
 	}
+	e := &sharedExit{pairs: pairs, tf: timeframe, req: req}
+	if err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+		return m.recordExit(e, s, state, snapshot, now, serial)
+	}); err != nil {
+		return nil, sharedBridgeError(err)
+	}
+	if err := m.project(false); err != nil {
+		return nil, sharedBridgeError(err)
+	}
+	var result []*ormo.InOutOrder
+	orders, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
+	for _, id := range e.ids {
+		lock.Lock()
+		missing := orders[id] == nil
+		lock.Unlock()
+		if missing {
+			if err := m.projectSnapshot(false, id); err != nil {
+				return nil, sharedBridgeError(err)
+			}
+		}
+	}
+	lock.Lock()
+	for _, id := range e.ids {
+		if od := orders[id]; od != nil {
+			result = append(result, od)
+		}
+	}
+	lock.Unlock()
+	m.pruneClosedFacades()
+	return result, nil
+}
+
+// validateExit checks the request and rounds its limit to the instrument's price tick (on a copy).
+func (m *SharedOrderMgr) validateExit(pairs string, req *strat.ExitReq) (*strat.ExitReq, error) {
+	if req == nil {
+		return nil, errors.New("biz: missing shared exit request")
+	}
+	if err := validateLegacyNumbers(req); err != nil {
+		return nil, err
+	}
 	if (req.OrderType != core.OrderTypeEmpty && req.OrderType != core.OrderTypeMarket && req.OrderType != core.OrderTypeLimit && req.OrderType != core.OrderTypeLimitMaker) || req.ExitRate > 1 || req.OrderID < 0 || (core.IsLimitOrder(req.OrderType) && req.Limit <= 0) || (req.Dirt != core.OdDirtBoth && req.Dirt != core.OdDirtLong && req.Dirt != core.OdDirtShort) || req.FilledOnly && req.UnFillOnly {
-		return nil, sharedBridgeError(errors.New("biz: invalid or unsupported shared exit request"))
+		return nil, errors.New("biz: invalid or unsupported shared exit request")
 	}
 	if req.Limit > 0 {
 		orderSymbol := ""
@@ -741,288 +794,295 @@ func (m *SharedOrderMgr) exitOpenOrders(pairs string, req *strat.ExitReq, timefr
 			req = &rounded
 		}
 	}
-	var ids []int64
-	err := m.mutate(func(s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
-		commandKey := ""
-		if req.CommandID != "" {
-			commandKey = req.StratName + "/exit/" + req.CommandID
+	return req, nil
+}
+
+// sharedExit carries one exit request through recordExit: replay check -> match -> order -> reduce each match.
+type sharedExit struct {
+	pairs, tf  string
+	req        *strat.ExitReq
+	commandKey string
+	command    sharedTSCommand
+	forceExit  bool
+	defaults   runtimeOrderConfig
+	matches    []*sharedTSOrder
+	views      map[int64]*ormo.InOutOrder
+	remaining  dnum.Dec
+	ids        []int64
+}
+
+// lotCapacity is what a bridge order holds: filled steps, steps of its entry still waiting, and the signed
+// position of its lot.
+func lotCapacity(snapshot execution.AccountSnapshot, od *sharedTSOrder) (filled, pending, signed int64) {
+	for _, lot := range snapshot.Lots {
+		if lot.Strategy == od.Strategy && lot.ID == od.Lot {
+			signed = lot.SignedSteps
 		}
-		command, commandErr := sharedCommand(state, commandKey, struct {
-			Pairs, TimeFrame string
-			Request          strat.ExitReq
-		}{pairs, timeframe, *req})
-		if errors.Is(commandErr, errSharedCommandReplay) {
-			ids = command.Orders
-			return commandErr
-		}
-		if commandErr != nil {
-			return commandErr
-		}
-		// Legacy direct-order exits bypass the close delay. Derive that flag
-		// after checking the original command content; never mutate the caller.
-		forceExit := req.Force || req.OrderID > 0
-		defaults := makeRuntimeOrderConfig(m.deps, m.deps.DefaultAccount)
-		pairSet := map[string]bool{}
-		for _, symbol := range strings.Split(pairs, ",") {
-			if symbol != "" {
-				pairSet[symbol] = true
-			}
-		}
-		var matches []*sharedTSOrder
-		views := map[int64]*ormo.InOutOrder{}
-		capacity := func(od *sharedTSOrder) (int64, int64) {
-			var filled int64
-			for _, lot := range snapshot.Lots {
-				if lot.Strategy == od.Strategy && lot.ID == od.Lot {
-					filled = lot.SignedSteps
-					if filled < 0 {
-						filled = -filled
-					}
-				}
-			}
-			pending := max(int64(0), od.Entry.QuantitySteps-filled)
-			if od.Canceled {
-				pending = 0
-			}
-			return filled, pending
-		}
-		remaining := dnum.Zero
-		for _, od := range state.Orders {
-			if len(pairSet) > 0 && !pairSet[od.Symbol] || req.StratName != "" && req.StratName != od.StrategyName || timeframe != "" && timeframe != od.TimeFrame || req.OrderID != 0 && req.OrderID != od.ID || req.EnterTag != "" && req.EnterTag != od.Request.Tag || req.Dirt == core.OdDirtLong && od.Request.Short || req.Dirt == core.OdDirtShort && !od.Request.Short {
-				continue
-			}
-			filled, pending := capacity(od)
-			signedFilled := filled
-			if od.Request.Short {
-				signedFilled = -signedFilled
-			}
-			if filled+pending == 0 || req.FilledOnly && filled == 0 || req.UnFillOnly && pending == 0 || od.Exit != nil && signedFilled != od.Desired {
-				continue
-			}
-			instrument := m.config.Instruments[od.Symbol]
-			amount := dnum.NewFromInt(filled + pending).Mul(instrument.QuantityStep)
-			remaining = remaining.Add(amount)
-			views[od.ID] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: od.ID, EnterAt: od.CreatedMS, InitPrice: od.InitPrice}, Enter: &ormo.ExOrder{Amount: amount.InexactFloat64(), Filled: dnum.NewFromInt(filled).Mul(instrument.QuantityStep).InexactFloat64()}}
-			matches = append(matches, od)
-		}
-		useRate := req.ExitRate > 0 && req.ExitRate < 1
-		if useRate {
-			remaining = remaining.Mul(dnum.NewFromFloat(req.ExitRate))
-		} else if req.Amount > 0 {
-			remaining = dnum.NewFromFloat(req.Amount)
-		}
-		isTakeProfit := false
-		if req.Limit > 0 && core.IsLimitOrder(req.OrderType) && len(matches) > 0 {
-			for _, od := range matches[1:] {
-				if od.Symbol != matches[0].Symbol {
-					return errors.New("biz: ExitReq.Limit invalid for multi pairs")
-				}
-			}
-			quote, err := m.quote(s, m.config.Instruments[matches[0].Symbol].ID, now)
-			if err != nil {
-				return err
-			}
-			price := quote.Bid
-			if req.Dirt == core.OdDirtShort {
-				price = quote.Ask
-			}
-			isTakeProfit = dnum.NewFromFloat(req.Limit).Sub(price).Mul(dnum.NewFromInt(int64(req.Dirt))).IsPositive()
-		}
-		sort.Slice(matches, func(a, b int) bool {
-			return compareExitOpenOrders(views[matches[a].ID], views[matches[b].ID], isTakeProfit || req.FilledOnly) < 0
-		})
-		for _, od := range matches {
-			if !remaining.IsPositive() {
-				break
-			}
-			if !forceExit {
-				filled, _ := capacity(od)
-				if filled > 0 && od.TimeFrame != "ws" {
-					entryAt, err := sharedLotEntryTime(s.Store(), od)
-					if err != nil {
-						return err
-					}
-					if float64(now-entryAt) <= float64(utils.TFToSecs(od.TimeFrame)*1000)*0.9 {
-						continue
-					}
-				}
-			}
-			localReq := *req
-			localReq.Force = forceExit
-			localReq.Amount = remaining.InexactFloat64()
-			localReq.ExitRate = 0
-			instrument := m.config.Instruments[od.Symbol]
-			q, err := m.quote(s, instrument.ID, now)
-			if err != nil {
-				return err
-			}
-			if localReq.OrderType == core.OrderTypeEmpty && defaults.orderType != "" {
-				localReq.OrderType = slices.Index(core.OrderTypeEnums, defaults.orderType)
-				if localReq.OrderType < core.OrderTypeEmpty || localReq.OrderType > core.OrderTypeLimitMaker {
-					return errors.New("biz: unsupported configured shared exit style")
-				}
-				if core.IsLimitOrder(localReq.OrderType) && localReq.Limit == 0 {
-					price := q.Ask
-					if od.Request.Short {
-						price = q.Bid
-					}
-					if m.config.DefaultLimitPrice != nil {
-						side := execution.Sell
-						if od.Request.Short {
-							side = execution.Buy
-						}
-						value, err := s.ReadLimitPrice(m.account.Context(), m.config.DefaultLimitPrice, instrument.ID, side, defaults.limitVolSecs)
-						if err != nil {
-							return err
-						}
-						if value <= 0 {
-							return errors.New("biz: execution default exit limit price unavailable")
-						}
-						price = dnum.NewFromFloat(value)
-					}
-					localReq.Limit = price.InexactFloat64()
-				}
-			}
-			var signed int64
-			for _, lot := range snapshot.Lots {
-				if lot.Strategy == od.Strategy && lot.ID == od.Lot {
-					signed = lot.SignedSteps
-				}
-			}
-			filled := signed
-			if filled < 0 {
-				filled = -filled
-			}
-			pending := max(int64(0), od.Entry.QuantitySteps-filled)
-			if od.Canceled {
-				pending = 0
-			}
-			c, err := m.contextFor(s, snapshot, od.StrategyName, instrument, od.Lot, execution.VirtualIntentID(fmt.Sprintf("legacy-exit/%s/%d", od.Lot, serial)), now, q.Bar)
-			if err != nil {
-				return err
-			}
-			bridge, err := BridgeExitReq(c, &localReq, LegacyIntentLot{Selection: execution.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: filled, PendingEntrySteps: pending}, OrderID: od.ID, EnterTag: od.Request.Tag, Short: od.Request.Short})
-			if err != nil {
-				return err
-			}
-			if !bridge.Matched {
-				continue
-			}
-			if bridge.Reduction == nil && bridge.CancelEntrySteps == 0 {
-				continue
-			}
-			if bridge.CancelEntrySteps > 0 || (bridge.Reduction != nil && pending > 0) {
-				if err := m.cancelPending(s, snapshot, od); err != nil {
-					return err
-				}
-				snapshot, err = s.Store().Snapshot(context.Background())
-				if err != nil {
-					return err
-				}
-				signed = 0
-				for _, lot := range snapshot.Lots {
-					if lot.Strategy == od.Strategy && lot.ID == od.Lot {
-						signed = lot.SignedSteps
-					}
-				}
-				filled = signed
-				if filled < 0 {
-					filled = -filled
-				}
-				od.Entry.FilledSteps = max(od.Entry.FilledSteps, filled)
-				pending = max(int64(0), od.Entry.QuantitySteps-filled)
-				c, err = m.contextFor(s, snapshot, od.StrategyName, instrument, od.Lot, execution.VirtualIntentID(fmt.Sprintf("legacy-exit/%s/%d", od.Lot, serial)), now, q.Bar)
-				if err != nil {
-					return err
-				}
-				bridge, err = BridgeExitReq(c, &localReq, LegacyIntentLot{Selection: execution.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: filled, PendingEntrySteps: pending}, OrderID: od.ID, EnterTag: od.Request.Tag, Short: od.Request.Short})
-				if err != nil {
-					return err
-				}
-			}
-			if bridge.CancelEntrySteps > 0 {
-				remainingSteps := od.Entry.QuantitySteps - bridge.CancelEntrySteps
-				// A fully unfilled cancellation retains its source quantity; the
-				// terminal state, not an invalid zero-sized intent, prevents reuse.
-				if remainingSteps > 0 {
-					od.Entry.QuantitySteps = remainingSteps
-				}
-				od.Desired = filled
-				if od.Request.Short {
-					od.Desired = -od.Desired
-				}
-				if remainingSteps <= filled {
-					od.Canceled = true
-					od.Entry.State = execution.Canceled
-				}
-				if err := m.cancelPending(s, snapshot, od); err != nil {
-					return err
-				}
-			}
-			if bridge.Reduction != nil {
-				if pending > bridge.CancelEntrySteps {
-					if err := m.cancelPending(s, snapshot, od); err != nil {
-						return err
-					}
-					od.ResumeEntrySteps = pending - bridge.CancelEntrySteps
-				}
-				od.Exit = bridge.Reduction
-				od.LastProtection = ""
-				od.SourceExit, od.NativeExitOrders = nil, nil
-				reduction := bridge.Reduction.QuantitySteps
-				od.Desired = filled - reduction
-				if signed < 0 {
-					od.Desired = -od.Desired
-				}
-				od.ExitTag = req.Tag
-				od.Canceled = true
-				od.Entry.State = execution.Canceled
-			}
-			used := bridge.CancelEntrySteps
-			if bridge.Reduction != nil {
-				used += bridge.Reduction.QuantitySteps
-			}
-			remaining = remaining.Sub(dnum.NewFromInt(used).Mul(instrument.QuantityStep))
-			ids = append(ids, od.ID)
-			acceptedID := req.CommandID
-			if acceptedID == "" {
-				acceptedID = fmt.Sprintf("legacy-exit/%d", serial)
-			}
-			state.Accepted = append(state.Accepted, execution.StrategyAcceptedEvent{Strategy: od.Strategy, Lot: od.Lot, Kind: execution.ExitIntent, CommandID: acceptedID, AtMS: now})
-		}
-		if commandKey != "" {
-			command.Orders = append([]int64(nil), ids...)
-			state.Commands[commandKey] = command
-		}
-		return nil
-	})
+	}
+	filled = signed
+	if filled < 0 {
+		filled = -filled
+	}
+	pending = max(int64(0), od.Entry.QuantitySteps-filled)
+	if od.Canceled {
+		pending = 0
+	}
+	return
+}
+
+func (m *SharedOrderMgr) recordExit(e *sharedExit, s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) error {
+	req := e.req
+	if req.CommandID != "" {
+		e.commandKey = req.StratName + "/exit/" + req.CommandID
+	}
+	command, commandErr := sharedCommand(state, e.commandKey, struct {
+		Pairs, TimeFrame string
+		Request          strat.ExitReq
+	}{e.pairs, e.tf, *req})
+	e.command = command
+	if errors.Is(commandErr, errSharedCommandReplay) {
+		e.ids = command.Orders
+		return commandErr
+	}
+	if commandErr != nil {
+		return commandErr
+	}
+	// Legacy direct-order exits bypass the close delay. Derive that flag
+	// after checking the original command content; never mutate the caller.
+	e.forceExit = req.Force || req.OrderID > 0
+	e.defaults = makeRuntimeOrderConfig(m.deps, m.deps.DefaultAccount)
+	m.matchExit(e, state, snapshot)
+	useRate := req.ExitRate > 0 && req.ExitRate < 1
+	if useRate {
+		e.remaining = e.remaining.Mul(dnum.NewFromFloat(req.ExitRate))
+	} else if req.Amount > 0 {
+		e.remaining = dnum.NewFromFloat(req.Amount)
+	}
+	isTakeProfit, err := m.exitIsTakeProfit(e, s, now)
 	if err != nil {
-		return nil, sharedBridgeError(err)
+		return err
 	}
-	if err := m.project(false); err != nil {
-		return nil, sharedBridgeError(err)
+	sort.Slice(e.matches, func(a, b int) bool {
+		return compareExitOpenOrders(e.views[e.matches[a].ID], e.views[e.matches[b].ID], isTakeProfit || req.FilledOnly) < 0
+	})
+	for _, od := range e.matches {
+		if !e.remaining.IsPositive() {
+			break
+		}
+		if snapshot, err = m.reduceMatch(e, od, s, state, snapshot, now, serial); err != nil {
+			return err
+		}
 	}
-	var result []*ormo.InOutOrder
-	orders, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
-	for _, id := range ids {
-		lock.Lock()
-		missing := orders[id] == nil
-		lock.Unlock()
-		if missing {
-			if err := m.projectSnapshot(false, id); err != nil {
-				return nil, sharedBridgeError(err)
+	if e.commandKey != "" {
+		e.command.Orders = append([]int64(nil), e.ids...)
+		state.Commands[e.commandKey] = e.command
+	}
+	return nil
+}
+
+// matchExit selects the bridge orders the request addresses and the quantity they can give up.
+func (m *SharedOrderMgr) matchExit(e *sharedExit, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot) {
+	req := e.req
+	pairSet := map[string]bool{}
+	for _, symbol := range strings.Split(e.pairs, ",") {
+		if symbol != "" {
+			pairSet[symbol] = true
+		}
+	}
+	e.views = map[int64]*ormo.InOutOrder{}
+	e.remaining = dnum.Zero
+	for _, od := range state.Orders {
+		if len(pairSet) > 0 && !pairSet[od.Symbol] || req.StratName != "" && req.StratName != od.StrategyName || e.tf != "" && e.tf != od.TimeFrame || req.OrderID != 0 && req.OrderID != od.ID || req.EnterTag != "" && req.EnterTag != od.Request.Tag || req.Dirt == core.OdDirtLong && od.Request.Short || req.Dirt == core.OdDirtShort && !od.Request.Short {
+			continue
+		}
+		filled, pending, _ := lotCapacity(snapshot, od)
+		signedFilled := filled
+		if od.Request.Short {
+			signedFilled = -signedFilled
+		}
+		if filled+pending == 0 || req.FilledOnly && filled == 0 || req.UnFillOnly && pending == 0 || od.Exit != nil && signedFilled != od.Desired {
+			continue
+		}
+		instrument := m.config.Instruments[od.Symbol]
+		amount := dnum.NewFromInt(filled + pending).Mul(instrument.QuantityStep)
+		e.remaining = e.remaining.Add(amount)
+		e.views[od.ID] = &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: od.ID, EnterAt: od.CreatedMS, InitPrice: od.InitPrice}, Enter: &ormo.ExOrder{Amount: amount.InexactFloat64(), Filled: dnum.NewFromInt(filled).Mul(instrument.QuantityStep).InexactFloat64()}}
+		e.matches = append(e.matches, od)
+	}
+}
+
+// exitIsTakeProfit tells whether a limit exit sits on the profit side of the market (it decides the match order).
+func (m *SharedOrderMgr) exitIsTakeProfit(e *sharedExit, s *execution.SharedAccount, now int64) (bool, error) {
+	req := e.req
+	if req.Limit <= 0 || !core.IsLimitOrder(req.OrderType) || len(e.matches) == 0 {
+		return false, nil
+	}
+	for _, od := range e.matches[1:] {
+		if od.Symbol != e.matches[0].Symbol {
+			return false, errors.New("biz: ExitReq.Limit invalid for multi pairs")
+		}
+	}
+	quote, err := m.quote(s, m.config.Instruments[e.matches[0].Symbol].ID, now)
+	if err != nil {
+		return false, err
+	}
+	price := quote.Bid
+	if req.Dirt == core.OdDirtShort {
+		price = quote.Ask
+	}
+	return dnum.NewFromFloat(req.Limit).Sub(price).Mul(dnum.NewFromInt(int64(req.Dirt))).IsPositive(), nil
+}
+
+// exitLimit fills an omitted exit limit with the configured default style's price.
+func (m *SharedOrderMgr) exitLimit(e *sharedExit, req *strat.ExitReq, od *sharedTSOrder, s *execution.SharedAccount, instrument execution.Instrument, q execution.VisibleQuote) error {
+	if req.OrderType != core.OrderTypeEmpty || e.defaults.orderType == "" {
+		return nil
+	}
+	req.OrderType = slices.Index(core.OrderTypeEnums, e.defaults.orderType)
+	if req.OrderType < core.OrderTypeEmpty || req.OrderType > core.OrderTypeLimitMaker {
+		return errors.New("biz: unsupported configured shared exit style")
+	}
+	if !core.IsLimitOrder(req.OrderType) || req.Limit != 0 {
+		return nil
+	}
+	price := q.Ask
+	if od.Request.Short {
+		price = q.Bid
+	}
+	if m.config.DefaultLimitPrice != nil {
+		side := execution.Sell
+		if od.Request.Short {
+			side = execution.Buy
+		}
+		value, err := s.ReadLimitPrice(m.account.Context(), m.config.DefaultLimitPrice, instrument.ID, side, e.defaults.limitVolSecs)
+		if err != nil {
+			return err
+		}
+		if value <= 0 {
+			return errors.New("biz: execution default exit limit price unavailable")
+		}
+		price = dnum.NewFromFloat(value)
+	}
+	req.Limit = price.InexactFloat64()
+	return nil
+}
+
+// reduceMatch exits (part of) one matched order: price, build the intent, cancel the waiting entry when needed,
+// and record the reduction on the order. It appends the order to e.ids when something was booked.
+func (m *SharedOrderMgr) reduceMatch(e *sharedExit, od *sharedTSOrder, s *execution.SharedAccount, state *sharedTSCheckpoint, snapshot execution.AccountSnapshot, now, serial int64) (execution.AccountSnapshot, error) {
+	req := e.req
+	if !e.forceExit {
+		filled, _, _ := lotCapacity(snapshot, od)
+		if filled > 0 && od.TimeFrame != "ws" {
+			entryAt, err := sharedLotEntryTime(s.Store(), od)
+			if err != nil {
+				return snapshot, err
+			}
+			if float64(now-entryAt) <= float64(utils.TFToSecs(od.TimeFrame)*1000)*0.9 {
+				return snapshot, nil
 			}
 		}
 	}
-	lock.Lock()
-	for _, id := range ids {
-		if od := orders[id]; od != nil {
-			result = append(result, od)
+	localReq := *req
+	localReq.Force = e.forceExit
+	localReq.Amount = e.remaining.InexactFloat64()
+	localReq.ExitRate = 0
+	instrument := m.config.Instruments[od.Symbol]
+	q, err := m.quote(s, instrument.ID, now)
+	if err != nil {
+		return snapshot, err
+	}
+	if err := m.exitLimit(e, &localReq, od, s, instrument, q); err != nil {
+		return snapshot, err
+	}
+	intentID := execution.VirtualIntentID(fmt.Sprintf("legacy-exit/%s/%d", od.Lot, serial))
+	build := func(snapshot execution.AccountSnapshot) (*ExitIntentBridge, int64, int64, int64, error) {
+		filled, pending, signed := lotCapacity(snapshot, od)
+		c, err := m.contextFor(s, snapshot, od.StrategyName, instrument, od.Lot, intentID, now, q.Bar)
+		if err != nil {
+			return nil, 0, 0, 0, err
+		}
+		bridge, err := BridgeExitReq(c, &localReq, LegacyIntentLot{Selection: execution.LotSelection{Account: c.Account, Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Instrument, FilledSteps: filled, PendingEntrySteps: pending}, OrderID: od.ID, EnterTag: od.Request.Tag, Short: od.Request.Short})
+		return bridge, filled, pending, signed, err
+	}
+	bridge, filled, pending, signed, err := build(snapshot)
+	if err != nil {
+		return snapshot, err
+	}
+	if !bridge.Matched || bridge.Reduction == nil && bridge.CancelEntrySteps == 0 {
+		return snapshot, nil
+	}
+	if bridge.CancelEntrySteps > 0 || (bridge.Reduction != nil && pending > 0) {
+		if err := m.cancelPending(s, snapshot, od); err != nil {
+			return snapshot, err
+		}
+		if snapshot, err = s.Store().Snapshot(context.Background()); err != nil {
+			return snapshot, err
+		}
+		_, _, signed = lotCapacity(snapshot, od)
+		od.Entry.FilledSteps = max(od.Entry.FilledSteps, max(signed, -signed))
+		if bridge, filled, pending, signed, err = build(snapshot); err != nil {
+			return snapshot, err
 		}
 	}
-	lock.Unlock()
-	m.pruneClosedFacades()
-	return result, nil
+	if err := m.bookReduction(od, bridge, req.Tag, filled, pending, signed, s, snapshot); err != nil {
+		return snapshot, err
+	}
+	used := bridge.CancelEntrySteps
+	if bridge.Reduction != nil {
+		used += bridge.Reduction.QuantitySteps
+	}
+	e.remaining = e.remaining.Sub(dnum.NewFromInt(used).Mul(instrument.QuantityStep))
+	e.ids = append(e.ids, od.ID)
+	acceptedID := req.CommandID
+	if acceptedID == "" {
+		acceptedID = fmt.Sprintf("legacy-exit/%d", serial)
+	}
+	state.Accepted = append(state.Accepted, execution.StrategyAcceptedEvent{Strategy: od.Strategy, Lot: od.Lot, Kind: execution.ExitIntent, CommandID: acceptedID, AtMS: now})
+	return snapshot, nil
+}
+
+// bookReduction records on the bridge order what the exit intent decided: the waiting entry cancelled (fully or in
+// part) and the position reduction, with the lot's desired position and the entry resumption.
+func (m *SharedOrderMgr) bookReduction(od *sharedTSOrder, bridge *ExitIntentBridge, tag string, filled, pending, signed int64, s *execution.SharedAccount, snapshot execution.AccountSnapshot) error {
+	if bridge.CancelEntrySteps > 0 {
+		remainingSteps := od.Entry.QuantitySteps - bridge.CancelEntrySteps
+		// A fully unfilled cancellation retains its source quantity; the
+		// terminal state, not an invalid zero-sized intent, prevents reuse.
+		if remainingSteps > 0 {
+			od.Entry.QuantitySteps = remainingSteps
+		}
+		od.Desired = filled
+		if od.Request.Short {
+			od.Desired = -od.Desired
+		}
+		if remainingSteps <= filled {
+			od.Canceled = true
+			od.Entry.State = execution.Canceled
+		}
+		if err := m.cancelPending(s, snapshot, od); err != nil {
+			return err
+		}
+	}
+	if bridge.Reduction != nil {
+		if pending > bridge.CancelEntrySteps {
+			if err := m.cancelPending(s, snapshot, od); err != nil {
+				return err
+			}
+			od.ResumeEntrySteps = pending - bridge.CancelEntrySteps
+		}
+		od.Exit = bridge.Reduction
+		od.LastProtection = ""
+		od.SourceExit, od.NativeExitOrders = nil, nil
+		od.Desired = filled - bridge.Reduction.QuantitySteps
+		if signed < 0 {
+			od.Desired = -od.Desired
+		}
+		od.ExitTag = tag
+		od.Canceled = true
+		od.Entry.State = execution.Canceled
+	}
+	return nil
 }
 
 func (m *SharedOrderMgr) cancelPending(s *execution.SharedAccount, snapshot execution.AccountSnapshot, od *sharedTSOrder) error {
@@ -1308,7 +1368,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 				continue
 			}
 			// Rearm next ladder rung once prior partial TP reduction has settled.
-			if len(od.Request.TakeProfits) > 0 && od.TPLadderIndex < len(od.Request.TakeProfits) && od.ProtectionDone["take_profit"] {
+			if _, open := od.activeRung(); open && od.ProtectionDone["take_profit"] {
 				var held int64
 				for _, lot := range snapshot.Lots {
 					if lot.Strategy == od.Strategy && lot.ID == od.Lot {
@@ -1350,8 +1410,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 					od.ExitTag = od.Request.StopLossTag
 				}
 				if trigger.Kind == execution.TakeProfitProtection {
-					if len(od.Request.TakeProfits) > 0 && od.TPLadderIndex < len(od.Request.TakeProfits) {
-						rung := od.Request.TakeProfits[od.TPLadderIndex]
+					if rung, open := od.activeRung(); open {
 						if rung.Tag != "" {
 							od.ExitTag = rung.Tag
 						} else {
@@ -1373,8 +1432,9 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 								delete(od.ProtectionDone, "stop_loss")
 							}
 						}
-						od.TPRemainingShare = max(0, od.TPRemainingShare-rung.ExitRate)
-						od.TPLadderIndex++
+						ladder := od.ensureLadder()
+						ladder.Remaining = max(0, ladder.Remaining-rung.ExitRate)
+						ladder.Index++
 						if od.Desired != 0 {
 							// Partial TP rung: keep lot active for remaining rungs/protections.
 							od.ExitTag = ""
@@ -1388,561 +1448,6 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 		return nil
 	})
 	return sharedBridgeError(errors.Join(err, m.project(false)))
-}
-
-type sharedProjectionFeeAllocation struct {
-	side execution.OrderSide
-	kind execution.IntentKind
-}
-
-// Resolve only one bounded page of fee-only rows from immutable native order
-// allocations. The page is discarded after replay, rather than retaining a
-// correction map for the entire pending history.
-func sharedProjectionCorrections(store *execution.Store, page []execution.CommittedEvent, through int64) (map[int64]sharedProjectionFeeAllocation, error) {
-	corrections := map[int64]sharedProjectionFeeAllocation{}
-	for _, event := range page {
-		if event.Checkpoint > through {
-			break
-		}
-		var order *execution.StoredOrder
-		for _, entry := range event.Ledger {
-			if entry.Kind != "FeeCorrection" {
-				continue
-			}
-			if order == nil {
-				var report execution.FillReport
-				if err := json.Unmarshal(event.Payload, &report); err != nil {
-					return nil, err
-				}
-				stored, err := store.Order(context.Background(), report.OrderID)
-				if err != nil {
-					return nil, err
-				}
-				order = &stored
-			}
-			var resolved sharedProjectionFeeAllocation
-			for _, allocation := range order.Intent.Allocations {
-				if allocation.Strategy != entry.Strategy || allocation.Lot != entry.Lot {
-					continue
-				}
-				if allocation.Side != order.Intent.Side || allocation.Kind != execution.EntryIntent && allocation.Kind != execution.ExitIntent {
-					return nil, errors.New("biz: invalid fee correction allocation")
-				}
-				if resolved.kind != "" && resolved.kind != allocation.Kind {
-					return nil, errors.New("biz: ambiguous fee correction allocation")
-				}
-				resolved = sharedProjectionFeeAllocation{allocation.Side, allocation.Kind}
-			}
-			if resolved.kind == "" {
-				return nil, errors.New("biz: fee correction allocation missing")
-			}
-			corrections[entry.ID] = resolved
-		}
-	}
-	return corrections, nil
-}
-
-// project reconstructs compatibility rows from committed attribution. Restore
-// advances past old events without invoking trade-generating strategy callbacks.
-func (m *SharedOrderMgr) project(restore bool) error {
-	m.mu.Lock()
-	if m.projecting {
-		m.projectionPending = true
-		m.mu.Unlock()
-		return nil
-	}
-	m.projecting = true
-	m.projectionPending = false
-	m.mu.Unlock()
-	released := false
-	defer func() {
-		if !released {
-			m.mu.Lock()
-			m.projecting = false
-			m.projectionPending = false
-			m.mu.Unlock()
-		}
-	}()
-	for {
-		err := m.projectSnapshot(restore, 0)
-		m.mu.Lock()
-		if err != nil || !m.projectionPending {
-			m.projecting = false
-			m.projectionPending = false
-			released = true
-			m.mu.Unlock()
-			return err
-		}
-		m.projectionPending = false
-		m.mu.Unlock()
-		// A callback may commit another order/fill while this captured snapshot is
-		// being replayed. Drain that tail from a fresh snapshot after this pass.
-		restore = false
-	}
-}
-
-func (m *SharedOrderMgr) projectSnapshot(restore bool, orderID int64) error {
-	var state sharedTSCheckpoint
-	var snapshot execution.AccountSnapshot
-	var startCursor int64
-	var projected []*ormo.InOutOrder
-	projectedFees := map[int64]dnum.Dec{}
-	projectedExitFees := map[int64]dnum.Dec{}
-	var reconciled bool
-	type projectionDelta struct {
-		held, buy, sell   int64
-		fees              dnum.Dec
-		buyFees, sellFees dnum.Dec
-	}
-	unread := map[[2]string]projectionDelta{}
-	var strategyIDs []string
-	for _, binding := range m.config.Strategies {
-		strategyIDs = append(strategyIDs, string(binding.ID))
-	}
-	sort.Strings(strategyIDs)
-	identity, _ := json.Marshal(strategyIDs)
-	identityHash := sha256.Sum256(identity)
-	name := "legacy-projection/" + m.config.Version + "/" + hex.EncodeToString(identityHash[:8])
-	// A software-only pending entry can expire without a venue order or fill
-	// event. Its compact checkpoint has already dropped the terminal key, but
-	// the current open facade must still observe that final metadata once.
-	var facadeKeys []string
-	if orderID == 0 {
-		orders, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
-		lock.Lock()
-		for _, od := range orders {
-			if od == nil || od.Status >= ormo.InOutStatusFullExit {
-				continue
-			}
-			if binding, ok := m.config.Strategies[od.Strategy]; ok {
-				facadeKeys = append(facadeKeys, sharedOrderKey(binding.ID, od.ID))
-			}
-		}
-		lock.Unlock()
-	}
-	err := m.account.WithState(func(s *execution.SharedAccount) error {
-		reconciled = s.Reconciled()
-		var err error
-		state, err = loadSharedCheckpoint(s.Store(), m.account.Context(), m.config.Version)
-		if err != nil {
-			return err
-		}
-		for _, key := range facadeKeys {
-			if _, err := state.loadOrder(key); err != nil {
-				return err
-			}
-		}
-		if orderID != 0 {
-			for _, binding := range m.config.Strategies {
-				_, err := state.loadOrder(sharedOrderKey(binding.ID, orderID))
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-			}
-		}
-		snapshot, err = s.Store().Snapshot(context.Background())
-		if err != nil {
-			return err
-		}
-		cursor, err := s.Store().ProjectionCursor(context.Background(), name)
-		if err != nil {
-			return err
-		}
-		startCursor = cursor
-		if restore {
-			if err := s.Store().AdvanceProjection(context.Background(), name, snapshot.Checkpoint); err != nil {
-				return err
-			}
-		} else if orderID == 0 {
-			// First pass computes the exact pending baseline while retaining only a
-			// page and per-lot totals. The captured checkpoint bounds both passes.
-			for cursor < snapshot.Checkpoint {
-				page, err := s.Store().EventsAfter(context.Background(), cursor, 512)
-				if err != nil {
-					return err
-				}
-				if len(page) == 0 {
-					return errors.New("biz: committed projection page missing")
-				}
-				corrections, err := sharedProjectionCorrections(s.Store(), page, snapshot.Checkpoint)
-				if err != nil {
-					return err
-				}
-				for _, event := range page {
-					if event.Checkpoint > snapshot.Checkpoint {
-						break
-					}
-					if err := m.loadProjectionOrders(&state, event); err != nil {
-						return err
-					}
-					for _, entry := range event.Ledger {
-						key := [2]string{string(entry.Strategy), string(entry.Lot)}
-						delta := unread[key]
-						delta.held += entry.QuantityDelta
-						delta.fees = delta.fees.Add(entry.Fee)
-						if entry.QuantityDelta > 0 {
-							delta.buy += entry.QuantityDelta
-							delta.buyFees = delta.buyFees.Add(entry.Fee)
-						} else if entry.QuantityDelta < 0 {
-							delta.sell -= entry.QuantityDelta
-							delta.sellFees = delta.sellFees.Add(entry.Fee)
-						} else if corrections[entry.ID].side == execution.Buy {
-							delta.buyFees = delta.buyFees.Add(entry.Fee)
-						} else if corrections[entry.ID].side == execution.Sell {
-							delta.sellFees = delta.sellFees.Add(entry.Fee)
-						}
-						unread[key] = delta
-					}
-				}
-				cursor = min(snapshot.Checkpoint, page[len(page)-1].Checkpoint)
-			}
-		}
-		for _, record := range state.Orders {
-			if orderID != 0 && record.ID != orderID {
-				continue
-			}
-			binding, ok := m.config.Strategies[record.StrategyName]
-			if !ok || binding.ID != record.Strategy {
-				continue
-			}
-			lot, err := s.Store().Lot(context.Background(), record.Strategy, record.Lot)
-			if errors.Is(err, sql.ErrNoRows) {
-				lot = execution.VirtualLot{Instrument: m.config.Instruments[record.Symbol]}
-			} else if err != nil {
-				return err
-			}
-			amount := dnum.NewFromInt(record.Entry.QuantitySteps).Mul(lot.Instrument.QuantityStep).InexactFloat64()
-			filled := lot.SignedSteps
-			if filled < 0 {
-				filled = -filled
-			}
-			entered, err := sharedEnteredSteps(s.Store(), m.account.Context(), record, m.config.Instruments[record.Symbol])
-			if err != nil {
-				return err
-			}
-			entered = max(entered, filled)
-			quantity := dnum.NewFromInt(entered).Mul(lot.Instrument.QuantityStep).InexactFloat64()
-			od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: record.ID, TaskID: m.deps.Orders.GetTaskID(m.deps.DefaultAccount), Symbol: record.Symbol, Sid: int64(record.SID), Timeframe: record.TimeFrame, Short: record.Request.Short, Strategy: record.StrategyName, EnterTag: record.Request.Tag, ExitTag: record.ExitTag, Leverage: record.Request.Leverage, Profit: lot.RealizedPnL.Sub(lot.Fees).InexactFloat64()}, Enter: &ormo.ExOrder{Enter: true, Symbol: record.Symbol, Amount: amount, Filled: quantity, Fee: lot.Fees.InexactFloat64(), FeeQuote: lot.Fees.InexactFloat64()}, Info: map[string]interface{}{"shared_lot": string(record.Lot), "shared_checkpoint": snapshot.Checkpoint}, OCOGroup: record.Request.OCOGroup}
-			od.Enter.Side = banexg.OdSideBuy
-			od.InitPrice, od.EnterAt, od.Enter.CreateAt, od.Enter.Price = record.InitPrice, record.CreatedMS, record.CreatedMS, record.Request.Limit
-			if entered > 0 {
-				od.Enter.UpdateAt, err = sharedLotEntryTime(s.Store(), record)
-				if err != nil {
-					return err
-				}
-			}
-			od.Stop = record.Request.Stop
-			od.Enter.OrderType = core.OrderTypeEnums[record.Request.OrderType]
-			if record.SourceTaskID != 0 {
-				od.TaskID = record.SourceTaskID
-			}
-			for key, value := range record.SourceInfo {
-				od.Info[key] = value
-			}
-			od.Info["shared_lot"], od.Info["shared_checkpoint"] = string(record.Lot), snapshot.Checkpoint
-			od.Info["execution_protection"] = record.ProtectionPlacement
-			// Restore the read facade from durable protection definitions without
-			// firing edit callbacks or submitting orders during projection.
-			for _, kind := range []string{"stop_loss", "take_profit"} {
-				price, limit, rate, tag, key := record.Request.StopLoss, record.Request.StopLossLimit, record.Request.StopLossRate, record.Request.StopLossTag, ormo.OdInfoStopLoss
-				if kind == "take_profit" {
-					price, limit, rate, tag, key = record.Request.TakeProfit, record.Request.TakeProfitLimit, record.Request.TakeProfitRate, record.Request.TakeProfitTag, ormo.OdInfoTakeProfit
-				}
-				if trigger, ok := record.Protections[kind]; ok {
-					limit = trigger.Conditions.Limit.InexactFloat64()
-					if kind == "stop_loss" {
-						price = trigger.Conditions.Stop.InexactFloat64()
-					} else if level, ok := record.ProtectionLevels[kind]; ok {
-						price = level.InexactFloat64()
-					}
-				}
-				if price > 0 {
-					od.Info[key] = &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: price, Limit: limit, Rate: rate, Tag: tag}, Hit: record.ProtectionDone[kind] || record.Protections[kind].Triggered}
-				}
-			}
-			od.Info[ormo.OdInfoCallbackPct] = record.Request.CallbackPct
-			od.Info[ormo.OdInfoActivePrice] = record.Request.ActivationPrice
-			if record.Request.Short {
-				od.Enter.Side = banexg.OdSideSell
-			}
-			if filled > 0 {
-				od.Status = ormo.InOutStatusFullEnter
-				if filled < record.Entry.QuantitySteps {
-					od.Status = ormo.InOutStatusPartEnter
-				}
-				od.Enter.Average = lot.CostBasis.Div(dnum.NewFromInt(filled).Mul(lot.Instrument.QuantityStep).Mul(lot.Instrument.ContractSize)).InexactFloat64()
-			}
-			if record.Canceled && filled < entered {
-				od.Status = ormo.InOutStatusPartExit
-				od.Exit = &ormo.ExOrder{Symbol: record.Symbol, Enter: false, Amount: quantity, Filled: dnum.NewFromInt(entered - filled).Mul(lot.Instrument.QuantityStep).InexactFloat64()}
-			}
-			if record.Exit != nil && od.Exit == nil {
-				od.Exit = &ormo.ExOrder{Symbol: record.Symbol, Enter: false, Amount: dnum.NewFromInt(record.Exit.QuantitySteps).Mul(lot.Instrument.QuantityStep).InexactFloat64(), Price: record.Exit.Conditions.Limit.InexactFloat64()}
-			}
-			if record.Canceled && filled == 0 {
-				od.Status = ormo.InOutStatusFullExit
-				od.Exit = &ormo.ExOrder{Symbol: record.Symbol, Enter: false, Amount: amount, Filled: amount}
-				if entered == 0 {
-					od.Status = ormo.InOutStatusDelete
-					od.Exit.Filled = 0
-				}
-			}
-			if od.Exit != nil {
-				od.Exit.Side = banexg.OdSideSell
-				if record.Request.Short {
-					od.Exit.Side = banexg.OdSideBuy
-				}
-				if record.Exit != nil {
-					od.Exit.Price = record.Exit.Conditions.Limit.InexactFloat64()
-					od.Exit.OrderType = banexg.OdTypeMarket
-					if record.Exit.Conditions.Limit.IsPositive() {
-						od.Exit.OrderType = banexg.OdTypeLimit
-					}
-					if record.Exit.Conditions.PostOnly {
-						od.Exit.OrderType = core.OdTypeLimitMaker
-					}
-				}
-			}
-			if record.SourceExit != nil {
-				exit := *record.SourceExit
-				exit.Filled = dnum.NewFromInt(max(int64(0), entered-filled)).Mul(lot.Instrument.QuantityStep).InexactFloat64()
-				feeDelta := lot.Fees.Sub(record.SourceLotFees)
-				projectedExitFees[od.ID] = dnum.NewFromFloat(exit.FeeQuote).Add(feeDelta)
-				exit.FeeQuote = projectedExitFees[od.ID].InexactFloat64()
-				if exit.FeeType == "" || exit.FeeType == lot.Instrument.SettlementCurrency {
-					exit.Fee = dnum.NewFromFloat(exit.Fee).Add(feeDelta).InexactFloat64()
-				}
-				if record.Exit != nil && record.Exit.State == execution.Canceled || exit.Filled >= exit.Amount {
-					exit.Status = ormo.OdStatusClosed
-				}
-				od.Exit = &exit
-			}
-			projectedFees[od.ID] = lot.Fees
-			od.Info["shared_signed_steps"] = lot.SignedSteps
-			od.Info["shared_entry_steps"] = entered
-			od.BindState(m.deps.Orders)
-			projected = append(projected, od)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	orders, lock := m.deps.Orders.GetOpenODs(m.deps.DefaultAccount)
-	lock.Lock()
-	for _, od := range projected {
-		if existing := orders[od.ID]; existing != nil {
-			*existing = *od
-		} else {
-			orders[od.ID] = od
-		}
-	}
-	lock.Unlock()
-	if orderID != 0 {
-		return nil
-	}
-	if reconciled {
-		m.deps.Orders.SetSyncStamp(m.deps.DefaultAccount, max(int64(1), m.deps.Clock.TimeMS()))
-	}
-	m.mu.Lock()
-	jobs := make([]*strat.StratJob, 0, len(m.jobs))
-	for _, job := range m.jobs {
-		jobs = append(jobs, job)
-	}
-	m.mu.Unlock()
-	for _, job := range jobs {
-		var long, short []*ormo.InOutOrder
-		for _, od := range projected {
-			if od.Strategy == job.Strat.Name && od.Symbol == job.Ins.Symbol && od.Timeframe == job.TimeFrame && od.Status < ormo.InOutStatusFullExit {
-				if od.Short {
-					short = append(short, od)
-				} else {
-					long = append(long, od)
-				}
-			}
-		}
-		job.SetProjectedOrders(long, short)
-	}
-	held := map[int64]int64{}
-	entered := map[int64]int64{}
-	fees := map[int64]dnum.Dec{}
-	exitFees := map[int64]dnum.Dec{}
-	for _, od := range projected {
-		delta := unread[[2]string{string(m.config.Strategies[od.Strategy].ID), od.Info["shared_lot"].(string)}]
-		held[od.ID] = od.Info["shared_signed_steps"].(int64) - delta.held
-		entered[od.ID] = od.Info["shared_entry_steps"].(int64)
-		if od.Short {
-			entered[od.ID] -= delta.sell
-		} else {
-			entered[od.ID] -= delta.buy
-		}
-		fees[od.ID] = projectedFees[od.ID].Sub(delta.fees)
-		if _, hasSourceFees := projectedExitFees[od.ID]; hasSourceFees {
-			pendingFees := delta.sellFees
-			if od.Short {
-				pendingFees = delta.buyFees
-			}
-			exitFees[od.ID] = projectedExitFees[od.ID].Sub(pendingFees)
-		}
-	}
-	// Replay bounded pages outside account admission so callbacks can commit.
-	dashboard := m.deps.Trading.dashboardStreamFor(m.deps.DefaultAccount)
-	cursor := startCursor
-	for !restore && cursor < snapshot.Checkpoint {
-		var page []execution.CommittedEvent
-		var corrections map[int64]sharedProjectionFeeAllocation
-		err := m.account.WithState(func(s *execution.SharedAccount) error {
-			var err error
-			page, err = s.Store().EventsAfter(context.Background(), cursor, 512)
-			if err != nil {
-				return err
-			}
-			corrections, err = sharedProjectionCorrections(s.Store(), page, snapshot.Checkpoint)
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		if len(page) == 0 {
-			return errors.New("biz: committed projection page missing")
-		}
-		for _, event := range page {
-			if event.Checkpoint > snapshot.Checkpoint {
-				break
-			}
-			if dashboard != nil && len(event.Ledger) > 0 {
-				dashboard.publish(DashboardChange{Balance: true}, event.ID)
-			}
-			if event.Kind == "StrategyAccepted" {
-				var accepted execution.StrategyAcceptedEvent
-				if err := json.Unmarshal(event.Payload, &accepted); err != nil {
-					return err
-				}
-				for _, od := range projected {
-					if accepted.Strategy != m.config.Strategies[od.Strategy].ID || string(accepted.Lot) != od.Info["shared_lot"] {
-						continue
-					}
-					visible := od.Clone()
-					visible.Info["shared_event_id"] = event.ID
-					instrument := m.config.Instruments[od.Symbol]
-					visible.Enter.Filled = dnum.NewFromInt(entered[od.ID]).Mul(instrument.QuantityStep).InexactFloat64()
-					if entered[od.ID] == 0 {
-						visible.Enter.UpdateAt, visible.Enter.Average = 0, 0
-						visible.Enter.Fee, visible.Enter.FeeQuote = 0, 0
-						visible.Status = ormo.InOutStatusInit
-					}
-					kind := strat.OdChgEnter
-					if accepted.Kind == execution.ExitIntent {
-						kind = strat.OdChgExit
-					}
-					m.dispatchOrderEvent(visible, kind, event.ID)
-				}
-			}
-			if event.Kind == "OrderState" {
-				var changed execution.OrderStateEvent
-				if err := json.Unmarshal(event.Payload, &changed); err != nil {
-					return err
-				}
-				if changed.State == execution.OrderAcknowledged || changed.State == execution.OrderPartial || changed.State == execution.OrderCanceled || changed.State == execution.OrderRejected {
-					seen := map[int64]bool{}
-					for _, allocation := range changed.Allocations {
-						for _, od := range projected {
-							if seen[od.ID] || allocation.Strategy != m.config.Strategies[od.Strategy].ID || string(allocation.Lot) != od.Info["shared_lot"] {
-								continue
-							}
-							seen[od.ID] = true
-							visible := od.Clone()
-							visible.Info["shared_event_id"], visible.Info["shared_order_state"] = event.ID, string(changed.State)
-							visible.Info["shared_real_order_id"] = changed.OrderID
-							visible.Enter.Filled = dnum.NewFromInt(entered[od.ID]).Mul(m.config.Instruments[od.Symbol].QuantityStep).InexactFloat64()
-							m.dispatchOrderEvent(visible, strat.OdChgOrderChanged, event.ID+"/"+string(allocation.Lot))
-						}
-					}
-				}
-			}
-			if !restore && (event.Kind == "ExchangeFill" || event.Kind == "InternalFill") {
-				for _, entry := range event.Ledger {
-					for _, od := range projected {
-						if entry.Strategy == m.config.Strategies[od.Strategy].ID && string(entry.Lot) == od.Info["shared_lot"] && (entry.QuantityDelta != 0 || entry.Kind == "FeeCorrection") {
-							fees[od.ID] = fees[od.ID].Add(entry.Fee)
-							if entry.QuantityDelta == 0 {
-								if corrections[entry.ID].kind == execution.ExitIntent {
-									exitFees[od.ID] = exitFees[od.ID].Add(entry.Fee)
-								}
-								continue
-							}
-							held[od.ID] += entry.QuantityDelta
-							isEntry := entry.QuantityDelta > 0 != od.Short
-							if isEntry {
-								units := entry.QuantityDelta
-								if units < 0 {
-									units = -units
-								}
-								entered[od.ID] += units
-							} else {
-								exitFees[od.ID] = exitFees[od.ID].Add(entry.Fee)
-							}
-							visible := od.Clone()
-							visible.Info["shared_event_id"] = event.ID
-							visible.Info["shared_event_fee"] = entry.Fee.String()
-							visible.Info["shared_cumulative_fee"] = fees[od.ID].String()
-							visible.Enter.Fee, visible.Enter.FeeQuote = fees[od.ID].InexactFloat64(), fees[od.ID].InexactFloat64()
-							instrument := m.config.Instruments[od.Symbol]
-							visible.Enter.Filled = dnum.NewFromInt(entered[od.ID]).Mul(instrument.QuantityStep).InexactFloat64()
-							if isEntry {
-								visible.Enter.UpdateAt = entry.AtMS
-							} else if visible.Exit != nil {
-								visible.Exit.UpdateAt = entry.AtMS
-							}
-							remaining := held[od.ID]
-							if remaining < 0 {
-								remaining = -remaining
-							}
-							exited := max(int64(0), entered[od.ID]-remaining)
-							visible.Status = ormo.InOutStatusFullEnter
-							if visible.Enter.Filled < visible.Enter.Amount {
-								visible.Status = ormo.InOutStatusPartEnter
-							}
-							if exited > 0 {
-								visible.Status = ormo.InOutStatusPartExit
-								if visible.Exit == nil {
-									visible.Exit = &ormo.ExOrder{Symbol: visible.Symbol, Amount: visible.Enter.Filled}
-								}
-								visible.Exit.Filled = dnum.NewFromInt(exited).Mul(instrument.QuantityStep).InexactFloat64()
-								if finalExitFees, hasSourceFees := projectedExitFees[od.ID]; hasSourceFees {
-									if visible.Exit.FeeType == "" || visible.Exit.FeeType == instrument.SettlementCurrency {
-										visible.Exit.Fee = dnum.NewFromFloat(visible.Exit.Fee).Add(exitFees[od.ID].Sub(finalExitFees)).InexactFloat64()
-									}
-									visible.Exit.FeeQuote = exitFees[od.ID].InexactFloat64()
-								}
-								visible.Exit.Status = ormo.OdStatusPartOK
-								if visible.Exit.Filled >= visible.Exit.Amount {
-									visible.Exit.Status = ormo.OdStatusClosed
-								}
-								if remaining == 0 {
-									visible.Status = ormo.InOutStatusFullExit
-								}
-							}
-							if m.callback != nil {
-								m.callback(visible, isEntry)
-							}
-							kind := strat.OdChgEnterFill
-							if entry.QuantityDelta > 0 == od.Short {
-								kind = strat.OdChgExitFill
-							}
-							m.dispatchOrderEvent(visible, kind, fmt.Sprintf("%s/%d", event.ID, entry.ID))
-						}
-					}
-				}
-			}
-			if err := m.account.AdvanceProjection(context.Background(), name, event.Checkpoint); err != nil {
-				return err
-			}
-			cursor = event.Checkpoint
-		}
-	}
-	m.pruneClosedFacades()
-	return nil
 }
 
 func (m *SharedOrderMgr) dispatchOrderEvent(od *ormo.InOutOrder, kind int, eventID string) {

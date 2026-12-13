@@ -406,7 +406,10 @@ projection/callback progress; it is not an execution ledger. Keep it across
 robot restarts, and do not invent new command identities to resolve lost ACKs.
 Each journal has a single-process file lease. The embedded facade's journal is
 `execution/robots/ts-local-<hash>.json`, distinct from a socket robot's and
-never shared with it. Default liquidity-based limit
+never shared with it. The journal is only ever created by `HubOrderMgr`: the one-time import of an old
+`SharedOrderMgr` checkpoint (`Migrated`, `Imported` commands) and `BindTimeSeriesLegacy` no longer exist, so an
+account that held positions through the old shared facade must be flattened and its robot journal removed before
+upgrading (a journal that still carries those records is refused at start). Default liquidity-based limit
 prices come from the account owner's `DefaultLimitPrice` RPC, not robot-side
 SDK calls. Legacy arbitrary RelayOrders imports are explicitly rejected.
 Take-profit ladders (`TakeProfits`) are not an owner concept and the robot

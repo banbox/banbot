@@ -59,7 +59,7 @@ func (m *HubOrderMgr) dispatchLocked(command *hubFrozenCommand) {
 func (m *HubOrderMgr) pendingCommandsLocked() []*hubFrozenCommand {
 	var pending []*hubFrozenCommand
 	for _, command := range m.journal.Commands {
-		if !command.Done && !command.Imported && !command.inflight {
+		if !command.Done && !command.inflight {
 			pending = append(pending, command)
 		}
 	}
@@ -150,7 +150,7 @@ func (m *HubOrderMgr) FlushSends(timeout time.Duration) bool {
 		m.mu.Lock()
 		idle := true
 		for _, command := range m.journal.Commands {
-			if !command.Done && !command.Imported {
+			if !command.Done {
 				idle = false
 				break
 			}
@@ -182,7 +182,7 @@ func (m *HubOrderMgr) submitStateLocked(orderID int64) string {
 		return SubmitStateUnknown
 	}
 	for _, command := range m.journal.Commands {
-		if command.Done || command.Imported {
+		if command.Done {
 			continue
 		}
 		if command.OrderID == orderID && command.Pending != nil && command.Pending.Action == execution.PendingCreate ||

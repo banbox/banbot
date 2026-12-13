@@ -24,7 +24,7 @@ func reviewMgr(t *testing.T) *HubOrderMgr {
 }
 
 func reviewLot() *hubProjectedLot {
-	lot := &hubProjectedLot{Entered: 10, EntryCost: dnum.NewFromInt(1000)}
+	lot := &hubProjectedLot{lotTotals: lotTotals{Entered: 10}, EntryCost: dnum.NewFromInt(1000)}
 	lot.Record.Metadata.Symbol = "BTC"
 	return lot
 }
@@ -42,7 +42,7 @@ func reviewPending(stop int64) execution.PendingDefinition {
 
 func TestHubLadderTinyRungMergedIntoNextRung(t *testing.T) {
 	m := reviewMgr(t)
-	l, err := newHubLadder(&strat.EnterReq{TakeProfits: []strat.TakeProfitTarget{{Price: 105, ExitRate: 0.3, MoveSLToBreakeven: true}, {Price: 110, ExitRate: 0.4}, {Price: 120, ExitRate: 0.3}}}, 100)
+	l, err := newTPLadder(&strat.EnterReq{TakeProfits: []strat.TakeProfitTarget{{Price: 105, ExitRate: 0.3, MoveSLToBreakeven: true}, {Price: 110, ExitRate: 0.4}, {Price: 120, ExitRate: 0.3}}}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestHubLadderTinyRungMergedIntoNextRung(t *testing.T) {
 func TestHubLadderBreakevenReconcilesWithOwnerStop(t *testing.T) {
 	m := reviewMgr(t)
 	for _, short := range []bool{false, true} {
-		l, _ := newHubLadder(&strat.EnterReq{Short: short, TakeProfits: []strat.TakeProfitTarget{{Price: 90, ExitRate: 0.5}, {Price: 110, ExitRate: 0.5}}}, 100)
+		l, _ := newTPLadder(&strat.EnterReq{Short: short, TakeProfits: []strat.TakeProfitTarget{{Price: 90, ExitRate: 0.5}, {Price: 110, ExitRate: 0.5}}}, 100)
 		if short {
 			l.Rungs = []strat.TakeProfitTarget{{Price: 95, ExitRate: 0.5}, {Price: 90, ExitRate: 0.5}}
 		} else {
@@ -114,7 +114,7 @@ func TestHubLadderBreakevenReconcilesWithOwnerStop(t *testing.T) {
 		}
 	}
 	// With the stop merely absent the flag stays and the tightening adds it.
-	if !ladderBEBlocked(hubLadder{BEPending: true}, dnum.Zero) || ladderBEBlocked(hubLadder{BEPending: true}, dnum.NewFromInt(1)) || ladderBEBlocked(hubLadder{}, dnum.Zero) {
+	if !ladderBEBlocked(tpLadder{BEPending: true}, dnum.Zero) || ladderBEBlocked(tpLadder{BEPending: true}, dnum.NewFromInt(1)) || ladderBEBlocked(tpLadder{}, dnum.Zero) {
 		t.Fatal("ladderBEBlocked")
 	}
 }
@@ -123,7 +123,7 @@ func TestHubPruneDropsCancelledOCOLoser(t *testing.T) {
 	m := reviewMgr(t)
 	m.journal.Lots["a"] = &hubProjectedLot{}
 	m.journal.Lots["b"] = &hubProjectedLot{}
-	m.journal.Lots["c"] = &hubProjectedLot{Entered: 1}
+	m.journal.Lots["c"] = &hubProjectedLot{lotTotals: lotTotals{Entered: 1}}
 	m.journal.Lots["d"] = &hubProjectedLot{}
 	m.journal.Plans["a"] = &hubLotPlan{OCOGroup: "g", OCOCancelled: true}
 	m.journal.Plans["b"] = &hubLotPlan{OCOGroup: "g"}                                   // not yet cancelled
@@ -143,7 +143,7 @@ func TestHubPruneDropsCancelledOCOLoser(t *testing.T) {
 func TestHubFollowupRetryAbandonBackoff(t *testing.T) {
 	m := reviewMgr(t)
 	cmd := &execution.PendingCommand{ID: "ts/s/1/lad", Action: execution.PendingSetProtections}
-	plan := &hubLotPlan{Cmd: cmd.ID, Ladder: &hubLadder{BEPending: true}}
+	plan := &hubLotPlan{Cmd: cmd.ID, Ladder: &tpLadder{BEPending: true}}
 	f := &hubFollowup{Pending: cmd, Kind: hubFollowupLadder, BE: true}
 	m.journal.Plans["k"] = plan
 	m.journal.Followups = map[string]*hubFollowup{cmd.ID: f}
