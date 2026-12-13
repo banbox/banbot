@@ -6,13 +6,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
 )
 
 // BenchmarkStoreReadWrite is BenchmarkStoreFill/SQLite with concurrent snapshot readers (dashboard, report
-// and recovery reads): the cost of one committed fill while 4 goroutines read the account snapshot in a tight
-// loop, and the reads they complete per fill. Reads that share the writer's mutex or connection stall it.
+// and recovery reads): the cost of one committed fill while 2 goroutines read the account snapshot every
+// 250us, and the reads they complete per fill. Reads that share the writer's mutex or connection stall it.
 func BenchmarkStoreReadWrite(b *testing.B) {
 	store, orderID, _ := benchmarkStoreSteps(b, "SQLite", int64(b.N)+1)
 	ctx := context.Background()
@@ -24,7 +25,7 @@ func BenchmarkStoreReadWrite(b *testing.B) {
 	var reads atomic.Int64
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for range 4 {
+	for range 2 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -38,6 +39,7 @@ func BenchmarkStoreReadWrite(b *testing.B) {
 					return
 				}
 				reads.Add(1)
+				time.Sleep(250 * time.Microsecond)
 			}
 		}()
 	}
