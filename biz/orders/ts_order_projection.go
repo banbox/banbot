@@ -850,6 +850,10 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 	if payload.QuantitySteps > 0 {
 		amount = dnum.NewFromInt(payload.QuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
 	}
+	// a cancellation of part of the unfilled entry shrinks the owner's entry below the size it was submitted with
+	if latest && payload.QuantitySteps > 0 && p.Order.Entry.QuantitySteps > 0 && p.Order.Entry.QuantitySteps < payload.QuantitySteps {
+		amount = dnum.NewFromInt(p.Order.Entry.QuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
+	}
 	if payload.QuantitySteps == 0 && p.Order.Entry.QuantitySteps > 0 {
 		amount = dnum.NewFromInt(p.Order.Entry.QuantitySteps).Mul(instrument.QuantityStep).InexactFloat64()
 	}

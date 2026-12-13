@@ -171,18 +171,21 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 			}
 		}
 	})
-	t.Run("manager-same-clock", func(t *testing.T) {
+	t.Run("manager-edit-advisory", func(t *testing.T) {
+		// An edit is advisory on the unified manager: an unsupported one is skipped with a warning at every
+		// repetition (also at the same clock) and neither stops the robot nor freezes the account's risk.
 		f := newSharedTriggerFixture(t)
 		od := f.entry(t, &strat.EnterReq{Tag: "edit", Amount: 1})
 		manager := f.manager.(*orders.TSOrderMgr)
 		for cycle := 0; cycle < 2; cycle++ {
 			f.rt.Clock.SetTimeMS(100)
 			manager.EditOrder(od, "unsupported-action")
-			requireOccurrenceFrozen(t, f.rt.SharedExecution(), manager.LastError())
-			if cycle == 0 {
-				if err := f.rt.SharedExecution().Reconcile("edit-clear", 101); err != nil {
-					t.Fatal(err)
-				}
+			if err := manager.LastError(); err != nil {
+				t.Fatal("an unsupported edit stopped the robot", err)
+			}
+			state, err := f.rt.SharedExecution().Snapshot(context.Background())
+			if err != nil || state.RiskFrozen {
+				t.Fatal("an unsupported edit froze the account", state.RiskFrozen, err)
 			}
 		}
 	})
