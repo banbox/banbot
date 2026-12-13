@@ -27,9 +27,9 @@ import (
 func TestPairRankings(t *testing.T) {
 	testutil.RequireIntegration(t)
 	testBackTest = true
-	args := &config.CmdArgs{NoDefault: false}
+	args := &config.LoadOptions{NoDefault: false}
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
-		args = &config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+		args = &config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: text}
 	}
 
 	snapshot, err := config.LoadRuntimeSpec(args)

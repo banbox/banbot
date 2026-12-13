@@ -1,0 +1,290 @@
+// Package cli is the command-line front end of banbot: the Cobra command tree (one subpackage per command
+// group, each command with its own flag struct), the command registry for embedding applications, and the
+// process entry points RunCmd and Execute. It sits above package entry, the composition root: commands parse
+// flags into typed options and hand them to entry.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"strings"
+	"syscall"
+
+	"github.com/banbox/banbot/cli/cmdkit"
+	clidata "github.com/banbox/banbot/cli/data"
+	cliinstrument "github.com/banbox/banbot/cli/instrument"
+	clikline "github.com/banbox/banbot/cli/kline"
+	clilive "github.com/banbox/banbot/cli/live"
+	climcp "github.com/banbox/banbot/cli/mcp"
+	cliopt "github.com/banbox/banbot/cli/opt"
+	cliresearch "github.com/banbox/banbot/cli/research"
+	cliseries "github.com/banbox/banbot/cli/series"
+	clitick "github.com/banbox/banbot/cli/tick"
+	clitool "github.com/banbox/banbot/cli/tool"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/entry"
+	runtimectx "github.com/banbox/banbot/runtime"
+	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
+	"github.com/banbox/banbot/web"
+	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"github.com/sasha-s/go-deadlock"
+	"github.com/spf13/cobra"
+	"go.uber.org/zap"
+)
+
+// RunCmd is the main function of the banbot binary: it sets the process up, executes the command line and
+// exits with the command's status.
+func RunCmd() {
+	entry.SetupProcess()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if badParam, ok := config.AsBadParamError(recovered); ok {
+				writeCommandError(os.Stderr, badParam.BanError())
+				core.RunExitCalls()
+				os.Exit(1)
+			}
+			_, _ = fmt.Fprintf(os.Stderr, "banbot panic raw stack:\n%s", debug.Stack())
+			if err, ok := recovered.(*errs.Error); ok {
+				log.Error("banbot panic", zap.Any("error", err))
+			} else {
+				log.Error("banbot panic", zap.Any("error", recovered), zap.Stack("stack"))
+			}
+			core.RunExitCalls()
+			os.Exit(1)
+		}
+		core.RunExitCalls()
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopSignals := installSignalHandler(cancel)
+	defer stopSignals()
+	deadlock.Opts.Disable = true
+	entry.OwnProcessDisplay()
+	cobra.MousetrapHelpText = ""
+	if err := ExecuteContext(climcp.StdioContext(ctx, os.Args[1:]), os.Args[1:]); err != nil {
+		code := 1
+		var exit cmdkit.ExitError
+		var jsonExit cmdkit.QueryExit
+		if errors.As(err, &jsonExit) {
+			code = jsonExit.Code
+		} else if errors.As(err, &exit) {
+			code = exit.Code
+			if exit.Message != "" {
+				writeCommandError(os.Stderr, err)
+			}
+		} else {
+			writeCommandError(os.Stderr, err)
+		}
+		core.RunExitCalls()
+		os.Exit(code)
+	}
+}
+
+func writeCommandError(w io.Writer, err error) {
+	if w == nil || err == nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, "Error:", err)
+}
+
+// Execute runs banbot with an explicit argument list. It is separated from
+// RunCmd so callers and tests can execute the Cobra command tree without exits.
+func Execute(args []string) error {
+	return ExecuteContext(context.Background(), args)
+}
+
+// ExecuteContext carries caller cancellation to explicit task/session owners,
+// including archive-only tasks that never register a database Runtime.
+func ExecuteContext(ctx context.Context, args []string) (execErr error) {
+	if ctx == nil {
+		return fmt.Errorf("command context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if badParam, ok := config.AsBadParamError(recovered); ok {
+				execErr = badParam.BanError()
+				return
+			}
+			panic(recovered)
+		}
+	}()
+	command := NewRootCommand()
+	if isImplicitWebInvocation(args) {
+		command = newWebCommand()
+		command.SilenceErrors = true
+		command.SilenceUsage = true
+	}
+	cmdkit.SetJSONQueryInvocation(command, args)
+	command.SetArgs(args)
+	return command.ExecuteContext(ctx)
+}
+
+func isImplicitWebInvocation(args []string) bool {
+	if len(args) == 0 || !strings.HasPrefix(args[0], "--") {
+		return false
+	}
+	switch args[0] {
+	case "--help", "--version":
+		return false
+	default:
+		return true
+	}
+}
+
+// newWebCommand is `web`: the Web workbench, whose in-process executor replays queued back-tests through the
+// `backtest` command's flag parser.
+func newWebCommand() *cobra.Command {
+	return web.NewDevCommandWithFactory(entry.NewDevWebServer(cliresearch.ParseBacktestTask))
+}
+
+// NewRootCommand builds the complete Cobra command tree.
+func NewRootCommand() *cobra.Command {
+	rootCommandMu.Lock()
+	defer rootCommandMu.Unlock()
+	root := &cobra.Command{
+		Use:           "banbot",
+		Short:         "Banbot quantitative trading and data tools",
+		Version:       core.Version,
+		Args:          cobra.NoArgs,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		RunE:          func(command *cobra.Command, _ []string) error { return runDefaultWeb(command.Context()) },
+	}
+	root.CompletionOptions.DisableDefaultCmd = true
+	root.SetVersionTemplate("banbot {{.Version}}\n")
+
+	extraGroups, extraCommands := commandRegistrySnapshot()
+	groups := make(map[string]*cobra.Command, len(commandGroups)+len(extraGroups))
+	allGroups := append(append([]commandGroup{}, commandGroups...), extraGroups...)
+	for _, group := range allGroups {
+		command := &cobra.Command{
+			Use:   group.name,
+			Short: group.help,
+			Args:  cobra.NoArgs,
+			RunE: func(command *cobra.Command, _ []string) error {
+				return command.Help()
+			},
+		}
+		groups[group.name] = command
+		root.AddCommand(command)
+	}
+
+	registerBuiltInCommands(root, groups)
+	registerExtraCommands(root, groups, extraCommands)
+	return root
+}
+
+func runDefaultWeb(ctx context.Context) error {
+	command := newWebCommand()
+	command.SetArgs([]string{})
+	return command.ExecuteContext(ctx)
+}
+
+func installSignalHandler(cancel context.CancelFunc) func() {
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-sigChan:
+		case <-done:
+			return
+		}
+		cancel()
+		// Stop is only cancellation. Wait for each explicit Runtime owner to
+		// join callbacks and flush state before the command returns; os.Exit
+		// would bypass the entry/session defers that close storage and exchange
+		// resources.
+		runtimectx.StopAndWaitProcesses()
+		if core.StopAll != nil {
+			core.StopAll()
+		}
+		core.RunExitCalls()
+	}()
+	return func() { signal.Stop(sigChan); close(done) }
+}
+
+// registerBuiltInCommands is the command table: the group each command belongs to ("" is the root).
+func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Command) {
+	add := func(parent string, command *cobra.Command) {
+		if parent == "" {
+			root.AddCommand(command)
+			return
+		}
+		groups[parent].AddCommand(command)
+	}
+
+	add("", clilive.NewTrade())
+	add("", clitool.NewInternal())
+	add("", cliresearch.NewBacktest())
+	add("", clitool.NewVersion())
+	add("tool", clitool.NewCompareBacktests())
+	add("tool", clitool.NewBacktestSummary())
+	add("tool", clitool.NewDoctor())
+	add("tool", clitool.NewTaskStatus())
+	add("tool", clitool.NewValidateConfig())
+	add("tool", clitool.NewSymbols())
+	add("", cliresearch.NewResearch())
+	cliresearch.AddExpressionCommands(root)
+	add("", clilive.NewHub())
+	add("", cliopt.NewOptimize())
+	add("", clitool.NewInit())
+	add("", cliopt.NewBtOpt())
+	add("", newWebCommand())
+	add("", climcp.NewCommand(entry.NewDevMCPServer))
+	add("", clitool.NewInspect())
+
+	add("data", clidata.NewExport())
+	add("data", clidata.NewImport())
+	add("data", clidata.NewArchive())
+
+	add("kline", clikline.NewDown())
+	add("kline", clikline.NewRepairRanges())
+	add("kline", clikline.NewLoad())
+	add("kline", clikline.NewAgg())
+	add("kline", clikline.NewExport())
+	add("kline", clikline.NewPurge())
+	add("kline", clikline.NewCorrect())
+	add("kline", clikline.NewVerify())
+	add("kline", clikline.NewRanges())
+	add("kline", clikline.NewAdjCalc())
+	add("kline", clikline.NewAdjExport())
+
+	add("series", cliseries.NewDown())
+	add("series", cliseries.NewList())
+	add("series", cliseries.NewFinDown())
+	add("series", cliseries.NewRefSync())
+
+	add("instrument", cliinstrument.NewImportRules())
+
+	add("tick", clitick.NewConvert())
+	add("tick", clitick.NewToKline())
+
+	add("tool", cliopt.NewCollectOpt())
+	add("tool", cliopt.NewSimBt())
+	add("tool", cliopt.NewTestPickers())
+	add("tool", clitool.NewDataServer())
+	add("tool", clitool.NewCalcPerfs())
+	add("tool", clitool.NewCorr())
+	add("tool", clitool.NewMergeAssets())
+	add("tool", clitool.NewDataAudit())
+	add("tool", clilive.NewCompareOrders())
+	add("tool", clitool.NewListStrats())
+	add("tool", cliopt.NewBtFactors())
+	add("tool", cliopt.NewBtResult())
+	add("tool", clitool.NewLiveBars())
+
+	add("live", clilive.NewDownOrders())
+	add("live", clilive.NewCloseOrders())
+}

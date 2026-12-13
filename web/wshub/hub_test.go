@@ -282,3 +282,58 @@ func TestTopicFrames(t *testing.T) {
 		t.Fatalf("desc %+v", d)
 	}
 }
+
+// releaseConn models a recycled fiber connection: after release any use is a bug.
+type releaseConn struct {
+	released   atomic.Bool
+	violations atomic.Int32
+	inWrite    chan struct{}
+	unblock    chan struct{}
+}
+
+func (r *releaseConn) WriteText([]byte, time.Duration) error {
+	if r.released.Load() {
+		r.violations.Add(1)
+		return nil
+	}
+	select {
+	case r.inWrite <- struct{}{}:
+	default:
+	}
+	<-r.unblock // a write stuck on the network until Close interrupts it
+	time.Sleep(20 * time.Millisecond)
+	if r.released.Load() {
+		r.violations.Add(1)
+	}
+	return nil
+}
+
+func (r *releaseConn) Close() {
+	select {
+	case <-r.unblock:
+	default:
+		close(r.unblock)
+	}
+}
+
+// Serve must not return while the writer can still touch the connection, because fiber recycles
+// the connection as soon as the handler returns.
+func TestServeWaitsForWriterBeforeReturning(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		h := New[string](Options{})
+		conn := &releaseConn{inWrite: make(chan struct{}, 1), unblock: make(chan struct{})}
+		h.Serve(conn, func(c *Client[string]) {
+			h.Subscribe(c, "a")
+			h.Publish("a", []byte("x"))
+			h.Publish("a", []byte("y"))
+			<-conn.inWrite // the writer is blocked inside WriteText
+		})
+		conn.released.Store(true) // the handler returned: fiber would recycle conn now
+		time.Sleep(30 * time.Millisecond)
+		if n := conn.violations.Load(); n != 0 {
+			t.Fatalf("round %d: writer used the connection after Serve returned (%d times)", i, n)
+		}
+		h.Close()
+		h.Join()
+	}
+}

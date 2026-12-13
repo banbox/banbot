@@ -1,29 +1,13 @@
 package entry
 
 import (
-	"bytes"
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/web/dev"
 )
-
-func TestMCPStartupRejectsMalformedConfiguration(t *testing.T) {
-	cmd := NewRootCommand()
-	cmd.SetArgs([]string{"mcp", "--datadir", t.TempDir(), "--config-data", "database: {", "--read-only"})
-	cmd.SetIn(strings.NewReader(""))
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SilenceUsage = true
-	err := cmd.ExecuteContext(t.Context())
-	if err == nil || err.Error() != "MCP research configuration is invalid" {
-		t.Fatalf("MCP startup error = %v", err)
-	}
-}
 
 func TestDevWebStartupRecovery(t *testing.T) {
 	t.Setenv("BanDataDir", t.TempDir())
@@ -45,7 +29,7 @@ func TestDevWebStartupRecovery(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "workspace")
-			server, cleanup, err := newDevWebServer(&dev.CmdArgs{DataDir: dir, ConfigData: test.yaml, TimeZone: "UTC"})
+			server, cleanup, err := NewDevWebServer(nil)(&dev.CmdArgs{DataDir: dir, ConfigData: test.yaml, TimeZone: "UTC"})
 			if err != nil {
 				t.Fatal(err)
 			}

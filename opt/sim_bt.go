@@ -31,12 +31,12 @@ Perform rolling simulation backtest, extract trading symbols for each time range
 执行滚动模拟回测，从日志文件中提取每个区间的交易品种，并进行回测；导出订单记录和enters2.html
 */
 // RunSimBT replays report sections through isolated backtest runtimes.
-func RunSimBT(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
-	if args.InPath == "" {
+func RunSimBT(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
+	if args.In == "" {
 		log.Warn("-in is required")
 		return nil
 	}
-	if !fsx.Exists(filepath.Join(args.InPath, "config.yml")) {
+	if !fsx.Exists(filepath.Join(args.In, "config.yml")) {
 		return errs.NewMsg(errs.CodeIOReadFail, "not a valid backtest report dir, `config.yml` not exist!")
 	}
 	if snapshot == nil || snapshot.View() == nil || runner == nil {
@@ -44,7 +44,7 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) 
 	}
 	cfg := snapshot.View()
 
-	logPath := filepath.Join(args.InPath, "out.log")
+	logPath := filepath.Join(args.In, "out.log")
 	// the log lists the pairs of a section as written (core.FormatPairGroups); one market keeps them unambiguous
 	labels := cfg.MarketLabels()
 	if len(labels) != 1 {
@@ -98,12 +98,12 @@ func RunSimBT(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) 
 	}
 
 	// 保存订单
-	err = saveOrders(allOrders, filepath.Join(args.InPath, "orders2"), reportDeps)
+	err = saveOrders(allOrders, filepath.Join(args.In, "orders2"), reportDeps)
 	if err != nil {
 		return err
 	}
 	// 生成enters并保存
-	outPath := filepath.Join(args.InPath, "enters2.html")
+	outPath := filepath.Join(args.In, "enters2.html")
 	err = dumpEnterTagCumProfitsWithDeps(outPath, allOrders, 600, reportDeps)
 	if err != nil {
 		return err

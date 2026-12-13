@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/stats"
 	"github.com/banbox/banexg/errs"
@@ -18,25 +17,31 @@ import (
 	"go.uber.org/zap"
 )
 
+// PerfOptions are the inputs of CalcFilePerfs: In is a CSV/XLSX file, InType "ratio" marks return series
+// (anything else is a price series), TimeFrames[0] is the sampling interval when the dates cannot tell.
+type PerfOptions struct {
+	In         string
+	Out        string
+	InType     string
+	TimeFrames []string
+}
+
 /*
 CalcFilePerfs calc sharpe/sortino ratio for input data
 */
-func CalcFilePerfs(args *config.CmdArgs) *errs.Error {
-	return CalcFilePerfsWithLogger(args, log.L())
+func CalcFilePerfs(opts PerfOptions) *errs.Error {
+	return CalcFilePerfsWithLogger(opts, log.L())
 }
 
-func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Error {
-	if args == nil {
-		return errs.NewMsg(errs.CodeParamRequired, "arguments are required")
-	}
+func CalcFilePerfsWithLogger(opts PerfOptions, logger *zap.Logger) *errs.Error {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	path := args.InPath
+	path := opts.In
 	if path == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--in is required")
 	}
-	if args.OutPath == "" {
+	if opts.Out == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
 	ext := strings.ToLower(filepath.Ext(path))
@@ -58,7 +63,7 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 	}
 	var names = rows[0]
 	var startCol = 1
-	isPrice := args.InType != "ratio"
+	isPrice := opts.InType != "ratio"
 	var cols [][]string
 	for range names {
 		cols = append(cols, make([]string, 0, len(rows)))
@@ -111,12 +116,12 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 	// The annualisation comes from the sampling of the file itself (observations per elapsed year), so a
 	// session-calendar series (about 243 trading days) is not counted as 252 or 365 and an intraday one is not
 	// counted as daily. When the dates and timeframe say nothing, the ratios are per period.
-	annual := FilePerfYears(rows, args, !isPrice) > 0
+	annual := FilePerfYears(rows, opts.TimeFrames, !isPrice) > 0
 	if !annual {
 		logger.Warn("file sampling unknown, sharpe/sortino are per-period (not annualized)")
 	}
 	for i, col := range colData {
-		periods := FilePerfPeriods(len(col), FilePerfYears(rows, args, !isPrice))
+		periods := FilePerfPeriods(len(col), FilePerfYears(rows, opts.TimeFrames, !isPrice))
 		sharpe, err_ := stats.DecSharpeRatioAdv(col, val0, periods, annual, false)
 		if err_ != nil {
 			return errs.New(errs.CodeRunTime, err_)
@@ -133,7 +138,7 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 			}
 			nav = append(nav, value)
 		}
-		years := FilePerfYears(rows, args, !isPrice)
+		years := FilePerfYears(rows, opts.TimeFrames, !isPrice)
 		ui, upi, _ := stats.CalcUlcerPerformance(nav, years, 0)
 		if !isPrice {
 			ui, upi, _ = stats.CalcUlcerPerformanceByReturns(nav, years, 0)
@@ -198,7 +203,7 @@ func CalcFilePerfsWithLogger(args *config.CmdArgs, logger *zap.Logger) *errs.Err
 			break
 		}
 	}
-	return fsx.WriteCsvFile(args.OutPath, outRows, false)
+	return fsx.WriteCsvFile(opts.Out, outRows, false)
 }
 
 // filePerfPeriods is the number of observations per year of a series of n returns spanning years (0 = unknown,
@@ -212,7 +217,7 @@ func FilePerfPeriods(n int, years float64) int {
 
 // Price inputs span the first through last observation. Return inputs need an
 // extra baseline interval; infer it only from uniform dates or an explicit TF.
-func FilePerfYears(rows [][]string, args *config.CmdArgs, returns bool) float64 {
+func FilePerfYears(rows [][]string, timeFrames []string, returns bool) float64 {
 	if len(rows) < 3 {
 		return 0
 	}
@@ -233,8 +238,8 @@ func FilePerfYears(rows [][]string, args *config.CmdArgs, returns bool) float64 
 		}
 		return float64(span) / (stats.UlcerYearDays * 86400000)
 	}
-	if len(args.TimeFrames) == 1 {
-		seconds, err := utils2.ParseTimeFrame(args.TimeFrames[0])
+	if len(timeFrames) == 1 {
+		seconds, err := utils2.ParseTimeFrame(timeFrames[0])
 		if err == nil && seconds > 0 {
 			intervals := len(rows) - 2
 			if returns {

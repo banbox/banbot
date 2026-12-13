@@ -73,7 +73,7 @@ func CollectUnifiedTask(rootDir, relPath string) (*ormu.Task, error) {
 	if err != nil || run == nil {
 		return nil, err
 	}
-	spec, warnings, specErr := config.LoadStored(&config.CmdArgs{Configs: []string{filepath.Join(reportDir, "config.yml")}, NoDefault: true})
+	spec, warnings, specErr := config.LoadStored(&config.LoadOptions{Configs: []string{filepath.Join(reportDir, "config.yml")}, NoDefault: true})
 	if specErr != nil {
 		return nil, specErr
 	}

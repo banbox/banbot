@@ -73,7 +73,7 @@ func containsString(list []string, value string) bool {
 // Backtest replays the factor strategies: alone through the paper sinks (or a custom account sink factory), or
 // with the time-series guests of a Composite on one shared account and clock.
 func (factorEngine) Backtest(ctx context.Context, env *BacktestEnv) error {
-	if env.Args != nil && env.Args.Separate {
+	if env.Options.Separate {
 		return errs.New(core.ErrBadConfig, errSeparateTimeSeriesOnly)
 	}
 	configs, _ := env.Plan.Part(config.EngineFactor)
@@ -85,7 +85,7 @@ func (factorEngine) Backtest(ctx context.Context, env *BacktestEnv) error {
 				return errs.New(core.ErrBadConfig, err)
 			}
 		}
-		return runFactorReplayCommand(ctx, env.Args, env.Spec, replay, env.Factory, env.Out)
+		return runFactorReplayCommand(ctx, env.Options, env.Spec, replay, env.Factory, env.Out)
 	}
 	if err := unifiedFactorBacktestOutputContext(ctx, env, replay); err != nil {
 		return err
@@ -103,7 +103,7 @@ func (factorEngine) PrepareLive(env *LiveEnv) error {
 		}
 		configs = built
 	}
-	plan, err := planFactorLiveRun(env.Args, env.Spec, configs, env.Provider)
+	plan, err := planFactorLiveRun(env.Options, env.Spec, configs, env.Provider)
 	if err != nil {
 		return err
 	}

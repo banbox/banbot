@@ -26,7 +26,8 @@ func patchPortfolio(t *testing.T, sequence uint64, mode fportfolio.PortfolioMode
 func TestLivePatchDoesNotWaitForOmittedQuote(t *testing.T) {
 	sink := &LiveSink{}
 	l := &Live{sink: sink, previous: patchPortfolio(t, 1, fportfolio.Full, 1000, map[int32]float64{1: .5}), pending: patchPortfolio(t, 2, fportfolio.Patch, 1500, map[int32]float64{2: .2}), quotes: map[int32]backtest.Quote{2: {AtMS: 20, AvailableAt: 20, Price: 100}}}
-	if err := l.execute(context.Background(), 20); err != nil {
+	l.bindStep()
+	if err := l.settle(context.Background(), 20); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.targets) != 1 || l.pending != nil || l.previous.Targets()[1] != .5 {

@@ -45,7 +45,7 @@ type explicitEntrySession struct {
 	netDisable  bool
 	cpuProfile  bool
 	memProfile  bool
-	logArgs     config.CmdArgs
+	logOptions  config.LogOptions
 	logLocation *time.Location
 	logger      *zap.Logger
 	closeLogger func()
@@ -70,30 +70,27 @@ type explicitEntrySession struct {
 	profileStop    func()
 }
 
-func openExplicitEntrySession(args *config.CmdArgs, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
-	if args == nil {
-		return nil, nil, errs.NewMsg(core.ErrBadConfig, "command arguments are required")
-	}
-	spec, err := loadCommandRunSpec(args)
+func openExplicitEntrySession(p Process, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
+	spec, err := loadCommandRunSpec(&p.Load)
 	if err != nil {
 		return nil, nil, err
 	}
-	return openExplicitEntrySessionFromSpec(args, spec, commands...)
+	return openExplicitEntrySessionFromSpec(p, spec, commands...)
 }
 
-func openExplicitEntrySessionFromSpec(args *config.CmdArgs, spec *config.Spec, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
-	return openExplicitEntrySessionFromSpecContext(context.Background(), args, spec, commands...)
+func openExplicitEntrySessionFromSpec(p Process, spec *config.Spec, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
+	return openExplicitEntrySessionFromSpecContext(context.Background(), p, spec, commands...)
 }
 
-func openExplicitEntrySessionFromSpecContext(parent context.Context, args *config.CmdArgs, spec *config.Spec, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
+func openExplicitEntrySessionFromSpecContext(parent context.Context, p Process, spec *config.Spec, commands ...string) (*explicitEntrySession, *config.Spec, *errs.Error) {
 	if parent == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "session context is required")
 	}
 	if err := parent.Err(); err != nil {
 		return nil, nil, errs.New(core.ErrRunTime, err)
 	}
-	if args == nil || spec == nil {
-		return nil, nil, errs.NewMsg(core.ErrBadConfig, "command arguments and RunSpec are required")
+	if spec == nil {
+		return nil, nil, errs.NewMsg(core.ErrBadConfig, "RunSpec is required")
 	}
 	snapshot, err := spec.ForRuntime()
 	if err != nil {
@@ -109,8 +106,8 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 	if scriptErr != nil {
 		return nil, nil, errs.New(core.ErrRunTime, scriptErr)
 	}
-	logArgs := runtimeLogArgs(*args, snapshot, commands...)
-	logger, closeLogger, logErr := openEntryLogger(logArgs, snapshot.Location())
+	logOptions := runtimeLogOptions(p.Log, snapshot, commands...)
+	logger, closeLogger, logErr := openEntryLogger(logOptions, snapshot.Location())
 	if logErr != nil {
 		return nil, nil, logErr
 	}
@@ -142,10 +139,10 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, args *confi
 		ctx:         ctx,
 		cancel:      cancel,
 		storage:     storage,
-		netDisable:  args.NetDisable,
-		cpuProfile:  args.CPUProfile,
-		memProfile:  args.MemProfile,
-		logArgs:     logArgs,
+		netDisable:  p.NetOff,
+		cpuProfile:  p.CPUProfile,
+		memProfile:  p.MemProfile,
+		logOptions:  logOptions,
 		logLocation: snapshot.Location(),
 		logger:      logger,
 		closeLogger: closeLogger,
@@ -293,7 +290,7 @@ func (s *explicitEntrySession) configureRuntimeLogger(session *rpc.Session) (*za
 	}
 	if s.logger == nil {
 		var err *errs.Error
-		s.logger, s.closeLogger, err = openEntryLogger(s.logArgs, s.logLocation)
+		s.logger, s.closeLogger, err = openEntryLogger(s.logOptions, s.logLocation)
 		if err != nil {
 			return nil, err
 		}
@@ -500,29 +497,29 @@ func (s *explicitEntrySession) composeRuntime(ctx context.Context, snapshot *con
 	if err != nil {
 		return nil, errs.New(errs.CodeRunTime, err)
 	}
-	rt.Core.SetLogFile(s.logArgs.Logfile)
+	rt.Core.SetLogFile(s.logOptions.File)
 	return rt, nil
 }
 
-func runExplicitBackTest(args *config.CmdArgs) *errs.Error {
-	return runExplicitBackTestContext(context.Background(), args)
+func runExplicitBackTest(opts RunOptions) *errs.Error {
+	return runExplicitBackTestContext(context.Background(), opts)
 }
 
-func runExplicitBackTestContext(ctx context.Context, args *config.CmdArgs) *errs.Error {
+func runExplicitBackTestContext(ctx context.Context, opts RunOptions) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	spec, specErr := loadCommandRunSpec(args)
+	spec, specErr := loadCommandRunSpec(&opts.Load)
 	if specErr != nil {
 		return specErr
 	}
-	return runExplicitBackTestSpecContext(ctx, args, spec)
+	return runExplicitBackTestSpecContext(ctx, opts, spec)
 }
 
 // runExplicitBackTestSpecContext replays the RunSpec with its strategy engine (a Composite when several share
 // the run).
-func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, spec *config.Spec) *errs.Error {
-	err := runBacktestEngines(ctx, &BacktestEnv{Args: args, Spec: spec})
+func runExplicitBackTestSpecContext(ctx context.Context, opts RunOptions, spec *config.Spec) *errs.Error {
+	err := runBacktestEngines(ctx, &BacktestEnv{Options: opts, Spec: spec})
 	if err == nil {
 		return nil
 	}
@@ -535,24 +532,20 @@ func runExplicitBackTestSpecContext(ctx context.Context, args *config.CmdArgs, s
 
 // runTimeSeriesBacktest is the time-series engine's replay: the policies run on opt.BackTest, results in the
 // output directory.
-func runTimeSeriesBacktest(ctx context.Context, args *config.CmdArgs, spec *config.Spec) *errs.Error {
-	sessionArgs := args
-	if args != nil {
-		copied := *args
-		if args.Logfile == "" && args.OutPath != "" {
-			// like the legacy backtest: keep the run log next to the results; bansite validates and archives <out>/out.log
-			copied.Logfile = filepath.Join(args.OutPath, "out.log")
-		}
-		copied.BufferedLog = true
-		sessionArgs = &copied
+func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Spec) *errs.Error {
+	sessionProcess := opts.Process
+	if sessionProcess.Log.File == "" && opts.Out != "" {
+		// like the legacy backtest: keep the run log next to the results; bansite validates and archives <out>/out.log
+		sessionProcess.Log.File = filepath.Join(opts.Out, "out.log")
 	}
-	session, snapshot, err := openExplicitEntrySessionFromSpecContext(ctx, sessionArgs, spec)
+	sessionProcess.Log.Buffered = true
+	session, snapshot, err := openExplicitEntrySessionFromSpecContext(ctx, sessionProcess, spec)
 	if err != nil {
 		return err
 	}
 	defer session.close()
 	cfg := snapshot.View()
-	outPath := args.OutPath
+	outPath := opts.Out
 	allocatedOutput := false
 	if outPath == "" {
 		hash, hashErr := cfg.HashCode()
@@ -567,14 +560,14 @@ func runTimeSeriesBacktest(ctx context.Context, args *config.CmdArgs, spec *conf
 		outPath = allocatedPath
 		allocatedOutput = true
 	}
-	orderLifecycle := orderLifecycleEnabled(args)
+	orderLifecycle := orderLifecycleEnabled(opts)
 	keepOutput := !allocatedOutput
 	defer func() {
 		if allocatedOutput && !keepOutput {
 			_ = os.RemoveAll(outPath)
 		}
 	}()
-	if args.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
+	if opts.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
 		session.logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
 		// the policies run one after another on forks of one base runtime: markets and venues are synced once
 		// and the bars of the shared pairs are read once
@@ -600,7 +593,7 @@ func runTimeSeriesBacktest(ctx context.Context, args *config.CmdArgs, spec *conf
 		keepOutput = true
 		return nil
 	}
-	_, err = runExplicitBackTestOnce(session, snapshot, outPath, args.PrgOut, orderLifecycle)
+	_, err = runExplicitBackTestOnce(session, snapshot, outPath, opts.Progress, orderLifecycle)
 	if err == nil {
 		keepOutput = true
 	}
@@ -669,19 +662,19 @@ func runForkedBackTest(session *explicitEntrySession, runner *opt.TrialRunner, s
 	return executeBackTest(b.OutDir, func() *errs.Error { return b.RunContext(session.ctx) })
 }
 
-func runExplicitTrade(args *config.CmdArgs, startup live.ShellStartupFunc) *errs.Error {
-	return runExplicitTradeContext(context.Background(), args, startup)
+func runExplicitTrade(opts RunOptions, startup live.ShellStartupFunc) *errs.Error {
+	return runExplicitTradeContext(context.Background(), opts, startup)
 }
 
-func runExplicitTradeContext(ctx context.Context, args *config.CmdArgs, startup live.ShellStartupFunc) *errs.Error {
+func runExplicitTradeContext(ctx context.Context, opts RunOptions, startup live.ShellStartupFunc) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
-	spec, err := loadCommandRunSpec(args)
+	spec, err := loadCommandRunSpec(&opts.Load)
 	if err != nil {
 		return err
 	}
-	return runExplicitTradeSpecContext(ctx, args, spec, startup)
+	return runExplicitTradeSpecContext(ctx, opts, spec, startup)
 }
 
 func unsupportedLiveEnvMessage(env string) string { return config.UnsupportedLiveEnvMessage(env) }
@@ -699,8 +692,8 @@ func rejectUnsupportedLiveEnv(spec *config.Spec) *errs.Error {
 	return nil
 }
 
-func runExplicitDownData(args *config.CmdArgs) *errs.Error {
-	session, snapshot, err := openExplicitEntrySession(args)
+func runExplicitDownData(p Process) *errs.Error {
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -785,54 +778,57 @@ func (s *explicitEntrySession) trialRunner(parallel int) *opt.TrialRunner {
 	return opt.NewSharedTrialRunner(s.openTrialBase, opt.TrialRunnerOptions{Parallel: parallel})
 }
 
-func runExplicitSimulation(args *config.CmdArgs) *errs.Error {
-	if args == nil || args.InPath == "" {
+// RunSimulation runs a backtest simulation from the report directory o.In (tool sim-bt).
+func RunSimulation(p Process, o opt.Options) *errs.Error {
+	if o.In == "" {
 		return errs.NewMsg(core.ErrBadConfig, "simulation input directory is required")
 	}
-	input := *args
-	input.Configs = append(append(config.ArrString(nil), args.Configs...), filepath.Join(args.InPath, "config.yml"))
-	return runExplicitOptimization(&input, opt.RunSimBT)
+	p.Load.Configs = append(append(config.ArrString(nil), p.Load.Configs...), filepath.Join(o.In, "config.yml"))
+	return RunOptimization(p, o, opt.RunSimBT)
 }
 
-func runExplicitOptimization(args *config.CmdArgs, run func(*config.CmdArgs, *config.Spec, *opt.TrialRunner) *errs.Error) *errs.Error {
-	session, snapshot, err := openExplicitEntrySession(args)
+// RunOptimization runs one of the optimization tools (opt.RunOptimize, opt.RunBTOverOpt, opt.CollectOptLog,
+// opt.RunRollBTPicker, ...) on a trial runner of the configured session.
+func RunOptimization(p Process, o opt.Options, run func(*opt.Options, *config.Spec, *opt.TrialRunner) *errs.Error) *errs.Error {
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
 	defer session.close()
-	input := *args
-	input.InPath = snapshot.ParsePath(input.InPath)
-	input.OutPath = snapshot.ParsePath(input.OutPath)
-	resolveOptimizeEnv(&input)
+	o.In = snapshot.ParsePath(o.In)
+	o.Out = snapshot.ParsePath(o.Out)
+	resolveOptimizeEnv(&o)
 	if err := session.commandLauncher(CommandOptimize).StartProfiles(); err != nil {
 		return err
 	}
-	runner := session.trialRunner(input.Parallel)
+	runner := session.trialRunner(o.Parallel)
 	defer runner.Close()
-	return run(&input, snapshot, runner)
+	return run(&o, snapshot, runner)
 }
 
-func runExplicitReport(args *config.CmdArgs) *errs.Error {
-	session, snapshot, err := openExplicitEntrySession(args)
+// RunReport builds a backtest result from orders.gob and the config (tool bt-result).
+func RunReport(p Process, o opt.Options) *errs.Error {
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
 	defer session.close()
 	return session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
-		return opt.BuildBtResult(args, rt.BizDeps())
+		return opt.BuildBtResult(&o, rt.BizDeps())
 	})
 }
 
-func runExplicitFactors(configs, raw []string) error {
-	args := &config.CmdArgs{Configs: config.ArrString(configs)}
-	session, snapshot, err := openExplicitEntrySession(args)
+// RunBtFactors backtests factors with orders (tool bt-factor) on a runtime of the given config files.
+func RunBtFactors(configs []string, options opt.BtFactorsOptions) error {
+	p := Process{Load: config.LoadOptions{Configs: config.ArrString(configs)}}
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
 	defer session.close()
 	var runErr error
 	if err := session.withRuntime(ProfileBacktest, snapshot, func(rt *runtime.Runtime) *errs.Error {
-		runErr = opt.BtFactors(raw, rt.BizDeps())
+		runErr = opt.BtFactors(options, rt.BizDeps())
 		return nil
 	}); err != nil {
 		return err

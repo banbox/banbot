@@ -2,9 +2,7 @@ package entry
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -17,70 +15,11 @@ import (
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
-	"github.com/spf13/cobra"
 )
 
-type seriesFieldDefinition struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
-	Role string `json:"role,omitempty"`
-}
-
-type seriesDefinition struct {
-	Name      string                  `json:"name"`
-	TimeFrame string                  `json:"timeframe"`
-	Table     string                  `json:"table"`
-	Fields    []seriesFieldDefinition `json:"fields"`
-}
-
-func newSeriesListCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "list",
-		Short: "list registered custom series as JSON",
-		Args:  cobra.NoArgs,
-		RunE: func(command *cobra.Command, _ []string) error {
-			sources, err := registeredSeriesSources()
-			if err != nil {
-				return err
-			}
-			return writeSeriesDefinitions(command.OutOrStdout(), sources)
-		},
-	}
-	addJSONQuery(cmd, func(*cobra.Command, []string) (any, error) {
-		sources, err := registeredSeriesSources()
-		if err != nil {
-			return nil, err
-		}
-		return seriesDefinitions(sources), nil
-	})
-	return cmd
-}
-
-func writeSeriesDefinitions(out io.Writer, sources []datasource.DataSource) error {
-	return json.NewEncoder(out).Encode(seriesDefinitions(sources))
-}
-
-func seriesDefinitions(sources []datasource.DataSource) []seriesDefinition {
-	items := make([]seriesDefinition, 0, len(sources))
-	for _, source := range sources {
-		info := source.Info()
-		fields := make([]seriesFieldDefinition, 0, len(info.Binding.Fields))
-		for _, field := range info.Binding.Fields {
-			fields = append(fields, seriesFieldDefinition{Name: field.Name, Type: field.Type, Role: field.Role})
-		}
-		items = append(items, seriesDefinition{
-			Name: info.Name, TimeFrame: info.TimeFrame, Table: info.Binding.Table, Fields: fields,
-		})
-	}
-	return items
-}
-
-func RunSeriesDown(args *config.CmdArgs) *errs.Error {
-	return runExplicitSeriesDown(args)
-}
-
-func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
-	session, snapshot, err := openExplicitEntrySession(args)
+// RunSeriesDown downloads the registered custom series named by names (empty = every registered source).
+func RunSeriesDown(p Process, names []string) *errs.Error {
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -91,7 +30,7 @@ func runExplicitSeriesDown(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Shutdown() }()
 	cfg := snapshot.View()
-	sources, err := resolveSeriesSourcesWithCatalog(rt.Catalog, args.Tables)
+	sources, err := resolveSeriesSourcesWithCatalog(rt.Catalog, names)
 	if err != nil {
 		return err
 	}
@@ -136,9 +75,9 @@ func resolveSeriesSourcesWithCatalog(catalog *datasource.DataSourceCatalog, name
 	return sources, nil
 }
 
-// registeredSeriesSources lists the statically registered source definitions
+// RegisteredSeriesSources lists the statically registered source definitions
 // through a throwaway catalog; no Runtime is involved.
-func registeredSeriesSources() ([]datasource.DataSource, error) {
+func RegisteredSeriesSources() ([]datasource.DataSource, error) {
 	catalog, err := datasource.RuntimeCatalogFromRegisteredSources()
 	if err != nil {
 		return nil, err

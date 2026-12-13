@@ -36,7 +36,7 @@ type DevDeps struct {
 	Data        *data.RuntimeDeps
 	ConfigPaths []string
 	SetupOnly   bool
-	SetupArgs   *config.CmdArgs
+	SetupArgs   *config.LoadOptions
 	Maintenance ddata.DataToolsRunner
 	// BacktestPreflight validates engine configuration without opening services.
 	BacktestPreflight func(*config.Spec) error
@@ -58,14 +58,13 @@ func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
 }
 
 func newDevServer(deps DevDeps) *DevServer {
-	var setupArgs *config.CmdArgs
+	var setupArgs *config.LoadOptions
 	if deps.SetupArgs != nil {
 		copied := *deps.SetupArgs
 		copied.Configs = slices.Clone(copied.Configs)
 		copied.ExplicitFlags = maps.Clone(copied.ExplicitFlags)
 		copied.Pairs = slices.Clone(copied.Pairs)
 		copied.TimeFrames = slices.Clone(copied.TimeFrames)
-		copied.Tables = slices.Clone(copied.Tables)
 		setupArgs = &copied
 	}
 	core := common.NewCore(deps.Data, deps.ConfigPaths, deps.SetupOnly, setupArgs, deps.BacktestExecutor)

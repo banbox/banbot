@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
@@ -17,16 +16,17 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-func runExplicitDataExport(args *config.CmdArgs) *errs.Error {
-	if args == nil || len(args.Configs) == 0 {
+// RunDataExport exports the data selected by the last --config file into protobuf files under out.
+func RunDataExport(p Process, out string, concur int) *errs.Error {
+	if len(p.Load.Configs) == 0 {
 		return errs.NewMsg(errs.CodeParamRequired, "-config is required")
 	}
-	if args.OutPath == "" {
+	if out == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "-out is required")
 	}
-	configPath := args.Configs[len(args.Configs)-1]
-	args.Configs = args.Configs[:len(args.Configs)-1]
-	session, snapshot, err := openExplicitEntrySession(args)
+	configPath := p.Load.Configs[len(p.Load.Configs)-1]
+	p.Load.Configs = p.Load.Configs[:len(p.Load.Configs)-1]
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -46,15 +46,16 @@ func runExplicitDataExport(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	options := storage.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage)
-	return archive.ExportKDataWithDeps(snapshot.ParsePath(configPath), args.OutPath, args.Concur,
+	return archive.ExportKDataWithDeps(snapshot.ParsePath(configPath), out, concur,
 		archive.KDataTransferDeps{Context: rt.Context(), Storage: rt.Storage, Symbols: symbols, Logger: rt.Core.Log(), KlineOptions: &options}, nil)
 }
 
-func runExplicitDataImport(args *config.CmdArgs) *errs.Error {
-	if args == nil || args.InPath == "" {
+// RunDataImport imports the protobuf files under in into the database.
+func RunDataImport(p Process, in string, concur int) *errs.Error {
+	if in == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "-in is required")
 	}
-	session, snapshot, err := openExplicitEntrySession(args)
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -74,7 +75,7 @@ func runExplicitDataImport(args *config.CmdArgs) *errs.Error {
 		return err
 	}
 	options := storage.NewKlineRuntimeOptions(rt.Core, snapshot.View(), rt.Clock.TimeMS(), rt.Storage)
-	return archive.ImportDataWithDeps(args.InPath, args.Concur,
+	return archive.ImportDataWithDeps(in, concur,
 		archive.KDataTransferDeps{Context: rt.Context(), Storage: rt.Storage, Symbols: symbols, Logger: rt.Core.Log(), KlineOptions: &options}, nil)
 }
 
@@ -90,8 +91,8 @@ func loadDataTransferSymbols(ctx context.Context, q *storage.Queries, allocator 
 	return symbols, nil
 }
 
-func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
-	session, snapshot, err := openExplicitEntrySession(args)
+func runExplicitRepairKlineRanges(p Process, marketLabel string, timeFrames []string) *errs.Error {
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -102,7 +103,7 @@ func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Shutdown() }()
 
-	market, err := rt.Markets.Pick("kline range repair", args.Market, marketFlagHint)
+	market, err := rt.Markets.Pick("kline range repair", marketLabel, marketFlagHint)
 	if err != nil {
 		return err
 	}
@@ -131,11 +132,11 @@ func runExplicitRepairKlineRanges(args *config.CmdArgs) *errs.Error {
 	if cfg.TimeRange != nil {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
-	return download.RepairKlineRangesWithQueries(sess, exsList, args.TimeFrames, startMS, endMS)
+	return download.RepairKlineRangesWithQueries(sess, exsList, timeFrames, startMS, endMS)
 }
 
-func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
-	session, snapshot, err := openExplicitEntrySession(args)
+func runExplicitVerifyData(p Process, marketLabel string, opts archive.VerifyOptions) *errs.Error {
+	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
 	}
@@ -146,7 +147,7 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 	}
 	defer func() { rt.Shutdown() }()
 
-	market, err := rt.Markets.Pick("kline verify", args.Market, marketFlagHint)
+	market, err := rt.Markets.Pick("kline verify", marketLabel, marketFlagHint)
 	if err != nil {
 		return err
 	}
@@ -164,9 +165,9 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 		}
 	}
 	// a symbol is looked up in the selected market only
-	verifyArgs := *args
-	verifyArgs.Pairs = make([]string, 0, len(args.Pairs))
-	for _, pair := range args.Pairs {
+	verifyOpts := opts
+	verifyOpts.Pairs = make([]string, 0, len(opts.Pairs))
+	for _, pair := range opts.Pairs {
 		if !strings.HasPrefix(pair, "sid:") {
 			ins, resolveErr := rt.Symbols.ResolveIn(market, pair)
 			if resolveErr != nil {
@@ -174,9 +175,9 @@ func runExplicitVerifyData(args *config.CmdArgs) *errs.Error {
 			}
 			pair = fmt.Sprintf("sid:%d", ins.ID)
 		}
-		verifyArgs.Pairs = append(verifyArgs.Pairs, pair)
+		verifyOpts.Pairs = append(verifyOpts.Pairs, pair)
 	}
-	vArgs, err := archive.ParseVerifyArgsWithSymbolState(&verifyArgs, rt.Symbols, "", "")
+	vArgs, err := archive.ParseVerifyArgsWithSymbolState(verifyOpts, rt.Symbols, "", "")
 	if err != nil {
 		return err
 	}

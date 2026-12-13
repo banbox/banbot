@@ -11,7 +11,6 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/backtest"
@@ -57,6 +56,7 @@ type replayRun struct {
 	labelSpec         research.LabelSpec
 	acc               *research.Accumulator
 	barrier           fcore.RoundBarrier
+	k                 roundStep // the round-step kernel shared with Live
 
 	terminalSIDs    map[int32]bool
 	policyPending   *pendingProposal
@@ -194,7 +194,11 @@ func (rt *replayRun) init(ctx context.Context) error {
 	if err := rt.buildEngine(ctx); err != nil {
 		return err
 	}
-	return rt.buildAccounting()
+	if err := rt.buildAccounting(); err != nil {
+		return err
+	}
+	rt.k = roundStep{c: &rt.c, sink: rt.sink, out: rt.out, engine: rt.engine, policy: rt.policy, book: rt.book}
+	return nil
 }
 
 // prepareConfig validates and prepares the Config and resolves the sink.
@@ -772,126 +776,69 @@ func (rt *replayRun) settle(ctx context.Context, rd *round) (err error) {
 }
 
 func (rt *replayRun) settlePolicy(ctx context.Context, now int64) (err error) {
-	if rt.policyPending != nil {
-		if now >= rt.policyPending.spec.ExpireAt {
-			rt.policyPending = nil
-			rt.result.Skipped++
-		} else {
-			rt.policyPending, err = rt.policy.refresh(ctx, rt.c, rt.policyPending, rt.sink, rt.book, rt.quotes, now)
-			if err != nil {
-				return err
-			}
-			ready, readyErr := proposalReady(ctx, rt.sink, rt.policyPending, rt.policy.previous, rt.quotes, now, rt.c.Snapshot.Universe.Tracked, rt.book)
-			if readyErr != nil {
-				return readyErr
-			}
-			if ready {
-				var receipt account.PolicyReceipt
-				if rt.book != nil {
-					receipt, err = rt.book.AcceptProposal(rt.policyPending.proposal, rt.policyPending.version, rt.policyPending.cursor, rt.quotes, now, rt.c.Manifest.Costs.FeeRate, rt.c.Manifest.Costs.SlippageRate)
-				} else {
-					receipt, err = rt.sink.(PolicySink).AcceptProposal(ctx, rt.policyPending.proposal, rt.policyPending.version, rt.policyPending.cursor, copyQuotes(rt.quotes), now)
-				}
-				if receipt.Accepted {
-					if acceptErr := rt.policy.accepted(rt.policyPending); acceptErr != nil {
-						return acceptErr
-					}
-					if rt.policyPending.proposal.Target != nil {
-						rt.result.Executions++
-						rt.result.TargetsAccepted++
-						state := rt.bookState()
-						if source, ok := rt.sink.(StateSource); ok {
-							state, err = source.StrategyState(ctx, now)
-							if err != nil {
-								return err
-							}
-						}
-						if outputErr := emitAllocationAccepted(rt.out, rt.policyPending.proposal.Target, state, now); outputErr != nil {
-							return outputErr
-						}
-					}
-					rt.policyPending = nil
-				}
-				if errors.Is(err, account.ErrPolicyEvidenceChanged) {
-					err = nil
-				}
-				if err != nil {
-					return err
-				}
-				if receipt.SendError != nil {
-					return receipt.SendError
-				}
+	pending := rt.policyPending
+	if pending == nil {
+		return nil
+	}
+	if now >= pending.spec.ExpireAt {
+		rt.policyPending = nil
+		rt.result.Skipped++
+		return nil
+	}
+	rt.policyPending, err = rt.policy.refresh(ctx, rt.c, pending, rt.sink, rt.book, rt.quotes, now)
+	if err != nil {
+		return err
+	}
+	pending = rt.policyPending
+	ready, err := proposalReady(ctx, rt.sink, pending, rt.policy.previous, rt.quotes, now, rt.c.Snapshot.Universe.Tracked, rt.book)
+	if err != nil || !ready {
+		return err
+	}
+	receipt, err := rt.k.acceptProposal(ctx, pending, rt.quotes, now)
+	if receipt.Accepted {
+		if acceptErr := rt.policy.accepted(pending); acceptErr != nil {
+			return acceptErr
+		}
+		if pending.proposal.Target != nil {
+			rt.result.Executions++
+			rt.result.TargetsAccepted++
+			if outputErr := rt.k.proposalAccepted(ctx, pending.proposal.Target, now); outputErr != nil {
+				return outputErr
 			}
 		}
+		rt.policyPending = nil
 	}
-	return nil
+	return receiptError(receipt, err)
 }
 
 func (rt *replayRun) settleTargets(ctx context.Context, now int64) (err error) {
-	if rt.pending != nil {
-		sp := rt.pending.Spec()
-		if now >= sp.ExpireAt {
-			rt.pending = nil
-			rt.result.Skipped++
-		} else if now >= sp.ExecutableAt {
-			ready := true
-			effective, err := rt.pending.EffectiveTargets(rt.executed)
-			if err != nil {
-				return err
-			}
-			targetsToExecute := effective
-			if sp.Mode == fportfolio.Patch {
-				targetsToExecute = rt.pending.Targets()
-			}
-			for sid := range targetsToExecute {
-				settled, err := terminalQuoteExempt(ctx, rt.sink, rt.book, sid, targetsToExecute[sid] == 0)
-				if !settled && err == nil {
-					settled, err = optionQuoteExempt(ctx, rt.sink, sid, targetsToExecute[sid] == 0, now)
-				}
-				if err != nil {
-					return err
-				}
-				if settled {
-					continue
-				}
-				q, ok := rt.quotes[sid]
-				if !ok || q.AtMS < sp.ExecutableAt || q.AvailableAt > now {
-					ready = false
-				}
-			}
-			if ready {
-				if rt.sink != nil {
-					if err = rt.sink.ProcessSnapshot(ctx, rt.pending, copyQuotes(rt.quotes), now); err != nil {
-						return err
-					}
-				}
-				if rt.c.Mode == Weights {
-					if err = rt.book.Execute(rt.pending, rt.quotes, now, rt.c.Manifest.Costs.FeeRate, rt.c.Manifest.Costs.SlippageRate); err != nil {
-						return err
-					}
-				}
-				rt.result.Executions++
-				rt.result.TargetsAccepted++
-				rt.executed, err = fportfolio.NewTargetPortfolio(sp, effective)
-				if err != nil {
-					return err
-				}
-				if rt.out != nil {
-					state := rt.bookState()
-					if source, ok := rt.sink.(StateSource); ok {
-						state, err = source.StrategyState(ctx, now)
-						if err != nil {
-							return err
-						}
-					}
-					if err = emitTargetAccepted(rt.out, rt.pending, state, now); err != nil {
-						return err
-					}
-				}
-				rt.pending = nil
-			}
-		}
+	if rt.pending == nil {
+		return nil
 	}
+	sp := rt.pending.Spec()
+	if now >= sp.ExpireAt {
+		rt.pending = nil
+		rt.result.Skipped++
+		return nil
+	}
+	if now < sp.ExecutableAt {
+		return nil
+	}
+	effective, ready, err := rt.k.targetsReady(ctx, rt.pending, rt.executed, rt.quotes, now)
+	if err != nil || !ready {
+		return err
+	}
+	executed, err := rt.k.commitTargets(ctx, rt.pending, effective, rt.quotes, now)
+	if err != nil {
+		return err
+	}
+	rt.result.Executions++
+	rt.result.TargetsAccepted++
+	rt.executed = executed
+	if err = rt.k.targetAccepted(ctx, rt.pending, now); err != nil {
+		return err
+	}
+	rt.pending = nil
 	return nil
 }
 
@@ -1241,33 +1188,11 @@ func (rt *replayRun) monitorIncomplete(ctx context.Context, rd *round, spec fcor
 			recordIncompleteStreams(&rt.result, rt.incompleteIndexes, incomplete.Status, grid)
 		}
 		if rt.policy != nil {
-			evidence, evidenceErr := policyEvidence(ctx, rt.sink, rt.book, now)
-			if evidenceErr != nil {
-				return evidenceErr
-			}
-			rt.sequence = max(rt.sequence+1, evidence.PlanSequence+1)
-			nav := rt.c.InitialNAV
-			if rt.book != nil {
-				nav = rt.bookState().NAV
-			}
-			if source, ok := rt.sink.(BudgetSource); ok {
-				nav, evidenceErr = source.StrategyNAV(ctx, now)
-				if evidenceErr != nil {
-					return evidenceErr
-				}
-			}
-			monitor, monitorErr := policyMonitoringFrame(rt.plan.Hash(), grid, now, evidence)
+			candidate, _, next, monitorErr := rt.k.monitor(ctx, spec.Universe, grid, now, now+rt.c.ExpiryMS, rt.sequence, rt.quotes)
 			if monitorErr != nil {
 				return monitorErr
 			}
-			sp := rt.engine.portfolioSpec(monitor, spec.Universe, rt.sequence, nav, now+rt.c.LatencyMS, now+rt.c.ExpiryMS)
-			candidate, candidateErr := rt.policy.propose(ctx, rt.c, monitor, spec.Universe, nil, sp, grid, evidence, rt.quotes, true)
-			if candidateErr != nil {
-				return candidateErr
-			}
-			if err := emitAllocationDecision(rt.out, monitor, candidate.proposal.Target, append(candidate.proposal.Reasons, fportfolio.Diagnostic{Code: "policy-monitor-incomplete", Detail: "only expiry and hard exits checked; no ordinary ranking step"})); err != nil {
-				return err
-			}
+			rt.sequence = next
 			if !candidate.noop {
 				rt.policyPending = candidate
 			}
@@ -1308,11 +1233,10 @@ func (rt *replayRun) decide(ctx context.Context, rd *round) error {
 // decision is the outcome of buildDecision: the combined frame, the portfolio
 // of the plan builder (nil when it produced none), diagnostics, evidence and NAV.
 type decision struct {
-	frame    fcore.Frame
-	p        *fportfolio.TargetPortfolio
-	diags    []fportfolio.Diagnostic
-	evidence fportfolio.PortfolioEvidence
-	nav      float64
+	frame fcore.Frame
+	p     *fportfolio.TargetPortfolio
+	diags []fportfolio.Diagnostic
+	plan  roundPlan
 }
 
 // buildDecision samples exposure, combines columns and builds the portfolio
@@ -1342,23 +1266,16 @@ func (rt *replayRun) buildDecision(ctx context.Context, rd *round, frame fcore.F
 			return dec, err
 		}
 	}
-	var evidence fportfolio.PortfolioEvidence
-	if rt.policy != nil {
-		evidence, err = policyEvidence(ctx, rt.sink, rt.book, now)
-		if err != nil {
-			return dec, err
-		}
-		rt.sequence = max(rt.sequence, evidence.PlanSequence+1)
-	}
-	p, pdiag, err := rt.engine.buildPortfolio(frame, spec.Universe, rt.sequence, nav, now+rt.c.LatencyMS, now+rt.c.ExpiryMS)
+	pl, err := rt.k.plan(ctx, frame, spec.Universe, rt.sequence, nav, now, now+rt.c.ExpiryMS)
 	if err != nil {
 		return dec, err
 	}
-	diags = append(diags, pdiag...)
+	rt.sequence = pl.sequence
+	p := pl.ideal
+	diags = append(diags, pl.diags...)
 	if rt.rolling != nil && rt.policy == nil {
 		var rdiag []fportfolio.Diagnostic
-		pSpec := rt.engine.portfolioSpec(frame, spec.Universe, rt.sequence, nav, now+rt.c.LatencyMS, now+rt.c.ExpiryMS)
-		p, rdiag, err = ensureRollingGracefulExit(p, rt.executed, rt.book, spec.Universe, pSpec)
+		p, rdiag, err = ensureRollingGracefulExit(p, rt.executed, rt.book, spec.Universe, rt.k.spec(frame, spec.Universe, pl))
 		if err != nil {
 			return dec, err
 		}
@@ -1370,22 +1287,21 @@ func (rt *replayRun) buildDecision(ctx context.Context, rd *round, frame fcore.F
 	if pitDiag != nil {
 		diags = append(diags, *pitDiag)
 	}
-	dec = decision{frame: frame, p: p, diags: diags, evidence: evidence, nav: nav}
+	dec = decision{frame: frame, p: p, diags: diags, plan: pl}
 	return dec, nil
 }
 
 // recordDecision emits the decision, stores the new pending target or policy
 // proposal and returns the weights label evaluation should attribute (policy).
 func (rt *replayRun) recordDecision(ctx context.Context, rd *round, dec decision) (policyWeights map[int32]float64, err error) {
-	now, grid, spec := rd.now, rd.grid, rd.spec
-	frame, p, diags, evidence, nav := dec.frame, dec.p, dec.diags, dec.evidence, dec.nav
+	grid, spec := rd.grid, rd.spec
+	frame, p, diags, pl := dec.frame, dec.p, dec.diags, dec.plan
 	rt.result.Decisions++
 	if rt.book != nil {
 		rt.result.UniverseDecisions++
 	}
 	if rt.policy != nil {
-		portfolioSpec := rt.engine.portfolioSpec(frame, spec.Universe, rt.sequence, nav, now+rt.c.LatencyMS, now+rt.c.ExpiryMS)
-		proposal, proposalErr := rt.policy.propose(ctx, rt.c, frame, spec.Universe, p, portfolioSpec, grid, evidence, rt.quotes, false)
+		proposal, proposalErr := rt.policy.propose(ctx, rt.c, frame, spec.Universe, p, rt.k.spec(frame, spec.Universe, pl), grid, pl.evidence, rt.quotes, false)
 		if proposalErr != nil {
 			return nil, proposalErr
 		}

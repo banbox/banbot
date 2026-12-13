@@ -3,7 +3,6 @@ package archive
 import (
 	"testing"
 
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
@@ -14,7 +13,7 @@ func TestParseVerifyArgsUsesProvidedSymbolState(t *testing.T) {
 	if err := state.CacheChecked(&orm.Instrument{ID: 17, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BOUND/USDT", Base: "BOUND", Quote: "USDT"}); err != nil {
 		t.Fatal(err)
 	}
-	args, err := ParseVerifyArgsWithSymbolState(&config.CmdArgs{Pairs: []string{"BOUND/USDT"}}, state, "runtime", "spot")
+	args, err := ParseVerifyArgsWithSymbolState(VerifyOptions{Pairs: []string{"BOUND/USDT"}}, state, "runtime", "spot")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -32,7 +32,7 @@ type Spec struct {
 	cfg                  *Config
 	effective            map[string]any
 	origins              map[string]FieldOrigin
-	args                 CmdArgs
+	args                 LoadOptions
 	dataDir, strategyDir string
 	location             *time.Location
 	runtime              bool // cfg went through Config.NormalizeRuntime
@@ -521,7 +521,7 @@ func (r *Raw) Spec() (*Spec, *errs.Error) {
 
 // LoadSpec loads, merges, validates and freezes the configuration named by args: the read-only entry boundary
 // for every engine. ConfigData is parsed in memory without a temporary file.
-func LoadSpec(args *CmdArgs, showLog bool) (*Spec, *errs.Error) {
+func LoadSpec(args *LoadOptions, showLog bool) (*Spec, *errs.Error) {
 	raw, err := LoadRaw(args, showLog)
 	if err != nil {
 		return nil, err
@@ -565,7 +565,7 @@ func ParseSpecFiles(paths []string, showLog bool) (*Spec, *errs.Error) {
 }
 
 // LoadRuntimeSpec loads the configuration of a process rooted at args.DataDir and normalizes it for a Runtime.
-func LoadRuntimeSpec(args *CmdArgs) (*Spec, *errs.Error) {
+func LoadRuntimeSpec(args *LoadOptions) (*Spec, *errs.Error) {
 	if args == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "command arguments are required")
 	}
@@ -680,7 +680,7 @@ func ParseStored(data []byte, path string) (*Spec, []string, *errs.Error) {
 }
 
 // LoadStored loads the configuration files a stored task or report kept, leniently (see Raw.SpecLenient).
-func LoadStored(args *CmdArgs) (*Spec, []string, *errs.Error) {
+func LoadStored(args *LoadOptions) (*Spec, []string, *errs.Error) {
 	raw, err := loadRaw(args, false, true)
 	if err != nil {
 		return nil, nil, err

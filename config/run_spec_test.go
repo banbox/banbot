@@ -13,7 +13,7 @@ import (
 )
 
 func TestWP12APIServerConfigAndRedaction(t *testing.T) {
-	spec, err := LoadSpec(&CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: `
+	spec, err := LoadSpec(&LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: `
 time_start: '20240101'
 time_end: '20240201'
 accounts:
@@ -55,7 +55,7 @@ api_server:
 }
 
 func TestRunSpecDisplayTimezoneAndCLIRange(t *testing.T) {
-	args := &CmdArgs{
+	args := &LoadOptions{
 		NoDefault:  true,
 		DataDir:    t.TempDir(),
 		ConfigData: "display_timezone: Asia/Tokyo\ntime_start: '20260308'\ntime_end: '20260309'\n",
@@ -88,7 +88,7 @@ func TestRunSpecDisplayTimezoneAndCLIRange(t *testing.T) {
 	if yamlErr != nil {
 		t.Fatal(yamlErr)
 	}
-	reloaded, err := LoadSpec(&CmdArgs{NoDefault: true, ConfigData: string(raw)}, false)
+	reloaded, err := LoadSpec(&LoadOptions{NoDefault: true, ConfigData: string(raw)}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestRunSpecDisplayTimezoneAndCLIRange(t *testing.T) {
 func TestRunSpecOriginsPathsAndWholePolicyReplacement(t *testing.T) {
 	base := migrationFixture(t, "base.yml", "config_version: 2\ntime_start: '20240101'\ntime_end: '20240201'\nexecution: {store: 'base/store', margin_rate: '0.1'}\nrun_policy: [{name: Old, custom: {flag: false}}]\n")
 	overlay := migrationFixture(t, "overlay.yml", "config_version: 2\nexecution: {sender_lease_dir: 'leases'}\nrun_policy: [{name: CS, engine: factor, factor: {archive: 'data/chunk.gob'}}]\n")
-	args := &CmdArgs{NoDefault: true, DataDir: t.TempDir(), Configs: ArrString{base, overlay}}
+	args := &LoadOptions{NoDefault: true, DataDir: t.TempDir(), Configs: ArrString{base, overlay}}
 	spec, err := LoadSpec(args, false)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestRunSpecOriginsPathsAndWholePolicyReplacement(t *testing.T) {
 }
 
 func TestRunSpecCopiesExportsAndExplicitCLI(t *testing.T) {
-	args := &CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: "time_start: '20240101'\ntime_end: '20240201'\nstake_amount: 100\npairs: [BTC]\nbt_strict: true\nmarkets: {crypto: {venue: binance, type: linear}}\naccounts: {default: {venue: binance, prod: {api_key: secret-key, api_secret: secret-value}}}\nrun_policy: [{name: Demo, custom: {flag: false, values: []}}]\n", ExplicitFlags: map[string]bool{"stake-amount": true, "pairs": true, "bt-strict": true}}
+	args := &LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: "time_start: '20240101'\ntime_end: '20240201'\nstake_amount: 100\npairs: [BTC]\nbt_strict: true\nmarkets: {crypto: {venue: binance, type: linear}}\naccounts: {default: {venue: binance, prod: {api_key: secret-key, api_secret: secret-value}}}\nrun_policy: [{name: Demo, custom: {flag: false, values: []}}]\n", ExplicitFlags: map[string]bool{"stake-amount": true, "pairs": true, "bt-strict": true}}
 	oldDir := DataDir
 	spec, err := LoadSpec(args, false)
 	if err != nil {
@@ -189,7 +189,7 @@ func TestRunSpecCopiesExportsAndExplicitCLI(t *testing.T) {
 
 func TestRunSpecDataDirInlinePathsAndArchiveOnlyResearch(t *testing.T) {
 	dir := t.TempDir()
-	args := &CmdArgs{NoDefault: true, DataDir: dir, ConfigData: "config_version: 2\nrun_policy: [{name: Custom, engine: factor, factor: {archive: '@/archive.gob'}}]\nexecution: {store: ':memory:'}\n"}
+	args := &LoadOptions{NoDefault: true, DataDir: dir, ConfigData: "config_version: 2\nrun_policy: [{name: Custom, engine: factor, factor: {archive: '@/archive.gob'}}]\nexecution: {store: ':memory:'}\n"}
 	spec, err := LoadSpec(args, false)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestRunSpecDataDirInlinePathsAndArchiveOnlyResearch(t *testing.T) {
 func TestRunSpecCLIAndInlineValidationHappensBeforeMigration(t *testing.T) {
 	for _, inline := range []string{"run_policy: [{name: CS, engine: factor}, {name: Other, engine: factor}]\n", ""} {
 		path := migrationFixture(t, "config.yml", "time_start: '20240101'\nrun_policy: [{name: Demo}]\n")
-		args := &CmdArgs{NoDefault: true, DataDir: t.TempDir(), Configs: ArrString{path}, ConfigData: inline, TimeStart: "not-a-time"}
+		args := &LoadOptions{NoDefault: true, DataDir: t.TempDir(), Configs: ArrString{path}, ConfigData: inline, TimeStart: "not-a-time"}
 		if _, err := LoadSpec(args, false); err == nil {
 			t.Fatal("invalid final chain accepted")
 		}
@@ -275,14 +275,14 @@ func TestRunSpecRejectsStandaloneRunnerConfigBeforeMergingDefaults(t *testing.T)
 	}
 	for _, item := range []struct {
 		name string
-		args CmdArgs
+		args LoadOptions
 		want string
 	}{
-		{"file", CmdArgs{DataDir: dir, Configs: ArrString{path}}, "configuration must use YAML"},
-		{"inline", CmdArgs{DataDir: dir, ConfigData: string(legacy)}, "is not a configuration key at the root"},
-		{"minimal-inline", CmdArgs{DataDir: dir, ConfigData: `{"Definition":"momentum-vol","Mode":"weights"}`}, "is not a configuration key at the root"},
-		{"lowercase-inline", CmdArgs{DataDir: dir, ConfigData: `{"chunks":[],"snapshot":{}}`}, "is not a configuration key at the root"},
-		{"yaml-runner-inline", CmdArgs{DataDir: dir, ConfigData: "mOdE: weights\n"}, "is not a configuration key at the root"},
+		{"file", LoadOptions{DataDir: dir, Configs: ArrString{path}}, "configuration must use YAML"},
+		{"inline", LoadOptions{DataDir: dir, ConfigData: string(legacy)}, "is not a configuration key at the root"},
+		{"minimal-inline", LoadOptions{DataDir: dir, ConfigData: `{"Definition":"momentum-vol","Mode":"weights"}`}, "is not a configuration key at the root"},
+		{"lowercase-inline", LoadOptions{DataDir: dir, ConfigData: `{"chunks":[],"snapshot":{}}`}, "is not a configuration key at the root"},
+		{"yaml-runner-inline", LoadOptions{DataDir: dir, ConfigData: "mOdE: weights\n"}, "is not a configuration key at the root"},
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			if _, err := LoadSpec(&item.args, false); err == nil || !strings.Contains(err.Error(), item.want) {

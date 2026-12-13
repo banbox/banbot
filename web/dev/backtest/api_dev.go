@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Handlers) loadBacktestRunSpec(paths []string) (*config.Spec, *config.Config, []byte, error) {
-	spec, err := config.LoadSpec(&config.CmdArgs{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{Configs: paths, NoDefault: true, DataDir: s.DataDir()}, false)
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -4,6 +4,8 @@ Strategy applications use `entry` to build their CLI. See the [command guide](..
 
 ## Entry points and registration
 
+These functions live in package `github.com/banbox/banbot/cli` (commands are defined in `cli/<group>`; `entry` is the composition root they call).
+
 | API | Purpose |
 | --- | --- |
 | `RunCmd()` | Process entry: arguments, signals, and error exit handling |
@@ -18,7 +20,7 @@ Strategy applications use `entry` to build their CLI. See the [command guide](..
 
 `ExecuteContext` accepts canonical double-dash long options and normalizes legacy single-dash long options. No subcommand starts development Web; passing only ordinary options may also select implicit Web. Integrations should specify a subcommand, such as `[]string{"backtest", "--datadir", dataDir}`, and check the returned error. Unhandled parameter-constraint errors (`*config.BadParamError`) are converted into the returned error; other panics propagate unchanged. `RunCmd` writes errors to stderr as `Error: <msg>` and exits with code 1.
 
-`RunBackTest`, `RunTrade` / `RunTradeWith(args, startup live.ShellStartupFunc)`, `RunHub`, `RunDownData`, `RunSeriesDown` and similar functions take `*config.CmdArgs` (`type FuncEntry = func(args *config.CmdArgs) *errs.Error`) and let a host run the matching task directly.
+`RunBackTest(RunOptions)`, `RunTrade` / `RunTradeWith(RunOptions, startup live.ShellStartupFunc)`, `RunHub(Process, socket)`, `RunDownData(Process)`, `RunSeriesDown(Process, names)` and similar functions take a typed `entry.Process` (`config.LoadOptions` + `config.LogOptions` + process switches) plus their own options or request struct, and let a host run the matching task directly. `config.CmdArgs` no longer exists.
 
 ## Unified strategy dispatch
 

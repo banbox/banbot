@@ -308,7 +308,7 @@ func TestDesensitizedDumpCarriesNoCredential(t *testing.T) {
 }
 
 func TestEffectiveYAMLRedactsCredentials(t *testing.T) {
-	spec, err := LoadSpec(&CmdArgs{NoDefault: true, DataDir: t.TempDir(),
+	spec, err := LoadSpec(&LoadOptions{NoDefault: true, DataDir: t.TempDir(),
 		ConfigData: "time_start: '20240101'\ntime_end: '20240201'\n" + credentialSecretYAML}, false)
 	if err != nil {
 		t.Fatal(err)

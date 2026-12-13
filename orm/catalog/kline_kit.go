@@ -95,10 +95,10 @@ func LoadIntegrationSymbols() *errs.Error {
 // initApp opens the configured (or hermetic) database as the integration storage and builds the integration
 // exchange from the same configuration.
 func InitApp() *errs.Error {
-	var args config.CmdArgs
+	var args config.LoadOptions
 	dataDir := config.GetDataDirSafe()
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
-		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+		args = config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: text}
 		dataDir = dir
 	}
 	snapshot, err := config.LoadRuntimeSpec(&args)
@@ -106,7 +106,7 @@ func InitApp() *errs.Error {
 		return err
 	}
 	cfg := snapshot.View()
-	args.SetLog(true)
+	config.LogOptions{}.Install(true)
 	ormStorage.IntegrationCfg = cfg
 	err = ormStorage.SetupTestExchange()
 	if err != nil {

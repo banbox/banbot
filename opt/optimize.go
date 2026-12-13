@@ -35,7 +35,7 @@ type optSettings struct {
 	seed      int64             // seed of the samplers
 }
 
-func newOptSettings(args *config.CmdArgs) (optSettings, *errs.Error) {
+func newOptSettings(args *Options) (optSettings, *errs.Error) {
 	workbench, err := ParseWorkbenchSpec(args.WorkbenchSpec)
 	if err != nil {
 		return optSettings{}, err
@@ -46,7 +46,7 @@ func newOptSettings(args *config.CmdArgs) (optSettings, *errs.Error) {
 // optRun is one optimize run: its settings and the trial slots every policy group shares. Trials of all groups are
 // evaluated by goroutines that take one slot each, so at most Parallel back-tests run at the same time.
 type optRun struct {
-	args     *config.CmdArgs
+	args     *Options
 	set      optSettings
 	snapshot *config.Spec
 	runner   *TrialRunner
@@ -55,12 +55,12 @@ type optRun struct {
 	eval func(snapshot *config.Spec, policies []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error)
 }
 
-func newOptRun(args *config.CmdArgs, set optSettings, snapshot *config.Spec, runner *TrialRunner) *optRun {
+func newOptRun(args *Options, set optSettings, snapshot *config.Spec, runner *TrialRunner) *optRun {
 	return &optRun{args: args, set: set, snapshot: snapshot, runner: runner, slots: make(chan struct{}, runner.Parallel())}
 }
 
-func RunOptimize(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
-	if args.OutPath == "" {
+func RunOptimize(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error {
+	if args.Out == "" {
 		log.Warn("-out is required")
 		return nil
 	}
@@ -79,7 +79,7 @@ func RunOptimize(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunne
 	return nil
 }
 
-func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Spec, runner *TrialRunner, minScore float64) (string, *errs.Error) {
+func runOptimize(args *Options, set optSettings, snapshot *config.Spec, runner *TrialRunner, minScore float64) (string, *errs.Error) {
 	var err *errs.Error
 	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || runner == nil {
 		return "", errs.NewMsg(errs.CodeParamInvalid, "optimization requires a runtime snapshot and trial runner")
@@ -99,8 +99,8 @@ func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Spec, r
 	groups := clonePolicies(cfg.TimeSeriesPolicies())
 	inFlight := min(max(args.Concur, 1), len(groups))
 	if inFlight <= 1 {
-		logOuts = append(logOuts, args.OutPath)
-		tl, err_ := createOptLog(args.OutPath)
+		logOuts = append(logOuts, args.Out)
+		tl, err_ := createOptLog(args.Out)
 		if err_ != nil {
 			return "", errs.New(errs.CodeIOWriteFail, err_)
 		}
@@ -114,14 +114,14 @@ func runOptimize(args *config.CmdArgs, set optSettings, snapshot *config.Spec, r
 			}
 		}
 		tl.Close()
-		sortOptLogs(args.OutPath)
+		sortOptLogs(args.Out)
 		if len(groups) == 1 {
-			sourceHints = map[string]*config.RunPolicyConfig{args.OutPath: groups[0]}
+			sourceHints = map[string]*config.RunPolicyConfig{args.Out: groups[0]}
 		}
 	} else {
 		// The policy groups run at the same time, each with its own log; their trials share the run's slots.
-		log.Warn("running optimize", zap.Int("num", len(groups)), zap.Int("rounds", args.OptRounds))
-		logOuts = optimizeLogPaths(args.OutPath, len(groups))
+		log.Warn("running optimize", zap.Int("num", len(groups)), zap.Int("rounds", args.Rounds))
+		logOuts = optimizeLogPaths(args.Out, len(groups))
 		sourceHints = mapLogSources(logOuts, groups)
 		err = colls.ParallelRun(groups, inFlight, func(i int, pol *config.RunPolicyConfig) *errs.Error {
 			tl, err_ := createOptLog(logOuts[i])
@@ -251,7 +251,7 @@ func (o *optRun) optAndPrint(pol *config.RunPolicyConfig, allPairs []string, fil
 	args := o.args
 	file.batch++
 	file.source = policySourceKey(pol)
-	file.WriteString(fmt.Sprintf("# run hyper optimize: %v, rounds: %v\n", args.Sampler, args.OptRounds))
+	file.WriteString(fmt.Sprintf("# run hyper optimize: %v, rounds: %v\n", args.Sampler, args.Rounds))
 	timeRange := o.snapshot.View().TimeRange
 	location := o.snapshot.Location()
 	startDt := btime.MSToTime(timeRange.StartMS).In(location).Format(core.DefaultDateFmt)
@@ -426,7 +426,7 @@ tell the results in the order they were asked, so a run is deterministic for a g
 调用此方法前传入当前策略与其运行时快照
 */
 func (o *optRun) optForPol(pol *config.RunPolicyConfig, snapshot *config.Spec, flog *optLog) (int, *errs.Error) {
-	method, picker, rounds := o.args.Sampler, o.args.Picker, o.args.OptRounds
+	method, picker, rounds := o.args.Sampler, o.args.Picker, o.args.Rounds
 	title := pol.Key()
 	// 重置PairParams，避免影响传入参数
 	pol.PairParams = make(map[string]map[string]float64)
