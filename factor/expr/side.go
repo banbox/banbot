@@ -7,6 +7,7 @@ import (
 
 	fcore "github.com/banbox/banbot/factor/core"
 	ormFin "github.com/banbox/banbot/orm/fin"
+	"github.com/banbox/banbot/pkg/exprlang"
 )
 
 // Fundamentals, group membership and staleness in the expression language.
@@ -56,7 +57,7 @@ func finReference(parts []string) (finLeaf, bool, string) {
 	return finLeaf{}, true, "expected " + parts[0] + ".field or " + parts[0] + ".view.field"
 }
 
-func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string, maxAge int64) (*fcore.Node, error) {
+func (c *compiler) finNode(path string, e *exprlang.Node, leaf finLeaf, view string, maxAge int64) (*fcore.Node, error) {
 	if c.tfOverride != "" {
 		return nil, c.error(path, e, "fundamentals are sampled on the decision grid and cannot be used inside mtf.asof")
 	}
@@ -71,10 +72,10 @@ func (c *compiler) finNode(path string, e *expression, leaf finLeaf, view string
 }
 
 // finArgument resolves the fundamentals leaf a fin.* function is applied to.
-func (c *compiler) finArgument(path string, e *expression) (finLeaf, error) {
-	if e != nil && e.kind == 'r' {
-		if _, shadowed := c.spec.Bindings[strings.Split(e.text, ".")[0]]; !shadowed {
-			leaf, isFin, problem := finReference(strings.Split(e.text, "."))
+func (c *compiler) finArgument(path string, e *exprlang.Node) (finLeaf, error) {
+	if e != nil && e.Kind == exprlang.Ref {
+		if _, shadowed := c.spec.Bindings[strings.Split(e.Name, ".")[0]]; !shadowed {
+			leaf, isFin, problem := finReference(strings.Split(e.Name, "."))
 			if isFin && problem == "" {
 				return leaf, nil
 			}
@@ -83,22 +84,22 @@ func (c *compiler) finArgument(path string, e *expression) (finLeaf, error) {
 			}
 		}
 	}
-	if e != nil && e.kind == 'c' && e.text == "fin.field" && (len(e.args) == 2) && e.args[0].kind == 's' && e.args[1].kind == 's' {
-		statement, period, ok := ormFin.ParseFinSource(strings.TrimSpace(e.args[0].text))
+	if e != nil && e.Kind == exprlang.Call && e.Name == "fin.field" && (len(e.Args) == 2) && e.Args[0].Kind == exprlang.Str && e.Args[1].Kind == exprlang.Str {
+		statement, period, ok := ormFin.ParseFinSource(strings.TrimSpace(e.Args[0].Name))
 		if !ok {
-			return finLeaf{}, c.error(path, e.args[0], "unknown fundamentals view %q", e.args[0].text)
+			return finLeaf{}, c.error(path, e.Args[0], "unknown fundamentals view %q", e.Args[0].Name)
 		}
-		if e.args[1].text == "" {
-			return finLeaf{}, c.error(path, e.args[1], "field name must not be empty")
+		if e.Args[1].Name == "" {
+			return finLeaf{}, c.error(path, e.Args[1], "field name must not be empty")
 		}
-		return finLeaf{statement: statement, period: period, field: e.args[1].text}, nil
+		return finLeaf{statement: statement, period: period, field: e.Args[1].Name}, nil
 	}
 	return finLeaf{}, c.error(path, e, "expected a fundamentals leaf such as fin_income.net_income or fin.field(\"fin_income.ttm\", \"name\")")
 }
 
 // duration reads a staleness limit: a string with a unit or a number of milliseconds.
-func (c *compiler) duration(path string, e *expression) (int64, error) {
-	if e.kind != 's' {
+func (c *compiler) duration(path string, e *exprlang.Node) (int64, error) {
+	if e.Kind != exprlang.Str {
 		v, err := c.number(path, e)
 		if err != nil {
 			return 0, err
@@ -108,7 +109,7 @@ func (c *compiler) duration(path string, e *expression) (int64, error) {
 		}
 		return int64(v), nil
 	}
-	text := strings.TrimSpace(e.text)
+	text := strings.TrimSpace(e.Name)
 	units := []struct {
 		suffix string
 		ms     int64
@@ -123,26 +124,25 @@ func (c *compiler) duration(path string, e *expression) (int64, error) {
 		}
 		return count * unit.ms, nil
 	}
-	return 0, c.error(path, e, "invalid duration %q: want a positive integer with unit ms, s, m, h, d or w", e.text)
+	return 0, c.error(path, e, "invalid duration %q: want a positive integer with unit ms, s, m, h, d or w", e.Name)
 }
 
-func (c *compiler) stringArg(path string, e *expression, what string) (string, error) {
-	if e.kind != 's' || strings.TrimSpace(e.text) == "" {
+func (c *compiler) stringArg(path string, e *exprlang.Node, what string) (string, error) {
+	if e.Kind != exprlang.Str || strings.TrimSpace(e.Name) == "" {
 		return "", c.error(path, e, "%s must be a non-empty string literal", what)
 	}
-	return strings.TrimSpace(e.text), nil
+	return strings.TrimSpace(e.Name), nil
 }
 
 // staleFlag builds the staleness flag of a binding.
-func (c *compiler) staleFlag(path string, e *expression) (*fcore.Node, error) {
+func (c *compiler) staleFlag(path string, e *exprlang.Node) (*fcore.Node, error) {
 	alias := ""
-	switch e.kind {
-	case 'r', 's':
-		alias = e.text
+	if e.Kind == exprlang.Ref && !e.Quoted || e.Kind == exprlang.Str {
+		alias = e.Name
 	}
 	b, ok := c.spec.Bindings[alias]
 	if !ok {
-		return nil, c.error(path, e, "expected a binding alias, got %q", e.text)
+		return nil, c.error(path, e, "expected a binding alias, got %q", e.Name)
 	}
 	if c.tfOverride != "" {
 		return nil, c.error(path, e, "staleness is sampled on the decision grid and cannot be used inside mtf.asof")
@@ -153,25 +153,25 @@ func (c *compiler) staleFlag(path string, e *expression) (*fcore.Node, error) {
 	return fcore.StaleFlag(b.Source, b.TimeFrame, c.currentTF(), 0), nil
 }
 
-func (c *compiler) sideCall(path string, e *expression) (*fcore.Node, bool, error) {
-	switch e.text {
+func (c *compiler) sideCall(path string, e *exprlang.Node) (*fcore.Node, bool, error) {
+	switch e.Name {
 	case "fin.prev", "fin.yoy", "fin.growth", "fin.yoy_growth", "fin.asof":
-		if len(e.args) != 1 && len(e.args) != 2 {
-			return nil, true, c.error(path, e, "%s expects a fundamentals leaf and an optional staleness limit, got %d arguments", e.text, len(e.args))
+		if len(e.Args) != 1 && len(e.Args) != 2 {
+			return nil, true, c.error(path, e, "%s expects a fundamentals leaf and an optional staleness limit, got %d arguments", e.Name, len(e.Args))
 		}
-		leaf, err := c.finArgument(path, e.args[0])
+		leaf, err := c.finArgument(path, e.Args[0])
 		if err != nil {
 			return nil, true, err
 		}
 		var maxAge int64
-		if len(e.args) == 2 {
-			if maxAge, err = c.duration(path, e.args[1]); err != nil {
+		if len(e.Args) == 2 {
+			if maxAge, err = c.duration(path, e.Args[1]); err != nil {
 				return nil, true, err
 			}
-		} else if e.text == "fin.asof" {
+		} else if e.Name == "fin.asof" {
 			return nil, true, c.error(path, e, "fin.asof expects a staleness limit such as \"120d\"")
 		}
-		view := strings.TrimPrefix(e.text, "fin.")
+		view := strings.TrimPrefix(e.Name, "fin.")
 		if view == "asof" {
 			view = ""
 		}
@@ -179,18 +179,18 @@ func (c *compiler) sideCall(path string, e *expression) (*fcore.Node, bool, erro
 		return n, true, err
 
 	case "fin.field":
-		if len(e.args) != 2 && len(e.args) != 3 {
+		if len(e.Args) != 2 && len(e.Args) != 3 {
 			return nil, true, c.error(path, e, "fin.field expects (view, field) and an optional staleness limit")
 		}
 		head := *e
-		head.args = e.args[:2]
+		head.Args = e.Args[:2]
 		leaf, err := c.finArgument(path, &head)
 		if err != nil {
 			return nil, true, err
 		}
 		var maxAge int64
-		if len(e.args) == 3 {
-			if maxAge, err = c.duration(path, e.args[2]); err != nil {
+		if len(e.Args) == 3 {
+			if maxAge, err = c.duration(path, e.Args[2]); err != nil {
 				return nil, true, err
 			}
 		}
@@ -198,17 +198,17 @@ func (c *compiler) sideCall(path string, e *expression) (*fcore.Node, bool, erro
 		return n, true, err
 
 	case "member", "in_index", "has_flag":
-		if len(e.args) != 1 {
-			return nil, true, c.error(path, e, "%s expects 1 string argument, got %d", e.text, len(e.args))
+		if len(e.Args) != 1 {
+			return nil, true, c.error(path, e, "%s expects 1 string argument, got %d", e.Name, len(e.Args))
 		}
-		name, err := c.stringArg(path, e.args[0], e.text+" argument")
+		name, err := c.stringArg(path, e.Args[0], e.Name+" argument")
 		if err != nil {
 			return nil, true, err
 		}
 		if c.tfOverride != "" {
 			return nil, true, c.error(path, e, "membership is sampled on the decision grid and cannot be used inside mtf.asof")
 		}
-		switch e.text {
+		switch e.Name {
 		case "in_index":
 			return fcore.IndexMember(name, c.currentTF()), true, nil
 		case "has_flag":
@@ -217,58 +217,58 @@ func (c *compiler) sideCall(path string, e *expression) (*fcore.Node, bool, erro
 		return fcore.Member(name, c.currentTF()), true, nil
 
 	case "stale":
-		if len(e.args) != 1 {
+		if len(e.Args) != 1 {
 			return nil, true, c.error(path, e, "stale expects a binding alias")
 		}
-		n, err := c.staleFlag(path, e.args[0])
+		n, err := c.staleFlag(path, e.Args[0])
 		return n, true, err
 
 	case "fresh":
-		if len(e.args) != 2 {
-			return nil, true, c.error(path, e, "fresh expects (x, alias), got %d arguments", len(e.args))
+		if len(e.Args) != 2 {
+			return nil, true, c.error(path, e, "fresh expects (x, alias), got %d arguments", len(e.Args))
 		}
-		x, err := c.lower(path, e.args[0])
+		x, err := c.lower(path, e.Args[0])
 		if err != nil {
 			return nil, true, err
 		}
-		flag, err := c.staleFlag(path, e.args[1])
+		flag, err := c.staleFlag(path, e.Args[1])
 		if err != nil {
 			return nil, true, err
 		}
 		return fcore.Fresh(x, flag), true, nil
 
 	case "group.demean", "group.zscore", "group.rank", "group.pct_rank":
-		ranked := e.text == "group.rank" || e.text == "group.pct_rank"
-		if len(e.args) != 2 {
+		ranked := e.Name == "group.rank" || e.Name == "group.pct_rank"
+		if len(e.Args) != 2 {
 			if ranked {
-				return nil, true, c.error(path, e, "%s expects (x, sector) or (x, sector(\"scheme\"))", e.text)
+				return nil, true, c.error(path, e, "%s expects (x, sector) or (x, sector(\"scheme\"))", e.Name)
 			}
 			return nil, false, nil
 		}
-		arg := e.args[1]
-		scheme, builtIn := "", (arg.kind == 'r' || arg.kind == 's') && arg.text == "sector"
-		if arg.kind == 'c' && arg.text == "sector" {
-			if len(arg.args) != 1 {
+		arg := e.Args[1]
+		scheme, builtIn := "", (arg.Kind == exprlang.Ref || arg.Kind == exprlang.Str) && arg.Name == "sector"
+		if arg.Kind == exprlang.Call && arg.Name == "sector" {
+			if len(arg.Args) != 1 {
 				return nil, true, c.error(path, arg, "sector expects one classification scheme name")
 			}
 			var err error
-			if scheme, err = c.stringArg(path, arg.args[0], "sector scheme"); err != nil {
+			if scheme, err = c.stringArg(path, arg.Args[0], "sector scheme"); err != nil {
 				return nil, true, err
 			}
 		} else if !ranked || !builtIn {
 			if ranked {
-				return nil, true, c.error(path, arg, "%s expects sector or sector(\"scheme\") as its group", e.text)
+				return nil, true, c.error(path, arg, "%s expects sector or sector(\"scheme\") as its group", e.Name)
 			}
 			return nil, false, nil // built-in sector forms are lowered by sectorOrQuantileCall
 		}
 		if c.tfOverride != "" && scheme != "" {
 			return nil, true, c.error(path, e, "membership sectors are sampled on the decision grid and cannot be used inside mtf.asof")
 		}
-		x, err := c.lower(path, e.args[0])
+		x, err := c.lower(path, e.Args[0])
 		if err != nil {
 			return nil, true, err
 		}
-		switch e.text {
+		switch e.Name {
 		case "group.demean":
 			return fcore.SectorDemeanBy(x, scheme), true, nil
 		case "group.zscore":
