@@ -34,6 +34,8 @@ type runtimeEnv = rtenv.Env
 
 type State struct {
 	runtimeBindMu sync.Mutex
+	// bindTxMu serializes whole composition-root binding transactions (strategy + order state) on this state.
+	bindTxMu sync.Mutex
 	// The runtime's shared handles (Core, Clock, Config, Symbols, Markets, ...), bound once by BindEnv and promoted
 	// onto the state (the embedded name is runtimeEnv because State.Env is the bar-environment lookup). Never nil:
 	// an unbound state holds an empty Env, so hot paths read plain concrete pointers and never use process-wide
@@ -245,6 +247,13 @@ func (s *State) RuntimeBindingsMatch(env *rtenv.Env, accounts *rtenv.AccountBook
 	s.runtimeBindMu.Lock()
 	defer s.runtimeBindMu.Unlock()
 	return sameEnv(s.runtimeEnv, env) && s.runtimeAccounts == accounts && s.runtimeOrders == orders
+}
+
+// LockBindTx serializes one composition-root binding transaction across the strategy and order states bound
+// together; the returned func releases it. It is never taken by trading callbacks.
+func (s *State) LockBindTx() func() {
+	s.bindTxMu.Lock()
+	return s.bindTxMu.Unlock
 }
 
 // BindRuntimeOnce claims an unbound strategy state for one runtime. The

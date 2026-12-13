@@ -99,6 +99,8 @@ type RemoteCommandService struct {
 	actions *registry.Registry[string, remoteAction]
 	// realApprovals is set by the API layer only when allow_real_account and every prerequisite hold.
 	realApprovals atomic.Bool
+	// notifyTestBatch admits one settings-page notification test at a time (TryLock).
+	notifyTestBatch sync.Mutex
 }
 
 // SetRealAccountApprovals opens the approval dispatch path to a real (non dry_run) account. Default closed.
