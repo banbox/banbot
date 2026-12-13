@@ -32,8 +32,8 @@ const hubClientTimeout = 30 * time.Second
 // failures a robot sees when the hub is unreachable or its owner operation
 // failed (typically a transient exchange/network problem). Callers may retry.
 var (
-	ErrHubRequestFailed   = errors.New("execution: hub request failed; outcome may require recovery")
-	ErrHubOperationFailed = errors.New("execution: hub operation failed; inspect account recovery state before retrying")
+	ErrHubRequestFailed   = accountpkg.ErrHubRequestFailed
+	ErrHubOperationFailed = accountpkg.ErrHubOperationFailed
 )
 
 

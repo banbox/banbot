@@ -22,10 +22,10 @@ execution/account/account_service_reports.go 2  # pending cleanup: execution/acc
 execution/account/adapter.go 8  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/account/order_halt.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/account/pending_coordination.go 1  # pending cleanup: execution/account is being restructured, clean up after its split lands
+execution/account/settle_transport.go 2  # bounded settlement RPC owned by the remote settler
 execution/account/strategy_rebalance.go 2  # pending cleanup: execution/account is being restructured, clean up after its split lands
 execution/hub/hub.go 1  # hub owner lifecycle root
 execution/hub/hub_policy_cancel.go 1  # bounded freeze write that must run after the request ctx is canceled
-execution/hub/settle_remote.go 2  # bounded settlement RPC owned by the remote settler
 execution/store/storage_schema.go 1  # schema boundary transaction outside any request
 execution/store/store.go 2  # ctx-less store convenience methods (callers use the *Context variants)
 execution/venue/paper.go 3  # paper venue ctx-less convenience methods

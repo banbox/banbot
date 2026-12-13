@@ -1,11 +1,12 @@
 package orders
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"errors"
 	"maps"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
@@ -134,7 +135,7 @@ func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*con
 }
 
 // timeSeriesRoundMS is the admission round a robot names to the account owner for an entry created at nowMS
-// (store.TimeSeriesMetadata.RoundMS): the label of the bar on the instrument's session calendar. It is 0
+// (exacct.TimeSeriesMetadata.RoundMS): the label of the bar on the instrument's session calendar. It is 0
 // around the clock and for requests without a timeframe window, where the owner derives the round itself.
 func timeSeriesRoundMS(exs *orm.Instrument, tf string, nowMS int64) int64 {
 	if SessionCalendar(exs) == nil || tf == "ws" || nowMS < 100000000000 {
@@ -149,7 +150,7 @@ func timeSeriesRoundMS(exs *orm.Instrument, tf string, nowMS int64) int64 {
 // timeSeriesAdmissionPolicy converts max_open_orders / max_simul_open into the
 // account admission policy registered with the account owner. The owner is the
 // authority across robots; the robot-side check stays as the early filter.
-func timeSeriesAdmissionPolicy(deps *biz.RuntimeDeps) store.AdmissionPolicy {
+func timeSeriesAdmissionPolicy(deps *biz.RuntimeDeps) exacct.AdmissionPolicy {
 	gate := newEntryGate(deps, deps.DefaultAccount)
-	return store.AdmissionPolicy{MaxOpenOrders: max(0, gate.maxOpenOrders()), MaxSimulOpen: max(0, gate.maxSimulOpen())}
+	return exacct.AdmissionPolicy{MaxOpenOrders: max(0, gate.maxOpenOrders()), MaxSimulOpen: max(0, gate.maxSimulOpen())}
 }

@@ -2,6 +2,7 @@ package account
 
 import (
 	"cmp"
+	exacct "github.com/banbox/banbot/execution/account"
 	"math"
 	"slices"
 	"sync"
@@ -9,6 +10,15 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
+
+// MetricsOf is the one conversion from an execution valuation (execution/account.Valuation: a SharedAccount or Hub
+// snapshot) to the strategy-facing metrics. peak is the high-water mark the caller tracks (0: none).
+func MetricsOf(v exacct.Valuation, peak float64) strat.AccountMetrics {
+	if !v.Valid {
+		return strat.AccountMetrics{}
+	}
+	return strat.AccountMetrics{Equity: v.Equity, Available: v.Available, Peak: peak, Valid: true}
+}
 
 // walletMetrics values a wallet-backed account from its wallet and the account's open orders.
 func (a *Account) walletMetrics() strat.AccountMetrics {
@@ -419,5 +429,5 @@ func (w *VenueBalances) MetricsWith(open []*ormo.InOutOrder, ordersSynced, wantA
 	if available < 0 || math.IsNaN(available) || math.IsInf(available, 0) {
 		available = 0
 	}
-	return strat.AccountMetrics{Equity: equity, Available: available, Peak: peak, Valid: true}
+	return MetricsOf(exacct.Valuation{Equity: equity, Available: available, Valid: true}, peak)
 }
