@@ -189,3 +189,24 @@ func (e JobEngine) ResolveRef(symbol string, ensure bool) *orm.Instrument {
 func (e JobEngine) NewEvent(role DataRole, fields *DataFields, ins *orm.Instrument, env *ta.BarEnv) *DataEvent {
 	return e.job.event(role, fields, ins, env)
 }
+
+// Exec returns the job's execution state (lock and request-queue bookkeeping, see ExecState).
+func (e JobEngine) Exec() *ExecState { return e.job.executionState() }
+
+// Host returns the engine host the job is bound to, nil when unbound.
+func (e JobEngine) Host() Host { return e.job.host() }
+
+// Runtime returns the context the job is bound to (the zero value when unbound).
+func (e JobEngine) Runtime() Runtime { return e.job.runtime() }
+
+// SetRuntime publishes the context of the job. An unchanged context allocates nothing: the trader rebinds on every
+// bar.
+func (e JobEngine) SetRuntime(rt Runtime) { e.job.setRuntime(rt) }
+
+// BarHistory returns the bar record of the job, created on first use (InitBar feeds it).
+func (e JobEngine) BarHistory() *BarHistory { return e.job.barHistory() }
+
+// Local returns the per-job value stored under key, creating it with mk on first use. Packages built on the SDK
+// (strat/kit) keep their per-job state here. A job is owned by one goroutine, but mk may run twice when readers
+// race; the first stored value wins.
+func (e JobEngine) Local(key any, mk func() any) any { return e.job.local(key, mk) }

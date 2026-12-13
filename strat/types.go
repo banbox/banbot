@@ -202,16 +202,14 @@ type Runtime struct {
 	Exchange banexg.BanExchange
 }
 
-// Runtime returns the context the job is bound to (the zero value when unbound).
-func (s *StratJob) Runtime() Runtime {
+func (s *StratJob) runtime() Runtime {
 	if s == nil || s.rt == nil {
 		return Runtime{}
 	}
 	return *s.rt
 }
 
-// SetRuntime publishes the context of the job. An unchanged context allocates nothing: the trader rebinds on every bar.
-func (s *StratJob) SetRuntime(rt Runtime) {
+func (s *StratJob) setRuntime(rt Runtime) {
 	if s == nil {
 		return
 	}
@@ -220,9 +218,6 @@ func (s *StratJob) SetRuntime(rt Runtime) {
 	}
 	s.rt = &rt
 }
-
-// Host returns the engine host the job is bound to, nil when unbound.
-func (s *StratJob) Host() Host { return s.host() }
 
 func (s *StratJob) host() Host {
 	if s == nil || s.rt == nil {

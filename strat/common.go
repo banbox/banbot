@@ -575,7 +575,7 @@ func (w Warms) Update(sid int32, tf string, num int) {
 }
 
 func GetJobInOutNum(job *StratJob) (int, int) {
-	state := job.Exec()
+	state := job.executionState()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
 	return len(job.Entrys), len(job.Exits)
@@ -583,7 +583,7 @@ func GetJobInOutNum(job *StratJob) (int, int) {
 
 func CheckJobInOutNum(job *StratJob, tag string, inNum, outNum int) {
 	msg := "not support, please call `biz.ProcessJobOrders(s)` manually"
-	state := job.Exec()
+	state := job.executionState()
 	state.Mu.Lock()
 	entries, exits := len(job.Entrys), len(job.Exits)
 	state.Mu.Unlock()

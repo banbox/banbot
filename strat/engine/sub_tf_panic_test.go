@@ -27,7 +27,7 @@ func pruneFixture(subKey string) (*State, map[string]map[string]map[strat.JobKey
 			Name: "s",
 		},
 	}, Ins: &orm.Instrument{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, TimeFrame: "1h"}
-	st.accInfoJobs = map[string]map[string]map[strat.JobKey]*strat.StratJob{"acc": {subKey: {job.JobKey(): job}}}
+	st.accInfoJobs = map[string]map[string]map[strat.JobKey]*strat.StratJob{"acc": {subKey: {Of(job).JobKey(): job}}}
 	return st, st.accInfoJobs
 }
 

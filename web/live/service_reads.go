@@ -3,12 +3,14 @@ package live
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/fsx"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/banbox/banbot/execution"
+	"github.com/banbox/banbot/fsx"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
@@ -392,7 +394,7 @@ func (h *apiHandlers) readStratJobs(ctx context.Context, acc string) (*stratJobs
 				Strategy:  stgName,
 				Price:     price,
 				OdNum:     counts[orderKey{arr[0], arr[1], stgName}],
-				LastBarMS: job.LastBarEndMS(),
+				LastBarMS: engine.Of(job).LastBarEndMS(),
 			}
 			items = append(items, item)
 		}

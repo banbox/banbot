@@ -116,7 +116,7 @@ func (r *Runtime) BindFactorLegacyJobs(jobs []*strat.StratJob, subs []*series.Da
 			}
 			// A reference stream can be shared by jobs of the same strategy at
 			// different primary timeframes; the job registers once per strategy and instrument.
-			infos[key][job.JobKey()] = job
+			infos[key][engine.Of(job).JobKey()] = job
 		}
 	}
 	for key, jobs := range groups {

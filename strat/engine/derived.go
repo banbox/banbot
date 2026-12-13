@@ -41,7 +41,7 @@ func (s *State) ConfigureDerivedJob(account string, job *strat.StratJob, subs []
 	}
 	s.derivedDirty.Store(true)
 	infos := s.infoJobsLocked(account)
-	jobKey := job.JobKey()
+	jobKey := Of(job).JobKey()
 	for _, sub := range job.Eng().DerivedSubs() {
 		key := sub.Stream.String()
 		if infos[key] == nil {
@@ -91,7 +91,7 @@ func (s *State) rebuildDerivedRegistryLocked() {
 						continue
 					}
 					items := &registry.Streams[i].Consumers
-					consumer := strat.DerivedConsumer{account, job}
+					consumer := strat.DerivedConsumer{Account: account, Job: job}
 					if len(*items) == 0 || (*items)[len(*items)-1] != consumer {
 						*items = append(*items, consumer)
 					}

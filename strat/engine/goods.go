@@ -75,7 +75,7 @@ func relayPolicyGroupsWithConfig(strategyState *State, cfg *config.Config, symbo
 				Strat:     stgy,
 				TimeFrame: tf,
 			}
-			job.SetRuntime(strat.Runtime{Host: strategyState, Symbols: symbols})
+			job.Eng().SetRuntime(strat.Runtime{Host: strategyState, Symbols: symbols})
 			job.Eng().InitDataHub()
 			infos := strat.CollectDataSubs(job)
 			for _, it := range infos {

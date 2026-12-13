@@ -730,7 +730,7 @@ func TestEnsureStratJobAllowsBatchInfoSideSubscription(t *testing.T) {
 		t.Fatal("expected main job to be created")
 	}
 	key := series.DataSubKey(orm.SeriesSourceKline, exs.ID, "1h")
-	if state.accInfoJobs[config.DefAcc][key][job.JobKey()] != job {
+	if state.accInfoJobs[config.DefAcc][key][Of(job).JobKey()] != job {
 		t.Fatal("expected batch-info strategy to be registered for its side input")
 	}
 }
@@ -799,7 +799,7 @@ func TestEnsureStratJobWithRuntimeStateWithoutCoreTouchesNoCoreState(t *testing.
 		func(int32, string, int) {}, accStratLimits{})
 
 	job := strategyState.accJobs[config.DefAcc][ek("BTC/USDT", "15m")][stgy.Name]
-	if job == nil || job.Runtime().Core != nil {
+	if job == nil || job.Eng().Runtime().Core != nil {
 		t.Fatalf("unbound explicit state job = %+v, want a registered job without a core state", job)
 	}
 	if got := otherCore.OrderMatchTfsSnapshot(); len(got) != 1 || !got["other"] {

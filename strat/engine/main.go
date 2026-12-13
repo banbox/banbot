@@ -712,7 +712,7 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog,
 				ExgStopLoss:   true,
 				ExgTakeProfit: true,
 			}
-			job.SetRuntime(jobRT)
+			job.Eng().SetRuntime(jobRT)
 			job.Eng().InitDataHub()
 			if stgy.OnStartUp != nil {
 				stgy.OnStartUp(job)
@@ -721,8 +721,8 @@ func (strategyState *State) prepareJobs(state *core.State, symbols *orm.Catalog,
 		} else {
 			// an existing job keeps its prices; the rest of its context follows this pass
 			rebound := jobRT
-			rebound.Prices = job.Runtime().Prices
-			job.SetRuntime(rebound)
+			rebound.Prices = job.Eng().Runtime().Prices
+			job.Eng().SetRuntime(rebound)
 			job.Eng().RaiseDataHubCache()
 		}
 		var subs []*strat.DataSub

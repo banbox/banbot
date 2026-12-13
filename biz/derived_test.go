@@ -276,7 +276,7 @@ func registerDerivedTraderJob(t *testing.T, trader *Trader, account, name string
 			if jobs == nil {
 				jobs = make(map[strat.JobKey]*strat.StratJob)
 			}
-			jobs[job.JobKey()] = job
+			jobs[engine.Of(job).JobKey()] = job
 			deps.Strategies.SetInfoJobMap(account, key, slices.Collect(maps.Values(jobs))...)
 		}
 	}

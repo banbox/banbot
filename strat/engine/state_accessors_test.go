@@ -41,11 +41,11 @@ func TestStateJobSnapshotsDoNotExposeMutableRegistries(t *testing.T) {
 	jobs := state.JobMap("account", btc1m)
 	info := state.InfoJobMap("account")
 	delete(jobs, "strategy")
-	delete(info["custom"], job.JobKey())
+	delete(info["custom"], Of(job).JobKey())
 	if state.LookupJob("account", btc1m, "strategy") != job {
 		t.Fatal("JobMap returned the state-owned registry")
 	}
-	if got := state.InfoJobMap("account")["custom"][job.JobKey()]; got != job {
+	if got := state.InfoJobMap("account")["custom"][Of(job).JobKey()]; got != job {
 		t.Fatal("InfoJobMap returned a state-owned registry")
 	}
 }
@@ -116,7 +116,7 @@ func TestStateRegistrySettersOwnMembershipAndInvalidateViews(t *testing.T) {
 	state.SetInfoJobMap("account", "subscription", infoMembers...)
 	delete(members, "strategy")
 	infoMembers[0] = nil
-	if state.JobMapView("account", envKey)["strategy"] != job || state.InfoJobMapView("account")["subscription"][job.JobKey()] != job {
+	if state.JobMapView("account", envKey)["strategy"] != job || state.InfoJobMapView("account")["subscription"][Of(job).JobKey()] != job {
 		t.Fatal("registry retained caller-owned membership")
 	}
 	if len(before) != 0 || len(infoBefore) != 0 {

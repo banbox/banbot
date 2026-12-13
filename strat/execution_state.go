@@ -35,9 +35,6 @@ type ExecState struct {
 	locals     sync.Map
 }
 
-// Exec returns the job's execution state.
-func (s *StratJob) Exec() *ExecState { return s.executionState() }
-
 func (s *StratJob) executionState() *ExecState {
 	if s == nil {
 		return nil
@@ -54,18 +51,6 @@ func (s *StratJob) executionState() *ExecState {
 	return state
 }
 
-// LastBarEndMS returns the bar end recorded by InitBar for off-callback readers.
-func (s *StratJob) LastBarEndMS() int64 {
-	if s == nil {
-		return 0
-	}
-	state := s.executionState()
-	state.Mu.Lock()
-	last := s.LastBarMS
-	state.Mu.Unlock()
-	return last
-}
-
 func (s *StratJob) IsWarmUpState() bool {
 	if s == nil {
 		return false
@@ -75,17 +60,6 @@ func (s *StratJob) IsWarmUpState() bool {
 	warmup := s.IsWarmUp
 	state.Mu.Unlock()
 	return warmup
-}
-
-func (s *StratJob) OrderCounts() (orderNum, enteredNum int) {
-	if s == nil {
-		return 0, 0
-	}
-	state := s.executionState()
-	state.Mu.Lock()
-	orderNum, enteredNum = s.OrderNum, s.EnteredNum
-	state.Mu.Unlock()
-	return orderNum, enteredNum
 }
 
 func (s *StratJob) enqueueEntry(req *EnterReq) bool {

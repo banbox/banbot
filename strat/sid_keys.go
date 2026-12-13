@@ -28,22 +28,6 @@ type JobKey struct {
 	TF    string
 }
 
-// JobKey returns the key of the job inside a side-input subscription.
-func (j *StratJob) JobKey() JobKey {
-	key := JobKey{}
-	if j == nil {
-		return key
-	}
-	if j.Strat != nil {
-		key.Strat = j.Strat.Name
-	}
-	if j.Ins != nil {
-		key.Sid = j.Ins.ID
-	}
-	key.TF = j.TimeFrame
-	return key
-}
-
 // EnvSid returns the instrument id a BarEnv was created for (0 when it carries none).
 func EnvSid(env *ta.BarEnv) int32 {
 	if env == nil {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/banbox/banbot/strat/engine"
+
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/utils"
@@ -76,7 +78,7 @@ func (h *apiHandlers) readStrategyStatus(account string, nowMS int64) []strategy
 			if job == nil {
 				continue
 			}
-			row := strategyJobStatus{Pair: pair, TF: tf, Strategy: name, LastBarMS: job.LastBarEndMS(), State: "unknown"}
+			row := strategyJobStatus{Pair: pair, TF: tf, Strategy: name, LastBarMS: engine.Of(job).LastBarEndMS(), State: "unknown"}
 			key := strategyStatusKey{account, environment, name}
 			if period > 0 && row.LastBarMS > 0 && row.LastBarMS <= math.MaxInt64-period {
 				row.ExpectedBarMS = row.LastBarMS + period

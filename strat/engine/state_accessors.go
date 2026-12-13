@@ -555,7 +555,7 @@ func (s *State) SetInfoJobMap(account, subscription string, jobs ...*strat.Strat
 		if job == nil {
 			continue
 		}
-		members[job.JobKey()] = job
+		members[Of(job).JobKey()] = job
 	}
 	lockInfoJobsWrite(s)
 	s.infoJobsLocked(account)[subscription] = members

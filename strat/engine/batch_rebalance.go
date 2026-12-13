@@ -560,7 +560,7 @@ func jobMarkPrice(job *strat.StratJob) float64 {
 		return 0
 	}
 	if !job.IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
-		if job.Runtime().Prices != nil {
+		if job.Eng().Runtime().Prices != nil {
 			if px := job.Eng().CurrentPrice(""); isFinitePositive(px) {
 				return px
 			}
@@ -583,7 +583,7 @@ func jobEntryRefPrice(job *strat.StratJob, short bool) float64 {
 		odSide = banexg.OdSideSell
 	}
 	if !job.IsWarmUpState() && job.Ins != nil && job.Ins.Symbol != "" {
-		if job.Runtime().Core != nil {
+		if job.Eng().Runtime().Core != nil {
 			if px := job.Eng().CurrentPrice(odSide); isFinitePositive(px) {
 				return px
 			}

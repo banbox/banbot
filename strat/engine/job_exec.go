@@ -52,7 +52,7 @@ func (e Job) ProcessRuntimeOrders() ([]*ormo.InOutOrder, []*ormo.InOutOrder, *er
 	if s == nil {
 		return nil, nil, nil, false
 	}
-	rt := s.Runtime()
+	rt := s.Eng().Runtime()
 	state, _ := rt.Host.(*State)
 	if state == nil {
 		if rt.Core != nil || rt.Clock != nil || rt.Prices != nil || (s.Strat != nil && s.Strat.RuntimeExplicit()) {
@@ -94,7 +94,7 @@ func (e Job) SetWarmUp(value bool) {
 	if s == nil {
 		return
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	s.IsWarmUp = value
 	state.Mu.Unlock()
@@ -105,7 +105,7 @@ func (e Job) PendingEntryCount() int {
 	if s == nil {
 		return 0
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	num := len(s.Entrys)
 	state.Mu.Unlock()
@@ -117,7 +117,7 @@ func (e Job) SetOpenLimits(long, short int) {
 	if s == nil {
 		return
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	s.MaxOpenLong, s.MaxOpenShort = long, short
 	state.Mu.Unlock()
@@ -128,7 +128,7 @@ func (e Job) SetPairRemovalPending(value bool) {
 	if s == nil {
 		return
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	state.PairRemovalPending = value
 	state.Mu.Unlock()
@@ -139,7 +139,7 @@ func (e Job) PairRemovalPending() bool {
 	if s == nil {
 		return false
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	pending := state.PairRemovalPending
 	state.Mu.Unlock()
@@ -151,7 +151,7 @@ func (e Job) SetOrderCounts(orderNum, enteredNum int) {
 	if s == nil {
 		return
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	s.OrderNum, s.EnteredNum = orderNum, enteredNum
 	state.Mu.Unlock()
@@ -164,7 +164,7 @@ func (e Job) SetProjectedOrders(long, short []*ormo.InOutOrder) {
 	if s == nil {
 		return
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
 	s.LongOrders = append([]*ormo.InOutOrder(nil), long...)
@@ -183,7 +183,7 @@ func (e Job) AddOrderCount(delta int) {
 	if s == nil || delta == 0 {
 		return
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	s.OrderNum += delta
 	state.Mu.Unlock()
@@ -201,7 +201,7 @@ func (e Job) DropEntryRequests() []*strat.EnterReq {
 	if s == nil {
 		return nil
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	enters := s.Entrys
 	s.Entrys = nil
@@ -218,7 +218,7 @@ func (e Job) BeginOrderProcessing() bool {
 	if s == nil {
 		return false
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	if state.Processing {
 		state.Mu.Unlock()
@@ -235,7 +235,7 @@ func (e Job) EndOrderProcessing() {
 	if s == nil {
 		return
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	state.Processing = false
 	state.Mu.Unlock()
@@ -249,7 +249,7 @@ func (e Job) FinishOrderProcessing() bool {
 	if s == nil {
 		return true
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	if len(s.Entrys) > 0 || len(s.Exits) > 0 {
 		state.Mu.Unlock()
@@ -270,9 +270,9 @@ func (e Job) BindRuntimeMarket(prices *marketstate.PriceState, clock *btime.Cloc
 	if s == nil {
 		return
 	}
-	rt := s.Runtime()
+	rt := s.Eng().Runtime()
 	rt.Prices, rt.Clock = prices, clock
-	s.SetRuntime(rt)
+	s.Eng().SetRuntime(rt)
 }
 
 // BindRuntimeState attaches the explicit state used by strategy callbacks.
@@ -281,7 +281,7 @@ func (e Job) BindRuntimeState(state *State, coreState *core.State, clock *btime.
 	if s == nil {
 		return
 	}
-	next := s.Runtime()
+	next := s.Eng().Runtime()
 	next.Core, next.Clock = coreState, clock
 	if state != nil {
 		next.Host = state
@@ -301,7 +301,7 @@ func (e Job) BindRuntimeState(state *State, coreState *core.State, clock *btime.
 	} else {
 		next.Host = nil
 	}
-	s.SetRuntime(next)
+	s.Eng().SetRuntime(next)
 }
 
 // OpenOrdersSnapshot returns this job account's runtime-owned order view.
@@ -312,4 +312,59 @@ func (e Job) OpenOrdersSnapshot() ([]*ormo.InOutOrder, bool) {
 		return nil, false
 	}
 	return state.OpenOrdersSnapshot(s.Account)
+}
+
+// Exec returns the job's execution state.
+func (e Job) Exec() *strat.ExecState { return e.Eng().Exec() }
+
+// Host returns the engine host the job is bound to, nil when unbound.
+func (e Job) Host() strat.Host { return e.Eng().Host() }
+
+// Runtime returns the context the job is bound to.
+func (e Job) Runtime() strat.Runtime { return e.Eng().Runtime() }
+
+// SetRuntime publishes the context of the job.
+func (e Job) SetRuntime(rt strat.Runtime) { e.Eng().SetRuntime(rt) }
+
+// JobKey returns the key of the job inside a side-input subscription.
+func (e Job) JobKey() strat.JobKey {
+	key := strat.JobKey{}
+	s := e.StratJob
+	if s == nil {
+		return key
+	}
+	if s.Strat != nil {
+		key.Strat = s.Strat.Name
+	}
+	if s.Ins != nil {
+		key.Sid = s.Ins.ID
+	}
+	key.TF = s.TimeFrame
+	return key
+}
+
+// LastBarEndMS returns the bar end recorded by InitBar for off-callback readers.
+func (e Job) LastBarEndMS() int64 {
+	s := e.StratJob
+	if s == nil {
+		return 0
+	}
+	state := s.Eng().Exec()
+	state.Mu.Lock()
+	last := s.LastBarMS
+	state.Mu.Unlock()
+	return last
+}
+
+// OrderCounts returns the number of unfinished and of entered orders.
+func (e Job) OrderCounts() (orderNum, enteredNum int) {
+	s := e.StratJob
+	if s == nil {
+		return 0, 0
+	}
+	state := s.Eng().Exec()
+	state.Mu.Lock()
+	orderNum, enteredNum = s.OrderNum, s.EnteredNum
+	state.Mu.Unlock()
+	return orderNum, enteredNum
 }

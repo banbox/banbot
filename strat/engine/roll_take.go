@@ -7,7 +7,7 @@ func (e Job) TakeRollEntries() bool {
 	if s == nil {
 		return false
 	}
-	state := s.Exec()
+	state := s.Eng().Exec()
 	state.Mu.Lock()
 	defer state.Mu.Unlock()
 	if len(state.RollHeld) == 0 {
