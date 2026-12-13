@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"strings"
 	"testing"
 )
 
 func TestLifecycleReplayAllBuiltinModes(t *testing.T) {
-	for _, transition := range []factor.TransitionConfig{
+	for _, transition := range []fportfolio.TransitionConfig{
 		{Mode: "direct"},
 		{Mode: "linear-exit", ExitSteps: 8, Basis: "quantity"},
 		{Mode: "linear-exit", ExitSteps: 8, Basis: "weight"},
@@ -20,14 +20,14 @@ func TestLifecycleReplayAllBuiltinModes(t *testing.T) {
 		{Mode: "target-step", Alpha: .5},
 	} {
 		t.Run(transition.Mode+transition.Basis+transition.Startup, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Manifest.Portfolio.Policy = "lifecycle-v1"
 			c.Manifest.Portfolio.LongNotional = 1
 			c.Manifest.Portfolio.ShortNotional = 0
-			c.Manifest.Portfolio.Rebalance = &factor.RebalanceConfig{EveryBars: 2}
+			c.Manifest.Portfolio.Rebalance = &fportfolio.RebalanceConfig{EveryBars: 2}
 			c.Manifest.Portfolio.Transition = &transition
 			if transition.Mode != "cohort" {
-				c.Manifest.Portfolio.Holding = &factor.HoldingConfig{MinBars: 2, MaxBars: 8}
+				c.Manifest.Portfolio.Holding = &fportfolio.HoldingConfig{MinBars: 2, MaxBars: 8}
 			}
 			var output bytes.Buffer
 			result, err := Run(context.Background(), c, nil, &JSONOutput{Writer: &output, SIDs: c.Snapshot.Universe.Evaluation})
@@ -42,24 +42,24 @@ func TestLifecycleReplayAllBuiltinModes(t *testing.T) {
 }
 
 func TestLifecycleRefusesOutputLosingQuantityFacts(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
-	c.Manifest.Portfolio.Transition = &factor.TransitionConfig{Mode: "cohort", PeriodBars: 2}
-	_, err := Run(context.Background(), c, nil, &capture{targets: map[int64]map[int32]float64{}})
+	c.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "cohort", PeriodBars: 2}
+	_, err := Run(context.Background(), c, nil, &Capture{Targets: map[int64]map[int32]float64{}})
 	if err == nil || !strings.Contains(err.Error(), "output does not support quantity") {
 		t.Fatalf("quantity silently converted: %v", err)
 	}
 }
 
 func TestLifecycleAssetOverridesUseDataSymbols(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	for sid, instrument := range c.Execution.Instruments {
 		instrument.ID = "venue-" + instrument.ID
 		c.Execution.Instruments[sid] = instrument
 	}
 	observed := false
-	c.PolicyContext = func(_ context.Context, input *factor.PortfolioContext) error {
+	c.PolicyContext = func(_ context.Context, input *fportfolio.PortfolioContext) error {
 		observed = true
 		for sid, symbol := range c.Snapshot.SIDMap {
 			if input.AssetNames[sid] != symbol {
@@ -78,27 +78,27 @@ func TestLifecycleAssetOverridesUseDataSymbols(t *testing.T) {
 
 type independentPortfolioPolicy struct{}
 
-func (independentPortfolioPolicy) Propose(input factor.PortfolioContext, _ json.RawMessage) (factor.PortfolioProposal, error) {
-	target, err := factor.NewPortfolioTarget(input.Spec, map[int32]factor.Allocation{1: {Basis: factor.NAVFraction, Value: "0.5"}})
-	return factor.PortfolioProposal{Target: target, NextState: json.RawMessage(`{}`)}, err
+func (independentPortfolioPolicy) Propose(input fportfolio.PortfolioContext, _ json.RawMessage) (fportfolio.PortfolioProposal, error) {
+	target, err := fportfolio.NewPortfolioTarget(input.Spec, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.NAVFraction, Value: "0.5"}})
+	return fportfolio.PortfolioProposal{Target: target, NextState: json.RawMessage(`{}`)}, err
 }
 
 func TestCustomPolicyAndQuantilesDoNotRequireLegacyK(t *testing.T) {
 	const custom = "independent-policy-v1"
 	rg := NewDefaultRegistry()
-	if err := rg.RegisterPortfolioPolicy(custom, func(factor.PortfolioPolicyConfig) (factor.PortfolioPolicy, error) {
+	if err := rg.RegisterPortfolioPolicy(custom, func(fportfolio.PortfolioPolicyConfig) (fportfolio.PortfolioPolicy, error) {
 		return independentPortfolioPolicy{}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"lifecycle-v1", custom} {
 		t.Run(name, func(t *testing.T) {
-			c := archiveConfig(t, false)
+			c := ArchiveConfig(t, false)
 			c.Registry = rg
 			c.Manifest.Portfolio.Policy = name
 			c.Manifest.Portfolio.K = 0
 			if name == "lifecycle-v1" {
-				c.Manifest.Portfolio.Selection = &factor.SelectionConfig{LongQuantile: .2, ShortQuantile: .2}
+				c.Manifest.Portfolio.Selection = &fportfolio.SelectionConfig{LongQuantile: .2, ShortQuantile: .2}
 			} else {
 				c.Manifest.Portfolio.LongNotional, c.Manifest.Portfolio.ShortNotional = 0, 0
 			}

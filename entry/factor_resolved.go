@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/factor"
+	finputs "github.com/banbox/banbot/factor/inputs"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/web/dev"
 )
@@ -122,7 +122,7 @@ func resolvedFactorValues(spec *config.Spec, configs []runner.Config) ([]map[str
 		set("pit_min_universe_ratio", c.PITMinUniverseRatio, "0 = default 0.5 (<0 disables the PIT universe reduction)", prefix+"pit_min_universe_ratio")
 		set("pit_delist_penalty_bps", c.PITDelistPenaltyBps, "0 = default 100bp (<0 disables the delist penalty)", prefix+"pit_delist_penalty_bps")
 		if roll := c.EffectiveRollingUniverse(); roll != nil && roll.Enabled() {
-			norm, err := factor.NormalizeRollingUniverseConfig(*roll)
+			norm, err := finputs.NormalizeRollingUniverseConfig(*roll)
 			if err != nil {
 				return nil, err
 			}

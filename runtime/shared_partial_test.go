@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -24,7 +24,7 @@ type partialRuntimeOrder struct {
 	canceled bool
 }
 type partialRuntimeAdapter struct {
-	paper                                               *runner.PaperAdapter
+	paper                                               *faccount.PaperAdapter
 	orders                                              map[string]*partialRuntimeOrder
 	trace                                               []ledger.OrderIntent
 	partialEntry, partialDecrease, complete, cancelLoss bool
@@ -116,7 +116,7 @@ func TestSharedCancelConcurrentFillRefreshesFacade(t *testing.T) {
 	for _, mode := range []string{"filled-only", "unfilled-only", "protection", "expiry"} {
 		t.Run(mode, func(t *testing.T) {
 			var adapter *partialRuntimeAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 				return adapter
 			})
@@ -175,7 +175,7 @@ func TestSharedPartialEntrySelectorsAndCancelRecovery(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			var adapter *partialRuntimeAdapter
-			f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+			f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 				adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 				return adapter
 			})
@@ -248,7 +248,7 @@ func TestSharedPartialEntrySelectorsAndCancelRecovery(t *testing.T) {
 
 func TestSharedPartialDecreaseGatesFactorReversal(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}}
 		return adapter
 	})
@@ -303,7 +303,7 @@ func TestSharedPartialDecreaseGatesFactorReversal(t *testing.T) {
 
 func TestSharedRestoreDrainsMoreThan512EventsWithoutCallbacks(t *testing.T) {
 	var adapter *partialRuntimeAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}
 		return adapter
 	})

@@ -7,7 +7,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -25,20 +26,20 @@ func BenchmarkStorageReplay1m(b *testing.B) {
 		}
 		return rows, nil
 	}
-	var streams []StorageStream
+	var streams []finput.StorageStream
 	for sid := int32(1); sid <= streamsN; sid++ {
-		streams = append(streams, StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
+		streams = append(streams, finput.StorageStream{Subscription: orm.Subscription{Source: orm.SeriesSourceKline, TimeFrame: tf, Ins: &orm.Instrument{ID: sid}}, SourceVersion: "v1", SchemaHash: "s1"})
 	}
-	options := StorageInputOptions{Namespace: "bench", PITPolicy: "static-approximation", FromMS: from, ToMS: from + int64(rowsPer)*60000, PageRows: 1000, PrefetchRows: 20000, Streams: streams, QueryPage: query}
+	options := finput.StorageInputOptions{Namespace: "bench", PITPolicy: "static-approximation", FromMS: from, ToMS: from + int64(rowsPer)*60000, PageRows: 1000, PrefetchRows: 20000, Streams: streams, QueryPage: query}
 	setOwnedPages(&options)
-	factory, err := NewStorageInputFactory(options)
+	factory, err := finput.NewStorageInputFactory(options)
 	if err != nil {
 		b.Fatal(err)
 	}
-	c := Config{MaxRecords: 100000, Snapshot: factor.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
+	c := Config{MaxRecords: 100000, Snapshot: fcore.SnapshotSpec{VisibilityPolicy: "static-approximation", SourceVersions: map[string]string{orm.SeriesSourceKline: "v1"}, Schemas: map[string]string{orm.SeriesSourceKline: "s1"}}}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		input, err := factory.Open(context.Background(), c, factory.Ranges()[0])
+		input, err := factory.Open(context.Background(), c.InputRules(), factory.Ranges()[0])
 		if err != nil {
 			b.Fatal(err)
 		}

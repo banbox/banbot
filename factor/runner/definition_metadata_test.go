@@ -3,7 +3,7 @@ package runner
 import (
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -11,7 +11,7 @@ func TestDefinitionMetadataOwnsItsValues(t *testing.T) {
 	const name = "metadata-test"
 	called := false
 	rg := NewDefaultRegistry()
-	if err := rg.RegisterDefinition(name, func(Config) (*factor.Plan, research.ComboSpec, error) {
+	if err := rg.RegisterDefinition(name, func(Config) (*fcore.Plan, research.ComboSpec, error) {
 		called = true
 		return nil, research.ComboSpec{}, nil
 	}); err != nil {

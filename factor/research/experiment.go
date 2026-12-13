@@ -12,7 +12,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banbot/internal/trial"
 )
@@ -25,7 +25,7 @@ type FactorMetadata struct {
 // RandomBaselineScores produces a reproducible shuffled score cross-section,
 // using only declared SIDs. Caller can derive a per-round seed explicitly and
 // record that seed/schedule in its trial; no future returns select members.
-func RandomBaselineScores(sids []int32, seed int64) (map[int32]factor.Numeric, error) {
+func RandomBaselineScores(sids []int32, seed int64) (map[int32]fcore.Numeric, error) {
 	pool := uniqueSIDs(sids)
 	if len(pool) == 0 {
 		return nil, errors.New("research: random baseline needs a declared pool")
@@ -37,9 +37,9 @@ func RandomBaselineScores(sids []int32, seed int64) (map[int32]factor.Numeric, e
 	}
 	random := rand.New(rand.NewSource(seed))
 	permutation := random.Perm(len(pool))
-	scores := make(map[int32]factor.Numeric, len(pool))
+	scores := make(map[int32]fcore.Numeric, len(pool))
 	for i, sid := range pool {
-		scores[sid] = factor.Numeric{Value: float64(permutation[i]), Validity: factor.Valid}
+		scores[sid] = fcore.Numeric{Value: float64(permutation[i]), Validity: fcore.Valid}
 	}
 	return scores, nil
 }

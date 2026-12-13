@@ -4,7 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -14,16 +15,16 @@ func groupSpec(formula, sampling, timeframe string, age int64) Spec {
 	return s
 }
 
-func groupSnapshot(t *testing.T, grid, classificationTime int64, timeframe string) *factor.Snapshot {
+func groupSnapshot(t *testing.T, grid, classificationTime int64, timeframe string) *fcore.Snapshot {
 	t.Helper()
-	var rows []factor.VersionRecord
-	var requirements []factor.Requirement
+	var rows []fstore.VersionRecord
+	var requirements []fcore.Requirement
 	for _, sid := range []int32{1, 2} {
-		rows = append(rows, factor.Record(orm.DataSeries{Source: "prices", Sid: sid, TimeMS: grid - 1, EndMS: grid, Closed: true, TimeFrame: "1h", Values: map[string]any{"close": float64(sid * 2)}}, 1, grid, grid, "v1"))
-		rows = append(rows, factor.Record(orm.DataSeries{Source: "classification", Sid: sid, TimeMS: classificationTime - 1, EndMS: classificationTime, Closed: true, TimeFrame: timeframe, Values: map[string]any{"sector": "technology"}}, 1, classificationTime, classificationTime, "v1"))
-		requirements = append(requirements, factor.Requirement{SID: sid, Source: "prices", TimeFrame: "1h", EventTime: grid}, factor.Requirement{SID: sid, Source: "classification", TimeFrame: timeframe, EventTime: grid, AsOfLatest: true})
+		rows = append(rows, fcore.Record(orm.DataSeries{Source: "prices", Sid: sid, TimeMS: grid - 1, EndMS: grid, Closed: true, TimeFrame: "1h", Values: map[string]any{"close": float64(sid * 2)}}, 1, grid, grid, "v1"))
+		rows = append(rows, fcore.Record(orm.DataSeries{Source: "classification", Sid: sid, TimeMS: classificationTime - 1, EndMS: classificationTime, Closed: true, TimeFrame: timeframe, Values: map[string]any{"sector": "technology"}}, 1, classificationTime, classificationTime, "v1"))
+		requirements = append(requirements, fcore.Requirement{SID: sid, Source: "prices", TimeFrame: "1h", EventTime: grid}, fcore.Requirement{SID: sid, Source: "classification", TimeFrame: timeframe, EventTime: grid, AsOfLatest: true})
 	}
-	s, err := factor.Freeze(factor.SnapshotSpec{GridTime: grid, DecisionTime: grid, ReplayTime: grid, Universe: factor.Universe{Version: "u1", Reference: []int32{1, 2}, Investable: []int32{1, 2}, Static: true}, SIDMap: map[int32]string{1: "A", 2: "B"}, Schemas: map[string]string{"prices": "s1", "classification": "s1"}, SourceVersions: map[string]string{"prices": "v1", "classification": "v1"}, VisibilityPolicy: "published-and-received"}, rows, requirements)
+	s, err := fcore.Freeze(fcore.SnapshotSpec{GridTime: grid, DecisionTime: grid, ReplayTime: grid, Universe: fcore.Universe{Version: "u1", Reference: []int32{1, 2}, Investable: []int32{1, 2}, Static: true}, SIDMap: map[int32]string{1: "A", 2: "B"}, Schemas: map[string]string{"prices": "s1", "classification": "s1"}, SourceVersions: map[string]string{"prices": "v1", "classification": "v1"}, VisibilityPolicy: "published-and-received"}, rows, requirements)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,9 +48,9 @@ func TestGroupBindingSamplingContract(t *testing.T) {
 			}
 			for _, age := range []int64{100, 101} {
 				s := groupSnapshot(t, 1000, 1000-age, "event")
-				session, _ := factor.NewSession(p)
+				session, _ := fcore.NewSession(p)
 				frame, err := session.Evaluate(s)
-				batch, batchErr := p.Batch([]*factor.Snapshot{s}, 1)
+				batch, batchErr := p.Batch([]*fcore.Snapshot{s}, 1)
 				if age > 100 {
 					if err == nil || batchErr == nil {
 						t.Error("expired classification accepted")
@@ -58,7 +59,7 @@ func TestGroupBindingSamplingContract(t *testing.T) {
 					if err != nil || batchErr != nil {
 						t.Fatalf("valid string classification rejected: %v / %v", err, batchErr)
 					}
-					if !reflect.DeepEqual(frame.Values, batch[0].Values) || frame.Values["score"][1].Validity != factor.Valid || frame.Values["score"][1].Value != -1 {
+					if !reflect.DeepEqual(frame.Values, batch[0].Values) || frame.Values["score"][1].Validity != fcore.Valid || frame.Values["score"][1].Value != -1 {
 						t.Fatalf("unexpected group results: %+v / %+v", frame.Values, batch[0].Values)
 					}
 				}
@@ -80,23 +81,23 @@ func TestGroupSameGridSampling(t *testing.T) {
 		}
 	}
 	s := groupSnapshot(t, 1000, 950, "1h")
-	session, _ := factor.NewSession(native)
+	session, _ := fcore.NewSession(native)
 	if _, err := session.Evaluate(s); err == nil {
 		t.Error("source-events classification accepted old row")
 	}
-	if _, err := native.Batch([]*factor.Snapshot{s}, 1); err == nil {
+	if _, err := native.Batch([]*fcore.Snapshot{s}, 1); err == nil {
 		t.Error("batch source-events classification accepted old row")
 	}
-	session, _ = factor.NewSession(asof)
+	session, _ = fcore.NewSession(asof)
 	if _, err := session.Evaluate(s); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestGroupGoBuilderCompatibility(t *testing.T) {
-	price := factor.Field("prices", "close", "1h")
-	classification := factor.AsOfField("classification", "sector", "event", "1h", 100)
-	goPlan, err := factor.New().Add("score", factor.GroupDemeanByField(price, classification)).Compile()
+	price := fcore.Field("prices", "close", "1h")
+	classification := fcore.AsOfField("classification", "sector", "event", "1h", 100)
+	goPlan, err := fcore.New().Add("score", fcore.GroupDemeanByField(price, classification)).Compile()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,23 +110,23 @@ func TestGroupGoBuilderCompatibility(t *testing.T) {
 		t.Fatal("builder mutation changed compiled classification contract")
 	}
 	s := groupSnapshot(t, 1000, 1, "event")
-	for _, n := range []*factor.Node{factor.GroupDemean(price, "classification", "sector", "event"), factor.GroupZScore(price, "classification", "sector", "event")} {
-		legacy, err := factor.New().Add("score", n).Compile()
+	for _, n := range []*fcore.Node{fcore.GroupDemean(price, "classification", "sector", "event"), fcore.GroupZScore(price, "classification", "sector", "event")} {
+		legacy, err := fcore.New().Add("score", n).Compile()
 		if err != nil {
 			t.Fatal(err)
 		}
-		session, _ := factor.NewSession(legacy)
+		session, _ := fcore.NewSession(legacy)
 		frame, err := session.Evaluate(s)
-		batch, batchErr := legacy.Batch([]*factor.Snapshot{s}, 1)
+		batch, batchErr := legacy.Batch([]*fcore.Snapshot{s}, 1)
 		if err != nil || batchErr != nil {
 			t.Fatalf("legacy unlimited-age latest classification rejected: %v / %v", err, batchErr)
 		}
-		if frame.Values["score"][1].Validity != factor.Valid || !reflect.DeepEqual(frame.Values, batch[0].Values) {
+		if frame.Values["score"][1].Validity != fcore.Valid || !reflect.DeepEqual(frame.Values, batch[0].Values) {
 			t.Fatal("legacy group output changed")
 		}
 	}
-	for _, field := range []*factor.Node{nil, factor.ZScore(classification), factor.Field("classification", "sector", "1d"), factor.AsOfField("classification", "sector", "event", "1h", 0)} {
-		if _, err := factor.New().Add("score", factor.GroupDemeanByField(price, field)).Compile(); err == nil {
+	for _, field := range []*fcore.Node{nil, fcore.ZScore(classification), fcore.Field("classification", "sector", "1d"), fcore.AsOfField("classification", "sector", "event", "1h", 0)} {
+		if _, err := fcore.New().Add("score", fcore.GroupDemeanByField(price, field)).Compile(); err == nil {
 			t.Fatal("invalid raw classification field declaration accepted")
 		}
 	}
@@ -139,16 +140,16 @@ func TestGroupRawClassificationValidity(t *testing.T) {
 		3: {"close": 3.0, "sector": nil},
 		4: {"close": 3.0},
 	})
-	session, _ := factor.NewSession(p)
+	session, _ := fcore.NewSession(p)
 	frame, err := session.Evaluate(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := p.Batch([]*factor.Snapshot{s}, 1)
+	batch, err := p.Batch([]*fcore.Snapshot{s}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for sid, want := range map[int32]factor.Validity{1: factor.Valid, 2: factor.Valid, 3: factor.Null, 4: factor.Missing} {
+	for sid, want := range map[int32]fcore.Validity{1: fcore.Valid, 2: fcore.Valid, 3: fcore.Null, 4: fcore.Missing} {
 		if frame.Values["score"][sid].Validity != want || batch[0].Values["score"][sid].Validity != want {
 			t.Fatalf("raw classification validity lost for %d", sid)
 		}

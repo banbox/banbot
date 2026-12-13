@@ -2,8 +2,8 @@ package runner
 
 import (
 	"encoding/json"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"os"
 	"path/filepath"
 )
@@ -11,10 +11,10 @@ import (
 // TargetAcceptedOutput reports successful admission, without claiming a fill.
 // Executed remains the legacy callback alias for consumers implementing Output.
 type TargetAcceptedOutput interface {
-	TargetAccepted(*factor.TargetPortfolio, backtest.State, int64) error
+	TargetAccepted(*fportfolio.TargetPortfolio, backtest.State, int64) error
 }
 
-func emitTargetAccepted(out Output, p *factor.TargetPortfolio, state backtest.State, at int64) error {
+func emitTargetAccepted(out Output, p *fportfolio.TargetPortfolio, state backtest.State, at int64) error {
 	if accepted, ok := out.(TargetAcceptedOutput); ok {
 		return accepted.TargetAccepted(p, state, at)
 	}

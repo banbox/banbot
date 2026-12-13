@@ -283,7 +283,7 @@ run_policy:
 
 `entry/audit.go` 注册 `banbot tool data-audit` 子命令，调用：
 
-- `audit.StageRefresh(baseline, candidate)`：以 `factor.VersionStore` 归档形式输出 staged 结果，只写候选记录，不删除基线独有行，不覆盖已存在的 stage 文件。
+- `audit.StageRefresh(baseline, candidate)`：以 `fstore.VersionStore` 归档形式输出 staged 结果，只写候选记录，不删除基线独有行，不覆盖已存在的 stage 文件。
 - `audit.DetectFlatMarket(rows, policy)`：统计同一 `(source, timeframe, time)` 下 OHLC 全相同且成交量为 0 的标的比例。
 - `audit.AuditFunding(venue, ledger)`：比较交易所资金费与账本结算事件，输出差异报告。
 
@@ -338,7 +338,7 @@ run_policy:
 - **runtime / strat / orm / data / opt / live / web**：只通过显式传入的 `core.State`、`btime.ClockState`、`marketstate.MarketState`、`config.Spec` 获取 Runtime 资源；缺依赖时返回错误或中性值，不读包级状态。
 - **web**：`web/live/access/auth.go` 从 Runtime 的配置快照（`Accounts` 与 `APIServer.Users`）构造登录用户；`web/dev` 调 `config.WriteConfigAtomic`、`config.MergeConfigPaths`、`config.LoadSpec`/`GetConfig`（只解析，不安装）。
 - **banexg / banta / banstrats**：通过 `exg`（`market.NewMarkets`）和 banexg 能力接口接入；策略仓库使用 `core.Param`（`PNorm` 等）和 `RunPolicyConfig.Def/DefInt`。
-- **execution / factor**：`audit` 依赖 `ledger.AccountKey`、`store.CommittedEvent` 与 `factor.VersionStore`；`config` 的 factor 段由 `config/advanced.go` 校验，编译在 `entry/factor_*`。
+- **execution / factor**：`audit` 依赖 `ledger.AccountKey`、`store.CommittedEvent` 与 `fstore.VersionStore`；`config` 的 factor 段由 `config/advanced.go` 校验，编译在 `entry/factor_*`。
 - **llm**：`config/llm_models.go` 持有 `LLMModelConfig`、继承解析 `ResolveLLMModels` 与环境变量替换；`config` 不依赖 `llm`（`llm` 反向依赖 `config`）。
 
 ## 扩展与修改指南

@@ -5,16 +5,18 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
+	finputs "github.com/banbox/banbot/factor/inputs"
+	fpanel "github.com/banbox/banbot/factor/panel"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
 
-func (c Config) sideInputs() factor.SideInputs {
-	return factor.SideInputs{Fin: c.Fin, Membership: c.Membership}
+func (c Config) sideInputs() fcore.SideInputs {
+	return fcore.SideInputs{Fin: c.Fin, Membership: c.Membership}
 }
 
-func universeSIDs(u factor.Universe) []int32 {
+func universeSIDs(u fcore.Universe) []int32 {
 	all := slices.Concat(u.Investable, u.Reference, u.Tradable, u.Evaluation, u.Tracked)
 	slices.Sort(all)
 	return slices.Compact(all)
@@ -23,7 +25,7 @@ func universeSIDs(u factor.Universe) []int32 {
 // resolveFinSource returns the fundamentals source of a run. A configured source is used as is. Otherwise, when
 // the plan reads fundamentals, the configured loader is asked once: a replay loads its whole window into a
 // fixed set, live creates a store that can be reloaded after new reports were stored.
-func resolveFinSource(ctx context.Context, c Config, plan *factor.Plan, live bool) (factor.FinSource, error) {
+func resolveFinSource(ctx context.Context, c Config, plan *fcore.Plan, live bool) (fcore.FinSource, error) {
 	specs := plan.FinInputs()
 	if c.Fin != nil || len(specs) == 0 {
 		return c.Fin, nil
@@ -33,27 +35,27 @@ func resolveFinSource(ctx context.Context, c Config, plan *factor.Plan, live boo
 	}
 	sids := universeSIDs(c.Snapshot.Universe)
 	if live {
-		store := factor.NewFinStore(c.FinLoader, specs, sids, factor.FinWindow{})
+		store := finputs.NewFinStore(c.FinLoader, specs, sids, finputs.FinWindow{})
 		if err := store.Reload(ctx); err != nil {
 			return nil, err
 		}
 		return store, nil
 	}
-	var window factor.FinWindow
+	var window finputs.FinWindow
 	for i, chunk := range c.Chunks {
 		if i == 0 || chunk.From < window.FromMS {
 			window.FromMS = chunk.From
 		}
 		window.ToMS = max(window.ToMS, chunk.To)
 	}
-	return factor.LoadFinSet(ctx, c.FinLoader, specs, sids, window)
+	return finputs.LoadFinSet(ctx, c.FinLoader, specs, sids, window)
 }
 
 // RefreshFundamentals reloads the fundamentals timelines of a live run and swaps them in atomically; the next
 // decision reads the new set. Call it after new reports or restatements were stored (orm.SyncFundamentalsDue).
 // It is a no-op when the plan reads no fundamentals or the source is not a reloadable store.
 func (l *Live) RefreshFundamentals(ctx context.Context) error {
-	if store, ok := l.c.Fin.(*factor.FinStore); ok {
+	if store, ok := l.c.Fin.(*finputs.FinStore); ok {
 		return store.Reload(ctx)
 	}
 	return nil
@@ -76,8 +78,8 @@ type OrmFin struct{ q FinQueries }
 func NewOrmFin(q FinQueries) *OrmFin { return &OrmFin{q: q} }
 
 var (
-	_ factor.FinLoader     = (*OrmFin)(nil)
-	_ factor.FinChangeFeed = (*OrmFin)(nil)
+	_ finputs.FinLoader    = (*OrmFin)(nil)
+	_ fpanel.FinChangeFeed = (*OrmFin)(nil)
 )
 
 func (o *OrmFin) LoadFin(ctx context.Context, opts orm.FinLoadOptions) (map[int32]*orm.FinTimeline, error) {

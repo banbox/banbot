@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/factor"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 )
 
 func policyDelistConfig(t *testing.T, present func(int32, int64) bool, bars int64, same bool) Config {
@@ -16,9 +16,9 @@ func policyDelistConfig(t *testing.T, present func(int32, int64) bool, bars int6
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	c.Manifest.Portfolio.LongNotional = 1
 	c.Manifest.Portfolio.ShortNotional = 0
-	c.Manifest.Portfolio.Rebalance = &factor.RebalanceConfig{EveryBars: 2}
-	c.Manifest.Portfolio.Transition = &factor.TransitionConfig{Mode: "direct"}
-	c.Manifest.Portfolio.Holding = &factor.HoldingConfig{MinBars: 2, MaxBars: 8}
+	c.Manifest.Portfolio.Rebalance = &fportfolio.RebalanceConfig{EveryBars: 2}
+	c.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "direct"}
+	c.Manifest.Portfolio.Holding = &fportfolio.HoldingConfig{MinBars: 2, MaxBars: 8}
 	return c
 }
 

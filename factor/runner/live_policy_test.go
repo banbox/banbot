@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"github.com/banbox/banbot/execution/account"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
 	"github.com/banbox/banbot/factor/research"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"path/filepath"
 	"reflect"
@@ -15,10 +18,10 @@ import (
 
 type bookPolicySink struct {
 	book    *backtest.Book
-	targets []*factor.PortfolioTarget
+	targets []*fportfolio.PortfolioTarget
 }
 
-func (s *bookPolicySink) ProcessSnapshot(context.Context, *factor.TargetPortfolio, map[int32]backtest.Quote, int64) error {
+func (s *bookPolicySink) ProcessSnapshot(context.Context, *fportfolio.TargetPortfolio, map[int32]backtest.Quote, int64) error {
 	return errors.New("unexpected legacy target")
 }
 func (s *bookPolicySink) ObserveQuote(_ context.Context, sid int32, q backtest.Quote, now int64) error {
@@ -30,10 +33,10 @@ func (s *bookPolicySink) StrategyNAV(context.Context, int64) (float64, error) {
 func (s *bookPolicySink) StrategyState(context.Context, int64) (backtest.State, error) {
 	return s.book.State(), nil
 }
-func (s *bookPolicySink) PolicyEvidence(_ context.Context, now int64) (factor.PortfolioEvidence, error) {
+func (s *bookPolicySink) PolicyEvidence(_ context.Context, now int64) (fportfolio.PortfolioEvidence, error) {
 	return s.book.PolicyEvidence(now)
 }
-func (s *bookPolicySink) AcceptProposal(_ context.Context, p factor.PortfolioProposal, v, cursor uint64, q map[int32]backtest.Quote, now int64) (account.PolicyReceipt, error) {
+func (s *bookPolicySink) AcceptProposal(_ context.Context, p fportfolio.PortfolioProposal, v, cursor uint64, q map[int32]backtest.Quote, now int64) (account.PolicyReceipt, error) {
 	receipt, err := s.book.AcceptProposal(p, v, cursor, q, now, 0, 0)
 	if receipt.Accepted && p.Target != nil {
 		s.targets = append(s.targets, p.Target)
@@ -43,18 +46,18 @@ func (s *bookPolicySink) AcceptProposal(_ context.Context, p factor.PortfolioPro
 
 func TestLivePolicyExpiryWithIncompleteScoresAndSameGridRetry(t *testing.T) {
 	const hour = int64(3600000)
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = nil
 	c.Manifest.Costs.FundingPolicy = "explicit-zero"
-	c.Plan, _ = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, _ = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	c.Manifest.Portfolio.K = 1
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	c.Manifest.Portfolio.LongNotional = 1
 	c.Manifest.Portfolio.ShortNotional = 0
-	c.Manifest.Portfolio.Rebalance = &factor.RebalanceConfig{EveryBars: 8}
-	c.Manifest.Portfolio.Holding = &factor.HoldingConfig{MaxBars: 1}
-	c.Manifest.Portfolio.Transition = &factor.TransitionConfig{Mode: "linear-exit", Basis: "quantity", ExitSteps: 8}
+	c.Manifest.Portfolio.Rebalance = &fportfolio.RebalanceConfig{EveryBars: 8}
+	c.Manifest.Portfolio.Holding = &fportfolio.HoldingConfig{MaxBars: 1}
+	c.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "linear-exit", Basis: "quantity", ExitSteps: 8}
 	book, _ := backtest.NewBook(10000)
 	sink := &bookPolicySink{book: book}
 	now := hour
@@ -70,7 +73,7 @@ func TestLivePolicyExpiryWithIncompleteScoresAndSameGridRetry(t *testing.T) {
 	})
 	observe := func(sid int32, source, tf, field string, at int64) {
 		t.Helper()
-		row := factor.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: tf, Sid: sid, TimeMS: at, EndMS: at, Closed: true, Values: map[string]any{field: 100 + float64(sid)}}, EventTime: at, AvailableAt: now, IngestedAt: now, Revision: 1, SourceVersion: "v1"}
+		row := fstore.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: tf, Sid: sid, TimeMS: at, EndMS: at, Closed: true, Values: map[string]any{field: 100 + float64(sid)}}, EventTime: at, AvailableAt: now, IngestedAt: now, Revision: 1, SourceVersion: "v1"}
 		if err := live.Observe(context.Background(), row); err != nil {
 			t.Fatal(err)
 		}
@@ -116,11 +119,11 @@ func TestLivePolicyExpiryWithIncompleteScoresAndSameGridRetry(t *testing.T) {
 }
 
 func TestPortfolioParameterScanBoundAndIsolation(t *testing.T) {
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	direct := c.Manifest.Portfolio
 	direct.Policy = "lifecycle-v1"
 	cohort := direct
-	cohort.Transition = &factor.TransitionConfig{Mode: "cohort", PeriodBars: 4}
+	cohort.Transition = &fportfolio.TransitionConfig{Mode: "cohort", PeriodBars: 4}
 	trials := []PortfolioTrial{{Name: "direct", Portfolio: direct}, {Name: "cohort", Portfolio: cohort}}
 	if _, err := ScanPortfolioTrials(context.Background(), c, trials, 1); err == nil {
 		t.Fatal("unbounded scan accepted")
@@ -135,7 +138,7 @@ func TestPortfolioParameterScanBoundAndIsolation(t *testing.T) {
 }
 
 func TestSharedAccountLifecycleStrategiesRemainIndependent(t *testing.T) {
-	base := paperConfig(t, archiveConfig(t, false))
+	base := paperConfig(t, ArchiveConfig(t, false))
 	base.Mode = Events
 	base.Manifest.Portfolio.Policy = "lifecycle-v1"
 	base.InitialNAV = 5000
@@ -144,8 +147,8 @@ func TestSharedAccountLifecycleStrategiesRemainIndependent(t *testing.T) {
 	two := base
 	one.StrategyID = "rotation-a"
 	two.StrategyID = "rotation-b"
-	one.Manifest.Portfolio.Transition = &factor.TransitionConfig{Mode: "linear-exit", ExitSteps: 4, Basis: "quantity"}
-	two.Manifest.Portfolio.Transition = &factor.TransitionConfig{Mode: "cohort", PeriodBars: 4}
+	one.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "linear-exit", ExitSteps: 4, Basis: "quantity"}
+	two.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "cohort", PeriodBars: 4}
 	configs := []Config{one, two}
 	sinks, done, err := NewPaperSinks(context.Background(), configs)
 	if err != nil {
@@ -168,7 +171,7 @@ func TestSharedAccountLifecycleStrategiesRemainIndependent(t *testing.T) {
 		if evidenceErr != nil {
 			t.Fatal(evidenceErr)
 		}
-		life, decodeErr := factor.DecodeLifecycleState(state.State)
+		life, decodeErr := fportfolio.DecodeLifecycleState(state.State)
 		if decodeErr != nil {
 			t.Fatal(decodeErr)
 		}
@@ -179,35 +182,35 @@ func TestSharedAccountLifecycleStrategiesRemainIndependent(t *testing.T) {
 }
 
 type allocationCapture struct {
-	capture
-	allocations []map[int32]factor.Allocation
+	Capture
+	allocations []map[int32]fportfolio.Allocation
 }
 
-func (o *allocationCapture) DecisionAllocation(factor.Frame, *factor.PortfolioTarget, []factor.Diagnostic) error {
+func (o *allocationCapture) DecisionAllocation(fcore.Frame, *fportfolio.PortfolioTarget, []fportfolio.Diagnostic) error {
 	return nil
 }
-func (o *allocationCapture) AllocationAccepted(target *factor.PortfolioTarget, _ backtest.State, _ int64) error {
+func (o *allocationCapture) AllocationAccepted(target *fportfolio.PortfolioTarget, _ backtest.State, _ int64) error {
 	o.allocations = append(o.allocations, target.Allocations())
 	return nil
 }
 
 func TestLifecycleReplayLiveParity(t *testing.T) {
 	const hour = int64(3600000)
-	c := archiveConfig(t, false)
+	c := ArchiveConfig(t, false)
 	c.Manifest.Labels = nil
 	c.Manifest.Costs = research.CostSpec{FundingPolicy: "explicit-zero"}
 	c.FundingSource = ""
-	c.Plan, _ = factor.New().Add("close", factor.Field("kline", "close", "1h")).Compile()
+	c.Plan, _ = fcore.New().Add("close", fcore.Field("kline", "close", "1h")).Compile()
 	c.Combo = research.ComboSpec{Method: research.Fixed, Columns: []string{"close"}, Weights: map[string]float64{"close": 1}}
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
 	c.Manifest.Portfolio.LongNotional, c.Manifest.Portfolio.ShortNotional = 1, 0
 	c.Manifest.Portfolio.K = 1
-	c.Manifest.Portfolio.Holding = &factor.HoldingConfig{MinBars: 1, MaxBars: 3}
-	c.Manifest.Portfolio.Transition = &factor.TransitionConfig{Mode: "linear-exit", Basis: "quantity", ExitSteps: 2}
-	store, _ := factor.NewVersionStore(1000)
-	var rounds [][]factor.VersionRecord
+	c.Manifest.Portfolio.Holding = &fportfolio.HoldingConfig{MinBars: 1, MaxBars: 3}
+	c.Manifest.Portfolio.Transition = &fportfolio.TransitionConfig{Mode: "linear-exit", Basis: "quantity", ExitSteps: 2}
+	store, _ := fstore.NewVersionStore(1000)
+	var rounds [][]fstore.VersionRecord
 	for grid := int64(1); grid <= 8; grid++ {
-		var records []factor.VersionRecord
+		var records []fstore.VersionRecord
 		for _, source := range []string{"kline", "tick"} {
 			for _, sid := range c.Snapshot.Universe.Investable {
 				at, tf, field, value := grid*hour, "1h", "close", float64(sid)
@@ -217,7 +220,7 @@ func TestLifecycleReplayLiveParity(t *testing.T) {
 				if source == "tick" {
 					at, tf, field, value = at+1, "event", "price", 100
 				}
-				record := factor.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: tf, Sid: sid, TimeMS: at, EndMS: at, Closed: true, Values: map[string]any{field: value}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}
+				record := fstore.VersionRecord{Series: orm.DataSeries{Source: source, TimeFrame: tf, Sid: sid, TimeMS: at, EndMS: at, Closed: true, Values: map[string]any{field: value}}, EventTime: at, AvailableAt: at, IngestedAt: at, Revision: 1, SourceVersion: "v1"}
 				if err := store.Put(record); err != nil {
 					t.Fatal(err)
 				}
@@ -230,7 +233,7 @@ func TestLifecycleReplayLiveParity(t *testing.T) {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c.Chunks = []Chunk{{Path: path, From: hour, To: 8*hour + 1}}
+	c.Chunks = []finput.Chunk{{Path: path, From: hour, To: 8*hour + 1}}
 	replay := &allocationCapture{}
 	if _, err := Run(context.Background(), c, nil, replay); err != nil {
 		t.Fatal(err)
@@ -256,7 +259,7 @@ func TestLifecycleReplayLiveParity(t *testing.T) {
 			}
 		}
 	}
-	var actual []map[int32]factor.Allocation
+	var actual []map[int32]fportfolio.Allocation
 	for _, target := range sink.targets {
 		actual = append(actual, target.Allocations())
 	}
@@ -266,9 +269,9 @@ func TestLifecycleReplayLiveParity(t *testing.T) {
 }
 
 func TestNewLiveOwnsLifecycleConfiguration(t *testing.T) {
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Manifest.Portfolio.Policy = "lifecycle-v1"
-	c.Manifest.Portfolio.Allocation = &factor.AllocationConfig{Method: "equal"}
+	c.Manifest.Portfolio.Allocation = &fportfolio.AllocationConfig{Method: "equal"}
 	book, _ := backtest.NewBook(c.InitialNAV)
 	live, err := NewLive(c, &bookPolicySink{book: book}, func() int64 { return 3600000 }, nil)
 	if err != nil {

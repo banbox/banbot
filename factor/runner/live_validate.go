@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/banbox/banbot/factor"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/research"
 )
 
@@ -16,7 +16,7 @@ func ValidateLiveConfig(c Config) error {
 	if err != nil {
 		return err
 	}
-	c, err = resolveDecisionPortfolio(c)
+	c, err = ResolveDecisionPortfolio(c)
 	if err != nil {
 		return err
 	}
@@ -27,7 +27,7 @@ func ValidateLiveConfig(c Config) error {
 	return err
 }
 
-func compileLiveDecision(c Config) (*factor.Plan, research.ComboSpec, error) {
+func compileLiveDecision(c Config) (*fcore.Plan, research.ComboSpec, error) {
 	var combo research.ComboSpec
 	if c.Execution.PaperFillModel != "" {
 		return nil, combo, errors.New("runner: paper fill models cannot configure live execution")

@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor/runner"
+	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/strat"
 	"sync/atomic"
 	"testing"
@@ -38,7 +38,7 @@ func TestSharedPrivateNeverClosingSourceHasBoundedCloseAndRecoveryMarker(t *test
 
 func testSharedPrivateNeverClosingSource(t *testing.T, processClose bool) {
 	var adapter *neverClosingReportAdapter
-	f := newSharedTriggerFixtureWithAdapter(t, func(p *runner.PaperAdapter) ledger.ExecutionAdapter {
+	f := newSharedTriggerFixtureWithAdapter(t, func(p *faccount.PaperAdapter) ledger.ExecutionAdapter {
 		adapter = &neverClosingReportAdapter{partialRuntimeAdapter: &partialRuntimeAdapter{paper: p, orders: map[string]*partialRuntimeOrder{}, partialEntry: true}, reports: make(chan accountpkg.BanexgStreamReport, 1)}
 		return adapter
 	})

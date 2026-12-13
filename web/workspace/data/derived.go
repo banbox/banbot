@@ -3,6 +3,7 @@ package data
 import (
 	"encoding/json"
 	"fmt"
+	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"net/url"
 	"strconv"
@@ -12,7 +13,6 @@ import (
 	bdata "github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/derive"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -127,7 +127,7 @@ func PreviewDerived(deps *bdata.RuntimeDeps, query url.Values) (*DerivedResult, 
 	}
 	spec := &derive.Spec{Name: input.Name, TimeFrame: strings.TrimSpace(input.Timeframe), Legs: input.Legs,
 		Outputs: input.Outputs, OHLC: input.OHLC, Fill: fill, MaxWaitMS: input.MaxWaitMS}
-	if _, ok := factor.ParseTimeFrameMS(spec.TimeFrame); !ok {
+	if _, ok := fcore.ParseTimeFrameMS(spec.TimeFrame); !ok {
 		return nil, fmt.Errorf("timeframe must be a positive numeric bar interval, such as 15m or 1h")
 	}
 	program, err := derive.Compile(spec)

@@ -161,15 +161,15 @@ expressions:
   - `ref.field("BTC/USDT:USDT", "close")` / `ref.field("BTC/USDT:USDT", "funding_rate", "rate")`：读取指定基准/参考品种的字段并广播到当期所有活跃标的（两参形式默认 `kline` 源；三参形式第 2 参数可为已声明 binding 别名或直接源名）。可与 `ts.corr`/`ts.beta` 或 `mtf.asof` 直接组合，如山寨币对 BTC 滚动 Beta `ts.beta(ts.ret(close, 1), ts.ret(ref.field("BTC/USDT:USDT", "close"), 1), 20)` 或 BTC 日线牛熊门控 `mtf.asof("1d", ref.field("BTC/USDT:USDT", "close") > ts.sma(ref.field("BTC/USDT:USDT", "close"), 200))`；即使 `"BTC/USDT:USDT"` 不在 `pairs`/`Investable` 中，存储回放也会经 `SIDMap` 自动解析并预加载其所需周期流，且不会将其纳入交易池。
 - 回归/分组：`group.residual(y,x)`（单变量截面 OLS 残差含截距，参考池拟合，需 ≥2 个有效对）、`group.ols(y,x1,...)`（多元，至少一个暴露）、`group.wls(y,w,x1,...)`（权重须正且有效）、`group.demean(x,"alias","field")` / `group.zscore(...)`（按分类字段组内去均值/z-score（总体标准差）；字段原始类型/NULL 保留，经 binding 采样；缺字段=Missing，NULL=Null）、内置加密赛道中性化 `cs.sector_demean(x)` / `cs.sector_zscore(x)`（别名 `group.sector_demean(x)` / `group.sector_zscore(x)` 或 `group.demean(x, sector)` / `group.zscore(x, sector)`；按 `snapshot.sid_map` 归一化主币自动划分为 `L1`/`L2`/`DeFi`/`AI_DePin`/`Meme`/`Gaming`/`Infra`/`Other` 共 8 个内置赛道，剥离 `/USDT:USDT`、`/USDT` 与 `1000` 倍数前缀如 `1000PEPE`→`PEPE`，零外部表依赖；`sector_code()` 输出数值赛道编码 `0..7`）、连续指标动态分位桶中性化 `group.quantile_demean(x,metric,n_buckets)` / `group.quantile_zscore(x,metric,n_buckets)` / `group.quantile_rank(x,metric,n_buckets)` / `group.quantile_pct_rank(x,metric,n_buckets)`（每时刻在参考池按 `metric` 排名确定性划分为 `n_buckets∈[2,1000]` 个等频桶如市值/成交额分层 `ts.sma(kline.quote,30)`，桶内对 `x` 做去均值/z-score/排名）。
 
-- Go 同名：`ts.x`/`cs.x`→`factor.X`（MACD/BBands 返回三节点；`group.ols/wls`→`MultiResidual/WeightedResidual`；`group.demean/zscore`→`...ByField`），见第 6 节。
-- 支持任意无环多阶段 `TS ↔ CS/GROUP` 管道（`factor.Compile` 自动按 `StageTS`/`StageCS` 拓扑阶段交替划分求值）：标量时序窗口、技术指标与逐点算子均可直接作用于截面或分组回归输出，例如特质波动率 `cs.zscore(ts.std(group.residual(ts.return(kline.close,1), kline.open), 20, 0))`、残差动量 `ts.sum(group.demean(ts.return(kline.close,1), "info", "sector"), 20)`、降换手平滑排名 `ts.sma(cs.pct_rank(kline.volume), 5)`、双截面滚动相关 `ts.corr(cs.pct_rank(kline.close), cs.pct_rank(kline.volume), 10)`；跨阶段预热长度自动按依赖链累加（`上游预热 + 下游窗口预热`），`ts.lag(x,0)` 原样返回。
+- Go 同名：`ts.x`/`cs.x`→`fcore.X`（MACD/BBands 返回三节点；`group.ols/wls`→`MultiResidual/WeightedResidual`；`group.demean/zscore`→`...ByField`），见第 6 节。
+- 支持任意无环多阶段 `TS ↔ CS/GROUP` 管道（`fcore.Compile` 自动按 `StageTS`/`StageCS` 拓扑阶段交替划分求值）：标量时序窗口、技术指标与逐点算子均可直接作用于截面或分组回归输出，例如特质波动率 `cs.zscore(ts.std(group.residual(ts.return(kline.close,1), kline.open), 20, 0))`、残差动量 `ts.sum(group.demean(ts.return(kline.close,1), "info", "sector"), 20)`、降换手平滑排名 `ts.sma(cs.pct_rank(kline.volume), 5)`、双截面滚动相关 `ts.corr(cs.pct_rank(kline.close), cs.pct_rank(kline.volume), 10)`；跨阶段预热长度自动按依赖链累加（`上游预热 + 下游窗口预热`），`ts.lag(x,0)` 原样返回。
 - `max(x,1e-8)` 等下界只对有效值生效，不补 NULL/缺字段/预热不足。
 - 截面/回归统计在冻结的 `Universe.Reference` 上拟合，输出仅对 `Investable` 有效资产有意义。
 - 预热例：`ts.macd_hist(..,12,26,9)`=33；缺失输入元组延长预热但不推进状态。
 
 ## 3. 流水线、输入与快照
 
-- 归档：`banbot data archive --input records.jsonl --out chunk.gob [--schema fields.yml] [--max-records N]`，输出 `{"archive":路径,"digest":内容哈希}`。每行 JSON 为 `factor.VersionRecord`（禁未知字段，键区分大小写）：
+- 归档：`banbot data archive --input records.jsonl --out chunk.gob [--schema fields.yml] [--max-records N]`，输出 `{"archive":路径,"digest":内容哈希}`。每行 JSON 为 `fstore.VersionRecord`（禁未知字段，键区分大小写）：
   `{"Series":{"Source":"kline","Sid":1,"TimeMS":0,"EndMS":3600000,"TimeFrame":"1h","Closed":true,"Values":{"close":100.5}},"EventTime":3600000,"Revision":1,"AvailableAt":3600000,"IngestedAt":3600000,"SourceVersion":"v1"}`
   `Series` 即 DataSeries（`Source Sid TimeMS EndMS TimeFrame Closed IsWarmUp Values`）。`--out` 已存在：哈希相同幂等成功，不同报 `immutable archive content conflict`。
 - tick 流约定：`Source:"tick"`、`TimeFrame:"event"`、`Values:{price}`（`TimeMS=EventTime`，常取收盘后 +1ms 以便决策后成交）；资金费流 `Source:"funding"`、`TimeFrame:"event"`、`Values:{rate}`。
@@ -245,15 +245,15 @@ expressions:
 ### 4.4 Go 组合扩展
 
 ```go
-type PortfolioBuilder func(factor.Frame, factor.Universe, factor.PortfolioSpec, research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error)
+type PortfolioBuilder func(fcore.Frame, fcore.Universe, fportfolio.PortfolioSpec, research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error)
 func RegisterPortfolioBuilder(name string, builder PortfolioBuilder) error          // 名唯一，不可为 top-bottom-k-v1
 func RegisterPortfolioBuilderIdentity(name, hash string) error                    // 须先注册 builder
 type PortfolioFactory func(Config) (PortfolioBuilder, error)
 type PortfolioValidator func(Config) error
 func RegisterPortfolioFactory(name string, factory PortfolioFactory, validators ...PortfolioValidator) error // 名含 "-v"，至多一个 validator
-func RegisterPortfolioPolicy(name string, factory factor.PortfolioPolicyFactory) error   // 名含 "-v"；内置仅 lifecycle-v1
-type PortfolioPolicy interface { Propose(factor.PortfolioContext, json.RawMessage) (factor.PortfolioProposal, error) }
-type PortfolioPolicyFactory func(factor.PortfolioPolicyConfig) (PortfolioPolicy, error)
+func RegisterPortfolioPolicy(name string, factory fportfolio.PortfolioPolicyFactory) error   // 名含 "-v"；内置仅 lifecycle-v1
+type PortfolioPolicy interface { Propose(fportfolio.PortfolioContext, json.RawMessage) (fportfolio.PortfolioProposal, error) }
+type PortfolioPolicyFactory func(fportfolio.PortfolioPolicyConfig) (PortfolioPolicy, error)
 func RegisterModelPortfolioBuilder(name string, config ModelBuilderConfig) error  // ModelBuilderConfig{ManifestID, Artifacts []research.ModelArtifact}
 func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error  
 ```
@@ -263,7 +263,7 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 - 类型：`Frame{GridTime, SnapshotID, PlanHash, DecisionTime, Values map[列名]map[SID]Numeric}`（含输出列与合成列 `score`）；`Universe{Version, Investable, Reference, Tradable, Evaluation, Tracked []int32, Static}`；`Numeric{Value, Validity}`（`valid missing null not-numeric non-finite warmup`）；`Diagnostic{Code, Detail}`；`PortfolioSpec` 含 StrategyID/AccountID/DecisionTime/ExecutableAt/ExpireAt/Budget{Version,Currency,NAV}/Mode 等。
 - `PortfolioContext` 含 Frame、Universe、Ideal、Spec、ScoreName、Positions(`map[SID]PositionEvidence{Quantity,PendingQuantity,FirstFillTime,FillEvents..}`)、Marks、Groups、Volatility、Beta、AssetNames、ForceExit、Previous、HoldingRules、TransitionRules、RebalanceDue、CapitalLimit 等；`PortfolioProposal{Target, NextState, Reasons, AcceptanceID, ReconcileSIDs, PlanSequence, DecisionTime, ExpireAt}`。
 - `TargetPortfolio`：`NewTargetPortfolio(spec, targets)`、`Spec/ID/Targets/EffectiveTargets(prev)/Notional(sid)`。`PortfolioTarget`：`NewPortfolioTarget(spec, map[SID]Allocation)`；`Allocation{Basis: nav-fraction|absolute-quantity, Value string}`；`Allocations()`、`AsWeightPortfolio()`（数量目标报错）、`PortfolioTargetFromWeights`、`EffectiveAllocations(prev)`。
-- 生命周期：`factor.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`EqualRiskContribution(cov)`、`NewLifecyclePolicy`。
+- 生命周期：`fportfolio.SelectPortfolio(frame, universe, spec, cfg)`、`SelectPortfolioScore(..., scoreName, groups)`、`AllocateSelected(selected, cfg, nav, scores, vol)`、`AllocateSelectedContext(selected, cfg, ctx, scores)`、`EqualRiskContribution(cov)`、`NewLifecyclePolicy`。
 - 注册名须带版本（如 `rotation-v1`），参数/实现变化须升版本或改 identity hash。
 
 ## 5. Go 注册入口与接口
@@ -272,14 +272,14 @@ func RegisterRiskPortfolioBuilder(name string, config RiskBuilderConfig) error
 
 ```go
 type FactorContext struct { TimeFrame string; Params *Params }
-func (f FactorContext) Open() / High() / Low() / Close() / Volume() / Quote() / BuyVolume() *factor.Node
-func (f FactorContext) Field(name string) *factor.Node               // factor.Field("kline", name, TimeFrame)
-func (f FactorContext) SourceField(source, name string) *factor.Node // 非 kline 数据源（如 "funding_rate"/"rate"、"open_interest"/"oi_value"、"premium_kline"/"close"；跨周期源自动无前视 AsOf 对齐）
-func (f FactorContext) RefField(symbol, name string) *factor.Node
-func (f FactorContext) RefSourceField(symbol, source, name string) *factor.Node
-func (f FactorContext) SubTF(sourceTF string, build func(FactorContext) *factor.Node, maxAge ...int64) *factor.Node
-func (f FactorContext) SectorCode() *factor.Node                     // factor.SectorCode(TimeFrame)
-type FactorSpec struct { Outputs map[string]*factor.Node; Combine research.ComboSpec }
+func (f FactorContext) Open() / High() / Low() / Close() / Volume() / Quote() / BuyVolume() *fcore.Node
+func (f FactorContext) Field(name string) *fcore.Node               // fcore.Field("kline", name, TimeFrame)
+func (f FactorContext) SourceField(source, name string) *fcore.Node // 非 kline 数据源（如 "funding_rate"/"rate"、"open_interest"/"oi_value"、"premium_kline"/"close"；跨周期源自动无前视 AsOf 对齐）
+func (f FactorContext) RefField(symbol, name string) *fcore.Node
+func (f FactorContext) RefSourceField(symbol, source, name string) *fcore.Node
+func (f FactorContext) SubTF(sourceTF string, build func(FactorContext) *fcore.Node, maxAge ...int64) *fcore.Node
+func (f FactorContext) SectorCode() *fcore.Node                     // fcore.SectorCode(TimeFrame)
+type FactorSpec struct { Outputs map[string]*fcore.Node; Combine research.ComboSpec }
 func RegisterFactor(name string, build func(FactorContext) (FactorSpec, error)) error
 ```
 - `Outputs` 非空；默认 `equal`+除保留列（`exposure_scale`/`long_scale`/`short_scale`/`volatility`/`beta` 及 `allocation.volatility_column`/`beta_column`）外的全部输出，可由 `Combine` 指定（YAML `combo` 覆盖）。
@@ -288,9 +288,9 @@ func RegisterFactor(name string, build func(FactorContext) (FactorSpec, error)) 
 ### 5.2 `runner.RegisterDefinition`
 
 ```go
-type DefinitionBuilder func(runner.Config) (*factor.Plan, research.ComboSpec, error)
+type DefinitionBuilder func(runner.Config) (*fcore.Plan, research.ComboSpec, error)
 func RegisterDefinition(name string, builder DefinitionBuilder) error   
-func CompileDefinition(c runner.Config) (*factor.Plan, research.ComboSpec, error)
+func CompileDefinition(c runner.Config) (*fcore.Plan, research.ComboSpec, error)
 func DefinitionCatalog() (builders, portfolios []string)
 ```
 - 内置 `momentum-vol`（5.5）；`definition` 缺省用 `run_policy.name`；`expressions`/`Plan`/`definition` 互斥（传 `Plan` 须显式 `Combo`）。
@@ -299,12 +299,12 @@ func DefinitionCatalog() (builders, portfolios []string)
 
 ```go
 type Config struct {
-    Definition string; Expressions *expr.Spec; Plan *factor.Plan
+    Definition string; Expressions *expr.Spec; Plan *fcore.Plan
     Combo research.ComboSpec          // 外层覆盖
     Manifest research.ManifestSpec    // Parameters、Labels、Portfolio、Costs、Currency
     Factor research.MomentumVolConfig // Source, Field, TimeFrame, Window, DDOF, WinsorTail, Standardize
     PortfolioBuilder PortfolioBuilder // 非 nil 时覆盖 YAML
-    PolicyContext func(context.Context, *factor.PortfolioContext) error
+    PolicyContext func(context.Context, *fportfolio.PortfolioContext) error
     Prices PriceStream; FundingSource, OptionExpirySource, TerminalSettlementSource string
     DecisionInterval, LatencyMS, ExpiryMS, LabelWaitMS, DecisionDelayMS int64
     MaxRecords, MaxPending int; InitialNAV, AccountInitialNAV float64
@@ -318,14 +318,14 @@ func (c Config) Params() *Params   // 读 Manifest.Parameters（私有副本）
 
 ```go
 type LabelSpec struct{ /* 同 1.5 labels；Kind: executable-return|close-to-close */ }
-func ReturnLabel(spec LabelSpec, sid int32, decision, begin, end, available int64, beginPrice, endPrice factor.Numeric) (Label, error)
+func ReturnLabel(spec LabelSpec, sid int32, decision, begin, end, available int64, beginPrice, endPrice fcore.Numeric) (Label, error)
 type ComboSpec struct{ /* 字段同 1.4，Method 为 ComboMethod */ }
-func Combine(frame factor.Frame, universe factor.Universe, spec ComboSpec, history *ICHistory) (map[int32]factor.Numeric, []factor.Diagnostic, error)
+func Combine(frame fcore.Frame, universe fcore.Universe, spec ComboSpec, history *ICHistory) (map[int32]fcore.Numeric, []fportfolio.Diagnostic, error)
 func NewICHistory(window int, label string, columns []string) (*ICHistory, error)
-func Evaluate(frame factor.Frame, universe factor.Universe, labels []Label, spec EvaluationSpec) (Report, error)
+func Evaluate(frame fcore.Frame, universe fcore.Universe, labels []Label, spec EvaluationSpec) (Report, error)
 type ManifestSpec struct{ /* 字段同 1.9 manifest 键 */ }
 func BuildManifest(spec ManifestSpec) (*Manifest, error)
-type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Selection/Holding/Transition/Allocation 为 *factor.XxxConfig */ }
+type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Selection/Holding/Transition/Allocation 为 *fportfolio.XxxConfig */ }
 ```
 - `Report`：每列 Coverage、缺失原因计数、每标签 IC/RankIC/五分位收益/单调性、换手、排名自相关、风险暴露；截面相关矩阵；`Performance`（毛/净收益、单边换手、成本）；`EvaluationSpec`：`AsOf PrimaryLabel CostRate CurrentWeights PreviousWeights PreviousColumns Exposures`。
 - 滚动训练：`VisibleTrainingRows(rows, window)`、`RollingWindows(start, end, trainMS, testMS, stepMS, embargoMS, minSamples)`；模型：`RegisterModel`、`FitModel`、`RestoreModel/PublishModel/LoadModel`、`LinearModel`；试验：`OpenTrialLedger(path, max)`、`CompareTrials`、`SelectParameters`、`ResolveParameters`、`ResearchCache`；风险：`EstimateCovariance(returns, shrinkage, diagonal)`、`risk.Optimize(OptimizationSpec)`（超限结果不可作普通目标）。
@@ -341,14 +341,14 @@ type PortfolioDefinition struct{ /* 字段同 4.1 portfolio 键；Rebalance/Sele
 package factors
 
 import (
-    "github.com/banbox/banbot/factor"
+    fcore "github.com/banbox/banbot/factor/core"
     "github.com/banbox/banbot/factor/runner"
 )
 
 func init() {
     if err := runner.RegisterFactor("my-mom-v1", func(c runner.FactorContext) (runner.FactorSpec, error) {
-        ret := factor.Return(c.Close(), c.Params.Int("window", 24))
-        return runner.FactorSpec{Outputs: map[string]*factor.Node{"mom": factor.ZScore(ret)}}, c.Params.Err()
+        ret := fcore.Return(c.Close(), c.Params.Int("window", 24))
+        return runner.FactorSpec{Outputs: map[string]*fcore.Node{"mom": fcore.ZScore(ret)}}, c.Params.Err()
     }); err != nil {
         panic(err)
     }
@@ -395,7 +395,7 @@ func Rank/PctRank/ZScore/RobustZScore/CsMean/CsSum(x *Node) *Node
 func Winsorize(x *Node, tail float64) *Node; MADWinsorize(x *Node, k float64) *Node; Quantile(x *Node, q float64) *Node
 func GroupDemeanByField(x, field *Node) *Node; GroupZScoreByField(x, field *Node) *Node
 func SectorCode(timeframe string) *Node; SectorDemean(x *Node) *Node; SectorZScore(x *Node) *Node
-func NormalizeCryptoBaseSymbol(symbol string) string; CryptoSector(symbol string) string; CryptoSectorCode(symbol string) int
+// data/sector（包 sector）：func NormalizeBase(symbol string) string; Crypto(symbol string) string; CryptoCode(symbol string) int
 func QuantileGroupDemean/QuantileGroupZScore/QuantileGroupRank/QuantileGroupPctRank(x, metric *Node, nBuckets int) *Node
 func Residual(y, x *Node) *Node; MultiResidual(y *Node, xs ...*Node) *Node; WeightedResidual(y, w *Node, xs ...*Node) *Node
 func Linear(inputs []*Node, weights []float64) *Node
@@ -405,7 +405,7 @@ func Compile(outputs map[string]*Node) (*Plan, error)
 type StageKind string; type Stage struct { Index int; Kind StageKind; Nodes []string } // StageTS="TS", StageCS="CS"
 func (p *Plan) Hash/TimeFrame/Outputs/Inputs/ScopedInputs/ReferenceSymbols/WarmupLength/StateRetention/NodeCount/StageCount/Stages
 ```
-- `GroupDemean`/`GroupZScore`（不带 ByField）为旧接口，无年龄限制；新代码用 `...ByField`，分类字段须为 `factor.Field` 或 `AsOfField`。
+- `GroupDemean`/`GroupZScore`（不带 ByField）为旧接口，无年龄限制；新代码用 `...ByField`，分类字段须为 `fcore.Field` 或 `AsOfField`。
 - `Custom` 不得在闭包里保存滚动状态；需要历史算子须扩展内核。
 - 指标窗口 [1,10000]；MACD 要求 fast<slow；BBands 倍数非负。`Session`/`Plan.Batch` 由运行时持有，策略不直接调用。
 

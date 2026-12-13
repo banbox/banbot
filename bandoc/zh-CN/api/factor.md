@@ -22,7 +22,7 @@
 
 ## 注册与编译
 
-`runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error` 注册 Go 图；`DefinitionBuilder` 是 `func(runner.Config) (*factor.Plan, research.ComboSpec, error)`。同名重复注册失败。内置定义为 momentum-vol。
+`runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error` 注册 Go 图；`DefinitionBuilder` 是 `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`。同名重复注册失败。内置定义为 momentum-vol。
 
 `runner.RegisterPortfolioBuilder(name string, builder runner.PortfolioBuilder) error` 注册自定义目标生成器；builder 接受 Frame、Universe、PortfolioSpec、PortfolioDefinition，返回目标、诊断和 error。唯一版本名不能使用保留的 top-bottom-k-v1。
 
@@ -40,20 +40,20 @@ package main
 import (
     "fmt"
     "github.com/banbox/banbot/entry"
-    "github.com/banbox/banbot/factor"
+    fcore "github.com/banbox/banbot/factor/core"
     "github.com/banbox/banbot/factor/research"
     "github.com/banbox/banbot/factor/runner"
 )
 
-func buildMomentum(c runner.Config) (*factor.Plan, research.ComboSpec, error) {
+func buildMomentum(c runner.Config) (*fcore.Plan, research.ComboSpec, error) {
     if c.Factor.Source == "" || c.Factor.Field == "" || c.Factor.TimeFrame == "" || c.Factor.Window < 2 {
         return nil, research.ComboSpec{}, fmt.Errorf("source, field, timeframe and window >= 2 are required")
     }
-    price := factor.Positive(factor.Field(c.Factor.Source, c.Factor.Field, c.Factor.TimeFrame))
-    returns := factor.Return(price, c.Factor.Window)
-    plan, err := factor.New().
-        Add("momentum", factor.ZScore(returns)).
-        Add("momentum_rank", factor.Rank(returns)).
+    price := fcore.Positive(fcore.Field(c.Factor.Source, c.Factor.Field, c.Factor.TimeFrame))
+    returns := fcore.Return(price, c.Factor.Window)
+    plan, err := fcore.New().
+        Add("momentum", fcore.ZScore(returns)).
+        Add("momentum_rank", fcore.Rank(returns)).
         Compile()
     return plan, research.ComboSpec{
         Method: research.Equal,
@@ -84,17 +84,17 @@ run_policy:
 
 `runner.RegisterFactor(name string, build func(runner.FactorContext) (runner.FactorSpec, error)) error` 注册简单截面因子。`FactorContext` 提供 `Open/High/Low/Close/Volume/Quote/BuyVolume`、`Field`、`SourceField`、`RefField`、`RefSourceField`、`SubTF`、`SectorCode` 等节点构造方法（说明见[指南](../guide/factor.md#截面因子-一次注册)），`Params` 读取参数；注册调用和 builder 中的 `Params.Err()` 都需检查。`FactorSpec.Outputs` 为命名节点，省略 Combine 时等权合成。
 
-统计套利注册函数（详见[统计套利与期现](../guide/statarb.md)）：
+统计套利注册函数在包 `factor/strategies/statarb`（别名 `fstatarb`），首参为 `*runner.Registry`（进程级默认注册表为 `runner.Default()`）；详见[统计套利与期现](../guide/statarb.md)：
 
 | 函数 | 说明 |
 | --- | --- |
-| `RegisterPairs(name string, build func(*runner.Params) (runner.PairsSpec, error)) error` | 固定配对；每次运行创建独立 builder 与统计状态 |
-| `RegisterRollingPairs(name string, build func(*runner.Params) (runner.RollingPairsSpec, error)) error` | 形成期加交易期的滚动重选配对 |
-| `RegisterBaskets(name string, spec runner.BasketsSpec) error` / `RegisterBasketsParams(name string, build func(*runner.Params) (runner.BasketsSpec, error)) error` | 2 到 12 腿协整篮子 |
-| `RegisterResidualStatArb(name string, spec runner.ResidualStatArbSpec) error` / `RegisterResidualStatArbParams(...)` | PCA / 基准残差 s-score |
+| `RegisterPairs(rg *runner.Registry, name string, build func(*runner.Params) (fstatarb.PairsSpec, error)) error` | 固定配对；每次运行创建独立 builder 与统计状态 |
+| `RegisterRollingPairs(rg *runner.Registry, name string, build func(*runner.Params) (fstatarb.RollingPairsSpec, error)) error` | 形成期加交易期的滚动重选配对 |
+| `RegisterBaskets(rg *runner.Registry, name string, spec fstatarb.BasketsSpec) error` / `RegisterBasketsParams(rg *runner.Registry, name string, build func(*runner.Params) (fstatarb.BasketsSpec, error)) error` | 2 到 12 腿协整篮子 |
+| `RegisterResidualStatArb(rg *runner.Registry, name string, spec fstatarb.ResidualStatArbSpec) error` / `RegisterResidualStatArbParams(...)` | PCA / 基准残差 s-score |
 | `BuildBasketsRegistration`、`BuildBasketsParamsRegistration`、`BuildResidualStatArbRegistration`、`BuildResidualStatArbParamsRegistration` | 返回 `runner.Registration`，可在不写全局注册表时构造并测试 |
 
-`Params` 提供 `Float`、`Int`、`Bool`、`Err`、`Unused`，没有字符串读取方法。`runner.Pair{Y, X}` 使用与运行时一致的标准 symbol。
+`Params` 提供 `Float`、`Int`、`Bool`、`Err`、`Unused`，没有字符串读取方法。`fstatarb.Pair{Y, X}` 使用与运行时一致的标准 symbol。
 
 `statistics.NewRollingSpread(window int) (*RollingSpread, error)` 的 `Observe(x, y float64) (statistics.SpreadPoint, bool)` 消费两个对数价格；`statistics.NewBandTrader(cfg BandConfig) (*BandTrader, error)` 的 `Step(z float64) int` 返回 -1/0/+1。每个价差使用独立实例。它们不依赖任何引擎，只计算统计量与方向，不会创建订单，也不证明协整、成交同步或盈利。
 
@@ -110,15 +110,15 @@ Plan、ComputationGroup、PortfolioBuilder、PolicyContext、HistoricalInput、O
 
 ```go
 type PortfolioPolicy interface {
-    Propose(factor.PortfolioContext, json.RawMessage) (factor.PortfolioProposal, error)
+    Propose(fportfolio.PortfolioContext, json.RawMessage) (fportfolio.PortfolioProposal, error)
 }
 ```
 
-这是 `factor.PortfolioPolicy` 的接口签名。`PortfolioContext` 提供冻结 Frame/Universe、理想组合、PortfolioSpec、策略 NAV、只读 Positions、Marks、StateVersion、LedgerCursor 和 Previous。`Config.PolicyContext` 可补充当时可见的 Groups、Volatility、Beta、ForceExit、RebalanceDue、HoldingRules 和 TransitionRules。资产显式 `by_asset` 覆盖优先于 resolver 规则，再回退默认规则。参数产物先通过 `research.ResolveParameters` 验证 hash、manifest、训练截止和可用时间。
+这是 `fportfolio.PortfolioPolicy` 的接口签名。`PortfolioContext` 提供冻结 Frame/Universe、理想组合、PortfolioSpec、策略 NAV、只读 Positions、Marks、StateVersion、LedgerCursor 和 Previous。`Config.PolicyContext` 可补充当时可见的 Groups、Volatility、Beta、ForceExit、RebalanceDue、HoldingRules 和 TransitionRules。资产显式 `by_asset` 覆盖优先于 resolver 规则，再回退默认规则。参数产物先通过 `research.ResolveParameters` 验证 hash、manifest、训练截止和可用时间。
 
-`PositionEvidence.FirstFillTime` 与 `FillEvents` 来自真实成交；目标生成、接纳、订单提交不增加持仓年龄。`PortfolioProposal` 返回 Target、NextState、Reasons、AcceptanceID 和需取消增仓的 ReconcileSIDs。NextState 必须是合法 JSON，大小受 `factor.MaxPortfolioStateBytes` 限制；自定义 opaque JSON 不套用内置 LifecycleState schema。没有目标但改变 checkpoint 的提案也必须有 AcceptanceID。
+`PositionEvidence.FirstFillTime` 与 `FillEvents` 来自真实成交；目标生成、接纳、订单提交不增加持仓年龄。`PortfolioProposal` 返回 Target、NextState、Reasons、AcceptanceID 和需取消增仓的 ReconcileSIDs。NextState 必须是合法 JSON，大小受 `fportfolio.MaxPortfolioStateBytes` 限制；自定义 opaque JSON 不套用内置 LifecycleState schema。没有目标但改变 checkpoint 的提案也必须有 AcceptanceID。
 
-`factor.NewPortfolioTarget(spec, allocations)` 创建版本 1、内容寻址的不可变目标；getter 返回拥有副本。每个 SID 的 Allocation 使用有限普通十进制字符串 Value，Basis 为：
+`fportfolio.NewPortfolioTarget(spec, allocations)` 创建版本 1、内容寻址的不可变目标；getter 返回拥有副本。每个 SID 的 Allocation 使用有限普通十进制字符串 Value，Basis 为：
 
 | Basis | 含义 |
 | --- | --- |
@@ -147,7 +147,7 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 
 | API | 用途与边界 |
 | --- | --- |
-| `factor.RobustZScore` / `MADWinsorize` / `MultiResidual` / `WeightedResidual` | Reference 池的稳健变换、多暴露 OLS/WLS；对应表达式见[指南](../guide/factor.md#稳健表达式与研究扩展) |
+| `fcore.RobustZScore` / `MADWinsorize` / `MultiResidual` / `WeightedResidual` | Reference 池的稳健变换、多暴露 OLS/WLS；对应表达式见[指南](../guide/factor.md#稳健表达式与研究扩展) |
 | `runner.ScanPortfolioTrials` | 有上限、独立配置/状态的组合扫描，不能把全样本最优带入过去 |
 | `research.SelectParameters` / `ResolveParameters` | episode 独立样本、组/全局收缩和 PIT 参数产物；候选参数纳入内容 hash |
 | `research.RegisterModel` / `FitModel` / `RestoreModel` | 每次 fit 创建 trainer，Predictor 只接特征；内置含截距 ridge/OLS，ridge 不惩罚截距 |

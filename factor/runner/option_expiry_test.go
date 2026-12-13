@@ -8,14 +8,17 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/backtest"
+	fcore "github.com/banbox/banbot/factor/core"
+	finput "github.com/banbox/banbot/factor/input"
+	fportfolio "github.com/banbox/banbot/factor/portfolio"
+	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 )
 
 func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	ctx := context.Background()
-	c := paperConfig(t, archiveConfig(t, false))
+	c := paperConfig(t, ArchiveConfig(t, false))
 	c.Mode = Events
 	c.Manifest.Costs.FeeRate = 0
 	c.Manifest.Costs.SlippageRate = 0
@@ -33,8 +36,8 @@ func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	if err := sink.ObserveQuote(ctx, 1, q, 12); err != nil {
 		t.Fatal(err)
 	}
-	sp := factor.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: factor.FrozenBudget{Version: "budget", Currency: "USD", NAV: 10000}, Mode: factor.Full}
-	p, err := factor.NewTargetPortfolio(sp, map[int32]float64{1: .001})
+	sp := fportfolio.PortfolioSpec{StrategyID: c.StrategyID, AccountID: c.AccountID, DecisionTime: 10, ExecutableAt: 11, ExpireAt: 100, PlanSequence: 1, SnapshotID: "snapshot", PlanHash: "definition", FactorPlanHash: "dag", UniverseVersion: "u", Budget: fportfolio.FrozenBudget{Version: "budget", Currency: "USD", NAV: 10000}, Mode: fportfolio.Full}
+	p, err := fportfolio.NewTargetPortfolio(sp, map[int32]float64{1: .001})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +53,7 @@ func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	}
 	// A Full flat proposal still closes another asset, and may omit the option
 	// explicitly: EffectiveAllocations supplies its zero against prior exposure.
-	previous, err := factor.PortfolioTargetFromWeights(p)
+	previous, err := fportfolio.PortfolioTargetFromWeights(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,16 +62,16 @@ func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	flatSpec.ExecutableAt = 1005
 	flatSpec.ExpireAt = 1100
 	flatSpec.PlanSequence = 2
-	flatAllocation, err := factor.NewPortfolioTarget(flatSpec, map[int32]factor.Allocation{3: {Basis: factor.AbsoluteQuantity, Value: "0"}})
+	flatAllocation, err := fportfolio.NewPortfolioTarget(flatSpec, map[int32]fportfolio.Allocation{3: {Basis: fportfolio.AbsoluteQuantity, Value: "0"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending := &pendingProposal{proposal: factor.PortfolioProposal{Target: flatAllocation}}
+	pending := &pendingProposal{proposal: fportfolio.PortfolioProposal{Target: flatAllocation}}
 	freshEquity := map[int32]backtest.Quote{3: {AtMS: 1005, AvailableAt: 1005, Price: 100}}
 	if ready, err := proposalReady(ctx, sink, pending, previous, freshEquity, 1005, []int32{1, 3}); err != nil || ready {
 		t.Fatal("elapsed expiry without settlement exempted quote", ready, err)
 	}
-	r := factor.VersionRecord{Series: orm.DataSeries{Source: "option-expiry", Sid: 1, TimeMS: 1000, EndMS: 1000, Closed: true, Values: map[string]any{"fixing": "110"}}, EventTime: 1000, AvailableAt: 1002, IngestedAt: 1003, Revision: 1, SourceVersion: "v1"}
+	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "option-expiry", Sid: 1, TimeMS: 1000, EndMS: 1000, Closed: true, Values: map[string]any{"fixing": "110"}}, EventTime: 1000, AvailableAt: 1002, IngestedAt: 1003, Revision: 1, SourceVersion: "v1"}
 	if err := sink.ObserveOptionExpiryRecord(ctx, r, 1002); err == nil {
 		t.Fatal("unobserved receipt accepted")
 	}
@@ -84,11 +87,11 @@ func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	if ready, err := proposalReady(ctx, sink, pending, previous, nil, 1005, []int32{1, 3}); err != nil || ready {
 		t.Fatal("settled option exempted other asset quote", ready, err)
 	}
-	resurrect, err := factor.NewPortfolioTarget(flatSpec, map[int32]factor.Allocation{1: {Basis: factor.AbsoluteQuantity, Value: "1"}, 3: {Basis: factor.AbsoluteQuantity, Value: "0"}})
+	resurrect, err := fportfolio.NewPortfolioTarget(flatSpec, map[int32]fportfolio.Allocation{1: {Basis: fportfolio.AbsoluteQuantity, Value: "1"}, 3: {Basis: fportfolio.AbsoluteQuantity, Value: "0"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ready, err := proposalReady(ctx, sink, &pendingProposal{proposal: factor.PortfolioProposal{Target: resurrect}}, previous, freshEquity, 1005, []int32{1, 3}); err == nil || ready {
+	if ready, err := proposalReady(ctx, sink, &pendingProposal{proposal: fportfolio.PortfolioProposal{Target: resurrect}}, previous, freshEquity, 1005, []int32{1, 3}); err == nil || ready {
 		t.Fatal("settled nonzero target exempted", ready, err)
 	}
 	state, err = sink.StrategyState(ctx, 1004)
@@ -106,7 +109,7 @@ func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 	sp.ExecutableAt = 1005
 	sp.ExpireAt = 1100
 	sp.PlanSequence = 2
-	flat, err := factor.NewTargetPortfolio(sp, map[int32]float64{1: 0})
+	flat, err := fportfolio.NewTargetPortfolio(sp, map[int32]float64{1: 0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,11 +132,11 @@ func TestOptionSinkPremiumNAVAndPublishedExpiry(t *testing.T) {
 
 func TestOptionExpiryArchiveSourceRetainsPublicationClock(t *testing.T) {
 	ctx := context.Background()
-	store, err := factor.NewVersionStore(10)
+	store, err := fstore.NewVersionStore(10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := factor.VersionRecord{Series: orm.DataSeries{Source: "option-expiry", TimeFrame: "event", Sid: 1, TimeMS: 1000, EndMS: 1000, Closed: true, Values: map[string]any{"fixing": "110", "custom": int64(7), "null": nil}}, EventTime: 1000, AvailableAt: 1002, IngestedAt: 1004, Revision: 1, SourceVersion: "v1"}
+	r := fstore.VersionRecord{Series: orm.DataSeries{Source: "option-expiry", TimeFrame: "event", Sid: 1, TimeMS: 1000, EndMS: 1000, Closed: true, Values: map[string]any{"fixing": "110", "custom": int64(7), "null": nil}}, EventTime: 1000, AvailableAt: 1002, IngestedAt: 1004, Revision: 1, SourceVersion: "v1"}
 	if err := store.Put(r); err != nil {
 		t.Fatal(err)
 	}
@@ -141,8 +144,8 @@ func TestOptionExpiryArchiveSourceRetainsPublicationClock(t *testing.T) {
 	if _, err := store.Export(path); err != nil {
 		t.Fatal(err)
 	}
-	c := Config{MaxRecords: 10, OptionExpirySource: "option-expiry", Prices: PriceStream{Source: "prices"}, Snapshot: factor.SnapshotSpec{ReplayTime: 1}}
-	input, err := openArchiveInput(ctx, c, Chunk{Path: path, From: 999, To: 1005})
+	c := Config{MaxRecords: 10, OptionExpirySource: "option-expiry", Prices: PriceStream{Source: "prices"}, Snapshot: fcore.SnapshotSpec{ReplayTime: 1}}
+	input, err := finput.OpenArchiveInput(ctx, c.InputRules(), finput.Chunk{Path: path, From: 999, To: 1005})
 	if err != nil {
 		t.Fatal(err)
 	}
