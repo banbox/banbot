@@ -1,6 +1,7 @@
 package live
 
 import (
+	"embed"
 	"strings"
 
 	"github.com/banbox/banbot/core"
@@ -8,6 +9,11 @@ import (
 	"github.com/banbox/banbot/web/mcp/gateway"
 	"github.com/banbox/banbot/web/op"
 )
+
+// promptFiles holds the MCP prompt texts (prompts/<name>.md).
+//
+//go:embed prompts/*.md
+var promptFiles embed.FS
 
 func liveToolError(stage, field, reason string) *mcp.ToolError {
 	return &mcp.ToolError{Stage: stage, Field: field, Reason: reason}
@@ -22,13 +28,7 @@ func (h *apiHandlers) liveMCPRegistry(market *dashboardMarket) *mcp.Registry {
 	op.MCP(r, op.WithAccount(h.approvalRulesOp())...)
 	h.registerMCPInspection(r)
 	op.MCP(r, op.WithAccount(h.toolOps()...)...)
-	mcp.RegisterPrompt(r, "readonly_inspection", "Inspect the selected live account using read-only tools",
-		"Inspect the authenticated live account using read-only tools. Start with get_exec_status and get_risk_summary. "+
-			"Use get_shutdown_progress and get_factor_state for runtime details, get_order_detail and get_order_lifecycle for a specific bot order, "+
-			"and get_trade_diagnostics and query_audit for closed-order statistics and remote actions. "+
-			"Use get_inspect_result for the latest inspector snapshot and list_operations to find your approval IDs for get_operation. "+
-			"Pass source.next_cursor as cursor to continue a page. Report the account scope, any missing or unavailable evidence, and the tools used. "+
-			"Do not call write tools or infer that an unavailable lifecycle means the order never existed.", mcp.Read)
+	mcp.RegisterPromptFile(r, promptFiles, "readonly_inspection", "Inspect the selected live account using read-only tools", mcp.Read)
 	h.registerMCPWrites(r)
 	h.registerMCPScripts(r)
 	h.registerMCPCoverage(r)

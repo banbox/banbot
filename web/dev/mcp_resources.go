@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -10,6 +11,11 @@ import (
 	"github.com/banbox/banbot/kb"
 	"github.com/banbox/banbot/web/mcp"
 )
+
+// promptFiles holds the MCP prompt texts (prompts/<name>.md).
+//
+//go:embed prompts/*.md
+var promptFiles embed.FS
 
 const (
 	mcpBacktestResourceBase = "banbot://reports/v1/backtests/"
@@ -63,10 +69,8 @@ func (s *DevServer) registerMCPResources(r *mcp.Registry) {
 			raw, err := json.Marshal(map[string]any{"data": data, "next_cursor": source.NextCursor})
 			return string(raw), err
 		})
-	mcp.RegisterPrompt(r, "backtest_review", "Review a completed backtest and its evidence",
-		"Use get_task, get_backtest_summary, and the report and configuration snapshots for the given task ID. Report the sample period, strategy revision and configuration evidence available, costs, drawdown and benchmark context. Use paginated orders, signals or order events to investigate anomalies. Distinguish missing artifacts from zero observations. Report findings with task IDs and resource URIs.", mcp.Read)
-	mcp.RegisterPrompt(r, "optimization_review", "Review optimization trials and validation coverage",
-		"Use get_task and paginated get_optimize_trials for the given task ID. Compare the baseline and selected trials, check training and validation windows, costs, failed trials and sample coverage. Explain missing evidence and report the task ID and candidate parameters. Ask before starting another run.", mcp.Read)
+	mcp.RegisterPromptFile(r, promptFiles, "backtest_review", "Review a completed backtest and its evidence", mcp.Read)
+	mcp.RegisterPromptFile(r, promptFiles, "optimization_review", "Review optimization trials and validation coverage", mcp.Read)
 }
 
 func mcpReportResourceID(uri, base, suffix string) (int64, error) {
