@@ -43,13 +43,13 @@ func (s FinPanelSpec) normalize() (FinPanelSpec, orm.FinFieldRef, error) {
 	if err != nil {
 		return s, ref, fmt.Errorf("factor: %w", err)
 	}
-	if finMetaOf(ref.Name) != finMetaNone && ref.View != orm.FinViewCur {
+	if FinIsMeta(ref.Name) && ref.View != orm.FinViewCur {
 		return s, ref, fmt.Errorf("factor: %s has no derived view", ref.Name)
 	}
 	if s.MaxAgeMS < 0 {
 		return s, ref, errors.New("factor: fundamentals panel max age must be nonnegative")
 	}
-	s.Field = finRefText(ref.Name, ref.View)
+	s.Field = FinRefText(ref.Name, ref.View)
 	return s, ref, nil
 }
 
@@ -220,7 +220,7 @@ func (r *finPanelRun) fingerprint(from, to int64) (orm.FinFingerprint, error) {
 
 func (r *finPanelRun) load(sids []int32) (map[int32]*orm.FinTimeline, error) {
 	var fields []string
-	if finMetaOf(r.ref.Name) == finMetaNone {
+	if !FinIsMeta(r.ref.Name) {
 		fields = []string{r.ref.Name}
 	} else {
 		fields = []string{}
@@ -248,17 +248,14 @@ func (r *finPanelRun) loadAll() (map[int32]*orm.FinTimeline, error) {
 // fillColumn sweeps one instrument's cursor over the rows of a chunk.
 func (r *finPanelRun) fillColumn(data []float64, sp panelSpan, s int, tl *orm.FinTimeline) {
 	n := len(r.sids)
-	meta := &finNodeMeta{view: r.ref.View, meta: finMetaOf(r.ref.Name), maxAge: r.spec.MaxAgeMS, col: 0}
-	st := finAssetState{cur: []orm.FinCursor{tl.At(r.grid.Times[sp.lo])}, cols: [][]int{{tl.FieldIndex(r.ref.Name)}}}
+	sweep := NewFinSweep(tl, r.ref.View, r.ref.Name, r.spec.MaxAgeMS, r.grid.Times[sp.lo])
 	for t := sp.lo; t < sp.hi; t++ {
-		gridMS := r.grid.Times[t]
-		st.cur[0].Advance(gridMS)
-		value := finValue(meta, &st, gridMS)
+		value := sweep.At(r.grid.Times[t])
 		cell := (t-sp.lo)*n + s
 		if value.Validity == Valid {
 			data[cell] = value.Value
 		} else {
-			data[cell] = nan
+			data[cell] = math.NaN()
 		}
 	}
 }

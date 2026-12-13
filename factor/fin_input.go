@@ -76,10 +76,10 @@ func canonicalFinField(field string) string {
 	if err != nil {
 		return field
 	}
-	return finRefText(ref.Name, ref.View)
+	return FinRefText(ref.Name, ref.View)
 }
 
-func finRefText(name string, view orm.FinView) string {
+func FinRefText(name string, view orm.FinView) string {
 	switch view {
 	case orm.FinViewPrev:
 		return name + "@prev"
@@ -132,7 +132,7 @@ func validateFinNode(spec NodeSpec, count int) error {
 	if err != nil {
 		return fmt.Errorf("factor: %w", err)
 	}
-	if finRefText(ref.Name, ref.View) != spec.Field {
+	if FinRefText(ref.Name, ref.View) != spec.Field {
 		return fmt.Errorf("factor: fundamentals field %q is not in canonical form", spec.Field)
 	}
 	if finMetaOf(ref.Name) != finMetaNone && ref.View != orm.FinViewCur {
@@ -355,4 +355,29 @@ func finCell(v float64) Numeric {
 		return Numeric{nan, Null}
 	}
 	return numeric(v)
+}
+
+// FinIsMeta reports whether name is a derived metadata field (period end, publication time, age) that has no
+// previous/year-ago view.
+func FinIsMeta(name string) bool { return finMetaOf(name) != finMetaNone }
+
+// FinSweep reads one fundamentals reference of one instrument along advancing grid times: the same cursor and
+// arithmetic as a fin-field node, for callers that sweep a timeline outside a Session (panels).
+type FinSweep struct {
+	meta finNodeMeta
+	st   finAssetState
+}
+
+// NewFinSweep positions a sweep at startMS.
+func NewFinSweep(tl *orm.FinTimeline, view orm.FinView, name string, maxAgeMS, startMS int64) *FinSweep {
+	return &FinSweep{
+		meta: finNodeMeta{view: view, meta: finMetaOf(name), maxAge: maxAgeMS, col: 0},
+		st:   finAssetState{cur: []orm.FinCursor{tl.At(startMS)}, cols: [][]int{{tl.FieldIndex(name)}}},
+	}
+}
+
+// At advances the cursor to gridMS (non-decreasing) and returns the value visible then.
+func (s *FinSweep) At(gridMS int64) Numeric {
+	s.st.cur[0].Advance(gridMS)
+	return finValue(&s.meta, &s.st, gridMS)
 }

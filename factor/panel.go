@@ -222,7 +222,7 @@ func NewPanel(name string, grid *PanelGrid, sids []int32) *Panel {
 	for i, sp := range spans {
 		data := make([]float64, (sp.hi-sp.lo)*len(sids))
 		for j := range data {
-			data[j] = nan
+			data[j] = math.NaN()
 		}
 		chunks[i] = &PanelChunk{Lo: sp.lo, Hi: sp.hi, Data: data}
 	}
@@ -350,7 +350,7 @@ func AlignBars(name string, grid *PanelGrid, sids []int32, series func(sid int32
 				}
 				value := bars.Values[next-1]
 				if math.IsInf(value, 0) {
-					value = nan
+					value = math.NaN()
 				}
 				cell := (t-chunk.Lo)*n + s
 				chunk.Data[cell] = value

@@ -179,12 +179,10 @@ func cloneScalarValues(values map[string]any) (map[string]any, bool) {
 	return out, true
 }
 
-// ContentHash fingerprints concrete types and values, including missing versus
-// NULL fields, using the same canonical encoding as immutable version stores.
-func ContentHash(value any) (string, error) { return contentHash(value) }
-
 var hashBufPool = sync.Pool{New: func() any { return bytes.NewBuffer(make([]byte, 0, 512)) }}
 
+// ContentHash fingerprints concrete types and values, including missing versus
+// NULL fields, using the same canonical encoding as immutable version stores.
 func contentHash(value any) (string, error) {
 	if r, ok := value.(VersionRecord); ok {
 		if digest, ok := contentHashRecord(r); ok {

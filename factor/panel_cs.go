@@ -237,7 +237,7 @@ func (sc *csScratch) standardizeGroup(dst []float64, zscore bool) {
 			}
 		}
 		if value != value || math.IsInf(value, 0) {
-			value = nan
+			value = math.NaN()
 		}
 		dst[s] = value
 	}
