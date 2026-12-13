@@ -60,7 +60,7 @@
 | `config/issue.go` | 类型化配置问题：`Issue{Code, Field, Message, Severity}`、`IssueList`（一次校验的全部问题）、稳定规则码常量 `Code*`、`NewIssue`（消息经 `RedactText` 遮蔽连接串）、`IssuesOf`（从 `errs.Error` 链取问题）、`IssueOf`（无类型问题时按回退码生成，并用 `Scrub` 与 `Spec.SecretValues()` 抹去凭据）、`invalidf`/`ruleErrorf`（尚无专属码的规则，字段取自消息开头的路径）、`yamlIssue`（YAML 语法错只保留文件名与行号）、`decodeIssues`（mapstructure 类型错）。加载、schema、策略、市场、周期各层的校验函数返回这些类型，`validate-config --json` 与致命错误行据此给出规则码和字段路径 |
 | `config/schema.go` | 结构体 tag 引擎：`schema:"required enum= min= max= default= init hint"` 与 `doc`/`doc_zh`；`KnownKeys`、`collectUnknownKeys`（未知键报错并给出最接近的键，`x-` 前缀根键忽略）、`applyDefaults`、`validateSchema`、`LookupField` |
 | `config/schema_json.go` `config/schema_doc.go` | `JSONSchema()`/`JSONSchemaBytes()`（Web 编辑器与 MCP 的配置 schema，生成 `doc/config.schema.json`）；`ReferenceMarkdown(lang)` 生成 bandoc 配置指南中的键参考表（`<!-- config-reference:begin/end -->` 之间），`schema_docs_test.go` 的过期测试比对它们，`UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 |
-| `config/paths.go` | 目录解析：`ResolveDataDir`（显式 `--datadir` 优先于 `BanDataDir`）、`GetStratDir`；没有无参数据目录读取与包级目录缓存，路径解析用 `Spec.ParsePath` |
+| `config/paths.go` | 目录解析：`ResolveDataDir`（显式 `--datadir` 优先于 `BanDataDir`）；没有无参数据目录读取与包级目录缓存，路径解析用 `Spec.ParsePath` |
 | `config/overrides.go` | CLI 覆盖与时间范围：`(*Config).Apply/applyArguments/applyTimeRange`、`applyCLIOrigins`（`Kind="cli"`） |
 | `config/policy.go` | 引擎常量 `time_series`/`factor`、`RunPolicyConfig` 的引擎字段（`Engine/StrategyID/Account/CapitalWeight/Factor`）与 `MarshalYAML`、`decodePolicy`、`(*Config).PoliciesOf/TimeSeriesPolicies/Engines/PolicyAccounts/validate/CheckTimeSeriesOnly` |
 | `config/policy_params.go` | `RunPolicyConfig` 的参数方法（`ID/Key/OdDirt/Param/Def/DefInt/Require/Requiref/HyperParams/MergeDefsFrom/KeepHyperOnly/ToYaml/PairDup`）与 `BadParamError` |
@@ -89,7 +89,7 @@
 | `cliui/progress_sink.go` | `NewProgressSink(w, jsonLines, prefix, now)`：`StagedPrg.AddTrigger` 的回调，文本模式写 `<prefix>: <rate>`，JSON 模式写 `ProgressEvent{schema_version, ts, phase, done, total, pct, message}` 行（`total` 为 `core.StepTotal`，每 200ms 至多一行，末行必写） |
 | `calendar/tf.go` | `RoundSecsTF`、`SecsToTfNum`（纯标准库） |
 | `calendar/ohlcv/` | `BuildOHLCV`（按 `Calendar` 把子周期合成粗周期）、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用）。这些依赖 banexg 的函数不在纯包 `calendar` 内 |
-| `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession`/`SessionNames` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
+| `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |
 | `stats/` | 收益/风险指标（Sharpe/Sortino/Ulcer/回撤/期望）、KMeans、数值辅助（`IsFinite`/`AllFinite`/`NanInfTo`，全仓统一的有限值判断）、资产评分；`stats/corr` 相关性矩阵与图片渲染 |
 | `textx/` `colls/` `sysx/` | 文本/哈希辅助；泛型集合助手（`KeysOfMap`、`MapKeys`、`ParallelRun`…）；Docker/系统语言/CPU profile/AES-GCM/HTTP 响应包装、`sysx.Setup()`（设置 `core.SysLang`） |
 | `entry/process_setup.go` | `SetupProcess()`：各 main 启动时调用的显式进程初始化（`btime.Setup`、`ohlcv.RegisterTimeframes`、`sysx.Setup`）；基础包没有 `init()` 副作用，测试用 `internal/testenv.Setup()` |
@@ -171,7 +171,7 @@
 - **YAML**（`fsx`）：`MergeYamlStr(paths, skips...)`（文本规则合并）。
 - **指标**（`stats`）：`UlcerAccumulator`、`CalcMaxDrawDown`、`CalcExpectancy`、`SharpeRatio*/SortinoRatio*`（float 与 decimal 两套）、`KMeansVals`（只返回非空簇，`RowGIds` 已按保留簇重编号）。
 - **周期**（`calendar`）：`BuildOHLCV`（子周期合成，支持额外列求和）、`RoundSecsTF`、`SecsToTfNum`。
-- **会话窗口**（`calendar`）：`UTCSessionWindow{Name, StartMin, EndMin}`，预定义窗口是数据表（`NamedSession(name)`、`SessionNames()`：UTC0、Asia、London、NewYork、USCash、CME、KillzoneAsia/London/NewYork/LondonExit），banbot 内没有按场所或时区名称的分支。
+- **会话窗口**（`calendar`）：`UTCSessionWindow{Name, StartMin, EndMin}`，预定义窗口是数据表（`NamedSession(name)`：UTC0、Asia、London、NewYork、USCash、CME、KillzoneAsia/London/NewYork/LondonExit），banbot 内没有按场所或时区名称的分支。
 
 ## 关键流程
 

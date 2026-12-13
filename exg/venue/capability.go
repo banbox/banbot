@@ -123,17 +123,6 @@ func FetchFundingRateArchive(ctx context.Context, exchange banexg.Venue, symbol 
 	return fetcher.FetchFundingRateArchive(ctx, symbol, startMS, endMS)
 }
 
-// FetchDerivativesMetricsArchive invokes the optional archive capability when
-// the underlying exchange adapter supports historical derivatives metrics files.
-func FetchDerivativesMetricsArchive(ctx context.Context, exchange banexg.Venue, symbol, timeframe string, startMS, endMS int64) (
-	[]*banexg.DerivativesMetric, bool, *errs.Error) {
-	fetcher, ok := getExchangeCapability[banexg.DerivativesMetricsArchiveFetcher](exchange)
-	if !ok {
-		return nil, false, nil
-	}
-	return fetcher.FetchDerivativesMetricsArchive(ctx, symbol, timeframe, startMS, endMS)
-}
-
 // FetchDerivativesMetrics invokes the optional derivatives metrics capability
 // (combining historical archives and recent REST endpoints when supported).
 func FetchDerivativesMetrics(ctx context.Context, exchange banexg.Venue, symbol, timeframe string, startMS, endMS int64, limit int, params map[string]interface{}) (

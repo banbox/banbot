@@ -280,15 +280,6 @@ func (d Dec) Decimal() decimal.Decimal {
 	return decimal.New(d.m, d.e)
 }
 
-// FromDecimals converts a slice.
-func FromDecimals(in []decimal.Decimal) []Dec {
-	out := make([]Dec, len(in))
-	for i, v := range in {
-		out[i] = FromDecimal(v)
-	}
-	return out
-}
-
 func slow2(a, b Dec, f func(x, y decimal.Decimal) decimal.Decimal) Dec {
 	return FromDecimal(f(a.Decimal(), b.Decimal()))
 }
@@ -618,9 +609,6 @@ func (d Dec) MulDivInt(n, den int64, scale int32) Dec {
 	q, _ := d.Decimal().Mul(decimal.NewFromInt(n)).QuoRem(decimal.NewFromInt(den), scale)
 	return FromDecimal(q)
 }
-
-// pow10big is 10^n as a big integer.
-func pow10big(n int64) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(n), nil) }
 
 // Round rounds to places decimals, half away from zero (decimal.Round).
 func (d Dec) Round(places int32) Dec {

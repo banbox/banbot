@@ -5,7 +5,6 @@ import (
 	"math"
 	"sort"
 
-	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/stats"
 )
 
@@ -183,12 +182,6 @@ func Attribute(input AttributionInput) (AttributionReport, error) {
 		r.Group[key] = value
 	}
 	return r, nil
-}
-
-// RankAutocorrelation joins only valid members of the supplied frozen pool.
-func RankAutocorrelation(sids []int32, previous, current map[int32]fcore.Numeric) (fcore.Numeric, int) {
-	rows := paired(uniqueSIDs(sids), previous, current)
-	return correlation(rows, true), len(rows)
 }
 
 // HACMean uses Bartlett/Newey-West lag weights for overlapping return samples.

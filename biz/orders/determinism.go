@@ -22,10 +22,6 @@ func OrderedBacktestFor(deps *biz.RuntimeDeps) bool {
 	return deps.OrderedBacktest()
 }
 
-func strictBacktestFor(deps *biz.RuntimeDeps) bool {
-	return deps.StrictBacktest()
-}
-
 // executionAccountConfigs returns the accounts of one runtime (nil without deps).
 func ExecutionAccountConfigs(deps *biz.RuntimeDeps) map[string]*config.AccountConfig {
 	return deps.AccountConfigs()
@@ -102,37 +98,6 @@ func infoJobKeys(jobs map[strat.JobKey]*strat.StratJob, deps *biz.RuntimeDeps) [
 		return cmp.Compare(a.Sid, b.Sid)
 	})
 	return keys
-}
-
-func executionJobEnvs(jobs map[int32]*strat.JobEnv, deps *biz.RuntimeDeps) iter.Seq[*strat.JobEnv] {
-	return func(yield func(*strat.JobEnv) bool) {
-		if OrderedBacktestFor(deps) {
-			keys := colls.KeysOfMap(jobs)
-			label := func(sid int32) string {
-				if env := jobs[sid]; env != nil && env.Symbol != "" {
-					return env.Symbol
-				}
-				return deps.SidSymbol(sid)
-			}
-			slices.SortFunc(keys, func(a, b int32) int {
-				if c := cmp.Compare(label(a), label(b)); c != 0 {
-					return c
-				}
-				return cmp.Compare(a, b)
-			})
-			for _, key := range keys {
-				if !yield(jobs[key]) {
-					return
-				}
-			}
-			return
-		}
-		for _, job := range jobs {
-			if !yield(job) {
-				return
-			}
-		}
-	}
 }
 
 // executionOpenOrders returns the open orders; backtests get them ordered by

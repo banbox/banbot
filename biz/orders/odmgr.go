@@ -14,7 +14,6 @@ import (
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/btime"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution/sim"
@@ -65,13 +64,6 @@ type fundingRatePoint = sim.FundingPoint
 type observedSeriesKey struct {
 	sid       int32
 	timeframe string
-}
-
-func accountMaxOpenOrders(accounts map[string]*config.AccountConfig, account string) int {
-	if acc := accounts[account]; acc != nil && acc.MaxOpenOrders > 0 {
-		return acc.MaxOpenOrders
-	}
-	return 0
 }
 
 func (o *SimBroker) orderType() string {
@@ -160,23 +152,6 @@ func (o *SimBroker) instrument(od *ormo.InOutOrder) *orm.Instrument {
 		}
 	}
 	return nil
-}
-
-// marketTypeOf is the venue market type an instrument is traded as: the type of its market (a margin market
-// trades spot instruments), else the type derived from the instrument itself.
-func (o *SimBroker) marketTypeOf(ins *orm.Instrument) string {
-	if o == nil {
-		return exgmarket.MarketTypeOf(ins.Kind, ins.Inverse)
-	}
-	if market := biz.InstrumentMarket(o.Symbols, o.Markets, ins); market != nil && market.Type != "" {
-		return market.Type
-	}
-	return exgmarket.MarketTypeOf(ins.Kind, ins.Inverse)
-}
-
-// isContractOf reports whether positions of an instrument follow the contract model (margin, funding).
-func (o *SimBroker) isContractOf(ins *orm.Instrument) bool {
-	return ins.IsContract() || banexg.IsContract(o.marketTypeOf(ins))
 }
 
 func (o *SimBroker) IsBacktest() bool {

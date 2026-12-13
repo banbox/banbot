@@ -4,42 +4,6 @@ import (
 	"math"
 )
 
-// CalcAssetActivityScore 计算活跃度分数，订单太少，或者长时间无订单的得分低
-func CalcAssetActivityScore(data []float64) float64 {
-	if len(data) == 0 {
-		return 0
-	}
-	chgNum := 0
-	cumChg, sumVal := float64(0), float64(0)
-	for i, v := range data {
-		if i == 0 {
-			continue
-		}
-		sumVal += v
-		chgVal := math.Abs(v - data[i-1])
-		if chgVal > 0 {
-			chgNum += 1
-			cumChg += chgVal
-		}
-	}
-	// 累计变动分数
-	chgScore := float64(0)
-	if sumVal > 0 {
-		chgScore = cumChg / (sumVal / float64(len(data)))
-	}
-	// 变动个数分数
-	countScore := float64(chgNum) / float64(len(data))
-	return countScore*0.5 + chgScore*0.5
-}
-
-func CalcAssetStabilityScore32(values []float32, method int) float64 {
-	inputs := make([]float64, len(values))
-	for i, v := range values {
-		inputs[i] = float64(v)
-	}
-	return CalcAssetStabilityScore(inputs, method)
-}
-
 // CalcAssetStabilityScore 计算稳定性分数[-1~1]，method=0自动，1仅回撤，2仅线性拟合
 func CalcAssetStabilityScore(values []float64, method int) float64 {
 	if method < 0 || method > 2 {

@@ -249,7 +249,6 @@ NewKLineSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInfo
 NewFundingRateSeriesInfo(timeFrame string) *SeriesInfo
 NewOpenInterestSeriesInfo(timeFrame string) *SeriesInfo
 NewPriceKlineSeriesInfo(source, timeFrame string) *SeriesInfo
-NewMarkKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewPremiumKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewBondInfoSeriesInfo() *SeriesInfo
@@ -258,7 +257,7 @@ NewYieldCurveSeriesInfo() *SeriesInfo
 NewSwapRateSeriesInfo() *SeriesInfo
 ```
 
-带周期参数的 `New*SeriesInfo` 传空周期时使用该源的默认周期。周期与字段辅助函数：`OpenInterestTimeFrames()`、`IsOpenInterestTimeFrame(tf)`、`PriceKlineTimeFrames()`、`IsPriceKlineTimeFrame(tf)`、`IsPriceKlineSource(source)`，以及返回默认字段名的 `DefaultFundingRateFields()`、`DefaultOpenInterestFields()`、`DefaultPriceKlineFields()` 和返回字段定义的 `OpenInterestSeriesFields()`、`PriceKlineSeriesFields()`。
+带周期参数的 `New*SeriesInfo` 传空周期时使用该源的默认周期。周期与字段辅助函数：`OpenInterestTimeFrames()`、`IsOpenInterestTimeFrame(tf)`、`PriceKlineTimeFrames()`、`IsPriceKlineTimeFrame(tf)`、`IsPriceKlineSource(source)`，以及返回默认字段名的 `DefaultOpenInterestFields()` 和返回字段定义的 `OpenInterestSeriesFields()`、`PriceKlineSeriesFields()`。
 
 `RegisterFieldAggRule(field, rule string) bool` 为字段注册默认聚合规则名（`Instrument.AggRules` 未覆盖时生效）；`RegisterAggRule(name string, fn AggRuleFunc) bool` 注册自定义规则。规则不存在或参数为空时返回 false。
 

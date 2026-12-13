@@ -23,18 +23,3 @@ func ResolveDataDir(explicit string) string {
 	}
 	return strings.TrimSpace(absPath)
 }
-
-// GetStratDir returns the strategy directory named by the BanStratDir environment variable ("" when unset).
-func GetStratDir() string { return getEnvPath("BanStratDir") }
-
-func getEnvPath(key string) string {
-	envVal := strings.TrimSpace(os.Getenv(key))
-	if envVal == "" {
-		return ""
-	}
-	absPath, err := filepath.Abs(envVal)
-	if err != nil {
-		panic(err)
-	}
-	return strings.TrimSpace(absPath)
-}

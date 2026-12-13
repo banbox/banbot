@@ -80,39 +80,6 @@ func GetAddsRemoves[T comparable](news, olds []T) ([]T, []T) {
 	return adds, removes
 }
 
-func ConvertArr[T1, T2 any](arr []T1, doMap func(T1) T2) []T2 {
-	var res = make([]T2, len(arr))
-	for i, item := range arr {
-		res[i] = doMap(item)
-	}
-	return res
-}
-
-func ArrToMap[T1 comparable, T2 any](arr []T2, doMap func(T2) T1) map[T1][]T2 {
-	res := make(map[T1][]T2)
-	for _, v := range arr {
-		key := doMap(v)
-		if old, ok := res[key]; ok {
-			res[key] = append(old, v)
-		} else {
-			res[key] = []T2{v}
-		}
-	}
-	return res
-}
-
-func RemoveFromArr[T comparable](arr []T, it T, num int) []T {
-	res := make([]T, 0, len(arr))
-	for _, v := range arr {
-		if v == it && (num < 0 || num > 0) {
-			num -= 1
-			continue
-		}
-		res = append(res, v)
-	}
-	return res
-}
-
 func DeepCopyMap(dst, src map[string]interface{}) {
 	if src == nil {
 		return
@@ -177,21 +144,4 @@ func ParallelRun[T any](items []T, concurNum int, handle func(int, T) *errs.Erro
 	}
 	wg.Wait()
 	return retErr
-}
-
-func ReadChanBatch[T comparable](c chan T, withNil bool) []T {
-	var result []T
-	var zero T
-readCache:
-	for {
-		select {
-		case val := <-c:
-			if withNil || val != zero {
-				result = append(result, val)
-			}
-		default:
-			break readCache
-		}
-	}
-	return result
 }

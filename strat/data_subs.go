@@ -129,31 +129,6 @@ func collectDataSubs(symbols *ormCatalog.Catalog, job *StratJob, fin *[]*DataSub
 	return out
 }
 
-// resolveRefInstrument reads a pair name a strategy writes (PairSub) as an instrument: with a market label in that
-// market, else in the market of self (the job's own instrument) first, then through the catalog (an ambiguity
-// across the runtime's markets resolves to nothing: the strategy must pass the label). nil = unknown.
-func resolveRefInstrument(symbols *ormCatalog.Catalog, self *orm.Instrument, name, market string) *orm.Instrument {
-	if label, plain := symbols.SplitPairName(name); label != "" {
-		market, name = label, plain
-	}
-	if market != "" {
-		ins, _ := symbols.Lookup(name, market)
-		return ins
-	}
-	if self != nil {
-		if mkt := symbols.MarketOf(self); mkt != nil {
-			if ins, err := symbols.ResolveIn(mkt, name); err == nil {
-				return ins
-			}
-		}
-		if ins := symbols.ResolveVenue(symbols.VenueOf(self), name); ins != nil {
-			return ins
-		}
-	}
-	ins, _ := symbols.Lookup(name)
-	return ins
-}
-
 // wsSourcePrefix marks the subscriptions of websocket push streams (see JobFeeds.Ws): they are declared in
 // OnDataSubs like every other stream, but delivered by the engine's push registry rather than by a feeder.
 const wsSourcePrefix = "ws:"

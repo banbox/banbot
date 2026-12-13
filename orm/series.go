@@ -76,10 +76,6 @@ func DefaultKlineFields() []string {
 	return append([]string(nil), klineDefaultFields...)
 }
 
-func DefaultFundingRateFields() []string {
-	return []string{"rate"}
-}
-
 func DefaultOpenInterestFields() []string {
 	return append([]string(nil), openInterestDefaultFields...)
 }
@@ -124,10 +120,6 @@ func NewOpenInterestSeriesInfo(timeFrame string) *SeriesInfo {
 	return NewSeriesInfo(SeriesSourceOpenInterest, tf, OpenInterestSeriesFields())
 }
 
-func DefaultPriceKlineFields() []string {
-	return append([]string(nil), priceKlineDefaultFields...)
-}
-
 func PriceKlineSeriesFields() []SeriesField {
 	fields := make([]SeriesField, len(priceKlineDefaultFields))
 	for i, name := range priceKlineDefaultFields {
@@ -170,10 +162,6 @@ func NewPriceKlineSeriesInfo(source, timeFrame string) *SeriesInfo {
 		tf = DefaultPriceKlineTF
 	}
 	return NewSeriesInfo(strings.TrimSpace(source), tf, PriceKlineSeriesFields())
-}
-
-func NewMarkKlineSeriesInfo(timeFrame string) *SeriesInfo {
-	return NewPriceKlineSeriesInfo(SeriesSourceMarkKline, timeFrame)
 }
 
 func NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo {

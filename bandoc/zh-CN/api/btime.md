@@ -156,13 +156,12 @@ if calendar.IsFirstBarOfPeriodUTC(prevBarMS, curBarMS, "month") {
 
 `UTCSessionWindow{Name string; StartMin, EndMin int}` 以自 00:00 UTC 起的分钟表示窗口（`StartMin>EndMin` 跨午夜），方法 `Contains(ms int64) bool` 判断是否在窗口内，`DurationMinutes() int` 返回窗口时长（0..1440）。
 
-预定义窗口是 `calendar` 包中的数据表：`calendar.NamedSession(name) (UTCSessionWindow, bool)` 与 `calendar.SessionNames()`。名称：`UTC0`（全天）、`Asia`（00:00-08:00）、`London`（07:00-16:00）、`NewYork`（13:30-21:00）、`USCash`（13:30-20:00）、`CME`（23:00-22:00，跨午夜）、`KillzoneAsia`（00-04）、`KillzoneLondon`（07-10）、`KillzoneNewYork`（12-15）、`KillzoneLondonExit`（15-17）。
+预定义窗口是 `calendar` 包中的数据表：`calendar.NamedSession(name) (UTCSessionWindow, bool)`。名称：`UTC0`（全天）、`Asia`（00:00-08:00）、`London`（07:00-16:00）、`NewYork`（13:30-21:00）、`USCash`（13:30-20:00）、`CME`（23:00-22:00，跨午夜）、`KillzoneAsia`（00-04）、`KillzoneLondon`（07-10）、`KillzoneNewYork`（12-15）、`KillzoneLondonExit`（15-17）。
 
 | 函数 | 说明 |
 | --- | --- |
 | `NormalizeDayMinutes(minutes int) int` | 取模到 [0,1439] |
 | `InUTCWindow(ms int64, startMin, endMin int) bool` | 是否在 UTC 日内窗口 [startMin,endMin)，`startMin>endMin` 表示跨午夜 |
-| `MinutesOfDayUTC(ms int64) int` | UTC 当日已过分钟数 [0,1439] |
 | `SessionDayIndex(ms int64, anchorMinutesUTC int) int64` | 以锚点分钟为日界的交易日序号 |
 | `SessionStartMS(ms int64, anchorMinutesUTC int) int64` | 所在交易日的起始毫秒 |
 | `MinutesIntoSession(ms int64, anchorMinutesUTC int) int` | 自交易日起点已过分钟数 |

@@ -249,7 +249,6 @@ NewKLineSeriesInfo(name, timeFrame string, fields []SeriesField) *SeriesInfo
 NewFundingRateSeriesInfo(timeFrame string) *SeriesInfo
 NewOpenInterestSeriesInfo(timeFrame string) *SeriesInfo
 NewPriceKlineSeriesInfo(source, timeFrame string) *SeriesInfo
-NewMarkKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewIndexKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewPremiumKlineSeriesInfo(timeFrame string) *SeriesInfo
 NewBondInfoSeriesInfo() *SeriesInfo
@@ -258,7 +257,7 @@ NewYieldCurveSeriesInfo() *SeriesInfo
 NewSwapRateSeriesInfo() *SeriesInfo
 ```
 
-The `New*SeriesInfo` constructors that take a timeframe use the source's default timeframe when given an empty one. Timeframe and field helpers: `OpenInterestTimeFrames()`, `IsOpenInterestTimeFrame(tf)`, `PriceKlineTimeFrames()`, `IsPriceKlineTimeFrame(tf)`, `IsPriceKlineSource(source)`, plus `DefaultFundingRateFields()`, `DefaultOpenInterestFields()`, `DefaultPriceKlineFields()` returning default field names and `OpenInterestSeriesFields()`, `PriceKlineSeriesFields()` returning field definitions.
+The `New*SeriesInfo` constructors that take a timeframe use the source's default timeframe when given an empty one. Timeframe and field helpers: `OpenInterestTimeFrames()`, `IsOpenInterestTimeFrame(tf)`, `PriceKlineTimeFrames()`, `IsPriceKlineTimeFrame(tf)`, `IsPriceKlineSource(source)`, plus `DefaultOpenInterestFields()` returning default field names and `OpenInterestSeriesFields()`, `PriceKlineSeriesFields()` returning field definitions.
 
 `RegisterFieldAggRule(field, rule string) bool` registers a default aggregation rule name for a field (used when `Instrument.AggRules` has no override); `RegisterAggRule(name string, fn AggRuleFunc) bool` registers a custom rule. Both return false for empty arguments or, for the former, an unknown rule.
 

@@ -75,14 +75,6 @@ func Detached(name string, fn func()) {
 	}()
 }
 
-// Guard recovers a panic of the calling goroutine and reports it like Go does. It is for the few goroutines that
-// cannot be started through Go (they are started by the standard library or a third party).
-func Guard(ctx context.Context, name string) {
-	if value := recover(); value != nil {
-		deliver(SinkOf(ctx), name, value)
-	}
-}
-
 func report(sink Sink, name string) {
 	if value := recover(); value != nil {
 		deliver(sink, name, value)

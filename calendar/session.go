@@ -69,15 +69,6 @@ func NamedSession(name string) (UTCSessionWindow, bool) {
 	return UTCSessionWindow{}, false
 }
 
-// SessionNames lists the predefined session window names.
-func SessionNames() []string {
-	names := make([]string, len(sessionDefs()))
-	for i, w := range sessionDefs() {
-		names[i] = w.Name
-	}
-	return names
-}
-
 func euclidDivInt64(a, b int64) int64 {
 	q := a / b
 	r := a % b
@@ -153,11 +144,6 @@ func SessionStartMS(ms int64, anchorMinutesUTC int) int64 {
 func MinutesIntoSession(ms int64, anchorMinutesUTC int) int {
 	elapsedMS := ms - SessionStartMS(ms, anchorMinutesUTC)
 	return int(elapsedMS / MinuteMS)
-}
-
-// MinutesOfDayUTC returns the UTC minute-of-day in [0, 1439] for ms.
-func MinutesOfDayUTC(ms int64) int {
-	return MinutesIntoSession(ms, 0)
 }
 
 // IsNearSessionEnd reports whether the bar [barStartMS, barStopMS] reaches or
