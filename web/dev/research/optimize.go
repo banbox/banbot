@@ -56,7 +56,7 @@ func (s *Handlers) optimizeSpec(req OptimizeRequest) (*config.Spec, error) {
 		defer os.RemoveAll(dir)
 		paths, noDefault = resolved, true
 	}
-	spec, err := config.LoadSpec(&config.CmdArgs{Configs: paths, DataDir: s.DataDir(), NoDefault: noDefault}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{Configs: paths, DataDir: s.DataDir(), NoDefault: noDefault}, false)
 	if err != nil {
 		return nil, fiber.NewError(fiber.StatusBadRequest, err.Short())
 	}

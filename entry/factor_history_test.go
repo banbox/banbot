@@ -46,8 +46,8 @@ func TestPureTSRejectsColdHistoryBeforeResources(t *testing.T) {
 	for _, execution := range []string{"execution: {history: cold.sqlite}", "execution: {accounts: {default: {history: cold.sqlite}}}"} {
 		dir := realTempDir(t)
 		body := "config_version: 2\ntime_start: '20240101'\ntime_end: '20240102'\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USD\naccounts: {default: {}}\nrun_policy:\n  - name: history-ts\n    run_timeframes: [1h]\n" + execution + "\n"
-		args := &config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}
-		spec, err := config.LoadSpec(args, false)
+		args := RunOptions{Process: Process{Load: config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: body}}}
+		spec, err := config.LoadSpec(&args.Load, false)
 		if err != nil {
 			t.Fatal(err)
 		}

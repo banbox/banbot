@@ -78,8 +78,7 @@ func TestOpenExplicitEntrySessionDoesNotChangeProcessDeadlockOptions(t *testing.
 	deadlock.Opts.Disable = true
 	t.Cleanup(func() { deadlock.Opts.Disable = previous })
 
-	session, _, err := openExplicitEntrySession(&config.CmdArgs{
-		DeadLock:  true,
+	session, _, err := openExplicitEntrySession(Process{Load: config.LoadOptions{
 		DataDir:   t.TempDir(),
 		NoDefault: true,
 		ConfigData: `
@@ -97,7 +96,7 @@ database:
   url: "postgresql://127.0.0.1:1/banbot"
   db_type: timescale
 `,
-	})
+	}})
 	if session != nil {
 		t.Cleanup(session.close)
 	}

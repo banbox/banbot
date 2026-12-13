@@ -68,7 +68,7 @@ func runParallelStub(t *testing.T, parallel int, sampler string, rounds int, stu
 	}
 	defer log.Close()
 	snapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
-	args := &config.CmdArgs{Sampler: sampler, Picker: "score", OptRounds: rounds}
+	args := &Options{Sampler: sampler, Picker: "score", Rounds: rounds}
 	run := newOptRun(args, optSettings{seed: 5}, snapshot, NewTrialRunner(nil, parallel))
 	run.eval = stub.eval
 	_, runErr := run.optForPol(&config.RunPolicyConfig{Name: parallelTestStrategy}, snapshot, log)
@@ -110,7 +110,7 @@ func TestParallelTrialsMatchSequentialTrials(t *testing.T) {
 func TestTrialSlotsBoundConcurrentTrialsAcrossGroups(t *testing.T) {
 	stub := &stubEval{delay: func(float64) time.Duration { return 2 * time.Millisecond }}
 	snapshot := config.NewSpec(&config.Config{TimeRange: &config.TimeTuple{StartMS: 10, EndMS: 20}})
-	args := &config.CmdArgs{Sampler: "random", Picker: "score", OptRounds: 16}
+	args := &Options{Sampler: "random", Picker: "score", Rounds: 16}
 	run := newOptRun(args, optSettings{seed: 1}, snapshot, NewTrialRunner(nil, 3))
 	run.eval = stub.eval
 	var wg sync.WaitGroup
@@ -163,7 +163,7 @@ func TestTrialPanicBecomesError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	run := newOptRun(&config.CmdArgs{Sampler: "random", Picker: "score", OptRounds: 4}, optSettings{}, snapshot, NewTrialRunner(nil, 2))
+	run := newOptRun(&Options{Sampler: "random", Picker: "score", Rounds: 4}, optSettings{}, snapshot, NewTrialRunner(nil, 2))
 	run.eval = func(*config.Spec, []*config.RunPolicyConfig) (*BackTest, float64, *errs.Error) { panic("boom") }
 	_, runErr := run.optForPol(&config.RunPolicyConfig{Name: parallelTestStrategy}, snapshot, log)
 	if runErr == nil || !strings.Contains(runErr.Short(), "panicked") {

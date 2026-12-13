@@ -84,7 +84,7 @@ func (timeSeriesEngine) Backtest(ctx context.Context, env *BacktestEnv) error {
 	if env.Mode == string(runner.Weights) {
 		return errs.NewMsg(core.ErrBadConfig, "backtest: weights mode requires a factor policy")
 	}
-	if err := runTimeSeriesBacktest(ctx, env.Args, env.Spec); err != nil {
+	if err := runTimeSeriesBacktest(ctx, env.Options, env.Spec); err != nil {
 		return err
 	}
 	return nil
@@ -98,7 +98,7 @@ func (timeSeriesEngine) PrepareLive(env *LiveEnv) error {
 	}
 	standalone := env.Plan.Engine == config.EngineTimeSeries
 	if standalone {
-		if err := rejectExecutionDump(env.Args); err != nil {
+		if err := rejectExecutionDump(env.Options); err != nil {
 			return err
 		}
 	}

@@ -50,7 +50,7 @@ func TestWebBacktestUsesUnifiedRunSpecWithoutTSProjection(t *testing.T) {
 				t.Fatal(err)
 			}
 			os.RemoveAll(dir)
-			reloaded, specErr := config.LoadSpec(&config.CmdArgs{Configs: []string{filepath.Join(server.DataDir(), "replay.yml")}, NoDefault: true, DataDir: server.DataDir()}, false)
+			reloaded, specErr := config.LoadSpec(&config.LoadOptions{Configs: []string{filepath.Join(server.DataDir(), "replay.yml")}, NoDefault: true, DataDir: server.DataDir()}, false)
 			if specErr != nil {
 				t.Fatal(specErr)
 			}

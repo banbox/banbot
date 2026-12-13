@@ -611,10 +611,10 @@ Returns:
 - `*KlineAgg` - candlestick aggregation configuration
 
 ### SyncKlineTFsWithDeps
-`SyncKlineTFsWithDeps(args *config.CmdArgs, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error` synchronizes candlestick data across timeframes, using only the query handle, instruments, and exchange factory supplied in `deps`.
+`SyncKlineTFsWithDeps(opts KlineSyncOptions, deps KlineSyncDeps, pb *cliui.StagedPrg) *errs.Error` synchronizes candlestick data across timeframes, using only the query handle, instruments, and exchange factory supplied in `deps`.
 
 Parameters:
-- `args *config.CmdArgs` - Command line arguments
+- `opts` - Options (`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`)
 - `deps KlineSyncDeps` - `Context`, `Queries`, `Symbols []*Instrument`, `ExchangeFactory`, `ConfirmAll`, `Logger`
 - `pb *cliui.StagedPrg` - Progress bar
 
@@ -622,10 +622,10 @@ Returns:
 - `*errs.Error` - Error information
 
 ### CalcAdjFactorsWithExchange
-`CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` calculates price adjustment factors with the given exchange.
+`CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error` calculates price adjustment factors with the given exchange.
 
 Parameters:
-- `args *config.CmdArgs` - Command line arguments
+- `opts` - Options (`KlineSyncOptions{Pairs, Force}` / `AdjFactorOptions{OutPath}`)
 - `exchange banexg.BanExchange` - Exchange interface
 - `calculators ...AdjFactorCalculator` - Optional adjustment factor calculators
 

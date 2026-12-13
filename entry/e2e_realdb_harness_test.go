@@ -47,6 +47,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	_ "github.com/banbox/banbot/strat/examples" // built-in strategies the e2e scenarios run
 	"math"
 	"os"
 	"path/filepath"
@@ -495,7 +496,7 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 	setup := scenario(env)
 	out := t.TempDir()
 	cfgText := env.configText(setup)
-	args := &config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: cfgText, OutPath: out, NetDisable: true}
+	args := RunOptions{Process: Process{Load: config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: cfgText}, NetOff: true}, Out: out}
 	if setup.Script != nil {
 		e2eInstallScript(setup.Script)
 	}

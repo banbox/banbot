@@ -89,7 +89,7 @@ func TestFactorFormSubmissionMatchesCLI(t *testing.T) {
 		}
 		input["configs"] = map[string]string{key: draft.Config}
 		status, body = post("run_backtest", input)
-		cliErr := runExplicitBackTest(&config.CmdArgs{Configs: config.ArrString{path}, NoDefault: true, OutPath: t.TempDir()})
+		cliErr := runExplicitBackTest(RunOptions{Process: Process{Load: config.LoadOptions{Configs: config.ArrString{path}, NoDefault: true}}, Out: t.TempDir()})
 		if window == 1 {
 			const diagnostic = "invalid momentum/volatility parameters"
 			if status < 400 || !strings.Contains(string(body), diagnostic) || cliErr == nil || !strings.Contains(cliErr.Error(), diagnostic) {

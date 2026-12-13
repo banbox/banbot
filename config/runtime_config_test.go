@@ -54,7 +54,7 @@ func TestResolveDataDirUsesEnvironmentWhenExplicitIsEmpty(t *testing.T) {
 
 func TestLoadRuntimeSnapshotDoesNotInstallGlobals(t *testing.T) {
 	previousDir := DataDir
-	args := &CmdArgs{DataDir: t.TempDir(), NoDefault: true, ConfigData: `
+	args := &LoadOptions{DataDir: t.TempDir(), NoDefault: true, ConfigData: `
 name: isolated
 env: dry_run
 markets:

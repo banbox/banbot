@@ -31,7 +31,7 @@ import (
 //	UPDATE_XC7_ALLOWLIST=1 go test ./internal/archtest/ -run TestXC7
 
 // ctxRoots lists path prefixes where creating a root context is legitimate.
-var ctxRoots = []string{"main.go", "entry/", "cmd/", "scripts/", "internal/testutil/", "internal/testenv/", "internal/archtest/"}
+var ctxRoots = []string{"main.go", "cli/", "entry/", "cmd/", "scripts/", "internal/testutil/", "internal/testenv/", "internal/archtest/"}
 
 // excludedTrees are skipped when scanning (vendored/scratch/worktrees).
 var xc7Skip = map[string]bool{".worktrees": true, "tmp": true, "_testcom": true, ".git": true, "node_modules": true, "ui": true}

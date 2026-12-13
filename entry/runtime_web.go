@@ -28,49 +28,67 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func newDevWebServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
-	return newDevRuntimeServer(args, true)
+// BacktestArgsParser parses the stored command line of a queued back-test (the `backtest` command's flags) into
+// the typed run. The command-line layer supplies it; nil keeps every back-test a child process.
+type BacktestArgsParser func(argv []string) (BacktestTask, error)
+
+// BacktestTask is a parsed back-test command line: the run options and the factor execution mode ("" = none).
+type BacktestTask struct {
+	Options RunOptions
+	Mode    string
 }
 
-func newDevMCPServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
-	return newDevRuntimeServer(args, false)
+// NewDevWebServer is the dev.ServerFactory of the Web workbench; parse lets its in-process executor read the
+// queued back-test tasks.
+func NewDevWebServer(parse BacktestArgsParser) dev.ServerFactory {
+	return func(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
+		return newDevRuntimeServer(args, true, parse)
+	}
 }
 
-func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, func(), error) {
+// NewDevMCPServer is the dev.ServerFactory of the MCP research server: no setup server, no in-process executor.
+func NewDevMCPServer(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
+	return newDevRuntimeServer(args, false, nil)
+}
+
+func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool, parse BacktestArgsParser) (*dev.DevServer, func(), error) {
 	if args == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "web arguments are required")
 	}
-	configArgs := &config.CmdArgs{DataDir: config.ResolveDataDir(args.DataDir), LogLevel: args.LogLevel, TimeZone: args.TimeZone,
-		Configs: args.Configs, ConfigData: args.ConfigData, Logfile: args.LogFile, AutoCompact: true}
-	if configArgs.DataDir == "" {
+	process := Process{
+		Load: config.LoadOptions{DataDir: config.ResolveDataDir(args.DataDir), TimeZone: args.TimeZone,
+			Configs: args.Configs, ConfigData: args.ConfigData},
+		Log: config.LogOptions{File: args.LogFile, Level: args.LogLevel},
+	}
+	if process.Load.DataDir == "" {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "-datadir or env BanDataDir is required")
 	}
-	fallback := config.NewSpecWithDirs(nil, configArgs.DataDir, os.Getenv("BanStratDir"))
-	configArgs.Configs = configPathsForSnapshot(fallback, args.Configs)
+	fallback := config.NewSpecWithDirs(nil, process.Load.DataDir, os.Getenv("BanStratDir"))
+	process.Load.Configs = configPathsForSnapshot(fallback, args.Configs)
 	setup := func(snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {
 		if allowSetup {
-			return newSetupDevWebServer(configArgs, snapshot, session)
+			return newSetupDevWebServer(process, snapshot, session)
 		}
 		if session != nil {
 			session.close()
 		}
 		return nil, nil, errors.New("MCP research runtime is unavailable")
 	}
-	spec, err := loadCommandRunSpec(configArgs)
+	spec, err := loadCommandRunSpec(&process.Load)
 	if err != nil {
 		if !allowSetup {
 			return nil, nil, errors.New("MCP research configuration is invalid")
 		}
-		if len(configArgs.Configs) == 0 && configArgs.ConfigData == "" {
+		if len(process.Load.Configs) == 0 && process.Load.ConfigData == "" {
 			_, baseErr := os.Stat(filepath.Join(fallback.DataDir(), "config.yml"))
 			_, localErr := os.Stat(filepath.Join(fallback.DataDir(), "config.local.yml"))
 			if os.IsNotExist(baseErr) && os.IsNotExist(localErr) {
 				fallback = config.NewSpecWithDirs(&config.Config{}, fallback.DataDir(), fallback.StrategyDir())
 			}
 		}
-		return newSetupDevWebServer(configArgs, fallback, nil)
+		return newSetupDevWebServer(process, fallback, nil)
 	}
-	session, snapshot, err := openExplicitEntrySessionFromSpec(configArgs, spec)
+	session, snapshot, err := openExplicitEntrySessionFromSpec(process, spec)
 	if err != nil {
 		snapshot, snapshotErr := spec.ForRuntime()
 		if snapshotErr != nil {
@@ -93,12 +111,12 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 	exchangeFor := dataspider.SpiderExchangeFactory(func(name, market string) (banexg.BanExchange, *errs.Error) {
 		return session.identityExchange(rt.Markets, snapshot, name, market)
 	})
-	executor, closeExecutor := newBacktestExecutor(snapshot, session.logger)
+	executor, closeExecutor := newBacktestExecutor(snapshot, session.logger, parse)
 	server, err := dev.NewDevServer(dev.DevDeps{
 		BacktestExecutor:  executor,
 		Data:              rt.BizDeps().DataDeps(),
-		ConfigPaths:       configArgs.Configs,
-		SetupArgs:         configArgs,
+		ConfigPaths:       process.Load.Configs,
+		SetupArgs:         &process.Load,
 		Maintenance:       devMaintenanceRunner(exchangeFor),
 		BacktestPreflight: ValidateBacktestRunSpec,
 		InspectBacktest:   InspectBacktestRunSpec,
@@ -121,7 +139,7 @@ func newDevRuntimeServer(args *dev.CmdArgs, allowSetup bool) (*dev.DevServer, fu
 	return server, cleanup, nil
 }
 
-func newSetupDevWebServer(args *config.CmdArgs, snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {
+func newSetupDevWebServer(process Process, snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {
 	env := &rtenv.Env{Config: snapshot}
 	var cleanup func()
 	if session != nil {
@@ -135,7 +153,7 @@ func newSetupDevWebServer(args *config.CmdArgs, snapshot *config.Spec, session *
 		}
 		return nil, nil, err
 	}
-	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: args.Configs, SetupOnly: true, SetupArgs: args})
+	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: process.Load.Configs, SetupOnly: true, SetupArgs: &process.Load})
 	if err != nil {
 		if cleanup != nil {
 			cleanup()
@@ -164,7 +182,7 @@ func devMaintenanceRunner(exchangeFor dataspider.SpiderExchangeFactory) dev.Data
 			return err
 		}
 		defer conn.Release()
-		cmd := &config.CmdArgs{Pairs: args.Pairs, TimeFrames: args.Periods, OutPath: args.Folder, InPath: args.Folder, Force: true}
+		syncOpts := series.KlineSyncOptions{Pairs: args.Pairs, Force: true}
 		switch args.Action {
 		case "download":
 			exs := make(map[int32]*orm.Instrument)
@@ -250,7 +268,7 @@ func devMaintenanceRunner(exchangeFor dataspider.SpiderExchangeFactory) dev.Data
 			if scoped {
 				all = marketInstrumentsOf(deps.Symbols, market, all)
 			}
-			return series.SyncKlineTFsWithDeps(cmd, series.KlineSyncDeps{Context: ctx, Queries: q, Symbols: all, Scoped: scoped, Logger: deps.Core.Log(), ConfirmAll: func(context.Context) (bool, error) { return true, nil }, ExchangeFactory: func(_ context.Context, name, market string) (banexg.BanExchange, *errs.Error) {
+			return series.SyncKlineTFsWithDeps(syncOpts, series.KlineSyncDeps{Context: ctx, Queries: q, Symbols: all, Scoped: scoped, Logger: deps.Core.Log(), ConfirmAll: func(context.Context) (bool, error) { return true, nil }, ExchangeFactory: func(_ context.Context, name, market string) (banexg.BanExchange, *errs.Error) {
 				return exchangeFor(name, market)
 			}}, pb)
 		}

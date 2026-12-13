@@ -154,7 +154,7 @@ func (l *Launcher) Open(ctx context.Context, robot LiveRobot) (handle *LiveHandl
 	if l.Plan.Services.Notifier {
 		h.push(attachRuntimeNotifications(rt))
 	}
-	rt.Core.SetLogFile(s.logArgs.Logfile)
+	rt.Core.SetLogFile(s.logOptions.File)
 	warnIgnoredExecutionConfig(robot.Snapshot.View())
 	l.trace(StageVerify)
 	if l.Plan.Services.VerifyAccounts {

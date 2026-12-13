@@ -1,10 +1,10 @@
 # Custom terminal commands
 
-Besides [built-in commands](../guide/bot_usage.md), strategy applications can register Cobra commands. Keep command flags in local closure variables; no changes to `config.CmdArgs` or a central flag registry are needed.
+Besides [built-in commands](../guide/bot_usage.md), strategy applications can register Cobra commands. Keep command flags in local closure variables; no changes to a global argument struct in `config` or a central flag registry are needed.
 
 ## Register and run
 
-This is a minimal entry point. When integrating into a strategy project, retain its strategy registrations and add command registration before `entry.RunCmd()`:
+This is a minimal entry point. When integrating into a strategy project, retain its strategy registrations and add command registration before `cli.RunCmd()`:
 
 ```go
 package main
@@ -12,13 +12,13 @@ package main
 import (
     "fmt"
 
-    "github.com/banbox/banbot/entry"
+    "github.com/banbox/banbot/cli"
     "github.com/spf13/cobra"
 )
 
 func main() {
-    entry.AddGroup("custom", "custom tools")
-    entry.AddCommandFactory("custom", func() *cobra.Command {
+    cli.AddGroup("custom", "custom tools")
+    cli.AddCommandFactory("custom", func() *cobra.Command {
         var greeting string
         cmd := &cobra.Command{
             Use:   "hello",
@@ -32,7 +32,7 @@ func main() {
         cmd.Flags().StringVar(&greeting, "greeting", "hello", "greeting text")
         return cmd
     })
-    entry.RunCmd()
+    cli.RunCmd()
 }
 ```
 
@@ -42,7 +42,7 @@ go build -o bot
 ./bot custom hello --help
 ```
 
-An empty parent registers at the root; register new groups with `entry.AddGroup` first. `AddCommand(parent, *cobra.Command)` suits applications building one tree. For repeated or concurrent `entry.NewRootCommand()` calls, use `AddCommandFactory` and return a fresh command with fresh flag variables each time. One Cobra command cannot attach to two trees.
+An empty parent registers at the root; register new groups with `cli.AddGroup` first. `AddCommand(parent, *cobra.Command)` suits applications building one tree. For repeated or concurrent `cli.NewRootCommand()` calls, use `AddCommandFactory` and return a fresh command with fresh flag variables each time. One Cobra command cannot attach to two trees.
 
 Custom commands do not automatically inherit built-in configuration flags. Declare needed `--config` / `--datadir` flags and call `config.LoadSpec`; do not treat unparsed arguments as effective configuration or mutate configuration globals for a local flag. Propagate cancellation with `cmd.Context()` and return errors to the entry point.
 

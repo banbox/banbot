@@ -5,7 +5,7 @@
 ## 读取统一配置
 
 ```go
-args := &config.CmdArgs{
+args := &config.LoadOptions{
     DataDir: "/path/to/data",
     Configs: config.ArrString{"experiment.yml"},
 }
@@ -20,17 +20,17 @@ if yamlErr != nil {
 _ = effective
 ```
 
-`LoadSpec(args *CmdArgs, showLog bool) (*Spec, *errs.Error)` 读取默认文件、显式文件、内联 YAML 和显式 CLI 覆盖。`LoadRaw` 返回校验前的合并 YAML 树及每个键的来源（`Raw.Spec()` 校验并冻结）；`ParseSpec(data, path)`、`ParseSpecFiles(paths, showLog)` 不带 CLI 参数解析文档。普通读取不会迁移、备份或写回用户文件。未知配置键报错并给出最接近的已知键；以 `x-` 开头的根键被忽略（用于 YAML 锚点）。
+`LoadSpec(args *LoadOptions, showLog bool) (*Spec, *errs.Error)` 读取默认文件、显式文件、内联 YAML 和显式 CLI 覆盖。`LoadRaw` 返回校验前的合并 YAML 树及每个键的来源（`Raw.Spec()` 校验并冻结）；`ParseSpec(data, path)`、`ParseSpecFiles(paths, showLog)` 不带 CLI 参数解析文档。普通读取不会迁移、备份或写回用户文件。未知配置键报错并给出最接近的已知键；以 `x-` 开头的根键被忽略（用于 YAML 锚点）。
 
 | 类型 | 使用约定 |
 | --- | --- |
-| `CmdArgs` | CLI 输入，含 `Configs`、`ConfigData`、`DataDir`、`NoDefault`、时间/标的及优化参数；字段存在不表示每个子命令都绑定相应 flag |
+| `LoadOptions` | 加载器的 CLI 覆盖项，含 `Configs`、`ConfigData`、`DataDir`、`NoDefault`、时间/标的/周期/下单额覆盖；各命令专属参数不在其中，而在 `cli/<group>` 的 `Options`。`LogOptions` 保存日志文件/级别/时区并 `Install` 日志器 |
 | `Raw` | 分层 YAML 合并出的一棵树，保留每个键的来源（文件 / 内联 / CLI / 环境变量 / 默认）；`Spec()` 校验它 |
 | `Config` | 类型化的配置主体。`Policies []*RunPolicyConfig` 是唯一策略列表，`Policies[i].Engine` 选择引擎，`TimeSeriesPolicies()` / `PoliciesOf(engine)` 过滤；键、枚举、范围、默认值与文档由结构体 tag（`yaml`、`schema`、`doc`）声明 |
 | `RunPolicyConfig` | 策略名、`Engine`（`time_series` 默认 / `factor`）、`StrategyID`、`Account`、`CapitalWeight`、`Factor`（因子引擎键）、`Markets`（运行的市场标签，空为全部市场）、周期、`refine_tf`、方向、pairs、`Universe`、`Roll`、`Params map[string]float64`、`PairParams` 及开单/筛选参数；`Def` / `DefInt` 声明搜索参数，`PairDup(market, symbol)` 返回带单个品种参数的策略（`pair_params` 的键为 `market@symbol` 或品种代码） |
 | `Spec` | 一次运行经校验并冻结的配置：`View() *Config`（共享只读）、字段来源、内容哈希、目录与展示时区。引擎与 Runtime 都持有 `*Spec`，需要改动时派生新的 |
 
-`CmdArgs.ExplicitFlags` 标记调用方真正传入的 flag；直接以 Go 构造参数时，如需用零值/空值覆盖 YAML，也要提供相应标记。`RawPairs`、`RawTimeFrames` 为逗号分隔的 CLI 原文，对应解析后的 `Pairs`、`TimeFrames`。
+`LoadOptions.ExplicitFlags` 标记调用方真正传入的 flag；直接以 Go 构造参数时，如需用零值/空值覆盖 YAML，也要提供相应标记。`Pairs`、`TimeFrames` 为逗号分隔的字符串列表，由 `Init()` 拆分。
 
 ## Spec API
 
@@ -48,7 +48,7 @@ _ = effective
 
 例如 `spec.ResolvePath("data.archive")` 按实际提供该字段的文件定位。内联/CLI 层按数据目录定位；没有目录时使用当前工作目录。缺少字段、路径为空或缺少必要基准时返回错误。
 
-`LoadRuntimeSpec(args *CmdArgs)` 按进程数据目录加载并返回归一化后的 Spec。`Config.CheckTimeSeriesOnly()` 是仅时序工具（优化器）的守卫：拒绝因子策略、`data`/`execution` 覆盖及 `capital_weight` / `account` / `id` 字段。
+`LoadRuntimeSpec(args *LoadOptions)` 按进程数据目录加载并返回归一化后的 Spec。`Config.CheckTimeSeriesOnly()` 是仅时序工具（优化器）的守卫：拒绝因子策略、`data`/`execution` 覆盖及 `capital_weight` / `account` / `id` 字段。
 
 ## 配置结构与验证
 

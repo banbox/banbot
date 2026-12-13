@@ -145,7 +145,7 @@ func CollectTask(rootDir, relPath string) (*ormu.Task, error) {
 		return nil, nil
 	}
 
-	spec, warnings, err2 := config.LoadStored(&config.CmdArgs{
+	spec, warnings, err2 := config.LoadStored(&config.LoadOptions{
 		Configs:   []string{filepath.Join(btDir, "config.yml")},
 		NoDefault: true,
 	})
@@ -214,7 +214,7 @@ func CollectSeparate(rootDir, relPath string) (*ormu.Task, error) {
 	if !hasPolicyDir {
 		return nil, nil
 	}
-	spec, warnings, cfgErr := config.LoadStored(&config.CmdArgs{
+	spec, warnings, cfgErr := config.LoadStored(&config.LoadOptions{
 		Configs:   []string{configPath},
 		NoDefault: true,
 	})

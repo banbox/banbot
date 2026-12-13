@@ -254,7 +254,7 @@ func (d *Paper) Build(ctx context.Context, request Request) (Preview, error) {
 		draft.raw, err = marshalConfig(fields)
 	}
 	if err == nil && len(draft.raw) <= configLimit {
-		spec, loadErr := config.LoadSpec(&config.CmdArgs{
+		spec, loadErr := config.LoadSpec(&config.LoadOptions{
 			NoDefault: true, ConfigData: string(draft.raw), DataDir: d.DataDir(),
 		}, false)
 		if loadErr != nil {
