@@ -40,6 +40,71 @@ func (s *AccountMarketStream) Err() error {
 }
 
 
+// indexMarketUnits validates the stream units and returns them by symbol plus the instrument and symbol
+// lists in unit order. Symbols and instrument IDs must be unique and non-empty.
+func indexMarketUnits(units []BanexgInstrument) (bySymbol map[string]ledger.Instrument, instruments []ledger.Instrument, symbols []string, err error) {
+	bySymbol = make(map[string]ledger.Instrument, len(units))
+	ids := make(map[string]bool, len(units))
+	for _, unit := range units {
+		if err := unit.Instrument.Validate(); err != nil {
+			return nil, nil, nil, err
+		}
+		if unit.Symbol == "" || bySymbol[unit.Symbol].ID != "" || ids[unit.Instrument.ID] {
+			return nil, nil, nil, errors.New("execution: duplicate or empty market stream symbol")
+		}
+		bySymbol[unit.Symbol] = unit.Instrument.Clone()
+		ids[unit.Instrument.ID] = true
+		instruments = append(instruments, unit.Instrument.Clone())
+		symbols = append(symbols, unit.Symbol)
+	}
+	return bySymbol, instruments, symbols, nil
+}
+
+// readAccountDepthQuote reads one owned REST depth snapshot as a visible quote.
+// The SDK reuses websocket book pointers and mutates their timestamp without a snapshot lock. Use them
+// only as identity wake-ups; REST returns an owned normalized snapshot. Never read mutable websocket
+// prices here.
+func readAccountDepthQuote(ctx context.Context, exchange banexg.BanExchange, symbol string, ttl time.Duration) (ledger.VisibleQuote, error) {
+	readCtx, done := context.WithTimeout(ctx, min(ttl, 15*time.Second))
+	defer done()
+	book, err := exchange.FetchOrderBook(symbol, accountQuoteDepthLevels, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
+	if err != nil && err.Code == errs.CodeParamInvalid {
+		// The venue does not offer the small depth: use the SDK default.
+		book, err = exchange.FetchOrderBook(symbol, 0, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
+	}
+	if err != nil {
+		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot unavailable")
+	}
+	if book == nil || book.Symbol != symbol {
+		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
+	}
+	return accountBookQuote(book, time.Now().UnixMilli(), ttl)
+}
+
+// accountQuoteProvider serves the latest per-instrument quote under mu, or the instrument's recorded
+// source failure, and refuses stale quotes.
+func accountQuoteProvider(ctx context.Context, mu *sync.RWMutex, quotes map[string]ledger.VisibleQuote, sourceErrors map[string]error) func(context.Context, string, int64) (ledger.VisibleQuote, error) {
+	return func(caller context.Context, id string, now int64) (ledger.VisibleQuote, error) {
+		if err := caller.Err(); err != nil {
+			return ledger.VisibleQuote{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return ledger.VisibleQuote{}, err
+		}
+		mu.RLock()
+		q, ok := quotes[id]
+		failed := sourceErrors[id]
+		mu.RUnlock()
+		if failed != nil {
+			return ledger.VisibleQuote{}, failed
+		}
+		if !ok || q.ValidUntilMS <= now {
+			return ledger.VisibleQuote{}, fmt.Errorf("%w: %s", accountpkg.ErrAccountQuoteNotVisible, id)
+		}
+		return q, nil
+	}
+}
+
 // StartBanexgMarketStream uses only the SDK's normalized depth subscription.
 // Its exchange must be account-owned: closing it is the host's responsibility.
 // validate runs after quote registration but before any execution worker starts.
@@ -49,46 +114,17 @@ func StartBanexgMarketStream(parent context.Context, account *accountpkg.SharedA
 		return nil, errors.New("execution: account market stream needs an owner, exchange, units and positive TTL")
 	}
 	ctx, cancel := context.WithCancel(parent)
-	bySymbol := make(map[string]ledger.Instrument, len(units))
-	ids := make(map[string]bool, len(units))
-	var instruments []ledger.Instrument
-	var symbols []string
-	for _, unit := range units {
-		if err := unit.Instrument.Validate(); err != nil {
-			cancel()
-			return nil, err
-		}
-		if unit.Symbol == "" || bySymbol[unit.Symbol].ID != "" || ids[unit.Instrument.ID] {
-			cancel()
-			return nil, errors.New("execution: duplicate or empty market stream symbol")
-		}
-		bySymbol[unit.Symbol] = unit.Instrument.Clone()
-		ids[unit.Instrument.ID] = true
-		instruments = append(instruments, unit.Instrument.Clone())
-		symbols = append(symbols, unit.Symbol)
+	bySymbol, instruments, symbols, err := indexMarketUnits(units)
+	if err != nil {
+		cancel()
+		return nil, err
 	}
 	quotes := map[string]ledger.VisibleQuote{}
 	sourceErrors := map[string]error{}
 	var quotesMu sync.RWMutex
 	borrow := account.Borrow()
-	// The SDK reuses websocket book pointers and mutates their timestamp
-	// without a snapshot lock. Use them only as identity wake-ups; REST returns
-	// an owned normalized snapshot. Never read mutable websocket prices here.
 	readQuote := func(symbol string) (ledger.VisibleQuote, error) {
-		readCtx, done := context.WithTimeout(ctx, min(ttl, 15*time.Second))
-		defer done()
-		book, err := exchange.FetchOrderBook(symbol, accountQuoteDepthLevels, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
-		if err != nil && err.Code == errs.CodeParamInvalid {
-			// The venue does not offer the small depth: use the SDK default.
-			book, err = exchange.FetchOrderBook(symbol, 0, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
-		}
-		if err != nil {
-			return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot unavailable")
-		}
-		if book == nil || book.Symbol != symbol {
-			return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
-		}
-		return accountBookQuote(book, time.Now().UnixMilli(), ttl)
+		return readAccountDepthQuote(ctx, exchange, symbol, ttl)
 	}
 	for _, unit := range units {
 		q, err := readQuote(unit.Symbol)
@@ -99,25 +135,7 @@ func StartBanexgMarketStream(parent context.Context, account *accountpkg.SharedA
 		}
 		quotes[unit.Instrument.ID] = q
 	}
-	if err := borrow.RegisterAccountQuotes(instruments, func(caller context.Context, id string, now int64) (ledger.VisibleQuote, error) {
-		if err := caller.Err(); err != nil {
-			return ledger.VisibleQuote{}, err
-		}
-		if err := ctx.Err(); err != nil {
-			return ledger.VisibleQuote{}, err
-		}
-		quotesMu.RLock()
-		q, ok := quotes[id]
-		failed := sourceErrors[id]
-		quotesMu.RUnlock()
-		if failed != nil {
-			return ledger.VisibleQuote{}, failed
-		}
-		if !ok || q.ValidUntilMS <= now {
-			return ledger.VisibleQuote{}, fmt.Errorf("%w: %s", accountpkg.ErrAccountQuoteNotVisible, id)
-		}
-		return q, nil
-	}, func() int64 { return time.Now().UnixMilli() }); err != nil {
+	if err := borrow.RegisterAccountQuotes(instruments, accountQuoteProvider(ctx, &quotesMu, quotes, sourceErrors), func() int64 { return time.Now().UnixMilli() }); err != nil {
 		borrow.Release()
 		cancel()
 		return nil, err
