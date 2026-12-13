@@ -230,6 +230,7 @@ func TestLayerRules(t *testing.T) {
 //	spider        the collector process (LiveSpider, Miner) and its wire types, on the deps; never on live
 //	replay        back-test provider, heap driver and series/trade feeders
 //	live          live provider, watcher, ingress, subscription install; reads the spider wire types
+//	feaserver     the gRPC feature server, on the deps; nothing imports it but entry
 var dataAllowed = map[string][]string{
 	"data":              {"data/source", "data/pipeline"},
 	"data/source":       {},
@@ -238,6 +239,7 @@ var dataAllowed = map[string][]string{
 	"data/spider":       {"data"},
 	"data/replay":       {"data", "data/source", "data/fundamentals", "data/pipeline"},
 	"data/live":         {"data", "data/source", "data/fundamentals", "data/pipeline", "data/spider"},
+	"data/feaserver":    {"data"},
 }
 
 // TestDataSubpackageDependencies keeps the data sub-packages layered: source/spider never import replay or live,
