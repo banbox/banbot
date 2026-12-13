@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"sync"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -61,17 +60,10 @@ func (p *LiveProvider) NewGeneration(ctx context.Context, plan *source.Subscript
 }
 
 func isolateSubscriptionDeps(original *data.RuntimeDeps, ctx context.Context, plan *source.SubscriptionPlan) (*data.RuntimeDeps, error) {
-	copyDeps := *original
 	// the isolated copy replaces catalog, markets and prices: it owns a derived Env, never the original's
-	copyDeps.Env = original.Env.With(nil)
-	copyDeps.SubscriptionContext = ctx
-	copyDeps.IsolatedSubscriptions = true
+	copyDeps := original.IsolatedCopy(ctx)
 	if original.Strategies != nil {
 		copyDeps.Strategies = original.Strategies.NewIsolated()
-	}
-	if original.Scopes != nil {
-		// the per-market views of the original must not serve the isolated copy
-		copyDeps.Scopes = &sync.Map{}
 	}
 	if original.Symbols == nil {
 		return nil, fmt.Errorf("isolated provider requires explicit symbols")
@@ -120,7 +112,7 @@ func isolateSubscriptionDeps(original *data.RuntimeDeps, ctx context.Context, pl
 			return nil, err
 		}
 	}
-	return &copyDeps, nil
+	return copyDeps, nil
 }
 
 // configureSubscriptionIngress replaces captured strategy callbacks before

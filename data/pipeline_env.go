@@ -9,7 +9,7 @@ import (
 	utils2 "github.com/banbox/banexg/utils"
 )
 
-// barEnv is the pipeline.Env of one instrument: the runtime it assembles bars in and, for a feeder, the price
+// BarEnv is the pipeline.Env of one instrument: the runtime it assembles bars in and, for a feeder, the price
 // adjustment its open buckets are kept in.
 type BarEnv struct {
 	Deps   *RuntimeDeps

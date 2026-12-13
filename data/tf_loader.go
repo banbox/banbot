@@ -339,5 +339,5 @@ func (f *TfSeriesLoader) SetNext() {
 /*
 TfSeriesLoader 用于分批加载某个品种的指定周期K线，然后逐个读取的场景
 */
-// backtestPgBatchRows is the page size of historical K-line reads on PostgreSQL.
+// BacktestPgBatchRows is the page size of historical K-line reads on PostgreSQL.
 const BacktestPgBatchRows = 4000

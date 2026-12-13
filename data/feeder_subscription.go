@@ -6,7 +6,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-// adoptLine replaces the feeder's line by a newer one of the same instrument. Factor lines are append-only: a
+// AdoptLine replaces the feeder's line by a newer one of the same instrument. Factor lines are append-only: a
 // line with fewer points than the current one is a stale read and is ignored.
 func (f *SeriesFeeder) AdoptLine(line *orm.FactorLine) {
 	a := &f.Adjust

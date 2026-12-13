@@ -16,7 +16,7 @@ type IProvider interface {
 	SetDirty()
 }
 
-// marketLabelOf is the label of the market an instrument belongs to ("" outside every market).
+// MarketLabelOf is the label of the market an instrument belongs to ("" outside every market).
 func MarketLabelOf(symbols *orm.Catalog, ins *orm.Instrument) string {
 	if market := symbols.MarketOf(ins); market != nil {
 		return market.Label
@@ -24,7 +24,7 @@ func MarketLabelOf(symbols *orm.Catalog, ins *orm.Instrument) string {
 	return ""
 }
 
-// sidSymbol is the display symbol of an instrument id ("" when the catalog does not know it).
+// SidSymbol is the display symbol of an instrument id ("" when the catalog does not know it).
 func SidSymbol(state *orm.Catalog, sid int32) string {
 	if state != nil {
 		if ins := state.BySID(sid); ins != nil {
@@ -34,7 +34,7 @@ func SidSymbol(state *orm.Catalog, sid int32) string {
 	return ""
 }
 
-// sortedSids orders instrument ids by symbol then id: the legacy iteration order of the symbol-keyed
+// SortedSids orders instrument ids by symbol then id: the legacy iteration order of the symbol-keyed
 // registries (a symbol is unique inside one market), with the id as the tie-break between markets.
 func SortedSids[V any](state *orm.Catalog, items map[int32]V) []int32 {
 	sids := slices.Collect(maps.Keys(items))

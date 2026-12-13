@@ -324,7 +324,7 @@ func (p *LiveProvider) seriesTargets(exs *orm.Instrument, msg *spider.SeriesMsg)
 	return out
 }
 
-// adoptLine gives the feeder of a continuous instrument the roll table the route has loaded, so that a point
+// AdoptLine gives the feeder of a continuous instrument the roll table the route has loaded, so that a point
 // stored since the feeder's own periodic reload is in effect for the very bar that needs it. Called under the
 // feeder's ingress lock, the only place its adjustment state is touched.
 func (p *LiveProvider) AdoptLine(hold data.IDataFeeder, cont *orm.Instrument) {

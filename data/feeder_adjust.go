@@ -60,7 +60,7 @@ func newFeederAdjust(deps *RuntimeDeps, sess *orm.Queries, exs *orm.Instrument) 
 	return res, nil
 }
 
-// active reports whether the feeder may have to adjust: it has a line, or it is live and one may appear.
+// Active reports whether the feeder may have to adjust: it has a line, or it is live and one may appear.
 func (a *FeederAdjust) Active() bool {
 	return a.Live || !a.Line.Empty()
 }
@@ -91,7 +91,7 @@ func (a *FeederAdjust) due(ms int64) (orm.AdjPoint, bool) {
 	return next, true
 }
 
-// apply adjusts raw rows with the current anchor. Rows whose ratios are 1 are returned as they are.
+// Apply adjusts raw rows with the current anchor. Rows whose ratios are 1 are returned as they are.
 func (a *FeederAdjust) Apply(rows []*orm.DataSeries) []*orm.DataSeries {
 	if a.Line.Empty() || a.Mode == core.AdjNone || len(rows) == 0 {
 		return rows
@@ -106,7 +106,7 @@ func (a *FeederAdjust) ApplyOne(row *orm.DataSeries) *orm.DataSeries {
 	return a.Line.Adjust([]*orm.DataSeries{row}, a.Mode, a.AppliedMS)[0]
 }
 
-// adjMode is the adjustment mode of the instrument's market (`markets.<label>.adjust`), pre by default.
+// AdjMode is the adjustment mode of the instrument's market (`markets.<label>.adjust`), pre by default.
 func (d *RuntimeDeps) AdjMode(ins *orm.Instrument) int {
 	if d == nil {
 		return core.AdjFront

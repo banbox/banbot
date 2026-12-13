@@ -55,7 +55,7 @@ type RuntimeDeps struct {
 	// them on the scoped view; a caller sets Exchange only to work on one venue directly.
 	Exchange banexg.BanExchange
 	// scopes caches the per-market views of For; views share it.
-	Scopes *sync.Map
+	scopes *sync.Map
 	// limitGaps is the set of instruments whose traded bars lack their price band (MissingLimitSids); views
 	// and isolated copies share it. Created by EnableScopes.
 	limitGaps *limitGapSet
@@ -70,7 +70,7 @@ type RuntimeDeps struct {
 	MarketType   string
 }
 
-// wsJobs is the websocket subscription view of the strategy state (nil without a state).
+// WsJobs is the websocket subscription view of the strategy state (nil without a state).
 func (d *RuntimeDeps) WsJobs(symbols *orm.Catalog) series.WsJobs {
 	if d == nil || d.Strategies == nil {
 		return nil
@@ -78,7 +78,7 @@ func (d *RuntimeDeps) WsJobs(symbols *orm.Catalog) series.WsJobs {
 	return d.Strategies.WsJobs(symbols)
 }
 
-// hasDerivedSubscriptions reports whether the strategy state subscribes a derived series.
+// HasDerivedSubscriptions reports whether the strategy state subscribes a derived series.
 func (d *RuntimeDeps) HasDerivedSubscriptions() bool {
 	return d != nil && d.Strategies != nil && d.Strategies.HasDerivedSubscriptions()
 }
@@ -122,14 +122,14 @@ func (d *RuntimeDeps) ForMarket(market *exg.MarketCtx) *RuntimeDeps {
 	if d == nil || market == nil || d.Exchange != nil {
 		return d
 	}
-	if d.Scopes == nil {
+	if d.scopes == nil {
 		// a dependency set built as a literal: nothing to cache into, return a private view
 		return d.scopedTo(market)
 	}
-	if cached, ok := d.Scopes.Load(market.Label); ok {
+	if cached, ok := d.scopes.Load(market.Label); ok {
 		return cached.(*RuntimeDeps)
 	}
-	cached, _ := d.Scopes.LoadOrStore(market.Label, d.scopedTo(market))
+	cached, _ := d.scopes.LoadOrStore(market.Label, d.scopedTo(market))
 	return cached.(*RuntimeDeps)
 }
 
@@ -154,8 +154,8 @@ func NewRuntimeDeps(env *rtenv.Env, market *marketstate.MarketState, strategies 
 // EnableScopes lets For/ForMarket cache the per-market views. The composition root calls it once on the
 // dependency set it publishes.
 func (d *RuntimeDeps) EnableScopes() *RuntimeDeps {
-	if d != nil && d.Scopes == nil {
-		d.Scopes = &sync.Map{}
+	if d != nil && d.scopes == nil {
+		d.scopes = &sync.Map{}
 	}
 	if d != nil && d.limitGaps == nil {
 		d.limitGaps = &limitGapSet{}
@@ -164,6 +164,20 @@ func (d *RuntimeDeps) EnableScopes() *RuntimeDeps {
 		d.barCache = &barCacheRef{}
 	}
 	return d
+}
+
+// IsolatedCopy returns the dependencies of an isolated subscription: a derived Env, the cancellation context of
+// the prepared subscription, the isolated flag and a cache of per-market views of its own (the views of the
+// original must not serve the copy). The caller replaces the catalog, markets and prices.
+func (d *RuntimeDeps) IsolatedCopy(ctx context.Context) *RuntimeDeps {
+	c := *d
+	c.Env = d.Env.With(nil)
+	c.SubscriptionContext = ctx
+	c.IsolatedSubscriptions = true
+	if d.scopes != nil {
+		c.scopes = &sync.Map{}
+	}
+	return &c
 }
 
 // For returns the dependency view of the market that serves an instrument (see ForMarket). When no market
@@ -503,7 +517,7 @@ func (f *Feeder) dataVenue() banexg.BanExchange {
 	return f.Deps.For(f.Instrument).Venue()
 }
 
-// feederDownloadVenues returns, per feeder, the venue its K-lines are downloaded from: the data venue of the
+// FeederDownloadVenues returns, per feeder, the venue its K-lines are downloaded from: the data venue of the
 // market of the feeder's instrument, nil when that venue serves no K-lines. canDown reports whether any feeder
 // has one. A feeder no venue serves is an error.
 func FeederDownloadVenues[T any](deps *RuntimeDeps, feeders map[int32]T) (venues map[int32]banexg.BanExchange, canDown bool, err *errs.Error) {

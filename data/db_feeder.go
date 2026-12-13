@@ -60,7 +60,7 @@ type DBSeriesFeeder struct {
 	rowBuf [1]*orm.DataSeries
 }
 
-// coarseBatch is a bar of the coarse loader that is due before the next bar of the finest timeframe.
+// CoarseBatch is a bar of the coarse loader that is due before the next bar of the finest timeframe.
 type CoarseBatch struct {
 	*orm.DataSeries
 }
@@ -110,7 +110,7 @@ func (f *DBSeriesFeeder) GetNextMS() int64 {
 	return f.NextMS
 }
 
-// coarseLeads reports whether the next bar of the coarse loader ends before the next bar of the finest
+// CoarseLeads reports whether the next bar of the coarse loader ends before the next bar of the finest
 // timeframe does, which only happens where the stored fine bars are missing (a hole, a later start or an
 // earlier end than the coarse bars). The replay is then driven by the coarse bar, so the timeframes built
 // from the coarse loader keep closing on time instead of arriving in one burst when the fine bars resume.

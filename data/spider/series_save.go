@@ -29,7 +29,7 @@ func newPeriodSta(tf string) *periodSta {
 	}
 }
 
-// coarseStoredTimeframe is the stored timeframe that is downloaded on top of 1m for an instrument: 1h around
+// CoarseStoredTimeframe is the stored timeframe that is downloaded on top of 1m for an instrument: 1h around
 // the clock, 1d on a session calendar, where the intraday timeframes are aggregated from 1m (orm.GetDownTFFor).
 func CoarseStoredTimeframe(cal *calendar.Calendar) (string, int64) {
 	if cal.Full() {

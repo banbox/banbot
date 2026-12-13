@@ -261,7 +261,7 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	return adds
 }
 
-// coarseTimeframe is the stored timeframe the coarse loader of a feeder (Feeder.hour) reads, from which the
+// CoarseTimeframe is the stored timeframe the coarse loader of a feeder (Feeder.hour) reads, from which the
 // states of that length and longer are built instead of from the finest subscribed bars. Around the clock it is
 // 1h. On a session calendar the daily bars are stored as downloaded, so a feeder whose finest timeframe is a
 // day or longer reads 1d and never needs intraday history. A feeder that also has intraday timeframes keeps 1h
@@ -943,7 +943,7 @@ func (f *SeriesFeeder) feedDerivedState(state *pipeline.BarAssembler, curRows []
 	return err
 }
 
-// onCoarseData feeds the states built from the coarse loader with its bars finished by endMS, without a bar of
+// OnCoarseData feeds the states built from the coarse loader with its bars finished by endMS, without a bar of
 // the finest timeframe: the stored fine bars have a hole there (or start later, or end earlier) while the
 // coarse ones exist. The finest state and the states derived from it get nothing for that span.
 func (f *SeriesFeeder) OnCoarseData(endMS int64) *errs.Error {

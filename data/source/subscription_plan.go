@@ -370,7 +370,7 @@ func (p *SubscriptionPlan) Bootstrap(ctx context.Context, repo orm.SeriesRepo) e
 	return nil
 }
 
-// sameSubscriptionInstrument reports whether two snapshots are the same instrument version: the same pointer, or
+// SameSubscriptionInstrument reports whether two snapshots are the same instrument version: the same pointer, or
 // the same sid and facts (defaults of identity fields filled in, so a catalog snapshot equals the literal it was
 // cached from).
 func SameSubscriptionInstrument(a, b *orm.Instrument) bool {

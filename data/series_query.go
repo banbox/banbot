@@ -56,7 +56,7 @@ func validateSeriesRuntime(d *RuntimeDeps) error {
 	return nil
 }
 
-// seriesQueries returns a session whose venue is the data venue of the instrument's market (none for an
+// SeriesQueries returns a session whose venue is the data venue of the instrument's market (none for an
 // instrument outside every market: such a session only reads what is stored).
 func (d *RuntimeDeps) SeriesQueries(ctx context.Context, ins *orm.Instrument) (*orm.Queries, func(), *errs.Error) {
 	q, conn, err := d.Storage.Conn(ctx)
