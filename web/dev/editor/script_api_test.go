@@ -29,7 +29,7 @@ func TestScriptRESTLifecycle(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer s.Stop()
 	app := fiber.New()
-	op.Fiber(app.Group("/api/dev"), op.FiberOptions{}, s.ScriptOps()...)
+	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Principal: testPrincipal}, s.ScriptOps()...)
 	const base = "/api/dev/script"
 	strat := `const meta = {name: 'strat', slot: 'strategy', capabilities: ['trade'], timeframes: ['1h']};
 function onBar(ctx) {}`

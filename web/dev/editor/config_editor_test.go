@@ -28,7 +28,7 @@ func editorTestApp(t *testing.T, raw []byte) (*fiber.App, *Handlers, string) {
 	server := newTestDevServer(dir)
 	t.Cleanup(func() { server.Stop(); server.Join() })
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, server.EditorOps()...)
+	op.Fiber(app, op.FiberOptions{Principal: testPrincipal}, server.EditorOps()...)
 	return app, server, path
 }
 

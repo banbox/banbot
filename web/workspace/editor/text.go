@@ -18,15 +18,15 @@ const MissingDigest = "missing"
 
 // Text is a text file with the digest a later save must send back.
 type Text struct {
-	Data   string
-	Digest string
+	Data   string `json:"data" jsonschema:"File content"`
+	Digest string `json:"digest" jsonschema:"Revision digest to send back when saving"`
 }
 
 // Save is a text save: the content replaces the file read with Digest.
 type Save struct {
-	Path    string
-	Content string
-	Digest  string
+	Path    string `json:"path" validate:"required"`
+	Content string `json:"content" validate:"required"`
+	Digest  string `json:"digest"`
 }
 
 // ReadText reads the text file name with its revision digest.
