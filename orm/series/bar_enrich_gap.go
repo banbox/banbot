@@ -125,7 +125,10 @@ func (q Store) clearBarEnrichGap(ctx context.Context, sid int32, timeFrame, kind
 // questBarEnrichGapState reads the PERSISTED gap records (not the in-process overlay) of [startMS, stopMS) and
 // reports whether the whole range is a pending gap (pending) and whether none of it is (clear).
 func QuestBarEnrichGapState(ctx context.Context, q *storage.Queries, sid int32, timeFrame, kind string, startMS, stopMS int64) (pending, clear bool, err error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return false, false, lockErr
+	}
 	defer unlock()
 	spans, err := On(q).loadSRangesSpansFromDB(ctx, sid, BarEnrichGapTable(kind), timeFrame, startMS, stopMS)
 	if err != nil {
@@ -292,7 +295,10 @@ func derivedBarTimeframes(cal *calendar.Calendar, timeFrame string) []*orm.Kline
 func (q Store) BarEnrichGapTimeframes(ctx context.Context, sid int32, kind string) ([]string, *errs.Error) {
 	table := BarEnrichGapTable(kind)
 	sqlText := q.SeriesBackend().GapTimeframesSQL()
-	unlock := q.SeriesBackend().SRangeLock(q.Queries)
+	unlock, lockErr := q.SeriesBackend().SRangeLock(ctx, q.Queries)
+	if lockErr != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	seen := map[string]bool{}
 	rows, err := q.DB.Query(ctx, sqlText, sid, table)
 	if err == nil {

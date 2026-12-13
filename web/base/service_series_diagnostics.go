@@ -192,7 +192,10 @@ func ReadDiagnosticCoverage(ctx context.Context, storage *ormStorage.Storage, in
 		return nil, openErr
 	}
 	defer conn.Release()
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return nil, lockErr
+	}
 	defer unlock()
 	sql := `SELECT start_ms, stop_ms, has_data FROM sranges
 WHERE sid = $1 AND tbl = $2 AND timeframe = $3 AND stop_ms > $4 AND start_ms < $5

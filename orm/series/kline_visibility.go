@@ -130,7 +130,10 @@ func waitForQuestKlineWindowVisible(ctx context.Context, q *storage.Queries, sid
 }
 
 func questKlineCoverageVisible(ctx context.Context, q *storage.Queries, sid int32, timeframe string, startMS, endMS int64) (bool, error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return false, lockErr
+	}
 	defer unlock()
 	spans, err := On(q).loadSRangesSpansFromDB(ctx, sid, On(q).BarTable(sid, timeframe), timeframe, startMS, endMS)
 	if err != nil {
@@ -219,7 +222,10 @@ func awaitSeriesCoverageQuest(ctx context.Context, db *dbSeriesRepo, info *orm.S
 func waitForQuestSeriesCoverageVisible(ctx context.Context, q *storage.Queries, info *orm.SeriesInfo, sid int32, startMS, endMS int64) *errs.Error {
 	binding := orm.NormalizedSeriesBinding(info.Binding)
 	ok, err := q.WaitGrace(ctx, func() (bool, error) {
-		unlock := q.LockCompactTableRead("sranges_q")
+		unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+		if lockErr != nil {
+			return false, lockErr
+		}
 		defer unlock()
 		spans, err := On(q).loadSRangesSpansFromDB(ctx, sid, binding.Table, info.TimeFrame, startMS, endMS)
 		if err != nil {

@@ -127,7 +127,7 @@ func registrationMarkets(exInfo *banexg.ExgInfo, all, current banexg.MarketMap, 
 func (s *Catalog) EnsureVenueInstruments(ctx context.Context, venue string, wants []*orm.Instrument) *errs.Error {
 	if s.SymbolCount() == 0 {
 		// load what the master knows about the venue without inserting anything
-		if err := s.EnsureInstrumentsContext(ctx, nil, venue); err != nil {
+		if err := s.EnsureInstruments(ctx, nil, venue); err != nil {
 			return err
 		}
 	}
@@ -154,7 +154,7 @@ func (s *Catalog) EnsureVenueInstruments(ctx context.Context, venue string, want
 	}
 	// instruments the venue's alias already resolves keep their sid even when the venue now reports another scope
 	if len(adds) > 0 {
-		if err := s.EnsureInstrumentsContext(ctx, adds, venue); err != nil {
+		if err := s.EnsureInstruments(ctx, adds, venue); err != nil {
 			return err
 		}
 	}
@@ -257,7 +257,7 @@ func (s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts 
 		return nil, err
 	}
 	// load the venue's and the listing exchanges' stored instruments without inserting anything
-	if err := s.EnsureInstrumentsContext(ctx, nil, scopes...); err != nil {
+	if err := s.EnsureInstruments(ctx, nil, scopes...); err != nil {
 		return nil, err
 	}
 	report := &SyncReport{}
@@ -354,7 +354,7 @@ func (s *Catalog) registerUnknownVenueInstruments(ctx context.Context, venueID s
 		adds = unknown()
 	}
 	if len(adds) > 0 {
-		if err := s.EnsureInstrumentsContext(ctx, adds, scopes...); err != nil {
+		if err := s.EnsureInstruments(ctx, adds, scopes...); err != nil {
 			return 0, err
 		}
 	}
@@ -430,7 +430,7 @@ func (s *Catalog) Register(ctx context.Context, items ...*orm.Instrument) ([]*or
 	for i, want := range wants {
 		adds[i] = want.Clone()
 	}
-	if err := s.EnsureInstrumentsContext(ctx, adds, scopes...); err != nil {
+	if err := s.EnsureInstruments(ctx, adds, scopes...); err != nil {
 		return nil, err
 	}
 	var cq *CatalogQueries

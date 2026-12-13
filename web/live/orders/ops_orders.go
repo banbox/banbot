@@ -254,7 +254,7 @@ func (h *Orders) tradeDiagnostics(ctx context.Context, account string, in tradeD
 		return ormo.SummarizeTrades(nil), nil
 	}
 	op.AnnotateSource(ctx, func(s *mcp.Source) { s.TaskID = &query.TaskID })
-	orders, err := h.TradeSummaryOrders(query)
+	orders, err := h.TradeSummaryOrders(ctx, query)
 	if err != nil {
 		return ormo.TradeSummary{}, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Field: "orders", Reason: "order history unavailable"}
 	}

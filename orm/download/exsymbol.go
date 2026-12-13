@@ -22,16 +22,16 @@ import (
 // EnsureCurSymbolsWithRuntimeConfig registers current markets using the
 // caller's immutable Config and Core state. Explicit pair refresh must use this
 // entrypoint when market snapshots or contract reloads are configured per run.
-func EnsureCurSymbolsWithRuntimeConfig(state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsWithRuntimeConfig(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State,
 ) *errs.Error {
-	return EnsureCurSymbolsWithRuntimeConfigRetired(state, exchange, symbols, cfg, dataDir, runtimeCore, false)
+	return EnsureCurSymbolsWithRuntimeConfigRetired(ctx, state, exchange, symbols, cfg, dataDir, runtimeCore, false)
 }
 
 // EnsureCurSymbolsWithRuntimeConfigRetired is EnsureCurSymbolsWithRuntimeConfig for factor Weights backtests:
 // with allowRetired, symbols missing from the current market table are resolved from the stored catalog when
 // RetiredSymbolReplayable holds (see there). Every other caller keeps the strict behaviour.
-func EnsureCurSymbolsWithRuntimeConfigRetired(state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsWithRuntimeConfigRetired(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State, allowRetired bool,
 ) *errs.Error {
 	if state == nil {
@@ -44,7 +44,7 @@ func EnsureCurSymbolsWithRuntimeConfigRetired(state *catalog.Catalog, exchange b
 	if exInfo == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange info is required")
 	}
-	return ensureCurSymbolsWithRuntimeConfig(context.Background(), state, exchange, exInfo.ID, symbols,
+	return ensureCurSymbolsWithRuntimeConfig(ctx, state, exchange, exInfo.ID, symbols,
 		cfg, dataDir, runtimeCore, allowRetired, nil)
 }
 
@@ -54,7 +54,7 @@ func EnsureCurSymbolsWithRuntimeConfigRetired(state *catalog.Catalog, exchange b
 // delisted before the window, or lists after it) is not an error; it is left out of the registration and returned in
 // skipped (the caller drops it from the pool). Symbols the catalog does not know still fail with ErrInvalidSymbol, and
 // so does a pool in which no member is available at all. Pools whose members all have data behave exactly as before.
-func EnsureCurSymbolsSkippingUnavailable(state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsSkippingUnavailable(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State,
 ) (skipped []SkippedPair, err *errs.Error) {
 	if state == nil {
@@ -67,7 +67,7 @@ func EnsureCurSymbolsSkippingUnavailable(state *catalog.Catalog, exchange banexg
 	if exInfo == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange info is required")
 	}
-	err = ensureCurSymbolsWithRuntimeConfig(context.Background(), state, exchange, exInfo.ID, symbols,
+	err = ensureCurSymbolsWithRuntimeConfig(ctx, state, exchange, exInfo.ID, symbols,
 		cfg, dataDir, runtimeCore, true, &skipped)
 	return skipped, err
 }
@@ -265,7 +265,7 @@ func storedRetiredLookup(ctx context.Context, state *catalog.Catalog, exchangeNa
 	}
 	if state.SymbolCount() == 0 {
 		// load the stored catalog without inserting anything
-		if err := state.EnsureInstrumentsContext(ctx, nil, exchangeName); err != nil {
+		if err := state.EnsureInstruments(ctx, nil, exchangeName); err != nil {
 			return nil, false, err
 		}
 	}

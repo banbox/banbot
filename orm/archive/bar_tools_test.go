@@ -221,7 +221,7 @@ func realDBBarArchiveRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 			adds = append(adds, ins)
 		}
 	}
-	if err := catalog.EnsureInstruments(adds); err != nil {
+	if err := catalog.EnsureInstruments(context.Background(), adds); err != nil {
 		t.Fatalf("EnsureInstruments: %v", err)
 	}
 	const tf = "1d"

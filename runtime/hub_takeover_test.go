@@ -160,7 +160,7 @@ func TestHubTakeoverRendersAdoptedLotSurvivesRestartAndCloses(t *testing.T) {
 	if connErr != nil {
 		t.Fatal(connErr)
 	}
-	rows, rowsErr := sess.GetOrders(ormo.GetOrdersArgs{TaskID: rt.Orders.GetTaskID("default"), Status: 2})
+	rows, rowsErr := sess.GetOrders(context.Background(), ormo.GetOrdersArgs{TaskID: rt.Orders.GetTaskID("default"), Status: 2})
 	conn.Close()
 	if rowsErr != nil || len(rows) != 1 || rows[0].ExitTag != "adopted-close" || rows[0].EnterTag != core.EnterTagThird || rows[0].Strategy != "legacy" {
 		t.Fatalf("closed adopted order not archived with the strategy exit tag: %v %v", rows, rowsErr)

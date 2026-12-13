@@ -66,11 +66,15 @@ const (
 	ImportStageRange = "range"
 )
 
-func (d KDataTransferDeps) context() context.Context {
-	if d.Context != nil {
-		return d.Context
+// context is the transfer's cancellation context; the entry points (ExportKDataWithDeps, ImportDataWithDeps)
+// reject deps without one, so every other helper may rely on it.
+func (d KDataTransferDeps) context() context.Context { return d.Context }
+
+func (d KDataTransferDeps) validate() *errs.Error {
+	if d.Context == nil {
+		return errs.NewMsg(core.ErrBadConfig, "data transfer context is required")
 	}
-	return context.Background()
+	return nil
 }
 
 func (d KDataTransferDeps) logger() *zap.Logger {
@@ -101,6 +105,9 @@ func (d KDataTransferDeps) conn() (*storage.Queries, func(), *errs.Error) {
 const maxOutFSize = 1024 * 1024 * 1024
 
 func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error {
+	if err := deps.validate(); err != nil {
+		return err
+	}
 	cfg, err := config.GetExportConfig(configFile)
 	if err != nil {
 		return err
@@ -752,6 +759,9 @@ func runExportKlinesWithDeps(deps KDataTransferDeps, jobs []*ExportKlineJob, out
 // symbol master with the factors, corporate actions and calendars, write the K-line blocks with a worker pool,
 // and record the ranges the blocks covered.
 func ImportDataWithDeps(dataDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error {
+	if err := deps.validate(); err != nil {
+		return err
+	}
 	if deps.KlineOptions == nil {
 		return errs.NewMsg(core.ErrBadConfig, "data import kline runtime options are required")
 	}

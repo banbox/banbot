@@ -317,7 +317,10 @@ func (q Store) listSRangeSids(ctx context.Context, tables []string) ([]int32, *e
 	if q.Queries == nil || q.DB == nil {
 		return nil, errs.NewMsg(core.ErrDbConnFail, "verify queries are required")
 	}
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	defer unlock()
 	sqlText, args := series.On(q.Queries).SeriesBackend().SRangeSidsSQL(tables)
 	rows, err_ := q.DB.Query(ctx, sqlText, args...)

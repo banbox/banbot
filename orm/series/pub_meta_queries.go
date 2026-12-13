@@ -91,7 +91,10 @@ func (q Store) GetInsKline(ctx context.Context, sid int32, timeframe string) (*o
 }
 
 func (q Store) getInsKlineQuest(ctx context.Context, sid int32, timeframe string) (*orm.InsKline, error) {
-	unlock := q.LockCompactTableRead("ins_kline_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "ins_kline_q")
+	if lockErr != nil {
+		return nil, lockErr
+	}
 	defer unlock()
 	load := func() (*orm.InsKline, error) {
 		row := q.DB.QueryRow(ctx, `SELECT sid, timeframe, ts, start_ms, stop_ms
@@ -125,7 +128,10 @@ func (q Store) GetAllInsKlines(ctx context.Context) ([]*orm.InsKline, error) {
 }
 
 func (q Store) getAllInsKlinesQuest(ctx context.Context) ([]*orm.InsKline, error) {
-	unlock := q.LockCompactTableRead("ins_kline_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "ins_kline_q")
+	if lockErr != nil {
+		return nil, lockErr
+	}
 	defer unlock()
 	load := func() ([]*orm.InsKline, error) {
 		rows, err := q.DB.Query(ctx, `SELECT sid, timeframe, ts, start_ms, stop_ms
@@ -176,7 +182,10 @@ func (q Store) delInsKlinePgOwned(ctx context.Context, sid int32, timeframe stri
 }
 
 func (q Store) delInsKlineQuest(ctx context.Context, sid int32, timeframe string, ts time.Time) error {
-	unlock := q.LockCompactTableRead("ins_kline_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "ins_kline_q")
+	if lockErr != nil {
+		return lockErr
+	}
 	defer unlock()
 	deleteTS, versionErr := q.ReserveMetadataVersions(ctx, "ins_kline_q", 1, ts)
 	if versionErr != nil {
@@ -236,7 +245,10 @@ func (q Store) addInsKlinePg(ctx context.Context, arg AddInsKlineParams, ts time
 
 // addInsKlineQuest appends the pending insert of arg as a new version of ins_kline_q.
 func (q Store) addInsKlineQuest(ctx context.Context, arg AddInsKlineParams, ts time.Time) (time.Time, error) {
-	unlock := q.LockCompactTableRead("ins_kline_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "ins_kline_q")
+	if lockErr != nil {
+		return time.Time{}, lockErr
+	}
 	defer unlock()
 
 	write := func() error {

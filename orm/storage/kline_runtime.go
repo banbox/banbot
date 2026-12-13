@@ -28,10 +28,11 @@ type KlineRuntimeOptions struct {
 	ClockValid bool
 	Storage    *Storage
 	Sleep      func(time.Duration) bool
-	// Optional for maintenance callers. OnWriteRecords can run on several
-	// workers and reports accepted base rows, including partial batches.
+	// DownloadContext is the task context of downloads: NewKlineRuntimeOptions binds the runtime core's context;
+	// callers without a core may set their own.
 	DownloadContext context.Context
-	OnWriteRecords  func(int64)
+	// OnWriteRecords can run on several workers and reports accepted base rows, including partial batches.
+	OnWriteRecords func(int64)
 }
 
 // NewKlineRuntimeOptions binds K-line policy from explicit runtime fields.
@@ -50,6 +51,8 @@ func NewKlineRuntimeOptions(runtimeCore *core.State, cfg *config.Config, nowMS i
 			options.ConcurNum = runtimeCore.ConcurNum()
 		}
 		options.Sleep = runtimeCore.Sleep
+		// downloads and reads of this runtime end with it
+		options.DownloadContext = runtimeCore.Context()
 	}
 	if cfg != nil {
 		options.NoDownload = cfg.BTNoKlineDownload

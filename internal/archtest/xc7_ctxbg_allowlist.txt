@@ -37,15 +37,9 @@ llm/model.go 1  # model construction, no I/O
 notify/notify.go 1  # Send is the fire-and-forget convenience; use Notifier.Notify with a ctx otherwise
 opt/backtest.go 2  # BackTest.Run is the ctx-less entry for CLI callers; RunContext takes the caller ctx
 opt/pairpicker_script.go 1  # script call outside a runtime ctx (CLI pair picker)
-orm/archive/tools.go 1  # KDataTransferDeps.context(): a transfer built without Context (library/test callers) runs uncancellable; every entry point sets Context
 orm/calendars.go 1  # lazy calendar load runs from the synchronous Calendar handle accessors (hot path, no ctx at the call sites); one bounded read per id
-orm/catalog/exsymbol.go 1  # Catalog.EnsureInstruments is the ctx-less form of EnsureInstrumentsContext; strat/data_access.go still calls it (not editable in this wave)
-orm/download/exsymbol.go 2  # ctx-less public EnsureCurSymbols* entry points (strat/data_access.go, outside this refactor, calls them without a ctx); the ctx is threaded from here down
-orm/download/kdata.go 1  # downloadContext: maintenance callers binding no KlineRuntimeOptions.DownloadContext download uncancellable; runtimes bind theirs
-orm/ormo/order_persist.go 1  # InOutOrder.Save has no ctx and is called from strat/ and execution/ (not editable); an order row is persisted before the order is sent and must run to completion, so saveToDb owns its write context
-orm/ormo/order_query.go 1  # Queries.GetOrders is the ctx-less form of GetOrdersContext; strat/ (base.go, common.go, engine/batch_rebalance.go) still calls it and is not editable in this wave
-orm/storage/compact.go 1  # Queries.LockCompactTableRead is the ctx-less panicking form; ~25 callers in orm/series, orm/archive, web/base must take a ctx first
-orm/storage/read_context.go 1  # composition fallback: a Queries without a reader context has no caller ctx to offer (ctx-less read helpers of orm/series); disappears when they take a ctx
+orm/download/kdata.go 1  # downloadContext: options built without a runtime core (library/test callers) bind no DownloadContext and download uncancellable; NewKlineRuntimeOptions binds the core's
+orm/ormo/order_persist.go 1  # InOutOrder.Save has no ctx and ~12 callers in biz/orders and orm/ormo state (execution/store is W10-ORDERSTATE's); an order row is persisted before the order is sent and must run to completion, so saveToDb owns its write context
 research/assessment.go 2  # ctx-less convenience wrappers; the *Context variants take the caller ctx
 research/run.go 1  # local sqlite cache transaction, no caller ctx
 rpc/channel.go 2  # channel lifecycle root

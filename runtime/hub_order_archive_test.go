@@ -30,7 +30,7 @@ func TestHubClosedOrdersAreArchivedOnceToTradesDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		rows, err := sess.GetOrders(ormo.GetOrdersArgs{TaskID: taskID, Status: 2})
+		rows, err := sess.GetOrders(context.Background(), ormo.GetOrdersArgs{TaskID: taskID, Status: 2})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -921,7 +921,10 @@ func waitForQuestSeriesCoverageDeletedWithQueries(ctx context.Context, q *ormSto
 }
 
 func questSeriesCoveredRangesFromDB(ctx context.Context, q *ormStorage.Queries, table, timeframe string, sid int32, startMS, endMS int64) ([]orm.MSRange, error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return nil, lockErr
+	}
 	defer unlock()
 	spans, err := On(q).loadSRangesSpansFromDB(ctx, sid, table, timeframe, startMS, endMS)
 	if err != nil {
@@ -937,7 +940,10 @@ func questSeriesCoveredRangesFromDB(ctx context.Context, q *ormStorage.Queries, 
 }
 
 func questSeriesDeleteMarkerVisible(ctx context.Context, q *ormStorage.Queries, table, timeframe string, sid int32, startMS, endMS int64) (bool, error) {
-	unlock := q.LockCompactTableRead("sranges_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "sranges_q")
+	if lockErr != nil {
+		return false, lockErr
+	}
 	defer unlock()
 	rows, err := q.DB.Query(ctx, `SELECT start_ms, stop_ms, has_data
 FROM (

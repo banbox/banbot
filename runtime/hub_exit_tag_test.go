@@ -56,7 +56,7 @@ func (r *exitTagRig) history(t *testing.T) []*ormo.InOutOrder {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	rows, err := sess.GetOrders(ormo.GetOrdersArgs{TaskID: r.taskID, Status: 2})
+	rows, err := sess.GetOrders(context.Background(), ormo.GetOrdersArgs{TaskID: r.taskID, Status: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

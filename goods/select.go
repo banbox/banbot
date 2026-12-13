@@ -440,7 +440,7 @@ func selectExplicit(deps *FilterContext, pairs []string, timeMS int64) ([]string
 	if deps.AllowRetiredPairs {
 		// factor Weights backtest (PIT rule): a pool member without any stored data in this window is unavailable for it,
 		// not a reason to fail the run; the rest of the pool goes on
-		skipped, skipErr := download.EnsureCurSymbolsSkippingUnavailable(deps.Symbols, deps.Exchange, pairs, deps.ConfigView(), deps.DataDir(), deps.Core)
+		skipped, skipErr := download.EnsureCurSymbolsSkippingUnavailable(deps.Context(), deps.Symbols, deps.Exchange, pairs, deps.ConfigView(), deps.DataDir(), deps.Core)
 		if skipErr != nil {
 			return nil, nil, skipErr
 		}
@@ -459,7 +459,7 @@ func selectExplicit(deps *FilterContext, pairs []string, timeMS int64) ([]string
 			pairs, deps.SkippedPairs = kept, skipped
 			log.Warn(fmt.Sprintf("pool members without stored data inside the backtest window skipped: %s", strings.Join(names, ",")))
 		}
-	} else if err := download.EnsureCurSymbolsWithRuntimeConfigRetired(deps.Symbols, deps.Exchange, pairs,
+	} else if err := download.EnsureCurSymbolsWithRuntimeConfigRetired(deps.Context(), deps.Symbols, deps.Exchange, pairs,
 		deps.ConfigView(), deps.DataDir(), deps.Core, false); err != nil {
 		return nil, nil, err
 	}

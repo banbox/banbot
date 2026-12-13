@@ -406,7 +406,10 @@ func (q Store) queryUnfinish(ctx context.Context, sid int32, timeFrame string, b
 }
 
 func (q Store) queryUnfinishQuest(ctx context.Context, sid int32, timeFrame string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	unlock := q.LockCompactTableRead("kline_un_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "kline_un_q")
+	if lockErr != nil {
+		return nil, 0, nil, lockErr
+	}
 	defer unlock()
 	row := q.DB.QueryRow(ctx, `SELECT cast(coalesce(bar_ts, ts) as long)/1000, open, high, low, close, volume, quote, buy_volume, trade_num, stop_ms, expire_ms
 FROM (SELECT * FROM kline_un_q
@@ -572,7 +575,10 @@ func (q Store) SetUnfinish(ctx context.Context, sid int32, tf string, endMS int6
 }
 
 func (q Store) setUnfinishQuest(ctx context.Context, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
-	unlock := q.LockCompactTableRead("kline_un_q")
+	unlock, lockErr := q.Store.LockCompactTableRead(ctx, "kline_un_q")
+	if lockErr != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	defer unlock()
 	// The cache entry expires at the next wall-clock minute: unrelated to any market's sessions.
 	expireMS := calendar.FullDay.Bind(60000).Align(options.Now()) + 60000
@@ -1382,7 +1388,10 @@ func (q Store) FixKInfoZeros(ctx context.Context) *errs.Error {
 
 // fixKInfoZerosFor is FixKInfoZeros limited to the sids of only (nil = every stored sid).
 func (q Store) fixKInfoZerosFor(ctx context.Context, only map[int32]bool) *errs.Error {
-	unlock := q.SeriesBackend().SRangeLock(q.Queries)
+	unlock, lockErr := q.SeriesBackend().SRangeLock(ctx, q.Queries)
+	if lockErr != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, lockErr)
+	}
 	locked := true
 	defer func() {
 		if locked {

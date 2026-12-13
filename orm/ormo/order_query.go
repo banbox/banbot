@@ -134,10 +134,6 @@ type GetOrdersArgs struct {
 	OrderBy string
 }
 
-func (q *Queries) GetOrders(args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
-	return q.GetOrdersContext(context.Background(), args)
-}
-
 var ErrOrderReadLimit = errors.New("order history exceeds the row limit")
 
 // iorderQuery plans the read of the order rows matching args: the statement and its parameters. Pure.
@@ -264,9 +260,9 @@ func exorderQuery(args GetOrdersArgs, iorderIDs []int64) (string, []interface{})
 	return b.String(), sqlParams
 }
 
-// GetOrdersContext reads the orders matching args with their legs: the order rows first, then the exchange
+// GetOrders reads the orders matching args with their legs: the order rows first, then the exchange
 // legs of those rows, which are attached to their order.
-func (q *Queries) GetOrdersContext(ctx context.Context, args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
+func (q *Queries) GetOrders(ctx context.Context, args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
 	if args.TaskID < 0 {
 		return nil, nil
 	}

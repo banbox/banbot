@@ -619,32 +619,54 @@ func (r *downloadRun) awaitPeerInsert(retry int) (peerOutcome, *errs.Error) {
 	sess, exs, timeFrame := r.sess, r.exs, r.timeFrame
 	waitCtx, cancel := context.WithTimeout(r.taskCtx, storage.KlineInsertWaitTimeout)
 	defer cancel()
-	grace := r.be.InsertGrace(sess)
-	complete, waitErr := storage.WaitForKlineInsertCompletion(waitCtx, storage.KlineInsertWaitPoll, grace,
-		func() (bool, error) {
+	return awaitPeer(waitCtx, peerWait{
+		poll:  storage.KlineInsertWaitPoll,
+		grace: r.be.InsertGrace(sess),
+		covered: func() (bool, error) {
 			covered, err := series.On(sess).GetCoveredRanges(waitCtx, exs.ID, exs.BarTable(timeFrame), timeFrame, r.startMS, r.endMS)
 			if err != nil {
 				return false, err
 			}
 			return len(orm.SubtractMSRanges(orm.MSRange{Start: r.startMS, Stop: r.endMS}, covered)) == 0, nil
 		},
-		func() (bool, error) {
+		active: func() (bool, error) {
 			return storage.KlineInsertFileLockActive(sess.InsertLockRoot(), exs.ID, timeFrame)
-		})
+		},
+		ownerExit: func(ctx context.Context) *errs.Error {
+			return r.be.CheckInsertOwnerExit(ctx, sess, exs.ID, timeFrame)
+		},
+	}, exs.ID, timeFrame, retry)
+}
+
+// peerWait is what waiting for a peer's insert job consults: whether the range is covered, whether the owner's
+// lock is still held, and how the owner's exit is judged (CheckInsertOwnerExit).
+type peerWait struct {
+	poll, grace time.Duration
+	covered     func() (bool, error)
+	active      func() (bool, error)
+	ownerExit   func(ctx context.Context) *errs.Error
+}
+
+// awaitPeer polls w until the range is covered (peerCovered), the owner has been gone for the grace period (the
+// owner's exit is judged: an error, peerRetry, or a failure after KlineInsertMaxRetry restarts) or ctx ends. The
+// peer's pending-insert marker is never touched here: a timeout reports a not-yet-visible insert (code
+// core.ErrTimeout) and leaves the marker to the owner or to recovery.
+func awaitPeer(ctx context.Context, w peerWait, sid int32, timeFrame string, retry int) (peerOutcome, *errs.Error) {
+	complete, waitErr := storage.WaitForKlineInsertCompletion(ctx, w.poll, w.grace, w.covered, w.active)
 	if waitErr != nil {
 		if waitErr == context.DeadlineExceeded {
-			return peerCovered, errs.NewMsg(core.ErrTimeout, "wait for kline insert sid=%d tf=%s", exs.ID, timeFrame)
+			return peerCovered, orm.NotVisibleTimeoutErr("wait for kline insert sid=%d tf=%s", sid, timeFrame)
 		}
 		return peerCovered, storage.NewDbErr(core.ErrDbReadFail, waitErr)
 	}
 	if complete {
 		return peerCovered, nil
 	}
-	if ownerErr := r.be.CheckInsertOwnerExit(waitCtx, sess, exs.ID, timeFrame); ownerErr != nil {
+	if ownerErr := w.ownerExit(ctx); ownerErr != nil {
 		return peerCovered, ownerErr
 	}
 	if retry >= storage.KlineInsertMaxRetry {
-		return peerCovered, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", exs.ID, timeFrame)
+		return peerCovered, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", sid, timeFrame)
 	}
 	return peerRetry, nil
 }

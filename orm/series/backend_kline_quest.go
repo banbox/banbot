@@ -354,7 +354,9 @@ func (questSeries) BarTableRanges(ctx context.Context, q *storage.Queries, sids 
 	return On(q).barTableRangesQuest(ctx, sids, table, tf)
 }
 
-func (questSeries) SRangeLock(q *storage.Queries) func() { return q.LockCompactTableRead("sranges_q") }
+func (questSeries) SRangeLock(ctx context.Context, q *storage.Queries) (func(), error) {
+	return q.Store.LockCompactTableRead(ctx, "sranges_q")
+}
 
 func (questSeries) SRangeWritten(q *storage.Queries, sid int32, table, tf string) bool {
 	return len(On(q).cachedSRanges(sid, table, tf)) > 0
