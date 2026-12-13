@@ -1,0 +1,85 @@
+package live
+
+import (
+	"sync"
+
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/data/spider"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
+)
+
+// ingressSlot is the live ingress state of one instrument.
+type ingressSlot struct {
+	// lock orders feeder ingress: it is taken before dispatch, so socket arrival order is feeder order.
+	lock sync.Mutex
+	gate pipeline.OpenBarGate // guarded by lock
+
+	asmMu sync.Mutex
+	asm   *pipeline.BarAssembler // guarded by asmMu
+	job   *WatchJob              // the registration asm was built for
+}
+
+func (p *LiveProvider) ingressSlot(sid int32) *ingressSlot {
+	if v, ok := p.ingress.Load(sid); ok {
+		return v.(*ingressSlot)
+	}
+	v, _ := p.ingress.LoadOrStore(sid, &ingressSlot{})
+	return v.(*ingressSlot)
+}
+
+// assembleSource turns a message of spider source bars into the message of the bars the feeder of the
+// instrument consumes: bars of the watched timeframe that the source bars completed. It returns nil when none
+// completed (the open bucket is kept) or the stream could not be assembled. Messages that are not source bars
+// (updates of an open bar, bars handed in by other means) pass unchanged.
+func (p *LiveProvider) assembleSource(exs *orm.Instrument, msg *spider.SeriesMsg) *spider.SeriesMsg {
+	if msg.Stream != "ohlcv" || p.SeriesWatcher == nil {
+		return msg
+	}
+	job := p.GetJob("ohlcv", exs.ID)
+	if job == nil || job.Ins == nil {
+		return nil
+	}
+	slot := p.ingressSlot(exs.ID)
+	slot.asmMu.Lock()
+	defer slot.asmMu.Unlock()
+	asm := slot.asm
+	if asm == nil || slot.job != job {
+		// a new registration (the pair was unwatched and watched again) starts from its own cursor
+		asm = pipeline.New(job.TimeFrame)
+		asm.SubNextMS = job.Since
+		slot.asm, slot.job = asm, job
+	}
+	env := &data.BarEnv{Deps: p.Deps, Exs: job.Ins}
+	if hold, ok := p.GetHolder(exs.ID); ok {
+		// a hole is recovered from the same source as the feeder behind the ingress reads
+		if f := data.SeriesFeederOf(hold); f != nil {
+			env.ReadGapFn = f.ReadGapFn
+		}
+	}
+	srcMS := int64(msg.TFSecs * 1000)
+	rows := msg.Rows
+	if msg.TFSecs >= asm.TFSecs {
+		// bars of the watched timeframe or longer need no assembly; the hole check keeps the cursor current
+		subEndMS := job.Ins.Calendar().NextBar(srcMS, rows[len(rows)-1].TimeMS)
+		if _, err := asm.FillLacks(env, msg.TFSecs, rows[0].TimeMS, subEndMS); err != nil {
+			log.Error("fillLacks fail", zap.String("pair", job.Symbol), zap.Error(err))
+			return nil
+		}
+		return msg
+	}
+	agg, lastDone, _, err := asm.Feed(env, rows, srcMS, 0, false, pipeline.Policy{})
+	if err != nil {
+		log.Error("build series fail", zap.String("pair", job.Symbol), zap.Error(err))
+		return nil
+	}
+	finishes := asm.Settle(agg, lastDone)
+	if len(finishes) == 0 {
+		return nil
+	}
+	out := *msg
+	out.TFSecs, out.Interval, out.Rows = asm.TFSecs, asm.TFSecs, finishes
+	return &out
+}

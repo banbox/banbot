@@ -1,18 +1,20 @@
 package data
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/replay"
+	"github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
 )
 
 // histTestDeps returns explicit backtest dependencies for historical replay
 // tests: an own simulated clock, time range, strategy state and catalog.
-func histTestDeps(catalog *DataSourceCatalog, timeRange *config.TimeTuple, nowMS int64) *RuntimeDeps {
+func histTestDeps(catalog *source.DataSourceCatalog, timeRange *config.TimeTuple, nowMS int64) *RuntimeDeps {
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(nowMS)
 	return &RuntimeDeps{
@@ -31,9 +33,9 @@ func histSeriesTestDeps() *RuntimeDeps {
 	}
 }
 
-func newHistTestProvider(t testing.TB, deps *RuntimeDeps, callBack FnDataSeries) *HistProvider {
+func newHistTestProvider(t testing.TB, deps *RuntimeDeps, callBack FnDataSeries) *replay.HistProvider {
 	t.Helper()
-	provider, err := NewHistProvider(deps, callBack, nil, nil, false, nil)
+	provider, err := replay.NewHistProvider(deps, callBack, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("NewHistProvider failed: %v", err)
 	}

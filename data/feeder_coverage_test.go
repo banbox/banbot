@@ -1,11 +1,11 @@
 package data
 
 import (
+	"testing"
+
 	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/rtenv"
-	"strings"
-	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
@@ -21,7 +21,7 @@ func TestFeederHistoricalCoverageFiltersCallbacks(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BNB/USDT:USDT", Base: "BNB", Quote: "USDT", Settle: "USDT"},
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Clock: clock},
 		},
 		CallBack: func(evt *orm.DataSeries) { called = append(called, evt.TimeMS) },
@@ -49,7 +49,7 @@ func TestFeederBacktestWarmupBoundaryUsesBarEnd(t *testing.T) {
 	var got []*orm.DataSeries
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"},
-		deps:       histTestDeps(nil, &config.TimeTuple{StartMS: startMS}, 0),
+		Deps:       histTestDeps(nil, &config.TimeTuple{StartMS: startMS}, 0),
 		CallBack:   func(evt *orm.DataSeries) { got = append(got, evt) },
 	}
 	feeder.fireCallBacks("1h", hourMS, []*orm.DataSeries{
@@ -70,7 +70,7 @@ func TestBacktestReferenceFeederKeepsPrimaryClock(t *testing.T) {
 	// the runtime has one linear market: the spot instrument is outside its markets = reference data
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Kind: orm.KindSpot},
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)))},
 		},
 		CallBack: func(evt *orm.DataSeries) {
@@ -107,16 +107,16 @@ func TestHistoricalCoverageForFeederRequiresStrictHistoricalReplay(t *testing.T)
 	}
 	for _, test := range []struct {
 		name       string
-		backtest   bool
+		Backtest   bool
 		strict     bool
 		noDownload bool
 	}{
-		{name: "non-strict backtest", backtest: true, noDownload: true},
-		{name: "download-enabled backtest", backtest: true, strict: true},
+		{name: "non-strict backtest", Backtest: true, noDownload: true},
+		{name: "download-enabled backtest", Backtest: true, strict: true},
 		{name: "live", strict: true, noDownload: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			deps := coverageDeps(test.backtest, test.strict, test.noDownload)
+			deps := coverageDeps(test.Backtest, test.strict, test.noDownload)
 			if got := historicalCoverageForFeederWithRuntime(deps, "BNB/USDT:USDT"); got != nil {
 				t.Fatalf("feeder received historical coverage: %#v", got)
 			}
@@ -262,7 +262,7 @@ func TestFeederKeepsUnfinishedProvedListingBucketWaiting(t *testing.T) {
 	}
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{ID: 7, Scope: "binance", Symbol: symbol, ListMs: 4 * hour},
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{
 				BTStrict: true, BTNoKlineDownload: true, HistoricalCoverage: coverage,
 			}, "", "")},
@@ -299,44 +299,6 @@ func TestSeriesFeederWarmupStateUsesLastAllowedRow(t *testing.T) {
 	}
 }
 
-func TestExplicitSeriesFeederRequiresRuntimeState(t *testing.T) {
-	exs := &orm.Instrument{ID: 1, Symbol: "BTC/USDT:USDT", Base: "BTC", Quote: "USDT", Settle: "USDT"}
-	if feeder, err := NewSeriesFeeder(nil, exs, nil, false); err == nil || feeder != nil {
-		t.Fatalf("nil runtime dependencies returned feeder=%v err=%v", feeder, err)
-	}
-	if feeder, err := NewSeriesFeeder(&RuntimeDeps{
-		Env: &rtenv.Env{},
-	}, exs, nil, false); err == nil || feeder != nil {
-		t.Fatalf("missing strategy state returned feeder=%v err=%v", feeder, err)
-	}
-	if feeder, err := NewDBSeriesFeeder(nil, exs, nil, false); err == nil || feeder != nil {
-		t.Fatalf("nil historical runtime dependencies returned feeder=%v err=%v", feeder, err)
-	}
-	if feeder, err := NewDBSeriesFeeder(&RuntimeDeps{
-		Env: &rtenv.Env{},
-	}, exs, nil, false); err == nil || feeder != nil {
-		t.Fatalf("missing historical strategy state returned feeder=%v err=%v", feeder, err)
-	}
-}
-
-func TestExplicitSeriesFeedersRejectForeignRuntimeIdentityBeforeIO(t *testing.T) {
-	deps := &RuntimeDeps{
-		Env: &rtenv.Env{},
-
-		Strategies:   strat.NewState(),
-		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owner", MarketType: banexg.MarketSpot}}),
-		ExchangeName: "owner",
-		MarketType:   banexg.MarketSpot,
-	}
-	exs := &orm.Instrument{Scope: "foreign", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
-	if feeder, err := NewSeriesFeeder(deps, exs, nil, false); err == nil || feeder != nil || !strings.Contains(err.Error(), "does not match") {
-		t.Fatalf("series feeder = %#v, error = %v, want identity mismatch", feeder, err)
-	}
-	if feeder, err := NewDBSeriesFeeder(deps, exs, nil, false); err == nil || feeder != nil || !strings.Contains(err.Error(), "does not match") {
-		t.Fatalf("DB feeder = %#v, error = %v, want identity mismatch", feeder, err)
-	}
-}
-
 func TestSeriesFeederWarmupUsesOnlyExplicitRuntimeState(t *testing.T) {
 	const (
 		symbol = "BTC/USDT:USDT"
@@ -354,7 +316,7 @@ func TestSeriesFeederWarmupUsesOnlyExplicitRuntimeState(t *testing.T) {
 	seenWarmup := false
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: exs,
-		deps: &RuntimeDeps{
+		Deps: &RuntimeDeps{
 			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock},
 
 			Strategies: runtimeStrategies,
@@ -389,13 +351,13 @@ func TestFeederSubTfsRejectsMissingRuntimeExchange(t *testing.T) {
 }
 
 func TestFeederSubTfsHandlesEmptyState(t *testing.T) {
-	feeder := &Feeder{deps: &RuntimeDeps{
+	feeder := &Feeder{Deps: &RuntimeDeps{
 		Env:      &rtenv.Env{},
 		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}}
 	if added := feeder.SubTfs(nil, true); len(added) != 0 {
 		t.Fatalf("added timeframes = %v, want empty", added)
 	}
-	if len(feeder.States) != 0 || feeder.hour != nil {
-		t.Fatalf("empty subscription retained state: states=%v hour=%v", feeder.States, feeder.hour)
+	if len(feeder.States) != 0 || feeder.Hour != nil {
+		t.Fatalf("empty subscription retained state: states=%v hour=%v", feeder.States, feeder.Hour)
 	}
 }

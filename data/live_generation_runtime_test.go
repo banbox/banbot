@@ -1,4 +1,4 @@
-package data_test
+package data
 
 import (
 	"context"
@@ -36,6 +36,7 @@ func (*generationRuntimeExchange) Info() *banexg.ExgInfo {
 type generationRuntimeSink struct{ targets []*factor.TargetPortfolio }
 
 func (*generationRuntimeSink) StrategyNAV(context.Context, int64) (float64, error) { return 10000, nil }
+
 func (s *generationRuntimeSink) ProcessSnapshot(_ context.Context, p *factor.TargetPortfolio, _ map[int32]backtest.Quote, _ int64) error {
 	s.targets = append(s.targets, p)
 	return nil

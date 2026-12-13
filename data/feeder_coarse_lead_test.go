@@ -1,14 +1,15 @@
 package data
 
 import (
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
+	"github.com/banbox/banbot/data/replay"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 )
 
 type coarseLeadEvent struct {
@@ -26,7 +27,7 @@ const (
 
 // coarseLeadFeeder is a back-test feeder with states [5m, 1h (coarse source only), 4h] whose loaders are
 // preloaded: fine bars exist for the hours fineHours reports, hourly bars for hours [0, hours).
-func coarseLeadFeeder(t *testing.T, hours int, fineHours func(h int) bool) (*DBSeriesFeeder, *RuntimeDeps, *[]coarseLeadEvent) {
+func coarseLeadFeeder(t *testing.T, hours int, fineHours func(h int) bool) (*replay.DBSeriesFeeder, *RuntimeDeps, *[]coarseLeadEvent) {
 	t.Helper()
 	exs := &orm.Instrument{ID: 7, Scope: "runtime", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	symbols := orm.NewCatalogForVenue("runtime")
@@ -53,27 +54,27 @@ func coarseLeadFeeder(t *testing.T, hours int, fineHours func(h int) bool) (*DBS
 		}
 	}
 	loader := func(tf string, tfMS int64, rows []*orm.DataSeries) *TfSeriesLoader {
-		l := &TfSeriesLoader{Instrument: exs, symbols: symbols, deps: deps, Timeframe: tf, TFMSecs: tfMS, rowIdx: -1,
-			nextMS: math.MaxInt64}
+		l := &TfSeriesLoader{Instrument: exs, Symbols: symbols, Deps: deps, Timeframe: tf, TFMSecs: tfMS, rowIdx: -1,
+			NextMS: math.MaxInt64}
 		if len(rows) > 0 {
 			// the loader ends with its preloaded rows, so it never reads the database
-			l.caches, l.rowIdx, l.nextMS = rows, 0, rows[0].EndMS
+			l.caches, l.rowIdx, l.NextMS = rows, 0, rows[0].EndMS
 			l.EndMS, l.offsetMS = rows[len(rows)-1].EndMS, rows[len(rows)-1].EndMS
 		}
 		return l
 	}
 	var got []coarseLeadEvent
-	feeder := &DBSeriesFeeder{
+	feeder := &replay.DBSeriesFeeder{
 		SeriesFeeder: SeriesFeeder{Feeder: Feeder{
 			Instrument: exs,
-			symbols:    symbols,
-			deps:       deps,
+			Symbols:    symbols,
+			Deps:       deps,
 			States: []*pipeline.BarAssembler{
 				{TimeFrame: "5m", TFSecs: 300},
 				{TimeFrame: "1h", TFSecs: 3600, PhysicalOnly: true},
 				{TimeFrame: "4h", TFSecs: 14400},
 			},
-			hour:   loader("1h", coarseLeadHour, coarse),
+			Hour:   loader("1h", coarseLeadHour, coarse),
 			tfBars: make(map[string][]*orm.DataSeries),
 			CallBack: func(evt *orm.DataSeries) {
 				got = append(got, coarseLeadEvent{evt.TimeFrame, evt.TimeMS, clock.TimeMS(), evt.Values["open"].(float64),
@@ -86,10 +87,10 @@ func coarseLeadFeeder(t *testing.T, hours int, fineHours func(h int) bool) (*DBS
 	return feeder, deps, &got
 }
 
-func replayCoarseLead(t *testing.T, feeder *DBSeriesFeeder, deps *RuntimeDeps) (coarseTurns int) {
+func replayCoarseLead(t *testing.T, feeder *replay.DBSeriesFeeder, deps *RuntimeDeps) (coarseTurns int) {
 	t.Helper()
 	wrapped := &countCoarseFeeder{DBSeriesFeeder: feeder}
-	err := runHistFeedersWithDrainObserver(deps, func() []IHistFeeder { return []IHistFeeder{wrapped} }, make(chan int), nil, nil)
+	err := replay.RunHistFeedersCore(deps, func() []replay.IHistFeeder { return []replay.IHistFeeder{wrapped} }, make(chan int), nil, nil)
 	if err != nil {
 		t.Fatalf("replay failed: %v", err)
 	}
@@ -97,13 +98,13 @@ func replayCoarseLead(t *testing.T, feeder *DBSeriesFeeder, deps *RuntimeDeps) (
 }
 
 type countCoarseFeeder struct {
-	*DBSeriesFeeder
+	*replay.DBSeriesFeeder
 	coarse int
 }
 
-func (f *countCoarseFeeder) GetBatch() Batch {
+func (f *countCoarseFeeder) GetBatch() replay.Batch {
 	batch := f.DBSeriesFeeder.GetBatch()
-	if _, ok := batch.(coarseBatch); ok {
+	if _, ok := batch.(replay.CoarseBatch); ok {
 		f.coarse++
 	}
 	return batch
@@ -202,7 +203,7 @@ func TestCoarseBarsAcrossFineHoleAreAdjustedAtTheirOwnTime(t *testing.T) {
 		feeder, deps, got := coarseLeadFeeder(t, hours, fineHours)
 		pointMS := feeder.hour.caches[10].TimeMS // inside the 4h bar 8-12
 		var events []*orm.AdjEvent
-		feeder.adjust = feederAdjust{line: orm.NewFactorLine(feeder.ID, []orm.AdjPoint{{StartMS: pointMS, Factor: 2, Share: 2}}),
+		feeder.adjust = FeederAdjust{line: orm.NewFactorLine(feeder.ID, []orm.AdjPoint{{StartMS: pointMS, Factor: 2, Share: 2}}),
 			mode: core.AdjFront, appliedMS: math.MinInt64}
 		feeder.OnAdjEvent = func(evt *orm.AdjEvent) { events = append(events, evt) }
 		replayCoarseLead(t, feeder, deps)

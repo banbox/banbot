@@ -33,7 +33,7 @@ import (
 //
 // Only this feeder's instrument is touched. Under post the history never changes and under none there is no
 // adjustment, so neither replays; both still emit the event.
-type feederAdjust struct {
+type FeederAdjust struct {
 	line *orm.FactorLine
 	mode int
 	// appliedMS is the start of the newest factor point the feeder has absorbed: bars are adjusted relative to
@@ -49,24 +49,24 @@ type feederAdjust struct {
 
 const adjustRefreshMS = int64(60_000)
 
-func newFeederAdjust(deps *RuntimeDeps, sess *orm.Queries, exs *orm.Instrument) (feederAdjust, *errs.Error) {
-	res := feederAdjust{mode: deps.adjMode(exs), appliedMS: math.MinInt64, live: deps.isLive()}
-	line, err := sess.GetFactorLine(deps.context(), exs.ID)
+func newFeederAdjust(deps *RuntimeDeps, sess *orm.Queries, exs *orm.Instrument) (FeederAdjust, *errs.Error) {
+	res := FeederAdjust{mode: deps.AdjMode(exs), appliedMS: math.MinInt64, live: deps.IsLive()}
+	line, err := sess.GetFactorLine(deps.Context(), exs.ID)
 	if err != nil {
 		return res, err
 	}
 	res.line = line
-	res.checkedMS = deps.timeMS()
+	res.checkedMS = deps.TimeMS()
 	return res, nil
 }
 
 // active reports whether the feeder may have to adjust: it has a line, or it is live and one may appear.
-func (a *feederAdjust) active() bool {
+func (a *FeederAdjust) active() bool {
 	return a.live || !a.line.Empty()
 }
 
 // setAnchor absorbs every point in effect at ms.
-func (a *feederAdjust) setAnchor(ms int64) {
+func (a *FeederAdjust) setAnchor(ms int64) {
 	a.started = true
 	if a.line.Empty() {
 		return
@@ -80,7 +80,7 @@ func (a *feederAdjust) setAnchor(ms int64) {
 }
 
 // due returns the first unabsorbed point that is in effect at ms.
-func (a *feederAdjust) due(ms int64) (orm.AdjPoint, bool) {
+func (a *FeederAdjust) due(ms int64) (orm.AdjPoint, bool) {
 	if a.line.Empty() {
 		return orm.AdjPoint{}, false
 	}
@@ -92,14 +92,14 @@ func (a *feederAdjust) due(ms int64) (orm.AdjPoint, bool) {
 }
 
 // apply adjusts raw rows with the current anchor. Rows whose ratios are 1 are returned as they are.
-func (a *feederAdjust) apply(rows []*orm.DataSeries) []*orm.DataSeries {
+func (a *FeederAdjust) apply(rows []*orm.DataSeries) []*orm.DataSeries {
 	if a.line.Empty() || a.mode == core.AdjNone || len(rows) == 0 {
 		return rows
 	}
 	return a.line.Adjust(rows, a.mode, a.appliedMS)
 }
 
-func (a *feederAdjust) applyOne(row *orm.DataSeries) *orm.DataSeries {
+func (a *FeederAdjust) applyOne(row *orm.DataSeries) *orm.DataSeries {
 	if row == nil || a.line.Empty() || a.mode == core.AdjNone {
 		return row
 	}
@@ -107,12 +107,12 @@ func (a *feederAdjust) applyOne(row *orm.DataSeries) *orm.DataSeries {
 }
 
 // adjMode is the adjustment mode of the instrument's market (`markets.<label>.adjust`), pre by default.
-func (d *RuntimeDeps) adjMode(ins *orm.Instrument) int {
+func (d *RuntimeDeps) AdjMode(ins *orm.Instrument) int {
 	if d == nil {
 		return core.AdjFront
 	}
-	if market := d.marketOf(ins); market != nil {
-		if cfg := d.configView(); cfg != nil {
+	if market := d.ServingMarket(ins); market != nil {
+		if cfg := d.CfgView(); cfg != nil {
 			if item := cfg.Markets[market.Label]; item != nil {
 				if mode, err := orm.ParseAdjMode(item.Adjust); err == nil {
 					return mode
@@ -127,29 +127,29 @@ func (d *RuntimeDeps) adjMode(ins *orm.Instrument) int {
 // point). A failed read keeps the current line: adjustment state must never be dropped on a transient error.
 func (f *SeriesFeeder) refreshLine() {
 	a := &f.adjust
-	if !a.live || f.deps == nil {
+	if !a.live || f.Deps == nil {
 		return
 	}
-	now := f.deps.timeMS()
+	now := f.Deps.TimeMS()
 	if now-a.checkedMS < adjustRefreshMS {
 		return
 	}
 	a.checkedMS = now
-	if f.deps.storage() == nil {
+	if f.Deps.Store() == nil {
 		return
 	}
-	sess, conn, err := f.deps.conn()
+	sess, conn, err := f.Deps.Conn()
 	if err != nil {
-		f.deps.logger().Warn("reload adjust factors fail", zap.String("pair", f.Symbol), zap.Error(err))
+		f.Deps.Logger().Warn("reload adjust factors fail", zap.String("pair", f.Symbol), zap.Error(err))
 		return
 	}
 	defer conn.Release()
-	if f.symbols != nil {
-		sess = sess.WithSeriesCatalog(f.symbols)
+	if f.Symbols != nil {
+		sess = sess.WithSeriesCatalog(f.Symbols)
 	}
-	line, err := sess.GetFactorLine(f.deps.context(), f.ID)
+	line, err := sess.GetFactorLine(f.Deps.Context(), f.ID)
 	if err != nil {
-		f.deps.logger().Warn("reload adjust factors fail", zap.String("pair", f.Symbol), zap.Error(err))
+		f.Deps.Logger().Warn("reload adjust factors fail", zap.String("pair", f.Symbol), zap.Error(err))
 		return
 	}
 	if line.Empty() && !a.line.Empty() {
@@ -253,8 +253,8 @@ func (f *SeriesFeeder) reAnchor(anchorMS, warmMS int64, warmup bool) *errs.Error
 		evt.Replayed = replay
 		evt.Warmup = warmup
 		evt.Actions = f.eventActions(evt)
-		if f.deps != nil && f.deps.Strategies != nil {
-			f.deps.Strategies.ApplyAdjEvent(evt)
+		if f.Deps != nil && f.Deps.Strategies != nil {
+			f.Deps.Strategies.ApplyAdjEvent(evt)
 		}
 		if f.OnAdjEvent != nil {
 			f.OnAdjEvent(evt)
@@ -285,7 +285,7 @@ func (f *SeriesFeeder) reAnchor(anchorMS, warmMS int64, warmup bool) *errs.Error
 	}
 	// The replay ends at the last closed bar of each timeframe and moves the simulated clock through the
 	// warm-up window: keep the cursors of open buckets and put the clock back afterwards.
-	clockMS := f.deps.timeMS()
+	clockMS := f.Deps.TimeMS()
 	cursors := make([]int64, len(f.States))
 	for i, state := range f.States {
 		cursors[i] = state.SubNextMS
@@ -296,14 +296,14 @@ func (f *SeriesFeeder) reAnchor(anchorMS, warmMS int64, warmup bool) *errs.Error
 	for i, state := range f.States {
 		state.SubNextMS = max(state.SubNextMS, cursors[i])
 	}
-	if !f.deps.isLive() && clockMS > 0 {
-		f.deps.setTimeMS(clockMS)
+	if !f.Deps.IsLive() && clockMS > 0 {
+		f.Deps.SetTimeMS(clockMS)
 	}
 	if err != nil {
 		return err
 	}
 	if len(skips) > 0 {
-		f.deps.logger().Warn("warm lacks after adjust", zap.String("items", StrWarmLacks(skips)))
+		f.Deps.Logger().Warn("warm lacks after adjust", zap.String("items", StrWarmLacks(skips)))
 	}
 	return nil
 }
@@ -317,22 +317,22 @@ func (f *SeriesFeeder) eventActions(evt *orm.AdjEvent) []*orm.CorpAction {
 	if f.actionsAt != nil {
 		actions, err := f.actionsAt(evt.Sid, evt.TimeMS)
 		if err != nil {
-			f.deps.logger().Warn("load corp actions fail", zap.String("pair", f.Symbol), zap.Error(err))
+			f.Deps.Logger().Warn("load corp actions fail", zap.String("pair", f.Symbol), zap.Error(err))
 		}
 		return actions
 	}
-	if f.deps == nil || f.deps.storage() == nil {
+	if f.Deps == nil || f.Deps.Store() == nil {
 		return nil
 	}
-	sess, conn, err := f.deps.conn()
+	sess, conn, err := f.Deps.Conn()
 	if err != nil {
-		f.deps.logger().Warn("load corp actions fail", zap.String("pair", f.Symbol), zap.Error(err))
+		f.Deps.Logger().Warn("load corp actions fail", zap.String("pair", f.Symbol), zap.Error(err))
 		return nil
 	}
 	defer conn.Release()
-	actions, err := sess.ListCorpActions(f.deps.context(), evt.Sid, evt.TimeMS, evt.TimeMS+1)
+	actions, err := sess.ListCorpActions(f.Deps.Context(), evt.Sid, evt.TimeMS, evt.TimeMS+1)
 	if err != nil {
-		f.deps.logger().Warn("load corp actions fail", zap.String("pair", f.Symbol), zap.Error(err))
+		f.Deps.Logger().Warn("load corp actions fail", zap.String("pair", f.Symbol), zap.Error(err))
 		return nil
 	}
 	return actions
@@ -341,7 +341,7 @@ func (f *SeriesFeeder) eventActions(evt *orm.AdjEvent) []*orm.CorpAction {
 // publishLine tells the strategy state the roll table of a continuous series the feeder runs on, for the
 // consumers that reconstruct a roll they saw no event for (series.StrategyState.RollPath).
 func (f *SeriesFeeder) publishLine() {
-	if f.deps != nil && f.deps.Strategies != nil && f.adjust.line.Continuous() {
-		f.deps.Strategies.NoteRollLine(f.ID, f.adjust.line)
+	if f.Deps != nil && f.Deps.Strategies != nil && f.adjust.line.Continuous() {
+		f.Deps.Strategies.NoteRollLine(f.ID, f.adjust.line)
 	}
 }

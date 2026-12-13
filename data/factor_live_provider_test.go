@@ -1,8 +1,12 @@
-package data_test
+package data
 
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
@@ -15,9 +19,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
-	"path/filepath"
-	"testing"
-	"time"
 )
 
 type providerFactorOutput struct {
@@ -31,7 +32,9 @@ func (o *providerFactorOutput) Decision(_ factor.Frame, p *factor.TargetPortfoli
 	}
 	return nil
 }
+
 func (*providerFactorOutput) Evaluation(research.Report) error { return nil }
+
 func (o *providerFactorOutput) Executed(p *factor.TargetPortfolio, _ backtest.State, at int64) error {
 	if at < p.Spec().ExecutableAt {
 		return fmt.Errorf("execution preceded target availability")

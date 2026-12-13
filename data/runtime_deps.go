@@ -3,15 +3,16 @@ package data
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banbot/marketstate"
-	"github.com/banbox/banbot/rtenv"
 	"sync"
 	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -47,14 +48,14 @@ type RuntimeDeps struct {
 	*rtenv.Env
 	Market     *marketstate.MarketState
 	Strategies series.StrategyState
-	Catalog    *DataSourceCatalog
+	Catalog    *source.DataSourceCatalog
 	Dump       *orm.DumpSink
 	Callbacks  CallbackTracker
 	// Exchange, ExchangeName and MarketType scope the dependencies to ONE market (its data venue). For sets
 	// them on the scoped view; a caller sets Exchange only to work on one venue directly.
 	Exchange banexg.BanExchange
 	// scopes caches the per-market views of For; views share it.
-	scopes *sync.Map
+	Scopes *sync.Map
 	// limitGaps is the set of instruments whose traded bars lack their price band (MissingLimitSids); views
 	// and isolated copies share it. Created by EnableScopes.
 	limitGaps *limitGapSet
@@ -70,7 +71,7 @@ type RuntimeDeps struct {
 }
 
 // wsJobs is the websocket subscription view of the strategy state (nil without a state).
-func (d *RuntimeDeps) wsJobs(symbols *orm.Catalog) series.WsJobs {
+func (d *RuntimeDeps) WsJobs(symbols *orm.Catalog) series.WsJobs {
 	if d == nil || d.Strategies == nil {
 		return nil
 	}
@@ -78,7 +79,7 @@ func (d *RuntimeDeps) wsJobs(symbols *orm.Catalog) series.WsJobs {
 }
 
 // hasDerivedSubscriptions reports whether the strategy state subscribes a derived series.
-func (d *RuntimeDeps) hasDerivedSubscriptions() bool {
+func (d *RuntimeDeps) HasDerivedSubscriptions() bool {
 	return d != nil && d.Strategies != nil && d.Strategies.HasDerivedSubscriptions()
 }
 
@@ -87,7 +88,7 @@ func (d *RuntimeDeps) Scoped() bool {
 	return d != nil && d.Exchange != nil
 }
 
-func (d *RuntimeDeps) markets() *exg.Markets {
+func (d *RuntimeDeps) MarketSet() *exg.Markets {
 	if d == nil {
 		return nil
 	}
@@ -102,14 +103,14 @@ func (d *RuntimeDeps) markets() *exg.Markets {
 
 // marketOf returns the market that serves an instrument: its market in the catalog, else the runtime's only
 // market. nil = the runtime has several markets and none lists the instrument.
-func (d *RuntimeDeps) marketOf(ins *orm.Instrument) *exg.MarketCtx {
+func (d *RuntimeDeps) ServingMarket(ins *orm.Instrument) *exg.MarketCtx {
 	if d == nil {
 		return nil
 	}
 	if d.Symbols != nil && d.Symbols.Markets().Len() > 0 {
 		return d.Symbols.MarketFor(ins)
 	}
-	if markets := d.markets(); markets.Len() == 1 {
+	if markets := d.MarketSet(); markets.Len() == 1 {
 		return markets.First()
 	}
 	return nil
@@ -121,14 +122,14 @@ func (d *RuntimeDeps) ForMarket(market *exg.MarketCtx) *RuntimeDeps {
 	if d == nil || market == nil || d.Exchange != nil {
 		return d
 	}
-	if d.scopes == nil {
+	if d.Scopes == nil {
 		// a dependency set built as a literal: nothing to cache into, return a private view
 		return d.scopedTo(market)
 	}
-	if cached, ok := d.scopes.Load(market.Label); ok {
+	if cached, ok := d.Scopes.Load(market.Label); ok {
 		return cached.(*RuntimeDeps)
 	}
-	cached, _ := d.scopes.LoadOrStore(market.Label, d.scopedTo(market))
+	cached, _ := d.Scopes.LoadOrStore(market.Label, d.scopedTo(market))
 	return cached.(*RuntimeDeps)
 }
 
@@ -141,7 +142,7 @@ func (d *RuntimeDeps) scopedTo(market *exg.MarketCtx) *RuntimeDeps {
 
 // NewRuntimeDeps assembles the data-side dependencies of one runtime from its shared Env and the subsystem
 // handles the data package consumes. The composition root calls it once per runtime (or relay).
-func NewRuntimeDeps(env *rtenv.Env, market *marketstate.MarketState, strategies series.StrategyState, catalog *DataSourceCatalog,
+func NewRuntimeDeps(env *rtenv.Env, market *marketstate.MarketState, strategies series.StrategyState, catalog *source.DataSourceCatalog,
 	dump *orm.DumpSink, callbacks CallbackTracker) *RuntimeDeps {
 	if env == nil {
 		env = &rtenv.Env{}
@@ -153,8 +154,8 @@ func NewRuntimeDeps(env *rtenv.Env, market *marketstate.MarketState, strategies 
 // EnableScopes lets For/ForMarket cache the per-market views. The composition root calls it once on the
 // dependency set it publishes.
 func (d *RuntimeDeps) EnableScopes() *RuntimeDeps {
-	if d != nil && d.scopes == nil {
-		d.scopes = &sync.Map{}
+	if d != nil && d.Scopes == nil {
+		d.Scopes = &sync.Map{}
 	}
 	if d != nil && d.limitGaps == nil {
 		d.limitGaps = &limitGapSet{}
@@ -172,11 +173,11 @@ func (d *RuntimeDeps) For(ins *orm.Instrument) *RuntimeDeps {
 	if d == nil || d.Exchange != nil {
 		return d
 	}
-	if d.markets().Len() <= 1 {
+	if d.MarketSet().Len() <= 1 {
 		// one market: d already answers for it
 		return d
 	}
-	if market := d.marketOf(ins); market != nil {
+	if market := d.ServingMarket(ins); market != nil {
 		return d.ForMarket(market)
 	}
 	return d
@@ -185,7 +186,7 @@ func (d *RuntimeDeps) For(ins *orm.Instrument) *RuntimeDeps {
 // ForSymbol is For for a canonical symbol: the view of the market that serves the instrument the catalog
 // resolves the symbol to. d itself when the symbol is unknown.
 func (d *RuntimeDeps) ForSymbol(symbol string) *RuntimeDeps {
-	if d == nil || d.Exchange != nil || d.Symbols == nil || d.markets().Len() <= 1 {
+	if d == nil || d.Exchange != nil || d.Symbols == nil || d.MarketSet().Len() <= 1 {
 		return d
 	}
 	if ins, _ := d.Symbols.Resolve(symbol); ins != nil {
@@ -203,7 +204,7 @@ func (d *RuntimeDeps) IsReference(ins *orm.Instrument) bool {
 	return d.Symbols.MarketOf(ins) == nil
 }
 
-func (d *RuntimeDeps) storage() *orm.Storage {
+func (d *RuntimeDeps) Store() *orm.Storage {
 	if d == nil {
 		return nil
 	}
@@ -216,19 +217,19 @@ func (d *RuntimeDeps) storage() *orm.Storage {
 	return nil
 }
 
-func (d *RuntimeDeps) conn() (*orm.Queries, *pgxpool.Conn, *errs.Error) {
+func (d *RuntimeDeps) Conn() (*orm.Queries, *pgxpool.Conn, *errs.Error) {
 	if d == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "explicit runtime data dependencies are required")
 	}
-	storage := d.storage()
+	storage := d.Store()
 	if storage == nil {
 		return nil, nil, errs.NewMsg(core.ErrDbConnFail, "explicit data storage is required")
 	}
 	if d.Clock == nil {
 		return nil, nil, errs.NewMsg(core.ErrBadConfig, "explicit data runtime clock is required")
 	}
-	sess, conn, err := storage.Conn(d.context())
-	if exchange := d.exchange(); err == nil && exchange != nil {
+	sess, conn, err := storage.Conn(d.Context())
+	if exchange := d.Venue(); err == nil && exchange != nil {
 		sess = sess.WithExchange(exchange)
 	}
 	if err == nil && d.Symbols != nil {
@@ -244,29 +245,29 @@ func (d *RuntimeDeps) conn() (*orm.Queries, *pgxpool.Conn, *errs.Error) {
 // that serves ins (the data adapter a read of its bars resolves calendars and bar schemas through). The caller
 // releases the connection.
 func (d *RuntimeDeps) ConnFor(ins *orm.Instrument) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
-	return d.For(ins).conn()
+	return d.For(ins).Conn()
 }
 
-func (d *RuntimeDeps) isQuestDB() bool {
-	storage := d.storage()
+func (d *RuntimeDeps) IsQuestDB() bool {
+	storage := d.Store()
 	return storage != nil && storage.IsQuestDB()
 }
 
-func (d *RuntimeDeps) configView() *config.Config {
+func (d *RuntimeDeps) CfgView() *config.Config {
 	if d == nil || d.Config == nil {
 		return nil
 	}
 	return d.Config.View()
 }
 
-func (d *RuntimeDeps) timeRange() *config.TimeTuple {
-	if cfg := d.configView(); cfg != nil {
+func (d *RuntimeDeps) TimeRange() *config.TimeTuple {
+	if cfg := d.CfgView(); cfg != nil {
 		return cfg.TimeRange
 	}
 	return nil
 }
 
-func (d *RuntimeDeps) timeMS() int64 {
+func (d *RuntimeDeps) TimeMS() int64 {
 	if d != nil && d.Clock != nil {
 		return d.Clock.TimeMS()
 	}
@@ -276,14 +277,14 @@ func (d *RuntimeDeps) timeMS() int64 {
 	return 0
 }
 
-func (d *RuntimeDeps) utcStamp() int64 {
+func (d *RuntimeDeps) UTCStamp() int64 {
 	// ClockState.TimeMS uses the simulated clock only for backtests and the
 	// wall clock for live runs, so it is the correct instance-local equivalent
 	// for data scheduling too.
-	return d.timeMS()
+	return d.TimeMS()
 }
 
-func (d *RuntimeDeps) identity() (string, string) {
+func (d *RuntimeDeps) Identity() (string, string) {
 	name, market, err := d.ResolveIdentity()
 	if err != nil {
 		return "", ""
@@ -309,9 +310,9 @@ func (d *RuntimeDeps) ResolveIdentity() (string, string, error) {
 		}
 		name, market = d.ExchangeName, d.MarketType
 	}
-	exchange := d.exchange()
-	if exchange == nil && d.markets().Len() > 1 {
-		return "", "", fmt.Errorf("runtime has markets %v: the data identity is per instrument (RuntimeDeps.For)", d.markets().Labels())
+	exchange := d.Venue()
+	if exchange == nil && d.MarketSet().Len() > 1 {
+		return "", "", fmt.Errorf("runtime has markets %v: the data identity is per instrument (RuntimeDeps.For)", d.MarketSet().Labels())
 	}
 	if exchange != nil {
 		info, err := runtimeExchangeInfo(exchange)
@@ -357,44 +358,44 @@ func runtimeExchangeInfo(exchange banexg.BanExchange) (info *banexg.ExgInfo, err
 
 // exchange returns the data venue of the scope: Exchange, else the data venue of the runtime's only market. nil
 // when the runtime has several markets and the view is not scoped (use For).
-func (d *RuntimeDeps) exchange() banexg.BanExchange {
+func (d *RuntimeDeps) Venue() banexg.BanExchange {
 	if d == nil {
 		return nil
 	}
 	if d.Exchange != nil {
 		return d.Exchange
 	}
-	if markets := d.markets(); markets.Len() == 1 {
+	if markets := d.MarketSet(); markets.Len() == 1 {
 		return markets.First().DataExchange()
 	}
 	return nil
 }
 
-func (d *RuntimeDeps) isBacktest() bool {
+func (d *RuntimeDeps) IsBacktest() bool {
 	return d != nil && d.Core != nil && d.Core.IsBacktest()
 }
 
-func (d *RuntimeDeps) isLive() bool {
+func (d *RuntimeDeps) IsLive() bool {
 	return d != nil && d.Core != nil && d.Core.IsLive()
 }
 
 // defaultNumTACache is used when the runtime core does not set NumTaCache.
 const defaultNumTACache = 1500
 
-func (d *RuntimeDeps) numTACache() int {
+func (d *RuntimeDeps) NumTACache() int {
 	if d != nil && d.Core != nil && d.Core.NumTaCache() > 0 {
 		return d.Core.NumTaCache()
 	}
 	return defaultNumTACache
 }
 
-func (d *RuntimeDeps) setTimeMS(timeMS int64) {
+func (d *RuntimeDeps) SetTimeMS(timeMS int64) {
 	if d != nil && d.Clock != nil {
 		d.Clock.SetTimeMS(timeMS)
 	}
 }
 
-func (d *RuntimeDeps) sleep(delay time.Duration) bool {
+func (d *RuntimeDeps) Sleep(delay time.Duration) bool {
 	if d != nil && d.Core != nil {
 		return d.Core.Sleep(delay)
 	}
@@ -409,10 +410,10 @@ func (d *RuntimeDeps) KlineOptions() orm.KlineRuntimeOptions {
 	if d == nil {
 		return orm.NewKlineRuntimeOptions(nil, nil, 0, nil)
 	}
-	return orm.NewKlineRuntimeOptions(d.Core, d.configView(), d.timeMS(), d.storage())
+	return orm.NewKlineRuntimeOptions(d.Core, d.CfgView(), d.TimeMS(), d.Store())
 }
 
-func (d *RuntimeDeps) context() context.Context {
+func (d *RuntimeDeps) Context() context.Context {
 	if d != nil && d.SubscriptionContext != nil {
 		return d.SubscriptionContext
 	}
@@ -424,29 +425,29 @@ func (d *RuntimeDeps) context() context.Context {
 	return context.Background()
 }
 
-func (d *RuntimeDeps) dataDir() string {
+func (d *RuntimeDeps) DataDirPath() string {
 	if d != nil && d.Config != nil {
 		return d.Config.DataDir
 	}
 	return ""
 }
 
-func (d *RuntimeDeps) spiderAddr() string {
-	if cfg := d.configView(); cfg != nil {
+func (d *RuntimeDeps) SpiderAddr() string {
+	if cfg := d.CfgView(); cfg != nil {
 		return cfg.SpiderAddr
 	}
 	return ""
 }
 
-func (d *RuntimeDeps) preFire() float64 {
-	if cfg := d.configView(); cfg != nil {
+func (d *RuntimeDeps) PreFire() float64 {
+	if cfg := d.CfgView(); cfg != nil {
 		return cfg.PreFire
 	}
 	return 0
 }
 
-func (d *RuntimeDeps) coverage(symbol string) *config.HistoricalCoverageConfig {
-	cfg := d.configView()
+func (d *RuntimeDeps) Coverage(symbol string) *config.HistoricalCoverageConfig {
+	cfg := d.CfgView()
 	if cfg == nil || cfg.HistoricalCoverage == nil {
 		return nil
 	}
@@ -471,14 +472,14 @@ func (d *RuntimeDeps) coverage(symbol string) *config.HistoricalCoverageConfig {
 	return result
 }
 
-func (d *RuntimeDeps) priceState() *marketstate.PriceState {
+func (d *RuntimeDeps) PriceState() *marketstate.PriceState {
 	if d != nil && d.Market != nil {
 		return d.Market.Prices
 	}
 	return nil
 }
 
-func (d *RuntimeDeps) pairCopiedState() *marketstate.PairCopiedState {
+func (d *RuntimeDeps) PairCopiedState() *marketstate.PairCopiedState {
 	if d != nil && d.Market != nil {
 		return d.Market.PairCopied
 	}
@@ -499,14 +500,14 @@ func (f *Feeder) dataVenue() banexg.BanExchange {
 	if f == nil {
 		return nil
 	}
-	return f.deps.For(f.Instrument).exchange()
+	return f.Deps.For(f.Instrument).Venue()
 }
 
 // feederDownloadVenues returns, per feeder, the venue its K-lines are downloaded from: the data venue of the
 // market of the feeder's instrument, nil when that venue serves no K-lines. canDown reports whether any feeder
 // has one. A feeder no venue serves is an error.
-func feederDownloadVenues[T any](deps *RuntimeDeps, feeders map[int32]T) (venues map[int32]banexg.BanExchange, canDown bool, err *errs.Error) {
-	if len(feeders) == 0 && deps.exchange() == nil && deps.markets().Len() <= 1 {
+func FeederDownloadVenues[T any](deps *RuntimeDeps, feeders map[int32]T) (venues map[int32]banexg.BanExchange, canDown bool, err *errs.Error) {
+	if len(feeders) == 0 && deps.Venue() == nil && deps.MarketSet().Len() <= 1 {
 		return nil, false, errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
 	}
 	venues = make(map[int32]banexg.BanExchange, len(feeders))
@@ -516,7 +517,7 @@ func feederDownloadVenues[T any](deps *RuntimeDeps, feeders map[int32]T) (venues
 			exchange = scoped.dataVenue()
 		}
 		if exchange == nil {
-			exchange = deps.exchange()
+			exchange = deps.Venue()
 		}
 		if exchange == nil {
 			return nil, false, errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
@@ -526,38 +527,4 @@ func feederDownloadVenues[T any](deps *RuntimeDeps, feeders map[int32]T) (venues
 		}
 	}
 	return venues, canDown, nil
-}
-
-// checkLiveInstrument checks that a live feeder can be built for an instrument: its market's venue (or the
-// runtime's only exchange) serves live data.
-func checkLiveInstrument(deps *RuntimeDeps, exs *orm.Instrument) *errs.Error {
-	if deps.exchange() != nil {
-		return nil
-	}
-	if deps.markets().Len() <= 1 {
-		return errs.NewMsg(core.ErrBadConfig, "runtime exchange is required")
-	}
-	if deps.For(exs).exchange() == nil {
-		return errs.NewMsg(core.ErrBadConfig, "%s belongs to no market of the runtime: live data needs a market for it in `markets`", exs.Symbol)
-	}
-	return nil
-}
-
-// pairIdentity returns the spider identity (data venue, venue market type) of a pair of this provider: the
-// identity of the market that serves its instrument.
-func (p *LiveProvider) pairIdentity(pair int32) (string, string) {
-	if exchangeName, market := p.deps.identity(); exchangeName != "" || p.symbols == nil {
-		// one data identity for the whole runtime
-		return exchangeName, market
-	}
-	if p.SeriesWatcher != nil {
-		if exchangeName, market, ok := p.SeriesWatcher.watchedIdentity(pair); ok {
-			return exchangeName, market
-		}
-	}
-	ins := p.symbols.BySID(pair)
-	if ins == nil {
-		return "", ""
-	}
-	return p.deps.For(ins).identity()
 }

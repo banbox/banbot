@@ -1,10 +1,11 @@
 package data
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -24,7 +25,7 @@ func limitGapDeps(live bool) (*RuntimeDeps, *observer.ObservedLogs) {
 }
 
 func limitGapFeeder(deps *RuntimeDeps, ins *orm.Instrument) *Feeder {
-	return &Feeder{Instrument: ins, deps: deps, CallBack: func(*orm.DataSeries) {}}
+	return &Feeder{Instrument: ins, Deps: deps, CallBack: func(*orm.DataSeries) {}}
 }
 
 func limitGapBar(timeMS int64, values map[string]any) []*orm.DataSeries {
@@ -55,9 +56,9 @@ func TestFeederWarnsOncePerInstrumentWhenLimitBandMissing(t *testing.T) {
 
 	feeder := limitGapFeeder(deps, stock)
 	// Warm-up bars are not traded: an unenriched one says nothing.
-	feeder.isWarmUp = true
+	feeder.IsWarmUp = true
 	fire(feeder, 1*minMS, nil)
-	feeder.isWarmUp = false
+	feeder.IsWarmUp = false
 	fire(feeder, 2*minMS, band)
 	if feeder.LimitMissing() || len(deps.MissingLimitSids()) != 0 || logs.Len() != 0 {
 		t.Fatalf("enriched bars must not be reported: sids=%v logs=%d", deps.MissingLimitSids(), logs.Len())
@@ -137,13 +138,13 @@ func TestTfSeriesLoaderReadsPriceBandOfFamily(t *testing.T) {
 	stock := &orm.Instrument{ID: 31, Scope: "XSHG", Asset: banexg.AssetStock, Kind: orm.KindSpot, Symbol: "600002.SH", Quote: "CNY"}
 	coin := &orm.Instrument{ID: 32, Scope: "binance", Asset: banexg.AssetCrypto, Kind: orm.KindSpot, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}
 	base := orm.DefaultKlineFields()
-	loader := &TfSeriesLoader{Instrument: stock, Timeframe: "1m", subscriptionFields: map[string][]string{"1m": {"my_ext"}}}
+	loader := &TfSeriesLoader{Instrument: stock, Timeframe: "1m", SubscriptionFields: map[string][]string{"1m": {"my_ext"}}}
 	want := append(append([]string(nil), base...), "my_ext", orm.FieldLimitUp, orm.FieldLimitDown)
 	if got := loader.readFields(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("stock projection = %v\nwant %v", got, want)
 	}
 	// Asking for the band explicitly does not duplicate it.
-	loader.subscriptionFields["1m"] = []string{orm.FieldLimitDown}
+	loader.SubscriptionFields["1m"] = []string{orm.FieldLimitDown}
 	want = append(append([]string(nil), base...), orm.FieldLimitDown, orm.FieldLimitUp)
 	if got := loader.readFields(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("stock projection with explicit band = %v\nwant %v", got, want)

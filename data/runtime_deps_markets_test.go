@@ -1,9 +1,6 @@
 package data
 
 import (
-	"fmt"
-	"github.com/banbox/banbot/banio"
-	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
 
@@ -11,8 +8,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
-	utils2 "github.com/banbox/banexg/utils"
 )
 
 // marketTestVenue is a fake venue session: it only has an identity and records who asks it for K-lines.
@@ -51,8 +48,8 @@ func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *or
 type twoMarketFixture struct {
 	alpha, beta                *marketTestVenue
 	markets                    *exg.Markets
-	symbols                    *orm.Catalog
-	deps                       *RuntimeDeps
+	Symbols                    *orm.Catalog
+	Deps                       *RuntimeDeps
 	alphaIns, betaIns, outside *orm.Instrument
 }
 
@@ -68,17 +65,17 @@ func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 		outside:  &orm.Instrument{ID: 3, Scope: "gamma", Kind: orm.KindSpot, Symbol: "CCC/USDT", Base: "CCC", Quote: "USDT"},
 	}
 	f.markets = exg.MarketsOf(f.alpha, f.beta)
-	f.symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
-	f.alphaIns, f.betaIns, f.outside = f.symbols.BySID(1), f.symbols.BySID(2), f.symbols.BySID(3)
-	f.deps = (&RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Symbols: f.symbols, Markets: f.markets},
+	f.Symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
+	f.alphaIns, f.betaIns, f.outside = f.Symbols.BySID(1), f.Symbols.BySID(2), f.Symbols.BySID(3)
+	f.Deps = (&RuntimeDeps{
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Symbols: f.Symbols, Markets: f.markets},
 	}).EnableScopes()
 	return f
 }
 
 func TestRuntimeDepsForScopesToTheInstrumentsMarket(t *testing.T) {
 	f := newTwoMarketFixture(t)
-	deps := f.deps
+	deps := f.Deps
 	if got := deps.For(f.alphaIns).exchange(); got != banexg.BanExchange(f.alpha) {
 		t.Fatalf("venue of the alpha instrument = %v, want alpha", exg.VenueID(got))
 	}
@@ -147,13 +144,13 @@ func TestRuntimeDepsForKeepsMarketTypesOfOneVenueApart(t *testing.T) {
 
 func TestRuntimeDepsIsReference(t *testing.T) {
 	f := newTwoMarketFixture(t)
-	if f.deps.IsReference(f.alphaIns) || f.deps.IsReference(f.betaIns) {
+	if f.Deps.IsReference(f.alphaIns) || f.Deps.IsReference(f.betaIns) {
 		t.Fatal("an instrument of a market of the runtime is reported as reference data")
 	}
-	if !f.deps.IsReference(f.outside) {
+	if !f.Deps.IsReference(f.outside) {
 		t.Fatal("an instrument outside every market is not reported as reference data")
 	}
-	if f.deps.IsReference(nil) || (*RuntimeDeps)(nil).IsReference(f.outside) {
+	if f.Deps.IsReference(nil) || (*RuntimeDeps)(nil).IsReference(f.outside) {
 		t.Fatal("nil instrument / nil dependencies reported reference data")
 	}
 	// a runtime without markets has no reference instruments
@@ -180,31 +177,31 @@ func TestRuntimeDepsIsReference(t *testing.T) {
 // venue of each feeder.
 func TestFeederReadsTheVenueOfItsMarket(t *testing.T) {
 	f := newTwoMarketFixture(t)
-	if err := validateFeederRuntimeIdentity(f.deps, f.betaIns); err != nil {
+	if err := ValidateFeederRuntimeIdentity(f.Deps, f.betaIns); err != nil {
 		t.Fatalf("feeder of market beta rejected: %v", err)
 	}
-	if err := validateFeederRuntimeIdentity(f.deps, f.alphaIns); err != nil {
+	if err := ValidateFeederRuntimeIdentity(f.Deps, f.alphaIns); err != nil {
 		t.Fatalf("feeder of market alpha rejected: %v", err)
 	}
-	if err := validateFeederRuntimeIdentity(f.deps, f.outside); err == nil {
+	if err := ValidateFeederRuntimeIdentity(f.Deps, f.outside); err == nil {
 		t.Fatal("a live feeder was accepted for an instrument outside every market")
 	}
 	// a feeder built with the root dependencies is rebound to its own market
 	beta := &SeriesFeeder{Feeder: Feeder{Instrument: f.betaIns}}
-	beta.bindSubscriptionIngress(f.deps, f.symbols, nil)
-	if beta.deps == f.deps || beta.deps.exchange() != banexg.BanExchange(f.beta) || beta.dataVenue() != banexg.BanExchange(f.beta) {
-		t.Fatalf("feeder of market beta reads venue %q", exg.VenueID(beta.deps.exchange()))
+	beta.bindSubscriptionIngress(f.Deps, f.Symbols, nil)
+	if beta.Deps == f.Deps || beta.Deps.exchange() != banexg.BanExchange(f.beta) || beta.dataVenue() != banexg.BanExchange(f.beta) {
+		t.Fatalf("feeder of market beta reads venue %q", exg.VenueID(beta.Deps.exchange()))
 	}
 	if added := beta.SubTfs([]string{"1m"}, false); len(added) != 1 {
 		t.Fatalf("feeder of market beta could not subscribe a timeframe: %v", added)
 	}
-	alpha := &SeriesFeeder{Feeder: Feeder{Instrument: f.alphaIns, deps: f.deps}}
+	alpha := &SeriesFeeder{Feeder: Feeder{Instrument: f.alphaIns, Deps: f.Deps}}
 	if alpha.dataVenue() != banexg.BanExchange(f.alpha) {
 		t.Fatalf("feeder of market alpha reads venue %q", exg.VenueID(alpha.dataVenue()))
 	}
 
 	// gap recovery asks the venue of the instrument, never the other one
-	if _, rows, err := autoFetchOhlcv(f.deps, f.betaIns, "1m", 0, 60_000); err != nil || rows != nil {
+	if _, rows, err := AutoFetchOhlcv(f.Deps, f.betaIns, "1m", 0, 60_000); err != nil || rows != nil {
 		t.Fatalf("recovery on a venue without K-lines = %v, %v", rows, err)
 	}
 	if f.beta.asked != 1 || f.alpha.asked != 0 {
@@ -213,78 +210,18 @@ func TestFeederReadsTheVenueOfItsMarket(t *testing.T) {
 
 	// batch download: each feeder gets its own venue; a venue without K-lines is skipped
 	f.beta.fetches = true
-	venues, canDown, err := feederDownloadVenues(f.deps, map[int32]IDataFeeder{f.alphaIns.ID: alpha, f.betaIns.ID: beta})
+	venues, canDown, err := FeederDownloadVenues(f.Deps, map[int32]IDataFeeder{f.alphaIns.ID: alpha, f.betaIns.ID: beta})
 	if err != nil || !canDown {
 		t.Fatalf("download venues: canDown=%v err=%v", canDown, err)
 	}
 	if venues[f.alphaIns.ID] != nil || venues[f.betaIns.ID] != banexg.BanExchange(f.beta) {
 		t.Fatalf("download venues = a:%q b:%q, want a:none b:beta", exg.VenueID(venues[f.alphaIns.ID]), exg.VenueID(venues[f.betaIns.ID]))
 	}
-	stray := &SeriesFeeder{Feeder: Feeder{Instrument: f.outside, deps: f.deps}}
-	if _, _, err := feederDownloadVenues(f.deps, map[int32]IDataFeeder{f.outside.ID: stray}); err == nil || err.Code != core.ErrBadConfig {
+	stray := &SeriesFeeder{Feeder: Feeder{Instrument: f.outside, Deps: f.Deps}}
+	if _, _, err := FeederDownloadVenues(f.Deps, map[int32]IDataFeeder{f.outside.ID: stray}); err == nil || err.Code != core.ErrBadConfig {
 		t.Fatalf("a feeder no venue serves returned %v, want bad config", err)
 	}
-	if _, canDown, err := feederDownloadVenues(f.deps, map[int32]IDataFeeder{}); err != nil || canDown {
+	if _, canDown, err := FeederDownloadVenues(f.Deps, map[int32]IDataFeeder{}); err != nil || canDown {
 		t.Fatalf("no feeders in a several-market runtime: canDown=%v err=%v", canDown, err)
-	}
-}
-
-// One watcher serves two markets: every pair is subscribed and admitted with the identity of its own market.
-func TestSeriesWatcherIdentityIsPerMarket(t *testing.T) {
-	f := newTwoMarketFixture(t)
-	w := &SeriesWatcher{deps: f.deps, symbols: f.symbols, jobs: make(map[string]map[int32]*WatchJob)}
-	for pair, want := range map[int32][2]string{
-		f.alphaIns.ID: {"alpha", banexg.MarketSpot},
-		f.betaIns.ID:  {"beta", banexg.MarketLinear},
-		f.outside.ID:  {"", ""},
-		9999:          {"", ""}, // a sid no catalog knows
-	} {
-		if name, market := w.pairIdentity(pair); name != want[0] || market != want[1] {
-			t.Errorf("identity of sid %d = %q/%q, want %q/%q", pair, name, market, want[0], want[1])
-		}
-	}
-	// a job of another identity than the one the caller names is rejected before anything is saved
-	err := w.WatchJobs("alpha", banexg.MarketSpot, "ohlcv", WatchJob{Ins: f.alphaIns, Symbol: f.alphaIns.Symbol, TimeFrame: "1m"},
-		WatchJob{Ins: f.betaIns, Symbol: f.betaIns.Symbol, TimeFrame: "1m"})
-	if err == nil || err.Code != core.ErrBadConfig || len(w.jobs) != 0 || len(w.initMsgs) != 0 {
-		t.Fatalf("watching a beta pair on alpha = %v (jobs %v), want a bad-config identity mismatch and nothing saved", err, w.jobs)
-	}
-	err = w.WatchJobs("", "", "ohlcv", WatchJob{Ins: f.outside, Symbol: f.outside.Symbol, TimeFrame: "1m"})
-	if err == nil || err.Code != core.ErrInvalidSymbol || len(w.jobs) != 0 || len(w.initMsgs) != 0 {
-		t.Fatalf("watching a pair no market serves = %v, want invalid symbol and nothing saved", err)
-	}
-
-	// admission of spider messages
-	w.setJob("ohlcv", f.alphaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.alphaIns})
-	w.setJob("ohlcv", f.betaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.betaIns})
-	w.setPairIdentity(f.alphaIns.ID, "alpha", banexg.MarketSpot)
-	w.setPairIdentity(f.betaIns.ID, "beta", banexg.MarketLinear)
-	var got []string
-	w.OnDataMsg = func(msg *SeriesMsg) { got = append(got, fmt.Sprintf("%d", msg.Sid)) }
-	push := func(key string, ins *orm.Instrument) {
-		raw, err := utils2.Marshal(NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{{
-			Source: orm.SeriesSourceKline, Sid: ins.ID, TimeMS: 60_000, EndMS: 120_000, TimeFrame: "1m", Closed: true,
-			Values: map[string]any{"close": 1.0},
-		}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		w.onSpiderSeries(&banio.IOMsgRaw{Action: key, Data: raw})
-	}
-	push("uohlcv_alpha_spot_"+f.alphaIns.Symbol, f.alphaIns) // not watched as uohlcv: ignored
-	w.setJob(core.WsSubKLine, f.alphaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.alphaIns})
-	w.setJob(core.WsSubKLine, f.betaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.betaIns})
-	push(core.WsSubKLine+"_alpha_spot_"+f.alphaIns.Symbol, f.alphaIns)
-	push(core.WsSubKLine+"_beta_linear_"+f.betaIns.Symbol, f.betaIns)
-	push(core.WsSubKLine+"_alpha_spot_"+f.betaIns.Symbol, f.betaIns)    // beta's pair under alpha's identity
-	push(core.WsSubKLine+"_beta_linear_"+f.alphaIns.Symbol, f.alphaIns) // alpha's pair under beta's identity
-	push(core.WsSubKLine+"_gamma_spot_"+f.alphaIns.Symbol, f.alphaIns)  // a venue the runtime does not watch
-	want := []string{fmt.Sprint(f.alphaIns.ID), fmt.Sprint(f.betaIns.ID)}
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("admitted messages = %v, want %v", got, want)
-	}
-	if !w.watchesIdentity("alpha", banexg.MarketSpot) || !w.watchesIdentity("beta", banexg.MarketLinear) ||
-		w.watchesIdentity("gamma", banexg.MarketSpot) || w.watchesIdentity("alpha", banexg.MarketLinear) {
-		t.Fatal("price identities do not match the watched markets")
 	}
 }

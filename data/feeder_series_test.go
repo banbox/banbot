@@ -1,25 +1,24 @@
 package data
 
 import (
-	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/series"
-
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/data/pipeline"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 )
 
 // A 2-for-1 split at t=1500: under pre the bars before it are halved (volume doubled) once the feeder is anchored
 // behind it.
-func testSplitAdjust(mode int, anchorMS int64) feederAdjust {
-	a := feederAdjust{mode: mode, appliedMS: math.MinInt64,
+func testSplitAdjust(mode int, anchorMS int64) FeederAdjust {
+	a := FeederAdjust{mode: mode, appliedMS: math.MinInt64,
 		line: orm.NewFactorLine(7, []orm.AdjPoint{{StartMS: 1500, Factor: 2, Share: 2}})}
 	a.setAnchor(anchorMS)
 	return a
@@ -86,7 +85,7 @@ func TestFeederAdjustReturnsRowsUntouchedWhenRatioIsOne(t *testing.T) {
 		{Source: "custom_kline", TimeMS: 1000, Values: map[string]any{"close": 1.0}},
 		{Source: "custom_kline", TimeMS: 1400, Values: map[string]any{"close": 2.0}},
 	}
-	for name, a := range map[string]feederAdjust{
+	for name, a := range map[string]FeederAdjust{
 		"none":                testSplitAdjust(core.AdjNone, 2000),
 		"anchor before split": testSplitAdjust(core.AdjFront, 1000),
 		"no factors":          {mode: core.AdjFront, appliedMS: math.MinInt64},
@@ -199,7 +198,7 @@ func TestEnrichKlineFieldRowsPreservesExplicitNull(t *testing.T) {
 func TestMergeKlineFieldRowsPreservesExplicitNull(t *testing.T) {
 	row := &orm.DataSeries{TimeMS: 100, Values: map[string]any{"open_interest": nil}}
 	stored := &orm.DataSeries{TimeMS: 100, Values: map[string]any{"open_interest": 9.0}}
-	got := mergeKlineFieldRows([]*orm.DataSeries{row}, map[int64]*orm.DataSeries{100: stored})
+	got := MergeKlineFieldRows([]*orm.DataSeries{row}, map[int64]*orm.DataSeries{100: stored})
 	value, ok := got[0].Values["open_interest"]
 	if len(got) != 1 || got[0] == row || !ok || value != nil {
 		t.Fatalf("merge overwrote explicit NULL: %v", got)
@@ -232,7 +231,7 @@ func TestRuntimeKlineProjectionUsesOwnedStrategyState(t *testing.T) {
 	check := func(name string, state *strat.State, field string, value any) {
 		t.Helper()
 		var requested []string
-		got, err := enrichStoredKlineFieldsWithRuntimeDepsAndReader(&RuntimeDeps{
+		got, err := EnrichStoredKlineFieldsWithRuntimeDepsAndReader(&RuntimeDeps{
 			Env:        &rtenv.Env{},
 			Strategies: state},
 			&orm.Instrument{ID: sid, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, tf,
@@ -279,9 +278,9 @@ func TestSeriesFeederBlocksCallbackOnKlineEnrichmentError(t *testing.T) {
 	called := 0
 	feeder := &SeriesFeeder{Feeder: Feeder{
 		Instrument: exs,
-		deps:       histSeriesTestDeps(),
+		Deps:       histSeriesTestDeps(),
 		// The subscription requests a stored extension field the row lacks.
-		subscriptionFields: map[string][]string{tf: {"open_interest"}},
+		SubscriptionFields: map[string][]string{tf: {"open_interest"}},
 		States:             []*pipeline.BarAssembler{{TimeFrame: tf, TFSecs: 60}},
 		tfBars:             make(map[string][]*orm.DataSeries),
 		CallBack:           func(*orm.DataSeries) { called++ },
@@ -289,7 +288,7 @@ func TestSeriesFeederBlocksCallbackOnKlineEnrichmentError(t *testing.T) {
 			return nil, errs.NewMsg(core.ErrDbReadFail, "extension query failed")
 		},
 	}}
-	_, err := feeder.onNewData(60_000, []*orm.DataSeries{{
+	_, err := feeder.OnNewData(60_000, []*orm.DataSeries{{
 		TimeMS: 100, EndMS: 60_100, Values: map[string]any{"close": 3.0},
 	}})
 	if err == nil || err.Code != core.ErrDbReadFail || called != 0 {

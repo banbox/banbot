@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/stats"
+	"github.com/banbox/banbot/tools"
 	"go.uber.org/zap"
 )
 
@@ -26,7 +27,7 @@ func TestFilePerformanceUlcerMetrics(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := &config.CmdArgs{InPath: input, OutPath: output, InType: kind}
-			if err := CalcFilePerfsWithLogger(args, zap.NewNop()); err != nil {
+			if err := tools.CalcFilePerfsWithLogger(args, zap.NewNop()); err != nil {
 				t.Fatal(err)
 			}
 			out, err := fsx.ReadCSV(output)
@@ -49,22 +50,5 @@ func TestFilePerformanceUlcerMetrics(t *testing.T) {
 				t.Fatalf("metrics=%v expected UI=%v UPI=%v", values, *ui, *upi)
 			}
 		})
-	}
-}
-
-func TestFilePerformanceAnnualization(t *testing.T) {
-	rows := [][]string{{"date"}, {"2024-01-01"}, {"2024-01-03"}, {"2024-01-04"}}
-	if got := filePerfYears(rows, &config.CmdArgs{}, false); math.Abs(got-3/stats.UlcerYearDays) > 1e-12 {
-		t.Fatalf("years=%v", got)
-	}
-	if got := filePerfYears(rows, &config.CmdArgs{}, true); got != 0 {
-		t.Fatal("irregular returns cannot infer baseline interval")
-	}
-	unknown := [][]string{{"index"}, {"a"}, {"b"}, {"c"}}
-	if got := filePerfYears(unknown, &config.CmdArgs{}, false); got != 0 {
-		t.Fatal("unknown time labels assumed annualization")
-	}
-	if got := filePerfYears(unknown, &config.CmdArgs{TimeFrames: []string{"1d"}}, true); math.Abs(got-3/stats.UlcerYearDays) > 1e-12 {
-		t.Fatalf("explicit timeframe years=%v", got)
 	}
 }

@@ -1,10 +1,11 @@
 package data
 
 import (
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/orm"
