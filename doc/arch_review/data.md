@@ -11,7 +11,7 @@
 | DATA-3 | 已完成 | W8-WIRE / refactor/w8-wire | 按 sid 哈希的固定 mailbox；spider↔bot 二进制帧 |
 | DATA-4 | 已完成 | W7-DATAPKG / refactor/w7-datapkg | `data/{source,replay,live,spider,fundamentals,pipeline,sector,feaserver}`，tools 移出；根包保留 `RuntimeDeps` 与 feeder 核心（白盒耦合） |
 | DATA-5 | 已完成 | W3-PIPE | `FeederSet` + `Driver`，去掉泛型 Provider |
-| DATA-6 | 部分完成 | W1-DATA、W3-ENV | 多数已实例化；`data/source.refSeriesSynced`、`goods.catalogRefs` 仍为进程级（globals 白名单） |
+| DATA-6 | 已完成 | W1-DATA、W3-ENV、W10-GLOBALS | 已实例化；引用同步“近期已同步”记忆改为调用方持有的 `RefSyncMemo`，`goods` 目录引用不再是进程级 |
 | DATA-7 | 已完成 | W1-DATA / W1-INFRA | `internal/lock`：生产 `sync.Mutex`，`-tags deadlock` 切 go-deadlock |
 | DATA-8 | 已完成 | W7-DATAPKG | spider `stream[T]` + `gapMonitor` |
 | DATA-9 | 已完成 | W3-PIPE | 订阅安装状态机 |

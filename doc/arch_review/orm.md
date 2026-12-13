@@ -8,13 +8,13 @@
 |---|---|---|---|
 | ORM-1 | 已完成 | W2-ORM / refactor/w2-orm | 删除全局存储模式 |
 | ORM-2 | 已完成 | W3-BACKEND、W4-ORM | `Backend` 方言接口；引擎分支只在 backend 实现内（`TestEngineBranchesLiveInBackends`） |
-| ORM-3 | 部分完成 | W7-ORMPKG / refactor/w7-ormpkg | 拆为模型根包 + 10 个子包（`TestOrmPackageDirection`）；约 4.4k 行 `*_kit.go` 测试夹具仍在生产包内，W9-ORMKIT 进行中 |
+| ORM-3 | 已完成 | W7-ORMPKG、W9-ORMKIT | 模型根包 + 子包（`TestOrmPackageDirection`）；测试夹具移入 `orm/*test` 支持包，生产代码不得 import（`TestTestSupportOnlyImportedByTests`） |
 | ORM-4 | 已完成 | W2-ORM | `orm/qdbx`：`Replace` 只接受 `VerifiedPlan`，可见性等待与恢复标记集中 |
 | ORM-5 | 已完成 | W3-BACKEND | QuestDB ILP 批写，已在本机 QuestDB 验证 NULL/缺失/自定义列 |
 | ORM-6 | 已完成 | W1-ORM | K 线读取热路径 |
 | ORM-7 | 已完成 | W1-ORM | derive opcode 化 |
 | ORM-8 | 已完成 | W3-BACKEND、W3-ENV | 后缀函数收敛 |
-| ORM-9 | 部分完成 | W2-ORM、W4-ORM | 锁表/srangesCache/insKlineLocks/SQLite 池入 `Storage`；orm 树仍有约 12 项登记在 globals 白名单 |
+| ORM-9 | 已完成 | W2-ORM、W4-ORM、W9-ORMKIT | 锁表/srangesCache/insKlineLocks/SQLite 池入 `Storage`；orm 树余下 12 项均为只读查表或 `sync.OnceValues` 嵌入资源（globals 白名单逐项注明） |
 | ORM-10 | 已完成（orm 树） | W7-ORMPKG；W9-ORMKIT；W10-ORMFIN | 长函数按计划→执行拆分并带回归测试；W10-ORMFIN 补 `syncMarketVenue`/`completeVenueMaster`/订单落库的计划函数与表驱动测试、`awaitPeer` 脚本化轮询测试，`downOHLCV2DBRangeWithOptions` 降到 60 行内；orm 内剩余 >60 行函数（`syncMembership`、`SyncFinReports` 等）无 WAL 敏感写后读语义，不在复杂度门禁内 |
 | ORM-11 | 已完成 | W4-ORM | `orm/sqlitex`，ormo/ormu 不再依赖 orm |
 | ORM-12 | 已完成 | W8-XC7；W9-ORMKIT；W10-ORMFIN；W10-SAVECTX | 引入 `orm.DBError{Kind,Code,Op,Retry,Err}` 与 `orm.ErrNotFound/ErrConflict/ErrNotVisible/ErrSchema/ErrCanceled/ErrBackend` 哨兵，Backend 层 `ClassifyError` 映射 PG/QuestDB 驱动错误，调用方改用 `errors.Is/As` 与 `storage.IsNotFound` 等；`InOutOrder.Save/LocalExit/SaveDirtyODs` 改为 ctx-first（实盘 `WithoutCancel`），orm 内最后的 `ctx != nil` 分支与 `Calendars`/`dbSeriesRepo` 的 nil 接收者判断已删除；保留的 nil 判断属于文档化契约：`srangesCache`（无 Storage 的 Queries 即空缓存）、`DumpSink`（可选 dump）、`DataSeries`/`Instrument` 等可空值访问器、`dbSeriesRepo.storage`（nil Storage 返回配置错误）；orm 的 ctxbg 允许表降为 2 项（`Calendars` 惰性加载：同步 CalRef 访问器且 catalog 无生命周期 ctx；字面量 options 的 `downloadContext` 兜底） |

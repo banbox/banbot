@@ -8,7 +8,7 @@
 |---|---|---|---|
 | ENT-1 | 已完成 | W4-TRIAL / refactor/w4-trial | `TrialRunner` + `Runtime.Fork` + `BarWindowCache` + 进程内并行 trial（并行 4 约 3.5×） |
 | ENT-2 | 已完成 | W3-LAUNCH / refactor/w3-launch | `RunPlan` + `Launcher`，live 启动序列去重 |
-| ENT-3 | 部分完成 | W3-LAUNCH；W8-LONGFN 进行中 | 计划/校验/装配三段已分离；仍有函数超过 80 行，由 W8-LONGFN 继续 |
+| ENT-3 | 已完成 | W3-LAUNCH、W8-LONGFN、W10-CLI | 计划/校验/装配三段分离；命令迁入 `cli/<group>`，每个命令自有 Options；长函数受 `TestComplexity` 守卫 |
 | ENT-4 | 已完成 | W5-ENGINE / refactor/w5-engine | `Engine` + `RegisterEngine`，mixed 为 Composite |
 | ENT-5 | 已完成 | W2-NOTIFY / refactor/w2-notify | 注入式 `Notifier` + 渠道注册，Telegram 拆分 |
 | ENT-6 | 已完成 | W10-CLI | 命令按 `cli/<group>` 拆子包（每命令自有 `Options`：`Bind/Validate`），`config.CmdArgs` 删除（仅留 `LoadOptions`/`LogOptions`），MCP 安装/诊断移入 `cli/mcp`；`entry` 只留组合根；golden 测试锁定 CLI 表面 |

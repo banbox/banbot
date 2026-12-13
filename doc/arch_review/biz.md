@@ -15,7 +15,7 @@
 | BIZ-7 | 已完成 | W3-ENV / refactor/w3-env | `rtenv.Env` + 各包窄 Deps，指针传递；`TestNoEnvMutationThroughValueCopies` 守护 |
 | BIZ-8 | 已完成 | W10-BARPOLICY / refactor/w10-barpolicy | `BarPolicy`（`biz/trader/bar_policy.go`）：BeforeBar/粗周期回退/换月对账/过期/日志/并行度由 `NewTrader` 一次选定的 `backtestPolicy`/`livePolicy`/`plainPolicy` 承担；`feedClosedSeries`→`feedAccounts`→`runAccount` 只有一条流水线，串/并行只差调度（`fanOut`，失败取最小 key），回测永远串行且排序 |
 | BIZ-9 | 已完成 | W4-EXEC + W8-BOUNDARY | `BanWallets`→`VenueBalances`；`account.MetricsOf` 为唯一的 AccountMetrics 映射；估值读取路径合并 |
-| BIZ-10 | 部分完成 | W5-TSORDER；W8-LONGFN 进行中 | 远程命令改为命令表；`projectSnapshot`/`poll` 等已拆；剩余高复杂度函数由 W8-LONGFN 处理 |
+| BIZ-10 | 已完成 | W5-TSORDER、W8-LONGFN | 远程命令改为命令表；`projectSnapshot`/`poll` 等已拆；全仓圈复杂度 ≤40 由 `TestComplexity` 守卫（例外登记在 `complexity_allowlist.txt`，上限只许下降） |
 | BIZ-11 | 已完成 | W1-BIZ | 死代码与 legacy 开关已删 |
 | BIZ-12 | 已完成 | W7-BIZPKG、W10-BIZFIN | 账户体检在 `preflight`；`live` 包已删除：外壳 `LiveShell`、cron 任务注册表、脚本信号接入并入 `runtime`（`live_shell.go`/`live_crons.go`/`script_signal*.go`），信号内核提升为 `script/signal` |
 | BIZ-13 | 已完成 | W1-BIZ | 回测热路径分配与锁已清理 |

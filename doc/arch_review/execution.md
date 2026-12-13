@@ -11,12 +11,12 @@
 | EXE-3 | 已完成 | W3-LEDGER、W4-EXECORE | `ledger.Apply` 纯函数 + 单次提交；Store 移出行情/日历/FX（`LedgerEnv`） |
 | EXE-4 | 已完成 | W2-SIM / refactor/w2-sim | 回测撮合迁入 `execution/sim`，execution 不再依赖 orm |
 | EXE-5 | 已完成 | W2-HUB / refactor/w2-hub | 泛型类型化 RPC，同进程直通（本地调用 2–6×）；线协议变更 |
-| EXE-6 | 部分完成 | W8-BOUNDARY；W9-BOUNDARY2 进行中 | biz 非测试代码不再 import `execution/{store,hub,venue}`（`TestBizDoesNotImportExecutionInternals`）；factor/account、audit、web/live 等仍有直接依赖，W9-BOUNDARY2 处理 |
+| EXE-6 | 已完成 | W8-BOUNDARY、W9-BOUNDARY2 | runtime/entry/cmd/execution 之外（含测试文件）不再 import `execution/{store,hub,venue}`（`TestExecutionInternalsOnlyImportedByRootsAndDomain` 读取 TestImports/XTestImports）；测试经 `execution/testkit` 构建真实执行栈 |
 | EXE-7 | 已完成 | W3-LEDGER、W4-EXECORE | `orderfsm` 全状态×事件表 + 穷举测试；validate→plan→commit；被拒后迟到成交的人工重开命令 |
 | EXE-8 | 已完成 | W2-SIM | 包级全局入实例 |
 | EXE-9 | 已完成 | W4-EXECORE | `dnum.Dec` 去指针 |
 | EXE-10 | 已完成 | W4-EXECORE | `Instrument` 估值/保证金/结算策略接口，线性/现货保留快速路径 |
-| EXE-11 | 未做 | W8-STORE 进行中 | 实盘读写分离、同 tick 组提交、紧凑 payload 尚未合并 |
+| EXE-11 | 已完成 | W8-STORE、W10-ORDERSTATE | WAL 读池与同 tick 组提交；ExchangeFill/OrderState 紧凑二进制（schema v6）；SQLite 写事务缓冲使单笔 fill 35→22 条语句（`TestFillRunsFewStatements` ≤24），StoreFill/SQLite 约 −29% |
 | EXE-12 | 已完成 | W7-EXE | 各包 `doc.go` 与 06_execution.md 按包维护 |
 
 范围口径：不受向后兼容/改动大小约束，可破坏 API、持久化格式、包布局。硬约束不变：单写者、先持久化后发送、banbot 内无交易所特定逻辑、性能损失 ≤10%（倾向提升）。

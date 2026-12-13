@@ -7,15 +7,15 @@
 | 编号 | 状态 | 波次 / 分支 | 说明 |
 |---|---|---|---|
 | FND-1 | 已完成 | W3-ENV | `rtenv.Env` 取代 5 处依赖袋 |
-| FND-2 | 部分完成 | W5-SDK、W7-STRATENGINE；W9-SDKFACET 进行中 | `State`/注册表/轮换迁入 `strat/engine`（`strat` 不得 import engine）；StratJob 导出方法 142→45，未到 25–30，facet 重组由 W9-SDKFACET 做 |
+| FND-2 | 已完成 | W5-SDK、W7-STRATENGINE、W9-SDKFACET | `State`/注册表/轮换在 `strat/engine`（`strat` 不得 import engine）；StratJob 直接方法 12 个 + 值类型 facet `Orders()/Feeds()/Facts()/Wallet()`；引擎内核经 `internal/strathooks` 令牌门控 |
 | FND-3 | 已完成 | W3-ENV、W3-BACKEND | `With*`/`AtRoot`/`ForBackend` 后缀移除 |
 | FND-4 | 已完成 | W4-EXEC | `runtime.Exec`(local/shared/hub) + `lifecycle`；legacy 文件因仍承载独有行为，折叠重命名而非删除 |
 | FND-5 | 已完成 | W1-STRAT | StratJob 派发快速路径 |
 | FND-6 | 已完成 | W3-ENV | `core.Mode` 枚举，`core.State` 拆分 |
-| FND-7 | 部分完成 | W1-STRAT、W2-NOTIFY、W8-DEFS | `scriptHost` 等已入 Runtime；`runtime` 中 `liveHooks/notifiers/perfTrackers/signalPush` 仍为以 Runtime 为键的进程级 map（见 `globals_allowlist.txt`，共 144 项） |
+| FND-7 | 已完成 | W1-STRAT、W2-NOTIFY、W8-DEFS、W10-GLOBALS | `scriptHost` 等入 Runtime；以 Runtime 为键的 live hooks/notifier/perf/signal map 收为 `Runtime.svc`，随 Runtime 关闭清理 |
 | FND-8 | 已完成 | W6-CONFIG / refactor/w6-config | `Raw → Spec` 两层；`CmdArgs` 留在 config；历史快照只读宽松解析 |
 | FND-9 | 已完成 | W4-EDGES | `utils` 解散为 banio/stats/fsx/textx/colls/sysx/cliui/notify/mail |
-| FND-10 | 部分完成 | W5-SDK；W9-SDKFACET 进行中 | `OnData`、`Spec/Handlers`、选项式 `Enter/Exit`、7 个示例策略即测试；facet 化作者面未完成 |
+| FND-10 | 已完成 | W5-SDK、W9-SDKFACET | `OnData`、`Spec/Handlers`、选项式 `Enter/Exit`、示例策略即测试；作者面按 facet 组织（直接方法 12 个，facet 内联零分配，测试守护） |
 | FND-11 | 已完成 | W5-SDK、W8-SCRIPT | JS 适配器迁 `script/stratjs`；预编译 Callable，JS/原生比约 15×→4× |
 | FND-12 | 已完成 | W1-STRAT, W10-LIFECYCLE | 热路径不再读检查标志；`strat.PlanJob` 取代 `NewInspectionJob`，`StratJob` 不再有 `inspect` 字段，`InitBar/UpdateOrders/SetData` 无检查分支 |
 | FND-13 | 已完成 | W4-EDGES, W10-LIFECYCLE, W10-STORECLONE | btime 会话原语并入 calendar，`com` 拆为 `marketstate`/`sched`，audit 上移；关停钩子统一为 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等；`OnCloseWait` 汇合列表并入其 join 阶段，W10-STORECLONE），`core.ExitCalls/AddExitCall/RunExitCalls/StopAll` 全局删除；`internal/lifecycle` 实为进程转换日志，保留 |
