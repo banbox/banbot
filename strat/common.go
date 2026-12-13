@@ -618,8 +618,9 @@ func AddStratGroup(group string, items map[string]FuncMakeStrat) {
 }
 
 // RegisterStrategy registers one process-wide strategy definition. Strategy
-// definitions are immutable during a Runtime; each State snapshots them. A
-// duplicate name panics; remove the old definition with UnregisterStrategy first.
+// definitions are immutable during a Runtime; each State snapshots them.
+// Registering a name again replaces the definition (tests and embedding
+// applications re-register per run); AddStratGroup panics on duplicates.
 func RegisterStrategy(name string, factory FuncMakeStrat) {
 	if name == "" {
 		panic("strategy name must not be empty")
@@ -627,6 +628,7 @@ func RegisterStrategy(name string, factory FuncMakeStrat) {
 	if factory == nil {
 		panic("strategy factory must not be nil")
 	}
+	_ = stratFactories.Unregister(name)
 	stratFactories.MustRegister(name, factory)
 }
 
