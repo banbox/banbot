@@ -46,7 +46,7 @@ Database NULL values are read as present keys with nil values; do not convert th
 
 ## Built-in Data Sources
 
-banbot ships the five sources below. They need no registration; strategies subscribe to them by name. `bot series list` lists them. A custom source cannot reuse these names; registering one fails with `already registered`.
+banbot ships the eight sources below. They need no registration; strategies subscribe to them by name. `bot series list` lists them. A custom source cannot reuse these names; registering one fails with `already registered`.
 
 | source | Default timeframe | Supported timeframes | Fields (all float) | Markets |
 | --- | --- | --- | --- | --- |
@@ -55,6 +55,9 @@ banbot ships the five sources below. They need no registration; strategies subsc
 | `mark_kline` | `1m` | `1m` `3m` `5m` `15m` `30m` `1h` `2h` `4h` `6h` `8h` `12h` `1d` `3d` `1w` `1M` | `open`, `high`, `low`, `close` | Contracts (including delivery futures and options); not spot |
 | `index_kline` | `1m` | Same as `mark_kline` | Same as `mark_kline` | Perpetual and delivery contracts; not spot or options |
 | `premium_kline` | `1m` | Same as `mark_kline` | Same as `mark_kline` (basis can be negative) | Perpetual contracts; not spot, delivery futures, or options |
+| `yield_curve` | `1d` | `1d` only | `y1m`, `y3m`, `y6m`, `y1y`, `y2y`, `y3y`, `y5y`, `y7y`, `y10y`, `y20y`, `y30y` (float), `tenors` (json) | Reference data: the target is a `refdata.YieldCurveInstrument` instrument |
+| `swap_rate` | `1d` | `1d` only | `long`, `short` (float) | Reference data: the target is a venue instrument; only the current value is published, history accumulates |
+| `fx_rate` | `1d` | `1d` only | `rate` (float) | Reference data: the target is a `BASE/QUOTE` rate instrument |
 
 - The subscription `TimeFrame` must be one the source supports, otherwise startup fails. Symbols in unsupported markets return no data.
 - Each record becomes visible to strategies at its closing time: a funding rate is visible from its settlement time. Missing `open_interest` metrics are stored as NULL and appear as NaN in `Series()`.
@@ -94,7 +97,7 @@ Backtests backfill subscribed data automatically by gap and write it to the data
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-`series down` downloads each source only at its default timeframe (`funding_rate` 8h, `open_interest` 5m, price K-lines 1m). Omitting `--tables` processes every registered source, including all built-in ones. Other timeframes are backfilled when a strategy subscribes to them.
+`series down` downloads each source only at its default timeframe (`funding_rate` 8h, `open_interest` 5m, price K-lines 1m, reference series 1d). Omitting `--tables` processes every registered source, including all built-in ones. Other timeframes are backfilled when a strategy subscribes to them.
 
 ### Backtest Funding Settlement
 
@@ -233,7 +236,7 @@ bot series list
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-First check that the JSON from `list` contains your source definition. It lists compiled-in sources without scanning the database. `down --tables` selects source names (comma-separated), not physical tables such as `funding_rate_8h`; omitting it selects all registered sources, including the built-in `funding_rate`, `open_interest`, `mark_kline`, `index_kline`, and `premium_kline`, so pass `--tables` to limit the scope. Each source is downloaded at its default timeframe only. The current CLI supports regular periods only and clips the end to a closed boundary no later than now. Use a capable source/runtime interface for `event` streams.
+First check that the JSON from `list` contains your source definition. It lists compiled-in sources without scanning the database. `down --tables` selects source names (comma-separated), not physical tables such as `funding_rate_8h`; omitting it selects all registered sources, including the built-in `funding_rate`, `open_interest`, `mark_kline`, `index_kline`, `premium_kline`, `yield_curve`, `swap_rate`, and `fx_rate`, so pass `--tables` to limit the scope. Each source is downloaded at its default timeframe only. The current CLI supports regular periods only and clips the end to a closed boundary no later than now. Use a capable source/runtime interface for `event` streams.
 
 ## Viewing Data
 
