@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/jackc/pgx/v5"
 )
@@ -28,7 +29,7 @@ type DiagnosticSeriesSchema struct {
 // ResolveDiagnosticSeries resolves a registered source or the K-line storage
 // binding of target: the bar table of its family (nil: the default family).
 // Only the catalog can supply table names for custom sources.
-func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame string, target *orm.Instrument) (*orm.SeriesInfo, string, error) {
+func ResolveDiagnosticSeries(catalog *datasource.DataSourceCatalog, source, frame string, target *orm.Instrument) (*orm.SeriesInfo, string, error) {
 	if source == orm.SeriesSourceKline {
 		stored, err := orm.PhysicalKlineStorageTimeframe(frame)
 		if err != nil {
@@ -45,7 +46,7 @@ func ResolveDiagnosticSeries(catalog *data.DataSourceCatalog, source, frame stri
 	}
 	info := src.Info()
 	if frame != "" && frame != info.TimeFrame {
-		multi, ok := src.(data.TimeFrameSeriesSource)
+		multi, ok := src.(datasource.TimeFrameSeriesSource)
 		if !ok {
 			return nil, "", fmt.Errorf("timeframe is not available for this source")
 		}

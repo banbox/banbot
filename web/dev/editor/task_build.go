@@ -2,17 +2,18 @@ package editor
 
 import (
 	"errors"
-	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/dev/common"
-	tasks "github.com/banbox/banbot/web/workspace/task"
-	"github.com/gofiber/fiber/v2"
-	"go.uber.org/zap"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/dev/common"
+	tasks "github.com/banbox/banbot/web/workspace/task"
+	"github.com/gofiber/fiber/v2"
+	"go.uber.org/zap"
 )
 
 func (s *Handlers) buildOutputPath(raw, targetOS string) (string, error) {

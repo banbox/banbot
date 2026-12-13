@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banexg/errs"
 	"github.com/spf13/cobra"
 )
@@ -55,8 +55,8 @@ func newRefSyncCommand() *cobra.Command {
 }
 
 // refSyncOptions turns the flags of ref-sync into sync options.
-func refSyncOptions(flags *refSyncFlags, nowMS int64) (data.RefSyncOptions, *errs.Error) {
-	opts := data.RefSyncOptions{NowMS: nowMS, SwapRates: flags.swap}
+func refSyncOptions(flags *refSyncFlags, nowMS int64) (datasource.RefSyncOptions, *errs.Error) {
+	opts := datasource.RefSyncOptions{NowMS: nowMS, SwapRates: flags.swap}
 	if flags.force {
 		opts.MaxAgeMS = 1
 	}
@@ -83,14 +83,14 @@ func refSyncOptions(flags *refSyncFlags, nowMS int64) (data.RefSyncOptions, *err
 		if !ok || base == "" || quote == "" {
 			return opts, errs.NewMsg(core.ErrBadConfig, "invalid --fx %q, use BASE/QUOTE or BASE/QUOTE@venue", text)
 		}
-		opts.FXPairs = append(opts.FXPairs, data.RefFXPair{Base: base, Quote: quote, Source: strings.TrimSpace(source)})
+		opts.FXPairs = append(opts.FXPairs, datasource.RefFXPair{Base: base, Quote: quote, Source: strings.TrimSpace(source)})
 	}
 	for _, text := range flags.curves {
 		parts := strings.Split(strings.TrimSpace(text), ":")
 		if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 			return opts, errs.NewMsg(core.ErrBadConfig, "invalid --curves %q, use venue:curve:currency", text)
 		}
-		opts.Curves = append(opts.Curves, data.RefCurve{Source: parts[0], Curve: parts[1], Currency: strings.ToUpper(parts[2])})
+		opts.Curves = append(opts.Curves, datasource.RefCurve{Source: parts[0], Curve: parts[1], Currency: strings.ToUpper(parts[2])})
 	}
 	if len(opts.Groups)+len(opts.GroupKinds)+len(opts.FXPairs)+len(opts.Curves) == 0 && !opts.SwapRates {
 		return opts, errs.NewMsg(core.ErrBadConfig, "nothing to sync: give --groups, --group-kinds, --fx, --curves or --swap")
@@ -116,7 +116,7 @@ func runRefSync(ctx context.Context, args *config.CmdArgs, flags *refSyncFlags, 
 	if ctx == nil {
 		ctx = rt.Context()
 	}
-	report, err := data.SyncReferenceData(ctx, rt.Storage, rt.Symbols, rt.Markets, opts)
+	report, err := datasource.SyncReferenceData(ctx, rt.Storage, rt.Symbols, rt.Markets, opts)
 	if report != nil {
 		for _, item := range report.Items {
 			switch {

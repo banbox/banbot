@@ -1,9 +1,10 @@
 package dev
 
 import (
+	"net/http"
+
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
-	"net/http"
 )
 
 func (s *DevServer) mcpHTTPHandler(level mcp.Level, password string) http.Handler {

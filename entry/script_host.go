@@ -144,7 +144,7 @@ func (h scriptFilterHost) Program(name string) (*script.Program, bool) {
 	return p, p != nil
 }
 
-func (h scriptFilterHost) Providers(deps *goods.RuntimeDeps, timeMS int64) script.Providers {
+func (h scriptFilterHost) Providers(deps *goods.FilterContext, timeMS int64) script.Providers {
 	return h.sh.readProviders(timeMS)
 }
 

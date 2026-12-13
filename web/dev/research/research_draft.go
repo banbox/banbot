@@ -2,6 +2,9 @@ package research
 
 import (
 	"context"
+	"os"
+	"slices"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
@@ -11,8 +14,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/runcfg"
 	exgutils "github.com/banbox/banexg/utils"
 	"github.com/gofiber/fiber/v2"
-	"os"
-	"slices"
 )
 
 func (s *Handlers) getBacktestOptimizeDraft(ctx context.Context, args backtest.BtTaskID) (draftOut, error) {

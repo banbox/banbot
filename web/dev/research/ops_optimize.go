@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
@@ -12,7 +14,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/report"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"github.com/gofiber/fiber/v2"
-	"slices"
 )
 
 type optListIn struct {

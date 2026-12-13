@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
+	"sync"
+
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -11,8 +14,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/fail"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"github.com/gofiber/fiber/v2"
-	"net/url"
-	"sync"
 )
 
 const (

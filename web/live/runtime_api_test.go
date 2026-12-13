@@ -14,7 +14,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
@@ -54,7 +54,7 @@ func TestEnabledRuntimeAPIStartsWithOwnedRoutesAndStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps.Storage = orm.NewStorage(nil, false, "runtime-api-test")
-	deps.Catalog = data.NewDataSourceCatalog()
+	deps.Catalog = datasource.NewDataSourceCatalog()
 	exchange := &apiExchangeStub{}
 	bindTestMarket(deps, exchange, "acc")
 	deps.Strategies = strat.NewState()

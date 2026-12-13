@@ -2,13 +2,14 @@ package biz
 
 import (
 	"context"
+	"math"
+	"sync"
+	"testing"
+
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
-	"math"
-	"sync"
-	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"

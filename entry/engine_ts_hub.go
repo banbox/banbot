@@ -10,7 +10,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/lifecycle"
@@ -106,7 +106,7 @@ func (s *explicitEntrySession) timeSeriesHubRobot(ctx context.Context, snapshot 
 
 // installTimeSeriesData starts the market data of a started time-series robot: the live provider, its
 // subscription installation and the maintenance jobs. The caller stops and joins the installation.
-func installTimeSeriesData(launcher *Launcher, handle *LiveHandle, binding *FactorLiveBinding) (*data.SubscriptionInstallation, error) {
+func installTimeSeriesData(launcher *Launcher, handle *LiveHandle, binding *FactorLiveBinding) (*datalive.SubscriptionInstallation, error) {
 	rt := handle.Runtime
 	// NewFactorLiveProvider returns *errs.Error: assigning it to the function's
 	// error variable would turn a nil pointer into a non-nil error and end the
@@ -124,7 +124,7 @@ func installTimeSeriesData(launcher *Launcher, handle *LiveHandle, binding *Fact
 }
 
 // waitTimeSeriesHub ends with the context, the runtime or the market data subscription of a Hub robot.
-func waitTimeSeriesHub(ctx context.Context, rt *runtimepkg.Runtime, installation *data.SubscriptionInstallation, account string) error {
+func waitTimeSeriesHub(ctx context.Context, rt *runtimepkg.Runtime, installation *datalive.SubscriptionInstallation, account string) error {
 	select {
 	case <-ctx.Done():
 	case <-rt.Context().Done():

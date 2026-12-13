@@ -1,6 +1,6 @@
 # data 包
 
-`data` 负责历史回放、实时采集、订阅需求与数据源生命周期。Provider、Feeder 和 Watcher 统一传递 `orm.DataSeries`；默认 K 线和扩展字段都在 `Values map[string]any` 中。`FnDataSeries` 与 `FuncEnvEnd` 均为 `func(*orm.DataSeries)`。
+`data` 负责历史回放、实时采集、订阅需求与数据源生命周期，按职责拆成子包：`data/source`（`DataSource`、目录与内置源，自定义数据的扩展点）、根包 `data`（`RuntimeDeps`、feeder 核心 `SeriesFeeder`/`DBSeriesFeeder`/`TfSeriesLoader`/`FeederSet`、`BarWindowCache`、`QuerySeries`）、`data/replay`（`HistProvider`、`HistSeriesFeeder`、逐笔回放）、`data/live`（`LiveProvider`、`SeriesWatcher`、订阅安装）、`data/spider`（`LiveSpider`、`SeriesMsg`/`NotifySeries`）、`data/fundamentals`（基本面同步）、`data/pipeline`（bar 装配）。下文类型名不带包前缀。Provider、Feeder 和 Watcher 统一传递 `orm.DataSeries`；默认 K 线和扩展字段都在 `Values map[string]any` 中。`FnDataSeries` 与 `FuncEnvEnd` 均为 `func(*orm.DataSeries)`。
 
 ## 通用时序数据
 
@@ -113,6 +113,6 @@ Provider、Feeder 和 Watcher 的构造器只接收 `*data.RuntimeDeps`，返回
 
 ## 数据工具
 
-`FindPathNames`、`ReadZipCSVs` 处理文件，`RunFormatTick/Build1mWithTicks` 处理逐笔数据，`CalcFilePerfs` 分析文件。普通数据读取与数据源注册见[自定义时序数据](../guide/custom_data.md)，多因子原生图和回测/实盘组合见[因子 API](factor.md)。
+`fsx.FindPathNames`、`fsx.ReadZipCSVs` 处理文件；离线工具在 `tools` 包：`tools.RunFormatTick/Build1mWithTicks` 处理逐笔数据，`tools.CalcFilePerfs` 分析文件。普通数据读取与数据源注册见[自定义时序数据](../guide/custom_data.md)，多因子原生图和回测/实盘组合见[因子 API](factor.md)。
 
 `bot series list` 查看已注册定义，`bot series down --tables funding_rate --pairs BTC --timerange 20240101-20250101` 主动回填。这里的 `--tables` 是 source 名，CLI 不支持 event 周期；K 线和范围修复命令见[序列工具](../advanced/kline_tools.md)。

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/op"
 	utils2 "github.com/banbox/banexg/utils"
@@ -87,7 +88,7 @@ type SymbolsOut struct {
 
 // DataSourcesOut is the registered data sources and their status.
 type DataSourcesOut struct {
-	Data []*data.DataSourceStatus `json:"data"`
+	Data []*datasource.DataSourceStatus `json:"data"`
 }
 
 // SeriesIn selects a page of one stored series.

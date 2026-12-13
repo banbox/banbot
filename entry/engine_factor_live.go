@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/series"
 	"io"
 	"path/filepath"
 	"slices"
@@ -13,12 +12,13 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -38,7 +38,7 @@ type FactorLiveBinding struct {
 	// absence of funding obligations for the supplied policy and instruments.
 	VerifyFunding func(context.Context, string) (string, error)
 	// Sources are fresh account-local providers, never process-global closures.
-	Sources []data.DataSource
+	Sources []datasource.DataSource
 	// BootstrapCapital seeds only an empty ledger from a verified flat account.
 	BootstrapCapital bool
 	// venue is the account's broker session and refused the instruments the account does not trade, with the
@@ -168,7 +168,7 @@ type factorLiveRunPlan struct {
 	groups        map[string][]runner.Config
 	merged        map[string]runner.Config
 	accounts      []string
-	sourceOptions data.SubscriptionPlanOptions
+	sourceOptions datasource.SubscriptionPlanOptions
 }
 
 // planFactorLiveRun validates a factor live run against the run-plan rules and groups its strategies by account.
@@ -325,8 +325,8 @@ func factorLiveAccountConfig(configs []runner.Config) (runner.Config, error) {
 	return c, nil
 }
 
-func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols map[int32]*orm.Instrument) ([]data.Subscription, error) {
-	var subs []data.Subscription
+func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols map[int32]*orm.Instrument) ([]datasource.Subscription, error) {
+	var subs []datasource.Subscription
 	add := func(input factor.InputSpec, sids []int32) error {
 		if input.Source != orm.SeriesSourceKline {
 			return nil
@@ -336,7 +336,7 @@ func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols 
 			if symbol == nil || symbol.ID != sid || symbol.Symbol != c.Snapshot.SIDMap[sid] {
 				return fmt.Errorf("factor: live kline SID %d mapping is absent or mismatched", sid)
 			}
-			subs = append(subs, data.Subscription{Source: input.Source, Ins: symbol, TimeFrame: input.TimeFrame, Fields: append([]string(nil), input.Fields...), WarmupNum: input.WarmupLength})
+			subs = append(subs, datasource.Subscription{Source: input.Source, Ins: symbol, TimeFrame: input.TimeFrame, Fields: append([]string(nil), input.Fields...), WarmupNum: input.WarmupLength})
 		}
 		return nil
 	}

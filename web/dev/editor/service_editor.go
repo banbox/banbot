@@ -3,12 +3,13 @@ package editor
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"runtime"
+
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/workspace/editor"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"
-	"path/filepath"
-	"runtime"
 )
 
 type editorSaveArgs struct {

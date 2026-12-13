@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
+	"time"
+
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
@@ -12,8 +15,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/scriptrun"
 	"github.com/gofiber/fiber/v2"
-	"strconv"
-	"time"
 )
 
 const ScriptRunMode = scriptrun.Mode

@@ -1,10 +1,11 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/core"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/core"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"

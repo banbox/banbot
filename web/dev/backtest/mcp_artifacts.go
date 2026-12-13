@@ -3,10 +3,11 @@ package backtest
 import (
 	"context"
 	"errors"
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"time"
+
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"

@@ -168,7 +168,7 @@ type topGainers struct{ n int }
 func (p *topGainers) GetName() string { return "top_gainers" }
 
 // deps is scoped to one market; timeMS is the refresh time (the simulated clock in a back-test) and must be answered for
-func (p *topGainers) Produce(deps *goods.RuntimeDeps, timeMS int64) (*goods.Production, *errs.Error) {
+func (p *topGainers) Produce(deps *goods.FilterContext, timeMS int64) (*goods.Production, *errs.Error) {
 	symbols := []string{ /* canonical symbols of the market's data venue */ }
 	return &goods.Production{Symbols: symbols}, nil
 }

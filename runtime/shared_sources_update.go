@@ -9,7 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/banbox/banbot/data"
+	datalive "github.com/banbox/banbot/data/live"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
@@ -22,7 +23,7 @@ import (
 // ingress and independently warmed factor sessions swap at one boundary.
 type FactorLiveSubscription struct {
 	runtime    *Runtime
-	provider   *data.LiveProvider
+	provider   *datalive.LiveProvider
 	ctx        context.Context
 	cancel     context.CancelFunc
 	errors     chan error
@@ -37,10 +38,10 @@ type FactorLiveSubscription struct {
 
 type factorLiveGeneration struct {
 	owner        *FactorLiveSubscription
-	plan         *data.SubscriptionPlan
+	plan         *datasource.SubscriptionPlan
 	sink         *factorsLiveSourceSink
-	installation *data.SubscriptionInstallation
-	provider     *data.LiveProvider
+	installation *datalive.SubscriptionInstallation
+	provider     *datalive.LiveProvider
 	ctx          context.Context
 	cancel       context.CancelFunc
 }
@@ -110,7 +111,7 @@ func (g *factorLiveGeneration) WarmupReady(anchorMS int64) error {
 	return g.sink.WarmupReady(anchorMS)
 }
 
-func (g *factorLiveGeneration) SeriesRevision(sub *orm.Subscription, series *orm.DataSeries) (data.LiveSeriesRevision, error) {
+func (g *factorLiveGeneration) SeriesRevision(sub *orm.Subscription, series *orm.DataSeries) (datalive.LiveSeriesRevision, error) {
 	consumer := g.mappingConsumer(sub, series)
 	copySeries := *series
 	received := g.owner.runtime.Clock.TimeMS()
@@ -145,7 +146,7 @@ func (g *factorLiveGeneration) SeriesRevision(sub *orm.Subscription, series *orm
 		}
 		err = consumer.mappings.stage(series, record, received, reads)
 	}
-	return data.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion}, err
+	return datalive.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion}, err
 }
 
 func (s *FactorLiveSubscription) Errors() <-chan error { return s.errors }
@@ -182,13 +183,13 @@ func (r *Runtime) DashboardFactorPairs() []runner.DashboardStrategyPairs {
 	return rows
 }
 
-func (s *FactorLiveSubscription) Plan() *data.SubscriptionPlan {
+func (s *FactorLiveSubscription) Plan() *datasource.SubscriptionPlan {
 	if current := s.current.Load(); current != nil {
 		return current.plan
 	}
 	return nil
 }
-func (s *FactorLiveSubscription) Degradations() []data.SubscriptionDegradation {
+func (s *FactorLiveSubscription) Degradations() []datasource.SubscriptionDegradation {
 	if current := s.current.Load(); current != nil {
 		return current.installation.Degradations()
 	}
@@ -254,7 +255,7 @@ func (s *FactorLiveSubscription) monitor(g *factorLiveGeneration) {
 	}()
 }
 
-func (s *FactorLiveSubscription) generation(plan *data.SubscriptionPlan, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) *factorLiveGeneration {
+func (s *FactorLiveSubscription) generation(plan *datasource.SubscriptionPlan, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) *factorLiveGeneration {
 	ctx, cancel := context.WithCancel(s.ctx)
 	g := &factorLiveGeneration{owner: s, plan: plan, ctx: ctx, cancel: cancel, sink: &factorsLiveSourceSink{runtime: s.runtime, skipLegacy: true}}
 	g.sink.legacyEmit = func(sub *orm.Subscription, rows []*orm.DataSeries, received int64) error {
@@ -277,7 +278,7 @@ func (s *FactorLiveSubscription) generation(plan *data.SubscriptionPlan, engines
 		g.sink.consumers[len(g.sink.consumers)-1].mappings.limit = max(1, options.PrefetchRows, options.PageRows*len(plan.Streams()))
 		g.sink.consumers[len(g.sink.consumers)-1].rememberRevision = func(row *orm.DataSeries, record factor.VersionRecord) {
 			if g.provider != nil && row.Source == orm.SeriesSourceKline {
-				g.provider.RememberSeriesRevision(row, data.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion, Warmup: row.IsWarmUp})
+				g.provider.RememberSeriesRevision(row, datalive.LiveSeriesRevision{Revision: record.Revision, EventTime: record.EventTime, SourceVersion: record.SourceVersion, Warmup: row.IsWarmUp})
 			}
 		}
 	}
@@ -300,7 +301,7 @@ func validateLiveMappers(engines []*runner.Live, cfgs []runner.Config, mappers [
 
 // InstallFactorsLive returns the lifetime owner so callers can update a plan.
 // Runners supplied here must receive source observations through this owner.
-func (r *Runtime) InstallFactorsLive(provider *data.LiveProvider, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (*FactorLiveSubscription, error) {
+func (r *Runtime) InstallFactorsLive(provider *datalive.LiveProvider, engines []*runner.Live, cfgs []runner.Config, mappers []func(*orm.DataSeries, int64) (factor.VersionRecord, error)) (*FactorLiveSubscription, error) {
 	if provider == nil {
 		return nil, errors.New("runtime: realtime provider required")
 	}
@@ -619,13 +620,13 @@ func retainPolicyConsumers(engines []*runner.Live, cfgs []runner.Config, previou
 	return owned, nil
 }
 
-func subscriptionPlanRequests(plan *data.SubscriptionPlan) []data.SubscriptionRequest {
-	var requests []data.SubscriptionRequest
+func subscriptionPlanRequests(plan *datasource.SubscriptionPlan) []datasource.SubscriptionRequest {
+	var requests []datasource.SubscriptionRequest
 	for _, stream := range plan.Streams() {
 		for _, consumer := range stream.Consumers {
 			sub := stream.Subscription
 			sub.WarmupNum = consumer.WarmupNum
-			requests = append(requests, data.SubscriptionRequest{Subscription: sub, Consumer: consumer.Name, Required: consumer.Required, MaxAgeMS: consumer.MaxAgeMS})
+			requests = append(requests, datasource.SubscriptionRequest{Subscription: sub, Consumer: consumer.Name, Required: consumer.Required, MaxAgeMS: consumer.MaxAgeMS})
 		}
 	}
 	return requests

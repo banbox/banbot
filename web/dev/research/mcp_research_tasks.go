@@ -3,6 +3,8 @@ package research
 import (
 	"context"
 	"encoding/json"
+	"strings"
+
 	"github.com/banbox/banbot/opt/repro"
 	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
@@ -12,7 +14,6 @@ import (
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/optimize"
 	"github.com/banbox/banbot/web/workspace/report"
-	"strings"
 )
 
 type mcpCompareIn struct {

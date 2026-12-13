@@ -4,10 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/banbox/banbot/series"
-
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/series"
 )
 
 func TestResolveSeriesQueryInfoProjectsRegisteredFields(t *testing.T) {
@@ -15,7 +14,7 @@ func TestResolveSeriesQueryInfoProjectsRegisteredFields(t *testing.T) {
 		{Name: "rate", Type: "float"},
 		{Name: "label", Type: "string"},
 	})
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	if err := catalog.RegisterFuncDataSource(info,
 		func(context.Context, *series.DataSub, int64, int64) ([]*orm.DataRecord, error) { return nil, nil }, nil); err != nil {
 		t.Fatal(err)
@@ -40,7 +39,7 @@ func TestResolveSeriesQueryInfoProjectsRegisteredFields(t *testing.T) {
 }
 
 func TestResolveSeriesQueryInfoBuildsKlineMetadata(t *testing.T) {
-	catalog := data.NewDataSourceCatalog()
+	catalog := datasource.NewDataSourceCatalog()
 	info, fields, err := resolveSeriesQueryInfoWithCatalog(catalog, "kline", "15m", []string{"close", "trade_num"})
 	if err != nil {
 		t.Fatal(err)

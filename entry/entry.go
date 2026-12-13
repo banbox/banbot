@@ -14,8 +14,8 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
+	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
@@ -230,7 +230,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	if err != nil {
 		return err
 	}
-	names, err := data.FindPathNames(args.InPath, ".zip")
+	names, err := fsx.FindPathNames(args.InPath, ".zip")
 	if err != nil {
 		return err
 	}
@@ -243,7 +243,7 @@ func loadKLinesToDB(args *config.CmdArgs) *errs.Error {
 	}
 	for _, name := range names {
 		fileInPath := filepath.Join(dirPath, name)
-		err = data.ReadZipCSVs(fileInPath, pBar, biz.LoadZipSeries(deps), nil)
+		err = fsx.ReadZipCSVs(fileInPath, pBar, biz.LoadZipSeries(deps), nil)
 		if err != nil {
 			return err
 		}

@@ -2,15 +2,16 @@ package data
 
 import (
 	"context"
+	"net"
+	"net/url"
+	"slices"
+	"strings"
+
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/gofiber/fiber/v2"
-	"net"
-	"net/url"
-	"slices"
-	"strings"
 )
 
 // auditReader reads the audit reports of this server's data directory.

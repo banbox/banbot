@@ -1,11 +1,12 @@
 package dev
 
 import (
+	"time"
+
 	ddata "github.com/banbox/banbot/web/dev/data"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
-	"time"
 )
 
 func (s *DevServer) RegAPI(api fiber.Router) {

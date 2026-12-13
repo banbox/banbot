@@ -3,17 +3,18 @@ package editor
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
 	"github.com/banbox/banbot/web/dev/common"
 	ddata "github.com/banbox/banbot/web/dev/data"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/strategy"
-	"net/http"
-	"os/exec"
-	"path/filepath"
-	"slices"
-	"strings"
 )
 
 type strategyTreeOut struct {

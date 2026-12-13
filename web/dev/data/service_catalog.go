@@ -3,6 +3,10 @@ package data
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
@@ -10,9 +14,6 @@ import (
 	"github.com/banbox/banbot/web/op"
 	wsymbols "github.com/banbox/banbot/web/workspace/symbols"
 	"github.com/banbox/banexg/errs"
-	"os"
-	"os/exec"
-	"strings"
 )
 
 func AvailableStrategies(ctx context.Context) ([]string, error) {

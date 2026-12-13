@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
+	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/sched"
 	"github.com/banbox/banexg/errs"
@@ -148,7 +149,7 @@ func validateShellRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 // SeriesPublisher is the dashboard server surface the shell drives: it pushes
 // one live row to the subscribers.
 type SeriesPublisher interface {
-	PublishSeries(msg *data.SeriesMsg)
+	PublishSeries(msg *dataspider.SeriesMsg)
 }
 
 // ShellLifecycle is what a dashboard server registers its stop and join
@@ -185,7 +186,7 @@ func (t *LiveShell) StartWebAPI(start WebAPIStarter) *errs.Error {
 // PublishSeries pushes one live row to dashboard subscribers. It is the
 // observer an execution-backed runtime connects to its feed; without a running
 // API server it does nothing.
-func (t *LiveShell) PublishSeries(msg *data.SeriesMsg) {
+func (t *LiveShell) PublishSeries(msg *dataspider.SeriesMsg) {
 	if t != nil && t.apiServer != nil && msg != nil {
 		t.apiServer.PublishSeries(msg)
 	}

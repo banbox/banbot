@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/data"
+	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/factor"
@@ -106,7 +106,7 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.BanExchange
 		if err != nil {
 			return binding, err
 		}
-		binding.Sources = []data.DataSource{source}
+		binding.Sources = []datasource.DataSource{source}
 	}
 	binding.Record = func(series *orm.DataSeries, received int64) (factor.VersionRecord, error) {
 		if series == nil || series.TimeMS < 0 || received < 0 {
@@ -143,7 +143,7 @@ func factorFundingCapability(exchange banexg.BanExchange) (banexg.FundingCashCap
 // minute covers every subscribed instrument.
 const factorFundingPollInterval = time.Minute
 
-func newFactorFundingSource(capability banexg.FundingCashCapability, c runner.Config) (*data.FuncDataSource, error) {
+func newFactorFundingSource(capability banexg.FundingCashCapability, c runner.Config) (*datasource.FuncDataSource, error) {
 	info := orm.NewSeriesInfo(c.FundingSource, "event", []orm.SeriesField{{Name: "settlement_id", Type: "string"}, {Name: "account_amount", Type: "string"}, {Name: "rate", Type: "string"}, {Name: "mark", Type: "string"}})
 	// fetchAll returns the account's settlements in [start, end) for every
 	// instrument; the venue reports them account-wide.
@@ -176,7 +176,7 @@ func newFactorFundingSource(capability banexg.FundingCashCapability, c runner.Co
 		}
 		return records(sub, rows), nil
 	}
-	return data.NewFuncDataSource(info, fetch, func(ctx context.Context, subs []*orm.Subscription, sink data.DataSink) error {
+	return datasource.NewFuncDataSource(info, fetch, func(ctx context.Context, subs []*orm.Subscription, sink datasource.DataSink) error {
 		cursor := time.Now().UnixMilli()
 		ticker := time.NewTicker(factorFundingPollInterval)
 		defer ticker.Stop()

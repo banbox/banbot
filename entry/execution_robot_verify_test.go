@@ -1,9 +1,10 @@
 package entry
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"

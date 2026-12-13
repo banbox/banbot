@@ -3,25 +3,29 @@ package goods
 import (
 	"errors"
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/go-viper/mapstructure/v2"
 )
 
-type IFilter interface {
+// Filter is one stage of the pair filter chain. Apply narrows (or reorders) the pairs of one market as of
+// timeMS; ctx carries the runtime-owned state it reads (symbols, history, exchange metadata). A filter that only
+// transforms the list ignores ctx, which FilterPairs always supplies.
+type Filter interface {
 	GetName() string
 	IsDisable() bool
-	Filter(pairs []string, timeMS int64) ([]string, *errs.Error)
+	Apply(ctx *FilterContext, pairs []string, timeMS int64) ([]string, *errs.Error)
 }
 
-// RuntimeDeps binds pair filters to one runtime's typed state. Filters use
+// FilterContext binds pair filters to one runtime's typed state. Filters use
 // these concrete fields directly; there is no package-level selection state.
-type RuntimeDeps struct {
+type FilterContext struct {
 	// Env is the runtime's shared handles; Env.Config.DataDir() is the data directory. Pair selection runs per
 	// market (Env.Markets): each market produces and filters its own instruments from its data venue, and the
 	// results are joined in label order.
@@ -50,14 +54,7 @@ type RuntimeDeps struct {
 
 // BarLoader hands the last num bars of timeframe tf that ended before endMS of every symbol to handle (symbols
 // without bars may be left out).
-type BarLoader func(deps *RuntimeDeps, symbols []string, tf string, num int, endMS int64, handle func(symbol string, bars []*banexg.Kline)) *errs.Error
-
-// RuntimeFilter is implemented by filters that need runtime-owned
-// configuration, symbols, history or exchange metadata. Filters that only
-// transform the pair list implement IFilter alone.
-type RuntimeFilter interface {
-	FilterRuntime(deps *RuntimeDeps, pairs []string, timeMS int64) ([]string, *errs.Error)
-}
+type BarLoader func(deps *FilterContext, symbols []string, tf string, num int, endMS int64, handle func(symbol string, bars []*banexg.Kline)) *errs.Error
 
 // ConfigValidator is implemented by filters that check their configuration: CreateFilter calls it after
 // decoding, so a bad pair filter is reported when the filters are built, not at the first refresh.
@@ -136,8 +133,7 @@ type VolatilityFilter struct {
 
 type BlockFilter struct {
 	BaseFilter
-	Pairs   []string `yaml:"pairs" mapstructure:"pairs,omitempty"`
-	pairMap map[string]bool
+	Pairs []string `yaml:"pairs" mapstructure:"pairs,omitempty"`
 }
 
 type AgeFilter struct {
@@ -160,7 +156,7 @@ type ShuffleFilter struct {
 }
 
 // FilterFactory is a function that creates a new filter instance
-type FilterFactory func(base BaseFilter) IFilter
+type FilterFactory func(base BaseFilter) Filter
 
 // filterFactories holds all registered filter factories
 var filterFactories = registry.New[string, FilterFactory]("goods.filter")
@@ -180,7 +176,7 @@ var filterFactories = registry.New[string, FilterFactory]("goods.filter")
 //	}
 //
 //	func init() {
-//	    goods.MustRegisterFilter("MyCustomFilter", func(base goods.BaseFilter) goods.IFilter {
+//	    goods.MustRegisterFilter("MyCustomFilter", func(base goods.BaseFilter) goods.Filter {
 //	        return &MyCustomFilter{BaseFilter: base}
 //	    })
 //	}
@@ -208,7 +204,7 @@ func UnregisterFilter(name string) { _ = filterFactories.Unregister(name) }
 func GetFilterFactory(name string) (FilterFactory, bool) { return filterFactories.Lookup(name) }
 
 // CreateFilter creates a filter instance from config using the registry
-func CreateFilter(cfg *config.CommonPairFilter, allowEmpty bool) (IFilter, *errs.Error) {
+func CreateFilter(cfg *config.CommonPairFilter, allowEmpty bool) (Filter, *errs.Error) {
 	if cfg == nil {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "filter config is required")
 	}
@@ -239,34 +235,47 @@ func CreateFilter(cfg *config.CommonPairFilter, allowEmpty bool) (IFilter, *errs
 // init registers all built-in filters
 func init() {
 	// Register all built-in filters
-	RegisterFilter("AgeFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("AgeFilter", func(base BaseFilter) Filter {
 		return &AgeFilter{BaseFilter: base}
 	})
-	RegisterFilter("VolumePairList", func(base BaseFilter) IFilter {
+	RegisterFilter("VolumePairList", func(base BaseFilter) Filter {
 		return &VolumePairFilter{BaseFilter: base}
 	})
-	RegisterFilter("PriceFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("PriceFilter", func(base BaseFilter) Filter {
 		return &PriceFilter{BaseFilter: base}
 	})
-	RegisterFilter("RateOfChangeFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("RateOfChangeFilter", func(base BaseFilter) Filter {
 		return &RateOfChangeFilter{BaseFilter: base}
 	})
-	RegisterFilter("VolatilityFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("VolatilityFilter", func(base BaseFilter) Filter {
 		return &VolatilityFilter{BaseFilter: base}
 	})
-	RegisterFilter("SpreadFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("SpreadFilter", func(base BaseFilter) Filter {
 		return &SpreadFilter{BaseFilter: base}
 	})
-	RegisterFilter("OffsetFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("OffsetFilter", func(base BaseFilter) Filter {
 		return &OffsetFilter{BaseFilter: base}
 	})
-	RegisterFilter("ShuffleFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("ShuffleFilter", func(base BaseFilter) Filter {
 		return &ShuffleFilter{BaseFilter: base}
 	})
-	RegisterFilter("CorrelationFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("CorrelationFilter", func(base BaseFilter) Filter {
 		return &CorrelationFilter{BaseFilter: base}
 	})
-	RegisterFilter("BlockFilter", func(base BaseFilter) IFilter {
+	RegisterFilter("BlockFilter", func(base BaseFilter) Filter {
 		return &BlockFilter{BaseFilter: base}
 	})
+}
+
+func (f *BaseFilter) IsDisable() bool {
+	return f.Disable
+}
+
+func (f *BaseFilter) GetName() string {
+	return f.Name
+}
+
+// errNoContext reports a filter applied without its FilterContext.
+func errNoContext(name string) *errs.Error {
+	return errs.NewMsg(core.ErrRunTime, "pair filter %s requires runtime dependencies", name)
 }

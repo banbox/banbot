@@ -1,10 +1,11 @@
 package dev
 
 import (
+	"time"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
-	"time"
 )
 
 func (s *DevServer) MCPRegistry() *mcp.Registry {

@@ -2,6 +2,12 @@ package research
 
 import (
 	"context"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
@@ -12,11 +18,6 @@ import (
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 	"github.com/gofiber/fiber/v2"
-	"maps"
-	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
 )
 
 type (

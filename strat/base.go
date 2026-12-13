@@ -3,10 +3,11 @@ package strat
 import (
 	"cmp"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"slices"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/stats"

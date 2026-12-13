@@ -2,12 +2,13 @@ package backtest
 
 import (
 	"context"
+	"slices"
+	"time"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/workspace/report"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
-	"slices"
-	"time"
 )
 
 func (s *Handlers) inspectBacktestCoverage(ctx context.Context, spec *config.Spec, inspection *common.BacktestInspection) {

@@ -1,10 +1,11 @@
 package strat
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"math"
 	"reflect"
 	"slices"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

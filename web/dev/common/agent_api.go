@@ -1,9 +1,10 @@
 package common
 
 import (
-	"github.com/gofiber/fiber/v2"
 	"net"
 	"strings"
+
+	"github.com/gofiber/fiber/v2"
 )
 
 func (s *Core) CheckAgentLocalRequest(c *fiber.Ctx) error {
