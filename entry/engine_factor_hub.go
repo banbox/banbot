@@ -25,7 +25,7 @@ import (
 
 // runFactorHubAccount runs one Hub-owned factor robot: assemble the launch, start it, run the engines.
 func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding, client *hub.HubClient, out io.Writer, startup live.ShellStartupFunc, sourceOptions datasource.SubscriptionPlanOptions) (result error) {
-	journal := openRobotLifecycle(snapshot, binding.Account)
+	journal := s.openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	c, err := factorLiveAccountConfig(configs)
 	if err != nil {

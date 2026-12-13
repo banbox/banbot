@@ -223,14 +223,18 @@
 | W10-FACCFG | FAC-4 收尾：runner `Config` 拆为按阶段的子结构（input/policy/account/output）；FAC-13：同义 finite/统计小函数合并到 `stats` | FAC-4/13(续) | 已合并 | refactor/w10-faccfg 99f54fcc；`runner.Config` = Mode + 嵌入 `InputConfig/DecisionConfig/AccountConfig/OutputConfig`（JSON/YAML 形状不变，squash 标签）；按子结构校验；同义 finite 合并为 `stats.IsFinite/AllFinite`（ormo 语义不同保留）；基准持平、allocs 不变 |
 | W10-BIZFIN | BIZ-12 `live` 包（外壳+cron+scriptsignal）并入 runtime/合适归属后删除；BIZ-6 `biz/orders`、`biz/trader`、`control` 剩余进程级互斥/池收进实例 | BIZ-6/12(续) | 进行中 | |
 | W10-ORMFIN | ORM-12 `*DBError` 错误码类型；orm 剩余 ctxbg（需改 strat/execution 调用方）透传 ctx；`syncMarketVenue`/`completeVenueMaster` 拆分；`awaitPeerInsert` 轮询回归测试 | ORM-10/12, XC-7(续) | 进行中 | |
-| W10-ENTFIN | ENT-8 子进程路径也改为显式参数传递（去掉 `BANBOT_LIFECYCLE`/工作台 spec 环境变量通道）；ENT-10 `llm` 根包并入 `web/agent/model` | ENT-8/10(续) | 进行中 | |
-| W10-CLONES | XC-12 克隆族逐对核对：用 dupl/AST 指纹扫描全仓，合并语义一致的重复实现，语义不同的注明原因；新增克隆检测守卫（阈值只许收紧） | XC-12(续) | 进行中 | |
+| W10-ENTFIN | ENT-8 子进程路径也改为显式参数传递（去掉 `BANBOT_LIFECYCLE`/工作台 spec 环境变量通道）；ENT-10 `llm` 根包并入 `web/agent/model` | ENT-8/10(续) | 已合并 | refactor/w10-entfin 3f8c1b57；子进程改用显式参数（`--workbench-spec @file`、隐藏 `--no-lifecycle`），删除 `entry/process_env.go` 与环境变量通道（argv 往返测试）；`llm` → `web/agent/model`，无 shim；bandoc ai 页同步 |
+| W10-CLONES | XC-12 克隆族逐对核对：用 dupl/AST 指纹扫描全仓，合并语义一致的重复实现，语义不同的注明原因；新增克隆检测守卫（阈值只许收紧） | XC-12(续) | 已合并 | refactor/w10-clones 834372d3；AST 指纹克隆扫描 + `TestCloneFamilies`（白名单只许减少）；21 族中合并 8 族（data/source 轮询、statarb 注水/校验、DeepCopy、live 版本记录、限价穿越价），热路径 limitCrossPrice 内联零分配；余 13 族在 orm/execution/store，orm 部分转交 W10-ORMFIN |
 | W10-FAKES | XC-11：只为取数/存元数据而依赖真实 PG/QuestDB 的单元测试改用消费方小接口的内存假实现，真库测试只保留后端契约/WAL/端到端；统计迁移前后无库可跑的测试数 | XC-11(续) | 进行中 | |
+| W10-DOCAUDIT | doc/project 与 bandoc 逐章对照当前代码（包路径、类型名、命令/配置键、守卫列表）；bandoc 站点构建与死链检查 | 文档 | 进行中 | |
+| W10-STORECLONE | execution/store 剩余两族克隆（期权到期 / 终结结算对）合并或注明原因；FND-13 收尾：`runtime/lifecycle.go` 的 `OnCloseWait` 汇合列表并入 `internal/shutdown.Stack` | XC-12, FND-13(续) | 进行中 | |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 已合并 | refactor/w10-cli 1c385c17；98 条命令表面由 golden 测试锁定由 golden 测试锁定；顺带修复 kline 工具忽略 --pairs/--timeframes/--tables 的旧缺陷 |
 | W10-BARPOLICY | Trader 回测/实盘分叉改为注入 `BarPolicy`（BeforeBar/Delay/Parallelism/Logging），串行/并行共用同一 runAccount 流水线 | BIZ-8 | 已合并 | refactor/w10-barpolicy 4fa1ed40；`BarPolicy`（backtest/live/plain）构造时选定一次，串行/并行共用 `runAccount` 流水线、仅调度器不同（`fanOut` 按最小 key 报错，确定性）；删除 backtestMode/liveMode/parallelOnBar 等分叉；allocs 持平或更少 |
 | W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；合并后 A/B 发现 `Book.Trade` 拆分使每笔成交逃逸到堆（BookTrade 0→3 allocs、+177%），已恢复为单函数并在复杂度白名单注明原因（其余拆分保留） |
 | W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 已合并 | refactor/w7-stratengine 4d9a5334；`State`/注册表/派发表/轮换/批量池/系列端口迁 `strat/engine`（strat 不得 import engine），`strat.Host` 接口；StratJob 导出方法 54→45（未到 25–30，见 W9-SDKFACET） |
 
+
+> 全量快照验证：bridge 9c6a57e8（含 W9-ORMKIT、W10-FACCFG/LIFECYCLE/ORDERSTATE 等）冻结 worktree 真库全量 153 包全部通过，无 FAIL。
 
 ## 运维记录
 

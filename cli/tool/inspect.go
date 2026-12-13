@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/llm"
 	"github.com/banbox/banbot/rpc"
+	agentmodel "github.com/banbox/banbot/web/agent/model"
 	"github.com/banbox/banbot/web/inspect"
 	"github.com/cloudwego/eino/schema"
 	"github.com/spf13/cobra"
@@ -176,7 +176,7 @@ func inspectSummarizer(cfg *config.Config, name string) (func(context.Context, [
 		return nil, errors.New("inspector summary requires agent_share_trading_data on the selected model")
 	}
 	selected.APIKey = config.SubstituteEnvVars(selected.APIKey)
-	model, err := llm.NewToolCallingChatModel(selected)
+	model, err := agentmodel.NewToolCallingChatModel(selected)
 	if err != nil {
 		return nil, errors.New("cannot initialize inspector summary model")
 	}

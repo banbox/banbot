@@ -146,13 +146,13 @@ func decodeHubAccountConfig(request hub.HubAccountRegistration) (HubAccountConfi
 }
 
 // newHubAccountFactory creates no private clients until the first registration.
-func newHubAccountFactory(root, leaseDir string, netDisabled bool) hub.HubAccountFactory {
-	return newHubAccountFactoryWith(root, leaseDir, netDisabled, nil)
+func newHubAccountFactory(root, leaseDir string, netDisabled, noLifecycle bool) hub.HubAccountFactory {
+	return newHubAccountFactoryWith(root, leaseDir, netDisabled, noLifecycle, nil)
 }
 
 // newHubAccountFactoryWith is newHubAccountFactory with the venue constructor replaced (nil = the banexg
 // registry): how tests put fake brokers behind a Hub.
-func newHubAccountFactoryWith(root, leaseDir string, netDisabled bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) hub.HubAccountFactory {
+func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) hub.HubAccountFactory {
 	return func(ctx context.Context, request hub.HubAccountRegistration) (binding hub.HubAccountBinding, result error) {
 		c, err := planHubAccount(ctx, root, leaseDir, newVenue != nil, request)
 		if err != nil {
@@ -162,7 +162,7 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled bool, newVenue 
 		if err != nil {
 			return binding, err
 		}
-		s := &hubSession{markets: markets, result: &result}
+		s := &hubSession{markets: markets, result: &result, noLifecycle: noLifecycle}
 		defer func() {
 			if result != nil {
 				result = errors.Join(result, s.shutdown())
@@ -235,15 +235,16 @@ func openHubVenue(request hub.HubAccountRegistration, c HubAccountConfig, netDis
 
 // hubSession owns the resources whose close order Shutdown fixes.
 type hubSession struct {
-	markets    *exgmarket.Markets
-	registry   account.AccountRegistry
-	account    *account.SharedAccount
-	market     *venue.AccountMarketStream
-	once       sync.Once
-	closeErr   error
-	journal    *lifecycle.Journal
-	stopLedger func()
-	result     *error
+	markets     *exgmarket.Markets
+	registry    account.AccountRegistry
+	account     *account.SharedAccount
+	market      *venue.AccountMarketStream
+	once        sync.Once
+	closeErr    error
+	journal     *lifecycle.Journal
+	noLifecycle bool
+	stopLedger  func()
+	result      *error
 }
 
 func (s *hubSession) shutdown() error {
@@ -351,7 +352,7 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 	if err != nil {
 		return nil, err
 	}
-	if !robotLifecycleOff() {
+	if !s.noLifecycle {
 		s.journal = lifecycle.Open(filepath.Join(directory, "lifecycle.json"))
 		s.journal.Record("startup", "started")
 	}

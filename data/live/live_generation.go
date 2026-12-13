@@ -3,8 +3,8 @@ package live
 import (
 	"context"
 	"fmt"
-	"reflect"
 
+	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/source"
@@ -237,7 +237,7 @@ func cloneStartupSeries(rows []*orm.DataSeries) []*orm.DataSeries {
 	for i, row := range rows {
 		if row != nil {
 			copyRow := *row
-			copyRow.Values = cloneStartupValue(reflect.ValueOf(row.Values)).Interface().(map[string]any)
+			copyRow.Values = colls.DeepCopy(row.Values).(map[string]any)
 			if row.Adj != nil {
 				copyAdj := *row.Adj
 				copyRow.Adj = &copyAdj

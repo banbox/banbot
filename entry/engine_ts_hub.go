@@ -58,7 +58,7 @@ func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
 
 // runTimeSeriesHubAccount runs one Hub-owned time-series robot: assemble the launch, start it, run the loop.
 func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, client *hub.HubClient, startup live.ShellStartupFunc) (result error) {
-	journal := openRobotLifecycle(snapshot, binding.Account)
+	journal := s.openRobotLifecycle(snapshot, binding.Account)
 	defer finishRobotLifecycle(journal, &result)
 	robot, err := s.timeSeriesHubRobot(ctx, snapshot, c, &binding, client, journal, startup)
 	if err != nil {

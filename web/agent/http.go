@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banbot/llm"
+	agentmodel "github.com/banbox/banbot/web/agent/model"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/gofiber/fiber/v2"
 )
@@ -31,8 +31,8 @@ type Server struct {
 
 // NewServer binds one agent to the owning Web server and config snapshot.
 func NewServer(parent context.Context, cfg interface {
-	llm.ModelConfigProvider
-	llm.ModelNamesProvider
+	agentmodel.ModelConfigProvider
+	agentmodel.ModelNamesProvider
 }) *Server {
 	s := &Server{parent: parent, timeout: 90 * time.Second, steps: 8, slots: make(chan struct{}, 4)}
 	for _, name := range cfg.GetLLMModelNames() {
@@ -47,7 +47,7 @@ func NewServer(parent context.Context, cfg interface {
 			s.timeout = time.Duration(item.Timeout) * time.Second
 		}
 		s.factory = sync.OnceValues(func() (model.ToolCallingChatModel, error) {
-			return llm.NewToolCallingChatModel(item)
+			return agentmodel.NewToolCallingChatModel(item)
 		})
 		s.probeFactory = s.factory
 		if len(item.Payload) > 0 {
@@ -55,7 +55,7 @@ func NewServer(parent context.Context, cfg interface {
 			probeConfig := *item
 			probeConfig.Payload = nil
 			s.probeFactory = sync.OnceValues(func() (model.ToolCallingChatModel, error) {
-				return llm.NewToolCallingChatModel(&probeConfig)
+				return agentmodel.NewToolCallingChatModel(&probeConfig)
 			})
 		}
 		s.shareTradingData = item.AgentShareTradingData

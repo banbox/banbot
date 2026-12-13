@@ -12,8 +12,8 @@ import (
 	"github.com/banbox/banbot/internal/lifecycle"
 )
 
-func openRobotLifecycle(snapshot *config.Spec, account ledger.AccountKey) *lifecycle.Journal {
-	if snapshot == nil || snapshot.View() == nil || snapshot.DataDir() == "" || robotLifecycleOff() {
+func (s *explicitEntrySession) openRobotLifecycle(snapshot *config.Spec, account ledger.AccountKey) *lifecycle.Journal {
+	if snapshot == nil || snapshot.View() == nil || snapshot.DataDir() == "" || s.noLifecycle {
 		return nil
 	}
 	cfg := snapshot.View()
