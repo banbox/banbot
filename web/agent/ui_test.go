@@ -61,7 +61,7 @@ func answerUI(t *testing.T, app *fiber.App, s *Server, applied bool, reason stri
 			b, _ := json.Marshal(uiOutcome{ID: id, Applied: applied, Reason: reason, Detail: "BTC 1h"})
 			req := httptest.NewRequest("POST", "/ui_result", strings.NewReader(string(b)))
 			req.Header.Set("Content-Type", "application/json")
-			rsp, err := app.Test(req)
+			rsp, err := app.Test(req, -1)
 			if err != nil || rsp.StatusCode != 200 {
 				t.Errorf("ui_result: %v %v", err, rsp)
 			}

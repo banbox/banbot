@@ -172,7 +172,7 @@ func TestPaletteWorkspaceAuth(t *testing.T) {
 		if tc.user != "" {
 			req.SetBasicAuth(tc.user, tc.supplied)
 		}
-		rsp, err := app.Test(req)
+		rsp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

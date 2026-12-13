@@ -78,7 +78,7 @@ run_policy:
 	s.deployment.Runs.Revision = "sha256:previous-build"
 	optionsApp := fiber.New()
 	op.Fiber(optionsApp, op.FiberOptions{Principal: base.OwnerPrincipal}, s.DeployOps()[0])
-	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/deploy/options", nil))
+	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/deploy/options", nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

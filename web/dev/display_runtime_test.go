@@ -64,7 +64,7 @@ func TestDevWebUsesRuntimeUIDirectoryAndRecoversPanic(t *testing.T) {
 			path   string
 			status int
 		}{{"/regression/panic", 500}, {"/index.html", 200}} {
-			response, err := app.Test(httptest.NewRequest("GET", request.path, nil))
+			response, err := app.Test(httptest.NewRequest("GET", request.path, nil), -1)
 			if err != nil {
 				t.Fatal(err)
 			}

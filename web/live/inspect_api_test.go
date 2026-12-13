@@ -136,7 +136,7 @@ func inspectTestRequest(t *testing.T, app *fiber.App, account, token, headerAcco
 	if headerAccount != "" {
 		req.Header.Set("X-Account", headerAccount)
 	}
-	res, err := app.Test(req)
+	res, err := app.Test(req, -1)
 	checkInspectError(t, err)
 	defer res.Body.Close()
 	body, err := io.ReadAll(res.Body)

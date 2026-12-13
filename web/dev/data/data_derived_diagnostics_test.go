@@ -52,7 +52,7 @@ func derivedDiagnosticFixture(t *testing.T) (*Handlers, *fiber.App, *orm.Instrum
 
 func requestDerivedDiagnostic(t *testing.T, app *fiber.App, query string, status int) *http.Response {
 	t.Helper()
-	res, err := app.Test(httptest.NewRequest(http.MethodGet, derivedDiagnosticPath+"?"+query, nil))
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, derivedDiagnosticPath+"?"+query, nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestDerivedDiagnosticsRejectsUnsafeInputs(t *testing.T) {
 		t.Run(name, func(t *testing.T) { requestDerivedDiagnostic(t, app, query, http.StatusBadRequest) })
 	}
 	requestDerivedDiagnostic(t, app, "expression="+strings.Repeat("x", wdata.MaxDerivedQuery), http.StatusRequestURITooLong)
-	res, err := app.Test(httptest.NewRequest(http.MethodGet, derivedDiagnosticPath, strings.NewReader(`{"config_path":"config.yml"}`)))
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, derivedDiagnosticPath, strings.NewReader(`{"config_path":"config.yml"}`)), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

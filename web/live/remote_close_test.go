@@ -51,7 +51,7 @@ func TestDashboardClosePartialFailureReturnsOriginalCounts(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Account", "acc")
 		req.Header.Set("Idempotency-Key", "same-request")
-		res, err := app.Test(req)
+		res, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

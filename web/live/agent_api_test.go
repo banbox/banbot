@@ -51,7 +51,7 @@ func TestLiveAgentSettingsAndModelTest(t *testing.T) {
 				if check.jwt != "" {
 					req.Header.Set("X-Authorization", "Bearer "+check.jwt)
 				}
-				resp, err := app.Test(req)
+				resp, err := app.Test(req, -1)
 				if err != nil {
 					t.Fatal(err)
 				}

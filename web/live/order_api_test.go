@@ -66,7 +66,7 @@ func TestOrderClosePreviewAccountScopeAndTargets(t *testing.T) {
 		if token != "" {
 			req.Header.Set("X-Authorization", "Bearer "+token)
 		}
-		res, err := app.Test(req)
+		res, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

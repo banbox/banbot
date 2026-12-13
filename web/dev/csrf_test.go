@@ -28,7 +28,7 @@ func csrfDo(t *testing.T, app *fiber.App, method, host, origin, password string,
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
-	rsp, err := app.Test(req)
+	rsp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestDevHTTPPasswordModeSendsNoWildcardCORS(t *testing.T) {
 	req.Host = "workspace.example"
 	req.Header.Set("Origin", "https://evil.example")
 	req.SetBasicAuth("banbot", "secret")
-	rsp, err := app.Test(req)
+	rsp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

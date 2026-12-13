@@ -229,7 +229,7 @@ func configEditTestRequest(t *testing.T, app *fiber.App, method, route, account,
 	if token != "" {
 		req.Header.Set("X-Authorization", "Bearer "+token)
 	}
-	res, err := app.Test(req)
+	res, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

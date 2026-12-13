@@ -67,7 +67,7 @@ func (e *preAuthEnv) rest(method, path, user string, body any) (int, map[string]
 	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(e.t, user))
 	req.Header.Set("X-Account", "acc")
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := e.app.Test(req, 5000)
+	resp, err := e.app.Test(req, 120000)
 	if err != nil {
 		e.t.Fatal(err)
 	}

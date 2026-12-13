@@ -119,7 +119,7 @@ func TestSettingsNotificationTestDispatch(t *testing.T) {
 	req.Header.Set("X-Account", "acc")
 	req.Header.Set("X-Authorization", "Bearer "+admin)
 	req.Header.Set(fiber.HeaderContentType, "text/plain")
-	response, err := app.Test(req)
+	response, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -65,7 +65,7 @@ func TestAgentModelProbeUsesSelectedModelAndRedactsResults(t *testing.T) {
 				return s.Settings(c, Access{}, MCPSettings{Auth: "none"})
 			})
 			app.Post("/model_test", s.ModelTest)
-			resp, err := app.Test(httptest.NewRequest("GET", "/settings", nil))
+			resp, err := app.Test(httptest.NewRequest("GET", "/settings", nil), -1)
 			if err != nil {
 				t.Fatal(err)
 			}

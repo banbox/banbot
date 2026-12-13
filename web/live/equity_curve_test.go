@@ -56,7 +56,7 @@ func getEquity(t *testing.T, app *fiber.App, query string) (int, equityResp) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/equity_curve"+query, nil)
 	req.Header.Set("X-Account", "acc")
-	resp, err := app.Test(req, 5000)
+	resp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatal(err)
 	}

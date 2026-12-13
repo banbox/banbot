@@ -41,7 +41,7 @@ func TestDevSetupModeMatchesWebSocketRegistration(t *testing.T) {
 		server.RegAPI(app.Group("/api/dev"))
 		req := httptest.NewRequest(http.MethodGet, "/api/dev/setup/mode", nil)
 		req.Host = "localhost"
-		res, err := app.Test(req)
+		res, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestDevHTTPPasswordlessAuthority(t *testing.T) {
 		if tc.password != "" {
 			req.SetBasicAuth("banbot", tc.password)
 		}
-		rsp, err := app.Test(req)
+		rsp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +150,7 @@ func TestWP12WebBasicAuth(t *testing.T) {
 		if tc.user != "" {
 			req.SetBasicAuth(tc.user, tc.password)
 		}
-		rsp, err := app.Test(req)
+		rsp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

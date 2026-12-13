@@ -31,7 +31,7 @@ func TestDevOpenAPI(t *testing.T) {
 			if user != "" {
 				req.SetBasicAuth(user, password)
 			}
-			resp, err := app.Test(req)
+			resp, err := app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}

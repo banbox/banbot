@@ -748,14 +748,18 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 	onTrade := makeOnTrade(provider)
 	onDepth := makeOnDepth(provider)
 
+	// The writer rotates the subscription until the reader is done, and the reader runs until it has observed the
+	// subscription at least once: the outcome no longer depends on how the two goroutines get scheduled.
 	const iterations = 1000
 	start := make(chan struct{})
+	readerDone := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
+		defer close(readerDone)
 		<-start
-		for range iterations {
+		for i := 0; i < iterations || callbacks.Load() == 0; i++ {
 			onTrade(testBTC(), []*banexg.Trade{{Symbol: "BTC/USDT"}})
 			onDepth(testBTC(), &banexg.OrderBook{Symbol: "BTC/USDT"})
 		}
@@ -763,7 +767,12 @@ func TestWsCallbacksConcurrentWithSubscriptionRotation(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		for i := 0; i < iterations; i++ {
+		for i := 0; ; i++ {
+			select {
+			case <-readerDone:
+				return
+			default:
+			}
 			if i%2 == 0 {
 				setJobs(1)
 			} else {

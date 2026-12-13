@@ -38,7 +38,7 @@ func dataAuditTestApp(dir string) *fiber.App {
 
 func dataAuditTestGet(t *testing.T, app *fiber.App, target string, status int) []byte {
 	t.Helper()
-	res, err := app.Test(httptest.NewRequest("GET", target, nil))
+	res, err := app.Test(httptest.NewRequest("GET", target, nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

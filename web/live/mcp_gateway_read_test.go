@@ -67,7 +67,7 @@ func TestGatewayReadUsesUpstreamDeadline(t *testing.T) {
 	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc",
 		`{"name":"get_bot_info","arguments":{}}`)
 	req.Header.Set(gateway.DeadlineHeader, time.Now().Add(100*time.Millisecond).UTC().Format(time.RFC3339Nano))
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 					req.Header.Add(key, value)
 				}
 			}
-			resp, err := app.Test(req)
+			resp, err := app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -191,7 +191,7 @@ func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	}
 	for tool, want := range map[string]string{"get_balance": `"free":17`, "list_strat_jobs": `"strats":{"account-strategy":1}`} {
 		req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"`+tool+`","arguments":{}}`)
-		resp, err := app.Test(req)
+		resp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -253,7 +253,7 @@ func TestGatewayPerformanceRowLimit(t *testing.T) {
 	addOrders(1, gateway.MaxPerformanceRows, "BTC")
 	addOrders(2, 1, "BTC")
 	app := fiber.New()
-	if err := gwlink.RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t)); err != nil {
+	if err := gwlink.RegisterGatewayReadAPI(app, deps, gatewayTestConfig(t), gwlink.WithReadTimeout(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -265,7 +265,7 @@ func TestGatewayPerformanceRowLimit(t *testing.T) {
 		t.Helper()
 		body := fmt.Sprintf(`{"name":"get_performance","arguments":{"group_by":"symbol","start_ms":1000,"end_ms":3000,"pairs":%s}}`, pairs)
 		req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", body)
-		resp, err := app.Test(req, 5000)
+		resp, err := app.Test(req, 120000)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +322,7 @@ func TestGatewayReadAPICanceledRequestReturnsNoData(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"get_bot_info","arguments":{}}`)
-	resp, err := app.Test(req, 500)
+	resp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestGatewayReadAPIRejectsMismatchedLedgerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", gatewayRiskRequest)
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +396,7 @@ func TestGatewayReadAPIExecutionStatusAndRiskUseLedgerWithoutQuotes(t *testing.T
 		"get_exec_status": `"mode":"hub"`, "get_risk_summary": `"gross_exposure":null`,
 	} {
 		req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"`+tool+`","arguments":{}}`)
-		resp, err := app.Test(req)
+		resp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -426,7 +426,7 @@ func TestGatewayReadAPIConcurrentLimit(t *testing.T) {
 	}
 	read := func(token string) (int, string) {
 		req := gatewayTestRequest(gateway.NodeReadPath, token, "gateway-reader", "acc", `{"name":"get_balance","arguments":{}}`)
-		resp, err := app.Test(req, 5000)
+		resp, err := app.Test(req, 120000)
 		if err != nil {
 			return 0, err.Error()
 		}

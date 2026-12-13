@@ -66,7 +66,7 @@ func optimizeTestRequest(t *testing.T, app *fiber.App, method, path string, data
 	}
 	req := httptest.NewRequest(method, "/api/dev/"+path, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
-	res, err := app.Test(req)
+	res, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestOptimizeInvalidYAMLReportsConfigErrorWithoutStack(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/dev/run_optimize",
 		strings.NewReader(`{"configs":{"@config.yml":"bt_no_kline_download: false\n"}}`))
 	req.Header.Set("Content-Type", "application/json")
-	res, err := app.Test(req)
+	res, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

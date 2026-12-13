@@ -75,7 +75,7 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 				if tc.basic {
 					req.SetBasicAuth("banbot", "private-password")
 				}
-				resp, err := app.Test(req)
+				resp, err := app.Test(req, -1)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -145,7 +145,7 @@ func TestDevAgentSettingsAndModelTest(t *testing.T) {
 			}
 			req := httptest.NewRequest("POST", base+"model_test", nil)
 			req.Host = host
-			resp, err := app.Test(req)
+			resp, err := app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}

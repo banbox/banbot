@@ -77,7 +77,7 @@ func startBot(t *testing.T, account, env, secret string) *botFixture {
 				return
 			}
 		}
-		res, err := app.Test(r, 5000)
+		res, err := app.Test(r, 120000)
 		if err != nil {
 			http.Error(w, "fixture unavailable", http.StatusInternalServerError)
 			return

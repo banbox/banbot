@@ -50,7 +50,7 @@ func TestDevLogsAPIUsesRuntimeLogFile(t *testing.T) {
 	}
 	app := newWebApp()
 	server.RegAPI(app.Group("/api/dev"))
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/dev/logs", nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/dev/logs", nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

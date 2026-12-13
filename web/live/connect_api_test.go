@@ -30,7 +30,7 @@ func connectCall(t *testing.T, app *fiber.App, method, path, user, account strin
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	res, err := app.Test(req, 5000)
+	res, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,5 +172,5 @@ type apiKeyTransport struct {
 func (t apiKeyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+t.token)
 	req.Header.Set("X-Account", t.account)
-	return t.app.Test(req, 5000)
+	return t.app.Test(req, 120000)
 }

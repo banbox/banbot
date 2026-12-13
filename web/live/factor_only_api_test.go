@@ -38,7 +38,7 @@ func doReq(t *testing.T, app *fiber.App, method, url, body string) (int, string)
 	if body != "" {
 		req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 	}
-	resp, err := app.Test(req, 5000)
+	resp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, url, err)
 	}

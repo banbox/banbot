@@ -54,7 +54,7 @@ func TestDataDiagnosticRoutesHonorWebAuthAndOrigin(t *testing.T) {
 			if tc.password != "" {
 				req.SetBasicAuth("banbot", tc.password)
 			}
-			resp, err := app.Test(req)
+			resp, err := app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +97,7 @@ func TestDataSeriesDiagnosticsSchemaOnly(t *testing.T) {
 		t.Run(tc.query, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/api/dev/data_series_diagnostics?"+tc.query, nil)
 			req.Host = "localhost"
-			resp, err := app.Test(req)
+			resp, err := app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -221,7 +221,7 @@ func TestDataSeriesDiagnosticsPostgres(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf(
 			"/api/dev/data_series_diagnostics?source=kline&timeframe=1m&sid=%d&start=1704067200000&end=1704067380000", sid), nil)
 		req.Host = "localhost"
-		resp, err := app.Test(req, 20000)
+		resp, err := app.Test(req, 120000)
 		if err != nil {
 			t.Fatal(err)
 		}

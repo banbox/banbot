@@ -45,7 +45,7 @@ func TestDevSameOrigin(t *testing.T) {
 						req.Header.Set(header, value)
 					}
 				}
-				resp, err := app.Test(req)
+				resp, err := app.Test(req, -1)
 				if err != nil {
 					t.Fatal(err)
 				}

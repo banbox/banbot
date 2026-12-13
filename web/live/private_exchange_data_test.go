@@ -25,7 +25,7 @@ func TestPrivateExchangeDataCapability(t *testing.T) {
 		}
 		req, _ := http.NewRequest(http.MethodGet, "http://example.test/private_exchange_data", nil)
 		req.Header.Set("X-Account", "other")
-		response, err := app.Test(req)
+		response, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

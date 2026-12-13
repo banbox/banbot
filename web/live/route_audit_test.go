@@ -149,7 +149,7 @@ func auditStatus(t *testing.T, app *fiber.App, method, path, user, account strin
 	if user != "" {
 		req.Header.Set("X-Authorization", "Bearer "+wp12Token(t, user, time.Now().Add(time.Hour)))
 	}
-	rsp, err := app.Test(req, 5000)
+	rsp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}

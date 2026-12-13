@@ -18,9 +18,9 @@ package entry
 //
 // A backend whose URL is unset is skipped; the cross-backend identity check runs when both are set (inside the
 // same test function: e2eRun executes the scenario once per backend and compares the normalized results).
-// Nothing is wiped: every run seeds instruments whose symbols carry the run tag (e2eEnv.Tag), so repeated and
-// concurrent runs on the shared servers do not collide. The data dir is shared with the orm real-DB tests
-// ($TMPDIR/banbot-realdb): the QuestDB sid coordination files derive from it.
+// Nothing is wiped. Repeated and concurrent runs on the shared servers are isolated by e2eIsolate: a private
+// database per run on TimescaleDB, the integration lock on QuestDB (see there). The QuestDB data dir is shared with
+// the orm real-DB tests ($TMPDIR/banbot-realdb): the sid coordination files derive from it.
 //
 // Usage of the harness (a scenario is a function from *e2eEnv to the config text and the checks):
 //
@@ -49,6 +49,7 @@ import (
 	"fmt"
 	_ "github.com/banbox/banbot/strat/examples" // built-in strategies the e2e scenarios run
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,6 +66,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/exg/calendarsync"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/internal/testenv"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/calendarstore"
@@ -75,6 +77,7 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	"github.com/jackc/pgx/v5"
 	"gopkg.in/yaml.v3"
 )
 
@@ -118,6 +121,55 @@ func e2eDataDir(t *testing.T) string {
 		dir = resolved
 	}
 	return dir
+}
+
+// e2eIsolate gives one test run its own corner of the backend so that concurrent `go test` processes on one
+// server cannot interfere (a purge of "every pair of the market", the per-sid insert-job marker that makes a second
+// writer of the same sid/timeframe store nothing, instruments seeded under fixed symbols):
+//
+//   - TimescaleDB: a private database (CREATE DATABASE banbot_e2e_<tag>) and a private data dir, both removed when
+//     the test ends. The database is only dropped by the test that created it.
+//   - QuestDB has no databases or schemas: the test takes the integration lock (testenv.LockRealDB, the one the orm
+//     test binaries hold) until it ends, so no other test process writes the same tables meanwhile. The data dir
+//     stays shared: the QuestDB sid coordination files derive from it.
+//
+// It returns the backend to use (the URL of the private database) and the data dir.
+func e2eIsolate(t *testing.T, b e2eBackend, tag string) (e2eBackend, string) {
+	t.Helper()
+	shared := e2eDataDir(t)
+	if b.DBType != "timescale" {
+		unlock := testenv.LockRealDB()
+		t.Cleanup(unlock)
+		return b, shared
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, b.URL)
+	if err != nil {
+		t.Fatalf("connect %s: %v", e2eEnvPG, err)
+	}
+	name := "banbot_e2e_" + strings.ToLower(tag)
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+		_ = admin.Close(ctx)
+		t.Fatalf("create private database: %v", err)
+	}
+	u, err := url.Parse(b.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	dir := filepath.Join(shared, "run-"+name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // runs after the storage and pool of the test are closed
+		_ = os.RemoveAll(dir)
+		if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Logf("drop private database %s: %v", name, err)
+		}
+		_ = admin.Close(ctx)
+	})
+	b.URL = u.String()
+	return b, dir
 }
 
 // e2eEnv is the seeding side of one scenario run on one backend.
@@ -476,7 +528,7 @@ func e2eRunOne(t *testing.T, name, tag string, b e2eBackend, scenario func(env *
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
-	dir := e2eDataDir(t)
+	b, dir := e2eIsolate(t, b, tag)
 	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, MaxPoolSize: 30}
 	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dir)
 	if err != nil {
