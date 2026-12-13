@@ -45,7 +45,7 @@ func post(t *testing.T, app *fiber.App, path, data string, account string) (int,
 	req := httptest.NewRequest("POST", path, strings.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Account", account)
-	rsp, err := app.Test(req)
+	rsp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

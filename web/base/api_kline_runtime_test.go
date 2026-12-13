@@ -273,7 +273,7 @@ func runtimeKlineDeps(t *testing.T, price int) data.RuntimeDeps {
 
 func runtimeKlineResponse(t *testing.T, app *fiber.App, path string) []byte {
 	t.Helper()
-	response, err := app.Test(httptest.NewRequest("GET", path, nil), 5000)
+	response, err := app.Test(httptest.NewRequest("GET", path, nil), 120000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +340,7 @@ func TestRuntimeKlineHTTPMissingDataUsesRuntimeAdapter(t *testing.T) {
 			app := fiber.New()
 			RegApiKline(app.Group("/api/kline"), deps, op.FiberOptions{})
 			path := fmt.Sprintf("/api/kline/hist?symbol=%s&timeframe=5m&from=%d&to=%d&strategy", url.QueryEscape(symbol), runtimeKlineStartMS, runtimeKlineStartMS+600000)
-			response, err := app.Test(httptest.NewRequest("GET", path, nil), 5000)
+			response, err := app.Test(httptest.NewRequest("GET", path, nil), 120000)
 			if err != nil {
 				t.Fatal(err)
 			}

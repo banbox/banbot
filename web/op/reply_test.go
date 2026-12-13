@@ -41,7 +41,7 @@ func TestReplyRoutesAreCheckedByTheAdapter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			app := fiber.New()
 			Fiber(app, FiberOptions{Principal: func(*fiber.Ctx) (Principal, error) { return Principal{Level: Read}, nil }}, replyOp(tc.level))
-			rsp, err := app.Test(httptest.NewRequest(http.MethodGet, tc.url, nil))
+			rsp, err := app.Test(httptest.NewRequest(http.MethodGet, tc.url, nil), -1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -76,7 +76,7 @@ func TestFiberRefusesWriteOperationWithoutPrincipal(t *testing.T) {
 func TestFiberServesReadOperationWithoutPrincipal(t *testing.T) {
 	app := fiber.New()
 	Fiber(app, FiberOptions{}, replyOp(Read))
-	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, "/file?name=a.txt", nil))
+	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, "/file?name=a.txt", nil), -1)
 	if err != nil || rsp.StatusCode != http.StatusOK {
 		t.Fatalf("status %v err %v", rsp, err)
 	}

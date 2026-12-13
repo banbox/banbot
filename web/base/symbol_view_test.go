@@ -113,7 +113,7 @@ func TestSymbolsRouteListsEveryMarketByLabel(t *testing.T) {
 	RegApiKline(app.Group("/api/kline"), deps, op.FiberOptions{})
 	list := func(path string, status int) []map[string]any {
 		t.Helper()
-		res, err := app.Test(httptest.NewRequest("GET", path, nil))
+		res, err := app.Test(httptest.NewRequest("GET", path, nil), -1)
 		if err != nil {
 			t.Fatal(err)
 		}

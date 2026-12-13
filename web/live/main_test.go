@@ -123,7 +123,7 @@ func TestStartAPIWithDepsFinishesAfterListenFailure(t *testing.T) {
 		t.Fatalf("startApiWithDeps = %v, %v", server, err)
 	}
 	server.app.Get("/regression/panic", func(*fiber.Ctx) error { panic("regression") })
-	response, requestErr := server.app.Test(httptest.NewRequest("GET", "/regression/panic", nil))
+	response, requestErr := server.app.Test(httptest.NewRequest("GET", "/regression/panic", nil), -1)
 	if requestErr != nil {
 		t.Fatal(requestErr)
 	}

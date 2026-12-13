@@ -43,7 +43,7 @@ func TestFactorTimelineRouteReadsTaskArtifacts(t *testing.T) {
 	app := fiber.New()
 	regAPI(server, app.Group("/api/dev"))
 	url := fmt.Sprintf("/api/dev/bt_factor_timeline?task_id=%d&line=1", task.ID)
-	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil))
+	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

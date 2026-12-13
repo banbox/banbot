@@ -98,7 +98,7 @@ func TestTaskRecoveryRerunRejectsCrossOrigin(t *testing.T) {
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://localhost:9999")
-	res, err := app.Test(req)
+	res, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

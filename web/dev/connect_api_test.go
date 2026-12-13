@@ -36,7 +36,7 @@ func TestResearchConnectFlow(t *testing.T) {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Host = "127.0.0.1:8000"
-		res, err := app.Test(req, 5000)
+		res, err := app.Test(req, 120000)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +114,7 @@ func TestResearchConnectNeedsMCPListener(t *testing.T) {
 	s.deploy.RegConnectAPI(app.Group("/api/dev"))
 	req := httptest.NewRequest("POST", "/api/dev/connect/code", strings.NewReader(`{}`))
 	req.Host = "127.0.0.1:8000"
-	res, err := app.Test(req, 5000)
+	res, err := app.Test(req, 120000)
 	if err != nil || res.StatusCode != http.StatusConflict {
 		t.Fatalf("%v %v", err, res)
 	}

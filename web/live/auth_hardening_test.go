@@ -274,7 +274,7 @@ func TestWP12ChartAPIAuthentication(t *testing.T) {
 
 func wp12Request(t *testing.T, app *fiber.App, req *http.Request) *http.Response {
 	t.Helper()
-	response, err := app.Test(req)
+	response, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

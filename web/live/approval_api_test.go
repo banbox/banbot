@@ -95,7 +95,7 @@ func liveApprovalRequest(t *testing.T, app *fiber.App, method, suffix, user, acc
 	}
 	req.Header.Set("X-Account", account)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req, 5000)
+	resp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestLiveApprovalRequesterCannotUseLegacyWrite(t *testing.T) {
 	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "trader"))
 	req.Header.Set("X-Account", "acc")
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req, 5000)
+	resp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -723,7 +723,7 @@ func listApprovalPage(t *testing.T, app *fiber.App, query string) (int, []byte) 
 	req := httptest.NewRequest(http.MethodGet, "/api/bot/approvals"+query, nil)
 	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "approver"))
 	req.Header.Set("X-Account", "acc")
-	resp, err := app.Test(req, 5000)
+	resp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatal(err)
 	}

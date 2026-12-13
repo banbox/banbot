@@ -117,7 +117,7 @@ func TestTaskCenterRequiresConfiguredWebAuthentication(t *testing.T) {
 		if path == "cancel_task" {
 			method = "POST"
 		}
-		resp, err := app.Test(httptest.NewRequest(method, "/api/dev/"+path, nil))
+		resp, err := app.Test(httptest.NewRequest(method, "/api/dev/"+path, nil), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,7 +128,7 @@ func TestTaskCenterRequiresConfiguredWebAuthentication(t *testing.T) {
 	}
 	req := httptest.NewRequest("GET", "/api/dev/tasks", nil)
 	req.SetBasicAuth("banbot", "workspace-auth")
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestDevCancellationRequiresJSONAndSameOrigin(t *testing.T) {
 				req.Host = "localhost"
 				req.Header.Set("Content-Type", check.media)
 				req.Header.Set("Origin", check.origin)
-				resp, err := app.Test(req)
+				resp, err := app.Test(req, -1)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -209,7 +209,7 @@ func TestBuildTaskArtifactExpiresAfterReplacement(t *testing.T) {
 	app := newWebApp()
 	regAPI(s, app.Group("/api/dev"))
 	artifactPath := fmt.Sprintf("/api/dev/task_artifact?id=%d", task.ID)
-	rsp, err := app.Test(httptest.NewRequest("GET", artifactPath, nil))
+	rsp, err := app.Test(httptest.NewRequest("GET", artifactPath, nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

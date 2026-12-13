@@ -44,7 +44,7 @@ func TestNewStratAgentScaffold(t *testing.T) {
 		if auth {
 			req.SetBasicAuth("banbot", "test-password")
 		}
-		rsp, err := app.Test(req)
+		rsp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

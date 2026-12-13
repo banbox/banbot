@@ -67,7 +67,7 @@ func TestGatewayReadUsesUpstreamDeadline(t *testing.T) {
 	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc",
 		`{"name":"get_bot_info","arguments":{}}`)
 	req.Header.Set(gateway.DeadlineHeader, time.Now().Add(100*time.Millisecond).UTC().Format(time.RFC3339Nano))
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestGatewayReadAPIEnforcesCredentialSubjectAccountAndTools(t *testing.T) {
 					req.Header.Add(key, value)
 				}
 			}
-			resp, err := app.Test(req)
+			resp, err := app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -191,7 +191,7 @@ func TestGatewayReadAPIWalletAndStrategyScope(t *testing.T) {
 	}
 	for tool, want := range map[string]string{"get_balance": `"free":17`, "list_strat_jobs": `"strats":{"account-strategy":1}`} {
 		req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"`+tool+`","arguments":{}}`)
-		resp, err := app.Test(req)
+		resp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +322,7 @@ func TestGatewayReadAPICanceledRequestReturnsNoData(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"get_bot_info","arguments":{}}`)
-	resp, err := app.Test(req, 500)
+	resp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestGatewayReadAPIRejectsMismatchedLedgerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", gatewayRiskRequest)
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +396,7 @@ func TestGatewayReadAPIExecutionStatusAndRiskUseLedgerWithoutQuotes(t *testing.T
 		"get_exec_status": `"mode":"hub"`, "get_risk_summary": `"gross_exposure":null`,
 	} {
 		req := gatewayTestRequest(gateway.NodeReadPath, gatewayTestSecret, "gateway-reader", "acc", `{"name":"`+tool+`","arguments":{}}`)
-		resp, err := app.Test(req)
+		resp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

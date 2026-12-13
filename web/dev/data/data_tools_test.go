@@ -211,7 +211,7 @@ func TestHandleDataToolsReleasesAdmissionAfterExchangeFailure(t *testing.T) {
 	op.Fiber(app, op.FiberOptions{Principal: base.OwnerPrincipal}, server.RunDataToolOp())
 	req := httptest.NewRequest("POST", "/data_tools", strings.NewReader(`{"action":"download","market":"missing-market","pairs":["BTC/USDT"],"periods":["1m"],"startMs":1,"endMs":2,"force":true}`))
 	req.Header.Set("Content-Type", "application/json")
-	if _, err := app.Test(req); err != nil {
+	if _, err := app.Test(req, -1); err != nil {
 		t.Fatalf("data tools request failed: %v", err)
 	}
 

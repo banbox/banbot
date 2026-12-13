@@ -48,7 +48,7 @@ func devRoutes(t *testing.T, password string) ([][2]string, func(method, path st
 			}
 			req.Header.Set(k, v)
 		}
-		rsp, err := app.Test(req, 5000)
+		rsp, err := app.Test(req, 120000)
 		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
 		}

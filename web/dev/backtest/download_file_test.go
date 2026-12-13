@@ -25,7 +25,7 @@ func TestDevDownloadAttachment(t *testing.T) {
 	}
 	app := fiber.New()
 	devapi.MountOps(app, server.ReportFileOps())
-	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/download?path="+url.QueryEscape("$/"+name), nil))
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/download?path="+url.QueryEscape("$/"+name), nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

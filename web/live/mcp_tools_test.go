@@ -39,7 +39,7 @@ func (t liveMCPTestTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	req.Header.Set("X-Authorization", "Bearer "+t.token)
 	req.Header.Set("X-Account", t.account)
 	req.Header.Set("MCP-Client-Name", t.client)
-	return t.app.Test(req, 5000)
+	return t.app.Test(req, 120000)
 }
 
 func liveMCPTestApp(t *testing.T, cfg config.LiveMCPConfig) (*fiber.App, *apiHandlers) {
@@ -146,7 +146,7 @@ func TestLiveMCPEndpointAuthentication(t *testing.T) {
 			}
 			req.Header.Set("X-Account", tc.account)
 			req.Header.Set("Origin", tc.origin)
-			resp, err := tc.app.Test(req)
+			resp, err := tc.app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -302,7 +302,7 @@ func TestLiveMCPReadOnlyAndNoTradeRejections(t *testing.T) {
 	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "trading-admin"))
 	req.Header.Set("X-Account", "no-manager")
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}

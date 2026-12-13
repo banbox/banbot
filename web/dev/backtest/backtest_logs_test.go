@@ -128,7 +128,7 @@ func TestBacktestLogsRoute(t *testing.T) {
 	baseURL := fmt.Sprintf("/api/dev/bt_logs?task_id=%d", task.ID)
 	request := func(query string, status int) btLogOut {
 		t.Helper()
-		rsp, err := app.Test(httptest.NewRequest(http.MethodGet, baseURL+query, nil))
+		rsp, err := app.Test(httptest.NewRequest(http.MethodGet, baseURL+query, nil), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestFailedBacktestLogsShowCommandErrorAlongsideReportLog(t *testing.T) {
 		{"&start_ms=1735689600000", reportLine},
 	} {
 		url := fmt.Sprintf("/api/dev/bt_logs?task_id=%d%s", task.ID, check.query)
-		resp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil))
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, url, nil), -1)
 		if err != nil {
 			t.Fatal(err)
 		}

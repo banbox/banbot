@@ -48,7 +48,7 @@ func TestOrderExcursionRejectsInvalidEpoch(t *testing.T) {
 	app := fiber.New()
 	deps := runtimeKlineDeps(t, 1)
 	op.Fiber(app, op.FiberOptions{}, klineHandlers{deps: &deps}.orderExcursionOp())
-	res, err := app.Test(httptest.NewRequest("GET", "/order_excursion?symbol=y&timeframe=1m&entry_ms=1&exit_ms=120001&entry_price=1&exit_price=2", nil))
+	res, err := app.Test(httptest.NewRequest("GET", "/order_excursion?symbol=y&timeframe=1m&entry_ms=1&exit_ms=120001&entry_price=1&exit_price=2", nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

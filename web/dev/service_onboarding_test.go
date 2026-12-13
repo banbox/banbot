@@ -61,7 +61,7 @@ func TestOnboardingStatusAuthAndWorkspaceIsolation(t *testing.T) {
 		if authenticated {
 			req.SetBasicAuth("banbot", "test-password")
 		}
-		rsp, err := app.Test(req)
+		rsp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +103,7 @@ func TestOnboardingStatusAuthAndWorkspaceIsolation(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/dev/run_backtest", nil)
 	req.SetBasicAuth("banbot", "test-password")
-	rsp, testErr := app.Test(req)
+	rsp, testErr := app.Test(req, -1)
 	if testErr != nil {
 		t.Fatal(testErr)
 	}

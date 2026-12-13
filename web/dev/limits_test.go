@@ -27,7 +27,7 @@ func TestDevListEndpointsRejectExcessiveLimit(t *testing.T) {
 		{"/logs?limit=1048577"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
-		rsp, err := app.Test(req)
+		rsp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

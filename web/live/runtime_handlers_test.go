@@ -177,7 +177,7 @@ func TestAPIHandlersLoginUsesOwnedAccounts(t *testing.T) {
 	handler.RegApiPub(app)
 	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"username":"runtime-account","password":"runtime-password"}`))
 	req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestAPIHandlersAuthRejectsUnknownUserAndUnauthorizedAccount(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/balance", nil)
 			req.Header.Set("X-Authorization", "Bearer "+test.token)
 			req.Header.Set("X-Account", test.account)
-			resp, err := app.Test(req)
+			resp, err := app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}

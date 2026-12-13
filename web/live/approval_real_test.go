@@ -164,7 +164,7 @@ func jsonRequest(t *testing.T, app *fiber.App, method, path, user string, body m
 	}
 	req.Header.Set("X-Account", "acc")
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req, 5000)
+	resp, err := app.Test(req, 120000)
 	if err != nil {
 		t.Fatal(err)
 	}

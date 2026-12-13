@@ -58,7 +58,7 @@ func TestFactorWorkbenchCompilerDiagnostics(t *testing.T) {
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/factor_validate", strings.NewReader(fmt.Sprintf(`{"spec":%q}`, tc.raw)))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := app.Test(req)
+		resp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 		}
-		resp, err := app.Test(req)
+		resp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +121,7 @@ func TestFactorResearchAccessAndArtifactPaging(t *testing.T) {
 	openApp := fiber.New()
 	server.RegFactorResearchAPI(openApp)
 	for _, route := range []string{"/factor_research", "/factor_research/id?id=" + id} {
-		resp, err := openApp.Test(httptest.NewRequest(http.MethodGet, route, nil))
+		resp, err := openApp.Test(httptest.NewRequest(http.MethodGet, route, nil), -1)
 		if err != nil {
 			t.Fatal(err)
 		}

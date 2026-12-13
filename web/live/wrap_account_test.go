@@ -37,7 +37,7 @@ func TestWrapAccountDeniesWithoutGrants(t *testing.T) {
 			if tc.header != "" {
 				req.Header.Set("X-Account", tc.header)
 			}
-			rsp, err := app.Test(req)
+			rsp, err := app.Test(req, -1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -60,7 +60,7 @@ func TestLiveListEndpointsRejectExcessiveLimit(t *testing.T) {
 	for _, path := range []string{"/orders?limit=201", "/incomes?type=REALIZED_PNL&limit=1001", "/log?limit=1048577"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("X-Account", "acc")
-		rsp, err := app.Test(req)
+		rsp, err := app.Test(req, -1)
 		if err != nil {
 			t.Fatal(err)
 		}

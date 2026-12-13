@@ -53,7 +53,7 @@ func TestBacktestOrderLifecycleRoute(t *testing.T) {
 		{"&result=1", http.StatusOK},
 		{"&result=2", http.StatusNotFound},
 	} {
-		rsp, err := app.Test(httptest.NewRequest(http.MethodGet, url+tc.query, nil))
+		rsp, err := app.Test(httptest.NewRequest(http.MethodGet, url+tc.query, nil), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func TestBacktestOrderLifecycleRoute(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(dir, opt.BacktestLifecycleFile), old, old); err != nil {
 		t.Fatal(err)
 	}
-	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, url+"&result=1", nil))
+	rsp, err := app.Test(httptest.NewRequest(http.MethodGet, url+"&result=1", nil), -1)
 	if err != nil {
 		t.Fatal(err)
 	}

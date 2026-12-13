@@ -49,7 +49,8 @@ func newToolMarketEnv(t *testing.T, b e2eBackend) *toolMarketEnv {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	t.Cleanup(cancel)
-	dir := e2eDataDir(t)
+	tag := "TM" + strings.ToUpper(strconv.FormatInt(time.Now().UnixNano()/1000, 36))
+	b, dir := e2eIsolate(t, b, tag)
 	dbCfg := &config.DatabaseConfig{Url: b.URL, DbType: b.DBType, AutoCreate: true, MaxPoolSize: 30}
 	storage, err := ormStorage.OpenStorage(ctx, dbCfg, dir)
 	if err != nil {
@@ -59,7 +60,6 @@ func newToolMarketEnv(t *testing.T, b e2eBackend) *toolMarketEnv {
 	if err := storage.EnsureSchema(ctx, dbCfg, schemas.RefSteps()); err != nil {
 		t.Fatalf("ensure schema: %v", err)
 	}
-	tag := "TM" + strings.ToUpper(strconv.FormatInt(time.Now().UnixNano()/1000, 36))
 	env := &e2eEnv{T: t, Backend: b, Tag: tag, DataDir: dir, Ctx: ctx, Storage: storage, DB: dbCfg,
 		Catalog:   catalog.NewCatalogWithStorage(storage, catalog.NewSIDAllocatorForStorage(storage.Identity(), dir), ""),
 		venues:    map[string]*e2eVenue{},

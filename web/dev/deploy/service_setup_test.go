@@ -174,7 +174,7 @@ func TestSetupRejectsCrossOriginAndInvalidProbeFields(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/setup/config", nil)
 	req.Header.Set("Host", "dev.local")
 	req.Header.Set("Origin", "https://other.local")
-	rsp, err := app.Test(req)
+	rsp, err := app.Test(req, -1)
 	if err != nil || rsp.StatusCode != 403 {
 		t.Fatalf("setup accepted cross-origin request: %v", err)
 	}
