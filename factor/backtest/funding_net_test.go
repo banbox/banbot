@@ -1,6 +1,7 @@
 package backtest
 
 import (
+	"github.com/banbox/banbot/execution"
 	"math"
 	"testing"
 )
@@ -16,9 +17,9 @@ func netBook(t *testing.T, apr float64, qtys ...float64) *Book {
 	b.EnableAttribution()
 	for i, q := range qtys {
 		sid := int32(i + 1)
-		b.quantities[sid] = q
-		b.marks[sid] = Quote{AtMS: 0, AvailableAt: 0, Price: 100}
-		b.cash -= q * 100
+		b.led.Positions()[sid] = q
+		b.led.Marks()[sid] = Quote{AtMS: 0, AvailableAt: 0, Price: 100}
+		b.led.AdjustCash(-(q * 100))
 	}
 	return b
 }
@@ -33,7 +34,7 @@ func markAll(t *testing.T, b *Book, at int64, n int) {
 }
 
 func wantFunding(notional float64, dtMS int64, apr float64) float64 {
-	return notional * apr / 100 * float64(dtMS) / fundingYearMS
+	return notional * apr / 100 * float64(dtMS) / execution.FundingYearMS
 }
 
 // Funding is charged on the net long notional of the book, floored at 0.
@@ -94,12 +95,12 @@ func TestFundingNetExposureChangesWithTurnover(t *testing.T) {
 	markAll(t, b, day, 2)
 	f1 := b.State().Funding
 	// turnover: the short grows to -12 (net short), then to -6 (net long 400)
-	b.cash -= (-12 - b.quantities[2]) * -100
-	b.quantities[2] = -12
+	b.led.AdjustCash(-((-12 - b.led.Positions()[2]) * -100))
+	b.led.Positions()[2] = -12
 	markAll(t, b, 2*day, 2)
 	f2 := b.State().Funding
-	b.cash -= (-6 - b.quantities[2]) * -100
-	b.quantities[2] = -6
+	b.led.AdjustCash(-((-6 - b.led.Positions()[2]) * -100))
+	b.led.Positions()[2] = -6
 	markAll(t, b, 3*day, 2)
 	f3 := b.State().Funding
 	if math.Abs(f1-wantFunding(600, day, 10)) > 1e-9 || math.Abs(f2-f1) > 1e-12 || math.Abs(f3-f2-wantFunding(400, day, 10)) > 1e-9 {
@@ -116,8 +117,8 @@ func TestFundingNetPureLongBitwiseSameAsPerLeg(t *testing.T) {
 		prev := at
 		at += 3600000
 		for sid := int32(1); sid <= 3; sid++ {
-			qty := b.quantities[sid]
-			legacy += qty * b.marks[sid].Price * 10 / 100 * float64(at-prev) / fundingYearMS
+			qty := b.led.Positions()[sid]
+			legacy += qty * b.led.Marks()[sid].Price * 10 / 100 * float64(at-prev) / execution.FundingYearMS
 			if err := b.Mark(sid, Quote{AtMS: at, AvailableAt: at, Price: 100 + float64(i%5)}, at); err != nil {
 				t.Fatal(err)
 			}
@@ -205,7 +206,7 @@ func TestFundingNetPureLongMissingBarBitwiseSameAsPerLeg(t *testing.T) {
 			if sid == 2 && i%4 == 0 {
 				continue
 			}
-			legacy += b.quantities[sid] * 100 * 10 / 100 * float64(i*hour-last[sid]) / fundingYearMS
+			legacy += b.led.Positions()[sid] * 100 * 10 / 100 * float64(i*hour-last[sid]) / execution.FundingYearMS
 			last[sid] = i * hour
 			if err := b.Mark(sid, Quote{AtMS: i * hour, AvailableAt: i * hour, Price: 100}, i*hour); err != nil {
 				t.Fatal(err)
