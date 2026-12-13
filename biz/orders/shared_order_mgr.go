@@ -16,7 +16,6 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/venue"
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
@@ -25,7 +24,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -64,9 +62,9 @@ type sharedTSCheckpoint struct {
 	Orders         map[string]*sharedTSOrder `json:",omitempty"`
 	Feeds          map[string]sharedFeedProgress
 	Admission      sharedEntryAdmission
-	Commands       map[string]sharedTSCommand    `json:",omitempty"`
-	Accepted       []store.StrategyAcceptedEvent `json:"-"`
-	store          *store.Store
+	Commands       map[string]sharedTSCommand     `json:",omitempty"`
+	Accepted       []exacct.StrategyAcceptedEvent `json:"-"`
+	records        exacct.RecordStore
 	ctx            context.Context
 	pendingOrders  map[sharedPendingKey]ledger.PendingOrder
 	carriedPending map[sharedPendingKey]ledger.PendingDefinition
@@ -196,7 +194,7 @@ type SharedOrderMgr struct {
 	projectionPending bool
 	lastError         error
 	settleOnce        sync.Once
-	settle            *venue.SettleHost
+	settle            *exacct.SettleHost
 	rolls             *rollspkg.RollBook // roll state machine, records in memory (roll_state.go)
 	rollOnce          sync.Once
 }
@@ -217,7 +215,7 @@ func NewSharedOrderMgr(deps *biz.RuntimeDeps, account *exacct.SharedAccountBorro
 		}
 	}
 	if err := account.WithState(func(s *exacct.SharedAccount) error {
-		state, err := loadSharedCheckpoint(s.Store(), account.Context(), config.Version)
+		state, err := loadSharedCheckpoint(s.Records(), account.Context(), config.Version)
 		if err != nil {
 			return err
 		}
@@ -228,9 +226,9 @@ func NewSharedOrderMgr(deps *biz.RuntimeDeps, account *exacct.SharedAccountBorro
 		if err != nil {
 			return err
 		}
-		feeds := make(map[ledger.PendingFeedID]store.PendingFeedProgress, len(state.Feeds))
+		feeds := make(map[ledger.PendingFeedID]exacct.PendingFeedProgress, len(state.Feeds))
 		for id, progress := range state.Feeds {
-			feeds[ledger.PendingFeedID(id)] = store.PendingFeedProgress{EndMS: progress.EndMS, Bars: progress.Bars}
+			feeds[ledger.PendingFeedID(id)] = exacct.PendingFeedProgress{EndMS: progress.EndMS, Bars: progress.Bars}
 		}
 		legacy := make(map[sharedPendingKey]*sharedTSOrder, len(state.Orders))
 		for _, old := range state.Orders {
@@ -334,11 +332,11 @@ func sharedOrderKey(strategy ledger.StrategyID, id int64) string {
 func (m *SharedOrderMgr) mutate(change func(*exacct.SharedAccount, *sharedTSCheckpoint, ledger.AccountSnapshot, int64, int64) error) error {
 	return m.account.WithState(func(s *exacct.SharedAccount) error {
 		now := m.deps.Clock.TimeMS()
-		state, err := loadSharedCheckpoint(s.Store(), m.account.Context(), m.config.Version)
+		state, err := loadSharedCheckpoint(s.Records(), m.account.Context(), m.config.Version)
 		if err != nil {
 			return err
 		}
-		snapshot, err := s.Store().Snapshot(context.Background())
+		snapshot, err := s.Records().Snapshot(context.Background())
 		if err != nil {
 			return err
 		}
@@ -350,7 +348,7 @@ func (m *SharedOrderMgr) mutate(change func(*exacct.SharedAccount, *sharedTSChec
 			return err
 		}
 		now = s.SendTime(now)
-		snapshot, err = s.Store().Snapshot(context.Background())
+		snapshot, err = s.Records().Snapshot(context.Background())
 		if err != nil {
 			return err
 		}
@@ -395,11 +393,11 @@ func (m *SharedOrderMgr) mutate(change func(*exacct.SharedAccount, *sharedTSChec
 		if err != nil {
 			return err
 		}
-		pendingCheckpoint, err := store.PendingBookCheckpoint(definitions)
+		pendingCheckpoint, err := exacct.PendingBookCheckpoint(definitions)
 		if err != nil {
 			return err
 		}
-		prepared, err := s.PrepareStrategiesWithCheckpoints(updates, m.account.Context(), []store.StrategyCheckpoint{checkpoint, pendingCheckpoint})
+		prepared, err := s.PrepareStrategiesWithCheckpoints(updates, m.account.Context(), []exacct.StrategyCheckpoint{checkpoint, pendingCheckpoint})
 		if err != nil {
 			return err
 		}
@@ -590,7 +588,7 @@ func (m *SharedOrderMgr) recordEntry(e *sharedEntry, s *exacct.SharedAccount, st
 	if acceptedID == "" {
 		acceptedID = fmt.Sprintf("legacy-entry/%d", serial)
 	}
-	state.Accepted = append(state.Accepted, store.StrategyAcceptedEvent{Strategy: e.binding.ID, Lot: lot, Kind: ledger.EntryIntent, CommandID: acceptedID, AtMS: now})
+	state.Accepted = append(state.Accepted, exacct.StrategyAcceptedEvent{Strategy: e.binding.ID, Lot: lot, Kind: ledger.EntryIntent, CommandID: acceptedID, AtMS: now})
 	return nil
 }
 
@@ -933,7 +931,7 @@ func (m *SharedOrderMgr) reduceMatch(e *sharedExit, od *sharedTSOrder, s *exacct
 	if !e.forceExit {
 		filled, _, _ := lotCapacity(snapshot, od)
 		if filled > 0 && od.TimeFrame != "ws" {
-			entryAt, err := sharedLotEntryTime(s.Store(), od)
+			entryAt, err := sharedLotEntryTime(s.Records(), od)
 			if err != nil {
 				return snapshot, err
 			}
@@ -975,7 +973,7 @@ func (m *SharedOrderMgr) reduceMatch(e *sharedExit, od *sharedTSOrder, s *exacct
 		if err := m.cancelPending(s, snapshot, od); err != nil {
 			return snapshot, err
 		}
-		if snapshot, err = s.Store().Snapshot(context.Background()); err != nil {
+		if snapshot, err = s.Records().Snapshot(context.Background()); err != nil {
 			return snapshot, err
 		}
 		_, _, signed = lotCapacity(snapshot, od)
@@ -997,7 +995,7 @@ func (m *SharedOrderMgr) reduceMatch(e *sharedExit, od *sharedTSOrder, s *exacct
 	if acceptedID == "" {
 		acceptedID = fmt.Sprintf("legacy-exit/%d", serial)
 	}
-	state.Accepted = append(state.Accepted, store.StrategyAcceptedEvent{Strategy: od.Strategy, Lot: od.Lot, Kind: ledger.ExitIntent, CommandID: acceptedID, AtMS: now})
+	state.Accepted = append(state.Accepted, exacct.StrategyAcceptedEvent{Strategy: od.Strategy, Lot: od.Lot, Kind: ledger.ExitIntent, CommandID: acceptedID, AtMS: now})
 	return snapshot, nil
 }
 
@@ -1048,12 +1046,12 @@ func (m *SharedOrderMgr) cancelPending(s *exacct.SharedAccount, snapshot ledger.
 	return m.cancelKind(s, snapshot, od, ledger.EntryIntent)
 }
 
-func sharedLotEntryTime(store *store.Store, od *sharedTSOrder) (int64, error) {
+func sharedLotEntryTime(records exacct.RecordStore, od *sharedTSOrder) (int64, error) {
 	side := ledger.Buy
 	if od.Request.Short {
 		side = ledger.Sell
 	}
-	at, err := store.LotEntryTime(context.Background(), od.Strategy, od.Lot, side)
+	at, err := records.LotEntryTime(context.Background(), od.Strategy, od.Lot, side)
 	if at == 0 {
 		at = od.CreatedMS
 	}
@@ -1072,7 +1070,7 @@ func (m *SharedOrderMgr) cancelKind(s *exacct.SharedAccount, snapshot ledger.Acc
 			if err := s.ExecutorFor(m.account.Context()).Cancel(order.Intent.ID, m.deps.Clock.TimeMS()); err != nil {
 				return err
 			}
-			refreshed, err := s.Store().Order(context.Background(), order.Intent.ID)
+			refreshed, err := s.Records().Order(context.Background(), order.Intent.ID)
 			if err != nil {
 				return err
 			}
@@ -1213,7 +1211,7 @@ func (m *SharedOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 			if err := m.cancelKind(s, snapshot, record, ledger.ExitIntent); err != nil {
 				return err
 			}
-			refreshed, err := s.Store().Snapshot(m.account.Context())
+			refreshed, err := s.Records().Snapshot(m.account.Context())
 			if err != nil {
 				return err
 			}
@@ -1309,7 +1307,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 		if err := m.cancelFilledOCOSiblings(s, state, snapshot); err != nil {
 			return err
 		}
-		snapshot, err := s.Store().Snapshot(context.Background())
+		snapshot, err := s.Records().Snapshot(context.Background())
 		if err != nil {
 			return err
 		}
@@ -1521,7 +1519,7 @@ func (m *SharedOrderMgr) coordinate(s *exacct.SharedAccount, state *sharedTSChec
 	if err := m.cancelSimultaneousOCOSiblings(s, state, snapshot, quotes, now); err != nil {
 		return result, err
 	}
-	snapshot, err := s.Store().Snapshot(context.Background())
+	snapshot, err := s.Records().Snapshot(context.Background())
 	if err != nil {
 		return result, err
 	}
@@ -1558,12 +1556,12 @@ func (m *SharedOrderMgr) pendingDefinitions(state *sharedTSCheckpoint) ([]ledger
 	// facade metadata. Retain their coordinated state across this mutation.
 	if state.carriedPending == nil {
 		state.carriedPending = make(map[sharedPendingKey]ledger.PendingDefinition)
-		if state.store != nil {
-			definitions, err := state.store.LoadPendingBook(state.ctx)
+		if state.records != nil {
+			definitions, err := state.records.LoadPendingBook(state.ctx)
 			if err != nil {
 				return nil, err
 			}
-			snapshot, err := state.store.Snapshot(state.ctx)
+			snapshot, err := state.records.Snapshot(state.ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -1649,7 +1647,7 @@ func (m *SharedOrderMgr) cancelFilledOCOSiblings(s *exacct.SharedAccount, state 
 		if err := m.cancelPending(s, snapshot, sib); err != nil {
 			return err
 		}
-		refreshed, err := s.Store().Snapshot(context.Background())
+		refreshed, err := s.Records().Snapshot(context.Background())
 		if err != nil {
 			return err
 		}
@@ -1755,11 +1753,11 @@ func (m *SharedOrderMgr) observeLedgerBar(evt *orm.DataSeries) error {
 // instrument.
 func (m *SharedOrderMgr) ensureSettleHost() {
 	m.settleOnce.Do(func() {
-		units := make([]venue.BanexgInstrument, 0, len(m.config.Instruments))
+		units := make([]exacct.SettleUnit, 0, len(m.config.Instruments))
 		cals := map[string]*calendar.Calendar{}
 		delists := map[string]int64{} // venue symbol -> delisting time
 		for symbol, inst := range m.config.Instruments {
-			units = append(units, venue.BanexgInstrument{Symbol: symbol, Instrument: inst})
+			units = append(units, exacct.SettleUnit{Symbol: symbol, Instrument: inst})
 			if ins, err := m.deps.Symbols.Resolve(symbol); err == nil {
 				if inst.Calendar != "" {
 					cals[inst.Calendar] = m.deps.Symbols.Calendar(ins)
@@ -1769,20 +1767,20 @@ func (m *SharedOrderMgr) ensureSettleHost() {
 				}
 			}
 		}
-		host := venue.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
+		host := exacct.NewSettleHost(units, func(id string) (*calendar.Calendar, bool) {
 			cal, ok := cals[id]
 			return cal, ok
 		}, nil, func(event ledger.BookEvent) error {
 			return m.account.WithState(func(s *exacct.SharedAccount) error {
-				_, err := s.Store().ApplyBookEvent(m.account.Context(), event)
+				_, err := s.Records().ApplyBookEvent(m.account.Context(), event)
 				return err
 			})
 		})
 		for symbol, at := range delists {
 			host.SetDelist(symbol, at)
 		}
-		host.SetSource(venue.StoreSettleSource(m.account.Context(), func(fn func(*store.Store) error) error {
-			return m.account.WithState(func(s *exacct.SharedAccount) error { return fn(s.Store()) })
+		host.SetSource(exacct.RecordSettleSource(m.account.Context(), func(fn func(exacct.RecordStore) error) error {
+			return m.account.WithState(func(s *exacct.SharedAccount) error { return fn(s.Records()) })
 		}))
 		if host.Tracked() > 0 {
 			m.settle = host

@@ -106,7 +106,7 @@ func (h *Hub) InstrumentSettled(ctx context.Context, key ledger.AccountKey, inst
 }
 
 // HubWriterLease is read-only evidence for a fresh session's explicit CAS claim.
-type HubWriterLease struct{ Epoch, Sequence, Revision uint64 }
+type HubWriterLease = accountpkg.HubWriterLease
 
 func (h *Hub) WriterLease(ctx context.Context, key ledger.AccountKey, strategy ledger.StrategyID) (HubWriterLease, error) {
 	var result HubWriterLease
@@ -116,7 +116,7 @@ func (h *Hub) WriterLease(ctx context.Context, key ledger.AccountKey, strategy l
 				return errors.New("execution: invalid strategy identity")
 			}
 			state, err := s.AccountStore.StrategyWriter(ctx, strategy)
-			result = HubWriterLease{state.Epoch, state.Sequence, state.Revision}
+			result = HubWriterLease{Epoch: state.Epoch, Sequence: state.Sequence, Revision: state.Revision}
 			return err
 		})
 	})

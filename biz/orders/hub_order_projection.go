@@ -17,7 +17,6 @@ import (
 	dashboardpkg "github.com/banbox/banbot/biz/dashboard"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -357,9 +356,9 @@ func (m *HubOrderMgr) fetchPage() (*hubPage, error) {
 
 // foldEventLocked applies one committed event to the journal's lots (page events -> fold lots -> allocate fees ->
 // build views) and returns the callbacks it produces, in order. The caller holds m.mu and saves the journal.
-func (m *HubOrderMgr) foldEventLocked(event store.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
+func (m *HubOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord, restore bool) ([]hubOrderDelivery, error) {
 	var err error
-	var accepted store.StrategyAcceptedEvent
+	var accepted exacct.StrategyAcceptedEvent
 	if event.Kind == "StrategyAccepted" {
 		if err = json.Unmarshal(event.Payload, &accepted); err != nil {
 			return nil, err
@@ -371,7 +370,7 @@ func (m *HubOrderMgr) foldEventLocked(event store.CommittedEvent, records map[st
 	}
 	var fillOrderID string
 	if event.Kind == "OrderState" {
-		var changed store.OrderStateEvent
+		var changed exacct.OrderStateEvent
 		if err = json.Unmarshal(event.Payload, &changed); err != nil {
 			return nil, err
 		}
@@ -418,7 +417,7 @@ func (m *HubOrderMgr) foldEventLocked(event store.CommittedEvent, records map[st
 }
 
 // foldLotLocked applies one committed event to one lot of the journal and returns the callbacks it produces.
-func (m *HubOrderMgr) foldLotLocked(event store.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted store.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
+func (m *HubOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted exacct.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
 	var out []hubOrderDelivery
 	k := hubLotKey(key.Strategy, key.Lot)
 	if accepted.Metadata != nil && accepted.Strategy == key.Strategy && accepted.Lot == key.Lot {
@@ -595,7 +594,7 @@ type hubFillTotal struct {
 // Reconstruct the same exact notional allocation used by the account ledger.
 // Cumulative reports are differences of frozen venue highwaters, not a new
 // execution at the lifetime average price.
-func (m *HubOrderMgr) eventCostsLocked(event store.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
+func (m *HubOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
 	costs := map[int64]dnum.Dec{}
 	var instrument ledger.Instrument
 	for _, e := range event.Ledger {
@@ -632,13 +631,13 @@ func (m *HubOrderMgr) eventCostsLocked(event store.CommittedEvent, records map[s
 	if event.Kind == "TerminalSettlement" || event.Kind == "OptionExpiry" {
 		var price dnum.Dec
 		if event.Kind == "TerminalSettlement" {
-			var e store.TerminalSettlement
+			var e exacct.TerminalSettlement
 			if err := json.Unmarshal(event.Payload, &e); err != nil {
 				return nil, err
 			}
 			price = e.CashValue
 		} else {
-			var e store.OptionExpiry
+			var e exacct.OptionExpiry
 			if err := json.Unmarshal(event.Payload, &e); err != nil {
 				return nil, err
 			}
@@ -1007,7 +1006,7 @@ func (m *HubOrderMgr) restoreViewsLocked() error {
 }
 
 // timeSeriesEventLots lists the lots a committed event touches.
-func timeSeriesEventLots(event store.CommittedEvent) (map[exacct.TimeSeriesLotKey]bool, error) {
+func timeSeriesEventLots(event exacct.CommittedEvent) (map[exacct.TimeSeriesLotKey]bool, error) {
 	keys := map[exacct.TimeSeriesLotKey]bool{}
 	add := func(strategy ledger.StrategyID, lot ledger.VirtualLotID) {
 		// Capital and account cash postings can name a strategy without a lot.
@@ -1021,13 +1020,13 @@ func timeSeriesEventLots(event store.CommittedEvent) (map[exacct.TimeSeriesLotKe
 	}
 	switch event.Kind {
 	case "StrategyAccepted":
-		var accepted store.StrategyAcceptedEvent
+		var accepted exacct.StrategyAcceptedEvent
 		if err := json.Unmarshal(event.Payload, &accepted); err != nil {
 			return nil, err
 		}
 		add(accepted.Strategy, accepted.Lot)
 	case "OrderState":
-		var changed store.OrderStateEvent
+		var changed exacct.OrderStateEvent
 		if err := json.Unmarshal(event.Payload, &changed); err != nil {
 			return nil, err
 		}

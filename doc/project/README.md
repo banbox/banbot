@@ -58,7 +58,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `execution/store/` | 账户级持久化：`Store`、类型化 `Repository`（SQLite 与内存实现）、schema 与迁移、发送方租约、事件归档 | [06_execution.md](06_execution.md) |
 | `execution/account/` | 账户服务：单写入者 `AccountOwner`、`SharedAccount`/`SharedAccountBorrow`、`ExecutionAdapter`/`SimulatedVenue` 契约、pending 引擎、时序命令、策略政策、提交失败策略、恢复与对账、只读状态 | [06_execution.md](06_execution.md) |
 | `execution/hub/` | Hub 与 RPC：`Hub`、`HubServer`/`HubClient`、`LocalHubPort`、泛型路由与线格式 | [06_execution.md](06_execution.md) |
-| `execution/venue/` | 适配器实现：`BanexgAdapter`、行情流、`PaperAdapter`、`CrossVenuePaper`、`SettleHost`、`LegacySender`；承载跨层场景测试 | [06_execution.md](06_execution.md) |
+| `execution/venue/` | 适配器实现：`BanexgAdapter`、行情流、`PaperAdapter`、`CrossVenuePaper`、`SettleHost` 构造器、`LegacySender`；承载跨层场景测试 | [06_execution.md](06_execution.md) |
 | `execution/sim/ execution/dnum/` | `sim`：回测专用 OHLC 撮合核与回测记账规则（可导入其余 execution 包，反向不成立）；`dnum`：精确十进制 | [06_execution.md](06_execution.md) |
 | `factor/ factor/expr/ factor/runner/ factor/backtest/ factor/research/ factor/stat/ quant/risk/ lab/afml/ lab/chan/` | 因子 DAG 与表达式、Session/Batch、组合与生命周期策略、版本存储、统计套利、研究与回测；`factor/stat` 生产统计内核，`quant/risk` 协方差/线代/组合分配，`lab/*` 研究工具箱（不被生产包 import） | [07_factor_engine.md](07_factor_engine.md) |
 | `kb/` | `GetKB` 读取时序、因子、统计套利与脚本知识库（`RegisterReference` 让上层包注册生成型参考段，脚本 API 表由 `script` 注册）；`ListSkills`/`GetSkill` 读取供开发 MCP 与助手使用的嵌入式工作流 | [../README.md](../README.md)「AI 知识库」 |
