@@ -7,7 +7,8 @@
 
 	let { taskID, resultIndex }: { taskID: string; resultIndex: number } = $props();
 	let open = $state(false);
-	let offset = $state(0);
+	// cursors of the pages visited so far; the last one is the page on screen
+	let cursors = $state<string[]>(['']);
 	let line = $state(0);
 	let timeline = $state<FactorTimeline>();
 	let pending = $state(false);
@@ -19,7 +20,7 @@
 		let active = true;
 		error = '';
 		pending = true;
-		getFactorTimeline(taskID, resultIndex, offset, line).then(
+		getFactorTimeline(taskID, resultIndex, cursors[cursors.length - 1], line).then(
 			(data) => {
 				if (!active) return;
 				timeline = data;
@@ -36,9 +37,14 @@
 		};
 	});
 
-	function move(next: number) {
+	function forward(cursor: string) {
 		line = 0;
-		offset = next;
+		cursors = [...cursors, cursor];
+	}
+
+	function back() {
+		line = 0;
+		cursors = cursors.slice(0, -1);
 	}
 </script>
 
@@ -70,13 +76,13 @@
 					<div class="join">
 						<button
 							class="btn btn-sm join-item"
-							disabled={pending || offset === 0}
-							onclick={() => move(Math.max(0, offset - 50))}>{m.factor_previous()}</button
+							disabled={pending || cursors.length === 1}
+							onclick={back}>{m.factor_previous()}</button
 						>
 						<button
 							class="btn btn-sm join-item"
-							disabled={pending || !timeline.more}
-							onclick={() => move(offset + 50)}>{m.factor_next()}</button
+							disabled={pending || !timeline.next_cursor}
+							onclick={() => forward(timeline?.next_cursor ?? '')}>{m.factor_next()}</button
 						>
 					</div>
 				</div>

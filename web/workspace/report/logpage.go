@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -176,4 +177,20 @@ func localTimeMS(value string, location *time.Location) int64 {
 		}
 	}
 	return stamp.UnixMilli()
+}
+
+// DisplayLocation is the display_timezone a stored configuration names, or nil when it names none or
+// the text is unusable.
+func DisplayLocation(configYAML string) *time.Location {
+	if len(configYAML) > 1<<20 {
+		return nil
+	}
+	var cfg struct {
+		DisplayTimezone string `yaml:"display_timezone"`
+	}
+	if yaml.Unmarshal([]byte(configYAML), &cfg) != nil || cfg.DisplayTimezone == "" || cfg.DisplayTimezone == "Local" {
+		return nil
+	}
+	location, _ := time.LoadLocation(cfg.DisplayTimezone)
+	return location
 }

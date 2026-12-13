@@ -2,31 +2,16 @@ package dev
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
-	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
-	"time"
 
-	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/fsx"
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
+	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/pkg"
 	"go.uber.org/zap"
 )
-
-const localEditorConfig = "$/config.local.yml"
-const missingConfigDigest = "missing"
-
-type editorError struct {
-	status  int
-	message string
-}
-
-func (e *editorError) Error() string { return e.message }
 
 type editorSaveArgs struct {
 	Path    string `json:"path" validate:"required"`
@@ -40,76 +25,40 @@ type editorBuildArgs struct {
 	Path string `json:"path,omitempty"`
 }
 
-func (s *DevServer) readEditorText(name string) (map[string]any, error) {
-	path, err := s.parsePath(name)
-	if err != nil {
-		return nil, err
-	}
+// editorError is the editor package's failure; its status stays the HTTP status of the reply.
+type editorError = editor.Error
 
-	content, err2 := fsx.ReadTextFile(path)
-	if err2 != nil {
-		if name == localEditorConfig && errors.Is(err2, os.ErrNotExist) {
-			return map[string]any{"data": "", "digest": missingConfigDigest}, nil
+// project is this server's strategy project and data directory; it serializes the project's file operations.
+func (s *DevServer) project() *editor.Project {
+	s.lazy.mu.Lock()
+	defer s.lazy.mu.Unlock()
+	if s.lazy.project == nil {
+		s.lazy.project = &editor.Project{
+			StrategyDir: s.StrategyDir, DataDir: s.DataDir, Expand: s.ParsePath,
+			PrivateDirs: []string{"deploy", pkg.DirName},
 		}
-		return nil, err2
 	}
-
-	return map[string]any{
-		"data":   content,
-		"digest": textDigest([]byte(content)),
-	}, nil
+	return s.lazy.project
 }
 
-func (s *DevServer) writeEditorText(args *editorSaveArgs) (map[string]any, error) {
-	if args.Digest == "" {
-		return nil, &editorError{http.StatusPreconditionRequired, "Read the file before saving; its original digest is required"}
-	}
+func (s *DevServer) getRootDir() (string, error)           { return s.project().RootDir() }
+func (s *DevServer) parsePath(path string) (string, error) { return s.project().ParsePath(path) }
 
-	// 检查内容是否为空
-	if len(strings.TrimSpace(args.Content)) == 0 {
-		return nil, &editorError{400, "Content cannot be empty"}
-	}
-
-	path, err := s.parsePath(args.Path)
-	if err != nil {
-		return nil, err
-	}
-
-	// Compare the browser's version first, then pass the exact bytes to the
-	// canonical-path writer, which rechecks them under the shared write lock.
-	expected, err := os.ReadFile(path)
-	create := args.Path == localEditorConfig && args.Digest == missingConfigDigest
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return nil, err
-		}
-		if !create {
-			return nil, &editorError{http.StatusBadRequest, "File not found"}
-		}
-	} else if create || textDigest(expected) != args.Digest {
-		return nil, &editorError{http.StatusConflict, "The file changed since it was read; reload it before saving"}
-	}
-	if writeErr := config.WriteConfigAtomic(path, expected, []byte(args.Content)); writeErr != nil {
-		if strings.Contains(writeErr.Error(), "conflict") {
-			return nil, &editorError{http.StatusConflict, "The file changed while saving; reload it before saving"}
-		}
-		return nil, writeErr
-	}
-	if strings.HasSuffix(path, ".go") {
+// saveEditorText saves a text file and marks the built binary stale when Go source changed.
+func (s *DevServer) saveEditorText(args editorSaveArgs) (string, error) {
+	digest, goSource, err := s.project().WriteText(editor.Save{Path: args.Path, Content: args.Content, Digest: args.Digest})
+	if goSource {
 		s.setDirtyBin()
 		s.BroadcastStatus()
 	}
-
-	return map[string]any{
-		"code":   200,
-		"digest": textDigest([]byte(args.Content)),
-	}, nil
+	return digest, err
 }
 
-func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (map[string]any, error) {
+// buildStrategy builds the project and returns the task center ID of the build.
+func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (int64, error) {
 	// 检查是否正在编译
 	if !s.beginBuild() {
-		return nil, &editorError{400, "Another build is in progress"}
+		return 0, &editorError{Status: 400, Message: "Another build is in progress"}
 	}
 	s.BroadcastStatus()
 
@@ -129,46 +78,28 @@ func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (m
 		targetArch = runtime.GOARCH
 	}
 
-	if !buildPlatform.MatchString(targetOS) || !buildPlatform.MatchString(targetArch) {
-		return nil, &editorError{400, "Invalid build target platform"}
+	if !tasks.ValidBuildPlatform(targetOS) || !tasks.ValidBuildPlatform(targetArch) {
+		return 0, &editorError{Status: 400, Message: "Invalid build target platform"}
 	}
 	outputPath, err := s.buildOutputPath(args.Path, targetOS)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	info := buildTaskInfo{
-		taskCenterBuild: taskCenterBuild{OS: targetOS, Arch: targetArch, Name: filepath.Base(outputPath)},
-		Target:          args.Path,
+		BuildSummary: tasks.BuildSummary{OS: targetOS, Arch: targetArch, Name: filepath.Base(outputPath)},
+		Target:       args.Path,
 	}
 	task, err := s.registerBuildTask(ctx, &info)
 	if err != nil {
-		return nil, err
-	}
-	result := map[string]any{"code": 200, "task_id": task.ID}
-
-	// 检测是否为国内网络环境，如果是则设置国内Go代理加速
-	conn, err := net.DialTimeout("tcp", "google.com:443", 3*time.Second)
-	isChinaNet := err != nil
-	if conn != nil {
-		conn.Close()
+		return 0, err
 	}
 
-	// 准备编译命令
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", outputPath)
-	env := append(os.Environ(), fmt.Sprintf("GOARCH=%s", targetArch))
-	env = append(env, fmt.Sprintf("GOOS=%s", targetOS))
-	if isChinaNet && os.Getenv("GOPROXY") == "" {
-		env = append(env, "GO111MODULE=on", "GOPROXY=https://goproxy.cn,direct")
-	}
-	cmd.Env = env
-
-	// 捕获命令输出
-	output, err := cmd.CombinedOutput()
+	output, err := editor.GoBuild(ctx, outputPath, targetOS, targetArch)
 	s.finishBuildTask(task.ID, &info, output, outputPath, err)
 
 	if err != nil {
 		s.logger().Warn("Build failed", zap.Error(err), zap.String("output", string(output)))
-		return result, &editorError{500, fmt.Sprintf("Build failed: %v", err)}
+		return task.ID, &editorError{Status: 500, Message: fmt.Sprintf("Build failed: %v", err)}
 	}
 
 	if len(output) > 0 {
@@ -177,5 +108,5 @@ func (s *DevServer) buildStrategy(ctx context.Context, args *editorBuildArgs) (m
 		s.logger().Info("Build completed successfully")
 	}
 
-	return result, nil
+	return task.ID, nil
 }

@@ -16,6 +16,7 @@ interface FactorPanelRow {
 export interface FactorTimeline {
 	decisions: FactorDecision[];
 	more: boolean;
+	next_cursor?: string;
 	partial: boolean;
 	decision?: unknown;
 	acceptance?: unknown;
@@ -28,13 +29,13 @@ export interface FactorTimeline {
 export async function getFactorTimeline(
 	taskID: string,
 	result: number,
-	offset: number,
+	cursor: string,
 	line: number
 ) {
 	const response = await getApi('/dev/bt_factor_timeline', {
 		task_id: taskID,
 		result,
-		offset,
+		cursor: cursor || undefined,
 		line
 	});
 	if (response.code !== 200 || !Array.isArray(response.decisions)) {

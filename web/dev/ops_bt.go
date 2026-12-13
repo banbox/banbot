@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"github.com/banbox/banbot/web/base"
 	"slices"
 
 	"github.com/banbox/banbot/web/op"
@@ -9,11 +10,7 @@ import (
 
 // btOps are the backtest, optimisation and task center operations (REST routes and MCP tools).
 func (s *DevServer) btOps() []op.Op {
-	return slices.Concat(s.taskOps(), s.btReportOps(), s.btExtOps(), s.optimizeOps(), []op.Op{
-		bind(s, op.Meta{Name: "get_backtest_signals", Path: "/bt_signals", Level: op.Read, Idempotent: true,
-			Summary: "Read a bounded page of backtest signals and fills. Continue with next_cursor even on an empty page",
-			Paging:  &op.Paging{Max: 500, Default: 100}}, s.btSignalPage),
-	})
+	return slices.Concat(s.taskOps(), s.btReportOps(), s.btExtOps(), s.optimizeOps())
 }
 
 // guardedOp names the routes that check the same-origin rule themselves, in addition to the server-wide rule.
@@ -44,11 +41,11 @@ func (s *DevServer) regBtOps(api fiber.Router) {
 		}
 	}
 	op.Fiber(api, op.FiberOptions{Principal: devPrincipal}, plain...)
-	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{devSameOrigin}}, guarded...)
-	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{devSameOrigin, devCancellationRequest}}, jsonOnly...)
+	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{base.SameOriginGuard}}, guarded...)
+	op.Fiber(api, op.FiberOptions{Principal: devPrincipal, Before: []fiber.Handler{base.SameOriginGuard, base.JSONOnly}}, jsonOnly...)
 }
 
 // devPrincipal is the caller of a dev route: the dashboard owner, with the same-origin verdict of the request.
 func devPrincipal(c *fiber.Ctx) (op.Principal, error) {
-	return op.Principal{Level: op.Edit, IP: c.IP(), SameOrigin: sameOriginDevRequest(c)}, nil
+	return op.Principal{Level: op.Edit, IP: c.IP(), SameOrigin: base.SameOrigin(c)}, nil
 }

@@ -123,7 +123,7 @@ func TestMCPNoteAndDeleteGuards(t *testing.T) {
 	if result := callMCP(t, r, mcp.Edit, "update_bt_note", note); result.Error == nil || result.Error.Field != "idempotency_key" {
 		t.Fatalf("bad key accepted: %+v", result)
 	}
-	note["idempotency_key"], note["note"] = "note-2", strings.Repeat("x", mcpMaxNote+1)
+	note["idempotency_key"], note["note"] = "note-2", strings.Repeat("x", 2000+1)
 	if result := callMCP(t, r, mcp.Edit, "update_bt_note", note); result.Error == nil || result.Error.Field != "note" {
 		t.Fatalf("long note accepted: %+v", result)
 	}
@@ -237,21 +237,6 @@ func TestMCPSetupYAMLPreviewAndApply(t *testing.T) {
 	}
 }
 
-func TestLineDiff(t *testing.T) {
-	diff, changed := lineDiff("a\nb\nc", "a\nx\nc", 10)
-	if !changed || diff != "+ x\n- b" && diff != "- b\n+ x" {
-		t.Fatalf("diff = %q", diff)
-	}
-	if diff, changed := lineDiff("same", "same", 10); changed || diff != "" {
-		t.Fatalf("unchanged = %q %v", diff, changed)
-	}
-	long := strings.Repeat("l\n", 50)
-	diff, _ = lineDiff("", long, 5)
-	if !strings.Contains(diff, "more changed lines") {
-		t.Fatalf("truncation missing: %q", diff)
-	}
-}
-
 func TestMCPFactorResearchRequiresSwitch(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer s.Stop()
@@ -287,7 +272,7 @@ func TestMCPDeployControlsRequireLocalAuth(t *testing.T) {
 			t.Fatalf("%s ran without local deployment auth: %+v", name, result)
 		}
 	}
-	s.deployment.enabled = true
+	s.deployment.Enabled = true
 	if result := callMCP(t, r, mcp.Run, "preview_deploy", map[string]any{"source": "x", "account": "paper", "port": 18000}); result.Error == nil || result.Error.Code == mcp.CodeForbidden && result.Error.Field != "source" {
 		// Authorization is checked first; an unconfigured base still refuses.
 		t.Logf("preview with partial deployment config: %+v", result.Error)

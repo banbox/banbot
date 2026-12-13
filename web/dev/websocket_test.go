@@ -1,12 +1,13 @@
 package dev
 
 import (
-	"github.com/banbox/banbot/web/base"
 	"net"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/web/base"
 
 	devws "github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"

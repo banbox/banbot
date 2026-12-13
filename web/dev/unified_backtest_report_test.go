@@ -2,6 +2,7 @@ package dev
 
 import (
 	"encoding/json"
+	"github.com/banbox/banbot/web/workspace/runcfg"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
@@ -27,7 +29,7 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 				raw = strings.Replace(raw, "execution:\n", "  - name: trend\n    engine: time_series\n    id: trend-ts\n    capital_weight: 0.5\nexecution:\n", 1)
 				raw += "markets: {crypto: {venue: binance, type: linear}}\ntime_start: '2024-01-01'\ntime_end: '2024-01-02'\nwallet_amounts: {USDT: 10000}\nbase_currency: USDT\nstake_amount: 10\ndatabase: {url: postgres://local/test}\nrun_timeframes: [1m]\n"
 			}
-			requestDir, paths, err := server.prepareBacktestConfigFiles(map[string]string{"@config.yml": raw}, []string{"@config.yml"})
+			requestDir, paths, err := runcfg.Prepare(server.parsePath, map[string]string{"@config.yml": raw}, []string{"@config.yml"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -43,8 +45,8 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 			if err := config.WriteConfigAtomic(filepath.Join(base, "config.yml"), nil, runnable); err != nil {
 				t.Fatal(err)
 			}
-			args := webBacktestArgs(spec, "$backtest/task", false)
-			if !strings.Contains(args, "-out $backtest/task/run ") || !strings.Contains(args, "-config $backtest/task/config.yml") {
+			args := report.BacktestArgs(spec, "$backtest/task", false)
+			if !strings.Contains(args, "--out $backtest/task/run ") || !strings.Contains(args, "--config $backtest/task/config.yml") {
 				t.Fatalf("ordinary command escaped reserved task subtree: %s", args)
 			}
 			// Ordinary entry reserves the requested output with this same allocator.
@@ -72,7 +74,7 @@ func TestWebUnifiedTaskOwnsOrdinaryOutputAndCollectedArtifact(t *testing.T) {
 			} {
 				t.Run(state.name, func(t *testing.T) {
 					results[0].Unresolved = state.unresolved
-					report := unifiedBacktestReport{Version: 1, Status: state.status, Errors: state.errors, Results: results}
+					report := report.Unified{Version: 1, Status: state.status, Errors: state.errors, Results: results}
 					body, err := json.Marshal(report)
 					if err != nil {
 						t.Fatal(err)

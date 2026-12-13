@@ -49,9 +49,9 @@ func TestLiveMCPScriptToolsFollowLevel(t *testing.T) {
 		user string
 		want []string
 	}{
-		{"reader", scriptmcp.ReadTools},
-		{"operator", append(slices.Clone(scriptmcp.ReadTools), "script_run")},
-		{"trader", scriptmcp.ToolNames},
+		{"reader", scriptmcp.ReadTools()},
+		{"operator", append(slices.Clone(scriptmcp.ReadTools()), "script_run")},
+		{"trader", scriptmcp.ToolNames()},
 	} {
 		t.Run(tc.user, func(t *testing.T) {
 			app, _ := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
@@ -121,7 +121,7 @@ func TestLiveMCPScriptLifecycleAndApprovalGap(t *testing.T) {
 
 func TestGatewayReadNeverExposesScriptTools(t *testing.T) {
 	contract := gateway.NewContract()
-	for _, name := range scriptmcp.ToolNames {
+	for _, name := range scriptmcp.ToolNames() {
 		if contract.IsAccountRead(name) {
 			t.Errorf("%s must not be reachable through the read-only gateway", name)
 		}

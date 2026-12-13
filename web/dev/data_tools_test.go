@@ -3,13 +3,14 @@ package dev
 import (
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/cliui"
+	"github.com/banbox/banbot/web/op"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"

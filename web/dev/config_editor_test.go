@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/web/op"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,9 +13,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/runcfg"
+
 	"github.com/banbox/banbot/config"
 	"github.com/gofiber/fiber/v2"
-	"gopkg.in/yaml.v3"
 )
 
 func editorTestApp(t *testing.T, raw []byte) (*fiber.App, *DevServer, string) {
@@ -58,7 +60,7 @@ func TestWebEditorVersionsAndAtomicSave(t *testing.T) {
 	raw := []byte("# 中文\r\nname: original\r\n")
 	app, _, path := editorTestApp(t, raw)
 	status, read, err := editorRequest(app, http.MethodGet, "/text?path="+url.QueryEscape("$/config.yml"), nil)
-	if err != nil || status != http.StatusOK || read["data"] != string(raw) || read["digest"] != textDigest(raw) {
+	if err != nil || status != http.StatusOK || read["data"] != string(raw) || read["digest"] != editor.Digest(raw) {
 		t.Fatalf("read status=%d result=%v error=%v", status, read, err)
 	}
 	request := map[string]any{"path": "$/config.yml", "content": "name: edited\n"}
@@ -68,7 +70,7 @@ func TestWebEditorVersionsAndAtomicSave(t *testing.T) {
 	}
 	request["digest"] = read["digest"]
 	status, saved, err := editorRequest(app, http.MethodPost, "/save_text", request)
-	if err != nil || status != http.StatusOK || saved["digest"] != textDigest([]byte(request["content"].(string))) {
+	if err != nil || status != http.StatusOK || saved["digest"] != editor.Digest([]byte(request["content"].(string))) {
 		t.Fatalf("save status=%d result=%v error=%v", status, saved, err)
 	}
 	request["content"] = "name: stale\n"
@@ -105,7 +107,7 @@ func TestWebEditorConcurrentVersionedSavesKeepOneWinner(t *testing.T) {
 			defer wg.Done()
 			<-start
 			status, _, err := editorRequest(app, http.MethodPost, "/save_text", map[string]any{
-				"path": "$/config.yml", "content": "name: " + name + "\n", "digest": textDigest(raw),
+				"path": "$/config.yml", "content": "name: " + name + "\n", "digest": editor.Digest(raw),
 			})
 			outcomes <- outcome{status, err}
 		}(name)
@@ -132,11 +134,11 @@ func TestWebEditorConcurrentVersionedSavesKeepOneWinner(t *testing.T) {
 func TestWebEditorCreatesOptionalLocalConfigOnlyFromMissingVersion(t *testing.T) {
 	app, _, basePath := editorTestApp(t, []byte("name: base\n"))
 	path := filepath.Join(filepath.Dir(basePath), "config.local.yml")
-	status, read, err := editorRequest(app, http.MethodGet, "/text?path="+url.QueryEscape(localEditorConfig), nil)
-	if err != nil || status != http.StatusOK || read["data"] != "" || read["digest"] != missingConfigDigest {
+	status, read, err := editorRequest(app, http.MethodGet, "/text?path="+url.QueryEscape(editor.LocalConfig), nil)
+	if err != nil || status != http.StatusOK || read["data"] != "" || read["digest"] != editor.MissingDigest {
 		t.Fatalf("optional file read status=%d result=%v error=%v", status, read, err)
 	}
-	save := map[string]any{"path": localEditorConfig, "content": "name: local\n", "digest": read["digest"]}
+	save := map[string]any{"path": editor.LocalConfig, "content": "name: local\n", "digest": read["digest"]}
 	status, _, err = editorRequest(app, http.MethodPost, "/save_text", save)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("create status=%d error=%v", status, err)
@@ -208,7 +210,7 @@ func TestWebBacktestUsesUnifiedRunSpecWithoutTSProjection(t *testing.T) {
 				}
 				return nil
 			}
-			dir, paths, err := server.prepareBacktestConfigFiles(map[string]string{"@config.yml": raw}, []string{"@config.yml"})
+			dir, paths, err := runcfg.Prepare(server.parsePath, map[string]string{"@config.yml": raw}, []string{"@config.yml"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -248,7 +250,7 @@ func TestWebBacktestRetainsTSProfileAndPreflightFailures(t *testing.T) {
 		{"factor-without-preflight", webFactorConfig, "unified backtest preflight is not configured"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			dir, paths, err := server.prepareBacktestConfigFiles(map[string]string{"@config.yml": test.raw}, []string{"@config.yml"})
+			dir, paths, err := runcfg.Prepare(server.parsePath, map[string]string{"@config.yml": test.raw}, []string{"@config.yml"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -260,7 +262,7 @@ func TestWebBacktestRetainsTSProfileAndPreflightFailures(t *testing.T) {
 		})
 	}
 	server.backtestPreflight = func(*config.RunSpec) error { return fmt.Errorf("mode/capability rejected before services") }
-	dir, paths, err := server.prepareBacktestConfigFiles(map[string]string{"@config.yml": webFactorConfig}, []string{"@config.yml"})
+	dir, paths, err := runcfg.Prepare(server.parsePath, map[string]string{"@config.yml": webFactorConfig}, []string{"@config.yml"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,62 +270,5 @@ func TestWebBacktestRetainsTSProfileAndPreflightFailures(t *testing.T) {
 	_, _, _, err = server.loadBacktestRunSpec(paths)
 	if err == nil || !strings.Contains(err.Error(), "rejected before services") {
 		t.Fatalf("preflight rejection lost: %v", err)
-	}
-}
-
-func TestWebBacktestPrivateCopyPreservesAllAdvancedPathBases(t *testing.T) {
-	server := newTestDevServer(t.TempDir())
-	t.Cleanup(func() { server.Stop(); server.Join() })
-	t.Setenv("WEB_TEST_ARCHIVE", "../env.jsonl")
-	raw := []byte(`data:
-  archive: "${WEB_TEST_ARCHIVE}"
-execution:
-  store: ":memory:"
-  sender_lease_dir: locks
-accounts:
-  shared:
-    store: ../account.db
-    sender_lease_dir: ../account-locks
-run_policy:
-  - name: MomentumVol
-    engine: factor
-    archive: ../history.jsonl
-    chunks:
-      - path: ../chunk.jsonl
-  - name: Legacy
-    archive: user-strategy-value
-    config: {path: user-value}
-`)
-	copy, err := server.backtestConfigContents("$/layers/overlay.yml", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := yaml.Unmarshal(copy, &fields); err != nil {
-		t.Fatal(err)
-	}
-	data := fields["data"].(map[string]any)
-	execution := fields["execution"].(map[string]any)
-	account := fields["accounts"].(map[string]any)["shared"].(map[string]any)
-	policy := fields["run_policy"].([]any)[0].(map[string]any)
-	checks := []struct {
-		value    any
-		relative string
-	}{
-		{data["archive"], "env.jsonl"},
-		{execution["sender_lease_dir"], "layers/locks"},
-		{account["store"], "account.db"},
-		{account["sender_lease_dir"], "account-locks"},
-		{policy["archive"], "history.jsonl"},
-		{policy["chunks"].([]any)[0].(map[string]any)["path"], "chunk.jsonl"},
-	}
-	for _, check := range checks {
-		if check.value != filepath.Join(server.DataDir(), filepath.FromSlash(check.relative)) {
-			t.Fatalf("path %v lost original source base, want %s", check.value, check.relative)
-		}
-	}
-	legacy := fields["run_policy"].([]any)[1].(map[string]any)
-	if execution["store"] != ":memory:" || legacy["archive"] != "user-strategy-value" || legacy["config"].(map[string]any)["path"] != "user-value" || !bytes.Contains(raw, []byte("${WEB_TEST_ARCHIVE}")) {
-		t.Fatal("private normalization changed special path, custom strategy field, or original input")
 	}
 }

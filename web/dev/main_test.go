@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/banbox/banbot/rtenv"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/base"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -66,7 +68,7 @@ func TestListenWithContextStopsFiber(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := fiber.New()
 	done := make(chan error, 1)
-	go func() { done <- listenWithContext(ctx, app, "127.0.0.1:0") }()
+	go func() { done <- base.ListenWithContext(ctx, app, "127.0.0.1:0") }()
 	t.Cleanup(func() { _ = app.Shutdown() })
 	deadline := time.Now().Add(time.Second)
 	for len(app.GetRoutes()) == 0 && time.Now().Before(deadline) {
@@ -208,7 +210,7 @@ func TestMakeNewStratGeneratesCompilableProject(t *testing.T) {
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, "", "")},
 	}})
-	if err := server.makeNewStrat("scratch", "Demo", false); err != nil {
+	if err := server.project().NewStrategy("scratch", "Demo", false); err != nil {
 		t.Fatal(err)
 	}
 	generatedTest := `package scratch
@@ -266,7 +268,7 @@ func TestWebOpenURLOnlyForLocalDesktop(t *testing.T) {
 		{"unresolved host name", CmdArgs{Host: "example.internal", Port: 8000, OpenBrowser: true}, false, true, "en-US", ""},
 	}
 	for _, tc := range cases {
-		if got := webOpenURL(&tc.args, tc.docker, tc.desktop, tc.lang); got != tc.want {
+		if got := base.OpenURL(tc.args.OpenBrowser, tc.args.Host, tc.args.Port, tc.docker, tc.desktop, tc.lang); got != tc.want {
 			t.Fatalf("%s: open url %q, want %q", tc.name, got, tc.want)
 		}
 	}

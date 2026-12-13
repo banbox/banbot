@@ -63,12 +63,30 @@ export const getStrategies = async (): Promise<Result<string[]>> => {
 };
 export const listTasks = (): Promise<Result<Task[]>> =>
 	withData(getApi('/dev/opt_tasks', { limit: 100 }), (rsp) => rsp.items as Task[]);
-export const getTrials = (id: number): Promise<Result<Results>> =>
-	withData(getApi('/dev/opt_trials', { id }));
+// Trials and windows arrive in pages that advance together behind one cursor; read them all.
+export const getTrials = async (id: number): Promise<Result<Results>> => {
+	let merged: Results | undefined;
+	let cursor: string | undefined;
+	for (;;) {
+		const rsp = await getApi('/dev/opt_trials', { task_id: id, limit: 500, cursor });
+		if (rsp.code !== 200) return rsp;
+		const page = rsp as unknown as Results & { next_cursor?: string };
+		merged = merged
+			? {
+					...page,
+					trials: [...merged.trials, ...page.trials],
+					windows: [...merged.windows, ...page.windows]
+				}
+			: page;
+		if (!page.next_cursor) return { ...rsp, data: merged };
+		cursor = page.next_cursor;
+	}
+};
 export const submitRun = (input: Request): Promise<Result<{ task_id: number }>> =>
 	withData(postApi('/dev/run_optimize', input));
 export const cancelRun = (id: number) => postApi('/dev/cancel_optimize', { id });
 export const getTrialDetail = (
 	id: number,
 	trial: string
-): Promise<Result<Record<string, unknown>>> => getApi('/dev/opt_trial_detail', { id, trial });
+): Promise<Result<Record<string, unknown>>> =>
+	getApi('/dev/opt_trial_detail', { task_id: id, trial });

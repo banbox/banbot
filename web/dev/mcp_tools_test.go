@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
@@ -13,9 +12,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
-	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -98,7 +95,7 @@ func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 		t.Fatalf("persisted retry: %+v", replayed)
 	}
 	found := callMCP(t, reopened.MCPRegistry(), mcp.Read, "get_task", map[string]any{"task_id": id})
-	if found.Error != nil || found.Data.(map[string]any)["status"] != int64(ormu.BtStatusInit) {
+	if found.Error != nil || found.Data.(map[string]any)["status"] != float64(ormu.BtStatusInit) {
 		t.Fatalf("get task: %+v", found)
 	}
 	input["separate"] = true
@@ -167,33 +164,6 @@ func TestMCPDevPathsAndEditorWrite(t *testing.T) {
 	}
 }
 
-func TestMCPQuerySeriesPreservesCustomValuesAndNull(t *testing.T) {
-	r := mcp.NewRegistry("test", "UTC")
-	mcp.Register(r, "query_series", "Series test", mcp.Read,
-		func(_ context.Context, _ struct{}, source *mcp.Source) (any, error) {
-			result := &base.SeriesResult{Data: []*orm.DataSeries{
-				{TimeMS: 1, Values: map[string]any{"excluded": true}},
-				{TimeMS: 2, Values: map[string]any{"large": int64(9007199254740993), "flag": true, "label": "funding", "nullable": nil}},
-				{TimeMS: 3, Values: map[string]any{"next": true}},
-			}}
-			paginateMCPSeries(result, source, 1, 1)
-			return result, nil
-		})
-	result := callMCP(t, r, mcp.Read, "query_series", struct{}{})
-	raw, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{`"next_cursor":2`, `"large":9007199254740993`, `"flag":true`, `"label":"funding"`, `"nullable":null`} {
-		if !strings.Contains(string(raw), want) {
-			t.Fatalf("serialized response missing %s: %s", want, raw)
-		}
-	}
-	if strings.Contains(string(raw), "excluded") || strings.Contains(string(raw), `"next":`) {
-		t.Fatalf("wrong page: %s", raw)
-	}
-}
-
 func TestMCPDownloadUsesSharedWorkerAndTaskID(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer func() { s.Stop(); s.Join() }()
@@ -219,7 +189,7 @@ func TestMCPDownloadUsesSharedWorkerAndTaskID(t *testing.T) {
 	}
 	s.Join()
 	found := callMCP(t, registry, mcp.Read, "get_task", map[string]any{"task_id": *submitted.Source.TaskID})
-	if found.Error != nil || found.Data.(map[string]any)["status"] != int64(ormu.BtStatusDone) || calls != 1 {
+	if found.Error != nil || found.Data.(map[string]any)["status"] != float64(ormu.BtStatusDone) || calls != 1 {
 		t.Fatalf("download result: %+v (worker calls: %d)", found, calls)
 	}
 }

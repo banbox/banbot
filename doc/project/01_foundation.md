@@ -328,7 +328,7 @@ run_policy:
 1. 在 `config/types.go` 的 `Config`（或 `RunPolicyConfig`）中加字段，带 `yaml` 与 `mapstructure` tag。根键会由 `decodeUnified` 自动解码。
 2. 若字段是 map 或 list 且希望整块替换（而不是深合并），加入 `config/types.go` 的 `noExtends`。
 3. 若含指针、map、slice，需同步更新深拷贝：`(*Config).Clone()`（`config/biz.go:830`）、`cloneSnapshotConfig`（`config/snapshot.go:55`）、`RunPolicyConfig.Clone()`（`config/biz.go:1133`）。
-4. 若是密钥、口令，需更新 `(*Config).Desensitize()`（`config/biz.go:930`）与 `redactConfigFields`（`config/run_spec.go`）。账户凭据已整体覆盖：`Desensitize` 丢弃整个 `prod`/`test`；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的全部字段及 `extra` 的每个值；Web 设置 YAML（`web/dev/service_setup_yaml.go`）遮蔽敏感键名及 `accounts.<name>.(prod|test).extra` 下的每个值。
+4. 若是密钥、口令，需更新 `(*Config).Desensitize()`（`config/biz.go:930`）与 `redactConfigFields`（`config/run_spec.go`）。账户凭据已整体覆盖：`Desensitize` 丢弃整个 `prod`/`test`；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的全部字段及 `extra` 的每个值；Web 设置 YAML（`web/workspace/setup/yaml.go`）遮蔽敏感键名及 `accounts.<name>.(prod|test).extra` 下的每个值。
 5. 默认值写在 `NormalizeRuntime`；市场、场所、账户绑定相关的默认值与校验写在 `NormalizeMarkets`，`markets.<label>` 的新键还须加入 `config/shallow.go` 的 `marketKeys`。
 6. 若是高级覆盖（data/execution/accounts/factor），还要加入 `config/advanced.go` 的白名单，并在 `config/shallow.go` 的 `accountExecutionKeys` / `factorPolicyKeys` 中登记。
 7. 修改 `Config` 结构后需检查 `DumpYaml` / `HashCode` / `EffectiveYAML` 的输出是否仍可回读（`config/shallow_test.go` 有往返测试）。

@@ -22,19 +22,70 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/sqlitex"
-	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
 
+// regApiPub mounts the routes that need no login: the public operations and the strategy callback.
 func (h *apiHandlers) regApiPub(api fiber.Router) {
-	api.Post("/login", h.postLogin)
-	api.Get("/auth_options", h.getAuthOptions)
-	api.Get("/captcha_challenge", h.getCaptchaChallenge)
-	api.Get("/ping", getPing)
+	op.Fiber(api, op.FiberOptions{Principal: h.requestPrincipal}, h.publicOps()...)
 	api.Post("/strat_call", h.postStratCall)
+}
+
+type pingOut struct {
+	Status string `json:"status"`
+}
+
+type loginIn struct {
+	Username       string `json:"username" validate:"required,max=256"`
+	Password       string `json:"password" validate:"required,max=1024"`
+	TurnstileToken string `json:"turnstile_token,omitempty" validate:"max=4096"`
+	PowToken       string `json:"pow_token,omitempty" validate:"max=4096"`
+}
+
+type loginOut struct {
+	Name     string            `json:"name"`
+	Token    string            `json:"token"`
+	Env      string            `json:"env"`
+	Markets  []core.MarketRef  `json:"markets"`
+	Accounts map[string]string `json:"accounts"`
+}
+
+type authOptionsOut struct {
+	Captcha   string `json:"captcha"`
+	Turnstile struct {
+		Enabled bool   `json:"enabled"`
+		SiteKey string `json:"site_key"`
+	} `json:"turnstile"`
+	Pow struct {
+		Enabled   bool `json:"enabled"`
+		MaxNumber int  `json:"max_number"`
+	} `json:"pow"`
+}
+
+// publicOps are the routes before the login: liveness, the login options, the proof-of-work challenge and the
+// login itself. They answer without a principal; the login and the challenge are rate limited per client address.
+// POST /strat_call stays a hand-written route: its body is the strategy's own free-form JSON.
+func (h *apiHandlers) publicOps() []op.Op {
+	meta := func(name, summary, method, path string) op.Meta {
+		return op.Meta{Name: name, Summary: summary, Method: method, Path: path, Level: op.Read, NoStore: true, NoMCP: true}
+	}
+	return []op.Op{
+		op.Operation[*apiHandlers, struct{}, pingOut]{Meta: meta("ping", "Check that the robot answers", "GET", "/ping"),
+			Handle: func(context.Context, *apiHandlers, struct{}) (pingOut, error) { return pingOut{Status: "pong"}, nil }}.Bind(h),
+		op.Operation[*apiHandlers, struct{}, authOptionsOut]{Meta: meta("get_auth_options", "Read the login captcha options", "GET", "/auth_options"),
+			Handle: func(context.Context, *apiHandlers, struct{}) (authOptionsOut, error) { return h.authOptions(), nil }}.Bind(h),
+		op.Operation[*apiHandlers, struct{}, powChallengeResp]{Meta: meta("get_captcha_challenge", "Issue a signed proof-of-work challenge for the login", "GET", "/captcha_challenge"),
+			Handle: func(ctx context.Context, h *apiHandlers, _ struct{}) (powChallengeResp, error) {
+				return h.captchaChallenge(ctx)
+			}}.Bind(h),
+		op.Operation[*apiHandlers, loginIn, loginOut]{Meta: meta("login", "Log in with a username and password and receive the JWT", "POST", "/login"),
+			Handle: func(ctx context.Context, h *apiHandlers, in loginIn) (loginOut, error) { return h.login(ctx, in) }}.Bind(h),
+	}
 }
 
 func (h *apiHandlers) apiUsers() []*config.UserConfig {
@@ -53,12 +104,6 @@ func (h *apiHandlers) apiUsers() []*config.UserConfig {
 		})
 	}
 	return append(users, cfg.APIServer.Users...)
-}
-
-func getPing(c *fiber.Ctx) error {
-	return c.JSON(fiber.Map{
-		"status": "pong",
-	})
 }
 
 func (h *apiHandlers) postStratCall(c *fiber.Ctx) error {
@@ -251,39 +296,34 @@ func dummyBcrypt(users []*config.UserConfig, supplied string) {
 
 func tooManyAttempts(c *fiber.Ctx, scope, ip, user string, wait int, global bool) error {
 	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(wait))
+	return rateLimited(scope, ip, user, wait, global)
+}
+
+// rateLimited logs a rejected attempt and returns the 429 error carrying the Retry-After seconds.
+func rateLimited(scope, ip, user string, wait int, global bool) error {
 	kind := "locked"
 	if global {
 		kind = "global limit"
 	}
 	log.Warn(scope+" attempt rejected", zap.String("kind", kind), zap.String("ip", ip), zap.String("user", user), zap.Int("retry_after", wait))
-	return fiber.NewError(fiber.StatusTooManyRequests, fmt.Sprintf("too many attempts, retry after %d seconds", wait))
+	return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Retryable: true, RetryAfterMS: int64(wait) * 1000,
+		Reason: fmt.Sprintf("too many attempts, retry after %d seconds", wait)}
 }
 
-func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
-	type LoginRequest struct {
-		Username       string `json:"username" validate:"required"`
-		Password       string `json:"password" validate:"required"`
-		TurnstileToken string `json:"turnstile_token"`
-		PowToken       string `json:"pow_token"`
-	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	var req = new(LoginRequest)
-	if err := base.VerifyArg(c, req, base.ArgBody); err != nil {
-		return err
-	}
-
-	clientIP := h.clientIP(c)
+func (h *apiHandlers) login(ctx context.Context, req loginIn) (loginOut, error) {
+	p, _ := op.PrincipalFrom(ctx)
+	clientIP := p.IP
 	cfg := h.configView()
 	if cfg == nil || cfg.APIServer == nil {
-		return errs.NewMsg(core.ErrBadConfig, "runtime api configuration is required")
+		return loginOut{}, errs.NewMsg(core.ErrBadConfig, "runtime api configuration is required")
 	}
 	guard, guardCfg := h.loginLimiter(), cfg.APIServer.LoginGuard
 	// Locks are checked before any credential or captcha work, so a locked client learns nothing.
 	if wait, global := guard.allow(guardCfg, clientIP, req.Username); wait > 0 {
-		return tooManyAttempts(c, "login", clientIP, req.Username, wait, global)
+		return loginOut{}, rateLimited("login", clientIP, req.Username, wait, global)
 	}
-	if err := h.checkCaptcha(c, cfg.APIServer, req.TurnstileToken, req.PowToken, clientIP); err != nil {
-		return err
+	if err := h.checkCaptcha(ctx, cfg.APIServer, req.TurnstileToken, req.PowToken, clientIP); err != nil {
+		return loginOut{}, err
 	}
 	users := h.apiUsers()
 	var matched bool
@@ -298,7 +338,7 @@ func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 		if len(u.AllowIPs) > 0 && !utils.ArrContains(u.AllowIPs, clientIP) {
 			guard.fail(guardCfg, clientIP, req.Username)
 			log.Warn("login rejected: ip not allowed", zap.String("ip", clientIP), zap.String("user", req.Username))
-			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized from ip: "+clientIP)
+			return loginOut{}, fiber.NewError(fiber.StatusUnauthorized, "unauthorized from ip: "+clientIP)
 		}
 		expHours := u.ExpireHours
 		if expHours == 0 {
@@ -306,14 +346,14 @@ func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 		}
 		token, err := CreateAuthToken(u.Username, cfg.APIServer.JWTSecretKey, expHours)
 		if err != nil {
-			return err
+			return loginOut{}, err
 		}
 		// 只返回有交易历史的账户
 		var accRoles = make(map[string]string)
 		for acc, role := range u.AccRoles {
 			isShow, err := h.accountToShow(nil, acc)
 			if err != nil {
-				return err
+				return loginOut{}, err
 			}
 			if isShow {
 				accRoles[acc] = role
@@ -321,20 +361,14 @@ func (h *apiHandlers) postLogin(c *fiber.Ctx) error {
 		}
 		guard.success(clientIP, req.Username)
 		log.Info("login ok", zap.String("ip", clientIP), zap.String("user", u.Username))
-		return c.JSON(fiber.Map{
-			"name":     cfg.Name,
-			"token":    token,
-			"env":      h.runEnv(),
-			"markets":  h.marketRefs(),
-			"accounts": accRoles,
-		})
+		return loginOut{Name: cfg.Name, Token: token, Env: h.runEnv(), Markets: h.marketRefs(), Accounts: accRoles}, nil
 	}
 	if !matched {
 		dummyBcrypt(users, req.Password)
 	}
 	lock := guard.fail(guardCfg, clientIP, req.Username)
 	log.Warn("login failed", zap.String("ip", clientIP), zap.String("user", req.Username), zap.Int("lock_sec", lock))
-	return fiber.NewError(fiber.StatusUnauthorized, "invalid username or password")
+	return loginOut{}, fiber.NewError(fiber.StatusUnauthorized, "invalid username or password")
 }
 
 func (h *apiHandlers) accountToShow(sess *ormo.Queries, account string) (bool, error) {

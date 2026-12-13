@@ -2,13 +2,14 @@ package dev
 
 import (
 	"context"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"

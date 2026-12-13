@@ -60,7 +60,8 @@ test('the approval API keeps verification available during a block and ignores s
 					const mock = 'export const { acc, getAccApi, postAccApi } = globalThis.approvalTestApi;';
 					return { url: 'data:text/javascript,' + encodeURIComponent(mock), shortCircuit: true };
 				}
-				if (specifier === './request-account') return nextResolve(specifier + '.ts', context);
+				if (specifier === './request-account' || specifier === './paging')
+					return nextResolve(specifier + '.ts', context);
 			}
 			return nextResolve(specifier, context);
 		}
@@ -80,7 +81,7 @@ test('the approval API keeps verification available during a block and ignores s
 			item
 		});
 		assert.deepEqual(posts, [
-			{ path: '/approvals/123/verify', body: { password: 'dashboard-password' } }
+			{ path: '/approval/verify', body: { id: '123', password: 'dashboard-password' } }
 		]);
 		assert.equal(canVerifyApproval(permissions.can_verify, item.reconciliation), false);
 

@@ -9,9 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/workspace/artifact"
+
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func artifactTestRegistry(t *testing.T) (*DevServer, *mcp.Registry) {
@@ -25,8 +29,8 @@ func artifactTestRegistry(t *testing.T) (*DevServer, *mcp.Registry) {
 
 func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 	s, r := artifactTestRegistry(t)
-	run := mcpArtifactRun{Configs: map[string]string{"@config.yml": btExtTestConfig}}
-	grid := mcpArtifactGridArgs{mcpArtifactRun: run, Key: "grid-1", Grid: map[string][]float64{"lookback": {5, 10}}}
+	run := artifact.Run{Configs: map[string]string{"@config.yml": btExtTestConfig}}
+	grid := artifactGridIn{Run: run, Key: "grid-1", Grid: map[string][]float64{"lookback": {5, 10}}}
 	if result := callMCP(t, r, mcp.Read, "submit_backtest_grid", grid); result.Error == nil || result.Error.Code != mcp.CodeForbidden {
 		t.Fatalf("read access to queueing: %+v", result)
 	}
@@ -34,17 +38,17 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 	if first.Error != nil {
 		t.Fatal(first.Error)
 	}
-	receipt := first.Data.(mcpArtifactBatchReceipt)
+	receipt := mustData[artifact.Receipt](t, first)
 	if receipt.BatchID == "" || len(receipt.TaskIDs) != 2 || len(s.notify) != 2 {
 		t.Fatalf("invalid receipt: %+v", receipt)
 	}
 	for _, tool := range []string{"submit_backtest_grid", "get_backtest_batch"} {
 		var args any = grid
 		if tool == "get_backtest_batch" {
-			args = mcpArtifactBatchLookup{BatchID: receipt.BatchID}
+			args = artifactBatchLookupIn{BatchID: receipt.BatchID}
 		}
 		replay := callMCP(t, r, mcp.Run, tool, args)
-		if replay.Error != nil || !reflect.DeepEqual(replay.Data, receipt) || len(s.notify) != 2 {
+		if replay.Error != nil || !reflect.DeepEqual(mustData[artifact.Receipt](t, replay), receipt) || len(s.notify) != 2 {
 			t.Fatalf("%s: %+v", tool, replay)
 		}
 	}
@@ -53,11 +57,11 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		t.Fatalf("grid conflict: %+v", result)
 	}
 	grid.Key = "oversize"
-	grid.Grid["lookback"] = make([]float64, btGridLimit+1)
+	grid.Grid["lookback"] = make([]float64, report.GridLimit+1)
 	if result := callMCP(t, r, mcp.Run, "submit_backtest_grid", grid); result.Error == nil || result.Error.Code != mcp.CodeInvalidArgument {
 		t.Fatalf("grid limit: %+v", result)
 	}
-	batch := mcpArtifactBatchArgs{Key: "batch-1", Runs: []mcpArtifactRun{run, {Configs: map[string]string{"config.yml": "broken: ["}}}}
+	batch := artifactBatchIn{Key: "batch-1", Runs: []artifact.Run{run, {Configs: map[string]string{"config.yml": "broken: ["}}}}
 	if result := callMCP(t, r, mcp.Run, "submit_backtest_batch", batch); result.Error == nil || result.Error.Code != mcp.CodeInvalidArgument || len(s.notify) != 2 {
 		t.Fatalf("invalid batch: %+v", result)
 	}
@@ -66,8 +70,8 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		t.Fatalf("corrected batch: %+v", result)
 	}
 	original := btExtAddTask(t, s, ormu.AddTaskParams{Path: "legacy", Config: btExtTestConfig,
-		Args: "-datadir /private/unused -separate -config /private/unused -out /private/unused", Status: ormu.BtStatusDone})
-	rerun := mcpArtifactRerunArgs{mcpTaskArgs: mcpTaskArgs{TaskID: original.ID}, Key: "rerun-1"}
+		Args: "--datadir /private/unused --separate --config /private/unused --out /private/unused", Status: ormu.BtStatusDone})
+	rerun := artifactRerunIn{mcpTaskArgs: mcpTaskArgs{TaskID: original.ID}, Key: "rerun-1"}
 	first = callMCP(t, r, mcp.Run, "rerun_backtest", rerun)
 	replay := callMCP(t, r, mcp.Run, "rerun_backtest", rerun)
 	if first.Error != nil || replay.Error != nil || first.Source.TaskID == nil || replay.Source.TaskID == nil ||
@@ -78,7 +82,7 @@ func TestMCPArtifactBatchGridAndRerun(t *testing.T) {
 		<-s.notify
 	}
 	task := <-s.notify
-	want := "-separate -out $backtest/" + task.Path + " -prg uiPrg -no-default -config $backtest/" + task.Path + "/config.yml"
+	want := "--separate --out $backtest/" + task.Path + " --prg uiPrg --no-default --config $backtest/" + task.Path + "/config.yml"
 	if task.Args != want {
 		t.Fatalf("unexpected rerun command %q", task.Args)
 	}
@@ -154,31 +158,34 @@ func TestMCPArtifactOrderAndFactorEvidence(t *testing.T) {
 	}
 	artifactTestFile(t, dir, opt.BacktestLifecycleFile, strings.Repeat(`{"order_id":"7","kind":"entry_created","time_ms":null}`+"\n", 129))
 	result := callMCP(t, r, mcp.Read, "get_backtest_order_lifecycle", order)
-	if result.Error != nil || result.Source.NextCursor != 128 ||
-		len(result.Data.(map[string]any)["events"].([]opt.BacktestLifecycleEvent)) != 128 {
+	page := mustData[op.Page[opt.BacktestLifecycleEvent]](t, result)
+	if result.Error != nil || result.Source.NextCursor == nil || page.NextCursor != result.Source.NextCursor || len(page.Items) != 128 {
 		t.Fatalf("order page: %+v", result)
 	}
-	order["offset"] = result.Source.NextCursor
+	order["cursor"] = result.Source.NextCursor
 	result = callMCP(t, r, mcp.Read, "get_backtest_order_lifecycle", order)
-	if result.Error != nil || result.Source.NextCursor != nil ||
-		len(result.Data.(map[string]any)["events"].([]opt.BacktestLifecycleEvent)) != 1 {
+	if page = mustData[op.Page[opt.BacktestLifecycleEvent]](t, result); result.Error != nil || result.Source.NextCursor != nil || len(page.Items) != 1 {
 		t.Fatalf("final order page: %+v", result)
+	}
+	order["limit"] = 501
+	if result = callMCP(t, r, mcp.Read, "get_backtest_order_lifecycle", order); result.Error == nil || result.Error.Field != "limit" {
+		t.Fatalf("order limit: %+v", result)
 	}
 	run := filepath.Join(dir, "run")
 	artifactTestFile(t, run, "run.json", `{"Version":1,"Status":"incomplete","Results":[{"Engine":"factor","StrategyID":"alpha","AccountID":"account"}]}`)
 	factor := map[string]any{"task_id": task.ID}
 	result = callMCP(t, r, mcp.Read, "get_backtest_factor_timeline", factor)
-	if result.Error != nil || !result.Data.(factorTimeline).Partial {
+	if result.Error != nil || !mustData[factorTimelineOut](t, result).Partial {
 		t.Fatalf("missing factor events: %+v", result)
 	}
 	var lines strings.Builder
-	for i := 1; i <= factorTimelinePageSize+1; i++ {
+	for i := 1; i <= report.FactorPageSize+1; i++ {
 		fmt.Fprintf(&lines, `{"Kind":"decision","DecisionTime":%d,"PortfolioID":"p%d","Spec":{"StrategyID":"alpha","AccountID":"account","SnapshotID":"s"}}`+"\n", i, i)
 	}
 	artifactTestFile(t, run, "events.jsonl", lines.String())
 	factor["line"] = 1
 	result = callMCP(t, r, mcp.Read, "get_backtest_factor_timeline", factor)
-	if result.Error != nil || result.Source.NextCursor != factorTimelinePageSize || len(result.Data.(factorTimeline).Decision) == 0 {
+	if result.Error != nil || result.Source.NextCursor != op.IntCursor(report.FactorPageSize) || len(mustData[factorTimelineOut](t, result).Decision) == 0 {
 		t.Fatalf("factor page: %+v", result)
 	}
 }

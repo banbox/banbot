@@ -16,7 +16,7 @@ func TestAgentScriptToolPrivacy(t *testing.T) {
 	}}
 	failed := mcp.Result{Data: map[string]any{"ok": false, "stage": "run", "suggestion": "fix line 3", "error": map[string]any{"kind": "runtime", "hint": "use ctx.data"}}}
 	for _, live := range []bool{false, true} {
-		for _, tool := range scriptmcp.ToolNames {
+		for _, tool := range scriptmcp.ToolNames() {
 			level := mcp.Read
 			if !scriptmcp.IsReadTool(tool) {
 				level = mcp.Trade

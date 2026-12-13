@@ -98,7 +98,7 @@ func errorSchema() map[string]any {
 		"type": "object", "required": []string{"error"},
 		"properties": map[string]any{"error": map[string]any{
 			"type": "object", "required": []string{"code", "message"},
-			"properties": map[string]any{"code": str, "field": str, "message": str},
+			"properties": map[string]any{"code": str, "field": str, "message": str, "details": map[string]any{}},
 		}},
 	}
 }

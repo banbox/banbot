@@ -56,7 +56,7 @@ func (s *DevServer) registerMCPResources(r *mcp.Registry) {
 				return "", err
 			}
 			source := mcp.Source{Version: core.Version}
-			data, err := s.mcpGetOptimizeTrials(ctx, mcpOptimizeTrialsArgs{mcpTaskArgs: mcpTaskArgs{TaskID: id}}, &source)
+			data, err := s.mcpOptimizeTrialsResource(ctx, id, &source)
 			if err != nil {
 				return "", err
 			}

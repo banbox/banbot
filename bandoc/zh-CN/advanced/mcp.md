@@ -26,7 +26,7 @@ go build -o bot .
 
 `doctor` 启动指定的二进制，检查项目和数据目录、MCP 握手、工具权限和策略注册。可加 `--strategy ma:demo` 核对特定策略。启动参数应与安装时一致。
 
-生成的 stdio 配置默认带 `--read-only`。需要提交研究任务、下载或取消时，给 `install` 或 `config` 加 `--allow-research-run`，诊断该权限时也给 `doctor` 加同一参数。使用单独的研究数据目录和数据库。生成的配置不开放源码编辑、构建和实盘交易。
+生成的 stdio 配置默认带 `--read-only`。`--read-only` 暴露的工具就是声明为 `read` 等级的研究工具（包括只读的回测产物查询），没有另外维护的名单。需要提交研究任务、下载或取消时，给 `install` 或 `config` 加 `--allow-research-run`，诊断该权限时也给 `doctor` 加同一参数。使用单独的研究数据目录和数据库。生成的配置不开放源码编辑、构建和实盘交易。
 
 仓库提供 [Claude Code 插件和独立 skills](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md)。插件会提示填写策略二进制、项目和数据目录。独立 skills 可装入支持 `SKILL.md` 的客户端。
 
@@ -136,7 +136,7 @@ api_server:
 1. 用 `get_kb` 和 `list_strategies` 了解引擎和可用策略。用 `get_config_schema` 查询配置字段类型。
 2. 用 `get_data_coverage` 检查数据。用 `query_series` 读取原始时序值，并将响应中的 `source.next_cursor` 作为下一页的 `after_ms`。查询时间使用 Unix 毫秒。K 线自定义列填在 `fields` 中。
 3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。
-4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 的偏移字段传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。 `list_backtests`、`list_tasks`、`search_backtest_logs` 等列表工具把结果中的 `source.next_cursor` 作为 `cursor` 传回即可翻页。
+4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 作为 `cursor` 传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。 `list_backtests`、`list_tasks`、`search_backtest_logs` 等列表工具把结果中的 `source.next_cursor` 作为 `cursor` 传回即可翻页。
 
 使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。`banbot web` 默认允许回环客户端编辑策略源码和触发构建（`--mcp-write` 默认开启，传 `--mcp-write=false` 改为只读/运行）；stdio 命令 `bot mcp` 默认不开启，需要时显式加 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。
 

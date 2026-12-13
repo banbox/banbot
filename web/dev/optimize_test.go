@@ -4,17 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -119,14 +118,14 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 	if err != nil || len(result.Trials) != 2 || result.Trials[1].Status != "failed" || result.Task.Progress != 0.5 {
 		t.Fatalf("results=%+v err=%v", result, err)
 	}
-	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?id=1&trial=..%2Fconfig", nil, 400, nil)
+	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?task_id=1&trial=..%2Fconfig", nil, 400, nil)
 	if err := os.Mkdir(filepath.Join(dir, optimizeResultsDir, "detail"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(dir, "config.yml"), filepath.Join(dir, optimizeResultsDir, "detail", "abcdefghijkl.json")); err != nil {
 		t.Fatal(err)
 	}
-	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?id=1&trial=abcdefghijkl", nil, 404, nil)
+	optimizeTestRequest(t, app, http.MethodGet, "opt_trial_detail?task_id=1&trial=abcdefghijkl", nil, 404, nil)
 	task.Path = "../outside"
 	if _, err := server.optimizeDir(task); err == nil {
 		t.Fatal("accepted escaped task directory")
@@ -153,7 +152,7 @@ func TestOptimizeInvalidYAMLReportsConfigErrorWithoutStack(t *testing.T) {
 	}
 }
 
-func TestOptimizeCancelQueuedAndRunning(t *testing.T) {
+func TestOptimizeCancelQueued(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test uses a POSIX subprocess")
 	}
@@ -164,48 +163,9 @@ func TestOptimizeCancelQueuedAndRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	optimizeTestRequest(t, app, http.MethodPost, "cancel_optimize", map[string]int64{"id": queued}, 200, nil)
-	running, err := server.SubmitOptimize(context.Background(), input)
-	if err != nil {
-		t.Fatal(err)
+	task, err := server.getOptimizeTask(context.Background(), queued)
+	if err != nil || task.Status != btStatusCancelled {
+		t.Fatalf("task=%+v err=%v", task, err)
 	}
-	_, conn, connErr := server.Conn()
-	if connErr != nil {
-		t.Fatal(connErr)
-	}
-	if _, err := conn.Exec("UPDATE task SET status=? WHERE id=?", ormu.BtStatusRunning, running); err != nil {
-		t.Fatal(err)
-	}
-	conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 60 & wait")
-	configureOptimizeProcess(cmd)
-	if err := server.startOptimizeCommand(running, cmd); err != nil {
-		t.Fatal(err)
-	}
-	optimizeTestRequest(t, app, http.MethodPost, "cancel_optimize", map[string]int64{"id": running}, 200, nil)
-	err = cmd.Wait()
-	if err == nil || ctx.Err() != nil {
-		t.Fatalf("cancellation did not terminate the process promptly: %v, context=%v", err, ctx.Err())
-	}
-	server.finishOptimize(running, err)
-	for _, id := range []int64{queued, running} {
-		task, err := server.getOptimizeTask(context.Background(), id)
-		if err != nil || task.Status != btStatusCancelled {
-			t.Fatalf("task=%+v err=%v", task, err)
-		}
-	}
-}
-
-func TestOptimizeCommandPreservesPathsWithSpaces(t *testing.T) {
-	server, _ := optimizeTestServer(t)
-	dir := filepath.Join(t.TempDir(), "with spaces")
-	cmd, err := server.newOptimizeCommand("banbot", dir, optimizeLaunch{Args: []string{"optimize"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := filepath.Join(dir, "config.yml")
-	if cmd.Args[3] != want || !strings.Contains(strings.Join(cmd.Env, "\n"), opt.WorkbenchEnv+"=") {
-		t.Fatalf("unexpected arguments: %q", cmd.Args)
-	}
+	optimizeTestRequest(t, app, http.MethodPost, "cancel_optimize", map[string]int64{"id": queued + 100}, http.StatusNotFound, nil)
 }

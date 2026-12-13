@@ -3,6 +3,7 @@ import { getAccApi, postAccApi } from '$lib/netio';
 import { acc } from './store';
 import { canResumeAccountRequest } from './request-account';
 import type { ApprovalReconciliation } from './approval-reconciliation';
+import { loadAllPages, loadMore } from './paging';
 
 type Target = {
 	order_id?: number | string;
@@ -67,6 +68,8 @@ type ApprovalList = {
 	items: Approval[];
 	real_account: boolean;
 	kill_switch?: { on: boolean; reason: string; by: string; at_ms: number };
+	/** Cursor of the next page when the list is longer than what was loaded. */
+	next_cursor?: string;
 };
 export type ApprovalDecision = 'approve' | 'reject' | 'verify';
 
@@ -78,31 +81,57 @@ export function resetApprovals() {
 	approvalList.set(undefined);
 }
 
+const fetchApprovals = (cursor?: string) =>
+	getAccApi('/approvals', cursor ? { cursor } : undefined);
+
+function readApprovalList(
+	response: Awaited<ReturnType<typeof getAccApi>>
+): ApprovalList | undefined {
+	const { enabled, can_approve, can_verify, pending_count, items, real_account, kill_switch } =
+		response;
+	return response.code === 200 &&
+		typeof enabled === 'boolean' &&
+		typeof can_approve === 'boolean' &&
+		typeof pending_count === 'number'
+		? {
+				enabled,
+				can_approve,
+				can_verify: can_verify === true,
+				pending_count,
+				items: Array.isArray(items) ? items : [],
+				real_account: real_account === true,
+				kill_switch: kill_switch && typeof kill_switch.on === 'boolean' ? kill_switch : undefined,
+				next_cursor:
+					typeof response.next_cursor === 'string' && response.next_cursor
+						? response.next_cursor
+						: undefined
+			}
+		: undefined;
+}
+
+/** Loads the approvals, following next_cursor page after page up to the page budget. */
 export async function refreshApprovals() {
 	const request = ++listRequest;
 	const account = get(acc);
-	const response = await getAccApi('/approvals');
+	const response = await loadAllPages(fetchApprovals);
 	if (request !== listRequest || !canResumeAccountRequest(false, account, get(acc))) return;
-	const { enabled, can_approve, can_verify, pending_count, items, real_account, kill_switch } =
-		response;
-	approvalList.set({
-		data:
-			response.code === 200 &&
-			typeof enabled === 'boolean' &&
-			typeof can_approve === 'boolean' &&
-			typeof pending_count === 'number'
-				? {
-						enabled,
-						can_approve,
-						can_verify: can_verify === true,
-						pending_count,
-						items: Array.isArray(items) ? items : [],
-						real_account: real_account === true,
-						kill_switch:
-							kill_switch && typeof kill_switch.on === 'boolean' ? kill_switch : undefined
-					}
-				: undefined
-	});
+	approvalList.set({ data: readApprovalList(response) });
+}
+
+/** Continues a list the page budget cut short. */
+export async function loadMoreApprovals() {
+	const current = get(approvalList)?.data;
+	if (!current?.next_cursor) return;
+	const request = ++listRequest;
+	const account = get(acc);
+	const response = await loadMore(
+		{ code: 200, ...current } as Awaited<ReturnType<typeof getAccApi>>,
+		current.items,
+		current.next_cursor,
+		fetchApprovals
+	);
+	if (request !== listRequest || !canResumeAccountRequest(false, account, get(acc))) return;
+	approvalList.set({ data: readApprovalList(response) ?? current });
 }
 
 export async function getApproval(id: string) {

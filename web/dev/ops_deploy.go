@@ -2,19 +2,12 @@ package dev
 
 import (
 	"context"
-	"github.com/banbox/banbot/web/workspace/deploy"
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/gofiber/fiber/v2"
 )
-
-type deployOptionsOut struct {
-	Strategies    []string `json:"strategies"`
-	Revision      string   `json:"revision"`
-	PaperAccounts []string `json:"paper_accounts"`
-	LiveAccounts  []string `json:"live_accounts"`
-}
 
 // deployPreviewIn describes the paper deployment to build and check.
 type deployPreviewIn struct {
@@ -28,10 +21,10 @@ type deployPreviewIn struct {
 }
 
 func (in *deployPreviewIn) Validate() error {
-	if !deployAccountName.MatchString(in.Account) {
+	switch {
+	case !deploy.AccountName.MatchString(in.Account):
 		return op.Invalid("account", "expected a paper account name")
-	}
-	if in.Source != "strategy" && in.TaskID <= 0 {
+	case in.Source != "strategy" && in.TaskID <= 0:
 		return op.Invalid("task_id", "provide the strategy, or a task_id (and trial for source=trial)")
 	}
 	return nil
@@ -51,92 +44,77 @@ type deployLiveReviewIn struct {
 	Env     string `json:"env" validate:"required,oneof=prod test"`
 }
 
-type deployLiveReviewOut struct {
-	Diff   string        `json:"diff"`
-	Checks []DeployCheck `json:"checks"`
+func (in *deployLiveReviewIn) Validate() error {
+	if !deploy.AccountName.MatchString(in.Account) {
+		return op.Invalid("account", "expected a live account name")
+	}
+	return nil
 }
 
 // deployReady fails unless local paper deployment is enabled (the dev server was started with a password).
 func (s *DevServer) deployReady() error {
-	if !s.deployment.enabled || s.deployment.base == nil || s.deployment.inspect == nil {
+	if !s.deployment.Ready() {
 		return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Reason: "paper deployment needs the local Web server started with a password"}
 	}
 	return nil
 }
 
 // deployOps are the paper deployment operations under /api/dev/deploy; they sit behind guardDeploy.
-// get_deploy_options and preview_deploy are also tools of the research MCP server (see registerMCPDeployControls).
+// get_deploy_options and preview_deploy are also tools of the research MCP server (registerMCPDeployControls);
+// the other operations are REST only (NoMCP): the MCP server has its own start/stop with confirm gates and
+// a run view without logs (mcp_deployments.go).
 func (s *DevServer) deployOps() []op.Op {
+	// m describes a route; ui marks the ones without an MCP tool, writes are POSTs.
+	m := func(name, path, summary string, level op.Level, ui bool) op.Meta {
+		meta := op.Meta{Name: name, Path: path, Summary: summary, Level: level, NoStore: true, NoMCP: ui, Idempotent: level == op.Read}
+		if level != op.Read {
+			meta.Method = "POST"
+		}
+		return meta
+	}
+	notFound := func() error {
+		return &op.APIError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "id", Reason: "deployment was not found"}
+	}
 	return []op.Op{
-		op.Operation[*DevServer, struct{}, deployOptionsOut]{
-			Meta: op.Meta{Name: "get_deploy_options", Path: "/deploy/options", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "List strategies, paper accounts and the revision usable for a paper deployment. Use it before preview_deploy"},
-			Handle: func(_ context.Context, s *DevServer, _ struct{}) (deployOptionsOut, error) {
+		wsBind(s, m("get_deploy_options", "/deploy/options", "List strategies, paper accounts and the revision usable for a paper deployment. Use it before preview_deploy", op.Read, false),
+			func(_ context.Context, s *DevServer, _ struct{}) (deploy.Options, error) {
 				if err := s.deployReady(); err != nil {
-					return deployOptionsOut{}, err
+					return deploy.Options{}, err
 				}
-				out, err := s.deployOptionsCore()
-				return out, fiberToolError(err)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, deployPreviewIn, deployPreview]{
-			Meta: op.Meta{Name: "preview_deploy", Method: "POST", Path: "/deploy/preview", Level: op.Run, NoStore: true,
-				Summary: "Build and check a paper deployment configuration (redacted) without starting it. Live accounts are refused"},
-			Handle: func(ctx context.Context, s *DevServer, in deployPreviewIn) (deployPreview, error) {
+				return s.deployment.ListOptions()
+			}),
+		wsBind(s, m("preview_deploy", "/deploy/preview", "Build and check a paper deployment configuration (redacted) without starting it. Live accounts are refused", op.Run, false),
+			func(ctx context.Context, s *DevServer, in deployPreviewIn) (deploy.Preview, error) {
 				if err := s.deployReady(); err != nil {
-					return deployPreview{}, err
+					return deploy.Preview{}, err
 				}
-				out, err := s.previewDeployCore(ctx, deployRequest{Source: in.Source, Strategy: in.Strategy, Revision: in.Revision,
+				return s.deployment.Build(ctx, deploy.Request{Source: in.Source, Strategy: in.Strategy, Revision: in.Revision,
 					TaskID: in.TaskID, Trial: in.Trial, Account: in.Account, Port: in.Port})
-				return out, fiberToolError(err)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, deployIDIn, deploy.Run]{
-			Meta: op.Meta{Name: "start_deploy_run", Method: "POST", Path: "/deploy/start", Level: op.Edit, NoStore: true,
-				Summary: "Start a previewed paper deployment as a managed local process"},
-			Handle: func(ctx context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
-				out, err := s.startDeployCore(ctx, deployIDBody{ID: in.ID})
-				return out, fiberToolError(err)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, struct{}, deployRunsOut]{
-			Meta: op.Meta{Name: "list_deploy_runs", Path: "/deploy/runs", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "List the latest managed paper deployment runs"},
-			Handle: func(context.Context, *DevServer, struct{}) (deployRunsOut, error) {
-				runs := s.deployment.runs.List()
-				if runs == nil {
-					runs = []deploy.Run{}
-				}
-				return deployRunsOut{Items: runs}, nil
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, deployIDIn, deploy.Run]{
-			Meta: op.Meta{Name: "get_deploy_run", Path: "/deploy/run", Level: op.Read, Idempotent: true, NoStore: true,
-				Summary: "Read one managed paper deployment run with its log tail"},
-			Handle: func(_ context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
-				run, err := s.deployment.runs.Get(in.ID)
+			}),
+		wsBind(s, m("start_deploy_run", "/deploy/start", "Start a previewed paper deployment as a managed local process", op.Edit, true),
+			func(ctx context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
+				return s.deployment.Start(ctx, in.ID)
+			}),
+		wsBind(s, m("list_deploy_runs", "/deploy/runs", "List the latest managed paper deployment runs", op.Read, true),
+			func(context.Context, *DevServer, struct{}) (deployRunsOut, error) {
+				return deployRunsOut{Items: append([]deploy.Run{}, s.deployment.Runs.List()...)}, nil
+			}),
+		wsBind(s, m("get_deploy_run", "/deploy/run", "Read one managed paper deployment run with its log tail", op.Read, true),
+			func(_ context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
+				run, err := s.deployment.Runs.Get(in.ID)
 				if err != nil {
-					return deploy.Run{}, &op.APIError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "id", Reason: "deployment was not found"}
+					return deploy.Run{}, notFound()
 				}
 				return run, nil
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, deployIDIn, deploy.Run]{
-			Meta: op.Meta{Name: "stop_deploy_run", Method: "POST", Path: "/deploy/stop", Level: op.Edit, NoStore: true,
-				Summary: "Stop a managed paper deployment run"},
-			Handle: func(_ context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
-				out, err := s.stopDeployCore(deployIDBody{ID: in.ID})
-				return out, fiberToolError(err)
-			},
-		}.Bind(s),
-		op.Operation[*DevServer, deployLiveReviewIn, deployLiveReviewOut]{
-			Meta: op.Meta{Name: "preview_live_deploy", Method: "POST", Path: "/deploy/live-preview", Level: op.Run, NoStore: true,
-				Summary: "Review the configuration diff that moves a previewed paper deployment to a live account"},
-			Handle: func(_ context.Context, s *DevServer, in deployLiveReviewIn) (deployLiveReviewOut, error) {
-				out, err := s.previewLiveDeployCore(in)
-				return out, fiberToolError(err)
-			},
-		}.Bind(s),
+			}),
+		wsBind(s, m("stop_deploy_run", "/deploy/stop", "Stop a managed paper deployment run", op.Edit, true),
+			func(_ context.Context, s *DevServer, in deployIDIn) (deploy.Run, error) {
+				return s.deployment.Stop(in.ID)
+			}),
+		wsBind(s, m("preview_live_deploy", "/deploy/live-preview", "Review the configuration diff that moves a previewed paper deployment to a live account", op.Run, true),
+			func(_ context.Context, s *DevServer, in deployLiveReviewIn) (deploy.LiveReview, error) {
+				return s.deployment.ReviewLive(in.ID, in.Account, in.Env)
+			}),
 	}
 }
 

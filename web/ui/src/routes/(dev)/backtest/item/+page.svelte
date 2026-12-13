@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { offsetCursor } from '$lib/cursor';
 	import { leverageText, rejectRows } from '$lib/dash/account-snapshot';
 	import { rejectLabel } from '$lib/dash/reject-label';
 	import FramePanel from '$lib/backtest/FramePanel.svelte';
@@ -352,9 +353,8 @@
 		const start = startMS || parseInputTime(startDate);
 		const end = endMS || parseInputTime(endDate ? endDate + 'T23:59:59.999' : '');
 		if (Number.isNaN(start) || Number.isNaN(end)) return { code: 400, msg: m.invalid_input_time() };
-		return getApi('/dev/bt_orders', {
+		return getApi('/dev/bt_order_summary', {
 			task_id: id,
-			summary: true,
 			symbol,
 			strategy,
 			enter_tag: enterTag,
@@ -385,14 +385,18 @@
 	}
 
 	async function requestOrders(page: number, pageSize: number) {
-		const rsp = await getApi('/dev/bt_orders', { ...orderQuery(), page, page_size: pageSize });
-		if (rsp.code !== 200 || !Array.isArray(rsp.orders))
+		const rsp = await getApi('/dev/bt_orders', {
+			...orderQuery(),
+			cursor: offsetCursor((page - 1) * pageSize),
+			limit: pageSize
+		});
+		if (rsp.code !== 200 || !Array.isArray(rsp.items))
 			throw new Error(m.research_orders_unavailable());
-		const items: ReportOrder[] = rsp.orders.map((order: InOutOrder, index: number) => ({
+		const items: ReportOrder[] = rsp.items.map((order: InOutOrder, index: number) => ({
 			...order,
 			resultIndex: rsp.result_indices?.[index]
 		}));
-		return { items, total: rsp.total as number };
+		return { items, total: rsp.total as number, next: rsp.next_cursor as string | undefined };
 	}
 
 	async function loadOrders() {
@@ -415,12 +419,19 @@
 	}
 
 	const orderExportLimit = 10000;
+	const orderExportPage = 1000;
 
 	async function loadOrderExport(fills = false) {
-		const result = await requestOrders(1, orderExportLimit);
-		if (result.total > orderExportLimit)
+		const first = await requestOrders(1, orderExportPage);
+		if (first.total > orderExportLimit)
 			throw new Error(m.research_export_order_limit({ count: orderExportLimit }));
-		return fills ? fillSummaryRows(result.items) : orderExportRows(result.items);
+		const items = [...first.items];
+		for (let n = 2; items.length < first.total; n++) {
+			const next = await requestOrders(n, orderExportPage);
+			if (next.items.length === 0) break;
+			items.push(...next.items);
+		}
+		return fills ? fillSummaryRows(items) : orderExportRows(items);
 	}
 
 	async function loadRecordedFillsExport() {
@@ -646,8 +657,7 @@
 			// load orders for specified range
 			const rsp = await getApi('/dev/bt_orders', {
 				task_id: id,
-				page: 1,
-				page_size: 1000,
+				limit: 1000,
 				symbol: drawOrder.symbol,
 				start_ms: startMS,
 				end_ms: endMS
@@ -657,7 +667,7 @@
 				alerts.error(rsp.msg || 'load orders failed');
 				return;
 			}
-			pairOrders = rsp.orders;
+			pairOrders = rsp.items;
 		}
 		renderChartOrders(chart);
 	}

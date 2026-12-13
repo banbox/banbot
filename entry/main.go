@@ -119,18 +119,17 @@ func ExecuteContext(ctx context.Context, args []string) (execErr error) {
 		command.SilenceErrors = true
 		command.SilenceUsage = true
 	}
-	args = normalizeLegacyFlags(command, args)
 	setJSONQueryInvocation(command, args)
 	command.SetArgs(args)
 	return command.ExecuteContext(ctx)
 }
 
 func isImplicitWebInvocation(args []string) bool {
-	if len(args) == 0 || !strings.HasPrefix(args[0], "-") {
+	if len(args) == 0 || !strings.HasPrefix(args[0], "--") {
 		return false
 	}
 	switch args[0] {
-	case "-h", "-help", "--help", "-v", "-version", "--version":
+	case "--help", "--version":
 		return false
 	default:
 		return true
@@ -358,44 +357,4 @@ func newMergeAssetsCommand() *cobra.Command {
 	command.Flags().StringVar(&dataDir, "datadir", "", "path used to resolve @/$ file paths")
 	command.Flags().StringVar(&lines, "lines", "Real,Available", "comma-separated line names to extract")
 	return command
-}
-
-// normalizeLegacyFlags rewrites single-dash long flags: web/dev persists and replays backtest task args in that form.
-func normalizeLegacyFlags(root *cobra.Command, args []string) []string {
-	longFlags := map[string]bool{"help": true, "version": true}
-	var collectFlags func(command *cobra.Command)
-	collectFlags = func(command *cobra.Command) {
-		command.Flags().VisitAll(func(flag *pflag.Flag) {
-			longFlags[flag.Name] = true
-		})
-		for _, child := range command.Commands() {
-			collectFlags(child)
-		}
-	}
-	collectFlags(root)
-
-	normalized := append([]string(nil), args...)
-	flagsEnded := false
-	for i, arg := range normalized {
-		if arg == "--" {
-			flagsEnded = true
-			continue
-		}
-		if flagsEnded {
-			continue
-		}
-		if len(arg) < 3 || !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--") {
-			continue
-		}
-		first := arg[1]
-		if first >= '0' && first <= '9' || first == '.' {
-			continue
-		}
-		name := strings.SplitN(arg[1:], "=", 2)[0]
-		if !longFlags[name] {
-			continue
-		}
-		normalized[i] = "-" + arg
-	}
-	return normalized
 }

@@ -184,23 +184,34 @@ export interface DevGetBtDetailInput {
 
 export type DevGetBtDetailOutput = Record<string, unknown>;
 
-export interface DevListBtOrdersInput {
+export interface DevGetBacktestOrdersInput {
 	task_id: number;
-	page?: number;
-	page_size?: number;
 	symbol?: string;
 	strategy?: string;
 	enter_tag?: string;
 	exit_tag?: string;
 	start_ms?: number;
 	end_ms?: number;
-	sort_field?: string;
-	sort_order?: string;
-	summary?: boolean;
+	sort_field?: "symbol" | "direction" | "leverage" | "enter_at" | "enter_tag" | "enter_price" | "enter_amount" | "exit_at" | "exit_tag" | "exit_price" | "exit_amount" | "profit";
+	sort_order?: "asc" | "desc";
 	include_result_index?: boolean;
+	cursor?: string;
+	limit?: number;
 }
 
-export type DevListBtOrdersOutput = Record<string, unknown>;
+export type DevGetBacktestOrdersOutput = { items: null | Array<null | { enter: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; enter_at: number; enter_tag: string; exit: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; exit_at: number; exit_tag: string; id: number; info: Record<string, unknown>; init_price: number; leverage: number; max_draw_down: number; max_pft_rate: number; oco_group?: string; profit: number; profit_rate: number; quote_cost: number; short: boolean; sid: number; status: number; stg_ver: number; stop: number; strategy: string; symbol: string; task_id: number; timeframe: string; }>; next_cursor?: string; result_indices?: null | Array<number>; total: number; };
+
+export interface DevGetBtOrderSummaryInput {
+	task_id: number;
+	symbol?: string;
+	strategy?: string;
+	enter_tag?: string;
+	exit_tag?: string;
+	start_ms?: number;
+	end_ms?: number;
+}
+
+export type DevGetBtOrderSummaryOutput = { data: unknown; };
 
 export interface DevGetBtConfigInput {
 	task_id: number;
@@ -227,7 +238,7 @@ export interface DevGetBtOrderLifecycleInput {
 	result?: number;
 }
 
-export type DevGetBtOrderLifecycleOutput = { events: unknown; truncated: boolean; };
+export type DevGetBtOrderLifecycleOutput = { events: null | Array<{ kind: string; order_id: number; time_ms: null | number; }>; truncated: boolean; };
 
 export interface DevGetBtLogsInput {
 	task_id: number;
@@ -245,6 +256,18 @@ export interface DevGetProcessLogsInput {
 }
 
 export type DevGetProcessLogsOutput = { data: string; next_cursor?: string; status: string; };
+
+export interface DevGetBacktestSignalsInput {
+	task_id: number;
+	symbol?: string;
+	timeframe?: string;
+	start_ms?: number;
+	end_ms?: number;
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevGetBacktestSignalsOutput = { available: boolean; items: null | Array<{ account: string; action: string; amount?: number; bar_ms?: number; direction: string; kind: string; order_ids?: null | Array<string>; price?: number; reason: string; rejection?: string; status?: string; strategy: string; symbol: string; time_ms: number; timeframe: string; }>; next_cursor?: string; version?: number; };
 
 export interface DevUpdateNoteInput {
 	task_id: number;
@@ -322,6 +345,21 @@ export interface DevCompareMetricsInput {
 
 export type DevCompareMetricsOutput = null | { differences: null | Array<string>; tasks: null | Array<{ hasAssets: boolean; id: number; inputs: Record<string, unknown>; metrics: Record<string, null | number>; status: number; }>; };
 
+export interface DevGetOptimizeTrialsInput {
+	task_id: number;
+	cursor?: string;
+	limit?: number;
+}
+
+export type DevGetOptimizeTrialsOutput = { next_cursor?: string; task: { created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }; trials: null | Array<{ batch?: number; detail?: string; end_ms: number; error?: string; group: string; id: string; metrics?: null | { drawdown: null | number; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; params: Record<string, number>; phase?: string; replay_pairs?: null | Array<string>; replay_policy?: string; score?: null | number; section?: string; seq?: number; source?: string; start_ms: number; status: string; }>; windows: null | Array<{ cumulative?: null | { drawdown: null | number; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; policies?: Record<string, Record<string, number>>; status: string; test_end_ms: number; test_orders: number; train_end_ms: number; train_start_ms: number; }>; };
+
+export interface DevGetOptTrialDetailInput {
+	task_id: number;
+	trial: string;
+}
+
+export type DevGetOptTrialDetailOutput = { data: null | Array<number>; };
+
 export interface DevGetBtOptimizeDraftInput {
 	task_id?: number;
 }
@@ -357,19 +395,6 @@ export interface DevListOptTasksInput {
 
 export type DevListOptTasksOutput = { items: null | Array<{ created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }>; next_cursor?: string; };
 
-export interface DevGetOptTrialsInput {
-	id: number;
-}
-
-export type DevGetOptTrialsOutput = null | { task: { created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }; trials: null | Array<{ batch?: number; detail?: string; end_ms: number; error?: string; group: string; id: string; metrics?: null | { drawdown: null | number; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; params: Record<string, number>; phase?: string; replay_pairs?: null | Array<string>; replay_policy?: string; score?: null | number; section?: string; seq?: number; source?: string; start_ms: number; status: string; }>; windows: null | Array<{ cumulative?: null | { drawdown: null | number; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; policies?: Record<string, Record<string, number>>; status: string; test_end_ms: number; test_orders: number; train_end_ms: number; train_start_ms: number; }>; };
-
-export interface DevGetOptTrialDetailUiInput {
-	id: number;
-	trial: string;
-}
-
-export type DevGetOptTrialDetailUiOutput = { data: null | Array<number>; };
-
 export interface DevGetOptTrialDraftInput {
 	id: number;
 	trial: string;
@@ -386,11 +411,12 @@ export type DevCancelOptimizeOutput = { task_id: number; };
 export interface DevGetBtFactorTimelineInput {
 	task_id: number;
 	result?: number;
-	offset?: number;
 	line?: number;
+	cursor?: string;
+	limit?: number;
 }
 
-export type DevGetBtFactorTimelineOutput = { acceptance?: null | Array<number>; ambiguous?: boolean; decision?: null | Array<number>; decisions: null | Array<{ line: number; portfolioId: string; time: number; }>; more: boolean; panel?: null | Array<{ Column: string; SID: number; Validity: string; Value: null | Array<number>; }>; panelTruncated?: boolean; partial: boolean; resolved?: null | Array<number>; };
+export type DevGetBtFactorTimelineOutput = { acceptance?: null | Array<number>; ambiguous?: boolean; decision?: null | Array<number>; decisions: null | Array<{ line: number; portfolioId: string; time: number; }>; more: boolean; next_cursor?: string; panel?: null | Array<{ Column: string; SID: number; Validity: string; Value: null | Array<number>; }>; panelTruncated?: boolean; partial: boolean; resolved?: null | Array<number>; };
 
 export interface DevBtDataDraftInput {
 	configs?: Record<string, string>;
@@ -423,18 +449,6 @@ export interface DevGetBtResearchCurveInput {
 
 export type DevGetBtResearchCurveOutput = null | { dailyEquity: null | Array<Array<number>>; plots: { labels: null | Array<string>; real: null | Array<number>; }; };
 
-export interface DevGetBacktestSignalsInput {
-	task_id: number;
-	symbol?: string;
-	timeframe?: string;
-	start_ms?: number;
-	end_ms?: number;
-	cursor?: string;
-	limit?: number;
-}
-
-export type DevGetBacktestSignalsOutput = { available: boolean; items: null | Array<{ account: string; action: string; amount?: number; bar_ms?: number; direction: string; kind: string; order_ids?: null | Array<string>; price?: number; reason: string; rejection?: string; status?: string; strategy: string; symbol: string; time_ms: number; timeframe: string; }>; next_cursor?: string; version?: number; };
-
 export interface DevScriptApiListInput {
 }
 
@@ -461,6 +475,53 @@ export interface DevScriptApiGetInput {
 
 export type DevScriptApiGetOutput = { data: unknown; };
 
+export interface DevScriptApiRunInput {
+	slot?: string;
+	source?: string;
+	name?: string;
+	version?: number;
+	hash?: string;
+	params?: Record<string, unknown>;
+	input?: Record<string, unknown>;
+	asof_ms?: number;
+	async?: boolean;
+	idempotency_key?: string;
+}
+
+export type DevScriptApiRunOutput = { data?: unknown; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; };
+
+export interface DevScriptApiConfirmPreviewInput {
+	kind: "activate" | "rollback" | "disable";
+	name: string;
+	version?: number;
+}
+
+export type DevScriptApiConfirmPreviewOutput = { data: unknown; };
+
+export interface DevScriptApiActivateInput {
+	name: string;
+	version?: number;
+	confirmed?: boolean;
+}
+
+export type DevScriptApiActivateOutput = { data: unknown; };
+
+export interface DevScriptApiRollbackInput {
+	name: string;
+	version?: number;
+	confirmed?: boolean;
+}
+
+export type DevScriptApiRollbackOutput = { data: unknown; };
+
+export interface DevScriptApiDisableInput {
+	name: string;
+	version?: number;
+	confirmed?: boolean;
+}
+
+export type DevScriptApiDisableOutput = { data: unknown; };
+
 export interface DevGetDataSourceCapabilitiesInput {
 }
 
@@ -477,6 +538,17 @@ export interface DevGetDataSeriesDiagnosticsInput {
 }
 
 export type DevGetDataSeriesDiagnosticsOutput = null | { coverage?: null | { spans: null | Array<{ end_ms: number; start_ms: number; state: string; }>; sparse: boolean; truncated: boolean; }; coverage_error?: boolean; data: null | Array<{ closed: boolean; end_ms: number; time_ms: number; values: Record<string, unknown>; }>; download_available?: boolean; fields?: null | Array<string>; schema: null | { fields: null | Array<{ name: string; nullability: string; role?: string; type: string; }>; source: string; stored_timeframe: string; table: string; timeframe: string; }; symbol?: string; values_error?: boolean; };
+
+export interface DevStartDataSeriesDownloadInput {
+	source: string;
+	timeframe: string;
+	sid?: number;
+	start_ms?: number;
+	end_ms?: number;
+	idempotency_key: string;
+}
+
+export type DevStartDataSeriesDownloadOutput = { data: unknown; };
 
 export interface DevListDataAuditReportsInput {
 	cursor?: string;
@@ -503,6 +575,53 @@ export interface DevGetDataDerivedDiagnosticsInput {
 }
 
 export type DevGetDataDerivedDiagnosticsOutput = null | { alignment?: null | { fill: string; live_wait_ms: number; max_wait_ms: number; mode: string; ohlc: boolean; }; binding_error?: string; declaration_id?: string; declaration_sid?: number; input_modes: null | Array<string>; project_go_limitation: string; source?: string; source_legs?: null | Array<{ exchange?: string; fields: null | Array<string>; market?: string; sid?: number; source: string; symbol: string; }>; status: string; stream_id?: string; stream_sid?: number; timeframe?: string; warmup?: null | { lookback_bars: number; max_window_bars: number; requested_bars: number; source_bars: number; }; };
+
+export interface DevGetOnboardingStatusInput {
+}
+
+export type DevGetOnboardingStatusOutput = { backtest: string; code: number; data_dir: string; database: string; latest_backtest_id?: number; market_data: string; markets?: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; setup_only?: boolean; strategy: string; workspace_id: string; };
+
+export interface DevGetSetupModeInput {
+}
+
+export type DevGetSetupModeOutput = { setup_only: boolean; };
+
+export interface DevGetSetupConfigInput {
+	account?: string;
+	market?: string;
+}
+
+export type DevGetSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; };
+
+export interface DevSaveSetupConfigInput {
+	digest: string;
+	changes?: Record<string, unknown>;
+	target?: "database" | "market";
+}
+
+export type DevSaveSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; };
+
+export interface DevCheckSetupConnectionInput {
+	digest: string;
+	changes?: Record<string, unknown>;
+	target?: "database" | "market";
+}
+
+export type DevCheckSetupConnectionOutput = { ok: boolean; };
+
+export interface DevGetSetupYamlInput {
+	file: "base" | "local";
+}
+
+export type DevGetSetupYamlOutput = { data: string; digest: string; };
+
+export interface DevSaveSetupYamlInput {
+	file: "base" | "local";
+	content?: string;
+	digest: string;
+}
+
+export type DevSaveSetupYamlOutput = { digest: string; };
 
 export interface DevCreateConnectCodeInput {
 	level?: string;
@@ -683,6 +802,7 @@ export const devOperations = {
 	cancel_backtest: { method: 'POST', path: '/api/dev/cancel_backtest', level: 'operate' },
 	cancel_optimize: { method: 'POST', path: '/api/dev/cancel_optimize', level: 'operate' },
 	cancel_task: { method: 'POST', path: '/api/dev/cancel_task', level: 'operate' },
+	check_setup_connection: { method: 'POST', path: '/api/dev/setup/test', level: 'operate' },
 	compare_backtest_results_ui: { method: 'GET', path: '/api/dev/compare_backtest_results', level: 'read' },
 	compare_metrics: { method: 'GET', path: '/api/dev/compare_metrics', level: 'read' },
 	create_connect_code: { method: 'POST', path: '/api/dev/connect/code', level: 'read' },
@@ -696,6 +816,7 @@ export const devOperations = {
 	factor_research_submit: { method: 'POST', path: '/api/dev/factor_research', level: 'operate' },
 	factor_validate: { method: 'POST', path: '/api/dev/factor_validate', level: 'read' },
 	get_backtest_batch_ui: { method: 'GET', path: '/api/dev/backtest_batch', level: 'read' },
+	get_backtest_orders: { method: 'GET', path: '/api/dev/bt_orders', level: 'read' },
 	get_backtest_signals: { method: 'GET', path: '/api/dev/bt_signals', level: 'read' },
 	get_backtest_snapshot: { method: 'GET', path: '/api/dev/backtest_snapshot', level: 'read' },
 	get_bt_benchmark: { method: 'GET', path: '/api/dev/bt_benchmark', level: 'read' },
@@ -706,6 +827,7 @@ export const devOperations = {
 	get_bt_optimize_draft: { method: 'GET', path: '/api/dev/bt_optimize_draft', level: 'read' },
 	get_bt_options: { method: 'GET', path: '/api/dev/bt_options', level: 'read' },
 	get_bt_order_lifecycle: { method: 'GET', path: '/api/dev/bt_order_lifecycle', level: 'read' },
+	get_bt_order_summary: { method: 'GET', path: '/api/dev/bt_order_summary', level: 'read' },
 	get_bt_research_curve: { method: 'GET', path: '/api/dev/bt_research_curve', level: 'read' },
 	get_bt_strat_text: { method: 'GET', path: '/api/dev/bt_strat_text', level: 'read' },
 	get_bt_strat_tree: { method: 'GET', path: '/api/dev/bt_strat_tree', level: 'read' },
@@ -722,12 +844,16 @@ export const devOperations = {
 	get_editor_texts: { method: 'GET', path: '/api/dev/texts', level: 'read' },
 	get_factor_research_state: { method: 'GET', path: '/api/dev/factor_research', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
+	get_onboarding_status: { method: 'GET', path: '/api/dev/onboarding/status', level: 'read' },
 	get_opt_options: { method: 'GET', path: '/api/dev/opt_options', level: 'read' },
-	get_opt_trial_detail_ui: { method: 'GET', path: '/api/dev/opt_trial_detail', level: 'read' },
+	get_opt_trial_detail: { method: 'GET', path: '/api/dev/opt_trial_detail', level: 'read' },
 	get_opt_trial_draft: { method: 'GET', path: '/api/dev/opt_trial_draft', level: 'read' },
-	get_opt_trials: { method: 'GET', path: '/api/dev/opt_trials', level: 'read' },
+	get_optimize_trials: { method: 'GET', path: '/api/dev/opt_trials', level: 'read' },
 	get_process_logs: { method: 'GET', path: '/api/dev/logs', level: 'read' },
 	get_series: { method: 'GET', path: '/api/kline/series', level: 'read' },
+	get_setup_config: { method: 'GET', path: '/api/dev/setup/config', level: 'read' },
+	get_setup_mode: { method: 'GET', path: '/api/dev/setup/mode', level: 'read' },
+	get_setup_yaml: { method: 'GET', path: '/api/dev/setup/yaml', level: 'read' },
 	get_strategy_catalog: { method: 'GET', path: '/api/dev/strategy_catalog', level: 'read' },
 	get_strategy_tree: { method: 'GET', path: '/api/dev/strat_tree', level: 'read' },
 	get_symbol_data: { method: 'GET', path: '/api/dev/symbol_data', level: 'read' },
@@ -735,7 +861,6 @@ export const devOperations = {
 	get_symbol_info: { method: 'GET', path: '/api/dev/symbol_info', level: 'read' },
 	kline_hist: { method: 'GET', path: '/api/kline/hist', level: 'read' },
 	list_available_strategies: { method: 'GET', path: '/api/dev/available_strats', level: 'read' },
-	list_bt_orders: { method: 'GET', path: '/api/dev/bt_orders', level: 'read' },
 	list_bt_tasks: { method: 'GET', path: '/api/dev/bt_tasks', level: 'read' },
 	list_build_envs: { method: 'GET', path: '/api/dev/build_envs', level: 'read' },
 	list_connect_tokens: { method: 'GET', path: '/api/dev/connect/tokens', level: 'read' },
@@ -755,11 +880,19 @@ export const devOperations = {
 	run_data_tool: { method: 'POST', path: '/api/dev/data_tools', level: 'trade' },
 	run_optimize: { method: 'POST', path: '/api/dev/run_optimize', level: 'operate' },
 	save_editor_text: { method: 'POST', path: '/api/dev/save_text', level: 'trade' },
+	save_setup_config: { method: 'POST', path: '/api/dev/setup/config', level: 'trade' },
+	save_setup_yaml: { method: 'POST', path: '/api/dev/setup/yaml', level: 'trade' },
+	script_api_activate: { method: 'POST', path: '/api/dev/script/activate', level: 'trade' },
+	script_api_confirm_preview: { method: 'POST', path: '/api/dev/script/confirm_preview', level: 'read' },
+	script_api_disable: { method: 'POST', path: '/api/dev/script/disable', level: 'trade' },
 	script_api_get: { method: 'GET', path: '/api/dev/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/dev/script/history', level: 'read' },
 	script_api_list: { method: 'GET', path: '/api/dev/script/list', level: 'read' },
+	script_api_rollback: { method: 'POST', path: '/api/dev/script/rollback', level: 'trade' },
+	script_api_run: { method: 'POST', path: '/api/dev/script/run', level: 'operate' },
 	script_api_runs: { method: 'GET', path: '/api/dev/script/runs', level: 'read' },
 	search_palette: { method: 'GET', path: '/api/dev/palette', level: 'read' },
+	start_data_series_download: { method: 'POST', path: '/api/dev/data_series_download', level: 'trade' },
 	start_deploy_run: { method: 'POST', path: '/api/dev/deploy/start', level: 'trade' },
 	stop_deploy_run: { method: 'POST', path: '/api/dev/deploy/stop', level: 'trade' },
 	update_note: { method: 'POST', path: '/api/dev/update_note', level: 'trade' },
@@ -773,6 +906,7 @@ export interface DevOperationTypes {
 	cancel_backtest: { input: DevCancelBacktestInput; output: DevCancelBacktestOutput };
 	cancel_optimize: { input: DevCancelOptimizeInput; output: DevCancelOptimizeOutput };
 	cancel_task: { input: DevCancelTaskInput; output: DevCancelTaskOutput };
+	check_setup_connection: { input: DevCheckSetupConnectionInput; output: DevCheckSetupConnectionOutput };
 	compare_backtest_results_ui: { input: DevCompareBacktestResultsUiInput; output: DevCompareBacktestResultsUiOutput };
 	compare_metrics: { input: DevCompareMetricsInput; output: DevCompareMetricsOutput };
 	create_connect_code: { input: DevCreateConnectCodeInput; output: DevCreateConnectCodeOutput };
@@ -786,6 +920,7 @@ export interface DevOperationTypes {
 	factor_research_submit: { input: DevFactorResearchSubmitInput; output: DevFactorResearchSubmitOutput };
 	factor_validate: { input: DevFactorValidateInput; output: DevFactorValidateOutput };
 	get_backtest_batch_ui: { input: DevGetBacktestBatchUiInput; output: DevGetBacktestBatchUiOutput };
+	get_backtest_orders: { input: DevGetBacktestOrdersInput; output: DevGetBacktestOrdersOutput };
 	get_backtest_signals: { input: DevGetBacktestSignalsInput; output: DevGetBacktestSignalsOutput };
 	get_backtest_snapshot: { input: DevGetBacktestSnapshotInput; output: DevGetBacktestSnapshotOutput };
 	get_bt_benchmark: { input: DevGetBtBenchmarkInput; output: DevGetBtBenchmarkOutput };
@@ -796,6 +931,7 @@ export interface DevOperationTypes {
 	get_bt_optimize_draft: { input: DevGetBtOptimizeDraftInput; output: DevGetBtOptimizeDraftOutput };
 	get_bt_options: { input: DevGetBtOptionsInput; output: DevGetBtOptionsOutput };
 	get_bt_order_lifecycle: { input: DevGetBtOrderLifecycleInput; output: DevGetBtOrderLifecycleOutput };
+	get_bt_order_summary: { input: DevGetBtOrderSummaryInput; output: DevGetBtOrderSummaryOutput };
 	get_bt_research_curve: { input: DevGetBtResearchCurveInput; output: DevGetBtResearchCurveOutput };
 	get_bt_strat_text: { input: DevGetBtStratTextInput; output: DevGetBtStratTextOutput };
 	get_bt_strat_tree: { input: DevGetBtStratTreeInput; output: DevGetBtStratTreeOutput };
@@ -812,12 +948,16 @@ export interface DevOperationTypes {
 	get_editor_texts: { input: DevGetEditorTextsInput; output: DevGetEditorTextsOutput };
 	get_factor_research_state: { input: DevGetFactorResearchStateInput; output: DevGetFactorResearchStateOutput };
 	get_indicator_catalog: { input: DevGetIndicatorCatalogInput; output: DevGetIndicatorCatalogOutput };
+	get_onboarding_status: { input: DevGetOnboardingStatusInput; output: DevGetOnboardingStatusOutput };
 	get_opt_options: { input: DevGetOptOptionsInput; output: DevGetOptOptionsOutput };
-	get_opt_trial_detail_ui: { input: DevGetOptTrialDetailUiInput; output: DevGetOptTrialDetailUiOutput };
+	get_opt_trial_detail: { input: DevGetOptTrialDetailInput; output: DevGetOptTrialDetailOutput };
 	get_opt_trial_draft: { input: DevGetOptTrialDraftInput; output: DevGetOptTrialDraftOutput };
-	get_opt_trials: { input: DevGetOptTrialsInput; output: DevGetOptTrialsOutput };
+	get_optimize_trials: { input: DevGetOptimizeTrialsInput; output: DevGetOptimizeTrialsOutput };
 	get_process_logs: { input: DevGetProcessLogsInput; output: DevGetProcessLogsOutput };
 	get_series: { input: DevGetSeriesInput; output: DevGetSeriesOutput };
+	get_setup_config: { input: DevGetSetupConfigInput; output: DevGetSetupConfigOutput };
+	get_setup_mode: { input: DevGetSetupModeInput; output: DevGetSetupModeOutput };
+	get_setup_yaml: { input: DevGetSetupYamlInput; output: DevGetSetupYamlOutput };
 	get_strategy_catalog: { input: DevGetStrategyCatalogInput; output: DevGetStrategyCatalogOutput };
 	get_strategy_tree: { input: DevGetStrategyTreeInput; output: DevGetStrategyTreeOutput };
 	get_symbol_data: { input: DevGetSymbolDataInput; output: DevGetSymbolDataOutput };
@@ -825,7 +965,6 @@ export interface DevOperationTypes {
 	get_symbol_info: { input: DevGetSymbolInfoInput; output: DevGetSymbolInfoOutput };
 	kline_hist: { input: DevKlineHistInput; output: DevKlineHistOutput };
 	list_available_strategies: { input: DevListAvailableStrategiesInput; output: DevListAvailableStrategiesOutput };
-	list_bt_orders: { input: DevListBtOrdersInput; output: DevListBtOrdersOutput };
 	list_bt_tasks: { input: DevListBtTasksInput; output: DevListBtTasksOutput };
 	list_build_envs: { input: DevListBuildEnvsInput; output: DevListBuildEnvsOutput };
 	list_connect_tokens: { input: DevListConnectTokensInput; output: DevListConnectTokensOutput };
@@ -845,11 +984,19 @@ export interface DevOperationTypes {
 	run_data_tool: { input: DevRunDataToolInput; output: DevRunDataToolOutput };
 	run_optimize: { input: DevRunOptimizeInput; output: DevRunOptimizeOutput };
 	save_editor_text: { input: DevSaveEditorTextInput; output: DevSaveEditorTextOutput };
+	save_setup_config: { input: DevSaveSetupConfigInput; output: DevSaveSetupConfigOutput };
+	save_setup_yaml: { input: DevSaveSetupYamlInput; output: DevSaveSetupYamlOutput };
+	script_api_activate: { input: DevScriptApiActivateInput; output: DevScriptApiActivateOutput };
+	script_api_confirm_preview: { input: DevScriptApiConfirmPreviewInput; output: DevScriptApiConfirmPreviewOutput };
+	script_api_disable: { input: DevScriptApiDisableInput; output: DevScriptApiDisableOutput };
 	script_api_get: { input: DevScriptApiGetInput; output: DevScriptApiGetOutput };
 	script_api_history: { input: DevScriptApiHistoryInput; output: DevScriptApiHistoryOutput };
 	script_api_list: { input: DevScriptApiListInput; output: DevScriptApiListOutput };
+	script_api_rollback: { input: DevScriptApiRollbackInput; output: DevScriptApiRollbackOutput };
+	script_api_run: { input: DevScriptApiRunInput; output: DevScriptApiRunOutput };
 	script_api_runs: { input: DevScriptApiRunsInput; output: DevScriptApiRunsOutput };
 	search_palette: { input: DevSearchPaletteInput; output: DevSearchPaletteOutput };
+	start_data_series_download: { input: DevStartDataSeriesDownloadInput; output: DevStartDataSeriesDownloadOutput };
 	start_deploy_run: { input: DevStartDeployRunInput; output: DevStartDeployRunOutput };
 	stop_deploy_run: { input: DevStopDeployRunInput; output: DevStopDeployRunOutput };
 	update_note: { input: DevUpdateNoteInput; output: DevUpdateNoteOutput };
@@ -861,6 +1008,36 @@ export interface LiveExchangeConnectCodeInput {
 }
 
 export type LiveExchangeConnectCodeOutput = { account?: string; auth: { token: string; type: string; }; expires_at: string; level: string; node?: string; role: string; server_name: string; url: string; };
+
+export interface LivePingInput {
+}
+
+export type LivePingOutput = { status: string; };
+
+export interface LiveGetAuthOptionsInput {
+}
+
+export type LiveGetAuthOptionsOutput = { captcha: string; pow: { enabled: boolean; max_number: number; }; turnstile: { enabled: boolean; site_key: string; }; };
+
+export interface LiveGetCaptchaChallengeInput {
+}
+
+export type LiveGetCaptchaChallengeOutput = { algorithm: string; challenge: string; maxnumber: number; salt: string; signature: string; };
+
+export interface LiveLoginInput {
+	username: string;
+	password: string;
+	turnstile_token?: string;
+	pow_token?: string;
+}
+
+export type LiveLoginOutput = { accounts: Record<string, string>; env: string; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; name: string; token: string; };
+
+export interface LiveGetInspectReportInput {
+	account: string;
+}
+
+export type LiveGetInspectReportOutput = { available: boolean; report?: null | { account: string; findings: null | Array<{ code: string; count: number; path: string; }>; node: string; snapshot_at: string; summary?: string; unavailable: null | Array<{ code: string; count: number; path: string; }>; }; };
 
 export interface LiveGetBotVersionInput {
 }
@@ -916,6 +1093,19 @@ export interface LiveListApprovalRulesInput {
 }
 
 export type LiveListApprovalRulesOutput = { account: string; approvals_enabled: boolean; kill_switch: { at_ms?: number; by?: string; on: boolean; reason?: string; }; real_account: boolean; rules: null | Array<{ account: string; actions: null | Array<string>; allow_params: Record<string, { Max: number; Min: number; }>; allow_symbols: null | Array<string>; daily_max_calls: null | number; daily_max_notional: Record<string, number>; id: string; index: number; max_calls: number; max_cumulative: Record<string, number>; max_in_flight: number; max_order: Record<string, number>; pairs: null | Array<string>; principal: string; reduce_only: boolean; status: string; strategies: null | Array<string>; used_today: { calls: number; notional: Record<string, number>; }; used_window: { calls: number; notional: Record<string, number>; }; valid_from_ms: null | number; valid_until_ms: null | number; }>; slippage_buffer: number; ttl_seconds: number; window_seconds: number; };
+
+export interface LiveGetKillSwitchStatusInput {
+}
+
+export type LiveGetKillSwitchStatusOutput = { approvals_enabled: boolean; at_ms: number; block_marker: boolean; by: string; can_reset: boolean; can_trip: boolean; on: boolean; real_account: boolean; reason: string; };
+
+export interface LiveUpdateKillSwitchInput {
+	action: "trip" | "reset";
+	reason?: string;
+	password?: string;
+}
+
+export type LiveUpdateKillSwitchOutput = { approvals_enabled: boolean; at_ms: number; block_marker: boolean; by: string; can_reset: boolean; can_trip: boolean; on: boolean; real_account: boolean; reason: string; };
 
 export interface LiveGetBotInfoInput {
 }
@@ -1173,6 +1363,54 @@ export interface LiveDelayEntryInput {
 
 export type LiveDelayEntryOutput = { allowTradeAt: number; idempotent: boolean; };
 
+export interface LiveRemoteForceEnterInput {
+	confirm?: boolean;
+	idempotency_key?: string;
+	pair?: string;
+	sid?: number;
+	tf?: string;
+	strategy?: string;
+	side?: string;
+	cost?: number;
+	limit?: number;
+	stop_loss?: number;
+}
+
+export type LiveRemoteForceEnterOutput = { entry_until_ms: number; idempotent: boolean; submitted: boolean; };
+
+export interface LiveRemoteSetJobParamsInput {
+	confirm?: boolean;
+	idempotency_key?: string;
+	pair?: string;
+	sid?: number;
+	tf?: string;
+	strategy?: string;
+	params?: Record<string, null | number>;
+}
+
+export type LiveRemoteSetJobParamsOutput = { entry_until_ms: number; idempotent: boolean; submitted: boolean; };
+
+export interface LiveRemoteSetJobEnabledInput {
+	confirm?: boolean;
+	idempotency_key?: string;
+	pair?: string;
+	sid?: number;
+	tf?: string;
+	strategy?: string;
+	enabled: null | boolean;
+}
+
+export type LiveRemoteSetJobEnabledOutput = { entry_until_ms: number; idempotent: boolean; submitted: boolean; };
+
+export interface LiveRemoteSetEntryPauseInput {
+	confirm?: boolean;
+	idempotency_key?: string;
+	enabled: null | boolean;
+	disable_hours?: number;
+}
+
+export type LiveRemoteSetEntryPauseOutput = { entry_until_ms: number; idempotent: boolean; submitted: boolean; };
+
 export interface LiveGetJobControlsInput {
 }
 
@@ -1394,9 +1632,11 @@ export const liveOperations = {
 	get_account_snapshot: { method: 'GET', path: '/api/bot/account_snapshot', level: 'read' },
 	get_agent_order: { method: 'GET', path: '/api/bot/agent/order', level: 'read' },
 	get_approval: { method: 'GET', path: '/api/bot/approval', level: 'read' },
+	get_auth_options: { method: 'GET', path: '/api/auth_options', level: 'read' },
 	get_balance: { method: 'GET', path: '/api/bot/balance', level: 'read' },
 	get_bot_info: { method: 'GET', path: '/api/bot/bot_info', level: 'read' },
 	get_bot_version: { method: 'GET', path: '/api/bot/version', level: 'read' },
+	get_captcha_challenge: { method: 'GET', path: '/api/captcha_challenge', level: 'read' },
 	get_close_preview: { method: 'GET', path: '/api/bot/close_preview', level: 'read' },
 	get_config_edit: { method: 'GET', path: '/api/bot/config_edit', level: 'read' },
 	get_config_yaml: { method: 'GET', path: '/api/bot/config', level: 'read' },
@@ -1408,7 +1648,9 @@ export const liveOperations = {
 	get_group_stats: { method: 'GET', path: '/api/bot/group_sta', level: 'read' },
 	get_hub_diagnostics: { method: 'GET', path: '/api/bot/hub_diagnostics', level: 'read' },
 	get_indicator_catalog: { method: 'GET', path: '/api/kline/all_inds', level: 'read' },
+	get_inspect_report: { method: 'GET', path: '/api/inspect_result', level: 'read' },
 	get_job_controls: { method: 'GET', path: '/api/bot/ops', level: 'read' },
+	get_kill_switch_status: { method: 'GET', path: '/api/bot/kill_switch', level: 'read' },
 	get_notification_status: { method: 'GET', path: '/api/bot/settings_notifications', level: 'read' },
 	get_order_detail: { method: 'GET', path: '/api/bot/order_detail', level: 'read' },
 	get_order_halt: { method: 'GET', path: '/api/bot/order_halt', level: 'read' },
@@ -1435,11 +1677,17 @@ export const liveOperations = {
 	list_script_approvals: { method: 'GET', path: '/api/bot/script_approvals', level: 'read' },
 	list_script_preauth_rules: { method: 'GET', path: '/api/bot/script_preauth', level: 'read' },
 	list_strat_jobs: { method: 'GET', path: '/api/bot/stg_jobs', level: 'read' },
+	login: { method: 'POST', path: '/api/login', level: 'read' },
+	ping: { method: 'GET', path: '/api/ping', level: 'read' },
 	preview_config_edit: { method: 'POST', path: '/api/bot/config_edit_preview', level: 'trade' },
 	query_audit: { method: 'GET', path: '/api/bot/remote_audit', level: 'read' },
 	refresh_wallet: { method: 'POST', path: '/api/bot/refresh_wallet', level: 'operate' },
 	reject_approval: { method: 'POST', path: '/api/bot/approval/reject', level: 'read' },
 	reject_script_approval: { method: 'POST', path: '/api/bot/script_approvals/reject', level: 'read' },
+	remote_force_enter: { method: 'POST', path: '/api/bot/force_enter', level: 'trade' },
+	remote_set_entry_pause: { method: 'POST', path: '/api/bot/set_entry_pause', level: 'operate' },
+	remote_set_job_enabled: { method: 'POST', path: '/api/bot/set_job_enabled', level: 'operate' },
+	remote_set_job_params: { method: 'POST', path: '/api/bot/set_job_params', level: 'trade' },
 	reset_order_halt: { method: 'POST', path: '/api/bot/order_halt', level: 'trade' },
 	resume_script_trading: { method: 'POST', path: '/api/bot/script_preauth/resume', level: 'read' },
 	revoke_connect_token: { method: 'POST', path: '/api/bot/connect/revoke', level: 'read' },
@@ -1452,6 +1700,7 @@ export const liveOperations = {
 	start_trade_download: { method: 'POST', path: '/api/bot/start_trade_download', level: 'operate' },
 	tail_log: { method: 'GET', path: '/api/bot/log', level: 'read' },
 	test_notifications: { method: 'POST', path: '/api/bot/settings_notifications_test', level: 'trade' },
+	update_kill_switch: { method: 'POST', path: '/api/bot/kill_switch', level: 'read' },
 	verify_approval: { method: 'POST', path: '/api/bot/approval/verify', level: 'read' },
 } as const;
 
@@ -1470,9 +1719,11 @@ export interface LiveOperationTypes {
 	get_account_snapshot: { input: LiveGetAccountSnapshotInput; output: LiveGetAccountSnapshotOutput };
 	get_agent_order: { input: LiveGetAgentOrderInput; output: LiveGetAgentOrderOutput };
 	get_approval: { input: LiveGetApprovalInput; output: LiveGetApprovalOutput };
+	get_auth_options: { input: LiveGetAuthOptionsInput; output: LiveGetAuthOptionsOutput };
 	get_balance: { input: LiveGetBalanceInput; output: LiveGetBalanceOutput };
 	get_bot_info: { input: LiveGetBotInfoInput; output: LiveGetBotInfoOutput };
 	get_bot_version: { input: LiveGetBotVersionInput; output: LiveGetBotVersionOutput };
+	get_captcha_challenge: { input: LiveGetCaptchaChallengeInput; output: LiveGetCaptchaChallengeOutput };
 	get_close_preview: { input: LiveGetClosePreviewInput; output: LiveGetClosePreviewOutput };
 	get_config_edit: { input: LiveGetConfigEditInput; output: LiveGetConfigEditOutput };
 	get_config_yaml: { input: LiveGetConfigYamlInput; output: LiveGetConfigYamlOutput };
@@ -1484,7 +1735,9 @@ export interface LiveOperationTypes {
 	get_group_stats: { input: LiveGetGroupStatsInput; output: LiveGetGroupStatsOutput };
 	get_hub_diagnostics: { input: LiveGetHubDiagnosticsInput; output: LiveGetHubDiagnosticsOutput };
 	get_indicator_catalog: { input: LiveGetIndicatorCatalogInput; output: LiveGetIndicatorCatalogOutput };
+	get_inspect_report: { input: LiveGetInspectReportInput; output: LiveGetInspectReportOutput };
 	get_job_controls: { input: LiveGetJobControlsInput; output: LiveGetJobControlsOutput };
+	get_kill_switch_status: { input: LiveGetKillSwitchStatusInput; output: LiveGetKillSwitchStatusOutput };
 	get_notification_status: { input: LiveGetNotificationStatusInput; output: LiveGetNotificationStatusOutput };
 	get_order_detail: { input: LiveGetOrderDetailInput; output: LiveGetOrderDetailOutput };
 	get_order_halt: { input: LiveGetOrderHaltInput; output: LiveGetOrderHaltOutput };
@@ -1511,11 +1764,17 @@ export interface LiveOperationTypes {
 	list_script_approvals: { input: LiveListScriptApprovalsInput; output: LiveListScriptApprovalsOutput };
 	list_script_preauth_rules: { input: LiveListScriptPreauthRulesInput; output: LiveListScriptPreauthRulesOutput };
 	list_strat_jobs: { input: LiveListStratJobsInput; output: LiveListStratJobsOutput };
+	login: { input: LiveLoginInput; output: LiveLoginOutput };
+	ping: { input: LivePingInput; output: LivePingOutput };
 	preview_config_edit: { input: LivePreviewConfigEditInput; output: LivePreviewConfigEditOutput };
 	query_audit: { input: LiveQueryAuditInput; output: LiveQueryAuditOutput };
 	refresh_wallet: { input: LiveRefreshWalletInput; output: LiveRefreshWalletOutput };
 	reject_approval: { input: LiveRejectApprovalInput; output: LiveRejectApprovalOutput };
 	reject_script_approval: { input: LiveRejectScriptApprovalInput; output: LiveRejectScriptApprovalOutput };
+	remote_force_enter: { input: LiveRemoteForceEnterInput; output: LiveRemoteForceEnterOutput };
+	remote_set_entry_pause: { input: LiveRemoteSetEntryPauseInput; output: LiveRemoteSetEntryPauseOutput };
+	remote_set_job_enabled: { input: LiveRemoteSetJobEnabledInput; output: LiveRemoteSetJobEnabledOutput };
+	remote_set_job_params: { input: LiveRemoteSetJobParamsInput; output: LiveRemoteSetJobParamsOutput };
 	reset_order_halt: { input: LiveResetOrderHaltInput; output: LiveResetOrderHaltOutput };
 	resume_script_trading: { input: LiveResumeScriptTradingInput; output: LiveResumeScriptTradingOutput };
 	revoke_connect_token: { input: LiveRevokeConnectTokenInput; output: LiveRevokeConnectTokenOutput };
@@ -1528,6 +1787,7 @@ export interface LiveOperationTypes {
 	start_trade_download: { input: LiveStartTradeDownloadInput; output: LiveStartTradeDownloadOutput };
 	tail_log: { input: LiveTailLogInput; output: LiveTailLogOutput };
 	test_notifications: { input: LiveTestNotificationsInput; output: LiveTestNotificationsOutput };
+	update_kill_switch: { input: LiveUpdateKillSwitchInput; output: LiveUpdateKillSwitchOutput };
 	verify_approval: { input: LiveVerifyApprovalInput; output: LiveVerifyApprovalOutput };
 }
 

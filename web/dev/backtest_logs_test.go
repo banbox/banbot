@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	tasks "github.com/banbox/banbot/web/workspace/task"
+
 	"github.com/banbox/banbot/web/workspace/report"
 
 	"github.com/banbox/banbot/config"
@@ -138,7 +140,7 @@ func TestFailedBacktestLogsShowCommandErrorAlongsideReportLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	const failure = "strategy not found: ma:demo"
-	s.recordBacktestFailureLog(task, "Error: [BadConfig] "+failure+" token=private-value\n")
+	tasks.RecordFailureLog(s.DataDir(), task, "Error: [BadConfig] "+failure+" token=private-value\n")
 	if log, _ := s.researchTaskLog(task); !strings.Contains(log, failure) || strings.Contains(log, "private-value") {
 		t.Errorf("task center log = %q", log)
 	}

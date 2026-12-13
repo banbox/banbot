@@ -655,3 +655,80 @@ func TestLiveApprovalRechecksEachCloseSubmission(t *testing.T) {
 		})
 	}
 }
+
+// The approvals list is paged by cursor: a short limit answers a page with next_cursor, following the cursor
+// reaches every record once, and the last page has no cursor.
+func TestLiveApprovalListPagesByCursor(t *testing.T) {
+	app, h := liveMCPTestApp(t, liveApprovalTestConfig())
+	seedLiveApprovalOrders(h, &liveMCPOrderManager{}, 1, 2, 3)
+	session, ctx := liveMCPSession(t, app, "trader", "acc")
+	want := map[string]bool{}
+	for i, key := range []string{"a", "b", "c"} {
+		_, failed, raw := callLiveMCP(t, ctx, session, "close_order", map[string]any{"idempotency_key": key, "order_id": i + 1})
+		if failed {
+			t.Fatal(raw)
+		}
+		id, _ := liveApprovalCreation(t, raw)
+		want[id] = true
+	}
+	got := map[string]bool{}
+	cursor, pages := "", 0
+	for {
+		query := "?limit=2"
+		if cursor != "" {
+			query += "&cursor=" + url.QueryEscape(cursor)
+		}
+		status, body := listApprovalPage(t, app, query)
+		if status != http.StatusOK {
+			t.Fatalf("page %d returned %d: %s", pages, status, body)
+		}
+		list := liveApprovalJSON(t, body)
+		items, _ := list["items"].([]any)
+		if len(items) > 2 || list["pending_count"] != float64(3) {
+			t.Fatalf("page %d: %d items, pending %v", pages, len(items), list["pending_count"])
+		}
+		for _, item := range items {
+			id, _ := item.(map[string]any)["id"].(string)
+			if got[id] {
+				t.Fatalf("approval %s listed twice", id)
+			}
+			got[id] = true
+		}
+		pages++
+		cursor, _ = list["next_cursor"].(string)
+		if cursor == "" {
+			break
+		}
+		if pages > 3 {
+			t.Fatal("the cursor never ends")
+		}
+	}
+	if pages != 2 || len(got) != 3 {
+		t.Fatalf("pages=%d got=%v want=%v", pages, got, want)
+	}
+	for id := range want {
+		if !got[id] {
+			t.Errorf("approval %s missing from the pages", id)
+		}
+	}
+	if status, _ := listApprovalPage(t, app, "?limit=51"); status != http.StatusBadRequest {
+		t.Fatalf("limit above the bound returned %d", status)
+	}
+}
+
+func listApprovalPage(t *testing.T, app *fiber.App, query string) (int, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/bot/approvals"+query, nil)
+	req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, "approver"))
+	req.Header.Set("X-Account", "acc")
+	resp, err := app.Test(req, 5000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, raw
+}

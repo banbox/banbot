@@ -1,16 +1,14 @@
 package live
 
 import (
-	"bytes"
-	"encoding/json"
-	"io"
-	"mime"
+	"context"
 	"strings"
 	"sync"
 	"unicode"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -78,11 +76,6 @@ func (h *apiHandlers) syncBlockMarker() {
 	h.approvals.SyncBlockMarker()
 }
 
-func (h *apiHandlers) regKillSwitchAPI(api fiber.Router) {
-	api.Get("/kill_switch", h.getKillSwitch)
-	api.Post("/kill_switch", h.postKillSwitch)
-}
-
 func writeRole(role string) bool {
 	switch strings.ToLower(role) {
 	case "admin", "operate", "trade":
@@ -91,80 +84,89 @@ func writeRole(role string) bool {
 	return false
 }
 
-func (h *apiHandlers) killSwitchView(account string, admin, writer bool) fiber.Map {
+// killSwitchStatus is the kill switch with what the caller may do about it.
+type killSwitchStatus struct {
+	On               bool   `json:"on"`
+	Reason           string `json:"reason"`
+	By               string `json:"by"`
+	AtMS             int64  `json:"at_ms"`
+	CanTrip          bool   `json:"can_trip"`
+	CanReset         bool   `json:"can_reset"`
+	BlockMarker      bool   `json:"block_marker"`
+	ApprovalsEnabled bool   `json:"approvals_enabled"`
+	RealAccount      bool   `json:"real_account"`
+}
+
+func (h *apiHandlers) killSwitchView(admin, writer bool) killSwitchStatus {
 	a := h.approvals
 	st := core.KillSwitch()
-	return fiber.Map{"on": st.On, "reason": st.Reason, "by": st.By, "at_ms": st.AtMS,
-		"can_trip": writer, "can_reset": admin,
-		"block_marker":      a != nil && a.MarkerBlocked(),
-		"approvals_enabled": a != nil && h.approvalEnvOK(),
-		"real_account":      a != nil && a.Real}
+	return killSwitchStatus{On: st.On, Reason: st.Reason, By: st.By, AtMS: st.AtMS, CanTrip: writer, CanReset: admin,
+		BlockMarker: a != nil && a.MarkerBlocked(), ApprovalsEnabled: a != nil && h.approvalEnvOK(), RealAccount: a != nil && a.Real}
 }
 
-// GET /api/bot/kill_switch returns the current state and what the caller may do.
-func (h *apiHandlers) getKillSwitch(c *fiber.Ctx) error {
-	return h.withApprovalAccess(c, func(account, user string, admin bool) error {
-		roles, _ := c.Locals("accounts").(map[string]string)
-		return c.JSON(h.killSwitchView(account, admin, writeRole(roles[account])))
-	})
+type killSwitchIn struct {
+	Action   string `json:"action" validate:"required,oneof=trip reset" jsonschema:"trip (any write role) or reset (administrator, with the password)"`
+	Reason   string `json:"reason,omitempty" validate:"max=1024"`
+	Password string `json:"password,omitempty" validate:"max=1024"`
 }
 
-type killSwitchRequest struct {
-	Action   string `json:"action"`
-	Reason   string `json:"reason"`
-	Password string `json:"password"`
-}
-
-// POST /api/bot/kill_switch {"action":"trip","reason":"..."} by any write role, or
-// {"action":"reset","password":"..."} by an admin who re-enters the password.
-func (h *apiHandlers) postKillSwitch(c *fiber.Ctx) error {
-	return h.withApprovalAccess(c, func(account, user string, admin bool) error {
-		// These strings outlive the request (kill switch state, audit queue, notifications); the request
-		// buffer is pooled, so copy them.
-		account, user = strings.Clone(account), strings.Clone(user)
-		roles, _ := c.Locals("accounts").(map[string]string)
-		contentType, _, _ := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
-		if contentType != fiber.MIMEApplicationJSON || len(c.Body()) > 4096 {
-			return fiber.ErrBadRequest
-		}
-		var req killSwitchRequest
-		d := json.NewDecoder(bytes.NewReader(c.Body()))
-		d.DisallowUnknownFields()
-		if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF {
-			return fiber.ErrBadRequest
-		}
-		switch req.Action {
-		case "trip":
-			if !writeRole(roles[account]) {
-				return fiber.ErrForbidden
-			}
-			reason := strings.Clone(cleanKillReason(req.Reason))
-			if reason == "" {
-				reason = "manual"
-			}
-			h.tripKillSwitch(reason, user, account)
-		case "reset":
-			if !admin {
-				return fiber.ErrForbidden
-			}
-			if req.Password == "" {
-				return fiber.ErrBadRequest
-			}
-			if err := h.authenticatePassword(c, user, req.Password); err != nil {
-				return err
-			}
-			if a := h.approvals; a != nil && a.Real && a.MarkerBlocked() {
-				return fiber.NewError(fiber.StatusConflict, "remove api_server.mcp.approvals.blocked and the mcp-approvals.block marker first")
-			}
-			core.ResetKillSwitch(user)
-			a := h.approvals
-			if a != nil {
-				a.ResetFailures()
-			}
-			h.remote.RecordControlEvent(account, user, "kill_switch", "reset")
-		default:
-			return fiber.NewError(fiber.StatusBadRequest, "action must be trip or reset")
-		}
-		return c.JSON(h.killSwitchView(account, admin, writeRole(roles[account])))
-	})
+// killSwitchOps are the dashboard routes of the kill switch: GET reads the state and what the caller may do, POST
+// trips it (any write role) or resets it (administrator who re-enters the password). The Agent tools are
+// get_kill_switch and trip_kill_switch.
+func (h *apiHandlers) killSwitchOps() []op.Op {
+	return []op.Op{
+		op.Operation[*apiHandlers, struct{}, killSwitchStatus]{
+			Meta: op.Meta{Name: "get_kill_switch_status", Summary: "Read the kill switch and what the caller may do about it", Path: "/kill_switch",
+				Level: op.Read, Idempotent: true, NoStore: true, NoMCP: true},
+			Handle: func(ctx context.Context, h *apiHandlers, _ struct{}) (killSwitchStatus, error) {
+				p, admin, err := approvalCaller(ctx)
+				if err != nil {
+					return killSwitchStatus{}, err
+				}
+				return h.killSwitchView(admin, writeRole(p.Roles[p.Account])), nil
+			},
+		}.Bind(h),
+		op.Operation[*apiHandlers, killSwitchIn, killSwitchStatus]{
+			Meta: op.Meta{Name: "update_kill_switch", Summary: "Trip the kill switch, or reset it (administrator, password required)", Method: "POST", Path: "/kill_switch",
+				Level: op.Read, NoStore: true, NoMCP: true},
+			Handle: func(ctx context.Context, h *apiHandlers, in killSwitchIn) (killSwitchStatus, error) {
+				// approvalCaller copies the strings: they outlive the request (kill switch state, audit queue, notifications)
+				p, admin, err := approvalCaller(ctx)
+				if err != nil {
+					return killSwitchStatus{}, err
+				}
+				writer := writeRole(p.Roles[p.Account])
+				switch in.Action {
+				case "trip":
+					if !writer {
+						return killSwitchStatus{}, forbiddenErr()
+					}
+					reason := strings.Clone(cleanKillReason(in.Reason))
+					if reason == "" {
+						reason = "manual"
+					}
+					h.tripKillSwitch(reason, p.User, p.Account)
+				case "reset":
+					if !admin {
+						return killSwitchStatus{}, forbiddenErr()
+					}
+					if in.Password == "" {
+						return killSwitchStatus{}, op.Invalid("password", "password is required to reset the kill switch")
+					}
+					if err := h.checkPassword(p.TokenExpiry, p.User, in.Password); err != nil {
+						return killSwitchStatus{}, err
+					}
+					if a := h.approvals; a != nil && a.Real && a.MarkerBlocked() {
+						return killSwitchStatus{}, fiber.NewError(fiber.StatusConflict, "remove api_server.mcp.approvals.blocked and the mcp-approvals.block marker first")
+					}
+					core.ResetKillSwitch(p.User)
+					if a := h.approvals; a != nil {
+						a.ResetFailures()
+					}
+					h.remote.RecordControlEvent(p.Account, p.User, "kill_switch", "reset")
+				}
+				return h.killSwitchView(admin, writer), nil
+			},
+		}.Bind(h),
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -28,7 +29,7 @@ func TestScriptRESTLifecycle(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	defer s.Stop()
 	app := fiber.New()
-	s.regScriptAPI(app.Group("/api/dev"))
+	op.Fiber(app.Group("/api/dev"), op.FiberOptions{}, s.scriptOps()...)
 	const base = "/api/dev/script"
 	strat := `const meta = {name: 'strat', slot: 'strategy', capabilities: ['trade'], timeframes: ['1h']};
 function onBar(ctx) {}`

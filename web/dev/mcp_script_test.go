@@ -21,7 +21,7 @@ func TestMCPScriptToolsByLevel(t *testing.T) {
 	has := func(level mcp.Level, name string) bool {
 		return slices.ContainsFunc(r.List(level), func(tool mcp.Tool) bool { return tool.Name == name })
 	}
-	for _, name := range scriptmcp.ToolNames {
+	for _, name := range scriptmcp.ToolNames() {
 		want := mcp.Read
 		switch name {
 		case "script_run":

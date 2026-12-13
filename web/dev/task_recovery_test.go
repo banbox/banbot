@@ -1,15 +1,11 @@
 package dev
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
@@ -103,100 +99,5 @@ func TestTaskRecoveryRerunRejectsCrossOrigin(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-origin rerun returned %d", res.StatusCode)
-	}
-}
-
-func TestTaskRecoveryKeepsLiveMaintenanceOwner(t *testing.T) {
-	dir := t.TempDir()
-	owner := newTestDevServer(dir)
-	defer owner.Stop()
-	_, conn, openErr := owner.Conn()
-	if openErr != nil {
-		t.Fatal(openErr)
-	}
-	defer conn.Close()
-	tx, err := conn.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	params := ormu.AddTaskParams{Mode: mcpDownloadMode, Status: ormu.BtStatusRunning}
-	task, lease, err := owner.insertMaintenanceTask(t.Context(), tx, params, func(int64) error { return tx.Commit() })
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted := newTestDevServer(dir)
-	defer restarted.Stop()
-	active, err := restarted.recoverTaskExecutions(t.Context(), nil)
-	if err != nil || len(active) != 1 || active[0] != task.ID {
-		lease.close()
-		t.Fatalf("expected live task %d, got %v, %v", task.ID, active, err)
-	}
-	if got, err := restarted.lookupCenterTask(t.Context(), task.ID); err != nil || got.Status != ormu.BtStatusRunning {
-		lease.close()
-		t.Fatalf("live task = %+v, %v", got, err)
-	}
-	lease.close()
-	next, err := restarted.recoverTaskExecutions(t.Context(), active)
-	if err != nil || len(next) != 0 {
-		t.Fatalf("recheck after executor exit = %v, %v", next, err)
-	}
-	if got, err := restarted.lookupCenterTask(t.Context(), task.ID); err != nil || got.Status != btStatusInterrupted {
-		t.Fatalf("orphaned task = %+v, %v", got, err)
-	}
-}
-
-func TestTaskExecutionWorkerHelper(t *testing.T) {
-	if os.Getenv("BANBOT_TEST_TASK_EXECUTION_WORKER") == "1" {
-		time.Sleep(time.Minute)
-	}
-}
-
-func TestTaskRecoveryPreservesInheritedWorkerLock(t *testing.T) {
-	dir := t.TempDir()
-	owner := newTestDevServer(dir)
-	defer owner.Stop()
-	task := addCenterTask(t, owner, ormu.AddTaskParams{Mode: "backtest", Status: ormu.BtStatusRunning})
-	lease, err := owner.acquireTaskExecution(task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lease.root.Close()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestTaskExecutionWorkerHelper$")
-	cmd.Env = append(os.Environ(), "BANBOT_TEST_TASK_EXECUTION_WORKER=1")
-	lease.attach(cmd)
-	if err := cmd.Start(); err != nil {
-		lease.close()
-		t.Fatal(err)
-	}
-	defer func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	}()
-	// Simulate supervisor death, which closes the descriptor without unlinking.
-	if err := lease.file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	restarted := newTestDevServer(dir)
-	defer restarted.Stop()
-	if _, err := restarted.acquireTaskExecution(task.ID); !errors.Is(err, errTaskExecuting) {
-		t.Fatalf("worker did not retain its lock: %v", err)
-	}
-	active, err := restarted.recoverTaskExecutions(t.Context(), nil)
-	if err != nil || len(active) != 1 {
-		t.Fatalf("discover active worker = %v, %v", active, err)
-	}
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
-	if _, err := restarted.recoverTaskExecutions(t.Context(), active); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := lease.root.Stat(lease.name); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("recovered lock file remains: %v", err)
-	}
-	if got, err := restarted.lookupCenterTask(t.Context(), task.ID); err != nil || got.Status != btStatusInterrupted {
-		t.Fatalf("orphaned task = %+v, %v", got, err)
 	}
 }

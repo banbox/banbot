@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/web/op"
+	wdata "github.com/banbox/banbot/web/workspace/data"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/core"
@@ -51,7 +54,7 @@ func newSeriesDownloadTestServer(t *testing.T) (*DevServer, *fiber.App) {
 		Has: map[string]map[string]int{banexg.MarketSpot: {banexg.ApiFetchOHLCV: banexg.HasOk}},
 	}))
 	app := fiber.New()
-	app.Post(testSeriesDownloadPath, s.handleDataSeriesDownload)
+	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Before: []fiber.Handler{limitBody(seriesDownloadBodyLimit)}}, s.seriesDownloadOp())
 	s.regBtOps(app.Group("/api/dev"))
 	return s, app
 }
@@ -121,7 +124,7 @@ func TestSeriesDownloadRejectsUntrustedInput(t *testing.T) {
 		})
 	}
 	s.Data.Core.SetNetDisable(true)
-	if seriesDownloadAvailable(s.Data, orm.SeriesSourceKline) {
+	if wdata.DownloadAvailable(s.Data, orm.SeriesSourceKline) {
 		t.Fatal("network-disabled runtime advertises K-line downloads")
 	}
 	callSeriesDownload(t, app, http.MethodPost, testSeriesDownloadPath, testSeriesDownloadBody, 400)
@@ -173,7 +176,7 @@ func TestSeriesDownloadCatalogCapability(t *testing.T) {
 	scoped := *s.Data
 	scoped.Exchange = &exg.BotExchange{BanExchange: adapter}
 	for _, name := range []string{orm.SeriesSourceOpenInterest, orm.SeriesSourceFundingRate, orm.SeriesSourcePremiumKline, orm.SeriesSourceDerived} {
-		if seriesDownloadAvailable(&scoped, name) {
+		if wdata.DownloadAvailable(&scoped, name) {
 			t.Fatalf("advertised an unsupported download for %s", name)
 		}
 	}
@@ -212,7 +215,7 @@ func TestSeriesDownloadQueuesCatalogTask(t *testing.T) {
 	}
 	// a download runs on the data venue of the instrument's market
 	market := s.Data.Symbols.MarketOf(s.Data.Symbols.BySID(sid))
-	if market == nil || !seriesDownloadAvailable(s.Data.ForMarket(market), source) {
+	if market == nil || !wdata.DownloadAvailable(s.Data.ForMarket(market), source) {
 		t.Fatal("registered fixed-interval history is unavailable")
 	}
 	sidBody := strings.Replace(testSeriesDownloadBody, `"sid":7`, fmt.Sprintf(`"sid":%d`, sid), 1)

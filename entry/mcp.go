@@ -11,7 +11,6 @@ import (
 	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/mcp"
-	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/banbox/banexg/log"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap/zapcore"
@@ -88,7 +87,7 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 				if err := server.RecoverTaskExecutions(); err != nil {
 					return err
 				}
-				registry := server.MCPRegistry().WithAllowedTools(mcpReadOnlyTool)
+				registry := server.MCPRegistry().ReadOnly()
 				err := registry.RunStdio(cmd.Context(), input, output, mcp.Read)
 				if errors.Is(err, context.Canceled) && cmd.Context().Err() != nil {
 					return nil
@@ -112,27 +111,4 @@ func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
 	command.AddCommand(newMCPConfigCommand(), newMCPInstallCommand(), newMCPDoctorCommand(), newMCPScaffoldCommand())
 	command.AddCommand(newMCPGatewayCommand(), newMCPConnectCommand(), newMCPTokenCommand(), newMCPSkillsCommand())
 	return command
-}
-
-func mcpReadOnlyTool(name string) bool {
-	switch name {
-	case "list_strategies", "get_strategy_source", "get_strategy_params",
-		"backtest_preflight", "get_task", "list_tasks", "get_task_center_status", "list_backtests", "get_backtest_summary",
-		"get_backtest_orders", "get_backtest_signals", "search_backtest_logs",
-		"compare_backtest_results", "compare_backtests", "get_optimize_trials",
-		"list_symbols", "get_series_schema", "query_series", "get_data_coverage",
-		"get_kb", "get_config_schema", "list_skills", "get_skill", "get_strategy_research_guide",
-		"research_status", "research_protocol", "research_check", "research_summary", "research_prune_preview",
-		// Coverage reads of the research Web UI. Setup reads are masked by the service.
-		"get_kline", "get_indicator_catalog", "calc_indicator", "get_symbol_info", "get_symbol_gaps",
-		"get_backtest_benchmark", "get_opt_trial_detail", "get_task_artifact",
-		"get_onboarding_status", "get_setup_config", "get_setup_yaml", "preview_setup_config",
-		"factor_validate", "factor_draft", "factor_params_draft", "factor_research_status", "factor_research_artifact",
-		"get_deploy_package_status",
-		// Live approval limits: read-only, credential-free.
-		"list_approval_rules":
-		return true
-	default:
-		return scriptmcp.IsReadTool(name)
-	}
 }

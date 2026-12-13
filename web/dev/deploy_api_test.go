@@ -3,8 +3,6 @@ package dev
 import (
 	"context"
 	"encoding/json"
-	"github.com/banbox/banbot/rtenv"
-	"github.com/banbox/banbot/web/op"
 	"io"
 	"net"
 	"net/http"
@@ -15,9 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/web/op"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/gofiber/fiber/v2"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -61,16 +63,7 @@ run_policy:
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
 	t.Cleanup(func() { strat.UnregisterStrategy("deploy-test") })
-	workspace, research := base.Config(), base.Config()
-	research.Root.SpiderAddr = "127.0.0.1:19224"
-	fields, err := managedDeployConfig(base, workspace, research, &deployDraft{
-		created: time.Now(),
-		request: deployRequest{Account: "paper", Port: 18081},
-	})
-	if err != nil || fields["spider_addr"] != "127.0.0.1:19223" {
-		t.Fatalf("deployment must use the workspace feed: %v (%v)", fields["spider_addr"], err)
-	}
-	s := newDevServer(DevDeps{DeploymentConfig: base, InspectPaper: func(_ context.Context, spec *config.RunSpec, account string) []DeployCheck {
+	s := newDevServer(DevDeps{DeploymentConfig: base, InspectPaper: func(_ context.Context, spec *config.RunSpec, account string) []deploy.Check {
 		u := spec.Config()
 		if u.Root.Env != "dry_run" || u.Root.SpiderAddr != "127.0.0.1:19223" ||
 			account != "paper" || len(u.Root.Accounts) != 1 || u.Root.Accounts["paper"] == nil ||
@@ -78,10 +71,10 @@ run_policy:
 			u.Root.Accounts["paper"].APIServer.Role != "read" || u.Root.Accounts["paper"].APIServer.PasswordHash != string(hash) {
 			t.Errorf("launch spec was not isolated to paper")
 		}
-		return []DeployCheck{{"data", "deploy_database", "fail"}}
+		return []deploy.Check{{Area: "data", Code: "deploy_database", Status: "fail"}}
 	}})
-	s.deployment.enabled = true
-	s.deployment.runs.Revision = "sha256:previous-build"
+	s.deployment.Enabled = true
+	s.deployment.Runs.Revision = "sha256:previous-build"
 	optionsApp := fiber.New()
 	op.Fiber(optionsApp, op.FiberOptions{}, s.deployOps()[0])
 	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/deploy/options", nil))
@@ -92,11 +85,11 @@ run_policy:
 	if stale.StatusCode != http.StatusConflict {
 		t.Fatalf("deployment options after rebuild = %d, want conflict", stale.StatusCode)
 	}
-	revision, err := deployBinaryRevision()
+	revision, err := deploy.BinaryRevision()
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.deployment.runs.Revision = revision
+	s.deployment.Runs.Revision = revision
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	app.Use(webBasicAuth("dev-secret"))
 	s.regDeployAPI(app.Group("/api/dev"))
@@ -155,11 +148,11 @@ run_policy:
 	request("preview", `{"source":"trial","account":"paper","task_id":1,"trial":"../../outside","port":8808}`, "", origin, true, 422)
 	request("start", `{"id":"../../outside","args":["--config=/tmp/exploit"]}`, "", origin, true, 400)
 	request("run?id=../../outside", "", "", "", true, 404)
-	body, err := json.Marshal(deployRequest{Source: "strategy", Strategy: "deploy-test", Revision: revision, Port: listener.Addr().(*net.TCPAddr).Port, Account: "paper"})
+	body, err := json.Marshal(deploy.Request{Source: "strategy", Strategy: "deploy-test", Revision: revision, Port: listener.Addr().(*net.TCPAddr).Port, Account: "paper"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var preview deployPreview
+	var preview deploy.Preview
 	response := request("preview", string(body), "", origin, true, 200)
 	if err := json.Unmarshal(response, &preview); err != nil || preview.ID == "" || preview.CanStart ||
 		!strings.Contains(preview.Config, "env: dry_run") {
@@ -198,7 +191,7 @@ func TestDeployConfigCannotBeReadThroughEditor(t *testing.T) {
 		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "", time.UTC)},
 	}})
 	for _, path := range []string{"$/deploy/runs/test/config.yml", "$/alias"} {
-		if _, err := s.readEditorText(path); err == nil {
+		if _, err := s.project().ReadText(path); err == nil {
 			t.Errorf("editor allowed private path %s", path)
 		}
 	}

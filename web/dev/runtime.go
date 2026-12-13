@@ -2,8 +2,8 @@ package dev
 
 import (
 	"context"
+	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"maps"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,11 +16,19 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/connect"
 	"github.com/banbox/banbot/web/scriptmcp"
+	wdata "github.com/banbox/banbot/web/workspace/data"
+	"github.com/banbox/banbot/web/workspace/deploy"
+	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/pkg"
+	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/workspace/scriptrun"
+	"github.com/banbox/banbot/web/workspace/setup"
+	"github.com/banbox/banbot/web/workspace/symbols"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 	"github.com/banbox/banbot/web/wshub"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -45,36 +53,35 @@ type DevServer struct {
 		mu      sync.Mutex
 		script  *scriptmcp.Env
 		connect *connect.Service
+		audit   *wdata.AuditReader
+		project *editor.Project
 		sqlite  *sqlitex.Registry
 	}
 
 	maintenance       DataToolsRunner
 	backtestPreflight func(*config.RunSpec) error
 	inspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
-	deployment        deploymentService
-	packages          packageService
+	deployment        deploy.Paper
+	packages          pkg.Service
 	mcpWrites         mcpIdem
 
-	ctx             context.Context
-	cancel          context.CancelFunc
-	wg              sync.WaitGroup
-	notify          chan *ormu.Task
-	taskMu          sync.Mutex
-	runningBtTasks  map[int64]*exec.Cmd
-	taskStatusCache map[int64]*taskStatusInfo
-	ordersMu        sync.Mutex
-	cacheOrders     []*ormo.InOutOrder
-	cachePath       string
-	dataTools       DataToolsManager
-	factorResearch  factorResearchService
-	draftSecrets    backtestDraftSecrets
+	ctx            context.Context
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup
+	sched          *sched.Scheduler
+	scriptRuns     *scriptrun.Runner
+	notify         chan *ormu.Task // the scheduler queue, kept as a field for the submitters and tests
+	reportOnce     sync.Once
+	reportSvc      *report.Service
+	dataTools      DataToolsManager
+	factorResearch factorResearchService
+	draftSecrets   wresearch.DraftSecrets
 
-	wsMu     sync.RWMutex
-	stopped  atomic.Bool
-	status   ServerStatus
-	wsHub    *wshub.Hub[string]
-	buildMu  sync.Mutex
-	fileOpMu sync.Mutex
+	wsMu    sync.RWMutex
+	stopped atomic.Bool
+	status  ServerStatus
+	wsHub   *wshub.Hub[string]
+	buildMu sync.Mutex
 }
 
 // DataToolsRunner owns maintenance execution outside the web package.
@@ -91,7 +98,7 @@ type DevDeps struct {
 	BacktestPreflight func(*config.RunSpec) error
 	InspectBacktest   func(*config.RunSpec) (*BacktestInspection, error)
 	DeploymentConfig  *config.RunSpec
-	InspectPaper      func(context.Context, *config.RunSpec, string) []DeployCheck
+	InspectPaper      func(context.Context, *config.RunSpec, string) []deploy.Check
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
@@ -120,14 +127,19 @@ func newDevServer(deps DevDeps) *DevServer {
 		copied.Tables = slices.Clone(copied.Tables)
 		setupArgs = &copied
 	}
-	return &DevServer{Data: deps.Data,
+	s := &DevServer{Data: deps.Data,
 		configPaths: append([]string(nil), deps.ConfigPaths...),
 		setupOnly:   deps.SetupOnly,
 		setupArgs:   setupArgs,
 		maintenance: deps.Maintenance, backtestPreflight: deps.BacktestPreflight, ctx: ctx, cancel: cancel,
 		inspectBacktest: deps.InspectBacktest,
-		deployment:      deploymentService{base: deps.DeploymentConfig, inspect: deps.InspectPaper},
-		notify:          make(chan *ormu.Task, 100), runningBtTasks: make(map[int64]*exec.Cmd), taskStatusCache: make(map[int64]*taskStatusInfo), wsHub: wshub.New[string](wshub.Options{})}
+		wsHub:           wshub.New[string](wshub.Options{})}
+	s.packages.Deps = s.packageDeps()
+	s.initDeployment(deps.DeploymentConfig, deps.InspectPaper)
+	s.sched = s.newScheduler()
+	s.notify = s.sched.Queue()
+	s.scriptRuns = s.newScriptRunner()
+	return s
 }
 
 func (s *DevServer) PubDBPath() string {
@@ -168,14 +180,7 @@ func (s *DevServer) symbols() *orm.Catalog {
 }
 
 func dataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pgxpool.Conn, *errs.Error) {
-	if deps == nil || deps.Storage == nil {
-		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server storage is required")
-	}
-	sess, conn, err := deps.Storage.Conn(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	return sess.WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
+	return symbols.Connect(ctx, deps)
 }
 
 // markets are the markets of the dev runtime (label order), nil for a setup-only server.
@@ -201,28 +206,11 @@ func (s *DevServer) marketRefs() []core.MarketRef {
 	return refs
 }
 
-// configMarketRefs describes the markets of a configuration (label order) in the shape core.State reports them.
-func configMarketRefs(cfg *config.Config) []core.MarketRef {
-	refs := []core.MarketRef{}
-	if cfg == nil {
-		return refs
-	}
-	for _, label := range cfg.MarketLabels() {
-		market := cfg.Markets[label]
-		if market == nil {
-			continue
-		}
-		refs = append(refs, core.MarketRef{Label: label, Profile: market.Profile, DataVenue: market.DataVenue(),
-			TradeVenue: market.TradeVenue(), Type: market.Type})
-	}
-	return refs
-}
-
 // configDataSource is the flat data-source evidence of a configuration shown beside a report or a draft: the
 // market labels and their data venues (comma separated, label order) and the data namespace.
 func configDataSource(cfg *config.Config, namespace any) map[string]any {
 	var labels, venues []string
-	for _, ref := range configMarketRefs(cfg) {
+	for _, ref := range setup.MarketRefs(cfg) {
 		labels = append(labels, ref.Label)
 		if !slices.Contains(venues, ref.DataVenue) {
 			venues = append(venues, ref.DataVenue)
@@ -326,7 +314,7 @@ func (s *DevServer) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.deployment.runs.Close()
+	s.deployment.Runs.Close()
 	s.wsHub.Close()
 }
 func (s *DevServer) Join() {

@@ -8,9 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/web/workspace/optimize"
+
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 func TestMCPResearchCancellationAndComparison(t *testing.T) {
@@ -48,13 +52,13 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{unsupported.ID}); result.Error == nil {
 		t.Fatalf("cancel download: %+v", result)
 	}
-	args := mcpCompareArgs{TaskIDs: append(complete, queued.ID)}
+	args := mcpCompareIn{TaskIDs: append(complete, queued.ID)}
 	result := callMCP(t, r, mcp.Read, "compare_backtests", args)
 	if result.Error != nil {
 		t.Fatalf("compare: %+v", result)
 	}
 	var wire struct {
-		btComparison
+		report.Comparison
 		MetricDeltas []map[string]*float64 `json:"metric_deltas"`
 	}
 	raw, err := json.Marshal(result.Data)
@@ -70,7 +74,7 @@ func TestMCPResearchCancellationAndComparison(t *testing.T) {
 		wire.MetricDeltas[1]["sharpe"] != nil || wire.MetricDeltas[2]["orderNum"] != nil {
 		t.Fatalf("unexpected comparison: %s", raw)
 	}
-	if result := callMCP(t, r, mcp.Read, "compare_backtests", mcpCompareArgs{[]int64{queued.ID, queued.ID}}); result.Error == nil || result.Error.Stage != "validation" {
+	if result := callMCP(t, r, mcp.Read, "compare_backtests", mcpCompareIn{[]int64{queued.ID, queued.ID}}); result.Error == nil || result.Error.Stage != "validation" {
 		t.Fatalf("compare duplicate: %+v", result)
 	}
 }
@@ -112,21 +116,44 @@ func TestMCPResearchOptimization(t *testing.T) {
 	if err := os.WriteFile(name, []byte("{\"id\":\"abcdefghijkl\",\"status\":\"ok\"}\n{\"id\":\"mnopqrstuvwx\",\"status\":\"failed\"}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	args := mcpOptimizeTrialsArgs{mcpTaskArgs: mcpTaskArgs{id}, Limit: 1}
+	args := map[string]any{"task_id": id, "limit": 1}
 	first := callMCP(t, r, mcp.Read, "get_optimize_trials", args)
-	if first.Error != nil || first.Source.NextCursor == nil || len(first.Data.(*OptimizeResults).Trials) != 1 {
+	firstPage, _ := resultData[optimize.Page](t, first)
+	if first.Error != nil || first.Source.NextCursor == nil || firstPage.NextCursor != first.Source.NextCursor || len(firstPage.Trials) != 1 {
 		t.Fatalf("first page: %+v", first)
 	}
-	args.mcpOptimizeCursor = first.Source.NextCursor.(mcpOptimizeCursor)
+	args["cursor"] = first.Source.NextCursor
 	last := callMCP(t, r, mcp.Read, "get_optimize_trials", args)
-	if last.Error != nil || last.Source.NextCursor != nil {
+	lastPage, _ := resultData[optimize.Page](t, last)
+	if last.Error != nil || last.Source.NextCursor != nil || len(lastPage.Trials) != 1 || lastPage.Trials[0].Status != "failed" {
 		t.Fatalf("last page: %+v", last)
 	}
-	if trials := last.Data.(*OptimizeResults).Trials; len(trials) != 1 || trials[0].Status != "failed" {
-		t.Fatalf("last page trials: %+v", trials)
+	args["cursor"] = "not-a-cursor"
+	if bad := callMCP(t, r, mcp.Read, "get_optimize_trials", args); bad.Error == nil || bad.Error.Field != "cursor" {
+		t.Fatalf("bad cursor: %+v", bad)
+	}
+	args["limit"] = 501
+	if over := callMCP(t, r, mcp.Read, "get_optimize_trials", args); over.Error == nil || over.Error.Field != "limit" {
+		t.Fatalf("oversize limit: %+v", over)
+	}
+	detail := callMCP(t, r, mcp.Read, "get_opt_trial_detail", map[string]any{"task_id": id, "trial": "short"})
+	if detail.Error == nil || detail.Error.Field != "trial" {
+		t.Fatalf("trial id: %+v", detail)
 	}
 	if result := callMCP(t, r, mcp.Run, "cancel_task", mcpTaskArgs{id}); result.Error != nil ||
 		func() int64 { out, _ := resultData[cancelOut](t, result); return out.Status }() != btStatusCancelled {
 		t.Fatalf("cancel optimization: %+v", result)
+	}
+}
+
+func TestPageFactorTimelineCutsToLimit(t *testing.T) {
+	tl := report.FactorTimeline{Decisions: make([]report.FactorDecision, 5), More: true}
+	out := pageFactorTimeline(tl, 10, 2)
+	if len(out.Decisions) != 2 || !out.More || out.NextCursor != op.IntCursor(12) {
+		t.Fatalf("cut page: %+v", out)
+	}
+	last := pageFactorTimeline(report.FactorTimeline{Decisions: make([]report.FactorDecision, 2)}, 10, 50)
+	if last.More || last.NextCursor != "" {
+		t.Fatalf("last page: %+v", last)
 	}
 }

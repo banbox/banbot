@@ -177,6 +177,12 @@ func normalizeError(err error) *ToolError {
 		}
 		return failure
 	}
+	// failures of the workspace packages carry the HTTP status they should be reported with
+	var statusErr interface{ HTTPStatus() int }
+	if errors.As(err, &statusErr) {
+		status := statusErr.HTTPStatus()
+		return &ToolError{Code: CodeOfStatus(status), Stage: "request", Reason: err.Error(), Status: status}
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return &ToolError{Code: CodeNotFound, Stage: "lookup", Reason: "resource was not found"}

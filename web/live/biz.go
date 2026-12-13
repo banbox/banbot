@@ -79,10 +79,8 @@ func (h *apiHandlers) regApiBiz(api fiber.Router) {
 	h.mountBotOps(api)
 	h.regStatusAPI(api)
 	h.regFactorAPI(api)
-	h.regOpsAPI(api)
 	h.regAgentAPI(api)
 	h.regScriptAPI(api)
-	h.regKillSwitchAPI(api)
 }
 
 func (h *apiHandlers) wallet(account string) *biz.VenueBalances {

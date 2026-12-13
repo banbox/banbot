@@ -26,7 +26,7 @@ Use `./bot mcp config --client codex --datadir /path/to/research-data` to print 
 
 `doctor` launches the specified executable, checks the project and data directories, negotiates MCP, and verifies tool permissions and strategy registration. Add `--strategy ma:demo` to require a particular registration. Use the same launch options as for installation.
 
-The generated stdio entries default to `--read-only`. To allow research submissions, downloads and task cancellation, add `--allow-research-run` to `install` or `config`, and use it with `doctor` to check that profile. Scope the data directory and database to research. Source editing, building and live trading are outside the generated configurations.
+The generated stdio entries default to `--read-only`. `--read-only` exposes exactly the research tools declared at level `read` (including the read-only backtest artifact queries); there is no separate allow list. To allow research submissions, downloads and task cancellation, add `--allow-research-run` to `install` or `config`, and use it with `doctor` to check that profile. Scope the data directory and database to research. Source editing, building and live trading are outside the generated configurations.
 
 The repository includes a [Claude Code plugin and standalone skills](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md). The plugin prompts for the strategy binary, project and data paths. Standalone skills can be installed separately in a client that supports `SKILL.md`.
 
@@ -136,7 +136,7 @@ With `pairing_file`, `public_url` and `admin_token_file` configured, an operator
 1. Call `get_kb` and `list_strategies` to find engines and strategies. Use `get_config_schema` for configuration field types.
 2. Check data with `get_data_coverage`. Read raw values with `query_series` and pass its `source.next_cursor` as the next page's `after_ms`. Send times as Unix milliseconds. Select custom K-line columns in `fields`.
 3. Pass inline YAML in `configs` to `backtest_preflight`. Queue a run with `submit_backtest` and poll its task ID with `get_task`. Use `submit_data_download` for downloads. Reuse the same `idempotency_key` and arguments when retrying a submission.
-4. Call `compare_backtests` with two to eight backtest IDs. Queue optimization with `submit_optimize` and read trials and rolling windows with `get_optimize_trials`. Pass the offset fields from `source.next_cursor` to read the next page. Use `cancel_task` (`task_id`) for a queued or locally running backtest, optimization, download or import. List tools (`list_backtests`, `list_tasks`, `search_backtest_logs`) take the opaque `source.next_cursor` back as `cursor`.
+4. Call `compare_backtests` with two to eight backtest IDs. Queue optimization with `submit_optimize` and read trials and rolling windows with `get_optimize_trials`. Pass `source.next_cursor` back as `cursor` to read the next page. Use `cancel_task` (`task_id`) for a queued or locally running backtest, optimization, download or import. List tools (`list_backtests`, `list_tasks`, `search_backtest_logs`) take the opaque `source.next_cursor` back as `cursor`.
 
 Keep the client's Banbot process open while stdio tasks run. `banbot web` lets loopback clients edit strategy source and trigger builds by default (`--mcp-write` defaults to on; pass `--mcp-write=false` for read/run only). The stdio command `bot mcp` keeps this off unless you pass `--mcp-write`. Pass the `digest` from `get_strategy_source` when saving source.
 

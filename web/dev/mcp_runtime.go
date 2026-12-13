@@ -24,9 +24,9 @@ func (s *DevServer) RunMCPStdio(ctx context.Context, in io.ReadCloser, out io.Wr
 	if err := s.RecoverTaskExecutions(); err != nil {
 		return err
 	}
-	s.startBtTaskScheduler()
+	s.sched.Start()
 	if s.Data != nil && s.Data.Storage != nil {
-		s.startOptimizeScheduler()
+		s.sched.StartOptimize()
 	}
 	err := s.MCPRegistry().RunStdio(ctx, in, out, mcpLevel(write))
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
@@ -46,7 +46,7 @@ func (s *DevServer) listenMCP(args *CmdArgs) (func(), error) {
 	s.mcpURL = "http://" + listener.Addr().String() + mcp.HTTPPath
 	ctx, cancel := context.WithCancel(s.ctx)
 	server := &http.Server{
-		Handler:           s.withConnectExchange(s.mcpHTTPHandler(mcpLevel(args.MCPWrite), args.Password)),
+		Handler:           s.connectService().WithExchange(s.mcpHTTPHandler(mcpLevel(args.MCPWrite), args.Password)),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 		BaseContext:       func(net.Listener) context.Context { return ctx },

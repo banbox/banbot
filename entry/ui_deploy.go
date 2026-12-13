@@ -10,20 +10,20 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution"
-	"github.com/banbox/banbot/web/dev"
+	"github.com/banbox/banbot/web/workspace/deploy"
 )
 
 // inspectManagedPaper uses the trade command's pure validation, the developer
 // data runtime, and the read side of the selected paper Hub account.
-func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.RunSpec, string) []dev.DeployCheck {
-	return func(ctx context.Context, spec *config.RunSpec, account string) []dev.DeployCheck {
-		checks := make([]dev.DeployCheck, 0, 6)
+func inspectManagedPaper(deps *data.RuntimeDeps) func(context.Context, *config.RunSpec, string) []deploy.Check {
+	return func(ctx context.Context, spec *config.RunSpec, account string) []deploy.Check {
+		checks := make([]deploy.Check, 0, 6)
 		check := func(area, code string, pass bool) {
 			status := "fail"
 			if pass {
 				status = "pass"
 			}
-			checks = append(checks, dev.DeployCheck{Area: area, Code: code, Status: status})
+			checks = append(checks, deploy.Check{Area: area, Code: code, Status: status})
 		}
 		u := spec.Config()
 		if u.Root.Env != core.RunEnvDryRun || !slices.Equal(spec.Engines(), []string{config.EngineTimeSeries}) ||

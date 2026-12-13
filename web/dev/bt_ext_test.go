@@ -20,6 +20,8 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 )
 
 const btExtTestConfig = `markets: {crypto: {venue: binance, type: linear}}
@@ -90,7 +92,7 @@ func TestWPCancelQueuedBacktest(t *testing.T) {
 		btExtRequest(t, s, http.MethodPost, "cancel_backtest", btTaskID{task.ID}, http.StatusOK, nil)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
-	if err := s.startBtCommand(cmd, task.ID); !errors.Is(err, errBacktestNotQueued) || cmd.Process != nil {
+	if err := s.sched.Run(cmd, task); !errors.Is(err, sched.ErrNotQueued) || cmd.Process != nil {
 		t.Fatalf("cancelled queue item started: %v", err)
 	}
 	qu, conn, connErr := s.Conn()
@@ -117,12 +119,13 @@ func TestWPCancelRunningBacktest(t *testing.T) {
 			ready := filepath.Join(t.TempDir(), "ready")
 			cmd := exec.Command(os.Args[0], "-test.run=^TestWPCancelTestProcess$")
 			cmd.Env = append(os.Environ(), "BANBOT_BT_TEST_READY="+ready, "BANBOT_BT_TEST_SIGNAL="+mode)
-			if err := s.startBtCommand(cmd, task.ID); err != nil {
-				t.Fatal(err)
-			}
 			done := make(chan error, 1)
-			go func() { done <- cmd.Wait() }()
-			t.Cleanup(func() { _ = cmd.Process.Kill() })
+			go func() { done <- s.sched.Run(cmd, task) }()
+			t.Cleanup(func() {
+				if cmd.Process != nil {
+					_ = cmd.Process.Kill()
+				}
+			})
 			for deadline := time.Now().Add(5 * time.Second); ; {
 				if _, err := os.Stat(ready); err == nil {
 					break
@@ -136,18 +139,17 @@ func TestWPCancelRunningBacktest(t *testing.T) {
 			btExtRequest(t, s, http.MethodPost, "cancel_backtest", btTaskID{task.ID}, http.StatusOK, nil)
 			select {
 			case err := <-done:
-				if mode == "interrupt" && (err != nil || time.Since(start) >= btCancelGrace) {
+				if mode == "interrupt" && (err != nil || time.Since(start) >= sched.CancelGrace) {
 					t.Fatalf("child did not handle interrupt: %v", err)
 				}
-				if mode == "ignore" && (err == nil || time.Since(start) < btCancelGrace) {
+				if mode == "ignore" && (err == nil || time.Since(start) < sched.CancelGrace) {
 					t.Fatalf("expected force-kill after grace interval: %v", err)
 				}
-			case <-time.After(btCancelGrace + 2*time.Second):
+			case <-time.After(sched.CancelGrace + 2*time.Second):
 				t.Fatal("cancelled child did not exit")
 			}
-			s.taskStatusCache[task.ID].forceKill.Stop()
 			// A child can handle the interrupt and exit successfully after writing files.
-			s.updateBtTaskResult(task, nil)
+			s.sched.Finish(task, nil)
 			if err := s.collectBtResults(); err != nil {
 				t.Fatal(err)
 			}
@@ -186,14 +188,15 @@ func TestWPRerunBacktestSnapshot(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(s.Stop)
 	task := btExtAddTask(t, s, ormu.AddTaskParams{Path: "original", Status: ormu.BtStatusDone, Config: btExtTestConfig,
-		Args: "-separate -out $backtest/original -prg uiPrg -no-default -config $backtest/original/config.yml"})
+		Args: "--separate --out $backtest/original --prg uiPrg --no-default --config $backtest/original/config.yml"})
 	btExtRequest(t, s, http.MethodPost, "rerun_backtest", btTaskID{task.ID}, http.StatusOK, nil)
 	select {
 	case rerun := <-s.notify:
 		if rerun.ID == task.ID || rerun.Path == task.Path || rerun.Config != task.Config || rerun.Status != ormu.BtStatusInit {
 			t.Fatalf("invalid rerun: %+v", rerun)
 		}
-		if want := strings.ReplaceAll(task.Args, "$backtest/original", "$backtest/"+rerun.Path); rerun.Args != want {
+		// the recorded single-dash flags are rewritten to the --flag form
+		if want := "--separate --out $backtest/" + rerun.Path + " --prg uiPrg --no-default --config $backtest/" + rerun.Path + "/config.yml"; rerun.Args != want {
 			t.Fatalf("rerun args = %q, want %q", rerun.Args, want)
 		}
 		raw, err := os.ReadFile(filepath.Join(s.BacktestDir(), rerun.Path, "config.yml"))
@@ -209,7 +212,7 @@ func TestWPBacktestGridBatch(t *testing.T) {
 	s := newTestDevServer(t.TempDir())
 	t.Cleanup(s.Stop)
 	body := map[string]any{"configs": map[string]string{"@config.yml": btExtTestConfig}, "paths": []string{"@config.yml"}}
-	body["grid"] = map[string][]float64{"lookback": make([]float64, btGridLimit+1)}
+	body["grid"] = map[string][]float64{"lookback": make([]float64, report.GridLimit+1)}
 	btExtRequest(t, s, http.MethodPost, "run_backtest_grid", body, http.StatusBadRequest, nil)
 	body["grid"] = map[string][]any{"lookback": {nil}}
 	btExtRequest(t, s, http.MethodPost, "run_backtest_grid", body, http.StatusBadRequest, nil)
@@ -225,7 +228,7 @@ func TestWPBacktestGridBatch(t *testing.T) {
 	seen := make(map[[2]float64]bool)
 	for _, id := range result.IDs {
 		task := <-s.notify
-		var batch btBatchInfo
+		var batch report.BatchInfo
 		if err := json.Unmarshal([]byte(task.Info), &batch); err != nil || batch.BatchID != result.BatchID || batch.BatchSize != 6 || task.ID != id {
 			t.Fatalf("invalid batch metadata: %+v, %v", task, err)
 		}
@@ -255,7 +258,7 @@ func TestWPCompareMissingBacktestMetrics(t *testing.T) {
 	complete := btExtAddTask(t, s, ormu.AddTaskParams{Path: "complete", Status: ormu.BtStatusDone, Config: btExtTestConfig})
 	writeSeparateReport(t, filepath.Join(s.BacktestDir(), "cancelled"), 99)
 	cancelled := btExtAddTask(t, s, ormu.AddTaskParams{Path: "cancelled", Status: btStatusCancelled, Config: strings.Replace(btExtTestConfig, "lookback: 5", "lookback: 10", 1)})
-	var result btComparison
+	var result report.Comparison
 	btExtRequest(t, s, http.MethodGet, fmt.Sprintf("compare_metrics?ids=%d,%d", complete.ID, cancelled.ID), nil, http.StatusOK, &result)
 	rows := result.Tasks
 	if len(rows) != 2 || rows[0].Metrics["orderNum"] == nil || *rows[0].Metrics["orderNum"] != 0 || rows[0].Metrics["sharpe"] != nil || !rows[0].HasAssets {
