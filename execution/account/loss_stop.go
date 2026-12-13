@@ -3,6 +3,8 @@ package account
 import (
 	"context"
 
+	"github.com/banbox/banbot/execution/ledger"
+
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/store"
 )
@@ -49,14 +51,23 @@ func (b *SharedAccountBorrow) LossStopStatus(ctx context.Context, now int64) (st
 				return err
 			}
 			status = state.LossStopStatus
-			if !state.Policy.Enabled() {
+			maintenance := s.simulatedMaintenance()
+			if !state.Policy.Enabled() && !maintenance {
 				return nil
 			}
-			equity, ok, err := s.markedEquity(ownerCtx, now)
+			snapshot, marks, equity, ok, err := s.markedValue(ownerCtx, now)
 			if err != nil || !ok {
 				return err
 			}
-			if !state.Observe(now, equity) {
+			changed := false
+			if maintenance {
+				changed = observeMaintenance(&state, snapshot, marks, equity, s.AccountStore.BoundByID, now)
+			}
+			if state.Policy.Enabled() && state.Observe(now, equity) {
+				changed = true
+			}
+			if !changed {
+				status = state.LossStopStatus
 				return nil
 			}
 			if err := s.AccountStore.SaveLossStopState(ownerCtx, state); err != nil {
@@ -72,9 +83,15 @@ func (b *SharedAccountBorrow) LossStopStatus(ctx context.Context, now int64) (st
 // markedEquity values the account at visible midpoints. ok is false when any
 // open position has no usable mark at now.
 func (s *SharedAccount) markedEquity(ctx context.Context, now int64) (dnum.Dec, bool, error) {
+	_, _, equity, ok, err := s.markedValue(ctx, now)
+	return equity, ok, err
+}
+
+// markedValue is markedEquity with the snapshot and the marks it used.
+func (s *SharedAccount) markedValue(ctx context.Context, now int64) (ledger.AccountSnapshot, map[string]dnum.Dec, dnum.Dec, bool, error) {
 	snapshot, err := s.AccountStore.Snapshot(ctx)
 	if err != nil {
-		return dnum.Zero, false, err
+		return snapshot, nil, dnum.Zero, false, err
 	}
 	marks := make(map[string]dnum.Dec)
 	for _, position := range snapshot.ActualPositions {
@@ -87,24 +104,24 @@ func (s *SharedAccount) markedEquity(ctx context.Context, now int64) (dnum.Dec, 
 		}
 		market, ok := s.Markets[id]
 		if !ok || !store.SameAccountInstrument(market.Instrument, position.Instrument) {
-			return dnum.Zero, false, nil
+			return snapshot, marks, dnum.Zero, false, nil
 		}
 		q, err := market.Quote(ctx, id, now)
 		if err != nil {
-			return dnum.Zero, false, nil
+			return snapshot, marks, dnum.Zero, false, nil
 		}
 		at := now
 		if market.clock != nil {
 			at = max(at, market.clock())
 		}
 		if !q.Bid.IsPositive() || q.Ask.LessThan(q.Bid) || q.AtMS <= 0 || q.AtMS > q.ReceivedMS || q.ReceivedMS > at || q.ValidUntilMS <= at {
-			return dnum.Zero, false, nil
+			return snapshot, marks, dnum.Zero, false, nil
 		}
 		marks[id] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
 	}
 	equity, err := snapshot.Equity(marks)
 	if err != nil {
-		return dnum.Zero, false, nil
+		return snapshot, marks, dnum.Zero, false, nil
 	}
-	return equity, true, nil
+	return snapshot, marks, equity, true, nil
 }

@@ -15,7 +15,7 @@ func (p OHLCProfile) MatchPendingGuarded(inst ledger.Instrument, bar *orm.Series
 	if !matched {
 		return fill, false, ledger.FillAllowed, ""
 	}
-	if up, down := ledger.BarLimits(values); up > 0 || down > 0 {
+	if up, down := ledger.BarBand(inst, values); up > 0 || down > 0 {
 		if up > 0 {
 			state.LimitUp = up
 		}

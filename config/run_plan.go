@@ -68,6 +68,15 @@ type LiveRunFacts struct {
 	FundingPolicies []string
 }
 
+// Paper (dry_run) funding policies of a time-series account that holds perpetuals. FundingExplicitZero charges no
+// funding, as the user's explicit choice. FundingVenueRate settles the venue's published funding rate on the
+// paper account (the Hub's paper funding feed); a venue without a funding-rate feed falls back to zero with a
+// logged warning.
+const (
+	FundingExplicitZero = "explicit-zero"
+	FundingVenueRate    = "venue-rate"
+)
+
 // ValidateLiveRunPlan evaluates the legality rules of a live run that need no
 // resource: the env, the dry_run funding and adapter restrictions and the
 // registration of every time-series strategy. registered reports whether a
@@ -82,8 +91,8 @@ func (c *Config) ValidateLiveRunPlan(facts LiveRunFacts, registered func(name st
 	}
 	if facts.Hub && env == core.RunEnvDryRun {
 		for _, policy := range facts.FundingPolicies {
-			if policy != "explicit-zero" {
-				return planError(RuleHubFunding, "factor: dry_run Hub requires funding_policy: explicit-zero until simulated funding ingestion is supported")
+			if policy != FundingExplicitZero {
+				return planError(RuleHubFunding, "factor: dry_run Hub requires funding_policy: explicit-zero (the venue-rate paper funding feed serves time-series accounts only)")
 			}
 		}
 	}

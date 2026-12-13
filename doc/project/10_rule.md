@@ -94,10 +94,10 @@
 
 | 组件 | YAML 键 | 内容 |
 |---|---|---|
-| Tradability | `tradability` | `sell_lock_days`（T+N 可卖锁定）、`short_allowed`、`price_limit`（`none`/`lock`）、`limit_up_pct`/`limit_down_pct`（规则涨跌幅，仅作信息：当日涨跌停价是行情数据，传给 `FillBlocked`）、`sessions`（时段类别 → `continuous`/`auction`/`closed`，`default` 兜底） |
+| Tradability | `tradability` | `sell_lock_days`（T+N 可卖锁定）、`short_allowed`、`price_limit`（`none`/`lock`）、`limit_up_pct`/`limit_down_pct`（规则涨跌幅；当日涨跌停价优先取行情数据，行情行没有该侧价格时 `PriceBand(ref)` 按参考价 `ref×(1±pct)` 推导、四舍五入到最近 tick，由 `ledger.BarBand` 传给 `FillBlocked`；无百分比或无参考价即未知）、`sessions`（时段类别 → `continuous`/`auction`/`closed`，`default` 兜底） |
 | Sizing | `sizing` | `lot`、`qty_step`、`fractional`、`odd_lot`（`none`/`close_all`/`sell`/`any`）、`min_buy_qty`、`buy_qty_step`、`min_qty`、`max_qty`、`min_notional`、`tick`、`ticks` |
 | Fee | `fees` | 组件列表，见下 |
-| Margin | `margin` | `mode`（`cash` 全额 / `rate` 固定保证金率 / `leverage` 调用方选杠杆）、`rate`、`maint`、`rate_short`/`maint_short`（空头不同时）、`amount`/`amount_short`/`maint_amount`/`maint_amount_short`（每张保证金金额，结算币）、`leverage`（默认杠杆）、`max_leverage`、`tiers`（按名义价值分档的杠杆上限/保证金率/维持保证金率） |
+| Margin | `margin` | `mode`（`cash` 全额 / `rate` 固定保证金率 / `leverage` 调用方选杠杆）、`rate`、`maint`、`maint_is_init`（布尔：未声明维持保证金率/金额的一侧，维持保证金取初始保证金；仅 `cn_future` profile 使用——交易所只有一档保证金，权益低于占用即强平）、`rate_short`/`maint_short`（空头不同时）、`amount`/`amount_short`/`maint_amount`/`maint_amount_short`（每张保证金金额，结算币）、`leverage`（默认杠杆）、`max_leverage`、`tiers`（按名义价值分档的杠杆上限/保证金率/维持保证金率） |
 | Settlement | `settlement` | `cash_days`（资金 T+N）、`cash_reuse`、`daily_mark`（逐日盯市）、`funding`、`swap`、`dividend`、`accrued`（应计利息）、`delivery`（`cash`/`physical`/空） |
 | PositionMode | `position` | `mode`（`net`/`hedge`）、`cover`（`none`/`close_today`/`yesterday_first`/`today_first`/`close`） |
 

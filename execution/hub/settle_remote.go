@@ -24,8 +24,10 @@ var (
 )
 
 var (
-	_ SettlePort = (*HubClient)(nil)
-	_ SettlePort = (*LocalHubPort)(nil)
+	_ SettlePort              = (*HubClient)(nil)
+	_ SettlePort              = (*LocalHubPort)(nil)
+	_ account.MarketStatePort = (*HubClient)(nil)
+	_ account.MarketStatePort = (*LocalHubPort)(nil)
 )
 
 // SettleEnvelope is the settle-event message. Sender names the delivering process for diagnostics only: it is
@@ -34,6 +36,15 @@ type SettleEnvelope struct {
 	Version int
 	Sender  string
 	Event   ledger.BookEvent
+}
+
+// MarketStateEnvelope is the market-state message: the price band, status and session of one instrument that
+// the account's paper venue guards its fills by. The Hub applies it to a simulated venue and ignores it for a
+// real one.
+type MarketStateEnvelope struct {
+	Version    int
+	Instrument string
+	State      ledger.MarketState
 }
 
 // SettleStateReply is the ledger's persisted settlement schedule with the protocol version of the Hub.
@@ -85,4 +96,14 @@ func (h *Hub) SettleStatus(ctx context.Context, key ledger.AccountKey) (account.
 		return nil
 	})
 	return status, err
+}
+
+// SetMarketState is the Hub end of `/v1/settle-market`.
+func (h *Hub) SetMarketState(ctx context.Context, key ledger.AccountKey, envelope MarketStateEnvelope) error {
+	if err := settleVersionError(envelope.Version); err != nil {
+		return err
+	}
+	return h.Use(ctx, key, func(account *account.SharedAccountBorrow) error {
+		return account.SetMarketState(ctx, envelope.Instrument, envelope.State)
+	})
 }

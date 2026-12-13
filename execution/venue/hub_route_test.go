@@ -107,6 +107,9 @@ func routeCases() []routeCase {
 		{"settle-status", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.SettleStatus(ctx, k)
 		}},
+		{"settle-market", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
+			return nil, c.SetMarketState(ctx, k, "BTC", ledger.MarketState{LimitUp: 11, LimitDown: 9})
+		}},
 		{"settle-event", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.ApplySettleEvent(ctx, k, "sender", ledger.BookEvent{ID: "roll:X:1", Kind: ledger.EventRollDay, Calendar: "X", TradingDay: 1, AtMS: 1})
 		}},
