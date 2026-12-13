@@ -270,10 +270,14 @@ func TestLiveKlineGenerationRealHandlerFailureStopsInstallation(t *testing.T) {
 func TestLiveKlineGenerationRealIngressSerializesPairAndJoin(t *testing.T) {
 	_, p, plan, _, symbol := generationDataFixture(t, "1m")
 	entered, release := make(chan struct{}), make(chan struct{})
+	secondSeen := make(chan struct{})
 	sink := &generationSeriesSink{consume: func(row *orm.DataSeries) {
-		if row.TimeMS == 60_000 {
+		switch row.TimeMS {
+		case 60_000:
 			close(entered)
 			<-release
+		case 120_000:
+			close(secondSeen)
 		}
 	}}
 	installation, err := p.InstallSubscriptionPlan(context.Background(), plan, sink)
@@ -292,10 +296,10 @@ func TestLiveKlineGenerationRealIngressSerializesPairAndJoin(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("real handler did not enter")
 	}
-	second := make(chan struct{})
-	go func() { send(120_000); close(second) }()
+	// the mailbox takes the second message at once, but the feeder of the pair sees it only after the first
+	send(120_000)
 	select {
-	case <-second:
+	case <-secondSeen:
 		t.Fatal("same pair dispatch bypassed active feeder")
 	case <-time.After(30 * time.Millisecond):
 	}
@@ -313,7 +317,6 @@ func TestLiveKlineGenerationRealIngressSerializesPairAndJoin(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Join did not complete")
 	}
-	<-second
 }
 
 func TestLiveKlineGenerationCanceledDialUsesSubscriptionContext(t *testing.T) {

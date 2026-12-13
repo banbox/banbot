@@ -116,6 +116,7 @@ type Config struct {
 	Accounts         map[string]*AccountConfig         `yaml:"accounts,omitempty" mapstructure:"accounts,omitempty" doc:"Trading accounts keyed by name; one account belongs to one trading venue." doc_zh:"交易账户，按名称；一个账户绑定一个交易场所"`
 	Database         *DatabaseConfig                   `yaml:"database,omitempty" mapstructure:"database" doc:"Database connection and tuning." doc_zh:"数据库配置"`
 	SpiderAddr       string                            `yaml:"spider_addr,omitempty" mapstructure:"spider_addr" schema:"default=127.0.0.1:6789" doc:"Address of the spider (data crawler) listener." doc_zh:"爬虫监听的端口和地址"`
+	IngressWorkers   int                               `yaml:"ingress_workers,omitempty" mapstructure:"ingress_workers" doc:"Workers of the live data ingress; every instrument is processed by one of them, in arrival order (default: number of CPUs, at most 64)." doc_zh:"实盘数据接入的 worker 数；每个品种固定由其中一个按到达顺序处理（默认 CPU 核数，最多 64）"`
 	APIServer        *APIServerConfig                  `yaml:"api_server,omitempty" mapstructure:"api_server" doc:"API server through which the robot is controlled externally." doc_zh:"供外部通过 api 控制机器人的服务"`
 	RPCChannels      map[string]map[string]interface{} `yaml:"rpc_channels,omitempty" mapstructure:"rpc_channels" doc:"Notification channels keyed by name (type: telegram, wework, ...)." doc_zh:"消息通知渠道，按名称"`
 	Mail             *MailConfig                       `yaml:"mail,omitempty" mapstructure:"mail" doc:"Mail sender settings." doc_zh:"发送邮件配置"`

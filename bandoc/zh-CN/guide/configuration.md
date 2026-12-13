@@ -818,6 +818,7 @@ accounts:
 | `accounts` | map |  |  | 交易账户，按名称；一个账户绑定一个交易场所 |
 | `database` | map |  |  | 数据库配置 |
 | `spider_addr` | string | 127.0.0.1:6789 |  | 爬虫监听的端口和地址 |
+| `ingress_workers` | integer |  |  | 实盘数据接入的 worker 数；每个品种固定由其中一个按到达顺序处理（默认 CPU 核数，最多 64） |
 | `api_server` | map |  |  | 供外部通过 api 控制机器人的服务 |
 | `rpc_channels` | map |  |  | 消息通知渠道，按名称 |
 | `mail` | map |  |  | 发送邮件配置 |

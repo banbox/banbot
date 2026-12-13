@@ -276,27 +276,40 @@ func TestFactorLiveEntryKlineStorageWarmupAndTypedLiveCallback(t *testing.T) {
 		if ctx.Err() != nil {
 			return
 		}
-		writer := &banio.BanConn{Conn: conn, Ready: true}
+		// the fixture is a spider: a banio server that answers the wire hello and subscription of the bot
+		srv := banio.NewServerIO("", "")
+		fixture := srv.WrapConn(conn)
+		srv.AddConnection(fixture)
+		watched := make(chan struct{}, 1)
+		fixture.Listens["watch_pairs"] = func(*banio.IOMsgRaw) {
+			select {
+			case watched <- struct{}{}:
+			default:
+			}
+		}
+		go func() { _ = fixture.RunForever() }()
+		defer func() { _ = fixture.Close(); fixture.Join() }()
 		select {
 		case <-warmed:
 		case <-ctx.Done():
 			return
 		}
-		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		for {
-			msg, readErr := writer.ReadMsg()
-			if readErr != nil {
-				if ctx.Err() == nil {
-					t.Errorf("spider subscription: %v", readErr)
-				}
+		select {
+		case <-watched:
+		case <-ctx.Done():
+			return
+		}
+		topic := banio.Topic{Kind: dataspider.KindOHLCV, Venue: "entrytest", Market: "linear", Symbol: "asset-1"}
+		id, _ := srv.WireTopic(topic)
+		for !srv.WireWanted(id) {
+			select {
+			case <-ctx.Done():
 				return
-			}
-			if msg.Action == "watch_pairs" {
-				break
+			case <-time.After(5 * time.Millisecond):
 			}
 		}
 		row := &orm.DataSeries{Source: "kline", Sid: 1, TimeFrame: "1m", TimeMS: minute - 60000, EndMS: minute, Closed: true, Values: map[string]any{"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 1.0}}
-		if err := writer.WriteMsg(&banio.IOMsg{Action: "ohlcv_entrytest_linear_asset-1", Data: &dataspider.NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{row}}}); err != nil {
+		if err := (&dataspider.LiveSpider{ServerIO: srv}).PublishSeries(topic, 1, 60, 60, []*orm.DataSeries{row}); err != nil {
 			if ctx.Err() == nil {
 				t.Errorf("spider fixture write: %v", err)
 			}

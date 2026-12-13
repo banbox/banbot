@@ -177,7 +177,8 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | live_provider.go | `LiveProvider`（`FeederSet` + `socketDriver`）：订阅/预热收尾、消息处理器与关闭 |
 | driver_live.go | 实盘 `Driver`：`socketDriver`（独占爬虫 socket 读循环，消息即各 feeder 的邮箱） |
 | watcher.go | 爬虫 WebSocket 客户端（`SeriesWatcher`）：订阅/取消（`WatchJob` 登记）、消息按 sid 与身份路由、K 线/价格/成交/深度回调、重连重放；不做聚合 |
-| live_ingress.go | 实盘 ingress 阶段：爬虫源 bar → 订阅最细周期 bar 的 `BarAssembler` 装配（`assembleSource`），以及按品种的 `OpenBarGate` 与有序锁（`ingressSlot`） |
+| live_ingress.go | 实盘 ingress 阶段：爬虫源 bar → 订阅最细周期 bar 的 `BarAssembler` 装配（`assembleSource`），以及按品种的 `OpenBarGate`/装配器状态（`ingressSlot`，归所属 worker 独占，无锁） |
+| ingress_mailbox.go | 有序 mailbox：固定 N 个 worker（`ingress_workers`，默认 CPU 核数，上限 64），品种按哈希归属一个 worker，每个 worker 一个有界 channel（`IngressQueue`，默认 1024） |
 | live_continuous.go / live_roll_sync.go | 连续合约在实盘的路由与换月表同步 |
 | live_revision.go | kline 修正（revision）账本与准入判定 |
 | live_subscription.go | Live kline 订阅安装（`SetKlineSubscriptions`） |
@@ -192,7 +193,8 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 
 | 文件 | 作用 |
 |---|---|
-| spider.go | `LiveSpider` 实时采集进程：miner、订阅监控、轮询 K 线、写入队列消费；线格式 `NotifySeries`/`SeriesMsg`/`SaveSeries` |
+| spider.go | `LiveSpider` 实时采集进程：miner、订阅监控、轮询 K 线、写入队列消费；消息 `NotifySeries`/`SeriesMsg`/`SaveSeries` |
+| wire.go | 行情流线格式：帧 kind、`EncodeSeries/DecodeSeries`（带类型 Values）、价格/成交/深度编码、`LiveSpider.PublishSeries`（见 doc/banio.md 线协议） |
 | stream.go | `stream[T]`：Miner 的四类 ws 订阅（成交、标记价、深度、K 线）共用的订阅、重试、状态、worker 生命周期与退出清理；每类只提供 `watch` 与 `publish`。`gapMonitor`：K 线到达间隔与异常间隔告警 |
 | series_save.go | 1m/1h K 线落库、缺口补齐（`trySaveSeries`、`EnsureSeriesTo`） |
 | spider_feed.go | 收盘事实观察者（`ClosedSeriesObserver`）与 pinned feed 注册 |
@@ -380,7 +382,8 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 ### 6. 实盘接入
 
 - `NewLiveProvider`（provider.go，`deps` 或 `deps.Strategies` 为空时返回错误）→ `NewSeriesWatcher`：创建 SeriesWatcher，挂载 `makeOnSeriesMsg` / `makeOnTrade` / `makeOnDepth`。多市场 Runtime 中 `newFeeder` 以 sid 对应的 `*orm.Instrument` 为入参，feeder 在构造时绑定其品种所属市场的依赖视图（`deps.For(ins)`）；`HistProvider.downIfNeed` 按 feeder 所属市场的行情场所下载（`feederDownloadVenues`，无 K 线接口的场所跳过）；`isolateSubscriptionDeps` 在多市场下复制各市场的品种与场所别名并保持市场绑定。时序数据源（资金费率、持仓量、标记/指数/溢价 K 线）与 `ReadSubscriptionPage` 同样按订阅品种的市场取场所。
-- 消息处理：watcher 只解码、按 sid 与身份路由并带上来源流（`SeriesMsg.Stream`），不聚合；`makeOnSeriesMsg` → `assembleSource`（live_ingress.go，爬虫 `ohlcv` 流的 1m 源 bar 经 `BarAssembler` 装配成订阅最细周期的 bar；它在 revision 准入与库内补列之前，因为二者都以订阅周期的 bar 为单位）→ 按品种有序锁 → `OpenBarGate.Admit`（更新频率低于周期时的近似完成，仅实盘）→ `runHandler` → `onNewData`（与回测同一函数）→ `OnDataSeries`。回测与实盘对同一源 bar 流产出相同的闭合 bar，由 `TestBacktestAndLiveEmitTheSameClosedBars` 随机验证（缺口、部分桶、时段日历、24x7）；已知差异：成交量为 0 且桶内源 bar 很少的桶不保留（`keepOHLCVBucket`），因此该判定依赖一次喂入的 bar 数。
+- 实盘 ingress 并发模型：watcher 在 socket 读循环内联解码帧（`SeriesWatcher.onFrame`），`OnDataMsg` 把消息投入 `ingress_mailbox.go` 的 mailbox；品种（同 scope+product 的合约与其连续合约共用 worker，否则按 sid）哈希到固定 worker，该 worker 逐条处理（装配、闸门、feeder、`OnDataSeries`），goroutine 数恒定，同品种严格按到达顺序。背压显式：mailbox 满时已收盘 bar 的生产者（读循环）等待（TCP 背压，每 5 秒告警），未收盘 bar 的更新直接丢弃并计数（`IngressDropped`，限频告警），不重排。连续合约来自另一 worker 的投递经转发队列（非阻塞，避免互相等待死锁）。`Close` 停止接纳，`Join` 先排空已接纳消息再结束 worker；运行时取消后 worker 只释放不处理。
+- 消息处理：watcher 只解码、按 sid 与身份路由并带上来源流（`SeriesMsg.Stream`），不聚合；`makeOnSeriesMsg` → `assembleSource`（live_ingress.go，爬虫 `ohlcv` 流的 1m 源 bar 经 `BarAssembler` 装配成订阅最细周期的 bar；它在 revision 准入与库内补列之前，因为二者都以订阅周期的 bar 为单位）→ `OpenBarGate.Admit`（更新频率低于周期时的近似完成，仅实盘）→ `runHandler` → `onNewData`（与回测同一函数）→ `OnDataSeries`。回测与实盘对同一源 bar 流产出相同的闭合 bar，由 `TestBacktestAndLiveEmitTheSameClosedBars` 随机验证（缺口、部分桶、时段日历、24x7）；已知差异：成交量为 0 且桶内源 bar 很少的桶不保留（`keepOHLCVBucket`），因此该判定依赖一次喂入的 bar 数。
 - 订阅安装（`SubscriptionInstallation` 状态机）：`InstallLivePlan` / `PrepareLivePlan` → `prepareLivePlan`（Planned）：每个源建 group，`begin`（→Warming）后托管源调 `SubscribeManaged`，其余源以 goroutine 调 `SubscribeLive`。随后 `warmupLive` 读闭合历史（`verifiedLiveWarmup` 校验边界与连续性），`verify`（`warmupReady` + `validateSources`，→Verified），`activate`（→Active）冲刷 pending；`Stop` 在任一状态进入 Closed（终态）。`advance` 只允许相邻的前进，`activate`/`CommitPrepared` 要求 Verified。隔离订阅是独立的 provider（独立的 `FeederSet`、装配器与 ingress），其 feeder 以 `Policy.Revisable` 运行。
 - 代际隔离：`NewGeneration`（data/live/live_generation.go）；有 kline 时必须由 `generationFactory` 返回独立 provider。`PrepareSubscriptionPlan` → `configureSubscriptionIngress` → `isolateSubscriptionDeps` → `StartSubscriptionLoop`。
 
@@ -390,7 +393,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - `RunLiveSpider` 在所属 runtime 的上下文取消时主动 `Stop` spider（关闭监听器），否则 `RunForever` 停在 `Accept` 上，`hub`/`spider` 进程不会响应 SIGINT/SIGTERM。
 - 客户端 `watch_pairs` / `unwatch_pairs`：`makeInitConn`（:1199）→ `getMiner`（:1154）→ `newMiner`（:467）。`Miner.SubPairs`（:522）分发到 `loopKLines`（:922，首轮立即执行，之后每分钟收盘后固定延迟 `klineLoopLagMS`=2s 调 `FetchOHLCV`，与 spider 启动秒数无关；`klineLoopLimit` 只请求缺失的已收盘 bar 加未完成的一根，缺口超过 `klineLoopMaxLimit`=99 根时传 0 用交易所默认分页，避免按分页大小计权的限流拖慢整批）、`watchKLines`（:784）、`watchTrades`（:622）、`watchOdBooks`（:722）、`watchPrices`（:676）。
 - 1m 轮询按日历空转：`fetchLoopKlinesAt` 每轮用 `klineLoopDue(cal, now, expect, tf)` 过滤，只有日历期望的已收盘 bar 尚未入库的品种才请求交易所（开盘前、午休、收盘后、周末、节假日、半日市下午都不请求；全天候品种每轮都请求）；`ExpectMS` 用 `Grid.Next` 推进，`klineLoopLimit` 按交易 bar 计数。新订阅品种先 `EnsureCalendars`，`extendCalendars` 每小时滚动日历范围。
-- K 线：`sidMap` / `writeQ`（spider.go:1043-1067）→ `consumeSeriesWriteQ` → `trySaveSeries`（common.go:71）→ `observeClosedSeries` → Broadcast。`klineParallelNum=6`（spider.go:38）；writeQ 容量 9999（:337）。
+- K 线：`sidMap` / `writeQ`（spider.go:1043-1067）→ `consumeSeriesWriteQ` → `trySaveSeries`（common.go:71）→ `observeClosedSeries` → `PublishSeries`（入库后广播）。`klineParallelNum=6`（spider.go:38）；writeQ 容量 9999（:337）。
 - 主表同步：`getMiner` 新建 miner 后 `Miner.init` 经 `Miner.syncInstruments` 调 `Catalog.SyncMarkets`（市场为 `exg.MarketsOf(miner 的会话)`，即该会话市场类型下不加过滤的全部品种；市场表由该共用路径加载）刷新品种主表（新增、事实变化写新版本、别名、下架、清除过期下架时间、补齐无事实的品种），发生写入时以 `instruments synced` 日志输出，失败只记日志。同步范围由 `orm.LiveSyncOptions` 限定：`Markets` = `exchange.GetCurMarkets()`（当前市场类型的可交易市场），`Covers` 只判定 `exg.MarketTypeOf(kind, inverse)` 等于当前市场类型、且“在该集合内”或“整张市场表里已不存在”的品种，场所仍返回但不在集合内的（停牌、其他市场/合约类型）不动；回测/数据模式（可能读历史市场快照）、按品种加载市场的场所（`banexg.SymbolScopedMarketLoader`）、市场表为空时不做这种刷新，只执行补齐（新增未知品种、补齐无事实的品种）。`Miner.SubPairs` 与 `LiveSpider.PinClosedFeed` 经 `orm.EnsureCurSymbolsWithRuntimeConfig` 按场所市场登记品种（含事实与场所别名）。
 - 启动时 `data/spider/spider.go:405` 调用 `EnsureTimescaleCompressionWithStorage`，随后 :408 调用 `purgeSpiderKlineUn`。
 
@@ -645,7 +648,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **entry / base.go**：启动时的 `OpenStorage` + `EnsureSchema`、品种装载与同步（`LoadVenue`、`Runtime.SyncMarkets` → `Catalog.SyncMarkets`）、`EnsureListDates`、`SetListMS` 由上层调用；data/ 内部只有实时采集 miner 启动时调用 `Catalog.SyncMarkets`（见 spider 流程）。
 - **web / dev、api**：`/api/kline/series` 为只读查看接口（web/dev/api_dev.go:1922 调用 `FindSRanges`）。写入、补齐、删除必须经 `SeriesStore` / 数据源运行时。
 - **banbot 与 banexg**：交易所差异只在 banexg 内解决。banbot 的 data/ 不得出现 `if exchange == ...` 类分支。
-- **进程边界**：LiveSpider 可作为独立进程运行（`SpiderAddr`），通过 BanIO 的 JSON payload 与 Runtime 通信；payload 类型恢复需由接收方 schema 校验。
+- **进程边界**：LiveSpider 可作为独立进程运行（`SpiderAddr`），通过 BanIO 线协议（带类型二进制帧，Values 的 int/float/NULL 精确保留，见 doc/banio.md）与 Runtime 通信；握手校验协议版本，spider 与机器人必须同版本升级。
 
 ## 扩展与修改指南
 
