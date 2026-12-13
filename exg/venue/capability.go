@@ -159,6 +159,24 @@ func FetchDerivativesMetrics(ctx context.Context, exchange banexg.Venue, symbol,
 	return fetcher.FetchDerivativesMetrics(ctx, symbol, timeframe, startMS, endMS, limit, params)
 }
 
+// FetchLastPrices serves last prices from the adapter's LastPriceFetcher, else from its tickers. The capability is
+// resolved through the wrappers (banexg.LastPrices asserts on the object it is given, which a wrapper carrying
+// only the core methods fails).
+func FetchLastPrices(exchange banexg.Venue, symbols []string, params map[string]interface{}) ([]*banexg.LastPrice, *errs.Error) {
+	if fetcher, ok := getExchangeCapability[banexg.LastPriceFetcher](exchange); ok {
+		return fetcher.FetchLastPrices(symbols, params)
+	}
+	tickers, err := Require[banexg.TickerFetcher](exchange)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tickers.FetchTickers(symbols, params)
+	if err != nil {
+		return nil, err
+	}
+	return banexg.TickersToLastPrices(rows, nil), nil
+}
+
 // InitLeverageBrackets installs the adapter's default leverage brackets; adapters without defaults are a no-op.
 func InitLeverageBrackets(exchange banexg.Venue) *errs.Error {
 	if capability, ok := getExchangeCapability[banexg.LeverageBracketsIniter](exchange); ok {
