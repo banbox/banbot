@@ -2,7 +2,11 @@
 package strategy
 
 import (
+	"context"
+	"fmt"
 	"math"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 
@@ -70,4 +74,17 @@ func Describe(name, engine string) (result any, err error) {
 		info.Parameters = append(info.Parameters, param)
 	}
 	return info, nil
+}
+
+// Available lists the strategies registered in this executable by running its list_strats tool.
+func Available(ctx context.Context) ([]string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	output, err := exec.CommandContext(ctx, exe, "tool", "list_strats").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list strategies: %w", err)
+	}
+	return strings.Split(strings.TrimSpace(string(output)), "\n"), nil
 }

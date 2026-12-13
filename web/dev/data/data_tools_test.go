@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/web/base"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -152,7 +153,7 @@ func TestMaintenanceMCPDownloadPersistsSuccessAndIdempotency(t *testing.T) {
 func submitMaintenanceHTTP(t *testing.T, s *Handlers, args map[string]any) maintenanceHTTPResult {
 	t.Helper()
 	app := fiber.New()
-	op.Fiber(app, op.FiberOptions{}, s.RunDataToolOp())
+	op.Fiber(app, op.FiberOptions{Principal: base.OwnerPrincipal}, s.RunDataToolOp())
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +208,7 @@ type maintenanceHTTPResult struct {
 func TestHandleDataToolsReleasesAdmissionAfterExchangeFailure(t *testing.T) {
 	app := fiber.New()
 	server := newServer(nil)
-	op.Fiber(app, op.FiberOptions{}, server.RunDataToolOp())
+	op.Fiber(app, op.FiberOptions{Principal: base.OwnerPrincipal}, server.RunDataToolOp())
 	req := httptest.NewRequest("POST", "/data_tools", strings.NewReader(`{"action":"download","market":"missing-market","pairs":["BTC/USDT"],"periods":["1m"],"startMs":1,"endMs":2,"force":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	if _, err := app.Test(req); err != nil {

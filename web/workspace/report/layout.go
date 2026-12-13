@@ -79,3 +79,9 @@ func (l Layout) OpenBacktestRoot() (*os.Root, string, error) {
 	}
 	return root, rootDir, err
 }
+
+// notFound is an ErrNotFound with its own message.
+type notFound string
+
+func (e notFound) Error() string        { return string(e) }
+func (e notFound) Is(target error) bool { return target == ErrNotFound }

@@ -2,15 +2,11 @@ package common
 
 import (
 	"context"
-	"errors"
-	"net/http"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/report"
-	"github.com/gofiber/fiber/v2"
 )
 
 // reports is the report reader of this server, built on first use over the task database and the
@@ -52,28 +48,4 @@ func (s *Core) Reports() *report.Service {
 		})
 	})
 	return s.ReportSvc
-}
-
-// reportErr maps the errors of the report readers to the transport errors of the web API.
-func ReportErr(err error) error {
-	var arg *report.ArgError
-	switch {
-	case err == nil:
-		return nil
-	case errors.As(err, &arg):
-		return op.Invalid(arg.Field, arg.Message)
-	case errors.Is(err, report.ErrNotFound):
-		return fiber.NewError(http.StatusNotFound, err.Error())
-	case errors.Is(err, report.ErrCancelled):
-		return fiber.NewError(http.StatusConflict, err.Error())
-	case errors.Is(err, report.ErrUnavailable):
-		return fiber.NewError(http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, report.ErrConflict):
-		return fiber.NewError(http.StatusConflict, err.Error())
-	case errors.Is(err, report.ErrUnprocessable):
-		return fiber.NewError(http.StatusUnprocessableEntity, err.Error())
-	case errors.Is(err, report.ErrNotText):
-		return fiber.NewError(http.StatusBadRequest, err.Error())
-	}
-	return err
 }

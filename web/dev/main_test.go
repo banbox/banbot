@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,7 +18,6 @@ import (
 
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/dev/common"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -88,15 +88,15 @@ func TestListenWithContextStopsFiber(t *testing.T) {
 
 func TestValidateWebAuthRequiresPasswordOnPublicBind(t *testing.T) {
 	for _, host := range []string{"0.0.0.0", "::", "", "192.0.2.1", "dev.example"} {
-		if err := common.ValidateWebAuth(host, ""); err == nil {
+		if err := devapi.ValidateWebAuth(host, ""); err == nil {
 			t.Errorf("expected password requirement for %q", host)
 		}
-		if err := common.ValidateWebAuth(host, "secret"); err != nil {
+		if err := devapi.ValidateWebAuth(host, "secret"); err != nil {
 			t.Error(err)
 		}
 	}
 	for _, host := range []string{"localhost", "127.0.0.1", "::1", "[::1]"} {
-		if err := common.ValidateWebAuth(host, ""); err != nil {
+		if err := devapi.ValidateWebAuth(host, ""); err != nil {
 			t.Error(err)
 		}
 	}
@@ -280,7 +280,7 @@ func TestWebOpenURLOnlyForLocalDesktop(t *testing.T) {
 
 func TestWebCommandOpensBrowserByDefault(t *testing.T) {
 	var got *CmdArgs
-	command := newCommand(func(ag *CmdArgs) (*DevServer, func(), error) {
+	command := NewCommandWithFactory(func(ag *CmdArgs) (*DevServer, func(), error) {
 		got = ag
 		return nil, nil, fmt.Errorf("stop before listening")
 	})

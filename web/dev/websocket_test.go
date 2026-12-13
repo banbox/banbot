@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/dev/common"
+	wsfeed "github.com/banbox/banbot/web/workspace/devws"
 
 	devws "github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
@@ -75,7 +75,7 @@ func TestPublishWSConcurrentAndNeverBlocksOnAStalledClient(t *testing.T) {
 func TestStatusRequestAndBroadcast(t *testing.T) {
 	server := newDevServer(DevDeps{})
 	browser := dialDevWs(t, server)
-	server.SetStatus(common.ServerStatus{DirtyBin: true})
+	server.SetStatus(wsfeed.ServerStatus{DirtyBin: true})
 	if err := browser.WriteJSON(map[string]any{"action": "status", "id": "m1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -101,13 +101,13 @@ func TestDevServersIsolateStatusClientsAndStop(t *testing.T) {
 	firstBrowser := dialDevWs(t, first)
 	secondBrowser := dialDevWs(t, second)
 
-	first.SetStatus(common.ServerStatus{DirtyBin: true})
+	first.SetStatus(wsfeed.ServerStatus{DirtyBin: true})
 	first.BroadcastStatus()
 	_ = firstBrowser.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, payload, err := firstBrowser.ReadMessage(); err != nil || !strings.Contains(string(payload), `"dirtyBin":true`) {
 		t.Fatalf("first server did not receive its status: %v %s", err, payload)
 	}
-	if got := second.Status(); got != (common.ServerStatus{}) {
+	if got := second.Status(); got != (wsfeed.ServerStatus{}) {
 		t.Fatalf("second server inherited first server status: %+v", got)
 	}
 

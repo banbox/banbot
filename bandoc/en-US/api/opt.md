@@ -6,16 +6,16 @@
 
 ```go
 func NewBackTest(
-    deps *biz.RuntimeDeps, isOpt bool, outDir string,
+    deps *biz.RuntimeDeps, opts BacktestOptions,
 ) (*BackTest, *errs.Error)
 
 func NewBackTestLite(
-    deps *biz.RuntimeDeps, isOpt bool, onBar data.FnDataSeries,
+    deps *biz.RuntimeDeps, mode BacktestMode, onBar data.FnDataSeries,
     getEnd data.FnGetInt64, pBar *cliui.StagedPrg,
 ) (*BackTestLite, *errs.Error)
 ```
 
-Supply complete dependencies from the same Runtime; missing required state fails. `BackTest` exposes `Init()`, `Run()`, `RunContext(context.Context)`, `FeedDataSeries(*orm.DataSeries)` and `SetAfterBacktest(callback func(*BackTest))`; the lightweight `FeedDataSeries` returns bool. Private historical-provider and progress fields are not constructor inputs.
+`BacktestOptions{Mode, OutDir, Logger}`: `Mode` is `ModeFull` (a reported run; output goes to `OutDir`, empty allocates one under the data directory) or `ModeTrial` (hyper-optimization trial/research: no progress bars, dumps or scheduler; the result is read from `BTResult`). Supply complete dependencies from the same Runtime; missing required state fails. `BackTest` exposes `Init()`, `Run()`, `RunContext(context.Context)`, `FeedDataSeries(*orm.DataSeries)` and `SetAfterBacktest(callback func(*BackTest))`; the lightweight `FeedDataSeries` returns bool. Private historical-provider and progress fields are not constructor inputs.
 
 Each runner binds its own clock, orders, wallet, and data. One backtest can cover several markets: instruments are identified by sid and read through the data venue of their own market. `orm.DataSeries.Values map[string]any` carries extension fields and type/NULL semantics; do not narrow input to a fixed OHLCV structure.
 
@@ -23,7 +23,7 @@ Each runner binds its own clock, orders, wallet, and data. One backtest can cove
 
 ```go
 type BacktestFactory func(
-    snapshot *config.Spec, isOpt bool, outDir string,
+    snapshot *config.Spec, opts BacktestOptions,
 ) (*BackTest, func(), *errs.Error)
 
 func RunOptimize(args *Options, snapshot *config.Spec, runner *TrialRunner) *errs.Error
@@ -66,6 +66,6 @@ These entries require a Snapshot and isolated factory. Each factory call creates
 
 ## Tool boundaries
 
-Use CLI `tool cmp-orders` or `CompareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) error`; in `CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` the entry resolves `Identity` from the sid read by `ReadBacktestOrderSID(path)`. Report and tool functions exist only in the form taking `biz.RuntimeDeps`: `BuildBtResult(args, deps)`, `CutOrdersInRange(orders, startMS, endMS, deps)` (returns `map[int32][]*ormo.InOutOrder`, grouped by sid), `CalcPairStats(pairOrders, startMS, endMS, tf, deps)`, `CalcMeasureByOrders(ods, deps)`, `DumpOrdersCSV(orders, outPath, deps)` and `BtFactors(args, deps)`; pair pickers are registered with `RegisterPairPicker(name, picker)`. `RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` manage rolling-selection functions for `tool bt-factor`, separate from the native factor runner.
+Use CLI `tool cmp-orders` or `CompareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) error`; in `CompareOrdersDeps{Runtime, Identity *orm.Instrument, Logger}` the entry resolves `Identity` from the sid read by `ReadBacktestOrderSID(path)`. Report and tool functions exist only in the form taking `biz.RuntimeDeps`: `BuildBtResult(args, deps)`, `CutOrdersInRange(orders, startMS, endMS, deps)` (returns `map[int32][]*ormo.InOutOrder`, grouped by sid), `CalcPairStats(pairOrders, startMS, endMS, tf, deps)`, `CalcMeasureByOrders(ods, deps)`, `DumpOrdersCSV(orders, outPath, deps)` and `BtFactors(options BtFactorsOptions, deps)`; pair pickers are registered with `RegisterPairPicker(name, picker)`. `RegisterFactor(name string, factor FactorFunc)` / `GetFactor` / `SnapshotFactors` manage rolling-selection functions for `tool bt-factor`, separate from the native factor runner.
 
 Factor `events.jsonl`, `resolved.json`, `run.json`, and account audit artifacts are distinct from time-series `orders.gob`; its presence or absence cannot establish factor-task success. See [factor API](./factor.md) and [Runtime API](./runtime.md).

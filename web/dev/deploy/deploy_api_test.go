@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/web/base"
 	"io"
 	"net"
 	"net/http"
@@ -31,7 +32,7 @@ func TestDeployWizardAuthenticationAndReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BANBOT_DEPLOY_TEST_HASH", string(hash))
-	base, configErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: `
+	baseSpec, configErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: `
 config_version: 2
 time_start: "2024-01-01T00:00:00Z"
 markets:
@@ -63,7 +64,7 @@ run_policy:
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
 	t.Cleanup(func() { strat.UnregisterStrategy("deploy-test") })
-	s := newDevServer(testDeps{DeploymentConfig: base, InspectPaper: func(_ context.Context, spec *config.Spec, account string) []deploy.Check {
+	s := newDevServer(testDeps{DeploymentConfig: baseSpec, InspectPaper: func(_ context.Context, spec *config.Spec, account string) []deploy.Check {
 		u := spec.View()
 		if u.Env != "dry_run" || u.SpiderAddr != "127.0.0.1:19223" ||
 			account != "paper" || len(u.Accounts) != 1 || u.Accounts["paper"] == nil ||
@@ -76,7 +77,7 @@ run_policy:
 	s.deployment.Enabled = true
 	s.deployment.Runs.Revision = "sha256:previous-build"
 	optionsApp := fiber.New()
-	op.Fiber(optionsApp, op.FiberOptions{}, s.DeployOps()[0])
+	op.Fiber(optionsApp, op.FiberOptions{Principal: base.OwnerPrincipal}, s.DeployOps()[0])
 	stale, err := optionsApp.Test(httptest.NewRequest(http.MethodGet, "/deploy/options", nil))
 	if err != nil {
 		t.Fatal(err)

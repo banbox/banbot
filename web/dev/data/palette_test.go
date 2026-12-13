@@ -2,6 +2,7 @@ package data
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -159,7 +160,7 @@ func TestPaletteWorkspaceAuth(t *testing.T) {
 		{"0.0.0.0", "secret", "banbot", "incorrect", http.StatusUnauthorized},
 		{"0.0.0.0", "secret", "banbot", "secret", http.StatusOK},
 	} {
-		if err := common.ValidateWebAuth(tc.host, tc.password); err != nil {
+		if err := devapi.ValidateWebAuth(tc.host, tc.password); err != nil {
 			t.Fatal(err)
 		}
 		app := newWebApp()
@@ -183,7 +184,7 @@ func TestPaletteWorkspaceAuth(t *testing.T) {
 			t.Error("missing Basic Auth challenge")
 		}
 	}
-	if err := common.ValidateWebAuth("0.0.0.0", ""); err == nil {
+	if err := devapi.ValidateWebAuth("0.0.0.0", ""); err == nil {
 		t.Fatal("public workspace can listen without a password")
 	}
 }

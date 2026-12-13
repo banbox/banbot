@@ -1,6 +1,6 @@
 # marketstate Package
 
-marketstate provides Runtime-owned market state and scheduling. Prices and copy progress are read and written only through `*PriceState`, `*PairCopiedState` and `*MarketState` methods; the package has no package-level price functions.
+marketstate provides Runtime-owned market state; the scheduler lives in the `sched` package. Prices and copy progress are read and written only through `*PriceState`, `*PairCopiedState` and `*MarketState` methods; the package has no package-level price functions.
 
 ## Market state
 
@@ -33,7 +33,7 @@ side buy reads the bid, sell reads the ask, anything else their mean. `expMS` is
 
 ## Scheduler
 
-`Scheduler` exposes `AddFunc(spec string, callback func()) (cron.EntryID, error)`, `Start()` and `Stop() context.Context`. `NewSchedulerWithConfig(location, lang)` fixes timezone/NTP choices at construction without reading or changing process settings; `NewScheduler(locations ...*time.Location)` also creates an isolated scheduler, and `Cron()` returns the process-level singleton.
+`sched.Scheduler` exposes `AddFunc(spec string, callback func()) (cron.EntryID, error)`, `Start()` and `Stop() context.Context`. `NewSchedulerWithConfig(location, lang)` fixes timezone/NTP choices at construction without reading or changing process settings; `NewScheduler(locations ...*time.Location)` also creates an isolated scheduler (UTC without arguments).
 
 Explicit tasks use Runtime.Cron (or `Runtime.Scheduler()`). An owned scheduler has one owner that stops/waits; a borrowed scheduler is closed by its external owner, preserving other tasks.
 

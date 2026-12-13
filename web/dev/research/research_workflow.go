@@ -1,14 +1,35 @@
+// Package research serves the developer Web research domain: optimization runs and trials, drafts, the
+// research workflow, the factor research service and the matching MCP tools.
 package research
 
 import (
 	"context"
+	"github.com/banbox/banbot/web/workspace/btops"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/dev/backtest"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/op"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 )
+
+// Handlers serves the research domain over the shared core and the backtest domain.
+type Handlers struct {
+	*common.Core
+	bt             *backtest.Handlers
+	factorResearch wresearch.FactorService
+	researchRoot   string
+}
+
+// New binds the research domain.
+func New(c *common.Core, bt *backtest.Handlers) *Handlers {
+	return &Handlers{Core: c, bt: bt}
+}
+
+// EnableFactorResearch switches the factor research jobs of the Web UI on.
+func (s *Handlers) EnableFactorResearch() { s.factorResearch.Enabled = true }
 
 // SetResearchRoot allows research runs below root in addition to the run that owns this server's workspace.
 func (s *Handlers) SetResearchRoot(root string) error {
@@ -41,7 +62,7 @@ func (s *Handlers) ResearchBackend() research.BacktestBackend {
 		},
 		SubmitFn: func(ctx context.Context, input research.BacktestInput, key string) (int64, error) {
 			payload := &backtest.RunBacktestArgs{Configs: input.Configs, Paths: input.Paths}
-			submission, err := common.NewMCPSubmission("backtest", key, payload)
+			submission, err := devapi.NewMCPSubmission("backtest", key, payload)
 			if err != nil {
 				return 0, err
 			}
@@ -55,12 +76,8 @@ func (s *Handlers) ResearchBackend() research.BacktestBackend {
 			return s.bt.McpGetTask(ctx, backtest.McpTaskStatusArgs{TaskID: id}, &mcp.Source{})
 		},
 		SummaryFn: func(ctx context.Context, id int64) (any, string, error) {
-			report, err := s.bt.BacktestSummary(ctx, &backtest.BacktestTaskArgs{TaskID: id, Research: true})
-			if err != nil {
-				return nil, "", err
-			}
-			source, _ := report["result_source"].(string)
-			return report["detail"], source, nil
+			report, err := s.bt.Report.Detail(ctx, btops.DetailArgs{TaskID: id, Research: true})
+			return report["detail"], wresearch.ResultSource(report), err
 		},
 	}
 }
@@ -75,3 +92,7 @@ func (s *Handlers) StartResearchBacktests() error {
 }
 
 func (s *Handlers) ResearchBarSource() research.BarSource { return wresearch.BarSource(s.Data) }
+
+func (s *Handlers) RegisterResearchWorkflow(registry *mcp.Registry) {
+	op.MCP(registry, wresearch.WorkflowOps(wresearch.Host{Workflow: s.researchWorkflow, Fail: devapi.WorkspaceError})...)
+}

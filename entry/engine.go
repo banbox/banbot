@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/internal/registry"
-	"github.com/banbox/banbot/live"
+	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -91,7 +91,7 @@ type LiveEnv struct {
 	Provider string
 	// Out receives factor decision events.
 	Out     io.Writer
-	Startup live.ShellStartupFunc
+	Startup runtimepkg.ShellStartupFunc
 	Hub     bool
 
 	Session  *explicitEntrySession

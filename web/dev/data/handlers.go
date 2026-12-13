@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	ormSeries "github.com/banbox/banbot/orm/series"
-	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/web/dev/common"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 )
@@ -21,14 +20,6 @@ type Handlers struct {
 		mu    sync.Mutex
 		audit *wdata.AuditReader
 	}
-}
-
-// seriesRepo is the repository a series download writes to.
-func (s *Handlers) seriesRepo(storage *ormStorage.Storage) ormSeries.SeriesRepo {
-	if s.series != nil {
-		return s.series
-	}
-	return ormSeries.NewSeriesRepo(storage)
 }
 
 // New binds the data domain; maintenance runs the data tools (nil disables them).

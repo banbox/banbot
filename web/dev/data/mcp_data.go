@@ -2,7 +2,7 @@ package data
 
 import (
 	"context"
-	"net/http"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"slices"
 	"strings"
 
@@ -31,7 +31,7 @@ type seriesQueryIn struct {
 }
 
 func (in *seriesQueryIn) Validate() error {
-	return common.WorkspaceError(wdata.ValidateQuery(in.args()))
+	return devapi.WorkspaceError(wdata.ValidateQuery(in.args()))
 }
 
 func (in *seriesQueryIn) args() wdata.QueryArgs {
@@ -55,7 +55,7 @@ func (in *seriesDownloadIn) Validate() error {
 	}
 	for _, period := range in.Periods {
 		if err := wdata.ValidateTimeframe(period); err != nil {
-			return common.WorkspaceError(err)
+			return devapi.WorkspaceError(err)
 		}
 	}
 	return nil
@@ -78,12 +78,12 @@ func opsNamed(ops []op.Op, names ...string) []op.Op {
 // seriesMCPOps are the data tools of the research MCP server beyond the shared read operations.
 func (s *Handlers) seriesMCPOps() []op.Op {
 	return []op.Op{
-		common.WsBind(s, op.Meta{Name: "get_series_schema", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
+		devapi.WsBind(s, op.Meta{Name: "get_series_schema", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
 			Summary: "Read the registered series schema, or the physical K-line projection of the bar table of instrument sid (default bar family when omitted)"},
 			func(ctx context.Context, s *Handlers, in seriesSchemaIn) (any, error) {
 				return wdata.SeriesSchema(ctx, s.Data, in.Selector, in.SID)
 			}),
-		common.WsBind(s, op.Meta{Name: "query_series", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
+		devapi.WsBind(s, op.Meta{Name: "query_series", Level: op.Read, Idempotent: true, MaxBytes: 8 << 20,
 			Paging:  &op.Paging{Max: wdata.QueryMaxLimit, Default: wdata.QueryDefaultLimit},
 			Summary: "Read one page of raw DataSeries values, including custom fields and nulls"},
 			func(ctx context.Context, s *Handlers, in seriesQueryIn) (*base.SeriesResult, error) {
@@ -94,7 +94,7 @@ func (s *Handlers) seriesMCPOps() []op.Op {
 				}
 				return result, err
 			}),
-		common.Bind(s, op.Meta{Name: "submit_data_download", Level: op.Run, MaxBytes: 8 << 20,
+		devapi.Bind(s, op.Meta{Name: "submit_data_download", Level: op.Run, MaxBytes: 8 << 20,
 			Summary: "Queue an idempotent K-line download and return its research task ID"},
 			func(ctx context.Context, in seriesDownloadIn) (any, error) {
 				return s.mcpDownload(ctx, in, op.SourceFrom(ctx))
@@ -116,26 +116,23 @@ func (s *Handlers) mcpDownload(ctx context.Context, args mcpDownloadArgs, source
 	if task == nil {
 		// a replayed submission needs no market: only a new download selects one
 		if _, marketErr := s.Market(strings.TrimSpace(args.Market), "data download"); marketErr != nil {
-			return nil, common.McpError("validation", "market", marketErr.Message())
+			return nil, devapi.McpError("validation", "market", marketErr.Message())
 		}
 		dataArgs := &DataToolsArgs{Action: "download", Force: true, Market: strings.TrimSpace(args.Market),
 			Pairs: args.Pairs, Periods: args.Periods, StartMs: args.StartMS, EndMs: args.EndMS}
-		result, startErr := s.StartDataTool(ctx, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, *common.TaskExecution, error) {
+		result, startErr := wdata.StartTool(ctx, s, dataArgs, func(params ormu.AddTaskParams) (*ormu.Task, *common.TaskExecution, error) {
 			return s.InsertMaintenanceTask(ctx, tx, params, func(id int64) error { return submission.Finish(ctx, tx, id) })
 		})
 		if startErr != nil {
-			return nil, common.McpResearchTaskError(startErr, "submission", "download")
+			return nil, devapi.McpResearchTaskError(startErr, "submission", "download")
 		}
-		if result.code != http.StatusOK {
-			if result.code == http.StatusConflict {
-				return nil, &mcp.ToolError{Code: mcp.CodeInProgress, Stage: "submission", Field: "download", Reason: result.message, Retryable: true, RetryAfterMS: 1000}
-			}
-			return nil, common.McpError("submission", "download", result.message)
+		if err := result.Err("submission", "download"); err != nil {
+			return nil, err
 		}
-		task = result.task
+		task = result.Task
 	}
 	// A deduplicated lookup leaves its transaction open.
 	_ = tx.Rollback()
-	common.SetMCPTaskSource(source, task)
+	devapi.SetMCPTaskSource(source, task)
 	return s.LoadTaskView(ctx, task)
 }

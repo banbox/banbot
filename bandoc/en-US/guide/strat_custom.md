@@ -44,7 +44,7 @@ func init() {
 ```
 ```go
 import (
-	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/cli"
 	_ "github.com/banbox/banstrats/org/ma"
 	_ "github.com/banbox/banstrats/grid"
 )
@@ -513,7 +513,7 @@ Fields, default timeframes, downloading and backtest semantics of each source ar
 
 ## Intraday session helpers {#intraday}
 
-The `strat/kit` package provides intraday/session statistics without lookahead as pure functions (`kit.OpeningRange(s, ...)`, first argument the `*strat.StratJob`); their state is kept per job (symbol). The engine records every bar of every job, so the first call rebuilds from that record. Anchor arguments are UTC minutes of the day (`0`-`1439`, taken modulo 1440); the `btime` package provides common anchors such as `btime.NewYorkOpenMinutes` (13:30 UTC), `btime.LondonCashOpenMinutes` (08:00 UTC) and `btime.AsiaCloseMinutes` (08:00 UTC).
+The `strat/kit` package provides intraday/session statistics without lookahead as pure functions (`kit.OpeningRange(s, ...)`, first argument the `*strat.StratJob`); their state is kept per job (symbol). The engine records every bar of every job, so the first call rebuilds from that record. Anchor arguments are UTC minutes of the day (`0`-`1439`, taken modulo 1440); `calendar.NamedSession(name)` returns named session windows (`StartMin/EndMin`, UTC minutes) such as `NewYork` (13:30-21:00), `London` (07:00-16:00) and `Asia` (00:00-08:00); use their `StartMin` as the anchor.
 
 | Method | Description |
 | --- | --- |
@@ -533,7 +533,7 @@ Notes:
 
 ```go
 Main: func(s *strat.StratJob, _ *strat.DataEvent) {
-    orb := kit.OpeningRange(s, btime.NewYorkOpenMinutes, 30) // call on every bar
+    orb := kit.OpeningRange(s, 13*60+30, 30) // call on every bar
     if !orb.Ready || !orb.InPostRange || s.Orders().Count(0) > 0 { return }
     if c := s.Env.Close.Get(0); c > orb.High {
         // Stop at the range midpoint, size by risk rate

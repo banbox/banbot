@@ -5,7 +5,6 @@ import (
 
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/dev/common"
 	wdata "github.com/banbox/banbot/web/workspace/data"
 )
 
@@ -19,12 +18,8 @@ func (s *Handlers) searchPalette(ctx context.Context, _ *Handlers, query string)
 			}
 			return conn, nil
 		},
-		Symbols: s.Symbols(),
-		TaskKinds: []wdata.PaletteTaskKind{
-			{Mode: "backtest", Kind: "backtest", Label: "Backtest", Zh: "回测"},
-			{Mode: common.McpDownloadMode, Kind: "download", Label: "Download", Zh: "下载"},
-			{Mode: common.OptimizeMode, Kind: "optimize", Label: "Optimization", Zh: "优化"},
-		},
+		Symbols:   s.Symbols(),
+		TaskKinds: wdata.PaletteTaskKinds(),
 	}
 	return palette.Search(ctx, query), nil
 }

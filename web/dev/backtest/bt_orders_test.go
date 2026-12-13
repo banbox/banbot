@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/report"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func TestBacktestOrdersPageWithCursor(t *testing.T) {
 	if summary.Data == nil {
 		t.Fatal("summary is empty")
 	}
-	got := callMCP(t, mcpRegistry(s), mcp.Read, "get_backtest_orders", btOrdersIn{TaskID: task.ID, PageIn: op.PageIn{Limit: 2}})
+	got := callMCP(t, mcpRegistry(s), mcp.Read, "get_backtest_orders", btOrdersIn{OrdersArgs: report.OrdersArgs{FilterArgs: report.FilterArgs{TaskID: task.ID}}, PageIn: op.PageIn{Limit: 2}})
 	if got.Error != nil || got.Source.TaskID == nil || *got.Source.TaskID != task.ID || got.Source.NextCursor == nil {
 		t.Fatalf("MCP page = %+v", got)
 	}

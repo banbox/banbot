@@ -24,8 +24,7 @@ func RegApiSeries(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions)
 // Indicator routes are pure and share the existing implementation.
 func RegApiKline(api fiber.Router, deps data.RuntimeDeps, opts op.FiberOptions) {
 	h := klineHandlers{deps: &deps}
-	op.Fiber(api, opts, KlineOps(&deps)...)
-	api.Get("/order_excursion", h.getOrderExcursion)
+	op.Fiber(api, opts, append(KlineOps(&deps), h.orderExcursionOp())...)
 }
 
 type klineHandlers struct{ deps *data.RuntimeDeps }

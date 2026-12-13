@@ -42,11 +42,11 @@ Package-level `RegisterDataSourceFactory` / `RegisterFuncDataSource` only fill a
 
 ### Built-in Sources
 
-`funding_rate`, `open_interest`, `mark_kline`, `index_kline`, `premium_kline`, and the daily reference series `yield_curve`, `swap_rate` and `fx_rate` are registered by the data package through `RegisterDataSourceFactory` at process initialization; custom sources cannot use these names. Constructors are `NewFundingRateDataSource(deps *RuntimeDeps) *FundingRateDataSource`, `NewOpenInterestDataSource(deps) *OpenInterestDataSource`, and `NewMarkKlineDataSource`, `NewIndexKlineDataSource`, `NewPremiumKlineDataSource`, which return `*PriceKlineDataSource`; the reference series have the type `*RefSeriesSource` and are created through the registry only. `deps` supplies the network switch, markets, and configuration; sources that implement `RuntimeDepsBinder` are bound to their task by `(*DataSourceCatalog).BindRuntimeDeps(deps)`. See [Custom Time-Series Data](../guide/custom_data.md#built-in-data-sources) for fields, timeframes, and markets.
+`funding_rate`, `open_interest`, `mark_kline`, `index_kline`, `premium_kline`, and the daily reference series `yield_curve`, `swap_rate` and `fx_rate` are registered by the data package through `RegisterDataSourceFactory` at process initialization; custom sources cannot use these names. Constructors are `NewFundingRateDataSource(env Env) *FundingRateDataSource`, `NewOpenInterestDataSource(env) *OpenInterestDataSource`, and `NewMarkKlineDataSource`, `NewIndexKlineDataSource`, `NewPremiumKlineDataSource`, which return `*PriceKlineDataSource`; the reference series have the type `*RefSeriesSource` and are created through the registry only. `env` (implemented by `data.RuntimeDeps`) supplies the network switch, markets, and storage; sources that implement `EnvBinder` are bound to their task by `(*DataSourceCatalog).BindEnv(env)`. See [Custom Time-Series Data](../guide/custom_data.md#built-in-data-sources) for fields, timeframes, and markets.
 
 ### SeriesRuntime / SeriesPlan
 
-Traditional TS tasks use `NewSeriesRuntime(deps, sink)` and `Plan/Ensure/Apply/ActivateNew` to collect non-primary K-line subscriptions, fill coverage, and activate new sources. `HistSeriesFeeder` replays independent series with K-lines in visibility order. `ThirdPartySeriesBootstrap` is a compatibility alias of `SeriesPlan`.
+Traditional TS tasks use `NewSeriesRuntime(env, sink)` and `Plan/Ensure/Apply/ActivateNew` to collect non-primary K-line subscriptions, fill coverage, and activate new sources. `HistSeriesFeeder` replays independent series with K-lines in visibility order. `ThirdPartySeriesBootstrap` is a compatibility alias of `SeriesPlan`.
 
 ### SubscriptionPlan
 
@@ -66,7 +66,7 @@ type SubscriptionPlanOptions struct {
 
 ### Live Installation
 
-`(*DataSourceCatalog).PrepareLivePlan(ctx, plan, sink)` prepares independent subscriptions, warmup, and startup buffering and returns a `*SubscriptionInstallation`; its methods `Activate() error` activates them and `CommitPrepared(commit func() error) error` supplies a commit callback boundary. `(*DataSourceCatalog).InstallLivePlan(ctx, plan, sink)` prepares and activates. Sources requiring managed live operation implement `ManagedLiveSource.SubscribeManaged` and return an independent handle with `Stop()` and `Join() error`; `LiveSourceErrors` can report asynchronous failure.
+`live.PrepareLivePlan(ctx, catalog, plan, sink)` prepares independent subscriptions, warmup, and startup buffering and returns a `*SubscriptionInstallation`; its methods `Activate() error` activates them and `CommitPrepared(commit func() error) error` supplies a commit callback boundary. `live.InstallLivePlan(ctx, catalog, plan, sink)` prepares and activates. Sources requiring managed live operation implement `ManagedLiveSource.SubscribeManaged` and return an independent handle with `Stop()` and `Join() error`; `LiveSourceErrors` can report asynchronous failure.
 
 Startup buffering preserves Values fields, types, and NULL/absent-key distinctions. Do not mutate inputs concurrently after passing them to the sink. Required-source failure, budget overflow, or cancellation fails installation; optional-source failure can instead degrade the installation, so inspect its status. Stop managed subscriptions with `Stop`, then `Join` to wait for producers and admitted callbacks; a callback must not wait for itself. Managed handles use `Stop()` / `Join() error`, unlike `LiveProvider.Stop() *errs.Error` / `Join()`.
 
@@ -91,13 +91,13 @@ NewHistProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd,
 NewLiveProvider(deps *RuntimeDeps, callBack FnDataSeries, envEnd FuncEnvEnd) (*LiveProvider, *errs.Error)
 ```
 
-Providers, feeders and watchers have constructors taking only `*data.RuntimeDeps`; callers must handle the initialization errors they return. Provider subscriptions are keyed by sid: `SubWarmPairs(items map[int32]map[string]int, delOther bool)` (sid → timeframe → warmup bars) and `UnSubPairs(sids ...int32)`, plus `LoopMain`; live resources support `Stop/Join`. `Feeder.CallBack` and `Feeder.OnEnvEnd` both receive DataSeries; the pending value is kept in the `Feeder.WaitData` field (`*orm.DataSeries`).
+Providers, feeders and watchers have constructors taking only `*data.RuntimeDeps`; callers must handle the initialization errors they return. Provider subscriptions are keyed by sid: `SubWarmPairs(items map[int32]map[string]int, delOther bool)` (sid → timeframe → warmup bars) and `UnSubPairs(sids ...int32)`, plus `LoopMain`; live resources support `Stop/Join`. `Feeder.CallBack` and `Feeder.OnEnvEnd` both receive DataSeries; the pending value is kept in `pipeline.BarAssembler.WaitBar` (`*orm.DataSeries`, reached through `Feeder.States`).
 
 `RuntimeDeps` embeds the task's shared `*rtenv.Env` (`Core`, `Clock`, `Config`, `Symbols`, `Storage`, `Markets`) and adds `Market`, `Strategies`, `Catalog` and so on; a Runtime builds it with `data.NewRuntimeDeps(env, ...)`. Data is read per instrument from the data venue of its market: `deps.For(ins)`, `deps.ForSymbol(symbol)` and `deps.ForMarket(market)` return the dependency view scoped to that market (`Exchange` is the market's data venue) and share every other service of the task. `deps.IsReference(ins)` reports an instrument outside every market of the task: it is read as reference data only, never drives the backtest clock and cannot be traded.
 
 Strategy authors normally declare `OnDataSubs` and `OnData` without creating providers manually. `DataHub` belongs to the `strat` package and is owned by the job; there is no `data.DataHub` type.
 
-Built-in K-lines read the smallest physical period and aggregate derived periods. Merged projections pass extension fields through the same Values map. Storage enrichment fills absent keys without overwriting explicit NULL. Aggregation follows field rules, and adjustment changes only supported fields without dropping custom fields. For different time ranges, create separate providers or read through SeriesStore/Queries.GetSeriesFields.
+Built-in K-lines read the smallest physical period and aggregate derived periods. Merged projections pass extension fields through the same Values map. Storage enrichment fills absent keys without overwriting explicit NULL. Aggregation follows field rules, and adjustment changes only supported fields without dropping custom fields. For different time ranges, create separate providers or read through `Store.GetSeriesFields` of `orm/series`.
 
 ## Spider and Watcher
 

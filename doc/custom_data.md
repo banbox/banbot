@@ -30,7 +30,7 @@ banbot 推荐两种接入方式：
 - 不希望新增一张表，只想把字段挂在 `bar_crypto_1h` / `bar_stock_1d` 等行情表上。
 - 数据用于研究、图表或策略计算，并希望和对应 K 线在同一个 `DataSeries` 事件中消费。
 
-外部示例见 `../banstrats/openinterest/store.go`：`Info` 使用 `series.NewKLineSeriesInfo(...)`，写入和读取通过 `orm.NewKLineSeriesStore(Info).Write/Read(...)` 完成。
+外部示例见 `../banstrats/openinterest/store.go`：`Info` 使用 `series.NewKLineSeriesInfo(...)`，写入和读取通过 `series.NewKLineSeriesStoreWithStorage(Info, storage).Write/Read(...)` 完成。
 
 `KLineSeriesStore` 会做这些事：
 
@@ -60,7 +60,7 @@ banbot 推荐两种接入方式：
 
 #### 2.2.1 手动写入和读取
 
-不需要接入策略运行时、只想自己存取时，直接使用 `orm.DefaultSeriesStore().Write/Read(...)`。如果写入的是抽象标的，而不是交易所真实交易对，先用品种目录的 `(*catalog.Catalog).Register(...)` 登记或复用 sid（见 3.3）。
+不需要接入策略运行时、只想自己存取时，直接使用 `series.NewSeriesStore(series.NewSeriesRepo(storage)).Write/Read(...)`（`series` 为 `orm/series`，`storage` 为运行时的 `*storage.Storage`）。如果写入的是抽象标的，而不是交易所真实交易对，先用品种目录的 `(*catalog.Catalog).Register(...)` 登记或复用 sid（见 3.3）。
 
 #### 2.2.2 策略中订阅
 
@@ -98,7 +98,7 @@ source=<source>&sid=<sid>&timeframe=<tf>&start=<ms>&end=<ms>&limit=<n>&fields=a,
 banbot 内部主链路已经统一改为 `orm.DataSeries`：
 
 - `data.Feeder` / `data.Provider` 回调统一为 `FnDataSeries`
-- `biz.Trader` 主入口为 `FeedDataSeries` / `FeedSeries`
+- `biz.Trader` 主入口为 `FeedDataSeries`
 - `live.LiveShell`、`opt.BackTestLite`、`opt.BackTest` 统一消费 `DataSeries`
 - `strat.DataHub` 将 `DataSeries` 处理为按订阅隔离的 `DataFields`
 
@@ -121,7 +121,7 @@ type SeriesRepo interface {
 业务代码优先使用更高层的 `series.SeriesStore`：
 
 ```go
-store := orm.DefaultSeriesStore()
+store := series.NewSeriesStore(series.NewSeriesRepo(storage)) // orm/series
 // target 是带 sid 的 *orm.Instrument：交易所品种取自品种目录（如 catalog.Resolve("BTC/USDT:USDT")），
 // 自定义品种用 catalog.Register 登记（见 3.3）
 info := orm.NewSeriesInfo("funding_rate", "1h", []orm.SeriesField{
@@ -169,8 +169,8 @@ _ = store.Delete(ctx, info, target, startMS, endMS)
 
 品种目录是各 Runtime 自己的 `*catalog.Catalog`（没有进程级目录）：
 
-- Runtime 内：`runtime.Runtime.Symbols`；自定义数据源实现 `data.RuntimeDepsBinder` 后从 `deps.Symbols` 取得；策略运行时的同一实例也在 `strat.State.Symbols`
-- 只用默认连接池的独立工具（已 `orm.Setup()`）：`catalog.NewCatalog()`
+- Runtime 内：`runtime.Runtime.Symbols`；自定义数据源实现 `source.EnvBinder`（`BindEnv(env source.Env)`）后取得运行时窗口（`*data.RuntimeDeps` 实现 `Env`，其 `Symbols` 即品种目录）；策略运行时持有同一实例（`strat.Runtime.Symbols`，策略代码不直接访问）
+- 独立工具：`catalog.NewCatalogWithStorage(storage, nil, venue)`（`catalog` 为 `orm/catalog`；`NewCatalog()` 只建不绑定存储的内存目录）
 
 自定义/抽象标的通过 `Catalog.Register` 显式登记，返回带 sid 的品种：
 
@@ -194,10 +194,10 @@ macroTarget := items[0] // macroTarget.ID 即 sid
 
 ### 3.4 `SeriesBinding.SIDColumn` 可留空，默认 `sid`
 
-`SeriesBinding` 已支持省略 `SIDColumn`，内部归一化时默认补成 `sid`：
+`SeriesBinding` 支持省略 `SIDColumn`，`orm.NormalizedSeriesBinding` 归一化时默认补成 `sid`：
 
 ```go
-func normalizedSeriesBinding(binding SeriesBinding) SeriesBinding {
+func NormalizedSeriesBinding(binding SeriesBinding) SeriesBinding {
     if binding.SIDColumn == "" {
         binding.SIDColumn = "sid"
     }
@@ -293,7 +293,7 @@ type SeriesInfo struct {
 
 复权类别同样是按列的数据：表族内置列由 `orm.BarField.Adj` 定义（价格类 `AdjScalePrice`、数量类 `AdjScaleVolume`、其余不调整），扩展列默认不调整，需要随价格或数量换算时用 `orm.RegisterFieldAdjRule(name, scale)` 注册；feeder 复权后 `Values["factor"]` 为已应用的价格比，`DataSeries.RawFloat(key)` 可还原原始值。
 
-K 线不再有特殊 `info` 字段，也没有按市场分支的 `InfoBy()` 兼容层。内置 OHLCV 字段仍按固定 K 线语义聚合；自定义扩展列按 `AggRule(field)` 读取列级规则。
+K 线没有特殊 `info` 字段。内置 OHLCV 字段仍按固定 K 线语义聚合；自定义扩展列按 `AggRule(field)` 读取列级规则。
 
 ### 4.3 存储行：`DataRecord`
 
@@ -367,8 +367,8 @@ type DataSeries struct {
 ```go
 type DataSource interface {
     Info() *orm.SeriesInfo
-    FetchHistory(ctx context.Context, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)
-    SubscribeLive(ctx context.Context, subs []*strat.DataSub, sink DataSink) error
+    FetchHistory(ctx context.Context, sub *series.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error)
+    SubscribeLive(ctx context.Context, subs []*series.DataSub, sink DataSink) error
 }
 ```
 
@@ -452,7 +452,7 @@ type DataSub struct {
 
 回测和实盘启动时不再各自拼装自定义数据补齐逻辑，而是统一由 `source.SeriesRuntime` 管理：
 
-- `NewSeriesPlan(...)` 从已加载的 `StratJob` 收集非 `kline` 的 `DataSub`
+- `newSeriesPlan(...)` 从已加载的 `StratJob` 收集非 `kline` 的 `DataSub`
 - 按 `(source, sid, timeframe)` 去重
 - 重复订阅保留最大的 `WarmupNum`
 - 根据最大预热需求计算统一 `StartMS`

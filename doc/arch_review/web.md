@@ -8,16 +8,16 @@
 |---|---|---|---|
 | WEB-1 | 已完成 | W2-WEBOP、W3-WEB、W4-WEB、W7-WEBPKG | `web/op` Operation 层生成 Fiber/MCP/OpenAPI；仍有 3 处直接 `mcp.Register` |
 | WEB-2 | 已完成 | W2-WEBOP | 删除 `CallFiber` |
-| WEB-3 | 部分完成 | W4-WEB、W7-WEBPKG | 业务迁入 `web/workspace/*` 15 个子包，web/dev 与 web/live 拆领域子包（各 ≤3k，`TestWebAdapterPackagesStaySmall`）；`web/dev` 合计约 8k 行，未达 ≤5k 目标 |
+| WEB-3 | 已完成 | W4-WEB、W7-WEBPKG、W10-WEBFIN | 业务迁入 `web/workspace/*`（含 btops、devapi、devws、httpguard、access），`web/dev` 非测试代码 8141 → 约 4050 行（每包 ≤1000，全树 ≤5000，`TestWebAdapterPackagesStaySmall` 守护） |
 | WEB-4 | 已完成 | W2-WEBOP | 统一 `APIError` |
-| WEB-5 | 部分完成 | W1-WEB、W2-WEBOP | CSRF/同源暴露面已复现并修复，Principal/Level 由 op 适配器强制；live `wrapAccount` 默认拒绝未逐项复核 |
+| WEB-5 | 已完成 | W1-WEB、W2-WEBOP、W10-WEBFIN | CSRF/同源已修复；`op.Fiber` 对未给 Principal 的 >Read 操作挂载即 panic；逐路由审计表见 doc/project/08，`TestLiveRoutes*`/`TestDevRoutes*` 遍历已注册路由断言未登录、无授权账户、低权限均被拒；审计发现并修复 CSV 上传对只读角色开放 |
 | WEB-6 | 已完成 | W2-WEBOP | OpenAPI 3.1 与 `api.gen.ts` 由 Operation 生成（`web/opgen`） |
 | WEB-7 | 已完成 | W1-WEB、W3-WEB | 分页上限、`bt_tasks` 读 card.json、统一游标分页 |
 | WEB-8 | 已完成 | W1-WEB | 以指针为键的 `sync.Map` 改为实例字段 |
 | WEB-9 | 已完成 | W1-WEB、W3-WEB | `wshub.Hub[K]`：每客户端有界队列与写协程 |
 | WEB-10 | 已完成 | W7-WEBPKG | 按领域分包 |
 | WEB-11 | 已完成 | W3-WEB、W4-WEB、W7-WEBPKG | MCP 工具迁入 Operation，gateway 名单由 Exposure 派生 |
-| WEB-12 | 部分完成 | W2-WEBOP … W7-WEBPKG | 已迁入 Operation 的接口不再有内联 args 样板；未迁的手写 handler 仍有少量 `VerifyArg` |
+| WEB-12 | 已完成 | W2-WEBOP … W10-WEBFIN | `VerifyArg` 删除；文件/HTML 流式路由、K 线 `order_excursion`、CSV 列表与数据读取均为 `op.Operation`（`op.Reply`）；仍手写的仅 WebSocket 升级、multipart 上传、`strat_call` 自由 JSON 体与 Agent SSE |
 
 范围：`web/` Go 代码约 46.5k 行（非测试约 36k；dev 22.7k、live 12.4k、mcp 4.5k、scriptmcp 2.1k、base 2.1k、agent 1.4k）。`go build ./...` 通过。
 按最新口径：不受兼容、历史包袱和改动大小约束，只看理想终态。硬约束保留：banbot 内不写交易所专有逻辑、状态显式依赖、性能损失 ≤10%（目标 ≤5%，争取有收益）。

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/banbox/banbot/web/workspace/optimize"
+	"github.com/banbox/banbot/web/workspace/task/sched"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,10 +84,10 @@ func optimizeTestRequest(t *testing.T, app *fiber.App, method, path string, data
 
 func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 	server, app := optimizeTestServer(t)
-	input := OptimizeRequest{Sampler: "grid", IdempotencyKey: "sample", ReviewPeriod: "12h", RunPeriod: "6h",
+	input := optimize.Request{Sampler: "grid", IdempotencyKey: "sample", ReviewPeriod: "12h", RunPeriod: "6h",
 		Configs:    map[string]string{"@config.yml": optimizeTestConfig},
 		Parameters: map[string]opt.TrialParameter{"lookback": {Values: []float64{2, 4}}}}
-	var submit optRunOut
+	var submit optimize.RunOut
 	optimizeTestRequest(t, app, http.MethodPost, "run_optimize", input, 200, &submit)
 	id := submit.TaskID
 	optimizeTestRequest(t, app, http.MethodPost, "run_optimize", input, 200, &submit)
@@ -96,7 +98,7 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var launch optimizeLaunch
+	var launch sched.OptimizeLaunch
 	if err := json.Unmarshal([]byte(task.Args), &launch); err != nil || launch.Expected != 4 || launch.Args[0] != "bt-opt" {
 		t.Fatalf("launch=%+v, err=%v", launch, err)
 	}
@@ -117,7 +119,7 @@ func TestOptimizeSubmitGridAndReadProgress(t *testing.T) {
 	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result, err := server.GetOptimizeTrials(context.Background(), id)
+	result, err := server.OptimizeTrials(context.Background(), id, false)
 	if err != nil || len(result.Trials) != 2 || result.Trials[1].Status != "failed" || result.Task.Progress != 0.5 {
 		t.Fatalf("results=%+v err=%v", result, err)
 	}
@@ -160,7 +162,7 @@ func TestOptimizeCancelQueued(t *testing.T) {
 		t.Skip("the test uses a POSIX subprocess")
 	}
 	server, app := optimizeTestServer(t)
-	input := OptimizeRequest{Sampler: "random", Configs: map[string]string{"@config.yml": optimizeTestConfig}}
+	input := optimize.Request{Sampler: "random", Configs: map[string]string{"@config.yml": optimizeTestConfig}}
 	queued, err := server.SubmitOptimize(context.Background(), input)
 	if err != nil {
 		t.Fatal(err)

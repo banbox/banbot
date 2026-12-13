@@ -37,7 +37,7 @@ flowchart TD
 | 策略装配 | 定义选择、组合、计算共享、研究与回放/实盘驱动 | [decision.go](../factor/runner/decision.go)、[computation.go](../factor/runner/computation.go) |
 | 组合生命周期 | 独立日程、选股、持仓约束、退出/批次与资金配置；每策略独立状态 | [policy.go](../factor/portfolio/policy.go)、[policy_run.go](../factor/runner/policy_run.go) |
 | 接纳与证据 | 策略持仓/在途/成交来源；原子计划与状态接纳，版本和账本围栏 | [policy_acceptance.go](../execution/account/policy_acceptance.go)、[account_policy_sink.go](../factor/account/account_policy_sink.go) |
-| 入口 | 统一配置装配、输入和价格依赖、离线编译检查 | [factor_config.go](../entry/factor_config.go)、[factor_expression_commands.go](../entry/factor_expression_commands.go) |
+| 入口 | 统一配置装配、输入和价格依赖、离线编译检查 | [factor_config.go](../entry/factor_config.go)、[expression.go](../cli/research/expression.go) |
 
 依赖方向是 `expr → factor`，runner/entry 负责装配。表达式本身不查询数据库、不访问交易账户、不提交订单，也不执行任意 Go 或脚本。
 
@@ -76,7 +76,7 @@ flowchart TD
 
 原始整数类型仍被保留，但转成 float64 的派生视图可能损失大整数精度，不能用它替代 SID 或精确标识。字符串和布尔值不自动转数值。当前 `Null` 的判定是接口值为 `nil`，不要将任意 typed nil 都理解为同一数值状态。
 
-Session 和 Batch 共用 `evaluatePointwise`：普通多输入算子按声明顺序传播第一个无效输入；`where(cond, a, b)`（及别名 `if_else`）先检查 `cond` 是否有效，当 `cond > 0` 为真时只要求 `a` 有效、否则只要求 `b` 有效，未选中分支的域错误（如 `log(x)` 在 `x <= 0` 时的 `NonFinite`）不会污染输出；除零、非法对数/平方根、非正值经 `positive` 过滤及计算溢出产生 `NonFinite`。`max(x, epsilon)` 与 `clip` 不填补 NULL，也不会改变缺失原因。派生 JSON 对无效数值编码为 `null` 并保留 validity。
+Session 和 Batch 共用 `OpDef.Bind` 绑定的逐点求值器：普通多输入算子按声明顺序传播第一个无效输入；`where(cond, a, b)`（及别名 `if_else`）先检查 `cond` 是否有效，当 `cond > 0` 为真时只要求 `a` 有效、否则只要求 `b` 有效，未选中分支的域错误（如 `log(x)` 在 `x <= 0` 时的 `NonFinite`）不会污染输出；除零、非法对数/平方根、非正值经 `positive` 过滤及计算溢出产生 `NonFinite`。`max(x, epsilon)` 与 `clip` 不填补 NULL，也不会改变缺失原因。派生 JSON 对无效数值编码为 `null` 并保留 validity。
 
 窗口算子的缺样本和初始化规则由对应 banta 内核及适配逻辑决定，不能因为 `MissingPolicy` 标记为 `skip-invalid` 就认为所有窗口都按同一种有效样本计数。特别是 Batch 的 EMA 使用有效值压缩视图计算，再恢复原时间位置，以对齐 Session 的初始化规则。
 

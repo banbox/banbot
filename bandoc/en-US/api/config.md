@@ -112,7 +112,6 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 
 | API | Boundary |
 | --- | --- |
-| `GetConfig(args, showLog)` / `ParseConfig(path)` / `ParseConfigs(paths, showLog)` | Return legacy time-series `Config`; not unified factor/mixed dispatch |
 | `GetDataDir()` / `GetDataDirSafe()` | Legacy global directory access; the former panics when absent (asking for `BanDataDir` or `-datadir`), the latter may return an empty string |
 | `ResolveDataDir(explicit)` / `GetStratDir()` | Explicit data directory precedes `BanDataDir`; strategy directory comes from `BanStratDir` |
 | `ParsePath(path)` | Legacy data-directory prefix resolution; new fields use `Spec.ResolvePath` |
@@ -120,4 +119,4 @@ func Demo(pol *config.RunPolicyConfig) *strat.TradeStrat {
 | `ParseTimeRange(raw)` | Return start/end milliseconds and an error |
 | `GetExportConfig(path)` / `LoadPerfsWithCoreState(inDir, state *core.State, perfCfg *StratPerfConfig)` | Export configuration / load persisted strategy performance into the given task state |
 
-Editors use `WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error`. `expected` is the original read bytes; concurrent changes reject the write. Validated atomic replacement preserves permissions. Loading does not automatically write. Venue options are read from the read-only `Snapshot.View()` with `VenueOptions(venue, market)`. See [Runtime API](./runtime.md) for lifecycle contracts.
+Editors use `WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error`. `expected` is the original read bytes; concurrent changes reject the write. Validated atomic replacement preserves permissions. Loading does not automatically write. Venue options are read from the read-only `Spec.View()` with `VenueOptions(venue, market)`. See [Runtime API](./runtime.md) for lifecycle contracts.

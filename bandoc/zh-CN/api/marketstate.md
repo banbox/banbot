@@ -1,6 +1,6 @@
 # marketstate 包
 
-marketstate 提供归属 Runtime 的市场状态和调度器。价格与采集进度只通过 `*PriceState`、`*PairCopiedState`、`*MarketState` 的方法读写，包内没有包级价格函数。
+marketstate 提供归属 Runtime 的市场状态；调度器在 `sched` 包。价格与采集进度只通过 `*PriceState`、`*PairCopiedState`、`*MarketState` 的方法读写，包内没有包级价格函数。
 
 ## 市场状态
 
@@ -33,7 +33,7 @@ side 为 buy 时取 bid，为 sell 时取 ask，其他取两者均值。`expMS` 
 
 ## Scheduler
 
-`Scheduler` 接口为 `AddFunc(spec string, callback func()) (cron.EntryID, error)`、`Start()` 和 `Stop() context.Context`。`NewSchedulerWithConfig(location, lang)` 在构造时固定时区/NTP 配置，不读写进程级设置；`NewScheduler(locations ...*time.Location)` 同样创建独立调度器，`Cron()` 返回进程级的单例。
+`sched.Scheduler` 接口为 `AddFunc(spec string, callback func()) (cron.EntryID, error)`、`Start()` 和 `Stop() context.Context`。`NewSchedulerWithConfig(location, lang)` 在构造时固定时区/NTP 配置，不读写进程级设置；`NewScheduler(locations ...*time.Location)` 同样创建独立调度器（不带参数时用 UTC）。
 
 显式任务通过 Runtime.Cron（或 `Runtime.Scheduler()`）使用实例 scheduler。owned scheduler 由唯一 owner 停止并等待；borrowed scheduler 由外部 owner 关闭，某 Runtime 的关闭不能停掉其他任务。
 

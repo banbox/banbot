@@ -131,7 +131,7 @@ func init() {
 
 定义和标的可通过 `store.Bind(info, target)` 绑定一次，再调用 `Write/Read/Missing/FillMissing/Coverage`。该方法不执行 I/O，不复制 schema、标的或 Values；初始化后不要并发修改这些定义。`strat.NewDataSub(info)` 可从独立序列创建订阅模板，再通过 `job.Data(sub)` 读取当前 job 的 DataHub；它不发起数据库查询或等待数据。省略模板的 Ins 时使用 job 的标的。
 
-若只需要手动存取，不需要自动回填或实时订阅，可直接使用 `orm.DefaultSeriesStore()` 的 `Write`、`WriteBatch`、`Read`、`Missing` 和 `Delete`。抽象指标也必须先绑定一个品种（`*orm.Instrument`）：没有交易所上市的自定义/抽象标的通过品种目录显式登记，返回带 `sid` 的品种。品种身份为 `(Scope, Symbol)`，自定义标的的 `Scope` 为 `orm.ScopeCustom`；同一身份重复登记返回同一个 `sid`。
+若只需要手动存取，不需要自动回填或实时订阅，可通过 `series.SeriesStoreOf(symbols)`（`symbols` 为已绑定存储的 `*catalog.Catalog`）取得 `*series.SeriesStore`，直接使用其 `Write`、`WriteBatch`、`Read`、`Missing` 和 `Delete`。抽象指标也必须先绑定一个品种（`*orm.Instrument`）：没有交易所上市的自定义/抽象标的通过品种目录显式登记，返回带 `sid` 的品种。品种身份为 `(Scope, Symbol)`，自定义标的的 `Scope` 为 `orm.ScopeCustom`；同一身份重复登记返回同一个 `sid`。
 
 ```go
 items, err := catalog.Register(ctx, &orm.Instrument{
@@ -145,7 +145,7 @@ if err != nil {
 target := items[0] // target.ID 即 sid；之后 store.Write(ctx, info, target, row)
 ```
 
-`catalog` 是所属任务的 `*catalog.Catalog`：任务内为 `Runtime.Symbols`，实现了 `data.RuntimeDepsBinder` 的数据源从 `deps.Symbols` 取得；只使用进程默认连接池的独立工具可用 `catalog.NewCatalog()`。
+`catalog` 是所属任务的 `*catalog.Catalog`：任务内为 `Runtime.Symbols`，数据源可实现 `source.EnvBinder`，通过 `BindEnv(env)` 取得运行时环境（如 `env.Store()`）；独立工具用 `catalog.NewCatalogWithStorage(storage, nil, venue)` 创建绑定存储的目录。
 
 ## 在策略中订阅和消费
 
@@ -198,7 +198,7 @@ func init() {
 
 ## K 线扩展字段
 
-若数据严格与 K 线时间戳对齐，可使用 `series.NewKLineSeriesInfo(...)` 和 `orm.NewKLineSeriesStore(...)` 写入扩展列，并通过同一订阅入口读取。
+若数据严格与 K 线时间戳对齐，可使用 `series.NewKLineSeriesInfo(...)` 和 `series.NewKLineSeriesStoreWithStorage(info, storage)` 写入扩展列，并通过同一订阅入口读取。
 
 先下载或写入目标 K 线；扩展写入只 UPDATE 已有 `(sid,time)` 行，缺少目标行会报错，不会新建 K 线。使用 `NewKLineSeriesInfo`，不要用独立序列的 `NewSeriesInfo("kline", ...)` 绑定物理 K 线表：
 

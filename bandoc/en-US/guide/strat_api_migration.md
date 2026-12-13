@@ -6,7 +6,7 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | --- | --- |
 | `&strat.TradeStrat{WarmupNum: 100, OnBar: f}` | `&strat.TradeStrat{Spec: strat.Spec{WarmupNum: 100}, Handlers: strat.Handlers{OnBar: f}}` (Go 1.26 literals cannot set promoted fields directly) |
 | `RefineTF: "5m"` / `12` / `"3-6"` | `RefineTF: strat.RefineTo("5m")` / `strat.RefineSplit(12)` / `strat.RefineRange(3, 6)` |
-| `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | `WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}` (empty `Pairs` is the current symbol; `Kind` is `WsTrade/WsDepth/WsKline`) |
+| `WsSubs: map[string]string{core.WsSubTrade: "_cur_"}` | <code v-pre>WsSubs: []strat.WsSub{{Kind: strat.WsTrade}}</code> (empty `Pairs` is the current symbol; `Kind` is `WsTrade/WsDepth/WsKline`) |
 | `OnData func(s, data strat.DataEvent)` | `OnData func(s, ev *strat.DataEvent)`; the event is reused by the job and valid only during the callback |
 | `OnInfoBar(s, e, pair, tf)` | `ev.Role == strat.DataRoleInfo` in `OnData`: `ev.Env`, `ev.Symbol.Symbol`, `ev.TimeFrame` |
 | `OnWsTrades` / `OnWsDepth` / `OnWsKline` / `OnWsData` | in `OnData`: `DataRoleTrades` (`ev.Trades`), `DataRoleDepth` (`ev.Depth`), `DataRoleLive` (`ev.Row`, `ev.LiveBar()`) |
@@ -19,7 +19,7 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | `strat.State`, `strat.NewState`, `strat.NewBatchState`, `strat.FinalizePairRotation`, `strat.CheckPolicy`, `strat.DataJobs`, `(*TradeStrat).UpdatePairs` | `engine.State`, `engine.NewState`, `engine.NewBatchState`, `engine.FinalizePairRotation`, `engine.CheckPolicy`, `engine.DataJobs`, `engine.UpdatePairs(stgy, req)` (`github.com/banbox/banbot/strat/engine`) |
 | `s.BarHistory()`, `s.Local(key, mk)`, `s.JobKey()`, `s.LastBarEndMS()`, `s.OrderCounts()` | `strat.Bars(s)`, `strat.Local(s, key, mk)` (for SDK extension packages such as `strat/kit`); `engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `strat.ScriptHost`, `strat.NewScriptRegistrySource`, `state.SetScriptSource` | `stratjs.Host`, `stratjs.NewRegistrySource`, `stratjs.SetSource(state, src)` (`github.com/banbox/banbot/script/stratjs`; call `stratjs.Register()` first) |
-| `strat.ListStrats` / `NewListStratsCommand` | the `list-strats` command lives in `entry`; in code use `strat.SnapshotStrategyFactories()` |
+| `strat.ListStrats` / `NewListStratsCommand` | the `tool list-strats` command lives in `cli/tool`; in code use `strat.SnapshotStrategyFactories()` |
 
 Facet API: the author-facing methods of `StratJob` are grouped into four value views (no allocation, inlined accessors; same cost as the old direct calls). Top level keeps `Enter/Exit`, `Data(sub)`, `Position`, `IsLive/IsBacktest/IsRealLive`, `NowMS`.
 

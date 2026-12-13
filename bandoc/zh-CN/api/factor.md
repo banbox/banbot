@@ -10,7 +10,8 @@
 | factor/expr | Spec、Compile、CloneSpec | 启动编译声明；完整校验包括未使用声明 |
 | factor/research | ComboSpec、ICHistory、LabelQueue、ManifestSpec、模型/风险/实验接口 | 成熟标签、历史统计和研究产物与当期推理分离 |
 | factor/backtest | Book | weights 近似数量账本，支持 allocation，不替代 execution 账户 |
-| factor/runner | Config、Run、NewLive、ComputationGroup、AccountSink | replay/live 驱动和账户目标投递 |
+| factor/runner | Config、Run、NewLive、ComputationGroup | replay/live 驱动 |
+| factor/account | AccountSink | 向共享账户投递目标 |
 
 ## 常见技术指标
 
@@ -150,9 +151,9 @@ Full 将遗漏的旧资产目标归零；Patch 保留遗漏目标。身份包含
 | `fcore.RobustZScore` / `MADWinsorize` / `MultiResidual` / `WeightedResidual` | Reference 池的稳健变换、多暴露 OLS/WLS；对应表达式见[指南](../guide/factor.md#稳健表达式与研究扩展) |
 | `runner.ScanPortfolioTrials` | 有上限、独立配置/状态的组合扫描，不能把全样本最优带入过去 |
 | `research.SelectParameters` / `ResolveParameters` | episode 独立样本、组/全局收缩和 PIT 参数产物；候选参数纳入内容 hash |
-| `research.RegisterModel` / `FitModel` / `RestoreModel` | 每次 fit 创建 trainer，Predictor 只接特征；内置含截距 ridge/OLS，ridge 不惩罚截距 |
+| `research.Models`（`NewModels` / `DefaultModels`）的 `Register` / `Fit` / `Restore` | 每次 fit 创建 trainer，Predictor 只接特征；内置含截距 ridge/OLS，ridge 不惩罚截距 |
 | `VisibleTrainingRows` / `RollingWindows` | 决策时特征可见、标签成熟、purge/embargo 与有界滚动窗口 |
-| `PublishModel` / `LoadModel` | 临时文件、Sync/Rename 发布，恢复验证内容 hash 与 PIT；不是自动线上训练服务 |
+| `Models.Publish` / `Models.Load` | 临时文件、Sync/Rename 发布，恢复验证内容 hash 与 PIT；不是自动线上训练服务 |
 | `runner.RegisterModelPortfolioBuilder` | 注册已发布模型选股 builder，配置 hash 纳入 StrategyHash；无可见模型时跳过新目标 |
 | `risk.EstimateCovariance` / `risk.Optimize`（`quant/risk`） | 对角/收缩协方差、PSD 检查与有界投影优化；分别报告可行性、收敛和 violations |
 | `runner.RegisterRiskPortfolioBuilder` | 注册风险分配 builder，冻结配置及 hash；预拟合矩阵须提供 SIDs/TrainingEnd/AvailableAt |

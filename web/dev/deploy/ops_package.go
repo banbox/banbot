@@ -2,8 +2,8 @@ package deploy
 
 import (
 	"context"
-	"mime"
-	"net/http"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/setup"
 	"os"
 
 	"github.com/banbox/banbot/web/base"
@@ -20,7 +20,7 @@ import (
 func (s *Handlers) packageDeps() pkg.Deps {
 	return pkg.Deps{
 		DataDir:      s.DataDir,
-		MergedConfig: func() (string, error) { return s.MergeConfig("") },
+		MergedConfig: func() (string, error) { return setup.MergeConfig(s.DataDir(), s.ConfigPaths, "") },
 		BeginBuild:   s.BeginBuild, FinishBuild: s.FinishBuild, Broadcast: s.BroadcastStatus,
 		Context: func() context.Context { return s.Ctx },
 		Journal: common.PackageJournal{S: s.Core}, Logger: s.Logger,
@@ -31,11 +31,7 @@ func (s *Handlers) packageDeps() pkg.Deps {
 type packageCreateIn pkg.Request
 
 func (in *packageCreateIn) Validate() error {
-	return common.WorkspaceError((*pkg.Request)(in).Normalize())
-}
-
-type packageIDIn struct {
-	ID string `json:"id" query:"id" validate:"required,len=26,lowercase,alphanum" jsonschema:"Package task ID returned by create_deploy_package"`
+	return devapi.WorkspaceError((*pkg.Request)(in).Normalize())
 }
 
 // packageOps are the live deployment package operations under /api/dev. Creating or cancelling a package is
@@ -45,20 +41,19 @@ type packageIDIn struct {
 // the same base.SameOriginGuard guard as these operations.
 func (s *Handlers) packageOps() []op.Op {
 	m := func(name, path, summary string, level op.Level) op.Meta {
-		return op.Meta{Name: name, Path: path, Summary: summary, Level: level, NoStore: true, NoMCP: level != op.Read,
-			Method: map[bool]string{true: "POST"}[level != op.Read], Idempotent: level == op.Read}
+		return routeMeta(name, path, summary, level, level != op.Read)
 	}
 	return []op.Op{
-		common.WsBind(s, m("create_deploy_package", "/deploy_package", "Build a live deployment package (cross-compiled binary, generated live config and start scripts) in the background", op.Edit),
+		devapi.WsBind(s, m("create_deploy_package", "/deploy_package", "Build a live deployment package (cross-compiled binary, generated live config and start scripts) in the background", op.Edit),
 			func(_ context.Context, s *Handlers, in packageCreateIn) (pkg.CreateOut, error) {
 				return s.packages.Create(pkg.Request(in))
 			}),
-		common.WsBind(s, m("cancel_deploy_package", "/deploy_package_cancel", "Cancel a running deployment package build", op.Edit),
-			func(_ context.Context, s *Handlers, in packageIDIn) (pkg.CancelOut, error) {
+		devapi.WsBind(s, m("cancel_deploy_package", "/deploy_package_cancel", "Cancel a running deployment package build", op.Edit),
+			func(_ context.Context, s *Handlers, in pkg.IDIn) (pkg.CancelOut, error) {
 				return s.packages.Cancel(in.ID)
 			}),
-		common.WsBind(s, m("get_deploy_package_status", "/deploy_package_status", "Read the build state of a server deployment package started in the Web UI. The package and its access key are downloaded in the browser only", op.Read),
-			func(ctx context.Context, s *Handlers, in packageIDIn) (pkg.Status, error) {
+		devapi.WsBind(s, m("get_deploy_package_status", "/deploy_package_status", "Read the build state of a server deployment package started in the Web UI. The package and its access key are downloaded in the browser only", op.Read),
+			func(ctx context.Context, s *Handlers, in pkg.IDIn) (pkg.Status, error) {
 				status, err := s.packages.Status(in.ID)
 				if op.IsMCP(ctx) {
 					status.DownloadURL = ""
@@ -71,26 +66,29 @@ func (s *Handlers) packageOps() []op.Op {
 // RegPackageAPI mounts the package operations and the zip download behind the same-origin guard.
 func (s *Handlers) RegPackageAPI(api fiber.Router) {
 	s.packages.Clean()
-	op.Fiber(api, op.FiberOptions{Before: []fiber.Handler{base.SameOriginGuard}}, s.packageOps()...)
-	api.Get("/deploy_package_file", base.SameOriginGuard, s.getDeployPackageFile)
+	op.Fiber(api, op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{base.SameOriginGuard}}, append(s.packageOps(), s.packageFileOp())...)
 }
 
-// getDeployPackageFile streams a finished package zip.
-func (s *Handlers) getDeployPackageFile(c *fiber.Ctx) error {
-	path, status, size, err := s.packages.File(c.Query("id"))
-	if _, ok := err.(*fail.Error); ok {
-		return fiber.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return fiber.ErrNotFound
-	}
-	c.Set(fiber.HeaderContentDisposition, mime.FormatMediaType("attachment", map[string]string{"filename": status.FileName}))
-	c.Set(fiber.HeaderContentType, "application/zip")
-	c.Set("X-Content-Type-Options", "nosniff")
-	return c.Status(http.StatusOK).SendStream(file, int(size))
+type packageFileIn struct {
+	ID string `json:"id" query:"id" validate:"required"`
+}
+
+// packageFileOp streams a finished package zip.
+func (s *Handlers) packageFileOp() op.Op {
+	return devapi.Bind(s, devapi.ReadMeta("get_deploy_package_file", "/deploy_package_file", "Download a finished server deployment package"),
+		func(_ context.Context, in packageFileIn) (op.Reply, error) {
+			path, status, size, err := s.packages.File(in.ID)
+			if _, ok := err.(*fail.Error); ok {
+				return nil, fiber.ErrNotFound
+			} else if err != nil {
+				return nil, err
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				return nil, fiber.ErrNotFound
+			}
+			return op.Stream{ContentType: "application/zip", Filename: status.FileName, NoSniff: true, Size: int(size), Body: file}, nil
+		})
 }
 
 // RegisterMCPPackageStatus exposes the package status read as a tool.

@@ -3,6 +3,8 @@ package tasks
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	tasks "github.com/banbox/banbot/web/workspace/task"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -52,14 +54,14 @@ func TestMCPTaskCenter(t *testing.T) {
 	}
 	list(taskListIn{PageIn: op.PageIn{Limit: 1}}, common.DataImportMode, op.IntCursor(ids[common.DataImportMode]))
 	list(taskListIn{PageIn: op.PageIn{Cursor: op.IntCursor(ids[common.DataImportMode]), Limit: 1}}, common.BuildTaskMode, nil)
-	list(taskListIn{Mode: common.BuildTaskMode, Status: ormu.BtStatusDone}, common.BuildTaskMode, nil)
-	if got := callMCP(t, r, mcp.Read, "list_tasks", taskListIn{Mode: "unrelated"}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
+	list(taskListIn{ListArgs: tasks.ListArgs{Mode: common.BuildTaskMode, Status: ormu.BtStatusDone}}, common.BuildTaskMode, nil)
+	if got := callMCP(t, r, mcp.Read, "list_tasks", taskListIn{ListArgs: tasks.ListArgs{Mode: "unrelated"}}); got.Error == nil || got.Error.Code != mcp.CodeInvalidArgument {
 		t.Fatalf("unsupported mode = %+v", got)
 	}
-	if got := callMCP(t, r, mcp.Read, "get_task_center_status", common.McpTaskArgs{TaskID: ids["unrelated"]}); got.Error == nil || got.Error.Code != mcp.CodeNotFound {
+	if got := callMCP(t, r, mcp.Read, "get_task_center_status", devapi.McpTaskArgs{TaskID: ids["unrelated"]}); got.Error == nil || got.Error.Code != mcp.CodeNotFound {
 		t.Fatalf("unsupported detail = %+v", got)
 	}
-	task := callMCP(t, r, mcp.Read, "get_task_center_status", common.McpTaskArgs{TaskID: ids[common.BuildTaskMode]})
+	task := callMCP(t, r, mcp.Read, "get_task_center_status", devapi.McpTaskArgs{TaskID: ids[common.BuildTaskMode]})
 	if task.Error != nil || task.Source.TaskID == nil || *task.Source.TaskID != ids[common.BuildTaskMode] {
 		t.Fatalf("build status = %+v", task)
 	}
@@ -67,14 +69,14 @@ func TestMCPTaskCenter(t *testing.T) {
 	defer server.Close()
 	session := connectDevMCP(t, server.URL, server.Client())
 	defer session.Close()
-	uri := fmt.Sprintf("%s%d/status", mcpTaskCenterResource, ids[common.BuildTaskMode])
+	uri := fmt.Sprintf("%s%d/status", devapi.TaskCenterResource, ids[common.BuildTaskMode])
 	res, readErr := session.ReadResource(t.Context(), &protocol.ReadResourceParams{URI: uri})
 	want, _ := json.Marshal(task.Data)
 	if readErr != nil || len(res.Contents) != 1 || !sameJSON(res.Contents[0].Text, string(want)) || strings.Contains(string(want), "private") {
 		t.Fatalf("resource = %+v, %v, want %s got %v", res, readErr, want, res.Contents[0].Text)
 	}
 	for _, suffix := range []string{"01/status", "../1/status", fmt.Sprintf("%d/status", ids["unrelated"])} {
-		if _, err := session.ReadResource(t.Context(), &protocol.ReadResourceParams{URI: mcpTaskCenterResource + suffix}); err == nil {
+		if _, err := session.ReadResource(t.Context(), &protocol.ReadResourceParams{URI: devapi.TaskCenterResource + suffix}); err == nil {
 			t.Errorf("unexpectedly read %q", suffix)
 		}
 	}

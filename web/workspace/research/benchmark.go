@@ -8,7 +8,9 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/web/workspace/report"
 
 	wdata "github.com/banbox/banbot/web/workspace/data"
 	"github.com/banbox/banbot/web/workspace/fail"
@@ -114,4 +116,16 @@ func HoldBenchmark(rows []*orm.DataSeries, start, end int64) [][2]float64 {
 		}
 	}
 	return points
+}
+
+// BacktestBenchmark compares a completed backtest with buy-and-hold of symbol over the report window.
+func BacktestBenchmark(ctx context.Context, reports *report.Service, deps *data.RuntimeDeps, dataDir string, taskID int64, symbol string) (map[string]any, error) {
+	task, snapshot, err := reports.Snapshot(ctx, taskID, true)
+	if err != nil {
+		return nil, err
+	}
+	if task.Status != ormu.BtStatusDone {
+		return nil, &fail.Error{Kind: fail.KindInvalid, Status: 400, Reason: "benchmark requires a completed report with a supported time window"}
+	}
+	return Benchmark(ctx, deps, dataDir, BenchmarkInput{StartMS: task.StartAt, EndMS: task.StopAt, Snapshot: snapshot, Symbol: symbol})
 }

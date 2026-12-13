@@ -102,15 +102,15 @@ _ = strategy
 
 ## 4. 自动补齐和实盘推送
 
-已有 `source.RegisterFuncDataSource(funding, fetchHistory, subscribeLive)` 适合简单源；复杂分页、限流和订阅生命周期可实现 `source.DataSource`。注册时需要历史抓取函数；实时订阅函数可省略，但省略并不意味着框架会自动轮询该源。
+已有 `source.RegisterFuncDataSource(funding, FetchHistory, SubscribeLive)` 适合简单源；复杂分页、限流和订阅生命周期可实现 `source.DataSource`。注册时需要历史抓取函数；实时订阅函数可省略，但省略并不意味着框架会自动轮询该源。
 
-`fetchHistory` 接收订阅和 `[startMS,endMS)`，返回 `[]*orm.DataRecord`。框架负责查询缺口、写入、覆盖范围更新及回测回放。实时函数通过 `sink.Emit(sub, rows)` 发送数据；可保留批量形式，避免每条消息重复建立上下文。
+`FetchHistory` 接收订阅和 `[startMS,endMS)`，返回 `[]*orm.DataRecord`。框架负责查询缺口、写入、覆盖范围更新及回测回放。实时函数通过 `sink.Emit(sub, rows)` 发送数据；可保留批量形式，避免每条消息重复建立上下文。
 
-手动存取不要求注册数据源；接入策略的自动补齐和回放需要注册。显式运行时使用其 `DataSourceCatalog` 和 `series.NewSeriesStore(series.NewSeriesRepo(storage))`；传统单运行时入口可使用 `RegisterFuncDataSource` 和 `DefaultSeriesStore()`。不要在运行中的多个会话之间共享可变源实例。
+手动存取不要求注册数据源；接入策略的自动补齐和回放需要注册。显式运行时使用其 `DataSourceCatalog`（`(*DataSourceCatalog).RegisterFuncDataSource`）和 `series.NewSeriesStore(series.NewSeriesRepo(storage))`（`orm/series`，`storage` 为运行时的 `*storage.Storage`）；包级 `source.RegisterFuncDataSource` 在初始化期静态注册，对此后创建的每个 Runtime 生效。不要在运行中的多个会话之间共享可变源实例。
 
 ## 5. K 线扩展字段
 
-数据与已有 K 线逐行对齐时，沿用 `NewKLineSeriesInfo` 和 `KLineSeriesStore`。这类写入更新已有 K 线行，独立 `SeriesStore` 则写入完整独立记录，两者的写入语义不同。
+数据与已有 K 线逐行对齐时，沿用 `series.NewKLineSeriesInfo` 和 `series.KLineSeriesStore`（`series.NewKLineSeriesStoreWithStorage(info, storage)`）。这类写入更新已有 K 线行，独立 `SeriesStore` 则写入完整独立记录，两者的写入语义不同。
 
 ```go
 oi := &strat.DataSub{
@@ -134,7 +134,7 @@ K 线扩展定义的 Name 可以是业务标签，不是独立 source 名；订�
 
 ## 7. 序列化和写后读
 
-Spider 的 NotifySeries/SeriesMsg 已直接携带 DataSeries.Rows，不再传 Arr []*banexg.Kline。BanIO 内部消息外壳使用 gob；Spider 行情流的 payload 是带类型标记的二进制帧（int64/uint64/float64/string/bool/bytes/NULL/嵌套 list、map，其余类型 JSON 兜底），Values 的整数、浮点与 NULL 精确往返，仅 JSON 兜底类型的数字变为 float64，因子 JSON archive 导入使用 schema。进程内 startup 缓冲采用递归复制，不经过 JSON，可保留具体类型、typed nil、NULL 与缺键。
+Spider（`data/spider`）的 `NotifySeries`/`SeriesMsg` 直接携带 `DataSeries.Rows`。BanIO 内部消息外壳使用 gob；Spider 行情流的 payload 是带类型标记的二进制帧（int64/uint64/float64/string/bool/bytes/NULL/嵌套 list、map，其余类型 JSON 兜底），Values 的整数、浮点与 NULL 精确往返，仅 JSON 兜底类型的数字变为 float64，因子 JSON archive 导入使用 schema。进程内 startup 缓冲采用递归复制，不经过 JSON，可保留具体类型、typed nil、NULL 与缺键。
 
 QuestDB INSERT/CTAS 成功后不保证立即可读。依赖后续读取时等待目标行、时间戳、范围或记录数可见，替换前验证新表预期快照；超时保留恢复标记。不要依据一次空读清理恢复状态或删除旧表。同进程元数据优先用定向可见性等待或所属缓存/锁。
 

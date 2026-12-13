@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -46,8 +47,8 @@ func TestMeasureOrderExcursion(t *testing.T) {
 func TestOrderExcursionRejectsInvalidEpoch(t *testing.T) {
 	app := fiber.New()
 	deps := runtimeKlineDeps(t, 1)
-	app.Get("/", klineHandlers{deps: &deps}.getOrderExcursion)
-	res, err := app.Test(httptest.NewRequest("GET", "/?symbol=y&timeframe=1m&entry_ms=1&exit_ms=120001&entry_price=1&exit_price=2", nil))
+	op.Fiber(app, op.FiberOptions{}, klineHandlers{deps: &deps}.orderExcursionOp())
+	res, err := app.Test(httptest.NewRequest("GET", "/order_excursion?symbol=y&timeframe=1m&entry_ms=1&exit_ms=120001&entry_price=1&exit_price=2", nil))
 	if err != nil {
 		t.Fatal(err)
 	}

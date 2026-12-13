@@ -54,7 +54,7 @@ func init() {
 		return fstatarb.PairsSpec{
 			Pairs:  []fstatarb.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
 			Window: p.Int("window", 120),
-			Band: statistics.BandConfig{
+			Band: stat.BandConfig{
 				Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5),
 				Stop: p.Float("stop", 4), MaxHold: p.Int("maxHold", 0),
 			},
@@ -128,7 +128,7 @@ fstatarb.RegisterRollingPairs(runner.Default(), "SARollingPairs", func(p *runner
 		MaxPerSymbol:  p.Int("maxPerSymbol", 2),
 		Window:        p.Int("window", 120),
 		WeightMode:    "inverse_vol",
-		Band: statistics.BandConfig{
+		Band: stat.BandConfig{
 			Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5),
 			Stop: p.Float("stop", 4), MaxHold: p.Int("maxHold", 60),
 		},
@@ -147,7 +147,7 @@ fstatarb.RegisterRollingPairs(runner.Default(), "SARollingPairs", func(p *runner
 ```go
 fstatarb.RegisterBasketsParams(runner.Default(), "SABasketJohansen", func(p *runner.Params) (fstatarb.BasketsSpec, error) {
 	return fstatarb.BasketsSpec{
-		Baskets: []runner.BasketDef{
+		Baskets: []fstatarb.BasketDef{
 			{Name: "majors", Symbols: []string{"BTC/USDT:USDT", "ETH/USDT:USDT", "BNB/USDT:USDT"}},
 		},
 		Window:               p.Int("window", 240),
@@ -155,7 +155,7 @@ fstatarb.RegisterBasketsParams(runner.Default(), "SABasketJohansen", func(p *run
 		WeightMethod:         "johansen",
 		RequireCointegration: true,
 		Confidence:           0.95,
-		Band: statistics.BandConfig{Entry: 2, Exit: 0.5, Stop: 4, MaxHold: 96},
+		Band: stat.BandConfig{Entry: 2, Exit: 0.5, Stop: 4, MaxHold: 96},
 	}, p.Err()
 })
 ```
@@ -191,7 +191,7 @@ fstatarb.RegisterPairs(runner.Default(), "CarryBasis", func(p *runner.Params) (f
 		Pairs:       []fstatarb.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
 		Window:      p.Int("window", 168),
 		SpreadModel: "ratio",
-		Band: statistics.BandConfig{
+		Band: stat.BandConfig{
 			Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5),
 			Stop: p.Float("stop", 5), MaxHold: p.Int("maxHold", 72), ShortOnly: true,
 		},

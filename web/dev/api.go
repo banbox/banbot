@@ -4,12 +4,14 @@ import (
 	"github.com/banbox/banbot/research"
 	"github.com/banbox/banbot/web/dev/common"
 	ddata "github.com/banbox/banbot/web/dev/data"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/devws"
 	"github.com/banbox/banbot/web/wshub"
 )
 
 // Types and values of the domain packages that the entry layer and the generators use through this package.
 type (
-	CmdArgs            = common.CmdArgs
+	CmdArgs            = devapi.CmdArgs
 	StrategyInspection = common.StrategyInspection
 	ResolvedValue      = common.ResolvedValue
 	PreflightIssue     = common.PreflightIssue
@@ -26,7 +28,7 @@ const (
 )
 
 // WsTopics describes the developer WebSocket topics for the generated TypeScript types.
-func WsTopics() []wshub.Desc { return common.WsTopics() }
+func WsTopics() []wshub.Desc { return devws.Topics() }
 
 // SetResearchRoot allows research runs below root in addition to the run that owns this server's workspace.
 func (s *DevServer) SetResearchRoot(root string) error { return s.research.SetResearchRoot(root) }

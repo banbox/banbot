@@ -2,8 +2,7 @@ package dev
 
 import (
 	"context"
-	"maps"
-	"slices"
+	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
@@ -48,26 +47,14 @@ type DevDeps struct {
 }
 
 func NewDevServer(deps DevDeps) (*DevServer, *errs.Error) {
-	if deps.Data == nil || deps.Data.Config == nil || deps.Data.Config.DataDir() == "" {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "dev runtime configuration and data directory are required")
-	}
-	if !deps.SetupOnly && (deps.Data.Storage == nil || deps.Data.Symbols == nil || deps.Data.Core == nil || deps.Data.Clock == nil || deps.Data.Catalog == nil || deps.Data.Markets.Len() == 0) {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "complete dev runtime dependencies are required")
+	if err := devapi.CheckRuntime(deps.Data, deps.SetupOnly); err != nil {
+		return nil, err
 	}
 	return newDevServer(deps), nil
 }
 
 func newDevServer(deps DevDeps) *DevServer {
-	var setupArgs *config.LoadOptions
-	if deps.SetupArgs != nil {
-		copied := *deps.SetupArgs
-		copied.Configs = slices.Clone(copied.Configs)
-		copied.ExplicitFlags = maps.Clone(copied.ExplicitFlags)
-		copied.Pairs = slices.Clone(copied.Pairs)
-		copied.TimeFrames = slices.Clone(copied.TimeFrames)
-		setupArgs = &copied
-	}
-	core := common.NewCore(deps.Data, deps.ConfigPaths, deps.SetupOnly, setupArgs, deps.BacktestExecutor)
+	core := common.NewCore(deps.Data, deps.ConfigPaths, deps.SetupOnly, devapi.CloneSetupArgs(deps.SetupArgs), deps.BacktestExecutor)
 	s := &DevServer{Core: core}
 	s.data = ddata.New(core, deps.Maintenance)
 	s.backtest = backtest.New(core, deps.BacktestPreflight, deps.InspectBacktest)
