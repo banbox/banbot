@@ -110,12 +110,6 @@ func (m *memRepo) AccountRow() (accountRow, error) {
 	return accountRow{Cash: d[0], Unassigned: d[1], PnLReclassification: d[2], Frozen: r.Frozen, Checkpoint: r.Checkpoint}, nil
 }
 
-func (m *memRepo) AccountGenesis() (accountRow, error) {
-	a, err := m.AccountRow()
-	a.Frozen = false
-	return a, err
-}
-
 func (m *memRepo) AccountCash() (dnum.Dec, error) {
 	r, err := m.account1()
 	if err != nil {
@@ -166,12 +160,6 @@ func (m *memRepo) AccountCheckpoint() (int64, error) {
 	return r.Checkpoint, err
 }
 
-func (m *memRepo) SetAccountGenesis(cash, unassigned, reclassification dnum.Dec) error {
-	return m.update(recordsAccount, "", "", func(r *memoryRecord) {
-		r.Cash, r.Unassigned, r.PnlReclassification = cash.String(), unassigned.String(), reclassification.String()
-	})
-}
-
 // ---- strategies
 
 func (m *memRepo) StrategyCash(strategy ledger.StrategyID) (dnum.Dec, error) {
@@ -189,10 +177,6 @@ func (m *memRepo) PutStrategyCash(strategy ledger.StrategyID, cash dnum.Dec) err
 
 func (m *memRepo) EnsureStrategy(strategy ledger.StrategyID, cash dnum.Dec) error {
 	return m.put(recordsStrategy, memoryRecord{Strategy: string(strategy), Cash: cash.String()}, ignoreRecord, nil)
-}
-
-func (m *memRepo) InsertStrategy(strategy ledger.StrategyID, cash dnum.Dec) error {
-	return m.put(recordsStrategy, memoryRecord{Strategy: string(strategy), Cash: cash.String()}, insertRecord, nil)
 }
 
 func (m *memRepo) StrategyCashes() ([]strategyCashRow, error) {
@@ -252,11 +236,6 @@ func (m *memRepo) OrderDefinition(id string) (string, error) {
 
 func (m *memRepo) InsertOrder(id, planID, payload, clientID string, state ledger.RealOrderState) error {
 	return m.put(recordsOrder, memoryRecord{ID: id, PlanId: planID, Payload: payload, ClientId: clientID, State: string(state)}, insertRecord, nil)
-}
-
-func (m *memRepo) InsertImportedOrder(o importedOrderRow) error {
-	return m.put(recordsOrder, memoryRecord{ID: o.ID, PlanId: o.PlanID, Payload: o.Payload, ClientId: o.ClientID, ExchangeId: o.ExchangeID, State: string(o.State),
-		Filled: o.Filled, Fee: o.Fee.String(), Cost: o.Cost.String(), ReportMode: "cumulative", Attempt: o.Attempt, Generation: strconv.FormatUint(o.Generation, 10)}, insertRecord, nil)
 }
 
 func (m *memRepo) SetOrderState(id string, state ledger.RealOrderState) error {
@@ -397,10 +376,6 @@ func (m *memRepo) InsertAllocation(a AllocationRow) error {
 	return m.put(recordsAllocation, memoryRecord{OrderId: a.OrderID, ID: a.ID, IntentId: a.IntentID, Strategy: string(a.Strategy), Lot: string(a.Lot), Steps: a.Steps}, insertRecord, nil)
 }
 
-func (m *memRepo) InsertImportedAllocation(a AllocationRow) error {
-	return m.put(recordsAllocation, memoryRecord{OrderId: a.OrderID, ID: a.ID, IntentId: a.IntentID, Strategy: string(a.Strategy), Lot: string(a.Lot), Steps: a.Steps, Filled: a.Filled}, insertRecord, nil)
-}
-
 func (m *memRepo) InsertInternalAllocation(eventID, intentID string, steps int64) error {
 	return m.put(recordsInternalAllocation, memoryRecord{EventId: eventID, IntentId: intentID, Steps: steps}, insertRecord, nil)
 }
@@ -474,10 +449,6 @@ func (m *memRepo) IntentConsumed(intentID string) (int64, error) {
 	return m.intentSteps(intentID, sumConsumed)
 }
 
-func (m *memRepo) AllocatedSteps(intentID string) (int64, error) {
-	return m.intentSteps(intentID, sumAllocated)
-}
-
 // ---- lots and positions
 
 func (m *memRepo) Lot(strategy ledger.StrategyID, id ledger.VirtualLotID) (string, error) {
@@ -487,10 +458,6 @@ func (m *memRepo) Lot(strategy ledger.StrategyID, id ledger.VirtualLotID) (strin
 func (m *memRepo) PutLot(strategy ledger.StrategyID, id ledger.VirtualLotID, quantity int64, payload string) error {
 	r := memoryRecord{Strategy: string(strategy), ID: string(id), Quantity: quantity, Payload: payload}
 	return m.put(recordsLot, r, replaceRecord, func(old *memoryRecord) { old.Quantity, old.Payload = quantity, payload })
-}
-
-func (m *memRepo) InsertLot(strategy ledger.StrategyID, id ledger.VirtualLotID, quantity int64, payload string) error {
-	return m.put(recordsLot, memoryRecord{Strategy: string(strategy), ID: string(id), Quantity: quantity, Payload: payload}, insertRecord, nil)
 }
 
 func (m *memRepo) ActiveLots() ([]string, error) {
@@ -558,10 +525,6 @@ func (m *memRepo) PutActualPosition(instrument, payload string) error {
 	return m.put(recordsPosition, r, replaceRecord, func(old *memoryRecord) { old.Payload = payload })
 }
 
-func (m *memRepo) InsertActualPosition(instrument, payload string) error {
-	return m.put(recordsPosition, memoryRecord{Instrument: instrument, Payload: payload}, insertRecord, nil)
-}
-
 func (m *memRepo) payloadsByInstrument(kind recordKind) ([]string, error) {
 	rs, err := m.list(kind, func(memoryRecord) bool { return true })
 	if err != nil {
@@ -603,10 +566,6 @@ func (m *memRepo) Event(id string) (string, string, error) {
 }
 
 func (m *memRepo) InsertOrderEvent(id, kind, payload, _ string) error {
-	return m.InsertEvent(id, kind, payload)
-}
-
-func (m *memRepo) InsertEvent(id, kind, payload string) error {
 	r := memoryRecord{ID: id, Kind: kind, Payload: payload}
 	if kind == "OrderAttempt" {
 		var attempt ledger.OrderAttempt
@@ -776,10 +735,6 @@ func (m *memRepo) member(planID, intentID string, pick func(memoryRecord) string
 	return m.text(recordsVirtualIntent, intentID, "", pick)
 }
 
-func (m *memRepo) PlanIntent(planID, intentID string) (string, error) {
-	return m.member(planID, intentID, payloadOf)
-}
-
 func (m *memRepo) PlanIntentRuntime(planID, intentID string) (string, error) {
 	return m.member(planID, intentID, memoryRecord.runtimeBody)
 }
@@ -798,51 +753,17 @@ func (m *memRepo) InsertPlanMembership(planID, intentID string) error {
 
 // ---- migrations
 
-func (m *memRepo) TableExists(string) (bool, error) { return m.memory.migrationEnabled, nil }
+// A memory store never holds legacy-import records: those tables only exist in durable stores written by
+// earlier releases, so every read reports them absent.
 
-func (m *memRepo) Migration(id string) (migrationRow, error) {
-	r, err := m.lookup(recordsMigration, id, "")
-	return migrationRow{ID: r.ID, SourceHash: r.SourceHash, SourceVersion: r.SourceVersion, SchemaVersion: r.SchemaVersion, State: r.State}, err
-}
+func (m *memRepo) TableExists(string) (bool, error) { return false, nil }
 
-func (m *memRepo) CountMigrations() (int64, error) {
-	rs, err := m.list(recordsMigration, func(memoryRecord) bool { return true })
-	return int64(len(rs)), err
-}
+func (m *memRepo) Migration(string) (migrationRow, error) { return migrationRow{}, sql.ErrNoRows }
 
-func (m *memRepo) CountPendingMigrations() (int64, error) {
-	rs, err := m.list(recordsMigration, func(r memoryRecord) bool { return r.State == "pending" })
-	return int64(len(rs)), err
-}
+func (m *memRepo) CountPendingMigrations() (int64, error) { return 0, nil }
 
-func (m *memRepo) CountMigrationDestination() (int64, error) {
-	var total int64
-	for _, kind := range []recordKind{recordsPlan, recordsLot, recordsPosition, recordsStrategy, RecordsEvent, recordsCheckpoint, recordsExternalPosition} {
-		rs, err := m.list(kind, func(r memoryRecord) bool {
-			return !(kind == recordsCheckpoint && (r.Kind != "strategy" || r.Strategy == "account-risk" || r.Strategy == bookStrategy))
-		})
-		if err != nil {
-			return 0, err
-		}
-		total += int64(len(rs))
-	}
-	return total, nil
-}
-
-func (m *memRepo) InsertMigration(mig migrationRow, payload string) error {
-	return m.put(recordsMigration, memoryRecord{ID: mig.ID, SourceHash: mig.SourceHash, SourceVersion: mig.SourceVersion, SchemaVersion: mig.SchemaVersion, State: "pending", Payload: payload}, insertRecord, nil)
-}
-
-func (m *memRepo) FinishMigration(id string) error {
-	return m.update(recordsMigration, id, "", func(r *memoryRecord) { r.State = "ready" })
-}
-
-func (m *memRepo) LegacySource(strategy ledger.StrategyID, lot ledger.VirtualLotID) (string, error) {
-	return m.text(recordsLegacySource, string(strategy), string(lot), payloadOf)
-}
-
-func (m *memRepo) InsertLegacySource(migrationID string, strategy ledger.StrategyID, lot ledger.VirtualLotID, payload string) error {
-	return m.put(recordsLegacySource, memoryRecord{MigrationId: migrationID, Strategy: string(strategy), Lot: string(lot), Payload: payload}, insertRecord, nil)
+func (m *memRepo) LegacySource(ledger.StrategyID, ledger.VirtualLotID) (string, error) {
+	return "", sql.ErrNoRows
 }
 
 // ---- paper archive (memory history only)

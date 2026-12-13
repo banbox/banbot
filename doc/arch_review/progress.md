@@ -268,7 +268,7 @@
 |---|---|---|---|---|
 | W12-FACTOR | FAC-11 冻结期列式提取；factor/quant 超复杂度函数拆分（36+3 项） | FAC-11 / XC-6 | 进行中 | |
 | W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 进行中 | |
-| W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 进行中 | |
+| W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 已合并（结论：有意保留两个实现） | refactor/w12-exe2；实测：StoreFill 内存约 40µs/321 allocs、SQLite 约 370µs/897 allocs，SQLite `synchronous=OFF` 仅 −9%（成本在语句执行而非 fsync），单一核心写穿会让实盘失去并发只读快照，均不取；实际收敛：删两实现中无生产调用的 15 个方法与旧版导入写入路径，新增逐方法对拍测试 `store/repository_parity_test.go`（反射覆盖检查，约 130 步两实现结果一致）与重开持久化测试；基准（interleaved ×6）：回测/CoreSignalsReplay 持平（噪声内）、allocs 不变、StoreFill 内存 321→321 |
 | W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 进行中 | |
 | W12-CLOCKCTX | web/orm/data/rpc/script 等 xc7 ctxbg 与 timenow 白名单收缩（注入时钟与调用方 ctx） | XC-7 | 进行中 | |
 

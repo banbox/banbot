@@ -43,7 +43,7 @@ func benchmarkStore(b *testing.B, backend string, history int) (*storepkg.Store,
 			if err := tx.Repo.PutLot("a", ledger.VirtualLotID(id), 0, lotBody); err != nil {
 				return err
 			}
-			if err := tx.Repo.InsertEvent(id, "ArchivedAudit", `{}`); err != nil {
+			if err := tx.Repo.InsertOrderEvent(id, "ArchivedAudit", `{}`, ""); err != nil {
 				return err
 			}
 			if err := store.CommitAccountEvent(tx, id, intentPrice("0"), nil); err != nil {

@@ -60,7 +60,6 @@ type memoryState struct {
 	Records             map[recordKind]map[MemoryKey]memoryRecord `json:"-"`
 	Version             uint64                                    `json:"-"`
 	nextPosting         int64
-	migrationEnabled    bool
 	latestSequence      int64
 	latestPlanID        string
 	planSequences       map[int64]string
@@ -92,7 +91,7 @@ func recordKey(kind recordKind, r memoryRecord) MemoryKey {
 	case recordsAccount:
 	case recordsStrategy:
 		key.First = r.Strategy
-	case recordsPlan, recordsVirtualIntent, recordsOrder, RecordsEvent, recordsMigration, recordsPaperOrder:
+	case recordsPlan, recordsVirtualIntent, recordsOrder, RecordsEvent, recordsPaperOrder:
 		key.First = r.ID
 	case recordsPlanIntent:
 		key.First, key.second = r.PlanId, r.IntentId
@@ -108,8 +107,6 @@ func recordKey(kind recordKind, r memoryRecord) MemoryKey {
 		key.First, key.second = r.Kind+":"+r.Strategy, r.Name
 	case recordsLedger:
 		key.First = strconv.FormatInt(r.PostingID, 10)
-	case recordsLegacySource:
-		key.First, key.second = r.Strategy, r.Lot
 	default:
 		panic("execution: invalid record kind")
 	}
@@ -152,8 +149,6 @@ func (tx *memRepo) validateRecord(kind recordKind, r memoryRecord, key MemoryKey
 		valid = r.Steps > 0 && has(RecordsEvent, r.EventId, "") && has(recordsVirtualIntent, r.IntentId, "")
 	case recordsLedger:
 		valid = has(RecordsEvent, r.EventId, "")
-	case recordsLegacySource:
-		valid = has(recordsMigration, r.MigrationId, "")
 	}
 	if !valid {
 		return errors.New("execution: invalid execution record reference/quantity")

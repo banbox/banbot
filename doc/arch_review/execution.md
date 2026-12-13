@@ -7,7 +7,7 @@
 | 编号 | 状态 | 波次 / 分支 | 说明 |
 |---|---|---|---|
 | EXE-1 | 已完成 | W7-EXE / refactor/w7-exe | `dnum ← ledger ← store ← account ← {hub, venue}`，`sim` 并列；`TestExecutionLayering`，根包无文件 |
-| EXE-2 | 部分完成 | W3-LEDGER / refactor/w3-ledger | 收敛为类型化 `Repository`，内存与 SQLite 两实现共用契约测试；未删除内存实现：SQLite `:memory:` 慢约 7×，回测会回退 |
+| EXE-2 | 有意保留两个实现（W12-EXE2 复核） | W3-LEDGER、W12-EXE2 | 类型化 `repository` 的内存与 SQLite 两个实现；W12-EXE2 实测三个方案后仍保留两者：单一核心/写穿方案让实盘读路径失去并发只读快照、SQLite 调参最多快约 9%，见本节“W12-EXE2 复核”。已删除两实现中无生产调用的 15 个方法，并以逐方法对拍测试守护漂移 |
 | EXE-3 | 已完成 | W3-LEDGER、W4-EXECORE | `ledger.Apply` 纯函数 + 单次提交；Store 移出行情/日历/FX（`LedgerEnv`） |
 | EXE-4 | 已完成 | W2-SIM / refactor/w2-sim | 回测撮合迁入 `execution/sim`，execution 不再依赖 orm |
 | EXE-5 | 已完成 | W2-HUB / refactor/w2-hub | 泛型类型化 RPC，同进程直通（本地调用 2–6×）；线协议变更 |
@@ -92,6 +92,13 @@ execution/sim     (Paper、CrossVenue、OHLCProfile、backtest_rules、market_gu
 **收益**：约减少 1.5k 行，消除双实现漂移，让回测验证的就是实盘用的存储语义。
 **性能影响**：需要实测。内存后端的 `BenchmarkStoreFill` 已有 MemoryStore/SQLite 两个子基准。SQLite 内存模式单事务通常是几十微秒，强类型 Scan 与预编译语句去掉 reflect 和 `[]any` 分配后，实盘路径应更快；回测路径可能略慢。建议先用现有基准量化，若回测超过 10% 损失，保留 Repository 的纯内存实现但与 SQLite 共用契约测试。
 **风险/工作量** L。**优先级** P0。
+
+**W12-EXE2 复核（结论：保留两个实现，不是遗漏）**
+- 测量（`BenchmarkStoreFill`，同机、`-benchmem`）：内存约 40µs/321 allocs，SQLite 约 370µs/897 allocs（≈9×，与此前“约 7×”同量级）。内存实现服务因子回测与 dry run 的每笔成交，换成 SQLite 会让其按成交数线性变慢。
+- 方案 (b) 调 SQLite 使其足够快：`synchronous=OFF` 仅把 SQLite 单笔 fill 从约 380µs 降到约 350µs（−9%），说明成本不在 fsync 而在 22 条语句的执行与纯 Go 驱动，与目标内存路径（无语句）仍差一个数量级；`:memory:` 同理。不可行。
+- 方案 (a) 单一内存核心 + SQLite 写穿：内存路径本就是“无持久化”，不会更快；但 durable 路径要把账户全量记录常驻内存（现用冷历史只在内存实现里存在）并让只读快照读内存，失去 WAL 只读连接池的一致快照与不阻塞写者的读（W8-STORE），且写入仍要逐条 SQL；为删约 600 行读语句而改动先落库后发送的读路径，风险大于收益。不做。
+- 实际收敛：1) 删除两实现中无生产调用的方法（`AccountGenesis/SetAccountGenesis`、`AllocatedSteps`、`InsertActualPosition`、`InsertLot`、`InsertImportedOrder/Allocation`、`InsertStrategy`、`PlanIntent`、`InsertEvent`（并入 `InsertOrderEvent`）、旧版导入的写入与计数 5 个方法），内存库的旧版导入表读恒为不存在；2) `store/repository_parity_test.go`：一个脚本在两实现上调用接口的**每个**方法并逐步比较结果（反射覆盖检查，新方法无对应步骤即失败），再比较读路径回读；该测试已确认两实现在约 130 步上一致，仅有的已知差异是文档化的：对不存在事件的过账、超额分配等约束在 SQLite 于事务结束时失败、在内存于调用处失败（事务均失败）。
+- 持久化语义不变：先落库后发送、`COMMIT` 前 flush、崩溃恢复路径未改；`TestRepositoryDurabilityAcrossReopen` 与既有恢复测试通过。
 
 ---
 

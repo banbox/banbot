@@ -449,12 +449,6 @@ func (r *sqlRepo) SetStrategyTotals(id ledger.StrategyID, fees, funding dnum.Dec
 	return r.settle(nil)
 }
 
-func (r *sqlRepo) InsertStrategy(id ledger.StrategyID, cash dnum.Dec) error {
-	err := r.exec("INSERT INTO exec_strategy(account,strategy,cash) VALUES(?,?,?)", r.account, string(id), cash.String())
-	delete(r.buf.strat, id)
-	return err
-}
-
 func (r *sqlRepo) order(id string) (*orderBuf, error) {
 	if o, ok := r.buf.orders[id]; ok {
 		return o, r.ctx.Err()
@@ -548,13 +542,6 @@ func (r *sqlRepo) InsertOrder(id, planID, payload, clientID string, state ledger
 	return err
 }
 
-func (r *sqlRepo) InsertImportedOrder(o importedOrderRow) error {
-	err := r.exec("INSERT INTO exec_order(account,id,plan_id,payload,client_id,exchange_id,state,filled,fee,cost,report_mode,attempt,generation) VALUES(?,?,?,?,?,?,?,?,?,?,'cumulative',?,?)",
-		r.account, o.ID, o.PlanID, bindPayload(o.Payload), o.ClientID, o.ExchangeID, string(o.State), o.Filled, o.Fee.String(), o.Cost.String(), o.Attempt, strconv.FormatUint(o.Generation, 10))
-	delete(r.buf.orders, o.ID)
-	return err
-}
-
 func (r *sqlRepo) AllocationFilled(orderID, id string) (int64, error) {
 	key := allocKey{orderID, id}
 	if n, ok := r.buf.allocs[key]; ok {
@@ -582,12 +569,6 @@ func (r *sqlRepo) AddAllocationFilled(orderID, id string, units int64) error {
 
 func (r *sqlRepo) InsertAllocation(a AllocationRow) error {
 	err := r.exec("INSERT INTO exec_allocation(account,order_id,id,intent_id,strategy,lot,steps) VALUES(?,?,?,?,?,?,?)", r.account, a.OrderID, a.ID, a.IntentID, string(a.Strategy), string(a.Lot), a.Steps)
-	delete(r.buf.allocs, allocKey{a.OrderID, a.ID})
-	return err
-}
-
-func (r *sqlRepo) InsertImportedAllocation(a AllocationRow) error {
-	err := r.exec("INSERT INTO exec_allocation(account,order_id,id,intent_id,strategy,lot,steps,filled) VALUES(?,?,?,?,?,?,?,?)", r.account, a.OrderID, a.ID, a.IntentID, string(a.Strategy), string(a.Lot), a.Steps, a.Filled)
 	delete(r.buf.allocs, allocKey{a.OrderID, a.ID})
 	return err
 }
