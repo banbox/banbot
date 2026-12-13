@@ -159,7 +159,7 @@ func (r *Registry) openPool(ctx context.Context, src *Source, path string, write
 	db.SetConnMaxLifetime(30 * time.Second)
 	db.SetConnMaxIdleTime(1 * time.Second)
 	if write {
-		if err_ = enableWAL(db, time.Duration(timeoutMs)*time.Millisecond); err_ != nil {
+		if err_ = enableWAL(ctx, db, time.Duration(timeoutMs)*time.Millisecond); err_ != nil {
 			_ = db.Close()
 			return nil, errs.New(core.ErrDbExecFail, err_)
 		}
@@ -204,8 +204,8 @@ func isBusy(err error) bool {
 	return errors.As(err, &coder) && coder.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
-func enableWAL(db *sql.DB, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func enableWAL(ctx context.Context, db *sql.DB, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return retryBusy(ctx, 50*time.Millisecond, func() error {
 		_, err := db.Exec("PRAGMA journal_mode = WAL")

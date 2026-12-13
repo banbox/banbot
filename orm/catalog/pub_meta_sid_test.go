@@ -10,13 +10,15 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestAddSymbolsQuestDBWithoutPendingMarkerInsertsExactlyOnce(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true, ormStorage.WithInstantVisibility())
+	storage := storagetest.TestStorage(t, true, storagetest.WithInstantVisibility())
 
 	dataDir := t.TempDir()
 	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
@@ -28,7 +30,7 @@ func TestAddSymbolsQuestDBWithoutPendingMarkerInsertsExactlyOnce(t *testing.T) {
 	row := &orm.Instrument{Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	expected := recoveryRowOf(1, row)
 	inserted := make([]int32, 0, 1)
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(sql string, args ...interface{}) (pgconn.CommandTag, error) {
 			if !strings.Contains(sql, "INSERT INTO instrument_q") {
 				t.Fatalf("unexpected Exec: %s", sql)
@@ -39,7 +41,7 @@ func TestAddSymbolsQuestDBWithoutPendingMarkerInsertsExactlyOnce(t *testing.T) {
 		QueryRowX: func(sql string, _ ...interface{}) pgx.Row {
 			switch {
 			case strings.Contains(sql, "SELECT max(sid) FROM instrument_q"):
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					*dest[0].(**int32) = nil
 					return nil
 				}}
@@ -47,7 +49,7 @@ func TestAddSymbolsQuestDBWithoutPendingMarkerInsertsExactlyOnce(t *testing.T) {
 				return ExSymbolRecoveryDBRow(expected, nil)
 			default:
 				t.Fatalf("unexpected QueryRow: %s", sql)
-				return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return nil }}
+				return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return nil }}
 			}
 		},
 	}
@@ -63,8 +65,8 @@ func TestAddSymbolsQuestDBWithoutPendingMarkerInsertsExactlyOnce(t *testing.T) {
 
 func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcrossRoots(t *testing.T) {
 	// each runtime has its own lease root, as two processes with different data dirs have
-	firstStorage := ormStorage.TestStorage(t, true, ormStorage.WithNeverVisiblePoll())
-	secondStorage := ormStorage.TestStorage(t, true, ormStorage.WithNeverVisiblePoll())
+	firstStorage := storagetest.TestStorage(t, true, storagetest.WithNeverVisiblePoll())
+	secondStorage := storagetest.TestStorage(t, true, storagetest.WithNeverVisiblePoll())
 
 	namespace := "shared-ledger-" + t.Name()
 	firstRoot, secondRoot := t.TempDir(), t.TempDir()
@@ -85,7 +87,7 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 	expected := recoveryRowOf(1, row)
 	inserted := make([]int32, 0, 2)
 	visible := false
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(sql string, args ...interface{}) (pgconn.CommandTag, error) {
 			if !strings.Contains(sql, "INSERT INTO instrument_q") {
 				t.Fatalf("unexpected Exec: %s", sql)
@@ -96,7 +98,7 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 		QueryRowX: func(sql string, _ ...interface{}) pgx.Row {
 			switch {
 			case strings.Contains(sql, "SELECT max(sid) FROM instrument_q"):
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					*dest[0].(**int32) = nil
 					return nil
 				}}
@@ -104,10 +106,10 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 				if visible {
 					return ExSymbolRecoveryDBRow(expected, nil)
 				}
-				return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return pgx.ErrNoRows }}
+				return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return pgx.ErrNoRows }}
 			default:
 				t.Fatalf("unexpected QueryRow: %s", sql)
-				return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return nil }}
+				return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return nil }}
 			}
 		},
 	}
@@ -116,12 +118,12 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 	}()
 
 	n, err := On(firstStorage.NewQueries(db)).WithCatalog(first).AddInstruments(context.Background(), []*orm.Instrument{row})
-	orm.AssertExSymbolVisibilityTimeout(t, n, err)
+	ormtest.AssertExSymbolVisibilityTimeout(t, n, err)
 	if !reflect.DeepEqual(inserted, []int32{1}) {
 		t.Fatalf("initial AddSymbols INSERTs = %v, want exactly one INSERT for SID 1", inserted)
 	}
 	n, err = On(secondStorage.NewQueries(db)).WithCatalog(second).AddInstruments(context.Background(), []*orm.Instrument{row})
-	orm.AssertExSymbolVisibilityTimeout(t, n, err)
+	ormtest.AssertExSymbolVisibilityTimeout(t, n, err)
 	if len(inserted) != 1 || inserted[0] != 1 {
 		t.Fatalf("cross-root retry INSERTs = %v, want no INSERT beyond initial SID 1", inserted)
 	}
@@ -174,7 +176,7 @@ func TestAddSymbolsQuestDBInitialInsertThenRetryReusesSharedSIDReservationAcross
 }
 
 func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true, ormStorage.WithNeverVisiblePoll())
+	storage := storagetest.TestStorage(t, true, storagetest.WithNeverVisiblePoll())
 	namespace := ormStorage.CanonicalDatabaseIdentityForType("postgresql://admin:quest@questdb:8812/banbot", t.TempDir(), "questdb")
 	firstAllocator := NewSIDAllocatorForNamespace(namespace)
 	secondAllocator := NewSIDAllocatorForNamespace(namespace)
@@ -210,7 +212,7 @@ func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *tes
 		t.Fatal(err)
 	}
 	inserted := make([]int32, 0, 2)
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(sql string, args ...interface{}) (pgconn.CommandTag, error) {
 			if !strings.Contains(sql, "INSERT INTO instrument_q") {
 				t.Fatalf("unexpected Exec: %s", sql)
@@ -220,12 +222,12 @@ func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *tes
 		},
 		QueryRowX: func(sql string, _ ...interface{}) pgx.Row {
 			if strings.Contains(sql, "SELECT max(sid) FROM instrument_q") {
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					*dest[0].(**int32) = nil
 					return nil
 				}}
 			}
-			return orm.VisibilityRowStub{ScanX: func(...interface{}) error { return pgx.ErrNoRows }}
+			return ormtest.VisibilityRowStub{ScanX: func(...interface{}) error { return pgx.ErrNoRows }}
 		},
 	}
 	for i, call := range []struct {
@@ -238,7 +240,7 @@ func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *tes
 		if n != 1 || err == nil {
 			t.Fatalf("process %d AddSymbols = (%d, %v), want one inserted row and a visibility timeout", i+1, n, err)
 		}
-		orm.AssertExSymbolVisibilityTimeout(t, n, err)
+		ormtest.AssertExSymbolVisibilityTimeout(t, n, err)
 	}
 
 	if !reflect.DeepEqual(inserted, []int32{1, 2}) {
@@ -254,7 +256,7 @@ func TestAddSymbolsQuestDBDefaultAllocatorsFenceHiddenSIDsAcrossProcesses(t *tes
 }
 
 func TestAddSymbolsQuestDBSerializesDifferentDataDirsByStorageIdentity(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	firstDir, secondDir := t.TempDir(), t.TempDir()
 	namespace := ormStorage.CanonicalDatabaseIdentityForType("postgresql://admin:quest@questdb:8812/banbot", firstDir, "questdb")
@@ -273,7 +275,7 @@ func TestAddSymbolsQuestDBSerializesDifferentDataDirsByStorageIdentity(t *testin
 		t.Fatal(err)
 	}
 
-	db := &orm.SidAllocDBStub{QueryDelay: time.Millisecond, ExecDelay: time.Millisecond}
+	db := &ormtest.SidAllocDBStub{QueryDelay: time.Millisecond, ExecDelay: time.Millisecond}
 	start := make(chan struct{})
 	errs := make(chan error, 2)
 	var wg sync.WaitGroup
@@ -316,13 +318,13 @@ func TestAddSymbolsQuestDBSerializesDifferentDataDirsByStorageIdentity(t *testin
 }
 
 func TestAddSymbolsQuestDBReusesCanonicalIdentityAcrossAllocators(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true)
+	storage := storagetest.TestStorage(t, true)
 
 	stored := orm.Instrument{
 		ID: 17, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 		Combined: true, ListMs: 123, DelistMs: 456, AggRules: `{"price":"last"}`,
 	}
-	db := &orm.SidAllocDBStub{
+	db := &ormtest.SidAllocDBStub{
 		MaxID:      17,
 		Items:      map[int32]orm.Instrument{stored.ID: stored},
 		Identities: map[string]int32{orm.InstrumentKey(stored.Scope, stored.Symbol): stored.ID},
@@ -358,15 +360,15 @@ func TestAddSymbolsQuestDBReusesCanonicalIdentityAcrossAllocators(t *testing.T) 
 }
 
 func TestAddSymbolsQuestDBRegistryUsesStableWriteTimestamp(t *testing.T) {
-	storage := ormStorage.TestStorage(t, true, ormStorage.WithScriptedPoll(1))
+	storage := storagetest.TestStorage(t, true, storagetest.WithScriptedPoll(1))
 
-	registryDB := orm.NewSIDRegistryFakeDB()
+	registryDB := ormtest.NewSIDRegistryFakeDB()
 	registry := newSymbolSIDRegistryForDB(registryDB)
 	namespace := "registry-test:" + t.Name()
 	row := &orm.Instrument{Scope: "test", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	insertedSIDs := make([]int32, 0, 2)
 	insertedTS := make([]time.Time, 0, 2)
-	db := &orm.VisibilityDBStub{
+	db := &ormtest.VisibilityDBStub{
 		ExecX: func(sql string, args ...interface{}) (pgconn.CommandTag, error) {
 			if !strings.Contains(sql, "INSERT INTO instrument_q") {
 				t.Fatalf("unexpected Exec: %s", sql)
@@ -377,7 +379,7 @@ func TestAddSymbolsQuestDBRegistryUsesStableWriteTimestamp(t *testing.T) {
 		},
 		QueryRowX: func(sql string, args ...interface{}) pgx.Row {
 			if strings.Contains(sql, "SELECT max(sid) FROM instrument_q") {
-				return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
 					maxSID := int32(17)
 					*dest[0].(**int32) = &maxSID
 					return nil
@@ -420,11 +422,11 @@ func TestQueryQuestDBCanonicalSymbolUsesLogicalLatestRows(t *testing.T) {
 		ID: 17, Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT",
 		Combined: true, ListMs: 123, DelistMs: 456, AggRules: `{"price":"last"}`,
 	}
-	db := &orm.CanonicalExSymbolQueryDBStub{
-		Row: orm.InstrumentFakeRow(&stored),
+	db := &ormtest.CanonicalExSymbolQueryDBStub{
+		Row: ormtest.InstrumentFakeRow(&stored),
 	}
 
-	got, err := queryQuestDBCanonicalSymbol(context.Background(), ormStorage.TestQueries(t, db, true), &orm.Instrument{
+	got, err := queryQuestDBCanonicalSymbol(context.Background(), storagetest.TestQueries(t, db, true), &orm.Instrument{
 		Scope: stored.Scope, Kind: stored.Kind, Symbol: stored.Symbol,
 	})
 	if err != nil || got == nil || !orm.SameInstrument(got, &stored) {

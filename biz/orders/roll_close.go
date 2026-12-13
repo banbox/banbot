@@ -193,7 +193,7 @@ func (o *SimBroker) storedRollBar(ins *orm.Instrument, tf string, startMS, endMS
 		return nil, err
 	}
 	defer conn.Release()
-	_, rows, err := series.On(sess).GetSeries(ins, tf, startMS, endMS, 1, false)
+	_, rows, err := series.On(sess).GetSeries(deps.Context(), ins, tf, startMS, endMS, 1, false)
 	if err != nil {
 		return nil, err
 	}

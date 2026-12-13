@@ -32,10 +32,9 @@ type ListSeriesRangeSummariesArgs struct {
 	Offset    int
 }
 
-func (q Store) ListSeriesRangeSummaries(args ListSeriesRangeSummariesArgs) ([]*orm.SeriesRangeSummary, int64, *errs.Error) {
+func (q Store) ListSeriesRangeSummaries(ctx context.Context, args ListSeriesRangeSummariesArgs) ([]*orm.SeriesRangeSummary, int64, *errs.Error) {
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
-	ctx := context.Background()
 	where, params := buildSeriesRangeSummaryWhere(args)
 	fromSQL := q.SeriesBackend().SRangeSummaryFrom(args, where)
 	countSQL := fmt.Sprintf(`SELECT count(*) FROM (
@@ -112,13 +111,12 @@ func buildSeriesRangeSummaryWhere(args ListSeriesRangeSummariesArgs) (string, []
 	return strings.Join(parts, " AND "), params
 }
 
-func (q Store) FindSRanges(args FindSRangesArgs) ([]*orm.SRange, int64, *errs.Error) {
+func (q Store) FindSRanges(ctx context.Context, args FindSRangesArgs) ([]*orm.SRange, int64, *errs.Error) {
 	if args.Sid == 0 {
 		return nil, 0, errs.NewMsg(core.ErrDbReadFail, "sid is required")
 	}
 	unlock := q.LockCompactTableRead("sranges_q")
 	defer unlock()
-	ctx := context.Background()
 
 	var whereParts []string
 	whereParts = append(whereParts, fmt.Sprintf("sid = %d", args.Sid))

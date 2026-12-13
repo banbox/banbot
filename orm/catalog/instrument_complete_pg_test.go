@@ -12,7 +12,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
 	"github.com/jackc/pgx/v5"
@@ -81,7 +81,7 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 
 	run := func(state *core.State, table ...*banexg.Market) (*Catalog, *exgmarket.MarketCtx, *MarketSyncReport) {
 		t.Helper()
-		venue := orm.NewMarketVenue("binance", banexg.MarketLinear, table...)
+		venue := ormtest.NewMarketVenue("binance", banexg.MarketLinear, table...)
 		venue.Offline = state.NetDisabled()
 		markets := &exgmarket.Markets{}
 		market := markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, venue, venue)
@@ -113,8 +113,8 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 	if n := count(`SELECT count(*) FROM instrument WHERE quote = '' AND tick = 0`); n != 3 {
 		t.Fatalf("carried-over rows without facts = %d, want 3", n)
 	}
-	catalog, market, report := run(orm.BacktestCore(), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"),
-		orm.CryptoPerpMarket("SOL/USDT:USDT", "SOL", "USDT"))
+	catalog, market, report := run(ormtest.BacktestCore(), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"),
+		ormtest.CryptoPerpMarket("SOL/USDT:USDT", "SOL", "USDT"))
 	if !report.Persisted || report.Completed != 2 || report.Added != 1 {
 		t.Fatalf("report = %+v, want BTC and LUNA completed and SOL added", report)
 	}
@@ -144,7 +144,7 @@ delist_ms int8 NOT NULL DEFAULT 0, agg_rules text NOT NULL DEFAULT '')`)
 
 	// a later run reads the stored rows, offline and without a venue table, and writes nothing
 	versions := count(`SELECT count(*) FROM instrument_ver`)
-	offline, _, offReport := run(orm.OfflineCore())
+	offline, _, offReport := run(ormtest.OfflineCore())
 	if offReport.Persisted || count(`SELECT count(*) FROM instrument_ver`) != versions {
 		t.Fatalf("offline run wrote the master: %+v", offReport)
 	}

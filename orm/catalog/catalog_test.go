@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/rule"
 	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
@@ -177,7 +178,7 @@ func TestCatalogResolvesAliasesAtTime(t *testing.T) {
 // One catalog holds instruments of many scopes; a venue sees the ones scoped to it and the ones it has an alias
 // for, under its own symbols.
 func TestCatalogServesManyVenuesFromOneMaster(t *testing.T) {
-	c := newTestCatalog(t, "alpaca", orm.MultiVenueInstruments()...)
+	c := newTestCatalog(t, "alpaca", ormtest.MultiVenueInstruments()...)
 	c.SetAliases([]*orm.SymbolAlias{
 		{Sid: 1, Source: "alpaca", RawID: "AAPL"},
 		{Sid: 1, Source: "ibkr", RawID: "AAPL.NASDAQ"},
@@ -209,10 +210,10 @@ func TestCatalogServesManyVenuesFromOneMaster(t *testing.T) {
 	if _, err := c.Resolve("BTC/USDT"); err == nil {
 		t.Fatal("the default venue answered for an instrument of another venue")
 	}
-	if _, err := newTestCatalog(t, "", orm.MultiVenueInstruments()...).Resolve("AAPL"); err == nil {
+	if _, err := newTestCatalog(t, "", ormtest.MultiVenueInstruments()...).Resolve("AAPL"); err == nil {
 		t.Fatal("a catalog without a default venue cannot Resolve")
 	}
-	okx := &orm.FakeVenue{InfoX: &banexg.ExgInfo{ID: "okx"}}
+	okx := &ormtest.FakeVenue{InfoX: &banexg.ExgInfo{ID: "okx"}}
 	if ins, err := c.ResolveExchange(okx, "BTC/USDT"); err != nil || ins.ID != 4 {
 		t.Fatalf("ResolveExchange = %+v %v", ins, err)
 	}
@@ -239,7 +240,7 @@ func TestCatalogServesManyVenuesFromOneMaster(t *testing.T) {
 		{"", banexg.MarketSpot, []int32{1, 2, 4, 6}},
 		{"nobody", "", nil},
 	} {
-		got := orm.CatalogSIDs(c.ListSession(tc.venue, tc.market))
+		got := ormtest.CatalogSIDs(c.ListSession(tc.venue, tc.market))
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("ListSession(%q, %q) = %v, want %v", tc.venue, tc.market, got, tc.want)
 		}
@@ -260,7 +261,7 @@ func TestCatalogServesManyVenuesFromOneMaster(t *testing.T) {
 		{"binance", "no_such", nil},
 		{"", orm.KindSpot, []int32{1, 2, 4, 6}},
 	} {
-		if got := orm.CatalogSIDs(c.SelectVenue(tc.venue, tc.selector)); !slices.Equal(got, tc.want) {
+		if got := ormtest.CatalogSIDs(c.SelectVenue(tc.venue, tc.selector)); !slices.Equal(got, tc.want) {
 			t.Errorf("SelectVenue(%q, %q) = %v, want %v", tc.venue, tc.selector, got, tc.want)
 		}
 	}
@@ -299,12 +300,12 @@ func TestCatalogServesManyVenuesFromOneMaster(t *testing.T) {
 	if got := c.VenueOf(cpi); got != orm.ScopeCustom {
 		t.Errorf("VenueOf(custom) = %q", got)
 	}
-	ibkr := newTestCatalog(t, "ibkr", orm.MultiVenueInstruments()...)
+	ibkr := newTestCatalog(t, "ibkr", ormtest.MultiVenueInstruments()...)
 	ibkr.SetAliases(c.Aliases(0))
 	if got := ibkr.VenueOf(ibkr.BySID(1)); got != "ibkr" {
 		t.Errorf("VenueOf(AAPL) on an ibkr catalog = %q", got)
 	}
-	scoped := newTestCatalog(t, "binance", orm.MultiVenueInstruments()...)
+	scoped := newTestCatalog(t, "binance", ormtest.MultiVenueInstruments()...)
 	if got := scoped.VenueOf(scoped.BySID(2)); got != "binance" {
 		t.Errorf("VenueOf(instrument scoped to the default venue) = %q", got)
 	}
@@ -313,7 +314,7 @@ func TestCatalogServesManyVenuesFromOneMaster(t *testing.T) {
 		t.Fatal("nil handling")
 	}
 	// SetInstruments replaces the instruments and drops the aliases
-	if err := c.SetInstruments(orm.MultiVenueInstruments()[:2]); err != nil {
+	if err := c.SetInstruments(ormtest.MultiVenueInstruments()[:2]); err != nil {
 		t.Fatal(err)
 	}
 	if c.SymbolCount() != 2 || c.BySID(5) != nil || c.ByAlias("alpaca", "AAPL") != nil || c.OnVenue(c.BySID(1), "ibkr") {
@@ -385,7 +386,7 @@ func TestCatalogPublishReplacesVersionAndMovesIdentity(t *testing.T) {
 }
 
 func TestCatalogRuleSetIsCachedPerVersion(t *testing.T) {
-	c := newTestCatalog(t, "", orm.MultiVenueInstruments()...)
+	c := newTestCatalog(t, "", ormtest.MultiVenueInstruments()...)
 	c.SetRuleProfiles(nil, func(ins *orm.Instrument) string { // the profile its market names, for the listed stock
 		switch ins.Scope {
 		case "XNAS":
@@ -469,7 +470,7 @@ func TestCatalogRuleSetIsCachedPerVersion(t *testing.T) {
 }
 
 func TestCatalogSetRuleProfilesUsesCustomProfileFunction(t *testing.T) {
-	c := newTestCatalog(t, "", orm.MultiVenueInstruments()...)
+	c := newTestCatalog(t, "", ormtest.MultiVenueInstruments()...)
 	c.Cache(&orm.Instrument{ID: 7, Scope: "XTKS", Symbol: "7203", Asset: banexg.AssetStock, Quote: "JPY", Settle: "JPY", Tick: 1})
 	c.SetRuleProfiles(nil, func(ins *orm.Instrument) string {
 		if ins.Asset == banexg.AssetStock {
@@ -568,7 +569,7 @@ func TestDefaultRuleProfileTable(t *testing.T) {
 }
 
 func TestCatalogCalendarOf(t *testing.T) {
-	c := newTestCatalog(t, "", orm.MultiVenueInstruments()...)
+	c := newTestCatalog(t, "", ormtest.MultiVenueInstruments()...)
 	if id, tz, ok := c.CalendarOf(1); !ok || id != "XNAS" || tz != "America/New_York" {
 		t.Fatalf("CalendarOf(AAPL) = %q %q %v", id, tz, ok)
 	}

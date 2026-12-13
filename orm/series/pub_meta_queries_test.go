@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestDelInsKlineQuestDBUsesCurrentSchema(t *testing.T) {
-	db := &orm.RepairDBStub{}
-	q := storage.TestQueries(t, db, true)
+	db := &ormtest.RepairDBStub{}
+	q := storagetest.TestQueries(t, db, true)
 	err := On(q).DelInsKline(context.Background(), 1, "1m", time.Unix(0, 0).UTC())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

@@ -7,14 +7,16 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestSeriesStoreWriteBatchNormalizesAndUpdatesCoverage(t *testing.T) {
-	repo := &orm.StubStoreRepo{}
+	repo := &ormtest.StubStoreRepo{}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("funding_rate")
+	info := ormtest.TestSeriesInfo("funding_rate")
 	target := &orm.Instrument{ID: 9, Scope: "custom", Symbol: "BTCUSDT"}
 	rows := []*orm.DataRecord{
 		{TimeMS: 60_000, EndMS: 120_000, Values: map[string]any{"value": 0.2}},
@@ -39,7 +41,7 @@ func TestSeriesStoreWriteBatchNormalizesAndUpdatesCoverage(t *testing.T) {
 }
 
 func TestSeriesStoreReadConvertsRecordsToEvents(t *testing.T) {
-	repo := &orm.StubStoreRepo{QueryRows: []*orm.DataRecord{{
+	repo := &ormtest.StubStoreRepo{QueryRows: []*orm.DataRecord{{
 		Sid:    7,
 		TimeMS: 10,
 		EndMS:  20,
@@ -47,7 +49,7 @@ func TestSeriesStoreReadConvertsRecordsToEvents(t *testing.T) {
 		Values: map[string]any{"value": 1.2},
 	}}}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("position")
+	info := ormtest.TestSeriesInfo("position")
 	target := &orm.Instrument{ID: 7, Scope: "custom", Symbol: "net_position"}
 
 	got, err := store.Read(context.Background(), info, target, 0, 100, 10)
@@ -63,9 +65,9 @@ func TestSeriesStoreReadConvertsRecordsToEvents(t *testing.T) {
 }
 
 func TestSeriesStoreWriteSeriesBatchNormalizesEvents(t *testing.T) {
-	repo := &orm.StubStoreRepo{}
+	repo := &ormtest.StubStoreRepo{}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("funding_rate")
+	info := ormtest.TestSeriesInfo("funding_rate")
 	target := &orm.Instrument{ID: 9, Scope: "custom", Symbol: "BTCUSDT"}
 	rows := []*orm.DataSeries{
 		{Source: info.Name, TimeMS: 60_000, EndMS: 120_000, TimeFrame: info.TimeFrame, Values: map[string]any{"value": 0.2}},
@@ -84,9 +86,9 @@ func TestSeriesStoreWriteSeriesBatchNormalizesEvents(t *testing.T) {
 }
 
 func TestSeriesStoreDeleteUsesRepositoryContract(t *testing.T) {
-	repo := &orm.StubStoreRepo{}
+	repo := &ormtest.StubStoreRepo{}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("custom_metric")
+	info := ormtest.TestSeriesInfo("custom_metric")
 	target := &orm.Instrument{ID: 3, Scope: "custom", Symbol: "latency"}
 
 	if err := store.Delete(context.Background(), info, target, 10, 20); err != nil {
@@ -98,9 +100,9 @@ func TestSeriesStoreDeleteUsesRepositoryContract(t *testing.T) {
 }
 
 func TestSeriesStoreUpdateCoverageUsesRepositoryContract(t *testing.T) {
-	repo := &orm.StubStoreRepo{}
+	repo := &ormtest.StubStoreRepo{}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("custom_metric")
+	info := ormtest.TestSeriesInfo("custom_metric")
 	target := &orm.Instrument{ID: 3, Scope: "custom", Symbol: "latency"}
 
 	if err := store.UpdateCoverage(context.Background(), info, target, 10, 20, nil); err != nil {
@@ -112,12 +114,12 @@ func TestSeriesStoreUpdateCoverageUsesRepositoryContract(t *testing.T) {
 }
 
 func TestSeriesStoreFillMissingFetchesOnlyRepositoryGaps(t *testing.T) {
-	repo := &orm.StubStoreRepo{Missing: []orm.MSRange{
+	repo := &ormtest.StubStoreRepo{Missing: []orm.MSRange{
 		{Start: 100, Stop: 200},
 		{Start: 300, Stop: 400},
 	}}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("macro")
+	info := ormtest.TestSeriesInfo("macro")
 	target := &orm.Instrument{ID: 4, Scope: "custom", Symbol: "CPI_US"}
 	var fetched []orm.MSRange
 
@@ -142,9 +144,9 @@ func TestSeriesStoreFillMissingFetchesOnlyRepositoryGaps(t *testing.T) {
 }
 
 func TestSeriesStoreFillMissingMarksEmptyFetchAsCoverageHole(t *testing.T) {
-	repo := &orm.StubStoreRepo{Missing: []orm.MSRange{{Start: 100, Stop: 200}}}
+	repo := &ormtest.StubStoreRepo{Missing: []orm.MSRange{{Start: 100, Stop: 200}}}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("macro")
+	info := ormtest.TestSeriesInfo("macro")
 	target := &orm.Instrument{ID: 4, Scope: "custom", Symbol: "CPI_US"}
 
 	err := store.FillMissing(context.Background(), info, target, 0, 500,
@@ -168,9 +170,9 @@ type seriesRepoOnly struct {
 }
 
 func TestSeriesStorePassesContextThroughUnchanged(t *testing.T) {
-	repo := &orm.ContextRecordingSeriesRepo{StubStoreRepo: &orm.StubStoreRepo{}}
+	repo := &ormtest.ContextRecordingSeriesRepo{StubStoreRepo: &ormtest.StubStoreRepo{}}
 	store := NewSeriesStore(repo)
-	info := orm.TestSeriesInfo("context_passthrough")
+	info := ormtest.TestSeriesInfo("context_passthrough")
 	target := &orm.Instrument{ID: 3, Scope: "custom", Symbol: "latency"}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -190,8 +192,8 @@ func TestSeriesStorePassesContextThroughUnchanged(t *testing.T) {
 }
 
 func TestSeriesStoreMissingRejectsRepoWithoutRangeSupport(t *testing.T) {
-	store := NewSeriesStore(seriesRepoOnly{SeriesRepo: &orm.StubStoreRepo{}})
-	info := orm.TestSeriesInfo("macro")
+	store := NewSeriesStore(seriesRepoOnly{SeriesRepo: &ormtest.StubStoreRepo{}})
+	info := ormtest.TestSeriesInfo("macro")
 	target := &orm.Instrument{ID: 4, Scope: "custom", Symbol: "CPI_US"}
 
 	_, err := store.Missing(context.Background(), info, target, 0, 500)
@@ -235,12 +237,12 @@ func TestSeriesDynamicFieldsAreNullable(t *testing.T) {
 	}
 
 	var args []any
-	db := &orm.VisibilityDBStub{ExecX: func(_ string, got ...interface{}) (pgconn.CommandTag, error) {
+	db := &ormtest.VisibilityDBStub{ExecX: func(_ string, got ...interface{}) (pgconn.CommandTag, error) {
 		args = append([]any(nil), got...)
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}}
 	row := &orm.DataRecord{Sid: 7, TimeMS: 100, EndMS: 200, Values: map[string]any{"float_value": nil}}
-	if err := (&dbSeriesRepo{}).insertSeriesBatch(context.Background(), storage.TestQueries(t, db, false), info, []*orm.DataRecord{row}); err != nil {
+	if err := (&dbSeriesRepo{}).insertSeriesBatch(context.Background(), storagetest.TestQueries(t, db, false), info, []*orm.DataRecord{row}); err != nil {
 		t.Fatalf("insert nullable series row: %v", err)
 	}
 	for i, got := range args[3:] {
@@ -258,7 +260,7 @@ func TestScanSeriesRecordPreservesNullFieldsAndTypes(t *testing.T) {
 		{Name: "bool_value", Type: "bool"},
 		{Name: "json_value", Type: "json"},
 	}
-	rec, err := scanSeriesRecord(orm.RowScannerFunc(func(dest ...any) error {
+	rec, err := scanSeriesRecord(ormtest.RowScannerFunc(func(dest ...any) error {
 		*dest[0].(*int32) = 7
 		*dest[1].(*int64) = 100
 		*dest[2].(*int64) = 200

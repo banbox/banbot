@@ -11,13 +11,17 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
+	"github.com/banbox/banbot/orm/series/seriestest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
 func TestArchiveSymbolBlockCarriesTheAssetMode(t *testing.T) {
-	for name, ins := range orm.BarPeriphInstruments() {
+	for name, ins := range ormtest.BarPeriphInstruments() {
 		block := &ExSymbolBlock{Id: ins.ID, Exchange: ins.Scope, Asset: ins.Asset, Kind: ins.Kind, Inverse: ins.Inverse, Symbol: ins.Symbol}
 		got := instrumentFromBlock(block)
 		if got.Asset != ins.Asset || got.Kind != ins.Kind || got.Scope != ins.Scope || got.BarFamily().Name != name {
@@ -33,9 +37,9 @@ func TestArchiveSymbolBlockCarriesTheAssetMode(t *testing.T) {
 
 func TestTransferColumnsAndRowsUseTheFamilyTable(t *testing.T) {
 	ext := series.KlineSchemaField{Name: "my_ext", Type: "text", Nullability: "nullable"}
-	for name, ins := range orm.BarPeriphInstruments() {
+	for name, ins := range ormtest.BarPeriphInstruments() {
 		fam := ins.BarFamily()
-		db := &series.BarTransferDB{Schema: map[string][]series.KlineSchemaField{fam.Table("1d"): series.BarPgSchema(fam, ext)}}
+		db := &seriestest.BarTransferDB{Schema: map[string][]series.KlineSchemaField{fam.Table("1d"): seriestest.BarPgSchema(fam, ext)}}
 		q := ormStorage.NewWithStorage(db, &ormStorage.Storage{})
 		fields, err := transferColumns(context.Background(), q, fam, "1d")
 		if err != nil {
@@ -74,14 +78,14 @@ func TestTransferImportWritesTheFamilyTablePerFamily(t *testing.T) {
 	const day = int64(86400000)
 	start := int64(1735689600000)
 	ext := series.KlineSchemaField{Name: "my_ext", Type: "text", Nullability: "nullable"}
-	catalog := ormCatalog.BarPeriphCatalog(t)
-	for name, ins := range orm.BarPeriphInstruments() {
+	catalog := catalogtest.BarPeriphCatalog(t)
+	for name, ins := range ormtest.BarPeriphInstruments() {
 		fam := ins.BarFamily()
-		fields := series.BarPgSchema(fam, ext)
-		nulls := orm.BarNullableColumns(fam)
+		fields := seriestest.BarPgSchema(fam, ext)
+		nulls := ormtest.BarNullableColumns(fam)
 		rows := []*orm.DataSeries{
-			{TimeMS: start, EndMS: start + day, Values: orm.BarArchiveValues(fam, 10)},
-			{TimeMS: start + day, EndMS: start + 2*day, Values: orm.BarArchiveValues(fam, 11, nulls...)},
+			{TimeMS: start, EndMS: start + day, Values: ormtest.BarArchiveValues(fam, 10)},
+			{TimeMS: start + day, EndMS: start + 2*day, Values: ormtest.BarArchiveValues(fam, 11, nulls...)},
 		}
 		block := &KlineBlock{ExsId: 1, Timeframe: "1d"}
 		if err := encodeTransferBlock(block, fields, rows, series.ArchiveDialect(false)); err != nil {
@@ -89,7 +93,7 @@ func TestTransferImportWritesTheFamilyTablePerFamily(t *testing.T) {
 		}
 		// the target table of this family has no extension column yet; the tables of the other families are
 		// never consulted
-		db := &series.BarTransferDB{Schema: map[string][]series.KlineSchemaField{fam.Table("1d"): series.BarPgSchema(fam)}}
+		db := &seriestest.BarTransferDB{Schema: map[string][]series.KlineSchemaField{fam.Table("1d"): seriestest.BarPgSchema(fam)}}
 		storage := &ormStorage.Storage{}
 		q := ormCatalog.On(ormStorage.NewWithStorage(db, storage)).WithSeriesCatalog(catalog).
 			WithKlineRuntimeOptions(ormStorage.KlineRuntimeOptions{Storage: storage, ClockValid: true, NowMS: start + 30*day})
@@ -103,7 +107,7 @@ func TestTransferImportWritesTheFamilyTablePerFamily(t *testing.T) {
 			}
 		}
 		alter := `ALTER TABLE "` + table + `" ADD COLUMN IF NOT EXISTS "my_ext" text`
-		if !orm.SlicesContain(db.Execs, alter) {
+		if !ormtest.SlicesContain(db.Execs, alter) {
 			t.Fatalf("%s: extension column was not added to the family table: %v", name, db.Execs)
 		}
 		for _, sql := range db.Execs {
@@ -139,10 +143,10 @@ func TestTransferImportWritesTheFamilyTablePerFamily(t *testing.T) {
 }
 
 func TestTransferLegacyBlockFitsTheTargetFamily(t *testing.T) {
-	catalog := ormCatalog.BarPeriphCatalog(t)
-	for name, ins := range orm.BarPeriphInstruments() {
+	catalog := catalogtest.BarPeriphCatalog(t)
+	for name, ins := range ormtest.BarPeriphInstruments() {
 		fam := ins.BarFamily()
-		db := &series.BarTransferDB{Schema: map[string][]series.KlineSchemaField{fam.Table("1d"): series.BarPgSchema(fam)}}
+		db := &seriestest.BarTransferDB{Schema: map[string][]series.KlineSchemaField{fam.Table("1d"): seriestest.BarPgSchema(fam)}}
 		storage := &ormStorage.Storage{}
 		q := ormCatalog.On(ormStorage.NewWithStorage(db, storage)).WithSeriesCatalog(catalog).
 			WithKlineRuntimeOptions(ormStorage.KlineRuntimeOptions{Storage: storage, ClockValid: true, NowMS: 1736294400000})
@@ -171,7 +175,7 @@ func TestTransferLegacyBlockFitsTheTargetFamily(t *testing.T) {
 				if got != float64(0) && got != int64(0) {
 					t.Fatalf("%s.%s: missing ZeroFill column written as %#v", name, col, got)
 				}
-			case !orm.IsCoreBarColumn(col):
+			case !ormtest.IsCoreBarColumn(col):
 				if got != nil {
 					t.Fatalf("%s.%s: column the archive does not carry written as %#v, want NULL", name, col, got)
 				}
@@ -186,12 +190,12 @@ func TestTransferLegacyBlockFitsTheTargetFamily(t *testing.T) {
 }
 
 func TestRealDBQuestBarArchiveRoundTrip(t *testing.T) {
-	storage, dataDir := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, dataDir := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBBarArchiveRoundTrip(t, storage, dataDir)
 }
 
 func TestRealDBTimescaleBarArchiveRoundTrip(t *testing.T) {
-	storage, dataDir := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, dataDir := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBBarArchiveRoundTrip(t, storage, dataDir)
 }
 
@@ -201,7 +205,7 @@ func TestRealDBTimescaleBarArchiveRoundTrip(t *testing.T) {
 func realDBBarArchiveRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	run := orm.RealDBRunID()
+	run := ormtest.RealDBRunID()
 	scope := "bar" + run
 	allocator := ormCatalog.NewSIDAllocatorForStorage(storage.Identity(), dataDir)
 	catalog := ormCatalog.NewCatalogWithStorage(storage, allocator, scope)
@@ -210,7 +214,7 @@ func realDBBarArchiveRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 	}
 	var adds []*orm.Instrument
 	for _, fam := range orm.BarFamilies() {
-		base := orm.BarPeriphInstruments()[fam.Name]
+		base := ormtest.BarPeriphInstruments()[fam.Name]
 		for _, suffix := range []string{"A", "B"} {
 			ins := base.Clone()
 			ins.ID, ins.Scope, ins.Symbol = 0, scope, base.Symbol+suffix
@@ -262,15 +266,15 @@ func realDBBarArchiveRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 		}
 	}
 	for _, fam := range orm.BarFamilies() {
-		src := catalog.Get(scope, orm.BarPeriphInstruments()[fam.Name].Symbol+"A")
-		dst := catalog.Get(scope, orm.BarPeriphInstruments()[fam.Name].Symbol+"B")
+		src := catalog.Get(scope, ormtest.BarPeriphInstruments()[fam.Name].Symbol+"A")
+		dst := catalog.Get(scope, ormtest.BarPeriphInstruments()[fam.Name].Symbol+"B")
 		if src == nil || dst == nil || src.BarFamily() != fam || dst.BarFamily() != fam {
 			t.Fatalf("%s: instruments were not stored in the family: %+v %+v", fam.Name, src, dst)
 		}
 		// One extension column per family, stable across runs: the shared test database keeps its columns.
 		extCol := "ext_" + fam.Name
-		nulls := orm.BarNullableColumns(fam)
-		want := []map[string]any{orm.BarArchiveValues(fam, 10), orm.BarArchiveValues(fam, 11, nulls...), orm.BarArchiveValues(fam, 12)}
+		nulls := ormtest.BarNullableColumns(fam)
+		want := []map[string]any{ormtest.BarArchiveValues(fam, 10), ormtest.BarArchiveValues(fam, 11, nulls...), ormtest.BarArchiveValues(fam, 12)}
 		// bars are written without the extension column, which is added through the extension store
 		var bars []*orm.DataSeries
 		var extRows []*orm.DataRecord
@@ -321,7 +325,7 @@ func realDBBarArchiveRoundTrip(t *testing.T, storage *ormStorage.Storage, dataDi
 		}
 		// the extension column exists on this family's table and on no other family's table
 		for _, other := range orm.BarFamilies() {
-			has := orm.SlicesContain(columnsOf(other), extCol)
+			has := ormtest.SlicesContain(columnsOf(other), extCol)
 			if has != (other == fam) {
 				t.Fatalf("after writing %s: extension column on %s = %v", fam.Table(tf), other.Table(tf), has)
 			}

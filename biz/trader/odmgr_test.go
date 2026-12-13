@@ -112,7 +112,7 @@ func runOrmoTest() (int64, *errs.Error) {
 	// 获取数据库连接
 	state := ormo.NewOrderState()
 	state.BindTradesPath(ormo.DBName)
-	sess, conn, err := state.Conn(true)
+	sess, conn, err := state.Conn(context.Background(), true)
 	if err != nil {
 		return -1, err
 	}

@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/jackc/pgx/v5"
 )
 
 func TestRealDBTimescaleSchema(t *testing.T) {
-	storage, _ := RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	ctx := context.Background()
 	pool := storage.Pool()
 	var ext string
@@ -40,7 +41,7 @@ func TestRealDBTimescaleSchema(t *testing.T) {
 	}
 	t.Logf("timescaledb %s hypertables: %v", ext, hypertables)
 	var version int64
-	want := orm.RealDBLatestVersion(DdlPgMigrations)
+	want := ormtest.RealDBLatestVersion(DdlPgMigrations)
 	if err := pool.QueryRow(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&version); err != nil || version != want {
 		t.Fatalf("schema_migrations version = %d err=%v, want %d", version, err, want)
 	}
@@ -52,11 +53,11 @@ func TestRealDBTimescaleSchema(t *testing.T) {
 // TestRealDBQuestBoundBooleans writes bound booleans through the production pool. QuestDB reads the "t" pgx
 // sends for true in text format as false, so without questBoolCodec every bound true is stored as false.
 func TestRealDBQuestBoundBooleans(t *testing.T) {
-	storage, _ := RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	pool := storage.Pool()
-	table := QuoteIdent("rdb" + orm.RealDBRunID() + "_bool")
+	table := QuoteIdent("rdb" + ormtest.RealDBRunID() + "_bool")
 	if _, err := pool.Exec(ctx, `CREATE TABLE `+table+` (ts TIMESTAMP, id INT, a BOOLEAN, b BOOLEAN) TIMESTAMP(ts) PARTITION BY YEAR BYPASS WAL`); err != nil {
 		t.Fatal(err)
 	}
@@ -90,11 +91,11 @@ func TestRealDBQuestBoundBooleans(t *testing.T) {
 // TestRealDBQuestLegacyCatalogCarryOver runs the statements of migration version 6 that carry exsymbol_q over,
 // on copies of the three tables named for this run, with rows of every legacy market type.
 func TestRealDBQuestLegacyCatalogCarryOver(t *testing.T) {
-	storage, _ := RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	pool := storage.Pool()
-	prefix := "rdb" + orm.RealDBRunID() + "_"
+	prefix := "rdb" + ormtest.RealDBRunID() + "_"
 	names := []string{"exsymbol_q", InstrumentTableQ, "symbol_alias_q"}
 	rename := func(sql string) string {
 		for _, name := range names {

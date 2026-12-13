@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/config"
@@ -68,7 +69,7 @@ func TestRuntimeBindsOrderStoragePathAtConstruction(t *testing.T) {
 	}
 	defer rt.Close()
 
-	_, conn, connErr := rt.Orders.Conn(true)
+	_, conn, connErr := rt.Orders.Conn(context.Background(), true)
 	if connErr != nil {
 		t.Fatalf("runtime order state was not bound to storage path: %v", connErr)
 	}

@@ -105,7 +105,7 @@ func BindWalletOf(w *accountpkg.VenueBalances, d *RuntimeDeps) {
 	if w == nil {
 		return
 	}
-	env := accountpkg.WalletEnv{Symbols: d.Symbols, Markets: d.Markets, Contract: accountTradesContracts(d.Markets, w.Account),
+	env := accountpkg.WalletEnv{Context: d.Context(), Symbols: d.Symbols, Markets: d.Markets, Contract: accountTradesContracts(d.Markets, w.Account),
 		Core: d.Core, Clock: d.Clock, Config: d.Config, Accounts: d.Accounts, Storage: d.Storage}
 	if d.Trading != nil {
 		env.Dash = &d.Trading.dashboard

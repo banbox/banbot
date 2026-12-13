@@ -15,8 +15,9 @@ import (
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/testutil"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -27,8 +28,8 @@ import (
 type calendarFakeDB struct {
 	quest bool
 
-	days, pendingDays []orm.CalendarFakeDay
-	covs, pendingCovs []orm.CalendarFakeCov
+	days, pendingDays []ormtest.CalendarFakeDay
+	covs, pendingCovs []ormtest.CalendarFakeCov
 
 	applyAfter           int
 	dayProbes, covProbes int
@@ -67,21 +68,21 @@ func (db *calendarFakeDB) Exec(_ context.Context, sql string, args ...interface{
 			if len(lits) != 6 {
 				return pgconn.CommandTag{}, errors.New("day insert: unexpected row " + row)
 			}
-			db.pendingDays = append(db.pendingDays, orm.CalendarFakeDay{Ts: args[i*4].(time.Time), Id: args[i*4+1].(string),
+			db.pendingDays = append(db.pendingDays, ormtest.CalendarFakeDay{Ts: args[i*4].(time.Time), Id: args[i*4+1].(string),
 				Date: args[i*4+2].(int32), Sessions: args[i*4+3].(string), Half: lits[4] == "true", Deleted: lits[5] == "true"})
 		}
 	case strings.HasPrefix(sql, "INSERT INTO "+calendarCovTableQuest):
-		db.pendingCovs = append(db.pendingCovs, orm.CalendarFakeCov{Ts: args[0].(time.Time), Id: args[1].(string),
+		db.pendingCovs = append(db.pendingCovs, ormtest.CalendarFakeCov{Ts: args[0].(time.Time), Id: args[1].(string),
 			Tz: args[2].(string), From: args[3].(int32), To: args[4].(int32), Source: args[5].(string),
 			Template: args[6].(string), Updated: args[7].(int64)})
 	case strings.HasPrefix(sql, "INSERT INTO "+calendarDayTablePg):
-		db.days = append(db.days, orm.CalendarFakeDay{Ts: time.UnixMicro(int64(len(db.days) + 1)), Id: args[0].(string),
+		db.days = append(db.days, ormtest.CalendarFakeDay{Ts: time.UnixMicro(int64(len(db.days) + 1)), Id: args[0].(string),
 			Date: args[1].(int32), Sessions: args[2].(string), Half: args[3].(bool)})
 	case strings.HasPrefix(sql, "DELETE FROM "+calendarDayTablePg):
-		db.days = append(db.days, orm.CalendarFakeDay{Ts: time.UnixMicro(int64(len(db.days) + 1)), Id: args[0].(string),
+		db.days = append(db.days, ormtest.CalendarFakeDay{Ts: time.UnixMicro(int64(len(db.days) + 1)), Id: args[0].(string),
 			Date: args[1].(int32), Deleted: true})
 	case strings.HasPrefix(sql, "INSERT INTO "+calendarCovTablePg):
-		db.covs = append(db.covs, orm.CalendarFakeCov{Ts: time.UnixMicro(int64(len(db.covs) + 1)), Id: args[0].(string),
+		db.covs = append(db.covs, ormtest.CalendarFakeCov{Ts: time.UnixMicro(int64(len(db.covs) + 1)), Id: args[0].(string),
 			Tz: args[1].(string), From: args[2].(int32), To: args[3].(int32), Source: args[4].(string),
 			Template: args[5].(string), Updated: args[6].(int64)})
 	default:
@@ -99,7 +100,7 @@ func (db *calendarFakeDB) Query(_ context.Context, sql string, args ...interface
 	switch table {
 	case calendarDayTableQuest, calendarDayTablePg:
 		id, from, to := args[0].(string), args[1].(int32), args[2].(int32)
-		latest := map[int32]orm.CalendarFakeDay{}
+		latest := map[int32]ormtest.CalendarFakeDay{}
 		for _, row := range db.days {
 			if row.Id == id && !row.Ts.Before(latest[row.Date].Ts) {
 				latest[row.Date] = row
@@ -113,9 +114,9 @@ func (db *calendarFakeDB) Query(_ context.Context, sql string, args ...interface
 			}
 		}
 		sort.Slice(rows, func(i, j int) bool { return rows[i][0].(int32) < rows[j][0].(int32) })
-		return orm.NewInterfaceRows(rows), nil
+		return ormtest.NewInterfaceRows(rows), nil
 	case calendarCovTableQuest, calendarCovTablePg:
-		latest := map[string]orm.CalendarFakeCov{}
+		latest := map[string]ormtest.CalendarFakeCov{}
 		for _, row := range db.covs {
 			if (len(args) == 0 || row.Id == args[0].(string)) && !row.Ts.Before(latest[row.Id].Ts) {
 				latest[row.Id] = row
@@ -127,7 +128,7 @@ func (db *calendarFakeDB) Query(_ context.Context, sql string, args ...interface
 			rows = append(rows, []any{row.Id, &tz, row.From, row.To, &source, &template, row.Updated})
 		}
 		sort.Slice(rows, func(i, j int) bool { return rows[i][0].(string) < rows[j][0].(string) })
-		return orm.NewInterfaceRows(rows), nil
+		return ormtest.NewInterfaceRows(rows), nil
 	}
 	return nil, errors.New("unexpected Query: " + sql)
 }
@@ -144,9 +145,9 @@ func (db *calendarFakeDB) QueryRow(_ context.Context, sql string, args ...interf
 			}
 			writer = 6
 		}
-		return orm.ScriptedRow{Values: []any{int64(7), writer, db.walSuspended[table]}}
+		return ormtest.ScriptedRow{Values: []any{int64(7), writer, db.walSuspended[table]}}
 	case strings.HasPrefix(sql, "SELECT coalesce(cast(max(ts) as long), 0) FROM"):
-		return orm.ScriptedRow{Values: []any{int64(0)}}
+		return ormtest.ScriptedRow{Values: []any{int64(0)}}
 	case strings.HasPrefix(sql, "SELECT max(ts) FROM "+calendarDayTableQuest):
 		db.dayProbes++
 		if db.applyAfter >= 0 && db.dayProbes > db.applyAfter {
@@ -159,7 +160,7 @@ func (db *calendarFakeDB) QueryRow(_ context.Context, sql string, args ...interf
 				maxTS = &ts
 			}
 		}
-		return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error { *dest[0].(**time.Time) = maxTS; return nil }}
+		return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error { *dest[0].(**time.Time) = maxTS; return nil }}
 	case strings.HasPrefix(sql, "SELECT max(ts) FROM "+calendarCovTableQuest):
 		db.covProbes++
 		if db.applyAfter >= 0 && db.covProbes > db.applyAfter {
@@ -172,9 +173,9 @@ func (db *calendarFakeDB) QueryRow(_ context.Context, sql string, args ...interf
 				maxTS = &ts
 			}
 		}
-		return orm.VisibilityRowStub{ScanX: func(dest ...interface{}) error { *dest[0].(**time.Time) = maxTS; return nil }}
+		return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error { *dest[0].(**time.Time) = maxTS; return nil }}
 	}
-	return orm.ScriptedRow{Err: errors.New("unexpected QueryRow: " + sql)}
+	return ormtest.ScriptedRow{Err: errors.New("unexpected QueryRow: " + sql)}
 }
 
 func (db *calendarFakeDB) CopyFrom(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
@@ -194,7 +195,7 @@ func (db *calendarFakeDB) Execs(table string) int {
 func newCalendarTestQueries(t *testing.T, quest bool, waitChecks int) (*ormStorage.Queries, *calendarFakeDB) {
 	t.Helper()
 	db := newCalendarFakeDB(quest)
-	return ormStorage.TestQueries(t, db, quest, ormStorage.WithScriptedPoll(waitChecks)), db
+	return storagetest.TestQueries(t, db, quest, storagetest.WithScriptedPoll(waitChecks)), db
 }
 
 func TestSaveCalendarQuestMakesDaysVisibleBeforeCoverageAndRoundTrips(t *testing.T) {
@@ -202,7 +203,7 @@ func TestSaveCalendarQuestMakesDaysVisibleBeforeCoverageAndRoundTrips(t *testing
 	db.applyAfter = 2 // the first two probes of each table still miss the inserted versions
 	ctx := context.Background()
 
-	cov, err := On(q).SaveCalendar(ctx, orm.CalendarTestUpdate(20240101, 20240107, 20240102, 20240103, 20240104, 20240105))
+	cov, err := On(q).SaveCalendar(ctx, ormtest.CalendarTestUpdate(20240101, 20240107, 20240102, 20240103, 20240104, 20240105))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +242,7 @@ func TestSaveCalendarQuestMakesDaysVisibleBeforeCoverageAndRoundTrips(t *testing
 	if loaded.From != 20240101 || loaded.To != 20240107 || cal.Zone() != "Asia/Shanghai" {
 		t.Fatalf("loaded coverage = %+v zone=%s", loaded, cal.Zone())
 	}
-	want := orm.CalendarTestDay(20240103)
+	want := ormtest.CalendarTestDay(20240103)
 	if day, ok := cal.Day(20240103); !ok || len(day.Sessions) != 2 || day.Sessions[1] != want.Sessions[1] {
 		t.Fatalf("loaded day = %+v", day)
 	}
@@ -270,8 +271,8 @@ func TestSaveCalendarQuestDayVisibilityTimeoutDoesNotAdvanceCoverage(t *testing.
 	db.applyAfter = -1 // the WAL never applies inside the wait
 	ctx := context.Background()
 
-	_, err := On(q).SaveCalendar(ctx, orm.CalendarTestUpdate(20240102, 20240105, 20240102, 20240103, 20240104, 20240105))
-	orm.RequireCalendarErrCode(t, err, core.ErrDbReadFail, "table=calendar_day_q calendar_id=XSHG")
+	_, err := On(q).SaveCalendar(ctx, ormtest.CalendarTestUpdate(20240102, 20240105, 20240102, 20240103, 20240104, 20240105))
+	ormtest.RequireCalendarErrCode(t, err, core.ErrDbReadFail, "table=calendar_day_q calendar_id=XSHG")
 	if db.dayProbes != 3 {
 		t.Fatalf("day visibility polls = %d, want the whole wait budget of 3", db.dayProbes)
 	}
@@ -286,7 +287,7 @@ func TestSaveCalendarQuestDayVisibilityTimeoutDoesNotAdvanceCoverage(t *testing.
 	// coverage that the first attempt had to withhold is recorded.
 	db.days, db.pendingDays = append(db.days, db.pendingDays...), nil
 	db.applyAfter, db.log = 0, nil
-	cov, err := On(q).SaveCalendar(ctx, orm.CalendarTestUpdate(20240102, 20240105, 20240102, 20240103, 20240104, 20240105))
+	cov, err := On(q).SaveCalendar(ctx, ormtest.CalendarTestUpdate(20240102, 20240105, 20240102, 20240103, 20240104, 20240105))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,14 +299,14 @@ func TestSaveCalendarQuestDayVisibilityTimeoutDoesNotAdvanceCoverage(t *testing.
 func TestSaveCalendarQuestCoverageVisibilityTimeoutIsRetryable(t *testing.T) {
 	q, db := newCalendarTestQueries(t, true, 2)
 	ctx := context.Background()
-	if _, err := On(q).SaveCalendar(ctx, orm.CalendarTestUpdate(20240102, 20240103, 20240102, 20240103)); err != nil {
+	if _, err := On(q).SaveCalendar(ctx, ormtest.CalendarTestUpdate(20240102, 20240103, 20240102, 20240103)); err != nil {
 		t.Fatal(err)
 	}
 	// Extending: the day versions apply at once, the coverage version does not apply inside the wait.
 	db.applyAfter, db.covProbes = 1000, 0
 	db.dayProbes = 1000
-	_, err := On(q).SaveCalendar(ctx, orm.CalendarTestUpdate(20240104, 20240105, 20240104, 20240105))
-	orm.RequireCalendarErrCode(t, err, core.ErrDbReadFail, "table=calendar_cov_q calendar_id=XSHG")
+	_, err := On(q).SaveCalendar(ctx, ormtest.CalendarTestUpdate(20240104, 20240105, 20240104, 20240105))
+	ormtest.RequireCalendarErrCode(t, err, core.ErrDbReadFail, "table=calendar_cov_q calendar_id=XSHG")
 	cov, err := On(q).GetCalendarCoverage(ctx, "XSHG")
 	if err != nil || cov == nil || cov.To != 20240103 {
 		t.Fatalf("visible coverage after timeout = %+v err=%v, want the old range", cov, err)
@@ -316,7 +317,7 @@ func TestSaveCalendarQuestWaitsForAppliedWalBeforePlanning(t *testing.T) {
 	t.Run("polls", func(t *testing.T) {
 		q, db := newCalendarTestQueries(t, true, 4)
 		db.walLag[calendarDayTableQuest] = 2
-		if _, err := On(q).SaveCalendar(context.Background(), orm.CalendarTestUpdate(20240102, 20240102, 20240102)); err != nil {
+		if _, err := On(q).SaveCalendar(context.Background(), ormtest.CalendarTestUpdate(20240102, 20240102, 20240102)); err != nil {
 			t.Fatal(err)
 		}
 		if db.walProbes[calendarDayTableQuest] < 3 {
@@ -336,8 +337,8 @@ func TestSaveCalendarQuestWaitsForAppliedWalBeforePlanning(t *testing.T) {
 	t.Run("timeout", func(t *testing.T) {
 		q, db := newCalendarTestQueries(t, true, 3)
 		db.walLag[calendarCovTableQuest] = -1
-		_, err := On(q).SaveCalendar(context.Background(), orm.CalendarTestUpdate(20240102, 20240102, 20240102))
-		orm.RequireCalendarErrCode(t, err, core.ErrDbReadFail, "WAL not applied before timeout: table=calendar_cov_q")
+		_, err := On(q).SaveCalendar(context.Background(), ormtest.CalendarTestUpdate(20240102, 20240102, 20240102))
+		ormtest.RequireCalendarErrCode(t, err, core.ErrDbReadFail, "WAL not applied before timeout: table=calendar_cov_q")
 		if len(db.log) != 0 {
 			t.Fatalf("a stale read or a write happened after the WAL wait timed out: %v", db.log)
 		}
@@ -345,8 +346,8 @@ func TestSaveCalendarQuestWaitsForAppliedWalBeforePlanning(t *testing.T) {
 	t.Run("suspended", func(t *testing.T) {
 		q, db := newCalendarTestQueries(t, true, 3)
 		db.walSuspended[calendarDayTableQuest] = true
-		_, err := On(q).SaveCalendar(context.Background(), orm.CalendarTestUpdate(20240102, 20240102, 20240102))
-		orm.RequireCalendarErrCode(t, err, core.ErrDbReadFail, "WAL is suspended: table=calendar_day_q")
+		_, err := On(q).SaveCalendar(context.Background(), ormtest.CalendarTestUpdate(20240102, 20240102, 20240102))
+		ormtest.RequireCalendarErrCode(t, err, core.ErrDbReadFail, "WAL is suspended: table=calendar_day_q")
 		if len(db.log) != 0 {
 			t.Fatalf("suspended WAL did not stop the write: %v", db.log)
 		}
@@ -358,7 +359,7 @@ func TestSaveCalendarIsIdempotentAndTombstonesRemovedDays(t *testing.T) {
 		q, db := newCalendarTestQueries(t, quest, 2)
 		ctx := context.Background()
 		dayTable, covTable := On(q).calendarTables()
-		first := orm.CalendarTestUpdate(20240101, 20240105, 20240102, 20240103, 20240104, 20240105)
+		first := ormtest.CalendarTestUpdate(20240101, 20240105, 20240102, 20240103, 20240104, 20240105)
 		if _, err := On(q).SaveCalendar(ctx, first); err != nil {
 			t.Fatal(err)
 		}
@@ -372,7 +373,7 @@ func TestSaveCalendarIsIdempotentAndTombstonesRemovedDays(t *testing.T) {
 		}
 
 		// A corrected update: 01-03 turns out to be a holiday, 01-04 becomes a half day.
-		fixed := orm.CalendarTestUpdate(20240101, 20240105, 20240102, 20240104, 20240105)
+		fixed := ormtest.CalendarTestUpdate(20240101, 20240105, 20240102, 20240104, 20240105)
 		fixed.Days[1].HalfDay = true
 		fixed.Days[1].Sessions = fixed.Days[1].Sessions[:1]
 		db.log = nil
@@ -398,26 +399,26 @@ func TestSaveCalendarIsIdempotentAndTombstonesRemovedDays(t *testing.T) {
 func TestSaveCalendarExtendsCoverageAndRejectsGapsAndUnloadableDays(t *testing.T) {
 	q, _ := newCalendarTestQueries(t, true, 2)
 	ctx := context.Background()
-	if _, err := On(q).SaveCalendar(ctx, orm.CalendarTestUpdate(20240108, 20240112, 20240108, 20240109, 20240110, 20240111, 20240112)); err != nil {
+	if _, err := On(q).SaveCalendar(ctx, ormtest.CalendarTestUpdate(20240108, 20240112, 20240108, 20240109, 20240110, 20240111, 20240112)); err != nil {
 		t.Fatal(err)
 	}
-	_, err := On(q).SaveCalendar(ctx, orm.CalendarTestUpdate(20240102, 20240105, 20240102))
-	orm.RequireCalendarErrCode(t, err, core.ErrBadConfig, "leaves a gap")
+	_, err := On(q).SaveCalendar(ctx, ormtest.CalendarTestUpdate(20240102, 20240105, 20240102))
+	ormtest.RequireCalendarErrCode(t, err, core.ErrBadConfig, "leaves a gap")
 
 	// 2024-01-06/07 is the adjacent weekend: touching ranges merge.
-	cov, err := On(q).SaveCalendar(ctx, orm.CalendarTestUpdate(20240102, 20240107, 20240102, 20240103, 20240104, 20240105))
+	cov, err := On(q).SaveCalendar(ctx, ormtest.CalendarTestUpdate(20240102, 20240107, 20240102, 20240103, 20240104, 20240105))
 	if err != nil || cov.From != 20240102 || cov.To != 20240112 {
 		t.Fatalf("extended coverage = %+v err=%v", cov, err)
 	}
 	// Extending with template days downgrades the source: holidays are unknown for a part of the range.
-	tpl := orm.CalendarTestUpdate(20240113, 20240116, 20240115, 20240116)
+	tpl := ormtest.CalendarTestUpdate(20240113, 20240116, 20240115, 20240116)
 	tpl.Source = calendarsync.CalendarSourceTemplate
 	cov, err = On(q).SaveCalendar(ctx, tpl)
 	if err != nil || cov.Source != calendarsync.CalendarSourceTemplate || cov.To != 20240116 {
 		t.Fatalf("mixed-source coverage = %+v err=%v", cov, err)
 	}
 	// Refetching the whole range from a provider upgrades it again.
-	all := orm.CalendarTestUpdate(20240102, 20240116, 20240102, 20240103, 20240104, 20240105, 20240108, 20240109, 20240110,
+	all := ormtest.CalendarTestUpdate(20240102, 20240116, 20240102, 20240103, 20240104, 20240105, 20240108, 20240109, 20240110,
 		20240111, 20240112, 20240115, 20240116)
 	cov, err = On(q).SaveCalendar(ctx, all)
 	if err != nil || cov.Source != calendarsync.CalendarSourceProvider {
@@ -425,17 +426,17 @@ func TestSaveCalendarExtendsCoverageAndRejectsGapsAndUnloadableDays(t *testing.T
 	}
 
 	// A day that overlaps a stored neighbour could never be loaded again: it is rejected before any write.
-	bad := orm.CalendarTestUpdate(20240117, 20240117, 20240117)
-	bad.Days[0].Sessions[0].Start = orm.CalendarTestDay(20240116).Sessions[1].Start
+	bad := ormtest.CalendarTestUpdate(20240117, 20240117, 20240117)
+	bad.Days[0].Sessions[0].Start = ormtest.CalendarTestDay(20240116).Sessions[1].Start
 	_, err = On(q).SaveCalendar(ctx, bad)
-	orm.RequireCalendarErrCode(t, err, core.ErrBadConfig, "overlaps")
-	bad = orm.CalendarTestUpdate(20240117, 20240118, 20240118, 20240117)
+	ormtest.RequireCalendarErrCode(t, err, core.ErrBadConfig, "overlaps")
+	bad = ormtest.CalendarTestUpdate(20240117, 20240118, 20240118, 20240117)
 	_, err = On(q).SaveCalendar(ctx, bad)
-	orm.RequireCalendarErrCode(t, err, core.ErrBadConfig, "out of order")
-	bad = orm.CalendarTestUpdate(20240117, 20240117, 20240117)
+	ormtest.RequireCalendarErrCode(t, err, core.ErrBadConfig, "out of order")
+	bad = ormtest.CalendarTestUpdate(20240117, 20240117, 20240117)
 	bad.ID = calendar.FullDayID
 	_, err = On(q).SaveCalendar(ctx, bad)
-	orm.RequireCalendarErrCode(t, err, core.ErrBadConfig, "24x7")
+	ormtest.RequireCalendarErrCode(t, err, core.ErrBadConfig, "24x7")
 }
 
 func TestCalendarTablesAreRegisteredForBothBackends(t *testing.T) {
@@ -457,7 +458,7 @@ func TestCalendarTablesAreRegisteredForBothBackends(t *testing.T) {
 	}
 	// A database that already ran every versioned step still gets the tables from the create-table pass.
 	var created []string
-	db := &orm.RewriteExecStub{ExecX: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	db := &ormtest.RewriteExecStub{ExecX: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 		created = append(created, sql)
 		return pgconn.CommandTag{}, nil
 	}}
@@ -490,15 +491,15 @@ func TestCalendarTablesAreRegisteredForBothBackends(t *testing.T) {
 func TestCalendarStoreIntegration(t *testing.T) {
 	testutil.RequireIntegration(t)
 	var storage *ormStorage.Storage
-	if os.Getenv(orm.RealDBPgEnv) != "" {
-		storage, _ = ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	if os.Getenv(ormtest.RealDBPgEnv) != "" {
+		storage, _ = storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	} else {
-		storage, _ = ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+		storage, _ = storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	}
 	store := NewCalendarStore(storage)
 	ctx := context.Background()
 	id := "TEST" + time.Now().UTC().Format("150405.000000")
-	first := orm.CalendarTestUpdate(20240101, 20240105, 20240102, 20240103, 20240104, 20240105)
+	first := ormtest.CalendarTestUpdate(20240101, 20240105, 20240102, 20240103, 20240104, 20240105)
 	first.ID = id
 	cov, err := store.SaveCalendar(ctx, first)
 	if err != nil {
@@ -508,7 +509,7 @@ func TestCalendarStoreIntegration(t *testing.T) {
 	if err != nil || again.UpdatedMS != cov.UpdatedMS {
 		t.Fatalf("repeated save rewrote the calendar: %+v then %+v err=%v", cov, again, err)
 	}
-	fixed := orm.CalendarTestUpdate(20240101, 20240107, 20240102, 20240104, 20240105)
+	fixed := ormtest.CalendarTestUpdate(20240101, 20240107, 20240102, 20240104, 20240105)
 	fixed.ID = id
 	if _, err := store.SaveCalendar(ctx, fixed); err != nil {
 		t.Fatal(err)

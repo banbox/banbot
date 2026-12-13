@@ -8,23 +8,23 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func ilpStorage(t testing.TB, srv *orm.IlpServer, chunk int) *Storage {
-	return TestStorage(t, true, WithStorageOptions(func(o *StorageOptions) {
+func ilpStorage(t testing.TB, srv *ormtest.IlpServer, chunk int) *Storage {
+	return newTestStorage(t, true, WithStorageOptions(func(o *StorageOptions) {
 		o.ILP = ILPOptions{Addr: srv.Listener.Addr().String(), ChunkRows: chunk}
 	}))
 }
 
 func sliceReq(table string, cols []string, types []ColType, rows [][]any, idempotent bool) *BulkInsert {
 	return &BulkInsert{Table: table, Cols: cols, Types: types, TimeCol: 1, Idempotent: idempotent,
-		Source: func() RowSource { return &orm.SliceSource{Rows: rows} }}
+		Source: func() RowSource { return &ormtest.SliceSource{Rows: rows} }}
 }
 
 func TestILPEncodesTypesNullsAndCustomFields(t *testing.T) {
-	srv := orm.NewILPServer(t)
+	srv := ormtest.NewILPServer(t)
 	st := ilpStorage(t, srv, 0)
 	ts := time.UnixMilli(1_700_000_000_000).UTC()
 	cols := []string{"sid", "ts", "open", "volume", "n", "flag", "note", "when"}
@@ -58,7 +58,7 @@ func TestILPEncodesTypesNullsAndCustomFields(t *testing.T) {
 }
 
 func TestILPSymbolsComeFirstAndChunksFlushSeparately(t *testing.T) {
-	srv := orm.NewILPServer(t)
+	srv := ormtest.NewILPServer(t)
 	st := ilpStorage(t, srv, 2)
 	ts := time.UnixMilli(1_700_000_000_000).UTC()
 	cols := []string{"sid", "ts", "kind", "v"}
@@ -95,7 +95,7 @@ func TestILPFailureFallsBackToInsertOnlyWhenIdempotent(t *testing.T) {
 	cols := []string{"sid", "ts", "v"}
 	rows := [][]any{{int32(1), ts, 1.0}, {int32(1), ts.Add(time.Minute), 2.0}}
 
-	srv := orm.NewILPServer(t)
+	srv := ormtest.NewILPServer(t)
 	srv.Status = http.StatusBadRequest
 	st := ilpStorage(t, srv, 0)
 	db := &recordingDB{}
@@ -108,7 +108,7 @@ func TestILPFailureFallsBackToInsertOnlyWhenIdempotent(t *testing.T) {
 	}
 
 	// Not idempotent: the error is returned, nothing is rewritten.
-	srv2 := orm.NewILPServer(t)
+	srv2 := ormtest.NewILPServer(t)
 	srv2.Status = http.StatusBadRequest
 	st2 := ilpStorage(t, srv2, 0)
 	db2 := &recordingDB{}
@@ -118,7 +118,7 @@ func TestILPFailureFallsBackToInsertOnlyWhenIdempotent(t *testing.T) {
 }
 
 func TestILPUnsupportedValueFallsBackWithoutPausing(t *testing.T) {
-	srv := orm.NewILPServer(t)
+	srv := ormtest.NewILPServer(t)
 	st := ilpStorage(t, srv, 0)
 	ts := time.UnixMilli(1_700_000_000_000).UTC()
 	db := &recordingDB{}
@@ -137,7 +137,7 @@ func TestILPUnsupportedValueFallsBackWithoutPausing(t *testing.T) {
 
 func TestILPDisabledUsesInsert(t *testing.T) {
 	for _, addr := range []string{"", "off", "OFF"} {
-		st := TestStorage(t, true, WithStorageOptions(func(o *StorageOptions) { o.ILP = ILPOptions{Addr: addr} }))
+		st := newTestStorage(t, true, WithStorageOptions(func(o *StorageOptions) { o.ILP = ILPOptions{Addr: addr} }))
 		db := &recordingDB{}
 		ts := time.UnixMilli(1).UTC()
 		if _, err := st.questBulkInsert(context.Background(), st.NewQueries(db), sliceReq("t", []string{"sid", "ts"}, nil, [][]any{{int32(1), ts}}, true)); err != nil || len(db.execs) != 1 {
@@ -161,7 +161,7 @@ func TestILPOptionsFromConfig(t *testing.T) {
 }
 
 func TestPlaceholderRowsAreCached(t *testing.T) {
-	st := TestStorage(t, true)
+	st := newTestStorage(t, true)
 	if got := st.placeholderRows(3, 2); got != "($1,$2,$3),($4,$5,$6)" {
 		t.Fatalf("placeholders = %s", got)
 	}
@@ -176,10 +176,10 @@ func TestPlaceholderRowsAreCached(t *testing.T) {
 
 // BenchmarkILPEncode measures the line protocol path of a 500-row batch, request to a loopback server included.
 func BenchmarkILPEncode(b *testing.B) {
-	srv := orm.NewILPServer(b)
+	srv := ormtest.NewILPServer(b)
 	st := ilpStorage(b, srv, 0)
-	rows := orm.IlpBenchRows(500)
-	req := sliceReq("bar_crypto_1m", orm.IlpBenchCols, nil, rows, true)
+	rows := ormtest.IlpBenchRows(500)
+	req := sliceReq("bar_crypto_1m", ormtest.IlpBenchCols, nil, rows, true)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -194,11 +194,11 @@ func BenchmarkILPEncode(b *testing.B) {
 
 // BenchmarkInsertBuilderCached is the replacement INSERT fallback: cached placeholder text, one argument slice.
 func BenchmarkInsertBuilderCached(b *testing.B) {
-	st := TestStorage(b, true)
-	rows := orm.IlpBenchRows(500)
+	st := newTestStorage(b, true)
+	rows := ormtest.IlpBenchRows(500)
 	db := &recordingDB{}
 	q := st.NewQueries(db)
-	req := sliceReq("bar_crypto_1m", orm.IlpBenchCols, nil, rows, true)
+	req := sliceReq("bar_crypto_1m", ormtest.IlpBenchCols, nil, rows, true)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {

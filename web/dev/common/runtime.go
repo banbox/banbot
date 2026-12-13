@@ -177,6 +177,6 @@ func (s *Core) Conn() (*ormu.Queries, *sqlitex.TrackedDB, *errs.Error) {
 	if s.PubDBPath() == "" {
 		return nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server data directory is required")
 	}
-	queries, conn, err := ormu.ConnAt(s.SqliteRegistry(), s.PubDBPath())
+	queries, conn, err := ormu.ConnAt(s.Ctx, s.SqliteRegistry(), s.PubDBPath())
 	return queries, conn, err
 }

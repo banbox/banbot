@@ -140,10 +140,8 @@ func (q *Queries) GetOrders(args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
 
 var ErrOrderReadLimit = errors.New("order history exceeds the row limit")
 
-func (q *Queries) GetOrdersContext(ctx context.Context, args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
-	if args.TaskID < 0 {
-		return nil, nil
-	}
+// iorderQuery plans the read of the order rows matching args: the statement and its parameters. Pure.
+func iorderQuery(args GetOrdersArgs) (string, []interface{}) {
 	var b strings.Builder
 	b.WriteString("select ")
 	b.WriteString(iOrderFields)
@@ -236,26 +234,53 @@ func (q *Queries) GetOrdersContext(ctx context.Context, args GetOrdersArgs) ([]*
 		b.WriteString(fmt.Sprintf(" limit $%v ", len(sqlParams)+1))
 		sqlParams = append(sqlParams, limit)
 	}
-	iorders, err := q.getIOrders(ctx, b.String(), sqlParams)
+	return b.String(), sqlParams
+}
+
+// exorderQuery plans the read of the exchange legs of the orders iorderIDs: the statement and its parameters. Pure.
+func exorderQuery(args GetOrdersArgs, iorderIDs []int64) (string, []interface{}) {
+	var b strings.Builder
+	b.WriteString("select ")
+	b.WriteString(exOrderFields)
+	b.WriteString(" from exorder where 1=1 ")
+	sqlParams := make([]interface{}, 0, 2)
+	if args.TaskID > 0 {
+		b.WriteString(fmt.Sprintf("and task_id=$%v ", len(sqlParams)+1))
+		sqlParams = append(sqlParams, args.TaskID)
+	}
+	b.WriteString("and inout_id in (")
+	for i, id := range iorderIDs {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(fmt.Sprintf("$%v", len(sqlParams)+1))
+		sqlParams = append(sqlParams, id)
+	}
+	b.WriteString(")")
+	if args.MaxRows > 0 {
+		b.WriteString(fmt.Sprintf(" limit $%v", len(sqlParams)+1))
+		sqlParams = append(sqlParams, 2*args.MaxRows+1)
+	}
+	return b.String(), sqlParams
+}
+
+// GetOrdersContext reads the orders matching args with their legs: the order rows first, then the exchange
+// legs of those rows, which are attached to their order.
+func (q *Queries) GetOrdersContext(ctx context.Context, args GetOrdersArgs) ([]*InOutOrder, *errs.Error) {
+	if args.TaskID < 0 {
+		return nil, nil
+	}
+	sqlText, sqlParams := iorderQuery(args)
+	iorders, err := q.getIOrders(ctx, sqlText, sqlParams)
 	if err != nil || len(iorders) == 0 {
 		return nil, err
 	}
 	if args.MaxRows > 0 && len(iorders) > args.MaxRows {
 		return nil, errs.New(core.ErrDbReadFail, ErrOrderReadLimit)
 	}
-	var itemMap = make(map[int64]*InOutOrder)
-	b = strings.Builder{}
-	b.WriteString("select ")
-	b.WriteString(exOrderFields)
-	b.WriteString(" from exorder where 1=1 ")
-	sqlParams = make([]interface{}, 0, 2)
-	if args.TaskID > 0 {
-		b.WriteString(fmt.Sprintf("and task_id=$%v ", len(sqlParams)+1))
-		sqlParams = append(sqlParams, args.TaskID)
-	}
-	b.WriteString("and inout_id in (")
-	isFirst := true
+	itemMap := make(map[int64]*InOutOrder)
 	res := make([]*InOutOrder, 0, len(iorders))
+	ids := make([]int64, 0, len(iorders))
 	for _, od := range iorders {
 		if err := ctx.Err(); err != nil {
 			return nil, errs.New(core.ErrDbReadFail, err)
@@ -266,19 +291,10 @@ func (q *Queries) GetOrdersContext(ctx context.Context, args GetOrdersArgs) ([]*
 		iod.loadInfo()
 		res = append(res, iod)
 		itemMap[od.ID] = iod
-		if !isFirst {
-			b.WriteString(",")
-		}
-		b.WriteString(fmt.Sprintf("$%v", len(sqlParams)+1))
-		sqlParams = append(sqlParams, od.ID)
-		isFirst = false
+		ids = append(ids, od.ID)
 	}
-	b.WriteString(")")
-	if args.MaxRows > 0 {
-		b.WriteString(fmt.Sprintf(" limit $%v", len(sqlParams)+1))
-		sqlParams = append(sqlParams, 2*args.MaxRows+1)
-	}
-	exOrders, err := q.getExOrders(ctx, b.String(), sqlParams)
+	sqlText, sqlParams = exorderQuery(args, ids)
+	exOrders, err := q.getExOrders(ctx, sqlText, sqlParams)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +347,7 @@ func (q *Queries) deleteIOrderById(ctx context.Context, iorderId int64) *errs.Er
 	return nil
 }
 
-func (q *Queries) DelOrder(od *InOutOrder) *errs.Error {
+func (q *Queries) DelOrder(ctx context.Context, od *InOutOrder) *errs.Error {
 	if od == nil || od.ID == 0 {
 		return nil
 	}
@@ -343,7 +359,6 @@ func (q *Queries) DelOrder(od *InOutOrder) *errs.Error {
 	// The setting has been completed to prevent incorrect usage elsewhere
 	// 设置已完成，防止其他地方错误使用
 	od.Status = InOutStatusDelete
-	ctx := context.Background()
 	err := q.deleteIOrderById(ctx, od.ID)
 	if err != nil {
 		return err
@@ -365,8 +380,7 @@ GetHistOrderTfs
 Retrieve the specified task and the latest usage time period of the specified policy
 获取指定任务，指定策略的最新使用的时间周期
 */
-func (q *Queries) GetHistOrderTfs(taskId int64, stagy string) (map[string]string, *errs.Error) {
-	ctx := context.Background()
+func (q *Queries) GetHistOrderTfs(ctx context.Context, taskId int64, stagy string) (map[string]string, *errs.Error) {
 	sqlStr := fmt.Sprintf("select DISTINCT symbol,timeframe from iorder where task_id=%v and strategy=? ORDER BY symbol, enter_at DESC", taskId)
 	rows, err_ := q.db.QueryContext(ctx, sqlStr, stagy)
 	if err_ != nil {

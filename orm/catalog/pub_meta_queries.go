@@ -79,13 +79,8 @@ func (q Store) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Catalog
 			retErr = errors.Join(retErr, fmt.Errorf("release instrument table lease: %w", releaseErr))
 		}
 	}()
-	if err := reconcileSharedSIDReservations(ctx, q.Queries, state, allocator); err != nil {
+	if err := reconcileInstrumentRecovery(ctx, q.Queries, state, allocator, recoveryRoot); err != nil {
 		return 0, err
-	}
-	for _, root := range recoveryRootsForAllocator(allocator, recoveryRoot) {
-		if err := reconcilePendingExSymbolMarkersLocked(ctx, q.Queries, state, root); err != nil {
-			return 0, err
-		}
 	}
 	if err := state.reserveCanonicalSIDs(allocator); err != nil {
 		return 0, err
@@ -103,25 +98,9 @@ func (q Store) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Catalog
 	// Import pre-existing physical rows before allocating any new SID. This
 	// makes first deployment against an existing instrument_q catalog preserve
 	// every already published physical identity.
-	missing := make([]*orm.Instrument, 0, len(newArg))
-	for _, requested := range newArg {
-		item, lookupErr := queryQuestDBCanonicalSymbol(ctx, q.Queries, requested)
-		if lookupErr != nil {
-			return 0, lookupErr
-		}
-		if item == nil {
-			missing = append(missing, requested)
-			continue
-		}
-		if err := state.validateReservedSymbol(item); err != nil {
-			return 0, err
-		}
-		if _, err := registry.Adopt(ctx, item); err != nil {
-			return 0, err
-		}
-		if err := state.cacheExSymbolChecked(item); err != nil {
-			return 0, err
-		}
+	missing, err := adoptPhysicalInstruments(ctx, q.Queries, state, registry, newArg)
+	if err != nil {
+		return 0, err
 	}
 	if len(missing) == 0 {
 		return int64(len(arg)), nil
@@ -140,21 +119,72 @@ func (q Store) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Catalog
 	if len(reservations) != len(missing) {
 		return 0, fmt.Errorf("SID registry returned %d rows for %d symbols", len(reservations), len(missing))
 	}
+	now, err := q.ReserveMetadataVersionsAtRoot(ctx, compactProcessLockRootForAllocator(allocator), storage.InstrumentTableQ, len(reservations), latestReservationTS(reservations))
+	if err != nil {
+		return 0, err
+	}
+	rows, err := registryInstrumentRows(state, reservations, now)
+	if err != nil {
+		return 0, err
+	}
+	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(ctx, q.RecoverySync(), allocator, recoveryRoot, rows)
+	if err != nil {
+		return 0, err
+	}
+	w := instrumentWrite{rows: rows, markerPath: markerPath, sharedMarkerPath: sharedMarkerPath}
+	if n, err := insertInstrumentRows(ctx, q.Queries, w); err != nil {
+		return n, err
+	}
+	n := int64(len(arg))
+	return confirmInstrumentRows(ctx, q.Queries, state, allocator, w, "registry instrument", n, n)
+}
+
+// adoptPhysicalInstruments looks every requested instrument up in instrument_q: the ones already stored are
+// adopted into the registry and the catalog (keeping their physical identity), the others are returned.
+func adoptPhysicalInstruments(ctx context.Context, q *storage.Queries, state *Catalog, registry *SymbolSIDRegistry, newArg []*orm.Instrument) ([]*orm.Instrument, error) {
+	missing := make([]*orm.Instrument, 0, len(newArg))
+	for _, requested := range newArg {
+		item, lookupErr := queryQuestDBCanonicalSymbol(ctx, q, requested)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if item == nil {
+			missing = append(missing, requested)
+			continue
+		}
+		if err := state.validateReservedSymbol(item); err != nil {
+			return nil, err
+		}
+		if _, err := registry.Adopt(ctx, item); err != nil {
+			return nil, err
+		}
+		if err := state.cacheExSymbolChecked(item); err != nil {
+			return nil, err
+		}
+	}
+	return missing, nil
+}
+
+// latestReservationTS is the newest write timestamp the registry handed out (zero when none): the floor for
+// the metadata version of the batch.
+func latestReservationTS(reservations []SIDRegistryReservation) time.Time {
 	var floor time.Time
 	for _, reservation := range reservations {
 		if reservation.WriteTS.After(floor) {
 			floor = reservation.WriteTS
 		}
 	}
-	now, err := q.ReserveMetadataVersionsAtRoot(ctx, compactProcessLockRootForAllocator(allocator), storage.InstrumentTableQ, len(reservations), floor)
-	if err != nil {
-		return 0, err
-	}
+	return floor
+}
+
+// registryInstrumentRows turns registry reservations into recovery rows. The registry's write timestamp is
+// the row's stable version; one it did not set (a test double) falls back to now plus the row index.
+func registryInstrumentRows(state *Catalog, reservations []SIDRegistryReservation, now time.Time) ([]ExSymbolRecoveryRow, error) {
 	rows := make([]ExSymbolRecoveryRow, len(reservations))
 	for i, reservation := range reservations {
 		item := &reservation.Instrument
 		if err := state.validateReservedSymbol(item); err != nil {
-			return 0, err
+			return nil, err
 		}
 		writeTS := reservation.WriteTS
 		if writeTS.IsZero() {
@@ -165,50 +195,12 @@ func (q Store) addSymbolsQuestDBWithRegistry(ctx context.Context, state *Catalog
 		rows[i] = ExSymbolRecoveryRow{Instrument: *item.Clone(), WriteTS: writeTS}
 		rows[i].Ver = writeTS.UnixMicro()
 	}
-	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(q.RecoverySync(), allocator, recoveryRoot, rows)
-	if err != nil {
-		return 0, err
-	}
-	for i := range reservations {
-		if err := insertInstrumentQuest(ctx, q.DB, &rows[i].Instrument, rows[i].WriteTS, false); err != nil {
-			return int64(i), err
-		}
-		if err := markPendingExSymbolRowInserted(q.RecoverySync(), markerPath, rows[i]); err != nil {
-			return int64(i + 1), err
-		}
-		if err := markPendingExSymbolRowInserted(q.RecoverySync(), sharedMarkerPath, rows[i]); err != nil {
-			return int64(i + 1), err
-		}
-	}
-	visible, err := questInstrumentsVisible(ctx, q.Queries, rows)
-	if err != nil {
-		return int64(len(arg)), err
-	}
-	if !visible {
-		ids := make([]int32, 0, len(rows))
-		for _, row := range rows {
-			ids = append(ids, row.ID)
-		}
-		log.Warn("questdb registry instrument rows still not visible after timeout; retain recovery marker",
-			zap.Int32s("sids", ids), zap.String("marker", markerPath), zap.String("shared_marker", sharedMarkerPath))
-		return int64(len(arg)), errs.NewMsg(core.ErrTimeout,
-			"questdb registry instrument rows not visible before timeout: sids=%v", ids)
-	}
-	if err := cacheConfirmedQuestExSymbols(ctx, q.Queries, state, allocator, rows); err != nil {
-		return int64(len(arg)), err
-	}
-	if err := removePendingExSymbolMarkerRows(q.RecoverySync(), markerPath, rows); err != nil {
-		return int64(len(arg)), err
-	}
-	if err := removeSharedSIDReservations(q.RecoverySync(), allocator, rows); err != nil {
-		return int64(len(arg)), err
-	}
-	return int64(len(arg)), nil
+	return rows, nil
 }
 
 func waitForPendingQuestSymbols(ctx context.Context, q *storage.Queries, state *Catalog, allocator *SIDAllocator,
 	recoveryRoot string, arg []*orm.Instrument, pendingRows []ExSymbolRecoveryRow) (int64, error) {
-	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(q.RecoverySync(), allocator, recoveryRoot, pendingRows)
+	sharedMarkerPath, markerPath, err := ensurePendingExSymbolMarkers(ctx, q.RecoverySync(), allocator, recoveryRoot, pendingRows)
 	if err != nil {
 		return 0, err
 	}
@@ -308,7 +300,7 @@ func cacheConfirmedQuestExSymbols(ctx context.Context, q *storage.Queries, state
 	return nil
 }
 
-func ensurePendingExSymbolMarkers(rs storage.RecoverySync, allocator *SIDAllocator, recoveryRoot string, rows []ExSymbolRecoveryRow) (string, string, error) {
+func ensurePendingExSymbolMarkers(ctx context.Context, rs storage.RecoverySync, allocator *SIDAllocator, recoveryRoot string, rows []ExSymbolRecoveryRow) (string, string, error) {
 	if len(rows) == 0 {
 		return "", "", nil
 	}
@@ -317,7 +309,7 @@ func ensurePendingExSymbolMarkers(rs storage.RecoverySync, allocator *SIDAllocat
 	for _, row := range rows {
 		if row.WriteTS.IsZero() {
 			var err error
-			now, err = storage.ReserveQuestMetadataVersions(context.Background(), rs, compactProcessLockRootForAllocator(allocator), storage.InstrumentTableQ, len(rows), time.Time{}, nil)
+			now, err = storage.ReserveQuestMetadataVersions(ctx, rs, compactProcessLockRootForAllocator(allocator), storage.InstrumentTableQ, len(rows), time.Time{}, nil)
 			if err != nil {
 				return "", "", err
 			}

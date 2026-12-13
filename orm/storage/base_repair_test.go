@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 )
 
 func TestParseQuestDBMissingPartitionRepair(t *testing.T) {
@@ -42,7 +42,7 @@ func TestParseQuestDBMissingPartitionRepairRejectsMismatch(t *testing.T) {
 }
 
 func TestEnsureQuestDBCreateTablesExecutesOnlyCreateStatements(t *testing.T) {
-	db := &orm.RepairDBStub{}
+	db := &ormtest.RepairDBStub{}
 
 	err := EnsureQuestDBCreateTables(context.Background(), db, DdlQdbMigrations)
 	if err != nil {

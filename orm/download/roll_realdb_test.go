@@ -9,19 +9,23 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/adjust"
+	"github.com/banbox/banbot/orm/adjust/adjusttest"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/catalog/catalogtest"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
 func TestRealDBQuestRollTable(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBRollTable(t, storage)
 }
 
 func TestRealDBTimescaleRollTable(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBRollTable(t, storage)
 }
 
@@ -34,22 +38,22 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 	}
 	defer conn.Release()
 
-	run := orm.RealDBRunID()
+	run := ormtest.RealDBRunID()
 	sidBase := int32(1_200_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(800_000_000))
 	scope, product := "XR"+run, "rb"+run
-	nowMS := orm.TestCalMS(t, orm.RollTZ, "2024-06-01 00:00")
-	days := orm.RollDays(t, 20)
-	cal := orm.RollCal(t)
+	nowMS := ormtest.TestCalMS(t, ormtest.RollTZ, "2024-06-01 00:00")
+	days := ormtest.RollDays(t, 20)
+	cal := ormtest.RollCal(t)
 	options := ormStorage.NewKlineRuntimeOptions(nil, nil, nowMS, storage)
 	options.Live = true
 	catalog := ormCatalog.NewCatalog()
 	q := ormCatalog.On(base).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(options).
-		WithExchange(&orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "roll", Min1mHole: 0}})
+		WithExchange(&ormtest.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "roll", Min1mHole: 0}})
 
 	newIns := func(off int32, symbol, expiry string, combined bool) *orm.Instrument {
-		ins := orm.RollIns(sidBase+off, symbol+run, expiry)
+		ins := ormtest.RollIns(sidBase+off, symbol+run, expiry)
 		ins.Scope, ins.Product, ins.Asset, ins.Combined = scope, product, banexg.AssetFuture, combined
-		return ormCatalog.TestBindCalendar(catalog, ins, scope, cal)
+		return catalogtest.TestBindCalendar(catalog, ins, scope, cal)
 	}
 	a, b := newIns(1, "rb2403", "2024-03-29", false), newIns(2, "rb2405", "2024-05-15", false)
 	cont := newIns(9, "rb", "", true)
@@ -72,7 +76,7 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 	}
 	waitBars := func(ins *orm.Instrument, n int) {
 		t.Helper()
-		orm.RealDBEventually(t, ins.Symbol+" daily bars", func() bool {
+		ormtest.RealDBEventually(t, ins.Symbol+" daily bars", func() bool {
 			rows, err := series.On(q).Read(context.Background(), series.ReadRequest{Ins: ins, TimeFrame: "1d", Fields: nil, StartMS: 1, EndMS: nowMS, Limit: 0, WithUnfinished: false})
 			return err == nil && len(rows) == n
 		})
@@ -84,7 +88,7 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 		}
 		return out
 	}
-	stored := func() []orm.AdjPoint { return adjust.StoredPoints(t, q, cont.ID) }
+	stored := func() []orm.AdjPoint { return adjusttest.StoredPoints(t, q, cont.ID) }
 
 	// 1. contract A leads all along, B overtakes on day 5 (both volume and OI): the roll is decided on day 5 and
 	// takes effect at the first session of day 6
@@ -97,29 +101,29 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 	}
 	factor1 := (100.0 + 5) / (110.0 + 5)
 	want := []orm.AdjPoint{
-		{StartMS: orm.RollOpen(t, days[0]), Factor: 1, SubID: a.ID},
-		{StartMS: orm.RollOpen(t, days[6]), Factor: factor1, SubID: b.ID},
+		{StartMS: ormtest.RollOpen(t, days[0]), Factor: 1, SubID: a.ID},
+		{StartMS: ormtest.RollOpen(t, days[6]), Factor: factor1, SubID: b.ID},
 	}
 	res, err := On(q).SyncRollTable(ctx, cont, orm.RollRule{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Contracts != 2 || res.ThroughMS != days[9] || !orm.SamePoints(res.Added, want) || len(res.Conflicts) != 0 {
+	if res.Contracts != 2 || res.ThroughMS != days[9] || !ormtest.SamePoints(res.Added, want) || len(res.Conflicts) != 0 {
 		t.Fatalf("first sync = %+v", res)
 	}
-	if got := stored(); !orm.SamePoints(got, want) {
+	if got := stored(); !ormtest.SamePoints(got, want) {
 		t.Fatalf("stored = %+v", got)
 	}
 	if res, err = On(q).SyncRollTable(ctx, cont, orm.RollRule{}); err != nil || len(res.Added) != 0 || len(res.Conflicts) != 0 {
 		t.Fatalf("second sync = %+v err=%v", res, err)
 	}
-	if ins, ok := On(q).MappedContract(ctx, cont, orm.RollOpen(t, days[3])); !ok || ins != a {
+	if ins, ok := On(q).MappedContract(ctx, cont, ormtest.RollOpen(t, days[3])); !ok || ins != a {
 		t.Fatalf("mapped contract on day 3 = %v", ins)
 	}
-	if ins, ok := On(q).MappedContract(ctx, cont, orm.RollOpen(t, days[6])); !ok || ins != b {
+	if ins, ok := On(q).MappedContract(ctx, cont, ormtest.RollOpen(t, days[6])); !ok || ins != b {
 		t.Fatalf("mapped contract on day 6 = %v", ins)
 	}
-	if ins, ok := On(q).MappedContract(ctx, cont, orm.RollOpen(t, days[0])-1); ok || ins != nil {
+	if ins, ok := On(q).MappedContract(ctx, cont, ormtest.RollOpen(t, days[0])-1); ok || ins != nil {
 		t.Fatalf("mapped contract before the first point = %v", ins)
 	}
 
@@ -127,7 +131,7 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 	// segment, raw in the rows and adjusted by the segment's factor under post
 	checkSeries := func(q *ormStorage.Queries, wantDays int, points []orm.AdjPoint) {
 		t.Helper()
-		adjs, rows, err := series.On(q).GetSeriesFields(cont, "1d", nil, 1, nowMS, 0, false)
+		adjs, rows, err := series.On(q).GetSeriesFields(context.Background(), cont, "1d", nil, 1, nowMS, 0, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,19 +152,19 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 			if v, _ := row.FloatValue(orm.FieldOpenInterest); v <= 0 {
 				t.Fatalf("row %d lost its open interest", i)
 			}
-			if c, _ := post[i].FloatValue("close"); !orm.AdjNear(c, (closeBase+float64(i))*point.Factor) {
+			if c, _ := post[i].FloatValue("close"); !ormtest.AdjNear(c, (closeBase+float64(i))*point.Factor) {
 				t.Fatalf("row %d post-adjusted close = %v", i, c)
 			}
 		}
 	}
 	otherCatalog := ormCatalog.NewCatalog()
 	otherQ := ormCatalog.On(base).WithSeriesCatalog(otherCatalog).WithKlineRuntimeOptions(options).
-		WithExchange(&orm.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "roll", Min1mHole: 0}})
+		WithExchange(&ormtest.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "roll", Min1mHole: 0}})
 	for _, ins := range []*orm.Instrument{a, b, cont} {
 		cp := *ins
-		ormCatalog.TestBindCalendar(otherCatalog, &cp, scope, cal)
+		catalogtest.TestBindCalendar(otherCatalog, &cp, scope, cal)
 	}
-	if line := adjust.FactorLine(t, otherQ, cont.ID); line == nil || !line.Continuous() || !orm.SamePoints(line.Points, want) {
+	if line := adjusttest.FactorLine(t, otherQ, cont.ID); line == nil || !line.Continuous() || !ormtest.SamePoints(line.Points, want) {
 		t.Fatalf("a fresh runtime's line = %+v", line)
 	}
 	checkSeries(q, 10, want)
@@ -175,24 +179,24 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 	waitBars(b, 15)
 	waitBars(c, 7)
 	factor2 := factor1 * (110.0 + 12) / (120.0 + 12)
-	third := orm.AdjPoint{StartMS: orm.RollOpen(t, days[13]), Factor: factor2, SubID: c.ID}
+	third := orm.AdjPoint{StartMS: ormtest.RollOpen(t, days[13]), Factor: factor2, SubID: c.ID}
 	if res, err = On(q).SyncRollTable(ctx, cont, orm.RollRule{}); err != nil {
 		t.Fatal(err)
 	}
-	if !orm.SamePoints(res.Added, []orm.AdjPoint{third}) || len(res.Conflicts) != 0 || res.ThroughMS != days[14] {
+	if !ormtest.SamePoints(res.Added, []orm.AdjPoint{third}) || len(res.Conflicts) != 0 || res.ThroughMS != days[14] {
 		t.Fatalf("incremental sync = %+v", res)
 	}
 	want = append(want, third)
-	if got := stored(); !orm.SamePoints(got, want) {
+	if got := stored(); !ormtest.SamePoints(got, want) {
 		t.Fatalf("stored after the third point = %+v", got)
 	}
 	if res, err = On(q).SyncRollTable(ctx, cont, orm.RollRule{}); err != nil || len(res.Added) != 0 || len(res.Conflicts) != 0 {
 		t.Fatalf("repeat after the third point = %+v err=%v", res, err)
 	}
-	if ins, ok := On(q).MappedContract(ctx, cont, orm.RollOpen(t, days[14])); !ok || ins != c {
+	if ins, ok := On(q).MappedContract(ctx, cont, ormtest.RollOpen(t, days[14])); !ok || ins != c {
 		t.Fatalf("mapped contract on day 14 = %v", ins)
 	}
-	adjs, rows, rerr := series.On(q).GetSeriesFields(cont, "1d", nil, 1, nowMS, 0, false)
+	adjs, rows, rerr := series.On(q).GetSeriesFields(context.Background(), cont, "1d", nil, 1, nowMS, 0, false)
 	if rerr != nil || len(adjs) != 3 || len(rows) != 15 {
 		t.Fatalf("stitched read with three contracts: %d rows, %d segments, err=%v", len(rows), len(adjs), rerr)
 	}
@@ -209,12 +213,12 @@ func realDBRollTable(t *testing.T, storage *ormStorage.Storage) {
 	if _, err := adjust.On(q).AddAdjFactors(ctx, []adjust.AddAdjFactorsParams{{Sid: cont.ID, SubID: c.ID, StartMs: third.StartMS, Factor: 0.7, Share: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	orm.RealDBEventually(t, "the corrected factor", func() bool {
+	ormtest.RealDBEventually(t, "the corrected factor", func() bool {
 		pts := stored()
 		return len(pts) == 3 && pts[2].Factor == 0.7
 	})
 	if res, err = On(q).SyncRollTable(ctx, cont, orm.RollRule{}); err != nil || len(res.Added) != 0 || len(res.Conflicts) != 1 ||
-		res.Conflicts[0].Stored.Factor != 0.7 || !orm.AdjNear(res.Conflicts[0].Got.Factor, factor2) {
+		res.Conflicts[0].Stored.Factor != 0.7 || !ormtest.AdjNear(res.Conflicts[0].Got.Factor, factor2) {
 		t.Fatalf("conflicting sync = %+v err=%v", res, err)
 	}
 	if got := stored(); got[2].Factor != 0.7 {

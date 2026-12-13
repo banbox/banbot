@@ -11,18 +11,20 @@ import (
 
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 	"github.com/banbox/banexg"
 )
 
 func TestRealDBQuestRefSeries(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBQuestEnv, "questdb")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
 	realDBRefSeries(t, storage)
 }
 
 func TestRealDBTimescaleRefSeries(t *testing.T) {
-	storage, _ := ormStorage.RealDBOpen(t, orm.RealDBPgEnv, "timescale")
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
 	realDBRefSeries(t, storage)
 }
 
@@ -33,7 +35,7 @@ func realDBRefSeries(t *testing.T, storage *ormStorage.Storage) {
 	catalog := ormCatalog.NewCatalog()
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	sid := int32(1_200_000_000 + rng.Intn(800_000_000))
-	run := strings.ToUpper(orm.RealDBRunID())
+	run := strings.ToUpper(ormtest.RealDBRunID())
 	d := refSeriesDayMS
 	day0 := int64(19_000) * d
 	cache := func(ins *orm.Instrument, id int32) *orm.Instrument {
@@ -44,7 +46,7 @@ func realDBRefSeries(t *testing.T, storage *ormStorage.Storage) {
 	a, b, c := "A"+run, "B"+run, "C"+run
 
 	// 1. fx_rate from a venue's daily closes; the second sync asks only for the tail
-	venue := &orm.RefFakeVenue{Bars: []*banexg.Kline{
+	venue := &ormtest.RefFakeVenue{Bars: []*banexg.Kline{
 		{Time: day0, Close: 1.10}, {Time: day0 + d, Close: 1.20}, {Time: day0 + 2*d, Close: 1.30},
 	}}
 	fxAB := cache(FXInstrument(a, b), sid)
@@ -83,7 +85,7 @@ func realDBRefSeries(t *testing.T, storage *ormStorage.Storage) {
 		t.Fatal(err)
 	}
 	barCalls := 0
-	rates := NewFXRates(FXOptions{Base: b, Loader: NewFXStoreLoader(store, catalog, FXStoreOptions{
+	rates := NewFXRates(context.Background(), FXOptions{Base: b, Loader: NewFXStoreLoader(store, catalog, FXStoreOptions{
 		Bars: func(_ context.Context, base, quote string) ([]FXPoint, error) {
 			barCalls++
 			if base == "D"+run && quote == b {
@@ -107,7 +109,7 @@ func realDBRefSeries(t *testing.T, storage *ormStorage.Storage) {
 		{a, "Z" + run, day0 + 2*d, 0, false},
 	} {
 		got, ok := rates.Rate(tc.from, tc.to, tc.at)
-		if ok != tc.ok || !orm.FxNear(got, tc.want) {
+		if ok != tc.ok || !ormtest.FxNear(got, tc.want) {
 			t.Fatalf("Rate(%s, %s, %d) = %v %v, want %v %v", tc.from, tc.to, tc.at, got, ok, tc.want, tc.ok)
 		}
 	}
@@ -184,9 +186,9 @@ func realDBRefSeries(t *testing.T, storage *ormStorage.Storage) {
 
 	// 5. bond terms: stored as one row at the issue day, re-synced in place, conventions kept as published
 	bondIns := cache(&orm.Instrument{Scope: "refvenue", Symbol: "B" + run, Asset: banexg.AssetBond, Kind: orm.KindSpot, Base: "B" + run, Quote: "USD"}, sid+4)
-	terms := orm.TestBondInfo()
+	terms := ormtest.TestBondInfo()
 	terms.Symbol = bondIns.Symbol
-	bondVenue := &orm.BondVenue{InfoX: terms}
+	bondVenue := &ormtest.BondVenue{InfoX: terms}
 	facts, err := SyncBondInfo(ctx, store, bondVenue, bondIns.Symbol, bondIns)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +208,7 @@ func realDBRefSeries(t *testing.T, storage *ormStorage.Storage) {
 
 	// 6. venue greeks: a 1m series of the option, values read back as DataSeries.Values
 	optIns := cache(&orm.Instrument{Scope: "refvenue", Symbol: "O" + run + "-C", Asset: banexg.AssetStock, Kind: orm.KindOption, Strike: 100, OptType: "call", Expiry: day0 + 30*d}, sid+6)
-	gv := &orm.GreekVenue{List: []*banexg.OptionGreeks{{Symbol: optIns.Symbol, TimeStamp: day0 + 60000*7 + 5, Delta: 0.52, Gamma: 0.01, MarkIV: 0.31, BidIV: math.NaN()}}}
+	gv := &ormtest.GreekVenue{List: []*banexg.OptionGreeks{{Symbol: optIns.Symbol, TimeStamp: day0 + 60000*7 + 5, Delta: 0.52, Gamma: 0.01, MarkIV: 0.31, BidIV: math.NaN()}}}
 	if n, err := SyncOptGreeks(ctx, store, gv, []*orm.Instrument{optIns}); err != nil || n != 1 {
 		t.Fatalf("greeks sync wrote %d rows, err=%v", n, err)
 	}

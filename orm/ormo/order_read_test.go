@@ -26,11 +26,11 @@ func (db cancelOrderRows) QueryContext(ctx context.Context, query string, args .
 func TestGetOrdersContextRejectsInterruptedRows(t *testing.T) {
 	state := NewOrderState()
 	state.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	if err := InitLiveTasksWithState(state, []string{"default"}, "runtime", false); err != nil {
+	if err := InitLiveTasksWithState(context.Background(), state, []string{"default"}, "runtime", false); err != nil {
 		t.Fatal(err)
 	}
 	taskID := state.GetTaskID("default")
-	if _, err := state.ArchiveOrder(archiveView(taskID, 1, 1), "test"); err != nil {
+	if _, err := state.ArchiveOrder(context.Background(), archiveView(taskID, 1, 1), "test"); err != nil {
 		t.Fatal(err)
 	}
 	_, conn, err := state.ReadConn(t.Context())

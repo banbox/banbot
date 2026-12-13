@@ -193,6 +193,9 @@ func scanGlobals(t *testing.T) map[string]string {
 		if !ok {
 			continue
 		}
+		if strings.HasPrefix(pkg, "orm/") && isTestSupport(pkg) {
+			continue // orm test-support packages hold test fixtures, not runtime state
+		}
 		if pkg == "" {
 			pkg = "."
 		}
@@ -200,9 +203,6 @@ func scanGlobals(t *testing.T) map[string]string {
 		mutated := map[string]bool{}
 		var funcs []*ast.FuncDecl
 		for _, name := range p.GoFiles {
-			if strings.HasSuffix(name, "_kit.go") {
-				continue // shared test doubles of a package's tests, not runtime state
-			}
 			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
 			if err != nil {
 				t.Fatalf("parse %s: %v", name, err)

@@ -109,25 +109,25 @@ func (u *InsertUnit) Rollback(ctx context.Context) {
 // KlineOps are the K-line operations that differ between engines: reads of bars, unfinished bars, aggregation,
 // pending-insert bookkeeping, writes and the visibility waits that follow them.
 type KlineOps interface {
-	KLineTimes(q *storage.Queries, sid int32, tf string, startMs, endMs int64) ([]int64, *errs.Error)
-	KLineTimeRange(q *storage.Queries, sid int32, tf string) (int64, int64, *errs.Error)
-	KlineNum(q *storage.Queries, sid int32, tf string, start, end int64) int
-	QueryKlinesRange(q *storage.Queries, sid int32, tf string, startMS, endMS int64) ([]*banexg.Kline, error)
-	QuerySeriesBatch(q *storage.Queries, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, tf string, fields []string,
+	KLineTimes(ctx context.Context, q *storage.Queries, sid int32, tf string, startMs, endMs int64) ([]int64, *errs.Error)
+	KLineTimeRange(ctx context.Context, q *storage.Queries, sid int32, tf string) (int64, int64, *errs.Error)
+	KlineNum(ctx context.Context, q *storage.Queries, sid int32, tf string, start, end int64) int
+	QueryKlinesRange(ctx context.Context, q *storage.Queries, sid int32, tf string, startMS, endMS int64) ([]*banexg.Kline, error)
+	QuerySeriesBatch(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, tf string, fields []string,
 		startMs, finishEndMS, tfMSecs int64, handle func(int32, []*orm.DataSeries)) *errs.Error
-	QuerySeriesRows(q *storage.Queries, exs *orm.Instrument, tf string, fields []string, startMs, finishEndMS int64,
+	QuerySeriesRows(ctx context.Context, q *storage.Queries, exs *orm.Instrument, tf string, fields []string, startMs, finishEndMS int64,
 		limit int, revRead, boundedReverse bool) ([]*orm.DataSeries, string, *errs.Error)
 
-	QueryUnfinish(q *storage.Queries, sid int32, tf string, barStartMS int64) (*banexg.Kline, int64, *int64, error)
-	SetUnfinish(q *storage.Queries, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error
-	PurgeKlineUn(q *storage.Queries) *errs.Error
+	QueryUnfinish(ctx context.Context, q *storage.Queries, sid int32, tf string, barStartMS int64) (*banexg.Kline, int64, *int64, error)
+	SetUnfinish(ctx context.Context, q *storage.Queries, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error
+	PurgeKlineUn(ctx context.Context, q *storage.Queries) *errs.Error
 	DelKLineUn(ctx context.Context, q *storage.Queries, sid int32, tf string) *errs.Error
 
 	// DelistMS is the delisting time of sid (TimescaleDB reads it from the catalog, QuestDB from exs).
-	DelistMS(q *storage.Queries, sid int32, exs *orm.Instrument) (int64, *errs.Error)
+	DelistMS(ctx context.Context, q *storage.Queries, sid int32, exs *orm.Instrument) (int64, *errs.Error)
 	// AggregateBars rebuilds the bars of one aggregation window from the stored source bars.
-	AggregateBars(q *storage.Queries, job *aggJob) *errs.Error
-	DelBarTableSids(q *storage.Queries, fam *orm.BarFamily, tf string, delSids map[int32]bool) *errs.Error
+	AggregateBars(ctx context.Context, q *storage.Queries, job *aggJob) *errs.Error
+	DelBarTableSids(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, delSids map[int32]bool) *errs.Error
 	// HoleDetectionCovered reports that the in-process coverage of unwritten rows already spans [startMS, endMS):
 	// an empty read of the bars is then a stale snapshot, and recording a hole from it would overwrite
 	// correct coverage.
@@ -135,7 +135,7 @@ type KlineOps interface {
 
 	// BeginInsert starts one insert unit (see InsertUnit).
 	BeginInsert(ctx context.Context, q *storage.Queries) (*InsertUnit, error)
-	InsertRows(q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error)
+	InsertRows(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error)
 	InsertRowsLocked(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error)
 	// WriteCounted reports whether a write that returned failed still counts its rows as written (QuestDB
 	// batches are asynchronous: the rows already sent stay).

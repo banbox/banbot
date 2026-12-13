@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banexg"
 )
 
@@ -16,7 +17,7 @@ func TestMapExSymbolsWithSymbolStateUsesOnlyGivenCatalog(t *testing.T) {
 
 	state := catalog.NewCatalogForVenue("state-map")
 	state.Cache(&orm.Instrument{ID: 2, Scope: "state-map", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"})
-	exchange := &orm.LocalReadExchange{
+	exchange := &ormtest.LocalReadExchange{
 		InfoX:  &banexg.ExgInfo{ID: "state-map", MarketType: "spot"},
 		Market: &banexg.Market{Symbol: "BTC/USDT", Type: "spot"},
 	}

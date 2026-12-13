@@ -148,59 +148,61 @@ func (questSeries) GapTimeframesSQL() string {
 WHERE coalesce(is_deleted, false) = false AND has_data = true`
 }
 
-func (questSeries) KLineTimes(q *storage.Queries, sid int32, tf string, startMs, endMs int64) ([]int64, *errs.Error) {
-	return On(q).getKLineTimesQuest(sid, tf, startMs, endMs)
+func (questSeries) KLineTimes(ctx context.Context, q *storage.Queries, sid int32, tf string, startMs, endMs int64) ([]int64, *errs.Error) {
+	return On(q).getKLineTimesQuest(ctx, sid, tf, startMs, endMs)
 }
 
-func (questSeries) KLineTimeRange(q *storage.Queries, sid int32, tf string) (int64, int64, *errs.Error) {
-	return On(q).getKLineTimeRangeQuest(sid, tf)
+func (questSeries) KLineTimeRange(ctx context.Context, q *storage.Queries, sid int32, tf string) (int64, int64, *errs.Error) {
+	return On(q).getKLineTimeRangeQuest(ctx, sid, tf)
 }
 
-func (questSeries) KlineNum(q *storage.Queries, sid int32, tf string, start, end int64) int {
-	return On(q).getKlineNumQuest(sid, tf, start, end)
+func (questSeries) KlineNum(ctx context.Context, q *storage.Queries, sid int32, tf string, start, end int64) int {
+	return On(q).getKlineNumQuest(ctx, sid, tf, start, end)
 }
 
-func (questSeries) QueryKlinesRange(q *storage.Queries, sid int32, tf string, startMS, endMS int64) ([]*banexg.Kline, error) {
-	return queryKlinesRangeQuest(q, sid, tf, startMS, endMS)
+func (questSeries) QueryKlinesRange(ctx context.Context, q *storage.Queries, sid int32, tf string, startMS, endMS int64) ([]*banexg.Kline, error) {
+	return queryKlinesRangeQuest(ctx, q, sid, tf, startMS, endMS)
 }
 
-func (questSeries) QuerySeriesBatch(q *storage.Queries, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, tf string, fields []string,
+func (questSeries) QuerySeriesBatch(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, exsMap map[int32]*orm.Instrument, tf string, fields []string,
 	startMs, finishEndMS, tfMSecs int64, handle func(int32, []*orm.DataSeries)) *errs.Error {
-	return On(q).querySeriesBatchQuest(fam, exsMap, tf, fields, startMs, finishEndMS, tfMSecs, handle)
+	return On(q).querySeriesBatchQuest(ctx, fam, exsMap, tf, fields, startMs, finishEndMS, tfMSecs, handle)
 }
 
-func (questSeries) QuerySeriesRows(q *storage.Queries, exs *orm.Instrument, tf string, fields []string, startMs, finishEndMS int64,
+func (questSeries) QuerySeriesRows(ctx context.Context, q *storage.Queries, exs *orm.Instrument, tf string, fields []string, startMs, finishEndMS int64,
 	limit int, revRead, boundedReverse bool) ([]*orm.DataSeries, string, *errs.Error) {
-	return On(q).querySeriesRowsQuest(exs, tf, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
+	return On(q).querySeriesRowsQuest(ctx, exs, tf, fields, startMs, finishEndMS, limit, revRead, boundedReverse)
 }
 
-func (questSeries) QueryUnfinish(q *storage.Queries, sid int32, tf string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
-	return On(q).queryUnfinishQuest(sid, tf, barStartMS)
+func (questSeries) QueryUnfinish(ctx context.Context, q *storage.Queries, sid int32, tf string, barStartMS int64) (*banexg.Kline, int64, *int64, error) {
+	return On(q).queryUnfinishQuest(ctx, sid, tf, barStartMS)
 }
 
-func (questSeries) SetUnfinish(q *storage.Queries, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
-	return On(q).setUnfinishQuest(sid, tf, endMS, bar, options)
+func (questSeries) SetUnfinish(ctx context.Context, q *storage.Queries, sid int32, tf string, endMS int64, bar *banexg.Kline, options storage.KlineRuntimeOptions) *errs.Error {
+	return On(q).setUnfinishQuest(ctx, sid, tf, endMS, bar, options)
 }
 
-func (questSeries) PurgeKlineUn(q *storage.Queries) *errs.Error { return On(q).purgeKlineUnQuest() }
+func (questSeries) PurgeKlineUn(ctx context.Context, q *storage.Queries) *errs.Error {
+	return On(q).purgeKlineUnQuest(ctx)
+}
 
 func (questSeries) DelKLineUn(ctx context.Context, q *storage.Queries, sid int32, tf string) *errs.Error {
 	return On(q).delKLineUnQuest(ctx, sid, tf)
 }
 
-func (questSeries) DelistMS(_ *storage.Queries, _ int32, exs *orm.Instrument) (int64, *errs.Error) {
+func (questSeries) DelistMS(ctx context.Context, _ *storage.Queries, _ int32, exs *orm.Instrument) (int64, *errs.Error) {
 	if exs != nil {
 		return exs.DelistMs, nil
 	}
 	return 0, nil
 }
 
-func (questSeries) AggregateBars(q *storage.Queries, job *aggJob) *errs.Error {
-	return On(q).refreshAggQuest(job)
+func (questSeries) AggregateBars(ctx context.Context, q *storage.Queries, job *aggJob) *errs.Error {
+	return On(q).refreshAggQuest(ctx, job)
 }
 
-func (questSeries) DelBarTableSids(q *storage.Queries, fam *orm.BarFamily, tf string, delSids map[int32]bool) *errs.Error {
-	return On(q).delBarTableSidsQuest(fam, tf, delSids)
+func (questSeries) DelBarTableSids(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, delSids map[int32]bool) *errs.Error {
+	return On(q).delBarTableSidsQuest(ctx, fam, tf, delSids)
 }
 
 func (questSeries) HoleDetectionCovered(q *storage.Queries, exs *orm.Instrument, tf string, startMS, endMS int64) bool {
@@ -215,8 +217,8 @@ func (questSeries) BeginInsert(_ context.Context, q *storage.Queries) (*InsertUn
 	return &InsertUnit{Write: q}, nil
 }
 
-func (questSeries) InsertRows(q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error) {
-	return On(q).insertOHLCVRowsLeased(fam, tf, rows)
+func (questSeries) InsertRows(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error) {
+	return On(q).insertOHLCVRowsLeased(ctx, fam, tf, rows)
 }
 
 func (questSeries) InsertRowsLocked(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, rows []*orm.DataSeries) (int64, *errs.Error) {

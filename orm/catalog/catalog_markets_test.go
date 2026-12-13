@@ -10,6 +10,7 @@ import (
 
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/orm/ormtest"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -31,7 +32,7 @@ type twoMarketFixture struct {
 	catalog            *Catalog
 	markets            *exgmarket.Markets
 	crypto, stocks     *exgmarket.MarketCtx
-	binance, feed, brk *orm.MarketVenue
+	binance, feed, brk *ormtest.MarketVenue
 	reports            []*MarketSyncReport
 }
 
@@ -40,13 +41,13 @@ type twoMarketFixture struct {
 func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 	t.Helper()
 	f := &twoMarketFixture{
-		binance: orm.NewMarketVenue("binance", banexg.MarketLinear,
-			orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), orm.CryptoPerpMarket("ETH/USDT:USDT", "ETH", "USDT"),
-			orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT")),
+		binance: ormtest.NewMarketVenue("binance", banexg.MarketLinear,
+			ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), ormtest.CryptoPerpMarket("ETH/USDT:USDT", "ETH", "USDT"),
+			ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT")),
 		// the vendor quotes a finer tick and knows the listing exchange's local time zone
-		feed: orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.0001, "America/New_York"), orm.StockAt("NVDA", "XNAS", 0.0001, "America/New_York")),
+		feed: ormtest.NewMarketVenue("feed", "", ormtest.StockAt("AAPL", "XNAS", 0.0001, "America/New_York"), ormtest.StockAt("NVDA", "XNAS", 0.0001, "America/New_York")),
 		// the broker has the tradable tick, reports times in UTC and lists one share the vendor lacks
-		brk: orm.NewMarketVenue("brk", "", orm.StockAt("AAPL", "XNAS", 0.01, ""), orm.StockAt("MSFT", "XNAS", 0.01, "")),
+		brk: ormtest.NewMarketVenue("brk", "", ormtest.StockAt("AAPL", "XNAS", 0.01, ""), ormtest.StockAt("MSFT", "XNAS", 0.01, "")),
 	}
 	f.markets = &exgmarket.Markets{}
 	f.crypto = f.markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"},
@@ -194,10 +195,10 @@ func TestCatalogMarketMembership(t *testing.T) {
 		t.Fatal("an instrument outside every market must not be given a market when the runtime has several")
 	}
 
-	if got := orm.SymbolsOf(c.ListMarket(f.crypto)); !slices.Equal(got, []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}) {
+	if got := ormtest.SymbolsOf(c.ListMarket(f.crypto)); !slices.Equal(got, []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}) {
 		t.Fatalf("crypto lists %v", got)
 	}
-	if got := orm.SymbolsOf(c.ListMarket(f.stocks)); !slices.Equal(got, []string{"AAPL", "MSFT", "NVDA"}) {
+	if got := ormtest.SymbolsOf(c.ListMarket(f.stocks)); !slices.Equal(got, []string{"AAPL", "MSFT", "NVDA"}) {
 		t.Fatalf("us_stock lists %v", got)
 	}
 	if got := slices.Sorted(maps.Keys(c.MarketSymbols(f.stocks))); !slices.Equal(got, []string{"AAPL", "MSFT", "NVDA"}) {
@@ -278,7 +279,7 @@ func TestCatalogInstrumentExchanges(t *testing.T) {
 	}
 
 	// a market without a broker: data works, trading is a typed error naming the market
-	vendor := orm.NewMarketVenue("tushare", "", orm.StockAt("600000", "XSHG", 0.01, "Asia/Shanghai"))
+	vendor := ormtest.NewMarketVenue("tushare", "", ormtest.StockAt("600000", "XSHG", 0.01, "Asia/Shanghai"))
 	markets := &exgmarket.Markets{}
 	research := markets.AddMarket(&exgmarket.MarketCtx{Label: "cn_stock"}, vendor, nil)
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear}, f.binance, f.binance)
@@ -304,10 +305,10 @@ func TestCatalogInstrumentExchanges(t *testing.T) {
 }
 
 func TestCatalogMarketSymbol(t *testing.T) {
-	venue := orm.NewMarketVenue("binance", banexg.MarketSpot,
-		orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), orm.CryptoSpotMarket("BTC/USDC", "BTC", "USDC"),
-		orm.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"), orm.CryptoSpotMarket("ETH/BTC", "ETH", "BTC"),
-		orm.CryptoSpotMarket("SOL/USDC", "SOL", "USDC"), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+	venue := ormtest.NewMarketVenue("binance", banexg.MarketSpot,
+		ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), ormtest.CryptoSpotMarket("BTC/USDC", "BTC", "USDC"),
+		ormtest.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"), ormtest.CryptoSpotMarket("ETH/BTC", "ETH", "BTC"),
+		ormtest.CryptoSpotMarket("SOL/USDC", "SOL", "USDC"), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 	markets := &exgmarket.Markets{}
 	usdt := markets.AddMarket(&exgmarket.MarketCtx{Label: "usdt", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, venue, venue)
 	multi := markets.AddMarket(&exgmarket.MarketCtx{Label: "multi", Type: banexg.MarketSpot, Quotes: []string{"USDC", "USDT"}}, venue, venue)
@@ -378,10 +379,10 @@ func TestCatalogMarketSymbol(t *testing.T) {
 }
 
 func TestCatalogFindMarket(t *testing.T) {
-	spotVenue := orm.NewMarketVenue("binance", banexg.MarketSpot,
-		orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), orm.CryptoSpotMarket("BTC/USDC", "BTC", "USDC"), orm.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"))
-	perpVenue := orm.NewMarketVenue("binance", banexg.MarketLinear,
-		orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), orm.CryptoPerpMarket("SOL/USDT:USDT", "SOL", "USDT"))
+	spotVenue := ormtest.NewMarketVenue("binance", banexg.MarketSpot,
+		ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), ormtest.CryptoSpotMarket("BTC/USDC", "BTC", "USDC"), ormtest.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"))
+	perpVenue := ormtest.NewMarketVenue("binance", banexg.MarketLinear,
+		ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), ormtest.CryptoPerpMarket("SOL/USDT:USDT", "SOL", "USDT"))
 	markets := &exgmarket.Markets{}
 	perp := markets.AddMarket(&exgmarket.MarketCtx{Label: "perp", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, perpVenue, perpVenue)
 	spot := markets.AddMarket(&exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Quotes: []string{"USDT"}}, spotVenue, spotVenue)
@@ -451,11 +452,11 @@ func TestCatalogFindMarket(t *testing.T) {
 }
 
 func TestCatalogResolveConfigSymbols(t *testing.T) {
-	spotVenue := orm.NewMarketVenue("binance", banexg.MarketSpot,
-		orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), orm.CryptoSpotMarket("BTC/USDC", "BTC", "USDC"), orm.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"))
-	perpVenue := orm.NewMarketVenue("binance", banexg.MarketLinear,
-		orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), orm.CryptoPerpMarket("ETH/USDT:USDT", "ETH", "USDT"),
-		orm.CryptoPerpMarket("SOL/USDT:USDT", "SOL", "USDT"))
+	spotVenue := ormtest.NewMarketVenue("binance", banexg.MarketSpot,
+		ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"), ormtest.CryptoSpotMarket("BTC/USDC", "BTC", "USDC"), ormtest.CryptoSpotMarket("ETH/USDT", "ETH", "USDT"))
+	perpVenue := ormtest.NewMarketVenue("binance", banexg.MarketLinear,
+		ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), ormtest.CryptoPerpMarket("ETH/USDT:USDT", "ETH", "USDT"),
+		ormtest.CryptoPerpMarket("SOL/USDT:USDT", "SOL", "USDT"))
 	markets := &exgmarket.Markets{}
 	// the perp market leaves the quote to the configuration's base currency
 	markets.AddMarket(&exgmarket.MarketCtx{Label: "perp", Type: banexg.MarketLinear}, perpVenue, perpVenue)
@@ -537,7 +538,7 @@ func TestCatalogResolveConfigSymbols(t *testing.T) {
 }
 
 func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
-	venue := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.01, "America/New_York"))
+	venue := ormtest.NewMarketVenue("feed", "", ormtest.StockAt("AAPL", "XNAS", 0.01, "America/New_York"))
 	c := NewCatalogWithAllocator(nil)
 	free := &exgmarket.Markets{}
 	free.AddMarket(&exgmarket.MarketCtx{Label: "shares"}, venue, nil)
@@ -592,10 +593,10 @@ func TestCatalogRuleProfileComesFromTheMarket(t *testing.T) {
 // state. A back-test, a data run or an offline session loads what the master knows and never replaces a stored
 // fact, whatever the venue table says; it only stores the instruments the master does not know yet.
 func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
 		liveCatalog, db := newMemCatalog(t, quest, "")
-		liveFeed := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.0001, "America/New_York"), orm.StockAt("NVDA", "XNAS", 0.0001, "America/New_York"))
-		liveBroker := orm.NewMarketVenue("brk", "", orm.StockAt("AAPL", "XNAS", 0.01, ""))
+		liveFeed := ormtest.NewMarketVenue("feed", "", ormtest.StockAt("AAPL", "XNAS", 0.0001, "America/New_York"), ormtest.StockAt("NVDA", "XNAS", 0.0001, "America/New_York"))
+		liveBroker := ormtest.NewMarketVenue("brk", "", ormtest.StockAt("AAPL", "XNAS", 0.01, ""))
 		liveMarkets := &exgmarket.Markets{}
 		liveMarkets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, liveFeed, liveBroker)
 		liveCatalog.BindMarkets(liveMarkets)
@@ -615,9 +616,9 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 		if aapl == nil || aapl.Tick != 0.01 || aapl.TZ != "America/New_York" {
 			t.Fatalf("stored AAPL = %+v, want the broker's tick and the data venue's calendar", aapl)
 		}
-		if len(db.live()) != 2 || len(db.liveAliases()) != 3 || len(db.Versions(aapl.ID)) != 2 {
+		if len(db.Live()) != 2 || len(db.LiveAliases()) != 3 || len(db.Versions(aapl.ID)) != 2 {
 			t.Fatalf("master after the live sync: %d instruments, %d aliases, %d AAPL versions",
-				len(db.live()), len(db.liveAliases()), len(db.Versions(aapl.ID)))
+				len(db.Live()), len(db.LiveAliases()), len(db.Versions(aapl.ID)))
 		}
 		nvda := liveCatalog.Get("XNAS", "NVDA")
 
@@ -629,8 +630,8 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 			"offline":  core.NewStateWith(core.WithMode(core.ModeLive), core.WithNetDisable(true)),
 		} {
 			t.Run(name, func(t *testing.T) {
-				feed := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.5, "UTC"), orm.StockAt("TSLA", "XNAS", 0.5, "UTC"))
-				brk := orm.NewMarketVenue("brk", "", orm.StockAt("AAPL", "XNAS", 0.25, ""), orm.StockAt("MSFT", "XNAS", 0.25, ""))
+				feed := ormtest.NewMarketVenue("feed", "", ormtest.StockAt("AAPL", "XNAS", 0.5, "UTC"), ormtest.StockAt("TSLA", "XNAS", 0.5, "UTC"))
+				brk := ormtest.NewMarketVenue("brk", "", ormtest.StockAt("AAPL", "XNAS", 0.25, ""), ormtest.StockAt("MSFT", "XNAS", 0.25, ""))
 				markets := &exgmarket.Markets{}
 				market := markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock", Assets: []string{banexg.AssetStock}}, feed, brk)
 				catalog := newMemCatalogOn(t, db, "")
@@ -664,8 +665,8 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 				if tsla == nil || tsla.Tick != 0.5 || msft == nil || msft.Tick != 0.25 || catalog.SymbolCount() != 4 {
 					t.Fatalf("%s run did not register the unknown instruments: %+v %+v (%d cached)", name, tsla, msft, catalog.SymbolCount())
 				}
-				if len(db.live()) != 4 || len(db.Versions(tsla.ID)) != 1 || len(db.Versions(msft.ID)) != 1 {
-					t.Fatalf("%s run: master holds %d instruments", name, len(db.live()))
+				if len(db.Live()) != 4 || len(db.Versions(tsla.ID)) != 1 || len(db.Versions(msft.ID)) != 1 {
+					t.Fatalf("%s run: master holds %d instruments", name, len(db.Live()))
 				}
 			})
 		}
@@ -673,7 +674,7 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 
 		// a session that is itself offline does not write either, even in a live core
 		t.Run("offline session", func(t *testing.T) {
-			feed := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.5, "UTC"), orm.StockAt("TSLA", "XNAS", 0.5, "UTC"))
+			feed := ormtest.NewMarketVenue("feed", "", ormtest.StockAt("AAPL", "XNAS", 0.5, "UTC"), ormtest.StockAt("TSLA", "XNAS", 0.5, "UTC"))
 			feed.Offline = true
 			markets := &exgmarket.Markets{}
 			markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock"}, feed, nil)
@@ -693,8 +694,8 @@ func TestSyncMarketsPersistsOnlyForLiveRuns(t *testing.T) {
 
 		// a live run does write the change
 		t.Run("live", func(t *testing.T) {
-			feed := orm.NewMarketVenue("feed", "", orm.StockAt("AAPL", "XNAS", 0.0001, "America/New_York"), orm.StockAt("NVDA", "XNAS", 0.0001, "America/New_York"),
-				orm.StockAt("AMZN", "XNAS", 0.0001, "America/New_York"))
+			feed := ormtest.NewMarketVenue("feed", "", ormtest.StockAt("AAPL", "XNAS", 0.0001, "America/New_York"), ormtest.StockAt("NVDA", "XNAS", 0.0001, "America/New_York"),
+				ormtest.StockAt("AMZN", "XNAS", 0.0001, "America/New_York"))
 			markets := &exgmarket.Markets{}
 			markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock"}, feed, nil)
 			catalog := newMemCatalogOn(t, db, "")

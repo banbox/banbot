@@ -247,14 +247,14 @@ func (s *Storage) markTableForCompact(table string, rows int) {
 
 // StartCompactWorker starts the background compaction of the append-only QuestDB metadata tables. It is a no-op
 // on other backends; Close stops it.
-func (s *Storage) StartCompactWorker() {
+func (s *Storage) StartCompactWorker(ctx context.Context) {
 	if !s.QuestDB || s.pool == nil {
 		return
 	}
-	s.startCompactWorker(s.pool)
+	s.startCompactWorker(ctx, s.pool)
 }
 
-func (s *Storage) startCompactWorker(db compactDB) {
+func (s *Storage) startCompactWorker(ctx context.Context, db compactDB) {
 	s.StopCompactWorker()
 
 	now := time.Now()
@@ -268,7 +268,7 @@ func (s *Storage) startCompactWorker(db compactDB) {
 	}
 	s.cpt.mu.Unlock()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	s.workers.mu.Lock()
 	s.workers.cancel, s.workers.done = cancel, done

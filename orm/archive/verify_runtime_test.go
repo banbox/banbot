@@ -1,11 +1,12 @@
 package archive
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
-	"github.com/banbox/banbot/orm/storage"
+	"github.com/banbox/banbot/orm/storage/storagetest"
 )
 
 func TestParseVerifyArgsUsesProvidedSymbolState(t *testing.T) {
@@ -23,10 +24,10 @@ func TestParseVerifyArgsUsesProvidedSymbolState(t *testing.T) {
 }
 
 func TestVerifyDataRangesRequiresExplicitDependencies(t *testing.T) {
-	if _, err := VerifyDataRangesWithQueries(nil, catalog.NewCatalog(), &VerifyArgs{}); err == nil {
+	if _, err := VerifyDataRangesWithQueries(context.Background(), nil, catalog.NewCatalog(), &VerifyArgs{}); err == nil {
 		t.Fatal("nil queries were accepted")
 	}
-	if _, err := VerifyDataRangesWithQueries(storage.TestQueries(t, nil, false), nil, &VerifyArgs{}); err == nil {
+	if _, err := VerifyDataRangesWithQueries(context.Background(), storagetest.TestQueries(t, nil, false), nil, &VerifyArgs{}); err == nil {
 		t.Fatal("nil symbol state was accepted")
 	}
 }

@@ -62,22 +62,6 @@ func TestAsKlineRequiresOHLCV(t *testing.T) {
 	}
 }
 
-func BenchmarkOHLCVThenBar(b *testing.B) {
-	exs, rows := BenchmarkSeriesRows(256)
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		bars := make([]*banexg.Kline, 0, len(rows))
-		for _, row := range rows {
-			view, err := row.OHLCV(exs)
-			if err != nil {
-				b.Fatal(err)
-			}
-			bars = append(bars, view.Bar())
-		}
-		BenchmarkProjectedKlines = bars
-	}
-}
-
 func TestResampleSeriesRecordsUsesAggRules(t *testing.T) {
 	if !RegisterAggRule("test_span", func(rows []*DataRecord, field SeriesField) (any, error) {
 		first, err := aggFirst(rows, field)

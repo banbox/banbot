@@ -1,17 +1,19 @@
 package catalog
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banexg"
 )
 
 func TestSymbolCurrencies(t *testing.T) {
-	venue := orm.NewMarketVenue("binance", banexg.MarketLinear)
+	venue := ormtest.NewMarketVenue("binance", banexg.MarketLinear)
 	for _, tc := range []struct {
 		symbol, kind        string
 		inverse             bool
@@ -24,7 +26,7 @@ func TestSymbolCurrencies(t *testing.T) {
 		{"SRM/USDT", orm.KindPerp, false, "SRM", "USDT", "USDT"},
 		{"SRM/USD", orm.KindFuture, true, "SRM", "USD", "SRM"},
 	} {
-		row := orm.LegacyRow(1, tc.symbol, tc.kind, 0, 500)
+		row := ormtest.LegacyRow(1, tc.symbol, tc.kind, 0, 500)
 		row.Inverse = tc.inverse
 		got := symbolCurrencies(venue, row)
 		if got == nil || got.Base != tc.base || got.Quote != tc.quote || got.Settle != tc.settle {
@@ -35,7 +37,7 @@ func TestSymbolCurrencies(t *testing.T) {
 		}
 	}
 	// a code without a currency pair names nothing
-	if got := symbolCurrencies(venue, orm.LegacyRow(1, "AAPL", orm.KindSpot, 0, 0)); got != nil {
+	if got := symbolCurrencies(venue, ormtest.LegacyRow(1, "AAPL", orm.KindSpot, 0, 0)); got != nil {
 		t.Fatalf("AAPL = %+v", got)
 	}
 }
@@ -43,16 +45,16 @@ func TestSymbolCurrencies(t *testing.T) {
 // A new database: a back-test or a data run stores the instruments of the market from the venue table it
 // loaded, so the configured names resolve; the next run needs neither the network nor the table.
 func TestSyncMarketsRegistersUnknownInstrumentsOnANewDatabase(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
-		db := NewMemInstrumentDB(quest)
-		for name, state := range map[string]*core.State{"backtest": orm.BacktestCore(), "data": core.NewStateWith(core.WithMode(core.ModeData))} {
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
+		db := ormtest.NewMemInstrumentDB(quest)
+		for name, state := range map[string]*core.State{"backtest": ormtest.BacktestCore(), "data": core.NewStateWith(core.WithMode(core.ModeData))} {
 			t.Run(name, func(t *testing.T) {
 				db := db
 				if name == "data" {
-					db = NewMemInstrumentDB(quest)
+					db = ormtest.NewMemInstrumentDB(quest)
 				}
-				run, err := SyncPerpRun(t, db, state, orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"),
-					orm.CryptoPerpMarket("ETH/USDT:USDT", "ETH", "USDT"), orm.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"))
+				run, err := SyncPerpRun(t, db, state, ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"),
+					ormtest.CryptoPerpMarket("ETH/USDT:USDT", "ETH", "USDT"), ormtest.CryptoSpotMarket("BTC/USDT", "BTC", "USDT"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -69,14 +71,14 @@ func TestSyncMarketsRegistersUnknownInstrumentsOnANewDatabase(t *testing.T) {
 					t.Fatalf("stored BTC = %+v, want the venue's facts", btc)
 				}
 				// only the market's instruments are stored
-				if len(db.live()) != 2 || len(db.liveAliases()) != 2 {
-					t.Fatalf("master: %d instruments, %d aliases", len(db.live()), len(db.liveAliases()))
+				if len(db.Live()) != 2 || len(db.LiveAliases()) != 2 {
+					t.Fatalf("master: %d instruments, %d aliases", len(db.Live()), len(db.LiveAliases()))
 				}
 			})
 		}
 		// offline, without a venue table: the stored instruments carry everything the run needs
 		writes := db.InsWrites
-		run, err := SyncPerpRun(t, db, orm.OfflineCore())
+		run, err := SyncPerpRun(t, db, ormtest.OfflineCore())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,25 +99,25 @@ func TestSyncMarketsRegistersUnknownInstrumentsOnANewDatabase(t *testing.T) {
 // accepts them. Any run completes them: from the venue table when the venue still lists the instrument, from
 // the symbol when it was delisted. Sids, list and delist times and aggregation rules stay.
 func TestSyncMarketsCompletesCarriedOverInstruments(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
-		db := NewMemInstrumentDB(quest)
-		btc := orm.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 1500000000000, 0)
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
+		db := ormtest.NewMemInstrumentDB(quest)
+		btc := ormtest.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 1500000000000, 0)
 		btc.AggRules = `{"volume":"sum"}`
-		luna := orm.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 1600000000000, 1652400000000)
-		spot := orm.LegacyRow(9, "ETH/BTC", orm.KindSpot, 1400000000000, 0)
-		SeedLegacyMaster(db, btc, luna, spot)
-		table := []*banexg.Market{orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), orm.CryptoSpotMarket("ETH/BTC", "ETH", "BTC")}
+		luna := ormtest.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 1600000000000, 1652400000000)
+		spot := ormtest.LegacyRow(9, "ETH/BTC", orm.KindSpot, 1400000000000, 0)
+		ormtest.SeedLegacyMaster(db, btc, luna, spot)
+		table := []*banexg.Market{ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"), ormtest.CryptoSpotMarket("ETH/BTC", "ETH", "BTC")}
 
 		// before the fix this is where a back-test stopped: the stored rows do not belong to the market
 		probe := newMemCatalogOn(t, db, "")
-		if err := probe.loadScopes("binance"); err != nil {
+		if err := probe.loadScopes(context.Background(), "binance"); err != nil {
 			t.Fatal(err)
 		}
 		if got := probe.BySID(3); got == nil || !got.Factless() || got.Quote != "" {
 			t.Fatalf("seeded row = %+v", got)
 		}
 
-		run, err := SyncPerpRun(t, db, orm.BacktestCore(), table...)
+		run, err := SyncPerpRun(t, db, ormtest.BacktestCore(), table...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,13 +148,13 @@ func TestSyncMarketsCompletesCarriedOverInstruments(t *testing.T) {
 		if got := run.Catalog.BySID(9); got == nil || got.Quote != "" || len(db.Versions(9)) != 1 {
 			t.Fatalf("spot row = %+v (%d versions)", got, len(db.Versions(9)))
 		}
-		if len(db.Versions(3)) != 2 || len(db.Versions(8)) != 2 || len(db.live()) != 3 {
-			t.Fatalf("versions: BTC %d, LUNA %d, live %d", len(db.Versions(3)), len(db.Versions(8)), len(db.live()))
+		if len(db.Versions(3)) != 2 || len(db.Versions(8)) != 2 || len(db.Live()) != 3 {
+			t.Fatalf("versions: BTC %d, LUNA %d, live %d", len(db.Versions(3)), len(db.Versions(8)), len(db.Live()))
 		}
 
 		// a second run finds complete rows and writes nothing, online or offline
 		writes, aliasWrites := db.InsWrites, db.AliasWrites
-		for name, state := range map[string]*core.State{"online": orm.BacktestCore(), "offline": orm.OfflineCore()} {
+		for name, state := range map[string]*core.State{"online": ormtest.BacktestCore(), "offline": ormtest.OfflineCore()} {
 			var again *perpRun
 			if name == "offline" {
 				again, err = SyncPerpRun(t, db, state)
@@ -171,7 +173,7 @@ func TestSyncMarketsCompletesCarriedOverInstruments(t *testing.T) {
 		}
 
 		// a table that lists the delisted instrument again (a market snapshot) gives it the venue's facts
-		relisted, err := SyncPerpRun(t, db, orm.BacktestCore(), append(table, orm.CryptoPerpMarket("LUNA/USDT:USDT", "LUNA", "USDT"))...)
+		relisted, err := SyncPerpRun(t, db, ormtest.BacktestCore(), append(table, ormtest.CryptoPerpMarket("LUNA/USDT:USDT", "LUNA", "USDT"))...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,10 +186,10 @@ func TestSyncMarketsCompletesCarriedOverInstruments(t *testing.T) {
 // Offline on a migrated database, before any online run: the currencies come from the symbols, which is enough
 // for the stored rows to belong to their market; the first online run then adds the venue's facts.
 func TestSyncMarketsCompletesCarriedOverInstrumentsOffline(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
-		db := NewMemInstrumentDB(quest)
-		SeedLegacyMaster(db, orm.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 1500000000000, 0))
-		run, err := SyncPerpRun(t, db, orm.OfflineCore())
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
+		db := ormtest.NewMemInstrumentDB(quest)
+		ormtest.SeedLegacyMaster(db, ormtest.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 1500000000000, 0))
+		run, err := SyncPerpRun(t, db, ormtest.OfflineCore())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -195,7 +197,7 @@ func TestSyncMarketsCompletesCarriedOverInstrumentsOffline(t *testing.T) {
 		if resErr != nil || len(items) != 1 || items[0].ID != 3 || items[0].Settle != "USDT" || items[0].Tick != 0 {
 			t.Fatalf("offline ResolveNames = %v, %v", items, resErr)
 		}
-		online, err := SyncPerpRun(t, db, orm.BacktestCore(), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+		online, err := SyncPerpRun(t, db, ormtest.BacktestCore(), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,13 +209,13 @@ func TestSyncMarketsCompletesCarriedOverInstrumentsOffline(t *testing.T) {
 
 // QuestDB polling path: the completed versions become visible after a few reads and the run goes on.
 func TestCompleteInstrumentsQuestWaitsUntilVersionsAreVisible(t *testing.T) {
-	db := NewMemInstrumentDB(true)
-	SeedLegacyMaster(db, orm.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 0, 0), orm.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 0, 77))
+	db := ormtest.NewMemInstrumentDB(true)
+	ormtest.SeedLegacyMaster(db, ormtest.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 0, 0), ormtest.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 0, 77))
 	fastQuestWaitsOn(db, 5*time.Second)
 	polls := 0
 	countQuestPollsOn(db, &polls)
 	db.Lag = 4
-	run, err := SyncPerpRun(t, db, orm.BacktestCore(), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+	run, err := SyncPerpRun(t, db, ormtest.BacktestCore(), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 	if err != nil {
 		t.Fatalf("sync with a lagging WAL: %v", err)
 	}
@@ -232,11 +234,11 @@ func TestCompleteInstrumentsQuestWaitsUntilVersionsAreVisible(t *testing.T) {
 // compensating or destructive statement runs, the catalog keeps serving what was written, and the run after the
 // WAL caught up writes nothing.
 func TestCompleteInstrumentsQuestVisibilityTimeoutKeepsWrittenVersions(t *testing.T) {
-	db := NewMemInstrumentDB(true)
-	SeedLegacyMaster(db, orm.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 0, 0), orm.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 0, 77))
+	db := ormtest.NewMemInstrumentDB(true)
+	ormtest.SeedLegacyMaster(db, ormtest.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 0, 0), ormtest.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 0, 77))
 	fastQuestWaitsOn(db, 30*time.Millisecond)
 	db.Lag = -1
-	run, err := SyncPerpRun(t, db, orm.BacktestCore(), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+	run, err := SyncPerpRun(t, db, ormtest.BacktestCore(), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 	if err == nil || !strings.Contains(err.Error(), "questdb row version not visible before timeout: table=instrument_q") {
 		t.Fatalf("sync with invisible versions = %v, want the visibility timeout", err)
 	}
@@ -258,9 +260,9 @@ func TestCompleteInstrumentsQuestVisibilityTimeoutKeepsWrittenVersions(t *testin
 	}
 
 	// the WAL catches up: the next run reads complete rows and writes nothing
-	db.showPending()
+	db.ShowPending()
 	db.Lag = 0
-	again, err := SyncPerpRun(t, db, orm.BacktestCore(), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+	again, err := SyncPerpRun(t, db, ormtest.BacktestCore(), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,10 +276,10 @@ func TestCompleteInstrumentsQuestVisibilityTimeoutKeepsWrittenVersions(t *testin
 
 // A live run completes what SyncVenue does not reach: carried-over rows the venue no longer lists.
 func TestLiveSyncCompletesDelistedCarriedOverInstruments(t *testing.T) {
-	orm.EachBackend(t, func(t *testing.T, quest bool) {
-		db := NewMemInstrumentDB(quest)
-		SeedLegacyMaster(db, orm.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 100, 0), orm.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 100, 77))
-		run, err := SyncPerpRun(t, db, core.NewStateWith(core.WithMode(core.ModeLive), core.WithMode(core.ModeLive)), orm.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
+	ormtest.EachBackend(t, func(t *testing.T, quest bool) {
+		db := ormtest.NewMemInstrumentDB(quest)
+		ormtest.SeedLegacyMaster(db, ormtest.LegacyRow(3, "BTC/USDT:USDT", orm.KindPerp, 100, 0), ormtest.LegacyRow(8, "LUNA/USDT:USDT", orm.KindPerp, 100, 77))
+		run, err := SyncPerpRun(t, db, core.NewStateWith(core.WithMode(core.ModeLive), core.WithMode(core.ModeLive)), ormtest.CryptoPerpMarket("BTC/USDT:USDT", "BTC", "USDT"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -36,7 +36,7 @@ func (d *FilterContext) querySeries(exs *orm.Instrument, timeframe string, start
 	defer conn.Release()
 	sess = catalog.On(sess).WithSeriesCatalog(d.Symbols).WithExchange(d.Exchange).WithKlineRuntimeOptions(
 		ormStorage.NewKlineRuntimeOptions(d.Core, d.ConfigView(), runtimeFilterNow(d, endMS), d.Storage))
-	return series.On(sess).GetSeries(exs, timeframe, startMS, endMS, limit, false)
+	return series.On(sess).GetSeries(d.context(), exs, timeframe, startMS, endMS, limit, false)
 }
 
 // loadBars hands the last num bars of timeframe tf before endMS of every symbol to handle: FilterContext.LoadBars

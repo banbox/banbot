@@ -70,6 +70,35 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 	if options.NetDisable {
 		return nil
 	}
+	plan, ok := planKlineFetch(exchange, marketType, timeFrame, startMS, endMS, useArchive, options.Now(), cal)
+	if !ok {
+		return nil
+	}
+	if plan.archiveEnd > plan.curSince {
+		var err *errs.Error
+		if plan.curSince, ok, err = fetchArchiveBars(ctx, exchange, pair, timeFrame, plan, out); err != nil || !ok {
+			return err
+		}
+	}
+	return fetchBarBatches(ctx, exchange, pair, marketType, timeFrame, plan, out, cal)
+}
+
+// klineFetchPlan is the request grid of a venue download: the aligned window [startMS, endMS), the request size,
+// where the next request starts (curSince) and how far the archive may serve (archiveEnd, 0: not at all).
+type klineFetchPlan struct {
+	startMS, endMS int64
+	tfMSecs        int64
+	batchSize      int64
+	curSince       int64
+	archiveEnd     int64
+	sessionDaily   bool
+	crossMarket    bool
+}
+
+// planKlineFetch derives the request grid of a download of [startMS, endMS) at runtime clock nowMS; ok=false when
+// the window holds no closed bar. A reversed window is swapped. Pure (the exchange is only asked for its market type).
+func planKlineFetch(exchange banexg.BanExchange, marketType, timeFrame string, startMS, endMS int64, useArchive bool, nowMS int64,
+	cal *calendar.Calendar) (plan klineFetchPlan, ok bool) {
 	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	if startMS < 1000000000000 {
 		panic(fmt.Sprintf("startMS should be milli seconds, cur: %v", startMS))
@@ -78,47 +107,63 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 		startMS, endMS = endMS, startMS
 	}
 	// 交易所返回的最后一个可能是未完成bar，需要过滤掉
-	endMS = cal.Bind(tfMSecs).Align(min(endMS, options.Now()))
+	endMS = cal.Bind(tfMSecs).Align(min(endMS, nowMS))
 	// The request size is counted on the fixed-length grid: an upper bound for a session calendar.
 	fetchNum := int((endMS - startMS) / tfMSecs)
 	if fetchNum <= 0 {
-		return nil
+		return plan, false
 	}
-	sessionDaily := !cal.Full() && tfMSecs >= 86_400_000
-	batchSize := int64(min(core.KBatchSize, fetchNum+5))
-	if batchSize <= 0 {
-		batchSize = 1
+	plan = klineFetchPlan{startMS: startMS, endMS: endMS, tfMSecs: tfMSecs, sessionDaily: !cal.Full() && tfMSecs >= 86_400_000}
+	plan.batchSize = int64(min(core.KBatchSize, fetchNum+5))
+	if plan.batchSize <= 0 {
+		plan.batchSize = 1
 	}
-	crossMarketFetch := false
 	if marketType != "" && exchange != nil {
 		if info := exchange.Info(); info != nil && info.MarketType != "" && info.MarketType != marketType {
-			crossMarketFetch = true
+			plan.crossMarket = true
 		}
 	}
-	curSince := startMS
-	if sessionDaily {
+	plan.curSince = startMS
+	if plan.sessionDaily {
 		// A vendor's date key can be up to a day later than the label (UTC midnight of the date east of
 		// Greenwich): ask one day earlier, the label filter below drops what is outside the range.
-		curSince = startMS - 86_400_000
+		plan.curSince = startMS - 86_400_000
 	}
-	archiveEnd := calendar.FullDay.Bind(tfMSecs).Align(options.Now() - int64(48*time.Hour/time.Millisecond))
-	archiveEnd = min(archiveEnd, endMS)
-	if useArchive && !crossMarketFetch && archiveEnd > curSince {
-		if archive, ok := exchange.(banexg.OHLCVArchiveFetcher); ok {
-			data, available, err := archive.FetchOHLCVArchive(ctx, pair, timeFrame, curSince, archiveEnd)
-			if err != nil {
-				return contextualKlineOperationError("fetch archive", pair, timeFrame, curSince, archiveEnd, 0, err)
-			}
-			if available {
-				log.Info("fetch kline from Binance Vision", zap.String("pair", pair), zap.String("tf", timeFrame),
-					zap.Int64("start", curSince), zap.Int64("end", archiveEnd), zap.Int("num", len(data)))
-				if !sendKlineBatches(ctx, out, data, int(batchSize)) {
-					return nil
-				}
-				curSince = archiveEnd
-			}
-		}
+	if useArchive && !plan.crossMarket {
+		archiveEnd := calendar.FullDay.Bind(tfMSecs).Align(nowMS - int64(48*time.Hour/time.Millisecond))
+		plan.archiveEnd = min(archiveEnd, endMS)
 	}
+	return plan, true
+}
+
+// fetchArchiveBars serves the start of the window from the venue's bulk archive when it has one. It returns the
+// request start after the archive part; ok=false when the consumer stopped (ctx done) or the fetch failed.
+func fetchArchiveBars(ctx context.Context, exchange banexg.BanExchange, pair, timeFrame string, plan klineFetchPlan, out chan []*banexg.Kline,
+) (curSince int64, ok bool, err *errs.Error) {
+	curSince = plan.curSince
+	archive, isArchive := exchange.(banexg.OHLCVArchiveFetcher)
+	if !isArchive {
+		return curSince, true, nil
+	}
+	data, available, fetchErr := archive.FetchOHLCVArchive(ctx, pair, timeFrame, curSince, plan.archiveEnd)
+	if fetchErr != nil {
+		return curSince, false, contextualKlineOperationError("fetch archive", pair, timeFrame, curSince, plan.archiveEnd, 0, fetchErr)
+	}
+	if !available {
+		return curSince, true, nil
+	}
+	log.Info("fetch kline from Binance Vision", zap.String("pair", pair), zap.String("tf", timeFrame),
+		zap.Int64("start", curSince), zap.Int64("end", plan.archiveEnd), zap.Int("num", len(data)))
+	if !sendKlineBatches(ctx, out, data, int(plan.batchSize)) {
+		return curSince, false, nil
+	}
+	return plan.archiveEnd, true, nil
+}
+
+// fetchBarBatches pages through the window with the venue's OHLCV API and sends the bars to out.
+func fetchBarBatches(ctx context.Context, exchange banexg.BanExchange, pair, marketType, timeFrame string, plan klineFetchPlan,
+	out chan []*banexg.Kline, cal *calendar.Calendar) *errs.Error {
+	curSince, endMS, tfMSecs, batchSize := plan.curSince, plan.endMS, plan.tfMSecs, plan.batchSize
 	for curSince < endMS {
 		if err := ctx.Err(); err != nil {
 			return errs.New(errs.CodeRunTime, err)
@@ -131,7 +176,7 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 		params := map[string]interface{}{
 			banexg.ParamDebug: DebugDownKLine,
 		}
-		if crossMarketFetch {
+		if plan.crossMarket {
 			params[banexg.ParamMarket] = marketType
 		}
 		data, err := exchange.FetchOHLCV(pair, timeFrame, curSince, curSize, params)
@@ -147,7 +192,7 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.BanExch
 			lastRawMS = data[retSize-1].Time
 		}
 		if !cal.Full() {
-			data = sessionBars(cal, tfMSecs, data, startMS, endMS)
+			data = sessionBars(cal, tfMSecs, data, plan.startMS, endMS)
 		}
 		log.Debug("fetch kline", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Int("curSize", curSize), zap.Int64("since", curSince),
 			zap.Int("rawSize", retSize), zap.Int("saveSize", len(data)))
@@ -347,10 +392,7 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 	if err := storage.ValidateKlineRuntimeOptions(options); err != nil {
 		return 0, err
 	}
-	taskCtx := options.DownloadContext
-	if taskCtx == nil {
-		taskCtx = context.Background()
-	}
+	taskCtx := downloadContext(options)
 	if err := taskCtx.Err(); err != nil {
 		return 0, errs.New(errs.CodeRunTime, err)
 	}
@@ -361,60 +403,23 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 		}
 		return 0, nil
 	}
-	var err *errs.Error
-	var releaseConn func()
-	var symbols *catalog.Catalog
-	if sess != nil {
-		symbols = catalog.On(sess).CatalogState()
-		if exchange == nil {
-			exchange = sess.Exchange
-		}
-	}
-	var downBackend series.SeriesBackend
-	if sess == nil {
-		if options.Storage == nil {
-			return 0, errs.NewMsg(core.ErrDbConnFail, "K-line download requires a storage")
-		}
-		downBackend = series.SeriesBackendOf(options.Storage)
-	} else {
-		downBackend = series.On(sess).SeriesBackend()
-	}
-	sess, releaseConn, err = downBackend.DownloadSession(taskCtx, sess)
-	if err != nil {
-		if pBar != nil {
-			pBar.Add(core.StepTotal)
-		}
-		return 0, err
-	}
-	// The session may have been acquired from a pool after the caller supplied
-	// its runtime dependencies. Keep both bindings on every query used below.
-	if symbols != nil {
-		sess = catalog.On(sess).WithSeriesCatalog(symbols)
-	}
-	if exchange != nil {
-		sess = sess.WithExchange(exchange)
-	}
-	sess = sess.WithKlineRuntimeOptions(options)
+	run, releaseConn, err := openDownloadRun(taskCtx, sess, exchange, exs, timeFrame, startMS, endMS, useArchive, options, pBar)
 	if releaseConn != nil {
 		defer releaseConn()
 	}
-	if sess == nil || sess.DB == nil {
-		return 0, errs.NewMsg(core.ErrDbConnFail, "database query is not configured")
+	if err != nil {
+		return 0, err
 	}
-	be := series.On(sess).SeriesBackend()
-	tfSecs := utils2.TFToSecs(timeFrame)
-	tfMSecs := int64(tfSecs * 1000)
 
 	// Bars stored earlier without their reference columns are retried on every download of the instrument
 	// (every stored timeframe), also when the requested bar range is already covered. A failure keeps the gap
 	// and is reported once.
-	enrichWarned := retryBarEnrichGapsOnDownload(taskCtx, sess, exchange, exs)
+	enrichWarned := retryBarEnrichGapsOnDownload(taskCtx, run.sess, run.exchange, exs)
 
-	covered, err_ := series.On(sess).GetCoveredRanges(taskCtx, exs.ID, exs.BarTable(timeFrame), timeFrame, startMS, endMS)
-	if err_ != nil {
-		return 0, storage.NewDbErr(core.ErrDbReadFail, err_)
+	missing, err := run.missingRanges()
+	if err != nil {
+		return 0, err
 	}
-	missing := orm.SubtractMSRanges(orm.MSRange{Start: startMS, Stop: endMS}, covered)
 	if len(missing) == 0 {
 		if pBar != nil {
 			pBar.Add(core.StepTotal)
@@ -425,28 +430,12 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 		return 0, errs.New(errs.CodeRunTime, err)
 	}
 
-	var (
-		totalNum int
-		curStart int64
-		curEnd   int64
-	)
-	chanDown := make(chan *core.DownRange, len(missing))
-	for _, r := range missing {
-		chanDown <- &core.DownRange{Start: r.Start, End: r.Stop}
-		totalNum += int((r.Stop-r.Start)/1000) / tfSecs
-		if curStart == 0 || r.Start < curStart {
-			curStart = r.Start
-		}
-		if r.Stop > curEnd {
-			curEnd = r.Stop
-		}
-	}
-	close(chanDown)
-	insTsValue, addErr := series.On(sess).AddInsKline(context.Background(), series.AddInsKlineParams{
+	plan := planDownloadJobs(missing, utils2.TFToSecs(timeFrame))
+	insTs, addErr := series.On(run.sess).AddInsKline(run.writeCtx, series.AddInsKlineParams{
 		Sid:       exs.ID,
 		Timeframe: timeFrame,
-		StartMs:   curStart,
-		StopMs:    curEnd,
+		StartMs:   plan.startMS,
+		StopMs:    plan.stopMS,
 	})
 	if addErr != nil {
 		if pBar != nil {
@@ -454,238 +443,472 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.BanExch
 		}
 		return 0, storage.NewDbErr(core.ErrDbExecFail, addErr)
 	}
-	insTs := insTsValue
 	if insTs.IsZero() {
-		waitCtx, cancel := context.WithTimeout(taskCtx, storage.KlineInsertWaitTimeout)
-		defer cancel()
-		grace := be.InsertGrace(sess)
-		complete, waitErr := storage.WaitForKlineInsertCompletion(waitCtx, storage.KlineInsertWaitPoll, grace,
-			func() (bool, error) {
-				covered, err := series.On(sess).GetCoveredRanges(waitCtx, exs.ID, exs.BarTable(timeFrame), timeFrame, startMS, endMS)
-				if err != nil {
-					return false, err
-				}
-				return len(orm.SubtractMSRanges(orm.MSRange{Start: startMS, Stop: endMS}, covered)) == 0, nil
-			},
-			func() (bool, error) {
-				return storage.KlineInsertFileLockActive(sess.InsertLockRoot(), exs.ID, timeFrame)
-			})
+		// Another process owns the insert job of this range: wait for it, then retry or report.
+		outcome, waitErr := run.awaitPeerInsert(retry)
 		if waitErr != nil {
-			if waitErr == context.DeadlineExceeded {
-				return 0, errs.NewMsg(core.ErrTimeout, "wait for kline insert sid=%d tf=%s", exs.ID, timeFrame)
-			}
-			return 0, storage.NewDbErr(core.ErrDbReadFail, waitErr)
+			return 0, waitErr
 		}
-		if complete {
+		if outcome == peerCovered {
 			if pBar != nil {
 				pBar.Add(core.StepTotal)
 			}
 			return 0, nil
 		}
-		if ownerErr := be.CheckInsertOwnerExit(waitCtx, sess, exs.ID, timeFrame); ownerErr != nil {
-			return 0, ownerErr
-		}
-		if retry >= storage.KlineInsertMaxRetry {
-			return 0, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", exs.ID, timeFrame)
-		}
-		return downOHLCV2DBRangeWithOptions(sess, exchange, exs, timeFrame, startMS, endMS, retry+1, pBar, useArchive, options)
+		return downOHLCV2DBRangeWithOptions(run.sess, run.exchange, exs, timeFrame, startMS, endMS, retry+1, pBar, useArchive, options)
 	}
-	clearInsJob := true
-	defer func() {
-		if !clearInsJob {
-			_ = series.On(sess).ReleaseInsertOwnership(exs.ID, timeFrame, insTs)
-			return
-		}
-		if err_ := series.On(sess).DelInsKline(context.Background(), exs.ID, timeFrame, insTs); err_ != nil {
-			log.Warn("DelInsKline fail", zap.Int32("sid", exs.ID), zap.Error(err_))
-		}
-	}()
+	marker := &insMarker{}
+	defer run.closeInsertJob(marker, insTs)
 
-	if pBar == nil && totalNum > 10000 {
+	if pBar == nil && plan.totalNum > 10000 {
 		pBar = cliui.NewPrgBar(core.StepTotal, exs.Symbol)
 		defer pBar.Close()
 	}
 	var bar *cliui.PrgBarJob
 	if pBar != nil {
-		bar = pBar.NewJob(totalNum)
+		bar = pBar.NewJob(plan.totalNum)
 		defer bar.Done()
 	}
+	return run.fetchAndPublish(plan, bar, enrichWarned, marker)
+}
 
+// missingRanges are the parts of the requested range the stored coverage does not hold.
+func (r *downloadRun) missingRanges() ([]orm.MSRange, *errs.Error) {
+	covered, err := series.On(r.sess).GetCoveredRanges(r.taskCtx, r.exs.ID, r.exs.BarTable(r.timeFrame), r.timeFrame, r.startMS, r.endMS)
+	if err != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	return orm.SubtractMSRanges(orm.MSRange{Start: r.startMS, Stop: r.endMS}, covered), nil
+}
+
+// fetchAndPublish runs the fetch/store pipeline of an owned insert job, then makes what it stored visible and
+// recorded. marker decides the fate of the job's recovery marker.
+func (r *downloadRun) fetchAndPublish(plan downloadPlan, bar *cliui.PrgBarJob, enrichWarned bool, marker *insMarker) (int, *errs.Error) {
+	res := r.runPipeline(plan, bar, enrichWarned)
+	if res.outErr != nil {
+		marker.retain()
+		return res.saveNum, res.outErr
+	}
+	if err := r.taskCtx.Err(); err != nil {
+		// Keep the recovery marker when a write may need reconciliation.
+		if res.writeAttempted {
+			marker.retain()
+		}
+		return res.saveNum, errs.New(errs.CodeRunTime, err)
+	}
+
+	curMS := r.options.Now()
+	cal := catalog.On(r.sess).CalendarOf(r.exs)
+	r.fetchUnfinishedBar(cal, curMS)
+	outErr := r.publishDownloaded(seriesWriteOps{be: r.be, sess: r.sess, ctx: r.writeCtx}, marker, res, cal)
+	if outErr == nil && res.saveNum > 0 {
+		// New bars may carry an ex-date: extend the instrument's corporate actions and adjustment line.
+		syncAdjustmentsAfterDownload(r.taskCtx, r.sess, r.exchange, r.exs, curMS)
+	}
+	return res.saveNum, outErr
+}
+
+// downloadContext is the context a download runs under: the task context the runtime binds to its options.
+// Maintenance callers that bind none get an uncancellable one, as their downloads always were.
+func downloadContext(options storage.KlineRuntimeOptions) context.Context {
+	if options.DownloadContext != nil {
+		return options.DownloadContext
+	}
+	return context.Background()
+}
+
+// downloadPlan is what a download of the missing ranges will do: the ranges to fetch in order, their bar count
+// (progress total) and the span [startMS, stopMS) the insert job announces.
+type downloadPlan struct {
+	ranges   []orm.MSRange
+	totalNum int
+	startMS  int64
+	stopMS   int64
+}
+
+// planDownloadJobs derives the download plan of the missing ranges of a timeframe of tfSecs seconds. Pure.
+func planDownloadJobs(missing []orm.MSRange, tfSecs int) downloadPlan {
+	plan := downloadPlan{ranges: missing}
+	for _, r := range missing {
+		plan.totalNum += int((r.Stop-r.Start)/1000) / tfSecs
+		if plan.startMS == 0 || r.Start < plan.startMS {
+			plan.startMS = r.Start
+		}
+		if r.Stop > plan.stopMS {
+			plan.stopMS = r.Stop
+		}
+	}
+	return plan
+}
+
+// downloadRun is the session-bound state of one download of an instrument timeframe range.
+type downloadRun struct {
+	taskCtx context.Context
+	// writeCtx outlives the cancellation of taskCtx: writes, visibility waits and marker cleanup of a started
+	// download run to completion so that the stored state stays reconcilable.
+	writeCtx   context.Context
+	sess       *storage.Queries
+	be         series.SeriesBackend
+	exchange   banexg.BanExchange
+	exs        *orm.Instrument
+	timeFrame  string
+	startMS    int64
+	endMS      int64
+	useArchive bool
+	options    storage.KlineRuntimeOptions
+}
+
+// openDownloadRun acquires the session a download runs on and binds the caller's catalog, exchange and runtime
+// options to it. releaseConn (nil: nothing to release) is returned as soon as a session was acquired, also with err.
+func openDownloadRun(taskCtx context.Context, sess *storage.Queries, exchange banexg.BanExchange, exs *orm.Instrument, timeFrame string,
+	startMS, endMS int64, useArchive bool, options storage.KlineRuntimeOptions, pBar *cliui.PrgBar,
+) (*downloadRun, func(), *errs.Error) {
+	var symbols *catalog.Catalog
+	if sess != nil {
+		symbols = catalog.On(sess).CatalogState()
+		if exchange == nil {
+			exchange = sess.Exchange
+		}
+	}
+	var downBackend series.SeriesBackend
+	if sess == nil {
+		if options.Storage == nil {
+			return nil, nil, errs.NewMsg(core.ErrDbConnFail, "K-line download requires a storage")
+		}
+		downBackend = series.SeriesBackendOf(options.Storage)
+	} else {
+		downBackend = series.On(sess).SeriesBackend()
+	}
+	sess, releaseConn, err := downBackend.DownloadSession(taskCtx, sess)
+	if err != nil {
+		if pBar != nil {
+			pBar.Add(core.StepTotal)
+		}
+		return nil, nil, err
+	}
+	// The session may have been acquired from a pool after the caller supplied
+	// its runtime dependencies. Keep both bindings on every query used below.
+	if symbols != nil {
+		sess = catalog.On(sess).WithSeriesCatalog(symbols)
+	}
+	if exchange != nil {
+		sess = sess.WithExchange(exchange)
+	}
+	sess = sess.WithKlineRuntimeOptions(options)
+	if sess == nil || sess.DB == nil {
+		return nil, releaseConn, errs.NewMsg(core.ErrDbConnFail, "database query is not configured")
+	}
+	return &downloadRun{
+		taskCtx: taskCtx, writeCtx: context.WithoutCancel(taskCtx), sess: sess, be: series.On(sess).SeriesBackend(),
+		exchange: exchange, exs: exs, timeFrame: timeFrame, startMS: startMS, endMS: endMS, useArchive: useArchive, options: options,
+	}, releaseConn, nil
+}
+
+type peerOutcome int
+
+const (
+	// peerCovered: the owner of the insert job stored the whole range.
+	peerCovered peerOutcome = iota
+	// peerRetry: the owner exited without covering the range, the download starts over.
+	peerRetry
+)
+
+// awaitPeerInsert waits for the process owning the insert job of this range (WaitForKlineInsertCompletion): until
+// the range is covered, the owner's lock is gone for the grace period, or storage.KlineInsertWaitTimeout.
+func (r *downloadRun) awaitPeerInsert(retry int) (peerOutcome, *errs.Error) {
+	sess, exs, timeFrame := r.sess, r.exs, r.timeFrame
+	waitCtx, cancel := context.WithTimeout(r.taskCtx, storage.KlineInsertWaitTimeout)
+	defer cancel()
+	grace := r.be.InsertGrace(sess)
+	complete, waitErr := storage.WaitForKlineInsertCompletion(waitCtx, storage.KlineInsertWaitPoll, grace,
+		func() (bool, error) {
+			covered, err := series.On(sess).GetCoveredRanges(waitCtx, exs.ID, exs.BarTable(timeFrame), timeFrame, r.startMS, r.endMS)
+			if err != nil {
+				return false, err
+			}
+			return len(orm.SubtractMSRanges(orm.MSRange{Start: r.startMS, Stop: r.endMS}, covered)) == 0, nil
+		},
+		func() (bool, error) {
+			return storage.KlineInsertFileLockActive(sess.InsertLockRoot(), exs.ID, timeFrame)
+		})
+	if waitErr != nil {
+		if waitErr == context.DeadlineExceeded {
+			return peerCovered, errs.NewMsg(core.ErrTimeout, "wait for kline insert sid=%d tf=%s", exs.ID, timeFrame)
+		}
+		return peerCovered, storage.NewDbErr(core.ErrDbReadFail, waitErr)
+	}
+	if complete {
+		return peerCovered, nil
+	}
+	if ownerErr := r.be.CheckInsertOwnerExit(waitCtx, sess, exs.ID, timeFrame); ownerErr != nil {
+		return peerCovered, ownerErr
+	}
+	if retry >= storage.KlineInsertMaxRetry {
+		return peerCovered, errs.NewMsg(core.ErrRunTime, "kline insert owner exited without covering sid=%d tf=%s", exs.ID, timeFrame)
+	}
+	return peerRetry, nil
+}
+
+// insMarker decides what happens to the insert-job marker (AddInsKline) of a download when it ends: it is deleted
+// unless retain was called, then ownership is released and the marker stays for recovery.
+type insMarker struct{ keep bool }
+
+func (m *insMarker) retain() { m.keep = true }
+
+// closeInsertJob ends the insert job of this download according to marker.
+func (r *downloadRun) closeInsertJob(marker *insMarker, insTs time.Time) {
+	if marker.keep {
+		_ = series.On(r.sess).ReleaseInsertOwnership(r.exs.ID, r.timeFrame, insTs)
+		return
+	}
+	if err_ := series.On(r.sess).DelInsKline(r.writeCtx, r.exs.ID, r.timeFrame, insTs); err_ != nil {
+		log.Warn("DelInsKline fail", zap.Int32("sid", r.exs.ID), zap.Error(err_))
+	}
+}
+
+// pipelineResult is what the fetch/store pipeline of a download produced.
+type pipelineResult struct {
+	saveNum        int
+	writeAttempted bool
+	succDown       []orm.MSRange // ranges fetched completely
+	realStart      int64         // first and last stored bar time
+	realEnd        int64
+	outErr         *errs.Error
+}
+
+// pipeline is the state shared by the downloader and saver goroutines of one runPipeline: the first error wins
+// and cancels both. The result fields have one writer each (downloader: succDown; saver: the rest) and are read
+// after both goroutines finished.
+type pipeline struct {
+	run    *downloadRun
+	ctx    context.Context
+	cancel context.CancelFunc
+	res    pipelineResult
+
+	outErrMu sync.Mutex
+	outErr   *errs.Error
+}
+
+func (p *pipeline) setOutErr(err *errs.Error) {
+	if err == nil {
+		return
+	}
+	p.outErrMu.Lock()
+	if p.outErr == nil {
+		p.outErr = err
+	}
+	p.outErrMu.Unlock()
+}
+
+// runPipeline fetches the planned ranges from the venue (downloader goroutine) and stores the batches through the
+// session (saver goroutine: a db session is single-threaded), until both finish or one of them fails.
+func (r *downloadRun) runPipeline(plan downloadPlan, bar *cliui.PrgBarJob, enrichWarned bool) pipelineResult {
+	sess, exs := r.sess, r.exs
+	chanDown := make(chan *core.DownRange, len(plan.ranges))
+	for _, rg := range plan.ranges {
+		chanDown <- &core.DownRange{Start: rg.Start, End: rg.Stop}
+	}
+	close(chanDown)
 	chanKline := make(chan []*banexg.Kline, 1000)
 	var wg sync.WaitGroup
 	wg.Add(2)
-	var (
-		outErr   *errs.Error
-		outErrMu sync.Mutex
-	)
-	setOutErr := func(err *errs.Error) {
-		if err == nil {
-			return
-		}
-		outErrMu.Lock()
-		if outErr == nil {
-			outErr = err
-		}
-		outErrMu.Unlock()
-	}
-	saveNum := 0
-	writeAttempted := false
-	succDown := make([]orm.MSRange, 0, len(missing))
-	marketType := On(sess).downloadMarketType(exs)
+	p := &pipeline{run: r}
+	p.res.succDown = make([]orm.MSRange, 0, len(plan.ranges))
 	// Columns no Kline member feeds (daily price limits, settlements) come from the venue's capabilities; nil
 	// when the instrument's family has none or the venue cannot serve them.
-	enricher := series.On(sess).NewBarBatchEnricher(exchange, exs, timeFrame, startMS, endMS, enrichWarned)
-	ctx, cancel := context.WithCancel(taskCtx)
-	defer cancel()
+	enricher := series.On(sess).NewBarBatchEnricher(r.writeCtx, r.exchange, exs, r.timeFrame, r.startMS, r.endMS, enrichWarned)
+	var enrich func([]*banexg.Kline) ([]*orm.DataSeries, *errs.Error)
+	if enricher != nil {
+		enrich = enricher.Rows
+	}
+	p.ctx, p.cancel = context.WithCancel(r.taskCtx)
+	defer p.cancel()
 
-	// downloader goroutine
 	go func() {
 		defer func() {
 			wg.Done()
 			close(chanKline)
 		}()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case job, ok := <-chanDown:
-				if !ok {
-					return
-				}
-				start, stop := job.Start, job.End
-				if job.Reverse {
-					start, stop = job.End, job.Start
-				}
-				err := fetchApiOHLCVWithMarketOptions(ctx, exchange, exs.Symbol, marketType, timeFrame, start, stop, chanKline, useArchive, options, catalog.On(sess).CalendarOf(exs))
-				if err != nil {
-					setOutErr(err)
-					cancel()
-					return
-				}
-				if ctx.Err() != nil {
-					return
-				}
-				succDown = append(succDown, orm.MSRange{Start: min(start, stop), Stop: max(start, stop)})
-			}
-		}
+		p.download(chanDown, chanKline, On(sess).downloadMarketType(exs))
 	}()
-	// saver goroutine (db session is single-threaded)
-	realStart, realEnd := int64(0), int64(0)
 	go func() {
 		defer wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case batch, ok := <-chanKline:
-				if !ok {
-					return
-				}
-				if ctx.Err() != nil {
-					return
-				}
-				writeAttempted = true
-				var num int64
-				var err *errs.Error
-				if enricher != nil {
-					// Best effort: a failed reference request stores the bars without the columns of the
-					// failed kind, after their enrichment gap was recorded.
-					var rows []*orm.DataSeries
-					if rows, err = enricher.Rows(batch); err == nil {
-						num, err = series.On(sess).Insert(context.Background(), series.InsertRequest{TimeFrame: timeFrame, Sid: exs.ID, Rows: rows})
-					}
-				} else {
-					num, err = series.On(sess).InsertKLines(timeFrame, exs.ID, batch)
-				}
-				if num > 0 && options.OnWriteRecords != nil && be.WriteCounted(err != nil) {
-					options.OnWriteRecords(num)
-				}
-				if err != nil {
-					setOutErr(err)
-					cancel()
-					return
-				}
-				curNum := int(num)
-				if bar != nil {
-					bar.Add(curNum)
-				}
-				saveNum += curNum
-				if realStart == 0 || batch[0].Time < realStart {
-					realStart = batch[0].Time
-				}
-				last := batch[len(batch)-1].Time
-				if last > realEnd {
-					realEnd = last
-				}
-			}
-		}
+		p.save(chanKline, bar, enrich)
 	}()
 
 	wg.Wait()
-	series.On(sess).ConfirmBarEnrichGaps(context.Background(), enricher)
-	if outErr != nil {
-		clearInsJob = false
-		return saveNum, outErr
-	}
-	if err := taskCtx.Err(); err != nil {
-		// Keep the recovery marker when a write may need reconciliation.
-		clearInsJob = !writeAttempted
-		return saveNum, errs.New(errs.CodeRunTime, err)
-	}
+	series.On(sess).ConfirmBarEnrichGaps(r.writeCtx, enricher)
+	p.res.outErr = p.outErr
+	return p.res
+}
 
-	// Unfinished bar (best-effort).
-	curMS := options.Now()
-	cal := catalog.On(sess).CalendarOf(exs)
+// download is the downloader goroutine: it fetches the ranges of chanDown into chanKline.
+func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*banexg.Kline, marketType string) {
+	r := p.run
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case job, ok := <-chanDown:
+			if !ok {
+				return
+			}
+			start, stop := job.Start, job.End
+			if job.Reverse {
+				start, stop = job.End, job.Start
+			}
+			err := fetchApiOHLCVWithMarketOptions(p.ctx, r.exchange, r.exs.Symbol, marketType, r.timeFrame, start, stop, chanKline, r.useArchive, r.options, catalog.On(r.sess).CalendarOf(r.exs))
+			if err != nil {
+				p.setOutErr(err)
+				p.cancel()
+				return
+			}
+			if p.ctx.Err() != nil {
+				return
+			}
+			p.res.succDown = append(p.res.succDown, orm.MSRange{Start: min(start, stop), Stop: max(start, stop)})
+		}
+	}
+}
+
+// save is the saver goroutine: it stores the batches of chanKline (through enrich when the family has reference
+// columns) and tracks the stored span.
+func (p *pipeline) save(chanKline <-chan []*banexg.Kline, bar *cliui.PrgBarJob, enrich func([]*banexg.Kline) ([]*orm.DataSeries, *errs.Error)) {
+	r := p.run
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case batch, ok := <-chanKline:
+			if !ok {
+				return
+			}
+			if p.ctx.Err() != nil {
+				return
+			}
+			p.res.writeAttempted = true
+			num, err := r.storeBatch(batch, enrich)
+			if num > 0 && r.options.OnWriteRecords != nil && r.be.WriteCounted(err != nil) {
+				r.options.OnWriteRecords(num)
+			}
+			if err != nil {
+				p.setOutErr(err)
+				p.cancel()
+				return
+			}
+			curNum := int(num)
+			if bar != nil {
+				bar.Add(curNum)
+			}
+			p.res.saveNum += curNum
+			if p.res.realStart == 0 || batch[0].Time < p.res.realStart {
+				p.res.realStart = batch[0].Time
+			}
+			if last := batch[len(batch)-1].Time; last > p.res.realEnd {
+				p.res.realEnd = last
+			}
+		}
+	}
+}
+
+// storeBatch inserts one batch of fetched bars and returns the accepted row count.
+func (r *downloadRun) storeBatch(batch []*banexg.Kline, enrich func([]*banexg.Kline) ([]*orm.DataSeries, *errs.Error)) (int64, *errs.Error) {
+	if enrich == nil {
+		return series.On(r.sess).InsertKLines(r.writeCtx, r.timeFrame, r.exs.ID, batch)
+	}
+	// Best effort: a failed reference request stores the bars without the columns of the failed kind, after
+	// their enrichment gap was recorded.
+	rows, err := enrich(batch)
+	if err != nil {
+		return 0, err
+	}
+	return series.On(r.sess).Insert(r.writeCtx, series.InsertRequest{TimeFrame: r.timeFrame, Sid: r.exs.ID, Rows: rows})
+}
+
+// fetchUnfinishedBar stores the forming bar of a trading market (best effort: failures are logged).
+func (r *downloadRun) fetchUnfinishedBar(cal *calendar.Calendar, curMS int64) {
+	exs, timeFrame := r.exs, r.timeFrame
+	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 	curAlignMS := cal.Bind(tfMSecs).Align(curMS)
 	// Only a market that is trading has a forming bar.
-	if endMS > curAlignMS && cal.IsOpenAt(curMS) {
-		data, fetchErr := exchange.FetchOHLCV(exs.Symbol, timeFrame, curAlignMS, 1, nil)
+	if r.endMS > curAlignMS && cal.IsOpenAt(curMS) {
+		data, fetchErr := r.exchange.FetchOHLCV(exs.Symbol, timeFrame, curAlignMS, 1, nil)
 		if fetchErr != nil {
 			log.Warn("fetch unfinish bar fail", zap.Error(fetchErr))
 		}
 		if len(data) > 0 {
-			if err := series.On(sess).SetUnfinish(exs.ID, timeFrame, curMS, data[0]); err != nil {
+			if err := series.On(r.sess).SetUnfinish(r.writeCtx, exs.ID, timeFrame, curMS, data[0]); err != nil {
 				log.Warn("set unfinish fail", zap.Int32("sid", exs.ID), zap.String("tf", timeFrame), zap.Error(err))
 			}
 		}
 	}
+}
 
-	if saveNum > 0 {
-		if waitErr := be.AwaitKlineTimestamp(context.Background(), sess, exs.ID, timeFrame, realEnd); waitErr != nil {
-			clearInsJob = false
-			return saveNum, waitErr
+// downloadWriteOps are the writes that publish stored bars: the visibility waits of the rows (QuestDB WAL
+// is write-then-read-async) and the range metadata. seriesWriteOps is the production implementation.
+type downloadWriteOps interface {
+	AwaitKlineTimestamp(sid int32, timeFrame string, timeMS int64) *errs.Error
+	AwaitKlineCoverage(sid int32, timeFrame string, startMS, endMS int64) *errs.Error
+	UpdateKRange(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
+	UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
+}
+
+type seriesWriteOps struct {
+	be   series.SeriesBackend
+	sess *storage.Queries
+	ctx  context.Context
+}
+
+func (o seriesWriteOps) AwaitKlineTimestamp(sid int32, timeFrame string, timeMS int64) *errs.Error {
+	return o.be.AwaitKlineTimestamp(o.ctx, o.sess, sid, timeFrame, timeMS)
+}
+
+func (o seriesWriteOps) AwaitKlineCoverage(sid int32, timeFrame string, startMS, endMS int64) *errs.Error {
+	return o.be.AwaitKlineCoverage(o.ctx, o.sess, sid, timeFrame, startMS, endMS)
+}
+
+func (o seriesWriteOps) UpdateKRange(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
+	return series.On(o.sess).UpdateKRange(o.ctx, exs, timeFrame, startMS, endMS, false, true)
+}
+
+func (o seriesWriteOps) UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
+	return series.On(o.sess).UpdateBigHyper(o.ctx, exs, timeFrame, startMS, endMS)
+}
+
+// publishDownloaded makes what the pipeline stored visible and records it: it waits until the last stored bar is
+// readable, records the stored range, waits until that range is covered, then records every fetched range. Any
+// failure retains the insert-job marker (the stored rows may need reconciliation by recovery) and stops the
+// chain, so a visibility timeout never clears the recovery state.
+func (r *downloadRun) publishDownloaded(ops downloadWriteOps, marker *insMarker, res pipelineResult, cal *calendar.Calendar) *errs.Error {
+	exs, timeFrame := r.exs, r.timeFrame
+	var outErr *errs.Error
+	if res.saveNum > 0 {
+		if waitErr := ops.AwaitKlineTimestamp(exs.ID, timeFrame, res.realEnd); waitErr != nil {
+			marker.retain()
+			return waitErr
 		}
-		realStop := cal.Bind(tfMSecs).Next(realEnd)
-		updErr := series.On(sess).UpdateKRange(exs, timeFrame, realStart, realStop, false, true)
-		if updErr != nil {
-			clearInsJob = false
-			if outErr == nil {
-				outErr = updErr
-			} else {
-				log.Warn("UpdateKRange fail", zap.Int32("sid", exs.ID), zap.String("tf", timeFrame),
-					zap.String("err", updErr.Short()))
-			}
+		tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
+		realStop := cal.Bind(tfMSecs).Next(res.realEnd)
+		if updErr := ops.UpdateKRange(exs, timeFrame, res.realStart, realStop); updErr != nil {
+			marker.retain()
+			outErr = updErr
 		}
 		if outErr == nil {
-			if waitErr := be.AwaitKlineCoverage(context.Background(), sess, exs.ID, timeFrame, realStart, realStop); waitErr != nil {
-				clearInsJob = false
+			if waitErr := ops.AwaitKlineCoverage(exs.ID, timeFrame, res.realStart, realStop); waitErr != nil {
+				marker.retain()
 				outErr = waitErr
 			}
 		}
 	}
 	if outErr == nil {
-		outErr = updateDownloadedRanges(succDown, func(item orm.MSRange) *errs.Error {
-			return series.On(sess).UpdateBigHyper(exs, timeFrame, item.Start, item.Stop)
+		outErr = updateDownloadedRanges(res.succDown, func(item orm.MSRange) *errs.Error {
+			return ops.UpdateBigHyper(exs, timeFrame, item.Start, item.Stop)
 		})
 		if outErr != nil {
-			clearInsJob = false
+			marker.retain()
 		}
 	}
-	if outErr == nil && saveNum > 0 {
-		// New bars may carry an ex-date: extend the instrument's corporate actions and adjustment line.
-		syncAdjustmentsAfterDownload(taskCtx, sess, exchange, exs, curMS)
-	}
-	return saveNum, outErr
+	return outErr
 }
 
 // retryBarEnrichGapsOnDownload fills the pending enrichment gaps of every stored timeframe of the instrument
@@ -764,7 +987,7 @@ Obtain the variety K-line, return the unweighted K-line and the weighting factor
 Deprecated: use (*Queries).GetSeries, which returns DataSeries values, instead.
 */
 func (q Store) GetOHLCV(exs *orm.Instrument, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*orm.AdjInfo, []*banexg.Kline, *errs.Error) {
-	adjs, rows, err := series.On(q.Queries).GetSeries(exs, timeFrame, startMS, endMS, limit, withUnFinish)
+	adjs, rows, err := series.On(q.Queries).GetSeries(downloadContext(q.KlineRuntimeOptions()), exs, timeFrame, startMS, endMS, limit, withUnFinish)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -780,16 +1003,16 @@ func (q Store) GetOHLCV(exs *orm.Instrument, timeFrame string, startMS, endMS in
 // are the ratios of dynamic forward adjustment anchored at the runtime clock (pre: price * F(t) / F(now)). The
 // last segment stops at the runtime clock. The slice is the caller's: ApplyAdj and the segment readers may
 // reorder it.
-func (q Store) GetAdjs(sid int32) ([]*orm.AdjInfo, *errs.Error) {
-	return q.getAdjs(sid)
+func (q Store) GetAdjs(ctx context.Context, sid int32) ([]*orm.AdjInfo, *errs.Error) {
+	return q.getAdjs(ctx, sid)
 }
 
-func (q Store) getAdjs(sid int32) ([]*orm.AdjInfo, *errs.Error) {
+func (q Store) getAdjs(ctx context.Context, sid int32) ([]*orm.AdjInfo, *errs.Error) {
 	options, err := q.RequireKlineRuntimeOptions()
 	if err != nil {
 		return nil, err
 	}
-	line, err := adjust.On(q.Queries).GetFactorLine(context.Background(), sid)
+	line, err := adjust.On(q.Queries).GetFactorLine(ctx, sid)
 	if err != nil {
 		return nil, err
 	}
@@ -803,7 +1026,7 @@ Obtain K-line and weighted information (returns K-line that has not been weighte
 
 Deprecated: use GetAdjSeries, which returns DataSeries values, instead.
 */
-func (q Store) GetAdjOHLCV(adjs []*orm.AdjInfo, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*banexg.Kline, *errs.Error) {
+func (q Store) GetAdjOHLCV(ctx context.Context, adjs []*orm.AdjInfo, timeFrame string, startMS, endMS int64, limit int, withUnFinish bool) ([]*banexg.Kline, *errs.Error) {
 	if len(adjs) == 0 {
 		return nil, nil
 	}
@@ -831,7 +1054,7 @@ func (q Store) GetAdjOHLCV(adjs []*orm.AdjInfo, timeFrame string, startMS, endMS
 			// 逆序读取，从后往前，开始置为0
 			start = 0
 		}
-		rows, err := series.On(q.Queries).Read(context.Background(), series.ReadRequest{Ins: f.Instrument, TimeFrame: timeFrame, StartMS: start, EndMS: stop, Limit: limit, WithUnfinished: withUnFinish})
+		rows, err := series.On(q.Queries).Read(ctx, series.ReadRequest{Ins: f.Instrument, TimeFrame: timeFrame, StartMS: start, EndMS: stop, Limit: limit, WithUnfinished: withUnFinish})
 		if err != nil {
 			return nil, err
 		}
@@ -977,7 +1200,7 @@ func BulkDownOHLCVWithOptions(exchange banexg.BanExchange, exsList map[int32]*or
 
 // RepairKlineRangesWithQueries rebuilds range metadata using the caller's
 // storage-bound query handle. It never falls back to another database.
-func RepairKlineRangesWithQueries(sess *storage.Queries, exsList map[int32]*orm.Instrument, timeFrames []string, startMS, endMS int64) *errs.Error {
+func RepairKlineRangesWithQueries(ctx context.Context, sess *storage.Queries, exsList map[int32]*orm.Instrument, timeFrames []string, startMS, endMS int64) *errs.Error {
 	if sess == nil {
 		return errs.NewMsg(core.ErrDbConnFail, "repair queries are required")
 	}
@@ -995,7 +1218,7 @@ func RepairKlineRangesWithQueries(sess *storage.Queries, exsList map[int32]*orm.
 			if start >= stop {
 				continue
 			}
-			if err := series.On(sess).RepairKlineRangeFromPhysical(exs.ID, storageTF, start, stop); err != nil {
+			if err := series.On(sess).RepairKlineRangeFromPhysical(ctx, exs.ID, storageTF, start, stop); err != nil {
 				return contextualKlineOperationError("repair", exs.Symbol, storageTF, start, stop, 0, err)
 			}
 		}
@@ -1054,17 +1277,7 @@ func FastBulkOHLCVWithSymbolStateAndOptions(state *catalog.Catalog, exchange ban
 		log.Error("resolve pairs fail", zap.String("err", err.Short()))
 	}
 	if canDownload {
-		var sess *storage.Queries
-		var conn *pgxpool.Conn
-		var connErr *errs.Error
-		sess, conn, connErr = connFor(context.Background(), options, state)
-		if connErr != nil {
-			return connErr
-		}
-		sess = catalog.On(sess).WithSeriesCatalog(state).WithExchange(exchange).WithKlineRuntimeOptions(options)
-		err = EnsureListDatesWithStateAndOptions(sess, state, exchange, exsMap, nil, options)
-		conn.Release()
-		if err != nil {
+		if err = ensureListDatesForBulk(state, exchange, exsMap, options); err != nil {
 			return err
 		}
 	}
@@ -1079,63 +1292,66 @@ func FastBulkOHLCVWithSymbolStateAndOptions(state *catalog.Catalog, exchange ban
 	if handler == nil {
 		return nil
 	}
-	itemNum := (queryEndMS - queryStartMS) / tfMSecs
-	leftArr := make([]int32, 0, len(exsMap))
-	rawMap := make(map[int32]*orm.Instrument)
-	if itemNum < int64(core.KBatchSize) {
-		for sid, exs := range exsMap {
-			if exs.Combined {
-				leftArr = append(leftArr, sid)
-			} else {
-				rawMap[sid] = exs
-			}
-		}
-	} else {
-		leftArr = colls.KeysOfMap(exsMap)
-	}
+	read := planFastBulkReads(exsMap, (queryEndMS-queryStartMS)/tfMSecs)
+	return fastBulkQueryWithRetry(state, exchange, exsMap, read, timeFrame, queryStartMS, queryEndMS, handler, options)
+}
 
-	type fastBulkResult struct {
-		symbol string
-		klines []*banexg.Kline
-		adjs   []*orm.AdjInfo
+// ensureListDatesForBulk makes sure the listing dates of the instruments of a bulk request are known, on one
+// connection of the runtime's storage.
+func ensureListDatesForBulk(state *catalog.Catalog, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, options storage.KlineRuntimeOptions) *errs.Error {
+	ctx := downloadContext(options)
+	sess, conn, connErr := connFor(ctx, options, state)
+	if connErr != nil {
+		return connErr
 	}
-	results := make([]fastBulkResult, 0, len(exsMap))
+	sess = catalog.On(sess).WithSeriesCatalog(state).WithExchange(exchange).WithKlineRuntimeOptions(options)
+	err := EnsureListDatesWithStateAndOptions(ctx, sess, state, exchange, exsMap, nil, options)
+	conn.Release()
+	return err
+}
+
+// fastBulkReads splits the instruments of a bulk request by how they are read: raw ones in one batched query,
+// the rest (combined instruments, or all of them for a long window) one by one with their adjustment line.
+type fastBulkReads struct {
+	raw       map[int32]*orm.Instrument
+	perSeries []int32
+}
+
+// planFastBulkReads decides the read path per instrument: a window shorter than one batch of bars reads the
+// plain instruments together, a longer one reads every instrument by itself. Pure.
+func planFastBulkReads(exsMap map[int32]*orm.Instrument, itemNum int64) fastBulkReads {
+	read := fastBulkReads{perSeries: make([]int32, 0, len(exsMap)), raw: make(map[int32]*orm.Instrument)}
+	if itemNum >= int64(core.KBatchSize) {
+		read.perSeries = colls.KeysOfMap(exsMap)
+		return read
+	}
+	for sid, exs := range exsMap {
+		if exs.Combined {
+			read.perSeries = append(read.perSeries, sid)
+		} else {
+			read.raw[sid] = exs
+		}
+	}
+	return read
+}
+
+type fastBulkResult struct {
+	symbol string
+	klines []*banexg.Kline
+	adjs   []*orm.AdjInfo
+}
+
+// fastBulkQueryWithRetry reads the planned instruments and hands the results to handler, retrying a transient
+// database connection failure (the handler only runs after a read succeeded as a whole).
+func fastBulkQueryWithRetry(state *catalog.Catalog, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, read fastBulkReads,
+	timeFrame string, queryStartMS, queryEndMS int64, handler func(string, string, []*banexg.Kline, []*orm.AdjInfo),
+	options storage.KlineRuntimeOptions) *errs.Error {
 	const maxFastBulkQueryRetries = 3
+	results := make([]fastBulkResult, 0, len(exsMap))
+	var err *errs.Error
 	for retry := 0; retry < maxFastBulkQueryRetries; retry++ {
 		results = results[:0]
-		var sess *storage.Queries
-		var conn *pgxpool.Conn
-		var connErr *errs.Error
-		sess, conn, connErr = connFor(context.Background(), options, state)
-		if connErr != nil {
-			err = connErr
-		} else {
-			sess = catalog.On(sess).WithSeriesCatalog(state).WithExchange(exchange).WithKlineRuntimeOptions(options)
-			err = nil
-			if len(rawMap) > 0 {
-				bulkHandler := func(sid int32, klines []*banexg.Kline) {
-					exs, ok := exsMap[sid]
-					if !ok {
-						return
-					}
-					results = append(results, fastBulkResult{symbol: exs.Symbol, klines: klines})
-				}
-				err = series.On(sess).QueryOHLCVBatch(rawMap, timeFrame, queryStartMS, queryEndMS, 0, bulkHandler)
-			}
-			// 单个数量过多，逐个查询
-			if err == nil {
-				for _, sid := range leftArr {
-					exs := exsMap[sid]
-					adjs, klines, queryErr := On(sess).GetOHLCV(exs, timeFrame, queryStartMS, queryEndMS, 0, false)
-					if queryErr != nil {
-						err = queryErr
-						break
-					}
-					results = append(results, fastBulkResult{symbol: exs.Symbol, klines: klines, adjs: adjs})
-				}
-			}
-			conn.Release()
-		}
+		results, err = fastBulkQueryOnce(state, exchange, exsMap, read, timeFrame, queryStartMS, queryEndMS, options, results)
 		if err == nil {
 			for _, result := range results {
 				deliverFastBulkOHLCV(handler, result.symbol, timeFrame, result.klines, result.adjs)
@@ -1152,6 +1368,40 @@ func FastBulkOHLCVWithSymbolStateAndOptions(state *catalog.Catalog, exchange ban
 		}
 	}
 	return err
+}
+
+// fastBulkQueryOnce reads all planned instruments on one connection and appends them to results.
+func fastBulkQueryOnce(state *catalog.Catalog, exchange banexg.BanExchange, exsMap map[int32]*orm.Instrument, read fastBulkReads,
+	timeFrame string, queryStartMS, queryEndMS int64, options storage.KlineRuntimeOptions, results []fastBulkResult,
+) ([]fastBulkResult, *errs.Error) {
+	sess, conn, connErr := connFor(downloadContext(options), options, state)
+	if connErr != nil {
+		return results, connErr
+	}
+	defer conn.Release()
+	sess = catalog.On(sess).WithSeriesCatalog(state).WithExchange(exchange).WithKlineRuntimeOptions(options)
+	if len(read.raw) > 0 {
+		bulkHandler := func(sid int32, klines []*banexg.Kline) {
+			exs, ok := exsMap[sid]
+			if !ok {
+				return
+			}
+			results = append(results, fastBulkResult{symbol: exs.Symbol, klines: klines})
+		}
+		if err := series.On(sess).QueryOHLCVBatch(downloadContext(options), read.raw, timeFrame, queryStartMS, queryEndMS, 0, bulkHandler); err != nil {
+			return results, err
+		}
+	}
+	// 单个数量过多，逐个查询
+	for _, sid := range read.perSeries {
+		exs := exsMap[sid]
+		adjs, klines, queryErr := On(sess).GetOHLCV(exs, timeFrame, queryStartMS, queryEndMS, 0, false)
+		if queryErr != nil {
+			return results, queryErr
+		}
+		results = append(results, fastBulkResult{symbol: exs.Symbol, klines: klines, adjs: adjs})
+	}
+	return results, nil
 }
 
 func deliverFastBulkOHLCV(handler func(string, string, []*banexg.Kline, []*orm.AdjInfo), symbol, timeframe string,
@@ -1213,37 +1463,37 @@ func bulkBarWindow(exsMap map[int32]*orm.Instrument, tfMSecs, startMS, endMS int
 	return resStart, resEnd
 }
 
-func (q Store) DelKData(exsList []*orm.Instrument, tfList []string, startMS, endMS int64) *errs.Error {
+func (q Store) DelKData(ctx context.Context, exsList []*orm.Instrument, tfList []string, startMS, endMS int64) *errs.Error {
 	delSids := make(map[int32]bool, len(exsList))
 	for _, exs := range exsList {
 		delSids[exs.ID] = true
 	}
 	for _, tf := range tfList {
 		for _, exs := range exsList {
-			if err := series.On(q.Queries).DelKInfo(exs.ID, tf); err != nil {
+			if err := series.On(q.Queries).DelKInfo(ctx, exs.ID, tf); err != nil {
 				return err
 			}
-			if err := series.On(q.Queries).DelBarEnrichGaps(context.Background(), exs, tf); err != nil {
+			if err := series.On(q.Queries).DelBarEnrichGaps(ctx, exs, tf); err != nil {
 				return err
 			}
 			if endMS == 0 {
-				if err := series.On(q.Queries).DelKLineUn(exs.ID, tf); err != nil {
+				if err := series.On(q.Queries).DelKLineUn(ctx, exs.ID, tf); err != nil {
 					return err
 				}
 			}
 		}
 	}
 	for _, tf := range tfList {
-		err := series.On(q.Queries).DelKLines(tf, delSids)
+		err := series.On(q.Queries).DelKLines(ctx, tf, delSids)
 		if err != nil {
 			return err
 		}
 	}
 	for _, exs := range exsList {
-		if err := adjust.On(q.Queries).DelFactors(exs.ID, startMS, endMS); err != nil {
+		if err := adjust.On(q.Queries).DelFactors(ctx, exs.ID, startMS, endMS); err != nil {
 			return err
 		}
-		if _, err := adjust.On(q.Queries).PurgeCorpActions(context.Background(), exs.ID, startMS, endMS); err != nil {
+		if _, err := adjust.On(q.Queries).PurgeCorpActions(ctx, exs.ID, startMS, endMS); err != nil {
 			return err
 		}
 	}

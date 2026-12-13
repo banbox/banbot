@@ -156,9 +156,9 @@ type FXRates struct {
 	ctx    context.Context
 }
 
-// NewFXRates builds a provider.
-func NewFXRates(opts FXOptions) *FXRates {
-	r := &FXRates{opts: opts, ctx: context.Background()}
+// NewFXRates builds a provider whose lazy loads of a pair history run under ctx.
+func NewFXRates(ctx context.Context, opts FXOptions) *FXRates {
+	r := &FXRates{opts: opts, ctx: ctx}
 	for _, cur := range append([]string{opts.Base}, opts.Pivots...) {
 		if cur = r.canon(cur); cur != "" && !containsString(r.pivots, cur) {
 			r.pivots = append(r.pivots, cur)
