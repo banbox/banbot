@@ -65,7 +65,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | 原则 | 现状 | 守卫 |
 |---|---|---|
 | 依赖只向下，反向通过端口 | `series` 契约层、`notify`、`strat.Host`、`execution/account` 能力接口、窄 `source.Env` 取代了原先的反向边与全局钩子；`allowedViolations` 为空 | `TestLayerRules` 及上表各子树测试 |
-| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 144 项，分布在 42 个包） |
+| 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 123 项，分布在 39 个包） |
 | Env 不可变、Deps 窄化 | `rtenv.Env{Core, Clock, Config, Symbols, Storage, Markets}` 由 `biz/data/goods` 的 `RuntimeDeps` 与 `engine.State` 嵌入同一指针；值拷贝后要改 Env 字段必须先 `Env.With(nil)` 派生 | `TestNoEnvMutationThroughValueCopies` |
 | 配置 Spec 只读 | 运行时持不可变 `*config.Spec`，`View()` 返回的共享视图不得被写；要改须 `Derive`/`CloneForRun` | `TestSpecViewIsReadOnly` |
 | 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 3 处、logfacade 1 处、ctxbg 259 处、timenow 278 处，后两者含逐处写明原因的墙钟/生命周期根） |
@@ -104,7 +104,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 |---|---|
 | `Env` + 窄 Deps | 已完成（W3-ENV）。`core.State` 拆分，`Mode` 枚举替代冗余字段，约 168 个 `With*` 迁移后缀移除 |
 | 执行模式类型化 | 已完成（W4-EXEC）。`runtime.Exec`(local/shared/hub)、`lifecycle`、`rtenv.AccountBook`、`biz.Account`+可选钩子；legacy 文件因仍承载独有行为，折叠重命名而非删除 |
-| 清除包级可变状态 | **部分完成**。评审时 188 个在函数内被写的包级变量，现登记 144 项且只许减少；`runtime` 中 `liveHooks/notifiers/perfTrackers/signalPush` 仍是以 Runtime 为键的进程级 map，`entry` 脚本全局归入 `scriptShared`。未引入自定义 analyzer，改用 AST 白名单测试 |
+| 清除包级可变状态 | **部分完成**。评审时 188 个在函数内被写的包级变量，现登记 123 项且只许减少；`runtime` 中 `liveHooks/Notifier/perfTracker/signalPusher` 已改为 `Runtime.svc` 字段，`web/live/access` 的限流与 PoW 状态归 `Access`，参考数据同步记忆归调用方，进程邮件队列已删除，`entry` 脚本全局归入 `scriptShared`。剩余项的归类与理由见 [runtime_context.md](runtime_context.md)「进程级状态」。未引入自定义 analyzer，改用 AST 白名单测试 |
 | 横切统一（XC-7） | **部分完成**。规则已有测试，strat/factor/exg/execution(ledger,hub,venue) 与非 orm 树已清理；orm/biz 树余下的白名单项由 W9-ORMKIT 与后续清理 |
 | `CmdArgs` | 留在 `config`，没有拆成每命令 `Options`：data/orm/biz/opt 也消费它，拆分收益小于改动面（ENT-6 未做） |
 | 配置 | 已完成（W6-CONFIG）。`Raw → Spec` 两层，结构体 tag 驱动校验、默认值、JSON Schema 与键参考；`UnifiedConfig/RunSpec/Snapshot/PolicyV2/GetConfig` 删除 |
@@ -210,7 +210,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 2. **BIZ-8 运行模式分叉**：是否引入 `BarPolicy`（把 `biz/trader` 的 `backtestMode()/liveMode()` 与串行/并行两条分发收成一条流水线）。收益是消重复，风险在回测热路径；当前未排期。
 3. **ENT-6 CLI 结构**：是否把命令拆成 `cli/<group>` 并把 MCP 安装工具移出 `entry`（15 个 `mcp_*` 文件）。纯机械迁移但改动面大；`CmdArgs` 是否从 `config` 拆出取决于此。
 4. **`TSOrderMgr` 统一（BIZ-1）**：目前保留 Shared 与 Hub 两种提交语义；若要统一，需要先决定混合回放中 TP 触发时机允许改变，以及回放热路径是否接受 journal 写。
-5. **进程级状态的最后一批**：`runtime` 中以 Runtime 为键的 map（`liveHooks/notifiers/perfTrackers/signalPush`）是否改为 Runtime 字段，以及 `globals_allowlist.txt` 其余 144 项的清理节奏。
+5. **进程级状态的最后一批**：`globals_allowlist.txt` 余下 123 项中，只读查表 49 项，其余是进程级单例（见 runtime_context.md 第 9 节）；`orm`（聚合/复权规则）、`strat`、`entry`、`biz/trader` 子树内的项待各自包拆分完成后处理。
 6. **进行中、完成后需回填的项**：W8-STORE（EXE-11）、W8-LONGFN（复杂度门禁 + 长函数）、W9-SDKFACET（StratJob 作者面 facet 重组）、W9-BOUNDARY2（剩余直接依赖 execution 内部类型的调用方）、W9-ORMKIT（orm 测试夹具移出生产包、WAL 敏感长函数、orm 树 XC-7 清理）。完成后更新 [progress.md](arch_review/progress.md) 与对应模块的状态表。
 7. **bandoc API 参考页**：`bandoc/*/api/utils.md`、`exg.md` 等描述的仍是重构前的包划分，是否随下一次文档版本整体重写。
 

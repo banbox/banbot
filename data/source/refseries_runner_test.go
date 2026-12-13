@@ -265,7 +265,7 @@ func refRealDBSync(t *testing.T, env, dbType string) {
 	}
 	opts := RefSyncOptions{NowMS: now, Groups: []string{index, "index:unserved" + run}, GroupKinds: []string{banexg.GroupSector},
 		Curves:  []RefCurve{{Source: venueID, Curve: "par" + run, Currency: "USD"}, {Source: "elsewhere", Curve: "x", Currency: "USD"}},
-		FXPairs: []RefFXPair{{Base: base, Quote: quote}, {Base: "NO" + run, Quote: quote}}, HistoryStartMS: now - 30*d}
+		FXPairs: []RefFXPair{{Base: base, Quote: quote}, {Base: "NO" + run, Quote: quote}}, HistoryStartMS: now - 30*d, Memo: &RefSyncMemo{}}
 
 	report, syncErr := SyncReferenceData(ctx, storage, catalog, markets, opts)
 	if syncErr != nil {
