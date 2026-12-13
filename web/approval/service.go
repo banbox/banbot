@@ -116,7 +116,7 @@ func (a *Service) ResetFailures() { a.failStreak.Store(0) }
 
 // kill returns the robot's kill switch (nil for a nil service).
 func (a *Service) kill() *core.KillSwitch {
-	if a == nil {
+	if a == nil || a.ports == nil {
 		return nil
 	}
 	return a.ports.Kill()
