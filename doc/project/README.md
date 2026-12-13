@@ -9,10 +9,10 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 - **多市场**：一个 Runtime 持有一组配置的市场（`markets.<label>`：加密、美股/港股/A 股、期货、外汇、债券、期权等），每个市场声明行情场所、下单场所（可无，只研究与回测）和规则 profile。品种由证券主表中的 `Instrument`（sid）标识，没有“当前交易所”。交易日历（[09](09_calendar.md)）、市场规则（[10](10_rule.md)）、定价函数（[11](11_pricing.md)）是与交易所无关的纯包，场所事实经 banexg 翻译后注入。
 
-- **两套策略引擎**，由 `run_policy.engine` 选择：
+- **策略引擎**由 `run_policy.engine` 选择，是 `entry.Engine` 注册表中的名字（内置两个，新增引擎只需 `entry.RegisterEngine`，见 [08](08_entry_opt_web_rpc.md)「策略引擎」）：
   - `time_series`：时序策略，每个「策略 × 周期 × 品种」一个 `StratJob`，由 `biz.Trader` 分发 K 线/数据并产生进出场请求。
   - `factor`：截面因子 / 多因子组合策略，含统计套利（配对），用 DAG 计算因子，由组合策略（portfolio policy）生成目标持仓。
-  - 两者可混合（mixed），在 `execution.SharedAccount` 中按归属与预算净额执行。
+  - 多个引擎可混合（`entry.Composite`），共用一个 `execution.SharedAccount` 与事件时钟，按归属与预算净额执行。
 - **K 线跨库归档**：物理表全部受支持字段经版本化通用值载荷传输，保留类型、NULL、时间间隙和品种聚合元数据；导入先检查完成清单并映射 SID，取消信号贯穿活动 SQL，回滚清理有时限；独立时序表不包含在内。
 - **任意时序数据**：`orm.DataSeries`（`Values map[string]any`）是统一运行时数据模型，K 线与自定义字段走同一条路径，不得移除或收窄为固定 OHLCV 字段。
 - **交易所对接**由外部库 `banexg` 负责，banbot 内禁止写交易所专属分支（见 `AGENTS.md`）。
@@ -81,8 +81,8 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 
 ## 4. 核心数据流
 
-1. `entry` 解析命令与配置，生成唯一 RunSpec，由 `NewRunPlan` 得到纯数据运行计划（Profile/Route/Topology/Services，合法性规则在 `config/run_plan.go`，与 Web 预检共用），按配置 `markets` 创建市场与场所会话，创建 `Process` 与 `Runtime`，注入配置快照、存储、市场、取消信号，并执行 `Runtime.SyncMarkets`（证券主表同步、配置品种名解析）；实盘机器人经 `Launcher` 的固定阶段启动（见 [08](08_entry_opt_web_rpc.md)「启动架构」）。
-2. 按 `run_policy.engine` 分派：时序 → `goods` 选品 + `strat` 生成 Job；因子 → `factor/runner` 构建定义、Universe、决策计划。
+1. `entry` 解析命令与配置，生成唯一 RunSpec，由 `NewRunPlan` 得到纯数据运行计划（Profile/Engine/Topology/Services，合法性规则在 `config/run_plan.go`，与 Web 预检共用），按配置 `markets` 创建市场与场所会话，创建 `Process` 与 `Runtime`，注入配置快照、存储、市场、取消信号，并执行 `Runtime.SyncMarkets`（证券主表同步、配置品种名解析）；实盘机器人经 `Launcher` 的固定阶段启动（见 [08](08_entry_opt_web_rpc.md)「启动架构」）。
+2. 按 `run_policy.engine` 经注册引擎分派（`Engine.Plan/Backtest/Live`）：时序 → `goods` 选品 + `strat` 生成 Job；因子 → `factor/runner` 构建定义、Universe、决策计划。
 3. `data` 把行情或第三方数据统一转成 `orm.DataSeries`（回测由 `HistProvider`+feeder 回放，实盘由 `LiveProvider`+`LiveSpider`）。bar 的对齐与闭合时刻由品种的交易日历（`orm.Instrument.Calendar()`，[09](09_calendar.md)）给出，K 线按品种族存入 `bar_{family}_{tf}`，读取时按市场 `adjust` 复权。
 4. 时序：`biz.Trader` 分发到 Job，策略产生 `EnterReq/ExitReq`（只入队不下单），经回调交给订单管理器。因子：快照冻结当轮可见数据 → Session 计算 → 组合/policy 生成目标。
 5. 订单：回测用 `SimBroker`（`biz/odmgr*.go`，撮合核在 `execution/sim`，与 dry_run 的 `PaperAdapter` 分离），待成交单拒绝非有限候选成交价，OCO 组先校验所有已匹配候选再选成交腿；实盘与 dry_run 一律走 `execution`（`HubOrderMgr` / 共享账户 `execution.SharedAccount`，先落库、后发送的状态机），Hub 模式经本机 Unix socket RPC；各能力在回测、dry_run、实盘中的支持情况见 [05](05_biz_orders_live.md)「支持矩阵」。资金、持仓、保证金统一由 `execution.Book`（经 `biz.AccountLedger` 暴露给订单管理器与 `VenueBalances` 读视图）记账；连续合约换月与到期保护见 [05](05_biz_orders_live.md)「5b. 连续合约」。
@@ -109,6 +109,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | 想做的事 | 先看 |
 |----------|------|
 | 新增时序策略/回调 | [04](04_strategy_runtime.md)「扩展与修改指南」，知识库 `kb/kb_ts_cn.md` |
+| 新增策略引擎（统计套利、期权等） | [08](08_entry_opt_web_rpc.md)「策略引擎」：实现 `entry.Engine`（+`LiveEngine`）并 `RegisterEngine` |
 | 新增因子/算子/表达式函数 | [07](07_factor_engine.md)，`factor_expression_*.md` |
 | 新增品种过滤器/品种池 producer | [03](03_exchange_goods.md)（`goods/filters.go`、`goods/producers.go`、注册方式见文档） |
 | 新增市场/场所/规则 profile | [01](01_foundation.md)「市场、场所与账户配置」、[03](03_exchange_goods.md)、[10](10_rule.md) |

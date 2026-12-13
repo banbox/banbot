@@ -239,7 +239,7 @@ run_policy:
 - `expected` 必须是编辑器读取时的字节，不匹配则拒绝（防止覆盖并发修改）。
 - 写入同目录临时文件 → 校验内容 → 再次校验源文件未变 → `os.Rename` → 目录 fsync；权限沿用原文件。
 
-调用方：`web/dev/api_dev.go`（编辑配置文件、新建配置）、`entry/unified_backtest.go`、`entry/factor_resolved.go`。
+调用方：`web/dev/api_dev.go`（编辑配置文件、新建配置）、`entry/engine_factor_backtest.go`、`entry/factor_resolved.go`。
 
 ### 5. 时间语义
 
