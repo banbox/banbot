@@ -16,7 +16,7 @@ func TestMailSender_SendMailWithAttachment(t *testing.T) {
 	host := os.Getenv("SMTP_HOST")
 	to := os.Getenv("SMTP_TO")
 	if from == "" || password == "" || host == "" || to == "" {
-		t.Fatal("SMTP_FROM, SMTP_PASSWORD, SMTP_HOST, and SMTP_TO are required")
+		t.Skip("set SMTP_FROM, SMTP_PASSWORD, SMTP_HOST and SMTP_TO to run the SMTP send test")
 	}
 	sender := NewMailSender(host, 465, from, password)
 
