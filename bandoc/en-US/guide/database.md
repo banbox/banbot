@@ -84,6 +84,33 @@ If `max_pool_size` is omitted, the default is `max(40, CPU count × 4)`. Values 
 
 When multiple processes register new symbols in the same QuestDB, configure `database.sid_registry_url` to use a separate PostgreSQL SID registry, for example `postgresql://banbot:your-password@127.0.0.1:5432/sid_registry?sslmode=disable`. All participating processes should share the registry. Create its service, user, and database first; `auto_create` only initializes the registry schema. This registry does not store market data or switch QuestDB to TimescaleDB. Symbol identity is scope and symbol: the scope of a listed instrument is the MIC of its listing exchange, otherwise the venue id, and `custom` for custom symbols.
 
+## Read-only catalog and coverage
+
+Tools that only look at the database (a web site, notebooks) do not need a runtime: `bot tool symbols|markets|calendar|ranges|sid --json` connects directly (the TimescaleDB session is a read-only transaction), and Go programs can use the runtime-free `orm/readmodel` package (`readmodel.Connect` returns a read-only `Reader`). Both backends give the same results.
+
+Compatibility promise (`schema_version` 1):
+
+- Every command's `data` carries `schema_version` and `backend` (`questdb` or `timescale`). Documented fields keep their name, type, and meaning; fields are only ever added, so readers must ignore fields they do not know. Removing a field or changing its meaning raises `schema_version`. Lists are always arrays, never `null`.
+- Ordering is part of the contract: instruments by sid, coverage by `(sid, table, timeframe, has_data)`, calendar days by date, SID mappings by `(scope, symbol)`. Paging cursors are opaque strings: pass the previous page's `next`; an empty string marks the last page.
+- The stable identity of an instrument is `(scope, symbol)`; `sid` is the number one database allocated for it. Search fields: `--scope`, `--market` (a configured `markets.<label>`, using the same venue, alias, and asset/kind/quote/settle filter as the runtime), `--asset`, `--kind`, and `--q` (symbol, base, product, or source alias).
+- Output never contains database URLs, credentials, or local paths.
+
+`bot tool markets --tables --json` returns the stable table and column list (logical name, the TimescaleDB and QuestDB physical table names, columns, types, key columns, and reading notes) for `instrument`, `symbol_alias`, `sranges`, `calendar_day`, `calendar_coverage`, `membership`, `membership_sync`, `fx_rate`, `fin_income`, `fin_balance`, `fin_cashflow`, and `fin_valuation`. The list is a minimum guarantee: physical tables may have more columns, and listed columns are not renamed or retyped within one `schema_version`. QuestDB versioned tables keep every version of a key, so read the newest version per key and skip rows with `is_deleted = true`; TimescaleDB holds one row per key. Tools that write their own SQL should read through this list, or use the commands above.
+
+## Stable instrument identity across databases
+
+The same `(scope, symbol)` can have different `sid` values in different databases (each allocates its own, unless they share a SID registry). An external system that stores sids should store `(scope, symbol)` too and verify before switching, restoring, or merging databases:
+
+```bash
+bot tool sid export --out sids.json                     # export the live instruments of this database
+bot tool sid verify --mapping sids.json --json          # verify in another database; exit status 1 on differences
+bot tool sid export --from registry --out registry.json # export the SID registry (database.sid_registry_url)
+```
+
+`verify` returns `ok`, `matched`, `conflicts` (the identity has a different sid in the two databases, so their data must not be mixed), `missing` (the target lacks the identity), `taken` (the sid of a missing identity already belongs to another identity in the target), and `extra` (identities the target holds in the mapping's scopes that the mapping does not list).
+
+Using `database.sid_registry_url`: QuestDB has neither a sequence nor a unique constraint, so processes or hosts that register new instruments in the same QuestDB must share one separate PostgreSQL registry, which keeps `(scope, symbol)` to `sid` unique everywhere (table `instrument_sid_registry`). Give every writer the same `sid_registry_url`; the registry schema is only created or repaired when `database.auto_create` is on. Several QuestDB instances that need consistent sids can share one registry. TimescaleDB takes sids from its own sequence and needs no registry.
+
 ## Automatic Detection
 
 When `db_type` is not set, banbot detects the backend from the connection port: `8812` is treated as QuestDB, and `5432` as PostgreSQL/TimescaleDB; other ports are probed further. New configurations should always set `db_type` for readable and stable behavior.

@@ -21,13 +21,17 @@ bot --version
 | `bot tool validate-config --no-default --config config.yml --json` | 回测配置静态预检 |
 | `bot validate --spec formula.yml --json`、`bot explain --spec formula.yml --json` | 独立表达式编译 |
 | `bot tool list-strats --json`、`bot series list --json` | 注册的策略和时序数据源 |
-| `bot tool symbols --exchange binance --json` | 已存品种，使用 `--after-id` 和 `--limit` 翻页 |
+| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | 品种搜索：`--scope`（`--exchange`）、`--market`、`--asset`、`--kind`、`--q` 关键字，`--cursor` 翻页（取上一页的 `next`）；`--sid 42` 取单品种详情 |
+| `bot tool markets --tables --json` | 配置的市场及其品种数、库内各 scope 的品种数，`--tables` 附带稳定的表与列清单 |
+| `bot tool calendar --sid 42 --from 20260101 --to 20260131 --json` | 已存交易日历的覆盖与交易时段（不带 `--id/--sid` 时列出全部日历） |
+| `bot tool ranges --sid 42 --timeframe 1d --json` | 已存数据覆盖汇总，`--segments` 列出逐段记录 |
+| `bot tool sid export --out sids.json`、`bot tool sid verify --mapping sids.json --json` | 导出 `(scope, symbol) → sid` 并在另一个库里校验；有差异时退出码为 `1` |
 | `bot kline ranges --sid 42 --json` | 已存覆盖区间和缺口，使用 `--offset` 和 `--limit` 翻页 |
 | `bot tool task-status 123 --json` | 已持久化的开发任务状态 |
 | `bot tool backtest-summary path/to/report --json` | 已有回测报告摘要 |
 | `bot tool compare-backtests path/to/left path/to/right --json` | 确定性比较及首处差异 |
 
-`tool symbols`、`kline ranges` 和 `tool task-status` 可用 `--datadir` 指定数据目录。品种和覆盖范围查询也可传入 `--no-default --config FILE`。省略 `--json` 时，`series list`、`compare-backtests`、`validate` 和 `explain` 保留原有 JSON 格式。
+`tool symbols/markets/calendar/ranges/sid`、`kline ranges` 和 `tool task-status` 可用 `--datadir` 指定数据目录。品种、日历和覆盖范围查询也可传入 `--no-default --config FILE`。这些目录查询只读：直连数据库，不启动 QuestDB、不迁移、不初始化交易所，`data` 带 `schema_version` 与 `backend`，字段、含义与排序的兼容承诺见[数据库](./database.md#只读目录与覆盖)。省略 `--json` 时，`series list`、`compare-backtests`、`validate` 和 `explain` 保留原有 JSON 格式。
 
 ## 配置与公共参数
 

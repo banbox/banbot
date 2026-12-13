@@ -21,13 +21,17 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | `bot tool validate-config --no-default --config config.yml --json` | Static backtest configuration checks |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
 | `bot tool list-strats --json`, `bot series list --json` | Registered strategies and series sources |
-| `bot tool symbols --exchange binance --json` | Stored instruments, paginated with `--after-id` and `--limit` |
+| `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | Instrument search: `--scope` (`--exchange`), `--market`, `--asset`, `--kind`, `--q` keyword, `--cursor` paging (use `next` of the previous page); `--sid 42` shows one instrument |
+| `bot tool markets --tables --json` | Configured markets with their instrument counts, instrument counts per scope in the database, and with `--tables` the stable table and column list |
+| `bot tool calendar --sid 42 --from 20260101 --to 20260131 --json` | Coverage and sessions of a stored trading calendar (every calendar when neither `--id` nor `--sid` is given) |
+| `bot tool ranges --sid 42 --timeframe 1d --json` | Stored data coverage summary; `--segments` lists the individual spans |
+| `bot tool sid export --out sids.json`, `bot tool sid verify --mapping sids.json --json` | Export `(scope, symbol) → sid` and verify it against another database; exit status `1` on differences |
 | `bot kline ranges --sid 42 --json` | Stored coverage and gaps, paginated with `--offset` and `--limit` |
 | `bot tool task-status 123 --json` | Persisted development task status |
 | `bot tool backtest-summary path/to/report --json` | Existing backtest report summary |
 | `bot tool compare-backtests path/to/left path/to/right --json` | Determinism comparison and first difference |
 
-Use `--datadir` for instrument, coverage, and task queries. Instrument and coverage queries also accept `--no-default --config FILE`. Without `--json`, `series list`, `compare-backtests`, `validate`, and `explain` retain their legacy JSON formats.
+Use `--datadir` for instrument, calendar, coverage, and task queries. Instrument, calendar, and coverage queries also accept `--no-default --config FILE`. The catalog queries are read-only: they connect directly, never start QuestDB, migrate, or initialize an exchange, and their `data` carries `schema_version` and `backend`. The compatibility promise (fields, meaning, ordering) is in [Database](./database.md#read-only-catalog-and-coverage). Without `--json`, `series list`, `compare-backtests`, `validate`, and `explain` retain their legacy JSON formats.
 
 ## Configuration and common flags
 

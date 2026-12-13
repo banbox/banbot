@@ -271,13 +271,18 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `validate --spec FILE`、`explain --spec FILE` | 独立因子表达式编译结果。 |
 | `tool list-strats [--prefix PREFIX]` | 当前可执行文件已注册的时序策略名称。 |
 | `series list` | 已注册数据源的名称、周期、表和字段定义。 |
-| `tool symbols --exchange ID [--kind spot|perp|future|option] [--symbol TEXT]` | 数据库中按 SID 排序的品种页，使用 `--limit`（1–500，默认 100）和 `--after-id` 翻页。`next_after_id: 0` 表示末页。 |
+| `tool symbols [--sid N] [--scope S]... [--market LABEL] [--asset A]... [--kind K]... [--q TEXT] [--cursor C] [--limit N]` | 品种搜索（`--exchange` 是 `--scope` 的同义词；`--asset`/`--kind`/`--scope` 可重复）：`schema_version`、`backend`、按 SID 排序的 `items`、命中总数 `total`、不透明游标 `next`（`""` 表示末页）。`--market` 取配置 `markets.<label>`，按运行时同一过滤规则（场所 + 别名 + asset/kind/quote/settle）选品种。`--q` 匹配 symbol、base、product 与来源别名 id（不区分大小写）。`--sid N` 返回单品种详情（含 `aliases`），不存在为 `not_found`。 |
+| `tool markets [--tables]` | 配置的市场（标签、profile、数据/交易场所、过滤条件、命中品种数）与库中各 scope 的品种数（按资产类别）；`--tables` 附带读模型的稳定表/列契约。 |
+| `tool calendar [--id ID \| --sid N] [--from YYYYMMDD] [--to YYYYMMDD] [--limit N]` | 无 `--id/--sid`：已存日历的覆盖记录（`calendars`）。有：该日历的覆盖与交易日（`days`，每日 `sessions` 为 UTC 毫秒 `[start_ms,end_ms)`），`--limit`（1–5000，默认 400）截断时 `truncated: true`。 |
+| `tool ranges [--sid N] [--table T] [--source S] [--timeframe TF] [--has-data true\|false] [--segments] [--cursor C] [--limit N]` | `sranges` 覆盖汇总：每个 `(sid, table, timeframe, has_data)` 一行（`start_ms`、`stop_ms`、`segments`），按此顺序排序并用游标翻页；`--segments --sid N` 返回该品种逐段原始记录。 |
+| `tool sid export [--scope S] [--from instrument\|registry] [--out FILE]` | `(scope, symbol) → sid` 映射（`items` 按 scope、symbol 排序）。`--from registry` 读 `database.sid_registry_url` 的 SID 注册库（只读连接，输出不含 URL）。`--out` 写文件，stdout 仅返回计数。 |
+| `tool sid verify --mapping FILE` | 将导出的映射与本库比对：`ok`、`matched`、`conflicts`（同身份不同 sid）、`missing`、`taken`（缺失身份的 sid 已被库内另一身份占用）、`extra`。`ok:false` 时仍返回 `data` 且退出码为 `1`。 |
 | `kline ranges --sid ID` | 数据库中该 SID 的时序覆盖元数据（含缺口）。返回 `items` 和 `total`，使用 `--limit`（1–500，默认 100）和 `--offset` 翻页。 |
 | `tool task-status ID [--datadir DIR]` | `banpub.db` 中的开发任务 ID、模式、状态、进度和毫秒时间。状态 1–4 分别表示待运行、运行中、完成、失败。 |
 | `tool backtest-summary DIR` | 从现有 `detail.json`（含 `policy_N`）或 `run.json`（含 `run/run.json`）读取摘要。时序指标缺失时返回 `null`。每份报告最多 64 MiB，统一回测返回阶段、策略计数和错误条数。 |
 | `tool compare-backtests LEFT_DIR RIGHT_DIR` | `equal` 与可选的 `difference`。 |
 
-`tool symbols` 和 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。两个命令直接执行已有 ORM 元数据读查询，不启动 QuestDB 或初始化 schema，并在查询后分页。
+`tool symbols`、`markets`、`calendar`、`ranges`、`sid` 与 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。它们经 `cmdkit.QueryCatalog` 直连数据库（TimescaleDB 会话为 `default_transaction_read_only`），不启动 QuestDB、不初始化 schema、不跑迁移、不初始化交易所，读错误只返回固定文案（不含 URL）。`tool symbols/markets/calendar/ranges/sid` 的 `data` 均带 `schema_version`（读模型契约版本，见 [02 §15](02_data_storage.md)）与 `backend`（`questdb`/`timescale`），列表永不为 `null`；JSON 形状由 `cli/tool/testdata/catalog_payloads.golden.json` 的黄金测试固定，变更须评估 `schema_version`。额外错误码：`not_found`、`invalid_arguments`（含非法 `--cursor`、未配置的 `--market`）。
 
 省略 `--json` 时，`series list` 继续返回原始数组，`compare-backtests` 继续返回顶层 `version/equal/difference` 或 `version/error`，`validate` 和 `explain` 继续返回原编译结果。原有 `--version` 保留文本输出。
 

@@ -29,6 +29,7 @@
 | `orm/refdata` | 分组成员、参考序列与汇率、债券/期权数据 |
 | `orm/fin` | 基本面表与时点模型 |
 | `orm/archive` | protobuf 导入导出与 sranges/K 线校验 |
+| `orm/readmodel` | 只读目录/覆盖读模型（品种搜索与详情、sranges 覆盖、交易日历、稳定表/列契约、SID 映射导出与校验、直连只读 `Connect`）；不在上述堆叠内，只依赖 `orm`/`storage`/`calendarstore`/`catalog`/`series`/`fin`，无 `RuntimeDeps`（见 §15）；`orm/readmodel/readmodeltest` 是测试播种支撑包 |
 | `orm/schemas` | 参考表建表步骤清单 `RefSteps()`（`fin.SchemaStep()`、`refdata.SchemaStep()`）；组合根（`entry`）把它传给 `Storage.EnsureSchema(ctx, dbCfg, steps)`，传 nil 直接报错（无 `init` 注册，漏传不会静默少表；不需要参考表的进程显式传 `storage.NoRefSchema()`） |
 
 `Queries` 不挂领域方法：它只是数据库句柄（`DB`/`Store`/`SymbolSrc`/`Options`/`Exchange`）。每个领域包定义 `Store`（`struct{ *storage.Queries }`）与构造 `On(q)`，领域方法挂在 `Store` 上，例如 `series.On(q).Read(ctx, req)`、`catalog.On(q).AddInstruments(...)`、`adjust.On(q).GetFactorLine(...)`、`fin.On(q).LoadFinTimelines(...)`；`On` 只是包一层指针，无分配。类型归属的原则：被大量外部代码引用的模型类型在根包，实现及其 `Store` 在子包。共享的测试替身与夹具不在生产包内，而在测试支撑包：`orm/ormtest`（只依赖根包与 `qdbx`：内存数据库替身 `MemInstrumentDB`、K 线/元数据 fake、日历与品种夹具、`ScriptedPoll` 等，各包的内部测试也能 import）、`orm/storage/storagetest`（`TestStorage`/`TestQueries`、`RealDBOpen`、`HCEnv`、脚本化可见等待 `WithVisibilityPoll`/`CompactWaitScript`）、`orm/catalog/catalogtest`、`orm/adjust/adjusttest`（`AdjFakeDB`/`AdjTestEnv`）、`orm/series/seriestest`（`MemRepo`：内存 `series.SeriesRepo`/`SeriesRangeRepo`，供只需要“存取序列与覆盖”而不测数据库后端的测试）。支撑包只被测试 import（`internal/archtest.TestTestSupportOnlyImportedByTests`），因此不进生产二进制；它们被全局变量、XC-7 与引擎分支守卫视为测试代码而跳过。包的内部测试（`package X`）不能 import 自己的 `Xtest`（循环）：需要未导出状态的夹具放在该包的 `fixtures_test.go`/`export_test.go`，其余测试写成外部测试包 `package X_test`。
@@ -708,6 +709,22 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **`opt_greeks` 序列**：场所 greeks（banexg `GreeksFetcher`）为 1m 序列，`SyncOptGreeks` 写入当前快照（历史靠定期同步积累），列 `delta/gamma/vega/theta/rho/mark_iv/bid_iv/ask_iv/mark_price/underlying_price`，NaN 存为 NULL，读出为 `DataSeries.Values`。
 - **收益率曲线**：`LoadYieldCurve(ctx, store, ins, atMS)` 返回 `atMS` 前已结束的最新曲线（当日曲线当日不可见）为 `pricing.Curve`（按期限线性插值，`AtTenor("7Y")`）。
 
+### 15. 只读读模型（orm/readmodel）
+
+站点、笔记本等只“看库”的工具使用的稳定读契约，也是 `tool symbols|markets|calendar|ranges|sid` 的实现。包不依赖任何运行时（`TestReadModelHasNoRuntimeDependency` 守卫传递依赖里没有 `data`/`runtime`/`rtenv`/`entry`/`biz`/`web`/`execution`/`strat`/`cli`），也不构造 `Catalog`：品种、别名、覆盖、日历分别经 `catalog.On(q).ListInstruments/ListAliases`、`series.On(q).ListSeriesRangeSummaries/ListSRangesBySid`、`calendarstore.On(q)` 的后端读路径，所以 QuestDB 的“最新版本且未删除”与 TimescaleDB 的单行语义自动一致。
+
+- **入口**：`readmodel.On(q)` 包一个 `*storage.Queries`；`readmodel.Connect(ctx, ConnectOptions{URL, DBType, DataDir})` 开一个直连只读会话（TimescaleDB 设 `default_transaction_read_only=on`；QuestDB 装 `storage.UseQuestBoolCodec`，否则绑定的 `true` 会按 `false` 发送；不启动 QuestDB、不迁移、不碰交易所），错误是 `*ConnectError{Code: invalid_config|database_unavailable}`，文案不含 URL。CLI 经 `cmdkit.QueryCatalog`（`QueryMarket` 是其包装）使用它。Storage 级的只读打开选项由 W14-DBSAFE 提供，合并后 `Connect` 改用它。
+- **查询**：`SearchInstruments(InstrumentQuery{Scopes, Assets, Kinds, Market, Keyword, Cursor, Limit})`（按 sid 排序、keyset 游标 `v1.<sid>`、`Total` 为命中总数；`MarketFilter` 由 `NewMarketFilter(label, *config.MarketConfig)` 建成 `exg/market.MarketCtx` 并复用运行时的 `Accepts`，场所归属 = scope 等于数据/交易场所或该场所有别名）、`GetInstrument(sid)`（含 `aliases`）、`ListScopes`、`SummarizeMarkets`；`ListCoverage(RangeQuery)`（按 `(sid, table, timeframe, has_data)` 排序、偏移游标）、`ListSegments(sid, table, tf)`；`ListCalendars`、`GetCalendar`、`CalendarDays`；`ExportSIDs`/`VerifySIDs`/`CompareSIDs`、`ExportRegistrySIDs(url)`（只读连接 `database.sid_registry_url` 的 `instrument_sid_registry`）。参数错误包装 `ErrArgument`（CLI 映射为 `invalid_arguments`）。`ListSeriesRangeSummaries` 在 QuestDB 上以 `LIMIT lo, hi` 分页（QuestDB 没有 `OFFSET`）。
+- **契约**：`SchemaVersion = 1`，每个命令 `data` 都带 `schema_version` 与 `backend`；已文档化字段不改名/类型/含义，只增不减，列表永不为 `null`，顺序属契约，输出不含 URL/凭据/路径。`Tables()` 是稳定的表/列清单（instrument、symbol_alias、sranges、calendar_day、calendar_coverage、membership、membership_sync、fx_rate、fin_income/balance/cashflow/valuation；逻辑名、两个后端的物理表名、列/类型/键、读取说明）。防漂移：`TestContractMatchesTableSpecs` 把清单与各 `TableSpec`（`catalog.AliasSpec`、`calendarstore.CalendarDaySpec/CalendarCovSpec`、`refdata.MembershipSpecs`）逐列对比，`TestContractInstrumentColumns` 对比 `orm.InstrumentColumns`，fin 列来自 `fin.FinStdFields`，`testdata/tables.golden.json` 固定整个清单，两个后端的真库测试（`TestRealDB{Quest,Timescale}ReadModel`）逐表确认每个契约列存在。修改清单必须同时评估 `SchemaVersion`。
+- **SID 映射**：品种稳定身份是 `(scope, symbol)`，sid 随库分配。`ExportSIDs` 导出存活品种；`CompareSIDs(want, have)` 返回 `conflicts`（同身份不同 sid）、`missing`、`taken`（缺失身份的 sid 被库内另一身份占用）、`extra`（映射涉及的 scope 内多出的身份）；`ok` 要求无 `conflicts` 与 `missing`。CLI `tool sid verify` 在 `ok:false` 时仍输出 `data` 并以 `1` 退出。注册库用法见 bandoc `guide/database.md`。
+
+**品种显示名（中英文）设计，尚未实现。** 主表没有显示名字段，来源也尚未接入，评估结论是本波不落地，原因是名称的来源在 banexg（独立仓库，本波不改），不是存储复杂。设计如下：
+
+- *存放*：侧表 `instrument_name`（QuestDB `instrument_name_q`），不加列到 `instrument`。理由：`instrument` 是交易事实的版本化主表，名称的变化频率与来源不同（改名、ST 前缀、多语言、多来源）；给 QuestDB WAL 表加列要 `ALTER`，并把 `InstrumentColumns`/`ScanInstrument`/`InstrumentArgs`（36 个参数）与 `SameFacts` 都改一遍，名称变化还会让“事实未变不写版本”的判断写出新的 instrument 版本；侧表经 `storage.TableSpec` 一次声明两个后端的 DDL，按 `RefSchemaStep` 的 `CREATE IF NOT EXISTS` 建表，不需要编号迁移，也不会触碰既有数据。列：`sid`（键）、`lang`（键，`zh`/`en`）、`source`（键，场所 id 或 `user`）、`name`、`updated_ms`；QuestDB 是版本化表（与 `symbol_alias` 同形）。
+- *来源*：banexg 的 `Market` 增加 `Names map[string]string`（lang → 名称）由各适配器填写：tushare `stock_basic.name/enname`（A 股/ETF）、指数与期货产品名表、IBKR/Saxo 的 description、加密货币为空（用 base）。banbot 在 `SyncVenue`/`completeVenueMaster` 里只把这个字段原样写入侧表，不含任何交易所分支；用户自定义名称以 `source=user` 覆盖（`instrument import-names` 导入）。
+- *读出*：`readmodel.Instrument` 追加 `names: [{lang, name, source}]`（schema_version 1 内的新增字段），`--q` 同时匹配名称；`Tables()` 追加 `instrument_name`。读取方按 `user` > 场所的优先级选择，不做跨语言回退。
+- *前置条件*：先在 banexg 加 `Market.Names` 并让 tushare 等适配器填写；之后 banbot 侧约 4 个文件（TableSpec 与同步、读模型、导入命令、测试）。
+
 ### 脚本只读数据面（script/hosts）
 
 - `hosts.NewDataReader(DataDeps, DataOptions)` 实现 `script.DataReader`，依赖经构造函数注入（`data.RuntimeDeps`，可覆盖 `Series/Symbols/Vols/Clock`），不读包级状态。`Series` 封装 `data.QuerySeries`（内部 `Queries.WithReadContext(ctx)`，取消即中止查询），只读本地库，不触发下载。 请求的 `exchange`/`market` 均为空时使用默认值：运行时只有一个市场时为该市场的数据场所与类型；有多个市场时按标签顺序在各市场中查找（`Catalog.ListMarket`）。`market` 只写运行时市场标签（不是任何市场标签时结果为空）；显式 `exchange` 按该场所列出（`ListVenue`）。只有一个市场时默认 `market` 为该市场标签。`Symbols` 结果的 `exchange` 为请求的场所，未指定时为品种自身市场的数据场所（`VenueOf`），`market` 为所属市场标签（不属于任何市场时为空）。
@@ -800,6 +817,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **PG K 线写入**：`CopyFrom` 失败后回滚到保存点、DELETE 窗口再重试 COPY（同一事务内），假定输入按时间升序。旧 `banexg.Kline` 写入接口走同一路径。
 - **TimescaleDB 库内聚合不携带扩展列**：`refreshAggPg`/`refreshAggSessionPg` 只聚合表族列；QuestDB 的 Go 聚合会把源表的扩展列带到目标表（`ensureQuestKlineExtraColumns`）。
 - **后端判定**：auto 模式下探测失败被吞掉并乐观选择 QuestDB；空 `db_type` 且非 8812 端口时 `orm/storage/storage_identity.go` 视为非 QuestDB。
+- **品种没有显示名**：`instrument` 表与读模型都没有中英文名称，设计与前置条件见 §15。
 - **部分查询把数据库错误当作“无数据”**（如 `GetKlineRange` 一类），调用方需自行区分。
 - **SID 与订阅去重键**：`Key()` 与 `StreamKey.String` 作为 map key 使用（`strat/data_subs.go`、`data/source/subscription_plan.go`），修改格式需两侧同步检查。
 - **逐笔回放**：无成交的小时不写缓存文件；`SetSeek` 对齐到整点后首次加载会先前进 1 小时；缓存文件非原子写入，截断文件会被视为命中。

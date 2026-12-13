@@ -84,6 +84,33 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 
 多个进程共同向 QuestDB 注册新标的时，可配置 `database.sid_registry_url` 指向一个独立 PostgreSQL SID 注册库，例如 `postgresql://banbot:your-password@127.0.0.1:5432/sid_registry?sslmode=disable`。相关进程应共享同一注册库；请先创建服务、用户和数据库，`auto_create` 仅负责注册表 schema。它不存储行情，也不把 QuestDB 切换成 TimescaleDB。标的身份由 scope 与 symbol 决定：上市品种的 scope 是上市交易所的 MIC，其余为场所 ID，自定义标的为 `custom`。
 
+## 只读目录与覆盖
+
+站点、笔记本等只需要“看库”的工具，不必启动运行时：`bot tool symbols|markets|calendar|ranges|sid --json` 直连数据库（TimescaleDB 会话为只读事务），Go 程序可直接使用无运行时依赖的 `orm/readmodel` 包（`readmodel.Connect` 取得只读 `Reader`）。两种后端结果相同。
+
+兼容承诺（`schema_version` 1）：
+
+- 命令输出的每个 `data` 都有 `schema_version` 与 `backend`（`questdb` 或 `timescale`）。已文档化的字段不改名、不改类型和含义；只会新增字段，读取方应忽略不认识的字段。删除字段或改变含义会提高 `schema_version`。列表永远是数组，不会是 `null`。
+- 顺序属于契约：品种按 sid，覆盖按 `(sid, table, timeframe, has_data)`，日历交易日按日期，SID 映射按 `(scope, symbol)`。翻页游标是不透明字符串，取上一页的 `next`，空串表示末页。
+- 品种的稳定身份是 `(scope, symbol)`，`sid` 是某个库为它分配的编号。搜索字段：`--scope`、`--market`（配置的 `markets.<label>`，用与运行时相同的场所、别名和 asset/kind/quote/settle 过滤）、`--asset`、`--kind`、`--q`（symbol、base、product、来源别名）。
+- 输出不含数据库地址、凭据和本机路径。
+
+`bot tool markets --tables --json` 返回稳定的表与列清单（逻辑名、TimescaleDB 与 QuestDB 的物理表名、列、类型、主键列和读取说明），覆盖：`instrument`、`symbol_alias`、`sranges`、`calendar_day`、`calendar_coverage`、`membership`、`membership_sync`、`fx_rate`、`fin_income`、`fin_balance`、`fin_cashflow`、`fin_valuation`。清单是列的最低保证：物理表可以有更多列，已列出的列在同一 `schema_version` 内不改名、不改类型。QuestDB 的版本化表保留每个键的全部版本，读取时取每个键的最新版本并跳过 `is_deleted = true` 的行；TimescaleDB 每个键一行。直接写 SQL 的工具应按清单读取，或优先使用上述命令。
+
+## 跨库稳定的标的身份
+
+同一个 `(scope, symbol)` 在不同数据库里的 `sid` 可以不同（各库独立分配，除非共用 SID 注册库）。持久化 sid 的外部系统应保存 `(scope, symbol)`，并在换库、恢复或合并数据前校验：
+
+```bash
+bot tool sid export --out sids.json                     # 导出当前库的存活品种映射
+bot tool sid verify --mapping sids.json --json          # 在另一个库里校验，有差异时退出码为 1
+bot tool sid export --from registry --out registry.json # 导出 SID 注册库（database.sid_registry_url）
+```
+
+`verify` 返回 `ok`、`matched`，以及 `conflicts`（同一身份在两个库里 sid 不同，两个库的数据不能直接混用）、`missing`（目标库没有这个身份）、`taken`（缺失身份的 sid 已被目标库里另一个身份占用）、`extra`（目标库在映射涉及的 scope 内多出的身份数）。
+
+`database.sid_registry_url` 的用法：QuestDB 没有序列和唯一约束，多个进程或多台机器向同一个 QuestDB 注册新品种时，必须让它们共用同一个独立的 PostgreSQL 注册库，由它保证 `(scope, symbol)` 到 `sid` 全局唯一（表 `instrument_sid_registry`）。所有写入方配置同一个 `sid_registry_url`；`database.auto_create` 开启时才会创建或修复注册表。多个 QuestDB 想要一致的 sid，让它们共用同一个注册库即可。TimescaleDB 的 sid 来自数据库自己的序列，不需要注册库。
+
 ## 自动识别
 
 未设置 `db_type` 时，banbot 会根据连接端口识别：`8812` 视为 QuestDB，`5432` 视为 PostgreSQL/TimescaleDB；其他端口会继续探测。新配置建议始终设置 `db_type`，使行为可读且稳定。
