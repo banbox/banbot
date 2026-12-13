@@ -152,17 +152,6 @@ func (s *Session) Notify(ctx context.Context, msg notify.Message) error {
 	return nil
 }
 
-// SendMsg is Notify for the flat map form used by legacy message builders;
-// delivery errors are logged.
-func (s *Session) SendMsg(msg map[string]interface{}) {
-	if s == nil {
-		return
-	}
-	if err := s.Notify(context.Background(), notify.FromMap(msg)); err != nil && !errors.Is(err, notify.ErrClosed) {
-		log.Error("start runtime notifications: " + err.Error())
-	}
-}
-
 // render is the single template -> payload implementation.
 func (s *Session) render(msg notify.Message) (map[string]string, bool) {
 	values := msg.Values()

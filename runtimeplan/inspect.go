@@ -227,6 +227,18 @@ func validateRequest(req *RequestV1) (string, *config.Config, error) {
 	return requestHash, &cfg, nil
 }
 
+// planCollector is the shared context of one collectSemanticPlan run.
+type planCollector struct {
+	plan           *SemanticPlanV1
+	req            *RequestV1
+	cfg            *config.Config
+	universe       *frozenUniverse
+	envs           map[string]*ta.BarEnv
+	defaultAccount string
+	strategyState  *engine.State
+	runtimeCore    *core.State
+}
+
 func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *ormCatalog.Catalog,
 	strategyState *engine.State, runtimeCore *core.State, defaultAccount string,
 ) SemanticPlanV1 {
@@ -234,8 +246,31 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *ormCat
 		Version: Version, SelectionMode: SelectionMode, InitialSymbols: slices.Clone(req.InitialSymbols),
 		Policies: make([]PolicyV1, 0, len(cfg.TimeSeriesPolicies())), Requirements: []RequirementV1{}, Unsupported: []UnsupportedV1{},
 	}
+	universe := newFrozenUniverse(req, cfg, symbolState)
+	for _, symbol := range req.InitialSymbols {
+		if universe.byKey[configKey(symbol)] == nil {
+			plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", "", symbol, "", "initial symbol is outside the configured frozen market"))
+		}
+	}
+	frameworkPairListSymbols := frameworkPairListInputs(req, cfg)
+	// CalcPairTfScores still evaluates the frozen symbols in strict replay. Keep
+	// the 600-bar score requirements even when pair-list discovery is skipped.
+	frameworkPairScoreSymbols := slices.Clone(req.InitialSymbols)
+
+	pc := &planCollector{plan: &plan, req: req, cfg: cfg, universe: universe, envs: make(map[string]*ta.BarEnv),
+		defaultAccount: defaultAccount, strategyState: strategyState, runtimeCore: runtimeCore}
+	for _, policy := range cfg.TimeSeriesPolicies() {
+		frameworkPairScoreSymbols = append(frameworkPairScoreSymbols, pc.collectPolicy(policy)...)
+	}
+	collectFrameworkRequirements(&plan, cfg, universe, frameworkPairListSymbols,
+		stableUniqueStrings(frameworkPairScoreSymbols))
+	canonicalizePlan(&plan)
+	return plan
+}
+
+// newFrozenUniverse indexes the request's market universe by symbol key, market label and configured name.
+func newFrozenUniverse(req *RequestV1, cfg *config.Config, symbolState *ormCatalog.Catalog) *frozenUniverse {
 	universe := &frozenUniverse{byKey: make(map[string]*orm.Instrument, len(req.MarketUniverse)), labels: make(map[int32]string, len(req.MarketUniverse)), byIdent: make(map[string]string, len(req.MarketUniverse))}
-	envs := make(map[string]*ta.BarEnv)
 	for _, item := range req.MarketUniverse {
 		exs := symbolState.BySID(item.SID)
 		universe.byKey[symbolKey(item.Venue, item.Market, item.Symbol)] = exs
@@ -257,136 +292,147 @@ func collectSemanticPlan(req *RequestV1, cfg *config.Config, symbolState *ormCat
 			}
 		}
 	}
-	for _, symbol := range req.InitialSymbols {
-		if universe.byKey[configKey(symbol)] == nil {
-			plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", "", symbol, "", "initial symbol is outside the configured frozen market"))
-		}
-	}
+	return universe
+}
+
+// frameworkPairListInputs is the symbol set the framework pair-list refresh reads.
+func frameworkPairListInputs(req *RequestV1, cfg *config.Config) []string {
 	frozenStaticPairs := len(req.InitialSymbols) > 0 && len(cfg.PairFilters) == 0 &&
 		(cfg.PairMgr == nil || !cfg.PairMgr.ForceFilters) && cfg.BTStrict && cfg.BTNoKlineDownload
-	frameworkPairListSymbols := slices.Clone(req.InitialSymbols)
+	symbols := slices.Clone(req.InitialSymbols)
 	if frozenStaticPairs {
 		// Strict replay already binds the static universe and forbids downloads.
 		// The static pair-list path does not read its one-bar discovery input.
-		frameworkPairListSymbols = nil
+		symbols = nil
 	}
 	for _, policy := range cfg.TimeSeriesPolicies() {
-		frameworkPairListSymbols = append(frameworkPairListSymbols, policy.Pairs...)
+		symbols = append(symbols, policy.Pairs...)
 	}
-	frameworkPairListSymbols = stableUniqueStrings(frameworkPairListSymbols)
-	// CalcPairTfScores still evaluates the frozen symbols in strict replay. Keep
-	// the 600-bar score requirements even when pair-list discovery is skipped.
-	frameworkPairScoreSymbols := slices.Clone(req.InitialSymbols)
+	return stableUniqueStrings(symbols)
+}
 
-	for _, policy := range cfg.TimeSeriesPolicies() {
-		policyID := policy.ID()
-		base, panicText := makeStrategy(strategyState, policy)
-		if panicText != "" {
-			plan.Unsupported = append(plan.Unsupported, unsupported("constructor_panic", policyID, "", "", panicText))
-			plan.Policies = append(plan.Policies, PolicyV1{PolicyID: policyID, SelectedSymbols: []string{}, CoverageSymbols: []string{}, AllowedRunTimeframes: []string{}})
+// collectPolicy plans one policy and appends its PolicyV1 and unsupported items. It returns the selected
+// symbols that feed the framework pair-score requirements (nil when the policy stops before selection).
+func (pc *planCollector) collectPolicy(policy *config.RunPolicyConfig) []string {
+	plan, cfg := pc.plan, pc.cfg
+	policyID := policy.ID()
+	base, panicText := makeStrategy(pc.strategyState, policy)
+	if panicText != "" {
+		plan.Unsupported = append(plan.Unsupported, unsupported("constructor_panic", policyID, "", "", panicText))
+		plan.Policies = append(plan.Policies, PolicyV1{PolicyID: policyID, SelectedSymbols: []string{}, CoverageSymbols: []string{}, AllowedRunTimeframes: []string{}})
+		return nil
+	}
+	baseAllowed := allowedTimeframes(base, cfg.RunTimeframes)
+	if policy.RefineTF == nil && !base.RefineTF.IsZero() {
+		policy.RefineTF = base.RefineTF.Selector()
+	}
+	if len(policy.Filters) > 0 {
+		plan.Unsupported = append(plan.Unsupported, unsupported("policy_filters_require_runtime_data", policyID, "", "", "run_policy filters cannot be evaluated without runtime market data"))
+		plan.Policies = append(plan.Policies, PolicyV1{PolicyID: policyID, SelectedSymbols: []string{}, CoverageSymbols: []string{}, AllowedRunTimeframes: baseAllowed})
+		return nil
+	}
+	selected := pc.selectSymbols(policy, base, policyID)
+	scoreSymbols := slices.Clone(selected)
+	maxPair, maxPairErr := effectivePolicyMaxPair(policy, cfg, pc.defaultAccount)
+	if maxPairErr != "" {
+		plan.Unsupported = append(plan.Unsupported, unsupported("invalid_max_pair", policyID, "", "", maxPairErr))
+		selected = selected[:0]
+	} else if maxPair > 0 && len(selected) > maxPair {
+		selected = selected[:maxPair]
+	}
+	coverage := canonicalizedStrings(selected)
+	if base.PickTimeFrame != nil {
+		plan.Unsupported = append(plan.Unsupported, unsupported("pick_timeframe_requires_scores", policyID, "", "", "PickTimeFrame requires runtime timeframe scores that are absent from request v1"))
+		plan.Policies = append(plan.Policies, PolicyV1{PolicyID: policyID, SelectedSymbols: selected, CoverageSymbols: coverage, AllowedRunTimeframes: baseAllowed})
+		return scoreSymbols
+	}
+	allowed := pc.collectPolicyJobs(policy, base, policyID, baseAllowed, selected)
+	plan.Policies = append(plan.Policies, PolicyV1{PolicyID: policyID, SelectedSymbols: selected, CoverageSymbols: coverage, AllowedRunTimeframes: allowed})
+	return scoreSymbols
+}
+
+// selectSymbols resolves the policy's symbols (OnSymbols included) and drops those that are invalid or
+// outside the frozen universe.
+func (pc *planCollector) selectSymbols(policy *config.RunPolicyConfig, base *strat.TradeStrat, policyID string) []string {
+	plan := pc.plan
+	selected := pc.req.InitialSymbols
+	if len(policy.Pairs) > 0 {
+		selected = policy.Pairs
+	}
+	selected = slices.Clone(selected)
+	if base.OnSymbols != nil {
+		var callbackPanic string
+		selected, callbackPanic = callOnSymbols(base, selected)
+		if callbackPanic != "" {
+			plan.Unsupported = append(plan.Unsupported, unsupported("callback_panic", policyID, "", "", "OnSymbols: "+callbackPanic))
+			selected = nil
+		}
+	}
+	selected = stableUniqueStrings(selected)
+	validSelected := selected[:0]
+	for _, symbol := range selected {
+		if symbol == "" || strings.TrimSpace(symbol) != symbol {
+			plan.Unsupported = append(plan.Unsupported, unsupported("invalid_symbol", policyID, symbol, "", "selected symbol must be a non-empty canonical string"))
 			continue
 		}
-		baseAllowed := allowedTimeframes(base, cfg.RunTimeframes)
-		if policy.RefineTF == nil && !base.RefineTF.IsZero() {
-			policy.RefineTF = base.RefineTF.Selector()
-		}
-		if len(policy.Filters) > 0 {
-			plan.Unsupported = append(plan.Unsupported, unsupported("policy_filters_require_runtime_data", policyID, "", "", "run_policy filters cannot be evaluated without runtime market data"))
-			plan.Policies = append(plan.Policies, PolicyV1{PolicyID: policyID, SelectedSymbols: []string{}, CoverageSymbols: []string{}, AllowedRunTimeframes: baseAllowed})
+		if pc.universe.byKey[configKey(symbol)] == nil {
+			plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", policyID, symbol, "", "selected symbol is outside the configured frozen market"))
 			continue
 		}
-		selected := req.InitialSymbols
-		if len(policy.Pairs) > 0 {
-			selected = policy.Pairs
+		validSelected = append(validSelected, symbol)
+	}
+	return validSelected
+}
+
+// collectPolicyJobs collects the per-symbol, per-timeframe jobs and returns the sorted allowed timeframes.
+func (pc *planCollector) collectPolicyJobs(policy *config.RunPolicyConfig, base *strat.TradeStrat, policyID string, baseAllowed, selected []string) []string {
+	plan, cfg := pc.plan, pc.cfg
+	allowedSet := make(map[string]bool)
+	for _, tf := range baseAllowed {
+		if _, tfErr := utils2.TFToSecSafe(tf); tfErr != nil {
+			plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, "", tf, tfErr.Error()))
+			continue
 		}
-		selected = slices.Clone(selected)
-		if base.OnSymbols != nil {
-			var callbackPanic string
-			selected, callbackPanic = callOnSymbols(base, selected)
-			if callbackPanic != "" {
-				plan.Unsupported = append(plan.Unsupported, unsupported("callback_panic", policyID, "", "", "OnSymbols: "+callbackPanic))
-				selected = nil
-			}
+		allowedSet[tf] = true
+	}
+	for _, symbol := range selected {
+		jobSymbol := pc.universe.byKey[configKey(symbol)]
+		if jobSymbol == nil {
+			plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", policyID, symbol, "", "selected symbol is outside the configured frozen market"))
+			continue
 		}
-		selected = stableUniqueStrings(selected)
-		validSelected := selected[:0]
-		for _, symbol := range selected {
-			if symbol == "" || strings.TrimSpace(symbol) != symbol {
-				plan.Unsupported = append(plan.Unsupported, unsupported("invalid_symbol", policyID, symbol, "", "selected symbol must be a non-empty canonical string"))
+		jobPolicy, pairSpecific := policy.PairDup("", symbol)
+		jobStrategy := base
+		if pairSpecific {
+			var panicText string
+			jobStrategy, panicText = makeStrategy(pc.strategyState, jobPolicy)
+			if panicText != "" {
+				plan.Unsupported = append(plan.Unsupported, unsupported("constructor_panic", policyID, symbol, "", panicText))
 				continue
 			}
-			if universe.byKey[configKey(symbol)] == nil {
-				plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", policyID, symbol, "", "selected symbol is outside the configured frozen market"))
+			if jobStrategy.PickTimeFrame != nil {
+				plan.Unsupported = append(plan.Unsupported, unsupported("pick_timeframe_requires_scores", policyID, symbol, "", "pair-specific PickTimeFrame requires runtime timeframe scores that are absent from request v1"))
 				continue
 			}
-			validSelected = append(validSelected, symbol)
 		}
-		selected = validSelected
-		frameworkPairScoreSymbols = append(frameworkPairScoreSymbols, selected...)
-		maxPair, maxPairErr := effectivePolicyMaxPair(policy, cfg, defaultAccount)
-		if maxPairErr != "" {
-			plan.Unsupported = append(plan.Unsupported, unsupported("invalid_max_pair", policyID, "", "", maxPairErr))
-			selected = selected[:0]
-		} else if maxPair > 0 && len(selected) > maxPair {
-			selected = selected[:maxPair]
-		}
-		coverage := canonicalizedStrings(selected)
-		if base.PickTimeFrame != nil {
-			plan.Unsupported = append(plan.Unsupported, unsupported("pick_timeframe_requires_scores", policyID, "", "", "PickTimeFrame requires runtime timeframe scores that are absent from request v1"))
-			plan.Policies = append(plan.Policies, PolicyV1{PolicyID: policyID, SelectedSymbols: selected, CoverageSymbols: coverage, AllowedRunTimeframes: baseAllowed})
-			continue
-		}
-		allowedSet := make(map[string]bool)
-		for _, tf := range baseAllowed {
+		for _, tf := range allowedTimeframes(jobStrategy, cfg.RunTimeframes) {
 			if _, tfErr := utils2.TFToSecSafe(tf); tfErr != nil {
-				plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, "", tf, tfErr.Error()))
+				plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, symbol, tf, tfErr.Error()))
 				continue
 			}
 			allowedSet[tf] = true
+			collectJob(plan, pc.universe, pc.envs, policyID, jobStrategy, jobSymbol, tf, pc.defaultAccount, pc.strategyState, pc.runtimeCore)
 		}
-		for _, symbol := range selected {
-			jobSymbol := universe.byKey[configKey(symbol)]
-			if jobSymbol == nil {
-				plan.Unsupported = append(plan.Unsupported, unsupported("symbol_outside_snapshot", policyID, symbol, "", "selected symbol is outside the configured frozen market"))
-				continue
-			}
-			jobPolicy, pairSpecific := policy.PairDup("", symbol)
-			jobStrategy := base
-			if pairSpecific {
-				jobStrategy, panicText = makeStrategy(strategyState, jobPolicy)
-				if panicText != "" {
-					plan.Unsupported = append(plan.Unsupported, unsupported("constructor_panic", policyID, symbol, "", panicText))
-					continue
-				}
-				if jobStrategy.PickTimeFrame != nil {
-					plan.Unsupported = append(plan.Unsupported, unsupported("pick_timeframe_requires_scores", policyID, symbol, "", "pair-specific PickTimeFrame requires runtime timeframe scores that are absent from request v1"))
-					continue
-				}
-			}
-			allowed := allowedTimeframes(jobStrategy, cfg.RunTimeframes)
-			for _, tf := range allowed {
-				if _, tfErr := utils2.TFToSecSafe(tf); tfErr != nil {
-					plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, symbol, tf, tfErr.Error()))
-					continue
-				}
-				allowedSet[tf] = true
-				collectJob(&plan, universe, envs, policyID, jobStrategy, jobSymbol, tf, defaultAccount, strategyState, runtimeCore)
-			}
-		}
-		allowed := make([]string, 0, len(allowedSet))
-		for tf := range allowedSet {
-			allowed = append(allowed, tf)
-		}
-		slices.Sort(allowed)
-		if len(allowed) == 0 {
-			plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, "", "", "strategy has no allowed run timeframe"))
-		}
-		plan.Policies = append(plan.Policies, PolicyV1{PolicyID: policyID, SelectedSymbols: selected, CoverageSymbols: coverage, AllowedRunTimeframes: allowed})
 	}
-	collectFrameworkRequirements(&plan, cfg, universe, frameworkPairListSymbols,
-		stableUniqueStrings(frameworkPairScoreSymbols))
-	canonicalizePlan(&plan)
-	return plan
+	allowed := make([]string, 0, len(allowedSet))
+	for tf := range allowedSet {
+		allowed = append(allowed, tf)
+	}
+	slices.Sort(allowed)
+	if len(allowed) == 0 {
+		plan.Unsupported = append(plan.Unsupported, unsupported("invalid_timeframe", policyID, "", "", "strategy has no allowed run timeframe"))
+	}
+	return allowed
 }
 
 // configKey is the universe key of a symbol as the configuration names it (resolved through the configured

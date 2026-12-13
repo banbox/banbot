@@ -266,14 +266,13 @@ func orLong(long, short float64) [2]float64 {
 
 // validate checks a decoded declaration and resolves its enumerations.
 func validate(def *ruleDef) (*checked, error) {
-	var err error
 	c := &checked{}
 	mult := def.Multiplier
 	if mult == 0 {
 		mult = 1
 	}
 	sz, mg := &def.Sizing, &def.Margin
-	if err = nonNeg("multiplier", mult, "sizing.lot", sz.Lot, "sizing.qty_step", sz.QtyStep, "sizing.min_qty", sz.MinQty,
+	if err := nonNeg("multiplier", mult, "sizing.lot", sz.Lot, "sizing.qty_step", sz.QtyStep, "sizing.min_qty", sz.MinQty,
 		"sizing.max_qty", sz.MaxQty, "sizing.min_notional", sz.MinNotional, "sizing.tick", sz.Tick, "margin.rate", mg.Rate,
 		"margin.maint", mg.Maint, "margin.leverage", mg.Leverage, "margin.max_leverage", mg.MaxLeverage,
 		"sizing.min_buy_qty", sz.MinBuyQty, "sizing.buy_qty_step", sz.BuyQtyStep, "margin.rate_short", mg.RateShort,
@@ -282,21 +281,35 @@ func validate(def *ruleDef) (*checked, error) {
 		"tradability.limit_up_pct", def.Tradability.LimitUpPct, "tradability.limit_down_pct", def.Tradability.LimitDownPct); err != nil {
 		return nil, err
 	}
+	if err := validateTradability(&def.Tradability, c); err != nil {
+		return nil, err
+	}
+	if err := validateSizing(sz, c); err != nil {
+		return nil, err
+	}
+	if err := validateMargin(mg, c); err != nil {
+		return nil, err
+	}
+	if err := validatePositionSettlement(def, c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
 
-	// tradability
-	tr := &def.Tradability
+// validateTradability resolves the price-limit and session enumerations.
+func validateTradability(tr *Tradability, c *checked) error {
 	if tr.SellLockDays < 0 {
-		return nil, fmt.Errorf("tradability.sell_lock_days: invalid value %d", tr.SellLockDays)
+		return fmt.Errorf("tradability.sell_lock_days: invalid value %d", tr.SellLockDays)
 	}
 	lim, err := enum("tradability.price_limit", tr.PriceLimit, "none", "lock")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	c.limitLock = lim == 1
 	for kind, mode := range tr.Sessions {
 		m, err := enum("tradability.sessions."+kind, mode, "continuous", "auction", "closed")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if kind == "default" {
 			c.sessionElse = SessionMode(m)
@@ -304,68 +317,79 @@ func validate(def *ruleDef) (*checked, error) {
 			c.sessions = append(c.sessions, sessionRule{kind, SessionMode(m)})
 		}
 	}
+	return nil
+}
 
-	// sizing
+// validateSizing checks the odd-lot policy, the lot grid and the tick ladder.
+func validateSizing(sz *Sizing, c *checked) error {
+	var err error
 	if c.oddLot, err = enum("sizing.odd_lot", sz.OddLot, "none", "close_all", "sell", "any"); err != nil {
-		return nil, err
+		return err
 	}
 	if lotName, lot := lotGrid(sz, c.oddLot); !sz.Fractional && lot > 0 {
 		if n := lot / sz.QtyStep; sz.QtyStep > 0 && math.Abs(n-math.Round(n)) > snapTol(n) {
-			return nil, fmt.Errorf("%s %v is not a multiple of qty_step %v", lotName, lot, sz.QtyStep)
+			return fmt.Errorf("%s %v is not a multiple of qty_step %v", lotName, lot, sz.QtyStep)
 		}
 	}
 	ladder := tickLadder(sz)
 	for i, b := range ladder {
 		last := i == len(ladder)-1
 		if b.Tick <= 0 || (last && b.Upto != 0) || (!last && b.Upto <= 0) || (i > 0 && !last && b.Upto <= ladder[i-1].Upto) {
-			return nil, fmt.Errorf("sizing.ticks: band %d invalid (ascending upto, last upto 0, tick > 0)", i+1)
+			return fmt.Errorf("sizing.ticks: band %d invalid (ascending upto, last upto 0, tick > 0)", i+1)
 		}
 	}
+	return nil
+}
 
-	// margin
+// validateMargin checks the margin mode, its rates and the tier ladder.
+func validateMargin(mg *Margin, c *checked) error {
+	var err error
 	if c.marginMode, err = enum("margin.mode", mg.Mode, "cash", "rate", "leverage"); err != nil {
-		return nil, err
+		return err
 	}
 	for _, rate := range orLong(mg.Rate, mg.RateShort) {
 		if c.marginMode == modeRate && (rate <= 0 || rate > 1) {
-			return nil, fmt.Errorf("margin.rate: must be in (0, 1] in rate mode, got %v", rate)
+			return fmt.Errorf("margin.rate: must be in (0, 1] in rate mode, got %v", rate)
 		}
 	}
 	for i, t := range mg.Tiers {
 		last := i == len(mg.Tiers)-1
 		if err = nonNeg("margin.tiers.max_leverage", t.MaxLeverage, "margin.tiers.rate", t.Rate, "margin.tiers.maint", t.Maint); err != nil {
-			return nil, err
+			return err
 		}
 		if (last && t.Upto != 0) || (!last && t.Upto <= 0) || (i > 0 && !last && t.Upto <= mg.Tiers[i-1].Upto) {
-			return nil, fmt.Errorf("margin.tiers: tier %d invalid (ascending upto, last upto 0)", i+1)
+			return fmt.Errorf("margin.tiers: tier %d invalid (ascending upto, last upto 0)", i+1)
 		}
 	}
+	return nil
+}
 
-	// position
+// validatePositionSettlement resolves the position/settlement enumerations and the option margin bounds.
+func validatePositionSettlement(def *ruleDef, c *checked) error {
 	mode, err := enum("position.mode", def.Position.Mode, "net", "hedge")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	c.hedge = mode == 1
 	if c.cover, err = enum("position.cover", def.Position.Cover, "none", "close_today", "yesterday_first", "today_first", "close"); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err = enum("settlement.delivery", def.Settlement.Delivery, "", "cash", "physical"); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err = enum("settlement.exercise_policy", def.Settlement.ExercisePolicy, "", "auto_close", "exercise"); err != nil {
-		return nil, err
+		return err
 	}
-	if o := mg.Option; o.Rate < 0 || o.Rate > 1 || o.Floor < 0 || o.Floor > 1 {
-		return nil, fmt.Errorf("margin.option: rate and floor must be in [0, 1], got %v and %v", o.Rate, o.Floor)
+	if o := def.Margin.Option; o.Rate < 0 || o.Rate > 1 || o.Floor < 0 || o.Floor > 1 {
+		return fmt.Errorf("margin.option: rate and floor must be in [0, 1], got %v and %v", o.Rate, o.Floor)
 	}
 	if def.Settlement.CouponRecordDays < 0 {
-		return nil, fmt.Errorf("settlement.coupon_record_days: invalid value %d", def.Settlement.CouponRecordDays)
+		return fmt.Errorf("settlement.coupon_record_days: invalid value %d", def.Settlement.CouponRecordDays)
 	}
 	if def.Settlement.CashDays < 0 {
-		return nil, fmt.Errorf("settlement.cash_days: invalid value %d", def.Settlement.CashDays)
+		return fmt.Errorf("settlement.cash_days: invalid value %d", def.Settlement.CashDays)
 	}
-	return c, nil
+	return nil
 }
 
 // lotGrid is the lot grid of opening orders: the quantity step for fractional instruments, else the buy

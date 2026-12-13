@@ -424,7 +424,7 @@ func TestFinSubsNeedNoDataSource(t *testing.T) {
 		t.Fatalf("runtime data subs = %+v err=%v", subs, err)
 	}
 	runtime := source.NewSeriesRuntimeWithCatalog(catalog, nil)
-	seriesPlan, err := runtime.Plan(engine.DataJobs([]*strat.StratJob{job}), finTestDate(2024, 1, 1), finTestDate(2024, 2, 1))
+	seriesPlan, err := runtime.Plan(context.Background(), engine.DataJobs([]*strat.StratJob{job}), finTestDate(2024, 1, 1), finTestDate(2024, 2, 1))
 	if err != nil || seriesPlan.HasSubs() {
 		t.Fatalf("series plan: %+v %v", seriesPlan, err)
 	}
@@ -547,7 +547,7 @@ func TestRealDBFinStrategyReadsStoredReports(t *testing.T) {
 		}
 		// the batch path of a run start: plan + ensure, as the back-test does before its first bar
 		runtime := source.NewSeriesRuntime(deps, nil)
-		plan, planErr := runtime.Plan(engine.DataJobs(jobs), finTestDate(2023, 4, 10), finTestDate(2023, 5, 30))
+		plan, planErr := runtime.Plan(context.Background(), engine.DataJobs(jobs), finTestDate(2023, 4, 10), finTestDate(2023, 5, 30))
 		if planErr != nil {
 			t.Fatal(planErr)
 		}

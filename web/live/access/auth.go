@@ -116,43 +116,13 @@ func (h *Access) postStratCall(c *fiber.Ctx) error {
 	if token == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "token required")
 	}
-	users := h.ApiUsers()
-	clientIP := h.ClientIP(c)
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	guard, guardCfg := h.stratLimiter(), h.guardConfig()
-	if wait, global := guard.Allow(guardCfg, clientIP, ""); wait > 0 {
-		return tooManyAttempts(c, "strat_call", clientIP, "", wait, global)
+	user, clientIP, err := h.authenticateStratToken(c, token)
+	if err != nil {
+		return err
 	}
-	var user *config.UserConfig
-	for _, u := range users {
-		if u != nil && VerifyAPIPassword(u, token) {
-			if len(u.AllowIPs) == 0 || utils.ArrContains(u.AllowIPs, clientIP) {
-				user = u
-			} else {
-				guard.Fail(guardCfg, clientIP, "")
-				return fiber.NewError(fiber.StatusUnauthorized, "unauthorized from ip: "+clientIP)
-			}
-			break
-		}
-	}
-	if user == nil {
-		if lock := guard.Fail(guardCfg, clientIP, ""); lock > 0 {
-			log.Warn("strat_call locked after repeated token failures", zap.String("ip", clientIP), zap.Int("lock_sec", lock))
-		}
-		return fiber.NewError(fiber.StatusUnauthorized, "unauthorized token")
-	}
-	guard.Success(clientIP, "")
-	roles := user.AccRoles
-	if cfg := h.ConfigView(); cfg != nil && cfg.APIServer != nil && cfg.APIServer.EnforceLegacyWriteRoles {
-		roles = make(map[string]string)
-		for account, role := range user.AccRoles {
-			if strings.EqualFold(role, "trade") || strings.EqualFold(role, "admin") {
-				roles[account] = role
-			}
-		}
-		if len(roles) == 0 {
-			return fiber.NewError(fiber.StatusForbidden, "trade or admin account role required")
-		}
+	roles, err := h.stratCallRoles(user)
+	if err != nil {
+		return err
 	}
 	if h.Deps.Strategies == nil {
 		return errs.NewMsg(core.ErrBadConfig, "runtime strategy state is required")
@@ -168,9 +138,69 @@ func (h *Access) postStratCall(c *fiber.Ctx) error {
 		AccRoles:  roles,
 		Token:     token,
 	}
+	jobs, stg := h.stratJobsByAccount(client.AccRoles, strategy)
+	if stg == nil {
+		return fiber.NewError(fiber.StatusBadRequest, "no job running with strategy: "+strategy)
+	}
+	if stg.OnPostApi == nil {
+		return fiber.NewError(fiber.StatusBadRequest, "OnPostApi not implement for strategy: "+strategy)
+	}
+	return h.runOnPostApi(stg, client, req, jobs, strategy)
+}
+
+// authenticateStratToken applies the strat_call rate limit and matches the token against the API users.
+func (h *Access) authenticateStratToken(c *fiber.Ctx, token string) (*config.UserConfig, string, error) {
+	users := h.ApiUsers()
+	clientIP := h.ClientIP(c)
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	guard, guardCfg := h.stratLimiter(), h.guardConfig()
+	if wait, global := guard.Allow(guardCfg, clientIP, ""); wait > 0 {
+		return nil, clientIP, tooManyAttempts(c, "strat_call", clientIP, "", wait, global)
+	}
+	var user *config.UserConfig
+	for _, u := range users {
+		if u != nil && VerifyAPIPassword(u, token) {
+			if len(u.AllowIPs) == 0 || utils.ArrContains(u.AllowIPs, clientIP) {
+				user = u
+			} else {
+				guard.Fail(guardCfg, clientIP, "")
+				return nil, clientIP, fiber.NewError(fiber.StatusUnauthorized, "unauthorized from ip: "+clientIP)
+			}
+			break
+		}
+	}
+	if user == nil {
+		if lock := guard.Fail(guardCfg, clientIP, ""); lock > 0 {
+			log.Warn("strat_call locked after repeated token failures", zap.String("ip", clientIP), zap.Int("lock_sec", lock))
+		}
+		return nil, clientIP, fiber.NewError(fiber.StatusUnauthorized, "unauthorized token")
+	}
+	guard.Success(clientIP, "")
+	return user, clientIP, nil
+}
+
+// stratCallRoles is the user's account roles, narrowed to trade/admin when legacy write roles are enforced.
+func (h *Access) stratCallRoles(user *config.UserConfig) (map[string]string, error) {
+	roles := user.AccRoles
+	if cfg := h.ConfigView(); cfg != nil && cfg.APIServer != nil && cfg.APIServer.EnforceLegacyWriteRoles {
+		roles = make(map[string]string)
+		for account, role := range user.AccRoles {
+			if strings.EqualFold(role, "trade") || strings.EqualFold(role, "admin") {
+				roles[account] = role
+			}
+		}
+		if len(roles) == 0 {
+			return nil, fiber.NewError(fiber.StatusForbidden, "trade or admin account role required")
+		}
+	}
+	return roles, nil
+}
+
+// stratJobsByAccount collects the running jobs of the strategy per account, plus the first strategy instance found.
+func (h *Access) stratJobsByAccount(accRoles map[string]string, strategy string) (map[string]map[string]*strat.StratJob, *strat.TradeStrat) {
 	jobs := make(map[string]map[string]*strat.StratJob)
 	var stg *strat.TradeStrat
-	for acc := range client.AccRoles {
+	for acc := range accRoles {
 		jobMap := h.Jobs(acc)
 		items := make(map[string]*strat.StratJob)
 		for pairTf, m := range jobMap {
@@ -185,65 +215,68 @@ func (h *Access) postStratCall(c *fiber.Ctx) error {
 			jobs[acc] = items
 		}
 	}
-	if stg == nil {
-		return fiber.NewError(fiber.StatusBadRequest, "no job running with strategy: "+strategy)
+	return jobs, stg
+}
+
+// refreshStratLatestPrices refreshes the latest price once per instrument of the warmed-up jobs.
+func (h *Access) refreshStratLatestPrices(jobs map[string]map[string]*strat.StratJob) {
+	seen := make(map[int32]bool)
+	for _, jobMap := range jobs {
+		for _, job := range jobMap {
+			if job == nil || engine.Of(job).IsWarmUpState() {
+				continue
+			}
+			symbol := job.Ins.Symbol
+			if seen[job.Ins.ID] {
+				continue
+			}
+			seen[job.Ins.ID] = true
+			if h.Deps.Market == nil || h.Deps.Market.Prices == nil {
+				continue
+			}
+			market := h.Deps.Symbols.MarketFor(job.Ins)
+			if market == nil {
+				log.Warn("refresh latest price skipped: instrument belongs to no market", zap.String("pair", symbol))
+				continue
+			}
+			err := h.Deps.Market.Prices.RefreshLatestPriceAt(h.NowMS(), market.DataExchange(), h.Deps.Symbols, job.Ins)
+			if err != nil {
+				log.Warn("refresh latest price fail", zap.String("pair", symbol), zap.Error(err))
+			}
+		}
 	}
-	if stg.OnPostApi != nil {
-		if h.Deps.Core == nil || h.Deps.Market == nil || h.Deps.Market.Prices == nil || h.Deps.Markets.Len() == 0 {
-			return errs.NewMsg(core.ErrBadConfig, "runtime core, prices, and markets are required")
-		}
-		if h.Deps.Core.IsLive() {
-			seen := make(map[int32]bool)
-			for _, jobMap := range jobs {
-				for _, job := range jobMap {
-					if job == nil || engine.Of(job).IsWarmUpState() {
-						continue
-					}
-					symbol := job.Ins.Symbol
-					if seen[job.Ins.ID] {
-						continue
-					}
-					seen[job.Ins.ID] = true
-					if h.Deps.Market == nil || h.Deps.Market.Prices == nil {
-						continue
-					}
-					market := h.Deps.Symbols.MarketFor(job.Ins)
-					if market == nil {
-						log.Warn("refresh latest price skipped: instrument belongs to no market", zap.String("pair", symbol))
-						continue
-					}
-					err := h.Deps.Market.Prices.RefreshLatestPriceAt(h.NowMS(), market.DataExchange(), h.Deps.Symbols, job.Ins)
-					if err != nil {
-						log.Warn("refresh latest price fail", zap.String("pair", symbol), zap.Error(err))
-					}
-				}
-			}
-		}
-		err_ := stg.OnPostApi(client, req, jobs)
-		if err_ != nil {
-			log.Warn("OnPostApi fail", zap.String("strategy", strategy), zap.Any("msg", req), zap.Error(err_))
-		} else {
-			for acc, jobMap := range jobs {
-				if h.Deps.Trading == nil {
-					return errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
-				}
-				odMgr := h.Deps.Trading.OrderManager(acc)
-				if odMgr == nil {
-					return errs.NewMsg(core.ErrBadConfig, "runtime order manager is required")
-				}
-				for _, job := range jobMap {
-					_, _, err := odMgr.ProcessOrders(job)
-					if err != nil {
-						log.Error("process orders fail", zap.String("account", acc), zap.Error(err))
-						return err
-					}
-				}
-			}
-		}
+}
+
+// runOnPostApi invokes the strategy's OnPostApi hook and, when it succeeds, processes the orders of every job.
+func (h *Access) runOnPostApi(stg *strat.TradeStrat, client *core.ApiClient, req map[string]interface{}, jobs map[string]map[string]*strat.StratJob, strategy string) error {
+	if h.Deps.Core == nil || h.Deps.Market == nil || h.Deps.Market.Prices == nil || h.Deps.Markets.Len() == 0 {
+		return errs.NewMsg(core.ErrBadConfig, "runtime core, prices, and markets are required")
+	}
+	if h.Deps.Core.IsLive() {
+		h.refreshStratLatestPrices(jobs)
+	}
+	err_ := stg.OnPostApi(client, req, jobs)
+	if err_ != nil {
+		log.Warn("OnPostApi fail", zap.String("strategy", strategy), zap.Any("msg", req), zap.Error(err_))
 		return err_
-	} else {
-		return fiber.NewError(fiber.StatusBadRequest, "OnPostApi not implement for strategy: "+strategy)
 	}
+	for acc, jobMap := range jobs {
+		if h.Deps.Trading == nil {
+			return errs.NewMsg(core.ErrBadConfig, "runtime trading state is required")
+		}
+		odMgr := h.Deps.Trading.OrderManager(acc)
+		if odMgr == nil {
+			return errs.NewMsg(core.ErrBadConfig, "runtime order manager is required")
+		}
+		for _, job := range jobMap {
+			_, _, err := odMgr.ProcessOrders(job)
+			if err != nil {
+				log.Error("process orders fail", zap.String("account", acc), zap.Error(err))
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // secureEqual compares two strings in constant time (independent of the common prefix length).
@@ -398,7 +431,7 @@ func (h *Access) accountToShow(ctx context.Context, sess *ormo.Queries, account 
 		if envReal {
 			taskName += "/" + account
 		}
-		task, err := sess.FindTask(context.Background(), ormo.FindTaskParams{
+		task, err := sess.FindTask(ctx, ormo.FindTaskParams{
 			Mode: runMode,
 			Name: taskName,
 		})

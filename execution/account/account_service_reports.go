@@ -46,7 +46,7 @@ func (s *SharedAccount) reportShutdownFailure(cause error) {
 	// Process.Close has already stopped owner admission. The service still owns
 	// the open store and joins this worker before Store.Close, so commit only the
 	// idempotent risk freeze directly; never resume exchange work after stop.
-	freezeErr := s.FreezeFailure(context.WithoutCancel(s.Ctx), "private-stream-shutdown", s.Opts.Timing.Clock.NowMS())
+	freezeErr := s.FreezeFailure(detachedPersist(s.Ctx), "private-stream-shutdown", s.Opts.Timing.Clock.NowMS())
 	err := errors.Join(cause, freezeErr)
 	s.Mu.Lock()
 	s.Ready = false
@@ -169,7 +169,7 @@ func (s *SharedAccount) openReportStream(b *SharedAccountBorrow, callerCtx conte
 				joinErr = drainReportSource(opened.stream)
 				if joinErr != nil {
 					s.Ready = false
-					freezeErr := s.FreezeFailure(context.WithoutCancel(ownerCtx), "private-stream-setup-shutdown", s.Opts.Timing.Clock.NowMS())
+					freezeErr := s.FreezeFailure(detachedPersist(ownerCtx), "private-stream-setup-shutdown", s.Opts.Timing.Clock.NowMS())
 					s.ReportShutdownErr = errors.Join(s.ReportShutdownErr, joinErr, freezeErr)
 					joinErr = s.ReportShutdownErr
 				}

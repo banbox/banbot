@@ -239,7 +239,7 @@ func checkSendAccountState(tx *store.StoreTxn) error {
 func (e *OwnerExecutor) MarkUncertain(ctx context.Context, id string, ev ledger.OrderEvent, cause error) error {
 	// Recording unresolved sends survives owner context cancellation. No network
 	// call occurs here; shutdown joins this local final persistence.
-	return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
+	return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
 		if _, err := e.Store.TransitionOrder(tx, id, ev, ledger.OrderFacts{}); err != nil {
 			return err
 		}
@@ -280,7 +280,7 @@ func (e *OwnerExecutor) submitWithPolicy(ctx context.Context, order ledger.Store
 
 func (e *OwnerExecutor) acknowledge(ctx context.Context, id string, receipt ledger.SubmitReceipt) error {
 	// the venue already answered: persisting the outcome survives cancellation of the operation context
-	ctx = context.WithoutCancel(ctx)
+	ctx = detachedPersist(ctx)
 	previous, err := e.Store.Order(ctx, id)
 	if err != nil {
 		return err
@@ -383,7 +383,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			if order.State == ledger.OrderRejected {
 				return nil // repeated authoritative absence preserves the rejection
 			}
-			return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
+			return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
 				_, err := e.Store.MoveOrder(tx, id, order.State, ledger.EventAbsent, ledger.OrderFacts{})
 				return err
 			})
@@ -405,7 +405,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			return nil
 		}
 		if result.Canceled {
-			return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
+			return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
 				if _, err := e.Store.TransitionOrder(tx, id, ledger.EventCanceled, ledger.OrderFacts{}); err != nil {
 					return err
 				}
@@ -413,7 +413,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			})
 		}
 		if order.State == ledger.OrderCancelPending {
-			return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
+			return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
 				_, err := e.Store.TransitionOrder(tx, id, ledger.EventRepending, ledger.OrderFacts{})
 				return err
 			})
@@ -591,7 +591,7 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 		if err := e.acknowledge(ctx, id, result.Receipt); err != nil {
 			return errors.Join(err, e.MarkUncertain(ctx, id, ledger.EventRepending, err))
 		}
-		current, err := e.Store.Order(context.WithoutCancel(ctx), id)
+		current, err := e.Store.Order(detachedPersist(ctx), id)
 		if err != nil {
 			return err
 		}
@@ -602,7 +602,7 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 			cause := errors.New("execution: final cancellation state not confirmed")
 			return errors.Join(cause, e.MarkUncertain(ctx, id, ledger.EventRepending, cause))
 		}
-		return e.Store.Commit(context.WithoutCancel(ctx), func(tx *store.StoreTxn) error {
+		return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
 			if _, err := e.Store.TransitionOrder(tx, id, ledger.EventCanceled, ledger.OrderFacts{}); err != nil {
 				return err
 			}
@@ -613,4 +613,12 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 
 func (e *OwnerExecutor) ApplyFill(report ledger.FillReport) error {
 	return e.local(func(ctx context.Context) error { _, err := e.Store.ApplyFill(ctx, report); return err })
+}
+
+// detachedPersist returns a context that keeps ctx's values but not its cancellation. It is the single
+// place the account package detaches: writes that record the outcome of a send the venue already
+// answered, an idempotent risk freeze, or a halt trip must complete even when the operation or owner
+// context ends meanwhile (persist-before-send / fail-closed), and none of them issues network calls.
+func detachedPersist(ctx context.Context) context.Context {
+	return context.WithoutCancel(ctx)
 }

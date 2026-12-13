@@ -171,6 +171,15 @@ func RegisterBasketsParams(rg *runner.Registry, name string, build func(*runner.
 }
 
 func normalizeBasketsSpec(spec BasketsSpec) (BasketsSpec, error) {
+	spec, err := normalizeBasketsGlobals(spec)
+	if err != nil {
+		return spec, err
+	}
+	return normalizeBasketDefs(spec)
+}
+
+// normalizeBasketsGlobals validates and defaults the strategy-wide settings (everything except the baskets).
+func normalizeBasketsGlobals(spec BasketsSpec) (BasketsSpec, error) {
 	if spec.Field == "" {
 		spec.Field = "close"
 	}
@@ -228,70 +237,82 @@ func normalizeBasketsSpec(spec BasketsSpec) (BasketsSpec, error) {
 	if !stats.IsFinite(spec.GrossPerBasket) || spec.GrossPerBasket <= 0 || spec.GrossPerBasket > spec.MaxGross+1e-9 {
 		return spec, errors.New("runner: baskets gross per basket must be in (0, MaxGross]")
 	}
+	return spec, nil
+}
 
+// normalizeBasketDefs clones and validates the basket definitions and checks the window against the minimum the
+// configured weight methods need.
+func normalizeBasketDefs(spec BasketsSpec) (BasketsSpec, error) {
 	minWindow := 3
 	if spec.MinHalfLife > 0 || spec.MaxHalfLife > 0 {
 		minWindow = 4
 	}
 	cloned := make([]BasketDef, len(spec.Baskets))
 	for i, b := range spec.Baskets {
-		if len(b.Symbols) < 2 || len(b.Symbols) > 12 {
-			return spec, fmt.Errorf("runner: basket %d must contain 2..12 symbols, got %d", i, len(b.Symbols))
+		def, need, err := normalizeBasketDef(spec, i, b)
+		if err != nil {
+			return spec, err
 		}
-		seen := make(map[string]bool, len(b.Symbols))
-		syms := make([]string, len(b.Symbols))
-		for j, s := range b.Symbols {
-			if s == "" || seen[s] {
-				return spec, fmt.Errorf("runner: basket %d requires non-empty distinct symbols", i)
-			}
-			seen[s] = true
-			syms[j] = s
+		if need > minWindow {
+			minWindow = need
 		}
-		method := basketEffectiveMethod(spec.WeightMethod, b.Weights)
-		var wCopy []float64
-		switch method {
-		case "fixed":
-			if len(b.Weights) != len(syms) {
-				return spec, fmt.Errorf("runner: basket %d fixed weights length %d does not match symbols length %d", i, len(b.Weights), len(syms))
-			}
-			wCopy = make([]float64, len(b.Weights))
-			absSum := 0.0
-			for j, w := range b.Weights {
-				if !stats.IsFinite(w) {
-					return spec, fmt.Errorf("runner: basket %d has nonfinite fixed weight", i)
-				}
-				absSum += math.Abs(w)
-				wCopy[j] = w
-			}
-			if absSum <= 0 || !stats.IsFinite(absSum) {
-				return spec, fmt.Errorf("runner: basket %d fixed weights must have positive L1 norm", i)
-			}
-			for j := range wCopy {
-				wCopy[j] /= absSum
-			}
-		case "johansen":
-			d := len(syms)
-			need := d*(spec.DifferenceLags+1) + 3
-			if need > minWindow {
-				minWindow = need
-			}
-		case "multivariate_ols":
-			need := len(syms) + 2
-			if need > minWindow {
-				minWindow = need
-			}
-		}
-		name := b.Name
-		if name == "" {
-			name = strings.Join(syms, "/")
-		}
-		cloned[i] = BasketDef{Name: name, Symbols: syms, Weights: wCopy}
+		cloned[i] = def
 	}
 	if spec.Window < minWindow {
 		return spec, fmt.Errorf("runner: baskets window %d is smaller than required minimum %d", spec.Window, minWindow)
 	}
 	spec.Baskets = cloned
 	return spec, nil
+}
+
+// normalizeBasketDef validates basket i and returns its cloned definition (fixed weights normalized to unit
+// L1 norm) together with the minimum window its weight method requires (0 when it adds no requirement).
+func normalizeBasketDef(spec BasketsSpec, i int, b BasketDef) (BasketDef, int, error) {
+	if len(b.Symbols) < 2 || len(b.Symbols) > 12 {
+		return BasketDef{}, 0, fmt.Errorf("runner: basket %d must contain 2..12 symbols, got %d", i, len(b.Symbols))
+	}
+	seen := make(map[string]bool, len(b.Symbols))
+	syms := make([]string, len(b.Symbols))
+	for j, s := range b.Symbols {
+		if s == "" || seen[s] {
+			return BasketDef{}, 0, fmt.Errorf("runner: basket %d requires non-empty distinct symbols", i)
+		}
+		seen[s] = true
+		syms[j] = s
+	}
+	method := basketEffectiveMethod(spec.WeightMethod, b.Weights)
+	var wCopy []float64
+	need := 0
+	switch method {
+	case "fixed":
+		if len(b.Weights) != len(syms) {
+			return BasketDef{}, 0, fmt.Errorf("runner: basket %d fixed weights length %d does not match symbols length %d", i, len(b.Weights), len(syms))
+		}
+		wCopy = make([]float64, len(b.Weights))
+		absSum := 0.0
+		for j, w := range b.Weights {
+			if !stats.IsFinite(w) {
+				return BasketDef{}, 0, fmt.Errorf("runner: basket %d has nonfinite fixed weight", i)
+			}
+			absSum += math.Abs(w)
+			wCopy[j] = w
+		}
+		if absSum <= 0 || !stats.IsFinite(absSum) {
+			return BasketDef{}, 0, fmt.Errorf("runner: basket %d fixed weights must have positive L1 norm", i)
+		}
+		for j := range wCopy {
+			wCopy[j] /= absSum
+		}
+	case "johansen":
+		need = len(syms)*(spec.DifferenceLags+1) + 3
+	case "multivariate_ols":
+		need = len(syms) + 2
+	}
+	name := b.Name
+	if name == "" {
+		name = strings.Join(syms, "/")
+	}
+	return BasketDef{Name: name, Symbols: syms, Weights: wCopy}, need, nil
 }
 
 func basketEffectiveMethod(globalMethod string, weights []float64) string {
@@ -407,6 +428,25 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 	if err != nil {
 		return nil, nil, err
 	}
+	states, labels, err := newBasketStates(spec, sidMap, unavailable)
+	if err != nil {
+		return nil, nil, err
+	}
+	tracker := &basketsTracker{states: states, labels: labels}
+	tracker.resetStats()
+	availCount := 0
+	for _, st := range states {
+		if st.unavailable == "" {
+			availCount++
+		}
+	}
+	run := &basketsRun{spec: spec, states: states, tracker: tracker, availCount: availCount, allUnavailable: availCount == 0}
+	return run.build, tracker, nil
+}
+
+// newBasketStates resolves every configured basket against the run's universe. A basket with a leg that is
+// neither in the universe nor in unavailable is an error; one with unavailable legs becomes a skipped state.
+func newBasketStates(spec BasketsSpec, sidMap map[int32]string, unavailable map[string]string) ([]*basketState, []Pair, error) {
 	symToSID := make(map[string]int32, len(sidMap))
 	for sid, sym := range sidMap {
 		if prev, exists := symToSID[sym]; !exists || sid < prev {
@@ -461,314 +501,371 @@ func newTrackedBasketsBuilder(spec BasketsSpec, sidMap map[int32]string, unavail
 			spreadBuf:         make([]float64, 0, spec.Window),
 		}
 	}
+	return states, labels, nil
+}
 
-	tracker := &basketsTracker{states: states, labels: labels}
-	tracker.resetStats()
-	availCount := 0
-	for _, st := range states {
-		if st.unavailable == "" {
-			availCount++
-		}
-	}
-	allUnavailable := availCount == 0
-	var prevDecisionNAV float64
+// basketsRun is the per-run state of a tracked baskets builder; build is the runner.PortfolioBuilder.
+type basketsRun struct {
+	spec            BasketsSpec
+	states          []*basketState
+	tracker         *basketsTracker
+	availCount      int
+	allUnavailable  bool
+	prevDecisionNAV float64
+}
 
-	build := func(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
-		navPrev := tracker.lastNAV
-		navNow := target.Budget.NAV
-		tracker.lastNAV = navNow
-		tracker.lastMS = frame.DecisionTime
+// basketsBar is the scratch state of one decision.
+type basketsBar struct {
+	decision int64
+	navPrev  float64
+	diags    []fportfolio.Diagnostic
+	ready    bool
+}
 
-		if allUnavailable {
-			target.Diagnostics = []fportfolio.Diagnostic{{Code: "baskets-all-unavailable", Detail: "every basket has a leg without data in the run window"}}
-			p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
-			return p, nil, err
-		}
+func (r *basketsRun) build(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+	spec := r.spec
+	navPrev := r.tracker.lastNAV
+	navNow := target.Budget.NAV
+	r.tracker.lastNAV = navNow
+	r.tracker.lastMS = frame.DecisionTime
 
-		tradable := make(map[int32]bool, len(universe.Tradable))
-		for _, sid := range universe.Tradable {
-			tradable[sid] = true
-		}
-		values := frame.Values[pairsLogOutput]
-		var diags []fportfolio.Diagnostic
-		ready := false
-
-		levelsWork := make([][]float64, spec.Window)
-		for _, st := range states {
-			st.prevPos = st.pos
-			st.curOK = false
-			if st.unavailable != "" {
-				continue
-			}
-			k := len(st.sids)
-			allValid := true
-			allTradable := true
-			for j, sid := range st.sids {
-				v, ok := values[sid]
-				if !ok || v.Validity != fcore.Valid || !stats.IsFinite(v.Value) {
-					allValid = false
-					break
-				}
-				if spec.UseRawPrice {
-					px := math.Exp(v.Value)
-					if !stats.IsFinite(px) || px <= 0 {
-						allValid = false
-						break
-					}
-				}
-				st.curLP[j] = v.Value
-				if !tradable[sid] {
-					allTradable = false
-				}
-			}
-			if !allValid {
-				diags = append(diags, fportfolio.Diagnostic{Code: "basket-input-missing", Detail: st.def.Name})
-				st.stats.core.paused++
-				st.stats.core.prevOK = false
-				if st.pos != 0 {
-					st.stats.core.closeEpisode(frame.DecisionTime, 0, "leg_missing")
-					st.pos = 0
-					clear(st.frozenModelBeta)
-					clear(st.frozenUnitWeights)
-					st.trader.Reset()
-					ready = true
-					diags = append(diags, fportfolio.Diagnostic{Code: "basket-closed-missing-leg", Detail: st.def.Name})
-				}
-				continue
-			}
-			st.curOK = true
-			st.stats.accrue(st.curLP, navPrev)
-
-			slot := st.ring[st.ringHead]
-			for j := range k {
-				if spec.UseRawPrice {
-					slot[j] = math.Exp(st.curLP[j])
-				} else {
-					slot[j] = st.curLP[j]
-				}
-			}
-			st.ringHead = (st.ringHead + 1) % spec.Window
-			if st.ringCount < spec.Window {
-				st.ringCount++
-			}
-			if st.ringCount < spec.Window {
-				diags = append(diags, fportfolio.Diagnostic{Code: "basket-warmup", Detail: st.def.Name})
-				continue
-			}
-
-			for w := range spec.Window {
-				levelsWork[w] = st.ring[(st.ringHead+w)%spec.Window]
-			}
-			est, okEst := estimateBasketWindow(st, levelsWork, spec)
-			if !okEst {
-				if st.pos != 0 && !spec.DynamicWeights {
-					// Even if rolling refit degenerates, evaluate exit/stop on the frozen entry vector if valid.
-					if fz, okZ := evalBasketCombinationZ(levelsWork, st.frozenModelBeta, &st.spreadBuf); okZ {
-						ready = true
-						st.stats.core.bars++
-						prev := st.pos
-						st.pos = st.trader.Step(fz)
-						if st.pos == 0 {
-							clear(st.frozenModelBeta)
-							clear(st.frozenUnitWeights)
-						}
-						st.stats.core.observeStep(prev, st.pos, fz, basketHeadlineBeta(st.frozenUnitWeights), frame.DecisionTime, spec.Band)
-						continue
-					}
-				}
-				diags = append(diags, fportfolio.Diagnostic{Code: "basket-warmup", Detail: st.def.Name})
-				continue
-			}
-			ready = true
-			st.lastScaleStd = est.scaleStd
-			st.stats.core.bars++
-
-			if !allTradable && st.pos == 0 {
-				continue
-			}
-			prev := st.pos
-			if prev == 0 {
-				if !bandWouldAttemptEntry(spec.Band, est.z) {
-					st.pos = st.trader.Step(est.z)
-					continue
-				}
-				if !est.cointAllowed || !basketHalfLifeAllowed(est.spreadSeries, spec.MinHalfLife, spec.MaxHalfLife) {
-					continue
-				}
-				st.pos = st.trader.Step(est.z)
-				if st.pos != 0 {
-					copy(st.frozenModelBeta, est.modelBeta)
-					copy(st.frozenUnitWeights, est.unitWeights)
-				}
-				st.stats.core.observeStep(prev, st.pos, est.z, basketHeadlineBeta(st.frozenUnitWeights), frame.DecisionTime, spec.Band)
-			} else {
-				stepZ := est.z
-				if !spec.DynamicWeights {
-					if fz, okZ := evalBasketCombinationZ(levelsWork, st.frozenModelBeta, &st.spreadBuf); okZ {
-						stepZ = fz
-					} else {
-						stepZ = math.NaN()
-					}
-				}
-				st.pos = st.trader.Step(stepZ)
-				if st.pos != 0 && st.pos != prev {
-					if !allTradable || !est.cointAllowed || !basketHalfLifeAllowed(est.spreadSeries, spec.MinHalfLife, spec.MaxHalfLife) {
-						st.pos = 0
-						clear(st.frozenModelBeta)
-						clear(st.frozenUnitWeights)
-						st.trader.Reset()
-					} else {
-						copy(st.frozenModelBeta, est.modelBeta)
-						copy(st.frozenUnitWeights, est.unitWeights)
-					}
-				} else if st.pos != 0 && spec.DynamicWeights {
-					copy(st.frozenModelBeta, est.modelBeta)
-					copy(st.frozenUnitWeights, est.unitWeights)
-				} else if st.pos == 0 {
-					clear(st.frozenModelBeta)
-					clear(st.frozenUnitWeights)
-				}
-				st.stats.core.observeStep(prev, st.pos, stepZ, basketHeadlineBeta(st.frozenUnitWeights), frame.DecisionTime, spec.Band)
-			}
-		}
-
-		if !ready {
-			return nil, append(diags, fportfolio.Diagnostic{Code: "baskets-not-ready", Detail: "no basket has a full valid window; keep previous portfolio"}), nil
-		}
-
-		basketGross := computeBasketGrossBudgets(states, spec, availCount)
-		finalW := make([][]float64, len(states))
-		idealW := make([][]float64, len(states))
-		preW := make([][]float64, len(states))
-		buffered := make([]bool, len(states))
-
-		for i, st := range states {
-			if st.unavailable != "" {
-				continue
-			}
-			k := len(st.sids)
-			finalW[i] = make([]float64, k)
-			idealW[i] = make([]float64, k)
-			preW[i] = make([]float64, k)
-
-			if st.hasHold && st.curOK && prevDecisionNAV > 0 && navNow > 0 {
-				okDrift := true
-				for j := range k {
-					r := math.Exp(st.curLP[j] - st.holdLP[j])
-					if !stats.IsFinite(r) {
-						okDrift = false
-						break
-					}
-					preW[i][j] = st.holdW[j] * (prevDecisionNAV / navNow) * r
-				}
-				if !okDrift {
-					copy(preW[i], st.holdW)
-				}
-			} else if st.hasHold {
-				copy(preW[i], st.holdW)
-			}
-
-			if st.pos == 0 {
-				continue
-			}
-			g := basketGross[i]
-			for j := range k {
-				idealW[i][j] = float64(st.pos) * g * st.frozenUnitWeights[j]
-			}
-			copy(finalW[i], idealW[i])
-			if spec.DriftBand > 0 && st.prevPos == st.pos && st.hasHold && st.curOK {
-				var l1 float64
-				for j := range k {
-					l1 += math.Abs(idealW[i][j] - preW[i][j])
-				}
-				if l1 < spec.DriftBand {
-					copy(finalW[i], preW[i])
-					buffered[i] = true
-				}
-			}
-		}
-
-		totalGross := 0.0
-		for i, st := range states {
-			if st.unavailable != "" {
-				continue
-			}
-			for _, w := range finalW[i] {
-				totalGross += math.Abs(w)
-			}
-		}
-		if totalGross > spec.MaxGross+1e-12 {
-			for i, st := range states {
-				if st.unavailable != "" || !buffered[i] {
-					continue
-				}
-				var curG, idG float64
-				for j := range finalW[i] {
-					curG += math.Abs(finalW[i][j])
-					idG += math.Abs(idealW[i][j])
-				}
-				if curG > idG {
-					copy(finalW[i], idealW[i])
-					buffered[i] = false
-				}
-			}
-			reGross := 0.0
-			for i, st := range states {
-				if st.unavailable != "" {
-					continue
-				}
-				for _, w := range finalW[i] {
-					reGross += math.Abs(w)
-				}
-			}
-			if reGross > spec.MaxGross+1e-12 {
-				scale := spec.MaxGross / reGross
-				for i, st := range states {
-					if st.unavailable != "" {
-						continue
-					}
-					for j := range finalW[i] {
-						finalW[i][j] *= scale
-					}
-				}
-			}
-		}
-
-		weights := map[int32]float64{}
-		for i, st := range states {
-			if st.unavailable != "" {
-				continue
-			}
-			for j, sid := range st.sids {
-				if finalW[i][j] != 0 {
-					weights[sid] += finalW[i][j]
-				}
-			}
-			if spec.DriftBand > 0 {
-				st.stats.setWeights(finalW[i], preW[i])
-			} else {
-				st.stats.setWeights(finalW[i], st.stats.w)
-			}
-			if st.pos != 0 && st.curOK {
-				copy(st.holdW, finalW[i])
-				copy(st.holdLP, st.curLP)
-				st.hasHold = true
-			} else if st.pos == 0 {
-				clear(st.holdW)
-				st.hasHold = false
-			}
-		}
-		prevDecisionNAV = navNow
-		for sid, w := range weights {
-			if w == 0 {
-				delete(weights, sid)
-			}
-		}
-		target.Diagnostics = slices.Clone(diags)
-		p, err := fportfolio.NewTargetPortfolio(target, weights)
+	if r.allUnavailable {
+		target.Diagnostics = []fportfolio.Diagnostic{{Code: "baskets-all-unavailable", Detail: "every basket has a leg without data in the run window"}}
+		p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
 		return p, nil, err
 	}
-	return build, tracker, nil
+
+	tradable := make(map[int32]bool, len(universe.Tradable))
+	for _, sid := range universe.Tradable {
+		tradable[sid] = true
+	}
+	values := frame.Values[pairsLogOutput]
+	bar := basketsBar{decision: frame.DecisionTime, navPrev: navPrev}
+
+	levelsWork := make([][]float64, spec.Window)
+	for _, st := range r.states {
+		r.stepBasket(&bar, values, tradable, levelsWork, st)
+	}
+
+	if !bar.ready {
+		return nil, append(bar.diags, fportfolio.Diagnostic{Code: "baskets-not-ready", Detail: "no basket has a full valid window; keep previous portfolio"}), nil
+	}
+
+	weights := r.targetWeights(navNow)
+	target.Diagnostics = slices.Clone(bar.diags)
+	p, err := fportfolio.NewTargetPortfolio(target, weights)
+	return p, nil, err
+}
+
+// stepBasket advances one basket for the current bar: leg validation, window ring update, estimate, then the
+// flat-entry or held-position transition.
+func (r *basketsRun) stepBasket(bar *basketsBar, values map[int32]fcore.Numeric, tradable map[int32]bool, levelsWork [][]float64, st *basketState) {
+	spec := r.spec
+	st.prevPos = st.pos
+	st.curOK = false
+	if st.unavailable != "" {
+		return
+	}
+	allValid, allTradable := r.loadBasketLegs(st, values, tradable)
+	if !allValid {
+		r.basketMissingInput(bar, st)
+		return
+	}
+	st.curOK = true
+	st.stats.accrue(st.curLP, bar.navPrev)
+
+	r.pushBasketRing(st)
+	if st.ringCount < spec.Window {
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "basket-warmup", Detail: st.def.Name})
+		return
+	}
+
+	for w := range spec.Window {
+		levelsWork[w] = st.ring[(st.ringHead+w)%spec.Window]
+	}
+	est, okEst := estimateBasketWindow(st, levelsWork, spec)
+	if !okEst {
+		if st.pos != 0 && !spec.DynamicWeights {
+			// Even if rolling refit degenerates, evaluate exit/stop on the frozen entry vector if valid.
+			if fz, okZ := evalBasketCombinationZ(levelsWork, st.frozenModelBeta, &st.spreadBuf); okZ {
+				bar.ready = true
+				st.stats.core.bars++
+				prev := st.pos
+				st.pos = st.trader.Step(fz)
+				if st.pos == 0 {
+					clear(st.frozenModelBeta)
+					clear(st.frozenUnitWeights)
+				}
+				st.stats.core.observeStep(prev, st.pos, fz, basketHeadlineBeta(st.frozenUnitWeights), bar.decision, spec.Band)
+				return
+			}
+		}
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "basket-warmup", Detail: st.def.Name})
+		return
+	}
+	bar.ready = true
+	st.lastScaleStd = est.scaleStd
+	st.stats.core.bars++
+
+	if !allTradable && st.pos == 0 {
+		return
+	}
+	prev := st.pos
+	if prev == 0 {
+		r.basketFlat(bar, st, est)
+	} else {
+		r.basketHeld(bar, st, est, levelsWork, allTradable, prev)
+	}
+}
+
+// loadBasketLegs copies the leg log prices into st.curLP and reports whether every leg is valid and whether
+// every leg is tradable; the scan stops at the first invalid leg.
+func (r *basketsRun) loadBasketLegs(st *basketState, values map[int32]fcore.Numeric, tradable map[int32]bool) (allValid, allTradable bool) {
+	allValid, allTradable = true, true
+	for j, sid := range st.sids {
+		v, ok := values[sid]
+		if !ok || v.Validity != fcore.Valid || !stats.IsFinite(v.Value) {
+			allValid = false
+			break
+		}
+		if r.spec.UseRawPrice {
+			px := math.Exp(v.Value)
+			if !stats.IsFinite(px) || px <= 0 {
+				allValid = false
+				break
+			}
+		}
+		st.curLP[j] = v.Value
+		if !tradable[sid] {
+			allTradable = false
+		}
+	}
+	return allValid, allTradable
+}
+
+// basketMissingInput pauses a basket with an invalid leg and closes any open position.
+func (r *basketsRun) basketMissingInput(bar *basketsBar, st *basketState) {
+	bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "basket-input-missing", Detail: st.def.Name})
+	st.stats.core.paused++
+	st.stats.core.prevOK = false
+	if st.pos != 0 {
+		st.stats.core.closeEpisode(bar.decision, 0, "leg_missing")
+		st.pos = 0
+		clear(st.frozenModelBeta)
+		clear(st.frozenUnitWeights)
+		st.trader.Reset()
+		bar.ready = true
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "basket-closed-missing-leg", Detail: st.def.Name})
+	}
+}
+
+// pushBasketRing appends the current legs to the basket's rolling window ring.
+func (r *basketsRun) pushBasketRing(st *basketState) {
+	spec := r.spec
+	slot := st.ring[st.ringHead]
+	for j := range len(st.sids) {
+		if spec.UseRawPrice {
+			slot[j] = math.Exp(st.curLP[j])
+		} else {
+			slot[j] = st.curLP[j]
+		}
+	}
+	st.ringHead = (st.ringHead + 1) % spec.Window
+	if st.ringCount < spec.Window {
+		st.ringCount++
+	}
+}
+
+// basketFlat evaluates an entry for a flat basket.
+func (r *basketsRun) basketFlat(bar *basketsBar, st *basketState, est basketEstimate) {
+	spec := r.spec
+	if !bandWouldAttemptEntry(spec.Band, est.z) {
+		st.pos = st.trader.Step(est.z)
+		return
+	}
+	if !est.cointAllowed || !basketHalfLifeAllowed(est.spreadSeries, spec.MinHalfLife, spec.MaxHalfLife) {
+		return
+	}
+	st.pos = st.trader.Step(est.z)
+	if st.pos != 0 {
+		copy(st.frozenModelBeta, est.modelBeta)
+		copy(st.frozenUnitWeights, est.unitWeights)
+	}
+	st.stats.core.observeStep(0, st.pos, est.z, basketHeadlineBeta(st.frozenUnitWeights), bar.decision, spec.Band)
+}
+
+// basketHeld advances a basket that holds a position (prev != 0).
+func (r *basketsRun) basketHeld(bar *basketsBar, st *basketState, est basketEstimate, levelsWork [][]float64, allTradable bool, prev int) {
+	spec := r.spec
+	stepZ := est.z
+	if !spec.DynamicWeights {
+		if fz, okZ := evalBasketCombinationZ(levelsWork, st.frozenModelBeta, &st.spreadBuf); okZ {
+			stepZ = fz
+		} else {
+			stepZ = math.NaN()
+		}
+	}
+	st.pos = st.trader.Step(stepZ)
+	if st.pos != 0 && st.pos != prev {
+		if !allTradable || !est.cointAllowed || !basketHalfLifeAllowed(est.spreadSeries, spec.MinHalfLife, spec.MaxHalfLife) {
+			st.pos = 0
+			clear(st.frozenModelBeta)
+			clear(st.frozenUnitWeights)
+			st.trader.Reset()
+		} else {
+			copy(st.frozenModelBeta, est.modelBeta)
+			copy(st.frozenUnitWeights, est.unitWeights)
+		}
+	} else if st.pos != 0 && spec.DynamicWeights {
+		copy(st.frozenModelBeta, est.modelBeta)
+		copy(st.frozenUnitWeights, est.unitWeights)
+	} else if st.pos == 0 {
+		clear(st.frozenModelBeta)
+		clear(st.frozenUnitWeights)
+	}
+	st.stats.core.observeStep(prev, st.pos, stepZ, basketHeadlineBeta(st.frozenUnitWeights), bar.decision, spec.Band)
+}
+
+// targetWeights turns the per-basket positions into the target weight map and records the hold state for the
+// next decision.
+func (r *basketsRun) targetWeights(navNow float64) map[int32]float64 {
+	spec, states := r.spec, r.states
+	basketGross := computeBasketGrossBudgets(states, spec, r.availCount)
+	finalW := make([][]float64, len(states))
+	idealW := make([][]float64, len(states))
+	preW := make([][]float64, len(states))
+	buffered := make([]bool, len(states))
+
+	for i, st := range states {
+		if st.unavailable != "" {
+			continue
+		}
+		k := len(st.sids)
+		finalW[i] = make([]float64, k)
+		idealW[i] = make([]float64, k)
+		preW[i] = make([]float64, k)
+
+		if st.hasHold && st.curOK && r.prevDecisionNAV > 0 && navNow > 0 {
+			okDrift := true
+			for j := range k {
+				rr := math.Exp(st.curLP[j] - st.holdLP[j])
+				if !stats.IsFinite(rr) {
+					okDrift = false
+					break
+				}
+				preW[i][j] = st.holdW[j] * (r.prevDecisionNAV / navNow) * rr
+			}
+			if !okDrift {
+				copy(preW[i], st.holdW)
+			}
+		} else if st.hasHold {
+			copy(preW[i], st.holdW)
+		}
+
+		if st.pos == 0 {
+			continue
+		}
+		g := basketGross[i]
+		for j := range k {
+			idealW[i][j] = float64(st.pos) * g * st.frozenUnitWeights[j]
+		}
+		copy(finalW[i], idealW[i])
+		if spec.DriftBand > 0 && st.prevPos == st.pos && st.hasHold && st.curOK {
+			var l1 float64
+			for j := range k {
+				l1 += math.Abs(idealW[i][j] - preW[i][j])
+			}
+			if l1 < spec.DriftBand {
+				copy(finalW[i], preW[i])
+				buffered[i] = true
+			}
+		}
+	}
+
+	capBasketGross(states, spec, finalW, idealW, buffered)
+
+	weights := map[int32]float64{}
+	for i, st := range states {
+		if st.unavailable != "" {
+			continue
+		}
+		for j, sid := range st.sids {
+			if finalW[i][j] != 0 {
+				weights[sid] += finalW[i][j]
+			}
+		}
+		if spec.DriftBand > 0 {
+			st.stats.setWeights(finalW[i], preW[i])
+		} else {
+			st.stats.setWeights(finalW[i], st.stats.w)
+		}
+		if st.pos != 0 && st.curOK {
+			copy(st.holdW, finalW[i])
+			copy(st.holdLP, st.curLP)
+			st.hasHold = true
+		} else if st.pos == 0 {
+			clear(st.holdW)
+			st.hasHold = false
+		}
+	}
+	r.prevDecisionNAV = navNow
+	for sid, w := range weights {
+		if w == 0 {
+			delete(weights, sid)
+		}
+	}
+	return weights
+}
+
+// capBasketGross enforces spec.MaxGross on finalW: first by replacing drift-buffered baskets that hold more
+// gross than their ideal weights, then by scaling every basket down proportionally.
+func capBasketGross(states []*basketState, spec BasketsSpec, finalW, idealW [][]float64, buffered []bool) {
+	totalGross := 0.0
+	for i, st := range states {
+		if st.unavailable != "" {
+			continue
+		}
+		for _, w := range finalW[i] {
+			totalGross += math.Abs(w)
+		}
+	}
+	if totalGross <= spec.MaxGross+1e-12 {
+		return
+	}
+	for i, st := range states {
+		if st.unavailable != "" || !buffered[i] {
+			continue
+		}
+		var curG, idG float64
+		for j := range finalW[i] {
+			curG += math.Abs(finalW[i][j])
+			idG += math.Abs(idealW[i][j])
+		}
+		if curG > idG {
+			copy(finalW[i], idealW[i])
+			buffered[i] = false
+		}
+	}
+	reGross := 0.0
+	for i, st := range states {
+		if st.unavailable != "" {
+			continue
+		}
+		for _, w := range finalW[i] {
+			reGross += math.Abs(w)
+		}
+	}
+	if reGross > spec.MaxGross+1e-12 {
+		scale := spec.MaxGross / reGross
+		for i, st := range states {
+			if st.unavailable != "" {
+				continue
+			}
+			for j := range finalW[i] {
+				finalW[i][j] *= scale
+			}
+		}
+	}
 }
 
 type basketEstimate struct {

@@ -266,6 +266,11 @@ func normalizeRollingPairsSpec(spec RollingPairsSpec) (RollingPairsSpec, error) 
 	if spec.Window < 3 {
 		return spec, errors.New("runner: rolling pairs window must be at least 3")
 	}
+	return normalizeRollingPairsModel(spec)
+}
+
+// normalizeRollingPairsModel validates the spread model, band, slot sizing, regime gates and handoff mode.
+func normalizeRollingPairsModel(spec RollingPairsSpec) (RollingPairsSpec, error) {
 	smCfg, bandCfg, err := normalizeSpreadAndBand(spec.SpreadModel, spec.Window, spec.KalmanDelta, spec.KalmanVe, spec.Copula, spec.Band)
 	if err != nil {
 		return spec, err
@@ -539,433 +544,494 @@ func newTrackedRollingPairsBuilder(spec RollingPairsSpec, u fcore.Universe, sidM
 		hist[i] = row
 	}
 
-	var (
-		histHead        int
-		histCount       int
-		decisionBars    int
-		prevDecisionNAV float64
-		retiring        []*activeRollingPair
-		current         []*activeRollingPair
-	)
-	tracker.dashboardPairs = func() []runner.DashboardPair {
-		rows := make([]runner.DashboardPair, 0, len(current)+len(retiring))
-		for _, ap := range current {
-			rows = append(rows, dashboardPair("rolling", ap.pair, ap.state.pos, ap.exitOnly, ""))
-		}
-		for _, ap := range retiring {
-			rows = append(rows, dashboardPair("rolling", ap.pair, ap.state.pos, ap.exitOnly, ""))
-		}
-		return rows
+	run := &rollingRun{
+		spec: spec, gates: gates, candidates: candidates, sidToIdx: sidToIdx, tracker: tracker,
+		allUnavailable: allUnavailable, hist: hist, histCap: histCap,
+	}
+	tracker.dashboardPairs = run.dashboard
+	return run.build, tracker, nil
+}
+
+// rollingRun is the per-run state of a tracked rolling-pairs builder; build is the runner.PortfolioBuilder.
+type rollingRun struct {
+	spec            RollingPairsSpec
+	gates           pairGateConfig
+	candidates      []candidateAsset
+	sidToIdx        map[int32]int
+	tracker         *rollingPairsTracker
+	allUnavailable  bool
+	hist            [][]float64
+	histCap         int
+	histHead        int
+	histCount       int
+	decisionBars    int
+	prevDecisionNAV float64
+	retiring        []*activeRollingPair
+	current         []*activeRollingPair
+}
+
+// rollingBar is the scratch state of one decision.
+type rollingBar struct {
+	decision int64
+	navPrev  float64
+	navNow   float64
+	diags    []fportfolio.Diagnostic
+}
+
+func (r *rollingRun) dashboard() []runner.DashboardPair {
+	rows := make([]runner.DashboardPair, 0, len(r.current)+len(r.retiring))
+	for _, ap := range r.current {
+		rows = append(rows, dashboardPair("rolling", ap.pair, ap.state.pos, ap.exitOnly, ""))
+	}
+	for _, ap := range r.retiring {
+		rows = append(rows, dashboardPair("rolling", ap.pair, ap.state.pos, ap.exitOnly, ""))
+	}
+	return rows
+}
+
+func (r *rollingRun) build(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
+	spec := r.spec
+	navPrev := r.tracker.lastNAV
+	navNow := target.Budget.NAV
+	r.tracker.lastNAV = navNow
+	r.tracker.lastMS = frame.DecisionTime
+
+	if r.allUnavailable {
+		target.Diagnostics = []fportfolio.Diagnostic{{Code: "pairs-all-unavailable", Detail: "fewer than 2 candidate symbols have data in the run window"}}
+		p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
+		return p, nil, err
 	}
 
-	// prewarmPairState feeds historical observations strictly prior to lastSlot in chronological order.
-	prewarmPairState := func(st *pairState, yIdx, xIdx, lastSlot int) {
-		if histCount <= 1 {
-			return
-		}
-		need := spec.Window - 1
-		if need > 0 {
-			type obs struct{ lx, ly float64 }
-			buf := make([]obs, 0, min(need, histCount-1))
-			steps := histCount - 1
-			for step := 1; step <= steps && len(buf) < need; step++ {
-				slot := (lastSlot - step + histCap) % histCap
-				ly, lx := hist[yIdx][slot], hist[xIdx][slot]
-				if stats.IsFinite(lx) && stats.IsFinite(ly) {
-					buf = append(buf, obs{lx: lx, ly: ly})
-				}
-			}
-			for i := len(buf) - 1; i >= 0; i-- {
-				st.spread.ObserveLog(buf[i].lx, buf[i].ly)
-			}
-		}
-		if st.corr != nil {
-			cSteps := min(gates.effectiveCorrWindow()-1, histCount-1)
-			for step := cSteps; step >= 1; step-- {
-				slot := (lastSlot - step + histCap) % histCap
-				ly, lx := hist[yIdx][slot], hist[xIdx][slot]
-				if stats.IsFinite(lx) && stats.IsFinite(ly) {
-					st.corr.ObserveLog(lx, ly)
-				} else {
-					st.corr.ResetPrev()
-				}
-			}
+	tradable := make(map[int32]bool, len(universe.Tradable))
+	for _, sid := range universe.Tradable {
+		tradable[sid] = true
+	}
+	values := frame.Values[pairsLogOutput]
+
+	lastSlot := r.pushHistory(values)
+	r.decisionBars++
+
+	if r.decisionBars < spec.FormationBars {
+		return nil, []fportfolio.Diagnostic{{Code: "pairs-not-ready", Detail: "rolling pairs formation window warming up"}}, nil
+	}
+
+	bar := rollingBar{decision: frame.DecisionTime, navPrev: navPrev, navNow: navNow}
+	for _, ap := range r.retiring {
+		r.prepareAndStepOpen(&bar, values, ap)
+	}
+	for _, ap := range r.current {
+		r.prepareAndStepOpen(&bar, values, ap)
+	}
+
+	if (r.decisionBars-spec.FormationBars)%spec.ReselectBars == 0 {
+		if err := r.reselect(&bar, tradable, lastSlot); err != nil {
+			return nil, nil, err
 		}
 	}
 
-	recordZeroWeight := func(ap *activeRollingPair) {
-		if spec.DriftBand > 0 {
-			ap.rec.stats.setWeightsFrom(0, 0, ap.preWY, ap.preWX)
+	r.openNewPairs(&bar, &frame, values, tradable)
+
+	weights := r.targetWeights()
+
+	if len(r.retiring) > 0 {
+		kept := r.retiring[:0]
+		for _, ap := range r.retiring {
+			if ap.state.pos != 0 {
+				kept = append(kept, ap)
+			}
+		}
+		r.retiring = kept
+	}
+
+	r.prevDecisionNAV = navNow
+	for sid, w := range weights {
+		if w == 0 {
+			delete(weights, sid)
+		}
+	}
+	target.Diagnostics = slices.Clone(bar.diags)
+	p, err := fportfolio.NewTargetPortfolio(target, weights)
+	return p, nil, err
+}
+
+// pushHistory records this bar's candidate log prices into the ring and returns the slot just written.
+func (r *rollingRun) pushHistory(values map[int32]fcore.Numeric) int {
+	lastSlot := r.histHead
+	for idx, c := range r.candidates {
+		v, ok := values[c.sid]
+		if ok && v.Validity == fcore.Valid && stats.IsFinite(v.Value) {
+			r.hist[idx][lastSlot] = v.Value
 		} else {
-			ap.rec.stats.setWeights(0, 0)
+			r.hist[idx][lastSlot] = math.NaN()
 		}
-		ap.state.holdWY, ap.state.holdWX, ap.state.hasHold = 0, 0, false
 	}
+	r.histHead = (r.histHead + 1) % r.histCap
+	if r.histCount < r.histCap {
+		r.histCount++
+	}
+	return lastSlot
+}
 
-	build := func(frame fcore.Frame, universe fcore.Universe, target fportfolio.PortfolioSpec, _ research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fportfolio.Diagnostic, error) {
-		navPrev := tracker.lastNAV
-		navNow := target.Budget.NAV
-		tracker.lastNAV = navNow
-		tracker.lastMS = frame.DecisionTime
-
-		if allUnavailable {
-			target.Diagnostics = []fportfolio.Diagnostic{{Code: "pairs-all-unavailable", Detail: "fewer than 2 candidate symbols have data in the run window"}}
-			p, err := fportfolio.NewTargetPortfolio(target, map[int32]float64{})
-			return p, nil, err
-		}
-
-		tradable := make(map[int32]bool, len(universe.Tradable))
-		for _, sid := range universe.Tradable {
-			tradable[sid] = true
-		}
-		values := frame.Values[pairsLogOutput]
-
-		lastSlot := histHead
-		for idx, c := range candidates {
-			v, ok := values[c.sid]
-			if ok && v.Validity == fcore.Valid && stats.IsFinite(v.Value) {
-				hist[idx][lastSlot] = v.Value
-			} else {
-				hist[idx][lastSlot] = math.NaN()
+// prewarmPairState feeds historical observations strictly prior to lastSlot in chronological order.
+func (r *rollingRun) prewarmPairState(st *pairState, yIdx, xIdx, lastSlot int) {
+	histCount, histCap, hist := r.histCount, r.histCap, r.hist
+	if histCount <= 1 {
+		return
+	}
+	need := r.spec.Window - 1
+	if need > 0 {
+		type obs struct{ lx, ly float64 }
+		buf := make([]obs, 0, min(need, histCount-1))
+		steps := histCount - 1
+		for step := 1; step <= steps && len(buf) < need; step++ {
+			slot := (lastSlot - step + histCap) % histCap
+			ly, lx := hist[yIdx][slot], hist[xIdx][slot]
+			if stats.IsFinite(lx) && stats.IsFinite(ly) {
+				buf = append(buf, obs{lx: lx, ly: ly})
 			}
 		}
-		histHead = (histHead + 1) % histCap
-		if histCount < histCap {
-			histCount++
+		for i := len(buf) - 1; i >= 0; i-- {
+			st.spread.ObserveLog(buf[i].lx, buf[i].ly)
 		}
-		decisionBars++
-
-		if decisionBars < spec.FormationBars {
-			return nil, []fportfolio.Diagnostic{{Code: "pairs-not-ready", Detail: "rolling pairs formation window warming up"}}, nil
+	}
+	if st.corr != nil {
+		cSteps := min(r.gates.effectiveCorrWindow()-1, histCount-1)
+		for step := cSteps; step >= 1; step-- {
+			slot := (lastSlot - step + histCap) % histCap
+			ly, lx := hist[yIdx][slot], hist[xIdx][slot]
+			if stats.IsFinite(lx) && stats.IsFinite(ly) {
+				st.corr.ObserveLog(lx, ly)
+			} else {
+				st.corr.ResetPrev()
+			}
 		}
+	}
+}
 
-		var diags []fportfolio.Diagnostic
-		prepareAndStepOpen := func(ap *activeRollingPair) {
-			st := &ap.state
-			st.prevPos = st.pos
-			st.curOK = false
-			ap.preWY, ap.preWX = 0, 0
-			ap.stepZ = 0
-			ap.observedThisBar = false
+func (r *rollingRun) recordZeroWeight(ap *activeRollingPair) {
+	if r.spec.DriftBand > 0 {
+		ap.rec.stats.setWeightsFrom(0, 0, ap.preWY, ap.preWX)
+	} else {
+		ap.rec.stats.setWeights(0, 0)
+	}
+	ap.state.holdWY, ap.state.holdWX, ap.state.hasHold = 0, 0, false
+}
 
+// prepareAndStepOpen refreshes a retiring/current pair's inputs and advances its held position (flat pairs
+// only accrue and compute their drifted pre-weights here; entries are decided later in openNewPairs).
+func (r *rollingRun) prepareAndStepOpen(bar *rollingBar, values map[int32]fcore.Numeric, ap *activeRollingPair) {
+	spec := r.spec
+	st := &ap.state
+	st.prevPos = st.pos
+	st.curOK = false
+	ap.preWY, ap.preWX = 0, 0
+	ap.stepZ = 0
+	ap.observedThisBar = false
+
+	ly, okY := values[st.y]
+	lx, okX := values[st.x]
+	if !okY || !okX || ly.Validity != fcore.Valid || lx.Validity != fcore.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
+		if st.corr != nil {
+			st.corr.ResetPrev()
+		}
+		if st.hasHold {
+			ap.preWY, ap.preWX = st.holdWY, st.holdWX
+		}
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-input-missing", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+		ap.rec.stats.paused++
+		ap.rec.stats.prevOK = false
+		if st.pos != 0 {
+			ap.rec.stats.closeEpisode(bar.decision, 0, "leg_missing")
+			st.pos, st.beta, st.modelBeta = 0, 0, 0
+			st.resetTrader()
+			bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-closed-missing-leg", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+		}
+		return
+	}
+	st.curLY, st.curLX, st.curOK = ly.Value, lx.Value, true
+	if st.hasHold && r.prevDecisionNAV > 0 && bar.navNow > 0 {
+		ry := math.Exp(st.curLY - st.holdLY)
+		rx := math.Exp(st.curLX - st.holdLX)
+		if stats.IsFinite(ry) && stats.IsFinite(rx) {
+			ap.preWY = st.holdWY * (r.prevDecisionNAV / bar.navNow) * ry
+			ap.preWX = st.holdWX * (r.prevDecisionNAV / bar.navNow) * rx
+		} else {
+			ap.preWY, ap.preWX = st.holdWY, st.holdWX
+		}
+	} else if st.hasHold {
+		ap.preWY, ap.preWX = st.holdWY, st.holdWX
+	}
+	ap.rec.stats.accrue(ly.Value, lx.Value, bar.navPrev)
+
+	if st.pos == 0 {
+		return
+	}
+	if st.corr != nil {
+		st.corr.ObserveLog(st.curLX, st.curLY)
+	}
+	est, ok := st.spread.ObserveLog(st.curLX, st.curLY)
+	ap.observedThisBar = true
+	if !ok {
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+		return
+	}
+	st.lastStd = est.ScaleStd
+	ap.rec.stats.bars++
+	stepZ := est.Z
+	if !spec.DynamicExitZ && !spec.DynamicHedge {
+		if fz, okZ := st.spread.EvalFrozenZ(st.curLX, st.curLY, st.modelBeta); okZ {
+			stepZ = fz
+		} else {
+			stepZ = math.NaN()
+		}
+	}
+	ap.stepZ = stepZ
+	prev := st.pos
+	var closeReason string
+	st.pos, closeReason = st.stepHeld(stepZ, est, spec.Band)
+	if st.pos == 0 {
+		st.beta, st.modelBeta = 0, 0
+	} else if spec.DynamicHedge && !ap.exitOnly && betaAllowed(spec.MinBeta, spec.AllowNegativeBeta, est.NotionalBeta) {
+		st.beta, st.modelBeta = est.NotionalBeta, est.Beta
+	}
+	ap.rec.stats.observeStepWithReason(prev, st.pos, stepZ, st.beta, bar.decision, closeReason)
+}
+
+// reselect picks the new pair set, keeps pairs that remain selected, hands off or closes dropped ones, and
+// creates (prewarmed) states for newly selected pairs.
+func (r *rollingRun) reselect(bar *rollingBar, tradable map[int32]bool, lastSlot int) error {
+	spec := r.spec
+	selected := selectRollingPairs(spec, r.candidates, r.hist, r.histHead, r.histCap, tradable)
+	selectedMap := make(map[Pair]scoredCandidatePair, len(selected))
+	for _, sc := range selected {
+		selectedMap[Pair{Y: sc.ySym, X: sc.xSym}] = sc
+	}
+	existingMap := make(map[Pair]*activeRollingPair, len(r.retiring)+len(r.current))
+	var nextRetiring []*activeRollingPair
+	for _, ap := range r.retiring {
+		nextRetiring = r.handleOldPair(bar, ap, selectedMap, existingMap, nextRetiring)
+	}
+	for _, ap := range r.current {
+		nextRetiring = r.handleOldPair(bar, ap, selectedMap, existingMap, nextRetiring)
+	}
+
+	nextCurrent := make([]*activeRollingPair, 0, len(selected))
+	for _, sc := range selected {
+		pair := Pair{Y: sc.ySym, X: sc.xSym}
+		if ap, exists := existingMap[pair]; exists {
+			nextCurrent = append(nextCurrent, ap)
+			continue
+		}
+		ps, err := newPairState(sc.y, sc.x, r.gates, spec.KalmanDelta, spec.KalmanVe)
+		if err != nil {
+			return err
+		}
+		yIdx, xIdx := r.sidToIdx[sc.y], r.sidToIdx[sc.x]
+		r.prewarmPairState(&ps, yIdx, xIdx, lastSlot)
+		rec := r.tracker.getOrCreate(pair)
+		rec.stats.prevOK = false
+		ap := &activeRollingPair{
+			pair:  pair,
+			rec:   rec,
+			state: ps,
+		}
+		nextCurrent = append(nextCurrent, ap)
+	}
+	r.retiring = nextRetiring
+	r.current = nextCurrent
+	if len(selected) == 0 {
+		bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "rolling-pairs-empty-selection", Detail: "no candidate pair passed formation filters"})
+	}
+	return nil
+}
+
+// handleOldPair decides the fate of a pair from the previous selection: keep it, drop it flat, close it at once
+// (immediate handoff) or queue it for exit-only retirement; it returns the updated retiring list.
+func (r *rollingRun) handleOldPair(bar *rollingBar, ap *activeRollingPair, selectedMap map[Pair]scoredCandidatePair, existingMap map[Pair]*activeRollingPair, nextRetiring []*activeRollingPair) []*activeRollingPair {
+	if _, keep := selectedMap[ap.pair]; keep {
+		ap.exitOnly = false
+		existingMap[ap.pair] = ap
+		return nextRetiring
+	}
+	if ap.state.pos == 0 {
+		if ap.state.prevPos != 0 {
+			r.recordZeroWeight(ap)
+		}
+		return nextRetiring
+	}
+	if r.spec.HandoffMode == "immediate" {
+		ap.rec.stats.closeEpisode(bar.decision, finite0(ap.stepZ), "reselect")
+		ap.state.pos, ap.state.beta, ap.state.modelBeta = 0, 0, 0
+		ap.state.resetTrader()
+		r.recordZeroWeight(ap)
+		return nextRetiring
+	}
+	ap.exitOnly = true
+	return append(nextRetiring, ap)
+}
+
+// openNewPairs evaluates entries for current pairs that were not observed while holding a position.
+func (r *rollingRun) openNewPairs(bar *rollingBar, frame *fcore.Frame, values map[int32]fcore.Numeric, tradable map[int32]bool) {
+	spec := r.spec
+	usedSlots := 0
+	retiringUnordered := make(map[[2]int32]bool, len(r.retiring))
+	for _, ap := range r.retiring {
+		if ap.state.pos != 0 {
+			usedSlots++
+			lo, hi := min(ap.state.y, ap.state.x), max(ap.state.y, ap.state.x)
+			retiringUnordered[[2]int32{lo, hi}] = true
+		}
+	}
+	for _, ap := range r.current {
+		if ap.state.pos != 0 {
+			usedSlots++
+		}
+	}
+
+	for _, ap := range r.current {
+		if ap.observedThisBar {
+			continue
+		}
+		st := &ap.state
+		if !st.curOK {
 			ly, okY := values[st.y]
 			lx, okX := values[st.x]
 			if !okY || !okX || ly.Validity != fcore.Valid || lx.Validity != fcore.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
 				if st.corr != nil {
 					st.corr.ResetPrev()
 				}
-				if st.hasHold {
-					ap.preWY, ap.preWX = st.holdWY, st.holdWX
-				}
-				diags = append(diags, fportfolio.Diagnostic{Code: "pair-input-missing", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-				ap.rec.stats.paused++
-				ap.rec.stats.prevOK = false
-				if st.pos != 0 {
-					ap.rec.stats.closeEpisode(frame.DecisionTime, 0, "leg_missing")
-					st.pos, st.beta, st.modelBeta = 0, 0, 0
-					st.resetTrader()
-					diags = append(diags, fportfolio.Diagnostic{Code: "pair-closed-missing-leg", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-				}
-				return
+				continue
 			}
 			st.curLY, st.curLX, st.curOK = ly.Value, lx.Value, true
-			if st.hasHold && prevDecisionNAV > 0 && navNow > 0 {
-				ry := math.Exp(st.curLY - st.holdLY)
-				rx := math.Exp(st.curLX - st.holdLX)
-				if stats.IsFinite(ry) && stats.IsFinite(rx) {
-					ap.preWY = st.holdWY * (prevDecisionNAV / navNow) * ry
-					ap.preWX = st.holdWX * (prevDecisionNAV / navNow) * rx
-				} else {
-					ap.preWY, ap.preWX = st.holdWY, st.holdWX
-				}
-			} else if st.hasHold {
-				ap.preWY, ap.preWX = st.holdWY, st.holdWX
-			}
-			ap.rec.stats.accrue(ly.Value, lx.Value, navPrev)
-
-			if st.pos == 0 {
-				return
-			}
-			if st.corr != nil {
-				st.corr.ObserveLog(st.curLX, st.curLY)
-			}
-			est, ok := st.spread.ObserveLog(st.curLX, st.curLY)
-			ap.observedThisBar = true
-			if !ok {
-				diags = append(diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-				return
-			}
-			st.lastStd = est.ScaleStd
-			ap.rec.stats.bars++
-			stepZ := est.Z
-			if !spec.DynamicExitZ && !spec.DynamicHedge {
-				if fz, okZ := st.spread.EvalFrozenZ(st.curLX, st.curLY, st.modelBeta); okZ {
-					stepZ = fz
-				} else {
-					stepZ = math.NaN()
-				}
-			}
-			ap.stepZ = stepZ
-			prev := st.pos
-			var closeReason string
-			st.pos, closeReason = st.stepHeld(stepZ, est, spec.Band)
-			if st.pos == 0 {
-				st.beta, st.modelBeta = 0, 0
-			} else if spec.DynamicHedge && !ap.exitOnly && betaAllowed(spec.MinBeta, spec.AllowNegativeBeta, est.NotionalBeta) {
-				st.beta, st.modelBeta = est.NotionalBeta, est.Beta
-			}
-			ap.rec.stats.observeStepWithReason(prev, st.pos, stepZ, st.beta, frame.DecisionTime, closeReason)
+			ap.rec.stats.accrue(ly.Value, lx.Value, bar.navPrev)
 		}
-
-		for _, ap := range retiring {
-			prepareAndStepOpen(ap)
+		if st.corr != nil {
+			st.corr.ObserveLog(st.curLX, st.curLY)
 		}
-		for _, ap := range current {
-			prepareAndStepOpen(ap)
+		est, ok := st.spread.ObserveLog(st.curLX, st.curLY)
+		ap.observedThisBar = true
+		if !ok {
+			bar.diags = append(bar.diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
+			continue
 		}
-
-		isReselect := (decisionBars-spec.FormationBars)%spec.ReselectBars == 0
-		if isReselect {
-			selected := selectRollingPairs(spec, candidates, hist, histHead, histCap, tradable)
-			selectedMap := make(map[Pair]scoredCandidatePair, len(selected))
-			for _, sc := range selected {
-				selectedMap[Pair{Y: sc.ySym, X: sc.xSym}] = sc
-			}
-			existingMap := make(map[Pair]*activeRollingPair, len(retiring)+len(current))
-			var nextRetiring []*activeRollingPair
-			handleOld := func(ap *activeRollingPair) {
-				if _, keep := selectedMap[ap.pair]; keep {
-					ap.exitOnly = false
-					existingMap[ap.pair] = ap
-					return
-				}
-				if ap.state.pos == 0 {
-					if ap.state.prevPos != 0 {
-						recordZeroWeight(ap)
-					}
-					return
-				}
-				if spec.HandoffMode == "immediate" {
-					ap.rec.stats.closeEpisode(frame.DecisionTime, finite0(ap.stepZ), "reselect")
-					ap.state.pos, ap.state.beta, ap.state.modelBeta = 0, 0, 0
-					ap.state.resetTrader()
-					recordZeroWeight(ap)
-					return
-				}
-				ap.exitOnly = true
-				nextRetiring = append(nextRetiring, ap)
-			}
-			for _, ap := range retiring {
-				handleOld(ap)
-			}
-			for _, ap := range current {
-				handleOld(ap)
-			}
-
-			nextCurrent := make([]*activeRollingPair, 0, len(selected))
-			for _, sc := range selected {
-				pair := Pair{Y: sc.ySym, X: sc.xSym}
-				if ap, exists := existingMap[pair]; exists {
-					nextCurrent = append(nextCurrent, ap)
-					continue
-				}
-				ps, err := newPairState(sc.y, sc.x, gates, spec.KalmanDelta, spec.KalmanVe)
-				if err != nil {
-					return nil, nil, err
-				}
-				yIdx, xIdx := sidToIdx[sc.y], sidToIdx[sc.x]
-				prewarmPairState(&ps, yIdx, xIdx, lastSlot)
-				rec := tracker.getOrCreate(pair)
-				rec.stats.prevOK = false
-				ap := &activeRollingPair{
-					pair:  pair,
-					rec:   rec,
-					state: ps,
-				}
-				nextCurrent = append(nextCurrent, ap)
-			}
-			retiring = nextRetiring
-			current = nextCurrent
-			if len(selected) == 0 {
-				diags = append(diags, fportfolio.Diagnostic{Code: "rolling-pairs-empty-selection", Detail: "no candidate pair passed formation filters"})
-			}
+		st.lastStd = est.ScaleStd
+		ap.rec.stats.bars++
+		if !tradable[st.y] || !tradable[st.x] {
+			continue
 		}
-
-		usedSlots := 0
-		retiringUnordered := make(map[[2]int32]bool, len(retiring))
-		for _, ap := range retiring {
-			if ap.state.pos != 0 {
-				usedSlots++
-				lo, hi := min(ap.state.y, ap.state.x), max(ap.state.y, ap.state.x)
-				retiringUnordered[[2]int32{lo, hi}] = true
-			}
-		}
-		for _, ap := range current {
-			if ap.state.pos != 0 {
-				usedSlots++
-			}
-		}
-
-		for _, ap := range current {
-			if ap.observedThisBar {
-				continue
-			}
-			st := &ap.state
-			if !st.curOK {
-				ly, okY := values[st.y]
-				lx, okX := values[st.x]
-				if !okY || !okX || ly.Validity != fcore.Valid || lx.Validity != fcore.Valid || !stats.IsFinite(ly.Value) || !stats.IsFinite(lx.Value) {
-					if st.corr != nil {
-						st.corr.ResetPrev()
-					}
-					continue
-				}
-				st.curLY, st.curLX, st.curOK = ly.Value, lx.Value, true
-				ap.rec.stats.accrue(ly.Value, lx.Value, navPrev)
-			}
-			if st.corr != nil {
-				st.corr.ObserveLog(st.curLX, st.curLY)
-			}
-			est, ok := st.spread.ObserveLog(st.curLX, st.curLY)
-			ap.observedThisBar = true
-			if !ok {
-				diags = append(diags, fportfolio.Diagnostic{Code: "pair-warmup", Detail: fmt.Sprintf("%d/%d", st.y, st.x)})
-				continue
-			}
-			st.lastStd = est.ScaleStd
-			ap.rec.stats.bars++
-			if !tradable[st.y] || !tradable[st.x] {
-				continue
-			}
-			proposed := st.previewFlat(est)
-			if proposed == 0 {
-				st.pos = st.stepFlat(est)
-				continue
-			}
-			lo, hi := min(st.y, st.x), max(st.y, st.x)
-			canOpen := usedSlots < spec.PairCount &&
-				!retiringUnordered[[2]int32{lo, hi}] &&
-				checkPairEntryAllowed(gates, ap.pair, st, est, proposed, frame.DecisionTime, frame)
-			if !canOpen {
-				continue
-			}
-			prev := st.pos
+		proposed := st.previewFlat(est)
+		if proposed == 0 {
 			st.pos = st.stepFlat(est)
-			if st.pos != 0 {
-				st.beta, st.modelBeta = est.NotionalBeta, est.Beta
-				usedSlots++
-			}
-			ap.rec.stats.observeStep(prev, st.pos, est.Z, st.beta, frame.DecisionTime, spec.Band)
+			continue
 		}
-
-		combined := make([]*activeRollingPair, 0, len(retiring)+len(current))
-		combined = append(combined, retiring...)
-		combined = append(combined, current...)
-
-		var pairGross []float64
-		if spec.WeightMode == "inverse_vol" && len(combined) > 0 {
-			states := make([]*pairState, len(combined))
-			retiringOpenCount := 0
-			for i, ap := range combined {
-				states[i] = &ap.state
-				if ap.exitOnly && ap.state.pos != 0 {
-					retiringOpenCount++
-				}
-			}
-			slotBudget := min(spec.PairCount, retiringOpenCount+len(current))
-			totalGross := math.Min(1.0, spec.Gross*float64(slotBudget))
-			capPerPair := spec.MaxPairGross
-			if capPerPair == 0 {
-				capPerPair = math.Min(totalGross, 2*spec.Gross)
-			}
-			pairGross = allocateInverseVolGross(states, totalGross, capPerPair)
+		lo, hi := min(st.y, st.x), max(st.y, st.x)
+		canOpen := usedSlots < spec.PairCount &&
+			!retiringUnordered[[2]int32{lo, hi}] &&
+			checkPairEntryAllowed(r.gates, ap.pair, st, est, proposed, bar.decision, *frame)
+		if !canOpen {
+			continue
 		}
-
-		wyList := make([]float64, len(combined))
-		wxList := make([]float64, len(combined))
-		idealWY := make([]float64, len(combined))
-		idealWX := make([]float64, len(combined))
-		buffered := make([]bool, len(combined))
-
-		for i, ap := range combined {
-			st := &ap.state
-			if st.pos == 0 {
-				continue
-			}
-			g := spec.Gross
-			if pairGross != nil {
-				g = pairGross[i]
-			}
-			norm := 1 + math.Abs(st.beta)
-			s := float64(st.pos) * g / norm
-			iwY, iwX := s, -s*st.beta
-			idealWY[i], idealWX[i] = iwY, iwX
-			wy, wx := iwY, iwX
-			if spec.DriftBand > 0 && st.prevPos == st.pos && st.hasHold && st.curOK {
-				if math.Abs(iwY-ap.preWY)+math.Abs(iwX-ap.preWX) < spec.DriftBand {
-					wy, wx = ap.preWY, ap.preWX
-					buffered[i] = true
-				}
-			}
-			wyList[i], wxList[i] = wy, wx
+		prev := st.pos
+		st.pos = st.stepFlat(est)
+		if st.pos != 0 {
+			st.beta, st.modelBeta = est.NotionalBeta, est.Beta
+			usedSlots++
 		}
-
-		totalG := 0.0
-		for i := range combined {
-			totalG += math.Abs(wyList[i]) + math.Abs(wxList[i])
-		}
-		if totalG > 1+1e-12 {
-			for i := range combined {
-				if buffered[i] && math.Abs(wyList[i])+math.Abs(wxList[i]) > math.Abs(idealWY[i])+math.Abs(idealWX[i]) {
-					wyList[i], wxList[i] = idealWY[i], idealWX[i]
-					buffered[i] = false
-				}
-			}
-		}
-
-		weights := map[int32]float64{}
-		for i, ap := range combined {
-			st := &ap.state
-			wy, wx := wyList[i], wxList[i]
-			if wy != 0 || wx != 0 {
-				weights[st.y] += wy
-				weights[st.x] += wx
-			}
-			if spec.DriftBand > 0 {
-				ap.rec.stats.setWeightsFrom(wy, wx, ap.preWY, ap.preWX)
-			} else {
-				ap.rec.stats.setWeights(wy, wx)
-			}
-			if st.pos != 0 && st.curOK {
-				st.holdWY, st.holdWX = wy, wx
-				st.holdLY, st.holdLX = st.curLY, st.curLX
-				st.hasHold = true
-			} else if st.pos == 0 {
-				st.holdWY, st.holdWX, st.hasHold = 0, 0, false
-			}
-		}
-
-		if len(retiring) > 0 {
-			kept := retiring[:0]
-			for _, ap := range retiring {
-				if ap.state.pos != 0 {
-					kept = append(kept, ap)
-				}
-			}
-			retiring = kept
-		}
-
-		prevDecisionNAV = navNow
-		for sid, w := range weights {
-			if w == 0 {
-				delete(weights, sid)
-			}
-		}
-		target.Diagnostics = slices.Clone(diags)
-		p, err := fportfolio.NewTargetPortfolio(target, weights)
-		return p, nil, err
+		ap.rec.stats.observeStep(prev, st.pos, est.Z, st.beta, bar.decision, spec.Band)
 	}
-	return build, tracker, nil
+}
+
+// targetWeights turns the retiring and current pair positions into the target weight map (drift-band
+// buffering, gross cap) and records the hold state for the next decision.
+func (r *rollingRun) targetWeights() map[int32]float64 {
+	spec := r.spec
+	combined := make([]*activeRollingPair, 0, len(r.retiring)+len(r.current))
+	combined = append(combined, r.retiring...)
+	combined = append(combined, r.current...)
+
+	var pairGross []float64
+	if spec.WeightMode == "inverse_vol" && len(combined) > 0 {
+		states := make([]*pairState, len(combined))
+		retiringOpenCount := 0
+		for i, ap := range combined {
+			states[i] = &ap.state
+			if ap.exitOnly && ap.state.pos != 0 {
+				retiringOpenCount++
+			}
+		}
+		slotBudget := min(spec.PairCount, retiringOpenCount+len(r.current))
+		totalGross := math.Min(1.0, spec.Gross*float64(slotBudget))
+		capPerPair := spec.MaxPairGross
+		if capPerPair == 0 {
+			capPerPair = math.Min(totalGross, 2*spec.Gross)
+		}
+		pairGross = allocateInverseVolGross(states, totalGross, capPerPair)
+	}
+
+	wyList := make([]float64, len(combined))
+	wxList := make([]float64, len(combined))
+	idealWY := make([]float64, len(combined))
+	idealWX := make([]float64, len(combined))
+	buffered := make([]bool, len(combined))
+
+	for i, ap := range combined {
+		st := &ap.state
+		if st.pos == 0 {
+			continue
+		}
+		g := spec.Gross
+		if pairGross != nil {
+			g = pairGross[i]
+		}
+		norm := 1 + math.Abs(st.beta)
+		s := float64(st.pos) * g / norm
+		iwY, iwX := s, -s*st.beta
+		idealWY[i], idealWX[i] = iwY, iwX
+		wy, wx := iwY, iwX
+		if spec.DriftBand > 0 && st.prevPos == st.pos && st.hasHold && st.curOK {
+			if math.Abs(iwY-ap.preWY)+math.Abs(iwX-ap.preWX) < spec.DriftBand {
+				wy, wx = ap.preWY, ap.preWX
+				buffered[i] = true
+			}
+		}
+		wyList[i], wxList[i] = wy, wx
+	}
+
+	totalG := 0.0
+	for i := range combined {
+		totalG += math.Abs(wyList[i]) + math.Abs(wxList[i])
+	}
+	if totalG > 1+1e-12 {
+		for i := range combined {
+			if buffered[i] && math.Abs(wyList[i])+math.Abs(wxList[i]) > math.Abs(idealWY[i])+math.Abs(idealWX[i]) {
+				wyList[i], wxList[i] = idealWY[i], idealWX[i]
+				buffered[i] = false
+			}
+		}
+	}
+
+	weights := map[int32]float64{}
+	for i, ap := range combined {
+		st := &ap.state
+		wy, wx := wyList[i], wxList[i]
+		if wy != 0 || wx != 0 {
+			weights[st.y] += wy
+			weights[st.x] += wx
+		}
+		if spec.DriftBand > 0 {
+			ap.rec.stats.setWeightsFrom(wy, wx, ap.preWY, ap.preWX)
+		} else {
+			ap.rec.stats.setWeights(wy, wx)
+		}
+		if st.pos != 0 && st.curOK {
+			st.holdWY, st.holdWX = wy, wx
+			st.holdLY, st.holdLX = st.curLY, st.curLX
+			st.hasHold = true
+		} else if st.pos == 0 {
+			st.holdWY, st.holdWX, st.hasHold = 0, 0, false
+		}
+	}
+	return weights
 }
 
 // selectRollingPairs screens all candidate pairs on the trailing FormationBars ending at

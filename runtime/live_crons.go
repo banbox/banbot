@@ -294,7 +294,7 @@ func sendRuntimeMessage(deps *biz.RuntimeDeps, message map[string]interface{}) {
 	if deps == nil || deps.Notifications == nil {
 		return
 	}
-	notify.SendMap(deps.Notifications, message)
+	notify.SendMap(deps.Context(), deps.Notifications, message)
 }
 
 // cronEquityCurve records the live equity curve every trd.EquityIntervalMS

@@ -266,9 +266,9 @@
 
 | 任务 | 内容 | 对应条目 | 状态 | 备注 |
 |---|---|---|---|---|
-| W12-FACTOR | FAC-11 冻结期列式提取；factor/quant 超复杂度函数拆分（36+3 项） | FAC-11 / XC-6 | 进行中 | |
+| W12-FACTOR | FAC-11 冻结期列式提取；factor/quant 超复杂度函数拆分（36+3 项） | FAC-11 / XC-6 | 已完成 | refactor/w12-factor；FAC-11 评估后保留（剖面显示 `loadFields`/`Number` <0.3%，列式抽取只会把同样次数的读取移到 `Freeze`），数据写入 factor.md；39 项复杂度条目全部拆分并删除（factor 36 + quant 3），无保留项；热路径（`Session.evaluate`、`crossSection`、`evalRolling1`、`Freeze`、`CopulaTrader.Step`、statarb 构建器、`RegisterRiskPortfolioBuilder`、`risk.Optimize`）做过 -benchmem A/B，allocs 不升 |
 | W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 进行中 | |
 | W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 进行中 | |
-| W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 进行中 | |
-| W12-CLOCKCTX | web/orm/data/rpc/script 等 xc7 ctxbg 与 timenow 白名单收缩（注入时钟与调用方 ctx） | XC-7 | 进行中 | |
+| W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 已完成 | 43 项全部拆分移除（lab 16、strat 6、web 6、tools 3、opt 3、entry 3、research 2、config 2、runtimeplan 1、rule 1），白名单 114→71；strat 热路径 A/B（BacktestBaseline、CoreSignalsReplay、strat/engine、strat 基准）allocs 不增 |
+| W12-CLOCKCTX | web/orm/data/rpc/script 等 xc7 ctxbg 与 timenow 白名单收缩（注入时钟与调用方 ctx） | XC-7 | 已完成 | 守卫结构化放行纯耗时/截止算术的 `time.Now()`（含分类器测试），timenow 约 -30 处；ctxbg 将 series plan、dataio、auth、关停路径改为传调用方 ctx（`WithoutCancel` 用于关停/终态落库）；其余条目理由全部改写为精确原因；后续：删除 ctx-less 便捷包装（notify.Send/SendMap 带 ctx、Session.SendMsg、BackTest.Run、research.Run 全部方法、PairPicker 带 ctx），守卫同时登记 `WithoutCancel`（ctxbg 65 处/122 点） |
 

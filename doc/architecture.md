@@ -68,7 +68,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 零新增包级可变状态 | 注册表统一 `internal/registry.Registry[K,V]`；锁用 `internal/lock`（`-tags deadlock` 切 go-deadlock）；登记的存量只许减少 | `TestGlobals` + `globals_allowlist.txt`（当前 6 项，分布在 4 个包，全部是身份计数器与性能池/类型记忆；字面量只读查表与惰性常量由守卫按结构识别，不登记） |
 | Env 不可变、Deps 窄化 | `rtenv.Env{Core, Clock, Config, Symbols, Storage, Markets}` 由 `biz/data/goods` 的 `RuntimeDeps` 与 `engine.State` 嵌入同一指针；值拷贝后要改 Env 字段必须先 `Env.With(nil)` 派生 | `TestNoEnvMutationThroughValueCopies` |
 | 配置 Spec 只读 | 运行时持不可变 `*config.Spec`，`View()` 返回的共享视图不得被写；要改须 `Derive`/`CloneForRun` | `TestSpecViewIsReadOnly` |
-| 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 0 处、logfacade 1 处、ctxbg 125 处、timenow 266 处，后两者含逐处写明原因的墙钟/生命周期根） |
+| 横切一致性（XC-7） | `fmt.Errorf` 带错误操作数必须 `%w`；`context.Background()` 只在组合根；业务时间走 `btime.ClockState`，`time.Now()` 仅限墙钟场景；日志只经 `banexg/log`（不用 `zap.L()`/标准库 `log`） | `TestXC7` + `xc7_{errorf,ctxbg,timenow,logfacade}_allowlist.txt`（只许减少；当前 errorf 0 处、logfacade 1 处、ctxbg 65 个文件/122 处（含 `context.WithoutCancel`）、timenow 108 个文件/210 处，后两者含逐处写明原因的墙钟/生命周期根；仅用于耗时/截止算术的 `time.Now()` 由守卫结构化放行） |
 | 存储双后端对等、方言集中 | 引擎分支只在 `orm/storage` 的 `Backend` 实现里；`VersionedTable` 承载元数据表；`orm/qdbx` 是 WAL 可见性/表替换的唯一实现，`Replace` 只接受 `VerifiedPlan` | `TestEngineBranchesLiveInBackends`、`qdbx` 的超时/删前验证回归测试 |
 | 纯包保持纯 | 日历、规则、定价只依赖标准库 | `TestPurePackagesImportStdlibOnly` |
 | 执行层与回测/ORM 隔离 | live 执行包不依赖 `orm` 和 `sim`；业务层经能力接口使用执行层 | `TestExecutionDoesNotDependOnORM`、`TestBizDoesNotImportExecutionInternals` |
@@ -77,7 +77,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 一个概念一个实现 | `Definition`/`Trial`（`internal/defs`、`internal/trial`）；`Calendar.Bind(tf)` 的 `Grid`；`BarAssembler`；`Operation` 生成 HTTP/MCP/OpenAPI/TS | 各包的等价性/契约测试（回测与实盘共用 `BarAssembler` 的等价性测试、`execution/ledger/orderfsm_test.go` 全表测试、`TestRollBacktestAndLiveProduceTheSameEventsAndPositions`） |
 | 性能是验收项 | 热路径改动用串行交替 A/B 对比，回退 ≤5%；JS 策略开销有倍数门禁 | `TestJSDualMAOverheadBound` 等；基准见 §4 |
 
-**守卫范围的限制**：`TestComplexity` 以圈复杂度 ≤40 为门禁（存量只许下降，登记在 `complexity_allowlist.txt`），没有函数行数门禁；包大小软门禁仅对 web 适配包生效。
+**守卫范围的限制**：`TestComplexity` 以圈复杂度 ≤40 为门禁（存量只许下降，登记在 `complexity_allowlist.txt`，当前 32 项，factor/quant/lab/research/strat/opt/tools/config/rule/runtimeplan/web/entry 已清零），没有函数行数门禁；包大小软门禁仅对 web 适配包生效。
 
 ---
 
@@ -94,7 +94,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 订单门面 | **部分完成**。Shared/Hub 两套投影与 TP 阶梯合并为共享纯投影内核 `ts_projection.go` 与单一 `TpLadder`，远程命令改为命令表；**`TSOrderMgr` 没有合成一个类型**：Shared 的同步检查点事务/无墙钟语义与 Hub 的异步发送/journal 语义不同，强行统一会改变混合回放 TP 触发时机并给回放热路径加 journal 写 |
 | 账本 | 已完成（方案调整）。`ledger.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
 | 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现共用契约测试；**保留内存实现**，因为 SQLite `:memory:` 慢约 7×，会让回测回退。实盘读写分离（WAL 只读连接池）、同 owner 步内多笔 fill 组提交与订单/成交 payload 紧凑二进制已由 W8-STORE、W10-ORDERSTATE 合并（EXE-11） |
-| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；回放 `Run` 与实盘 `Live` 已共用 `runner/step.go` 的 `roundStep` 回合步进核（W10-FACTORLIVE；输入喂入、快照/屏障、锁与实时钟检查留在驱动层），`Config` 仍保持单一结构（其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，Step 为单一语义、Batch 缺省重放，tav 向量化覆盖保留（全量重放实测 +87%，FAC-9）；内容哈希只有一个 `appendCanonical` 编码器（FAC-11） |
+| 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；回放 `Run` 与实盘 `Live` 已共用 `runner/step.go` 的 `roundStep` 回合步进核（W10-FACTORLIVE；输入喂入、快照/屏障、锁与实时钟检查留在驱动层），`Config` 仍保持单一结构（其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，Step 为单一语义、Batch 缺省重放，tav 向量化覆盖保留（全量重放实测 +87%，FAC-9）；内容哈希只有一个 `appendCanonical` 编码器；Freeze 时列式抽取经剖面评估无收益而保留（`loadFields` 已按行一次读取，占比 <0.3%，FAC-11） |
 | 运行模式分叉 | 已完成（BIZ-8）。`biz/trader` 的 bar 流水线只有一条，模式差异收进 `BarPolicy`（`backtestPolicy`/`livePolicy`/`plainPolicy`：BeforeBar 空洞/退市、粗周期回退撮合、换月对账、过期/延迟、日志、并行度），`NewTrader` 一次选定；串行与并行共用 `runAccount`，只差调度（`for` 对 `fanOut`，失败取最小 key）；回测永远串行且按 key 排序 |
 | 引擎组合 | 已完成。`Engine` + `RegisterEngine`，mixed 为 factor 宿主 + TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内 |
 

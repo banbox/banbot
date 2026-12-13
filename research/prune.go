@@ -3,6 +3,7 @@ package research
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -58,9 +59,9 @@ func (r *Run) markdownEvidenceReferences() (string, error) {
 }
 
 // planPrune: gates -> allowed deletions (pure) -> existing receipt validation or a fresh pending plan.
-func (r *Run) planPrune() (PrunePlan, error) {
+func (r *Run) planPrune(ctx context.Context) (PrunePlan, error) {
 	var plan PrunePlan
-	check, err := r.Check()
+	check, err := r.Check(ctx)
 	if err != nil {
 		return plan, err
 	}
@@ -203,14 +204,14 @@ func (r *Run) freshPrunePlan(metricsSHA string, allowed map[string]PruneFile) (P
 	return plan, nil
 }
 
-func (r *Run) Prune(apply bool) (PrunePlan, error) {
+func (r *Run) Prune(ctx context.Context, apply bool) (PrunePlan, error) {
 	if !apply {
-		return r.planPrune()
+		return r.planPrune(ctx)
 	}
 	var plan PrunePlan
-	err := r.mutate(func() error {
+	err := r.mutate(ctx, func() error {
 		var err error
-		plan, err = r.planPrune()
+		plan, err = r.planPrune(ctx)
 		if err != nil || len(plan.Pending) == 0 {
 			return err
 		}

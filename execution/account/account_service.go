@@ -350,7 +350,7 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			seen := make(map[string]bool)
 			for _, o := range venue.OpenOrders {
 				if !o.Found || !o.Authoritative || !o.Complete || o.Canceled || o.Receipt.ExchangeID == "" || !(known[o.Receipt.ExchangeID] || uncertain[o.Receipt.ExchangeID]) || seen[o.Receipt.ExchangeID] {
-					freezeErr := s.FreezeFailure(context.WithoutCancel(ctx), id+"/unmatched-order", nowMS)
+					freezeErr := s.FreezeFailure(detachedPersist(ctx), id+"/unmatched-order", nowMS)
 					return errors.Join(errors.New("execution: unmatched or incomplete venue open order freezes shared account"), freezeErr)
 				}
 				seen[o.Receipt.ExchangeID] = true
@@ -704,7 +704,7 @@ func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS 
 		return err
 	}
 	// the outcome of an order already sent is read even when ctx ends meanwhile: a refusal must not be missed
-	settled := context.WithoutCancel(ctx)
+	settled := detachedPersist(ctx)
 	// Orders the venue refused end the pending entries/exits that planned them (pending_refusal.go), also when a
 	// later order of the plan fails.
 	var refused []refusedOrder

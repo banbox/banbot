@@ -308,25 +308,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		return nil, errs.NewMsg(errs.CodeRunTime, "TotalLegal of wallets is empty")
 	}
 	// 更新起止时间、最小周期
-	var startMS = odList[0].RealEnterMS()
-	var endMS = odList[0].RealExitMS()
-	var tfSecs = utils2.TFToSecs(odList[0].Timeframe)
-	pairOrders := make(map[int32][]*ormo.InOutOrder)
-	hitSlTp := 0
-	for _, od := range odList {
-		enterAt := od.RealEnterMS()
-		if enterAt > 0 && enterAt < startMS {
-			startMS = enterAt
-		}
-		endMS = max(endMS, od.RealExitMS())
-		curSecs := utils2.TFToSecs(od.Timeframe)
-		tfSecs = min(tfSecs, curSecs)
-		sid := deps.orderSid(od)
-		pairOrders[sid] = append(pairOrders[sid], od)
-		if od.GetInfoString(ormo.OdInfoSLTP) == "yes" {
-			hitSlTp += 1
-		}
-	}
+	startMS, endMS, tfSecs, hitSlTp, pairOrders := scanReportOrders(odList, deps)
 	btRes.HitSlTp = hitSlTp
 	tfMSecs := int64(tfSecs * 1000)
 	startMS = utils2.AlignTfMSecs(startMS, tfMSecs)
@@ -341,30 +323,8 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		return nil, err
 	}
 	// 检查计算结果是否正确
-	numMap := make(map[int]int)
-	failMap := make(map[string]float64)
-	for _, sta := range pairStats {
-		key := len(sta.KLines)
-		if len(sta.Returns) != key {
-			return nil, errs.NewMsg(errs.CodeRunTime, "%s len(Klines) != len(Returns)", sta.Symbol)
-		}
-		num, _ := numMap[key]
-		numMap[key] = num + 1
-		profitSum := float64(0)
-		for _, od := range sta.Orders {
-			profitSum += od.Profit
-		}
-		retSum := floats.Sum(sta.Returns)
-		diffRate := math.Abs(profitSum-retSum) / max(profitSum, retSum)
-		if diffRate > 0.03 {
-			failMap[sta.Symbol] = math.Round(diffRate * 100)
-		}
-	}
-	if len(numMap) > 1 {
-		return nil, errs.NewMsg(errs.CodeRunTime, "pairStats len not same: %v", numMap)
-	}
-	if len(failMap) > 0 {
-		btRes.logger().Warn("Sum(Returns) and Sum(Profits) differs too much", zap.Any("pair pcts", failMap))
+	if err = checkPairStatsConsistency(btRes, pairStats); err != nil {
+		return nil, err
 	}
 	odList = reportReplayOrder(odList)
 	if deps.Core != nil {
@@ -383,23 +343,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		curAlignMS += tfMSecs
 		curMS := curAlignMS + offsetMS
 		// 更新所有品种价格
-		prices := make(map[int32]float64)
-		var pricePoints []marketstate.PricePoint
-		for _, sta := range pairStats {
-			for sta.Idx < len(sta.KLines) {
-				bar := sta.KLines[sta.Idx]
-				if bar.Time < barStartMs {
-					sta.Idx++
-					continue
-				}
-				if bar.Time == barStartMs {
-					sta.Idx++
-					prices[sta.ID] = bar.Close
-					pricePoints = append(pricePoints, marketstate.PricePoint{Ins: sta.Instrument, Price: bar.Close})
-				}
-				break
-			}
-		}
+		prices, pricePoints := advanceBarPrices(pairStats, barStartMs)
 		if deps.Clock != nil {
 			deps.Clock.SetTimeMS(curMS)
 		}
@@ -492,6 +436,84 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 			zap.Float64("calc_diff", btRes.CalcDiff))
 	}
 	return btRes, nil
+}
+
+// scanReportOrders returns the replay time span, the smallest timeframe seconds,
+// the number of orders that hit SL/TP and the orders grouped by symbol id.
+func scanReportOrders(odList []*ormo.InOutOrder, deps *ReportDeps) (startMS, endMS int64, tfSecs, hitSlTp int, pairOrders map[int32][]*ormo.InOutOrder) {
+	startMS = odList[0].RealEnterMS()
+	endMS = odList[0].RealExitMS()
+	tfSecs = utils2.TFToSecs(odList[0].Timeframe)
+	pairOrders = make(map[int32][]*ormo.InOutOrder)
+	for _, od := range odList {
+		enterAt := od.RealEnterMS()
+		if enterAt > 0 && enterAt < startMS {
+			startMS = enterAt
+		}
+		endMS = max(endMS, od.RealExitMS())
+		curSecs := utils2.TFToSecs(od.Timeframe)
+		tfSecs = min(tfSecs, curSecs)
+		sid := deps.orderSid(od)
+		pairOrders[sid] = append(pairOrders[sid], od)
+		if od.GetInfoString(ormo.OdInfoSLTP) == "yes" {
+			hitSlTp += 1
+		}
+	}
+	return
+}
+
+// checkPairStatsConsistency verifies every pair has equally long klines/returns
+// and warns when the summed returns drift from the summed order profits.
+func checkPairStatsConsistency(btRes *BTResult, pairStats []*PairStat) *errs.Error {
+	numMap := make(map[int]int)
+	failMap := make(map[string]float64)
+	for _, sta := range pairStats {
+		key := len(sta.KLines)
+		if len(sta.Returns) != key {
+			return errs.NewMsg(errs.CodeRunTime, "%s len(Klines) != len(Returns)", sta.Symbol)
+		}
+		num, _ := numMap[key]
+		numMap[key] = num + 1
+		profitSum := float64(0)
+		for _, od := range sta.Orders {
+			profitSum += od.Profit
+		}
+		retSum := floats.Sum(sta.Returns)
+		diffRate := math.Abs(profitSum-retSum) / max(profitSum, retSum)
+		if diffRate > 0.03 {
+			failMap[sta.Symbol] = math.Round(diffRate * 100)
+		}
+	}
+	if len(numMap) > 1 {
+		return errs.NewMsg(errs.CodeRunTime, "pairStats len not same: %v", numMap)
+	}
+	if len(failMap) > 0 {
+		btRes.logger().Warn("Sum(Returns) and Sum(Profits) differs too much", zap.Any("pair pcts", failMap))
+	}
+	return nil
+}
+
+// advanceBarPrices moves each pair cursor to the bar starting at barStartMs and
+// returns the close prices of the pairs that have such a bar.
+func advanceBarPrices(pairStats []*PairStat, barStartMs int64) (map[int32]float64, []marketstate.PricePoint) {
+	prices := make(map[int32]float64)
+	var pricePoints []marketstate.PricePoint
+	for _, sta := range pairStats {
+		for sta.Idx < len(sta.KLines) {
+			bar := sta.KLines[sta.Idx]
+			if bar.Time < barStartMs {
+				sta.Idx++
+				continue
+			}
+			if bar.Time == barStartMs {
+				sta.Idx++
+				prices[sta.ID] = bar.Close
+				pricePoints = append(pricePoints, marketstate.PricePoint{Ins: sta.Instrument, Price: bar.Close})
+			}
+			break
+		}
+	}
+	return prices, pricePoints
 }
 
 func reportOpenOrderViewWithDeps(orders map[int64]*ormo.InOutOrder, deps *ReportDeps) []*ormo.InOutOrder {

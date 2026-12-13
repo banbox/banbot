@@ -14,7 +14,7 @@ import (
 // the tripping order is refused.
 func (s *SharedAccount) BindOrderHalt(ctx context.Context) error {
 	// a trip is stored even when ctx has ended by then: the halt must outlive the process
-	detached := context.WithoutCancel(ctx)
+	detached := detachedPersist(ctx)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	rec, err := s.AccountStore.LoadOrderHalt(ctx)

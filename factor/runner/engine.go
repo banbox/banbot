@@ -1040,141 +1040,157 @@ func (rt *replayRun) freezeSnapshot(ctx context.Context, spec fcore.SnapshotSpec
 // and the snapshot is re-frozen over the survivors.
 func (rt *replayRun) reducePIT(ctx context.Context, rd *round, at *snapshotAttempt, visible []fstore.VersionRecord) error {
 	now, grid, decisionWarming := rd.now, rd.grid, rd.decisionWarming
-	spec, snapshot, err := at.spec, at.snapshot, at.err
-	var pitDiag *fportfolio.Diagnostic
-	pausedSkip := false
-	if errors.Is(err, fcore.ErrSnapshotIncomplete) && rt.book != nil && rt.c.PITMinUniverseRatio >= 0 {
-		var incomplete *fcore.SnapshotIncompleteError
-		if errors.As(err, &incomplete) {
-			var reduced fcore.Universe
-			var dropped []int32
-			var ok, allPaused bool
-			if len(rt.pairLegs) > 0 {
-				reduced, dropped, allPaused, ok = pitReducePairs(spec.Universe, incomplete.Status, rt.pairLegs)
-			} else {
-				reduced, dropped, ok = pitReduceUniverse(spec.Universe, incomplete.Status, rt.c.PITMinUniverseRatio, rt.pitAlive)
-			}
-			// 081/083: under the lifecycle policy only instruments never seen (not yet listed, never held) are
-			// dropped without further ado. Seen ones (delisted / gapped) are dropped too when the policy can
-			// scrub its checkpoint (AssetForgetter) and the Book is the evidence source: the Book closes them
-			// at the last mark and the checkpoint / previous allocation forget them (forgetDropped).
-			scrubPolicy := false
-			if ok && rt.policy != nil && !rt.book.NeverSeenAll(dropped) {
-				_, forgets := rt.policy.policy.(fportfolio.AssetForgetter)
-				_, external := rt.sink.(PolicySink)
-				if !forgets || external {
-					ok = false
-				} else {
-					scrubPolicy = true
-				}
-			}
-			forgetDropped := func() error {
-				if !scrubPolicy || decisionWarming {
-					return nil
-				}
-				if rt.policyPending != nil {
-					// computed against a universe that still held the dropped instruments
-					rt.result.Skipped++
-					rt.policyPending = nil
-				}
-				return rt.book.ForgetPolicyAssets(dropped, rt.policy.policy.(fportfolio.AssetForgetter).ForgetAssets)
-			}
-			tiny := ok && len(rt.pairLegs) == 0 && len(reduced.Investable) < 2
-			if ok && (len(reduced.Investable) == 0 || tiny) {
-				// 070: every leg of every pair is gone (or, weights mode, fewer than 2 instruments survive a
-				// gate-passing reduction): close what is held, pause, skip the period without counting it as
-				// incomplete
-				rt.pitAlive = len(reduced.Investable)
-				if !decisionWarming {
-					if tiny {
-						rt.result.UniverseDrops += len(dropped)
-						rt.result.UniverseDropDecisions++
-						if rt.result.DroppedBySID == nil {
-							rt.result.DroppedBySID = map[int32]int{}
-						}
-						for _, sid := range dropped {
-							rt.result.DroppedBySID[sid]++
-						}
-					}
-					exited := rt.book.ExitAtLastMark(dropped, rt.c.Manifest.Costs.FeeRate, rt.c.Manifest.Costs.SlippageRate)
-					if rt.pending, err = backtest.DropTargets(rt.pending, dropped); err != nil {
-						return err
-					}
-					if rt.executed, err = backtest.DropTargets(rt.executed, dropped); err != nil {
-						return err
-					}
-					rt.result.DelistExits += len(exited)
-					rt.result.PausedPeriods++
-					if err = forgetDropped(); err != nil {
-						return err
-					}
-				}
-				pausedSkip, ok = true, false
-			}
-			if ok {
-				if !decisionWarming && allPaused {
-					rt.result.PausedPeriods++
-				}
-				pitSpec := spec
-				pitSpec.Universe = reduced
-				pitReqs, pitReqErr := requirements(rt.plan, pitSpec, grid)
-				if pitReqErr != nil {
-					return pitReqErr
-				}
-				pitToken, beginErr := rt.barrier.Begin(ctx, rt.plan.Hash(), pitSpec, pitReqs, now+rt.c.ExpiryMS)
-				if beginErr != nil {
-					return beginErr
-				}
-				pitRequested := map[fcore.StreamKey]bool{}
-				for _, r := range pitReqs {
-					pitRequested[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
-				}
-				for _, r := range visible {
-					if !pitRequested[fcore.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}] {
-						continue
-					}
-					if observeErr := rt.barrier.Observe(pitToken, r, now); observeErr != nil {
-						return observeErr
-					}
-				}
-				pitSnap, pitErr := rt.barrier.Freeze(pitToken, now)
-				if pitErr == nil {
-					snapshot, err, spec = pitSnap, nil, pitSpec
-					rt.pitAlive = len(reduced.Investable) // accepted: the next gate compares against this survivor count
-					var exited []int32
-					if !decisionWarming {
-						exited = rt.book.ExitAtLastMark(dropped, rt.c.Manifest.Costs.FeeRate, rt.c.Manifest.Costs.SlippageRate)
-						if rt.pending, err = backtest.DropTargets(rt.pending, dropped); err != nil {
-							return err
-						}
-						if rt.executed, err = backtest.DropTargets(rt.executed, dropped); err != nil {
-							return err
-						}
-						rt.result.UniverseDrops += len(dropped)
-						rt.result.UniverseDropDecisions++
-						rt.result.DelistExits += len(exited)
-						if err = forgetDropped(); err != nil {
-							return err
-						}
-						if rt.result.DroppedBySID == nil {
-							rt.result.DroppedBySID = map[int32]int{}
-						}
-						for _, sid := range dropped {
-							rt.result.DroppedBySID[sid]++
-						}
-						if len(rt.result.UniverseDropLog) < maxUniverseDropLog {
-							rt.result.UniverseDropLog = append(rt.result.UniverseDropLog, UniverseDropItem{GridTime: grid, Dropped: dropped, Exited: exited})
-						}
-					}
-					pitDiag = &fportfolio.Diagnostic{Code: "pit-universe-drop", Detail: fmt.Sprintf("dropped %d instruments without input at this grid: %v", len(dropped), dropped)}
-				} else {
-					err = pitErr
-				}
-			}
+	spec := at.spec
+	var incomplete *fcore.SnapshotIncompleteError
+	if !errors.Is(at.err, fcore.ErrSnapshotIncomplete) || rt.book == nil || rt.c.PITMinUniverseRatio < 0 || !errors.As(at.err, &incomplete) {
+		return nil
+	}
+	var reduced fcore.Universe
+	var dropped []int32
+	var ok, allPaused bool
+	if len(rt.pairLegs) > 0 {
+		reduced, dropped, allPaused, ok = pitReducePairs(spec.Universe, incomplete.Status, rt.pairLegs)
+	} else {
+		reduced, dropped, ok = pitReduceUniverse(spec.Universe, incomplete.Status, rt.c.PITMinUniverseRatio, rt.pitAlive)
+	}
+	// 081/083: under the lifecycle policy only instruments never seen (not yet listed, never held) are
+	// dropped without further ado. Seen ones (delisted / gapped) are dropped too when the policy can
+	// scrub its checkpoint (AssetForgetter) and the Book is the evidence source: the Book closes them
+	// at the last mark and the checkpoint / previous allocation forget them (forgetDropped).
+	scrubPolicy := false
+	if ok && rt.policy != nil && !rt.book.NeverSeenAll(dropped) {
+		_, forgets := rt.policy.policy.(fportfolio.AssetForgetter)
+		_, external := rt.sink.(PolicySink)
+		if !forgets || external {
+			ok = false
+		} else {
+			scrubPolicy = true
 		}
 	}
-	at.spec, at.snapshot, at.err, at.pitDiag, at.paused = spec, snapshot, err, pitDiag, pausedSkip
+	forgetDropped := scrubPolicy && !decisionWarming
+	tiny := ok && len(rt.pairLegs) == 0 && len(reduced.Investable) < 2
+	if ok && (len(reduced.Investable) == 0 || tiny) {
+		// 070: every leg of every pair is gone (or, weights mode, fewer than 2 instruments survive a
+		// gate-passing reduction): close what is held, pause, skip the period without counting it as
+		// incomplete
+		rt.pitAlive = len(reduced.Investable)
+		if !decisionWarming {
+			if tiny {
+				rt.result.UniverseDrops += len(dropped)
+				rt.result.UniverseDropDecisions++
+				rt.countDroppedBySID(dropped)
+			}
+			exited := rt.book.ExitAtLastMark(dropped, rt.c.Manifest.Costs.FeeRate, rt.c.Manifest.Costs.SlippageRate)
+			if err := rt.dropTargets(dropped); err != nil {
+				return err
+			}
+			rt.result.DelistExits += len(exited)
+			rt.result.PausedPeriods++
+			if err := rt.forgetPolicyAssets(forgetDropped, dropped); err != nil {
+				return err
+			}
+			at.err = nil
+		}
+		at.paused = true
+		return nil
+	}
+	if !ok {
+		return nil
+	}
+	if !decisionWarming && allPaused {
+		rt.result.PausedPeriods++
+	}
+	pitSpec := spec
+	pitSpec.Universe = reduced
+	pitSnap, pitErr, err := rt.freezeReduced(ctx, pitSpec, grid, now, visible)
+	if err != nil {
+		return err
+	}
+	if pitErr != nil {
+		at.err = pitErr
+		return nil
+	}
+	at.snapshot, at.err, at.spec = pitSnap, nil, pitSpec
+	rt.pitAlive = len(reduced.Investable) // accepted: the next gate compares against this survivor count
+	var exited []int32
+	if !decisionWarming {
+		exited = rt.book.ExitAtLastMark(dropped, rt.c.Manifest.Costs.FeeRate, rt.c.Manifest.Costs.SlippageRate)
+		if err := rt.dropTargets(dropped); err != nil {
+			return err
+		}
+		rt.result.UniverseDrops += len(dropped)
+		rt.result.UniverseDropDecisions++
+		rt.result.DelistExits += len(exited)
+		if err := rt.forgetPolicyAssets(forgetDropped, dropped); err != nil {
+			return err
+		}
+		rt.countDroppedBySID(dropped)
+		if len(rt.result.UniverseDropLog) < maxUniverseDropLog {
+			rt.result.UniverseDropLog = append(rt.result.UniverseDropLog, UniverseDropItem{GridTime: grid, Dropped: dropped, Exited: exited})
+		}
+	}
+	at.pitDiag = &fportfolio.Diagnostic{Code: "pit-universe-drop", Detail: fmt.Sprintf("dropped %d instruments without input at this grid: %v", len(dropped), dropped)}
 	return nil
+}
+
+// countDroppedBySID bumps the per-instrument universe drop counters.
+func (rt *replayRun) countDroppedBySID(dropped []int32) {
+	if rt.result.DroppedBySID == nil {
+		rt.result.DroppedBySID = map[int32]int{}
+	}
+	for _, sid := range dropped {
+		rt.result.DroppedBySID[sid]++
+	}
+}
+
+// dropTargets removes dropped instruments from the pending and executed targets.
+func (rt *replayRun) dropTargets(dropped []int32) (err error) {
+	if rt.pending, err = backtest.DropTargets(rt.pending, dropped); err != nil {
+		return err
+	}
+	rt.executed, err = backtest.DropTargets(rt.executed, dropped)
+	return err
+}
+
+// forgetPolicyAssets scrubs dropped instruments from the policy checkpoint and
+// previous allocation when enabled.
+func (rt *replayRun) forgetPolicyAssets(enabled bool, dropped []int32) error {
+	if !enabled {
+		return nil
+	}
+	if rt.policyPending != nil {
+		// computed against a universe that still held the dropped instruments
+		rt.result.Skipped++
+		rt.policyPending = nil
+	}
+	return rt.book.ForgetPolicyAssets(dropped, rt.policy.policy.(fportfolio.AssetForgetter).ForgetAssets)
+}
+
+// freezeReduced re-freezes the snapshot over the reduced universe. err reports
+// setup failures (requirements/begin/observe); freezeErr is the soft freeze outcome.
+func (rt *replayRun) freezeReduced(ctx context.Context, pitSpec fcore.SnapshotSpec, grid, now int64, visible []fstore.VersionRecord) (snap *fcore.Snapshot, freezeErr, err error) {
+	pitReqs, err := requirements(rt.plan, pitSpec, grid)
+	if err != nil {
+		return nil, nil, err
+	}
+	pitToken, err := rt.barrier.Begin(ctx, rt.plan.Hash(), pitSpec, pitReqs, now+rt.c.ExpiryMS)
+	if err != nil {
+		return nil, nil, err
+	}
+	pitRequested := map[fcore.StreamKey]bool{}
+	for _, r := range pitReqs {
+		pitRequested[fcore.StreamKey{SID: r.SID, Source: r.Source, TimeFrame: r.TimeFrame}] = true
+	}
+	for _, r := range visible {
+		if !pitRequested[fcore.StreamKey{SID: r.Series.Sid, Source: r.Series.Source, TimeFrame: r.Series.TimeFrame}] {
+			continue
+		}
+		if err = rt.barrier.Observe(pitToken, r, now); err != nil {
+			return nil, nil, err
+		}
+	}
+	snap, freezeErr = rt.barrier.Freeze(pitToken, now)
+	return snap, freezeErr, nil
 }
 
 // monitorIncomplete runs the policy expiry/hard-exit monitoring step for a

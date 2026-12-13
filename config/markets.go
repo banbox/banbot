@@ -270,87 +270,122 @@ func (c *Config) normalizeMarkets() error {
 	}
 	profiles := profile.Profiles()
 	for _, label := range c.MarketLabels() {
-		market := c.Markets[label]
-		path := "markets." + label
-		if !marketLabelPattern.MatchString(label) {
-			return fmt.Errorf("%s: a market label must match %s", path, marketLabelPattern.String())
-		}
-		if market == nil {
-			return fmt.Errorf("%s: a venue is required (`venue`, or `data` with an optional `broker`)", path)
-		}
-		market.Venue, market.Data = strings.TrimSpace(market.Venue), strings.TrimSpace(market.Data)
-		market.Broker, market.Profile = strings.TrimSpace(market.Broker), strings.TrimSpace(market.Profile)
-		if market.Venue != "" && (market.Data != "" || market.Broker != "") {
-			return fmt.Errorf("%s: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both", path)
-		}
-		if market.DataVenue() == "" {
-			return fmt.Errorf("%s: a data venue is required (`venue` or `data`)", path)
-		}
-		dataField, brokerField := path+".data", path+".broker"
-		if market.Venue != "" {
-			dataField, brokerField = path+".venue", path+".venue"
-		}
-		data, broker := market.DataVenue(), market.TradeVenue()
-		if !venueKnown(data) {
-			return fmt.Errorf("%s: unknown venue %q, registered venues: %s", dataField, data, strings.Join(venueNames(), ", "))
-		}
-		if !bex.Supports[banexg.OHLCVFetcher](data) {
-			return fmt.Errorf("%s: venue %q cannot serve klines (it lacks the OHLCVFetcher capability), pick a data venue", dataField, data)
-		}
-		if broker != "" {
-			if !venueKnown(broker) {
-				return fmt.Errorf("%s: unknown venue %q, registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
-			}
-			if !bex.Supports[banexg.OrderTrader](broker) {
-				if market.Venue != "" {
-					return fmt.Errorf("%s: venue %q cannot trade (it lacks the OrderTrader capability); write `data: %s` to research and backtest this market, and add a `broker` to trade it", brokerField, broker, broker)
-				}
-				return fmt.Errorf("%s: venue %q cannot trade (it lacks the OrderTrader capability), registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
-			}
-		}
-		if market.Profile == "" {
-			if !slices.Contains(profiles, label) {
-				return fmt.Errorf("%s.profile is required: %q is not an embedded rule profile (%s)", path, label, strings.Join(profiles, ", "))
-			}
-			market.Profile = label
-		} else if !slices.Contains(profiles, market.Profile) {
-			return fmt.Errorf("%s.profile: unknown rule profile %q, embedded profiles: %s", path, market.Profile, strings.Join(profiles, ", "))
-		}
-		class, symbols := market.Rules.Raw()
-		if err := profile.ValidatePatches(path+".rules", class, symbols); err != nil {
+		if err := normalizeMarket(label, c.Markets[label], profiles); err != nil {
 			return err
 		}
-		market.Type = strings.ToLower(strings.TrimSpace(market.Type))
-		if market.Type != "" && !slices.Contains(MarketTypes, market.Type) {
-			return fmt.Errorf("%s.type: unknown market type %q, expected one of: %s", path, market.Type, strings.Join(MarketTypes, ", "))
-		}
-		market.Adjust = strings.ToLower(strings.TrimSpace(market.Adjust))
-		if market.Adjust != "" && !slices.Contains(MarketAdjusts, market.Adjust) {
-			return fmt.Errorf("%s.adjust: unknown price adjustment %q, expected one of: %s", path, market.Adjust, strings.Join(MarketAdjusts, ", "))
-		}
-		if market.Roll != nil {
-			if err := market.Roll.Normalize(path + ".roll"); err != nil {
-				return err
-			}
-		}
-		// assign only on success: a rejected filter must stay in the config, not be erased by the failed call
-		assets, err := normalizeCodes(path+".asset", market.Asset, false, MarketAssets)
-		if err != nil {
-			return err
-		}
-		kinds, err := normalizeCodes(path+".kind", market.Kind, false, MarketKinds)
-		if err != nil {
-			return err
-		}
-		market.Asset, market.Kind = assets, kinds
-		market.Quote, _ = normalizeCodes(path+".quote", market.Quote, true, nil)
-		market.Settle, _ = normalizeCodes(path+".settle", market.Settle, true, nil)
 	}
 	for _, venue := range slices.Sorted(maps.Keys(c.Venues)) {
 		if !venueKnown(venue) {
 			return fmt.Errorf("venues.%s: unknown venue, registered venues: %s", venue, strings.Join(venueNames(), ", "))
 		}
 	}
+	if err := c.normalizeCurrencies(); err != nil {
+		return err
+	}
+	if err := c.normalizeAccountVenues(); err != nil {
+		return err
+	}
+	for i, policy := range c.Policies {
+		if policy == nil || !policy.IsEngine(EngineTimeSeries) {
+			continue
+		}
+		if err := c.normalizePolicyMarkets(fmt.Sprintf("run_policy[%d]", i), policy); err != nil {
+			return err
+		}
+	}
+	return c.normalizeUniverses()
+}
+
+// normalizeMarket validates one market block: venues, rule profile, type, adjustment, roll and filters.
+func normalizeMarket(label string, market *MarketConfig, profiles []string) error {
+	path := "markets." + label
+	if !marketLabelPattern.MatchString(label) {
+		return fmt.Errorf("%s: a market label must match %s", path, marketLabelPattern.String())
+	}
+	if market == nil {
+		return fmt.Errorf("%s: a venue is required (`venue`, or `data` with an optional `broker`)", path)
+	}
+	market.Venue, market.Data = strings.TrimSpace(market.Venue), strings.TrimSpace(market.Data)
+	market.Broker, market.Profile = strings.TrimSpace(market.Broker), strings.TrimSpace(market.Profile)
+	if err := checkMarketVenues(path, market); err != nil {
+		return err
+	}
+	if market.Profile == "" {
+		if !slices.Contains(profiles, label) {
+			return fmt.Errorf("%s.profile is required: %q is not an embedded rule profile (%s)", path, label, strings.Join(profiles, ", "))
+		}
+		market.Profile = label
+	} else if !slices.Contains(profiles, market.Profile) {
+		return fmt.Errorf("%s.profile: unknown rule profile %q, embedded profiles: %s", path, market.Profile, strings.Join(profiles, ", "))
+	}
+	class, symbols := market.Rules.Raw()
+	if err := profile.ValidatePatches(path+".rules", class, symbols); err != nil {
+		return err
+	}
+	market.Type = strings.ToLower(strings.TrimSpace(market.Type))
+	if market.Type != "" && !slices.Contains(MarketTypes, market.Type) {
+		return fmt.Errorf("%s.type: unknown market type %q, expected one of: %s", path, market.Type, strings.Join(MarketTypes, ", "))
+	}
+	market.Adjust = strings.ToLower(strings.TrimSpace(market.Adjust))
+	if market.Adjust != "" && !slices.Contains(MarketAdjusts, market.Adjust) {
+		return fmt.Errorf("%s.adjust: unknown price adjustment %q, expected one of: %s", path, market.Adjust, strings.Join(MarketAdjusts, ", "))
+	}
+	if market.Roll != nil {
+		if err := market.Roll.Normalize(path + ".roll"); err != nil {
+			return err
+		}
+	}
+	// assign only on success: a rejected filter must stay in the config, not be erased by the failed call
+	assets, err := normalizeCodes(path+".asset", market.Asset, false, MarketAssets)
+	if err != nil {
+		return err
+	}
+	kinds, err := normalizeCodes(path+".kind", market.Kind, false, MarketKinds)
+	if err != nil {
+		return err
+	}
+	market.Asset, market.Kind = assets, kinds
+	market.Quote, _ = normalizeCodes(path+".quote", market.Quote, true, nil)
+	market.Settle, _ = normalizeCodes(path+".settle", market.Settle, true, nil)
+	return nil
+}
+
+// checkMarketVenues validates the data and trading venue of a market against the banexg registry.
+func checkMarketVenues(path string, market *MarketConfig) error {
+	if market.Venue != "" && (market.Data != "" || market.Broker != "") {
+		return fmt.Errorf("%s: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both", path)
+	}
+	if market.DataVenue() == "" {
+		return fmt.Errorf("%s: a data venue is required (`venue` or `data`)", path)
+	}
+	dataField, brokerField := path+".data", path+".broker"
+	if market.Venue != "" {
+		dataField, brokerField = path+".venue", path+".venue"
+	}
+	data, broker := market.DataVenue(), market.TradeVenue()
+	if !venueKnown(data) {
+		return fmt.Errorf("%s: unknown venue %q, registered venues: %s", dataField, data, strings.Join(venueNames(), ", "))
+	}
+	if !bex.Supports[banexg.OHLCVFetcher](data) {
+		return fmt.Errorf("%s: venue %q cannot serve klines (it lacks the OHLCVFetcher capability), pick a data venue", dataField, data)
+	}
+	if broker == "" {
+		return nil
+	}
+	if !venueKnown(broker) {
+		return fmt.Errorf("%s: unknown venue %q, registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
+	}
+	if !bex.Supports[banexg.OrderTrader](broker) {
+		if market.Venue != "" {
+			return fmt.Errorf("%s: venue %q cannot trade (it lacks the OrderTrader capability); write `data: %s` to research and backtest this market, and add a `broker` to trade it", brokerField, broker, broker)
+		}
+		return fmt.Errorf("%s: venue %q cannot trade (it lacks the OrderTrader capability), registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
+	}
+	return nil
+}
+
+// normalizeCurrencies fixes the base currency (inferred from a single common quote) and the pegged currencies.
+func (c *Config) normalizeCurrencies() error {
 	c.BaseCurrency = strings.ToUpper(strings.TrimSpace(c.BaseCurrency))
 	if c.BaseCurrency == "" {
 		quotes := make(map[string]bool)
@@ -373,18 +408,7 @@ func (c *Config) normalizeMarkets() error {
 		}
 	}
 	c.PeggedCurrencies = pegged
-	if err := c.normalizeAccountVenues(); err != nil {
-		return err
-	}
-	for i, policy := range c.Policies {
-		if policy == nil || !policy.IsEngine(EngineTimeSeries) {
-			continue
-		}
-		if err := c.normalizePolicyMarkets(fmt.Sprintf("run_policy[%d]", i), policy); err != nil {
-			return err
-		}
-	}
-	return c.normalizeUniverses()
+	return nil
 }
 
 func (c *Config) normalizePolicyMarkets(path string, policy *RunPolicyConfig) error {

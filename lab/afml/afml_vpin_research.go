@@ -139,44 +139,22 @@ func RunVPINResearch(bars []VPINVolumeBar, priorChanges []PITScalar, outcomes []
 	fail := func() (VPINResearchReport, error) {
 		return VPINResearchReport{}, errors.New("afml: invalid VPIN research chronology/config/input")
 	}
-	if len(bars) == 0 || len(bars) > 2000000 || len(priorChanges) < 2 || c.BarsPerBucket < 1 || c.BarsPerBucket > 10000 || c.BucketsPerDay < 1 || c.SupportBuckets < 1 || c.EventBuckets < 1 || !stats.IsFinite(c.SourceBarVolume) || c.SourceBarVolume <= 0 || !stats.IsFinite(c.DegreesOfFreedom) || c.DegreesOfFreedom <= 0 || !stats.IsFinite(c.CDFThreshold) || c.CDFThreshold <= 0 || c.CDFThreshold > 1 || c.SigmaFitMS < 0 || c.StartMS <= c.SigmaFitMS || c.CDFFitMS <= c.StartMS || c.HoldoutStartMS <= c.CDFFitMS || c.EvaluationMS < c.HoldoutStartMS || !ValidScalar(c.PreviousPrice) || c.PreviousPrice.Value <= 0 || c.PreviousPrice.ReceivedMS > c.SigmaFitMS {
+	if !vpinConfigValid(bars, priorChanges, c) {
 		return fail()
 	}
-	changes := make([]float64, len(priorChanges))
-	for i, v := range priorChanges {
-		if c.SigmaTrainingStartMS < 0 || c.SigmaTrainingStartMS >= c.SigmaFitMS || !ValidScalar(v) || v.EventMS < c.SigmaTrainingStartMS || v.EventMS >= c.SigmaFitMS || !VisibleScalar(v, c.SigmaFitMS) || (i > 0 && v.EventMS <= priorChanges[i-1].EventMS) {
-			return fail()
-		}
-		changes[i] = v.Value
-	}
-	_, sigma, err := stat.MeanStd(changes, 1)
-	if err != nil || sigma <= 0 || !stats.IsFinite(sigma) {
+	sigma, ok := vpinPriorSigma(priorChanges, c)
+	if !ok {
 		return fail()
 	}
 	r.Sigma = sigma
 	if len(bars)%c.BarsPerBucket != 0 {
 		return fail()
 	}
-	previous := c.PreviousPrice.Value
-	for i, b := range bars {
-		if !b.Complete || b.StartMS < c.StartMS || b.EndMS < b.StartMS || b.AvailableMS < b.EndMS || b.ReceivedMS < b.AvailableMS || !stats.IsFinite(b.Median) || b.Median <= 0 || !stats.IsFinite(b.Volume) || math.Abs(b.Volume/c.SourceBarVolume-1) > 1e-10 || (i > 0 && (b.StartMS <= bars[i-1].EndMS || b.ReceivedMS < bars[i-1].ReceivedMS)) {
-			return fail()
-		}
-		if i%c.BarsPerBucket == 0 {
-			r.Buckets = append(r.Buckets, VPINBucket{Index: len(r.Buckets), StartMS: b.StartMS})
-		}
-		fraction, e := BulkVolumeBuyFraction(b.Median-previous, sigma, c.DegreesOfFreedom)
-		if e != nil {
-			return fail()
-		}
-		previous = b.Median
-		k := &r.Buckets[len(r.Buckets)-1]
-		k.Buy += fraction * b.Volume
-		k.Sell += (1 - fraction) * b.Volume
-		k.EndMS = b.EndMS
-		k.AvailableMS = max(k.AvailableMS, b.AvailableMS)
-		k.ReceivedMS = max(k.ReceivedMS, b.ReceivedMS)
+	buckets, ok := vpinAggregateBuckets(bars, c, sigma)
+	if !ok {
+		return fail()
 	}
+	r.Buckets = buckets
 	buy, sell := make([]float64, len(r.Buckets)), make([]float64, len(r.Buckets))
 	for i, k := range r.Buckets {
 		buy[i], sell[i] = k.Buy, k.Sell
@@ -185,50 +163,149 @@ func RunVPINResearch(bars []VPINVolumeBar, priorChanges []PITScalar, outcomes []
 	if err != nil {
 		return r, err
 	}
-	var training []PITScalar
-	for i, k := range r.Buckets {
-		r.Buckets[i].VPINValid = !math.IsNaN(vpins[i])
-		if math.IsNaN(vpins[i]) {
-			continue
-		}
-		r.Buckets[i].VPIN = vpins[i]
-		if k.EndMS <= c.CDFFitMS {
-			if k.ReceivedMS > c.CDFFitMS {
-				return fail()
-			}
-			training = append(training, PITScalar{k.EndMS, k.AvailableMS, k.ReceivedMS, vpins[i]})
-		} else if k.StartMS < c.HoldoutStartMS {
-			return fail()
-		}
+	training, ok := vpinTrainingSamples(r.Buckets, vpins, c)
+	if !ok {
+		return fail()
 	}
 	cdf, err := FitEmpiricalCDF(training, c.CDFFitMS)
 	if err != nil {
 		return r, err
 	}
 	r.CDFTrainingSamples = len(training)
-	for _, k := range r.Buckets {
+	r.Predictions, err = vpinHoldoutWarnings(r.Buckets, cdf, c)
+	if err != nil {
+		return r, err
+	}
+	labels, ok := vpinOutcomeLabels(outcomes, r.Buckets, c)
+	if !ok {
+		return fail()
+	}
+	r.scoreWarnings(labels, c.EvaluationMS)
+	return r, nil
+}
+
+// vpinConfigValid checks the scalar configuration and chronology boundaries.
+func vpinConfigValid(bars []VPINVolumeBar, priorChanges []PITScalar, c VPINResearchConfig) bool {
+	if len(bars) == 0 || len(bars) > 2000000 || len(priorChanges) < 2 {
+		return false
+	}
+	if c.BarsPerBucket < 1 || c.BarsPerBucket > 10000 || c.BucketsPerDay < 1 || c.SupportBuckets < 1 || c.EventBuckets < 1 {
+		return false
+	}
+	if !stats.IsFinite(c.SourceBarVolume) || c.SourceBarVolume <= 0 || !stats.IsFinite(c.DegreesOfFreedom) || c.DegreesOfFreedom <= 0 || !stats.IsFinite(c.CDFThreshold) || c.CDFThreshold <= 0 || c.CDFThreshold > 1 {
+		return false
+	}
+	if c.SigmaFitMS < 0 || c.StartMS <= c.SigmaFitMS || c.CDFFitMS <= c.StartMS || c.HoldoutStartMS <= c.CDFFitMS || c.EvaluationMS < c.HoldoutStartMS {
+		return false
+	}
+	return ValidScalar(c.PreviousPrice) && c.PreviousPrice.Value > 0 && c.PreviousPrice.ReceivedMS <= c.SigmaFitMS
+}
+
+// vpinPriorSigma fits the sample standard deviation of visible prior changes.
+func vpinPriorSigma(priorChanges []PITScalar, c VPINResearchConfig) (float64, bool) {
+	changes := make([]float64, len(priorChanges))
+	for i, v := range priorChanges {
+		if c.SigmaTrainingStartMS < 0 || c.SigmaTrainingStartMS >= c.SigmaFitMS || !ValidScalar(v) || v.EventMS < c.SigmaTrainingStartMS || v.EventMS >= c.SigmaFitMS || !VisibleScalar(v, c.SigmaFitMS) || (i > 0 && v.EventMS <= priorChanges[i-1].EventMS) {
+			return 0, false
+		}
+		changes[i] = v.Value
+	}
+	_, sigma, err := stat.MeanStd(changes, 1)
+	if err != nil || sigma <= 0 || !stats.IsFinite(sigma) {
+		return 0, false
+	}
+	return sigma, true
+}
+
+// vpinAggregateBuckets validates each bar and folds BarsPerBucket bars into one
+// volume bucket with bulk-volume buy/sell split.
+func vpinAggregateBuckets(bars []VPINVolumeBar, c VPINResearchConfig, sigma float64) ([]VPINBucket, bool) {
+	var buckets []VPINBucket
+	previous := c.PreviousPrice.Value
+	for i, b := range bars {
+		if !b.Complete || b.StartMS < c.StartMS || b.EndMS < b.StartMS || b.AvailableMS < b.EndMS || b.ReceivedMS < b.AvailableMS || !stats.IsFinite(b.Median) || b.Median <= 0 || !stats.IsFinite(b.Volume) || math.Abs(b.Volume/c.SourceBarVolume-1) > 1e-10 || (i > 0 && (b.StartMS <= bars[i-1].EndMS || b.ReceivedMS < bars[i-1].ReceivedMS)) {
+			return nil, false
+		}
+		if i%c.BarsPerBucket == 0 {
+			buckets = append(buckets, VPINBucket{Index: len(buckets), StartMS: b.StartMS})
+		}
+		fraction, e := BulkVolumeBuyFraction(b.Median-previous, sigma, c.DegreesOfFreedom)
+		if e != nil {
+			return nil, false
+		}
+		previous = b.Median
+		k := &buckets[len(buckets)-1]
+		k.Buy += fraction * b.Volume
+		k.Sell += (1 - fraction) * b.Volume
+		k.EndMS = b.EndMS
+		k.AvailableMS = max(k.AvailableMS, b.AvailableMS)
+		k.ReceivedMS = max(k.ReceivedMS, b.ReceivedMS)
+	}
+	return buckets, true
+}
+
+// vpinTrainingSamples stores VPIN into the buckets and returns the CDF training
+// samples (buckets ended by CDFFitMS); ok is false on late receipt or a bucket
+// straddling the CDF/holdout boundary.
+func vpinTrainingSamples(buckets []VPINBucket, vpins []float64, c VPINResearchConfig) ([]PITScalar, bool) {
+	var training []PITScalar
+	for i, k := range buckets {
+		buckets[i].VPINValid = !math.IsNaN(vpins[i])
+		if math.IsNaN(vpins[i]) {
+			continue
+		}
+		buckets[i].VPIN = vpins[i]
+		if k.EndMS <= c.CDFFitMS {
+			if k.ReceivedMS > c.CDFFitMS {
+				return nil, false
+			}
+			training = append(training, PITScalar{k.EndMS, k.AvailableMS, k.ReceivedMS, vpins[i]})
+		} else if k.StartMS < c.HoldoutStartMS {
+			return nil, false
+		}
+	}
+	return training, true
+}
+
+// vpinHoldoutWarnings scores held-out valid buckets with the training CDF. On
+// error the warnings produced so far are returned with it.
+func vpinHoldoutWarnings(buckets []VPINBucket, cdf *FrozenEmpiricalCDF, c VPINResearchConfig) ([]VPINWarning, error) {
+	var out []VPINWarning
+	for _, k := range buckets {
 		if k.StartMS < c.HoldoutStartMS || !k.VPINValid || k.ReceivedMS > c.EvaluationMS {
 			continue
 		}
 		score, e := cdf.Score(PITScalar{k.EndMS, k.AvailableMS, k.ReceivedMS, k.VPIN}, k.ReceivedMS)
 		if e != nil {
-			return r, e
+			return out, e
 		}
-		r.Predictions = append(r.Predictions, VPINWarning{k.Index, k.EndMS, k.ReceivedMS, k.VPIN, score, score >= c.CDFThreshold})
+		out = append(out, VPINWarning{k.Index, k.EndMS, k.ReceivedMS, k.VPIN, score, score >= c.CDFThreshold})
 	}
+	return out, nil
+}
+
+// vpinOutcomeLabels indexes the caller's outcomes by bucket after checking
+// uniqueness, horizon length and maturity chronology.
+func vpinOutcomeLabels(outcomes []VPINEventOutcome, buckets []VPINBucket, c VPINResearchConfig) (map[int]VPINEventOutcome, bool) {
 	labels := make(map[int]VPINEventOutcome, len(outcomes))
 	for _, o := range outcomes {
 		if _, ok := labels[o.BucketIndex]; ok {
-			return fail()
+			return nil, false
 		}
-		if o.BucketIndex < 0 || o.BucketIndex >= len(r.Buckets) || o.EndBucketIndex < o.BucketIndex || o.EndBucketIndex >= len(r.Buckets) || o.EndBucketIndex-o.BucketIndex != c.EventBuckets || o.MatureMS < r.Buckets[o.EndBucketIndex].EndMS || o.AvailableMS < o.MatureMS || o.ReceivedMS < o.AvailableMS {
-			return fail()
+		if o.BucketIndex < 0 || o.BucketIndex >= len(buckets) || o.EndBucketIndex < o.BucketIndex || o.EndBucketIndex >= len(buckets) || o.EndBucketIndex-o.BucketIndex != c.EventBuckets || o.MatureMS < buckets[o.EndBucketIndex].EndMS || o.AvailableMS < o.MatureMS || o.ReceivedMS < o.AvailableMS {
+			return nil, false
 		}
 		labels[o.BucketIndex] = o
 	}
+	return labels, true
+}
+
+// scoreWarnings tallies the confusion matrix of warnings against outcomes that
+// are received by evaluationMS; the rest are Pending.
+func (r *VPINResearchReport) scoreWarnings(labels map[int]VPINEventOutcome, evaluationMS int64) {
 	for _, p := range r.Predictions {
 		o, ok := labels[p.BucketIndex]
-		if !ok || o.ReceivedMS > c.EvaluationMS {
+		if !ok || o.ReceivedMS > evaluationMS {
 			r.Pending++
 			continue
 		}
@@ -254,5 +331,4 @@ func RunVPINResearch(bars []VPINVolumeBar, priorChanges []PITScalar, outcomes []
 		r.FalseDiscoveryRateDefined = true
 		r.FalseDiscoveryRate = float64(r.FP) / float64(n)
 	}
-	return r, nil
 }

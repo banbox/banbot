@@ -257,30 +257,13 @@ func (r advRule) check(key, field string, value any) error {
 			return fmt.Errorf("%s must be a nonempty string", field)
 		}
 	case advEnum:
-		text, ok := value.(string)
-		if key == "schedule" && ok {
-			text = strings.ToLower(strings.TrimSpace(text))
-		}
-		if !ok || !slices.Contains(r.Enum, text) {
-			if strings.Count(r.Msg, "%") == 1 {
-				return fmt.Errorf(r.Msg, field)
-			}
-			return fmt.Errorf(r.Msg, field, value)
-		}
+		return r.checkEnum(key, field, value)
 	case advPosInt:
 		if !nonnegativeInteger(value) || numeric(value) <= 0 {
 			return fmt.Errorf("%s must be a positive integer", field)
 		}
 	case advNonNeg:
-		if !nonnegativeInteger(value) {
-			return fmt.Errorf("%s must be a nonnegative integer", field)
-		}
-		if key == "page_bytes" {
-			item := reflect.ValueOf(value)
-			if item.Kind() >= reflect.Uint && item.Kind() <= reflect.Uint64 && item.Uint() > math.MaxInt64 {
-				return fmt.Errorf("%s exceeds int64", field)
-			}
-		}
+		return checkNonNegInt(key, field, value)
 	case advIntRange:
 		if !signedIntegerInRange(value, *r.Lo, *r.Hi) {
 			return fmt.Errorf("%s must be an integer in [%v, %v]", field, *r.Lo, *r.Hi)
@@ -288,15 +271,7 @@ func (r advRule) check(key, field string, value any) error {
 	case advNumber:
 		return r.checkNumber(key, field, value)
 	case advDecimal:
-		switch value.(type) {
-		case string, int, int64, uint64, float64:
-		default:
-			return fmt.Errorf("%s must be a decimal", field)
-		}
-		number, err := decimal.NewFromString(fmt.Sprint(value))
-		if err != nil || number.IsNegative() {
-			return fmt.Errorf("%s must be a nonnegative decimal", field)
-		}
+		return checkDecimal(field, value)
 	case advBool:
 		if _, ok := value.(bool); !ok {
 			return fmt.Errorf("%s must be a boolean", field)
@@ -306,16 +281,7 @@ func (r advRule) check(key, field string, value any) error {
 			return fmt.Errorf("%s must be a list", field)
 		}
 	case advStrList:
-		if reflect.TypeOf(value).Kind() != reflect.Slice {
-			return fmt.Errorf("%s must be a list", field)
-		}
-		list := reflect.ValueOf(value)
-		for i := 0; i < list.Len(); i++ {
-			text, ok := list.Index(i).Interface().(string)
-			if !ok || (key == "always_include" && strings.TrimSpace(text) == "") || text == "" {
-				return fmt.Errorf("%s[%d] must be a nonempty string", field, i)
-			}
-		}
+		return checkStringList(key, field, value)
 	case advMap:
 		if reflect.TypeOf(value).Kind() != reflect.Map {
 			return fmt.Errorf("%s must be a mapping", field)
@@ -323,6 +289,60 @@ func (r advRule) check(key, field string, value any) error {
 	case advDuration:
 		if _, err := ParseDurationOverride(value); err != nil {
 			return fmt.Errorf("%s: %w", field, err)
+		}
+	}
+	return nil
+}
+
+func (r advRule) checkEnum(key, field string, value any) error {
+	text, ok := value.(string)
+	if key == "schedule" && ok {
+		text = strings.ToLower(strings.TrimSpace(text))
+	}
+	if !ok || !slices.Contains(r.Enum, text) {
+		if strings.Count(r.Msg, "%") == 1 {
+			return fmt.Errorf(r.Msg, field)
+		}
+		return fmt.Errorf(r.Msg, field, value)
+	}
+	return nil
+}
+
+func checkNonNegInt(key, field string, value any) error {
+	if !nonnegativeInteger(value) {
+		return fmt.Errorf("%s must be a nonnegative integer", field)
+	}
+	if key == "page_bytes" {
+		item := reflect.ValueOf(value)
+		if item.Kind() >= reflect.Uint && item.Kind() <= reflect.Uint64 && item.Uint() > math.MaxInt64 {
+			return fmt.Errorf("%s exceeds int64", field)
+		}
+	}
+	return nil
+}
+
+func checkDecimal(field string, value any) error {
+	switch value.(type) {
+	case string, int, int64, uint64, float64:
+	default:
+		return fmt.Errorf("%s must be a decimal", field)
+	}
+	number, err := decimal.NewFromString(fmt.Sprint(value))
+	if err != nil || number.IsNegative() {
+		return fmt.Errorf("%s must be a nonnegative decimal", field)
+	}
+	return nil
+}
+
+func checkStringList(key, field string, value any) error {
+	if reflect.TypeOf(value).Kind() != reflect.Slice {
+		return fmt.Errorf("%s must be a list", field)
+	}
+	list := reflect.ValueOf(value)
+	for i := 0; i < list.Len(); i++ {
+		text, ok := list.Index(i).Interface().(string)
+		if !ok || (key == "always_include" && strings.TrimSpace(text) == "") || text == "" {
+			return fmt.Errorf("%s[%d] must be a nonempty string", field, i)
 		}
 	}
 	return nil

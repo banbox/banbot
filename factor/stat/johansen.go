@@ -55,6 +55,46 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 			}
 		}
 	}
+	r0, rk, rank, err := johansenResiduals(levels, spec, d, n, nuisanceCount)
+	if err != nil {
+		return JohansenResult{}, err
+	}
+	s00, skk, s0k, err := johansenMoments(r0, rk, d, n)
+	if err != nil {
+		return JohansenResult{}, err
+	}
+	root, err := covarianceInverseRoot(skk)
+	if err != nil {
+		return JohansenResult{}, err
+	}
+	var chol mat.Cholesky
+	if !chol.Factorize(s00) {
+		return JohansenResult{}, errors.New("stat: singular Johansen difference covariance")
+	}
+	var solve, canonical, intermediate mat.Dense
+	if err := chol.SolveTo(&solve, s0k); err != nil {
+		return JohansenResult{}, err
+	}
+	intermediate.Mul(s0k.T(), &solve)
+	canonical.Mul(root, &intermediate)
+	intermediate.Mul(&canonical, root)
+	sym := mat.NewSymDense(d, nil)
+	for a := range d {
+		for b := 0; b <= a; b++ {
+			v := .5*intermediate.At(a, b) + .5*intermediate.At(b, a)
+			if !stats.IsFinite(v) {
+				return JohansenResult{}, errors.New("stat: Johansen canonical covariance overflow")
+			}
+			sym.SetSym(a, b, v)
+		}
+	}
+	return johansenResult(sym, root, s0k, d, n, rank)
+}
+
+// johansenResiduals builds the first-difference (r0) and lagged-level (rk) series for the VEC model and
+// residualizes both against the deterministic terms and lagged differences; it returns the nuisance rank.
+func johansenResiduals(levels [][]float64, spec JohansenSpec, d, n, nuisanceCount int) ([][]float64, [][]float64, int, error) {
+	lag := spec.DifferenceLags
 	z := make([][]float64, n)
 	r0, rk := make([][]float64, n), make([][]float64, n)
 	for i := range n {
@@ -87,7 +127,7 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 			if nuisanceCount > 0 {
 				coefficients, r, err := risk.LeastSquares(z, y, nil)
 				if err != nil {
-					return JohansenResult{}, err
+					return nil, nil, 0, err
 				}
 				rank = r
 				for i := range n {
@@ -98,6 +138,11 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 			}
 		}
 	}
+	return r0, rk, rank, nil
+}
+
+// johansenMoments returns the product-moment matrices S00, Skk and S0k of the residual series.
+func johansenMoments(r0, rk [][]float64, d, n int) (*mat.SymDense, *mat.SymDense, *mat.Dense, error) {
 	s00, skk := mat.NewSymDense(d, nil), mat.NewSymDense(d, nil)
 	s0k := mat.NewDense(d, d, nil)
 	for a := range d {
@@ -109,7 +154,7 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 				v0k += r0[i][a] * rk[i][b] / float64(n)
 			}
 			if !stats.IsFinite(v00) || !stats.IsFinite(vkk) || !stats.IsFinite(v0k) {
-				return JohansenResult{}, errors.New("stat: Johansen covariance overflow")
+				return nil, nil, nil, errors.New("stat: Johansen covariance overflow")
 			}
 			if b <= a {
 				s00.SetSym(a, b, v00)
@@ -118,31 +163,12 @@ func Johansen(levels [][]float64, spec JohansenSpec) (JohansenResult, error) {
 			s0k.Set(a, b, v0k)
 		}
 	}
-	root, err := covarianceInverseRoot(skk)
-	if err != nil {
-		return JohansenResult{}, err
-	}
-	var chol mat.Cholesky
-	if !chol.Factorize(s00) {
-		return JohansenResult{}, errors.New("stat: singular Johansen difference covariance")
-	}
-	var solve, canonical, intermediate mat.Dense
-	if err := chol.SolveTo(&solve, s0k); err != nil {
-		return JohansenResult{}, err
-	}
-	intermediate.Mul(s0k.T(), &solve)
-	canonical.Mul(root, &intermediate)
-	intermediate.Mul(&canonical, root)
-	sym := mat.NewSymDense(d, nil)
-	for a := range d {
-		for b := 0; b <= a; b++ {
-			v := .5*intermediate.At(a, b) + .5*intermediate.At(b, a)
-			if !stats.IsFinite(v) {
-				return JohansenResult{}, errors.New("stat: Johansen canonical covariance overflow")
-			}
-			sym.SetSym(a, b, v)
-		}
-	}
+	return s00, skk, s0k, nil
+}
+
+// johansenResult eigen-decomposes the canonical covariance and assembles eigenvalues, trace statistics and
+// cointegrating/adjustment vectors.
+func johansenResult(sym, root *mat.SymDense, s0k *mat.Dense, d, n, rank int) (JohansenResult, error) {
 	var eigen mat.EigenSym
 	if !eigen.Factorize(sym, true) {
 		return JohansenResult{}, errors.New("stat: Johansen eigendecomposition failed")

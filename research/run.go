@@ -133,7 +133,7 @@ func digestReader(f io.Reader) (string, error) {
 
 func digestBytes(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
 
-func (r *Run) mutate(fn func() error) error {
+func (r *Run) mutate(ctx context.Context, fn func() error) error {
 	// A SQLite transaction provides a process-scoped lock that is released on exit.
 	// Store it outside the supplied run so an artifact cannot replace the lock database.
 	cache, err := os.UserCacheDir()
@@ -155,7 +155,7 @@ func (r *Run) mutate(fn func() error) error {
 		return err
 	}
 	defer db.Close()
-	tx, err := db.BeginTx(context.Background(), nil)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("acquire research run lock: %w", err)
 	}

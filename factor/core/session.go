@@ -130,20 +130,8 @@ func (s *Session) Warmup(snapshot *Snapshot) error {
 func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if snapshot == nil || !snapshot.status.Ready {
-		return Frame{}, ErrSnapshotIncomplete
-	}
-	if !warmup && snapshot.id == s.latest.SnapshotID {
-		return cloneFrame(s.latest), nil
-	}
-	if warmup && s.latest.SnapshotID != "" {
-		return Frame{}, errors.New("factor: warmup cannot follow live publication")
-	}
-	if warmup && snapshot.id == s.warmSnapshot {
-		return Frame{}, nil
-	}
-	if (!warmup && s.latest.DecisionTime >= snapshot.spec.DecisionTime) || s.lastGrid >= snapshot.spec.GridTime {
-		return Frame{}, errors.New("factor: old/conflicting frozen snapshot; replay in a new session")
+	if frame, done, err := s.admit(snapshot, warmup); done || err != nil {
+		return frame, err
 	}
 	contextHash, err := s.plan.snapshotIdentity(snapshot)
 	if err != nil {
@@ -169,90 +157,19 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 	if err != nil {
 		return Frame{}, err
 	}
-	for sid := range s.assets {
-		if !slices.Contains(allSIDs, sid) {
-			delete(s.assets, sid)
-		}
-	}
-	for _, sid := range allSIDs {
-		if s.assets[sid] == nil {
-			env := &ta.BarEnv{Symbol: snapshot.spec.SIDMap[sid], TimeFrame: s.plan.timeframe, Items: make(map[int]*ta.Series), MaxCache: s.plan.retention}
-			asset := &assetState{env: env, nodes: make([]*ta.Series, len(s.plan.nodes))}
-			for i := range asset.nodes {
-				if s.plan.nodeHistory[i] {
-					asset.nodes[i] = env.NewSeries(nil)
-				} else {
-					// Reserve the ID for this node in the decision-grid environment.
-					env.VNum++
-				}
-			}
-			s.assets[sid] = asset
-		}
-		s.assets[sid].env.TimeStart = snapshot.spec.GridTime - 1
-		s.assets[sid].env.TimeStop = snapshot.spec.GridTime
-		s.assets[sid].env.BarNum++
-	}
+	s.syncAssets(snapshot, allSIDs)
 	s.syncSubAssets(allSIDs, snapshot.spec.SIDMap)
 	rc := &s.rc
 	rc.reset(len(s.plan.nodes), allSIDs, snapshot.spec.Universe.Reference)
 	s.loadFields(snapshot, allSIDs)
 	for _, stage := range s.plan.stages {
 		if stage.kind == StageTS {
-			for _, index := range stage.nodes {
-				rc.alloc(index)
-			}
-			for pos, sid := range allSIDs {
-				asset := s.assets[sid]
-				for _, index := range stage.nodes {
-					var value Numeric
-					node := s.plan.nodes[index]
-					switch {
-					case s.plan.isSubTFNode(index):
-						rc.cols[index][pos] = s.evaluateSubTFNode(index, sid, pos, snapshot, rc)
-						continue
-					case node.kind == kindField && !s.plan.isSubTFNode(index):
-						value = rc.cols[index][pos] // filled by loadFields
-					case node.kind == kindAsOf:
-						value = s.evaluateAsOfNode(index, node, sid, pos, snapshot, rc, snapshot.spec.GridTime)
-					case node.kind.isSide():
-						value = s.evaluateSideTS(index, node, sid, pos, snapshot, rc)
-					default:
-						value = s.evaluateTS(index, node, asset, sid, pos, snapshot, rc)
-					}
-					rc.cols[index][pos] = value
-					if series := asset.nodes[index]; series != nil {
-						appendNodeValue(series, value.Value)
-					}
-					s.updates[index]++
-				}
-			}
+			s.runTSStage(stage, snapshot, allSIDs)
 		} else {
-			for _, index := range stage.nodes {
-				node := s.plan.nodes[index]
-				crossSection(node, index, snapshot, rc, sideView, &s.cs)
-				isSubTF := s.plan.isSubTFNode(index)
-				for pos, sid := range allSIDs {
-					value := rc.cols[index][pos]
-					if isSubTF {
-						s.appendSubTFCS(index, sid, snapshot, value)
-					} else if series := s.assets[sid].nodes[index]; series != nil {
-						appendNodeValue(series, value.Value)
-					}
-				}
-				s.updates[index]++
-			}
+			s.runCSStage(stage, snapshot, allSIDs, sideView)
 		}
 	}
-	// BarEnv.TrimOverflow only cuts selected OHLC roots and Series.Cut does
-	// not cut the primary column of multi-column series. Trim every registered
-	// array explicitly, preserving banta More recursive/window state.
-	for _, asset := range s.assets {
-		for _, series := range asset.env.Items {
-			if len(series.Data) > 2*s.plan.retention {
-				series.Data = slices.Clone(series.Data[len(series.Data)-s.plan.retention:])
-			}
-		}
-	}
+	s.trimAssets()
 	s.trimSubAssets()
 	var frame Frame
 	if !warmup {
@@ -276,6 +193,121 @@ func (s *Session) evaluate(snapshot *Snapshot, warmup bool) (Frame, error) {
 		return Frame{}, nil
 	}
 	return cloneFrame(frame), nil
+}
+
+// admit applies the snapshot-admission guards. done reports that the call is
+// already answered (idempotent repeat) and frame is its result.
+func (s *Session) admit(snapshot *Snapshot, warmup bool) (frame Frame, done bool, err error) {
+	if snapshot == nil || !snapshot.status.Ready {
+		return Frame{}, false, ErrSnapshotIncomplete
+	}
+	if !warmup && snapshot.id == s.latest.SnapshotID {
+		return cloneFrame(s.latest), true, nil
+	}
+	if warmup && s.latest.SnapshotID != "" {
+		return Frame{}, false, errors.New("factor: warmup cannot follow live publication")
+	}
+	if warmup && snapshot.id == s.warmSnapshot {
+		return Frame{}, true, nil
+	}
+	if (!warmup && s.latest.DecisionTime >= snapshot.spec.DecisionTime) || s.lastGrid >= snapshot.spec.GridTime {
+		return Frame{}, false, errors.New("factor: old/conflicting frozen snapshot; replay in a new session")
+	}
+	return Frame{}, false, nil
+}
+
+// syncAssets drops assets that left the universe, creates state for new ones
+// and advances every active asset's decision-grid clock.
+func (s *Session) syncAssets(snapshot *Snapshot, allSIDs []int32) {
+	for sid := range s.assets {
+		if !slices.Contains(allSIDs, sid) {
+			delete(s.assets, sid)
+		}
+	}
+	for _, sid := range allSIDs {
+		if s.assets[sid] == nil {
+			env := &ta.BarEnv{Symbol: snapshot.spec.SIDMap[sid], TimeFrame: s.plan.timeframe, Items: make(map[int]*ta.Series), MaxCache: s.plan.retention}
+			asset := &assetState{env: env, nodes: make([]*ta.Series, len(s.plan.nodes))}
+			for i := range asset.nodes {
+				if s.plan.nodeHistory[i] {
+					asset.nodes[i] = env.NewSeries(nil)
+				} else {
+					// Reserve the ID for this node in the decision-grid environment.
+					env.VNum++
+				}
+			}
+			s.assets[sid] = asset
+		}
+		s.assets[sid].env.TimeStart = snapshot.spec.GridTime - 1
+		s.assets[sid].env.TimeStop = snapshot.spec.GridTime
+		s.assets[sid].env.BarNum++
+	}
+}
+
+// runTSStage evaluates one per-asset time-series stage.
+func (s *Session) runTSStage(stage planStage, snapshot *Snapshot, allSIDs []int32) {
+	rc := &s.rc
+	for _, index := range stage.nodes {
+		rc.alloc(index)
+	}
+	for pos, sid := range allSIDs {
+		asset := s.assets[sid]
+		for _, index := range stage.nodes {
+			var value Numeric
+			node := s.plan.nodes[index]
+			switch {
+			case s.plan.isSubTFNode(index):
+				rc.cols[index][pos] = s.evaluateSubTFNode(index, sid, pos, snapshot, rc)
+				continue
+			case node.kind == kindField && !s.plan.isSubTFNode(index):
+				value = rc.cols[index][pos] // filled by loadFields
+			case node.kind == kindAsOf:
+				value = s.evaluateAsOfNode(index, node, sid, pos, snapshot, rc, snapshot.spec.GridTime)
+			case node.kind.isSide():
+				value = s.evaluateSideTS(index, node, sid, pos, snapshot, rc)
+			default:
+				value = s.evaluateTS(index, node, asset, sid, pos, snapshot, rc)
+			}
+			rc.cols[index][pos] = value
+			if series := asset.nodes[index]; series != nil {
+				appendNodeValue(series, value.Value)
+			}
+			s.updates[index]++
+		}
+	}
+}
+
+// runCSStage evaluates one cross-sectional stage and appends its outputs.
+func (s *Session) runCSStage(stage planStage, snapshot *Snapshot, allSIDs []int32, sideView *sideEval) {
+	rc := &s.rc
+	for _, index := range stage.nodes {
+		node := s.plan.nodes[index]
+		crossSection(node, index, snapshot, rc, sideView, &s.cs)
+		isSubTF := s.plan.isSubTFNode(index)
+		for pos, sid := range allSIDs {
+			value := rc.cols[index][pos]
+			if isSubTF {
+				s.appendSubTFCS(index, sid, snapshot, value)
+			} else if series := s.assets[sid].nodes[index]; series != nil {
+				appendNodeValue(series, value.Value)
+			}
+		}
+		s.updates[index]++
+	}
+}
+
+// trimAssets bounds every registered array. BarEnv.TrimOverflow only cuts
+// selected OHLC roots and Series.Cut does not cut the primary column of
+// multi-column series, so trim explicitly, preserving banta More
+// recursive/window state.
+func (s *Session) trimAssets() {
+	for _, asset := range s.assets {
+		for _, series := range asset.env.Items {
+			if len(series.Data) > 2*s.plan.retention {
+				series.Data = slices.Clone(series.Data[len(series.Data)-s.plan.retention:])
+			}
+		}
+	}
 }
 
 // loadFields reads every Session-evaluated field column of the round in one pass per asset and stream:

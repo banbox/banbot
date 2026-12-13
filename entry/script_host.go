@@ -124,7 +124,7 @@ func (r *Root) startScriptHost(trader *runtimepkg.LiveShell) error {
 
 // stratNotifier delivers ctx.notify of strategy-slot scripts through the
 // runtime notification channels.
-func (sh *scriptShared) stratNotifier(_ context.Context, name string, job *strat.StratJob, n script.Notice) error {
+func (sh *scriptShared) stratNotifier(ctx context.Context, name string, job *strat.StratJob, n script.Notice) error {
 	deps := sh.deps.Load()
 	if deps == nil {
 		return nil // no live runtime: nothing to deliver through
@@ -139,7 +139,7 @@ func (sh *scriptShared) stratNotifier(_ context.Context, name string, job *strat
 			msg.Fields["symbol"] = job.Ins.Symbol
 		}
 	}
-	notify.Send(deps.Notifications, msg)
+	notify.Send(ctx, deps.Notifications, msg)
 	return nil
 }
 

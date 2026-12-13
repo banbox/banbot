@@ -304,14 +304,7 @@ func (l *Live) Warmup(ctx context.Context, r fstore.VersionRecord) error {
 	if r.IngestedAt > now || r.AvailableAt > now || r.EventTime > now || l.c.Snapshot.SIDMap[r.Series.Sid] == "" {
 		return errors.New("runner: unavailable/undeclared warmup observation")
 	}
-	var input *fcore.InputSpec
-	for _, in := range l.engine.plan.Inputs() {
-		if in.Source == r.Series.Source && in.TimeFrame == r.Series.TimeFrame {
-			copy := in
-			input = &copy
-			break
-		}
-	}
+	input := l.warmupInput(r)
 	if input == nil {
 		return nil
 	}
@@ -322,6 +315,30 @@ func (l *Live) Warmup(ctx context.Context, r fstore.VersionRecord) error {
 	if err != nil {
 		return err
 	}
+	if err := l.bufferWarmRecord(r, input); err != nil {
+		return err
+	}
+	if err := l.advanceWarmGrids(now); err != nil {
+		return err
+	}
+	l.pruneWarmRows()
+	return nil
+}
+
+// warmupInput returns a copy of the plan input the record belongs to, or nil.
+func (l *Live) warmupInput(r fstore.VersionRecord) *fcore.InputSpec {
+	for _, in := range l.engine.plan.Inputs() {
+		if in.Source == r.Series.Source && in.TimeFrame == r.Series.TimeFrame {
+			copy := in
+			return &copy
+		}
+	}
+	return nil
+}
+
+// bufferWarmRecord appends r to its stream buffer, rejecting duplicate
+// revisions and overflow of the declared warmup bound. Requires l.mu.
+func (l *Live) bufferWarmRecord(r fstore.VersionRecord, input *fcore.InputSpec) error {
 	if l.warmRows == nil {
 		l.warmRows = make(map[fcore.StreamKey][]fstore.VersionRecord)
 	}
@@ -335,6 +352,12 @@ func (l *Live) Warmup(ctx context.Context, r fstore.VersionRecord) error {
 		return errors.New("runner: declared warmup history bound exceeded")
 	}
 	l.warmRows[key] = append(l.warmRows[key], r)
+	return nil
+}
+
+// advanceWarmGrids warms the session on every newly complete decision grid in
+// order. Requires l.mu held; it is released around the session call.
+func (l *Live) advanceWarmGrids(now int64) error {
 	grids := make(map[int64]bool)
 	all := make([]fstore.VersionRecord, 0)
 	for _, records := range l.warmRows {
@@ -390,6 +413,12 @@ func (l *Live) Warmup(ctx context.Context, r fstore.VersionRecord) error {
 		l.lastWarmGrid = grid
 		l.warmGridCount++
 	}
+	return nil
+}
+
+// pruneWarmRows drops buffered rows at or before the last warmed grid, keeping
+// the newest of them per stream as the live row.
+func (l *Live) pruneWarmRows() {
 	for key, records := range l.warmRows {
 		var keep []fstore.VersionRecord
 		var latest *fstore.VersionRecord
@@ -407,7 +436,6 @@ func (l *Live) Warmup(ctx context.Context, r fstore.VersionRecord) error {
 		}
 		l.warmRows[key] = keep
 	}
-	return nil
 }
 func (l *Live) Observe(ctx context.Context, r fstore.VersionRecord) error {
 	l.mu.Lock()

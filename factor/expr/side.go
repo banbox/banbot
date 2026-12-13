@@ -156,127 +156,144 @@ func (c *compiler) staleFlag(path string, e *exprlang.Node) (*fcore.Node, error)
 func (c *compiler) sideCall(path string, e *exprlang.Node) (*fcore.Node, bool, error) {
 	switch e.Name {
 	case "fin.prev", "fin.yoy", "fin.growth", "fin.yoy_growth", "fin.asof":
-		if len(e.Args) != 1 && len(e.Args) != 2 {
-			return nil, true, c.error(path, e, "%s expects a fundamentals leaf and an optional staleness limit, got %d arguments", e.Name, len(e.Args))
-		}
-		leaf, err := c.finArgument(path, e.Args[0])
-		if err != nil {
-			return nil, true, err
-		}
-		var maxAge int64
-		if len(e.Args) == 2 {
-			if maxAge, err = c.duration(path, e.Args[1]); err != nil {
-				return nil, true, err
-			}
-		} else if e.Name == "fin.asof" {
-			return nil, true, c.error(path, e, "fin.asof expects a staleness limit such as \"120d\"")
-		}
-		view := strings.TrimPrefix(e.Name, "fin.")
-		if view == "asof" {
-			view = ""
-		}
-		n, err := c.finNode(path, e, leaf, view, maxAge)
+		n, err := c.finViewCall(path, e)
 		return n, true, err
-
 	case "fin.field":
-		if len(e.Args) != 2 && len(e.Args) != 3 {
-			return nil, true, c.error(path, e, "fin.field expects (view, field) and an optional staleness limit")
-		}
-		head := *e
-		head.Args = e.Args[:2]
-		leaf, err := c.finArgument(path, &head)
-		if err != nil {
-			return nil, true, err
-		}
-		var maxAge int64
-		if len(e.Args) == 3 {
-			if maxAge, err = c.duration(path, e.Args[2]); err != nil {
-				return nil, true, err
-			}
-		}
-		n, err := c.finNode(path, e, leaf, "", maxAge)
+		n, err := c.finFieldCall(path, e)
 		return n, true, err
-
 	case "member", "in_index", "has_flag":
-		if len(e.Args) != 1 {
-			return nil, true, c.error(path, e, "%s expects 1 string argument, got %d", e.Name, len(e.Args))
-		}
-		name, err := c.stringArg(path, e.Args[0], e.Name+" argument")
-		if err != nil {
-			return nil, true, err
-		}
-		if c.tfOverride != "" {
-			return nil, true, c.error(path, e, "membership is sampled on the decision grid and cannot be used inside mtf.asof")
-		}
-		switch e.Name {
-		case "in_index":
-			return fcore.IndexMember(name, c.currentTF()), true, nil
-		case "has_flag":
-			return fcore.FlagMember(name, c.currentTF()), true, nil
-		}
-		return fcore.Member(name, c.currentTF()), true, nil
-
+		n, err := c.membershipCall(path, e)
+		return n, true, err
 	case "stale":
 		if len(e.Args) != 1 {
 			return nil, true, c.error(path, e, "stale expects a binding alias")
 		}
 		n, err := c.staleFlag(path, e.Args[0])
 		return n, true, err
-
 	case "fresh":
-		if len(e.Args) != 2 {
-			return nil, true, c.error(path, e, "fresh expects (x, alias), got %d arguments", len(e.Args))
-		}
-		x, err := c.lower(path, e.Args[0])
-		if err != nil {
-			return nil, true, err
-		}
-		flag, err := c.staleFlag(path, e.Args[1])
-		if err != nil {
-			return nil, true, err
-		}
-		return fcore.Fresh(x, flag), true, nil
-
+		n, err := c.freshCall(path, e)
+		return n, true, err
 	case "group.demean", "group.zscore", "group.rank", "group.pct_rank":
-		ranked := e.Name == "group.rank" || e.Name == "group.pct_rank"
-		if len(e.Args) != 2 {
-			if ranked {
-				return nil, true, c.error(path, e, "%s expects (x, sector) or (x, sector(\"scheme\"))", e.Name)
-			}
-			return nil, false, nil
-		}
-		arg := e.Args[1]
-		scheme, builtIn := "", (arg.Kind == exprlang.Ref || arg.Kind == exprlang.Str) && arg.Name == "sector"
-		if arg.Kind == exprlang.Call && arg.Name == "sector" {
-			if len(arg.Args) != 1 {
-				return nil, true, c.error(path, arg, "sector expects one classification scheme name")
-			}
-			var err error
-			if scheme, err = c.stringArg(path, arg.Args[0], "sector scheme"); err != nil {
-				return nil, true, err
-			}
-		} else if !ranked || !builtIn {
-			if ranked {
-				return nil, true, c.error(path, arg, "%s expects sector or sector(\"scheme\") as its group", e.Name)
-			}
-			return nil, false, nil // built-in sector forms are lowered by sectorOrQuantileCall
-		}
-		if c.tfOverride != "" && scheme != "" {
-			return nil, true, c.error(path, e, "membership sectors are sampled on the decision grid and cannot be used inside mtf.asof")
-		}
-		x, err := c.lower(path, e.Args[0])
-		if err != nil {
-			return nil, true, err
-		}
-		switch e.Name {
-		case "group.demean":
-			return fcore.SectorDemeanBy(x, scheme), true, nil
-		case "group.zscore":
-			return fcore.SectorZScoreBy(x, scheme), true, nil
-		case "group.rank":
-			return fcore.SectorRankBy(x, scheme), true, nil
-		}
-		return fcore.SectorPctRankBy(x, scheme), true, nil
+		return c.groupCall(path, e)
 	}
 	return nil, false, nil
+}
+
+func (c *compiler) finViewCall(path string, e *exprlang.Node) (*fcore.Node, error) {
+	if len(e.Args) != 1 && len(e.Args) != 2 {
+		return nil, c.error(path, e, "%s expects a fundamentals leaf and an optional staleness limit, got %d arguments", e.Name, len(e.Args))
+	}
+	leaf, err := c.finArgument(path, e.Args[0])
+	if err != nil {
+		return nil, err
+	}
+	var maxAge int64
+	if len(e.Args) == 2 {
+		if maxAge, err = c.duration(path, e.Args[1]); err != nil {
+			return nil, err
+		}
+	} else if e.Name == "fin.asof" {
+		return nil, c.error(path, e, "fin.asof expects a staleness limit such as \"120d\"")
+	}
+	view := strings.TrimPrefix(e.Name, "fin.")
+	if view == "asof" {
+		view = ""
+	}
+	return c.finNode(path, e, leaf, view, maxAge)
+}
+
+func (c *compiler) finFieldCall(path string, e *exprlang.Node) (*fcore.Node, error) {
+	if len(e.Args) != 2 && len(e.Args) != 3 {
+		return nil, c.error(path, e, "fin.field expects (view, field) and an optional staleness limit")
+	}
+	head := *e
+	head.Args = e.Args[:2]
+	leaf, err := c.finArgument(path, &head)
+	if err != nil {
+		return nil, err
+	}
+	var maxAge int64
+	if len(e.Args) == 3 {
+		if maxAge, err = c.duration(path, e.Args[2]); err != nil {
+			return nil, err
+		}
+	}
+	return c.finNode(path, e, leaf, "", maxAge)
+}
+
+func (c *compiler) membershipCall(path string, e *exprlang.Node) (*fcore.Node, error) {
+	if len(e.Args) != 1 {
+		return nil, c.error(path, e, "%s expects 1 string argument, got %d", e.Name, len(e.Args))
+	}
+	name, err := c.stringArg(path, e.Args[0], e.Name+" argument")
+	if err != nil {
+		return nil, err
+	}
+	if c.tfOverride != "" {
+		return nil, c.error(path, e, "membership is sampled on the decision grid and cannot be used inside mtf.asof")
+	}
+	switch e.Name {
+	case "in_index":
+		return fcore.IndexMember(name, c.currentTF()), nil
+	case "has_flag":
+		return fcore.FlagMember(name, c.currentTF()), nil
+	}
+	return fcore.Member(name, c.currentTF()), nil
+}
+
+func (c *compiler) freshCall(path string, e *exprlang.Node) (*fcore.Node, error) {
+	if len(e.Args) != 2 {
+		return nil, c.error(path, e, "fresh expects (x, alias), got %d arguments", len(e.Args))
+	}
+	x, err := c.lower(path, e.Args[0])
+	if err != nil {
+		return nil, err
+	}
+	flag, err := c.staleFlag(path, e.Args[1])
+	if err != nil {
+		return nil, err
+	}
+	return fcore.Fresh(x, flag), nil
+}
+
+func (c *compiler) groupCall(path string, e *exprlang.Node) (*fcore.Node, bool, error) {
+	ranked := e.Name == "group.rank" || e.Name == "group.pct_rank"
+	if len(e.Args) != 2 {
+		if ranked {
+			return nil, true, c.error(path, e, "%s expects (x, sector) or (x, sector(\"scheme\"))", e.Name)
+		}
+		return nil, false, nil
+	}
+	arg := e.Args[1]
+	scheme, builtIn := "", (arg.Kind == exprlang.Ref || arg.Kind == exprlang.Str) && arg.Name == "sector"
+	if arg.Kind == exprlang.Call && arg.Name == "sector" {
+		if len(arg.Args) != 1 {
+			return nil, true, c.error(path, arg, "sector expects one classification scheme name")
+		}
+		var err error
+		if scheme, err = c.stringArg(path, arg.Args[0], "sector scheme"); err != nil {
+			return nil, true, err
+		}
+	} else if !ranked || !builtIn {
+		if ranked {
+			return nil, true, c.error(path, arg, "%s expects sector or sector(\"scheme\") as its group", e.Name)
+		}
+		return nil, false, nil // built-in sector forms are lowered by sectorOrQuantileCall
+	}
+	if c.tfOverride != "" && scheme != "" {
+		return nil, true, c.error(path, e, "membership sectors are sampled on the decision grid and cannot be used inside mtf.asof")
+	}
+	x, err := c.lower(path, e.Args[0])
+	if err != nil {
+		return nil, true, err
+	}
+	switch e.Name {
+	case "group.demean":
+		return fcore.SectorDemeanBy(x, scheme), true, nil
+	case "group.zscore":
+		return fcore.SectorZScoreBy(x, scheme), true, nil
+	case "group.rank":
+		return fcore.SectorRankBy(x, scheme), true, nil
+	}
+	return fcore.SectorPctRankBy(x, scheme), true, nil
 }

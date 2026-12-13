@@ -40,53 +40,13 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 		return FactorAnalysisModel{}, errors.New("chan: invalid factor-analysis dimensions/budget")
 	}
 	p, k := len(rows[0]), config.Components
-	mean := make([]float64, p)
-	for i, row := range rows {
-		if len(row) != p {
-			return FactorAnalysisModel{}, errors.New("chan: ragged factor-analysis matrix")
-		}
-		for j, value := range row {
-			if !stats.IsFinite(value) {
-				return FactorAnalysisModel{}, errors.New("chan: nonfinite factor-analysis training")
-			}
-			if !config.ZeroMean {
-				mean[j] += (value - mean[j]) / float64(i+1)
-			}
-		}
+	mean, cov, err := factorMeanCovariance(rows, config)
+	if err != nil {
+		return FactorAnalysisModel{}, err
 	}
-	cov := mat.NewSymDense(p, nil)
-	for _, row := range rows {
-		for i := range p {
-			for j := 0; j <= i; j++ {
-				value := cov.At(i, j) + (row[i]-mean[i])*(row[j]-mean[j])/float64(len(rows))
-				if !stats.IsFinite(value) {
-					return FactorAnalysisModel{}, errors.New("chan: factor-analysis covariance overflow")
-				}
-				cov.SetSym(i, j, value)
-			}
-		}
-	}
-	noise := 0.0
-	for i := range p {
-		if cov.At(i, i) <= config.MinUniqueness {
-			return FactorAnalysisModel{}, errors.New("chan: constant or below-floor factor feature")
-		}
-		noise += cov.At(i, i) / (2 * float64(p))
-	}
-	var eigen mat.EigenSym
-	if !eigen.Factorize(cov, true) {
-		return FactorAnalysisModel{}, errors.New("chan: factor-analysis initialization failed")
-	}
-	values := eigen.Values(nil)
-	var vectors mat.Dense
-	eigen.VectorsTo(&vectors)
-	loading := mat.NewDense(p, k, nil)
-	uniqueness := make([]float64, p)
-	for i := range p {
-		uniqueness[i] = max(config.MinUniqueness, cov.At(i, i)/2)
-		for j := range k {
-			loading.Set(i, j, vectors.At(i, p-1-j)*math.Sqrt(max(config.MinUniqueness, values[p-1-j]-noise)))
-		}
+	loading, uniqueness, err := factorInitialize(cov, k, config.MinUniqueness)
+	if err != nil {
+		return FactorAnalysisModel{}, err
 	}
 	previous, err := factorLikelihood(cov, loading, uniqueness)
 	if err != nil {
@@ -97,67 +57,11 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 		if err := ctx.Err(); err != nil {
 			return FactorAnalysisModel{}, err
 		}
-		precision := mat.NewSymDense(k, nil)
-		weighted := mat.NewDense(k, p, nil)
-		for i := range k {
-			for a := range p {
-				weighted.Set(i, a, loading.At(a, i)/uniqueness[a])
-			}
-			for j := 0; j <= i; j++ {
-				v := 0.0
-				if i == j {
-					v = 1
-				}
-				for a := range p {
-					v += loading.At(a, i) * loading.At(a, j) / uniqueness[a]
-				}
-				precision.SetSym(i, j, v)
-			}
-		}
-		var latent mat.Cholesky
-		if !latent.Factorize(precision) {
-			return FactorAnalysisModel{}, errors.New("chan: factor posterior precision failed")
-		}
-		var a mat.Dense
-		if err := latent.SolveTo(&a, weighted); err != nil {
+		next, nextUniqueness, floorHit, err := factorEMStep(cov, loading, uniqueness, config.MinUniqueness)
+		if err != nil {
 			return FactorAnalysisModel{}, err
 		}
-		var c mat.SymDense
-		if err := latent.InverseTo(&c); err != nil {
-			return FactorAnalysisModel{}, err
-		}
-		var cross, aca mat.Dense
-		cross.Mul(cov, a.T())
-		aca.Mul(&a, &cross)
-		second := mat.NewSymDense(k, nil)
-		for i := range k {
-			for j := 0; j <= i; j++ {
-				second.SetSym(i, j, c.At(i, j)+aca.At(i, j))
-			}
-		}
-		var ff mat.Cholesky
-		if !ff.Factorize(second) {
-			return FactorAnalysisModel{}, errors.New("chan: latent second moment failed")
-		}
-		var transposed mat.Dense
-		if err := ff.SolveTo(&transposed, cross.T()); err != nil {
-			return FactorAnalysisModel{}, err
-		}
-		next := mat.DenseCopyOf(transposed.T())
-		nextUniqueness := make([]float64, p)
-		for i := range p {
-			v := cov.At(i, i)
-			for j := range k {
-				v -= next.At(i, j) * cross.At(i, j)
-			}
-			if !stats.IsFinite(v) {
-				return FactorAnalysisModel{}, errors.New("chan: uniqueness overflow")
-			}
-			if v < config.MinUniqueness {
-				floorActive = true
-			}
-			nextUniqueness[i] = max(config.MinUniqueness, v)
-		}
+		floorActive = floorActive || floorHit
 		objective, err := factorLikelihood(cov, next, nextUniqueness)
 		if err != nil {
 			return FactorAnalysisModel{}, err
@@ -177,6 +81,136 @@ func FitFactorAnalysis(ctx context.Context, rows [][]float64, config FactorAnaly
 		previous = objective
 	}
 	return FactorAnalysisModel{}, errors.New("chan: factor-analysis iteration budget exhausted")
+}
+
+// factorMeanCovariance validates the training rows and returns the column means (zero under ZeroMean) and
+// the biased sample covariance about them.
+func factorMeanCovariance(rows [][]float64, config FactorAnalysisConfig) ([]float64, *mat.SymDense, error) {
+	p := len(rows[0])
+	mean := make([]float64, p)
+	for i, row := range rows {
+		if len(row) != p {
+			return nil, nil, errors.New("chan: ragged factor-analysis matrix")
+		}
+		for j, value := range row {
+			if !stats.IsFinite(value) {
+				return nil, nil, errors.New("chan: nonfinite factor-analysis training")
+			}
+			if !config.ZeroMean {
+				mean[j] += (value - mean[j]) / float64(i+1)
+			}
+		}
+	}
+	cov := mat.NewSymDense(p, nil)
+	for _, row := range rows {
+		for i := range p {
+			for j := 0; j <= i; j++ {
+				value := cov.At(i, j) + (row[i]-mean[i])*(row[j]-mean[j])/float64(len(rows))
+				if !stats.IsFinite(value) {
+					return nil, nil, errors.New("chan: factor-analysis covariance overflow")
+				}
+				cov.SetSym(i, j, value)
+			}
+		}
+	}
+	return mean, cov, nil
+}
+
+// factorInitialize seeds EM from the top-k covariance eigenpairs (PCA with the average residual variance
+// removed) and half the diagonal as initial uniqueness.
+func factorInitialize(cov *mat.SymDense, k int, minUniqueness float64) (*mat.Dense, []float64, error) {
+	p := cov.SymmetricDim()
+	noise := 0.0
+	for i := range p {
+		if cov.At(i, i) <= minUniqueness {
+			return nil, nil, errors.New("chan: constant or below-floor factor feature")
+		}
+		noise += cov.At(i, i) / (2 * float64(p))
+	}
+	var eigen mat.EigenSym
+	if !eigen.Factorize(cov, true) {
+		return nil, nil, errors.New("chan: factor-analysis initialization failed")
+	}
+	values := eigen.Values(nil)
+	var vectors mat.Dense
+	eigen.VectorsTo(&vectors)
+	loading := mat.NewDense(p, k, nil)
+	uniqueness := make([]float64, p)
+	for i := range p {
+		uniqueness[i] = max(minUniqueness, cov.At(i, i)/2)
+		for j := range k {
+			loading.Set(i, j, vectors.At(i, p-1-j)*math.Sqrt(max(minUniqueness, values[p-1-j]-noise)))
+		}
+	}
+	return loading, uniqueness, nil
+}
+
+// factorEMStep runs one EM iteration and returns the updated loadings and floored uniqueness; floorHit reports
+// whether any uniqueness fell below the floor.
+func factorEMStep(cov *mat.SymDense, loading *mat.Dense, uniqueness []float64, minUniqueness float64) (next *mat.Dense, nextUniqueness []float64, floorHit bool, err error) {
+	p, k := loading.Dims()
+	precision := mat.NewSymDense(k, nil)
+	weighted := mat.NewDense(k, p, nil)
+	for i := range k {
+		for a := range p {
+			weighted.Set(i, a, loading.At(a, i)/uniqueness[a])
+		}
+		for j := 0; j <= i; j++ {
+			v := 0.0
+			if i == j {
+				v = 1
+			}
+			for a := range p {
+				v += loading.At(a, i) * loading.At(a, j) / uniqueness[a]
+			}
+			precision.SetSym(i, j, v)
+		}
+	}
+	var latent mat.Cholesky
+	if !latent.Factorize(precision) {
+		return nil, nil, false, errors.New("chan: factor posterior precision failed")
+	}
+	var a mat.Dense
+	if err := latent.SolveTo(&a, weighted); err != nil {
+		return nil, nil, false, err
+	}
+	var c mat.SymDense
+	if err := latent.InverseTo(&c); err != nil {
+		return nil, nil, false, err
+	}
+	var cross, aca mat.Dense
+	cross.Mul(cov, a.T())
+	aca.Mul(&a, &cross)
+	second := mat.NewSymDense(k, nil)
+	for i := range k {
+		for j := 0; j <= i; j++ {
+			second.SetSym(i, j, c.At(i, j)+aca.At(i, j))
+		}
+	}
+	var ff mat.Cholesky
+	if !ff.Factorize(second) {
+		return nil, nil, false, errors.New("chan: latent second moment failed")
+	}
+	var transposed mat.Dense
+	if err := ff.SolveTo(&transposed, cross.T()); err != nil {
+		return nil, nil, false, err
+	}
+	next = mat.DenseCopyOf(transposed.T())
+	nextUniqueness = make([]float64, p)
+	for i := range p {
+		v := cov.At(i, i)
+		for j := range k {
+			v -= next.At(i, j) * cross.At(i, j)
+		}
+		if !stats.IsFinite(v) {
+			return nil, nil, false, errors.New("chan: uniqueness overflow")
+		}
+		if v < minUniqueness {
+			floorHit = true
+		}
+		nextUniqueness[i] = max(minUniqueness, v)
+	}
+	return next, nextUniqueness, floorHit, nil
 }
 
 func factorLikelihood(sample *mat.SymDense, loading *mat.Dense, uniqueness []float64) (float64, error) {

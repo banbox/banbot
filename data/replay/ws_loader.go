@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"github.com/banbox/banbot/rtenv"
 	"io"
 	"math"
 	"net/http"
@@ -411,7 +412,7 @@ func (l *WsDataLoader) submitTask(info *WsSymbol) chan *errs.Error {
 
 func (l *WsDataLoader) context() context.Context {
 	if l == nil {
-		return context.Background()
+		return new(rtenv.Env).Context()
 	}
 	if l.ctx != nil {
 		return l.ctx

@@ -83,7 +83,7 @@ func RunBTOverOpt(args *Options, snapshot *config.Spec, runner *TrialRunner) *er
 			if err := restoreRollingResult(bt, lastRes, lastOrders); err != nil {
 				return err
 			}
-			if err := bt.Run(); err != nil {
+			if err := bt.RunContext(bt.backtestSeriesContext()); err != nil {
 				return err
 			}
 			lastRes, lastOrders = detachRollingResult(bt)
@@ -193,7 +193,7 @@ func RunRollBTPicker(args *Options, snapshot *config.Spec, runner *TrialRunner) 
 			if err != nil {
 				return err
 			}
-			err = runWithCleanup(cleanup, bt.Run)
+			err = runWithCleanup(cleanup, func() *errs.Error { return bt.RunContext(bt.backtestSeriesContext()) })
 			if err != nil {
 				return err
 			}

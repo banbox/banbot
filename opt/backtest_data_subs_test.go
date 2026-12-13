@@ -176,7 +176,7 @@ func TestBackTestEnsureFailureStopsBeforeLoop(t *testing.T) {
 func TestBackTestBootstrapRangeSkipsWhenNoThirdPartySubs(t *testing.T) {
 	timeRange := &config.TimeTuple{StartMS: 1_000, EndMS: 2_000}
 
-	plan, err := backtestBootstrapPlanWithCatalog(datasource.NewDataSourceCatalog(), nil, timeRange)
+	plan, err := backtestBootstrapPlanWithCatalog(context.Background(), datasource.NewDataSourceCatalog(), nil, timeRange)
 	if err != nil {
 		t.Fatalf("backtestBootstrapPlanWithCatalog returned error: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestBacktestBootstrapPlanWithCatalogUsesExplicitCatalog(t *testing.T) {
 			},
 		},
 	}
-	plan, err := backtestBootstrapPlanWithCatalog(catalog, []*strat.StratJob{job}, &config.TimeTuple{StartMS: 100, EndMS: 200})
+	plan, err := backtestBootstrapPlanWithCatalog(context.Background(), catalog, []*strat.StratJob{job}, &config.TimeTuple{StartMS: 100, EndMS: 200})
 	if err != nil {
 		t.Fatalf("backtestBootstrapPlanWithCatalog returned error: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestBacktestBootstrapPlanWithCatalogUsesExplicitCatalog(t *testing.T) {
 }
 
 func TestBacktestBootstrapPlanWithCatalogRejectsMissingCatalog(t *testing.T) {
-	_, err := backtestBootstrapPlanWithCatalog(nil, nil, &config.TimeTuple{StartMS: 100, EndMS: 200})
+	_, err := backtestBootstrapPlanWithCatalog(context.Background(), nil, nil, &config.TimeTuple{StartMS: 100, EndMS: 200})
 	if err == nil || !strings.Contains(err.Error(), "explicit data source catalog") {
 		t.Fatalf("expected explicit catalog error, got %v", err)
 	}
