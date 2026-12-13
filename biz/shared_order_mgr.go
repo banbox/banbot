@@ -99,9 +99,8 @@ type sharedTSOrder struct {
 	ExitTag          string
 	FeedExpiry       bool
 	CreatedFeedBar   int64
-	TPLadderIndex    int     `json:",omitempty"`
-	TPRemainingShare float64 `json:",omitempty"`
-	TPResolved       bool    `json:",omitempty"`
+	// Ladder is the take-profit ladder progress (ts_ladder.go); nil until the first protection build.
+	Ladder *tpLadder `json:",omitempty"`
 }
 type sharedTSCheckpoint struct {
 	Version        string
@@ -181,80 +180,49 @@ type sharedJobIdentity struct{ Strategy, Symbol, TimeFrame string }
 
 func sharedFeedKey(sid int32, tf string) string { return fmt.Sprintf("%d/%s", sid, tf) }
 
+// sharedProtectionSpecsForOrder is the protection set of a bridge order. With a take-profit ladder the take-profit
+// is the active rung of the order's tpLadder, resolved against the lot's real fill price once it is known.
 func sharedProtectionSpecsForOrder(od *sharedTSOrder, fillPrice float64) []execution.PositionProtection {
 	if od == nil {
 		return nil
 	}
-	req := od.Request
-	if len(req.TakeProfits) > 0 {
-		resolveSharedTPLadder(od, fillPrice)
-		if od.TPLadderIndex >= 0 && od.TPLadderIndex < len(od.Request.TakeProfits) && od.TPRemainingShare > 1e-9 {
-			rung := od.Request.TakeProfits[od.TPLadderIndex]
-			cutFrac := rung.ExitRate / od.TPRemainingShare
-			if cutFrac >= 0.999 || od.TPLadderIndex == len(od.Request.TakeProfits)-1 && sharedTPTotalRate(od.Request.TakeProfits) >= 0.999 {
-				cutFrac = 1.0
-			}
-			req.TakeProfit = rung.Price
-			req.TakeProfitVal = 0
-			req.TakeProfitLimit = rung.Limit
-			req.TakeProfitRate = cutFrac
-			req.TakeProfitTag = rung.Tag
-		}
+	specs := protectionSpecs(od.Request)
+	if len(od.Request.TakeProfits) == 0 {
+		return specs
 	}
-	return sharedProtectionSpecs(req)
-}
-
-func sharedTPTotalRate(tps []strat.TakeProfitTarget) float64 {
-	total := 0.0
-	for _, tp := range tps {
-		if tp.ExitRate == 0 && len(tps) == 1 {
-			total += 1
-		} else {
-			total += tp.ExitRate
-		}
+	if !od.ensureLadder().Resolved && od.Ladder.resolve(fillPrice) {
+		od.Ladder.Resolved = true
 	}
-	return total
-}
-
-func resolveSharedTPLadder(od *sharedTSOrder, fillPrice float64) {
-	if od == nil || len(od.Request.TakeProfits) == 0 || od.TPResolved || fillPrice <= 0 {
-		return
-	}
-	dirFlag := 1.0
-	if od.Request.Short {
-		dirFlag = -1.0
-	}
-	for i := range od.Request.TakeProfits {
-		tp := &od.Request.TakeProfits[i]
-		if tp.ExitRate == 0 && len(od.Request.TakeProfits) == 1 {
-			tp.ExitRate = 1
-		}
-		if tp.Price <= 0 {
-			if tp.Val > 0 {
-				tp.Price = fillPrice + tp.Val*dirFlag
-			} else if tp.Rate > 0 {
-				tp.Price = fillPrice * (1 + tp.Rate*dirFlag)
+	if od.Ladder.Resolved && od.Ladder.Remaining > 1e-9 && od.Ladder.Index < len(od.Ladder.Rungs) {
+		for i := range specs {
+			if specs[i].Kind == execution.TakeProfitProtection {
+				specs[i] = od.Ladder.tpSpec()
 			}
 		}
 	}
-	sort.SliceStable(od.Request.TakeProfits, func(a, b int) bool {
-		if od.Request.Short {
-			return od.Request.TakeProfits[a].Price > od.Request.TakeProfits[b].Price
-		}
-		return od.Request.TakeProfits[a].Price < od.Request.TakeProfits[b].Price
-	})
-	if od.TPRemainingShare <= 0 {
-		od.TPRemainingShare = 1.0
-	}
-	od.TPResolved = true
+	return specs
 }
 
-func sharedProtectionSpecs(req strat.EnterReq) []execution.PositionProtection {
-	return []execution.PositionProtection{
-		{Kind: execution.StopLossProtection, Level: dnum.NewFromFloat(req.StopLoss), Distance: dnum.NewFromFloat(req.StopLossVal), Limit: dnum.NewFromFloat(req.StopLossLimit), Rate: dnum.NewFromFloat(req.StopLossRate)},
-		{Kind: execution.TakeProfitProtection, Level: dnum.NewFromFloat(req.TakeProfit), Distance: dnum.NewFromFloat(req.TakeProfitVal), Limit: dnum.NewFromFloat(req.TakeProfitLimit), Rate: dnum.NewFromFloat(req.TakeProfitRate)},
-		{Kind: execution.TrailingProtection, TrailingPercent: dnum.NewFromFloat(req.CallbackPct), ActivationPrice: dnum.NewFromFloat(req.ActivationPrice)},
+func (od *sharedTSOrder) ensureLadder() *tpLadder {
+	if od.Ladder == nil {
+		od.Ladder = &tpLadder{Raw: slices.Clone(od.Request.TakeProfits), Remaining: 1, Short: od.Request.Short}
 	}
+	return od.Ladder
+}
+
+// activeRung is the take-profit rung the order is waiting on; false when it has no ladder or the ladder is done.
+func (od *sharedTSOrder) activeRung() (strat.TakeProfitTarget, bool) {
+	rungs, index := od.Request.TakeProfits, 0
+	if od.Ladder != nil {
+		index = od.Ladder.Index
+		if od.Ladder.Resolved {
+			rungs = od.Ladder.Rungs
+		}
+	}
+	if index < 0 || index >= len(rungs) {
+		return strat.TakeProfitTarget{}, false
+	}
+	return rungs[index], true
 }
 
 // SharedOrderMgr is the BACKTEST order manager of time-series strategies that
@@ -1308,7 +1276,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 				continue
 			}
 			// Rearm next ladder rung once prior partial TP reduction has settled.
-			if len(od.Request.TakeProfits) > 0 && od.TPLadderIndex < len(od.Request.TakeProfits) && od.ProtectionDone["take_profit"] {
+			if _, open := od.activeRung(); open && od.ProtectionDone["take_profit"] {
 				var held int64
 				for _, lot := range snapshot.Lots {
 					if lot.Strategy == od.Strategy && lot.ID == od.Lot {
@@ -1350,8 +1318,7 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 					od.ExitTag = od.Request.StopLossTag
 				}
 				if trigger.Kind == execution.TakeProfitProtection {
-					if len(od.Request.TakeProfits) > 0 && od.TPLadderIndex < len(od.Request.TakeProfits) {
-						rung := od.Request.TakeProfits[od.TPLadderIndex]
+					if rung, open := od.activeRung(); open {
 						if rung.Tag != "" {
 							od.ExitTag = rung.Tag
 						} else {
@@ -1373,8 +1340,9 @@ func (m *SharedOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataS
 								delete(od.ProtectionDone, "stop_loss")
 							}
 						}
-						od.TPRemainingShare = max(0, od.TPRemainingShare-rung.ExitRate)
-						od.TPLadderIndex++
+						ladder := od.ensureLadder()
+						ladder.Remaining = max(0, ladder.Remaining-rung.ExitRate)
+						ladder.Index++
 						if od.Desired != 0 {
 							// Partial TP rung: keep lot active for remaining rungs/protections.
 							od.ExitTag = ""

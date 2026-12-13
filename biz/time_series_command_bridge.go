@@ -45,8 +45,8 @@ func BridgeTimeSeriesEntryCommand(c IntentBridgeContext, exs *orm.Instrument, ti
 	// A robot quote's Bar is not the hub's expiry clock. Feed identity/countdown
 	// is bound atomically by the owner against its persisted feed progress.
 	conditions.StopBars, conditions.CreatedBar = 0, 0
-	protections := sharedProtectionSpecs(bridged.Original)
-	if ladder, lerr := newHubLadder(&bridged.Original, hubLadderReference(&bridged.Original, c.ReferencePrice.InexactFloat64())); lerr != nil {
+	protections := protectionSpecs(bridged.Original)
+	if ladder, lerr := newTPLadder(&bridged.Original, ladderReference(&bridged.Original, c.ReferencePrice.InexactFloat64())); lerr != nil {
 		return command, lerr
 	} else if ladder != nil {
 		// The first rung is the lot's take-profit; later rungs are installed by the robot.

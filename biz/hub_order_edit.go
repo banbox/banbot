@@ -150,7 +150,7 @@ func (m *HubOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 		// trigger levels are thresholds and stay as given.
 		payload.Request.StopLossLimit = roundToTick(payload.Request.StopLossLimit, tick)
 		payload.Request.TakeProfitLimit = roundToTick(payload.Request.TakeProfitLimit, tick)
-		command.Protections = sharedProtectionSpecs(payload.Request)
+		command.Protections = protectionSpecs(payload.Request)
 		if plan != nil && plan.Ladder != nil {
 			// set_protections replaces the whole set: keep the ladder's active
 			// rung (never the single TakeProfit fields) and settle a finished
