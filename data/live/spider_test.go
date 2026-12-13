@@ -118,8 +118,8 @@ func initApp() (*config.Spec, *exgmarket.Markets, *ormStorage.Storage, *errs.Err
 	args.Init()
 	errs.PrintErr = textx.PrintErr
 	ctx, cancel := context.WithCancel(context.Background())
+	_ = cancel
 	core.Ctx = ctx
-	core.StopAll = cancel
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
 		args = config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: text}
 	}

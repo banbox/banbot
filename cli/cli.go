@@ -47,7 +47,7 @@ func RunCmd() {
 		if recovered := recover(); recovered != nil {
 			if badParam, ok := config.AsBadParamError(recovered); ok {
 				writeCommandError(os.Stderr, badParam.BanError())
-				core.RunExitCalls()
+				runtimectx.StopAndWaitProcesses()
 				os.Exit(1)
 			}
 			_, _ = fmt.Fprintf(os.Stderr, "banbot panic raw stack:\n%s", debug.Stack())
@@ -56,10 +56,10 @@ func RunCmd() {
 			} else {
 				log.Error("banbot panic", zap.Any("error", recovered), zap.Stack("stack"))
 			}
-			core.RunExitCalls()
+			runtimectx.StopAndWaitProcesses()
 			os.Exit(1)
 		}
-		core.RunExitCalls()
+		runtimectx.StopAndWaitProcesses()
 	}()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -83,7 +83,7 @@ func RunCmd() {
 		} else {
 			writeCommandError(os.Stderr, err)
 		}
-		core.RunExitCalls()
+		runtimectx.StopAndWaitProcesses()
 		os.Exit(code)
 	}
 }
@@ -207,10 +207,6 @@ func installSignalHandler(cancel context.CancelFunc) func() {
 		// would bypass the entry/session defers that close storage and exchange
 		// resources.
 		runtimectx.StopAndWaitProcesses()
-		if core.StopAll != nil {
-			core.StopAll()
-		}
-		core.RunExitCalls()
 	}()
 	return func() { signal.Stop(sigChan); close(done) }
 }

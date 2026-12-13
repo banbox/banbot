@@ -219,7 +219,7 @@
 | W10-ORDERSTATE | execution/store：OrderState 事件改紧凑二进制、单笔 fill 的 SQL 语句数下降（合并/预编译/批量写派生行）；保持先落库后发送与恢复语义 | EXE-11(续) | 进行中 | |
 | W10-FENCEFLAKE | `TestHubPortParityFencedWriterFailsClosed` 在 bridge 上 60 次失败 2 次（`want one owner refusal, got 2`，stale/next 两个子用例），根因修复 + 回归测试 | 缺陷 | 进行中 | |
 | W10-WEBFIN | WEB-5 live `wrapAccount` 默认拒绝逐项复核、WEB-12 剩余手写 handler 迁入 Operation、WEB-3 web/dev 收到 ≤5k 行 | WEB-3/5/12(续) | 进行中 | |
-| W10-LIFECYCLE | FND-12 独立 `PlanJob`（检查/规划不再复用 `StratJob`）；FND-13 统一 `internal/lifecycle` 与 `core.State.OnExit` 为一套关闭钩子 | FND-12/13(续) | 进行中 | |
+| W10-LIFECYCLE | FND-12 独立 `PlanJob`（检查/规划不再复用 `StratJob`）；FND-13 统一 `internal/lifecycle` 与 `core.State.OnExit` 为一套关闭钩子 | FND-12/13(续) | 已完成 | refactor/w10-lifecycle；`strat.PlanJob`、`internal/shutdown.Stack`，删除 `core.ExitCalls/StopAll` 全局 |
 | W10-CLI | 命令按 `cli/<group>` 拆子包、每个命令自有 Options（`Bind/Validate`）取代 `CmdArgs` 上帝结构（config 中保留的部分一并收敛）、MCP 安装/诊断工具移出 entry | ENT-6 | 已合并 | refactor/w10-cli 1c385c17；98 条命令表面由 golden 测试锁定由 golden 测试锁定；顺带修复 kline 工具忽略 --pairs/--timeframes/--tables 的旧缺陷 |
 | W10-BARPOLICY | Trader 回测/实盘分叉改为注入 `BarPolicy`（BeforeBar/Delay/Parallelism/Logging），串行/并行共用同一 runAccount 流水线 | BIZ-8 | 已合并 | refactor/w10-barpolicy 4fa1ed40；`BarPolicy`（backtest/live/plain）构造时选定一次，串行/并行共用 `runAccount` 流水线、仅调度器不同（`fanOut` 按最小 key 报错，确定性）；删除 backtestMode/liveMode/parallelOnBar 等分叉；allocs 持平或更少 |
 | W8-LONGFN | 圈复杂度热点拆分 + 复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 已合并 | refactor/w8-longfn 24f3cef9；允许范围内 ≥60 的函数 14→0、≥30 的 106→86、最大 95→49；`complexity_test.go`（阈值 40、只降不升、与 gocyclo 对齐）；合并后 A/B 发现 `Book.Trade` 拆分使每笔成交逃逸到堆（BookTrade 0→3 allocs、+177%），已恢复为单函数并在复杂度白名单注明原因（其余拆分保留） |

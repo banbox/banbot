@@ -86,9 +86,6 @@ func (v JobFeeds) Fin(sub *DataSub) *FinView {
 
 // bindFin creates the job's views. tMS is the first time they will be asked about (0 = the runtime clock).
 func (s *StratJob) bindFin(tMS int64) *jobFin {
-	if s.inspect != nil {
-		return finNone // a startup inspection has no data
-	}
 	return s.bindFinSubs(CollectFinSubs(s), tMS)
 }
 
