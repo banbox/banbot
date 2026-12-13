@@ -62,7 +62,7 @@ func (s *Core) PublishBtProgress(taskID int64, progress float64) {
 // serveWs runs the read loop of one dashboard client; it answers status requests.
 func (s *Core) ServeWs(conn *websocket.Conn) {
 	remote := conn.RemoteAddr().String()
-	s.WsHub.Serve(wshub.FiberConn{Conn: conn}, func(c *wshub.Client[string]) {
+	s.WsHub.Serve(wshub.NewFiberConn(conn), func(c *wshub.Client[string]) {
 		s.Logger().Debug("dev ws client joined", zap.String("ip", remote))
 		for {
 			mt, raw, err := conn.ReadMessage()

@@ -495,6 +495,7 @@ JSONL 第一行为 `{"version":1}`。后续行的 `kind` 为 `signal` 或 `fill`
 
 - **`Hub[K comparable]`**：持有客户端与按 `K` 键的订阅表（K 线用 `int32` sid，其余用 `string`）。`Admit`/`Serve` 接纳连接并启动该客户端独立的写协程；`Subscribe`/`Unsubscribe` 管理订阅；`Publish(key, frame)` 对订阅者、`Broadcast(frame)` 对全部客户端、`Client.Send(frame)` 对单个客户端入队。帧在发布方只序列化一次，所有接收者共享同一份字节。
 - **有界且不阻塞**：每个客户端有容量 64 的队列。入队从不阻塞发布方：队满丢弃该客户端最旧的帧，其余客户端不受影响；队列持续溢出超过 10 秒或单次写超过 5 秒的客户端被断开并移出 Hub。`Close` 先拒绝新连接再关闭套接字，`Join` 等待写协程与 `Serve` 的处理函数。核心不依赖 fiber，`FiberConn` 适配 `gofiber/contrib/websocket`。
+- **生命周期约定**：fiber 在处理函数返回后回收 `*websocket.Conn`，之后任何读写都是数据竞争。因此 `Serve` 在处理函数返回后先 `Client.Close`（置关闭标志、移出订阅、`Conn.Close` 以截止时间打断阻塞的读写），再等待该客户端写协程退出才返回；写协程取到帧后若客户端已关闭则不再写。`FiberConn`（`NewFiberConn`）在 `Close` 后拒绝新的写入，避免写入重设已被 `Close` 置为过期的写截止时间。所有 WebSocket 处理函数（K 线、仪表盘事件、开发端）都必须经 `Hub.Serve` 持有连接，处理函数内的控制帧（Ping/Close）只能由处理函数自身协程发送。
 - **主题声明**：`wshub.Topic[M]{Name, Doc}` 一次声明主题名与负载类型，线上每帧为 `{"topic":<名>,"id"?:<请求 id>,"data":<M>}`。K 线 `series`（`base.SeriesTopic`，数据为 `{series,secs,upd}`）与 `error`；仪表盘 `events`（`dashboardEvent`）；开发端 `status`、`heavyPrg`、`btPrg`。`go generate ./web/opgen` 由 `base.WsTopics()`、`dev.WsTopics()`、`live.WsTopics()` 生成 `web/ui/src/lib/ws.gen.ts`（主题联合、负载类型、`DevFrame`/`LiveFrame` 判别联合），`opgen` 测试对比已提交文件。
 - **各端用法**：K 线客户端发 `{"action":"subscribe"|"unsubscribe","sid"|"symbol","market"}` 订阅 `series`；开发端所有客户端接收全部主题，发 `{"action":"status","id":…}` 得到带同一 `id` 的 `status` 帧；仪表盘事件按连接生成（订单/余额变动、周期快照），经该连接的 `Client.Send` 入队，Ping 仍直接写控制帧。
 
