@@ -275,3 +275,18 @@ func FuzzCompile(f *testing.F) {
 		_, _ = Compile(specFor(source))
 	})
 }
+
+// BenchmarkCompile covers parsing, lowering and plan compilation of a multi-definition spec.
+func BenchmarkCompile(b *testing.B) {
+	spec := specFor("cs.rank(factor.mom) - cs.zscore(factor.vol) + 0.5*abs(kline.close/kline.open - 1)")
+	spec.Lets = map[string]string{
+		"mom": "ts.return(kline.close, 20) - ts.return(kline.close, 5)",
+		"vol": "ts.std(ts.return(kline.close, 1), 30, 1) / (kline.high - kline.low + 1)",
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Compile(spec); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
