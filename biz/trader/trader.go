@@ -2,9 +2,7 @@ package trader
 
 import (
 	"fmt"
-	"math"
 	"path/filepath"
-	"sort"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -25,8 +23,6 @@ import (
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
 
-	utils2 "github.com/banbox/banexg/utils"
-
 	ta "github.com/banbox/banta"
 	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
@@ -38,27 +34,14 @@ type Trader struct {
 	batchState unsafe.Pointer
 	derived    unsafe.Pointer
 	runtime    *biz.RuntimeDeps
+	// bar is the run-mode policy of the bar pipeline, chosen once in NewTrader (see BarPolicy).
+	bar BarPolicy
 }
 
 // runtimeDepsBindMu makes the cold-path composition step transactional across
 // the separately owned strategy and order states. It is never used by trading
 // callbacks or other runtime hot paths.
 var runtimeDepsBindMu sync.Mutex
-
-type parallelError struct {
-	key string
-	err *errs.Error
-}
-
-func selectParallelError(errCh <-chan parallelError) *errs.Error {
-	var selected parallelError
-	for result := range errCh {
-		if result.err != nil && (selected.err == nil || result.key < selected.key) {
-			selected = result
-		}
-	}
-	return selected.err
-}
 
 // NewTrader binds a complete runtime to a Trader. Runtime
 // roots own construction; this function never supplies missing state.
@@ -75,7 +58,7 @@ func NewTrader(deps *biz.RuntimeDeps) (Trader, *errs.Error) {
 	if !deps.Strategies.OrderProcessorBindingsMatch(deps.Trading, deps.DefaultAccount) {
 		return Trader{}, errs.NewMsg(core.ErrBadConfig, "strategy order processor is not bound to this runtime")
 	}
-	return Trader{batchState: unsafe.Pointer(deps.Batch), runtime: deps}, nil
+	return Trader{batchState: unsafe.Pointer(deps.Batch), runtime: deps, bar: policyFor(deps)}, nil
 }
 
 // BindRuntimeDeps is the one-time composition-root binding step for the
@@ -234,20 +217,6 @@ func (t *Trader) SetTimeMS(timeMS int64) {
 	}
 }
 
-func (t *Trader) liveMode() bool {
-	if state := t.coreState(); state != nil {
-		return state.IsLive()
-	}
-	return false
-}
-
-func (t *Trader) parallelOnBar() bool {
-	if state := t.coreState(); state != nil {
-		return state.ParallelOnBar()
-	}
-	return false
-}
-
 func (t *Trader) setBotRunning(running bool) {
 	if state := t.coreState(); state != nil {
 		state.SetBotRunning(running)
@@ -357,6 +326,10 @@ func (t *Trader) seriesSymbol(evt *orm.DataSeries) string {
 }
 
 func (t *Trader) OnEnvSeries(evt *orm.DataSeries) (*ta.BarEnv, *errs.Error) {
+	return t.onEnvSeries(t.policy(), evt)
+}
+
+func (t *Trader) onEnvSeries(pol BarPolicy, evt *orm.DataSeries) (*ta.BarEnv, *errs.Error) {
 	if evt == nil {
 		return nil, nil
 	}
@@ -380,16 +353,8 @@ func (t *Trader) OnEnvSeries(evt *orm.DataSeries) (*ta.BarEnv, *errs.Error) {
 		(env.Exchange != exs.Scope || env.MarketType != "") {
 		return nil, errs.NewMsg(core.ErrInvalidSymbol, "reference environment %s_%s belongs to another market", exs.Symbol, evt.TimeFrame)
 	}
-	if t.liveMode() {
-		if env.TimeStop > evt.TimeMS {
-			// This bar has expired, ignore it, the crawler may push the processed expired bar when starting
-			return nil, nil
-		} else if env.TimeStop > 0 && env.TimeStop < evt.TimeMS {
-			lackNum := int(math.Round(float64(evt.TimeMS-env.TimeStop) / float64(env.TFMSecs)))
-			if lackNum > 0 {
-				t.Logger().Warn("taEnv bar lack", zap.Int("num", lackNum), zap.String("env", exs.Symbol+"_"+evt.TimeFrame))
-			}
-		}
+	if pol.StaleEnvBar(t, env, evt, exs) {
+		return nil, nil
 	}
 	openVal, err := evt.OpenValue()
 	if err != nil {
@@ -571,8 +536,9 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.Instrume
 	if closeErr != nil {
 		return errs.New(core.ErrInvalidBars, closeErr)
 	}
+	pol := t.policy()
 	if !evt.IsWarmUp {
-		if err := t.preBar(evt, exs); err != nil {
+		if err := pol.BeforeBar(t, evt, exs); err != nil {
 			return err
 		}
 	}
@@ -583,9 +549,9 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.Instrume
 	mevt := t.contractBar(evt, exs)
 	t.registerBarPrices(evt, mevt, exs, closeVal)
 	if !evt.IsWarmUp {
-		t.rollStage(runs, evt, mevt, exs)
+		t.rollStage(pol, runs, evt, mevt, exs)
 	}
-	if !odMatch && !evt.IsWarmUp && t.backtestMode() && t.hasCoarseFallbackOrders(runs, mevt.Sid, mevt) {
+	if !odMatch && !evt.IsWarmUp && pol.CoarseFallback() && t.hasCoarseFallbackOrders(runs, mevt.Sid, mevt) {
 		odMatch = true
 	}
 	var ordersBuf [4][]*ormo.InOutOrder
@@ -598,30 +564,15 @@ func (t *Trader) feedClosedSeries(evt *orm.DataSeries, resolved ...*orm.Instrume
 	if !evt.IsWarmUp {
 		t.observeAccountsEquity(runs, odMatch, accOrders)
 	}
-	env, errEnv := t.OnEnvSeries(evt)
+	env, errEnv := t.onEnvSeries(pol, evt)
 	if errEnv != nil {
 		t.Logger().Error(fmt.Sprintf("%s/%s OnEnvSeries fail", exs.Symbol, evt.TimeFrame), zap.Error(errEnv))
 		return errEnv
 	} else if env == nil {
 		return nil
 	}
-	barExpired := t.barExpired(evt, exs)
-	if t.parallelOnBar() && !orderspkg.OrderedBacktestFor(t.runtime) {
-		return t.feedClosedSeriesParallel(runs, evt, env, exs, odMatch, accOrders, barExpired)
-	}
-	return t.feedClosedSeriesSerial(runs, evt, env, exs, odMatch, accOrders, barExpired)
-}
-
-// preBar runs the guards that must see the bar before its price is registered: the backtest data-gap guard
-// (bt_gap_bars) and the in-run delist sweep.
-func (t *Trader) preBar(evt *orm.DataSeries, exs *orm.Instrument) *errs.Error {
-	if genv, ok := t.strategyEnv(strat.Key(exs, evt.TimeFrame)); ok && genv != nil {
-		nextOpen, _ := evt.FloatValue("open")
-		if gerr := t.guardBarGap(exs.Calendar(), evt.TimeMS, evt.TimeFrame, exs.Symbol, genv.TimeStop, genv.TFMSecs, nextOpen); gerr != nil {
-			return gerr
-		}
-	}
-	return t.sweepDelistedAll(evt.TimeMS)
+	bar := barCtx{t: t, pol: pol, evt: evt, env: env, exs: exs, expired: pol.Expired(t, evt, exs)}
+	return bar.feedAccounts(runs, odMatch, accOrders)
 }
 
 // registerBarPrices records the bar's close as the current price of its instrument, and of the contract in effect
@@ -644,8 +595,8 @@ func (t *Trader) registerBarPrices(evt, mevt *orm.DataSeries, exs *orm.Instrumen
 
 // rollStage handles contract rolls and expiry for a live bar, and tells every simulated manager that the series
 // was observed.
-func (t *Trader) rollStage(runs *accountRunSet, evt, mevt *orm.DataSeries, exs *orm.Instrument) {
-	if !t.backtestMode() && exs.Combined && t.strategyState().FirstRollCheck(exs.ID) {
+func (t *Trader) rollStage(pol BarPolicy, runs *accountRunSet, evt, mevt *orm.DataSeries, exs *orm.Instrument) {
+	if pol.ReconcileRolls() && exs.Combined && t.strategyState().FirstRollCheck(exs.ID) {
 		rolls.ReconcileRolls(t.strategyState(), t.orderManager, exs.ID, t.Logger())
 	}
 	if mevt != evt {
@@ -694,24 +645,6 @@ func (t *Trader) OpenOrdersOf(run *accountRun) []*ormo.InOutOrder {
 	orders := t.closedBarOpenOrders(run.openOds, run.bars)
 	run.openLock.Unlock()
 	return orders
-}
-
-// barExpired reports whether a live bar arrived too late to open orders on: it is measured from the bar's own end
-// (a session-grid bar is not TimeMS + timeframe long). Outside live trading a bar never expires.
-func (t *Trader) barExpired(evt *orm.DataSeries, exs *orm.Instrument) bool {
-	tfSecs := utils2.TFToSecs(evt.TimeFrame)
-	delaySecs := int((t.TimeMS()-evt.TimeMS)/1000) - tfSecs
-	if orderspkg.SessionCalendar(evt.Ins) != nil {
-		delaySecs = int((t.TimeMS() - orderspkg.SeriesEndMSForMatch(evt)) / 1000)
-	}
-	if delaySecs < max(60, tfSecs/2) {
-		return false
-	}
-	if t.liveMode() && !evt.IsWarmUp {
-		t.Logger().Warn(fmt.Sprintf("%s/%s delay %v s, open order disabled for this data series", exs.Symbol, evt.TimeFrame, delaySecs))
-		return true
-	}
-	return false
 }
 
 // accountOrders holds the still-open orders of each account run for the bar being fed, indexed like the run set.
@@ -807,45 +740,6 @@ func (t *Trader) accountBarOrders(run *accountRun, idx int, odMatch bool, accOrd
 	return t.OpenOrdersOf(run)
 }
 
-func (t *Trader) feedClosedSeriesSerial(runs *accountRunSet, evt *orm.DataSeries, env *ta.BarEnv, exs *orm.Instrument,
-	odMatch bool, accOrders accountOrders, barExpired bool) *errs.Error {
-	var runErr *errs.Error
-	var accOdArr []string
-	liveLog := t.liveMode() && !evt.IsWarmUp // the per-series order count only feeds this log line
-	if t.liveMode() {
-		accOdArr = make([]string, 0, len(runs.runs))
-	}
-	for i := range runs.runs {
-		run := &runs.runs[i]
-		if !run.trades() {
-			continue
-		}
-		allOrders := t.accountBarOrders(run, i, odMatch, accOrders)
-		if liveLog {
-			accOdArr = append(accOdArr, accountOrderLog(run.key, allOrders, exs, evt.TimeFrame))
-		}
-		if curErr := t.onAccountDataSeries(run, env, evt, allOrders, barExpired); curErr != nil {
-			if runErr != nil {
-				t.Logger().Error("onAccountDataSeries fail", zap.String("account", run.key), zap.Error(curErr))
-			} else {
-				runErr = curErr
-			}
-		}
-	}
-	if t.liveMode() && len(accOdArr) > 0 {
-		t.Logger().Info("OnSeries", zap.String("pair", exs.Symbol), zap.String("tf", evt.TimeFrame),
-			zap.Strings("accOdNums", accOdArr))
-	}
-	return runErr
-}
-
-func (t *Trader) backtestMode() bool {
-	if state := t.coreState(); state != nil {
-		return state.IsBacktest()
-	}
-	return false
-}
-
 func (t *Trader) recordAccountSeriesObserved(runs *accountRunSet, sid int32, evt *orm.DataSeries) {
 	if evt == nil || sid == 0 || evt.TimeFrame == "" {
 		return
@@ -885,77 +779,86 @@ func (t *Trader) hasCoarseFallbackOrders(runs *accountRunSet, sid int32, evt *or
 	return false
 }
 
-func (t *Trader) feedClosedSeriesParallel(runs *accountRunSet, evt *orm.DataSeries, env *ta.BarEnv, exs *orm.Instrument,
-	odMatch bool, accOrders accountOrders, barExpired bool) *errs.Error {
-	var accOdArr []string
-	liveLog := t.liveMode() && !evt.IsWarmUp
-	if t.liveMode() {
+// barCtx is one closed bar fanned out over the accounts: everything the account pipeline needs besides the
+// account itself. It is passed by value and holds no pointer into the caller's stack, so a parallel policy can
+// hand copies to goroutines without making the serial path allocate.
+type barCtx struct {
+	t       *Trader
+	pol     BarPolicy
+	evt     *orm.DataSeries
+	env     *ta.BarEnv
+	exs     *orm.Instrument
+	expired bool // the bar arrived too late to open orders on
+}
+
+// feedAccounts runs the bar on every trading account. Serial and parallel differ only in the scheduler: the loop
+// below hands each account to runAccount inline or to a goroutine, the work itself is the same.
+func (b barCtx) feedAccounts(runs *accountRunSet, odMatch bool, accOrders accountOrders) *errs.Error {
+	var accOdArr []string // the per-series order count only feeds the live log line
+	if b.pol.LogsBars() && !b.evt.IsWarmUp {
 		accOdArr = make([]string, 0, len(runs.runs))
 	}
-	errCh := make(chan parallelError, len(runs.runs))
-	var wg sync.WaitGroup
+	fan := newFanOut(b.pol.Parallel())
+	var runErr *errs.Error
 	for i := range runs.runs {
 		run := &runs.runs[i]
 		if !run.trades() {
 			continue
 		}
-		allOrders := t.accountBarOrders(run, i, odMatch, accOrders)
-		if liveLog {
-			accOdArr = append(accOdArr, accountOrderLog(run.key, allOrders, exs, evt.TimeFrame))
+		ods := b.t.accountBarOrders(run, i, odMatch, accOrders)
+		if accOdArr != nil {
+			accOdArr = append(accOdArr, accountOrderLog(run.key, ods, b.exs, b.evt.TimeFrame))
 		}
-		wg.Add(1)
-		go func(run *accountRun, ods []*ormo.InOutOrder) {
-			defer wg.Done()
-			if err := t.onAccountDataSeries(run, env, evt, ods, barExpired); err != nil {
-				errCh <- parallelError{key: run.key, err: err}
+		if fan != nil {
+			fan.wg.Add(1)
+			go func(bar barCtx) {
+				defer fan.wg.Done()
+				if err := bar.runAccount(run, ods); err != nil {
+					fan.fail(run.key, err)
+				}
+			}(b)
+		} else if err := b.runAccount(run, ods); err != nil {
+			if runErr != nil {
+				b.t.Logger().Error("onAccountDataSeries fail", zap.String("account", run.key), zap.Error(err))
+			} else {
+				runErr = err
 			}
-		}(run, allOrders)
+		}
 	}
-	wg.Wait()
-	close(errCh)
-	if err := selectParallelError(errCh); err != nil {
-		return err
+	if fan != nil {
+		runErr = fan.wait()
 	}
-	if t.liveMode() && len(accOdArr) > 0 {
-		t.Logger().Info("OnSeries", zap.String("pair", exs.Symbol), zap.String("tf", evt.TimeFrame),
+	if len(accOdArr) > 0 {
+		b.t.Logger().Info("OnSeries", zap.String("pair", b.exs.Symbol), zap.String("tf", b.evt.TimeFrame),
 			zap.Strings("accOdNums", accOdArr))
 	}
-	return nil
+	return runErr
 }
 
-func (t *Trader) onAccountDataSeries(run *accountRun, env *ta.BarEnv, evt *orm.DataSeries, curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
-	if t.parallelOnBar() && !orderspkg.OrderedBacktestFor(t.runtime) {
-		return t.onAccountDataSeriesParallel(run, env, evt, curOrders, barExpired)
-	}
-	return t.onAccountDataSeriesSerial(run, env, evt, curOrders, barExpired)
-}
-
-func (t *Trader) onAccountDataSeriesSerial(run *accountRun, env *ta.BarEnv, evt *orm.DataSeries,
-	curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
-	envKey := strat.EnvKey{Sid: evt.Sid, TF: evt.TimeFrame}
-	var jobs map[string]*strat.StratJob
-	var infoJobMap map[string]map[strat.JobKey]*strat.StratJob
+// runAccount delivers the bar to the jobs of one account: every job of the series, then the side-input jobs that
+// subscribed to it, with the account's open orders. The jobs run inline in key order or, under a parallel policy,
+// concurrently (their setup stays sequential).
+func (b barCtx) runAccount(run *accountRun, curOrders []*ormo.InOutOrder) *errs.Error {
+	t, evt := b.t, b.evt
 	strategyState := t.strategyState()
 	if strategyState == nil {
 		return errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for data series")
 	}
-	accountName := run.name
-	jobs = strategyState.JobMapView(accountName, envKey)
-	infoJobMap = strategyState.InfoJobMapView(accountName)
+	envKey := strat.EnvKey{Sid: evt.Sid, TF: evt.TimeFrame}
+	jobs := strategyState.JobMapView(run.name, envKey)
 	var infoJobs map[strat.JobKey]*strat.StratJob
-	if len(infoJobMap) > 0 {
+	if infoJobMap := strategyState.InfoJobMapView(run.name); len(infoJobMap) > 0 {
 		infoJobs = infoJobMap[series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)]
 	}
 	if len(jobs) == 0 && len(infoJobs) == 0 {
 		return nil
 	}
-	odMgr := run.mgr
-	isWarmup := evt.IsWarmUp
 	var handledJobs map[*strat.StratJob]bool
 	if len(infoJobs) > 0 {
 		handledJobs = make(map[*strat.StratJob]bool, len(jobs))
 	}
-	for job := range orderspkg.ExecutionStratJobs(jobs, t.runtime) {
+	fan := newFanOut(b.pol.Parallel())
+	for key, job := range orderedJobs(jobs, b.pol.OrderedJobs()) {
 		if handledJobs != nil {
 			handledJobs[job] = true
 		}
@@ -963,13 +866,28 @@ func (t *Trader) onAccountDataSeriesSerial(run *accountRun, env *ta.BarEnv, evt 
 		if job.Strat.OnData != nil {
 			fields = job.Eng().SetData(evt)
 		}
-		engine.Of(job).SetWarmUp(isWarmup)
+		engine.Of(job).SetWarmUp(evt.IsWarmUp)
 		job.Eng().InitBar(curOrders)
-		if err := t.onAccountDataSeriesJob(odMgr, job, evt, fields, barExpired); err != nil {
+		if fan == nil {
+			if err := t.onAccountDataSeriesJob(run.mgr, job, evt, fields, b.expired); err != nil {
+				return err
+			}
+			continue
+		}
+		fan.wg.Add(1)
+		go func(key string, job *strat.StratJob, fields *strat.DataFields) {
+			defer fan.wg.Done()
+			if err := t.onAccountDataSeriesJob(run.mgr, job, evt, fields, b.expired); err != nil {
+				fan.fail(key, err)
+			}
+		}(key, job, fields)
+	}
+	if fan != nil {
+		if err := fan.wait(); err != nil {
 			return err
 		}
 	}
-	return t.onAccountInfoSeries(run.key, env, evt, infoJobs, handledJobs)
+	return t.onAccountInfoSeries(run.key, b.env, evt, infoJobs, handledJobs)
 }
 
 func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.DataSeries,
@@ -1012,113 +930,6 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 	return nil
 }
 
-func (t *Trader) onAccountDataSeriesParallel(run *accountRun, env *ta.BarEnv, evt *orm.DataSeries, curOrders []*ormo.InOutOrder, barExpired bool) *errs.Error {
-	envKey := strat.EnvKey{Sid: evt.Sid, TF: evt.TimeFrame}
-	var jobs map[string]*strat.StratJob
-	var infoJobMap map[string]map[strat.JobKey]*strat.StratJob
-	strategyState := t.strategyState()
-	if strategyState == nil {
-		return errs.NewMsg(core.ErrRunTime, "runtime strategy state is required for data series")
-	}
-	accountName := run.name
-	jobs = strategyState.JobMapView(accountName, envKey)
-	infoJobMap = strategyState.InfoJobMapView(accountName)
-	var infoJobs map[strat.JobKey]*strat.StratJob
-	var subKey string
-	if len(infoJobMap) > 0 {
-		subKey = series.DataSubKey(evt.Source, evt.Sid, evt.TimeFrame)
-		infoJobs = infoJobMap[subKey]
-	}
-	if len(jobs) == 0 && len(infoJobs) == 0 {
-		return nil
-	}
-	odMgr := run.mgr
-	isWarmup := evt.IsWarmUp
-	var wg sync.WaitGroup
-	parallelOnBar := t.parallelOnBar() && !orderspkg.OrderedBacktestFor(t.runtime)
-	jobKeys := make([]string, 0, len(jobs))
-	for key := range jobs {
-		jobKeys = append(jobKeys, key)
-	}
-	if orderspkg.OrderedBacktestFor(t.runtime) {
-		sort.Strings(jobKeys)
-	}
-	var errCh chan parallelError
-	if parallelOnBar {
-		errCh = make(chan parallelError, len(jobKeys))
-	}
-	var handledJobs map[*strat.StratJob]bool
-	if len(infoJobs) > 0 {
-		handledJobs = make(map[*strat.StratJob]bool, len(jobs))
-	}
-	for _, jobKey := range jobKeys {
-		job := jobs[jobKey]
-		if handledJobs != nil {
-			handledJobs[job] = true
-		}
-		var fields *strat.DataFields
-		if job.Strat.OnData != nil {
-			fields = job.Eng().SetData(evt)
-		}
-		engine.Of(job).SetWarmUp(isWarmup)
-		job.Eng().InitBar(curOrders)
-		if !parallelOnBar {
-			if err := t.onAccountDataSeriesJob(odMgr, job, evt, fields, barExpired); err != nil {
-				return err
-			}
-		} else {
-			wg.Add(1)
-			go func(key string, j *strat.StratJob, data *strat.DataFields) {
-				defer wg.Done()
-				if errCur := t.onAccountDataSeriesJob(odMgr, j, evt, data, barExpired); errCur != nil {
-					errCh <- parallelError{key: key, err: errCur}
-				}
-			}(jobKey, job, fields)
-		}
-	}
-	if parallelOnBar {
-		wg.Wait()
-		close(errCh)
-		if err := selectParallelError(errCh); err != nil {
-			return err
-		}
-	}
-	for job := range orderspkg.ExecutionInfoJobs(infoJobs, t.runtime) {
-		if handledJobs[job] || job.Eng().HiddenDataSub(subKey) {
-			continue
-		}
-		t.bindJobRuntime(job)
-		fields := job.Eng().SetData(evt)
-		engine.Of(job).SetWarmUp(isWarmup)
-		job.Eng().DeliverData(strat.DataRoleInfo, fields, evt.Ins, env)
-		if job.Strat.BatchInfo && job.Strat.OnBatchInfos != nil {
-			AddBatchJob(t.runtime, t.BatchState(), run.key, evt.TimeFrame, job, env)
-		}
-	}
-	if env.VNum > 1000 && !isWarmup {
-		keyAt := "first_hit_at"
-		keyNum := "first_hit_vnum"
-		if cacheVal, ok := env.Data.Load(keyAt); ok {
-			firstAt, _ := cacheVal.(int)
-			firstNumVal, _ := env.Data.Load(keyNum)
-			firstNum, _ := firstNumVal.(int)
-			if env.BarNum-firstAt > 10 {
-				if env.VNum-firstNum > 0 {
-					addNum := env.VNum - firstNum
-					addFor := env.BarNum - firstAt
-					errMsg := "series too many (total %v), new add %v in %v bars, try replace `NewSeries` with `Series.To`"
-					t.setBotRunning(false)
-					return errs.NewMsg(errs.CodeRunTime, errMsg, env.VNum, addNum, addFor)
-				}
-			}
-		} else {
-			env.Data.Store(keyAt, env.BarNum)
-			env.Data.Store(keyNum, env.VNum)
-		}
-	}
-	return nil
-}
-
 func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.StratJob, evt *orm.DataSeries, fields *strat.DataFields, barExpired bool) *errs.Error {
 	t.bindJobRuntime(job)
 	account := job.Account
@@ -1133,7 +944,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.S
 		}
 	} else {
 		entryNum := engine.Of(job).PendingEntryCount()
-		if t.liveMode() && !isWarmup && entryNum > 0 {
+		if !isWarmup && entryNum > 0 { // only a live policy marks a bar expired
 			t.Logger().Info("skip open orders by bar expired", zap.String("acc", account),
 				zap.String("pair", t.seriesSymbol(evt)), zap.String("tf", evt.TimeFrame),
 				zap.Int("num", entryNum))

@@ -95,7 +95,7 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
 | 账本 | 已完成（方案调整）。`execution.Ledger` 接口：float64 `Sleeve`（因子回放，具体类型调用无接口分派）与 dnum `BookLedger`（仅对拍测试）共用资金费/爆仓规则；因子 golden/opt/repro 逐位不变。没有把两者并成单一 Book，因为 float64 快速路径是性能前提 |
 | 执行存储 | **部分完成**。收敛为类型化 `Repository`，内存与 SQLite 两个实现共用契约测试；**保留内存实现**，因为 SQLite `:memory:` 慢约 7×，会让回测回退。实盘读写分离/组提交（EXE-11）由 W8-STORE 进行中 |
 | 因子 | **部分完成**：`OpDef` 注册表、`runner.Run` 拆 Engine 阶段、`factor/stat`+`lab` 拆分已做；**回放 `Run` 与实盘 `Live` 的 Round 步进核没有合并**（仍是两个循环，`Config` 也保持单一结构，因其 JSON 形状被配置与哈希依赖）；Batch 与增量一致由 81 个算子的性质测试保证，**未改为“Batch 重放 Step”的单一语义核**（FAC-9） |
-| 运行模式分叉 | **未做**（BIZ-8）：`biz/trader` 仍有 `backtestMode()/liveMode()` 分支和串行/并行两条分发，`BarPolicy` 未引入 |
+| 运行模式分叉 | 已完成（BIZ-8）。`biz/trader` 的 bar 流水线只有一条，模式差异收进 `BarPolicy`（`backtestPolicy`/`livePolicy`/`plainPolicy`：BeforeBar 空洞/退市、粗周期回退撮合、换月对账、过期/延迟、日志、并行度），`NewTrader` 一次选定；串行与并行共用 `runAccount`，只差调度（`for` 对 `fanOut`，失败取最小 key）；回测永远串行且按 key 排序 |
 | 引擎组合 | 已完成。`Engine` + `RegisterEngine`，mixed 为 factor 宿主 + TS 客体的 Composite，统一 live 驱动；research/dev 回测默认进程内 |
 
 ### B. 显式依赖与状态模型
@@ -207,12 +207,11 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,testenv,testutil}
    - `Venue` 暴露市场/币种目录（替代经 `GetExg()` 的 `GetMarketStore`/`AllMarkets`/`CurrencyByCode`）；
    - `LastPriceFetcher` 的 tickers 回退；
    - `RuleSource`（场所直接给出 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则。
-2. **BIZ-8 运行模式分叉**：是否引入 `BarPolicy`（把 `biz/trader` 的 `backtestMode()/liveMode()` 与串行/并行两条分发收成一条流水线）。收益是消重复，风险在回测热路径；当前未排期。
-3. **ENT-6 CLI 结构**：是否把命令拆成 `cli/<group>` 并把 MCP 安装工具移出 `entry`（15 个 `mcp_*` 文件）。纯机械迁移但改动面大；`CmdArgs` 是否从 `config` 拆出取决于此。
-4. **`TSOrderMgr` 统一（BIZ-1）**：目前保留 Shared 与 Hub 两种提交语义；若要统一，需要先决定混合回放中 TP 触发时机允许改变，以及回放热路径是否接受 journal 写。
-5. **进程级状态的最后一批**：`runtime` 中以 Runtime 为键的 map（`liveHooks/notifiers/perfTrackers/signalPush`）是否改为 Runtime 字段，以及 `globals_allowlist.txt` 其余 144 项的清理节奏。
-6. **进行中、完成后需回填的项**：W8-STORE（EXE-11）、W8-LONGFN（复杂度门禁 + 长函数）、W9-SDKFACET（StratJob 作者面 facet 重组）、W9-BOUNDARY2（剩余直接依赖 execution 内部类型的调用方）、W9-ORMKIT（orm 测试夹具移出生产包、WAL 敏感长函数、orm 树 XC-7 清理）。完成后更新 [progress.md](arch_review/progress.md) 与对应模块的状态表。
-7. **bandoc API 参考页**：`bandoc/*/api/utils.md`、`exg.md` 等描述的仍是重构前的包划分，是否随下一次文档版本整体重写。
+2. **ENT-6 CLI 结构**：是否把命令拆成 `cli/<group>` 并把 MCP 安装工具移出 `entry`（15 个 `mcp_*` 文件）。纯机械迁移但改动面大；`CmdArgs` 是否从 `config` 拆出取决于此。
+3. **`TSOrderMgr` 统一（BIZ-1）**：目前保留 Shared 与 Hub 两种提交语义；若要统一，需要先决定混合回放中 TP 触发时机允许改变，以及回放热路径是否接受 journal 写。
+4. **进程级状态的最后一批**：`runtime` 中以 Runtime 为键的 map（`liveHooks/notifiers/perfTrackers/signalPush`）是否改为 Runtime 字段，以及 `globals_allowlist.txt` 其余 144 项的清理节奏。
+5. **进行中、完成后需回填的项**：W8-STORE（EXE-11）、W8-LONGFN（复杂度门禁 + 长函数）、W9-SDKFACET（StratJob 作者面 facet 重组）、W9-BOUNDARY2（剩余直接依赖 execution 内部类型的调用方）、W9-ORMKIT（orm 测试夹具移出生产包、WAL 敏感长函数、orm 树 XC-7 清理）。完成后更新 [progress.md](arch_review/progress.md) 与对应模块的状态表。
+6. **bandoc API 参考页**：`bandoc/*/api/utils.md`、`exg.md` 等描述的仍是重构前的包划分，是否随下一次文档版本整体重写。
 
 ---
 
