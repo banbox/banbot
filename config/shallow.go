@@ -215,3 +215,45 @@ func normalizeMarketLayer(layer map[string]any) error {
 	}
 	return nil
 }
+
+// sanitizeStoredLayer drops what a current build refuses from a stored snapshot layer and reports each drop:
+// the removed single-venue root keys, credentials nested under a venue name, and unknown credential keys.
+func sanitizeStoredLayer(layer map[string]any, source string, warnings *[]string) {
+	warn := func(format string, args ...any) {
+		*warnings = append(*warnings, source+": "+fmt.Sprintf(format, args...))
+	}
+	for _, key := range slices.Sorted(maps.Keys(removedRootKeys)) {
+		if _, exists := layer[key]; exists {
+			warn("`%s` is no longer a configuration key: %s", key, removedRootKeys[key])
+			delete(layer, key)
+		}
+	}
+	accounts, _ := layer["accounts"].(map[string]any)
+	for name, raw := range accounts {
+		account, _ := raw.(map[string]any)
+		for key, value := range account {
+			if key == "prod" || key == "test" {
+				block, ok := value.(map[string]any)
+				if !ok {
+					continue
+				}
+				for item := range block {
+					if !slices.Contains(credentialKeys, item) {
+						warn("accounts.%s.%s.%s is not a credential key", name, key, item)
+						delete(block, item)
+					}
+				}
+				continue
+			}
+			if nested, ok := value.(map[string]any); ok {
+				_, a := nested["api_key"]
+				_, b := nested["prod"]
+				_, c := nested["test"]
+				if a || b || c {
+					warn("accounts.%s.%s: credentials are no longer nested under the venue name", name, key)
+					delete(account, key)
+				}
+			}
+		}
+	}
+}

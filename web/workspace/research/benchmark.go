@@ -30,7 +30,7 @@ func Benchmark(parent context.Context, deps *data.RuntimeDeps, dataDir string, i
 	if start <= 0 || end <= start || end-start > maxDays*int64(24*time.Hour/time.Millisecond) {
 		return nil, fail.WithStatus(400, "benchmark requires a completed report with a supported time window")
 	}
-	spec, parseErr := config.ParseSpec([]byte(in.Snapshot), "task.yml")
+	spec, _, parseErr := config.ParseStored([]byte(in.Snapshot), "task.yml")
 	if parseErr != nil || len(spec.View().Markets) == 0 {
 		return nil, fail.WithStatus(400, "benchmark requires markets in the config snapshot")
 	}

@@ -153,6 +153,7 @@ run_policy:
 | `x-` 前缀根键 | 以 `x-` 开头的根键被忽略，用来存放 YAML 锚点或注释（`x-common: &common {...}`）。把原来用自定义根键放锚点的写法改成 `x-` 前缀 |
 | 取值校验 | `env` 只接受 `prod/test/dry_run`；`show_lang_code` 只接受 `zh-CN/en-US`；`run_policy[].dirt` 只接受 `long/short/any`（此前非法值在策略初始化时 panic）；`stake_amount`、`stake_pct`、`leverage`、`limit_vol_secs`、`concur_num`、`bt_slippage_bps` 等声明了 `min=0` 的键拒绝负数；`api_server.port` 须在 0..65535 |
 | 默认值时机 | `limit_vol_secs` 等默认值由 tag 声明，在 `Spec.ForRuntime()` 生效并记入来源（`Kind=default`）；只做规划/预检的读取（`LoadSpec`）仍看到“未设置”，与此前 `RunSpec` 一致 |
+| 历史快照 | 只读已存配置的读取路径（报告详情/列表、对比、任务元数据、收集、研究草稿、基准）使用宽松解析 `config.ParseStored`/`LoadStored`/`Raw.SpecLenient`：已删除键、未知键、凭据旧写法与取值越界降为警告（`Spec.Warnings()`；对比行的 `configWarnings`、报告详情的 `config_warnings`，其余写日志），结构性错误仍失败。回测/优化的重跑与提交走严格的 `LoadSpec`，一次列出所有需要修改的键 |
 | 来源记录 | `FieldOrigin` 增加 `Env`：值来自 `${VAR}` 展开；Web 预检的 `origins` 载荷多一个可省略的 `Env` 字段 |
 | 已删除 | 语言包全局（`config.LoadLangMessages/SetLangMsgs/GetLangMsgBy`，从未被装载）、`config.GetConfig/ParseConfigs/ParseYmlConfig`、`UnifiedConfig`、`PolicyV2`、`RunSpec`、`Snapshot`；`AccountConfig.StakePctAmt` 改由 `rtenv.AccountBook` 持有 |
 | 文档示例 | `env: backtest` 不是合法的运行环境，已改为 `dry_run`（回测由 `backtest` 命令决定，不由 `env` 决定） |

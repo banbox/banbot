@@ -142,6 +142,14 @@ func decodePolicy(raw map[string]any) (*RunPolicyConfig, error) {
 // validate checks the semantic rules a loaded Config must satisfy that need no registry: the advanced
 // data/execution sections, the account execution overrides and the policy list.
 func (c *Config) validate() error {
+	if err := c.validateSections(); err != nil {
+		return err
+	}
+	return c.validatePolicies()
+}
+
+// validateSections checks the advanced data/execution sections and the account execution overrides.
+func (c *Config) validateSections() error {
 	if err := validateAdvanced("data", c.Data); err != nil {
 		return err
 	}
@@ -156,7 +164,7 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
-	return c.validatePolicies()
+	return nil
 }
 
 // validatePolicies checks the run_policy list: names, engines, factor overrides, ids, capital_weight budgets

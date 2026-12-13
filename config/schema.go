@@ -145,6 +145,16 @@ func structElem(t reflect.Type) (reflect.Type, bool) {
 // checkKnownKeys walks a parsed YAML tree against the struct type and reports the first key that no struct
 // declares. Structs with an inline map (policy `More`, pair filters) stay open.
 func checkKnownKeys(t reflect.Type, value any, path string, where func(string) string) error {
+	var found []string
+	collectUnknownKeys(t, value, path, where, &found)
+	if len(found) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s", strings.Join(found, "; "))
+}
+
+// collectUnknownKeys appends one message per key no struct declares (all of them, in key order).
+func collectUnknownKeys(t reflect.Type, value any, path string, where func(string) string, out *[]string) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -152,7 +162,7 @@ func checkKnownKeys(t reflect.Type, value any, path string, where func(string) s
 	case reflect.Struct:
 		fields, ok := value.(map[string]any)
 		if !ok {
-			return nil // a type mismatch is the decoder's to report
+			return // a type mismatch is the decoder's to report
 		}
 		info := infoOf(t)
 		for _, key := range slices.Sorted(mapKeys(fields)) {
@@ -161,41 +171,35 @@ func checkKnownKeys(t reflect.Type, value any, path string, where func(string) s
 				if info.Open {
 					continue
 				}
-				return unknownKeyError(path, key, info, where)
+				*out = append(*out, unknownKeyError(path, key, info, where).Error())
+				continue
 			}
 			child := key
 			if path != "" {
 				child = path + "." + key
 			}
-			if err := checkKnownKeys(field.Type, fields[key], child, where); err != nil {
-				return err
-			}
+			collectUnknownKeys(field.Type, fields[key], child, where, out)
 		}
 	case reflect.Slice, reflect.Array:
 		items, ok := value.([]any)
 		if !ok {
-			return nil
+			return
 		}
 		for i, item := range items {
-			if err := checkKnownKeys(t.Elem(), item, fmt.Sprintf("%s[%d]", path, i), where); err != nil {
-				return err
-			}
+			collectUnknownKeys(t.Elem(), item, fmt.Sprintf("%s[%d]", path, i), where, out)
 		}
 	case reflect.Map:
 		if _, isStruct := structElem(t.Elem()); !isStruct {
-			return nil
+			return
 		}
 		fields, ok := value.(map[string]any)
 		if !ok {
-			return nil
+			return
 		}
 		for _, key := range slices.Sorted(mapKeys(fields)) {
-			if err := checkKnownKeys(t.Elem(), fields[key], path+"."+key, where); err != nil {
-				return err
-			}
+			collectUnknownKeys(t.Elem(), fields[key], path+"."+key, where, out)
 		}
 	}
-	return nil
 }
 
 func mapKeys(m map[string]any) func(func(string) bool) {

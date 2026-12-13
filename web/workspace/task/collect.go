@@ -145,13 +145,14 @@ func CollectTask(rootDir, relPath string) (*ormu.Task, error) {
 		return nil, nil
 	}
 
-	spec, err2 := config.LoadSpec(&config.CmdArgs{
+	spec, warnings, err2 := config.LoadStored(&config.CmdArgs{
 		Configs:   []string{filepath.Join(btDir, "config.yml")},
 		NoDefault: true,
-	}, false)
+	})
 	if err2 != nil {
 		return nil, err2
 	}
+	config.LogStoredWarnings(btDir, warnings)
 	cfg := spec.View()
 
 	d := make(map[string]interface{})
@@ -213,13 +214,14 @@ func CollectSeparate(rootDir, relPath string) (*ormu.Task, error) {
 	if !hasPolicyDir {
 		return nil, nil
 	}
-	spec, cfgErr := config.LoadSpec(&config.CmdArgs{
+	spec, warnings, cfgErr := config.LoadStored(&config.CmdArgs{
 		Configs:   []string{configPath},
 		NoDefault: true,
-	}, false)
+	})
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
+	config.LogStoredWarnings(configPath, warnings)
 	cfg := spec.View()
 	policies := cfg.TimeSeriesPolicies()
 	if len(policies) <= 1 {

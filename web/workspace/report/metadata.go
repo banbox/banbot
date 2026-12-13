@@ -16,7 +16,7 @@ func AppendMetadata(task *ormu.Task, values map[string]any) {
 	if task.Info != "" && !json.Valid([]byte(task.Info)) {
 		values["info"] = task.Info
 	}
-	spec, err := config.ParseSpec([]byte(task.Config), "task")
+	spec, _, err := config.ParseStored([]byte(task.Config), "task")
 	if err != nil {
 		return
 	}

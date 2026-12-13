@@ -16,6 +16,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,6 +40,17 @@ type Spec struct {
 	hashOnce sync.Once
 	hash     string
 	hashErr  error
+
+	warnings []string // stored snapshots: what the lenient parse tolerated
+}
+
+// Warnings lists the removed or unknown keys and out-of-range values a lenient parse of a stored snapshot
+// tolerated (nil for specs loaded to run). Re-running such a snapshot validates strictly and fails on them.
+func (s *Spec) Warnings() []string {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.warnings)
 }
 
 // NewSpec freezes a copy of cfg without filesystem roots.
@@ -469,7 +482,13 @@ func (r *Raw) Spec() (*Spec, *errs.Error) {
 	if err != nil {
 		return nil, err
 	}
-	if verr := cfg.validate(); verr != nil {
+	if verr := cfg.validateSections(); verr != nil {
+		if !r.lenient {
+			return nil, errs.New(core.ErrBadConfig, verr)
+		}
+		r.warnings = append(r.warnings, verr.Error())
+	}
+	if verr := cfg.validatePolicies(); verr != nil {
 		return nil, errs.New(core.ErrBadConfig, verr)
 	}
 	input := r.args
@@ -492,9 +511,12 @@ func (r *Raw) Spec() (*Spec, *errs.Error) {
 		}
 	}
 	if verr := validateSchema(cfg); verr != nil {
-		return nil, errs.New(core.ErrBadConfig, verr)
+		if !r.lenient {
+			return nil, errs.New(core.ErrBadConfig, verr)
+		}
+		r.warnings = append(r.warnings, verr.Error())
 	}
-	return &Spec{cfg: cfg, effective: effective, origins: origins, args: input, dataDir: r.dataDir, strategyDir: r.strategyDir, location: location}, nil
+	return &Spec{cfg: cfg, effective: effective, origins: origins, args: input, dataDir: r.dataDir, strategyDir: r.strategyDir, location: location, warnings: slices.Clone(r.warnings)}, nil
 }
 
 // LoadSpec loads, merges, validates and freezes the configuration named by args: the read-only entry boundary
@@ -534,7 +556,7 @@ func ParseSpecFiles(paths []string, showLog bool) (*Spec, *errs.Error) {
 		}
 		resolved[i] = path
 	}
-	raw, err := readRaw(resolved, nil, nil, showLog)
+	raw, err := readRaw(resolved, nil, nil, showLog, false)
 	if err != nil {
 		return nil, err
 	}
@@ -631,4 +653,45 @@ func (s *Spec) MarshalYAML() (any, error) {
 		fields["accounts"] = accounts
 	}
 	return fields, nil
+}
+
+// SpecLenient is Spec for a stored snapshot that is only read (reports, research pages, comparisons): removed and
+// unknown keys, malformed advanced sections and enum/range violations come back as warnings instead of errors.
+// Structure the reader cannot work without (policies, budgets, YAML shape) still fails. Anything that runs or
+// re-runs a configuration must use the strict Spec.
+func (r *Raw) SpecLenient() (*Spec, []string, *errs.Error) {
+	r.lenient = true
+	spec, err := r.Spec()
+	if err != nil {
+		return nil, nil, err
+	}
+	return spec, spec.Warnings(), nil
+}
+
+// ParseStored parses one stored snapshot document leniently (see Raw.SpecLenient).
+func ParseStored(data []byte, path string) (*Spec, []string, *errs.Error) {
+	raws, names := [][]byte{data}, []string{path}
+	raw, err := parseRawLayers(raws, names, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw.parseOnly = true
+	return raw.SpecLenient()
+}
+
+// LoadStored loads the configuration files a stored task or report kept, leniently (see Raw.SpecLenient).
+func LoadStored(args *CmdArgs) (*Spec, []string, *errs.Error) {
+	raw, err := loadRaw(args, false, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	return raw.SpecLenient()
+}
+
+// LogStoredWarnings logs what a lenient parse of a stored snapshot tolerated, for readers with no response field
+// to carry it.
+func LogStoredWarnings(source string, warnings []string) {
+	for _, item := range warnings {
+		log.Warn("stored configuration", zap.String("source", source), zap.String("warning", item))
+	}
 }

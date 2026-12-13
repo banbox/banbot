@@ -174,7 +174,7 @@ func (s *DevServer) getOptimizeTrialDraft(ctx context.Context, in optTrialIn) (t
 	}
 	source := wresearch.DraftSource{TaskID: task.ID, TrialID: trial.ID, StartMS: trial.StartMS, EndMS: trial.EndMS,
 		ConfigFingerprint: fingerprint}
-	if spec, err := config.ParseSpec(raw, "config.yml"); err == nil {
+	if spec, _, err := config.ParseStored(raw, "config.yml"); err == nil {
 		cfg := spec.View()
 		data := configDataSource(cfg, wresearch.Evidence(cfg.Data)["namespace"])
 		source.DataSource = data

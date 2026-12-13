@@ -39,6 +39,8 @@ type Raw struct {
 	args                 CmdArgs
 	dataDir, strategyDir string
 	parseOnly            bool // ParseRaw: no command line, so no time range is required or resolved
+	lenient              bool // stored snapshot: removed and unknown keys become warnings
+	warnings             []string
 }
 
 // Fields returns a copy of the merged YAML tree.
@@ -60,7 +62,9 @@ func (r *Raw) Origins() map[string]FieldOrigin {
 // LoadRaw reads and merges the configuration sources named by args (default files, --config files, inline
 // ConfigData) without validating them as a whole. Layer-level problems (duplicate keys, removed keys, malformed
 // advanced sections) are already errors here.
-func LoadRaw(args *CmdArgs, showLog bool) (*Raw, *errs.Error) {
+func LoadRaw(args *CmdArgs, showLog bool) (*Raw, *errs.Error) { return loadRaw(args, showLog, false) }
+
+func loadRaw(args *CmdArgs, showLog, lenient bool) (*Raw, *errs.Error) {
 	if args == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "command arguments are required")
 	}
@@ -106,7 +110,7 @@ func LoadRaw(args *CmdArgs, showLog bool) (*Raw, *errs.Error) {
 	if input.ConfigData != "" {
 		inline, names = [][]byte{[]byte(input.ConfigData)}, []string{"ConfigData"}
 	}
-	raw, err := readRaw(paths, inline, names, showLog)
+	raw, err := readRaw(paths, inline, names, showLog, lenient)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +120,7 @@ func LoadRaw(args *CmdArgs, showLog bool) (*Raw, *errs.Error) {
 
 // ParseRaw parses in-memory YAML documents (paths name them for messages and path resolution).
 func ParseRaw(raws [][]byte, paths []string) (*Raw, *errs.Error) {
-	raw, err := parseRawLayers(raws, paths)
+	raw, err := parseRawLayers(raws, paths, false)
 	if raw != nil {
 		raw.parseOnly = true
 	}
@@ -124,7 +128,7 @@ func ParseRaw(raws [][]byte, paths []string) (*Raw, *errs.Error) {
 }
 
 // readRaw reads the files (resolving symlinks) and parses them with the inline documents appended.
-func readRaw(paths []string, inline [][]byte, inlineNames []string, showLog bool) (*Raw, *errs.Error) {
+func readRaw(paths []string, inline [][]byte, inlineNames []string, showLog, lenient bool) (*Raw, *errs.Error) {
 	raws := make([][]byte, len(paths))
 	names := make([]string, len(paths))
 	for i, path := range paths {
@@ -141,7 +145,7 @@ func readRaw(paths []string, inline [][]byte, inlineNames []string, showLog bool
 			log.Info("Using " + resolved)
 		}
 	}
-	return parseRawLayers(append(raws, inline...), append(names, inlineNames...))
+	return parseRawLayers(append(raws, inline...), append(names, inlineNames...), lenient)
 }
 
 // configDocument checks the document shape: one YAML document, a mapping root, no duplicate keys and no
@@ -216,7 +220,8 @@ func configVersionIsV2(raw []byte) bool {
 	return version != nil && version.Value == "2"
 }
 
-func parseRawLayers(raws [][]byte, paths []string) (*Raw, *errs.Error) {
+func parseRawLayers(raws [][]byte, paths []string, lenient bool) (*Raw, *errs.Error) {
+	var warnings []string
 	merged := make(map[string]any)
 	llmMerged := make(map[string]any)
 	origins := make(map[string]FieldOrigin)
@@ -247,6 +252,9 @@ func parseRawLayers(raws [][]byte, paths []string) (*Raw, *errs.Error) {
 				declaredAccounts[name] = true
 			}
 		}
+		if lenient {
+			sanitizeStoredLayer(layer, paths[i], &warnings)
+		}
 		aliases, err := normalizeConfigLayer(layer, configVersionIsV2(raw))
 		if err != nil {
 			return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
@@ -255,7 +263,10 @@ func parseRawLayers(raws [][]byte, paths []string) (*Raw, *errs.Error) {
 			aliasedAccounts[name] = true
 		}
 		if err := validateLayerSections(layer); err != nil {
-			return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
+			if !lenient {
+				return nil, errs.NewFull(core.ErrBadConfig, err, "%s", paths[i])
+			}
+			warnings = append(warnings, paths[i]+": "+err.Error())
 		}
 		recordLayerOrigins(origins, merged, layer, paths[i], envPaths)
 		mergeConfigLayer(merged, layer)
@@ -265,7 +276,7 @@ func parseRawLayers(raws [][]byte, paths []string) (*Raw, *errs.Error) {
 			return nil, errs.NewMsg(core.ErrBadConfig, "execution.accounts.%s refers to an unknown account", name)
 		}
 	}
-	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged}, nil
+	return &Raw{fields: cloneStringMap(merged), origins: origins, llm: llmMerged, lenient: lenient, warnings: warnings}, nil
 }
 
 // envExpandedPaths lists the leaf paths whose text differs between the file as written and after ${VAR}
@@ -498,8 +509,12 @@ func (r *Raw) decode() (*Config, *errs.Error) {
 		}
 		return ""
 	}
-	if err := checkKnownKeys(reflect.TypeFor[Config](), root, "", where); err != nil {
-		return nil, errs.New(core.ErrBadConfig, err)
+	var unknown []string
+	collectUnknownKeys(reflect.TypeFor[Config](), root, "", where, &unknown)
+	if r.lenient {
+		r.warnings = append(r.warnings, unknown...)
+	} else if len(unknown) > 0 {
+		return nil, errs.New(core.ErrBadConfig, fmt.Errorf("%s", strings.Join(unknown, "; ")))
 	}
 	delete(root, "run_policy")
 	if err := decodeInto(root, cfg); err != nil {

@@ -197,6 +197,8 @@
 - `spec.ForRuntime()`：补齐默认值并校验市场（见 §3），返回新的 `*Spec`。配置中的品种名此时保持原样，由 Runtime 启动时的 `Runtime.SyncMarkets` 经 `Spec.Resolve` 解析为规范代码（见 [04](04_strategy_runtime.md)）。
 - `spec.WithExecutionMode(mode, source)`：返回带 CLI 来源的副本（因子回测的 mode 选择）。
 
+只读已存配置快照的读取路径（Web 报告/对比/元数据、任务收集、研究草稿与基准）使用 `config.ParseStored`/`LoadStored`/`Raw.SpecLenient`：已删除/未知键（`sanitizeStoredLayer`、`collectUnknownKeys`）、高级区块与枚举/范围错误降为 `Spec.Warnings()`，不报错；严格路径（`LoadSpec`/`ParseSpec`，含重跑与提交）一次报出全部未知键。
+
 ### 2. 市场、场所与账户配置（`config/markets.go`）
 
 配置以 `markets` 声明运行实例的市场，没有“当前交易所”或“主市场”：

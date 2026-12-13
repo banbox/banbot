@@ -129,10 +129,12 @@ func legacyTrialPolicy(fields map[string]any, trial opt.WorkbenchTrial) (map[str
 // OptimizeDraft turns the configuration snapshot of a finished backtest into the draft of an optimization of
 // the same window. startAt and stopAt are the task window; hasConfig tells whether the task kept its own config.
 func OptimizeDraft(snapshot string, startAt, stopAt int64, hasConfig bool) ([]byte, int64, int64, error) {
-	spec, err := config.ParseSpec([]byte(snapshot), "task.yml")
+	// the snapshot is only read to build a draft; submitting the draft validates it strictly
+	spec, warnings, err := config.ParseStored([]byte(snapshot), "task.yml")
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("saved backtest configuration is invalid")
 	}
+	config.LogStoredWarnings("task.yml", warnings)
 	cfg := spec.View()
 	if len(cfg.TimeSeriesPolicies()) == 0 {
 		return nil, 0, 0, fmt.Errorf("optimization requires a time-series strategy")
