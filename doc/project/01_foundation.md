@@ -278,7 +278,7 @@ run_policy:
 
 - `(*State).Stop()`：幂等。取消私有 ctx → 置 `botRunning=false` → 调用 `SetStopAll` 注册的回调 → `internal/shutdown.Stack.Run`：按注册**逆序**执行 `OnExit/OnExitCtx` 钩子，钩子 panic/报错被记录并合并为一个 error（记日志），不跳过后续钩子，只执行一次。`OnExit` 在 Stop 之后注册会立即执行。
 - `(*State).Close()`：等价于 `Stop()`，不清空 map。
-- 唯一的关停机制是 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等、panic 隔离、Run 之后注册立即执行），由 `core.State` 持有；`Runtime.OnClose`、各组件的停止钩子与进程退出共用它（进程退出走 `runtime.StopAndWaitProcesses` → `Runtime.Close`）。没有进程级的 `ExitCalls`/`StopAll` 全局；`internal/lifecycle` 只是进程转换日志（journal），不是钩子注册表。`sysx.StartCpuProfileScoped` 返回清理函数，由调用方注册到 `OnExit`。
+- 唯一的关停机制是 `internal/shutdown.Stack`（LIFO、带 ctx、错误合并、幂等、panic 隔离、Run 之后注册立即执行；第二阶段 join 钩子：`TryAddJoin/AddJoin` 注册、`Join(ctx, drained)` 在 `Run` 之后按 LIFO 执行等待 goroutine 的钩子，期间新注册的钩子并入同一轮排空，`drained`（调度器停止信号）关闭且队列为空才结束，ctx 到期则不再等待 `drained`，错误合并、只执行一次，结束后注册的钩子由调用方决定何时执行；`core.State.TryOnExitWait/JoinExit` 暴露该阶段），由 `core.State` 持有；`Runtime.OnClose`、各组件的停止钩子与进程退出共用它（进程退出走 `runtime.StopAndWaitProcesses` → `Runtime.Close`）。没有进程级的 `ExitCalls`/`StopAll` 全局；`internal/lifecycle` 只是进程转换日志（journal），不是钩子注册表。`sysx.StartCpuProfileScoped` 返回清理函数，由调用方注册到 `OnExit`。
 
 ### 8. 审计（只读）
 

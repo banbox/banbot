@@ -57,35 +57,8 @@ func (s *Store) OptionSettled(ctx context.Context, instrument ledger.Instrument)
 	if !instrument.IsOption() {
 		return false, nil
 	}
-	if err := instrument.Validate(); err != nil {
-		return false, err
-	}
 	id, _ := (OptionExpiry{Instrument: instrument}).Identity()
-	settled := false
-	err := s.Commit(ctx, func(tx *StoreTxn) error {
-		kind, body, err := tx.Repo.Event(id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if kind != "OptionExpiry" {
-			return errors.New("execution: conflicting option settlement identity")
-		}
-		var old struct{ Instrument ledger.Instrument }
-		if err := json.Unmarshal([]byte(body), &old); err != nil {
-			return err
-		}
-		a, _ := ledger.Payload(old.Instrument)
-		b, _ := ledger.Payload(instrument)
-		if a != b {
-			return errors.New("execution: settled option descriptor changed")
-		}
-		settled = true
-		return nil
-	})
-	return settled, err
+	return s.settledEvent(ctx, id, "OptionExpiry", "option", instrument)
 }
 
 func (s *Store) rejectSettledOption(tx *StoreTxn, instrument ledger.Instrument) error {
@@ -152,68 +125,14 @@ func (s *Store) ApplyOptionExpiry(ctx context.Context, event OptionExpiry) (bool
 				return errors.New("execution: pending or uncertain option order blocks expiry")
 			}
 		}
-		lots, err := decodeLots(tx.Repo.ActiveLots())
+		lots, external, actual, err := s.settlementBook(tx, event.Instrument, "expiry")
 		if err != nil {
 			return err
-		}
-		external, err := decodeLots(tx.Repo.ExternalPositions())
-		if err != nil {
-			return err
-		}
-		actual, err := s.ActualPosition(tx, event.Instrument)
-		if err != nil {
-			return err
-		}
-		units, _ := ledger.Payload(event.Instrument)
-		var net int64
-		for _, lot := range append(append([]ledger.VirtualLot(nil), lots...), external...) {
-			if lot.Instrument.ID != event.Instrument.ID {
-				continue
-			}
-			other, _ := ledger.Payload(lot.Instrument)
-			if other != units {
-				return errors.New("execution: expiry instrument revision mismatch")
-			}
-			net, err = ledger.CheckedSteps(net, lot.SignedSteps)
-			if err != nil {
-				return err
-			}
-		}
-		if net != actual.SignedSteps {
-			return errors.New("execution: expiry actual/attributed quantities do not reconcile")
 		}
 		payoff := event.Instrument.OptionPayoff(event.Fixing)
 		settle := func(lot *ledger.VirtualLot, kind string) error {
-			steps := lot.SignedSteps
-			if steps == 0 {
-				return nil
-			}
-			amount := event.Instrument.Notional(steps, payoff)
-			side := ledger.Sell
-			if steps < 0 {
-				side = ledger.Buy
-			}
-			realized, err := ledger.UpdateLot(lot, side, ledger.ExitIntent, ledger.AbsSteps(steps), amount.Abs(), dnum.Zero)
-			if err != nil {
-				return err
-			}
-			if kind == "OptionExpiry" {
-				if err := s.WriteLot(tx, *lot); err != nil {
-					return err
-				}
-			} else {
-				b, err := ledger.Payload(lot)
-				if err != nil {
-					return err
-				}
-				if err := tx.Repo.PutExternalPosition(lot.Instrument.ID, lot.SignedSteps, b); err != nil {
-					return err
-				}
-			}
-			if err := s.addCashIn(tx, event.Instrument.SettlementCurrency, lot.Strategy, amount); err != nil {
-				return err
-			}
-			return s.Ledger(tx, ledger.LedgerEntry{EventID: id, Kind: kind, Strategy: lot.Strategy, Lot: lot.ID, QuantityDelta: -steps, CashDelta: amount, RealizedPnL: realized, AtMS: event.AtMS})
+			_, err := s.settleLeg(tx, id, event.AtMS, kind, kind == "OptionExpiry", lot, event.Instrument, event.Instrument.SettlementCurrency, payoff, false)
+			return err
 		}
 		for _, lot := range lots {
 			if lot.Instrument.ID == event.Instrument.ID {

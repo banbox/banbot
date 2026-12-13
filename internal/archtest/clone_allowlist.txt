@@ -1,4 +1,2 @@
 # Remaining clone families (see clone_test.go). Format: <file>:<Func> | <file>:<Func> [| ...]  # reason
 # The list may only shrink; merge a family into one helper and delete its line.
-execution/store/option_expiry.go:Store.OptionSettled | execution/store/terminal_settlement.go:Store.TerminalSettled  # option expiry vs terminal settlement flow; execution/store owned by ORDERSTATE, merge via settleLeg there
-execution/store/option_expiry.go:Store.ApplyOptionExpiry | execution/store/terminal_settlement.go:Store.ApplyTerminalSettlement  # option expiry vs terminal settlement flow; execution/store owned by ORDERSTATE, merge via settleLeg there
