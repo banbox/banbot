@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/jackc/pgx/v5"
@@ -48,12 +49,7 @@ type AdjustmentProviderExchange struct {
 
 func (e *AdjustmentProviderExchange) Info() *banexg.ExgInfo { return e.InfoX }
 
-func (e *AdjustmentProviderExchange) CalcAdjFactors(AdjFactorOptions) *errs.Error {
+func (e *AdjustmentProviderExchange) CalcAdjFactors(orm.AdjFactorOptions) *errs.Error {
 	e.Called = true
 	return nil
-}
-
-// AdjFactorOptions are the inputs of an adjustment-factor calculation: OutPath is the output directory.
-type AdjFactorOptions struct {
-	OutPath string
 }
