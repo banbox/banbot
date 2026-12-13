@@ -11,5 +11,3 @@ func (d *RuntimeDeps) Logger() *zap.Logger {
 	}
 	return d.Core.Log()
 }
-
-func (t *Trader) Logger() *zap.Logger { return t.RuntimeDependencies().Logger() }

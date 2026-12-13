@@ -5,10 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/core"
-
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banbot/strat"
@@ -60,7 +59,7 @@ func TestSignalPushOnFill(t *testing.T) {
 	}
 	msgs := sink.wait(t, 2)
 	enter, exit := msgs[0], msgs[1]
-	if enter.LocalID != biz.SignalEnterLocalID(od) || enter.EntryLocalID != "" || enter.Secret != "sec" || enter.Tag != "remote" || enter.MaxDelaySecs != 7 {
+	if enter.LocalID != orders.SignalEnterLocalID(od) || enter.EntryLocalID != "" || enter.Secret != "sec" || enter.Tag != "remote" || enter.MaxDelaySecs != 7 {
 		t.Fatalf("enter: %+v", enter)
 	}
 	if exit.EntryLocalID != enter.LocalID || exit.Tag != "done" || exit.LocalID == enter.LocalID {

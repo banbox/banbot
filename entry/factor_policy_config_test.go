@@ -3,10 +3,11 @@ package entry
 import (
 	"bytes"
 	"context"
-	"github.com/banbox/banbot/factor/runner"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/factor/runner"
 )
 
 func TestUnifiedLifecycleConfigurationAndExecution(t *testing.T) {

@@ -74,7 +74,7 @@ func (g *factorLiveGeneration) EmitSeries(sub *orm.Subscription, rows []*orm.Dat
 					// On a session calendar progress is the label of the next expected bar (the next open
 					// across a break or a close), and the wait is one timeframe, not the span of the sessions.
 					if tfMS := int64(utils2.TFToSecs(sub.TimeFrame)) * 1000; tfMS > 0 {
-						step, endMS = tfMS, cal.NextBar(tfMS, last.TimeMS)
+						step, endMS = tfMS, cal.Bind(tfMS).Next(last.TimeMS)
 					}
 				}
 				market.PairCopied.SetPairMsAt(g.owner.runtime.Clock.TimeMS(), sub.Ins.ID, max(previous[0], endMS), step)

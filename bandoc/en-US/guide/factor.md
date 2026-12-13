@@ -228,13 +228,13 @@ portfolio:
 
 ## Writing strategies in Go: three entry points
 
-Place registration functions in a Go package imported by your project, then rebuild the robot. Import `github.com/banbox/banbot/factor`, `factor/runner` and `factor/stat` as needed (the latter two share the banbot module prefix). Pick the engine first. All three share the same YAML and `DataSeries.Values`; they differ in how a signal becomes a position:
+Place registration functions in a Go package imported by your project, then rebuild the robot. Import `factor/core` (alias `fcore`), `factor/runner`, `factor/strategies/statarb` (alias `fstatarb`) and `factor/stat` as needed (all under `github.com/banbox/banbot/`). Pick the engine first. All three share the same YAML and `DataSeries.Values`; they differ in how a signal becomes a position:
 
 | Need | Engine | Entry point |
 | --- | --- | --- |
 | Independent timing per symbol | time series | `strat.AddStratGroup` + `TradeStrat` (see [custom strategies](./strat_custom.md)) |
 | Score the whole market, long/short top/bottom-k | factor | `runner.RegisterFactor` |
-| Spread regression between two or more symbols (stat-arb) | factor | `runner.RegisterPairs` and related; see [Statistical Arbitrage & Carry](./statarb.md) |
+| Spread regression between two or more symbols (stat-arb) | factor | `fstatarb.RegisterPairs` and related; see [Statistical Arbitrage & Carry](./statarb.md) |
 | Custom portfolio or lifecycle | factor | `RegisterDefinition` + `RegisterPortfolioFactory` |
 
 ### Cross-section factor in one call
@@ -243,8 +243,8 @@ Place registration functions in a Go package imported by your project, then rebu
 func init() {
 	if err := runner.RegisterFactor("my-mom", func(c runner.FactorContext) (runner.FactorSpec, error) {
 		w := c.Params.Int("window", 24)
-		return runner.FactorSpec{Outputs: map[string]*factor.Node{
-			"mom": factor.ZScore(factor.Return(c.Close(), w)),
+		return runner.FactorSpec{Outputs: map[string]*fcore.Node{
+			"mom": fcore.ZScore(fcore.Return(c.Close(), w)),
 		}}, c.Params.Err()
 	}); err != nil {
 		panic(err)
@@ -300,7 +300,7 @@ run_policy:
 
 Policy params.k controls portfolio selection; expressions.params.window controls formula history. They are not copied into one another. Expression policies need no same-name Go definition; do not also specify definition. Combination methods include equal, fixed, history-ic, history-rank-ic, history-icir, history-rank-icir and history-ewma. Historical methods use only mature, decision-visible samples; live rejects all history methods.
 
-For Go strategies register `runner.RegisterDefinition(name, builder)`, where builder is `func(runner.Config) (*factor.Plan, research.ComboSpec, error)`. Register a uniquely versioned portfolio builder with RegisterPortfolioBuilder. Declare node versions and missing-data policies. See [Factor API](../api/factor.md).
+For Go strategies register `runner.RegisterDefinition(name, builder)`, where builder is `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`. Register a uniquely versioned portfolio builder with RegisterPortfolioBuilder. Declare node versions and missing-data policies. See [Factor API](../api/factor.md).
 
 ### Expression operator reference
 
@@ -360,7 +360,7 @@ A replay universe can also come from membership: `universe: {mode: members, grou
 
 These inputs are supplied by assembly: an embedding Go program sets `runner.Config.FinLoader = runner.NewOrmFin(q)` and `runner.Config.Membership` (from `orm.LoadMembershipIndex`), and calls `Live.RefreshFundamentals` after new reports are stored in live runs. The config-driven `factor` commands inject them automatically when storage is available: fundamentals are read from storage (`runner.NewStorageFin`) and the membership history is loaded once (`runner.LoadStorageMembership`); the data must already be synced, see [Point-in-time fundamentals](./fundamentals.md). These references work on the decision timeframe only and cannot be used inside `mtf.asof`; a formula set must reference at least one data-stream field.
 
-Daily research panels (`factor.PanelStore.FinPanel`, `factor.AlignBars`, `factor.PanelRank` and related) use the same alignment and staleness rules, are cached in chunks of one reference-calendar year, and a new report invalidates only chunks at or after its publication time.
+Daily research panels (`fpanel.PanelStore.FinPanel`, `fpanel.AlignBars`, `fpanel.PanelRank` and related) use the same alignment and staleness rules, are cached in chunks of one reference-calendar year, and a new report invalidates only chunks at or after its publication time.
 
 ## Add common technical indicators
 
@@ -425,7 +425,7 @@ For archive input set archive and match Universe, SIDMap, schemas, source versio
 ./bot data archive --input records.jsonl --out chunk.gob --max-records 100000
 ```
 
-Input is factor.VersionRecord JSON lines. Use --schema fields.yml when concrete integer widths matter. Raw revisions remain available; round snapshots apply event-time, available/publication and local-reception gates. Archive DecisionDelayMS advances visibility cutoff while retaining decision cadence. Live uses actual receipt time.
+Input is fstore.VersionRecord JSON lines. Use --schema fields.yml when concrete integer widths matter. Raw revisions remain available; round snapshots apply event-time, available/publication and local-reception gates. Archive DecisionDelayMS advances visibility cutoff while retaining decision cadence. Live uses actual receipt time.
 
 The default executable-return label spans one decision interval. research.labels accepts multiple horizons in milliseconds, with independent execution-price capture, maturity and unresolved counts, sharing a frozen Frame and bounded queue. For example, add this to the strategy:
 

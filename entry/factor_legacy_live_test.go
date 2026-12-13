@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	ords "github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/series"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -34,7 +37,6 @@ import (
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/runtime"
-	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -229,7 +231,7 @@ func TestRegisteredFactorLiveRestoresLegacyOutsideUniverse(t *testing.T) {
 	if err := rt.SharedExecution().Reconcile("seed", 100); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	job := &strat.StratJob{Strat: &strat.TradeStrat{
 		Spec: strat.Spec{
 			Name: "legacy",

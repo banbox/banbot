@@ -1,16 +1,19 @@
 package live
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
@@ -114,7 +117,7 @@ func TestFactorStateComparesStrategyLotsAndPreservesMissingValues(t *testing.T) 
 func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	ctx := context.Background()
 	key := ledger.AccountKey{VenueSessionIdentity: "factor-dashboard", Account: "acc", SettlementDomain: "USDT"}
-	registry := &account.AccountRegistry{}
+	registry := &exacct.AccountRegistry{}
 	defer registry.Close()
 	owner, err := registry.Acquire(key)
 	if err != nil {
@@ -124,7 +127,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{Memory: true, Adapter: paper})
+	service, err := exacct.NewSharedAccount(owner, exacct.SharedExecutionOptions{Memory: true, Adapter: paper})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +192,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	}
 
 	deps.HubOrderBridge = nil
-	release, err := biz.BindHubAccountReader(deps, client, key, ledger.PortfolioRisk{})
+	release, err := orders.BindHubAccountReader(deps, client, key, ledger.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +224,7 @@ func TestFactorStateHubTargetsAndOldHubFallback(t *testing.T) {
 	}
 	release()
 	legacyClient := struct{ hubpkg.HubPort }{client}
-	releaseOld, err := biz.BindHubAccountReader(deps, legacyClient, key, ledger.PortfolioRisk{})
+	releaseOld, err := orders.BindHubAccountReader(deps, legacyClient, key, ledger.PortfolioRisk{})
 	if err != nil {
 		t.Fatal(err)
 	}

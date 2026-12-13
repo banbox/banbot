@@ -22,7 +22,7 @@ Other pointwise and cross-sectional constructors include `Where`, `Clip`, `Sign`
 
 ## Registration and compilation
 
-`runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error` registers a Go graph. `DefinitionBuilder` is `func(runner.Config) (*factor.Plan, research.ComboSpec, error)`. Duplicate names fail; momentum-vol is built in.
+`runner.RegisterDefinition(name string, builder runner.DefinitionBuilder) error` registers a Go graph. `DefinitionBuilder` is `func(runner.Config) (*fcore.Plan, research.ComboSpec, error)`. Duplicate names fail; momentum-vol is built in.
 
 `runner.RegisterPortfolioBuilder(name string, builder runner.PortfolioBuilder) error` registers a uniquely versioned PortfolioBuilder accepting Frame, Universe, PortfolioSpec and PortfolioDefinition and returning a target, diagnostics and error. top-bottom-k-v1 is reserved.
 
@@ -40,20 +40,20 @@ package main
 import (
     "fmt"
     "github.com/banbox/banbot/entry"
-    "github.com/banbox/banbot/factor"
+    fcore "github.com/banbox/banbot/factor/core"
     "github.com/banbox/banbot/factor/research"
     "github.com/banbox/banbot/factor/runner"
 )
 
-func buildMomentum(c runner.Config) (*factor.Plan, research.ComboSpec, error) {
+func buildMomentum(c runner.Config) (*fcore.Plan, research.ComboSpec, error) {
     if c.Factor.Source == "" || c.Factor.Field == "" || c.Factor.TimeFrame == "" || c.Factor.Window < 2 {
         return nil, research.ComboSpec{}, fmt.Errorf("source, field, timeframe and window >= 2 are required")
     }
-    price := factor.Positive(factor.Field(c.Factor.Source, c.Factor.Field, c.Factor.TimeFrame))
-    returns := factor.Return(price, c.Factor.Window)
-    plan, err := factor.New().
-        Add("momentum", factor.ZScore(returns)).
-        Add("momentum_rank", factor.Rank(returns)).
+    price := fcore.Positive(fcore.Field(c.Factor.Source, c.Factor.Field, c.Factor.TimeFrame))
+    returns := fcore.Return(price, c.Factor.Window)
+    plan, err := fcore.New().
+        Add("momentum", fcore.ZScore(returns)).
+        Add("momentum_rank", fcore.Rank(returns)).
         Compile()
     return plan, research.ComboSpec{
         Method: research.Equal,
@@ -88,13 +88,13 @@ Statistical arbitrage registrations (see [Statistical Arbitrage & Carry](../guid
 
 | Function | Description |
 | --- | --- |
-| `RegisterPairs(name string, build func(*runner.Params) (runner.PairsSpec, error)) error` | Fixed pairs; private builder and statistics state per run |
-| `RegisterRollingPairs(name string, build func(*runner.Params) (runner.RollingPairsSpec, error)) error` | Pairs re-selected with a formation plus trading period |
-| `RegisterBaskets(name string, spec runner.BasketsSpec) error` / `RegisterBasketsParams(name string, build func(*runner.Params) (runner.BasketsSpec, error)) error` | 2 to 12-leg cointegration baskets |
-| `RegisterResidualStatArb(name string, spec runner.ResidualStatArbSpec) error` / `RegisterResidualStatArbParams(...)` | PCA / benchmark residual s-score |
+| `RegisterPairs(rg *runner.Registry, name string, build func(*runner.Params) (fstatarb.PairsSpec, error)) error` | Fixed pairs; private builder and statistics state per run |
+| `RegisterRollingPairs(rg *runner.Registry, name string, build func(*runner.Params) (fstatarb.RollingPairsSpec, error)) error` | Pairs re-selected with a formation plus trading period |
+| `RegisterBaskets(rg *runner.Registry, name string, spec fstatarb.BasketsSpec) error` / `RegisterBasketsParams(rg *runner.Registry, name string, build func(*runner.Params) (fstatarb.BasketsSpec, error)) error` | 2 to 12-leg cointegration baskets |
+| `RegisterResidualStatArb(rg *runner.Registry, name string, spec fstatarb.ResidualStatArbSpec) error` / `RegisterResidualStatArbParams(...)` | PCA / benchmark residual s-score |
 | `BuildBasketsRegistration`, `BuildBasketsParamsRegistration`, `BuildResidualStatArbRegistration`, `BuildResidualStatArbParamsRegistration` | Return a `runner.Registration` so you can construct and test without the global registry |
 
-`Params` offers `Float`, `Int`, `Bool`, `Err` and `Unused`, and no string reader. `runner.Pair{Y, X}` uses the canonical symbols of the run.
+`Params` offers `Float`, `Int`, `Bool`, `Err` and `Unused`, and no string reader. `fstatarb.Pair{Y, X}` uses the canonical symbols of the run.
 
 `statistics.NewRollingSpread(window int) (*RollingSpread, error)` exposes `Observe(x, y float64) (statistics.SpreadPoint, bool)` for two log prices. `statistics.NewBandTrader(cfg BandConfig) (*BandTrader, error)` exposes `Step(z float64) int` returning -1/0/+1. Use separate instances per spread. They do not depend on any engine, compute only statistics and direction, place no orders, and do not prove cointegration, synchronized fills or profitability.
 
@@ -110,15 +110,15 @@ Plan, ComputationGroup, PortfolioBuilder, PolicyContext, HistoricalInput, Observ
 
 ```go
 type PortfolioPolicy interface {
-    Propose(factor.PortfolioContext, json.RawMessage) (factor.PortfolioProposal, error)
+    Propose(fportfolio.PortfolioContext, json.RawMessage) (fportfolio.PortfolioProposal, error)
 }
 ```
 
-This is the signature of `factor.PortfolioPolicy`. PortfolioContext supplies a frozen Frame/Universe, ideal portfolio, PortfolioSpec, strategy NAV, read-only Positions/Marks, StateVersion, LedgerCursor and Previous. `Config.PolicyContext` can add visible Groups, Volatility, Beta, ForceExit, RebalanceDue, HoldingRules and TransitionRules. Explicit by_asset overrides take precedence over resolver rules, then defaults. Validate parameter artifacts with `research.ResolveParameters` before using their hash, manifest, training cutoff and availability.
+This is the signature of `fportfolio.PortfolioPolicy`. PortfolioContext supplies a frozen Frame/Universe, ideal portfolio, PortfolioSpec, strategy NAV, read-only Positions/Marks, StateVersion, LedgerCursor and Previous. `Config.PolicyContext` can add visible Groups, Volatility, Beta, ForceExit, RebalanceDue, HoldingRules and TransitionRules. Explicit by_asset overrides take precedence over resolver rules, then defaults. Validate parameter artifacts with `research.ResolveParameters` before using their hash, manifest, training cutoff and availability.
 
-`PositionEvidence.FirstFillTime` and FillEvents represent actual fills. Generating/admitting a target or submitting an order does not start holding age. PortfolioProposal returns Target, NextState, Reasons, AcceptanceID and ReconcileSIDs for cancellation of increasing orders. NextState must be valid JSON within `factor.MaxPortfolioStateBytes`; custom opaque state does not use the built-in LifecycleState schema. A state-only proposal that changes its checkpoint also requires AcceptanceID.
+`PositionEvidence.FirstFillTime` and FillEvents represent actual fills. Generating/admitting a target or submitting an order does not start holding age. PortfolioProposal returns Target, NextState, Reasons, AcceptanceID and ReconcileSIDs for cancellation of increasing orders. NextState must be valid JSON within `fcore.MaxPortfolioStateBytes`; custom opaque state does not use the built-in LifecycleState schema. A state-only proposal that changes its checkpoint also requires AcceptanceID.
 
-`factor.NewPortfolioTarget(spec, allocations)` creates an immutable, content-addressed version 1 target. Getters return owned copies. Each SID has an Allocation with a finite plain decimal string Value and one of these bases:
+`fportfolio.NewPortfolioTarget(spec, allocations)` creates an immutable, content-addressed version 1 target. Getters return owned copies. Each SID has an Allocation with a finite plain decimal string Value and one of these bases:
 
 | Basis | Meaning |
 | --- | --- |
@@ -147,7 +147,7 @@ ColumnMetrics.RankAutocorrelation compares adjacent reference sections; Decay() 
 
 | API | Purpose and boundary |
 | --- | --- |
-| `factor.RobustZScore` / `MADWinsorize` / `MultiResidual` / `WeightedResidual` | Reference-fitted robust transforms and multi-exposure OLS/WLS; see [expressions](../guide/factor.md#robust-expressions-and-research-extensions) |
+| `fcore.RobustZScore` / `MADWinsorize` / `MultiResidual` / `WeightedResidual` | Reference-fitted robust transforms and multi-exposure OLS/WLS; see [expressions](../guide/factor.md#robust-expressions-and-research-extensions) |
 | `runner.ScanPortfolioTrials` | Bounded scans with isolated configuration/state; full-sample winners cannot be used in the past |
 | `research.SelectParameters` / `ResolveParameters` | Independent episodes, group/global shrinkage and PIT artifacts, including candidate parameters in the content hash |
 | `research.RegisterModel` / `FitModel` / `RestoreModel` | Private trainers per fit and feature-only Predictors; built-in ridge/OLS includes an unpenalized intercept |

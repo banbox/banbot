@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -173,7 +174,7 @@ func TestSharedInternalFailureOccurrencesRefreezeAfterReconcile(t *testing.T) {
 	t.Run("manager-same-clock", func(t *testing.T) {
 		f := newSharedTriggerFixture(t)
 		od := f.entry(t, &strat.EnterReq{Tag: "edit", Amount: 1})
-		manager := f.manager.(*biz.SharedOrderMgr)
+		manager := f.manager.(*orders.SharedOrderMgr)
 		for cycle := 0; cycle < 2; cycle++ {
 			f.rt.Clock.SetTimeMS(100)
 			manager.EditOrder(od, "unsupported-action")

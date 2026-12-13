@@ -7,7 +7,8 @@ import (
 	"errors"
 	"io"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
@@ -70,7 +71,7 @@ func (s *explicitEntrySession) factorHubRobot(ctx context.Context, snapshot *con
 		// the dashboard a read-only (cached) view of the Hub account.
 		risk := ledger.PortfolioRisk{MarginRate: c.Execution.MarginRate, MaxAccountMargin: c.Execution.MaxAccountMargin, MaxVirtualGross: c.Execution.MaxVirtualGross}
 		robot.AfterCompose = func(rt *runtimepkg.Runtime) (func(), error) {
-			release, bindErr := biz.BindHubAccountReader(rt.BizDeps(), client, binding.Account, risk)
+			release, bindErr := orders.BindHubAccountReader(rt.BizDeps(), client, binding.Account, risk)
 			return release, bindErr
 		}
 	}

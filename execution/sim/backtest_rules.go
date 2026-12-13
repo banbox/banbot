@@ -78,8 +78,8 @@ func GapConfirmDelayMS(cal *calendar.Calendar, lastMS, tfMS int64, gapBars int, 
 	delay := int64(gapBars) * tfMS
 	if !cal.Full() && gapBars > 0 && tfMS > 0 {
 		// The first expected bar is the one that was not complete at lastMS.
-		last := cal.BarsAhead(tfMS, cal.Align(tfMS, lastMS), gapBars-1)
-		delay = cal.BarEnd(tfMS, last) - lastMS
+		last := cal.Bind(tfMS).Ahead(cal.Bind(tfMS).Align(lastMS), gapBars-1)
+		delay = cal.Bind(tfMS).BarEnd(last) - lastMS
 	}
 	if minMS := int64(minHours * 3600 * 1000); minMS > delay {
 		delay = minMS

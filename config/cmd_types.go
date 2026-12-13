@@ -63,7 +63,9 @@ type CmdArgs struct {
 	InType         string  // Input file data type 输入文件的数据类型
 	RunEveryTF     string  // run once every n timeframe
 	BatchSize      int
-	Separate       bool // Used for backtesting. When true, the strategy combination is tested separately. 用于回测，true时策略组合单独测试
+	Listen         string // data-server gRPC listen address (empty: :6789)
+	MaxMsgMB       int    // data-server gRPC message limit in MiB (0: 100)
+	Separate       bool   // Used for backtesting. When true, the strategy combination is tested separately. 用于回测，true时策略组合单独测试
 
 	BTStrict    bool
 	BTStrictSet bool

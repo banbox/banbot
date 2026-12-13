@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/colls"
@@ -192,7 +194,7 @@ func (d *ReportDeps) orderedBacktest() bool {
 	return d != nil && d.Core != nil && d.Core.IsBacktest()
 }
 
-func (d *ReportDeps) wallet() *biz.VenueBalances {
+func (d *ReportDeps) wallet() *acct.VenueBalances {
 	if d.Trading != nil {
 		return d.Trading.Wallet(d.account())
 	}

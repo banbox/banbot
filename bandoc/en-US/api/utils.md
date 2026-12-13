@@ -11,7 +11,7 @@ The former `utils` package no longer exists; its helpers live in focused package
 | Generic collections (`KeysOfMap`, `MapKeys`, `ValsOfMap`, `CutMap`, `UnionArr`, `ParallelRun`, ...); `ReverseArr` is `slices.Reverse` | `colls` |
 | System helpers (`IsDocker`, `GetSystemLanguage`, `StartCpuProfile`, `EncryptData`, `DoHttp`, `Setup`) | `sysx` |
 | Progress bars, prompts, `OpenBrowser` | `cliui` |
-| Timeframe helpers (`BuildOHLCV`, `RoundSecsTF`, `SecsToTfNum`, `FillOHLCVLacks`, `RegisterTimeframes`) | `calendar` |
+| Timeframe helpers (`BuildOHLCV`, `RoundSecsTF`, `SecsToTfNum`, `FillOHLCVLacks`, `RegisterTimeframes`) | `calendar` (`RoundSecsTF`, `SecsToTfNum`), `calendar/ohlcv` (the rest) |
 | BanIO (`NewBanServer`, `NewClientIOWithContext`, `GetNetLock`, ...) | `banio` |
 | SMTP mail | `notify/mail` |
 | Cron expression helpers (`NewCronScheduler`, `CronAlign`) | `sched` |

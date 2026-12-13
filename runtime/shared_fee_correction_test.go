@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
@@ -22,7 +24,7 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	}, true)
 	var managerEvents, jobEvents []*ormo.InOutOrder
 	deps := f.rt.BizDeps()
-	manager, err := biz.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, entry bool) {
+	manager, err := ords.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, entry bool) {
 		if !entry {
 			t.Error("entry callback marked exit")
 		}
@@ -121,8 +123,8 @@ func TestSharedEntryFeeCorrectionAccumulatesWithoutQuantityCallback(t *testing.T
 	if err := f.rt.SharedExecution().Reconcile("entry-correction-restart", 106); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
-	manager = biz.GetOdMgr(f.rt.Trading, "default").(*biz.SharedOrderMgr)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
+	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.SharedOrderMgr)
 	f.job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 	f.job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)
 	if err := manager.BindJobs([]*strat.StratJob{f.job}); err != nil {

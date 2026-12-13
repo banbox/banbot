@@ -11,7 +11,7 @@
 | 泛型集合（`KeysOfMap`、`MapKeys`、`ValsOfMap`、`CutMap`、`UnionArr`、`ParallelRun` 等）；`ReverseArr` 改用 `slices.Reverse` | `colls` |
 | 系统辅助（`IsDocker`、`GetSystemLanguage`、`StartCpuProfile`、`EncryptData`、`DoHttp`、`Setup`） | `sysx` |
 | 进度条、交互确认、`OpenBrowser` | `cliui` |
-| 周期辅助（`BuildOHLCV`、`RoundSecsTF`、`SecsToTfNum`、`FillOHLCVLacks`、`RegisterTimeframes`） | `calendar` |
+| 周期辅助（`BuildOHLCV`、`RoundSecsTF`、`SecsToTfNum`、`FillOHLCVLacks`、`RegisterTimeframes`） | `calendar`（`RoundSecsTF`、`SecsToTfNum`）、`calendar/ohlcv`（其余） |
 | BanIO（`NewBanServer`、`NewClientIOWithContext`、`GetNetLock` 等） | `banio` |
 | SMTP 邮件 | `notify/mail` |
 | cron 表达式辅助（`NewCronScheduler`、`CronAlign`） | `sched` |

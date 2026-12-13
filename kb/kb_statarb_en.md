@@ -11,7 +11,7 @@ The single pipeline: **visible data → training (offline, frozen) → current-p
 | Training (caller Go code, reads training interval only) | β/α, residual scale, thresholds, holding period, candidate parameters |
 | Freeze (write YAML `params`, enters manifest hash; or ParameterArtifact/ModelArtifact) | Immutable parameters |
 | Signal (runner computes online each decision round) | Per-pair z-score, stateful position ±1/0 |
-| Target (`RegisterPairs` / `RegisterRollingPairs` / `RegisterBaskets` / `RegisterResidualStatArb` builder outputs an immutable `factor.TargetPortfolio`: `ID()` is a content hash, `Targets()` returns a SID→NAV-fraction copy) | Target weights, diagnostic codes |
+| Target (`RegisterPairs` / `RegisterRollingPairs` / `RegisterBaskets` / `RegisterResidualStatArb` builder outputs an immutable `fportfolio.TargetPortfolio`: `ID()` is a content hash, `Targets()` returns a SID→NAV-fraction copy) | Target weights, diagnostic codes |
 | Evidence (Weights/Events ledger and its output files) | Fills, fees, funding |
 
 Terms: `Y` is the explained leg (bought when going long the spread); `X` is the explanatory leg (sold when going long the spread); `z` = spread residual / residual standard deviation; `β` is the log-regression slope (elasticity); decision bar = the closed K-line corresponding to `run_timeframes`. Statistical functions do not read the clock, account, or exchange; data is passed in via `DataSeries.Values`, preserving type and NULL; missing values must be explicitly excluded and must not be treated as 0.
@@ -29,7 +29,7 @@ Terms: `Y` is the explained leg (bought when going long the spread); `X` is the 
 9. Cointegration test statistics must be compared with critical values matching the deterministic terms (3.1), not ordinary ADF/normal tables.
 10. Numerically valid (finite, identifiable, converged) ≠ significant or profitable.
 
-## 2. Pairs Strategy: `runner.RegisterPairs`
+## 2. Pairs Strategy: `fstatarb.RegisterPairs`
 
 ### 2.1 Signature and Types
 
@@ -75,7 +75,7 @@ type PairsSpec struct {
     SpreadRSIPeriod   int                                         // optional spread Wilder RSI period (>=2, Window >= Period+1)
     SpreadRSIUpper    float64                                     // short-spread (reversion) RSI floor in (0,100), defaults to 70 when Period>0
     SpreadRSILower    float64                                     // long-spread (reversion) RSI ceiling in (0,100), defaults to 30 when Period>0
-    ExtraFeatures     func(FactorContext) map[string]*factor.Node // optional per-leg custom factor DAG feature columns
+    ExtraFeatures     func(FactorContext) map[string]*fcore.Node // optional per-leg custom factor DAG feature columns
     FeatureExprs      map[string]string                           // optional per-leg expression feature columns (binding alias kline)
     EntryFilter       func(PairFilterContext) bool                // optional zero-lookahead entry hook (never blocks open exits/stops)
 }
@@ -193,16 +193,16 @@ run_policy:
 ### 2.7 Custom Paths (external static β)
 
 Online two-leg models are supported via `RegisterPairs` / `RegisterRollingPairs` (`SpreadModel`), 2..12 leg cointegrated baskets via `RegisterBaskets` (2.9), and cross-sectional PCA / benchmark-residual OU `s-score` portfolios via `RegisterResidualStatArb` (2.10); use the low-level interfaces only when injecting a custom state machine or offline static parameters:
-1. `runner.RegisterDefinition(name, func(c runner.Config) (*factor.Plan, research.ComboSpec, error))`: `factor.New().Add(name, node).Compile()` compiles log-price nodes (`factor.Field("kline", field, c.Factor.TimeFrame)` + `factor.Custom(version, inputs, fn)`, same form as `pairs-log-v1`), combined as `research.ComboSpec{Method: research.Equal, Columns: [...]}`.
+1. `runner.RegisterDefinition(name, func(c runner.Config) (*fcore.Plan, research.ComboSpec, error))`: `fcore.New().Add(name, node).Compile()` compiles log-price nodes (`fcore.Field("kline", field, c.Factor.TimeFrame)` + `fcore.Custom(version, inputs, fn)`, same form as `pairs-log-v1`), combined as `research.ComboSpec{Method: research.Equal, Columns: [...]}`.
 2. `runner.RegisterPortfolioFactory(name, func(c runner.Config) (runner.PortfolioBuilder, error), validator)`: the name must contain `-v`; the validator does pure parameter checks only and does not construct state.
-3. Builder: `func(frame factor.Frame, universe factor.Universe, spec factor.PortfolioSpec, def research.PortfolioDefinition) (*factor.TargetPortfolio, []factor.Diagnostic, error)`; output `factor.NewTargetPortfolio(spec, weights)`, using the incoming `spec`.
+3. Builder: `func(frame fcore.Frame, universe fcore.Universe, spec fportfolio.PortfolioSpec, def research.PortfolioDefinition) (*fportfolio.TargetPortfolio, []fcore.Diagnostic, error)`; output `fcore.NewTargetPortfolio(spec, weights)`, using the incoming `spec`.
 4. YAML: `portfolio: {builder: <name>-v1}` (explicit value takes precedence).
 
-**Script `EntryFilter` (slot `entry_filter`)**: `runner.RegisterScriptPairs(base, ref, opts, build)` / `RegisterScriptRollingPairs(...)` register the same `build` as `<base>-js-<identity12>` and install the script `allow(ctx)->bool` as `EntryFilter` (a native `EntryFilter` set by `build` runs first; both must allow); put the returned name in YAML `definition`. A new script version, `Params` or `OnError` yields a new name (new hash; older positions restore under the old name). Keys of `meta.params` count as read, so no typo warning. Called only when a flat pair would open; exits and stops are never affected. Pure: no capabilities, clock = `DecisionTime`, seed derived from identity + decision time + pair. `ctx` fields: `decisionTime/y/x/proposedSide/z/beta/halfLife/rollingCorr/hurst/spreadRSI/copulaProbYGivenX/copulaProbXGivenY/featuresY/featuresX`, NaN/Inf exported as `null`. A script error, timeout, panic, side effect or non-boolean return denies this entry by default (`OnError: "deny"`; `"allow"` must be explicit) and is recorded in `audit.Snapshot()` events (last 64: decision time, pair, reason, action). Script exits and script scalar factors are not supported.
+**Script `EntryFilter` (slot `entry_filter`)**: `fstatarb.RegisterScriptPairs(runner.Default(), base, ref, opts, build)` / `RegisterScriptRollingPairs(...)` register the same `build` as `<base>-js-<identity12>` and install the script `allow(ctx)->bool` as `EntryFilter` (a native `EntryFilter` set by `build` runs first; both must allow); put the returned name in YAML `definition`. A new script version, `Params` or `OnError` yields a new name (new hash; older positions restore under the old name). Keys of `meta.params` count as read, so no typo warning. Called only when a flat pair would open; exits and stops are never affected. Pure: no capabilities, clock = `DecisionTime`, seed derived from identity + decision time + pair. `ctx` fields: `decisionTime/y/x/proposedSide/z/beta/halfLife/rollingCorr/hurst/spreadRSI/copulaProbYGivenX/copulaProbXGivenY/featuresY/featuresX`, NaN/Inf exported as `null`. A script error, timeout, panic, side effect or non-boolean return denies this entry by default (`OnError: "deny"`; `"allow"` must be explicit) and is recorded in `audit.Snapshot()` events (last 64: decision time, pair, reason, action). Script exits and script scalar factors are not supported.
 
 A stateful builder may be called only once per decision round (repeats would advance the filter state again), and state must be private to each run.
 
-### 2.8 Rolling Pair Reselection Strategy: `runner.RegisterRollingPairs`
+### 2.8 Rolling Pair Reselection Strategy: `fstatarb.RegisterRollingPairs`
 
 Screens candidate pairs directly from the run's universe (YAML `pairs`, without hardcoding symbol literals in Go code) on a periodic "formation + trading" schedule without lookahead. Occupies definition name `<name>` and portfolio factory `<name>-rolling-pairs-v1`.
 
@@ -243,7 +243,7 @@ type RollingPairsSpec struct {
     SpreadRSIPeriod    int                                         // online spread window Wilder RSI period
     SpreadRSIUpper     float64                                     // spread RSI upper threshold (default 70 when Period>0)
     SpreadRSILower     float64                                     // spread RSI lower threshold (default 30 when Period>0)
-    ExtraFeatures      func(FactorContext) map[string]*factor.Node // optional per-leg custom factor DAG feature columns
+    ExtraFeatures      func(FactorContext) map[string]*fcore.Node // optional per-leg custom factor DAG feature columns
     FeatureExprs       map[string]string                           // optional per-leg expression feature columns
     EntryFilter        func(PairFilterContext) bool                // optional online entry hook
     HandoffMode        string                                      // ""/"graceful" (default exit-only handoff) or "immediate"
@@ -262,8 +262,8 @@ type RollingPairsSpec struct {
 Example (YAML `pairs` defines the candidate universe; zero hardcoded symbols in Go):
 
 ```go
-runner.RegisterRollingPairs("rolling-coint", func(p *runner.Params) (runner.RollingPairsSpec, error) {
-    return runner.RollingPairsSpec{
+fstatarb.RegisterRollingPairs(runner.Default(), "rolling-coint", func(p *runner.Params) (fstatarb.RollingPairsSpec, error) {
+    return fstatarb.RollingPairsSpec{
         FormationBars: p.Int("formation", 240),
         ReselectBars:  p.Int("reselect", 120),
         PairCount:     p.Int("pairCount", 5),
@@ -279,7 +279,7 @@ runner.RegisterRollingPairs("rolling-coint", func(p *runner.Params) (runner.Roll
 })
 ```
 
-### 2.9 Multi-Leg Cointegrated Basket Strategy: `runner.RegisterBaskets`
+### 2.9 Multi-Leg Cointegrated Basket Strategy: `fstatarb.RegisterBaskets`
 
 Declaratively trades 2..12 leg cointegrated baskets under definition `<name>` and bound portfolio factory `<name>-baskets-v1` (`BuildBasketsRegistration` constructs a pure `Registration` without mutating the global registry).
 
@@ -325,7 +325,7 @@ func RegisterBasketsParams(name string, build func(*Params) (BasketsSpec, error)
 - `"johansen"` uses `CointegratingVectors[0]` sign-stabilized so its first non-zero loading `beta[0] > 0`; `"multivariate_ols"` regresses centered leg `0` on centered legs `1..k-1` via `risk.LeastSquares` (with tiny ridge fallback when collinear) giving `[+1, -b_1, ..., -b_{k-1}]`.
 - Per-basket multi-leg returns and turnover report into `Result.Pairs` and reconcile with `PairsGrossPnL` / `PairsNAVReturn` / `PairsResidual`; missing legs mid-run close immediately with `leg_missing`, while `UnavailableSymbols` skip gracefully.
 
-### 2.10 Cross-Sectional PCA / Benchmark-Residual `s-score` Strategy: `runner.RegisterResidualStatArb`
+### 2.10 Cross-Sectional PCA / Benchmark-Residual `s-score` Strategy: `fstatarb.RegisterResidualStatArb`
 
 Implements Avellaneda & Lee (2010) cross-sectional residual mean-reversion over the point-in-time `Universe.Investable` with dollar-neutral and factor-beta-neutral portfolio construction under definition `<name>` and factory `<name>-residual-statarb-v1`.
 
@@ -753,9 +753,9 @@ import (
 )
 
 func init() {
-	if err := runner.RegisterPairs("eth-btc", func(p *runner.Params) (runner.PairsSpec, error) {
-		return runner.PairsSpec{
-			Pairs:  []runner.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
+	if err := fstatarb.RegisterPairs(runner.Default(), "eth-btc", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+		return fstatarb.PairsSpec{
+			Pairs:  []fstatarb.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
 			Field:  "close",
 			Window: p.Int("window", 120),
 			Band: stat.BandConfig{
@@ -773,7 +773,7 @@ func init() {
 ```
 
 YAML is the same as 2.5, plus `prices: {source: tick, timeframe: event, field: price}` (2.6).
-To reject misspelled parameters, add before build returns: `if u := p.Unused(); len(u) > 0 { return runner.PairsSpec{}, fmt.Errorf("unused params: %v", u) }`.
+To reject misspelled parameters, add before build returns: `if u := p.Unused(); len(u) > 0 { return fstatarb.PairsSpec{}, fmt.Errorf("unused params: %v", u) }`.
 
 ## 9. Still Uncertain (untested)
 

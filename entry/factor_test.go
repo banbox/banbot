@@ -3,12 +3,13 @@ package entry
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/banbox/banbot/factor/runner"
-	fstore "github.com/banbox/banbot/factor/store"
-	"github.com/banbox/banbot/orm"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/banbox/banbot/factor/runner"
+	fstore "github.com/banbox/banbot/factor/store"
+	"github.com/banbox/banbot/orm"
 )
 
 func TestFactorArchiveCLIAndFreshRegistration(t *testing.T) {

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
@@ -62,14 +64,14 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	}
 	var callbacks []bool
 	var callbackExits []float64
-	biz.InitBridgeOrderMgr(rt.BizDeps(), func(od *ormo.InOutOrder, entry bool) {
+	ords.InitBridgeOrderMgr(rt.BizDeps(), func(od *ormo.InOutOrder, entry bool) {
 		callbacks = append(callbacks, entry)
 		if !entry && od.Exit != nil {
 			callbackExits = append(callbackExits, od.Exit.Filled)
 		}
 	})
 	manager := biz.GetOdMgr(rt.Trading, "default")
-	if _, ok := manager.(*biz.SharedOrderMgr); !ok {
+	if _, ok := manager.(*ords.SharedOrderMgr); !ok {
 		t.Fatal("legacy callback installed independent local manager")
 	}
 	if err := account.RegisterRiskPolicy("shared-risk-v1", risk); err != nil {
@@ -187,7 +189,7 @@ func TestSharedStratJobEntryStopExitPreservesFactorShort(t *testing.T) {
 	if err := restarted.SharedExecution().Reconcile("restart", 103); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(restarted.BizDeps(), func(*ormo.InOutOrder, bool) { t.Fatal("restore replayed trade-generating callback") })
+	ords.InitBridgeOrderMgr(restarted.BizDeps(), func(*ormo.InOutOrder, bool) { t.Fatal("restore replayed trade-generating callback") })
 	if len(capture.orders) != 5 {
 		t.Fatal("restart repeated venue send")
 	}

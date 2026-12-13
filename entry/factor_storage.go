@@ -11,6 +11,8 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/calendar"
 	"github.com/banbox/banbot/config"
 	datasource "github.com/banbox/banbot/data/source"
@@ -24,7 +26,6 @@ import (
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/utils"
 )

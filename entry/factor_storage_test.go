@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/banbox/banbot/rtenv"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
@@ -16,7 +18,6 @@ import (
 	finput "github.com/banbox/banbot/factor/input"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/rtenv"
 	runtimectx "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 )

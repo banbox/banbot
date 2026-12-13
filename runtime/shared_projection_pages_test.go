@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	ords "github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
@@ -23,13 +25,13 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	}, true)
 	f.price = dnum.NewFromInt(1)
 	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 1)
-	var manager *biz.SharedOrderMgr
+	var manager *ords.SharedOrderMgr
 	var managerEvents []*ormo.InOutOrder
 	jobEvents := map[string][]*ormo.InOutOrder{}
 	var inject bool
 	deps := f.rt.BizDeps()
 	var err error
-	manager, err = biz.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, _ bool) {
+	manager, err = ords.NewSharedOrderMgr(deps, deps.SharedExecution, deps.SharedOrderBridge, func(od *ormo.InOutOrder, _ bool) {
 		managerEvents = append(managerEvents, od.Clone())
 		if inject {
 			inject = false
@@ -164,8 +166,8 @@ func TestSharedProjectionDrainsFillPagesAndReentrantTail(t *testing.T) {
 	if err := f.rt.SharedExecution().Reconcile("page-restart", 106); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
-	manager = biz.GetOdMgr(f.rt.Trading, "default").(*biz.SharedOrderMgr)
+	ords.InitBridgeOrderMgr(f.rt.BizDeps(), func(od *ormo.InOutOrder, _ bool) { managerEvents = append(managerEvents, od.Clone()) })
+	manager = biz.GetOdMgr(f.rt.Trading, "default").(*ords.SharedOrderMgr)
 	for _, job := range jobs {
 		job.Eng().BindRuntimeState(f.rt.Strategies, f.rt.Core, f.rt.Clock)
 		job.Eng().BindRuntimeMarket(f.rt.Market.Prices, f.rt.Clock)

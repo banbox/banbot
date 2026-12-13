@@ -7,7 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
@@ -79,14 +80,14 @@ func (a *Service) dispatch(record Record, guard *os.File) {
 		return nil
 	}
 	cmd := record.RemoteCommand()
-	boundary := func(state biz.RemoteMCPDispatchState) *errs.Error {
+	boundary := func(state control.RemoteMCPDispatchState) *errs.Error {
 		var approved, current Target
 		var ok bool
 		switch {
-		case cmd.Action == biz.RemoteActionCloseOrder && state.Order != nil:
+		case cmd.Action == control.RemoteActionCloseOrder && state.Order != nil:
 			approved = approvedTargets[state.Order.ID]
 			current, ok = a.approvalCloseTarget(state.Order)
-		case cmd.Action == biz.RemoteActionSetEntryPause && len(record.Preview.Targets) == 1:
+		case cmd.Action == control.RemoteActionSetEntryPause && len(record.Preview.Targets) == 1:
 			approved = record.Preview.Targets[0]
 			current, ok = Target{State: fmt.Sprintf("%d", state.EntryUntilMS)}, true
 		case state.Job != nil && len(record.Preview.Targets) == 1:
@@ -120,7 +121,7 @@ func (a *Service) dispatch(record Record, guard *os.File) {
 			reason = "targets_unconfirmed"
 		}
 		record.Status, record.Reason = "partial", reason
-	case result != nil && slices.ContainsFunc(result.Targets, func(target biz.RemoteCloseOutcome) bool {
+	case result != nil && slices.ContainsFunc(result.Targets, func(target control.RemoteCloseOutcome) bool {
 		return target.Status == "unknown"
 	}):
 		record.Status, record.Reason = "unknown", "execution_unconfirmed"
@@ -174,7 +175,7 @@ func (a *Service) Notify(event string, r Record, detail string) {
 	if detail != "" {
 		text += "\n" + detail
 	}
-	biz.NotifyApproval(a.Notifier, event, r.Account, text, map[string]any{"approval_id": r.ID, "action": r.Action,
+	control.NotifyApproval(a.Notifier, event, r.Account, text, map[string]any{"approval_id": r.ID, "action": r.Action,
 		"applicant": r.Applicant, "status": r.Status})
 }
 

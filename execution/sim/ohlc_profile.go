@@ -73,13 +73,13 @@ func newOHLCClock(bar *orm.SeriesOHLCV, tfSecs int) ohlcClock {
 		return c
 	}
 	// Located by its end, so a remainder cut from the bar (CutBar keeps EndMS) resolves to the same bar.
-	label := cal.Align(tfMS, bar.EndMS-1)
-	if cal.BarEnd(tfMS, label) != bar.EndMS {
+	label := cal.Bind(tfMS).Align(bar.EndMS - 1)
+	if cal.Bind(tfMS).BarEnd(label) != bar.EndMS {
 		return c // not a bar of this calendar: fixed length
 	}
 	// BarOpen is the midnight label of a daily bar without a night session: trading begins after the
 	// closed stretch that follows it.
-	open := cal.BarOpen(tfMS, label)
+	open := cal.Bind(tfMS).Open(label)
 	gaps := cal.ClosedRanges(open, bar.EndMS)
 	if len(gaps) > 0 && gaps[0][0] <= open {
 		open, gaps = gaps[0][1], gaps[1:]

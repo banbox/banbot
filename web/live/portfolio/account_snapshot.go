@@ -1,13 +1,15 @@
 package portfolio
 
 import (
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"context"
 	"slices"
 	"strings"
 
-	"github.com/banbox/banbot/biz"
+	acct "github.com/banbox/banbot/biz/account"
+
 	"github.com/banbox/banbot/core"
-	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	ledgerpkg "github.com/banbox/banbot/execution/ledger"
@@ -95,7 +97,7 @@ func (h *Portfolio) readAccountSnapshot(ctx context.Context, account string) (*A
 		if ledger.HasOwner() {
 			payload.Source = accountSourceExecution
 		}
-		payload.AccountView = accountpkg.SnapshotAccountView(*ledger.Snapshot, marks)
+		payload.AccountView = exacct.SnapshotAccountView(*ledger.Snapshot, marks)
 		if metrics := h.DashboardMetrics(account, ledger.Snapshot); metrics.Valid {
 			equity := metrics.Equity
 			payload.Equity = &equity
@@ -133,7 +135,7 @@ func (h *Portfolio) executionBacked() bool {
 
 // walletCashView is the cash of a real account's venue balance report, one row per coin. The report has no
 // frozen / unsettled split besides the venue's "used" figure, and no positions.
-func (h *Portfolio) walletCashView(wallet *biz.VenueBalances) ledger.AccountView {
+func (h *Portfolio) walletCashView(wallet *acct.VenueBalances) ledger.AccountView {
 	view := ledger.AccountView{Base: wallet.Base(), Cash: []ledger.CashView{}, Positions: []ledger.PositionView{}}
 	for coin, item := range wallet.Items {
 		total := item.Total(false)

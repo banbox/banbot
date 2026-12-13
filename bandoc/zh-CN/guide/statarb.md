@@ -4,10 +4,10 @@
 
 | 需求 | 注册接口 | 说明 |
 | --- | --- | --- |
-| 固定的两腿价差回归 | `runner.RegisterPairs` | 品种写在 Go 代码里 |
-| 从候选池周期性重选配对 | `runner.RegisterRollingPairs` | 品种来自 YAML `pairs` |
-| 2 到 12 腿协整篮子 | `runner.RegisterBaskets` / `RegisterBasketsParams` | Johansen 或多元 OLS 权重 |
-| 截面 PCA / 基准残差 s-score | `runner.RegisterResidualStatArb` / `RegisterResidualStatArbParams` | 美元中性且因子 beta 中性 |
+| 固定的两腿价差回归 | `fstatarb.RegisterPairs` | 品种写在 Go 代码里 |
+| 从候选池周期性重选配对 | `fstatarb.RegisterRollingPairs` | 品种来自 YAML `pairs` |
+| 2 到 12 腿协整篮子 | `fstatarb.RegisterBaskets` / `RegisterBasketsParams` | Johansen 或多元 OLS 权重 |
+| 截面 PCA / 基准残差 s-score | `fstatarb.RegisterResidualStatArb` / `RegisterResidualStatArbParams` | 美元中性且因子 beta 中性 |
 | 现货加永续的基差回归（carry） | `RegisterPairs` + `SpreadModel: "ratio"` | 需要在 `markets` 中同时配置永续市场与现货市场 |
 
 可运行的示例位于 banstrats 仓库：[examples/statarb](https://github.com/banbox/banstrats/tree/main/examples/statarb) 与 [examples/carry](https://github.com/banbox/banstrats/tree/main/examples/carry)。示例阈值只是演示起点，没有经过优化，也不代表收益。
@@ -50,9 +50,9 @@ run_policy:
 
 ```go
 func init() {
-	if err := runner.RegisterPairs("SAPairsEthBtc", func(p *runner.Params) (runner.PairsSpec, error) {
-		return runner.PairsSpec{
-			Pairs:  []runner.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
+	if err := fstatarb.RegisterPairs(runner.Default(), "SAPairsEthBtc", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+		return fstatarb.PairsSpec{
+			Pairs:  []fstatarb.Pair{{Y: "ETH/USDT:USDT", X: "BTC/USDT:USDT"}},
 			Window: p.Int("window", 120),
 			Band: statistics.BandConfig{
 				Entry: p.Float("entry", 2), Exit: p.Float("exit", 0.5),
@@ -120,8 +120,8 @@ banstrats 的 [pairs.go](https://github.com/banbox/banstrats/blob/main/examples/
 不写任何品种字面量，以 YAML 根配置 `pairs` 为候选池，按“形成期 + 交易期”周期性重选配对，每次只用已收盘数据：
 
 ```go
-runner.RegisterRollingPairs("SARollingPairs", func(p *runner.Params) (runner.RollingPairsSpec, error) {
-	return runner.RollingPairsSpec{
+fstatarb.RegisterRollingPairs(runner.Default(), "SARollingPairs", func(p *runner.Params) (fstatarb.RollingPairsSpec, error) {
+	return fstatarb.RollingPairsSpec{
 		FormationBars: p.Int("formation", 240),
 		ReselectBars:  p.Int("reselect", 120),
 		PairCount:     p.Int("pairCount", 4),
@@ -145,8 +145,8 @@ runner.RegisterRollingPairs("SARollingPairs", func(p *runner.Params) (runner.Rol
 ## 协整篮子：RegisterBaskets
 
 ```go
-runner.RegisterBasketsParams("SABasketJohansen", func(p *runner.Params) (runner.BasketsSpec, error) {
-	return runner.BasketsSpec{
+fstatarb.RegisterBasketsParams(runner.Default(), "SABasketJohansen", func(p *runner.Params) (fstatarb.BasketsSpec, error) {
+	return fstatarb.BasketsSpec{
 		Baskets: []runner.BasketDef{
 			{Name: "majors", Symbols: []string{"BTC/USDT:USDT", "ETH/USDT:USDT", "BNB/USDT:USDT"}},
 		},
@@ -167,8 +167,8 @@ runner.RegisterBasketsParams("SABasketJohansen", func(p *runner.Params) (runner.
 按 Avellaneda 与 Lee（2010）的做法，在可投资宇宙上提取系统因子，对每个资产的累计残差做 OU 拟合得到中心化 s-score：
 
 ```go
-runner.RegisterResidualStatArbParams("SAResidualPCA", func(p *runner.Params) (runner.ResidualStatArbSpec, error) {
-	return runner.ResidualStatArbSpec{
+fstatarb.RegisterResidualStatArbParams(runner.Default(), "SAResidualPCA", func(p *runner.Params) (fstatarb.ResidualStatArbSpec, error) {
+	return fstatarb.ResidualStatArbSpec{
 		FactorModel: "pca", NumFactors: p.Int("numFactors", 3),
 		Window: p.Int("window", 60), EntryS: 1.25, StopS: 3, MaxHoldBars: 48,
 		WeightMode: "inverse_sigma", MaxWeightPerAsset: 0.15,
@@ -186,9 +186,9 @@ runner.RegisterResidualStatArbParams("SAResidualPCA", func(p *runner.Params) (ru
 同交易所的现货与永续可放进同一次运行。在 `markets` 下为同一场所配置两个市场（`type: linear` 的永续市场与 `type: spot` 的现货市场），`pairs` 同时列出现货 `BTC/USDT` 与永续 `BTC/USDT:USDT`，资金费使用 `funding_policy: storage`（只对永续腿结算，现货腿为 0）：
 
 ```go
-runner.RegisterPairs("CarryBasis", func(p *runner.Params) (runner.PairsSpec, error) {
-	return runner.PairsSpec{
-		Pairs:       []runner.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
+fstatarb.RegisterPairs(runner.Default(), "CarryBasis", func(p *runner.Params) (fstatarb.PairsSpec, error) {
+	return fstatarb.PairsSpec{
+		Pairs:       []fstatarb.Pair{{Y: "BTC/USDT:USDT", X: "BTC/USDT"}},
 		Window:      p.Int("window", 168),
 		SpreadModel: "ratio",
 		Band: statistics.BandConfig{

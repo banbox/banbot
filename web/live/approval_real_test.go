@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
@@ -599,7 +600,7 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 		t.Fatalf("state %+v", core.KillSwitch())
 	}
 	notes.waitFor(t, "kill_switch_tripped")
-	if _, err := os.Stat(filepath.Join(dir, biz.KillSwitchFile)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, control.KillSwitchFile)); err != nil {
 		t.Fatalf("trip was not persisted: %v", err)
 	}
 	// Agent writes are refused, pending approvals cannot be approved, the list reports it.

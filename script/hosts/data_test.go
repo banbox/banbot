@@ -3,9 +3,10 @@ package hosts
 import (
 	"context"
 	"errors"
+	"testing"
+
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/rtenv"
-	"testing"
 
 	"github.com/banbox/banbot/goods"
 	"github.com/banbox/banbot/orm"

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/series"
 
 	"github.com/banbox/banbot/biz"
@@ -263,7 +264,7 @@ func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error
 	if err != nil {
 		return err
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), rt.OrderNotifyCallback())
+	ords.InitBridgeOrderMgr(rt.BizDeps(), rt.OrderNotifyCallback())
 	if _, _, err := rt.Strategies.LoadJobs(instruments, scores, rt.Orders); err != nil {
 		return err
 	}

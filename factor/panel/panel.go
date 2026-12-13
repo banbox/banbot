@@ -67,13 +67,13 @@ func NewPanelGrid(calendarID string, cal *calendar.Calendar, fromMS, toMS int64)
 		g.PrevTime = first - panelDayMS
 		return g, g.check()
 	}
-	const day = 86400
+	grid := cal.Bind(86_400_000)
 	if rangeStart, _ := cal.Range(); fromMS < rangeStart {
 		fromMS = rangeStart
 	}
-	start, end, ok := cal.Bucket(day, fromMS)
+	start, end, ok := grid.Bucket(fromMS)
 	if !ok || end <= fromMS {
-		start, end, ok = cal.NextBucket(day, fromMS)
+		start, end, ok = grid.NextBucket(fromMS)
 	}
 	for ok && end <= toMS {
 		if end > fromMS {
@@ -84,10 +84,10 @@ func NewPanelGrid(calendarID string, cal *calendar.Calendar, fromMS, toMS int64)
 			g.Dates = append(g.Dates, date)
 			g.Times = append(g.Times, end)
 		}
-		start, end, ok = cal.NextBucket(day, start)
+		start, end, ok = grid.NextBucket(start)
 	}
 	if len(g.Times) > 0 {
-		if _, prevEnd, found := cal.PrevBucket(day, g.Times[0]-1); found && prevEnd < g.Times[0] {
+		if _, prevEnd, found := grid.PrevBucket(g.Times[0] - 1); found && prevEnd < g.Times[0] {
 			g.PrevTime = prevEnd
 		} else {
 			g.PrevTime = g.Times[0] - panelDayMS

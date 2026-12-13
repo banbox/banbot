@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/banbox/banbot/biz/orders"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	datalive "github.com/banbox/banbot/data/live"
@@ -46,7 +48,7 @@ func robotTSHubBridge(snapshot *config.Spec, binding FactorLiveBinding, client *
 }
 
 func hubRobotRuntimeError(rt *runtimepkg.Runtime, account string) error {
-	if manager, ok := biz.GetOdMgr(rt.Trading, account).(*biz.HubOrderMgr); ok {
+	if manager, ok := biz.GetOdMgr(rt.Trading, account).(*orders.HubOrderMgr); ok {
 		if err := manager.LastError(); err != nil {
 			return err
 		}

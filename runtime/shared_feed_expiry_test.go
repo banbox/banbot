@@ -3,14 +3,16 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"testing"
+
 	"github.com/banbox/banbot/biz"
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
-	"testing"
 )
 
 type feedRevisionAdapter struct{ *partialRuntimeAdapter }
@@ -65,7 +67,7 @@ func TestSharedSDKZeroBarStopBarsUsesOwnFeedAndRestoresCountdown(t *testing.T) {
 	if err := rt.SharedExecution().Reconcile("feed-restart", 102); err != nil {
 		t.Fatal(err)
 	}
-	biz.InitBridgeOrderMgr(rt.BizDeps(), nil)
+	ords.InitBridgeOrderMgr(rt.BizDeps(), nil)
 	f.manager = biz.GetOdMgr(rt.Trading, "default")
 	adapter.cancelFillSteps = 2
 	emit("1m", 102)

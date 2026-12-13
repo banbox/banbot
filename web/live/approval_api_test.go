@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/control"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -290,7 +291,7 @@ func TestLiveApprovalCloseLifecycle(t *testing.T) {
 	if exits := slices.Sorted(slices.Values(manager.exitIDs())); !slices.Equal(exits, []int64{1, 2, 3}) {
 		t.Fatalf("dispatched exits = %v, want [1 2 3]", exits)
 	}
-	rows, err := h.Remote.RemoteAudit(biz.RemoteAuditFilter{Account: "acc", Source: biz.RemoteSourceMCP, Limit: 10})
+	rows, err := h.Remote.RemoteAudit(control.RemoteAuditFilter{Account: "acc", Source: control.RemoteSourceMCP, Limit: 10})
 	if err != nil || len(rows) != 1 || rows[0].Actor != "trader/test-client" || rows[0].Status != "ok" {
 		t.Fatalf("expected one successful dispatch in the MCP audit: %+v (%v)", rows, err)
 	}
@@ -373,8 +374,8 @@ func TestLiveApprovalTradingSwitch(t *testing.T) {
 			app, h := liveMCPTestApp(t, liveApprovalTestConfig())
 			seedLiveApprovalOrders(h, &liveMCPOrderManager{})
 			if tc.enabled {
-				_, err := h.Remote.Run(biz.RemoteCommand{
-					Source: biz.RemoteSourceWeb, Account: "acc", Action: biz.RemoteActionSetEntryPause, DisableHours: 2,
+				_, err := h.Remote.Run(control.RemoteCommand{
+					Source: control.RemoteSourceWeb, Account: "acc", Action: control.RemoteActionSetEntryPause, DisableHours: 2,
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -597,7 +598,7 @@ func TestLiveApprovalPartialCloseReceipt(t *testing.T) {
 			Result approval.Result `json:"result"`
 		} `json:"data"`
 	}
-	want := []biz.RemoteCloseOutcome{
+	want := []control.RemoteCloseOutcome{
 		{OrderID: 1, Pair: "ETH/USDT", Strategy: "test-strategy", Status: "submitted"},
 		{OrderID: 2, Pair: "ETH/USDT", Strategy: "test-strategy", Status: "unknown"},
 	}

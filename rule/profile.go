@@ -1,75 +1,61 @@
 package rule
 
 import (
-	"bytes"
-	"embed"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	_ "time/tzdata" // fee schedules are dated in the profile's time zone
-
-	"gopkg.in/yaml.v3"
 )
-
-//go:embed profiles/*.yml
-var profileFS embed.FS
 
 // ruleDef is the body of a rule layer and, fully merged, the declaration of a RuleSet.
 type ruleDef struct {
-	Multiplier  float64      `yaml:"multiplier"`
-	Tradability Tradability  `yaml:"tradability"`
-	Sizing      Sizing       `yaml:"sizing"`
-	Fees        []FeeDef     `yaml:"fees"`
-	Margin      Margin       `yaml:"margin"`
-	Settlement  Settlement   `yaml:"settlement"`
-	Position    PositionMode `yaml:"position"`
+	Multiplier  float64      `rule:"multiplier"`
+	Tradability Tradability  `rule:"tradability"`
+	Sizing      Sizing       `rule:"sizing"`
+	Fees        []FeeDef     `rule:"fees"`
+	Margin      Margin       `rule:"margin"`
+	Settlement  Settlement   `rule:"settlement"`
+	Position    PositionMode `rule:"position"`
 }
 
-// profileFile is the YAML schema of a profile.
-type profileFile struct {
-	Name     string     `yaml:"name"`
-	Extends  string     `yaml:"extends"`
-	Desc     string     `yaml:"desc"`
-	Timezone string     `yaml:"timezone"`
-	Default  yaml.Node  `yaml:"default"`
-	Rules    []ruleFile `yaml:"rules"`
+// Tree is the decoded form of a rule body: nested map[string]any, []any and scalars (string, bool, float64 or
+// an integer type, nil), as a YAML or JSON document decodes. The package merges and decodes trees; turning
+// text into a tree is the job of package rule/profile.
+type Tree = map[string]any
+
+// ProfileDoc is a parsed profile document, before any validation across layers.
+type ProfileDoc struct {
+	Name     string
+	Extends  string
+	Desc     string
+	Timezone string
+	Default  Tree
+	Rules    []RuleDoc
 }
 
-type ruleFile struct {
-	Match matchDef  `yaml:"match"`
-	Set   yaml.Node `yaml:"set"`
+// RuleDoc is one rule of a profile: the instruments it matches and the rule body it sets.
+type RuleDoc struct {
+	Match Match
+	Set   Tree
 }
 
-// matchDef selects instruments. Every field that is set must match; a list matches any of
-// its values.
-type matchDef struct {
-	Symbol  strList `yaml:"symbol"`
-	Product strList `yaml:"product"`
-	Asset   strList `yaml:"asset"`
-	Scope   strList `yaml:"scope"`
-	Kind    strList `yaml:"kind"`
-	Inverse *bool   `yaml:"inverse"`
+// Match selects instruments. Every field that is set must match; a list matches any of its values.
+type Match struct {
+	Symbol  []string
+	Product []string
+	Asset   []string
+	Scope   []string
+	Kind    []string
+	Inverse *bool
 }
 
-// strList decodes a scalar or a sequence of scalars.
-type strList []string
-
-func (s *strList) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind == yaml.ScalarNode {
-		*s = strList{n.Value}
-		return nil
-	}
-	var v []string
-	if err := n.Decode(&v); err != nil {
-		return err
-	}
-	*s = v
-	return nil
-}
-
-func (s strList) has(v string) bool {
-	for _, x := range s {
+func has(list []string, v string) bool {
+	for _, x := range list {
 		if x == v {
 			return true
 		}
@@ -77,12 +63,12 @@ func (s strList) has(v string) bool {
 	return false
 }
 
-func (m *matchDef) matches(s *Spec) bool {
-	return (len(m.Symbol) == 0 || m.Symbol.has(s.Symbol)) &&
-		(len(m.Product) == 0 || m.Product.has(s.Product)) &&
-		(len(m.Asset) == 0 || m.Asset.has(s.Asset)) &&
-		(len(m.Scope) == 0 || m.Scope.has(s.Scope)) &&
-		(len(m.Kind) == 0 || m.Kind.has(s.Kind)) &&
+func (m *Match) matches(s *Spec) bool {
+	return (len(m.Symbol) == 0 || has(m.Symbol, s.Symbol)) &&
+		(len(m.Product) == 0 || has(m.Product, s.Product)) &&
+		(len(m.Asset) == 0 || has(m.Asset, s.Asset)) &&
+		(len(m.Scope) == 0 || has(m.Scope, s.Scope)) &&
+		(len(m.Kind) == 0 || has(m.Kind, s.Kind)) &&
 		(m.Inverse == nil || *m.Inverse == s.Inverse)
 }
 
@@ -94,7 +80,7 @@ const (
 )
 
 // rank orders the layers a spec matches: tier, then the number of class fields matched.
-func (m *matchDef) rank() (tier, fields int) {
+func (m *Match) rank() (tier, fields int) {
 	for _, n := range []int{len(m.Asset), len(m.Scope), len(m.Kind)} {
 		if n > 0 {
 			fields++
@@ -113,100 +99,143 @@ func (m *matchDef) rank() (tier, fields int) {
 }
 
 type layer struct {
-	match        matchDef
-	set          *yaml.Node
+	match        Match
+	set          Tree
 	tier, fields int
 }
 
-// profile is an immutable, parsed profile. Load replaces it rather than changing it.
+// profile is an immutable, validated profile. Load replaces it rather than changing it.
 type profile struct {
 	name   string
 	loc    *time.Location
-	def    *yaml.Node
+	def    Tree
 	layers []layer // in declaration order
 }
 
-// Patch is a parsed partial rule body (the content of a rule's "set"), used as the
-// instrument-level override in Spec.Override.
-type Patch struct{ node *yaml.Node }
+// Patch is a validated partial rule body (the content of a rule's "set"), used as the instrument-level
+// override in Spec.Override.
+type Patch struct{ tree Tree }
 
-// ParsePatch parses a YAML or JSON rule body such as `{sizing: {lot: 200}}`. Unknown keys
-// are an error.
-func ParsePatch(data []byte) (*Patch, error) {
-	var n yaml.Node
-	if err := yaml.Unmarshal(data, &n); err != nil {
-		return nil, fmt.Errorf("rule: parse patch: %w", err)
-	}
-	body := unwrap(&n)
+// NewPatch validates a rule body such as {sizing: {lot: 200}} and returns it as a patch. Unknown keys and
+// invalid values are an error. The tree is copied.
+func NewPatch(body Tree) (*Patch, error) {
 	if _, err := decodeDef(body); err != nil {
 		return nil, fmt.Errorf("rule: parse patch: %w", err)
 	}
-	return &Patch{node: body}, nil
+	return &Patch{tree: cloneTree(body).(Tree)}, nil
 }
 
 // MergePatches layers patches: a later one overrides an earlier one key by key (the merge the profile layers use).
 // nil patches are skipped; the result is nil when none is left.
 func MergePatches(patches ...*Patch) *Patch {
-	var node *yaml.Node
+	var tree Tree
 	for _, p := range patches {
-		if p == nil || p.node == nil {
+		if p == nil || p.tree == nil {
 			continue
 		}
-		node = mergeNode(node, p.node)
+		tree = mergeTree(tree, p.tree)
 	}
-	if node == nil {
+	if tree == nil {
 		return nil
 	}
-	return &Patch{node: node}
+	return &Patch{tree: tree}
 }
 
-// String is the patch as a single-line YAML (flow) document, the form ParsePatch reads back; "" for nil.
+// String is the patch as a single-line YAML flow document such as {sizing: {lot: 200}}, the form
+// profile.ParsePatch reads back; "" for nil. Keys are sorted.
 func (p *Patch) String() string {
-	if p == nil || p.node == nil {
+	if p == nil || p.tree == nil {
 		return ""
 	}
-	n := cloneNode(p.node)
-	var setFlow func(*yaml.Node)
-	setFlow = func(x *yaml.Node) {
-		if x.Kind == yaml.MappingNode || x.Kind == yaml.SequenceNode {
-			x.Style |= yaml.FlowStyle
-		}
-		for _, c := range x.Content {
-			setFlow(c)
-		}
-	}
-	setFlow(n)
-	out, err := yaml.Marshal(n)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	var sb strings.Builder
+	writeFlow(&sb, p.tree)
+	return sb.String()
 }
 
-// parseProfile decodes one profile document and validates every rule body on its own.
-func parseProfile(data []byte) (*profileFile, error) {
-	var f profileFile
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&f); err != nil {
-		return nil, fmt.Errorf("rule: parse profile: %w", err)
+// writeFlow writes a tree as YAML flow text. Plain words stay unquoted; every other string is a JSON string,
+// which is a valid double-quoted YAML scalar.
+func writeFlow(sb *strings.Builder, v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		sb.WriteByte('{')
+		for i, k := range slices.Sorted(maps.Keys(x)) {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			writeFlowString(sb, k)
+			sb.WriteString(": ")
+			writeFlow(sb, x[k])
+		}
+		sb.WriteByte('}')
+	case []any:
+		sb.WriteByte('[')
+		for i, e := range x {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			writeFlow(sb, e)
+		}
+		sb.WriteByte(']')
+	case string:
+		writeFlowString(sb, x)
+	case nil:
+		sb.WriteString("null")
+	default:
+		data, err := json.Marshal(x)
+		if err != nil {
+			data = []byte("null")
+		}
+		sb.Write(data)
 	}
+}
+
+func writeFlowString(sb *strings.Builder, s string) {
+	if plainWord(s) {
+		sb.WriteString(s)
+		return
+	}
+	data, _ := json.Marshal(s)
+	sb.Write(data)
+}
+
+// plainWord reports whether s reads back as the same string when written unquoted: letters, digits, '_' and
+// '.', not starting with a digit or '.', and not a YAML keyword.
+func plainWord(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') || s[0] == '.' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c == '_' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	switch strings.ToLower(s) {
+	case "true", "false", "null", "yes", "no", "on", "off", "y", "n":
+		return false
+	}
+	return true
+}
+
+// validateDoc checks one profile document on its own: a name, and every rule body decodes strictly.
+func validateDoc(f *ProfileDoc) error {
 	if f.Name == "" {
-		return nil, fmt.Errorf("rule: profile without name")
+		return fmt.Errorf("rule: profile without name")
 	}
-	if _, err := decodeDef(&f.Default); err != nil {
-		return nil, fmt.Errorf("rule: profile %q default: %w", f.Name, err)
+	if _, err := decodeDef(f.Default); err != nil {
+		return fmt.Errorf("rule: profile %q default: %w", f.Name, err)
 	}
 	for i := range f.Rules {
-		if _, err := decodeDef(&f.Rules[i].Set); err != nil {
-			return nil, fmt.Errorf("rule: profile %q rule %d: %w", f.Name, i+1, err)
+		if _, err := decodeDef(f.Rules[i].Set); err != nil {
+			return fmt.Errorf("rule: profile %q rule %d: %w", f.Name, i+1, err)
 		}
 	}
-	return &f, nil
+	return nil
 }
 
-// build turns a parsed file into a profile, on top of base (nil for a new profile).
-func (f *profileFile) build(base *profile) (*profile, error) {
+// expandDoc turns a validated document into a profile, on top of base (nil for a new profile): the base layers
+// first, then the document's own, with the time zone and default body merged over the base's.
+func expandDoc(f *ProfileDoc, base *profile) (*profile, error) {
 	p := &profile{name: f.Name, loc: time.UTC}
 	if base != nil {
 		p.loc, p.def = base.loc, base.def
@@ -219,10 +248,10 @@ func (f *profileFile) build(base *profile) (*profile, error) {
 		}
 		p.loc = loc
 	}
-	p.def = mergeNode(p.def, &f.Default)
+	p.def = mergeTree(p.def, f.Default)
 	for i := range f.Rules {
 		r := &f.Rules[i]
-		l := layer{match: r.Match, set: cloneNode(unwrap(&r.Set))}
+		l := layer{match: r.Match, set: cloneTree(r.Set).(Tree)}
 		l.tier, l.fields = r.Match.rank()
 		if l.tier == tierClass && l.fields == 0 {
 			return nil, fmt.Errorf("rule: profile %q rule %d: empty match", f.Name, i+1)
@@ -246,75 +275,75 @@ func (p *profile) resolveDef(spec *Spec) (*ruleDef, error) {
 		}
 		return hit[i].fields < hit[j].fields
 	})
-	node := p.def
+	tree := p.def
 	i := 0
 	for ; i < len(hit) && hit[i].tier < tierSymbol; i++ {
-		node = mergeNode(node, hit[i].set)
+		tree = mergeTree(tree, hit[i].set)
 	}
-	facts, err := specFacts(spec, node)
+	facts, err := specFacts(spec, tree)
 	if err != nil {
 		return nil, err
 	}
-	node = mergeNode(node, facts)
+	tree = mergeTree(tree, facts)
 	for ; i < len(hit); i++ {
-		node = mergeNode(node, hit[i].set)
+		tree = mergeTree(tree, hit[i].set)
 	}
 	if spec.Override != nil {
-		node = mergeNode(node, spec.Override.node)
+		tree = mergeTree(tree, spec.Override.tree)
 	}
-	return decodeDef(node)
+	return decodeDef(tree)
 }
 
 // specFacts is the rule layer made of the known facts of a Spec. lower is the merge of the layers below it
 // (default, class and product rules): the fee facts are written against its fee components.
-func specFacts(s *Spec, lower *yaml.Node) (*yaml.Node, error) {
+func specFacts(s *Spec, lower Tree) (Tree, error) {
 	type tradability struct {
-		SellLockDays *int    `yaml:"sell_lock_days,omitempty"`
-		ShortAllowed *bool   `yaml:"short_allowed,omitempty"`
-		PriceLimit   string  `yaml:"price_limit,omitempty"`
-		LimitUpPct   float64 `yaml:"limit_up_pct,omitempty"`
-		LimitDownPct float64 `yaml:"limit_down_pct,omitempty"`
+		SellLockDays *int    `rule:"sell_lock_days,omitempty"`
+		ShortAllowed *bool   `rule:"short_allowed,omitempty"`
+		PriceLimit   string  `rule:"price_limit,omitempty"`
+		LimitUpPct   float64 `rule:"limit_up_pct,omitempty"`
+		LimitDownPct float64 `rule:"limit_down_pct,omitempty"`
 	}
 	type sizing struct {
-		Lot         float64    `yaml:"lot,omitempty"`
-		QtyStep     float64    `yaml:"qty_step,omitempty"`
-		Fractional  bool       `yaml:"fractional,omitempty"`
-		OddLot      string     `yaml:"odd_lot,omitempty"`
-		MinBuyQty   float64    `yaml:"min_buy_qty,omitempty"`
-		BuyQtyStep  float64    `yaml:"buy_qty_step,omitempty"`
-		MinQty      float64    `yaml:"min_qty,omitempty"`
-		MaxQty      float64    `yaml:"max_qty,omitempty"`
-		MinNotional float64    `yaml:"min_notional,omitempty"`
-		Tick        float64    `yaml:"tick,omitempty"`
-		Ticks       []TickBand `yaml:"ticks,omitempty"`
+		Lot         float64    `rule:"lot,omitempty"`
+		QtyStep     float64    `rule:"qty_step,omitempty"`
+		Fractional  bool       `rule:"fractional,omitempty"`
+		OddLot      string     `rule:"odd_lot,omitempty"`
+		MinBuyQty   float64    `rule:"min_buy_qty,omitempty"`
+		BuyQtyStep  float64    `rule:"buy_qty_step,omitempty"`
+		MinQty      float64    `rule:"min_qty,omitempty"`
+		MaxQty      float64    `rule:"max_qty,omitempty"`
+		MinNotional float64    `rule:"min_notional,omitempty"`
+		Tick        float64    `rule:"tick,omitempty"`
+		Ticks       []TickBand `rule:"ticks,omitempty"`
 	}
 	type margin struct {
-		Rate             float64 `yaml:"rate,omitempty"`
-		RateShort        float64 `yaml:"rate_short,omitempty"`
-		Maint            float64 `yaml:"maint,omitempty"`
-		MaintShort       float64 `yaml:"maint_short,omitempty"`
-		Amount           float64 `yaml:"amount,omitempty"`
-		AmountShort      float64 `yaml:"amount_short,omitempty"`
-		MaintAmount      float64 `yaml:"maint_amount,omitempty"`
-		MaintAmountShort float64 `yaml:"maint_amount_short,omitempty"`
-		MaxLeverage      float64 `yaml:"max_leverage,omitempty"`
+		Rate             float64 `rule:"rate,omitempty"`
+		RateShort        float64 `rule:"rate_short,omitempty"`
+		Maint            float64 `rule:"maint,omitempty"`
+		MaintShort       float64 `rule:"maint_short,omitempty"`
+		Amount           float64 `rule:"amount,omitempty"`
+		AmountShort      float64 `rule:"amount_short,omitempty"`
+		MaintAmount      float64 `rule:"maint_amount,omitempty"`
+		MaintAmountShort float64 `rule:"maint_amount_short,omitempty"`
+		MaxLeverage      float64 `rule:"max_leverage,omitempty"`
 	}
 	type settlement struct {
-		CashDays *int   `yaml:"cash_days,omitempty"`
-		Delivery string `yaml:"delivery,omitempty"`
-		Accrued  *bool  `yaml:"accrued,omitempty"`
+		CashDays *int   `rule:"cash_days,omitempty"`
+		Delivery string `rule:"delivery,omitempty"`
+		Accrued  *bool  `rule:"accrued,omitempty"`
 	}
 	type position struct {
-		Cover string `yaml:"cover,omitempty"`
+		Cover string `rule:"cover,omitempty"`
 	}
 	facts := struct {
-		Multiplier  float64     `yaml:"multiplier,omitempty"`
-		Tradability tradability `yaml:"tradability"`
-		Sizing      sizing      `yaml:"sizing"`
-		Fees        []any       `yaml:"fees,omitempty"`
-		Margin      margin      `yaml:"margin"`
-		Settlement  settlement  `yaml:"settlement"`
-		Position    position    `yaml:"position"`
+		Multiplier  float64     `rule:"multiplier,omitempty"`
+		Tradability tradability `rule:"tradability"`
+		Sizing      sizing      `rule:"sizing"`
+		Fees        []any       `rule:"fees,omitempty"`
+		Margin      margin      `rule:"margin"`
+		Settlement  settlement  `rule:"settlement"`
+		Position    position    `rule:"position"`
 	}{Multiplier: s.Multiplier,
 		Sizing: sizing{s.Lot, s.QtyStep, s.Fractional, s.OddLot, s.MinBuyQty, s.BuyQtyStep, s.MinQty, s.MaxQty,
 			s.MinNotional, s.Tick, s.Ticks},
@@ -359,11 +388,7 @@ func specFacts(s *Spec, lower *yaml.Node) (*yaml.Node, error) {
 		}
 		facts.Fees = feeFacts(s, def.Fees)
 	}
-	var n yaml.Node
-	if err := n.Encode(facts); err != nil {
-		return nil, fmt.Errorf("rule: encode spec of %q: %w", s.Symbol, err)
-	}
-	return &n, nil
+	return encodeTree(reflect.ValueOf(facts)).(map[string]any), nil
 }
 
 // feeFacts turns the fee facts of a Spec into fee entries of the Spec layer, written against lower, the fee
@@ -380,8 +405,8 @@ func specFacts(s *Spec, lower *yaml.Node) (*yaml.Node, error) {
 //   - Without a tax (transfer) item, Spec.StampDuty (TransferFee) disables or enables the components of that type.
 func feeFacts(s *Spec, lower []FeeDef) []any {
 	type toggle struct {
-		Name     string `yaml:"name"`
-		Disabled bool   `yaml:"disabled"`
+		Name     string `rule:"name"`
+		Disabled bool   `rule:"disabled"`
 	}
 	var res []any
 	taken := make(map[string]bool, len(lower))
@@ -442,103 +467,90 @@ func feeFacts(s *Spec, lower []FeeDef) []any {
 	return res
 }
 
-// decodeDef strictly decodes a (partial or merged) rule body; a nil or empty node is an
-// empty body.
-func decodeDef(n *yaml.Node) (*ruleDef, error) {
+// decodeDef strictly decodes a (partial or merged) rule body; a nil or empty tree is an empty body.
+func decodeDef(t Tree) (*ruleDef, error) {
 	def := &ruleDef{}
-	n = unwrap(n)
-	if n == nil || n.Kind == 0 || n.Tag == "!!null" {
+	if len(t) == 0 {
 		return def, nil
 	}
-	data, err := yaml.Marshal(n)
-	if err != nil {
-		return nil, err
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(def); err != nil {
+	if err := decodeTree(t, reflect.ValueOf(def).Elem(), ""); err != nil {
 		return nil, err
 	}
 	return def, nil
 }
 
-// unwrap strips document and alias wrappers.
-func unwrap(n *yaml.Node) *yaml.Node {
-	for n != nil {
-		switch {
-		case n.Kind == yaml.DocumentNode && len(n.Content) > 0:
-			n = n.Content[0]
-		case n.Kind == yaml.AliasNode:
-			n = n.Alias
-		default:
-			return n
+// cloneTree deep-copies a tree.
+func cloneTree(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		if x == nil {
+			return Tree(nil)
+		}
+		c := make(map[string]any, len(x))
+		for k, e := range x {
+			c[k] = cloneTree(e)
+		}
+		return c
+	case []any:
+		c := make([]any, len(x))
+		for i, e := range x {
+			c[i] = cloneTree(e)
+		}
+		return c
+	}
+	return v
+}
+
+// mergeTree returns dst overlaid with src without changing either. Mappings merge key by key; sequences whose
+// items all carry a "name" key merge by name (new names append); everything else in src replaces dst.
+func mergeTree(dst, src Tree) Tree {
+	if src == nil {
+		c, _ := cloneTree(dst).(Tree)
+		return c
+	}
+	if dst == nil {
+		return cloneTree(src).(Tree)
+	}
+	out := cloneTree(dst).(Tree)
+	for k, sv := range src {
+		if dv, found := out[k]; found {
+			out[k] = mergeValue(dv, sv)
+		} else {
+			out[k] = cloneTree(sv)
 		}
 	}
-	return nil
+	return out
 }
 
-func cloneNode(n *yaml.Node) *yaml.Node {
-	n = unwrap(n)
-	if n == nil {
-		return nil
-	}
-	c := *n
-	c.Anchor, c.Alias = "", nil
-	c.Content = make([]*yaml.Node, len(n.Content))
-	for i, ch := range n.Content {
-		c.Content[i] = cloneNode(ch)
-	}
-	return &c
-}
-
-// mergeNode returns dst overlaid with src without changing either. Mappings merge key by
-// key; sequences whose items all carry a "name" key merge by name (new names append);
-// everything else in src replaces dst.
-func mergeNode(dst, src *yaml.Node) *yaml.Node {
-	dst, src = unwrap(dst), unwrap(src)
-	if src == nil || src.Kind == 0 {
-		return cloneNode(dst)
-	}
-	if dst == nil || dst.Kind == 0 {
-		return cloneNode(src)
-	}
-	switch {
-	case dst.Kind == yaml.MappingNode && src.Kind == yaml.MappingNode:
-		out := cloneNode(dst)
-		for i := 0; i+1 < len(src.Content); i += 2 {
-			key, found := src.Content[i].Value, false
-			for j := 0; j+1 < len(out.Content); j += 2 {
-				if out.Content[j].Value == key {
-					out.Content[j+1], found = mergeNode(out.Content[j+1], src.Content[i+1]), true
-					break
+func mergeValue(dst, src any) any {
+	switch s := src.(type) {
+	case map[string]any:
+		if d, ok := dst.(map[string]any); ok {
+			return mergeTree(d, s)
+		}
+	case []any:
+		if d, ok := dst.([]any); ok && len(s) > 0 && named(d) && named(s) {
+			out := cloneTree(d).([]any)
+			for _, item := range s {
+				name, found := itemName(item), false
+				for j, have := range out {
+					if itemName(have) == name {
+						out[j], found = mergeValue(have, item), true
+						break
+					}
+				}
+				if !found {
+					out = append(out, cloneTree(item))
 				}
 			}
-			if !found {
-				out.Content = append(out.Content, cloneNode(src.Content[i]), cloneNode(src.Content[i+1]))
-			}
+			return out
 		}
-		return out
-	case dst.Kind == yaml.SequenceNode && src.Kind == yaml.SequenceNode && len(src.Content) > 0 && named(dst) && named(src):
-		out := cloneNode(dst)
-		for _, item := range src.Content {
-			name, found := itemName(item), false
-			for j, have := range out.Content {
-				if itemName(have) == name {
-					out.Content[j], found = mergeNode(have, item), true
-					break
-				}
-			}
-			if !found {
-				out.Content = append(out.Content, cloneNode(item))
-			}
-		}
-		return out
 	}
-	return cloneNode(src)
+	return cloneTree(src)
 }
 
-func named(seq *yaml.Node) bool {
-	for _, item := range seq.Content {
+func named(seq []any) bool {
+	for _, item := range seq {
 		if itemName(item) == "" {
 			return false
 		}
@@ -546,15 +558,17 @@ func named(seq *yaml.Node) bool {
 	return true
 }
 
-func itemName(item *yaml.Node) string {
-	item = unwrap(item)
-	if item == nil || item.Kind != yaml.MappingNode {
+func itemName(item any) string {
+	m, ok := item.(map[string]any)
+	if !ok {
 		return ""
 	}
-	for i := 0; i+1 < len(item.Content); i += 2 {
-		if item.Content[i].Value == "name" {
-			return item.Content[i+1].Value
-		}
+	switch n := m["name"].(type) {
+	case nil:
+		return ""
+	case string:
+		return n
+	default:
+		return strings.TrimSpace(fmt.Sprint(n))
 	}
-	return ""
 }
