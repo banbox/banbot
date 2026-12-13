@@ -86,6 +86,12 @@ func ReadOnlyErr(op string) *errs.Error {
 		Err: fmt.Errorf("storage is read-only: %s refused", op)})
 }
 
+// ReadOnlyError is ReadOnlyErr for functions returning error (a nil-safe interface value).
+func ReadOnlyError(op string) error {
+	return errs.New(core.ErrDbExecFail, &DBError{Kind: ErrReadOnly, Code: core.ErrDbExecFail, Op: op,
+		Err: fmt.Errorf("storage is read-only: %s refused", op)})
+}
+
 // NotVisibleErr is the visibility-timeout error of a WAL write-then-read (core.ErrDbReadFail).
 func NotVisibleErr(format string, a ...any) *errs.Error {
 	return DBErrorf(ErrNotVisible, core.ErrDbReadFail, format, a...)

@@ -397,7 +397,7 @@ func (q *SubQueries) QueryRow(ctx context.Context, sql string, params ...interfa
 
 func (q *SubQueries) CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error) {
 	if q.Storage.ReadOnly() {
-		return 0, orm.ReadOnlyErr("copy")
+		return 0, orm.ReadOnlyError("copy")
 	}
 	start := time.Now()
 	res, err := q.Db.CopyFrom(ctx, tableName, columnNames, rowSrc)

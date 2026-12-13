@@ -22,7 +22,7 @@ func (s *Storage) ReadOnly() bool { return s != nil && s.Opts.ReadOnly }
 // errIfReadOnly is the refusal of operation op on a read-only Storage (nil otherwise).
 func (s *Storage) errIfReadOnly(op string) error {
 	if s.ReadOnly() {
-		return orm.ReadOnlyErr(op)
+		return orm.ReadOnlyError(op)
 	}
 	return nil
 }
@@ -77,7 +77,7 @@ func IsReadOnlySQL(sql string) bool {
 // checkRead refuses a statement that is not a read on a read-only Storage.
 func (q *SubQueries) checkRead(op, sql string) error {
 	if q.Storage.ReadOnly() && !IsReadOnlySQL(sql) {
-		return orm.ReadOnlyErr(op)
+		return orm.ReadOnlyError(op)
 	}
 	return nil
 }
@@ -92,7 +92,7 @@ func (q *SubQueries) checkBatch(b *pgx.Batch) error {
 	}
 	for _, item := range b.QueuedQueries {
 		if !IsReadOnlySQL(item.SQL) {
-			return orm.ReadOnlyErr("batch")
+			return orm.ReadOnlyError("batch")
 		}
 	}
 	return nil
