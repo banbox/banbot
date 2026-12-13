@@ -53,7 +53,7 @@
 | `runtime/runtime_build.go` | `Process.NewRuntime` 的构造阶段：`runtimeBuild`（resolveOptions → `resolveStorageNamespace` → `initSIDRegistry` → `resolvePairs` → `coreOptions`/core.State → `symbolCatalog` → `acquireScheduler` → `resolveRuntimeAccounts` → `assemble` → `bindLegacy` → `composeExec` → `register`），失败时 `cleanup` 释放已取得的共享依赖 |
 | `runtime/runtime.go` | `Process`、`Options`、`Runtime`、`NewProcess`、`Stop`/`Close`/`Join`、`OnClose`/`OnCloseWait`、`EnterCallback`/`LeaveCallback`、`BizDeps`/`DataDeps`（直接用 Runtime 的 `*rtenv.Env` 构造 biz/data 依赖） |
 | `runtime/exec.go` | `Exec` 接口与 `sharedExec`/`hubExec` 实现（`localExec` 在 `local_exec.go`）：`validateExecOptions` 依次调用 `validateHubBridgeOptions/validateHubMarketDataOptions/validateLegacyExecOptions/validateSharedBridgeOptions/validateOwnerFoundationOptions` 校验选项组合，`composeExec` 取得 owner/共享账户/风控与报价注册并返回唯一的 `Exec`；`Exec.binding()` 给出 biz 的 `ExecBinding` |
-| `runtime/lifecycle.go` | `lifecycle` 值类型：关闭相位 `closePhase`、停止所有权、`OnCloseWait` 等待者、调度器停止记录、回调租约计数；`Runtime` 只做状态转移要求的副作用（取消、停调度器、重置状态） |
+| `runtime/lifecycle.go` | `lifecycle` 值类型：关闭相位 `closePhase`、停止所有权、调度器停止记录（`OnCloseWait` 钩子存放在 `core.State` 的 `shutdown.Stack` join 阶段）、回调租约计数；`Runtime` 只做状态转移要求的副作用（取消、停调度器、重置状态） |
 | `runtime/shared_account.go` | `Process.BorrowAccount`、共享账户 `acquireSharedAccount`/`closeSharedAccounts` |
 | `runtime/time_series_live.go` | `InstallTimeSeriesLive`：TS 实时订阅安装、`EnvironmentEnded` 回调 |
 | `runtime/ts_jobs.go` | `BindFactorLegacyJobs`：把 TS Job 绑定到 Runtime 的 StratJob 注册表与 Trader（需 `Exec.bridge()` 非空）；阶段为 `checkLegacyJob`、`expandLegacyJobSubs`、`registerLegacyJobSubs`、`activateLegacyManager` |
@@ -243,7 +243,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 
 ### 8. 停机
 - `Runtime.Stop`：`exec.stop()`（共享账户借用的 `Stop`）→ `stopScheduler()` → `Core.Stop()`（按注册逆序触发 `OnClose` 钩子，即 `core.State.OnExit` 的 `internal/shutdown.Stack`）。非阻塞、可重入；所有权判定在 `lifecycle.beginStop`。
-- `Runtime.Close` → `closeOwned`：`lifecycle.beginClose` 决定本次调用是同步 owner、异步 owner（持有回调租约时先 Stop）、等待者还是仅记录请求；owner 依次：Stop → `lifecycle.joinWaiters` 执行 `OnCloseWait` 钩子（provider/socket/notification join）→ 等待回调租约 `callbackWait` → `Dump.Close` → 依次 `Market/Symbols/Batch/Strategies/Orders/Trading.Reset()` → `Core.Close()`。`Storage` 与 `Markets` 的场所会话为借用，不关闭。
+- `Runtime.Close` → `closeOwned`：`lifecycle.beginClose` 决定本次调用是同步 owner、异步 owner（持有回调租约时先 Stop）、等待者还是仅记录请求；owner 依次：Stop → `lifecycle.beginJoin` → `Core.JoinExit` 执行 `OnCloseWait` 钩子（LIFO，晚于全部 `OnClose` 钩子，等调度器排空）→ `endJoin`（provider/socket/notification join）→ 等待回调租约 `callbackWait` → `Dump.Close` → 依次 `Market/Symbols/Batch/Strategies/Orders/Trading.Reset()` → `Core.Close()`。`Storage` 与 `Markets` 的场所会话为借用，不关闭。
 - `Process.Close`（`runtime.go:424`）：标记 closed → 关闭全部 Runtime 并 Join → 关闭账户 owner 与共享账户 → 关闭 SID registry。`Process.Stop` 只发布取消。
 - 正常 runner 路径：entry 先 `t.Run()` 返回再 `rt.Close()`；live 的 `LiveShell` 外壳在停止时执行关停相位（见 `doc/runtime_context.md` §4）。
 

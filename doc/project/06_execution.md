@@ -179,7 +179,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim（旁支，可
     owner 在私有报告循环每个周期（及每次 `LossStopStatus` 查询）采样一次账户权益，样本按 `max(1 分钟, 最长窗口/360)` 分桶并只保留最长窗口内的历史，与策略状态同存于 `account-risk/loss-stop-v1` 检查点。对每个窗口取"窗口起点之前最近的样本"作基准；该样本过旧或不存在时改用窗口内最早的样本（度量区间只会缩短，不会超出配置窗口）。`(基准权益 - 当前权益)/基准权益` 达到阈值即写入 `PausedUntilMS = now + PauseMS`；暂停期间不重复触发、不延长。任一持仓缺少有效标记价时跳过本次采样，既不触发也不解除。熔断只暂停新开仓：owner 持久化并对所有机器人给出同一状态，机器人侧在准入时据此拒绝（见下方限制）。
 
 10. **到期与结算**
-    `store/option_expiry.go:ApplyOptionExpiry`、`store/terminal_settlement.go:ApplyTerminalSettlement`：在同一账户串行边界内关闭全部归属与实际仓位；存在未决订单时拒绝结算（避免"已结算仓位被迟到成交复活"）。
+    `store/option_expiry.go:ApplyOptionExpiry`、`store/terminal_settlement.go:ApplyTerminalSettlement`：在同一账户串行边界内关闭全部归属与实际仓位（共享实现：`settleLeg` 关闭单个虚拟/外部仓位、`settlementBook` 加载并校验对账、`settledEvent` 判定持久化的结算身份；期权记名义金额、终结结算记已实现盈亏为现金）；存在未决订单时拒绝结算（避免"已结算仓位被迟到成交复活"）。
 
 11. **投影与导出**
     `store/projection.go:EventsAfter` 按账户顺序读取已提交事件；`AdvanceProjection` 推进游标；消费者需按事件 ID 去重。`store/archive.go:ArchiveCommittedEvents` 将已提交事件导出为分块文件，不删除账本。

@@ -22,6 +22,7 @@ import (
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/internal/shutdown"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -844,17 +845,34 @@ func (r *Runtime) OnClose(call func()) {
 	r.Core.OnExit(call)
 }
 
-// OnCloseWait registers an owner-side join hook. Stop callbacks must remain
-// non-blocking because they can be invoked by a worker callback; Close runs
-// these hooks after cancellation and before resetting Runtime-owned state.
-// A hook registered while waiting is tracked before reset; one registered after
-// reset starts waits for Close to finish and then runs immediately.
+// OnCloseWait registers an owner-side join hook on the same exit stack as OnClose. Stop callbacks must remain
+// non-blocking because they can be invoked by a worker callback; Close runs these hooks after every OnClose
+// hook and the scheduler drain started, before resetting Runtime-owned state. A hook registered while waiting is
+// tracked before reset; one registered after the join phase waits for the reset to finish and then runs.
 func (r *Runtime) OnCloseWait(call func()) {
 	if r == nil || call == nil {
 		return
 	}
-	if run := r.life.addWaiter(call); run != nil {
-		run()
+	r.OnCloseWaitCtx(func(context.Context) error { call(); return nil })
+}
+
+// OnCloseWaitCtx is OnCloseWait for a hook that takes the shutdown context and reports an error.
+func (r *Runtime) OnCloseWaitCtx(call shutdown.Hook) {
+	if r == nil || r.Core == nil || call == nil {
+		return
+	}
+	if r.Core.TryOnExitWait(call) {
+		return
+	}
+	if done := r.life.lateWait(); done != nil {
+		<-done
+	}
+	ctx := r.Core.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := call(context.WithoutCancel(ctx)); err != nil {
+		log.Warn("close wait hook failed", zap.Error(err))
 	}
 }
 
@@ -942,7 +960,11 @@ func (r *Runtime) closeOwned() {
 	// Core hooks synchronously and preserves their registration order.
 	r.Stop()
 	r.life.waitStop()
-	r.life.joinWaiters()
+	drained := r.life.beginJoin()
+	if r.Core != nil {
+		r.Core.JoinExit(drained)
+	}
+	r.life.endJoin()
 	// Provider joins normally cover the callback source, but keep the lease
 	// barrier here so every callback source obeys the same reset-before-return
 	// invariant.

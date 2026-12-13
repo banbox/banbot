@@ -28,16 +28,14 @@ const (
 	closeAwait                       // another owner is closing: wait for its done channel
 )
 
-// lifecycle is the stop/close state machine of a Runtime: close phase, stop ownership, OnCloseWait
-// registrations, scheduler-stop bookkeeping and the callback admission lease counter. It holds no reference to
+// lifecycle is the stop/close state machine of a Runtime: close phase, stop ownership,
+// scheduler-stop bookkeeping and the callback admission lease counter. It holds no reference to
 // the Runtime; the Runtime performs the effects (cancel, scheduler stop, state reset) the transitions ask for.
 // The zero value is open and ready.
 type lifecycle struct {
-	mu         sync.Mutex
-	done       chan struct{}
-	waiters    []func()
-	waitNotify chan struct{}
-	phase      closePhase
+	mu    sync.Mutex
+	done  chan struct{}
+	phase closePhase
 	// stopActive: a Stop owner is running the synchronous stop hooks; stopDone closes when it returns.
 	stopActive bool
 	stopDone   chan struct{}
@@ -78,36 +76,15 @@ func (l *lifecycle) release() {
 
 func (l *lifecycle) hasCallbacks() bool { return l.activeCallbacks.Load() > 0 }
 
-// addWaiter queues an owner-side join hook. When the close has progressed too far to queue it, the returned
-// function runs the hook (after waiting for the reset to finish when one is in progress).
-func (l *lifecycle) addWaiter(call func()) (runNow func()) {
+// lateWait is the channel a join hook that missed the join phase waits on before it runs: the close-done
+// channel while a close is in progress, nil when there is nothing to wait for.
+func (l *lifecycle) lateWait() <-chan struct{} {
 	l.mu.Lock()
-	switch l.phase {
-	case closeOpen, closeStopping, closeWaiting:
-		l.waiters = append(l.waiters, call)
-		if l.phase == closeWaiting {
-			// wake the close owner so it runs the new hook
-			if l.waitNotify == nil {
-				l.waitNotify = make(chan struct{})
-			}
-			close(l.waitNotify)
-			l.waitNotify = make(chan struct{})
-		}
-		l.mu.Unlock()
-		return nil
-	case closeResetting:
-		done := l.done
-		l.mu.Unlock()
-		return func() {
-			if done != nil {
-				<-done
-			}
-			call()
-		}
-	default:
-		l.mu.Unlock()
-		return call
+	defer l.mu.Unlock()
+	if l.phase == closeResetting {
+		return l.done
 	}
+	return nil
 }
 
 // beginStop makes the caller the stop owner; false when a Stop is already running.
@@ -186,47 +163,23 @@ func (l *lifecycle) joinDone() <-chan struct{} {
 	return l.done
 }
 
-// joinWaiters runs the OnCloseWait hooks until none are left and the scheduler has drained, then enters the
-// resetting phase. Hooks registered while it runs are picked up through waitNotify.
-func (l *lifecycle) joinWaiters() {
+// beginJoin enters the waiting phase and returns the scheduler's drain signal (nil when no scheduler stop is
+// pending). The caller runs the exit stack's join hooks with it, then calls endJoin.
+func (l *lifecycle) beginJoin() (drained <-chan struct{}) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.phase = closeWaiting
-	if l.waitNotify == nil {
-		l.waitNotify = make(chan struct{})
+	if l.schedStop != nil {
+		return l.schedStop.Done()
 	}
-	schedulerJoined := l.schedStop == nil
+	return nil
+}
+
+// endJoin enters the resetting phase.
+func (l *lifecycle) endJoin() {
+	l.mu.Lock()
+	l.phase = closeResetting
 	l.mu.Unlock()
-	for {
-		l.mu.Lock()
-		waiters := l.waiters
-		l.waiters = nil
-		l.mu.Unlock()
-		for _, wait := range waiters {
-			if wait != nil {
-				wait()
-			}
-		}
-		if len(waiters) > 0 {
-			continue
-		}
-		l.mu.Lock()
-		if len(l.waiters) > 0 {
-			l.mu.Unlock()
-			continue
-		}
-		if schedulerJoined {
-			l.phase = closeResetting
-			l.mu.Unlock()
-			return
-		}
-		stop, notify := l.schedStop, l.waitNotify
-		l.mu.Unlock()
-		select {
-		case <-stop.Done():
-			schedulerJoined = true
-		case <-notify:
-		}
-	}
 }
 
 // beginSchedulerStop claims the one scheduler stop; false when it was claimed or done already.
