@@ -750,3 +750,5 @@ function onData(ctx){
 		}
 	}
 }
+
+func rawKey(s string) evKey { return evKey{lit: s} }

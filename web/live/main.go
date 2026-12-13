@@ -87,10 +87,6 @@ func (s *apiServer) Join() {
 	}
 }
 
-func newAPIServer(app *fiber.App, listen func() error) *apiServer {
-	return newAPIServerWithHub(app, listen, nil)
-}
-
 func newAPIServerWithHub(app *fiber.App, listen func() error, hub *base.WsHub) *apiServer {
 	server := &apiServer{
 		app:          app,

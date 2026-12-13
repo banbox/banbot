@@ -17,13 +17,3 @@ func resultData[T any](t *testing.T, result mcp.Result) (T, bool) {
 	}
 	return out, json.Unmarshal(raw, &out) == nil
 }
-
-// mustData decodes the data of a tool result into T and fails the test when it is absent.
-func mustData[T any](t *testing.T, result mcp.Result) T {
-	t.Helper()
-	out, ok := resultData[T](t, result)
-	if !ok {
-		t.Fatalf("result has no %T data: %+v", out, result)
-	}
-	return out
-}

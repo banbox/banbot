@@ -26,34 +26,6 @@ type (
 	}
 )
 
-func Validate(data interface{}) *BadFields {
-	errArr := val.Struct(data)
-	if errArr != nil {
-		var ive *validator.InvalidValidationError
-		if errors.As(errArr, &ive) {
-			return &BadFields{
-				Items: []*BadField{
-					{
-						Field: "invalid",
-						Tag:   "invalid",
-						Value: ive.Error(),
-					},
-				},
-			}
-		}
-		var fields []*BadField
-		for _, err := range errArr.(validator.ValidationErrors) {
-			var elem BadField
-			elem.Field = err.Field()
-			elem.Tag = err.Tag()
-			elem.Value = err.Value()
-			fields = append(fields, &elem)
-		}
-		return &BadFields{Items: fields}
-	}
-	return nil
-}
-
 func (f *BadFields) Error() string {
 	if f == nil {
 		return ""

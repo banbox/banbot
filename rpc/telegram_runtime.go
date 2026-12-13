@@ -63,13 +63,6 @@ func (t *Telegram) nowMS() int64 {
 	return time.Now().UnixMilli()
 }
 
-func (t *Telegram) noEnterUntil() map[string]int64 {
-	if t.session != nil && t.session.Core != nil {
-		return t.session.Core.NoEnterUntilSnapshot()
-	}
-	return nil
-}
-
 func (t *Telegram) noEnterUntilFor(account string) (int64, bool) {
 	if t.session != nil && t.session.Core != nil {
 		return t.session.Core.NoEnterUntilFor(account)

@@ -221,9 +221,6 @@ func hostOrNil(s *engine.State) *Host {
 // SetSource installs the script version source of a State.
 func SetSource(s *engine.State, src Source) { HostOf(s).SetSource(src) }
 
-// SetNotifier injects the ctx.notify delivery function of a State.
-func SetNotifier(s *engine.State, fn Notifier) { HostOf(s).SetNotifier(fn) }
-
 // SetTradeAuthorizer injects the pre-authorization check of a State.
 func SetTradeAuthorizer(s *engine.State, fn TradeAuthorizer) { HostOf(s).SetTradeAuthorizer(fn) }
 
@@ -437,8 +434,6 @@ type evKey struct {
 	chg                  int
 	lit                  string
 }
-
-func rawKey(s string) evKey { return evKey{lit: s} }
 
 func (k evKey) String() string {
 	switch {

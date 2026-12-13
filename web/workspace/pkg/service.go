@@ -188,9 +188,6 @@ func (p *Service) add(t *task) {
 	p.tasks[t.id] = t
 }
 
-// ValidID reports whether id has the shape of a package task id.
-func ValidID(id string) bool { return packageIDPattern.MatchString(id) }
-
 func (p *Service) dir() string {
 	if p.DataDir == nil {
 		return ""

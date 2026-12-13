@@ -302,36 +302,3 @@ func (r *refSyncRun) swapRates(market *exgmarket.MarketCtx) {
 		return refdata.SyncSwapRates(r.ctx, r.store, exchange, instruments, r.opts.NowMS)
 	})
 }
-
-// StartReferenceSync runs SyncReferenceData now and then every interval until ctx is done or the returned stop
-// function is called. opts is read before each run (NowMS 0 = the wall clock of that run), so the caller can
-// return the current configuration. onReport receives every run's report and error; it may be nil.
-func StartReferenceSync(ctx context.Context, storage *ormStorage.Storage, catalog *ormCatalog.Catalog, markets *exgmarket.Markets,
-	opts func() RefSyncOptions, interval time.Duration, onReport func(*RefSyncReport, *errs.Error)) (stop func()) {
-	if interval <= 0 {
-		interval = time.Hour
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	memo := &RefSyncMemo{}
-	go func() {
-		timer := time.NewTimer(0)
-		defer timer.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-timer.C:
-				o := opts()
-				if o.Memo == nil {
-					o.Memo = memo
-				}
-				report, err := SyncReferenceData(ctx, storage, catalog, markets, o)
-				if onReport != nil {
-					onReport(report, err)
-				}
-				timer.Reset(interval)
-			}
-		}
-	}()
-	return cancel
-}
