@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | `cli` | `cli.go` | `RunCmd`（进程入口：信号处理、panic 分类、退出码）、`Execute`/`ExecuteContext`、隐式 web 判断、`NewRootCommand`、`registerBuiltInCommands`（命令表）。命令行只接受 `--flag` 形式（隐式 web 调用要求首个参数以 `--` 开头）。 |
 | | `registry.go` | `App`（`NewApp`）：命令组与扩展命令注册表 `AddGroup`/`AddCommand`/`AddCommandFactory`（`App` 方法，供嵌入应用）与它的 `entry.Root`。 |
-| `cli/cmdkit` | `common.go`、`groups.go`、`command.go` | `Options`（`Bind`/`Validate`）、`Common`（进程级 flag：`--datadir`/`--config`/`--no-default`/`--config-data`/`--logfile`/`--level`/`--tz`/`--max-pool-size`/`--cpu-profile`/`--mem-profile`/`--net-off`，`Process()` 产出 `entry.Process`，`Capture` 记录显式给出的 flag）、`Deadlock`（`--dlock`）、可嵌入的 flag 组（`TimeRangeFlags`、`PairFlags`、`TimeFrameFlags`、`StakeFlags`、`BTStrictFlag`、`MarketFlag`、`InputFlag`、`OutputFlag`、`NoLifecycleFlag`、`ProgressFlag`、`ConcurFlag`、`ParallelFlag`，带 `Apply` 的组把覆盖项写入 `config.LoadOptions`）、`Build`、泛型命令构造 `Command`/`CommandOut`/`CommandArgs`、`Err`（`*errs.Error` → `error` 的 nil 安全转换）。 |
+| `cli/cmdkit` | `common.go`、`groups.go`、`command.go`、`jsonquery.go`、`fatal.go` | `Options`（`Bind`/`Validate`）、`Common`（进程级 flag：`--datadir`/`--config`/`--no-default`/`--config-data`/`--logfile`/`--level`/`--tz`/`--max-pool-size`/`--cpu-profile`/`--mem-profile`/`--net-off`，`Process()` 产出 `entry.Process`，`Capture` 记录显式给出的 flag）、`Deadlock`（`--dlock`）、可嵌入的 flag 组（`TimeRangeFlags`、`PairFlags`、`TimeFrameFlags`、`StakeFlags`、`BTStrictFlag`、`MarketFlag`、`InputFlag`、`OutputFlag`、`NoLifecycleFlag`、`ProgressFlag`（`--prg`、`--progress-format text|json`、`--progress-fd`）、`ConcurFlag`、`ParallelFlag`，带 `Apply` 的组把覆盖项写入 `config.LoadOptions`）、`Build`、泛型命令构造 `Command`/`CommandOut`/`CommandArgs`、`Err`（`*errs.Error` → `error` 的 nil 安全转换）；`Command` 把 `Validate` 错误包成 `UsageError`；`fatal.go`：`ClassifyError`/`WriteFatalJSON`/`ErrorFormatJSON`/`FatalCodes`（致命错误码与退出码表）。 |
 | | `jsonquery.go`、`marketquery.go` | CLI JSON v1 输出（`AddJSONQuery`、`QueryError`/`Fail`、`QueryExit`、`ExitError`、`SetJSONQueryInvocation`）；只读元数据查询 `QueryMarket`（直连数据库，不触发运行时装配）。 |
 | `cli/data` | `data.go`、`archive.go`、`archive_types.go` | `data export`/`import`/`archive`（归档字段类型恢复）。 |
 | `cli/kline` | `kline.go`、`ranges.go` | `kline down/repair-ranges/load/agg/export/purge/correct/verify/ranges/adj-calc/adj-export`。 |
@@ -35,7 +35,7 @@
 | `cli/live` | `live.go` | `trade`、`hub`（别名 `spider`）、`tool cmp-orders`、`live down-order`/`close-order`。 |
 | `cli/opt` | `opt.go` | `optimize`、`bt-opt`、`tool collect-opt/sim-bt/test-pickers/bt-result/bt-factor`；flag 组装配成 `opt.Options`。 |
 | `cli/research` | `research.go`、`expression.go`、`workflow.go` | `backtest`（`ParseBacktestTask` 供 Web 工作台进程内执行器解析持久化的任务参数）、`research`（含研究工作流子命令）、`validate`/`explain`。 |
-| `cli/tool` | `runtime.go`、`symbols.go`、`query_commands.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/doctor/task-status/validate-config/compare-backtests/backtest-summary/data-audit/list-strats`。 |
+| `cli/tool` | `runtime.go`、`symbols.go`、`query_commands.go`、`validate_config.go`、`version.go`、`query_report.go`、`backtest_compare.go`、`audit.go`、`inspect.go`、`internal.go`、`list_strats.go` | `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`，`tool` 组的 `data-server/calc-perfs/corr/merge-assets/test-live-bars/symbols/doctor/task-status/validate-config/compare-backtests/backtest-summary/data-audit/list-strats`。 |
 | `cli/mcp` | `mcp.go`、`mcp_{config,install,connect,doctor,gateway,skills}.go` | `mcp` stdio 服务与客户端配置安装、诊断、脚手架、远程连接与令牌、只读网关、技能安装（不依赖 `entry`）。 |
 
 ### 2.1 entry
@@ -70,7 +70,7 @@
 | 混合策略 | `engine_mixed_replay.go`、`engine_mixed_support.go` | 混合回放 `sharedReplay`（`replayMixedEngines`，事件模式）：宿主引擎（因子）提供历史时钟与账户 sink，客体引擎（时序）经 `ReplayGuest.joinReplay` 挂入每账户消费者；`runMixedFactorConfigs`、成交保存与单位合并。 |
 | | `engine_mixed_live.go` | 混合实盘：时序策略通过 `prepareMixedLiveBinding` 挂到因子账户的 SharedAccount，经 `TSOrderMgr`（进程内 Hub）交易。 |
 | | `strategy_run.go` | `Backtest`、`Trade`、`Research`：`backtest`、`trade`、`research` 三个统一子命令的 Spec 分派（命令定义在 `cli/research`、`cli/live`）。 |
-| | `ui_preflight.go` | Web 回测预检（`InspectBacktestRunSpec`）；表达式命令 `validate`/`explain` 在 `cli/research`。 |
+| | `ui_preflight.go` | Web 回测预检（`InspectBacktestRunSpec`；`InspectBacktestRunSpecWith(spec, InspectOptions{SkipStrategyNames})` 跳过需要已编译策略的检查，错误携带类型化 `config.Issue`：`strategy_not_found`、`definition_not_found`、`run_policy_required`）；`ExecSchemaVersion`（执行库 schema 版本，供 `version --json`）；表达式命令 `validate`/`explain` 在 `cli/research`。 |
 | Hub 守护进程 | `hub.go` | `RunHub`：公共行情 + 私有账户执行 socket（`hub` 命令及别名 `spider` 在 `cli/live`）。 |
 | | `execution_robot.go` | execution 路径机器人共用的启动辅助：`startExecutionRobotCrons`、`hourOnlySymbolsFromSubs`、`ignoredExecutionConfigKeys`/`warnIgnoredExecutionConfig`、`rejectExecutionDump`。 |
 | 启动 | `run_plan.go`、`launcher.go` | `RunPlan`（由 `Spec` + `Command` 得到的纯数据：`Profile`、`Engine`（引擎名，混合为 `a+b`）、`Topology`、账户、场所、`Services`；`NewRunPlan` 调用 `config.ValidateLiveEnv/ValidateLiveTopology`，不创建资源）；`Launcher`（固定阶段 compose → attach → verify → sync → prepare → bind → start，之后 run/shutdown 由引擎循环与 `LiveHandle.Shutdown` 承担；测试替身经 `LaunchHooks{Verify, Sync, StartWeb, Trace}` 注入会话，无包级变量）；`withRuntime`。详见「启动架构」。 |
@@ -254,7 +254,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 ## 4. 关键流程（调用链）
 
 ### 4.1 CLI 启动与分派
-1. `cli/cli.go` `RunCmd` 安装信号处理，调用 `ExecuteContext`。命令返回错误（含策略构造参数约束违反透传的 `core.ErrBadConfig`）或未捕获的 `*config.BadParamError` 统一经 `writeCommandError` 向 `os.Stderr` 输出 `Error: <err>`（参数约束错误即 `Error: [BadConfig] <msg>`）并以退出码 1 结束；真正的运行时 panic 则输出 `banbot panic raw stack:`。`ExecuteContext` 仅将未捕获的 `*config.BadParamError` 转为 `*errs.Error` 返回，其余 panic（含 `runtime.Error`）保持原样抛出。
+1. `cli/cli.go` `RunCmd` 安装信号处理，调用 `ExecuteContext`。命令返回错误（含策略构造参数约束违反透传的 `core.ErrBadConfig`）或未捕获的 `*config.BadParamError` 默认经 `writeCommandError` 向 `os.Stderr` 输出 `Error: <err>`（参数约束错误即 `Error: [BadConfig] <msg>`）并以退出码 1 结束；命令行带 `--error-format json`（根级持久 flag）、`--progress-format json` 或环境变量 `BANBOT_ERROR_FORMAT=json` 时（`cmdkit.ErrorFormatJSON` 扫描原始参数，flag 解析失败时同样生效）改为在 stderr 写一行 `FatalError{schema_version, code, message[, detail, field]}` 并按 `cmdkit.FatalCodes` 退出（见下「机器可读的进度与错误」）；真正的运行时 panic 则输出 `banbot panic raw stack:`。`ExecuteContext` 仅将未捕获的 `*config.BadParamError` 转为 `*errs.Error` 返回，其余 panic（含 `runtime.Error`）保持原样抛出。
 2. 若首参数是非帮助/版本的 `-xxx`，`isImplicitWebInvocation` 把请求交给 `web.NewDevCommandWithFactory(NewDevWebServer)`，即默认启动开发 Web。
 3. `NewRootCommand`先注册命令组（`commandGroups` 与扩展组），再由 `registerBuiltInCommands`（`cli/cli.go`）和 `registerExtraCommands` 挂载命令。`App.AddCommand`/`AddCommandFactory`（`cli/registry.go`）供外部嵌入注册；`ExecuteContext` 把 App 的 `entry.Root` 放进 cobra 上下文，`cmdkit` 取出后经 `Common.Process()` 写入 `entry.Process.Root`。
 4. 长参数一律使用双横线（`--datadir`）；单横线长参数不再被改写。Web 工作区持久化的回测任务参数（`task.Args`）也是双横线形式，旧版本写入的单横线行在服务启动恢复时由 `task.MigrateLegacyArgs` 一次性改写。
@@ -265,9 +265,9 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 | 命令（加 `--json`） | `data` 内容 |
 | --- | --- |
-| `version` | `banbot` 和 `ui` 发布版本。 |
+| `version` | `schema_version`、`version`、`ui_version`、`bt_feature_level`（`core.BtFeatureLevel`）、`wire_version`（`banio.WireVersion`）、`exec_schema`（`entry.ExecSchemaVersion`）、`migrations.{postgres,questdb}.{latest,versions}`（内嵌迁移脚本 `-- version N` 段）、`go_version/os/arch`、`build{module,vcs_revision,vcs_time,vcs_modified}`（`debug.ReadBuildInfo`）；全部为编译期常量，不连数据库（`cli/tool/version.go`）。 |
 | `tool doctor [--datadir DIR]` | Go 构建版本、OS、架构及数据和策略目录的存在状态。仅输出目录状态，省略路径和环境变量值。 |
-| `tool validate-config --config FILE` | 静态回测校验结果、引擎、策略数、警告码。配置来源遵循 `LoadSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。 |
+| `tool validate-config --config FILE [--skip-strategy-names]` | `{schema_version, ok, engines, strategy_count, problems:[{code, field, message, severity}]}`；配置有问题时 `ok:false`、退出码 2，结果仍在 `data` 中。问题是已脱敏的 `config.Issue`：依次为加载（`LoadSpec`）、对副本执行 `NormalizeRuntime`（有 `markets` 或时序策略时）、回测预检（`InspectBacktestRunSpecWith`），前层有错则不运行后层；无类型的预检错误以 `preflight_failed` 回退，其文本用 `Spec.SecretValues()` 与连接串遮蔽清理，无类型的加载错误只给固定文本 `invalid_config`。`--skip-strategy-names` 跳过已注册策略名与因子 definition builder 检查（后者以警告 `factor_definition_not_checked` 代替）。配置来源遵循 `LoadSpec` 的合并顺序，省略有效配置内容。校验不检查数据库、归档内容、数据覆盖或实盘就绪情况。完整 schema 与规则码见 bandoc「CLI JSON 契约」。 |
 | `validate --spec FILE`、`explain --spec FILE` | 独立因子表达式编译结果。 |
 | `tool list-strats [--prefix PREFIX]` | 当前可执行文件已注册的时序策略名称。 |
 | `series list` | 已注册数据源的名称、周期、表和字段定义。 |
@@ -285,6 +285,12 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 `tool symbols`、`markets`、`calendar`、`ranges`、`sid` 与 `kline ranges` 从数据目录的配置和显式 `--config` 读取数据库地址。可用 `--no-default` 跳过默认文件。非标准数据库端口需声明 `database.db_type`。它们经 `cmdkit.QueryCatalog` 直连数据库（TimescaleDB 会话为 `default_transaction_read_only`），不启动 QuestDB、不初始化 schema、不跑迁移、不初始化交易所，读错误只返回固定文案（不含 URL）。`tool symbols/markets/calendar/ranges/sid` 的 `data` 均带 `schema_version`（读模型契约版本，见 [02 §15](02_data_storage.md)）与 `backend`（`questdb`/`timescale`），列表永不为 `null`；JSON 形状由 `cli/tool/testdata/catalog_payloads.golden.json` 的黄金测试固定，变更须评估 `schema_version`。额外错误码：`not_found`、`invalid_arguments`（含非法 `--cursor`、未配置的 `--market`）。
 
 省略 `--json` 时，`series list` 继续返回原始数组，`compare-backtests` 继续返回顶层 `version/equal/difference` 或 `version/error`，`validate` 和 `explain` 继续返回原编译结果。原有 `--version` 保留文本输出。
+
+#### 机器可读的进度与错误
+
+- **进度行**：`backtest --progress-format json [--progress-fd N]` 把 `RunOptions.ProgressJSON/ProgressFD` 交给 `entry`，`RunOptions.progressSink` 用 `cliui.NewProgressSink` 挂到回测的 `PBar`（`StagedPrg`）上，没有另建进度器；`--prg PREFIX` 的文本行不变，Web 工作区仍按 `uiPrg: <rate>` 解析。`phase` 为阶段名，`done/total` 以 `core.StepTotal` 为单位，`ts` 为墙钟毫秒（时钟经 `time.Now` 函数值注入）。仅时序回测上报进度。
+- **致命错误行**：`cmdkit.ClassifyError` 按优先级映射：`QueryError` 自带码 → `UsageError`（flag 错误经根命令 `SetFlagErrorFunc`、`Validate` 错误经 `cmdkit.Command`、cobra 参数文本前缀）→ `orm.DBError.Kind`（`db_backend/not_found/conflict/not_visible/schema/canceled`）→ 类型化 `config.Issue`（`bad_config` + `detail`/`field`）→ `*errs.Error` 的 `core.Err*` 码（`coreCodes`）→ `context` 取消/超时 → `internal_error`。退出码表为 `cmdkit.FatalCodes`/`Exit*`：1 内部、2 用法/查询、3 配置、4 数据库、5 网络、6 IO、7 取消超时、8 鉴权、9 交易风控。消息单行、无调用栈、连接串遮蔽。非 JSON 模式仍是 `Error: …` 与退出码 1。
+- **契约测试**：`cli/tool/testdata/validate_config.golden.json`、`version_shape.golden`、`cliui/testdata/progress_json.golden`、`cli/cmdkit/testdata/fatal_json.golden`（`UPDATE_GOLDEN=1 go test` 重新生成）；`TestValidateConfigNeverEchoesSecrets` 与 `fatal_process_test.go` 断言凭据不出现在任何输出中。
 
 #### `instrument import-rules`
 

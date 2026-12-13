@@ -17,8 +17,8 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 
 | Command | Reads |
 | --- | --- |
-| `bot version --json`, `bot tool doctor --json` | Versions, platform, and local directory status |
-| `bot tool validate-config --no-default --config config.yml --json` | Static backtest configuration checks |
+| `bot version --json`, `bot tool doctor --json` | Versions and schema levels compiled into the binary, platform, and local directory status |
+| `bot tool validate-config --no-default --config config.yml --json [--skip-strategy-names]` | Static backtest configuration checks as a list of problems with stable codes and field paths |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
 | `bot tool list-strats --json`, `bot series list --json` | Registered strategies and series sources |
 | `bot tool symbols --market cn_stock --kind spot --q 600 --limit 50 --json` | Instrument search: `--scope` (`--exchange`), `--market`, `--asset`, `--kind`, `--q` keyword, `--cursor` paging (use `next` of the previous page); `--sid 42` shows one instrument |
@@ -30,6 +30,8 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | `bot tool task-status 123 --json` | Persisted development task status |
 | `bot tool backtest-summary path/to/report --json` | Existing backtest report summary |
 | `bot tool compare-backtests path/to/left path/to/right --json` | Determinism comparison and first difference |
+
+Field-by-field schemas, the progress lines and the fatal-error line with its exit-code table are in [CLI JSON contracts](./cli_json.md).
 
 Use `--datadir` for instrument, calendar, coverage, and task queries. Instrument, calendar, and coverage queries also accept `--no-default --config FILE`. The catalog queries are read-only: they connect directly, never start QuestDB, migrate, or initialize an exchange, and their `data` carries `schema_version` and `backend`. The compatibility promise (fields, meaning, ordering) is in [Database](./database.md#read-only-catalog-and-coverage). Without `--json`, `series list`, `compare-backtests`, `validate`, and `explain` retain their legacy JSON formats.
 

@@ -47,12 +47,16 @@ func AddJSONQuery(cmd *cobra.Command, run func(*cobra.Command, []string) (any, e
 		}
 		data, err := run(cmd, args)
 		if !jsonQueryEnabled(cmd) {
-			if err != nil {
+			var exit QueryExit
+			if err != nil && !(errors.As(err, &exit) && data != nil) {
 				return err
 			}
 			encoder := json.NewEncoder(cmd.OutOrStdout())
 			encoder.SetIndent("", "  ")
-			return encoder.Encode(data)
+			if encodeErr := encoder.Encode(data); encodeErr != nil {
+				return encodeErr
+			}
+			return err // a QueryExit after the result was written
 		}
 		return writeJSONQuery(cmd, data, err)
 	}

@@ -239,7 +239,7 @@ func normalizeCodes(field string, values []string, upper bool, allowed []string)
 			continue
 		}
 		if allowed != nil && !slices.Contains(allowed, value) {
-			return nil, fmt.Errorf("%s: unknown value %q, expected one of: %s", field, raw, strings.Join(allowed, ", "))
+			return nil, NewIssue(CodeMarketFilterUnknown, field, "%s: unknown value %q, expected one of: %s", field, raw, strings.Join(allowed, ", "))
 		}
 		if !slices.Contains(res, value) {
 			res = append(res, value)
@@ -256,7 +256,7 @@ func normalizeCodes(field string, values []string, upper bool, allowed []string)
 // profiles: no venue is created and nothing is read from the network.
 func (c *Config) NormalizeMarkets() *errs.Error {
 	if err := c.normalizeMarkets(); err != nil {
-		return errs.NewMsg(core.ErrBadConfig, "%s", err.Error())
+		return errs.New(core.ErrBadConfig, err)
 	}
 	return nil
 }
@@ -266,7 +266,7 @@ func (c *Config) normalizeMarkets() error {
 		return fmt.Errorf("configuration is required")
 	}
 	if len(c.Markets) == 0 {
-		return fmt.Errorf("`markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}`")
+		return NewIssue(CodeMarketsRequired, "markets", "`markets` is required: declare at least one market, e.g. `markets: {crypto: {venue: binance, type: linear}}`")
 	}
 	profiles := profile.Profiles()
 	for _, label := range c.MarketLabels() {
@@ -276,7 +276,7 @@ func (c *Config) normalizeMarkets() error {
 	}
 	for _, venue := range slices.Sorted(maps.Keys(c.Venues)) {
 		if !venueKnown(venue) {
-			return fmt.Errorf("venues.%s: unknown venue, registered venues: %s", venue, strings.Join(venueNames(), ", "))
+			return NewIssue(CodeVenueUnknown, "venues."+venue, "venues.%s: unknown venue, registered venues: %s", venue, strings.Join(venueNames(), ", "))
 		}
 	}
 	if err := c.normalizeCurrencies(); err != nil {
@@ -300,10 +300,10 @@ func (c *Config) normalizeMarkets() error {
 func normalizeMarket(label string, market *MarketConfig, profiles []string) error {
 	path := "markets." + label
 	if !marketLabelPattern.MatchString(label) {
-		return fmt.Errorf("%s: a market label must match %s", path, marketLabelPattern.String())
+		return NewIssue(CodeMarketLabelInvalid, path, "%s: a market label must match %s", path, marketLabelPattern.String())
 	}
 	if market == nil {
-		return fmt.Errorf("%s: a venue is required (`venue`, or `data` with an optional `broker`)", path)
+		return NewIssue(CodeMarketVenueRequired, path+".venue", "%s: a venue is required (`venue`, or `data` with an optional `broker`)", path)
 	}
 	market.Venue, market.Data = strings.TrimSpace(market.Venue), strings.TrimSpace(market.Data)
 	market.Broker, market.Profile = strings.TrimSpace(market.Broker), strings.TrimSpace(market.Profile)
@@ -312,11 +312,11 @@ func normalizeMarket(label string, market *MarketConfig, profiles []string) erro
 	}
 	if market.Profile == "" {
 		if !slices.Contains(profiles, label) {
-			return fmt.Errorf("%s.profile is required: %q is not an embedded rule profile (%s)", path, label, strings.Join(profiles, ", "))
+			return NewIssue(CodeProfileRequired, path+".profile", "%s.profile is required: %q is not an embedded rule profile (%s)", path, label, strings.Join(profiles, ", "))
 		}
 		market.Profile = label
 	} else if !slices.Contains(profiles, market.Profile) {
-		return fmt.Errorf("%s.profile: unknown rule profile %q, embedded profiles: %s", path, market.Profile, strings.Join(profiles, ", "))
+		return NewIssue(CodeProfileUnknown, path+".profile", "%s.profile: unknown rule profile %q, embedded profiles: %s", path, market.Profile, strings.Join(profiles, ", "))
 	}
 	class, symbols := market.Rules.Raw()
 	if err := profile.ValidatePatches(path+".rules", class, symbols); err != nil {
@@ -324,11 +324,11 @@ func normalizeMarket(label string, market *MarketConfig, profiles []string) erro
 	}
 	market.Type = strings.ToLower(strings.TrimSpace(market.Type))
 	if market.Type != "" && !slices.Contains(MarketTypes, market.Type) {
-		return fmt.Errorf("%s.type: unknown market type %q, expected one of: %s", path, market.Type, strings.Join(MarketTypes, ", "))
+		return NewIssue(CodeMarketTypeUnknown, path+".type", "%s.type: unknown market type %q, expected one of: %s", path, market.Type, strings.Join(MarketTypes, ", "))
 	}
 	market.Adjust = strings.ToLower(strings.TrimSpace(market.Adjust))
 	if market.Adjust != "" && !slices.Contains(MarketAdjusts, market.Adjust) {
-		return fmt.Errorf("%s.adjust: unknown price adjustment %q, expected one of: %s", path, market.Adjust, strings.Join(MarketAdjusts, ", "))
+		return NewIssue(CodeMarketAdjustUnknown, path+".adjust", "%s.adjust: unknown price adjustment %q, expected one of: %s", path, market.Adjust, strings.Join(MarketAdjusts, ", "))
 	}
 	if market.Roll != nil {
 		if err := market.Roll.Normalize(path + ".roll"); err != nil {
@@ -353,10 +353,10 @@ func normalizeMarket(label string, market *MarketConfig, profiles []string) erro
 // checkMarketVenues validates the data and trading venue of a market against the banexg registry.
 func checkMarketVenues(path string, market *MarketConfig) error {
 	if market.Venue != "" && (market.Data != "" || market.Broker != "") {
-		return fmt.Errorf("%s: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both", path)
+		return NewIssue(CodeMarketVenueConflict, path+".venue", "%s: use either `venue` (data and broker are the same) or `data` with an optional `broker`, not both", path)
 	}
 	if market.DataVenue() == "" {
-		return fmt.Errorf("%s: a data venue is required (`venue` or `data`)", path)
+		return NewIssue(CodeMarketVenueRequired, path+".venue", "%s: a data venue is required (`venue` or `data`)", path)
 	}
 	dataField, brokerField := path+".data", path+".broker"
 	if market.Venue != "" {
@@ -364,22 +364,22 @@ func checkMarketVenues(path string, market *MarketConfig) error {
 	}
 	data, broker := market.DataVenue(), market.TradeVenue()
 	if !venueKnown(data) {
-		return fmt.Errorf("%s: unknown venue %q, registered venues: %s", dataField, data, strings.Join(venueNames(), ", "))
+		return NewIssue(CodeVenueUnknown, dataField, "%s: unknown venue %q, registered venues: %s", dataField, data, strings.Join(venueNames(), ", "))
 	}
 	if !bex.Supports[banexg.OHLCVFetcher](data) {
-		return fmt.Errorf("%s: venue %q cannot serve klines (it lacks the OHLCVFetcher capability), pick a data venue", dataField, data)
+		return NewIssue(CodeVenueNoKlines, dataField, "%s: venue %q cannot serve klines (it lacks the OHLCVFetcher capability), pick a data venue", dataField, data)
 	}
 	if broker == "" {
 		return nil
 	}
 	if !venueKnown(broker) {
-		return fmt.Errorf("%s: unknown venue %q, registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
+		return NewIssue(CodeVenueUnknown, brokerField, "%s: unknown venue %q, registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
 	}
 	if !bex.Supports[banexg.OrderTrader](broker) {
 		if market.Venue != "" {
-			return fmt.Errorf("%s: venue %q cannot trade (it lacks the OrderTrader capability); write `data: %s` to research and backtest this market, and add a `broker` to trade it", brokerField, broker, broker)
+			return NewIssue(CodeVenueNoTrading, brokerField, "%s: venue %q cannot trade (it lacks the OrderTrader capability); write `data: %s` to research and backtest this market, and add a `broker` to trade it", brokerField, broker, broker)
 		}
-		return fmt.Errorf("%s: venue %q cannot trade (it lacks the OrderTrader capability), registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
+		return NewIssue(CodeVenueNoTrading, brokerField, "%s: venue %q cannot trade (it lacks the OrderTrader capability), registered trading venues: %s", brokerField, broker, strings.Join(brokerNames(), ", "))
 	}
 	return nil
 }
@@ -395,7 +395,7 @@ func (c *Config) normalizeCurrencies() error {
 			}
 		}
 		if len(quotes) != 1 {
-			return fmt.Errorf("`base_currency` is required: the currency stake amounts, wallets and account equity are expressed in (e.g. USD, USDT, CNY)")
+			return NewIssue(CodeBaseCurrencyRequired, "base_currency", "`base_currency` is required: the currency stake amounts, wallets and account equity are expressed in (e.g. USD, USDT, CNY)")
 		}
 		for quote := range quotes {
 			c.BaseCurrency = quote
@@ -420,7 +420,7 @@ func (c *Config) normalizePolicyMarkets(path string, policy *RunPolicyConfig) er
 	for _, raw := range policy.Markets {
 		label := strings.TrimSpace(raw)
 		if c.Markets[label] == nil {
-			return fmt.Errorf("%s.markets: unknown market %q, configured markets: %s", path, raw, strings.Join(c.MarketLabels(), ", "))
+			return NewIssue(CodeMarketUnknown, path+".markets", "%s.markets: unknown market %q, configured markets: %s", path, raw, strings.Join(c.MarketLabels(), ", "))
 		}
 		if !seen[label] {
 			seen[label] = true
@@ -446,16 +446,16 @@ func (c *Config) normalizeAccountVenues() error {
 		if account.Venue != "" {
 			if !slices.Contains(brokers, account.Venue) {
 				if len(brokers) == 0 {
-					return fmt.Errorf("accounts.%s.venue: %q is not the broker of any market (no market has a broker)", name, account.Venue)
+					return NewIssue(CodeAccountVenue, "accounts."+name+".venue", "accounts.%s.venue: %q is not the broker of any market (no market has a broker)", name, account.Venue)
 				}
-				return fmt.Errorf("accounts.%s.venue: %q is not the broker of any market, trading venues of `markets`: %s", name, account.Venue, strings.Join(brokers, ", "))
+				return NewIssue(CodeAccountVenue, "accounts."+name+".venue", "accounts.%s.venue: %q is not the broker of any market, trading venues of `markets`: %s", name, account.Venue, strings.Join(brokers, ", "))
 			}
 		} else {
 			switch {
 			case len(brokers) == 1:
 				account.Venue = brokers[0]
 			case len(brokers) > 1 && account.HasCredentials():
-				return fmt.Errorf("accounts.%s.venue is required: the markets trade on several venues (%s)", name, strings.Join(brokers, ", "))
+				return NewIssue(CodeAccountVenue, "accounts."+name+".venue", "accounts.%s.venue is required: the markets trade on several venues (%s)", name, strings.Join(brokers, ", "))
 			}
 		}
 		if err := account.checkCredentials("accounts." + name); err != nil {

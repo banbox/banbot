@@ -143,7 +143,7 @@ func structElem(t reflect.Type) (reflect.Type, bool) {
 }
 
 // collectUnknownKeys appends one message per key no struct declares (all of them, in key order).
-func collectUnknownKeys(t reflect.Type, value any, path string, where func(string) string, out *[]string) {
+func collectUnknownKeys(t reflect.Type, value any, path string, where func(string) string, out *[]Issue) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -160,7 +160,7 @@ func collectUnknownKeys(t reflect.Type, value any, path string, where func(strin
 				if info.Open {
 					continue
 				}
-				*out = append(*out, unknownKeyError(path, key, info, where).Error())
+				*out = append(*out, *unknownKeyError(path, key, info, where))
 				continue
 			}
 			child := key
@@ -201,7 +201,7 @@ func mapKeys(m map[string]any) func(func(string) bool) {
 	}
 }
 
-func unknownKeyError(path, key string, info *structInfo, where func(string) string) error {
+func unknownKeyError(path, key string, info *structInfo, where func(string) string) *Issue {
 	full := key
 	if path != "" {
 		full = path + "." + key
@@ -218,10 +218,10 @@ func unknownKeyError(path, key string, info *structInfo, where func(string) stri
 	}
 	if where != nil {
 		if source := where(full); source != "" {
-			msg = source + ": " + msg
+			msg = sourceName(source) + ": " + msg
 		}
 	}
-	return fmt.Errorf("%s", msg)
+	return NewIssue(CodeUnknownKey, full, "%s", msg)
 }
 
 // closestKey suggests the known key within edit distance 2 (and under a third of the length) of key.
@@ -349,13 +349,18 @@ func setDefault(field reflect.Value, text string) error {
 // validateSchema checks the enum, range and required declarations of the struct behind root. Zero values pass
 // enum and range checks (an unset key keeps its default); required fails on zero.
 func validateSchema(root any) error {
-	return walkValidate(reflect.ValueOf(root), "")
+	var issues []Issue
+	walkValidate(reflect.ValueOf(root), "", &issues)
+	if len(issues) == 0 {
+		return nil
+	}
+	return &IssueList{Issues: issues}
 }
 
-func walkValidate(v reflect.Value, path string) error {
+func walkValidate(v reflect.Value, path string, out *[]Issue) {
 	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
-			return nil
+			return
 		}
 		v = v.Elem()
 	}
@@ -369,36 +374,29 @@ func walkValidate(v reflect.Value, path string) error {
 				child = path + "." + f.Key
 			}
 			if f.Required && field.IsZero() {
-				return fmt.Errorf("%s is required", child)
+				*out = append(*out, *NewIssue(CodeRequired, child, "%s is required", child))
 			}
 			if !field.IsZero() {
-				if err := checkScalar(field, f, child); err != nil {
-					return err
+				if issue := checkScalar(field, f, child); issue != nil {
+					*out = append(*out, *issue)
 				}
 			}
-			if err := walkValidate(field, child); err != nil {
-				return err
-			}
+			walkValidate(field, child, out)
 		}
 	case reflect.Slice:
 		for i := 0; i < v.Len(); i++ {
-			if err := walkValidate(v.Index(i), fmt.Sprintf("%s[%d]", path, i)); err != nil {
-				return err
-			}
+			walkValidate(v.Index(i), fmt.Sprintf("%s[%d]", path, i), out)
 		}
 	case reflect.Map:
 		keys := v.MapKeys()
 		sort.Slice(keys, func(i, j int) bool { return fmt.Sprint(keys[i]) < fmt.Sprint(keys[j]) })
 		for _, key := range keys {
-			if err := walkValidate(v.MapIndex(key), path+"."+fmt.Sprint(key)); err != nil {
-				return err
-			}
+			walkValidate(v.MapIndex(key), path+"."+fmt.Sprint(key), out)
 		}
 	}
-	return nil
 }
 
-func checkScalar(field reflect.Value, f fieldInfo, path string) error {
+func checkScalar(field reflect.Value, f fieldInfo, path string) *Issue {
 	for field.Kind() == reflect.Pointer {
 		field = field.Elem()
 	}
@@ -406,7 +404,10 @@ func checkScalar(field reflect.Value, f fieldInfo, path string) error {
 	switch field.Kind() {
 	case reflect.String:
 		if len(f.Enum) > 0 && !f.Hint && !slices.Contains(f.Enum, field.String()) {
-			return fmt.Errorf("%s must be one of %s, got %q", path, strings.Join(f.Enum, ", "), field.String())
+			if secretPath(path) {
+				return NewIssue(CodeEnumInvalid, path, "%s must be one of %s", path, strings.Join(f.Enum, ", "))
+			}
+			return NewIssue(CodeEnumInvalid, path, "%s must be one of %s, got %q", path, strings.Join(f.Enum, ", "), field.String())
 		}
 		return nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
@@ -416,16 +417,16 @@ func checkScalar(field reflect.Value, f fieldInfo, path string) error {
 	case reflect.Float32, reflect.Float64:
 		number = field.Float()
 		if math.IsNaN(number) {
-			return fmt.Errorf("%s must not be NaN", path)
+			return NewIssue(CodeNotANumber, path, "%s must not be NaN", path)
 		}
 	default:
 		return nil
 	}
 	if f.Min != nil && number < *f.Min {
-		return fmt.Errorf("%s must be >= %v, got %v", path, *f.Min, number)
+		return NewIssue(CodeBelowMin, path, "%s must be >= %v, got %v", path, *f.Min, number)
 	}
 	if f.Max != nil && number > *f.Max {
-		return fmt.Errorf("%s must be <= %v, got %v", path, *f.Max, number)
+		return NewIssue(CodeAboveMax, path, "%s must be <= %v, got %v", path, *f.Max, number)
 	}
 	return nil
 }

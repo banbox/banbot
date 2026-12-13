@@ -23,6 +23,7 @@ export default defineConfig({
                         { text: '典型使用流程', link: '/zh-CN/guide/workflow' },
                         { text: 'Banbot基础', link: '/zh-CN/guide/basic' },
                         { text: '命令行', link: '/zh-CN/guide/bot_usage' },
+                        { text: 'CLI JSON 契约', link: '/zh-CN/guide/cli_json' },
                         { text: '配置', link: '/zh-CN/guide/configuration' },
                         { text: '数据库', link: '/zh-CN/guide/database' },
                         { text: '自定义时序数据', link: '/zh-CN/guide/custom_data' },

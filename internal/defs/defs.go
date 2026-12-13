@@ -5,6 +5,7 @@
 package defs
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -328,3 +329,7 @@ func (r *Registry[B]) Names() []string { return registry.Names(r.reg) }
 
 // Freeze makes the registry immutable.
 func (r *Registry[B]) Freeze() { r.reg.Freeze() }
+
+// ErrUnregisteredDefinition is the error of a run whose factor definition no registry knows (the strategy
+// project that registers it is not compiled into this binary).
+var ErrUnregisteredDefinition = errors.New("runner: unregistered definition")

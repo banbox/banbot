@@ -1,0 +1,123 @@
+# CLI JSON 契约
+
+机器可读的命令行输出是带版本的契约：每份文档都带 `schema_version`，同一版本内只增补字段，破坏性变更提高整数版本。输出中不含凭据、DSN 或 API 密钥；消息写出前已脱敏。
+
+| 输出 | 开关 | 通道 | `schema_version` |
+| --- | --- | --- | --- |
+| [查询信封](#查询信封) | `--json` | stdout | 信封 `version` 1 |
+| [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout（`data`） | 1 |
+| [`version`](#bot-version-json) | `--json` | stdout（`data`） | 1 |
+| [目录与覆盖查询](#目录与覆盖查询) | `--json` | stdout（`data`） | 1 |
+| [进度行](#进度行) | `--progress-format json` | stdout 或 `--progress-fd` | 1 |
+| [致命错误行](#致命错误行) | `--error-format json` | stderr | 1 |
+
+## 查询信封
+
+带 `--json` 的命令输出一个对象：成功为 `{"version":1,"data":...}`，查询本身失败为 `{"version":1,"error":{"code":"…","message":"…"}}`。退出码 `0` 成功，`2` 为参数、查询或输出失败。参见[使用 bot 命令](./bot_usage.md)。
+
+## `bot tool validate-config --json`
+
+按提交回测时的方式静态校验回测配置，不连数据库、不读归档、不联网。命令本身不会失败：配置有问题时结果为 `ok: false`，仍输出在 `data` 中，退出码为 `2`。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "ok":false, "engines":[], "strategy_count":0,
+  "problems":[
+    {"code":"venue_unknown","field":"markets.crypto.venue","message":"markets.crypto.venue: unknown venue \"x\", registered venues: …","severity":"error"}
+  ]}}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `ok` | 没有 `error` 级问题时为 `true` |
+| `engines`、`strategy_count` | `run_policy` 的引擎与策略条目数；`ok` 为 false 时为空/0 |
+| `problems[].code` | 稳定的规则码，不会改义 |
+| `problems[].field` | 被规则拒绝的配置路径（`markets.crypto.venue`、`run_policy[0].name`、`leverage`）；问题不针对单个字段时为空 |
+| `problems[].message` | 已脱敏的说明：连接串与凭据值被遮蔽或不出现 |
+| `problems[].severity` | `error` 或 `warning`；警告（`data_not_checked`、`factor_definition_not_checked`）不使 `ok` 为 false |
+
+问题来自依次运行的几层：加载（YAML、未知键、类型、时间范围）、schema（枚举、范围、必填）、策略与市场（在副本上执行 `NormalizeRuntime`）、回测预检（策略名、因子定义）。前一层通过后才运行后一层；每层会一并报告它能发现的全部问题。
+
+`--skip-strategy-names` 跳过需要已编译策略的检查：已注册的时序策略名（`strategy_not_found`）和因子定义的 Go builder（`definition_not_found`；其后的因子规则随之跳过，并给出警告 `factor_definition_not_checked`）。其余纯配置规则照常运行，因此站点可在没有策略二进制时预检配置。
+
+规则码（列表会增长；未知规则码应按不透明的 `error` 处理）：
+
+| 层 | 规则码 |
+| --- | --- |
+| 加载 | `config_not_yaml`、`yaml_syntax`、`datadir_required`、`unknown_key`、`invalid_value`、`time_invalid`、`time_range_required`、`config_invalid`（尚无专属码的规则） |
+| Schema | `required`、`enum_invalid`、`below_min`、`above_max`、`not_a_number`、`advanced_unknown_field`、`advanced_invalid` |
+| 策略 | `policy_name_required`、`policy_engine_unsupported`、`policy_factor_override`、`policy_key_conflict`、`strategy_id_duplicate`、`capital_weight_invalid`、`capital_weight_missing`、`capital_weight_sum`、`policy_roll_unknown`、`account_unknown`、`account_not_tradable` |
+| 市场 | `markets_required`、`market_label_invalid`、`market_venue_required`、`market_venue_conflict`、`venue_unknown`、`venue_no_klines`、`venue_no_trading`、`profile_required`、`profile_unknown`、`market_type_unknown`、`market_adjust_unknown`、`market_filter_unknown`、`market_unknown`、`base_currency_required`、`account_venue_invalid` |
+| 预检 | `run_policy_required`、`strategy_not_found`、`definition_not_found`、`preflight_failed`（尚无专属码的规则）、`invalid_config`（文本可能引用输入值而被隐去的加载失败） |
+
+## `bot version --json`
+
+只输出编译进二进制的常量，不访问数据库、文件或网络。
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "version":"v1.0.0-beta.2", "ui_version":"v1.0.0-beta.2",
+  "bt_feature_level":18, "wire_version":1, "exec_schema":6,
+  "migrations":{"postgres":{"latest":15,"versions":[1,2,"…"]},"questdb":{"latest":9,"versions":[1,3,"…"]}},
+  "go_version":"go1.27.3", "os":"darwin", "arch":"arm64",
+  "build":{"module":"github.com/banbox/banbot","vcs_revision":"…","vcs_time":"…","vcs_modified":false}}}
+```
+
+`bt_feature_level` 为 `core.BtFeatureLevel`（回测能力级别，见[回测指南](./backtest.md)）；`wire_version` 为 BanIO 线协议版本（版本不同的两端互相拒绝）；`exec_schema` 为本构建读写的执行库 schema 版本；`migrations.*.versions` 为内嵌 PostgreSQL/TimescaleDB 与 QuestDB 迁移脚本的 `-- version N` 段。`build` 为 Go 工具链嵌入的 VCS 信息；`go run` 或无 VCS 信息的构建中这些字段为空/false。
+
+## 目录与覆盖查询
+
+`bot tool symbols`、`markets`、`calendar`、`ranges`、`sid export`、`sid verify` 的 `--json` 输出（实现为 `orm/readmodel`，兼容承诺见[数据库](./database.md#只读目录与覆盖)）。`data` 都带 `schema_version`（1）与 `backend`（`questdb`/`timescale`），列表永远是数组；顺序与游标（取上一页的 `next`，空串为末页）属于契约。查询错误码：`invalid_arguments`（含非法 `--cursor`、未配置的 `--market`、超范围的 `--limit`）、`invalid_config`、`database_unavailable`、`database_read_failed`、`not_found`、`output_failed`，均不含连接串。
+
+| 命令 | `data` 字段 |
+| --- | --- |
+| `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver`，按 sid 排序；`total`（命中总数）、`next` |
+| `tool symbols --sid N` | `instrument`：上列字段加 `margin_rate max_leverage maker taker fractional` 与 `aliases[]`（`source raw_id start_ms end_ms`）；不存在为 `not_found` |
+| `tool markets` | `markets[]`（`label profile data_venue trade_venue type assets kinds quotes settles instruments`）、`scopes[]`（`scope instruments assets{资产类别:数量}`）；`--tables` 时 `tables[]`（`name description timescale questdb columns[]{name type key} versioned notes`） |
+| `tool calendar` | 无 `--id/--sid`：`calendars[]`（`id tz from_day to_day source updated_ms`）；否则 `calendar`、`days[]`（`date half_day sessions[]{kind start_ms end_ms}`）、`truncated` |
+| `tool ranges` | `items[]`（`sid table source timeframe has_data start_ms stop_ms segments`）、`total`、`next`；`--segments` 时 `segments[]`（`sid table timeframe start_ms stop_ms has_data`） |
+| `tool sid export` | `source`（`instrument`/`registry`）、`backend`、`count`、`items[]`（`scope symbol sid`，按 scope、symbol 排序）；带 `--out` 时只返回 `count` 和 `out` |
+| `tool sid verify` | `ok matched checked extra`，`conflicts[]`（`scope symbol expected actual`）、`missing[]`、`taken[]`（`scope symbol sid taken_by_scope taken_by_symbol`）；`ok` 为 false 时仍在 `data` 中输出，退出码为 `1` |
+
+## 进度行
+
+`bot backtest --progress-format json` 在回测期间每行输出一个 JSON 对象。文本模式（`--prg PREFIX`，行为 `PREFIX: <比例>`）不变。
+
+```json
+{"schema_version":1,"ts":1700000000000,"phase":"listMs","done":500,"total":1000,"pct":0.5,"message":"listMs 50.0%"}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `ts` | 墙钟时间，Unix 毫秒 |
+| `phase` | 当前阶段（`init`、`listMs`、`run` 等） |
+| `done`、`total` | 以 `total` 为单位的总进度（`total` 恒为 1000，即整个运行的千分比） |
+| `pct` | `done / total`，范围 `[0, 1]`；最后一行 `pct` 为 1 |
+| `message` | 简短说明 |
+
+每秒最多输出五行，最后一行必定输出。`--progress-fd N` 选择描述符（默认 `1`，即 stdout；`2` 为 stderr；其他值必须是已打开的继承描述符，否则命令以 `invalid_arguments` 失败）。日志同样写入 stdout，需要干净通道的调用方应额外传一个管道（如 `3>progress.pipe` 配合 `--progress-fd 3`）。目前只有时序回测输出进度。
+
+## 致命错误行
+
+使用 `--error-format json`（根级参数；`--progress-format json` 与环境变量 `BANBOT_ERROR_FORMAT=json` 同样开启）时，失败的命令向 stderr 写一行并以分类退出码结束：
+
+```json
+{"schema_version":1,"code":"bad_config","message":"env must be one of prod, test, dry_run, got \"x\"","detail":"enum_invalid","field":"env"}
+```
+
+`code` 稳定。失败属于配置问题时附带 `detail` 与 `field`：即上文第一个问题的规则码与字段路径。`message` 为单行、不含调用栈、连接串已遮蔽。日志写入 stdout（及 `--logfile`），因此 stderr 上只有这一个 JSON 对象；若同时打印 panic 栈，取**最后一个** JSON 行。不使用 JSON 模式时按 `Error: …` 输出，退出码为 `1`。
+
+| 退出码 | 含义 | 错误码 |
+| --- | --- | --- |
+| 0 | 成功 | |
+| 1 | 内部或未分类失败 | `internal_error`、`command_failed`、`out_of_resource`、`cache_error`、`codec_error` |
+| 2 | 命令行无效，或 `--json` 查询失败 | `invalid_arguments`、`query_failed` 及各命令自己的查询码 |
+| 3 | 配置或输入值无效 | `bad_config`、`invalid_path`、`invalid_timeframe`、`invalid_symbol`、`invalid_bars`、`invalid_addr`、`invalid_cost` |
+| 4 | 数据库失败 | `db_backend`、`db_not_found`、`db_conflict`、`db_not_visible`、`db_schema`、`db_conn_failed`、`db_read_failed`、`db_exec_failed`、`db_unique_violation` |
+| 5 | 网络或交易所远端失败 | `net_error`、`net_timeout`、`remote_error` |
+| 6 | 文件系统失败 | `io_read_failed`、`io_write_failed`、`eof` |
+| 7 | 已取消或超时 | `canceled`、`timeout`、`db_canceled` |
+| 8 | 凭据被拒绝 | `auth_failed` |
+| 9 | 交易或风控条件 | `liquidation`、`low_funds`、`low_amount`、`exchange_not_ready` |
+
+数据库码先按 `orm.DBError` 的 kind 判定（`db_not_visible` 指 QuestDB 写入后在截止前读不到：写入仍可能落地，不要据此做破坏性重试），再按失败的数值错误码判定。`command_failed` 保留命令自己选择的退出码。

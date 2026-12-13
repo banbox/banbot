@@ -290,7 +290,7 @@
 | 任务 | 内容 | 请求编号 | 状态 | 备注 |
 |---|---|---|---|---|
 | W14-COMPAT | 旧引擎等价开关归组（`bt_legacy_*`、`bt_bar_order_seed` 等）并文档化/测试；各 BtFeatureLevel 差异清单；旧结果文件（orders.gob/detail.json/engine_report.json）与旧配置快照读取兼容 + 夹具测试 | #11 #14 | 完成 | `bt_compat: v0.9` 预设 + `bt_bar_order`；开关/级别差异清单与历史文件兼容清单见 01_foundation；v0.9.7 夹具；engine_report.json 属 bansite，banbot 不读写 |
-| W14-CLI | `tool validate-config --json` 结构化问题列表 + `--skip-strategy-names`；`version --json`；JSON lines 进度与结构化致命错误 | #2 #3 #6 | 进行中 | |
+| W14-CLI | `tool validate-config --json` 结构化问题列表 + `--skip-strategy-names`；`version --json`；JSON lines 进度与结构化致命错误 | #2 #3 #6 | 完成（待合并） | 类型化 `config.Issue`（稳定规则码+字段路径，加载/schema/策略/市场层）；`validate-config --json` 问题列表与 `--skip-strategy-names`；`version --json`；`--progress-format json/--progress-fd`（复用 `StagedPrg` 触发器）；`--error-format json` 致命错误行与退出码表；bandoc 中英 `cli_json.md` + doc/project 01/08；各 JSON 形状有 golden 测试 |
 | W14-DBSAFE | Storage 只读打开；迁移 dry-run/计划输出；旧→新回滚说明与脚本；`auto_create` 默认与显式迁移 | #10 | 进行中 | |
 | W14-UPGRADE | `config upgrade --json` 旧→新配置转换；官方策略源码迁移器（实现 strat_api_migration 机械改写表） | #7 #19 | 进行中 | |
 | W14-REPORT | 信号消息多市场字段（仅追加）；回测 detail 按市场/资产/结算币分组与组合 per-policy/per-market 贡献；statarb 默认注册表与稳定 import 集合 | #1 #5 #9 | 完成（分支 refactor/w14-report） | `SignalOrderMsg` 追加 sid/market/venue/asset/kind/scope/base/quote/multiplier/signal_version（版本 2，旧字段 JSON 不变，golden 固定）；detail.json 增 `schema_version`(1)、`marketGrps/assetGrps/settleGrps/policyGrps`（含 `profitShare`）与 pairGrps 行的 market/asset/settle，报告期聚合一次、未碰逐成交记账；statarb 注册表即 `runner.Default()`，文档/注释/kb 同步；SDK 稳定 import 集合入 bandoc 并由 `TestSDKImportSetSurface` 快照守卫 |
