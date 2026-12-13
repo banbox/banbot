@@ -320,6 +320,10 @@ func TestHubEntryRefusedByOwnerDeliversExitFill(t *testing.T) {
 	if err != nil || od != nil {
 		t.Fatal(od, err)
 	}
+	// An entry no longer waits for another goroutine's delivery: when the poll loop owns it, the callback follows.
+	for deadline := time.Now().Add(3 * time.Second); len(ends.exitFills(0)) == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	got := ends.exitFills(0)
 	if len(got) != 1 || got[0].Status != ormo.InOutStatusDelete || got[0].Tag != core.ExitTagForceExit || got[0].Code != ledger.RejectRiskLimit {
 		t.Fatalf("owner refusal must report one Delete ExitFill: %+v", got)
