@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/report"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -64,7 +65,7 @@ func TestBacktestSignalsHTTPAndMCP(t *testing.T) {
 	}
 
 	reg := mcpRegistry(s)
-	args := btSignalsIn{TaskID: task.ID, Symbol: "BTC/USDT", Timeframe: "1m", StartMS: 100, EndMS: 120, PageIn: op.PageIn{Limit: 1}}
+	args := btSignalsIn{SignalsArgs: report.SignalsArgs{TaskID: task.ID, Symbol: "BTC/USDT", Timeframe: "1m", StartMS: 100, EndMS: 120}, PageIn: op.PageIn{Limit: 1}}
 	got := callMCP(t, reg, mcp.Read, "get_backtest_signals", args)
 	if got.Error != nil || !reflect.DeepEqual(mustData[backtestSignalPage](t, got), first) || got.Source.NextCursor != first.NextCursor ||
 		got.Source.TaskID == nil || *got.Source.TaskID != task.ID {
@@ -106,7 +107,7 @@ func TestBacktestSignalsUnavailableAndInvalid(t *testing.T) {
 	for _, query := range []string{"cursor=abc", "cursor=1", "cursor=" + op.IntCursor(1), "cursor=" + op.IntCursor(16), "cursor=" + op.IntCursor(9999), "start_ms=2&end_ms=1", "end_ms=-1", "limit=-1"} {
 		btExtRequest(t, s, http.MethodGet, path+"&"+query, nil, http.StatusBadRequest, nil)
 	}
-	got := callMCP(t, mcpRegistry(s), mcp.Read, "get_backtest_signals", btSignalsIn{TaskID: task.ID, PageIn: op.PageIn{Cursor: "16"}})
+	got := callMCP(t, mcpRegistry(s), mcp.Read, "get_backtest_signals", btSignalsIn{SignalsArgs: report.SignalsArgs{TaskID: task.ID}, PageIn: op.PageIn{Cursor: "16"}})
 	if got.Error == nil || got.Error.Stage != "validation" || got.Error.Field != "cursor" {
 		t.Fatalf("MCP invalid cursor = %+v", got)
 	}

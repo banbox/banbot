@@ -125,8 +125,8 @@ func TestTwoMarketSymbolListAndSeveralMarketsError(t *testing.T) {
 		return nil
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-	op.Fiber(app, op.FiberOptions{}, s.SymbolOps()...)
-	op.Fiber(app, op.FiberOptions{}, s.RunDataToolOp())
+	op.Fiber(app, op.FiberOptions{Principal: base.OwnerPrincipal}, s.SymbolOps()...)
+	op.Fiber(app, op.FiberOptions{Principal: base.OwnerPrincipal}, s.RunDataToolOp())
 	app.Get("/need_one", func(c *fiber.Ctx) error {
 		_, _, _, err := s.DataFor(c.Context(), c.Query("market"), "venue probe")
 		if err != nil {

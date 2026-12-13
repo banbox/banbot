@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/banbox/banbot/web/dev/backtest"
+	"github.com/banbox/banbot/web/workspace/btops"
 
 	"github.com/banbox/banbot/opt/repro"
 	"github.com/banbox/banbot/orm/ormu"
@@ -43,7 +43,7 @@ func TestBacktestDeterminismHTTPAndMCP(t *testing.T) {
 		t.Fatalf("HTTP result = %+v", result)
 	}
 	registry := mcpRegistry(s)
-	args := backtest.BtDeterminismArgs{LeftTaskID: left, RightTaskID: right}
+	args := btops.DeterminismArgs{LeftTaskID: left, RightTaskID: right}
 	response := callMCP(t, registry, mcp.Read, "compare_backtest_results", args)
 	comparison, ok := resultData[repro.Comparison](t, response)
 	if response.Error != nil || !ok || comparison.Equal || comparison.Difference == nil || comparison.Difference.Path != first {

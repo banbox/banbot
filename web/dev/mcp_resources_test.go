@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -47,8 +48,8 @@ func TestMCPNativeResearchResources(t *testing.T) {
 	if addErr != nil {
 		t.Fatal(addErr)
 	}
-	trialsURI := fmt.Sprintf("%s%d/trials", common.McpOptimizeResourceBase, optTask.ID)
-	taskResult := callMCP(t, r, mcp.Read, "get_task", common.McpTaskArgs{TaskID: optTask.ID})
+	trialsURI := fmt.Sprintf("%s%d/trials", devapi.McpOptimizeResourceBase, optTask.ID)
+	taskResult := callMCP(t, r, mcp.Read, "get_task", devapi.McpTaskArgs{TaskID: optTask.ID})
 	if taskResult.Error != nil || !strings.Contains(fmt.Sprint(taskResult.Data.(map[string]any)["artifacts"]), trialsURI) {
 		t.Fatalf("optimization artifact link: %+v", taskResult)
 	}
@@ -83,13 +84,13 @@ func TestMCPNativeResearchResources(t *testing.T) {
 		t.Fatalf("prompt: %v, %v", prompt, err)
 	}
 	for _, uri := range []string{"banbot://knowledge/v1/cn/factor", "banbot://config/v1/schema",
-		fmt.Sprintf("%s%d/config", common.McpBacktestResourceBase, *result.Source.TaskID)} {
+		fmt.Sprintf("%s%d/config", devapi.McpBacktestResourceBase, *result.Source.TaskID)} {
 		read, err := session.ReadResource(ctx, &protocol.ReadResourceParams{URI: uri})
 		if err != nil || len(read.Contents) != 1 || read.Contents[0].Text == "" || read.Contents[0].URI != uri {
 			t.Fatalf("read %s: %v, %v", uri, read, err)
 		}
 	}
-	_, err = session.ReadResource(ctx, &protocol.ReadResourceParams{URI: common.McpBacktestResourceBase + "299/config"})
+	_, err = session.ReadResource(ctx, &protocol.ReadResourceParams{URI: devapi.McpBacktestResourceBase + "299/config"})
 	var rpcErr *jsonrpc.Error
 	var failure mcp.Result
 	if !errors.As(err, &rpcErr) || json.Unmarshal(rpcErr.Data, &failure) != nil ||
@@ -97,7 +98,7 @@ func TestMCPNativeResearchResources(t *testing.T) {
 		t.Fatalf("unknown task resource: %v", err)
 	}
 	_, err = session.ReadResource(ctx, &protocol.ReadResourceParams{
-		URI: fmt.Sprintf("%s%d/trials", common.McpOptimizeResourceBase, *result.Source.TaskID),
+		URI: fmt.Sprintf("%s%d/trials", devapi.McpOptimizeResourceBase, *result.Source.TaskID),
 	})
 	if !errors.As(err, &rpcErr) || json.Unmarshal(rpcErr.Data, &failure) != nil ||
 		failure.Error == nil || failure.Error.Code != mcp.CodeNotFound {
@@ -106,7 +107,7 @@ func TestMCPNativeResearchResources(t *testing.T) {
 	for _, path := range []string{"../1/config", "%2e%2e/config", "1%2f../config", "1/config?other=2", "file:///etc/passwd"} {
 		uri := path
 		if !strings.HasPrefix(uri, "file:") {
-			uri = common.McpBacktestResourceBase + uri
+			uri = devapi.McpBacktestResourceBase + uri
 		}
 		if _, err := session.ReadResource(ctx, &protocol.ReadResourceParams{URI: uri}); err == nil {
 			t.Errorf("accepted invalid report URI %q", uri)

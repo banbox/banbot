@@ -391,3 +391,23 @@ func validateFactorLivePlan(spec *config.Spec, configs []runner.Config, hub bool
 	}
 	return nil
 }
+
+// liveVersionRecorder builds the FactorLiveBinding.Record hook: it stamps a live observation with its source
+// lineage (versions maps series.Source to a version) and the conservative reception time as publication
+// evidence. Every field and concrete type of the series, including NULL, is preserved.
+func liveVersionRecorder(versions map[string]string) func(*orm.DataSeries, int64) (fstore.VersionRecord, error) {
+	return func(series *orm.DataSeries, received int64) (fstore.VersionRecord, error) {
+		if series == nil || series.TimeMS < 0 || received < 0 {
+			return fstore.VersionRecord{}, errors.New("factor: invalid live observation")
+		}
+		event := series.EndMS
+		if event == 0 || series.TimeFrame == "event" {
+			event = series.TimeMS
+		}
+		version := versions[series.Source]
+		if version == "" || event > received {
+			return fstore.VersionRecord{}, errors.New("factor: missing source lineage or future live observation")
+		}
+		return fstore.CloneVersionRecord(fstore.VersionRecord{Series: *series, EventTime: event, Revision: uint64(received) + 1, AvailableAt: received, IngestedAt: received, SourceVersion: version})
+	}
+}

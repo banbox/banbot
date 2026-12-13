@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/dev/editor"
 	"github.com/banbox/banbot/web/dev/research"
+	"github.com/banbox/banbot/web/op"
 	wdeploy "github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/banbox/banbot/web/workspace/pkg"
 )
@@ -37,7 +38,7 @@ func New(c *common.Core, bt *backtest.Handlers, res *research.Handlers, ed *edit
 	inspect func(context.Context, *config.Spec, string) []wdeploy.Check) *Handlers {
 	h := &Handlers{Core: c, bt: bt, research: res, editor: ed}
 	h.packages.Deps = h.packageDeps()
-	h.initDeployment(base, inspect)
+	h.deployment.Wire(base, inspect, h.DataDir, h.StrategyDir, h.deployResearchInput)
 	return h
 }
 
@@ -47,15 +48,7 @@ func (s *Handlers) Close() { s.deployment.Runs.Close() }
 // EnableManaged turns the managed paper deployment on (loopback + password protected servers only): it
 // loads the run history of the data directory.
 func (s *Handlers) EnableManaged() {
-	s.deployment.Enabled = true
-	revision, err := wdeploy.BinaryRevision()
-	if err != nil {
-		s.Logger().Warn("managed deployment binary revision is unavailable")
-	}
-	s.deployment.Runs.Revision = revision
-	if err := s.deployment.Runs.Load(s.DataDir()); err != nil {
-		s.Logger().Warn("managed deployment history is unavailable")
-	}
+	s.deployment.Enable(func(msg string) { s.Logger().Warn(msg) })
 }
 
 // ManagedEnabled reports whether the managed deployment is on.
@@ -66,3 +59,13 @@ func (s *Handlers) ManagedReady() bool { return s.deployment.Ready() }
 
 // Deployment is the managed paper deployment of the server.
 func (s *Handlers) Deployment() *wdeploy.Paper { return &s.deployment }
+
+// routeMeta describes a route of the setup and deploy operations; noMCP marks the ones without an MCP tool,
+// writes are POSTs.
+func routeMeta(name, path, summary string, level op.Level, noMCP bool) op.Meta {
+	m := op.Meta{Name: name, Path: path, Summary: summary, Level: level, NoStore: true, NoMCP: noMCP, Idempotent: level == op.Read}
+	if level != op.Read {
+		m.Method = "POST"
+	}
+	return m
+}

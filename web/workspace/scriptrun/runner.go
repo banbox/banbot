@@ -30,9 +30,6 @@ const (
 	Parallel = 4
 )
 
-// Lease is the execution lease of a run; Close releases it.
-type Lease interface{ Close() }
-
 // Deps are the collaborators of a Runner.
 type Deps struct {
 	// Parent returns the context bounding the runs; nil means no bound.
@@ -43,7 +40,7 @@ type Deps struct {
 	// Admit registers a run with the owner (refusing while it stops); the returned func ends it.
 	Admit func() (done func(), err error)
 	// Insert stores the task row and acquires its execution lease before commit publishes the ID.
-	Insert func(ctx context.Context, tx *sql.Tx, p ormu.AddTaskParams, commit func(int64) error) (*ormu.Task, Lease, error)
+	Insert func(ctx context.Context, tx *sql.Tx, p ormu.AddTaskParams, commit func(int64) error) (*ormu.Task, *sched.Lease, error)
 	// Providers builds the default read-only providers; maxRows is the total data row budget.
 	Providers func(maxRows int) script.Providers
 }

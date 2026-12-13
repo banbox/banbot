@@ -2,10 +2,13 @@ package data
 
 import (
 	"context"
+	"fmt"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	"strings"
 
+	"github.com/banbox/banbot/core"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/symbols"
 )
@@ -13,12 +16,6 @@ import (
 // symbolInfoIn names one stored symbol by its sid.
 type symbolInfoIn struct {
 	ID int32 `json:"id" query:"id" validate:"required,gt=0" jsonschema:"Symbol ID (sid) from list_symbols"`
-}
-
-type symbolInfoOut struct {
-	Symbol     *base.SymbolView `json:"symbol"`
-	SRanges    []*orm.SRange    `json:"sranges"`
-	AdjFactors []*orm.AdjInfo   `json:"adjFactors"`
 }
 
 type symbolGapsIn struct {
@@ -53,66 +50,74 @@ type symbolDataOut struct {
 	Data [][]float64 `json:"data"`
 }
 
-// offsetPage is the page of items that start at offset of total rows; the cursor is the next offset.
-func offsetPage[T any](items []T, offset, total int64) op.Page[T] {
-	page := op.Page[T]{Items: items}
-	if page.Items == nil {
-		page.Items = []T{}
-	}
-	if n := int64(len(items)); n > 0 && offset+n < total {
-		page.NextCursor = op.IntCursor(offset + n)
-	}
-	return page
+// symbolListIn filters and pages the instruments of the runtime in SID order.
+type symbolListIn struct {
+	op.PageIn
+	// Market is a market label of the runtime; empty = every market.
+	Market string `json:"market,omitempty" query:"market" jsonschema:"Market label of this runtime; empty lists every market"`
+	Symbol string `json:"symbol,omitempty" query:"symbol" jsonschema:"Case-insensitive substring of the symbol name"`
+	Settle string `json:"settle,omitempty" query:"settle" jsonschema:"Settle currency"`
 }
 
-func (s *Handlers) getSymbolInfoOp(ctx context.Context, in symbolInfoIn) (symbolInfoOut, error) {
-	// the sid names the instrument, the instrument its market: no venue is selected by the client
-	deps, err := s.DataForSID(in.ID)
-	if err != nil {
-		return symbolInfoOut{}, err
-	}
-	detail, readErr := symbols.ReadDetail(ctx, deps, in.ID)
-	if readErr != nil {
-		return symbolInfoOut{}, readErr
-	}
-	return symbolInfoOut{Symbol: base.NewSymbolView(deps.Symbols, detail.Symbol), SRanges: detail.SRanges, AdjFactors: detail.AdjFactors}, nil
+// symbolListOut is one page of instruments; Total counts every match, not only this page.
+type symbolListOut struct {
+	symbols.Page
+	Market  string           `json:"market"`
+	Markets []core.MarketRef `json:"markets"`
 }
 
-func (s *Handlers) getSymbolGapsOp(ctx context.Context, in symbolGapsIn) (symbolGapsOut, error) {
-	deps, err := s.DataForSID(in.ID)
-	if err != nil {
-		return symbolGapsOut{}, err
-	}
-	offset, cursorErr := op.ParseIntCursor(in.Cursor)
-	if cursorErr != nil {
-		return symbolGapsOut{}, cursorErr
-	}
-	ranges, total, readErr := symbols.ReadGaps(ctx, deps, symbols.GapQuery{Sid: in.ID, TimeFrame: in.TimeFrame,
-		StartMS: in.StartMS, EndMS: in.EndMS, Offset: int(offset), Limit: in.Limit})
-	if readErr != nil {
-		return symbolGapsOut{}, readErr
-	}
-	return symbolGapsOut{Page: offsetPage(ranges, offset, total), Total: total}, nil
-}
-
-func (s *Handlers) getSymbolDataOp(ctx context.Context, in symbolDataIn) (symbolDataOut, error) {
-	deps, err := s.DataForSID(in.ID)
-	if err != nil {
-		return symbolDataOut{}, err
-	}
-	rows, readErr := symbols.ReadBars(ctx, deps, symbols.BarQuery{Sid: in.ID, TimeFrame: in.TimeFrame, StartMS: in.StartMS, EndMS: in.EndMS, Limit: in.Limit})
-	return symbolDataOut{Data: rows}, readErr
-}
-
-// SymbolOps are the stored-symbol reads of the dev server.
+// SymbolOps are the stored-symbol reads of the dev server. The sid names the instrument, the instrument its
+// market: no venue is selected by the client.
 func (s *Handlers) SymbolOps() []op.Op {
 	read := func(name, path, summary string, paging *op.Paging) op.Meta {
 		return op.Meta{Name: name, Path: path, Summary: summary, Level: op.Read, Idempotent: true, Paging: paging}
 	}
 	return []op.Op{
-		common.Bind(s, read("get_symbol_info", "/symbol_info", "Read one symbol with its stored data ranges and adjustment factors. Use it before a download or repair to see what already exists", nil), s.getSymbolInfoOp),
-		common.Bind(s, read("get_symbol_gaps", "/symbol_gaps", "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with next_cursor", &op.Paging{Max: 1000, Default: 20}), s.getSymbolGapsOp),
-		common.Bind(s, read("list_symbols", "/symbols", "List symbols in SID order; page with the returned next_cursor", &op.Paging{Max: 5000, Default: 20}), s.listSymbols),
-		common.Bind(s, read("get_symbol_data", "/symbol_data", "Read stored OHLCV rows of one symbol as [time_ms, open, high, low, close, volume]", &op.Paging{Max: 5000, Default: 100}), s.getSymbolDataOp),
+		devapi.Bind(s, read("get_symbol_info", "/symbol_info", "Read one symbol with its stored data ranges and adjustment factors. Use it before a download or repair to see what already exists", nil),
+			func(ctx context.Context, in symbolInfoIn) (symbols.InfoView, error) {
+				deps, err := s.DataForSID(in.ID)
+				if err != nil {
+					return symbols.InfoView{}, err
+				}
+				return symbols.ReadInfo(ctx, deps, in.ID)
+			}),
+		devapi.Bind(s, read("get_symbol_gaps", "/symbol_gaps", "List missing-data intervals of one symbol and timeframe. Use it to decide what to download; page with next_cursor", &op.Paging{Max: 1000, Default: 20}),
+			func(ctx context.Context, in symbolGapsIn) (symbolGapsOut, error) {
+				deps, err := s.DataForSID(in.ID)
+				if err != nil {
+					return symbolGapsOut{}, err
+				}
+				page, total, readErr := symbols.GapsPage(ctx, deps, symbols.GapQuery{Sid: in.ID, TimeFrame: in.TimeFrame,
+					StartMS: in.StartMS, EndMS: in.EndMS, Limit: in.Limit}, in.Cursor)
+				return symbolGapsOut{Page: page, Total: total}, readErr
+			}),
+		devapi.Bind(s, read("list_symbols", "/symbols", "List symbols in SID order; page with the returned next_cursor", &op.Paging{Max: 5000, Default: 20}), s.listSymbols),
+		devapi.Bind(s, read("get_symbol_data", "/symbol_data", "Read stored OHLCV rows of one symbol as [time_ms, open, high, low, close, volume]", &op.Paging{Max: 5000, Default: 100}),
+			func(ctx context.Context, in symbolDataIn) (symbolDataOut, error) {
+				deps, err := s.DataForSID(in.ID)
+				if err != nil {
+					return symbolDataOut{}, err
+				}
+				rows, readErr := symbols.ReadBars(ctx, deps, symbols.BarQuery{Sid: in.ID, TimeFrame: in.TimeFrame, StartMS: in.StartMS, EndMS: in.EndMS, Limit: in.Limit})
+				return symbolDataOut{Data: rows}, readErr
+			}),
 	}
+}
+
+// listSymbols pages the instruments of the selected market, or of every market of the runtime.
+func (s *Handlers) listSymbols(_ context.Context, in symbolListIn) (symbolListOut, error) {
+	in.Market = strings.TrimSpace(in.Market)
+	if s.Symbols() == nil {
+		return symbolListOut{}, fmt.Errorf("dev server symbol state is required")
+	}
+	selected := s.Markets().List()
+	if in.Market != "" {
+		market, err := s.Market(in.Market, "list symbols")
+		if err != nil {
+			return symbolListOut{}, err
+		}
+		selected = []*exgmarket.MarketCtx{market}
+	}
+	page, err := symbols.SearchPage(s.Data, selected, in.Symbol, in.Settle, in.Cursor, in.Limit)
+	return symbolListOut{Page: page, Market: in.Market, Markets: s.MarketRefs()}, err
 }

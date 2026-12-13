@@ -207,7 +207,8 @@ func TestWP12ChartAPIAuthentication(t *testing.T) {
 						req.Header.Set("X-Authorization", "Bearer "+token)
 					}
 					want := route.want
-					if !public && token != valid {
+					// the upload writes into the data directory, so it needs a login even when the chart reads are open
+					if (!public || route.path == "/api/kline/csv/upload") && token != valid {
 						want = http.StatusUnauthorized
 					}
 					if got := wp12Request(t, app, req).StatusCode; got != want {

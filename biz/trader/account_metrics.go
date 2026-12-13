@@ -1,8 +1,6 @@
 package trader
 
 import (
-	"sync"
-
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
@@ -96,12 +94,6 @@ func newAccount(d *biz.RuntimeDeps, name string, mgr accountpkg.IOrderMgr, walle
 	return accountpkg.NewAccountOf(name, mgr, wallet, val, open, fallback)
 }
 
-// openSnapshotPool recycles the per-bar open-order snapshot buffers of observeAccountsEquity.
-var openSnapshotPool = sync.Pool{New: func() any {
-	buf := make([]*ormo.InOutOrder, 0, 64)
-	return &buf
-}}
-
 func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrders accountOrders) {
 	if t == nil || t.runtime == nil {
 		return
@@ -131,7 +123,13 @@ func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrd
 			open = accOrders[i]
 		} else {
 			run.openLock.Lock()
-			snapBuf = openSnapshotPool.Get().(*[]*ormo.InOutOrder)
+			if run.snap != nil {
+				snapBuf = run.snap.buf.Swap(nil)
+			}
+			if snapBuf == nil {
+				buf := make([]*ormo.InOutOrder, 0, 64)
+				snapBuf = &buf
+			}
 			open = accountpkg.AppendOpenOrders((*snapBuf)[:0], run.openOds)
 			run.openLock.Unlock()
 		}
@@ -142,7 +140,9 @@ func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrd
 			// AccountMetrics does not retain the slice.
 			clear(open)
 			*snapBuf = open[:0]
-			openSnapshotPool.Put(snapBuf)
+			if run.snap != nil {
+				run.snap.buf.Store(snapBuf)
+			}
 		}
 		if m.Valid && m.Equity > 0 && state != nil {
 			state.ObserveAccountEquity(run.name, m.Equity)

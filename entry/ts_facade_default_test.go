@@ -8,7 +8,7 @@ import (
 	acct "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/biz/orders"
 
-	"github.com/banbox/banbot/live"
+	runtimepkg "github.com/banbox/banbot/runtime"
 )
 
 // The embedded production time-series account always builds the Hub order
@@ -17,7 +17,7 @@ func TestTimeSeriesExecutionAccountAlwaysBuildsHubOrderMgr(t *testing.T) {
 	session, snapshot, c, binding, _ := timeSeriesAccountStartupFixture(t)
 	var manager acct.IOrderMgr
 	stop := context.Canceled
-	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(_ context.Context, trader *live.LiveShell) error {
+	err := session.runTimeSeriesExecutionAccount(context.Background(), snapshot, c, binding, func(_ context.Context, trader *runtimepkg.LiveShell) error {
 		manager = trader.RuntimeDependencies().Trading.OrderManager(c.AccountID)
 		return stop
 	})

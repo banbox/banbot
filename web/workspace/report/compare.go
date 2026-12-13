@@ -333,3 +333,31 @@ func (s *Service) dataSource(cfg *config.Config, namespace any) map[string]any {
 	}
 	return s.DataSource(cfg, namespace)
 }
+
+// DeltaComparison is a comparison with each metric's delta against the first task.
+type DeltaComparison struct {
+	*Comparison
+	MetricDeltas []map[string]*float64 `json:"metric_deltas"`
+}
+
+// WithDeltas adds the metric deltas against the first task; a metric missing on either side has a nil delta.
+func (c *Comparison) WithDeltas() DeltaComparison {
+	deltas := make([]map[string]*float64, len(c.Tasks))
+	baseline := c.Tasks[0].Metrics
+	for i, row := range c.Tasks {
+		deltas[i] = make(map[string]*float64, len(row.Metrics))
+		for name, value := range row.Metrics {
+			deltas[i][name] = nil
+			if first := baseline[name]; first != nil && value != nil {
+				delta := *value - *first
+				deltas[i][name] = &delta
+			}
+		}
+	}
+	return DeltaComparison{c, deltas}
+}
+
+// CompareIn names the backtests to compare, in comparison order.
+type CompareIn struct {
+	TaskIDs []int64 `json:"task_ids" validate:"required,min=2,max=8,unique,dive,gt=0" jsonschema:"Two to eight distinct backtest IDs, in comparison order"`
+}

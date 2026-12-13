@@ -11,7 +11,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
-	"github.com/banbox/banbot/live"
+	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -28,7 +28,7 @@ type liveOptions struct {
 // runTrade is the engine-agnostic live run: plan the engines of the RunSpec, open the session, bind every
 // account with its engine and run one robot per account until the first ends. Embedded account owners and Hub
 // robots share this driver; the engine decides what a binding and a robot are.
-func runTrade(ctx context.Context, opts RunOptions, spec *config.Spec, startup live.ShellStartupFunc, options liveOptions) error {
+func runTrade(ctx context.Context, opts RunOptions, spec *config.Spec, startup runtimepkg.ShellStartupFunc, options liveOptions) error {
 	engine, err := engineForSpec(spec)
 	if err != nil {
 		return err
@@ -155,7 +155,7 @@ func (e *LiveEnv) start(ctx context.Context, cancel context.CancelFunc, engine L
 }
 
 // runExplicitTradeSpecContext plans the live run of a RunSpec and runs it.
-func runExplicitTradeSpecContext(ctx context.Context, opts RunOptions, spec *config.Spec, startup live.ShellStartupFunc) *errs.Error {
+func runExplicitTradeSpecContext(ctx context.Context, opts RunOptions, spec *config.Spec, startup runtimepkg.ShellStartupFunc) *errs.Error {
 	if _, planErr := NewRunPlan(spec, CommandTrade); planErr != nil {
 		// Only an unset env reaches the generic refusal (normalized configs default to dry_run). Keep the
 		// history check first so a cold-history declaration is still reported before the refusal.
@@ -174,7 +174,7 @@ func runExplicitTradeSpecContext(ctx context.Context, opts RunOptions, spec *con
 
 // runLiveEngine runs the live driver with an explicit engine: embedders and tests that bring their own strategies
 // (options.Configs) instead of the RunSpec's policies.
-func runLiveEngine(ctx context.Context, opts RunOptions, spec *config.Spec, engine Engine, startup live.ShellStartupFunc, options liveOptions) error {
+func runLiveEngine(ctx context.Context, opts RunOptions, spec *config.Spec, engine Engine, startup runtimepkg.ShellStartupFunc, options liveOptions) error {
 	plan, err := engine.Plan(spec, CommandTrade)
 	if err != nil {
 		return err

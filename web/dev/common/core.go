@@ -12,11 +12,12 @@ import (
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
+	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/devws"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/report"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 	"github.com/banbox/banbot/web/workspace/task/sched"
-	"github.com/banbox/banbot/web/wshub"
 )
 
 // Core is the shared state of one developer-web server.
@@ -37,7 +38,7 @@ type Core struct {
 		sqlite  *sqlitex.Registry
 	}
 
-	McpWrites McpIdem
+	McpWrites devapi.McpIdem
 
 	// LoadTaskView renders the MCP status view of a task; the backtest domain installs it.
 	LoadTaskView func(ctx context.Context, task *ormu.Task) (any, error)
@@ -53,11 +54,8 @@ type Core struct {
 	Tools        DataToolsManager
 	DraftSecrets wresearch.DraftSecrets
 
-	WsMu    sync.RWMutex
-	Stopped atomic.Bool
-	status  ServerStatus
-	WsHub   *wshub.Hub[string]
-	BuildMu sync.Mutex
+	Stopped    atomic.Bool
+	devws.Feed // status, hub and WebSocket publishing
 }
 
 // NewCore builds the shared state around the data runtime. The scheduler is attached by the backtest domain.
@@ -67,8 +65,10 @@ func NewCore(deps *data.RuntimeDeps, configPaths []string, setupOnly bool, setup
 		parent = deps.Core.Context()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	return &Core{Data: deps, ConfigPaths: append([]string(nil), configPaths...), SetupOnly: setupOnly, SetupArgs: setupArgs,
-		BtExecutor: executor, Ctx: ctx, Cancel: cancel, WsHub: wshub.New[string](wshub.Options{})}
+	s := &Core{Data: deps, ConfigPaths: append([]string(nil), configPaths...), SetupOnly: setupOnly, SetupArgs: setupArgs,
+		BtExecutor: executor, Ctx: ctx, Cancel: cancel}
+	s.Feed.Init(s.Logger)
+	return s
 }
 
 // Admit registers one unit of background work in the wait group unless the server is stopping; done releases it.

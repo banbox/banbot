@@ -28,8 +28,8 @@ const modPath = "github.com/banbox/banbot"
 var layerOf = map[string]int{
 	"": 7, "cmd": 7, "cli": 7, "entry": 7, "web": 7, "research": 7, "packaging": 7, "scripts": 7,
 	"runtime": 6,
-	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools/dataio": 5, "goods": 5, "live": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
-	"script": 5, "script/stratjs": 5, "strat": 5, "strat/engine": 5, "strat/kit": 5, "strat/perf": 5,
+	"audit":   5, "biz": 5, "preflight": 5, "control": 5, "tools/dataio": 5, "goods": 5, "opt": 5, "rpc": 5, "runtimeplan": 5,
+	"script": 5, "script/signal": 5, "script/stratjs": 5, "strat": 5, "strat/engine": 5, "strat/kit": 5, "strat/perf": 5,
 	"factor": 4,
 	"quant":  1,
 	"lab":    8,
