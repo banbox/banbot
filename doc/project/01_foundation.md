@@ -97,7 +97,7 @@
 | `audit/README.md` | 审计命令的使用说明与边界（只读，不 apply） |
 | `cmd/orderinspect/main.go` | 一次性排查工具（读取 gob 订单，打印固定下标的订单） |
 | `internal/lifecycle/` | 机器人生命周期事件日志（`journal.go`，各平台文件锁 `lock_*.go`），见 [05](05_biz_orders_live.md)「实盘停机记录」 |
-| `_testcom/all.go` | 测试共享的 K 线样本数据（包名 `testcom`），无生产引用 |
+| `internal/testenv/klinefx/all.go` | 测试共享的 K 线样本数据（包名 `klinefx`，带键字面量，L8 测试专用，无生产引用） |
 | `internal/testutil/integration.go` | `RequireIntegration(t)` 集成测试跳过门槛 |
 | `internal/archtest/` | `layers_test.go`（包分层规则与违规登记）、`globals_test.go` + `globals_allowlist.txt`（包级可变状态白名单）、`complexity_test.go` + `complexity_allowlist.txt`（函数圈复杂度上限 40 与存量清单）、`env_copy_test.go`（禁止经值拷贝改写共享 Env）、`spec_readonly_test.go`（`Spec.View()` 只读）、`xc7_test.go` + `xc7_*_allowlist.txt`（横切约定）、`clone_test.go` + `clone_allowlist.txt`（克隆族指纹与存量清单）、`orm_pkgs_test.go`（orm 子包方向）、`web_size_test.go`（web 子包规模） |
 | `internal/registry/registry.go` | 泛型注册表 `Registry[K,V]` |

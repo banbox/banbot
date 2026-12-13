@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	testcom "github.com/banbox/banbot/_testcom"
+	"github.com/banbox/banbot/internal/testenv/klinefx"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/stats"
 	ta "github.com/banbox/banta"
@@ -30,7 +30,7 @@ func TestStratJob_DrawDownExit(t *testing.T) {
 		TPMaxs: make(map[int64]float64),
 	}
 	var od *ormo.InOutOrder
-	testcom.RunFakeEnv(env, func(i int, bar ta.Kline) {
+	klinefx.RunFakeEnv(env, func(i int, bar ta.Kline) {
 		if i == 2 {
 			od = &ormo.InOutOrder{
 				IOrder: &ormo.IOrder{
