@@ -1,0 +1,414 @@
+package opt
+
+import (
+	_ "embed"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/banbox/banbot/opt/metrics"
+	"github.com/banbox/banbot/opt/report"
+	"github.com/banbox/banbot/stats"
+
+	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/calendar"
+	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	utils2 "github.com/banbox/banexg/utils"
+	"go.uber.org/zap"
+)
+
+type BTResult struct {
+	MaxOpenOrders         int                    `json:"maxOpenOrders"`
+	MinReal               float64                `json:"minReal"`
+	MaxReal               float64                `json:"maxReal"`         // Maximum Assets 最大资产
+	MaxDrawDownPct        float64                `json:"maxDrawDownPct"`  // Maximum drawdown percentage 最大回撤百分比
+	ShowDrawDownPct       float64                `json:"showDrawDownPct"` // Displays the maximum drawdown percentage 显示最大回撤百分比
+	MaxDrawDownVal        float64                `json:"maxDrawDownVal"`  // Maximum drawdown percentage 最大回撤金额
+	ShowDrawDownVal       float64                `json:"showDrawDownVal"` // Displays the maximum drawdown percentage 显示最大回撤金额
+	MaxFundOccup          float64                `json:"maxFundOccup"`
+	MaxOccupForPair       float64                `json:"maxOccupForPair"`
+	BarNum                int                    `json:"barNum"`
+	TimeNum               int                    `json:"timeNum"`
+	OrderNum              int                    `json:"orderNum"`
+	DelistExits           int                    `json:"delistExits"`        // orders force-closed at the last bar because the symbol's data ended early (exit tag delist)
+	GapExits              int                    `json:"gapExits"`           // 051: orders force-closed because of a kline hole (exit tag data_gap)
+	GapExitPnlShare       float64                `json:"gapExitPnlShare"`    // 071: sum|profit| of data_gap exits / sum|profit| of all orders
+	DelistExitPnlShare    float64                `json:"delistExitPnlShare"` // 071: same for delist exits
+	lastTime              int64                  // 上次bar的时间戳
+	lastPlotMS            int64                  // 上次资金曲线采样时间
+	histOdOff             int                    // 计算已完成订单利润的偏移
+	donePftLegal          float64                // 已完成订单利润
+	Plots                 *PlotData              `json:"plots"`
+	EntLabels             []string               `json:"entLabels"`
+	EntDatasets           []*report.ChartDs      `json:"entDatasets"`
+	CreateMS              int64                  `json:"createMS"`
+	StartMS               int64                  `json:"startMS"`
+	EndMS                 int64                  `json:"endMS"`
+	PlotEvery             int                    `json:"plotEvery"`
+	TotalInvest           float64                `json:"totalInvest"`
+	OutDir                string                 `json:"outDir"`
+	PairGrps              []*report.RowItem      `json:"pairGrps"`
+	DateGrps              []*report.RowItem      `json:"dateGrps"`
+	EnterGrps             []*report.RowItem      `json:"enterGrps"`
+	ExitGrps              []*report.RowItem      `json:"exitGrps"`
+	ProfitGrps            []*report.RowItem      `json:"profitGrps"`
+	DrawDowns             []*core.TimeValueRange `json:"drawDowns"`
+	TmpDrawDown           *core.TimeValueRange   `json:"-"`
+	TotProfit             float64                `json:"totProfit"`
+	TotCost               float64                `json:"totCost"`
+	TotFee                float64                `json:"totFee"`
+	TotProfitPct          float64                `json:"totProfitPct"`
+	TfHits                map[string]int         `json:"tfHits"`
+	WinRatePct            float64                `json:"winRatePct"`
+	FinBalance            float64                `json:"finBalance"`
+	FinWithdraw           float64                `json:"finWithdraw"`
+	SharpeRatio           float64                `json:"sharpeRatio"`
+	SortinoRatio          float64                `json:"sortinoRatio"`
+	UlcerIndex            *float64               `json:"ulcerIndex"`
+	UlcerPerformanceIndex *float64               `json:"ulcerPerformanceIndex"`
+	UlcerSource           string                 `json:"ulcerSource,omitempty"`
+	// AnnualDays is the annualisation factor (daily observations per year) of Sharpe / Sortino, AnnualFactor of the
+	// calendars of the traded instruments: 365 for 24x7 markets, the trading days per year otherwise.
+	AnnualDays float64 `json:"annualDays"`
+	// FXUnavailable lists the settlement currencies without an FX rate to the base currency; the money totals
+	// (TotProfit, TotFee, TotCost) exclude their orders, so a non-empty list marks the report as incomplete.
+	FXUnavailable []string `json:"fxUnavailable,omitempty"`
+	// RejectCounts counts the orders the ledger refused, by typed reason code (below_lot, no_short, ...).
+	RejectCounts map[string]int       `json:"rejectCounts,omitempty"`
+	obsCals      []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
+	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
+	metrics.DailyUlcer
+	stateMu   sync.Mutex // serialises the feed goroutine (logState/applyLiquidation) with Collect (status-dump timer)
+	CalcDiff  float64    `json:"calcDiff"`
+	Stability float64    `json:"stability"`
+	HitSlTp   int        `json:"hitSlTp"`
+	// Liquidation contract (BtFeatureLevel 10): present only when the account was liquidated (wallet BOMB with
+	// charge_on_bomb off). Equity is 0 from LiquidatedAtMS to the end of the run window.
+	Liquidated       bool   `json:"liquidated,omitempty"`
+	LiquidatedAtMS   int64  `json:"liquidated_at_ms,omitempty"`
+	LiquidatedSymbol string `json:"liquidated_symbol,omitempty"`
+	LiquidatedReason string `json:"liquidated_reason,omitempty"`
+	// LiquidatedCause (BtFeatureLevel 12): core.LiquidationMargin (the wallet margin check) or
+	// core.LiquidationEquityDepleted (account value <= 0 without a margin call). Level 10 / 11 detail.json has no cause
+	// (it can only be a margin liquidation).
+	LiquidatedCause string `json:"liquidated_cause,omitempty"`
+	// FundShortage records failed margin top-ups and rejected / reduced entries; absent when there were none.
+	FundShortage *biz.FundShortage `json:"fundShortage,omitempty"`
+	runtimeDeps  *biz.RuntimeDeps
+	reportDeps   *ReportDeps
+}
+
+func NewBTResult() *BTResult {
+	res := &BTResult{
+		Plots:     &PlotData{},
+		PlotEvery: 1,
+		CreateMS:  btime.UTCStamp(),
+	}
+	return res
+}
+
+func (r *BTResult) reportRuntimeDeps() *ReportDeps {
+	if r == nil {
+		return nil
+	}
+	if r.reportDeps != nil {
+		return r.reportDeps
+	}
+	if deps := reportDepsFromRuntime(r.runtimeDeps); deps != nil {
+		return deps
+	}
+	return &ReportDeps{}
+}
+
+func (r *BTResult) logger() *zap.Logger {
+	if r == nil {
+		return log.L()
+	}
+	return r.reportRuntimeDeps().logger()
+}
+
+func (r *BTResult) dateStr(timestamp int64, format string) string {
+	return r.reportRuntimeDeps().dateStr(timestamp, format)
+}
+
+func (r *BTResult) runtimeConfig() *config.Config {
+	return r.reportRuntimeDeps().configView()
+}
+
+func (r *BTResult) runtimeCore() *core.State {
+	return r.reportRuntimeDeps().Core
+}
+
+func (r *BTResult) dataDir() string {
+	if deps := r.reportRuntimeDeps(); deps.Config != nil {
+		return deps.Config.DataDir
+	}
+	return ""
+}
+
+func (r *BTResult) strategyDir() string {
+	if deps := r.reportRuntimeDeps(); deps.Config != nil {
+		return deps.Config.StrategyDir
+	}
+	return ""
+}
+
+func (r *BTResult) strategyState() *strat.State {
+	return r.reportRuntimeDeps().Strategies
+}
+
+func (r *BTResult) historyOrders() []*ormo.InOutOrder {
+	deps := r.reportRuntimeDeps()
+	if deps.Orders != nil {
+		return deps.Orders.HistoricalOrders()
+	}
+	return nil
+}
+
+func (r *BTResult) reportAccount() string {
+	return r.reportRuntimeDeps().account()
+}
+
+func (r *BTResult) reportWallet() *biz.VenueBalances {
+	return r.reportRuntimeDeps().wallet()
+}
+
+func (r *BTResult) strategyJobs(account string) map[strat.EnvKey]map[string]*strat.StratJob {
+	deps := r.reportRuntimeDeps()
+	if deps.Strategies == nil {
+		return nil
+	}
+	return deps.Strategies.JobMapsView(account)
+}
+
+func (r *BTResult) orderMatchTfs() map[string]bool {
+	deps := r.reportRuntimeDeps()
+	if deps.Core != nil {
+		return deps.Core.OrderMatchTfsSnapshot()
+	}
+	return nil
+}
+
+// rejectCounts counts the typed rejections by reason code: the strategy state's counters (pre-checks and ledger),
+// else the account's order manager when it keeps counters (they include orders that never became history), else the Info[Reject] of the history orders.
+func (r *BTResult) rejectCounts(orders []*ormo.InOutOrder) map[string]int {
+	res := make(map[string]int)
+	deps := r.reportRuntimeDeps()
+	// the strategy state counts every refusal the strategy was told about: OpenOrder pre-checks, the ledger's
+	// rejections and the hub's drops
+	for code, num := range deps.Strategies.RejectCounts() {
+		res[code] += num
+	}
+	if len(res) == 0 && deps.Trading != nil {
+		if mgr, ok := deps.Trading.OrderManager(deps.account()).(interface{ RejectCounts() map[string]int }); ok {
+			for key, num := range mgr.RejectCounts() { // "symbol code"
+				res[key[strings.LastIndexByte(key, ' ')+1:]] += num
+			}
+		}
+	}
+	if len(res) == 0 {
+		for _, od := range orders {
+			if code := od.Reject(); code != "" {
+				res[code]++
+			}
+		}
+	}
+	if len(res) == 0 {
+		return nil
+	}
+	return res
+}
+
+// Collect fills the report metrics from the current state. It may run on the status-dump timer goroutine while the
+// backtest still feeds bars, so it holds stateMu like logState.
+func (r *BTResult) Collect() *errs.Error {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	return r.collect()
+}
+
+func (r *BTResult) collect() *errs.Error {
+	orders := r.historyOrders()
+	r.OrderNum = len(orders)
+	if wallet := r.reportWallet(); wallet != nil {
+		r.FundShortage = wallet.FundShortage()
+	}
+	sumProfit := float64(0)
+	sumFee := float64(0)
+	sumCost := float64(0)
+	winCount := float64(0)
+	tfHits := make(map[string]int)
+	hitSlTp := 0
+	gapExits, delistExits := 0, 0
+	absAll, absGap, absDelist := 0.0, 0.0, 0.0
+	rdeps := r.reportRuntimeDeps()
+	conv := rdeps.baseConv(orders)
+	var fxMissing []string
+	for _, od := range orders {
+		// money totals are base currency amounts; an order without an FX rate is flagged, not counted as 0
+		rate, rateOK := orderBaseRate(conv, od)
+		if !rateOK {
+			fxMissing = addMissing(fxMissing, od.Currency())
+			rate = 0
+		}
+		pft := od.Profit * rate
+		absAll += math.Abs(pft)
+		if od.ExitTag == "delist" { // biz.ExitTagDelist
+			delistExits++
+			absDelist += math.Abs(pft)
+		}
+		sumProfit += pft
+		if od.ExitTag == "data_gap" { // biz.ExitTagDataGap
+			gapExits++
+			absGap += math.Abs(pft)
+		}
+		sumFee += od.Enter.FeeQuote * rate
+		if od.Exit != nil {
+			sumFee += od.Exit.FeeQuote * rate
+		}
+		sumCost += od.EnterCost() / od.Leverage * rate
+		if od.Profit > 0 {
+			winCount += 1
+		}
+		oldNum, _ := tfHits[od.Timeframe]
+		tfHits[od.Timeframe] = oldNum + 1
+		if od.GetInfoString(ormo.OdInfoSLTP) == "yes" {
+			hitSlTp += 1
+		}
+	}
+	for tf := range r.orderMatchTfs() {
+		if _, ok := tfHits[tf]; !ok {
+			tfHits[tf] = 0
+		}
+	}
+	r.HitSlTp = hitSlTp
+	r.GapExits = gapExits
+	r.DelistExits = delistExits
+	if absAll > 0 {
+		r.GapExitPnlShare = absGap / absAll
+		r.DelistExitPnlShare = absDelist / absAll
+	}
+	r.TfHits = tfHits
+	r.FXUnavailable = fxMissing
+	r.obsCals = rdeps.orderCalendars(orders)
+	r.AnnualDays = metrics.AnnualFactor(r.EndMS, r.obsCals...)
+	r.RejectCounts = r.rejectCounts(orders)
+	r.TotProfit = sumProfit
+	r.TotCost = stats.NanInfTo(sumCost, 0)
+	r.TotFee = sumFee
+	r.TotProfitPct = r.TotProfit * 100 / r.TotalInvest
+	if r.Liquidated {
+		// equity is 0 after the liquidation: the whole investment is lost
+		r.TotProfit = -r.TotalInvest
+		r.TotProfitPct = -100
+	}
+	if r.MinReal > r.MaxReal {
+		r.MinReal = r.MaxReal
+	}
+	r.DrawDowns = metrics.TopDrawdowns(r.DrawDowns, 10)
+	// Calculate the maximum drawdown on the chart
+	// 计算图表上的最大回撤
+	ddRate, ddVal := stats.CalcDrawDown(r.Plots.Real, 0)
+	r.ShowDrawDownPct = ddRate * 100
+	r.ShowDrawDownVal = ddVal
+	if len(orders) > 0 {
+		r.WinRatePct = winCount * 100 / float64(len(orders))
+		if err := r.groupByPairs(orders); err != nil {
+			return err
+		}
+		r.groupByDates(orders)
+		r.groupByProfits(orders)
+		if err := r.groupByEnters(orders); err != nil {
+			return err
+		}
+		if err := r.groupByExits(orders); err != nil {
+			return err
+		}
+		labels, dsList := calcGroupEndProfitsWithDeps(orders, func(o *ormo.InOutOrder) string {
+			return fmt.Sprintf("%v:%v", o.Strategy, o.EnterTag)
+		}, ShowNum, r.reportRuntimeDeps())
+		r.EntLabels = labels
+		r.EntDatasets = dsList
+	}
+	wallets := r.reportWallet()
+	if wallets != nil {
+		r.FinWithdraw = wallets.GetWithdrawLegal(nil)
+		r.FinBalance = wallets.AvaLegal(nil) + r.FinWithdraw
+		if r.Liquidated {
+			r.FinBalance = 0
+		}
+	}
+	rangeSecs := (r.EndMS - r.StartMS) / 1000
+	sharpe, sortino, err := metrics.CalcMeasuresByReal(r.Plots.Real, rangeSecs, "1d", metrics.FactorPeriods(r.AnnualDays), 0)
+	if err != nil {
+		return err
+	} else {
+		r.SharpeRatio, r.SortinoRatio = sharpe, sortino
+	}
+	r.collectUlcer()
+	r.CalcDiff = math.Abs((r.FinBalance-r.TotProfit)/r.TotalInvest - 1)
+	r.Stability = stats.CalcAssetStabilityScore(r.Plots.Real, 0)
+	return nil
+}
+
+func (r *BTResult) Score() float64 {
+	return metrics.CalcBtScore(r.TotProfitPct, r.ShowDrawDownPct)
+}
+
+/*
+DelBigObjects 删除大对象引用，避免内存泄露
+*/
+func (r *BTResult) DelBigObjects() {
+	grpList := [][]*report.RowItem{r.PairGrps, r.DateGrps, r.EnterGrps, r.ExitGrps, r.ProfitGrps}
+	for _, gp := range grpList {
+		for _, p := range gp {
+			p.Orders = nil
+			p.Durations = nil
+		}
+	}
+}
+
+func ParseBtResult(path string) (*BTResult, *errs.Error) {
+	data, err_ := os.ReadFile(path)
+	if err_ != nil {
+		return nil, errs.New(errs.CodeIOReadFail, err_)
+	}
+	var res = BTResult{}
+	err_ = utils2.Unmarshal(data, &res, utils2.JsonNumDefault)
+	if err_ != nil {
+		return nil, errs.New(errs.CodeUnmarshalFail, err_)
+	}
+	return &res, nil
+}
+
+/*
+DumpEnterTagCumProfits
+
+export line chart of cumulative profit based on entry tag statistics
+
+按入场信号统计累计利润导出折线图
+*/
+
+/*
+CalcGroupEndProfits
+
+calculate cumulative profit curve data for orders (directly using profit accumulation when closing positions)
+
+生成订单累计利润曲线数据（直接使用平仓时利润累加）
+*/
+
+/*
+CalcGroupCumProfits
+
+calculate cumulative profit curve data for orders (obtain K-line and calculate real-time cumulative profit for open positions)
+
+生成订单累计利润曲线数据（获取K线，计算实时持仓累计利润）
+*/
