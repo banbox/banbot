@@ -11,13 +11,13 @@
 | BIZ-3 | 已完成 | W4-EXEC / refactor/w4-exec；W7-WEBPKG、W8-BOUNDARY 续 | `biz.Account` + 可选钩子；web/live 改用 `DashboardLedger` 等抽象 |
 | BIZ-4 | 已完成 | W1-BIZ / refactor/w1-biz | 账户预解析 `accountRunSet`，每 bar 零 map 查找 |
 | BIZ-5 | 已完成 | W7-BIZPKG / refactor/w7-bizpkg | 拆为 `biz/{dashboard,account,rolls,orders,trader}` 与 `control`，tools 进 `tools/dataio`，gRPC 特征服务进 `data/feaserver`；`bizDirection` 守护 |
-| BIZ-6 | 部分完成 | W1-BIZ、W2-NOTIFY、W3-ENV | 注册表与 killGuard 等已改为实例/Runtime 字段；`biz/orders`、`biz/trader`、`control` 仍各有少量进程级互斥/池（见 `globals_allowlist.txt`） |
+| BIZ-6 | 已完成 | W1-BIZ、W2-NOTIFY、W3-ENV、W10-BIZFIN | 注册表与 killGuard 等已改为实例/Runtime 字段；W10-BIZFIN 清掉 `biz/orders`、`biz/trader`、`control` 最后 5 个进程级互斥/池/表（`globals_allowlist.txt` 中这三个包不再有条目） |
 | BIZ-7 | 已完成 | W3-ENV / refactor/w3-env | `rtenv.Env` + 各包窄 Deps，指针传递；`TestNoEnvMutationThroughValueCopies` 守护 |
 | BIZ-8 | 已完成 | W10-BARPOLICY / refactor/w10-barpolicy | `BarPolicy`（`biz/trader/bar_policy.go`）：BeforeBar/粗周期回退/换月对账/过期/日志/并行度由 `NewTrader` 一次选定的 `backtestPolicy`/`livePolicy`/`plainPolicy` 承担；`feedClosedSeries`→`feedAccounts`→`runAccount` 只有一条流水线，串/并行只差调度（`fanOut`，失败取最小 key），回测永远串行且排序 |
 | BIZ-9 | 已完成 | W4-EXEC + W8-BOUNDARY | `BanWallets`→`VenueBalances`；`account.MetricsOf` 为唯一的 AccountMetrics 映射；估值读取路径合并 |
 | BIZ-10 | 部分完成 | W5-TSORDER；W8-LONGFN 进行中 | 远程命令改为命令表；`projectSnapshot`/`poll` 等已拆；剩余高复杂度函数由 W8-LONGFN 处理 |
 | BIZ-11 | 已完成 | W1-BIZ | 死代码与 legacy 开关已删 |
-| BIZ-12 | 部分完成 | W7-BIZPKG | 账户体检移入 `preflight`，`CryptoTrader` 改名 `live/shell.go` 外壳；`live` 包本身保留（外壳 + cron + `scriptsignal`），未并入 runtime |
+| BIZ-12 | 已完成 | W7-BIZPKG、W10-BIZFIN | 账户体检在 `preflight`；`live` 包已删除：外壳 `LiveShell`、cron 任务注册表、脚本信号接入并入 `runtime`（`live_shell.go`/`live_crons.go`/`script_signal*.go`），信号内核提升为 `script/signal` |
 | BIZ-13 | 已完成 | W1-BIZ | 回测热路径分配与锁已清理 |
 
 范围：`biz/`（非测试约 28k 行，82 个文件）、`live/`（含 `live/scriptsignal`，约 5.4k 行）。
