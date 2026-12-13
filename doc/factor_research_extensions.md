@@ -1,6 +1,6 @@
 # 因子研究扩展与原生 Go 接口
 
-使用入口与支持范围见[统计套利指南](statarb_guide.md)；数值工具见[stat 内核](../factor/stat/README.md) 与 [lab 研究工具箱](../lab/README.md)。
+使用入口与支持范围见 [bandoc 统计套利指南](../bandoc/zh-CN/guide/statarb.md) 与[因子指南](../bandoc/zh-CN/guide/factor.md)；数值工具见[stat 内核](../factor/stat/README.md) 与 [lab 研究工具箱](../lab/README.md)。
 
 本页说明因子研究接口。普通配置继续使用现有 `engine: factor`、表达式和组合配置；模型、风险优化和试验接口作为 Go 扩展提供，不需要新增 ML/求解器依赖。所有价格、暴露和分组字段继续从 `DataSeries.Values` 读取。
 
@@ -47,20 +47,21 @@ MAD 使用参考中位数和 `1.4826 × median(abs(x-median))`。MAD 为零时 r
 
 ## fit/predict、滚动和模型恢复
 
-原生扩展契约为 `RegisterModel(versionedName, ModelFactory)`、`Trainer.Fit/Restore`、`Predictor.Predict/Snapshot`。工厂每次 fit 创建独立 trainer；推理接口只接特征，不能接未来标签。
+原生扩展契约为显式的 `research.Models` 注册表：`Models.Register(versionedName, ModelFactory)`、`Trainer.Fit/Restore`、`Predictor.Predict/Snapshot`。`research.DefaultModels()` 每次返回带内置模型（`linear-ridge-v1`、随机森林）的新实例，互不共享状态；`runner.Registry.Models` 持有运行引擎使用的那一份。工厂每次 fit 创建独立 trainer；推理接口只接特征，不能接未来标签。
 
 ```go
-artifact, predictor, err := research.FitModel(
+models := research.DefaultModels()
+artifact, predictor, err := models.Fit(
     "linear-ridge-v1", manifestID, []string{"momentum", "volatility"},
     json.RawMessage(`{"Ridge":0.01}`), samples, window, publishedAt,
 )
 if err != nil { return err }
 prediction, err := predictor.Predict([]float64{momentum, volatility})
-path, err := research.PublishModel(modelDirectory, artifact)
-_, restored, err := research.LoadModel(path, inferenceAsOf)
+path, err := models.Publish(modelDirectory, artifact)
+_, restored, err := models.Load(path, inferenceAsOf)
 ```
 
-内置基线是含截距 ridge/OLS；ridge 不惩罚截距。`VisibleTrainingRows` 检查特征在原始决策时已发布、标签成熟及 fit 截止可见，purge 会排除触及测试区间的标签，embargo 在测试之前保留隔离区。`RollingWindows` 构建有界滚动训练/测试窗口；调用者按窗口 FitModel，按模型可见时间切换推理。
+内置基线是含截距 ridge/OLS；ridge 不惩罚截距。`VisibleTrainingRows` 检查特征在原始决策时已发布、标签成熟及 fit 截止可见，purge 会排除触及测试区间的标签，embargo 在测试之前保留隔离区。`RollingWindows` 构建有界滚动训练/测试窗口；调用者按窗口 `Models.Fit`，按模型可见时间切换推理。
 
 模型产物保存特征顺序、训练窗口、样本截至、样本数、版本、参数、payload 和内容 hash。发布使用临时文件、Sync、Rename，重复发布验证已有内容；恢复校验 hash/PIT。没有自动线上训练服务、数据库模型中心或第三方 ML 后端，自定义模型可实现同一原生接口。
 

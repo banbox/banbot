@@ -368,9 +368,9 @@ run_policy:
 
 实盘沿用同一 Plan/ComboSpec，通过实盘回合屏障等待所需资产和源的数据就绪，构建冻结快照并生成目标组合。表达式或 Go definition 本身不负责连接交易所。
 
-实盘入口默认提供 `banexg` binding，消费 SDK 的统一执行和资金费能力；当前支持生产环境的线性永续、单向净持仓。自定义账户/数据集成仍可通过 `entry.RegisterFactorLiveBinding(name, factory)` 注册，签名和返回结构见 [engine_factor_live.go](../entry/engine_factor_live.go)。交易所适配继续由 banexg 提供统一接口，策略不编写交易所独有分支。
+`trade` 默认（`execution.live_provider` 省略、`banexg` 或 `hub`）经本机 Hub 执行，Hub 是共享账户的唯一发送者；Hub 不可用时报错，不回退本地发送。自定义进程内账户/数据集成通过 `entry.RegisterFactorLiveBinding(name, factory)` 注册并以 `--live-provider`/`execution.live_provider` 选择，签名和返回结构见 [engine_factor_live.go](../entry/engine_factor_live.go)；`entry.NewBanexgLiveBinding` 是内置 banexg 账户绑定，可用自定义名字注册以走进程内路径，同一机器人不能混用 Hub 与进程内 provider。交易所适配由 banexg 提供统一接口，策略不编写交易所独有分支。
 
-配置、资金分配、订单恢复和小额实盘验收见 [factor_live_trading.md](factor_live_trading.md)。`ValidateLiveConfig` 是纯配置检查，不能替代 transport、账户快照和恢复能力的运行验证；SDK 能力缺失或账户核对失败时禁止启动交易。
+配置、Hub 启动、资金分配和订单恢复见 [bandoc 因子指南](../bandoc/zh-CN/guide/factor.md#实盘) 与[共享账户与 Hub](../bandoc/zh-CN/guide/execution.md)；小额实盘验收见 [contribute.md](contribute.md)。`ValidateLiveConfig` 是纯配置检查，不能替代 transport、账户快照和恢复能力的运行验证；SDK 能力缺失或账户核对失败时禁止启动交易。
 
 完成这些集成后，在包含市场/账户、资金费率政策及独立报价配置的 `live_base.yml` 上叠加策略：
 
@@ -546,14 +546,7 @@ go test ./factor/... ./entry -run 'Expression|Arithmetic|Pointwise|Constant|Sess
 
 完整的编译、手算、CSE、错误边界测试见 [compile_test.go](../factor/expr/compile_test.go)；原生算子测试见 [pointwise_test.go](../factor/core/pointwise_test.go)；归档/实盘决策一致性见 [expressions_test.go](../factor/runner/expressions_test.go)；配置和命令示例见 [factor_expressions_test.go](../entry/factor_expressions_test.go)。
 
-如果本地同时有 `../banstrats`，其 `examples/crosssection` 保留了原 Go 策略，并在独立 `expressions.go` 中提供六个 `Expr` 后缀版本。可在 banstrats 根目录运行：
-
-```sh
-go test ./examples/crosssection/... -count=1
-go test ./examples/crosssection -run '^$' -bench '^BenchmarkFactorVersions$' -benchmem -benchtime=500ms -count=3 -cpu=1
-```
-
-对应的 `expressions_test.go` 逐 bar 对照原版，`performance_test.go` 对照同一份 100 资产 × 256 根日线的 Compile、Session、Batch。`BENCHMARK_expressions.md` 和 `benchmark_versions.txt` 保存实测口径及原始结果。表达式降低编写成本，但拆分原生节点可能增加运行成本，应分别测量编译和执行，不能仅凭公式等价宣称更快。
+表达式降低编写成本，但拆分原生节点可能增加运行成本，应分别测量编译和执行，不能仅凭公式等价宣称更快。
 
 研究筛选时保存公式、参数、数据版本、资产池、标签和费用口径。标准化/填补等学习步骤仅在训练段拟合，标签跨训练边界时剔除重叠样本，验证后使用独立测试段；大量尝试中最高的样本内 IC 不代表稳定交易收益。
 
