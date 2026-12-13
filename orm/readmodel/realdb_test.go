@@ -162,9 +162,12 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 	}
 	stock := seed.Sids["600519.SH"]
 	for name, q := range map[string]readmodel.InstrumentQuery{
-		"asset":   {Scopes: []string{seed.Scope}, Assets: []string{"stock"}, Keyword: "6005"},
-		"kind":    {Scopes: []string{seed.Scope}, Kinds: []string{orm.KindSpot}, Assets: []string{"stock"}, Keyword: "519"},
-		"keyword": {Scopes: []string{seed.Scope}, Keyword: "rAw"},
+		"asset":    {Scopes: []string{seed.Scope}, Assets: []string{"stock"}, Keyword: "6005"},
+		"kind":     {Scopes: []string{seed.Scope}, Kinds: []string{orm.KindSpot}, Assets: []string{"stock"}, Keyword: "519"},
+		"keyword":  {Scopes: []string{seed.Scope}, Keyword: "rAw"},
+		"name zh":  {Scopes: []string{seed.Scope}, Keyword: "茅台"},         // the user name
+		"name en":  {Scopes: []string{seed.Scope}, Keyword: "moutai alt"}, // a name of another venue still matches
+		"name old": {Scopes: []string{seed.Scope}, Keyword: "贵州"},         // so does a name the reader does not choose
 	} {
 		page, err := r.SearchInstruments(ctx, q)
 		if err != nil || page.Total == 0 || !slices.ContainsFunc(page.Items, func(i readmodel.Instrument) bool { return i.Sid == stock }) {
@@ -187,6 +190,23 @@ func checkInstruments(ctx context.Context, t *testing.T, r *readmodel.Reader, se
 	detail, err := r.GetInstrument(ctx, stock)
 	if err != nil || detail == nil || detail.Symbol != "600519.SH" || detail.CalendarID != seed.CalendarID || len(detail.Aliases) != 1 {
 		t.Fatalf("detail = %+v err=%v", detail, err)
+	}
+	wantNames := []readmodel.Name{{Lang: "en", Name: seed.Names["en"][0], Source: seed.Names["en"][1]},
+		{Lang: "zh", Name: seed.Names["zh"][0], Source: seed.Names["zh"][1]}}
+	if !slices.Equal(detail.Names, wantNames) {
+		t.Fatalf("detail names = %+v, want %+v", detail.Names, wantNames)
+	}
+	for _, it := range all.Items { // search items carry the same chosen names; instruments without names carry []
+		want := []readmodel.Name{}
+		if it.Sid == stock {
+			want = wantNames
+		}
+		if !slices.Equal(it.Names, want) || it.Names == nil {
+			t.Fatalf("%s names = %#v, want %v", it.Symbol, it.Names, want)
+		}
+	}
+	if none, err := r.SearchInstruments(ctx, readmodel.InstrumentQuery{Scopes: []string{seed.Scope}, Keyword: "no-such-name-xyz"}); err != nil || none.Total != 0 {
+		t.Fatalf("a keyword that matches nothing: %+v err=%v", none, err)
 	}
 	if missing, err := r.GetInstrument(ctx, 2_000_000_000); err != nil || missing != nil {
 		t.Fatalf("unknown sid = %+v err=%v", missing, err)

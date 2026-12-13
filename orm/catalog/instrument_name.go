@@ -111,7 +111,8 @@ func validInstrumentName(n *InstrumentName) error {
 }
 
 // ListInstrumentNames returns the stored names of the instruments sids (nil = every instrument) from source
-// ("" = every source), ordered by sid, language and source.
+// ("" = every source), ordered by sid, language and source. A database without the table (one that was never
+// opened by a version that creates it) has no names.
 func (q Store) ListInstrumentNames(ctx context.Context, sids []int32, source string) ([]InstrumentName, *errs.Error) {
 	var f storage.CurrentFilter
 	if len(sids) > 0 {
@@ -122,6 +123,9 @@ func (q Store) ListInstrumentNames(ctx context.Context, sids []int32, source str
 	}
 	rows, err := nameTable.Current(ctx, q.Queries, f, " ORDER BY sid, lang, source")
 	if err != nil {
+		if storage.KindOf(err) == orm.ErrSchema {
+			return nil, nil // a database that never ran the names schema step has no names
+		}
 		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	out := make([]InstrumentName, 0, len(rows))

@@ -89,6 +89,7 @@ func checkSpec(t *testing.T, tb Table, spec *storage.TableSpec) {
 
 func TestContractMatchesTableSpecs(t *testing.T) {
 	checkSpec(t, table(t, TableAlias), catalog.AliasSpec)
+	checkSpec(t, table(t, TableInstrumentName), catalog.NameSpec)
 	checkSpec(t, table(t, TableCalendarDay), calendarstore.CalendarDaySpec)
 	checkSpec(t, table(t, TableCalendarCov), calendarstore.CalendarCovSpec)
 	members, sync := refdata.MembershipSpecs()

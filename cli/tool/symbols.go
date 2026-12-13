@@ -35,7 +35,7 @@ func (o *SymbolsOptions) Bind(fs *pflag.FlagSet) {
 	fs.StringVar(&o.Market, "market", "", "configured market label (markets.<label> of the config)")
 	fs.StringSliceVar(&o.Assets, "asset", nil, "asset class: crypto, stock, etf, index, future, forex, cfd or bond; may be repeated")
 	fs.StringSliceVar(&o.Kinds, "kind", nil, "contract form: spot, perp, future or option; may be repeated")
-	fs.StringVar(&o.Keyword, "q", "", "case-insensitive keyword of the symbol, base, product or source id")
+	fs.StringVar(&o.Keyword, "q", "", "case-insensitive keyword of the symbol, base, product, source id or display name")
 	fs.StringVar(&o.Cursor, "cursor", "", "next of the previous page")
 	fs.IntVar(&o.Limit, "limit", readmodel.DefaultLimit, "maximum rows (1 to 500)")
 }

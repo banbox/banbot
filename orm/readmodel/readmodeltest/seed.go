@@ -22,11 +22,14 @@ type Seeded struct {
 	Scope      string
 	CalendarID string
 	Sids       map[string]int32 // symbol -> sid
+	// Names of the stock 600519.SH as the read model must choose them: lang -> {name, source}.
+	Names map[string][2]string
 }
 
 // Seed writes a run-unique scope through the write paths of the runtime and returns its identities. The stock
 // 600519.SH follows the calendar CalendarID, has the alias of one source and three coverage spans of bar_stock_1d and
-// bar_stock_1h.
+// bar_stock_1h. It also has display names: zh and en from the venue (source = Scope), en from a second venue
+// and a user zh name, so the zh name is the user's and the en name the instrument's own venue's.
 func Seed(ctx context.Context, t *testing.T, st *storage.Storage, dataDir string) *Seeded {
 	t.Helper()
 	run := ormtest.RealDBRunID()
@@ -64,6 +67,19 @@ func Seed(ctx context.Context, t *testing.T, st *storage.Storage, dataDir string
 	cq := catalog.On(wq).WithCatalog(cat)
 	if err := cq.SaveAliases(ctx, []*orm.SymbolAlias{{Sid: stock, Source: "src" + run, RawID: "RAW" + run, StartMs: 0}}); err != nil {
 		t.Fatalf("SaveAliases: %v", err)
+	}
+
+	user := "user"
+	seed.Names = map[string][2]string{"zh": {"茅台自定", user}, "en": {"Kweichow Moutai", seed.Scope}}
+	otherVenue := "other" + run
+	for source, items := range map[string][]catalog.InstrumentName{
+		seed.Scope:             {{Sid: stock, Lang: "zh", Name: "贵州茅台"}, {Sid: stock, Lang: "en", Name: "Kweichow Moutai"}},
+		otherVenue:             {{Sid: stock, Lang: "en", Name: "Moutai Alt"}},
+		catalog.NameSourceUser: {{Sid: stock, Lang: "zh", Name: "茅台自定"}},
+	} {
+		if _, err := catalog.On(wq).SaveInstrumentNames(ctx, source, items, 1000); err != nil {
+			t.Fatalf("SaveInstrumentNames(%s): %v", source, err)
+		}
 	}
 
 	sq := series.On(wq)

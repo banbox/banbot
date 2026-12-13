@@ -41,6 +41,17 @@ type Instrument struct {
 	Combined      bool    `json:"combined"`
 	// Ver is the effective time of the stored version, UTC microseconds.
 	Ver int64 `json:"ver"`
+	// Names are the display names, at most one per language, ordered by lang; [] when none is stored.
+	Names []Name `json:"names"`
+}
+
+// Name is the display name of an instrument in one language. Lang is a language tag ("zh", "en", "zh-HK", "ko").
+// Source is where the name comes from: the venue id whose market table reported it, or "user" for a name a user
+// supplied. A user name wins over a venue name of the same language, and a language never falls back to another.
+type Name struct {
+	Lang   string `json:"lang"`
+	Name   string `json:"name"`
+	Source string `json:"source"`
 }
 
 // InstrumentDetail is an Instrument with the extra facts only a single-instrument lookup returns.
@@ -70,6 +81,7 @@ func newInstrument(ins *orm.Instrument) Instrument {
 		Tick: ins.Tick, Lot: ins.Lot, MinQty: ins.MinQty, ListMs: ins.ListMs, DelistMs: ins.DelistMs,
 		Expiry: ins.Expiry, Strike: ins.Strike, OptType: ins.OptType, UnderlyingSid: ins.UnderlyingSid,
 		CalendarID: ins.CalendarID, TZ: ins.TZ, Status: ins.Status, Combined: ins.Combined, Ver: ins.Ver,
+		Names: []Name{},
 	}
 }
 
@@ -116,7 +128,7 @@ type InstrumentQuery struct {
 	Assets  []string
 	Kinds   []string
 	Market  *MarketFilter
-	Keyword string // case-insensitive substring of symbol, base, product or raw alias id
+	Keyword string // case-insensitive substring of symbol, base, product, raw alias id or a display name (any language or source)
 	Cursor  string // Next of the previous page
 	Limit   int    // 1..MaxLimit, 0 = DefaultLimit
 }
@@ -178,14 +190,18 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 	}
 	keyword := strings.ToLower(strings.TrimSpace(q.Keyword))
 	var raw map[int32][]string
+	var names map[int32][]catalog.InstrumentName
 	if keyword != "" {
 		if raw, err = r.rawIDs(ctx); err != nil {
+			return nil, err
+		}
+		if names, err = r.names(ctx, nil); err != nil {
 			return nil, err
 		}
 	}
 	page := &InstrumentPage{Items: []Instrument{}}
 	for _, ins := range rows {
-		if !matchInstrument(ins, q, keyword, listed, raw) {
+		if !matchInstrument(ins, q, keyword, listed, raw, names) {
 			continue
 		}
 		page.Total++
@@ -198,10 +214,65 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 			page.Next = cursorPrefix + strconv.Itoa(int(page.Items[limit-1].Sid))
 		}
 	}
+	if len(page.Items) > 0 {
+		if names == nil { // a keyword search read them all
+			sids := make([]int32, len(page.Items))
+			for i := range page.Items {
+				sids[i] = page.Items[i].Sid
+			}
+			if names, err = r.names(ctx, sids); err != nil {
+				return nil, err
+			}
+		}
+		for i := range page.Items {
+			page.Items[i].Names = chooseNames(names[page.Items[i].Sid], page.Items[i].Scope)
+		}
+	}
 	return page, nil
 }
 
-func matchInstrument(ins *orm.Instrument, q InstrumentQuery, keyword string, listed map[int32]bool, raw map[int32][]string) bool {
+// names reads the stored display names of sids (nil = all), grouped by sid.
+func (r *Reader) names(ctx context.Context, sids []int32) (map[int32][]catalog.InstrumentName, error) {
+	rows, err := catalog.On(r.q).ListInstrumentNames(ctx, sids, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int32][]catalog.InstrumentName)
+	for _, row := range rows {
+		out[row.Sid] = append(out[row.Sid], row)
+	}
+	return out, nil
+}
+
+// chooseNames picks one name per language: the user's, else the one the instrument's own scope (the venue that
+// lists it) reported, else the first source in alphabetical order. The result is ordered by language.
+func chooseNames(rows []catalog.InstrumentName, scope string) []Name {
+	best := make(map[string]catalog.InstrumentName)
+	rank := func(n catalog.InstrumentName) int {
+		switch n.Source {
+		case catalog.NameSourceUser:
+			return 0
+		case scope:
+			return 1
+		}
+		return 2
+	}
+	for _, n := range rows {
+		cur, ok := best[n.Lang]
+		if !ok || rank(n) < rank(cur) || rank(n) == rank(cur) && n.Source < cur.Source {
+			best[n.Lang] = n
+		}
+	}
+	out := make([]Name, 0, len(best))
+	for _, n := range best {
+		out = append(out, Name{Lang: n.Lang, Name: n.Name, Source: n.Source})
+	}
+	slices.SortFunc(out, func(a, b Name) int { return strings.Compare(a.Lang, b.Lang) })
+	return out
+}
+
+func matchInstrument(ins *orm.Instrument, q InstrumentQuery, keyword string, listed map[int32]bool, raw map[int32][]string,
+	names map[int32][]catalog.InstrumentName) bool {
 	if len(q.Scopes) > 0 && !slices.Contains(q.Scopes, ins.Scope) ||
 		len(q.Assets) > 0 && !slices.Contains(q.Assets, ins.Asset) ||
 		len(q.Kinds) > 0 && !slices.Contains(q.Kinds, ins.Kind) {
@@ -219,6 +290,11 @@ func matchInstrument(ins *orm.Instrument, q InstrumentQuery, keyword string, lis
 	}
 	for _, text := range append([]string{ins.Symbol, ins.Base, ins.Product}, raw[ins.ID]...) {
 		if strings.Contains(strings.ToLower(text), keyword) {
+			return true
+		}
+	}
+	for _, n := range names[ins.ID] {
+		if strings.Contains(strings.ToLower(n.Name), keyword) {
 			return true
 		}
 	}
@@ -267,6 +343,11 @@ func (r *Reader) GetInstrument(ctx context.Context, sid int32) (*InstrumentDetai
 		Instrument: newInstrument(ins), MarginRate: ins.MarginRate, MaxLeverage: ins.MaxLeverage,
 		Maker: ins.Maker, Taker: ins.Taker, Fractional: ins.Fractional, Aliases: []Alias{},
 	}
+	names, err := r.names(ctx, []int32{sid})
+	if err != nil {
+		return nil, err
+	}
+	detail.Names = chooseNames(names[sid], ins.Scope)
 	aliases, err := store.ListAliases(ctx, "")
 	if err != nil {
 		return nil, err

@@ -186,6 +186,39 @@
       "notes": "end_ms 0 = open ended."
     },
     {
+      "name": "instrument_name",
+      "description": "Display names of instruments by language and source.",
+      "timescale": "instrument_name",
+      "questdb": "instrument_name_q",
+      "columns": [
+        {
+          "name": "sid",
+          "type": "int",
+          "key": true
+        },
+        {
+          "name": "lang",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "source",
+          "type": "symbol",
+          "key": true
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "updated_ms",
+          "type": "long"
+        }
+      ],
+      "versioned": true,
+      "notes": "lang is a language tag (zh, en, zh-HK, ko); source is the venue id that reported the name or user. A user name wins over a venue name of the same language; a language never falls back to another. The table is absent in a database that never ran a version that creates it: read that as no names."
+    },
+    {
       "name": "sranges",
       "description": "Coverage map: the spans of (sid, table, timeframe) that were fetched, with or without data.",
       "timescale": "sranges",

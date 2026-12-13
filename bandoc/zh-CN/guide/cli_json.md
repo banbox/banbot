@@ -98,7 +98,7 @@
 
 | 命令 | `data` 字段 |
 | --- | --- |
-| `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver`，按 sid 排序；`total`（命中总数）、`next` |
+| `tool symbols` | `items[]`：`sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver names`，按 sid 排序；`names[]` 为 `{lang name source}`（每个语言一条，按 lang 排序，无名称为 `[]`），`--q` 也匹配名称；`total`（命中总数）、`next` |
 | `tool symbols --sid N` | `instrument`：上列字段加 `margin_rate max_leverage maker taker fractional` 与 `aliases[]`（`source raw_id start_ms end_ms`）；不存在为 `not_found` |
 | `tool markets` | `markets[]`（`label profile data_venue trade_venue type assets kinds quotes settles instruments`）、`scopes[]`（`scope instruments assets{资产类别:数量}`）；`--tables` 时 `tables[]`（`name description timescale questdb columns[]{name type key} versioned notes`） |
 | `tool calendar` | 无 `--id/--sid`：`calendars[]`（`id tz from_day to_day source updated_ms`）；否则 `calendar`、`days[]`（`date half_day sessions[]{kind start_ms end_ms}`）、`truncated` |

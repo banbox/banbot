@@ -98,7 +98,7 @@ The `--json` output of `bot tool symbols`, `markets`, `calendar`, `ranges`, `sid
 
 | Command | `data` fields |
 | --- | --- |
-| `tool symbols` | `items[]`: `sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver`, ordered by sid; `total` (all matches) and `next` |
+| `tool symbols` | `items[]`: `sid scope symbol asset kind inverse product base quote settle multiplier tick lot min_qty list_ms delist_ms expiry strike opt_type underlying_sid calendar_id tz status combined ver names`, ordered by sid; `names[]` is `{lang name source}` (one per language, ordered by lang, `[]` when none) and `--q` also matches names; `total` (all matches) and `next` |
 | `tool symbols --sid N` | `instrument`: the fields above plus `margin_rate max_leverage maker taker fractional` and `aliases[]` (`source raw_id start_ms end_ms`); `not_found` when unknown |
 | `tool markets` | `markets[]` (`label profile data_venue trade_venue type assets kinds quotes settles instruments`), `scopes[]` (`scope instruments assets{asset class: count}`); with `--tables`, `tables[]` (`name description timescale questdb columns[]{name type key} versioned notes`) |
 | `tool calendar` | without `--id/--sid`: `calendars[]` (`id tz from_day to_day source updated_ms`); otherwise `calendar`, `days[]` (`date half_day sessions[]{kind start_ms end_ms}`) and `truncated` |
