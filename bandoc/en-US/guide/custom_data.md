@@ -249,7 +249,7 @@ QuestDB WAL writes are asynchronously visible. Wait for expected rows/ranges bef
 
 ## Derived Series
 
-Return `s.Feeds().Derive("1h", "BTC-ETH")` from `OnDataSubs` and read `d.Float64("value")` or `d.Series("value")` in the `DataRoleDerived` branch of `OnData`. The runtime subscribes to and aligns the closed K-lines, then shares evaluation across jobs.
+Return `s.Feeds().Derive("1h", "BTC-ETH")` from `OnDataSubs` and read `d.Float64("value")` or `d.Series("value")` in the `DataRoleDerived` branch of `OnData`. The runtime subscribes to and aligns the closed K-lines, then shares evaluation across jobs. The expression syntax is the same as in factor expressions (`+ - * / ^`, comparisons, `&& || !`, `name(args)`, leg fields as `BTC.volume` or `"ETH/USDT".close`); window arguments must be constant integers. Functions common to both languages give identical results on finite data; derived series propagate NaN strictly.
 
 `strat.NewDeriveSub(&derive.Spec{...})` supports named outputs, rolling functions, and synthetic OHLC. With OHLC enabled, use `d.BarEnv()` for indicators. The synthetic high and low approximate the range. Missing legs are forward-filled by default with a count in `d.Int64("stale")`. Select `derive.FillSkip` to drop incomplete bars. Call `orders.ProcessJobOrders(s)` explicitly for order requests from this callback.
 

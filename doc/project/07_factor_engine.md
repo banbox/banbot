@@ -108,8 +108,8 @@
 | 文件 | 作用 |
 |---|---|
 | `help.go` | `Catalog`/`HelpMarkdown`：由 `fcore` 算子注册表生成函数目录与帮助文本 |
-| `parser.go` | `text/scanner` 词法 + 递归下降解析为 AST（支持算术 `+ - * /` 与比较 `> >= < <=`）；定义上限常量（maxText/maxNodes/maxDepth/maxWindow/maxDefinitions） |
-| `compile.go` | `Spec`/`Binding`/`compiler`；名称绑定、参数检查、`lower` 为 `fcore.Node`；每个定义先单独 `fcore.Compile` 校验，再整体编译 |
+| `parser.go` | 适配 `pkg/exprlang`：`parse` 以本包上限（maxText/maxNodes/maxDepth）调用共享解析器并把字节偏移转成 `path:行:列`；定义上限常量（含 maxDefinitions） |
+| `compile.go` | `Spec`/`Binding`/`compiler`；名称绑定、参数检查（常量折叠用 `exprlang.Const`）、`lower` 为 `fcore.Node`（二元算子表 `binaryBuilders` 只含 `+ - * / > < >= <=`；前端同样解析的 `^ == != && || !` 与带引号符号在此以明确错误拒绝）；每个定义先单独 `fcore.Compile` 校验，再整体编译 |
 | `mtf_ref.go` | `mtf.asof`/`asof_tf` 源周期作用域切换（内部字段、常量、`lets` 与 `ts.*` 自动绑定至源周期）及 `ref.field` 特定参考标的字段解析 |
 | `sectors.go` | 内置赛道中性化与动态分位桶表达式下降（`compiler.sectorOrQuantileCall`：`sector_code()`、`cs.sector_demean`/`cs.sector_zscore`、`group.sector_demean`/`group.sector_zscore`、`group.demean(x, sector)`/`group.zscore(x, sector)`、`group.quantile_{demean,zscore,rank,pct_rank}`） |
 | `side.go` | 基本面、成分与陈旧度语法下降（`compiler.sideCall`/`finReference`）：`fin_<表>.[视图.]字段`、`fin.prev/yoy/growth/yoy_growth/asof/field`、`member`/`in_index`/`has_flag`、`group.*(x, sector("体系"))`、`stale(alias)`/`fresh(x, alias)`；绑定别名 `fin` 与 `fin_*` 表名保留 |
@@ -255,7 +255,7 @@
 
 ### 1. 因子定义 → 计算计划（编译）
 
-1. 表达式路径：`expr.Compile`（`expr/compile.go:Compile`）调用 `parse`（`expr/parser.go:parse`）→ `compiler.named` → `compiler.lower` → `compiler.call`（依次尝试 `mtfOrRefCall`、`sideCall`、`sectorOrQuantileCall`，再由 `operatorCall` 按 `fcore.LookupExpr` 的 `ExprDef` 通用降级所有注册算子，最后是 `field`/`group.demean`/`group.ols` 等特殊形式），产出原生 `fcore.Node`（支持任意无环 `TS ↔ CS/GROUP` 多阶段嵌套、跨周期 `mtf.asof`/`asof_tf` 子图及 `ref.field` 基准资产广播）。
+1. 表达式路径：`expr.Compile`（`expr/compile.go:Compile`）调用 `parse`（`expr/parser.go:parse` → `exprlang.Parse`）→ `compiler.named` → `compiler.lower` → `compiler.call`（依次尝试 `mtfOrRefCall`、`sideCall`、`sectorOrQuantileCall`，再由 `operatorCall` 按 `fcore.LookupExpr` 的 `ExprDef` 通用降级所有注册算子，最后是 `field`/`group.demean`/`group.ols` 等特殊形式），产出原生 `fcore.Node`（支持任意无环 `TS ↔ CS/GROUP` 多阶段嵌套、跨周期 `mtf.asof`/`asof_tf` 子图及 `ref.field` 基准资产广播）。
 2. Go builder 路径：直接调用 `fcore.Field`/`RefAssetField`/`AsOfNode`/`SubTF`/`EMA`/`Rank`/`Residual` 等 builder（`dag.go:node`、`mtf_ref.go:AsOfNode`、`mtf_ref.go:RefAssetField`）。
 3. 两条路径汇合于 `fcore.Compile`（`core/dag.go:Compile`）：递归访问依赖并调用 `validateNode` 与 `OpDef.lookback`，做循环检测、按作用域周期校验、公共子表达式去重、跨阶段预热累加与子周期预热换算（`mtf_ref.go:asofNodeWarmup`，`Plan.Inputs`/`ScopedInputs` 对子周期流按源周期 bar 数输出预热长度），再由 `buildPlanStages` 与 `compileSubTFMeta`（`mtf_ref.go:compileSubTFMeta`）划分为交替的 `StageTS`/`StageCS` 屏障与子周期步进域，输出 `*Plan`。存储装配（`entry/factor_storage.go:assembleFactorStorageInputs`）与运行器需求屏障（`runner/runner.go:requirements`）通过 `Plan.ReferenceSymbols`/`Plan.ScopedInputs` 自动解析并预加载非 `Investable` 的参考标的流。
 4. 计划是只读可复用的；会话状态由具体运行拥有。当前没有跨任务的表达式编译缓存。

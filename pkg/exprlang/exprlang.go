@@ -17,6 +17,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -160,6 +161,36 @@ func IsIdent(s string) bool {
 	return true
 }
 
+// identStart reports whether s begins with an identifier character: an ASCII letter, underscore or any
+// Unicode letter (field names such as "收盘价" are legitimate custom columns).
+func identStart(s string) bool {
+	if s[0] < utf8.RuneSelf {
+		return letter(s[0])
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsLetter(r)
+}
+
+// identLen returns the byte length of the identifier at the start of s (identStart(s) must hold).
+func identLen(s string) int {
+	n := 0
+	for n < len(s) {
+		if s[n] < utf8.RuneSelf {
+			if !letter(s[n]) && !digit(s[n]) {
+				break
+			}
+			n++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[n:])
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			break
+		}
+		n += size
+	}
+	return n
+}
+
 func (p *parser) next() {
 	s := strings.TrimLeft(p.rest, " \t\r\n")
 	p.off += len(p.rest) - len(s)
@@ -169,11 +200,9 @@ func (p *parser) next() {
 	}
 	n, kind := 1, tOp
 	switch {
-	case letter(s[0]):
+	case identStart(s):
 		kind = tIdent
-		for n < len(s) && (letter(s[n]) || digit(s[n])) {
-			n++
-		}
+		n = identLen(s)
 	case digit(s[0]) || s[0] == '.' && len(s) > 1 && digit(s[1]):
 		kind = tNumber
 		n = 0

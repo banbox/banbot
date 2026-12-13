@@ -46,6 +46,7 @@ func TestParseStructure(t *testing.T) {
 		"f()":                   "(f() )",
 		".5e1+1E-1":             "(+ .5e1 1E-1)",
 		"((a))":                 "a",
+		"kline.收盘价 + é1":        "(+ kline.收盘价 é1)",
 	} {
 		n, err := Parse(src, Limits{}, nil)
 		if err != nil {
@@ -60,7 +61,7 @@ func TestParseErrors(t *testing.T) {
 	for src, want := range map[string]string{
 		"a +": "expected expression", "a b": "trailing", "f(a,": "expected expression", "f(a": `expected ")"`,
 		"1e999": "invalid number", `"open`: "invalid string", "a.": "after dot", `"x".1`: "trailing", `"x". `: "field name", "a;": "trailing",
-		"1_000": "trailing", "0x10": "trailing", "a // c": "expected expression", "a[0]": "trailing", "é": "expected expression",
+		"1_000": "trailing", "0x10": "trailing", "a // c": "expected expression", "a[0]": "trailing", "§": "expected expression",
 	} {
 		_, err := Parse(src, Limits{}, nil)
 		if err == nil || !strings.Contains(err.Error(), want) {

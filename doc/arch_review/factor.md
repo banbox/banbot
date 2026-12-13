@@ -19,6 +19,7 @@
 | FAC-11 | 部分完成 | W1-FACTOR、W3-FACTOR、W11-FACCORE | Batch 稠密列已做；W11-FACCORE：哈希只剩一条编码路径——`store/hash.go` 的 `appendCanonical` 是唯一编码器，`append*` 写入原语唯一，`map[string]any` 与 `VersionRecord` 按类型分派到 `RecordHasher.appendValues/appendRecord`（同一键序缓存、同一标量编码 `appendScalarAny`），删除 `canonicalScalar`/`canonicalRecord`/`contentHashRecord`/`bytes.Buffer` 写入器与独立的 map 快路径；摘要逐位不变（旧类型头映射、固定摘要夹具、`legacyContentHash` 参考实现 3 万条随机记录对拍）；`ContentHash(record)` 224B/2 allocs（原 288B/3），`RecordHasher.Digest` 0 allocs 且 −11%，克隆/存储边界 −21%/−23%。三套数据域（`Values`/`Numeric`/面板 float64）保留：`Values map[string]any` 是 AGENTS.md 要求的边界，`Numeric` 是求值输出类型，面板矩阵属另一层，Freeze 时列式抽取未做（`field` 节点已按 stream 一次性读行） |
 | FAC-12 | 已完成 | W8-DEFS / refactor/w8-defs | `internal/defs` Definition + `internal/trial`（`trials.jsonl` 格式不变） |
 | FAC-13 | 已完成 | W1-FACTOR | 无引用导出函数已清理；W10-FACCFG：`factor/stat`、`quant/risk`（`finiteAll`→`stats.AllFinite`）、`lab/chan`、`lab/afml`、`derive`、`research`、`execution/ledger` 的同义 finite 本地副本全部改用 `stats.IsFinite`/`AllFinite`（语义逐位相同）；`orm/ormo.finite`（返回 float64）语义不同保留 |
+| FAC-14 | 已完成（前端统一，函数目录保留分离） | W11-EXPR | `pkg/exprlang` 是 `derive` 与 `factor/expr` 共用的词法/解析/AST/限额/元数与常量折叠前端；两个函数目录因 NaN/有效性语义不兼容保留各自实现，重叠区由属性测试守护；derive 编译 allocs 199→82，factor 编译 allocs 1373→1284 |
 
 范围：`factor/`（非测试 ≈ 33k 行：顶层 13.8k、runner 14.6k、statistics 18.5k（含 README/测试另计）、research 2.9k、expr 1.6k、backtest 1.1k）。
 按用户最新口径：不考虑兼容/改动大小，只描述理想终态。硬约束：`DataSeries.Values map[string]any` 不动；性能损失 ≤10%（倾向收益）。
@@ -155,3 +156,11 @@
 - `storage_input.go` 的预读 + 连接预算设计：已有并发上限与文档化的内存上界，不要动。
 - `allocation.go` 的 `big.Rat` 精确量化：属于执行边界正确性，不要为速度改成 float。
 - Session 的 `fork/commit` 事务语义本身（仅优化实现，见 FAC-3）。
+
+## FAC-14 两个表达式编译器（`derive` 与 `factor/expr`）
+
+- 问题：策略派生序列（`derive`，标量程序，逐 bar 对齐）与因子表达式（`factor/expr`，DAG/列式）各带一套词法、解析器、AST、限额与元数检查；语法与错误格式已出现分歧（`^ == && ||` 只有一边、窗口常量规则不同）。
+- 结论：统一前端、保留各自目录与执行器。`pkg/exprlang` 提供手写词法 + 优先级攀升解析（并集文法）、带字节偏移的 AST、深度/节点/字节限额、`ArgCount`/`Const`/`ConstInt`；`derive` 的 `lower`/`call` 与 `factor/expr` 的 `lower`/`reference` 只做各自的引用解析和降级，不再含解析代码。
+- 为什么不合并函数目录：同名函数的 NaN/无效值语义不同——derive 严格传播 NaN，滚动统计要求整窗有效，`std` 为总体差，`ema` 遇 NaN 重新播种，`if` 对 NaN 条件返回 NaN；factor 用 Missing/Null/NonFinite 有效性、窗口内跳过无效观察、`ts.std` 带 ddof、`where` 惰性选分支，并有 cs/group/mtf/fin/side 等 derive 没有的阶段。统一成一份语义必然改变其中一方既有结果。有限数据上的重叠区（`abs log sqrt sign pow min max clip if/where lag ret ema ma highest lowest tsum zscore corr beta` 与四则、比较）数值一致，由 `factor/expr/derive_overlap_test.go` 守护（固定目录 + 150 个随机表达式，经 derive 逐 bar 与 factor `Plan.Batch` 对拍；另有“只在一边实现的语法在另一边明确报错”的测试）。
+- 用户可见变化：derive 新增一元 `+`、Unicode 字段名、窗口实参可带一元号（`ma(x, +5)`；仍不接受算术式）；窗口实参不再产生孤立的 `number` 指令（规范化身份哈希随之变化，仅进程内共享键）；因子表达式对 `^ == != && || !` 与带引号符号由“语法错误”变为降级期明确错误，解析错误文案改为 `期望…`/`unexpected trailing token` 等共享前端措辞，位置仍为 `path:行:列`。
+- 性能（交错 A/B，`-benchmem`）：derive `BenchmarkCompile` 16.6→11.5µs（−30%）、allocs 199→82、B/op 14.3→21.0KB；`BenchmarkEval` 0 allocs 不变；`Aligner/AlignerMulti` allocs 3/5 不变（求值代码未改）；factor/expr `BenchmarkCompile` 149.9→148.0µs（−1.2%）、allocs 1373→1284。
