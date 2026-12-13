@@ -122,8 +122,8 @@ func (g *gatewayReader) handle(c *fiber.Ctx) (err error) {
 		}
 	}()
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	subject, err := g.authenticate(c)
-	if err != nil {
+	subject, ok, err := g.authenticate(c)
+	if !ok {
 		return err
 	}
 	// The gateway credential, subject and bound account were verified above.
@@ -141,22 +141,23 @@ func (g *gatewayReader) handle(c *fiber.Ctx) (err error) {
 	return gatewayReadError(c, fiber.StatusInternalServerError, "execution", "operation failed")
 }
 
-// authenticate checks origin, credential, subject and account headers and returns the verified subject.
-func (g *gatewayReader) authenticate(c *fiber.Ctx) (string, error) {
+// authenticate checks origin, credential, subject and account headers and returns the verified subject. When
+// ok is false the error response was already written and err is the writer's result (nil on success).
+func (g *gatewayReader) authenticate(c *fiber.Ctx) (subject string, ok bool, err error) {
 	headers := &c.Request().Header
 	if len(headers.PeekAll(fiber.HeaderOrigin)) != 0 {
-		return "", gatewayReadError(c, fiber.StatusForbidden, "authorization", "origin is not allowed")
+		return "", false, gatewayReadError(c, fiber.StatusForbidden, "authorization", "origin is not allowed")
 	}
 	auth := headers.PeekAll(fiber.HeaderAuthorization)
 	if len(auth) != 1 || !matchesGatewayCredential(auth[0], g.expected) {
-		return "", gatewayReadError(c, fiber.StatusUnauthorized, "authorization", "unauthorized")
+		return "", false, gatewayReadError(c, fiber.StatusUnauthorized, "authorization", "unauthorized")
 	}
-	subject := c.Get(gateway.SubjectHeader)
+	subject = c.Get(gateway.SubjectHeader)
 	if len(headers.PeekAll(gateway.SubjectHeader)) != 1 || len(headers.PeekAll(gateway.AccountHeader)) != 1 ||
 		!g.subjects[subject] || c.Get(gateway.AccountHeader) != g.boundAccount {
-		return "", gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
+		return "", false, gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
 	}
-	return subject, nil
+	return subject, true, nil
 }
 
 // serve runs one authenticated read: request validation, deadline, tool call and result sanitising.
@@ -165,8 +166,8 @@ func (g *gatewayReader) serve(c *fiber.Ctx, account, subject string) error {
 		return gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")
 	}
 	headers := &c.Request().Header
-	request, err := g.parseRequest(c)
-	if err != nil {
+	request, ok, err := g.parseRequest(c)
+	if !ok {
 		return err
 	}
 	if values := headers.PeekAll(gateway.AuthorizeOnlyHeader); len(values) != 0 {
@@ -183,8 +184,8 @@ func (g *gatewayReader) serve(c *fiber.Ctx, account, subject string) error {
 		return gatewayReadError(c, fiber.StatusTooManyRequests, "rate_limit", "node is busy")
 	}
 	dataAt := time.Now().UTC()
-	deadline, err := g.readDeadline(c, dataAt)
-	if err != nil {
+	deadline, ok, err := g.readDeadline(c, dataAt)
+	if !ok {
 		return err
 	}
 	ctx, cancel := context.WithDeadline(c.UserContext(), deadline)
@@ -214,38 +215,39 @@ func (g *gatewayReader) serve(c *fiber.Ctx, account, subject string) error {
 	return c.Send(data)
 }
 
-// parseRequest decodes the strict JSON body and checks that the tool is exposed on the gateway.
-func (g *gatewayReader) parseRequest(c *fiber.Ctx) (gateway.ReadRequest, error) {
-	var request gateway.ReadRequest
+// parseRequest decodes the strict JSON body and checks that the tool is exposed on the gateway. When ok is false
+// the error response was already written and err is the writer's result (nil on success).
+func (g *gatewayReader) parseRequest(c *fiber.Ctx) (request gateway.ReadRequest, ok bool, err error) {
 	body := c.BodyRaw()
 	if len(body) > 64<<10 {
-		return request, gatewayReadError(c, fiber.StatusRequestEntityTooLarge, "validation", "request is too large")
+		return request, false, gatewayReadError(c, fiber.StatusRequestEntityTooLarge, "validation", "request is too large")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF ||
 		len(request.Arguments) == 0 || request.Arguments[0] != '{' {
-		return request, gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid request")
+		return request, false, gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid request")
 	}
 	if !g.registry.IsExposed(request.Name, mcp.ExposeGateway) {
-		return request, gatewayReadError(c, fiber.StatusForbidden, "authorization", "tool is unavailable")
+		return request, false, gatewayReadError(c, fiber.StatusForbidden, "authorization", "tool is unavailable")
 	}
-	return request, nil
+	return request, true, nil
 }
 
-// readDeadline is the node-side timeout, shortened to the upstream deadline header when that is earlier.
-func (g *gatewayReader) readDeadline(c *fiber.Ctx, dataAt time.Time) (time.Time, error) {
-	deadline := dataAt.Add(g.options.timeout)
+// readDeadline is the node-side timeout, shortened to the upstream deadline header when that is earlier. When ok
+// is false the error response was already written and err is the writer's result (nil on success).
+func (g *gatewayReader) readDeadline(c *fiber.Ctx, dataAt time.Time) (deadline time.Time, ok bool, err error) {
+	deadline = dataAt.Add(g.options.timeout)
 	if values := c.Request().Header.PeekAll(gateway.DeadlineHeader); len(values) != 0 {
 		upstream, parseErr := time.Parse(time.RFC3339Nano, string(values[0]))
 		if len(values) != 1 || parseErr != nil {
-			return deadline, gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid read deadline")
+			return deadline, false, gatewayReadError(c, fiber.StatusBadRequest, "validation", "invalid read deadline")
 		}
 		if upstream.Before(deadline) {
 			deadline = upstream
 		}
 	}
-	return deadline, nil
+	return deadline, true, nil
 }
 
 // sanitizeGatewayToolError hides tool error details from gateway callers, keeping only the code.
