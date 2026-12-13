@@ -84,7 +84,7 @@
 | `sched/cron.go` `sched/cron_expr.go` | `Scheduler` 接口与 `NewScheduler*`（每个 Runtime 一个隔离 cron 实例；没有进程级单例）；`NewCronScheduler*`、`CronAlign` |
 | `banio/banio.go` | BanIO：`BanConn`、`ServerIO`、`ClientIO`，消息编解码、压缩、可选 AES、重连、心跳（详见 banio.md） |
 | `notify/mail/email.go` | 邮件队列 worker、`MailSender`（SMTP、附件、multipart） |
-| `fsx/yaml_merge.go` `fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `data/xlsx.go`） |
+| `fsx/yaml_merge.go` `fsx/file_util.go` | `MergeYamlStr`（文本规则合并多份 YAML）；目录复制/移动/删除、CSV 读写（可压缩）、K 线转字符串、文件尾部读取、字体加载、gob 编解码（XLSX 读取在唯一调用方 `tools/xlsx.go`） |
 | `cliui/progress.go` `cliui/term.go` | `PrgBar`、`StagedPrg`（分阶段进度）；`ReadInput/ReadConfirm`、`OpenBrowser` |
 | `calendar/tf.go` `calendar/fill.go` | `BuildOHLCV`（子周期合成粗周期）、`RoundSecsTF`、`SecsToTfNum`、`FillOHLCVLacks`；`RegisterTimeframes()` 向 banexg 注册 `ws` 周期（由入口显式调用） |
 | `calendar/session.go` `calendar/utc_date.go` | UTC 虚拟交易日切与会话原语（`UTCSessionWindow`、`NamedSession`/`SessionNames` 数据表、`InUTCWindow`、`BarInUTCWindow`、`BarTouchesUTCWeekdays`、`SessionDayIndex`…）与 UTC 日历、月度交割日、季节性与跨周期定投触发原语 |

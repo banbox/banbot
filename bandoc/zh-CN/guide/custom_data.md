@@ -111,7 +111,7 @@ func init() {
     info := orm.NewSeriesInfo("my_metric", "8h", []orm.SeriesField{
         {Name: "value", Type: "float", Role: "value"},
     })
-    err := data.RegisterFuncDataSource(info,
+    err := source.RegisterFuncDataSource(info,
         func(ctx context.Context, sub *strat.DataSub, startMS, endMS int64) ([]*orm.DataRecord, error) {
             return fetchMetricRecords(ctx, sub, startMS, endMS)
         },
@@ -125,7 +125,7 @@ func init() {
 
 适配器必须查询 `[startMS,endMS)`，使用毫秒时间戳并返回真实区间、`Closed` 和 `Values`；Sid 为 0 时由框架补上。供应商失败应返回 error；只有确实查询过且无观测时才返回空结果和 nil，否则可能将失败区间记为已确认无数据，阻止再次回填。大范围历史可实现 `PagedHistorySource`，限制单次抓取量。
 
-`RegisterFuncDataSource` 自动注册工厂。复杂源使用 `data.RegisterDataSourceFactory(name, factory)`，每次返回独立实例；仅注册共享实例不能用于独立 Runtime。实时源需要提供真实的订阅函数、响应 ctx 取消，并发送 `sink.Emit(sub, rows)`；省略函数不会自动轮询供应商，也不能用于要求受管理实盘句柄的安装。
+`RegisterFuncDataSource` 自动注册工厂。复杂源使用 `source.RegisterDataSourceFactory(name, factory)`，每次返回独立实例；仅注册共享实例不能用于独立 Runtime。实时源需要提供真实的订阅函数、响应 ctx 取消，并发送 `sink.Emit(sub, rows)`；省略函数不会自动轮询供应商，也不能用于要求受管理实盘句柄的安装。
 
 历史数据会由 banbot 自动按缺口补齐并写入数据库。实时数据源必须对收到的每条订阅调用 `sink.Emit(sub, rows)`；不要绕过该入口直接向策略发送数据。注册发生在策略包初始化期间，因此运行机器人前，包含注册代码的策略包必须已被编译进可执行文件。
 
