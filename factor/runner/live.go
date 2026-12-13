@@ -110,6 +110,7 @@ func NewLive(ctx context.Context, c Config, sink Sink, clock func() int64, out O
 	l.bindStep()
 	return l, nil
 }
+
 // bindStep wires the shared round-step kernel to this Live's configuration,
 // sink, output and decision engine.
 func (l *Live) bindStep() {

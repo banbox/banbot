@@ -124,6 +124,17 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 进程启动设置 | `entry/process_setup.go`：`SetupProcess` | 基础包没有 `init()` 副作用；各 main 与测试（`internal/testenv.Setup`）显式调用：`btime.Setup`（`time.Local=UTC`）、`calendar.RegisterTimeframes`（banexg 的 `ws` 周期）、`config.RegisterRuleCatalog`（配置校验用的 rule 端口）、`sysx.Setup`（`core.SysLang`） | `entry`、`scripts/mcp-smoke`、测试 |
 | 静态注册表 | 策略、数据源、品种挑选器（`RegisterPairPicker`）、banexg 场所注册表（`bex`） | 启动时注册的只读表 | 各自所属包 |
 
+`internal/archtest/globals_allowlist.txt`（`TestGlobals`，只许减少）登记全部包级可变状态，现 123 项。已迁入所有者并随其关闭的：`runtime` 的 live hooks、perf tracker、`Notifier`、signal pusher 及其测试替身是 `Runtime.svc`（`runtimeServices`，由各自的 `OnClose` 钩子清空）；`web/live/access` 的登录/策略限流、PoW 状态与 dummy bcrypt 哈希是 `Access` 字段；参考数据同步的“近期已同步”记忆是调用方持有的 `RefSyncMemo`；进程级邮件队列/发件人已删除（发件人属 rpc `Session`）。剩余项分类：
+
+| 类别 | 条目 | 保留理由 |
+| --- | --- | --- |
+| 只读查表（49 项，仅声明为 map，初始化后不写） | `calendar.kindBits`、`config.noExtends/removedRootKeys`、`core.OdTypeMap/WsSubMap/iso4217`、`data/sector`、`derive`、`execution/account` 拒单码表、`exg/calendarsync`、`exg/market`、`exg/rulemap`、`orm/*` 的 kind/字段表、`packaging/mcp`、`script/stratjs.odChgNames`、`web/*` 的指标/路由/文档表等 | 等同常量；改成函数 switch 只增加代码 |
+| 进程级单例 | `core` 熔断开关（`killMu/killOn/killState/killSubs`）与 `ExitCalls`；`web/live/safeguard.killStop`；`runtime.activeProcesses`（信号处理需枚举全部 Process）；`banio.banClient/banServer`（进程的 BanIO 连接）；`sysx` 的 docker/语言探测与 fgprof 路由；`config.DataDir/stratDir/systemProxy*`；`entry` 命令注册与 `scriptShared`；`script.sharedByDir`（同一脚本目录的所有宿主共享一个 registry，使激活/回滚对全部消费者生效）；`web/scriptmcp.liveEnv`；`goods.scriptFilterHost`；`research.runningBinary`；`tools/dataio` gob 注册 | 与 Runtime 无关的宿主/进程事实，或按设计跨 Runtime 共享 |
+| 进程级身份/计数 | `execution/account.nextGeneration`（不同 `AccountRegistry` 的 token 不得相等）、`factor/inputs.finStoreSeq`（FinStore 身份串）、`biz/trader.runtimeDepsBindMu` | 唯一性要求跨实例 |
+| 无所有者的缓存 | `config.venueCredsCache/venueCredsLock`、`config.configWriteLocks`（按路径串行写）、`exg/venue.nameClientOrderCaps`（按场所名缓存的只读适配器元数据）、`goods.catalogRefs`（以 Catalog 弱引用为键，随其回收清除）、`control` 的两个互斥量、`web/base.IndsCache` | 键不属于任何 Runtime/Process，或属于仍在拆分的子树 |
+| 性能池 | `sync.Pool`：`biz/trader.openSnapshotPool`、`factor/store.hashBufPool/recordHasherPool`；`factor/store.typeHeaders`、`factor/stat` Johansen 临界值表、`execution/dnum.pow10*` | 无状态复用或初始化后只读 |
+| 属于进行中重构的子树 | `orm`（聚合/复权规则及其锁）、`strat.outputStateInitMu`、`entry` 命令注册、`biz/trader` | 由各自包的拆分一并处理 |
+
 ## 10. 剩余风险
 
 - 第 9 节所列进程级状态在同一进程的所有 Runtime 间共享；`orm` 已没有进程级默认配置、默认运行模式与默认存储：连接池、表租约、压缩状态、写入/同步锁、建库标记、sranges 内存缓存、K 线插入的进程内/文件锁表属于各自的 `storage.Storage`；SQLite 连接池与建库标记属于 `sqlitex.Registry`（每个 `ormo.OrderState` 默认私有一个，Web 服务器各持有一个），没有进程级 SQLite 池；测试替身与 fsync 钩子经 `StorageHooks` 注入，不再有可被测试替换的包级函数变量。运行模式标志与模拟时钟已不存在于进程级，两个并行回测（不同市场、钱包、保证金模式、时钟起点、数据目录）与一个 live 模式实例同进程运行，结果与单独运行完全一致（`biz.TestBacktestRuntimesAreIsolated`，`-race` 通过）。

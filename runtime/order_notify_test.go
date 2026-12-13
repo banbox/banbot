@@ -45,9 +45,9 @@ func newNotifyHubFixture(t *testing.T, sink func(map[string]interface{})) *hubTS
 	t.Helper()
 	var f *hubTSFixture
 	f = newHubTSFixture(t, func(od *ormo.InOutOrder, isEnter bool) { f.rt.OrderNotifyCallback()(od, isEnter) })
-	notifiersMu.Lock()
-	notifierSink[f.rt] = sink
-	notifiersMu.Unlock()
+	f.rt.svc.mu.Lock()
+	f.rt.svc.notifierSink = sink
+	f.rt.svc.mu.Unlock()
 	return f
 }
 

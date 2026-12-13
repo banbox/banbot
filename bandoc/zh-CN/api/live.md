@@ -31,7 +31,7 @@ Trader 使用 Runtime.Accounts 与同一把锁，不修改 Config Snapshot。
 
 entry 创建独立 Process/Runtime 后绑定交易器、通知、实例 Web API、数据 provider 和策略 jobs；账户恢复、私有报告和对账由账户 owner（默认是 Hub）负责。账户体检中提币权限或未限制 IP 只是告警；体检不替代对账。历史预热和当前数据在任务自己的 clock/状态下执行。
 
-`StartExecutionRobotCrons` 只注册依赖公共行情和任务自身策略状态的任务：小时线补齐、市场重载、K 线延迟监控、收数汇总、策略输出落盘，以及任务有订单状态时的实盘权益曲线记录。`ExecutionRobotCronOptions.HourOnlySymbols` 返回最细订阅周期为 1h 或更粗的品种（sid → `*orm.Instrument`），`Received *com.PairCopiedState` 是延迟监控读取的收数进度，为 nil 时不启用延迟监控。scheduler 属于 Runtime，随 `Runtime.Close` 停止；注册失败属于辅助性错误，调用方记录后继续交易。定时任务不读取别的任务的状态。
+`StartExecutionRobotCrons` 只注册依赖公共行情和任务自身策略状态的任务：小时线补齐、市场重载、K 线延迟监控、收数汇总、策略输出落盘，以及任务有订单状态时的实盘权益曲线记录。`ExecutionRobotCronOptions.HourOnlySymbols` 返回最细订阅周期为 1h 或更粗的品种（sid → `*orm.Instrument`），`Received *marketstate.PairCopiedState` 是延迟监控读取的收数进度，为 nil 时不启用延迟监控。scheduler 属于 Runtime，随 `Runtime.Close` 停止；注册失败属于辅助性错误，调用方记录后继续交易。定时任务不读取别的任务的状态。
 
 ## 停机合同
 

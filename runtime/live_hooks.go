@@ -42,27 +42,22 @@ type liveHooks struct {
 	stop            chan struct{}
 }
 
-var (
-	liveHooksMu  sync.Mutex
-	liveHooksMap = map[*Runtime]*liveHooks{}
-)
-
 // lookupLiveHooks returns the runtime's hook state or nil when none exists.
 func lookupLiveHooks(r *Runtime) *liveHooks {
-	liveHooksMu.Lock()
-	defer liveHooksMu.Unlock()
-	return liveHooksMap[r]
+	r.svc.mu.Lock()
+	defer r.svc.mu.Unlock()
+	return r.svc.hooks
 }
 
 func (r *Runtime) liveHooks() *liveHooks {
-	liveHooksMu.Lock()
-	if h := liveHooksMap[r]; h != nil {
-		liveHooksMu.Unlock()
+	r.svc.mu.Lock()
+	if h := r.svc.hooks; h != nil {
+		r.svc.mu.Unlock()
 		return h
 	}
 	h := &liveHooks{timers: map[*time.Timer]struct{}{}, stop: make(chan struct{})}
-	liveHooksMap[r] = h
-	liveHooksMu.Unlock()
+	r.svc.hooks = h
+	r.svc.mu.Unlock()
 	// Registered outside the lock: OnClose runs the hook at once when the
 	// runtime is already stopped and the hook takes the registry lock itself.
 	r.OnClose(func() {
@@ -75,11 +70,11 @@ func (r *Runtime) liveHooks() *liveHooks {
 		for timer := range timers {
 			timer.Stop()
 		}
-		liveHooksMu.Lock()
-		if liveHooksMap[r] == h {
-			delete(liveHooksMap, r)
+		r.svc.mu.Lock()
+		if r.svc.hooks == h {
+			r.svc.hooks = nil
 		}
-		liveHooksMu.Unlock()
+		r.svc.mu.Unlock()
 	})
 	return h
 }

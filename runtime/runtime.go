@@ -643,6 +643,10 @@ type Runtime struct {
 
 	// life is the stop/close state machine (see lifecycle).
 	life lifecycle
+
+	// svc holds the lazily created per-runtime background services (live hooks, perf tracker,
+	// notifier, signal pusher); each is stopped by a Runtime.OnClose hook and cleared there.
+	svc runtimeServices
 }
 
 // validateRuntimeMarkets rejects markets whose venue session cannot prove its identity: an adapter without
