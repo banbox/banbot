@@ -913,6 +913,9 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 			od.Exit.Price = p.Order.Exit.Conditions.Limit.InexactFloat64()
 			if od.Exit.Price > 0 {
 				od.Exit.OrderType = banexg.OdTypeLimit
+				if p.Order.Exit.Conditions.PostOnly {
+					od.Exit.OrderType = core.OdTypeLimitMaker
+				}
 			}
 		}
 	}

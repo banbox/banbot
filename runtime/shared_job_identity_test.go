@@ -74,11 +74,14 @@ func TestSharedDistinctTimeframeJobsOwnProjectionCallbacks(t *testing.T) {
 		t.Fatal("wrong callback routing", callbacks)
 	}
 	// SDK-style zero bars exercise persisted per-job countdown independently.
-	original := f.bridge.Quote
-	f.bridge.Quote = func(id string, now int64) (q ledger.VisibleQuote, err error) {
-		q, err = original(id, now)
-		q.Bar = 0
-		return
+	original := f.baseQuote
+	{
+		fn := func(id string, now int64) (q ledger.VisibleQuote, err error) {
+			q, err = original(id, now)
+			q.Bar = 0
+			return
+		}
+		f.quote = fn
 	}
 	enter(fast, &strat.EnterReq{Tag: "fast-pending", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2})
 	enter(slow, &strat.EnterReq{Tag: "slow-pending", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopBars: 2})

@@ -10,11 +10,14 @@ import (
 func TestSharedLegacyEntryAndExplicitExitUseQuoteCompletionClock(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	calls := 0
-	f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
-		calls++
-		completion := max(now, f.rt.Clock.TimeMS()) + 1
-		f.rt.Clock.SetTimeMS(completion)
-		return ledger.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: completion, ReceivedMS: completion, ValidUntilMS: completion + 1000, Bar: f.bar}, nil
+	{
+		fn := func(_ string, now int64) (ledger.VisibleQuote, error) {
+			calls++
+			completion := max(now, f.rt.Clock.TimeMS()) + 1
+			f.rt.Clock.SetTimeMS(completion)
+			return ledger.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: completion, ReceivedMS: completion, ValidUntilMS: completion + 1000, Bar: f.bar}, nil
+		}
+		f.quote = fn
 	}
 	od := f.entry(t, &strat.EnterReq{Tag: "delayed-quote", Amount: 1})
 	if f.steps(t) != 10 {

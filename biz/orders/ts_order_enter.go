@@ -30,6 +30,7 @@ type hubEntry struct {
 	tf     string
 	req    *strat.EnterReq // as the strategy sent it
 	source map[string]any
+	relay  bool // a relayed remainder: repriced at the current quote, no default expiry
 
 	name       string
 	binding    biz.SharedStrategyBinding
@@ -52,8 +53,8 @@ type hubEntry struct {
 	command   exacct.PendingCommand
 }
 
-func (m *TSOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (int64, error) {
-	e := &hubEntry{exs: exs, tf: tf, req: req, source: source}
+func (m *TSOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any, relay bool) (int64, error) {
+	e := &hubEntry{exs: exs, tf: tf, req: req, source: source, relay: relay}
 	if id, replayed, err := m.validateEntryLocked(e); replayed || err != nil {
 		return id, err
 	}
@@ -144,16 +145,30 @@ func (m *TSOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 		return err
 	}
 	e.mid = e.quote.Bid.Add(e.quote.Ask).Div(dnum.NewFromInt(2))
-	if defaultStyle && core.IsLimitOrder(req.OrderType) && req.Limit == 0 {
-		side := ledger.Buy
+	// An omitted limit is the passive side of the quote or, for a configured default style, the configured
+	// volume price. A relayed limit is repriced at the passive side of the current quote.
+	if core.IsLimitOrder(req.OrderType) && (e.relay && (req.Stop == 0 || req.Limit == 0) || defaultStyle && req.Limit == 0) {
+		price := e.quote.Bid
 		if req.Short {
-			side = ledger.Sell
+			price = e.quote.Ask
 		}
-		if req.Limit, err = m.Config.Bridge.DefaultLimitPrice(m.Ctx, e.instrument.ID, side, e.defaults.limitVolSecs); err != nil {
-			return err
+		if !e.relay && m.Config.Bridge.DefaultLimitPrice != nil {
+			side := ledger.Buy
+			if req.Short {
+				side = ledger.Sell
+			}
+			value, err := m.Config.Bridge.DefaultLimitPrice(m.Ctx, e.instrument.ID, side, e.defaults.limitVolSecs)
+			if err != nil {
+				return err
+			}
+			if value <= 0 {
+				return errors.New("biz: execution default limit price unavailable")
+			}
+			price = dnum.NewFromFloat(value)
 		}
+		req.Limit = price.InexactFloat64()
 	}
-	if req.Limit > 0 && req.StopBars == 0 {
+	if !e.relay && req.Limit > 0 && req.StopBars == 0 {
 		req.StopBars = e.defaults.stopEnterBars
 	}
 	roundEntryLimits(req, e.instrument.PriceTick)

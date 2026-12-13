@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"github.com/banbox/banbot/biz"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -15,7 +16,7 @@ func TestSharedUnfilledEntryCancellationKeepsValidTerminalIntent(t *testing.T) {
 	for _, mode := range []ledger.OrderMode{ledger.LocalFirst, ledger.ExchangeFirst} {
 		t.Run(string(mode), func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
-			f.bridge.OrderPolicy.Mode = mode
+			f.tune(func(b *biz.SharedOrderBridgeConfig) { b.OrderPolicy.Mode = mode })
 			od := f.entry(t, &strat.EnterReq{Tag: "unfilled-cancel", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 			if _, err := f.manager.ExitOrder(od, &strat.ExitReq{Tag: "cancel", UnFillOnly: true}); err != nil {
 				t.Fatal("completely unfilled entry cancellation failed", err)

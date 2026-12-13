@@ -608,16 +608,16 @@ func (m *TSOrderMgr) RouteLocked(exs *orm.Instrument) error {
 }
 
 func (m *TSOrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.EnterReq) (*ormo.InOutOrder, *errs.Error) {
-	return m.enter(exs, tf, req, nil)
+	return m.enter(exs, tf, req, nil, false)
 }
 
-func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any) (*ormo.InOutOrder, *errs.Error) {
+func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any, relay bool) (*ormo.InOutOrder, *errs.Error) {
 	if exs == nil || req == nil {
 		return nil, tsBridgeError(errors.New("biz: missing Hub entry"))
 	}
 	m.Mu.Lock()
 	m.started = true
-	id, err := m.enterLocked(exs, tf, req, source)
+	id, err := m.enterLocked(exs, tf, req, source, relay)
 	m.MarkRollDoneLocked(req, err)
 	m.Mu.Unlock()
 	// Callbacks of entries dropped by this request (or by an older frozen command
@@ -908,7 +908,7 @@ func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 				info[key] = value
 			}
 		}
-		if _, err := m.enter(&orm.Instrument{ID: int32(source.Sid), Symbol: source.Symbol}, source.Timeframe, req, info); err != nil {
+		if _, err := m.enter(&orm.Instrument{ID: int32(source.Sid), Symbol: source.Symbol}, source.Timeframe, req, info, true); err != nil {
 			return err
 		}
 	}
@@ -1040,7 +1040,7 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 			if copy.StratName == "" && job.Strat != nil {
 				copy.StratName = job.Strat.Name
 			}
-			od, err := m.enter(exs, job.TimeFrame, &copy, source)
+			od, err := m.enter(exs, job.TimeFrame, &copy, source, false)
 			if err != nil {
 				m.salvageQueued(job, ent[i+1:], ext)
 				return entries, exits, err

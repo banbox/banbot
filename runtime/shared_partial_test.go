@@ -261,7 +261,7 @@ func TestSharedPartialDecreaseGatesFactorReversal(t *testing.T) {
 	if err := f.rt.SharedExecution().RegisterRiskPolicy("shared-risk-v1", f.bridge.Risk); err != nil {
 		t.Fatal(err)
 	}
-	q, _ := f.bridge.Quote("BTC", 101)
+	q, _ := f.baseQuote("BTC", 101)
 	risk := f.bridge.Risk
 	risk.Marks = map[string]dnum.Dec{"BTC": dnum.NewFromInt(100)}
 	if err := f.rt.SharedExecution().Rebalance(ledger.CombinedRebalance{PlanID: "factor-short", DecisionMS: 101, ExpiresMS: 1000, Requests: []ledger.InstrumentRebalance{{Instrument: i, Quote: q, Targets: []ledger.ExecutableTarget{{Strategy: "ts", Lot: ledger.VirtualLotID(od.Info["shared_lot"].(string)), SignedSteps: 10}, {Strategy: "cs", Lot: "factor", SignedSteps: -6}}}}, Risk: risk}, 101); err != nil {

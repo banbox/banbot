@@ -33,6 +33,8 @@ type sharedTriggerFixture struct {
 	price      dnum.Dec
 	bar        int64
 	cutoverErr error
+	// quote overrides the simulated quote; the account keeps the declaration's Quote closure it was built with.
+	quote func(string, int64) (ledger.VisibleQuote, error)
 }
 
 func newSharedTriggerFixture(t *testing.T) *sharedTriggerFixture {
@@ -56,8 +58,11 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*faccount.PaperA
 	if wrap != nil {
 		opts.Adapter = wrap(f.adapter)
 	}
-	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{"BTC": i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(_ string, now int64) (ledger.VisibleQuote, error) {
-		return ledger.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+	bridge := &biz.SharedOrderBridgeConfig{Version: "v1", Instruments: map[string]ledger.Instrument{"BTC": i}, Strategies: map[string]biz.SharedStrategyBinding{"legacy": {ID: "ts", StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.NewFromInt(1000)}}, Risk: ledger.PortfolioRisk{MarginRate: dnum.RequireFromString("0.1"), MaxAccountMargin: dnum.NewFromInt(1000), MaxVirtualGross: dnum.NewFromInt(1000), StrategyGrossLimits: map[ledger.StrategyID]dnum.Dec{"ts": dnum.NewFromInt(1000)}}, Quote: func(id string, now int64) (ledger.VisibleQuote, error) {
+		if f.quote != nil {
+			return f.quote(id, now)
+		}
+		return f.baseQuote(id, now)
 	}, IntentTTLMS: 1000}
 	f.key, f.opts, f.bridge = key, opts, bridge
 	f.rt, err = p.NewRuntime(Options{Mode: core.RunModeBackTest, AccountOwnerKey: &key, SharedExecution: opts, SharedOrderBridge: bridge})
@@ -87,6 +92,25 @@ func newSharedTriggerFixtureWithAdapter(t *testing.T, wrap func(*faccount.PaperA
 	f.rt.Market.Prices.SetBarPriceAt(100, f.job.Ins, 100)
 	return f
 }
+
+// tune edits the order-bridge declaration after the runtime and manager exist. The replay manager owns a copy of
+// the declaration, so the shared declaration, the runtime's Hub declaration and the manager's copy all change.
+func (f *sharedTriggerFixture) tune(edit func(*biz.SharedOrderBridgeConfig)) {
+	edit(f.bridge)
+	if hb := f.rt.BizDeps().HubOrderBridge; hb != nil {
+		edit(&hb.Bridge)
+	}
+	if m, ok := f.manager.(*orders.TSOrderMgr); ok {
+		m.Mu.Lock()
+		edit(&m.Config.Bridge)
+		m.Mu.Unlock()
+	}
+}
+
+func (f *sharedTriggerFixture) baseQuote(_ string, now int64) (ledger.VisibleQuote, error) {
+	return ledger.VisibleQuote{Bid: f.price, Ask: f.price, AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+}
+
 func (f *sharedTriggerFixture) entry(t *testing.T, req *strat.EnterReq) *ormo.InOutOrder {
 	t.Helper()
 	if err := f.job.Orders().Open(req); err != nil {
@@ -101,6 +125,19 @@ func (f *sharedTriggerFixture) entry(t *testing.T, req *strat.EnterReq) *ormo.In
 	}
 	return rows[0]
 }
+
+// view is the order as the registry publishes it now. The unified manager publishes an immutable view per update
+// instead of mutating the object a strategy already holds, so a test re-reads it after the account advanced.
+func (f *sharedTriggerFixture) view(t *testing.T, od *ormo.InOutOrder) *ormo.InOutOrder {
+	t.Helper()
+	rows, lock := f.rt.Orders.GetOpenODs("default")
+	lock.Lock()
+	defer lock.Unlock()
+	if cur := rows[od.ID]; cur != nil {
+		return cur
+	}
+	return od
+}
 func (f *sharedTriggerFixture) observe(t *testing.T, price float64, bar int64) {
 	t.Helper()
 	f.price = dnum.NewFromFloat(price)
@@ -108,7 +145,7 @@ func (f *sharedTriggerFixture) observe(t *testing.T, price float64, bar int64) {
 	now := 100 + bar
 	f.rt.Clock.SetTimeMS(now)
 	f.rt.Market.Prices.SetBarPriceAt(now, f.job.Ins, price)
-	if err := f.manager.UpdateByDataSeries(nil, &orm.DataSeries{Source: "kline", Sid: 1, TimeFrame: "1m", TimeMS: now - 1, EndMS: now, Closed: true, Values: map[string]any{"close": price}}); err != nil {
+	if err := f.manager.UpdateByDataSeries(nil, &orm.DataSeries{Source: "kline", Sid: 1, TimeFrame: f.job.TimeFrame, TimeMS: now - 1, EndMS: now, Closed: true, Values: map[string]any{"close": price}}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -82,7 +82,7 @@ func TestSharedDelayedFundingClassifiesNativeInstrumentHistory(t *testing.T) {
 			eth.ID = "ETH"
 			f.bridge.Instruments["ETH"] = eth
 			if err := f.rt.SharedExecution().RegisterAccountQuotes([]ledger.Instrument{eth}, func(_ context.Context, id string, now int64) (ledger.VisibleQuote, error) {
-				return f.bridge.Quote(id, now)
+				return f.baseQuote(id, now)
 			}, f.rt.Clock.TimeMS); err != nil {
 				t.Fatal(err)
 			}

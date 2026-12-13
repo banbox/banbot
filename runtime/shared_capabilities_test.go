@@ -39,6 +39,7 @@ func TestSharedCloseDelayUsesLastCommittedEntryFill(t *testing.T) {
 			// Acceptance precedes the actual visible limit fill by 100ms.
 			od := f.entry(t, &strat.EnterReq{Tag: "delayed", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90})
 			f.observe(t, 90, 100)
+			od = f.view(t, od)
 			if od.Enter.UpdateAt != 200 {
 				t.Fatalf("entry fill timestamp %d", od.Enter.UpdateAt)
 			}
@@ -98,6 +99,7 @@ func TestSharedDirectOrderExitBypassesDelayPreservingStyleAndCommand(t *testing.
 				if !reflect.DeepEqual(*req, original) {
 					t.Fatal("direct exit mutated caller request")
 				}
+				od = f.view(t, od)
 				if od.Exit == nil || od.Exit.OrderType != core.OrderTypeEnums[style] || od.Exit.Price != req.Limit {
 					t.Fatalf("direct exit was delayed or lost requested style: %+v", od.Exit)
 				}
@@ -178,8 +180,11 @@ func TestSharedRelayPreservesLimitStyleAtCurrentSidePrice(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
-					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				{
+					fn := func(_ string, now int64) (ledger.VisibleQuote, error) {
+						return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+					}
+					f.quote = fn
 				}
 				manager, err := orders.NewTSOrderMgr(f.rt.BizDeps(), f.rt.BizDeps().HubOrderBridge, nil)
 				if err != nil {
@@ -276,8 +281,11 @@ func TestSharedEntryResolvesConfiguredOrderStyle(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
-					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				{
+					fn := func(_ string, now int64) (ledger.VisibleQuote, error) {
+						return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+					}
+					f.quote = fn
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSpec(&config.Config{OrderType: style, StopEnterBars: 2})
@@ -329,8 +337,11 @@ func TestSharedExitResolvesConfiguredStyleWithoutForceDowngrade(t *testing.T) {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/short=%v", style, short), func(t *testing.T) {
 				f := newSharedTriggerFixture(t)
-				f.bridge.Quote = func(_ string, now int64) (ledger.VisibleQuote, error) {
-					return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+				{
+					fn := func(_ string, now int64) (ledger.VisibleQuote, error) {
+						return ledger.VisibleQuote{Bid: f.price.Sub(dnum.NewFromInt(1)), Ask: f.price.Add(dnum.NewFromInt(1)), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: f.bar}, nil
+					}
+					f.quote = fn
 				}
 				deps := f.rt.BizDeps()
 				deps.Config = config.NewSpec(&config.Config{OrderType: style})
