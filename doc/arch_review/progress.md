@@ -262,3 +262,13 @@
 | W11-PROCROOT | 剩余进程级单例（kill switch、activeProcesses、banio、脚本宿主共享、DataDir 等）收归显式进程根对象，从 cli 根命令向下传递；全局白名单继续收缩 | XC-5 | 已完成待合并 | refactor/w11-procroot；`cli.App` 创建 `entry.Root`（熔断开关、`runtime.ProcessSet`、`script.SharedSet`、脚本宿主接线、展示所有权），经 cobra 上下文与 `entry.Process.Root` 向下传递，无隐藏默认 Process；`core.KillSwitch` 实例经 `rtenv.Env.Kill` 到 `control`/`approval`/`safeguard`；过滤宿主挂 `Catalog.Attachment`，`scriptmcp` 实时环境用 `biz.SlotOf`；删除 banio 进程级连接（无生产安装方）、`config.DataDir/stratDir`/`LoadOptions.Init`、`config.RuleCatalog` 端口（`rule` 上移 L0）、包级 cli 注册表；`strat.outputStateInitMu` 改 CAS 发布；白名单 29→6（4 个包，仅身份计数器与性能池/类型记忆）；新增双 Root 并存测试（`entry/root_test.go`）、`core`/`script`/`goods`/`strat` 隔离测试；XC-5 关闭 |
 | W11-REVIEW | 第 11 波已合并改动的独立正确性审查 | 复核 | 已合并 | 修复 5 个经测试确认的缺陷：derive 窗口字面量不再进入 ops 导致派生序列身份哈希漂移（已钉住旧哈希）；点号名两侧空白改变名称；不可变表守卫漏掉经切片元素写入；包装 venue 后 LastPrices 不可用（新增 `exgvenue.FetchLastPrices`）；历史市场快照在无 `MarketSetter` 时先改写了调用方 map |
 
+## 第 12 波（继续清偿守卫白名单与剩余部分完成项）
+
+| 任务 | 内容 | 对应条目 | 状态 | 备注 |
+|---|---|---|---|---|
+| W12-FACTOR | FAC-11 冻结期列式提取；factor/quant 超复杂度函数拆分（36+3 项） | FAC-11 / XC-6 | 进行中 | |
+| W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 进行中 | |
+| W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 进行中 | |
+| W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 进行中 | |
+| W12-CLOCKCTX | web/orm/data/rpc/script 等 xc7 ctxbg 与 timenow 白名单收缩（注入时钟与调用方 ctx） | XC-7 | 进行中 | |
+
