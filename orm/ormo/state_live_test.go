@@ -1,6 +1,9 @@
 package ormo
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestOrderStateTriggerAndDirtySaveAreScoped(t *testing.T) {
 	first := NewOrderState()
@@ -31,7 +34,7 @@ func TestOrderStateTriggerAndDirtySaveAreScoped(t *testing.T) {
 		t.Fatal("trigger registration did not bind the order to its owning state")
 	}
 
-	if err := first.SaveDirtyODs("unused", "shared"); err != nil {
+	if err := first.SaveDirtyODs(context.Background(), "shared"); err != nil {
 		t.Fatalf("save dirty orders: %v", err)
 	}
 	if got := firstOpen[order.ID]; got != order {

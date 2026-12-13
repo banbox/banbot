@@ -167,7 +167,7 @@ func TestExplicitOrderUsesBoundRuntimeDependencies(t *testing.T) {
 	}
 
 	clock.SetTimeMS(100_001)
-	if err := order.LocalExit(0, "runtime-local-exit", 0, "", ""); err != nil {
+	if err := order.LocalExit(context.Background(), 0, "runtime-local-exit", 0, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := order.Exit.Price; got != 110 {
@@ -215,7 +215,7 @@ func TestSaveToDbRestoresIDsWhenEnterInsertFails(t *testing.T) {
 	od := newTestOrder()
 	od.BindState(state)
 	od.DirtyInfo = true
-	if err := od.saveToDb(); err == nil {
+	if err := od.saveToDb(context.Background()); err == nil {
 		t.Fatal("expected forced enter insert failure")
 	}
 	if od.ID != 0 || od.Enter.ID != 0 || od.Enter.InoutID != 0 {
@@ -243,12 +243,12 @@ func TestSaveToDbPersistsRemovalOfLastInfoValue(t *testing.T) {
 	state := useTempTradeDB(t)
 	od := newTestOrder()
 	od.BindState(state)
-	if err := od.saveToDb(); err != nil {
+	if err := od.saveToDb(context.Background()); err != nil {
 		t.Fatalf("save initial order: %v", err)
 	}
 
 	od.SetInfo("LocalTrigger", nil)
-	if err := od.saveToDb(); err != nil {
+	if err := od.saveToDb(context.Background()); err != nil {
 		t.Fatalf("save removed info: %v", err)
 	}
 
@@ -277,7 +277,7 @@ func TestSaveToDbRollsBackMainWhenEnterUpdateFails(t *testing.T) {
 	state := useTempTradeDB(t)
 	od := newTestOrder()
 	od.BindState(state)
-	if err := od.saveToDb(); err != nil {
+	if err := od.saveToDb(context.Background()); err != nil {
 		t.Fatalf("save initial order: %v", err)
 	}
 
@@ -300,7 +300,7 @@ func TestSaveToDbRollsBackMainWhenEnterUpdateFails(t *testing.T) {
 	od.Enter.Price = 123
 	od.DirtyMain = true
 	od.DirtyEnter = true
-	if err := od.saveToDb(); err == nil {
+	if err := od.saveToDb(context.Background()); err == nil {
 		t.Fatal("expected forced enter update failure")
 	}
 	if !od.DirtyMain || !od.DirtyEnter {

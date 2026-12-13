@@ -1,6 +1,7 @@
 package ormo
 
 import (
+	"context"
 	"reflect"
 	"sync/atomic"
 	"time"
@@ -406,9 +407,8 @@ func (s *OrderState) softwareEditEnabled() bool {
 }
 
 // SaveDirtyODs saves dirty orders owned by this state and removes terminal
-// orders from its open-order registry. The path argument is unused because an
-// order carries its own state.
-func (s *OrderState) SaveDirtyODs(_ string, account string) *errs.Error {
+// orders from its open-order registry.
+func (s *OrderState) SaveDirtyODs(ctx context.Context, account string) *errs.Error {
 	if s == nil || s.openOrders == nil || s.openGuard == nil {
 		return nil
 	}
@@ -444,7 +444,7 @@ func (s *OrderState) SaveDirtyODs(_ string, account string) *errs.Error {
 
 	var saveErr *errs.Error
 	for _, order := range dirty {
-		if err := order.Save(); err != nil && saveErr == nil {
+		if err := order.Save(ctx); err != nil && saveErr == nil {
 			saveErr = err
 		}
 	}

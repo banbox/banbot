@@ -1,6 +1,7 @@
 package ormo
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/core"
@@ -123,7 +124,7 @@ func TestOrderStateSimulationCounterUsesRuntimeCore(t *testing.T) {
 	state.BindCore(runtimeCore)
 	order := &InOutOrder{IOrder: &IOrder{TaskID: -1, Status: InOutStatusInit}}
 	order.BindState(state)
-	if saveErr := order.Save(); saveErr != nil {
+	if saveErr := order.Save(context.Background()); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	if runtimeCore.NewSimOrderCount() != 1 {

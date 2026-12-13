@@ -116,7 +116,7 @@ func (s *SeriesStore) Read(ctx context.Context, info *orm.SeriesInfo, target *or
 // CheckDataRecordPage verifies a complete adapter page before it is retained or
 // published. A zero SID remains accepted for legacy target-bound sources.
 func CheckDataRecordPage(ctx context.Context, rows []*orm.DataRecord, sid int32, startMS, endMS int64, limit int) error {
-	if ctx != nil && ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if limit > 0 && len(rows) > limit {

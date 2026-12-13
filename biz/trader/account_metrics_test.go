@@ -438,7 +438,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 			Enter: &ormo.ExOrder{Enter: true, Amount: 1, Filled: 1, Average: 6000, Status: ormo.OdStatusClosed},
 		}
 		od.BindState(deps.Orders)
-		if sErr := od.Save(); sErr != nil {
+		if sErr := od.Save(context.Background()); sErr != nil {
 			t.Fatal(sErr)
 		}
 

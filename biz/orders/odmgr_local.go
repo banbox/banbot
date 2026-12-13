@@ -1056,7 +1056,7 @@ func (o *SimBroker) TryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, t
 				if moveBE {
 					od.TightenSLToBreakeven(0)
 				}
-				if err := od.Save(); err != nil {
+				if err := od.Save(o.ctx()); err != nil {
 					o.Logger().Error("save cutPart parent order fail", zap.String("key", od.Key()), zap.Error(err))
 				}
 				err := o.LocalExit(part, fill.TimeMS, exitTag, fill.Price, "", fill.OrderType)
@@ -1126,7 +1126,7 @@ func (o *SimBroker) TryFillTriggers(od *ormo.InOutOrder, bar *orm.SeriesOHLCV, t
 			} else {
 				_ = od.SetTakeProfit(nil)
 			}
-			err := od.Save()
+			err := od.Save(o.ctx())
 			if err != nil {
 				o.Logger().Error("save cutPart parent order fail", zap.String("key", od.Key()), zap.Error(err))
 			}
