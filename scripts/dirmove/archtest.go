@@ -35,6 +35,7 @@ func (p *plan) rewriteArchtest() error {
 		var out string
 		if strings.HasSuffix(rel, ".go") {
 			out = p.rewriteTableLiterals(lit, string(data))
+			out = p.importRewriter()(out)
 			out = p.forgetEntries(out)
 		} else {
 			out = p.rewriteAllowlistLines(line, string(data))
