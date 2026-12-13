@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -87,13 +88,6 @@ type hubFrozenCommand struct {
 	Rejected bool `json:",omitempty"`
 	// Attempts counts the failed sends of an edit command (see sendLocked).
 	Attempts int `json:",omitempty"`
-	// Imported marks a command carried over from the legacy SharedOrderMgr
-	// checkpoint (hub_order_legacy_import.go). It is finished history: a retry
-	// with the same ID replays OrderIDs without comparing hashes (the facades
-	// hash different encodings) and without sending, and resumeCommands never
-	// resends it. OrderIDs are the legacy record's orders.
-	Imported bool    `json:",omitempty"`
-	OrderIDs []int64 `json:",omitempty"`
 
 	// Memory only: the asynchronous sender (hub_order_send.go) is applying the command, how often the owner
 	// could not take it, when it is offered again, and the admission state to give back if the entry is refused.
@@ -125,9 +119,6 @@ type hubOrderJournal struct {
 	// (hub_order_ladder.go). Additive: journals without them load unchanged.
 	Plans     map[string]*hubLotPlan  `json:",omitempty"`
 	Followups map[string]*hubFollowup `json:",omitempty"`
-	// Migrated records the one-time import of the SharedOrderMgr checkpoint
-	// (hub_order_legacy_import.go). Additive and informational.
-	Migrated *hubLegacyMigration `json:",omitempty"`
 	// RollIntents are the entry legs of positions closed at a contract roll, recorded before the old leg is
 	// sent (hub_roll.go): a restart between the two legs places the missing one, once.
 	RollIntents map[string]*hubRollIntent `json:",omitempty"`
@@ -231,6 +222,10 @@ func NewHubOrderMgr(deps *RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdC
 	}()
 	body, err := os.ReadFile(c.StatePath)
 	fresh := errors.Is(err, os.ErrNotExist)
+	if err == nil && (bytes.Contains(body, []byte(`"Imported":true`)) || bytes.Contains(body, []byte(`"Migrated":`))) {
+		// Journals seeded by the removed SharedOrderMgr checkpoint import: flatten the account and delete the journal.
+		err = errors.New("biz: Hub robot journal was imported from a legacy shared checkpoint, which is no longer supported: flatten the account (close positions, cancel pending orders) and remove the journal")
+	}
 	if err == nil {
 		err = json.Unmarshal(body, &m.journal)
 		if err == nil && (m.journal.Version != c.Bridge.Version || m.journal.Account != c.Account || m.journal.WriterID != c.WriterID || m.journal.Session == "" || m.journal.Writers == nil || m.journal.Commands == nil || m.journal.Lots == nil) {
@@ -251,11 +246,6 @@ func NewHubOrderMgr(deps *RuntimeDeps, cfg *HubOrderBridgeConfig, callback FnOdC
 				expected = current.Epoch
 			}
 			m.journal.Writers[b.ID] = &hubWriter{Expected: expected}
-		}
-		if err == nil {
-			// First start of an embedded account: import the legacy facade state
-			// before the journal exists on disk (see hub_order_legacy_import.go).
-			err = m.importLegacyCheckpoint(ctx)
 		}
 		if err == nil {
 			err = m.saveLocked()
@@ -444,7 +434,7 @@ func (m *HubOrderMgr) resumeCommands() error {
 	// can be pending after exits were frozen without sending).
 	pending := make([]*hubFrozenCommand, 0, len(m.journal.Commands))
 	for _, command := range m.journal.Commands {
-		if !command.Done && !command.Imported {
+		if !command.Done {
 			pending = append(pending, command)
 		}
 	}
@@ -751,12 +741,6 @@ func (m *HubOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.Ent
 	key := string(b.ID) + "/entry/" + req.CommandID
 	if req.CommandID != "" {
 		if cmd := m.journal.Commands[key]; cmd != nil {
-			if cmd.Imported {
-				if len(cmd.OrderIDs) == 0 {
-					return 0, errSharedEntryRejected
-				}
-				return cmd.OrderIDs[0], nil
-			}
 			if cmd.Hash != hash {
 				return 0, errors.New("biz: Hub command ID reused")
 			}
@@ -1050,13 +1034,6 @@ func (m *HubOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send 
 	key := string(b.ID) + "/exit/" + req.CommandID
 	if req.CommandID != "" {
 		if cmd := m.journal.Commands[key]; cmd != nil {
-			if cmd.Imported {
-				results := make([]execution.TimeSeriesExitResult, 0, len(cmd.OrderIDs))
-				for _, id := range cmd.OrderIDs {
-					results = append(results, execution.TimeSeriesExitResult{OrderID: id})
-				}
-				return results, nil
-			}
 			if cmd.Hash != hash {
 				return nil, errors.New("biz: Hub exit ID reused")
 			}
