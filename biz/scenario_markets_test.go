@@ -14,7 +14,7 @@ import (
 
 // ---- US stock short sale ----
 
-// US stocks on the us_stock profile (rule/profiles/us_stock.yml). The profile is a cash account; the
+// US stocks on the us_stock profile (rule/profile/profiles/us_stock.yml). The profile is a cash account; the
 // instrument carries the override the profile documents for a margin account: short selling allowed and a
 // Regulation T margin of 50%. Fees in June 2024:
 //   - commission USD 0.005 per share, minimum USD 1.00 per order (cap 1% of the trade value);
@@ -103,7 +103,7 @@ func TestScenarioUSStockShortThroughStrategy(t *testing.T) {
 
 // ---- forex with overnight swap, base currency different from the settlement currency ----
 
-// Margin FX on the forex profile (rule/profiles/forex.yml): no commission, margin as a rate of the position
+// Margin FX on the forex profile (rule/profile/profiles/forex.yml): no commission, margin as a rate of the position
 // value (4% reported by the instrument), overnight swap at the daily roll, one net position. The pair
 // USD/JPY settles in JPY; the account's base currency is USD. The FX provider converts through the price of
 // the catalog instrument quoting USD/JPY, i.e. the pair itself.

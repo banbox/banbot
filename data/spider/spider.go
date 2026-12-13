@@ -743,7 +743,7 @@ func klineLoopWaitMS(nowMS, tfMSecs int64) int64 {
 func klineLoopLimit(nowMS, expectMS, tfMSecs int64, cal ...*calendar.Calendar) int {
 	need := (nowMS-expectMS)/tfMSecs + 2
 	if len(cal) > 0 && !cal[0].Full() {
-		need = int64(cal[0].BarCount(tfMSecs, expectMS, nowMS)) + 2
+		need = int64(cal[0].Bind(tfMSecs).Count(expectMS, nowMS)) + 2
 	}
 	if need > klineLoopMaxLimit {
 		return 0
@@ -759,7 +759,7 @@ func klineLoopDue(cal *calendar.Calendar, nowMS, expectMS, tfMSecs int64) bool {
 	if cal.Full() {
 		return true
 	}
-	return cal.Align(tfMSecs, nowMS) > cal.FirstBar(tfMSecs, expectMS)
+	return cal.Bind(tfMSecs).Align(nowMS) > cal.Bind(tfMSecs).First(expectMS)
 }
 
 // fetchLoopKlines fetches one completed-bar batch. It returns false only when
@@ -836,7 +836,7 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF string) bool 
 					barNum += len(bars)
 					pairLock.Unlock()
 					// The next expected bar: the next open across a break or a close.
-					sta.ExpectMS = cal.NextBar(mntMSecs, bars[len(bars)-1].Time)
+					sta.ExpectMS = cal.Bind(mntMSecs).Next(bars[len(bars)-1].Time)
 					exs := m.Deps.Symbols.BySID(sta.Sid)
 					if exs == nil {
 						return errs.NewMsg(core.ErrInvalidSymbol, "symbol id %d is not owned by spider miner", sta.Sid)

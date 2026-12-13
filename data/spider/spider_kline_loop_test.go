@@ -121,7 +121,7 @@ func (e *sessionLoopExchange) FetchOHLCV(symbol, _ string, since int64, _ int, _
 	e.calls[symbol]++
 	var bars []*banexg.Kline
 	const minute = int64(60000)
-	for label := e.cal.FirstBar(minute, since); label <= e.now; label = e.cal.NextBar(minute, label) {
+	for label := e.cal.Bind(minute).First(since); label <= e.now; label = e.cal.Bind(minute).Next(label) {
 		if !e.cal.IsOpenAt(label) {
 			break
 		}

@@ -23,6 +23,7 @@ import (
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -59,7 +60,7 @@ func (m HubInstrumentMarket) override() (*rule.Patch, error) {
 	if m.Override == "" {
 		return nil, nil
 	}
-	return rule.ParsePatch([]byte(m.Override))
+	return profile.ParsePatch([]byte(m.Override))
 }
 
 // sessionMarketType reads the venue market type back from an account's venue-session identity

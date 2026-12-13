@@ -30,7 +30,7 @@ func TestAdmissionRoundUsesSessionLabel(t *testing.T) {
 		return at.UnixMilli()
 	}
 	created := shanghaiMS(t, "2024-03-05 10:30:00") // close of 09:30-10:30 = open of 10:30-11:30
-	label := cal.Align(hourMS, created)
+	label := cal.Bind(hourMS).Align(created)
 	if label != created {
 		t.Fatalf("label = %d, want the bar opening at 10:30", label)
 	}
@@ -48,7 +48,7 @@ func TestAdmissionRoundUsesSessionLabel(t *testing.T) {
 		{"2024-03-05 11:30:00", shanghaiMS(t, "2024-03-05 13:00:00")}, // the close before lunch: the next bar
 	} {
 		ms := shanghaiMS(t, tc.at)
-		round := admissionRound(&store.TimeSeriesMetadata{TimeFrame: "1h", CreatedMS: ms, RoundMS: cal.Align(hourMS, ms)})
+		round := admissionRound(&store.TimeSeriesMetadata{TimeFrame: "1h", CreatedMS: ms, RoundMS: cal.Bind(hourMS).Align(ms)})
 		if round != tc.wantRound {
 			t.Fatalf("%s: round = %d, want %d", tc.at, round, tc.wantRound)
 		}

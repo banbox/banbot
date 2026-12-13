@@ -733,7 +733,7 @@ Claude Code 插件和独立 skills 位于 [packaging/mcp](../../packaging/mcp/RE
 - 年化因子（唯一入口 `opt/metrics.AnnualFactor(endMS, cals...)` → `calendar.DaysPerYear`）：**组合的日频序列建立在所有涉及品种交易日的并集上，因子 = 并集每年的日期数（过去 365 个日期内至少一个日历开市的日期数，按 365 折算）**；只有一个市场时等于该市场每年交易日数（美股约 252、A 股约 243），含 24x7 品种恒为 365（与旧行为逐位一致）。`utils` 不再提供默认 252 的 `SharpeRatio`/`SortinoRatio`（及 `Dec*`）：调用方必须经 `*Adv`/`*By` 显式给出周期数；`data.CalcFilePerfs` 用文件自身的采样（观测数 / 已过年数）年化，采样未知时输出未年化的逐期比率。它用于 `CalcMeasuresByReal(.., "1d", factor, ..)`（`BTResult.AnnualDays` 输出，非 365 时指标表显示 `Trading Days / Year`）、`measuresByOrderCurve(curve, factor)` 的 Sharpe/Sortino。
 - Ulcer：`dailyEquity` 仍逐 UTC 日采集；含非 24x7 品种时，`collectUlcer` 经 `calendarUlcer` 只保留 UTC 日期是并集交易日的收盘（初始权益总计入），周末/假日的重复收盘不稀释指数。`UlcerPerformanceIndex` 的年数是日历时间（365.2425 天/年），不随市场变化。
 - 拒单：`BTResult.RejectCounts`（`detail.json` 的 `rejectCounts`）按类型化原因码（`below_lot`、`no_short`、`insufficient_funds`…）计数，优先取策略状态的计数器（`OpenOrder` 预检、账本拒绝、Hub 丢弃），其次订单管理器的 `RejectCounts()`（键 `symbol code`，按 code 汇总），都没有时退化为历史订单的 `Info[Reject]`；文本报告 `Rejections` 行。
-- `web/base/order_excursion.go`：非 24x7 品种的 K 线网格取 `Calendar.NextBucket`（跳过午休/休市日），24x7 仍为 epoch 对齐。
+- `web/base/order_excursion.go`：非 24x7 品种的 K 线网格取 `Grid.NextBucket`（`cal.Bind(周期毫秒)`）（跳过午休/休市日），24x7 仍为 epoch 对齐。
 
 ## 5. 配置项与外部依赖
 

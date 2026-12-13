@@ -110,7 +110,7 @@ func (p *LiveProvider) acceptRevisionRows(hold data.IDataFeeder, step int64, msg
 		}
 		row.Sid = row.Ins.ID
 		if row.EndMS == 0 {
-			row.EndMS = row.Ins.Calendar().BarEnd(step, row.TimeMS)
+			row.EndMS = row.Ins.Calendar().Bind(step).BarEnd(row.TimeMS)
 		}
 		row.Closed = true
 		key := seriesRevisionKey(&row)

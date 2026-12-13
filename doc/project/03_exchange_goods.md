@@ -161,7 +161,7 @@
 
 ### 6. 时间对齐
 
-`exg` 不提供对齐偏移。所有 bar 的对齐、结束时间、相邻 bar 与期望根数都由品种的交易日历给出：`orm.Instrument.Calendar()` 返回 `*calendar.Calendar`（全天候为 `calendar.FullDay`），数据路径调用其 `Align`/`BarEnd`/`NextBar`/`BarCount` 等网格方法，见 `09_calendar.md`「时间网格」与 `02_data_storage.md`「运行时日历服务」。
+`exg` 不提供对齐偏移。所有 bar 的对齐、结束时间、相邻 bar 与期望根数都由品种的交易日历给出：`orm.Instrument.Calendar()` 返回 `*calendar.Calendar`（全天候为 `calendar.FullDay`），数据路径经 `Calendar.Bind(tfMS)` 得到的 `Grid` 调用 `Align`/`BarEnd`/`Next`/`Count` 等方法，见 `09_calendar.md`「时间网格」与 `02_data_storage.md`「运行时日历服务」。
 
 ### 6a. 交易日历：`calendar_id`、取数与装载（`exg/calendar*.go`）
 

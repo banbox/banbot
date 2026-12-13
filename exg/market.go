@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/bex"
@@ -292,7 +293,7 @@ func NewMarkets(cfg *config.Config, opts MarketOptions) (*Markets, *errs.Error) 
 			ctx.Profile = label
 		}
 		rawClass, rawSymbols := market.Rules.Raw()
-		classRule, symbolRules, ruleErr := rule.ParseMarketPatches("markets."+label+".rules", rawClass, rawSymbols)
+		classRule, symbolRules, ruleErr := profile.ParseMarketPatches("markets."+label+".rules", rawClass, rawSymbols)
 		if ruleErr != nil {
 			set.Close()
 			return nil, errs.NewMsg(core.ErrBadConfig, "%s", ruleErr.Error())

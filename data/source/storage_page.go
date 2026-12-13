@@ -88,7 +88,7 @@ func ReadSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, sour
 	toTFMS := int64(toTFSecs) * 1000
 	// Buckets follow the target's calendar: the epoch grid around the clock, sessions otherwise.
 	cal := target.Calendar()
-	alignedStart := cal.FirstBar(toTFMS, startMS)
+	alignedStart := cal.Bind(toTFMS).First(startMS)
 	if alignedStart >= endMS {
 		return nil, nil
 	}
@@ -97,20 +97,20 @@ func ReadSeriesStoreOrResample(ctx context.Context, store *orm.SeriesStore, sour
 		subEndMS = math.MaxInt64
 	} else {
 		// The label after the bucket that holds endMS-1 (or after the next one when endMS-1 is not traded).
-		lastBucketStart := cal.Align(toTFMS, endMS-1)
+		lastBucketStart := cal.Bind(toTFMS).Align(endMS - 1)
 		if math.MaxInt64-toTFMS < lastBucketStart {
 			subEndMS = math.MaxInt64
 		} else {
-			subEndMS = cal.NextBar(toTFMS, lastBucketStart)
+			subEndMS = cal.Bind(toTFMS).Next(lastBucketStart)
 		}
 	}
 	if limit > 0 && int64(limit) <= (math.MaxInt64-alignedStart)/toTFMS {
-		if capEnd := cal.BarsAhead(toTFMS, alignedStart, limit); capEnd < subEndMS {
+		if capEnd := cal.Bind(toTFMS).Ahead(alignedStart, limit); capEnd < subEndMS {
 			subEndMS = capEnd
 		}
 	}
 	// A daily or longer bucket can open before its label (night session): read its sub-rows from there.
-	subStartMS := cal.BarOpen(toTFMS, alignedStart)
+	subStartMS := cal.Bind(toTFMS).Open(alignedStart)
 
 	rawReadCtx := orm.WithSeriesReadByteLimit(ctx, 0)
 	for _, subTF := range resampler.SubTimeFrames(info.TimeFrame) {
@@ -165,7 +165,7 @@ func filterClosedBucketSubRecords(subSeries []*orm.DataSeries, startMS, endMS, t
 		if len(bucket) == 0 {
 			return
 		}
-		if bucketTime >= startMS && bucketTime < endMS && bucket[len(bucket)-1].EndMS == cal.BarEnd(toTFMS, bucketTime) {
+		if bucketTime >= startMS && bucketTime < endMS && bucket[len(bucket)-1].EndMS == cal.Bind(toTFMS).BarEnd(bucketTime) {
 			out = append(out, bucket...)
 		}
 		bucket = nil
@@ -175,7 +175,7 @@ func filterClosedBucketSubRecords(subSeries []*orm.DataSeries, startMS, endMS, t
 		if rec == nil {
 			continue
 		}
-		bt, _ := cal.Slot(toTFMS, 0, rec.TimeMS)
+		bt, _ := cal.Bind(toTFMS).Slot(0, rec.TimeMS)
 		if len(bucket) > 0 && bt != bucketTime {
 			flush()
 		}

@@ -6,10 +6,11 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
 )
 
 func aShare(t testing.TB) ledger.Instrument {
-	r, err := rule.NewResolver()
+	r, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}

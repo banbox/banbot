@@ -677,7 +677,7 @@ func seriesEndMSForMatch(evt *orm.DataSeries) int64 {
 	if evt.TimeFrame != "" {
 		tfMS := int64(utils.TFToSecs(evt.TimeFrame)) * 1000
 		if cal := sessionCalendar(evt.Ins); cal != nil {
-			return cal.BarEnd(tfMS, evt.TimeMS)
+			return cal.Bind(tfMS).BarEnd(evt.TimeMS)
 		}
 		return evt.TimeMS + tfMS
 	}

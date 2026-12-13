@@ -52,7 +52,7 @@ exchange := market.DataExchange()
 
 ## 交易日历
 
-bar 对齐由品种的交易日历给出：`orm.Instrument.Calendar()` 的 `Align` / `BarEnd` / `NextBar`。exg 负责从场所取得并保存日历：
+bar 对齐由品种的交易日历给出：`orm.Instrument.Calendar().Bind(tfMS)` 的 `Align` / `BarEnd` / `Next`。exg 负责从场所取得并保存日历：
 
 - `CalendarRefOf(info *banexg.ExgInfo, market *banexg.Market) (CalendarRef, error)`：市场使用哪个日历（`ID`、`TZ`、`Sessions`、`Exchange`、`ExchangeWide` 等）；始终开市的市场为 `calendar.FullDayID`。`CalendarID(info, market)` 只返回 id
 - `CalendarStore`：日历持久化接口（`GetCalendarCoverage`、`ListCalendarCoverage`、`GetCalendarDays`、`SaveCalendar`），数据库实现为 `orm.CalendarStore`

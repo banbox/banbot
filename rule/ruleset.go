@@ -225,21 +225,55 @@ func compile(p *profile, spec *Spec) (*RuleSet, error) {
 	return rs, nil
 }
 
+// build is the pipeline from layered declarations to an immutable RuleSet, four pure steps: parse merges the
+// layers that apply to spec and decodes the result, validate checks it and resolves its enumerations, expand
+// derives the grids, ladders and rates the per-fill path reads, and freeze compiles the fee components, the
+// last part that can fail.
 func build(p *profile, spec *Spec) (*RuleSet, error) {
-	def, err := p.resolveDef(spec)
+	def, err := p.resolveDef(spec) // parse
 	if err != nil {
 		return nil, err
 	}
-	r := &RuleSet{profile: p.name, spec: *spec, def: def, inverse: spec.Inverse}
-	r.spec.Ticks = append([]TickBand(nil), spec.Ticks...)
-	r.spec.Fees = append([]SpecFee(nil), spec.Fees...)
-	r.suspended, r.closeOnly = spec.Status == StatusSuspended, spec.Status == StatusCloseOnly
+	chk, err := validate(def)
+	if err != nil {
+		return nil, err
+	}
+	r := expand(p.name, spec, def, chk)
+	if err = freeze(r, p, def); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
 
-	if r.mult = def.Multiplier; r.mult == 0 {
-		r.mult = 1
+// checked holds what validate resolved from the declaration: the enumeration values as indexes.
+type checked struct {
+	limitLock   bool
+	sessions    []sessionRule
+	sessionElse SessionMode
+	oddLot      int
+	marginMode  int
+	hedge       bool
+	cover       int
+}
+
+// orLong is the pair of figures by sideIdx; an unset short figure is the long one.
+func orLong(long, short float64) [2]float64 {
+	if short == 0 {
+		short = long
+	}
+	return [2]float64{long, short}
+}
+
+// validate checks a decoded declaration and resolves its enumerations.
+func validate(def *ruleDef) (*checked, error) {
+	var err error
+	c := &checked{}
+	mult := def.Multiplier
+	if mult == 0 {
+		mult = 1
 	}
 	sz, mg := &def.Sizing, &def.Margin
-	if err = nonNeg("multiplier", r.mult, "sizing.lot", sz.Lot, "sizing.qty_step", sz.QtyStep, "sizing.min_qty", sz.MinQty,
+	if err = nonNeg("multiplier", mult, "sizing.lot", sz.Lot, "sizing.qty_step", sz.QtyStep, "sizing.min_qty", sz.MinQty,
 		"sizing.max_qty", sz.MaxQty, "sizing.min_notional", sz.MinNotional, "sizing.tick", sz.Tick, "margin.rate", mg.Rate,
 		"margin.maint", mg.Maint, "margin.leverage", mg.Leverage, "margin.max_leverage", mg.MaxLeverage,
 		"sizing.min_buy_qty", sz.MinBuyQty, "sizing.buy_qty_step", sz.BuyQtyStep, "margin.rate_short", mg.RateShort,
@@ -254,87 +288,47 @@ func build(p *profile, spec *Spec) (*RuleSet, error) {
 	if tr.SellLockDays < 0 {
 		return nil, fmt.Errorf("tradability.sell_lock_days: invalid value %d", tr.SellLockDays)
 	}
-	r.lockDays, r.shortOK = tr.SellLockDays, tr.ShortAllowed
 	lim, err := enum("tradability.price_limit", tr.PriceLimit, "none", "lock")
 	if err != nil {
 		return nil, err
 	}
-	r.limitLock = lim == 1
+	c.limitLock = lim == 1
 	for kind, mode := range tr.Sessions {
 		m, err := enum("tradability.sessions."+kind, mode, "continuous", "auction", "closed")
 		if err != nil {
 			return nil, err
 		}
 		if kind == "default" {
-			r.sessionElse = SessionMode(m)
+			c.sessionElse = SessionMode(m)
 		} else {
-			r.sessions = append(r.sessions, sessionRule{kind, SessionMode(m)})
+			c.sessions = append(c.sessions, sessionRule{kind, SessionMode(m)})
 		}
 	}
 
 	// sizing
-	if r.oddLot, err = enum("sizing.odd_lot", sz.OddLot, "none", "close_all", "sell", "any"); err != nil {
+	if c.oddLot, err = enum("sizing.odd_lot", sz.OddLot, "none", "close_all", "sell", "any"); err != nil {
 		return nil, err
 	}
-	r.stepGrid = newGrid(sz.QtyStep)
-	r.openGrid = r.stepGrid
-	// The lot grid: the quantity step for fractional instruments, else the buy increment when the board has
-	// one, else the quantity step when odd lots may be opened, else the board lot.
-	lotName, lot := "sizing.buy_qty_step", sz.BuyQtyStep
-	if lot == 0 && r.oddLot != oddAny {
-		lotName, lot = "sizing.lot", sz.Lot
-	}
-	if !sz.Fractional && lot > 0 {
+	if lotName, lot := lotGrid(sz, c.oddLot); !sz.Fractional && lot > 0 {
 		if n := lot / sz.QtyStep; sz.QtyStep > 0 && math.Abs(n-math.Round(n)) > snapTol(n) {
 			return nil, fmt.Errorf("%s %v is not a multiple of qty_step %v", lotName, lot, sz.QtyStep)
 		}
-		r.openGrid = newGrid(lot)
 	}
-	r.minQty, r.maxQty, r.minNotional = sz.MinQty, sz.MaxQty, sz.MinNotional
-	if r.openMin = math.Max(sz.MinQty, sz.MinBuyQty); r.openGrid.step > 0 && sz.MinBuyQty > 0 {
-		// A minimum that is not itself on the grid anchors it: minimum, then steps.
-		if n := sz.MinBuyQty / r.openGrid.step; math.Abs(n-math.Round(n)) > snapTol(n) {
-			r.openBase = sz.MinBuyQty
-		}
-	}
-	ladder := sz.Ticks
-	if len(ladder) == 0 && sz.Tick > 0 {
-		ladder = []TickBand{{Tick: sz.Tick}}
-	}
+	ladder := tickLadder(sz)
 	for i, b := range ladder {
 		last := i == len(ladder)-1
 		if b.Tick <= 0 || (last && b.Upto != 0) || (!last && b.Upto <= 0) || (i > 0 && !last && b.Upto <= ladder[i-1].Upto) {
 			return nil, fmt.Errorf("sizing.ticks: band %d invalid (ascending upto, last upto 0, tick > 0)", i+1)
 		}
-		r.ticks = append(r.ticks, tickBand{b.Upto, newGrid(b.Tick)})
 	}
 
 	// margin
-	if r.marginMode, err = enum("margin.mode", mg.Mode, "cash", "rate", "leverage"); err != nil {
+	if c.marginMode, err = enum("margin.mode", mg.Mode, "cash", "rate", "leverage"); err != nil {
 		return nil, err
 	}
-	r.lev, r.maxLever = mg.Leverage, mg.MaxLeverage
-	orLong := func(long, short float64) [2]float64 { // by sideIdx; an unset short figure is the long one
-		if short == 0 {
-			short = long
-		}
-		return [2]float64{long, short}
-	}
-	r.marginRate, r.maint = orLong(mg.Rate, mg.RateShort), orLong(mg.Maint, mg.MaintShort)
-	if r.marginMode != modeCash { // a cash position is paid in full whatever margin the venue quotes
-		r.marginAmt, r.maintAmt = orLong(mg.Amount, mg.AmountShort), orLong(mg.MaintAmount, mg.MaintAmountShort)
-	}
-	for _, rate := range r.marginRate {
-		if r.marginMode == modeRate && (rate <= 0 || rate > 1) {
+	for _, rate := range orLong(mg.Rate, mg.RateShort) {
+		if c.marginMode == modeRate && (rate <= 0 || rate > 1) {
 			return nil, fmt.Errorf("margin.rate: must be in (0, 1] in rate mode, got %v", rate)
-		}
-	}
-	if r.marginMode == modeLeverage {
-		if r.lev == 0 {
-			r.lev = 1
-		}
-		if rate := math.Max(r.marginRate[0], r.marginRate[1]); r.maxLever == 0 && rate > 0 {
-			r.maxLever = 1 / rate
 		}
 	}
 	for i, t := range mg.Tiers {
@@ -345,7 +339,6 @@ func build(p *profile, spec *Spec) (*RuleSet, error) {
 		if (last && t.Upto != 0) || (!last && t.Upto <= 0) || (i > 0 && !last && t.Upto <= mg.Tiers[i-1].Upto) {
 			return nil, fmt.Errorf("margin.tiers: tier %d invalid (ascending upto, last upto 0)", i+1)
 		}
-		r.tiers = append(r.tiers, marginTier{t.Upto, t.MaxLeverage, t.Rate, t.Maint})
 	}
 
 	// position
@@ -353,8 +346,8 @@ func build(p *profile, spec *Spec) (*RuleSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.hedge = mode == 1
-	if r.cover, err = enum("position.cover", def.Position.Cover, "none", "close_today", "yesterday_first", "today_first", "close"); err != nil {
+	c.hedge = mode == 1
+	if c.cover, err = enum("position.cover", def.Position.Cover, "none", "close_today", "yesterday_first", "today_first", "close"); err != nil {
 		return nil, err
 	}
 	if _, err = enum("settlement.delivery", def.Settlement.Delivery, "", "cash", "physical"); err != nil {
@@ -372,11 +365,89 @@ func build(p *profile, spec *Spec) (*RuleSet, error) {
 	if def.Settlement.CashDays < 0 {
 		return nil, fmt.Errorf("settlement.cash_days: invalid value %d", def.Settlement.CashDays)
 	}
+	return c, nil
+}
 
-	if err = r.compileFees(p, def.Fees); err != nil {
-		return nil, err
+// lotGrid is the lot grid of opening orders: the quantity step for fractional instruments, else the buy
+// increment when the board has one, else the quantity step when odd lots may be opened, else the board lot.
+func lotGrid(sz *Sizing, oddLot int) (name string, lot float64) {
+	name, lot = "sizing.buy_qty_step", sz.BuyQtyStep
+	if lot == 0 && oddLot != oddAny {
+		name, lot = "sizing.lot", sz.Lot
 	}
-	return r, nil
+	return name, lot
+}
+
+// tickLadder is the tick bands of sizing: the ladder, else the single tick as one open band.
+func tickLadder(sz *Sizing) []TickBand {
+	if len(sz.Ticks) == 0 && sz.Tick > 0 {
+		return []TickBand{{Tick: sz.Tick}}
+	}
+	return sz.Ticks
+}
+
+// expand derives the values the per-fill path reads from a validated declaration. It cannot fail.
+func expand(name string, spec *Spec, def *ruleDef, c *checked) *RuleSet {
+	r := &RuleSet{profile: name, spec: *spec, def: def, inverse: spec.Inverse}
+	r.spec.Ticks = append([]TickBand(nil), spec.Ticks...)
+	r.spec.Fees = append([]SpecFee(nil), spec.Fees...)
+	r.suspended, r.closeOnly = spec.Status == StatusSuspended, spec.Status == StatusCloseOnly
+
+	if r.mult = def.Multiplier; r.mult == 0 {
+		r.mult = 1
+	}
+	sz, mg := &def.Sizing, &def.Margin
+
+	// tradability
+	tr := &def.Tradability
+	r.lockDays, r.shortOK = tr.SellLockDays, tr.ShortAllowed
+	r.limitLock, r.sessions, r.sessionElse = c.limitLock, c.sessions, c.sessionElse
+
+	// sizing
+	r.oddLot = c.oddLot
+	r.stepGrid = newGrid(sz.QtyStep)
+	r.openGrid = r.stepGrid
+	if _, lot := lotGrid(sz, c.oddLot); !sz.Fractional && lot > 0 {
+		r.openGrid = newGrid(lot)
+	}
+	r.minQty, r.maxQty, r.minNotional = sz.MinQty, sz.MaxQty, sz.MinNotional
+	if r.openMin = math.Max(sz.MinQty, sz.MinBuyQty); r.openGrid.step > 0 && sz.MinBuyQty > 0 {
+		// A minimum that is not itself on the grid anchors it: minimum, then steps.
+		if n := sz.MinBuyQty / r.openGrid.step; math.Abs(n-math.Round(n)) > snapTol(n) {
+			r.openBase = sz.MinBuyQty
+		}
+	}
+	for _, b := range tickLadder(sz) {
+		r.ticks = append(r.ticks, tickBand{b.Upto, newGrid(b.Tick)})
+	}
+
+	// margin
+	r.marginMode = c.marginMode
+	r.lev, r.maxLever = mg.Leverage, mg.MaxLeverage
+	r.marginRate, r.maint = orLong(mg.Rate, mg.RateShort), orLong(mg.Maint, mg.MaintShort)
+	if r.marginMode != modeCash { // a cash position is paid in full whatever margin the venue quotes
+		r.marginAmt, r.maintAmt = orLong(mg.Amount, mg.AmountShort), orLong(mg.MaintAmount, mg.MaintAmountShort)
+	}
+	if r.marginMode == modeLeverage {
+		if r.lev == 0 {
+			r.lev = 1
+		}
+		if rate := math.Max(r.marginRate[0], r.marginRate[1]); r.maxLever == 0 && rate > 0 {
+			r.maxLever = 1 / rate
+		}
+	}
+	for _, t := range mg.Tiers {
+		r.tiers = append(r.tiers, marginTier{t.Upto, t.MaxLeverage, t.Rate, t.Maint})
+	}
+
+	// position
+	r.hedge, r.cover = c.hedge, c.cover
+	return r
+}
+
+// freeze compiles the fee components, after which the RuleSet is never written again.
+func freeze(r *RuleSet, p *profile, def *ruleDef) error {
+	return r.compileFees(p, def.Fees)
 }
 
 // Profile is the name of the profile the rule set was resolved from.

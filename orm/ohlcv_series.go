@@ -94,11 +94,12 @@ func resampleOHLCVSeries(state *Catalog, exs *Instrument, tf string, rows, prev 
 		}
 		return mergeOHLCVExtraFields(big, bucketRows[0], bucketRows)
 	}
+	toGrid := cal.Bind(toTFMS)
 	for _, row := range rows {
 		if row == nil {
 			return nil, false, fmt.Errorf("series event is nil")
 		}
-		timeAlign, timeEnd := cal.Slot(toTFMS, shiftMS, row.TimeMS)
+		timeAlign, timeEnd := toGrid.Slot(shiftMS, row.TimeMS)
 		if big != nil && big.TimeMS == timeAlign {
 			bucketRows = append(bucketRows, row)
 			if err := mergeOHLCVCore(big, row); err != nil {
@@ -137,7 +138,7 @@ func resampleOHLCVSeries(state *Catalog, exs *Instrument, tf string, rows, prev 
 	}
 	lastFinished := false
 	if fromTFMS > 0 && len(result) > 0 {
-		lastFinished = cal.SlotDone(toTFMS, fromTFMS, shiftMS, rows[len(rows)-1].TimeMS, result[len(result)-1].TimeMS)
+		lastFinished = toGrid.SlotDone(cal.Bind(fromTFMS), shiftMS, rows[len(rows)-1].TimeMS, result[len(result)-1].TimeMS)
 	}
 	for i, row := range result {
 		if i < len(result)-1 || lastFinished {
@@ -152,13 +153,13 @@ func resampleOHLCVSeries(state *Catalog, exs *Instrument, tf string, rows, prev 
 // start of the target bucket and finishes tells whether the bar closes that
 // bucket. ok is false when the bar is not a valid OHLCV row, in which case the
 // caller must take the regular resample path (which reports the error).
-func OHLCVBucketStep(row *DataSeries, toTFMS int64, preFire float64, fromTFMS int64, cal *calendar.Calendar) (bucketStart int64, finishes, ok bool) {
-	if row == nil || toTFMS <= 0 || fromTFMS <= 0 || validateOHLCVSeries(row) != nil {
+func OHLCVBucketStep(row *DataSeries, preFire float64, to, from calendar.Grid) (bucketStart int64, finishes, ok bool) {
+	if row == nil || to.TF() <= 0 || from.TF() <= 0 || validateOHLCVSeries(row) != nil {
 		return 0, false, false
 	}
-	shiftMS := int64(float64(toTFMS) * preFire)
-	bucketStart, _ = cal.Slot(toTFMS, shiftMS, row.TimeMS)
-	return bucketStart, cal.SlotDone(toTFMS, fromTFMS, shiftMS, row.TimeMS, bucketStart), true
+	shiftMS := int64(float64(to.TF()) * preFire)
+	bucketStart, _ = to.Slot(shiftMS, row.TimeMS)
+	return bucketStart, to.SlotDone(from, shiftMS, row.TimeMS, bucketStart), true
 }
 
 func cloneOHLCVSeries(state *Catalog, row *DataSeries, exs *Instrument, tf string, toTFMS int64, isWarmUp bool) (*DataSeries, error) {
@@ -591,11 +592,11 @@ func (q *Queries) readStoredCore(req ReadRequest, revRead bool) ([]*DataSeries, 
 	cal := q.calendarOf(exs)
 	startMs, endMs = parseDownArgsCal(cal, tfMSecs, startMs, endMs, limit, withUnFinish, options.nowMS())
 	maxEndMs := endMs
-	finishEndMS := cal.Align(tfMSecs, endMs)
+	finishEndMS := cal.Bind(tfMSecs).Align(endMs)
 	unFinishMS := int64(0)
 	if withUnFinish {
 		curMs := options.nowMS()
-		unFinishMS = cal.Align(tfMSecs, curMs)
+		unFinishMS = cal.Bind(tfMSecs).Align(curMs)
 		if finishEndMS > unFinishMS {
 			finishEndMS = unFinishMS
 		}
@@ -674,8 +675,8 @@ func (q *Queries) readStoredCore(req ReadRequest, revRead bool) ([]*DataSeries, 
 		next := req
 		next.Fields, next.StartMS, next.EndMS = fields, endMs, maxEndMs
 		return q.readStored(next, revRead)
-	} else if withUnFinish && len(rows) > 0 && cal.NextBar(tfMSecs, rows[len(rows)-1].TimeMS) == unFinishMS {
-		unbar, _, _ := getUnFinish(q, exs.ID, timeframe, unFinishMS, cal.BarEnd(tfMSecs, unFinishMS), "query")
+	} else if withUnFinish && len(rows) > 0 && cal.Bind(tfMSecs).Next(rows[len(rows)-1].TimeMS) == unFinishMS {
+		unbar, _, _ := getUnFinish(q, exs.ID, timeframe, unFinishMS, cal.Bind(tfMSecs).BarEnd(unFinishMS), "query")
 		if unbar != nil {
 			rows = append(rows, NewDataSeriesFromKline(exs, timeframe, unbar, nil, false, false, cal))
 		}
@@ -783,10 +784,10 @@ func (q *Queries) querySeriesBatchFamily(fam *BarFamily, exsMap map[int32]*Instr
 	startMs, endMs = parseDownArgsAt(tfMSecs, startMs, endMs, limit, false, options.nowMS())
 	// One time window serves every instrument of the batch: it is bounded on the epoch grid, which is never
 	// earlier than a session bar's own bound, and each instrument drops its unfinished bar after resampling.
-	finishEndMS := calendar.FullDay.Align(tfMSecs, endMs)
+	finishEndMS := calendar.FullDay.Bind(tfMSecs).Align(endMs)
 	if options.Live {
 		curMs := options.nowMS()
-		unFinishMS := calendar.FullDay.Align(tfMSecs, curMs)
+		unFinishMS := calendar.FullDay.Bind(tfMSecs).Align(curMs)
 		if finishEndMS > unFinishMS {
 			finishEndMS = unFinishMS
 		}
@@ -1285,7 +1286,7 @@ func handleSeriesBatchFieldsWithQuery(q *Queries, fam *BarFamily, exsMap map[int
 		}
 		ins := exsMap[sid]
 		grouped[sid] = append(grouped[sid], &DataSeries{
-			Source: SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: q.calendarOf(ins).BarEnd(readTFMS, timeMS),
+			Source: SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: q.calendarOf(ins).Bind(readTFMS).BarEnd(timeMS),
 			TimeFrame: timeframe, Closed: true, Values: valueMap, Ins: ins,
 		})
 	}
@@ -1336,6 +1337,7 @@ func mapToSeriesFieldsWithContext(ctx context.Context, exs *Instrument, timefram
 	tfMSecs := int64(utils2.TFToSecs(timeframe) * 1000)
 	cal := exs.Calendar()
 	full := cal.Full()
+	grid := cal.Bind(tfMSecs)
 	// fields is the projection the query selected, in order; an empty list is every family column.
 	if len(fields) == 0 {
 		fields = exs.BarFamily().names
@@ -1378,7 +1380,7 @@ func mapToSeriesFieldsWithContext(ctx context.Context, exs *Instrument, timefram
 		rowBlock = rowBlock[1:]
 		endMS := timeMS + tfMSecs
 		if !full {
-			endMS = cal.BarEnd(tfMSecs, timeMS)
+			endMS = grid.BarEnd(timeMS)
 		}
 		*row = DataSeries{
 			Source: SeriesSourceKline, Sid: sid, TimeMS: timeMS, EndMS: endMS,
@@ -1457,7 +1459,7 @@ func (q *Queries) insertRegistered(ctx context.Context, req InsertRequest) (int6
 	lastMS := values[len(values)-1].TimeMS
 	// The written range ends at the label of the next bar, so that consecutive writes of a session market
 	// (across a break, a night or a weekend) record one contiguous range.
-	endMS := q.calendarOf(exs).NextBar(tfMSecs, lastMS)
+	endMS := q.calendarOf(exs).Bind(tfMSecs).Next(lastMS)
 	insTs, addErr := q.AddInsKline(ctx, AddInsKlineParams{
 		Sid:       exs.ID,
 		Timeframe: timeFrame,

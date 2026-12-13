@@ -247,15 +247,15 @@ func (b *barBatchEnricher) rows(batch []*banexg.Kline) ([]*DataSeries, *errs.Err
 			zap.Strings("kinds", kinds), zap.String("err", enrichErr.Short()))
 	}
 	first, last := batch[0].Time, batch[len(batch)-1].Time
-	startMS, stopMS := min(first, last), b.cal.NextBar(b.tfMS, max(first, last))
+	startMS, stopMS := min(first, last), b.cal.Bind(b.tfMS).Next(max(first, last))
 	for _, kind := range kinds {
 		if err := b.record(kind, b.timeFrame, startMS, stopMS); err != nil {
 			return nil, err
 		}
 		for _, agg := range b.derived {
 			// The aggregated bars that include a bar of the batch are built from NULL columns.
-			aggStart := b.cal.Align(agg.MSecs, startMS)
-			aggStop := b.cal.NextBar(agg.MSecs, b.cal.Align(agg.MSecs, max(first, last)))
+			aggStart := b.cal.Bind(agg.MSecs).Align(startMS)
+			aggStop := b.cal.Bind(agg.MSecs).Next(b.cal.Bind(agg.MSecs).Align(max(first, last)))
 			if err := b.record(kind, agg.TimeFrame, aggStart, aggStop); err != nil {
 				return nil, err
 			}

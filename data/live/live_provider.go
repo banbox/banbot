@@ -452,13 +452,14 @@ func (p *LiveProvider) deliverSeries(target seriesTarget) {
 		finestSecs = states[0].TFSecs
 	}
 	slot := p.ingressSlot(exs.ID)
+	grid := exs.Calendar().Bind(tfMSecs)
 	done := slot.gate.Admit(pipeline.GateInput{
 		Rows:         msg.Rows,
 		IntervalSecs: msg.Interval,
 		TFSecs:       msg.TFSecs,
 		FinestSecs:   finestSecs,
 		NowMS:        p.Deps.TimeMS(),
-		BarEnd:       func(timeMS int64) int64 { return exs.Calendar().BarEnd(tfMSecs, timeMS) },
+		BarEnd:       grid.BarEnd,
 		Ins:          exs,
 	})
 	if len(done) > 0 {

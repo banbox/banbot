@@ -1,10 +1,14 @@
-package rule
+package rule_test
 
-import "testing"
+import (
+	. "github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
+	"testing"
+)
 
 func TestMergePatchesLayersLaterWins(t *testing.T) {
 	parse := func(text string) *Patch {
-		p, err := ParsePatch([]byte(text))
+		p, err := profile.ParsePatch([]byte(text))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -18,7 +22,7 @@ func TestMergePatchesLayersLaterWins(t *testing.T) {
 	if merged.String() != back.String() {
 		t.Fatalf("round trip: %q != %q", merged.String(), back.String())
 	}
-	resolver, err := NewResolver()
+	resolver, err := profile.NewResolver()
 	if err != nil {
 		t.Fatal(err)
 	}

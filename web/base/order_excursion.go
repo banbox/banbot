@@ -89,16 +89,17 @@ func excursionBarStarts(cal *calendar.Calendar, tfSecs int, entryMS, exitMS int6
 		}
 		return starts, end, true
 	}
-	end, ok = excursionBucketStart(cal, tfSecs, exitMS)
+	grid := cal.Bind(period)
+	end, ok = excursionBucketStart(grid, exitMS)
 	if !ok {
 		return nil, 0, false
 	}
-	cur, ok := excursionBucketStart(cal, tfSecs, entryMS)
+	cur, ok := excursionBucketStart(grid, entryMS)
 	if !ok {
 		return nil, 0, false
 	}
 	if cur < entryMS {
-		next, _, nextOK := cal.NextBucket(tfSecs, cur)
+		next, _, nextOK := grid.NextBucket(cur)
 		if !nextOK {
 			return nil, 0, false
 		}
@@ -106,7 +107,7 @@ func excursionBarStarts(cal *calendar.Calendar, tfSecs int, entryMS, exitMS int6
 	}
 	for cur < end && len(starts) <= maxExcursionBars {
 		starts = append(starts, cur)
-		next, _, nextOK := cal.NextBucket(tfSecs, cur)
+		next, _, nextOK := grid.NextBucket(cur)
 		if !nextOK {
 			break
 		}
@@ -116,11 +117,11 @@ func excursionBarStarts(cal *calendar.Calendar, tfSecs int, entryMS, exitMS int6
 }
 
 // excursionBucketStart is the start of the bucket holding ts, or of the next one when ts is in none.
-func excursionBucketStart(cal *calendar.Calendar, tfSecs int, ts int64) (int64, bool) {
-	if start, _, ok := cal.Bucket(tfSecs, ts); ok {
+func excursionBucketStart(grid calendar.Grid, ts int64) (int64, bool) {
+	if start, _, ok := grid.Bucket(ts); ok {
 		return start, true
 	}
-	start, _, ok := cal.NextBucket(tfSecs, ts)
+	start, _, ok := grid.NextBucket(ts)
 	return start, ok
 }
 
