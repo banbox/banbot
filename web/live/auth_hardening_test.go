@@ -110,63 +110,56 @@ func TestWP12LoginPasswordAndHash(t *testing.T) {
 	}
 }
 
-func TestWP12LegacyWriteRouteRoles(t *testing.T) {
-	for _, strict := range []bool{false, true} {
-		t.Run(strconv.FormatBool(strict), func(t *testing.T) {
-			cfg := &config.APIServerConfig{EnforceLegacyWriteRoles: strict}
-			for _, role := range []string{"admin", "TrAdE", "operate", "viewer", ""} {
-				cfg.Users = append(cfg.Users, &config.UserConfig{
-					Username: "user-" + role, AccRoles: map[string]string{"acc": role},
-				})
-			}
-			deps := testHandlerDeps(t)
-			deps.Config = config.NewSpec(&config.Config{APIServer: cfg})
-			h := newAPIHandlers(deps)
-			app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
-			h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(wp12Secret)))
-			for _, route := range []struct{ path, role string }{
-				{"exit_order", "trade"}, {"close_exg_pos", "trade"}, {"delay_entry", "trade"},
-				{"calc_profits", "trade"}, {"refresh_wallet", "operate"}, {"start_trade_download", "operate"},
-			} {
-				for _, user := range cfg.Users {
-					token := wp12Token(t, user.Username, time.Now().Add(time.Hour))
-					for _, account := range []string{"acc", "foreign"} {
-						req := httptest.NewRequest(http.MethodPost, "/api/bot/"+route.path, strings.NewReader("{"))
-						req.Header.Set("Content-Type", "application/json")
-						req.Header.Set("X-Authorization", "Bearer "+token)
-						req.Header.Set("X-Account", account)
-						rsp := wp12Request(t, app, req)
-						role := user.AccRoles[account]
-						blocked := account == "foreign" || strict && role != "admin" && !strings.EqualFold(role, route.role)
-						if (rsp.StatusCode == http.StatusForbidden) != blocked {
-							t.Errorf("%s %q on %s: status = %d, want forbidden = %t", route.path, role, account, rsp.StatusCode, blocked)
-						}
-					}
+func TestWP12WriteRouteRoles(t *testing.T) {
+	cfg := &config.APIServerConfig{}
+	for _, role := range []string{"admin", "TrAdE", "operate", "viewer", ""} {
+		cfg.Users = append(cfg.Users, &config.UserConfig{
+			Username: "user-" + role, AccRoles: map[string]string{"acc": role},
+		})
+	}
+	deps := testHandlerDeps(t)
+	deps.Config = config.NewSpec(&config.Config{APIServer: cfg})
+	h := newAPIHandlers(deps)
+	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
+	h.RegApiBiz(app.Group("/api/bot", h.AuthMiddleware(wp12Secret)))
+	for _, route := range []struct{ path, role string }{
+		{"exit_order", "trade"}, {"close_exg_pos", "trade"}, {"delay_entry", "trade"},
+		{"calc_profits", "trade"}, {"refresh_wallet", "operate"}, {"start_trade_download", "operate"},
+	} {
+		for _, user := range cfg.Users {
+			token := wp12Token(t, user.Username, time.Now().Add(time.Hour))
+			for _, account := range []string{"acc", "foreign"} {
+				req := httptest.NewRequest(http.MethodPost, "/api/bot/"+route.path, strings.NewReader("{"))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-Authorization", "Bearer "+token)
+				req.Header.Set("X-Account", account)
+				rsp := wp12Request(t, app, req)
+				role := user.AccRoles[account]
+				blocked := account == "foreign" || role != "admin" && !strings.EqualFold(role, route.role)
+				if (rsp.StatusCode == http.StatusForbidden) != blocked {
+					t.Errorf("%s %q on %s: status = %d, want forbidden = %t", route.path, role, account, rsp.StatusCode, blocked)
 				}
 			}
-		})
+		}
 	}
 }
 
-func TestStrategyCallStrictWriteRoles(t *testing.T) {
+func TestStrategyCallWriteRoles(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		strict bool
-		role   string
-		want   int
+		name string
+		role string
+		want int
 	}{
-		{"managed reader", true, "read", http.StatusForbidden},
-		{"operator", true, "operate", http.StatusForbidden},
-		{"trader", true, "TrAdE", http.StatusBadRequest},
-		{"admin", true, "admin", http.StatusBadRequest},
-		{"legacy reader", false, "read", http.StatusBadRequest},
+		{"managed reader", "read", http.StatusForbidden},
+		{"operator", "operate", http.StatusForbidden},
+		{"trader", "TrAdE", http.StatusBadRequest},
+		{"admin", "admin", http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := testHandlerDeps(t)
 			deps.Strategies = engine.NewState()
 			deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{
-				EnforceLegacyWriteRoles: tc.strict,
-				Users:                   []*config.UserConfig{{Username: "fixture", Password: "fixture-password", AccRoles: map[string]string{"acc": tc.role}}},
+				Users: []*config.UserConfig{{Username: "fixture", Password: "fixture-password", AccRoles: map[string]string{"acc": tc.role}}},
 			}})
 			app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
 			newAPIHandlers(deps).RegApiPub(app.Group("/api"))
@@ -183,7 +176,7 @@ func TestWP12ChartAPIAuthentication(t *testing.T) {
 	for _, public := range []bool{false, true} {
 		t.Run(strconv.FormatBool(public), func(t *testing.T) {
 			cfg := &config.APIServerConfig{AllowUnauthenticatedChartAPI: public, Users: []*config.UserConfig{
-				{Username: "reader"},
+				{Username: "reader", AccRoles: map[string]string{"acc": "operate"}},
 				{Username: "blocked", AllowIPs: []string{"192.0.2.1"}},
 			}}
 			deps := testHandlerDeps(t)

@@ -246,12 +246,11 @@ ssh -L 8001:127.0.0.1:8001 your_username@remote_server_address
 
 1. **先在模拟盘（`env: dry_run`）完整演练**：配置审批规则、让 AI 提申请、你批准、确认能成交、再试熔断与复位。没有演练过不要上实盘。
 2. 实盘配置里只保留**一个**可交易账户（多账户的机器人不会生效）。
-3. 在配置文件 `api_server` 下开启：`enforce_legacy_write_roles: true`、`mcp.enable: true`、`mcp.approvals.enable: true`，然后设置 `mcp.allow_real_account: true`。
+3. 在配置文件 `api_server` 下开启：`mcp.enable: true`、`mcp.approvals.enable: true`，然后设置 `mcp.allow_real_account: true`。
 4. 规则示例（金额请按你的资金自行缩小）：
 
 ```yaml
 api_server:
-  enforce_legacy_write_roles: true
   mcp:
     enable: true
     level: operate            # 先只给 operate（平仓、暂停开仓），确有需要再开 trade
@@ -329,7 +328,7 @@ chmod +x /ban/check_bot.sh
 
 ### 定时巡检
 
-`banbot inspect` 从独立进程读取指定节点和账户的行情、策略、对账、熔断、订单、审计和日志状态。为每个目标使用专用仪表盘用户，仅授权待巡检账户，并在节点配置 `api_server.enforce_legacy_write_roles: true`，将该用户的账户角色和 MCP 权限限制为 `read`。通过环境变量传入该用户的 JWT，在过期前轮换。远程节点填写可从浏览器访问的 HTTPS origin，本机 HTTP 使用字面回环地址。
+`banbot inspect` 从独立进程读取指定节点和账户的行情、策略、对账、熔断、订单、审计和日志状态。为每个目标使用专用仪表盘用户，仅授权待巡检账户，并将该用户的账户角色和 MCP 权限限制为 `read`。通过环境变量传入该用户的 JWT，在过期前轮换。远程节点填写可从浏览器访问的 HTTPS origin，本机 HTTP 使用字面回环地址。
 
 ```yaml
 # inspect.yml

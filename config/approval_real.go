@@ -182,9 +182,6 @@ func (c *APIServerConfig) RealAccountProblems(tradable int) []string {
 	if !c.MCP.Approvals.Enable {
 		problems = append(problems, "api_server.mcp.approvals.enable must be true")
 	}
-	if !c.EnforceLegacyWriteRoles {
-		problems = append(problems, "api_server.enforce_legacy_write_roles must be true")
-	}
 	if tradable != 1 {
 		problems = append(problems, fmt.Sprintf("exactly one tradable account is required, found %d", tradable))
 	}

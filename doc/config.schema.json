@@ -275,13 +275,6 @@
           ],
           "description": "Enable the API server."
         },
-        "enforce_legacy_write_roles": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Enforce roles on the legacy write APIs."
-        },
         "jwt_secret_key": {
           "type": [
             "string",

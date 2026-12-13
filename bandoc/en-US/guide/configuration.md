@@ -1004,7 +1004,6 @@ The tables below are generated from the configuration struct tags (`config/types
 | `CORS_origins` | list |  |  | Origins allowed to access the API (banweb address). |
 | `users` | list |  |  | Login users. |
 | `mcp` | map |  |  | MCP settings of the API server. |
-| `enforce_legacy_write_roles` | bool |  |  | Enforce roles on the legacy write APIs. |
 | `allow_unauthenticated_chart_api` | bool |  |  | Allow the chart API without login. |
 | `turnstile` | map |  |  | Cloudflare Turnstile on the login endpoint. |
 | `pow_captcha` | map |  |  | Built-in proof-of-work login captcha; exclusive with turnstile. |

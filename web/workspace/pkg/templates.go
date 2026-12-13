@@ -257,7 +257,7 @@ database:
 - Dashboard 地址：{{if .Address}}¬{{.Address}}/dash¬{{else}}¬http://<服务器地址>:{{.Port}}/dash¬{{end}}
 - 用户名：¬{{.Username}}¬
 - 访问密钥：**导出时在开发端 WebUI 显示的访问密钥**（以 ¬bbk_¬ 开头）。密钥只在导出那一刻显示一次，本包与开发端只保存它的 bcrypt 哈希，**无法找回**；丢失请重新导出，或按第 7 节更换。
-- 授权：用户 ¬{{.Username}}¬ 对账户 {{range $i, $a := .Accounts}}{{if $i}}、{{end}}¬{{$a}}¬{{end}} 拥有 ¬{{.Role}}¬ 角色（read 只读；trade 可平仓/下单类操作；admin 另可改配置与运维操作）。¬enforce_legacy_write_roles¬ 已开启。
+- 授权：用户 ¬{{.Username}}¬ 对账户 {{range $i, $a := .Accounts}}{{if $i}}、{{end}}¬{{$a}}¬{{end}} 拥有 ¬{{.Role}}¬ 角色（read 只读；trade 可平仓/下单类操作；admin 另可改配置与运维操作）。角色校验始终开启。
 
 **在浏览器直接访问**：打开上面的 Dashboard 地址，用用户名和访问密钥登录。
 

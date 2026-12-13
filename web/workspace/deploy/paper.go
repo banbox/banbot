@@ -381,7 +381,7 @@ func managedConfig(spec *config.Spec, base, source *config.Config, draft *Draft)
 	fields["accounts"] = map[string]*config.AccountConfig{draft.request.Account: &account}
 	fields["api_server"] = config.APIServerConfig{
 		Enable: true, BindIPAddr: "127.0.0.1", Port: draft.request.Port,
-		JWTSecretKey: rand.Text() + rand.Text(), EnforceLegacyWriteRoles: true,
+		JWTSecretKey: rand.Text() + rand.Text(),
 	}
 	policies := make([]*config.RunPolicyConfig, 0, len(source.Policies))
 	factories := strat.SnapshotStrategyFactories()

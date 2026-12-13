@@ -73,12 +73,12 @@ func TestRuleActiveWindow(t *testing.T) {
 }
 
 func TestRealAccountProblems(t *testing.T) {
-	ok := &APIServerConfig{EnforceLegacyWriteRoles: true, MCP: LiveMCPConfig{Enable: true, AllowRealAccount: true,
+	ok := &APIServerConfig{MCP: LiveMCPConfig{Enable: true, AllowRealAccount: true,
 		Approvals: LiveMCPApprovalConfig{Enable: true}}}
 	if p := ok.RealAccountProblems(1); len(p) != 0 {
 		t.Fatalf("unexpected problems %v", p)
 	}
-	if p := (&APIServerConfig{}).RealAccountProblems(1); len(p) < 4 {
+	if p := (&APIServerConfig{}).RealAccountProblems(1); len(p) < 3 {
 		t.Fatalf("default config must list every unmet prerequisite, got %v", p)
 	}
 	if p := ok.RealAccountProblems(2); len(p) != 1 || !strings.Contains(p[0], "one tradable") {

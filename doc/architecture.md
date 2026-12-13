@@ -206,8 +206,9 @@ internal/{archtest,lock,registry,defs,trial,lifecycle,shutdown,strathooks,testen
 | 命令行与嵌入 | 命令迁入 `cli/<group>`，`config.CmdArgs` 删除；嵌入方由 `entry.AddCommand/RunCmd/RunBackTest(args)` 改为 `cli.*` 与 `entry.RunBackTest(entry.RunOptions)`；子进程改用显式参数（`--workbench-spec @file`、隐藏 `--no-lifecycle`），不再读 `BANBOT_OPT_WORKBENCH`/`BANBOT_LIFECYCLE`/`BANBOT_BT_ORDER_LIFECYCLE` | 命令行用法不变（golden 测试锁定）；嵌入代码按编译错误迁移 |
 | Go 导入路径（第 9–10 波） | `llm` → `web/agent/model`；`live` 包删除（shell/cron/script signal → `runtime`，信号内核 → `script/signal`）；`core.ExitCalls/AddExitCall/RunExitCalls/StopAll` 删除，改用 `State.OnExit`/`Runtime.OnClose`（关闭钩子按 LIFO 执行）；orm 公开方法以 ctx 为第一参数，`InOutOrder.Save(ctx)`；orm 错误可用 `errors.Is(err, orm.ErrNotFound/ErrNotVisible/…)` 判断；`runner.Config` 拆为嵌入子结构，字面量需写出子结构名 | 按编译错误迁移 |
 | 执行库（订单 journal） | 执行 SQLite 库升级到 schema v6（OrderState 事件改紧凑二进制），旧版本程序无法读取新库 | 升级前备份执行库；不要在升级后回退到旧版本 |
-| Web 安全 | `POST /api/kline/csv/upload` 需登录且（开启 `enforce_legacy_write_roles` 时）需 operate/trade/admin 角色；高于 Read 的操作缺少 Principal 解析器时启动即失败 | 依赖匿名或只读账号上传 CSV 的脚本需改用有写权限的账号 |
+| Web 安全 | `POST /api/kline/csv/upload` 需登录且需 operate/trade/admin 角色；高于 Read 的操作缺少 Principal 解析器时启动即失败 | 依赖匿名或只读账号上传 CSV 的脚本需改用有写权限的账号 |
 | 通知 | 进程级邮件队列删除；未配置 SMTP 时 rpc 邮件渠道返回“SMTP not configured”错误 | 使用邮件通知时需配置 SMTP |
+| Web 写接口角色（第 13 波） | 删除 `api_server.enforce_legacy_write_roles`，写接口始终校验账户角色（`trade`/`operate`/`admin`）；`/api/strat_call` 只接受 `trade`/`admin` 账户；审批流与真实账户审批不再要求该键；配置中仍写该键会被拒绝 | 用户须在 `api_server.users[].acc_roles` 给写操作账户配置足够角色（默认模板 `ban` 为 `admin`），无 `acc_roles` 的用户变为只读 |
 
 ---
 

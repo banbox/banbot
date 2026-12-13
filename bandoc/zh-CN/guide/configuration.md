@@ -999,7 +999,6 @@ accounts:
 | `CORS_origins` | list |  |  | 允许访问的来源（banweb 地址） |
 | `users` | list |  |  | 登录用户 |
 | `mcp` | map |  |  | MCP 设置 |
-| `enforce_legacy_write_roles` | bool |  |  | 对旧版写接口强制角色 |
 | `allow_unauthenticated_chart_api` | bool |  |  | 允许未登录访问图表接口 |
 | `turnstile` | map |  |  | 登录接口的 Cloudflare Turnstile |
 | `pow_captcha` | map |  |  | 内置工作量证明登录验证码，与 turnstile 互斥 |

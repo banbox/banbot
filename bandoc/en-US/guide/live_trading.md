@@ -247,12 +247,11 @@ If you need to expose the dashboard to the Internet, it is strongly recommended 
 
 1. **Rehearse fully on paper (`env: dry_run`) first**: configure rules, let the AI request, approve it yourself, confirm it executes, then try the kill switch and a reset. Do not go live without this rehearsal.
 2. Keep exactly **one** tradable account in the live config (multi-account bots will not enable it).
-3. Under `api_server` set `enforce_legacy_write_roles: true`, `mcp.enable: true`, `mcp.approvals.enable: true`, then `mcp.allow_real_account: true`.
+3. Under `api_server` set `mcp.enable: true`, `mcp.approvals.enable: true`, then `mcp.allow_real_account: true`.
 4. Example rule (shrink the amounts to fit your capital):
 
 ```yaml
 api_server:
-  enforce_legacy_write_roles: true
   mcp:
     enable: true
     level: operate            # start with operate (close, pause entries); add trade only if you need it
@@ -330,7 +329,7 @@ chmod +x /ban/check_bot.sh
 
 ### Scheduled inspections
 
-`banbot inspect` runs separately and reads market, strategy, reconciliation, circuit breaker, order, audit and log status for configured bot accounts. Create a dedicated dashboard user with access to the monitored account. Enable `api_server.enforce_legacy_write_roles: true` on the robot and restrict the user's account role and MCP access to `read`. Inject the user's JWT through an environment variable and rotate it before expiry. Use the browser-accessible HTTPS origin for a remote node or a literal loopback IP for local HTTP.
+`banbot inspect` runs separately and reads market, strategy, reconciliation, circuit breaker, order, audit and log status for configured bot accounts. Create a dedicated dashboard user with access to the monitored account. Restrict the user's account role and MCP access to `read`. Inject the user's JWT through an environment variable and rotate it before expiry. Use the browser-accessible HTTPS origin for a remote node or a literal loopback IP for local HTTP.
 
 ```yaml
 # inspect.yml

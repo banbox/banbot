@@ -72,7 +72,7 @@ func liveMCPTestAppWith(t *testing.T, cfg config.LiveMCPConfig, dataDir string, 
 		Name: "mcp-test", Accounts: deps.AccountConfigs(),
 		Webhook: map[string]map[string]string{"webhook": {"url": "private-webhook"}},
 		APIServer: &config.APIServerConfig{
-			JWTSecretKey: liveMCPSecret, MCP: cfg, EnforceLegacyWriteRoles: cfg.Approvals.Enable,
+			JWTSecretKey: liveMCPSecret, MCP: cfg,
 			Users: []*config.UserConfig{
 				{Username: "reader", Password: "private-password", AccRoles: roles},
 				{Username: "operator", MCPLevel: "operate", AccRoles: roles},

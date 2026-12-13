@@ -215,7 +215,7 @@ Orders, balances, positions and related tool results stay in the browser by defa
 
 ## Dry-run approvals
 
-Live MCP write tools and the dashboard assistant can request approval on a runtime-backed bot with `env: dry_run`. Production account enablement requires separate acceptance testing. To allow requests, set `api_server.mcp.enable`, `api_server.mcp.approvals.enable` and `api_server.enforce_legacy_write_roles` to `true`. Set `api_server.mcp.approvals.node` to a stable identifier of 1–64 ASCII letters, digits, underscores or hyphens.
+Live MCP write tools and the dashboard assistant can request approval on a runtime-backed bot with `env: dry_run`. Production account enablement requires separate acceptance testing. To allow requests, set `api_server.mcp.enable` and `api_server.mcp.approvals.enable` to `true`. Set `api_server.mcp.approvals.node` to a stable identifier of 1–64 ASCII letters, digits, underscores or hyphens.
 
 Under `api_server.mcp.approvals.rules`, configure exactly one rule for each `account` and `principal` pair. `principal` is the applicant's API login username. Give the applicant read-only dashboard roles such as `guest` on every accessible account. Set both the user's `mcp_level` and the server's `api_server.mcp.level` high enough for the requested actions. Configure a separate dashboard login with the `admin` role for that account to review requests.
 

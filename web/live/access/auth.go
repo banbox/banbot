@@ -179,19 +179,16 @@ func (h *Access) authenticateStratToken(c *fiber.Ctx, token string) (*config.Use
 	return user, clientIP, nil
 }
 
-// stratCallRoles is the user's account roles, narrowed to trade/admin when legacy write roles are enforced.
+// stratCallRoles is the user's account roles, narrowed to trade/admin.
 func (h *Access) stratCallRoles(user *config.UserConfig) (map[string]string, error) {
-	roles := user.AccRoles
-	if cfg := h.ConfigView(); cfg != nil && cfg.APIServer != nil && cfg.APIServer.EnforceLegacyWriteRoles {
-		roles = make(map[string]string)
-		for account, role := range user.AccRoles {
-			if strings.EqualFold(role, "trade") || strings.EqualFold(role, "admin") {
-				roles[account] = role
-			}
+	roles := make(map[string]string)
+	for account, role := range user.AccRoles {
+		if strings.EqualFold(role, "trade") || strings.EqualFold(role, "admin") {
+			roles[account] = role
 		}
-		if len(roles) == 0 {
-			return nil, fiber.NewError(fiber.StatusForbidden, "trade or admin account role required")
-		}
+	}
+	if len(roles) == 0 {
+		return nil, fiber.NewError(fiber.StatusForbidden, "trade or admin account role required")
 	}
 	return roles, nil
 }
