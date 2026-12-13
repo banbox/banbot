@@ -147,16 +147,11 @@ func venueCapability[T any](venue banexg.Venue) (T, bool) {
 		if capability, ok := venue.(T); ok {
 			return capability, true
 		}
-		switch wrapper := venue.(type) {
-		case interface{ UnderlyingVenue() banexg.Venue }:
-			venue = wrapper.UnderlyingVenue()
-		case interface {
-			UnderlyingExchange() banexg.BanExchange
-		}:
-			venue = wrapper.UnderlyingExchange()
-		default:
+		wrapper, ok := venue.(interface{ UnderlyingVenue() banexg.Venue })
+		if !ok {
 			return zero, false
 		}
+		venue = wrapper.UnderlyingVenue()
 	}
 	return zero, false
 }

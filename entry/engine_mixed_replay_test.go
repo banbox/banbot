@@ -28,7 +28,7 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-type mixedReplayExchange struct{ banexg.BanExchange }
+type mixedReplayExchange struct{ banexg.Venue }
 
 func (*mixedReplayExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "mixedfixture", MarketType: banexg.MarketLinear}
@@ -432,4 +432,10 @@ func testMixedReplayAccounts(t *testing.T, separate, secondCS, funding bool, col
 	if databases, _ := filepath.Glob(filepath.Join(dir, "*.db")); len(databases) > 0 {
 		t.Fatalf("memory replay created databases: %v", databases)
 	}
+}
+
+func (e *mixedReplayExchange) AllMarkets() banexg.MarketMap { return e.GetExg().AllMarkets() }
+
+func (e *mixedReplayExchange) CurrencyByCode(code string) *banexg.Currency {
+	return e.GetExg().CurrencyByCode(code)
 }

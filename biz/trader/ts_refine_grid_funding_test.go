@@ -13,7 +13,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
@@ -25,7 +24,7 @@ import (
 )
 
 type tsGridFundingMockExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	markets map[string]*banexg.Market
 	marketT string
 }
@@ -53,14 +52,14 @@ func newTSGridFundingMockExchange(marketType string, symbols ...string) *tsGridF
 			},
 		}
 	}
-	baseEx := exgvenue.AsBanExchange(&banexg.Exchange{
+	baseEx := &banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: marketType,
 		},
 		MarketStore: banexg.MarketStore{Markets: markets},
-	})
-	return &tsGridFundingMockExchange{BanExchange: baseEx, markets: markets, marketT: marketType}
+	}
+	return &tsGridFundingMockExchange{Venue: baseEx, markets: markets, marketT: marketType}
 }
 
 func (e *tsGridFundingMockExchange) Info() *banexg.ExgInfo {

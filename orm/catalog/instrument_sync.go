@@ -233,7 +233,7 @@ func (s *Catalog) saveAliases(ctx context.Context, aliases []*orm.SymbolAlias) *
 // A market resolves to an existing instrument by (scope, symbol), scope being the listing MIC of a listed
 // instrument: two venues that list the same instrument share its sid. Failing that, the venue's own alias for
 // the symbol is followed, so an instrument keeps its sid when the venue starts to report its listing exchange.
-func (s *Catalog) SyncVenue(ctx context.Context, venue banexg.BanExchange, opts SyncOptions) (*SyncReport, *errs.Error) {
+func (s *Catalog) SyncVenue(ctx context.Context, venue banexg.Venue, opts SyncOptions) (*SyncReport, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "instrument catalog is required")
 	}

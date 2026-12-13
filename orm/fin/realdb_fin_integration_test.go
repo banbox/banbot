@@ -45,7 +45,7 @@ func TestRealDBTimescaleFinAsOfRandomized(t *testing.T) {
 // report sequence (Q1, H1, 9M labelled quarter, the fiscal year labelled annual), "annual" the fiscal years,
 // "ttm" the banexg derivation from the latest version of each period; since filters the period end.
 type finFakeVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	info    *banexg.ExgInfo
 	reports map[string][]*banexg.FinReport // statement -> every version, any order
 	calls   []ormtest.FinFakeCall

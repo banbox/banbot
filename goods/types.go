@@ -36,7 +36,7 @@ type FilterContext struct {
 	// Market and Exchange scope the dependencies to one market (its data venue). The package sets them while it
 	// walks the markets; a caller sets Exchange only to work on one venue directly.
 	Market   *exgmarket.MarketCtx
-	Exchange banexg.BanExchange
+	Exchange banexg.Venue
 	ShowLog  bool
 	// AllowRetiredPairs (factor Weights backtests only): static pairs the exchange no longer lists stay in the pool
 	// when the catalog has their data inside the backtest window (download.RetiredSymbolReplayable).

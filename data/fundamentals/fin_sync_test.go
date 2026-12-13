@@ -41,7 +41,7 @@ func finTestDate(y int, m time.Month, d int) int64 {
 
 // finBareVenue is a venue without the fundamentals capability.
 type finBareVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	offline bool
 }
 
@@ -172,7 +172,7 @@ func TestDownFundamentalsSummary(t *testing.T) {
 	var mu sync.Mutex
 	var seen []ormFin.FinSyncOptions
 	opts := FinDownOptions{Statements: []string{ormFin.FinIncome, ormFin.FinValuation}, SinceMS: 5, Force: true, NowMS: 1000,
-		Sync: func(_ context.Context, exchange banexg.BanExchange, ins *orm.Instrument, o ormFin.FinSyncOptions) (*ormFin.FinSyncResult, *errs.Error) {
+		Sync: func(_ context.Context, exchange banexg.Venue, ins *orm.Instrument, o ormFin.FinSyncOptions) (*ormFin.FinSyncResult, *errs.Error) {
 			mu.Lock()
 			seen = append(seen, o)
 			mu.Unlock()

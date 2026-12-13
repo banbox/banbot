@@ -19,7 +19,6 @@ import (
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
@@ -28,7 +27,7 @@ import (
 type testRuntimeLifecycle struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
-	exchange  banexg.BanExchange
+	exchange  banexg.Venue
 	hooks     []func()
 	waitHooks []func()
 }
@@ -73,7 +72,7 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Symbols = ormCatalog.NewCatalog()
 	}
 	if deps.Markets.Len() == 0 {
-		deps.Markets = exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))
+		deps.Markets = exgmarket.MarketsOf(&banexg.Exchange{})
 	}
 	if deps.DefaultAccount == "" {
 		deps.DefaultAccount = "default"
@@ -119,7 +118,7 @@ func (r *testRuntimeLifecycle) Context() context.Context {
 	return r.ctx
 }
 
-func (r *testRuntimeLifecycle) Exchange() banexg.BanExchange {
+func (r *testRuntimeLifecycle) Exchange() banexg.Venue {
 	return r.exchange
 }
 
@@ -214,7 +213,7 @@ func TestLiveShellWithRuntimeDepsRejectsMissingState(t *testing.T) {
 }
 
 func TestLiveShellWithRuntimeDepsRequiresCallbackOwnerLifecycle(t *testing.T) {
-	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Markets: exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}))})
+	rt, err := NewProcess().NewRuntime(Options{Config: &config.Config{}, Markets: exgmarket.MarketsOf(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +238,7 @@ func TestLiveShellExplicitRuntimeRequiresMarketsInsteadOfGlobalFallback(t *testi
 
 func TestExplicitPairRefreshRequiresOwnedOrderState(t *testing.T) {
 	deps := completeLiveShellDepsForTest(&biz.RuntimeDeps{
-		Env: &rtenv.Env{Markets: exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))},
+		Env: &rtenv.Env{Markets: exgmarket.MarketsOf(&banexg.Exchange{})},
 	})
 	deps.Orders = nil
 	_, err := NewShell(deps)

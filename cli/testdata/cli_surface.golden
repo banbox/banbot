@@ -196,7 +196,7 @@ args=ok,no,no,no
   --dlock short="" type=bool default="false" hidden=false noopt="true" usage="enable deadlock detection"
   --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="report what would be written without writing"
   --format short="" type=string default="" hidden=false noopt="" usage="yaml or csv (default: by file extension)"
-  --from-venue short="" type=string default="" hidden=false noopt="" usage="ask this venue's adapter for its market history (needs exgvenue.MarketHistoryProvider)"
+  --from-venue short="" type=string default="" hidden=false noopt="" usage="ask this venue's adapter for its market history (needs banexg.MarketHistoryProvider)"
   --in short="" type=string default="" hidden=false noopt="" usage="rule history file (YAML or CSV)"
   --level short="" type=string default="info" hidden=false noopt="" usage="logging level"
   --logfile short="" type=string default="" hidden=false noopt="" usage="log file path"

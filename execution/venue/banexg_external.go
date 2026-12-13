@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 )
 
@@ -25,7 +26,11 @@ func (a *BanexgAdapter) RecoverExternal(ctx context.Context, report account.Bane
 	params[banexg.ParamCompleteOrder] = true
 	var raw *banexg.Order
 	if err := a.invoke(ctx, func() error {
-		order, err := a.exchange.FetchOrder(hint.Symbol, hint.ExchangeID, params)
+		fetcher, err := exgvenue.Require[banexg.OrderFetcher](a.exchange)
+		if err != nil {
+			return err
+		}
+		order, err := fetcher.FetchOrder(hint.Symbol, hint.ExchangeID, params)
 		raw = order
 		if err != nil {
 			return err

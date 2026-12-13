@@ -12,7 +12,6 @@ import (
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/data"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/web/base"
@@ -23,13 +22,13 @@ import (
 )
 
 // fakeVenue is an adapter session with identity metadata only.
-func fakeVenue(id, marketType string) banexg.BanExchange {
-	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
+func fakeVenue(id, marketType string) banexg.Venue {
+	return &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}
 }
 
 // bindTestMarkets makes the exchanges the markets of the server's runtime (one market per exchange, labelled
 // "<venue>_<type>") and binds the catalog to them, as the composition root does.
-func bindTestMarkets(s *Handlers, exchanges ...banexg.BanExchange) *exgmarket.Markets {
+func bindTestMarkets(s *Handlers, exchanges ...banexg.Venue) *exgmarket.Markets {
 	markets := exgmarket.MarketsOf(exchanges...)
 	s.Data.Markets = markets
 	s.Data.Exchange, s.Data.ExchangeName, s.Data.MarketType = nil, "", ""
@@ -41,7 +40,7 @@ func bindTestMarkets(s *Handlers, exchanges ...banexg.BanExchange) *exgmarket.Ma
 
 // bindLabelledMarket makes exchange the runtime's only market under a label chosen by the test (the label a
 // configuration fixture uses).
-func bindLabelledMarket(s *Handlers, label string, exchange banexg.BanExchange) *exgmarket.Markets {
+func bindLabelledMarket(s *Handlers, label string, exchange banexg.Venue) *exgmarket.Markets {
 	markets := &exgmarket.Markets{}
 	markets.AddMarket(&exgmarket.MarketCtx{Label: label, Type: exchange.Info().MarketType}, exchange, exchange)
 	s.Data.Markets = markets
@@ -53,7 +52,7 @@ func bindLabelledMarket(s *Handlers, label string, exchange banexg.BanExchange) 
 
 // twoMarketServer is a dev server whose runtime has a spot market on venue "alpha" and a linear market on venue
 // "beta", each listing one instrument.
-func twoMarketServer(t *testing.T) (*Handlers, banexg.BanExchange, banexg.BanExchange) {
+func twoMarketServer(t *testing.T) (*Handlers, banexg.Venue, banexg.Venue) {
 	t.Helper()
 	symbols := catalog.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{

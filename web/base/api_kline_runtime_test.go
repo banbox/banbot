@@ -20,7 +20,6 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
@@ -93,7 +92,7 @@ func runtimeKlineDownloadSQL(backend *pgproto3.Backend, sql string) bool {
 }
 
 type runtimeKlineDownloadExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	called    int
 	symbol    string
 	timeframe string
@@ -266,7 +265,7 @@ func runtimeKlineDeps(t *testing.T, price int) data.RuntimeDeps {
 		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Config: config.NewSpec(&config.Config{BTNoKlineDownload: true}), Symbols: symbols, Storage: runtimeKlineStorage(t, price)},
 
 		Catalog:  datasource.NewDataSourceCatalog(),
-		Exchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}}),
+		Exchange: &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}},
 	}
 	return deps
 }
@@ -335,7 +334,7 @@ func TestRuntimeKlineHTTPMissingDataUsesRuntimeAdapter(t *testing.T) {
 		t.Run(symbol, func(t *testing.T) {
 			deps := runtimeKlineDeps(t, 100)
 			deps.Config = config.NewSpec(&config.Config{})
-			adapter := &runtimeKlineDownloadExchange{BanExchange: deps.Exchange}
+			adapter := &runtimeKlineDownloadExchange{Venue: deps.Exchange}
 			deps.Exchange = adapter
 			app := fiber.New()
 			RegApiKline(app.Group("/api/kline"), deps, op.FiberOptions{})

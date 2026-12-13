@@ -21,7 +21,7 @@ type testEnv struct {
 	clock    *btime.ClockState
 	cfg      *config.Spec
 	markets  *exgmarket.Markets
-	exchange banexg.BanExchange
+	exchange banexg.Venue
 	catalog  *DataSourceCatalog
 }
 
@@ -36,7 +36,7 @@ func (e *testEnv) NowMS() int64 {
 
 func (e *testEnv) HasClock() bool { return e != nil && e.clock != nil }
 
-func (e *testEnv) venue() banexg.BanExchange {
+func (e *testEnv) venue() banexg.Venue {
 	if e.exchange != nil {
 		return e.exchange
 	}
@@ -66,7 +66,7 @@ func (e *testEnv) HistoryDownloadAllowed(venueCheck bool) bool {
 	return true
 }
 
-func (e *testEnv) DataVenue(*orm.Instrument) banexg.BanExchange {
+func (e *testEnv) DataVenue(*orm.Instrument) banexg.Venue {
 	if e == nil {
 		return nil
 	}

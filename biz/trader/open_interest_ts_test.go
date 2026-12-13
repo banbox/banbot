@@ -6,7 +6,6 @@ import (
 	"sync"
 	"testing"
 
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
@@ -125,7 +124,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	orders := ormo.NewOrderState()
 	trading := biz.NewTradingState()
 	clock := btime.NewClockState(true, nil)
-	mockExg := exgvenue.AsBanExchange(&banexg.Exchange{
+	mockExg := &banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: banexg.MarketLinear,
@@ -133,7 +132,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 		MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{
 			symbol: {ID: "BTCUSDT", Symbol: symbol, Type: banexg.MarketLinear, Linear: true, Swap: true, Contract: true},
 		}},
-	})
+	}
 	market := marketstate.NewMarketState()
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snap, Symbols: symbols, Markets: marketsTyped(mockExg, banexg.MarketLinear)},

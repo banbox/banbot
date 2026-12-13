@@ -11,7 +11,7 @@ import (
 
 // enrichFlakyVenue has both reference capabilities; each can be made to fail.
 type EnrichFlakyVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	Limits      []*banexg.PriceLimit
 	Settles     []*banexg.Settlement
 	LimitErr    *errs.Error

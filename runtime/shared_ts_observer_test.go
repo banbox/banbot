@@ -6,14 +6,13 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/series"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
 
-type observerRuntimeExchange struct{ banexg.BanExchange }
+type observerRuntimeExchange struct{ banexg.Venue }
 
 func (*observerRuntimeExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "observer", MarketType: "linear"}
@@ -28,7 +27,7 @@ func observerConfig() *config.Config {
 
 // bareMarkets is one market over an adapter that carries only an identity (no market table, no network).
 func bareMarkets(id, marketType string) *exgmarket.Markets {
-	return exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}}))
+	return exgmarket.MarketsOf(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id, MarketType: marketType}})
 }
 
 func TestSharedLegacyTimeframeJobsBothObserveSharedReferenceOnce(t *testing.T) {

@@ -214,7 +214,7 @@ func (s *Catalog) MarketForSID(sid int32) *exgmarket.MarketCtx {
 }
 
 // SIDExchange returns the data venue of an instrument (MarketFor), nil when no market serves it.
-func (s *Catalog) SIDExchange(sid int32) banexg.BanExchange {
+func (s *Catalog) SIDExchange(sid int32) banexg.Venue {
 	if market := s.MarketForSID(sid); market != nil {
 		return market.DataExchange()
 	}
@@ -222,7 +222,7 @@ func (s *Catalog) SIDExchange(sid int32) banexg.BanExchange {
 }
 
 // SIDPaperExchange returns the paper-trading venue of an instrument (MarketFor), nil when no market serves it.
-func (s *Catalog) SIDPaperExchange(sid int32) banexg.BanExchange {
+func (s *Catalog) SIDPaperExchange(sid int32) banexg.Venue {
 	if market := s.MarketForSID(sid); market != nil {
 		return market.PaperExchange()
 	}

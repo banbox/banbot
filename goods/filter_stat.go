@@ -22,7 +22,7 @@ func (f *CorrelationFilter) Apply(deps *FilterContext, symbols []string, timeMS 
 }
 
 func (f *CorrelationFilter) filter(deps *FilterContext, state *catalog.Catalog,
-	exchange banexg.BanExchange, symbols []string, timeMS int64) ([]string, *errs.Error) {
+	exchange banexg.Venue, symbols []string, timeMS int64) ([]string, *errs.Error) {
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrExgNotInit, "runtime exchange is required for correlation filter")
 	}

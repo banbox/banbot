@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/orm/catalog/catalogtest"
 	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banexg"
 )
 
 func TestFetchOhlcvs(t *testing.T) {
@@ -21,7 +22,7 @@ func TestFetchOhlcvs(t *testing.T) {
 	curMS := btime.UTCStamp()
 	limit := 127
 	start := curMS - int64(limit)*60000
-	arr, err := exchange.FetchOHLCV(pair, "1m", start, limit, nil)
+	arr, err := exchange.(banexg.OHLCVFetcher).FetchOHLCV(pair, "1m", start, limit, nil)
 	if err != nil {
 		ormtest.SkipIfExchangeUnreachable(t, err)
 		t.Fatal(err)

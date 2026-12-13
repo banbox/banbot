@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/banbox/banbot/core"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/live/common"
@@ -187,7 +188,11 @@ func (h *Orders) positionCloseImpact(account string, args closePreviewArgs) ([]C
 	if !all {
 		symbols = []string{args.Symbol}
 	}
-	positions, err := exchange.FetchPositions(symbols, map[string]interface{}{banexg.ParamAccount: account})
+	fetcher, err := exgvenue.Require[banexg.PositionFetcher](exchange)
+	if err != nil {
+		return nil, err
+	}
+	positions, err := fetcher.FetchPositions(symbols, map[string]interface{}{banexg.ParamAccount: account})
 	if err != nil {
 		return nil, err
 	}

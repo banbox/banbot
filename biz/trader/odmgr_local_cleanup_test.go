@@ -22,7 +22,7 @@ import (
 )
 
 type cleanupTestExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 }
 
 func (*cleanupTestExchange) CalculateFee(string, string, string, float64, float64, bool, map[string]interface{}) (*banexg.Fee, *errs.Error) {

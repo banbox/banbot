@@ -40,7 +40,7 @@ type IHistDataFeeder interface {
 	IDataFeeder
 	IHistFeeder
 	// DownIfNeed Download the entire range of K lines, which needs to be called before SetSeek  下载整个范围的K线，需在SetSeek前调用
-	DownIfNeed(sess *storage.Queries, exchange banexg.BanExchange, pBar *cliui.PrgBar) *errs.Error
+	DownIfNeed(sess *storage.Queries, exchange banexg.Venue, pBar *cliui.PrgBar) *errs.Error
 }
 
 /*

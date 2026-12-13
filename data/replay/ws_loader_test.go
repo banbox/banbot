@@ -15,7 +15,7 @@ import (
 )
 
 type wsArchiveExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	url string
 }
 
@@ -24,7 +24,7 @@ func (s *wsArchiveExchangeStub) BuildArchiveURL(string, string, string, string) 
 }
 
 type wsIdentityExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	info          *banexg.ExgInfo
 	getMarketCall int
 }

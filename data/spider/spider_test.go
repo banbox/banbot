@@ -21,12 +21,12 @@ import (
 )
 
 type spiderTradeWatchExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	trades chan *banexg.Trade
 }
 
 type spiderIdentityExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	name   string
 	market string
 	jobs   [][2]string
@@ -348,4 +348,12 @@ func TestMinerUnSubPairsBuildsOnlyRealOHLCVJobs(t *testing.T) {
 	if len(exchange.jobs) != 2 || exchange.jobs[0][0] == "" || exchange.jobs[1][0] == "" {
 		t.Fatalf("unexpected OHLCV unsubscribe jobs: %#v", exchange.jobs)
 	}
+}
+
+func (s *spiderIdentityExchange) WatchOHLCVs([][2]string, map[string]interface{}) (chan *banexg.PairTFKline, *errs.Error) {
+	return nil, nil
+}
+
+func (s *spiderTradeWatchExchange) UnWatchTrades([]string, map[string]interface{}) *errs.Error {
+	return nil
 }

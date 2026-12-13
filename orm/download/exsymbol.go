@@ -22,7 +22,7 @@ import (
 // EnsureCurSymbolsWithRuntimeConfig registers current markets using the
 // caller's immutable Config and Core state. Explicit pair refresh must use this
 // entrypoint when market snapshots or contract reloads are configured per run.
-func EnsureCurSymbolsWithRuntimeConfig(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsWithRuntimeConfig(ctx context.Context, state *catalog.Catalog, exchange banexg.Venue, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State,
 ) *errs.Error {
 	return EnsureCurSymbolsWithRuntimeConfigRetired(ctx, state, exchange, symbols, cfg, dataDir, runtimeCore, false)
@@ -31,7 +31,7 @@ func EnsureCurSymbolsWithRuntimeConfig(ctx context.Context, state *catalog.Catal
 // EnsureCurSymbolsWithRuntimeConfigRetired is EnsureCurSymbolsWithRuntimeConfig for factor Weights backtests:
 // with allowRetired, symbols missing from the current market table are resolved from the stored catalog when
 // RetiredSymbolReplayable holds (see there). Every other caller keeps the strict behaviour.
-func EnsureCurSymbolsWithRuntimeConfigRetired(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsWithRuntimeConfigRetired(ctx context.Context, state *catalog.Catalog, exchange banexg.Venue, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State, allowRetired bool,
 ) *errs.Error {
 	if state == nil {
@@ -54,7 +54,7 @@ func EnsureCurSymbolsWithRuntimeConfigRetired(ctx context.Context, state *catalo
 // delisted before the window, or lists after it) is not an error; it is left out of the registration and returned in
 // skipped (the caller drops it from the pool). Symbols the catalog does not know still fail with ErrInvalidSymbol, and
 // so does a pool in which no member is available at all. Pools whose members all have data behave exactly as before.
-func EnsureCurSymbolsSkippingUnavailable(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange, symbols []string,
+func EnsureCurSymbolsSkippingUnavailable(ctx context.Context, state *catalog.Catalog, exchange banexg.Venue, symbols []string,
 	cfg *config.Config, dataDir string, runtimeCore *core.State,
 ) (skipped []SkippedPair, err *errs.Error) {
 	if state == nil {
@@ -162,7 +162,7 @@ func resolveEnsureList(ctx context.Context, state *catalog.Catalog, exInfo *bane
 	return exsList, nil
 }
 
-func ensureCurSymbolsWithRuntimeConfig(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange, exchangeName string,
+func ensureCurSymbolsWithRuntimeConfig(ctx context.Context, state *catalog.Catalog, exchange banexg.Venue, exchangeName string,
 	symbols []string, cfg *config.Config, dataDir string, runtimeCore *core.State, allowRetired bool, skipped *[]SkippedPair,
 ) *errs.Error {
 	if state == nil {
@@ -306,7 +306,7 @@ func resolveEnsuredSymbol(allocator *catalog.SIDAllocator, state *catalog.Catalo
 
 // InitListDatesWithExchange initializes listing metadata using an explicit
 // exchange, avoiding process-global exchange lookup for runtime-owned states.
-func InitListDatesWithExchange(ctx context.Context, state *catalog.Catalog, exchange banexg.BanExchange) *errs.Error {
+func InitListDatesWithExchange(ctx context.Context, state *catalog.Catalog, exchange banexg.Venue) *errs.Error {
 	if exchange == nil {
 		return errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
@@ -358,7 +358,7 @@ func InitListDatesWithExchange(ctx context.Context, state *catalog.Catalog, exch
 // EnsureListDatesWithStateAndOptions performs low-frequency listing-date
 // discovery with an explicit download/network policy. The supplied query and
 // symbol state remain the only mutable owners touched by this operation.
-func EnsureListDatesWithStateAndOptions(ctx context.Context, sess *storage.Queries, state *catalog.Catalog, exchange banexg.BanExchange,
+func EnsureListDatesWithStateAndOptions(ctx context.Context, sess *storage.Queries, state *catalog.Catalog, exchange banexg.Venue,
 	exsMap map[int32]*orm.Instrument, exsList []*orm.Instrument, options storage.KlineRuntimeOptions) *errs.Error {
 	if err := storage.ValidateKlineRuntimeOptions(options); err != nil {
 		return err
@@ -487,10 +487,14 @@ func claimListCandidates(state *catalog.Catalog, exsMap map[int32]*orm.Instrumen
 
 // discoverListMS finds the listing time of exs as the first 1m bar, from the venue (hasFetch) or the stored
 // bars; 0 when there is none.
-func discoverListMS(ctx context.Context, sess *storage.Queries, exchange banexg.BanExchange, exs *orm.Instrument, hasFetch bool) (int64, *errs.Error) {
+func discoverListMS(ctx context.Context, sess *storage.Queries, exchange banexg.Venue, exs *orm.Instrument, hasFetch bool) (int64, *errs.Error) {
 	startMS := core.MSMinStamp
 	if hasFetch {
-		klines, err := exchange.FetchOHLCV(exs.Symbol, "1m", startMS, 1, nil)
+		fetcher, err := exgvenue.Require[banexg.OHLCVFetcher](exchange)
+		if err != nil {
+			return 0, err
+		}
+		klines, err := fetcher.FetchOHLCV(exs.Symbol, "1m", startMS, 1, nil)
 		if len(klines) > 0 {
 			return klines[0].Time, err
 		}
@@ -544,11 +548,11 @@ func refreshListDateSnapshots(state *catalog.Catalog, exsMap map[int32]*orm.Inst
 // LookupVenueMarket returns a venue's metadata of a symbol from its whole market table, whatever market type the
 // session is set to: a session set to a contract type would otherwise rewrite a spot BASE/QUOTE symbol into
 // BASE/QUOTE:SETTLE. It falls back to the session's own lookup.
-func LookupVenueMarket(exchange banexg.BanExchange, symbol string) (*banexg.Market, *errs.Error) {
+func LookupVenueMarket(exchange banexg.Venue, symbol string) (*banexg.Market, *errs.Error) {
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
-	if markets := exgvenue.AllMarkets(exchange); markets != nil {
+	if markets := exchange.AllMarkets(); markets != nil {
 		if mar := markets[symbol]; mar != nil && mar.Type != "" {
 			return mar, nil
 		}

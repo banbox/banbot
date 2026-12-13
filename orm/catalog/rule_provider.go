@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"sort"
 
-	exgvenue "github.com/banbox/banbot/exg/venue"
-
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 )
@@ -19,10 +17,10 @@ func ruleFactsOf(ins *orm.Instrument) RuleFacts {
 		MaxLeverage: v(ins.MaxLeverage), Maker: v(ins.Maker), Taker: v(ins.Taker)}
 }
 
-// RuleVersionSpecsFromMarkets turns the answer of an exgvenue.MarketHistoryProvider into dated rows of venue: each
+// RuleVersionSpecsFromMarkets turns the answer of an banexg.MarketHistoryProvider into dated rows of venue: each
 // market version is built into an instrument the way the live sync builds it (NewInstrument), and its rule facts
 // become the row.
-func RuleVersionSpecsFromMarkets(venue string, info *banexg.ExgInfo, history map[string][]exgvenue.MarketVersion) ([]RuleVersionSpec, error) {
+func RuleVersionSpecsFromMarkets(venue string, info *banexg.ExgInfo, history map[string][]banexg.MarketVersion) ([]RuleVersionSpec, error) {
 	symbols := make([]string, 0, len(history))
 	for symbol := range history {
 		symbols = append(symbols, symbol)

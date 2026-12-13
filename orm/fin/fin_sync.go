@@ -67,7 +67,7 @@ type FinSyncResult struct {
 // sync requests everything since opts.SinceMS, later ones only the periods that can still change. The watermark
 // moves only after the rows are stored and, on QuestDB, readable; a failed or timed-out sync leaves it where it
 // was, so the next one repeats the same request and writes nothing twice.
-func SyncFinReports(ctx context.Context, q *storage.Queries, exchange banexg.BanExchange, ins *orm.Instrument, opts FinSyncOptions) (*FinSyncResult, *errs.Error) {
+func SyncFinReports(ctx context.Context, q *storage.Queries, exchange banexg.Venue, ins *orm.Instrument, opts FinSyncOptions) (*FinSyncResult, *errs.Error) {
 	if ins == nil || ins.ID <= 0 {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "sync fundamentals: a stored instrument is required")
 	}
@@ -171,7 +171,7 @@ func SyncFinReports(ctx context.Context, q *storage.Queries, exchange banexg.Ban
 // next call. It returns whether anything was written. Fundamentals follow their own schedule (at most once per
 // FinSyncIntervalMS per instrument, enforced by the stored watermark across processes): the hook is called
 // where a run needs fundamentals (see data.EnsureFundamentals), not on bar downloads.
-func SyncFundamentalsDue(ctx context.Context, q *storage.Queries, exchange banexg.BanExchange, ins *orm.Instrument, opts FinSyncOptions) bool {
+func SyncFundamentalsDue(ctx context.Context, q *storage.Queries, exchange banexg.Venue, ins *orm.Instrument, opts FinSyncOptions) bool {
 	if ins == nil || ins.ID <= 0 || ins.Combined || !exgvenue.Supports[banexg.FundamentalsFetcher](exchange) {
 		return false
 	}

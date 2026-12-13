@@ -75,7 +75,7 @@ func TestFactorLiveStaticPreflightRunsBeforeSessionAndFunding(t *testing.T) {
 	}
 	name := t.Name()
 	var factories, funding atomic.Int32
-	if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
+	if err := RegisterFactorLiveBinding(name, func(context.Context, banexg.Venue, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 		factories.Add(1)
 		return FactorLiveBinding{}, errors.New("unexpected binding IO")
 	}); err != nil {
@@ -206,7 +206,7 @@ func (s *failingEntryFactorSink) ProcessSnapshot(context.Context, *fportfolio.Ta
 }
 
 type liveEntryExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	trades    chan *banexg.MyTrade
 	snapshots atomic.Int32
 	cash      float64
@@ -245,7 +245,7 @@ type liveEntryTransport struct {
 	verified atomic.Int32
 }
 
-func (p *liveEntryTransport) Verify(context.Context, banexg.BanExchange, ledger.AccountKey) (venue.BanexgExecutionProof, error) {
+func (p *liveEntryTransport) Verify(context.Context, banexg.Venue, ledger.AccountKey) (venue.BanexgExecutionProof, error) {
 	p.verified.Add(1)
 	return venue.BanexgExecutionProof{Account: p.key, EvidenceID: "entry-fake-verified", ContextBound: true, StableClientID: true, QueryClientID: true, CompleteCumulativeReports: true, CompleteAccountSnapshot: true, SettledCash: true, NetLinearPositions: true}, nil
 }
@@ -540,7 +540,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	for sid, symbol := range c.Snapshot.SIDMap {
 		binding.Symbols[sid] = &orm.Instrument{ID: sid, Scope: "entrytest", Kind: orm.KindPerp, Symbol: symbol}
 	}
-	if err = RegisterFactorLiveBinding(name, func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error) {
+	if err = RegisterFactorLiveBinding(name, func(context.Context, banexg.Venue, *config.Spec, runner.Config) (FactorLiveBinding, error) {
 		return binding, nil
 	}); err != nil {
 		t.Fatal(err)

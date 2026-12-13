@@ -53,13 +53,13 @@ func newSeriesDownloadTestServer(t *testing.T) (*Handlers, *fiber.App) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	bindTestMarkets(s, exgvenue.AsBanExchange(&banexg.Exchange{
+	bindTestMarkets(s, &banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{ID: "fixture", MarketType: banexg.MarketSpot},
 		MarketStore: banexg.MarketStore{Markets: banexg.MarketMap{
 			"BTC/USDT": {Symbol: "BTC/USDT", Type: banexg.MarketSpot, Spot: true},
 		}},
 		Has: map[string]map[string]int{banexg.MarketSpot: {banexg.ApiFetchOHLCV: banexg.HasOk}},
-	}))
+	})
 	app := fiber.New()
 	op.Fiber(app.Group("/api/dev"), op.FiberOptions{Principal: base.OwnerPrincipal, Before: []fiber.Handler{httpguard.LimitBody(SeriesDownloadBodyLimit)}}, s.seriesDownloadOp())
 	devapi.MountOps(app.Group("/api/dev"), []op.Op{s.DownloadTaskOp()})
@@ -179,9 +179,9 @@ func TestSeriesDownloadCatalogCapability(t *testing.T) {
 		}
 	}
 	adapter := s.Markets().First().DataExchange()
-	adapter.GetExg().MarketType = banexg.MarketLinear
+	adapter.Info().MarketType = banexg.MarketLinear
 	scoped := *s.Data
-	scoped.Exchange = &exgvenue.BotExchange{BanExchange: adapter}
+	scoped.Exchange = adapter
 	for _, name := range []string{orm.SeriesSourceOpenInterest, orm.SeriesSourceFundingRate, orm.SeriesSourcePremiumKline, orm.SeriesSourceDerived} {
 		if wdata.DownloadAvailable(&scoped, name) {
 			t.Fatalf("advertised an unsupported download for %s", name)

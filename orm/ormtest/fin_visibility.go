@@ -58,7 +58,7 @@ func (s *FinQuestStub) CopyFrom(context.Context, pgx.Identifier, []string, pgx.C
 }
 
 type FinStubVenue struct {
-	banexg.BanExchange
+	banexg.Venue
 	Calls int
 }
 

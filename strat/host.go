@@ -42,7 +42,7 @@ type Host interface {
 	// MappedOf is the contract in effect of a continuous instrument, nil when unknown.
 	MappedOf(sid int32) *orm.Instrument
 	// Exchange is the exchange serving an instrument, nil when unknown.
-	Exchange(ins *orm.Instrument) banexg.BanExchange
+	Exchange(ins *orm.Instrument) banexg.Venue
 	// TmpEnv returns the job's scratch bar environment of key, creating it with fresh; SetTmpEnv replaces it.
 	TmpEnv(key EnvKey, fresh func() *ta.BarEnv) *ta.BarEnv
 	SetTmpEnv(key EnvKey, env *ta.BarEnv)

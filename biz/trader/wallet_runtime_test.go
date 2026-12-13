@@ -21,7 +21,7 @@ import (
 )
 
 type walletRuntimeExchangeStub struct {
-	banexg.BanExchange
+	banexg.Venue
 	calls        int
 	cost         float64
 	watchCalls   int
@@ -31,7 +31,7 @@ type walletRuntimeExchangeStub struct {
 
 // runtimeLedgerWallet is a dry-run wallet (live mode, no venue account) bound to its own prices and catalog
 // and funded with amounts: its money is an account ledger.
-func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *config.Config, exchange banexg.BanExchange, amounts map[string]float64, instruments ...*orm.Instrument) *accountpkg.VenueBalances {
+func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *config.Config, exchange banexg.Venue, amounts map[string]float64, instruments ...*orm.Instrument) *accountpkg.VenueBalances {
 	t.Helper()
 	state, err := core.NewState(nil)
 	if err != nil {

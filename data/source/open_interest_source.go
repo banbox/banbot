@@ -108,7 +108,7 @@ func (s *OpenInterestDataSource) AllowHistoryDownload() bool {
 }
 
 // resolveExchange returns the venue the instrument's history is read from: the data venue of its market.
-func (s *OpenInterestDataSource) resolveExchange(ins *orm.Instrument) banexg.BanExchange {
+func (s *OpenInterestDataSource) resolveExchange(ins *orm.Instrument) banexg.Venue {
 	if env := s.runtimeEnv(); env != nil {
 		return env.DataVenue(ins)
 	}

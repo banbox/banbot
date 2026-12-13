@@ -32,7 +32,7 @@ import (
 	"github.com/banbox/banexg"
 )
 
-type generationRuntimeExchange struct{ banexg.BanExchange }
+type generationRuntimeExchange struct{ banexg.Venue }
 
 func (*generationRuntimeExchange) Info() *banexg.ExgInfo {
 	return &banexg.ExgInfo{ID: "fixture", MarketType: "linear"}

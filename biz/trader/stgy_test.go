@@ -28,7 +28,7 @@ import (
 
 // initApp loads the process configuration and returns the exchange built from
 // it; the exchange is owned by the caller, not by a package global.
-func initApp() (banexg.BanExchange, *ormStorage.Storage, *errs.Error) {
+func initApp() (banexg.Venue, *ormStorage.Storage, *errs.Error) {
 	var args config.LoadOptions
 	args.Init()
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {

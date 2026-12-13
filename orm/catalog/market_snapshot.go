@@ -43,7 +43,7 @@ func HasMarketSnapshot(cfg *config.Config, venue string, runtimeCore *core.State
 }
 
 func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, runtimeCore *core.State,
-	exchange banexg.BanExchange, markets banexg.MarketMap,
+	exchange banexg.Venue, markets banexg.MarketMap,
 ) *errs.Error {
 	if !marketSnapshotModeFor(runtimeCore) || cfg == nil {
 		return nil
@@ -88,7 +88,7 @@ func applyConfiguredMarketSnapshotForConfig(cfg *config.Config, dataDir string, 
 	if err = json.Unmarshal(data, &snapshot); err != nil {
 		return errs.New(errs.CodeUnmarshalFail, err)
 	}
-	count, err := mergeHistoricalMarketSnapshot(exchange.Info(), exgvenue.GetMarketStore(exchange), markets, &snapshot)
+	count, err := mergeHistoricalMarketSnapshot(exchange.Info(), exchange, markets, &snapshot)
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
@@ -101,10 +101,10 @@ func marketSnapshotModeFor(runtimeCore *core.State) bool {
 	return runtimeCore != nil && (runtimeCore.IsBacktest() || runtimeCore.Mode() == core.ModeData)
 }
 
-func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, store *banexg.MarketStore, markets banexg.MarketMap,
+func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, venue banexg.Venue, markets banexg.MarketMap,
 	snapshot *historicalMarketSnapshot,
 ) (int, error) {
-	if info == nil || store == nil || snapshot == nil || len(snapshot.Markets) == 0 {
+	if info == nil || venue == nil || snapshot == nil || len(snapshot.Markets) == 0 {
 		return 0, fmt.Errorf("market snapshot is empty")
 	}
 	if snapshot.Exchange != info.ID || snapshot.MarketType != info.MarketType {
@@ -125,7 +125,11 @@ func mergeHistoricalMarketSnapshot(info *banexg.ExgInfo, store *banexg.MarketSto
 	for symbol, market := range frozen {
 		markets[symbol] = market
 	}
-	rebuildMarketIndexes(store, markets)
+	setter, ok := exgvenue.Capability[banexg.MarketSetter](venue)
+	if !ok {
+		return 0, fmt.Errorf("venue %s cannot install a market snapshot", info.ID)
+	}
+	setter.SetMarkets(markets)
 	return len(frozen), nil
 }
 
@@ -163,17 +167,4 @@ func historicalMarketType(market *banexg.Market) string {
 	default:
 		return market.Type
 	}
-}
-
-func rebuildMarketIndexes(info *banexg.MarketStore, markets banexg.MarketMap) {
-	byID := make(banexg.MarketArrMap)
-	for _, market := range markets {
-		byID[market.ID] = append(byID[market.ID], market)
-	}
-	info.MarketsLock.Lock()
-	info.MarketsByIdLock.Lock()
-	info.Markets = markets
-	info.MarketsById = byID
-	info.MarketsByIdLock.Unlock()
-	info.MarketsLock.Unlock()
 }

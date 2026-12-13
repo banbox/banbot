@@ -52,7 +52,7 @@ type KlineSid struct {
 
 // KlineExchangeFactory creates an adapter for a stored exchange/market
 // identity. The caller owns the adapters it returns.
-type KlineExchangeFactory func(context.Context, string, string) (banexg.BanExchange, *errs.Error)
+type KlineExchangeFactory func(context.Context, string, string) (banexg.Venue, *errs.Error)
 
 // KlineSyncDeps supplies the runtime-owned resources required to synchronize
 // stored kline timeframes. Symbols must contain every stored identity that can
@@ -1522,9 +1522,9 @@ func SyncKlineTFsWithDeps(opts KlineSyncOptions, deps KlineSyncDeps, pb *cliui.S
 // prepareKlineSyncExchanges resolves the venue each instrument's bars are synchronized with, by sid. The data
 // venue of the instrument's market is used when the catalog has markets bound; otherwise the factory is asked
 // once per stored (scope, market type) identity.
-func prepareKlineSyncExchanges(ctx context.Context, catalog *ormCatalog.Catalog, symbols []*orm.Instrument, factory KlineExchangeFactory) (map[int32]banexg.BanExchange, *errs.Error) {
-	exchanges := make(map[int32]banexg.BanExchange, len(symbols))
-	made := make(map[string]banexg.BanExchange)
+func prepareKlineSyncExchanges(ctx context.Context, catalog *ormCatalog.Catalog, symbols []*orm.Instrument, factory KlineExchangeFactory) (map[int32]banexg.Venue, *errs.Error) {
+	exchanges := make(map[int32]banexg.Venue, len(symbols))
+	made := make(map[string]banexg.Venue)
 	for _, item := range symbols {
 		if item == nil {
 			continue
@@ -1553,7 +1553,7 @@ func prepareKlineSyncExchanges(ctx context.Context, catalog *ormCatalog.Catalog,
 	return exchanges, nil
 }
 
-func syncKlineInfosWithExchanges(ctx context.Context, sess *storage.Queries, sids map[int32]bool, prg cliui.PrgCB, exchanges map[int32]banexg.BanExchange) *errs.Error {
+func syncKlineInfosWithExchanges(ctx context.Context, sess *storage.Queries, sids map[int32]bool, prg cliui.PrgCB, exchanges map[int32]banexg.Venue) *errs.Error {
 	// Build sid filter for GetKlineRanges (sranges-based, avoids soft-deleted data in QuestDB).
 	sidFilter := make([]int32, 0, len(sids))
 	for sid := range sids {
@@ -1824,7 +1824,7 @@ type adjFactorCapability interface {
 
 // CalcAdjFactorsWithExchange runs an adapter-provided calculator without
 // consulting a default exchange.
-func CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.BanExchange, calculators ...AdjFactorCalculator) *errs.Error {
+func CalcAdjFactorsWithExchange(opts AdjFactorOptions, exchange banexg.Venue, calculators ...AdjFactorCalculator) *errs.Error {
 	if opts.OutPath == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}

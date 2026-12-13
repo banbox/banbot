@@ -211,7 +211,7 @@ func btFactorsWithReportDeps(options *BtFactorsOptions, deps *ReportDeps) error 
 		}
 		options := storage.NewKlineRuntimeOptions(deps.Core, cfg, deps.reportNowMS(), deps.Storage)
 		// every instrument is downloaded from the data venue of its own market
-		venues := make(map[string]banexg.BanExchange)
+		venues := make(map[string]banexg.Venue)
 		venueItems := make(map[string]map[int32]*orm.Instrument)
 		for sid, exs := range exsMap {
 			exchange := deps.dataExchange(exs)

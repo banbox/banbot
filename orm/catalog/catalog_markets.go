@@ -140,7 +140,7 @@ func (s *Catalog) MarketForSymbol(symbol string) *exgmarket.MarketCtx {
 
 // DataExchange returns the venue market data of an instrument is read from (MarketFor), with a typed error when
 // the instrument belongs to no market of this runtime.
-func (s *Catalog) DataExchange(ins *orm.Instrument) (banexg.BanExchange, *errs.Error) {
+func (s *Catalog) DataExchange(ins *orm.Instrument) (banexg.Venue, *errs.Error) {
 	market := s.MarketFor(ins)
 	if market == nil || market.DataExchange() == nil {
 		return nil, errs.NewMsg(errs.CodeNotSupport, "instrument %s belongs to no market of this runtime: no data venue", insName(ins))
@@ -150,7 +150,7 @@ func (s *Catalog) DataExchange(ins *orm.Instrument) (banexg.BanExchange, *errs.E
 
 // TradeExchange returns the venue orders of an instrument are sent to, with a typed error when its market has no
 // broker or it belongs to no market.
-func (s *Catalog) TradeExchange(ins *orm.Instrument) (banexg.BanExchange, *errs.Error) {
+func (s *Catalog) TradeExchange(ins *orm.Instrument) (banexg.Venue, *errs.Error) {
 	market := s.MarketFor(ins)
 	if market == nil {
 		return nil, errs.NewMsg(errs.CodeNotSupport, "instrument %s belongs to no market of this runtime: no trading venue", insName(ins))
@@ -160,7 +160,7 @@ func (s *Catalog) TradeExchange(ins *orm.Instrument) (banexg.BanExchange, *errs.
 
 // PaperExchange returns the venue whose instrument rules simulated fills of an instrument use (the broker when
 // the market has one, else the data venue); nil when the instrument belongs to no market.
-func (s *Catalog) PaperExchange(ins *orm.Instrument) banexg.BanExchange {
+func (s *Catalog) PaperExchange(ins *orm.Instrument) banexg.Venue {
 	market := s.MarketFor(ins)
 	if market == nil {
 		return nil
@@ -169,7 +169,7 @@ func (s *Catalog) PaperExchange(ins *orm.Instrument) banexg.BanExchange {
 }
 
 // SymbolExchange returns the data venue of a canonical symbol (MarketForSymbol), nil when no market serves it.
-func (s *Catalog) SymbolExchange(symbol string) banexg.BanExchange {
+func (s *Catalog) SymbolExchange(symbol string) banexg.Venue {
 	if market := s.MarketForSymbol(symbol); market != nil {
 		return market.DataExchange()
 	}
@@ -177,7 +177,7 @@ func (s *Catalog) SymbolExchange(symbol string) banexg.BanExchange {
 }
 
 // SymbolPaperExchange is PaperExchange for a canonical symbol.
-func (s *Catalog) SymbolPaperExchange(symbol string) banexg.BanExchange {
+func (s *Catalog) SymbolPaperExchange(symbol string) banexg.Venue {
 	if market := s.MarketForSymbol(symbol); market != nil {
 		return market.PaperExchange()
 	}
@@ -272,7 +272,7 @@ func (s *Catalog) MarketSymbol(market *exgmarket.MarketCtx, name string, prefer 
 	var table banexg.MarketMap
 	if exchange != nil {
 		info = exchange.Info()
-		table = exgvenue.AllMarkets(exchange)
+		table = exchange.AllMarkets()
 	}
 	accepts := func(mar *banexg.Market) bool {
 		ins, err := orm.NewInstrument(venueID, info, mar)
@@ -442,7 +442,7 @@ func (s *Catalog) SyncMarkets(ctx context.Context, markets *exgmarket.Markets, o
 // completeVenueMaster): the table is not the venue's live market table (a back-test or data run may read a
 // configured historical snapshot), the session is offline, it is loaded per symbol (it only holds what the
 // master already knows), or it is empty.
-func LiveSyncOptions(exchange banexg.BanExchange, runtimeCore *core.State, all banexg.MarketMap) (SyncOptions, bool) {
+func LiveSyncOptions(exchange banexg.Venue, runtimeCore *core.State, all banexg.MarketMap) (SyncOptions, bool) {
 	if exchange == nil || exchange.Info() == nil || len(all) == 0 {
 		return SyncOptions{}, false
 	}

@@ -23,7 +23,7 @@ import (
 )
 
 type senderEntryExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	calls            atomic.Int32
 	closed           atomic.Int32
 	started, release chan struct{}
@@ -64,7 +64,7 @@ func senderEntryRuntime(session *explicitEntrySession, snapshot *config.Spec, mo
 }
 
 // senderEntryVenue is the trading venue session the runtime's market resolves to.
-func senderEntryVenue(t *testing.T, rt *runtime.Runtime) banexg.BanExchange {
+func senderEntryVenue(t *testing.T, rt *runtime.Runtime) banexg.Venue {
 	t.Helper()
 	exchange, err := rt.Markets.First().TradeExchange()
 	if err != nil {
@@ -89,7 +89,7 @@ func TestEntryProductionConstructorFencesPhysicalSender(t *testing.T) {
 			if !venue.IsLegacyExchange(senderEntryVenue(t, rt)) || rt.BizDeps().Markets != rt.Markets {
 				t.Fatal("entry passed an unfenced exchange")
 			}
-			if _, err := senderEntryVenue(t, rt).CreateOrder("BTC", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: "observe"}); err == nil {
+			if _, err := senderEntryVenue(t, rt).(banexg.OrderTrader).CreateOrder("BTC", "market", "buy", 1, 0, map[string]any{banexg.ParamAccount: "observe"}); err == nil {
 				t.Fatal("no-trade account mutated venue")
 			}
 			key := senderEntryKey()
@@ -161,12 +161,12 @@ func TestEntrySenderRuntimeCloseWaitsActualSDKCall(t *testing.T) {
 	}
 	result := make(chan *errs.Error, 1)
 	go func() {
-		_, err := senderEntryVenue(t, rt).CreateOrder("BTC", "market", "buy", 1, 0, nil)
+		_, err := senderEntryVenue(t, rt).(banexg.OrderTrader).CreateOrder("BTC", "market", "buy", 1, 0, nil)
 		result <- err
 	}()
 	<-raw.started
 	rt.Stop()
-	if _, err := senderEntryVenue(t, rt).CreateOrder("BTC", "market", "buy", 1, 0, nil); err == nil {
+	if _, err := senderEntryVenue(t, rt).(banexg.OrderTrader).CreateOrder("BTC", "market", "buy", 1, 0, nil); err == nil {
 		t.Fatal("stopped runtime admitted another mutation")
 	}
 	done := make(chan struct{})

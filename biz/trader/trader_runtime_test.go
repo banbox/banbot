@@ -15,7 +15,6 @@ import (
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
 	exgmarket "github.com/banbox/banbot/exg/market"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -29,11 +28,11 @@ import (
 )
 
 type nonComparableRuntimeExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	values []string
 }
 
-type panicInfoProjectionExchange struct{ banexg.BanExchange }
+type panicInfoProjectionExchange struct{ banexg.Venue }
 
 func (*panicInfoProjectionExchange) Info() *banexg.ExgInfo { panic("projection identity") }
 
@@ -75,7 +74,7 @@ func completeTraderDepsForTest(overrides *biz.RuntimeDeps) *biz.RuntimeDeps {
 		overrides.DefaultAccount = "default"
 	}
 	if overrides.Markets.Len() == 0 {
-		overrides.Markets = exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))
+		overrides.Markets = exgmarket.MarketsOf(&banexg.Exchange{})
 	}
 	if overrides.Data == nil {
 		overrides.Data = data.NewRuntimeDeps(overrides.Env, overrides.Market, overrides.Strategies, overrides.Catalog, overrides.Dump, overrides.Callbacks)
@@ -141,7 +140,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	callbacks := runtimeDepsCallbackStub{}
-	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "runtime-exchange", MarketType: banexg.MarketSpot}})
+	exchange := &banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "runtime-exchange", MarketType: banexg.MarketSpot}}
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snapshot, Symbols: symbols, Storage: storage, Markets: marketsTyped(exchange, banexg.MarketSpot)},
 
@@ -340,7 +339,7 @@ func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.
 func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 	strategies := engine.NewState()
 	orders := ormo.NewOrderState()
-	makeDeps := func(exchange banexg.BanExchange) *biz.RuntimeDeps {
+	makeDeps := func(exchange banexg.Venue) *biz.RuntimeDeps {
 		return &biz.RuntimeDeps{
 			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: ormCatalog.NewCatalog(), Markets: exgmarket.MarketsOf(exchange)},
 
@@ -355,8 +354,8 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 			DefaultAccount: "default",
 		}
 	}
-	first := makeDeps(exgvenue.AsBanExchange(&banexg.Exchange{}))
-	second := makeDeps(exgvenue.AsBanExchange(&banexg.Exchange{}))
+	first := makeDeps(&banexg.Exchange{})
+	second := makeDeps(&banexg.Exchange{})
 	results := make(chan *errs.Error, 2)
 	go func() { results <- BindRuntimeDeps(first) }()
 	go func() { results <- BindRuntimeDeps(second) }()

@@ -6,7 +6,7 @@ import (
 )
 
 type SnapshotLeverageExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	Id        string
 	LoadCalls int
 	InitCalls int
@@ -14,7 +14,7 @@ type SnapshotLeverageExchange struct {
 }
 
 type SnapshotMarketExchange struct {
-	banexg.BanExchange
+	banexg.Venue
 	InfoX     *banexg.ExgInfo
 	base      *banexg.Exchange
 	LoadCalls int
@@ -52,4 +52,22 @@ func (e *SnapshotLeverageExchange) LoadLeverageBrackets(bool, map[string]interfa
 func (e *SnapshotLeverageExchange) InitLeverageBrackets() *errs.Error {
 	e.InitCalls++
 	return nil
+}
+
+func (e *SnapshotMarketExchange) AllMarkets() banexg.MarketMap { return e.GetExg().AllMarkets() }
+
+func (e *SnapshotMarketExchange) CurrencyByCode(code string) *banexg.Currency {
+	return e.GetExg().CurrencyByCode(code)
+}
+
+// SetMarkets installs a snapshot into the catalog like a banexg adapter does (banexg.MarketSetter).
+func (e *SnapshotMarketExchange) SetMarkets(markets banexg.MarketMap) { e.GetExg().SetMarkets(markets) }
+
+// GetLeverage and CalcMaintMargin complete banexg.LeverageBrackets; the tests only count the loads.
+func (e *SnapshotLeverageExchange) GetLeverage(string, float64, string) (float64, float64) {
+	return 0, 0
+}
+
+func (e *SnapshotLeverageExchange) CalcMaintMargin(string, float64) (float64, *errs.Error) {
+	return 0, nil
 }
