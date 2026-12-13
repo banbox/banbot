@@ -89,7 +89,7 @@ func (l *Launcher) StartProfiles() *errs.Error {
 // launcher owns the order and the teardown.
 type LiveRobot struct {
 	Account  string
-	Snapshot *config.Snapshot
+	Snapshot *config.Spec
 	Options  runtimepkg.Options
 	Symbols  map[int32]*orm.Instrument
 	Journal  *lifecycle.Journal
@@ -261,7 +261,7 @@ func (l *Launcher) StartCrons(h *LiveHandle, provider *data.LiveProvider, subs [
 
 // withRuntime composes the runtime of a profile for the snapshot, runs fn and shuts the runtime down. The clock
 // start comes from the profile (the time range start for replays, the wall clock otherwise).
-func (s *explicitEntrySession) withRuntime(profile Profile, snapshot *config.Snapshot, fn func(*runtimepkg.Runtime) *errs.Error) *errs.Error {
+func (s *explicitEntrySession) withRuntime(profile Profile, snapshot *config.Spec, fn func(*runtimepkg.Runtime) *errs.Error) *errs.Error {
 	rt, err := s.openRuntime(profile, snapshot)
 	if err != nil {
 		return err
@@ -271,7 +271,7 @@ func (s *explicitEntrySession) withRuntime(profile Profile, snapshot *config.Sna
 }
 
 // openRuntime composes the runtime of a profile; the caller owns rt.Shutdown.
-func (s *explicitEntrySession) openRuntime(profile Profile, snapshot *config.Snapshot) (*runtimepkg.Runtime, *errs.Error) {
+func (s *explicitEntrySession) openRuntime(profile Profile, snapshot *config.Spec) (*runtimepkg.Runtime, *errs.Error) {
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime session is not configured")
 	}
@@ -300,7 +300,7 @@ func bindingCatalog(binding *FactorLiveBinding) (*data.DataSourceCatalog, error)
 }
 
 // liveAccountConfig is the configuration of one account's robot: the policies of the account and its dashboard.
-func (s *explicitEntrySession) liveAccountConfig(snapshot *config.Snapshot, account string) *config.Config {
+func (s *explicitEntrySession) liveAccountConfig(snapshot *config.Spec, account string) *config.Config {
 	root := snapshot.View()
 	if s.runSpec == nil {
 		return root
@@ -312,8 +312,8 @@ func (s *explicitEntrySession) liveAccountConfig(snapshot *config.Snapshot, acco
 
 // liveRuntimeOptions are the runtime options every live robot shares; the caller adds its account owner or Hub
 // wiring.
-func (s *explicitEntrySession) liveRuntimeOptions(ctx context.Context, snapshot *config.Snapshot, cfg *config.Config, venue *accountVenue, catalog *data.DataSourceCatalog, sourceOptions data.SubscriptionPlanOptions) runtimepkg.Options {
-	return runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir, StrategyDir: snapshot.StrategyDir, Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
+func (s *explicitEntrySession) liveRuntimeOptions(ctx context.Context, snapshot *config.Spec, cfg *config.Config, venue *accountVenue, catalog *data.DataSourceCatalog, sourceOptions data.SubscriptionPlanOptions) runtimepkg.Options {
+	return runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir(), StrategyDir: snapshot.StrategyDir(), Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
 }
 
 // legacyJobsBinder binds the time-series jobs of a binding to a runtime (nil without legacy jobs).

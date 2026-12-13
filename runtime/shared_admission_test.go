@@ -70,7 +70,7 @@ func TestSharedAdmissionLimitsAndZeroDefaults(t *testing.T) {
 				f.job.Strat.Policy.MaxSimulOpen = 1
 			}
 			deps := f.rt.BizDeps()
-			deps.Config = config.NewSnapshot(cfg)
+			deps.Config = config.NewSpec(cfg)
 			manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -100,7 +100,7 @@ func TestSharedAdmissionLimitsAndZeroDefaults(t *testing.T) {
 func TestSharedAdmissionCommitAndSharedBarCapacity(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
-	deps.Config = config.NewSnapshot(&config.Config{MaxSimulOpen: 1})
+	deps.Config = config.NewSpec(&config.Config{MaxSimulOpen: 1})
 	build := func() *orders.SharedOrderMgr {
 		manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 		if err != nil {
@@ -149,7 +149,7 @@ func TestSharedAdmissionPreservesRequestTimeframeAlignment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSharedTriggerFixture(t)
 			deps := f.rt.BizDeps()
-			deps.Config = config.NewSnapshot(&config.Config{MaxSimulOpen: 1})
+			deps.Config = config.NewSpec(&config.Config{MaxSimulOpen: 1})
 			f.rt.Clock.SetTimeMS(360000)
 			fills := 0
 			for index, tf := range tc.timeframes {
@@ -188,7 +188,7 @@ func TestSharedAdmissionPreservesRequestTimeframeAlignment(t *testing.T) {
 func TestSharedAdmissionCountsPendingAndReleasesCanceledSlot(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
-	deps.Config = config.NewSnapshot(&config.Config{MaxOpenOrders: 1})
+	deps.Config = config.NewSpec(&config.Config{MaxOpenOrders: 1})
 	manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +225,7 @@ func TestSharedAdmissionRejectionStillAllowsExit(t *testing.T) {
 func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 	f := newSharedTriggerFixture(t)
 	deps := f.rt.BizDeps()
-	deps.Config = config.NewSnapshot(&config.Config{MaxOpenOrders: 1})
+	deps.Config = config.NewSpec(&config.Config{MaxOpenOrders: 1})
 	manager, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestSharedAdmissionRejectsConflictingBorrowerLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps.Config = config.NewSnapshot(&config.Config{})
+	deps.Config = config.NewSpec(&config.Config{})
 	other, err := orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +281,7 @@ func TestSharedAdmissionRestoresStrategyLimitsWithoutMetadata(t *testing.T) {
 			if e != nil || od != nil {
 				t.Fatalf("missing metadata relaxed saved %s limit: %v %v", kind, od, e)
 			}
-			deps.Config = config.NewSnapshot(&config.Config{RunPolicy: []*config.RunPolicyConfig{{Name: "legacy"}}})
+			deps.Config = config.NewSpec(&config.Config{Policies: []*config.RunPolicyConfig{{Name: "legacy"}}})
 			other, err = orders.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)

@@ -72,7 +72,7 @@ func explicitDepsForTest(t testing.TB, market string) *biz.RuntimeDeps {
 	}
 	cfg := testCfg
 	return &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshot(&cfg), Markets: marketsForTest(market)},
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSpec(&cfg), Markets: marketsForTest(market)},
 
 		Market: marketstate.NewMarketState(),
 
@@ -223,7 +223,7 @@ func newLedgerRigForTest(t testing.TB, cfg *config.Config, instruments ...*orm.I
 		accounts[name] = &copied
 	}
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, t.TempDir(), ""), Symbols: symbols, Markets: marketsTyped(exchange, market, "default")},
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSpecWithDirs(cfg, t.TempDir(), ""), Symbols: symbols, Markets: marketsTyped(exchange, market, "default")},
 
 		Market: marketstate.NewMarketState(),
 		Batch:  strat.NewBatchState(), Strategies: strat.NewState(), Orders: ormo.NewOrderState(),

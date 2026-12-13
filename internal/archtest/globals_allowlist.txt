@@ -16,7 +16,6 @@ calendar: kindBits  # map
 
 config: DataDir  # mutated
 config: configWriteLocks  # sync.Map,mutated
-config: langMsgs  # map,mutated
 config: noExtends  # map
 config: removedRootKeys  # map
 config: ruleCatalog  # atomic.Pointer,mutated

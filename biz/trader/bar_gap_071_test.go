@@ -25,7 +25,7 @@ func setup071(t *testing.T, slipBps, penaltyBps float64) *orders.SimBroker {
 	t.Cleanup(state.Close)
 	state.SetMode(core.ModeBacktest)
 	state.SetEnv(core.EnvDryRun)
-	cfg := config.NewSnapshotWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}},
+	cfg := config.NewSpecWithDirs(&config.Config{Accounts: map[string]*config.AccountConfig{"cleanup-test": {}},
 		BaseCurrency: "USDT", WalletAmounts: map[string]float64{"USDT": 1_000_000},
 		BTNetCost: 15, BTSlippageBps: slipBps, BTGapBars: 3, BTGapMinHours: 48, BTDelistPenaltyBps: penaltyBps}, t.TempDir(), "")
 	trader := newCompleteTraderForTest(t, &biz.RuntimeDeps{

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/exg"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/rpc"
@@ -365,8 +364,13 @@ func fetchMarginModeFromPositions(exchange banexg.BanExchange, account string, s
 	return ""
 }
 
-func accMsg(lang, code, defVal string) string {
-	return config.GetLangMsgBy(lang, code, defVal)
+// accMsg is the display text of an account-check label: the default text, else the code. No message catalog
+// is loaded in this build.
+func accMsg(_, code, defVal string) string {
+	if defVal != "" {
+		return defVal
+	}
+	return code
 }
 
 func balanceUnknownSummary(lang string) string {

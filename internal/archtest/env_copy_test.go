@@ -20,7 +20,6 @@ var (
 // Value copies of these types have their own fields of the same names (no embedded Env).
 var envCopyExempt = map[string]bool{
 	"config/universe.go": true,
-	"config/biz.go":      true,
 }
 
 func TestNoEnvMutationThroughValueCopies(t *testing.T) {

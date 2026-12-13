@@ -108,7 +108,7 @@ func newDelayMonitorFixture(t *testing.T, received *marketstate.PairCopiedState,
 	trading := biz.NewTradingState()
 	trading.SetOrderManager("acc", f.mgr)
 	f.deps = &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithLogger(zap.New(obsCore))), Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{Name: "t", CloseOnStuck: closeOnStuck}, dir, dir)},
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithLogger(zap.New(obsCore))), Clock: btime.NewClockState(false, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "t", CloseOnStuck: closeOnStuck}, dir, dir)},
 
 		Orders:   orders,
 		Trading:  trading,

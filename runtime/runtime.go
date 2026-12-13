@@ -171,9 +171,19 @@ func NewProcess() *Process {
 // runtimeExecutionAccounts selects and clones the mutable account state once
 // at the Runtime composition root. Downstream packages receive this owned map
 // directly and never infer it from an immutable config snapshot.
+// cloneRuntimeAccounts returns the accounts the runtime trades with. The configurations are immutable, so the
+// map is the only thing copied.
+func cloneRuntimeAccounts(accounts map[string]*config.AccountConfig) map[string]*config.AccountConfig {
+	res := make(map[string]*config.AccountConfig, len(accounts))
+	for name, account := range accounts {
+		res[name] = account
+	}
+	return res
+}
+
 func runtimeExecutionAccounts(prod bool, accounts map[string]*config.AccountConfig, defaultAccount string) map[string]*config.AccountConfig {
 	if prod {
-		return config.CloneAccountConfigsForRuntime(accounts)
+		return cloneRuntimeAccounts(accounts)
 	}
 	if defaultAccount == "" {
 		defaultAccount = "default"
@@ -182,7 +192,7 @@ func runtimeExecutionAccounts(prod bool, accounts map[string]*config.AccountConf
 		return map[string]*config.AccountConfig{defaultAccount: {}}
 	}
 	if account := accounts[defaultAccount]; account != nil && !account.NoTrade {
-		return config.CloneAccountConfigsForRuntime(map[string]*config.AccountConfig{defaultAccount: account})
+		return cloneRuntimeAccounts(map[string]*config.AccountConfig{defaultAccount: account})
 	}
 	names := make([]string, 0, len(accounts))
 	for name, account := range accounts {
@@ -195,7 +205,7 @@ func runtimeExecutionAccounts(prod bool, accounts map[string]*config.AccountConf
 	if len(names) == 0 {
 		return map[string]*config.AccountConfig{defaultAccount: {}}
 	}
-	return config.CloneAccountConfigsForRuntime(map[string]*config.AccountConfig{defaultAccount: accounts[names[0]]})
+	return cloneRuntimeAccounts(map[string]*config.AccountConfig{defaultAccount: accounts[names[0]]})
 }
 
 func runtimeDefaultAccount(prod bool, accounts map[string]*config.AccountConfig) string {
@@ -669,7 +679,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 		}
 		opts.DisplayLocation = location
 	}
-	snapshot := config.NewSnapshotWithDirs(opts.Config, opts.DataDir, opts.StrategyDir, opts.DisplayLocation)
+	snapshot := config.NewSpecWithDirs(opts.Config, opts.DataDir, opts.StrategyDir, opts.DisplayLocation)
 	snapshotConfig := snapshot.View()
 	if snapshotConfig != nil {
 		if opts.Env == "" {
@@ -702,7 +712,7 @@ func (p *Process) NewRuntime(opts Options) (*Runtime, error) {
 			if opts.Storage == nil {
 				return nil, fmt.Errorf("runtime: storage is required when database configuration is provided")
 			}
-			if err := opts.Storage.ValidateConfig(dbCfg, snapshot.DataDir); err != nil {
+			if err := opts.Storage.ValidateConfig(dbCfg, snapshot.DataDir()); err != nil {
 				return nil, fmt.Errorf("runtime: storage/database mismatch: %w", err)
 			}
 		}
@@ -978,7 +988,7 @@ func runtimeExchangeInfo(exchange banexg.BanExchange) (info *banexg.ExgInfo, err
 	return info, nil
 }
 
-func runtimeStorageNamespace(opts Options, snapshot *config.Snapshot) string {
+func runtimeStorageNamespace(opts Options, snapshot *config.Spec) string {
 	if namespace := strings.TrimSpace(opts.StorageNamespace); namespace != "" {
 		return "explicit:" + namespace
 	}
@@ -986,15 +996,15 @@ func runtimeStorageNamespace(opts Options, snapshot *config.Snapshot) string {
 	if snapshot != nil {
 		cfg := snapshot.View()
 		if cfg != nil && cfg.Database != nil {
-			databaseIdentity = orm.CanonicalDatabaseIdentityForType(cfg.Database.Url, snapshot.DataDir, cfg.Database.DbType)
+			databaseIdentity = orm.CanonicalDatabaseIdentityForType(cfg.Database.Url, snapshot.DataDir(), cfg.Database.DbType)
 		}
 	}
 	if databaseIdentity != "" {
 		return databaseIdentity
 	}
 	dataDir := strings.TrimSpace(opts.DataDir)
-	if snapshot != nil && strings.TrimSpace(snapshot.DataDir) != "" {
-		dataDir = strings.TrimSpace(snapshot.DataDir)
+	if snapshot != nil && strings.TrimSpace(snapshot.DataDir()) != "" {
+		dataDir = strings.TrimSpace(snapshot.DataDir())
 	}
 	if dataDir == "" {
 		return ""

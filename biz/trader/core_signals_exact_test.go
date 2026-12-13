@@ -52,7 +52,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 	}
 	coreState.SetPairs([]int32{exs.ID}, nil)
 	account := &config.AccountConfig{Leverage: 5, MaxOpenOrders: 60}
-	cfg := config.NewSnapshotWithDirs(&config.Config{
+	cfg := config.NewSpecWithDirs(&config.Config{
 		Name:          "core-signals-exact",
 		BaseCurrency:  "USDT",
 		Markets:       config.SingleMarket("crypto", "binance", banexg.MarketLinear),
@@ -68,7 +68,7 @@ func runCoreSignalsExact(t *testing.T, configure func(*orderspkg.SimBroker)) blR
 		Accounts:      map[string]*config.AccountConfig{"default": account},
 		RunTimeframes: []string{blTF},
 		Pairs:         pairs,
-		RunPolicy:     []*config.RunPolicyConfig{{Name: "bl:ma_cross"}},
+		Policies:      []*config.RunPolicyConfig{{Name: "bl:ma_cross"}},
 	}, t.TempDir(), "")
 	exchange := newBLExchange()
 	deps := &biz.RuntimeDeps{

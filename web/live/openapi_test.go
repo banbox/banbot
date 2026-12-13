@@ -20,7 +20,7 @@ import (
 func TestBotOpenAPI(t *testing.T) {
 	deps := testHandlerDeps(t)
 	deps.DefaultAccount = "acc"
-	deps.Config = config.NewSnapshot(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
+	deps.Config = config.NewSpec(&config.Config{APIServer: &config.APIServerConfig{Users: []*config.UserConfig{
 		{Username: "reader", AccRoles: map[string]string{"acc": "viewer", "other-robot": "viewer"}},
 		{Username: "no-accounts"},
 		{Username: "blocked-ip", AllowIPs: []string{"192.0.2.1"}},

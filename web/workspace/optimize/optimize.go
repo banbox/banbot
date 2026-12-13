@@ -106,7 +106,7 @@ func PrepareLaunch(req Request, cfg *config.Config) (sched.OptimizeLaunch, error
 	}
 	groups, maxGroups := 0, 0
 	factories := strat.SnapshotStrategyFactories()
-	for _, policy := range cfg.RunPolicy {
+	for _, policy := range cfg.TimeSeriesPolicies() {
 		if factories[policy.Name] == nil {
 			return launch, fmt.Errorf("unknown strategy %q", policy.Name)
 		}
@@ -259,7 +259,7 @@ func ReadDetail(dataDir string, task *ormu.Task, trial string) (json.RawMessage,
 // entries of the requested strategy, their effective YAML and the launch plan. validate checks the
 // time-series config the way a backtest submission does. Failures are ErrInvalid faults, or plain
 // errors for an unusable effective configuration.
-func BuildJob(spec *config.RunSpec, req Request, validate func(*config.Config) error) (sched.OptimizeJob, error) {
+func BuildJob(spec *config.Spec, req Request, validate func(*config.Config) error) (sched.OptimizeJob, error) {
 	bad := func(msg string) error { return &sched.Fault{Kind: sched.ErrInvalid, Msg: msg} }
 	if len(req.IdempotencyKey) > 128 {
 		return sched.OptimizeJob{}, bad("idempotency key exceeds 128 bytes")
@@ -268,9 +268,9 @@ func BuildJob(spec *config.RunSpec, req Request, validate func(*config.Config) e
 	if req.IdempotencyKey != "" {
 		taskPath = fmt.Sprintf("key-%x", sha256.Sum256([]byte(req.IdempotencyKey)))
 	}
-	u := spec.Config()
+	u := spec.View()
 	var indices []int
-	for i, policy := range u.RunPolicy {
+	for i, policy := range u.Policies {
 		if req.Strategy == "" || policy.Name == req.Strategy {
 			indices = append(indices, i)
 		}
@@ -278,13 +278,13 @@ func BuildJob(spec *config.RunSpec, req Request, validate func(*config.Config) e
 	if len(indices) == 0 {
 		return sched.OptimizeJob{}, bad("no configured run_policy entries for this strategy")
 	}
-	selected := make([]*config.PolicyV2, 0, len(indices))
+	selected := make([]*config.RunPolicyConfig, 0, len(indices))
 	for _, i := range indices {
-		selected = append(selected, u.RunPolicy[i])
+		selected = append(selected, u.Policies[i])
 	}
-	u.RunPolicy = selected
-	cfg, cfgErr := u.TimeSeriesConfig()
-	if cfgErr != nil {
+	cfg := u.Clone()
+	cfg.Policies = selected
+	if cfgErr := cfg.CheckTimeSeriesOnly(); cfgErr != nil {
 		return sched.OptimizeJob{}, bad(cfgErr.Short())
 	}
 	if err := validate(cfg); err != nil {

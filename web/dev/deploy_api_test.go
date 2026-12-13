@@ -31,7 +31,7 @@ func TestDeployWizardAuthenticationAndReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BANBOT_DEPLOY_TEST_HASH", string(hash))
-	base, configErr := config.LoadRunSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: `
+	base, configErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: `
 config_version: 2
 time_start: "2024-01-01T00:00:00Z"
 markets:
@@ -63,12 +63,12 @@ run_policy:
 	}
 	strat.RegisterStrategy("deploy-test", func(*config.RunPolicyConfig) *strat.TradeStrat { return &strat.TradeStrat{} })
 	t.Cleanup(func() { strat.UnregisterStrategy("deploy-test") })
-	s := newDevServer(DevDeps{DeploymentConfig: base, InspectPaper: func(_ context.Context, spec *config.RunSpec, account string) []deploy.Check {
-		u := spec.Config()
-		if u.Root.Env != "dry_run" || u.Root.SpiderAddr != "127.0.0.1:19223" ||
-			account != "paper" || len(u.Root.Accounts) != 1 || u.Root.Accounts["paper"] == nil ||
-			u.RunPolicy[0].Account != "paper" || u.RunPolicy[0].Params["period"] != 7 ||
-			u.Root.Accounts["paper"].APIServer.Role != "read" || u.Root.Accounts["paper"].APIServer.PasswordHash != string(hash) {
+	s := newDevServer(DevDeps{DeploymentConfig: base, InspectPaper: func(_ context.Context, spec *config.Spec, account string) []deploy.Check {
+		u := spec.View()
+		if u.Env != "dry_run" || u.SpiderAddr != "127.0.0.1:19223" ||
+			account != "paper" || len(u.Accounts) != 1 || u.Accounts["paper"] == nil ||
+			u.Policies[0].Account != "paper" || u.Policies[0].Params["period"] != 7 ||
+			u.Accounts["paper"].APIServer.Role != "read" || u.Accounts["paper"].APIServer.PasswordHash != string(hash) {
 			t.Errorf("launch spec was not isolated to paper")
 		}
 		return []deploy.Check{{Area: "data", Code: "deploy_database", Status: "fail"}}
@@ -188,7 +188,7 @@ func TestDeployConfigCannotBeReadThroughEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, dataDir, "", time.UTC)},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, dataDir, "", time.UTC)},
 	}})
 	for _, path := range []string{"$/deploy/runs/test/config.yml", "$/alias"} {
 		if _, err := s.project().ReadText(path); err == nil {

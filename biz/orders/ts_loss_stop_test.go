@@ -23,7 +23,7 @@ func lossStopDeps(t *testing.T, backtest bool, cfg *config.Config) *biz.RuntimeD
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(1_700_000_000_000)
 	return &biz.RuntimeDeps{
-		Env:            &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, t.TempDir(), "")},
+		Env:            &rtenv.Env{Core: state, Clock: clock, Config: config.NewSpecWithDirs(cfg, t.TempDir(), "")},
 		DefaultAccount: "default"}
 }
 

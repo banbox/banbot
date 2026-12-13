@@ -60,7 +60,7 @@ type FactorLegacyLiveBinding struct {
 	capital       map[execution.StrategyID]dnum.Dec
 }
 
-type FactorLiveBindingFactory func(context.Context, banexg.BanExchange, *config.Snapshot, runner.Config) (FactorLiveBinding, error)
+type FactorLiveBindingFactory func(context.Context, banexg.BanExchange, *config.Spec, runner.Config) (FactorLiveBinding, error)
 
 var factorLiveBindings = struct {
 	sync.RWMutex
@@ -98,16 +98,16 @@ func factorLiveFactory(name string) (FactorLiveBindingFactory, error) {
 // resolveFactorLiveFactories applies the provider precedence per account:
 // explicit CLI name, account override, global execution default, then the
 // registry default. It validates every provider before opening any session.
-func resolveFactorLiveFactories(spec *config.RunSpec, accounts []string, cliName string) (map[string]FactorLiveBindingFactory, error) {
+func resolveFactorLiveFactories(spec *config.Spec, accounts []string, cliName string) (map[string]FactorLiveBindingFactory, error) {
 	if spec == nil {
 		return nil, errors.New("factor: live configuration is required")
 	}
 	result := make(map[string]FactorLiveBindingFactory, len(accounts))
-	global, _ := spec.Config().Execution["live_provider"].(string)
+	global, _ := spec.View().Execution["live_provider"].(string)
 	for _, account := range accounts {
 		provider := cliName
 		if provider == "" {
-			provider, _ = spec.Config().AccountExecution[account]["live_provider"].(string)
+			provider, _ = spec.View().AccountExecution[account]["live_provider"].(string)
 		}
 		if provider == "" {
 			provider = global
@@ -132,7 +132,7 @@ func closeFactorLiveBindings(bindings []FactorLiveBinding) (result error) {
 
 // Preparation owns partial sessions until every account is ready. No account
 // starts trading while another factory is still capable of failing.
-func prepareFactorLiveBindings(ctx context.Context, factory FactorLiveBindingFactory, exchange banexg.BanExchange, snapshot *config.Snapshot, accounts []string, configs map[string]runner.Config) (bindings []FactorLiveBinding, resultErr error) {
+func prepareFactorLiveBindings(ctx context.Context, factory FactorLiveBindingFactory, exchange banexg.BanExchange, snapshot *config.Spec, accounts []string, configs map[string]runner.Config) (bindings []FactorLiveBinding, resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = errors.Join(resultErr, closeFactorLiveBindings(bindings))
@@ -161,7 +161,7 @@ func closeFactorLiveSession(session *explicitEntrySession, bindings []FactorLive
 	return result
 }
 
-func factorLiveUsesHub(u *config.UnifiedConfig, configs []runner.Config, name string) (bool, error) {
+func factorLiveUsesHub(u *config.Config, configs []runner.Config, name string) (bool, error) {
 	accounts := make([]string, 0, len(configs))
 	for _, c := range configs {
 		accounts = append(accounts, c.AccountID)
@@ -180,7 +180,7 @@ type factorLiveRunPlan struct {
 }
 
 // planFactorLiveRun validates a factor live run against the run-plan rules and groups its strategies by account.
-func planFactorLiveRun(args *config.CmdArgs, spec *config.RunSpec, configs []runner.Config, name string) (*factorLiveRunPlan, error) {
+func planFactorLiveRun(args *config.CmdArgs, spec *config.Spec, configs []runner.Config, name string) (*factorLiveRunPlan, error) {
 	if len(configs) == 0 || spec == nil {
 		return nil, errors.New("factor: live strategies are required")
 	}
@@ -192,13 +192,13 @@ func planFactorLiveRun(args *config.CmdArgs, spec *config.RunSpec, configs []run
 	}
 	plan := &factorLiveRunPlan{groups: map[string][]runner.Config{}, merged: map[string]runner.Config{}}
 	var err error
-	if plan.hub, err = factorLiveUsesHub(spec.Config(), configs, name); err != nil {
+	if plan.hub, err = factorLiveUsesHub(spec.View(), configs, name); err != nil {
 		return nil, err
 	}
 	if err = validateFactorLivePlan(spec, configs, plan.hub); err != nil {
 		return nil, err
 	}
-	if plan.sourceOptions, err = factorSourcePlanOptions(spec.Config().Data); err != nil {
+	if plan.sourceOptions, err = factorSourcePlanOptions(spec.View().Data); err != nil {
 		return nil, err
 	}
 	for _, c := range configs {
@@ -256,7 +256,7 @@ func validateFactorLiveConfigMode(c runner.Config, local bool) error {
 	return runner.ValidateLiveConfig(c)
 }
 
-func (s *explicitEntrySession) runFactorLive(ctx context.Context, snapshot *config.Snapshot, c runner.Config, binding FactorLiveBinding, out io.Writer) (resultErr error) {
+func (s *explicitEntrySession) runFactorLive(ctx context.Context, snapshot *config.Spec, c runner.Config, binding FactorLiveBinding, out io.Writer) (resultErr error) {
 	return s.runFactorsLive(ctx, snapshot, []runner.Config{c}, binding, out)
 }
 
@@ -377,12 +377,12 @@ func factorLiveKlineSubscriptions(engine *runner.Live, c runner.Config, symbols 
 
 // validateFactorLivePlan is the resource-free legality check of a factor live run: the shared config rules
 // (config.ValidateLiveRunPlan) plus the per-account runner checks.
-func validateFactorLivePlan(spec *config.RunSpec, configs []runner.Config, hub bool) error {
+func validateFactorLivePlan(spec *config.Spec, configs []runner.Config, hub bool) error {
 	facts := config.LiveRunFacts{Hub: hub}
 	for _, c := range configs {
 		facts.FundingPolicies = append(facts.FundingPolicies, c.Manifest.Costs.FundingPolicy)
 	}
-	if err := spec.Config().ValidateLiveRunPlan(facts, func(name string) bool {
+	if err := spec.View().ValidateLiveRunPlan(facts, func(name string) bool {
 		_, ok := strat.GetStrategyFactory(name)
 		return ok
 	}); err != nil {

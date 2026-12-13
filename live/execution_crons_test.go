@@ -48,7 +48,7 @@ type fakeCronExchange struct{ banexg.BanExchange }
 
 func executionCronDeps() *biz.RuntimeDeps {
 	return &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(fakeCronExchange{})},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "t"}, execCronTestDir, execCronTestDir), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(fakeCronExchange{})},
 
 		Strategies: strat.NewState(),
 	}
@@ -80,7 +80,7 @@ func TestExecutionRobotCronsRegisterExactlyApplicableJobsThenStart(t *testing.T)
 func TestExecutionRobotCronsSkipLegacyWalletJobs(t *testing.T) {
 	scheduler := &recordingScheduler{}
 	deps := executionCronDeps()
-	deps.Config = config.NewSnapshotWithDirs(&config.Config{
+	deps.Config = config.NewSpecWithDirs(&config.Config{
 		Name:      "t",
 		PairMgr:   &config.PairMgrConfig{Cron: "0 */5 * * * *"},
 		BTInLive:  &config.BtInLiveConfig{Cron: "0 0 * * * *"},

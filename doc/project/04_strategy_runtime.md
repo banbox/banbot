@@ -274,7 +274,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 4. `timeSeriesLiveSink.EnvironmentEnded`：进入回调租约后交给 `biz.GetOdMgr(...).OnEnvEnd(row)`；失败则冻结共享执行并 `Stop()`。
 
 ### 11. 数据计划编译（`runtimeplan/inspect.go:42 Inspect`）
-1. `validateRequest` → `NormalizeRunPolicies` → 用 `InitialSymbols` 与时间范围构造 `config.Snapshot`。
+1. `validateRequest` → `NormalizeRunPolicies` → 用 `InitialSymbols` 与时间范围构造 `config.Spec`。
 2. 局部 `core.State`（`WithMode(ModeBacktest)`、`WithNetDisable(true)`）、`btime.ClockState`、从 `MarketUniverse` 冻结的 `orm.Catalog`（`NewCatalogForVenue(按标签第一个市场的行情场所)` + `SetInstruments`）；`MarketSymbolV1` 带可选的 `base/quote/settle`（回填到品种字段，参考符号的短名据此按 job 的计价币种解析，非空时计入 universe 哈希）；请求配置须带 `markets` 并通过 `NormalizeMarkets`，`core.State.Markets()` 由配置直接填充；`strat.NewStateWithEnv` 的 Env 不带场所会话。配置中的品种名对应按标签顺序第一个“行情场所与市场类型同冻结 universe 条目一致”的市场下的品种。
 3. `collectSemanticPlan`：对每个 policy 调用 `makeStrategy`（panic 捕获）→ `OnSymbols` → 校验品种与周期 → 对每个 Job 调用 `collectJob`：`NewInspectionJob`（构造时设定 `inspect` 钩子并把 `fin` 固定为 `finNone`；钩子记录被禁止的 `OpenOrder/CloseOrders/UpdateOrders/InitBar` 等调用，只在这些订单类入口与冷路径的参考品种/基本面绑定上被检查，`SetData` 事件路径不含检查分支；真实 Job 的 `inspect` 恒为 nil）→ `OnStartUp`/`OnPairInfos`/`OnDataSubs` → 生成 `RequirementV1`。
 4. `collectFrameworkRequirements` 补充框架级需求（pair 列表等）；`canonicalizePlan` 排序去重；计算三类 SHA256。

@@ -1,0 +1,302 @@
+package config
+
+import (
+	"fmt"
+	"maps"
+	"math"
+	"math/big"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banexg/errs"
+	"gopkg.in/yaml.v3"
+)
+
+// Engines a run_policy entry can name. A policy without an explicit engine runs on the time-series engine.
+const (
+	EngineTimeSeries = "time_series"
+	EngineFactor     = "factor"
+)
+
+// policyEngineKeys are the run_policy keys that only mean something when the policy names its engine.
+var policyEngineKeys = []string{"engine", "id", "account", "capital_weight", "factor"}
+
+// hasPolicyEngine reports whether the raw policy names a known engine. Only an explicit engine opts a strategy
+// into identity/budget semantics; versionless policies keep their open More map, including same-name keys.
+func hasPolicyEngine(fields map[string]any) bool {
+	return fields["engine"] == EngineTimeSeries || fields["engine"] == EngineFactor
+}
+
+// EngineKind is the engine that runs the policy; an unset engine is the time-series engine.
+func (p *RunPolicyConfig) EngineKind() string {
+	if p == nil || p.Engine == "" {
+		return EngineTimeSeries
+	}
+	return p.Engine
+}
+
+// IsEngine reports whether the policy runs on engine.
+func (p *RunPolicyConfig) IsEngine(engine string) bool { return p.EngineKind() == engine }
+
+// PoliciesOf lists the policies that run on engine, in configuration order.
+func (c *Config) PoliciesOf(engine string) []*RunPolicyConfig {
+	if c == nil {
+		return nil
+	}
+	var res []*RunPolicyConfig
+	for _, policy := range c.Policies {
+		if policy != nil && policy.IsEngine(engine) {
+			res = append(res, policy)
+		}
+	}
+	return res
+}
+
+// TimeSeriesPolicies lists the policies of the time-series engine.
+func (c *Config) TimeSeriesPolicies() []*RunPolicyConfig { return c.PoliciesOf(EngineTimeSeries) }
+
+// Engines lists the distinct engines the policies run on, sorted.
+func (c *Config) Engines() []string {
+	var engines []string
+	if c != nil {
+		for _, policy := range c.Policies {
+			if policy != nil {
+				engines = append(engines, policy.EngineKind())
+			}
+		}
+	}
+	slices.Sort(engines)
+	return slices.Compact(engines)
+}
+
+// MarshalYAML writes the policy flat. A policy that names its engine (or carries factor keys) is written as a
+// map so the factor keys sit beside the strategy fields; every other policy keeps the plain struct layout.
+func (p *RunPolicyConfig) MarshalYAML() (any, error) {
+	if p == nil {
+		return nil, fmt.Errorf("policy configuration is required")
+	}
+	type plain RunPolicyConfig // same fields, no methods
+	if p.Engine == "" || (p.Engine == EngineTimeSeries && !p.ExplicitEngine && p.StrategyID == "" && p.Account == "" && p.CapitalWeight == nil && len(p.Factor) == 0) {
+		view := *p
+		view.Engine = ""
+		return (*plain)(&view), nil
+	}
+	raw, err := yaml.Marshal((*plain)(p))
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]any
+	if err := yaml.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	for key, value := range p.Factor {
+		if _, exists := fields[key]; !exists {
+			fields[key] = value
+		}
+	}
+	return fields, nil
+}
+
+// decodePolicy builds one policy from its merged YAML mapping. factor keys of an explicit factor policy are
+// moved into Factor; the engine keys of a versionless policy stay in its open More map.
+func decodePolicy(raw map[string]any) (*RunPolicyConfig, error) {
+	fields := cloneStringMap(raw)
+	policy := &RunPolicyConfig{Engine: EngineTimeSeries}
+	explicit := hasPolicyEngine(fields)
+	var held map[string]any
+	if explicit {
+		policy.ExplicitEngine = true
+		policy.Factor = factorFields(fields)
+		for key := range policy.Factor {
+			delete(fields, key)
+		}
+		delete(fields, "factor")
+	} else {
+		held = make(map[string]any)
+		for _, key := range policyEngineKeys {
+			if value, ok := fields[key]; ok {
+				held[key] = value
+				delete(fields, key)
+			}
+		}
+	}
+	if err := decodeInto(fields, policy); err != nil {
+		return nil, err
+	}
+	if !explicit {
+		policy.Engine = EngineTimeSeries
+		if len(held) > 0 {
+			if policy.More == nil {
+				policy.More = make(map[string]any)
+			}
+			for key, value := range held {
+				policy.More[key] = value
+			}
+		}
+	}
+	return policy, nil
+}
+
+// validate checks the semantic rules a loaded Config must satisfy that need no registry: the advanced
+// data/execution sections, the account execution overrides and the policy list.
+func (c *Config) validate() error {
+	if err := c.validateSections(); err != nil {
+		return err
+	}
+	return c.validatePolicies()
+}
+
+// validateSections checks the advanced data/execution sections and the account execution overrides.
+func (c *Config) validateSections() error {
+	if err := validateAdvanced("data", c.Data); err != nil {
+		return err
+	}
+	if err := validateAdvanced("execution", c.Execution); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.AccountExecution)) {
+		if c.Accounts[name] == nil {
+			return fmt.Errorf("account execution override %q refers to an unknown account", name)
+		}
+		if err := validateAdvanced("accounts."+name, c.AccountExecution[name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validatePolicies checks the run_policy list: names, engines, factor overrides, ids, capital_weight budgets
+// and the accounts every policy resolves to.
+func (c *Config) validatePolicies() error {
+	groups := make(map[string][]*RunPolicyConfig)
+	ids := make(map[string]bool)
+	for i, policy := range c.Policies {
+		if policy == nil || strings.TrimSpace(policy.Name) == "" {
+			return fmt.Errorf("run_policy[%d] requires a strategy name", i)
+		}
+		engine := policy.EngineKind()
+		if engine != EngineTimeSeries && engine != EngineFactor {
+			return fmt.Errorf("run_policy[%d]: unsupported engine %q", i, policy.Engine)
+		}
+		if err := validateAdvanced(fmt.Sprintf("run_policy[%d]", i), policy.Factor); err != nil {
+			return err
+		}
+		if policy.ExplicitEngine {
+			for _, key := range policyEngineKeys {
+				if _, exists := policy.More[key]; exists {
+					return fmt.Errorf("run_policy[%d].More.%s conflicts with an engine field", i, key)
+				}
+			}
+		}
+		if engine != EngineFactor && policy.Factor != nil {
+			return fmt.Errorf("run_policy[%d]: factor overrides require engine: factor", i)
+		}
+		if policy.StrategyID != "" {
+			if ids[policy.StrategyID] {
+				return fmt.Errorf("duplicate strategy id %q", policy.StrategyID)
+			}
+			ids[policy.StrategyID] = true
+		}
+		if w := policy.CapitalWeight; w != nil && (math.IsNaN(*w) || math.IsInf(*w, 0) || *w < 0 || *w > 1) {
+			return fmt.Errorf("run_policy[%d].capital_weight must be finite and between 0 and 1", i)
+		}
+		accounts, err := c.PolicyAccounts(policy)
+		if err != nil {
+			return fmt.Errorf("run_policy[%d]: %w", i, err)
+		}
+		for _, account := range accounts {
+			groups[account] = append(groups[account], policy)
+		}
+	}
+	for account, policies := range groups {
+		enabled := false
+		for _, policy := range policies {
+			enabled = enabled || policy.EngineKind() == EngineFactor || policy.CapitalWeight != nil
+		}
+		if !enabled {
+			continue
+		} // Pure TS keeps legacy stake sizing, even with many strategies.
+		sum := new(big.Rat)
+		for _, policy := range policies {
+			if policy.CapitalWeight == nil {
+				if len(policies) > 1 {
+					return fmt.Errorf("account %q: all participating strategies require explicit capital_weight", account)
+				}
+				sum.Add(sum, big.NewRat(1, 1)) // One budgeted strategy defaults to the available capital.
+			} else {
+				weight, _ := new(big.Rat).SetString(strconv.FormatFloat(*policy.CapitalWeight, 'f', -1, 64))
+				sum.Add(sum, weight)
+			}
+		}
+		if sum.Cmp(big.NewRat(1, 1)) > 0 {
+			return fmt.Errorf("account %q: capital_weight sum exceeds 1", account)
+		}
+	}
+	return nil
+}
+
+// PolicyAccounts resolves the accounts a policy trades on: its own `account`, else every tradable account
+// (prod) or the single default/first one (other envs). Without accounts it is the default account.
+func (c *Config) PolicyAccounts(policy *RunPolicyConfig) ([]string, error) {
+	if policy.Account != "" {
+		account := c.Accounts[policy.Account]
+		if account == nil || account.NoTrade {
+			return nil, fmt.Errorf("account %q is missing or not tradable", policy.Account)
+		}
+		return []string{policy.Account}, nil
+	}
+	var accounts []string
+	for name, account := range c.Accounts {
+		if account != nil && !account.NoTrade {
+			accounts = append(accounts, name)
+		}
+	}
+	slices.Sort(accounts)
+	if c.Env != core.RunEnvProd && len(accounts) > 0 {
+		if slices.Contains(accounts, DefAcc) {
+			return []string{DefAcc}, nil
+		}
+		return accounts[:1], nil
+	}
+	if len(accounts) == 0 {
+		return []string{DefAcc}, nil
+	} // Credential validation is outside the pure configuration.
+	return accounts, nil
+}
+
+// validateTimeSeriesPolicies rejects a policy of the time-series engine that is nil or smuggles a factor engine
+// through its open map instead of declaring `engine: factor`.
+func validateTimeSeriesPolicies(policies []*RunPolicyConfig) *errs.Error {
+	for i, policy := range policies {
+		if policy == nil {
+			return errs.NewMsg(core.ErrBadConfig, "nil run_policy[%d]", i)
+		}
+		if engine, ok := policy.More["engine"]; ok && engine == EngineFactor {
+			return errs.NewMsg(core.ErrBadConfig, "run_policy[%d]: a factor policy must declare `engine: factor` as its own field", i)
+		}
+	}
+	return nil
+}
+
+// CheckTimeSeriesOnly refuses a configuration that uses anything the time-series tools (optimizer, in-process
+// hyper-parameter search) cannot honor: factor-engine policies, data/execution overrides, and the
+// capital_weight / account / id budget fields.
+func (c *Config) CheckTimeSeriesOnly() *errs.Error {
+	if err := c.validate(); err != nil {
+		return errs.New(core.ErrBadConfig, err)
+	}
+	if len(c.Data) != 0 || len(c.Execution) != 0 || len(c.AccountExecution) != 0 {
+		return errs.NewMsg(core.ErrBadConfig, "advanced data/execution overrides require the factor engine")
+	}
+	for _, policy := range c.Policies {
+		if !policy.IsEngine(EngineTimeSeries) {
+			return errs.NewMsg(core.ErrBadConfig, "engine %q cannot run as time_series", policy.Engine)
+		}
+		if policy.CapitalWeight != nil || policy.Account != "" || policy.StrategyID != "" {
+			return errs.NewMsg(core.ErrBadConfig, "capital_weight/account/id require the unified runtime assembly")
+		}
+	}
+	return nil
+}

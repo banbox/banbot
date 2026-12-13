@@ -59,10 +59,10 @@ func completeLiveShellDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		deps.Trading = biz.NewTradingState()
 	}
 	if deps.Config == nil {
-		deps.Config = config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
+		deps.Config = config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
 	}
 	if deps.Accounts == nil {
-		deps.Accounts = rtenv.NewAccountBook(config.CloneAccountConfigsForRuntime(deps.Config.View().Accounts))
+		deps.Accounts = rtenv.NewAccountBook(deps.Config.View().Accounts)
 	}
 	if deps.Accounts.Len() == 0 {
 		deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
@@ -182,12 +182,12 @@ func TestLiveShellExplicitRuntimeRejectsIncompleteWebAPIDeps(t *testing.T) {
 		BaseCurrency: "USDT",
 		APIServer:    &config.APIServerConfig{Enable: true},
 	}
-	snapshot := config.NewSnapshotWithDirs(cfg, t.TempDir(), "")
+	snapshot := config.NewSpecWithDirs(cfg, t.TempDir(), "")
 	trader := newLiveShellForTest(&biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: state, Config: snapshot},
 	})
 	// The starter receives the shell's runtime dependencies and its refusal is returned unchanged.
-	var got *config.Snapshot
+	var got *config.Spec
 	err = trader.StartWebAPI(func(_ ShellLifecycle, deps *biz.RuntimeDeps) (SeriesPublisher, *errs.Error) {
 		got = deps.Config
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime api requires core")

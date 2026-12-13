@@ -63,7 +63,7 @@ func admitTimeSeriesEntryMode(deps *biz.RuntimeDeps, jobPolicies map[string]*con
 	}
 	policies := make(map[string]*config.RunPolicyConfig)
 	if deps.Config != nil && deps.Config.View() != nil {
-		for _, policy := range deps.Config.View().RunPolicy {
+		for _, policy := range deps.Config.View().TimeSeriesPolicies() {
 			if policy != nil {
 				policies[policy.Name] = policy
 			}

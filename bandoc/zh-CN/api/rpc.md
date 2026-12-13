@@ -4,7 +4,7 @@
 
 ## Session
 
-`NewSession(snapshot *config.Snapshot, accounts map[string]*config.AccountConfig) *Session` 根据配置快照和执行账户创建会话。`Core`、`Clock`、`Orders`、`Wallets` 字段必须绑定同一任务；通知消息和远程命令使用这些实例依赖。
+`NewSession(snapshot *config.Spec, accounts map[string]*config.AccountConfig) *Session` 根据配置快照和执行账户创建会话。`Core`、`Clock`、`Orders`、`Wallets` 字段必须绑定同一任务；通知消息和远程命令使用这些实例依赖。
 
 `Session.Start() *errs.Error` 构造已配置频道并启动消费；`SendMsg(msg map[string]interface{})` 发送消息，`SetScripts(provider)` 绑定该任务的脚本命令提供者。`Stop/Join`（或 `Close`）与 Runtime 生命周期连接，关闭后不再接纳发送，等待已接纳消费者。SMTP sender 从会话 mail 配置构造，不使用另一个 Runtime 的全局 mail 设置。
 

@@ -126,10 +126,10 @@ func TestCrossSymbolRefKlineFiltersAltcoinWithoutTradingRefSymbol(t *testing.T) 
 		Pairs:         []string{tradeSym},
 		RunTimeframes: []string{mainTF},
 		Accounts:      map[string]*config.AccountConfig{"default": {Leverage: 5}},
-		RunPolicy:     []*config.RunPolicyConfig{{Name: stratID, RunTimeframes: []string{mainTF}}},
+		Policies:      []*config.RunPolicyConfig{{Name: stratID, RunTimeframes: []string{mainTF}}},
 	}
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
+		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: config.NewSpec(cfg), Symbols: symbols, Markets: marketsTyped(ex, banexg.MarketLinear)},
 
 		Market:     market,
 		Batch:      strat.NewBatchState(),

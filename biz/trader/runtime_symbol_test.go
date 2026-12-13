@@ -22,7 +22,7 @@ func TestRuntimeWalletUsesExplicitSymbolState(t *testing.T) {
 
 	wallets := account.NewVenueBalances("default")
 	biz.BindWalletOf(wallets, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+		Env: &rtenv.Env{Symbols: symbols, Config: config.NewSpec(&config.Config{BaseCurrency: "USDT"})},
 	})
 	wallets.SetWallets(map[string]float64{"USDT": 100})
 	ledger := wallets.Ledger()

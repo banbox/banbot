@@ -24,14 +24,7 @@ func (r *MarketRules) Clone() *MarketRules {
 	if r == nil {
 		return nil
 	}
-	res := &MarketRules{Class: cloneStringMap(r.Class)}
-	if r.Symbols != nil {
-		res.Symbols = make(map[string]map[string]interface{}, len(r.Symbols))
-		for symbol, patch := range r.Symbols {
-			res.Symbols[symbol] = cloneStringMap(patch)
-		}
-	}
-	return res
+	return cloneConfigValue(r).(*MarketRules)
 }
 
 // Raw returns the class patch and the symbol patches as written (nil-safe); the `rule` package parses them

@@ -87,11 +87,11 @@ func queryMarket(ctx context.Context, args *config.CmdArgs, read func(context.Co
 	if pathErr != nil {
 		return nil, pathErr
 	}
-	spec, err := config.LoadUnifiedConfigs(paths, false)
+	spec, err := config.ParseSpecFiles(paths, false)
 	if err != nil {
 		return nil, &queryError{"invalid_config", "Could not load configuration. Check the config sources and values."}
 	}
-	db := spec.Root.Database
+	db := spec.View().Database
 	if db == nil || strings.TrimSpace(db.Url) == "" {
 		return nil, &queryError{"invalid_config", "A database URL is required in the configuration."}
 	}

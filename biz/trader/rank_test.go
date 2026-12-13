@@ -28,7 +28,7 @@ func TestPairRankings(t *testing.T) {
 		args = &config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
 	}
 
-	snapshot, err := config.LoadRuntimeSnapshot(args)
+	snapshot, err := config.LoadRuntimeSpec(args)
 	if err != nil {
 		t.Fatalf("load config failed: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestPairRankings(t *testing.T) {
 		t.Fatalf("setup markets failed: %v", err)
 	}
 	defer markets.Close()
-	storage, err := orm.OpenStorage(context.Background(), cfg.Database, snapshot.DataDir)
+	storage, err := orm.OpenStorage(context.Background(), cfg.Database, snapshot.DataDir())
 	if err != nil {
 		t.Fatalf("open storage failed: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestPairRankings(t *testing.T) {
 	clock := btime.NewClockState(true, nil)
 	symbols := orm.NewCatalogWithStorage(storage, nil, "")
 	symbols.BindMarkets(markets)
-	if _, err = symbols.SyncMarkets(context.Background(), markets, orm.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir, Core: state}); err != nil {
+	if _, err = symbols.SyncMarkets(context.Background(), markets, orm.MarketSyncOptions{Config: cfg, DataDir: snapshot.DataDir(), Core: state}); err != nil {
 		if err.Code == errs.CodeNetFail || strings.Contains(err.Message(), "exchange request failed") {
 			t.Skipf("live exchange is not reachable from this host: %v", err)
 		}
@@ -69,7 +69,7 @@ func TestPairRankings(t *testing.T) {
 	runCfg := snapshot.View()
 	runCfg.Pairs = nil
 	deps := &goods.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols, Markets: markets, Config: config.WrapSnapshot(runCfg, snapshot.DataDir)},
+		Env: &rtenv.Env{Core: state, Clock: clock, Symbols: symbols, Markets: markets, Config: config.WrapSpec(runCfg, snapshot.DataDir())},
 
 		ShowLog: false,
 	}

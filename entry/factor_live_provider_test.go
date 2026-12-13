@@ -15,7 +15,7 @@ import (
 func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 	var calls []string
 	register := func(name string) {
-		err := RegisterFactorLiveBinding(name, func(_ context.Context, _ banexg.BanExchange, _ *config.Snapshot, c runner.Config) (FactorLiveBinding, error) {
+		err := RegisterFactorLiveBinding(name, func(_ context.Context, _ banexg.BanExchange, _ *config.Spec, c runner.Config) (FactorLiveBinding, error) {
 			calls = append(calls, name+":"+c.AccountID)
 			return FactorLiveBinding{}, nil
 		})
@@ -34,7 +34,7 @@ func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	spec, err := config.LoadRunSpec(&config.CmdArgs{Configs: config.ArrString{path}, DataDir: dir}, false)
+	spec, err := config.LoadSpec(&config.CmdArgs{Configs: config.ArrString{path}, DataDir: dir}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestResolveFactorLiveFactoriesPrecedenceAndValidation(t *testing.T) {
 		if err := os.WriteFile(bad, []byte("accounts: {a: {live_provider: missing-provider}}\nrun_policy: [{name: one, engine: factor, account: a}]\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		badSpec, err := config.LoadRunSpec(&config.CmdArgs{Configs: config.ArrString{bad}, DataDir: dir}, false)
+		badSpec, err := config.LoadSpec(&config.CmdArgs{Configs: config.ArrString{bad}, DataDir: dir}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

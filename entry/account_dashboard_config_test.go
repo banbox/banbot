@@ -74,13 +74,13 @@ func TestAccountDashboardConfigMultipleAccountsReturnsNil(t *testing.T) {
 	}
 }
 
-// Pins current behaviour: Config.Clone does not carry APIServer. This is why
+// Pins current behaviour: Config.CloneForRun does not carry APIServer. This is why
 // accountDashboardConfig must read APIServer from the root config instead of
-// from a cloned per-account config. If Clone starts copying APIServer, this
+// from a cloned per-account config. If CloneForRun starts copying APIServer, this
 // test may be updated and the helper reconsidered.
 func TestConfigCloneDoesNotCarryAPIServerPinsCurrentBehavior(t *testing.T) {
 	cfg := dashboardTestRoot(true, "a")
-	if cfg.Clone().APIServer != nil {
-		t.Fatal("Config.Clone now carries APIServer; revisit accountDashboardConfig")
+	if cfg.CloneForRun().APIServer != nil {
+		t.Fatal("Config.CloneForRun now carries APIServer; revisit accountDashboardConfig")
 	}
 }

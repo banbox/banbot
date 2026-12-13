@@ -236,7 +236,7 @@ func TestTraderRuntimeAccountDispatchUsesOwnedConfig(t *testing.T) {
 		DataHub: strat.NewDataHub(),
 	})
 	trader := newCompleteTraderForTest(t, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive)), Config: config.NewSpec(&config.Config{
 			Accounts: map[string]*config.AccountConfig{account: {}},
 		})},
 
@@ -315,7 +315,7 @@ func TestTraderFeedsSpotReferenceDuringLinearBacktest(t *testing.T) {
 		},
 	)
 	trader := newCompleteTraderForTest(t, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: symbols, Markets: marketsForTest(banexg.MarketLinear), Config: config.NewSnapshot(&config.Config{
+		Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: symbols, Markets: marketsForTest(banexg.MarketLinear), Config: config.NewSpec(&config.Config{
 			Markets:  config.SingleMarket("crypto", "binance", banexg.MarketLinear),
 			Accounts: map[string]*config.AccountConfig{account: {}},
 		})},

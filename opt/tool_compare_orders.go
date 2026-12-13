@@ -72,7 +72,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	if deps.Identity == nil || deps.Identity.Scope == "" || deps.Identity.Kind == "" {
 		return errs.NewMsg(core.ErrBadConfig, "stored backtest symbol identity is required")
 	}
-	if deps.Runtime.Config == nil || deps.Runtime.Config.DataDir == "" || deps.Runtime.Markets.Len() == 0 || deps.Runtime.Core == nil {
+	if deps.Runtime.Config == nil || deps.Runtime.Config.DataDir() == "" || deps.Runtime.Markets.Len() == 0 || deps.Runtime.Core == nil {
 		return errs.NewMsg(core.ErrBadConfig, "comparison runtime dependencies are required")
 	}
 	reportDeps := NewReportDeps(deps.Runtime)
@@ -97,7 +97,7 @@ func compareExgBTOrders(options CompareOrdersOptions, deps CompareOrdersDeps) er
 	if len(btOrders) == 0 {
 		return errors.New("no batcktest orders found")
 	}
-	outDir := filepath.Join(deps.Runtime.Config.DataDir, "exgOrders")
+	outDir := filepath.Join(deps.Runtime.Config.DataDir(), "exgOrders")
 	exgOrders, err := loadExgOrders(deps.Runtime, options.Account, exgName, exg.MarketTypeOf(deps.Identity.Kind, deps.Identity.Inverse), startMS, endMS, pairNums)
 	if err != nil {
 		return err

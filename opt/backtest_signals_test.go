@@ -28,7 +28,7 @@ func TestBacktestSignalLogPublication(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			dir := t.TempDir()
-			cfg := config.NewSnapshot(&config.Config{
+			cfg := config.NewSpec(&config.Config{
 				BTRecordSignals: scenario.record,
 				Accounts:        map[string]*config.AccountConfig{"default": {}},
 			})

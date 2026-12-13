@@ -151,14 +151,14 @@ func (r *BTResult) runtimeCore() *core.State {
 
 func (r *BTResult) dataDir() string {
 	if deps := r.reportRuntimeDeps(); deps.Config != nil {
-		return deps.Config.DataDir
+		return deps.Config.DataDir()
 	}
 	return ""
 }
 
 func (r *BTResult) strategyDir() string {
 	if deps := r.reportRuntimeDeps(); deps.Config != nil {
-		return deps.Config.StrategyDir
+		return deps.Config.StrategyDir()
 	}
 	return ""
 }

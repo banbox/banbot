@@ -22,11 +22,11 @@ import (
 	"go.uber.org/zap"
 )
 
-func robotHubSocket(spec *config.RunSpec, account, dataDir string) (string, error) {
-	fields := accountExecutionFields(spec.Config(), account)
+func robotHubSocket(spec *config.Spec, account, dataDir string) (string, error) {
+	fields := accountExecutionFields(spec.View(), account)
 	if _, ok := fields["hub_socket"]; ok {
 		field := "execution.hub_socket"
-		if _, ok := spec.Config().AccountExecution[account]["hub_socket"]; ok {
+		if _, ok := spec.View().AccountExecution[account]["hub_socket"]; ok {
 			field = "accounts." + account + ".hub_socket"
 		}
 		return spec.ResolvePath(field)
@@ -38,24 +38,24 @@ func robotHubSocket(spec *config.RunSpec, account, dataDir string) (string, erro
 	return path, nil
 }
 
-func robotPublicSnapshot(snapshot *config.Snapshot) (*config.Snapshot, error) {
+func robotPublicSnapshot(snapshot *config.Spec) (*config.Spec, error) {
 	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 {
 		return nil, errors.New("hub robot: `markets` configuration required")
 	}
-	public := snapshot.Clone()
-	public.View().Accounts = nil
-	public.View().Venues = nil
-	for _, market := range public.View().Markets {
-		if market != nil {
-			market.Options = nil
+	return snapshot.Derive(func(public *config.Config) {
+		public.Accounts = nil
+		public.Venues = nil
+		for _, market := range public.Markets {
+			if market != nil {
+				market.Options = nil
+			}
 		}
-	}
-	return public, nil
+	}), nil
 }
 
 // ensureRobotPublicExchange creates the public venue sessions of a Hub robot: every market of the configuration,
 // without credentials. Each account of the robot then trades the markets of its own broker (accountVenue).
-func ensureRobotPublicExchange(session *explicitEntrySession, public *config.Snapshot) error {
+func ensureRobotPublicExchange(session *explicitEntrySession, public *config.Spec) error {
 	if session.liveMarkets() != nil {
 		return errors.New("hub robot: public exchange already initialized")
 	}
@@ -69,7 +69,7 @@ func ensureRobotPublicExchange(session *explicitEntrySession, public *config.Sna
 // account key (broker session, account, settlement currency), the instruments the account trades and the ones
 // it refuses. c keeps the supported units and its settlement currency (bindingUnits); a time-series account is
 // completed by its caller before (completeTimeSeriesAccount).
-func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, snapshot *config.Snapshot, c *runner.Config) (FactorLiveBinding, error) {
+func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, snapshot *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
 	var binding FactorLiveBinding
 	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 || venue == nil || venue.Exchange == nil || c == nil {
 		return binding, errors.New("hub robot: public exchange required")
@@ -106,7 +106,7 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exg.M
 // robotTSBinding is robotPublicBinding for a pure time-series account: once its instruments and settlement
 // currency are resolved, the declaration is completed with its capital and funding policy and the account key
 // is rebuilt for the completed declaration.
-func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, root *config.Config, public *config.Snapshot, c *runner.Config) (FactorLiveBinding, error) {
+func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exg.Markets, root *config.Config, public *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
 	binding, err := robotPublicBinding(ctx, venue, markets, public, c)
 	if err != nil {
 		return binding, err
@@ -117,7 +117,7 @@ func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exg.Marke
 	return binding, nil
 }
 
-func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, snapshot *config.Snapshot, configs []runner.Config, binding FactorLiveBinding) (execution.AccountKey, error) {
+func registerRobotHubAccount(ctx context.Context, client *execution.HubClient, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding) (execution.AccountKey, error) {
 	key := binding.Account
 	if len(configs) == 0 || snapshot == nil || snapshot.View() == nil {
 		return key, errors.New("hub robot: account configuration required")

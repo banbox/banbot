@@ -83,7 +83,7 @@ type OptInfo struct {
 
 type rollBtOpt struct {
 	args        *config.CmdArgs
-	snapshot    *config.Snapshot
+	snapshot    *config.Spec
 	runner      *TrialRunner
 	curMs       int64
 	allEndMs    int64
@@ -120,7 +120,7 @@ func calcBestBy(items []*OptInfo, name string) *OptInfo {
 	return best
 }
 
-func (o *OptInfo) runGetBtResult(runner *TrialRunner, snapshot *config.Snapshot, pol *config.RunPolicyConfig) *errs.Error {
+func (o *OptInfo) runGetBtResult(runner *TrialRunner, snapshot *config.Spec, pol *config.RunPolicyConfig) *errs.Error {
 	for k, v := range o.Params {
 		pol.Params[k] = v
 	}
@@ -158,7 +158,7 @@ func (o *OptInfo) ToPol(source *config.RunPolicyConfig, idx int, name, dirt, tfS
 	return res
 }
 
-func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, runner *TrialRunner) (*rollBtOpt, *errs.Error) {
+func newRollBtOpt(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) (*rollBtOpt, *errs.Error) {
 	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || runner == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "rolling optimization requires a runtime snapshot and trial runner")
 	}
@@ -174,7 +174,7 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, runner *Trial
 	if setErr != nil {
 		return nil, setErr
 	}
-	outDir := settings.workbench.rollingDir(filepath.Join(snapshot.DataDir, "backtest", "bt_opt_"+btOptHash(args, snapshot)))
+	outDir := settings.workbench.rollingDir(filepath.Join(snapshot.DataDir(), "backtest", "bt_opt_"+btOptHash(args, snapshot)))
 	err_ := fsx.EnsureDir(outDir, 0755)
 	if err_ != nil {
 		return nil, errs.New(errs.CodeIOWriteFail, err_)
@@ -182,7 +182,7 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Snapshot, runner *Trial
 	log.Info("write bt over opt to", zap.String("dir", outDir))
 	args.OutPath = filepath.Join(outDir, "opt.log")
 	curMs := allStartMs + reviewMSecs
-	initPols := clonePolicies(cfg.RunPolicy)
+	initPols := clonePolicies(cfg.TimeSeriesPolicies())
 	return &rollBtOpt{
 		args:        args,
 		snapshot:    snapshot,
@@ -255,7 +255,7 @@ func parseRunPolicies(text string) ([]*config.RunPolicyConfig, *errs.Error) {
 	if err_ != nil {
 		return nil, errs.New(errs.CodeRunTime, err_)
 	}
-	return cfg.RunPolicy, nil
+	return cfg.TimeSeriesPolicies(), nil
 }
 
 func (r *BTResult) BriefLine() string {

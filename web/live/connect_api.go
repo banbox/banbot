@@ -23,7 +23,7 @@ func (h *apiHandlers) connectService() *connect.Service {
 			if h.deps.Config == nil {
 				return ""
 			}
-			return h.deps.Config.DataDir
+			return h.deps.Config.DataDir()
 		})
 	}
 	return h.connectSvc

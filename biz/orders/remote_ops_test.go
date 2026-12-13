@@ -42,7 +42,7 @@ func remoteOpsFixture(t *testing.T) (*control.RemoteCommandService, *strat.Strat
 	t.Helper()
 	dir := t.TempDir()
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSnapshotWithDirs(&config.Config{Name: "remote-ops"}, dir, "")},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(true, nil), Config: config.NewSpecWithDirs(&config.Config{Name: "remote-ops"}, dir, "")},
 
 		Trading:    biz.NewTradingState(),
 		Strategies: strat.NewState(),

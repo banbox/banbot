@@ -4,19 +4,19 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz/orders"
+	"github.com/banbox/banbot/control"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 )
 
 func hubCloseDeps(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
-	deps.Config = config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})
+	deps.Config = config.NewSpec(&config.Config{BaseCurrency: "USDT"})
 	deps.Accounts = rtenv.NewAccountBook(map[string]*config.AccountConfig{"default": {}})
 	return deps
 }

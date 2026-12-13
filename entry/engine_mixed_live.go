@@ -24,17 +24,17 @@ import (
 
 func mixedLiveAccountConfig(cfg *config.Config, account string, policies []*config.RunPolicyConfig) *config.Config {
 	root := cfg
-	cfg = cfg.Clone()
-	// Config.Clone deliberately omits the notification sections; carry them as
+	cfg = cfg.CloneForRun()
+	// Config.CloneForRun deliberately omits the notification sections; carry them as
 	// deep copies so this account's runtime session can build its channels.
 	if dropped := cfg.CopyNotifications(root, account, notificationInboundOwner(root, account)); len(dropped) > 0 {
 		log.Warn("telegram channels are not started for this account: one bot token allows a single command listener per process, it runs on the first trading account",
 			zap.String("account", account), zap.Strings("channels", dropped), zap.String("owner", notificationInboundAccount(root)))
 	}
 	cfg.Accounts = map[string]*config.AccountConfig{account: cfg.Accounts[account]}
-	cfg.RunPolicy = nil
+	cfg.Policies = nil
 	for _, p := range policies {
-		cfg.RunPolicy = append(cfg.RunPolicy, p.Clone())
+		cfg.Policies = append(cfg.Policies, p.Clone())
 	}
 	return cfg
 }
@@ -84,35 +84,35 @@ func accountDashboardConfig(root *config.Config, account string) *config.APIServ
 	return &server
 }
 
-func mixedLivePolicies(spec *config.RunSpec, account string) []*config.RunPolicyConfig {
+func mixedLivePolicies(spec *config.Spec, account string) []*config.RunPolicyConfig {
 	if spec == nil {
 		return nil
 	}
-	u := spec.Config()
+	u := spec.View()
 	var result []*config.RunPolicyConfig
-	for _, p := range u.RunPolicy {
+	for _, p := range u.Policies {
 		if p.Engine == config.EngineTimeSeries && mixedLivePolicyAccount(u, p, account) {
-			result = append(result, p.RunPolicyConfig.Clone())
+			result = append(result, p.Clone())
 		}
 	}
 	return result
 }
 
-func mixedLivePolicyAccount(u *config.UnifiedConfig, policy *config.PolicyV2, account string) bool {
+func mixedLivePolicyAccount(u *config.Config, policy *config.RunPolicyConfig, account string) bool {
 	accounts, err := u.PolicyAccounts(policy)
 	return err == nil && slices.Contains(accounts, account)
 }
-func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot, c runner.Config, binding *FactorLiveBinding) (map[execution.StrategyID]dnum.Dec, error) {
+func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c runner.Config, binding *FactorLiveBinding) (map[execution.StrategyID]dnum.Dec, error) {
 	capital := map[execution.StrategyID]dnum.Dec{}
 	binding.Symbols = maps.Clone(binding.Symbols)
 	policies := mixedLivePolicies(s.runSpec, c.AccountID)
 	if len(policies) == 0 {
 		return capital, nil
 	}
-	u := s.runSpec.Config()
-	if u.Root.Env == core.RunEnvProd {
-		account := u.Root.Accounts[c.AccountID]
-		if binding.Transport != nil && (u.Root.Leverage > 0 || account != nil && account.Leverage > 0) {
+	u := s.runSpec.View()
+	if u.Env == core.RunEnvProd {
+		account := u.Accounts[c.AccountID]
+		if binding.Transport != nil && (u.Leverage > 0 || account != nil && account.Leverage > 0) {
 			return nil, fmt.Errorf("mixed live: account %s declared leverage is applied by the Hub account owner; embedded execution providers do not support it", c.AccountID)
 		}
 	}
@@ -126,19 +126,19 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot
 		if binding.Legacy.Bridge == nil {
 			return nil, fmt.Errorf("mixed live: custom legacy bridge is missing")
 		}
-		u := s.runSpec.Config()
-		for _, policy := range u.RunPolicy {
+		u := s.runSpec.View()
+		for _, policy := range u.Policies {
 			if policy.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, policy, c.AccountID) {
 				continue
 			}
-			id := policy.ID
+			id := policy.StrategyID
 			if id == "" {
-				id = policy.RunPolicyConfig.ID()
+				id = policy.ID()
 			}
-			bound, ok := binding.Legacy.Bridge.Strategies[policy.RunPolicyConfig.ID()]
+			bound, ok := binding.Legacy.Bridge.Strategies[policy.ID()]
 			found := false
 			for _, job := range binding.Legacy.Jobs {
-				if job != nil && job.Strat != nil && job.Strat.Name == policy.RunPolicyConfig.ID() {
+				if job != nil && job.Strat != nil && job.Strat.Name == policy.ID() {
 					found = true
 				}
 			}
@@ -211,16 +211,16 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot
 			binding.AccountInstruments = append(binding.AccountInstruments, execution.BanexgInstrument{Symbol: pair, Instrument: unit})
 		}
 	}
-	for _, p := range u.RunPolicy {
+	for _, p := range u.Policies {
 		if p.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, p, c.AccountID) {
 			continue
 		}
 		if _, ok := strat.GetStrategyFactory(p.Name); !ok {
 			return nil, fmt.Errorf("mixed live: TS strategy %s is not registered", p.Name)
 		}
-		id := p.ID
+		id := p.StrategyID
 		if id == "" {
-			id = p.RunPolicyConfig.ID()
+			id = p.ID()
 		}
 		nav := c.AccountInitialNAV
 		if nav <= 0 {
@@ -235,7 +235,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot
 			stake = dnum.NewFromFloat(cfg.StakeAmount).Div(amount)
 		}
 		sid := execution.StrategyID(id)
-		bridge.Strategies[p.RunPolicyConfig.ID()] = biz.SharedStrategyBinding{ID: sid, StakeNAVFraction: stake, MaxNotional: e.StrategyGrossLimit}
+		bridge.Strategies[p.ID()] = biz.SharedStrategyBinding{ID: sid, StakeNAVFraction: stake, MaxNotional: e.StrategyGrossLimit}
 		bridge.Risk.StrategyGrossLimits[sid] = e.StrategyGrossLimit
 		capital[sid] = amount
 	}
@@ -245,7 +245,7 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Snapshot
 func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error {
 	cfg := rt.BizDeps().Config.View()
 	pairs := slices.Clone(cfg.Pairs)
-	for _, p := range cfg.RunPolicy {
+	for _, p := range cfg.TimeSeriesPolicies() {
 		pairs = append(pairs, p.Pairs...)
 	}
 	if len(pairs) == 0 {

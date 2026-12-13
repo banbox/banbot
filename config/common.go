@@ -3,14 +3,15 @@ package config
 import (
 	"context"
 	"fmt"
-	"github.com/banbox/banexg/log"
-	"github.com/banbox/banexg/utils"
-	"go.uber.org/zap"
 	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/banbox/banexg/log"
+	"github.com/banbox/banexg/utils"
+	"go.uber.org/zap"
 )
 
 // ExchangeProxyOption returns the value to pass as banexg's Proxy option.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/web/workspace/runcfg"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
@@ -16,7 +17,6 @@ import (
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
 	"github.com/banbox/banbot/web/workspace/report"
-	"github.com/banbox/banbot/web/workspace/setup"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -309,4 +309,4 @@ func openArtifactDir(root *os.Root, rel string) (*os.Root, error) {
 }
 
 // mcpConfigSchema describes the inline backtest YAML fields.
-func mcpConfigSchema() *jsonschema.Schema { return setup.ConfigSchema() }
+func mcpConfigSchema() *jsonschema.Schema { return config.JSONSchema() }

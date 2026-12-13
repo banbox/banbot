@@ -54,7 +54,7 @@ func TestMCPSubmitBacktestIdempotency(t *testing.T) {
 	dir := t.TempDir()
 	s := newTestDevServer(dir)
 	defer s.Stop()
-	s.backtestPreflight = func(*config.RunSpec) error { return nil }
+	s.backtestPreflight = func(*config.Spec) error { return nil }
 	r := s.MCPRegistry()
 	input := map[string]any{
 		"idempotency_key": "research-run-1",
@@ -109,7 +109,7 @@ func TestMCPDevPathsAndEditorWrite(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	server := newTestDevServer(outside)
 	defer server.Stop()
-	server.Data.Config = config.NewSnapshotWithDirs(nil, outside, root)
+	server.Data.Config = config.NewSpecWithDirs(nil, outside, root)
 	const original = "package sample\n"
 	for _, path := range []string{filepath.Join(root, "valid.go"), filepath.Join(outside, "external.go")} {
 		if err := os.WriteFile(path, []byte(original), 0600); err != nil {

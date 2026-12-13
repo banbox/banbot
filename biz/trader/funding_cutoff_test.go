@@ -14,7 +14,7 @@ func TestStoredFundingStopsAtBacktestCutoff(t *testing.T) {
 	const endMS = int64(1_700_006_400_000)
 	const stepMS = int64(8 * 3600 * 1000)
 	mgr := setupLocalCleanupTest(t, true, false)
-	mgr.WalletDeps.Config = config.NewSnapshotWithDirs(&config.Config{
+	mgr.WalletDeps.Config = config.NewSpecWithDirs(&config.Config{
 		TimeRange: &config.TimeTuple{StartMS: endMS - 2*stepMS, EndMS: endMS},
 	}, t.TempDir(), "")
 	mgr.RuntimeCore.SetMode(core.ModeBacktest)

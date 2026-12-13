@@ -22,7 +22,7 @@ type fakeEngine struct {
 }
 
 func (f fakeEngine) Name() string { return f.name }
-func (f fakeEngine) Plan(_ *config.RunSpec, cmd Command) (EnginePlan, error) {
+func (f fakeEngine) Plan(_ *config.Spec, cmd Command) (EnginePlan, error) {
 	return EnginePlan{Engine: f.name, Accounts: slices.Clone(f.accounts), LogName: f.name}, nil
 }
 func (f fakeEngine) Backtest(_ context.Context, env *BacktestEnv) error {

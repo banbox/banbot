@@ -1,12 +1,13 @@
 package runtime
 
 import (
-	"github.com/banbox/banbot/rtenv"
 	"testing"
+
+	"github.com/banbox/banbot/control"
+	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/live"
 	"github.com/banbox/banbot/strat"
 )
 
@@ -17,7 +18,7 @@ func TestSharedCloseToolUsesAttributedExecutionOrders(t *testing.T) {
 	f.rt.Core.SetMode(core.ModeLive)
 	f.rt.Core.SetEnv(core.EnvProd)
 	deps := f.rt.BizDeps()
-	deps.Config = config.NewSnapshot(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
+	deps.Config = config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}})
 	deps.Accounts = rtenv.NewAccountBook(deps.Config.View().Accounts)
 	for _, request := range []control.TradeCloseRequest{
 		{Accounts: []string{"default"}, Confirmed: false},

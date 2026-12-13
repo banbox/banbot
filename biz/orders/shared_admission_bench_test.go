@@ -81,11 +81,11 @@ func sharedAdmissionBenchmarkFixture(b *testing.B, ended int) (*SharedOrderMgr, 
 	policy := &config.RunPolicyConfig{Name: strategyName, MaxOpen: 16, MaxSimulOpen: 4}
 	cfg := &config.Config{
 		MaxOpenOrders: 64, MaxSimulOpen: 8,
-		Accounts:  map[string]*config.AccountConfig{accountName: {MaxOpenOrders: 32}},
-		RunPolicy: []*config.RunPolicyConfig{policy},
+		Accounts: map[string]*config.AccountConfig{accountName: {MaxOpenOrders: 32}},
+		Policies: []*config.RunPolicyConfig{policy},
 	}
 	manager := &SharedOrderMgr{deps: &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshotWithDirs(cfg, "", "")},
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: config.NewSpecWithDirs(cfg, "", "")},
 
 		DefaultAccount: accountName,
 	}}

@@ -112,7 +112,7 @@ func TestSharedConfiguredLimitPriceCallbackIsOptional(t *testing.T) {
 				}
 			}
 			deps := f.rt.BizDeps()
-			deps.Config = config.NewSnapshot(&config.Config{OrderType: "limit", LimitVolSecs: 17})
+			deps.Config = config.NewSpec(&config.Config{OrderType: "limit", LimitVolSecs: 17})
 			manager, err := ords.NewSharedOrderMgr(deps, f.rt.SharedExecution(), f.bridge, nil)
 			if err != nil {
 				t.Fatal(err)

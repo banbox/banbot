@@ -32,9 +32,9 @@ func TestOptionChainProducerIsPointInTime(t *testing.T) {
 	catalog := syncedCatalog(t, markets)
 	bars := &fakeBars{bars: map[string][]*banexg.Kline{"AAPL": dailyBars(30, 10, 1_000, 10, 100)}}
 	cfg := &config.Config{BaseCurrency: "USD", StakeAmount: 1000, Markets: map[string]*config.MarketConfig{"us_stock": {Venue: "feed"}},
-		RunPolicy: []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}}
+		Policies: []*config.RunPolicyConfig{{Name: "p", Markets: []string{"us_stock"}}}}
 	deps := &RuntimeDeps{
-		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSnapshot(cfg, "")},
+		Env:  &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Symbols: catalog, Markets: markets, Config: config.WrapSpec(cfg, "")},
 		Refs: NewRefData(), LoadBars: bars.load}
 	underlying, err := catalog.Resolve("AAPL")
 	if err != nil {

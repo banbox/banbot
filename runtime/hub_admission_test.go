@@ -58,7 +58,7 @@ func newHubAdmissionRig(t *testing.T, cfg *config.Config) *hubAdmissionRig {
 		t.Fatal(e)
 	}
 	deps := f.rt.BizDeps()
-	deps.Config = config.NewSnapshot(cfg)
+	deps.Config = config.NewSpec(cfg)
 	manager, err := ords.NewHubOrderMgr(deps, f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestHubAdmissionAccountMaxOpenOrdersAcrossRobots(t *testing.T) {
 		t.Fatal(e)
 	}
 	deps := r.f.rt.BizDeps()
-	deps.Config = config.NewSnapshot(&config.Config{MaxOpenOrders: 2})
+	deps.Config = config.NewSpec(&config.Config{MaxOpenOrders: 2})
 	restarted, err := ords.NewHubOrderMgr(deps, r.f.bridge, nil)
 	if err != nil {
 		t.Fatal(err)

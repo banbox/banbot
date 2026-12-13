@@ -71,7 +71,7 @@ type VenueBalances struct {
 	runtimeDash     *dashboardpkg.Hub
 	runtimeClock    *btime.ClockState
 	runtimePrices   *marketstate.PriceState
-	runtimeConfig   *config.Snapshot
+	runtimeConfig   *config.Spec
 	RuntimeAccounts *rtenv.AccountBook
 	runtimeBacktest bool
 	// itemsVer is the ledger version Items was derived from.
@@ -120,7 +120,7 @@ type WalletEnv struct {
 	Dash     *dashboardpkg.Hub
 	Clock    *btime.ClockState
 	Prices   *marketstate.PriceState
-	Config   *config.Snapshot
+	Config   *config.Spec
 	Accounts *rtenv.AccountBook
 	Storage  *orm.Storage
 }
@@ -708,23 +708,21 @@ func (w *VenueBalances) TryUpdateStakePctAmt() {
 	// Round to the nearest tenth place
 	// 四舍五入到十位
 	pctAmt := math.Round(legalValue*cfg.StakePct/1000) * 10
-	w.RuntimeAccounts.Lock()
-	defer w.RuntimeAccounts.Unlock()
-	acc := w.RuntimeAccounts.Get(w.Account)
-	if acc == nil {
-		return
-	}
-	if acc.StakePctAmt == 0 {
-		w.RuntimeCore.Log().Debug("set runtime StakePctAmt by stake_pct", zap.Float64("totalLegal", rawLegal),
-			zap.Float64("amount", pctAmt))
-		acc.StakePctAmt = pctAmt
-	} else if math.Abs(pctAmt/acc.StakePctAmt-1) >= 0.2 {
-		// Update only if total assets change by more than 20%
-		// 总资产变化超过20%才更新
-		w.RuntimeCore.Log().Debug("runtime stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(w.nowMS())),
-			zap.Float64("old", acc.StakePctAmt), zap.Float64("new", pctAmt))
-		acc.StakePctAmt = pctAmt
-	}
+	w.RuntimeAccounts.UpdateStakePctAmt(w.Account, func(current float64) float64 {
+		if current == 0 {
+			w.RuntimeCore.Log().Debug("set runtime StakePctAmt by stake_pct", zap.Float64("totalLegal", rawLegal),
+				zap.Float64("amount", pctAmt))
+			return pctAmt
+		}
+		if math.Abs(pctAmt/current-1) >= 0.2 {
+			// Update only if total assets change by more than 20%
+			// 总资产变化超过20%才更新
+			w.RuntimeCore.Log().Debug("runtime stake amount changed by stake_pct", zap.Time("d", time.UnixMilli(w.nowMS())),
+				zap.Float64("old", current), zap.Float64("new", pctAmt))
+			return pctAmt
+		}
+		return current
+	})
 }
 
 func UpdateWalletByBalances(wallets *VenueBalances, item *banexg.Balances) {

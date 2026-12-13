@@ -208,7 +208,7 @@ func TestMakeNewStratGeneratesCompilableProject(t *testing.T) {
 	t.Setenv("BanStratDir", "")
 
 	server := newDevServer(DevDeps{Data: &data.RuntimeDeps{
-		Env: &rtenv.Env{Config: config.NewSnapshotWithDirs(nil, "", "")},
+		Env: &rtenv.Env{Config: config.NewSpecWithDirs(nil, "", "")},
 	}})
 	if err := server.project().NewStrategy("scratch", "Demo", false); err != nil {
 		t.Fatal(err)

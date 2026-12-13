@@ -48,7 +48,7 @@ func runtimeLedgerWallet(t *testing.T, prices *marketstate.PriceState, cfg *conf
 	clock := btime.NewClockState(true, nil)
 	clock.SetTimeMS(10_000)
 	deps := &biz.RuntimeDeps{
-		Env:    &rtenv.Env{Core: state, Clock: clock, Config: config.NewSnapshot(cfg), Symbols: symbols},
+		Env:    &rtenv.Env{Core: state, Clock: clock, Config: config.NewSpec(cfg), Symbols: symbols},
 		Market: &marketstate.MarketState{Prices: prices}}
 	if exchange != nil {
 		deps.Markets = exg.MarketsOf(exchange)
@@ -151,7 +151,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	state.SetEnv(core.EnvDryRun)
 	noBase := accountpkg.NewVenueBalances("default")
 	biz.BindWalletOf(noBase, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{})},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{})},
 	})
 	noBase.SetWallets(map[string]float64{"USDT": 1000, "BTC": 1})
 	if _, lErr := noBase.EnsureLedger(); lErr == nil || noBase.Ledger() != nil {
@@ -163,7 +163,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 
 	noCatalog := accountpkg.NewVenueBalances("default")
 	biz.BindWalletOf(noCatalog, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{BaseCurrency: "USDT"})},
 	})
 	noCatalog.SetWallets(map[string]float64{"USDT": 1000})
 	if noCatalog.Ledger() == nil {
@@ -177,7 +177,7 @@ func TestRuntimeLedgerRequiresBaseCurrencyAndCatalog(t *testing.T) {
 	state.SetEnv(core.EnvProd)
 	realAcc := accountpkg.NewVenueBalances("default")
 	biz.BindWalletOf(realAcc, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Config: config.NewSnapshot(&config.Config{BaseCurrency: "USDT"})},
+		Env: &rtenv.Env{Core: state, Config: config.NewSpec(&config.Config{BaseCurrency: "USDT"})},
 	})
 	realAcc.SetWallets(map[string]float64{"USDT": 1000})
 	if _, lErr := realAcc.EnsureLedger(); lErr == nil || realAcc.Ledger() != nil {

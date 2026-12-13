@@ -72,14 +72,14 @@ func (e *explicitExchangeStub) Close() *errs.Error { return nil }
 // initializeExplicitExchange runs the entry start-up of a runtime over one venue session the way every entry
 // path does: composeRuntime with the venue's markets, then syncRuntime (Runtime.SyncMarkets and the contract
 // margin rules).
-func initializeExplicitExchange(t *testing.T, exchange *explicitExchangeStub, snapshot *config.Snapshot, netDisabled bool, mode string, logger *zap.Logger) *errs.Error {
+func initializeExplicitExchange(t *testing.T, exchange *explicitExchangeStub, snapshot *config.Spec, netDisabled bool, mode string, logger *zap.Logger) *errs.Error {
 	t.Helper()
 	if exchange.info.ID == "" {
 		exchange.info.ID = "binance"
 	}
 	exchange.netDisable = netDisabled
 	if snapshot == nil {
-		snapshot = config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), "")
+		snapshot = config.NewSpecWithDirs(&config.Config{}, t.TempDir(), "")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -126,7 +126,7 @@ func TestIdentityConfigSelectsOrDerivesOneMarket(t *testing.T) {
 		"crypto":   {Venue: "binance", Type: banexg.MarketLinear, Kind: []string{"future"}, Quote: []string{"USDT"}},
 		"us_stock": {Data: "eodhd"},
 	}, BaseCurrency: "USDT", Accounts: map[string]*config.AccountConfig{"main": {Venue: "binance"}},
-		RunPolicy: []*config.RunPolicyConfig{{Name: "demo", Markets: []string{"us_stock", "crypto"}}}}
+		Policies: []*config.RunPolicyConfig{{Name: "demo", Markets: []string{"us_stock", "crypto"}}}}
 	if err := cfg.NormalizeMarkets(); err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +137,8 @@ func TestIdentityConfigSelectsOrDerivesOneMarket(t *testing.T) {
 	if len(same.Markets) != 1 || same.Markets["crypto"] == nil || same.Markets["crypto"].Type != banexg.MarketLinear || !slices.Equal(same.Markets["crypto"].Kind, []string{"future"}) {
 		t.Fatalf("configured identity = %#v", same.Markets)
 	}
-	if !slices.Equal(same.RunPolicy[0].Markets, []string{"crypto"}) || same.Accounts["main"] == nil {
-		t.Fatalf("configured identity kept policy markets %v accounts %v", same.RunPolicy[0].Markets, same.Accounts)
+	if !slices.Equal(same.Policies[0].Markets, []string{"crypto"}) || same.Accounts["main"] == nil {
+		t.Fatalf("configured identity kept policy markets %v accounts %v", same.Policies[0].Markets, same.Accounts)
 	}
 	spot, err := identityConfig(cfg, "binance", banexg.MarketSpot)
 	if err != nil {
@@ -155,7 +155,7 @@ func TestIdentityConfigSelectsOrDerivesOneMarket(t *testing.T) {
 	if len(stock.Markets) != 1 || stock.Markets["us_stock"] == nil || stock.Accounts["main"] != nil {
 		t.Fatalf("data-only identity = %#v accounts %v", stock.Markets, stock.Accounts)
 	}
-	if len(cfg.Markets) != 2 || cfg.Accounts["main"] == nil || len(cfg.RunPolicy[0].Markets) != 2 {
+	if len(cfg.Markets) != 2 || cfg.Accounts["main"] == nil || len(cfg.Policies[0].Markets) != 2 {
 		t.Fatal("identityConfig changed the parent configuration")
 	}
 	if _, err = identityConfig(cfg, "okx", banexg.MarketSpot); err == nil || !strings.Contains(err.Short(), "markets.okx_spot.profile is required") {
@@ -212,7 +212,7 @@ func TestInitializeExplicitExchangeMissingCredsIsDebug(t *testing.T) {
 	}
 }
 
-func explicitMarketSnapshotFixture(t *testing.T, invalidHash bool) *config.Snapshot {
+func explicitMarketSnapshotFixture(t *testing.T, invalidHash bool) *config.Spec {
 	t.Helper()
 	const symbol = "BTC/USDT:USDT"
 	data, err := json.Marshal(map[string]any{
@@ -233,7 +233,7 @@ func explicitMarketSnapshotFixture(t *testing.T, invalidHash bool) *config.Snaps
 	if invalidHash {
 		hash = strings.Repeat("0", 64)
 	}
-	return config.NewSnapshotWithDirs(&config.Config{
+	return config.NewSpecWithDirs(&config.Config{
 		Markets: config.SingleMarket("crypto", "binance", banexg.MarketLinear), BaseCurrency: "USDT",
 		Venues: map[string]map[string]interface{}{
 			"binance": {"market_snapshot": "@markets.json", "market_snapshot_sha256": hash},

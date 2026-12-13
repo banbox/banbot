@@ -84,11 +84,11 @@ func TestStratJobsArePerMarketAndAccount(t *testing.T) {
 		markets, symbols := twoMarketRuntimeForTest(t, true)
 		coreState, _ := core.NewState(nil)
 		t.Cleanup(coreState.Close)
-		cfg := config.NewSnapshotWithDirs(&config.Config{
+		cfg := config.NewSpecWithDirs(&config.Config{
 			RunTimeframes: []string{"1h"},
 			Pairs:         pairs,
 			Accounts:      accounts(),
-			RunPolicy:     []*config.RunPolicyConfig{{Name: stratKey, Markets: policyMarkets}},
+			Policies:      []*config.RunPolicyConfig{{Name: stratKey, Markets: policyMarkets}},
 		}, t.TempDir(), "")
 		state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 		state.BindRuntimeAccounts(rtenv.NewAccountBook(accounts()))
@@ -152,7 +152,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 
 	state := core.NewStateWith(core.WithEnv(core.EnvProd), core.WithMode(core.ModeLive), core.WithEnv(core.EnvProd))
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: config.NewSnapshotWithDirs(&config.Config{}, t.TempDir(), ""), Symbols: symbols, Markets: markets},
+		Env: &rtenv.Env{Core: state, Clock: btime.NewClockState(false, nil), Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), ""), Symbols: symbols, Markets: markets},
 
 		Market: marketstate.NewMarketState(),
 
@@ -270,9 +270,9 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	// jobs: one per instrument, each only for the account of its own market
 	coreState, _ := core.NewState(nil)
 	t.Cleanup(coreState.Close)
-	cfg := config.NewSnapshotWithDirs(&config.Config{
+	cfg := config.NewSpecWithDirs(&config.Config{
 		RunTimeframes: []string{"1h"}, Pairs: []string{"a@" + symbol, "b@" + symbol}, Accounts: accounts,
-		RunPolicy: []*config.RunPolicyConfig{{Name: stratKey}},
+		Policies: []*config.RunPolicyConfig{{Name: stratKey}},
 	}, t.TempDir(), "")
 	state := strat.NewStateWithEnv(&rtenv.Env{Core: coreState, Clock: btime.NewClockState(true, nil), Config: cfg, Symbols: symbols, Markets: markets})
 	state.BindRuntimeAccounts(rtenv.NewAccountBook(accounts))
