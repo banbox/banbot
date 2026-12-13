@@ -270,6 +270,6 @@
 | W12-BIZ | biz/account、biz/trader、biz/rolls 的 xc7 pending 条目（timenow 5 处、ctxbg 2 处） | XC-7 | 已完成 | refactor/w12-biz；`EquityRecorder` 去掉墙钟兜底（无时钟则构造失败，快照只用运行时时钟）并改用运行时 ctx（`WithoutCancel` 分离点登记一处，停机终态快照不被取消）；账本债券条款读取改用 `Bind` 传入的运行时 ctx，未绑定则拒绝；钱包 `SyncMS` 与 roll 实盘场景快照是真实墙钟（仅实盘交易所拉取，回测不触达），保留并写明精确原因；回测输出无变化（无回测路径读墙钟）；热路径（钱包/账本逐笔）未改动，无需 A/B；新增模拟时钟回归测试 |
 | W12-EXEC | execution 超复杂度函数（23 项）与 xc7 ctxbg/timenow 条目（除 hub） | XC-6 / XC-7 | 进行中 | |
 | W12-EXE2 | 执行库内存与 SQLite 两实现：重评估能否收敛为单实现或共用核心 | EXE-2 | 进行中 | |
-| W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 进行中 | |
+| W12-MISC | lab/strat/web/entry/opt/tools 等超复杂度函数拆分 | XC-6 | 已完成 | 43 项全部拆分移除（lab 16、strat 6、web 6、tools 3、opt 3、entry 3、research 2、config 2、runtimeplan 1、rule 1），白名单 114→71；strat 热路径 A/B（BacktestBaseline、CoreSignalsReplay、strat/engine、strat 基准）allocs 不增 |
 | W12-CLOCKCTX | web/orm/data/rpc/script 等 xc7 ctxbg 与 timenow 白名单收缩（注入时钟与调用方 ctx） | XC-7 | 已完成 | 守卫结构化放行纯耗时/截止算术的 `time.Now()`（含分类器测试），timenow 约 -30 处；ctxbg 将 series plan、dataio、auth、关停路径改为传调用方 ctx（`WithoutCancel` 用于关停/终态落库）；其余条目理由全部改写为精确原因；后续：删除 ctx-less 便捷包装（notify.Send/SendMap 带 ctx、Session.SendMsg、BackTest.Run、research.Run 全部方法、PairPicker 带 ctx），守卫同时登记 `WithoutCancel`（ctxbg 65 处/122 点） |
 

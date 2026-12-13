@@ -51,9 +51,7 @@ func OrderFlowWindow(events []OrderFlowEvent, roundSizes []int64, fromMS, toMS, 
 		}
 		round[s] = true
 	}
-	market, limit, cancel := 0, 0, 0
-	type signed struct{ net, gross float64 }
-	minutes := map[int64]signed{}
+	acc := orderFlowAcc{minutes: map[int64]orderFlowSigned{}, round: round, fromMS: fromMS, toMS: toMS, utcOffsetMinutes: utcOffsetMinutes, earlySeconds: earlySeconds}
 	for _, e := range events {
 		if e.EventMS < 0 || e.AvailableMS < e.EventMS || e.ReceivedMS < e.AvailableMS || e.Lots <= 0 || e.Side < -1 || e.Side > 1 {
 			return r, errors.New("afml: invalid order-flow event")
@@ -68,95 +66,127 @@ func OrderFlowWindow(events []OrderFlowEvent, roundSizes []int64, fromMS, toMS, 
 		}
 		switch e.Kind {
 		case "market":
-			market++
+			acc.market++
 		case "limit":
-			limit++
+			acc.limit++
 		case "cancel":
-			cancel++
+			acc.cancel++
 		case "trade":
-			r.Trades++
-			r.SizeFrequency[e.Lots]++
-			if round[e.Lots] {
-				r.RoundTrades++
-			}
-			if e.Side == 0 {
-				r.UnknownSideTrades++
-			}
-			seconds := e.EventMS / 1000
-			second := int(seconds % 60)
-			// Offset may have a half/quarter hour; calculate hour from shifted
-			// seconds within a day without risking epoch addition overflow.
-			daysec := ((seconds%86400+int64(utcOffsetMinutes)*60)%86400 + 86400) % 86400
-			hour := int(daysec / 3600)
-			r.VolumeByHourSecond[hour][second] += float64(e.Lots)
-			minute := e.EventMS / 60000
-			start := e.EventMS - e.EventMS%60000
-			if start >= fromMS && toMS-start >= 60000 {
-				r.MinuteVolume[minute] += float64(e.Lots)
-				if _, ok := r.EarlyMinuteVolume[minute]; !ok {
-					r.EarlyMinuteVolume[minute] = 0
-				}
-				if second < earlySeconds {
-					r.EarlyMinuteVolume[minute] += float64(e.Lots)
-				}
-			}
-			if second < earlySeconds && e.Side != 0 && start >= fromMS && toMS-start >= 60000 {
-				p := minutes[minute]
-				p.net += float64(e.Side) * float64(e.Lots)
-				p.gross += float64(e.Lots)
-				minutes[minute] = p
-			}
+			acc.addTrade(&r, e)
 		}
 	}
-	r.Messages = market + limit + cancel
-	duration := float64(toMS-fromMS) / 1000
-	r.MarketPerSecond = float64(market) / duration
-	r.LimitPerSecond = float64(limit) / duration
-	r.CancelPerSecond = float64(cancel) / duration
+	acc.finishRates(&r)
+	r.EarlyImbalanceLag1, r.HasEarlyImbalanceLag1 = acc.earlyImbalanceLag1(&r)
+	return r, nil
+}
+
+// orderFlowSigned accumulates known-aggressor net and gross lots for a minute.
+type orderFlowSigned struct{ net, gross float64 }
+
+// orderFlowAcc holds the per-window accumulation state of OrderFlowWindow.
+type orderFlowAcc struct {
+	market, limit, cancel int
+	minutes               map[int64]orderFlowSigned
+	round                 map[int64]bool
+	fromMS, toMS          int64
+	utcOffsetMinutes      int
+	earlySeconds          int
+}
+
+// addTrade folds one in-window trade into size, hour-second and minute stats.
+func (a *orderFlowAcc) addTrade(r *OrderFlowFeatures, e OrderFlowEvent) {
+	r.Trades++
+	r.SizeFrequency[e.Lots]++
+	if a.round[e.Lots] {
+		r.RoundTrades++
+	}
+	if e.Side == 0 {
+		r.UnknownSideTrades++
+	}
+	seconds := e.EventMS / 1000
+	second := int(seconds % 60)
+	// Offset may have a half/quarter hour; calculate hour from shifted
+	// seconds within a day without risking epoch addition overflow.
+	daysec := ((seconds%86400+int64(a.utcOffsetMinutes)*60)%86400 + 86400) % 86400
+	hour := int(daysec / 3600)
+	r.VolumeByHourSecond[hour][second] += float64(e.Lots)
+	minute := e.EventMS / 60000
+	start := e.EventMS - e.EventMS%60000
+	complete := start >= a.fromMS && a.toMS-start >= 60000
+	if complete {
+		r.MinuteVolume[minute] += float64(e.Lots)
+		if _, ok := r.EarlyMinuteVolume[minute]; !ok {
+			r.EarlyMinuteVolume[minute] = 0
+		}
+		if second < a.earlySeconds {
+			r.EarlyMinuteVolume[minute] += float64(e.Lots)
+		}
+	}
+	if second < a.earlySeconds && e.Side != 0 && complete {
+		p := a.minutes[minute]
+		p.net += float64(e.Side) * float64(e.Lots)
+		p.gross += float64(e.Lots)
+		a.minutes[minute] = p
+	}
+}
+
+// finishRates derives message counts, per-second rates, fractions (with
+// presence flags) and the per-minute early imbalance.
+func (a *orderFlowAcc) finishRates(r *OrderFlowFeatures) {
+	r.Messages = a.market + a.limit + a.cancel
+	duration := float64(a.toMS-a.fromMS) / 1000
+	r.MarketPerSecond = float64(a.market) / duration
+	r.LimitPerSecond = float64(a.limit) / duration
+	r.CancelPerSecond = float64(a.cancel) / duration
 	if r.Messages > 0 {
 		r.HasMessageFractions = true
-		r.MarketFraction = float64(market) / float64(r.Messages)
-		r.LimitFraction = float64(limit) / float64(r.Messages)
-		r.CancelFraction = float64(cancel) / float64(r.Messages)
+		r.MarketFraction = float64(a.market) / float64(r.Messages)
+		r.LimitFraction = float64(a.limit) / float64(r.Messages)
+		r.CancelFraction = float64(a.cancel) / float64(r.Messages)
 	}
 	if r.Trades > 0 {
 		r.HasTradeFraction = true
 		r.RoundFraction = float64(r.RoundTrades) / float64(r.Trades)
 	}
-	for m, p := range minutes {
+	for m, p := range a.minutes {
 		r.EarlyMinuteImbalance[m] = p.net / p.gross
 	}
+}
+
+// earlyImbalanceLag1 is the Pearson correlation between early imbalance of
+// consecutive observed minutes; ok is false when it is undefined.
+func (a *orderFlowAcc) earlyImbalanceLag1(r *OrderFlowFeatures) (float64, bool) {
 	x, y := []float64{}, []float64{}
-	keys := make([]int64, 0, len(minutes))
-	for m := range minutes {
+	keys := make([]int64, 0, len(a.minutes))
+	for m := range a.minutes {
 		keys = append(keys, m)
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 	for _, m := range keys {
-		if a, ok := r.EarlyMinuteImbalance[m-1]; ok {
-			x = append(x, a)
+		if v, ok := r.EarlyMinuteImbalance[m-1]; ok {
+			x = append(x, v)
 			y = append(y, r.EarlyMinuteImbalance[m])
 		}
 	}
-	if len(x) >= 2 {
-		mx, my := 0., 0.
-		for i := range x {
-			mx += x[i] / float64(len(x))
-			my += y[i] / float64(len(x))
-		}
-		xx, yy, xy := 0., 0., 0.
-		for i := range x {
-			a, b := x[i]-mx, y[i]-my
-			xx += a * a
-			yy += b * b
-			xy += a * b
-		}
-		if xx > 0 && yy > 0 {
-			r.EarlyImbalanceLag1 = math.Max(-1, math.Min(1, xy/math.Sqrt(xx*yy)))
-			r.HasEarlyImbalanceLag1 = true
-		}
+	if len(x) < 2 {
+		return 0, false
 	}
-	return r, nil
+	mx, my := 0., 0.
+	for i := range x {
+		mx += x[i] / float64(len(x))
+		my += y[i] / float64(len(x))
+	}
+	xx, yy, xy := 0., 0., 0.
+	for i := range x {
+		da, db := x[i]-mx, y[i]-my
+		xx += da * da
+		yy += db * db
+		xy += da * db
+	}
+	if xx > 0 && yy > 0 {
+		return math.Max(-1, math.Min(1, xy/math.Sqrt(xx*yy))), true
+	}
+	return 0, false
 }
 
 type KSDiagnostic struct {
