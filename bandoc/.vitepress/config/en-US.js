@@ -21,6 +21,7 @@ export default defineConfig({
                         { text: 'Typical workflow', link: '/en-US/guide/workflow' },
                         { text: 'Banbot Basics', link: '/en-US/guide/basic' },
                         { text: 'Commands', link: '/en-US/guide/bot_usage' },
+                        { text: 'CLI JSON contracts', link: '/en-US/guide/cli_json' },
                         { text: 'Configuration', link: '/en-US/guide/configuration' },
                         { text: 'Database', link: '/en-US/guide/database' },
                         { text: 'Custom Time-Series Data', link: '/en-US/guide/custom_data' },

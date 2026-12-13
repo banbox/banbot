@@ -1,0 +1,2 @@
+{"schema_version":1,"code":"bad_config","message":"env must be one of prod, test, dry_run, got \"x\"","detail":"enum_invalid","field":"env"}
+{"schema_version":1,"code":"db_not_visible","message":"rows not visible"}

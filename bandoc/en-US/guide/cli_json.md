@@ -1,0 +1,135 @@
+# CLI JSON contracts
+
+Machine-readable CLI output is a versioned contract: every document carries a `schema_version`, fields are only added within a version, and a breaking change raises the integer. Nothing printed here contains credentials, DSNs or API keys; messages are redacted before they are written.
+
+| Output | Switch | Channel | `schema_version` |
+| --- | --- | --- | --- |
+| [Query envelope](#query-envelope) | `--json` | stdout | envelope `version` 1 |
+| [`tool validate-config`](#bot-tool-validate-config-json) | `--json` | stdout (`data`) | 1 |
+| [`tool db-migrate`](#bot-tool-db-migrate-json) | `--json` | stdout (`data`) | 1 |
+| [`version`](#bot-version-json) | `--json` | stdout (`data`) | 1 |
+| [Progress lines](#progress-lines) | `--progress-format json` | stdout or `--progress-fd` | 1 |
+| [Fatal error line](#fatal-error-line) | `--error-format json` | stderr | 1 |
+
+## Query envelope
+
+Commands with `--json` print one object: `{"version":1,"data":...}` on success and `{"version":1,"error":{"code":"…","message":"…"}}` when the query itself failed. Exit status `0` is success, `2` an argument, query or output failure. See [Using the bot CLI](./bot_usage.md).
+
+## `bot tool validate-config --json`
+
+Statically validates a backtest configuration the way a submission does, without a database, archive or network. It never fails as a command: a bad configuration is a result with `ok: false`, printed in `data`, and exit status `2`.
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "ok":false, "engines":[], "strategy_count":0,
+  "problems":[
+    {"code":"venue_unknown","field":"markets.crypto.venue","message":"markets.crypto.venue: unknown venue \"x\", registered venues: …","severity":"error"}
+  ]}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | `true` when there is no `error` problem |
+| `engines`, `strategy_count` | The engines of `run_policy` and the number of policies; empty/0 when `ok` is false |
+| `problems[].code` | Stable rule code, never reworded |
+| `problems[].field` | Configuration path the rule rejected (`markets.crypto.venue`, `run_policy[0].name`, `leverage`); empty when the problem is not about one field |
+| `problems[].message` | Human text, redacted: connection strings and credential values are masked or left out |
+| `problems[].severity` | `error` or `warning`; warnings (`data_not_checked`, `factor_definition_not_checked`) do not make `ok` false |
+
+Problems come from layers that run in order: loading (YAML, unknown keys, types, time range), schema (enums, ranges, required), policies and markets (`NormalizeRuntime` on a copy), then the backtest preflight (strategy names, factor definitions). A later layer runs only when the earlier ones pass; each layer reports all of its problems it can find together.
+
+`--skip-strategy-names` leaves out the checks that need compiled strategies: registered time-series strategy names (`strategy_not_found`) and the Go builder of a factor definition (`definition_not_found`; the factor rules behind it are skipped with the warning `factor_definition_not_checked`). Every pure configuration rule still runs, so a site can pre-check a configuration without the strategy binary.
+
+Codes (the list grows; unknown codes must be treated as an opaque `error`):
+
+| Layer | Codes |
+| --- | --- |
+| Load | `config_not_yaml`, `yaml_syntax`, `datadir_required`, `unknown_key`, `invalid_value`, `time_invalid`, `time_range_required`, `config_invalid` (a rule without its own code) |
+| Schema | `required`, `enum_invalid`, `below_min`, `above_max`, `not_a_number`, `advanced_unknown_field`, `advanced_invalid` |
+| Policies | `policy_name_required`, `policy_engine_unsupported`, `policy_factor_override`, `policy_key_conflict`, `strategy_id_duplicate`, `capital_weight_invalid`, `capital_weight_missing`, `capital_weight_sum`, `policy_roll_unknown`, `account_unknown`, `account_not_tradable` |
+| Markets | `markets_required`, `market_label_invalid`, `market_venue_required`, `market_venue_conflict`, `venue_unknown`, `venue_no_klines`, `venue_no_trading`, `profile_required`, `profile_unknown`, `market_type_unknown`, `market_adjust_unknown`, `market_filter_unknown`, `market_unknown`, `base_currency_required`, `account_venue_invalid` |
+| Preflight | `run_policy_required`, `strategy_not_found`, `definition_not_found`, `preflight_failed` (a rule without its own code), `invalid_config` (a load failure whose text is withheld because it can quote input values) |
+
+## `bot tool db-migrate --json`
+
+Lists the schema steps a start-up would run, without executing or writing anything (`--plan`, the default). `--apply` runs them, destructive steps included, and returns the same shape with `mode: "apply"`. See [schema protection](./database.md#schema-protection).
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "mode":"plan", "applied":false, "resulting_version":13,
+  "plan":{"schema_version":1, "backend":"timescaledb", "current_version":13, "target_version":15,
+    "pending_versions":[14,15], "requires_migrate":true,
+    "steps":[{"version":14,"seq":2,"kind":"delete","tables":["adj_factors"],"destructive":true,
+      "description":"delete rows of adj_factors","statement":"DELETE FROM public.adj_factors",
+      "affected_rows":42,"requires_migrate":true}]}}}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `mode`, `applied`, `resulting_version` | `plan` or `apply`; whether migrations ran; the schema version after the command (the current one for a plan) |
+| `plan.backend` | `timescaledb` or `questdb` |
+| `plan.requires_migrate` | `true` when a step needs `database.migrate: true` (or `--apply`) |
+| `steps[].version` | Migration version; `0` marks the create-if-missing passes that run at every start |
+| `steps[].kind` | `create`, `alter`, `rename`, `drop`, `delete`, `truncate`, `insert`, `update`, `other` |
+| `steps[].destructive` | The step removes rows or tables, or renames data |
+| `steps[].affected_rows` | Row count of the touched tables (an upper bound for conditional deletes); `null` when not counted or not readable in time |
+
+Failures are query errors (exit `2`): `database_unavailable`, `plan_failed`, `migration_failed`, `read_only`, `invalid_config`, `invalid_arguments`. Through `--error-format json` the database kinds `db_read_only` (a write on a read-only storage) and `db_migration_required` exit with status 4.
+
+## `bot version --json`
+
+Compiled-in constants only; no database, file or network is touched.
+
+```json
+{"version":1,"data":{
+  "schema_version":1, "version":"v1.0.0-beta.2", "ui_version":"v1.0.0-beta.2",
+  "bt_feature_level":18, "wire_version":1, "exec_schema":6,
+  "migrations":{"postgres":{"latest":15,"versions":[1,2,"…"]},"questdb":{"latest":9,"versions":[1,3,"…"]}},
+  "go_version":"go1.27.3", "os":"darwin", "arch":"arm64",
+  "build":{"module":"github.com/banbox/banbot","vcs_revision":"…","vcs_time":"…","vcs_modified":false}}}
+```
+
+`bt_feature_level` is `core.BtFeatureLevel` (backtest capability level, see [the backtest guide](./backtest.md)); `wire_version` is the BanIO wire version (peers of another version refuse each other); `exec_schema` is the execution store schema this build reads and writes; `migrations.*.versions` are the `-- version N` sections of the embedded PostgreSQL/TimescaleDB and QuestDB migration scripts. `build` is the VCS stamp the Go toolchain embeds; its fields are empty/false for `go run` or builds without VCS information.
+
+## Progress lines
+
+`bot backtest --progress-format json` writes one JSON object per line while the back-test runs. The text mode (`--prg PREFIX`, lines `PREFIX: <fraction>`) is unchanged.
+
+```json
+{"schema_version":1,"ts":1700000000000,"phase":"listMs","done":500,"total":1000,"pct":0.5,"message":"listMs 50.0%"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ts` | Wall clock, Unix milliseconds |
+| `phase` | The stage being worked on (`init`, `listMs`, `run`, …) |
+| `done`, `total` | Overall progress in units of `total` (always 1000, per-mille of the whole run) |
+| `pct` | `done / total`, in `[0, 1]`; the last line has `pct` 1 |
+| `message` | Short human text |
+
+Lines are throttled to at most five per second; the final line is always written. `--progress-fd N` chooses the descriptor (default `1`, stdout; `2` is stderr; any other must be an open inherited descriptor, otherwise the command fails with `invalid_arguments`). Log lines also go to stdout, so a consumer that needs a clean channel passes an extra pipe (for example `3>progress.pipe` with `--progress-fd 3`). Only the time-series back-test reports progress.
+
+## Fatal error line
+
+With `--error-format json` (a root flag; `--progress-format json` and the environment variable `BANBOT_ERROR_FORMAT=json` turn it on too) a failing command writes one line to stderr and exits with a classified status:
+
+```json
+{"schema_version":1,"code":"bad_config","message":"env must be one of prod, test, dry_run, got \"x\"","detail":"enum_invalid","field":"env"}
+```
+
+`code` is stable. `detail` and `field` appear when the failure is a configuration problem: the rule code and field path of the first problem of the list above. `message` is a single line without call stack, with connection strings masked. Logs go to stdout (and `--logfile`), so the error line is the only JSON object on stderr; if a panic stack is printed too, read the **last** JSON line. Without JSON mode the failure is printed as `Error: …` and the status is `1`.
+
+| Exit | Meaning | Codes |
+| --- | --- | --- |
+| 0 | Success | |
+| 1 | Internal or unclassified failure | `internal_error`, `command_failed`, `out_of_resource`, `cache_error`, `codec_error` |
+| 2 | Invalid command line, or a failed `--json` query | `invalid_arguments`, `query_failed` and the query codes of the command |
+| 3 | Invalid configuration or input value | `bad_config`, `invalid_path`, `invalid_timeframe`, `invalid_symbol`, `invalid_bars`, `invalid_addr`, `invalid_cost` |
+| 4 | Database failure | `db_backend`, `db_not_found`, `db_conflict`, `db_not_visible`, `db_schema`, `db_read_only`, `db_migration_required`, `db_conn_failed`, `db_read_failed`, `db_exec_failed`, `db_unique_violation` |
+| 5 | Network or remote exchange failure | `net_error`, `net_timeout`, `remote_error` |
+| 6 | File system failure | `io_read_failed`, `io_write_failed`, `eof` |
+| 7 | Canceled or timed out | `canceled`, `timeout`, `db_canceled` |
+| 8 | Credentials rejected | `auth_failed` |
+| 9 | Trading or risk condition | `liquidation`, `low_funds`, `low_amount`, `exchange_not_ready` |
+
+The database codes follow the `orm.DBError` kind first (`db_not_visible` is a QuestDB write whose rows were not readable before the deadline: the write may still land, so do not retry destructively), then the numeric error code of the failure. `command_failed` keeps the status the command chose.

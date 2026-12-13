@@ -127,12 +127,12 @@ func (u *UniverseConfig) Normalize(path string) error {
 		return nil
 	}
 	if len(u.More) > 0 {
-		return fmt.Errorf("%s: unknown key %q, expected: symbols, index, future, producer, args, top_by, max, min_value, back_period, filters",
+		return invalidf("%s: unknown key %q, expected: symbols, index, future, producer, args, top_by, max, min_value, back_period, filters",
 			path, slices.Sorted(maps.Keys(u.More))[0])
 	}
 	for i, name := range u.Symbols {
 		if u.Symbols[i] = strings.TrimSpace(name); u.Symbols[i] == "" {
-			return fmt.Errorf("%s.symbols[%d]: an instrument name is required", path, i)
+			return invalidf("%s.symbols[%d]: an instrument name is required", path, i)
 		}
 	}
 	u.Index, u.Producer = strings.TrimSpace(u.Index), strings.TrimSpace(u.Producer)
@@ -146,10 +146,10 @@ func (u *UniverseConfig) Normalize(path string) error {
 		}
 	}
 	if len(kinds) > 1 {
-		return fmt.Errorf("%s: set at most one producer, got %s", path, strings.Join(kinds, " and "))
+		return invalidf("%s: set at most one producer, got %s", path, strings.Join(kinds, " and "))
 	}
 	if len(u.Args) > 0 && u.Producer == "" {
-		return fmt.Errorf("%s.args needs `producer`", path)
+		return invalidf("%s.args needs `producer`", path)
 	}
 	if u.Future != nil {
 		if err := u.Future.normalize(path + ".future"); err != nil {
@@ -158,22 +158,22 @@ func (u *UniverseConfig) Normalize(path string) error {
 	}
 	u.TopBy = strings.ToLower(strings.TrimSpace(u.TopBy))
 	if u.TopBy != "" && !slices.Contains(UniverseTopBys, u.TopBy) {
-		return fmt.Errorf("%s.top_by: unknown ranking %q, expected one of: %s", path, u.TopBy, strings.Join(UniverseTopBys, ", "))
+		return invalidf("%s.top_by: unknown ranking %q, expected one of: %s", path, u.TopBy, strings.Join(UniverseTopBys, ", "))
 	}
 	if u.Max < 0 || u.MinValue < 0 {
-		return fmt.Errorf("%s: max and min_value must not be negative", path)
+		return invalidf("%s: max and min_value must not be negative", path)
 	}
 	if u.TopBy == "" && (u.MinValue > 0 || u.BackPeriod != "") {
-		return fmt.Errorf("%s: min_value and back_period need top_by", path)
+		return invalidf("%s: min_value and back_period need top_by", path)
 	}
 	if u.BackPeriod != "" {
 		if secs, err := utils2.TFToSecSafe(u.BackPeriod); err != nil || secs <= 0 {
-			return fmt.Errorf("%s.back_period: bad period %q, want a number and a unit like 20d or 4h", path, u.BackPeriod)
+			return invalidf("%s.back_period: bad period %q, want a number and a unit like 20d or 4h", path, u.BackPeriod)
 		}
 	}
 	for i, item := range u.Filters {
 		if item == nil || strings.TrimSpace(item.Name) == "" {
-			return fmt.Errorf("%s.filters[%d]: a filter name is required", path, i)
+			return invalidf("%s.filters[%d]: a filter name is required", path, i)
 		}
 	}
 	return nil
@@ -181,23 +181,23 @@ func (u *UniverseConfig) Normalize(path string) error {
 
 func (f *FutureUniverseConfig) normalize(path string) error {
 	if len(f.More) > 0 {
-		return fmt.Errorf("%s: unknown key %q, expected: product, products, mode, depth, min_days", path, slices.Sorted(maps.Keys(f.More))[0])
+		return invalidf("%s: unknown key %q, expected: product, products, mode, depth, min_days", path, slices.Sorted(maps.Keys(f.More))[0])
 	}
 	if len(f.FutureProducts()) == 0 {
-		return fmt.Errorf("%s: `product` (or `products`) is required", path)
+		return invalidf("%s: `product` (or `products`) is required", path)
 	}
 	f.Mode = strings.ToLower(strings.TrimSpace(f.Mode))
 	if f.Mode == "" {
 		f.Mode = FutureModeMain
 	}
 	if !slices.Contains(FutureModes, f.Mode) {
-		return fmt.Errorf("%s.mode: unknown mode %q, expected one of: %s", path, f.Mode, strings.Join(FutureModes, ", "))
+		return invalidf("%s.mode: unknown mode %q, expected one of: %s", path, f.Mode, strings.Join(FutureModes, ", "))
 	}
 	if f.Depth < 0 || f.MinDays < 0 {
-		return fmt.Errorf("%s: depth and min_days must not be negative", path)
+		return invalidf("%s: depth and min_days must not be negative", path)
 	}
 	if f.Mode == FutureModeMain && (f.Depth > 0 || f.MinDays > 0) {
-		return fmt.Errorf("%s: depth and min_days apply to mode chain only", path)
+		return invalidf("%s: depth and min_days apply to mode chain only", path)
 	}
 	return nil
 }

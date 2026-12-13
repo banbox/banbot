@@ -48,9 +48,14 @@ func (a *App) RunCmd() {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if badParam, ok := config.AsBadParamError(recovered); ok {
-				writeCommandError(os.Stderr, badParam.BanError())
+				exitCode := 1
+				if cmdkit.ErrorFormatJSON(os.Args[1:]) {
+					exitCode = cmdkit.WriteFatalJSON(os.Stderr, badParam.BanError())
+				} else {
+					writeCommandError(os.Stderr, badParam.BanError())
+				}
 				a.root.StopAndWaitProcesses()
-				os.Exit(1)
+				os.Exit(exitCode)
 			}
 			_, _ = fmt.Fprintf(os.Stderr, "banbot panic raw stack:\n%s", debug.Stack())
 			if err, ok := recovered.(*errs.Error); ok {
@@ -73,6 +78,7 @@ func (a *App) RunCmd() {
 	cobra.MousetrapHelpText = ""
 	if err := a.ExecuteContext(climcp.StdioContext(ctx, os.Args[1:]), os.Args[1:]); err != nil {
 		code := 1
+		jsonErrors := cmdkit.ErrorFormatJSON(os.Args[1:])
 		var exit cmdkit.ExitError
 		var jsonExit cmdkit.QueryExit
 		if errors.As(err, &jsonExit) {
@@ -80,8 +86,14 @@ func (a *App) RunCmd() {
 		} else if errors.As(err, &exit) {
 			code = exit.Code
 			if exit.Message != "" {
-				writeCommandError(os.Stderr, err)
+				if jsonErrors {
+					_, _ = cmdkit.WriteFatalLine(os.Stderr, "command_failed", exit.Message)
+				} else {
+					writeCommandError(os.Stderr, err)
+				}
 			}
+		} else if jsonErrors {
+			code = cmdkit.WriteFatalJSON(os.Stderr, err)
 		} else {
 			writeCommandError(os.Stderr, err)
 		}
@@ -177,6 +189,8 @@ func (a *App) NewRootCommand() *cobra.Command {
 		RunE:          func(command *cobra.Command, _ []string) error { return a.runDefaultWeb(command.Context()) },
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.PersistentFlags().String("error-format", "text", "failure output: text, or json (one {schema_version, code, message} line on stderr and a classified exit status)")
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &cmdkit.UsageError{Err: err} })
 	root.SetVersionTemplate("banbot {{.Version}}\n")
 
 	extraGroups, extraCommands := a.registrySnapshot()

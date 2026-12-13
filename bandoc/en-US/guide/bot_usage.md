@@ -17,8 +17,8 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 
 | Command | Reads |
 | --- | --- |
-| `bot version --json`, `bot tool doctor --json` | Versions, platform, and local directory status |
-| `bot tool validate-config --no-default --config config.yml --json` | Static backtest configuration checks |
+| `bot version --json`, `bot tool doctor --json` | Versions and schema levels compiled into the binary, platform, and local directory status |
+| `bot tool validate-config --no-default --config config.yml --json [--skip-strategy-names]` | Static backtest configuration checks as a list of problems with stable codes and field paths |
 | `bot validate --spec formula.yml --json`, `bot explain --spec formula.yml --json` | Standalone expression compilation |
 | `bot tool list-strats --json`, `bot series list --json` | Registered strategies and series sources |
 | `bot tool symbols --exchange binance --json` | Stored instruments, paginated with `--after-id` and `--limit` |
@@ -26,6 +26,8 @@ The following commands accept `--json`. Stdout contains one JSON object and stde
 | `bot tool task-status 123 --json` | Persisted development task status |
 | `bot tool backtest-summary path/to/report --json` | Existing backtest report summary |
 | `bot tool compare-backtests path/to/left path/to/right --json` | Determinism comparison and first difference |
+
+Field-by-field schemas, the progress lines and the fatal-error line with its exit-code table are in [CLI JSON contracts](./cli_json.md).
 
 Use `--datadir` for instrument, coverage, and task queries. Instrument and coverage queries also accept `--no-default --config FILE`. Without `--json`, `series list`, `compare-backtests`, `validate`, and `explain` retain their legacy JSON formats.
 

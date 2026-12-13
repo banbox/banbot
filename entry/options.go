@@ -1,6 +1,11 @@
 package entry
 
 import (
+	"io"
+	"os"
+	"time"
+
+	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/config"
 )
 
@@ -24,7 +29,37 @@ type Process struct {
 type RunOptions struct {
 	Process
 	Out            string // back-test result directory; the kline/API dump of live runs (rejected by execution-backed runs)
-	Progress       string // prefix of the progress lines a back-test prints; empty prints none
+	Progress       string // prefix of the text progress lines a back-test prints; empty prints none
+	ProgressJSON   bool   // print JSON-lines progress events (cliui.ProgressEvent) instead of text lines
+	ProgressFD     int    // file descriptor the progress lines go to; 0 = stdout
 	Separate       bool   // back-test every time-series policy separately
 	OrderLifecycle bool   // write order-lifecycle.jsonl next to a time-series back-test report
+}
+
+// progressSink is the progress reporter the options ask for: nil when neither a text prefix nor JSON lines were
+// requested. The text lines keep going to stdout; the descriptor (--progress-fd) applies to both formats.
+func (o RunOptions) progressSink() cliui.FnTaskPrg {
+	if !o.ProgressJSON && o.Progress == "" {
+		return nil
+	}
+	return cliui.NewProgressSink(progressWriter(o.ProgressFD), o.ProgressJSON, o.Progress, time.Now)
+}
+
+// progressWriter resolves a descriptor number: 0 and 1 are stdout, 2 is stderr, any other one is an inherited
+// descriptor (a pipe the parent process passed down). A closed descriptor falls back to stdout.
+func progressWriter(fd int) io.Writer {
+	switch fd {
+	case 0, 1:
+		return os.Stdout
+	case 2:
+		return os.Stderr
+	}
+	f := os.NewFile(uintptr(fd), "progress")
+	if f == nil {
+		return os.Stdout
+	}
+	if _, err := f.Stat(); err != nil {
+		return os.Stdout
+	}
+	return f
 }

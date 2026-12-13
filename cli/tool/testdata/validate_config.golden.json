@@ -1,0 +1,144 @@
+{
+  "enum_and_range": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [],
+    "strategy_count": 0,
+    "problems": [
+      {
+        "code": "enum_invalid",
+        "field": "env",
+        "message": "env must be one of prod, test, dry_run, got \"bogus\"",
+        "severity": "error"
+      },
+      {
+        "code": "below_min",
+        "field": "leverage",
+        "message": "leverage must be \u003e= 0, got -3",
+        "severity": "error"
+      }
+    ]
+  },
+  "factor_definition_not_found": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [],
+    "strategy_count": 0,
+    "problems": [
+      {
+        "code": "definition_not_found",
+        "field": "run_policy.factor.definition",
+        "message": "runner: unregistered definition \"no-such-definition\" (build and run the strategy project that registers it)",
+        "severity": "error"
+      }
+    ]
+  },
+  "factor_definition_skipped": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "factor"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "data_not_checked",
+        "field": "",
+        "message": "Static validation does not check data coverage, archive identity, market metadata or live readiness.",
+        "severity": "warning"
+      },
+      {
+        "code": "factor_definition_not_checked",
+        "field": "",
+        "message": "A factor definition is not registered in this binary; the factor rules behind it were not checked.",
+        "severity": "warning"
+      }
+    ]
+  },
+  "market_type": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [],
+    "strategy_count": 0,
+    "problems": [
+      {
+        "code": "market_type_unknown",
+        "field": "markets.crypto.type",
+        "message": "markets.crypto.type: unknown market type \"nope\", expected one of: spot, margin, linear, inverse, option",
+        "severity": "error"
+      }
+    ]
+  },
+  "ok_skip_strategy_names": {
+    "schema_version": 1,
+    "ok": true,
+    "engines": [
+      "time_series"
+    ],
+    "strategy_count": 1,
+    "problems": [
+      {
+        "code": "data_not_checked",
+        "field": "",
+        "message": "Static validation does not check data coverage, archive identity, market metadata or live readiness.",
+        "severity": "warning"
+      }
+    ]
+  },
+  "strategy_not_found": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [],
+    "strategy_count": 0,
+    "problems": [
+      {
+        "code": "strategy_not_found",
+        "field": "run_policy[0].name",
+        "message": "strategy not found: NoSuchStrategy (build and run the strategy project that registers it)",
+        "severity": "error"
+      }
+    ]
+  },
+  "time_range_required": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [],
+    "strategy_count": 0,
+    "problems": [
+      {
+        "code": "time_range_required",
+        "field": "time_start",
+        "message": "`time_start` in yml is required",
+        "severity": "error"
+      }
+    ]
+  },
+  "unknown_key": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [],
+    "strategy_count": 0,
+    "problems": [
+      {
+        "code": "unknown_key",
+        "field": "bad_key",
+        "message": "ConfigData: bad_key is not a configuration key",
+        "severity": "error"
+      }
+    ]
+  },
+  "yaml_syntax": {
+    "schema_version": 1,
+    "ok": false,
+    "engines": [],
+    "strategy_count": 0,
+    "problems": [
+      {
+        "code": "yaml_syntax",
+        "field": "",
+        "message": "ConfigData:1: invalid YAML syntax",
+        "severity": "error"
+      }
+    ]
+  }
+}
