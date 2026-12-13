@@ -7,7 +7,8 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/data/pipeline"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/btime"
@@ -74,7 +75,7 @@ func TestBacktestReferenceFeederKeepsPrimaryClock(t *testing.T) {
 	feeder := &Feeder{
 		Instrument: &orm.Instrument{Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT", Kind: orm.KindSpot},
 		Deps: &RuntimeDeps{
-			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exg.MarketsOf(testVenue("binance", banexg.MarketLinear)))},
+			Env: &rtenv.Env{Core: core.NewStateWith(core.WithMode(core.ModeBacktest)), Clock: clock, Symbols: testMarketCatalog(exgmarket.MarketsOf(testVenue("binance", banexg.MarketLinear)))},
 		},
 		CallBack: func(evt *orm.DataSeries) {
 			calls++
@@ -327,7 +328,7 @@ func TestExplicitSeriesFeedersRejectForeignRuntimeIdentityBeforeIO(t *testing.T)
 		Env: &rtenv.Env{},
 
 		Strategies:   engine.NewState(),
-		Exchange:     exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owner", MarketType: banexg.MarketSpot}}),
+		Exchange:     exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "owner", MarketType: banexg.MarketSpot}}),
 		ExchangeName: "owner",
 		MarketType:   banexg.MarketSpot,
 	}
@@ -394,7 +395,7 @@ func TestFeederSubTfsRejectsMissingRuntimeExchange(t *testing.T) {
 func TestFeederSubTfsHandlesEmptyState(t *testing.T) {
 	feeder := &Feeder{Deps: &RuntimeDeps{
 		Env:      &rtenv.Env{},
-		Exchange: exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}}
+		Exchange: exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}})}}
 	if added := feeder.SubTfs(nil, true); len(added) != 0 {
 		t.Fatalf("added timeframes = %v, want empty", added)
 	}

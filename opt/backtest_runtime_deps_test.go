@@ -18,7 +18,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
@@ -34,7 +34,7 @@ func completeBacktestDepsForTest(deps *biz.RuntimeDeps) *biz.RuntimeDeps {
 		venue = deps.Symbols.Venue()
 	}
 	if deps.Markets.Len() == 0 {
-		deps.Markets = exg.MarketsOf(newBacktestRuntimeExchangeStub(venue, "spot"))
+		deps.Markets = exgmarket.MarketsOf(newBacktestRuntimeExchangeStub(venue, "spot"))
 	}
 	if deps.Clock == nil {
 		deps.Clock = btime.NewClockState(deps.Core.IsBacktest(), nil)
@@ -124,7 +124,7 @@ func TestBacktestRuntimeAdapterInfoPanicFailsClosed(t *testing.T) {
 	}, t.TempDir(), "")
 	symbols := orm.NewCatalogForVenue("runtime-exchange")
 	lite := newBackTestLiteForTest(t, &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exg.MarketsOf(&panicBacktestRuntimeExchange{})},
+		Env: &rtenv.Env{Core: state, Clock: clock, Config: configSnapshot, Symbols: symbols, Markets: exgmarket.MarketsOf(&panicBacktestRuntimeExchange{})},
 	}, ModeTrial, nil, nil, nil)
 	if lite == nil || lite.runErr == nil {
 		t.Fatalf("adapter metadata panic was not captured: %#v", lite)
@@ -174,7 +174,7 @@ func TestSyncRuntimePairsUpdatesAdmissionState(t *testing.T) {
 	}
 	t.Cleanup(state.Close)
 	symbols := orm.NewCatalogForVenue("test")
-	symbols.BindMarkets(exg.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")))
+	symbols.BindMarkets(exgmarket.MarketsOf(newBacktestRuntimeExchangeStub("test", "spot")))
 	newIns := func(id int32, symbol, base string) *orm.Instrument {
 		ins := &orm.Instrument{ID: id, Scope: "test", Kind: orm.KindSpot, Symbol: symbol, Base: base, Quote: "USDT"}
 		symbols.Cache(ins)

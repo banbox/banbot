@@ -8,7 +8,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banexg"
 )
 
@@ -29,7 +29,7 @@ func seedLegacyMaster(db *memInstrumentDB, rows ...*Instrument) {
 
 type perpRun struct {
 	catalog *Catalog
-	market  *exg.MarketCtx
+	market  *exgmarket.MarketCtx
 	venue   *marketVenue
 	reports []*MarketSyncReport
 }
@@ -39,8 +39,8 @@ func syncPerpRun(t *testing.T, db *memInstrumentDB, state *core.State, table ...
 	t.Helper()
 	r := &perpRun{venue: newMarketVenue("binance", banexg.MarketLinear, table...)}
 	r.venue.offline = state.NetDisabled()
-	markets := &exg.Markets{}
-	r.market = markets.AddMarket(&exg.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, r.venue, r.venue)
+	markets := &exgmarket.Markets{}
+	r.market = markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Quotes: []string{"USDT"}}, r.venue, r.venue)
 	r.catalog = newMemCatalogOn(t, db, "")
 	r.catalog.BindMarkets(markets)
 	reports, err := r.catalog.SyncMarkets(context.Background(), markets, MarketSyncOptions{Core: state, NowMS: 9000})

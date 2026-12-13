@@ -2,7 +2,7 @@ package orm
 
 import (
 	"github.com/banbox/banbot/calendar"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	utils2 "github.com/banbox/banexg/utils"
@@ -118,10 +118,10 @@ func NewBarEnricher(exchange banexg.BanExchange, exs *Instrument, timeFrame stri
 	var limitBy banexg.PriceLimitFetcher
 	var settBy banexg.SettlementFetcher
 	if len(fam.limits) > 0 {
-		limitBy, _ = exg.Capability[banexg.PriceLimitFetcher](exchange)
+		limitBy, _ = exgvenue.Capability[banexg.PriceLimitFetcher](exchange)
 	}
 	if len(fam.settle) > 0 {
-		settBy, _ = exg.Capability[banexg.SettlementFetcher](exchange)
+		settBy, _ = exgvenue.Capability[banexg.SettlementFetcher](exchange)
 	}
 	if limitBy == nil && settBy == nil {
 		return nil

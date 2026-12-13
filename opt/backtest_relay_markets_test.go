@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
@@ -51,7 +51,7 @@ func TestRelayRuntimeKeepsPerInstrumentVenues(t *testing.T) {
 	// venue beta writes its symbols as CODE.SUFFIX and prices them in HKD: nothing a generic parser can know
 	beta := &relayVenueStub{backtestRuntimeExchangeStub: newBacktestRuntimeExchangeStub("beta", banexg.MarketSpot),
 		parts: map[string][4]string{"0700.HK": {"0700", "HKD", "", ""}}}
-	markets := exg.MarketsOf(alpha, beta)
+	markets := exgmarket.MarketsOf(alpha, beta)
 	if got := markets.Labels(); !slices.Equal(got, []string{"alpha_spot", "beta_spot"}) {
 		t.Fatalf("market labels = %v", got)
 	}

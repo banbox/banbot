@@ -6,13 +6,12 @@ import (
 	"os"
 	"testing"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -108,7 +107,7 @@ func TestWatchOhlcv(t *testing.T) {
 }
 
 // initApp loads the configuration of an integration test, creates its markets and opens its storage.
-func initApp() (*config.Spec, *exg.Markets, *orm.Storage, *errs.Error) {
+func initApp() (*config.Spec, *exgmarket.Markets, *orm.Storage, *errs.Error) {
 	var args config.CmdArgs
 	args.Init()
 	errs.PrintErr = textx.PrintErr
@@ -123,7 +122,7 @@ func initApp() (*config.Spec, *exg.Markets, *orm.Storage, *errs.Error) {
 		return nil, nil, nil, err
 	}
 	args.SetLog(true)
-	markets, err := exg.NewMarkets(snapshot.View(), exg.MarketOptions{})
+	markets, err := exgmarket.NewMarkets(snapshot.View(), exgmarket.MarketOptions{})
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -153,10 +152,6 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 		Values:    map[string]any{"value": 3.14},
 		Ins:       exs,
 	}
-	raw, err := utils2.Marshal(spider.NotifySeries{TFSecs: 86400, Interval: 86400, Rows: []*orm.DataSeries{row}})
-	if err != nil {
-		t.Fatalf("marshal notify series: %v", err)
-	}
 	symbols := orm.NewCatalogForVenue("custom")
 	if err := symbols.SetInstruments([]*orm.Instrument{exs}); err != nil {
 		t.Fatalf("set runtime symbols: %v", err)
@@ -173,7 +168,7 @@ func TestSeriesWatcherOnSpiderSeriesKeepsDataSeriesRows(t *testing.T) {
 	var got *spider.SeriesMsg
 	w.OnDataMsg = func(msg *spider.SeriesMsg) { got = msg }
 
-	w.onSpiderSeries(&banio.IOMsgRaw{Action: "ohlcv_custom_macro_CPI_US", Data: raw})
+	w.onSpiderSeries(seriesFrame(t, spider.KindOHLCV, "custom", "macro", "CPI_US", exs.ID, 86400, 86400, []*orm.DataSeries{row}))
 
 	if got == nil || len(got.Rows) != 1 {
 		t.Fatalf("expected one data series row, got %+v", got)

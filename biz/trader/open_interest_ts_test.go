@@ -6,12 +6,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/banbox/banbot/strat/engine"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/series"
+	"github.com/banbox/banbot/strat/engine"
 
 	"github.com/banbox/banbot/biz"
 	orderspkg "github.com/banbox/banbot/biz/orders"
@@ -125,7 +124,7 @@ func TestTSDataSubOpenInterestSignalAndNullSemantics(t *testing.T) {
 	orders := ormo.NewOrderState()
 	trading := biz.NewTradingState()
 	clock := btime.NewClockState(true, nil)
-	mockExg := exg.AsBanExchange(&banexg.Exchange{
+	mockExg := exgvenue.AsBanExchange(&banexg.Exchange{
 		ExgInfo: &banexg.ExgInfo{
 			ID:         "binance",
 			MarketType: banexg.MarketLinear,

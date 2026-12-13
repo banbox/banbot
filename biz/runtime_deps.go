@@ -3,7 +3,7 @@ package biz
 import (
 	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 )
@@ -19,7 +19,7 @@ func (d *RuntimeDeps) DataDeps() *data.RuntimeDeps {
 // symbolMarket returns the market that serves a canonical symbol: the market of its instrument, else the
 // runtime's only market (a symbol no catalog knows, a runtime without a catalog). nil with several markets and
 // no match: nothing guesses a venue. The nil result is usable: its DataExchange/PaperExchange are nil.
-func symbolMarket(symbols *orm.Catalog, markets *exg.Markets, symbol string) *exg.MarketCtx {
+func symbolMarket(symbols *orm.Catalog, markets *exgmarket.Markets, symbol string) *exgmarket.MarketCtx {
 	if symbols != nil && symbols.Markets().Len() > 0 {
 		return symbols.MarketForSymbol(symbol)
 	}
@@ -27,14 +27,14 @@ func symbolMarket(symbols *orm.Catalog, markets *exg.Markets, symbol string) *ex
 }
 
 // instrumentMarket is symbolMarket for an instrument at hand.
-func InstrumentMarket(symbols *orm.Catalog, markets *exg.Markets, ins *orm.Instrument) *exg.MarketCtx {
+func InstrumentMarket(symbols *orm.Catalog, markets *exgmarket.Markets, ins *orm.Instrument) *exgmarket.MarketCtx {
 	if symbols != nil && symbols.Markets().Len() > 0 {
 		return symbols.MarketFor(ins)
 	}
 	return onlyMarket(markets)
 }
 
-func onlyMarket(markets *exg.Markets) *exg.MarketCtx {
+func onlyMarket(markets *exgmarket.Markets) *exgmarket.MarketCtx {
 	if markets.Len() != 1 {
 		return nil
 	}
@@ -42,7 +42,7 @@ func onlyMarket(markets *exg.Markets) *exg.MarketCtx {
 }
 
 // MarketFor returns the market of an instrument of this runtime (see symbolMarket).
-func (d *RuntimeDeps) MarketFor(ins *orm.Instrument) *exg.MarketCtx {
+func (d *RuntimeDeps) MarketFor(ins *orm.Instrument) *exgmarket.MarketCtx {
 	if d == nil {
 		return nil
 	}
@@ -73,7 +73,7 @@ func (d *RuntimeDeps) SymbolSid(symbol string) int32 {
 }
 
 // MarketForSymbol returns the market of a canonical symbol of this runtime (see symbolMarket).
-func (d *RuntimeDeps) MarketForSymbol(symbol string) *exg.MarketCtx {
+func (d *RuntimeDeps) MarketForSymbol(symbol string) *exgmarket.MarketCtx {
 	if d == nil {
 		return nil
 	}
@@ -83,7 +83,7 @@ func (d *RuntimeDeps) MarketForSymbol(symbol string) *exg.MarketCtx {
 // accountTradesContracts reports whether an account's wallet follows the contract model (margin frozen, the
 // orders' unrealized profit outside the balance): one of the markets the account trades is a contract market.
 // An account no market names (a paper or test account) is judged by every market of the runtime.
-func accountTradesContracts(markets *exg.Markets, account string) bool {
+func accountTradesContracts(markets *exgmarket.Markets, account string) bool {
 	bound, contract, anyContract := false, false, false
 	for _, market := range markets.List() {
 		isContract := banexg.IsContract(market.Type)

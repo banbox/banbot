@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
@@ -63,7 +63,7 @@ func DataConnFor(ctx context.Context, deps *data.RuntimeDeps) (*orm.Queries, *pg
 }
 
 // markets are the markets of the dev runtime (label order), nil for a setup-only server.
-func (s *Core) Markets() *exg.Markets {
+func (s *Core) Markets() *exgmarket.Markets {
 	if s == nil || s.Data == nil {
 		return nil
 	}
@@ -121,13 +121,13 @@ func (s *Core) MarketSymbols(labels ...string) map[string]*orm.Instrument {
 
 // market selects one market of the runtime by label. Without a label the runtime must have exactly one market:
 // with several the typed several-markets error tells the client to name one.
-func (s *Core) Market(label, operation string) (*exg.MarketCtx, *errs.Error) {
+func (s *Core) Market(label, operation string) (*exgmarket.MarketCtx, *errs.Error) {
 	return s.Markets().Pick(operation, label, "the market parameter")
 }
 
 // dataFor returns the data dependencies scoped to one market of the runtime (its data venue), selected as in
 // market. The cleanup function is kept for callers that hold the view for the duration of a task.
-func (s *Core) DataFor(_ context.Context, label, operation string) (*data.RuntimeDeps, *exg.MarketCtx, func(), *errs.Error) {
+func (s *Core) DataFor(_ context.Context, label, operation string) (*data.RuntimeDeps, *exgmarket.MarketCtx, func(), *errs.Error) {
 	if s == nil || s.Data == nil {
 		return nil, nil, nil, errs.NewMsg(errs.CodeParamRequired, "dev server data dependencies are required")
 	}

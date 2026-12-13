@@ -18,7 +18,8 @@ import (
 	"github.com/banbox/banbot/calendar/ohlcv"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -1546,7 +1547,7 @@ func prepareKlineSyncExchanges(ctx context.Context, catalog *Catalog, symbols []
 			continue
 		}
 		// The factory contract is (scope, banexg market type): the session type of the instrument's contract form.
-		marketType := exg.MarketTypeOf(item.Kind, item.Inverse)
+		marketType := exgmarket.MarketTypeOf(item.Kind, item.Inverse)
 		key := item.Scope + ":" + marketType
 		exchange, ok := made[key]
 		if !ok {
@@ -1861,7 +1862,7 @@ func CalcAdjFactorsWithExchange(args *config.CmdArgs, exchange banexg.BanExchang
 	if exchange == nil {
 		return errs.NewMsg(core.ErrExgNotInit, "exchange is required")
 	}
-	if capability, ok := exg.Capability[adjFactorCapability](exchange); ok && capability != nil {
+	if capability, ok := exgvenue.Capability[adjFactorCapability](exchange); ok && capability != nil {
 		return capability.CalcAdjFactors(args)
 	}
 	exchangeID := "unknown"

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -37,7 +37,7 @@ func JoinPairName(label, symbol string) string {
 
 // candidates returns the distinct instruments the markets list under symbol, in market (label) order, together
 // with the label of the market that listed each one first.
-func (s *Catalog) candidates(symbol string, markets []*exg.MarketCtx) ([]*Instrument, []string) {
+func (s *Catalog) candidates(symbol string, markets []*exgmarket.MarketCtx) ([]*Instrument, []string) {
 	var items []*Instrument
 	var labels []string
 	for _, market := range markets {
@@ -71,7 +71,7 @@ func (s *Catalog) Lookup(symbol string, market ...string) (*Instrument, *errs.Er
 	}
 	list := markets.List()
 	if len(market) > 0 {
-		list = make([]*exg.MarketCtx, 0, len(market))
+		list = make([]*exgmarket.MarketCtx, 0, len(market))
 		for _, label := range market {
 			ctx := markets.Get(label)
 			if ctx == nil {
@@ -97,7 +97,7 @@ func (s *Catalog) Lookup(symbol string, market ...string) (*Instrument, *errs.Er
 
 // MarketSymbolRef is one market's reading of a configured pair name.
 type MarketSymbolRef struct {
-	Market *exg.MarketCtx
+	Market *exgmarket.MarketCtx
 	Symbol string
 }
 
@@ -172,7 +172,7 @@ func (s *Catalog) ResolveNames(names []string, labels []string, prefer ...string
 
 // ConfigPairName is the form a configured pair takes after ResolveConfigSymbols: the plain symbol when exactly one
 // market lists it, else `label@symbol`.
-func (s *Catalog) ConfigPairName(market *exg.MarketCtx, symbol string) string {
+func (s *Catalog) ConfigPairName(market *exgmarket.MarketCtx, symbol string) string {
 	items, _ := s.candidates(symbol, s.Markets().List())
 	if len(items) > 1 {
 		return JoinPairName(market.Label, symbol)
@@ -207,7 +207,7 @@ func (s *Catalog) resolveDefaultVenue(symbol string) (*Instrument, *errs.Error) 
 }
 
 // MarketForSID is MarketFor for a sid.
-func (s *Catalog) MarketForSID(sid int32) *exg.MarketCtx {
+func (s *Catalog) MarketForSID(sid int32) *exgmarket.MarketCtx {
 	return s.MarketFor(s.BySID(sid))
 }
 

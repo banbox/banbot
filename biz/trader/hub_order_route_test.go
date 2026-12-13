@@ -8,7 +8,8 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -16,7 +17,7 @@ import (
 )
 
 func routeVenue(id string) banexg.BanExchange {
-	return exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id}})
+	return exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: id}})
 }
 
 // One runtime with three markets: the account's own (broker a), one traded by another account on another broker
@@ -26,10 +27,10 @@ func routeVenue(id string) banexg.BanExchange {
 func TestHubOrderRoutesByInstrumentMarket(t *testing.T) {
 	port := &staleOwnerPort{}
 	m, _ := resumeMgr(t, port)
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "crypto", Accounts: []string{"perp"}}, routeVenue("a"), routeVenue("a"))
-	markets.AddMarket(&exg.MarketCtx{Label: "us_stock"}, routeVenue("feed"), routeVenue("brk"))
-	markets.AddMarket(&exg.MarketCtx{Label: "cn_index"}, routeVenue("idx"), nil)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "crypto", Accounts: []string{"perp"}}, routeVenue("a"), routeVenue("a"))
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "us_stock"}, routeVenue("feed"), routeVenue("brk"))
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "cn_index"}, routeVenue("idx"), nil)
 	catalog := orm.NewCatalog()
 	catalog.BindMarkets(markets)
 	m.Deps.Symbols, m.Deps.Markets = catalog, markets

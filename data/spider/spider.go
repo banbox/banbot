@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/colls"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -22,6 +22,8 @@ import (
 	"go.uber.org/zap"
 )
 
+// NotifySeries is a batch of rows of one instrument as the consumers of the spider stream see it (the wire form is
+// a series frame, see wire.go).
 type NotifySeries struct {
 	TFSecs   int
 	Interval int // 推送更新间隔, <= TFSecs
@@ -35,7 +37,7 @@ type SeriesMsg struct {
 	// Stream is the spider stream the message came from. "ohlcv" carries closed source bars of the spider's own
 	// timeframe, which the live ingress turns into the bars of the feeder; anything else (or empty) is delivered as
 	// it is.
-	Stream string `json:"-"`
+	Stream string
 }
 
 /** *******************************  Spider 爬虫部分   ****************************
@@ -47,7 +49,8 @@ type SaveSeries struct {
 	Sid       int32
 	TimeFrame string
 	Rows      []*orm.DataSeries
-	MsgAction string
+	// Topic is the stream the rows are published to once they are stored.
+	Topic     banio.Topic
 	ReceiveAt int64
 }
 
@@ -132,17 +135,10 @@ func (s *LiveSpider) consumeSeriesWriteQ(workNum int) {
 			}
 			// After the series is written to the database, notify robots to avoid repeated insertion.
 			// 写入时序数据到数据库后，才发消息通知机器人，避免重复插入。
-			err := s.Broadcast(&banio.IOMsg{
-				Action: job.MsgAction,
-				Data: NotifySeries{
-					TFSecs:   tfSecs,
-					Interval: tfSecs,
-					Rows:     job.Rows,
-				},
-			})
+			err := s.PublishSeries(job.Topic, job.Sid, tfSecs, tfSecs, job.Rows)
 			totalCost = time.Since(start)
 			if err != nil {
-				log.Error("broadCast kline fail", zap.String("action", job.MsgAction), zap.Error(err))
+				log.Error("broadCast kline fail", zap.String("topic", job.Topic.Symbol), zap.Error(err))
 			}
 		}(save, previous, completed)
 	}
@@ -178,7 +174,7 @@ type Miner struct {
 	retryWaits   *btime.RetryWaits
 	lockBarState sync.Mutex
 	// syncMarkets replaces the catalog's SyncMarkets in tests
-	syncMarkets func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
+	syncMarkets func(context.Context, *exgmarket.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error)
 }
 
 type PairSubs struct {
@@ -492,8 +488,8 @@ func (m *Miner) init() {
 
 // minerMarkets is the market the miner serves: the whole market type of its venue session, unfiltered (the
 // spider owns the public data of a venue for every client).
-func (m *Miner) minerMarkets() *exg.Markets {
-	return exg.MarketsOf(m.exchange)
+func (m *Miner) minerMarkets() *exgmarket.Markets {
+	return exgmarket.MarketsOf(m.exchange)
 }
 
 // syncInstruments loads the venue's market table and refreshes the instrument master from it through the one
@@ -675,7 +671,6 @@ func (m *Miner) startLoopKLines() {
 	m.lockBarState.Unlock()
 	mntMSecs := int64(60000)
 	curTF := "1m"
-	prefix := fmt.Sprintf("ohlcv_%s_%s_", m.ExgName, m.Market)
 	m.spider.workers.Add(1)
 	go func() {
 		defer m.spider.workers.Done()
@@ -686,7 +681,7 @@ func (m *Miner) startLoopKLines() {
 		// ticker would keep the spider's start second and delay every bar by it.
 		lastCalMS := m.Deps.UTCStamp()
 		for {
-			if !m.fetchLoopKlines(mntMSecs, curTF, prefix) {
+			if !m.fetchLoopKlines(mntMSecs, curTF) {
 				return
 			}
 			if now := m.Deps.UTCStamp(); now-lastCalMS >= 3600_000 {
@@ -769,12 +764,12 @@ func klineLoopDue(cal *calendar.Calendar, nowMS, expectMS, tfMSecs int64) bool {
 
 // fetchLoopKlines fetches one completed-bar batch. It returns false only when
 // the owning Spider was stopped.
-func (m *Miner) fetchLoopKlines(mntMSecs int64, curTF, prefix string) bool {
-	return m.fetchLoopKlinesAt(m.Deps.UTCStamp(), mntMSecs, curTF, prefix)
+func (m *Miner) fetchLoopKlines(mntMSecs int64, curTF string) bool {
+	return m.fetchLoopKlinesAt(m.Deps.UTCStamp(), mntMSecs, curTF)
 }
 
 // fetchLoopKlinesAt is one polling round at curTimeMS.
-func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF, prefix string) bool {
+func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF string) bool {
 	select {
 	case <-m.spider.ctx.Done():
 		return false
@@ -863,7 +858,7 @@ func (m *Miner) fetchLoopKlinesAt(curTimeMS, mntMSecs int64, curTF, prefix strin
 							Sid:       sta.Sid,
 							TimeFrame: curTF,
 							Rows:      rows,
-							MsgAction: prefix + p,
+							Topic:     banio.Topic{Kind: KindOHLCV, Venue: m.ExgName, Market: m.Market, Symbol: p},
 							ReceiveAt: m.Deps.UTCStamp(),
 						}
 						m.spider.sidMap[sta.Sid] = newJob
@@ -1013,6 +1008,11 @@ func (s *LiveSpider) getMiner(exgName, market string) *Miner {
 func makeInitConn(s *LiveSpider) func(*banio.BanConn) {
 	return func(c *banio.BanConn) {
 		handlePairs := func(data []byte, name string) (*Miner, []string) {
+			if c.WirePeerVersion() == 0 {
+				// a client that never said hello speaks an older protocol: it would subscribe and never get a frame
+				c.RefuseWire(name + " before the wire hello: the client is an older version; upgrade spider and bot together")
+				return nil, nil
+			}
 			arr := make([]string, 0, 8)
 			err := utils2.Unmarshal(data, &arr, utils2.JsonNumDefault)
 			if err != nil {

@@ -9,8 +9,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 
@@ -49,7 +48,7 @@ func newTSCapsMockExchange(symbol string) *tsCapsMockExchange {
 			Cost:   banexg.LimitRange{Min: 1, Max: 10_000_000},
 		},
 	}
-	baseEx := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: map[string]*banexg.Market{symbol: m}}})
+	baseEx := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: banexg.MarketLinear}, MarketStore: banexg.MarketStore{Markets: map[string]*banexg.Market{symbol: m}}})
 	return &tsCapsMockExchange{BanExchange: baseEx, market: m}
 }
 

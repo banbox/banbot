@@ -19,7 +19,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	venuepkg "github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/factor"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/goods"
@@ -283,8 +283,8 @@ func prepareFactorStorageInputsReport(ctx context.Context, args *config.CmdArgs,
 			if market.Spot && settleCode == "" {
 				settleCode = market.Quote
 			}
-			currency := exg.CurrencyByCode(venue, settleCode)
-			unit, unitErr := venuepkg.InstrumentFromBanexgMarket(symbol.Symbol, market, currency, banexgRules(exg.VenueID(venue), market))
+			currency := exgvenue.CurrencyByCode(venue, settleCode)
+			unit, unitErr := venuepkg.InstrumentFromBanexgMarket(symbol.Symbol, market, currency, banexgRules(exgvenue.VenueID(venue), market))
 			unit = unit.Plain() // this replay path still uses the flat fee model
 			if unitErr != nil {
 				return nil, nil, nil, errors.Join(unitErr, cleanup())

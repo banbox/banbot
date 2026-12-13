@@ -5,16 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/banbox/banbot/banio"
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/data/spider"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
-	utils2 "github.com/banbox/banexg/utils"
 )
 
 // marketTestVenue is a fake venue session: it only has an identity and records who asks it for K-lines.
@@ -39,7 +37,7 @@ func testVenue(id, marketType string) *marketTestVenue {
 }
 
 // testMarketCatalog returns a catalog that holds the instruments and is bound to the markets.
-func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *orm.Catalog {
+func testMarketCatalog(markets *exgmarket.Markets, instruments ...*orm.Instrument) *orm.Catalog {
 	symbols := orm.NewCatalog()
 	if len(instruments) > 0 {
 		if err := symbols.SetInstruments(instruments); err != nil {
@@ -52,7 +50,7 @@ func testMarketCatalog(markets *exg.Markets, instruments ...*orm.Instrument) *or
 
 type twoMarketFixture struct {
 	alpha, beta                *marketTestVenue
-	markets                    *exg.Markets
+	markets                    *exgmarket.Markets
 	symbols                    *orm.Catalog
 	deps                       *data.RuntimeDeps
 	alphaIns, betaIns, outside *orm.Instrument
@@ -69,7 +67,7 @@ func newTwoMarketFixture(t *testing.T) *twoMarketFixture {
 		betaIns:  &orm.Instrument{ID: 2, Scope: "beta", Kind: orm.KindPerp, Symbol: "BBB/USDT:USDT", Base: "BBB", Quote: "USDT", Settle: "USDT"},
 		outside:  &orm.Instrument{ID: 3, Scope: "gamma", Kind: orm.KindSpot, Symbol: "CCC/USDT", Base: "CCC", Quote: "USDT"},
 	}
-	f.markets = exg.MarketsOf(f.alpha, f.beta)
+	f.markets = exgmarket.MarketsOf(f.alpha, f.beta)
 	f.symbols = testMarketCatalog(f.markets, f.alphaIns, f.betaIns, f.outside)
 	f.alphaIns, f.betaIns, f.outside = f.symbols.BySID(1), f.symbols.BySID(2), f.symbols.BySID(3)
 	f.deps = (&data.RuntimeDeps{
@@ -110,24 +108,20 @@ func TestSeriesWatcherIdentityIsPerMarket(t *testing.T) {
 	w.setPairIdentity(f.betaIns.ID, "beta", banexg.MarketLinear)
 	var got []string
 	w.OnDataMsg = func(msg *spider.SeriesMsg) { got = append(got, fmt.Sprintf("%d", msg.Sid)) }
-	push := func(key string, ins *orm.Instrument) {
-		raw, err := utils2.Marshal(spider.NotifySeries{TFSecs: 60, Interval: 60, Rows: []*orm.DataSeries{{
+	push := func(venue, market string, symbolOf, ins *orm.Instrument) {
+		w.onSpiderSeries(seriesFrame(t, spider.KindUOHLCV, venue, market, symbolOf.Symbol, ins.ID, 60, 60, []*orm.DataSeries{{
 			Source: orm.SeriesSourceKline, Sid: ins.ID, TimeMS: 60_000, EndMS: 120_000, TimeFrame: "1m", Closed: true,
 			Values: map[string]any{"close": 1.0},
-		}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		w.onSpiderSeries(&banio.IOMsgRaw{Action: key, Data: raw})
+		}}))
 	}
-	push("uohlcv_alpha_spot_"+f.alphaIns.Symbol, f.alphaIns) // not watched as uohlcv: ignored
+	push("alpha", "spot", f.alphaIns, f.alphaIns) // not watched as uohlcv: ignored
 	w.setJob(core.WsSubKLine, f.alphaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.alphaIns})
 	w.setJob(core.WsSubKLine, f.betaIns.ID, &WatchJob{TimeFrame: "1m", Ins: f.betaIns})
-	push(core.WsSubKLine+"_alpha_spot_"+f.alphaIns.Symbol, f.alphaIns)
-	push(core.WsSubKLine+"_beta_linear_"+f.betaIns.Symbol, f.betaIns)
-	push(core.WsSubKLine+"_alpha_spot_"+f.betaIns.Symbol, f.betaIns)    // beta's pair under alpha's identity
-	push(core.WsSubKLine+"_beta_linear_"+f.alphaIns.Symbol, f.alphaIns) // alpha's pair under beta's identity
-	push(core.WsSubKLine+"_gamma_spot_"+f.alphaIns.Symbol, f.alphaIns)  // a venue the runtime does not watch
+	push("alpha", "spot", f.alphaIns, f.alphaIns)
+	push("beta", "linear", f.betaIns, f.betaIns)
+	push("alpha", "spot", f.betaIns, f.betaIns)    // beta's pair under alpha's identity
+	push("beta", "linear", f.alphaIns, f.alphaIns) // alpha's pair under beta's identity
+	push("gamma", "spot", f.alphaIns, f.alphaIns)  // a venue the runtime does not watch
 	want := []string{fmt.Sprint(f.alphaIns.ID), fmt.Sprint(f.betaIns.ID)}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("admitted messages = %v, want %v", got, want)

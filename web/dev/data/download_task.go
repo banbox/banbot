@@ -3,8 +3,7 @@ package data
 import (
 	"context"
 	"errors"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -25,7 +24,7 @@ func maintenanceTaskParams(args *DataToolsArgs) (ormu.AddTaskParams, *TaskCenter
 		return ormu.AddTaskParams{}, nil
 	}
 	return tasks.NewMaintenance(tasks.MaintenanceSpec{Import: args.Action == "import", Market: args.Market,
-		Venue: exg.VenueID(args.Exg), Folder: args.Folder, Pairs: args.Pairs, Periods: args.Periods,
+		Venue: exgvenue.VenueID(args.Exg), Folder: args.Folder, Pairs: args.Pairs, Periods: args.Periods,
 		StartMS: args.StartMs, EndMS: args.EndMs})
 }
 

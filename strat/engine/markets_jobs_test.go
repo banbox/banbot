@@ -11,7 +11,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
@@ -21,7 +22,7 @@ import (
 // account accA) and market "b" (linear, venue beta, traded by account accB).
 type marketsJobsFixture struct {
 	alpha, beta banexg.BanExchange
-	markets     *exg.Markets
+	markets     *exgmarket.Markets
 	symbols     *orm.Catalog
 	core        *core.State
 	clock       *btime.ClockState
@@ -42,7 +43,7 @@ func marketsJobsVenue(id, marketType string, symbols ...string) banexg.BanExchan
 			Swap: banexg.IsContract(marketType), Linear: marketType == banexg.MarketLinear, ContractSize: 1,
 		}
 	}
-	return exg.AsBanExchange(&banexg.Exchange{
+	return exgvenue.AsBanExchange(&banexg.Exchange{
 		ExgInfo:     &banexg.ExgInfo{ID: id, MarketType: marketType},
 		MarketStore: banexg.MarketStore{Markets: table},
 	})
@@ -54,9 +55,9 @@ func newMarketsJobsFixture(t *testing.T) *marketsJobsFixture {
 		alpha: marketsJobsVenue("alpha", banexg.MarketSpot, marketsJobsPairA, "AAA/USDC"),
 		beta:  marketsJobsVenue("beta", banexg.MarketLinear, marketsJobsPairB),
 	}
-	f.markets = &exg.Markets{}
-	f.markets.AddMarket(&exg.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"accA"}}, f.alpha, f.alpha)
-	f.markets.AddMarket(&exg.MarketCtx{Label: "b", Type: banexg.MarketLinear, Accounts: []string{"accB"}}, f.beta, f.beta)
+	f.markets = &exgmarket.Markets{}
+	f.markets.AddMarket(&exgmarket.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"accA"}}, f.alpha, f.alpha)
+	f.markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketLinear, Accounts: []string{"accB"}}, f.beta, f.beta)
 	f.symbols = orm.NewCatalog()
 	if err := f.symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: marketsJobsPairA, Base: "AAA", Quote: "USDT", ListMs: 1_600_000_000_000},
@@ -196,8 +197,8 @@ func TestLoadStratJobsPerPolicyMarketAndAccount(t *testing.T) {
 		if job == nil {
 			t.Fatalf("job of %s on %s is missing", account, c.pair.Symbol)
 		}
-		if exg.VenueID(job.Eng().EffectiveExchange()) != exg.VenueID(c.venue) {
-			t.Fatalf("job of %s on %s uses venue %q", account, c.pair.Symbol, exg.VenueID(job.Eng().EffectiveExchange()))
+		if exgvenue.VenueID(job.Eng().EffectiveExchange()) != exgvenue.VenueID(c.venue) {
+			t.Fatalf("job of %s on %s uses venue %q", account, c.pair.Symbol, exgvenue.VenueID(job.Eng().EffectiveExchange()))
 		}
 		if market := state.marketOf(job.Ins); market == nil || market.Label != c.label || !market.TradedBy(account) {
 			t.Fatalf("job of %s on %s is in market %+v, want %s", account, c.pair.Symbol, market, c.label)
@@ -289,9 +290,9 @@ func TestSameSymbolInTwoMarketsKeepsSeparateState(t *testing.T) {
 
 	alpha := marketsJobsVenue("alpha", banexg.MarketSpot, symbol)
 	beta := marketsJobsVenue("beta", banexg.MarketSpot, symbol)
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"accA"}}, alpha, alpha)
-	markets.AddMarket(&exg.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"accB"}}, beta, beta)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"accA"}}, alpha, alpha)
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"accB"}}, beta, beta)
 	symbols := orm.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
 		{ID: 1, Scope: "alpha", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT", ListMs: 1_600_000_000_000},

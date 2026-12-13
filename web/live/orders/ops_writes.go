@@ -12,7 +12,7 @@ import (
 	"github.com/banbox/banbot/control"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/textx"
 	"github.com/banbox/banbot/web/live/common"
@@ -72,7 +72,7 @@ func (h *Orders) calcProfits(acc string) error {
 	lock.Lock()
 	defer lock.Unlock()
 	// each open order is priced on the data venue of its own market
-	var markets []*exg.MarketCtx
+	var markets []*exgmarket.MarketCtx
 	for _, od := range openOds {
 		if market := h.Deps.Symbols.MarketForSID(int32(od.Sid)); market != nil && !slices.Contains(markets, market) {
 			markets = append(markets, market)

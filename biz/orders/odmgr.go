@@ -18,7 +18,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/execution/sim"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -134,7 +134,7 @@ func (o *SimBroker) sidName(sid int32) string {
 }
 
 // market is the market that serves an instrument of this manager's runtime (nil = none).
-func (o *SimBroker) market(ins *orm.Instrument) *exg.MarketCtx {
+func (o *SimBroker) market(ins *orm.Instrument) *exgmarket.MarketCtx {
 	if o == nil {
 		return nil
 	}
@@ -164,12 +164,12 @@ func (o *SimBroker) instrument(od *ormo.InOutOrder) *orm.Instrument {
 // trades spot instruments), else the type derived from the instrument itself.
 func (o *SimBroker) marketTypeOf(ins *orm.Instrument) string {
 	if o == nil {
-		return exg.MarketTypeOf(ins.Kind, ins.Inverse)
+		return exgmarket.MarketTypeOf(ins.Kind, ins.Inverse)
 	}
 	if market := biz.InstrumentMarket(o.Symbols, o.Markets, ins); market != nil && market.Type != "" {
 		return market.Type
 	}
-	return exg.MarketTypeOf(ins.Kind, ins.Inverse)
+	return exgmarket.MarketTypeOf(ins.Kind, ins.Inverse)
 }
 
 // isContractOf reports whether positions of an instrument follow the contract model (margin, funding).

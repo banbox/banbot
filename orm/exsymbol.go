@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/cliui"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/stats"
 
 	"github.com/banbox/banbot/config"
@@ -1172,7 +1172,7 @@ func LookupVenueMarket(exchange banexg.BanExchange, symbol string) (*banexg.Mark
 	if exchange == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "exchange is required")
 	}
-	if markets := exg.AllMarkets(exchange); markets != nil {
+	if markets := exgvenue.AllMarkets(exchange); markets != nil {
 		if mar := markets[symbol]; mar != nil && mar.Type != "" {
 			return mar, nil
 		}

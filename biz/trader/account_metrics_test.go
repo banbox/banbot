@@ -2,14 +2,13 @@ package trader
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/engine"
 
 	"context"
 	"math"
 	"testing"
 
-	"github.com/banbox/banbot/strat/engine"
-
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
 
@@ -65,7 +64,7 @@ func newRiskSizingMockExchange(marketType string, symbols ...string) *riskSizing
 			},
 		}
 	}
-	ex := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
+	ex := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "binance", MarketType: marketType}, MarketStore: banexg.MarketStore{Markets: markets}})
 	return &riskSizingMockExchange{BanExchange: ex, markets: markets}
 }
 

@@ -823,6 +823,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `accounts` | map |  |  | Trading accounts keyed by name; one account belongs to one trading venue. |
 | `database` | map |  |  | Database connection and tuning. |
 | `spider_addr` | string | 127.0.0.1:6789 |  | Address of the spider (data crawler) listener. |
+| `ingress_workers` | integer |  |  | Workers of the live data ingress; every instrument is processed by one of them, in arrival order (default: number of CPUs, at most 64). |
 | `api_server` | map |  |  | API server through which the robot is controlled externally. |
 | `rpc_channels` | map |  |  | Notification channels keyed by name (type: telegram, wework, ...). |
 | `mail` | map |  |  | Mail sender settings. |

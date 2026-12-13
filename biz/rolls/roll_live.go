@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -186,13 +186,13 @@ func (b *RollBook) venueSnapshot(ins *orm.Instrument, day int32) rollLimitCacheR
 	}
 	if mc := b.env.Deps.MarketFor(ins); mc != nil && mc.Data != nil {
 		if ex := mc.Data.Exchange(); ex != nil {
-			if f, ok := exg.Capability[banexg.PriceLimitFetcher](ex); ok {
+			if f, ok := exgvenue.Capability[banexg.PriceLimitFetcher](ex); ok {
 				if list, err := f.FetchPriceLimits(ins.Symbol, time.Now().Add(-48*time.Hour).UnixMilli(), 3, nil); err == nil && len(list) > 0 {
 					last := list[len(list)-1]
 					rec.up, rec.down = last.Upper, last.Lower
 				}
 			}
-			if f, ok := exg.Capability[banexg.TickerFetcher](ex); ok {
+			if f, ok := exgvenue.Capability[banexg.TickerFetcher](ex); ok {
 				if t, err := f.FetchTicker(ins.Symbol, nil); err == nil && t != nil {
 					if rec.up <= 0 && rec.down <= 0 {
 						rec.up, rec.down = t.UpperLimit, t.LowerLimit

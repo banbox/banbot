@@ -12,7 +12,8 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -29,7 +30,7 @@ func venueForTest(id string, symbols ...string) banexg.BanExchange {
 	for _, symbol := range symbols {
 		markets[symbol] = &banexg.Market{Symbol: symbol, Type: banexg.MarketSpot, Spot: true}
 	}
-	return exg.AsBanExchange(&banexg.Exchange{
+	return exgvenue.AsBanExchange(&banexg.Exchange{
 		ExgInfo:     &banexg.ExgInfo{ID: id, MarketType: banexg.MarketSpot},
 		MarketStore: banexg.MarketStore{Markets: markets},
 	})
@@ -37,15 +38,15 @@ func venueForTest(id string, symbols ...string) banexg.BanExchange {
 
 // twoMarketRuntimeForTest builds two markets on two venues: market "a" (venue-a, AAA/USDT, traded by acc-a) and
 // market "b" (venue-b, BBB/USDT, traded by acc-b unless it is data-only), with a catalog bound to them.
-func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exg.Markets, *orm.Catalog) {
+func twoMarketRuntimeForTest(t *testing.T, brokerB bool) (*exgmarket.Markets, *orm.Catalog) {
 	t.Helper()
 	venueA, venueB := venueForTest("venue-a", "AAA/USDT"), venueForTest("venue-b", "BBB/USDT")
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"acc-a"}}, venueA, venueA)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"acc-a"}}, venueA, venueA)
 	if brokerB {
-		markets.AddMarket(&exg.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"acc-b"}}, venueB, venueB)
+		markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"acc-b"}}, venueB, venueB)
 	} else {
-		markets.AddMarket(&exg.MarketCtx{Label: "b", Type: banexg.MarketSpot}, venueB, nil)
+		markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketSpot}, venueB, nil)
 	}
 	symbols := orm.NewCatalog()
 	if err := symbols.SetInstruments([]*orm.Instrument{
@@ -145,7 +146,7 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, tradeErr := symbols.TradeExchange(dataOnly); !exg.IsNotSupported(tradeErr) {
+	if _, tradeErr := symbols.TradeExchange(dataOnly); !exgvenue.IsNotSupported(tradeErr) {
 		t.Fatalf("trading venue of a data-only instrument = %v, want not supported", tradeErr)
 	}
 	if symbols.PaperExchange(dataOnly) == nil || symbols.SymbolExchange("BBB/USDT") == nil {
@@ -161,18 +162,18 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc-b": {Venue: "venue-b", Prod: &config.ApiSecretConfig{APIKey: "abcdef"}}}),
 	}
 	// the account of the data-only market has no trading venue
-	if _, exgErr := markets.AccountExchange("acc-b"); !exg.IsNotSupported(exgErr) {
+	if _, exgErr := markets.AccountExchange("acc-b"); !exgvenue.IsNotSupported(exgErr) {
 		t.Fatalf("account venue = %v, want not supported", exgErr)
 	}
 	wallets := accountpkg.NewVenueBalances("acc-b")
 	biz.BindWalletOf(wallets, deps)
-	if _, syncErr := wallets.SyncBalancesWith(nil); !exg.IsNotSupported(syncErr) {
+	if _, syncErr := wallets.SyncBalancesWith(nil); !exgvenue.IsNotSupported(syncErr) {
 		t.Fatalf("balance sync on a data-only market = %v, want not supported", syncErr)
 	}
-	if refreshErr := wallets.RefreshIfStale(1); !exg.IsNotSupported(refreshErr) {
+	if refreshErr := wallets.RefreshIfStale(1); !exgvenue.IsNotSupported(refreshErr) {
 		t.Fatalf("stale-balance refresh on a data-only market = %v, want not supported", refreshErr)
 	}
-	if _, setErr := dataio.NewExgOrderSet(deps, "acc-b", "", ""); !exg.IsNotSupported(setErr) {
+	if _, setErr := dataio.NewExgOrderSet(deps, "acc-b", "", ""); !exgvenue.IsNotSupported(setErr) {
 		t.Fatalf("venue order download on a data-only market = %v, want not supported", setErr)
 	}
 
@@ -181,10 +182,10 @@ func TestDataOnlyMarketLiveOrderPathIsNotSupported(t *testing.T) {
 	mgr.BindRuntimeDeps(deps)
 	insBBB, _ := symbols.Resolve("BBB/USDT")
 	insAAA, _ := symbols.Resolve("AAA/USDT")
-	if got := exg.VenueID(mgr.ExchangeFor(insBBB)); got != "venue-b" {
+	if got := exgvenue.VenueID(mgr.ExchangeFor(insBBB)); got != "venue-b" {
 		t.Fatalf("rules venue of BBB/USDT = %q, want venue-b", got)
 	}
-	if got := exg.VenueID(mgr.ExchangeFor(insAAA)); got != "venue-a" {
+	if got := exgvenue.VenueID(mgr.ExchangeFor(insAAA)); got != "venue-a" {
 		t.Fatalf("rules venue of AAA/USDT = %q, want venue-a", got)
 	}
 	if mgr.ExchangeFor(&orm.Instrument{ID: 99, Scope: "nowhere", Symbol: "UNKNOWN/USDT"}) != nil {
@@ -211,15 +212,15 @@ func (*noMarginVenue) Info() *banexg.ExgInfo {
 
 func (v *noMarginVenue) CalcMaintMargin(string, float64) (float64, *errs.Error) {
 	v.calls++
-	return 0, exg.NotSupported(v, "maintenance margin")
+	return 0, exgvenue.NotSupported(v, "maintenance margin")
 }
 
 // The contract model of a wallet follows the markets its account trades, not one runtime-wide flag.
 func TestWalletContractModelFollowsAccountMarkets(t *testing.T) {
 	spot, perp := venueForTest("venue-spot"), &noMarginVenue{}
-	markets := &exg.Markets{}
-	markets.AddMarket(&exg.MarketCtx{Label: "perp", Type: banexg.MarketLinear, Accounts: []string{"acc-perp"}}, perp, perp)
-	markets.AddMarket(&exg.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"acc-spot"}}, spot, spot)
+	markets := &exgmarket.Markets{}
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "perp", Type: banexg.MarketLinear, Accounts: []string{"acc-perp"}}, perp, perp)
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "spot", Type: banexg.MarketSpot, Accounts: []string{"acc-spot"}}, spot, spot)
 	for account, want := range map[string]bool{"acc-perp": true, "acc-spot": false, "unbound": true} {
 		wallets := accountpkg.NewVenueBalances(account)
 		biz.BindWalletOf(wallets, &biz.RuntimeDeps{
@@ -249,10 +250,10 @@ func TestSameSymbolInTwoMarketsKeepsStateApart(t *testing.T) {
 	t.Cleanup(func() { strat.UnregisterStrategy(stratKey) })
 
 	venueA, venueB := venueForTest("venue-a", symbol), venueForTest("venue-b", symbol)
-	markets := &exg.Markets{}
+	markets := &exgmarket.Markets{}
 	accounts := map[string]*config.AccountConfig{"acc-a": {Venue: "venue-a"}, "acc-b": {Venue: "venue-b"}}
-	markets.AddMarket(&exg.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"acc-a"}}, venueA, venueA)
-	markets.AddMarket(&exg.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"acc-b"}}, venueB, venueB)
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "a", Type: banexg.MarketSpot, Accounts: []string{"acc-a"}}, venueA, venueA)
+	markets.AddMarket(&exgmarket.MarketCtx{Label: "b", Type: banexg.MarketSpot, Accounts: []string{"acc-b"}}, venueB, venueB)
 	symbols := orm.NewCatalog()
 	insA := &orm.Instrument{ID: 1, Scope: "venue-a", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT"}
 	insB := &orm.Instrument{ID: 2, Scope: "venue-b", Kind: orm.KindSpot, Symbol: symbol, Base: "AAA", Quote: "USDT"}

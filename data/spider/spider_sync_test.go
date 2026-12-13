@@ -6,7 +6,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banexg"
@@ -60,7 +60,7 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 	exchange := newSyncTestExchange()
 	state := &core.State{}
 	type call struct {
-		markets *exg.Markets
+		markets *exgmarket.Markets
 		opts    orm.MarketSyncOptions
 	}
 	var got []call
@@ -68,7 +68,7 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 		Deps: &data.RuntimeDeps{
 			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("venue"), Core: state},
 		},
-		syncMarkets: func(ctx context.Context, markets *exg.Markets, opts orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
+		syncMarkets: func(ctx context.Context, markets *exgmarket.Markets, opts orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
 			if ctx == nil {
 				t.Fatal("sync called without a context")
 			}
@@ -94,7 +94,7 @@ func TestMinerSyncInstrumentsUsesTheSharedMarketSync(t *testing.T) {
 		Deps: &data.RuntimeDeps{
 			Env: &rtenv.Env{Symbols: orm.NewCatalogForVenue("venue"), Core: &core.State{}},
 		},
-		syncMarkets: func(context.Context, *exg.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
+		syncMarkets: func(context.Context, *exgmarket.Markets, orm.MarketSyncOptions) ([]*orm.MarketSyncReport, *errs.Error) {
 			return nil, errs.NewMsg(core.ErrDbExecFail, "storage down")
 		}}
 	failing.syncInstruments()

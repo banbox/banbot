@@ -1,15 +1,15 @@
 package orm
 
 import (
+	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/exg/rulemap"
+	"github.com/banbox/banbot/rule"
+	"github.com/banbox/banbot/rule/profile"
+	"github.com/banbox/banexg"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/banbox/banbot/exg"
-	"github.com/banbox/banbot/rule"
-	"github.com/banbox/banbot/rule/profile"
-	"github.com/banbox/banexg"
 )
 
 func insTickPrec(amount, price float64) *banexg.Precision {
@@ -26,7 +26,7 @@ type insFixture struct {
 	scope   string
 	asset   string
 	kind    string
-	legacy  string // exg.MarketTypeOf
+	legacy  string // exgmarket.MarketTypeOf
 	profile string // DefaultRuleProfile
 }
 
@@ -147,7 +147,7 @@ func storedInstrument(t *testing.T, ins *Instrument, quest bool) *Instrument {
 }
 
 // Every fact of rule.Spec survives persistence: for each asset class, the spec rebuilt from a stored row equals
-// exg.RuleSpec of the market the row was built from, on both backends, and resolves to the same rules.
+// rulemap.RuleSpec of the market the row was built from, on both backends, and resolves to the same rules.
 func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 	resolver, err := profile.NewResolver()
 	if err != nil {
@@ -156,7 +156,7 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 	catalog := NewCatalog()
 	for i, fx := range instrumentFixtures() {
 		t.Run(fx.name, func(t *testing.T) {
-			want, err := exg.RuleSpec(fx.venue, fx.market)
+			want, err := rulemap.RuleSpec(fx.venue, fx.market)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,9 +167,9 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 			if ins.ID != 0 || ins.Ver != 0 {
 				t.Fatalf("a new instrument has neither sid nor version: %+v", ins)
 			}
-			if ins.Scope != fx.scope || ins.Asset != fx.asset || ins.Kind != fx.kind || exg.MarketTypeOf(ins.Kind, ins.Inverse) != fx.legacy ||
+			if ins.Scope != fx.scope || ins.Asset != fx.asset || ins.Kind != fx.kind || exgmarket.MarketTypeOf(ins.Kind, ins.Inverse) != fx.legacy ||
 				ins.Inverse != fx.market.Inverse || ins.IsContract() != fx.market.Contract {
-				t.Fatalf("identity = scope %s asset %s kind %s inverse %v legacy %s", ins.Scope, ins.Asset, ins.Kind, ins.Inverse, exg.MarketTypeOf(ins.Kind, ins.Inverse))
+				t.Fatalf("identity = scope %s asset %s kind %s inverse %v legacy %s", ins.Scope, ins.Asset, ins.Kind, ins.Inverse, exgmarket.MarketTypeOf(ins.Kind, ins.Inverse))
 			}
 			if ins.Base != fx.market.Base || ins.Quote != fx.market.Quote || ins.Settle != fx.market.Settle {
 				t.Fatalf("currencies = %s/%s/%s, want the market's", ins.Base, ins.Quote, ins.Settle)
@@ -201,7 +201,7 @@ func TestInstrumentSpecRoundTripsThroughPersistence(t *testing.T) {
 					t.Fatal(err)
 				}
 				if !reflect.DeepEqual(spec, want) {
-					t.Fatalf("quest=%v: spec of the stored row differs from exg.RuleSpec\n got  %+v\n want %+v", quest, spec, want)
+					t.Fatalf("quest=%v: spec of the stored row differs from rulemap.RuleSpec\n got  %+v\n want %+v", quest, spec, want)
 				}
 			}
 
@@ -399,7 +399,7 @@ func TestInstrumentIdentityHelpers(t *testing.T) {
 		{Instrument{Symbol: "BTC-C", Kind: KindOption, Base: "BTC", Quote: "USDT", Settle: "USDT"}, banexg.MarketOption, true, "BTC-C"},
 		{Instrument{Symbol: "CPI_US"}, "", false, "CPI_US"},
 	} {
-		if got := exg.MarketTypeOf(c.ins.Kind, c.ins.Inverse); got != c.legacy {
+		if got := exgmarket.MarketTypeOf(c.ins.Kind, c.ins.Inverse); got != c.legacy {
 			t.Errorf("%s: MarketTypeOf = %q, want %q", c.ins.Symbol, got, c.legacy)
 		}
 		if got := c.ins.IsContract(); got != c.contract {

@@ -14,7 +14,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -85,7 +85,7 @@ func initializeExplicitExchange(t *testing.T, exchange *explicitExchangeStub, sn
 	defer cancel()
 	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: ctx, netDisable: netDisabled, logger: logger}
 	defer session.close()
-	rt, err := session.composeRuntime(ctx, snapshot, mode, 0, exg.MarketsOf(exchange))
+	rt, err := session.composeRuntime(ctx, snapshot, mode, 0, exgmarket.MarketsOf(exchange))
 	if err != nil {
 		return err
 	}

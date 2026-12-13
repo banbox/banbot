@@ -14,7 +14,8 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -72,7 +73,7 @@ func completeTraderDepsForTest(overrides *biz.RuntimeDeps) *biz.RuntimeDeps {
 		overrides.DefaultAccount = "default"
 	}
 	if overrides.Markets.Len() == 0 {
-		overrides.Markets = exg.MarketsOf(exg.AsBanExchange(&banexg.Exchange{}))
+		overrides.Markets = exgmarket.MarketsOf(exgvenue.AsBanExchange(&banexg.Exchange{}))
 	}
 	if overrides.Data == nil {
 		overrides.Data = data.NewRuntimeDeps(overrides.Env, overrides.Market, overrides.Strategies, overrides.Catalog, overrides.Dump, overrides.Callbacks)
@@ -138,7 +139,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 	catalog := datasource.NewDataSourceCatalog()
 	dump := &orm.DumpSink{}
 	callbacks := runtimeDepsCallbackStub{}
-	exchange := exg.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "runtime-exchange", MarketType: banexg.MarketSpot}})
+	exchange := exgvenue.AsBanExchange(&banexg.Exchange{ExgInfo: &banexg.ExgInfo{ID: "runtime-exchange", MarketType: banexg.MarketSpot}})
 	deps := &biz.RuntimeDeps{
 		Env: &rtenv.Env{Core: coreState, Clock: clock, Config: snapshot, Symbols: symbols, Storage: storage, Markets: marketsTyped(exchange, banexg.MarketSpot)},
 
@@ -168,7 +169,7 @@ func TestRuntimeDepsDataProjectionRetainsAllDataDependencies(t *testing.T) {
 }
 
 func TestRuntimeDepsDataProjectionPreservesIdentityFailures(t *testing.T) {
-	projected := data.NewRuntimeDeps(&rtenv.Env{Markets: exg.MarketsOf(&panicInfoProjectionExchange{})}, nil, nil, nil, nil, nil)
+	projected := data.NewRuntimeDeps(&rtenv.Env{Markets: exgmarket.MarketsOf(&panicInfoProjectionExchange{})}, nil, nil, nil, nil, nil)
 	// the adapter failure surfaces where the identity is asked for, never as an empty identity
 	if _, _, err := projected.ResolveIdentity(); err == nil || !strings.Contains(err.Error(), "projection identity") {
 		t.Fatalf("identity error = %v, want adapter panic", err)
@@ -312,7 +313,7 @@ func TestRefreshPairsWithRuntimeDepsRejectsIncompleteDeps(t *testing.T) {
 func TestNewTraderWithRuntimeDepsToleratesNonComparableBoundExchange(t *testing.T) {
 	exchange := nonComparableRuntimeExchange{values: []string{"runtime"}}
 	deps := &biz.RuntimeDeps{
-		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(exchange)},
+		Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exgmarket.MarketsOf(exchange)},
 
 		Market:     marketstate.NewMarketState(),
 		Batch:      engine.NewBatchState(),
@@ -339,7 +340,7 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 	orders := ormo.NewOrderState()
 	makeDeps := func(exchange banexg.BanExchange) *biz.RuntimeDeps {
 		return &biz.RuntimeDeps{
-			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exg.MarketsOf(exchange)},
+			Env: &rtenv.Env{Core: &core.State{}, Clock: btime.NewClockState(false, nil), Config: config.NewSpec(&config.Config{Accounts: map[string]*config.AccountConfig{"default": {}}}), Symbols: orm.NewCatalog(), Markets: exgmarket.MarketsOf(exchange)},
 
 			Market:     marketstate.NewMarketState(),
 			Batch:      engine.NewBatchState(),
@@ -352,8 +353,8 @@ func TestBindRuntimeDepsClaimsSharedStateOnce(t *testing.T) {
 			DefaultAccount: "default",
 		}
 	}
-	first := makeDeps(exg.AsBanExchange(&banexg.Exchange{}))
-	second := makeDeps(exg.AsBanExchange(&banexg.Exchange{}))
+	first := makeDeps(exgvenue.AsBanExchange(&banexg.Exchange{}))
+	second := makeDeps(exgvenue.AsBanExchange(&banexg.Exchange{}))
 	results := make(chan *errs.Error, 2)
 	go func() { results <- BindRuntimeDeps(first) }()
 	go func() { results <- BindRuntimeDeps(second) }()

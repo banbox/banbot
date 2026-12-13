@@ -9,7 +9,7 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
@@ -36,7 +36,7 @@ func initApp() (banexg.BanExchange, *orm.Storage, *errs.Error) {
 	}
 	args.SetLog(true)
 	cfg := snapshot.View()
-	markets, err := exg.NewMarkets(cfg, exg.MarketOptions{Env: cfg.Env})
+	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: cfg.Env})
 	if err != nil {
 		return nil, nil, err
 	}

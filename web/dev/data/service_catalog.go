@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/op"
@@ -62,7 +62,7 @@ func (s *Handlers) listSymbols(_ context.Context, in symbolListIn) (symbolListOu
 		if err != nil {
 			return symbolListOut{}, err
 		}
-		selected = []*exg.MarketCtx{market}
+		selected = []*exgmarket.MarketCtx{market}
 	}
 	filtered, total := wsymbols.Search(symbols, selected, in.Symbol, in.Settle, afterID, in.Limit)
 	views := make([]*base.SymbolView, len(filtered))

@@ -8,7 +8,8 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/biz"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/rpc"
 	"github.com/banbox/banexg"
@@ -108,7 +109,7 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 
 // accountMarginAware reports whether one of the markets an account trades holds positions on margin (a contract
 // or margin market), so its margin mode is worth reading from the positions.
-func accountMarginAware(markets *exg.Markets, account string) bool {
+func accountMarginAware(markets *exgmarket.Markets, account string) bool {
 	for _, market := range markets.List() {
 		if market.TradedBy(account) && (banexg.IsContract(market.Type) || market.Type == banexg.MarketMargin) {
 			return true
@@ -144,7 +145,7 @@ func runAccountCheck(lang string, exchange banexg.BanExchange, account string, e
 		balances.Init()
 		res.balanceSummary, res.errors = buildBalanceSummary(lang, balances, expected)
 	}
-	access, err := exg.FetchAccountAccess(exchange, map[string]interface{}{
+	access, err := exgvenue.FetchAccountAccess(exchange, map[string]interface{}{
 		banexg.ParamAccount: account,
 		banexg.ParamBalance: balances,
 	})

@@ -13,7 +13,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/exg"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 )
 
@@ -31,7 +31,7 @@ type Env struct {
 	Storage *orm.Storage
 	// Markets are the runtime's markets. A venue is reached from an
 	// instrument through Markets.MarketOf / Symbols.MarketFor.
-	Markets *exg.Markets
+	Markets *exgmarket.Markets
 }
 
 // ConfigView returns the snapshot's configuration (nil without a snapshot).
@@ -60,7 +60,7 @@ func (e *Env) With(fn func(*Env)) *Env {
 // catalog, else the runtime's only market (an instrument no catalog knows, a
 // runtime without a catalog). nil with several markets and no match: nothing
 // guesses a venue. The nil result is usable: its venue accessors return nil.
-func (e *Env) MarketOf(ins *orm.Instrument) *exg.MarketCtx {
+func (e *Env) MarketOf(ins *orm.Instrument) *exgmarket.MarketCtx {
 	if e == nil {
 		return nil
 	}
@@ -72,7 +72,7 @@ func (e *Env) MarketOf(ins *orm.Instrument) *exg.MarketCtx {
 
 // MarketOfSymbol is MarketOf for a canonical symbol (an unknown symbol falls
 // back to the only market).
-func (e *Env) MarketOfSymbol(symbol string) *exg.MarketCtx {
+func (e *Env) MarketOfSymbol(symbol string) *exgmarket.MarketCtx {
 	if e == nil {
 		return nil
 	}
@@ -82,7 +82,7 @@ func (e *Env) MarketOfSymbol(symbol string) *exg.MarketCtx {
 	return e.onlyMarket()
 }
 
-func (e *Env) onlyMarket() *exg.MarketCtx {
+func (e *Env) onlyMarket() *exgmarket.MarketCtx {
 	if e.Markets.Len() != 1 {
 		return nil
 	}
