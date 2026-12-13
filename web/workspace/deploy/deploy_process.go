@@ -168,7 +168,9 @@ func (m *Manager) Start(id, account string, port int, cfg []byte, dataDir, strat
 	m.runs[id] = record
 	child := &deployChild{id: id, cmd: cmd, done: make(chan struct{}), output: output}
 	m.active = child
-	goroutine.Detached("deploy.Manager.Start", func() { m.wait(child, lease, stdout, stderr) })
+	// the arguments are bound now: lease is cleared below, after ownership moved to the waiter
+	owned := lease
+	goroutine.Detached("deploy.Manager.Start", func() { m.wait(child, owned, stdout, stderr) })
 	goroutine.Detached("deploy.Manager.Start#2", func() { m.awaitDashboard(child, address) })
 	lease = nil
 	return m.view(record), nil
