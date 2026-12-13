@@ -255,6 +255,6 @@
 | W11-BANEXG | banexg 原生能力接口（弃用 `BanExchange` 全接口、Venue + 能力接口、账户下载/归档 URL/市场历史、市场与币种目录、LastPrice 回退、RuleSource/CalendarSource），banbot 删除 `VenueExchange` 兼容层 | DATA-11 | 进行中 | |
 | W11-TSORDER | 合并 Shared 与 Hub 两个 `TSOrderMgr` 为单一订单管理器，提交语义由可插拔 committer 区分 | BIZ-1 | 进行中 | |
 | W11-FACCORE | FAC-9 Batch 改为重放 Step 的单一语义核；FAC-11 数据域与 `RecordHasher` 快慢路径收敛；摘要逐位不变且性能不退 | FAC-9/11 | 进行中 | |
-| W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 进行中 | |
+| W11-SINGLETONS | 进程级单例（kill switch、activeProcesses、banio 客户端/服务端、script.sharedByDir 等）收归 Runtime/进程根对象；全局白名单继续收缩 | XC-5 | 完成待合并 | refactor/w11-singletons；全局守卫按结构识别字面量只读查表与 `sync.OnceValue/OnceValues/OnceFunc` 惰性常量（不再登记），聚合/复权/TA 规则并入 `internal/registry`（新增 `Set`），`orm` 表族索引包初始化构建，`storage.CompactMeta`、`orm.IsAggTimeframe`、`web/base` 指标目录、`sysx` 探测与私有 profile mux、`goods` RefData 挂 `Catalog.Attachment`；白名单 116→29（14 个包），剩余项逐项原因见 runtime_context.md §9（未做：kill switch/`activeProcesses`/BanIO/脚本宿主接线需要从 `cli` 贯穿到 `entry`/`web` 的显式进程根对象，留作后续）|
 | W11-DIRPLAN | 顶层目录架构评审：52 个顶层目录的归并方案（工具包、领域包、应用层），只出方案与迁移脚本，不改代码 | 目录 | 进行中 | |
 
