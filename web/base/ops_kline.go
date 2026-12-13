@@ -221,7 +221,7 @@ func IndicatorOps() []op.Op {
 		op.Operation[struct{}, struct{}, IndicatorCatalogOut]{
 			Meta: op.Meta{Name: "get_indicator_catalog", Summary: "List the cloud indicators that calc_indicator can compute", Path: "/all_inds", Level: op.Read, Idempotent: true},
 			Handle: func(context.Context, struct{}, struct{}) (IndicatorCatalogOut, error) {
-				return IndicatorCatalogOut{Data: IndsCache}, nil
+				return IndicatorCatalogOut{Data: IndicatorCatalog()}, nil
 			},
 		}.Bind(struct{}{}),
 		op.Operation[struct{}, CalcIndIn, CalcIndOut]{

@@ -31,68 +31,74 @@ func (m *TableCompactMeta) spec() qdbx.CompactSpec {
 	return qdbx.CompactSpec{LatestByKeys: m.LatestByKeys, SelectCols: m.SelectCols, PartitionBy: m.PartitionBy, DedupKeys: m.DedupKeys}
 }
 
-var CompactTables = map[string]*TableCompactMeta{
-	"sranges_q": {
-		LatestByKeys:     "sid, tbl, timeframe, start_ms",
-		SelectCols:       "sid, ts, tbl, timeframe, start_ms, stop_ms, has_data",
-		PartitionBy:      "MONTH",
-		DedupKeys:        "sid, tbl, timeframe, start_ms, ts",
-		CheckInterval:    30 * time.Minute,
-		FullScanInterval: 2 * time.Hour,
-		StartupDelay:     30 * time.Second,
-		MinPendingRows:   256,
-	},
-	"kline_un_q": {
-		LatestByKeys:     "sid, timeframe",
-		SelectCols:       "sid, timeframe, ts, bar_ts, stop_ms, expire_ms, open, high, low, close, volume, quote, buy_volume, trade_num",
-		PartitionBy:      "MONTH",
-		DedupKeys:        "sid, timeframe, ts",
-		CheckInterval:    time.Hour,
-		FullScanInterval: 4 * time.Hour,
-		StartupDelay:     time.Minute,
-		MinPendingRows:   128,
-	},
-	"ins_kline_q": {
-		LatestByKeys:     "sid, timeframe",
-		SelectCols:       "sid, timeframe, ts, start_ms, stop_ms",
-		PartitionBy:      "DAY",
-		DedupKeys:        "sid, timeframe, ts",
-		CheckInterval:    2 * time.Hour,
-		FullScanInterval: 6 * time.Hour,
-		StartupDelay:     90 * time.Second,
-		MinPendingRows:   128,
-	},
-	"calendar_day_q": {
-		LatestByKeys:     "calendar_id, trading_day",
-		SelectCols:       "ts, calendar_id, trading_day, sessions, half_day",
-		PartitionBy:      "YEAR",
-		DedupKeys:        "calendar_id, trading_day, ts",
-		CheckInterval:    6 * time.Hour,
-		FullScanInterval: 24 * time.Hour,
-		StartupDelay:     130 * time.Second,
-		MinPendingRows:   256,
-	},
-	"calendar_cov_q": {
-		LatestByKeys:     "calendar_id",
-		SelectCols:       "ts, calendar_id, tz, from_day, to_day, source, template, updated_ms",
-		PartitionBy:      "YEAR",
-		DedupKeys:        "calendar_id, ts",
-		CheckInterval:    12 * time.Hour,
-		FullScanInterval: 24 * time.Hour,
-		StartupDelay:     140 * time.Second,
-		MinPendingRows:   32,
-	},
-	"adj_factors_q": {
-		LatestByKeys:     "sid, sub_id, start_ms",
-		SelectCols:       "ts, sid, sub_id, start_ms, factor, share",
-		PartitionBy:      "MONTH",
-		DedupKeys:        "sid, sub_id, start_ms, ts",
-		CheckInterval:    12 * time.Hour,
-		FullScanInterval: 24 * time.Hour,
-		StartupDelay:     150 * time.Second,
-		MinPendingRows:   128,
-	},
-}
+// compactTables is the compact metadata by table, built on first use and read-only afterwards.
+var compactTables = sync.OnceValue(func() map[string]*TableCompactMeta {
+	return map[string]*TableCompactMeta{
+		"sranges_q": {
+			LatestByKeys:     "sid, tbl, timeframe, start_ms",
+			SelectCols:       "sid, ts, tbl, timeframe, start_ms, stop_ms, has_data",
+			PartitionBy:      "MONTH",
+			DedupKeys:        "sid, tbl, timeframe, start_ms, ts",
+			CheckInterval:    30 * time.Minute,
+			FullScanInterval: 2 * time.Hour,
+			StartupDelay:     30 * time.Second,
+			MinPendingRows:   256,
+		},
+		"kline_un_q": {
+			LatestByKeys:     "sid, timeframe",
+			SelectCols:       "sid, timeframe, ts, bar_ts, stop_ms, expire_ms, open, high, low, close, volume, quote, buy_volume, trade_num",
+			PartitionBy:      "MONTH",
+			DedupKeys:        "sid, timeframe, ts",
+			CheckInterval:    time.Hour,
+			FullScanInterval: 4 * time.Hour,
+			StartupDelay:     time.Minute,
+			MinPendingRows:   128,
+		},
+		"ins_kline_q": {
+			LatestByKeys:     "sid, timeframe",
+			SelectCols:       "sid, timeframe, ts, start_ms, stop_ms",
+			PartitionBy:      "DAY",
+			DedupKeys:        "sid, timeframe, ts",
+			CheckInterval:    2 * time.Hour,
+			FullScanInterval: 6 * time.Hour,
+			StartupDelay:     90 * time.Second,
+			MinPendingRows:   128,
+		},
+		"calendar_day_q": {
+			LatestByKeys:     "calendar_id, trading_day",
+			SelectCols:       "ts, calendar_id, trading_day, sessions, half_day",
+			PartitionBy:      "YEAR",
+			DedupKeys:        "calendar_id, trading_day, ts",
+			CheckInterval:    6 * time.Hour,
+			FullScanInterval: 24 * time.Hour,
+			StartupDelay:     130 * time.Second,
+			MinPendingRows:   256,
+		},
+		"calendar_cov_q": {
+			LatestByKeys:     "calendar_id",
+			SelectCols:       "ts, calendar_id, tz, from_day, to_day, source, template, updated_ms",
+			PartitionBy:      "YEAR",
+			DedupKeys:        "calendar_id, ts",
+			CheckInterval:    12 * time.Hour,
+			FullScanInterval: 24 * time.Hour,
+			StartupDelay:     140 * time.Second,
+			MinPendingRows:   32,
+		},
+		"adj_factors_q": {
+			LatestByKeys:     "sid, sub_id, start_ms",
+			SelectCols:       "ts, sid, sub_id, start_ms, factor, share",
+			PartitionBy:      "MONTH",
+			DedupKeys:        "sid, sub_id, start_ms, ts",
+			CheckInterval:    12 * time.Hour,
+			FullScanInterval: 24 * time.Hour,
+			StartupDelay:     150 * time.Second,
+			MinPendingRows:   128,
+		},
+	}
+})
+
+// CompactMeta returns the compact metadata of table, nil when the table is not compacted.
+func CompactMeta(table string) *TableCompactMeta { return compactTables()[table] }
 
 var CompactTableOrder = []string{
 	"sranges_q",
@@ -109,8 +115,7 @@ var VersionedMetaTables = map[string]bool{"membership_q": true, "membership_sync
 
 // isVersionedTable reports whether table is written with reserved metadata versions (compacted or not).
 func IsVersionedTable(table string) bool {
-	_, ok := CompactTables[table]
-	return ok || VersionedMetaTables[table]
+	return CompactMeta(table) != nil || VersionedMetaTables[table]
 }
 
 const (
@@ -168,7 +173,7 @@ func (s *Storage) LockCompactTableRead(ctx context.Context, table string) (func(
 	if !s.QuestDB {
 		return func() {}, nil
 	}
-	if _, ok := CompactTables[table]; !ok {
+	if CompactMeta(table) == nil {
 		return func() {}, nil
 	}
 	return s.TableLocks().Read(ctx, table, logLockReleaseErr(table))
@@ -229,7 +234,7 @@ func (s *Storage) markTableForCompact(table string, rows int) {
 	if !s.QuestDB {
 		return
 	}
-	if _, ok := CompactTables[table]; !ok || rows <= 0 {
+	if CompactMeta(table) == nil || rows <= 0 {
 		return
 	}
 	s.cpt.mu.Lock()
@@ -252,7 +257,7 @@ func (s *Storage) startCompactWorker(ctx context.Context, db compactDB) {
 	now := time.Now()
 	s.cpt.mu.Lock()
 	for _, table := range CompactTableOrder {
-		meta := CompactTables[table]
+		meta := CompactMeta(table)
 		tableState := s.cpt.stateOf(table, false)
 		tableState.baselinePending = true
 		tableState.inFlight = false
@@ -346,7 +351,7 @@ func (s *Storage) runCompactMaintenance(ctx context.Context, db compactDB, now t
 		if ctx.Err() != nil {
 			return
 		}
-		meta := CompactTables[table]
+		meta := CompactMeta(table)
 		claim, ok := s.cpt.claimCheck(table, meta, now)
 		if !ok {
 			continue

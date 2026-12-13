@@ -11,11 +11,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-var val *validator.Validate
-
-func init() {
-	val = validator.New(validator.WithRequiredStructEnabled())
-}
+// val validates request structs; the validator caches struct metadata and is safe for concurrent use.
+var val = validator.New(validator.WithRequiredStructEnabled())
 
 type (
 	BadField struct {

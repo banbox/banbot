@@ -7,16 +7,12 @@ banio: banServer  # mutated
 banio: tipRetryTimes  # map,mutated
 banio: tipRetryTimesLock  # mutated
 
-calendar: kindBits  # map
-
 cli: commandRegistryMu  # sync.RWMutex,mutated
 cli: extraCommands  # mutated
 cli: rootCommandMu  # sync.Mutex,mutated
 
 config: DataDir  # mutated
 config: configWriteLocks  # sync.Map,mutated
-config: noExtends  # map
-config: removedRootKeys  # map
 config: ruleCatalog  # atomic.Pointer,mutated
 config: stratDir  # mutated
 config: systemProxyOnce  # sync.Once,mutated
@@ -24,106 +20,33 @@ config: systemProxyURL  # mutated
 config: venueCredsCache  # map,mutated
 config: venueCredsLock  # sync.Mutex,mutated
 
-core: OdTypeMap  # map
-core: WsSubMap  # map
-core: iso4217  # map
 core: killMu  # sync.RWMutex,mutated
 core: killOn  # atomic.Bool,mutated
 core: killState  # mutated
 core: killSubs  # mutated
 
-data/sector: byBase  # map
-data/sector: cryptoCodeByName  # map
-
-derive: functions  # map
-derive: opcodeByName  # map
-derive: precedence  # map
-
 entry: commandOwnsProcessDisplay  # atomic.Bool,mutated
 entry: scriptSharedMu  # sync.Mutex,mutated
 entry: scriptSharedV  # mutated
 
-execution/account: HubRejectCodes  # map
 execution/account: nextGeneration  # atomic.Uint64,mutated
-execution/account: rollCloseFailFast  # map
-execution/account: venueRejectCodes  # map
-
-execution/dnum: pow10f  # mutated
-execution/dnum: pow10i  # mutated
-execution/dnum: pow10u  # mutated
-
-exg/calendarsync: calendarBarKinds  # map
-exg/calendarsync: calendarKinds  # map
-
-exg/market: contractTypes  # map
-
-exg/rulemap: ruleCovers  # map
-exg/rulemap: ruleDeliveries  # map
-exg/rulemap: ruleExercises  # map
-exg/rulemap: ruleOddLots  # map
 
 exg/venue: nameClientOrderCaps  # map,mutated
 exg/venue: nameClientOrderLock  # sync.Mutex,mutated
 
 factor/inputs: finStoreSeq  # atomic.Uint64,mutated
 
-factor/stat: johansenMaxEigIntercept  # mutated
-factor/stat: johansenMaxEigInterceptTrend  # mutated
-factor/stat: johansenMaxEigNoDet  # mutated
-factor/stat: johansenTraceIntercept  # mutated
-factor/stat: johansenTraceInterceptTrend  # mutated
-factor/stat: johansenTraceNoDet  # mutated
-
 factor/store: hashBufPool  # sync.Pool,mutated
 factor/store: recordHasherPool  # sync.Pool,mutated
-factor/store: recordLayout  # mutated
 factor/store: typeHeaders  # sync.Map,mutated
 
 goods: catalogRefs  # sync.Map,mutated
 goods: scriptFilterHost  # atomic.Pointer,mutated
 
-orm/archive: archiveMarketKinds  # map
-
-orm/catalog: defaultRuleProfileAssets  # map
 orm/catalog: embeddedRuleResolver  # sync.OnceValues
-
-orm/fin: finCoverageTFs  # map
-orm/fin: finReserved  # map
-orm/fin: finStdFields  # map
-orm/fin: finViewNames  # map
-
-orm/ormo: InOutStatusMap  # map
-
-orm/storage: CompactTables  # map
-orm/storage: VersionedMetaTables  # map
-orm/storage: pgMigrationHooks  # map
-orm/storage: questMigrationHooks  # map
-
-orm: AggMap  # map
-orm: aggRules  # map,mutated
-orm: aggRulesMu  # sync.RWMutex,mutated
-orm: barAggCodes  # map
-orm: barFamilyCrypto  # mutated
-orm: barFamilyMap  # map,mutated
-orm: barFieldUnion  # map,mutated
-orm: fieldAdjRules  # map,mutated
-orm: fieldAdjRulesMu  # sync.RWMutex,mutated
-orm: fieldAggRules  # map,mutated
-orm: fieldAggRulesMu  # sync.RWMutex,mutated
-orm: sessionAggFrom  # map
-
-packaging/mcp: liveSkills  # map
-packaging/mcp: skillDescriptions  # map
-
-research: runningBinary  # sync.OnceValues
 
 runtime: activeProcesses  # mutated
 
-script/stratjs: odChgNames  # map
-script/stratjs: scriptTA  # mutated
-
-script: capByName  # map
-script: resultProtocolKeys  # map
 script: sharedByDir  # sync.Map,mutated
 
 strat: outputStateInitMu  # sync.Mutex,mutated
@@ -134,23 +57,9 @@ sysx: fgprofRouteOnce  # sync.Once,mutated
 sysx: langCache  # mutated
 sysx: langCacheMu  # sync.Mutex,mutated
 
-tools/dataio: adjMap  # map
 tools/dataio: registerConsistencyGobTypes  # sync.Once,mutated
-
-web/agent: uiLiveRoutes  # map
-web/agent: uiResearchRoutes  # map
-web/agent: uiTools  # mutated
-
-web/base: IndsCache  # mutated
-web/base: advInds  # map
-web/base: baseInds  # map
-web/base: val  # mutated
-
-web/inspect: findingPaths  # map
 
 web/live/safeguard: killStop  # mutated
 web/live/safeguard: killStopMu  # sync.Mutex,mutated
 
-web/scriptmcp: capabilityDocs  # map
 web/scriptmcp: liveEnv  # atomic.Pointer,mutated
-web/scriptmcp: modelKeys  # map

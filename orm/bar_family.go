@@ -3,8 +3,8 @@ package orm
 import (
 	"fmt"
 	"strings"
-	"sync"
 
+	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banexg"
 )
 
@@ -249,12 +249,33 @@ var barFamilyRules = []barFamilyRule{
 	{Asset: "", Family: BarFamilyCrypto},
 }
 
-var (
-	barFamilyMap    = map[string]*BarFamily{}
-	barFieldUnion   = map[string]*BarField{} // every family field by name (the first definition wins)
-	fieldAdjRulesMu sync.RWMutex
-	fieldAdjRules   = map[string]int{}
-)
+// barFamilyIndex are the lookups derived from BarFamilyList, built once at package initialisation and never
+// written afterwards.
+type barFamilyIndex struct {
+	byName map[string]*BarFamily
+	union  map[string]*BarField // every family field by name (the first definition wins)
+	crypto *BarFamily           // the family of crypto and of an instrument without an asset (barFamilyRules)
+}
+
+var barFamilies = newBarFamilyIndex()
+
+func newBarFamilyIndex() *barFamilyIndex {
+	idx := &barFamilyIndex{byName: map[string]*BarFamily{}, union: map[string]*BarField{}}
+	for _, fam := range BarFamilyList {
+		for i := range fam.Fields {
+			field := &fam.Fields[i]
+			if _, ok := idx.union[field.Name]; !ok {
+				idx.union[field.Name] = field
+			}
+		}
+		idx.byName[fam.Name] = fam
+	}
+	idx.crypto = idx.byName[BarFamilyCrypto]
+	return idx
+}
+
+// fieldAdjRules are the adjustment scaling classes registered for extension fields (RegisterFieldAdjRule).
+var fieldAdjRules = registry.New[string, int]("field adjustment rule")
 
 func init() {
 	for _, fam := range BarFamilyList {
@@ -276,17 +297,9 @@ func init() {
 			if field.Kline == klineQuote && fam.quote == "" {
 				fam.quote = field.Name
 			}
-			if _, ok := barFieldUnion[field.Name]; !ok {
-				barFieldUnion[field.Name] = field
-			}
 		}
-		barFamilyMap[fam.Name] = fam
 	}
-	barFamilyCrypto = barFamilyMap[BarFamilyCrypto]
 }
-
-// barFamilyCrypto is the family of crypto and of an instrument without an asset (barFamilyRules).
-var barFamilyCrypto *BarFamily
 
 // BarFamilies returns the table families in declaration order.
 func BarFamilies() []*BarFamily {
@@ -295,7 +308,7 @@ func BarFamilies() []*BarFamily {
 
 // BarFamilyByName returns the family called name, nil when there is none.
 func BarFamilyByName(name string) *BarFamily {
-	return barFamilyMap[name]
+	return barFamilies.byName[name]
 }
 
 // BarFamilyFor returns the family of an asset mode (banexg Asset* and Instrument.Kind). Unknown assets fall back
@@ -304,15 +317,15 @@ func BarFamilyFor(asset, kind string) *BarFamily {
 	// the first rule maps crypto to its family whatever the kind, and the empty asset falls back to it: the two
 	// instruments of the hot per-bar path skip the rule scan
 	if asset == banexg.AssetCrypto || asset == "" {
-		return barFamilyCrypto
+		return barFamilies.crypto
 	}
 	var fallback *BarFamily
 	for _, r := range barFamilyRules {
 		if r.Asset == "" {
-			fallback = barFamilyMap[r.Family]
+			fallback = barFamilies.byName[r.Family]
 		}
 		if r.Asset == asset && asset != "" && (r.Kind == "" || r.Kind == kind) {
-			return barFamilyMap[r.Family]
+			return barFamilies.byName[r.Family]
 		}
 	}
 	return fallback
@@ -357,7 +370,7 @@ func ParseBarTable(table string) (*BarFamily, string, bool) {
 	if !ok || tf == "" {
 		return nil, "", false
 	}
-	fam := barFamilyMap[name]
+	fam := barFamilies.byName[name]
 	if fam == nil {
 		return nil, "", false
 	}
@@ -587,7 +600,7 @@ func StoredBarTables() []string {
 
 // barFieldAggRule is the default aggregation rule of a family column, by name across the families.
 func barFieldAggRule(field string) (string, bool) {
-	if def, ok := barFieldUnion[field]; ok {
+	if def, ok := barFamilies.union[field]; ok {
 		return def.Agg, true
 	}
 	return "", false
@@ -601,22 +614,17 @@ func RegisterFieldAdjRule(field string, scale int) bool {
 	if field == "" || scale < AdjScaleNone || scale > AdjScaleVolume {
 		return false
 	}
-	fieldAdjRulesMu.Lock()
-	fieldAdjRules[field] = scale
-	fieldAdjRulesMu.Unlock()
+	fieldAdjRules.Set(field, scale)
 	return true
 }
 
 // ScaleOfField returns the adjustment scaling class of a field: a registered rule wins, then the family column
 // definition, else AdjScaleNone.
 func ScaleOfField(field string) int {
-	fieldAdjRulesMu.RLock()
-	scale, ok := fieldAdjRules[field]
-	fieldAdjRulesMu.RUnlock()
-	if ok {
+	if scale, ok := fieldAdjRules.Lookup(field); ok {
 		return scale
 	}
-	if def, ok := barFieldUnion[field]; ok {
+	if def, ok := barFamilies.union[field]; ok {
 		return def.Adj
 	}
 	return AdjScaleNone
@@ -625,7 +633,7 @@ func ScaleOfField(field string) int {
 // resolveBarTable returns the family table a timeframe is read from: its own table for a stored timeframe,
 // otherwise the table of the largest stored timeframe that divides it (subTF, with rate source bars per bar).
 func ResolveBarTable(fam *BarFamily, timeframe string) (table, subTF string, rate int) {
-	if _, ok := AggMap[timeframe]; ok {
+	if IsAggTimeframe(timeframe) {
 		return fam.Table(timeframe), "", 0
 	}
 	subTF, rate = GetSubTf(timeframe)

@@ -34,7 +34,7 @@ func IsBarEnrichGapTable(table string) bool {
 
 // storedBarTimeFrame is the stored timeframe the bars of timeFrame are read from ("" when there is none).
 func storedBarTimeFrame(timeFrame string) string {
-	if _, ok := orm.AggMap[timeFrame]; ok {
+	if orm.IsAggTimeframe(timeFrame) {
 		return timeFrame
 	}
 	sub, _ := orm.GetSubTf(timeFrame)
