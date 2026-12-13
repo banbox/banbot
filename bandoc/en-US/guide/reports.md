@@ -100,8 +100,16 @@ All groups in `detail.json` share one row shape (`title`, `orderNum`, `winCount`
 | `enterGrps` | `strategy:enter tag` |
 | `exitGrps` | `strategy:exit tag` |
 | `profitGrps` | Profit rate range |
+| `marketGrps` | Market label (`unknown` for an instrument no market serves), by profit descending |
+| `assetGrps` | Asset class (`crypto`, `stock`, ...; `unknown` when not known), by profit descending |
+| `settleGrps` | Settlement currency (the currency of the order's ledger, else the instrument's `settle`, `quote`), by profit descending |
+| `policyGrps` | Strategy name (the contribution of each strategy in a portfolio / multi-strategy report), by profit descending |
 
-A report has no group by market. To aggregate by market, classify the rows of `orders.csv` by their `sid` and `symbol` columns; instruments of different markets have different `sid` values even when their symbols are equal.
+The last four (`marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`) are contribution groups: besides the row fields above, every row has `profitShare` (its `profitSum` divided by the sum of `profitSum` over all rows of the group list, so the shares add up to 1; negative for a losing row; omitted when the sum is 0), and the rows of `marketGrps`/`assetGrps`/`settleGrps` also carry `market`/`asset`/`settle`. These groups do not compute `sharpe`, `sortino` or Ulcer (0 or null); use `pairGrps` for per-instrument risk measures. The rows of `pairGrps` also carry `market`, `asset` and `settle`, so they can be re-aggregated by these dimensions. Without orders none of these groups appear.
+
+### schema_version of detail.json {#detail_schema}
+
+The top-level `schema_version` of `detail.json` is the version of the file structure: currently `1`; a file without it is version 0 (written before versioning, its fields are a subset of version 1). Version 1 only appends to the old fields: `schema_version`, `marketGrps`, `assetGrps`, `settleGrps`, `policyGrps`, and `market`, `asset`, `settle`, `profitShare` on group rows. Existing fields keep their names and meaning; a newer reader gives fields missing from an old file their zero value.
 
 ## Rejection counts {#rejects}
 

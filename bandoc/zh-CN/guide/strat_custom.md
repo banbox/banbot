@@ -18,6 +18,24 @@ AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出�
 时序策略也可复用引擎无关的原语：`github.com/banbox/banbot/factor/stat` 中的 `NewRollingSpread`/`NewBandTrader`（配对价差 z-score 与入场/离场/止损滞回）。全市场截面和配对策略的最短入口见[多因子与截面策略](./factor.md)。
 :::
 
+## 稳定的 import 集合 {#sdk_imports}
+
+策略项目只应依赖下面这些包；它们的导出名称由 `internal/archtest` 的 `TestSDKImportSetSurface` 固定（快照 `internal/archtest/testdata/sdk_import_set.txt`），变更必须是有意的，并同步更新[策略 API 迁移](./strat_api_migration.md)。
+
+| 包 | 用途 |
+| --- | --- |
+| `github.com/banbox/banbot/strat` | 时序策略：`TradeStrat`、`Spec`、`Handlers`、`StratJob`、`DataEvent`、下单选项、`AddStratGroup` |
+| `github.com/banbox/banbot/strat/kit` | 时序策略的任务与会话辅助 |
+| `github.com/banbox/banbot/config` | 仅 `RunPolicyConfig`（策略函数的参数） |
+| `github.com/banbox/banbot/cli` | 仅 `RunCmd`（`main.go` 入口） |
+| `github.com/banbox/banbot/factor/core` | 因子图与会话（别名 `fcore`） |
+| `github.com/banbox/banbot/factor/runner` | 因子策略注册表与参数：`Default()`、`Registry`、`Params`、`Config` |
+| `github.com/banbox/banbot/factor/stat` | 价差、滞回带等引擎无关的统计原语 |
+| `github.com/banbox/banbot/factor/strategies/statarb` | 配对、篮子、残差统计套利的注册函数（别名 `fstatarb`），首参传 `runner.Default()` |
+| `github.com/banbox/banta` | 技术指标库（独立模块，版本随 `go.mod` 锁定） |
+
+其余包（`biz`、`orm`、`execution`、`runtime`、`opt` ……）是引擎内部实现，没有兼容承诺；用到它们的策略在升级时需要自行适配。
+
 ## 策略命名
 推荐的命名格式是`文件夹:策略名称`。您可能会有很多不同类别的交易策略，为方便长期维护，建议您将类似的策略放在同一个文件夹中。深度不限。
 

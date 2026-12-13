@@ -34,7 +34,7 @@ Terms: `Y` is the explained leg (bought when going long the spread); `X` is the 
 ### 2.1 Signature and Types
 
 ```go
-func RegisterPairs(name string, build func(*Params) (PairsSpec, error)) error
+func RegisterPairs(rg *runner.Registry, name string, build func(*Params) (PairsSpec, error)) error
 type Pair struct{ Y, X string }          // exactly the symbol in the run SIDMap, e.g. "ETH/USDT:USDT" or spot "BTC/USDT"
 type PairFilterContext struct {
     DecisionTime      int64
@@ -207,7 +207,7 @@ A stateful builder may be called only once per decision round (repeats would adv
 Screens candidate pairs directly from the run's universe (YAML `pairs`, without hardcoding symbol literals in Go code) on a periodic "formation + trading" schedule without lookahead. Occupies definition name `<name>` and portfolio factory `<name>-rolling-pairs-v1`.
 
 ```go
-func RegisterRollingPairs(name string, build func(*Params) (RollingPairsSpec, error)) error
+func RegisterRollingPairs(rg *runner.Registry, name string, build func(*Params) (RollingPairsSpec, error)) error
 type RollingPairsSpec struct {
     Candidates        []string              // optional subset; empty defaults to all symbols in Universe.Investable
     Field             string                // kline field, default "close"
@@ -318,8 +318,8 @@ type BasketsSpec struct {
 }
 func BuildBasketsRegistration(name string, spec BasketsSpec) (Registration, error)
 func BuildBasketsParamsRegistration(name string, build func(*Params) (BasketsSpec, error)) (Registration, error)
-func RegisterBaskets(name string, spec BasketsSpec) error
-func RegisterBasketsParams(name string, build func(*Params) (BasketsSpec, error)) error
+func RegisterBaskets(rg *runner.Registry, name string, spec BasketsSpec) error
+func RegisterBasketsParams(rg *runner.Registry, name string, build func(*Params) (BasketsSpec, error)) error
 ```
 
 - `"johansen"` uses `CointegratingVectors[0]` sign-stabilized so its first non-zero loading `beta[0] > 0`; `"multivariate_ols"` regresses centered leg `0` on centered legs `1..k-1` via `risk.LeastSquares` (with tiny ridge fallback when collinear) giving `[+1, -b_1, ..., -b_{k-1}]`.
@@ -351,8 +351,8 @@ type ResidualStatArbSpec struct {
 }
 func BuildResidualStatArbRegistration(name string, spec ResidualStatArbSpec) (Registration, error)
 func BuildResidualStatArbParamsRegistration(name string, build func(*Params) (ResidualStatArbSpec, error)) (Registration, error)
-func RegisterResidualStatArb(name string, spec ResidualStatArbSpec) error
-func RegisterResidualStatArbParams(name string, build func(*Params) (ResidualStatArbSpec, error)) error
+func RegisterResidualStatArb(rg *runner.Registry, name string, spec ResidualStatArbSpec) error
+func RegisterResidualStatArbParams(rg *runner.Registry, name string, build func(*Params) (ResidualStatArbSpec, error)) error
 ```
 
 - **Signal Generation**: `"pca"` fits standardized `stat.FitPCA` to form eigenportfolio returns and regresses each coin's returns via `risk.LeastSquares`; `"benchmarks"` regresses each coin's returns on benchmark returns. Cumulative residuals `X_i` over `OUWindow` are fit with `stat.FitOU` (`sigma_eq = InnovationStd / sqrt(1 - (1+Slope)^2)`) and cross-sectionally centered to form `s_i = (X_{i,last} - m_eq_centered) / sigma_eq`.
