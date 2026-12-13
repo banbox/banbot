@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package orm;
 
-option go_package = "github.com/banbox/banbot/orm;orm";
+option go_package = "github.com/banbox/banbot/orm/archive;archive";
 
 // KlineBlock represents a block of k-line data
 message KlineBlock {

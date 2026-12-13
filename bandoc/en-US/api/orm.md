@@ -2,9 +2,11 @@
 
 The orm package provides database access and data model definition functionality.
 
+**Package layout**: the root `orm` package holds only the runtime model and pure logic (`DataSeries`, `DataRecord`, `SeriesInfo`, `Instrument`, `Subscription`, `BarFamily`, `FactorLine`, ...); the implementation lives in sub-packages: `orm/storage` (`Storage`, `Queries`, `Backend`), `orm/catalog` (`Catalog`, `SIDAllocator`, instrument sync), `orm/series` (`SeriesStore`/`SeriesRepo`, K-line reads/writes, sranges), `orm/adjust` (factor-line and corporate-action storage), `orm/download` (historical download, backfill and auto-fetch reads, corporate-action sync), `orm/refdata` (membership, reference series, FX), `orm/fin` (fundamentals), `orm/calendarstore` (calendar storage), `orm/roll` (roll rules) and `orm/archive` (import/export). The `(q *Queries)` methods in the signatures below are methods of the `Store` view of the matching sub-package: `series.On(q).Read(...)`, `catalog.On(q).AddInstruments(...)`, `adjust.On(q).GetFactorLine(...)`, `download.On(q).AutoFetchSeries(...)`; `On(q)` is a zero-cost wrapper of `*storage.Queries`.
+
 ## Runtime Storage and Instrument Catalog
 
-Explicit runners inject `orm.Storage` and `orm.Catalog` into a Runtime. Storage is an explicit connection and backend-capability dependency, while Catalog keeps the task's own instrument catalog (the in-memory view of the instrument master), subscriptions, and recovery directory; the entry point that creates shared external resources is responsible for closing them. The process level keeps only the default storage and connection pool (`Setup`, `Conn`, `CurrentStorage`, `DefaultSeriesRepo`/`DefaultSeriesStore`), which carry no task's instrument catalog.
+Explicit runners inject `storage.Storage` and `catalog.Catalog` into a Runtime. Storage is an explicit connection and backend-capability dependency, while Catalog keeps the task's own instrument catalog (the in-memory view of the instrument master), subscriptions, and recovery directory; the entry point that creates shared external resources is responsible for closing them. The process level keeps only the default storage and connection pool (`Setup`, `Conn`, `CurrentStorage`, `DefaultSeriesRepo`/`DefaultSeriesStore`), which carry no task's instrument catalog.
 
 ## Important Structures
 
@@ -184,7 +186,7 @@ Database NULL is read as a present key with a nil value. Full K-line row writes 
 ### SeriesStore and BoundSeriesStore
 
 ```go
-store := orm.NewSeriesStore(orm.NewSeriesRepo(storage))
+store := series.NewSeriesStore(series.NewSeriesRepo(storage))
 rates := store.Bind(info, target)
 if err := rates.WriteBatch(ctx, rows); err != nil { // []*orm.DataRecord
     return err

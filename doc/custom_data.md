@@ -19,8 +19,8 @@
 
 banbot 推荐两种接入方式：
 
-- 数据天然和 K 线一一对齐：使用 `orm.KLineSeriesStore` 写入品种所在行情表族 `bar_<family>_<timeframe>` 表的扩展列。
-- 数据有自己的发布频率或字段结构：使用 `orm.SeriesStore` 创建独立时序表，并注册为 `data.DataSource`。
+- 数据天然和 K 线一一对齐：使用 `series.KLineSeriesStore` 写入品种所在行情表族 `bar_<family>_<timeframe>` 表的扩展列。
+- 数据有自己的发布频率或字段结构：使用 `series.SeriesStore` 创建独立时序表，并注册为 `data.DataSource`。
 
 ### 2.1 写入已有 kline 表扩展列
 
@@ -30,7 +30,7 @@ banbot 推荐两种接入方式：
 - 不希望新增一张表，只想把字段挂在 `bar_crypto_1h` / `bar_stock_1d` 等行情表上。
 - 数据用于研究、图表或策略计算，并希望和对应 K 线在同一个 `DataSeries` 事件中消费。
 
-外部示例见 `../banstrats/openinterest/store.go`：`Info` 使用 `orm.NewKLineSeriesInfo(...)`，写入和读取通过 `orm.NewKLineSeriesStore(Info).Write/Read(...)` 完成。
+外部示例见 `../banstrats/openinterest/store.go`：`Info` 使用 `series.NewKLineSeriesInfo(...)`，写入和读取通过 `orm.NewKLineSeriesStore(Info).Write/Read(...)` 完成。
 
 `KLineSeriesStore` 会做这些事：
 
@@ -60,7 +60,7 @@ banbot 推荐两种接入方式：
 
 #### 2.2.1 手动写入和读取
 
-不需要接入策略运行时、只想自己存取时，直接使用 `orm.DefaultSeriesStore().Write/Read(...)`。如果写入的是抽象标的，而不是交易所真实交易对，先用品种目录的 `(*orm.Catalog).Register(...)` 登记或复用 sid（见 3.3）。
+不需要接入策略运行时、只想自己存取时，直接使用 `orm.DefaultSeriesStore().Write/Read(...)`。如果写入的是抽象标的，而不是交易所真实交易对，先用品种目录的 `(*catalog.Catalog).Register(...)` 登记或复用 sid（见 3.3）。
 
 #### 2.2.2 策略中订阅
 
@@ -118,7 +118,7 @@ type SeriesRepo interface {
 }
 ```
 
-业务代码优先使用更高层的 `orm.SeriesStore`：
+业务代码优先使用更高层的 `series.SeriesStore`：
 
 ```go
 store := orm.DefaultSeriesStore()
@@ -167,10 +167,10 @@ _ = store.Delete(ctx, info, target, startMS, endMS)
 
 资产类别与合约形态是字段 `Asset`（banexg `Asset*`）、`Kind`（`orm.KindSpot/KindPerp/KindFuture/KindOption`）与 `Inverse`，币种是字段 `Base/Quote/Settle`，都不参与身份，也不从符号字符串解析。各场所/数据商自己的代码写法记录在别名 `orm.SymbolAlias`（`Source` + `RawID`）里，同样不是身份维度。source 则由数据源 catalog 中的名称区分。
 
-品种目录是各 Runtime 自己的 `*orm.Catalog`（没有进程级目录）：
+品种目录是各 Runtime 自己的 `*catalog.Catalog`（没有进程级目录）：
 
 - Runtime 内：`runtime.Runtime.Symbols`；自定义数据源实现 `data.RuntimeDepsBinder` 后从 `deps.Symbols` 取得；策略运行时的同一实例也在 `strat.State.Symbols`
-- 只用默认连接池的独立工具（已 `orm.Setup()`）：`orm.NewCatalog()`
+- 只用默认连接池的独立工具（已 `orm.Setup()`）：`catalog.NewCatalog()`
 
 自定义/抽象标的通过 `Catalog.Register` 显式登记，返回带 sid 的品种：
 
@@ -518,7 +518,7 @@ QuestDB 自定义时序删除不是“永远逻辑删除”，也不是每次删
 
 `biz.Trader.FeedDataSeries(...)` 当前逻辑：
 
-1. 按所属 Runtime 的品种目录（`orm.Catalog`）解析并验证标的
+1. 按所属 Runtime 的品种目录（`catalog.Catalog`）解析并验证标的
 2. 非 kline source，或不具备 OHLCV 的事件走 `feedDataOnlySeries(...)`
 3. 只有 source=kline 且具备 OHLCV 的事件走 `feedClosedSeries(...)`
 

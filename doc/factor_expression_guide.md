@@ -450,7 +450,7 @@ combine: {method: fixed, weights: {value: 1, momentum: 1}}
 
 限制：这些引用只能在决策周期上使用，不能放进 `mtf.asof`；绑定别名不能叫 `fin` 或基本面表名；公式至少要引用一个数据流字段（例如 `kline.close`），否则没有可驱动决策网格的输入。
 
-提供输入（Go 装配）：`runner.Config.FinLoader = runner.NewOrmFin(q)` 或直接给 `Config.Fin`；`runner.Config.Membership` 给 `orm.LoadMembershipIndex` 的结果。实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件入口目前不注入这两项。
+提供输入（Go 装配）：`runner.Config.FinLoader = runner.NewOrmFin(q)` 或直接给 `Config.Fin`；`runner.Config.Membership` 给 `refdata.LoadMembershipIndex` 的结果。实盘在新报告入库后调用 `Live.RefreshFundamentals`。配置文件入口目前不注入这两项。
 
 ## 9. 检查数值、有效性和因子效果
 

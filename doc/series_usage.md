@@ -106,7 +106,7 @@ _ = strategy
 
 `fetchHistory` 接收订阅和 `[startMS,endMS)`，返回 `[]*orm.DataRecord`。框架负责查询缺口、写入、覆盖范围更新及回测回放。实时函数通过 `sink.Emit(sub, rows)` 发送数据；可保留批量形式，避免每条消息重复建立上下文。
 
-手动存取不要求注册数据源；接入策略的自动补齐和回放需要注册。显式运行时使用其 `DataSourceCatalog` 和 `orm.NewSeriesStore(orm.NewSeriesRepo(storage))`；传统单运行时入口可使用 `RegisterFuncDataSource` 和 `DefaultSeriesStore()`。不要在运行中的多个会话之间共享可变源实例。
+手动存取不要求注册数据源；接入策略的自动补齐和回放需要注册。显式运行时使用其 `DataSourceCatalog` 和 `series.NewSeriesStore(series.NewSeriesRepo(storage))`；传统单运行时入口可使用 `RegisterFuncDataSource` 和 `DefaultSeriesStore()`。不要在运行中的多个会话之间共享可变源实例。
 
 ## 5. K 线扩展字段
 
@@ -183,8 +183,8 @@ strategy := &strat.TradeStrat{
 
 ```go
 var (
-	income    = strat.FinSub(orm.FinIncome, "", "net_income", "revenue") // 最新已发布报告
-	valuation = strat.FinSub(orm.FinValuation, "", "pe")                 // 日度估值快照
+	income    = strat.FinSub(fin.FinIncome, "", "net_income", "revenue") // 最新已发布报告
+	valuation = strat.FinSub(fin.FinValuation, "", "pe")                 // 日度估值快照
 )
 
 func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
@@ -209,7 +209,7 @@ func GrowthValue(pol *config.RunPolicyConfig) *strat.TradeStrat {
 }
 ```
 
-- `FinSub(statement, period, fields...)`：`period` 为空是默认视图（财报为最新已发布的季报/年报，估值为日度快照），`orm.FinPeriodTTM`、`FinPeriodAnnual`、`FinPeriodQuarter` 选择其它视图。`fields` 可以是标准字段，也可以是数据来源的任意字段；不写则为该报表的标准字段。读其它品种用 `s.RefFinSub(symbol, statement, period, fields...)`。
+- `FinSub(statement, period, fields...)`：`period` 为空是默认视图（财报为最新已发布的季报/年报，估值为日度快照），`fin.FinPeriodTTM`、`FinPeriodAnnual`、`FinPeriodQuarter` 选择其它视图。`fields` 可以是标准字段，也可以是数据来源的任意字段；不写则为该报表的标准字段。读其它品种用 `s.RefFinSub(symbol, statement, period, fields...)`。
 - `FinView`：`Float(name)` 当前报告，`Prev`/`YoY` 上一期与去年同期，`Growth`/`YoYGrowth` 环比与同比变化率，`Lag(k, name)` 往前第 k 期，`PeriodEnd()`、`PubMS()`、`Fresh(maxAgeMS)`。无可用值时返回 NaN（与任何数比较都为 false）。热路径先 `idx := fin.Field("net_income")`，再用 `fin.At(idx)`、`fin.YoYGrowthAt(idx)`。
 - 重述：当前报告期的重述自其发布时刻起替换当前值；旧报告期的重述不改变当前报告，只从其发布时刻起改变 `Prev`/`YoY`。
 - `job.Data(sub)` 返回同一份当前报告的 `DataFields`（字段加 `period_end`、`period`、`currency`、`pub_ms`），各字段的 `Series` 是历次当前报告的序列。

@@ -42,7 +42,7 @@
 | `universe_rolling.go` | `RollingUniverseConfig`、`NormalizeRollingUniverseConfig`、`RollingUniverseSelector`：按时点（PIT）滚动成交额排名与最短上市天数筛选，定时重组 `Universe.Investable` |
 | `side_inputs.go` | 旁路时点输入：`SideInputs{Fin, Membership}`、`Session.SetSideInputs`、`Plan.BatchWith`；`Validity` 新状态 `Stale`（值存在但超过节点允许的陈旧度）；编译期 `compileSideMeta`（旁路叶子只在决策网格采样，禁止出现在 `AsOfNode` 子周期作用域内）；Session 每网格 `sessionSide.begin` 推进游标，`fork`/`commit` 随候选会话复制与提交 |
 | `fin_input.go` | 基本面叶子 `Fin(statement, period, field, tf, maxAgeMS)` / `FinSourceField`（算子 `fin-field`，`Field` 为 `name[@prev\|yoy\|growth\|yoy_growth]`，元字段 `period_end`/`pub_ms`/`age_ms`）；`Plan.FinInputs()` 汇总每个报表视图需要的字段；`FinSet`（不可变时间线集合）、`FinStore`（`Reload` 后原子替换）、`FinLoader`/`LoadFinSet`；逐标的游标状态 `finAssetState` 与取值 `finValue` |
-| `membership_input.go` | 成分输入 `MembershipSource`（`*orm.MembershipIndex` 满足）；布尔叶子 `Member`/`IndexMember`/`FlagMember`；按分类体系的行业组算子 `SectorDemeanBy`/`SectorZScoreBy`/`SectorRankBy`/`SectorPctRankBy`；`MembershipFilter` 与 `MembershipUniverse` |
+| `membership_input.go` | 成分输入 `MembershipSource`（`*refdata.MembershipIndex` 满足）；布尔叶子 `Member`/`IndexMember`/`FlagMember`；按分类体系的行业组算子 `SectorDemeanBy`/`SectorZScoreBy`/`SectorRankBy`/`SectorPctRankBy`；`MembershipFilter` 与 `MembershipUniverse` |
 | `stale.go` | 混合日历的陈旧标记：`StaleFlag`（as-of 流在当前决策区间内没有新 bar 时为 1）与 `Fresh`（被标记时输出 `Stale`） |
 | `panel.go` / `panel_fin.go` / `panel_cs.go` | 日频物化面板：`PanelGrid`（参考日历的交易日 × 收盘时刻）、`Panel`/`PanelChunk`（按参考日历自然年分块的 dates × sids `float64` 矩阵 + 陈旧位图）、`AlignBars`（跨日历按 bar END 对齐）、`PanelFromFrames`；`PanelStore.FinPanel`（游标扫描构建、内存 LRU + 可选磁盘 gob 缓存、按发布窗口指纹失效）与 `BuildFinPanel`；面板截面算子 `PanelRank`/`PanelPctRank`/`PanelZScore`/`PanelGroup*`、`MembershipGroups`/`MembershipPanel`、`Fresh`/`Where`/`PanelMap2` |
 | `allocation.go` | `PortfolioTarget`、`Allocation`；十进制精确数量运算（`big.Rat`）、默认量子 1e-18 |
@@ -129,7 +129,7 @@
 | `params.go` / `scan.go` / `config.go` | 参数容器（`Params`，`Unused` 校验）、参数扫描、运行配置辅助 |
 | `terminal.go` / `option_expiry.go` | 终止标的与期权到期结算相关处理 |
 | `source_events.go` / `timeline.go` / `incomplete.go` / `rolling_universe.go` | 数据源事件、同账户回放时间线排序、未完整数据处理（`IncompleteStream` 汇总；`pitReduceUniverse` 推导决策网格的时点宇宙）、滚动流动性宇宙重组与退池持仓优雅平仓桥接 |
-| `side_inputs.go` | 旁路输入装配：`Config.Fin`/`Config.FinLoader`/`Config.Membership`；`resolveFinSource`（回放按 chunk 窗口一次性 `LoadFinSet`，实盘建 `FinStore` 并首次加载）；`Live.RefreshFundamentals`；`FinQueries`（`*orm.Queries` 满足）与生产实现 `OrmFin`/`NewOrmFin`（同时实现 `factor.FinLoader` 与 `factor.FinChangeFeed`） |
+| `side_inputs.go` | 旁路输入装配：`Config.Fin`/`Config.FinLoader`/`Config.Membership`；`resolveFinSource`（回放按 chunk 窗口一次性 `LoadFinSet`，实盘建 `FinStore` 并首次加载）；`Live.RefreshFundamentals`；`FinQueries`（`*storage.Queries` 满足）与生产实现 `OrmFin`/`NewOrmFin`（同时实现 `factor.FinLoader` 与 `factor.FinChangeFeed`） |
 | `output.go` / `artifact.go` | 输出适配（`TargetAccepted` 优先，回退 `Executed`；可选扩展 `NavOutput.Nav`，`JSONOutput` 实现为 `nav` 事件 `{Kind, AtMS, NAV, Cash}`；`JSONOutput.NoPanel` 跳过每个决策的 panel 行）、运行产物 `.run-*.json` 原子写入 |
 
 ### factor/stat（生产统计内核）
@@ -220,7 +220,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 **保留历史的裁剪与共享**：`storageInput.latest` 按流保存 `latestStream`。非源事件决策（`SourceEventDecisions=false`）且 `Snapshot.ReplayTime==0` 时，`Next` 在追加记录后按“下界”裁剪：此后所有 `Visible` 查询满足 `now >= 上一批 AtMS`、`grid = now - DecisionDelayMS`，故 `EventTime <= 下界-delay`、`AvailableAt/IngestedAt <= 下界` 的行对所有后续查询都可见，只有其中 (EventTime, Revision) 最大者可能被选中，其余行直接丢弃并记入 `latestStream.pruned`；`retained` 仍按未裁剪口径计数（在本该移除它们的 `Visible` 中扣减），因此 `MaxRetainedRecords`/`MaxRawRecords` 与 `checkBound` 判定不变。扫描由 `trigger`（保留行数的 2 倍 + 4）摊销。`Visible` 的调用必须满足该查询形状（`runner.Run` 满足）。`Run` 在没有 `ObserveBatch` 回调时调用 `ShareBatchRecords`：批次记录只读，保留历史直接引用同一 Values map（不再 `maps.Clone`；`Visible` 仍返回克隆）。输入摘要由 `inputDigester` 折入：没有 `ObserveBatch` 时在独立 goroutine 中按批次顺序计算（`Run` 返回前 `Finish` 等待），摘要字节与同步计算相同。
 
-**聚合决策周期**（BtFeatureLevel 14）：因子/统计套利的 K 线决策周期（`run_timeframes`、`factor.Field(...)` 的周期）可以是已存周期（1m/5m/15m/1h/1d）或被其整除的任意周期（30m、2h、4h、8h、12h、3d、1w 等）。分页输入对聚合周期仍调用同一个 `QueryPage`→`Queries.Read`，由 `orm` 读取层在读取时从最近的子周期合成（`readStored`：聚合周期自动把投影补全为 open/high/low/close/volume 再重采样，结束后只保留所请求的列；批量路径 `querySeriesBatchFieldsRaw` 同理），与时序引擎的 `QuerySeries` 走同一套 `ResampleDataSeries`，两条路径对同一品种同一周期读到的 bar 序列逐根相同。语义：桶按 UTC 对齐（3d/1w 沿用 `GetTfAlignOrigin` 的 1970-01-02/01-05 锚点），`TimeMS` 为桶起点、`EndMS=TimeMS+周期` 为事件时间，桶收盘前不可见（无前视），在其后的 1m 价格 bar 成交；末尾不完整的桶丢弃；分页起点向上对齐到桶边界，下一页从 `lastTime+1` 续读，不会读到半个桶；warmup 仍是 `锚点 - WarmupNum×周期`，读取起点向上对齐后恰有 WarmupNum 个桶先于首个范围内的桶；`every_bars`、窗口与 `Lag` 都以聚合后的 bar 计数。不被已存周期整除的周期由 `entry/factor_storage.go:validateFactorKlineTimeframes`（经 `orm.ValidateKlineTimeframe`）在打开数据库前报错并列出已存周期；预检同样覆盖 `prices.timeframe`。
+**聚合决策周期**（BtFeatureLevel 14）：因子/统计套利的 K 线决策周期（`run_timeframes`、`factor.Field(...)` 的周期）可以是已存周期（1m/5m/15m/1h/1d）或被其整除的任意周期（30m、2h、4h、8h、12h、3d、1w 等）。分页输入对聚合周期仍调用同一个 `QueryPage`→`Queries.Read`，由 `orm` 读取层在读取时从最近的子周期合成（`readStored`：聚合周期自动把投影补全为 open/high/low/close/volume 再重采样，结束后只保留所请求的列；批量路径 `querySeriesBatchFieldsRaw` 同理），与时序引擎的 `QuerySeries` 走同一套 `ResampleDataSeries`，两条路径对同一品种同一周期读到的 bar 序列逐根相同。语义：桶按 UTC 对齐（3d/1w 沿用 `GetTfAlignOrigin` 的 1970-01-02/01-05 锚点），`TimeMS` 为桶起点、`EndMS=TimeMS+周期` 为事件时间，桶收盘前不可见（无前视），在其后的 1m 价格 bar 成交；末尾不完整的桶丢弃；分页起点向上对齐到桶边界，下一页从 `lastTime+1` 续读，不会读到半个桶；warmup 仍是 `锚点 - WarmupNum×周期`，读取起点向上对齐后恰有 WarmupNum 个桶先于首个范围内的桶；`every_bars`、窗口与 `Lag` 都以聚合后的 bar 计数。不被已存周期整除的周期由 `entry/factor_storage.go:validateFactorKlineTimeframes`（经 `series.ValidateKlineTimeframe`）在打开数据库前报错并列出已存周期；预检同样覆盖 `prices.timeframe`。
 
 ### 5. 组合策略（lifecycle-v1）提案
 
@@ -322,7 +322,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ### 12. 基本面、成分与日频面板
 
-**基本面是旁路输入，不是快照流。** 快照流的语义是“每个标的在 `EventTime <= GridTime` 的最新一行，缺失即屏障不完整”。基本面不满足它：当前报告是已发布版本中报告期最新的一期（不是 `EventTime` 最新的一行），派生视图需要上一期与去年同期，没有报告的标的应得到无效值而不是让整轮决策失败。因此 `fin-field` 节点不进入 `Plan.Inputs()` 与快照需求，由 `SideInputs.Fin` 提供 `orm.FinTimeline`，每个标的每个报表视图持有一个 `orm.FinCursor`。
+**基本面是旁路输入，不是快照流。** 快照流的语义是“每个标的在 `EventTime <= GridTime` 的最新一行，缺失即屏障不完整”。基本面不满足它：当前报告是已发布版本中报告期最新的一期（不是 `EventTime` 最新的一行），派生视图需要上一期与去年同期，没有报告的标的应得到无效值而不是让整轮决策失败。因此 `fin-field` 节点不进入 `Plan.Inputs()` 与快照需求，由 `SideInputs.Fin` 提供 `fin.FinTimeline`，每个标的每个报表视图持有一个 `fin.FinCursor`。
 
 时点规则只有一条：网格时刻 `GridTime`（bar 的 END）只能看到 `pub_ms <= GridTime` 的行，恰好在网格时刻发布的报告当根可见，两根 bar 之间发布的报告下一根可见，修订从其自身发布时间起可见。各运行形态走同一段代码：
 
@@ -335,7 +335,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 取值有效性：首份报告发布前、视图不含该字段、所需基期不存在为 `Missing`；单元格未披露为 `Null`；增长率基期为 0 为 `NonFinite`；当前报告发布时间距网格超过 `MaxAge` 为 `Stale`。节点身份包含报表与视图（`Source`）、字段与派生视图（`Field`）、陈旧上限（`MaxAge`）。基本面没有入库时间维度，`ReplayTime` 不限制它。
 
-**成分** 由 `SideInputs.Membership` 提供，三个用途：布尔叶子（`Member` 等，`[start, end)` 区间包含网格时刻为 1）；行业组算子的分组键（`GroupField` 为分类体系名，逐网格取 `GroupCode(orm.SectorPrefix(体系), sid, GridTime)`，无分类的标的输出 `Missing`；`GroupField` 为空时沿用内置赛道字典）；宇宙筛选（`RollingUniverseConfig.Group`/`ExcludeGroups`：`mode: members` 每个网格取该组的存活成分，`rolling_liquid_top` 下排名只在合格成分内进行且两次重组之间离开成分的标的立即移出）。
+**成分** 由 `SideInputs.Membership` 提供，三个用途：布尔叶子（`Member` 等，`[start, end)` 区间包含网格时刻为 1）；行业组算子的分组键（`GroupField` 为分类体系名，逐网格取 `GroupCode(refdata.SectorPrefix(体系), sid, GridTime)`，无分类的标的输出 `Missing`；`GroupField` 为空时沿用内置赛道字典）；宇宙筛选（`RollingUniverseConfig.Group`/`ExcludeGroups`：`mode: members` 每个网格取该组的存活成分，`rolling_liquid_top` 下排名只在合格成分内进行且两次重组之间离开成分的标的立即移出）。
 
 **混合日历。** 决策网格跟随一个参考日历。其他日历的标的按 bar END 对齐：取 `END <= GridTime` 的最新 bar，同日较晚收盘的市场只贡献上一交易日的收盘。自上一网格以来没有新 bar 的标的沿用旧值并被标记为陈旧。陈旧值默认参与 rank/zscore/组内中性化（它是该时刻的最新已知信息），`Fresh`（DAG）或 `CSOptions.DropStale`/`Panel.Fresh`（面板）把它排除；硬上限（as-of 流的 `MaxAge`、`AlignOptions.MaxStaleMS`）使其无效。DAG 中该规则由 `AsOfField` + `StaleFlag` 表达，面板中由 `AlignBars` 实现（`StaleByInterval` 默认，`StaleBySameDate` 要求 bar 属于网格当日）。
 
@@ -357,7 +357,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - `run_policy[].factor.research` 键：`labels`、`label_wait_ms`、`panel`（字符串 `all`/`none`，其他类型或取值报错，见第 10 节）。
 - 运行配置：`runner/runner.go` 的 `Config`（含 `Chunks`、`HistoricalInput`、`ComputationGroup`、`Execution`、`Manifest`、`DecisionInterval`、`LatencyMS`、`ExpiryMS`、`MaxRecords`、`Snapshot.VisibilityPolicy` 等）。`Execution` 中含 `StorePath`、`SenderLeaseDir`、`HistoryPath`、`MarginRate` 等。
 - 研究默认值：动量因子窗口 24、1h、winsor 0.01（`research/combine.go`）；优化迭代默认 500、上限 10000（`risk.go`）；滚动窗口上限 100000（`model.go`）；Kalman 拟合 4000 次评估（`kalman_fit.go`）。
-- 旁路输入：`runner.Config.Fin`/`FinLoader`/`Membership` 为运行时对象（`json:"-"`），由装配方注入；生产实现为 `runner.NewOrmFin(*orm.Queries)` / `runner.NewStorageFin(*orm.Storage)`（每次读取各取一个池化连接，可与运行同寿）与 `runner.LoadStorageMembership`（经 `orm.LoadMembershipIndex` 载入完整成分历史）。存储回放入口 `entry/factor_storage.go:assembleFactorStorageInputs` 在配置未给 `Fin`/`FinLoader`/`Membership` 时用后两者注入，所以经 YAML 启动的存储回放可直接读取基本面与成分。宇宙配置键 `group`、`exclude_groups` 与 `mode: members` 见 `universe_rolling.go`。
+- 旁路输入：`runner.Config.Fin`/`FinLoader`/`Membership` 为运行时对象（`json:"-"`），由装配方注入；生产实现为 `runner.NewOrmFin(*storage.Queries)` / `runner.NewStorageFin(*storage.Storage)`（每次读取各取一个池化连接，可与运行同寿）与 `runner.LoadStorageMembership`（经 `refdata.LoadMembershipIndex` 载入完整成分历史）。存储回放入口 `entry/factor_storage.go:assembleFactorStorageInputs` 在配置未给 `Fin`/`FinLoader`/`Membership` 时用后两者注入，所以经 YAML 启动的存储回放可直接读取基本面与成分。宇宙配置键 `group`、`exclude_groups` 与 `mode: members` 见 `universe_rolling.go`。
 - 版本常量：`"builtin-1/banta-0.4.1"`（`dag.go`）与 `"indicators-1/banta-0.4.1"`（`indicators_registry.go`）须与 banta 版本同步；`MaxIndicatorPeriod = 10000`（`indicators_registry.go`）。
 
 ### 外部依赖

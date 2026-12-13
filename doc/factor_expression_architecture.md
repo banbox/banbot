@@ -96,7 +96,7 @@ Session 和 Batch 共用 `evaluatePointwise`：普通多输入算子按声明顺
 
 基本面与成分不经过快照。[`SideInputs`](../factor/side_inputs.go) 挂在 `Session`（`SetSideInputs`）或传给 `Plan.BatchWith`，回放与实盘由 `runner.Config` 的 `Fin`/`FinLoader`/`Membership` 提供。
 
-基本面不建模为版本流的原因：当前报告是已发布版本中报告期最新的一期而非事件时间最新的一行；上一期、同比视图需要历史；没有报告的标的应得到无效单元格，而不是让完整性屏障失败。`fin-field` 叶子因此不产生快照需求，每个标的每个报表视图持有一个 `orm.FinCursor`，随网格 `Advance(GridTime)`，可见条件为 `pub_ms <= GridTime`，比快照的 `AvailableAt <= DecisionTime` 更严格。Session、Batch、回放和实盘使用同一取值函数；候选会话 `fork` 复制游标，`commit` 后才生效；实盘的 `FinStore.Reload` 原子替换时间线集合。节点 hash 覆盖报表与视图、字段与派生视图、陈旧上限，但不含时间线内容；共享计算的键另含 `SideInputs.Identity()`。
+基本面不建模为版本流的原因：当前报告是已发布版本中报告期最新的一期而非事件时间最新的一行；上一期、同比视图需要历史；没有报告的标的应得到无效单元格，而不是让完整性屏障失败。`fin-field` 叶子因此不产生快照需求，每个标的每个报表视图持有一个 `fin.FinCursor`，随网格 `Advance(GridTime)`，可见条件为 `pub_ms <= GridTime`，比快照的 `AvailableAt <= DecisionTime` 更严格。Session、Batch、回放和实盘使用同一取值函数；候选会话 `fork` 复制游标，`commit` 后才生效；实盘的 `FinStore.Reload` 原子替换时间线集合。节点 hash 覆盖报表与视图、字段与派生视图、陈旧上限，但不含时间线内容；共享计算的键另含 `SideInputs.Identity()`。
 
 成分叶子与按分类体系的行业组算子在网格时刻查询 `MembershipSource`。旁路叶子都在决策网格上采样，编译期拒绝它们出现在子周期作用域内。
 
