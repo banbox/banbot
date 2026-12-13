@@ -1,6 +1,7 @@
 package account
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -36,6 +37,7 @@ type AccountLedger struct {
 	base    string
 	book    *ledger.Book
 	Symbols *ormCatalog.Catalog
+	ctx     context.Context // runtime lifetime the lazy catalog/series reads of an instrument registration run under
 	prices  *marketstate.PriceState
 	Insts   map[int32]*LedgerInst
 	ByID    map[string]*LedgerInst
@@ -161,8 +163,8 @@ func newAccountLedger(account, base string) (*AccountLedger, error) {
 
 // bind attaches the runtime the ledger reads: the instrument catalog, the prices its FX provider uses and
 // the logger of its warnings.
-func (l *AccountLedger) Bind(symbols *ormCatalog.Catalog, prices *marketstate.PriceState, fx *ledgerFX, logf func(string, ...any)) {
-	l.Symbols, l.prices, l.logf = symbols, prices, logf
+func (l *AccountLedger) Bind(ctx context.Context, symbols *ormCatalog.Catalog, prices *marketstate.PriceState, fx *ledgerFX, logf func(string, ...any)) {
+	l.ctx, l.Symbols, l.prices, l.logf = ctx, symbols, prices, logf
 	if fx != nil {
 		l.fx = fx
 	}

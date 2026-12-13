@@ -76,6 +76,7 @@ type VenueBalances struct {
 	RuntimeCore     *core.State
 	runtimeDash     *dashboardpkg.Hub
 	runtimeClock    *btime.ClockState
+	runtimeCtx      context.Context
 	runtimePrices   *marketstate.PriceState
 	runtimeConfig   *config.Spec
 	RuntimeAccounts *rtenv.AccountBook
@@ -144,6 +145,7 @@ func (w *VenueBalances) Bind(env WalletEnv) {
 	w.RuntimeCore = env.Core
 	w.runtimeDash = env.Dash
 	w.runtimeClock = env.Clock
+	w.runtimeCtx = env.Context
 	w.runtimePrices = env.Prices
 	w.runtimeConfig = env.Config
 	w.RuntimeAccounts = env.Accounts
@@ -172,7 +174,7 @@ func (w *VenueBalances) Bind(env WalletEnv) {
 		}
 	}
 	if w.ledger != nil {
-		w.ledger.Bind(env.Symbols, w.runtimePrices, w.fx, w.logLedger)
+		w.ledger.Bind(env.Context, env.Symbols, w.runtimePrices, w.fx, w.logLedger)
 		w.ledger.isolatedMode = w.isolatedModeOf
 	}
 }
@@ -240,7 +242,7 @@ func (w *VenueBalances) EnsureLedger() (*AccountLedger, error) {
 	if err != nil {
 		return nil, err
 	}
-	ledger.Bind(w.runtimeSymbols, w.runtimePrices, w.fx, w.logLedger)
+	ledger.Bind(w.runtimeCtx, w.runtimeSymbols, w.runtimePrices, w.fx, w.logLedger)
 	ledger.isolatedMode = w.isolatedModeOf
 	w.ledger = ledger
 	return ledger, nil

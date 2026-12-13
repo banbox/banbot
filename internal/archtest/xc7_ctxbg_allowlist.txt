@@ -1,13 +1,11 @@
 # context.Background()/TODO() outside composition roots (see xc7_test.go). Counts may only shrink.
 # Format: <file> <count>  # reason
 banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
-biz/account/ledger_option_bond.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/hub_account_reader.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/odmgr.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/shared_metrics.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/shared_order_mgr.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
 biz/orders/shared_projection.go 8  # pending cleanup: biz is being restructured, clean up after its split lands
-biz/trader/equity_curve.go 1  # pending cleanup: biz is being restructured, clean up after its split lands
 config/common.go 1  # bounded host probe at config load, no runtime exists yet
 control/killswitch_guard.go 1  # detached best-effort approval notification, must outlive the request
 core/runtime_state.go 3  # core.State is the runtime composition root: the root ctx is born here; exitCtx falls back to TODO only for a State built without NewState (shutdown hooks otherwise inherit the state ctx values via WithoutCancel)
