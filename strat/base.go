@@ -418,7 +418,7 @@ func (s *StratJob) resolveEnterPrice(req *EnterReq, curPrice, dirFlag float64) f
 	} else if req.Stop > 0 {
 		legacyIntrabar := false
 		if s.Strat.runtimeConfig != nil {
-			legacyIntrabar = s.Strat.runtimeConfig.BTLegacyIntrabar
+			legacyIntrabar = s.Strat.runtimeConfig.LegacyIntrabar()
 		}
 		enterPrice = normalizeEntryStop(req, curPrice, isLimit, s.IsBacktest(), legacyIntrabar)
 	}

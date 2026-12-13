@@ -96,7 +96,7 @@ func BindRuntimeDeps(deps *biz.RuntimeDeps) *errs.Error {
 		}
 		deps.Orders.BindExecutionOptions(ormo.ExecutionOptions{
 			StrictBacktest:     deps.StrictBacktest(),
-			LegacyOrderMetrics: deps.StrictHistoricalReplay() && cfg.BTLegacyOrderMetrics,
+			LegacyOrderMetrics: deps.StrictHistoricalReplay() && cfg.LegacyOrderMetrics(),
 		})
 	}
 	for account := range deps.Accounts.Map() {
