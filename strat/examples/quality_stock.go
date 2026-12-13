@@ -1,6 +1,7 @@
 package examples
 
 import (
+	"github.com/banbox/banbot/strat/kit"
 	"math"
 
 	"github.com/banbox/banbot/config"
@@ -64,7 +65,7 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				view := s.Fin(valuation)
 				roe, pe := view.Float("roe"), view.Float("pe_ttm")
 				good := view.OK() && !math.IsNaN(roe) && !math.IsNaN(pe) && roe >= minROE && pe > 0 && pe <= maxPE
-				toClose, hasClose := s.MinutesToClose()
+				toClose, hasClose := kit.MinutesToClose(s)
 				closing := hasClose && toClose <= exitBefore
 
 				if x, ok := s.Exposure(); ok && x.Long.Sellable > 0 && (!good || closing) {
@@ -81,7 +82,7 @@ func QualityStock(pol *config.RunPolicyConfig) *strat.TradeStrat {
 				if !good || closing || st.triedToday || len(s.LongOrders) > 0 {
 					return
 				}
-				if since, ok := s.MinutesSinceOpen(); ok && since < skipOpen {
+				if since, ok := kit.MinutesSinceOpen(s); ok && since < skipOpen {
 					return
 				}
 				st.triedToday = true

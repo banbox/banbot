@@ -94,7 +94,8 @@ type executionStateMu struct {
 	callbackEvent   string
 	callbackOrdinal int
 	peakEquity      float64
-	intraday        atomic.Pointer[intradayJobState]
+	bars            atomic.Pointer[BarHistory]
+	locals          sync.Map
 }
 
 // WithOrderEvent supplies stable provenance for actions queued by a callback.

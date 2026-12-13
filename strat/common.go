@@ -376,7 +376,7 @@ func (e JobEngine) InitBar(curOrders []*ormo.InOutOrder) {
 	if s.recordInspectEffect("InitBar") {
 		return
 	}
-	s.observeIntradayEnvBar()
+	s.observeBars()
 	checkMS := s.NowMS()
 	lastBarMS := s.Env.TimeStop
 	state := s.executionState()

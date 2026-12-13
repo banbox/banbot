@@ -6,11 +6,11 @@ import (
 )
 
 // The run-length span history must hold exactly the spans the plain slice held, trims included.
-func TestIntradaySpanRunsMatchThePlainHistory(t *testing.T) {
+func TestBarHistoryRunsMatchThePlainHistory(t *testing.T) {
 	for seed := int64(1); seed <= 8; seed++ {
 		rng := rand.New(rand.NewSource(seed))
-		st := &intradayJobState{}
-		var plain []intradayBarSpan
+		st := &BarHistory{}
+		var plain []barSpan
 		barNum, start := 0, int64(1_000_000)
 		width := int64(60_000)
 		for n := 0; n < 20000; n++ {
@@ -25,24 +25,24 @@ func TestIntradaySpanRunsMatchThePlainHistory(t *testing.T) {
 				start -= int64(rng.Intn(3)) * 60_000
 			}
 			barNum++
-			sp := intradayBarSpan{barNum: barNum, startMS: start, stopMS: start + width}
+			sp := barSpan{barNum: barNum, startMS: start, stopMS: start + width}
 			start += width
 			st.addSpanLocked(sp)
 			plain = append(plain, sp)
-			if len(plain) > maxIntradayBarSpanHist {
-				excess := len(plain) - trimIntradayBarSpansTo
+			if len(plain) > maxBarHistory {
+				excess := len(plain) - trimBarHistoryTo
 				copy(plain, plain[excess:])
-				plain = plain[:trimIntradayBarSpansTo]
+				plain = plain[:trimBarHistoryTo]
 			}
 			if n%97 == 0 || n > 19990 {
-				var got []intradayBarSpan
-				for ri := range st.spanRuns {
-					for i := 0; i < st.spanRuns[ri].n; i++ {
-						got = append(got, st.spanRuns[ri].span(i))
+				var got []barSpan
+				for ri := range st.runs {
+					for i := 0; i < st.runs[ri].n; i++ {
+						got = append(got, st.runs[ri].span(i))
 					}
 				}
-				if len(got) != len(plain) || st.spanCount != len(plain) {
-					t.Fatalf("seed %d bar %d: %d spans (count %d), want %d", seed, n, len(got), st.spanCount, len(plain))
+				if len(got) != len(plain) || st.count != len(plain) {
+					t.Fatalf("seed %d bar %d: %d spans (count %d), want %d", seed, n, len(got), st.count, len(plain))
 				}
 				for i := range got {
 					if got[i] != plain[i] {
