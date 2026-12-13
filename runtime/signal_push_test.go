@@ -43,9 +43,9 @@ func (s *signalSink) wait(t *testing.T, n int) []*rpc.SignalOrderMsg {
 func TestSignalPushOnFill(t *testing.T) {
 	f := newNotifyHubFixture(t, func(map[string]interface{}) {})
 	sink := &signalSink{}
-	signalPushMu.Lock()
-	signalPushSink[f.rt] = sink.send
-	signalPushMu.Unlock()
+	f.rt.svc.mu.Lock()
+	f.rt.svc.signalSink = sink.send
+	f.rt.svc.mu.Unlock()
 	f.rt.Config = config.NewSpec(&config.Config{SignalPush: &config.SignalPushConfig{Enable: true, Secret: "sec", MaxDelaySecs: 30}})
 	f.rt.Core.SetEnv(core.EnvProd)
 
@@ -70,9 +70,9 @@ func TestSignalPushOnFill(t *testing.T) {
 func TestSignalPushDisabledOrNotLive(t *testing.T) {
 	f := newNotifyHubFixture(t, func(map[string]interface{}) {})
 	sink := &signalSink{}
-	signalPushMu.Lock()
-	signalPushSink[f.rt] = sink.send
-	signalPushMu.Unlock()
+	f.rt.svc.mu.Lock()
+	f.rt.svc.signalSink = sink.send
+	f.rt.svc.mu.Unlock()
 	f.rt.Config = config.NewSpec(&config.Config{SignalPush: &config.SignalPushConfig{Enable: true, Secret: "sec"}})
 	f.rt.Core.SetEnv(core.EnvDryRun) // dry run / backtest never pushes
 	symbol := &orm.Instrument{ID: 1, Symbol: "BTC"}

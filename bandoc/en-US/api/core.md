@@ -46,7 +46,7 @@ Field descriptions:
 Everything in `core.State` that relates to an instrument is keyed by sid (`orm.Instrument.ID`, `int32`); one symbol in two markets is two sids.
 
 ### MarketRef
-The identity of one configured market of a task, plain data (for logs, reports and web payloads); the live market context (venue sessions, accounts) is `exg.MarketCtx`.
+The identity of one configured market of a task, plain data (for logs, reports and web payloads); the live market context (venue sessions, accounts) is `market.MarketCtx`.
 
 - `Label string` - Market label (the key under `markets` in the configuration)
 - `Profile string` - Rule profile

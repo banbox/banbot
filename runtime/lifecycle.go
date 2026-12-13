@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+
+	"github.com/banbox/banbot/rpc"
 )
 
 type closePhase uint8
@@ -258,4 +260,18 @@ func (l *lifecycle) finish() bool {
 	l.phase = closeClosed
 	close(l.done)
 	return true
+}
+
+// runtimeServices are the lazily created background services one Runtime owns. Each
+// field is set on first use and cleared by the Runtime.OnClose hook that stops it, so
+// the lifetime of every entry is the lifetime of the owning Runtime. The *Sink fields
+// are test seams replacing the session/bansite connection.
+type runtimeServices struct {
+	mu           sync.Mutex
+	hooks        *liveHooks
+	perf         *perfTracker
+	notifier     *Notifier
+	notifierSink func(map[string]interface{})
+	signalPusher *rpc.SignalPusher
+	signalSink   func(*rpc.SignalOrderMsg) error
 }

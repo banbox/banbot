@@ -22,14 +22,14 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - core.md: 核心类型包，定义项目运行模式、环境与核心数据结构；任务级可变状态由 Runtime 持有，旧全局接口仅保留兼容用途。
 - data.md: 数据处理包，提供数据提供者、数据喂食器和爬虫等功能，为回测和实盘提供统一的数据源。
 - entry.md: 程序入口包，提供命令行接口的入口方法。
-- exg.md: 交易所接口包，封装了与交易所交互的逻辑。
+- exg.md: exg 包族（market 市场与场所会话、venue 能力访问、calendarsync 日历同步、rulemap 规则适配）。
 - goods.md: 交易对筛选包，提供了多种过滤器用于筛选和管理交易对。
 - live.md: 实盘交易包，提供了实时交易相关的功能，包括定时任务、交易器和Web API。
 - opt.md: 回测与优化包，提供了策略回测和超参数优化的功能。
 - orm.md: 数据库交互包，提供了数据库访问和数据模型定义的功能。
 - rpc.md: 远程过程调用包，用于消息通知和异常上报。
 - strat.md: 交易策略包，定义了策略的核心结构和管理逻辑。
-- utils.md: 原 utils 拆出的专职工具包总览（fsx/stats/textx/colls/sysx/cliui/banio 等），保留函数分组说明。
+- utils.md: 原 utils 拆出的专职工具包（fsx/stats/textx/colls/sysx/cliui/banio/sched/notify/calendar）的主要导出 API。
 - web.md: Web服务包，提供了启动Web UI和监控面板的功能。
 
 ### `zh-CN/guide/` (使用指南)

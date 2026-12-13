@@ -41,8 +41,6 @@ core: killSubs  # mutated
 data/sector: byBase  # map
 data/sector: cryptoCodeByName  # map
 
-data/source: refSeriesSynced  # sync.Map,mutated
-
 derive: functions  # map
 derive: opcodeByName  # map
 derive: precedence  # map
@@ -93,10 +91,6 @@ factor/store: typeHeaders  # sync.Map,mutated
 goods: catalogRefs  # sync.Map,mutated
 goods: scriptFilterHost  # atomic.Pointer,mutated
 
-notify/mail: emailQueue  # mutated
-notify/mail: emailQueueOnce  # sync.Once,mutated
-notify/mail: mailSender  # mutated
-
 orm/archive: archiveMarketKinds  # map
 
 orm/catalog: defaultRuleProfileAssets  # map
@@ -133,16 +127,6 @@ packaging/mcp: skillDescriptions  # map
 research: runningBinary  # sync.OnceValues
 
 runtime: activeProcesses  # mutated
-runtime: liveHooksMap  # map,mutated
-runtime: liveHooksMu  # sync.Mutex,mutated
-runtime: notifierSink  # map,mutated
-runtime: notifiers  # map,mutated
-runtime: notifiersMu  # sync.Mutex,mutated
-runtime: perfTrackers  # map,mutated
-runtime: perfTrackersMu  # sync.Mutex,mutated
-runtime: signalPush  # map,mutated
-runtime: signalPushMu  # sync.Mutex,mutated
-runtime: signalPushSink  # map,mutated
 
 script/stratjs: odChgNames  # map
 script/stratjs: scriptTA  # mutated
@@ -172,14 +156,6 @@ web/base: baseInds  # map
 web/base: val  # mutated
 
 web/inspect: findingPaths  # map
-
-web/live/access: dummyHashMu  # sync.Mutex,mutated
-web/live/access: dummyHashes  # map,mutated
-web/live/access: guardMu  # sync.Mutex,mutated
-web/live/access: loginGuards  # map,mutated
-web/live/access: powMu  # sync.Mutex,mutated
-web/live/access: powStates  # map,mutated
-web/live/access: stratGuards  # map,mutated
 
 web/live/safeguard: killStop  # mutated
 web/live/safeguard: killStopMu  # sync.Mutex,mutated

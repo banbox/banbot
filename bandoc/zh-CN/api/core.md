@@ -46,7 +46,7 @@ core 包提供了系统核心的数据结构、常量和错误定义。
 `core.State` 中与品种相关的状态全部以 sid（`orm.Instrument.ID`，`int32`）为键；同一代码在两个市场是两个 sid。
 
 ### MarketRef
-任务中一个已配置市场的身份，纯数据（日志、报告、Web 载荷使用）；实时市场上下文（场所会话、账户）是 `exg.MarketCtx`。
+任务中一个已配置市场的身份，纯数据（日志、报告、Web 载荷使用）；实时市场上下文（场所会话、账户）是 `market.MarketCtx`。
 
 - `Label string` - 市场标签（`markets` 配置的键）
 - `Profile string` - 规则档案

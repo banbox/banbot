@@ -212,34 +212,24 @@ func (g *loginGuard) Success(ip, user string) {
 	}
 }
 
-var (
-	guardMu     sync.Mutex
-	loginGuards = map[*Access]*loginGuard{}
-	stratGuards = map[*Access]*loginGuard{}
-)
-
 // loginGuard returns the login limiter bound to the handler set.
 func (h *Access) LoginLimiter() *loginGuard {
-	guardMu.Lock()
-	defer guardMu.Unlock()
-	g := loginGuards[h]
-	if g == nil {
-		g = NewLoginGuard()
-		loginGuards[h] = g
+	h.guardMu.Lock()
+	defer h.guardMu.Unlock()
+	if h.loginGuard == nil {
+		h.loginGuard = NewLoginGuard()
 	}
-	return g
+	return h.loginGuard
 }
 
 // stratLimiter is separate so strat_call token guessing does not consume login quotas.
 func (h *Access) stratLimiter() *loginGuard {
-	guardMu.Lock()
-	defer guardMu.Unlock()
-	g := stratGuards[h]
-	if g == nil {
-		g = NewLoginGuard()
-		stratGuards[h] = g
+	h.guardMu.Lock()
+	defer h.guardMu.Unlock()
+	if h.stratGuard == nil {
+		h.stratGuard = NewLoginGuard()
 	}
-	return g
+	return h.stratGuard
 }
 
 func (h *Access) guardConfig() config.LoginGuardConfig {

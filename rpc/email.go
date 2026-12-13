@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"fmt"
-	"github.com/banbox/banbot/notify/mail"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banexg/utils"
 	"go.uber.org/zap"
@@ -21,9 +20,7 @@ import (
 //   min_intv_secs = 5
 //
 // 通过 SendMsg -> Queue -> doSendMsgs 的链路实现异步批量发送与失败重试
-// 实际发信调用 utils.SendEmailTo 或 utils.SendEmail。
-//
-// 注意：使用前需先在业务启动流程中调用 utils.SetMailSender(...) 完成 SMTP 客户端配置。
+// 实际发信由 Deps.Mailer 完成（Session 按配置 `mail` 创建 SMTP 发送器）。
 
 type Email struct {
 	*WebHook
@@ -39,11 +36,11 @@ func init() {
 	RegisterChannel("email", factory)
 }
 
-// NewEmail 构造函数，基于通用 WebHook 创建 Email 发送实例；mailer 为空时使用进程级邮件发送器
+// NewEmail 构造函数，基于通用 WebHook 创建 Email 发送实例；mailer 为空时发送返回“未配置 SMTP”错误
 func NewEmail(name string, item map[string]interface{}, mailer Mailer) *Email {
 	hook := NewWebHook(name, item)
 	if mailer == nil {
-		mailer = func(subject, body, recipient string) error { return mail.SendEmailTo(subject, body, recipient) }
+		mailer = func(string, string, string) error { return fmt.Errorf("runtime SMTP is not configured") }
 	}
 	res := &Email{
 		WebHook: hook,
