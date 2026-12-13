@@ -72,6 +72,7 @@ func (p *plan) applyMove(m move, cur string) error {
 	if err := p.git("mv", cur, m.New); err != nil {
 		return err
 	}
+	p.pruneEmptyParents(cur)
 	return p.renamePackage(m)
 }
 
@@ -126,4 +127,13 @@ func (p *plan) renamePackage(m move) error {
 		}
 	}
 	return nil
+}
+
+// pruneEmptyParents removes the now-empty ancestors a move left behind (quant/ after quant/risk moved).
+func (p *plan) pruneEmptyParents(rel string) {
+	for dir := filepath.Dir(rel); dir != "." && dir != "/"; dir = filepath.Dir(dir) {
+		if os.Remove(filepath.Join(p.Root, dir)) != nil {
+			return
+		}
+	}
 }
