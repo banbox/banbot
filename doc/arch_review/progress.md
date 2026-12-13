@@ -208,8 +208,10 @@
 | W8-EXG | exg 拆 venue（能力获取）/market（Markets/MarketCtx）/calendarsync/rulemap（banbot 侧，不改 banexg）；`VenueExchange` 兼容层瘦身 | DATA-11(banbot 侧) | 已合并 | refactor/w8-exg；根 `exg/` 无 Go 文件，调用方全仓迁移；`exgMayImport` 守卫（venue ← market，calendarsync/rulemap 为叶子）；本地 `PriceSymbolCapability`/`leverageBracketInitializer` 改用 banexg 原有接口；回测基线持平（A/B 约 −3%）。`VenueExchange` 的 ~30 个转发/NotSupported 方法由 `banexg.BanExchange` 全接口强制，banbot 签名仍以其传递，无法在 banbot 侧删除。banexg 侧应原生提供（需用户批准）：弃用 `BanExchange` 全接口改以 `Venue`+能力接口；`AccountDownloadCapability`、`ArchiveURLCapability`、`MarketHistoryProvider`；`Venue` 暴露市场/币种目录（替代 `GetMarketStore`/`AllMarkets`/`CurrencyByCode` 经 `GetExg()`）；`LastPriceFetcher` 的 tickers 回退；`RuleSource`（场所直给 `rule.Spec` 事实）与 `CalendarSource` 的 `calendar_id` 规则 |
 | W8-XC7 | 横切一致性（避开 orm/strat/factor/biz/exg）：`fmt.Errorf` 一律 `%w`、`context.Background()` 只在组合根、业务时间走 Clock、日志统一门面；加 lint 规则 | XC-7, ORM-12(非 orm 部分) | 已合并 | refactor/w8-xc7 23ffc298；范围内 `%w` 包装、调用方 ctx 透传（`rtenv.Env.Context()` 为唯一兜底）、time.Now 逐处分类（无回测业务时间）、日志单一门面 banexg/log 且字段名统一；`xc7_test.go` 4 条 AST 规则，排除树（orm/strat/factor/biz/exg/execution/account）列入待清理白名单 |
 | W8-STORE | execution/store：实盘读写分离（WAL 快照读连接池）、同 tick 多笔 fill 组提交、payload 紧凑编码（热点列保留） | EXE-11 | 进行中 | |
+| W9-SDKFACET | StratJob 作者面按 facet 重组（如 `job.Orders()`/`job.Data()`/`job.Facts()`/`job.Events()`），作者可见方法降到约 25–30，迁移文档与示例同步 | FND-10(续) | 进行中 | |
+| W9-XC7B | 清理 strat/factor/exg 树内 xc7 待清理白名单（%w、调用方 ctx、业务时间走 Clock） | XC-7(续) | 进行中 | |
 | W8-LONGFN | 圈复杂度最高的函数拆分为 校验→纯计划→提交（不在活跃 agent 的树内：entry/opt/runtime/web/live/data/execution(hub,venue)/rpc），复杂度门禁 | ENT-3(续), XC-6, ORM-10(非 orm) | 进行中 | |
-| W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 进行中 | |
+| W7-STRATENGINE | `State`/注册表/轮换/批量池物理迁入 `strat/engine`，StratJob 收敛到约 25 方法 | FND-2(续) | 已合并 | refactor/w7-stratengine 4d9a5334；`State`/注册表/派发表/轮换/批量池/系列端口迁 `strat/engine`（strat 不得 import engine），`strat.Host` 接口；StratJob 导出方法 54→45（未到 25–30，见 W9-SDKFACET） |
 
 
 ## 运维记录
