@@ -15,7 +15,7 @@ func (p *plan) docScope(rel string) bool {
 	if rel == projectReadme {
 		return true
 	}
-	if !p.Docs || strings.HasPrefix(rel, "bandoc/") || strings.HasPrefix(rel, "doc/arch_review/") {
+	if !p.Docs || strings.HasPrefix(rel, "bandoc/") || rel == "doc/arch_review/progress.md" {
 		return false
 	}
 	return true
