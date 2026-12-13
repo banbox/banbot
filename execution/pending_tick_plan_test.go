@@ -31,15 +31,15 @@ func TestReductionHoldsAndMarking(t *testing.T) {
 	defs := []PendingDefinition{tickDefinition("a", "l1", "BTC"), tickDefinition("a", "l2", "BTC")}
 	defs[0].Order.ReductionHolds = 2
 	// an admission keeps the marks, an autonomous tick consumes them
-	if h := reductionHolds(defs, false); h[lotRef{"a", "l1"}] != 2 || defs[0].Order.ReductionHolds != 2 {
+	if h := reductionHolds(defs, false); h[lotRef{Strategy: "a", Lot: "l1"}] != 2 || defs[0].Order.ReductionHolds != 2 {
 		t.Fatal(h, defs[0].Order)
 	}
-	if h := reductionHolds(defs, true); h[lotRef{"a", "l1"}] != 2 || defs[0].Order.ReductionHolds != 0 {
+	if h := reductionHolds(defs, true); h[lotRef{Strategy: "a", Lot: "l1"}] != 2 || defs[0].Order.ReductionHolds != 0 {
 		t.Fatal(h, defs[0].Order)
 	}
-	holds := map[lotRef]int{{"a", "l1"}: 2}
+	holds := map[lotRef]int{{Strategy: "a", Lot: "l1"}: 2}
 	defs[1].Order.ReductionHolds = 5
-	marked := markHeldReductions(defs, holds, sequenceOutcome{HeldReductions: []lotRef{{"a", "l1"}}, Executed: []lotRef{{"a", "l2"}}})
+	marked := markHeldReductions(defs, holds, sequenceOutcome{HeldReductions: []lotRef{{Strategy: "a", Lot: "l1"}}, Executed: []lotRef{{Strategy: "a", Lot: "l2"}}})
 	if !marked || defs[0].Order.ReductionHolds != 3 || defs[1].Order.ReductionHolds != 0 {
 		t.Fatal("a held reduction counts one more hold; an executed one is cleared", defs[0].Order, defs[1].Order)
 	}

@@ -154,7 +154,7 @@ func TestTrailingCheckpointBothSides(t *testing.T) {
 
 func TestExitSelectionOwnershipAndModes(t *testing.T) {
 	i := testIntent(Buy)
-	lot := LotSelection{i.Account, i.Strategy, i.Lot, i.Instrument, 4, 6}
+	lot := LotSelection{Account: i.Account, Strategy: i.Strategy, Lot: i.Lot, Instrument: i.Instrument, FilledSteps: 4, PendingEntrySteps: 6}
 	s := ExitSelection{Account: i.Account, Strategy: i.Strategy, Lot: i.Lot, Instrument: i.Instrument}
 	for _, tc := range []struct {
 		filled, unfilled bool

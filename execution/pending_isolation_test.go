@@ -157,7 +157,7 @@ func TestSequenceOppositeReductionsRule(t *testing.T) {
 		t.Fatal("entry-only rule delayed a reduction")
 	}
 	out, outcome := sequenceOpposite(snapshot, requests, true, nil)
-	if out[0].Targets[0].SignedSteps != 0 || out[0].Targets[1].SignedSteps != -10 || !reflect.DeepEqual(outcome.HeldReductions, []lotRef{{"a", "lot-2"}}) || !reflect.DeepEqual(outcome.Executed, []lotRef{{"a", "lot-1"}}) {
+	if out[0].Targets[0].SignedSteps != 0 || out[0].Targets[1].SignedSteps != -10 || !reflect.DeepEqual(outcome.HeldReductions, []lotRef{{Strategy: "a", Lot: "lot-2"}}) || !reflect.DeepEqual(outcome.Executed, []lotRef{{Strategy: "a", Lot: "lot-1"}}) {
 		t.Fatal("lowest lot must win without history", out[0].Targets, outcome)
 	}
 	// A reduction that was already held outranks a lower lot ID.
@@ -167,7 +167,7 @@ func TestSequenceOppositeReductionsRule(t *testing.T) {
 		}
 		return 0
 	})
-	if out[0].Targets[0].SignedSteps != 10 || out[0].Targets[1].SignedSteps != 0 || !reflect.DeepEqual(outcome.HeldReductions, []lotRef{{"a", "lot-1"}}) {
+	if out[0].Targets[0].SignedSteps != 10 || out[0].Targets[1].SignedSteps != 0 || !reflect.DeepEqual(outcome.HeldReductions, []lotRef{{Strategy: "a", Lot: "lot-1"}}) {
 		t.Fatal("previously held reduction must win", out[0].Targets, outcome)
 	}
 	if requests[0].Targets[0].SignedSteps != 0 {
