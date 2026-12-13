@@ -82,7 +82,7 @@ type OptInfo struct {
 }
 
 type rollBtOpt struct {
-	args        *config.CmdArgs
+	args        *Options
 	snapshot    *config.Spec
 	runner      *TrialRunner
 	curMs       int64
@@ -158,7 +158,7 @@ func (o *OptInfo) ToPol(source *config.RunPolicyConfig, idx int, name, dirt, tfS
 	return res
 }
 
-func newRollBtOpt(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunner) (*rollBtOpt, *errs.Error) {
+func newRollBtOpt(args *Options, snapshot *config.Spec, runner *TrialRunner) (*rollBtOpt, *errs.Error) {
 	if args == nil || snapshot == nil || snapshot.View() == nil || snapshot.View().TimeRange == nil || runner == nil {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "rolling optimization requires a runtime snapshot and trial runner")
 	}
@@ -180,7 +180,7 @@ func newRollBtOpt(args *config.CmdArgs, snapshot *config.Spec, runner *TrialRunn
 		return nil, errs.New(errs.CodeIOWriteFail, err_)
 	}
 	log.Info("write bt over opt to", zap.String("dir", outDir))
-	args.OutPath = filepath.Join(outDir, "opt.log")
+	args.Out = filepath.Join(outDir, "opt.log")
 	curMs := allStartMs + reviewMSecs
 	initPols := clonePolicies(cfg.TimeSeriesPolicies())
 	return &rollBtOpt{
@@ -213,8 +213,8 @@ func (t *rollBtOpt) setTimeRange(startMS, endMS int64) {
 func (t *rollBtOpt) next(pairPicker string) (string, *errs.Error) {
 	t.setReviewRange()
 	fname := fmt.Sprintf("opt_%v.log", t.dateRange.StartMS/1000)
-	t.args.OutPath = filepath.Join(t.outDir, fname)
-	polStr, err := pickFromExists(t.args.OutPath, t.args.Picker, pairPicker, t.initPols)
+	t.args.Out = filepath.Join(t.outDir, fname)
+	polStr, err := pickFromExists(t.args.Out, t.args.Picker, pairPicker, t.initPols)
 	if err != nil {
 		return "", err
 	}

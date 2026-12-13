@@ -66,10 +66,10 @@ func TestRerunOfAStoredSnapshotIsStrictAndListsEveryKey(t *testing.T) {
 	if werr := os.WriteFile(path, []byte(storedLegacyYAML), 0o600); werr != nil {
 		t.Fatal(werr)
 	}
-	if _, lerr := LoadSpec(&CmdArgs{Configs: ArrString{path}, NoDefault: true}, false); lerr == nil {
+	if _, lerr := LoadSpec(&LoadOptions{Configs: ArrString{path}, NoDefault: true}, false); lerr == nil {
 		t.Fatal("LoadSpec (the run path) accepted it")
 	}
-	spec, warnings, lerr := LoadStored(&CmdArgs{Configs: ArrString{path}, NoDefault: true})
+	spec, warnings, lerr := LoadStored(&LoadOptions{Configs: ArrString{path}, NoDefault: true})
 	if lerr != nil || len(warnings) == 0 || spec == nil {
 		t.Fatalf("LoadStored: %v %v", warnings, lerr)
 	}

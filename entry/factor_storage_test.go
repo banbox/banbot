@@ -29,7 +29,7 @@ func storageEntrySpec(t *testing.T, pit string, pageBytes ...int64) *config.Spec
 	if len(pageBytes) > 0 {
 		body = strings.Replace(body, "max_records: 30}", "max_records: 30, page_bytes: "+strconv.FormatInt(pageBytes[0], 10)+"}", 1)
 	}
-	spec, err := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: t.TempDir(), ConfigData: body}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestStorageConfigPreflightRequiresExplicitApproximationBeforeSession(t *tes
 func TestStoragePreparationRejectsCanceledContextBeforeSession(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, cleanup, err := prepareFactorStorageInputs(ctx, nil, nil, []runner.Config{{}})
+	_, cleanup, err := prepareFactorStorageInputs(ctx, Process{}, nil, []runner.Config{{}})
 	if !errors.Is(err, context.Canceled) || cleanup != nil {
 		t.Fatalf("canceled preparation opened a session: cleanup=%v err=%v", cleanup != nil, err)
 	}

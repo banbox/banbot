@@ -132,22 +132,22 @@ func TestCompositeBacktestAttachesGuestsToHost(t *testing.T) {
 	host := fakeHost{fakeEngine{name: "host", ran: &ran, guests: &guests}}
 	guest := fakeGuest{fakeEngine{name: "guest", ran: &ran}}
 	composite := NewComposite(guest, host)
-	if err := composite.Backtest(context.Background(), &BacktestEnv{Args: &config.CmdArgs{}}); err != nil {
+	if err := composite.Backtest(context.Background(), &BacktestEnv{}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(ran, []string{"host"}) || guests != 1 {
 		t.Fatalf("the host must replay with its guests: ran=%v guests=%d", ran, guests)
 	}
 	// an engine that cannot join a replay refuses the composite
-	err := NewComposite(host, fakeEngine{name: "solo", ran: &ran}).Backtest(context.Background(), &BacktestEnv{Args: &config.CmdArgs{}})
+	err := NewComposite(host, fakeEngine{name: "solo", ran: &ran}).Backtest(context.Background(), &BacktestEnv{})
 	if err == nil || !strings.Contains(err.Error(), "cannot replay alongside") {
 		t.Fatalf("non-guest accepted: %v", err)
 	}
 	// separate and custom sinks are refused for a mixed run
-	if err := composite.Backtest(context.Background(), &BacktestEnv{Args: &config.CmdArgs{Separate: true}}); err == nil {
+	if err := composite.Backtest(context.Background(), &BacktestEnv{Options: RunOptions{Separate: true}}); err == nil {
 		t.Fatal("--separate accepted for a composite")
 	}
-	if err := composite.Backtest(context.Background(), &BacktestEnv{Args: &config.CmdArgs{}, Factory: func(context.Context, runner.Config, bool) (runner.Sink, func() error, error) { return nil, nil, nil }}); err == nil {
+	if err := composite.Backtest(context.Background(), &BacktestEnv{Factory: func(context.Context, runner.Config, bool) (runner.Sink, func() error, error) { return nil, nil, nil }}); err == nil {
 		t.Fatal("custom sink accepted for a composite")
 	}
 }

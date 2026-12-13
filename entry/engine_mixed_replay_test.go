@@ -78,7 +78,7 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 				account = "ts-only"
 			}
 			body := "config_version: 2\ntime_start: '20240101'\ntime_end: '202401010400'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD', 'ASSET3/USD:USD']\nbase_currency: USD\naccounts: {default: {}, ts-only: {}}\nexecution: {funding_policy: required-stream}\ndata: {pit_policy: static-approximation, page_rows: 32, prefetch_rows: 64, max_records: 1024}\nrun_policy:\n  - name: momentum-vol\n    engine: factor\n    factor: {funding_source: funding}\n    capital_weight: 0.5\n    pairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD']\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n  - name: outside-factor-ts\n    account: " + account + "\n    capital_weight: 0.5\n    pairs: ['ASSET3/USD:USD']\n"
-			spec, loadErr := config.LoadSpec(&config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: body}, false)
+			spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: body}, false)
 			if loadErr != nil {
 				t.Fatal(loadErr)
 			}

@@ -29,16 +29,16 @@ import (
 // initApp loads the process configuration and returns the exchange built from
 // it; the exchange is owned by the caller, not by a package global.
 func initApp() (banexg.BanExchange, *ormStorage.Storage, *errs.Error) {
-	var args config.CmdArgs
+	var args config.LoadOptions
 	args.Init()
 	if dir, text, ok := testutil.HermeticDBConfig(); ok {
-		args = config.CmdArgs{NoDefault: true, DataDir: dir, ConfigData: text}
+		args = config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: text}
 	}
 	snapshot, err := config.LoadRuntimeSpec(&args)
 	if err != nil {
 		return nil, nil, err
 	}
-	args.SetLog(true)
+	config.LogOptions{}.Install(true)
 	cfg := snapshot.View()
 	markets, err := exgmarket.NewMarkets(cfg, exgmarket.MarketOptions{Env: cfg.Env})
 	if err != nil {

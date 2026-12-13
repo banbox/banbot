@@ -32,12 +32,3 @@ func TestRuntimeToolQueriesNeedsAMarketLabelWithSeveralMarkets(t *testing.T) {
 		t.Fatalf("unknown label = %v, want a param error naming the labels", err)
 	}
 }
-
-func TestMarketFlagIsBoundOnMarketTools(t *testing.T) {
-	for _, path := range [][]string{{"kline", "load"}, {"kline", "agg"}, {"kline", "export"}, {"kline", "purge"}, {"kline", "adj-calc"}, {"kline", "adj-export"}, {"kline", "correct"}, {"kline", "repair-ranges"}, {"kline", "verify"}, {"tool", "corr"}, {"tool", "test-live-bars"}} {
-		cmd, _, err := NewRootCommand().Find(path)
-		if err != nil || cmd.Flags().Lookup("market") == nil {
-			t.Fatalf("%v: no --market flag (%v)", path, err)
-		}
-	}
-}

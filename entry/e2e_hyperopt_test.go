@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -155,23 +154,15 @@ run_policy:
 }
 
 // hoArgs are the command arguments of one optimize run.
-func (f *hoFixture) args(out, sampler string, rounds, parallel int) *config.CmdArgs {
-	args := &config.CmdArgs{NoDefault: true, DataDir: f.dir, ConfigData: f.cfgText, OutPath: out, NetDisable: true,
-		OptRounds: rounds, Sampler: sampler, Picker: "score", SamplerSeed: 3}
-	hoSetParallel(args, parallel)
-	return args
-}
-
-// hoSetParallel sets the in-process trial parallelism when the version under test has the field.
-func hoSetParallel(args *config.CmdArgs, parallel int) {
-	if field := reflect.ValueOf(args).Elem().FieldByName("Parallel"); field.IsValid() {
-		field.SetInt(int64(parallel))
-	}
+func (f *hoFixture) args(out, sampler string, rounds, parallel int) (Process, opt.Options) {
+	process := Process{Load: config.LoadOptions{NoDefault: true, DataDir: f.dir, ConfigData: f.cfgText}, NetOff: true}
+	return process, opt.Options{Out: out, Rounds: rounds, Sampler: sampler, Picker: "score", SamplerSeed: 3, Parallel: parallel}
 }
 
 func (f *hoFixture) optimize(t testing.TB, out, sampler string, rounds, parallel int) []opt.WorkbenchTrial {
 	t.Helper()
-	if err := runExplicitOptimization(f.args(out, sampler, rounds, parallel), opt.RunOptimize); err != nil {
+	process, options := f.args(out, sampler, rounds, parallel)
+	if err := RunOptimization(process, options, opt.RunOptimize); err != nil {
 		t.Fatalf("optimize: %v", err)
 	}
 	rows, err := hoReadTrials(out + opt.TrialFileSuffix)
@@ -238,7 +229,7 @@ func TestE2EHyperoptSingleTrialMatchesBacktest(t *testing.T) {
 	// the same parameters as a plain back-test
 	cfg := f.render(fmt.Sprintf("  - name: %s\n    params: {fast: %v, slow: %v}", hoStrategy, trial.Params["fast"], trial.Params["slow"]))
 	out := t.TempDir()
-	args := &config.CmdArgs{NoDefault: true, DataDir: f.dir, ConfigData: cfg, OutPath: out, NetDisable: true}
+	args := RunOptions{Process: Process{Load: config.LoadOptions{NoDefault: true, DataDir: f.dir, ConfigData: cfg}, NetOff: true}, Out: out}
 	if err := runExplicitBackTest(args); err != nil {
 		t.Fatalf("backtest: %v", err)
 	}

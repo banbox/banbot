@@ -31,7 +31,7 @@ func loadMarketsYAML(t *testing.T, body string) (*Spec, *errs.Error) {
 	if err := os.WriteFile(path, []byte("time_start: '20240101'\ntime_end: '20240201'\n"+body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	return LoadRuntimeSpec(&CmdArgs{DataDir: dir, NoDefault: true, Configs: ArrString{path}})
+	return LoadRuntimeSpec(&LoadOptions{DataDir: dir, NoDefault: true, Configs: ArrString{path}})
 }
 
 // The registry facts the cases below rely on. They are asserted, so a registry change shows up here instead of
@@ -867,7 +867,7 @@ func TestMarketsYAMLLayersMergeByLabel(t *testing.T) {
 	if err := os.WriteFile(overlay, []byte("markets:\n  crypto: {type: spot}\n  us_stock: {data: eodhd, broker: longbridge, quote: USD}\nvenues:\n  binance: {timeout: 5}\nbase_currency: USD\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := LoadRuntimeSpec(&CmdArgs{DataDir: dir, NoDefault: true, Configs: ArrString{base, overlay}})
+	snapshot, err := LoadRuntimeSpec(&LoadOptions{DataDir: dir, NoDefault: true, Configs: ArrString{base, overlay}})
 	if err != nil {
 		t.Fatal(err)
 	}

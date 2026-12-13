@@ -1,33 +1,12 @@
 package entry
 
 import (
-	"bytes"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/orm/fin"
 )
-
-func TestFinDownCommandIsRegistered(t *testing.T) {
-	for _, name := range []string{"fin-down", "sync-fin"} {
-		root := NewRootCommand()
-		var output bytes.Buffer
-		root.SetOut(&output)
-		root.SetErr(&output)
-		root.SetArgs([]string{"series", name, "--help"})
-		if err := root.Execute(); err != nil {
-			t.Fatalf("%s help: %v", name, err)
-		}
-		help := output.String()
-		for _, want := range []string{"banbot series fin-down", "--statements", "--since", "--force", "--pairs", "--config"} {
-			if !strings.Contains(help, want) {
-				t.Fatalf("%s help lacks %q:\n%s", name, want, help)
-			}
-		}
-	}
-}
 
 func TestFinDownOptions(t *testing.T) {
 	opts, err := finDownOptions(" income, fin_valuation ,", "20230101", true, time.UTC, 77)

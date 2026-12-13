@@ -15,7 +15,6 @@ import (
 
 	"github.com/banbox/banbot/cliui"
 	"github.com/banbox/banbot/colls"
-	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/fsx"
 	"github.com/banbox/banexg"
@@ -147,18 +146,24 @@ func IsRawContract(name string) bool {
 	return true
 }
 
-func RunFormatTick(args *config.CmdArgs) *errs.Error {
-	return RunFormatTickWithWorker(args, NewTickWorker(5))
+// TickOptions name the input and output directories of the tick tools.
+type TickOptions struct {
+	In  string // input file or directory
+	Out string // output file or directory
 }
 
-func RunFormatTickWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.Error {
+func RunFormatTick(opts TickOptions) *errs.Error {
+	return RunFormatTickWithWorker(opts, NewTickWorker(5))
+}
+
+func RunFormatTickWithWorker(opts TickOptions, worker *TickWorker) *errs.Error {
 	if worker == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "tick worker is required")
 	}
-	if args.InPath == "" {
+	if opts.In == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--in is required")
 	}
-	if args.OutPath == "" {
+	if opts.Out == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
 	layout := "20060102 15:04:05"
@@ -227,32 +232,32 @@ func RunFormatTickWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.Err
 		name = strings.ReplaceAll(name, "marketdatacsv", "")
 		return filepath.Join(dirPath, name)
 	}
-	return ConvertFiles(args.InPath, args.OutPath, ".csv", worker.ConcurNum, makeOutPath, handleEntry)
+	return ConvertFiles(opts.In, opts.Out, ".csv", worker.ConcurNum, makeOutPath, handleEntry)
 }
 
-func Build1mWithTicks(args *config.CmdArgs) *errs.Error {
-	return Build1mWithTicksWithWorker(args, NewTickWorker(5))
+func Build1mWithTicks(opts TickOptions) *errs.Error {
+	return Build1mWithTicksWithWorker(opts, NewTickWorker(5))
 }
 
-func Build1mWithTicksWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.Error {
+func Build1mWithTicksWithWorker(opts TickOptions, worker *TickWorker) *errs.Error {
 	if worker == nil {
 		return errs.NewMsg(errs.CodeParamRequired, "tick worker is required")
 	}
-	if args.InPath == "" {
+	if opts.In == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--in is required")
 	}
-	if args.OutPath == "" {
+	if opts.Out == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "--out is required")
 	}
-	names, err := fsx.FindPathNames(args.InPath, ".zip")
+	names, err := fsx.FindPathNames(opts.In, ".zip")
 	if err != nil {
 		return err
 	}
-	if err_ := fsx.EnsureDir(args.OutPath, 0755); err_ != nil {
+	if err_ := fsx.EnsureDir(opts.Out, 0755); err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
 	if len(names) == 0 {
-		return errs.NewMsg(errs.CodeParamInvalid, "no zip file found in %s", args.InPath)
+		return errs.NewMsg(errs.CodeParamInvalid, "no zip file found in %s", opts.In)
 	}
 	var dirPath = names[0]
 	names = names[1:]
@@ -343,7 +348,7 @@ func Build1mWithTicksWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.
 	// 每组分别处理消费
 	for _, names = range nameGrps {
 		year := filepath.Base(filepath.Dir(names[0]))
-		outPath := fmt.Sprintf("%s/%s.zip", args.OutPath, year)
+		outPath := fmt.Sprintf("%s/%s.zip", opts.Out, year)
 		if _, err_ := os.Stat(outPath); err_ == nil {
 			// 已存在，跳过
 			continue
@@ -425,7 +430,7 @@ func Build1mWithTicksWithWorker(args *config.CmdArgs, worker *TickWorker) *errs.
 		pBar.Close()
 		log.Info("save 1m kline", zap.String("year", year))
 		worker.klineLock.Lock()
-		saveYear1m(args.OutPath, year, worker.symKLines)
+		saveYear1m(opts.Out, year, worker.symKLines)
 		worker.symKLines = make(map[string][]*banexg.Kline)
 		worker.klineLock.Unlock()
 		if err != nil {

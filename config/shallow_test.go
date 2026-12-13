@@ -23,7 +23,7 @@ func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(path, 0600) })
-	_, loadErr := LoadSpec(&CmdArgs{NoDefault: true, Configs: []string{path}}, false)
+	_, loadErr := LoadSpec(&LoadOptions{NoDefault: true, Configs: []string{path}}, false)
 	want := "`contract_type` is no longer a configuration key: set `kind` (perp / future / option) on the market entry under `markets`"
 	if loadErr == nil || !strings.Contains(loadErr.Short(), want) || !strings.Contains(loadErr.Short(), path) {
 		t.Fatalf("v0.5.7 template error = %v, want %q naming %s", loadErr, want, path)
@@ -62,7 +62,7 @@ func TestV05ConfigTemplateNeedsOnlyTheMarketsRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, loadErr := LoadSpec(&CmdArgs{NoDefault: true, Configs: []string{migrationFixture(t, "config.yml", string(rewritten))}}, false)
+	spec, loadErr := LoadSpec(&LoadOptions{NoDefault: true, Configs: []string{migrationFixture(t, "config.yml", string(rewritten))}}, false)
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
@@ -101,7 +101,7 @@ run_policy:
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, err := LoadSpec(&CmdArgs{NoDefault: true, ConfigData: string(raw)}, false)
+	spec, err := LoadSpec(&LoadOptions{NoDefault: true, ConfigData: string(raw)}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ run_policy:
 func TestShallowFactorAliasesCanonicalOriginsAndAccounts(t *testing.T) {
 	base := migrationFixture(t, "base.yml", "accounts: {a: {leverage: 3, venue: binance, prod: {api_key: key, api_secret: secret}}}\nexecution: {history: global.sqlite, margin_rate: '0.1'}\n")
 	overlay := migrationFixture(t, "overlay.yml", "execution: {accounts: {a: {history: cold/a.sqlite}}}\nrun_policy: [{name: CS, engine: factor, account: a, factor: {archive: input.gob, portfolio: {k: 3}}}]\n")
-	spec, err := LoadSpec(&CmdArgs{NoDefault: true, Configs: []string{base, overlay}}, false)
+	spec, err := LoadSpec(&LoadOptions{NoDefault: true, Configs: []string{base, overlay}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestShallowFactorAliasesCanonicalOriginsAndAccounts(t *testing.T) {
 		t.Fatal("shallow export leaked secrets")
 	}
 	path := migrationFixture(t, "effective.yml", string(effective))
-	reloaded, err := LoadSpec(&CmdArgs{NoDefault: true, Configs: []string{path}}, false)
+	reloaded, err := LoadSpec(&LoadOptions{NoDefault: true, Configs: []string{path}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

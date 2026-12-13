@@ -20,7 +20,7 @@ import (
 
 func TestOnboardingStatusAuthAndWorkspaceIsolation(t *testing.T) {
 	const secret = "db-password-must-stay-private"
-	args := &config.CmdArgs{Configs: config.ArrString{"original.yml"}, ConfigData: secret, TimeZone: "UTC"}
+	args := &config.LoadOptions{Configs: config.ArrString{"original.yml"}, ConfigData: secret, TimeZone: "UTC"}
 	server, err := NewDevServer(DevDeps{
 		Data: &data.RuntimeDeps{
 			Env: &rtenv.Env{Config: config.NewSpecWithDirs(&config.Config{
