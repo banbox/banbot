@@ -1,4 +1,4 @@
-package entry
+package mcp
 
 import (
 	"context"
@@ -18,9 +18,9 @@ import (
 
 type mcpStdoutKey struct{}
 
-// RunCmd owns the process streams. Embedded Cobra callers keep their own
+// StdioContext: RunCmd owns the process streams. Embedded Cobra callers keep their own
 // streams, while a stdio child reserves its original stdout for the SDK.
-func processMCPStdio(ctx context.Context, args []string) context.Context {
+func StdioContext(ctx context.Context, args []string) context.Context {
 	if len(args) == 0 || args[0] != "mcp" {
 		return ctx
 	}
@@ -42,7 +42,7 @@ func processMCPStdio(ctx context.Context, args []string) context.Context {
 	return ctx
 }
 
-func newMCPCommand(factory dev.ServerFactory) *cobra.Command {
+func NewCommand(factory dev.ServerFactory) *cobra.Command {
 	args := &dev.CmdArgs{}
 	var readOnly bool
 	var researchRoot string

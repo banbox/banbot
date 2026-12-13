@@ -1,4 +1,4 @@
-package entry
+package mcp
 
 import (
 	"net/http"

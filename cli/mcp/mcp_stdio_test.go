@@ -1,4 +1,4 @@
-package entry
+package mcp
 
 import (
 	"context"
@@ -20,7 +20,7 @@ func TestMCPReadOnlyStdio(t *testing.T) {
 	defer cancel()
 
 	projectDir := t.TempDir()
-	cmd := newMCPCommand(func(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
+	cmd := NewCommand(func(args *dev.CmdArgs) (*dev.DevServer, func(), error) {
 		if args.StrategyDir != projectDir || args.MCPWrite {
 			t.Errorf("unexpected launch scope: %#v", args)
 		}

@@ -2,6 +2,7 @@ package entry
 
 import (
 	"fmt"
+	climcp "github.com/banbox/banbot/cli/mcp"
 	"sync"
 
 	"github.com/banbox/banbot/config"
@@ -149,7 +150,7 @@ func registerBuiltInCommands(root *cobra.Command, groups map[string]*cobra.Comma
 		bindReviewPeriod, bindRunPeriod, bindOptRounds, bindSampler, bindSamplerSeed, bindPicker, bindEachPairs,
 		bindConcur, bindParallel, bindAlpha, bindPairPicker, bindBTStrict, bindOptInternal), "bt_opt"))
 	add("", web.NewDevCommandWithFactory(newDevWebServer))
-	add("", newMCPCommand(newDevMCPServer))
+	add("", climcp.NewCommand(newDevMCPServer))
 	add("", newInspectCommand())
 
 	add("data", newRuntimeConfigCommand("export", "export data from the database to protobuf files", runDataExport, true,

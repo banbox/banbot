@@ -1,4 +1,4 @@
-package entry
+package mcp
 
 import (
 	"bytes"
@@ -14,7 +14,7 @@ import (
 
 func runMCPCommand(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	cmd := newMCPCommand(nil)
+	cmd := NewCommand(nil)
 	var out, diagnostic bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&diagnostic)

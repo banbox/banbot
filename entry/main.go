@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	climcp "github.com/banbox/banbot/cli/mcp"
 	"io"
 	"net/http"
 	_ "net/http/pprof"
@@ -59,7 +60,7 @@ func RunCmd() {
 	deadlock.Opts.Disable = true
 	commandOwnsProcessDisplay.Store(true)
 	cobra.MousetrapHelpText = ""
-	if err := ExecuteContext(processMCPStdio(ctx, os.Args[1:]), os.Args[1:]); err != nil {
+	if err := ExecuteContext(climcp.StdioContext(ctx, os.Args[1:]), os.Args[1:]); err != nil {
 		code := 1
 		var comparisonExit backtestCompareExit
 		var jsonExit queryExit
